@@ -19,17 +19,21 @@
      out.ts           the output release, per nuclide: time mol/a Bq/a
      out.response     the unit responses (FARF31 writes them under PRINT DEBUG)
 
-   plus the page's case file (JSON) and CSV. '#' starts a comment everywhere.
+   plus tables (CSV, text, the cells of a workbook) of release series. '#'
+   starts a comment everywhere. A comma between two digits is a decimal comma
+   in every one of them (farf31-text.js has the rules); FARF31 itself writes
+   and reads points.
    No DOM: runs in the page and under Node for the tests.
 
    ONE GLOBAL: Farf31IO.
    ========================================================================== */
 (function (root, factory) {
   'use strict';
-  const api = factory();
-  if (typeof module === 'object' && module.exports) module.exports = api;
+  const node = typeof module === 'object' && module.exports;
+  const api = factory(node ? require('./farf31-text.js') : root.Farf31Text);
+  if (node) module.exports = api;
   root.Farf31IO = api;
-}(typeof self !== 'undefined' ? self : this, function () {
+}(typeof self !== 'undefined' ? self : this, function (T) {
   'use strict';
 
   class Farf31FileError extends Error {
@@ -40,13 +44,28 @@
     }
   }
 
+  const DECIMAL_COMMA = /^[-+]?\d+,\d+([eEdD][-+]?\d+)?$/;
+
+  /** The words of a line. White space, semicolons and commas separate them,
+      but a comma between two digits of a word is its decimal comma. */
+  function words(s) {
+    const out = [];
+    for (const part of s.split(/[\s;]+/)) {
+      const w = part.replace(/^,+|,+$/g, '');
+      if (!w) continue;
+      if (DECIMAL_COMMA.test(w)) out.push(w.replace(',', '.'));
+      else out.push(...w.split(',').filter(Boolean));
+    }
+    return out;
+  }
+
   /** Lines without comments, with their 1-based numbers; blank lines dropped. */
   function lines(text) {
     const out = [];
-    String(text).replace(/^﻿/, '').split(/\r\n|\r|\n/).forEach((raw, k) => {
+    String(text).split(/\r\n|\r|\n/).forEach((raw, k) => {
       const hash = raw.indexOf('#');
       const s = (hash >= 0 ? raw.slice(0, hash) : raw).trim();
-      if (s) out.push({ n: k + 1, s, w: s.split(/[\s,;]+/).filter(Boolean) });
+      if (s) out.push({ n: k + 1, s, w: words(s) });
     });
     return out;
   }
@@ -124,12 +143,21 @@
     return s.replace(/E([-+])(\d)$/, 'E$10$2');
   }
 
+  /** fsci with at least `digits` decimals, and as many more as the number has
+      (up to `most`): 4.3260E+02, but 1.2345678E+06. */
+  function fexact(x, digits, most) {
+    if (x === Infinity) return fsci(x);
+    let d = digits;
+    while (d < most && Number(Number(x).toExponential(d)) !== Number(Number(x).toExponential(most))) d++;
+    return fsci(x, d);
+  }
+
   function writeDat(c) {
     const L = ['# FARF31 nuclides, written by kvotab.se/FARF31.html', `PRINT ${c.print || 'DEBUG'}`,
       `DIFFUSIVITY ${c.diffusivity || 'SINGLE'}`, `CASENAME ${c.casename || 'farf'}`,
       '# NAME   THALF(a)   IDAUGH ISOURC'];
     for (const n of c.nuclides) {
-      L.push(`${n.name.padEnd(7)} ${fsci(n.thalf, 4).padEnd(11)}  ${n.daughter ? 1 : 0}  ${n.source ? 1 : 0}`);
+      L.push(`${n.name.padEnd(7)} ${fexact(n.thalf, 4, 9).padEnd(11)}  ${n.daughter ? 1 : 0}  ${n.source ? 1 : 0}`);
     }
     return L.join('\n') + '\n';
   }
@@ -147,6 +175,7 @@
     for (const L of lines(text)) {
       if (L.w.length < 2) throw new Farf31FileError(file, L.n, `"${L.s}" is not KEYWORD value.`);
       const key = L.w[0].toUpperCase();
+      if (!isNaN(fnum(L.w[2]))) throw new Farf31FileError(file, L.n, `"${L.s}" has more than one number.`);
       const v = fnum(L.w[1], key === 'PENDEP' || key === 'PECLET');
       if (!isFinite(v) && !(v === Infinity)) throw new Farf31FileError(file, L.n, `the value of ${key} must be a number, not "${L.w[1]}".`);
       let m;
@@ -195,11 +224,14 @@
      in.ts and generic release tables
      ====================================================================== */
 
-  /** { <name>: [[t, rate], ...] } in the order read. */
+  /** { series: { <name>: [[t, rate], ...] }, order, warnings }. */
   function readTs(text, file = 'in.ts') {
     const out = {}, order = [];
-    let cur = null;
+    let cur = null, wide = 0;
     for (const L of lines(text)) {
+      // "0,1E-3" alone on a line is the time 0 and a rate, not the number 0.1E-3
+      if (L.w.length === 1 && DECIMAL_COMMA.test(L.s)) L.w = L.s.split(',');
+      if (L.w.length > 2 && !isNaN(fnum(L.w[2]))) wide = wide || L.n;
       const a = fnum(L.w[0]);
       if (isNaN(a)) {
         if (L.w.length !== 1) throw new Farf31FileError(file, L.n, `expected a nuclide name alone on the line, found "${L.s}".`);
@@ -216,7 +248,8 @@
       s.push([a, b]);
     }
     for (const k of order) if (out[k].length < 2) throw new Farf31FileError(file, 0, `${k} has fewer than two points.`);
-    return { series: out, order };
+    if (!order.length) throw new Farf31FileError(file, 0, 'there are no release series in it.');
+    return { series: out, order, warnings: wide ? [`${file}, line ${wide}: more than two numbers; the first two are read.`] : [] };
   }
 
   function writeTs(c) {
@@ -225,35 +258,110 @@
       if (!n.source) continue;
       const s = c.series[n.name] || [];
       L.push(n.name);
-      for (const [t, v] of s) L.push(`${fsci(t, 6).padStart(14)}  ${fsci(v, 6).padStart(14)}`);
+      for (const [t, v] of s) L.push(`${fexact(t, 6, 10).padStart(14)}  ${fexact(v, 6, 9).padStart(14)}`);
     }
     return L.join('\n') + '\n';
   }
 
-  /** A release table in CSV/TSV/whitespace form: a header with "time" and
-      nuclide names, or two bare numeric columns (for `fallbackName`). */
-  function readTable(text, file, fallbackName) {
-    const raw = String(text).replace(/^﻿/, '').split(/\r\n|\r|\n/).map((s) => s.replace(/#.*$/, '').trim()).filter(Boolean);
-    if (!raw.length) throw new Farf31FileError(file, 0, 'the file is empty.');
-    const split = (s) => s.split(/\s*[,;\t]\s*|\s+/).filter((x) => x !== '');
-    let head = split(raw[0]);
-    let start = 1, names;
-    if (head.every((h) => !isNaN(fnum(h)))) {
-      if (head.length !== 2) throw new Farf31FileError(file, 1, 'without a header the table must have two columns: time and rate.');
-      if (!fallbackName) throw new Farf31FileError(file, 1, 'a two-column table needs a nuclide selected to receive it.');
-      names = [fallbackName]; start = 0;
+  const NUCLIDE = /^([A-Za-z]{1,3})[-\s]?(\d{1,3}[A-Za-z]*)$/;
+  /** "U-238", "u238" and "U238" are one nuclide. */
+  const plainName = (name) => String(name).trim().replace(NUCLIDE, '$1$2').toUpperCase();
+  /** Grams per mole, as near as the mass number says (within 0.1 %). */
+  function massNumber(name) { const m = String(name).match(/(\d+)/); return m ? Number(m[1]) : NaN; }
+
+  /**
+   * Release series from a table: a time column and one column per nuclide,
+   * their names in a heading; or one column of rates for `name`, without a
+   * heading or with one that is no nuclide's name, "leak (Bq/a)". A
+   * heading may give units, "time (ka)", "U238 (Bq/a)"; without them times
+   * are in years and rates in mol/a. A nuclide there twice (the page's own
+   * CSV has mol/a and Bq/a) is read once, in mol/a where that is given.
+   *
+   * @param {string} text
+   * @param {string} file  its name, for the messages
+   * @param {?string} name  the nuclide that rates without a name are for
+   * @param {function(string): ?number} [bqPerMol]  Bq in a mole of a nuclide,
+   *   by its name; null when it is not in the case, 0 when it is stable
+   * @param {string} [unit]  the rates' unit where the table gives none
+   * @returns {{series: Object<string, number[][]>, order: string[], notes: string[]}}
+   */
+  function readTable(text, file, name, bqPerMol, unit = 'mol/a') {
+    let tab;
+    try { tab = T.columns(text); } catch (e) { throw new Farf31FileError(file, e.line || 0, `${e.plain || e.message}.`); }
+    const { head, rows } = tab, notes = [], cols = [];
+    let tf = 1;
+    if (!head) {
+      if (tab.columns !== 2) throw new Farf31FileError(file, rows[0].line, `without a heading the table must have two columns, time and rate, but it has ${tab.columns}.`);
+      if (!name) throw new Farf31FileError(file, rows[0].line, 'a table without a heading is for the nuclide chosen on the Input tab, and none is a source.');
+      cols.push({ name, col: 1, unit });
     } else {
-      names = head.slice(1);
-      if (!names.length) throw new Farf31FileError(file, 1, 'the header needs a time column and at least one nuclide column.');
+      if (head.length !== tab.columns) throw new Farf31FileError(file, tab.headLine, `the heading has ${head.length} name${head.length === 1 ? '' : 's'} for ${tab.columns} columns.`);
+      const h = head.map(T.heading);
+      if (h[0].unit) {
+        tf = T.unitFactor(h[0].unit, 'time');
+        if (Number.isNaN(tf)) throw new Farf31FileError(file, tab.headLine, `“${h[0].unit}” is not a unit of time the page knows.`);
+      }
+      const at = new Map();
+      for (let q = 1; q < h.length; q++) {
+        const c = { name: h[q].name, col: q, unit: h[q].unit || unit }, key = plainName(c.name);
+        if (!key || /^(sum|total)$/i.test(key)) continue;   // the page's own last column
+        const u = T.rateUnit(c.unit);
+        if (!at.has(key)) { at.set(key, c); continue; }
+        const v = T.rateUnit(at.get(key).unit);
+        if (u && u.amount === 'mol' && !(v && v.amount === 'mol')) at.set(key, c);
+      }
+      cols.push(...at.values());
+      if (!cols.length) throw new Farf31FileError(file, tab.headLine, 'the heading needs a time column and at least one nuclide.');
+      if (cols.length === 1 && name && !NUCLIDE.test(cols[0].name) && !(bqPerMol && bqPerMol(cols[0].name) !== null)) cols[0].name = name;
     }
-    const series = {};
-    names.forEach((n) => { series[n] = []; });
-    for (let k = start; k < raw.length; k++) {
-      const w = split(raw[k]).map((x) => fnum(x));
-      if (w.length < names.length + 1 || w.some((x) => isNaN(x))) throw new Farf31FileError(file, k + 1, `expected ${names.length + 1} numbers.`);
-      names.forEach((n, q) => series[n].push([w[0], w[q + 1]]));
+    const series = {}, order = [];
+    for (const c of cols) {
+      const u = T.rateUnit(c.unit);
+      if (!u) { notes.push(`${file}: the column ${c.name} (${c.unit}) is not a release; skipped.`); continue; }
+      let f = u.factor;
+      if (u.amount === 'Bq') {
+        const per = bqPerMol ? bqPerMol(c.name) : null;
+        if (per === null || per === undefined) { notes.push(`${file}: ${c.name} is in Bq but not among the nuclides, so its half-life is not known; skipped.`); continue; }
+        if (!(per > 0)) throw new Farf31FileError(file, tab.headLine, `${c.name} is stable: a release in Bq has no meaning for it.`);
+        f /= per;
+      } else if (u.amount === 'g') {
+        const mass = massNumber(c.name);
+        if (!(mass > 0)) throw new Farf31FileError(file, tab.headLine, `the mass of a mole of ${c.name} is not known: its name has no mass number.`);
+        f /= mass;
+      }
+      const pts = rows.map((r) => [r.x[0] * tf, r.x[c.col] * f]);
+      for (let k = 1; k < pts.length; k++) if (pts[k][0] < pts[k - 1][0]) throw new Farf31FileError(file, rows[k].line, `the times decrease (${T.fmt(rows[k].x[0], 6)} after ${T.fmt(rows[k - 1].x[0], 6)}).`);
+      if (pts.length < 2) throw new Farf31FileError(file, 0, `${c.name} has fewer than two points.`);
+      series[c.name] = pts; order.push(c.name);
+      if (u.amount !== 'mol' || u.factor !== 1 || tf !== 1) notes.push(`${c.name} was read from ${c.unit}${tf !== 1 ? ` and times in ${T.heading(head[0]).unit}` : ''}.`);
     }
-    return { series, order: names };
+    if (!order.length) throw new Farf31FileError(file, 0, `there is no release in it that can be used${notes.length ? `: ${notes.join(' ')}` : '.'}`);
+    return { series, order, notes };
+  }
+
+  /* ======================================================================
+     What a file is
+     ====================================================================== */
+
+  const NUCLIDE_LINE = /^\s*[A-Za-z][A-Za-z]?\d+[A-Za-z]*[\s,;]+[-+.,\dEeDd]+[\s,;]+[01][\s,;]+[01]\s*(#.*)?$/m;
+
+  /** By its name, and by what is in it where the name does not say:
+      case, prm, par, dat, ts, outts, outresponse, table, xlsx or unknown. */
+  function kindOf(name, text) {
+    const n = String(name).toLowerCase(), t = String(text);
+    if (/\.(xlsx|xlsm|xls|ods)$/.test(n) || /^PK\u0003\u0004/.test(t)) return 'xlsx';
+    if (/\u0000/.test(t.slice(0, 4096))) return 'unknown';
+    if (/\.json$/.test(n) || /^\s*\{/.test(t)) return 'case';
+    if (/\.prm$/.test(n)) return 'prm';
+    if (/\.par$/.test(n)) return 'par';
+    if (/\.response$/.test(n) || /NPRESP\(MPRES=/.test(t)) return 'outresponse';
+    if (/^\s*Run made on/.test(t) || /Output migration rate/.test(t)) return 'outts';
+    if (NUCLIDE_LINE.test(t) || (/\.dat$/.test(n) && /^\s*(print|casename|diffusivity)\b/im.test(t))) return 'dat';
+    if (/\.ts$/.test(n)) return 'ts';
+    // an in.par or an in.ts saved under another name
+    if (/^\s*(TW|PECLET|ASPEC|PENDEP)[\s,;]+[-+.\d]/im.test(t) && /^\s*KDR_/im.test(t)) return 'par';
+    if (/^\s*[A-Za-z]{1,2}\d+[A-Za-z]*\s*(#.*)?$/m.test(t) && /^\s*[-+.\d]/m.test(t)) return 'ts';
+    return 'table';
   }
 
   /* ======================================================================
@@ -458,56 +566,9 @@
     return out;
   }
 
-  /* ======================================================================
-     CSV of results
-     ====================================================================== */
-
-  function csvCell(x) {
-    if (typeof x === 'number') return Number.isFinite(x) ? String(x) : '';
-    const s = String(x);
-    if (typeof kvotCsvCell === 'function') return kvotCsvCell(s);   // the site's formula-safe quoting
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  }
-
-  /** The case a result was run with, as comment rows (for the CSV). */
-  function caseRows(input, casename) {
-    if (!input || !input.params) return [];
-    const p = input.params;
-    const rows = [];
-    if (casename) rows.push(['# case', casename]);
-    rows.push(['# tw (a)', p.tw], ['# Pe', p.Pe === Infinity ? 'inf' : p.Pe], ['# aw (1/m)', p.aw], ['# eps', p.eps],
-      ['# x0 (m)', p.x0 === Infinity ? 'inf' : p.x0], ['# rho (kg/m3)', p.rho == null ? 2700 : p.rho]);
-    rows.push(['# nuclide', 'T1/2 (a)', 'Kd (m3/kg)', 'Ka (m)', 'De (m2/a)', 'R', 'Rf', 'daughter next', 'source']);
-    for (const n of input.nuclides || []) {
-      const R = p.eps + n.kd * (p.rho == null ? 2700 : p.rho), Rf = 1 + (n.ka || 0) * p.aw;
-      rows.push([`# ${n.name}`, n.thalf === Infinity ? 'inf' : n.thalf, n.kd, n.ka || 0, n.de, R, Rf, n.daughter ? 1 : 0, n.source ? 1 : 0]);
-    }
-    return rows;
-  }
-
-  function resultsCsv(result, build, casename) {
-    const head = ['time (a)'];
-    result.names.forEach((n) => head.push(`${n} (mol/a)`, `${n} (Bq/a)`));
-    const rows = [[`# FARF31 model, kvotab.se/FARF31.html${build ? `, build ${build}` : ''}`], ...caseRows(result.input, casename), head];
-    for (let k = 0; k < result.times.length; k++) {
-      const r = [result.times[k]];
-      result.names.forEach((n, i) => r.push(result.out[i][k], result.bq[i][k]));
-      rows.push(r);
-    }
-    return rows.map((r) => r.map(csvCell).join(',')).join('\n') + '\n';
-  }
-
-  function responsesCsv(result, build, casename) {
-    const rows = [[`# FARF31 unit responses (1/a), kvotab.se/FARF31.html${build ? `, build ${build}` : ''}`], ...caseRows(result.input, casename), ['response', 'from', 'time (a)', 'h (1/a)']];
-    for (const r of result.responses) {
-      for (let k = 0; k < r.t.length; k++) rows.push([r.nameI, r.nameJ, r.t[k], r.h[k]]);
-    }
-    return rows.map((r) => r.map(csvCell).join(',')).join('\n') + '\n';
-  }
-
   return {
-    Farf31FileError, lines, fnum, elementKey, fsci, fmtNum,
+    Farf31FileError, lines, words, fnum, elementKey, plainName, massNumber, fsci, fexact, fmtNum, kindOf,
     readDat, writeDat, readPar, writePar, readTs, writeTs, readTable, readPrm, writePrm, applyPar,
-    writeOutTs, writeOutResponse, readOutTs, readOutResponse, runStamp, fe, resultsCsv, responsesCsv,
+    writeOutTs, writeOutResponse, readOutTs, readOutResponse, runStamp, fe,
   };
 }));

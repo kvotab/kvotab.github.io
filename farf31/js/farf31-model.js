@@ -2233,9 +2233,13 @@
       else if (sh.kind === 'exponential') {
         const t1 = num(sh.t1), t2 = num(sh.t2), th = num(sh.halfTime);
         const k = LN2 / th;
-        // log-spaced in time since t1 so that linear interpolation is within 1e-4
-        const npts = Math.max(8, Math.min(2000, Math.ceil((t2 - t1) * k / 0.02) + 1));
-        for (let q = 0; q < npts; q++) bps.add(t1 + (t2 - t1) * q / (npts - 1));
+        // A straight line over a step of x = k t errs by x^2/8 of the value, 1e-4
+        // at x = 0.028. Even steps of that until the rate is down by e^14 (some
+        // twenty half-times), then steps that grow: what is left there is less
+        // than a millionth of the whole, however many half-times follow.
+        const xEnd = (t2 - t1) * k, even = Math.min(xEnd, 14), n = Math.max(7, Math.ceil(even / 0.028));
+        for (let q = 0; q <= n; q++) bps.add(t1 + (q === n && even === xEnd ? t2 - t1 : (even / k) * q / n));
+        for (let x = even, h = 0.028; x < xEnd;) { h *= 1.06; x = x + h > xEnd - 0.5 * h ? xEnd : x + h; bps.add(x === xEnd ? t2 : t1 + x / k); }
       }
     }
     const times = Array.from(bps).filter(isFinite).sort((a, b) => a - b);
@@ -2312,18 +2316,19 @@
    * s < 0 for t (the Chernoff bound). Nothing is checked when T_ij(0) is
    * below 1e-30, and the difference is taken relative to T_ij(0) or 1e-10,
    * whichever is larger: a daughter's T_ij(0) of 1e-13 comes out of a sum
-   * of terms of order one, good to about 1e-16. Returns { ok, checked,
-   * expected, rel }.
+   * of terms of order one, good to about 1e-16. An empty response is held
+   * to what has left by `until`, where the output ends before the response
+   * begins. Returns { ok, checked, expected, rel }.
    */
-  function massBalance(ctx, ws, ax, resp, tol) {
+  function massBalance(ctx, ws, ax, resp, tol, until) {
     const T0 = resp.T0;
     if (!(Math.abs(T0) > 1e-30)) return { ok: true, checked: false, expected: T0, rel: 0 };
     let expected = T0;
-    const n = resp.t.length;
-    if (n) {
-      const tl = resp.t[n - 1];
-      const tt = ctx.infPe ? tl - pairDelay(ctx, resp.i, resp.j) : tl;
-      const sad = tt > 0 ? saddleAt(ax, tt) : null;
+    const n = resp.t.length, tl = n ? resp.t[n - 1] : until;
+    const tt = ctx.infPe ? tl - pairDelay(ctx, resp.i, resp.j) : tl;
+    if (tt <= 0) expected = 0;
+    else if (tt > 0) {
+      const sad = saddleAt(ax, tt);
       const rest = sad && !sad.beyond && sad.s <= 0 ? Math.exp(sad.w) : Infinity;
       if (!(rest <= 1e-10 * Math.abs(T0))) {
         const S = invertDeHoog(ctx, ws, resp.i, resp.j, tl, { M: deHoogTerms(ctx), deriv: -1 });
@@ -2422,7 +2427,7 @@
       addEarlyMass(ctx, ws, resp);
       resp.T0 = transferAtZero(ctx, ws, q.i, q.j);
       const tol = Math.max(1e-5, 50 * rtol);   // a check for failures, not for the last digits
-      let bal = massBalance(ctx, ws, q.ax, resp, tol);
+      let bal = massBalance(ctx, ws, q.ax, resp, tol, q.sup ? tMax : NaN);
       if (!bal.ok) {
         // once more, from far earlier and with a finer grid (an estimate of
         // where the response lies that missed part of it)
@@ -2471,7 +2476,17 @@
       if (!isFinite(tStart)) tStart = Math.max(tFirst, ctx.tw) || 1;
       tStart = Math.max(tStart, 1e-300);
     }
-    if (!(tEnd > tStart)) tEnd = tStart * 10;
+    if (!(tEnd > tStart)) {
+      if (num(settings.tEnd) > 0 && !(num(settings.tStart) > 0)) {
+        // the end asked for comes before the first release: the times asked for are given all the same
+        result.notes.push(`Nothing leaves the tube before ${Number(tEnd).toPrecision(3)} a, the end asked for.`);
+        tStart = tEnd / 10;
+      } else {
+        if (num(settings.tStart) > 0 && !(num(settings.tEnd) > 0)) result.notes.push(`The release is over before ${Number(tStart).toPrecision(3)} a, the start asked for.`);
+        tEnd = tStart * 10;
+      }
+      result.tEnd = tEnd;
+    }
     const per = settings.perDecade || OUT_PER_DECADE;
     const npMin = settings.npMin || 0;
     const nBase = Math.max(npMin, 40, Math.ceil(Math.log10(tEnd / tStart) * per) + 1);
@@ -2520,6 +2535,22 @@
       pk = peakOf();
       if (!inserted) break;
       if (onProgress) onProgress(info.length, info.length + 1, 'output grid');
+    }
+    // The points laid just after the release's breakpoints are there for a jump,
+    // which only plug flow lets through: where there is none they are the same
+    // time over again, and one of them is enough.
+    {
+      const kT = [], kV = [];
+      for (let k = 0; k < T.length; k++) {
+        const w = kT.length - 1;
+        if (w >= 0 && T[k] - kT[w] <= 1e-7 * T[k]) {
+          let jump = false;
+          for (let i = 0; i < N; i++) if (Math.abs(V[k][i] - kV[w][i]) > 1e-5 * pk[i]) jump = true;
+          if (!jump) continue;
+        }
+        kT.push(T[k]); kV.push(V[k]);
+      }
+      T = kT; V = kV;
     }
     const nt = T.length;
     result.times = Float64Array.from(T);
@@ -2578,6 +2609,67 @@
     return result;
   }
 
+  /**
+   * One run of many: what a comparison of hundreds needs of each. The output
+   * grid is coarse, which the peaks are not read off (run refines them on the
+   * convolution itself), and nothing is computed that no release goes through.
+   *
+   * @param {object} input  as for run
+   * @param {{times: ?number[], factors: ?Array<?number>, t: ?number}} [want]
+   *   times at which the release is wanted, in order; Sv/Bq per nuclide; and
+   *   one more time
+   * @returns {{names, peaks: Array<{t, rate}>, released: number[],
+   *   sum: {bq: {t, rate}, sv: ?{t, rate}}, at: Float64Array[],
+   *   then: ?{t, rate: number[]}, tStart, tEnd, failed: number,
+   *   empty: boolean, notes: string[], evaluations: number}} rates in mol/a,
+   *   the sums' in Bq/a and Sv/a; `released` in mol, `then` the release at
+   *   want.t, `failed` the responses that missed their mass balance,
+   *   `evaluations` the work: how often T(s) was worked out
+   */
+  function runLean(input, want = {}) {
+    const R = run(Object.assign({}, input, { settings: Object.assign({}, input.settings, { relint: 1e-2, perDecade: 10, npMax: 600, npMin: 0, check: false, allResponses: false }) }));
+    const N = R.names.length, times = want.times || [];
+    const out = { names: R.names, peaks: R.peaks.map((q) => ({ t: q.t, rate: q.rate })), released: new Array(N).fill(0), sum: { bq: { t: NaN, rate: 0 }, sv: null }, at: [], then: want.t > 0 ? { t: want.t, rate: new Array(N).fill(0) } : null, tStart: R.tStart, tEnd: R.tEnd, failed: R.balance ? R.balance.failed.length : 0, empty: R.empty, notes: R.notes, evaluations: R.timing.evaluations || 0 };
+    if (R.empty) {
+      out.peaks = R.names.map(() => ({ t: NaN, rate: 0 }));
+      if (want.factors && want.factors.some((x) => x !== null && x !== undefined)) out.sum.sv = { t: NaN, rate: 0 };
+      for (let i = 0; i < N; i++) out.at.push(new Float64Array(times.length));
+      return out;
+    }
+    const ser = {}, by = [];
+    for (let i = 0; i < N; i++) by.push(R.responses.filter((r) => r.i === i && r.source && r.t.length > 1));
+    for (const r of R.responses) if (r.source && !ser[r.j]) ser[r.j] = normaliseSeries(input.series[R.names[r.j]], R.names[r.j]);
+    const outAt = (t, i) => { let s = 0; for (const r of by[i]) s += convolveAt(r, ser[r.j], t); return Math.max(0, s); };
+    // an amount: of what went in, each response lets its integral through; when
+    // the output is cut short by an end asked for, the area under it instead
+    const whole = !(num((input.settings || {}).tEnd) > 0) && !R.tEndCut;
+    for (let i = 0; i < N; i++) {
+      if (whole) for (const r of by[i]) out.released[i] += r.integral * ser[r.j].mass;
+      else for (let k = 1; k < R.times.length; k++) out.released[i] += 0.5 * (R.times[k] - R.times[k - 1]) * (R.out[i][k] + R.out[i][k - 1]);
+    }
+    for (let i = 0; i < N; i++) out.at.push(Float64Array.from(times, (t) => (t >= R.tStart && t <= R.tEnd ? outAt(t, i) : 0)));
+    if (out.then) for (let i = 0; i < N; i++) out.then.rate[i] = outAt(want.t, i);
+    // the highest of the sum over the nuclides, by activity and by the factors
+    const bq = R.thalf.map(bqPerMol), highest = (w) => {
+      let k = -1, best = 0;
+      const sumAt = (t) => { let s = 0; for (let i = 0; i < N; i++) if (w[i] > 0) s += w[i] * outAt(t, i); return s; };
+      for (let q = 0; q < R.times.length; q++) { let s = 0; for (let i = 0; i < N; i++) if (w[i] > 0) s += w[i] * R.out[i][q]; if (s > best) { best = s; k = q; } }
+      if (k < 0) return { t: NaN, rate: 0 };
+      let a = Math.log(R.times[Math.max(0, k - 1)]), b = Math.log(R.times[Math.min(R.times.length - 1, k + 1)]);
+      const g = (Math.sqrt(5) - 1) / 2;
+      let c = b - g * (b - a), d = a + g * (b - a), fc = sumAt(Math.exp(c)), fd = sumAt(Math.exp(d));
+      for (let it = 0; it < 24; it++) {
+        if (fc > fd) { b = d; d = c; fd = fc; c = b - g * (b - a); fc = sumAt(Math.exp(c)); } else { a = c; c = d; fc = fd; d = a + g * (b - a); fd = sumAt(Math.exp(d)); }
+      }
+      const t = Math.exp(0.5 * (a + b)), v = sumAt(t);
+      return v >= best ? { t, rate: v } : { t: R.times[k], rate: best };
+    };
+    out.sum.bq = highest(bq);
+    const f = want.factors;
+    if (f && f.some((x) => x !== null && x !== undefined)) out.sum.sv = highest(bq.map((b, i) => (f[i] ? b * f[i] : 0)));
+    return out;
+  }
+
   /** Recompute a spread of each response's samples by another method; the
       largest relative difference over samples above 1e-6 of the peak. */
   function checkResponses(ctx, ws, responses, other, npts) {
@@ -2617,7 +2709,7 @@
     prepare, makeWorkspace, evalBlock, transfer, realAxis, saddleAt, rightmostSingularity, pairDelay, talbotSum, invertTalbot, invertParabola, invertDeHoog,
     makeCells, invertShared,
     logEstimate, responseSupport, computeResponse, transferAtZero, massBalance, deHoogTerms, normaliseSeries, convolveAt, seriesFromShapes,
-    bqPerMol, run, checkResponses,
+    bqPerMol, run, runLean, checkResponses,
     _internal: { csqrt, ctanh, csech2, tauSeries, hSeries, makeDD, ddSetup, ddGet, get RE() { return RE; }, get IM() { return IM; } },
   };
 }));

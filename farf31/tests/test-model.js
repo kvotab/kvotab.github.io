@@ -450,16 +450,15 @@ for (const [name, rec] of Object.entries(mp.cases)) if (!CASES[name] && rec.inpu
 const refDir = process.env.FARF31_REF || path.join(os.homedir(), 'Downloads', 'Farf31-SKB-new', 'reference-cases');
 
 console.log('\n--- made-up cases against the 40-digit solution ---');
-let totalMs = 0;
+let work = 0;
 for (const [name, c0] of Object.entries(CASES)) {
   const mref = mp.cases[name];
   const c = JSON.parse(JSON.stringify(c0));
   const evalTimes = [];
   for (const vals of Object.values(mref.outputs)) for (const [t] of vals) evalTimes.push(t);
   c.settings = { evalTimes, allResponses: true };
-  const t0 = Date.now();
   const res = M.run(c);
-  if (['single', 'pulse', 'elem', 'chain'].includes(name)) totalMs += Date.now() - t0;
+  if (['single', 'pulse', 'elem', 'chain'].includes(name)) work += res.timing.evaluations;
   const tail = name.startsWith('tail-');
   let off = 0;
   for (const [nuc, vals] of Object.entries(mref.outputs)) {
@@ -498,7 +497,8 @@ for (const [name, c0] of Object.entries(CASES)) {
   }
   check(`${name}: the de Hoog check agrees`, res.check.worst < 1e-5, res.check.worst.toExponential(2));
 }
-check('the four reference cases in well under a second together', totalMs < 1500, `${totalMs} ms`);
+// the work is what is limited, not the time, which is the computer's: 60 000 is well under a second
+check('the four reference cases take at most 60 000 evaluations of the transform together', work < 6e4, `${work}`);
 
 /* ======================================================================
    3b. Robustness: the real axis next to a singularity, the mass balance,
@@ -593,9 +593,7 @@ console.log('\n--- the real axis, the mass balance, high Peclet numbers ---');
   for (const [label, c0] of Object.entries(HARD)) {
     const c = Object.assign({ series: { [c0.nuclides[0].name]: [[0, 1], [1, 1]] }, settings: { tEnd: 1e13 } }, c0);
     c.params = Object.assign({ rho: 2700 }, c.params);
-    const t0 = Date.now();
     const res = M.run(c);
-    const ms = Date.now() - t0;
     let worstBal = 0;
     for (const r of res.responses) if (r.T0 > 1e-30) worstBal = Math.max(worstBal, Math.abs(r.integral - r.expected) / r.T0);
     below(`${label}: every response carries what leaves the tube`, worstBal, 1e-6);
@@ -614,7 +612,7 @@ console.log('\n--- the real axis, the mass balance, high Peclet numbers ---');
     }
     below(`  its responses against de Hoog with ${mH} terms, above 1e-4 of each peak`, worst, 1e-7);
     check(`  and the run's own check against de Hoog`, res.check.worst < 1e-5, res.check.worst.toExponential(2));
-    check(`  in a few seconds at most`, ms < 8000, `${ms} ms`);
+    check(`  with at most 30 000 evaluations of the transform`, res.timing.evaluations < 3e4, `${res.timing.evaluations}`);
   }
 }
 
@@ -970,9 +968,7 @@ function subordination(p, n, t, alone) {
   // The same tube at Pe 1e6: the run once took two and a half minutes and
   // missed its mass balance by 6 %.
   const p = { tw: 100, Pe: 1e6, aw: 0.2, eps: 0.005, x0: 1, rho: 2700 }, n = { name: 'X', thalf: 1e6, kd: 0, de: 1e-5 };
-  const t0 = Date.now();
   const res = M.run({ params: p, nuclides: [Object.assign({ source: true }, n)], series: { X: [[0, 1], [1, 1]] }, settings: { check: false } });
-  const ms = Date.now() - t0;
   const r = res.responses[0];
   let w = 0;
   for (const t of [100, 100.1, 100.3, 101, 105, 110]) {
@@ -980,8 +976,8 @@ function subordination(p, n, t, alone) {
     const tq = r.t[q], v = subordination(p, n, tq, true)[0];
     w = Math.max(w, Math.abs(r.h[q] - v) / r.peak);
   }
-  check('the same tube at Pe 1e6: in a few seconds at most, with its mass balance', ms < 8000 && res.balance.failed.length === 0 && Math.abs(r.integral - r.expected) / r.T0 < 1e-9,
-    `${ms} ms; integral against what leaves by the last time ${(Math.abs(r.integral - r.expected) / r.T0).toExponential(1)} of T(0); ${JSON.stringify(r.shared)}`);
+  check('the same tube at Pe 1e6: with at most 700 000 evaluations, and its mass balance', res.timing.evaluations < 7e5 && res.balance.failed.length === 0 && Math.abs(r.integral - r.expected) / r.T0 < 1e-9,
+    `${res.timing.evaluations}; integral against what leaves by the last time ${(Math.abs(r.integral - r.expected) / r.T0).toExponential(1)} of T(0); ${JSON.stringify(r.shared)}`);
   below('  its response near the front against the subordination integral, over the peak', w, 1e-12);
 }
 
@@ -1143,4 +1139,4 @@ console.log('\n--- files ---');
 }
 
 console.log(`\n${checks - failures.length} of ${checks} checks passed${failures.length ? `; FAILED: ${failures.join('; ')}` : ''}.`);
-process.exit(failures.length ? 1 : 0);
+process.exitCode = failures.length ? 1 : 0;

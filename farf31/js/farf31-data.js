@@ -10,6 +10,10 @@
    from any safety assessment. Ka, the sorption on the fracture surfaces, is
    the page's addition (0 where it is left out).
 
+   A nuclide that is not among these, and the chain it starts, are looked up
+   in the decay data of ICRP Publication 107 (resources/js/rndecaydata.js,
+   which the page fetches when it is first asked for one): indexOf, chain.
+
    ONE GLOBAL: Farf31Data.
    ========================================================================== */
 (function (root, factory) {
@@ -113,5 +117,51 @@
     return k ? HALF_LIFE[k] : null;
   }
 
-  return { HALF_LIFE, PRESETS, EXAMPLES, halfLife };
+  /* ----------------------------------------------------------------------
+     The decay data
+     ---------------------------------------------------------------------- */
+
+  const plain = (name) => String(name).trim().replace(/[-\s]/g, '').toLowerCase();
+  /** The records of rndecaydata.js by the nuclides' names, "U-238" and "u238" alike. */
+  const indexOf = (records) => new Map(records.map((r) => [plain(r.name), r]));
+  /** A nuclide of the decay data: { name: 'U238', thalf (a, Infinity when stable) }, or null. */
+  function nuclide(index, name) {
+    const r = index.get(plain(name));
+    return r ? { name: r.name.replace('-', ''), thalf: r.Halflife_y > 0 ? r.Halflife_y : Infinity } : null;
+  }
+
+  /**
+   * The chain a nuclide starts, as FARF31 takes one: without branches. At
+   * every decay the daughter that most of it becomes is followed; members
+   * that live shorter than `shortest` years are left out, but for the first.
+   *
+   * @param {Map} index  of indexOf
+   * @param {string} name
+   * @param {number} shortest  years
+   * @returns {?{rows: Array<{name, thalf}>, left: Array<{name, thalf}>, end: ?string, notes: string[]}}
+   *   `end` the stable nuclide it ends in; `notes` where some of a member goes
+   *   another way than the one followed, and that matters
+   */
+  function chain(index, name, shortest) {
+    if (!nuclide(index, name)) return null;
+    const daughters = (r) => (r && r.Progenies ? r.Progenies : []).filter((p) => p.br > 0);   // the data has them by how much, most first
+    const onward = (r) => { const p = daughters(r).find((q) => q.name !== 'SF'); return p ? { ...p, r: index.get(plain(p.name)) || null } : null; };
+    // the next member that is kept on the way from a daughter, or the end of it
+    const kept = (r, last) => { let at = r, end = last; for (let q = 0; at && q < 40; q++) { if (at.Halflife_y >= shortest) return at.name; end = at.name; const p = onward(at); if (!p) return end; end = p.name; at = p.r; } return end; };
+    const rows = [], left = [], notes = [];
+    let r = index.get(plain(name)), end = null;
+    for (let q = 0; r && q < 40; q++) {
+      const here = nuclide(index, r.name), next = onward(r);
+      if (here.thalf === Infinity && rows.length) { end = here.name; break; }
+      (rows.length && here.thalf < shortest ? left : rows).push(here);
+      if (!next) break;
+      const way = kept(next.r, next.name), other = daughters(r).filter((p) => p.name !== next.name && p.br >= 0.001 && (p.name === 'SF' || kept(index.get(plain(p.name)), p.name) !== way));
+      const share = (x) => `${Number((100 * x).toPrecision(3))} %`;
+      if (other.length) notes.push(`Of ${here.name}, ${other.map((p) => (p.name === 'SF' ? `${share(p.br)} fissions` : `${share(p.br)} becomes ${p.name.replace('-', '')}`)).join(' and ')}: here all of it becomes ${way.replace('-', '')}.`);
+      r = next.r;
+    }
+    return { rows, left, end, notes };
+  }
+
+  return { HALF_LIFE, PRESETS, EXAMPLES, halfLife, indexOf, nuclide, chain };
 }));

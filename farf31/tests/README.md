@@ -1,20 +1,54 @@
 # Tests for FARF31.html
 
-Two of them. `test-model.js` is the calculation and the file formats and needs
-only Node; `test-ui.py` is the page in headless Chrome.
+Three of them. `test-model.js` is the calculation and FARF31's own files, and
+`test-rules.js` the rest of what the page does that has no page in it: numbers
+as people write them, cases, tables, what is read off a run, studies of many
+runs. Both need only Node. `test-ui.py` is the page itself, in headless Chrome or
+in Safari's engine.
 
     node farf31/tests/test-model.js [--verbose]
-    F31_HTTP_PORT=8794 F31_CDP_PORT=9294 python3 farf31/tests/test-ui.py
+    node farf31/tests/test-rules.js [--verbose] [text case …]
+    python3 farf31/tests/test-ui.py [typing files …]
 
-Both exit 0 when every check passes. For the browser test, serve the repository
-and start Chrome first (check the ports with `lsof -nP -iTCP:<port> -sTCP:LISTEN`;
-other sessions use them too, and a server that fails to start looks like one
-that works):
+Each exits with 0 when every check passes. The names pick parts, which stand on
+their own.
+
+## The server and the browser
+
+The browser test is written with `websockets`, and drives a browser that is
+started first, with a page that a server gives it. Check the ports with
+`lsof -nP -iTCP:<port> -sTCP:LISTEN`: other tests use them too, and a server
+that fails to start looks like one that works.
 
     python3 resources/tests/serve.py 8794
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
-      --headless=new --remote-debugging-port=9294 --no-first-run \
+      --headless=new --remote-debugging-port=9294 --no-first-run --mute-audio \
       --user-data-dir=/tmp/f31test --disable-gpu about:blank
+
+| Set | to have |
+|---|---|
+| `F31_HTTP_PORT`, `F31_CDP_PORT` | other ports than 8794 and 9294 |
+| `F31_PATH` | the page from a folder of what is served, such as `copy/` |
+| `F31_TABS` | so many parts at the same time (4) |
+| `F31_WAIT` | so many seconds for a thing to come about before it has failed (30) |
+| `F31_QUIET` | only what failed, and how many passed of each part |
+| `FARF31_REF` | the original's cases from another folder (see below) |
+
+A library that the page has from a CDN is fetched the first time and kept among
+the system's temporary files (`farf31-libraries`); the page's own integrity
+attribute has the browser check it.
+
+### In Safari's engine
+
+    python3 rb/tests/webkit.py 9296        # where Chrome's port would be; needs a Mac
+    F31_CDP_PORT=9296 python3 farf31/tests/test-ui.py
+
+`rb/tests/webkit.py` does what the test asks of Chrome with pages of WebKit that
+nobody sees (`rb/tests/README.md`). They share one store, so the parts run one by
+one there; two of them on ports of their own do half each. It has no paper, no
+fingers and no way to keep a file from the page, so `paper` looks at nothing,
+`alone` leaves out the page without its chart library, and `phone` presses where
+a finger would touch.
 
 ## What test-model.js checks, and against what
 
@@ -140,10 +174,15 @@ edge.**
   10^-6 before).
 - The same tube without the matrix: the response reaches back to 10^-12 of
   the peak and follows the inverse Gaussian there to 10^-10.
-- The same tube at Pe 10^6: in a few seconds at most (it took two and a
-  half minutes and missed its mass balance by 6 %), the mass balance to
-  10^-9, and the response near the front against the subordination
-  integral to 10^-12 of the peak.
+- The same tube at Pe 10^6 (it took two and a half minutes and missed its
+  mass balance by 6 %): the mass balance to 10^-9, and the response near
+  the front against the subordination integral to 10^-12 of the peak.
+
+**The work, not the time.** How long a case takes depends on what else the
+computer does, so what is limited is the number of evaluations of the
+transform, which the model counts itself: 60 000 for the four 40-digit cases
+together (at present 30 000), 30 000 for each sharp front (13 000 at most), and
+700 000 for the tube at Pe 10^6 (340 000).
 
 **The original program's outputs.** When the reference cases are on the
 machine (`$FARF31_REF`, default `~/Downloads/Farf31-SKB-new/reference-cases`;
@@ -162,33 +201,64 @@ original's layout (header lines, E12.6 and E20.4 columns); the Bq/a conversion
 with FARF31's constants (N_A = 6.022045·10^23, a year of 365.2422 days, found
 by fitting the reference outputs' Bq/a over mol/a to seven digits); the shapes;
 every built-in example runs; a negative travel time gives an empty output.
+Releases in tables, and what kind of file a file is, are in `test-rules.js`.
+
+## What test-rules.js checks, and against what
+
+What it holds the page to are closed forms, numbers that can be worked out by
+hand, the tabulated normal distribution, and the page's own full run.
+
+| Part | |
+|---|---|
+| `text` | Numbers with decimal commas and points, spaces and commas between thousands, `1.0D-6`, `3·10⁻⁶`; what cannot be read is refused, not guessed at. Units after a number and in a heading (years, m²/s to m²/a, %, L/kg, g/cm³, Bq, g and mol per year or second). Tables with tabs, semicolons, commas or spaces between, headings and comments; lists and ranges of times. |
+| `case` | A case from anything (words for numbers, missing nuclides, unknown settings) is one that can run. A nuclide renamed takes its release with it, one taken out or moved leaves the other chains whole, a value of an element holds for all its nuclides, a chain is cut where the case has its nuclide already. What looks like a slip is remarked on (a diffusivity per second, a porosity in per cent, a K_d in L/kg, a half-life that is not the nuclide's, a chain the wrong way round), and the examples have none. Undo and redo; a case through a link and back, and links cut short, spoilt or made to fill the memory. |
+| `cells` | Cells of a spreadsheet pasted into the table of the nuclides: down from a field, rows added by their names, a heading that says which column is which and in what unit, and what is refused, with its row, and nothing taken then. |
+| `tables` | A release as a table: which column goes to which nuclide in which unit, what is left out and said, and eleven that are refused with the line and the reason. What kind of file a file is, from its name and what is in it. |
+| `files` | `in.dat`, `in.par`, `in.ts`, the `.prm` and FARF31's two output files: decimal commas in them, what is refused with its line, what is only remarked on, and that every digit of a number is kept on the way out and in. |
+| `shapes` | An exponential decline as points on straight lines: the curve and its amount within 10^-4, for half-times from far shorter to far longer than the time it lasts. A run's times rise, with none twice; an end before anything leaves is said, and is no fault of the inversion. |
+| `results` | The sum over the nuclides and its peak between two times, doses with factors for some, amounts under straight lines; what leaves as each nuclide as a release into the next tube, within 10^-3 of the curve and of the amount; CSV, `out.ts` and `out.response` read back; releases at times of one's own, computed and not read off between others. |
+| `lean` | The run that a study makes many of, which leaves out what a study does not show, against the full run for four examples: peaks and releases to 10^-12, amounts to 2·10^-4. |
+| `vary` | What can be varied, and what follows from it (F = t_w a_w, whichever two are given); the normal distribution and its inverse to 10^-12, and each distribution where its share is known; Latin hypercube with one draw in each part of the range, the same for the same seed; the table of tubes, its headings, logarithms and units; percentiles, with weights and without; rank correlation. |
+| `decay` | A nuclide's chain from the site's decay data, longest-lived members, branches left out and said; the ready-made chains are in the data in that order. |
 
 ## What test-ui.py checks
 
-That a first visit runs the default example in the worker without a script
-error; the build stamp at the foot of Help; FARF31's in.dat, in.par, in.ts and a
-casename31.prm dropped together by a trusted drag and drop
-(`Input.dispatchDragEvent`) become the case and run, and the worker's result
-equals the model run on the page; the release and response plots, the table,
-the CSV, out.ts, out.response, in.dat/in.par/in.ts and the case file (downloads
-captured by stubbing `URL.createObjectURL`); the page's own out.ts dropped back
-compares to its rounding; a Kd edit on one uranium isotope moves the other,
-and so does a K_a edit, which shows in the side panel, the Summary's R_f column
-and the KA_ lines of the in.par written; a bad series line is refused; a shape
-builds a series, and on a log rate axis that pulse, drawn as a release into the tube, is inside the axis with its steps to zero running off the bottom, and a release from t = 0 on log time is drawn from the chart's left edge (on the Input tab too, with no marker there); the (i) panel opens and closes; an example loads from the
-select; the tail case `tail-30-1` dropped as a case file runs to its release
-(its step input once gave zeros), without a warning, and the Summary shows its
-response carrying what leaves the tube by its last time. With the reference cases present, the chain case dropped on the page
-gives the 40-digit solution at the original's times, and `chain-dense` dropped
-with its out.ts is compared nuclide by nuclide and reproduces it.
+That what is typed, pressed, dropped and chosen reaches the calculation, and that
+what the calculation gives is what the page shows and hands out, with real keys,
+a real mouse and files let go over the page. Every part also ends with no script
+error, nothing of the page's in the console, and none of the browser's own boxes.
 
-Two things the browser test learned: the (i) panel slides in for 140 ms, so a
-click on its × straight after opening misses; and out.ts rounds times as well
-as rates to seven digits, which moves a rate on a rising edge by a few 10^-6.
-Close panels with clicks, not a CDP Escape (headless Chrome 153 can hang).
+| Part | |
+|---|---|
+| `visit` | The example runs in the worker; every tab opens and draws, by the mouse and the keys; every (i) opens, has a text and a place in the Help; no two ids alike, a name on every field. |
+| `theme` | Both themes, changed under the page: the charts, the table's swatches, and a contrast of 4.5 or more everywhere. |
+| `files`, `reading` | FARF31's four files dropped together become the case, and are written again; the CSV, `out.ts`, `out.response`, the workbook, pictures and the link hold the run's own numbers, and are read again. Releases from tables, workbooks and an `out.ts`; files that will not do are refused with the reason, and nothing of the case is changed. |
+| `typing` | Numbers as people write them; wrong ones, which stay in their field with the reason; what is pressed right after the typing, which must not be lost; undo and redo; runs as the case changes, stopped, or by the button only. |
+| `chains`, `series` | Nuclides added, named, moved, taken out and pasted; the box that looks up a chain; what enters the tube, typed, in other units, from a table, by shapes, and from the tube before. |
+| `release`, `tables` | Units, amounts and shares, the sum, a line across, a time to read at, the run before, zooming; the table at times of one's own; the Summary of the run, not of the fields of now. |
+| `compare`, `held` | Runs kept, named, hidden, taken out and brought back; what differs between them; kept with the page and run again; a file held against them, read again, hidden, and what is drawn as amounts and as a share. |
+| `one_input`, `each_input`, `random_inputs`, `tubes`, `together`, `stopped` | The studies of the Variations tab, each run of which is the run that the case gives by itself; the highest of all tubes together and of a mean, against whole runs; stopped on the way; a case that gives nothing. |
+| `keeping`, `stores`, `alone` | The page opened again; links, whole and damaged; a browser's store with something else in it, or with no room; no workers, no worker script, no chart library. |
+| `runs`, `answers`, `unready` | A run overtaken by the case, failed, stopped or taking its time; a worker's answer that comes late, never, or from one that was stopped; changes on each other's heels; what a run says for itself; a case the model cannot calculate; many runs of which some do not end; the workers given back. |
+| `fields`, `rows`, `dialog`, `shapes` | Each field of the settings, each cell of the nuclides, the box for a chain and each shape of a release: what it takes and refuses, what stands beside it, the keys in it. |
+| `axes`, `lines`, `rings`, `hues`, `details` | The charts looked at closely: what they span and the marks along them, which lines there are, files drawn beside them, the colour that a nuclide keeps, the label under the pointer, odd cases of all of these. |
+| `menus`, `copying`, `room`, `mixed` | The menus by the mouse and the keys, on every tab; a clipboard that refuses, the names and kinds of files, pictures; a browser's store with little room; files to compare with while runs come and go. |
+| `help` | Its sections, its search, the links to it, and that it tells of the page as it is. |
+| `phone`, `widths`, `paper` | A phone from 390 down to 320 px, upright and on its side; windows of other widths, the edge of the settings, and nothing left to move once a tab is drawn; every tab on paper, from the dark theme too. |
+| `tail`, `reference` | The tail case `tail-30-1` runs to its release (its step input once gave zeros) and holds to its mass balance. With the reference cases at hand, `chain` gives the 40-digit solution at the original's own times, and `chain-dense` dropped with its `out.ts` is compared nuclide by nuclide and reproduces it. |
 
-A section heading's (i) is in a slot before its `<details>`, not in the
-summary, since Chrome reports any control inside a `<summary>` (`An
-interactive element was found within a <summary> element`). The test checks
-that no control is inside one and that each heading's (i) is centred on its
-line, at its end.
+What it has learned, for whoever adds to it:
+
+- `browser.py` asks the page until a thing is so; nothing is given a length of
+  time to happen in. The thing asked for must not be true before the act.
+- A chart follows its window after a moment: ask until it does.
+- `out.ts` rounds times as well as rates to seven digits, which moves a rate on
+  a rising edge by a few 10^-6.
+- Safari counts a scroll bar that has just come under a table one layout late,
+  so that what follows lies over the bar and moves away under a press. The page
+  has that layout at once, which `widths` checks; only where scroll bars take
+  room is there something to see.
+- A section heading's (i) is in a slot before its `<details>`, not in the
+  summary: Chrome reports any control inside a `<summary>`.
+- To see whether a check can fail, spoil a copy of the page and give
+  `F31_PATH` its folder.
