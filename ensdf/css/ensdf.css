@@ -314,10 +314,11 @@
 /* The handle takes no room of its own, so the chart runs up to the panel:
    it lies over the panel's edge, a few pixels to each side of it, and shows
    its line only when pointed at, dragged or focused. */
-.nz-resize { cursor: col-resize; display: flex; justify-content: center; position: relative; z-index: 3; width: 9px; margin: 0 -5px 0 -4px; }
+.nz-resize { cursor: col-resize; touch-action: none; display: flex; justify-content: center; position: relative; z-index: 3; width: 9px; margin: 0 -5px 0 -4px; }
 .nz-resize::after { content: ''; width: 3px; border-radius: 2px; transition: background 0.15s; }
 .nz-resize:hover::after, .nz-resize.active::after, .nz-resize:focus-visible::after { background: var(--color-kvot-accent); }
 .nz-resize:focus-visible { outline: none; }
+@media (pointer: coarse) { .nz-resize::before { content: ''; position: absolute; inset: max(48px, var(--nz-tabrow, 0px)) -8px 0; } } /* room for a finger, under the rows of tabs */
 
 .nz-panel {
   display: flex;

@@ -365,10 +365,23 @@
 
     _wireHandle() {
       const hd = this.handle;
-      let x0 = 0, w0 = 0;
-      const move = (ev) => { const w = Math.max(170, Math.min(520, w0 + ev.clientX - x0)); this.host.style.setProperty('--sm-side-w', `${w}px`); };
-      const up = () => { hd.classList.remove('active'); removeEventListener('mousemove', move); removeEventListener('mouseup', up); try { localStorage.setItem('smui.sideW', this.host.style.getPropertyValue('--sm-side-w')); } catch (e) { /* ignore */ } };
-      hd.addEventListener('mousedown', (ev) => { ev.preventDefault(); x0 = ev.clientX; w0 = this.side.getBoundingClientRect().width; hd.classList.add('active'); addEventListener('mousemove', move); addEventListener('mouseup', up); });
+      let x0 = 0, y0 = 0, w0 = 0, moved = 0;
+      const move = (ev) => {
+        moved = Math.max(moved, Math.hypot(ev.clientX - x0, ev.clientY - y0));
+        this.host.style.setProperty('--sm-side-w', `${Math.max(170, Math.min(520, w0 + ev.clientX - x0))}px`);
+      };
+      const up = () => { hd.classList.remove('active'); for (const [type, on] of [['pointermove', move], ['pointerup', up], ['pointercancel', up]]) hd.removeEventListener(type, on); try { localStorage.setItem('smui.sideW', this.host.style.getPropertyValue('--sm-side-w')); } catch (e) { /* ignore */ } };
+      hd.addEventListener('mousedown', (ev) => ev.preventDefault());         // no text is marked on the way
+      hd.addEventListener('pointerdown', (ev) => {
+        if (ev.button !== 0) return;
+        x0 = ev.clientX; y0 = ev.clientY; w0 = this.side.getBoundingClientRect().width; moved = 0;
+        hd.classList.add('active');
+        try { hd.setPointerCapture(ev.pointerId); } catch (e) { /* a synthetic event has no pointer to capture */ }
+        for (const [type, on] of [['pointermove', move], ['pointerup', up], ['pointercancel', up]]) hd.addEventListener(type, on);
+      });
+      // where nothing scrolls, a finger that has gone a short way has tapped as well, and
+      // the tap presses what is nearest: not when it has moved the edge
+      hd.addEventListener('touchend', (ev) => { if (moved > 3 && ev.cancelable) ev.preventDefault(); });
       hd.addEventListener('keydown', (ev) => {
         if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
         ev.preventDefault();

@@ -547,15 +547,22 @@
 
   function setupResize() {
     const handle = $('nzResize');
-    let start = null;
+    let start = null, moved = 0;
     handle.addEventListener('pointerdown', (ev) => {
-      start = { x: ev.clientX, w: $('nzPanel').getBoundingClientRect().width };
+      if (ev.button) return;
+      moved = 0;
+      start = { x: ev.clientX, y: ev.clientY, w: $('nzPanel').getBoundingClientRect().width };
       handle.setPointerCapture(ev.pointerId);
       handle.classList.add('active');
     });
     handle.addEventListener('pointermove', (ev) => {
-      if (start) setPanelWidth(start.w - (ev.clientX - start.x));
+      if (!start) return;
+      moved = Math.max(moved, Math.hypot(ev.clientX - start.x, ev.clientY - start.y));
+      setPanelWidth(start.w - (ev.clientX - start.x));
     });
+    /* Where nothing scrolls, a finger that has gone a short way has tapped as well, and the tap
+       presses what is nearest: not when it has moved the edge. */
+    handle.addEventListener('touchend', (ev) => { if (moved > 3 && ev.cancelable) ev.preventDefault(); });
     const end = () => { if (start) { start = null; handle.classList.remove('active'); saveState(); } };
     handle.addEventListener('pointerup', end);
     handle.addEventListener('pointercancel', end);
@@ -623,7 +630,7 @@
     let tabRow = 0;
     new ResizeObserver(() => {
       if (tabRow) return;
-      tabRow = requestAnimationFrame(() => { tabRow = 0; $('nzPanel').style.setProperty('--nz-tabrow', `${viewRow.getBoundingClientRect().height}px`); });
+      tabRow = requestAnimationFrame(() => { tabRow = 0; $('nz').style.setProperty('--nz-tabrow', `${viewRow.getBoundingClientRect().height}px`); });
     }).observe(viewRow);
     setupChainView();
     setView(state.view);

@@ -322,12 +322,19 @@ function wireFrame() {
   divider.setAttribute('aria-valuemin', String(limits[0]));
   divider.setAttribute('aria-valuemax', String(limits[1]));
   let width = setWidth(keepRead('side', 330));
+  let moved = 0;
   divider.addEventListener('pointerdown', event => {
+    if (event.button) return;
     event.preventDefault();
     divider.setPointerCapture(event.pointerId);
     divider.classList.add('active');
-    const left = app.getBoundingClientRect().left;
-    const move = moved => { width = setWidth(moved.clientX - left); };
+    /* From where it is held: the edge does not jump to the pointer. */
+    const from = width - event.clientX;
+    moved = 0;
+    const move = to => {
+      moved = Math.max(moved, Math.hypot(to.clientX - event.clientX, to.clientY - event.clientY));
+      width = setWidth(from + to.clientX);
+    };
     const stop = () => {
       divider.classList.remove('active');
       divider.removeEventListener('pointermove', move);
@@ -337,6 +344,9 @@ function wireFrame() {
     divider.addEventListener('pointerup', stop, { once: true });
     divider.addEventListener('pointercancel', stop, { once: true });
   });
+  /* Where nothing scrolls, a finger that has gone a short way has tapped as well, and the tap
+     presses what is nearest: not when it has moved the edge. */
+  divider.addEventListener('touchend', event => { if (moved > 3 && event.cancelable) event.preventDefault(); });
   divider.addEventListener('keydown', event => {
     const by = { ArrowLeft: -16, ArrowRight: 16 }[event.key];
     if (!by) return;

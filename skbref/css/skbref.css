@@ -52,6 +52,7 @@
 .sr-resize::after { content: ''; width: 3px; border-radius: 2px; transition: background 0.15s; }
 .sr-resize:hover::after, .sr-resize.active::after, .sr-resize:focus-visible::after { background: var(--color-kvot-accent); }
 .sr-resize:focus-visible { outline: none; }
+@media (pointer: coarse) { .sr-resize::before { content: ''; position: absolute; inset: 48px -8px 0; } } /* room for a finger, under the row of tabs */
 
 /* ---- a folding section -------------------------------------------------- */
 .sr-sec { margin: 0 0 4px; }

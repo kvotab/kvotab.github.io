@@ -1,11 +1,12 @@
 """The edge between a page's settings and its work area, dragged by a finger.
 
-Seven tool pages have their settings in a panel at the left, and the edge
-between the panel and the rest is dragged to make it wider or narrower. By a
+Ten tool pages have a panel at one side, most of them with the settings at the
+left, and the edge between the panel and the rest is dragged to make it wider
+or narrower. By a
 mouse that always worked. A finger that moves on a page is taken to scroll it,
 though, and what it was dragging is taken away from it after a few pixels
 (pointercancel), unless the thing dragged says that it is not for scrolling
-(touch-action: none). The edges did not say so until 2026-12-23, and by a
+(touch-action: none). The edges did not say so until 2026-12-23 and 24, and by a
 finger they moved a few pixels and stopped. For each page, with real touches on
 a page as large as a tablet on its side:
 
@@ -37,8 +38,8 @@ menu in which its release is lost, does not take hold of it.
 rtm.html has a second edge, over the area with its Run button, which goes up
 and down. It is held to the same, and is there on a phone as well.
 
-(ensdf.html, facsimile.html, skbref.html and smui.html have edges of their own
-making, which are not tried here.)
+(facsimile.html has an edge of its own making, which is not tried here, and
+smui.html has more of them between the parts of its work area.)
 
 Serve the repository and start headless Chrome (the recipe is in README.md),
 by default on ports 8765 and 9222; SITE_HTTP_PORT and SITE_CDP_PORT choose
@@ -60,10 +61,16 @@ PAGES = {
     'SimpleFunctions': [('#sfResize', '#sfSide', 'right')],
     'distributions': [('#dsResize', '#dsSide', 'right')],
     'dose_coefficients': [('#dcResize', '#dcSide', 'right')],
+    'ensdf': [('#nzResize', '#nzPanel', 'left')],
     'erosion_corrosion': [('#ecResize', '#ecSide', 'right')],
     'rtm': [('#rtmResize', '#rtmSide', 'right'), ('#rtmFootResize', '#rtmSideFoot', 'up')],
+    'skbref': [('#side-resize', '.sr-side', 'right')],
+    'smui': [('.sm-handle', '.sm-side', 'right')],
     'zoterify': [('#zfResize', '.zf-side', 'right')],
 }
+NEAR = {'smui': 9}  # how far from its middle an edge can be taken hold of, where that is not 11 px
+# What the work area shows once something is open in it, where that brings buttons beside the edge: how it is opened, and what has come then.
+OPENED = {'smui': ("document.querySelector('.sm-exitem').click()", "!!document.querySelector('.sm-gridbar')")}
 
 FIRST = r"""(() => {
   window.__errors = [];
@@ -74,7 +81,7 @@ FIRST = r"""(() => {
   window.__taken = 0;
   const add = EventTarget.prototype.addEventListener;
   EventTarget.prototype.addEventListener = function (type, ...rest) {
-    if (type === 'pointerdown' && this instanceof Element && this.id) window.__works.add('#' + this.id);
+    if (type === 'pointerdown' && this instanceof Element) window.__works.add(this);
     return add.call(this, type, ...rest);
   };
   addEventListener('pointercancel', () => { window.__taken += 1; }, true);
@@ -169,9 +176,9 @@ class Page:
         await self.call('Page.navigate', {'url': 'about:blank'})
         await self.settle('location.href', 'about:blank')
         await self.call('Page.navigate', {'url': f'http://127.0.0.1:{HTTP}/{self.name}.html'})
-        ready = f"document.readyState === 'complete' && {json.dumps([e for e, _, _ in edges])}.every((e) => window.__works?.has(e))"
+        ready = f"document.readyState === 'complete' && {json.dumps([e for e, _, _ in edges])}.every((e) => window.__works?.has(document.querySelector(e)))"
         if await self.settle(ready, True) is not True:
-            raise RuntimeError(f'the page or its edge never came: {await self.ev("[document.readyState, [...(window.__works || [])].join()]")}')
+            raise RuntimeError(f'the page or its edge never came: {await self.ev("[document.readyState, [...(window.__works || [])].map((e) => e.id || e.className).join()]")}')
         await self.frames(4)
 
     async def box(self, selector):
@@ -214,7 +221,7 @@ async def run(page, edges):
     left = {}
     for edge, panel, way in edges:
         which = 'the edge' if len(edges) == 1 else f'the edge {edge}'
-        up = way == 'up'
+        up, out = way == 'up', -1 if way == 'left' else 1
         size = f"Math.round(10 * document.querySelector({json.dumps(panel)}).getBoundingClientRect().{'height' if up else 'width'}) / 10"
 
         async def drag(beside, by, wander):
@@ -222,12 +229,12 @@ async def run(page, edges):
             l, t, r, b = await page.box(edge)
             x, y = ((l + r) / 2, (t + b) / 2 + beside) if up else ((l + r) / 2 + beside, (t + b) / 2)
             on, was, taken = await page.ev(f'document.elementFromPoint({x}, {y}).matches({json.dumps(edge)})'), await page.ev(size), await page.ev('window.__taken')
-            await (page.finger(x, y, wander, -by) if up else page.finger(x, y, by, wander))
+            await (page.finger(x, y, wander, -by) if up else page.finger(x, y, out * by, wander))
             now = await page.settle(size, was + by, 3)
             return [on, round(now - was), await page.ev('window.__taken') - taken]
 
         await page.ev("window.__tapped.click.length = window.__tapped.dblclick.length = 0")
-        page.check(f'{which} goes along with a finger a short way too, begun beside it', await drag(6 if up else -11, 10, 0), [True, 10, 0])
+        page.check(f'{which} goes along with a finger a short way too, begun beside it', await drag(6 if up else -NEAR.get(page.name, 11), 10, 0), [True, 10, 0])
         page.check('and that was no tap, which would press what is nearest', await page.ev('window.__tapped.click'), [])
         l, t, r, b = await page.box(edge)
         await page.two_taps((l + r) / 2, (t + b) / 2)
@@ -236,23 +243,32 @@ async def run(page, edges):
         page.check(f'and back, also where the finger wanders', await drag(0, -30, 45), [True, -30, 0])
         # Beside it: a finger needs some 24 px, so 11 px to either side of the middle. (Chrome gives a touch to the nearest thing that can be used, Safari to
         # what is under it: so what is under it is asked for as well.) The one that goes up and down has buttons 9 px under it.
-        for where, beside in (('above', -10), ('below', 6)) if up else (('to the left of', -11), ('to the right of', 11)):
+        # In smui.html fields and buttons begin 7 px from the edge, so there is less room.
+        near = NEAR.get(page.name, 11)
+        for where, beside in (('above', -10), ('below', 6)) if up else (('to the left of', -near), ('to the right of', near)):
             page.check(f'taken hold of {where} it, it goes as far as the finger, and does not jump to it', await drag(beside, 20, 12), [True, 20, 0])
         page.check(f'{which} lies over nothing that can be pressed', await page.ev(f"window.__covered({json.dumps(edge)}, '{panel if up else 'body'}')"), [])
         left[size] = await page.ev(size)
+    if page.name in OPENED:
+        how, come = OPENED[page.name]
+        await page.ev(how)
+        page.check('something is opened', await page.settle(come, True), True)
+        await page.frames(4)
+        page.check('and the edge lies over nothing that can be pressed there either', await page.ev(f"window.__covered({json.dumps(edges[0][0])}, 'body')"), [])
     page.check('nothing was scrolled, and nothing is wider than the window', await page.ev('[scrollX, scrollY, document.documentElement.scrollWidth <= innerWidth]'), [0, 0, True])
     for width in left.values():  # (a page may keep what has changed half a second later)
         await page.settle(f"Object.values(localStorage).some((kept) => kept.includes('{round(width)}'))", True, 5)
     await page.load(edges)
     page.check('at the next visit it is as it was left', [await page.settle(s, w, 5) for s, w in left.items()], list(left.values()))
     await page.size(844, 390, True)
-    edge, panel, _ = edges[0]
-    if await page.ev(f'document.querySelector({json.dumps(edge)}).getClientRects().length'):  # (rtm.html has its panel above the rest there)
+    edge, panel, way = edges[0]
+    if await page.ev(f'document.querySelector({json.dumps(edge)}).getClientRects().length'):  # (rtm.html and SimpleFunctions.html have the panel above the rest there)
         size = f"Math.round(10 * document.querySelector({json.dumps(panel)}).getBoundingClientRect().width) / 10"
         l, t, r, b = await page.box(edge)
         was, taken = await page.ev(size), await page.ev('window.__taken')
-        await page.finger((l + r) / 2, (t + b) / 2, -40, 25)
-        page.check('on a phone on its side it goes along too', [round(await page.settle(size, was - 40, 3) - was), await page.ev('window.__taken') - taken], [-40, 0])
+        by = -70 if way == 'left' else -40  # (ensdf.html's panel is first brought within what the phone has room for)
+        await page.finger((l + r) / 2, (t + b) / 2, -by if way == 'left' else by, 25)
+        page.check('on a phone on its side it goes along too', [round(await page.settle(size, was + by, 3) - was), await page.ev('window.__taken') - taken], [by, 0])
     await page.size(390, 844, True)
     page.check('an upright phone has no edge at the side', await page.settle(f"document.querySelector({json.dumps(edges[0][0])}).getClientRects().length", 0, 5), 0)
     for edge, panel, way in edges[1:]:
@@ -269,14 +285,14 @@ async def run(page, edges):
     await page.load(edges)
     for edge, panel, way in edges:
         which = 'the edge' if len(edges) == 1 else f'the edge {edge}'
-        up = way == 'up'
+        up, out = way == 'up', -1 if way == 'left' else 1
         size = f"Math.round(10 * document.querySelector({json.dumps(panel)}).getBoundingClientRect().{'height' if up else 'width'}) / 10"
         l, t, r, b = await page.box(edge)
         rim = [((l + r) / 2, (t + b) / 2 - 7), ((l + r) / 2, (t + b) / 2 + 7)] if up else [(l - 3, (t + b) / 2), (r + 3, (t + b) / 2)]
         page.check(f'for the mouse {which} takes no more room than its own: beside it lie the panel\'s scroll bar and what can be read there',
                    [await page.ev(f'document.elementFromPoint({x}, {y}).matches({json.dumps(edge)})') for x, y in rim], [False, False])
         x, y = ((l + r) / 2, (t + b) / 2 + 3) if up else (r - 1.5, (t + b) / 2)
-        to = lambda by: (x, y - by) if up else (x + by, y)
+        to = lambda by: (x, y - by) if up else (x + out * by, y)
         was = await page.ev(size)
         await page.mouse('mouseMoved', *to(0), held=0)
         await page.mouse('mousePressed', *to(0))

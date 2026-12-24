@@ -824,22 +824,24 @@ raised anywhere.
 
 ## test-chrome-drag-edges.py
 
-The edge between the settings and the work area, dragged by a finger and by
-the mouse, on FARF31, SimpleFunctions, distributions, dose_coefficients,
-erosion_corrosion, rtm and zoterify.
+The edge between the panel at the side and the work area, dragged by a finger
+and by the mouse, on FARF31, SimpleFunctions, distributions, dose_coefficients,
+ensdf, erosion_corrosion, rtm, skbref, smui and zoterify.
 
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-drag-edges.py
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 EDGE_PAGES=rtm,zoterify python3 test-chrome-drag-edges.py
 
 A finger that moves on a page is taken to scroll it, and what it was dragging
 is taken away from it (`pointercancel`), unless the thing says otherwise
-(`touch-action: none`). On six of the seven pages the edge did not, until
-2026-12-23: of 80 px that a finger went, it went 16 to 20.
+(`touch-action: none`). On seven of the ten pages the edge did not, until
+2026-12-23 and 24: of 80 px that a finger went, it went 16 to 20. smui's
+listened to a mouse only.
 
 Chrome is given real touches (`Input.dispatchTouchEvent`), on a page of
 1180 x 820. The edge goes as far as the finger, also where the finger wanders
 up or down, and nothing is taken away. It can be taken hold of 11 px to either
-side of its middle, moves from where it is held, and lies over no button, link
+side of its middle (on smui 9 px, where fields and buttons are nearer),
+moves from where it is held, and lies over no button, link
 or field, not even at its rim. The width is there at the next visit. On a phone
 on its side (844 x 390) it goes along too, and on an upright one there is no
 edge. By the mouse it takes no more room than its own (the panel's scroll bar is
@@ -858,7 +860,10 @@ Chrome gives a touch to the nearest thing that can be used, Safari to what is
 under the finger, so what is under it is asked for besides. The edge over
 rtm's Run button goes up and down, and is held to the same; on a phone it is no
 wider than for a mouse, since many a swipe through the list above it begins
-just there. 123 checks, in a minute or two.
+just there. 172 checks, in a minute or two. Start Chrome with
+`--disable-backgrounding-occluded-windows --disable-renderer-backgrounding`
+as well: the pages are tried three at a time, each in a window of its own, and
+one that Chrome takes to be hidden draws nothing, and the test waits in vain.
 
 ## test-sl-time.js, test-sl-data.js and test-sl-list.js
 

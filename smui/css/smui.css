@@ -161,9 +161,10 @@
   border-right: 1px solid var(--border-color);
   background: var(--bg-surface);
 }
-.sm-handle { cursor: col-resize; position: absolute; top: 0; bottom: 0; left: calc(var(--sm-side-w) - 4px); width: 7px; z-index: 6; }
+.sm-handle { cursor: col-resize; touch-action: none; position: absolute; top: 0; bottom: 0; left: calc(var(--sm-side-w) - 4px); width: 7px; z-index: 6; }
 .sm-handle::after { content: ''; position: absolute; inset: 0 2px; border-radius: 2px; transition: background 0.15s; }
 .sm-handle:hover::after, .sm-handle.active::after { background: var(--color-kvot-accent); }
+@media (pointer: coarse) { .sm-handle::before { content: ''; position: absolute; inset: 48px -7px 0 -6px; } } /* room for a finger, under the row of tabs and clear of the fields and buttons beside it */
 .sm-panel { display: flex; flex-direction: column; min-height: 0; border-bottom: 1px solid var(--border-color); }
 .sm-panel > h3 {
   display: flex;
