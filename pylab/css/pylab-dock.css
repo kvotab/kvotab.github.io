@@ -88,7 +88,7 @@
 .pl-figwin.is-docked .pl-figgrip { display: none; }
 
 /* On a phone the groups stack, each tall enough to use, and the page scrolls. */
-@media (max-width: 760px), (max-height: 480px) and (pointer: coarse) {
+@media screen and (max-width: 760px), screen and (max-height: 480px) and (pointer: coarse) {
   .pl-main.pl-dock { overflow: auto; display: block; container-type: size; }
   .pl-dock .pl-dk-split, .pl-dock .pl-dk-split.is-row { flex-direction: column; }
   /* (no window higher than the room there is under the toolstrip: its last line would be out of sight) */
@@ -101,7 +101,44 @@
   /* (a finger going up or down over a docked figure scrolls the page, unless the figure has a use for it) */
   .pl-figwin.is-docked:not(.takes-drags) .pl-figcanvas canvas { touch-action: pan-y; }
 }
+
+/* On paper, by the browser's own Print: the window in use under its name, the whole of it (of a variable the cells in view), dark on
+   white whichever theme the screen has; code with its lines numbered and the long ones broken. (By the keys for it a figure and a
+   published page are printed as they are printed by themselves: App.ownPrint.) */
 @media print {
-  .pl-dk-split, .pl-dk-group { display: block !important; height: auto !important; min-height: 0 !important; overflow: visible !important; position: static !important; }
-  .pl-dk-sash, .pl-dk-dropzone, .pl-dk-more, .pl-dk-all { display: none !important; }
+  html:has(.pl) {
+    overflow: visible; color-scheme: light; --bg-primary: #fff; --bg-secondary: #fff; --bg-surface: #fff; --code-bg: #fff; --code-text: #161b22;
+    --text-primary: #161b22; --text-secondary: #454e59; --text-muted: #5d6773; --border-color: #dbe0e6; --link-color: #a5432f; --accent-line: #b0682a;
+  }
+  .pl, .pl * { transition: none !important; animation: none !important; }
+  body:has(.pl) > :not(.content), .pl-tabs, .pl-strip, .pl-address, .pl-status, .pl-fly, .pl-dk-sash, .pl-dk-more, .pl-dk-all, .pl-edtab .x,
+  .pl-dk-tabs .pl-edtab:not(.is-active), .pl-dk-group:not(.is-focused), .pl-viewbar, .pl-varbar > :not(.what, .pages), .pl-varbar b, .pl-varline, .pl-varnote, .pl-g-ta, .pl-hist-find, .pl-cmd-in, .pl-findbar, .pl-helpnav, .pl-doc-tools,
+  .ple-gutter, .ple-ta, .ple-marks, .ple-bar, .ple-curline, .ple-sectionbg, .pl-figtools, .pl-figgrip, .pl-figtitle .pl-iconbtn, .pl-uilayer { display: none !important; }
+  body:has(.pl) .content, .pl, .pl-main.pl-dock, .pl-dk-split, .pl-dk-group, .pl-dk-head, .pl-dk-views, .pl-dk-views > :not([hidden]), .pl-panel-body, .pl-cmd,
+  .pl-hist, .pl-hist-list, .pl-help, .pl-view, .pl-ff-list, .pl-prof, .pl-edview > div, .pl-varbody, .pl-varscroll, .pl-g, .pl-g-size, .pl-g-view, .pl-g-in, .ple, .ple-inner, .ple-code, .pl-figwin, .pl-figcanvas {
+    display: block !important; position: static !important; width: auto !important; height: auto !important; min-height: 0 !important; margin: 0; padding: 0;
+    overflow: visible !important; background: none; border: none; box-shadow: none;
+  }
+  .pl-dk-tabs { overflow: visible; padding: 0 0 8px; }
+  .pl-dk-tabs .pl-edtab { max-width: none; padding: 0; border: none; background: none; box-shadow: none !important; color: var(--pl-text); font-weight: 600; }
+  .ple-hl { padding: 0; }
+  .ple-hl, .pl-help pre, .pl-hist-item, .pl-details pre.head { white-space: pre-wrap !important; overflow-wrap: anywhere; }
+  .ple-hl { counter-reset: line; }
+  .ple .ln { position: relative; height: auto; min-height: var(--ple-row); padding-left: 5ch; counter-increment: line; break-inside: avoid; }
+  .ple .ln::before { content: counter(line); position: absolute; left: 0; width: 3.5ch; color: var(--pl-muted); text-align: right; }
+  .pl-dk-tabs .t { font-style: normal !important; }
+  .pl-varbar { gap: 12px; padding: 0 0 8px; overflow: visible; background: none; border: none; }
+  .pl-varbar .what { padding: 0; white-space: normal; }
+  .pl-varbar .pages input { width: 3ch; padding: 0; border: none; background: none; appearance: textfield; }
+  .pl-g[data-part]::before { content: attr(data-part); display: block; padding: 0 0 8px; color: var(--pl-muted); font-family: var(--font-mono); font-size: 12px; }
+  .pl-g { container-type: inline-size; }
+  .pl-g td, .pl-g th { padding: 0 0.5em; box-shadow: none !important; }
+  .pl-g th small { font-size: 0.83em; }
+  .pl-figcanvas canvas { position: static; max-width: 100%; height: auto !important; }
+  .pl-report { display: block; height: var(--tall); }
+  .pl-dk-group:has(.pl-edview:not([hidden]) .pl-report) > .pl-dk-head { display: none !important; }    /* (one piece, that begins a sheet: it has a title) */
+  /* a figure over the desktop, when it is what is printed */
+  .pl-figlayer, .pl-figlayer > :not(.is-current), .prints-figure .pl-main { display: none !important; }
+  .prints-figure .pl-figlayer { display: block !important; position: static; overflow: visible; }
+  .pl-figtitle { height: auto; padding: 0 0 8px; border: none; background: none; font-weight: 600; }
 }

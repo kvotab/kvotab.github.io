@@ -102,7 +102,14 @@ MORE = r"""(() => {
     ws(name) { const r = PL.app.ws.rows.find((x) => x.name === name); return r ? [r.value, r.size, r.class] : null; },
     note() { const n = W.vv().note; return n.hidden ? '' : n.textContent; },
     // a text pasted as the keyboard's paste brings it
-    paste(text) { const d = new DataTransfer(); d.setData('text/plain', text); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); return 1; },
+    // (Firefox leaves clipboardData out of an event that a script makes)
+    paste(text, at = document.activeElement) {
+      const d = new DataTransfer(), e = new ClipboardEvent('paste', { bubbles: true, cancelable: true });
+      d.setData('text/plain', text);
+      Object.defineProperty(e, 'clipboardData', { value: d });
+      at.dispatchEvent(e);
+      return 1;
+    },
     button(label) { const b = [...W.vv().bar.querySelectorAll('button')].find((x) => x.textContent === label || x.title.startsWith(label)); if (!b || b.hidden || b.disabled) return false; b.click(); return true; },
     menu() { return [...document.querySelectorAll('.pl-menu [role=menuitem]')].map((b) => b.querySelector('span:not(.chk)').textContent); },
     pick(start) { const b = [...document.querySelectorAll('.pl-menu [role=menuitem]')].find((x) => x.textContent.replace(/^✓/, '').startsWith(start)); if (!b || b.disabled) return false; b.click(); return true; },
@@ -149,6 +156,21 @@ async def letters(page, text):
     for ch in text:
         for kind in ('keyDown', 'keyUp'):
             await page.call('Input.dispatchKeyEvent', {'type': kind, 'key': ch, 'text': ch if kind == 'keyDown' else '', 'windowsVirtualKeyCode': ord(ch.upper()) if ch.isalnum() else 0}, session=page.sid)
+
+
+async def dead(page, sign, then, text, before=None):
+    """A dead key and the one after it, as a browser has them on a Mac: the first shows its sign as one still being put together, the second is the input
+    method's (229), and what the two make comes at once. (`before` is what is shown between them, when that is more than the sign.)"""
+    async def taken(name):
+        for kind in ('rawKeyDown', 'keyUp'):
+            await page.call('Input.dispatchKeyEvent', {'type': kind, 'key': name, 'code': 'KeyA', 'windowsVirtualKeyCode': 229}, session=page.sid)
+            if kind == 'rawKeyDown':
+                yield
+    async for _ in taken('Dead'):
+        await page.call('Input.imeSetComposition', {'text': before or sign, 'selectionStart': len(before or sign), 'selectionEnd': len(before or sign)}, session=page.sid)
+    async for _ in taken(then):
+        await page.call('Input.insertText', {'text': text}, session=page.sid)
+    await asyncio.sleep(0.15)
 
 
 async def on(page, r, c, clicks=1, modifiers=0, button='left'):
@@ -670,6 +692,22 @@ async def sec_checks():
         await page.ev("PL.util.store.set('warnings', false); PL.app.showDoc(T.doc('slips.m')); PL.app.scheduleLint(T.doc('slips.m')); 1")
         check('checks: with warnings turned off in Preferences only mistakes are marked', await until(page, f"{ed}.lint.length === 0", 8), True)
         await page.ev("PL.util.store.remove('warnings'); 1")
+        # a check that takes long (here a second and a half more), and typing that goes on: whatever else the engine is asked waits
+        # for each check that is asked for
+        got = await page.ev("""(async () => { const seen = []; let now = 0, most = 0; const ed = T.ed('bad.m');
+          PL.engine.call = function (name, ...a) {
+            if (name !== 'lint') return Object.getPrototypeOf(this).call.call(this, name, ...a);
+            seen.push(a[0]); most = Math.max(most, ++now);
+            return T.wait(1500).then(() => Object.getPrototypeOf(this).call.call(this, name, ...a)).finally(() => { now -= 1; });
+          };
+          const last = () => ed.lint.length === 1 && /dta4/.test(ed.lint[0].message);
+          try {
+            for (let k = 0; k < 5; k++) { ed.value = `a = ${k};\\nplot(a, dta${k})\\n`; ed.emit('change', ed.value); await T.wait(700); }
+            for (let k = 0; k < 80 && !last(); k++) await T.wait(100);
+            return [most, seen.length < 4 || seen, last()];
+          } finally { delete PL.engine.call; } })()""")
+        check('checks: one at a time, however often the text changes meanwhile, and of the last text in the end', got, [1, True, True])
+        await page.ev("(() => { const e = T.ed('bad.m'); e.value = 'a = 1;\\nb = a + 2;\\nplot(a, dta)\\n'; e.emit('change', e.value); return 1; })()")
         # what a name is worth
         await command(page, 'a = magic(3); b = 2.5;')
         await page.ev("PL.app.showDoc(T.doc('bad.m')); T.frames()")
@@ -939,8 +977,31 @@ async def sec_panels():
         await key(page, 'ArrowDown')
         await key(page, 'ArrowDown', SHIFT)
         check('panels: its variables by the arrow keys, with Shift several', await page.ev('PL.app.ws.selected().map((r) => r.name)'), ['A', 's'])
+        # the part of its pane under the last variable is the Workspace's too
+        x, y, bare = await page.ev("(() => { const r = PL.app.ws.el.closest('.pl-panel-body').getBoundingClientRect(); return [r.left + 60, r.bottom - 20, PL.app.ws.table.getBoundingClientRect().bottom < r.bottom - 30]; })()")
+        await page.ev("PL.app.cmd.focus(); 1")
+        await page.click(x, y)
+        check('panels: a press under the last variable gives the Workspace the keyboard', [bare, await page.ev('document.activeElement === PL.app.ws.el')], [True, True])
+        await page.mouse('mousePressed', x, y, button='right')
+        await page.mouse('mouseReleased', x, y, button='right')
+        check('panels: ... and a right press there its menu', bool(await until(page, "[...document.querySelectorAll('.pl-menu button')].some((b) => b.textContent.startsWith('New variable from the clipboard'))", 3)), True)
+        has = "[document.querySelectorAll('.pl-menu').length, document.activeElement === PL.app.ws.el]"
+        await key(page, 'Escape')
+        check('panels: the menu closed by Escape, the Workspace has the keyboard again', await page.ev(has), [0, True])
+        await page.mouse('mousePressed', x, y, button='right')
+        await page.mouse('mouseReleased', x, y, button='right')
+        item = await page.ev("(() => { const b = [...document.querySelectorAll('.pl-menu button')].find((x) => x.textContent.includes('Max'))?.getBoundingClientRect(); return b && [b.x + 40, b.y + b.height / 2]; })()")
+        await page.click(*(item or (x, y)))
+        check('panels: ... and so it has when something was chosen', await page.ev(f"[...{has}, PL.app.ws.shown.includes('max')]"), [0, True, True])
+        await page.ev("PL.app.ws.toggleColumn('max'); 1")
         await page.ev("W.paste('time\\tflow\\n0\\t1,5\\n1\\t2,25'); 1")
         check('panels: cells pasted in the Workspace are a new variable: under names a table', await until(page, "PL.app.current && PL.app.current.kind === 'var' && [PL.app.current.vv.name, W.ws(PL.app.current.vv.name)]", 6), ['pasted1', ['[2×2 table]', '2×2', 'table']])
+        # (Firefox sends a paste outside of a field to where text was marked last, whatever has the keyboard)
+        await page.ev("PL.app.ws.el.focus(); W.paste('7\\t8', document.querySelector('.pl-out') || document.body); 1")
+        check('panels: ... wherever the browser sends the paste while the Workspace has the keyboard', await until(page, "W.ws('pasted2')", 6), ['[7,8]', '1×2', 'double'])
+        await page.ev("PL.app.cmd.focus(); W.paste('9\\t9', document.body); 1")
+        await asyncio.sleep(0.5)
+        check('panels: ... and nothing of it when something else has', await page.ev("W.ws('pasted3') || null"), None)
         await page.ev("PL.app.ws.menuItems().filter((m) => ['Min', 'Mean', 'Bytes'].includes(m.label)).forEach((m) => PL.app.ws.toggleColumn(m.label.toLowerCase())); 1")
         # the Current Folder: several at once, moved
         await page.ev("(async () => { for (const n of ['a.m', 'b.m', 'c.txt', 'd.csv']) await PL.engine.fs('write', { path: `${T.dir}/${n}`, data: `% ${n}\\n1,2\\n` }); await PL.engine.fs('write', { path: `${T.dir}/box/a.m`, data: '% in box\\n' }); await PL.app.cd(T.dir); await PL.app.folder.refresh(); return 1; })()")
@@ -1036,6 +1097,20 @@ async def sec_typing():
         check('typing: a quote too', await page.ev(line), "x = f([1 2]);y = 'it'")
         await letters(page, "';z = x'")
         check('typing: gone past the same way; after a name it is the transpose and stays alone', await page.ev(line), "x = f([1 2]);y = 'it';z = x'")
+        whole = ["disp('hi')", "c = {'a', \"b\"};", "if any(x(:) > 3), fprintf('%d (%s)\\n', 1, 'a'), end", "s = ['it''s ' num2str(b')];"]
+        got = []
+        for text in whole:
+            await at('')
+            await letters(page, text)
+            got.append(await page.ev(line))
+        check('typing: whole lines stand as they were typed, a bracket after a text too', got, whole)
+        got = []
+        for before, typed, after in (('set(gca, ', "'Box', 'on', ", "'XLim', [0 1])"), ('plot(x, y, ', "'o'", ", '-r')"), ("c = {'a", "'", "', 'b'};")):
+            await at(before + after, len(before))
+            await letters(page, typed)
+            got.append((await page.ev(line), await page.ev(f"{ed}.cursorCol()")))
+        check('typing: a text typed just before another leaves that one whole; at the end of one, its closing quote is gone past', got,
+              [("set(gca, 'Box', 'on', 'XLim', [0 1])", 23), ("plot(x, y, 'o', '-r')", 15), ("c = {'a', 'b'};", 9)])
         await at('')
         await letters(page, '(')
         await key(page, 'Backspace')
@@ -1065,6 +1140,26 @@ async def sec_typing():
         await letters(page, 'x = (')
         await page.ev("document.execCommand('undo'); 1")
         check('typing: undo takes the pair back as one', await page.ev(line), 'x = ')
+        # a dead key first: ^ and ~ on many keyboards, ' and " on some
+        got = []
+        for sign, then, text in (('^', '(', '^('), ('~', '[', '~['), ('^', '2', '^2'), ('^', 'e', 'ê')):
+            await at('x = y')
+            await dead(page, sign, then, text)
+            got.append((await page.ev(line), await page.ev(f"{ed}.cursorCol()")))
+        check('typing: a bracket right after a dead key: both once, the bracket closed; a digit or a letter alone', got, [('x = y^()', 8), ('x = y~[]', 8), ('x = y^2', 8), ('x = yê', 7)])
+        await at('')
+        await letters(page, 'disp(')
+        await dead(page, "'", 'h', "'h")
+        await letters(page, 'i')
+        await dead(page, "'", ')', "')")
+        check('typing: a closing one that comes so is gone past too', (await page.ev(line), await page.ev(f"{ed}.cursorCol()")), ("disp('hi')", 11))
+        await at('x = y')
+        # (Windows shows nothing for the dead key, and gives its sign with the next one)
+        kept = await page.ev(f"(() => {{ const t = {ed}.ta, press = (key) => t.dispatchEvent(new KeyboardEvent('keydown', {{ key, bubbles: true, cancelable: true }})); return [press('Dead'), press('Shift'), press('('), document.execCommand('insertText', false, '^'), document.execCommand('insertText', false, '(')]; }})()")
+        await asyncio.sleep(0.15)
+        check("typing: with both signs at the second key, as on Windows, the same", (kept, await page.ev(line)), ([True] * 5, 'x = y^()'))
+        await letters(page, '(')
+        check('typing: and the key after that is any other', await page.ev(line), 'x = y^(())')
         # how a function is called
         await at('')
         await letters(page, 'linspace(')
@@ -1108,6 +1203,13 @@ async def sec_typing():
         check('typing: turned off in Preferences, none comes', await page.ev(hint), None)
         await page.ev("PL.util.store.remove('hints'); 1")
         await key(page, 'Escape')
+        # a word put together in an input method, which Enter ends: no command yet
+        await letters(page, "s = '")
+        await dead(page, 'か', 'Enter', '仮名', before='かな')
+        check('typing: Enter that ends a word in an input method sends nothing', (await page.ev('PL.app.cmd.ta.value'), await page.ev("PL.app.ws.rows.some((r) => r.name === 's')")), ("s = '仮名", False))
+        await letters(page, "';")
+        await key(page, 'Enter')
+        check('typing: the next one does', await until(page, "PL.app.ws.rows.filter((r) => r.name === 's').map((r) => r.value).join()", 5), "'仮名'")
     finally:
         await D.leave(page, 'typing')
 
@@ -1429,6 +1531,7 @@ async def sec_phone():
             await page.call('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []}, session=page.sid)
         await tap('W.at(1, 1)')
         check('phone: a tap takes a cell, and no more', (await until(page, "JSON.stringify(W.active()) === '[1,1]'", 3), await page.ev('W.g().editing')), (True, False))
+        await asyncio.sleep(0.6)       # (soon after it another would be the second of two)
         await tap('W.at(1, 1)')
         await tap('W.at(1, 1)')
         check('phone: two taps type in it, its number there', await until(page, 'W.g().editing && W.g().ta.value', 3), '11')

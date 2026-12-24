@@ -385,7 +385,7 @@
         const list = el('div', { class: 'pl-fnlist' });
         for (const n of names.split(' ')) {
           // a long dotted name (matlab.unittest.TestRunner.withTextOutput) may break after its dots, not past its column
-          const a = el('a', { href: '#', 'data-fn': n }, ...n.split('.').flatMap((p, i) => (i ? ['.', el('wbr'), p] : [p])));
+          const a = el('a', { href: '#', 'data-fn': n, translate: 'no' }, ...n.split('.').flatMap((p, i) => (i ? ['.', el('wbr'), p] : [p])));
           a.addEventListener('click', (ev) => { ev.preventDefault(); this.show(n); });
           list.append(a);
         }
@@ -465,7 +465,7 @@
       else {
         const pre = el('pre');
         PL.appendLinked(pre, h.base_linked || h.linked || h.base || h.text);
-        parts = [el('h2', null, name), pre];
+        parts = [el('h2', { translate: 'no' }, name), pre];
       }
       // how PyLAB computes it, as paragraphs (the Command Window has them wrapped into its text)
       const how = h.how_linked || h.how;
@@ -488,7 +488,7 @@
         const see = el('p', { class: 'pl-see' }, el('strong', null, 'See also: '));
         h.see.forEach((n, i) => {
           if (i) see.append(', ');
-          see.append(el('a', { href: '#', class: 'pl-helplink', 'data-help': n }, n));
+          see.append(el('a', { href: '#', class: 'pl-helplink', 'data-help': n, translate: 'no' }, n));
         });
         parts.push(see);
       }
@@ -509,7 +509,7 @@
        examples with what they print and draw (Run, Open in Editor, Copy). */
     async docParts(name, page) {
       const known = new Set([...Object.keys((await docNames()).names), ...CATEGORIES.flatMap(([, n]) => n.split(' '))]);
-      const parts = [el('h2', null, page.names.join(', ')), el('p', { class: 'pl-doc-summary' }, ...inline(page.summary, known))];
+      const parts = [el('h2', { translate: 'no' }, page.names.join(', ')), el('p', { class: 'pl-doc-summary' }, ...inline(page.summary, known))];
       for (const b of page.body) parts.push(el('p', { class: 'pl-doc-p' }, ...inline(b, known)));
       if (page.syntax.length) {
         const box = el('div', { class: 'pl-doc-syntax' });
@@ -555,9 +555,9 @@
       ['Enter', 'run the command (or go on to another line in an open block)'], ['Shift+Enter', 'a new line in the Command Window'],
       ['Up / Down', 'earlier commands'], ['Tab', 'complete a name (in the Editor: after the start of a name; Ctrl+Space anywhere)'], ['F1', 'Help on the name at the cursor'],
       ['Ctrl+C', 'stop the running program'], ['Escape', 'clear the command line'], ['Ctrl+Shift+Space', 'how the function at the cursor is called'],
-      ['F5', 'run the file (Continue when stopped)'], [`${k}Enter`, 'run the section'], ['F9', 'run the selection (in the Command Window’s output too)'], [`${k}S`, 'save'],
+      ['F5', 'run the file (Continue when stopped)'], [`${k}Enter`, 'run the section'], ['F9', 'run the selection (in the Command Window’s output too)'], [`${k}S`, 'save'], [`${k}P`, 'print the window in use'],
       ['F12', 'breakpoint on or off'], ['F10 / F11 / Shift+F11', 'step, step in, step out'], [`${k}/`, 'comment lines out or in'],
-      [`${k}I`, 'indent the selection by its blocks'], [`${k}F`, 'find and replace'], [`${k}G`, 'go to a line'],
+      [`${k}I`, 'indent the selection by its blocks'], [`${k}F`, 'find and replace'], ['F3 / Shift+F3', 'the next match of what is looked for, the one before'], [`${k}G`, 'go to a line'],
       [`${k}D`, 'go to where the name at the cursor is defined'], ['F8 / Shift+F8', 'the next message of the code checker, the one before'], ['Alt+Enter', 'put right what the message at the cursor is about'],
       [U.isMac ? '⇧⌘F' : 'Ctrl+Shift+F', 'find a text in the files of the folder'], ['F2', 'in the Variables view: change the cell; in the Current Folder: rename'],
       [`${k}0`, 'the Command Window'], [`${k}Shift+0`, 'the Editor'],

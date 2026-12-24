@@ -32,7 +32,7 @@
       this.ta.setAttribute('data-gramm', 'false');
       this.inrow = el('div', { class: 'pl-cmd-in' }, this.prompt, this.ta);
       this.queuedEl = el('div', { class: 'pl-queued', hidden: true });
-      this.el = el('div', { class: 'pl-cmd', tabindex: '-1' }, this.out, this.inrow, this.queuedEl);
+      this.el = el('div', { class: 'pl-cmd', tabindex: '-1', translate: 'no' }, this.out, this.inrow, this.queuedEl);
       this.mode = 'normal';
       this.busy = false;
       this.queue = [];

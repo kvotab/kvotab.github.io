@@ -294,6 +294,12 @@ async def sec_figure():
             await page.ev('T.back()')
         check("figure: the wheel zooms by 1.15 a notch, also when a Mac's mouse is turned slowly and sends 4 px of it, and by two fingers on a trackpad as they part",
               (got['notch'], got['notches'], got['slow notch'], 1.8 < got['pinch'] < 2.2), (1.15, 1.52, 1.15, True)) or print('   ', got)
+        got = {}
+        for name, args in (('three lines', ([-3], 16, ', deltaMode: 1')), ('quarters of a notch', ([-0.75] * 4, 16, ', deltaMode: 1')), ('one line', ([-1], 16, ', deltaMode: 1')),
+                           ('with Ctrl', ([-3], 16, ', deltaMode: 1, ctrlKey: true')), ('a page', ([-1], 16, ', deltaMode: 2'))):
+            got[name] = await wheel(*args)
+            await page.ev('T.back()')
+        check('figure: ... and so it does told in lines, as Firefox does on Windows and Linux: three a notch, or the parts of one, or one by itself', got, dict.fromkeys(got, 1.15))
         swiped = await wheel([-d for d in SWIPE])
         check("figure: ... and by its length: a trackpad's swipe of 217 px is some two notches, not 28", 1.2 < swiped < 1.6, True) or print('   ', swiped)
         await page.ev('T.back()')

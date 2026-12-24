@@ -217,6 +217,8 @@ async def zkey(page, redo=False):
 
 
 async def editor(page):
+    # (what the engine is asked to check: a command waits while it does)
+    await page.ev("window._lints = []; PL.engine.call = function (name, ...a) { if (name === 'lint') _lints.push(a[0].length); return Object.getPrototypeOf(this).call.call(this, name, ...a); }; 1")
     await command(page, "cd /home/user; fid = fopen('bigcomment.m', 'w'); fprintf(fid, 'x = %d;\\n', 1:200000); fclose(fid); edit bigcomment.m")
     await until(page, f"PL.app.current && PL.app.current.key === '/home/user/bigcomment.m' && {ED}.value.length > 1000000", 30)
     stack(page)
@@ -264,6 +266,7 @@ async def editor(page):
     await zkey(page)
     check("a small edit goes through insertText, and the browser's own undo takes it back", (got, await page.ev(f'{ED}.value')),
           (['% a = 1;\n% b = 2;\n% c = 3;\n', 1], small))
+    check('so long a text is not checked: it would keep the engine from everything else for many seconds each time', await page.ev('_lints.filter((n) => n > 400000)'), [])
     await page.ev("PL.app.fileRemoved('/home/user/bigcomment.m'); 1")
     await command(page, 'delete bigcomment.m')
 

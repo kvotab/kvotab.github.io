@@ -70,14 +70,9 @@
     if (!cd || !cd.rgba) return null;
     const key = cd.rgba;
     if (iconCache.has(key)) return iconCache.get(key);
-    const c = document.createElement('canvas');
-    c.width = cd.w;
-    c.height = cd.h;
-    const ctx = c.getContext('2d');
-    const img = ctx.createImageData(cd.w, cd.h);
-    img.data.set(U.bytesOf(cd.rgba).subarray(0, img.data.length));
-    ctx.putImageData(img, 0, 0);
-    const url = c.toDataURL('image/png');
+    const rgba = new Uint8Array(4 * cd.w * cd.h);
+    rgba.set(U.bytesOf(cd.rgba).subarray(0, rgba.length));
+    const url = `data:image/png;base64,${U.base64Of(U.png(cd.w, cd.h, rgba))}`;
     if (iconCache.size > 400) iconCache.clear();
     iconCache.set(key, url);
     return url;

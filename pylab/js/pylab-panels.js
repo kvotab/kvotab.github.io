@@ -82,7 +82,7 @@
       this.app = app;
       this.sel = new Set();
       this.find = el('input', { type: 'search', placeholder: 'Filter', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'aria-label': 'Only the commands that have this text' });
-      this.list = el('div', { class: 'pl-hist-list', tabindex: '0', role: 'listbox', 'aria-label': 'Command history', 'aria-multiselectable': 'true' });
+      this.list = el('div', { class: 'pl-hist-list', tabindex: '0', role: 'listbox', translate: 'no', 'aria-label': 'Command history', 'aria-multiselectable': 'true' });
       this.el = el('div', { class: 'pl-hist' }, el('label', { class: 'pl-hist-find' }, U.icon('find'), this.find), this.list);
       // (what a command added or how it ended is drawn alone: the list can be thousands long)
       history.on('change', (what) => {
@@ -245,8 +245,8 @@
       this.sel = new Set();
       this.sort = U.store.get('wsSort', { key: 'name', dir: 1 });
       this.shown = U.store.get('wsCols', ['value', 'size', 'class']);
-      this.table = el('table', { class: 'pl-table' });
-      this.el = el('div', { class: 'pl-wspanel', tabindex: '0' }, this.table);
+      this.table = el('table', { class: 'pl-table', translate: 'no' });
+      this.el = el('div', { class: 'pl-wspanel', tabindex: '0', style: { minHeight: '100%' } }, this.table);
       this.el.addEventListener('keydown', (ev) => {
         if ((ev.key === 'Delete' || ev.key === 'Backspace') && this.sel.size) { ev.preventDefault(); this.app.runCommand(`clear ${[...this.sel].join(' ')}`, { silentEcho: false }); }
         if (ev.key === 'Enter' && this.sel.size === 1) { ev.preventDefault(); this.app.openVariable([...this.sel][0]); }
@@ -255,7 +255,12 @@
       });
       // a block of cells pasted from a spreadsheet: a variable of its own (told before, or Safari's Edit menu has no Paste here)
       this.el.addEventListener('beforepaste', (ev) => ev.preventDefault());
-      this.el.addEventListener('paste', (ev) => { ev.preventDefault(); this.app.pasteVariable(ev.clipboardData ? ev.clipboardData.getData('text/plain') : ''); });
+      // (on the document: Firefox gives a paste outside of a field to where text was marked last, not to what has the keyboard)
+      document.addEventListener('paste', (ev) => {
+        if (document.activeElement !== this.el || ev.defaultPrevented) return;
+        ev.preventDefault();
+        this.app.pasteVariable(ev.clipboardData ? ev.clipboardData.getData('text/plain') : '');
+      });
       this.el.addEventListener('contextmenu', (ev) => {
         if (ev.target.closest('tr[data-name]')) return;
         ev.preventDefault();
@@ -391,7 +396,7 @@
       this.sel = null;           // the item chosen last, whose details are shown
       this.many = new Set();     // the names of all that are chosen
       this.sort = U.store.get('fileSort', { key: 'name', dir: 1 });
-      this.table = el('table', { class: 'pl-table' });
+      this.table = el('table', { class: 'pl-table', translate: 'no' });
       this.el = el('div', { class: 'pl-folder', tabindex: '0', style: { position: 'relative', minHeight: '100%' } }, this.table);
       this.el.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter' && this.sel) { ev.preventDefault(); this.open(this.sel); }

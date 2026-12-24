@@ -35,6 +35,8 @@
   const BR = 64, BC = 24;        // a block: rows and columns
   const KEEP_BLOCKS = 160;
   const SPARE_R = 8, SPARE_C = 4;        // empty rows and columns past the last, to type in
+  const SHEET = 1200, SHEET_R = 512;     // for paper: so wide at the most (made smaller to fit a sheet, it can still be read), so many rows
+  const ON_PAPER = matchMedia('print');
 
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -70,9 +72,9 @@
       this.ta.setAttribute('data-gramm', 'false');
       this.view = el('div', { class: 'pl-g-view' }, this.scroller, this.ta);
       this.size = el('div', { class: 'pl-g-size' }, this.view);
-      this.el = el('div', { class: 'pl-g' }, this.size);
+      this.el = el('div', { class: 'pl-g', translate: 'no' }, this.size);
       this._wire();
-      new ResizeObserver(() => { cancelAnimationFrame(this._rz); this._rz = requestAnimationFrame(() => { this._measure(); this.draw(); }); }).observe(this.el);
+      new ResizeObserver(() => { cancelAnimationFrame(this._rz); this._rz = requestAnimationFrame(() => { if (this.printed()) return; this._measure(); this.draw(); }); }).observe(this.el);
     }
 
     /* The variable as it is: its size, how its heads read. What was fetched before is shown until its new text is here. */
@@ -233,7 +235,7 @@
     drawSoon() { if (!this._raf) this._raf = requestAnimationFrame(() => { this._raf = 0; this.draw(); }); }
 
     draw() {
-      if (!this.vh || !this.vw) return;
+      if (!this.vh || !this.vw || this.printed()) return;
       const R = this.allRows(), C = this.allCols(), H = this.H;
       this.top = clamp(this.top, 0, Math.max(0, R - 1));
       this.left = clamp(this.left, 0, Math.max(0, C - 1));
@@ -241,22 +243,60 @@
       let c1 = this.left, x = -this.dx;
       while (c1 < C && x < this.vw - this.head()) { x += this.width(c1); c1 += 1; }
       this._want(this.top, r1, this.left, c1);
-      const s = this.sel();
+      this.scroller.innerHTML = this._table(this.top, r1, this.left, c1);
+      this.scroller.scrollTop = this.dy;
+      this.scroller.scrollLeft = this.dx;
+      this._placeTa();
+    }
+
+    // (the frame has the paper's size then, and not the view, but the table for paper is in it)
+    printed() { return !!this.onPaper && ON_PAPER.matches; }
+
+    /* For paper, where nothing scrolls: the cells that are here around the ones in view, as many as a sheet has room
+       for; and the view again. */
+    drawForPaper() {
+      delete this.el.dataset.part;
+      const here = (r, c) => { const b = this._block(r, c); return !!b && b.rev === this.rev; };
+      let r0 = Math.min(this.top, this.rows), r1 = r0, c0 = Math.min(this.left, this.cols), c1 = c0, w = this.head();
+      const at = c0;
+      while (r1 < this.rows && r1 - r0 < SHEET_R && here(r1, at)) r1 += 1;
+      while (r0 > 0 && r1 - r0 < SHEET_R && here(r0 - 1, at)) r0 -= 1;
+      const fits = (c) => {
+        if (c1 > c0 && w + this.width(c) > SHEET) return false;
+        for (let r = r0; r < r1; r = (Math.floor(r / BR) + 1) * BR) if (!here(r, c)) return false;
+        return true;
+      };
+      while (c1 < this.cols && fits(c1)) { w += this.width(c1); c1 += 1; }
+      while (c0 > 0 && fits(c0 - 1)) { c0 -= 1; w += this.width(c0); }
+      if (r1 === r0 || c1 === c0) return;
+      this.onPaper = true;
+      this.scroller.innerHTML = this._table(r0, r1, c0, c1, true);
+      if (r1 - r0 < this.rows || c1 - c0 < this.cols) this.el.dataset.part = `rows ${r0 + 1} to ${r1}, columns ${c0 + 1} to ${c1}`;
+    }
+
+    drawForScreen() { this.onPaper = false; this.draw(); }
+
+    /* These rows and columns (the ends left out) as a table. For paper its measures follow its letters, and those are as
+       large as the sheet's width lets them be (cqw: a hundredth of the frame's). */
+    _table(r0, r1, c0, c1, paper) {
+      const len = paper ? (px) => `${(px / 12).toFixed(3)}em` : (px) => `${px}px`;
+      const H = len(this.H), s = this.sel();
       const many = s.r1 - s.r0 > 1 || s.c1 - s.c0 > 1;
-      let h = `<table role="grid" aria-rowcount="${this.rows}" aria-colcount="${this.cols}" style="width:${x + this.dx + this.head()}px"><colgroup><col style="width:${this.head()}px">`;
-      for (let c = this.left; c < c1; c++) h += `<col style="width:${this.width(c)}px">`;
-      h += `</colgroup><thead><tr style="height:${H}px"><th class="k${this.whole === 'all' ? ' h' : ''}" title="Select all">${esc(this.corner || '')}</th>`;
-      for (let c = this.left; c < c1; c++) {
+      let w = this.head(), cols = '';
+      for (let c = c0; c < c1; c++) { w += this.width(c); cols += `<col style="width:${len(this.width(c))}">`; }
+      let h = `<table role="grid" aria-rowcount="${this.rows}" aria-colcount="${this.cols}" style="width:${len(w)}${paper ? `;font-size:min(12px, ${(1200 / w).toFixed(4)}cqw)` : ''}"><colgroup><col style="width:${len(this.head())}">${cols}`;
+      h += `</colgroup><thead><tr style="height:${H}"><th class="k${this.whole === 'all' ? ' h' : ''}" title="Select all">${esc(this.corner || '')}</th>`;
+      for (let c = c0; c < c1; c++) {
         const out = c >= this.cols;
         const head = out ? { text: this.fixedCols ? '' : String(c + 1) } : this._head(c);
         h += `<th class="${out ? 'o ' : ''}${c >= s.c0 && c < s.c1 ? 'h' : ''}" aria-colindex="${c + 1}" data-c="${c}"${head.title ? ` title="${esc(head.title)}"` : ''}>${esc(head.text)}${head.small ? `<small>${esc(head.small)}</small>` : ''}</th>`;
       }
       h += '</tr></thead><tbody>';
-      for (let r = this.top; r < r1; r++) {
+      for (let r = r0; r < r1; r++) {
         const outR = r >= this.rows;
         const lab = outR ? undefined : this.label(r);
-        h += `<tr style="height:${H}px" aria-rowindex="${r + 1}"><td class="rh${outR ? ' o' : ''}${r >= s.r0 && r < s.r1 ? ' h' : ''}${lab !== undefined ? ' txt' : ''}" data-r="${r}">${lab !== undefined ? esc(lab) : r + 1}</td>`;
-        for (let c = this.left; c < c1; c++) {
+        h += `<tr style="height:${H}" aria-rowindex="${r + 1}"><td class="rh${outR ? ' o' : ''}${r >= s.r0 && r < s.r1 ? ' h' : ''}${lab !== undefined ? ' txt' : ''}" data-r="${r}">${lab !== undefined ? esc(lab) : r + 1}</td>`;
+        for (let c = c0; c < c1; c++) {
           const out = outR || c >= this.cols;
           const t = out ? '' : this.text(r, c);
           const inSel = r >= s.r0 && r < s.r1 && c >= s.c0 && c < s.c1;
@@ -266,10 +306,7 @@
         }
         h += '</tr>';
       }
-      this.scroller.innerHTML = `${h}</tbody></table>`;
-      this.scroller.scrollTop = this.dy;
-      this.scroller.scrollLeft = this.dx;
-      this._placeTa();
+      return `${h}</tbody></table>`;
     }
 
     _head(c) { const h = this.colHead(c); return typeof h === 'string' ? { text: h } : h; }

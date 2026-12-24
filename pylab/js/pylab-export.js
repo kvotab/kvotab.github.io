@@ -283,15 +283,25 @@
     }
   }
 
-  /* An image's pixels, as drawn from its source. */
+  /* Before a canvas is read: an Error to show the person (its tell) where the browser would give noise. */
+  const NOISE = 'This browser hands a page noise in place of the pictures it draws, as a protection against tracking, so the figure cannot be read as a picture. '
+    + 'Allow it for this site (in Firefox: the picture icon beside the address) and try again. SVG, PDF and EPS files need no permission.';
+  function mustRead() {
+    if (!U.canvasTrue()) throw Object.assign(new Error(NOISE), { tell: true });
+  }
+
+  /* An image's pixels: those it was made of (the canvas has them as its pixels), or else as drawn from its source. */
   function pixelsOf(o) {
     const w = Math.max(1, Math.round(o.sw)), h = Math.max(1, Math.round(o.sh));
+    const own = o.img.pixels;
+    if (own && !o.sx && !o.sy && own.width === o.sw && own.height === o.sh) return { w, h, data: own.data };
+    mustRead();
     const c = document.createElement('canvas');
     c.width = w;
     c.height = h;
     const g = c.getContext('2d');
     g.drawImage(o.img, o.sx, o.sy, o.sw, o.sh, 0, 0, w, h);
-    return { canvas: c, w, h, data: g.getImageData(0, 0, w, h).data };
+    return { w, h, data: g.getImageData(0, 0, w, h).data };
   }
   /* The matrix that maps the unit square onto an image's place, its first row at the top. */
   const imageMatrix = (o) => mul(o.m, [o.sw, 0, 0, -o.sh, 0, o.sh]);
@@ -379,7 +389,7 @@
   const svgColor = (c) => U.hexOf(c.slice(0, 3));
   const svgPath = (path) => path.map((g) => (g[0] === 'Z' ? 'Z' : g[0] + g.slice(1).map((v) => num(v)).join(' '))).join('');
 
-  function toSVG(rec, unit, title) {
+  async function toSVG(rec, unit, title) {
     const defs = [], body = [];
     const open = [0];          // the clip groups opened since each save
     let n = 0;
@@ -417,7 +427,7 @@
         const m = mul(o.m, [o.sw / px.w, 0, 0, o.sh / px.h, 0, 0]);
         body.push(`<image width="${px.w}" height="${px.h}" preserveAspectRatio="none" transform="matrix(${m.map((v) => num(v, 4)).join(' ')})"`
           + (o.smooth ? '' : ' image-rendering="optimizeSpeed" style="image-rendering:pixelated"') + (o.alpha < 1 ? ` opacity="${num(o.alpha, 3)}"` : '')
-          + ` xlink:href="${px.canvas.toDataURL('image/png')}"/>`);
+          + ` xlink:href="data:image/png;base64,${U.base64Of(U.png(px.w, px.h, px.data, await deflate(U.pngRows(px.w, px.h, px.data))))}"/>`);
       }
     }
     while (open.length) { const k = open.pop(); if (k) body.push('</g>'.repeat(k)); }
@@ -748,6 +758,7 @@
 
   PL.figureExport = {
     Recorder,
+    mustRead,
     /* A figure as a vector file's bytes: draw(ctx) draws it into a recorder of
        w x h CSS pixels, at two device units a pixel (as a picture saved at
        twice the screen's size), so lines keep the widths they have there. */
@@ -756,7 +767,7 @@
       const rec = new Recorder(w, h);
       rec.setTransform(unit, 0, 0, unit, 0, 0);
       draw(rec);
-      if (format === 'svg') return new TextEncoder().encode(toSVG(rec, unit, title));
+      if (format === 'svg') return new TextEncoder().encode(await toSVG(rec, unit, title));
       if (format === 'pdf') return toPDF(rec, unit, title);
       return enc(await toEPS(rec, unit, title));
     },

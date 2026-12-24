@@ -65,6 +65,7 @@ python3 pylab/tests/test-ui-desk.py    # the Editor's and the desktop's aids, on
 python3 pylab/tests/test-ui-work.py    # variables, files and programs worked on, on the same server and Chrome
 python3 pylab/tests/test-ui-touch.py   # the page by finger and on a phone, on the same server and Chrome
 python3 pylab/tests/webkit.py 9331     # Safari's engine in Chrome's place, for the desktop's tests (on a Mac)
+python3 pylab/tests/firefox.py 9341    # Firefox in Chrome's place, for the same tests
 node pylab/tests/test-desk.js          # the helpers under those aids: needs Node only
 ```
 

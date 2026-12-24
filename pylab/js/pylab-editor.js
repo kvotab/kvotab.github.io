@@ -72,7 +72,7 @@
   const BIG = 100000;
   const KEEP = 100;          // steps of that undo, at most,
   const KEEP_CHARS = 5e7;    // and the characters of text they hold
-  /* A program longer than this is shown in one colour, and has no marks and no names of its own to complete. */
+  /* A program longer than this is shown in one colour, and has no marks, no names of its own to complete and no check. */
   const LONG = 400000;
   /* The marks of what Find found on one screen, at most. */
   const MARKS = 2000;
@@ -113,13 +113,14 @@
       this.marksEl = el('div', { class: 'ple-marks', 'aria-hidden': 'true' });
       this.code = el('div', { class: 'ple-code' }, this.sectionBg, this.curline, this.marksEl, this.hl, this.ta);
       this.inner = el('div', { class: 'ple-inner' }, this.gutter, this.code);
-      this.el = el('div', { class: `ple lang-${language}` }, this.inner);
+      this.el = el('div', { class: `ple lang-${language}`, translate: 'no' }, this.inner);
       this.el._editor = this;
       this.ta.value = value;
       this._was = this.ta.value;
       // (a text given to a textarea leaves the caret at its end: a file is opened with the caret at its start)
       this.ta.setSelectionRange(0, 0);
       this._hist = { base: this.ta.value, undo: [], redo: [] };
+      this._put = new Map();           // the closing quotes put in with their opening ones: by how far they are from the text's end, the rest of the line
       this.readOnly = readOnly;
       this._raf = 0;
       this._lines = 1;
@@ -133,7 +134,9 @@
         this.emit('change', this.value);
         // the list of completions follows what is typed
         if (this.completeList) this._complete(true);
+        if (ev.inputType === 'insertText' && !this._own && ev.data && (this._dead === 1 || ev.data.length > 1)) this._pairSoon(ev.data);
       });
+      this.ta.addEventListener('compositionend', (ev) => this._pairSoon(ev.data));
       // the browser's undo and redo from its Edit menu (the keys come to _key first) on a step the Editor keeps
       this.ta.addEventListener('beforeinput', (ev) => {
         const dir = ev.inputType === 'historyUndo' ? -1 : ev.inputType === 'historyRedo' ? 1 : 0;
@@ -183,12 +186,15 @@
       // numbers for the lines a taller frame shows, drawn in the next frame:
       // changing the content inside the observed box at once makes the browser
       // report a ResizeObserver loop
-      new ResizeObserver(() => { cancelAnimationFrame(this._rzf); this._rzf = requestAnimationFrame(() => this._gutterDraw()); }).observe(this.el);
+      const sized = new ResizeObserver(() => { cancelAnimationFrame(this._rzf); this._rzf = requestAnimationFrame(() => this._gutterDraw()); });
+      sized.observe(this.el);
+      sized.observe(this.hl);
       this._draw(true);
     }
 
     get value() { return this.ta.value; }
     set value(v) { this.ta.value = this._was = String(v ?? ''); this._hist = { base: this.ta.value, undo: [], redo: [] }; this._draw(true); }
+    get long() { return this.ta.value.length > LONG; }
     get readOnly() { return this.ta.readOnly; }
     set readOnly(on) { this.ta.readOnly = !!on; this.el.classList.toggle('is-readonly', !!on); }
     focus() { this.ta.focus({ preventScroll: true }); }
@@ -206,6 +212,7 @@
         // text pasted past the end of the textarea made it scroll its own text
         // to show the caret; grown with the coloured text it scrolls back, so
         // the frame takes that scroll over and the caret stays where it was
+        // (or comes clear of the scroll bar that the wider text brought)
         const sx = this.ta.scrollLeft;
         const sy = this.ta.scrollTop;
         const text = this.ta.value;
@@ -220,6 +227,7 @@
           this.ta.scrollTop = 0;
           this.el.scrollLeft += sx;
           this.el.scrollTop += sy;
+          this._showCaret();
         }
         this._sections();
         this._gutterDraw();
@@ -234,8 +242,12 @@
     _gutterDraw() {
       const lh = this._lh();
       const pad = this._pad();
+      const vis = this.el.clientHeight;   // (none while another file is shown)
+      // where the lines have become higher or lower (Firefox can enlarge the letters alone), the same ones stay in view
+      const other = vis > 0 && !!this._rowWas && lh !== this._rowWas;
+      if (other) this.el.scrollTop = pad + this._above * lh;
       const top = this.el.scrollTop;
-      const vis = this.el.clientHeight;
+      if (vis) { this._rowWas = lh; this._above = (top - pad) / lh; }
       const first = Math.max(1, Math.floor((top - pad) / lh));
       const last = Math.min(this._lines, Math.ceil((top + vis) / lh) + 1);
       const frag = document.createDocumentFragment();
@@ -261,6 +273,7 @@
         this.curline.style.top = `${pad + (this.arrow - 1) * lh}px`;
       } else this.curline.hidden = true;
       this._barDraw();
+      if (other) { this._sections(); this._marks(); }
     }
 
     _sections() {
@@ -628,8 +641,10 @@
         ta.setSelectionRange(a, b);
         this._undo.look();
         let ok = false;
+        this._own = true;
         // (nothing put in is a deletion: Safari's insertText of '' takes the line break before the last line with it)
         try { ok = mid ? document.execCommand('insertText', false, mid) : document.execCommand('delete'); } catch (e) { ok = false; }
+        this._own = false;
         if (!ok) this._bigEdit(a, b, mid, sel);
       }
       ta.setSelectionRange(caret, caret);
@@ -749,6 +764,9 @@
     _key(ev) {
       if (this.emit('key', ev), ev.defaultPrevented) return;
       if (this.readOnly) return;
+      // (on Windows a dead key shows nothing: 2 from it to the next key, which brings its sign too, and 1 until the one after)
+      if (ev.key === 'Dead') { this._dead = 2; return; }
+      if (this._dead && !['Shift', 'Alt', 'AltGraph', 'Control', 'Meta'].includes(ev.key)) this._dead -= 1;
       const mod = U.mod(ev);
       const ta = this.ta;
       // the list of completions, while it is open
@@ -762,7 +780,7 @@
       if (ev.key === 'Escape' && this.hint && this.hint.close(true)) { ev.preventDefault(); return; }
       if (ev.ctrlKey && ev.shiftKey && !ev.metaKey && ev.code === 'Space' && this.hint) { ev.preventDefault(); this.hint.ask(); return; }
       // (some keyboards have the brackets under Alt, or AltGr, which is Ctrl and Alt)
-      if (ev.key.length === 1 && !ev.metaKey && (!ev.ctrlKey || ev.altKey) && this._pair(ev.key)) { ev.preventDefault(); return; }
+      if (ev.key.length === 1 && !this._dead && !ev.metaKey && (!ev.ctrlKey || ev.altKey) && this._pair(ev.key)) { ev.preventDefault(); return; }
       if (ev.key === 'Backspace' && !mod && !ev.altKey && this._unpair()) { ev.preventDefault(); return; }
       if (ev.key === 'F8') { ev.preventDefault(); this.nextMessage(ev.shiftKey ? -1 : 1); return; }
       if (ev.key === 'Enter' && ev.altKey && !mod) { ev.preventDefault(); this.fixHere(); return; }
@@ -833,6 +851,7 @@
       if (mod && (ev.key === '[')) { ev.preventDefault(); this.indentLines(-1); return; }
       if (mod && !ev.shiftKey && (ev.key === 'f' || ev.key === 'F')) { ev.preventDefault(); this.find(); return; }
       if (mod && (ev.key === 'g' || ev.key === 'G')) { ev.preventDefault(); this.askLine(); return; }
+      if (ev.key === 'F3') { ev.preventDefault(); if (this._again) this._again(ev.shiftKey ? -1 : 1); else this.find(); return; }
     }
 
     // the call the caret is in, when its name is no variable of this text (an index, not a call)
@@ -844,9 +863,8 @@
     }
 
     /* ---- brackets and quotes in pairs ------------------------------------------- */
-    /* What the caret stands in: the class of the code just before it ('c' in a comment, 's' or 'e' in a text). */
-    _classHere() {
-      const v = this.ta.value, pos = this.ta.selectionStart;
+    /* What a place in the code stands in: the class of what is just before it ('c' in a comment, 'e' in a text; 's' is after one). */
+    _classAt(v, pos) {
       const ls = v.lastIndexOf('\n', pos - 1) + 1;
       const state = { block: 0, depth: 0 };
       if (ls > 0 && v.length <= LONG) for (const line of v.slice(0, ls - 1).split('\n')) L.lineTokens(line, state);
@@ -855,12 +873,21 @@
       return last ? last[0] : null;
     }
 
-    /* A bracket or a quote typed: true when it was dealt with here. */
-    _pair(ch) {
+    /* A text the browser put together itself, after a dead key (x^( where ^ is one) or in an input method: a bracket or a
+       quote at its end is paired once the browser is done with it. */
+    _pairSoon(text) {
+      const ta = this.ta, ch = (text || '').slice(-1);
+      if (!ch || !'([{)]}\'"'.includes(ch)) return;
+      setTimeout(() => { if (document.activeElement === ta && ta.selectionStart === ta.selectionEnd && ta.value[ta.selectionStart - 1] === ch) this._pair(ch, true); });
+    }
+
+    /* A bracket or a quote typed (or there already, just before the caret): true when it was dealt with here. */
+    _pair(ch, there = false) {
       const close = { '(': ')', '[': ']', '{': '}', "'": "'", '"': '"' }[ch];
       const closing = ')]}\'"'.includes(ch);
       if ((!close && !closing) || this.language !== 'matlab' || !U.store.get('pairs', true)) return false;
-      const ta = this.ta, v = ta.value, s = ta.selectionStart, e = ta.selectionEnd;
+      const ta = this.ta, s = ta.selectionStart - (there ? 1 : 0), e = there ? s : ta.selectionEnd;
+      const v = there ? ta.value.slice(0, s) + ta.value.slice(s + 1) : ta.value;      // (as it was without it)
       const next = v[e], quote = ch === "'" || ch === '"';
       if (s !== e) {
         // around what is selected, on one line (a quote's own like in it doubled, as the language writes them)
@@ -871,28 +898,39 @@
         this._cursor();
         return true;
       }
-      const cls = this._classHere();
+      const cls = this._classAt(v, s);
       if (cls === 'c' || cls === 'sc' || cls === 'w' || cls === 'x') return false;
-      const inText = cls === 'e' || cls === 's';
+      const inText = cls === 'e';
       if (closing && next === ch) {
         // the one that stands there is gone past, when one more would be one too many
         const ls = v.lastIndexOf('\n', s - 1) + 1, le = v.indexOf('\n', s) < 0 ? v.length : v.indexOf('\n', s);
         const line = v.slice(ls, le);
         let extra;
-        if (quote) extra = cls === 'e' && !L.lineTokens(line, { block: 0, depth: 0 }).some(([c]) => c === 'e');
-        else {
+        if (quote) {
+          // one that the Editor put there ends this text; another does when what follows it goes on from the end of a text,
+          // and not when it begins the next one (a text typed just before 'XLim')
+          const goes = (t) => { const k = L.lineTokens(t, { block: 0, depth: 0 }); return !k.some(([c], i) => c === 'e' || (c === 's' && /^\w/.test((k[i + 1] || ['', ''])[1]))); };
+          const rest = line.slice(s - ls);
+          extra = cls === 'e' && (this._put.get(v.length - s) === rest || (goes(ch + rest) && !goes(rest)));
+        } else {
           const open = { ')': '(', ']': '[', '}': '{' }[ch];
           let d = 0;
           for (const [c, t] of L.lineTokens(line, { block: 0, depth: 0 })) if (c === null) { if (t === open) d += 1; else if (t === ch) d -= 1; }
           extra = !inText && d <= 0;
         }
-        if (extra) { ta.setSelectionRange(s + 1, s + 1); this._cursor(); if (this.hint) this.hint.follow(); return true; }
+        if (extra) { if (there) this.replaceRange(s + 1, s + 2, ''); ta.setSelectionRange(s + 1, s + 1); this._cursor(); if (this.hint) this.hint.follow(); return true; }
       }
       if (!close || inText) return false;
       // only before a blank, a closing bracket or the line's end; and a quote only where a text can begin
       if (next !== undefined && !/[\s)\]},;]/.test(next)) return false;
       if (quote && /[\w)\]}'".]/.test(v[s - 1] || '')) return false;
-      this.replaceRange(s, s, ch + close);
+      if (there) this.replaceRange(s + 1, s + 1, close); else this.replaceRange(s, s, ch + close);
+      if (quote) {
+        // (while one types before it, neither changes)
+        if (this._put.size > 50) this._put.clear();
+        const w = ta.value, le = w.indexOf('\n', s);
+        this._put.set(w.length - s - 1, w.slice(s + 1, le < 0 ? w.length : le));
+      }
       ta.setSelectionRange(s + 1, s + 1);
       this._cursor();
       if (this.hint) this.hint.typed(ch);
@@ -1014,6 +1052,16 @@
       else if (x1 > r.right - 24) this.el.scrollLeft += Math.min(x1 - (r.right - 24), x0 - left);
     }
 
+    /* The frame scrolled no more than it must for the caret to be in view. */
+    _showCaret() {
+      const lh = this._lh();
+      const top = this._pad() + (this.cursorLine() - 1) * lh;
+      const f = this.el;
+      if (top + lh > f.scrollTop + f.clientHeight) f.scrollTop = Math.ceil(top + lh - f.clientHeight);
+      if (top < f.scrollTop) f.scrollTop = top;
+      this._revealAcross(this.ta.selectionStart, this.ta.selectionStart);
+    }
+
     /* Where the character at an offset stands in the window: the left of it and the top of its line (by the
        width of a letter: the code's font has one width). */
     _point(pos) {
@@ -1107,7 +1155,14 @@
         this._marks();
         count.textContent = `${hits.length} replaced`;
       };
-      const close = () => { this.findbar.remove(); this.findbar = null; this._found = null; this._refind = null; this._marks(); this.focus(); };
+      const close = () => { this.findbar.remove(); this.findbar = this._found = this._refind = this._again = null; this._marks(); this.focus(); };
+      this._again = go;
+      // (F3, and here where it is no line's number ⌘G: without them the browser's own Find opens over this one)
+      const next = (ev) => {
+        if (ev.key !== 'F3' && !(U.mod(ev) && !ev.altKey && (ev.key === 'g' || ev.key === 'G'))) return;
+        ev.preventDefault();
+        go(ev.shiftKey ? -1 : 1);
+      };
       // the text changed under the marks (typing in the Editor with the bar open): the matches as they are now
       this._refind = () => {
         if (!this._found) return;
@@ -1121,10 +1176,12 @@
       input.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter') { ev.preventDefault(); go(ev.shiftKey ? -1 : 1); }
         if (ev.key === 'Escape') { ev.preventDefault(); close(); }
+        next(ev);
       });
       rep.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter') { ev.preventDefault(); replace(); }
         if (ev.key === 'Escape') { ev.preventDefault(); close(); }
+        next(ev);
       });
       const textBtn = (label, fn) => el('button', { class: 'pl-btn', type: 'button', onclick: fn }, label);
       const option = (key, label, title) => {

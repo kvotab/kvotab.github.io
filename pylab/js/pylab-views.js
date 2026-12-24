@@ -36,7 +36,7 @@
       this.deep.checked = this.o.deep;
       this.deep.addEventListener('change', () => { this.o.deep = this.deep.checked; this.keep(); });
       this.said = el('span', { class: 'said', role: 'status' });
-      this.list = el('div', { class: 'pl-ff-list' });
+      this.list = el('div', { class: 'pl-ff-list', translate: 'no' });
       this.el = el('div', { class: 'pl-view pl-ff' },
         el('div', { class: 'pl-viewbar', role: 'search' }, this.input, opt('matchCase', 'Aa', 'Match case'), opt('word', 'ab', 'Whole word'), this.kind,
           el('label', { class: 'pl-check' }, this.deep, 'Folders in it too'), el('span', { class: 'gap' }), this.said),
@@ -116,7 +116,7 @@
       this.what = el('span', { class: 'what' });
       this.again = el('button', { class: 'pl-btn', type: 'button', title: 'Run the file in the Editor and measure it again' }, 'Run and time again');
       this.again.addEventListener('click', () => this.app.runAndTime(this.file));
-      this.body = el('div', { class: 'pl-prof' });
+      this.body = el('div', { class: 'pl-prof', translate: 'no' });
       this.el = el('div', { class: 'pl-view' }, el('div', { class: 'pl-viewbar' }, this.what, el('span', { class: 'gap' }), this.again), this.body);
     }
 
@@ -198,7 +198,15 @@
       let text;
       try { text = await PL.engine.fs('read', { path: this.path }); } catch (e) { text = `<p>${U.basename(this.path).replace(/[&<>]/g, '')} is no longer there.</p>`; }
       const at = this.frame.contentWindow ? this.frame.contentWindow.scrollY : 0;
-      this.frame.onload = () => { try { this.frame.contentWindow.scrollTo(0, at); } catch (e) { /* a page of another kind */ } };
+      this.frame.onload = () => {
+        try {
+          this.frame.contentWindow.scrollTo(0, at);
+          const page = this.frame.contentDocument;
+          this.frame.style.setProperty('--tall', `${page.documentElement.scrollHeight}px`);      // (on paper, when the browser prints the desktop)
+          // (the keyboard may be in the page, whose keys the desktop does not hear; Safari has nothing run at them there)
+          page.addEventListener('keydown', (ev) => { if (U.mod(ev) && !ev.shiftKey && !ev.altKey && /^p$/i.test(ev.key)) { ev.preventDefault(); this.print(); } });
+        } catch (e) { /* a page of another kind */ }
+      };
       this.frame.srcdoc = text;
     }
 

@@ -247,6 +247,29 @@ function readZip(buf) {
   try { await U.zip(Array.from({ length: 65536 }, (_, i) => ({ name: `f${i}`, data: new Uint8Array(0) }))); } catch (e) { refused = e.message; }
   eq('zip: more entries than the format counts are refused', refused, 'a ZIP file holds 65,535 files and folders at most');
 
+  // a picture's pixels as a PNG file: its rows stored in pieces of 65,535 bytes, or deflated beforehand
+  const readPng = (file) => {
+    const parts = {};
+    let sums = true;
+    for (let at = 8; at < file.length;) {
+      const len = file.readUInt32BE(at), name = file.toString('latin1', at + 4, at + 8);
+      parts[name] = file.subarray(at + 8, at + 8 + len);
+      sums = sums && zlib.crc32(file.subarray(at + 4, at + 8 + len)) === file.readUInt32BE(at + 8 + len);
+      at += 12 + len;
+    }
+    return { sign: file.toString('latin1', 0, 8), names: Object.keys(parts), sums, head: [...parts.IHDR], rows: zlib.inflateSync(parts.IDAT) };
+  };
+  for (const [w, h, what] of [[1, 1, 'one pixel'], [200, 100, 'more than one piece holds'], [5461, 3, 'three rows that fill a piece to the byte'], [64, 64, 'deflated']]) {
+    const rgba = Uint8ClampedArray.from({ length: 4 * w * h }, (_, i) => (i * 7919) % 251);
+    const file = Buffer.from(U.png(w, h, rgba, what === 'deflated' ? new Uint8Array(zlib.deflateSync(U.pngRows(w, h, rgba))) : undefined));
+    let r = null;
+    try { r = readPng(file); } catch (e) { r = { sign: String(e.message || e) }; }
+    eq(`png: ${what}: a PNG file whose sums are right`, [r.sign, r.names, r.sums], ['\x89PNG\r\n\x1a\n', ['IHDR', 'IDAT', 'IEND'], true]);
+    eq('png: ... of its size, eight bits a value with opacity', r.head, [0, 0, w >> 8, w & 255, 0, 0, h >> 8, h & 255, 8, 6, 0, 0, 0]);
+    eq('png: ... and with every pixel as given', !!r.rows && r.rows.length === h * (4 * w + 1) && Array.from({ length: h }, (_, y) => r.rows[y * (4 * w + 1)] === 0
+      && Buffer.compare(r.rows.subarray(y * (4 * w + 1) + 1, (y + 1) * (4 * w + 1)), Buffer.from(rgba.subarray(4 * w * y, 4 * w * (y + 1)))) === 0).every(Boolean), true);
+  }
+
   console.log(`\n${n - failed.length} of ${n} checks passed`);
   if (failed.length) console.log(`failed:\n  ${failed.join('\n  ')}`);
   process.exitCode = failed.length ? 1 : 0;

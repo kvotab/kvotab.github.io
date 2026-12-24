@@ -90,7 +90,7 @@
       const list = (fit.length ? fit : all).slice(0, MOST);
       const more = f.forms.length - list.length;
       this.remove();
-      this.box = el('div', { class: 'pl-hint', role: 'status' }, ...list.map((m) => el('div', { class: 'f' }, m.parts)),
+      this.box = el('div', { class: 'pl-hint', role: 'status' }, ...list.map((m) => el('div', { class: 'f', translate: 'no' }, m.parts)),
         el('div', { class: 's' }, [f.summary, more > 0 ? `${more} more form${more === 1 ? '' : 's'}: F1` : ''].filter(Boolean).join('  ·  ')));
       this._key = key;
       this._open = c.open;

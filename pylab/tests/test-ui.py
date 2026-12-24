@@ -140,6 +140,8 @@ async def type_line(page, text):
     """Type into the Command Window with real key events and press Enter."""
     await page.ev('PL.app.cmd.ta.focus(); PL.app.cmd.setLine(""); 1')
     await page.call('Input.insertText', {'text': text}, session=page.sid)
+    if not await until(page, f'PL.app.cmd.ta.value === {json.dumps(text)}', 5):
+        print('    not in the line as typed:', await page.ev('[PL.app.cmd.ta.value, document.activeElement.outerHTML.slice(0, 160), document.hasFocus()]'))
     await page.key('Enter', text='\r')
 
 
@@ -298,8 +300,9 @@ async def desktop(page):
     await idle(page)
     check('the answer is evaluated', 'v =\n\n    42' in await tail(page, 80), True)
     await type_line(page, 'k = 0; while true, k = k + 1; end')
-    await asyncio.sleep(1.5)
-    check('the loop runs', await page.ev('PL.engine.busy'), True)
+    began = await until(page, 'PL.engine.busy', 10)
+    await asyncio.sleep(1)
+    check('the loop runs', began and await page.ev('PL.engine.busy'), True) or print('   ', repr(await tail(page, 300)), await page.ev('[PL.app.cmd.ta.value, document.activeElement.className]'))
     await page.ev('PL.app.cmd.ta.focus(); 1')
     await page.key('c', code='KeyC', modifiers=2)
     stopped = await until(page, '!PL.engine.busy', 15)
@@ -364,10 +367,12 @@ async def desktop(page):
     check('the figure is drawn', (ink or 0) > 500, True)
     x, y, w, h = await frame_box(page)
     await page.ev(f"{WIN}.setTool('zoomin'); 1")
-    await drag(page, x + w * 0.25, y + h * 0.25, x + w * 0.75, y + h * 0.75)
+    # (by whole pixels: Firefox tells a page no part of one)
+    x0, x1 = round(x + w * 0.25), round(x + w * 0.75)
+    await drag(page, x0, round(y + h * 0.25), x1, round(y + h * 0.75))
     await idle(page)
-    out = await command(page, 'xl = round(xlim, 2)')
-    check('zoom by a box reaches xlim', 'xl =\n\n    2.5000    7.5000' in out[-60:], True)
+    out = await command(page, "fprintf('%.3f %.3f\\n', xlim)")
+    check('zoom by a box reaches xlim', out.rstrip().splitlines()[-1], f'{(x0 - x) / w * 10:.3f} {(x1 - x) / w * 10:.3f}')
     await page.ev(f"{WIN}.setTool('pan'); 1")
     await drag(page, x + w / 2, y + h / 2, x + w / 2 - 100, y + h / 2)
     out = await command(page, 'moved = xlim > [2.6 7.6]')
@@ -909,11 +914,12 @@ async def user_interfaces(page):
     await idle(page)
     out = await command(page, "l = findobj(0, 'Type', 'line'); fprintf('%s|%s|%s\\n', get(l, 'LineStyle'), get(l, 'Marker'), get(get(gca, 'Title'), 'String'))")
     check('gui: popup, slider, edit, radio buttons and check box set the plot', out.rstrip().endswith(':|o|Square, frequency 6, amplitude 1.5'), True)
-    x, y = await in_axes(page, WAVE, 3.1416, 1)
+    x, y = [round(v) for v in await in_axes(page, WAVE, 3.1416, 1)]
+    x0, y0, x1, y1 = [*await in_axes(page, WAVE, 0, 0), *await in_axes(page, WAVE, 1, 1)]
     await page.click(x, y)
     await idle(page)
     check('gui: a click in the axes runs their ButtonDownFcn with CurrentPoint', await page.ev(f"[...{WAVE}.el.querySelectorAll('.pl-uitext')].pop().textContent"),
-          'x = 3.142y = 1.000')
+          f'x = {(x - x0) / (x1 - x0):.3f}y = {(y - y0) / (y1 - y0):.3f}')
     sel = "disp(get(findobj(0, 'Name', 'Wave lab'), 'SelectionType'))"
     one = (await command(page, sel)).rstrip().splitlines()[-1]
     await asyncio.sleep(0.6)
@@ -1145,6 +1151,33 @@ def pdf_problems(b):
     return [f'objects not where the table says: {bad[:5]}'] if bad else []
 
 
+def png_pixels(data):
+    """A PNG file (or its address) of RGBA rows that are not filtered: [width, height, [[r, g, b, a], ...]]; its sums are checked."""
+    import base64
+    import struct
+    import zlib
+    if isinstance(data, str):
+        data = base64.b64decode(data.split(',')[1])
+    at, parts = 8, {}
+    while at < len(data):
+        n, name = struct.unpack('>I4s', data[at:at + 8])
+        body = data[at + 8:at + 8 + n]
+        if zlib.crc32(name + body) != struct.unpack('>I', data[at + 8 + n:at + 12 + n])[0]:
+            return f'{name} is broken'
+        parts[name] = parts.get(name, b'') + body
+        at += 12 + n
+    w, h = struct.unpack('>II', parts[b'IHDR'][:8])
+    rows, step = zlib.decompress(parts[b'IDAT']), 4 * w + 1
+    if len(rows) != h * step or any(rows[::step]):
+        return 'its rows are not as thought'
+    return [w, h, [list(rows[step * y + 1 + 4 * x:][:4]) for y in range(h) for x in range(w)]]
+
+
+def svg_pictures(data):
+    import xml.etree.ElementTree as ET
+    return [png_pixels(e.get('{http://www.w3.org/1999/xlink}href')) for e in ET.fromstring(data).iter('{http://www.w3.org/2000/svg}image')]
+
+
 async def figure_files(page):
     import re
     import xml.etree.ElementTree as ET
@@ -1191,6 +1224,31 @@ async def figure_files(page):
     got = re.findall(r'<(\d+) (\d+) (\d+) (\w+) (\d+) (\d+) (\d+)>', vals)[-1]
     check('getframe: the figure at its size on screen, uint8 RGB; an axes smaller; frame2im', (
         [int(got[0]), int(got[1])] == size, got[2], got[3], 0 < int(got[4]) < size[0], 0 < int(got[5]) < size[1], got[6]), (True, '3', 'uint8', True, True, '1'))
+    # an image's own values in an SVG file, opacity and all, and a program's picture on its button: as given, to the last
+    await command(page, "figure('Position', [100 100 300 200]); imagesc([1 2; 3 4], 'AlphaData', [1 0.4; 0 1]); axis off; "
+                        "colormap([10 20 30; 41 51 61; 70 80 90; 101 102 103] / 255); c = zeros(9, 130, 3); c(:, :, 1) = 37 / 255; c(3, 4, 2) = 1; "
+                        "uipushtool(uitoolbar(gcf), 'CData', c); saveas(gcf, 'small.svg')")
+    small = [2, 2, [[10, 20, 30, 255], [41, 51, 61, 102], [70, 80, 90, 0], [101, 102, 103, 255]]]
+    check('figure files: an image in an SVG has the values it was made of', svg_pictures(await engine_file(page, f'{folder}/small.svg')), [small])
+    got = png_pixels(await page.ev(f"{WIN}.el.querySelector('.pl-uitool img').src"))
+    check("figure files: and so has the picture on a program's button", got if isinstance(got, str) else (got[0], got[1], got[2].count([37, 0, 0, 255]), got[2][2 * 130 + 3]),
+          (130, 9, 130 * 9 - 1, [37, 255, 0, 255]))
+    # a browser that hands a page noise for what it reads back from a canvas (one that resists fingerprinting), made here
+    await page.ev("(() => { const P = CanvasRenderingContext2D.prototype, was = P.getImageData; window.quiet = () => { P.getImageData = was; }; "
+                  "P.getImageData = function (...a) { const d = was.apply(this, a); d.data.forEach((v, i) => { d.data[i] = (v + 40 + 97 * i) % 256; }); return d; }; })(); 1")
+    why = 'This browser hands a page noise in place of the pictures it draws'
+    out = await command(page, "saveas(gcf, 'noise.png')")
+    check('figure files: noise is not saved as the figure, and the person is told why', (why in out, 'Error using saveas' in out, (await command(page, "clc; disp(isfile('noise.png'))")).split()[-1]), (True, True, '0'))
+    m = await command(page, "clc; F = []; F = getframe(gcf); disp('went on')")
+    check('getframe: nor given to a program', (why in m, 'Error using getframe' in m, 'went on\n' in m.split('getframe(gcf)')[-1]), (True, True, False))
+    await command(page, "delete('small.svg'); saveas(gcf, 'small.svg')")
+    check('figure files: the SVG is exact all the same', svg_pictures(await engine_file(page, f'{folder}/small.svg')), [small])
+    await page.ev(f"{WIN}.btnSave.click(); [...document.querySelectorAll('.pl-menu [role=menuitem]')].find((b) => b.textContent.startsWith('PNG')).click(); 1")
+    check("figure files: the save button says it too", bool(await until(page, f"(document.querySelector('.pl-toast')?.textContent || '').startsWith({json.dumps(why)})", 5)), True)
+    await page.ev("quiet(); 1")
+    out = await command(page, "clc; saveas(gcf, 'noise.png'); F = getframe(gcf); disp([isfile('noise.png'), size(F.cdata, 3)])")
+    check('figure files: and once the site may read them, both work', '     1     3' in out, True)
+    await command(page, 'close(gcf)')
     # a modal message box
     await command(page, "m = msgbox('Wait for me', 'Modal', 'modal');")
     veiled = await until(page, "!!document.querySelector('.pl-figveil')", 10)
@@ -2064,7 +2122,7 @@ async def files_and_tools(page):
     check("clipboard('paste') reads it", "t =\n\n    'pasted text'" in (await tail(page, 80)), True)
     # a figure copied to the clipboard as a picture, from its save button's menu and by copygraphics
     PNG_ON_CLIP = ("navigator.clipboard.read().then(async (items) => { const it = items.find((i) => i.types.includes('image/png')); if (!it) return null; "
-                   "const b = await createImageBitmap(await it.getType('image/png')); return [b.width, b.height]; }).catch((e) => 'ERR ' + e.message)")
+                   "const p = await it.getType('image/png'); if (!p.size) return 'nothing in it'; const b = await createImageBitmap(p); return [b.width, b.height]; }).catch((e) => 'ERR ' + e.message)")
     await command(page, "close all; figure('Position', [100 100 400 300]); plot(1:10)")
     await until(page, 'PL.app.figures.wins.size === 1')
     await drawn(page, 1)
@@ -2077,8 +2135,13 @@ async def files_and_tools(page):
     await command(page, "copygraphics(gcf)")
     cmd_copy = await page.ev(PNG_ON_CLIP)
     css = await page.ev(f"[{WIN}.canvas.clientWidth, {WIN}.canvas.clientHeight]")
+    put = [2 * css[0], 2 * css[1]]
+    if menu_copy == 'nothing in it':        # (Firefox 153 with no window has a clipboard for texts alone: every picture comes back empty)
+        any_png = ("new Promise((r) => { const c = document.createElement('canvas'); c.width = 40; c.height = 30; c.getContext('2d').fillRect(0, 0, 9, 9); c.toBlob(r, 'image/png'); })"
+                   ".then((b) => navigator.clipboard.write([new ClipboardItem({ 'image/png': b })])).then(() => " + PNG_ON_CLIP + ")")
+        put = 'nothing in it' if await page.ev(any_png) == 'nothing in it' else put
     check("a figure to the clipboard as a picture twice its size on the screen: Copy to Clipboard in its save menu, and copygraphics",
-          [menu_copy == [2 * css[0], 2 * css[1]] or menu_copy, 'on the clipboard' in toast, cmd_copy == [2 * css[0], 2 * css[1]] or cmd_copy], [True, True, True])
+          [menu_copy == put or menu_copy, 'on the clipboard' in toast, cmd_copy == put or cmd_copy], [True, True, True])
     await command(page, 'close all')
 
     out = await command(page, "profile on; r = stopper(3); profile off\nprofile report")
@@ -2275,6 +2338,19 @@ async def charts_and_more(page):
     await page.allow('audioCapture')
     out = await command(page, "r = audiorecorder(8000, 16, 1); recordblocking(r, 1); y = getaudiodata(r); n = numel(y), m = max(abs(y)) > 0, fs = r.SampleRate")
     check("audiorecorder: a second of the microphone (Chrome's fake one) at 8000 Hz", 'm =\n\n  logical\n\n   1' in out and ('n =\n\n        8000' in out or 'n =\n\n        8192' in out or 'n =' in out and 'fs =\n\n        8000' in out), True)
+    # a browser that never lets the sound begin (Firefox where there is no loudspeaker): an error some seconds later, and the microphone off
+    # (firefox.py and webkit.py have a silent sound of their own that is not to be changed: it does not run where nothing has been pressed)
+    await page.ev("""(() => { const was = window.AudioContext, mic = navigator.mediaDevices, its = mic.getUserMedia, ask = its.bind(mic), nobody = { isActive: false, hasBeenActive: false }; window.heard = [];
+        window.AudioContext = class { constructor() { this.state = 'suspended'; } resume() { return new Promise(() => {}); } close() { return Promise.resolve(); } };
+        if (window.AudioContext === was) Object.defineProperty(navigator, 'userActivation', { configurable: true, value: nobody });
+        const all = window.AudioContext.prototype, close = all.close;
+        all.close = function () { heard.push('closed'); return close.call(this); };
+        mic.getUserMedia = async (what) => { const s = await ask(what); heard.push(s); return s; };
+        window.letSound = () => { all.close = close; window.AudioContext = was; delete navigator.userActivation; mic.getUserMedia = its; }; return 1; })()""")
+    out = await command(page, 'clc; recordblocking(audiorecorder(8000, 16, 1), 1); disp(\'went on\')')
+    check('audiorecorder: where the browser lets no sound run, an error says so, and the microphone is let go',
+          ('it does not let sound run here' in out, 'went on\n' in out, await page.ev("heard.map((h) => (h === 'closed' ? h : h.getTracks().map((t) => t.readyState).join()))")), (True, False, ['ended', 'closed']))
+    await page.ev('letSound(); 1')
     out = await command(page, 'p = digitsPattern(3) + "-" + digitsPattern(4); e = extract("ring 555-1234 now", p), mf = memoize(@(x) x^2); v = mf(3)')
     check('patterns and memoize in the page', '"555-1234"' in out and 'v =\n\n     9' in out, True)
 

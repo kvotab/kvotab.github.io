@@ -66,6 +66,7 @@
     c.height = img.naturalHeight || img.height;
     const g = c.getContext('2d');
     g.drawImage(img, 0, 0);
+    if (!PL.util.canvasTrue()) return img;       // (noise in place of the map: its own colours then)
     const d = g.getImageData(0, 0, c.width, c.height);
     const p = d.data;
     for (let i = 0; i < p.length; i += 4) {

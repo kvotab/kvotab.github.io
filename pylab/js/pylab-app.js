@@ -41,12 +41,13 @@
   const small = (...a) => stripBtn('pl-small', ...a);
 
   /* A tab's button, as the desktop's tabs all have it: its title and a × (a middle click is the × too); a
-     click shows the tab, a right-click opens its menu. o: { cls, tip, closeTip, iconName, show, close, menu }. */
+     click shows the tab, a right-click opens its menu. o: { cls, tip, closeTip, iconName, named (the title is the name of a
+     file or a variable), show, close, menu }. */
   function tabButton(title, o) {
     const x = el('button', { class: 'x', type: 'button', title: o.closeTip, 'aria-label': `Close ${title}` }, '×');
     x.addEventListener('click', (ev) => { ev.stopPropagation(); o.close(); });
     const btn = el('div', { class: o.cls ? `pl-edtab ${o.cls}` : 'pl-edtab', role: 'tab', tabindex: '0', title: o.tip || title },
-      o.iconName ? icon(o.iconName, 'pl-tabicon') : null, el('span', { class: 't' }, title), x);
+      o.iconName ? icon(o.iconName, 'pl-tabicon') : null, el('span', { class: 't', translate: o.named ? 'no' : null }, title), x);
     btn.addEventListener('click', () => o.show());
     btn.addEventListener('auxclick', (ev) => { if (ev.button === 1) o.close(); });
     btn.addEventListener('contextmenu', (ev) => { ev.preventDefault(); o.menu(ev); });
@@ -128,7 +129,7 @@
       this.key = key;
       this.title = title;
       this.view = el('div', { class: 'pl-edview' });
-      this.tab = tabButton(title, { cls: kind === 'var' ? 'is-var' : '', tip: key, closeTip: 'Close',
+      this.tab = tabButton(title, { cls: kind === 'var' ? 'is-var' : '', tip: key, closeTip: 'Close', named: ['file', 'var', 'image', 'page', 'python'].includes(kind),
         show: () => app.showDoc(this), close: () => app.closeDoc(this), menu: (ev) => app.tabMenu(this, ev) });
       this.dirty = false;
     }
@@ -191,6 +192,7 @@
       this.build();
       this.wire();
       U.holdPresses();
+      U.watchHands();
       U.keepScale();
       U.watchKeys((field) => {
         if (field === this.cmd.ta) return this.cmd.lineBox();
@@ -242,7 +244,7 @@
       this.btnBack = U.iconBtn('back', 'Back', () => this.goBack());
       this.btnFwd = U.iconBtn('fwd', 'Forward', () => this.goFwd());
       this.btnUp = U.iconBtn('up', 'Up one folder', () => this.cd(U.dirname(this.cwd)));
-      this.crumbs = el('div', { class: 'pl-crumbs', title: 'The current folder (click to type a path)' });
+      this.crumbs = el('div', { class: 'pl-crumbs', title: 'The current folder (click to type a path)', translate: 'no' });
       this.crumbs.addEventListener('dblclick', () => this.editPath());
       this.crumbs.addEventListener('click', (ev) => { if (ev.target === this.crumbs) this.editPath(); });
       const browse = U.iconBtn('browse', 'Browse for a folder', () => this.editPath());
@@ -317,8 +319,13 @@
       if (fontSize) r.style.setProperty('--pl-mono-size', `${fontSize}px`);
       this.restoreLayout();
       // at phone width the groups stack and the side windows wait to be asked for; wider, the saved layout comes back
-      window.matchMedia(U.PHONE).addEventListener('change', (ev) => {
-        if (ev.matches) this.phoneLayout();
+      // (a sheet of paper is as narrow, or no window at all, for as long as the browser prints: nothing moves for that)
+      let phone = U.isPhone();
+      window.matchMedia(U.PHONE).addEventListener('change', () => {
+        const now = U.isPhone();
+        if (now === phone || window.matchMedia('print').matches) return;
+        phone = now;
+        if (now) this.phoneLayout();
         else this.restoreLayout();
       });
       this.showStrip('home');
@@ -811,6 +818,20 @@
       this.figures.on('ui', (ev) => this.uiEvent(ev));
       document.documentElement.addEventListener('kvot-theme-change', () => this.figures.redrawAll());
       window.addEventListener('keydown', (ev) => this.globalKey(ev));
+      // The browser's own Print, from its menu: a figure over the desktop is what is printed when it has the keyboard, and of
+      // a variable the cells that are here, not only those in view. (Safari takes a phone's column back to its top.)
+      let column = 0;
+      window.addEventListener('beforeprint', () => {
+        this.root.classList.toggle('prints-figure', !!document.activeElement.closest('.pl-figwin.is-current:not(.is-docked)'));
+        const cells = this.shownGrid();
+        if (cells) cells.drawForPaper();
+        column = this.main.scrollTop;
+      });
+      window.addEventListener('afterprint', () => {
+        const cells = this.shownGrid();
+        if (cells) cells.drawForScreen();
+        this.main.scrollTop = column;
+      });
       // leaving the page: what is not saved is kept for the next visit, and the browser asks only about what
       // could not be kept (a text too long for the storage, or a storage that is full or shut)
       window.addEventListener('beforeunload', (ev) => {
@@ -1025,13 +1046,15 @@
     }
 
     async pageRequest(req) {
+      // (a reason the person can do something about is for the person)
+      const failed = (e) => { if (e.tell) this.cmd.write(`${e.message}\n`, 'warn'); else console.error(e); };
       if (req.type === 'render' || req.type === 'frame') {
         // a figure as a picture (print, saveas), or an axes' frame (getframe), once it is drawn
         await new Promise((r) => requestAnimationFrame(r));
         let data = null;
         try {
           data = await (req.type === 'render' ? this.figures.render(req.figure, req.format, req.scale || 2) : this.figures.frame(req.figure, req.axes, req.rect));
-        } catch (e) { console.error(e); }
+        } catch (e) { failed(e); }
         PL.engine.reply(req.id, data);
       } else if (req.type === 'drawn') {
         // drawnow: the figures sent before this were drawn as their message came (in order), so the program may go on
@@ -1051,7 +1074,7 @@
         this.figures.startGinput(req.figure, req.n, (pts) => { this.statusText.textContent = ''; PL.engine.reply(req.id, pts); });
       } else if (PL.asks && PL.asks[req.type]) {
         let answer = null;
-        try { answer = await PL.asks[req.type](this, req); } catch (e) { console.error(e); }
+        try { answer = await PL.asks[req.type](this, req); } catch (e) { failed(e); }
         PL.engine.reply(req.id, answer === undefined ? null : answer);
       } else PL.engine.reply(req.id, null);
     }
@@ -1216,15 +1239,17 @@
 
     /* An audiorecorder's microphone: the samples at the rate asked for, kept until fetched. */
     async recordStart(req) {
+      let stream, ctx;
       try {
         this.recorders = this.recorders || {};
         const old = this.recorders[req.rec];
         if (old) this.recordEnd(old);
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: req.channels, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+        stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: req.channels, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
         const AC = window.AudioContext || window.webkitAudioContext;
-        let ctx;
         try { ctx = new AC({ sampleRate: req.rate }); } catch (e) { ctx = new AC(); }
-        if (ctx.state === 'suspended') await ctx.resume();
+        // (a browser that does not let it run says nothing: no press yet, or in Firefox no loudspeaker)
+        if (ctx.state !== 'running') await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 5000))]);
+        if (ctx.state !== 'running') throw new Error('it does not let sound run here.');
         const src = ctx.createMediaStreamSource(stream);
         const proc = ctx.createScriptProcessor(4096, req.channels, req.channels);
         const rec = { stream, ctx, src, proc, chunks: Array.from({ length: req.channels }, () => []), channels: req.channels, rate: ctx.sampleRate,
@@ -1244,7 +1269,11 @@
         proc.connect(ctx.destination);
         this.recorders[req.rec] = rec;
         return { ok: true, rate: ctx.sampleRate };
-      } catch (e) { return { error: (e && e.message) || String(e) }; }
+      } catch (e) {
+        if (stream) for (const t of stream.getTracks()) t.stop();
+        if (ctx) ctx.close().catch(() => {});
+        return { error: (e && e.message) || String(e) };
+      }
     }
 
     recordEnd(rec) {
@@ -2250,25 +2279,33 @@
     }
 
     /* The code checker looks at a program a moment after its text changed. Mistakes are marked always, what might be
-       one unless Preferences says otherwise. */
+       one unless Preferences says otherwise. Whatever else the engine is asked waits for it (a second for some ten
+       thousand lines), so there is one check at a time, the next no sooner than the last one took, and none of a text
+       so long that the Editor colours none of it. */
     scheduleLint(doc) {
       if (!/\.m$/i.test(doc.key)) return;
       clearTimeout(this.lintTimers.get(doc));
-      this.lintTimers.set(doc, setTimeout(async () => {
-        if (PL.engine.state !== 'ready') return;
-        const text = doc.editor.value;
-        try {
-          const items = await PL.engine.call('lint', text, U.basename(doc.key).replace(/\.m$/i, ''));
-          if (doc.editor.value !== text) return;          // typed on meanwhile: it is asked again
-          doc.editor.checked = true;
-          doc.editor.setLint(U.store.get('warnings', true) ? items : items.filter((x) => x.kind === 'error'));
-          if (this.current === doc) {
-            this.showCaret(doc);
-            const bad = items.find((x) => x.kind === 'error');
-            if (bad && !doc.editor.messageHere()) this.statusText.textContent = this._said = `Line ${bad.line}: ${bad.message}`;
-          }
-        } catch (e) { /* the engine was restarted, or is inside a long calculation */ }
-      }, 600));
+      this.lintTimers.set(doc, setTimeout(() => (this._linting ? this.scheduleLint(doc) : this.lint(doc)), Math.min(5000, Math.max(600, this._lintTook || 0))));
+    }
+
+    async lint(doc) {
+      if (PL.engine.state !== 'ready') return;
+      const ed = doc.editor, text = ed.value;
+      if (ed.long) { ed.checked = undefined; ed.setLint([]); return; }
+      const t = performance.now();
+      this._linting = true;
+      try {
+        const items = await PL.engine.call('lint', text, U.basename(doc.key).replace(/\.m$/i, ''));
+        this._lintTook = performance.now() - t;
+        if (ed.value !== text) return;          // typed on meanwhile: it is asked again
+        ed.checked = true;
+        ed.setLint(U.store.get('warnings', true) ? items : items.filter((x) => x.kind === 'error'));
+        if (this.current === doc) {
+          this.showCaret(doc);
+          const bad = items.find((x) => x.kind === 'error');
+          if (bad && !ed.messageHere()) this.statusText.textContent = this._said = `Line ${bad.line}: ${bad.message}`;
+        }
+      } catch (e) { /* the engine was restarted, or is inside a long calculation */ } finally { this._linting = false; }
     }
 
     /* A name's value for the Editor's tip, as the Workspace shows it: in the function the debugger has stopped in, or
@@ -2513,8 +2550,21 @@
       if (mod && ev.key === '0' && !ev.shiftKey) { ev.preventDefault(); this.activePanel(this.pCmd); this.cmd.focus(); return; }
       if (mod && (ev.key === ')' || (ev.key === '0' && ev.shiftKey))) { ev.preventDefault(); if (this.current && this.current.editor) this.showDoc(this.current); return; }
       if (mod && (ev.key === 's' || ev.key === 'S')) { ev.preventDefault(); this.save(); return; }
+      if (mod && (ev.key === 'p' || ev.key === 'P') && !ev.shiftKey && !ev.altKey) { const own = this.ownPrint(); if (own) { ev.preventDefault(); own(); } return; }
       if (ev.key === 'F5' && this.debug) { ev.preventDefault(); this.dbg('continue'); return; }
       if (ev.key === 'F10' && this.debug) { ev.preventDefault(); this.dbg('step'); }
+    }
+
+    // the cells of the variable in use
+    shownGrid() { const t = this.dock.active && this.dock.active.active; return t && t.vv ? t.vv.grid : null; }
+
+    /* What prints the window in use when it has a print of its own: a figure (sharper than it is on the screen) and a
+       published page (as the page it is). Any other the browser prints, as the style sheet's @media print has it. */
+    ownPrint() {
+      const over = document.activeElement.closest('.pl-figwin.is-current'), tab = this.dock.active && this.dock.active.active;
+      const w = over ? this.figures.wins.get(this.figures.current) : tab && tab.kind === 'figure' ? tab.win : null;
+      if (w) return () => PL.asks.print(this, { figure: w.id }).catch((e) => U.toast(e.message, 12000));
+      return tab && tab.kind === 'page' ? () => tab.shown.print() : null;
     }
 
     /* commandwindow, commandhistory, workspace, filebrowser and openvar: a

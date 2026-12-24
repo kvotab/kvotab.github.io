@@ -50,7 +50,7 @@
       this.find.addEventListener('input', () => this.filter());
       this.head = el('div', { class: 'pl-insp-head' });
       this.msg = el('div', { class: 'pl-insp-msg', role: 'alert', hidden: '' });
-      this.props = el('div', { class: 'pl-insp-props' });
+      this.props = el('div', { class: 'pl-insp-props', translate: 'no' });
       this.grip = el('div', { class: 'pl-figgrip', title: 'Drag to resize' });
       this.el = el('div', { class: 'pl-figwin pl-inspector', role: 'dialog', 'aria-label': 'Property Editor', tabindex: '-1', hidden: '' },
         this.titlebar, this.tree, this.head, this.find, this.msg, this.props, this.grip);

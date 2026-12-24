@@ -15,6 +15,7 @@
 //   <id> WHEEL <page> <x> <y> <across> <down>
 //   <id> KEY <page> <code> <held> <base64> down|up|again    a key by its code on a Mac, and its text
 //   <id> PUT <page> <base64>        a text all at once, as an input method hands it over
+//   <id> MARK <page> <base64>       a text still being put together, as after a dead key (PUT ends it)
 //   <id> DO <page> undo|redo|copy|cut|paste|selectAll       as the Edit menu does it
 //   <id> FILES <page> <base64>      a JSON list of paths, for the box for files that the page has opened, or else the
 //                                   next one; [] gives the box up
@@ -22,6 +23,8 @@
 //                                   { "text": "..." }, or { } for what the page itself has begun to drag
 //   <id> SAVES <page> <folder | ->  where the files go that the page saves: nowhere until it is told
 //   <id> SHOT <page> <file.png> [<x> <y> <width> <height> <scale>]
+//   <id> PRINT <page> <file.pdf>    on A4, as the browser's Print would, with no panel and no printer
+//   <id> MEDIA <page> print|-       shown on the screen as it is on paper, or as it is again
 //
 // (held: the sum of 1 for Alt, 2 for Ctrl, 4 for Cmd and 8 for Shift)
 //
@@ -198,6 +201,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegat
   var dragging = false          // a drag that the page began
   var down = 0                  // the buttons of the mouse made here
   var saves: URL?
+  var printing: String?         // the PRINT that is under way
   var coming: [ObjectIdentifier: (URL, URL)] = [:]   // files being saved: where they are, and where they are to be
 
   init(_ number: Int, _ store: WKWebsiteDataStore) {
@@ -341,9 +345,10 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegat
       window.sendEvent(NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                         context: nil, characters: typed, charactersIgnoringModifiers: its, isARepeat: p[3] == "again", keyCode: UInt16(p[0]) ?? 0)!)
       say(id)
-    case ("PUT", 1):
+    case ("PUT", 1), ("MARK", 1):
       guard let taker = (web as AnyObject) as? NSTextInputClient else { return say(id, "!takes no text") }
-      taker.insertText(text(p[0]) ?? "", replacementRange: NSRange(location: NSNotFound, length: 0))
+      let given = text(p[0]) ?? "", here = NSRange(location: NSNotFound, length: 0)
+      if what == "PUT" { taker.insertText(given, replacementRange: here) } else { taker.setMarkedText(given, selectedRange: NSRange(location: (given as NSString).length, length: 0), replacementRange: here) }
       say(id)
     case ("DO", 1):
       if p[0] == "undo" || p[0] == "redo" {
@@ -405,8 +410,27 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegat
               (try? png.write(to: URL(fileURLWithPath: p[0]))) != nil else { return say(id, "!\(String(describing: error))") }
         say(id)
       }
+    case ("PRINT", 1):
+      let info = NSPrintInfo()
+      info.jobDisposition = .save
+      info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = URL(fileURLWithPath: p[0])
+      info.paperSize = NSSize(width: 595.28, height: 841.89)
+      let job = web.printOperation(with: info)
+      job.showsPrintPanel = false
+      job.showsProgressPanel = false
+      job.view?.frame = NSRect(origin: .zero, size: info.paperSize)
+      printing = id
+      job.runModal(for: window, delegate: self, didRun: #selector(printed(_:success:info:)), contextInfo: nil)
+    case ("MEDIA", 1):
+      web.mediaType = p[0] == "-" ? nil : p[0]
+      say(id)
     default: say(id, "!not understood: \(what)")
     }
+  }
+
+  @objc func printed(_ job: NSPrintOperation, success: Bool, info: UnsafeMutableRawPointer?) {
+    if let id = printing { say(id, success ? "ok" : "!nothing was printed") }
+    printing = nil
   }
 
   // ── Pages that come and go ──

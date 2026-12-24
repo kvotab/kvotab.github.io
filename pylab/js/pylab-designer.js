@@ -230,10 +230,10 @@
           b.addEventListener('dragstart', (ev) => ev.dataTransfer.setData('text/x-pylab-component', k));
           return b;
         }));
-      this.stage = el('div', { class: 'pl-ad-stage' });
+      this.stage = el('div', { class: 'pl-ad-stage', translate: 'no' });
       this.canvas = el('div', { class: 'pl-ad-canvas', tabindex: '0', 'aria-label': "The app's window" });
       this.stage.append(this.canvas);
-      this.inspector = el('div', { class: 'pl-ad-inspector' });
+      this.inspector = el('div', { class: 'pl-ad-inspector', translate: 'no' });
       this.el = el('div', { class: 'pl-ad', role: 'dialog', 'aria-label': 'App Designer' }, bar, el('div', { class: 'pl-ad-body' }, this.palette, this.stage, this.inspector));
       document.body.append(this.el);
       this.canvas.addEventListener('pointerdown', (ev) => { if (ev.target === this.canvas) { this.select(null); } });

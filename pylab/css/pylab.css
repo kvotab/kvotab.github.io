@@ -44,7 +44,7 @@
   --pl-ui-size: 13px;
 }
 
-[data-theme="dark"] {
+@media screen { [data-theme="dark"] {
   --pl-err: #ff7b72;
   --pl-warn: #f0b35a;
   --pl-link: #8ab4ff;
@@ -64,7 +64,7 @@
   --pl-found-line: #e0a530;
   --pl-fig-bg: #2a2f36;
   --pl-shadow: 0 8px 30px rgba(0, 0, 0, 0.6), 0 1px 3px rgba(0, 0, 0, 0.5);
-}
+} }
 
 /* The page scrolls inside the desktop, never itself. */
 html:has(.pl) { overflow: hidden; }
@@ -391,19 +391,22 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
   scroll-padding-left: calc(var(--ple-gutter) + 10px);
 }
 @supports (width: round(1.5px, 1px)) { .ple { --ple-lh: round(var(--pl-mono-size) * 1.45, 1px); } }
+/* a line's height as the browser has it: Firefox can enlarge the letters alone, and the line height with them, but no other length */
+.ple { --ple-row: var(--ple-lh); }
+@supports (height: 1lh) { .ple { --ple-row: 1lh; } }
 .ple-inner { position: relative; display: flex; width: max-content; min-width: 100%; min-height: 100%; }
 .ple-gutter {
   position: sticky; left: 0; flex: none; box-sizing: border-box; width: var(--ple-gutter); background: var(--pl-chrome); border-right: 1px solid var(--pl-border);
   color: var(--pl-muted); text-align: right; -webkit-user-select: none; user-select: none; z-index: 2;
 }
-.ple-gl { position: absolute; left: 0; right: 0; height: var(--ple-lh); padding-right: 8px; cursor: pointer; }
+.ple-gl { position: absolute; left: 0; right: 0; height: var(--ple-row); padding-right: 8px; cursor: pointer; }
 .ple-gl .n { font-size: 0.86em; line-height: 0; }   /* smaller, on the baseline of the code's line */
-.ple-gl .bp { position: absolute; left: 6px; top: calc((var(--ple-lh) - 11px) / 2); width: 11px; height: 11px; border-radius: 50%; background: var(--pl-bp); }
+.ple-gl .bp { position: absolute; left: 6px; top: calc((var(--ple-row) - 11px) / 2); width: 11px; height: 11px; border-radius: 50%; background: var(--pl-bp); }
 .ple-gl .bp.is-off { background: transparent; border: 1.5px solid var(--pl-bp); }
 /* a breakpoint with a condition: amber, hollow when turned off */
 .ple-gl .bp.is-cond { background: var(--pl-bp-cond); }
 .ple-gl .bp.is-cond.is-off { background: transparent; border-color: var(--pl-bp-cond); }
-.ple-gl .arrow { position: absolute; left: 20px; top: calc((var(--ple-lh) - 10px) / 2); width: 0; height: 0; border-top: 5px solid transparent; border-bottom: 5px solid transparent; border-left: 9px solid var(--pl-arrow); }
+.ple-gl .arrow { position: absolute; left: 20px; top: calc((var(--ple-row) - 10px) / 2); width: 0; height: 0; border-top: 5px solid transparent; border-bottom: 5px solid transparent; border-left: 9px solid var(--pl-arrow); }
 .ple-gl .lint { position: absolute; left: 2px; top: 2px; bottom: 2px; width: 3px; background: var(--pl-err); border-radius: 1px; }
 .ple-gl .lint.is-warning { background: var(--pl-amber); }
 .ple-gl:hover { color: var(--pl-text); }
@@ -423,9 +426,9 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
   caret-color: var(--pl-text); overflow: hidden; z-index: 1;
 }
 .ple-ta::selection { background: color-mix(in oklab, #3d7bd9 30%, transparent); color: transparent; }
-.ple .ln { display: block; height: var(--ple-lh); }
+.ple .ln { display: block; height: var(--ple-row); }
 .ple-sectionbg { position: absolute; left: 0; right: 0; background: var(--pl-section); pointer-events: none; z-index: 0; }
-.ple-curline { position: absolute; left: 0; right: 0; height: var(--ple-lh); background: var(--pl-current-line); pointer-events: none; z-index: 0; }
+.ple-curline { position: absolute; left: 0; right: 0; height: var(--ple-row); background: var(--pl-current-line); pointer-events: none; z-index: 0; }
 /* marks under the text (over the bands): the bracket at the caret and its partner, a block's opening word and
    its end; what Find found, the match it stands on stronger */
 .ple-marks { position: absolute; inset: 0; pointer-events: none; z-index: 0; }
@@ -885,7 +888,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-help canvas.pl-doc-fig { display: block; border: 1px solid var(--pl-border); border-radius: var(--radius-sm); }
 
 /* ---- narrow windows and phones --------------------------------------------------------------------- */
-@media (max-width: 760px), (max-height: 480px) and (pointer: coarse) {
+@media screen and (max-width: 760px), screen and (max-height: 480px) and (pointer: coarse) {
   .pl-strip { min-height: 0; }
   .pl-big { min-width: 44px; }
   .pl-big span { display: none; }
@@ -915,7 +918,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 }
 /* a phone on its side: the toolstrip is folded away until one of its tabs is pressed, and lies over the windows then
    (pressStrip); the address bar stands beside the tabs */
-@media (max-height: 480px) and (pointer: coarse) {
+@media screen and (max-height: 480px) and (pointer: coarse) {
   .pl { grid-template: auto minmax(0, 1fr) auto / auto minmax(0, 1fr); }
   .pl-boot { grid-column: 1 / -1; }
   .pl-tabs { grid-area: 1 / 1; padding-right: 0; align-items: center; }
@@ -927,10 +930,6 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
   .pl-status { grid-area: 3 / 1 / auto / -1; }
   .pl-strip { display: none; }
   .pl-strip.is-called { display: flex; grid-area: 2 / 1 / auto / -1; align-self: start; z-index: 45; box-shadow: var(--pl-shadow); }
-}
-@media print {
-  html:has(.pl) { overflow: visible; }
-  .pl-tabs, .pl-strip, .pl-address, .pl-status { display: none !important; }
 }
 
 /* ---- the components of apps (uifigure and its kin) ---------------------------------------------- */
@@ -1050,7 +1049,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 @media (pointer: coarse) {
   .pl-ad-comp .hd::before { content: ''; position: absolute; inset: -9px; }
 }
-@media (max-width: 760px), (max-height: 480px) and (pointer: coarse) {
+@media screen and (max-width: 760px), screen and (max-height: 480px) and (pointer: coarse) {
   .pl-ad { inset: var(--header-height) 0 var(--footer-height); border-radius: 0; }
   .pl-ad-bar strong, .pl-ad-grow { display: none; }
   .pl-ad-name { flex: 1; min-width: 0; font-size: 16px; }
@@ -1059,7 +1058,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
   .pl-ad-row input[type="text"], .pl-ad-row textarea { font-size: 16px; }
 }
 /* an upright phone: the parts in a row over the app's window, and what is picked under it */
-@media (max-width: 600px) {
+@media screen and (max-width: 600px) {
   .pl-ad-body { flex-direction: column; }
   .pl-ad-palette { width: auto; flex-direction: row; border-right: none; border-bottom: 1px solid var(--pl-border); }
   .pl-ad-palette button { flex: none; }

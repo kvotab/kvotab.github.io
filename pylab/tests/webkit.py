@@ -68,53 +68,16 @@ EARS = r"""(() => {
     addEventListener(kind, (e) => { if (e.isTrusted) came[kind] += 1; }, { capture: true, passive: true });
   }
 
-  // (as the engine's own: it runs from a press on, or some seconds after one, and not before)
-  class Nowhere extends EventTarget {
-    constructor(o) { super(); this.sampleRate = (o && o.sampleRate) || 48000; this.state = 'suspended'; this.destination = { channelCount: 2 }; this.t0 = performance.now(); this.timers = new Set(); this.waits = []; setTimeout(() => this.resume()); }
-    get currentTime() { return (performance.now() - this.t0) / 1000; }
-    resume() {
-      return new Promise((r) => {
-        this.waits.push(r);
-        if (this.state === 'closed' || (this.state !== 'running' && !navigator.userActivation.isActive)) return;
-        this.state = 'running';
-        for (const w of this.waits.splice(0)) w();
-      });
-    }
-    suspend() { this.state = 'suspended'; return Promise.resolve(); }
-    close() { this.state = 'closed'; for (const t of this.timers) clearInterval(t); return Promise.resolve(); }
-    createBuffer(numberOfChannels, length, sampleRate) { return new AudioBuffer({ numberOfChannels, length, sampleRate }); }
-    createBufferSource() {
-      let timer = 0;
-      const node = { buffer: null, onended: null, connect() {}, disconnect() {} };
-      const end = () => { clearTimeout(timer); if (timer !== null) { timer = null; if (node.onended) node.onended(); } };
-      node.start = () => { timer = setTimeout(end, node.buffer.duration * 1000); };
-      node.stop = () => { setTimeout(end); };
-      return node;
-    }
-    createMediaStreamSource() { return { connect(to) { if (to.hear) to.hear(); }, disconnect() {} }; }
-    createScriptProcessor(length, numberOfChannels) {
-      const ctx = this;
-      let timer = 0, at = 0;
-      return {
-        onaudioprocess: null, connect() {}, disconnect() { clearInterval(timer); },
-        hear() {
-          timer = setInterval(() => {
-            const inputBuffer = new AudioBuffer({ numberOfChannels, length, sampleRate: ctx.sampleRate });
-            for (let c = 0; c < numberOfChannels; c++) { const d = inputBuffer.getChannelData(c); for (let i = 0; i < length; i++) d[i] = 0.3 * Math.sin((at + i) * 2764.6 / ctx.sampleRate); }
-            at += length;
-            if (this.onaudioprocess) this.onaudioprocess({ inputBuffer });
-          }, length / ctx.sampleRate * 1000);
-          ctx.timers.add(timer);
-        },
-      };
-    }
-  }
-  for (const name of ['AudioContext', 'webkitAudioContext']) Object.defineProperty(window, name, { value: Nowhere, writable: false, configurable: false });
   HTMLMediaElement.prototype.play = () => Promise.resolve();
   // (held on to: what is set on it would go with the next garbage collection)
   const devices = window.__webkitDevices = navigator.mediaDevices;
-  if (devices) devices.getUserMedia = async () => ({ getTracks: () => [{ stop() {} }], getAudioTracks: () => [{ stop() {} }] });
+  if (devices) devices.getUserMedia = async () => {
+    const track = { kind: 'audio', readyState: 'live', stop() { track.readyState = 'ended'; } };
+    return { getTracks: () => [track], getAudioTracks: () => [track] };
+  };
 })();"""
+with open(os.path.join(HERE, 'silence.js'), encoding='utf-8') as f:
+    EARS += f.read().replace('userActivation.WHEN', 'userActivation.isActive')
 
 EVAL = r"""
 const told = () => (window.__webkitTold || []).splice(0);
@@ -391,6 +354,10 @@ class Page:
 
     async def key(self, p):
         name, mods = p.get('key', ''), p.get('modifiers', 0)
+        if p.get('windowsVirtualKeyCode') == 229:      # (a key that the input method has taken: the page is told no more than that)
+            await self.quietly(f'''document.activeElement.dispatchEvent(new KeyboardEvent({json.dumps('keyup' if p['type'] == 'keyUp' else 'keydown')}, {{ key: {json.dumps(name)}, code: {json.dumps(p.get('code', ''))}, keyCode: 229,
+                isComposing: {json.dumps(name != 'Dead')}, shiftKey: {json.dumps(bool(mods & SHIFT))}, bubbles: true, cancelable: true, composed: true }})); return ""''')
+            return
         if name in HELD_KEYS:
             code, bit = HELD_KEYS[name]
             up = p['type'] == 'keyUp'
@@ -452,6 +419,15 @@ class Page:
                 await self.ask('SHOT', picture, *([clip[k] for k in ('x', 'y', 'width', 'height', 'scale')] if clip else []))
                 with open(picture, 'rb') as f:
                     return {'data': base64.b64encode(f.read()).decode()}
+        if method == 'Page.printToPDF':
+            with tempfile.TemporaryDirectory() as folder:
+                paper = os.path.join(folder, 'page.pdf')
+                await self.ask('PRINT', paper)
+                with open(paper, 'rb') as f:
+                    return {'data': base64.b64encode(f.read()).decode()}
+        if method == 'Emulation.setEmulatedMedia':
+            await self.ask('MEDIA', p.get('media') or '-')
+            return {}
         if method == 'Emulation.setDeviceMetricsOverride':
             await self.ask('SIZE', f'{p["width"]}x{p["height"]}')
             await self.quietly('await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); return ""')
@@ -467,8 +443,8 @@ class Page:
             if 'exceptionDetails' in r:
                 raise Refused(r['exceptionDetails']['exception']['description'])
             return {}
-        if method == 'Input.insertText':
-            await self.ask('PUT', b64(p['text']))
+        if method in ('Input.insertText', 'Input.imeSetComposition'):
+            await self.ask('PUT' if method == 'Input.insertText' else 'MARK', b64(p['text']))
             await self.quietly('return ""')
             return {}
         if method == 'Input.dispatchDragEvent':

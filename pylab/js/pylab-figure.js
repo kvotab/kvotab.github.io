@@ -31,6 +31,7 @@
   const PT = 1.25;                // points to CSS pixels on screen
   const AXIS_INK = 'rgb(38,38,38)';
   const NOTCH_PX = 100;           // what a wheel event scrolls for one notch of a mouse, in pixels
+  const NOTCH_LINES = 3;          // and in lines, as Firefox tells of a mouse on Windows and Linux
   const NOTCH_MS = 40;            // an event further than this from the others is a notch of its own
   const PINCH_PX = 14;            // as NOTCH_PX, of the wheel with Ctrl that two fingers parting on a trackpad come as
   /* Line widths are in points, drawn as CSS pixels, but never thinner than a
@@ -1598,6 +1599,7 @@
         }
       }
       octx.putImageData(img, 0, 0);
+      off.pixels = img;                 // (for a file of the figure: pylab-export.js)
       const px0 = fr.fx(x0), px1 = fr.fx(x1), py0 = fr.fy(y0), py1 = fr.fy(y1);
       ctx.save();
       // Interpolation 'bilinear' blends between the pixels; 'nearest' keeps each a block
@@ -1946,6 +1948,7 @@
         }
       }
       o.putImageData(img, 0, 0);
+      off.pixels = img;
       ctx.save();
       ctx.imageSmoothingEnabled = true;
       ctx.drawImage(off, x0, y0, x1 - x0, y1 - y0);
@@ -2952,6 +2955,7 @@
     }
 
     renderTo(scale = 2, type = 'image/png') {
+      PL.figureExport.mustRead();
       return this.rasterize(scale).canvas.toDataURL(type, 0.92);
     }
 
@@ -2966,6 +2970,7 @@
         const title = this.title.textContent || `Figure ${this.fig.number}`;
         return U.base64Of(await X.vector(format, w, h, (ctx) => new Renderer().draw(ctx, this.fig, w, h), title));
       }
+      X.mustRead();
       const { canvas } = this.rasterize(scale);
       if (format === 'bmp' || format === 'tif') return U.base64Of(X.raster(format, canvas, 96 * scale));
       const url = canvas.toDataURL(format === 'jpg' ? 'image/jpeg' : 'image/png', 0.92);
@@ -2976,6 +2981,7 @@
        box; rect [left bottom width height] in pixels from the lower-left corner
        of the figure (or of the axes). RGB rows from the top, as base64. */
     async frame(axesId, rect) {
+      PL.figureExport.mustRead();
       await this.ready(1);
       const { canvas, renderer, w, h } = this.rasterize(1);
       let x = 0, y = 0, cw = w, ch = h;
@@ -3002,11 +3008,12 @@
     /* The save button's choice of file: a picture, or a drawing whose lines and text stay sharp at any size. */
     saveMenu() {
       const r = this.btnSave.getBoundingClientRect();
+      const failed = (e) => { if (e.tell) U.toast(e.message, 12000); else throw e; };
       U.menu(r.left, r.bottom + 2, [
-        { label: 'Copy to Clipboard', action: () => this.copyPicture().then((ok) => U.toast(ok ? 'The figure is on the clipboard, as a picture.' : 'The browser did not let the page copy the figure to the clipboard.')) },
+        { label: 'Copy to Clipboard', action: () => this.copyPicture().then((ok) => U.toast(ok ? 'The figure is on the clipboard, as a picture.' : 'The browser did not let the page copy the figure to the clipboard.')).catch(failed) },
         '-',
         { heading: 'Save the figure as' },
-        ...SAVE_KINDS.map(([f, label]) => ({ label, action: () => this.savePicture(f) })),
+        ...SAVE_KINDS.map(([f, label]) => ({ label, action: () => this.savePicture(f).catch(failed) })),
       ]);
     }
 
@@ -3015,6 +3022,7 @@
        click that asked still counts as the person's own when it is drawn. */
     async copyPicture() {
       if (!navigator.clipboard || !window.ClipboardItem) return false;
+      PL.figureExport.mustRead();
       const png = (async () => {
         await this.ready(2);
         return (await fetch(this.renderTo(2))).blob();
@@ -3465,9 +3473,11 @@
       // for a notch, but one at a time: an event that stands alone is made a whole one.
       let turned = -Infinity, alone = 0;
       const notches = (ev, tell) => {
+        // (in lines, 1, or pages, 2, on Windows and Linux: asked before deltaY, or Firefox makes them pixels, half as many as Chrome)
+        const mode = ev.deltaMode;
         const way = Math.sign(ev.deltaY);
-        // (deltaMode: lines or pages, a notch each; with Ctrl it is two fingers parting on a trackpad, in small numbers)
-        const n = ev.deltaMode ? 1 : Math.min(ev.ctrlKey ? 1 : 3, Math.abs(ev.deltaY) / (ev.ctrlKey ? PINCH_PX : NOTCH_PX));
+        // (with Ctrl it is two fingers parting on a trackpad, in small numbers)
+        const n = mode === 2 ? 1 : Math.min(ev.ctrlKey ? 1 : 3, Math.abs(ev.deltaY) / (mode ? NOTCH_LINES : ev.ctrlKey ? PINCH_PX : NOTCH_PX));
         const first = ev.timeStamp - turned > NOTCH_MS;
         turned = ev.timeStamp;
         clearTimeout(alone);

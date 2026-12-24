@@ -15,6 +15,8 @@
    byFinger(ev)                    whether a press is a finger's (or a pen's)
    takePress(ev, win)              the press by which a window is moved, kept from the browser
    holdPresses()                   a finger held still made into a right-click
+   watchHands()                    what is used, the keys, the mouse or a finger, noted for the menus; keys that an
+                                   input method takes kept from the page
    menuPress()                     what opens a menu here, in words
    dialog({title, body, buttons, onOpen, width})
                                    a modal; resolves with the button's value
@@ -25,6 +27,8 @@
                                    store.remove(key) and store.keys(prefix)
    download(name, data, type)      a file for the person to save
    zip(entries)                    a ZIP file (a Blob) of files and folders
+   png(w, h, rgba, packed)         a PNG file (its bytes) of a picture's pixels
+   canvasTrue()                    whether a picture drawn here is read back as it is
    bytesOf(b64), base64Of(bytes)   base64 to bytes and back
    hexOf(rgb), rgbOf(hex)          a colour [r g b] (0 to 1) and '#rrggbb'
    PHONE, isPhone()                the window in which the desktop is a phone's
@@ -49,6 +53,8 @@
   function el(tag, attrs, ...kids) {
     const n = document.createElement(tag);
     if (tag === 'input' || tag === 'textarea') attrs = Object.assign({}, AS_TYPED, attrs);
+    // (code stays code when a reader has the browser translate the page; so do names and values, where translate is 'no')
+    if (tag === 'pre' || tag === 'code') n.translate = false;
     if (attrs) {
       for (const [k, v] of Object.entries(attrs)) {
         if (v === undefined || v === null || v === false) continue;
@@ -262,14 +268,19 @@
 
   /* ---- menus ----------------------------------------------------------------- */
   let openMenu = null;
+  let menuFrom = null;            // what had the keyboard when the menu opened
 
+  /* What had the keyboard has it again, before what was chosen is done (which may take it elsewhere). Not a text field
+     after a finger's press: a phone would bring its keyboard up for it. */
   function closeMenu() {
-    if (openMenu) {
-      openMenu.remove();
-      openMenu = null;
-      document.removeEventListener('pointerdown', onAway, true);
-      document.removeEventListener('keydown', onMenuKey, true);
-    }
+    if (!openMenu) return;
+    const m = openMenu, had = menuFrom, now = document.activeElement;
+    openMenu = menuFrom = null;
+    document.removeEventListener('pointerdown', onAway, true);
+    document.removeEventListener('keydown', onMenuKey, true);
+    const lost = !now || now === document.body || m.contains(now);
+    if (lost && had && had !== document.body && had.isConnected && !(lastBy === 'finger' && had.matches('input, textarea'))) had.focus({ preventScroll: true, focusVisible: lastBy === 'keys' });
+    m.remove();
   }
 
   function onAway(ev) {
@@ -281,8 +292,21 @@
     const items = [...openMenu.querySelectorAll('button:not(:disabled)')];
     const i = items.indexOf(document.activeElement);
     if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeMenu(); }
-    else if (ev.key === 'ArrowDown') { ev.preventDefault(); (items[i + 1] || items[0])?.focus(); }
-    else if (ev.key === 'ArrowUp') { ev.preventDefault(); (items[i - 1] || items[items.length - 1])?.focus(); }
+    else if (ev.key === 'ArrowDown') { ev.preventDefault(); (items[i + 1] || items[0])?.focus({ focusVisible: true }); }
+    else if (ev.key === 'ArrowUp') { ev.preventDefault(); (items[i - 1] || items[items.length - 1])?.focus({ focusVisible: true }); }
+  }
+
+  /* What was used last, the keys, the mouse or a finger. A menu opened by keys shows which of its lines has them; one
+     opened by a finger or the mouse shows none yet (Firefox would, when the text it was opened from had the keyboard). */
+  let lastBy = 'mouse';
+  function watchHands() {
+    window.addEventListener('keydown', (ev) => {
+      lastBy = 'keys';
+      // a key for a sign that is still being put together (after a dead key, as ^ and ~ are on many keyboards, or a word
+      // in Japanese, whose Enter ends no line) is the browser's
+      if (ev.isComposing || ev.keyCode === 229) ev.stopImmediatePropagation();
+    }, true);
+    window.addEventListener('pointerdown', (ev) => { lastBy = byFinger(ev) ? 'finger' : 'mouse'; }, true);
   }
 
   function menu(x, y, items) {
@@ -309,11 +333,11 @@
     m.style.left = `${Math.max(4, Math.min(x, vw - r.width - 4))}px`;
     m.style.top = `${Math.max(least, Math.min(y, vh - r.height - 4))}px`;
     openMenu = m;
-    setTimeout(() => {
-      document.addEventListener('pointerdown', onAway, true);
-      document.addEventListener('keydown', onMenuKey, true);
-    }, 0);
-    m.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+    menuFrom = document.activeElement;
+    // (at once, not by a timer: on a busy page the next key or press is handled before it)
+    document.addEventListener('pointerdown', onAway, true);
+    document.addEventListener('keydown', onMenuKey, true);
+    m.querySelector('button:not(:disabled)')?.focus({ preventScroll: true, focusVisible: lastBy === 'keys' });
     return m;
   }
 
@@ -638,7 +662,7 @@
      move(d) chooses the next (1) or the one before (-1), chosen() is the item chosen, close() takes it away.
      The caller places it (list.box). */
   function suggest(items, row, pick, cls) {
-    const box = el('div', { class: cls ? `pl-complete ${cls}` : 'pl-complete', role: 'listbox' });
+    const box = el('div', { class: cls ? `pl-complete ${cls}` : 'pl-complete', role: 'listbox', translate: 'no' });
     items.forEach((it, i) => {
       const r = row(it);
       r.setAttribute('role', 'option');
@@ -672,6 +696,58 @@
     return common;
   }
 
+  /* ---- pictures ------------------------------------------------------------------------ */
+  /* A PNG file of w x h pixels, red, green, blue and opacity a byte each, from the top. packed: its rows, a zero byte
+     before each (pngRows), deflated as zlib does; without it they are stored as they are. */
+  function pngRows(w, h, rgba) {
+    const rows = new Uint8Array(h * (4 * w + 1));
+    for (let y = 0; y < h; y++) rows.set(rgba.subarray(4 * w * y, 4 * w * (y + 1)), y * (4 * w + 1) + 1);
+    return rows;
+  }
+  function png(w, h, rgba, packed) {
+    let z = packed;
+    if (!z) {
+      const rows = pngRows(w, h, rgba), blocks = Math.max(1, Math.ceil(rows.length / 65535));
+      z = new Uint8Array(rows.length + 5 * blocks + 6);
+      z.set([0x78, 0x01]);
+      let at = 2, a = 1, b = 0;
+      for (let k = 0; k < blocks; k++) {
+        const part = rows.subarray(65535 * k, 65535 * (k + 1)), n = part.length;
+        z.set([k === blocks - 1 ? 1 : 0, n & 255, n >> 8, ~n & 255, (~n >> 8) & 255], at);
+        z.set(part, at + 5);
+        at += 5 + n;
+      }
+      for (let i = 0; i < rows.length; i++) { a = (a + rows[i]) % 65521; b = (b + a) % 65521; }
+      z.set([b >> 8, b & 255, a >> 8, a & 255], at);
+    }
+    const out = new Uint8Array(8 + 25 + 12 + z.length + 12), v = new DataView(out.buffer);
+    out.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    let p = 8;
+    const chunk = (name, data) => {
+      v.setUint32(p, data.length);
+      for (let i = 0; i < 4; i++) out[p + 4 + i] = name.charCodeAt(i);
+      out.set(data, p + 8);
+      v.setUint32(p + 8 + data.length, crc32(out.subarray(p + 4, p + 8 + data.length)));
+      p += 12 + data.length;
+    };
+    const head = new Uint8Array(13), hv = new DataView(head.buffer);
+    hv.setUint32(0, w); hv.setUint32(4, h);
+    head.set([8, 6, 0, 0, 0], 8);
+    chunk('IHDR', head); chunk('IDAT', z); chunk('IEND', new Uint8Array(0));
+    return out;
+  }
+
+  /* A browser that resists fingerprinting (Tor Browser, LibreWolf, Firefox when set to) gives a page noise for what it
+     reads back from a canvas, until the person allows the site to: seen in a square of one colour. */
+  function canvasTrue() {
+    const c = document.createElement('canvas');
+    c.width = c.height = 4;
+    const g = c.getContext('2d');
+    g.fillStyle = '#336699';
+    g.fillRect(0, 0, 4, 4);
+    return g.getImageData(0, 0, 4, 4).data.every((v, i) => Math.abs(v - [51, 102, 153, 255][i % 4]) <= 3);
+  }
+
   /* Base64 to its bytes, and bytes (a Uint8Array) to base64: by pieces, which String.fromCharCode takes as
      arguments (all of a large file at once runs past the stack). */
   function bytesOf(b64) {
@@ -692,7 +768,7 @@
 
   /* In a window this narrow, or as low as a phone's on its side, the desktop is laid out for a phone: the groups
      stacked, the page scrolling (the style sheets ask the same question). */
-  const PHONE = '(max-width: 760px), (max-height: 480px) and (pointer: coarse)';
+  const PHONE = 'screen and (max-width: 760px), screen and (max-height: 480px) and (pointer: coarse)';
   const isPhone = () => typeof matchMedia === 'function' && matchMedia(PHONE).matches;
 
   /* Keeps the page at its size when a field is tapped on an iPhone or an iPad. Safari there enlarges the page until the
@@ -780,7 +856,7 @@
   }
 
   PL.util = {
-    el, setText, guardUndo, plainSpaces, Emitter, icon, fileIcon, iconBtn, menu, closeMenu, byFinger, takePress, holdPresses, menuPress, dialog, prompt, confirm, toast, suggest, store, download, zip,
-    bytesOf, base64Of, hexOf, rgbOf, PHONE, isPhone, keepScale, aboveKeys, watchKeys, restKeys, commonStart, isMac, mod, modName, basename, dirname, joinPath, mstr, isName, fmtBytes,
+    el, setText, guardUndo, plainSpaces, Emitter, icon, fileIcon, iconBtn, menu, closeMenu, byFinger, takePress, holdPresses, watchHands, menuPress, dialog, prompt, confirm, toast, suggest, store, download, zip,
+    bytesOf, base64Of, png, pngRows, canvasTrue, hexOf, rgbOf, PHONE, isPhone, keepScale, aboveKeys, watchKeys, restKeys, commonStart, isMac, mod, modName, basename, dirname, joinPath, mstr, isName, fmtBytes,
   };
 })(window);

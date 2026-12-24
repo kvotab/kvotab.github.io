@@ -39,6 +39,11 @@ whoever writes in them.
   for it that do): the clipboard, a page, a sound.
 - boxes: the box for files opens at the press, and what is chosen there
   comes in: files, a folder, a file to import.
+- paper: the browser's own Print has the window in use, whole and nothing
+  else, dark on white from a dark page too: a program with its lines
+  numbered, the Command Window, a variable with every cell that fits; the
+  desktop is afterwards as it was, at a phone's width too; Ctrl/⌘+P is the
+  figure's or the published page's own print where one of those is in use.
 
 Start a server on the repository root and headless Chrome as README.md
 says, on PYLAB_HTTP_PORT and PYLAB_CDP_PORT (defaults 8811 and 9311), then
@@ -55,6 +60,7 @@ import base64
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -569,6 +575,18 @@ async def sec_find():
         await enter(page, SHIFT)
         await enter(page, SHIFT)
         check('find: Shift+Enter back, round the start to the last', await until(page, f"T.count() === '{len(blind)} of {len(blind)}'", 4), True)
+        # (without them the browser's own Find opens over this one)
+        mod = 4 if await page.ev('PL.util.isMac') else 2
+        await vkey(page, 'G', 'KeyG', 71, '', mod | SHIFT)
+        back = await until(page, f"T.count() === '{len(blind) - 1} of {len(blind)}'", 4)
+        await vkey(page, 'g', 'KeyG', 71, '', mod)
+        on = await until(page, f"T.count() === '{len(blind)} of {len(blind)}'", 4)
+        await page.ev("T.ed('find.m').ta.focus(); 1")
+        await vkey(page, 'F3', 'F3', 114, '', SHIFT)
+        text = await until(page, f"T.count() === '{len(blind) - 1} of {len(blind)}'", 4)
+        await vkey(page, 'F3', 'F3', 114)
+        check("find: Ctrl/⌘+G and F3 step on too, with Shift back: F3 from the text as well", (back, on, text, await until(page, f"T.count() === '{len(blind)} of {len(blind)}'", 4)), (True, True, True, True))
+        await page.ev("document.querySelector('.pl-findbar input').focus(); 1")
         # (pressed as a person presses them: a press gives a button the keyboard, which a click made by a script does not)
         await press(page, '.pl-findbar button[title^="Next match"]')
         check('find: the arrow steps on, round the end to the first, the keyboard staying in the field',
@@ -1144,7 +1162,8 @@ async def sec_asks():
         check("asks: clipboard('paste') has the text after the press of Paste", (asked, gone, "'from a program'" in out), (True, True, True)) or print('   ', repr(out[-300:]))
         asked = await ask(page, "t = clipboard('paste')", 'Paste from the clipboard')
         told = await page.ev("(() => { const d = new DataTransfer(); d.setData('text/plain', 'by the keys'); const at = document.activeElement; const before = new Event('beforepaste', { bubbles: true, cancelable: true }); at.dispatchEvent(before); "
-                             "at.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); return before.defaultPrevented; })()")
+                             # (Firefox leaves clipboardData out of an event that a script makes)
+                             "const e = new ClipboardEvent('paste', { bubbles: true, cancelable: true }); Object.defineProperty(e, 'clipboardData', { value: d }); at.dispatchEvent(e); return before.defaultPrevented; })()")
         await idle(page)
         check('asks: ... or by the keys for it, and the browser is told that a paste is taken', (asked, told, await page.ev("!document.querySelector('.pl-dialog')"), "'by the keys'" in await page.ev(OUTPUT)), (True, True, True, True))
         await command(page, 'plot(1:3); drawnow')
@@ -1234,8 +1253,112 @@ async def sec_boxes():
         await leave(page, 'boxes')
 
 
+# ---- paper --------------------------------------------------------------------------------------
+# What is there of the page as it is shown now; how the desktop stands: the tabs of its groups, where the groups are and
+# how far everything is scrolled.
+SEEN = r"""(() => {
+  const there = (q) => [...document.querySelectorAll(q)].filter((e) => e.getClientRects().length);
+  const dark = (c) => c.match(/[\d.]+/g).slice(0, 3).every((v) => v < 128);
+  const lines = there('.ple .ln'), cells = there('.pl-g tbody tr'), style = (e) => getComputedStyle(e);
+  return { head: there('.pl-dk-tabs .t, .pl-figtitle .t').map((e) => e.textContent),
+    tools: there('.pl-tabs, .pl-strip, .pl-address, .pl-status, .pl-viewbar, .pl-varbar button, .pl-varline, .pl-cmd-in, .ple-gutter, .ple-ta, .pl-dk-sash, .pl-dk-more, .pl-figtools, .pl-figtitle button, body > header, body > footer').length,
+    lines: lines.length, numbered: lines.filter((l) => /counter\(line/.test(getComputedStyle(l, '::before').content)).length,
+    past: lines.filter((l) => l.scrollWidth > l.clientWidth + 1).length, high: lines.length ? Math.max(...lines.map((l) => l.offsetHeight)) / lines[0].offsetHeight : 0,
+    cells: cells.length && [cells.length, cells[0].children.length - 1], fits: there('.pl-g table').every((e) => e.offsetWidth <= e.closest('.pl-g').clientWidth + 1),
+    what: there('.pl-varbar .what').map((e) => e.innerText.trim()).concat(there('.pl-g').map((e) => (getComputedStyle(e, '::before').content === 'none' ? '' : e.dataset.part))),
+    out: there('.pl-cmd-out').map((e) => e.innerText.includes('300')), canvas: there('.pl-figcanvas canvas').length,
+    dark: there('.ple-hl, .pl-cmd-out, .pl-g td').length ? dark(style(there('.ple-hl, .pl-cmd-out, .pl-g td')[0]).color) : null };
+})()"""
+STANDS = """JSON.stringify([PL.app.dock.groups.map((g) => [g.tabs.map((t) => t.id), g.active && g.active.id]),
+  [...document.querySelectorAll('.pl-dk-group')].map((g) => { const r = g.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); }),
+  [...document.querySelectorAll('.pl-main, .pl-main *')].filter((e) => e.scrollTop || e.scrollLeft).map((e) => [e.className, Math.round(e.scrollTop), Math.round(e.scrollLeft)]), document.activeElement.className])"""
+
+
+async def sheets(page):
+    """The page printed by the browser, to a file: how many sheets of A4 it takes."""
+    r = await page.call('Page.printToPDF', {'paperWidth': 8.27, 'paperHeight': 11.69}, session=page.sid)
+    return max(int(n) for n in re.findall(rb'/Count (\d+)', base64.b64decode(r['result']['data'])))
+
+
+async def on_paper(page):
+    """What there is of the page while it is shown as on paper."""
+    await page.ev("window.dispatchEvent(new Event('beforeprint')); 1")
+    await page.call('Emulation.setEmulatedMedia', {'media': 'print'}, session=page.sid)
+    await until(page, "matchMedia('print').matches", 3)
+    try:
+        return await page.ev(SEEN)
+    finally:
+        await page.call('Emulation.setEmulatedMedia', {'media': ''}, session=page.sid)
+        await until(page, "matchMedia('screen').matches", 3)
+        await page.ev("window.dispatchEvent(new Event('afterprint')); 1")
+
+
+async def sec_paper():
+    page = await fresh(dark=True, width=1280, height=800)
+    some = lambda s, *names: {k: s[k] for k in names}
+    try:
+        await command(page, 'for k = 1:300, disp(k), end')
+        await page.ev(f"T.open('long.m', {json.dumps('x = 1;' + chr(10) + 'y = ' + repr('a' * 400) + ';' + chr(10) + ('z = 2;' + chr(10)) * 197 + 'z = 3;')}).then(() => 1)")
+        await page.ev("T.doc('long.m').editor.gotoLine(150); 1")
+        await asyncio.sleep(0.5)
+        stood, screen = await page.ev(STANDS), await page.ev(SEEN)
+        n = await sheets(page)
+        await asyncio.sleep(0.3)
+        after, seen = await page.ev(STANDS), await on_paper(page)
+        check('paper: a program of 200 lines takes the sheets it needs', 4 <= n <= 6, True) or print('   ', n)
+        check('paper: ... and nothing else is on them: its name, every line with its number, the long one going on under itself',
+              (some(seen, 'head', 'tools', 'lines', 'numbered', 'past', 'canvas', 'out'), seen['high'] >= 2), ({'head': ['long.m'], 'tools': 0, 'lines': 200, 'numbered': 200, 'past': 0, 'canvas': 0, 'out': []}, True)) or print('   ', seen)
+        check('paper: ... dark on white, from a dark page', (screen['dark'], seen['dark']), (False, True))
+        check('paper: the desktop is afterwards as it was, and the keyboard where it was', after, stood)
+        await page.click(*(await page.ev("(() => { const r = document.querySelector('.pl-cmd').getBoundingClientRect(); return [r.x + r.width / 2, r.y + 20]; })()")))
+        n, seen = await sheets(page), await on_paper(page)
+        check('paper: the Command Window when it is in use, with all it says', (4 <= n <= 9, some(seen, 'head', 'tools', 'lines', 'out', 'dark')), (True, {'head': ['Command Window'], 'tools': 0, 'lines': 0, 'out': [True], 'dark': True})) or print('   ', n, seen)
+        # a variable: what is fetched of it, not only what is in view, and as large as the sheet lets it be
+        await command(page, 'A = magic(12); B = reshape(1:6000, 200, 30);')
+        await page.ev("window.told = []; window.addEventListener('beforeprint', () => told.push(document.querySelectorAll('.pl-g:not([hidden] *) tbody tr').length)); 1")
+        for name, cells, what in (('A', [12, 12], ['12×12 double', '']), ('B', [64, 13], ['200×30 double', 'rows 1 to 64, columns 1 to 13'])):
+            await page.ev(f"PL.app.openVariable('{name}'); 1")
+            await until(page, "PL.app.current.vv && PL.app.current.vv.meta && !!document.querySelector('.pl-g:not([hidden] *) tbody tr')")
+            await asyncio.sleep(0.4)
+            before = await page.ev(SEEN)
+            await sheets(page)
+            seen = await on_paper(page)
+            check(f'paper: a variable {what[0]}, with the cells that are fetched and its size', (some(seen, 'head', 'tools', 'cells', 'what', 'fits'), (await page.ev('told.splice(0)'))[0]), ({'head': [name], 'tools': 0, 'cells': cells, 'what': what, 'fits': True}, cells[0])) or print('   ', seen)
+            check('paper: ... and afterwards those in view, as before', (await page.ev(SEEN))['cells'], before['cells'])
+        # a phone's width: its groups stay where they are, and so does the column they are in
+        await page.call('Emulation.setDeviceMetricsOverride', {'width': 390, 'height': 844, 'deviceScaleFactor': 1, 'mobile': False}, session=page.sid)
+        await page.ev("T.show('long.m').then(() => { const m = document.querySelector('.pl-main'); m.scrollTop = 200; return 1; })")
+        await asyncio.sleep(0.6)
+        stood = await page.ev(STANDS)
+        n = await sheets(page)
+        await asyncio.sleep(0.3)
+        check('paper: in a window as narrow as a phone too: the file in use, and all as it was', (4 <= n <= 6, await page.ev(STANDS)), (True, stood)) or print('   ', n)
+        await page.call('Emulation.setDeviceMetricsOverride', {'width': 1280, 'height': 800, 'deviceScaleFactor': 1, 'mobile': False}, session=page.sid)
+        await asyncio.sleep(0.6)
+        # the key: whose print it is
+        await page.ev("""window.asks = []; PL.asks.print = (app, m) => { asks.push(['figure', app.figures.wins.get(m.figure).fig.number]); return Promise.resolve(); };
+          window.keyP = () => { const e = new KeyboardEvent('keydown', { key: 'p', bubbles: true, cancelable: true, [PL.util.isMac ? 'metaKey' : 'ctrlKey']: true }); document.activeElement.dispatchEvent(e); return [e.defaultPrevented, asks.splice(0)]; }; 1""")
+        await page.ev("T.show('long.m').then(() => { T.doc('long.m').editor.focus(); return 1; })")
+        check('paper: the key for Print is the browser\'s in a program', await page.ev('keyP()'), [False, []])
+        await command(page, "figure(7); plot(1:5); title('Seven')")
+        await page.ev("PL.app.figures.focus([...PL.app.figures.wins.values()].find((w) => w.fig.number === 7)); 1")
+        await press(page, '.pl-figwin.is-current .pl-figtitle .t')
+        got, seen = await page.ev('keyP()'), await on_paper(page)
+        check('paper: ... and in a figure the figure\'s own', got, [True, [['figure', 7]]])
+        check('paper: a figure over the desktop is alone on the sheet by the browser\'s menu as well', some(seen, 'head', 'tools', 'lines', 'canvas', 'cells'), {'head': ['Figure 7'], 'tools': 0, 'lines': 0, 'canvas': 1, 'cells': 0}) or print('   ', seen)
+        await command(page, "close all; publish('/home/user/desktest/long.m')")
+        await until(page, "!!document.querySelector('iframe.pl-report')?.contentDocument?.querySelector('h1, h2, pre')", 60)
+        await page.ev("document.querySelector('iframe.pl-report').contentWindow.print = () => asks.push('page'); PL.app.dock.focus(PL.app.dock.groups.find((g) => g.active && g.active.kind === 'page')); document.activeElement.blur(); 1")
+        check('paper: ... and in a published page the page\'s', await page.ev('keyP()'), [True, ['page']])
+        # (with the keyboard in the page itself; Safari runs nothing in a frame that may have no scripts)
+        got = await page.ev("(() => { const w = document.querySelector('iframe.pl-report').contentWindow, e = new w.KeyboardEvent('keydown', { key: 'p', bubbles: true, cancelable: true, [PL.util.isMac ? 'metaKey' : 'ctrlKey']: true }); w.document.body.dispatchEvent(e); return [e.defaultPrevented, asks.splice(0)]; })()")
+        check('paper: ... also after a press in it', got, [False, []] if await page.ev("'GestureEvent' in window") else [True, ['page']])
+    finally:
+        await leave(page, 'paper')
+
+
 SECTIONS = {'strip': sec_strip, 'complete': sec_complete, 'marks': sec_marks, 'find': sec_find, 'help': sec_help, 'kept': sec_kept, 'zip': sec_zip, 'status': sec_status,
-            'undo': sec_undo, 'presses': sec_presses, 'asks': sec_asks, 'boxes': sec_boxes}
+            'undo': sec_undo, 'presses': sec_presses, 'asks': sec_asks, 'boxes': sec_boxes, 'paper': sec_paper}
 
 
 if __name__ == '__main__':
