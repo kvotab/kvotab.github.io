@@ -188,16 +188,22 @@
   function initEdge() {
     const handle = $('facResize');
     let from = null;           // where the drag began: the pointer's place and the width then
+    let moved = 0;             // how far from there the pointer has been
     handle.addEventListener('pointerdown', (ev) => {
       if (ev.button) return;
       ev.preventDefault();
-      from = { x: ev.clientX, width: $('facSide').getBoundingClientRect().width };
+      from = { x: ev.clientX, y: ev.clientY, width: $('facSide').getBoundingClientRect().width };
+      moved = 0;
       handle.classList.add('active');
       handle.focus({ preventScroll: true });
       // A pointer of the page's own making, as a test's, has nothing to capture.
       try { handle.setPointerCapture(ev.pointerId); } catch (e) { /* moves still reach the handle */ }
     });
-    handle.addEventListener('pointermove', (ev) => { if (from) setWidth(from.width + ev.clientX - from.x); });
+    handle.addEventListener('pointermove', (ev) => {
+      if (!from) return;
+      moved = Math.max(moved, Math.hypot(ev.clientX - from.x, ev.clientY - from.y));
+      setWidth(from.width + ev.clientX - from.x);
+    });
     const end = () => {
       if (!from) return;
       from = null;
@@ -206,6 +212,9 @@
     };
     handle.addEventListener('pointerup', end);
     handle.addEventListener('pointercancel', end);
+    // To a browser a short drag by a finger is a tap as well, and the tap goes to the nearest thing that can
+    // be pressed: a tab, a button of the panel. So a finger that has moved the edge does not tap.
+    handle.addEventListener('touchend', (ev) => { if (moved > 3 && ev.cancelable) ev.preventDefault(); });
     // Bound here: the page's actions are delegated for click, change, input and keys, not dblclick.
     handle.addEventListener('dblclick', () => { setWidth(null); settle(); });
     handle.addEventListener('keydown', (ev) => {

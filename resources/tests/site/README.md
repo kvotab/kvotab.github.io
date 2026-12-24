@@ -826,14 +826,14 @@ raised anywhere.
 
 The edge between the panel at the side and the work area, dragged by a finger
 and by the mouse, on FARF31, SimpleFunctions, distributions, dose_coefficients,
-ensdf, erosion_corrosion, rtm, skbref, smui and zoterify.
+ensdf, erosion_corrosion, facsimile, rtm, skbref, smui and zoterify.
 
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-drag-edges.py
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 EDGE_PAGES=rtm,zoterify python3 test-chrome-drag-edges.py
 
 A finger that moves on a page is taken to scroll it, and what it was dragging
 is taken away from it (`pointercancel`), unless the thing says otherwise
-(`touch-action: none`). On seven of the ten pages the edge did not, until
+(`touch-action: none`). On seven of the eleven pages the edge did not, until
 2026-12-23 and 24: of 80 px that a finger went, it went 16 to 20. smui's
 listened to a mouse only.
 
@@ -860,7 +860,7 @@ Chrome gives a touch to the nearest thing that can be used, Safari to what is
 under the finger, so what is under it is asked for besides. The edge over
 rtm's Run button goes up and down, and is held to the same; on a phone it is no
 wider than for a mouse, since many a swipe through the list above it begins
-just there. 172 checks, in a minute or two. Start Chrome with
+just there. 187 checks, in a minute or two. Start Chrome with
 `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding`
 as well: the pages are tried three at a time, each in a window of its own, and
 one that Chrome takes to be hidden draws nothing, and the test waits in vain.

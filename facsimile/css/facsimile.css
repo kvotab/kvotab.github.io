@@ -11,8 +11,10 @@
 .fac {
   display: grid;
   /* The panel's width is a variable so the drag handle has one thing to set
-     and one thing to remember. */
-  grid-template-columns: var(--fac-side-width, 340px) 8px minmax(0, 1fr);
+     and one thing to remember. No more of the page than the handle allows
+     (widest() in facsimile-ui-panel.js): a window made smaller afterwards
+     would lose the work area, and the handle with it. */
+  grid-template-columns: min(var(--fac-side-width, 340px), 60%) 8px minmax(0, 1fr);
   height: 100%;
   overflow: hidden;
   font-family: var(--font-sans);
@@ -79,6 +81,10 @@
 .fac-resize:focus-visible { outline: none; }
 /* A finger on it moves it, and not the page. */
 .fac-resize { touch-action: none; }
+/* A finger is wider than the handle: more room to either side, under the row of tabs. */
+@media (pointer: coarse) {
+  .fac-resize::before { content: ''; position: absolute; inset: 40px -8px 0; }
+}
 
 /* ---- a collapsible section ---------------------------------------------- */
 .fac-sec { margin: 0 0 4px; }

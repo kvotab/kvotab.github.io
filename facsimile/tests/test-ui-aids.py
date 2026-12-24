@@ -891,7 +891,15 @@ async def part_tabs(p):
         await p.call('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
         await p.call('Emulation.setTouchEmulationEnabled', {'enabled': False})
         p.check('dragged by a finger, down a little as well, it follows it too', [(await p.ev(EDGE))['width'], await p.ev('document.activeElement.id')], [w + 60, 'facResize'])
+    await p.size(2200, 900)
     await p.ev("document.getElementById('facResize').focus()")
+    await p.key('End')
+    widths = []
+    for wide in (2200, 1300, 900, 2200):
+        await p.size(wide, 900)
+        widths.append(await p.ev("[Math.round(document.getElementById('facSide').getBoundingClientRect().width), innerWidth - Math.round(document.getElementById('facResize').getBoundingClientRect().right)]"))
+    p.check('at its widest, and then the window made smaller, it gives way, so that the edge and the work area stay in the window; and is as wide as before in a window as wide as before',
+            widths, [[1320, 872], [780, 512], [540, 352], [1320, 872]])
     await p.key('Enter')
 
     # --- a row too narrow for the tabs ----------------------------------------------------------------------------------

@@ -706,7 +706,7 @@ and not in its content, and nobody's results are in the repository.
     python3 facsimile/tests/test-ui-aids.py                 # all of it
     python3 facsimile/tests/test-ui-aids.py compare find    # the parts named
 
-`test-ui-aids.py`, 579 checks, has the same server and browser as `test-ui.py`
+`test-ui-aids.py`, 580 checks, has the same server and browser as `test-ui.py`
 (`FAC_HTTP_PORT` and `FAC_CDP_PORT` where the usual ports are taken), and real
 keys and a real mouse. The two tests above prove the rules, which have no page
 in them. This one proves that what is pressed reaches the rule, that what the
@@ -719,12 +719,12 @@ It has sixteen parts, each in a browser profile of its own with nothing kept
 from elsewhere, so that several can be at work at once (`FAC_SIDE` of them,
 four where nothing is said):
 
-- **tabs**, 38: the row is a list of tabs to a screen reader, one of them a
+- **tabs**, 39: the row is a list of tabs to a screen reader, one of them a
   stop of the Tab key; the arrows, Home and End go round it; in a window too
   narrow for it a button at either end moves it, the row faded under the
   button, and a tab opened is brought clear of the fade. The Export menu:
   where it opens, its keys, and what shuts it. The panel's edge, by the mouse,
-  a finger and the keys.
+  a finger and the keys, and in a window made smaller.
 - **charts**, 67: what Charts says before a run; *In figures* against the
   run's points; the line that says what the results are of, once a setting,
   the solver or the model has changed; the table's rows, columns and files, and
@@ -913,7 +913,7 @@ needs the server as the others do (`FAC_HTTP_PORT`), and no Chrome; `FAC_SIDE`
 and `FAC_WAIT` are as there, and `FAC_SHOTS=<folder>` keeps a picture of the
 page as each part leaves it. It takes a little over a minute.
 
-576 of the 579 checks are made. A Mac has no finger, and the mouse's right
+577 of the 580 checks are made. A Mac has no finger, and the mouse's right
 button would open the engine's own menu on the screen, so the three that need
 them are left out; and what a phone's styles are is asked for, there being no
 phone. One part more, **clipboard**, 5, is only here: the page's own copying,

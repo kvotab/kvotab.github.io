@@ -1,6 +1,6 @@
 """The edge between a page's settings and its work area, dragged by a finger.
 
-Ten tool pages have a panel at one side, most of them with the settings at the
+Eleven tool pages have a panel at one side, most of them with the settings at the
 left, and the edge between the panel and the rest is dragged to make it wider
 or narrower. By a
 mouse that always worked. A finger that moves on a page is taken to scroll it,
@@ -38,8 +38,7 @@ menu in which its release is lost, does not take hold of it.
 rtm.html has a second edge, over the area with its Run button, which goes up
 and down. It is held to the same, and is there on a phone as well.
 
-(facsimile.html has an edge of its own making, which is not tried here, and
-smui.html has more of them between the parts of its work area, which its own
+(smui.html has more of them between the parts of its work area, which its own
 smui/tests/test-ui-dock.py tries.)
 
 Serve the repository and start headless Chrome (the recipe is in README.md),
@@ -64,6 +63,7 @@ PAGES = {
     'dose_coefficients': [('#dcResize', '#dcSide', 'right')],
     'ensdf': [('#nzResize', '#nzPanel', 'left')],
     'erosion_corrosion': [('#ecResize', '#ecSide', 'right')],
+    'facsimile': [('#facResize', '#facSide', 'right')],
     'rtm': [('#rtmResize', '#rtmSide', 'right'), ('#rtmFootResize', '#rtmSideFoot', 'up')],
     'skbref': [('#side-resize', '.sr-side', 'right')],
     'smui': [('.sm-handle', '.sm-side', 'right')],
