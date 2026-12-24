@@ -203,7 +203,7 @@
       from = { x: ev.clientX, y: ev.clientY, width: $('sfSide').getBoundingClientRect().width };
       gone = 0;
       handle.classList.add('active');
-      handle.focus({ preventScroll: true });
+      handle.focus({ preventScroll: true, focusVisible: false });   // for the arrow keys; a press needs no mark of where the keyboard is
       // A pointer of the page's own making, as a test's, has nothing to capture.
       try { handle.setPointerCapture(ev.pointerId); } catch (e) { /* moves still reach the handle */ }
     });

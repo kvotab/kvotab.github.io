@@ -38,6 +38,13 @@ goes on a large screen, it gives way when the window is made smaller, or the
 page is opened again in a smaller one: else the panel had all of the window,
 and the edge lay outside it, where no mouse could draw it back.
 
+Along the edge there is a line while it is held, and when it is let go of, by a
+finger or a mouse, nothing of the line is left. On FARF31, SimpleFunctions and
+facsimile it stayed until 2026-12-24: they give the edge the keyboard at a press,
+for its arrow keys, and the browser marked where the keyboard was. The arrow keys
+have to go on with the edge after a press all the same, and whoever comes to it
+by the Tab key has to see the line, which says where the keyboard is.
+
 rtm.html has a second edge, over the area with its Run button, which goes up
 and down. It is held to the same, and is there on a phone as well.
 
@@ -72,6 +79,8 @@ PAGES = {
     'smui': [('.sm-handle', '.sm-side', 'right')],
     'zoterify': [('#zfResize', '.zf-side', 'right')],
 }
+NO_KEYS = {'rtm', 'skbref', 'smui'}  # where a press on an edge does not bring the keyboard to it, so that the arrow keys do not go on with it
+NO_TAB = {'#rtmResize'}  # what the Tab key does not come to
 NEAR = {'smui': 9}  # how far from its middle an edge can be taken hold of, where that is not 11 px
 # What the work area shows once something is open in it, where that brings buttons beside the edge: how it is opened, and what has come then.
 OPENED = {'smui': ("document.querySelector('.sm-exitem').click()", "!!document.querySelector('.sm-gridbar')")}
@@ -91,6 +100,11 @@ FIRST = r"""(() => {
   addEventListener('pointercancel', () => { window.__taken += 1; }, true);
   window.__tapped = { click: [], dblclick: [] };
   for (const kind of ['click', 'dblclick']) addEventListener(kind, (e) => window.__tapped[kind].push(e.target.id || e.target.className || e.target.tagName), true);
+  // How an edge is drawn, the line along it among the rest, in whichever part of it a page has that.
+  window.__drawn = (edge) => [null, '::before', '::after'].map((part) => {
+    const s = getComputedStyle(document.querySelector(edge), part);
+    return [s.backgroundColor, s.borderColor, s.boxShadow, s.outlineStyle, s.opacity].join(' ');
+  }).join(' | ');
   // What can be pressed or typed in, at a place where the edge lies over it: for the edge at the side, anywhere on the
   // page; for the one over the Run button, among what is under it (the list above it goes on beneath its foot).
   window.__covered = (edge, among) => {
@@ -212,6 +226,11 @@ class Page:
             await self.call('Input.dispatchTouchEvent', {'type': 'touchEnd', 'timestamp': at + after + 0.04, 'touchPoints': []})
         await self.frames(3)
 
+    async def key(self, name, code, shift=False):
+        for kind in ('rawKeyDown', 'keyUp'):
+            await self.call('Input.dispatchKeyEvent', {'type': kind, 'key': name, 'code': name, 'windowsVirtualKeyCode': code, 'modifiers': 8 if shift else 0})
+        await self.frames()
+
     async def mouse(self, kind, x, y, button='left', held=1):
         await self.call('Input.dispatchMouseEvent', {'type': kind, 'x': x, 'y': y, 'button': 'none' if kind == 'mouseMoved' and not held else button,
                                                      'buttons': 0 if kind == 'mouseReleased' or not held else {'left': 1, 'right': 2}[button], 'clickCount': 0 if kind == 'mouseMoved' else 1})
@@ -227,6 +246,8 @@ async def run(page, edges):
         which = 'the edge' if len(edges) == 1 else f'the edge {edge}'
         up, out = way == 'up', -1 if way == 'left' else 1
         size = f"Math.round(10 * document.querySelector({json.dumps(panel)}).getBoundingClientRect().{'height' if up else 'width'}) / 10"
+        drawn = f'window.__drawn({json.dumps(edge)})'
+        plain = await page.ev(drawn)
 
         async def drag(beside, by, wander):
             """Whether a finger put down so far beside the edge is on it, how much larger the panel is when it has gone so far, and how often it was taken away."""
@@ -240,6 +261,7 @@ async def run(page, edges):
         await page.ev("window.__tapped.click.length = window.__tapped.dblclick.length = 0")
         page.check(f'{which} goes along with a finger a short way too, begun beside it', await drag(6 if up else -NEAR.get(page.name, 11), 10, 0), [True, 10, 0])
         page.check('and that was no tap, which would press what is nearest', await page.ev('window.__tapped.click'), [])
+        page.check('when the finger is lifted, nothing is left of the line along it', await page.settle(drawn, plain, 3), plain)
         l, t, r, b = await page.box(edge)
         await page.two_taps((l + r) / 2, (t + b) / 2)
         page.check('two quick taps on it still are a double click', await page.settle('window.__tapped.dblclick', [edge[1:]], 3), [edge[1:]])
@@ -291,6 +313,8 @@ async def run(page, edges):
         which = 'the edge' if len(edges) == 1 else f'the edge {edge}'
         up, out = way == 'up', -1 if way == 'left' else 1
         size = f"Math.round(10 * document.querySelector({json.dumps(panel)}).getBoundingClientRect().{'height' if up else 'width'}) / 10"
+        drawn = f'window.__drawn({json.dumps(edge)})'
+        plain = await page.ev(drawn)
         l, t, r, b = await page.box(edge)
         rim = [((l + r) / 2, (t + b) / 2 - 7), ((l + r) / 2, (t + b) / 2 + 7)] if up else [(l - 3, (t + b) / 2), (r + 3, (t + b) / 2)]
         page.check(f'for the mouse {which} takes no more room than its own: beside it lie the panel\'s scroll bar and what can be read there',
@@ -310,6 +334,12 @@ async def run(page, edges):
         await page.mouse('mouseMoved', *to(38), held=0)
         await page.frames(3)
         page.check(f'the mouse moves {which} a pixel for a pixel from where it is held, and lets it go', [first, then, round(await page.ev(size) - was)], [2, 31, 31])
+        await page.mouse('mouseMoved', *to(90), held=0)  # (well clear of it: it goes a few pixels further than it looks)
+        page.check('and nothing is left of the line along it, which came with the mouse', await page.settle(drawn, plain, 3), plain)
+        if page.name not in NO_KEYS:
+            was = await page.ev(size)
+            await page.key('ArrowRight', 39)
+            page.check('the arrow keys go on with it', await page.settle(f"{size} {'<' if way == 'left' else '>'} {was}", True, 3), True)
         l, t, r, b = await page.box(edge)
         x, y = ((l + r) / 2, (t + b) / 2) if up else ((l + r) / 2, (t + b) / 2)
         was = await page.ev(size)
@@ -321,6 +351,12 @@ async def run(page, edges):
         await page.mouse('mouseReleased', *to(25), button='right')
         await page.frames()
         page.check(f'and its other button does not take hold of {which}', [now, round(await page.ev(size) - was)], [0, 0])
+        if edge not in NO_TAB:
+            await page.ev(f'document.querySelector({json.dumps(edge)}).focus()')
+            await page.key('Tab', 9)
+            await page.key('Tab', 9, shift=True)
+            page.check('come to by the Tab key it has its line, which says where the keyboard is',
+                       [await page.ev(f'document.activeElement === document.querySelector({json.dumps(edge)})'), await page.settle(f'{drawn} !== {json.dumps(plain)}', True, 3)], [True, True])
 
     # As far as it goes on a large screen, and then a smaller window: whether the edge is in it, and whether what is beside the panel has 300 px at the least.
     edge, panel, way = edges[0]

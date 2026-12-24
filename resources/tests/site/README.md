@@ -860,11 +860,21 @@ test's finger is as wide as a real one, for only then does Chrome look for
 something beside it, and no click may come of its short drag, while two quick
 taps still are a double click. Safari was looked at on a simulated iPad.
 
+Along an edge there is a line while it is held, and nothing of it is left when
+the finger is lifted or the mouse has gone. Until 2026-12-24 it stayed on
+FARF31, SimpleFunctions and facsimile. They give the edge the keyboard at a
+press, for its arrow keys, and a browser marks what a script has given the
+keyboard (`:focus-visible`) when nothing had it before, or when a key was the
+last thing used; `focus({ focusVisible: false })` tells it not to. So the arrow
+keys have to go on with the edge after a press as well (not on rtm, skbref and
+smui, where a press does not bring the keyboard), and whoever comes to the edge
+by the Tab key has to see the line, which says where the keyboard is.
+
 Chrome gives a touch to the nearest thing that can be used, Safari to what is
 under the finger, so what is under it is asked for besides. The edge over
 rtm's Run button goes up and down, and is held to the same; on a phone it is no
 wider than for a mouse, since many a swipe through the list above it begins
-just there. 198 checks, in a minute or two. Start Chrome with
+just there. 241 checks, in a minute or two. Start Chrome with
 `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding`
 as well: the pages are tried three at a time, each in a window of its own, and
 one that Chrome takes to be hidden draws nothing, and the test waits in vain.

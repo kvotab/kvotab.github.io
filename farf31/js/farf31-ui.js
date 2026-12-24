@@ -110,7 +110,7 @@
   handle.addEventListener('pointerdown', (ev) => {
     if (ev.button || !ev.isPrimary) return;
     ev.preventDefault();
-    handle.focus({ preventScroll: true });
+    handle.focus({ preventScroll: true, focusVisible: false });   // for the arrow keys; a press needs no mark of where the keyboard is
     handle.setPointerCapture(ev.pointerId);
     from = { x: ev.clientX, y: ev.clientY, w: state.sideWidth || WIDTH };
     gone = 0;
