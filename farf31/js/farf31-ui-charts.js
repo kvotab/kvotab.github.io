@@ -139,7 +139,9 @@
     modeBarButtonsToAdd: [{ name: 'whole', title: 'The whole chart', icon: Plotly.Icons.home, click: whole }],
   });
 
-  /** Draw a figure in the chart `id`, or its words where it has none. */
+  /** Draw a figure in the chart `id`, or its words where it has none. The
+      chart takes the height that is left, and measures it as it is drawn: so
+      what stands under it comes first, or it lies over that for a moment. */
   function show(id, figure) {
     const box = $(id), words = $(`${id}Empty`), empty = have() ? figure.empty : NO_PLOTLY;
     box.hidden = !!empty;
@@ -149,7 +151,7 @@
     box.whole = Object.fromEntries(AXES.map((name) => [name, to[name].range && to[name].range.slice()]));   // copies: a zoom is written into the figure's own
     box.zoom = zoom;
     if (zoom) for (const name of AXES) if (zoom[name]) { to[name].range = zoom[name].slice(); to[name].autorange = false; }
-    if (F.forPaper()) { to.width = box.clientWidth; to.height = box.clientHeight; }   // it does not measure its place again by itself
+    if (F.forPaper()) { to.width = box.clientWidth; to.height = box.clientHeight; } else to.autosize = true;   // without either it keeps the size it had
     Plotly.react(box, figure.traces, to, configOf());
     if (!watched.has(box)) {
       watched.add(box);
@@ -403,9 +405,9 @@
     $('f31RefName').textContent = refs.length === 1 ? refs[0].name : `${refs.length} files`;
     $('f31PrevToggle').hidden = !state.previous;
     const fig = releaseFigure();
-    show('f31ChartRelease', fig);
     drawReleaseLegend(R, u, fig.below || []);
     drawRefNote(refs);
+    show('f31ChartRelease', fig);
   }
 
   function drawReleaseLegend(R, u, below) {
@@ -496,10 +498,10 @@
       label.querySelector('i').replaceChildren(F.key(colorOf(r.nameI), DASH[Math.min(DASH.length - 1, r.i - r.j)]));
       label.querySelector('small').textContent = below.includes(pairKey(r)) ? ` ${BELOW}` : '';
     });
-    show('f31ChartResp', fig);
     $('f31RespNote').replaceChildren(...state.refs.filter((r) => r.kind === 'responses' && r.comparison).map((r) => el('li', { text: r.comparison.length
       ? `Against ${r.name}, the largest relative difference over values above 1e-3 of each peak: ${r.comparison.map((q) => `${q.name} ${fmt(q.w3, 3)}`).join(', ')}.`
       : `${r.name} has no response of this case’s chains: it numbers the nuclides as in.dat has them.` })));
+    show('f31ChartResp', fig);
   }
 
   function tickPairs(on) {

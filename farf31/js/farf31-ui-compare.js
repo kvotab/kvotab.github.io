@@ -261,10 +261,10 @@
     pick.value = of;
     for (const [id, key] of [['f31CmpUnits', 'cmpUnits'], ['f31CmpDraw', 'cmpDraw']]) $(id).value = v[key];
     const fig = compareFigure();
-    F.showFigure('f31ChartCompare', fig.empty === 'none' ? { empty: '' } : fig);
     drawList(of);
     $('f31CmpFull').hidden = !state.full;
     drawDifferences();
+    F.showFigure('f31ChartCompare', fig.empty === 'none' ? { empty: '' } : fig);
   }
 
   /** The runs at the times of the case's own, side by side, for a file. */

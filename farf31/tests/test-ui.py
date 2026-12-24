@@ -1350,11 +1350,21 @@ TOO_WIDE = ("(() => { const out = []; if (document.documentElement.scrollWidth >
             " for (const e of document.querySelectorAll('.f31-pane:not([hidden]), .f31-side-scroll, .f31-toolbar, .f31-setup, .f31-foot-row')) if (e.getClientRects().length && e.scrollWidth > e.clientWidth + 1) out.push((e.id || e.className) + ' ' + e.scrollWidth + ' in ' + e.clientWidth);"
             " return out.join(', '); })()")
 # how many things in the open tab one more layout moves: Safari counts a scroll bar that has just come under a table a layout late
-LATE = """(async () => { await new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 0)));
+MOVES = """(async () => { await new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 0)));
   const pane = document.querySelector('.f31-pane:not([hidden])'), tops = () => [...pane.querySelectorAll('*')].map((e) => e.getBoundingClientRect().top), was = tops();
   const boxes = [...pane.querySelectorAll('.f31-table-wrap, .f31-nuc')];
   for (const px of ['1px', '']) { for (const e of boxes) e.style.paddingBottom = px; void pane.offsetHeight; }
   return tops().filter((t, q) => Math.abs(t - was[q]) > 1).length; })()"""
+# after each drawing of a chart, before anybody can see it: how far the chart ends from where its place does, the most of
+# them, and how many were drawn
+FOOT = """{ window.__foot = { most: 0, drawn: 0 };
+  new MutationObserver((all) => { for (const box of new Set(all.map((m) => m.target.closest && m.target.closest('.f31-chart')))) {
+    const svg = box && box.offsetParent && box.querySelector('.main-svg');
+    if (!svg) continue;
+    const d = svg.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom, f = window.__foot;
+    f.drawn += 1;
+    if (Math.abs(d) > Math.abs(f.most)) f.most = d;
+  } }).observe(document, { subtree: true, childList: true, attributes: true }); }"""
 ALL = ('settings', 'input', 'release', 'responses', 'table', 'compare', 'vary', 'summary', 'help')
 
 
@@ -1461,7 +1471,7 @@ async def widths(p, c):
             if got:
                 wide[f'{tab} at {w}'] = got
             if w < 1100:
-                got = await p.ev(LATE)
+                got = await p.ev(MOVES)
                 if got:
                     late[f'{tab} at {w}'] = got
     c.check('no tab is wider than its place in a window of any width', wide, {})
@@ -1472,9 +1482,60 @@ async def widths(p, c):
 
 
 @part
+async def place(p, c):
+    """A chart ends where its place does from the moment it is drawn, whatever has come under it or gone from there: it lies over nothing, and leaves no gap."""
+    async def off():
+        """How far the charts drawn since the last time were off, or that there were none."""
+        return await p.ev("(() => { const f = window.__foot, got = f.drawn ? Math.round(f.most) : 'none was drawn'; f.most = f.drawn = 0; return got; })()")
+
+    async def high(id_='f31ChartRelease'):
+        return await p.ev(f"document.getElementById('{id_}').clientHeight")
+    await p.open(before=FOOT)
+    c.check('as the page opens', await off(), 0)
+    c.check('with the table under it', await p.ev(f"(() => {{ const t = document.querySelector('#f31Figures table').getBoundingClientRect(), s = {BOX}.querySelector('.main-svg').getBoundingClientRect(); return t.height > 100 && t.top >= s.bottom - 0.5; }})()"))
+    four = await high()
+    await p.choose('#f31Example', 'single')
+    await p.done()
+    one_ = await high()
+    c.check('a table of fewer lines leaves it more room, which it takes at once', [await off(), one_ > four + 60], [0, True])
+    await p.choose('#f31Example', 'u')
+    await p.done()
+    c.check('one of more lines leaves it less', [await off(), await high() < one_ - 60], [0, True])
+    out = (await p.saved(p.menu('release', 'out.ts')))[0][2]
+    was = await high()
+    await off()
+    await p.drop([temp('out.ts', out)])
+    await p.need("document.getElementById('f31RefNote').children.length", 1)
+    c.check('a file, and what is said of it under the table', [await off(), await high() < was - 10], [0, True])
+    await p.show('responses')
+    c.check('the unit responses, seen for the first time', await off(), 0)
+    out, was = (await p.saved(p.menu('responses', 'out.response')))[0][2], await high('f31ChartResp')
+    await off()
+    await p.drop([temp('out.response', out)])
+    await p.need("document.getElementById('f31RespNote').children.length", 1)
+    c.check('and with a file held against them', [await off(), await high('f31ChartResp') < was - 10], [0, True])
+    await p.show('compare')
+    await p.press('#f31CmpKeep')
+    c.check('Compare, once there is something to compare', await off(), 0)
+    await p.show('vary')
+    await p.press('#f31VarKind [data-kind="each"]')
+    await study(p)
+    was = await high('f31ChartVaryA')
+    c.check('a chart with a bar for each input', await off(), 0)
+    for n in (1, 2, 3):
+        await p.press(f'#f31VarSetup .f31-ticks label:nth-child({n})')
+    await study(p)
+    c.check('and with three of them left out', [await off(), await high('f31ChartVaryA') < was - 60], [0, True])
+
+
+@part
 async def paper(p, c):
     """Every tab on paper, from the dark theme too: light colours, and the page as it was afterwards."""
-    await p.open(theme='dark')
+    # the charts as the paper has left them, seen before the page draws them for the screen again: where the titles of the
+    # axes stand, the lower one as a part of the height
+    await p.open(theme='dark', before="""{ window.__left = []; window.addEventListener('afterprint', () => { for (const b of document.querySelectorAll('.js-plotly-plot')) {
+      const x = b.querySelector('.xtitle'), y = b.querySelector('.ytitle');
+      if (b.getClientRects().length) window.__left.push([b.id, x && x.getAttribute('y') / b.querySelector('.main-svg').getAttribute('height'), y && Number(y.getAttribute('x'))]); } }); }""")
     if p.browser.webkit:
         c.note('no paper is looked at: this engine prints none')
         return
@@ -1495,6 +1556,8 @@ async def paper(p, c):
     seen = await p.ev('window.__paper')
     c.check('in the light theme\'s colours, the charts too', [len(seen), {q[0] for q in seen}, {q[2] for q in seen}, sum(q[1] for q in seen) >= 4], [len(pages), {'light'}, {''}, True])
     c.check('and no chart wider than the paper, or higher than its place', [max(q[3] for q in seen) <= 680, all(q[4] for q in seen)], [True, True])
+    left = await p.ev('window.__left')
+    c.check('the titles of their axes under them and beside them, to the end', [len(left) >= 4, [q for q in left if not (q[1] is None or 0.75 < q[1] < 1) or not (q[2] is None or 0 < q[2] < 40)]], [True, []])
     await p.show('release')
     c.check('which has its own width again', await p.settle(f'Math.abs({BOX}._fullLayout.width - {wide}) < 20', True))
     c.check('and dark again afterwards', [await p.ev("document.documentElement.getAttribute('data-theme')"), await p.settle(f'{BOX}.layout.font.color', before)], ['dark', before])

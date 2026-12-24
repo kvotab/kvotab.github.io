@@ -359,7 +359,7 @@
 
   root.F31 = {
     $, T, C, M: root.Farf31Model, IO: root.Farf31IO, D: root.Farf31Data, R: root.Farf31Results, V: root.Farf31Vary,
-    BUILD: '2026-12-23', state, save, load, nextId,
+    BUILD: '2026-12-24', state, save, load, nextId,
     el, options, key, keyFill, table, menu, say, opened, status, copy, saveFile, saveExcel, script, stem,
     color, beyond, ramp, ink, onPaper, forPaper, fmt: T.fmt, numberText: T.numberText,
     phone: () => !wideEnough.matches, wideEnough,

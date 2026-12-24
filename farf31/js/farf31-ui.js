@@ -86,7 +86,10 @@
     ev.preventDefault();
     showTab(all[(to + all.length) % all.length].dataset.tab, true);
   });
-  F.wideEnough.addEventListener('change', () => { if (state.tab === 'settings') showTab('release'); else draw(); });
+  F.wideEnough.addEventListener('change', () => {
+    if (dark !== null) return;   // it is the paper that is narrower: drawn while that is laid out, a chart has its titles astray
+    if (state.tab === 'settings') showTab('release'); else draw();
+  });
 
   /* ----------------------------------------------------------------------
      The handle between the settings and the work area
