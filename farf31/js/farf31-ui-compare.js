@@ -213,6 +213,20 @@
       ...(files().length ? [r.got && r.got.off && r.got.off.used ? fmt(r.got.off.w3, 3) : ''] : [])] }));
   }
 
+  /* The chart has the height that the list, and what is said under it, leave; and a tick changes what is said. So that
+     nothing in the list moves away under the pointer, the chart keeps its height from a press in the list until the
+     mouse has left that. What a key or a finger does there holds it too, until something else is drawn. */
+  let inList = false, doing = false, held = false;
+  const still = (what) => { doing = true; try { what(); } finally { doing = false; } };
+  function hold(on) {
+    const place = [$('f31ChartCompare'), $('f31ChartCompareEmpty')], high = on ? Math.max(...place.map((e) => e.getBoundingClientRect().height)) : 0;   // one of the two is hidden
+    held = high > 0;
+    for (const e of place) e.style.flex = held ? `0 0 ${high}px` : '';
+  }
+  $('f31CmpList').addEventListener('pointerdown', () => { inList = true; });
+  $('f31CmpList').addEventListener('pointerleave', (ev) => { inList = false; if (held && ev.pointerType === 'mouse') F.draw(); });
+  new ResizeObserver(() => hold(false)).observe($('f31Pane-compare'));   // a tab of another size has another height for it
+
   function drawList(of) {
     const box = $('f31CmpList'), u = state.view.cmpUnits, rows = listed(of);
     const head = ['run', `peak (${RES.UNITS[u].rate})`, 'peak at (a)', `released (${RES.UNITS[u].amount})`, { text: 'its peak over the case’s now' }, ...(files().length ? [{ text: 'largest difference above 1e-3 of the peak' }] : []), { text: '' }];
@@ -220,10 +234,10 @@
     if (box.dataset.shape !== shape) {
       box.dataset.shape = shape;
       box.replaceChildren(table(head, rows.map((r) => [
-        el('span', { class: 'f31-key' }, el('input', { type: 'checkbox', on: { change: (ev) => r.set(ev.target.checked) } }), el('i'),
+        el('span', { class: 'f31-key' }, el('input', { type: 'checkbox', on: { change: (ev) => still(() => r.set(ev.target.checked)) } }), el('i'),
           r.item && !r.file ? el('input', { type: 'text', class: 'f31-rename', 'aria-label': 'Its name', on: { change: (ev) => { const t = ev.target; r.item.name = t.value.trim().slice(0, 80) || r.item.kase.casename; t.dataset.was = t.value; F.save(); F.draw(); } } }) : el('span', { text: r.name })),
         ...r.cells.map(() => ''),
-        r.item ? el('span', { class: 'f31-row-tools' }, !r.file && el('button', { type: 'button', class: 'f31-btn secondary small', text: 'Take its case', on: { click: () => load(r.item) } }), el('button', { type: 'button', class: 'f31-icon', text: '×', on: { click: () => drop(r.item) } })) : '',
+        r.item ? el('span', { class: 'f31-row-tools' }, !r.file && el('button', { type: 'button', class: 'f31-btn secondary small', text: 'Take its case', on: { click: () => load(r.item) } }), el('button', { type: 'button', class: 'f31-icon', text: '×', on: { click: () => still(() => drop(r.item)) } })) : '',
       ]), { caption: 'The runs and files compared', cls: 'f31-list' }));
     }
     box.querySelectorAll('tbody tr').forEach((tr, q) => {
@@ -261,6 +275,8 @@
     pick.value = of;
     for (const [id, key] of [['f31CmpUnits', 'cmpUnits'], ['f31CmpDraw', 'cmpDraw']]) $(id).value = v[key];
     const fig = compareFigure();
+    if (F.forPaper()) inList = false;   // which has a height of its own for it
+    hold(inList || doing);
     drawList(of);
     $('f31CmpFull').hidden = !state.full;
     drawDifferences();

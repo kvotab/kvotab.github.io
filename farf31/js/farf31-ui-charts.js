@@ -151,6 +151,7 @@
     box.whole = Object.fromEntries(AXES.map((name) => [name, to[name].range && to[name].range.slice()]));   // copies: a zoom is written into the figure's own
     box.zoom = zoom;
     if (zoom) for (const name of AXES) if (zoom[name]) { to[name].range = zoom[name].slice(); to[name].autorange = false; }
+    F.settle();
     if (F.forPaper()) { to.width = box.clientWidth; to.height = box.clientHeight; } else to.autosize = true;   // without either it keeps the size it had
     Plotly.react(box, figure.traces, to, configOf());
     if (!watched.has(box)) {

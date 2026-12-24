@@ -1501,6 +1501,22 @@ async def place(p, c):
     await p.choose('#f31Example', 'u')
     await p.done()
     c.check('one of more lines leaves it less', [await off(), await high() < one_ - 60], [0, True])
+    # Safari counts the scroll bar under a table wider than its tab a layout late, and only then is the place what it will be
+    await p.size(900, 1000)
+    whole = f"Math.abs({BOX}.querySelector('.main-svg').getBoundingClientRect().bottom - {BOX}.getBoundingClientRect().bottom) < 1 && Math.abs({BOX}.querySelector('.main-svg').getBoundingClientRect().width - {BOX}.clientWidth) < 1.5"
+    seen = []
+    for example, at in (('np', '1e5'), ('single', '1e5'), ('np', '1e5'), ('single', '')):
+        await p.write('#f31ReadAt', at)
+        await p.settle(whole)
+        await off()
+        await p.choose('#f31Example', example)
+        await p.done()
+        seen.append([await p.ev("(() => { const e = document.querySelector('#f31Figures .f31-table-wrap'); return e.scrollWidth > e.clientWidth; })()"), await off()])
+    c.check('in a narrow window too, where the table has a scroll bar under it, or none', seen, [[True, 0], [True, 0], [True, 0], [False, 0]])
+    await p.size(1500, 950)
+    await p.choose('#f31Example', 'u')
+    await p.done()
+    await p.settle(whole)
     out = (await p.saved(p.menu('release', 'out.ts')))[0][2]
     was = await high()
     await off()
@@ -1526,6 +1542,99 @@ async def place(p, c):
         await p.press(f'#f31VarSetup .f31-ticks label:nth-child({n})')
     await study(p)
     c.check('and with three of them left out', [await off(), await high('f31ChartVaryA') < was - 60], [0, True])
+
+
+@part
+async def still(p, c):
+    """Compare: its chart has all the height that is left, and nothing in the list under it moves away from under a press."""
+    where = """(() => { const at = (id) => document.getElementById(id).getBoundingClientRect(), pane = document.getElementById('f31Pane-compare'), list = at('f31CmpList');
+      return { list: Math.round(list.top + pane.scrollTop), high: Math.round(Math.max(at('f31ChartCompare').height, at('f31ChartCompareEmpty').height)),
+        free: Math.round(pane.getBoundingClientRect().bottom - Math.max(list.bottom, at('f31CmpDiff').bottom)), more: pane.scrollHeight - pane.clientHeight, rows: document.querySelectorAll('#f31CmpDiff tbody tr').length }; })()"""
+    tick = '#f31CmpList tbody tr:nth-child(%d) input[type="checkbox"]'
+
+    async def now(*what):
+        got = await p.ev(where)
+        return [got[k] for k in what]
+
+    async def fits():
+        """The 14 px that every tab has under what is in it, and nothing to scroll: the chart follows a window after a moment."""
+        return await p.settle(f'(() => {{ const w = {where}; return [w.free, w.more]; }})()', [14, 0], 5)
+    await p.open(before=FOOT)
+    keep = '#f31Pane-release [data-on-click="f31:keep"]'
+    await p.press(keep)
+    await p.write('#f31Tw', '200')
+    await p.done()
+    await p.press(keep)
+    await p.write('#f31Tw', '100')
+    await p.write('#f31Pe', '40')
+    await p.done()
+    await p.press(keep)
+    await p.show('compare')
+    [high, top, rows] = await now('high', 'list', 'rows')
+    c.check('the chart takes what the list, and what differs, leave', [await fits(), high > 400, rows], [[14, 0], True, 3])
+    await p.size(1500, 1300)
+    c.check('and more of it in a higher window', [await fits(), (await now('high'))[0] - high], [[14, 0], 350])
+    await p.size(1280, 640)
+    low = f"(() => {{ document.getElementById('f31Pane-compare').scrollTop = 9999; const w = {where}; return [w.high, w.free, w.more > 100]; }})()"
+    c.check('in a low one it has its least height, and the tab scrolls, to the same 14 px under it all', await p.settle(low, [330, 14, True], 5), [330, 14, True])
+    await p.size(1500, 950)
+    c.check('and back', [await fits(), await now('high', 'list')], [[14, 0], [high, top]])
+
+    # the mouse in the list
+    seen = []
+    for n in (3, 2, 4, 1):
+        await p.press(tick % n)
+        seen.append(await now('list', 'rows'))
+    c.check('runs that are no longer ticked: less is said under the list, and it stays', seen, [[top, 1], [top, 0], [top, 0], [top, 0]])
+    c.check('with nothing ticked too: the words stand in the place of the chart', [await p.shown('#f31ChartCompare'), await p.shown('#f31ChartCompareEmpty'), await now('high')], [False, True, [high]])
+    for n in (1, 4, 2):
+        await p.press(tick % n)
+    c.check('ticked again', await now('list', 'high', 'rows'), [top, high, 1])
+    await p.ev('window.__foot.most = window.__foot.drawn = 0')
+    x, y = await p.at(tick % 1)
+    await p.mouse('mouseMoved', x + 60, y - 200)
+    c.check('the mouse away from there: the chart takes the room at once', [await fits(), (await now('high'))[0] > high, await p.ev('[window.__foot.drawn > 0, Math.round(window.__foot.most)]')], [[14, 0], True, [True, 0]])
+    await p.press(tick % 3)
+    was = await now('list')
+    await p.press('#f31CmpList tbody tr:nth-child(3) .f31-row-tools .f31-icon')
+    c.check('one taken out: the list stays, and those under it move up', [await now('list'), await p.ev("[...document.querySelectorAll('#f31CmpList .f31-rename')].map((e) => e.value)"), (await now('free'))[0] > 40], [was, ['example4', 'tw 100 a, Pe 40'], True])
+    await p.press('#f31Message .f31-btn')
+    c.check('and back', [await fits(), await now('high')], [[14, 0], [high]])
+
+    # the keyboard, and what comes of its own accord
+    await p.ev(f"document.querySelector({json.dumps(tick % 3)}).focus()")
+    await p.key(' ')
+    c.check('ticked by a key', await now('list', 'rows'), [top, 1])
+    await p.size(1500, 1000)
+    c.check('until the window is another', await fits(), [14, 0])
+    await p.key(' ')
+    c.check('or something else is drawn', [await now('rows', 'free'), await p.choose('#f31CmpUnits', 'bq'), await fits()], [[3, -38], None, [14, 0]])
+    await p.size(1500, 950)
+    c.check('and back again', [await fits(), await now('list')], [[14, 0], [top]])
+    await p.press('#f31X0')
+    await p.ev('document.activeElement.select()')
+    await p.type('0.5')
+    x, y = await p.at(tick % 3)
+    await p.mouse('mouseMoved', x, y)
+    await p.mouse('mousePressed', x, y, button='left', buttons=1, clickCount=1)
+    await p.done()
+    got = await now('list', 'rows')
+    await p.mouse('mouseReleased', x, y, button='left', clickCount=1)
+    c.check('a run that comes in the middle of a press takes nothing away from under it', [got, await p.state('kept.map((r) => r.hidden)')], [[top, 4], [False, True, False]])
+    c.check('and paper has a height of its own', await p.ev(f"(() => {{ dispatchEvent(new Event('beforeprint')); const h = {where}.high; dispatchEvent(new Event('afterprint')); return h; }})()"), 460)
+    await p.size(800, 1300)
+    await fits()
+    await p.ev('window.__foot.most = window.__foot.drawn = 0')
+    await p.choose('#f31CmpUnits', 'mol')
+    c.check('a list wider than the tab has a scroll bar under it, for which there is room', [await p.ev("(() => { const e = document.querySelector('#f31CmpList .f31-table-wrap'); return e.scrollWidth > e.clientWidth; })()"), await p.ev('[window.__foot.drawn > 0, Math.round(window.__foot.most)]'), await fits()], [True, [True, 0], [14, 0]])
+    # the list gone with its last run, the mouse in it, and there again
+    await p.size(1500, 950)
+    await fits()
+    for _ in range(3):
+        await p.press('#f31CmpList tbody tr:nth-child(2) .f31-row-tools .f31-icon')
+    gone = [await p.shown('#f31CmpAll'), await p.shown('#f31CmpNone')]
+    await p.press('#f31CmpNone [data-on-click="f31:keep"]')
+    c.check('the last one taken out, and one kept again', [gone, await fits(), (await now('high'))[0] > high], [[False, True], [14, 0], True])
 
 
 @part

@@ -162,8 +162,8 @@
 
 .f31-pane { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 10px 14px 14px; background: var(--bg-primary); }
 .f31-fill, .f31-fill-in { display: flex; flex-direction: column; }
-.f31-fill-in { flex: 1 1 auto; min-height: 0; }
 .f31-fill > *, .f31-fill-in > * { flex: none; }
+.f31-fill-in { flex: 1 0 auto; }   /* never lower than what is in it: the tab scrolls then, and has its margin under it */
 .f31-head { display: flex; align-items: center; gap: 7px; margin: 0 0 8px !important; font-size: 15px; }
 * + .f31-head { margin-top: 24px !important; }
 
@@ -186,8 +186,8 @@
 .f31-toolbar .f31-tool > .f31-field-error { position: absolute; top: 100%; left: 0; z-index: 4; width: max-content; max-width: 290px; padding: 4px 8px; border: 1px solid var(--color-kvot-accent); border-radius: 5px; background: var(--bg-surface); box-shadow: 0 3px 12px var(--shadow-color); }
 
 .f31-chart { width: 100%; height: 320px; }
-/* the chart takes what the rest leaves */
-.f31 .f31-chart.grow { flex: 1 1 0; height: auto; min-height: 330px; }
+/* the chart takes what the rest leaves; in Compare the words in its place do too, so that the list stays where it is */
+.f31 .grow { flex: 1 1 0; box-sizing: border-box; height: auto; min-height: 330px; }
 .f31-chart .js-plotly-plot, .f31-chart .plot-container { height: 100%; }
 .f31 .f31-chart { position: relative; }
 .f31 .f31-whole { position: absolute; top: 28px; left: 76px; z-index: 2; }
@@ -454,7 +454,7 @@ label.f31-key { cursor: pointer; }
   .f31 .f31-toolbar.quiet .short { width: 88px; }
   .f31-nuc-table input[type="text"] { width: 108px; }
   .f31-nuc-table input.name { width: 88px; }
-  .f31 .f31-chart.grow { min-height: 300px; }
+  .f31 .grow { min-height: 300px; }
   .f31-series { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'text' 'chart' 'shape'; grid-template-rows: none; }
   .f31-series-chart > .f31-chart { height: 280px; }
   .f31-setup { padding: 9px 10px 11px; }
@@ -486,7 +486,8 @@ label.f31-key { cursor: pointer; }
 /* as wide as paper before it is printed, for the charts, which are drawn for a width */
 .f31-paper .f31-pane { box-sizing: border-box; width: 680px; padding: 0; }
 .f31-paper .f31-figs { grid-template-columns: minmax(0, 1fr); }
-.f31-paper .f31 .f31-chart.grow { flex: none; height: 460px; }
+.f31-paper .f31 .grow { flex: none; min-height: 0; }
+.f31-paper .f31 .f31-chart.grow { height: 460px; }
 .f31-paper .f31 .f31-series { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'text' 'chart'; grid-template-rows: none; }
 .f31-paper .f31 .f31-series-chart > .f31-chart { height: 340px; }
 .f31-paper .f31-shapes, .f31-paper .f31-nuc-table .tools { display: none; }

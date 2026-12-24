@@ -66,7 +66,8 @@
 
   /* Safari counts a scroll bar that has just come under a table, or gone, into the height of what is
      round it only at the layout after that: until then what follows lies over the bar, or too far down,
-     and moves away under the first press. So that layout is had at once, where a bar takes room. */
+     and moves away under the first press. So that layout is had at once, where a bar takes room: before
+     a chart measures its place, and when all is drawn. */
   const barred = new WeakSet();
   function settle() {
     const boxes = [...document.querySelectorAll('.f31-pane:not([hidden]) :is(.f31-table-wrap, .f31-nuc)')].filter((e) => {
@@ -232,7 +233,7 @@
     setWidth(state.sideWidth);
     fold();
     if (window.KvotInfo) KvotInfo.setup({ topics: F.TOPICS, onMore: (more) => F.helpAt(more.id) });
-    Object.assign(F, { draw, showTab });
+    Object.assign(F, { draw, showTab, settle });
     F.drawCase(true);
     F.drawFiles();
     F.initDrop();

@@ -244,7 +244,7 @@ error, nothing of the page's in the console, and none of the browser's own boxes
 | `axes`, `lines`, `rings`, `hues`, `details` | The charts looked at closely: what they span and the marks along them, which lines there are, files drawn beside them, the colour that a nuclide keeps, the label under the pointer, odd cases of all of these. |
 | `menus`, `copying`, `room`, `mixed` | The menus by the mouse and the keys, on every tab; a clipboard that refuses, the names and kinds of files, pictures; a browser's store with little room; files to compare with while runs come and go. |
 | `help` | Its sections, its search, the links to it, and that it tells of the page as it is. |
-| `phone`, `widths`, `place`, `paper` | A phone from 390 down to 320 px, upright and on its side; windows of other widths, the edge of the settings, and nothing left to move once a tab is drawn; a chart that ends where its place does from the moment it is drawn, whatever comes under it; every tab on paper, from the dark theme too. |
+| `phone`, `widths`, `place`, `still`, `paper` | A phone from 390 down to 320 px, upright and on its side; windows of other widths, the edge of the settings, and nothing left to move once a tab is drawn; a chart that ends where its place does from the moment it is drawn, whatever comes under it; the chart of Compare as high as there is room for, and the list under it where it was for as long as the mouse is in it; every tab on paper, from the dark theme too. |
 | `tail`, `reference` | The tail case `tail-30-1` runs to its release (its step input once gave zeros) and holds to its mass balance. With the reference cases at hand, `chain` gives the 40-digit solution at the original's own times, and `chain-dense` dropped with its `out.ts` is compared nuclide by nuclide and reproduces it. |
 
 What it has learned, for whoever adds to it:
@@ -252,6 +252,8 @@ What it has learned, for whoever adds to it:
 - `browser.py` asks the page until a thing is so; nothing is given a length of
   time to happen in. The thing asked for must not be true before the act.
 - A chart follows its window after a moment: ask until it does.
+- The mouse stays where it pressed last. In Compare that keeps the chart as high
+  as it was, until the mouse is moved out of the list.
 - `out.ts` rounds times as well as rates to seven digits, which moves a rate on
   a rising edge by a few 10^-6.
 - Safari counts a scroll bar that has just come under a table one layout late,
