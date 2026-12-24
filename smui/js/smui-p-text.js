@@ -361,8 +361,7 @@
           ? [{ label: 'Containing Phrases', action: () => containingPhrases(ctx, S, items) }, { separator: true }, { label: 'Add Stop Word', action: () => addStop(ctx, S, items) }, { label: 'Recode…', action: () => recodeDialog(ctx, S, items) }]
           : [{ label: 'Select Contains', action: () => selectContains(ctx, S, items) }, { label: 'Select Contained', action: () => selectContained(ctx, S, items) }, { separator: true }, { label: 'Add Phrase', action: () => addPhrases(ctx, S, items) }]),
         { separator: true },
-        { label: 'Copy Table', action: () => SM.report.copyText(SM.report.rtText({ columns: tbl._rt.columns, rows: tbl._rt.rows })) },
-        { label: 'Make into Data Table', disabled: !SM.app, action: () => SM.app.addTable(SM.report.tableFromRT({ columns: tbl._rt.columns, rows: tbl._rt.rows }, `${S.col.name} ${kind === 'term' ? 'Term List' : 'Phrase List'}`)) },
+        ...SM.rtcopy.items(tbl, { name: `${S.col.name} ${kind === 'term' ? 'Term List' : 'Phrase List'}`, data: () => SM.report.tableFromRT({ columns: tbl._rt.columns, rows: tbl._rt.rows }, 'Terms') }),
       ], { x: ev.clientX, y: ev.clientY });
     });
   }

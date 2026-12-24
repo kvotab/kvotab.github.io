@@ -714,6 +714,7 @@ async def main():
     await asyncio.sleep(0.8)
     await page.ev('(async () => { const rep = SM.app.reports.filter(r => r.platform.id === "mixtures")[0]; const d = new Promise(res => rep.on("done", res)); rep.run(); await d; })()')
     await asyncio.sleep(1.0)
+    await page.drawn('SM.app.reports.filter(r => r.platform.id === "mixtures")[0]', 1, only='!p.box.closest(".sm-profwrap")')
     r = await page.ev('''(() => {
       const rep = SM.app.reports.filter(r => r.platform.id === "mixtures")[0];
       const body = rep.body.getBoundingClientRect();

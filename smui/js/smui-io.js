@@ -1,18 +1,27 @@
 /* ==========================================================================
    SMUI.HTML: FILES IN AND OUT, AND THE EXAMPLE TABLES
 
-   In:  CSV, TSV and other delimited text (the separator and a decimal comma
-        are detected; UTF-8, or UTF-16 with its byte order mark), Excel
-        .xlsx (the first sheet, or one chosen), this page's own .smui.json
-        (columns, types, row states), and text pasted from a spreadsheet. A
-        file that is not text is refused rather than read as text.
-        (HDF5 is smui-hdf5.js's; Stata, SAS and JMP files the engine's.)
+   In:  CSV, TSV and other text, and text pasted from a spreadsheet: read by
+        smui-readtext.js, which finds the encoding, the separator, where the
+        table starts, its names and units, and how numbers and dates are
+        written. Excel .xlsx (every sheet), whose cells go the same way. This
+        page's own .smui.json (columns, types, row states). A file that is
+        not text is refused rather than read as text. SPSS files are
+        smui-spss.js's, HDF5 is smui-hdf5.js's. The Python engine reads
+        Stata, SAS and JMP files, Parquet and Arrow, and the workbooks that
+        are no .xlsx (.xls, .xlsb, .ods), whose sheets then go the same way
+        as an .xlsx file's. The tables of a web page (.html) too: some
+        programs write one and call it .xls.
    Out: CSV, Excel .xlsx and .smui.json.
 
    Every column's data type is read off its values: numeric when every
-   non-missing value is a number, a date when every one is an ISO date,
-   character otherwise. Numeric columns start continuous and character
-   columns nominal, as in JMP; the Columns panel changes that.
+   non-missing value is a number, a date when every one is a date, character
+   otherwise. Numeric columns start continuous and character columns
+   nominal, as in JMP; the Columns panel changes that.
+
+   How a table was read, SM.io.origin(table) tells: the file it came from,
+   the choices made for it and what was found. File > Open with Options… and
+   Read the File Again… (smui-import.js) start from it.
 
    The example tables are simulated here, from a fixed seed: they are this
    page's own and the same in every browser.
@@ -23,190 +32,58 @@
   const { rng } = SM.util;
   const { isMissing } = SM.table;
 
-  /* ---- delimited text ------------------------------------------------------ */
-  function detectDelimiter(text) {
-    const lines = text.split(/\r\n|\n|\r/).filter((l) => l.trim()).slice(0, 20);
-    let best = ',', score = -1;
-    for (const d of ['\t', ';', ',', '|']) {
-      const counts = lines.map((l) => splitLine(l, d).length);
-      if (!counts.length || counts[0] < 2) continue;
-      const same = counts.filter((c) => c === counts[0]).length;
-      const s = same * 10 + counts[0];
-      if (s > score) { score = s; best = d; }
-    }
-    return best;
+  /* ---- text as a table -------------------------------------------------------
+     options as SM.readText.table takes them: sep, skip, header, units,
+     decimal and dates, each 'auto' (or left out) or the choice made. */
+  const SEP_NAME = { '\t': 'tab', ',': 'comma', space: 'blank' };
+
+  // the notes of a table: the lines that stood above it, and those under it
+  const notesOf = (above, below) => [above, below].filter(Boolean).join('\n');
+
+  function tableFromText(text, name, options = {}) {
+    const r = SM.readText.table(text, options);
+    const table = new SM.Table({ name, columns: r.columns, notes: notesOf(r.above, r.below), source: `${name} (${SEP_NAME[r.delimiter] || r.delimiter}-separated)` });
+    return withOrigin(table, { options: { ...options }, found: foundIn(r) });
   }
 
-  function splitLine(line, d) {
-    const out = [];
-    let cur = '', inQ = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (inQ) {
-        if (ch === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else inQ = false; }
-        else cur += ch;
-      } else if (ch === '"' && cur === '') inQ = true;
-      else if (ch === d) { out.push(cur); cur = ''; }
-      else cur += ch;
-    }
-    out.push(cur);
-    return out;
-  }
+  // what was found out about a text or a sheet, without its columns
+  const foundIn = ({ header, units, decimal, dates, delimiter, skip, remarks }) => ({ header, units, decimal, dates, delimiter, skip, remarks });
 
-  /* Parse the whole text; quoted fields may span lines. */
-  function parseRows(text, d) {
-    const rows = [];
-    let row = [], cur = '', inQ = false;
-    for (let i = 0; i < text.length; i++) {
-      const ch = text[i];
-      if (inQ) {
-        if (ch === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else inQ = false; }
-        else cur += ch;
-      } else if (ch === '"' && cur === '') inQ = true;
-      else if (ch === d) { row.push(cur); cur = ''; }
-      else if (ch === '\n' || ch === '\r') {
-        if (ch === '\r' && text[i + 1] === '\n') i++;
-        row.push(cur); cur = '';
-        if (row.length > 1 || row[0] !== '') rows.push(row);
-        row = [];
-      } else cur += ch;
-    }
-    if (cur !== '' || row.length) { row.push(cur); if (row.length > 1 || row[0] !== '') rows.push(row); }
-    return rows;
-  }
-
-  const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?(Z|[+-]\d{2}:?\d{2})?$/;
-
-  function parseDate(s) {
-    const m = ISO_DATE.exec(s);
-    if (!m) return NaN;
-    const t = Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
-    return Number.isFinite(t) ? t : NaN;
-  }
-
-  /* Columns from rows of strings: the first row is the header. */
-  function columnsFromRows(rows, { decimalComma = null } = {}) {
-    if (!rows.length) throw new Error('the file is empty');
-    // (a header on one line: a quoted "a\nb" is a b, SM.table.cleanName)
-    const header = rows[0].map((h, i) => (SM.table.cleanName(h) || `Column ${i + 1}`));
-    const body = rows.slice(1);
-    // The widest row, counted: spread into Math.max, a table of some 125,000
-    // rows or more ran past the stack and did not open.
-    let ncol = header.length;
-    for (const r of body) if (r.length > ncol) ncol = r.length;
-    while (header.length < ncol) header.push(`Column ${header.length + 1}`);
-    if (decimalComma == null) {
-      // A decimal comma: numbers like 1,5 and none like 1.5 in the body.
-      let comma = 0, point = 0;
-      for (const r of body.slice(0, 200)) for (const v of r) {
-        if (/^\s*[-+]?\d[\d\s]*,\d+(e[-+]?\d+)?\s*$/i.test(v)) comma++;
-        else if (/^\s*[-+]?\d*\.\d+(e[-+]?\d+)?\s*$/i.test(v)) point++;
-      }
-      decimalComma = comma > 0 && point === 0;
-    }
-    const seen = new Set();
-    const cols = [];
-    for (let j = 0; j < ncol; j++) {
-      let name = header[j];
-      while (seen.has(name)) name = `${name}_`;
-      seen.add(name);
-      const raw = body.map((r) => (r[j] == null ? '' : String(r[j]).trim()));
-      cols.push(inferColumn(name, raw, decimalComma));
-    }
-    return cols;
-  }
-
-  function inferColumn(name, raw, decimalComma) {
-    const miss = (s) => s === '' || s === '.' || /^(na|nan|null|n\/a|missing)$/i.test(s);
-    const num = (s) => {
-      if (miss(s)) return NaN;
-      const t = decimalComma ? s.replace(/\s/g, '').replace(',', '.') : s.replace(/\s/g, '');
-      if (!/^[-+−]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(t) && !/^[-+]?inf(inity)?$/i.test(t)) return null;
-      return SM.table.toNumber(t);
+  /* How a table was read, while it is open: { file, sheet, options, found }
+     and, for the file read again (SM.Table's mergeOf), the notes it was
+     given and as, what each column was read as, by its id. Nothing of it is
+     saved with the table; Edit > Undo takes it back with the rest. */
+  function withOrigin(table, from) {
+    table.origin = {
+      ...from, notes: table.notes,
+      as: new Map(table.columns.map((c) => [c.id, { name: c.name, key: `${c.dataType} ${c.format ? c.format.kind : ''}`, notes: c.notes }])),
     };
-    let numeric = true, dates = true, any = false;
-    for (const s of raw) {
-      if (miss(s)) continue;
-      any = true;
-      if (numeric && num(s) === null) numeric = false;
-      if (dates && Number.isNaN(parseDate(s))) dates = false;
-      if (!numeric && !dates) break;
-    }
-    if (any && numeric) return { name, dataType: 'numeric', values: raw.map((s) => { const x = num(s); return x == null ? NaN : x; }) };
-    if (any && dates) {
-      const withTime = raw.some((s) => /[T ]\d{2}:/.test(s));
-      return { name, dataType: 'numeric', modelingType: 'continuous', format: { kind: withTime ? 'datetime' : 'date' }, values: raw.map((s) => (miss(s) ? NaN : parseDate(s))) };
-    }
-    return { name, dataType: 'character', values: raw.map((s) => (miss(s) ? null : s)) };
+    return table;
   }
 
-  function tableFromText(text, name) {
-    const clean = text.replace(/^﻿/, '');
-    const d = detectDelimiter(clean);
-    const rows = parseRows(clean, d);
-    return new SM.Table({ name, columns: columnsFromRows(rows), source: `${name} (${d === '\t' ? 'tab' : d === ',' ? 'comma' : d}-separated)` });
+  /* Cells copied elsewhere, a tab between two of them and a line a row, or
+     rows of delimited text, as a table: { table, header, units, decimal,
+     dates, delimiter, remarks }. */
+  function tableFromCopied(text, { name = 'Pasted', ...options } = {}) {
+    const r = SM.readText.table(text, { ...options, copied: true });
+    return { table: new SM.Table({ name, columns: r.columns, source: 'pasted from the clipboard' }), ...foundIn(r) };
   }
 
-  /* ---- copied cells -----------------------------------------------------------
-     What a spreadsheet puts on the clipboard (a tab between cells, a line a
-     row), or rows of delimited text, as a table. `sep` is 'auto', a
-     delimiter, or 'space' (runs of blanks); `header` true, false or 'auto';
-     `decimal` 'auto', 'point' or 'comma'.
-
-     Automatic: text with a tab in it is tab-separated, whatever else it
-     holds. Lines that are each one number are one column (1,5 as a
-     delimited file would be two columns of whole numbers). Otherwise the
-     delimiter is found as a file's is, and where there is none, blanks
-     separate the cells if every row then has as many. The first row holds
-     the names unless one of its cells is a number or a date: names are
-     text. */
-  const NUMBER_TEXT = /^[-+−]?(\d[\d\s]*([.,]\d*)?|[.,]\d+)(e[-+]?\d+)?%?$/i;
-
-  // one number on a line: 12, 1,5, 1 234,5 (digits in threes after a blank)
-  const ONE_NUMBER = /^[-+−]?(\d{1,3}([^\S\t\r\n]\d{3})+|\d+)([.,]\d+)?(e[-+]?\d+)?$/i;
-
-  function copiedRows(text, sep = 'auto') {
-    const clean = String(text == null ? '' : text).replace(/^\ufeff/, '').replace(/\u0000/g, '');
-    const lines = clean.split(/\r\n|\n|\r/).filter((l) => l.trim());
-    let d = sep;
-    if (sep === 'auto') {
-      if (clean.includes('\t')) d = '\t';
-      else if (lines.length && lines.every((l) => ONE_NUMBER.test(l.trim()))) d = '\t';
-      else {
-        d = detectDelimiter(clean);
-        if (lines.length && splitLine(lines[0], d).length < 2) {
-          // no delimiter of a file's: blanks between the cells, where every row has as many, or one column
-          const counts = lines.slice(0, 20).map((l) => l.trim().split(/\s+/).length);
-          d = counts[0] > 1 && counts.every((c) => c === counts[0]) ? 'space' : '\t';
-        }
-      }
-    }
-    const rows = d === 'space' ? lines.map((l) => l.trim().split(/\s+/)) : parseRows(clean, d);
-    return { rows, delimiter: d };
-  }
-
-  function headerLikely(rows) {
-    if (rows.length < 2) return false;
-    const first = rows[0].map((v) => String(v == null ? '' : v).trim());
-    if (!first.some((v) => v !== '')) return false;
-    return !first.some((v) => v !== '' && (NUMBER_TEXT.test(v) || !Number.isNaN(parseDate(v))));
-  }
-
-  function tableFromCopied(text, { name = 'Pasted', sep = 'auto', header = 'auto', decimal = 'auto' } = {}) {
-    const { rows, delimiter } = copiedRows(text, sep);
-    if (!rows.some((row) => row.some((v) => String(v == null ? '' : v).trim() !== ''))) throw new Error('there is nothing to make a table of');
-    const named = header === 'auto' ? headerLikely(rows) : !!header;
-    // without names, a row of empty ones: the columns are Column 1, Column 2, ...
-    const all = named ? rows : [[], ...rows];
-    const columns = columnsFromRows(all, { decimalComma: decimal === 'comma' ? true : decimal === 'point' ? false : null });
-    const table = new SM.Table({ name, columns, source: 'pasted from the clipboard' });
-    return { table, header: named, delimiter };
-  }
-
-  /* ---- Excel ----------------------------------------------------------------- */
-  async function readXlsx(buf, name) {
+  /* ---- Excel -----------------------------------------------------------------
+     A workbook's sheets as rows of texts: { sheets: [{ name, rows, percent }],
+     notRead }. A date cell comes as the date it shows (2025-12-31), a number
+     with a point, a formula as its last result, an error as #DIV/0!; percent
+     holds the columns whose numbers are all shown as percentages. */
+  async function workbook(buf, name = 'book') {
+    const u8 = new Uint8Array(buf);
+    if (startsWith(u8, OLE)) return engineBook(buf, name);
+    if (!startsWith(u8, ZIP)) return { sheets: markupSheets(textOf(u8).text), notRead: [] };
     if (typeof JSZip === 'undefined') throw new Error('the Excel reader (JSZip) did not load; save the sheet as CSV instead');
     const zip = await JSZip.loadAsync(buf);
+    if (!zip.file('xl/workbook.xml')) {
+      if (zip.file('xl/workbook.bin') || zip.file('content.xml')) return engineBook(buf, name);
+      throw new Error('not a workbook: there are no sheets in it');
+    }
     const text = async (p) => { const f = zip.file(p); return f ? f.async('string') : null; };
     const parser = new DOMParser();
     const xml = (s) => parser.parseFromString(s, 'application/xml');
@@ -217,11 +94,15 @@
       name: s.getAttribute('name'),
       path: 'xl/' + String(relTarget.get(s.getAttribute('r:id')) || relTarget.get(s.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id')) || '').replace(/^\/?xl\//, ''),
     }));
+    // The day serial numbers count from: 1899-12-30, or 1904-01-01 in a
+    // workbook of the 1904 date system (Excel for the Mac's, long ago).
+    const pr = wb.getElementsByTagName('workbookPr')[0];
+    const day0 = pr && /^(1|true)$/i.test(pr.getAttribute('date1904') || '') ? 24107 : 25569;
     const shared = [];
     const ss = await text('xl/sharedStrings.xml');
     if (ss) for (const si of Array.from(xml(ss).getElementsByTagName('si'))) shared.push(Array.from(si.getElementsByTagName('t')).map((t) => t.textContent).join(''));
-    // Which cell styles are dates.
-    const dateStyles = new Set();
+    // Which cell styles are dates, and which percentages.
+    const dateStyles = new Set(), percentStyles = new Set();
     const st = await text('xl/styles.xml');
     if (st) {
       const sx = xml(st);
@@ -231,6 +112,7 @@
         const id = +xf.getAttribute('numFmtId');
         const code = custom.get(String(id)) || '';
         if ((id >= 14 && id <= 22) || (id >= 45 && id <= 47) || /(^|[^\\"])[dmyhs]{1,4}/i.test(code.replace(/"[^"]*"/g, '').replace(/\[[^\]]*\]/g, ''))) dateStyles.add(i);
+        else if (id === 9 || id === 10 || /%/.test(code.replace(/"[^"]*"/g, '').replace(/\\./g, ''))) percentStyles.add(i);
       });
     }
     const out = [];
@@ -240,7 +122,7 @@
       if (!s) continue;
       const doc = xml(s);
       const grid = [];
-      const isDate = [];
+      const dates = [], numbers = [], percents = [];      // by column: the rows of its date cells, how many cells hold a number, how many of those a percentage
       // A row or cell may leave out where it is (its r), as the format
       // allows and some programs do: it is then the next one. A place past
       // Excel's own last row or column is no cell Excel makes, and a sheet
@@ -276,7 +158,12 @@
           else if (t === 'b') val = v ? (v.textContent === '1' ? 'TRUE' : 'FALSE') : '';
           else if (v) {
             val = v.textContent;
-            if (dateStyles.has(+(c.getAttribute('s') || 0)) && t !== 'str') { (isDate[col] = isDate[col] || []).push(r); }
+            if (t !== 'str' && t !== 'e' && t !== 'd') {
+              const style = +(c.getAttribute('s') || 0);
+              numbers[col] = (numbers[col] || 0) + 1;
+              if (dateStyles.has(style)) (dates[col] = dates[col] || []).push(r);
+              else if (percentStyles.has(style)) percents[col] = (percents[col] || 0) + 1;
+            }
           }
           if (val == null || val === '') continue;
           (grid[r] = grid[r] || [])[col] = val;
@@ -289,21 +176,157 @@
           + 'A value that far out is often a stray one: clear it in Excel and save the workbook again';
       }
       if (problem) { notRead.push(`sheet ${sh.name}: ${problem}`); continue; }
-      out.push({ name: sh.name, grid, isDate });
-    }
-    if (!out.some((s) => s.grid.length) && notRead.length) throw new Error(`no sheet could be read: ${notRead.join('; ')}`);
-    const notes = notRead.length ? `Not read: ${notRead.join('; ')}.` : '';
-    return out.filter((s) => s.grid.length).map((s) => {
-      const rows = Array.from({ length: s.grid.length }, (_, i) => Array.from(s.grid[i] || [], (v) => (v == null ? '' : v)));
-      const cols = columnsFromRows(rows, { decimalComma: false });
-      s.isDate.forEach((list, j) => {
-        const c = cols[j];
-        if (!c || c.dataType !== 'numeric' || !list || list.length < (c.values.filter((x) => !Number.isNaN(x)).length)) return;
-        // Excel serial days since 1899-12-30 to epoch milliseconds.
-        c.values = c.values.map((x) => (Number.isNaN(x) ? NaN : Math.round((x - 25569) * 86400000)));
-        c.format = { kind: c.values.some((x) => !Number.isNaN(x) && x % 86400000 !== 0) ? 'datetime' : 'date' };
+      // The dates of a column of dates, as they are shown; so are those that
+      // stand over a column's numbers (a heading for each month). A date's
+      // format on a number here and there among others changes nothing.
+      dates.forEach((list, j) => {
+        const others = numbers[j] - list.length;
+        const at = new Set(list);
+        let first = Infinity;
+        if (others >= list.length) for (let r = 0; r < grid.length; r++) if (grid[r] && grid[r][j] != null && !at.has(r) && /^[-+\d.]/.test(grid[r][j])) { first = r; break; }
+        for (const r of list) if (others < list.length || r < first) grid[r][j] = serialText(grid[r][j], day0);
       });
-      return { sheet: s.name, table: new SM.Table({ name: `${name.replace(/\.xlsx?$/i, '')}${out.length > 1 ? ` — ${s.name}` : ''}`, columns: cols, source: `${name}, sheet ${s.name}`, notes }) };
+      out.push({ name: sh.name, rows: Array.from({ length: grid.length }, (_, i) => Array.from(grid[i] || [], (v) => (v == null ? '' : v))), percent: new Set(percents.map((n, j) => (n && n === numbers[j] ? j : -1)).filter((j) => j >= 0)) });
+    }
+    if (!out.some((s) => s.rows.length) && notRead.length) throw new Error(`no sheet could be read: ${notRead.join('; ')}`);
+    return { sheets: out, notRead };
+  }
+
+  /* The other kinds of workbook, told by how they begin and not by their
+     name: the old .xls, .xlsb and .ods in the engine (files.py); Excel's XML
+     of 2003, which other programs write too; and a web page, the sheets of
+     which are its tables. */
+  const ZIP = [0x50, 0x4b], OLE = [0xd0, 0xcf, 0x11, 0xe0];
+  const startsWith = (u8, bytes) => bytes.every((b, i) => u8[i] === b);
+
+  // a file's bytes through one of the engine's readers; an error is what it says, without Python's name for its kind
+  async function engineRead(fn, name, buf) {
+    try { return await SM.engine.callBytes(fn, { name }, buf); } catch (e) { throw new Error(String((e && e.message) || e).replace(/^[\w.]+(Error|Exception): /, '')); }
+  }
+
+  async function engineBook(buf, name) {
+    const r = await engineRead('files.workbook', name, buf);
+    return { sheets: r.sheets.map((s) => ({ ...s, percent: new Set() })), notRead: r.notRead };
+  }
+
+  const PAGE = /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<(!doctype\s+html|html|head|meta|body|style|table|div)[\s>]/i;
+
+  const XML_BOOK = /^\s*<\?xml[\s\S]{0,1000}<(\w+:)?Workbook\s[^>]*urn:schemas-microsoft-com:office:spreadsheet/;
+  const TOO_FAR = 'its cells reach further than those of a sheet do';
+
+  function markupSheets(text) {
+    if (XML_BOOK.test(text)) return xmlSheets(text);
+    if (!PAGE.test(text)) throw new Error('not a workbook, nor a web page with tables');
+    const sheets = pageTables(text);
+    if (!sheets.length) throw new Error('a web page with no table in it');
+    return sheets;
+  }
+
+  // Excel's XML of 2003: rows and cells in their order, or at the place they give
+  function xmlSheets(text) {
+    const NS = 'urn:schemas-microsoft-com:office:spreadsheet';
+    const all = (e, tag) => Array.from(e.getElementsByTagNameNS(NS, tag)), num = (e, what) => Number(e.getAttributeNS(NS, what)) || 0;
+    const doc = new DOMParser().parseFromString(text, 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length) throw new Error('the workbook is damaged, or not all of it is there: its XML breaks off or is not well formed');
+    return all(doc, 'Worksheet').map((sheet) => {
+      const rows = [];
+      let wide = 0;
+      for (const r of all(sheet, 'Row')) {
+        const i = (num(r, 'Index') || rows.length + 1) - 1, row = [];
+        for (const c of all(r, 'Cell')) {
+          const j = (num(c, 'Index') || row.length + 1) - 1, d = all(c, 'Data')[0], type = d ? d.getAttributeNS(NS, 'Type') : '', v = d ? d.textContent : '';
+          if (i >= XL_ROWS || j >= XL_COLS) throw new Error(TOO_FAR);
+          while (row.length < j) row.push('');
+          row[j] = type === 'Boolean' ? (v === '1' ? 'TRUE' : 'FALSE') : type === 'DateTime' ? v.replace('T', ' ').replace(/( 00:00:00)?\.0+$/, '') : v;
+          for (let k = Math.min(num(c, 'MergeAcross'), XL_COLS); k > 0; k--) row.push('');
+        }
+        wide = Math.max(wide, row.length);
+        if ((i + 1) * wide > XL_CELLS) throw new Error(TOO_FAR);
+        while (rows.length < i) rows.push([]);
+        rows[i] = row;
+        for (let k = Math.min(num(r, 'Span'), XL_ROWS - i); k > 0; k--) rows.push([]);
+      }
+      return { name: sheet.getAttributeNS(NS, 'Name') || 'Sheet', rows, percent: new Set() };
+    });
+  }
+
+  /* A web page's tables. A cell over several columns or rows is its text once,
+     and empty beside and below; in the heading it stands over each of them,
+     and a heading of several rows becomes one: Weight, Men and Weight, Women.
+     The words are those a reader of the page sees: what is hidden is left out,
+     and so is the mark of a note ([2]), which would make a text of a number;
+     a line's end in a cell is a blank. A table that only holds others is none,
+     nor is one that says it is there for the looks. */
+  const UNSEEN = ['script', 'style', 'template', 'noscript', 'sup', '[hidden]', '[style*="display:none" i]', '[style*="display: none" i]'].map((x) => `table ${x}`).join(', ');
+  function pageTables(text) {
+    const doc = new DOMParser().parseFromString(text, 'text/html');
+    for (const e of doc.querySelectorAll(UNSEEN)) if (e.nodeName !== 'SUP' || /^\s*\[[^\]]{1,8}\]\s*$/.test(e.textContent)) e.remove();
+    for (const e of doc.querySelectorAll('table br, table p, table div, table li')) { e.before(' '); e.after(' '); }
+    const words = (e) => (e ? e.textContent.replace(/[\s\u00a0]+/g, ' ').trim() : '');
+    const out = [];
+    for (const table of doc.querySelectorAll('table')) {
+      if (table.querySelector('table') || /^(presentation|none)$/.test(table.getAttribute('role') || '')) continue;
+      const rows = [], under = [], above = [];         // by column: how many rows more the cell above reaches down, and its text
+      let heads = 0, cells = 0;
+      for (const tr of table.rows) {
+        // (heading rows are the first ones: of the thead, or of th alone)
+        const head = heads === rows.length && tr.cells.length > 0 && (tr.parentNode.nodeName === 'THEAD' || Array.from(tr.cells).every((c) => c.nodeName === 'TH'));
+        const row = [];
+        let j = 0;
+        const down = () => { while (under[j] > 0) { under[j]--; row[j] = head ? above[j] : ''; j++; } };
+        for (const c of tr.cells) {
+          down();
+          const wide = Math.min(c.colSpan || 1, 1000), tall = c.rowSpan || 1;
+          for (let k = 0; k < wide; k++, j++) { row[j] = head || !k ? words(c) : ''; above[j] = row[j]; under[j] = tall - 1; }
+        }
+        down();
+        if (head) heads++;
+        cells += row.length;
+        if (cells > XL_CELLS) throw new Error(TOO_FAR);
+        rows.push(row);
+      }
+      if (heads > 1) {
+        const top = rows.splice(0, heads), n = top.reduce((w, r) => Math.max(w, r.length), 0);
+        rows.unshift(Array.from({ length: n }, (_, j) => top.map((r) => r[j] || '').filter((s, i, a) => s && a.indexOf(s) === i).join(', ')));
+      }
+      if (rows.length > 1 && rows.some((r) => r.length > 1)) out.push({ name: words(table.caption).slice(0, 60) || `Table ${out.length + 1}`, rows, percent: new Set() });
+    }
+    return out;
+  }
+
+  // Excel's serial number of a day and time as the date it is: 2025-12-31, or 2025-12-31 08:30:00
+  function serialText(v, day0) {
+    const x = Number(v);
+    if (!Number.isFinite(x)) return v;
+    const d = new Date(Math.round((x - day0) * 86400000));
+    if (Number.isNaN(d.getTime()) || d.getUTCFullYear() < 1000 || d.getUTCFullYear() > 9999) return v;
+    const iso = d.toISOString();
+    return Number.isInteger(x) ? iso.slice(0, 10) : `${iso.slice(0, 10)} ${iso.slice(11, iso.endsWith('.000Z') ? 19 : 23)}`;
+  }
+
+  /* One sheet of workbook() as a table: options skip (rows above the table),
+     header, units and dates, as for a text. */
+  function tableFromSheet(sheet, { name = sheet.name, source = '', skip = 'auto', header = 'auto', units = 'auto', dates = 'auto' } = {}) {
+    const { rowsNote, aroundRemark, fromRows } = SM.readText;
+    const r = fromRows(sheet.rows, { sheet: true, top: skip, header, units, dates, decimal: 'each' });
+    r.columns.forEach((c, k) => { if (c.dataType === 'numeric' && !c.format && sheet.percent.has(r.places[k])) c.format = { kind: 'percent' }; });
+    const above = rowsNote(r.above), below = rowsNote(r.below);
+    r.remarks.unshift(...aroundRemark(above, below));
+    const table = new SM.Table({ name, columns: r.columns, source, notes: notesOf(above, below) });
+    return withOrigin(table, { sheet: sheet.name, options: { skip, header, units, dates }, found: foundIn(r) });
+  }
+
+  const sheetOf = (name, sheet) => `${name}, ${/^html?$/.test(ending(name)) ? '' : 'sheet '}${sheet}`;
+
+  // A workbook as tables: [{ sheet, table }], a table for each sheet with something in it.
+  async function readXlsx(buf, name) {
+    const { sheets, notRead } = await workbook(buf, name);
+    const stem = name.replace(/\.[a-z0-9]{2,5}$/i, '');
+    if (!sheets.some((s) => s.rows.length) && notRead.length) throw new Error(`no sheet could be read: ${notRead.join('; ')}`);
+    return sheets.filter((s) => s.rows.length).map((s) => {
+      const table = tableFromSheet(s, { name: `${stem}${sheets.length > 1 ? ` — ${s.name}` : ''}`, source: sheetOf(name, s.name) });
+      if (notRead.length) table.origin.notes = table.notes = [`Not read: ${notRead.join('; ')}.`, table.notes].filter(Boolean).join('\n');
+      return { sheet: s.name, table };
     });
   }
 
@@ -324,39 +347,81 @@
   }
 
   /* ---- reading any supported file ------------------------------------------ */
-  async function readFile(file) {
-    const name = file.name || 'table';
-    const lower = name.toLowerCase();
-    if (/\.xlsx?$|\.xlsm$/.test(lower)) {
-      if (/\.xls$/.test(lower)) throw new Error('old .xls files cannot be read; save as .xlsx or CSV');
-      const sheets = await readXlsx(await file.arrayBuffer(), name);
+  const TEXT_NAME = /\.(csv|tsv|txt|dat|tab)$/i;
+  const BOOK_NAME = /\.(xlsx|xlsm|xlsb|xls|ods|html|htm)$/i;
+  // the files the Python engine reads whole, each by the function that does (datasets.py, files.py)
+  const ENGINE = {
+    dta: 'datasets.read_file', sas7bdat: 'datasets.read_file', xpt: 'datasets.read_file', jmp: 'datasets.read_file',
+    parquet: 'files.arrow', pq: 'files.arrow', feather: 'files.arrow', arrow: 'files.arrow',
+  };
+  const ending = (name) => (/\.([a-z0-9]+)$/i.exec(name || '') || ['', ''])[1].toLowerCase();
+  // whether a file waits for the engine, by its name
+  const byEngine = (name) => ending(name) in ENGINE || /^(xls|xlsb|ods)$/.test(ending(name));
+  // whether it is read by its sheets: a text called .xls, as some programs write, is read as the text it is
+  const bookish = (u8, name) => BOOK_NAME.test(name) && (ending(name) !== 'xls' || startsWith(u8, ZIP) || startsWith(u8, OLE) || [PAGE, XML_BOOK].some((x) => x.test(textOf(u8.subarray(0, 4096), 'auto', { part: true }).text)));
+  const isBook = async (file) => BOOK_NAME.test(file.name || '') && bookish(new Uint8Array(await file.slice(0, 4096).arrayBuffer()), file.name);
+
+  // The tables of a file, with the choices of options for a text (above; encoding too).
+  async function readFile(file, options = {}) {
+    const name = file.name || 'table', end = ending(name);
+    if (end in ENGINE) return readByEngine(file, ENGINE[end]);
+    const buf = await file.arrayBuffer(), u8 = new Uint8Array(buf);
+    if (SM.spss && SM.spss.is(u8)) {
+      const { table, remarks } = await SM.spss.read(u8, name);
+      table.origin = { found: { remarks } };            // (what there is to say of it; no choices to read it another way)
+      return [table];
+    }
+    if (/^z?sav$/.test(end)) throw new Error('not an SPSS data file: it does not begin as one');
+    if (end === 'por') throw new Error('SPSS\'s portable files (.por) are not read; save it as .sav');
+    if (bookish(u8, name)) {
+      const sheets = await readXlsx(buf, name);
       if (!sheets.length) throw new Error('the workbook has no data');
+      for (const s of sheets) s.table.origin.file = file;
       return sheets.map((s) => s.table);
     }
-    const text = textOf(new Uint8Array(await file.arrayBuffer()));
-    if (/\.json$/.test(lower)) return [SM.Table.fromJSON(JSON.parse(text))];
-    return [tableFromText(text, name.replace(/\.(csv|tsv|txt|dat|tab)$/i, ''))];
+    if (end === 'json') return [SM.Table.fromJSON(JSON.parse(textOf(u8).text))];
+    return [tableOfBytes(u8, file, options)];
   }
 
-  /* A file's text: UTF-16 by its byte order mark (Excel's Unicode Text),
-     else UTF-8. Binary data -- NUL characters in text -- is refused: read
-     as text it made a table of noise. */
-  function textOf(u8) {
-    let text;
-    if (u8[0] === 0xff && u8[1] === 0xfe) text = new TextDecoder('utf-16le').decode(u8.subarray(2));
-    else if (u8[0] === 0xfe && u8[1] === 0xff) text = new TextDecoder('utf-16be').decode(u8.subarray(2));
-    else text = new TextDecoder('utf-8').decode(u8);
-    if (text.slice(0, 65536).includes('\u0000')) {
-      throw new Error('not a text file, nor one of the formats this page reads (delimited text, Excel .xlsx, Stata, SAS, JMP, HDF5 and this page\'s JSON)');
+  async function readByEngine(file, fn) {
+    const first = await engineRead(fn, file.name, await file.arrayBuffer());
+    // (a SAS transport file may hold several data sets)
+    return [first, ...(first.more || [])].map((r) => {
+      // a JMP table's scripts come as their JSL text (the table checks them)
+      const scripts = (r.scripts || []).map((x) => ({ name: x.name, kind: 'jsl', jsl: x.jsl }));
+      return new SM.Table({ name: r.name, source: `from ${file.name}`, notes: r.note || '', scripts, columns: SM.table.fromEngine(r.columns) });
+    });
+  }
+
+  // A text file's table, from its bytes.
+  function tableOfBytes(u8, file, { encoding = 'auto', ...options } = {}) {
+    const got = textOf(u8, encoding);
+    const table = tableFromText(got.text, (file.name || 'table').replace(TEXT_NAME, '').replace(BOOK_NAME, ''), options);
+    const from = table.origin;
+    from.file = file;
+    from.options.encoding = encoding;
+    from.found.encoding = got.encoding;
+    if (encoding === 'auto' && !/^utf/.test(got.encoding) && /[^\x00-\x7f]/.test(got.text)) from.found.remarks.push(`the text is read as ${SM.readText.ENCODINGS.find(([k]) => k === got.encoding)[1]}`);
+    return table;
+  }
+
+  /* A file's text, { text, encoding } (SM.readText.decode). Binary data --
+     NUL characters in text -- is refused: read as text it made a table of
+     noise. part: the bytes are the beginning of a longer file. */
+  function textOf(u8, encoding = 'auto', { part = false } = {}) {
+    const got = SM.readText.decode(u8, encoding, { part });
+    if (got.text.slice(0, 65536).includes('\u0000')) {
+      throw new Error('not a text file, nor one of the formats this page reads (delimited text, Excel, SPSS, Stata, SAS, JMP, Parquet, HDF5 and this page\'s JSON)');
     }
-    return text;
+    return got;
   }
 
   /* ---- File > Import Multiple Files: a row per file ------------------------
      The files' names (their paths inside a folder that was picked) and
-     their text, for Text Analysis; with sizes and dates when asked. A file
-     whose text has NUL characters is not text and is left out, and one
-     larger than MAX_TEXT_FILE is cut there (the notes say which). */
+     their text, for Text Analysis; with sizes and dates when asked. The
+     encoding of each is found as an opened file's is. A file whose text has
+     NUL characters is not text and is left out, and one larger than
+     MAX_TEXT_FILE is cut there (the notes say which). */
   const MAX_TEXT_FILE = 8 * 1024 * 1024;
   const MAX_TEXT_TOTAL = 200 * 1024 * 1024;
 
@@ -378,10 +443,9 @@
     for (const f of list) {
       if (total >= MAX_TEXT_TOTAL) { skipped.push(`${pathOf(f)} (past ${MAX_TEXT_TOTAL / 1048576} MB in all)`); continue; }
       const blob = f.size > MAX_TEXT_FILE ? f.slice(0, MAX_TEXT_FILE) : f;
-      let text = await blob.text();
+      const { text } = SM.readText.decode(new Uint8Array(await blob.arrayBuffer()), 'auto', { part: f.size > MAX_TEXT_FILE });
       if (text.includes('\u0000')) { skipped.push(`${pathOf(f)} (not text)`); continue; }
       if (f.size > MAX_TEXT_FILE) cut.push(pathOf(f));
-      text = text.replace(/^﻿/, '');
       total += text.length;
       names.push(f.name); paths.push(pathOf(f)); texts.push(text); size.push(f.size);
       date.push(Number.isFinite(f.lastModified) ? f.lastModified : NaN);
@@ -406,7 +470,11 @@
      after reading, SM.table.codedCode), a labelled value as the value. */
   function cellText(c, v) {
     if (isMissing(v)) return '';
-    if (c.isNumeric && c.format && (c.format.kind === 'date' || c.format.kind === 'datetime')) return formatDate(v, c.format.kind);
+    if (c.isNumeric && c.format && (c.format.kind === 'date' || c.format.kind === 'datetime') && !Number.isNaN(new Date(v).getTime())) {
+      // (a time that the column's format leaves out is written too, as every digit of a number is)
+      const ms = Math.trunc(((v % 1000) + 1000) % 1000);
+      return `${formatDate(v, v % 86400000 ? 'datetime' : c.format.kind)}${ms ? `.${String(ms).padStart(3, '0')}` : ''}`;
+    }
     return String(v);
   }
 
@@ -419,21 +487,11 @@
     return lines.join('\r\n') + '\r\n';
   }
 
-  async function toXlsxBlob(table) {
-    if (typeof XlsxWriter === 'undefined') throw new Error('the Excel writer did not load');
-    const rows = [table.columns.map((c) => c.name)];
-    for (let i = 0; i < table.nrows; i++) rows.push(table.columns.map((c) => { const v = stored(c, i); if (isMissing(v)) return ''; return c.isNumeric && !(c.format && /date/.test(c.format.kind)) ? v : cellText(c, v); }));
-    const w = new XlsxWriter(`${table.name}.xlsx`);
-    w.writeData(rows, (table.name || 'Data').replace(/[\\/?*[\]:]/g, ' ').slice(0, 31) || 'Data');
-    const content = await w.save();
-    return content instanceof Blob ? content : new Blob([content], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-  }
-
   function formatDate(ms, kind = 'date') {
     if (Number.isNaN(ms)) return '';
     const d = new Date(ms);
     const pad = (n) => String(n).padStart(2, '0');
-    const day = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+    const day = `${String(d.getUTCFullYear()).padStart(4, '0')}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
     return kind === 'datetime' ? `${day} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}` : day;
   }
 
@@ -577,7 +635,11 @@
   }
 
   SM.io = Object.freeze({
-    detectDelimiter, parseRows, columnsFromRows, tableFromText, copiedRows, headerLikely, tableFromCopied, readXlsx, readFile, textOf, toCsv, toXlsxBlob, formatDate, parseDate,
-    cellText, EXAMPLES, example, addExample, filesTable, globMatcher,
+    tableFromText, tableFromCopied, tableFromSheet, tableOfBytes, workbook, readXlsx, readFile, byEngine, isBook, sheetOf, BOOK_NAME, TEXT_NAME, textOf, toCsv, formatDate,
+    // a date typed or read by itself: only one that can be read in one way
+    parseDate: (s) => SM.readText.date(s),
+    // how a table was read: { file, sheet, options, found, notes, as }, or null for one that came another way
+    origin: (table) => table.origin || null,
+    cellText, stored, EXAMPLES, example, addExample, filesTable, globMatcher,
   });
 }(typeof self !== 'undefined' ? self : this));

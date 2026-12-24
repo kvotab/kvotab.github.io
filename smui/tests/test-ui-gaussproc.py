@@ -604,6 +604,7 @@ async def main():
     await asyncio.sleep(0.8)
     await page.ev('(async () => { const rep = SM.app.reports.find(r => r.platform.id === "gaussproc"); SM.app.showTab(SM.app.tabOf(rep)); const d = new Promise(res => rep.on("done", res)); rep.run(); await d; })()')
     await asyncio.sleep(1.0)
+    await page.drawn('SM.app.reports.find(r => r.platform.id === "gaussproc")', 2)
     r = await page.ev('''(() => {
       const rep = SM.app.reports.find(r => r.platform.id === "gaussproc");
       const body = rep.body.getBoundingClientRect();

@@ -6,8 +6,9 @@ spreading every row into Math.max, and a table of some 125,000 rows or more
 ran past the stack. Workbooks whose rows and cells leave out where they are
 (their r), as the format allows and some programs do, open with each value
 in its place, where a cell without one stopped the reading ("Cannot read
-properties of null"). A value in Excel's last row opens. A formatted cell
-with nothing in it, far out, stretches nothing. A sheet with a cell past
+properties of null"). A value in Excel's last row opens, and one in its last
+column, without the empty columns before it. A formatted cell with nothing
+in it, far out, stretches nothing. A sheet with a cell past
 column XFD, a row past 1,048,576, or values over more than 10,000,000 cells
 from A1 is not read, and said, where it once held the page for seconds and
 took gigabytes; a workbook's other sheets still open, their notes saying
@@ -93,9 +94,13 @@ async def main():
 
     r = await read('last.xlsx', xlsx([('Data', table() + '<row r="1048576">' + num(7, 'A1048576') + '</row>')]))
     check('a value in Excel\'s last row opens', r if isinstance(r, str) else (r[0]['rows'], r[0]['first'][0][:1]), (1048575, [2]))
-    # A value in Excel's last column makes a table of 16,384 columns: each
-    # column's name was once checked by gathering every name before it again,
-    # and the table took five seconds to make. The work counted, not timed.
+    r = await read('stray.xlsx', xlsx([('Data', table() + '<row r="6">' + num(1, 'XFD6') + '</row>')]))
+    check('a value far out, in column XFD, is a column of its own; the thousands of empty ones before it are left out',
+          r if isinstance(r, str) else (r[0]['rows'], r[0]['columns']), (5, ['x', 'y', 'Column 16384']))
+    # A row with a value in every column Excel has makes a table of 16,384
+    # columns: each column's name was once checked by gathering every name
+    # before it again, and the table took five seconds to make. The work
+    # counted, not timed.
     r = await page.ev("""(async (b64) => {
       const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
       const own = SM.Table.prototype.uniqueName;
@@ -105,8 +110,8 @@ async def main():
         const [t] = await SM.io.readFile(new File([bytes], 'wide.xlsx'));
         return [t.columns.length, t.columns[16383].name, gathered];
       } catch (e) { return `${e.name}: ${e.message}`; } finally { SM.Table.prototype.uniqueName = own; }
-    })(%s)""" % json.dumps(base64.b64encode(xlsx([('Data', table() + '<row r="6">' + num(1, 'XFD6') + '</row>')])).decode()), timeout=120)
-    check('a value in column XFD: a table of 16,384 columns, its names made unique without gathering them for each',
+    })(%s)""" % json.dumps(base64.b64encode(xlsx([('Data', table() + '<row r="6">' + ''.join(num(k + 1) for k in range(16384)) + '</row>')])).decode()), timeout=120)
+    check('a value in every column up to XFD: a table of 16,384 columns, its names made unique without gathering them for each',
           r, [16384, 'Column 16384', 0])
     r = await read('styled.xlsx', xlsx([('Data', table() + '<row r="1048576"><c r="XFD1048576" s="1"/></row>')]))
     check('a formatted cell with nothing in it, at XFD1048576, stretches nothing', r if isinstance(r, str) else (r[0]['rows'], r[0]['columns']),

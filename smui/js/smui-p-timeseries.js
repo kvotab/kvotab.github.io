@@ -948,10 +948,7 @@
     tbl._rt = { columns: [{ key: 'name', label: 'Model', fmt: 'text' }, ...cols.map(([key, label, f]) => ({ key, label, fmt: f || 'num' }))], rows };
     tbl.addEventListener('contextmenu', (ev) => {
       ev.preventDefault();
-      SM.ui.menu([
-        { label: 'Copy Table', action: () => SM.report.copyText(SM.report.rtText(tbl._rt)) },
-        { label: 'Make into Data Table', action: () => SM.app.addTable(SM.report.tableFromRT(tbl._rt, `${col.name} model comparison`)) },
-      ], { x: ev.clientX, y: ev.clientY });
+      SM.ui.menu(SM.rtcopy.items(tbl, { name: `${col.name} model comparison`, data: () => SM.report.tableFromRT(tbl._rt, 'Models') }), { x: ev.clientX, y: ev.clientY });
     });
     ob.add(el('div', { class: 'sm-ts-scroll' }, tbl));
     const kinds = new Set(list.map((s) => s.kind));

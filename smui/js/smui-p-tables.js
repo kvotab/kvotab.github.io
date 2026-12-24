@@ -2101,10 +2101,10 @@
     const pickFolder = el('input', { type: 'file', multiple: true, hidden: true });
     pickFolder.setAttribute('webkitdirectory', '');
     const listNote = el('div', { class: 'sm-ob-note smi-files', 'aria-live': 'polite' });
-    const filterIn = el('input', { type: 'text', value: '*.txt; *.csv; *.md', 'aria-label': 'File name filter', spellcheck: 'false' });
+    const filterIn = el('input', { type: 'text', class: 'smt-wide', value: '*.txt; *.csv; *.md', 'aria-label': 'File name filter', spellcheck: 'false' });
     const as = select([['text', 'Text: a row per file, its name and its text'], ['stack', 'Data: the files\' tables stacked, with the file\'s name']], 'text');
     const sizes = check('Add the file\'s size'), dates = check('Add the date it was changed');
-    const nameIn = el('input', { type: 'text', value: '', placeholder: 'Imported files' });
+    const nameIn = el('input', { type: 'text', class: 'smt-wide', value: '', placeholder: 'Imported files' });
     const msg = el('div', { class: 'sm-launch-msg' });
     const show = () => {
       const m = SM.io.globMatcher(filterIn.value);
@@ -2120,7 +2120,7 @@
     b1.addEventListener('click', () => pickFiles.click());
     const b2 = el('button', { type: 'button', class: 'sm-btn small', text: 'Choose a Folder…' });
     b2.addEventListener('click', () => pickFolder.click());
-    as.addEventListener('change', () => { sizes.cb.disabled = dates.cb.disabled = as.value !== 'text'; if (as.value === 'stack' && filterIn.value.trim() === '*.txt; *.csv; *.md') filterIn.value = '*.csv; *.tsv; *.txt; *.xlsx'; show(); });
+    as.addEventListener('change', () => { sizes.cb.disabled = dates.cb.disabled = as.value !== 'text'; if (as.value === 'stack' && filterIn.value.trim() === '*.txt; *.csv; *.md') filterIn.value = '*.csv; *.tsv; *.txt; *.xlsx; *.xls; *.ods; *.sav; *.dta; *.sas7bdat; *.xpt; *.parquet'; show(); });
     show();
     const body = el('div', { class: 'smt-form' },
       el('p', { class: 'sm-dialog-lead', text: 'Many files into one table: a row per file, its name and its whole text (for Text Analysis), or the rows of their tables one after another. Choose the files, or a folder (with its subfolders).' }),
@@ -2146,7 +2146,7 @@
           } else {
             const parts = [];
             const bad = [];
-            for (const f of chosen.sort((a, b) => SM.table.collator.compare(f.webkitRelativePath || f.name, b.webkitRelativePath || b.name))) {
+            for (const f of chosen.sort((a, b) => SM.table.collator.compare(a.webkitRelativePath || a.name, b.webkitRelativePath || b.name))) {
               try {
                 for (const tb of await SM.io.readFile(f)) {
                   tb.addColumn({ name: 'File Name', dataType: 'character', values: new Array(tb.nrows).fill(f.webkitRelativePath || f.name) }, 0);
@@ -2242,18 +2242,20 @@
     'file:importmultiple': { kicker: 'File', title: 'Import Multiple Files', lead: 'Many files into one table, as JMP\'s Import Multiple Files: as text, a row per file with its name and its whole text (a Text column for Analyze > Text Analysis), or as data, the tables of the files one after another with a File Name column.', sections: [
       { heading: 'Fields', choices: [
         ['Choose Files…, Choose a Folder…', 'The files: several at once, or every file of a folder and its subfolders (then a Path column holds where each is). Files dropped on the dialog are taken too.'],
-        ['File name filter', 'Which of the chosen files are read: patterns separated by semicolons, * for any characters and ? for one (*.txt; *.csv; *.md at the start, *.csv; *.tsv; *.txt; *.xlsx when importing as data). * takes every file.'],
-        ['Import as', '**Text** (the default): a row per file, its File Name and its Text, the whole file as one value (a file with NUL characters is not text and is left out; one above 8 MB is cut there). **Data**: each file read as File > Open reads it (CSV, text, Excel), a File Name column first, and the tables stacked as Tables > Concatenate stacks them, columns matched by name.'],
+        ['File name filter', 'Which of the chosen files are read: patterns separated by semicolons, * for any characters and ? for one (*.txt; *.csv; *.md at the start; when importing as data the text files, workbooks and data files that hold one table or a few, *.csv, *.xlsx, *.sav and so on). * takes every file.'],
+        ['Import as', '**Text** (the default): a row per file, its File Name and its Text, the whole file as one value (a file with NUL characters is not text and is left out; one above 8 MB is cut there). **Data**: each file read as File > Open reads it (CSV, text, a workbook\'s sheets, SPSS, Stata, SAS, Parquet), a File Name column first, and the tables stacked as Tables > Concatenate stacks them, columns matched by name.'],
         ['Add the file\'s size, Add the date it was changed', 'With Text: a Size (bytes) column and a Date Modified column (the date and time the file was last changed, as the browser gives it).'],
         ['Output table name', 'The new table\'s name; empty: Imported files.'],
       ] }] },
-    'grid:fill': { kicker: 'The grid', title: 'Fill', lead: 'Right click a cell for Fill: the values of its column in the selected rows (the cell\'s own row when no other is selected) fill the rows after the last selected one. Edit > Undo takes a fill back; a formula column fills itself.', sections: [
+    'grid:fill': { kicker: 'The grid', title: 'Fill', lead: 'Right click a cell for Fill. The selected block of cells (with no block, the values of the cell\'s column in the selected rows, or the cell alone) fills the rows after it. Edit > Undo takes a fill back; a formula column fills itself.', sections: [
       { heading: 'The items', choices: [
-        ['Fill to Row…', 'The last selected row\'s value, down to the row you give.'],
-        ['Fill to End of Table', 'The last selected row\'s value, down to the last row.'],
-        ['Repeat Sequence to End of Table', 'The selected rows\' values over and over, in their order: 1, 2, 3, 1, 2, 3, …'],
-        ['Continue Sequence to End of Table', 'Numbers (and dates) along the straight line through the selected values: 1, 2 go on 3, 4, 5; dates a week apart go on a week at a time.'],
-      ] }] },
+        ['Fill Down', 'For a block of several rows: its first row in its other rows. ctrl/⌘+D does the same; with one cell it takes the cell above.'],
+        ['Fill to Row…', 'The last row\'s value, down to the row you give.'],
+        ['Fill to End of Table', 'The last row\'s value, down to the end.'],
+        ['Repeat Sequence to End of Table', 'The values over and over, in their order: 1, 2, 3, 1, 2, 3, …'],
+        ['Continue Sequence to End of Table', 'Numbers (and dates) along the straight line through the values: 1, 2 go on 3, 4, 5; dates a week apart go on a week at a time.'],
+      ] },
+      { heading: 'With the mouse', text: 'The small square at the corner of the cell, or of the block, does it by itself: drag it down to the row to fill to, or double click it to fill to the last row. Two or more numbers or dates go on as a sequence, two or more texts repeat, and one row is copied.' }] },
     'grid:headergraphs': { kicker: 'The grid', title: 'Header Graphs', lead: 'The Header Graphs button in the grid\'s bar puts a small graph under each column\'s heading: a histogram of a continuous column, a bar for each level of a nominal or ordinal one (the largest 30 when there are more). Every row counts; the selected rows\' share is drawn darker. Hovering a graph says what it shows. Off at the start; the page remembers it in this browser.' },
     'cmd:pyscript': { kicker: 'Python', title: 'Python Script', lead: 'A report tab with a Python editor, the code in colour. The code runs in the page\'s Python engine only when you press Run, in a fresh namespace, with df the table (included rows, the real column names, nominal and ordinal columns as Categoricals) and np, pd, sm, smf and stats imported.', sections: [
       { heading: 'In the report', choices: [

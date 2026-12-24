@@ -2,8 +2,8 @@
 """Reading foreign files in the engine (datasets.read_file): a Stata file
 written here by pandas, with value labels and variable labels, comes back
 as the page's columns (value labels as the Value Labels property of the
-coded column, as JMP opens a labelled file); and the statsmodels datasets
-list and load.
+coded column, as JMP opens a labelled file); the encoding a .sas7bdat is asked
+to be read in; and the statsmodels datasets list and load.
 
     python3 smui/tests/test_io.py
 """
@@ -46,11 +46,27 @@ check('a code without a label (9) keeps its number and gets none', (q_['values']
 check('variable label as the column notes', cols['x'].get('notes'), 'a normal draw')
 check('data label as the table note', r['note'], 'made by the test')
 check('the name without the extension', r['name'], 'demo')
+# dates of a day are shown as dates, those with a time of day with it; years far away are no trouble
+buf = io.BytesIO()
+pd.DataFrame({'t': pd.to_datetime(['2025-01-01 08:30', None]), 'd': pd.to_datetime(['2025-01-01', None])}).to_stata(buf, write_index=False, convert_dates={'t': 'tc', 'd': 'td'})
+r = json.loads(registry.dispatch_bytes('datasets.read_file', json.dumps({'name': 'dates.dta'}), buf.getvalue()))
+check('a date with a time of day is shown with it, a day without', [(c['format'], c['values']) for c in r['columns']], [({'kind': 'datetime'}, [1735720200000, None]), ({'kind': 'date'}, [1735689600000, None])])
 try:
     registry.dispatch_bytes('datasets.read_file', json.dumps({'name': 'x.sav'}), b'')
     check('an unknown type is refused', False, True)
 except ValueError:
     check('an unknown type is refused', True, True)
+
+# (no program here writes a .sas7bdat: what is asked of pandas for one)
+asked, real = [], pd.read_sas
+pd.read_sas = lambda b, format, encoding, iterator: (asked.append(encoding), real(b, format=format, encoding=encoding, iterator=iterator))[1]
+try:
+    registry.dispatch_bytes('datasets.read_file', json.dumps({'name': 'x.sas7bdat'}), bytes(2000))
+except Exception:
+    pass
+finally:
+    pd.read_sas = real
+check('a .sas7bdat is read in the encoding it says it has', asked[:1], ['infer'])
 lst = call('datasets.list')
 check('statsmodels datasets listed', len(lst) >= 20 and all('title' in d for d in lst), True)
 lon = call('datasets.load', name='longley')

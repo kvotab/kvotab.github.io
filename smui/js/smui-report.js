@@ -41,8 +41,8 @@
 
   // What Edit > Undo leaves alone in a report's spec: what changes without a
   // run and is no analysis (a graph's size, the code shown), and Graph
-  // Maker's state, which its own Undo takes back.
-  const UNDO_SKIP = ['plotSizes', 'showCode', 'gm'];
+  // Maker's state, which its own Undo takes back; and the report's name.
+  const UNDO_SKIP = ['plotSizes', 'showCode', 'gm', 'reportName', 'reportCopy'];
   function specKey(spec) {
     const options = { ...((spec && spec.options) || {}) };
     for (const k of UNDO_SKIP) delete options[k];
@@ -222,9 +222,8 @@
         optional.length ? { label: 'Columns', submenu: () => optional.map((c) => ({ label: c.label ?? c.key, checked: !c.hidden, action: () => { c._optional = true; c.hidden = !c.hidden; header(); fill(); } })) } : null,
         { label: 'Sort by Column…', submenu: () => data.map((c) => ({ label: c.label ?? c.key, checked: sortKey === c.key, action: () => { thead.querySelectorAll('th')[cols.indexOf(c)]?.click(); } })) },
         { separator: true },
-        { label: 'Copy Table', action: () => copyText(rtText({ columns: data, rows }, alpha)) },
-        { label: 'Make into Data Table', action: () => SM.app.addTable(tableFromRT({ columns: data, rows }, opts.name || caption || 'Report table')), disabled: !SM.app },
-        combined && combined.length > 1 ? { label: `Make Combined Data Table (${combined.length} groups)`, action: () => SM.app.addTable(combineRT(combined, opts.name || caption || 'Report table')) } : null,
+        ...SM.rtcopy.items(tbl, { name: opts.name, data: () => tableFromRT({ columns: data, rows }, 'Report table') }),
+        combined && combined.length > 1 ? { label: `Make Combined Data Table (${combined.length} groups)`, action: () => SM.app.addUnique(combineRT(combined, opts.name || SM.rtcopy.nameOf(tbl))) } : null,
         ...(SM.bootstrap ? [{ separator: true }, SM.bootstrap.item(tbl, clicked)] : []),
       ], { x: ev.clientX, y: ev.clientY });
     });
@@ -262,12 +261,6 @@
     return tableFromRT({ columns, rows }, name);
   }
 
-  function rtText(t, alpha = 0.05) {
-    const lines = [t.columns.map((c) => c.label ?? c.key).join('\t')];
-    for (const r of t.rows) lines.push(t.columns.map((c) => cellText(r[c.key], c.fmt || 'num', c, alpha)).join('\t'));
-    return lines.join('\n');
-  }
-
   function tableFromRT(t, name) {
     const columns = t.columns.map((c) => {
       const vals = t.rows.map((r) => r[c.key]);
@@ -281,20 +274,7 @@
     return new SM.Table({ name, columns, source: 'made from a report table' });
   }
 
-  function copyText(text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(() => SM.ui.toast('Copied'), () => fallbackCopy(text));
-    } else fallbackCopy(text);
-  }
-
-  function fallbackCopy(text) {
-    const ta = el('textarea', { style: { position: 'fixed', left: '-9999px' } });
-    ta.value = text;
-    document.body.append(ta);
-    ta.select();
-    try { document.execCommand('copy'); SM.ui.toast('Copied'); } catch (e) { SM.ui.toast('Copying was refused by the browser', { error: true }); }
-    ta.remove();
-  }
+  const copyText = (text) => SM.ui.toClipboard(text).then((ok) => { SM.ui.toast(ok ? 'Copied' : 'Copying was refused by the browser', { error: !ok }); return ok; });
 
   function kv(pairs, opts = {}) {
     const alpha = opts.alpha ?? 0.05;
@@ -316,10 +296,8 @@
     tbl._rt = { columns, rows, all: columns };
     tbl.addEventListener('contextmenu', (ev) => {
       ev.preventDefault();
-      const name = opts.caption || tbl.closest('.sm-ob')?.querySelector('.sm-ob-head')?.textContent.trim() || 'Report table';
       SM.ui.menu([
-        { label: 'Copy Table', action: () => copyText(rows.map((r) => `${r.label}\t${cellText(r.value, typeof r.value === 'number' ? 'num' : 'text', {}, alpha)}`).join('\n')) },
-        { label: 'Make into Data Table', action: () => SM.app.addTable(tableFromRT({ columns: [{ key: 'label', label: 'Statistic', fmt: 'text' }, { key: 'value', label: 'Value' }], rows }, name)), disabled: !SM.app },
+        ...SM.rtcopy.items(tbl, { data: () => tableFromRT({ columns: [{ key: 'label', label: 'Statistic', fmt: 'text' }, { key: 'value', label: 'Value' }], rows }, 'Report table') }),
         ...(SM.bootstrap ? [{ separator: true }, SM.bootstrap.item(tbl, columns[1])] : []),
       ], { x: ev.clientX, y: ev.clientY });
     });
@@ -1144,80 +1122,247 @@
     return !!f && f.some((e) => (e.levels ? e.levels.length : e.lo != null || e.hi != null));
   }
 
+  const isDate = (c) => !!(c && c.isNumeric && c.format && /date/.test(c.format.kind || ''));
+  const DAY = 86400000;
+
+  /* A limit of a filter as its field has it: a number with all its digits, a
+     percentage with its sign, a date as the column shows it (with the time of
+     day where that is no longer the whole of the limit). */
+  function limitText(c, v) {
+    if (v == null) return '';
+    if (!isDate(c)) return SM.grid.editText(c, v);
+    const time = ((v % DAY) + DAY) % DAY;
+    return SM.io.formatDate(v, time && time !== DAY - 1 ? 'datetime' : c.format.kind);
+  }
+
+  /* What a text typed there sets: null for no limit, NaN when it cannot be
+     read. A day as the upper limit is the whole of that day. */
+  function limitOf(c, key, text) {
+    if (text.trim() === '') return null;
+    const x = SM.grid.typedValue(c, text);
+    if (Number.isNaN(x)) return NaN;
+    if (!Number.isFinite(x)) return null;
+    return key === 'hi' && isDate(c) && !/\d:\d/.test(text) ? x + DAY - 1 : x;
+  }
+
+  /* Buttons that are one stop of the Tab key together: the arrows, Home and
+     End go from one to the next. at: the one the Tab key comes to. */
+  function oneStop(list, at) {
+    const all = () => [...list.children];
+    const stop = (b) => { for (const x of all()) x.tabIndex = x === b ? 0 : -1; };
+    if (list.firstElementChild) stop(at || list.firstElementChild);
+    if (list.dataset.stop) return;                   // (listened to already: its buttons are new)
+    list.dataset.stop = '1';
+    list.addEventListener('focusin', (ev) => { if (ev.target.parentNode === list) stop(ev.target); });
+    list.addEventListener('keydown', (ev) => {
+      const bs = all(), i = bs.indexOf(ev.target), n = bs.length;
+      if (i < 0 || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+      const to = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: n - 1 }[ev.key];
+      if (to === undefined) return;
+      ev.preventDefault();
+      bs[Math.max(0, Math.min(n - 1, to))].focus();
+    });
+  }
+
+  const FILTER_MARKS = new WeakMap();   // of a condition: the level clicked last, where a shift-click sweep starts, and what its levels are looked for by
+  const FILTER_LOST = new WeakMap();    // of a filter: the conditions whose columns have gone, with their places, for when Undo brings one back
+  const FILTER_DRAWN = new WeakMap();   // of a host: the filter drawn in it
+  const LEVELS_SHOWN = 200, LEVELS_FIND = 20;
+  const shortText = (s) => { const x = s.trim(); return x.length > 40 ? `${x.slice(0, 39)}…` : x; };
+
   /* Draw a filter into host; onChange after every change, onClose for the ×.
-     extra: nodes to put under the count (the global filter's modes). */
-  // the level clicked last in each filter column, where a shift-click sweep starts
-  const FILTER_MARKS = new WeakMap();
-  function renderFilter(host, t, f, { title, info, onClose, onChange, extra = null, base = null }) {
-    const redraw = () => renderFilter(host, t, f, { title, info, onClose, onChange, extra, base });
-    const changed = () => { redraw(); onChange(); };
-    host.replaceChildren();
-    for (let i = f.length - 1; i >= 0; i--) if (!t.col(f[i].col)) f.splice(i, 1);
+     extra: nodes to put under the count (the global filter's modes).
+       A level pressed and a limit typed change what is drawn in its place, and
+     a filter that is as it was drawn is left alone (a report asks for it after
+     every run): the keyboard stays where it is, what is being typed in the
+     next field is not lost, and a press under way ends on the button it began
+     on. Where all is drawn anew (a column added or removed, other data), the
+     keyboard goes back to the control it was at. Without a filter: the host is
+     emptied, and nothing keeps the table it was of. */
+  function renderFilter(host, t, f, opts) {
+    if (!f) { host.replaceChildren(); FILTER_DRAWN.delete(host); return; }
+    const { title, info, onClose, onChange, extra = null, base = null } = opts;
+    const lost = (FILTER_LOST.get(f) || []).filter(([i, e]) => { if (!t.col(e.col)) return true; f.splice(Math.min(i, f.length), 0, e); return false; });
+    for (let i = f.length - 1; i >= 0; i--) if (!t.col(f[i].col)) lost.unshift([i, f.splice(i, 1)[0]]);
+    FILTER_LOST.set(f, lost);
     const pool = base ? base() : t.includedRows();
-    const matching = filterRows(t, f, pool).length;
-    const head = el('div', { class: 'sm-filter-head' }, el('strong', { text: title }), info && typeof KvotInfo !== 'undefined' ? KvotInfo.slot(info) : null, el('span', { class: 'sm-spacer' }));
+    const seen = `${t.id} ${t.dataVersion ?? t.version} ${extra ? '' : hashRows(pool)}`;
+    const was = FILTER_DRAWN.get(host);
+    if (was && !extra && was.f === f && was.seen === seen && was.text === JSON.stringify(f) && was.head.parentNode === host) return;
+    // the keyboard, where it is in here: at which control, with what is typed there
+    const had = host.contains(document.activeElement) ? document.activeElement : null;
+    const at = had && (had.dataset.at || (had.closest('.kvot-info-slot') ? 'info' : ''));
+    const typing = had && had.matches('input[type="text"], input[type="search"]') ? [had.value, had.selectionStart, had.selectionEnd] : null;
+    if (was) was.live = false;           // (a field that is taken away says that it has changed on its way out)
+
+    const slot = info && typeof KvotInfo !== 'undefined' ? KvotInfo.slot(info) : null;
+    const head = el('div', { class: 'sm-filter-head' }, el('strong', { text: title }), slot, el('span', { class: 'sm-spacer' }));
+    const count = el('div', { class: 'sm-filter-count', role: 'status' });
+    const tell = () => { const n = filterRows(t, f, pool).length; count.textContent = `${n} matching ${n === 1 ? 'row' : 'rows'} of ${pool.length}`; };
+    const F = { t, pool, live: true, f, seen, text: JSON.stringify(f), head };
+    F.changed = () => { tell(); F.text = JSON.stringify(f); onChange(); };        // (drawn already, in its place)
+    const redraw = () => renderFilter(host, t, f, opts);
+    const anew = () => { redraw(); onChange(); };
     if (onClose) {
-      const close = el('button', { type: 'button', class: 'sm-dialog-x', 'aria-label': `Close the ${title}`, text: '×' });
-      close.addEventListener('click', onClose);
+      const close = el('button', { type: 'button', class: 'sm-dialog-x', 'aria-label': `Close the ${title}`, text: '×', dataset: { at: 'close' } });
+      close.addEventListener('click', () => { onClose(); if (SM.app && SM.app.focusFront) SM.app.focusFront(); });
       head.append(close);
     }
-    const add = el('button', { type: 'button', class: 'sm-btn small', text: 'Add Filter Columns ▾', 'aria-haspopup': 'menu' });
+    const add = el('button', { type: 'button', class: 'sm-btn small', text: 'Add Filter Columns ▾', 'aria-haspopup': 'menu', dataset: { at: 'add' } });
     add.addEventListener('click', () => {
-      const used = new Set(f.map((e) => e.col));
-      SM.ui.menu(t.columns.filter((c) => !used.has(c.id)).map((c) => ({
+      const used = new Set(f.map((e) => e.col)), left = t.columns.filter((c) => !used.has(c.id));
+      SM.ui.menu(!left.length ? [{ label: 'Every column is in the filter', disabled: true }] : left.map((c) => ({
         label: c.name, mark: c.isCategorical ? '▦' : '◢',
-        action: () => { f.push(c.isCategorical || !c.isNumeric ? { col: c.id, levels: [] } : { col: c.id, lo: null, hi: null }); redraw(); },
+        action: () => {
+          const keys = host.contains(document.activeElement);
+          f.push(c.isCategorical || !c.isNumeric ? { col: c.id, levels: [] } : { col: c.id, lo: null, hi: null });
+          redraw();
+          const first = keys && [...host.querySelectorAll('.sm-filter-col')].pop().querySelector('input, .sm-filter-level[tabindex="0"]');
+          if (first) first.focus();              // chosen with the keyboard: it goes on in the new column
+        },
       })), add, { returnFocus: add });
     });
-    const clearAll = el('button', { type: 'button', class: 'sm-btn small', text: 'Clear' });
-    clearAll.addEventListener('click', () => { for (const e of f) { if (e.levels) e.levels = []; else { e.lo = null; e.hi = null; } } changed(); });
-    host.append(head, el('div', { class: 'sm-filter-count', text: `${matching} matching rows of ${pool.length}` }));
-    if (extra) host.append(extra);
-    host.append(el('div', { class: 'sm-filter-actions' }, add, clearAll));
+    const clearAll = el('button', { type: 'button', class: 'sm-btn small', text: 'Clear', dataset: { at: 'clear' } });
+    clearAll.addEventListener('click', () => {
+      for (const e of f) { if (e.levels) { e.levels = []; if (FILTER_MARKS.has(e)) FILTER_MARKS.get(e).find = ''; } else { e.lo = null; e.hi = null; } }
+      anew();
+    });
+    tell();
+    host.replaceChildren(head, count, ...(extra ? [extra] : []), el('div', { class: 'sm-filter-actions' }, add, clearAll));
     if (!f.length) host.append(el('p', { class: 'sm-ob-note', text: 'Add columns to filter by. A row matches when it matches every filter column.' }));
     for (const e of f) {
       const c = t.col(e.col);
-      const remove = el('button', { type: 'button', class: 'sm-linkbtn', text: 'remove', 'aria-label': `Remove the ${c.name} filter` });
-      remove.addEventListener('click', () => { f.splice(f.indexOf(e), 1); changed(); });
-      const box = el('div', { class: 'sm-filter-col' }, el('div', { class: 'sm-filter-colhead' }, SM.util.typeIcon(c.modelingType), el('span', { class: 'sm-colname', text: c.name }), el('span', { class: 'sm-spacer' }), remove));
-      if (e.levels) {
-        const counts = new Map();
-        for (const r of pool) { const v = c.values[r]; if (!SM.table.isMissing(v)) counts.set(v, (counts.get(v) || 0) + 1); }
-        const lv = t.levels(c).filter((v) => counts.has(v));
-        const list = el('div', { class: 'sm-filter-levels', role: 'group', 'aria-label': `${c.name} levels` });
-        const set = new Set(e.levels);
-        for (const v of lv.slice(0, 200)) {
-          const b = el('button', { type: 'button', class: `sm-filter-level${set.has(v) ? ' is-on' : ''}`, 'aria-pressed': String(set.has(v)) },
-            el('span', { text: SM.grid.cellText(c, v) }), el('span', { class: 'sm-count', text: String(counts.get(v)) }));
-          b.addEventListener('click', (ev) => {
-            const on = new Set(e.levels);
-            // a click, ctrl/⌘ for one more level, shift for a sweep of levels
-            if (!FILTER_MARKS.has(e)) FILTER_MARKS.set(e, { anchor: null });
-            SM.util.listClick(ev, v, lv, on, FILTER_MARKS.get(e));
-            e.levels = lv.filter((x) => on.has(x));
-            changed();
-          });
-          list.append(b);
-        }
-        if (lv.length > 200) list.append(el('span', { class: 'sm-ob-note', text: `… ${lv.length - 200} more levels` }));
-        box.append(list, el('div', { class: 'sm-ob-note', text: 'Click a level; ctrl/⌘ adds one more, shift a range.' }));
-      } else {
-        let lo = Infinity, hi = -Infinity;
-        for (const r of pool) { const v = c.values[r]; if (Number.isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } }
-        const mk = (key, value, label) => {
-          const i = el('input', { type: 'text', inputmode: 'decimal', size: 9, 'aria-label': `${c.name} ${label}`, placeholder: SM.util.fmt(value) });
-          if (e[key] != null) i.value = SM.util.fmt(e[key]).replace('−', '-');
-          const apply = () => { const x = i.value.trim() === '' ? null : SM.table.toNumber(i.value.replace(',', '.')); e[key] = Number.isFinite(x) ? x : null; changed(); };
-          i.addEventListener('change', apply);
-          i.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); apply(); } });
-          return i;
-        };
-        box.append(el('div', { class: 'sm-filter-range' }, mk('lo', lo, 'from'), el('span', { text: 'to' }), mk('hi', hi, 'to')),
-          el('div', { class: 'sm-ob-note', text: `The data run from ${SM.util.fmt(lo)} to ${SM.util.fmt(hi)}; empty means no limit.` }));
-      }
-      host.append(box);
+      const remove = el('button', { type: 'button', class: 'sm-linkbtn', text: 'remove', 'aria-label': `Remove the ${c.name} filter`, dataset: { at: `remove:${c.id}` } });
+      remove.addEventListener('click', () => { f.splice(f.indexOf(e), 1); anew(); });
+      host.append(el('div', { class: 'sm-filter-col' },
+        el('div', { class: 'sm-filter-colhead' }, SM.util.typeIcon(c.modelingType), el('span', { class: 'sm-colname', text: c.name, title: c.name }), el('span', { class: 'sm-spacer' }), remove),
+        e.levels ? filterLevels(F, e, c) : filterLimits(F, e, c)));
     }
     if (typeof KvotInfo !== 'undefined') KvotInfo.mount(host);
+    FILTER_DRAWN.set(host, F);
+    if (!had) return;
+    const next = (at === 'info' ? slot && slot.querySelector('button') : [...host.querySelectorAll('[data-at]')].find((x) => x.dataset.at === at)) || add;
+    next.focus({ preventScroll: true });
+    if (typing && next.dataset.at === at) { next.value = typing[0]; next.setSelectionRange(typing[1], typing[2]); }
+  }
+
+  /* The levels of a categorical column, as buttons: a click keeps that level
+     alone, ctrl/⌘ adds one or takes it away, shift sweeps over several. A
+     finger, a pen and the keyboard, which have no such key to hold (a Mac
+     keeps ctrl and ⌘ with the space bar to itself), add the level or take it
+     away; shift with the space bar sweeps. Among many levels one is looked
+     for by a part of its name. */
+  function filterLevels(F, e, c) {
+    const counts = new Map();
+    for (const r of F.pool) { const v = c.values[r]; if (!SM.table.isMissing(v)) counts.set(v, (counts.get(v) || 0) + 1); }
+    // (a chosen level that no row has any more stays in sight: it is why so few rows match)
+    const own = F.t.levels(c), has = new Set(own), kept = new Set(e.levels);
+    const all = [...own.filter((v) => counts.has(v) || kept.has(v)), ...e.levels.filter((v) => !has.has(v))];
+    if (!FILTER_MARKS.has(e)) FILTER_MARKS.set(e, { anchor: null, find: '' });
+    const mark = FILTER_MARKS.get(e), many = all.length > LEVELS_FIND;
+    const list = el('div', { class: 'sm-filter-levels', role: 'group', 'aria-label': `${c.name} levels` });
+    const more = el('div', { class: 'sm-filter-says', role: 'status' });
+    let words = null, found = all, shown = [], hand = '';
+    const looked = () => (many ? mark.find.trim() : '');
+
+    const paint = () => {
+      const on = new Set(e.levels);
+      shown.forEach((v, i) => { const b = list.children[i], is = on.has(v); b.classList.toggle('is-on', is); b.setAttribute('aria-pressed', String(is)); });
+    };
+    const draw = () => {
+      const q = looked().toLowerCase(), on = new Set(e.levels);
+      if (q && !words) words = all.map((v) => SM.grid.cellText(c, v).toLowerCase());
+      found = q ? all.filter((v, i) => words[i].includes(q)) : all;
+      const first = new Set(found.slice(0, LEVELS_SHOWN));
+      shown = all.filter((v) => first.has(v) || on.has(v)).slice(0, 2 * LEVELS_SHOWN);       // (what is chosen stays in sight, whatever is looked for)
+      const buttons = shown.map((v) => el('button', { type: 'button', class: 'sm-filter-level', dataset: { at: `level:${c.id}:${v}` } },
+        el('span', { text: SM.grid.cellText(c, v) }), el('span', { class: 'sm-count', text: String(counts.get(v) || 0) })));
+      list.replaceChildren(...buttons);
+      paint();
+      oneStop(list, buttons[shown.indexOf(mark.at)]);
+      const drawn = new Set(shown), rest = found.reduce((n, v) => n + (drawn.has(v) ? 0 : 1), 0);
+      more.textContent = q && !found.length ? `No level has “${shortText(looked())}”.` : rest ? `… ${rest} more ${rest === 1 ? 'level' : 'levels'}${q ? '' : ': type a part of the name to find one'}.` : '';
+    };
+    const choose = (on) => { e.levels = all.filter((v) => on.has(v)); paint(); F.changed(); };
+    const press = (b, keys) => {
+      const on = new Set(e.levels), i = [...list.children].indexOf(b);
+      if (i < 0) return;
+      SM.util.listClick(keys, shown[i], shown, on, mark);
+      choose(on);
+    };
+    list.addEventListener('focusin', (ev) => { const i = [...list.children].indexOf(ev.target); if (i >= 0) mark.at = shown[i]; });
+    list.addEventListener('pointerdown', (ev) => { hand = ev.pointerType; });
+    list.addEventListener('click', (ev) => {
+      const b = ev.target.closest('.sm-filter-level'), one = /touch|pen/.test(hand) && !ev.shiftKey;
+      hand = '';
+      if (b) press(b, one ? { ctrlKey: true } : ev);
+    });
+    list.addEventListener('keydown', (ev) => {
+      if ((ev.key !== ' ' && ev.key !== 'Enter') || ev.altKey || ev.ctrlKey || ev.metaKey || !ev.target.matches('.sm-filter-level')) return;
+      ev.preventDefault();
+      if (!ev.repeat) press(ev.target, ev.shiftKey ? { shiftKey: true } : { ctrlKey: true });
+    });
+    list.addEventListener('keyup', (ev) => { if (ev.key === ' ') ev.preventDefault(); });
+    draw();
+
+    const out = [list, more, el('div', { class: 'sm-ob-note', text: root.matchMedia && root.matchMedia('(hover: none) and (pointer: coarse)').matches ? 'Tap the levels to keep; tap one again to let it go.' : 'Click a level; ctrl/⌘ adds one more, shift a range.' })];
+    if (many) {
+      const find = el('input', { type: 'search', class: 'sm-filter-find', placeholder: `Find among ${all.length} levels`, 'aria-label': `Find a level of ${c.name}`, autocomplete: 'off', spellcheck: 'false', dataset: { at: `find:${c.id}` } });
+      find.value = mark.find;
+      find.addEventListener('input', () => { mark.find = find.value; draw(); });
+      find.addEventListener('keydown', (ev) => {
+        if (ev.isComposing) return;
+        if (ev.key === 'Enter') { if (looked() && found.length) { choose(new Set(found)); draw(); } }          // all that have it
+        else if (ev.key === 'ArrowDown' && list.firstChild) (list.querySelector('[tabindex="0"]') || list.firstChild).focus();
+        else return;
+        ev.preventDefault();
+      });
+      out.unshift(find);
+    }
+    return out;
+  }
+
+  /* The limits of a continuous column, written and read in its own format
+     (dates as dates). A text that cannot be read changes nothing, and that
+     is said beside it. */
+  function filterLimits(F, e, c) {
+    let lo = Infinity, hi = -Infinity;
+    for (const r of F.pool) { const v = c.values[r]; if (Number.isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } }
+    const any = lo <= hi, day = isDate(c), long = day && c.format.kind === 'datetime';
+    // (ten digits, not the column's few decimals: the last value typed as it stands here is to keep its own row)
+    const end = (v) => (day || (c.format && c.format.kind === 'percent') ? SM.grid.valueText(c, v) : SM.util.fmt(v, { sig: 10 }));
+    const whole = (v) => el('span', { style: { whiteSpace: 'nowrap' }, text: end(v) });          // (a date is not broken at its hyphens)
+    const note = el('div', { class: 'sm-ob-note', id: uid('fn') }, any ? ['The data run from ', whole(lo), ' to ', whole(hi), '; empty means no limit.'] : 'No row has a value in this column.');
+    const says = el('div', { class: 'sm-filter-says is-error', role: 'status' }), bad = new Map();
+    const mk = (key, value, label) => {
+      const i = el('input', { type: 'text', inputmode: day || lo < 0 ? null : 'decimal', size: 9, autocomplete: 'off', spellcheck: 'false', 'aria-label': `${c.name} ${label}`, 'aria-describedby': note.id, placeholder: any ? end(value) : '', dataset: { at: `${key}:${c.id}` } });
+      let text = limitText(c, e[key]);
+      i.value = text;
+      const say = (m) => {
+        if (m) { bad.set(key, m); i.setAttribute('aria-invalid', 'true'); } else { bad.delete(key); i.removeAttribute('aria-invalid'); }
+        says.textContent = [...bad.values()].join(' ');
+      };
+      const apply = () => {
+        if (!F.live) return;
+        const x = i.value === text ? (e[key] ?? null) : limitOf(c, key, i.value);
+        if (Number.isNaN(x)) { say(`“${shortText(i.value)}” is no ${day ? 'date that can be read in one way only: write 2025-12-31' : 'number'}. The filter is as it was.`); return; }
+        say('');
+        i.value = text = limitText(c, x);
+        if (x === (e[key] ?? null)) return;
+        e[key] = x;
+        F.changed();
+      };
+      i.addEventListener('change', apply);
+      i.addEventListener('blur', () => { if (document.activeElement !== i) apply(); });         // (typed before the panel was drawn anew: no `change` comes of it)
+      i.addEventListener('keydown', (ev) => {
+        if (ev.isComposing) return;
+        if (ev.key === 'Enter') { ev.preventDefault(); apply(); }
+        else if (ev.key === 'Escape' && i.value !== text) { ev.preventDefault(); ev.stopPropagation(); i.value = text; say(''); }
+      });
+      return i;
+    };
+    const from = mk('lo', lo, 'from'), to = mk('hi', hi, 'to'), word = (s) => el('span', { text: s, 'aria-hidden': 'true' });
+    return [el('div', { class: `sm-filter-range${long ? ' is-long' : ''}` }, long ? word('from') : null, from, word('to'), to), says, note];
   }
 
   /* ---- a report ------------------------------------------------------------------------------ */
@@ -1248,6 +1393,13 @@
       this.body.append(this.filterHost, this.main);
       this.el.append(this.bar, this.body);
       this._buildBar();
+      // a table that a platform draws itself (a crosstab, an effect summary) is copied like the others
+      this.content.addEventListener('contextmenu', (ev) => {
+        const tbl = !ev.defaultPrevented && ev.target.closest('table');
+        if (!tbl || tbl._rt || !this.content.contains(tbl) || ev.target.closest('input, select, textarea')) return;       // (_rt: a report table, which has its own menu)
+        ev.preventDefault();
+        SM.ui.menu(SM.rtcopy.items(tbl), { x: ev.clientX, y: ev.clientY });
+      });
       // a code block opened or closed by its own heading: the button follows
       this.body.addEventListener('toggle', (ev) => { if (ev.target.matches && ev.target.matches('details.sm-code')) this._codeState(); }, true);
       this._refilter = SM.util.debounce(() => this.run(), 160);
@@ -1268,9 +1420,10 @@
       ] : [];
     }
 
+    // its own name (Rename Report), or the platform's for what it analyses, numbered in a duplicate
     get title() {
-      const p = this.platform;
-      return (p.title ? p.title(this.spec, this.table) : p.label) || p.label;
+      const p = this.platform, o = this.spec.options || {};
+      return o.reportName || `${(p.title ? p.title(this.spec, this.table) : p.label) || p.label}${o.reportCopy ? ` (${o.reportCopy})` : ''}`;
     }
 
     _buildBar() {
@@ -1280,11 +1433,65 @@
       codeBtn.addEventListener('click', () => this.toggleCode());
       const exp = el('button', { type: 'button', class: 'sm-btn small', text: 'Save ▾', 'aria-haspopup': 'menu' });
       exp.addEventListener('click', () => SM.ui.menu(this.saveMenu(), exp, { returnFocus: exp }));
+      const parts = this.partsBtn = el('button', { type: 'button', class: 'sm-btn small', text: 'Contents ▾', 'aria-haspopup': 'menu', hidden: true });
+      parts.addEventListener('click', () => SM.ui.menu(this.contentsMenu(), parts, { returnFocus: parts }));
       this.noteEl = el('span', { class: 'sm-reportnote' });
       this.staleEl = el('button', { type: 'button', class: 'sm-btn small', text: 'Data changed: Redo', hidden: true });
       this.staleEl.addEventListener('click', () => this.run());
       this.progressEl = el('div', { class: 'sm-progress', hidden: true });
-      this.bar.append(redo, codeBtn, exp, this.staleEl, this.progressEl, el('span', { class: 'sm-spacer' }), this.noteEl);
+      this.bar.append(redo, codeBtn, exp, parts, this.staleEl, this.progressEl, el('span', { class: 'sm-spacer' }), this.noteEl, typeof KvotInfo !== 'undefined' ? KvotInfo.slot('report:bar') : null);
+    }
+
+    /* ---- getting around in a long report ----------------------------------------
+       Contents ▾ lists the outline boxes, those inside others set in; one of
+       them chosen is opened, with those it is in, and scrolled to. A report
+       with a great many (By groups, a column each) has a submenu for each
+       box that has others in it. */
+    outlines() {
+      return [...this.content.querySelectorAll('.sm-ob')].filter((e) => e._outline).map((e) => {
+        let depth = 0;
+        for (let p = e.parentElement.closest('.sm-ob'); p; p = p.parentElement.closest('.sm-ob')) depth++;
+        return { o: e._outline, depth, title: e._outline.titleEl.textContent };
+      });
+    }
+
+    contentsMenu() {
+      const all = this.outlines();
+      const go = (x, indent = 0) => ({ label: x.title, indent, action: () => this.goTo(x.o) });
+      const head = [
+        { label: 'Open All', disabled: all.every((x) => x.o.isOpen), action: () => this.openAll(true) },
+        { label: 'Close All', disabled: !all.some((x) => x.depth && x.o.isOpen), action: () => this.openAll(false) },
+        { separator: true },
+      ];
+      if (all.length <= 30) return [...head, ...all.map((x) => go(x, x.depth))];
+      const nested = (list) => {
+        const out = [];
+        for (let i = 0; i < list.length;) {
+          let j = i + 1;
+          while (j < list.length && list[j].depth > list[i].depth) j++;
+          const x = list[i], inside = list.slice(i + 1, j);
+          out.push(inside.length ? { label: x.title, submenu: () => [go(x), { separator: true }, ...nested(inside)] } : go(x));
+          i = j;
+        }
+        return out;
+      };
+      const tops = all.filter((x) => !x.depth);
+      return [...head, ...(tops.length === 1 ? [go(tops[0]), ...nested(all.slice(1))] : nested(all))];
+    }
+
+    // every box open, or closed but for the outermost
+    openAll(open) { for (const x of this.outlines()) if (open ? !x.o.isOpen : x.depth && x.o.isOpen) x.o.setOpen(open); }
+
+    goTo(o) {
+      for (let p = o.el.parentElement.closest('.sm-ob'); p; p = p.parentElement.closest('.sm-ob')) if (p._outline && !p._outline.isOpen) p._outline.setOpen(true);
+      if (!o.isOpen) o.setOpen(true);
+      const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      this.body.scrollBy({ top: o.head.getBoundingClientRect().top - this.body.getBoundingClientRect().top - 8, behavior: still ? 'auto' : 'smooth' });
+      o.toggleBtn.focus({ preventScroll: true });
+      o.head.classList.remove('is-new');
+      void o.head.offsetWidth;          // the flash starts again on a second choice
+      o.head.classList.add('is-new');
+      o.head.addEventListener('animationend', () => o.head.classList.remove('is-new'), { once: true });
     }
 
     /* ---- a run that takes a while ------------------------------------------------
@@ -1362,6 +1569,8 @@
         this.platform.launch ? { label: 'Relaunch Analysis…', action: () => this.relaunch() } : null,
         { label: 'Automatic Recalc', checked: !!this.spec.autoRecalc, action: () => { this.spec.autoRecalc = !this.spec.autoRecalc; if (this.spec.autoRecalc && this.stale) this.run(); } },
         { separator: true },
+        { label: 'Duplicate Report', title: 'The same analysis in a report of its own, to change beside this one', action: () => this.app.duplicateReport(this) },
+        { label: 'Rename Report…', action: () => this.rename() },
         { label: 'Close Report', action: () => this.app.closeReport(this) },
       ];
     }
@@ -1375,6 +1584,7 @@
         { label: 'Save Script to Data Table…', action: () => SM.scripts.saveFromReport(this), disabled: !SM.scripts || !this.table, title: 'The report kept with its data table, in the Table panel\'s scripts: a click there runs it again' },
         { label: 'Save Report as HTML', action: () => this.exportHtml() },
         { label: 'Save Report as Word', action: () => this.exportDocx(), disabled: !SM.docx },
+        { label: 'Save Report\'s Tables as Excel', action: () => this.exportXlsx(), title: 'The open parts of the report on one sheet: the tables under their headings, each number with all its digits, and the notes' },
         { label: 'Print…', action: () => this.printReport() },
       ];
     }
@@ -1433,6 +1643,17 @@
         d.classList.add('is-new');
         d.addEventListener('animationend', () => d.classList.remove('is-new'), { once: true });
       }
+    }
+
+    /* The report's name: on its tab, at its head, and of the files saved from it. */
+    async rename() {
+      const v = await SM.ui.form({ title: 'Rename Report', fields: [{ key: 'name', label: 'Name', value: this.title, help: 'On the report\'s tab, at its head, and the name of the files saved from it. Empty: named after its analysis again.' }] });
+      if (!v) return;
+      const name = v.name.trim(), o = this.spec.options;
+      if (name === this.title) return;
+      if (name) o.reportName = name; else delete o.reportName;
+      this.app.retitle(this);
+      await this.run('theme');        // (the same results, drawn under the new name)
     }
 
     relaunch() {
@@ -1499,8 +1720,9 @@
       const t = this.table;
       const cur = (this.spec.roles[sw.role] || [])[sw.index];
       const close = el('button', { type: 'button', class: 'sm-dialog-x', 'aria-label': 'Close the column switcher', text: '×' });
-      close.addEventListener('click', () => { this.spec.switcher = null; this._renderSwitcher(); });
+      close.addEventListener('click', () => { this.spec.switcher = null; this._renderSwitcher(); if (this.app && this.app.focusFront) this.app.focusFront(); });
       const list = el('div', { class: 'sm-switch-list' });
+      let now = null;
       for (const id of sw.list) {
         const c = t.col(id);
         if (!c) continue;
@@ -1508,12 +1730,14 @@
         b.addEventListener('click', () => {
           this.spec.roles[sw.role][sw.index] = id;
           if (this.spec.roleNames && this.spec.roleNames[sw.role]) this.spec.roleNames[sw.role][sw.index] = c.name;
-          this._renderSwitcher();
+          for (const x of list.children) { x.classList.toggle('is-on', x === b); x.setAttribute('aria-pressed', String(x === b)); }        // (in its place: the keyboard stays on it)
           this.app.retitle(this);
           this.run();
         });
+        if (id === cur) now = b;
         list.append(b);
       }
+      oneStop(list, now);
       host.append(el('div', { class: 'sm-filter-head' }, el('strong', { text: 'Column Switcher' }), typeof KvotInfo !== 'undefined' ? KvotInfo.slot('report:switcher') : null, el('span', { class: 'sm-spacer' }), close), list);
       if (typeof KvotInfo !== 'undefined') KvotInfo.mount(host);
     }
@@ -1522,7 +1746,7 @@
       const f = this.spec.filter;
       this.filterHost.hidden = !f;
       this.body.classList.toggle('has-filter', !!f);
-      if (!f || !this.table) { this.filterHost.replaceChildren(); return; }
+      if (!f || !this.table) { renderFilter(this.filterHost); return; }
       renderFilter(this.filterHost, this.table, f, {
         title: 'Local Data Filter', info: 'report:filter',
         onClose: () => this.toggleFilter(false),
@@ -1610,7 +1834,6 @@
       this.reason = reason;
       this.stale = false;
       this.staleEl.hidden = true;
-      const scroll = this.body.scrollTop;
       const fresh = el('div', { class: 'sm-reportcontent' });
       const oldPlots = this.plots;
       this.plots = [];
@@ -1661,13 +1884,18 @@
         if (seq !== this.seq) { for (const p of made) p.purge(); this.plots = this.plots.filter((p) => !made.includes(p)); return; }
       }
       if (seq !== this.seq) { for (const p of made) p.purge(); this.plots = this.plots.filter((p) => !made.includes(p)); return; }
+      // The view stays where it is now, not where it was when the run began: a
+      // report is read, and scrolled, while the rest of it is worked out. (Set
+      // only where it has moved: that would end a scroll under way.)
+      const at = this.body.scrollTop;
       this.content.querySelector('.sm-waiting')?.remove();
       if (!first) this.content.replaceChildren(fresh);
       if (this.spec.filter) this._renderFilter();
       for (const p of oldPlots) p.purge();
       this.body.classList.remove('is-running');
-      this.body.scrollTop = scroll;
+      if (!first && this.body.scrollTop !== at) this.body.scrollTop = at;
       if (this.spec.options.showCode) this.setCode(true); else this._codeState();
+      this.partsBtn.hidden = this.content.querySelectorAll('.sm-ob').length < 2;
       if (this.table) {
         const c = this.table.counts();
         const filtered = this.spec.filter && this.spec.filter.length ? ', filtered' : '';
@@ -1744,7 +1972,7 @@
       clone.querySelectorAll('details').forEach((d) => d.setAttribute('open', ''));
       const css = `body{font-family:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;font-size:12.5px;color:#161b22;background:#fff;margin:20px}h2,h3,h4{font-size:13px;margin:10px 0 4px}.sm-ob-body{padding-left:18px}.sm-ob.is-closed>.sm-ob-body{display:none}table{border-collapse:collapse;margin:2px 0 8px}th,td{padding:2px 9px;border-bottom:1px solid #dbe0e6;text-align:right;white-space:nowrap}th{background:#f2f4f6}.sm-l{text-align:left}.p-sig{color:#c8322b;font-weight:600}caption{text-align:left;font-weight:600;color:#454e59;padding-bottom:3px}.sm-ob-row{display:flex;flex-wrap:wrap;gap:16px 22px}td.sm-rt-barcell{vertical-align:middle}.sm-rt-bartrack{display:block;width:100px;height:10px}.sm-rt-bar{display:block;height:100%;min-width:1px;background:#8fa9c2;border-radius:0 4px 4px 0;-webkit-print-color-adjust:exact;print-color-adjust:exact}pre{background:#f2f4f6;padding:8px;border:1px solid #dbe0e6;font-family:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;overflow-x:auto;white-space:pre-wrap}.sm-ob-note{color:#454e59;font-size:11.5px}.sm-ob-warn{border-left:3px solid #f3b87b;padding:4px 8px;background:#fdf4e9}.sm-ob-error{border-left:3px solid #c0392b;padding:4px 8px}img{max-width:100%;height:auto}`
         + '@page{margin:15mm}@media print{body{margin:0}table,img,.sm-plot,caption{break-inside:avoid}h2,h3,h4{break-after:avoid}summary{list-style:none}}';
-      return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(this.title)}</title><style>${css}</style></head><body><h1 style="font-size:16px">${escapeHtml(this.title)}</h1><p style="color:#5d6773">${this.table ? `Table: ${escapeHtml(this.table.name)}. ` : ''} Made with the User Interface for statsmodels (kvotab.se/smui.html), statsmodels ${escapeHtml(SM.engine.versions ? SM.engine.versions.statsmodels : '')}, ${new Date().toISOString().slice(0, 10)}.</p>${clone.innerHTML}</body></html>`;
+      return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(this.title)}</title><style>${css}</style></head><body><h1 style="font-size:16px">${escapeHtml(this.title)}</h1><p style="color:#5d6773">${this.table ? `Table: ${escapeHtml(this.table.name)}. ` : ''} Made with the User Interface for statsmodels (kvotab.se/smui.html), statsmodels${SM.engine.versions ? ` ${escapeHtml(SM.engine.versions.statsmodels)}` : ''}, ${new Date().toISOString().slice(0, 10)}.</p>${clone.innerHTML}</body></html>`;
     }
 
     async exportHtml() {
@@ -1774,6 +2002,15 @@
       const blob = await SM.docx.report(this, { plotImage: (p) => this.plotImage(p, 'png', 2) });
       SM.util.download(`${slug(this.title)}.docx`, blob, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
       return blob;
+    }
+
+    /* Save Report's Tables as Excel: smui-xlsx.js. */
+    async exportXlsx() {
+      try {
+        const blob = await SM.xlsx.report(this);
+        SM.util.download(`${slug(this.title)}.xlsx`, blob);
+        return blob;
+      } catch (e) { SM.ui.toast(e.message, { error: true }); return null; }
     }
 
     retheme() { for (const p of this.plots) p.retheme(); }
@@ -2172,5 +2409,5 @@
     if (tag) tag.addEventListener('load', () => { if (document.body) kickPlots(document.body); });
   }
 
-  SM.report = Object.freeze({ Report, Outline, Plot, Ctx, rt, combineRT, hasWebGL, scatterType, lineTrace, extent, divergingScale, rowLabels, plotlyText, paintedSvg, kv, code, codeHead, keepLines, withCode, datedCode, unbroken, note, warn, error, cellText, rtText, tableFromRT, copyText, niceBins, kickPlots, filterRows, filterActive, renderFilter, restyle, SYMBOLS, SELECTED, get BASE() { return baseColor(); }, BAR, merge });
+  SM.report = Object.freeze({ Report, Outline, Plot, Ctx, rt, combineRT, hasWebGL, scatterType, lineTrace, extent, divergingScale, rowLabels, plotlyText, paintedSvg, kv, code, codeHead, keepLines, withCode, datedCode, unbroken, note, warn, error, cellText, tableFromRT, copyText, niceBins, kickPlots, filterRows, filterActive, renderFilter, restyle, SYMBOLS, SELECTED, get BASE() { return baseColor(); }, BAR, merge });
 }(typeof self !== 'undefined' ? self : this));

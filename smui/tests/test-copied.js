@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-/* Copied cells as a table (SM.io.tableFromCopied in smui/js/smui-io.js),
-   outside the browser: smui-util.js, smui-table.js and smui-io.js run in a
-   node vm context, as the page loads them.
+/* Copied cells as a table (SM.io.tableFromCopied in smui/js/smui-io.js, read
+   by SM.readText, smui-readtext.js, whose own suite is test-readtext.js),
+   outside the browser: smui-util.js, smui-table.js, smui-readtext.js and
+   smui-io.js run in a node vm context, as the page loads them.
 
    Checked: what a spreadsheet copies (tabs between cells, a line a row,
    quoted cells that hold tabs and line breaks, both kinds of line ends,
@@ -9,12 +10,12 @@
    delimiter is found as a file's is, blanks separate the cells when every
    row then has as many, and lines that are one number each are one column
    (a decimal comma, digits in threes after a blank); the first row taken
-   for names unless a cell of it is a number or a date; decimal commas, by
+   for names by what stands under it; decimal commas, by
    the numbers and by choice; every choice of separator, first row and
    decimal mark; the kinds of column (numbers, dates, text) and the words
    for missing; ragged rows; names made unique and kept on one line; text
    that makes no table; a byte order mark and NUL characters; and that a
-   large block is read in well under a second.
+   large block is read in well under a second of processor time.
 
        node smui/tests/test-copied.js
 
@@ -25,10 +26,10 @@ const path = require('path');
 const vm = require('vm');
 
 const JS = path.join(__dirname, '..', 'js');
-const sandbox = { console };
+const sandbox = { console, TextDecoder };
 sandbox.self = sandbox;
 vm.createContext(sandbox);
-for (const f of ['smui-util.js', 'smui-table.js', 'smui-io.js']) {
+for (const f of ['smui-util.js', 'smui-table.js', 'smui-readtext.js', 'smui-io.js']) {
   vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), sandbox, { filename: f });
 }
 const SM = sandbox.SM;
@@ -84,7 +85,8 @@ check('one cell', read('x').cols, [['Column 1', 'text', ['x']]]);
 
 /* ---- the first row ---------------------------------------------------------- */
 check('names: a first row of text over numbers', read('a\tb\n1\t2').names, true);
-check('data: a first row with a number in it', [read('2019\t2020\n1\t2').names, read('2019\t2020\n1\t2').cols], [false, [['Column 1', 'number', [2019, 1]], ['Column 2', 'number', [2020, 2]]]]);
+check('data: a first row of numbers over numbers', [read('5\t2.5\n1\t2').names, read('5\t2.5\n1\t2').cols], [false, [['Column 1', 'number', [5, 1]], ['Column 2', 'number', [2.5, 2]]]]);
+check('names: a first row of years over numbers that are none', read('2019\t2020\n1\t2').cols, [['2019', 'number', [1]], ['2020', 'number', [2]]]);
 check('data: a first row with a date in it', read('2024-01-01\tx\n2024-01-02\ty').names, false);
 check('data: a first row with a decimal comma in it', read('1,5\tx\n2,5\ty').names, false);
 check('names: a first row with an empty cell and text', read('\tb\n1\t2').cols.map((c) => c[0]), ['Column 1', 'b']);
@@ -133,11 +135,13 @@ check('... nor in the way of a first cell in quotes, which is read as one', read
 check('NUL characters are dropped', read('a\u0000\tb\n1\t2').cols[0][0], 'a');
 check('a name that tries to be markup stays text', read('<img src=x onerror=alert(1)>\tb\n1\t2').cols[0][0], '<img src=x onerror=alert(1)>');
 
-/* ---- headerLikely and copiedRows by themselves ----------------------------------- */
-check('headerLikely: no rows, one row', [SM.io.headerLikely([]), SM.io.headerLikely([['a', 'b']])], [false, false]);
-check('headerLikely: a first row of nothing', SM.io.headerLikely([['', ''], ['1', '2']]), false);
-check('headerLikely: a percentage is a number', SM.io.headerLikely([['12%', 'x'], ['1', '2']]), false);
-check('copiedRows: the rows as text, and the delimiter', SM.io.copiedRows('a\tb\n1\t2'), { rows: [['a', 'b'], ['1', '2']], delimiter: '\t' });
+/* ---- what was found --------------------------------------------------------------- */
+{
+  const r = SM.io.tableFromCopied('d\tv\n01/02/2025\t1,5\n03/04/2025\t2,5');
+  check('what was found comes with the table: the separator, names, units, decimal mark, dates, remarks', [r.delimiter, r.header, r.units, r.decimal, r.dates, r.remarks.length], ['\t', true, false, 'comma', null, 1]);
+  check('a title among copied cells is a row: they are read as they are', read('Title\n\na\tb\n1\t2').rows, 2);
+  check('a row of units goes into the names', read('time\ttemp\ns\t°C\n0\t1\n1\t2').cols.map((c) => c[0]), ['time (s)', 'temp (°C)']);
+}
 
 /* ---- a file's delimited text is read as before ------------------------------------- */
 {
@@ -147,14 +151,17 @@ check('copiedRows: the rows as text, and the delimiter', SM.io.copiedRows('a\tb\
   check('a file with decimal points', Array.from(u.columns[0].values), [1.5, 2.5]);
 }
 
+// processor time of this process in ms: the clock on the wall also counts what the machine's other programs do
+const cpu = () => { const c = process.cpuUsage(); return (c.user + c.system) / 1000; };
+
 /* ---- speed ------------------------------------------------------------------------- */
 {
   const lines = ['id\tgroup\tvalue\tdate'];
   for (let i = 0; i < 50000; i++) lines.push(`${i}\t${'abc'[i % 3]}\t${(i * 0.37).toFixed(3)}\t2024-01-${String(1 + (i % 28)).padStart(2, '0')}`);
   const text = lines.join('\n');
-  const t0 = Date.now();
+  const t0 = cpu();
   const big = SM.io.tableFromCopied(text);
-  const ms = Date.now() - t0;
+  const ms = Math.round(cpu() - t0);
   check('50,000 rows of four columns: the rows, the kinds', [big.table.nrows, big.table.columns.map(kind)], [50000, ['number', 'text', 'number', 'date']]);
   console.log(`      (${ms} ms)`);
   check('in well under a second', ms < 1500, true);

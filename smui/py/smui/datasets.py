@@ -5,6 +5,7 @@ its own source and copyright note, which the page shows with it.
 """
 import importlib
 
+import numpy as np
 import pandas as pd
 
 from .registry import api
@@ -38,8 +39,11 @@ def _columns(df):
     for c in df.columns:
         s = df[c]
         if pd.api.types.is_datetime64_any_dtype(s):
-            cols.append({'name': str(c), 'dataType': 'numeric', 'format': {'kind': 'date'},
-                         'values': [None if pd.isna(x) else int(pd.Timestamp(x).value // 1_000_000) for x in s]})
+            # (milliseconds, which reach every year there is: nanoseconds end in 2262)
+            t = s.dt.tz_localize(None) if s.dt.tz is not None else s
+            ms = [None if none else int(v) for v, none in zip(t.to_numpy('datetime64[ms]').astype('int64'), s.isna())]
+            # shown with the time of day where any of them has one
+            cols.append({'name': str(c), 'dataType': 'numeric', 'format': {'kind': 'datetime' if any(x is not None and x % 86_400_000 for x in ms) else 'date'}, 'values': ms})
         elif pd.api.types.is_numeric_dtype(s):
             cols.append({'name': str(c), 'dataType': 'numeric', 'values': s.astype(float).tolist()})
         elif isinstance(s.dtype, pd.CategoricalDtype):
@@ -87,18 +91,45 @@ def _stata_value_labels(data, codes):
     return out
 
 
+def _sas(data):
+    """A .sas7bdat as (data frame, {column: notes}). It says how it writes
+    its letters; Latin-1 is for a file that says something Python does not
+    know, or not the truth."""
+    import io
+    from .xport import noted
+    text = lambda b: (b.decode('latin-1') if isinstance(b, bytes) else str(b or '')).strip()  # noqa: E731
+    for encoding in ('infer', 'latin-1'):
+        try:
+            with pd.read_sas(io.BytesIO(data), format='sas7bdat', encoding=encoding, iterator=True) as rd:
+                df = rd.read()
+                try:        # (the columns' labels and formats, where this pandas keeps them)
+                    return df, {text(c.name): noted(text(c.label), text(c.format)) for c in rd.columns}
+                except Exception:
+                    return df, {}
+        except (UnicodeDecodeError, LookupError):       # not that, or an encoding Python does not have
+            continue
+    raise ValueError('the text in the file could not be read')
+
+
 @api('datasets.read_file')
 def read_file(name, data):
-    """A Stata (.dta) or SAS (.sas7bdat, .xpt) file, read by pandas, or a
-    JMP data table (.jmp, jmp.py). Stata's value labels become the Value
-    Labels property of their numeric column, which keeps the codes (nominal,
-    its levels in coded order), as JMP opens a labelled file; dates stay
-    dates."""
+    """A Stata (.dta) or SAS (.sas7bdat) file, read by pandas, a SAS transport
+    file (.xpt, xport.py) or a JMP data table (.jmp, jmp.py). Stata's value
+    labels become the Value Labels property of their numeric column, which
+    keeps the codes (nominal, its levels in coded order), as JMP opens a
+    labelled file; the variables' labels become the columns' notes; dates stay
+    dates. The first data set of a file that holds several is the answer, with
+    the others in `more`, each by its own name."""
     import io
     lower = name.lower()
+    stem = name.rsplit('.', 1)[0]
     if lower.endswith('.jmp'):
         from . import jmp
         return jmp.read(name, data)
+    if lower.endswith('.xpt'):
+        from . import xport
+        first, *more = xport.read(data)
+        return {**first, 'more': more} if more else {**first, 'name': stem}
     buf = io.BytesIO(data)
     notes = ''
     vlabels = {}
@@ -115,11 +146,7 @@ def read_file(name, data):
         # (Column Info), so nominal.
         vlabels = _stata_value_labels(data, df)
     elif lower.endswith('.sas7bdat'):
-        df = pd.read_sas(buf, format='sas7bdat', encoding='latin-1')
-        labels = {}
-    elif lower.endswith('.xpt'):
-        df = pd.read_sas(buf, format='xport', encoding='latin-1')
-        labels = {}
+        df, labels = _sas(data)
     else:
         raise ValueError(f'not a Stata, SAS or JMP file: {name}')
     df = df.reset_index(drop=True)
@@ -130,4 +157,4 @@ def read_file(name, data):
         if vlabels.get(c['name']) and c['dataType'] == 'numeric':
             c['valueLabels'] = vlabels[c['name']]
             c['modelingType'] = 'nominal'
-    return {'name': name.rsplit('.', 1)[0], 'columns': cols, 'note': notes, 'rows': int(len(df))}
+    return {'name': stem, 'columns': cols, 'note': notes, 'rows': int(len(df))}

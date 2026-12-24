@@ -31,8 +31,9 @@ becomes is stored as if typed: a number, a percent, a date the calendar
 has. Left as they are, and counted: a cell that would hold no number or no
 date, a formula column's cell (which follows its columns), and a text that
 stands in a value label only. A typed hyphen finds a negative number. A
-cell whose editor is opened and left as it is keeps its value, whatever
-the grid rounds it to.
+cell whose editor is opened shows its value whole, and left as it is keeps
+it, whatever the grid rounds it to; a day the calendar has not got leaves
+the cell as it was.
 
 Rows > Row Selection > Select Duplicate Rows: the rows that repeat an
 earlier one, in every column or in the selected ones, a missing value like
@@ -280,12 +281,12 @@ async def replacing(page):
       out.kept[2] = String(out.kept[2]); out.kept[4] = SM.io.formatDate(out.kept[4]); out.steps = SM.app.undoStack.length - steps;
       // (typed over the cell: the first key opens the editor with it)
       const type = (row, name, text) => { g.startEdit(row, t.colIndex(name), text[0]); g.editing.input.value = text; g.commitEdit(); return t.col(name).values[row]; };
-      out.typed = [type(1, 'pct', '13%'), type(1, 'pct', '12,5%'), type(2, 'pct', '0.4'), String(type(0, 'n', '−∞')), type(0, 'pi', '3.14'), type(1, 'day', '2024-02-30'), SM.io.formatDate(type(1, 'day', '2024-02-29'))].map((v) => (typeof v === 'number' && Number.isNaN(v) ? null : v));
+      out.typed = [type(1, 'pct', '13%'), type(1, 'pct', '12,5%'), type(2, 'pct', '0.4'), String(type(0, 'n', '−∞')), type(0, 'pi', '3.14'), SM.io.formatDate(type(1, 'day', '2024-02-30')), SM.io.formatDate(type(1, 'day', '2024-02-29'))].map((v) => (typeof v === 'number' && Number.isNaN(v) ? null : v));
       return out; })()''')
-    check('a cell whose editor is opened and left as it is keeps its value, though the editor shows it as the grid writes it: a percent, a number rounded, ∞, a date; and it is no step of Undo',
-          (r['shown'], r['kept'], r['steps']), (['12.5%', '3.14', '∞', '3.14159', '2024-03-12'], [0.125, 3.14159, 'Infinity', 3.14159, '2024-03-12'], 0))
-    check('typed: 13% in a percent column is 0.13 (a decimal comma too), a number without the sign is itself, −∞ is the infinity, the digits typed are the number, and a day the calendar has not got is no date',
-          r['typed'], [0.13, 0.125, 0.4, '-Infinity', 3.14, None, '2024-02-29'])
+    check('a cell whose editor is opened shows its value whole, where the grid rounds it (a percent, two digits, ∞, a date); left as it is it keeps it, and it is no step of Undo',
+          (r['shown'], r['kept'], r['steps']), (['12.5%', '3.14159', '∞', '3.14159', '2024-03-12'], [0.125, 3.14159, 'Infinity', 3.14159, '2024-03-12'], 0))
+    check('typed: 13% in a percent column is 0.13 (a decimal comma too), a number without the sign is itself, −∞ is the infinity, the digits typed are the number, and a day the calendar has not got leaves the cell as it was',
+          r['typed'], [0.13, 0.125, 0.4, '-Infinity', 3.14, '2024-03-13', '2024-02-29'])
     await page.ev('SM.app.closeTable(SM.app.current)')
 
 
@@ -494,7 +495,7 @@ async def main():
     # ---- a missing value code: found as the grid shows it ---------------------------------------------------------------------------
     r = await page.ev('''(async () => { const t = new SM.Table({ name: 'Codes', columns: [{ name: 'age', dataType: 'numeric', values: [34, 999, 41, 999, 9] }] }); SM.app.addTable(t);
       t.setMissingCodes(t.columns[0].id, [999]); await new Promise((r) => setTimeout(r, 100));
-      const shown = [...__g().rows.querySelectorAll('.sm-cell')].map((c) => c.textContent + (c.classList.contains('coded') ? '*' : ''));
+      const shown = [...__g().rows.querySelectorAll('.sm-grow .sm-cell')].map((c) => c.textContent + (c.classList.contains('coded') ? '*' : ''));
       const b = await __find('99'); const dot = await __find('\u2022'); __f().close(); SM.app.closeTable(t);
       return [shown, t.columns[0].values.map((v) => Number.isNaN(v)), b.says, b.cursor, b.marks, dot.says]; })()''')
     check('a cell that holds a missing value code is found by the code, as the grid shows it (and is not found by the mark of a missing cell)',

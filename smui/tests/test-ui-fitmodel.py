@@ -274,7 +274,7 @@ async def main():
     r = await page.ev('''(async () => {
       const rep = __fm.rep();
       let d = __fm.done(rep); await __fm.topMenu('Factor Profiling', 'Profiler'); await d;
-      const ob = __fm.outline('Prediction Profiler'); ob.scrollIntoView(); await new Promise(r => setTimeout(r, 1200));
+      const ob = __fm.outline('Prediction Profiler'); ob.scrollIntoView(); for (let k = 0; k < 600 && !(ob.querySelector('.sm-prof-val') && (ob.querySelector('.sm-plot') || {})._plot?.drawn); k++) await new Promise(r => setTimeout(r, 50));
       const val = () => ob.querySelector('.sm-prof-val').textContent;
       const t = rep.table; const row = 20;
       const set = async (sel, v) => { const was = val(); const i = ob.querySelector(sel); i.value = v; i.dispatchEvent(new Event('change')); for (let k = 0; k < 400 && val() === was; k++) await new Promise(r => setTimeout(r, 5)); };
@@ -576,7 +576,7 @@ async def main():
       await __fm.topMenu('Save Columns', 'Pearson Residuals'); await __fm.tick();
       const pc = t.col('Pred improved'), pr = t.col('Pearson Residual improved');
       const d = __fm.done(rep); await __fm.topMenu('Profilers', 'Profiler'); await d;
-      const ob = __fm.outline('Prediction Profiler'); ob.scrollIntoView(); await new Promise(r => setTimeout(r, 1000));
+      const ob = __fm.outline('Prediction Profiler'); ob.scrollIntoView(); for (let k = 0; k < 600 && !(ob.querySelector('.sm-prof-val') && (ob.querySelector('.sm-plot') || {})._plot?.drawn); k++) await new Promise(r => setTimeout(r, 50));
       const val = () => ob.querySelector('.sm-prof-val').textContent;
       const set = async (sel, v) => { const was = val(); const i = ob.querySelector(sel); i.value = v; i.dispatchEvent(new Event('change')); for (let k = 0; k < 400 && val() === was; k++) await new Promise(r => setTimeout(r, 5)); };
       await set('input[aria-label="visit current value"]', String(t.col('visit').values[row]));
@@ -1193,7 +1193,7 @@ async def penreg(page):
       await __fm.topMenu('Save Columns', 'Predicted Values'); await __fm.tick();
       const pc = t.col('Pred yb');
       const d = __fm.done(rep); await __fm.topMenu('Profilers', 'Profiler'); await d;
-      const ob = __fm.outline('Prediction Profiler'); ob.scrollIntoView(); await new Promise(r => setTimeout(r, 800));
+      const ob = __fm.outline('Prediction Profiler'); ob.scrollIntoView(); for (let k = 0; k < 600 && !(ob.querySelector('.sm-prof-val') && (ob.querySelector('.sm-plot') || {})._plot?.drawn); k++) await new Promise(r => setTimeout(r, 50));
       const val = () => ob.querySelector('.sm-prof-val').textContent;
       for (let j = 0; j < 6; j++) { const i = ob.querySelector(`input[aria-label="x${j} current value"]`); const was = val(); i.value = String(t.col('x' + j).values[row]); i.dispatchEvent(new Event('change')); for (let k = 0; k < 400 && val() === was; k++) await new Promise(r => setTimeout(r, 5)); }
       await new Promise(r => setTimeout(r, 300));

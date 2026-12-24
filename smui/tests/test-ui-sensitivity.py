@@ -420,6 +420,7 @@ async def main():
     await asyncio.sleep(0.8)
     await page.ev(f'(async () => {{ const rep = {two}; SM.app.showTab(SM.app.tabOf(rep)); const d = new Promise(res => rep.on("done", res)); rep.run(); await d; }})()', timeout=600)
     await asyncio.sleep(1.0)
+    await page.drawn(two, 4)
     r = await page.ev(f'''(() => {{
       const rep = {two};
       const body = rep.body.getBoundingClientRect();

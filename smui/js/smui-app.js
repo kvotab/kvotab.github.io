@@ -97,7 +97,7 @@
   const MENUS = ['File', 'Edit', 'Tables', 'Rows', 'Cols', 'DOE', 'Analyze', 'Graph', 'Python', 'Help'];
 
   // the files File > Open offers, by the ends of their names
-  const OPEN_EXT = ['.csv', '.tsv', '.txt', '.dat', '.tab', '.xlsx', '.xlsm', '.json', '.dta', '.sas7bdat', '.xpt', '.jmp', '.h5', '.hdf5', '.he5', '.hdf', '.nc', '.nc4', '.mat', '.ipynb', '.py', '.jsl'];
+  const OPEN_EXT = ['.csv', '.tsv', '.txt', '.dat', '.tab', '.xlsx', '.xlsm', '.xls', '.xlsb', '.ods', '.html', '.htm', '.json', '.sav', '.zsav', '.dta', '.sas7bdat', '.xpt', '.jmp', '.parquet', '.pq', '.feather', '.arrow', '.h5', '.hdf5', '.he5', '.hdf', '.nc', '.nc4', '.mat', '.ipynb', '.py', '.jsl'];
 
   // text as a filter compares it: small letters, no accents
   const fold = (s) => String(s == null ? '' : s).normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase();
@@ -123,14 +123,18 @@
     get tabs() { return this.dock ? this.dock.groups.flatMap((g) => g.tabs) : []; }
 
     /* ---- undo ---------------------------------------------------------------
-       Before a change, record(table, label) keeps a copy of the table (or
-       recordCells() the old values of a few cells); Edit > Undo puts it
-       back. Thirty steps, tables of up to four million cells. A report's
-       changes are steps too (recordReport, from Report._noteChange: its spec
-       before the change, put back and run again), and so is closing a
-       report (it opens again, run again). One history for the tables and
-       the reports, the newest step first; an undo brings its tab to the
-       front. Graph Maker keeps its own (_localUndo). */
+       Before a change, record(table, label) keeps a copy of the table, or
+       one of the others the part of it that changes: recordCells() a few
+       cells; recordBlock() a part of some columns; recordOutline() what is
+       no cell (the order of the columns, their types and other properties,
+       the table's name); recordRows() rows that are added, and what is typed
+       in them at once. Edit > Undo puts it back. Thirty steps; a copy of
+       tables of up to four million cells. A report's changes are steps too
+       (recordReport, from Report._noteChange: its spec before the change, put
+       back and run again), and so is closing a report (it opens again, run
+       again). One history for the tables and the reports, the newest step
+       first; an undo brings its tab to the front. Graph Maker keeps its own
+       (_localUndo). */
     _push(entry) {
       this.undoStack.push(entry);
       if (this.undoStack.length > 30) this.undoStack.shift();
@@ -168,10 +172,25 @@
       this._push({ table: t, label, snap: t.snapshot() });
     }
 
+    // cells: [[row, column id], …]
     recordCells(t, label, cells) {
       if (!t || !cells.length) return;
-      this._push({ table: t, label, cells: cells.map(([r, id]) => [r, id, t.col(id) ? t.col(id).values[r] : undefined]) });
+      this._push({ table: t, label, cells: cells.map(([r, id]) => [r, id, t.stored(r, id)]) });
     }
+
+    // n rows of some columns, from a row on
+    recordBlock(t, label, row, n, cols) {
+      if (!t || !cols.length) return;
+      this._push({ table: t, label, parts: cols.map((c) => ({ id: c.id, row, values: t.storedRange(c, row, n) })) });
+    }
+
+    recordOutline(t, label, outline = null) { if (t) this._push({ table: t, label, outline: outline || t.outline() }); }
+
+    // another order of the columns: `move` makes it, and says whether anything moved
+    reorder(t, label, move) { const was = t.outline(); if (move() === false) return false; this.recordOutline(t, label, was); return true; }
+
+    // before n empty rows are added at a row (Undo takes them away)
+    recordRows(t, label, row, n) { if (t) this._push({ table: t, label, addedRows: [row, n] }); }
 
     _flip(from, to) {
       const e = from.pop();
@@ -182,13 +201,35 @@
       }
       const t = e.table;
       if (!this.tables.includes(t)) { SM.ui.toast(`${e.label}: its table is closed`); return; }
+      const back = { table: t, label: e.label };
+      to.push(back);
       if (e.snap) {
-        to.push({ table: t, label: e.label, snap: t.snapshot() });
+        back.snap = t.snapshot();
         t.restore(e.snap);
-      } else {
-        to.push({ table: t, label: e.label, cells: e.cells.map(([r, id]) => [r, id, t.col(id) ? t.col(id).values[r] : undefined]) });
+      } else if (e.cells) {
+        back.cells = e.cells.map(([r, id]) => [r, id, t.stored(r, id)]);
         for (const [r, id, v] of e.cells) if (t.col(id) && r < t.nrows) t.setCell(r, id, v, { silent: true });
         t._changed('data', { undo: true });
+      } else if (e.parts) {
+        back.parts = e.parts.map((p) => ({ id: p.id, row: p.row, values: t.storedRange(p.id, p.row, p.values.length) }));
+        for (const p of e.parts) t.setRange(p.id, p.row, p.values);
+        t._changed('data', { undo: true });
+      } else if (e.outline) {
+        back.outline = t.outline();
+        t.setOutline(e.outline);
+        if (e.outline.name !== t.name) this.renameTable(t, e.outline.name);
+      } else if (e.addedRows) {
+        const [row, n] = e.addedRows;
+        back.removedRows = e.addedRows;
+        // (what was typed in them is of the same step: Redo brings it back)
+        back.held = t.columns.map((c) => ({ id: c.id, row, values: t.storedRange(c, row, n) })).filter((p) => p.values.some((v) => !SM.table.isMissing(v)));
+        t.deleteRows(Array.from({ length: n }, (_, i) => row + i));
+      } else if (e.removedRows) {
+        const [row, n] = e.removedRows;
+        back.addedRows = e.removedRows;
+        t.addRows(n, row);
+        for (const p of e.held) t.setRange(p.id, p.row, p.values);
+        if (e.held.length) t._changed('data', { undo: true });
       }
       const g = this.grids.get(t.id);
       if (g) g.refresh();
@@ -260,17 +301,17 @@
         const openIt = () => {
           this.menubar.querySelectorAll('button.is-open').forEach((x) => x.classList.remove('is-open'));
           b.classList.add('is-open');
-          SM.ui.menu(this.menuItems(name), b, { returnFocus: b, onClose: () => b.classList.remove('is-open') });
+          SM.ui.menu(this.menuItems(name), b, { returnFocus: b, onClose: () => b.classList.remove('is-open'), onSide: (by) => beside(by).openMenu() });
         };
+        const beside = (by) => { const all = [...this.menubar.querySelectorAll('button[data-menu]')]; return all[(all.indexOf(b) + by + all.length) % all.length]; };
+        b.openMenu = openIt;
         b.addEventListener('click', (ev) => { ev.stopPropagation(); if (b.classList.contains('is-open')) SM.ui.closeMenus(0); else openIt(); });
         b.addEventListener('mouseenter', () => { if (this.menubar.querySelector('button.is-open') && !b.classList.contains('is-open')) openIt(); });
         b.addEventListener('keydown', (ev) => {
           if (ev.key === 'ArrowDown') { ev.preventDefault(); openIt(); }
           else if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') {
             ev.preventDefault();
-            const all = [...this.menubar.querySelectorAll('button[data-menu]')];
-            const i = all.indexOf(b);
-            all[(i + (ev.key === 'ArrowRight' ? 1 : all.length - 1)) % all.length].focus();
+            beside(ev.key === 'ArrowRight' ? 1 : -1).focus();
           }
         });
         this.menubar.append(b);
@@ -364,6 +405,9 @@
       return Promise.all(asked).then((hs) => files.map((f, k) => (hs[k] && hs[k].kind === 'file' && hs[k].name === f.name ? hs[k] : null)));
     }
 
+    // whether File > Open takes a file of this name
+    opens(name) { return OPEN_EXT.includes((/\.[^.]*$/.exec(String(name).toLowerCase()) || [''])[0]); }
+
     /* File > Open: the browser's file dialog. Where the browser gives a page
        handles to the files chosen (Chrome, Edge) they are taken, so that
        Open Recent can read a file again; elsewhere, and while nothing is
@@ -399,7 +443,8 @@
         x.addEventListener('click', (ev) => { ev.stopPropagation(); this.closeTab(tab); });
         btn.append(x);
       }
-      btn.addEventListener('click', () => this.showTab(tab));
+      // (a click with the pointer goes on into what the tab shows; the keyboard goes along the tabs)
+      btn.addEventListener('click', (ev) => { this.showTab(tab); if (ev.detail) this.focusFront(); });
       // the arrow keys, Home and End go along the tab's own strip;
       // ctrl/⌘+shift+left/right moves the tab along it
       btn.addEventListener('keydown', (ev) => {
@@ -446,11 +491,24 @@
     /* The tab in front of its group, and that group the one in use. */
     showTab(tab) {
       if (!tab || !tab.group) return;
+      if (tab !== this.activeTab) SM.ui.closeMenus(0);      // (one still open is about what was in front: a table that came by itself)
       this.dock.show(tab);
       this._activate(tab);
       this._shown(tab);
       tab.btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       this.host.classList.remove('side-open');
+      // the keyboard was in what has gone from sight, or nowhere: it goes to what is shown now
+      const a = document.activeElement;
+      if (!document.querySelector('.sm-modal-back') && (!a || a === document.body || (a.closest('.sm-view') && !a.getClientRects().length))) this.focusFront();
+    }
+
+    // The keyboard goes to what the front tab shows: a table's cells; a report, a notebook, Help or Home, to be scrolled.
+    focusFront() {
+      const tab = this.activeTab;
+      const to = !tab ? null : tab.kind === 'table' ? this.grids.get(tab.table.id).scroller : tab.report ? tab.report.body : tab.view;
+      if (!to) return;
+      if (!to.hasAttribute('tabindex')) to.tabIndex = -1;
+      to.focus({ preventScroll: true });
     }
 
     // The tab in front of the group in use: the page's title and the current table.
@@ -582,8 +640,15 @@
           out.push({ name: f.name, ok: false, error: String(e.message || e) });
           continue;
         }
-        // its tables are as the file has them
-        for (const t of this.tables) if (!had.has(t)) { if (origin) t.source = `from ${origin}`; this.markSaved(t); }
+        // its tables are as the file has them, and know the way back to it (Read the File Again)
+        for (const t of this.tables) {
+          if (had.has(t)) continue;
+          const from = SM.io.origin(t);
+          if (from && handles && handles[k]) from.handle = handles[k];
+          if (from && origin) from.web = origin;
+          if (origin) t.source = `from ${origin}`;
+          this.markSaved(t);
+        }
         if (SM.recent) {
           if (origin) SM.recent.add({ kind: 'web', name: f.name, url: origin });
           else if (handles && handles[k]) SM.recent.add({ kind: 'file', name: f.name, handle: handles[k] });
@@ -605,37 +670,39 @@
         if (kind && SM.hdf5.NOT_HDF5[kind]) throw new Error(SM.hdf5.NOT_HDF5[kind]);
         if (SM.hdf5.isHdf5Name(f.name)) throw new Error('not an HDF5 file: it does not start with the HDF5 signature');
       }
-      if (/\.(dta|sas7bdat|xpt|jmp)$/i.test(f.name)) {
-        SM.ui.toast(`Reading ${f.name} in the Python engine…`);
-        const r = await SM.engine.callBytes('datasets.read_file', { name: f.name }, await f.arrayBuffer());
-        // a JMP table's scripts come as their JSL text (the table checks them)
-        const scripts = (r.scripts || []).map((x) => ({ name: x.name, kind: 'jsl', jsl: x.jsl }));
-        const t = new SM.Table({ name: r.name, source: `from ${f.name}`, notes: r.note || '', scripts, columns: SM.table.fromEngine(r.columns) });
-        this.addTable(t);
-        SM.ui.toast(`Opened ${f.name}: ${t.nrows} rows × ${t.columns.length} columns`);
-        return;
-      }
+      if (SM.io.byEngine(f.name)) SM.ui.toast(`Reading ${f.name} in the Python engine…`);
       if (/\.json$/i.test(f.name)) {
         const j = JSON.parse(await f.text());
         if (j && j.format === 'smui-project') { this.loadProject(j); return; }
-        this.addTable(SM.Table.fromJSON(j));
+        this.addUnique(SM.Table.fromJSON(j));
         return;
       }
       const tables = await SM.io.readFile(f);
-      for (const t of tables) { t.source = t.source || `from ${f.name}`; this.addTable(t); }
-      SM.ui.toast(`Opened ${f.name}: ${tables.map((t) => `${t.nrows} rows × ${t.columns.length} columns`).join('; ')}`);
+      // (a web page can have a great many: the one that is wanted is chosen then)
+      if (tables.length > 10 && /\.html?$/i.test(f.name)) {
+        await SM.importer.open(this, f);
+        SM.ui.toast(`${f.name} has ${tables.length} tables: choose the one to open.`);
+        return;
+      }
+      for (const t of tables) { t.source = t.source || `from ${f.name}`; this.addUnique(t); }
+      SM.importer.told(this, f.name, tables);
     }
 
     openExample(key) {
-      const t = SM.io.example(key);
-      this.addTable(t, { saved: true });
-      return t;
+      return this.addUnique(SM.io.example(key), { saved: true });
     }
 
     newTable() {
       const t = new SM.Table({ name: this.uniqueTableName('Untitled'), columns: [{ name: 'Column 1', dataType: 'numeric', values: new Array(20).fill(NaN) }] });
       this.addTable(t, { saved: true });       // (empty: nothing to lose until something is typed)
       return t;
+    }
+
+    // a table under a name that no other open one has: a notebook and the
+    // reports' code find a table by its name
+    addUnique(t, opts) {
+      t.name = this.uniqueTableName(t.name);
+      return this.addTable(t, opts);
     }
 
     uniqueTableName(base) {
@@ -667,7 +734,7 @@
       const r = await SM.engine.call('datasets.load', { name });
       const t = new SM.Table({ name: r.title || r.name, source: `statsmodels.datasets.${r.name}${r.source ? `. Source: ${r.source}` : ''}`, notes: [r.note, r.copyright ? `Copyright: ${r.copyright}` : ''].filter(Boolean).join(' '), columns: SM.table.fromEngine(r.columns) });
       if (first) first();
-      this.addTable(t, { saved: true });
+      this.addUnique(t, { saved: true });
       if (SM.recent) SM.recent.add({ kind: 'dataset', name: t.name, key: r.name });
       return t;
     }
@@ -681,7 +748,17 @@
       const written = () => { this.markSaved(t, version); };
       if (kind === 'csv') { SM.util.download(`${base}.csv`, SM.io.toCsv(t, ','), 'text/csv'); written(); }
       else if (kind === 'tsv') { SM.util.download(`${base}.tsv`, SM.io.toCsv(t, '\t'), 'text/tab-separated-values'); written(); }
-      else if (kind === 'xlsx') SM.io.toXlsxBlob(t).then((b) => { SM.util.download(`${base}.xlsx`, b); written(); }).catch((e) => SM.ui.toast(e.message, { error: true }));
+      else if (kind === 'xlsx') {
+        // (a large one takes a while, at first with the page standing still: said until it is there)
+        const large = t.nrows * t.columns.length > 5e5;
+        if (large) SM.ui.toast('Writing the workbook…', { ms: 6e5 });
+        new Promise((r) => { if (large) setTimeout(r, 50); else r(); }).then(() => SM.xlsx.table(t)).then(({ blob, cut }) => {
+          SM.util.download(`${base}.xlsx`, blob);
+          written();
+          if (cut) SM.ui.toast(`${cut === 1 ? 'A text was' : `${cut} texts were`} cut at 32,767 characters, the most a cell of Excel holds`);
+          else if (large) SM.ui.toast('The workbook is written');
+        }).catch((e) => SM.ui.toast(e.message, { error: true }));
+      }
       else if (kind === 'json') { SM.util.download(`${base}.json`, JSON.stringify(t.toJSON()), 'application/json'); written(); }
     }
 
@@ -756,6 +833,20 @@
       return r;
     }
 
+    // the same analysis in a second report, numbered after the first
+    duplicateReport(r) {
+      const spec = { ...JSON.parse(JSON.stringify(r.spec)), closed: Object.fromEntries(r.closed) };
+      const own = spec.options.reportName;
+      const same = (x) => x.platform === r.platform && x.table === r.table;
+      if (own) {
+        const stem = own.replace(/ \((\d+)\)$/, ''), used = new Set(this.reports.map((x) => x.title));
+        let k = 2;
+        while (used.has(`${stem} (${k})`)) k++;
+        spec.options.reportName = `${stem} (${k})`;
+      } else spec.options.reportCopy = Math.max(1, ...this.reports.filter(same).map((x) => (x.spec.options && x.spec.options.reportCopy) || 1)) + 1;
+      return this.openReport(r.platform, spec, r.table);
+    }
+
     retitle(r) {
       const tab = this.tabOf(r);
       if (tab) { tab.titleEl.textContent = r.title; tab.title = r.title; }
@@ -796,7 +887,7 @@
       const ex = Object.entries(SM.io.EXAMPLES).map(([k, v]) => ({ label: v.label, action: () => this.openExample(k), title: v.about }));
       return [
         { order: 10, label: 'New Data Table', action: () => this.newTable() },
-        { order: 20, label: 'Open…', key: 'CSV, Excel, Stata, SAS, JMP', action: () => this.chooseFiles(), title: 'A table (CSV, text, Excel, Stata, SAS, JMP), a project, a notebook (.ipynb, .py) or a JSL script to convert (.jsl)' },
+        { order: 20, label: 'Open…', key: 'CSV, Excel, SPSS, Stata, SAS, JMP', action: () => this.chooseFiles(), title: 'A table (CSV, text, Excel, OpenDocument, SPSS, Stata, SAS, JMP, Parquet, HDF5, MATLAB, the tables of a saved web page), a project, a notebook (.ipynb, .py) or a JSL script to convert (.jsl)' },
         { order: 30, label: 'Examples', submenu: ex },
         { order: 40, label: 'statsmodels Datasets…', action: () => this.datasetsDialog() },
         { order: 110, label: 'Save Table (.json)', action: () => this.exportTable('json'), disabled: !this.current },
@@ -823,13 +914,21 @@
       const g = this.grid;
       const u = this.undoStack[this.undoStack.length - 1], r = this.redoStack[this.redoStack.length - 1];
       const l = this._localUndo();
+      // what is done to cells is for the table in front; Copy and Paste bring it there
+      const front = !!(t && g && t.columns.length && this.activeTab && this.activeTab.table === t);
+      const report = !!(this.activeTab && this.activeTab.report);
+      const inGrid = (fn) => () => { this.showTab(this.tabOf(t)); g.scroller.focus({ preventScroll: true }); return fn(); };
       return [
         { order: 1, label: l ? `Undo ${l.label}` : u ? `Undo ${u.label}` : 'Undo', key: 'ctrl Z', disabled: !l && !u, action: () => this.undo() },
         { order: 2, label: r ? `Redo ${r.label}` : 'Redo', key: 'ctrl shift Z', disabled: !r, action: () => this.redo() },
-        { order: 10, label: 'Copy', key: 'ctrl C', disabled: !t, action: () => { this.showTab(this.tabOf(t)); SM.ui.toast('In the grid: ctrl/⌘+C copies the selected rows or the cell'); } },
-        { order: 20, label: 'Paste', key: 'ctrl V', disabled: !t, action: () => { this.showTab(this.tabOf(t)); SM.ui.toast('In the grid: click the cell to paste at, then ctrl/⌘+V'); } },
+        { order: 10, label: 'Cut', key: 'ctrl X', disabled: !front, action: inGrid(() => g.cut()) },
+        { order: 20, label: 'Copy', key: 'ctrl C', disabled: !g, action: report ? () => SM.ui.toast('In a report, right-click a table for Copy Table and a graph for Copy Graph') : inGrid(() => g.copy()) },
+        { order: 30, label: 'Copy with Column Names', disabled: !front, action: inGrid(() => g.copy({ names: true })) },
+        { order: 40, label: 'Paste', key: 'ctrl V', disabled: !g, action: inGrid(() => SM.ui.toast(`Press ctrl/⌘+V: the copied cells go in at ${g.place()}`)) },
+        { order: 50, label: 'Clear Cells', key: 'delete', disabled: !front, action: inGrid(() => g.clearCells()) },
+        { order: 60, label: 'Fill Down', key: 'ctrl D', disabled: !front || !g.block, title: 'The first row of the selected cells in the others; one cell takes the cell above it', action: inGrid(() => g.fillDown()) },
         { order: 110, label: 'Select All Rows', disabled: !t, action: () => t.select(Array.from({ length: t.nrows }, (_, i) => i)) },
-        { order: 120, label: 'Deselect All', disabled: !t, action: () => { t.select([]); if (g) { g.colSel.clear(); g.refresh(); this.panels.renderColumns(); } } },
+        { order: 120, label: 'Deselect All', disabled: !t, action: () => { t.select([]); if (g) { g.colSel.clear(); g.refresh(); this.panels.markColumns(); } } },
         { order: 130, label: 'Go to Row…', disabled: !t, action: () => this.goToRow() },
       ];
     }
@@ -886,7 +985,7 @@
         { order: 210, label: 'Add Rows…', disabled: !t, action: () => this.addRowsDialog() },
         { order: 220, label: `Delete ${sel.length || ''} Selected Rows`.replace('  ', ' '), disabled: none, action: () => this.deleteRows() },
         { order: 230, label: 'Move Selected Rows to Top', disabled: none, action: () => { this.record(t, 'Move Rows'); const set = new Set(sel); t._reorder([...sel, ...all.filter((r) => !set.has(r))]); t._changed('data', { moved: true }); } },
-        { order: 240, label: 'Subset of Selected Rows', disabled: none, action: () => this.addTable(t.subset(sel, null, `${t.name} subset`)) },
+        { order: 240, label: 'Subset of Selected Rows', disabled: none, action: () => this.addUnique(t.subset(sel, null, `${t.name} subset`)) },
       ];
     }
 
@@ -919,23 +1018,34 @@
       const one = sel.length === 1 ? sel[0] : null;
       const types = ['continuous', 'ordinal', 'nominal'].map((m) => ({
         label: TYPE_LABEL[m], checked: sel.length > 0 && sel.every((c) => c.modelingType === m), disabled: !sel.length || (m === 'continuous' && sel.some((c) => !c.isNumeric)),
-        action: () => { this.record(t, 'Modeling Type'); sel.forEach((c) => t.setType(c.id, { modelingType: m })); },
+        action: () => { this.recordOutline(t, 'Modeling Type'); sel.forEach((c) => t.setType(c.id, { modelingType: m })); },
       }));
       const items = [
         { order: 10, label: 'New Column…', disabled: !t, action: () => this.newColumn() },
         { order: 20, label: 'Column Info…', disabled: !one, action: () => this.columnInfo(one) },
         { order: 30, label: 'Modeling Type', disabled: !sel.length, submenu: types },
-        { order: 40, label: one && one.role === 'label' ? 'Unlabel' : 'Label', disabled: !one, action: () => { const on = one.role !== 'label'; for (const c of t.columns) if (c.role === 'label') c.role = null; if (on) one.role = 'label'; t._changed('schema', { label: one.id }); } },
+        { order: 40, label: one && one.role === 'label' ? 'Unlabel' : 'Label', disabled: !one, action: () => { this.recordOutline(t, one.role === 'label' ? 'Unlabel' : 'Label'); const on = one.role !== 'label'; for (const c of t.columns) if (c.role === 'label') c.role = null; if (on) one.role = 'label'; t._changed('schema', { label: one.id }); } },
         { order: 50, label: 'Reorder Columns', disabled: !t, submenu: () => [
-          { label: 'Move Selected to First', disabled: !sel.length, action: () => sel.slice().reverse().forEach((c) => t.moveColumn(c.id, 0)) },
-          { label: 'Move Selected to Last', disabled: !sel.length, action: () => sel.forEach((c) => t.moveColumn(c.id, t.columns.length)) },
-          { label: 'Reverse Order', action: () => { t.columns.reverse(); t._changed('schema', { reordered: true }); } },
-          { label: 'Sort by Name', action: () => { t.columns.sort((a, b) => SM.table.collator.compare(a.name, b.name)); t._changed('schema', { reordered: true }); } },
-          { label: 'Sort by Modeling Type', action: () => { const o = { continuous: 0, ordinal: 1, nominal: 2 }; t.columns.sort((a, b) => o[a.modelingType] - o[b.modelingType]); t._changed('schema', { reordered: true }); } },
+          { label: 'Move Selected to First', disabled: !sel.length, action: () => this.reorder(t, 'Reorder Columns', () => t.moveColumns(sel, t.columns[0])) },
+          { label: 'Move Selected to Last', disabled: !sel.length, action: () => this.reorder(t, 'Reorder Columns', () => t.moveColumns(sel)) },
+          { label: 'Reverse Order', action: () => this.reorder(t, 'Reorder Columns', () => t.orderColumns(t.columns.slice().reverse())) },
+          { label: 'Sort by Name', action: () => this.reorder(t, 'Reorder Columns', () => t.orderColumns(t.columns.slice().sort((a, b) => SM.table.collator.compare(a.name, b.name)))) },
+          { label: 'Sort by Modeling Type', action: () => { const o = { continuous: 0, ordinal: 1, nominal: 2 }; this.reorder(t, 'Reorder Columns', () => t.orderColumns(t.columns.slice().sort((a, b) => o[a.modelingType] - o[b.modelingType]))); } },
         ] },
+        { order: 55, label: 'Column Width', disabled: !t || !t.columns.length, submenu: () => this.widthItems(sel) },
         { order: 60, label: `Delete ${sel.length > 1 ? `${sel.length} Columns` : 'Column'}`, disabled: !sel.length, action: () => this.deleteColumns(sel) },
       ];
       return items;
+    }
+
+    // The widths of these columns in the grid, or of all when there are none.
+    widthItems(cols) {
+      const t = this.current, g = this.grid, list = cols.length ? cols : t.columns;
+      const inGrid = (fn) => () => { this.showTab(this.tabOf(t)); return fn(); };
+      return [
+        { label: 'Fit to Contents', title: 'As wide as the widest cell, or the name', action: inGrid(() => g.fit(list)) },
+        { label: 'Automatic', checked: list.every((c) => !c.width), title: 'By the contents, up to a limit; a width set by hand is let go', action: inGrid(() => g.autoWidth(list)) },
+      ];
     }
 
     columnMenu(c) {
@@ -947,8 +1057,9 @@
       return [
         { head: c.name },
         { label: 'Column Info…', action: () => this.columnInfo(c) },
-        { label: 'Modeling Type', submenu: () => ['continuous', 'ordinal', 'nominal'].map((m) => ({ label: TYPE_LABEL[m], checked: c.modelingType === m, disabled: m === 'continuous' && !c.isNumeric, action: () => { this.record(t, 'Modeling Type'); t.setType(c.id, { modelingType: m }); } })) },
+        { label: 'Modeling Type', submenu: () => ['continuous', 'ordinal', 'nominal'].map((m) => ({ label: TYPE_LABEL[m], checked: c.modelingType === m, disabled: m === 'continuous' && !c.isNumeric, action: () => { this.recordOutline(t, 'Modeling Type'); t.setType(c.id, { modelingType: m }); } })) },
         { label: 'Sort', submenu: sorts },
+        { label: 'Column Width', submenu: () => this.widthItems(this.selectedColumns().length ? this.selectedColumns() : [c]) },
         ...extra,
         { separator: true },
         { label: 'Insert Column Before', action: () => this.newColumn(t.colIndex(c)) },
@@ -959,8 +1070,9 @@
     tableMenu() {
       const t = this.current;
       return [
-        { label: 'Rename Table…', disabled: !t, action: async () => { const v = await SM.ui.form({ title: 'Rename Table', fields: [{ key: 'name', label: 'Name', value: t.name, help: 'The name on the table\'s tab, in the Table panel and in the titles of its reports, which are renamed with it. Saved files are named after it.' }] }); if (v && v.name.trim()) this.renameTable(t, v.name.trim()); } },
-        { label: 'Table Notes…', disabled: !t, action: async () => { const v = await SM.ui.form({ title: 'Table Notes', fields: [{ key: 'notes', label: 'Notes', type: 'textarea', value: t.notes, help: 'Free text kept with the table, such as what the rows are and what the columns mean. The Table panel shows its beginning; Save Table and Save Project keep it.' }, { key: 'source', label: 'Source', value: t.source, full: true, help: 'Where the table came from: the file it was read from, or a dataset\'s origin and copyright note. Shown in the Table panel and kept with the table.' }] }); if (v) { t.notes = v.notes; t.source = v.source; this.panels.renderTable(); } } },
+        { label: 'Rename Table…', disabled: !t, action: async () => { const v = await SM.ui.form({ title: 'Rename Table', fields: [{ key: 'name', label: 'Name', value: t.name, help: 'The name on the table\'s tab, in the Table panel and in the titles of its reports, which are renamed with it. Saved files are named after it.' }] }); if (v && v.name.trim() && v.name.trim() !== t.name) { this.recordOutline(t, 'Rename Table'); this.renameTable(t, v.name.trim()); } } },
+        { label: 'Table Notes…', disabled: !t, action: async () => { const v = await SM.ui.form({ title: 'Table Notes', fields: [{ key: 'notes', label: 'Notes', type: 'textarea', value: t.notes, help: 'Free text kept with the table, such as what the rows are and what the columns mean. The Table panel shows its beginning; Save Table and Save Project keep it.' }, { key: 'source', label: 'Source', value: t.source, full: true, help: 'Where the table came from: the file it was read from, or a dataset\'s origin and copyright note. Shown in the Table panel and kept with the table.' }] }); if (v && (v.notes !== t.notes || v.source !== t.source)) { this.record(t, 'Table Notes'); t.notes = v.notes; t.source = v.source; this.panels.renderTable(); } } },
+        { label: 'Read the File Again…', disabled: !t || !SM.importer.can(t), title: 'The file this table was opened from, read again as it is now, with every choice of how', action: () => SM.importer.again(this, t) },
         { separator: true },
         { label: 'Save Table (.json)', disabled: !t, action: () => this.exportTable('json') },
         { label: 'Export CSV', disabled: !t, action: () => this.exportTable('csv') },
@@ -1030,7 +1142,49 @@
       mtype.value = c.modelingType;
       const fkind = el('select', null, ...[['best', 'Best'], ['fixed', 'Fixed decimals'], ['percent', 'Percent'], ['date', 'Date (yyyy-mm-dd)'], ['datetime', 'Date and time']].map(([v, l]) => el('option', { value: v, text: l })));
       fkind.value = (c.format && c.format.kind) || 'best';
-      const digits = el('input', { type: 'text', inputmode: 'numeric', size: 4, value: c.format && c.format.digits != null ? String(c.format.digits) : '2' });
+      const digits = el('input', { type: 'text', inputmode: 'numeric', size: 4, 'aria-label': 'Decimals', value: c.format && c.format.digits != null ? String(c.format.digits) : '2' });
+      // Another data type: what becomes of the cells, before it is done. A
+      // text that can be read in two ways (01/02/2025; 1,234) is asked about.
+      const typeSays = el('span', { role: 'status' }), typeAsk = el('select', { 'aria-label': 'How the texts are read', hidden: true });
+      const typeNote = el('div', { class: 'sm-ob-note sm-typenote', hidden: true }, typeSays, typeAsk);
+      const was = { mtype: c.modelingType, fkind: (c.format && c.format.kind) || 'best' };
+      let reading = null;                 // how the texts are read: SM.table.numbersOf
+      const wayOf = (r) => (r && typeAsk.value ? (typeAsk.dataset.of === 'dates' ? { dates: typeAsk.value } : { decimal: typeAsk.value }) : {});
+      const readTexts = () => {
+        const texts = t.storedValues(c);
+        const way = wayOf(reading);
+        reading = SM.table.numbersOf(texts, way);
+        if (reading.either) {
+          const { either, of, sample } = reading;
+          typeAsk.dataset.of = of;
+          typeAsk.replaceChildren(el('option', { value: '', text: 'Choose…' }), ...either.map((k) => el('option', { value: k, text: of === 'dates' ? SM.readText.DATE_WORD[k] : `${SM.readText.number(sample, k)}` })));
+          typeAsk.hidden = false;
+          typeSays.textContent = of === 'dates' ? `${sample} can be read in two ways. The order of the dates:` : `${sample} can be read in two ways. It is:`;
+          return;
+        }
+        const dated = !!(reading.format && /date/.test(reading.format.kind));
+        const n = reading.values.reduce((k, x) => k + (Number.isNaN(x) ? 0 : 1), 0);
+        const lost = [...new Set(texts.filter((s, i) => !SM.table.isMissing(s) && Number.isNaN(reading.values[i])))];
+        const any = texts.filter((s) => !SM.table.isMissing(s)).length;
+        typeSays.textContent = !n ? 'No cell holds a number or a date: all of the column becomes missing.'
+          : `${n} of ${any} cells ${dated ? 'are dates' : 'are numbers'}${lost.length ? `; the others become missing: ${lost.slice(0, 4).join(', ')}${lost.length > 4 ? ', …' : ''}` : ''}.`;
+        fkind.value = reading.format ? reading.format.kind : 'best';
+      };
+      dtype.addEventListener('change', () => {
+        const numeric = dtype.value === 'numeric', other = dtype.value !== c.dataType;
+        reading = null;
+        typeAsk.hidden = true;
+        typeAsk.replaceChildren();
+        typeNote.hidden = !other;
+        typeSays.textContent = '';
+        msg.textContent = '';
+        fkind.value = other ? 'best' : was.fkind;
+        // (numbers are mostly measurements, texts never are; to be changed just below)
+        mtype.value = !other ? was.mtype : numeric ? (was.mtype === 'nominal' ? 'continuous' : was.mtype) : (mtype.value === 'continuous' ? 'nominal' : mtype.value);
+        if (other && numeric) readTexts();
+        else if (other) { typeSays.textContent = /date/.test(was.fkind) ? 'The dates become texts as they are shown.' : ''; typeNote.hidden = !typeSays.textContent; }
+      });
+      typeAsk.addEventListener('change', () => { if (typeAsk.value) { msg.textContent = ''; readTexts(); } });
       const notes = el('textarea', { rows: 3 });
       notes.value = c.notes || '';
       const isLabel = el('input', { type: 'checkbox' });
@@ -1043,11 +1197,18 @@
       const orderList = el('ul', { class: 'sm-role-list sm-orderlist', role: 'listbox', 'aria-label': 'Value order' });
       let orderSel = -1;
       const renderOrder = () => {
-        orderList.replaceChildren(...order.slice(0, 200).map((v, i) => { const li = el('li', { role: 'option', text: SM.grid.cellText(c, v), 'aria-selected': String(i === orderSel) }); if (i === orderSel) li.classList.add('is-selected'); li.addEventListener('click', () => { orderSel = i; renderOrder(); }); return li; }));
+        orderList.replaceChildren(...order.slice(0, 200).map((v, i) => { const li = el('li', { role: 'option', text: SM.grid.cellText(c, v), 'aria-selected': String(i === orderSel) }); if (i === orderSel) li.classList.add('is-selected'); li.addEventListener('click', () => { orderSel = orderMark.at = i; renderOrder(); }); return li; }));
         if (order.length > 200) orderList.append(el('li', { text: `… ${order.length - 200} more` }));
+        orderKeys.show();
       };
+      // one level at a time; alt with an arrow moves it, as the buttons do
+      const orderMark = { anchor: null, at: null };
+      const orderKeys = SM.ui.listbox(orderList, {
+        ids: () => order.slice(0, 200).map((_, i) => i), sel: () => new Set(orderSel < 0 ? [] : [orderSel]), item: (i) => orderList.children[i], mark: orderMark,
+        changed: () => { orderSel = orderMark.at; renderOrder(); }, move: (by) => mv(by),
+      });
+      const mv = (d) => { if (orderSel < 0) return; const j = orderSel + d; if (j < 0 || j >= order.length) return; [order[orderSel], order[j]] = [order[j], order[orderSel]]; orderSel = orderMark.at = j; renderOrder(); };
       renderOrder();
-      const mv = (d) => { if (orderSel < 0) return; const j = orderSel + d; if (j < 0 || j >= order.length) return; [order[orderSel], order[j]] = [order[j], order[orderSel]]; orderSel = j; renderOrder(); };
       const ob = (label, fn) => { const b = el('button', { type: 'button', class: 'sm-btn small', text: label }); b.addEventListener('click', fn); return b; };
       const orderBox = el('div', { class: 'sm-orderbox' }, orderList, el('div', { class: 'sm-orderbtns' },
         ob('Move Up', () => mv(-1)), ob('Move Down', () => mv(1)), ob('Reverse', () => { order.reverse(); renderOrder(); }), ob('Sort', () => { order = SM.table.sortLevels(order, c.isNumeric); renderOrder(); })));
@@ -1057,11 +1218,11 @@
       const props = SM.colprops ? SM.colprops.editors(t, c) : null;
       const grid = el('div', { class: 'sm-form' },
         el('label', { for: name.id, text: 'Column name' }), name,
-        el('label', { text: 'Data type' }), dtype,
+        el('label', { text: 'Data type' }), dtype, typeNote,
         el('label', { text: 'Modeling type' }), mtype,
         el('label', { text: 'Format' }), el('div', { class: 'sm-inline' }, fkind, el('span', { text: 'decimals' }), digits),
         el('label', { text: 'Label column' }), el('label', { class: 'sm-inline' }, isLabel, 'Use the values as row labels in graphs'),
-        el('label', { text: 'Value order' }), c.isCategorical || order.length <= 60 ? orderBox : el('span', { class: 'sm-ob-note', text: `${order.length} distinct values; the order applies to ordinal and nominal columns` }),
+        el('span', { text: 'Value order' }), c.isCategorical || order.length <= 60 ? orderBox : el('span', { class: 'sm-ob-note', text: `${order.length} distinct values; the order applies to ordinal and nominal columns` }),
         c.isNumeric ? el('label', { text: 'Spec Limits' }) : null, c.isNumeric ? el('div', { class: 'sm-inline' }, lsl, target, usl) : null,
         ...(props ? props.nodes : []),
         el('label', { text: 'Notes' }), notes,
@@ -1076,8 +1237,10 @@
             const perr = props ? props.check() : null;
             if (perr) { msg.textContent = perr; return false; }
             if (dtype.value === 'character' && mtype.value === 'continuous') { msg.textContent = 'A character column is nominal or ordinal.'; return false; }
+            if (reading && reading.either) { msg.textContent = 'Choose how the texts are read, under Data type.'; typeAsk.focus(); return false; }
             this.record(t, 'Column Info');
-            if (dtype.value !== c.dataType) t.setType(c.id, { dataType: dtype.value, modelingType: mtype.value });
+            const retyped = dtype.value !== c.dataType;
+            if (retyped) t.setType(c.id, { dataType: dtype.value, modelingType: mtype.value, ...wayOf(reading) });
             else if (mtype.value !== c.modelingType) t.setType(c.id, { modelingType: mtype.value });
             if (props) props.apply();
             const d = Number(digits.value);
@@ -1090,8 +1253,9 @@
             }
             if (isLabel.checked && c.role !== 'label') { for (const x of t.columns) if (x.role === 'label') x.role = null; c.role = 'label'; }
             else if (!isLabel.checked && c.role === 'label') c.role = null;
+            // (the order is the old type's values when that was changed)
             const lv = t.levels(c);
-            if (order.length && order.join('\u0001') !== lv.join('\u0001')) c.valueOrder = order.slice();
+            if (!retyped && order.length && order.join('\u0001') !== lv.join('\u0001')) c.valueOrder = order.slice();
             if (name.value.trim() && name.value.trim() !== c.name) t.renameColumn(c.id, name.value.trim());
             else t._changed('schema', { info: c.id });
             return true;
@@ -1200,11 +1364,8 @@
       if (!v || !(v.row >= 1)) return;
       const r = Math.min(t.nrows, Math.round(v.row)) - 1;
       this.showTab(this.tabOf(t));
-      const g = this.grid;
-      g.cursor.row = r;
-      g._reveal();
-      g.refresh();
       t.select([r]);
+      this.grid.goTo(r, this.grid.cursor.col);
     }
 
     async addRowsDialog() {
@@ -1214,8 +1375,9 @@
       if (!v || !(v.n >= 1)) return;
       const sel = t.selectedRows();
       const at = v.where === 'start' ? 0 : v.where === 'after' && sel.length ? sel[0] + 1 : t.nrows;
-      this.record(t, 'Add Rows');
-      t.addRows(Math.min(100000, Math.round(v.n)), at);
+      const n = Math.min(100000, Math.round(v.n));
+      this.recordRows(t, 'Add Rows', at, n);
+      t.addRows(n, at);
     }
 
     deleteRows() {
@@ -1326,7 +1488,7 @@
         el('h2', { text: 'Statistics in the browser, with statsmodels' }),
         el('p', { text: 'Open a table, choose an analysis from the Analyze or Graph menu, cast columns into roles, and read the report. Each report is live: select points and the rows light up everywhere; exclude rows and redo; open the red triangles for more. Under every result is the Python that computes it: edit it and run it where it is, or take it to a notebook (Python > New Notebook), where the open tables are at hand. Python > JSL to Python turns a JMP script into Python.' }),
         el('div', { class: 'sm-homebtns' }, openBtn, webBtn, dsBtn, newBtn, clipBtn, nbBtn, jslBtn),
-        el('p', { class: 'sm-ob-note', text: 'CSV, tab-separated text, Excel (.xlsx), Stata (.dta), SAS (.sas7bdat, .xpt), JMP (.jmp), HDF5 (.h5, .hdf5; netCDF-4 .nc too), MATLAB (.mat) and this page\'s JSON tables open by drop or by File > Open, and so do notebooks (.ipynb, .py) and JSL scripts (.jsl). Cells copied in a spreadsheet become a table by a paste on this page (ctrl/⌘+V). Nothing is uploaded: the data stay in this browser.' }),
+        el('p', { class: 'sm-ob-note', text: 'CSV, tab-separated text, Excel (.xlsx, .xls, .xlsb), OpenDocument (.ods), SPSS (.sav, .zsav), Stata (.dta), SAS (.sas7bdat, .xpt), JMP (.jmp), Parquet and Arrow (.parquet, .feather, .arrow), HDF5 (.h5, .hdf5; netCDF-4 .nc too), MATLAB (.mat), the tables of a saved web page (.html) and this page\'s JSON tables open by drop or by File > Open, and so do notebooks (.ipynb, .py) and JSL scripts (.jsl). Cells copied in a spreadsheet become a table by a paste on this page (ctrl/⌘+V). Nothing is uploaded: the data stay in this browser.' }),
         // the files opened lately (smui-recent.js), and the work of earlier
         // visits, kept in this browser (smui-session.js)
         ...(SM.recent ? [SM.recent.homeBox(this)].filter(Boolean) : []),
@@ -1433,7 +1595,7 @@
         KvotInfo.setup({ topics: { ...(SM.help ? SM.help.topics : {}), ...topics, ...pendingTopics }, morePrefix: 'Read more in Help: ', onMore: (more) => this.showHelp(more && more.id ? more.id.replace(/^help-/, '') : null) });
         topicsReady = true;
       }
-      this.on('columnselection', () => this.panels.renderColumns());
+      this.on('columnselection', () => this.panels.markColumns());
       SM.engine.on('status', () => { this._engineStatus(); if (SM.engine.state === 'ready' || SM.engine.state === 'error') this._renderHome(); });
       SM.engine.on('busy', (n) => {
         this.engineEl.dataset.busy = n > 0 ? '1' : '0';

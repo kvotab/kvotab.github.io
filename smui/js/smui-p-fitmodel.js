@@ -166,8 +166,9 @@
         if (sel.has(i)) li.classList.add('is-selected');
         list.append(li);
       });
+      keys.show();
     };
-    const mark = { anchor: null };
+    const mark = { anchor: null, at: null };
     list.addEventListener('click', (ev) => {
       const li = ev.target.closest('li');
       if (!li) return;
@@ -176,7 +177,12 @@
       renderList();
     });
     list.addEventListener('dblclick', (ev) => { const li = ev.target.closest('li'); if (!li) return; effects.splice(+li.dataset.i, 1); sel.clear(); renderList(); });
-    list.addEventListener('keydown', (ev) => { if ((ev.key === 'Delete' || ev.key === 'Backspace') && sel.size) { ev.preventDefault(); removeSel(); } });
+    // (an effect is known by its place in the list: moved, the selection goes along)
+    const keys = SM.ui.listbox(list, {
+      ids: () => effects.map((_, k) => k), sel: () => sel, item: (i) => list.children[i], mark, changed: () => renderList(),
+      remove: () => { effects = effects.filter((_, i) => !sel.has(i)); sel.clear(); renderList(); },
+      move: (by) => { const was = effects, on = new Set([...sel].map((i) => was[i])), at = was[mark.at]; effects = SM.util.shifted(was, (e) => on.has(e), by); sel.clear(); effects.forEach((e, i) => { if (on.has(e)) sel.add(i); }); mark.at = mark.anchor = effects.indexOf(at); renderList(); },
+    });
     const add = (list2) => {
       let n = 0;
       for (const e of list2) if (!effects.some((x) => effectKey(x) === effectKey(e))) { effects.push(e); n++; }
@@ -2768,7 +2774,8 @@
       kicker: 'Fit Model', title: 'Construct Model Effects',
       lead: 'The effects of the model. Select columns in the list of columns, then:',
       sections: [{ choices: [['Add', 'each selected column as a main effect'], ['Cross', 'the selected columns crossed together, or with the selected effects (a column with itself: its square)'], ['Nest', 'the selected effects nested in the selected columns: B[A]'], ['Macros', 'Full Factorial (every crossing), Factorial to Degree, Factorial Sorted (by degree), Response Surface (main effects, crossings, squares), Polynomial to Degree'], ['Degree', 'the degree of Factorial to Degree and Polynomial to Degree'], ['Attributes', 'Random Effect: the effect\'s levels are a random sample (a variance component)'], ['Remove', 'the selected effects (or double click one)'], ['No Intercept', 'fit without the constant term']] },
-        { heading: 'Dragging', text: 'Columns dragged onto the list of effects, from the list of columns or from a role, go in as main effects (from a role they leave it; dropped on an effect, one takes that effect\'s place). An effect in the list can be dragged too: up or down the list to change the order, a main effect onto a role to move its column there, and anywhere else in the dialog, such as the list of columns, to take it out of the model. A drag cancelled with Escape changes nothing.' }],
+        { heading: 'Dragging', text: 'Columns dragged onto the list of effects, from the list of columns or from a role, go in as main effects (from a role they leave it; dropped on an effect, one takes that effect\'s place). An effect in the list can be dragged too: up or down the list to change the order, a main effect onto a role to move its column there, and anywhere else in the dialog, such as the list of columns, to take it out of the model. A drag cancelled with Escape changes nothing.' },
+        { heading: 'By the keyboard', text: 'In the list of effects the arrows select, shift all between, ctrl/⌘ with an arrow and then Space one more; Delete removes the selected effects, and alt+up or down moves them along the list.' }],
       more: MORE,
     },
     'p:fitmodel:personality': {

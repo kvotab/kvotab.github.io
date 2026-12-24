@@ -74,6 +74,8 @@ def num(s):
 
 # An item of an outline's red triangle: path is the labels down the submenus;
 # wait: wait for the report to run again; which: the n-th outline so titled.
+# (Each label is looked for in the menu of its own level, not in the last one:
+# see page.away in cdp.py.)
 PICK = '''
 (async (title, path, wait, which) => {
   const rep = SM.app.reports[SM.app.reports.length - 1];
@@ -84,8 +86,7 @@ PICK = '''
   await new Promise(r => setTimeout(r, 60));
   let done = null;
   for (let i = 0; i < path.length; i++) {
-    const menus = [...document.querySelectorAll('.sm-menu')];
-    const m = menus[menus.length - 1];
+    const m = document.querySelectorAll('.sm-menu')[i];
     const b = [...m.querySelectorAll('button')].find(x => x.querySelector('.sm-label').textContent === path[i]);
     if (!b) throw new Error('no item ' + path[i] + ' in ' + [...m.querySelectorAll('.sm-label')].map(x => x.textContent).join(' | '));
     if (i === path.length - 1 && wait) done = new Promise(res => rep.on('done', res));
@@ -135,16 +136,17 @@ TRIANGLES = '''
     try {
       btn.click();
       await new Promise(r => setTimeout(r, 20));
-      const menus = [...document.querySelectorAll('.sm-menu')];
-      const top = menus[menus.length - 1];
+      const top = document.querySelector('.sm-menu');
       if (!top) { errors.push('no menu'); continue; }
       const bs = [...top.querySelectorAll('button')];
       items += bs.length;
-      for (const b of bs.filter(x => x.classList.contains('sm-sub'))) {
+      // (one that is greyed out stays shut)
+      for (const b of bs.filter(x => x.classList.contains('sm-sub') && !x.disabled)) {
         b.click();
         await new Promise(r => setTimeout(r, 20));
-        const all = [...document.querySelectorAll('.sm-menu')];
-        subs += all[all.length - 1].querySelectorAll('button').length;
+        const sub = document.querySelectorAll('.sm-menu')[1];
+        if (sub) subs += sub.querySelectorAll('button').length;
+        else errors.push('no submenu at ' + b.querySelector('.sm-label').textContent);
       }
     } catch (e) { errors.push(String(e)); }
     SM.ui.closeMenus(0);
@@ -207,8 +209,7 @@ CONTEXT = '''
   const rep = SM.app.reports[SM.app.reports.length - 1];
   (%s)(caption, text, 'context');
   await new Promise(r => setTimeout(r, 60));
-  const menus = [...document.querySelectorAll('.sm-menu')];
-  const m = menus[menus.length - 1];
+  const m = document.querySelector('.sm-menu');
   const b = [...m.querySelectorAll('button')].find(x => x.querySelector('.sm-label').textContent === label);
   if (!b) throw new Error('no item ' + label + ' in ' + [...m.querySelectorAll('.sm-label')].map(x => x.textContent).join(' | '));
   const done = new Promise(res => rep.on('done', res));
@@ -272,9 +273,8 @@ INFO = r'''
     if (!head) throw new Error('no outline ' + title);
     head.querySelector('.sm-ob-menu').click();
     await wait(60);
-    for (const label of path) {
-      const menus = [...document.querySelectorAll('.sm-menu')];
-      const b = [...menus[menus.length - 1].querySelectorAll('button')].find(x => x.querySelector('.sm-label') && x.querySelector('.sm-label').textContent === label);
+    for (const [level, label] of path.entries()) {
+      const b = [...document.querySelectorAll('.sm-menu')[level].querySelectorAll('button')].find(x => x.querySelector('.sm-label') && x.querySelector('.sm-label').textContent === label);
       if (!b) throw new Error('no item ' + label);
       b.click();
       await wait(80);
@@ -354,7 +354,7 @@ async def form_help(page, opener, fields, name):
     f = await page.ev(info_js('dialog', opener))
     got = dict((f.get('sections') or {}).get('Fields', [])) if isinstance(f, dict) else {}
     check(f'{name}: the form\'s (i) lists its fields, each with its help', [(x, len(got.get(x, '')) > 30) for x in fields], [(x, True) for x in fields])
-    check('... and every (i) has a topic while it is open', f.get('noTopic') if isinstance(f, dict) else f, [])
+    check('... and every (i) has a topic while it is open', f.get('noTopic', f) if isinstance(f, dict) else f, [])
     return f
 
 
@@ -439,8 +439,9 @@ async def count_bars(page, eng):
     # Table leave them out, Bootstrap on a bar takes Count; the row menu's Copy
     # Table and the heading's Make into Data Table leave them out too
     r = await page.ev('''(async () => {%s
+      // (a table is copied as a text and as a table: the text of it)
       let copied = [];
-      Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async (t) => { copied.push(t); } });
+      Object.defineProperty(navigator.clipboard, 'write', { configurable: true, value: async (items) => { for (const it of items) copied.push(await (await it.getType('text/plain')).text()); } });
       const bh = () => ths()[2];
       const top = await menu(bh(), ['Columns']);
       const sort = await menu(bh(), ['Sort by Column…']);
@@ -450,7 +451,7 @@ async def count_bars(page, eng):
       const on = { heads: ths().map(th => th.textContent), rows: read() };
       await menu(bh(), ['Copy Table']);
       await menu([...tbl.tBodies[0].rows].find(tr => tr.cells[0].textContent === 'kettle').cells[0], ['Copy Table']);
-      delete navigator.clipboard.writeText;
+      delete navigator.clipboard.write;
       rep.table.select([]);
       const n0 = SM.app.tables.length;
       await menu(bh(), ['Make into Data Table']);
@@ -1000,6 +1001,7 @@ async def main():
     await asyncio.sleep(0.8)
     await page.ev('(async () => { const rep = SM.app.reports.find(r => r.platform.id === "text" && r.table.name === "Service comments"); SM.app.showTab(SM.app.tabOf(rep)); const d = new Promise(res => rep.on("done", res)); rep.run(); await d; })()')
     await asyncio.sleep(1.0)
+    await page.drawn('SM.app.reports.find(r => r.platform.id === "text" && r.table.name === "Service comments")', 1)
     r = await page.ev('''(() => {
       const rep = SM.app.reports.find(r => r.platform.id === "text" && r.table.name === "Service comments");
       const body = rep.body.getBoundingClientRect();
@@ -1225,6 +1227,7 @@ SELECTED = f'{NEW}.table.selectedRows()'
 
 async def real_click(page, pos):
     await page.click(pos['x'], pos['y'])
+    await page.away()
     await asyncio.sleep(0.35)
     return await page.ev(SELECTED)
 
@@ -1282,6 +1285,7 @@ async def new_analyses(page):
     check('... the clusters colour the term SVD plot (the palette by cluster)', col['c'], [col['pal'][c % 12] for c in CT['labels']])
     check('... cut where the joining distance jumps most', await page.ev(f'{NEW}.body.querySelector(".sm-tx-controls .sm-tx-hint").textContent'), f'{CT["default_k"]} cluster{"s" if CT["default_k"] > 1 else ""}')
     await page.click(**{k: v for k, v in (await page.ev(at_js('Cluster Terms', 'button', '+'))).items()})
+    await page.away()
     await asyncio.sleep(0.3)
     await settle_new(page)
     st = await page.ev(STATE_NEW)

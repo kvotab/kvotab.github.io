@@ -48,6 +48,9 @@
 .smt-flabel { min-width: 150px; color: var(--text-primary); }
 .smt-form select, .smt-form input[type="text"] { padding: 3px 6px; border: 1px solid var(--border-color); border-radius: 3px; background: var(--input-bg); color: var(--text-primary); font: inherit; max-width: 100%; }
 .smt-check { display: inline-flex; align-items: center; gap: 6px; margin-right: 14px; }
+.smt-check:has(input:disabled) { color: var(--text-muted); }
+/* a field as wide as the dialog leaves it, for what is long */
+.smt-form input.smt-wide { flex: 1 1 180px; min-width: 0; }
 .smt-tablelist { display: flex; flex-direction: column; gap: 3px; max-height: 180px; overflow-y: auto; padding: 4px 8px; border: 1px solid var(--border-color); border-radius: 3px; background: var(--bg-primary); }
 .smt-pairbox { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .smt-pairbox select { max-width: 180px; }

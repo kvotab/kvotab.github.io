@@ -7,7 +7,8 @@
      Columns  every column with its modeling type; click the icon to change
               the type, click a name to select the column, drag names to
               reorder them or onto a launch dialog's role, right click for
-              the column menu, double click for Column Info
+              the column menu, double click for Column Info; the same by
+              the keyboard, but for the drag onto a role
      Rows     how many rows are selected, excluded, hidden and labeled;
               click a line to select those rows
    ========================================================================== */
@@ -36,7 +37,9 @@
       this.colCount = el('span', { class: 'sm-count' });
       this.colFilter = el('input', { type: 'search', class: 'sm-colfilter', placeholder: 'Filter', 'aria-label': 'Filter columns' });
       this.colFilter.addEventListener('input', () => this.renderColumns());
-      this.colList = el('ul', { class: 'sm-collist', role: 'listbox', 'aria-label': 'Columns', 'aria-multiselectable': 'true' });
+      this.colList = el('ul', { class: 'sm-collist', role: 'listbox', 'aria-label': 'Columns', 'aria-multiselectable': 'true', tabindex: '0' });
+      this.colItems = new Map();                       // a column's id -> its item
+      this.colMark = { anchor: null, at: null };       // where a range by shift begins, and where the keyboard is
       const cmenu = el('button', { type: 'button', class: 'sm-ob-menu', 'aria-label': 'Columns options', 'aria-haspopup': 'menu' }, redTriangle());
       cmenu.addEventListener('click', () => SM.ui.menu(app.colsMenuItems(), cmenu, { returnFocus: cmenu }));
       this.pCols = el('div', { class: 'sm-panel sm-panel-cols' },
@@ -63,22 +66,11 @@
       const t = this.table;
       const df = t && t.dataFilter;
       this.pFilter.hidden = !df;
-      if (!df) { this.pFilter.replaceChildren(); return; }
+      if (!df) { SM.report.renderFilter(this.pFilter); return; }
       const all = () => Array.from({ length: t.nrows }, (_, i) => i);
-      const apply = () => {
-        const active = SM.report.filterActive(df.entries);
-        const match = active ? new Set(SM.report.filterRows(t, df.entries, all())) : null;
-        if (df.select) t.select(active ? [...match] : []);
-        const set = (flag, on) => {
-          if (!on) return;
-          for (let i = 0; i < t.nrows; i++) { const bit = SM.table.STATE_BIT[flag]; if (active && !match.has(i)) t.state[i] |= bit; else t.state[i] &= ~bit; }
-          t.emit('rowstate', { kind: flag });
-        };
-        set('hidden', df.show);
-        set('excluded', df.include);
-      };
+      const apply = () => this._applyDataFilter();
       const mode = (key, label) => {
-        const i = el('input', { type: 'checkbox' });
+        const i = el('input', { type: 'checkbox', dataset: { at: `mode:${key}` } });
         i.checked = !!df[key];
         i.addEventListener('change', () => {
           df[key] = i.checked;
@@ -98,18 +90,55 @@
       });
     }
 
+    _applyDataFilter() {
+      const t = this.table, df = t.dataFilter;
+      const active = SM.report.filterActive(df.entries);
+      const match = active ? new Set(SM.report.filterRows(t, df.entries, Array.from({ length: t.nrows }, (_, i) => i))) : null;
+      if (df.select) t.select(active ? [...match] : []);
+      const set = (flag, on) => {
+        if (!on) return;
+        for (let i = 0; i < t.nrows; i++) { const bit = SM.table.STATE_BIT[flag]; if (active && !match.has(i)) t.state[i] |= bit; else t.state[i] &= ~bit; }
+        t.emit('rowstate', { kind: flag });
+      };
+      set('hidden', df.show);
+      set('excluded', df.include);
+    }
+
+    /* The table has changed: the filter has its columns, levels and counts as
+       they are now. Which rows it selects, hides and excludes is worked out
+       again when the filter itself changes, and so when a column that it
+       filters by is deleted. (Undo brings that column back, the condition on
+       it, and the rows as they were.) */
+    _filterFollows(e) {
+      if (!this.table.dataFilter || (e && e.added)) return;
+      clearTimeout(this.following);
+      // (a million rows take a tenth of a second to count: not between one cell typed and the next)
+      if (this.table.nrows > 2e5) this.following = setTimeout(() => this._follow(), 300);
+      else this._follow();
+    }
+
+    _follow() {
+      clearTimeout(this.following);
+      this.following = null;
+      const df = this.table && this.table.dataFilter;
+      const said = df ? df.entries.filter((x) => SM.report.filterActive([x])) : [];
+      this.renderDataFilter();
+      if (said.some((x) => !df.entries.includes(x))) this._applyDataFilter();
+    }
+
     setTable(t) {
+      if (this.following) this._follow();            // (the table that is left: what its last change has still to do)
       if (this.off) this.off.forEach((f) => f());
       this.table = t;
       this.off = t ? [
         t.on('schema', () => { this.renderColumns(); this.renderTable(); }),
-        t.on('data', () => { this.renderTable(); this.renderRows(); }),
+        t.on('data', (e) => { this.renderTable(); this.renderRows(); this._filterFollows(e); }),
         t.on('rowstate', () => this.renderRows()),
       ] : null;
       this.renderTable();
       this.renderColumns();
       this.renderRows();
-      this.renderDataFilter();
+      this._follow();                                // (it may have changed while another was in front)
     }
 
     renderTable() {
@@ -120,9 +149,9 @@
       const t = this.table;
       this.meta.replaceChildren();
       if (!t) return;
-      this.meta.append(el('div', { text: `${t.nrows} rows, ${t.columns.length} columns` }));
+      this.meta.append(el('div', { text: `${t.nrows} row${t.nrows === 1 ? '' : 's'}, ${t.columns.length} column${t.columns.length === 1 ? '' : 's'}` }));
       if (t.source) this.meta.append(el('div', { text: t.source }));
-      if (t.notes) this.meta.append(el('div', { text: t.notes.length > 180 ? `${t.notes.slice(0, 180)}…` : t.notes, title: t.notes }));
+      if (t.notes) this.meta.append(el('div', { class: 'sm-tablenotes', text: t.notes.length > 180 ? `${t.notes.slice(0, 180)}…` : t.notes, title: t.notes }));
       // the table's scripts, as JMP lists them: a click runs one (smui-scripts.js)
       const scripts = SM.scripts ? SM.scripts.list(t) : null;
       if (scripts) this.meta.append(scripts);
@@ -131,29 +160,47 @@
     renderColumns() {
       const t = this.table;
       this.colList.replaceChildren();
+      this.colItems = new Map();
       if (!t) { this.colCount.textContent = ''; return; }
-      const sel = new Set(this.app.selectedColumns().map((c) => c.id));
-      this.colCount.textContent = `${sel.size ? `${sel.size}/` : ''}${t.columns.length}`;
       const f = this.colFilter.value.trim().toLowerCase();
       for (const c of t.columns) {
         if (f && !c.name.toLowerCase().includes(f)) continue;
-        const tb = el('button', { type: 'button', class: 'sm-typebtn', 'aria-label': `${c.name}: ${TYPE_LABEL[c.modelingType]}. Change the modeling type`, dataset: { type: c.id } }, typeIcon(c.modelingType));
+        // (the buttons in an item are for the pointer: the keyboard has the list, its Enter and its menu)
+        const tb = el('button', { type: 'button', class: 'sm-typebtn', tabindex: '-1', 'aria-label': `${c.name}: ${TYPE_LABEL[c.modelingType]}. Change the modeling type`, dataset: { type: c.id } }, typeIcon(c.modelingType));
         const flags = [c.formula ? 'ƒ' : '', c.role === 'label' ? 'label' : '', c.isNumeric ? '' : 'abc'].filter(Boolean).join(' ');
         // JMP's asterisk: the column has properties (a click opens Column Info); and its preselected role
         const props = c.properties || [];
-        const star = props.length ? el('button', { type: 'button', class: 'smc-star', dataset: { props: c.id }, text: '*', title: `Column properties: ${props.join(', ')}`, 'aria-label': `${c.name}: column properties ${props.join(', ')}. Open Column Info` }) : null;
+        const star = props.length ? el('button', { type: 'button', class: 'smc-star', tabindex: '-1', dataset: { props: c.id }, text: '*', title: `Column properties: ${props.join(', ')}`, 'aria-label': `${c.name}: column properties ${props.join(', ')}. Open Column Info` }) : null;
         const role = c.preselectRole ? el('span', { class: 'smc-role', text: c.preselectRole === 'Weight' ? 'W' : c.preselectRole === 'Freq' ? 'F' : c.preselectRole, title: `Preselected role: ${c.preselectRole}` }) : null;
-        const li = el('li', { role: 'option', draggable: 'true', dataset: { id: c.id }, 'aria-selected': String(sel.has(c.id)) },
+        const li = el('li', { id: `sm-panelcol-${c.id}`, role: 'option', draggable: 'true', dataset: { id: c.id }, 'aria-selected': 'false' },
           tb, el('span', { class: 'sm-colname', text: c.name }), role, star, flags ? el('span', { class: 'sm-colflag', text: flags }) : null);
-        if (sel.has(c.id)) li.classList.add('is-selected');
         li.title = `${c.name}: ${TYPE_LABEL[c.modelingType]}, ${c.dataType}${props.length ? `; ${props.join(', ')}` : ''}${c.notes ? `. ${c.notes}` : ''}`;
+        this.colItems.set(c.id, li);
         this.colList.append(li);
       }
+      this.markColumns();
+    }
+
+    /* Which columns are selected, and which one the keyboard is at:
+       marked on the items that are there, since a list made anew under the
+       pointer would end the drag that is about to start. */
+    markColumns() {
+      const t = this.table;
+      if (!t) return;
+      const sel = new Set(this.app.selectedColumns().map((c) => c.id));
+      this.colCount.textContent = `${sel.size ? `${sel.size}/` : ''}${t.columns.length}`;
+      for (const [id, li] of this.colItems) {
+        const on = sel.has(id);
+        if (on !== li.classList.contains('is-selected')) { li.classList.toggle('is-selected', on); li.setAttribute('aria-selected', String(on)); }
+      }
+      this.colKeys.show();
     }
 
     _wireColumns() {
       const list = this.colList;
-      let anchor = null;
+      const mark = this.colMark, shown = () => [...this.colItems.keys()];
+      // the selection is the grid's
+      const chosen = () => { const g = this.app.grid; g.refresh(); this.app.emit('columnselection', g.selectedColumns()); };
       list.addEventListener('click', (ev) => {
         const t = this.table;
         if (!t) return;
@@ -165,73 +212,97 @@
           SM.ui.menu(['continuous', 'ordinal', 'nominal'].map((m) => ({
             label: TYPE_LABEL[m], checked: c.modelingType === m, disabled: m === 'continuous' && !c.isNumeric,
             title: m === 'continuous' && !c.isNumeric ? 'A character column cannot be continuous; change its data type in Column Info' : null,
-            action: () => t.setType(c.id, { modelingType: m }),
-          })), tb, { returnFocus: tb });
+            action: () => { if (c.modelingType !== m) { this.app.recordOutline(t, 'Modeling Type'); t.setType(c.id, { modelingType: m }); } },
+          })), tb, { returnFocus: list });
           return;
         }
         const li = ev.target.closest('li');
         if (!li) return;
-        const g = this.app.grid;
-        const id = li.dataset.id;
-        if (ev.shiftKey && anchor) {
-          const ids = t.columns.map((c) => c.id);
-          const a = ids.indexOf(anchor), b = ids.indexOf(id);
-          for (let k = Math.min(a, b); k <= Math.max(a, b); k++) g.colSel.add(ids[k]);
-        } else if (ev.metaKey || ev.ctrlKey) {
-          if (g.colSel.has(id)) g.colSel.delete(id); else g.colSel.add(id);
-          anchor = id;
-        } else {
-          const only = g.colSel.size === 1 && g.colSel.has(id);
-          g.colSel.clear();
-          if (!only) g.colSel.add(id);
-          anchor = id;
-        }
-        g.refresh();
-        this.renderColumns();
-        this.app.emit('columnselection', this.app.selectedColumns());
+        SM.util.listClick(ev, li.dataset.id, shown(), this.app.grid.colSel, mark);
+        list.focus({ preventScroll: true });
+        chosen();
       });
       list.addEventListener('dblclick', (ev) => {
         const li = ev.target.closest('li');
         if (li && !ev.target.closest('.sm-typebtn')) this.app.columnInfo(this.table.col(li.dataset.id));
       });
       list.addEventListener('contextmenu', (ev) => {
-        const li = ev.target.closest('li');
+        // (the keyboard's menu key: the column it is at)
+        const byKey = ev.target === list && ev.button !== 2, li = byKey ? this.colItems.get(mark.at) : ev.target.closest('li');
         if (!li) return;
         ev.preventDefault();
-        const g = this.app.grid;
-        if (!g.colSel.has(li.dataset.id)) { g.colSel.clear(); g.colSel.add(li.dataset.id); g.refresh(); this.renderColumns(); }
-        SM.ui.menu(this.app.columnMenu(this.table.col(li.dataset.id)), { x: ev.clientX, y: ev.clientY });
+        const g = this.app.grid, r = li.getBoundingClientRect();
+        mark.at = li.dataset.id;
+        if (!g.colSel.has(li.dataset.id)) { g.colSel.clear(); g.colSel.add(li.dataset.id); chosen(); } else this.markColumns();
+        SM.ui.menu(this.app.columnMenu(this.table.col(li.dataset.id)), byKey ? { x: r.left + 30, y: r.bottom } : { x: ev.clientX, y: ev.clientY }, { returnFocus: list });
       });
-      // Drag to reorder, or onto a launch dialog's role.
-      let dragId = null;
+
+      let moving = null;                // the step of Undo of a move by the keys, which goes on while nothing else is done
+      const shift = (by) => {
+        const t = this.table, g = this.app.grid, app = this.app, set = g.colSel;
+        if (!set.size) return;
+        const to = SM.util.shifted(t.columns, (c) => set.has(c.id), by);
+        if (to.every((c, i) => c === t.columns[i])) return;
+        const move = () => t.orderColumns(to);
+        if (moving && moving.version === t.version && app.undoStack[app.undoStack.length - 1] === moving.step) move();
+        else if (!app.reorder(t, 'Move Column', move)) return;
+        moving = { step: app.undoStack[app.undoStack.length - 1], version: t.version };
+        g.refresh();
+      };
+      this.colKeys = SM.ui.listbox(list, {
+        ids: shown, sel: () => this.app.grid.colSel, item: (id) => this.colItems.get(id), mark, changed: chosen, move: shift, none: true,
+        enter: () => { const c = this.table.col(mark.at); if (c) this.app.columnInfo(c); },
+      });
+      // from the filter down into the list
+      this.colFilter.addEventListener('keydown', (ev) => {
+        if (ev.key !== 'ArrowDown' || !this.colItems.size) return;
+        ev.preventDefault();
+        const g = this.app.grid, first = shown()[0];
+        list.focus();
+        g.colSel.clear();
+        SM.util.listClick(null, first, shown(), g.colSel, mark);
+        chosen();
+      });
+      list.addEventListener('copy', (ev) => { if (this.app.grid) this.app.grid.copyColumns(ev); });
+
+      /* Drag to another place in the list, or onto a launch dialog's role:
+         the selected columns when the one dragged is among them. In the list
+         they land above or below the name under the pointer, where the line
+         shows; under the last name, at the end. */
+      let dragged = null;
+      const unmark = () => list.querySelectorAll('.sm-drop-before, .sm-drop-after').forEach((x) => x.classList.remove('sm-drop-before', 'sm-drop-after'));
+      const place = (ev) => {
+        const li = ev.target.closest('li') || list.lastElementChild;
+        if (!li) return null;
+        const r = li.getBoundingClientRect();
+        return { li, after: ev.clientY > r.top + r.height / 2 };
+      };
       list.addEventListener('dragstart', (ev) => {
         const li = ev.target.closest('li');
         if (!li) return;
-        dragId = li.dataset.id;
         const g = this.app.grid;
-        const ids = g.colSel.has(dragId) ? [...g.colSel] : [dragId];
-        ev.dataTransfer.setData(SM.launch.MIME, JSON.stringify(ids));
-        ev.dataTransfer.setData('text/plain', ids.map((id) => this.table.col(id).name).join('\n'));
+        dragged = g.colSel.has(li.dataset.id) ? g.selectedColumns().map((c) => c.id) : [li.dataset.id];
+        ev.dataTransfer.setData(SM.launch.MIME, JSON.stringify(dragged));
+        ev.dataTransfer.setData('text/plain', dragged.map((id) => this.table.col(id).name).join('\n'));
         ev.dataTransfer.effectAllowed = 'copyMove';
       });
       list.addEventListener('dragover', (ev) => {
-        if (!dragId) return;
-        const li = ev.target.closest('li');
-        if (!li) return;
+        const p = dragged && place(ev);
+        if (!p) return;
         ev.preventDefault();
-        list.querySelectorAll('.drop-above').forEach((x) => x.classList.remove('drop-above'));
-        li.classList.add('drop-above');
+        unmark();
+        p.li.classList.add(p.after ? 'sm-drop-after' : 'sm-drop-before');
       });
-      list.addEventListener('dragleave', () => list.querySelectorAll('.drop-above').forEach((x) => x.classList.remove('drop-above')));
+      list.addEventListener('dragleave', unmark);
       list.addEventListener('drop', (ev) => {
-        const li = ev.target.closest('li');
-        list.querySelectorAll('.drop-above').forEach((x) => x.classList.remove('drop-above'));
-        if (!dragId || !li || li.dataset.id === dragId) return;
+        const p = dragged && place(ev), t = this.table;
+        unmark();
+        if (!p) return;
         ev.preventDefault();
-        const t = this.table;
-        t.moveColumn(dragId, t.colIndex(li.dataset.id) - (t.colIndex(dragId) < t.colIndex(li.dataset.id) ? 1 : 0));
+        const before = p.after ? t.columns[t.colIndex(p.li.dataset.id) + 1] || null : p.li.dataset.id;
+        this.app.reorder(t, dragged.length > 1 ? 'Move Columns' : 'Move Column', () => t.moveColumns(dragged, before));
       });
-      list.addEventListener('dragend', () => { dragId = null; });
+      list.addEventListener('dragend', () => { dragged = null; unmark(); });
     }
 
     renderRows() {

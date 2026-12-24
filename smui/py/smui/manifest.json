@@ -7,6 +7,8 @@
     "data.py",
     "models.py",
     "datasets.py",
+    "files.py",
+    "xport.py",
     "jmp.py",
     "distribution.py",
     "bivariate.py",
@@ -56,6 +58,7 @@
   ],
   "modules": [
     "datasets",
+    "files",
     "distribution",
     "bivariate",
     "fit_model",

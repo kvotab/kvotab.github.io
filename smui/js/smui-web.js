@@ -40,6 +40,8 @@
     'text/csv': '.csv', 'text/tab-separated-values': '.tsv', 'text/plain': '.txt', 'application/json': '.json',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx', 'application/x-hdf5': '.h5', 'application/x-hdf': '.h5',
     'application/x-netcdf': '.nc', 'application/x-ipynb+json': '.ipynb', 'text/x-python': '.py', 'application/x-stata-dta': '.dta',
+    'application/vnd.ms-excel': '.xls', 'application/vnd.ms-excel.sheet.binary.macroenabled.12': '.xlsb', 'application/vnd.oasis.opendocument.spreadsheet': '.ods',
+    'application/x-spss-sav': '.sav', 'application/vnd.apache.parquet': '.parquet', 'application/vnd.apache.arrow.file': '.arrow', 'application/vnd.apache.arrow.stream': '.arrow',
   };
 
   const LOCAL = /^(localhost|127(\.\d+){3}|\[::1\])$/i;
@@ -120,10 +122,12 @@
     }
     if (!got) throw new Error('The address answers with an empty file.');
     const type = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-    if (type === 'text/html' || type === 'application/xhtml+xml' || looksLikePage(chunks[0])) {
-      throw new Error('That address is a web page, not a data file. Look on the page for a link to the file itself (Download, or Raw), and use that link\'s address.');
+    const name = nameOf(res, url, type);
+    // (some programs write a web page's table under the name .xls: that is a data file)
+    if ((type === 'text/html' || type === 'application/xhtml+xml' || looksLikePage(chunks[0])) && !/\.xls$/i.test(name)) {
+      throw new Error('That address is a web page, not a data file. Look on the page for a link to the file itself (Download, or Raw), and use that link\'s address. A table that the page itself shows can be copied there and pasted here, or opened from the page saved as a file.');
     }
-    return { file: new File(chunks, nameOf(res, url, type), type ? { type } : {}), url: url.href };
+    return { file: new File(chunks, name, type ? { type } : {}), url: url.href };
   }
 
   const size = (n) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} kB` : `${(n / 1e6).toFixed(1)} MB`);
@@ -133,7 +137,7 @@
     input.value = address || '';
     const says = el('p', { class: 'sm-web-says', role: 'status' });
     const body = el('div', { class: 'sm-web' },
-      el('p', { class: 'sm-dialog-lead', text: 'The address of a file on the web: a table (CSV or other text, Excel, Stata, SAS, JMP, HDF5, MATLAB), or a project, a notebook or a script, as File > Open takes them from the disk. This browser fetches it straight from the address.' }),
+      el('p', { class: 'sm-dialog-lead', text: 'The address of a file on the web: a table (CSV or other text, Excel, SPSS, Stata, SAS, JMP, Parquet, HDF5, MATLAB), or a project, a notebook or a script, as File > Open takes them from the disk. This browser fetches it straight from the address.' }),
       el('div', { class: 'sm-form' }, el('div', { class: 'full' }, el('label', { for: input.id, text: 'Web address' })), el('div', { class: 'full' }, input)),
       says);
     let ctl = null;          // the fetch under way
@@ -175,11 +179,11 @@
   SM.commands.register({
     menu: 'File', label: 'Open from Web Address…', order: 22,
     action: (app) => { open(app); },
-    about: 'Opens a file that is on the web, by its address: a table (CSV or other text, Excel, Stata, SAS, JMP, HDF5, MATLAB), a project, a notebook or a script. The browser fetches it straight from the address, where the site lets a page read it.',
+    about: 'Opens a file that is on the web, by its address: a table (CSV or other text, Excel, SPSS, Stata, SAS, JMP, Parquet, HDF5, MATLAB), a project, a notebook or a script. The browser fetches it straight from the address, where the site lets a page read it.',
     topics: {
       'file:web': {
         kicker: 'File', title: 'Open from Web Address',
-        lead: 'Opens a file that is on the web by its address, as File > Open opens one from the disk: a table (CSV or other delimited text, Excel .xlsx, Stata, SAS, JMP, HDF5, MATLAB), or a table, project, notebook or JSL script of this page. Your browser fetches the file straight from the address; nothing goes by way of this site.',
+        lead: 'Opens a file that is on the web by its address, as File > Open opens one from the disk: a table (CSV or other delimited text, Excel, OpenDocument, SPSS, Stata, SAS, JMP, Parquet, HDF5, MATLAB), or a table, project, notebook or JSL script of this page. Your browser fetches the file straight from the address; nothing goes by way of this site.',
         sections: [
           { heading: 'The address', list: [
             'The address of the file itself, the one a download link has: it mostly ends in the file\'s name (…/data.csv). An address typed with nothing before the site\'s name gets https:// put before it.',

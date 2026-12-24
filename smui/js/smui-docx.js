@@ -132,48 +132,67 @@
     return out;
   };
 
-  /* The report's open parts, in order, as WordprocessingML. */
-  async function bodyOf(report, images) {
+  /* A report's open parts in their order, for this document and for the
+     workbook of its tables (smui-xlsx.js): { kind, ... }. A 'heading' has its
+     text and level; a 'table', a 'plot' and an 'svg' the element (el); 'code',
+     'note', 'warning' and 'text' their text. */
+  function parts(report) {
     const out = [];
-    const walk = async (node, level) => {
+    const walk = (node, level) => {
       for (const e of node.children) {
         if (e.matches(SKIP) || !visible(e)) continue;
         if (e.classList.contains('sm-ob')) {
           const h = e.querySelector(':scope > .sm-ob-head h2, :scope > .sm-ob-head h3, :scope > .sm-ob-head h4');
-          if (h) out.push(para(run(h.textContent.trim()), { style: `Heading${Math.min(6, level + 1)}`, keepNext: true }));
+          if (h) out.push({ kind: 'heading', text: h.textContent.trim(), level: level + 1 });
           const body = e.querySelector(':scope > .sm-ob-body');
-          if (body && !e.classList.contains('is-closed')) await walk(body, level + 1);
+          if (body && !e.classList.contains('is-closed')) walk(body, level + 1);
         } else if (e.matches('table.sm-rt, table.sm-kv')) {
-          out.push(tableXml(e));
+          out.push({ kind: 'table', el: e });
         } else if (e.classList.contains('sm-plot')) {
-          const p = e._plot;
-          const img = p && images.plot ? await images.plot(p) : null;
-          if (img) { images.list.push(img); out.push(pictureXml(img, images.list.length)); }
-          else out.push(para(run('(graph not drawn)', { italic: true }), { style: 'SmNote' }));
+          out.push({ kind: 'plot', el: e });
         } else if (e.tagName === 'svg' || e.tagName === 'SVG') {
-          let img = null;
-          try { img = await svgImage(e); } catch (err) { img = null; }
-          if (img) { images.list.push(img); out.push(pictureXml(img, images.list.length)); }
+          out.push({ kind: 'svg', el: e });
         } else if (e.matches('details.sm-code')) {
           const pre = e.querySelector('pre');
           // the Python, when the report shows it (the Python code button) or the block is open
-          if (pre && !e.closest('.sm-ob-error') && (report.spec.options.showCode || e.open)) {
-            out.push(para(run('Python code', { bold: true }), { style: 'SmNote', keepNext: true }));
-            for (const line of pre.textContent.replace(/\n$/, '').split('\n')) out.push(para(run(line, { mono: true }), { style: 'SmCode' }));
-          }
+          if (pre && !e.closest('.sm-ob-error') && (report.spec.options.showCode || e.open)) out.push({ kind: 'code', text: pre.textContent.replace(/\n$/, '') });
         } else if (e.matches('.sm-ob-note, p.sm-ob-note')) {
-          out.push(para(run(e.textContent.trim()), { style: 'SmNote' }));
+          out.push({ kind: 'note', text: e.textContent.trim() });
         } else if (e.matches('.sm-ob-warn, .sm-ob-error')) {
-          out.push(para(run(e.textContent.trim()), { style: 'SmWarn' }));
+          out.push({ kind: 'warning', text: e.textContent.trim() });
         } else if (e.children.length) {
-          await walk(e, level);
+          walk(e, level);
         } else {
-          const t = e.textContent.trim();
-          if (t) out.push(para(run(t)));
+          const text = e.textContent.trim();
+          if (text) out.push({ kind: 'text', text });
         }
       }
     };
-    await walk(report.content, 0);
+    walk(report.content, 0);
+    return out;
+  }
+
+  // where the report comes from, in a line under its title
+  const about = (rep) => `${rep.table ? `Table: ${rep.table.name}. ` : ''}Made with the User Interface for statsmodels (kvotab.se/smui.html), statsmodels${SM.engine.versions ? ` ${SM.engine.versions.statsmodels}` : ''}, ${new Date().toISOString().slice(0, 10)}.`;
+
+  /* Those parts as WordprocessingML. */
+  async function bodyOf(report, images) {
+    const out = [];
+    const picture = (img) => { images.list.push(img); out.push(pictureXml(img, images.list.length)); };
+    for (const p of parts(report)) {
+      if (p.kind === 'heading') out.push(para(run(p.text), { style: `Heading${Math.min(6, p.level)}`, keepNext: true }));
+      else if (p.kind === 'table') out.push(tableXml(p.el));
+      else if (p.kind === 'plot') {
+        const img = p.el._plot && images.plot ? await images.plot(p.el._plot) : null;
+        if (img) picture(img); else out.push(para(run('(graph not drawn)', { italic: true }), { style: 'SmNote' }));
+      } else if (p.kind === 'svg') {
+        const img = await svgImage(p.el).catch(() => null);
+        if (img) picture(img);
+      } else if (p.kind === 'code') {
+        out.push(para(run('Python code', { bold: true }), { style: 'SmNote', keepNext: true }));
+        for (const line of p.text.split('\n')) out.push(para(run(line, { mono: true }), { style: 'SmCode' }));
+      } else out.push(para(run(p.text), { style: { note: 'SmNote', warning: 'SmWarn' }[p.kind] || null }));
+    }
     return out.join('');
   }
 
@@ -203,10 +222,8 @@
     if (typeof JSZip === 'undefined') throw new Error('the zip library did not load: check the network');
     const images = { list: [], plot: plotImage || null };
     const body = await bodyOf(rep, images);
-    const today = new Date().toISOString().slice(0, 10);
-    const meta = `${rep.table ? `Table: ${rep.table.name}. ` : ''}Made with the User Interface for statsmodels (kvotab.se/smui.html), statsmodels ${SM.engine.versions ? SM.engine.versions.statsmodels : ''}, ${today}.`;
     const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document ${NS}><w:body>${para(run(rep.title), { style: 'Title' })}${para(run(meta), { style: 'SmNote' })}${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>`;
+<w:document ${NS}><w:body>${para(run(rep.title), { style: 'Title' })}${para(run(about(rep)), { style: 'SmNote' })}${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>`;
     const rels = ['<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>',
       ...images.list.map((_, i) => `<Relationship Id="rIdImg${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image${i + 1}.png"/>`)];
     const zip = new JSZip();
@@ -220,5 +237,5 @@
     return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', compression: 'DEFLATE' });
   }
 
-  SM.docx = Object.freeze({ report });
+  SM.docx = Object.freeze({ report, parts, about });
 }(typeof self !== 'undefined' ? self : this));

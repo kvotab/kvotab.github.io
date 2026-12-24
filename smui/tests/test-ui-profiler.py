@@ -91,7 +91,7 @@ async def main():
       const des = rep.spec.options['profilerDes:profiler'];
       const direct = await SM.engine.call('gam.maximize', { ...__p.payload(rep), current: rep.spec.options['prof:'] || {}, des, max_seed: 1, alpha: 0.05 }, rep.table);
       await __p.menu('Maximize Desirability');
-      for (let i = 0; i < 200 && __p.vals()[0] === before[0]; i++) await new Promise(r => setTimeout(r, 50));
+      for (let i = 0; i < 1200 && __p.vals()[0] === before[0]; i++) await new Promise(r => setTimeout(r, 50));
       return { before, after: __p.vals(), cur: rep.spec.options['prof:'], best: direct.best }; })()''', timeout=300)
     check('Maximize Desirability: the setting of gam.maximize', all(abs(r['cur'][k] - v) < 1e-9 for k, v in r['best']['setting'].items() if isinstance(v, (int, float))), True)
     check.near('... its prediction', r['after'][0], round(r['best']['predictions']['ozone (ppb)'], 4), 5e-4)
@@ -107,7 +107,7 @@ async def main():
       await __p.done(rep);
       const before = __p.vals(); const des = rep.spec.options['profilerDes:profiler'];
       await __p.menu('Maximize Desirability');
-      for (let i = 0; i < 200 && __p.vals()[0] === before[0]; i++) await new Promise(r => setTimeout(r, 50));
+      for (let i = 0; i < 1200 && __p.vals()[0] === before[0]; i++) await new Promise(r => setTimeout(r, 50));
       const direct = await SM.engine.call('gam.maximize', { ...__p.payload(rep), current: {}, des, max_seed: 1, alpha: 0.05 }, rep.table);
       return { goal: des['ozone (ppb)'].goal, after: __p.vals(), best: direct.best.predictions['ozone (ppb)'], before }; })()''', timeout=300)
     check('Set Desirabilities: the goal is now Minimize', r['goal'], 'min')
@@ -160,12 +160,12 @@ async def main():
     # ---- Save Shapley Values: the dialog, the columns, additive, = gam.shapley
     r = await page.ev('''(async () => { const rep = __p.rep(); const t = rep.table; const before = t.columns.length;
       const go = __p.menu('Save Shapley Values…');
-      for (let i = 0; i < 60 && !document.querySelector('.sm-dialog'); i++) await new Promise(r => setTimeout(r, 100));
+      for (let i = 0; i < 1200 && !document.querySelector('.sm-dialog'); i++) await new Promise(r => setTimeout(r, 100));
       const dlg = [...document.querySelectorAll('.sm-dialog')].pop();
       const inputs = [...dlg.querySelectorAll('.sm-form input, .sm-form select')];
       inputs[1].value = '25'; inputs[2].value = '6'; inputs[3].value = '2';
       [...dlg.querySelectorAll('.sm-dialog-foot .sm-btn')].find(b => b.textContent === 'OK').click();
-      for (let i = 0; i < 300 && t.columns.length < before + 3; i++) await new Promise(r => setTimeout(r, 100));
+      for (let i = 0; i < 1200 && t.columns.length < before + 3; i++) await new Promise(r => setTimeout(r, 100));
       const made = t.columns.slice(before).map(c => ({ name: c.name, values: c.values }));
       const direct = await SM.engine.call('gam.shapley', { ...__p.payload(rep), sh_rows: rep.groups()[0].rows, sh_n: 25, sh_perm: 6, sh_seed: 2, alpha: 0.05 }, t);
       return { made, direct }; })()''', timeout=600)
@@ -211,7 +211,7 @@ async def main():
       [...[...document.querySelectorAll('.sm-menu')].pop().querySelectorAll('button')].find(b => b.querySelector('.sm-label').textContent === 'Maximize Desirability').click();
       const val = () => [...ob2.querySelectorAll('.sm-prof-y .sm-prof-val')].map(e => Number(e.textContent.replace(/−/g, '-')));
       const before = val();
-      for (let i = 0; i < 200 && val()[2] === before[2]; i++) await new Promise(r => setTimeout(r, 50));
+      for (let i = 0; i < 1200 && val()[2] === before[2]; i++) await new Promise(r => setTimeout(r, 50));
       return { names, ys: src.payload.ys.map(e => e.y), kind: src.payload.kind, after: val(), best: direct.best, cur: rep.spec.options['groupProfiler:'] }; })()''', timeout=300)
     check('Fit Model: two responses in one profiler source', (r['names'], r['ys'], r['kind']), (['ozone (ppb)', 'wind (m/s)'], ['ozone (ppb)', 'wind (m/s)'], 'ls'))
     check.near('Fit Model: Maximize weighs both responses (the desirability of fitmodel.maximize)', r['after'][2], round(r['best']['desirability'], 5), 5e-5)

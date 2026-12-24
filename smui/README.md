@@ -48,10 +48,11 @@ git sparse-checkout add kompartment/src rb
 |---|---|
 | `py/smui/` | the statistics, in Python (numpy, scipy, pandas, patsy and statsmodels): a module per platform, dispatched by a registry, each result with the Python that computes it |
 | `js/smui-p-*.js` | the platforms: each one's launch dialog, options and report |
-| `js/smui-table.js`, `js/smui-grid.js`, `js/smui-colprops.js`, `js/smui-formula.js`, `js/smui-find.js`, `js/smui-paste.js` | the data table, its columns and their properties, and the formula language; Find and Replace in a table, and a table made of cells copied elsewhere |
-| `js/smui-launch.js`, `js/smui-report.js`, `js/smui-axis.js`, `js/smui-bootstrap.js` | launch dialogs that cast columns into roles, and reports: a tab of outline boxes per analysis, with the axis settings of its graphs, and Bootstrap, from a numeric column of any report table |
+| `js/smui-table.js`, `js/smui-grid.js`, `js/smui-cells.js`, `js/smui-colprops.js`, `js/smui-formula.js`, `js/smui-find.js`, `js/smui-paste.js` | the data table, blocks of its cells copied, pasted, cleared and filled, its columns and their properties, and the formula language; Find and Replace in a table, and a table made of cells copied elsewhere |
+| `js/smui-launch.js`, `js/smui-report.js`, `js/smui-rtcopy.js`, `js/smui-axis.js`, `js/smui-bootstrap.js` | launch dialogs that cast columns into roles, and reports: a tab of outline boxes per analysis, its tables copied for a document, a spreadsheet, as Markdown or LaTeX, with the axis settings of its graphs, and Bootstrap, from a numeric column of any report table |
 | `js/smui-predict.js`, `js/smui-profiler.js` | what the predictive platforms share, and the prediction profiler |
-| `js/smui-io.js`, `js/smui-hdf5*.js`, `js/smui-mat.js`, `js/smui-web.js`, `js/smui-docx.js`, `js/smui-handoff.js` | files in and out: delimited text, Excel, HDF5 and MAT-files in, a file fetched from a web address, a report out as a Word document, the example tables, and the files that the Data Browser hands over |
+| `js/smui-io.js`, `js/smui-readtext.js`, `js/smui-import.js`, `js/smui-spss.js`, `js/smui-hdf5*.js`, `js/smui-mat.js`, `js/smui-web.js`, `js/smui-docx.js`, `js/smui-xlsx.js`, `js/smui-handoff.js` | files in and out: delimited text (its encoding, separator, names, units, numbers and dates found, or chosen in File > Open with Options), Excel, SPSS, HDF5 and MAT-files in, a file fetched from a web address, a report out as a Word document, a table or a report's tables as an Excel workbook, the example tables, and the files that the Data Browser hands over |
+| `py/smui/datasets.py`, `py/smui/files.py`, `py/smui/xport.py`, `py/smui/jmp.py` | the files that the engine reads: Stata and SAS, the older and the other workbooks (.xls, .xlsb, .ods), Parquet, Feather and Arrow, SAS transport files, and JMP data tables |
 | `js/smui-notebook.js`, `js/smui-scripts.js`, `js/smui-jsl.js`, `js/smui-editor.js` | the Python notebook, the scripts kept with a table, and JSL scripts translated to Python, with the code editor they share |
 | `js/smui-engine.js`, `js/smui-worker.mjs` | Pyodide in a module worker, and the calls to it |
 | `js/smui-app.js`, `js/smui-ui.js`, `js/smui-dock.js`, `js/smui-panels.js`, `js/smui-help.js`, `js/smui-search.js`, `js/smui-touchdrag.js`, `js/smui-util.js` | the page around them, with Help's search, drag and drop by touch, and the helpers they all use |
@@ -63,13 +64,14 @@ git sparse-checkout add kompartment/src rb
 
 ```sh
 python3 smui/tests/test_distribution.py   # and test_<module>.py for each module of py/smui
-node smui/tests/test-formula.js           # the formula language, no browser
+node smui/tests/test-formula.js           # the formula language, no browser; and the other test-<name>.js
 python3 smui/tests/test-ui-core.py        # needs a server and a headless Chrome; then test-ui-<area>.py
 ```
 
 The Python suites run the page's package outside the browser, through the same
 dispatch and JSON round trip the page uses, and need numpy, scipy, pandas,
-patsy and statsmodels 0.14. [tests/README.md](tests/README.md) says what each
+patsy and statsmodels 0.14 (test_files.py python-calamine and pyarrow too, and
+leaves out what it has no package for). [tests/README.md](tests/README.md) says what each
 test checks and against what, and how to start the server and the headless
 Chrome that the browser tests drive.
 

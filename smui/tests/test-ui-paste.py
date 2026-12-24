@@ -103,8 +103,9 @@ async def main():
     check('the button opens New Table from Clipboard: the box to paste into has the keyboard, nothing is pasted yet',
           (d['title'], d['text'], d['says'], d['error'], d['head'], d['focus'], d['info']), ('New Table from Clipboard', '', 'Nothing pasted yet.', False, [], 'sm-paste-text', True))
     check('its fields and their choices, Automatic chosen in each', (d['fields'], d['choices'], d['name'], d['buttons']),
-          (['Table name', 'First row', 'Columns separated by', 'Decimal mark'],
-           {'First row': ['Automatic *', 'The column names', 'Data'], 'Columns separated by': ['Automatic *', 'Tab', 'Comma', 'Semicolon', 'Spaces', 'Vertical bar'], 'Decimal mark': ['Automatic *', 'Point (1.5)', 'Comma (1,5)']},
+          (['Table name', 'Columns separated by', 'First row', 'Second row', 'Decimal mark', 'Dates'],
+           {'Columns separated by': ['Automatic *', 'Tab', 'Comma', 'Semicolon', 'Blanks', 'Vertical bar'], 'First row': ['Automatic *', 'The column names', 'Data'], 'Second row': ['Automatic *', 'Units, for the names', 'Data'],
+            'Decimal mark': ['Automatic *', 'Point (1.5)', 'Comma (1,5)'], 'Dates': ['Automatic *', 'Day, month, year', 'Month, day, year', 'Year, month, day', 'Leave them as text']},
            'Pasted', ['Cancel', 'Make Table *']))
     audit = json.loads(await page.ev('JSON.stringify(KvotInfo.audit())'))
     check('the dialog\'s (i) has its topic, and its Read more a place in Help', (audit['noTopic'], audit['brokenMore']), ([], []))
@@ -135,7 +136,7 @@ async def main():
     d = await page.ev('__choose("Columns separated by", "auto")')
     d = await page.ev('__type("1 2 3\\n4 5 6\\n7 8 9")')
     check('rows of numbers with blanks between: three columns, the first row data', (d['says'], d['head'], d['rows']),
-          ('3 rows × 3 columns, separated by spaces; the first row is data.', ['Column 1 | number', 'Column 2 | number', 'Column 3 | number'], [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9']]))
+          ('3 rows × 3 columns, separated by blanks; the first row is data.', ['Column 1 | number', 'Column 2 | number', 'Column 3 | number'], [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9']]))
     d = await page.ev('__type("12\\n15\\n1 234,5")')
     check('one number a line is one column (no separator is named)', (d['says'], d['head']), ('3 rows × 1 column; the first row is data.', ['Column 1 | number']))
     d = await page.ev('__type("a;b\\n1;2\\n3;4")')
@@ -203,6 +204,12 @@ async def main():
       return { took, dialogs: __dialogs(), name: t.name, size: [t.nrows, t.columns.length], picture, tables: SM.app.tables.length - n }; })()''')
     check('a file pasted (copied in the Finder or the Explorer) opens as a dropped one does; a picture is left alone',
           r, {'took': True, 'dialogs': 0, 'name': 'copied', 'size': [3, 2], 'picture': False, 'tables': 1})
+    r = await page.ev('''(async () => { SM.app.showTab(SM.app.homeTab); const n = SM.app.tables.length;
+      const took = __paste(null, { files: [new File(['<table><tr><th>u</th><th>v</th></tr><tr><td>1</td><td>2</td></tr></table>'], 'sida.HTML')] });
+      for (let i = 0; i < 40 && SM.app.tables.length === n; i++) await new Promise((r) => setTimeout(r, 100));
+      const t = SM.app.tables[SM.app.tables.length - 1], kinds = SM.app.fileInput.accept.split(',');
+      return [took, t.name, t.nrows, t.columns.map((c) => c.name), kinds.filter((x) => !SM.app.opens(`a.b${x}`)), ['shot.png', 'csv', 'a.csv.zip', ''].filter((x) => SM.app.opens(x)), __toast()]; })()''')
+    check('... any that File > Open takes, by the same list', r, [True, 'sida', 1, ['u', 'v'], [], [], 'Opened sida.HTML: 1 row × 2 columns'])
 
     # ---- cells pasted into a table: past the last column they make columns -------------------------------------------------------
     PASTE_IN = '''(async (text, row, col) => { const t = SM.app.current, g = SM.app.grid; g.cursor = { row, col }; g.scroller.focus();

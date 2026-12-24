@@ -171,6 +171,9 @@
 
   const normRole = (r) => (ROLES.includes(r) ? r : null);
 
+  // A column's width in the grid, in pixels: null for one that follows its contents.
+  const normWidth = (w) => (typeof w === 'number' && Number.isFinite(w) ? Math.round(Math.max(24, Math.min(2000, w))) : null);
+
   /* ---- table scripts (JMP's): [{ name, platform, kind, spec, idNames }] ------
        kind 'launch'  spec by column names, the shape SM.launch.last keeps:
                       { roles: { key: [names] }, options, extra: { … } }
@@ -264,6 +267,12 @@
     for (const k of Object.keys(sp)) if (k !== 'roles' && k !== 'options') walk(sp[k], 0);
   }
 
+  // A copy of what a column has besides its id, name, data type and values.
+  const propsOf = (c) => ({
+    modelingType: c.modelingType, format: c.format ? { ...c.format } : null, valueOrder: c.valueOrder ? c.valueOrder.slice() : null, formula: c.formula ? JSON.parse(JSON.stringify(c.formula)) : null, notes: c.notes, role: c.role, specLimits: c.specLimits ? { ...c.specLimits } : null,
+    missingCodes: c.missingCodes ? c.missingCodes.slice() : null, valueLabels: copyLabels(c.valueLabels), profitMatrix: copyProfit(c.profitMatrix), preselectRole: c.preselectRole || null,
+  });
+
   // A cell's stored value: its missing value code, or its value.
   const storedOf = (c, r) => (c.coded && c.coded[r] !== undefined ? c.coded[r] : c.values[r]);
 
@@ -288,6 +297,7 @@
       this.profitMatrix = normProfit(spec.profitMatrix);
       this.preselectRole = normRole(spec.preselectRole);
       this.coded = null;                          // the stored codes of the coded cells (the table fills it)
+      this.width = normWidth(spec.width);         // in the grid, where it was set by hand (pixels)
     }
     // the column's own properties, for the Columns panel and Column Info
     get properties() {
@@ -311,6 +321,7 @@
       this.dataVersion = 1;     // changes to what analyses already use; a new column is not one
       this.notes = spec.notes || '';
       this.source = spec.source || '';
+      this.origin = null;       // how a table of a text or a workbook was read, while it is open (smui-io.js)
       this.scripts = normScripts(spec.scripts);    // JMP's table scripts (see normScripts)
       const cols = spec.columns || [];
       // The longest column, counted: spread into Math.max, a table of some
@@ -448,25 +459,48 @@
       this._changed('schema', { renamed: c.id });
     }
 
-    moveColumn(key, to) {
-      const i = this.colIndex(key);
-      if (i < 0) return;
-      const [c] = this.columns.splice(i, 1);
-      this.columns.splice(Math.max(0, Math.min(to, this.columns.length)), 0, c);
-      this._changed('schema', { moved: c.id });
+    // The columns in the order of this list, which has them all. Whether that is another order.
+    orderColumns(list) {
+      if (list.every((c, i) => c === this.columns[i])) return false;
+      this.columns = list;
+      this._changed('schema', { reordered: true });
+      return true;
+    }
+
+    // Columns to the place before the column `before` (null: to the end), in the order they stand in.
+    moveColumns(keys, before = null) {
+      const all = this.columns, set = new Set(keys.map((k) => this.col(k)).filter(Boolean));
+      let k = before == null ? all.length : this.colIndex(before);
+      while (k < all.length && set.has(all[k])) k++;
+      const rest = all.filter((c) => !set.has(c)), at = k < all.length ? rest.indexOf(all[k]) : rest.length;
+      return this.orderColumns([...rest.slice(0, at), ...all.filter((c) => set.has(c)), ...rest.slice(at)]);
     }
 
     /* Change a column's data type or modeling type. Numeric to character
-       writes the numbers as text; character to numeric reads what parses
-       and leaves the rest missing. */
-    setType(key, { dataType, modelingType } = {}) {
+       writes the numbers as text, dates as they are shown; character to
+       numeric reads the numbers, or the dates where most of the texts are
+       dates, and leaves the rest missing (numbersOf; decimal and dates say
+       how they are written). What numbersOf found comes back; where it
+       finds two readings and no choice is given, the data type stays. */
+    setType(key, { dataType, modelingType, decimal = null, dates = null } = {}) {
       const c = this.col(key);
-      if (!c) return;
+      if (!c) return null;
+      let found = null;
+      if (dataType === 'numeric' && !c.isNumeric) {
+        found = numbersOf(this.storedValues(c), { decimal, dates });
+        if (found.either) dataType = null;
+      }
       if (dataType && dataType !== c.dataType) {
         // the stored codes change type with the values (999 and "999")
         this._mergeCodes(c);
-        if (dataType === 'character') c.values = c.values.map((v) => (Number.isNaN(v) ? null : String(v)));
-        else c.values = c.values.map(toNumber);
+        if (dataType === 'character') {
+          const dated = c.format && /^date(time)?$/.test(c.format.kind) ? c.format.kind : null;
+          c.values = c.values.map((v) => (Number.isNaN(v) ? null : dated ? dayText(v, dated) : String(v)));
+          c.format = null;
+        } else {
+          c.values = found.values;
+          c.format = found.format ? { ...found.format } : null;
+        }
         c.dataType = dataType;
         c.valueOrder = null;
         if (dataType === 'character' && c.modelingType === 'continuous') c.modelingType = 'nominal';
@@ -480,6 +514,7 @@
         if (!(c.dataType === 'character' && modelingType === 'continuous')) c.modelingType = modelingType;
       }
       this._changed('schema', { retyped: c.id });
+      return found;
     }
 
     /* ---- cells ------------------------------------------------------------ */
@@ -490,15 +525,27 @@
     setCell(row, key, value, { silent = false } = {}) {
       const c = this.col(key);
       if (!c || row < 0 || row >= this.nrows) return;
-      let v = c.isNumeric ? toNumber(value) : (isMissing(value) ? null : String(value));
-      if (c.coded) c.coded[row] = undefined;
-      if (v != null && c.missingCodes && c.missingCodes.includes(v)) {
-        if (!c.coded) c.coded = new Array(this.nrows);
-        c.coded[row] = v;
-        v = c.isNumeric ? NaN : null;
-      }
-      c.values[row] = v;
+      this.setRange(c, row, [value]);
       if (!silent) this._changed('data', { cells: [[row, c.id]] });
+    }
+
+    // The stored values of n cells of a column from row on, and new ones put there (without an event).
+    storedRange(key, row, n) { const c = this.col(key); return c ? Array.from({ length: Math.max(0, Math.min(n, this.nrows - row)) }, (_, i) => storedOf(c, row + i)) : []; }
+    setRange(key, row, values) {
+      const c = this.col(key);
+      if (!c || row < 0) return;
+      const codes = c.missingCodes && c.missingCodes.length ? c.missingCodes : null, none = c.isNumeric ? NaN : null;
+      const n = Math.min(values.length, this.nrows - row);
+      for (let i = 0; i < n; i++) {
+        let v = c.isNumeric ? toNumber(values[i]) : isMissing(values[i]) ? null : String(values[i]);
+        if (c.coded) c.coded[row + i] = undefined;
+        if (codes && v != null && codes.includes(v)) {
+          if (!c.coded) c.coded = new Array(this.nrows);
+          c.coded[row + i] = v;
+          v = none;
+        }
+        c.values[row + i] = v;
+      }
     }
 
     setValues(key, values) {
@@ -668,10 +715,8 @@
     /* ---- undo: a copy of everything, and putting it back ----------------- */
     snapshot() {
       return {
-        nrows: this.nrows, name: this.name,
-        columns: this.columns.map((c) => ({ id: c.id, name: c.name, dataType: c.dataType, modelingType: c.modelingType, format: c.format ? { ...c.format } : null, valueOrder: c.valueOrder ? c.valueOrder.slice() : null, formula: c.formula ? JSON.parse(JSON.stringify(c.formula)) : null, notes: c.notes, role: c.role, specLimits: c.specLimits ? { ...c.specLimits } : null,
-          missingCodes: c.missingCodes ? c.missingCodes.slice() : null, valueLabels: copyLabels(c.valueLabels), profitMatrix: copyProfit(c.profitMatrix), preselectRole: c.preselectRole || null,
-          values: c.values.slice(), coded: c.coded ? c.coded.slice() : null })),
+        nrows: this.nrows, name: this.name, notes: this.notes, source: this.source, origin: this.origin,
+        columns: this.columns.map((c) => ({ id: c.id, name: c.name, dataType: c.dataType, width: c.width, ...propsOf(c), values: c.values.slice(), coded: c.coded ? c.coded.slice() : null })),
         state: this.state.slice(), color: this.color.slice(), marker: this.marker.slice(),
         scripts: copyScripts(this.scripts),
       };
@@ -681,18 +726,147 @@
       const byId = new Map(this.columns.map((c) => [c.id, c]));
       this.columns = s.columns.map((spec) => {
         // Keep the Column objects that still exist, so that references to them stay good.
-        const c = byId.get(spec.id) || new Column(spec);
-        Object.assign(c, { ...spec, values: spec.values.slice(), coded: spec.coded ? spec.coded.slice() : null, valueLabels: copyLabels(spec.valueLabels), profitMatrix: copyProfit(spec.profitMatrix), missingCodes: spec.missingCodes ? spec.missingCodes.slice() : null });
+        // (a width set since stays: Undo takes back what was done to the data)
+        const old = byId.get(spec.id), c = old || new Column(spec);
+        Object.assign(c, { ...spec, width: old ? old.width : normWidth(spec.width), values: spec.values.slice(), coded: spec.coded ? spec.coded.slice() : null, valueLabels: copyLabels(spec.valueLabels), profitMatrix: copyProfit(spec.profitMatrix), missingCodes: spec.missingCodes ? spec.missingCodes.slice() : null });
         return c;
       });
       this.nrows = s.nrows;
       this.name = s.name;
+      this.notes = s.notes || '';
+      this.source = s.source || '';
+      this.origin = s.origin || null;
       if (s.scripts) this.scripts = copyScripts(s.scripts);
       this.state = s.state.slice();
       this.color = s.color.slice();
       this.marker = s.marker.slice();
       this._changed('schema', { restored: true });
       this.emit('rowstate', { kind: 'all' });
+    }
+
+    /* What a table has besides its cells, for a step of Undo that needs no
+       copy of them: the name, the order of the columns and, of each, what a
+       change of its looks and its use sets. (Not the names of the columns,
+       which formulas and scripts follow, nor the data types, formulas and missing
+       value codes, which go with the cells.) */
+    outline() {
+      return { name: this.name, columns: this.columns.map((c) => { const { formula, missingCodes, ...rest } = propsOf(c); return { id: c.id, ...rest }; }) };
+    }
+
+    setOutline(o) {
+      const at = new Map(o.columns.map((s, i) => [s.id, i]));
+      for (const s of o.columns) { const c = this.col(s.id); if (c) Object.assign(c, { ...s, valueLabels: copyLabels(s.valueLabels), profitMatrix: copyProfit(s.profitMatrix) }); }
+      this.columns = this.columns.map((c, i) => [at.has(c.id) ? at.get(c.id) : i, c]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+      this._changed('schema', { outline: true });
+    }
+
+    /* ---- a new reading of the table's file in place of its cells ----------
+       (smui-import.js, Read the File Again). What was done to the table since
+       the first reading stays where it still applies; origin.as, which the
+       reading makes, has what each column was read as: { name, key, notes }
+       by the column's id.
+         A column of the file is the column it was, under the name it has now,
+       so that the reports made of it find it. Read as it was the first time
+       (key: its data type and format), it keeps what was set on it: its data
+       type and every property; read as something else, it is what the new
+       reading makes of it.
+         Columns with a formula stay while the columns they use do, for
+       SM.formula.recalc to fill. When the rows that were there are the same
+       and the others came after them (grown), the row states stay too, and so
+       do columns that were filled by hand.
+         The order of the columns stays, a new one after the one it follows in
+       the file; the notes stay when they were changed.
+
+       mergeOf says what comes of it and changes nothing: { columns, their
+       specs; gone, the names of the columns that go; grown; notes; as; own,
+       whether anything of this table's own is in it }. */
+    mergeOf(other) {
+      const as = (this.origin && this.origin.as) || new Map(), asNew = (other.origin && other.origin.as) || new Map();
+      const was = new Map();             // the name a column was read under (or has, when it was made here) -> the column
+      for (const c of this.columns) if (as.has(c.id)) was.set(as.get(c.id).name, c);
+      for (const c of this.columns) if (!as.has(c.id) && !was.has(c.name)) was.set(c.name, c);
+      const kept = new Map(), specOf = new Map(), asOut = new Map(), alike = [];
+      let own = false;
+      for (const n of other.columns) {
+        const c = was.get(n.name), q = asNew.get(n.id) || null;
+        const plain = { id: n.id, name: n.name, dataType: n.dataType, ...propsOf(n), values: n.values.slice(), coded: null };
+        if (!c) { specOf.set(n, plain); asOut.set(n.id, q); continue; }
+        const r = as.get(c.id) || null;
+        if (c.formula) { specOf.set(n, null); if (r) asOut.set(c.id, r); continue; }      // (a formula written into it stands)
+        let spec = { ...plain, id: c.id, name: c.name, width: c.width };
+        if (r && q && r.key === q.key) {
+          if (c.dataType !== n.dataType) {
+            // its data type was changed: the new cells are changed the same way
+            const one = new Table({ columns: [{ ...plain, id: undefined }] });
+            one.setType(one.columns[0], { dataType: c.dataType });
+            const o = one.columns[0];
+            if (o.dataType === c.dataType) spec = { ...spec, dataType: o.dataType, values: o.values };
+          }
+          if (spec.dataType === c.dataType) {
+            Object.assign(spec, propsOf(c), { notes: c.notes !== r.notes ? c.notes : n.notes });
+            alike.push([c, spec]);
+          }
+        }
+        if (c.name !== n.name || JSON.stringify([spec.dataType, propsOf(spec)]) !== JSON.stringify([n.dataType, propsOf(n)])) own = true;
+        kept.set(c, spec);
+        specOf.set(n, spec);
+        asOut.set(c.id, q);
+      }
+      const same = (a, b) => a === b || (a == null && b == null) || (Number.isNaN(a) && Number.isNaN(b));
+      const grown = this.nrows > 0 && other.nrows >= this.nrows && alike.length > 0
+        && alike.every(([c, spec]) => { for (let i = 0; i < this.nrows; i++) if (!same(storedOf(c, i), spec.values[i])) return false; return true; });
+      for (const [, spec] of alike) {
+        if (!spec.missingCodes) continue;
+        const col = new Column(spec);
+        this._splitCodes(col);
+        spec.coded = col.coded;
+      }
+      // the columns that are not the file's
+      const blank = (c) => ({ id: c.id, name: c.name, dataType: c.dataType, width: c.width, ...propsOf(c), values: new Array(other.nrows).fill(c.isNumeric ? NaN : null), coded: null });
+      if (grown) {
+        for (const c of this.columns) {
+          if (kept.has(c) || c.formula) continue;
+          const spec = blank(c);
+          for (let i = 0; i < this.nrows; i++) spec.values[i] = c.values[i];
+          if (c.coded) spec.coded = c.coded.slice();
+          kept.set(c, spec);
+          own = true;
+        }
+      }
+      let made = this.columns.filter((c) => c.formula);
+      for (let k = -1; k !== made.length;) {
+        k = made.length;
+        const ids = new Set([...Array.from(kept.keys(), (c) => c.id), ...made.map((c) => c.id)]);
+        made = made.filter((c) => (c.formula.refs || []).every((id) => ids.has(id)));
+      }
+      for (const c of made) { kept.set(c, blank(c)); own = true; }
+      // in the order this table has them; a new one after the one it follows in the file
+      const columns = this.columns.filter((c) => kept.has(c)).map((c) => kept.get(c));
+      const names = new Set(columns.map((s) => s.name));
+      let at = -1;
+      for (const n of other.columns) {
+        const spec = specOf.get(n);
+        if (!spec) continue;             // (its place is a formula's)
+        const i = columns.indexOf(spec);
+        if (i >= 0) { if (i < at) own = true; at = i; continue; }
+        for (let k = 2, base = spec.name; names.has(spec.name); k++) spec.name = `${base} ${k}`;
+        names.add(spec.name);
+        columns.splice(++at, 0, spec);
+      }
+      const states = grown && (this.state.some((v) => v & ~SELECTED) || this.color.some((v) => v >= 0) || this.marker.some((v) => v >= 0));
+      const noted = !!this.origin && this.notes !== (this.origin.notes || '');
+      return {
+        columns, grown, as: asOut, own: own || states || noted, notes: noted ? this.notes : other.notes,
+        gone: this.columns.filter((c) => !kept.has(c)).map((c) => c.name),
+      };
+    }
+
+    takeFrom(other) {
+      const m = this.mergeOf(other), n = other.nrows;
+      const state = new Uint8Array(n), color = new Int16Array(n).fill(-1), marker = new Int8Array(n).fill(-1);
+      if (m.grown) { state.set(this.state); color.set(this.color); marker.set(this.marker); }
+      this.restore({ nrows: n, name: this.name, notes: m.notes, source: other.source, origin: { ...other.origin, as: m.as }, columns: m.columns, state, color, marker, scripts: this.scripts });
+      return m;
     }
 
     /* ---- copies, subsets, serialisation --------------------------------- */
@@ -720,6 +894,7 @@
           if (c.valueLabels) out.valueLabels = Object.fromEntries(Object.keys(c.valueLabels).map((k) => [k, c.valueLabels[k]]));
           if (c.profitMatrix) out.profitMatrix = copyProfit(c.profitMatrix);
           if (c.preselectRole) out.preselectRole = c.preselectRole;
+          if (c.width) out.width = c.width;
           return out;
         }),
         rowStates: Array.from(this.state), colors: Array.from(this.color), markers: Array.from(this.marker),
@@ -765,6 +940,27 @@
     if (/^[-+]?inf(inity)?$/i.test(s)) return s.startsWith('-') ? -Infinity : Infinity;
     const x = Number(s.replace(/−/g, '-'));
     return Number.isNaN(x) ? NaN : x;
+  }
+
+  /* A text column's cells as numbers, or as dates where most of them are
+     dates (SM.readText.column): { values, format, left, order, decimal },
+     left the number of cells that hold a text and no number, which are
+     missing; { either, of, sample } where they can be read in two ways
+     (01/02/2025; 1,234) and neither decimal nor dates says which. */
+  function numbersOf(texts, { decimal = null, dates = null } = {}) {
+    const got = SM.readText ? SM.readText.column(texts, { decimal, dates, loose: true }) : null;
+    if (got) return got;
+    const values = texts.map(toNumber);
+    let left = 0;
+    values.forEach((x, i) => { if (Number.isNaN(x) && !isMissing(texts[i])) left++; });
+    return { values, format: null, left, order: null, decimal: 'point' };
+  }
+
+  // a date column's value as it is shown (SM.io.formatDate; this file is there without it, in the tests)
+  function dayText(ms, kind) {
+    if (SM.io && SM.io.formatDate) return SM.io.formatDate(ms, kind);
+    const iso = new Date(ms).toISOString();
+    return kind === 'datetime' ? iso.slice(0, 19).replace('T', ' ') : iso.slice(0, 10);
   }
 
   function sortLevels(lv, numeric) {
@@ -829,7 +1025,7 @@
   SM.Table = Table;
   SM.Column = Column;
   SM.table = Object.freeze({
-    isMissing, toNumber, sortLevels, MODELING, STATE_BIT, collator,
+    isMissing, toNumber, numbersOf, sortLevels, MODELING, STATE_BIT, collator,
     // column properties (see the head of the file)
     storedOf, labelOf, labelPairs, normCodes, normLabels, normProfit, profitFor, profitAligned, ROLES, UNDECIDED, codedCode, codedResult, cleanName,
     normScripts, SCRIPT_KINDS, fromEngine,

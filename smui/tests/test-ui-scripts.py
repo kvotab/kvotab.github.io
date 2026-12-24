@@ -48,7 +48,8 @@ window.T = {
   dlg: () => [...document.querySelectorAll('.sm-dialog')].pop() || null,
   button: (root, text) => [...root.querySelectorAll('button')].find((b) => b.textContent.trim() === text) || null,
   set(input, v) { if (input.type === 'checkbox') input.checked = !!v; else input.value = v; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); },
-  done: (rep) => new Promise((res) => { rep.on('done', res); }),
+  done: (rep) => new Promise((res) => { rep.on('done', res); }),             // the end of its next run
+  over: (rep) => (rep.content.querySelector('.sm-ob') && !rep.body.classList.contains('is-running') ? null : T.done(rep)),      // ... or of the one that is over already
   menuButton(label) { return [...document.querySelectorAll('.sm-menu button')].find((b) => b.querySelector('.sm-label') && b.querySelector('.sm-label').textContent === label) || null; },
   script: (name) => [...document.querySelectorAll('.sm-panel-table .sm-script')].find((b) => b.querySelector('.sm-scriptname').textContent === name) || null,
   scripts: () => [...document.querySelectorAll('.sm-panel-table .sm-script .sm-scriptname')].map((x) => x.textContent),
@@ -132,7 +133,7 @@ async def main():
       T.button(d.querySelector('.sm-actions'), 'OK').click();
       await T.until(() => SM.app.reports.length > n0);
       const rep = SM.app.reports[SM.app.reports.length - 1];
-      await T.done(rep);
+      await T.over(rep);
       const tx = T.text(rep);
       return { open: true, title, roles, effects, pers, heads: tx.heads.slice(0, 12), errors: [...rep.body.querySelectorAll('.sm-ob-error')].map((e) => e.textContent.slice(0, 200)), random: rep.spec.effects.filter((e) => e.random).map((e) => e.names.join('*')) };
     """, 'running the Model script')
@@ -230,7 +231,7 @@ async def main():
     r = await js(page, r"""
       await T.until(() => SM.app.reports.find((x) => x.platform.id === 'distribution'));
       const rep = SM.app.reports.find((x) => x.platform.id === 'distribution');
-      await T.done(rep);
+      await T.over(rep);
       await T.sleep(120);
       return { text: T.text(rep), dialog: !!T.dlg() };
     """, 'running a report script')
@@ -308,7 +309,7 @@ async def main():
       T.script('Growth report').click();
       await T.until(() => SM.app.reports.find((x) => x.platform.id === 'distribution'));
       const rep = SM.app.reports.find((x) => x.platform.id === 'distribution');
-      await T.done(rep);
+      await T.over(rep);
       out.cols = rep.spec.roles.y.map((id) => t.col(id).name);
       SM.app.closeReport(rep);
       // a script whose column is not there: a message names it, the dialog has the others
@@ -348,7 +349,7 @@ async def main():
       T.script('Growth report').click();
       await T.until(() => SM.app.reports.find((x) => x.table === t2));
       const rep = SM.app.reports.find((x) => x.table === t2);
-      await T.done(rep);
+      await T.over(rep);
       out.cols = rep.spec.roles.y.map((id) => (t2.col(id) || { name: null }).name);
       out.errors = [...rep.body.querySelectorAll('.sm-ob-error')].map((e) => e.textContent.slice(0, 200));
       SM.app.closeReport(rep);

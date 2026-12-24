@@ -264,8 +264,8 @@ async def web(page, site):
     # ---- the dialog ----------------------------------------------------------------------------------------------------------
     check('Home has the button, after Open a file…', await page.ev('[...SM.app.homeEl.querySelectorAll(".sm-homebtns button")].map((b) => b.textContent)'),
           ['Open a file…', 'Open a web address…', 'statsmodels datasets…', 'New empty table', 'Table from clipboard…', 'New notebook', 'JSL to Python…'])
-    check('File has Open from Web Address… and Open Recent after Open…', await page.ev('SM.app.menuItems("File").map((i) => i.label).filter(Boolean).slice(0, 5)'),
-          ['New Data Table', 'New Table from Clipboard…', 'Open…', 'Open from Web Address…', 'Open Recent'])
+    check('File has Open with Options…, Open from Web Address… and Open Recent after Open…', await page.ev('SM.app.menuItems("File").map((i) => i.label).filter(Boolean).slice(0, 6)'),
+          ['New Data Table', 'New Table from Clipboard…', 'Open…', 'Open with Options…', 'Open from Web Address…', 'Open Recent'])
     await page.ev('document.cookie = "smuitest=1; path=/"')          # (a cookie of this site's name, which the file's site has too: the ports differ)
     first = await page.ev('SM.app.tables.length')
     await click_on(page, '[...SM.app.homeEl.querySelectorAll(".sm-homebtns button")].find((b) => b.textContent === "Open a web address…")')
@@ -331,7 +331,7 @@ async def web(page, site):
     await page.ev('SM.recent.clear()')
     n0 = await page.ev('SM.app.tables.length')
     FAILED = f'The file could not be fetched from {host}. Either the address is not right or cannot be reached, or the site does not let a web page read its files (most sites do not). In that case download the file with the browser, and open it from the disk.'
-    PAGE = 'That address is a web page, not a data file. Look on the page for a link to the file itself (Download, or Raw), and use that link\'s address.'
+    PAGE = 'That address is a web page, not a data file. Look on the page for a link to the file itself (Download, or Raw), and use that link\'s address. A table that the page itself shows can be copied there and pasted here, or opened from the page saved as a file.'
     for label, address, says in (
             ('a site that does not let a page read its files', f'{site}/closed/cars.csv', FAILED),
             ('an address that cannot be reached', 'http://127.0.0.1:9/a.csv', FAILED),
@@ -508,8 +508,8 @@ async def recent(page, site):
           (r['picked']['res'], r['picked']['added'], r['picked']['names'], r['picked']['multiple'], r['picked']['types'], r['picked']['kinds'], r['picked']['inputs']),
           ([{'name': 'one.csv', 'ok': True}, {'name': 'two.csv', 'ok': True}], [['one', 1], ['two', 2]], ['file: two.csv', 'file: one.csv'], True, 1, ['application/octet-stream'], 0))
     ends = r['picked']['endings']
-    check('... the endings: 22, each a full stop and letters or digits, with the tables\', the notebooks\' and the scripts\' among them',
-          (len(ends), len(set(ends)), all(re.fullmatch(r'\.[a-z0-9]+', e) for e in ends), [e for e in ('.csv', '.xlsx', '.json', '.dta', '.sas7bdat', '.jmp', '.h5', '.nc', '.mat', '.ipynb', '.py', '.jsl') if e not in ends]), (22, 22, True, []))
+    check('... the endings: 33, each a full stop and letters or digits, with the tables\', the notebooks\' and the scripts\' among them',
+          (len(ends), len(set(ends)), all(re.fullmatch(r'\.[a-z0-9]+', e) for e in ends), [e for e in ('.csv', '.xlsx', '.xls', '.ods', '.json', '.sav', '.dta', '.sas7bdat', '.jmp', '.parquet', '.h5', '.nc', '.mat', '.ipynb', '.py', '.jsl') if e not in ends]), (33, 33, True, []))
     check('a file opened again is one line, at the top', r['again'], [['file: one.csv', 'file: two.csv'], 2])
     check('... and so is one opened again from the list', r['fromList'], [['file: two.csv', 'file: one.csv'], 2])
     check('the browser\'s dialog closed with nothing chosen: nothing opens, nothing is said, and the plain file field is not used', r['closed'], [1, None, 0, None, 0])
@@ -554,11 +554,11 @@ async def recent(page, site):
       const out = { key: d.name, name: t.name, top: __names()[0], row: __box().rows[0], risk: SM.session.atRisk(), rec: (await __rdb()).filter((e) => e.kind === 'dataset').map((e) => [Object.keys(e).sort().join(','), e.key]) };
       document.querySelectorAll('.sm-toast').forEach((x) => x.remove());
       const p = SM.recent.reopen(SM.recent.list()[0].id); out.toast = __toast(); await p; await __settle();
-      out.again = [SM.app.tables.length - n, SM.app.tables[SM.app.tables.length - 1].name === t.name, __names().filter((x) => x.startsWith('dataset')).length];
+      out.again = [SM.app.tables.length - n, SM.app.tables[SM.app.tables.length - 1].name === `${t.name} 2`, __names().filter((x) => x.startsWith('dataset')).length];
       return out; })()''', timeout=240)
     check('a statsmodels dataset is listed as one, by its key in statsmodels',
           (r['top'], r['row'], r['risk'], r['rec']), (f'dataset: {r["name"]}', [f'{r["name"]} · a statsmodels dataset', 'Open Forget', 'dataset'], [], [['id,key,kind,name,when', r['key']]]))
-    check('... and opened again it is loaded again, said meanwhile, and stays one line', (r['toast'], r['again']), ([f'Loading {r["name"]} from statsmodels…', False], [2, True, 1]))
+    check('... and opened again it is loaded again, said meanwhile, under a name of its own, and stays one line', (r['toast'], r['again']), ([f'Loading {r["name"]} from statsmodels…', False], [2, True, 1]))
     n = await page.ev('SM.app.tables.length')
     await page.ev('SM.app.datasetsDialog(); 0')
     await until(page, '!!document.querySelector(".sm-dsitem")', 30)

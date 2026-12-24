@@ -26,12 +26,46 @@
     for (const m of openMenus.splice(from)) { m.el.remove(); if (m.onClose) m.onClose(); }
   }
 
-  /* Open a menu at an anchor element (below it) or at a point {x, y}. */
+  /* The keyboard's place. A menu and a dialog take the keyboard while they
+     are there; when they go it goes back to where it was, so that the arrows
+     go on in the grid after a command of the menu bar.
+       A menu opened with the pointer gives it to what had it before the press;
+     one opened by the keyboard, or at a point (a right click), to
+     opts.returnFocus. A dialog gives it to what had it when it opened. When
+     that has gone, or another tab has come to the front since, it goes to
+     what the front tab shows (app.focusFront): Page Down scrolls the report
+     that the dialog has made.
+       A command that puts the keyboard somewhere itself has the last word. */
+  const nowhere = () => !document.activeElement || document.activeElement === document.body;
+  // (home: a cell's editor may be gone by then, the grid it was in is not)
+  const placeOf = (e) => (e && e !== document.body && e.closest ? { e, home: e.closest('[tabindex="0"]') } : null);
+  /* Never into a tab that is not the one in use: focus in another group of
+     the work area would make that one the group in use, and the command that
+     is about to run would be about its tab. */
+  const elsewhere = (e) => { const v = e.closest('.sm-view'), tab = SM.app && SM.app.activeTab; return !!(v && tab && v !== tab.view); };
+  function goBack(...places) {
+    for (const p of places) {
+      for (const e of p ? [p.e, p.home] : []) {
+        if (!e || !e.isConnected || !e.getClientRects().length || elsewhere(e)) continue;
+        e.focus({ preventScroll: true });
+        if (document.activeElement === e) return;
+      }
+    }
+    if (SM.app && SM.app.focusFront && !dialogs.length) SM.app.focusFront();
+  }
+  let pressed = null;       // what had the keyboard before the last press of the pointer, while no key has been used since
+
+  /* Open a menu at an anchor element (below it) or at a point {x, y}.
+     opts: returnFocus, onClose, focus (false: the keyboard stays where it
+     is), onSide(1 or -1): the right and the left arrow, where they open no
+     submenu and leave none. */
   function menu(items, at, opts = {}) {
     const level = opts.level || 0;
     const path = opts.path || [];
+    const own = placeOf(opts.returnFocus), was = pressed;
+    const back = opts.back || (at instanceof Element ? () => goBack(was, own) : () => goBack(own, was));
     closeMenus(level);
-    const box = el('div', { class: 'sm-menu', role: 'menu' });
+    const box = el('div', { class: 'sm-menu', role: 'menu', tabindex: '-1' });
     const buttons = [];
     for (const it of items) {
       if (!it) continue;
@@ -49,7 +83,7 @@
           buttons.forEach((x) => x.classList.remove('is-open'));
           b.classList.add('is-open');
           const r = b.getBoundingClientRect();
-          menu(typeof it.submenu === 'function' ? it.submenu() : it.submenu, { x: r.right - 2, y: r.top - 4, sub: true }, { level: level + 1, path: [...path, it.label] });
+          menu(typeof it.submenu === 'function' ? it.submenu() : it.submenu, { x: r.right - 2, y: r.top - 4, sub: true }, { level: level + 1, path: [...path, it.label], back, onSide: opts.onSide });
         };
         b.addEventListener('mouseenter', openSub);
         b.addEventListener('click', (ev) => { ev.stopPropagation(); openSub(); });
@@ -61,10 +95,12 @@
           if (it.disabled) return;
           closeMenus(0);
           picked = { path: [...path, it.label], at: performance.now() };
+          if (nowhere()) back();
           if (it.action) Promise.resolve().then(() => it.action()).catch((e) => SM.ui.toast(e.message || String(e), { error: true }));
         });
       }
       if (it.title) b.setAttribute('aria-description', it.title);
+      if (it.indent) b.style.paddingLeft = `${8 + 14 * it.indent}px`;       // (an item under the one above it)
       buttons.push(b);
       box.append(b);
     }
@@ -73,8 +109,16 @@
       const i = list.indexOf(document.activeElement);
       if (ev.key === 'ArrowDown') { ev.preventDefault(); (list[i + 1] || list[0])?.focus(); }
       else if (ev.key === 'ArrowUp') { ev.preventDefault(); (list[i - 1] || list[list.length - 1])?.focus(); }
+      else if (ev.key === 'Home') { ev.preventDefault(); list[0]?.focus(); }
+      else if (ev.key === 'End') { ev.preventDefault(); list[list.length - 1]?.focus(); }
       else if (ev.key === 'ArrowLeft' && level > 0) { ev.preventDefault(); closeMenus(level); openMenus[level - 1]?.el.querySelector('.is-open')?.focus(); }
-      else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeMenus(0); if (opts.returnFocus) opts.returnFocus.focus(); }
+      else if ((ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') && opts.onSide && !ev.defaultPrevented) { ev.preventDefault(); opts.onSide(ev.key === 'ArrowRight' ? 1 : -1); }
+      else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeMenus(0); back(); }
+      else if (ev.key.length === 1 && ev.key !== ' ' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        // a letter: the next item that begins with it
+        const to = [...list.slice(i + 1), ...list.slice(0, i + 1)].find((x) => x.querySelector('.sm-label').textContent.trim().toLowerCase().startsWith(ev.key.toLowerCase()));
+        if (to) { ev.preventDefault(); to.focus(); }
+      }
     });
     document.body.append(box);
     // Place it: under an element, or at a point, kept inside the window.
@@ -86,21 +130,83 @@
     if (y + h > innerHeight - 4) y = Math.max(4, innerHeight - h - 4);
     box.style.left = `${Math.round(x)}px`;
     box.style.top = `${Math.round(y)}px`;
-    openMenus[level] = { el: box, onClose: opts.onClose };
-    if (opts.focus !== false) requestAnimationFrame(() => box.querySelector('button:not([disabled])')?.focus({ preventScroll: true }));
+    openMenus[level] = { el: box, onClose: opts.onClose, back };
+    // (where there is nothing to choose the menu itself has the keyboard: Escape and the arrows to the side leave it)
+    if (opts.focus !== false) requestAnimationFrame(() => (box.querySelector('button:not([disabled])') || box).focus({ preventScroll: true }));
     return box;
   }
 
   document.addEventListener('mousedown', (ev) => {
-    if (!openMenus.length) return;
+    if (!openMenus.length) { pressed = placeOf(document.activeElement); return; }
     if (openMenus.some((m) => m.el.contains(ev.target))) return;
     closeMenus(0);
   }, true);
+  document.addEventListener('keydown', () => { if (!openMenus.length) pressed = null; }, true);
   window.addEventListener('blur', () => closeMenus(0));
   window.addEventListener('resize', () => closeMenus(0));
 
   /* ---- dialogs ------------------------------------------------------------ */
   const dialogs = [];
+
+  /* The keyboard in a list whose items are selected together (role=listbox,
+     one stop of the Tab key), beside SM.util.listClick for the pointer.
+       ids()      the items' ids in the order shown;  sel()  the selected ones, a Set
+       item(id)   an item's element;                  mark   { anchor, at }, shared with listClick
+       changed()  after a change of the selection: the list shows it
+     and, where the list has them:
+       enter()    Enter;          remove()  Delete, with something selected
+       move(by)   alt with the up or the down arrow (-1, 1), with something selected
+       none       true: Escape lets the selection go
+     It gives show(), for a list that has been drawn anew: the item the
+     keyboard is at is marked, and named to a screen reader. */
+  function listbox(ul, { ids, sel, item, mark, changed, enter = null, remove = null, move = null, none = false }) {
+    ul.tabIndex = 0;
+    const show = () => {
+      for (const x of ul.querySelectorAll('.is-at')) x.classList.remove('is-at');
+      const li = mark.at != null ? item(mark.at) : null;
+      if (!li) { ul.removeAttribute('aria-activedescendant'); return; }
+      if (!li.id) li.id = SM.util.uid('li');
+      li.classList.add('is-at');
+      ul.setAttribute('aria-activedescendant', li.id);
+    };
+    ul.addEventListener('keydown', (ev) => {
+      if (ev.target !== ul) return;
+      const all = ids(), s = sel(), k = ev.key, mod = ev.ctrlKey || ev.metaKey;
+      if (!all.length) return;
+      if (ev.altKey) {
+        if (!move || mod || !s.size || (k !== 'ArrowDown' && k !== 'ArrowUp')) return;
+        move(k === 'ArrowDown' ? 1 : -1);
+      } else if (enter && k === 'Enter' && !mod) { if (enter() === false) return; }
+      else if (remove && (k === 'Delete' || k === 'Backspace') && s.size) {
+        const i = all.indexOf(mark.at), left = all.filter((id) => !s.has(id));
+        const next = all.slice(Math.max(0, i)).find((id) => !s.has(id)) ?? left[left.length - 1];
+        remove();
+        mark.at = mark.anchor = ids().includes(next) ? next : null;
+      } else if (none && k === 'Escape' && s.size) { s.clear(); changed(); }
+      else if (SM.util.listKeys(ev, all, s, mark, Math.max(1, Math.floor(ul.clientHeight / 24) - 1))) changed();
+      else return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      show();
+      const li = mark.at != null ? item(mark.at) : null;
+      if (li) li.scrollIntoView({ block: 'nearest' });
+    });
+    return { show };
+  }
+
+  /* A form's labels, each tied to the field after it where it is not yet: a
+     click on the words goes into the field, and a screen reader says them. */
+  function tie(form) {
+    for (const l of form.querySelectorAll('label:not([for])')) {
+      const next = l.nextElementSibling, field = 'input, select, textarea';
+      if (!next || l.querySelector(field)) continue;
+      const f = next.matches(field) ? next : next.querySelector(field);
+      if (!f) continue;
+      if (!f.id) f.id = SM.util.uid('f');
+      l.htmlFor = f.id;
+    }
+    return form;
+  }
 
   /* A dialog moves when its title bar is dragged (mouse, pen or touch), and
      its title bar stays inside the window. */
@@ -139,8 +245,12 @@
     const box = el('div', { class: `sm-dialog${narrow ? ' narrow' : ''} ${className}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
       head, el('div', { class: 'sm-dialog-body' }, body), foot);
     back.append(box);
+    box.querySelectorAll('.sm-form').forEach(tie);
     makeMovable(box, head);
     let closed = false;
+    // (a dialog that comes up by itself, as when a file has been read, while a menu is open: the menu goes, as by Escape)
+    if (openMenus.length) { const m = openMenus[0]; closeMenus(0); if (nowhere()) m.back(); }
+    const places = [placeOf(document.activeElement), pressed], front = SM.app && SM.app.activeTab;
     const api = {
       el: box,
       close(result) {
@@ -149,6 +259,8 @@
         back.remove();
         dialogs.splice(dialogs.indexOf(api), 1);
         if (!dialogs.length) document.documentElement.classList.remove('sm-modal-open');
+        // (another tab in front since: what had the keyboard is not what is shown now)
+        if (nowhere()) goBack(...(SM.app && SM.app.activeTab !== front ? [] : places));
         if (onClose) onClose(result);
       },
     };
@@ -179,6 +291,7 @@
         if (primary) { ev.preventDefault(); foot.querySelector('.primary')?.click(); }
       }
     });
+    document.querySelectorAll('.sm-toast.has-action').forEach((t) => t.remove());      // (a note's button would open a dialog on this one)
     document.body.append(back);
     dialogs.push(api);
     // (a phone shows the dialog as the whole screen: the site's menu button then steps aside)
@@ -267,14 +380,55 @@
     });
   }
 
+  /* A note at the foot of the page, for a few seconds. action: { label, run },
+     a button in it; with the pointer or the keyboard on it, it stays. */
   let toastTimer = null;
-  function toast(text, { error = false, ms = 3800 } = {}) {
+  function toast(text, { error = false, ms = 3800, action = null } = {}) {
     document.querySelectorAll('.sm-toast').forEach((t) => t.remove());
     const t = el('div', { class: `sm-toast${error ? ' error' : ''}`, role: error ? 'alert' : 'status', text });
+    const gone = () => { clearTimeout(toastTimer); toastTimer = setTimeout(() => t.remove(), error ? ms * 1.6 : ms); };
+    if (action) {
+      const b = el('button', { type: 'button', text: action.label });
+      b.addEventListener('click', () => { t.remove(); Promise.resolve().then(action.run).catch((e) => toast(e.message || String(e), { error: true })); });
+      t.append(b);
+      t.classList.add('has-action');
+      for (const on of ['mouseenter', 'focusin']) t.addEventListener(on, () => clearTimeout(toastTimer));
+      for (const off of ['mouseleave', 'focusout']) t.addEventListener(off, gone);
+    }
     document.body.append(t);
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.remove(), error ? ms * 1.6 : ms);
+    gone();
   }
 
-  SM.ui = Object.freeze({ menu, closeMenus, dialog, form, toast, dialogs, picked: () => picked });
+  /* A text on the clipboard, and beside it the same as HTML (a table, for a
+     document) when there is one: whether the browser took it. */
+  async function toClipboard(text, html = null) {
+    const nc = navigator.clipboard;
+    try {
+      if (html && nc && nc.write && root.ClipboardItem) {
+        await nc.write([new ClipboardItem({ 'text/plain': new Blob([text], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })]);
+        return true;
+      }
+      if (!html && nc && nc.writeText) { await nc.writeText(text); return true; }
+    } catch (e) { /* refused: the old way, whose event takes both */ }
+    const was = document.activeElement;
+    const ta = el('textarea', { style: { position: 'fixed', left: '-9999px' } });
+    ta.value = text || ' ';
+    document.body.append(ta);
+    ta.select();
+    const give = (ev) => {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      ev.clipboardData.setData('text/plain', text);
+      if (html) ev.clipboardData.setData('text/html', html);
+    };
+    document.addEventListener('copy', give, true);
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    document.removeEventListener('copy', give, true);
+    ta.remove();
+    if (was && was.focus) was.focus({ preventScroll: true });
+    return ok;
+  }
+
+  SM.ui = Object.freeze({ menu, closeMenus, dialog, form, toast, dialogs, toClipboard, listbox, tie, picked: () => picked });
 }(typeof self !== 'undefined' ? self : this));

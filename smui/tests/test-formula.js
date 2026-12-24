@@ -587,6 +587,8 @@ check('a date plus days is a date, a date minus a date is not', [F.evaluate(t, '
 }
 
 /* ---- speed ---------------------------------------------------------------------------------- */
+// processor time of this process in ms: the clock on the wall also counts what the machine's other programs do
+const cpu = () => { const c = process.cpuUsage(); return (c.user + c.system) / 1000; };
 {
   const N = 100000;
   const r = SM.util.rng('speed');
@@ -594,17 +596,17 @@ check('a date plus days is a date, a date minus a date is not', [F.evaluate(t, '
   for (let i = 0; i < N; i++) { x[i] = r.normal(); y[i] = r.normal(5, 2); g[i] = ['a', 'b', 'c', 'd'][i % 4]; }
   const T = new SM.Table({ columns: [{ name: 'x', dataType: 'numeric', values: x }, { name: 'y', dataType: 'numeric', values: y }, { name: 'g', dataType: 'character', values: g }] });
   const expr = 'If(:x > 0, Log(:x) * 2 + Sqrt(Abs(:y)), :y - Col Mean(:y, :g)) + Round(:x, 2)';
-  let t0 = Date.now();
+  let t0 = cpu();
   const out = F.evaluate(T, expr);
-  const ms1 = Date.now() - t0;
+  const ms1 = Math.round(cpu() - t0);
   check('100 000 rows, a formula with If, Log, Sqrt, Col Mean by group and Round', out.length, N);
   console.log(`      (${ms1} ms)`);
   check('evaluates in well under a second', ms1 < 600, true);
-  t0 = Date.now();
+  t0 = cpu();
   const c = T.addColumn({ name: 'f', dataType: 'numeric', values: [] });
   F.apply(T, c, 'Concat(:g, "-", Char(Round(:y, 1)))');
   T.setCell(5, 'y', 1.25);
-  const ms2 = Date.now() - t0;
+  const ms2 = Math.round(cpu() - t0);
   check('a text formula column over 100 000 rows and one recalculation', c.values[5], 'b-1.3');
   console.log(`      (${ms2} ms)`);
   check('in well under a second', ms2 < 800, true);

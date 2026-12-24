@@ -183,8 +183,8 @@
     const nul = field(t.null, 'Hypothesized Difference', { placeholder: '0' });
     const alt = select(ALTS, t.alternative || 'two-sided', 'Alternative');
     const vr = select([['unequal', 'Unequal (Welch)'], ['equal', 'Equal (pooled)']], t.variance || 'unequal', 'Variances');
-    const more = el('div', { class: 'sm-form sm-calc-form' },
-      el('label', { text: 'Hypothesized Difference' }), nul, el('label', { text: 'Alternative' }), alt, el('label', { text: 'Variances' }), vr);
+    const more = SM.ui.tie(el('div', { class: 'sm-form sm-calc-form' },
+      el('label', { text: 'Hypothesized Difference' }), nul, el('label', { text: 'Alternative' }), alt, el('label', { text: 'Variances' }), vr));
     const read = () => {
       for (const k of ['name', 'mean', 'sd', 'n']) {
         const [a, b] = G.inputs[k];
@@ -203,8 +203,8 @@
     const nul = field(t.null, 'Hypothesized Value', { placeholder: (t.compare || 'diff') === 'diff' ? '0' : '1' });
     const alt = select(ALTS, t.alternative || 'two-sided', 'Alternative');
     const met = select(METHODS[t.compare || 'diff'], t.method || 'score', 'Test Method');
-    const more = el('div', { class: 'sm-form sm-calc-form' },
-      el('label', { text: 'Compare' }), cmp, el('label', { text: 'Hypothesized Value' }), nul, el('label', { text: 'Alternative' }), alt, el('label', { text: 'Test Method' }), met);
+    const more = SM.ui.tie(el('div', { class: 'sm-form sm-calc-form' },
+      el('label', { text: 'Compare' }), cmp, el('label', { text: 'Hypothesized Value' }), nul, el('label', { text: 'Alternative' }), alt, el('label', { text: 'Test Method' }), met));
     cmp.addEventListener('change', () => {   // the methods and the null value of the comparison chosen
       const keep = met.value;
       met.replaceChildren(...METHODS[cmp.value].map(([v, l]) => el('option', { value: v, text: l })));

@@ -919,7 +919,7 @@ async def main():
       const menu = await menuOf(tbl.tHead.rows[0].cells[2]);
       tbl.tHead.rows[0].cells[1].click();
       const sorted = read();
-      const text = SM.report.rtText({ columns: tbl._rt.columns, rows: tbl._rt.rows }).split('\\n')[0];
+      const text = SM.rtcopy.text(SM.rtcopy.of(tbl)).split('\\n');
       const made = SM.report.tableFromRT({ columns: tbl._rt.columns, rows: tbl._rt.rows }, 'x').columns.map(c => c.name);
       const out = { shown, more: [more.cells.length, more.cells[0].colSpan, more.textContent], marks, menu, sorted, data: tbl._rt.columns.map(c => c.label), all: tbl._rt.all.map(c => c.label), text, made };
       // hidden at the start: no bar cells until Columns shows it
@@ -952,7 +952,7 @@ async def main():
     check('... cellClass marks its cells as the others', r['marks'], [True, True, True])
     check('... the menu on its heading: Columns, Bootstrap of the column it draws; Sort by Column without it', (r['menu']['labels'][0], r['menu']['labels'][-1], r['menu']['sorts']), ('Columns', 'Bootstrap Amount…', ['Name', 'Amount']))
     check('... sorting keeps the bars with their rows (missing last)', r['sorted'], [['c', '0', None], ['b', '0', None], ['g', '0.125', 12.5], ['f', '0.25', 25], ['a', '0.5', 50], ['e', '0', None], ['h', '1', 100]])
-    check('... no data: tbl._rt, Copy Table\'s text, Make into Data Table', (r['data'], r['all'], r['text'], r['made']), (['Name', 'Amount'], ['Name', 'Amount'], 'Name\tAmount', ['Name', 'Amount']))
+    check('... no data: tbl._rt, Copy Table\'s text (every row of it), Make into Data Table', (r['data'], r['all'], r['text'][0], len(r['text']), r['made']), (['Name', 'Amount'], ['Name', 'Amount'], 'Name\tAmount', 9, ['Name', 'Amount']))
     check('... hidden: true starts it hidden, unchecked in Columns, which shows it', r['hidden'], {'before': [2, 0], 'checkedBefore': 'false', 'after': [3, 3, 1]})
     check('... every value zero: tracks and no bars', r['zero'], [2, 0, ['0', '0']])
 
@@ -1315,8 +1315,7 @@ async def main():
         check('its theme switch changes the theme and keeps it, as the footer\'s does', (r, r2), (['dark', '☀️', 'dark'], ['light', '🌙', 'light']))
         # the next visit: in the full window before the workbench is made (no header shown while it loads)
         await page.call('Page.addScriptToEvaluateOnNewDocument', {'source': EARLY}, session=page.sid)
-        await page.call('Page.reload', {}, session=page.sid)
-        await asyncio.sleep(0.5)
+        await page.reload()
         await wait_engine(page)
         check('the next visit is in the full window from the start, before the workbench is made', await page.ev('window.__early || null'), {'full': True, 'app': False, 'header': 'none'})
         r = await page.ev(FULL)

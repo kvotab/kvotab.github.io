@@ -1179,6 +1179,7 @@ async def main():
     await asyncio.sleep(0.8)
     await page.ev('(async () => { const rep = SM.app.reports.find(r => r.platform.id === "partition" && r.spec.options.kfold); const d = new Promise(res => rep.on("done", res)); rep.run(); await d; })()')
     await asyncio.sleep(1.0)
+    await page.drawn('SM.app.reports.find(r => r.platform.id === "partition" && r.spec.options.kfold)', 3, only='!p.box.closest(".sm-profwrap")')
     r = await page.ev('''(() => {
       const rep = SM.app.reports.find(r => r.platform.id === "partition" && r.spec.options.kfold);
       const body = rep.body.getBoundingClientRect();

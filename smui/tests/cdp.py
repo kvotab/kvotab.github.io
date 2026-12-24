@@ -6,6 +6,11 @@
     await page.shot('file.png')
     await page.close()
 
+    hand = Hand(page)                    # the mouse and the keys, as real input
+    await hand.click((x, y), n=2)        # a double click; button='right'
+    await hand.drag((x0, y0), (x1, y1))
+    await hand.type('2,5'); await hand.key('Enter')
+
 page.errors collects uncaught exceptions, page.console console errors and
 warnings, and page.dialogs the browser's own boxes (its question before a
 page with unsaved work is left, an alert): each is answered at once, so
@@ -19,6 +24,7 @@ import asyncio
 import base64
 import json
 import os
+import time
 import urllib.request
 
 import websockets
@@ -26,6 +32,7 @@ import websockets
 HTTP = int(os.environ.get('SMUI_HTTP_PORT', '8791'))
 CDP = int(os.environ.get('SMUI_CDP_PORT', '9291'))
 BASE = f'http://127.0.0.1:{HTTP}'
+ENGINE = 'chrome'      # ('webkit' where test-webkit.py puts Safari's engine in its place)
 
 
 class Page:
@@ -91,6 +98,28 @@ class Page:
             return 'EXCEPTION: ' + str(res['exceptionDetails'].get('exception', {}).get('description', ''))[:600]
         return res.get('result', {}).get('value')
 
+    async def reload(self, stays=None, limit=60):
+        """The page loaded again, as by the browser's own button; back when the
+        new page is there. stays: the browser asks and is told no; an expression
+        that is true once the page that stays has had that."""
+        await self.ev('window.__leaving = 1')
+        try:
+            await self.call('Page.reload', {}, session=self.sid, timeout=8)
+        except asyncio.TimeoutError:
+            pass             # (no answer while the browser's question stands)
+        end = time.monotonic() + limit
+        while await self.ev(stays or '!window.__leaving') is not True and time.monotonic() < end:
+            await asyncio.sleep(0.05)
+
+    async def drawn(self, report, n, only='true', limit=60):
+        """Wait until n graphs of a report are drawn, `limit` seconds at most (one
+        draws when it comes near the view, a while after the report is done).
+        report: an expression; only: which of its graphs count, said of p."""
+        await self.ev(f'''(async () => {{ for (let i = 0; i < {20 * limit}; i++) {{
+          const rep = {report};
+          if (!rep.body.classList.contains('is-running') && rep.plots.filter((p) => p.drawn && ({only})).length >= {n}) return;
+          await new Promise((r) => setTimeout(r, 50)); }} }})()''', timeout=limit + 60)
+
     async def shot(self, path):
         r = await self.call('Page.captureScreenshot', {'format': 'png'}, session=self.sid)
         with open(path, 'wb') as f:
@@ -103,6 +132,12 @@ class Page:
         await self.mouse('mouseMoved', x, y)
         await self.mouse('mousePressed', x, y, modifiers=modifiers)
         await self.mouse('mouseReleased', x, y, modifiers=modifiers)
+
+    async def away(self):
+        """The pointer out of the way, to the window's corner. Left where it was
+        after a click, it opens and shuts the submenus of a menu that a test
+        opens under it, sooner or later as the computer is busy or not."""
+        await self.mouse('mouseMoved', 1, 1)
 
     async def drag_to(self, x0, y0, x1, y1):
         """A drag with the mouse, as a user makes it: pressed at (x0, y0), the
@@ -141,6 +176,55 @@ class Page:
             await self.call('Target.closeTarget', {'targetId': self.tid}, timeout=10)
         finally:
             await self.bws.close()
+
+
+class Hand:
+    """The mouse and the keys as a person's: real input events, with the
+    buttons held while a drag lasts, a second press that says it is one, and
+    a moment for the page to answer each."""
+
+    CTRL, META, SHIFT = 2, 4, 8
+
+    def __init__(self, page):
+        self.page = page
+
+    async def _m(self, kind, x, y, n=0, buttons=0, mods=0, button='left'):
+        await self.page.call('Input.dispatchMouseEvent', {'type': kind, 'x': x, 'y': y, 'button': button if n else 'none', 'buttons': buttons, 'clickCount': n, 'modifiers': mods}, session=self.page.sid)
+
+    async def click(self, at, mods=0, n=1, button='left'):
+        x, y = at
+        await self._m('mouseMoved', x, y)
+        for k in range(1, n + 1):
+            await self._m('mousePressed', x, y, k, 2 if button == 'right' else 1, mods, button)
+            await self._m('mouseReleased', x, y, k, 0, mods, button)
+        await asyncio.sleep(0.03)
+
+    async def drag(self, a, b, mods=0, steps=5, stay=0):
+        await self._m('mouseMoved', *a)
+        await self._m('mousePressed', *a, 1, 1, mods)
+        for k in range(1, steps + 1):
+            await self._m('mouseMoved', a[0] + (b[0] - a[0]) * k / steps, a[1] + (b[1] - a[1]) * k / steps, 0, 1, mods)
+        if stay:
+            await asyncio.sleep(stay)
+        await self._m('mouseReleased', *b, 1, 0, mods)
+        await asyncio.sleep(0.04)
+
+    async def key(self, key, mods=0, command=None, code=None, vk=0):
+        base = {'key': key, 'code': code or key, 'modifiers': mods, 'windowsVirtualKeyCode': vk}
+        if len(key) == 1 and not mods & (self.CTRL | self.META):
+            base['text'] = key
+        if key == 'Enter' and not mods:
+            base['text'] = '\r'
+        if command:
+            base['commands'] = [command]
+        await self.page.call('Input.dispatchKeyEvent', {'type': 'keyDown', **base}, session=self.page.sid)
+        base.pop('text', None)
+        base.pop('commands', None)
+        await self.page.call('Input.dispatchKeyEvent', {'type': 'keyUp', **base}, session=self.page.sid)
+
+    async def type(self, text):
+        for ch in text:
+            await self.key(ch)
 
 
 async def open_page(url, width=1500, height=950, dark=False):
@@ -195,6 +279,33 @@ class Checks:
         if self.failed:
             print('failed:', *self.failed, sep='\n  ')
         return 0 if not self.failed else 1
+
+
+# A file on the disk, and the browser's file dialog that gives it to the page:
+# __opfs(name, what), __rm(name), __picker(file, or null: closed without one),
+# and __asked, what the page asked for. Chrome gives a page a handle: here a real
+# one, to a file of the browser's private file system. Safari has no such dialog
+# for a page: the page's own field for files is given the file.
+DISK = r'''
+window.__handles = typeof window.showOpenFilePicker === 'function';
+window.__opfs = async (name, what) => {
+  if (!__handles) return new File([what], name);
+  const dir = await navigator.storage.getDirectory(), h = await dir.getFileHandle(name, { create: true }), w = await h.createWritable();
+  await w.write(what); await w.close(); return h;
+};
+window.__rm = async (name) => { if (!__handles) return false; const dir = await navigator.storage.getDirectory(); try { await dir.removeEntry(name); return true; } catch (e) { return false; } };
+window.__click = HTMLInputElement.prototype.click;
+window.__picker = (h) => {
+  window.__asked = [];
+  if (__handles) window.showOpenFilePicker = async (o) => { __asked.push({ multiple: o.multiple, accept: Object.values(o.types[0].accept)[0] }); if (!h) throw new DOMException('closed', 'AbortError'); return [h]; };
+  else HTMLInputElement.prototype.click = function () {
+    if (this.type !== 'file') return __click.call(this);
+    __asked.push({ multiple: this.multiple, accept: this.accept.split(',') });
+    if (!h) return;
+    const dt = new DataTransfer(); dt.items.add(h); this.files = dt.files; this.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+};
+'''
 
 
 # The JavaScript every test uses: open a report and wait for it.

@@ -541,6 +541,7 @@ async def main():
     await page.call('Emulation.setDeviceMetricsOverride', {'width': 390, 'height': 844, 'deviceScaleFactor': 2, 'mobile': True}, session=page.sid)
     await asyncio.sleep(1.2)
     await page.ev('__gr.idle()')
+    await page.drawn(REP, 3)
     r = await page.ev(f'''(() => {{
       const rep = {REP};
       const doc = document.scrollingElement;

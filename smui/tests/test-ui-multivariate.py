@@ -937,8 +937,12 @@ async def real_click(page, js_el):
     return pos
 
 
-async def wait_done(page, rep_js=LAST, ms=90000):
-    await page.ev(f'Promise.race([new Promise(res => {rep_js}.on("done", res)), new Promise(r => setTimeout(r, {ms}))])', timeout=ms / 1000 + 10)
+async def ran(page, press, seconds=90):
+    """What has the last report run again (press, not yet awaited), and the run waited out. Its end is listened for from
+    before the press: a quick run is over before a listener that comes after it, which then waits until the time is up."""
+    await page.ev(f'window.__ran = new Promise((res) => {LAST}.on("done", res)); 0')
+    await press
+    await page.ev(f'Promise.race([__ran, new Promise((r) => setTimeout(r, {1000 * seconds}))])', timeout=seconds + 60)
 
 
 async def wp8_features(page):
@@ -1004,18 +1008,15 @@ async def wp8_features(page):
     # Single Step, by real clicks: the checkbox, Go, then Step and Go in the fit's report
     await page.ev(open_report_js('kmeans', {'y': ['u', 'v']}, {'k': 3}), timeout=240)
     await real_click(page, f'{LAST}.body.querySelector(\'input[aria-label="Single Step"]\')')
-    await real_click(page, f'__wp8.btn(__wp8.ob({LAST}, "Iterative Clustering"), "Go")')
-    await wait_done(page)
+    await ran(page, real_click(page, f'__wp8.btn(__wp8.ob({LAST}, "Iterative Clustering"), "Go")'))
     s0 = await page.ev(f'''(() => {{ const ob = __wp8.ob({LAST}, 'K Means NCluster=3'); return {{ seeds: !!ob && [...ob.querySelectorAll('caption')].some((c) => c.textContent === 'Starting Centres'), note: ob ? ob.querySelector('.mv-controls .sm-ob-note').textContent : null, summary: !!ob && [...ob.querySelectorAll('caption')].some((c) => c.textContent === 'Cluster Summary') }}; }})()''')
     check('Single Step: Go shows the starting centres and no clusters yet', (s0['seeds'], s0['summary'], s0['note']), (True, False, 'Step 0: the starting centres; no rows assigned yet'))
     notes = []
     for _ in range(2):
-        await real_click(page, f'__wp8.btn(__wp8.ob({LAST}, "K Means NCluster=3"), "Step")')
-        await wait_done(page)
+        await ran(page, real_click(page, f'__wp8.btn(__wp8.ob({LAST}, "K Means NCluster=3"), "Step")'))
         notes.append(await page.ev(f'__wp8.ob({LAST}, "K Means NCluster=3").querySelector(".mv-controls .sm-ob-note").textContent'))
     check('Single Step: each Step moves the fit on one iteration', [x_.split(':')[0] for x_ in notes[:2]], ['Step 1', 'Step 2'])
-    await real_click(page, f'__wp8.btn(__wp8.ob({LAST}, "K Means NCluster=3"), "Go")')
-    await wait_done(page)
+    await ran(page, real_click(page, f'__wp8.btn(__wp8.ob({LAST}, "K Means NCluster=3"), "Go")'))
     r = await page.ev(f'''(async () => {{
       const rep = {LAST}; const t = rep.table;
       const note = __wp8.ob(rep, 'K Means NCluster=3').querySelector('.mv-controls .sm-ob-note').textContent;
@@ -1176,8 +1177,7 @@ async def wp8_features(page):
         check('Add to Missing Value Codes needs the Missing Value Codes column property', has_codes, True)
     # Undo brings the table's tab to the front; the clicks below are in the report
     await page.ev(f'SM.app.showTab(SM.app.tabOf({LAST}))')
-    await page.ev(f'{LAST}.run()')
-    await wait_done(page)
+    await ran(page, page.ev(f'{LAST}.run()'))
     row_c = row_a.replace('=== "a"', '=== "c"')
     await real_click(page, row_c)
     await real_click(page, f'__wp8.btn(__wp8.ob({LAST}, "Quantile Range Outliers"), "Change to Missing")')
@@ -1676,8 +1676,7 @@ async def main():
 
     # ---- dark theme, phone width ------------------------------------------------------------------------------------
     r = await page.ev(open_report_js('multivariate', {'y': ['a', 'b', 'c', 'd', 'e']}, {'cmCells': True, 'pairwise': True, 'mahal': True, 'dcor': True, 'icc': True, 'kendallw': True}), timeout=240)
-    await page.ev("KVOT.setTheme ? KVOT.setTheme('dark') : document.documentElement.setAttribute('data-theme', 'dark')")
-    await page.ev(f'new Promise(res => {LAST}.on("done", res))')
+    await ran(page, page.ev("KVOT.setTheme ? KVOT.setTheme('dark') : document.documentElement.setAttribute('data-theme', 'dark')"))
     await asyncio.sleep(1.2)
     ink = await page.ev(f'''(() => {{
       const td = {LAST}.content.querySelector('td.mv-cm'); const cs = getComputedStyle(td);

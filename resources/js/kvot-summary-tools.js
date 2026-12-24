@@ -19,26 +19,33 @@
        </div>
 
    KvotSummaryTools.mount(root) gives each room the bar's size and draws the
-   bar over it, and does so again whenever the bar or the summary changes
-   size; while the summary is not shown, neither is the bar. The room stands
-   where the buttons stood in the summary's own layout -- its float, margins
-   and vertical alignment are the page's to give it, as they were the
-   buttons' -- so the summary looks as it did. A box made in script before
-   it is in the page can be mounted at once: it is fitted when it is laid out.
+   bar over it, before the browser paints them, and does so again whenever the
+   bar or the summary changes size; while the summary is not shown, neither is
+   the bar. A room is given at once the size that a bar with the same buttons
+   had: a page that measures or scrolls before the browser has laid the box
+   out finds it as tall as it stays. The room stands where the buttons stood
+   in the summary's own layout -- its float, margins and vertical alignment
+   are the page's to give it, as they were the buttons' -- so the summary
+   looks as it did. A box made in script before it is in the page can be
+   mounted at once: it is fitted when it is laid out.
    (The (i) of a kvot-info.js section heading is the same idea, kept there.)
    ========================================================================== */
 (function (root) {
   'use strict';
 
   const parts = new Map();       // box -> { bar, summary, room, seen }
+  const sizes = new Map();       // a bar's buttons, as text -> the style of the last such bar's room
   const resized = typeof ResizeObserver === 'function'
-    ? new ResizeObserver((entries) => {
-      for (const e of entries) {
-        const box = e.target.closest('.kvot-summary-box');
-        if (box) fit(box);
-      }
-    })
+    ? new ResizeObserver((entries) => fit(new Set(entries.map((e) => e.target.closest('.kvot-summary-box'))), true))
     : null;
+
+  // In the next frame: a bar shown or hidden while its size is being told
+  // has another size by that, which the browser reports as an error.
+  const waiting = new Set();
+  function fitSoon(box) {
+    if (!waiting.size) requestAnimationFrame(() => { const now = [...waiting]; waiting.clear(); fit(now); });
+    waiting.add(box);
+  }
 
   function partsOf(box) {
     const bar = box.querySelector(':scope > .kvot-summary-tools');
@@ -48,33 +55,51 @@
     return bar && room ? { bar, summary, room, seen: false } : null;
   }
 
-  function fit(box) {
-    const p = parts.get(box);
-    if (!p) return;
-    if (!box.isConnected) {
+  /* The boxes fitted. All are measured before any is changed, so that the
+     browser lays the page out a few times, not a few times for each. told: by
+     the observer, whose browser is telling sizes just now. */
+  function fit(boxes, told = false) {
+    const mine = [];
+    for (const box of boxes) {
+      const p = parts.get(box);
+      if (!p) continue;
+      if (box.isConnected) mine.push({ box, p });
       // Taken out of the page after being in it: forget it. Not yet in it:
       // the observer calls again once it is laid out.
-      if (p.seen) forget(box, p);
-      return;
+      else if (p.seen) forget(box, p);
     }
-    if (!p.seen) {
+    for (const { box, p } of mine) {
+      if (p.seen) continue;
       // What the page's stylesheet leaves unsaid, read once it applies.
       if (getComputedStyle(box).position === 'static') box.style.position = 'relative';
       if (getComputedStyle(p.room).display === 'inline') p.room.style.display = 'inline-block';
       p.seen = true;
     }
-    const shown = p.summary.getClientRects().length > 0;
-    p.bar.style.display = shown ? '' : 'none';
-    if (!shown) return;
+    const now = [];
+    for (const { box, p } of mine) {
+      // Where nothing of a box is shown (it is in something that is shut) it
+      // stays as it is; the observer tells of it once it is seen again.
+      if (!box.getClientRects().length) continue;
+      const shown = p.summary.getClientRects().length > 0;
+      if (shown !== (p.bar.style.display !== 'none')) {
+        if (told) { fitSoon(box); continue; }
+        p.bar.style.display = shown ? '' : 'none';
+      }
+      if (shown) now.push({ box, p });
+    }
     // To the fraction of a pixel: offsetWidth rounds, and a room floated
     // right then starts half a pixel away from where the buttons did.
-    const size = p.bar.getBoundingClientRect();
-    p.room.style.width = `${size.width}px`;
-    p.room.style.height = `${size.height}px`;
-    const b = box.getBoundingClientRect();
-    const r = p.room.getBoundingClientRect();
-    p.bar.style.left = `${r.left - b.left - box.clientLeft}px`;
-    p.bar.style.top = `${r.top - b.top - box.clientTop}px`;
+    for (const s of now) s.size = s.p.bar.getBoundingClientRect();
+    for (const { p: { bar, room }, size } of now) {
+      room.style.width = `${size.width}px`;
+      room.style.height = `${size.height}px`;
+      if (size.width) sizes.set(bar.textContent, { display: room.style.display, width: room.style.width, height: room.style.height });
+    }
+    for (const s of now) s.at = [s.box.getBoundingClientRect(), s.p.room.getBoundingClientRect()];
+    for (const { box, p, at: [b, r] } of now) {
+      p.bar.style.left = `${r.left - b.left - box.clientLeft}px`;
+      p.bar.style.top = `${r.top - b.top - box.clientTop}px`;
+    }
   }
 
   function forget(box, p) {
@@ -87,21 +112,22 @@
     const boxes = [];
     if (rootEl.matches && rootEl.matches('.kvot-summary-box')) boxes.push(rootEl);
     if (rootEl.querySelectorAll) boxes.push(...rootEl.querySelectorAll('.kvot-summary-box'));
-    for (const box of boxes) {
-      if (parts.has(box)) continue;
-      const p = partsOf(box);
-      if (!p) continue;
+    const now = boxes.filter((box) => {
+      const p = parts.has(box) ? null : partsOf(box);
+      if (!p) return false;
       p.bar.style.position = 'absolute';
       p.bar.style.zIndex = '1';
+      Object.assign(p.room.style, sizes.get(p.bar.textContent));
       parts.set(box, p);
       if (resized) { resized.observe(p.bar); resized.observe(p.summary); }
-      fit(box);
-    }
+      return true;
+    });
+    fit(now);
   }
 
   /* Fit every box again, for what moves a room without resizing anything
      the observer watches: a web font arriving, say. */
-  function refit() { for (const box of [...parts.keys()]) fit(box); }
+  function refit() { fit([...parts.keys()]); }
 
   if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) document.fonts.ready.then(refit);
 

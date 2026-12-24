@@ -1567,6 +1567,7 @@
     let changed = null, rowOrder = false;
     if (d && Array.isArray(d.cells)) changed = new Set(d.cells.map((x) => x[1]));
     else if (d && d.column) changed = new Set([d.column]);
+    else if (d && Array.isArray(d.columns)) changed = new Set(d.columns);
     else if (d && (d.sorted || d.moved)) { changed = new Set(); rowOrder = true; }
     schedule(table, changed, rowOrder);
   }

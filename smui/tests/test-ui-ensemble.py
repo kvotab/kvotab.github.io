@@ -808,8 +808,7 @@ async def main():
     await asyncio.sleep(1.0)
     r = await page.ev('''(async () => {
       const rep = SM.app.reports.find(r => r.platform.id === "forest" && r.spec.options.abp);
-      for (const p of rep.plots) { p.box.scrollIntoView(); await new Promise(r => setTimeout(r, 60)); }
-      await new Promise(r => setTimeout(r, 300));
+      for (const p of rep.plots) { p.box.scrollIntoView(); for (let i = 0; i < 400 && !p.drawn && p.box.offsetParent; i++) await new Promise(r => setTimeout(r, 25)); }
       const body = rep.body.getBoundingClientRect();
       const boxes = rep.plots.filter(p => p.drawn).map(p => p.box.getBoundingClientRect().right);
       // every table either fits the report or scrolls inside a box that does

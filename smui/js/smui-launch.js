@@ -363,7 +363,7 @@
     const state = {};
     for (const r of roles) state[r.key] = [];
     const selected = new Set();
-    let anchor = null;
+    const mark = { anchor: null, at: null };
 
     // ---- the column list
     const filter = el('input', { type: 'search', placeholder: 'Filter columns', 'aria-label': 'Filter columns' });
@@ -383,6 +383,7 @@
         li.title = `${c.name}: ${TYPE_LABEL[c.modelingType]}, ${c.dataType}`;
         list.append(li);
       }
+      listKeys.show();
     };
 
     const visibleIds = () => [...list.querySelectorAll('li')].map((li) => li.dataset.id);
@@ -395,24 +396,26 @@
         li.classList.toggle('is-selected', on);
         li.setAttribute('aria-selected', String(on));
       }
+      listKeys.show();
     };
 
     list.addEventListener('mousedown', (ev) => {
       const li = ev.target.closest('li');
       if (!li) return;
       const id = li.dataset.id;
-      if (ev.shiftKey && anchor) {
+      mark.at = id;
+      if (ev.shiftKey && mark.anchor) {
         const ids = visibleIds();
-        const a = ids.indexOf(anchor), b = ids.indexOf(id);
+        const a = ids.indexOf(mark.anchor), b = ids.indexOf(id);
         if (!(ev.metaKey || ev.ctrlKey)) selected.clear();
         for (let k = Math.min(a, b); k <= Math.max(a, b); k++) selected.add(ids[k]);
       } else if (ev.metaKey || ev.ctrlKey) {
         if (selected.has(id)) selected.delete(id); else selected.add(id);
-        anchor = id;
+        mark.anchor = id;
       } else if (!selected.has(id)) {
         selected.clear();
         selected.add(id);
-        anchor = id;
+        mark.anchor = id;
       }
       markList();
     });
@@ -421,7 +424,7 @@
       if (!li || ev.shiftKey || ev.metaKey || ev.ctrlKey) return;
       selected.clear();
       selected.add(li.dataset.id);
-      anchor = li.dataset.id;
+      mark.anchor = mark.at = li.dataset.id;
       markList();
     });
     list.addEventListener('dblclick', (ev) => {
@@ -433,32 +436,22 @@
       if (role) addTo(role, [c.id]);
       else msg.textContent = roles.length ? roleAccepts(roles[0], c) : '';
     });
-    list.addEventListener('keydown', (ev) => {
-      const ids = visibleIds();
-      if (!ids.length) return;
-      let i = anchor ? ids.indexOf(anchor) : -1;
-      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-        ev.preventDefault();
-        i = Math.max(0, Math.min(ids.length - 1, i + (ev.key === 'ArrowDown' ? 1 : -1)));
-        if (!ev.shiftKey) selected.clear();
-        selected.add(ids[i]);
-        anchor = ids[i];
-        markList();
-        list.querySelector(`li[data-id="${ids[i]}"]`)?.scrollIntoView({ block: 'nearest' });
-      } else if (ev.key === 'Enter' && selected.size && roles.length) {
-        ev.preventDefault();
-        ev.stopPropagation();
+    const listKeys = SM.ui.listbox(list, {
+      ids: visibleIds, sel: () => selected, item: (id) => [...list.children].find((li) => li.dataset.id === id), mark, changed: () => markList(),
+      // Enter: the selected columns into the first role that takes them
+      enter: () => {
+        if (!selected.size || !roles.length) return false;
         const c = table.col([...selected][0]);
         const shown = roles.filter((r) => !roleEls[r.key].row.hidden);
         const role = shown.find((r) => !roleAccepts(r, c)) || shown[0];
-        if (!role) return;
-        addTo(role, [...selected]);
-      }
+        if (role) addTo(role, [...selected]);
+        return true;
+      },
     });
     list.addEventListener('dragstart', (ev) => {
       const li = ev.target.closest('li');
       if (!li) return;
-      if (!selected.has(li.dataset.id)) { selected.clear(); selected.add(li.dataset.id); anchor = li.dataset.id; }
+      if (!selected.has(li.dataset.id)) { selected.clear(); selected.add(li.dataset.id); mark.anchor = li.dataset.id; }
       ev.dataTransfer.setData(MIME, JSON.stringify([...selected]));
       ev.dataTransfer.setData('text/plain', [...selected].map((id) => table.col(id).name).join('\n'));
       ev.dataTransfer.effectAllowed = 'copy';
@@ -470,7 +463,7 @@
       if (filter.value.trim() && !nc.name.toLowerCase().includes(filter.value.trim().toLowerCase())) filter.value = '';
       selected.clear();
       selected.add(nc.id);
-      anchor = nc.id;
+      mark.anchor = mark.at = nc.id;
       fillList();
       renderRoles();
       const li = [...list.querySelectorAll('li')].find((x) => x.dataset.id === nc.id);
@@ -489,7 +482,7 @@
         { head: c.name },
         ...['continuous', 'ordinal', 'nominal'].map((t) => ({
           label: TYPE_LABEL[t], checked: c.modelingType === t, disabled: t === 'continuous' && !c.isNumeric,
-          action: () => { table.setType(c.id, { modelingType: t }); fillList(); renderRoles(); },
+          action: () => { if (SM.app && c.modelingType !== t) SM.app.recordOutline(table, 'Modeling Type'); table.setType(c.id, { modelingType: t }); fillList(); renderRoles(); },
         })),
         ...(transforms.length ? [{ separator: true }, ...transforms] : []),
       ], { x: ev.clientX, y: ev.clientY });
@@ -573,14 +566,15 @@
           if (roleSel[r.key]?.has(id)) li.classList.add('is-selected');
           ul.append(li);
         }
+        roleEls[r.key].keys.show();
       }
     };
     for (const r of roles) {
       roleSel[r.key] = new Set();
       const btn = el('button', { type: 'button', class: `sm-btn${r.min ? ' required' : ''}`, text: r.label });
       btn.addEventListener('click', () => { if (selected.size) addTo(r, [...selected]); else msg.textContent = 'Select columns on the left first.'; });
-      const ul = el('ul', { class: 'sm-role-list', role: 'listbox', 'aria-label': r.label, dataset: { hint: r.hint || (r.min ? 'required' : 'optional') } });
-      const mark = { anchor: null };
+      const ul = el('ul', { class: 'sm-role-list', role: 'listbox', 'aria-label': r.label, 'aria-multiselectable': 'true', dataset: { hint: r.hint || (r.min ? 'required' : 'optional') } });
+      const mark = { anchor: null, at: null };
       ul.addEventListener('click', (ev) => {
         const li = ev.target.closest('li');
         if (!li) return;
@@ -594,6 +588,12 @@
         state[r.key] = state[r.key].filter((id) => id !== li.dataset.id);
         roleSel[r.key].delete(li.dataset.id);
         renderRoles();
+      });
+      // by the keyboard: Delete takes the selected columns out, alt with an arrow moves them along
+      const keys = SM.ui.listbox(ul, {
+        ids: () => state[r.key], sel: () => roleSel[r.key], item: (id) => [...ul.children].find((li) => li.dataset.id === id), mark, changed: () => renderRoles(),
+        remove: () => { state[r.key] = state[r.key].filter((id) => !roleSel[r.key].has(id)); roleSel[r.key].clear(); renderRoles(); },
+        move: (by) => { state[r.key] = SM.util.shifted(state[r.key], (id) => roleSel[r.key].has(id), by); renderRoles(); },
       });
       const row = el('div', { class: 'sm-role' }, btn, ul, r.info ? KvotInfo.slot(r.info) : el('span'));
       // columns from the column list, dropped on the role's list or its button
@@ -621,7 +621,7 @@
         },
         drop: ({ m, at, same }) => dropOn(r, m, at, same),
       });
-      roleEls[r.key] = { row, list: ul, btn };
+      roleEls[r.key] = { row, list: ul, btn, keys };
       roleBox.append(row);
     }
 

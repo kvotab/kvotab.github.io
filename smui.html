@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-build="20261222">
+<html lang="en" data-build="20261223">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
@@ -33,7 +33,7 @@
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261223">
   <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
-  <link rel="stylesheet" href="./smui/css/smui.css?v=20261222">
+  <link rel="stylesheet" href="./smui/css/smui.css?v=20261223">
   <link rel="stylesheet" href="./smui/css/smui-dock.css?v=20261011b">
   <link rel="stylesheet" href="./smui/css/smui-bivariate.css?v=20261209">
   <link rel="stylesheet" href="./smui/css/smui-fitmodel.css?v=20261209">
@@ -45,7 +45,7 @@
   <link rel="stylesheet" href="./smui/css/smui-calculators.css?v=20261011b">
   <link rel="stylesheet" href="./smui/css/smui-graph.css?v=20261011b">
   <link rel="stylesheet" href="./smui/css/smui-notebook.css?v=20261031">
-  <link rel="stylesheet" href="./smui/css/smui-tables.css?v=20261031">
+  <link rel="stylesheet" href="./smui/css/smui-tables.css?v=20261223">
   <link rel="stylesheet" href="./smui/css/smui-meta.css?v=20261209">
   <link rel="stylesheet" href="./smui/css/smui-multits.css?v=20261209">
   <link rel="stylesheet" href="./smui/css/smui-counts.css?v=20261209">
@@ -127,7 +127,10 @@
                     the code's text (Python literals, escapes)
       smui-touchdrag  drag and drop by touch, for phones
       smui-table    the data table: columns, modeling types, row states
+      smui-readtext  text as a table: encoding, separator, names, units, numbers, dates
+      smui-cells    what is done with a block of cells: copy, paste, clear, fill
       smui-io       CSV, Excel and JSON in and out; the simulated examples
+      smui-spss     SPSS data files (.sav, .zsav)
       smui-hdf5-read  HDF5 files as tables (shared with the HDF5 worker)
       smui-hdf5     the Open HDF5 dialog (the file is read in smui-hdf5-worker.js)
       smui-engine   the Python engine (smui-worker.mjs, a module worker)
@@ -135,6 +138,7 @@
       smui-grid     the data grid
       smui-report   reports: outline boxes, report tables, linked graphs, and
                     what the platforms' graphs and code share
+      smui-rtcopy   a report's table on the clipboard: for a document, a spreadsheet, as Markdown or LaTeX
       smui-launch   launch dialogs
       smui-panels   the Table, Columns and Rows panels
       smui-dock     the work area's tab groups: split, moved and ordered by drag
@@ -145,6 +149,7 @@
       smui-predict  what the predictive platforms share: roles, options, parts of reports
       smui-bootstrap  Bootstrap, on a report table's column
       smui-docx     Save Report as Word
+      smui-xlsx     Excel workbooks: a data table, and a report's tables
       smui-editor   the code editor (Python, JSL)
       smui-notebook  the Python notebook
       smui-jsl      JSL to Python
@@ -156,52 +161,58 @@
       smui-search   Help > Search
       smui-handoff  files handed over by another page (the Data Browser's selection)
       smui-session  the work of a visit kept in the browser, for the next one
+      smui-import   a file read by choice (File > Open with Options), and read again
       smui-paste    a table from copied cells (File > New Table from Clipboard)
       smui-find     Find and Replace in a data table (Edit > Find, ctrl/⌘+F)
       smui-web      a file from a web address (File > Open from Web Address)
       smui-recent   the files opened lately (File > Open Recent)
   -->
   <script defer src="./resources/js/kvot-info.js?v=20261004a"></script>
-  <script defer src="./resources/js/kvot-summary-tools.js?v=20261004"></script>
+  <script defer src="./resources/js/kvot-summary-tools.js?v=20261223"></script>
   <script defer src="./resources/js/xlsxwrite.js?v=20260902"></script>
-  <script defer src="./smui/js/smui-util.js?v=20261209"></script>
+  <script defer src="./smui/js/smui-util.js?v=20261223"></script>
   <script defer src="./smui/js/smui-touchdrag.js?v=20261011b"></script>
-  <script defer src="./smui/js/smui-table.js?v=20261209"></script>
-  <script defer src="./smui/js/smui-io.js?v=20261221"></script>
+  <script defer src="./smui/js/smui-table.js?v=20261223"></script>
+  <script defer src="./smui/js/smui-readtext.js?v=20261223"></script>
+  <script defer src="./smui/js/smui-cells.js?v=20261223"></script>
+  <script defer src="./smui/js/smui-io.js?v=20261223"></script>
+  <script defer src="./smui/js/smui-spss.js?v=20261223"></script>
   <script defer src="./smui/js/smui-hdf5-read.js?v=20261123"></script>
   <script defer src="./smui/js/smui-hdf5.js?v=20261222"></script>
   <script defer src="./smui/js/smui-engine.js?v=20261209"></script>
-  <script defer src="./smui/js/smui-ui.js?v=20261011b"></script>
-  <script defer src="./smui/js/smui-grid.js?v=20261222"></script>
-  <script defer src="./smui/js/smui-report.js?v=20261221"></script>
-  <script defer src="./smui/js/smui-launch.js?v=20261011b"></script>
-  <script defer src="./smui/js/smui-panels.js?v=20261011b"></script>
+  <script defer src="./smui/js/smui-ui.js?v=20261223"></script>
+  <script defer src="./smui/js/smui-grid.js?v=20261223"></script>
+  <script defer src="./smui/js/smui-report.js?v=20261223"></script>
+  <script defer src="./smui/js/smui-rtcopy.js?v=20261223"></script>
+  <script defer src="./smui/js/smui-launch.js?v=20261223"></script>
+  <script defer src="./smui/js/smui-panels.js?v=20261223"></script>
   <script defer src="./smui/js/smui-dock.js?v=20261011b"></script>
-  <script defer src="./smui/js/smui-app.js?v=20261222"></script>
-  <script defer src="./smui/js/smui-help.js?v=20261222"></script>
-  <script defer src="./smui/js/smui-formula.js?v=20261011b"></script>
+  <script defer src="./smui/js/smui-app.js?v=20261223"></script>
+  <script defer src="./smui/js/smui-help.js?v=20261223"></script>
+  <script defer src="./smui/js/smui-formula.js?v=20261223"></script>
   <script defer src="./smui/js/smui-profiler.js?v=20261209"></script>
   <script defer src="./smui/js/smui-predict.js?v=20261209"></script>
-  <script defer src="./smui/js/smui-bootstrap.js?v=20261209"></script>
-  <script defer src="./smui/js/smui-docx.js?v=20261124"></script>
+  <script defer src="./smui/js/smui-bootstrap.js?v=20261223"></script>
+  <script defer src="./smui/js/smui-docx.js?v=20261223"></script>
+  <script defer src="./smui/js/smui-xlsx.js?v=20261223"></script>
   <script defer src="./smui/js/smui-editor.js?v=20261209"></script>
   <script defer src="./smui/js/smui-notebook.js?v=20261209"></script>
   <script defer src="./smui/js/smui-jsl.js?v=20261209"></script>
   <script defer src="./smui/js/smui-p-distribution.js?v=20261209"></script>
   <script defer src="./smui/js/smui-p-bivariate.js?v=20261209"></script>
-  <script defer src="./smui/js/smui-p-fitmodel.js?v=20261209"></script>
+  <script defer src="./smui/js/smui-p-fitmodel.js?v=20261223"></script>
   <script defer src="./smui/js/smui-p-mixed.js?v=20261209"></script>
   <script defer src="./smui/js/smui-p-multivariate.js?v=20261209"></script>
-  <script defer src="./smui/js/smui-p-timeseries.js?v=20261209"></script>
+  <script defer src="./smui/js/smui-p-timeseries.js?v=20261223"></script>
   <script defer src="./smui/js/smui-p-tsforecast.js?v=20261209"></script>
   <script defer src="./smui/js/smui-p-survival.js?v=20261209"></script>
   <script defer src="./smui/js/smui-p-quality.js?v=20261209"></script>
-  <script defer src="./smui/js/smui-p-doe.js?v=20261209"></script>
-  <script defer src="./smui/js/smui-p-calculators.js?v=20261209"></script>
+  <script defer src="./smui/js/smui-p-doe.js?v=20261223"></script>
+  <script defer src="./smui/js/smui-p-calculators.js?v=20261223"></script>
   <script defer src="./smui/js/smui-p-graph.js?v=20261209"></script>
   <script defer src="./smui/js/smui-axis.js?v=20261221"></script>
-  <script defer src="./smui/js/smui-p-tables.js?v=20261209"></script>
-  <script defer src="./smui/js/smui-colprops.js?v=20261011b"></script>
+  <script defer src="./smui/js/smui-p-tables.js?v=20261223"></script>
+  <script defer src="./smui/js/smui-colprops.js?v=20261223"></script>
   <script defer src="./smui/js/smui-scripts.js?v=20261209"></script>
   <script defer src="./smui/js/smui-p-meta.js?v=20261209"></script>
   <script defer src="./smui/js/smui-p-multits.js?v=20261209"></script>
@@ -210,7 +221,7 @@
   <script defer src="./smui/js/smui-p-gam.js?v=20261209"></script>
   <script defer src="./smui/js/smui-p-mediation.js?v=20261209"></script>
   <script defer src="./smui/js/smui-p-copula.js?v=20261209"></script>
-  <script defer src="./smui/js/smui-p-mi.js?v=20261209"></script>
+  <script defer src="./smui/js/smui-p-mi.js?v=20261223"></script>
   <script defer src="./smui/js/smui-p-partition.js?v=20261209"></script>
   <script defer src="./smui/js/smui-p-ensemble.js?v=20261209"></script>
   <script defer src="./smui/js/smui-p-neural.js?v=20261209"></script>
@@ -220,7 +231,7 @@
   <script defer src="./smui/js/smui-p-pls.js?v=20261209"></script>
   <script defer src="./smui/js/smui-p-mixtures.js?v=20261209"></script>
   <script defer src="./smui/js/smui-p-embedding.js?v=20261209"></script>
-  <script defer src="./smui/js/smui-p-text.js?v=20261209"></script>
+  <script defer src="./smui/js/smui-p-text.js?v=20261223"></script>
   <script defer src="./smui/js/smui-p-association.js?v=20261209"></script>
   <script defer src="./smui/js/smui-p-sensitivity.js?v=20261209"></script>
   <script defer src="./smui/js/smui-p-manymodels.js?v=20261209"></script>
@@ -228,10 +239,11 @@
   <script defer src="./smui/js/smui-p-circular.js?v=20261209"></script>
   <script defer src="./smui/js/smui-search.js?v=20261209"></script>
   <script defer src="./smui/js/smui-handoff.js?v=20261102"></script>
-  <script defer src="./smui/js/smui-session.js?v=20261222"></script>
-  <script defer src="./smui/js/smui-paste.js?v=20261221"></script>
+  <script defer src="./smui/js/smui-session.js?v=20261223"></script>
+  <script defer src="./smui/js/smui-import.js?v=20261223"></script>
+  <script defer src="./smui/js/smui-paste.js?v=20261223"></script>
   <script defer src="./smui/js/smui-find.js?v=20261222"></script>
-  <script defer src="./smui/js/smui-web.js?v=20261222"></script>
+  <script defer src="./smui/js/smui-web.js?v=20261223"></script>
   <script defer src="./smui/js/smui-recent.js?v=20261222"></script>
   <script>
     // The scripts above are deferred: they are fetched together and run, in

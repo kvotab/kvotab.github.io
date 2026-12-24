@@ -84,7 +84,8 @@
 
   // The table as a rerun sees it: every read, no change (Color Clusters and
   // the like must not act on a resample).
-  const CHANGES = new Set(['addColumn', 'removeColumn', 'renameColumn', 'moveColumn', 'setType', 'setCell', 'setValues', 'addRows', 'deleteRows', 'sortBy', 'setState', 'toggleState', 'select', 'setColor', 'setMarker', 'clearRowStates', 'restore']);
+  const CHANGES = new Set(['addColumn', 'removeColumn', 'renameColumn', 'moveColumns', 'orderColumns', 'setType', 'setCell', 'setRange', 'setValues', 'setMissingCodes', 'setValueLabels', 'setProfitMatrix', 'setPreselectRole',
+    'addRows', 'deleteRows', 'sortBy', 'setState', 'toggleState', 'select', 'setColor', 'setMarker', 'clearRowStates', 'setScripts', 'restore', 'setOutline', 'takeFrom']);
   const readOnly = (table) => new Proxy(table, {
     get(t, prop) {
       if (CHANGES.has(prop)) return () => undefined;

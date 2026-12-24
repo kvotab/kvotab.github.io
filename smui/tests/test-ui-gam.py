@@ -58,6 +58,8 @@ window.__g = {
   num: (s) => Number(String(s).replace(/−/g, '-').replace('<', '').replace('*', '').replace('%', '')),
   plot: (title, rep) => (rep || __g.rep()).plots.find(p => p.opts.title === title),
   tick: () => new Promise(r => setTimeout(r, 40)),
+  // until something holds, half a minute at most: a graph is drawn when it comes near the view, on a busy computer a good while later
+  until: async (fn, ms = 30000) => { for (const end = performance.now() + ms; performance.now() < end;) { if (fn()) return true; await new Promise(r => setTimeout(r, 20)); } return false; },
   done: (rep) => new Promise(res => rep.on('done', res)),
   settled: async (rep) => { for (let i = 0; i < 1200 && (rep.body.classList.contains('is-running') || !rep.content.querySelector('.sm-ob')); i++) await new Promise(r => setTimeout(r, 25)); },
   open: async (roles, options) => {
@@ -265,7 +267,7 @@ async def main():
 
     # ---- the launch dialog
     r = await page.ev('''(async () => {
-      SM.app.launch('gam'); await new Promise(r => setTimeout(r, 300));
+      SM.app.launch('gam'); await __g.until(() => __g.dlg() && __g.dlg().querySelector('.sm-pick-list li')); await __g.tick();
       const out = {};
       out.roles = [...__g.dlg().querySelectorAll('.sm-role .sm-btn')].map(b => b.textContent);
       const fam = __g.sel('Distribution'), link = __g.sel('Link Function'), sm = __g.sel('Smoothing');
@@ -286,7 +288,7 @@ async def main():
       __g.pick('weekend'); __g.role('Y, Response'); __g.pick(__g.T); __g.role('Smooth Terms'); __g.btn('OK'); await __g.tick();
       out.catY = __g.dlg().querySelector('.sm-launch-msg').textContent;
       __g.btn('Cancel');
-      SM.app.launch('gam'); await new Promise(r => setTimeout(r, 300));
+      SM.app.launch('gam'); await __g.until(() => __g.dlg() && __g.dlg().querySelector('.sm-pick-list li')); await __g.tick();
       __g.pick(__g.Y); __g.role('Y, Response');
       __g.pick(__g.T, __g.W, __g.D); __g.role('Smooth Terms');
       __g.pick('weekend'); __g.role('Linear Terms');
@@ -357,13 +359,14 @@ async def main():
     # ---- linking, both ways
     r = await page.ev('''(async () => {
       const rep = __g.rep(); const t = rep.table;
-      __g.term(__g.T).scrollIntoView(); await new Promise(r => setTimeout(r, 600));
+      __g.term(__g.T).scrollIntoView();
       const p = __g.plot(__g.T + ' partial effect');
+      await __g.until(() => p.drawn);
       const ri = p.traces.findIndex(tr => tr.name === 'Partial residuals');
       const rug = p.traces.findIndex(tr => tr.name === 'Rug');
       p._click({ points: [{ curveNumber: ri, pointNumber: 7 }], event: {} });
       const sel = t.selectedRows();
-      t.select([3, 4, 5]); await new Promise(r => setTimeout(r, 200));
+      t.select([3, 4, 5]); await __g.until(() => p.drawn && [ri, rug].every(i => (p.box.data[i].selectedpoints || []).length === 3), 10000);
       const sp = p.drawn ? p.box.data[ri].selectedpoints : null;
       const spRug = p.drawn ? p.box.data[rug].selectedpoints : null;
       p._selected({ points: [{ curveNumber: ri, pointNumber: 1 }, { curveNumber: ri, pointNumber: 2 }], event: {} });
@@ -450,20 +453,21 @@ async def main():
       const rep = __g.rep(); const t = rep.table; const row = 40;
       await __g.topMenu('Save Columns', 'Predicted Values');
       const saved = t.col('Pred ' + __g.Y).values[row];
-      const ob = __g.outline('Prediction Profiler'); ob.scrollIntoView(); await new Promise(r => setTimeout(r, 900));
+      const ob = __g.outline('Prediction Profiler'); ob.scrollIntoView(); await __g.until(() => ob.querySelector('.sm-prof-val') && (ob.querySelector('.sm-plot') || {})._plot?.drawn);
       const val = () => ob.querySelector('.sm-prof-val').textContent;
-      const set = async (sel, v) => { const was = val(); const i = ob.querySelector(sel); i.value = v; i.dispatchEvent(new Event('change')); for (let k = 0; k < 400 && val() === was; k++) await new Promise(r => setTimeout(r, 5)); };
+      const set = async (sel, v) => { const was = val(); const i = ob.querySelector(sel); i.value = v; i.dispatchEvent(new Event('change')); await __g.until(() => val() !== was); };
       await set(`input[aria-label="${__g.T} current value"]`, '10');   // the first call refits: saving a column made a new table version
       const t0 = performance.now();
       await set(`input[aria-label="${__g.T} current value"]`, String(t.col(__g.T).values[row]));
       const ms = performance.now() - t0;
       await set(`input[aria-label="${__g.W} current value"]`, String(t.col(__g.W).values[row]));
       await set(`input[aria-label="${__g.D} current value"]`, String(t.col(__g.D).values[row]));
-      const ws = ob.querySelector('select[aria-label="weekend current value"]'); ws.value = String(['no', 'yes'].indexOf(t.col('weekend').values[row])); ws.dispatchEvent(new Event('change')); await new Promise(r => setTimeout(r, 400));
+      const ws = ob.querySelector('select[aria-label="weekend current value"]'), day = String(['no', 'yes'].indexOf(t.col('weekend').values[row]));
+      if (ws.value !== day) await set('select[aria-label="weekend current value"]', day);
       const pred = __g.num(val());
       const gd = ob.querySelectorAll('.sm-plot')[0]; const was = val();
       gd.emit('plotly_relayout', { 'shapes[0].x0': 25, 'shapes[0].x1': 25 });
-      for (let k = 0; k < 400 && val() === was; k++) await new Promise(r => setTimeout(r, 5));
+      await __g.until(() => val() !== was);
       const dragged = ob.querySelector(`input[aria-label="${__g.T} current value"]`).value;
       const cur = rep.spec.options['prof:'];
       const d = __g.done(rep); rep.run(); await d;

@@ -383,8 +383,9 @@
         if (sel.has(i)) li.classList.add('is-selected');
         list.append(li);
       });
+      keys.show();
     };
-    const mark = { anchor: null };
+    const mark = { anchor: null, at: null };
     list.addEventListener('click', (ev) => {
       const li = ev.target.closest('li');
       if (!li) return;
@@ -393,6 +394,12 @@
       renderList();
     });
     list.addEventListener('dblclick', (ev) => { const li = ev.target.closest('li'); if (!li) return; effects.splice(+li.dataset.i, 1); sel.clear(); renderList(); });
+    // (an effect is known by its place in the list: moved, the selection goes along)
+    const keys = SM.ui.listbox(list, {
+      ids: () => effects.map((_, k) => k), sel: () => sel, item: (i) => list.children[i], mark, changed: () => renderList(),
+      remove: () => { effects = effects.filter((_, i) => !sel.has(i)); sel.clear(); renderList(); },
+      move: (by) => { const was = effects, on = new Set([...sel].map((i) => was[i])), at = was[mark.at]; effects = SM.util.shifted(was, (e) => on.has(e), by); sel.clear(); effects.forEach((e, i) => { if (on.has(e)) sel.add(i); }); mark.at = mark.anchor = effects.indexOf(at); renderList(); },
+    });
     const add = (more) => {
       let n = 0;
       for (const e of more) if (!effects.some((x) => effectKey(x) === effectKey(e))) { effects.push(e); n++; }

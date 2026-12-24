@@ -413,7 +413,7 @@ async def main():
     check('a damaged HDF5 file is refused, with HDF5\'s reason', bool(msg) and msg.startswith('damaged.h5: not an HDF5 file this reader can open ('), True)
     n0 = await page.ev('SM.app.tables.length')
     check('binary data is not read as text', await toast_of(fx['binary.csv']),
-          "binary.csv: not a text file, nor one of the formats this page reads (delimited text, Excel .xlsx, Stata, SAS, JMP, HDF5 and this page's JSON)")
+          "binary.csv: not a text file, nor one of the formats this page reads (delimited text, Excel, SPSS, Stata, SAS, JMP, Parquet, HDF5 and this page's JSON)")
     check('... and makes no table', await page.ev('SM.app.tables.length'), n0)
     await choose(page, fx['utf16.csv'])
     await until(page, f'SM.app.tables.length > {n0}', 30)

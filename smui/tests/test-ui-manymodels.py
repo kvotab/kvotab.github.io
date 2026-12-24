@@ -944,6 +944,7 @@ async def main():
     await asyncio.sleep(0.8)
     await page.ev('(async () => { const rep = SM.app.reports.find(r => r.platform.id === "manymodels" && r.spec.options.threshold); const d = new Promise(res => rep.on("done", res)); rep.run(); await d; })()', timeout=300)
     await asyncio.sleep(1.0)
+    await page.drawn('SM.app.reports.find(r => r.platform.id === "manymodels" && r.spec.options.threshold)', 1, only='p.opts.fit !== false')
     r = await page.ev('''(() => {
       const rep = SM.app.reports.find(r => r.platform.id === "manymodels" && r.spec.options.threshold);
       const body = rep.body.getBoundingClientRect();

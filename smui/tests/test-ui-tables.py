@@ -1254,7 +1254,7 @@ async def wp5(page):
     r = await js(page, r"""
       const t = SM.app.tables.find((x) => x.name === 'Props');
       const first = [...document.querySelectorAll('.sm-menu')].pop();
-      const top = first ? [...first.querySelectorAll('.sm-label')].map((x) => x.textContent).slice(0, 2) : [];
+      const top = first ? [...first.querySelectorAll('.sm-label')].map((x) => x.textContent).slice(0, 5) : [];
       T.menuButton('Fill').click();
       await T.sleep(60);
       const sub = [...document.querySelectorAll('.sm-menu')].pop();
@@ -1281,7 +1281,7 @@ async def wp5(page):
       return { top, items, seq, undone, rep, grp, fz };
     """, 'Fill')
     if r:
-        check('a cell\'s right click starts with Fill', r['top'][0], 'Fill')
+        check('a cell\'s right click starts with what is done to cells: Fill among them', r['top'], ['Cut', 'Copy', 'Copy with Column Names', 'Clear Cell', 'Fill'])
         check('Fill\'s items', [x[0] for x in r['items']], ['Fill to Row…', 'Fill to End of Table', 'Repeat Sequence to End of Table', 'Continue Sequence to End of Table'])
         check('Continue Sequence: 1, 2 go on 3, 4, … to the last row', r['seq'], list(range(1, 25)))
         check('Edit > Undo takes the fill back', r['undone'][:2] + [None if x != x else x for x in r['undone'][2:]], [1, 2, None, None])

@@ -775,6 +775,7 @@
       sides.value = String(vals.sides ?? 2);
       form.append(el('label', { text: 'Test' }), sides);
     }
+    SM.ui.tie(form);
     const go = el('button', { type: 'button', class: 'sm-btn primary', text: 'Continue' });
     const help = el('p', { class: 'sm-ob-note', text: sit === 'sigma' ? 'Give two of the three; the third is computed.' : 'Give two of the fields marked ◦ and leave one empty: it is computed. With only the difference, or only the sample size, the power curve answers.' });
     const results = el('div', { class: 'sm-pw-results' });

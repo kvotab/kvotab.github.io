@@ -73,11 +73,13 @@
   }
 
   /* ---- DOM, text nodes only ------------------------------------------------ */
+  // An iPhone's pad of digits has no minus sign, nor an e: where a number of any kind is typed (inputmode decimal), it shows its whole keyboard.
+  const SIGNLESS = /iPhone|iPod/.test((root.navigator && root.navigator.userAgent) || '');
   function el(tag, attrs, ...children) {
     const e = document.createElement(tag);
     if (attrs) {
       for (const [k, v] of Object.entries(attrs)) {
-        if (v == null || v === false) continue;
+        if (v == null || v === false || (SIGNLESS && k === 'inputmode' && v === 'decimal')) continue;
         if (k === 'class') e.className = v;
         else if (k === 'text') e.textContent = v;
         else if (k === 'style' && typeof v === 'object') Object.assign(e.style, v);
@@ -284,9 +286,10 @@
      on the only one selected clears it), ctrl/⌘ adds or takes away one,
      shift selects the sweep from the item clicked last (with ctrl/⌘ too:
      added to the selection). ids: the items in the list's order; sel: the
-     selected ids (a Set, changed in place); mark: { anchor }, kept with
+     selected ids (a Set, changed in place); mark: { anchor, at }, kept with
      the list between clicks. */
   function listClick(ev, id, ids, sel, mark) {
+    mark.at = id;
     const mod = !!(ev && (ev.metaKey || ev.ctrlKey));
     if (ev && ev.shiftKey && mark.anchor != null && ids.includes(mark.anchor) && ids.includes(id)) {
       const a = ids.indexOf(mark.anchor), b = ids.indexOf(id);
@@ -299,8 +302,43 @@
     mark.anchor = id;
   }
 
+  /* The keys of such a list: an arrow, Home, End or a page goes to an item
+     and selects it alone, with shift all from the item the sweep began at;
+     with ctrl/⌘ it goes there and selects nothing, and the space bar adds
+     that item or takes it away; ctrl/⌘+A selects all. mark.at: the item the
+     keyboard is at. Whether the key was one of these. */
+  function listKeys(ev, ids, sel, mark, page = 10) {
+    const mod = ev.ctrlKey || ev.metaKey, k = ev.key;
+    if (!ids.length || ev.altKey) return false;
+    const i = ids.indexOf(mark.at), last = ids.length - 1;
+    const to = { ArrowDown: i + 1, ArrowUp: i < 0 ? last : i - 1, Home: 0, End: last, PageDown: i + page, PageUp: i - page }[k];
+    if (to !== undefined) {
+      mark.at = ids[Math.max(0, Math.min(last, to))];
+      if (mod) return true;
+      const a = ids.indexOf(mark.anchor), b = ids.indexOf(mark.at);
+      sel.clear();
+      if (ev.shiftKey && a >= 0) for (let j = Math.min(a, b); j <= Math.max(a, b); j++) sel.add(ids[j]);
+      else { sel.add(mark.at); mark.anchor = mark.at; }
+    } else if (k === ' ' && i >= 0) {
+      if (sel.has(mark.at)) sel.delete(mark.at); else sel.add(mark.at);
+      mark.anchor = mark.at;
+    } else if (mod && !ev.shiftKey && k.toLowerCase() === 'a') { sel.clear(); for (const id of ids) sel.add(id); } else return false;
+    return true;
+  }
+
+  /* A list with some of its items a place further up (by -1) or down (1):
+     those together, in their order, past the item beside them. The same list
+     when they are at the end already. */
+  function shifted(list, is, by) {
+    const at = list.map((x, i) => (is(x) ? i : -1)).filter((i) => i >= 0);
+    if (!at.length || at.length === list.length) return list;
+    const first = at[0], last = at[at.length - 1], rest = list.filter((x) => !is(x));
+    const to = by < 0 ? Math.max(0, first - 1) : Math.min(rest.length, last + 2 - at.length);
+    return [...rest.slice(0, to), ...at.map((i) => list[i]), ...rest.slice(to)];
+  }
+
   SM.util = Object.freeze({
     Emitter, fmt, fmtP, fmtPct, el, svg, typeIcon, TYPE_LABEL, rng, uid, debounce, download, pyStr, pyNum, pyLit, pyJson, inches, escRe, escHtml, int, rgba, oneLine, q, quantileSorted,
-    themeColors, PALETTE, colorOf, ramp, qnorm, pnorm, ranks, listClick,
+    themeColors, PALETTE, colorOf, ramp, qnorm, pnorm, ranks, listClick, listKeys, shifted,
   });
 }(typeof self !== 'undefined' ? self : this));
