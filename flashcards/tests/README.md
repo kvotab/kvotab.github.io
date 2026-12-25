@@ -1,42 +1,59 @@
 # Tests for flashcards.html
 
-Four files: the words and the answer checking on their own in Node, and the
-page in headless Chrome; and the same two for reading a list off a picture. The page is built on `winnetkakort.css`, so a change
-there should be run against `../../winnetkakort/tests/test-ui.py` as well. Its looks
-(*Utseenden*) are Winnetkakort's, and `../../winnetkakort/tests/test-looks.py` tests
-them on both pages.
+Four files of rules run in Node, without a page: the words and how an answer
+is judged, spelling and voices, what is kept in the browser, and a list read
+off a picture. Two tests use the page in headless Chrome, and one uses it in
+Safari's engine. The page is built on `winnetkakort.css`, so a change there
+should be run against `../../winnetkakort/tests/test-ui.py` as well. Its looks
+(*Utseenden*) are Winnetkakort's, and `../../winnetkakort/tests/test-looks.py`
+tests them on both pages.
 
 ## test-words.js
 
     node flashcards/tests/test-words.js
 
-No page and no browser; exits 0 when all 84 checks pass. It checks that:
+No page and no browser; exits 0 when all 193 checks pass. It checks that:
 
 - **The themes hold what they should.** There are five groups in each
-  language, and the grammar belongs to its language: irregular verbs for
-  English, *el/la* and verb forms for Spanish. No card key appears twice in
-  a pile. A word in two piles, like 20 in *Siffror* and *Tal*, is one card.
-  Spanish nouns carry their article, and days and months don't.
+  language, and the grammar belongs to its language: irregular verbs and
+  plurals for English, *el/la* and verb forms for Spanish. No card key appears
+  twice in a pile. A word in two piles, like 20 in *Siffror* and *Tal*, is one
+  card. Spanish nouns carry their article, and days and months don't.
+- **The keys of the cards are what they always were.** What somebody has
+  practised is kept by them, so a key that changes is a word forgotten.
 - **The numbers are written right,** in all three languages (veintidós,
   treinta y uno, tjugoett).
 - **An answer is judged the way a teacher would.**
   - Case, punctuation and apostrophes don't matter. "a", "the", "to", "en",
     "ett" and "att" may come along. Every alternative counts, and so does
-    each side of " / ".
-  - "monday" is right, with a note on how Monday is written.
-  - One letter off (a swap counts as one) is *almost*, and doesn't count.
+    each side of " / ". What stands in brackets may be left out.
+  - "monday" is right, with a note on how Monday is written. A list out of
+    a word processor may begin every word with a capital ("Hund = Dog"):
+    there the note comes only for words that always have one. *color* for
+    *colour* and *I'm* for *I am* are right too, with how the list has it.
+  - One letter off (a swap counts as one), or two in a word of ten letters
+    or more, is *almost*, and doesn't count. A real word in the wrong place
+    is not a slip: the page says what that word means.
+  - *orange* is the fruit and the colour, whichever theme asked, and a word
+    that a theme has is right for a list that has another for the same.
+  - Heard and not seen, a word that sounds the same is right: *sun* for *son*.
   - å, ä and ö are letters, not accents.
   - A missing Spanish accent or article is right by default, with a note,
     unless the settings require it. A wrong article is wrong.
   - A phrase with a gap ("jag heter …") takes the child's own name.
+- **Which letters were wrong** are found against the answer that is nearest.
 - **The grammar cards** accept the forms however they are typed ("went,
   gone", "go went gone", "was/were been"). *El/la* accepts the article
   alone or with its noun, and a verb form may come with its pronoun.
-- **Hints and choices.** No hint is the whole answer. In every pile,
-  exactly one of the four options is right.
+- **Hints, choices and words to build.** No hint is the whole answer. In every
+  pile, exactly one of the four options is right, never two (*tú* and *tu*
+  are never both there), and it may stand in any of the four places. A list
+  of two words gets the others from the themes. Built in the right order, a
+  word is its own right answer, in every theme.
 - **Lists of one's own are read the way teachers write them.** Any of
   `=`, `-`, `–`, `;`, `:` or a tab separates the words, and a line without
-  a pair is reported with its number. The numbers of a numbered list
+  a pair is reported with its number. The colon of `12:30` or `1:a` separates
+  nothing. The numbers of a numbered list
   (`1 `, `1.`, `1)`, `(1)`, `1:`, a number and a tab) are no part of the
   words, but a number that is the word stays (`20 = twenty`), and numbers
   that do not count one by one are words too. An assignment pasted from
@@ -45,102 +62,147 @@ No page and no browser; exits 0 when all 84 checks pass. It checks that:
   (`v 42`, `vecka 7`) names the list; above a list without numbers, a
   short line that is no pair stays (a pair with its separator missing). A
   list written the other way round is turned line by line, and nothing in
-  the new first word reads as a separator. A shared link carries the list (åäö
-  and ñ included) and nothing else: a hostile link is cut down to text of a
-  sane size.
+  the new first word reads as a separator. Words with a comma between them
+  are asked about. An emoji is the word's picture. A shared link carries the
+  list (åäö and ñ included) and nothing else: a hostile link is cut down to
+  text of a sane size.
 - **Leitner's boxes.** A word right the first time is known (box 3), a
   wrong one goes back to box 1. Box 2 is due again after two days, box 3
-  after a week.
+  after a week, and then after three weeks and two months. Asked before it is
+  due, a word proves nothing and rests as long as before.
+
+## test-spell.js
+
+    node flashcards/tests/test-spell.js
+
+Spelling and voices, without a page; exits 0 when all 57 checks pass:
+
+- **English in two ways.** Short forms are written out, and American spelling
+  the British way; what only looks like one of them is left alone.
+- **Words that sound the same**, word for word in a phrase, in English and in
+  Spanish.
+- **Which letters differ** between an answer and the right word, two that
+  changed places among them; none where the words have too little in common.
+  For two thousand pairs made up, the pieces make the two words again, and what
+  is not marked is the same in both.
+- **A word taken apart** into letters, a phrase into words, or a word of more
+  than sixteen letters into bits of two or more, and mixed so that it is never
+  in the right order, and in every other as often.
+- **The voices**, as a Mac lists them: one that sounds like a person before
+  one that does not, then the country that is wanted, then the better
+  recording.
+
+## test-store.js
+
+    node flashcards/tests/test-store.js
+
+What is kept, without a page; exits 0 when all 45 checks pass:
+
+- **On its way in** everything is checked: settings, people, words, days,
+  lists, a list being written, and a round or a test to go on with, which is
+  dropped when it does not add up. The maps have no prototype.
+- **The days**: the last seven, and how many in a row, across New Year and the
+  change to summer time.
+- **The copy in a file** comes back as it was. Put together with what is there,
+  people go by their names, each word by whoever asked it last, and a list that
+  is there already is not doubled. Twice is as once.
 
 ## test-ui.py
 
-The page played the way a child plays it: answers typed and keys pressed as
-trusted CDP events. Speech is a stub installed before the page loads, with an
-English and a Spanish voice (or none), so what is read out can be checked on
-any machine. Serve the repository and start Chrome first, by default on ports
-8848 and 9348 (`FC_HTTP_PORT` and `FC_CDP_PORT` for others). Check the ports
-with `lsof -nP -iTCP:<port> -sTCP:LISTEN` first, because other sessions use
-ports too:
+    python3 flashcards/tests/test-ui.py                  all of it
+    python3 flashcards/tests/test-ui.py quiz study       these two parts
+
+The page used the way a child uses it: answers written, keys pressed, buttons
+clicked and, on a phone, tapped, as trusted events. `driver.py` has what it
+needs for that, and says how to start the server and the browser, by default on
+ports 8848 and 9348 (`FC_HTTP_PORT` and `FC_CDP_PORT` for others). Check the
+ports with `lsof -nP -iTCP:<port> -sTCP:LISTEN` first, because other sessions
+use ports too:
 
     python3 resources/tests/serve.py 8848
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
-      --headless=new --remote-debugging-port=9348 --no-first-run \
+      --headless=new --remote-debugging-port=9348 --no-first-run --mute-audio \
       --user-data-dir=/tmp/fctest --disable-gpu about:blank
 
-    python3 flashcards/tests/test-ui.py
+Each part has a tab and a storage of its own (a browser context), so several
+run at once: six, or `FC_AT_ONCE`. The test waits for what is to happen and
+never for a length of time; on a machine at work `FC_PATIENCE=90` lets a thing
+take 90 s instead of 30. Speech is a stand-in with the voices a part wants, so
+nothing is heard. With `FC_SHOTS=<folder>` pictures and the printed PDFs are
+saved there. It exits 0 when all 5,054 checks pass. Every part also checks that
+there were no script errors, nothing on the console and no box of the
+browser's own.
 
-It exits 0 when all 139 checks pass, in about a minute. With
-`FC_SHOTS=<folder>` it saves screenshots and the printed cards as
-`cards.pdf`.
+| Part | What it does |
+|---|---|
+| `start` | the first view for somebody new: the themes, the settings, the page's icon, and what the bar at the foot says |
+| `week`, `overnight`, `progress` | the week's dots and the days in a row; a page left open until the next day; which words are due again when, and the longer waits |
+| `search` | a word or a theme found from either language, read out, its theme chosen; nothing found; Escape |
+| `write`, `miss`, `due` | a round written, every word right; nearly right, another word, nothing like it, nothing at all; the missed ones again, and "Dags att repetera" |
+| `some-at-a-time` | a pile larger than a round: what needs practice first, and then what is left |
+| `helped`, `fair` | the hint, "Räkna som rätt", an answer added to a list; answers that are right though not the ones on the card |
+| `other-way`, `among-four`, `turn`, `listen`, `build` | from English to Swedish and mixed, and the four other ways to answer |
+| `moving` | a card that comes, turns and goes to its pile, held still on the way: the side that is up is the one that is seen |
+| `grammar` | irregular verbs, plurals, the Spanish letters, *el/la*, verb forms, and that no loudspeaker on a front says the answer |
+| `held` | a key held down answers once, and does not answer "Tryck igen" |
+| `twice` | a double click or a double tap is one press: it does not press what has come up under the finger; what was there already can be pressed as fast as one likes, a loudspeaker again or the letter beside the one just put down |
+| `left` | a round left by Back, by a reload or in the other language, and gone on with |
+| `two-tabs` | the page open twice, as after a link with a list: neither tab puts back what the other has changed |
+| `quiz`, `quiz-left` | a test: Enter and the arrows, a word without an answer, marking, practising what was missed; left and gone on with |
+| `study`, `read-aloud`, `study-bar` | looking at the words first: covering a side, all of it read out, choosing some, a list made of them, and the bar that stays |
+| `voices`, `no-voice` | which voice reads, choosing another; a browser that has none |
+| `lists`, `draft`, `paste` | writing, changing and removing a list; what is written kept while it is written, and thrown away by *Avbryt* alone; the example in an empty box in the language of the list; an assignment pasted in |
+| `share`, `hostile-link` | a list in a link and a QR code, opened by somebody else, in an open page, twice, or in place of one's own; a link made to do harm |
+| `people`, `file`, `storage` | several who practise, and no field that Safari would take for one with a person's name, and offer a contact for; everything saved to a file and read in elsewhere; storage that is broken or not the page's own |
+| `printing` | cards (four A4 pages, the backs mirrored), a list, a test with its key; black from a dark look too; no sentence cut off, on the lower rows that an iPhone prints either; no line so thin that an iPhone leaves it out |
+| `printed-page` | the browser's own command, in each view: the page as it is, without what is only there to be pressed or the room that is kept for a phone's keyboard, and not the sheet that was made last; a double click on what is to be printed prints it once, and the sheet is there as long as a phone may be reading it |
+| `sounds`, `sounds-each` | which of Winnetkakort's sounds is played when, off is off, and each person's own. Their levels are measured in `../../winnetkakort/tests/test-ui.py` |
+| `full-window` | without the site's header and footer; less motion |
+| `phone-…` | seven phones, by their size: nothing sticks out in any view, no field under 16 px, one row of buttons, each way to answer fits without scrolling, the name of the theme is whole |
+| `keys-…` | the same phones, a larger iPhone on its side with one tab open and with several, and a tablet on its side, with the keyboard up, writing and listening, a word as well as a whole sentence: the word, the field, the tip, the answer and the buttons are in what is left of the window, uncovered and whole, on a card as large as there is room for, with the longest words there are too, letters no smaller than 10 px and a field no narrower than 56 px, and where there is room for a single line also in the looks with the widest and the highest letters, and with the tip of a sentence of one's own, longer than any the page has; such a sentence is in sight too, with what was written instead of it; in a Spanish test each word is in sight as one comes to it, with the row of letters between it and the keyboard, and the end of the test can be scrolled up there too |
+| `viewport` | the keyboard of an Android is asked to make the page lower, that of an iPhone is not; zooming in with two fingers is not taken for a keyboard |
+| `shifted` | Safari's moving of the whole page to show a field: put back in a round, left alone where a list is written |
+| `turned` | a phone turned while a word is looked for, a list named or a test written, the keyboard over the page: the line one writes in is still in sight, and not at the very edge. A new list is opened at the top, whatever the keyboard does, and Enter after its title leads on to its words, with what stands over them in sight |
+| `ways-…` | every way to answer, with short words, a phrase, the longest the themes have, longer words still, which are built of bits of two letters, phrases of 27 and of 40 letters, and sentences as long as a list takes, to build, to write and to choose from, on the phones, a tablet either way up, laptops and a large window: the card is as large as its place lets it be, and when it is asked, with the tip and when it is answered, nothing is cut off on either side of the card, no word is broken in two, all of it is in sight, what is pressed is large enough for a finger, and neither the card nor the field on it is small; the tip moves no button |
+| `fits` | a word too long for the card is made smaller, and the next one is as large as ever; measured again when the window changes or a font comes late; only a word that nothing else helps is broken; a long word to build has small places for its letters, under a word as large as ever |
+| `room` | four long answers, one among short ones or one short among long ones, and a long phrase to build, are as large as leaves room for a card of a quarter of the height, for the tip and for what is said about the answer, also when the phone is turned, before or after it is answered, and when a font comes late; in the smallest windows they are no smaller than that makes them; the words of the four are whole, two by two or one over the other; where there is room all are as large as one word; and nothing is left of what was tried |
+| `wide` | a tablet and a window: nothing sticks out, and no theme has its name broken in two |
+| `narrow` | every theme on the narrowest phone, in Titta först and as a test: no word is broken in two |
+| `looks-…` | in each of the twenty looks, and in the dark: every word on the screen against what is behind it has WCAG's contrast (4.5, or 3 for large letters) |
 
-What it plays:
+A phone's keyboard is a window that gets lower, as on an Android, or a stand-in
+for what Safari says, where the keyboard lies over the page (`keyboard` in
+`driver.py`). What is left was measured on iPhones simulated by Xcode (iOS 27):
+314 px of an iPhone SE upright and 49 on its side, 396 and 46 of an iPhone 17e.
+With several tabs open Safari says that nothing is left of the 17e on its side,
+though 41 px are seen: the page then has 42. Safari can make the page lower too,
+but would show no page at all there, which is why `flashcards.js` does not let
+it.
 
-- **A typed round, all right.** The word is read out once the card has
-  turned. A Swedish front has no loudspeaker, since it would say the answer.
-- **Almost, wrong and the Öva mer pile.** The missed words appear in *Att
-  repetera*. Once answered right they leave it, and they come back two days
-  later.
-- **"monday" in lower case**, the other direction (whose front loudspeaker
-  says the front word only), and mixed directions.
-- **Choosing among four.** The number keys choose, and the right and
-  wrong choices are both marked.
-- **Turning the card**, with Space, → and ←.
-- **Listening:** the word is read out and there's nothing to read on the
-  card.
-- **The hint.**
-- **Irregular verbs.**
-- **Spanish.** Accent keys insert at the cursor and keep the focus. An
-  article may be left out, then may not. *El/la* is a choice between two.
-  Verb forms can be typed with or without the pronoun. No front loudspeaker
-  says the answer ("vosotros sois", the *el* of "el perro").
-- **A list of one's own.** The editor opens under *Mina glosor*. A line
-  error is reported. A saved list shares its progress with the themes.
-  *Dela* gives a link and *Ändra* brings the text back.
-- **The link opened by somebody else.** It is offered and nothing is added
-  unasked. Accepting clears the address. A hostile list stays text, and a
-  link without a list is dropped.
-- **Titta först and printing.** Printing gives 27 cards on two sheets, with
-  the backs mirrored and four A4 pages in the PDF.
-- **No voice:** no listening mode, a note on why, and no loudspeakers.
-- **Sound effects.** These are Winnetkakort's, from `winnetkakort-sound.js`.
-  Their levels are measured in `../../winnetkakort/tests/test-ui.py`.
-  - They are off at first, and no audio exists until they are on. The
-    loudspeaker is switched on with a real mouse click (`page.click`).
-  - Right swishes and chimes, then taps as the card lands. *Nästan* (a
-    letter off) and right with the hint get the softer note, and a wrong
-    word gets the uh-oh. The hint bubbles.
-  - A pile with words left to practise ends with the short fanfare, and all
-    in Kan with the bright one. Choosing among four and turning the card
-    make the same sounds.
-  - With the sounds on, the word is read out at least 600 ms after the
-    answer, once the chime has rung. With them off, it comes as the card
-    turns.
-  - Sounds are per person: a new person starts with them off, and switching
-    back turns them on again.
-  - After a reload they wait for the first tap. The setting switches them
-    off, and off is silent.
-- **The full window.**
-- **Phones.** An iPhone 13 in Safari at 390 × 664 and 844 × 340, an iPhone
-  SE at 375 × 548 and 667 × 325, and a small Android phone at 360 × 560. At
-  each size:
-  - there is no site chrome, no field under 16 px, and the page is pinned;
-  - typing, choosing, and Spanish with its letters all fit with nothing to
-    scroll;
-  - with the keyboard up (`--fc-vh` set as the page sets it), the word and
-    the answer stay above the keyboard.
-- **A list pasted in**: an assignment comes without its heading, its
-  instructions and its numbers, named from the week in the heading; a list
-  with English first is turned Swedish first, the page says so, and *Byt
-  plats på orden* turns it back. Other text is pasted as it is.
-- **The settings**: *Utseende* comes last, so a phone need not scroll past
-  twenty looks to reach the others.
-- **Its own icon** (scripts/gen-flashcards-icon.py): the SVG and a 32 px
-  PNG for the tab, and 180 x 180 for an iPhone's home screen, which
-  suggests the name Glosor.
-- **Storage that isn't ours**, and the dark theme.
+The page exposes `FC.inspect()` for this test: the view, the round, the test or
+the words looked at, a card's status and box, and a copy of the store. It is
+read-only.
 
-The page exposes `FC.inspect()` for this test: the current round, a card's
-status and box, and a copy of the store. It is read-only.
+## test-webkit.py
+
+    python3 flashcards/tests/test-webkit.py              all of it
+    python3 flashcards/tests/test-webkit.py quiz study   these two parts
+
+The parts of test-ui.py again, with the same checks, in Safari's engine. It
+needs a Mac with Xcode's command line tools (`swiftc`), and no Chrome: the page
+is in a window off every screen, held by the program of the drawing game's
+tests (`../../cyklar/tests/webkit-phone.swift`), and comes from a server of the
+test's own on a port that is free. Fingers, clicks and keys are events made by
+a script, as is what a browser does by itself with a key. No sound is made.
+Left out are the parts that want two tabs, a printer, somebody who asks for
+less motion, a script that is there before the page, or an audio that runs
+(`two-tabs`, `printing`, `printed-page`, `full-window`, `viewport`, `sounds`,
+`sounds-each`).
+`FC_AT_ONCE` (three by default), `FC_PATIENCE` and `FC_SHOTS` are as for
+test-ui.py. It exits 0 when all 4,961 checks pass.
+
+A picture taken there shows a card with its front up under its back, mirrored:
+that is how the engine takes pictures, and not what is seen.
 
 ## test-photo.js
 

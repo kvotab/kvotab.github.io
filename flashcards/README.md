@@ -2,9 +2,11 @@
 
 Practise English and Spanish vocabulary with cards: the word on the front, the
 translation on the back, and a pile for what you know and one for what you need
-to practise more. Themes from colours and animals to irregular verbs, your own
-word lists from school, typed in or photographed, and the words read aloud. The
-page is in Swedish.
+to practise more. Write the word, build it from its letters, choose among four,
+turn the card, or listen and write; or take all the words as a test on one
+sheet. Themes from colours and animals to irregular verbs, your own word lists
+from school, typed in or photographed, and the words read aloud. The page is in
+Swedish.
 
 **Page:** [`flashcards.html`](../flashcards.html) · **On the web:** <https://kvotab.se/flashcards.html>
 
@@ -28,35 +30,51 @@ To fetch this tool without the rest of the repository:
 ```sh
 git clone --depth 1 --filter=blob:none --sparse https://github.com/kvotab/kvotab.github.io.git
 cd kvotab.github.io
-git sparse-checkout set flashcards winnetkakort resources vendors
+git sparse-checkout set flashcards winnetkakort cyklar resources vendors
 ```
 
 That fetches this folder, `winnetkakort/` (the page shares Winnetkakort's looks
-and sounds), and the site's shared `resources/` and `vendors/`, with the pages
-at the top of the repository but not the history (drop `--depth 1` to have it).
-Serve it as above. The other pages come along, but each needs its own folder.
+and sounds), `cyklar/` (whose QR codes a shared list uses), and the site's
+shared `resources/` and `vendors/`, with the pages at the top of the repository
+but not the history (drop `--depth 1` to have it). Serve it as above. The other
+pages come along, but each needs its own folder.
 
 ## What is in this folder
 
 | Path | What it is |
 |---|---|
-| `js/flashcards-words.js` | the themes and their words, the cards, how a typed answer is judged, your own lists and the links that share them, and the boxes that say when a word is due again |
+| `js/flashcards.js` | the page: its first view, the settings, the search, the voices, who practises |
+| `js/flashcards-round.js` | practising, and the summary after a round |
+| `js/flashcards-study.js` | looking at the words first: covering one side, all of it read out, choosing some |
+| `js/flashcards-quiz.js` | a test: all the words on one sheet |
+| `js/flashcards-lists.js` | your own lists: written, pasted, photographed, shared |
+| `js/flashcards-print.js` | cards, a list and a test on paper |
+| `js/flashcards-words.js` | the themes and their words, the cards, how an answer is judged, lists as text and as links, and the boxes that say when a word is due again |
+| `js/flashcards-spell.js` | spelling: British and American, short and long forms, words that sound alike, which letters differ, and a word taken apart to be built |
+| `js/flashcards-voices.js` | which of the browser's voices reads a language out |
+| `js/flashcards-store.js` | what is kept in the browser, checked on its way in, and the copy of it in a file |
 | `js/flashcards-photo.js` | a photo or a screenshot of a word list turned into lines for the list editor, read in the browser |
-| `js/flashcards.js` | the page |
 | `css/flashcards.css` | what words need on top of the cards |
 | `tests/` | the tests |
 
+The files for words, spelling, voices, storage and photos know nothing of the
+page, so Node runs them as they are for the tests.
+
 The cards, piles, looks and sounds are Winnetkakort's: the page loads
 `../winnetkakort/css/winnetkakort.css`, `card-looks.css`, and
-`../winnetkakort/js/card-looks.js` and `winnetkakort-sound.js`.
+`../winnetkakort/js/card-looks.js` and `winnetkakort-sound.js`. The QR code of a
+shared list is made by `../cyklar/js/cyklar-qr.js`.
 
 ## Tests
 
 ```sh
 node flashcards/tests/test-words.js
+node flashcards/tests/test-spell.js
+node flashcards/tests/test-store.js
 node flashcards/tests/test-photo.js
 python3 flashcards/tests/test-ui.py          # needs a server and a headless Chrome
 python3 flashcards/tests/test-photo-ui.py    # likewise
+python3 flashcards/tests/test-webkit.py      # Safari's engine: needs a Mac with swiftc
 ```
 
 [tests/README.md](tests/README.md) says what each test checks and against what,

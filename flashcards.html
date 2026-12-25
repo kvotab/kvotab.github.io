@@ -2,11 +2,11 @@
 <html lang="sv">
 <head>
   <meta charset="utf-8">
-  <!-- resizes-content: on Android the keyboard shrinks the page rather than covering the card -->
+  <!-- resizes-content: on Android the keyboard shrinks the page rather than covering the card (not so on an iPhone: flashcards.js) -->
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
   <title>Glosor — kvot ab</title>
-  <meta name="description" content="Öva glosor i engelska och spanska med kort: ordet på framsidan, översättningen på baksidan, och en hög för det du kan och en för det du behöver öva mer på. Teman från färger och djur till oregelbundna verb, egna glosor från skolan – inskrivna eller fotade – och uppläsning av orden.">
+  <meta name="description" content="Öva glosor i engelska och spanska med kort: ordet på framsidan, översättningen på baksidan, och en hög för det du kan och en för det du behöver öva mer på. Teman från färger och djur till oregelbundna verb, egna glosor från skolan, inskrivna eller fotade, uppläsning av orden, förhör, och kort, ordlistor och förhör att skriva ut.">
   <link rel="canonical" href="https://kvotab.se/flashcards.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="kvot ab">
@@ -35,7 +35,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261223a">
   <!-- the cards, the piles and the phone layouts are Winnetkakort's; flashcards.css adds what words need -->
   <link rel="stylesheet" href="./winnetkakort/css/winnetkakort.css?v=20261222">
-  <link rel="stylesheet" href="./flashcards/css/flashcards.css?v=20261017">
+  <link rel="stylesheet" href="./flashcards/css/flashcards.css?v=20261222">
   <link rel="stylesheet" href="./winnetkakort/css/card-looks.css?v=20261222">
   <!-- The page's own mark, in the kvot mark's language (see
        flashcards-icon.svg): a pile of word cards. The 32 px PNG comes first,
@@ -57,14 +57,16 @@
   <!-- A list somebody shared: offered, never added unasked. -->
   <div class="wk-panel fc-import" id="fc-import" hidden>
     <p class="fc-import-text" id="fc-import-text"></p>
+    <details class="fc-import-words"><summary>Titta på orden</summary><ul id="fc-import-words"></ul></details>
     <div class="fc-row">
       <button type="button" class="wk-btn wk-btn-go" data-on-click="fc:importYes">Lägg till i Mina glosor</button>
+      <button type="button" class="wk-btn" id="fc-import-replace" data-on-click="fc:importReplace" hidden></button>
       <button type="button" class="wk-btn wk-btn-quiet" data-on-click="fc:importNo">Nej tack</button>
     </div>
   </div>
 
   <!-- ── Choosing the words ─────────────────────────────────────────────── -->
-  <section id="fc-home" class="wk-view" aria-labelledby="fc-home-title">
+  <section id="fc-home" class="wk-view" aria-labelledby="fc-home-title" tabindex="-1">
     <div class="wk-intro">
       <!-- The page bar. The kvot mark, the title and the theme switch stand in
            for the site's header and footer where those are not shown: on a
@@ -83,7 +85,8 @@
           <select id="fc-who" data-on-change="fc:who"></select>
           <button type="button" class="wk-btn wk-btn-quiet" id="fc-newperson-btn" data-on-click="fc:newPerson">+ Ny</button>
           <span class="wk-newperson" id="fc-newperson" hidden>
-            <input id="fc-newname" type="text" maxlength="30" autocomplete="off" aria-label="Namn" placeholder="Namn"
+            <!-- With "name" in its id, or "namn" in what it is called, Safari would offer to fill in a contact here. -->
+            <input id="fc-newwho" type="text" maxlength="30" autocomplete="off" aria-label="Vad heter du?" placeholder="Vad heter du?"
                    data-on-keydown="fc:newNameKey">
             <button type="button" class="wk-btn" data-on-click="fc:addPerson">Lägg till</button>
             <button type="button" class="wk-btn wk-btn-quiet" data-on-click="fc:cancelPerson">Avbryt</button>
@@ -105,11 +108,25 @@
           </button>
         </div>
       </div>
-      <p class="wk-lead">
+      <!-- What the page is, for somebody new; how the week has gone, for somebody who comes back. -->
+      <p class="wk-lead" id="fc-lead">
         Varje kort har ett ord på framsidan och översättningen på baksidan. Ord du kan lägger du i
         <span class="wk-word-kan">Kan</span>-högen, resten i <span class="wk-word-ova">Öva mer</span>-högen – och så övar du
         på dem tills högen är tom. Välj teman nedan, eller skriv in eller fota glosorna du har fått i skolan.
       </p>
+      <div class="fc-today" id="fc-today" hidden>
+        <ol class="fc-week" id="fc-week" aria-label="Kort de senaste sju dagarna"></ol>
+        <p class="fc-today-text" id="fc-today-text"></p>
+      </div>
+    </div>
+
+    <!-- A round, or a test, that was left before its end. -->
+    <div class="wk-panel fc-open" id="fc-open" hidden>
+      <p class="fc-open-text" id="fc-open-text"></p>
+      <div class="fc-row">
+        <button type="button" class="wk-btn wk-btn-go" id="fc-resume" data-on-click="fc:resume">Fortsätt</button>
+        <button type="button" class="wk-btn wk-btn-quiet" data-on-click="fc:dropOpen">Släpp</button>
+      </div>
     </div>
 
     <details class="wk-panel wk-settings" id="fc-settings">
@@ -124,6 +141,7 @@
         <fieldset>
           <legend>Så svarar du</legend>
           <label><input type="radio" name="mode" value="skriv" data-on-change="fc:setting"> Skriv ordet</label>
+          <label><input type="radio" name="mode" value="bygg" data-on-change="fc:setting"> Bygg ordet – lägg bokstäverna i ordning</label>
           <label><input type="radio" name="mode" value="valj" data-on-change="fc:setting"> Välj bland fyra</label>
           <label><input type="radio" name="mode" value="vand" data-on-change="fc:setting"> Vänd kortet – säg ordet, vänd och kolla</label>
           <label><input type="radio" name="mode" value="lyssna" data-on-change="fc:setting"> Lyssna och skriv</label>
@@ -141,6 +159,11 @@
           <legend>Bilder och ljud</legend>
           <label><input type="checkbox" name="pics" data-on-change="fc:setting"> Visa bilder på korten</label>
           <label><input type="checkbox" name="speak" data-on-change="fc:setting"> Läs upp ordet när kortet vänds</label>
+          <div class="fc-voice" id="fc-voice-row" hidden>
+            <label for="fc-voice">Röst på <span data-lang-name></span></label>
+            <select id="fc-voice" data-on-change="fc:voice"></select>
+            <button type="button" class="wk-btn wk-btn-quiet" data-on-click="fc:tryVoice">Provlyssna</button>
+          </div>
           <label><input type="checkbox" name="sound" data-on-change="fc:setting"> Ljudeffekter</label>
           <p class="wk-help">Ett pling för rätt svar, och korten låter när de vänds och hamnar i högarna. På en iPhone hörs de inte när den står på ljudlöst.</p>
         </fieldset>
@@ -162,8 +185,33 @@
         </fieldset>
       </div>
       <div class="wk-person-admin">
+        <button type="button" class="wk-btn wk-btn-quiet" id="fc-rename-btn" data-on-click="fc:renamePerson"></button>
+        <span class="wk-newperson" id="fc-rename" hidden>
+          <input id="fc-called" type="text" maxlength="30" autocomplete="off" aria-label="Vad ska det stå i stället?" data-on-keydown="fc:renameKey">
+          <button type="button" class="wk-btn" data-on-click="fc:saveName">Spara</button>
+          <button type="button" class="wk-btn wk-btn-quiet" data-on-click="fc:cancelRename">Avbryt</button>
+        </span>
         <button type="button" class="wk-btn wk-btn-quiet" id="fc-reset" data-on-click="fc:resetPerson"></button>
         <button type="button" class="wk-btn wk-btn-quiet" id="fc-remove" data-on-click="fc:removePerson"></button>
+      </div>
+      <!-- Everything is kept in this browser only: a file moves it, or keeps it safe. -->
+      <div class="fc-copy">
+        <p class="wk-help">Framstegen och listorna finns bara i den här webbläsaren. I en fil kan du ha dem i säkert förvar, eller ta med dem till en annan dator, telefon eller surfplatta. Filen har allas framsteg och alla egna listor.</p>
+        <div class="fc-row">
+          <button type="button" class="wk-btn wk-btn-quiet" data-on-click="fc:saveCopy">Spara till en fil</button>
+          <label class="wk-btn wk-btn-quiet fc-photo-pick">
+            <input type="file" class="fc-photo-file" id="fc-copy-file" accept=".json,application/json" data-on-change="fc:copyFile">
+            Läs in en fil
+          </label>
+        </div>
+        <div class="fc-copy-found" id="fc-copy-found" hidden>
+          <p id="fc-copy-text"></p>
+          <div class="fc-row">
+            <button type="button" class="wk-btn wk-btn-go" data-on-click="fc:copyMerge">Lägg ihop med det som finns här</button>
+            <button type="button" class="wk-btn" id="fc-copy-replace" data-on-click="fc:copyReplace">Byt ut allt</button>
+            <button type="button" class="wk-btn wk-btn-quiet" data-on-click="fc:copyNo">Avbryt</button>
+          </div>
+        </div>
       </div>
     </details>
 
@@ -174,8 +222,8 @@
     <section class="wk-panel fc-editor" id="fc-editor" hidden aria-labelledby="fc-editor-title">
       <h2 class="wk-panel-title" id="fc-editor-title">Ny lista</h2>
       <div class="fc-editor-grid">
-        <label class="fc-field">Namn
-          <input id="fc-list-name" type="text" maxlength="40" autocomplete="off" placeholder="Till exempel Vecka 12">
+        <label class="fc-field">Vad heter listan?
+          <input id="fc-list-title" type="text" maxlength="40" autocomplete="off" enterkeyhint="next" placeholder="Till exempel Vecka 12" data-on-keydown="fc:listTitleKey">
         </label>
         <fieldset class="fc-field">
           <legend>Språk</legend>
@@ -210,14 +258,25 @@
       <label class="fc-field" for="fc-list-text">Orden – ett par på varje rad, svenska först</label>
       <textarea id="fc-list-text" rows="9" spellcheck="false" data-on-input="fc:listTyped"
                 placeholder="hund = dog&#10;katt = cat&#10;mamma = mum / mom"></textarea>
-      <p class="wk-help">Mellan orden går det bra med <b>=</b>, <b>-</b>, <b>;</b>, <b>:</b> eller en tabb. Snedstreck skiljer ord som är rätt båda två: <i>mum / mom</i>. Numren i en numrerad lista tas bort. Klistrar du in en hel läxa hoppas rubriken över, och svenskan hamnar först.</p>
+      <p class="wk-help">Mellan orden går det bra med <b>=</b>, <b>-</b>, <b>;</b>, <b>:</b> eller en tabb. Snedstreck skiljer ord som är rätt båda två: <i id="fc-list-eg-two">mum / mom</i>. En emoji på raden blir ordets bild: <i id="fc-list-eg-pic">hund 🐶 = dog</i>. Numren i en numrerad lista tas bort. Klistrar du in en hel läxa hoppas rubriken över, och svenskan hamnar först.</p>
       <p class="fc-list-status" id="fc-list-status" aria-live="polite"></p>
+      <div class="fc-list-commas" id="fc-list-commas" hidden>
+        <p id="fc-list-commas-text"></p>
+        <button type="button" class="wk-btn wk-btn-quiet" data-on-click="fc:commas">Ja, byt kommatecknen mot snedstreck</button>
+      </div>
       <div class="fc-row">
         <button type="button" class="wk-btn wk-btn-go" id="fc-list-save" data-on-click="fc:saveList">Spara listan</button>
         <button type="button" class="wk-btn wk-btn-quiet" id="fc-list-swap" data-on-click="fc:swapList" hidden>Byt plats på orden</button>
         <button type="button" class="wk-btn wk-btn-quiet" data-on-click="fc:closeEditor">Avbryt</button>
       </div>
     </section>
+
+    <div class="fc-find">
+      <input type="search" id="fc-find" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"
+             aria-label="Sök ett ord eller ett tema" placeholder="Sök ett ord eller ett tema" data-on-input="fc:find" data-on-keydown="fc:findKey">
+      <p class="fc-found-sum" id="fc-found-sum" role="status"></p>
+      <ul class="fc-found" id="fc-found" hidden></ul>
+    </div>
 
     <div id="fc-groups"></div>
 
@@ -234,13 +293,40 @@
         <p>
           Det gamla sättet att plugga glosor fungerar fortfarande bäst: titta på ordet och säg det högt, täck över det,
           skriv det själv och kolla sedan om det blev rätt. De ord du inte kunde övar du på igen, tills de sitter.
-          <i>Titta först</i> visar orden innan du börjar – sedan är korten täckta, och du skriver.
+        </p>
+        <p>
+          <i>Titta först</i> visar orden innan du börjar. Där kan du täcka den ena sidan och försöka minnas den, få alla
+          ord upplästa och välja ut några av dem. Sedan är korten täckta, och du skriver.
+        </p>
+        <h3>Olika sätt att svara</h3>
+        <p>
+          Att skriva ett ord är svårare än att känna igen det. Är orden nya kan du börja med att välja eller bygga, och
+          skriva sedan. Hur du svarar väljer du under <i>Inställningar</i>.
+        </p>
+        <ul>
+          <li><b>Skriv ordet.</b> Blir det fel ser du vilka bokstäver det gällde.</li>
+          <li><b>Bygg ordet.</b> Bokstäverna ligger blandade. Tryck på dem i rätt ordning. I en lång fras är det
+            orden som ska i ordning, och ett mycket långt ord kommer i bitar.</li>
+          <li><b>Välj bland fyra.</b> Ett av fyra svar är rätt.</li>
+          <li><b>Vänd kortet.</b> Säg ordet, vänd kortet och bestäm själv om du kunde det. Bra när någon förhör dig.</li>
+          <li><b>Lyssna och skriv.</b> Ordet läses upp, och du skriver det du hör.</li>
+        </ul>
+        <p>
+          <i>Förhör</i> i raden längst ner ger alla orden på en gång, som ett glosförhör i skolan. Ingenting rättas förrän
+          du trycker på <i>Rätta</i>. Sedan kan du öva på dem som blev fel. På en telefon ligger <i>Förhör</i> bakom de
+          tre prickarna.
         </p>
         <h3>Lite varje dag, och åt båda hållen</h3>
         <p>
           Det är bättre att öva en stund varje dag än länge en gång i veckan. Sidan håller reda på det åt dig, som
           lådorna i Leitners system: ord du inte kan kommer tillbaka varje dag, ord du nästan kan efter två dagar,
-          och ord du kan efter en vecka – så att de inte glöms bort. De hamnar i högen <i>Dags att repetera</i>.
+          och ord du kan efter en vecka. Kan du ordet då också dröjer det tre veckor till nästa gång, och sedan två
+          månader. Orden som är på tur ligger i högen <i>Dags att repetera</i>.
+        </p>
+        <p>
+          Prickarna överst är de senaste sju dagarna. Ju fler kort du har svarat på en dag, desto grönare är pricken, och
+          vid tjugo kort blir det en bock. Slutar du mitt i en omgång eller ett förhör kan du fortsätta där du var: det
+          ligger kvar överst på sidan.
         </p>
         <p>
           Att förstå ett ord (engelska till svenska) och att kunna säga det själv (svenska till engelska) är två olika
@@ -248,29 +334,77 @@
         </p>
         <h3>Så räknar sidan</h3>
         <ul>
-          <li>Ett ord hamnar i <i>Kan</i>-högen när du har svarat rätt utan tips.</li>
+          <li>Ett ord hamnar i <i>Kan</i>-högen när du har svarat rätt utan tips. Vet du inte svaret trycker du på
+            <i>Svara</i> två gånger utan att skriva något, så visas det.</li>
           <li>Stor eller liten bokstav spelar ingen roll, inte heller <i>a</i>, <i>the</i> eller <i>to</i> på engelska, eller
             <i>en</i>, <i>ett</i> och <i>att</i> på svenska.</li>
-          <li>Är bara en bokstav fel blir det <i>nästan</i> – ordet får stavas rätt en gång till.</li>
+          <li>Brittisk och amerikansk stavning är lika rätt, som <i>colour</i> och <i>color</i>. Det är korta och långa
+            former också, som <i>I’m</i> och <i>I am</i>.</li>
+          <li>Är bara en bokstav fel blir det <i>nästan</i> – ordet får stavas rätt en gång till. Skriver du ett annat
+            ord som sidan känner till får du veta vad det betyder.</li>
+          <li>När du lyssnar är det rätt att skriva ett ord som låter likadant, som <i>son</i> och <i>sun</i>.</li>
+          <li>Säger sidan att det är fel fast du hade rätt? Tryck på <i>Räkna som rätt</i>. Är ordet från en egen lista kan
+            du också lägga till ditt svar i listan, så att det räknas nästa gång.</li>
           <li>På spanska kan du själv välja om accenterna och el och la måste vara med. Knapparna under kortet ger
             á, é, í, ó, ú, ñ och ü.</li>
-          <li>Framstegen sparas bara i den här webbläsaren. Ingenting skickas någonstans – inte heller dina egna
-            listor, förrän du själv delar en länk.</li>
-          <li>En bild med glosor läses av här i webbläsaren, och bilden skickas ingenstans. Programmet som läser,
-            Tesseract, hämtas från cdn.jsdelivr.net första gången du läser in en bild – ungefär 9 MB – och sedan
-            har webbläsaren det kvar.</li>
-          <li>Med högtalarknappen blir det ljud: ett pling för rätt svar, en mjukare ton när du nästan har rätt, ett mjukt
-            ”oj” för fel, och korten låter när de vänds och hamnar i högarna. Ljuden görs i webbläsaren – inga ljudfiler
-            laddas ner.</li>
         </ul>
+        <h3>Ljud</h3>
+        <p>
+          Högtalaren på kortet läser upp ordet. Tryck på den en gång till strax efteråt, så läses det långsammare. Finns
+          det flera röster att välja på gör du det under <i>Inställningar</i>. Med knappen för ljudeffekter överst på
+          sidan blir det ett pling för rätt svar, en mjukare ton när du nästan har rätt och ett mjukt ”oj” för fel, och
+          korten låter när de vänds och hamnar i högarna. Ljuden görs i webbläsaren – inga ljudfiler laddas ner.
+        </p>
         <h3>Egna glosor</h3>
         <p>
           Har du fått glosor i skolan? Tryck på <i>Ny lista</i> och skriv eller klistra in dem, ett par på varje rad.
-          Eller fota glospappret med <i>Läs in orden från en bild</i>: sidan läser orden, sätter svenskan först och
-          lägger dem i rutan. Tryckt text går bäst; handskrift läses ofta fel. Kolla alltid orden mot bilden innan du
-          sparar. På en dator går det också att klistra in en skärmbild eller dra en bild till rutan.
-          Med <i>Dela</i> får du en länk: den som öppnar den kan lägga till listan hos sig. Listan finns i själva länken.
+          Duger två svar sätter du snedstreck mellan dem: <i>mamma = mum / mom</i>. En emoji på raden blir ordets bild.
+          Slutar du innan du har sparat finns det du skrev kvar nästa gång.
         </p>
+        <p>
+          Du kan också fota glospappret med <i>Läs in orden från en bild</i>: sidan läser orden, sätter svenskan först och
+          lägger dem i rutan. Tryckt text går bäst; handskrift läses ofta fel. Kolla alltid orden mot bilden innan du
+          sparar. På en dator går det också att klistra in en skärmbild eller dra en bild till rutan. Bilden läses av här i
+          webbläsaren och skickas ingenstans. Programmet som läser, Tesseract, hämtas från cdn.jsdelivr.net första gången
+          du läser in en bild – ungefär 9 MB – och sedan har webbläsaren det kvar.
+        </p>
+        <p>
+          Med <i>Dela</i> får du en länk och en QR-kod. Den som öppnar länken, eller riktar telefonens kamera mot koden, kan
+          lägga till listan hos sig. Hela listan ligger i länken, efter tecknet #, och den delen skickar webbläsaren inte
+          till någon server.
+        </p>
+        <h3>Skriva ut</h3>
+        <p>Välj ord och tryck på <i>Skriv ut</i>. Det finns tre saker att välja mellan:</p>
+        <ul>
+          <li><b>Kort att klippa ut.</b> Skriv ut dubbelsidigt och vänd längs långsidan, så hamnar översättningen på
+            baksidan av rätt kort.</li>
+          <li><b>Ordlista att vika.</b> Vik pappret mellan spalterna så att den ena göms.</li>
+          <li><b>Förhör på papper.</b> En rad att skriva på för varje ord, och ett facit på ett eget blad.</li>
+        </ul>
+        <p>
+          Webbläsarens egen utskrift ger sidan som den är. I <i>Titta först</i> blir det en lista med orden, och där är
+          den sida som du har täckt tom.
+        </p>
+        <h3>Var framstegen finns</h3>
+        <p>
+          Framstegen och listorna sparas bara i den här webbläsaren. Ingenting skickas någonstans. Men en webbläsare kan
+          rensa det som en sida har sparat. Safari gör det när man har använt Safari i sju dagar utan att besöka sidan.
+          Spara därför till en fil ibland, under <i>Inställningar</i>. Filen kan också läsas in på en annan dator eller
+          surfplatta.
+        </p>
+        <p>
+          Flera kan öva på samma dator: tryck på <i>+ Ny</i> överst. Var och en har sina egna framsteg och inställningar.
+          De egna listorna har ni gemensamt.
+        </p>
+        <h3>Tangenter</h3>
+        <ul class="fc-keys">
+          <li><kbd>Enter</kbd> svarar, och går vidare till nästa kort. I ett förhör går den till nästa ord</li>
+          <li><kbd>1</kbd> – <kbd>4</kbd> väljer ett av de fyra svaren</li>
+          <li>Bokstäverna lägger en bit på plats när du bygger ordet, och <kbd>⌫</kbd> tar tillbaka den</li>
+          <li><kbd>Mellanslag</kbd> eller <kbd>Enter</kbd> vänder kortet i läget <i>Vänd kortet</i></li>
+          <li><kbd>→</kbd> eller <kbd>K</kbd> lägger det i Kan-högen, <kbd>←</kbd> eller <kbd>Ö</kbd> i Öva mer-högen</li>
+          <li><kbd>↑</kbd> och <kbd>↓</kbd> går mellan orden i ett förhör</li>
+        </ul>
         <h3>Läs mer</h3>
         <ul class="wk-links">
           <li><a href="https://lektionsbanken.se/lektioner/plugga-glosor/" target="_blank" rel="noopener noreferrer">Plugga glosor</a> (Lektionsbanken)</li>
@@ -284,9 +418,17 @@
 
     <div class="wk-selbar" id="fc-selbar">
       <p class="wk-selbar-text" id="fc-selbar-text" aria-live="polite"></p>
+      <!-- How the words will be asked, and the way to the settings for it. -->
+      <button type="button" class="fc-selbar-how" id="fc-selbar-how" data-on-click="fc:openSettings"></button>
       <div class="wk-selbar-buttons">
-        <button type="button" class="wk-btn wk-btn-quiet" id="fc-clear" data-on-click="fc:clear">Rensa</button>
-        <button type="button" class="wk-btn wk-btn-quiet" id="fc-print-btn" data-on-click="fc:print">Skriv ut</button>
+        <!-- On a phone the first three are behind the three dots, so that the row stays one row. -->
+        <button type="button" class="wk-btn wk-btn-quiet fc-more-btn" id="fc-more-btn" data-on-click="fc:more" aria-expanded="false"
+                aria-controls="fc-more" aria-label="Mer">⋯</button>
+        <div class="fc-more" id="fc-more">
+          <button type="button" class="wk-btn wk-btn-quiet" id="fc-clear" data-on-click="fc:clear">Rensa</button>
+          <button type="button" class="wk-btn wk-btn-quiet" id="fc-print-btn" data-on-click="fc:print">Skriv ut …</button>
+          <button type="button" class="wk-btn" id="fc-quiz-btn" data-on-click="fc:quiz">Förhör</button>
+        </div>
         <button type="button" class="wk-btn" id="fc-study-btn" data-on-click="fc:study">Titta först</button>
         <button type="button" class="wk-btn wk-btn-go" id="fc-start" data-on-click="fc:start">Börja öva</button>
       </div>
@@ -297,13 +439,41 @@
   <section id="fc-study" class="wk-view fc-study" hidden aria-labelledby="fc-study-title">
     <div class="wk-bar">
       <button type="button" class="wk-btn wk-btn-quiet" data-on-click="fc:home">← Tillbaka</button>
-      <h2 class="wk-bar-title" id="fc-study-title">Titta på orden</h2>
+      <h2 class="wk-bar-title" id="fc-study-title" tabindex="-1">Titta på orden</h2>
     </div>
-    <p class="wk-lead">Läs orden och säg dem högt. Tryck på ett ord för att höra det. När du är klar täcks orden, och du får skriva dem själv.</p>
+    <p class="wk-lead" id="fc-study-lead"></p>
+    <div id="fc-study-top"></div>
+    <div class="fc-study-bar" id="fc-study-bar">
+      <div class="fc-seg" role="group" aria-label="Täck den ena sidan">
+        <button type="button" data-cover="" aria-pressed="true" data-on-click="fc:studyCover">Visa båda</button>
+        <button type="button" data-cover="x" aria-pressed="false" data-on-click="fc:studyCover">Täck <span data-lang-name></span></button>
+        <button type="button" data-cover="sv" aria-pressed="false" data-on-click="fc:studyCover">Täck svenska</button>
+      </div>
+      <button type="button" class="wk-btn wk-btn-quiet" id="fc-study-play" data-on-click="fc:studyPlay"></button>
+      <button type="button" class="wk-btn wk-btn-quiet" id="fc-study-pick" aria-pressed="false" data-on-click="fc:studyPick">Välj ord</button>
+    </div>
+    <div class="fc-study-picked" id="fc-study-picked" hidden>
+      <span id="fc-study-count" aria-live="polite"></span>
+      <button type="button" class="wk-btn wk-btn-quiet" id="fc-study-all" data-on-click="fc:studyAll"></button>
+      <button type="button" class="wk-btn wk-btn-quiet" id="fc-study-list-btn" data-on-click="fc:studySave">Spara som egen lista</button>
+    </div>
     <div class="fc-study-list" id="fc-study-list"></div>
     <div class="fc-row fc-study-end">
-      <button type="button" class="wk-btn wk-btn-go" data-on-click="fc:start">Täck orden och börja öva</button>
+      <button type="button" class="wk-btn wk-btn-go" id="fc-study-start" data-on-click="fc:studyStart">Täck orden och börja öva</button>
     </div>
+  </section>
+
+  <!-- ── A test: every word on one sheet ────────────────────────────────── -->
+  <section id="fc-quiz" class="wk-view fc-quiz" hidden aria-labelledby="fc-quiz-title">
+    <div class="wk-bar">
+      <button type="button" class="wk-btn wk-btn-quiet" data-on-click="fc:quit">← Avsluta</button>
+      <h2 class="wk-bar-title" id="fc-quiz-title"></h2>
+      <span class="wk-bar-meta" id="fc-quiz-meta"></span>
+    </div>
+    <p class="fc-quiz-score" id="fc-quiz-score" role="status" tabindex="-1"></p>
+    <ol class="fc-quiz-list" id="fc-quiz-list"></ol>
+    <div class="fc-accents fc-quiz-accents" id="fc-quiz-accents" hidden></div>
+    <div class="fc-row fc-quiz-end" id="fc-quiz-actions"></div>
   </section>
 
   <!-- ── Practising ─────────────────────────────────────────────────────── -->
@@ -324,6 +494,8 @@
         <svg class="wk-full-in" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor"
              stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2v4H2M10 2v4h4M14 10h-4v4M2 10h4v4"/></svg>
       </button>
+      <!-- The round, a step for each card, in the colour of the pile it went to. -->
+      <span class="fc-steps" id="fc-steps" aria-hidden="true"></span>
     </div>
     <div class="wk-stage">
       <div class="wk-pile" data-pile="ova" id="wk-pile-ova" data-on-click="fc:pile">
@@ -344,7 +516,10 @@
                 <div class="fc-prompt" id="fc-prompt"></div>
                 <div class="fc-sub" id="fc-sub"></div>
                 <div class="fc-ask" id="fc-ask"></div>
-                <div class="fc-answerbox" id="fc-answerbox"></div>
+                <!-- One field for the whole round: a phone keeps its keyboard up as long as the field stays. -->
+                <div class="fc-answerbox" id="fc-answerbox"><input class="fc-input" id="fc-input" type="text" autocomplete="off" autocorrect="off"
+                  autocapitalize="off" spellcheck="false" enterkeyhint="done" aria-label="Ditt svar" data-on-keydown="fc:answerKey" data-on-input="fc:answerTyped"><div
+                  class="fc-slots" id="fc-slots" role="group" hidden></div><span class="fc-q" id="fc-q" hidden>?</span></div>
               </div>
             </div></div>
             <div class="wk-face wk-back" id="fc-back" aria-hidden="true"><div class="wk-paper">
@@ -370,6 +545,7 @@
     <div class="wk-side">
       <p class="wk-feedback" id="fc-feedback" role="status" aria-live="polite"></p>
       <div class="fc-choices" id="fc-choices" hidden></div>
+      <div class="fc-tiles" id="fc-tiles" role="group" aria-label="Att lägga på plats" tabindex="-1" hidden></div>
       <div class="fc-accents" id="fc-accents" hidden></div>
       <div class="wk-actions" id="fc-actions"></div>
       <div class="wk-hint" id="fc-hint" hidden></div>
@@ -383,12 +559,25 @@
       <div class="wk-sum-pile" data-pile="kan"><span class="wk-sum-n" id="fc-sum-kan"></span><span>Kan</span></div>
       <div class="wk-sum-pile" data-pile="ova"><span class="wk-sum-n" id="fc-sum-ova"></span><span>Öva mer</span></div>
     </div>
-    <div class="wk-sum-list" id="fc-sum-list"></div>
+    <!-- What to do next before the list: on a phone the list can be long. -->
     <div class="wk-sum-actions" id="fc-sum-actions"></div>
+    <div class="wk-sum-list" id="fc-sum-list"></div>
   </section>
 
 </main>
 </div>
+
+<dialog class="fc-dialog" id="fc-printbox" aria-labelledby="fc-printbox-title">
+  <h2 id="fc-printbox-title">Skriv ut</h2>
+  <p class="wk-help" id="fc-printbox-what"></p>
+  <button type="button" class="fc-dialog-choice" data-print="kort" data-on-click="fc:printAs"><b>Kort att klippa ut</b>
+    <span>Svenska på framsidan och översättningen på baksidan. Skriv ut dubbelsidigt.</span></button>
+  <button type="button" class="fc-dialog-choice" data-print="lista" data-on-click="fc:printAs"><b>Ordlista att vika</b>
+    <span>Orden i två spalter. Vik pappret så att den ena göms, och skriv det du minns på ett annat papper.</span></button>
+  <button type="button" class="fc-dialog-choice" data-print="prov" data-on-click="fc:printAs"><b>Förhör på papper</b>
+    <span>En rad att skriva på för varje ord, och ett facit på ett eget blad.</span></button>
+  <div class="fc-row"><button type="button" class="wk-btn wk-btn-quiet" data-on-click="fc:closePrint">Avbryt</button></div>
+</dialog>
 
 <div id="kvotmap"></div>
 
@@ -398,11 +587,20 @@
 <script src="./resources/js/kvot-actions.js?v=20260902"></script>
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261223"></script>
-<script src="./flashcards/js/flashcards-words.js?v=20261017"></script>
-<script src="./flashcards/js/flashcards-photo.js?v=20261017"></script>
+<script src="./flashcards/js/flashcards-spell.js?v=20261222"></script>
+<script src="./flashcards/js/flashcards-words.js?v=20261222"></script>
+<script src="./flashcards/js/flashcards-voices.js?v=20261222"></script>
 <script src="./winnetkakort/js/winnetkakort-sound.js?v=20260930c"></script>
 <script src="./winnetkakort/js/card-looks.js?v=20260930"></script>
-<script src="./flashcards/js/flashcards.js?v=20261017"></script>
+<script src="./flashcards/js/flashcards-store.js?v=20261222"></script>
+<script src="./flashcards/js/flashcards-photo.js?v=20261017"></script>
+<script src="./cyklar/js/cyklar-qr.js?v=20261208"></script>
+<script src="./flashcards/js/flashcards-study.js?v=20261222"></script>
+<script src="./flashcards/js/flashcards-quiz.js?v=20261222"></script>
+<script src="./flashcards/js/flashcards-round.js?v=20261222"></script>
+<script src="./flashcards/js/flashcards-lists.js?v=20261222"></script>
+<script src="./flashcards/js/flashcards-print.js?v=20261222"></script>
+<script src="./flashcards/js/flashcards.js?v=20261222"></script>
 <script>
   KVOT.renderHeader('Glosor');
   KVOT.renderNav('flashcards.html');

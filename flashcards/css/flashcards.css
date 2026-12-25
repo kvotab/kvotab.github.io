@@ -5,9 +5,10 @@
   piles, the tiles, the page bar, the full window and the phone layouts are
   the same design, and the page uses the same markup for them. This file
   adds only what words need: the word, picture and answer on a card, the
-  loudspeaker, four answers to choose from, the Spanish letters, the language
-  switch, lists of one's own (and words read off a picture of them), and the
-  list of words to look at first.
+  loudspeaker, four answers to choose from, the letters to build a word of,
+  the Spanish letters, the language switch, the days practised, the search,
+  lists of one's own (and words read off a picture of them), the list of words
+  to look at first, the test, and what is printed besides cards.
 
   Every size on a card is in cqi, against the deck (a container in
   winnetkakort.css), so a word fits the card it is on, whatever size that
@@ -62,7 +63,6 @@
 .fc-ask { font-size: clamp(.75rem, 3.6cqi, .95rem); color: var(--text-muted); }
 .fc-ask:empty { display: none; }
 .fc-answerbox { width: 100%; display: flex; justify-content: center; margin-top: .2em; }
-.fc-answerbox:empty { display: none; }
 
 .fc-input {
   box-sizing: border-box;
@@ -79,7 +79,6 @@
   outline: none;
 }
 .fc-input:focus { border-bottom-color: var(--accent-line); background: color-mix(in srgb, var(--accent-line) 12%, var(--bg-secondary)); }
-.fc-input[readonly] { background: transparent; }
 .fc-q { font-size: clamp(1.4rem, 9cqi, 2.6rem); color: var(--text-muted); line-height: 1; }
 
 .fc-answer {
@@ -92,9 +91,52 @@
   line-height: 1.15;
   overflow-wrap: anywhere;
 }
+/* No word is broken in two but where it cannot be small enough (flashcards-round.js). */
+.fc-face[data-whole="true"] :is(.fc-prompt, .fc-answer) { overflow-wrap: normal; }
 .fc-answer[data-len="l"] { font-size: clamp(1.1rem, 7.5cqi, 2.4rem); }
 .fc-answer[data-len="xl"] { font-size: clamp(1rem, 5.5cqi, 1.8rem); }
 .fc-answer > span { padding: 0 .15em; border-radius: .15em; background: var(--wk-c); }
+
+/* The letters that differ: in what was written the ones that are wrong, in
+   the right word the ones that were missed. Underlined, not only coloured. */
+.fc-off {
+  color: inherit;
+  background: var(--wk-ova-soft);
+  border-radius: .12em;
+  text-decoration: underline;
+  text-decoration-thickness: max(2px, .09em);
+  text-underline-offset: .14em;
+}
+.fc-answer .fc-off, .fc-quiz-a .fc-off { background: none; font-weight: bold; }
+
+/* A word to build: a place for each letter on the card, the letters under it. */
+.fc-slots { display: flex; flex-wrap: wrap; justify-content: center; gap: .3em .5em; font-size: min(clamp(1.1rem, 7cqi, 2.1rem), calc((100cqi - 40px) / var(--n, 1) * .8)); }
+.fc-slots[hidden] { display: none; }
+.fc-slotword { display: inline-flex; align-items: flex-end; gap: .12em; }
+.fc-slot {
+  box-sizing: border-box;
+  width: 1.12em;
+  height: 1.5em;
+  padding: 0;
+  font: inherit;
+  line-height: 1.4;
+  text-align: center;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  border: none;
+  border-bottom: .1em solid var(--wk-edge);
+  border-radius: .16em .16em 0 0;
+  touch-action: manipulation;
+}
+.fc-slot[data-state="filled"] { background: var(--wk-c); cursor: pointer; }
+.fc-slot[data-state="wrong"] { background: var(--wk-ova-soft); border-bottom-color: var(--wk-ova); }
+.fc-slot:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.fc-given { line-height: 1.5; }
+.fc-slots:is([data-words="true"], [data-bits="true"]) { font-size: clamp(1rem, 5.4cqi, 1.6rem); }
+.fc-slots[data-words="true"] .fc-slot { width: auto; min-width: 2.6em; padding: 0 .35em; }
+/* A word of very many letters comes in bits, and on two lines where one is too short. */
+.fc-slots[data-bits="true"] .fc-slotword { flex-wrap: wrap; justify-content: center; row-gap: .3em; }
+.fc-slots[data-bits="true"] .fc-slot { width: auto; min-width: calc(var(--l, 2) * .6em + .4em); padding: 0 .15em; }
 
 /* The loudspeaker: only there when the browser has a voice for the language. */
 .fc-say {
@@ -115,7 +157,80 @@
 .fc-say:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
 .fc-say-big { font-size: clamp(1.5rem, 11cqi, 2.8rem); width: 1.9em; height: 1.9em; }
 
+/* ── How far the round has come ───────────────────────────────────────── */
+
+/* A thin line under the bar: a step for each card, in its pile's colour. */
+.fc-body .wk-practice .wk-bar { position: relative; padding-bottom: 9px; }
+.fc-steps { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 2px; height: 4px; }
+.fc-steps i { flex: 1 1 0; border-radius: 2px; background: var(--bg-secondary); box-shadow: inset 0 0 0 1px var(--border-color); }
+.fc-steps i[data-state="kan"] { background: var(--wk-kan); box-shadow: none; }
+.fc-steps i[data-state="ova"] { background: var(--wk-ova); box-shadow: none; }
+.fc-steps i[data-state="now"] { background: var(--text-secondary); box-shadow: none; }
+
+/* The card is 3:2 while there is room for that, and lower where there is not:
+   what answers it stays in sight, and the word is as large as it can be. Its
+   box gets what the others leave. */
+@supports (width: 1cqw) {
+  .fc-body .wk-deckbox { align-self: stretch; display: grid; place-items: center; min-height: 0; container: fc-box / size; }
+  .fc-body .wk-deck { width: 100cqw; height: min(100cqh, 66.7cqw); aspect-ratio: auto; }
+}
+/* A phone kept at iOS 15 does not know those units: the card has the height of its box there. */
+@supports not (width: 1cqw) {
+  @media (max-width: 680px), (max-height: 520px) and (orientation: landscape) {
+    .fc-body .wk-deckbox { position: relative; }
+    .fc-body .wk-deck { position: absolute; inset: 0; margin: auto; height: auto; max-height: 66vw; aspect-ratio: auto; }
+  }
+  .fc-body :is(.fc-prompt, .fc-answer) { font-size: 1.6rem; }
+  .fc-body :is(.fc-prompt, .fc-answer)[data-len="l"] { font-size: 1.3rem; }
+  .fc-body :is(.fc-prompt, .fc-answer)[data-len="xl"], .fc-body .fc-prompt-small { font-size: 1.05rem; }
+}
+/* A card that is turned comes nearer and is a little higher meanwhile: nothing to scroll to. */
+.fc-body .wk:has(> #fc-practice:not([hidden])) { overflow: clip; }
+/* On a phone the practice view is as high as the screen. In a larger window it
+   is no higher than that, which is little on a small laptop or a tablet on its
+   side. */
+@media (min-width: 681px) and (min-height: 521px) {
+  .fc-body .wk-practice {
+    box-sizing: border-box;
+    max-height: calc(var(--fc-vh, calc(100dvh - var(--footer-height))) - var(--header-height) - var(--wk-pad-top));
+    padding-bottom: 14px;
+  }
+  .fc-body .wk-stage { flex: 0 1 min(320px, (100vw - 312px) * .667); grid-template-rows: minmax(0, 1fr); min-height: 90px; }
+}
+/* Room on the screen is room for the card. */
+@media (min-width: 900px) and (min-height: 780px) {
+  .fc-body .wk-stage { flex-basis: 387px; grid-template-columns: 112px minmax(0, 580px) 112px; }
+}
+/* The card gives way for what is said about the answer, not the other way round. On a phone on its side that stands beside it. */
+@media (min-height: 521px), (orientation: portrait) {
+  .fc-body .wk-practice .wk-feedback { flex: none; }
+}
+
 /* ── Beside the card ──────────────────────────────────────────────────── */
+
+.fc-tiles { display: flex; flex-wrap: wrap; justify-content: center; gap: 7px; width: min(100%, 560px); outline: none; }
+.fc-tiles[hidden] { display: none; }
+.fc-tile {
+  min-width: 46px;
+  min-height: 46px;
+  padding: 2px 10px;
+  font: inherit;
+  font-size: 1.35rem;
+  line-height: 1.2;
+  color: var(--text-primary);
+  background: var(--wk-paper);
+  border: var(--wk-line, 1px) solid var(--wk-edge);
+  border-radius: var(--wk-radius, 8px);
+  box-shadow: 0 2px 0 var(--wk-edge);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.fc-tiles[data-words="true"] .fc-tile { font-size: 1.1rem; padding: 2px 14px; }
+.fc-tile:hover:not(:disabled) { border-color: var(--accent-line); }
+.fc-tile:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+/* On its place on the card: gone from here, but its room is kept, so that no
+   other letter moves under the finger. */
+.fc-tile:disabled { visibility: hidden; }
 
 .fc-choices {
   display: grid;
@@ -124,6 +239,9 @@
   width: min(100%, 560px);
 }
 .fc-choices[hidden] { display: none; }
+/* Where two beside each other would have their words broken, or not have room, one over the other. */
+.fc-choices[data-beside="1"] { grid-template-columns: minmax(0, 1fr); }
+.fc-choices[data-whole="true"] .fc-choice { overflow-wrap: normal; }
 .fc-choice {
   display: flex;
   align-items: center;
@@ -159,10 +277,12 @@
   border-radius: 50%;
 }
 
-.fc-accents { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+/* The seven letters are always on one line, narrower where there is less room. */
+.fc-accents { display: flex; justify-content: center; gap: 6px; max-width: 100%; }
 .fc-accents[hidden] { display: none; }
 .fc-accents button {
-  min-width: 42px;
+  width: 42px;
+  min-width: 0;
   min-height: 42px;
   padding: 0;
   font: inherit;
@@ -175,9 +295,28 @@
   touch-action: manipulation;
 }
 .fc-accents button:active { background: var(--bg-secondary); }
+/* The words on the buttons decide their width: three of them fit a phone. */
+.fc-body .wk-practice[data-phase="feedback"] .wk-actions .wk-btn { min-width: 0; }
 
 .fc-hint-letters { font-size: 1.3rem; letter-spacing: .04em; white-space: pre-wrap; }
 .fc-hint-pic { margin: 0; font-size: 2rem; line-height: 1; }
+/* The card is turned: the answer is on it, and the tip has done its work. */
+.fc-body .wk-practice:not([data-phase="answer"]) .wk-hint { display: none; }
+/* The tip has the empty line under the card: the card keeps its size, and no
+   button moves under the finger. Only a tablet held upright, and a window as
+   high as that, have room for it under them all. */
+@media (max-width: 680px), (max-height: 779px), (min-width: 900px) and (max-height: 999px) {
+  .fc-body .wk-practice[data-phase="answer"] .wk-hint:not([hidden]) { display: flex; align-items: center; justify-content: center; gap: 2px 14px; box-sizing: border-box; width: auto; max-width: 100%; padding: 0 12px; }
+  .fc-body .wk-hint-text { min-width: 0; margin: 0; font-size: 1.1rem; line-height: 1.25; overflow-wrap: anywhere; }
+  .fc-body .wk-hint-note { margin: 0; }
+  .fc-body .fc-hint-pic { font-size: 1.3rem; }
+  .fc-body .wk-practice :is(.fc-choices, .fc-tiles, .fc-accents, .wk-actions) { order: 1; }
+  .fc-body .wk-practice[data-phase="answer"]:has(.wk-hint:not([hidden])) .wk-feedback:empty { display: none; }
+}
+/* Over the four a long remark about a miss is cut: the button stays in sight, and the right answer is on the card. */
+@media (max-width: 680px), (max-height: 779px) {
+  .fc-body .wk-practice[data-phase="feedback"]:has(.fc-choices:not([hidden])) .wk-feedback { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+}
 
 /* ── The page bar: which language ─────────────────────────────────────── */
 
@@ -199,7 +338,138 @@
 /* The Spanish settings, for Spanish. */
 :root[data-fc-lang="en"] .fc-es-only { display: none; }
 
+/* ── How the week has gone, and what was left ─────────────────────────── */
+
+#fc-home:focus, .fc-study .wk-bar-title:focus, .fc-quiz-score:focus { outline: none; }
+.fc-body .wk-lead[hidden], .fc-today[hidden], .fc-open[hidden] { display: none; }
+
+.fc-today { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 0 0 14px; }
+.fc-today-text { margin: 0; font-size: .95rem; font-variant-numeric: tabular-nums; }
+.fc-week { display: flex; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.fc-day { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 28px; font-size: .74rem; line-height: 1; color: var(--text-secondary); }
+.fc-day-dot { position: relative; box-sizing: border-box; width: 24px; height: 24px; border: 1px solid var(--input-border); border-radius: 50%; background: var(--wk-none); }
+.fc-day[data-today] { color: var(--text-primary); font-weight: bold; }
+.fc-day[data-today] .fc-day-dot { box-shadow: 0 0 0 2px var(--bg-primary), 0 0 0 4px var(--text-secondary); }
+.fc-day[data-level="1"] .fc-day-dot { background: var(--wk-kan-soft); border-color: var(--wk-kan); }
+.fc-day[data-level="2"] .fc-day-dot { background: var(--wk-nara); border-color: var(--wk-kan); }
+.fc-day[data-level="3"] .fc-day-dot { background: var(--wk-kan); border-color: var(--wk-kan); }
+/* Twenty cards, a whole round: a tick. */
+.fc-day[data-level="3"] .fc-day-dot::after {
+  content: '';
+  position: absolute;
+  left: 50%; top: 45%;
+  width: 22%; height: 45%;
+  border: solid var(--wk-on-kan);
+  border-width: 0 2.4px 2.4px 0;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+
+.fc-open { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; margin: 0 0 20px; border-color: var(--accent-line); }
+.fc-open-text { margin: 0; flex: 1 1 260px; }
+
+/* ── Settings ─────────────────────────────────────────────────────────── */
+
+#fc-settings { scroll-margin-top: 12px; }
+.fc-voice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 6px 0; }
+.fc-voice[hidden] { display: none; }
+.fc-voice label { display: block; flex-basis: 100%; margin: 0; }
+/* A long name of a voice is cut short, and does not widen the box. */
+.fc-body .wk-settings fieldset { min-width: 0; }
+.fc-voice select {
+  flex: 1 1 150px;
+  min-width: 0;
+  min-height: 42px;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 1rem;
+  border: var(--wk-line, 1px) solid var(--input-border);
+  border-radius: var(--wk-radius, 8px);
+}
+
+.fc-copy { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-color); }
+.fc-copy > .wk-help { max-width: 80ch; margin-bottom: 8px; }
+.fc-copy-found { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--accent-line); border-radius: var(--wk-radius, 8px); }
+.fc-copy-found[hidden] { display: none; }
+.fc-copy-found p { margin: 0 0 8px; font-size: .95rem; }
+
+/* ── Looking for a word ───────────────────────────────────────────────── */
+
+.fc-find { margin: 28px 0 0; }
+.fc-find input {
+  box-sizing: border-box;
+  width: min(100%, 420px);
+  min-height: 42px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 1rem;
+  color: var(--input-text);
+  background: var(--input-bg);
+  border: var(--wk-line, 1px) solid var(--input-border);
+  border-radius: var(--wk-radius, 8px);
+}
+.fc-find input:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.fc-found-sum { margin: 8px 0 0; font-size: .86rem; color: var(--text-secondary); }
+.fc-found-sum:empty { display: none; }
+.fc-found { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 6px 14px; margin: 10px 0 0; padding: 0; list-style: none; }
+.fc-found[hidden] { display: none; }
+/* While something is looked for, only the themes that have it. */
+.fc-body .wk-tile[hidden] { display: none; }
+/* Room for "Oregelbundna" on one line beside the ring; and Safari, which has
+   no least length for a word to be divided, leaves "regelbundna" whole. */
+.fc-body .wk-tile-title { padding-right: 18px; -webkit-hyphenate-limit-before: 6; }
+.fc-body .wk-tile-tick { right: 7px; }
+.fc-found li { display: flex; align-items: stretch; gap: 6px; }
+.fc-found-word, .fc-found-topic {
+  min-height: 42px;
+  padding: 4px 10px;
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--wk-paper);
+  border: 1px solid var(--border-color);
+  border-radius: var(--wk-radius, 8px);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.fc-found-word { flex: 1 1 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 0 .6em; min-width: 0; text-align: left; overflow-wrap: anywhere; }
+.fc-found-word:disabled { cursor: default; }
+.fc-found-word .fc-say { margin-left: auto; }
+.fc-found-topic { flex: 0 1 auto; max-width: 44%; font-size: .82rem; color: var(--text-secondary); }
+.fc-found-topic[aria-pressed="true"] { border-color: var(--accent-line); outline: 1px solid var(--accent-line); color: var(--text-primary); }
+.fc-found-word:hover:not(:disabled), .fc-found-topic:hover { border-color: var(--accent-line); }
+.fc-found-word:focus-visible, .fc-found-topic:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+span.fc-say { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; font-size: 15px; }
+
+/* ── The bar with the selection ───────────────────────────────────────── */
+
+/* What is chosen, how it will be asked under it, and the buttons beside them. */
+@media (min-width: 681px), (max-height: 520px) and (orientation: landscape) and (min-width: 501px) {
+  .fc-body .wk-selbar { display: grid; grid-template-columns: minmax(200px, 1fr) auto; gap: 0 16px; }
+  .fc-body .wk-selbar-text { align-self: end; }
+  .fc-body .wk-selbar-buttons { grid-area: 1 / 2 / 3 / 3; justify-content: flex-end; }
+  .fc-body .fc-selbar-how { justify-self: start; align-self: start; padding: 1px 0; }
+}
+.fc-selbar-how {
+  padding: 4px 0;
+  font: inherit;
+  font-size: .82rem;
+  text-align: left;
+  color: var(--text-secondary);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  text-decoration-color: var(--input-border);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.fc-selbar-how:hover { color: var(--text-primary); }
+.fc-selbar-how:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; border-radius: 4px; }
+.fc-more { display: contents; }
+.fc-more-btn { display: none; }
+
 /* ── Lists of one's own ───────────────────────────────────────────────── */
+
+.fc-alllists { margin-top: 8px; }
+#fc-list-rows > .wk-help { margin-top: 12px; }
 
 .fc-newlist {
   display: flex;
@@ -224,8 +494,12 @@
 .fc-lists li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 0; border-top: 1px solid var(--border-color); }
 .fc-lists-name { font-weight: bold; }
 .fc-lists-n { margin-left: 6px; font-weight: normal; font-size: .85rem; color: var(--text-secondary); }
-.fc-share { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: .85rem; }
+/* The bar at the foot covers what is under it: stop short of it. */
+.fc-share { flex-basis: 100%; font-size: .85rem; scroll-margin-bottom: 100px; }
 .fc-share[hidden] { display: none; }
+.fc-share p { margin: 4px 0 6px; }
+.fc-qr { width: min(100%, 250px); margin: 12px 0 6px; line-height: 0; }
+.fc-qr svg { display: block; width: 100%; height: auto; border-radius: 4px; }
 .fc-share input {
   flex: 1 1 260px;
   min-width: 0;
@@ -239,7 +513,7 @@
 
 .fc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
-.fc-editor { border-color: var(--accent-line); }
+.fc-editor { border-color: var(--accent-line); scroll-margin-top: 12px; }
 .fc-editor[hidden] { display: none; }
 .fc-editor-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px 16px; margin: 10px 0 12px; }
 .fc-field { display: flex; flex-direction: column; gap: 4px; font-size: .9rem; }
@@ -256,16 +530,21 @@
   border-radius: var(--wk-radius, 8px);
 }
 .fc-editor input[type="text"] { min-height: 42px; padding: 6px 10px; }
-.fc-editor textarea { padding: 10px; line-height: 1.5; resize: vertical; margin-top: 4px; }
+.fc-editor input[type="text"]:focus-visible, .fc-editor textarea:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.fc-editor textarea { padding: 10px; line-height: 1.5; resize: vertical; margin-top: 4px; scroll-margin-top: 56px; }  /* what it is for stands above it, on a narrow phone in two lines */
+[data-fc-low="line"] .fc-editor textarea { scroll-margin-top: 0; }
 .fc-list-status { min-height: 1.4em; margin: 6px 0 10px; font-size: .9rem; }
 .fc-list-status[data-tone="ova"] { color: var(--accent-text); }
+.fc-list-commas { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 12px; padding: 8px 12px; border: 1px dashed var(--accent-line); border-radius: var(--wk-radius, 8px); }
+.fc-list-commas[hidden] { display: none; }
+.fc-list-commas p { flex: 1 1 260px; margin: 0; font-size: .9rem; }
 
 /* Words from a picture: the button is a label over an invisible file
    field, so a tap anywhere on it opens the camera or the photos, and the
    keyboard still reaches the field. */
 .fc-photo { margin: 0 0 14px; }
 .fc-photo[hidden] { display: none; }
-.fc-photo-pick { position: relative; display: inline-flex; align-items: center; gap: 8px; }
+.fc-photo-pick { position: relative; display: inline-flex; align-items: center; gap: 8px; box-sizing: border-box; line-height: 1.3; }
 .fc-photo-pick:focus-within { outline: 2px solid var(--accent-line); outline-offset: 2px; }
 .fc-photo-file { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; font-size: 16px; }
 .fc-photo-result {
@@ -317,30 +596,194 @@
 .fc-import { margin: 0 0 16px; border-color: var(--accent-line); }
 .fc-import[hidden] { display: none; }
 .fc-import-text { margin: 0 0 10px; }
+.fc-import-words { margin: 0 0 12px; font-size: .92rem; }
+.fc-import-words summary { width: fit-content; cursor: pointer; color: var(--text-secondary); }
+.fc-import-words summary:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.fc-import-words ul { columns: 220px; column-gap: 24px; margin: 8px 0 0; padding: 0; list-style: none; }
+.fc-import-words li { padding: 2px 0; break-inside: avoid; overflow-wrap: anywhere; }
 
 /* ── Looking at the words first ───────────────────────────────────────── */
 
+/* A pair is read across: no wider than the eye follows. */
+.fc-study, .fc-quiz { max-width: 800px; margin-left: auto; margin-right: auto; }
 .fc-study { padding-bottom: 24px; }
 .fc-study .wk-bar { margin-bottom: 8px; }
 .fc-study .wk-bar-title { margin: 0; font-weight: normal; }
+/* What can be done with the words stays in sight while they are gone through. */
+.fc-study-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 -4px 8px;
+  padding: 8px 4px;
+}
+.fc-study-bar[data-stuck="true"] { background: var(--bg-primary); }
+.fc-seg { display: inline-flex; border: var(--wk-line, 1px) solid var(--input-border); border-radius: calc(var(--wk-radius, 8px) + 2px); overflow: hidden; }
+.fc-seg button {
+  min-height: 42px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: .92rem;
+  color: var(--text-primary);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.fc-seg button + button { border-left: 1px solid var(--input-border); }
+.fc-seg button[aria-pressed="true"] { background: var(--accent-fill); color: var(--wk-on-accent, #fff); font-weight: bold; }
+.fc-seg button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -3px; }
+.fc-study-bar .wk-btn[aria-pressed="true"] { border-color: var(--accent-line); background: var(--bg-surface); }
+.fc-study-picked { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 10px; font-size: .92rem; }
+.fc-study-picked[hidden], .fc-study-bar [hidden], .fc-study-picked [hidden] { display: none; }
+
 .fc-study-list ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.fc-study-row {
-  display: grid;
-  grid-template-columns: 2.4em minmax(0, 1fr) minmax(0, 1fr) 2.6em;
+/* The margin is for the bar above, when a row is scrolled to. */
+.fc-study-row { display: flex; align-items: stretch; gap: 6px; scroll-margin: 120px 0 16px; }
+.fc-study-tick { flex: none; display: grid; place-items: center; width: 42px; cursor: pointer; }
+.fc-study-tick input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent-fill); }
+.fc-study-say {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 12px;
+  min-height: 48px;
+  padding: 6px 12px;
+  font: inherit;
+  text-align: left;
+  color: var(--text-primary);
   background: var(--wk-paper);
   border: 1px solid var(--border-color);
   border-radius: calc(var(--wk-radius, 8px) + 2px);
+  cursor: pointer;
+  touch-action: manipulation;
 }
-.fc-study-pic { font-size: 1.5rem; text-align: center; line-height: 1; }
+.fc-study-say:hover { border-color: var(--accent-line); }
+.fc-study-say:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.fc-study-row[data-reading] .fc-study-say { border-color: var(--accent-line); box-shadow: 0 0 0 1px var(--accent-line); }
+.fc-study-pic { flex: 0 0 2.4rem; font-size: 1.5rem; text-align: center; line-height: 1; }
+/* No word has a picture: the words have its room. */
+.fc-study-list:not(:has(.fc-study-pic:not(:empty))) .fc-study-pic { display: none; }
+.fc-study-sv, .fc-study-x { flex: 1 1 0; min-width: 0; padding: 2px 6px; border-radius: 5px; overflow-wrap: anywhere; }
 .fc-study-sv { color: var(--text-secondary); }
 .fc-study-x { font-weight: bold; }
-.fc-study-row .fc-say { font-size: 15px; }
+/* Under a strip of card, as one covers a column of a list with the hand. */
+.fc-study-row[data-covered="x"] .fc-study-x, .fc-study-row[data-covered="sv"] .fc-study-sv {
+  color: transparent;
+  background: repeating-linear-gradient(135deg, var(--wk-edge) 0 5px, var(--bg-secondary) 5px 10px);
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* The picture says what the Swedish word does. */
+.fc-study-row[data-covered="sv"] .fc-study-pic { visibility: hidden; }
 .fc-study-end { justify-content: center; margin-top: 18px; }
 
+/* ── A test ───────────────────────────────────────────────────────────── */
+
+.fc-quiz { padding-bottom: 28px; }
+.fc-quiz .wk-bar-title { margin: 0; font-weight: normal; }
+.fc-quiz-score { margin: 12px 0; font-size: .95rem; }
+.fc-quiz[data-marked="true"] .fc-quiz-score { font-size: 1.3rem; }
+.fc-quiz-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; counter-reset: fc-quiz; }
+.fc-quiz-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr);
+  align-items: center;
+  gap: 4px 14px;
+  counter-increment: fc-quiz;
+}
+.fc-quiz-q { overflow-wrap: anywhere; }
+.fc-quiz-q::before { content: counter(fc-quiz) '. '; font-size: .85rem; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.fc-quiz-q small, .fc-quiz-a small { color: var(--text-secondary); }
+.fc-quiz-in {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 42px;
+  padding: 6px 10px;
+  font: inherit;
+  font-size: 1rem;
+  color: var(--input-text);
+  background: var(--input-bg);
+  border: var(--wk-line, 1px) solid var(--input-border);
+  border-radius: var(--wk-radius, 8px);
+}
+/* The word before and the one after stay in sight too, and clear of the letters. */
+.fc-quiz-in { scroll-margin: 64px 0; }
+.fc-quiz-in:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.fc-quiz-row[data-state="right"] .fc-quiz-in { border-color: var(--wk-kan); background: var(--wk-kan-soft); color: var(--text-primary); }
+.fc-quiz-row[data-state="wrong"] .fc-quiz-in { border-color: var(--wk-ova); background: var(--wk-ova-soft); color: var(--text-primary); }
+.fc-quiz-row[data-state="empty"] .fc-quiz-in { border-style: dashed; background: transparent; }
+.fc-quiz-a { position: relative; overflow-wrap: anywhere; }
+.fc-quiz-a > b:first-child { color: var(--accent-text); }
+.fc-quiz-row[data-state="right"] .fc-quiz-a > b:first-child { color: var(--wk-kan); }
+.fc-quiz:not([data-marked="true"]) .fc-quiz-a { display: none; }
+.fc-quiz:not([data-marked="true"]) .fc-quiz-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); }
+/* The Spanish letters follow the writing down the sheet, above a phone's keyboard. */
+.fc-quiz-accents { position: sticky; bottom: var(--fc-under, 0px); margin: 10px -4px 0; padding: 8px 4px; background: var(--bg-primary); }
+.fc-quiz-end { justify-content: center; margin-top: 16px; }
+
+/* ── The box asking what to print ─────────────────────────────────────── */
+
+.fc-dialog {
+  box-sizing: border-box;
+  width: min(480px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  padding: 16px 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-family: var(--wk-font, var(--font-sans));
+  line-height: 1.5;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: var(--wk-line, 1px) solid var(--border-color);
+  border-radius: calc(var(--wk-radius, 8px) + 4px);
+  box-shadow: 0 12px 40px var(--shadow-color);
+}
+.fc-dialog::backdrop { background: rgba(0, 0, 0, .45); }
+.fc-dialog h2 { margin: 0 0 2px; font-family: var(--wk-head-font, var(--font-sans)); font-size: 1.3rem; font-weight: normal; }
+.fc-dialog-choice {
+  display: block;
+  width: 100%;
+  margin: 10px 0 0;
+  padding: 10px 14px;
+  font: inherit;
+  text-align: left;
+  color: var(--text-primary);
+  background: transparent;
+  border: var(--wk-line, 1px) solid var(--input-border);
+  border-radius: var(--wk-radius, 8px);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.fc-dialog-choice:hover { border-color: var(--accent-line); }
+.fc-dialog-choice:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.fc-dialog-choice span { display: block; font-size: .86rem; color: var(--text-secondary); }
+.fc-dialog .fc-row { margin-top: 14px; }
+
+/* The keys, in the help. */
+.wk-about-body .fc-keys { padding: 0; list-style: none; }
+.wk-about-body .fc-keys li { margin: 7px 0; }
+.fc-keys kbd {
+  display: inline-block;
+  min-width: 1.2em;
+  padding: 1px 6px;
+  font: inherit;
+  font-size: .84rem;
+  text-align: center;
+  background: var(--bg-secondary);
+  border: 1px solid var(--input-border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+}
+
 .fc-progress-sum { margin: 6px 0 8px; font-size: .9rem; }
+.fc-progress .wk-chips { justify-content: flex-start; }
 
 /* ── Phones ───────────────────────────────────────────────────────────── */
 
@@ -353,30 +796,384 @@
   /* What the reading says first, the picture under it. */
   .fc-photo-zoom { order: 2; }
   .fc-photo-img { max-height: 30vh; }
-  .fc-study-row { grid-template-columns: 2em minmax(0, 1fr) minmax(0, 1fr) 2.4em; gap: 8px; padding: 6px 10px; font-size: .92rem; }
+  .fc-study-say { gap: 6px; padding: 4px 8px; font-size: .92rem; }
+  .fc-study-pic { flex-basis: 1.65rem; font-size: 1.25rem; }
+  .fc-study-tick { width: 32px; }
+  .fc-seg { flex: 1 1 100%; }
+  .fc-seg button { flex: 1 1 auto; padding: 6px 6px; font-size: .86rem; }
+  .fc-study-bar .wk-btn { flex: 1 1 auto; }
+  /* The answer under the field, letter under letter. */
+  .fc-quiz[data-marked="true"] .fc-quiz-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); }
+  .fc-quiz-a { grid-column: 2; padding: 0 0 6px 11px; font-size: 1rem; }
+  .fc-quiz-row[data-state="right"] .fc-quiz-a:not(:has(small)) { display: none; }
+  .fc-tile { min-width: 42px; min-height: 44px; }
+  /* The edges of the cards under the one asked keep clear of the piles. */
+  .fc-body .wk-deckbox { margin-bottom: 4px; }
+  /* Room for the name of the theme, whole. */
+  .fc-body .wk-practice .wk-bar-title { font-size: clamp(.88rem, 3.9vw, 1.05rem); }
+  .fc-count-word { display: none; }
+}
+/* No name has room there. It is on the card as well. */
+@media (max-width: 350px) { .fc-body .wk-practice .wk-bar-title { visibility: hidden; } }
+/* On the narrowest phones the words of the themes stay whole in Titta först.
+   Beside a box to tick they have the room of the loudspeaker: a press on the
+   row reads it out all the same. */
+@media (max-width: 380px) {
+  .fc-study-say { gap: 4px; padding: 4px 6px; font-size: .86rem; }
+  .fc-study-sv, .fc-study-x { padding: 2px 3px; }
+  .fc-study-tick + .fc-study-say .fc-say { display: none; }
 }
 
-/* While the phone's keyboard is up (--fc-vh, from flashcards.js), the
-   practice view is the height that is left above it, so the card shrinks
-   instead of going under the keyboard. */
+/* A phone's bar at the foot: what is chosen, and one row of buttons. The ones
+   used now and then are behind the three dots. */
 @media (max-width: 680px), (max-height: 520px) and (orientation: landscape) {
-  .fc-body .wk-practice {
-    height: calc(var(--fc-vh, 100dvh) - var(--header-height) - var(--footer-height) - var(--wk-pad-top));
+  .fc-body .wk-selbar-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fc-body .wk-selbar-buttons { flex-wrap: nowrap; }
+  .fc-more-btn { display: block; min-width: 46px; padding: 4px 8px; font-size: 1.3rem; line-height: 1; }
+  .fc-more {
+    display: none;
+    position: absolute;
+    left: 16px;
+    bottom: calc(100% + 6px);
+    flex-direction: column;
+    gap: 6px;
+    min-width: 170px;
+    padding: 8px;
+    background: var(--bg-surface);
+    border: var(--wk-line, 1px) solid var(--border-color);
+    border-radius: calc(var(--wk-radius, 8px) + 2px);
+    box-shadow: 0 6px 24px var(--shadow-color);
   }
+  .fc-more[data-open="true"] { display: flex; }
+  .fc-more .wk-btn { text-align: left; }
+  /* What a tip costs is said when the card is answered, and the numbers of the four are for a keyboard. */
+  .fc-body .wk-hint-note, .fc-choice-n { display: none; }
+}
+@media (max-width: 500px), (max-width: 680px) and (min-height: 521px), (max-width: 680px) and (orientation: portrait) {
+  .fc-body .wk-selbar { gap: 2px 12px; }
+  .fc-body .wk-selbar-text { flex: 1 1 100%; }
+  .fc-body .wk-selbar-buttons { flex: 1 1 100%; margin-top: 4px; }
+  .fc-body .wk-selbar-buttons > .wk-btn:not(.fc-more-btn) { flex: 1 1 0; padding: 8px 6px; }
 }
 
+@media (max-height: 520px) and (orientation: landscape) and (min-width: 501px) {
+  .fc-body .wk-selbar { grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; }
+  .fc-more { left: auto; right: 16px; }
+}
 @media (max-height: 520px) and (orientation: landscape) {
+  /* The dashes that end a tip keep clear of the frame. */
+  .fc-body .wk-practice[data-phase="answer"]:has(.fc-choices:not([hidden])) .wk-hint:not([hidden]) { padding-bottom: 3px; }
   .fc-choices { width: 100%; gap: 6px; }
   .fc-choice { min-height: 40px; padding: 4px 8px; font-size: .95rem; }
   .fc-accents { gap: 4px; }
-  /* All seven on one line in a column a third of the screen wide. */
-  .fc-accents button { min-width: 34px; min-height: 36px; font-size: 1rem; }
+  .fc-accents button { width: 34px; min-height: 36px; font-size: 1rem; }
+  .fc-tiles { width: 100%; gap: 5px; }
+  .fc-tile { min-width: 38px; min-height: 38px; padding: 2px 6px; font-size: 1.15rem; }
+  /* Eleven letters or more: smaller, for three rows at the most. */
+  .fc-tiles:has(.fc-tile:nth-child(11)) { gap: 4px; }
+  .fc-body .fc-tiles:not([data-words="true"]) .fc-tile:is(:nth-child(n+11), :has(~ .fc-tile:nth-child(11))) { min-width: 34px; min-height: 34px; padding: 1px 4px; font-size: 1.05rem; }
+  /* What is said about the answer has the place of the letters, which are on the card now. */
+  .fc-body .wk-practice[data-phase="feedback"] .fc-tiles { display: none; }
+  .fc-body .wk-practice .wk-actions .wk-btn { min-width: 0; }
+  .fc-body .wk-stage { grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 8px; }
+  .fc-body .wk-deckbox { width: auto; margin: 0 6px 0 0; }
+  .fc-body .wk-deck { height: min(100cqh, 80cqw); }
+  .fc-body .wk-pile-stack { width: 42px; height: 29px; }
+  .fc-body .wk-pile-label { font-size: .7rem; white-space: nowrap; }
+  .fc-body .wk-practice:has(:is(.fc-choices, .fc-tiles):not([hidden])) .wk-feedback { font-size: .85rem; line-height: 1.25; }
+  /* The column is as wide as the seven letters, each wide enough for a finger, and as four answers want it. */
+  .fc-body .wk-practice:where(:has(:is(.fc-accents, .fc-choices):not([hidden]), .fc-tile:nth-child(11))) { grid-template-columns: minmax(0, 1fr) minmax(262px, 34%); }
+  /* The words of a long sentence, or four such, want more than half of the window: the piles make room, their numbers are in the steps above. */
+  .fc-body .wk-practice:has(:is(.fc-choices, .fc-tiles)[data-long="true"]:not([hidden])) { grid-template-columns: minmax(0, 1fr) 62%; }
+  .fc-body .wk-stage:has(+ .wk-side :is(.fc-choices, .fc-tiles)[data-long="true"]:not([hidden])) { grid-template-columns: 0 minmax(0, 1fr) 0; gap: 0; }
+  .fc-body .wk-stage:has(+ .wk-side :is(.fc-choices, .fc-tiles)[data-long="true"]:not([hidden])) .wk-pile { visibility: hidden; }
 }
 
-/* ── Printed cards ────────────────────────────────────────────────────── */
+/* Four answers, and the words of a phrase to build, that there is no room for
+   as they are: flashcards-round.js finds how small they have to be (--fc-fit,
+   from 1 to .66), and the air in and around them goes with their letters. No
+   button is smaller than a finger wants it: the card is there to be read, and
+   the buttons to be pressed. */
+.fc-choices[data-long="true"] { gap: calc(var(--fc-fit) * 18px - 8px); }
+.fc-choices[data-long="true"] .fc-choice {
+  min-height: max(34px, var(--fc-fit) * 40px);
+  padding: calc(var(--fc-fit) * 12px - 7px) calc(var(--fc-fit) * 10px);
+  font-size: calc(var(--fc-fit) * 1rem);
+  line-height: calc(.85 + var(--fc-fit) * .4);
+}
+.fc-tiles[data-long="true"] { gap: 5px; }
+.fc-tiles[data-long="true"] .fc-tile { min-width: 34px; min-height: max(34px, var(--fc-fit) * 38px); padding: 1px calc(var(--fc-fit) * 9px); font-size: calc(var(--fc-fit) * 1rem); }
+/* The tip of a sentence. */
+@media (max-height: 560px), (max-height: 650px) and (max-width: 480px) {
+  .fc-body .wk-hint[data-long="true"] .wk-hint-text { font-size: .85rem; line-height: 1.2; }
+}
+
+/* ── With the keyboard up ─────────────────────────────────────────────── */
+
+/* A phone's keyboard takes half of the screen, and nearly all of it when the
+   phone lies on its side. flashcards.js says how much is seen where the
+   keyboard lies over the page and the site's footer (--fc-vh), and when that
+   is little: data-fc-low is "upright" where what is left is about as high as
+   wide, "side" where it is a strip, and "line" where the strip is no higher
+   than a line of writing and a button. The practice view is then that high, the
+   card fills the room there is, whatever shape that has, with the picture
+   beside the word instead of over it, and no line is kept for what is not
+   there. The attribute makes these win over the phone rules above and in
+   winnetkakort.css. Those above for a phone on its side are for one held
+   upright too, as soon as its keyboard has made the page wider than it is
+   high. */
+@media (max-width: 680px), (max-height: 520px) and (orientation: landscape) {
+  .fc-body .wk-practice { height: calc(var(--fc-vh, calc(100dvh - var(--footer-height))) - var(--header-height) - var(--wk-pad-top)); }
+}
+/* On the start page the bar at the foot would take half of what is left. */
+[data-fc-keys] .fc-body .wk-selbar { display: none; }
+/* What is last in the other views can be scrolled up above a keyboard that lies
+   over it (--fc-under), and what is scrolled to comes into what is seen. */
+#fc-scroll { scroll-padding: var(--fc-above, 0px) 0 var(--fc-under, 0px); }
+@media screen {
+  .fc-body .wk:not(:has(> #fc-practice:not([hidden]))) { padding-bottom: var(--fc-under, 0px); }
+}
+[data-fc-low="side"] .fc-body .fc-quiz-in { scroll-margin: 8px 0 60px; }
+/* No room for the letters too: they are after the last word. */
+[data-fc-low="line"] .fc-body .fc-quiz-in { scroll-margin: 0; }
+[data-fc-low="line"] .fc-body .fc-quiz-accents { position: static; }
+
+[data-fc-low] .fc-body .wk { --wk-pad-top: 8px; }
+[data-fc-low] .fc-body .wk-practice:not([hidden]) {
+  display: grid;
+  align-items: stretch;
+  gap: 0 12px;
+  box-sizing: border-box;
+  height: calc(var(--fc-vh, calc(100dvh - var(--footer-height))) - var(--header-height) - var(--wk-pad-top));
+  padding-bottom: 8px;
+}
+[data-fc-low] .fc-body .wk-bar { grid-area: bar; flex-wrap: nowrap; margin-bottom: 8px; }
+[data-fc-low] .fc-body .wk-pile { justify-content: center; }
+[data-fc-low] .fc-body .wk-pile-stack { width: 42px; height: 28px; }
+[data-fc-low] .fc-body .wk-feedback { min-height: 0; font-size: .9rem; line-height: 1.25; }
+/* A long remark is cut where next to nothing is left, or a long sentence is built: the button stays in sight, and the right answer is on the card. */
+:is([data-fc-least] .fc-body .wk-practice[data-phase="feedback"], [data-fc-low] .fc-body .wk-practice:has(.fc-tiles[data-long="true"]:not([hidden]))) .wk-feedback:not(:empty) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+[data-fc-low] .fc-body .wk-actions .wk-btn { min-width: 0; }
+/* The tip is the letters, and the picture where that is part of it. */
+[data-fc-low] .fc-body .wk-practice[data-phase="answer"] .wk-hint:not([hidden]) { display: flex; align-items: center; justify-content: center; gap: 10px; box-sizing: border-box; width: auto; max-width: 100%; padding: 0 10px; }
+[data-fc-low] .fc-body .wk-hint-text { min-width: 0; margin: 0; font-size: 1.1rem; line-height: 1.3; overflow-wrap: anywhere; }
+[data-fc-low] .fc-body .fc-hint-pic { font-size: 1.3rem; }
+[data-fc-low] .fc-body .wk-hint-note { display: none; }
+
+/* Upright: the piles on either side of what is said about the answer, under
+   a card as wide as the screen. */
+[data-fc-low="upright"] .fc-body .wk-practice {
+  grid-template: "bar bar bar" auto "deck deck deck" minmax(0, 1fr) "ova said kan" auto "with with with" auto "go go go" auto / auto minmax(0, 1fr) auto;
+}
+[data-fc-low="upright"] .fc-body :is(.wk-stage, .wk-side) { display: contents; }
+[data-fc-low="upright"] .fc-body .wk-deckbox { grid-area: deck; margin: 0; }
+[data-fc-low="upright"] .fc-body #wk-pile-ova { grid-area: ova; }
+[data-fc-low="upright"] .fc-body #wk-pile-kan { grid-area: kan; flex-direction: row-reverse; }
+[data-fc-low="upright"] .fc-body .wk-pile { flex-direction: row; gap: 8px; margin-top: 8px; }
+[data-fc-low="upright"] .fc-body .wk-pile-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+[data-fc-low="upright"] .fc-body :is(.wk-feedback, .wk-hint) { grid-area: said; place-self: center; margin-top: 8px; }
+[data-fc-low="upright"] .fc-body :is(.fc-choices, .fc-tiles, .fc-accents) { grid-area: with; justify-self: center; margin-top: 8px; }
+[data-fc-low="upright"] .fc-body .wk-actions { grid-area: go; margin-top: 8px; }
+/* What is said of a letter that a tip has put in its place, and of what it
+   costs, takes the room of the piles too. */
+[data-fc-low="upright"] .fc-body .wk-practice[data-phase="answer"]:has(.fc-tiles:not([hidden])):has(.wk-feedback:not(:empty)) .wk-pile { display: none; }
+/* Next to nothing is left: a long tip takes the room of the piles, and so do
+   the Spanish letters while the answer is written. */
+[data-fc-low="upright"] .fc-body .wk-practice[data-phase="answer"]:has(.wk-hint[data-len="xl"]:not([hidden])) .wk-pile,
+[data-fc-least][data-fc-low="upright"] .fc-body .wk-practice[data-phase="answer"]:has(.fc-accents:not([hidden]), .wk-hint:is([data-len="l"], [data-len="xl"]):not([hidden])) .wk-pile,
+[data-fc-least][data-fc-low="upright"] .fc-body .wk-practice:not([data-phase="answer"]) .fc-accents { display: none; }
+[data-fc-least][data-fc-low="upright"] .fc-body .wk-hint:is([data-len="l"], [data-len="xl"]) .wk-hint-text { font-size: .85rem; line-height: 1.2; }
+/* A tip over four long answers is made smaller with them, and the dashes that end it keep clear of the frame. */
+[data-fc-low] .fc-body .wk-practice:has(.fc-choices:not([hidden])) .wk-hint { padding-bottom: 3px; }
+[data-fc-low="upright"] .fc-body .wk-practice:has(.fc-choices[data-long="true"]:not([hidden])) .wk-hint-text { font-size: max(.72rem, var(--fc-fit) * .95rem); line-height: 1.15; }
+
+/* A strip: the card, on a tablet with the piles at its ends, and a column for the rest. */
+[data-fc-low="side"] .fc-body .wk-practice { grid-template: "bar bar" auto "stage side" minmax(0, 1fr) / minmax(0, 1fr) minmax(230px, 30%); }
+[data-fc-low="side"] .fc-body .wk-stage {
+  grid-area: stage;
+  grid-template: minmax(0, 1fr) / 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 8px;
+  min-height: 0;
+  margin-top: 0;
+}
+[data-fc-low="side"] .fc-body :is(.wk-deckbox, #wk-pile-ova, #wk-pile-kan) { grid-area: auto; }
+[data-fc-low="side"] .fc-body .wk-deckbox { align-self: stretch; }
+[data-fc-low="side"] .fc-body .wk-pile { flex-direction: column; gap: 0; }
+[data-fc-low="side"] .fc-body .wk-pile-label { font-size: .7rem; line-height: 1.2; white-space: nowrap; }
+[data-fc-low="side"] .fc-body .wk-side {
+  grid-area: side;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+[data-fc-low="side"] .fc-body .wk-side > * { flex: none; }
+[data-fc-low="side"] .fc-body .wk-hint { order: -1; }
+/* However many lines a tip takes, the button under it stays in sight over the keyboard: the end of the tip is scrolled to. */
+[data-fc-keys][data-fc-low="side"] .fc-body .wk-side > .wk-hint { flex: 0 1 auto; min-height: 0; }
+[data-fc-keys][data-fc-low="side"] .fc-body .wk-hint-text { align-self: stretch; overflow-y: auto; }
+[data-fc-low="side"] .fc-body .wk-practice:has(.fc-accents:not([hidden])) { grid-template-columns: minmax(0, 1fr) minmax(262px, 30%); }
+[data-fc-low="side"] .fc-body :is(.wk-feedback:empty, .wk-practice[data-phase="feedback"] .fc-accents) { display: none; }
+/* Beside the four, coloured by how it went, there is no room for that in words: it is for a screen reader. */
+[data-fc-low="side"] .fc-body .wk-practice[data-phase="feedback"]:has(.fc-choices:not([hidden])) .wk-feedback { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+/* Next to nothing is left: while an answer is written the bar is only the
+   steps of the round, and what is beside the card a little lower. On a phone
+   on its side the piles make room, their numbers are in the steps. */
+[data-fc-least][data-fc-keys] .fc-body .wk-practice .wk-bar { min-height: 4px; padding: 0; }
+[data-fc-least][data-fc-keys] .fc-body .wk-practice .wk-bar > :not(.fc-steps) { display: none; }
+[data-fc-least][data-fc-low="side"] .fc-body .wk-stage { grid-template-columns: 0 minmax(0, 1fr) 0; gap: 0; }
+[data-fc-least][data-fc-low="side"] .fc-body .wk-pile { visibility: hidden; height: 0; }
+@media (max-width: 600px) {
+  [data-fc-least][data-fc-keys][data-fc-low="side"] .fc-body .wk-side:has(.wk-hint:not([hidden])) .fc-accents { display: none; }
+}
+[data-fc-least][data-fc-low="side"] .fc-body .wk-side { gap: 4px; margin-bottom: -5px; }
+[data-fc-least][data-fc-low="side"] .fc-body .wk-hint[data-len="xl"] .wk-hint-text { font-size: .8rem; line-height: 1.2; }
+[data-fc-least][data-fc-low="side"] .fc-body .wk-hint[data-long="true"] .wk-hint-text { font-size: .72rem; line-height: 1.15; }
+/* What a tip did for a word to build is seen on the card. */
+[data-fc-least][data-fc-low="side"] .fc-body .wk-practice[data-phase="answer"]:has(.fc-tiles:not([hidden])) .wk-feedback { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+/* The tip over the four has the place of its button, which has nothing more to give, until the next button comes there. */
+[data-fc-least][data-fc-low="side"] .fc-body .wk-practice[data-phase="answer"]:has(.fc-choices:not([hidden])):has(.wk-hint:not([hidden])) .wk-actions .wk-btn { display: none; }
+/* Four answers of a line and a half each. */
+[data-fc-least][data-fc-low="side"] .fc-body .wk-practice:has(.fc-choices:not([data-long="true"], [hidden])) { grid-template-columns: minmax(0, 1fr) minmax(230px, 50%); }
+[data-fc-least][data-fc-low="side"] .fc-body .wk-actions { gap: 6px; min-height: 0; }
+[data-fc-least][data-fc-low="side"] .fc-body .wk-actions .wk-btn { min-height: 36px; padding: 4px 12px; font-size: .9rem; }
+[data-fc-least][data-fc-low="side"] .fc-body .wk-practice:has(.fc-accents:not([hidden])) { grid-template-columns: minmax(0, 1fr) minmax(256px, 30%); }
+[data-fc-least][data-fc-low="side"] .fc-body .fc-accents { gap: 3px; }
+[data-fc-least][data-fc-low="side"] .fc-body .fc-accents button { min-height: 34px; }
+
+/* On a card lower than 3:2: the picture at the left over all the rows, the
+   rest in the middle of what is beside it, and every size held by the card's
+   height too. */
+@container fc-box (max-height: 229px) or (min-aspect-ratio: 2/1) {
+  :root .fc-body .fc-face {
+    display: grid;
+    grid-template: 1fr repeat(4, auto) 1fr / auto minmax(0, 1fr);
+    align-items: center;
+    justify-items: center;
+    gap: 0;
+    padding: 2px 14px 3px;
+  }
+  :root .fc-body .fc-face > * { grid-column: 2; }
+  :root .fc-body .fc-face > :nth-child(2) { grid-row: 2; }
+  :root .fc-body .fc-face > :nth-child(3) { grid-row: 3; }
+  :root .fc-body .fc-face > :nth-child(4) { grid-row: 4; }
+  :root .fc-body .fc-face > :nth-child(5) { grid-row: 5; }
+  :root .fc-body .fc-face > .fc-pic { grid-area: 1 / 1 / -1 / 1; margin-right: 12px; font-size: min(17cqi, 40cqh, 5rem); }
+  :root .fc-body :is(.fc-prompt, .fc-answer) { font-size: clamp(1.05rem, min(10cqi, 24cqh), 3.1rem); }
+  :root .fc-body :is(.fc-prompt, .fc-answer)[data-len="l"] { font-size: clamp(1rem, min(7.5cqi, 19cqh), 2.4rem); }
+  :root .fc-body :is(.fc-prompt, .fc-answer)[data-len="xl"] { font-size: clamp(.95rem, min(5.5cqi, 14cqh), 1.8rem); }
+  :root .fc-body .fc-prompt.fc-prompt-small { font-size: clamp(.85rem, min(5.5cqi, 13cqh), 1.6rem); }
+  :root .fc-body :is(.fc-sub, .fc-ask) { font-size: clamp(.75rem, min(3.8cqi, 10cqh), 1rem); line-height: 1.25; }
+  :root .fc-body .fc-input { font-size: max(16px, min(7cqi, 16cqh, 2rem)); line-height: 1.25; }
+  :root .fc-body .fc-face > .wk-verdict { min-height: auto; padding: 0; font-size: .9rem; line-height: 1.3; }
+  :root .fc-body .fc-answerbox { margin-top: 1cqh; }
+}
+@container fc-box (max-height: 165px) {
+  :root .fc-body :is(.fc-prompt, .fc-answer) { flex-wrap: nowrap; }
+  :root .fc-body :is(.wk-card, .wk-under) { --wk-band-h: 7px; }
+  :root .fc-body .wk-band { font-size: 0; }
+}
+@container fc-box (max-height: 118px) {
+  :root .fc-body .fc-say:not(.fc-say-big) { width: 26px; height: 26px; font-size: 13px; }
+}
+/* No room for four rows: the word and what stands under it at the left, what
+   is asked for and the field at the right. */
+@container fc-box (max-height: 99px) {
+  :root .fc-body .fc-face { grid-template: repeat(4, auto) / auto fit-content(50%) minmax(0, 1fr); align-content: center; gap: 0 10px; padding: 0 12px; }
+  :root .fc-body .wk-back .fc-face { grid-template-columns: auto fit-content(72%) minmax(0, 1fr); }
+  :root .fc-body .fc-face > .fc-pic { grid-area: 1 / 1 / 5 / 2; margin: 0; font-size: min(60cqh, 1.8rem); }
+  :root .fc-body .fc-face > .fc-prompt { grid-area: 1 / 2 / 3 / 3; }
+  :root .fc-body .fc-face > .fc-prompt:has(+ .fc-sub:empty) { grid-row-end: 5; }
+  :root .fc-body .fc-face > :is(.fc-sub, .fc-answer) { grid-area: 3 / 2 / 5 / 3; }
+  :root .fc-body .fc-face > .fc-ask { grid-area: 1 / 3 / 2 / 4; }
+  :root .fc-body .fc-face > .fc-answerbox { grid-area: 2 / 3 / 5 / 4; margin: 0; }
+  :root .fc-body .fc-face > .wk-verdict { grid-area: 1 / 3 / 5 / 4; font-size: .8rem; line-height: 1.15; }
+  :root .fc-body :is(.fc-prompt, .fc-answer) { flex-wrap: nowrap; gap: 4px; font-size: min(1.25rem, 44cqh); line-height: 1.1; }
+  :root .fc-body :is(.fc-prompt, .fc-answer)[data-len="l"] { font-size: 1rem; }
+  :root .fc-body :is(.fc-prompt, .fc-answer)[data-len="xl"] { font-size: .8rem; }
+  :root .fc-body .fc-prompt.fc-prompt-small { font-size: .78rem; }
+  :root .fc-body :is(.fc-sub, .fc-ask) { font-size: .75rem; line-height: 1.1; }
+  :root .fc-body .fc-say { width: 24px; height: 24px; }
+  :root .fc-body .fc-say-big { width: 36px; height: 36px; font-size: 18px; }
+  :root .fc-body .fc-input { width: 100%; font-size: 16px; }
+}
+/* Nor for two rows of a small text, when the tip is beside the card or the
+   card is a line high. */
+@container fc-box (max-height: 47px) or ((max-height: 99px) and (max-width: 240px)) {
+  :root .fc-body :is(.fc-sub, .fc-ask) { box-sizing: border-box; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+/* In the one line that an iPhone on its side has left there is just room for
+   two rows of writing: the loudspeaker stands beside them both. The rows are
+   as high as what is asked for and the small text, and the word gets all that
+   is left: the browser would share it out over all four. */
+@container fc-box (max-height: 47px) {
+  :root .fc-body .fc-face { grid-template-rows: auto minmax(0, 1fr) auto 0; }
+  :root .fc-body :is(.fc-prompt, .fc-answer) { line-height: 1.04; }
+  :root .fc-body :is(.fc-prompt, .fc-answer)[data-len="l"] { font-size: min(1rem, 44cqh); }
+  :root .fc-body .fc-face > :is(.fc-prompt, .fc-sub, .fc-answer) { justify-self: start; justify-content: flex-start; text-align: left; }
+  :root .fc-body .fc-face:has(.fc-say:not(.fc-say-big, [hidden])) > :is(.fc-prompt, .fc-sub, .fc-answer) { padding-left: 28px; }
+  :root .fc-body .fc-say:not(.fc-say-big) { position: absolute; top: calc(50% - 12px); margin-left: -28px; }
+  :root .fc-body .fc-say-big { width: 34px; height: 34px; }
+  :root .fc-body :is(.fc-sub, .fc-ask) { font-size: .7rem; line-height: 1.05; }
+  :root .fc-body .fc-ask { z-index: 1; margin-bottom: -1px; padding-bottom: 1px; }  /* the tails of its letters, over the field */
+  :root .fc-body .fc-input { padding-block: 0; line-height: 1.2; }
+}
+
+/* A phone on its side in Safari: with the browser's own bars there is hardly
+   room for a finger above the keyboard. What answers the card stands beside
+   it on the same line. How it went is on the card, so what is said about it
+   is only for a screen reader here. No look has letters of its own: they are
+   wider, and Safari makes a field as high as its letters want. */
+[data-fc-low="line"] .fc-body .wk { --wk-pad-top: 3px; }
+[data-fc-low="line"] .fc-body .wk-practice:not([hidden]) { grid-template: "stage side" minmax(0, 1fr) / minmax(0, 1fr) auto; gap: 0 10px; padding-bottom: 3px; }
+[data-fc-low="line"] .fc-body .wk-practice { --wk-card-font: system-ui, sans-serif; font-family: system-ui, sans-serif; }
+[data-fc-low="line"] .fc-body :is(.wk-bar, .wk-pile, .wk-under, .wk-band) { display: none; }
+[data-fc-low="line"] .fc-body .wk-stage { grid-area: stage; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-height: 0; margin: 0; }
+[data-fc-low="line"] .fc-body .wk-deckbox { grid-area: auto; align-self: stretch; margin: 0; }
+[data-fc-low="line"] .fc-body .wk-deck { --wk-edge-w: 1.5px; }  /* some looks have a thicker one */
+[data-fc-low="line"] .fc-body .wk-side { grid-area: side; display: flex; flex-direction: row; align-items: center; gap: 6px; min-height: 0; }
+[data-fc-low="line"] .fc-body :is(.wk-feedback:empty, .wk-practice[data-phase="feedback"] .fc-accents, #fc-actions .wk-btn:disabled) { display: none; }
+[data-fc-low="line"] .fc-body .wk-feedback { max-width: 230px; font-size: .75rem; line-height: 1.15; }
+[data-fc-low="line"] .fc-body .wk-practice[data-phase="feedback"] .wk-feedback { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+[data-fc-low="line"] .fc-body .wk-practice[data-phase="answer"] .wk-hint:not([hidden]) { order: -1; max-width: clamp(250px, 40vw, 300px); padding: 0 6px; }
+/* The tip of a sentence has three rows there, and that of the longest is scrolled. */
+[data-fc-low="line"] .fc-body .wk-hint-text { max-height: var(--fc-vh, 100dvh); overflow-y: auto; font-size: .85rem; line-height: 1.2; }
+[data-fc-low="line"] .fc-body .wk-hint[data-len="xl"] .wk-hint-text { font-size: .72rem; }
+[data-fc-low="line"] .fc-body .fc-accents { gap: 2px; }
+[data-fc-low="line"] .fc-body .fc-accents button { width: 27px; min-height: 34px; }
+[data-fc-low="line"] .fc-body .wk-actions { flex-wrap: nowrap; gap: 6px; min-height: 0; }
+[data-fc-low="line"] .fc-body .wk-actions .wk-btn { min-height: 36px; padding: 2px 10px; font-size: .9rem; white-space: nowrap; }
+/* On the shortest phones the tip takes the room of the Spanish letters, and
+   on the very shortest either of them that of the picture and some of the
+   word's, and the tip that of the loudspeaker beside the word too. */
+@media (max-width: 760px) {
+  [data-fc-low="line"] .fc-body .wk-side:has(.wk-hint:not([hidden])) .fc-accents { display: none; }
+}
+@media (max-width: 600px) {
+  [data-fc-low="line"] .fc-body .wk-practice[data-phase="answer"]:has(.wk-hint:not([hidden]), .fc-accents:not([hidden])) .fc-pic { display: none; }
+  [data-fc-low="line"] .fc-body .wk-practice[data-phase="answer"]:has(.wk-hint:not([hidden]), .fc-accents:not([hidden])) .fc-prompt:not([data-len="xl"]) { font-size: .88rem; }
+  [data-fc-low="line"] .fc-body .wk-practice[data-phase="answer"]:has(.wk-hint:not([hidden])) .fc-face > :is(.fc-prompt, .fc-sub) { padding-left: 0; }
+  [data-fc-low="line"] .fc-body .wk-practice[data-phase="answer"]:has(.wk-hint:not([hidden])) .fc-say:not(.fc-say-big) { display: none; }
+}
+
+@media (forced-colors: active) {
+  .fc-steps i { forced-color-adjust: none; background: Canvas; box-shadow: inset 0 0 0 1px CanvasText; }
+  .fc-steps i[data-state="kan"], .fc-steps i[data-state="ova"] { background: Highlight; }
+  .fc-steps i[data-state="now"] { background: CanvasText; }
+  .fc-study-row[data-covered="x"] .fc-study-x, .fc-study-row[data-covered="sv"] .fc-study-sv { visibility: hidden; }
+}
+
+/* ── On paper ─────────────────────────────────────────────────────────── */
 
 @media print {
   .fc-pc-word { padding: 0 3mm; text-align: center; overflow-wrap: anywhere; font-size: 17pt; }
+  .fc-pc-word[data-len="xl"] { font-size: 12pt; line-height: 1.25; }
   .fc-pc-emoji { margin-top: 2mm; font-size: 18pt; line-height: 1; }
   .fc-pc-swatch {
     display: inline-block;
@@ -389,4 +1186,43 @@
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
   }
+
+  /* Ink on white paper: a table has the colours of the look on the screen otherwise. */
+  .fc-paper, .fc-paper td { color: #000; background: none; }
+  .fc-paper { font-size: 12pt; line-height: 1.35; }
+  .fc-paper h1 { margin: 0 0 3mm; font-family: inherit; font-size: 17pt; font-weight: normal; color: #000; }
+  .fc-paper-note { margin: 0 0 4mm; font-size: 9pt; color: #444; }
+
+  /* Two columns as wide as each other, so that the fold falls between them. */
+  .fc-paper-list { width: 100%; table-layout: fixed; border-collapse: collapse; }
+  .fc-paper-list th { padding: 1.5mm 4mm; text-align: left; font-size: 9pt; font-weight: normal; color: #444; }
+  .fc-paper-list td { padding: 2.1mm 4mm; border-top: 1px solid #bbb; overflow-wrap: anywhere; }  /* a thinner line is not printed by an iPhone */
+  .fc-paper-list tr { break-inside: avoid; }
+  .fc-paper-list tr > :first-child { padding-left: 0; border-right: .35mm dashed #777; }
+
+  .fc-paper-name, .fc-paper-score { display: flex; align-items: flex-end; gap: 3mm; margin: 0 0 6mm; }
+  .fc-paper-name i, .fc-paper-score i, .fc-paper-test i { border-bottom: 1px solid #555; }
+  .fc-paper-name i:first-of-type { flex: 2; margin-right: 5mm; }
+  .fc-paper-name i:last-of-type { flex: 1; }
+  .fc-paper-score { justify-content: flex-end; margin: 8mm 0 0; }
+  .fc-paper-score i { width: 14mm; }
+  .fc-paper-test { margin: 0; padding: 0; list-style: none; counter-reset: fc-paper; }
+  .fc-paper-test li { display: flex; align-items: flex-end; gap: 4mm; min-height: 9.6mm; break-inside: avoid; counter-increment: fc-paper; }
+  .fc-paper-test li::before { content: counter(fc-paper) '.'; flex: none; width: 7mm; color: #444; }
+  .fc-paper-test span { flex: 1 1 0; overflow-wrap: anywhere; }
+  .fc-paper-test i { flex: 1 1 0; height: 5mm; }
+  .fc-paper-key { columns: 2; column-gap: 10mm; margin: 0; padding-left: 8mm; }
+  .fc-paper-key li { padding: .8mm 0; break-inside: avoid; }
+
+  /* The page itself, by the browser's own command (winnetkakort.css), without
+     what is only there to be pressed. In Titta först a side that is covered is
+     left empty: a list to write on. */
+  .fc-body :is(.fc-lang, .fc-find input, .fc-newlist, .fc-found-topic, .fc-say, .fc-study-bar, .fc-study-tick, .fc-accents, .wk-soundbtn, .wk-fullbtn),
+  .fc-body :is(#fc-open, #fc-list-rows, #fc-study-lead, #fc-study-picked),
+  .fc-body .fc-quiz:not([data-marked="true"]) .fc-quiz-score { display: none; }
+  .fc-body .fc-day-dot { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .fc-body :is(.fc-study-row[data-covered="x"] .fc-study-x, .fc-study-row[data-covered="sv"] .fc-study-sv) { visibility: hidden; }
+  .fc-body .fc-study-list ul { gap: 1mm; }
+  .fc-body .fc-study-say { min-height: 0; padding-block: .5mm; }
+  .fc-body :is(.fc-study-row, .fc-quiz-row) { break-inside: avoid; }
 }

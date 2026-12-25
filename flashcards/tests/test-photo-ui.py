@@ -19,7 +19,7 @@ with lsof -nP -iTCP:<port> -sTCP:LISTEN, other sessions use ports too):
 
     python3 resources/tests/serve.py 8848
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \\
-      --headless=new --remote-debugging-port=9348 --no-first-run \\
+      --headless=new --remote-debugging-port=9348 --no-first-run --mute-audio \\
       --user-data-dir=/tmp/fctest --disable-gpu about:blank
 
     python3 flashcards/tests/test-photo-ui.py
@@ -409,7 +409,7 @@ async def main():
               [any(s.startswith(p) for s in seen) for p in ('Gör bilden klar', 'Hämtar läsprogrammet', 'Startar läsprogrammet', 'Läser orden på svenska och engelska')],
               [True, True, True, True])
         check('and then how many words it put in the box', (seen[-1] if seen else '').startswith(f'{len(EN_TABLE)} ord från bilden'), True)
-        check('the heading names the list', await page.ev("document.getElementById('fc-list-name').value"), 'Vecka 42')
+        check('the heading names the list', await page.ev("document.getElementById('fc-list-title').value"), 'Vecka 42')
         check('the editor counts the words', await page.ev("document.getElementById('fc-list-status').textContent"), f'{len(EN_TABLE)} ord')
         check('the heading and the column headings are not offered as words that were missed',
               await page.ev("[...document.querySelectorAll('.fc-photo-line')].map(b => b.textContent).filter(t => /vecka|Svenska/.test(t))"), [])
@@ -441,7 +441,7 @@ async def main():
         check('a second page, English first and two columns: added after the first, turned Swedish first',
               [exact, len([l for l in box.split('\n') if l.strip()]), extra[:0]], [len(EN_COLUMNS), len(EN_TABLE) + len(EN_COLUMNS), []])
         check('it says that English came first', 'engelska stod först' in (seen[-1] if seen else ''), True)
-        check('the name given already is kept', await page.ev("document.getElementById('fc-list-name').value"), 'Vecka 42')
+        check('the name given already is kept', await page.ev("document.getElementById('fc-list-title').value"), 'Vecka 42')
         check('the reader was fetched once', len([r for r in page.requests if r['url'].endswith('worker.min.js')]), 1)
         await page.ev("document.getElementById('fc-list-save').click()")
         lists = json.loads(await page.ev("JSON.stringify(FC.inspect().store.lists)"))
@@ -459,7 +459,7 @@ async def main():
             print(f'      {name}: {exact} of {n} exact{", extra: " + "; ".join(extra) if extra else ""}')
             check(f'{name}: the pairs, Swedish first (one may be misread)', exact >= n - 1 and not [e for e in extra if '=' in e and norm(e).split(' = ')[0] not in [norm(a) for a, _ in sh['pairs']]], True)
             if sh.get('name'):
-                check(f'{name}: the list is named from the heading', await page.ev("document.getElementById('fc-list-name').value"), sh['name'])
+                check(f'{name}: the list is named from the heading', await page.ev("document.getElementById('fc-list-title').value"), sh['name'])
             if sh['lang'] == 'es':
                 check(f'{name}: read on Swedish and Spanish', any('svenska och spanska' in s for s in seen), True)
             if name == 'app':
@@ -574,7 +574,7 @@ async def main():
           const top = id => document.getElementById(id).getBoundingClientRect().top;
           return { sideways: s.scrollWidth - s.clientWidth, statusFirst: top('fc-photo-status') < top('fc-photo-zoom'),
                    field: parseFloat(getComputedStyle(document.getElementById('fc-photo-file')).fontSize),
-                   button: document.querySelector('.fc-photo-pick').getBoundingClientRect().height };
+                   button: document.querySelector('#fc-photo .fc-photo-pick').getBoundingClientRect().height };
         })())"""))
         check('on a phone: nothing to scroll sideways, what the reading says above the picture, a field the phone will not zoom into',
               [fit['sideways'], fit['statusFirst'], fit['field'] >= 16, fit['button'] >= 42], [0, True, True, True])

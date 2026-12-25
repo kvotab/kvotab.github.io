@@ -5,7 +5,9 @@
    apart from the page, so it can be tested in Node (flashcards/tests):
    the themes and their words, the cards made from them, how a
    typed answer is judged, the pupil's own word lists and the links that
-   share them, and the Leitner boxes that say when a word is due again.
+   share them, and the Leitner boxes that say when a word is due again. How
+   words are written apart from that - short forms, American spelling, words
+   that sound alike, letters and tiles - is in flashcards-spell.js.
 
    A WORD is one line of a theme: the Swedish, the English and the Spanish,
    and a picture where one helps. Either language may be missing (Spanish
@@ -27,6 +29,8 @@
 
 const FC_WORDS = (() => {
   'use strict';
+
+  const S = typeof FC_SPELL !== 'undefined' ? FC_SPELL : require('./flashcards-spell.js');
 
   const LANGS = {
     en: { name: 'engelska', Name: 'Engelska', speech: ['en-GB', 'en-US', 'en-AU', 'en'] },
@@ -145,7 +149,7 @@ const FC_WORDS = (() => {
     },
     {
       id: 'vardag', title: 'Vardagen', color: 'blue', grade: { en: 'åk 3–6', es: 'åk 6–7' },
-      desc: 'Mat, skolan, hemma, dagar och månader, och vädret.',
+      desc: 'Mat, skolan, hemma, klockan, dagar och månader, och vädret.',
       topics: [
         {
           id: 'mat', title: 'Mat och dryck',
@@ -217,6 +221,33 @@ const FC_WORDS = (() => {
           ],
         },
         {
+          id: 'tid', title: 'I dag, i morgon och ibland',
+          words: [
+            w('dag', 'day', 'el día'), w('vecka', 'week', 'la semana'), w('månad', 'month', 'el mes'), w('år', 'year', 'el año'),
+            w('timme', 'hour', 'la hora'), w('minut', 'minute', 'el minuto'), w('helg', 'weekend', 'el fin de semana'),
+            w('i dag', 'today', 'hoy'), w('i morgon', 'tomorrow', 'mañana'), w('i går', 'yesterday', 'ayer'),
+            w('morgon', 'morning', 'la mañana', '🌅'), w('eftermiddag', 'afternoon', 'la tarde'), w('kväll', 'evening', 'la noche|la tarde'),
+            w('natt', 'night', 'la noche', '🌃'), w('nu', 'now', 'ahora'), w('sedan', 'then|later|afterwards', 'luego|después'),
+            w('snart', 'soon', 'pronto'), w('tidigt', 'early', 'temprano|pronto'), w('sent', 'late', 'tarde'), w('alltid', 'always', 'siempre'),
+            w('ofta', 'often', 'a menudo|muchas veces'), w('ibland', 'sometimes', 'a veces'), w('aldrig', 'never', 'nunca|jamás'),
+          ],
+        },
+        {
+          id: 'klockan', title: 'Vad är klockan?',
+          words: [
+            w('vad är klockan?', "what time is it?|what's the time?", '¿qué hora es?', '🕰️'),
+            w('klockan är ett', "it's one o'clock|it's one", 'es la una', '🕐'), w('klockan är tre', "it's three o'clock|it's three", 'son las tres', '🕒'),
+            w('halv fem', 'half past four', 'las cuatro y media', '🕟'), w('halv ett', 'half past twelve', 'las doce y media', '🕧'),
+            w('kvart över två', 'quarter past two|a quarter past two', 'las dos y cuarto'),
+            w('kvart i sex', 'quarter to six|a quarter to six', 'las seis menos cuarto'),
+            w('fem över sju', 'five past seven', 'las siete y cinco'), w('tio över åtta', 'ten past eight', 'las ocho y diez'),
+            w('tio i nio', 'ten to nine', 'las nueve menos diez'), w('tjugo i tre', 'twenty to three', 'las tres menos veinte'),
+            w('tjugo över elva', 'twenty past eleven', 'las once y veinte'),
+            w('åtta på morgonen', "eight o'clock in the morning|eight in the morning", 'las ocho de la mañana'),
+            w('mitt på dagen', 'midday|noon', 'el mediodía|a mediodía'), w('midnatt', 'midnight', 'la medianoche'),
+          ],
+        },
+        {
           id: 'vader', title: 'Väder och årstider',
           words: [
             w('sol', 'sun', 'el sol', '☀️'), w('regn', 'rain', 'la lluvia', '🌧️'), w('snö', 'snow', 'la nieve', '❄️'),
@@ -230,7 +261,7 @@ const FC_WORDS = (() => {
     },
     {
       id: 'fritid', title: 'Fritid och världen', color: 'yellow', grade: { en: 'åk 4–6', es: 'åk 7' },
-      desc: 'Vilda djur, sport och fritid, staden, känslor och tal upp till hundra.',
+      desc: 'Djur och natur, sport, staden, yrken, länder, högtider, känslor och större tal.',
       topics: [
         {
           id: 'vilda', title: 'Vilda djur',
@@ -241,6 +272,19 @@ const FC_WORDS = (() => {
             w('orm', 'snake', 'la serpiente', '🐍'), w('krokodil', 'crocodile', 'el cocodrilo', '🐊'), w('zebra', 'zebra', 'la cebra', '🦓'),
             w('uggla', 'owl', 'el búho', '🦉'), w('igelkott', 'hedgehog', 'el erizo', '🦔'), w('ekorre', 'squirrel', 'la ardilla', '🐿️'),
             w('val', 'whale', 'la ballena', '🐳'), w('haj', 'shark', 'el tiburón', '🦈'), w('pingvin', 'penguin', 'el pingüino', '🐧'),
+          ],
+        },
+        {
+          id: 'natur', title: 'Naturen',
+          words: [
+            w('skog', 'forest|wood|woods', 'el bosque', '🌲'), w('träd', 'tree', 'el árbol', '🌳'), w('blomma', 'flower', 'la flor', '🌼'),
+            w('gräs', 'grass', 'la hierba|el césped'), w('löv / blad', 'leaf', 'la hoja', '🍃'), w('berg', 'mountain', 'la montaña', '⛰️'),
+            w('sjö', 'lake', 'el lago'), w('flod', 'river', 'el río'), w('hav', 'sea|ocean', 'el mar|el océano', '🌊'),
+            w('strand', 'beach', 'la playa', '🏖️'), w('ö', 'island', 'la isla', '🏝️'), w('sten', 'stone|rock', 'la piedra', '🪨'),
+            w('himmel', 'sky', 'el cielo'), w('stjärna', 'star', 'la estrella', '⭐'), w('måne', 'moon', 'la luna', '🌙'),
+            w('jorden', 'the Earth|Earth', 'la Tierra', '🌍'), w('eld', 'fire', 'el fuego', '🔥'), w('luft', 'air', 'el aire'),
+            w('fjäril', 'butterfly', 'la mariposa', '🦋'), w('bi', 'bee', 'la abeja', '🐝'), w('spindel', 'spider', 'la araña', '🕷️'),
+            w('myra', 'ant', 'la hormiga', '🐜'), w('groda', 'frog', 'la rana', '🐸'), w('mygga', 'mosquito', 'el mosquito', '🦟'),
           ],
         },
         {
@@ -267,6 +311,54 @@ const FC_WORDS = (() => {
           ],
         },
         {
+          id: 'yrken', title: 'Yrken',
+          words: [
+            w('jobb / arbete', 'job|work', 'el trabajo'), w('läkare', 'doctor', 'el médico|la médica|el doctor|la doctora', '🧑‍⚕️'),
+            w('sjuksköterska', 'nurse', 'la enfermera|el enfermero'), w('tandläkare', 'dentist', 'el dentista|la dentista'),
+            w('polis', 'police officer|policeman|policewoman', 'el policía|la policía', '👮'),
+            w('brandman', 'firefighter|fireman', 'el bombero|la bombera', '🧑‍🚒'), w('kock', 'cook|chef', 'el cocinero|la cocinera', '🧑‍🍳'),
+            w('bagare', 'baker', 'el panadero|la panadera'), w('bonde', 'farmer', 'el granjero|la granjera|el agricultor|la agricultora', '🧑‍🌾'),
+            w('frisör', 'hairdresser', 'el peluquero|la peluquera'), w('snickare', 'carpenter', 'el carpintero|la carpintera'),
+            w('bilmekaniker', 'mechanic|car mechanic', 'el mecánico|la mecánica', '🧑‍🔧'), w('pilot', 'pilot', 'el piloto|la piloto', '🧑‍✈️'),
+            w('busschaufför', 'bus driver', 'el conductor de autobús|la conductora de autobús'),
+            w('servitör / servitris', 'waiter|waitress', 'el camarero|la camarera'),
+            w('expedit', 'shop assistant|sales assistant', 'el dependiente|la dependienta|el vendedor|la vendedora'),
+            w('sångare', 'singer', 'el cantante|la cantante', '🧑‍🎤'), w('skådespelare', 'actor|actress', 'el actor|la actriz'),
+            w('författare', 'writer|author', 'el escritor|la escritora'), w('konstnär', 'artist', 'el artista|la artista', '🧑‍🎨'),
+            w('forskare', 'scientist|researcher', 'el científico|la científica', '🧑‍🔬'), w('advokat', 'lawyer', 'el abogado|la abogada'),
+            w('veterinär', 'vet|veterinarian', 'el veterinario|la veterinaria'), w('astronaut', 'astronaut', 'el astronauta|la astronauta', '🧑‍🚀'),
+          ],
+        },
+        {
+          id: 'lander', title: 'Länder och språk',
+          words: [
+            w('Sverige', 'Sweden', 'Suecia', '🇸🇪'), w('svenska', 'Swedish', 'el sueco'), w('Storbritannien', 'Great Britain|Britain|the United Kingdom|the UK', 'Gran Bretaña|el Reino Unido', '🇬🇧'),
+            w('England', 'England', 'Inglaterra'), w('engelska', 'English', 'el inglés'), w('Skottland', 'Scotland', 'Escocia'), w('Irland', 'Ireland', 'Irlanda', '🇮🇪'),
+            w('USA', 'the USA|the US|the United States|America', 'los Estados Unidos|Estados Unidos', '🇺🇸'),
+            w('Spanien', 'Spain', 'España', '🇪🇸'), w('spanska', 'Spanish', 'el español'), w('Mexiko', 'Mexico', 'México', '🇲🇽'),
+            w('Norge', 'Norway', 'Noruega', '🇳🇴'), w('Danmark', 'Denmark', 'Dinamarca', '🇩🇰'), w('Finland', 'Finland', 'Finlandia', '🇫🇮'),
+            w('Tyskland', 'Germany', 'Alemania', '🇩🇪'), w('tyska', 'German', 'el alemán'), w('Frankrike', 'France', 'Francia', '🇫🇷'),
+            w('franska', 'French', 'el francés'), w('Italien', 'Italy', 'Italia', '🇮🇹'), w('Grekland', 'Greece', 'Grecia', '🇬🇷'),
+            w('Polen', 'Poland', 'Polonia', '🇵🇱'), w('Kina', 'China', 'China', '🇨🇳'), w('land', 'country', 'el país'),
+            w('huvudstad', 'capital|capital city', 'la capital'), w('Europa', 'Europe', 'Europa'), w('världen', 'the world', 'el mundo'),
+          ],
+        },
+        {
+          id: 'hogtider', title: 'Jul, påsk och fest',
+          words: [
+            w('jul', 'Christmas', 'la Navidad'), w('julafton', 'Christmas Eve', 'la Nochebuena'), w('juldagen', 'Christmas Day', 'el día de Navidad'),
+            w('julgran', 'Christmas tree', 'el árbol de Navidad', '🎄'), w('jultomten', 'Santa Claus|Father Christmas|Santa', 'Papá Noel', '🎅'),
+            w('julklapp / present', 'present|gift|Christmas present', 'el regalo', '🎁'), w('ljus', 'candle', 'la vela', '🕯️'),
+            w('ängel', 'angel', 'el ángel', '👼'), w('snögubbe', 'snowman', 'el muñeco de nieve', '⛄'),
+            w('god jul!', 'merry Christmas!|happy Christmas!', '¡feliz Navidad!'), w('nyårsafton', "New Year's Eve", 'la Nochevieja', '🎆'),
+            w('gott nytt år!', 'happy New Year!', '¡feliz año nuevo!'), w('påsk', 'Easter', 'la Pascua|la Semana Santa', '🐣'),
+            w('påskägg', 'Easter egg', 'el huevo de Pascua'), w('midsommar', 'Midsummer', null), w('halloween', 'Halloween', 'Halloween', '🎃'),
+            w('födelsedag', 'birthday', 'el cumpleaños', '🎂'), w('grattis på födelsedagen!', 'happy birthday!', '¡feliz cumpleaños!'),
+            w('fest / kalas', 'party', 'la fiesta', '🎉'), w('ballong', 'balloon', 'el globo', '🎈'), w('fira', 'celebrate', 'celebrar'),
+            w('lov / semester', 'holiday|holidays|vacation', 'las vacaciones'),
+          ],
+        },
+        {
           id: 'kanslor', title: 'Känslor',
           words: [
             w('glad', 'happy|glad', 'contento|contenta|feliz', '😊'), w('ledsen', 'sad', 'triste', '😢'),
@@ -278,11 +370,22 @@ const FC_WORDS = (() => {
           ],
         },
         { id: 'tal', title: 'Tal 20–100', words: numbers([...Array(10).keys()].map(i => 20 + i).concat([30, 34, 40, 45, 50, 56, 60, 67, 70, 78, 80, 89, 90, 92, 100])) },
+        {
+          id: 'ordning', title: 'Första, andra, tredje',
+          words: [
+            w('första', 'first', 'primero|primera|primer', '🥇'), w('andra', 'second', 'segundo|segunda', '🥈'), w('tredje', 'third', 'tercero|tercera|tercer', '🥉'),
+            w('fjärde', 'fourth', 'cuarto|cuarta'), w('femte', 'fifth', 'quinto|quinta'), w('sjätte', 'sixth', 'sexto|sexta'),
+            w('sjunde', 'seventh', 'séptimo|séptima'), w('åttonde', 'eighth', 'octavo|octava'), w('nionde', 'ninth', 'noveno|novena'),
+            w('tionde', 'tenth', 'décimo|décima'), w('elfte', 'eleventh', null), w('tolfte', 'twelfth', null), w('trettonde', 'thirteenth', null),
+            w('tjugonde', 'twentieth', null), w('tjugoförsta', 'twenty-first', null), w('trettionde', 'thirtieth', null),
+            w('sista', 'last', 'último|última'), w('nästa', 'next', 'próximo|próxima|siguiente'),
+          ],
+        },
       ],
     },
     {
       id: 'meningar', title: 'Ord som bygger meningar', color: 'red', grade: { en: 'åk 4–6', es: 'åk 7–8' },
-      desc: 'Verb, motsatser, frågeord, småord och fraser – det som behövs för att säga något själv.',
+      desc: 'Verb, motsatser, frågeord, pronomen, småord och fraser – det som behövs för att säga något själv.',
       topics: [
         {
           id: 'verb', title: 'Vanliga verb',
@@ -321,6 +424,18 @@ const FC_WORDS = (() => {
           ],
         },
         {
+          id: 'pronomen', title: 'Jag, mig och min',
+          words: [
+            w('jag', 'I', 'yo'), w('du', 'you', 'tú'), w('han', 'he', 'él'), w('hon', 'she', 'ella'), w('den / det', 'it', null),
+            w('vi', 'we', 'nosotros|nosotras'), w('ni', 'you', 'vosotros|vosotras|ustedes'), w('de / dom', 'they', 'ellos|ellas'),
+            w('mig', 'me', null), w('honom', 'him', null), w('henne', 'her', null), w('oss', 'us', null), w('dem', 'them', null),
+            w('min / mitt / mina', 'my', 'mi|mis'), w('din / ditt / dina', 'your', 'tu|tus'), w('hans', 'his', 'su|sus'), w('hennes', 'her', 'su|sus'),
+            w('vår / vårt / våra', 'our', 'nuestro|nuestra|nuestros|nuestras'), w('deras', 'their', 'su|sus'),
+            w('alla', 'everybody|everyone|all', 'todos|todas'), w('någon', 'somebody|someone', 'alguien'), w('något', 'something', 'algo'),
+            w('ingen', 'nobody|no one', 'nadie'), w('ingenting', 'nothing', 'nada'),
+          ],
+        },
+        {
           id: 'smaord', title: 'Småord: var är det?',
           words: [
             w('i', 'in', 'en'), w('på', 'on', 'en|sobre|encima de'), w('under', 'under|below', 'debajo de|bajo'),
@@ -350,13 +465,20 @@ const FC_WORDS = (() => {
     },
     {
       id: 'grammatik', title: 'Grammatik', color: 'purple', grade: { en: 'åk 5–9', es: 'åk 7–9' },
-      desc: { en: 'Oregelbundna verb: de tre formerna ska sitta – go, went, gone.', es: 'El eller la, och verben i presens: soy, eres, es …' },
+      desc: {
+        en: 'Oregelbundna verb: de tre formerna ska sitta – go, went, gone. Och ord som ändrar sig när de blir flera.',
+        es: 'El eller la, och verben i presens och preteritum: soy, eres, es …',
+      },
       topics: [
         { id: 'irr1', title: 'Oregelbundna verb 1', lang: 'en', kind: 'forms', verbs: 'IRR1' },
         { id: 'irr2', title: 'Oregelbundna verb 2', lang: 'en', kind: 'forms', verbs: 'IRR2' },
+        { id: 'irr3', title: 'Oregelbundna verb 3', lang: 'en', kind: 'forms', verbs: 'IRR3' },
+        { id: 'plural', title: 'En child, två children', lang: 'en', kind: 'konj', plurals: true },
         { id: 'genus', title: 'El eller la?', lang: 'es', kind: 'genus' },
         { id: 'konj1', title: 'Ser, estar och tener', lang: 'es', kind: 'konj', verbs: ['ser', 'estar', 'tener'] },
         { id: 'konj2', title: 'Ir och regelbundna verb', lang: 'es', kind: 'konj', verbs: ['ir', 'hablar', 'comer', 'vivir'] },
+        { id: 'konj3', title: 'Hacer, querer och poder', lang: 'es', kind: 'konj', verbs: ['hacer', 'querer', 'poder'] },
+        { id: 'pret1', title: 'Preteritum: vad hände?', lang: 'es', kind: 'konj', past: true, verbs: ['ir', 'hablar', 'comer', 'tener', 'hacer'] },
       ],
     },
   ];
@@ -383,9 +505,33 @@ const FC_WORDS = (() => {
       ['lämna, gå', 'leave', 'left', 'left'], ['skicka', 'send', 'sent', 'sent'], ['lära ut', 'teach', 'taught', 'taught'],
       ['ha på sig', 'wear', 'wore', 'worn'], ['köra', 'drive', 'drove', 'driven'], ['rida, åka', 'ride', 'rode', 'ridden'], ['kasta', 'throw', 'threw', 'thrown'],
     ],
+    IRR3: [
+      ['bli', 'become', 'became', 'become'], ['bita', 'bite', 'bit', 'bitten'], ['blåsa', 'blow', 'blew', 'blown'], ['bygga', 'build', 'built', 'built'],
+      ['fånga', 'catch', 'caught', 'caught'], ['kosta', 'cost', 'cost', 'cost'], ['skära, klippa', 'cut', 'cut', 'cut'], ['rita', 'draw', 'drew', 'drawn'],
+      ['drömma', 'dream', 'dreamt|dreamed', 'dreamt|dreamed'], ['slåss', 'fight', 'fought', 'fought'], ['växa', 'grow', 'grew', 'grown'],
+      ['hänga', 'hang', 'hung', 'hung'], ['gömma sig', 'hide', 'hid', 'hidden'], ['slå', 'hit', 'hit', 'hit'], ['hålla', 'hold', 'held', 'held'],
+      ['skada', 'hurt', 'hurt', 'hurt'], ['lära sig', 'learn', 'learnt|learned', 'learnt|learned'], ['låna ut', 'lend', 'lent', 'lent'], ['låta', 'let', 'let', 'let'],
+      ['betyda, mena', 'mean', 'meant', 'meant'], ['ringa', 'ring', 'rang', 'rung'], ['sälja', 'sell', 'sold', 'sold'], ['visa', 'show', 'showed', 'shown|showed'],
+      ['stjäla', 'steal', 'stole', 'stolen'], ['vakna', 'wake', 'woke', 'woken'],
+    ],
   };
 
-  /* Spanish verbs in the present tense, yo … ellos. */
+  /* English nouns that change when there are more of them: Swedish, one,
+     several, and three ways it is often written wrong, to choose among. */
+  const PLURALS = [
+    ['barn', 'child', 'children', 'childs childes childrens'], ['man', 'man', 'men', 'mans mens manen'], ['kvinna', 'woman', 'women', 'womans womens womanen'],
+    ['person', 'person', 'people|persons', 'peoples personen peopels'], ['fot', 'foot', 'feet', 'foots feets footes'], ['tand', 'tooth', 'teeth', 'tooths teeths toothes'],
+    ['mus', 'mouse', 'mice', 'mouses mices mousen'], ['gås', 'goose', 'geese', 'gooses geeses goosen'], ['får', 'sheep', 'sheep', 'sheeps sheepes sheepen'],
+    ['kniv', 'knife', 'knives', 'knifes knifves knifs'], ['liv', 'life', 'lives', 'lifes lifves lifs'], ['löv', 'leaf', 'leaves', 'leafs leafes leavs'],
+    ['varg', 'wolf', 'wolves', 'wolfs wolfes wolvs'], ['halva', 'half', 'halves', 'halfs halfes halvs'], ['tjuv', 'thief', 'thieves', 'thiefs thiefes thievs'],
+    ['bebis', 'baby', 'babies', 'babys babyes babeys'], ['stad', 'city', 'cities', 'citys cityes citeys'], ['fest', 'party', 'parties', 'partys partyes parteys'],
+    ['berättelse', 'story', 'stories', 'storys storyes storis'], ['leksak', 'toy', 'toys', 'toies toyes tois'], ['nyckel', 'key', 'keys', 'keies keyes keis'],
+    ['låda', 'box', 'boxes', 'boxs boxies boxen'], ['kyrka', 'church', 'churches', 'churchs churchies churchen'], ['potatis', 'potato', 'potatoes', 'potatos potatoe potatois'],
+    ['tomat', 'tomato', 'tomatoes', 'tomatos tomatoe tomatois'],
+  ];
+
+  /* Spanish verbs in the present tense, yo … ellos, and what happened
+     (pretérito indefinido). Ser and ir are the same then: fui. */
   const PERSONS = ['yo', 'tú', 'él / ella', 'nosotros', 'vosotros', 'ellos / ellas'];
   const CONJ = {
     ser: { sv: 'vara', forms: ['soy', 'eres', 'es', 'somos', 'sois', 'son'] },
@@ -395,6 +541,16 @@ const FC_WORDS = (() => {
     hablar: { sv: 'prata', forms: ['hablo', 'hablas', 'habla', 'hablamos', 'habláis', 'hablan'] },
     comer: { sv: 'äta', forms: ['como', 'comes', 'come', 'comemos', 'coméis', 'comen'] },
     vivir: { sv: 'bo, leva', forms: ['vivo', 'vives', 'vive', 'vivimos', 'vivís', 'viven'] },
+    hacer: { sv: 'göra', forms: ['hago', 'haces', 'hace', 'hacemos', 'hacéis', 'hacen'] },
+    querer: { sv: 'vilja, älska', forms: ['quiero', 'quieres', 'quiere', 'queremos', 'queréis', 'quieren'] },
+    poder: { sv: 'kunna', forms: ['puedo', 'puedes', 'puede', 'podemos', 'podéis', 'pueden'] },
+  };
+  const PAST = {
+    ir: ['fui', 'fuiste', 'fue', 'fuimos', 'fuisteis', 'fueron'],
+    hablar: ['hablé', 'hablaste', 'habló', 'hablamos', 'hablasteis', 'hablaron'],
+    comer: ['comí', 'comiste', 'comió', 'comimos', 'comisteis', 'comieron'],
+    tener: ['tuve', 'tuviste', 'tuvo', 'tuvimos', 'tuvisteis', 'tuvieron'],
+    hacer: ['hice', 'hiciste', 'hizo', 'hicimos', 'hicisteis', 'hicieron'],
   };
 
   /* ── Reading an answer ───────────────────────────────────────────────── */
@@ -423,14 +579,21 @@ const FC_WORDS = (() => {
      letters of their own. */
   const stripAccents = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').normalize('NFC');
 
+  /* An emoji, with what belongs to it (skin, sex, the parts of a flag). */
+  const EMOJI = /(?:\p{Extended_Pictographic}|\p{Regional_Indicator})[\p{Extended_Pictographic}\p{Regional_Indicator}\u200d\ufe0f\u20e3\u{1F3FB}-\u{1F3FF}\u{E0020}-\u{E007F}]*/gu;
+
+  /** A sentence with its full stop, which one that ends in a phrase with a mark of its own has already. */
+  const ended = text => (/[.?!…]$/.test(text) ? text : `${text}.`);
+
   /**
    * An answer as it is compared: lower case, no punctuation, apostrophes
    * dropped ("what's" = "whats"), dashes as spaces ("twenty-one"), and the
-   * "…" that marks a gap in a phrase gone.
+   * "…" that marks a gap in a phrase gone, like a picture beside a word.
    */
   function normalize(s) {
     return String(s ?? '')
       .normalize('NFC')
+      .replace(EMOJI, ' ')
       .toLocaleLowerCase('sv')
       .replace(/[’‘'`´]/g, '')
       .replace(/[-‐-―]/g, ' ')
@@ -468,6 +631,14 @@ const FC_WORDS = (() => {
      letters on, two from ten. */
   const slack = s => (s.length >= 10 ? 2 : s.length >= 4 ? 1 : 0);
 
+  /* The ways an answer in a list may be written: what stands in brackets may
+     be left out or come along - "brother(s)" is brother or brothers, "walk
+     (till fots)" is walk. */
+  function writings(raw) {
+    if (!/[()]/.test(raw)) return [raw];
+    return [raw, raw.replace(/\([^)]*\)?/g, ' '), raw.replace(/[()]/g, '')].filter(form => normalize(form));
+  }
+
   /**
    * Judge a typed answer against the accepted ones.
    *
@@ -477,6 +648,8 @@ const FC_WORDS = (() => {
    * @param {'sv'|'en'|'es'} opts.lang - the language of the answer
    * @param {'valfri'|'krav'} [opts.accents] - Spanish accents: may be left out, or must be there
    * @param {'valfri'|'krav'} [opts.article] - Spanish articles: may be left out, or must be there
+   * @param {boolean} [opts.heard] - the word was heard, not seen: one that sounds the same is heard right
+   * @param {boolean} [opts.capitals] - false where a capital is the list's way of writing, not the word's
    * @returns {{ok: boolean, verdict: string, best: string, note: string}}
    *   verdict: 'right', 'accent', 'article', 'almost', 'empty' or 'wrong'.
    *   ok says whether it counts as right; note says what to learn from it.
@@ -489,16 +662,26 @@ const FC_WORDS = (() => {
     const articleMatters = lang === 'es' && opts.article === 'krav';
     const foldable = lang !== 'sv';
     const tSplit = splitArticle(t, lang);
+    /* English one way: "I am" for "I'm", "colour" for "color". */
+    const plain = s => (lang === 'en' ? normalize(S.plainEnglish(s)) : normalize(s));
+    const tPlain = plain(typed);
     let almost = null;
     let accentMiss = null;
     let articleMiss = null;
+    let otherWay = null;
+    let alike = null;
 
-    for (const raw of accepted) {
-      const a = normalize(raw);
-      if (t === a) return caseNote(typed, raw, lang);
+    for (const raw of accepted) for (const form of writings(raw)) {
+      const a = normalize(form);
+      const aPlain = plain(form);
+      if (t === a) return caseNote(typed, raw, lang === 'en' && opts.capitals !== false);
       /* "jag heter …": the name is the child's own. */
-      if (raw.includes('…') && a && t.startsWith(`${a} `)) return { ok: true, verdict: 'right', best: raw, note: '' };
+      if (raw.includes('…') && a && (t.startsWith(`${a} `) || tPlain.startsWith(`${aPlain} `))) {
+        return { ok: true, verdict: 'right', best: raw, note: '' };
+      }
       const aSplit = splitArticle(a, lang);
+      const tCore = splitArticle(tPlain, lang).core, aCore = splitArticle(aPlain, lang).core;
+      if (!otherWay && tCore === aCore && tSplit.core !== aSplit.core) otherWay = raw;
       const sameCore = tSplit.core === aSplit.core;
       const foldedCore = foldable && stripAccents(tSplit.core) === stripAccents(aSplit.core);
       if (sameCore || foldedCore) {
@@ -514,29 +697,36 @@ const FC_WORDS = (() => {
         if (!accentMiss) accentMiss = raw;
         continue;
       }
-      const d = levenshtein(foldable ? stripAccents(tSplit.core) : tSplit.core, foldable ? stripAccents(aSplit.core) : aSplit.core);
-      if (d <= slack(aSplit.core) && (!almost || d < almost.d)) almost = { raw, d };
+      const bare = foldable ? stripAccents : (s => s);
+      if (!alike && opts.heard && S.soundsLike(bare(tSplit.core), bare(aSplit.core), lang)) alike = raw;
+      for (const [x, y] of [[tSplit.core, aSplit.core], [tCore, aCore]]) {
+        const d = levenshtein(bare(x), bare(y));
+        if (d <= slack(y) && (!almost || d < almost.d)) almost = { raw, d };
+      }
     }
+    if (otherWay) return { ok: true, verdict: 'right', best: otherWay, note: ended(`Rätt! Det går också att skriva ${otherWay}`) };
     if (accentMiss) {
       return accentsMatter
-        ? { ok: false, verdict: 'accent', best: accentMiss, note: `Nästan! Accenten fattas: ${accentMiss}.` }
-        : { ok: true, verdict: 'right', best: accentMiss, note: `Rätt! Det stavas ${accentMiss}.` };
+        ? { ok: false, verdict: 'accent', best: accentMiss, note: ended(`Nästan! Accenten fattas: ${accentMiss}`) }
+        : { ok: true, verdict: 'right', best: accentMiss, note: ended(`Rätt! Det stavas ${accentMiss}`) };
     }
+    if (alike) return { ok: true, verdict: 'right', best: alike, note: ended(`Rätt hört! Här skrivs det ${alike}`) };
     if (articleMiss) {
       return {
         ok: false, verdict: 'article', best: articleMiss.raw,
-        note: articleMiss.missing ? `Glöm inte artikeln: ${articleMiss.raw}.` : `Fel artikel – det heter ${articleMiss.raw}.`,
+        note: ended(articleMiss.missing ? `Glöm inte artikeln: ${articleMiss.raw}` : `Fel artikel – det heter ${articleMiss.raw}`),
       };
     }
-    if (almost) return { ok: false, verdict: 'almost', best: almost.raw, note: `Nästan! Det stavas ${almost.raw}.` };
+    if (almost) return { ok: false, verdict: 'almost', best: almost.raw, note: ended(`Nästan! Det stavas ${almost.raw}`) };
     return { ok: false, verdict: 'wrong', best: accepted[0], note: '' };
   }
 
   /* Right, and the case differs where it matters: English days, months and
      "I" have capitals, and a child should see how they are written. */
-  function caseNote(typed, raw, lang) {
-    const capitals = lang === 'en' && /[A-Z]/.test(raw) && String(typed).trim() !== raw && typed.trim().toLowerCase() === raw.toLowerCase();
-    return { ok: true, verdict: 'right', best: raw, note: capitals ? `Rätt! Det skrivs ${raw}.` : '' };
+  function caseNote(typed, raw, matters) {
+    const only = s => String(s).replace(/[^\p{L}]/gu, '');   // the letters
+    const missed = matters && /[A-Z]/.test(raw) && only(typed) !== only(raw);
+    return { ok: true, verdict: 'right', best: raw, note: missed ? ended(`Rätt! Det skrivs ${raw}`) : '' };
   }
 
   /** The forms of an irregular verb, typed in one go: "went gone", "was/were, been". */
@@ -566,19 +756,129 @@ const FC_WORDS = (() => {
     return { ok, verdict: ok ? 'right' : 'wrong', best: card.answer, note: '' };
   }
 
-  /** A Spanish verb form, with or without its pronoun: "tengo", "yo tengo". */
-  function checkKonj(typed, card, opts) {
-    const words = normalize(typed).split(' ');
-    while (words.length > 1 && ES_PRONOUNS.includes(stripAccents(words[0]))) words.shift();
-    return check(words.join(' '), card.accept, { ...opts, lang: 'es' });
+  /* The pronouns in front of a verb form, "yo" in "yo tengo", and the rest. */
+  function withoutPronoun(typed) {
+    const rest = String(typed).trim().split(/\s+/), pronouns = [];
+    while (rest.length > 1 && ES_PRONOUNS.includes(stripAccents(normalize(rest[0])))) pronouns.push(rest.shift());
+    return { pronouns: pronouns.join(' '), form: rest.join(' ') };
   }
 
-  /** Judge an answer to any card. */
+  /** A Spanish verb form, with or without its pronoun: "tengo", "yo tengo". An English plural as it is. */
+  function checkKonj(typed, card, opts) {
+    return check(card.answerLang === 'es' ? withoutPronoun(typed).form : typed, card.accept, { ...opts, lang: card.answerLang });
+  }
+
+  /* A word as it is looked up: normalised, without its article or accents,
+     and English spelt one way. */
+  function wordKey(text, lang) {
+    const c = splitArticle(normalize(lang === 'en' ? S.plainEnglish(text) : text), lang).core;
+    return lang === 'sv' ? c : stripAccents(c);
+  }
+
+  /**
+   * Every word of some themes and lists, to look an answer up in: what a
+   * word typed by mistake means, and whether it is right after all.
+   *
+   * @returns {{x: Map, sv: Map}} from a word's key to what it is on the
+   *   other side: [{text, keys}], the text as shown and all its keys
+   */
+  function wordbook(topics, lang) {
+    const book = { x: new Map(), sv: new Map() };
+    const add = (map, key, text, keys) => {
+      if (!key) return;
+      const list = map.get(key) || [];
+      if (!list.some(entry => entry.text === text)) list.push({ text, keys });
+      map.set(key, list);
+    };
+    for (const topic of topics) if (!topic.kind) for (const c of cardsFor(topic, lang, 'till')) {
+      const xs = c.accept, svs = alternatives(c.word.sv);
+      const xKeys = xs.map(a => wordKey(a, lang)), svKeys = svs.map(a => wordKey(a, 'sv'));
+      for (const key of xKeys) add(book.x, key, c.front.text, svKeys);
+      for (const key of svKeys) add(book.sv, key, c.answer, xKeys);
+    }
+    return book;
+  }
+
+  /* A miss that is another word the book has. It may be right: "orange" is a
+     colour in one theme and a fruit in another, and a list may ask for
+     "jumper" where the theme has "sweater". If not, it helps to hear what it
+     does mean. */
+  function otherWord(card, typed, res, opts) {
+    const sv = card.answerLang === 'sv';
+    const found = opts.book[sv ? 'sv' : 'x'].get(wordKey(typed, card.answerLang));
+    if (!found) return res;
+    const asked = wordKey(card.front.text, card.front.lang);
+    if (found.some(entry => entry.keys.includes(asked)) && (sv || !opts.heard)) {
+      return { ok: true, verdict: 'right', best: card.answer, note: ended(`Rätt! Det ${sv ? 'betyder' : 'heter'} också ${card.answer}`) };
+    }
+    if (sv && opts.heard && found.some(entry => entry.keys.some(key => S.soundsLike(key, asked, card.lang)))) {
+      return { ok: true, verdict: 'right', best: card.answer, note: ended(`Rätt hört! Här var det ${card.front.text}: ${card.answer}`) };
+    }
+    const word = String(typed).trim(), { text } = found[0];
+    /* "lunch" is lunch: nothing to tell. */
+    const same = word.toLowerCase() === text.toLowerCase();
+    return {
+      ok: false, verdict: 'other', best: res.best,
+      note: same ? '' : sv ? `”${word}” heter ${text} på ${LANGS[card.lang].name}.` : ended(`”${word}” betyder ${text}`),
+    };
+  }
+
+  /**
+   * Judge an answer to any card. With opts.heard the word was read out, not
+   * shown: what counts is the word that was said. With opts.book (from
+   * wordbook) a miss is looked up; its verdict is then 'other', and its note
+   * says what the word typed means.
+   */
   function judge(card, typed, opts = {}) {
     if (card.kind === 'forms') return checkForms(typed, card);
     if (card.kind === 'genus') return checkGenus(typed, card);
     if (card.kind === 'konj') return checkKonj(typed, card, opts);
-    return check(typed, card.accept, { ...opts, lang: card.answerLang });
+    const accepted = opts.heard && card.dir === 'till' ? alternatives(card.say) : card.accept;
+    const res = check(typed, accepted, { ...opts, lang: card.answerLang, capitals: card.capitals });
+    if (!opts.book || !['almost', 'wrong'].includes(res.verdict)) return res;
+    return otherWord(card, typed, res, opts);
+  }
+
+  /* The accepted answer nearest to what was typed. */
+  function nearest(card, typed) {
+    const t = normalize(typed);
+    let best = null;
+    for (const raw of card.accept || [card.answer]) {
+      const d = levenshtein(t, normalize(raw));
+      if (!best || d < best.d) best = { raw, d };
+    }
+    return best.raw;
+  }
+
+  /**
+   * A miss beside the right word, letter by letter (FC_SPELL.marks), or null
+   * where the two are too unlike for the letters to say anything. An article
+   * left out is marked only where it had to be there.
+   *
+   * @returns {{typed: Array, right: ?Array, best: string}|null} best is the
+   *   accepted answer it is compared with; a verb's two forms have no right
+   */
+  function compare(card, typed, opts = {}) {
+    const said = String(typed ?? '').trim();
+    if (!said || card.kind === 'genus') return null;
+    if (card.kind === 'forms') {
+      const words = normalize(said).replace(/\//g, ' ').split(' ').filter(Boolean);
+      if (words.length !== 2) return null;
+      const parts = [card.past, card.part].map((forms, i) => (forms.map(normalize).includes(words[i]) ? [[words[i], true]]
+        : (S.marks(words[i], forms[0]) || { typed: [[words[i], false]] }).typed));
+      return { typed: [...parts[0], [' ', true], ...parts[1]], right: null, best: card.answer };
+    }
+    const lang = card.answerLang;
+    if (card.kind === 'konj' && lang === 'es') {
+      const { pronouns, form } = withoutPronoun(said);
+      const best = nearest(card, form), m = S.marks(form, best);
+      return m && { typed: pronouns ? [[`${pronouns} `, true], ...m.typed] : m.typed, right: m.right, best };
+    }
+    const best = opts.heard && card.dir === 'till' ? card.say : nearest(card, said);
+    const article = text => (splitArticle(normalize(text), lang).article ? /^\S+\s+/.exec(text.trim())[0] : '');
+    const lead = article(said) || (lang === 'es' && opts.article === 'krav') ? '' : article(best);
+    const m = S.marks(said, best.slice(lead.length));
+    return m && { typed: m.typed, right: lead ? [[lead, true], ...m.right] : m.right, best };
   }
 
   /* ── Cards ───────────────────────────────────────────────────────────── */
@@ -618,7 +918,8 @@ const FC_WORDS = (() => {
   }
 
   /* El or la: every singular Spanish noun with el or la in front of it,
-     save the few feminine nouns that take el (el agua, el aula). */
+     save the few feminine nouns that take el (el agua, el aula) and those
+     that take either (el dentista, la dentista). */
   const EL_FEMININE = ['agua', 'aula'];
   function genusCards() {
     const seen = new Set(), out = [];
@@ -627,6 +928,7 @@ const FC_WORDS = (() => {
       const first = shown(word.es);
       const m = /^(el|la) (.+)$/.exec(first);
       if (!m || EL_FEMININE.includes(m[2]) || seen.has(m[2])) continue;
+      if (alternatives(word.es).includes(`${m[1] === 'el' ? 'la' : 'el'} ${m[2]}`)) continue;
       seen.add(m[2]);
       out.push({
         topic: 'genus', kind: 'genus', dir: 'genus', lang: 'es', key: `es|genus|${stripAccents(m[2])}`,
@@ -637,13 +939,76 @@ const FC_WORDS = (() => {
     return out;
   }
 
+  /* A word in another form: a Spanish verb for yo … ellos, now or then. */
   function konjCards(topic) {
-    return topic.verbs.flatMap(verb => CONJ[verb].forms.map((form, i) => ({
-      topic: topic.id, kind: 'konj', dir: 'konj', lang: 'es', key: `es|konj|${verb}|${i}`,
-      front: { text: verb, lang: 'es' }, sub: CONJ[verb].sv, person: PERSONS[i], ask: `${PERSONS[i]} …`,
-      accept: [form], answer: form, answerLang: 'es', say: `${PERSONS[i].split(' / ')[0]} ${form}`,
-      others: CONJ[verb].forms.filter(f => f !== form),
-    })));
+    if (topic.plurals) return pluralCards(topic);
+    return topic.verbs.flatMap((verb) => {
+      const forms = topic.past ? PAST[verb] : CONJ[verb].forms;
+      return forms.map((form, i) => ({
+        topic: topic.id, kind: 'konj', dir: 'konj', lang: 'es', key: `es|${topic.past ? 'pret' : 'konj'}|${verb}|${i}`,
+        front: { text: verb, lang: 'es' }, sub: CONJ[verb].sv, person: PERSONS[i],
+        ask: topic.past ? `${PERSONS[i]} … i preteritum` : `${PERSONS[i]} …`,
+        accept: [form], answer: form, answerLang: 'es', say: `${PERSONS[i].split(' / ')[0]} ${form}`,
+        others: forms.filter(f => f !== form),
+      }));
+    });
+  }
+
+  /* … and an English noun when there are several. */
+  function pluralCards(topic) {
+    return PLURALS.map(([sv, one, several, wrong]) => ({
+      topic: topic.id, kind: 'konj', dir: 'plural', lang: 'en', key: `en|plural|${one}`,
+      front: { text: one, lang: 'en' }, sub: sv, person: 'flera', ask: 'flera …',
+      accept: alternatives(several), answer: shown(several), answerLang: 'en', say: shown(several),
+      others: wrong.split(' '),
+    }));
+  }
+
+  /* ── Pictures for the pupil's own words ─────────────────────────────── */
+
+  const pictureOf = text => (String(text).match(EMOJI) || [''])[0];
+  const withoutPicture = text => String(text).replace(EMOJI, ' ').split('|').map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean).join('|');
+
+  /* The themes' pictures, by the pair of words: "ben" is a leg and a bone,
+     so the Swedish word alone does not say which picture is meant. */
+  let themePictures = null;
+  function themePicture(sv, x, lang) {
+    if (!themePictures) {
+      themePictures = new Map();
+      for (const g of GROUPS) for (const t of g.topics) for (const word of t.words || []) if (word.pic) {
+        for (const l of Object.keys(LANGS)) if (word[l]) for (const a of alternatives(word.sv)) for (const b of alternatives(word[l])) {
+          themePictures.set(`${l}|${wordKey(a, 'sv')}|${wordKey(b, l)}`, word.pic);
+        }
+      }
+    }
+    for (const a of alternatives(sv)) for (const b of alternatives(x)) {
+      const pic = themePictures.get(`${lang}|${wordKey(a, 'sv')}|${wordKey(b, lang)}`);
+      if (pic) return pic;
+    }
+    return null;
+  }
+
+  /* A pair of a list as a word: an emoji written beside either word is its
+     picture; without one, a pair that a theme has gets the theme's. */
+  function listWord([sv, x], lang) {
+    const own = pictureOf(sv) || pictureOf(x);
+    if (!own) return { sv, [lang]: x, pic: themePicture(sv, x, lang) };
+    const words = [withoutPicture(sv), withoutPicture(x)];
+    /* "🐶 = dog": the picture is the question, and not shown once more above it. */
+    return { sv: words[0] || sv, [lang]: words[1] || x, pic: words[0] && words[1] ? own : null };
+  }
+
+  /* A list out of a word processor often begins every word with a capital:
+     "Hund = Dog". Where most words of a list do, the capital is no part of
+     the word - unless a theme writes it with one too, as it does Monday. */
+  let themeCapitals = null;
+  function capitalsMeant(words) {
+    if (2 * words.filter(word => /^\p{Lu}/u.test(word.en)).length <= words.length) return () => true;
+    if (!themeCapitals) {
+      const all = GROUPS.flatMap(g => g.topics).flatMap(t => t.words || []).flatMap(word => alternatives(word.en || ''));
+      themeCapitals = new Set(all.filter(a => /[A-Z]/.test(a)).map(normalize));
+    }
+    return word => alternatives(word.en).some(a => themeCapitals.has(normalize(a)));
   }
 
   /** Which themes a language has, as they are drawn: grammar only where it belongs. */
@@ -666,10 +1031,10 @@ const FC_WORDS = (() => {
     if (topic.kind === 'forms') return formsCards(topic);
     if (topic.kind === 'genus') return genusCards();
     if (topic.kind === 'konj') return konjCards(topic);
-    const words = topic.list
-      ? topic.words.map(([sv, x]) => ({ sv, [lang]: x, pic: null }))
-      : (topic.words || []).filter(word => word[lang]);
-    return words.map(word => wordCard(word, lang, dir, topic.id));
+    if (!topic.list) return (topic.words || []).filter(word => word[lang]).map(word => wordCard(word, lang, dir, topic.id));
+    const words = topic.words.map(pair => listWord(pair, lang));
+    const meant = lang === 'en' ? capitalsMeant(words) : () => true;
+    return words.map(word => Object.assign(wordCard(word, lang, dir, topic.id), { capitals: meant(word) }));
   }
 
   /* ── Hints ───────────────────────────────────────────────────────────── */
@@ -677,18 +1042,38 @@ const FC_WORDS = (() => {
   /**
    * The first letter of each word and a line for every other letter:
    * "d _ _", "i _ _   c _ _ _ _". A Spanish article is given as it is.
+   * A word is kept on one line.
    */
   function letters(answer, lang) {
     const words = String(answer).split(' ');
     const given = lang === 'es' && words.length > 1 && ARTICLES.es.includes(words[0].toLowerCase()) ? 1 : 0;
     return words.map((part, i) => (i < given ? part
-      : [...part].map((ch, j) => (j === 0 || !/\p{L}/u.test(ch) ? ch : '_')).join(' '))).join('   ');
+      : [...part].map((ch, j) => (j === 0 || !/\p{L}/u.test(ch) ? ch : '_')).join('\u00a0'))).join('   ');
   }
 
   function hint(card) {
-    if (card.kind === 'genus') return 'Ord som slutar på -o är oftast el, ord som slutar på -a oftast la – men inte alltid.';
+    if (card.kind === 'genus') return 'Slutar ordet på -o är det oftast el, på -a oftast la – men inte alltid.';
     if (card.kind === 'forms') return `${card.base} – ${letters(card.past[0], 'en')} – ${letters(card.part[0], 'en')}`;
     return letters(card.answer, card.answerLang);
+  }
+
+  /* ── Building the word ───────────────────────────────────────────────── */
+
+  /**
+   * The answer of a card as tiles to put in order (FC_SPELL.tiles), or null
+   * where there is nothing to build: a verb's two forms, el or la, a number
+   * in digits, a word of one letter. Of "mormor / farmor" the first is built,
+   * and what a list has in brackets is left out.
+   */
+  function build(card) {
+    if (card.kind === 'forms' || card.kind === 'genus') return null;
+    const whole = card.answer.split(' / ')[0];
+    const target = whole.replace(/\([^)]*\)?/g, ' ').replace(/\s+/g, ' ').trim() || whole;
+    if (/^[\d\s]+$/.test(target)) return null;
+    const words = target.split(' ');
+    const given = card.answerLang === 'es' && words.length > 1 && ARTICLES.es.includes(words[0].toLowerCase()) ? 1 : 0;
+    const t = S.tiles(target, given);
+    return t.pieces.length > 1 ? { ...t, target } : null;
   }
 
   /* ── Choosing among four ─────────────────────────────────────────────── */
@@ -700,23 +1085,26 @@ const FC_WORDS = (() => {
    * @param {Object} card
    * @param {Object[]} pool - cards of the same kind to take the others from
    * @param {function(): number} random
+   * @param {Object[]} [more] - where to go for the rest, when the pile has too few
    */
-  function options(card, pool, random) {
+  function options(card, pool, random, more = []) {
     if (card.options) return card.options.slice();
-    const right = card.answer;
-    /* Nothing that is right too: "leka" and "spela" are both "play". */
-    const taken = new Set([normalize(right), ...(card.accept || []).map(normalize)]);
-    const candidates = card.kind === 'konj'
-      ? card.others.slice()
-      : pool.filter(c => c.kind === card.kind && c.answerLang === card.answerLang && c.key !== card.key).map(c => c.answer);
+    const right = card.answer, taken = new Set([normalize(right)]);
+    /* Nothing that is right too: "leka" and "spela" are both "play", "la
+       clase" is both a classroom and a lesson, and "tu" counts for "tú". */
+    const asked = normalize(card.front.text);
+    const others = list => list.filter(c => c.kind === card.kind && c.answerLang === card.answerLang && c.key !== card.key
+      && normalize(c.front.text) !== asked).map(c => c.answer);
     const picked = [];
-    const shuffled = candidates.map(c => [random(), c]).sort((x, y) => x[0] - y[0]).map(x => x[1]);
-    for (const c of shuffled) {
-      const n = normalize(c);
-      if (taken.has(n)) continue;
-      taken.add(n);
-      picked.push(c);
-      if (picked.length === 3) break;
+    for (const candidates of card.kind === 'konj' ? [card.others] : [others(pool), others(more)]) {
+      const shuffled = candidates.map(c => [random(), c]).sort((x, y) => x[0] - y[0]).map(x => x[1]);
+      for (const c of shuffled) {
+        if (picked.length === 3) break;
+        const n = normalize(c);
+        if (!n || taken.has(n) || judge(card, c).ok) continue;
+        taken.add(n);
+        picked.push(c);
+      }
     }
     const all = [right, ...picked];
     return all.map(o => [random(), o]).sort((x, y) => x[0] - y[0]).map(x => x[1]);
@@ -726,7 +1114,28 @@ const FC_WORDS = (() => {
 
   const LIMITS = Object.freeze({ words: 200, field: 80, name: 40, lists: 50 });
 
-  const PAIR_LINE = /^(.+?)\s*(?:\t|=|;|:|\s[-–—]\s)\s*(.+)$/;
+  /**
+   * The two words of a line, or null: split at its first tab or =, or where
+   * it has neither at the first " - ", ";" or ":" - but not at the colon of
+   * a time ("kl. 12:30") or of an ordinal ("1:a", "3:e").
+   */
+  function pairOf(line) {
+    const s = String(line);
+    let at = s.search(/[\t=]/), end = at + 1;
+    if (at < 0) {
+      for (let i = 1; i < s.length && at < 0; i++) {
+        const digit = /\d/.test(s[i - 1]);
+        if (s[i] === ';' || (s[i] === ':' && !(digit && /^:(?:\d|[ae](?!\p{L}))/u.test(s.slice(i))))) { at = i; end = i + 1; }
+        else if (/^\s[-–—]\s/.test(s.slice(i, i + 3))) { at = i; end = i + 3; }
+      }
+    }
+    if (at < 0) return null;
+    const pair = [s.slice(0, at).trim(), s.slice(end).trim()];
+    return pair[0] && pair[1] ? pair : null;
+  }
+
+  /* No longer than this, and never half an emoji at the end. */
+  const cut = (s, max) => s.slice(0, max).replace(/[\uD800-\uDBFF]$/, '').trim();
 
   /* The number in front of a line of a numbered list: "1 ", "1. ", "1) ",
      "(1) ", "1: ", or a number and a tab, as from a table. */
@@ -738,8 +1147,7 @@ const FC_WORDS = (() => {
     const m = LIST_NUMBER.exec(line);
     if (!m) return line;
     const rest = line.slice(m[0].length);
-    const p = PAIR_LINE.exec(rest);
-    return p && p[1].trim() && p[2].trim() ? rest : line;
+    return pairOf(rest) ? rest : line;
   }
 
   /* A numbered list: two pairs or more with a number in front, more than
@@ -747,7 +1155,7 @@ const FC_WORDS = (() => {
      gap, or a new start at 1, is no matter). "3 äpplen = 3 apples" and
      "5 bananer = 5 bananas" are no numbered list. */
   function isNumbered(lines) {
-    const pairs = lines.map(l => l.trim()).filter(l => l && !l.startsWith('#') && PAIR_LINE.test(l));
+    const pairs = lines.map(l => l.trim()).filter(l => l && !l.startsWith('#') && pairOf(l));
     const nums = pairs.map(l => LIST_NUMBER.exec(l)).filter(Boolean).map(m => Number(m[1]));
     if (nums.length < 2 || 2 * nums.length <= pairs.length) return false;
     return nums.slice(1).filter((n, i) => n === nums[i] + 1).length >= (nums.length - 1) / 2;
@@ -770,11 +1178,11 @@ const FC_WORDS = (() => {
       let line = raw.trim();
       if (!line || line.startsWith('#')) return;
       if (inOrder) line = unnumbered(line);
-      const m = PAIR_LINE.exec(line);
-      if (!m || !m[1].trim() || !m[2].trim()) { errors.push({ line: i + 1, text: line.slice(0, 60) }); return; }
+      const pair = pairOf(line);
+      if (!pair) { errors.push({ line: i + 1, text: line.slice(0, 60) }); return; }
       if (words.length >= LIMITS.words) { errors.push({ line: i + 1, text: `fler än ${LIMITS.words} ord` }); return; }
-      const clean = s => s.trim().replace(/\s*\/\s*/g, '|').slice(0, LIMITS.field);
-      words.push([clean(m[1]), clean(m[2])]);
+      const clean = s => cut(s.replace(/\s*\/\s*/g, '|'), LIMITS.field);
+      words.push(pair.map(clean));
     });
     return { words, errors };
   }
@@ -788,10 +1196,35 @@ const FC_WORDS = (() => {
     return String(text ?? '').replace(/\r\n?/g, '\n').split('\n').map((raw) => {
       const line = raw.trim();
       if (!line || line.startsWith('#')) return raw;
-      const m = PAIR_LINE.exec(line);
-      if (!m || !m[1].trim() || !m[2].trim()) return raw;
-      const first = m[2].replace(/\s*(?:\t|=|;|:)\s*/g, ' ').replace(/\s[-–—]\s/g, ' ').replace(/\s+/g, ' ').trim();
-      return `${first} = ${m[1].trim()}`;
+      const pair = pairOf(line);
+      if (!pair) return raw;
+      /* An = is what splits the new line, so none may stand in its first word. */
+      return `${pair[1].replace(/\s*[\t=]\s*/g, ' ').trim()} = ${pair[0]}`;
+    }).join('\n');
+  }
+
+  /* "big, large": two words or more with a comma between, none longer than
+     two words. Teachers write answers that are each right that way, and also
+     what belongs together ("go, went, gone"), so the pupil is asked. */
+  const commaWords = side => side.includes(',') && side.split(',').every(s => s.trim() && s.trim().split(/\s+/).length <= 2);
+
+  /** The first side of a list's lines that has words with commas between, or ''. */
+  function commaExample(text) {
+    for (const raw of String(text ?? '').split(/\r\n?|\n/)) {
+      const pair = raw.trim().startsWith('#') ? null : pairOf(raw.trim());
+      const side = pair && [pair[1], pair[0]].find(commaWords);
+      if (side) return side;
+    }
+    return '';
+  }
+
+  /** The list with those commas turned into the slash between answers that are each right. */
+  function commasToSlashes(text) {
+    return String(text ?? '').replace(/\r\n?/g, '\n').split('\n').map((raw) => {
+      const line = raw.trim();
+      const pair = !line || line.startsWith('#') ? null : pairOf(line);
+      if (!pair || !pair.some(commaWords)) return raw;
+      return pair.map(side => (commaWords(side) ? side.split(',').map(s => s.trim()).join(' / ') : side)).join(' = ');
     }).join('\n');
   }
 
@@ -824,10 +1257,7 @@ const FC_WORDS = (() => {
     const all = String(text ?? '');
     const lines = all.replace(/\r\n?/g, '\n').split('\n');
     const inOrder = isNumbered(lines);
-    const isPair = (line) => {
-      const m = PAIR_LINE.exec(line);
-      return !!(m && m[1].trim() && m[2].trim());
-    };
+    const isPair = line => !!pairOf(line);
     const start = lines.findIndex((raw) => {
       const line = raw.trim();
       if (!line || line.startsWith('#')) return false;
@@ -908,25 +1338,40 @@ const FC_WORDS = (() => {
 
   /* Box 1: not known, every day. Box 2: nearly, again after two days.
      Box 3: known, again after a week. Right moves a card up a box - straight
-     to 3 if it has never been missed - and wrong sends it back to 1. */
-  const DUE_DAYS = { 1: 0, 2: 2, 3: 7 };
+     to 3 if it has never been missed - and wrong sends it back to 1. A known
+     word that is still known when its week is over waits three weeks the next
+     time, and then two months (st.s, the steps it has taken in box 3). Asked
+     before it is due it is asked for practice: that is no proof that it lasts,
+     so the wait begins again and grows no longer. */
+  const WAIT = { 1: [0], 2: [2], 3: [7, 21, 60] };
 
   function nextStat(stat, right, today) {
     const st = stat ? { ...stat } : { n: 0, w: 0, box: 0, d: '' };
+    const lasted = st.box === 3 && isDue(stat, today);
     st.n += 1;
-    if (right) st.box = st.w === 0 ? 3 : Math.min(3, (st.box || 1) + 1);
-    else { st.box = 1; st.w += 1; }
+    if (right) {
+      if (lasted) st.s = Math.min(WAIT[3].length - 1, (st.s || 0) + 1);
+      st.box = st.w === 0 ? 3 : Math.min(3, (st.box || 1) + 1);
+    } else {
+      st.box = 1;
+      st.w += 1;
+      delete st.s;
+    }
     st.d = today;
     return st;
   }
 
   const dayNumber = iso => Math.floor(Date.parse(`${iso}T12:00:00Z`) / 86400000);
 
-  function isDue(stat, today) {
-    if (!stat || !stat.box) return false;
-    if (stat.box === 1) return true;
-    return !stat.d || dayNumber(today) - dayNumber(stat.d) >= DUE_DAYS[stat.box];
+  /** Days until a word is due: 0 when it is, null when it was never practised. */
+  function dueIn(stat, today) {
+    if (!stat || !stat.box) return null;
+    if (stat.box === 1 || !stat.d) return 0;
+    const wait = WAIT[stat.box];
+    return Math.max(0, wait[Math.min(wait.length - 1, stat.box === 3 ? stat.s || 0 : 0)] - (dayNumber(today) - dayNumber(stat.d)));
   }
+
+  const isDue = (stat, today) => dueIn(stat, today) === 0;
 
   const STATUS = { 0: 'none', 1: 'ova', 2: 'nara', 3: 'kan' };
   const statusOf = stat => STATUS[(stat && stat.box) || 0];
@@ -934,8 +1379,9 @@ const FC_WORDS = (() => {
   return {
     LANGS, GROUPS, IRREGULAR, CONJ, PERSONS, LIMITS,
     numberWord, alternatives, shown, normalize, stripAccents, levenshtein,
-    check, checkForms, checkGenus, checkKonj, judge, topicsFor, cardsFor, hint, letters, options,
-    WEEK, weekName, parseList, pastedList, dropNumbers, swapList, listText, encodeShare, decodeShare, nextStat, isDue, statusOf,
+    check, checkForms, checkGenus, checkKonj, judge, compare, wordKey, wordbook, topicsFor, cardsFor, hint, letters, ended, build, options,
+    WEEK, weekName, pairOf, parseList, pastedList, dropNumbers, swapList, commaExample, commasToSlashes, listText,
+    encodeShare, decodeShare, nextStat, dueIn, isDue, dayNumber, statusOf,
   };
 })();
 
