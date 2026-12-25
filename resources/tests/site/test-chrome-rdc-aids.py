@@ -396,6 +396,7 @@ async def search(p):
     check('the / key puts the keyboard in the search field', [await p.active(), await p.ev('SEARCH_FIELD.value')], ['search-input', ''])
     await p.type('x/y')
     check('  where it is a character like another', await p.ev('SEARCH_FIELD.value'), 'x/y')
+    await p.settle(OFFERED, None)   # the list for the x alone would take the Escape for itself
     await p.key('Escape')
     check('  and Escape empties the field', await p.ev('SEARCH_FIELD.value'), '')
     await p.ev('document.activeElement.blur()')
@@ -476,6 +477,7 @@ async def search(p):
     open_ = "[document.querySelector('#info.show .elem-name') ? document.querySelector('#info.show .elem-name').textContent : null, SEARCH_FIELD.value]"
     await p.settle(open_, ['Radium', ''])
     await p.type('zz')
+    await p.settle(OFFERED, None)   # and so would the list for the first z
     await p.ev("window.addEventListener('keydown', (e) => setTimeout(() => { window.__kept.push(e.defaultPrevented); }), true); window.__kept = []; 1")
     seen = [await p.js(open_)]
     for _ in range(2):
