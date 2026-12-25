@@ -42,20 +42,21 @@
       this.data = null;
       this.shape = '';           // the properties' names, to know when the fields must be made anew
       this.open = U.store.get('inspgroups', null) || [...OPEN];
-      this.title = el('span', { class: 't' }, 'Property Editor');
+      this.title = el('span', { class: 't', role: 'heading', 'aria-level': '2' }, 'Property Editor');
       const close = U.iconBtn('close', 'Close the property editor', () => this.close());
       this.titlebar = el('div', { class: 'pl-figtitle' }, icon('inspector', 'pl-ficon'), this.title, close);
-      this.tree = el('div', { class: 'pl-insp-tree', role: 'listbox', 'aria-label': 'The figure\u2019s objects', tabindex: '-1' });
+      this.tree = el('div', { class: 'pl-insp-tree', role: 'tree', 'aria-label': 'The figure\u2019s objects', tabindex: '-1' });
       this.find = el('input', { type: 'search', class: 'pl-insp-find', placeholder: 'Find a property', 'aria-label': 'Find a property', spellcheck: 'false' });
       this.find.addEventListener('input', () => this.filter());
       this.head = el('div', { class: 'pl-insp-head' });
-      this.msg = el('div', { class: 'pl-insp-msg', role: 'alert', hidden: '' });
-      this.props = el('div', { class: 'pl-insp-props', translate: 'no' });
+      this.msg = el('div', { class: 'pl-insp-msg', hidden: '' });
+      this.props = el('div', { class: 'pl-insp-props', tabindex: '-1', translate: 'no' });
       this.grip = el('div', { class: 'pl-figgrip', title: 'Drag to resize' });
-      this.el = el('div', { class: 'pl-figwin pl-inspector', role: 'dialog', 'aria-label': 'Property Editor', tabindex: '-1', hidden: '' },
+      this.el = el('div', { class: 'pl-figwin pl-inspector', role: 'region', 'aria-label': 'Property Editor', tabindex: '-1', hidden: '' },
         this.titlebar, this.tree, this.head, this.find, this.msg, this.props, this.grip);
       this.el.addEventListener('pointerdown', () => this.raise(), true);
-      this.el.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && ev.target === this.el) this.close(); });
+      // (in a field Escape puts its value back)
+      this.el.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !ev.defaultPrevented && (ev.target === this.el || ev.target.closest('button, .pl-insp-node'))) { ev.preventDefault(); this.close(); } });
       this.tree.addEventListener('keydown', (ev) => this.treeKeys(ev));
       mgr.layer.append(this.el);
       this._drag();
@@ -76,13 +77,22 @@
         this.place();
       }
       this.raise();
+      const byKeys = first && U.byKeys() && win.el.contains(document.activeElement);
       await this.load(id);
+      if (byKeys) this.takeKeys();
+      // (opened by a program or with the mouse: a screen reader is told, and F6 goes there first)
+      else if (first && this.data) { this.mgr.emit('opened', this.el); U.say(`Property Editor: ${this.data.label}`); }
     }
+
+    /* The keyboard to the object shown, in the list of the figure's objects. */
+    takeKeys() { (this.tree.querySelector('[aria-selected=true]') || this.el).focus({ preventScroll: true, focusVisible: true }); }
 
     close() {
       if (this.el.hidden) return;
+      const had = this.el.contains(document.activeElement);
       this.el.hidden = true;
       const w = this.win;
+      if (had && w && w.el.isConnected) (w.toolBtns.edit.offsetParent ? w.toolBtns.edit : w.el).focus({ preventScroll: true });
       this.win = null;
       this.id = null;
       this.data = null;
@@ -167,7 +177,7 @@
       if (key !== this.treeKey) {
         this.treeKey = key;
         this.tree.replaceChildren(...rows.map((r) => {
-          const b = el('div', { class: 'pl-insp-node', role: 'option', tabindex: '-1', 'data-id': String(r.id), title: r.label }, r.label);
+          const b = el('div', { class: 'pl-insp-node', role: 'treeitem', 'aria-level': String(r.depth + 1), tabindex: '-1', 'data-id': String(r.id), title: r.label }, r.label);
           b.style.paddingLeft = `${6 + r.depth * 14}px`;
           b.addEventListener('click', () => this.load(r.id));
           return b;
@@ -287,7 +297,7 @@
         }
         case 'link': {
           const b = el('button', { type: 'button', class: 'pl-insp-link', id });
-          f.set = (q) => { U.setText(b, q.value); b.disabled = q.link == null; };
+          f.set = (q) => { U.setText(b, q.value); b.setAttribute('aria-label', `${q.name}: ${q.value}`); b.disabled = q.link == null; };
           b.addEventListener('click', () => { if (f.p.link != null) this.load(f.p.link); });
           r.append(el('div', { class: 'v' }, b));
           break;
@@ -349,6 +359,7 @@
     showError(text) {
       this.msg.textContent = text;
       this.msg.hidden = !text;
+      U.say(text);
     }
 
     filter() {

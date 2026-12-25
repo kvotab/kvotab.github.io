@@ -87,6 +87,7 @@ def compass(nargout, *args):
     xs, ys = np.array(xs), np.array(ys)
     th, r = np.arctan2(ys, xs), np.hypot(xs, ys)
     h = R.BUILTINS['polarplot'].fn(1, out(th.reshape(-1, 1)), out(r.reshape(-1, 1)), *rest)
+    _gb().in_words(h, {'kind': 'compass', 'angles': np.mod(np.arctan2(v, u), 2 * math.pi), 'lengths': np.hypot(u, v)})
     return h if nargout else None
 
 
@@ -106,6 +107,7 @@ def feather(nargout, *args):
     c = spec[0] if spec and spec[0] is not None else ax.next_color()
     h = _line(ax, xs, ys, color=c)
     base = _line(ax, [1, max(len(u), 1)], [0, 0], color=(0.0, 0.0, 0.0), style=':')
+    _gb().in_words(h, {'kind': 'quiver', 'x': np.arange(1.0, len(u) + 1), 'y': np.zeros(len(u)), 'uData': np.asarray(u, F64), 'vData': np.asarray(v, F64)}, base)
     ax.touch()
     return G.handles_out([h, base]) if nargout else None
 
@@ -130,7 +132,8 @@ def rose(nargout, *args):
     rout = np.column_stack([np.zeros_like(counts), counts, counts, np.zeros_like(counts)]).reshape(-1)
     if nargout >= 1:
         return (out(tout.reshape(1, -1)), out(rout.reshape(1, -1)))[:max(nargout, 1)] if nargout > 1 else out(tout.reshape(1, -1))
-    R.BUILTINS['polarplot'].fn(0, out(tout.reshape(-1, 1)), out(rout.reshape(-1, 1)))
+    h = R.BUILTINS['polarplot'].fn(1, out(tout.reshape(-1, 1)), out(rout.reshape(-1, 1)))
+    _gb().in_words(h, {'kind': 'histogram', 'edges': edges, 'values': counts})
     return None
 
 
@@ -209,6 +212,7 @@ def stem3(nargout, *args):
     stems = _line(ax, sx, sy, sz, color=c)
     marker = spec[2] if spec and spec[2] not in (None, 'none') else 'o'
     heads = _line(ax, x, y, z, color=c, style='none', marker=marker, MarkerFaceColor=c if filled else 'none')
+    _gb().in_words(heads, {'kind': 'stem'}, stems)
     R.BUILTINS['view'].fn(0, ax, 3.0)
     ax.touch()
     return G.handles_out([stems, heads]) if nargout else None
@@ -328,6 +332,7 @@ def _bar3(nargout, args, horizontal):
         h.props['Vertices'] = np.column_stack([V[:, 2], V[:, 0], V[:, 1]]) if horizontal else V
         h.props['FaceColor'] = ax.next_color()
         h.props['EdgeColor'] = (0.0, 0.0, 0.0)
+        GB.in_words(h, {'kind': 'bar', 'along': 'z' if horizontal else 'y', 'xs': yv, 'top': Z[:, j]})
         hs.append(h)
     R.BUILTINS['view'].fn(0, ax, 3.0)
     ax.touch()
@@ -366,6 +371,7 @@ def histogram2(nargout, *args):
     h.props['Vertices'] = V
     h.props['FaceColor'] = ax.next_color()
     h.props['EdgeColor'] = (0.0, 0.0, 0.0)
+    GB.in_words(h, {'kind': 'histogram2', 'xe': xe, 'ye': ye, 'n': N})
     R.BUILTINS['view'].fn(0, ax, 3.0)
     ax.touch()
     return h if nargout else None
@@ -426,6 +432,8 @@ def pie3(nargout, *args):
         t.props['HorizontalAlignment'] = 'center'
         hs.append(t)
         start = a1
+    if hs:
+        GB.in_words(hs[0], {'kind': 'pie', 'frac': frac, 'labels': list(labels or [])}, *hs[1:])
     R.BUILTINS['view'].fn(0, ax, 3.0)
     R.BUILTINS['axis'].fn(0, Char.of('equal'))
     R.BUILTINS['axis'].fn(0, Char.of('off'))

@@ -19,7 +19,9 @@
    goes, and a split left with one part becomes that part. The bars between
    the parts resize them: dragged, with the arrow keys, or a double click to
    make the two sides equal. A tab's context menu splits it off or moves it
-   to another group. At phone width the groups stack, one above the other.
+   to another group. By the keys: Left and Right go along the tabs, Enter
+   shows one, Delete closes it; F6 goes from group to group (pylab-app.js).
+   At phone width the groups stack, one above the other.
 
    The app keeps its tabs ({ id, title, btn, view, menu }), and Dock places
    them: add, place (into a new group beside another), show, remove, move,
@@ -61,9 +63,9 @@
       this.active = null;          // the tab it shows
       this.parent = null;
       this.strip = el('div', { class: 'pl-dk-tabs', role: 'tablist', 'aria-label': 'Windows' });
-      this.more = U.iconBtn('more', 'Actions of this window', (b, ev) => { if (this.active) dock.app.tabMenu(this.active, ev, b); }, { cls: 'pl-dk-more' });
+      this.more = U.iconBtn('more', 'Actions of this window', (b, ev) => { if (this.active) dock.app.tabMenu(this.active, ev, b); }, { cls: 'pl-dk-more', menu: true });
       // the tabs that do not fit are scrolled to (the wheel does it too), or picked from a list
-      this.all = U.iconBtn('down', 'All tabs here', (b) => this.list(b), { cls: 'pl-dk-all' });
+      this.all = U.iconBtn('down', 'All tabs here', (b) => this.list(b), { cls: 'pl-dk-all', menu: true });
       this.all.hidden = true;
       this.head = el('div', { class: 'pl-dk-head' }, this.strip, this.all, this.more);
       this.overlay = el('div', { class: 'pl-dk-dropzone', hidden: true, 'aria-hidden': 'true' });
@@ -74,6 +76,7 @@
       // a click or focus anywhere in a group makes it the one in use
       this.el.addEventListener('pointerdown', () => dock.focus(this), true);
       this.el.addEventListener('focusin', () => dock.focus(this));
+      U.tabKeys(this.strip, { close: (b) => b.querySelector('.x').click() });
       this.strip.addEventListener('wheel', (ev) => {
         if (ev.deltaX || !ev.deltaY || ev.ctrlKey || this.strip.scrollWidth <= this.strip.clientWidth) return;
         ev.preventDefault();
@@ -182,7 +185,11 @@
         g.empty.hidden = g.tabs.length > 0;
         g.fits();
       });
+      this._sashes();
     }
+
+    // the dividers named by the windows beside them, as these are now
+    _sashes() { for (const s of this.host.querySelectorAll('.pl-dk-sash')) s._tell(); }
 
     _changed() {
       this._label();
@@ -280,6 +287,7 @@
       }
       if (tab.view._moved) { tab.view._moved = false; putScroll(tab.view); }
       g.reveal();
+      this._sashes();
       if (focus && this.active !== g) this._setActive(g);
       if (was && this.app._shown) this.app._shown(tab);
     }
@@ -404,7 +412,7 @@
     // put back where they were scrolled to, the others when next shown. So is
     // the column of a phone's windows (Safari takes it back to its top).
     _keepScroll(fn) {
-      const at = this.host.scrollTop;
+      const at = this.host.scrollTop, had = document.activeElement;
       for (const g of this.groups) for (const t of g.tabs) if (!t.view.hidden) saveScroll(t.view);
       this._keeping = (this._keeping || 0) + 1;
       try { fn(); } finally { this._keeping--; }
@@ -415,12 +423,23 @@
         }
       }
       if (at) this.host.scrollTop = at;
+      // (what is moved in the page loses the keyboard: typing goes on where it was. Not a phone's keyboard, which is out of the way now)
+      if (had !== document.activeElement && this.host.contains(had) && had.getClientRects().length && U.byKeys() && !U.isPhone()) had.focus({ preventScroll: true });
     }
 
     /* The bar between parts i - 1 and i of a split. At phone width every
        split is a column, so the bar reads its way from the page. */
     _sash(split, i) {
-      const s = el('div', { class: `pl-dk-sash is-${split.dir}`, role: 'separator', tabindex: '0', 'aria-orientation': split.dir === 'row' ? 'vertical' : 'horizontal', 'aria-label': 'Resize (a double click makes the two sides equal)' });
+      const s = el('div', { class: `pl-dk-sash is-${split.dir}`, role: 'separator', tabindex: '0', 'aria-orientation': split.dir === 'row' ? 'vertical' : 'horizontal',
+        'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-description': 'The arrow keys move it, Enter makes its two sides equal' });
+      // for the ear: the windows it lies between, and the part of their room that the first one has
+      s._tell = () => {
+        const name = (n) => { const t = n && firstGroup(n).active; return t ? t.title : 'an empty group'; };
+        const a = split.sizes[i - 1], b = split.sizes[i], part = String(Math.round((100 * a) / (a + b || 1)));
+        s.setAttribute('aria-label', `Divider, ${name(split.children[i - 1])} and ${name(split.children[i])}`);
+        s.setAttribute('aria-valuenow', part);
+        s.setAttribute('aria-valuetext', `${part} %`);
+      };
       const across = () => getComputedStyle(split.el).flexDirection.startsWith('row');
       const px = (n, row) => { const r = n.el.getBoundingClientRect(); return row ? r.width : r.height; };
       const set = (wa, wb) => {
@@ -428,6 +447,7 @@
         split.sizes[i] = wb;
         split.children[i - 1].el.style.flex = `${wa} 1 0`;
         split.children[i].el.style.flex = `${wb} 1 0`;
+        s._tell();
       };
       // part i - 1 made d px bigger (part i smaller), neither below MIN
       const resize = (pa, pb, d) => {
@@ -482,6 +502,7 @@
       });
       s.addEventListener('dblclick', even);
       s.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); even(); return; }
         const row = across();
         const back = row ? 'ArrowLeft' : 'ArrowUp', fwd = row ? 'ArrowRight' : 'ArrowDown';
         if (ev.key !== back && ev.key !== fwd) return;

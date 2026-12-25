@@ -158,7 +158,7 @@
   /* A stored figure on a canvas the width of its place (at most its own),
      drawn again when that changes. */
   function figureCanvas(fig) {
-    const canvas = el('canvas', { class: 'pl-doc-fig', role: 'img', 'aria-label': fig.name || `Figure ${fig.number}` });
+    const canvas = el('canvas', { class: 'pl-doc-fig', role: 'img', 'aria-label': [`${fig.name || `Figure ${fig.number}`}.`, ...PL.figureWords(fig).parts].join(' ') });
     const box = el('div', { class: 'pl-doc-figbox', style: { maxWidth: `${Math.round(fig.width) || 560}px` } }, canvas);
     // an app's components are HTML over the canvas, as in a figure window (pylab-ui.js); here only to be looked at
     let layer = null;
@@ -240,7 +240,7 @@
   class HelpView {
     constructor(app) {
       this.app = app;
-      this.el = el('div', { class: 'pl-help' });
+      this.el = el('div', { class: 'pl-help', tabindex: '-1' });
       // a function named in a help text, or in its See also line: its help here
       this.el.addEventListener('click', (ev) => {
         const a = ev.target.closest('[data-help]');
@@ -308,7 +308,7 @@
       if (!items.length) return;
       const sum = (n) => (sums && sums[n]) || '';
       this.list = U.suggest(items.slice(0, 200), (n) => el('div', { title: sum(n) }, el('span', { class: 'n' }, n), el('span', { class: 's' }, sum(n))),
-        (n) => this.openFound(n), 'is-help');
+        (n) => this.openFound(n), { cls: 'is-help', field: this.findInput, says: (n) => (sum(n) ? `${n}: ${sum(n)}` : n) });
       const box = this.list.box;
       const r = this.findBox.getBoundingClientRect();
       box.style.left = `${Math.max(4, Math.min(r.left, window.innerWidth - 470))}px`;
@@ -323,10 +323,22 @@
     }
 
     openFound(name) {
-      this.closeList();
+      const list = this.list;
       this.findInput.value = '';
-      this.findInput.blur();
+      this.keys = 'head';
       this.show(name);
+      // The list goes and the page comes in one go, and the keyboard from the one into the other: with the field given up or the
+      // list closed before that, a screen reader would begin with the document's name, or say the empty field. (Only for a page
+      // that takes its time the list is closed first.)
+      setTimeout(() => { if (list && this.list === list) this.closeList(); }, 250);
+    }
+
+    /* The keyboard into the page shown, at its heading: a screen reader reads on from there. */
+    async takeKeys() {
+      let at = null;
+      while (at !== this.shown) { at = this.shown; await at; }      // (the page asked for last)
+      const h = this.el.querySelector('h2');
+      if (h) { h.tabIndex = -1; h.focus({ preventScroll: true, focusVisible: false }); }
     }
 
     /* The list of all functions, or a function's help, as a new view: the view shown keeps how far it was
@@ -357,12 +369,23 @@
       return this.render(this.hist[to]);
     }
 
-    async render(entry) {
-      const seq = ++this.seq;
-      const parts = entry.name == null ? await this.homeParts() : await this.pageParts(entry.name);
+    render(entry) { this.shown = this._render(entry); return this.shown; }
+
+    async _render(entry) {
+      const seq = ++this.seq, home = entry.name == null;
+      const parts = home ? await this.homeParts() : await this.pageParts(entry.name);
       if (seq !== this.seq) return;          // another view was asked for meanwhile
       this.closeList();
-      this.el.replaceChildren(this.navRow(entry.name == null), ...parts);
+      // The row over the page stays, and the keyboard with a button of it that was pressed. From the search, from a link (which
+      // is gone with its page) and from a button that has nothing more to do, it goes to the new page's heading.
+      const a = document.activeElement, nav = this.navRow(home);
+      const go = this.keys === 'head' || (this.el.contains(a) && (!nav.contains(a) || a.disabled));
+      this.keys = '';
+      while (nav.nextSibling) nav.nextSibling.remove();
+      this.el.append(...parts);
+      U.say(home ? 'Help: all functions' : `Help: ${entry.name}`);
+      const h = this.el.querySelector('h2');
+      if (go && h) { h.tabIndex = -1; h.focus({ preventScroll: true, focusVisible: false }); }
       // where it was left; again once its figures have been drawn to their heights
       const at = entry.scroll || 0;
       this.el.scrollTop = at;
@@ -372,11 +395,18 @@
     /* Back and Forward through the views visited, the list of all functions, and the search field, at the top of
        every view, as the address bar is drawn over the desktop. */
     navRow(onHome) {
-      return el('div', { class: 'pl-helpnav' },
-        U.iconBtn('back', 'Back', () => this.back(), { disabled: this.pos <= 0 }),
-        U.iconBtn('fwd', 'Forward', () => this.forward(), { disabled: this.pos >= this.hist.length - 1 }),
-        U.iconBtn('home', 'All functions', () => this.home(), { disabled: onHome }),
-        this.findBox);
+      if (!this.nav) {
+        const btn = (icon, title, fn) => U.iconBtn(icon, title, fn);
+        this.toBack = btn('back', 'Back', () => this.back());
+        this.toFwd = btn('fwd', 'Forward', () => this.forward());
+        this.toHome = btn('home', 'All functions', () => this.home());
+        this.nav = el('div', { class: 'pl-helpnav' }, this.toBack, this.toFwd, this.toHome, this.findBox);
+        this.el.replaceChildren(this.nav);
+      }
+      this.toBack.disabled = this.pos <= 0;
+      this.toFwd.disabled = this.pos >= this.hist.length - 1;
+      this.toHome.disabled = onHome;
+      return this.nav;
     }
 
     async homeParts() {
@@ -435,6 +465,12 @@
             el('code', null, 'examples/wavelab.m'), ' is one.')),
         el('h3', null, 'Keys'),
         keysTable(k),
+        el('h3', null, 'With the keyboard alone, and with a screen reader'),
+        el('ul', null,
+          el('li', null, 'F6 goes from window to window, and Shift+F6 back: the toolstrip, each group of tabs, and the figures; first to what has just opened, such as a figure or a page of Help. ', el('code', null, `${k}0`), ' goes to the Command Window from anywhere, and ', el('code', null, `${k}Shift+0`), ' to the Editor. In a row of tabs Left and Right go through the tabs, and Delete closes one.'),
+          el('li', null, 'In the Workspace, the Current Folder and the Command History, Up, Down, Home and End choose, and Enter opens or runs. The context menu key, or Shift+F10, has the rest', U.isMac ? ' (on a Mac Control+Return, or VoiceOver’s own menu command)' : '', '. ', el('code', null, U.isMac ? '⌥↑' : 'Alt+Up'), ' goes out of a folder.'),
+          el('li', null, 'In the Editor Tab indents: press Escape first, and Tab goes on in the page. The same goes for a line begun in the Command Window, where Tab completes a name.'),
+          el('li', null, 'When a command has ended, a screen reader is told what it wrote, what it drew, and that the prompt is back. A figure is told in words: its axes, and of each line where it begins and ends, its lowest and its highest; F6 goes to its window, where all of it is read, and Shift+Tab from there to its tools and menus. In the Editor the message, the breakpoint or the pause at a line is said as the cursor comes to it.')),
         el('h3', null, 'The language here'),
         el('ul', null,
           el('li', null, 'Scripts, functions with local and nested functions, anonymous functions and handles, cell arrays, structs and struct arrays, string arrays, integer and single types, logical indexing, ', el('code', null, 'end'), ' in indices, implicit expansion, comma-separated lists, varargin and varargout, global and persistent variables, try/catch with error identifiers, arguments blocks (sizes, classes, validators and name-value arguments), classes of your own (classdef files: handle and value classes, events, enumerations), packages (+folders) and import, ', el('code', null, 'containers.Map'), ' and ', el('code', null, 'dictionary'), '.'),
@@ -553,18 +589,18 @@
   function keysTable(k) {
     const rows = [
       ['Enter', 'run the command (or go on to another line in an open block)'], ['Shift+Enter', 'a new line in the Command Window'],
-      ['Up / Down', 'earlier commands'], ['Tab', 'complete a name (in the Editor: after the start of a name; Ctrl+Space anywhere)'], ['F1', 'Help on the name at the cursor'],
+      ['Up / Down', 'earlier commands'], ['Tab', 'complete a name (in the Editor: after the start of a name; Ctrl+Space anywhere)'], ['F1', 'Help on the name at the cursor, or on the function whose inputs are being typed'],
       ['Ctrl+C', 'stop the running program'], ['Escape', 'clear the command line'], ['Ctrl+Shift+Space', 'how the function at the cursor is called'],
       ['F5', 'run the file (Continue when stopped)'], [`${k}Enter`, 'run the section'], ['F9', 'run the selection (in the Command Window’s output too)'], [`${k}S`, 'save'], [`${k}P`, 'print the window in use'],
       ['F12', 'breakpoint on or off'], ['F10 / F11 / Shift+F11', 'step, step in, step out'], [`${k}/`, 'comment lines out or in'],
       [`${k}I`, 'indent the selection by its blocks'], [`${k}F`, 'find and replace'], ['F3 / Shift+F3', 'the next match of what is looked for, the one before'], [`${k}G`, 'go to a line'],
       [`${k}D`, 'go to where the name at the cursor is defined'], ['F8 / Shift+F8', 'the next message of the code checker, the one before'], ['Alt+Enter', 'put right what the message at the cursor is about'],
       [U.isMac ? '⇧⌘F' : 'Ctrl+Shift+F', 'find a text in the files of the folder'], ['F2', 'in the Variables view: change the cell; in the Current Folder: rename'],
-      [`${k}0`, 'the Command Window'], [`${k}Shift+0`, 'the Editor'],
+      [`${k}0`, 'the Command Window'], [`${k}Shift+0`, 'the Editor'], ['F6 / Shift+F6', 'the next window, the one before'], ['Escape, then Tab', 'out of the Editor'],
     ];
-    const t = el('table', { class: 'pl-table', style: { maxWidth: '640px' } });
+    const t = el('table', { class: 'pl-table', 'aria-label': 'Keys', style: { maxWidth: '640px' } });
     const b = el('tbody');
-    for (const [a, d] of rows) b.append(el('tr', null, el('td', { class: 'pl-mono', style: { width: '38%' } }, a), el('td', { style: { whiteSpace: 'normal' } }, d)));
+    for (const [a, d] of rows) b.append(el('tr', null, el('td', { role: 'rowheader', class: 'pl-mono', style: { width: '38%' } }, a), el('td', { style: { whiteSpace: 'normal' } }, d)));
     t.append(b);
     return t;
   }

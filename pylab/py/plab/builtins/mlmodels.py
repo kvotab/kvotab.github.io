@@ -1523,7 +1523,7 @@ class ConfusionChart(Obj):
         return C
 
     def draw(self):
-        from ..graphics_base import Patch, Text
+        from ..graphics_base import Patch, Text, in_words
         ax = self.ax
         for h in self.parts:
             if h.valid:
@@ -1576,6 +1576,9 @@ class ConfusionChart(Obj):
                 T.props['HorizontalAlignment'] = 'center'
                 T.props['Color'] = (1.0, 1.0, 1.0) if light else (0.1, 0.1, 0.1)
                 self.parts.append(T)
+        # told cell by cell; what stands beside the cells (the summaries) stays told as texts
+        in_words(P, {'kind': 'confusion', 'c': np.asarray(V, float), 'cols': [str(s) for s in self.labels], 'rows': [str(s) for s in self.labels]},
+                 *[T for T in self.parts[1:] if max(T.props['Position'].reshape(-1)[:2]) <= k])
         ax.set_value('XLim', np.array([[0.5, k + 0.5 + (1.2 if rowsum else 0)]]))
         ax.set_value('YLim', np.array([[0.5, k + 0.5 + (1.2 if colsum else 0)]]))
         ax.set_value('YDir', Char.of('reverse'))

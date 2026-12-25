@@ -1,0 +1,154 @@
+# the desktop has come: what is ready, and where the keyboard is
+quiet 0.6
+wait 15
+key ctrl+0
+wait 1
+# a result, one that is not shown, an error, a warning
+type A = magic(3)
+key Return
+wait 1
+type b = 2;
+key Return
+wait 1
+type undefined_thing(2)
+key Return
+wait 2
+type warning('Too small'); x = 7
+key Return
+wait 1
+# the command before that, again
+key Up
+key Escape
+# a program that asks
+type n = input('How many? ')
+key Return
+wait 1
+type 4
+key Return
+wait 1
+# round the windows, and back by one
+key F6
+key F6
+key F6
+key F6
+key F6
+key F6
+key shift+F6
+# the variables, by the arrows; one opened, its cells, some chosen
+key ctrl+0
+wait 1
+type clear; A = magic(4); name = 'Alma';
+key Return
+wait 1
+key F6
+key Down
+key Down
+key Home
+key Return
+wait 2
+key Down
+key Right
+key shift+Right
+key shift+Down
+key Escape
+# a figure: in a line, the whole of it, and back
+key ctrl+0
+wait 1
+type close all; plot(0:0.1:6, sin(0:0.1:6)); title('Waves'); xlabel('time (s)'); legend('height')
+key Return
+wait 2
+key F6
+wait 2
+key shift+Tab
+key ctrl+0
+wait 1
+type close all; pie([1 2 3], {'tea', 'milk', 'water'})
+key Return
+wait 2
+# a box with a question, a box with fields, a box with a list
+key ctrl+0
+wait 1
+type a = questdlg('Go on with it?', 'Ask', 'Yes', 'No', 'Yes')
+key Return
+wait 2
+key Tab
+key Return
+wait 1
+key ctrl+0
+wait 1
+type c = inputdlg({'Name', 'Age'}, 'Who');
+key Return
+wait 2
+key Tab
+key Escape
+wait 1
+key ctrl+0
+wait 1
+type k = listdlg('ListString', {'red', 'green', 'blue'});
+key Return
+wait 2
+key Down
+key Escape
+wait 1
+# an app's window: a field, a slider, a drop-down
+key ctrl+0
+wait 1
+type g = uifigure('Name', 'Pump'); uilabel(g, 'Text', 'Flow', 'Position', [20 300 60 22]); uieditfield(g, 'numeric', 'Value', 3, 'Position', [90 300 80 22]); uislider(g, 'Position', [40 240 200 3]); uidropdown(g, 'Items', {'slow', 'fast'}, 'Position', [90 160 80 22]);
+key Return
+wait 3
+key F6
+wait 1
+key Tab
+key Tab
+key Right
+key Tab
+key ctrl+0
+wait 1
+type close all force
+key Return
+wait 1
+# completion, how a function is called, and Help on it
+key ctrl+0
+wait 1
+type lins
+key Tab
+key Down
+key Return
+type (1, 5,
+wait 1
+key F1
+wait 3
+key ctrl+0
+wait 1
+key Escape
+key Escape
+# the Editor: a program written, a breakpoint, step by step
+key ctrl+0
+wait 1
+type edit tour.m
+key Return
+wait 2
+type t = 1;
+key Return
+type t = t + 1;
+key Return
+type disp(t)
+key ctrl+s
+wait 2
+key ctrl+0
+wait 1
+type dbstop in tour at 2; tour
+key Return
+wait 2
+type t
+key Return
+wait 1
+type dbstep
+key Return
+wait 1
+type dbcont
+key Return
+wait 1
+type dbclear all; delete tour.m
+key Return
+wait 1

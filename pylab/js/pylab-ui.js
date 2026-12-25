@@ -17,6 +17,11 @@
      tool     a toolbar tool pressed
      key      a key in the figure or a control (with the program's names)
    The figure window (pylab-figure.js) adds the mouse, close and resize.
+
+   To a screen reader a field, a slider or a list has the name of the text
+   beside it or over it (FigureUI.tell), a knob is a slider that the arrow
+   keys turn, a gauge and a lamp are pictures with a text, and what a text
+   comes to just after a press is said.
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -62,6 +67,36 @@
     const f = document.createDocumentFragment();
     for (const k of kids) f.append(k);
     node.replaceChildren(f);
+  }
+
+  const short = (v) => String(Number(Number(v).toPrecision(4)));
+  // a number as the engine sends it: an infinite one comes as text
+  const num = (v) => (v === 'Inf' ? Infinity : v === '-Inf' ? -Infinity : Number(v));
+
+  /* A lamp's colour, by the nearest of these. */
+  const COLOR_NAMES = { red: [1, 0, 0], green: [0, 1, 0], 'dark green': [0, 0.5, 0], blue: [0, 0, 1], yellow: [1, 1, 0], orange: [1, 0.55, 0], cyan: [0, 1, 1], magenta: [1, 0, 1], white: [1, 1, 1], grey: [0.6, 0.6, 0.6], 'dark grey': [0.3, 0.3, 0.3], black: [0, 0, 0] };
+  function colorName(c) {
+    if (!Array.isArray(c)) return 'green';
+    const far = ([, k]) => (k[0] - c[0]) ** 2 + (k[1] - c[1]) ** 2 + (k[2] - c[2]) ** 2;
+    return Object.entries(COLOR_NAMES).sort((a, b) => far(a) - far(b))[0][0];
+  }
+
+  /* The text that names a control for one who sees it: the nearest at its left on the same height, else the one just over
+     it with no other control between them, among the texts of the same panel. (Numbers beside a slider are its ends, not
+     its name.) texts, controls: { host, r }, the panel and the place of each; the answer is one of the texts, or null. */
+  function besideOrOver(e, texts, controls) {
+    const r = e.getBoundingClientRect(), host = e.parentNode;
+    const between = (a) => controls.some((x) => x.host === host && x.r.top > a.top && x.r.bottom <= r.top + 6 && Math.min(x.r.right, r.right) > Math.max(x.r.left, r.left));
+    let best = null, least = Infinity;
+    for (const one of texts) {
+      const { t, host: h, r: a } = one;
+      if (h !== host || /^[-+\d.,\s%]*$/.test(t)) continue;
+      const beside = a.right <= r.left + 6 && Math.min(a.bottom, r.bottom) - Math.max(a.top, r.top) > 0.4 * Math.min(a.height, r.height);
+      const over = a.bottom <= r.top + 6 && Math.min(a.right, r.right) > Math.max(a.left, r.left);
+      const far = beside ? r.left - a.right : over ? 12 + r.top - a.bottom : Infinity;
+      if (far < least && far < (beside ? 250 : 60) && (beside || !between(a))) { least = far; best = one; }
+    }
+    return best;
   }
 
   const iconCache = new Map();
@@ -180,18 +215,19 @@
     stack: [],          // { el, of } from the first level down
     owner: null,
 
-    open(items, x, y, owner, of) {
+    open(items, x, y, owner, of, name) {
       this.close();
       this.owner = owner;
-      this.push(items, x, y, 0, of);
+      this.from = document.activeElement;
+      this.push(items, x, y, 0, of, name);
       document.addEventListener('pointerdown', this.away, true);
       document.addEventListener('keydown', this.key, true);
       this.stack[0]?.el.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
     },
 
-    push(items, x, y, level, of) {
+    push(items, x, y, level, of, name) {
       this.trim(level);
-      const m = el('div', { class: 'pl-menu pl-figpopup', role: 'menu' });
+      const m = el('div', { class: 'pl-menu pl-figpopup', role: 'menu', 'aria-label': name || 'Actions' });
       this.fill(m, items, level);
       document.body.append(m);
       const r = m.getBoundingClientRect();
@@ -207,8 +243,8 @@
         if (!it.visible) continue;
         if (it.sep && m.childElementCount) m.append(el('hr'));
         const kids = (it.items || []).some((k) => k.visible);
-        const b = el('button', { type: 'button', role: 'menuitem', disabled: !it.enable, 'aria-haspopup': kids ? 'menu' : null, 'aria-checked': it.checked ? 'true' : null },
-          el('span', { class: 'chk' }, it.checked ? '✓' : ''), el('span', { class: 'lbl' }, label(it.label)),
+        const b = el('button', { type: 'button', role: it.checked ? 'menuitemcheckbox' : 'menuitem', disabled: !it.enable, 'aria-haspopup': kids ? 'menu' : null, 'aria-checked': it.checked ? 'true' : null },
+          el('span', { class: 'chk', 'aria-hidden': 'true' }, it.checked ? '✓' : ''), el('span', { class: 'lbl' }, label(it.label)),
           it.accel ? el('span', { class: 'kbd' }, accelText(it.accel)) : null, kids ? el('span', { class: 'sub', 'aria-hidden': 'true' }, '›') : null);
         b.dataset.id = String(it.id);
         b.addEventListener('pointerenter', () => { if (kids) this.sub(it, b, level, false); else this.trim(level + 1); });
@@ -228,7 +264,7 @@
       if (next && next.of === it.id) { if (focus) next.el.querySelector('button:not(:disabled)')?.focus(); return; }
       if (it.cb && this.owner) this.owner.opened(it);
       const r = b.getBoundingClientRect();
-      const m = this.push(it.items, r.right - 3, r.top - 5, level + 1, it.id);
+      const m = this.push(it.items, r.right - 3, r.top - 5, level + 1, it.id, label(it.label));
       if (focus) m.querySelector('button:not(:disabled)')?.focus();
     },
 
@@ -236,13 +272,16 @@
       while (this.stack.length > level) this.stack.pop().el.remove();
     },
 
-    close() {
-      const owner = this.owner;
+    // back: given up by the keys, which are then where they were
+    close(back) {
+      const owner = this.owner, from = (owner && owner.bar && owner.fig.menubar.querySelector('.is-open')) || this.from;
       this.trim(0);
       this.owner = null;
       document.removeEventListener('pointerdown', this.away, true);
       document.removeEventListener('keydown', this.key, true);
       if (owner && owner.closed) owner.closed();
+      if (back && from && from.isConnected && from !== document.body) from.focus({ preventScroll: true, focusVisible: true });
+      this.from = null;
     },
 
     /* The owner's menus changed while open (a Callback set Checked, say): the
@@ -270,7 +309,7 @@
         const of = st[level].of;
         menus.trim(level);
         st[level - 1].el.querySelector(`button[data-id="${of}"]`)?.focus();
-      } else if (ev.key === 'Escape') { stop(); menus.close(); }
+      } else if (ev.key === 'Escape') { stop(); menus.close(true); }
       else if (ev.key === 'ArrowDown') { stop(); (items[i + 1] || items[0])?.focus(); }
       else if (ev.key === 'ArrowUp') { stop(); (items[i - 1] || items[items.length - 1])?.focus(); }
       else if (ev.key === 'ArrowRight') {
@@ -281,7 +320,8 @@
         stop();
         if (level > 0) { const of = st[level].of; menus.trim(level); st[level - 1].el.querySelector(`button[data-id="${of}"]`)?.focus(); }
         else if (menus.owner && menus.owner.step) menus.owner.step(-1);
-      } else if (ev.key === 'Tab') { stop(); menus.close(); }
+      } else if (ev.key === 'Home' || ev.key === 'End') { stop(); items[ev.key === 'Home' ? 0 : items.length - 1]?.focus(); }
+      else if (ev.key === 'Tab') { stop(); menus.close(true); }
     },
   };
 
@@ -289,16 +329,51 @@
   class FigureUI {
     constructor(win) {
       this.win = win;
-      this.menubar = el('div', { class: 'pl-figmenubar', role: 'menubar', hidden: true });
+      this.menubar = el('div', { class: 'pl-figmenubar', role: 'menubar', 'aria-label': 'The program’s menus', hidden: true });
+      // (one stop for Tab; Left and Right go along it, Down opens)
+      this.menubar.addEventListener('keydown', (ev) => {
+        const all = [...this.menubar.querySelectorAll('button:not(:disabled)')], i = all.indexOf(ev.target), n = all.length;
+        if (i < 0 || menus.stack.length) return;
+        const to = { ArrowRight: all[(i + 1) % n], ArrowLeft: all[(i + n - 1) % n], Home: all[0], End: all[n - 1] }[ev.key];
+        if (to) { ev.preventDefault(); ev.stopPropagation(); for (const b of all) b.tabIndex = b === to ? 0 : -1; to.focus({ focusVisible: true }); }
+        else if (ev.key === 'ArrowDown') { ev.preventDefault(); ev.stopPropagation(); ev.target.click(); }
+      });
       this.toolbars = el('div', { class: 'pl-uitoolbars', hidden: true });
       this.layer = el('div', { class: 'pl-uilayer' });
       this.ctl = new Map();          // control id -> { el, kind, c, body?, tabs? }
       this.topOpen = null;
       this._mbKey = '';
       this._tbKey = '';
+      this.used = -1e9;              // when a control or a menu was last used
     }
 
-    ui(ev) { this.win.mgr.ui(ev); }
+    ui(ev) { if (ev.type !== 'key') this.used = performance.now(); this.win.mgr.ui(ev); }
+
+    /* For a screen reader: a control without a text of its own takes the name of the text beside it, or over it, as it
+       does for one who sees them; a dialog is described by its other texts, whose ids are the answer. */
+    tell() {
+      const texts = [], fields = [], controls = [];
+      for (const rec of this.ctl.values()) {
+        const c = rec.c, kind = c.type === 'uicontrol' ? c.style : c.type === 'uicomp' ? c.kind : c.type;
+        if (!rec.el.isConnected || !c.visible) continue;
+        const at = { host: rec.el.parentNode, r: rec.el.getBoundingClientRect() };
+        if (kind === 'text' || kind === 'label') { const t = rec.text.textContent.replace(/\s+/g, ' ').trim(); if (t) texts.push({ t, rec, ...at }); continue; }
+        controls.push(at);
+        if (rec.field) fields.push(rec);
+      }
+      for (const rec of fields) {
+        const by = besideOrOver(rec.el, texts, controls), name = by ? by.t.replace(/\s*:$/, '') : '', tip = rec.c.tip || '';
+        if (by) by.names = true;
+        rec.name = name || tip;
+        if (rec.says) rec.says(); else if (rec.name) rec.field.setAttribute('aria-label', rec.name); else rec.field.removeAttribute('aria-label');
+        if (name && tip && tip !== name) rec.field.setAttribute('aria-description', tip); else rec.field.removeAttribute('aria-description');
+      }
+      if (!this.fig.dialog) return '';
+      return texts.filter((x) => !x.names).map((x) => { x.rec.el.id = `pl-ui-${x.rec.c.id}`; return x.rec.el.id; }).join(' ');
+    }
+
+    // a text that a program changes just after something was used is its answer
+    answer(text) { if (text && text.trim() && performance.now() - this.used < 2000 && this.win.el.contains(document.activeElement)) U.say(text); }
 
     update(fig) {
       this.fig = fig;
@@ -328,7 +403,7 @@
       if (key === this._mbKey) return;
       this._mbKey = key;
       this.menubar.replaceChildren(...vis.map((m) => {
-        const b = el('button', { type: 'button', class: 'pl-figmenu-top', role: 'menuitem', disabled: !m.enable, 'aria-haspopup': 'menu' }, label(m.label));
+        const b = el('button', { type: 'button', class: 'pl-figmenu-top', role: 'menuitem', disabled: !m.enable, 'aria-haspopup': 'menu', tabindex: m === vis.find((x) => x.enable) ? '0' : '-1' }, label(m.label));
         b.dataset.id = String(m.id);
         b.addEventListener('click', () => this.openTop(m.id));
         b.addEventListener('pointerenter', () => { if (menus.owner && menus.owner.fig === this && menus.owner.bar && this.topOpen !== m.id) this.openTop(m.id); });
@@ -340,7 +415,7 @@
       return {
         fig: this,
         bar,
-        pick: (it) => { this.win.el.focus({ preventScroll: true }); this.ui({ type: 'menu', id: it.id }); },
+        pick: (it) => { this.win.takeKeys(); this.ui({ type: 'menu', id: it.id }); },
         opened: (it) => this.ui({ type: 'menuopen', id: it.id }),
         closed: () => { this.topOpen = null; for (const b of this.menubar.children) b.classList.remove('is-open'); },
         holds: (t) => bar && this.menubar.contains(t),
@@ -362,7 +437,7 @@
       if (!kids) { menus.close(); this.ui({ type: 'menu', id }); return; }
       if (m.cb) this.ui({ type: 'menuopen', id });
       const r = b.getBoundingClientRect();
-      menus.open(m.items, r.left, r.bottom + 1, this.menuOwner(true), id);
+      menus.open(m.items, r.left, r.bottom + 1, this.menuOwner(true), id, label(m.label));
       this.topOpen = id;
       for (const x of this.menubar.children) x.classList.toggle('is-open', x === b);
     }
@@ -548,12 +623,13 @@
           break;
         case 'uitabgroup': {
           rec.strip = el('div', { class: 'strip', role: 'tablist' });
+          U.tabKeys(rec.strip, { along: (tab) => tab.click() });
           rec.bodies = el('div', { class: 'bodies' });
           rec.tabs = new Map();
           rec.tabBody = (id) => {
             let t = rec.tabs.get(id);
             if (!t) {
-              t = { body: el('div', { class: 'pl-uibody pl-uitabbody', role: 'tabpanel' }) };
+              t = { body: el('div', { class: 'pl-uibody pl-uitabbody', role: 'tabpanel', id: `pl-uitab-${id}`, 'aria-labelledby': `pl-uitab-${id}-t` }) };
               rec.tabs.set(id, t);
               rec.bodies.append(t.body);
             }
@@ -563,13 +639,15 @@
           break;
         }
         case 'uitable':
-          e = el('div', { class: 'pl-uictl pl-uitable', tabindex: '-1' });
+          e = rec.field = el('div', { class: 'pl-uictl pl-uitable', tabindex: '-1' });
+          rec.says = () => { const t = e.querySelector('table'); if (t) t.setAttribute('aria-label', rec.name || 'Table'); };
           e.addEventListener('scroll', () => this.rowNames(rec), { passive: true });
           new ResizeObserver(() => this.rowNames(rec)).observe(e);
           break;
         default:
           e = el('div', { class: 'pl-uictl' });
       }
+      if (['edit', 'slider', 'listbox', 'popupmenu'].includes(c.style)) rec.field = rec.input;
       e.dataset.id = String(c.id);
       e.addEventListener('contextmenu', ctx);
       rec.el = e;
@@ -632,6 +710,7 @@
         case 'text': {
           const key = lines.join('\n');
           if (key !== rec.textKey) {
+            if (rec.textKey !== undefined && c.visible) this.answer(lines.join(' '));
             rec.textKey = key;
             setKids(rec.text, lines.map((l) => el('div', null, l || ' ')));
           }
@@ -669,6 +748,8 @@
         case 'uibuttongroup': {
           setText(rec.title, c.title || '');
           rec.title.hidden = !c.title;
+          if (c.title) e.setAttribute('aria-label', c.title); else e.removeAttribute('aria-label');
+          e.setAttribute('role', style === 'uibuttongroup' ? 'radiogroup' : 'group');
           rec.title.style.color = color(c.fg, '#000');
           rec.title.style.background = color(c.bg, '#f0f0f0');      // the title cuts the border line
           e.style.fontSize = `${fontPx(c)}px`;
@@ -684,7 +765,7 @@
           if (key !== rec.stripKey) {
             rec.stripKey = key;
             rec.strip.replaceChildren(...c.tabs.map((t) => {
-              const b = el('button', { type: 'button', role: 'tab', title: t.tip || null }, t.title);
+              const b = el('button', { type: 'button', role: 'tab', id: `pl-uitab-${t.id}-t`, 'aria-controls': `pl-uitab-${t.id}`, title: t.tip || null }, t.title);
               b.dataset.tab = String(t.id);
               b.addEventListener('click', () => {
                 if (rec.selected === t.id) return;
@@ -771,7 +852,7 @@
           const up = el('button', { type: 'button', tabindex: '-1', 'aria-label': 'Up' }, '▴');
           const down = el('button', { type: 'button', tabindex: '-1', 'aria-label': 'Down' }, '▾');
           e = box('spin', rec.input, el('span', { class: 'arrows' }, up, down));
-          const clamp = (x) => { const [lo, hi] = rec.c.limits || [-Infinity, Infinity]; return Math.min(Math.max(x, lo), hi); };
+          const clamp = (x) => { const [lo, hi] = (rec.c.limits || ['-Inf', 'Inf']).map(num); return Math.min(Math.max(x, lo), hi); };
           const step = (d) => send({ action: 'value', value: clamp((rec.c.value ?? 0) + d * (rec.c.step || 1)) });
           up.addEventListener('click', () => step(1));
           down.addEventListener('click', () => step(-1));
@@ -827,7 +908,9 @@
           });
           break;
         case 'switch': {
-          rec.track = el('button', { type: 'button', class: 'track', role: 'switch' }, el('span', { class: 'thumb' }));
+          rec.track = rec.field = el('button', { type: 'button', class: 'track', role: 'switch' }, el('span', { class: 'thumb' }));
+          // (its two words are beside it; which one it stands at)
+          rec.says = () => rec.track.setAttribute('aria-label', [rec.name, (rec.c.items || ['Off', 'On'])[(rec.c.selected || [0])[0] || 0]].filter(Boolean).join(': '));
           rec.off = el('span', { class: 'lab off' });
           rec.on = el('span', { class: 'lab on' });
           e = box('switch', rec.off, rec.track, rec.on);
@@ -836,7 +919,7 @@
         }
         case 'slider': {
           rec.input = el('input', { type: 'range' });
-          rec.ticks = el('div', { class: 'ticks' });
+          rec.ticks = el('div', { class: 'ticks', 'aria-hidden': 'true' });      // (the slider tells its value and its limits)
           e = box('slider', rec.input, rec.ticks);
           rec.input.addEventListener('input', () => changing(Number(rec.input.value)));
           rec.input.addEventListener('change', () => send({ action: 'value', value: Number(rec.input.value) }));
@@ -845,9 +928,32 @@
         case 'knob':
         case 'discreteknob':
         case 'gauge': {
-          rec.svg = svgEl('svg', {});
+          rec.svg = rec.field = svgEl('svg', {});
           e = box(k === 'gauge' ? 'gauge' : 'knob', rec.svg);
-          if (k !== 'gauge') {
+          if (k === 'gauge') {
+            rec.svg.setAttribute('role', 'img');
+            rec.says = () => { const [lo, hi] = rec.c.limits || [0, 100]; rec.svg.setAttribute('aria-label', `${rec.name || 'Gauge'}: ${short(rec.c.value ?? lo)}, on a scale from ${short(lo)} to ${short(hi)}`); };
+          } else {
+            const set = (a) => { for (const [n, v] of Object.entries(a)) rec.svg.setAttribute(n, String(v)); };
+            set({ role: 'slider', tabindex: 0 });
+            rec.says = () => {
+              const items = rec.c.items || [], [lo, hi] = k === 'discreteknob' ? [0, Math.max(0, items.length - 1)] : rec.c.limits || [0, 100];
+              const v = k === 'discreteknob' ? (rec.c.selected || [0])[0] || 0 : rec.c.value ?? lo;
+              set({ 'aria-label': rec.name || 'Knob', 'aria-valuemin': lo, 'aria-valuemax': hi, 'aria-valuenow': v, 'aria-valuetext': k === 'discreteknob' ? items[v] ?? '' : short(v), 'aria-disabled': rec.c.enable !== 'on' });
+            };
+            // the arrows turn it by a hundredth of its range, Page Up and Page Down by a tenth; one with places, a place at a time
+            rec.svg.addEventListener('keydown', (ev) => {
+              const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, PageUp: 10, PageDown: -10, Home: -1e9, End: 1e9 }[ev.key];
+              if (!by || rec.c.enable !== 'on' || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+              ev.preventDefault();
+              ev.stopPropagation();
+              const n = (rec.c.items || []).length, [lo, hi] = k === 'discreteknob' ? [0, n - 1] : rec.c.limits || [0, 100];
+              const was = rec.asked ?? (k === 'discreteknob' ? (rec.c.selected || [0])[0] || 0 : rec.c.value ?? lo);
+              const v = Math.min(hi, Math.max(lo, k === 'discreteknob' ? was + Math.sign(by) * (Math.abs(by) > 10 ? n : 1) : was + by * (hi - lo) / 100));
+              if (v === was) return;
+              rec.asked = v;
+              send({ action: 'value', value: v });
+            });
             const valueAt = (ev) => {
               const r = rec.svg.getBoundingClientRect();
               const a = Math.atan2(r.top + r.height / 2 - ev.clientY, ev.clientX - (r.left + r.width / 2)) * 180 / Math.PI;
@@ -883,17 +989,21 @@
           break;
         }
         case 'lamp':
-          rec.dot = el('span', { class: 'dot' });
+          rec.dot = rec.field = el('span', { class: 'dot', role: 'img' });
+          rec.says = () => rec.dot.setAttribute('aria-label', `${rec.name || 'Lamp'}: ${colorName(rec.c.color)}`);
           e = box('lamp', rec.dot);
           break;
         case 'image':
           rec.img = el('img', { alt: '', draggable: 'false' });
           e = box('image', rec.img);
           rec.img.addEventListener('click', () => send({ action: 'image' }));
+          rec.img.addEventListener('keydown', (ev) => { if (rec.img.getAttribute('role') === 'button' && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); ev.stopPropagation(); send({ action: 'image' }); } });
           break;
         default:
           e = box('unknown');
       }
+      if (['editfield', 'numericeditfield', 'textarea', 'spinner', 'dropdown', 'listbox', 'slider'].includes(k)) rec.field = rec.input;
+      if (k === 'spinner') rec.input.setAttribute('role', 'spinbutton');
       e.dataset.id = String(c.id);
       rec.el = e;
       return rec;
@@ -924,6 +1034,8 @@
           break;
         case 'label':
         case 'hyperlink':
+          if (rec.shown !== undefined && rec.shown !== c.text && c.kind === 'label' && c.visible) this.answer(String(c.text ?? ''));
+          rec.shown = c.text;
           setText(rec.text, c.text);
           s.justifyContent = ha;
           s.alignItems = va;
@@ -943,7 +1055,10 @@
           break;
         }
         case 'spinner':
-          if (document.activeElement !== rec.input) rec.input.value = c.display ?? '';
+          if (document.activeElement !== rec.input || c.value !== rec.server) rec.input.value = c.display ?? '';
+          rec.server = c.value;
+          rec.input.setAttribute('aria-valuenow', String(c.value ?? 0));
+          rec.input.setAttribute('aria-valuetext', String(c.display ?? ''));
           rec.input.disabled = c.enable !== 'on';
           rec.input.style.textAlign = c.halign || 'right';
           break;
@@ -982,6 +1097,7 @@
           setText(rec.on, items[1]);
           const on = (c.selected || [0])[0] === 1;
           rec.track.setAttribute('aria-checked', String(on));
+          rec.says();
           rec.track.disabled = c.enable !== 'on';
           e.classList.toggle('is-vertical', c.orientation === 'vertical');
           e.dataset.style = c.style || 'slider';
@@ -1011,15 +1127,19 @@
         }
         case 'knob':
         case 'discreteknob':
+          rec.asked = undefined;
+          rec.says();
           this.drawDial(rec, c);
           break;
         case 'gauge':
+          rec.says();
           this.drawGauge(rec, c);
           break;
         case 'lamp': {
           // a circle the size of the box's shorter side, in its middle
           const col = color(c.color, '#0f0');
           const d = Math.max(4, Math.min(c.pos[2], c.pos[3]));
+          rec.says();
           rec.dot.style.width = rec.dot.style.height = `${d}px`;
           rec.dot.style.background = `radial-gradient(circle at 35% 30%, color-mix(in srgb, ${col} 45%, white), ${col} 60%, color-mix(in srgb, ${col} 75%, black))`;
           break;
@@ -1028,6 +1148,9 @@
           if (c.image) rec.img.src = c.image; else rec.img.removeAttribute('src');
           rec.img.style.objectFit = { fit: 'contain', fill: 'fill', none: 'none', scaledown: 'scale-down', scaleup: 'contain', stretch: 'fill' }[c.scaleMethod] || 'contain';
           rec.img.style.cursor = c.cb && c.cb.ImageClickedFcn ? 'pointer' : '';
+          rec.img.alt = c.alt || c.tip || '';
+          if (c.cb && c.cb.ImageClickedFcn) { rec.img.setAttribute('role', 'button'); rec.img.tabIndex = 0; if (!rec.img.alt) rec.img.alt = 'Picture'; }
+          else { rec.img.removeAttribute('role'); rec.img.removeAttribute('tabindex'); }
           break;
         default:
           break;
@@ -1113,7 +1236,7 @@
 
     showTab(rec, id) {
       rec.selected = id;
-      for (const b of rec.strip.children) b.setAttribute('aria-selected', String(Number(b.dataset.tab) === id));
+      for (const b of rec.strip.children) { const on = Number(b.dataset.tab) === id; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; }
       for (const [tid, t] of rec.tabs) t.body.hidden = tid !== id;
       // the canvas paints the shown tab (and draws its axes) again
       if (this.win.redrawSoon) this.win.redrawSoon();
@@ -1129,6 +1252,7 @@
       for (const r of c.data) if (r.length > ncol) ncol = r.length;
       const colName = (j) => (c.columnName === 'numbered' ? String(j + 1) : (c.columnName[j] ?? ''));
       const rowName = (i) => (c.rowName === 'numbered' ? String(i + 1) : (c.rowName[i] ?? ''));
+      const where = (i, j) => `${colName(j) || `column ${j + 1}`}, row ${rowName(i) || i + 1}`;
       const showRows = c.rowName === 'numbered' || (Array.isArray(c.rowName) && c.rowName.length);
       const showCols = c.columnName === 'numbered' || (Array.isArray(c.columnName) && c.columnName.length);
       const fmt = (v) => (typeof v === 'number' ? (Number.isInteger(v) ? String(v) : String(+v.toFixed(4))) : String(v ?? ''));
@@ -1146,13 +1270,13 @@
           const td = el('td');
           const editable = c.enable === 'on' && c.editable[j];
           if (typeof v === 'boolean') {
-            const box = el('input', { type: 'checkbox', disabled: !editable });
+            const box = el('input', { type: 'checkbox', disabled: !editable, 'aria-label': where(i, j) });
             box.checked = v;
             box.addEventListener('change', () => this.ui({ type: 'control', id: c.id, action: 'edit', row: i + 1, col: j + 1, text: box.checked ? 'true' : 'false', checked: box.checked }));
             td.append(box);
             td.className = 'is-bool';
           } else if (editable) {
-            const inp = el('input', { type: 'text', value: fmt(v), spellcheck: 'false', autocomplete: 'off' });
+            const inp = el('input', { type: 'text', value: fmt(v), spellcheck: 'false', autocomplete: 'off', 'aria-label': where(i, j) });
             let start = inp.value;
             const commit = () => { if (inp.value === start) return; start = inp.value; this.ui({ type: 'control', id: c.id, action: 'edit', row: i + 1, col: j + 1, text: inp.value }); };
             inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); commit(); } });
@@ -1173,6 +1297,7 @@
       t.style.fontSize = `${fontPx(c)}px`;
       t.style.fontFamily = family(c.fontName);
       rec.el.replaceChildren(t);
+      rec.says();
       rec.named = named;
       rec.near = [0, 0];
       requestAnimationFrame(() => this.rowNames(rec));
@@ -1268,13 +1393,49 @@
     const save = req.mode === 'save';
     const dirOnly = req.mode === 'dir';
     const pathEl = el('div', { class: 'pl-pick-path pl-mono' });
-    const list = el('div', { class: 'pl-pick-list', role: 'listbox', 'aria-multiselectable': req.multi ? 'true' : null });
+    const list = el('div', { class: 'pl-pick-list', role: 'listbox', tabindex: '0', 'aria-multiselectable': req.multi ? 'true' : null });
     const nameIn = save ? el('input', { type: 'text', value: req.name || '', spellcheck: 'false', autocomplete: 'off' }) : null;
     const filterSel = !dirOnly && req.filters.length ? el('select', null, ...req.filters.map(([pat, desc], i) => el('option', { value: String(i) }, desc && desc !== pat ? desc : pat))) : null;
     let finish = null;
+    let at = 0;                    // the row that the keys are at
+    const mark = (i, pick) => {
+      const rows = [...list.children];
+      at = Math.max(0, Math.min(rows.length - 1, i));
+      rows.forEach((r, k) => r.classList.toggle('is-at', k === at));
+      U.atRow(list, rows[at] || null);
+      if (!rows[at] || !pick) return;
+      rows[at].scrollIntoView({ block: 'nearest' });
+      if (rows[at].classList.contains('is-dir')) choose(null); else rows[at].click();
+    };
+    // the files chosen: this one alone, or (null) none
+    const choose = (row) => {
+      for (const r of list.children) { r.classList.toggle('is-sel', r === row); r.setAttribute('aria-selected', String(r === row)); }
+      chosen = row ? [row.lastChild.textContent] : [];
+    };
+    let typed = '', typing = 0;
+    list.addEventListener('keydown', (ev) => {
+      if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+      const rows = [...list.children];
+      const to = { ArrowDown: at + 1, ArrowUp: at - 1, PageDown: at + 10, PageUp: at - 10, Home: 0, End: rows.length - 1 }[ev.key];
+      if (to !== undefined) { ev.preventDefault(); mark(to, true); }
+      else if (ev.key === 'Enter' && rows[at]) { ev.preventDefault(); rows[at].dispatchEvent(new MouseEvent('dblclick')); }
+      else if (ev.key === 'Backspace' && rows[0] && rows[0].lastChild.textContent === '..') { ev.preventDefault(); rows[0].dispatchEvent(new MouseEvent('dblclick')); }
+      else if (ev.key.length === 1) {
+        // letters go to the next name that begins so
+        ev.preventDefault();
+        clearTimeout(typing);
+        typing = setTimeout(() => { typed = ''; }, 800);
+        typed += ev.key.toLowerCase();
+        const from = typed.length > 1 ? at : at + 1;
+        const k = rows.findIndex((_, i) => rows[(from + i) % rows.length].lastChild.textContent.toLowerCase().startsWith(typed));
+        if (k >= 0) mark((from + k) % rows.length, true);
+      }
+    });
+    list.addEventListener('focus', () => mark(at));
     const show = async (d) => {
       const res = await PL.engine.call('list_dir', d).catch(() => null);
       if (!res || res.error) return;
+      const old = dir;
       dir = d;
       chosen = [];
       pathEl.textContent = d;
@@ -1282,19 +1443,24 @@
       const rows = [];
       if (d !== '/') rows.push({ name: '..', dir: true, up: true });
       for (const it of res.items || []) if (it.dir || (!dirOnly && test(it.name))) rows.push(it);
-      setKids(list, rows.map((it) => {
-        const row = el('div', { class: `pl-pick-row${it.dir ? ' is-dir' : ''}`, role: 'option', tabindex: '-1' }, U.fileIcon(it.up ? 'up' : it.kind), el('span', null, it.name));
+      const from = d.startsWith(old) || old === d ? null : U.basename(old);
+      list.setAttribute('aria-label', `Files in ${d}`);
+      setKids(list, rows.map((it, i) => {
+        const row = el('div', { class: `pl-pick-row${it.dir ? ' is-dir' : ''}`, role: 'option', id: `pl-pick-${i}`, 'aria-selected': 'false', 'aria-label': it.up ? 'The folder over this one' : it.dir ? `${it.name}, folder` : it.name }, U.fileIcon(it.up ? 'up' : it.kind), el('span', null, it.name));
         const path = it.up ? d.replace(/\/[^/]*$/, '') || '/' : `${d.replace(/\/$/, '')}/${it.name}`;
         row.addEventListener('click', (ev) => {
           if (it.dir) return;
-          if (req.multi && (ev.metaKey || ev.ctrlKey)) { row.classList.toggle('is-sel'); }
-          else { for (const r of list.children) r.classList.toggle('is-sel', r === row); }
-          chosen = [...list.querySelectorAll('.is-sel')].map((r) => r.lastChild.textContent);
+          if (req.multi && (ev.metaKey || ev.ctrlKey)) { row.setAttribute('aria-selected', String(row.classList.toggle('is-sel'))); chosen = [...list.querySelectorAll('.is-sel')].map((r) => r.lastChild.textContent); }
+          else choose(row);
+          mark(i);
           if (nameIn) nameIn.value = it.name;
         });
         row.addEventListener('dblclick', () => { if (it.dir) show(path); else if (finish) { chosen = [it.name]; if (nameIn) nameIn.value = it.name; finish(); } });
         return row;
       }));
+      // (come out of a folder, it is the one that the keys are at)
+      mark(Math.max(0, rows.findIndex((it) => it.name === from)));
+      if (document.activeElement === list) { const n = rows.length - (d === '/' ? 0 : 1); U.say(`${U.basename(d) || d}: ${n} ${n === 1 ? 'item' : 'items'}`); }
     };
     if (filterSel) filterSel.addEventListener('change', () => show(dir));
     const body = [pathEl, list, nameIn ? el('label', null, 'File', nameIn) : null, filterSel ? el('label', null, 'Files of type', filterSel) : null];
@@ -1302,6 +1468,7 @@
       title: req.title || (save ? 'Save as' : dirOnly ? 'Select a folder' : 'Open'),
       body,
       width: 520,
+      first: save ? nameIn : list,
       buttons: [{ label: 'Cancel', value: null }, {
         label: save ? 'Save' : dirOnly ? 'Select folder' : 'Open',
         primary: true,
@@ -1351,7 +1518,7 @@
     }),
 
     listdlg: (app, req) => {
-      const sel = el('select', { multiple: req.multiple, size: String(Math.min(14, Math.max(4, req.items.length))), class: 'pl-ask-list' });
+      const sel = el('select', { multiple: req.multiple, size: String(Math.min(14, Math.max(4, req.items.length))), class: 'pl-ask-list', 'aria-label': (req.prompt || []).join(' ') || req.title || 'Select' });
       setKids(sel, req.items.map((t, i) => el('option', { value: String(i) }, t)));
       for (const i of req.initial || []) if (sel.options[i]) sel.options[i].selected = true;
       const all = req.multiple ? el('button', { type: 'button', class: 'pl-btn' }, 'Select all') : null;

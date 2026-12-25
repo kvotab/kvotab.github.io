@@ -10,7 +10,12 @@
    icon(name, cls)                 an inline SVG icon (currentColor strokes)
    fileIcon(kind)                  a file's icon in a folder's list
    iconBtn(name, title, fn, opts)  a button with an icon only
-   menu(x, y, items)               a context menu; items {label, kbd, title,
+   say(text)                       what a screen reader is to say
+   downLabel(label)                a button's label whose ▾ is only seen
+   tabKeys(row, more)              a row of tabs gone through by the keys
+   atRow(box, row)                 the row of a grid or a list that the keys are at
+   menuAt(ev, row)                 where a menu asked for in such a box opens
+   menu(x, y, items, label)        a context menu; items {label, kbd, title,
                                    action, disabled, checked}, '-' or {heading}
    byFinger(ev)                    whether a press is a finger's (or a pen's)
    takePress(ev, win)              the press by which a window is moved, kept from the browser
@@ -18,10 +23,11 @@
    watchHands()                    what is used, the keys, the mouse or a finger, noted for the menus; keys that an
                                    input method takes kept from the page
    menuPress()                     what opens a menu here, in words
-   dialog({title, body, buttons, onOpen, width})
+   giveBack(had, other)            the keyboard back to what had it before a window that is gone
+   dialog({title, body, buttons, onOpen, width, first})
                                    a modal; resolves with the button's value
    prompt, confirm, toast          a line asked for, a yes or no, a short note
-   suggest(items, row, pick, cls)  a list of choices under a field
+   suggest(items, row, pick, o)    a list of choices under a field
    store.get/set(key, value)       localStorage with JSON, never throwing
                                    (set answers whether it was kept), with
                                    store.remove(key) and store.keys(prefix)
@@ -258,12 +264,58 @@
   const fileIcon = (kind) => icon(FILE_ICONS[kind] || 'file', 'pl-ficon');
 
   /* A button with an icon only, its title both its tooltip and its name; fn(button, event) on a click.
-     opts: cls (classes of its own), iconCls (the icon's), pressed (a toggle: its state), disabled. */
-  function iconBtn(name, title, fn, { cls, iconCls, pressed, disabled } = {}) {
+     opts: cls (classes of its own), iconCls (the icon's), pressed (a toggle: its state), disabled, menu (it opens one). */
+  function iconBtn(name, title, fn, { cls, iconCls, pressed, disabled, menu: opens } = {}) {
     const b = el('button', { class: cls ? `pl-iconbtn ${cls}` : 'pl-iconbtn', type: 'button', title, 'aria-label': title,
-      'aria-pressed': pressed == null ? null : String(!!pressed), disabled: !!disabled }, icon(name, iconCls));
+      'aria-pressed': pressed == null ? null : String(!!pressed), 'aria-haspopup': opens ? 'menu' : null, disabled: !!disabled }, icon(name, iconCls));
     if (fn) b.addEventListener('click', (ev) => fn(b, ev));
     return b;
+  }
+
+  /* ---- for the ear ----------------------------------------------------------- */
+  /* What a screen reader is to say: what is seen but that it would pass over, as a note that comes and goes, what a
+     program wrote, the name that Tab completed. It goes into a box out of sight that is in the page from the start (one that
+     comes with its text in it is not read), each time as a block of its own, so that only what is new is read. What comes
+     within a moment goes in together, and what comes twice in it once, where it came last: of two put in one after the other a
+     reader says the first twice, or not at all. */
+  const SAID_MS = 9000;           // how long a text stays there: it is for the ear, not to be come upon in the page
+  let ear = null, toSay = [];
+  function listen() {
+    if (!ear) { ear = el('div', { class: 'pl-sr pl-ear', 'aria-live': 'polite' }); document.body.append(ear); }
+    return ear;
+  }
+  function say(text) {
+    const t = String(text ?? '').trim();
+    if (!t) return;
+    const waits = toSay.length > 0;
+    toSay = [...toSay.filter((s) => s !== t), t];
+    if (waits) return;
+    listen();
+    setTimeout(() => {
+      const said = el('div', null, toSay.join('\n'));
+      toSay = [];
+      ear.append(said);
+      setTimeout(() => said.remove(), SAID_MS);
+    }, 50);
+  }
+
+  /* A button's label that ends in ▾, the sign that it opens a menu: the sign is only seen (the button's aria-haspopup says it). */
+  const downLabel = (label) => (/ ▾$/.test(label) ? [label.slice(0, -2), el('span', { 'aria-hidden': 'true' }, ' ▾')] : label);
+
+  /* A row of tabs by the keys, as other rows of tabs have them: Left and Right go along it (Home and End to its ends), Enter or
+     the space bar opens the tab, and Delete closes it where it can be closed. Only one of its tabs is among what the Tab key
+     goes to. o.close(tab) closes one. */
+  function tabKeys(row, o = {}) {
+    row.addEventListener('keydown', (ev) => {
+      const tab = ev.target;
+      if (tab.getAttribute('role') !== 'tab' || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+      const all = [...row.querySelectorAll('[role=tab]')], i = all.indexOf(tab), n = all.length;
+      const to = { ArrowLeft: all[(i + n - 1) % n], ArrowRight: all[(i + 1) % n], Home: all[0], End: all[n - 1] }[ev.key];
+      if (to) { ev.preventDefault(); to.focus({ focusVisible: true }); if (o.along) o.along(to); }
+      // (a button is pressed by the browser)
+      else if ((ev.key === 'Enter' || ev.key === ' ') && tab.tagName !== 'BUTTON') { ev.preventDefault(); tab.click(); }
+      else if (ev.key === 'Delete' && o.close) { ev.preventDefault(); o.close(tab); }
+    });
   }
 
   /* ---- menus ----------------------------------------------------------------- */
@@ -276,6 +328,7 @@
     if (!openMenu) return;
     const m = openMenu, had = menuFrom, now = document.activeElement;
     openMenu = menuFrom = null;
+    if (had && had.hasAttribute('aria-expanded') && had.getAttribute('aria-haspopup') === 'menu') had.setAttribute('aria-expanded', 'false');
     document.removeEventListener('pointerdown', onAway, true);
     document.removeEventListener('keydown', onMenuKey, true);
     const lost = !now || now === document.body || m.contains(now);
@@ -291,9 +344,20 @@
     if (!openMenu) return;
     const items = [...openMenu.querySelectorAll('button:not(:disabled)')];
     const i = items.indexOf(document.activeElement);
+    const to = (b) => { ev.preventDefault(); b?.focus({ focusVisible: true }); };
     if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeMenu(); }
-    else if (ev.key === 'ArrowDown') { ev.preventDefault(); (items[i + 1] || items[0])?.focus({ focusVisible: true }); }
-    else if (ev.key === 'ArrowUp') { ev.preventDefault(); (items[i - 1] || items[items.length - 1])?.focus({ focusVisible: true }); }
+    else if (ev.key === 'ArrowDown') to(items[i + 1] || items[0]);
+    else if (ev.key === 'ArrowUp') to(items[i - 1] || items[items.length - 1]);
+    else if (ev.key === 'Home') to(items[0]);
+    else if (ev.key === 'End') to(items[items.length - 1]);
+    // (Tab goes on from where the menu was opened, not into the page behind it)
+    else if (ev.key === 'Tab') { ev.preventDefault(); ev.stopPropagation(); closeMenu(); }
+    // a letter: the next line that begins with it
+    else if (ev.key.length === 1 && /\S/.test(ev.key) && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      ev.stopPropagation();
+      const k = ev.key.toLowerCase(), first = (b) => (b.querySelector('span:not(.chk)') || b).textContent.toLowerCase().startsWith(k);
+      to([...items.slice(i + 1), ...items.slice(0, i + 1)].find(first));
+    }
   }
 
   /* What was used last, the keys, the mouse or a finger. A menu opened by keys shows which of its lines has them; one
@@ -308,20 +372,37 @@
     }, true);
     window.addEventListener('pointerdown', (ev) => { lastBy = byFinger(ev) ? 'finger' : 'mouse'; }, true);
   }
+  const byKeys = () => lastBy === 'keys';
 
-  function menu(x, y, items) {
+  /* A grid or a list has the keyboard itself, and tells a screen reader which of its rows the keys are at (none: null). */
+  function atRow(box, row) {
+    if (row) box.setAttribute('aria-activedescendant', row.id); else box.removeAttribute('aria-activedescendant');
+  }
+
+  /* Where a menu asked for in such a box is to open: by the keys under the row they are at, else where it was pressed. */
+  function menuAt(ev, row) {
+    if (!row || !byKeys()) return [ev.clientX, ev.clientY];
+    const r = row.getBoundingClientRect();
+    return [r.left + 24, r.bottom];
+  }
+
+  function menu(x, y, items, label) {
     closeMenu();
-    const m = el('div', { class: 'pl-menu', role: 'menu' });
+    const from = document.activeElement;
+    const m = el('div', { class: 'pl-menu', role: 'menu', 'aria-label': label || (from && from.getAttribute('aria-haspopup') === 'menu' && (from.getAttribute('aria-label') || from.textContent.replace(/ ▾$/, ''))) || 'Actions' });
+    let into = m;                 // (what stands under a heading is a group of that name)
     for (const it of items) {
       if (!it) continue;
-      if (it === '-') { m.append(el('hr')); continue; }
-      if (it.heading) { m.append(el('div', { class: 'pl-menu-label' }, it.heading)); continue; }
-      const b = el('button', { role: 'menuitem', disabled: !!it.disabled, type: 'button', title: it.title },
-        it.checked !== undefined ? el('span', { class: 'chk' }, it.checked ? '✓' : '') : null,
+      if (it === '-') { into = m; m.append(el('hr')); continue; }
+      if (it.heading) { into = el('div', { role: 'group', 'aria-label': it.heading }, el('div', { class: 'pl-menu-label', 'aria-hidden': 'true' }, it.heading)); m.append(into); continue; }
+      const ticks = it.checked !== undefined;
+      const b = el('button', { role: ticks ? 'menuitemcheckbox' : 'menuitem', 'aria-checked': ticks ? String(!!it.checked) : null, disabled: !!it.disabled, type: 'button', title: it.title },
+        ticks ? el('span', { class: 'chk', 'aria-hidden': 'true' }, it.checked ? '✓' : '') : null,
         el('span', null, it.label), it.kbd ? el('span', { class: 'kbd' }, it.kbd) : null);
       b.addEventListener('click', () => { closeMenu(); if (it.action) it.action(); });
-      m.append(b);
+      into.append(b);
     }
+    if (from && from.getAttribute('aria-haspopup') === 'menu') from.setAttribute('aria-expanded', 'true');
     document.body.append(m);
     const vw = window.innerWidth;
     const vh = window.innerHeight;
@@ -457,23 +538,34 @@
      list's row, a choice made in the body). */
   /* The dialogs open now, the last over the others: keys go to that one alone. */
   const dialogs = [];
+  /* The keyboard back to what had it before a window that is gone, unless something else has taken it; other() when that is
+     gone too. */
+  function giveBack(had, other) {
+    if (document.activeElement && document.activeElement !== document.body) return;
+    if (had && had !== document.body && had.isConnected && had.getClientRects().length) had.focus({ preventScroll: true });
+    else if (other) other();
+  }
 
-  function dialog({ title, body, buttons = [{ label: 'OK', value: true, primary: true }], onOpen, width }) {
+  let dialogNo = 0;
+
+  /* first: what has the keyboard as it opens (else the first field, or the button that Enter presses). */
+  function dialog({ title, body, buttons = [{ label: 'OK', value: true, primary: true }], onOpen, width, first }) {
     return new Promise((resolve) => {
       const back = el('div', { class: 'pl-modal-back' });
       // (what had the keyboard has it again when the dialog goes, unless what follows takes it elsewhere)
       const had = document.activeElement;
       const box = el('div', { class: 'pl-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': title });
       if (width) box.style.width = `min(${width}px, calc(100vw - 32px))`;
-      const bodyEl = el('div', { class: 'pl-dbody' }, body);
+      const bodyEl = el('div', { class: 'pl-dbody', id: `pl-dialog-${++dialogNo}` }, body);
+      // (a question or a note is read with the title; what has fields of its own, or is long, is gone through)
+      if (!bodyEl.querySelector('input, select, textarea, table, a, button') && bodyEl.textContent.length < 600) box.setAttribute('aria-describedby', bodyEl.id);
       const foot = el('div', { class: 'pl-dfoot' });
       const done = (v) => {
         back.remove();
         const i = dialogs.indexOf(back);
         if (i >= 0) dialogs.splice(i, 1);
         document.removeEventListener('keydown', onKey, true);
-        const now = document.activeElement;
-        if ((!now || now === document.body) && had && had !== document.body && had.isConnected) had.focus({ preventScroll: true });
+        giveBack(had);
         resolve(v);
       };
       const answer = (b) => done(typeof b.value === 'function' ? b.value(bodyEl) : b.value);
@@ -494,15 +586,16 @@
           return;
         }
         if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); done(null); }
-        if (ev.key === 'Enter' && ev.target.tagName !== 'TEXTAREA' && ev.target.tagName !== 'BUTTON' && primary) { ev.preventDefault(); submit(); }
+        // (Enter in a list drawn here is the list's: it may open a folder)
+        if (ev.key === 'Enter' && ev.target.tagName !== 'TEXTAREA' && ev.target.tagName !== 'BUTTON' && ev.target.getAttribute('role') !== 'listbox' && primary) { ev.preventDefault(); submit(); }
       };
       document.addEventListener('keydown', onKey, true);
-      box.append(el('header', null, el('span', null, title)), bodyEl, foot);
+      box.append(el('header', { role: 'presentation' }, el('span', { role: 'heading', 'aria-level': '2' }, title)), bodyEl, foot);
       back.append(box);
       document.body.append(back);
       dialogs.push(back);
       if (onOpen) onOpen(bodyEl, submit);
-      const f = bodyEl.querySelector('input, select, textarea') || foot.querySelector('.is-primary');
+      const f = first || bodyEl.querySelector('input, select, textarea') || foot.querySelector('.is-primary');
       if (f) setTimeout(() => { f.focus(); if (f.select) f.select(); }, 0);
     });
   }
@@ -522,8 +615,9 @@
   let toastTimer = 0;
   function toast(text, ms = 2600) {
     document.querySelector('.pl-toast')?.remove();
-    const t = el('div', { class: 'pl-toast', role: 'status' }, text);
+    const t = el('div', { class: 'pl-toast' }, text);
     document.body.append(t);
+    say(text);
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => t.remove(), ms);
     return t;
@@ -660,30 +754,44 @@
   /* A list of choices under a field (Tab in the Command Window, the Help view's search), the first one chosen:
      row(item) makes an item's row; pick(item) runs on a press of one, the field keeping the focus. The list's
      move(d) chooses the next (1) or the one before (-1), chosen() is the item chosen, close() takes it away.
-     The caller places it (list.box). */
-  function suggest(items, row, pick, cls) {
-    const box = el('div', { class: cls ? `pl-complete ${cls}` : 'pl-complete', role: 'listbox', translate: 'no' });
+     The caller places it (list.box). o: cls (a class of its own), field (what is typed in: it tells a screen reader which
+     row is chosen), says (how an item is read, a text). */
+  let listNo = 0;
+  function suggest(items, row, pick, { cls, field, says } = {}) {
+    const id = `pl-list-${++listNo}`;
+    const box = el('div', { class: cls ? `pl-complete ${cls}` : 'pl-complete', id, role: 'listbox', 'aria-label': 'What it could be', translate: 'no' });
+    const at = (i) => { if (field) field.setAttribute('aria-activedescendant', `${id}-${i}`); };
     items.forEach((it, i) => {
       const r = row(it);
+      r.id = `${id}-${i}`;
       r.setAttribute('role', 'option');
+      r.setAttribute('aria-selected', String(i === 0));
+      if (says) r.setAttribute('aria-label', says(it));
       if (i === 0) r.classList.add('is-sel');
       r.addEventListener('mousedown', (ev) => { ev.preventDefault(); pick(it); });
       box.append(r);
     });
     document.body.append(box);
+    if (field) { field.setAttribute('aria-controls', id); at(0); }
     const list = {
       box,
       items,
       sel: 0,
       move(d) {
         const rows = box.children;
-        rows[list.sel].classList.remove('is-sel');
+        const mark = (on) => { rows[list.sel].classList.toggle('is-sel', on); rows[list.sel].setAttribute('aria-selected', String(on)); };
+        mark(false);
         list.sel = (list.sel + d + rows.length) % rows.length;
-        rows[list.sel].classList.add('is-sel');
+        mark(true);
+        at(list.sel);
         rows[list.sel].scrollIntoView({ block: 'nearest' });
       },
       chosen: () => items[list.sel],
-      close: () => box.remove(),
+      close: () => {
+        box.remove();
+        // (another list may be open for the field by now)
+        if (field && field.getAttribute('aria-controls') === id) { field.removeAttribute('aria-controls'); field.removeAttribute('aria-activedescendant'); }
+      },
     };
     return list;
   }
@@ -856,7 +964,7 @@
   }
 
   PL.util = {
-    el, setText, guardUndo, plainSpaces, Emitter, icon, fileIcon, iconBtn, menu, closeMenu, byFinger, takePress, holdPresses, watchHands, menuPress, dialog, prompt, confirm, toast, suggest, store, download, zip,
+    el, setText, guardUndo, plainSpaces, Emitter, icon, fileIcon, iconBtn, listen, say, downLabel, tabKeys, byKeys, atRow, menuAt, menu, closeMenu, byFinger, takePress, holdPresses, watchHands, menuPress, giveBack, dialog, prompt, confirm, toast, suggest, store, download, zip,
     bytesOf, base64Of, png, pngRows, canvasTrue, hexOf, rgbOf, PHONE, isPhone, keepScale, aboveKeys, watchKeys, restKeys, commonStart, isMac, mod, modName, basename, dirname, joinPath, mstr, isName, fmtBytes,
   };
 })(window);

@@ -66,7 +66,7 @@ SMALL = {'width': 360, 'height': 560, 'mobile': True}
 SIDE = {'width': 844, 'height': 330, 'mobile': True}           # one on its side, too wide to be a phone's by that alone
 TABLET = {'width': 820, 'height': 1094, 'mobile': True}
 WIN = '[...PL.app.figures.wins.values()].pop()'
-MENU = "[...document.querySelectorAll('.pl-menu [role=menuitem]')].map((b) => b.querySelector('span:not(.chk)').textContent)"
+MENU = "[...document.querySelectorAll('.pl-menu [role^=menuitem]')].map((b) => b.querySelector('span:not(.chk)').textContent)"
 COARSE = "matchMedia('(pointer: coarse)').matches"
 
 # What these sections share, in the page: T, some more of it.

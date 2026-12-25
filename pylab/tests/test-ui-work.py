@@ -111,8 +111,8 @@ MORE = r"""(() => {
       return 1;
     },
     button(label) { const b = [...W.vv().bar.querySelectorAll('button')].find((x) => x.textContent === label || x.title.startsWith(label)); if (!b || b.hidden || b.disabled) return false; b.click(); return true; },
-    menu() { return [...document.querySelectorAll('.pl-menu [role=menuitem]')].map((b) => b.querySelector('span:not(.chk)').textContent); },
-    pick(start) { const b = [...document.querySelectorAll('.pl-menu [role=menuitem]')].find((x) => x.textContent.replace(/^✓/, '').startsWith(start)); if (!b || b.disabled) return false; b.click(); return true; },
+    menu() { return [...document.querySelectorAll('.pl-menu [role^=menuitem]')].map((b) => b.querySelector('span:not(.chk)').textContent); },
+    pick(start) { const b = [...document.querySelectorAll('.pl-menu [role^=menuitem]')].find((x) => x.textContent.replace(/^✓/, '').startsWith(start)); if (!b || b.disabled) return false; b.click(); return true; },
   };
   const c = {
     async write(items) { W.clip = await (await items[0].getType('text/plain')).text(); },
@@ -442,7 +442,7 @@ async def sec_kinds():
         await settle(page)
         check('kinds: and what is typed there is in the cell array', await value(page, 'c{2,1}'), '10\t2\t3')
         await page.ev("W.open('T')")
-        check('kinds: a table: its variables with their classes over its rows', (await page.ev('W.heads()'), await page.ev('W.own()')), (['ndouble', 'wordcell'], [['3', 'c'], ['1', 'a'], ['2', 'b']]))
+        check('kinds: a table: its variables with their classes over its rows', (await page.ev('W.heads()'), await page.ev('W.own()')), (['n, double', 'word, cell'], [['3', 'c'], ['1', 'a'], ['2', 'b']]))
         await on(page, 0, 1)
         await page.ev("W.button('Sort ▾')")
         check('kinds: sorted by a variable, by its name', await page.ev("W.pick('Sort by word, smallest first')"), True)
@@ -872,7 +872,7 @@ async def sec_views():
         # Go To
         await page.ev(f"T.caret('prog.m', 'total = 0')")
         await page.ev("PL.app.gotoBtn.click(); 1")
-        items = await page.ev("[...document.querySelectorAll('.pl-menu [role=menuitem], .pl-menu .pl-menu-label')].map((b) => b.textContent)")
+        items = await page.ev("[...document.querySelectorAll('.pl-menu [role^=menuitem], .pl-menu .pl-menu-label')].map((b) => b.textContent)")
         check('views: Go To lists the file\'s sections and functions, the ones the caret is in ticked', items[4:], ['Sections', 'Numbers1', '✓A sum6', 'Functions', 'twice12', 'lonely19'])
         check('views: a function gone to', (await page.ev("W.pick('twice')"), await page.ev(f"{ed}.cursorLine()")), (True, 12))
         await page.ev("PL.app.gotoBtn.click(); 1")
@@ -943,8 +943,10 @@ async def sec_panels():
         # Command History
         await page.ev("(async () => { for (let i = 0; i < 40; i++) await PL.app.runCommand(`a${i} = ${i};`, { silent: false }); return 1; })()", timeout=60)
         await command(page, 'nosuchname')
-        inview = "(() => { const l = PL.app.histPanel.list, r = l.getBoundingClientRect(), x = [...l.querySelectorAll('.pl-hist-item')].pop(), q = x.getBoundingClientRect(); return [x.textContent, q.top >= r.top && q.bottom <= r.bottom + 1, x.classList.contains('is-err')]; })()"
-        check('panels: the latest command is in view in a history longer than its window, an error marked', await page.ev(inview), ['nosuchname', True, True])
+        inview = "(() => { const l = PL.app.histPanel.list, r = l.getBoundingClientRect(), x = [...l.querySelectorAll('.pl-hist-item')].pop(), q = x.getBoundingClientRect(); return [x.innerText.replace(/\\s+/g, ' '), q.top >= r.top && q.bottom <= r.bottom + 1, x.classList.contains('is-err')]; })()"
+        check('panels: the latest command is in view in a history longer than its window, an error marked', await page.ev(inview), ['nosuchname, an error', True, True])
+        tip = "(() => { const x = [...PL.app.histPanel.list.querySelectorAll('.pl-hist-item')].at(-1), had = x.title; x.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); return [had, x.title]; })()"
+        check('panels: ... with all of it in its tooltip, once the pointer is there', await page.ev(tip), ['', 'nosuchname'])
         check('panels: and each is there once', await page.ev("PL.app.histPanel.list.querySelectorAll('.pl-hist-item').length"), 41)
         await page.ev("PL.app.histPanel.list.scrollTop = 0; 1")
         await page.ev("PL.app.histPanel.find.focus(); 1")
@@ -1298,6 +1300,42 @@ async def sec_debug():
         out = await prompt('at = 3; dbcont')
         await idle(page)
         check('debug: keyboard in the Command Window stops in no file; dbcont after another command goes on', (await page.ev("[document.querySelectorAll('.pl-toast').length, PL.app.docs.length, W.ws('at')[0], PL.app.cmd.prompt.textContent]")), [0, docs, '3', '>> '])
+        # the keyboard: with real keys, nothing given it in between
+        at = "(() => { const a = document.activeElement, d = PL.app.current; return a === PL.app.cmd.ta ? 'the prompt' : d && d.editor && a === d.editor.ta ? d.title : a === PL.app.stackSel ? 'the list' : a.tagName; })()"
+
+        async def enter(text):
+            await page.call('Input.insertText', {'text': text}, session=page.sid)
+            await page.key('Enter', text='\r')
+
+        await page.ev("PL.app.openFile(`${T.dir}/inner.m`).then((d) => PL.app.toggleBreakpoint(d, 3)).then(() => 1)")
+        await until(page, f"{at} === 'inner.m'", 5)
+        await page.ev('PL.app.cmd.focus(); 1')
+        await enter('outer(4);')
+        await until(page, stop + '.join() === "inner.m,3"', 8)
+        await asyncio.sleep(0.4)
+        stays = await page.ev(at)
+        await enter('local*2')
+        check('debug: started at the prompt, a program that stops leaves the keyboard there: what is typed next is for K>>, and not in the file',
+              (stays, await until(page, f"/ans =\\n\\n +100/.test({D.OUTPUT}.slice(-40))", 5), await page.ev("PL.app.docs.filter((d) => d.dirty).length")), ('the prompt', True, 0))
+        await enter('dbup')
+        await until(page, "PL.app.current.title === 'outer.m'", 5)
+        await asyncio.sleep(0.3)
+        check('debug: ... and a workspace gone up to', await page.ev(at), 'the prompt')
+        await page.ev("(() => { const s = PL.app.stackSel; s.focus(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift' })); s.selectedIndex = 0; s.dispatchEvent(new Event('change')); return 1; })()")
+        await until(page, "PL.app.current.title === 'inner.m'", 5)
+        await asyncio.sleep(0.3)
+        check('debug: ... one chosen in the list by the keys leaves it in the list', await page.ev(at), 'the list')
+        await page.ev("PL.app.clearAllBreakpoints(); PL.app.cmd.focus(); 1")
+        await enter('dbcont')
+        await idle(page)
+        await page.ev("PL.app.openFile(`${T.dir}/outer.m`).then((d) => PL.app.toggleBreakpoint(d, 2)).then(() => 1)")
+        await until(page, f"{at} === 'outer.m'", 5)
+        await page.key('F5')
+        await until(page, stop + '.join() === "outer.m,2"', 8)
+        await asyncio.sleep(0.4)
+        check('debug: started in the Editor, it leaves the keyboard in that', await page.ev(at), 'outer.m')
+        await page.ev("PL.app.clearAllBreakpoints(); PL.app.dbg('quit'); 1")
+        await idle(page)
         # stop on errors
         pressed = "PL.app.stopErrBtn.getAttribute('aria-pressed')"
         await page.ev("PL.app.stopErrBtn.click(); 1")

@@ -26,8 +26,8 @@
   const MOST = 4;            // the forms shown at once
   const WAIT = 350;          // ms after an opening parenthesis
 
-  /* A form with its input number arg in bold: [text, <b>, text]. The last one stands for all that follow when it is
-     ... or varargin. */
+  /* A form with its input number arg in bold: [text, <b>, text], and that input's name. The last one stands for all that
+     follow when it is ... or varargin. */
   function marked(form, arg) {
     const open = form.indexOf('(', form.indexOf('=') + 1);
     const close = form.lastIndexOf(')');
@@ -48,7 +48,7 @@
     if (k < 0) return { parts: [form], n: names.length };
     const a = spans[k][0] + /^\s*/.exec(form.slice(...spans[k]))[0].length;
     const b = a + names[k].length;
-    return { parts: [form.slice(0, a), el('b', null, form.slice(a, b)), form.slice(b)], n: open_ ? Infinity : names.length };
+    return { parts: [form.slice(0, a), el('b', null, form.slice(a, b)), form.slice(b)], input: names[k], n: open_ ? Infinity : names.length };
   }
 
   class CallHint {
@@ -79,7 +79,7 @@
       if (!c || (!asked && this.off === c.open)) { this.close(false); return; }
       const seq = ++this._seq;
       const key = `${c.name} ${c.arg} ${c.open}`;
-      if (this.box && this._key === key) return;
+      if (this.box && this._key === key && !asked) return;
       const f = await Promise.resolve(this.forms(c.name)).catch(() => null);
       const now = this.call();
       if (seq !== this._seq || !now || now.open !== c.open) return;
@@ -89,8 +89,14 @@
       const fit = all.filter((m) => m.n > c.arg || (c.arg === 0 && m.n >= 0));
       const list = (fit.length ? fit : all).slice(0, MOST);
       const more = f.forms.length - list.length;
+      // for the ear: how it is called, once, and from then on only the input that the caret has come to; asked for, all that is shown
+      const there = this.box && this._open === c.open;
+      if (asked) U.say([...list.map((m) => m.x), f.summary].filter(Boolean).join('\n'));
+      else if (!there) U.say(list[0].x);
+      else if (list[0].input && this._arg !== c.arg) U.say(list[0].input);
+      this._arg = c.arg;
       this.remove();
-      this.box = el('div', { class: 'pl-hint', role: 'status' }, ...list.map((m) => el('div', { class: 'f', translate: 'no' }, m.parts)),
+      this.box = el('div', { class: 'pl-hint' }, ...list.map((m) => el('div', { class: 'f', translate: 'no' }, m.parts)),
         el('div', { class: 's' }, [f.summary, more > 0 ? `${more} more form${more === 1 ? '' : 's'}: F1` : ''].filter(Boolean).join('  ·  ')));
       this._key = key;
       this._open = c.open;

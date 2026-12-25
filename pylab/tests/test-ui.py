@@ -393,12 +393,12 @@ async def desktop(page):
     png = await page.ev(f'{WIN}.renderTo(1)')
     check('Save as a picture makes a PNG', (png or '').startswith('data:image/png') and len(png) > 5000, True)
     await page.ev(f"{WIN}.btnSave.click(); 1")
-    items = await page.ev("[...document.querySelectorAll('.pl-menu [role=menuitem]')].map(b => b.textContent)")
+    items = await page.ev("[...document.querySelectorAll('.pl-menu [role^=menuitem]')].map(b => b.textContent)")
     check('the save button offers copying to the clipboard and the kinds of file', items,
           ['Copy to Clipboard', 'PNG picture (.png)', 'SVG drawing (.svg)', 'PDF document (.pdf)', 'EPS drawing (.eps)', 'JPEG picture (.jpg)'])
     saved = await page.ev("(async () => { const was = HTMLAnchorElement.prototype.click; let got = null; "
                           "HTMLAnchorElement.prototype.click = function () { got = [this.download, this.href]; }; "
-                          "[...document.querySelectorAll('.pl-menu [role=menuitem]')].find(b => b.textContent.startsWith('SVG')).click(); "
+                          "[...document.querySelectorAll('.pl-menu [role^=menuitem]')].find(b => b.textContent.startsWith('SVG')).click(); "
                           "for (let i = 0; i < 100 && !got; i++) await new Promise(r => setTimeout(r, 100)); "
                           "HTMLAnchorElement.prototype.click = was; if (!got) return null; "
                           "const t = await (await fetch(got[1])).text(); return [got[0], t.includes('<svg'), t.includes('Squares')]; })()")
@@ -819,6 +819,40 @@ async def drawn(page, frames):
     return await page.ev(INK) if ok else 0
 
 
+# Where the newest figure's legend lies: wholly in the picture; how far beyond the plot's box on each side (left, right,
+# above, below; negative: over it); beyond the colorbar, where there is one; how wide and high the box is left.
+LEGEND_AT = f'''(() => {{ const w = {WIN}, fr = w.renderer.frames, l = fr.find((f) => f.legend)?.rect, a = fr.find((f) => f.ax).rect, b = fr.find((f) => f.colorbar)?.rect, W = w.canvas.clientWidth, H = w.canvas.clientHeight;
+  return l && {{ inside: l.x >= 0 && l.y >= 0 && l.x + l.w <= W && l.y + l.h <= H, left: a.x - l.x - l.w, right: l.x - a.x - a.w, above: a.y - l.y - l.h, below: l.y - a.y - a.h, past: b ? l.x - b.x - b.w : null, box: [a.w / W, a.h / H] }}; }})()'''
+
+
+async def legends_outside(page):
+    """A legend outside of the axes: they make room for it, and it is past what stands at that side."""
+    plot = "close all; plot(1:9, 1:9, 1:9, 9:-1:1); title('Two lines'); xlabel('time (s)'); ylabel('height'); "
+    # (below: past the numbers and the axis' name; above: past the title)
+    for where, side, least in (('southoutside', 'below', 28), ('northoutside', 'above', 14), ('eastoutside', 'right', 4), ('westoutside', 'left', 36), ('northeastoutside', 'right', 4), ('southeastoutside', 'right', 4), ('northwestoutside', 'left', 36),
+                               ('southwestoutside', 'left', 36), ('bestoutside', 'right', 4)):
+        await command(page, plot + f"legend('rising', 'falling', 'Location', '{where}');")
+        await drawn(page, 2)
+        got = await page.ev(LEGEND_AT)
+        check(f'legend: {where}: wholly in the picture, past what stands there, the plot with room of its own', (got['inside'], got[side] >= least, min(got['box']) > 0.45), (True, True, True)) or print('   ', got)
+    await command(page, 'close all; imagesc(magic(4)); hold on; plot(1:4, 1:4); colorbar; legend("line", "Location", "eastoutside");')
+    await drawn(page, 3)
+    got = await page.ev(LEGEND_AT)
+    check('legend: ... past a colorbar too', (got['inside'], got['past'] is not None and got['past'] >= 0), (True, True)) or print('   ', got)
+    for code, what in (("pie([1 2 3]); legend('tea', 'milk', 'water', 'Location', 'southoutside');", 'under a pie'), ("polarplot(0:0.1:6, 0:0.1:6); legend('spiral', 'Location', 'southoutside');", 'under a polar plot'),
+                       ("surf(peaks(20)); legend('peaks', 'Location', 'eastoutside');", 'beside a surface')):
+        await command(page, 'close all; ' + code)
+        await drawn(page, 2)
+        got = await page.ev(LEGEND_AT)
+        side = 'below' if 'south' in code else 'right'
+        check(f'legend: ... {what}', (bool(got) and got['inside'], bool(got) and got[side] >= -1), (True, True)) or print('   ', got)
+    await command(page, "close all; pie([1 2 3]); legend('tea', 'milk', 'water')")
+    await drawn(page, 2)
+    check('legend: a pie\'s names its parts', await page.ev(f"{WIN}.renderer.frames.find((f) => f.legend)?.legend.entries.map((e) => e.name)"), ['tea', 'milk', 'water'])
+    await command(page, 'close all; clear')
+    check('legend: no script errors', page.errors, [])
+
+
 async def statistics(page):
     """The statistics functions on the page's NumPy and SciPy, and their plots drawn."""
     out = await command(page, "clear; clc; close all; rng(7); x = normrnd(5, 2, 200, 1); [h, p] = ttest(x, 5); [h2, p2] = lillietest(x);"
@@ -936,10 +970,15 @@ async def user_interfaces(page):
     out = await command(page, "fprintf('%s|%s\\n', get(get(gca, 'Title'), 'String'), get(gca, 'XGrid'))")
     check('gui: a key reaches KeyPressFcn, and a menu accelerator its item', out.rstrip().endswith('Square, frequency 7, amplitude 1.5|off'), True)
     await page.ev(f"{WAVE}.ui.toolbars.querySelector('.pl-uitool[aria-pressed]').click(); 1")
-    y0 = await command(page, "y = get(findobj(0, 'Type', 'line'), 'YData'); fprintf('%.3f\\n', y(1))")
-    await asyncio.sleep(1.0)
-    y1 = await command(page, "y = get(findobj(0, 'Type', 'line'), 'YData'); fprintf('%.3f\\n', y(1))")
-    check('gui: a toggle tool starts a timer that moves the wave', y0.rstrip().splitlines()[-1] != y1.rstrip().splitlines()[-1], True)
+    # (by all of its points: of a square wave the first stays where it is for more than a second at a time)
+    at = "y = get(findobj(0, 'Type', 'line'), 'YData'); fprintf('%.3f\\n', (1:numel(y)) * y(:))"
+    y0 = y1 = (await command(page, at)).rstrip().splitlines()[-1]
+    for _ in range(50):
+        if y1 != y0:
+            break
+        await asyncio.sleep(0.1)
+        y1 = (await command(page, at)).rstrip().splitlines()[-1]
+    check('gui: a toggle tool starts a timer that moves the wave', y0 != y1, True)
     await page.ev(f"{WAVE}.ui.toolbars.querySelector('.pl-uitool[aria-pressed]').click(); 1")
     await idle(page)
     out = await command(page, "t = timerfindall; fprintf('%s\\n', get(t, 'Running'))")
@@ -1243,7 +1282,7 @@ async def figure_files(page):
     check('getframe: nor given to a program', (why in m, 'Error using getframe' in m, 'went on\n' in m.split('getframe(gcf)')[-1]), (True, True, False))
     await command(page, "delete('small.svg'); saveas(gcf, 'small.svg')")
     check('figure files: the SVG is exact all the same', svg_pictures(await engine_file(page, f'{folder}/small.svg')), [small])
-    await page.ev(f"{WIN}.btnSave.click(); [...document.querySelectorAll('.pl-menu [role=menuitem]')].find((b) => b.textContent.startsWith('PNG')).click(); 1")
+    await page.ev(f"{WIN}.btnSave.click(); [...document.querySelectorAll('.pl-menu [role^=menuitem]')].find((b) => b.textContent.startsWith('PNG')).click(); 1")
     check("figure files: the save button says it too", bool(await until(page, f"(document.querySelector('.pl-toast')?.textContent || '').startsWith({json.dumps(why)})", 5)), True)
     await page.ev("quiet(); 1")
     out = await command(page, "clc; saveas(gcf, 'noise.png'); F = getframe(gcf); disp([isfile('noise.png'), size(F.cdata, 3)])")
@@ -2790,7 +2829,7 @@ async def on_a_phone(page):
     check('phone: the Command Window is there', await page.ev('PL.app.cmd.el.getBoundingClientRect().height > 150'), True)
     await command(page, 'x = magic(3);')
     menu = await page.ev("(() => { PL.app.pCmd.querySelector('.pl-panel-head button').click(); "
-                         "return [...document.querySelectorAll('.pl-menu [role=menuitem], .pl-menu button, .pl-menu li')].map(e => e.textContent.trim()); })()")
+                         "return [...document.querySelectorAll('.pl-menu [role^=menuitem], .pl-menu button, .pl-menu li')].map(e => e.textContent.trim()); })()")
     check('phone: the Command Window menu opens the Workspace', any('Workspace' in m for m in menu or []), True)
     await page.key('Escape')
     await page.ev("PL.util.closeMenu && PL.util.closeMenu(); PL.app.togglePanel('right'); 1")
@@ -2811,7 +2850,7 @@ PARTS = {
                 image_additions, problem_based, toolbox_fillins, pde_toolbox, core_fillins, econometrics, finance, comms_audio,
                 system_identification, fuzzy_logic, statistics, optimization, symbolic, tests_and_python],
     'editor': [property_editor, editor_draws, language_additions, files_and_tools, editor_view, drops, full_window],
-    'figures': [signal_processing, regression_fitting, charts_and_more, graphs_and_networks, quiver_arrows, figure_files, series_kinds],
+    'figures': [signal_processing, regression_fitting, charts_and_more, graphs_and_networks, quiver_arrows, figure_files, series_kinds, legends_outside],
     'parallel': [parallel],
     'dark': [dark_theme],
     'phone': [on_a_phone],

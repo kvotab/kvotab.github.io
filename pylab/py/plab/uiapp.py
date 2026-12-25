@@ -558,6 +558,8 @@ def comp_json(c, base):
     if kind == 'image' or 'Icon' in p:
         src = p.get('ImageSource') if kind == 'image' else p.get('Icon')
         d['image'] = _image_url(src)
+    if kind == 'image':
+        d['alt'] = p['AltText']
     d['cb'] = {k: _has(p.get(k)) for k in ('ValueChangingFcn', 'ImageClickedFcn', 'HyperlinkClickedFcn')}
     return d
 

@@ -9,7 +9,9 @@
      (moved);
    - pylab-util.js: the ZIP writer (zip), read back here by a reader
      written out below, with Node's zlib for the checksums and to inflate;
-     and the storage helpers (store.set's answer, remove, keys).
+     and the storage helpers (store.set's answer, remove, keys);
+   - pylab-words.js: a figure in words, from descriptions made by hand
+     (those of the engine: test-ui-reader.py).
 
        node pylab/tests/test-desk.js
 
@@ -33,6 +35,8 @@ Object.defineProperty(global, 'navigator', { value: { platform: 'Mac' }, configu
 const js = path.join(__dirname, '..', 'js');
 require(path.join(js, 'pylab-util.js'));
 require(path.join(js, 'pylab-lang.js'));
+require(path.join(js, 'pylab-figure.js'));
+require(path.join(js, 'pylab-words.js'));
 const L = global.PL.lang;
 const U = global.PL.util;
 
@@ -43,6 +47,79 @@ function eq(label, got, want) {
   const ok = JSON.stringify(got) === JSON.stringify(want);
   console.log(`${ok ? 'ok  ' : 'FAIL'}  ${label}${ok ? '' : `: ${JSON.stringify(got)} (expected ${JSON.stringify(want)})`}`);
   if (!ok) failed.push(label);
+}
+
+/* ---- a figure in words ------------------------------------------------------------------------- */
+function figuresInWords() {
+  const { figureWords } = global.PL;
+  const num = (rows) => (Array.isArray(rows[0]) ? { data: Float64Array.from(rows.flat()), shape: [rows.length, rows[0].length] } : { data: Float64Array.from(rows), shape: [1, rows.length] });
+  const line = (x, y, more) => ({ id: 1, type: 'line', visible: true, displayName: '', lineStyle: '-', marker: 'none', x: num(x), y: num(y), z: null, ...more });
+  const axes = (children, more) => ({ id: 100, visible: true, xlim: [0, 10], ylim: [0, 5], zlim: [0, 1], xscale: 'linear', yscale: 'linear', view: [0, 90], children, ...more });
+  const fig = (ax, more) => ({ axes: [].concat(ax), legends: [], colorbars: [], annotations: [], progress: null, ...more });
+  const text = (string, interpreter = 'tex') => ({ string, interpreter, visible: true });
+  const told = (children, more, whole) => figureWords(fig(axes(children, more), whole)).parts.slice(1);          // (without the first, what is drawn)
+  const last = (children, more, whole) => told(children, more, whole).slice(-1)[0];
+
+  const f = fig(axes([line([0, 1, 2], [0, 4, 1], { displayName: 'height' })], { title: text('A jump, x^{2} and \\alpha'), xlabel: text('time (s)') }));
+  eq('words: one line for a figure: its title, what is drawn, its axes', figureWords(f).short, 'A jump, x^2 and α: 1 line, height; time (s) from 0 to 10, y from 0 to 5');
+  eq('words: ... and the whole of it', figureWords(f).parts, ['A jump, x^2 and α: 1 line, height.', 'Axes: time (s) from 0 to 10; y from 0 to 5.', 'height: 3 points, from 0 at 0 to 1 at 2; lowest 0 at 0, highest 4 at 1.']);
+  eq('words: a line that only rises has its ends told', last([line([1, 2, 3], [1, 1, 5])]), 'Line: 3 points, rising from 1 at 1 to 5 at 3.');
+  eq('words: ... falls', last([line([1, 2, 3], [5, 4, -0])]), 'Line: 3 points, falling from 5 at 1 to 0 at 3.');
+  eq('words: ... or is level', last([line([1, 3], [2, 2])]), 'Line: 2 points, level at 2 from 1 to 3.');
+  eq('words: an upright one', last([line([3, 3], [0, 1])]), 'Line: 2 points, all at x 3, y 0 to 1.');
+  eq('words: one point; none', [last([line([3], [4])]), last([line([], [])])], ['Line: one point, 4 at 3.', 'Line: no points.']);
+  eq('words: the dust of rounding is nothing', last([line([0, Math.PI / 2, Math.PI], [0, 1, Math.sin(Math.PI)])]), 'Line: 3 points, from 0 at 0 to 0 at 3.142; lowest 0 at 0, highest 1 at 1.571.');
+  eq('words: ... but small numbers are what they are on a logarithmic axis', last([line([1, 2], [1e-20, 1])], { yscale: 'log' }), 'Line: 2 points, rising from 1e-20 at 1 to 1 at 2.');
+  eq('words: ... which is said', told([line([1, 2], [1, 10])], { yscale: 'log' })[0], 'Axes: x from 0 to 10; y from 0 to 5, logarithmic.');
+  eq('words: values that are missing', last([line([1, 2, 3, 4], [NaN, 1, 2, 3])]), 'Line: 4 points, 1 of them without a value, rising from 1 at 2 to 3 at 4.');
+  eq('words: an infinite one is not the highest', last([line([1, 2, 3, 4], [1, Infinity, 3, 2])]), 'Line: 4 points, 1 of them without a value, from 1 at 1 to 2 at 4; lowest 1 at 1, highest 3 at 3.');
+  eq('words: a line of markers alone is points', last([line([1, 2], [3, 4], { lineStyle: 'none', marker: 'o' })]), 'Set of points: 2 points, x 1 to 2, y 3 to 4.');
+  eq('words: several of a kind by their names, else by number', told([line([1, 2], [1, 1], { displayName: 'a' }), line([1, 2], [2, 2]), line([1, 2], [3, 3], { displayName: '2020' })]).slice(1),
+    ['a: 2 points, level at 1 from 1 to 2.', 'Line 2: 2 points, level at 2 from 1 to 2.', 'Line 2020: 2 points, level at 3 from 1 to 2.']);
+  eq('words: ... by the legend\'s first', last([line([1, 2], [1, 1], { id: 7, displayName: 'data1' })], {}, { legends: [{ entries: [{ id: 7, name: 'Uranium' }] }] }), 'Uranium: 2 points, level at 1 from 1 to 2.');
+  const many = Array.from({ length: 15 }, (_, i) => line([1, 2], [i, i], { id: i }));
+  eq('words: of very many the first twelve, and how many more', [told(many).length, last(many)], [14, 'And 3 lines more.']);
+  eq('words: the third axis where it can be seen', [told([line([1, 2], [1, 2])], { view: [-37.5, 30] })[0], told([line([1, 2], [1, 2])], { view: [90, 90] })[0]],
+    ['Axes: x from 0 to 10; y from 0 to 5; z from 0 to 1.', 'Axes: x from 0 to 10; y from 0 to 5.']);
+
+  // axes that are no numbers
+  const day = 739252;                                    // 1 January 2024
+  eq('words: dates, and times where there are some', last([line([day, day + 1.5], [1, 2])], { xkind: 'datetime' }), 'Line: 2 points, rising from 1 at 1 Jan 2024 to 2 at 2 Jan 2024 12:00.');
+  eq('words: lengths of time in their unit', last([line([1 / 24, 3 / 24], [1, 2])], { xkind: 'duration:h' }), 'Line: 2 points, rising from 1 at 1 hour to 2 at 3 hours.');
+  const bars = (x, top, more) => ({ id: 2, type: 'series', kind: 'bar', visible: true, displayName: '', xData: num(x), top: num(top), bottom: num(top.map(() => 0)), ...more });
+  eq('words: categories by their names, on the axis and at the bars', told([bars([1, 2], [3, 5])], { xkind: 'categorical:["cats","dogs"]', xlim: [0.4, 2.6] }), ['Axes: x: cats and dogs; y from 0 to 5.', 'Set of bars: cats: 3, dogs: 5.']);
+  eq('words: ... and the names a program gives its ticks', told([bars([1, 2], [3, 5])], { xtick: [1, 2], xticklabel: ['north', 'south'], xlim: [0.4, 2.6] }), ['Axes: x: north and south; y from 0 to 5.', 'Set of bars: north: 3, south: 5.']);
+  eq('words: ... not when they are its numbers', told([bars([1, 2], [3, 5])], { xtick: [1, 2], xticklabel: ['1', '2'] }), ['Axes: x from 0 to 10; y from 0 to 5.', 'Set of bars: 3 at 1, 5 at 2.']);
+  eq('words: bars on their side', last([bars([1, 2], [3, 5], { horizontal: true })], { ytick: [1, 2], yticklabel: ['north', 'south'] }), 'Set of bars: north: 3, south: 5.');
+  const round = fig(axes([line([0, Math.PI], [1, 2])], { kind: 'polar', xlim: null, ylim: null }));
+  eq('words: a polar plot in degrees', [figureWords(round).short, figureWords(round).parts.slice(-1)[0]], ['1 line, around the origin', 'Line: 2 points, rising from 1 at 0° to 2 at 180°.']);
+
+  // the other kinds
+  const one = (kind, more, ax) => last([{ id: 3, type: 'series', kind, visible: true, displayName: '', ...more }], ax);
+  eq('words: error bars as ranges', one('errorbar', { xData: num([1, 2]), yData: num([5, 6]), yNegativeDelta: num([1, 0]), yPositiveDelta: num([2, 0]) }), 'Line with error bars: 5 (4 to 7) at 1, 6 at 2.');
+  eq('words: arrows one by one', one('quiver', { xData: num([0, 1]), yData: num([0, 2]), uData: num([1, 0]), vData: num([0, -1]) }), 'Set of arrows: 2 arrows: at 0, 0 by 1, 0; at 1, 2 by 0, -1.');
+  eq('words: a histogram by its bins', one('histogram', { edges: num([0, 1, 2]), values: num([4, 7]) }), 'Histogram: 2 bins, 4 from 0 to 1, 7 from 1 to 2.');
+  const grid = (z, more) => ({ id: 4, type: 'surface', visible: true, displayName: '', x: num([1, 2, 3]), y: num([1, 2, 3]), z: num(z), c: num(z), faceColor: 'flat', ...more });
+  eq('words: a surface by its lowest and highest', last([grid([[1, 2, 3], [4, 9, 6], [7, 8, 0]])], { view: [-37.5, 30] }), 'Surface: 3 by 3 points, lowest 0 at x 3, y 3; highest 9 at x 2, y 2.');
+  eq('words: a flat one by its colours, without the row and the column that have no face', last([grid([[0, 0, 0], [0, 0, 0], [0, 0, 0]], { c: num([[1, 2, 50], [4, 3, 60], [70, 80, 90]]) })]), 'Surface: 3 by 3 points, coloured by values; lowest 1 at x 1, y 1; highest 4 at x 1, y 2.');
+  eq('words: an image, and what the colour bar says', told([{ id: 5, type: 'image', visible: true, displayName: '', c: num([[1, 2], [3, 4]]), x: num([1, 2]), y: num([1, 2]) }], { clim: [1, 4] }, { colorbars: [{ axes: 100, visible: true, label: text('Height (m)') }] }).slice(1),
+    ['Colours: Height (m) from 1 to 4.', 'Image: 2 rows by 2 columns, values 1 to 4.']);
+  eq('words: lines and bands across the plot', told([line([3, 3], [0, 1], { span: 'vertical', label: 'limit' }), { id: 6, type: 'patch', span: 'horizontal', visible: true, displayName: '', x: num([0, 1]), y: num([1, 2]) }]).slice(1), ['Vertical line: at x 3, marked “limit”.', 'Horizontal band: y 1 to 2.']);
+  eq('words: a text and where it stands', last([{ id: 8, type: 'text', visible: true, displayName: '', string: 'here', units: 'data', position: [1, 2, 0] }]), 'Text: “here” at x 1, y 2.');
+  const pie = (labels, names) => last([{ id: 9, type: 'patch', visible: true, displayName: 'data1', words: { kind: 'pie', frac: num([0.25, 0.75]), labels } }], {}, names ? { legends: [{ entries: names.map((name, i) => ({ id: `9.${i + 1}`, name })) }] } : {});
+  eq('words: a pie by its labels, by its legend, else by number', [pie(['tea', 'coffee']), pie(['25%', '75%'], ['tea', 'coffee']), pie(['25%', '75%'])], ['Pie: tea: 25 %, coffee: 75 %.', 'Pie: tea: 25 %, coffee: 75 %.', 'Pie: part 1: 25 %, part 2: 75 %.']);
+  eq('words: a chart of several objects once', told([{ id: 10, type: 'patch', visible: true, displayName: '', words: { kind: 'box', at: 1, n: 9, beyond: 1, stats: num([1, 2, 3, 4, 5]) } }, line([1, 1], [1, 2], { words: {} }), line([1, 1], [4, 5], { words: {} })]).slice(1),
+    ['Box: at 1, 9 values, median 3, the middle half from 2 to 4, whiskers from 1 to 5, 1 value beyond them.']);
+  eq('words: a heat map row by row', told([{ id: 11, type: 'image', visible: true, displayName: '', c: num([[0]]), words: { kind: 'heatmap', c: num([[1, 2], [3, 4]]), cols: ['Mon', 'Tue'], rows: ['1', 'late'] } }]).slice(-3), ['Heat map: 2 rows by 2 columns, values 1 to 4.', 'Row 1: 1 for Mon, 2 for Tue.', 'late: 3 for Mon, 4 for Tue.']);
+
+  // the figure
+  eq('words: nothing drawn', [figureWords(fig([])), figureWords(fig(axes([]))).short, figureWords(fig(axes([], { visible: false }))).parts], [{ short: '', parts: [] }, 'Nothing drawn; x from 0 to 10, y from 0 to 5', []]);
+  eq('words: ... of a drawing without a title', figureWords(fig(axes([line([1, 2], [1, 1])]))).parts[0], 'Drawn: 1 line.');
+  eq('words: ... or with a title that begins with a number, never a number first', figureWords(fig(axes([line([1, 2], [1, 1])], { title: text('2024') }))).parts[0], 'Drawn: 2024: 1 line.');
+  eq('words: what is out of sight is not told', told([line([1, 2], [1, 1]), line([1, 2], [3, 3], { visible: false })]).length, 2);
+  const two = fig([axes([line([1, 2], [1, 1])], { title: text('One') }), axes([line([1, 2], [2, 2])], {})], { sgtitle: text('Both') });
+  eq('words: several plots, under the figure\'s own title', [figureWords(two).short, figureWords(two).parts.filter((p) => /^Plot|^Both/.test(p))], ['Both: 2 plots: One; 1 line', ['Both.', 'Plot 1 of 2: One: 1 line.', 'Plot 2 of 2: 1 line.']]);
+  eq('words: a progress bar', figureWords(fig(axes([], { title: text('Reading') }), { progress: 41.7 })), { short: 'Reading: 42 %', parts: [] });
 }
 
 /* ---- the language helpers ---------------------------------------------------------------------- */
@@ -269,6 +346,8 @@ function readZip(buf) {
     eq('png: ... and with every pixel as given', !!r.rows && r.rows.length === h * (4 * w + 1) && Array.from({ length: h }, (_, y) => r.rows[y * (4 * w + 1)] === 0
       && Buffer.compare(r.rows.subarray(y * (4 * w + 1) + 1, (y + 1) * (4 * w + 1)), Buffer.from(rgba.subarray(4 * w * y, 4 * w * (y + 1)))) === 0).every(Boolean), true);
   }
+
+  figuresInWords();
 
   console.log(`\n${n - failed.length} of ${n} checks passed`);
   if (failed.length) console.log(`failed:\n  ${failed.join('\n  ')}`);

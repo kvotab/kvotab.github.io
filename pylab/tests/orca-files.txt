@@ -1,0 +1,76 @@
+# data brought in from a file
+quiet 0.6
+wait 15
+key ctrl+0
+wait 1
+type writematrix([1 2; 3 4; 5 6], 'd.csv'); f = fopen('p.m', 'w'); fprintf(f, '%%%% A report\n%% What it shows, <https://example.org a link> in it.\n%%%% The sum\nx = 1:4;\nplot(x, x.^2)\ntotal = sum(x)\n'); fclose(f);
+key Return
+wait 1
+key shift+F6
+key shift+F6
+key End
+key Up
+key shift+F10
+key Down
+key Return
+wait 2
+key Tab
+key Escape
+# a program published, and its page read
+key End
+key shift+F10
+key Down
+key Down
+key Return
+wait 6
+key F6
+key Down
+key Down
+key Down
+key Down
+key Down
+key ctrl+0
+wait 1
+# a file opened in the box for it, and the Editor's own buttons
+key ctrl+o
+wait 1
+key Down
+key Down
+key End
+key Return
+wait 2
+key shift+F6
+key shift+F6
+key shift+F6
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+# saved under another name
+key ctrl+0
+wait 1
+type edit q.m
+key Return
+wait 1
+type x = 1;
+key ctrl+shift+s
+wait 1
+key Escape

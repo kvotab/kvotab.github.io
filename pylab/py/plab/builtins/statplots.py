@@ -17,7 +17,7 @@ import numpy as np
 from . import bi
 from ._util import err, nargchk, darr, out, opt_str, opt_lower, sval, num, is_str
 from ..values import Char, Cell, Struct, Str, text_list
-from ..graphics_base import Line, Patch, Series, Text, Legend, Axes, HArr, parse_linespec, to_color, COLOR_ORDER, MARKERS
+from ..graphics_base import Line, Patch, Series, Text, Legend, Axes, HArr, parse_linespec, to_color, COLOR_ORDER, MARKERS, in_words
 from .graphics import gcf_, gca_, newplot, new_figure, split_axes_arg, set_current_axes, is_axes, clf, bar
 from .statdesc import groups, _count
 from .datafun import _quantiles, nice_edges
@@ -273,6 +273,7 @@ def _draw_boxes(ax, data, labels, opts, fn):
             continue
         q1, med, q3 = b['q1'], b['median'], b['q3']
         wcol, wsty = (col, '-') if compact else (BLACK, '--')
+        before = len(ax.children)
         H[0, j] = L([p, p], [q3, b['upper']], color=wcol, style=wsty, tag='Upper Whisker')
         H[1, j] = L([p, p], [b['lower'], q1], color=wcol, style=wsty, tag='Lower Whisker')
         cap = 0.0 if compact else wd / 4
@@ -311,6 +312,9 @@ def _draw_boxes(ax, data, labels, opts, fn):
         ox = p + (rs.uniform(-1, 1, o.size) * jitter * wd / 2 if jitter else np.zeros(o.size))
         H[6, j] = L(ox, o, color=ocolor or (col if compact else RED), style='none', marker=omarker, size=osize,
                     tag='Outliers')
+        in_words(H[4, j], {'kind': 'box', 'at': p, 'horizontal': horizontal, 'n': int(b['n']), 'beyond': int(o.size),
+                           'stats': np.array([b['lower'], q1, med, q3, b['upper']])},
+                 *[c for c in ax.children[:len(ax.children) - before] if c is not H[4, j]])
     G, V = ('Y', 'X') if horizontal else ('X', 'Y')
     if k:
         pad = 0.5 * max(widths)
@@ -468,13 +472,18 @@ def _diagonal(a, v, idx, labels, colors, diag, name, ylim):
             return lo + c / top * (hi - lo) * 0.95 if top > 0 else np.full(c.shape, lo)
         if diag == 'hist':
             h = _bars(a, edges[:-1], edges[1:], scale(total), lo, colors[0] if G == 1 else tuple(float(c) for c in COLOR_ORDER[0]))
+            in_words(h, {'kind': 'histogram', 'edges': edges, 'values': total})
             return [h] * G
         if diag == 'stairs':
-            return [_line(a, np.repeat(edges, 2), np.concatenate([[lo], np.repeat(scale(counts[k]), 2), [lo]]), colors[k],
-                          name=labels[k]) for k in range(G)]
-        bw = np.diff(edges)
-        return [_bars(a, edges[:-1] + bw * k / G, edges[:-1] + bw * (k + 1) / G, scale(counts[k]), lo, colors[k], 0.8)
-                for k in range(G)]
+            hs = [_line(a, np.repeat(edges, 2), np.concatenate([[lo], np.repeat(scale(counts[k]), 2), [lo]]), colors[k],
+                        name=labels[k]) for k in range(G)]
+        else:
+            bw = np.diff(edges)
+            hs = [_bars(a, edges[:-1] + bw * k / G, edges[:-1] + bw * (k + 1) / G, scale(counts[k]), lo, colors[k], 0.8)
+                  for k in range(G)]
+        for k, h in enumerate(hs):
+            in_words(h, {'kind': 'histogram', 'edges': edges, 'values': counts[k]})
+        return hs
     if diag == 'variable':
         t = Text(a, String=name, Position=np.array([[0.5, 0.5, 0.0]]), Units='normalized', HorizontalAlignment='center',
                  FontWeight='bold')

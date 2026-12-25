@@ -1868,7 +1868,7 @@ class GraphPlot(Obj):
         return np.asarray(v, float).reshape(-1).copy() if np.size(v) == count and count != 1 else np.full(count, float(np.asarray(v).reshape(-1)[0]))
 
     def draw(self):
-        from ..graphics_base import Patch, Text, Series
+        from ..graphics_base import Patch, Text, Series, in_words
         ax = self.ax
         for h in self.parts:
             if h.valid:
@@ -1952,6 +1952,10 @@ class GraphPlot(Obj):
                 T.props['HorizontalAlignment'] = 'center'
                 T.props['Color'] = tuple(np.asarray(self.p['EdgeLabelColor'], float).reshape(-1)[:3])
                 self.parts.append(T)
+        if self.parts:
+            in_words(self.parts[0], {'kind': 'graph', 'nodes': G.n, 'names': [labels[i] if i < len(labels) and labels[i] else G.node_label(i) for i in range(G.n)],
+                                     'named': G.names is not None or any(s != str(i + 1) for i, s in enumerate(labels)),
+                                     's': np.asarray(G.s, float), 't': np.asarray(G.t, float), 'directed': bool(G.directed), 'labels': [str(s) for s in elabels]}, *self.parts[1:])
         if G.n:
             pad = 0.08 * span
             ax.props['XLim'] = np.array([[np.nanmin(x) - pad, np.nanmax(x) + pad]])

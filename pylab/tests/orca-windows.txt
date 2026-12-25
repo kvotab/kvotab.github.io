@@ -1,0 +1,130 @@
+# the Current Folder and Details: into a folder and out of it, a program, its menu
+quiet 0.6
+wait 15
+key ctrl+0
+wait 1
+type mkdir demo; f = fopen('b.m', 'w'); fprintf(f, '%% beta from alpha\nalpha = 1;\nbeta = alpha + 1;\n'); fclose(f);
+key Return
+wait 1
+key shift+F6
+key shift+F6
+key Home
+key Return
+wait 1
+key alt+Up
+wait 1
+key End
+key F6
+key shift+F6
+key shift+F10
+wait 1
+key Down
+key Escape
+# the Command History, with an error in it
+key ctrl+0
+wait 1
+type nothing_there
+key Return
+wait 1
+key F6
+key F6
+key End
+key Home
+key ctrl+0
+# the toolstrip: its tabs, its buttons, and what the last of them opens
+key F6
+key F6
+key F6
+key Right
+key Left
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Tab
+key Return
+wait 1
+key Tab
+key Tab
+key Tab
+key Escape
+# Find in Files
+key ctrl+shift+f
+wait 1
+type alpha
+key Return
+wait 1
+key Tab
+key Down
+key Down
+key Return
+wait 1
+# a program timed
+key ctrl+0
+wait 1
+type profile on; b; profile viewer
+key Return
+wait 2
+key F6
+key Tab
+key Down
+# the Property Editor
+key ctrl+0
+wait 1
+type close all; plot(1:3); inspect(gca)
+key Return
+wait 2
+key F6
+key Tab
+key Tab
+key Tab
+key ctrl+0
+wait 1
+# Help: what is looked for, a page
+type doc
+key Return
+wait 2
+key F6
+key shift+Tab
+type fft
+wait 1
+key Down
+key Return
+wait 2
+# a program typed: how a function is called, and what the checker finds
+key ctrl+0
+wait 1
+type edit c.m
+key Return
+wait 2
+type y = interp1(
+wait 1
+type x, 2)
+key Return
+type zz = 1
+wait 2
+key F8
+# App Designer: a component added, moved, and its properties
+key ctrl+0
+wait 1
+type appdesigner
+key Return
+wait 2
+key F6
+key Return
+key F6
+key Right
+key Down
+wait 1
+key F6
+key Tab
+key Tab
+key F6

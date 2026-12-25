@@ -18,6 +18,7 @@
        ed.worth = (name) => a text      what a name is worth, shown when the mouse rests on it
        ed.revealLine(n, select) / ed.cursorLine() / ed.selectedText()
        ed.wordAtCaret()      the name the caret is in or beside (or selected)
+       ed.callAtCaret()      the function whose parentheses the caret is in
 
    Keys: Tab and Shift+Tab indent and outdent; Enter keeps the indent and
    follows the blocks (one level in after if, for, function...); typing the
@@ -107,13 +108,13 @@
       this.hl = el('pre', { class: 'ple-hl', 'aria-hidden': 'true' });
       this.ta = el('textarea', { class: 'ple-ta', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off', wrap: 'off', 'aria-label': label });
       this.ta.setAttribute('data-gramm', 'false');
-      this.gutter = el('div', { class: 'ple-gutter' });
+      this.gutter = el('div', { class: 'ple-gutter', 'aria-hidden': 'true' });
       this.sectionBg = el('div', { class: 'ple-sectionbg', hidden: true });
       this.curline = el('div', { class: 'ple-curline', hidden: true });
       this.marksEl = el('div', { class: 'ple-marks', 'aria-hidden': 'true' });
       this.code = el('div', { class: 'ple-code' }, this.sectionBg, this.curline, this.marksEl, this.hl, this.ta);
       this.inner = el('div', { class: 'ple-inner' }, this.gutter, this.code);
-      this.el = el('div', { class: `ple lang-${language}`, translate: 'no' }, this.inner);
+      this.el = el('div', { class: `ple lang-${language}`, tabindex: '-1', translate: 'no' }, this.inner);
       this.el._editor = this;
       this.ta.value = value;
       this._was = this.ta.value;
@@ -154,6 +155,7 @@
       this.ta.addEventListener('select', () => this._cursor());
       // (at once, and in the next frame: Safari puts the caret back where it was only after the event)
       this.ta.addEventListener('focus', () => {
+        this._told = this._out = false;
         this._marks();
         requestAnimationFrame(() => { if (document.activeElement === this.ta) this._marks(); });
       });
@@ -393,6 +395,12 @@
       return w ? w.word : '';
     }
 
+    /* The function whose parentheses the caret is in: '' outside of any, and in a text file. */
+    callAtCaret() {
+      const c = this.hint && this.hint.call();
+      return c ? c.name : '';
+    }
+
     setBreakpoints(lines, info) { this.breakpoints = new Set(lines); this.bpInfo = info || {}; this._gutterDraw(); }
     setArrow(line) { this.arrow = line || 0; this._gutterDraw(); if (line) this.revealLine(line, false); }
     // what the checker found in the text as it is now
@@ -473,13 +481,24 @@
       return all.find((x) => col >= x.col0 && col <= x.col1) || all.find((x) => x.kind === 'error') || all[0] || null;
     }
 
+    /* What the margin and the marks show of a line, in words: for a screen reader, which reads the text alone. */
+    lineSaid(line) {
+      const info = this.bpInfo[line] || {};
+      return [this.arrow === line ? 'Paused here' : '',
+        this.breakpoints.has(line) ? `Breakpoint${info.on === false ? ', off' : ''}${info.cond ? `, when ${info.cond}` : ''}` : '',
+        ...this.lint.filter((x) => x.line === line).map((x) => `${x.kind === 'error' ? 'Error' : 'Warning'}: ${x.message}`)].filter(Boolean).join('. ');
+    }
+
     _toMessage(x) {
       const ls = this.lineStart(x.line);
       const [a] = this._lintRange(x, ls);
       this.ta.focus({ preventScroll: true });
       this.ta.setSelectionRange(a, a);
       this.revealLine(x.line, false);
+      this.quiet = true;
       this._cursor();
+      this.quiet = false;
+      U.say(`Line ${x.line}, ${x.kind === 'error' ? 'error' : 'warning'}: ${x.message}${x.fix && !this.readOnly ? `. Alt+Enter ${x.fix === ';' ? 'adds a semicolon' : `changes it to ${x.fix}`}` : ''}`);
       // (once the line is in view: a scroll takes a tip away)
       requestAnimationFrame(() => { if (this.ta.selectionStart === a) this._showTip([x], a); });
     }
@@ -487,7 +506,7 @@
     /* The next message after the caret (dir 1) or the one before it (-1), round the ends of the text. */
     nextMessage(dir = 1) {
       const all = [...this.lint].sort((p, q) => p.line - q.line || p.col0 - q.col0);
-      if (!all.length) return false;
+      if (!all.length) { if (this.checked !== undefined) U.say('The code checker found nothing'); return false; }
       const line = this.cursorLine(), col = this.cursorCol() - 1;
       const after = (x) => x.line > line || (x.line === line && x.col0 > col);
       const before = (x) => x.line < line || (x.line === line && x.col0 < col);
@@ -609,9 +628,10 @@
       }
     }
 
-    gotoLine(n) {
+    // keep: the keyboard stays where it is
+    gotoLine(n, keep = false) {
       const s = this.lineStart(n);
-      this.ta.focus({ preventScroll: true });
+      if (!keep) this.ta.focus({ preventScroll: true });
       this.ta.setSelectionRange(s, s);
       this.revealLine(n, false);
       this._cursor();
@@ -761,9 +781,15 @@
       this._mapLines(() => all.slice(first, first + count));
     }
 
+    _tellWayOut() { if (!this._told) { this._told = true; U.say('Tab indents. Escape and then Tab goes on from the Editor'); } }
+
+    /* Tab indents, as in any editor of programs; after Escape it goes on in the page, so that the keys alone lead out
+       of the text. The first Tab that indents says so (_tellWayOut). */
     _key(ev) {
       if (this.emit('key', ev), ev.defaultPrevented) return;
       if (this.readOnly) return;
+      const out = this._out;
+      if (!['Shift', 'Alt', 'AltGraph', 'Control', 'Meta'].includes(ev.key)) this._out = false;
       // (on Windows a dead key shows nothing: 2 from it to the next key, which brings its sign too, and 1 until the one after)
       if (ev.key === 'Dead') { this._dead = 2; return; }
       if (this._dead && !['Shift', 'Alt', 'AltGraph', 'Control', 'Meta'].includes(ev.key)) this._dead -= 1;
@@ -778,6 +804,7 @@
       }
       if (ev.key === 'Escape' && this.tip) { ev.preventDefault(); this._closeTip(); return; }
       if (ev.key === 'Escape' && this.hint && this.hint.close(true)) { ev.preventDefault(); return; }
+      if (ev.key === 'Escape' && !mod && !ev.altKey) { this._out = true; U.say('Tab goes on from the Editor'); return; }
       if (ev.ctrlKey && ev.shiftKey && !ev.metaKey && ev.code === 'Space' && this.hint) { ev.preventDefault(); this.hint.ask(); return; }
       // (some keyboards have the brackets under Alt, or AltGr, which is Ctrl and Alt)
       if (ev.key.length === 1 && !this._dead && !ev.metaKey && (!ev.ctrlKey || ev.altKey) && this._pair(ev.key)) { ev.preventDefault(); return; }
@@ -795,14 +822,15 @@
         return;
       }
       if (ev.key === 'Tab' && !mod && !ev.altKey) {
+        if (out) return;
         ev.preventDefault();
         const s = ta.selectionStart;
         const e = ta.selectionEnd;
         const multi = ta.value.slice(s, e).includes('\n');
-        if (ev.shiftKey || multi) this.indentLines(ev.shiftKey ? -1 : 1);
+        if (ev.shiftKey || multi) { this.indentLines(ev.shiftKey ? -1 : 1); this._tellWayOut(); }
         // after a name (or a name and its dot) Tab completes it, and indents only when there is nothing to complete
         else if (s === e && this.completer && /[A-Za-z]\w*\.?$/.test(ta.value.slice(ta.value.lastIndexOf('\n', s - 1) + 1, s))) this._complete(false);
-        else this.replaceRange(s, e, UNIT);
+        else { this.replaceRange(s, e, UNIT); this._tellWayOut(); }
         return;
       }
       if (ev.key === 'Enter' && !mod && !ev.altKey && !ev.shiftKey) {
@@ -843,7 +871,9 @@
           return;
         }
       }
-      if (mod && (ev.key === '/' || ev.code === 'Slash')) { ev.preventDefault(); this.commentLines(); return; }
+      // (by the key's place too, for other alphabets; not where that is a -, as on a Swedish or a German keyboard, which makes the
+      // page smaller in every browser, or a letter)
+      if (mod && (ev.key === '/' || (ev.code === 'Slash' && !/^[-_a-z]$/i.test(ev.key)))) { ev.preventDefault(); this.commentLines(); return; }
       if (ev.ctrlKey && !ev.metaKey && (ev.key === 'r' || ev.key === 'R') && !ev.shiftKey) { ev.preventDefault(); this.commentLines(true); return; }
       if (ev.ctrlKey && !ev.metaKey && (ev.key === 't' || ev.key === 'T') && !ev.shiftKey) { ev.preventDefault(); this.commentLines(false); return; }
       if (mod && (ev.key === 'i' || ev.key === 'I')) { ev.preventDefault(); this.smartIndent(); return; }
@@ -959,7 +989,7 @@
       const pos = ta.selectionStart;
       const seq = ++this._cseq;
       const still = () => ta.value === v && ta.selectionStart === pos && ta.selectionEnd === pos;
-      const none = () => { this._closeComplete(); if (!quiet && still()) this.replaceRange(pos, pos, UNIT); };
+      const none = () => { this._closeComplete(); if (!quiet && still()) { this.replaceRange(pos, pos, UNIT); this._tellWayOut(); } };
       if (pos !== ta.selectionEnd || this.language !== 'matlab' || this.readOnly) { none(); return; }
       const ls = v.lastIndexOf('\n', pos - 1) + 1;
       const before = v.slice(ls, pos);
@@ -1016,12 +1046,13 @@
       this._closeComplete();
       this.replaceRange(start, this.ta.selectionStart, label);
       this._cursor();
+      U.say(label);
     }
 
     _openComplete(start, items) {
       this._closeComplete();
       const list = U.suggest(items.slice(0, 200), (it) => el('div', null, el('span', { class: 'k' }, it.kind), el('span', null, it.label)),
-        (it) => this._applyComplete(start, it.label));
+        (it) => this._applyComplete(start, it.label), { field: this.ta, says: (it) => `${it.label}, ${it.kind}` });
       // under the caret's line, at the name's start; over the line where there is no room under it
       const p = this._point(start);
       const box = list.box;
@@ -1093,7 +1124,10 @@
       const opts = Editor.findOpts;
       const input = el('input', { type: 'text', placeholder: 'Find', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'aria-label': 'Find' });
       const rep = el('input', { type: 'text', placeholder: 'Replace with', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'aria-label': 'Replace with' });
-      const count = el('span', { class: 'count', 'aria-live': 'polite' });
+      const count = el('span', { class: 'count' });
+      // for the ear: which match it is and its line; while the text to look for is typed, once the typing rests
+      let later = 0;
+      const tell = (text, typing) => { clearTimeout(later); later = setTimeout(() => U.say(text), typing ? 600 : 0); };
       const hitsOf = () => {
         const q = input.value;
         if (!q) return [];
@@ -1113,26 +1147,28 @@
         return hits;
       };
       // the match at or after an offset (dir 1) or before it (-1), round the ends: shown, selected and counted
-      const show = (hits, k) => {
+      const show = (hits, k, typing) => {
         this._found = hits.length ? { hits, at: k } : null;
-        if (!hits.length) { count.textContent = input.value ? 'no match' : ''; this._marks(); return; }
-        const [a, b] = hits[k];
+        if (!hits.length) { count.textContent = input.value ? 'no match' : ''; tell(count.textContent, typing); this._marks(); return; }
+        const [a, b] = hits[k], v = this.ta.value;
         this.ta.setSelectionRange(a, b);
-        this.revealLine(breaks(this.ta.value.slice(0, a)) + 1, false);
+        const line = breaks(v.slice(0, a)) + 1, e = v.indexOf('\n', b);
+        this.revealLine(line, false);
         this._revealAcross(a, b);
         this._cursor();
         count.textContent = `${k + 1} of ${hits.length}`;
+        tell(`${count.textContent}, line ${line}: ${v.slice(v.lastIndexOf('\n', a - 1) + 1, e < 0 ? v.length : e).trim().slice(0, 200)}`, typing);
       };
-      const seek = (from, dir) => {
+      const seek = (from, dir, typing) => {
         const hits = hitsOf();
         let k = -1;
         if (dir > 0) k = hits.findIndex((h) => h[0] >= from);
         else for (let i = hits.length - 1; i >= 0 && k < 0; i--) if (hits[i][0] < from) k = i;
         if (k < 0) k = dir > 0 ? 0 : hits.length - 1;
-        show(hits, k);
+        show(hits, k, typing);
       };
       const go = (dir) => seek(dir > 0 ? this.ta.selectionEnd : this.ta.selectionStart, dir);
-      const again = () => seek(this.ta.selectionStart, 1);
+      const again = () => seek(this.ta.selectionStart, 1, true);
       const replace = () => {
         const hits = hitsOf();
         const s = this.ta.selectionStart;
@@ -1144,7 +1180,7 @@
       };
       const replaceAll = () => {
         const hits = hitsOf();
-        if (!hits.length) { count.textContent = input.value ? 'no match' : ''; return; }
+        if (!hits.length) { count.textContent = input.value ? 'no match' : ''; tell(count.textContent); return; }
         const v = this.ta.value;
         let out = '';
         let at = 0;
@@ -1154,8 +1190,9 @@
         this._found = null;
         this._marks();
         count.textContent = `${hits.length} replaced`;
+        tell(count.textContent);
       };
-      const close = () => { this.findbar.remove(); this.findbar = this._found = this._refind = this._again = null; this._marks(); this.focus(); };
+      const close = () => { clearTimeout(later); this.findbar.remove(); this.findbar = this._found = this._refind = this._again = null; this._marks(); this.focus(); };
       this._again = go;
       // (F3, and here where it is no line's number ⌘G: without them the browser's own Find opens over this one)
       const next = (ev) => {
@@ -1183,7 +1220,7 @@
         if (ev.key === 'Escape') { ev.preventDefault(); close(); }
         next(ev);
       });
-      const textBtn = (label, fn) => el('button', { class: 'pl-btn', type: 'button', onclick: fn }, label);
+      const textBtn = (label, fn, name) => el('button', { class: 'pl-btn', type: 'button', 'aria-label': name, onclick: fn }, label);
       const option = (key, label, title) => {
         const b = el('button', { class: `pl-btn pl-findopt is-${key.toLowerCase()}`, type: 'button', title, 'aria-label': title, 'aria-pressed': String(!!opts[key]) }, label);
         b.addEventListener('click', () => {
@@ -1195,10 +1232,10 @@
         });
         return b;
       };
-      this.findbar = el('div', { class: 'pl-findbar', role: 'search' }, input,
+      this.findbar = el('div', { class: 'pl-findbar', role: 'search', 'aria-label': this.readOnly ? 'Find' : 'Find and replace' }, input,
         option('matchCase', 'Aa', 'Match case'), option('word', 'ab', 'Whole word'), count,
         U.iconBtn('back', 'Previous match (Shift+Enter)', () => { go(-1); input.focus(); }), U.iconBtn('fwd', 'Next match (Enter)', () => { go(1); input.focus(); }),
-        this.readOnly ? null : [rep, textBtn('Replace', replace), textBtn('All', replaceAll)],
+        this.readOnly ? null : [rep, textBtn('Replace', replace), textBtn('All', replaceAll, 'Replace all')],
         U.iconBtn('close', 'Close (Escape)', close));
       this.el.parentElement.append(this.findbar);
       const sel = this.selectedText();

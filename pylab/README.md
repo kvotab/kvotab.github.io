@@ -48,7 +48,7 @@ git sparse-checkout add kompartment/src
 | Path | What it is |
 |---|---|
 | `py/plab/` | the language and its library, in Python: the lexer and parser, the compiler to async Python, the runtime and its values, the built-in functions (one module per area, in `builtins/`), graphics objects, MAT-files and figure files, and the examples a new home folder starts with |
-| `js/` | the desktop: the dock and its panels, the editor and debugger, the Variables view, the views of Find Files, the profiler and published pages, the figure windows, the Help browser and the property inspector, and the module worker that runs Pyodide (`pylab-worker.mjs`) |
+| `js/` | the desktop: the dock and its panels, the editor and debugger, the Variables view, the views of Find Files, the profiler and published pages, the figure windows, a figure told in words for a screen reader, the Help browser and the property inspector, and the module worker that runs Pyodide (`pylab-worker.mjs`) |
 | `css/` | the desktop's style |
 | `data/pylab-docs/` | the Help browser's function pages: written in `src/`, then built by `tests/pylab_docs.py`, which runs every example in PyLAB and keeps what it prints and draws |
 | `scripts/gen-caret-face.py` | makes `PL Caret`, the font in `css/pylab.css` that has no letters, only an ascent and a descent: it centres the caret on the code in Safari |
@@ -64,8 +64,10 @@ python3 pylab/tests/test-ui.py         # the desktop: needs a server and a headl
 python3 pylab/tests/test-ui-desk.py    # the Editor's and the desktop's aids, on the same server and Chrome
 python3 pylab/tests/test-ui-work.py    # variables, files and programs worked on, on the same server and Chrome
 python3 pylab/tests/test-ui-touch.py   # the page by finger and on a phone, on the same server and Chrome
+python3 pylab/tests/test-ui-reader.py  # what a screen reader is told, by keys alone, on the same server and Chrome
 python3 pylab/tests/webkit.py 9331     # Safari's engine in Chrome's place, for the desktop's tests (on a Mac)
 python3 pylab/tests/firefox.py 9341    # Firefox in Chrome's place, for the same tests
+python3 pylab/tests/orca.py firefox http://127.0.0.1:8811/pylab.html < pylab/tests/orca-tour.txt    # what a real screen reader says (on Linux)
 node pylab/tests/test-desk.js          # the helpers under those aids: needs Node only
 ```
 

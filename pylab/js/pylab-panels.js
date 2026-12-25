@@ -15,19 +15,27 @@
    PL.WorkspacePanel   Name, Value, Size, Class and more on request (Min, Max,
                        Mean, ...); double-click opens the variable; the
                        selection feeds the PLOTS tab
+
+   The Workspace and the Current Folder are grids to a screen reader: the box
+   round the table has the keyboard and tells which row the keys are at
+   (aria-activedescendant), as the history's list does.
    ========================================================================== */
 (function (root) {
   'use strict';
   const PL = root.PL || (root.PL = {});
   const U = PL.util;
-  const { el, Emitter } = U;
+  const { el, Emitter, atRow, menuAt } = U;
+  const STEPS = { ArrowDown: 1, ArrowUp: -1, Home: -Infinity, End: Infinity };      // how far a key goes in a list
 
   /* A table's header row, a click on a column sorting the rows by it (again: the other way); the order is
-     kept under storeKey. cols: [key, label, width]; owner.sort is the order, owner.render() draws it. */
+     kept under storeKey. cols: [key, label, width]; owner.sort is the order, owner.render() draws it.
+     By the keys: Tab comes to the column sorted by, Left and Right go to the others, Enter or the space bar sorts. */
   function sortHead(owner, cols, storeKey) {
-    return el('tr', null, cols.map(([k, label, width]) => {
-      const th = el('th', { scope: 'col', style: { width } }, label,
-        owner.sort.key === k ? el('span', { class: 'pl-sortmark' }, owner.sort.dir > 0 ? '▲' : '▼') : null);
+    const first = cols.some(([k]) => k === owner.sort.key) ? owner.sort.key : cols[0][0];
+    const row = el('tr', { role: 'row' }, cols.map(([k, label, width]) => {
+      const by = owner.sort.key === k;
+      const th = el('th', { role: 'columnheader', scope: 'col', 'data-key': k, tabindex: k === first ? '0' : '-1', 'aria-sort': by ? (owner.sort.dir > 0 ? 'ascending' : 'descending') : null, style: { width } }, label,
+        by ? el('span', { class: 'pl-sortmark', 'aria-hidden': 'true' }, owner.sort.dir > 0 ? '▲' : '▼') : null);
       th.addEventListener('click', () => {
         owner.sort = { key: k, dir: owner.sort.key === k ? -owner.sort.dir : 1 };
         U.store.set(storeKey, owner.sort);
@@ -35,6 +43,15 @@
       });
       return th;
     }));
+    row.addEventListener('keydown', (ev) => {
+      const th = ev.target, to = ev.key === 'ArrowRight' ? th.nextElementSibling : ev.key === 'ArrowLeft' ? th.previousElementSibling : null;
+      if (to) { ev.preventDefault(); to.focus({ focusVisible: true }); }
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      ev.preventDefault();
+      th.click();
+      owner.table.querySelector(`th[data-key="${th.dataset.key}"]`).focus({ focusVisible: true });     // (the row is a new one)
+    });
+    return row;
   }
 
   /* ---- history ------------------------------------------------------------- */
@@ -76,6 +93,9 @@
     save() { U.store.set('history', this.items); }
   }
 
+  // when a session began, as the history shows it
+  const began = (s) => { const d = new Date(s); return `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`; };
+
   class HistoryPanel {
     constructor(history, app) {
       this.h = history;
@@ -99,12 +119,14 @@
       this.list.addEventListener('click', (ev) => { const i = at(ev); if (i >= 0) this.click(i, ev); });
       this.list.addEventListener('dblclick', (ev) => { const i = at(ev); if (i >= 0) this.app.runCommand(this.h.items[i].c); });
       this.list.addEventListener('dragstart', (ev) => { const i = at(ev); if (i >= 0) ev.dataTransfer.setData('text/plain', this.h.items[i].c); });
+      // (a command of one line has its tooltip when the pointer comes: a screen reader would say it after the same text)
+      this.list.addEventListener('pointerover', (ev) => { const i = at(ev); if (i >= 0) this._line(i).title = this.h.items[i].c; });
       this.list.addEventListener('contextmenu', (ev) => {
-        const i = at(ev);
+        const i = at(ev) < 0 && U.byKeys() && this.sel.has(this.at) ? this.at : at(ev);
         if (i < 0) return;
         ev.preventDefault();
         if (!this.sel.has(i)) this.choose([i]);
-        U.menu(ev.clientX, ev.clientY, [
+        U.menu(...menuAt(ev, this._line(i)), [
           { label: 'Evaluate selection', kbd: 'Enter', action: () => this.runSelected() },
           { label: 'Copy', kbd: `${U.modName}C`, action: () => navigator.clipboard?.writeText(this.selectedText()) },
           { label: 'Put in the Command Window', action: () => this.app.cmd.setLine(this.selectedText()) },
@@ -119,7 +141,7 @@
         if (ev.key === 'Enter' && this.sel.size) { ev.preventDefault(); this.runSelected(); }
         if (ev.key === 'F9' && this.sel.size) { ev.preventDefault(); this.runSelected(); }
         if ((ev.key === 'Delete' || ev.key === 'Backspace') && this.sel.size) { ev.preventDefault(); this.removeSelected(); }
-        if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); this.step(ev.key === 'ArrowDown' ? 1 : -1, ev.shiftKey); }
+        if (STEPS[ev.key]) { ev.preventDefault(); this.step(STEPS[ev.key], ev.shiftKey); }
         if (mod && (ev.key === 'c' || ev.key === 'C') && this.sel.size) { ev.preventDefault(); navigator.clipboard?.writeText(this.selectedText()); }
         if (mod && (ev.key === 'a' || ev.key === 'A')) { ev.preventDefault(); this.choose(this.shown()); }
       });
@@ -130,15 +152,20 @@
       new ResizeObserver(() => { if (this.end) this.list.scrollTop = this.list.scrollHeight; }).observe(this.list);
     }
 
-    _row(it, i) {
-      return el('div', { class: `pl-hist-item${this.sel.has(i) ? ' is-sel' : ''}${it.e ? ' is-err' : ''}`, role: 'option', 'aria-selected': String(this.sel.has(i)), 'data-i': String(i), title: it.c, draggable: 'true' },
-        it.c.split('\n')[0] + (it.c.includes('\n') ? ' …' : ''));
+    takeKeys() { this.list.focus({ focusVisible: true }); }
+
+    _line(i) { return this.list.querySelector(`[data-i="${i}"]`); }
+
+    // first: the first command shown of its session, which tells when that began. (That it ended in an error is in its text:
+    // Orca reads the text of what a list holds, and its name only where that has none.)
+    _row(it, i, first) {
+      const text = it.c.split('\n')[0] + (it.c.includes('\n') ? ' …' : '');
+      return el('div', { class: `pl-hist-item${this.sel.has(i) ? ' is-sel' : ''}${it.e ? ' is-err' : ''}`, id: `pl-hist-${i}`, role: 'option', 'aria-selected': String(this.sel.has(i)),
+        'aria-description': first ? `The first of a session, ${began(it.s)}` : null, 'data-i': String(i), title: it.c.includes('\n') ? it.c : null, draggable: 'true' }, text, it.e ? el('span', { class: 'pl-sr-in' }, ', an error') : null);
     }
 
-    _session(it) {
-      const d = new Date(it.s);
-      return el('div', { class: 'pl-hist-session' }, `%-- ${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} --%`);
-    }
+    // (for the eye: a list holds its commands alone, or a screen reader counts wrong)
+    _session(it) { return el('div', { class: 'pl-hist-session', 'aria-hidden': 'true' }, `%-- ${began(it.s)} --%`); }
 
     render() {
       const frag = document.createDocumentFragment();
@@ -147,26 +174,30 @@
       let n = 0;
       this.h.items.forEach((it, i) => {
         if (q && !it.c.toLowerCase().includes(q)) return;
-        if (it.s !== session) { session = it.s; frag.append(this._session(it)); }
-        frag.append(this._row(it, i));
+        const first = it.s !== session;
+        if (first) { session = it.s; frag.append(this._session(it)); }
+        frag.append(this._row(it, i, first));
         n += 1;
       });
-      if (!n) frag.append(el('div', { class: 'pl-empty' }, q ? `No command has ${this.find.value}.` : 'Commands you run appear here.'));
+      const none = n ? '' : q ? `No command has ${this.find.value}.` : 'Commands you run appear here.';
+      if (none) { frag.append(el('div', { class: 'pl-empty', 'aria-hidden': 'true' }, none)); this.list.setAttribute('aria-description', none); } else this.list.removeAttribute('aria-description');
       this.list.replaceChildren(frag);
+      atRow(this.list, this.sel.has(this.at) ? this._line(this.at) : null);
       this.list.scrollTop = this.list.scrollHeight;
     }
 
     append(i) {
       const it = this.h.items[i], before = this.h.items[i - 1];
       if (!before) { this.render(); return; }
-      if (before.s !== it.s) this.list.append(this._session(it));
-      this.list.append(this._row(it, i));
+      const first = before.s !== it.s;
+      if (first) this.list.append(this._session(it));
+      this.list.append(this._row(it, i, first));
       this.list.scrollTop = this.list.scrollHeight;
     }
 
     mark(i) {
-      const r = this.list.querySelector(`[data-i="${i}"]`);
-      if (r) r.classList.toggle('is-err', !!this.h.items[i].e);
+      const r = this._line(i);
+      if (r) r.replaceWith(this._row(this.h.items[i], i, r.hasAttribute('aria-description')));
     }
 
     // the commands listed now, by their place in the history
@@ -175,6 +206,7 @@
     choose(list) {
       this.sel = new Set(list);
       for (const r of this.list.querySelectorAll('.pl-hist-item')) { const on = this.sel.has(Number(r.dataset.i)); r.classList.toggle('is-sel', on); r.setAttribute('aria-selected', String(on)); }
+      atRow(this.list, this.sel.has(this.at) ? this._line(this.at) : null);
     }
 
     step(d, extend = false) {
@@ -185,7 +217,7 @@
       this.at = all[k];
       if (extend && this.anchor != null) this.choose(all.slice(Math.min(all.indexOf(this.anchor), k), Math.max(all.indexOf(this.anchor), k) + 1));
       else { this.anchor = this.at; this.choose([this.at]); }
-      this.list.querySelector(`[data-i="${this.at}"]`)?.scrollIntoView({ block: 'nearest' });
+      this._line(this.at)?.scrollIntoView({ block: 'nearest' });
     }
 
     click(i, ev) {
@@ -245,12 +277,13 @@
       this.sel = new Set();
       this.sort = U.store.get('wsSort', { key: 'name', dir: 1 });
       this.shown = U.store.get('wsCols', ['value', 'size', 'class']);
-      this.table = el('table', { class: 'pl-table', translate: 'no' });
-      this.el = el('div', { class: 'pl-wspanel', tabindex: '0', style: { minHeight: '100%' } }, this.table);
+      this.table = el('table', { class: 'pl-table', role: 'presentation', translate: 'no' });
+      this.el = el('div', { class: 'pl-wspanel', role: 'grid', tabindex: '0', 'aria-label': 'Workspace', 'aria-multiselectable': 'true', style: { minHeight: '100%' } }, this.table);
       this.el.addEventListener('keydown', (ev) => {
+        if (ev.target !== this.el) return;           // (at the heads of its columns: sortHead)
         if ((ev.key === 'Delete' || ev.key === 'Backspace') && this.sel.size) { ev.preventDefault(); this.app.runCommand(`clear ${[...this.sel].join(' ')}`, { silentEcho: false }); }
-        if (ev.key === 'Enter' && this.sel.size === 1) { ev.preventDefault(); this.app.openVariable([...this.sel][0]); }
-        if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); this.step(ev.key === 'ArrowDown' ? 1 : -1, ev.shiftKey); }
+        if (ev.key === 'Enter' && this.sel.size === 1) { ev.preventDefault(); this.app.openVariable([...this.sel][0], true); }
+        if (STEPS[ev.key]) { ev.preventDefault(); this.step(STEPS[ev.key], ev.shiftKey); }
         if (U.mod(ev) && (ev.key === 'a' || ev.key === 'A')) { ev.preventDefault(); this.sel = new Set(this.rows.map((r) => r.name)); this.render(); this.emit('selection', this.selected()); }
       });
       // a block of cells pasted from a spreadsheet: a variable of its own (told before, or Safari's Edit menu has no Paste here)
@@ -264,9 +297,33 @@
       this.el.addEventListener('contextmenu', (ev) => {
         if (ev.target.closest('tr[data-name]')) return;
         ev.preventDefault();
-        U.menu(ev.clientX, ev.clientY, this.menuItems());
+        // (by the keys it is the box that is asked for a menu: for what is chosen in it)
+        const r = U.byKeys() && this.selected().find((x) => x.name === this.at);
+        if (r) this.rowMenu(r, ...menuAt(ev, this._row(r.name)));
+        else U.menu(ev.clientX, ev.clientY, this.menuItems(), 'Workspace, actions');
       });
       this.render();
+    }
+
+    takeKeys() { this.el.focus({ focusVisible: true }); }
+
+    _row(name) { return this.table.querySelector(`tr[data-name="${name}"]`); }
+
+    /* What can be done with the variables chosen, or with the one pressed. */
+    rowMenu(r, x, y) {
+      if (!this.sel.has(r.name)) { this.sel = new Set([r.name]); this.at = r.name; this.render(); this.emit('selection', this.selected()); }
+      const names = [...this.sel];
+      U.menu(x, y, [
+        { label: 'Open selection', action: () => names.forEach((n) => this.app.openVariable(n)) },
+        { label: 'Plot selection', disabled: !this.app.plotGallery.canPlot('plot'), action: () => this.app.plotGallery.plot('plot') },
+        '-',
+        { label: 'Rename…', disabled: names.length !== 1, action: () => this.app.renameVariable(names[0]) },
+        { label: 'Duplicate', disabled: names.length !== 1, action: () => this.app.duplicateVariable(names[0]) },
+        { label: 'Copy name', action: () => navigator.clipboard?.writeText(names.join(' ')) },
+        { label: 'Save as MAT-file…', action: () => this.app.saveWorkspace(names) },
+        '-',
+        { label: 'Delete', kbd: 'Del', action: () => this.app.runCommand(`clear ${names.join(' ')}`) },
+      ], `${names.length > 1 ? `${names.length} variables` : names[0]}, actions`);
     }
 
     /* The workspace's own menu (its title bar's, and a right-click on no variable). */
@@ -301,12 +358,13 @@
     step(d, extend) {
       const names = [...this.table.querySelectorAll('tr[data-name]')].map((r) => r.dataset.name);
       if (!names.length) return;
-      const i = Math.max(0, Math.min(names.length - 1, this.at && this.sel.size ? names.indexOf(this.at) + d : d > 0 ? 0 : names.length - 1));
+      const from = this.at && this.sel.size ? names.indexOf(this.at) : d > 0 ? -1 : names.length;
+      const i = Math.max(0, Math.min(names.length - 1, from + d));
       this.at = names[i];
       if (extend && this.anchor && names.includes(this.anchor)) { const a = names.indexOf(this.anchor); this.sel = new Set(names.slice(Math.min(a, i), Math.max(a, i) + 1)); }
       else { this.anchor = this.at; this.sel = new Set([this.at]); }
       this.render();
-      this.table.querySelector(`tr[data-name="${this.at}"]`)?.scrollIntoView({ block: 'nearest' });
+      this._row(this.at)?.scrollIntoView({ block: 'nearest' });
       this.emit('selection', this.selected());
     }
 
@@ -334,40 +392,27 @@
         return (x < y ? -1 : x > y ? 1 : 0) * this.sort.dir;
       });
       const cell = {
-        value: (r) => el('td', { class: 'pl-mono', title: r.value }, r.value),
-        size: (r) => el('td', { class: 'pl-mono' }, r.size),
-        class: (r) => el('td', null, r.class + (r.complex ? ' (complex)' : '')),
-        bytes: (r) => el('td', { class: 'pl-mono' }, r.bytes ? U.fmtBytes(r.bytes) : ''),
+        value: (r) => el('td', { role: 'gridcell', class: 'pl-mono', title: r.value }, r.value),
+        size: (r) => el('td', { role: 'gridcell', class: 'pl-mono' }, r.size),
+        class: (r) => el('td', { role: 'gridcell' }, r.class + (r.complex ? ' (complex)' : '')),
+        bytes: (r) => el('td', { role: 'gridcell', class: 'pl-mono' }, r.bytes ? U.fmtBytes(r.bytes) : ''),
       };
-      const stat = (k) => (r) => el('td', { class: 'pl-mono' }, typeof r[k] === 'number' ? five(r[k]) : '');
+      const stat = (k) => (r) => el('td', { role: 'gridcell', class: 'pl-mono' }, typeof r[k] === 'number' ? five(r[k]) : '');
       const body = el('tbody');
       for (const r of rows) {
-        const tr = el('tr', { 'data-name': r.name, class: `${this.sel.has(r.name) ? 'is-sel' : ''}${this.changed && this.changed.has(r.name) ? ' is-new' : ''}`, draggable: 'true' },
-          el('td', null, el('span', { class: 'pl-name' }, classGlyph(r.class), el('span', null, r.name + (r.global ? ' (global)' : '')))),
+        const tr = el('tr', { role: 'row', id: `pl-ws-${r.name}`, 'aria-selected': String(this.sel.has(r.name)), 'data-name': r.name, class: `${this.sel.has(r.name) ? 'is-sel' : ''}${this.changed && this.changed.has(r.name) ? ' is-new' : ''}`, draggable: 'true' },
+          el('td', { role: 'gridcell' }, el('span', { class: 'pl-name' }, classGlyph(r.class), el('span', null, r.name + (r.global ? ' (global)' : '')))),
           ...cols.map(([k]) => (cell[k] || stat(k))(r)));
         tr.addEventListener('click', (ev) => this.click(r.name, ev, rows));
         tr.addEventListener('dblclick', () => this.app.openVariable(r.name));
         tr.addEventListener('dragstart', (ev) => ev.dataTransfer.setData('text/plain', r.name));
-        tr.addEventListener('contextmenu', (ev) => {
-          ev.preventDefault();
-          if (!this.sel.has(r.name)) { this.sel = new Set([r.name]); this.render(); this.emit('selection', this.selected()); }
-          const names = [...this.sel];
-          U.menu(ev.clientX, ev.clientY, [
-            { label: 'Open selection', action: () => names.forEach((n) => this.app.openVariable(n)) },
-            { label: 'Plot selection', disabled: !this.app.plotGallery.canPlot('plot'), action: () => this.app.plotGallery.plot('plot') },
-            '-',
-            { label: 'Rename…', disabled: names.length !== 1, action: () => this.app.renameVariable(names[0]) },
-            { label: 'Duplicate', disabled: names.length !== 1, action: () => this.app.duplicateVariable(names[0]) },
-            { label: 'Copy name', action: () => navigator.clipboard?.writeText(names.join(' ')) },
-            { label: 'Save as MAT-file…', action: () => this.app.saveWorkspace(names) },
-            '-',
-            { label: 'Delete', kbd: 'Del', action: () => this.app.runCommand(`clear ${names.join(' ')}`) },
-          ]);
-        });
+        tr.addEventListener('contextmenu', (ev) => { ev.preventDefault(); this.rowMenu(r, ev.clientX, ev.clientY); });
         body.append(tr);
       }
       this.table.replaceChildren(el('thead', null, head), body);
       if (!rows.length) this.table.append(el('caption', { class: 'pl-empty', style: { captionSide: 'bottom', textAlign: 'left' } }, 'The workspace is empty.'));
+      if (rows.length) this.el.removeAttribute('aria-description'); else this.el.setAttribute('aria-description', 'The workspace is empty.');
+      atRow(this.el, this.sel.has(this.at) ? this._row(this.at) : null);
       this.changed = null;
     }
 
@@ -396,17 +441,24 @@
       this.sel = null;           // the item chosen last, whose details are shown
       this.many = new Set();     // the names of all that are chosen
       this.sort = U.store.get('fileSort', { key: 'name', dir: 1 });
-      this.table = el('table', { class: 'pl-table', translate: 'no' });
-      this.el = el('div', { class: 'pl-folder', tabindex: '0', style: { position: 'relative', minHeight: '100%' } }, this.table);
+      this.table = el('table', { class: 'pl-table', role: 'presentation', translate: 'no' });
+      this.el = el('div', { class: 'pl-folder', role: 'grid', tabindex: '0', 'aria-label': 'Current Folder', 'aria-multiselectable': 'true', style: { position: 'relative', minHeight: '100%' } }, this.table);
       this.el.addEventListener('keydown', (ev) => {
+        if (ev.target !== this.el) return;           // (at the heads of its columns: sortHead)
+        // out of the folder, as the computer's own windows do it: the one left is chosen there
+        if (ev.key === 'ArrowUp' && (ev.altKey || ev.metaKey)) {
+          ev.preventDefault();
+          if (this.path !== '/') { this.left = U.basename(this.path); this.app.cd(U.dirname(this.path)); }
+          return;
+        }
         if (ev.key === 'Enter' && this.sel) { ev.preventDefault(); this.open(this.sel); }
         if (ev.key === 'F2' && this.sel) { ev.preventDefault(); this.rename(this.sel); }
         if ((ev.key === 'Delete' || ev.key === 'Backspace') && this.sel) { ev.preventDefault(); this.removeAll(this.chosen()); }
         if (U.mod(ev) && (ev.key === 'a' || ev.key === 'A')) { ev.preventDefault(); this.many = new Set(this.items.map((i) => i.name)); this.paint(); }
-        if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        if (STEPS[ev.key]) {
           ev.preventDefault();
           const names = this.sorted().map((i) => i.name);
-          const k = Math.max(-1, names.indexOf(this.sel?.name)) + (ev.key === 'ArrowDown' ? 1 : -1);
+          const k = names.indexOf(this.sel?.name) + STEPS[ev.key];
           const it = this.sorted()[Math.max(0, Math.min(names.length - 1, k))];
           if (it) { this.select(it, ev.shiftKey ? 'range' : null); this.table.querySelector('tr.is-at')?.scrollIntoView({ block: 'nearest' }); }
         }
@@ -414,7 +466,8 @@
       this.el.addEventListener('contextmenu', (ev) => {
         if (ev.target.closest('tr[data-name]')) return;
         ev.preventDefault();
-        this.folderMenu(ev.clientX, ev.clientY);
+        if (U.byKeys() && this.sel) this.itemMenu(this.sel, ...menuAt(ev, this.table.querySelector('tr.is-at')));
+        else this.folderMenu(ev.clientX, ev.clientY);
       });
       // files dropped from the computer are copied here, or into the folder under the pointer
       this.el.addEventListener('dragover', (ev) => {
@@ -483,12 +536,18 @@
     }
 
     folderMenu(x, y) {
-      U.menu(x, y, this.folderItems());
+      U.menu(x, y, this.folderItems(), 'Current Folder, actions');
     }
 
-    async show(path) {
+    takeKeys() { this.el.focus({ focusVisible: true }); }
+
+    // told: where one has come is said, and how much is there
+    async show(path, told = false) {
+      const went = path !== this.path;
       this.path = path;
       await this.refresh();
+      const n = this.items.length;
+      if (told || (went && document.activeElement === this.el)) U.say(`${U.basename(path) || 'The top folder'}: ${n ? `${n} item${n === 1 ? '' : 's'}` : 'empty'}`);
     }
 
     async refresh() {
@@ -501,6 +560,9 @@
       if (this.sel) this.sel = this.items.find((i) => i.name === this.sel.name) || null;
       this.many = new Set([...this.many].filter((n) => there.has(n)));
       this.render();
+      const back = this.left && this.items.find((i) => i.name === this.left);
+      this.left = null;
+      if (back) this.select(back);
     }
 
     sorted() {
@@ -516,11 +578,11 @@
     render(error) {
       const head = sortHead(this, [['name', 'Name', '62%'], ['mtime', 'Date modified', '38%']], 'fileSort');
       const body = el('tbody');
-      for (const it of this.sorted()) {
+      for (const [k, it] of this.sorted().entries()) {
         const d = new Date(it.mtime * 1000);
-        const tr = el('tr', { 'data-name': it.name, class: `${this.many.has(it.name) ? 'is-sel' : ''}${this.sel && this.sel.name === it.name ? ' is-at' : ''}`, draggable: 'true' },
-          el('td', { title: it.dir ? it.name : `${it.name} (${U.fmtBytes(it.size)})` }, el('span', { class: 'pl-name' }, U.fileIcon(it.kind), el('span', null, it.name))),
-          el('td', { class: 'pl-mono', style: { color: 'var(--pl-muted)' }, title: `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` }, shortDate(d)));
+        const tr = el('tr', { role: 'row', id: `pl-file-${k}`, 'aria-selected': String(this.many.has(it.name)), 'data-name': it.name, class: `${this.many.has(it.name) ? 'is-sel' : ''}${this.sel && this.sel.name === it.name ? ' is-at' : ''}`, draggable: 'true' },
+          el('td', { role: 'gridcell', 'aria-label': it.dir ? `${it.name}, folder` : null, title: it.dir ? it.name : `${it.name} (${U.fmtBytes(it.size)})` }, el('span', { class: 'pl-name' }, U.fileIcon(it.kind), el('span', null, it.name))),
+          el('td', { role: 'gridcell', class: 'pl-mono', style: { color: 'var(--pl-muted)' }, title: `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` }, shortDate(d)));
         tr.addEventListener('click', (ev) => this.select(it, ev.shiftKey ? 'range' : U.mod(ev) ? 'toggle' : null));
         tr.addEventListener('dblclick', () => this.open(it));
         tr.addEventListener('dragstart', (ev) => {
@@ -530,47 +592,51 @@
           ev.dataTransfer.setData('text/plain', this.chosen().map((x) => (x.kind === 'mfile' ? x.name.replace(/\.m$/, '') : `'${x.name}'`)).join(' '));
         });
         tr.addEventListener('dragend', () => { this.dragged = null; for (const x of this.table.querySelectorAll('tr.is-droptarget')) x.classList.remove('is-droptarget'); });
-        tr.addEventListener('contextmenu', (ev) => {
-          ev.preventDefault();
-          if (!this.many.has(it.name)) this.select(it);
-          const p = U.joinPath(this.path, it.name);
-          const all = this.chosen();
-          if (all.length > 1) {
-            U.menu(ev.clientX, ev.clientY, [
-              { heading: `${all.length} chosen` },
-              { label: 'Open', action: () => all.filter((x) => !x.dir).forEach((x) => this.open(x)) },
-              { label: 'Download as ZIP', action: () => this.app.downloadFolder(this.path, all.map((x) => x.name)) },
-              { label: 'Move to…', action: () => this.moveAsk(all.map((x) => x.name)) },
-              { label: 'Delete…', kbd: 'Del', action: () => this.removeAll(all) },
-            ]);
-            return;
-          }
-          U.menu(ev.clientX, ev.clientY, [
-            { label: it.dir ? 'Open folder' : 'Open', action: () => this.open(it) },
-            it.kind === 'mfile' ? { label: 'Run', kbd: 'F5', action: () => this.app.runFile(p) } : null,
-            /\.html?$/i.test(it.name) ? { label: 'Open in the Editor', action: () => this.app.openFile(p) } : null,
-            it.kind === 'mfile' ? { label: 'Publish', action: () => this.app.publish(p) } : null,
-            it.kind === 'mfile' && PL.designer ? { label: 'Open in App Designer', action: () => PL.designer.open(p) } : null,
-            /\.(csv|tsv|txt|dat|xlsx|xlsm)$/i.test(it.name) ? { label: 'Import data…', title: 'Its columns as a variable', action: () => this.app.importFile(p) } : null,
-            it.kind === 'mat' && U.mstr(p) ? { label: 'Load into the workspace', action: () => this.app.runCommand(`load(${U.mstr(p)})`) } : null,
-            it.dir && U.mstr(p) ? { label: 'Add to path', action: () => this.app.runCommand(`addpath(${U.mstr(p)})`) } : null,
-            !it.dir && /\.zip$/i.test(it.name) && U.mstr(p) ? { label: 'Unpack here', title: 'unzip: its files and folders into this folder', action: () => this.app.runCommand(`unzip(${U.mstr(p)}, ${U.mstr(this.path)})`) } : null,
-            '-',
-            it.dir ? { label: 'Download as ZIP', title: 'The folder and all that is in it, as one file', action: () => this.app.downloadFolder(p) }
-              : { label: 'Download', action: () => this.app.downloadFile(p) },
-            { label: 'Rename…', kbd: 'F2', action: () => this.rename(it) },
-            { label: 'Move to…', action: () => this.moveAsk([it.name]) },
-            { label: 'Duplicate', disabled: it.dir, action: () => this.app.duplicateFile(p) },
-            { label: 'Delete…', kbd: 'Del', action: () => this.removeAll([it]) },
-            '-',
-            ...this.folderItems(),
-          ]);
-        });
+        tr.addEventListener('contextmenu', (ev) => { ev.preventDefault(); this.itemMenu(it, ev.clientX, ev.clientY); });
         body.append(tr);
       }
       this.table.replaceChildren(el('thead', null, head), body);
       if (error) this.table.append(el('caption', { class: 'pl-empty', style: { captionSide: 'bottom' } }, error));
       else if (!this.items.length) this.table.append(el('caption', { class: 'pl-empty', style: { captionSide: 'bottom', textAlign: 'left' } }, 'This folder is empty. Drop files here to upload them.'));
+      if (this.items.length) this.el.removeAttribute('aria-description'); else this.el.setAttribute('aria-description', error || 'This folder is empty.');
+      atRow(this.el, this.table.querySelector('tr.is-at'));
+    }
+
+    /* What can be done with the items chosen, or with the one pressed. */
+    itemMenu(it, x, y) {
+      if (!this.many.has(it.name)) this.select(it);
+      const p = U.joinPath(this.path, it.name);
+      const all = this.chosen();
+      if (all.length > 1) {
+        U.menu(x, y, [
+          { heading: `${all.length} chosen` },
+          { label: 'Open', action: () => all.filter((f) => !f.dir).forEach((f) => this.open(f)) },
+          { label: 'Download as ZIP', action: () => this.app.downloadFolder(this.path, all.map((f) => f.name)) },
+          { label: 'Move to…', action: () => this.moveAsk(all.map((f) => f.name)) },
+          { label: 'Delete…', kbd: 'Del', action: () => this.removeAll(all) },
+        ]);
+        return;
+      }
+      U.menu(x, y, [
+        { label: it.dir ? 'Open folder' : 'Open', action: () => this.open(it) },
+        it.kind === 'mfile' ? { label: 'Run', kbd: 'F5', action: () => this.app.runFile(p) } : null,
+        /\.html?$/i.test(it.name) ? { label: 'Open in the Editor', action: () => this.app.openFile(p) } : null,
+        it.kind === 'mfile' ? { label: 'Publish', action: () => this.app.publish(p) } : null,
+        it.kind === 'mfile' && PL.designer ? { label: 'Open in App Designer', action: () => PL.designer.open(p) } : null,
+        /\.(csv|tsv|txt|dat|xlsx|xlsm)$/i.test(it.name) ? { label: 'Import data…', title: 'Its columns as a variable', action: () => this.app.importFile(p) } : null,
+        it.kind === 'mat' && U.mstr(p) ? { label: 'Load into the workspace', action: () => this.app.runCommand(`load(${U.mstr(p)})`) } : null,
+        it.dir && U.mstr(p) ? { label: 'Add to path', action: () => this.app.runCommand(`addpath(${U.mstr(p)})`) } : null,
+        !it.dir && /\.zip$/i.test(it.name) && U.mstr(p) ? { label: 'Unpack here', title: 'unzip: its files and folders into this folder', action: () => this.app.runCommand(`unzip(${U.mstr(p)}, ${U.mstr(this.path)})`) } : null,
+        '-',
+        it.dir ? { label: 'Download as ZIP', title: 'The folder and all that is in it, as one file', action: () => this.app.downloadFolder(p) }
+          : { label: 'Download', action: () => this.app.downloadFile(p) },
+        { label: 'Rename…', kbd: 'F2', action: () => this.rename(it) },
+        { label: 'Move to…', action: () => this.moveAsk([it.name]) },
+        { label: 'Duplicate', disabled: it.dir, action: () => this.app.duplicateFile(p) },
+        { label: 'Delete…', kbd: 'Del', action: () => this.removeAll([it]) },
+        '-',
+        ...this.folderItems(),
+      ], `${it.name}, actions`);
     }
 
     /* One item chosen; how 'toggle': it put to those chosen or taken from them; 'range': all from the one chosen
@@ -592,8 +658,10 @@
     paint() {
       for (const tr of this.table.querySelectorAll('tr[data-name]')) {
         tr.classList.toggle('is-sel', this.many.has(tr.dataset.name));
+        tr.setAttribute('aria-selected', String(this.many.has(tr.dataset.name)));
         tr.classList.toggle('is-at', !!this.sel && tr.dataset.name === this.sel.name);
       }
+      atRow(this.el, this.table.querySelector('tr.is-at'));
     }
 
     // the items chosen, in the order listed
@@ -661,9 +729,12 @@
 
   class DetailsPanel {
     constructor() {
-      this.el = el('div', { class: 'pl-details' });
+      // (without a name of its own, which would be its window's: of two alike a screen reader says neither)
+      this.el = el('div', { class: 'pl-details', role: 'group', tabindex: '-1' });
       this.show(null);
     }
+
+    takeKeys() { this.el.focus({ focusVisible: true }); }
 
     /* A file's details: what it is by its kind, and its size and time. it: its item in the folder's list. */
     async show(path, it) {
@@ -674,7 +745,7 @@
       const when = it && it.mtime ? new Date(it.mtime * 1000) : null;
       const line = (...more) => el('div', { class: 'pl-muted' }, [...more, it ? U.fmtBytes(it.size) : '', when ? `${when.toLocaleDateString()} ${when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''].filter(Boolean).join(' · '));
       const put = (...parts) => { if (seq === this._seq) this.el.replaceChildren(el('h4', null, name), ...parts); };
-      const table = (heads, rows) => el('table', { class: 'pl-table' }, el('thead', null, el('tr', null, heads.map((h) => el('th', null, h)))), el('tbody', null, rows.map((r) => el('tr', null, r.map((c, i) => el('td', { class: i ? 'pl-mono' : '', title: c }, c))))));
+      const table = (heads, rows) => el('table', { class: 'pl-table', 'aria-label': `In ${name}` }, el('thead', null, el('tr', null, heads.map((h) => el('th', null, h)))), el('tbody', null, rows.map((r) => el('tr', null, r.map((c, i) => el('td', { class: i ? 'pl-mono' : '', title: c }, c))))));
       if (/\.(png|jpe?g|gif|svg)$/i.test(name)) {
         if (it && it.size > 20e6) { put(line('Picture')); return; }
         const data = await PL.engine.fs('read', { path, binary: true }).catch(() => null);

@@ -12,7 +12,7 @@ from ..values import (MError, NOVAL, Char, Cell, Struct, Str, FH, Obj, F64, C128
                       _2d, EMPTY, py_str, share, text_list)
 from ..graphics_base import (STORE, ROOT, GObj, Figure, Axes, Line, Surface, Patch, Image, Text, Legend, Colorbar,
                              Light, Series, HArr, parse_linespec, to_color, COLOR_ORDER, MARKERS, MARKER_WORDS,
-                             serialize_figure, gerr, handle_of_number, NAMED)
+                             serialize_figure, gerr, handle_of_number, NAMED, legend_items)
 from ..colormaps import colormap_by_name, as_colormap, NAMES as CMAP_NAMES
 from .. import glayout as GL
 from .. import runtime as R
@@ -1514,11 +1514,12 @@ def quiver_scale(h):
             # between x values, near nothing for scattered points, drew the arrows 1e-17 long
             d = math.sqrt((xs[-1] - xs[0]) * (ys[-1] - ys[0]) / X.size)
         else:
-            rng = max(X.max() - X.min(), Y.max() - Y.min() if Y.size else 1.0, 1e-9)
+            rng = max(X.max() - X.min(), Y.max() - Y.min() if Y.size else 0.0)
             d = rng / math.sqrt(max(X.size, 1))
         L = np.sqrt(U ** 2 + V ** 2 + (W ** 2 if W is not None else 0))
         mx = np.nanmax(L) if L.size else 0
-        s = scale * d / mx if mx > 0 else 1.0
+        # one arrow, or arrows from one point, have no spacing to go by: AutoScaleFactor times their own length
+        s = scale * d / mx if mx > 0 and d > 0 else scale if mx > 0 else 1.0
     h.extra['scale'] = float(s)
     h.touch()
 
@@ -2153,9 +2154,14 @@ def imshow(nargout, *args):
     return h if nargout else None
 
 
-@bi('fill', 'fill3', arr=False)
+@bi('fill', arr=False)
 def fill(nargout, *args):
     return _fill(nargout, args, False)
+
+
+@bi('fill3', arr=False)
+def fill3(nargout, *args):
+    return _fill(nargout, args, False, True)
 
 
 @bi('patch', arr=False)
@@ -2163,8 +2169,8 @@ def patch(nargout, *args):
     return _fill(nargout, args, True)
 
 
-def _fill(nargout, args, low):
-    """fill and fill3 draw as plot does (into axes cleared unless held);
+def _fill(nargout, args, low, space=False):
+    """fill and fill3 (space: seen in 3-D) draw as plot and plot3 do, into axes cleared unless held;
     patch, a low-level function, adds to the axes as they are."""
     ax, rest = split_axes_arg(args)
     hs = []
@@ -2209,6 +2215,8 @@ def _fill(nargout, args, low):
             break
     if ax is None:
         ax = gca_() if low else newplot(None)
+    if space and (ax.props['NextPlot'] != 'add' or not ax.is3d()):
+        set3d(ax)
     for data, c in groups:
         X = darr(data[0])
         Y = darr(data[1])
@@ -2360,11 +2368,13 @@ def legend(nargout, *args):
         else:
             names.append(py_str(v))
     pairs = name_value(rest, 0)
-    plotted = [c for c in reversed(ax.plot_children()) if c.TYPE in ('line', 'surface', 'patch', 'bar', 'histogram', 'area', 'stair', 'stem', 'errorbar', 'scatter', 'bubblechart', 'contour', 'quiver')]
+    plotted = [c for c in reversed(ax.plot_children()) if c.TYPE in ('line', 'surface', 'patch', 'bar', 'histogram', 'area', 'stair', 'stem', 'errorbar', 'scatter', 'bubblechart', 'contour', 'quiver', 'pie')]
     if ax.yy is not None and ax.yy.get('right') is not None:
         plotted += [c for c in reversed(ax.yy['right'].plot_children())]
     # an object whose handle is hidden is left out of the legend made from the axes
-    plotted = [c for c in plotted if c.props.get('HandleVisibility', 'on') == 'on']
+    plotted = legend_items([c for c in plotted if c.props.get('HandleVisibility', 'on') == 'on'])
+    if objs is not None:
+        objs = legend_items(objs)
     if objs is None:
         if names:
             objs = plotted[:len(names)]

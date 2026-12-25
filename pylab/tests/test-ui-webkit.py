@@ -147,7 +147,7 @@ async def press(page, at, button='left'):
 async def from_menu(page, panel, item):
     """A right-click on a panel's empty part (above a scroll bar, if there is one), and where the item of its menu is."""
     await press(page, await page.ev(f"(() => {{ const r = {panel}.getBoundingClientRect(); return [r.left + r.width / 2, r.bottom - 30]; }})()"), button='right')
-    return await place(page, '.pl-menu [role=menuitem]', item)
+    return await place(page, '.pl-menu [role^=menuitem]', item)
 
 
 async def sec_copy():
@@ -284,7 +284,7 @@ async def sec_figure():
     try:
         await command(page, 'plot(1:10); drawnow')
         await press(page, await page.ev("(() => { const r = [...PL.app.figures.wins.values()].pop().btnSave.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()"))
-        at = await place(page, '.pl-menu [role=menuitem]', 'Copy to Clipboard')
+        at = await place(page, '.pl-menu [role^=menuitem]', 'Copy to Clipboard')
         await asyncio.sleep(OVER)
         async with board:
             await press(page, at)

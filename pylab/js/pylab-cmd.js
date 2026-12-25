@@ -12,6 +12,10 @@
    Modes: 'normal' (>>), 'debug' (K>>, the paused function's workspace) and
    'input' (the program's input() prompt; Enter answers it).
 
+   A screen reader is told what a command writes, once, as it comes (Voice),
+   and that it has ended; in the output, each command is a heading, so that
+   one goes from command to command.
+
    Events: 'submit' (code), 'interrupt', 'reply' (text, for input), 'link'
    (path, line), 'help' (a name, or ''), 'script' (a text), 'page' (what a link of the page's own does).
    ========================================================================== */
@@ -22,11 +26,74 @@
   const { el, Emitter } = U;
   const MAX_CHARS = 400000;
 
+  /* ---- the output for the ear ------------------------------------------------------ */
+  /* A text as it is to be heard, line by line: a comma between a line's columns (5 and 11 side by side are one number to
+     many voices), what stands under "x =" after it, no blank lines and no lines of dashes. */
+  function spoken(text) {
+    const out = [];
+    for (const line of text.replace(/\x01[^\x02]*\x02([^\x03]*)\x03/g, '$1').split('\n')) {
+      const l = line.trim().replace(/\t+| {2,}/g, ', ');
+      if (!l || /^([-_=─~]\s*){3,}$|^\^+$/.test(l)) continue;
+      if (/ =$/.test(out[out.length - 1])) out[out.length - 1] += ` ${l}`;
+      else out.push(l);
+    }
+    return out;
+  }
+
+  const SAY_SOON = 250;       // ms without more output, after which what has come is said
+  const SAY_LATE = 1500;      // ... and at the latest so long after it began to come
+  const SAY_ROOM = 1400;      // the letters said at once
+  const SAY_RATE = 20;        // ... and how many more a second: about as fast as they are read out
+  const SAY_LINE = 400;       // the letters of one line
+
+  /* What a command writes, told to a screen reader: what came together is said together, and of much only the beginning, how
+     many lines are left and the last of them. All of it stands in the window, to be read there. */
+  class Voice {
+    constructor() {
+      this.room = SAY_ROOM;
+      this.then = performance.now();
+      this.begin();
+    }
+
+    // a command begins: nothing is said of it yet, and nothing left out
+    begin() { this.text = ''; this.kind = 'out'; this.since = this.left = 0; this.last = ''; this.said = false; }
+
+    add(text, kind) {
+      const now = performance.now();
+      if (kind === 'err' && this.kind !== 'err' && !/^\s*Error/.test(text)) this.text += `\nError: ${text.trimStart()}`;
+      else this.text += text;
+      this.kind = kind;
+      this.since = this.since || now;
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => this.flush(), Math.max(0, Math.min(SAY_SOON, this.since + SAY_LATE - now)));
+    }
+
+    // end: nothing more comes now, so what was left out is told of
+    flush(end = false) {
+      clearTimeout(this.timer);
+      const now = performance.now(), say = [];
+      this.room = Math.min(SAY_ROOM, this.room + ((now - this.then) / 1000) * SAY_RATE);
+      this.then = now;
+      this.since = 0;
+      const short = (l) => (l.length > SAY_LINE ? `${l.slice(0, SAY_LINE)}…` : l);
+      for (const l of spoken(this.text)) {
+        if (this.left || this.room <= 0) { this.left += 1; this.last = l; continue; }
+        say.push(short(l));
+        this.room -= Math.min(l.length, SAY_LINE);
+      }
+      this.text = '';
+      if (end && this.left) { say.push(this.left > 1 ? `${this.left} more lines, the last: ${short(this.last)}` : short(this.last)); this.left = 0; }
+      if (say.length) { this.said = true; U.say(say.join('\n')); }
+    }
+  }
+
   class CommandWindow extends Emitter {
     constructor({ history }) {
       super();
       this.history = history;          // a PL.History
-      this.out = el('div', { class: 'pl-cmd-out', 'aria-live': 'polite' });
+      // (not live itself: a browser has all of it read again for each line that comes)
+      this.out = el('div', { class: 'pl-cmd-out', role: 'log', 'aria-live': 'off', 'aria-label': 'Output' });
+      this.voice = new Voice();
       this.prompt = el('span', { class: 'pl-prompt' }, '>> ');
       this.ta = el('textarea', { class: 'pl-cmd-ta', rows: '1', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off', 'aria-label': 'Command' });
       this.ta.setAttribute('data-gramm', 'false');
@@ -147,6 +214,7 @@
     write(text, kind = 'out') {
       if (!text) return;
       this.pendingRuns.push([text, kind]);
+      this.voice.add(text, kind);
       if (!this._raf) this._raf = requestAnimationFrame(() => this._flush());
     }
 
@@ -173,10 +241,14 @@
       }
     }
 
-    echo(code, prompt) {
+    /* A command as it was given, at its prompt. told: it was not typed here (a press ran it), so it is said. */
+    echo(code, prompt, told = false) {
       const p = prompt ?? (this.mode === 'debug' ? 'K>> ' : '>> ');
       const lines = code.split('\n');
-      const span = el('span', { class: 'o-echo' });
+      this.voice.flush(true);
+      this.voice.begin();
+      if (told) U.say(lines[0].trim().slice(0, SAY_LINE));
+      const span = el('span', { class: 'o-echo', role: 'heading', 'aria-level': '3' });
       lines.forEach((l, i) => {
         span.append(el('span', { class: 'pl-prompt-echo' }, i === 0 ? p : ' '.repeat(p.length)), l, '\n');
       });
@@ -185,6 +257,19 @@
       this.chars += code.length + p.length;
       this.scrollEnd();
     }
+
+    /* A command has ended. more: what else came of it, in words; took: how long it ran, when that is worth telling; waited: it
+       had stopped, or asked something; on: a stopped program goes on by it (dbstep, dbcont), or another workspace is looked at
+       (dbup), and that is told. That it has ended is told too when nothing else was. */
+    ended(more = [], took = '', waited = false, on = false) {
+      this.voice.flush(true);
+      for (const t of more) U.say(t);
+      if (!on && (took || waited || (!this.voice.said && !more.length))) U.say(took ? `Ready, after ${took}` : 'Ready');
+      this.voice.begin();
+    }
+
+    // a program runs and has written nothing for some seconds
+    still() { if (!this.voice.said && !this.voice.text) U.say('Running'); }
 
     _flushNow() { if (this._raf) { cancelAnimationFrame(this._raf); this._flush(); } }
 
@@ -199,6 +284,7 @@
       cancelAnimationFrame(this._raf);
       this._raf = 0;
       this.pendingRuns = [];
+      this.voice.text = '';
       this.out.replaceChildren();
       this.chars = 0;
     }
@@ -214,6 +300,10 @@
       this.prompt.classList.toggle('is-debug', mode === 'debug');
       this.prompt.classList.toggle('is-input', mode === 'input');
       this.prompt.textContent = mode === 'debug' ? 'K>> ' : mode === 'input' ? (promptText ?? '') : '>> ';
+      const asked = mode === 'input' ? (promptText || '').trim() : '';
+      this.ta.setAttribute('aria-label', mode === 'input' ? asked || 'Answer' : mode === 'debug' ? 'Command, the program paused' : 'Command');
+      if (mode !== 'normal') this.voice.flush(true);
+      U.say(asked);
       if (mode === 'input' || mode === 'debug') {
         this.el.classList.remove('is-busy');
         this.focus();
@@ -256,6 +346,7 @@
     enter(code) {
       if (this.busy && this.mode !== 'debug') {
         this.queue.push(code);
+        U.say('Waits until the program has ended');
         this._showQueue();
         return;
       }
@@ -349,7 +440,8 @@
         this.histPos = -1;
         return;
       }
-      if (ev.key === 'Tab' && !ev.shiftKey && this.mode !== 'input') {
+      // (at an empty line Tab goes on in the page, as it does from any field: there is nothing to complete)
+      if (ev.key === 'Tab' && !ev.shiftKey && this.mode !== 'input' && ta.value.trim()) {
         ev.preventDefault();
         this._complete();
         return;
@@ -357,10 +449,10 @@
       if (ev.key === 'F9') { ev.preventDefault(); this.runSelected(); return; }
       if (ev.key === 'F1') {
         ev.preventDefault();
-        // a name selected in the output, or the one the caret is in or beside
+        // a name selected in the output, or the one the caret is in or beside, and the function whose inputs are being typed
         const sel = String(window.getSelection() || '').trim();
-        const w = PL.lang.wordAt(ta.value, ta.selectionStart);
-        this.emit('help', /^[A-Za-z]\w*$/.test(sel) ? sel : w ? w.word : '');
+        const w = PL.lang.wordAt(ta.value, ta.selectionStart), c = this.hint.call();
+        if (/^[A-Za-z]\w*$/.test(sel)) this.emit('help', sel); else this.emit('help', w ? w.word : '', c ? c.name : '');
       }
     }
 
@@ -370,7 +462,7 @@
       const pos = this.ta.selectionStart;
       let res;
       try { res = await PL.app.complete(text, pos); } catch (e) { return; }
-      if (!res || !res.items.length) return;
+      if (!res || !res.items.length) { U.say('Nothing to complete. Escape empties the line, and Tab then goes on from it.'); return; }
       const word = text.slice(res.start, pos);
       if (res.items.length === 1) { this._applyComplete(res.start, pos, res.items[0].label); return; }
       // the longest common start first
@@ -383,12 +475,13 @@
       this.ta.setRangeText(label, start, end, 'end');
       this._fit();
       this._closeComplete();
+      U.say(label);
     }
 
     _openComplete(start, end, items) {
       this._closeComplete();
       const list = U.suggest(items.slice(0, 200), (it) => el('div', null, el('span', { class: 'k' }, it.kind), el('span', null, it.label)),
-        (it) => this._applyComplete(start, end, it.label));
+        (it) => this._applyComplete(start, end, it.label), { field: this.ta, says: (it) => `${it.label}, ${it.kind}` });
       const box = list.box;
       const r = this.ta.getBoundingClientRect();
       const lineH = parseFloat(getComputedStyle(this.ta).lineHeight) || 18;
@@ -439,5 +532,6 @@
   }
 
   PL.CommandWindow = CommandWindow;
+  PL.spoken = spoken;
   PL.appendLinked = appendLinked;
 })(window);

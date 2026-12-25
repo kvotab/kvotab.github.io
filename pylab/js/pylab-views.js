@@ -35,10 +35,10 @@
       this.deep = el('input', { type: 'checkbox' });
       this.deep.checked = this.o.deep;
       this.deep.addEventListener('change', () => { this.o.deep = this.deep.checked; this.keep(); });
-      this.said = el('span', { class: 'said', role: 'status' });
-      this.list = el('div', { class: 'pl-ff-list', translate: 'no' });
+      this.said = el('span', { class: 'said' });
+      this.list = el('div', { class: 'pl-ff-list', role: 'group', tabindex: '-1', 'aria-label': 'The lines found', translate: 'no' });
       this.el = el('div', { class: 'pl-view pl-ff' },
-        el('div', { class: 'pl-viewbar', role: 'search' }, this.input, opt('matchCase', 'Aa', 'Match case'), opt('word', 'ab', 'Whole word'), this.kind,
+        el('div', { class: 'pl-viewbar', role: 'search', 'aria-label': 'Find in files' }, this.input, opt('matchCase', 'Aa', 'Match case'), opt('word', 'ab', 'Whole word'), this.kind,
           el('label', { class: 'pl-check' }, this.deep, 'Folders in it too'), el('span', { class: 'gap' }), this.said),
         this.list);
       this.input.addEventListener('input', () => { clearTimeout(this._t); this._t = setTimeout(() => this.search(), 300); });
@@ -76,18 +76,19 @@
       let r;
       try { r = await PL.engine.call('find_text', JSON.stringify({ ...this.o, folder, text, open })); } catch (e) { r = null; }
       if (seq !== this._seq) return;
-      if (!r) { this.said.textContent = 'Python is not running.'; return; }
+      if (!r) { this.said.textContent = 'Python is not running.'; U.say(this.said.textContent); return; }
       const n = r.files.reduce((k, f) => k + f.hits.length, 0);
       const files = r.files.filter((f) => f.hits.length).length;
       this.said.textContent = n ? `${r.more ? 'The first ' : ''}${n} line${n === 1 ? '' : 's'} in ${files} file${files === 1 ? '' : 's'} of ${r.looked}` : `Not in the ${r.looked} file${r.looked === 1 ? '' : 's'} looked in`;
+      U.say(this.said.textContent);
       const frag = document.createDocumentFragment();
       for (const f of r.files) {
-        const head = el('button', { class: 'file', type: 'button', title: f.path }, U.icon(/\.m$/i.test(f.name) ? 'mfile' : 'textfile', 'pl-ficon'), el('span', { class: 't' }, f.name),
+        const head = el('button', { class: 'file', type: 'button', title: f.path, 'aria-label': f.hits.length ? `${f.name}, ${f.hits.length} line${f.hits.length === 1 ? '' : 's'}` : `${f.name}, found in its name` }, U.icon(/\.m$/i.test(f.name) ? 'mfile' : 'textfile', 'pl-ficon'), el('span', { class: 't' }, f.name),
           f.hits.length ? el('span', { class: 'n' }, String(f.hits.length)) : el('span', { class: 'n' }, 'name'));
         head.addEventListener('click', () => this.app.openFile(f.path, f.hits.length ? f.hits[0][0] : undefined));
         frag.append(head);
         for (const [line, a, b, part, from] of f.hits) {
-          const row = el('button', { class: 'hit', type: 'button' }, el('span', { class: 'n' }, String(line)),
+          const row = el('button', { class: 'hit', type: 'button', 'aria-label': `Line ${line}: ${part.trim()}` }, el('span', { class: 'n' }, String(line)),
             el('code', null, from ? '…' : '', part.slice(0, a - from).replace(/^\s+/, (s) => (from ? s : '')), el('mark', null, part.slice(a - from, b - from)), part.slice(b - from)));
           row.addEventListener('click', () => this.go(f.path, line, a, b));
           frag.append(row);
@@ -116,9 +117,12 @@
       this.what = el('span', { class: 'what' });
       this.again = el('button', { class: 'pl-btn', type: 'button', title: 'Run the file in the Editor and measure it again' }, 'Run and time again');
       this.again.addEventListener('click', () => this.app.runAndTime(this.file));
-      this.body = el('div', { class: 'pl-prof', translate: 'no' });
+      this.body = el('div', { class: 'pl-prof', tabindex: '-1', translate: 'no' });
       this.el = el('div', { class: 'pl-view' }, el('div', { class: 'pl-viewbar' }, this.what, el('span', { class: 'gap' }), this.again), this.body);
     }
+
+    // the keyboard to the first function, or to the one whose lines are shown
+    takeKeys() { (this.body.querySelector('tr.is-sel') || this.body.querySelector('tbody tr') || this.again).focus({ focusVisible: true }); }
 
     async refresh(file) {
       if (file) this.file = file;
@@ -140,27 +144,29 @@
       this.what.replaceChildren(el('b', null, `${secs(p.wall)} s`), ' in the functions of programs; built-in functions count in the lines that call them');
       const cols = [['name', 'Function'], ['calls', 'Calls'], ['total', 'Total time (s)'], ['self', 'Own lines (s)']];
       const rows = [...p.funcs].sort((a, b) => (a[this.sort.key] < b[this.sort.key] ? -1 : a[this.sort.key] > b[this.sort.key] ? 1 : 0) * this.sort.dir);
-      const t = el('table', { class: 'funcs' }, el('thead', null, el('tr', null, cols.map(([k, label]) => {
-        const th = el('th', { scope: 'col', class: k === 'name' ? '' : 'num' }, label, this.sort.key === k ? el('span', { class: 'pl-sortmark' }, this.sort.dir > 0 ? '▲' : '▼') : null);
-        th.addEventListener('click', () => { this.sort = { key: k, dir: this.sort.key === k ? -this.sort.dir : k === 'name' ? 1 : -1 }; this.draw(); });
+      const t = el('table', { class: 'funcs', 'aria-label': 'Functions, by the time they took' }, el('thead', null, el('tr', null, cols.map(([k, label]) => {
+        const by = this.sort.key === k;
+        const th = el('th', { scope: 'col', class: k === 'name' ? '' : 'num', tabindex: '0', 'data-key': k, 'aria-sort': by ? (this.sort.dir > 0 ? 'ascending' : 'descending') : null }, label, by ? el('span', { class: 'pl-sortmark', 'aria-hidden': 'true' }, this.sort.dir > 0 ? '▲' : '▼') : null);
+        th.addEventListener('click', () => { this.sort = { key: k, dir: by ? -this.sort.dir : k === 'name' ? 1 : -1 }; this.draw(); });
+        th.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); th.click(); this.body.querySelector(`th[data-key="${k}"]`).focus({ focusVisible: true }); } });
         return th;
       }), el('th', { class: 'wide', 'aria-hidden': 'true' }))));
       const b = el('tbody');
       for (const f of rows) {
         const id = `${f.path}>${f.name}`;
-        const tr = el('tr', { class: id === this.chosen ? 'is-sel' : '', tabindex: '0', title: f.path }, el('td', null, f.name), el('td', { class: 'num' }, String(f.calls)), el('td', { class: 'num' }, secs(f.total)), el('td', { class: 'num' }, secs(f.self)),
-          el('td', { class: 'wide' }, el('span', { class: 'bar', style: { width: `${100 * f.total / most}%` } }, el('span', { class: 'own', style: { width: `${f.total ? 100 * Math.min(1, f.self / f.total) : 0}%` } }))));
+        const tr = el('tr', { class: id === this.chosen ? 'is-sel' : '', tabindex: '0', title: f.path, 'aria-label': `${f.name}: ${f.calls} call${f.calls === 1 ? '' : 's'}, ${secs(f.total)} s, ${secs(f.self)} s in its own lines${id === this.chosen ? ', shown below' : ''}` }, el('td', { role: 'rowheader' }, f.name), el('td', { class: 'num' }, String(f.calls)), el('td', { class: 'num' }, secs(f.total)), el('td', { class: 'num' }, secs(f.self)),
+          el('td', { class: 'wide', 'aria-hidden': 'true' }, el('span', { class: 'bar', style: { width: `${100 * f.total / most}%` } }, el('span', { class: 'own', style: { width: `${f.total ? 100 * Math.min(1, f.self / f.total) : 0}%` } }))));
         const pick = () => { this.chosen = id; this.draw(); };
         tr.addEventListener('click', pick);
-        tr.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(); this.body.querySelector('tr.is-sel')?.focus(); } });
+        tr.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(); this.body.querySelector('tr.is-sel')?.focus({ focusVisible: true }); U.say(`The lines of ${f.name} are below`); } });
         b.append(tr);
       }
       t.append(b);
       const f = p.funcs.find((x) => `${x.path}>${x.name}` === this.chosen);
       const top = Math.max(...f.lines.map((l) => l[2]), 1e-12);
-      const lines = el('table', { class: 'lines' }, el('thead', null, el('tr', null, el('th', { class: 'num' }, 'Line'), el('th', { class: 'num', title: 'How often a statement of the line ran' }, 'Times'), el('th', { class: 'num' }, 'Time (s)'), el('th', null, 'Code'))),
-        el('tbody', null, f.lines.map(([ln, n, s, code]) => {
-          const tr = el('tr', { title: 'Open it in the Editor' }, el('td', { class: 'num' }, String(ln)), el('td', { class: 'num' }, String(n)), el('td', { class: 'num' }, secs(s)));
+      const lines = el('table', { class: 'lines', 'aria-label': `The lines of ${f.name}`, 'aria-description': 'Enter opens a line in the Editor' }, el('thead', null, el('tr', null, el('th', { class: 'num' }, 'Line'), el('th', { class: 'num', title: 'How often a statement of the line ran' }, 'Times'), el('th', { class: 'num' }, 'Time (s)'), el('th', null, 'Code'))),
+        el('tbody', { title: 'Open it in the Editor' }, f.lines.map(([ln, n, s, code]) => {
+          const tr = el('tr', { tabindex: '-1', 'aria-label': `Line ${ln}, ${n} time${n === 1 ? '' : 's'}, ${secs(s)} s: ${code.trim()}` }, el('td', { role: 'rowheader', class: 'num' }, String(ln)), el('td', { class: 'num' }, String(n)), el('td', { class: 'num' }, secs(s)));
           const td = el('td', { class: 'code' });
           td.innerHTML = PL.lang.highlight(code);
           tr.append(td);
@@ -169,6 +175,15 @@
           tr.addEventListener('click', () => this.app.openFile(f.path, ln));
           return tr;
         })));
+      // (one stop for Tab: Up and Down go through the lines, Enter opens one in the Editor)
+      const all = [...lines.tBodies[0].rows];
+      if (all.length) all[0].tabIndex = 0;
+      lines.addEventListener('keydown', (ev) => {
+        const i = all.indexOf(ev.target), to = all[i + ({ ArrowDown: 1, ArrowUp: -1 }[ev.key] || 0)];
+        if (i < 0) return;
+        if (ev.key === 'Enter') { ev.preventDefault(); all[i].click(); }
+        else if (to && to !== all[i]) { ev.preventDefault(); all[i].tabIndex = -1; to.tabIndex = 0; to.focus({ focusVisible: true }); }
+      });
       const at = this.body.scrollTop;
       this.body.replaceChildren(t, el('h3', null, f.name, el('small', null, `  ${secs(f.self)} s in its own lines`)), lines);
       this.body.scrollTop = at;
@@ -186,10 +201,42 @@
       this.again = btn('Publish again', 'Run the program again and write the page anew', () => this.app.publish(this.source));
       // the page in a frame of its own, where nothing of it runs (no allow-scripts); links open in tabs of their own
       this.frame = el('iframe', { class: 'pl-report', title: U.basename(path), sandbox: 'allow-same-origin allow-modals allow-popups allow-popups-to-escape-sandbox' });
+      // What has the keyboard for the page: a place before it that is only heard, by the page's title. A screen reader reads on
+      // from there, and the keys that scroll do so. (Within the frame the keyboard would be out of the desktop's reach in Safari, and
+      // Orca in Chromium does not notice when it comes out again.)
+      this.start = el('div', { class: 'pl-report-start pl-sr', role: 'group', tabindex: '0', 'aria-label': 'The page' });
+      this.start.addEventListener('keydown', (ev) => this._scroll(ev));
       this.el = el('div', { class: 'pl-view' }, el('div', { class: 'pl-viewbar' }, this.what, el('span', { class: 'gap' }), this.again,
         btn('Print or save as PDF', 'The browser’s own print window', () => this.print()),
-        btn('Download', 'The page as one HTML file, its pictures in it', () => this.app.downloadFile(this.path))), this.frame);
+        btn('Download', 'The page as one HTML file, its pictures in it', () => this.app.downloadFile(this.path))), this.start, this.frame);
       this.again.hidden = true;
+    }
+
+    takeKeys() { this.start.focus({ preventScroll: true, focusVisible: true }); }
+
+    _scroll(ev) {
+      if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+      const w = this.frame.contentWindow, most = 0.9 * w.innerHeight;
+      const by = { ArrowDown: 40, ArrowUp: -40, PageDown: most, PageUp: -most, ' ': ev.shiftKey ? -most : most, Home: -1e7, End: 1e7 }[ev.key];
+      if (by) { ev.preventDefault(); w.scrollBy(0, by); }
+    }
+
+    /* A key pressed in the page (it was clicked, or Tab has gone to a link of it), whose frame would keep it to itself: the
+       desktop's, as if pressed at the frame. In Safari nothing runs at it, as the frame may have no scripts. */
+    _key(ev) {
+      if (U.mod(ev) && !ev.shiftKey && !ev.altKey && /^p$/i.test(ev.key)) { ev.preventDefault(); this.print(); return; }
+      if (!this.frame.dispatchEvent(new KeyboardEvent('keydown', ev))) ev.preventDefault();
+    }
+
+    /* The page is there, scrolled to where the one before it was. */
+    _came(at) {
+      try {
+        const page = this.frame.contentDocument;
+        this.frame.contentWindow.scrollTo(0, at);
+        this.start.setAttribute('aria-label', page.title.trim() || 'The page');
+        this.frame.style.setProperty('--tall', `${page.documentElement.scrollHeight}px`);      // (on paper, when the browser prints the desktop)
+        page.addEventListener('keydown', (ev) => this._key(ev));
+      } catch (e) { /* a page of another kind */ }
     }
 
     async refresh(source) {
@@ -198,16 +245,11 @@
       let text;
       try { text = await PL.engine.fs('read', { path: this.path }); } catch (e) { text = `<p>${U.basename(this.path).replace(/[&<>]/g, '')} is no longer there.</p>`; }
       const at = this.frame.contentWindow ? this.frame.contentWindow.scrollY : 0;
-      this.frame.onload = () => {
-        try {
-          this.frame.contentWindow.scrollTo(0, at);
-          const page = this.frame.contentDocument;
-          this.frame.style.setProperty('--tall', `${page.documentElement.scrollHeight}px`);      // (on paper, when the browser prints the desktop)
-          // (the keyboard may be in the page, whose keys the desktop does not hear; Safari has nothing run at them there)
-          page.addEventListener('keydown', (ev) => { if (U.mod(ev) && !ev.shiftKey && !ev.altKey && /^p$/i.test(ev.key)) { ev.preventDefault(); this.print(); } });
-        } catch (e) { /* a page of another kind */ }
-      };
-      this.frame.srcdoc = text;
+      await new Promise((there) => {
+        this.frame.onload = () => { this._came(at); there(); };
+        this.frame.srcdoc = text;
+      });
+      U.say(`Page: ${U.basename(this.path)}`);
     }
 
     print() {
@@ -241,7 +283,7 @@
     const namesBox = el('label', { class: 'pl-check' }, names, 'Names in the first row');
     const text = [delim.box, dec.box];
     const cmd = el('code', { class: 'pl-imp-cmd' });
-    const said = el('div', { class: 'pl-imp-said', role: 'status' });
+    const said = el('div', { class: 'pl-imp-said' });
     const grid = new PL.Grid({ label: 'The data as it would be read', fetch: (r, c, nr, nc) => PL.engine.call('var_view', DATA, r, c, nr, nc, '{}').then((b) => (b.error ? null : b)) });
     const frame = el('div', { class: 'pl-imp-grid' }, grid.el);
 
@@ -255,6 +297,7 @@
       last = r;
       said.classList.toggle('is-err', !!r.error);
       said.textContent = r.error ? r.error : `${r.size} ${r.class}`;
+      U.say(r.error ? r.error : `Read as ${r.size.replace(/[×x]/g, ' by ')} ${r.class}`);
       frame.hidden = !!r.error;
       line();
       if (r.as) as.s.value = r.as;
@@ -275,6 +318,8 @@
       grid.blocks.clear();
       grid.over.clear();
       grid.colHead = table ? (c) => ({ text: v.fields[c], small: v.fieldClasses[c] }) : (c) => String(c + 1);
+      grid.name = 'The data as it would be read';
+      grid.colText = table ? (c) => v.fields[c] : null;
       grid.leftText = (c) => (table ? /cell|string|char|categorical/.test(v.fieldClasses[c]) : !!v.text);
       grid.top = grid.left = 0;
       grid.set({ rows: v.rows, cols: v.cols, editable: false });

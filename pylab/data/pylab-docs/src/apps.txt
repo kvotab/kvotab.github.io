@@ -1,7 +1,7 @@
 @ appdesigner
 The app designer: lay out an app's window with the mouse, and get its class written.
 
-Components are added from the palette (a click, or a drag onto the window), moved and resized with the mouse or the arrow keys, and set in the inspector, where a callback gets its name and code. Save writes `Name.m` in the current folder, a class derived from `matlab.apps.AppBase` (with the layout kept in a comment at its end, so the designer can open it again); Run saves and runs it; Code opens the file in the Editor, where the callbacks can be written too. The designer writes the rest of the class again each time, so changes made outside the callbacks are not kept.
+Components are added from the palette (a click, or a drag onto the window), moved and resized with the mouse or the arrow keys, and set in the inspector, where a callback gets its name and code. Save (Ctrl+S, ⌘S on a Mac) writes `Name.m` in the current folder, a class derived from `matlab.apps.AppBase` (with the layout kept in a comment at its end, so the designer can open it again); Run (F5) saves and runs it, in a window that lies over the designer; Code opens the file in the Editor, where the callbacks can be written too. The designer writes the rest of the class again each time, so changes made outside the callbacks are not kept.
 
 # Syntax
 appdesigner

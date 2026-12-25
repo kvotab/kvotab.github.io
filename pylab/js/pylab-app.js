@@ -31,22 +31,29 @@
   const ZIP_COUNT = 20000;
   const FUNCTION_TEMPLATE = (name) => `function output = ${name}(input)\n%${name.toUpperCase()}  One line about what ${name} does.\n%   output = ${name}(input) says more.\n\noutput = input;\nend\n`;
 
-  /* A toolstrip button: big (its icon over its label) or small (beside it). */
+  /* A toolstrip button: big (its icon over its label) or small (beside it). One whose label ends in ▾ opens a menu. */
   function stripBtn(cls, name, label, title, fn, iconCls) {
-    const b = el('button', { class: cls, type: 'button', title: title || label }, icon(name, iconCls), el('span', null, label));
+    // (named by its label also where only its icon is shown, on a phone: its title would be its name there)
+    const b = el('button', { class: cls, type: 'button', title: title || label, 'aria-label': label.replace(/ ▾$/, '') }, icon(name, iconCls), el('span', null, U.downLabel(label)));
+    // (what a title adds to the label is read after it: of Save (Ctrl+S) the keys)
+    if (title && title.startsWith(`${label} (`)) b.setAttribute('aria-description', title.slice(label.length + 2, -1));
+    if (/ ▾$/.test(label)) opensMenu(b);
     b.addEventListener('click', (ev) => fn(b, ev));
     return b;
   }
+  const opensMenu = (b) => { b.setAttribute('aria-haspopup', 'menu'); return b; };
   const big = (...a) => stripBtn('pl-big', ...a);
   const small = (...a) => stripBtn('pl-small', ...a);
 
   /* A tab's button, as the desktop's tabs all have it: its title and a × (a middle click is the × too); a
-     click shows the tab, a right-click opens its menu. o: { cls, tip, closeTip, iconName, named (the title is the name of a
-     file or a variable), show, close, menu }. */
+     click shows the tab, a right-click opens its menu. By the keys: U.tabKeys. o: { cls, tip, closeTip, iconName, named (the
+     title is the name of a file or a variable), show, close, menu }. */
   function tabButton(title, o) {
-    const x = el('button', { class: 'x', type: 'button', title: o.closeTip, 'aria-label': `Close ${title}` }, '×');
+    // (the × is for the mouse and a finger: a tab can hold no button for the ear, and the keys have Delete. It takes no focus)
+    const x = el('button', { class: 'x', type: 'button', tabindex: '-1', 'aria-hidden': 'true', title: o.closeTip }, '×');
+    x.addEventListener('mousedown', (ev) => ev.preventDefault());
     x.addEventListener('click', (ev) => { ev.stopPropagation(); o.close(); });
-    const btn = el('div', { class: o.cls ? `pl-edtab ${o.cls}` : 'pl-edtab', role: 'tab', tabindex: '0', title: o.tip || title },
+    const btn = el('div', { class: o.cls ? `pl-edtab ${o.cls}` : 'pl-edtab', role: 'tab', tabindex: '0', 'aria-label': title, title: o.tip || title },
       o.iconName ? icon(o.iconName, 'pl-tabicon') : null, el('span', { class: 't', translate: o.named ? 'no' : null }, title), x);
     btn.addEventListener('click', () => o.show());
     btn.addEventListener('auxclick', (ev) => { if (ev.button === 1) o.close(); });
@@ -128,10 +135,17 @@
       this.kind = kind;      // 'file', 'var', 'python', 'help', 'image'
       this.key = key;
       this.title = title;
-      this.view = el('div', { class: 'pl-edview' });
+      this.view = el('div', { class: 'pl-edview', role: 'region' });
       this.tab = tabButton(title, { cls: kind === 'var' ? 'is-var' : '', tip: key, closeTip: 'Close', named: ['file', 'var', 'image', 'page', 'python'].includes(kind),
         show: () => app.showDoc(this), close: () => app.closeDoc(this), menu: (ev) => app.tabMenu(this, ev) });
       this.dirty = false;
+      this._named();
+    }
+
+    // what a screen reader calls the tab and the window
+    _named() {
+      this.tab.setAttribute('aria-label', this.dirty ? `${this.title}, not saved` : this.title);
+      this.view.setAttribute('aria-label', this.kind === 'var' ? `Variable ${this.title}` : this.title);
     }
 
     // as a tab of the desktop (pylab-dock.js)
@@ -153,16 +167,20 @@
       ];
     }
 
-    setTitle(t) { this.title = t; U.setText(this.tab.querySelector('.t'), t); }
+    setTitle(t) { this.title = t; U.setText(this.tab.querySelector('.t'), t); this._named(); }
     // a file's new path (Save As, a rename); what is kept of its unsaved text goes with it at once
     setKey(path) {
       this.key = path;
       this.setTitle(U.basename(path));
       this.tab.title = path;
+      if (this.editor) this.editor.ta.setAttribute('aria-label', `Editor: ${this.title}`);
       if (this.kind === 'file') this.app.keepDraft(this);
     }
     // (what is not saved is kept for the next visit, and no longer once it is saved)
-    setDirty(d) { this.dirty = d; this.tab.classList.toggle('is-dirty', d); if (this.kind === 'file') this.app.scheduleDraft(this); }
+    setDirty(d) {
+      if (d !== this.dirty) { this.dirty = d; this.tab.classList.toggle('is-dirty', d); this._named(); }
+      if (this.kind === 'file') this.app.scheduleDraft(this);
+    }
   }
 
   /* ---- the desktop ------------------------------------------------------------------------ */
@@ -189,10 +207,12 @@
 
     start({ version }) {
       this.version = version;
+      U.listen();
       this.build();
       this.wire();
       U.holdPresses();
       U.watchHands();
+      document.addEventListener('focusin', (ev) => { this._hadKeys = ev.target; });
       U.keepScale();
       U.watchKeys((field) => {
         if (field === this.cmd.ta) return this.cmd.lineBox();
@@ -201,6 +221,7 @@
       });
       PL.engine.start(version);
       this.setState('loading', 'Starting…');
+      U.say('Python is loading');
       this.tabName().then((tab) => PL.engine.named({ tab, keep: U.store.get('keepWorkspace', true) }));
     }
 
@@ -223,17 +244,19 @@
     build() {
       const r = this.root;
       // toolstrip
-      this.tabsEl = el('div', { class: 'pl-tabs', role: 'tablist', 'aria-label': 'Toolstrip' });
-      this.stripEl = el('div', { class: 'pl-strip', role: 'toolbar' });
+      this.tabsEl = el('div', { class: 'pl-tabs' });
+      this.stripEl = el('div', { class: 'pl-strip', id: 'pl-strip', role: 'tabpanel', tabindex: '-1' });
       this.stripTabs = {};
+      const row = el('div', { class: 'pl-striptabs', role: 'tablist', 'aria-label': 'Toolstrip' });
       const homeLink = el('a', { class: 'pl-homelink pl-fullonly', href: './index.html', title: 'kvot ab: home' }, el('img', { src: './resources/images/kvot-logotype.svg', alt: 'kvot ab' }));
-      this.tabsEl.append(homeLink);
-      for (const [key, label] of [['home', 'HOME'], ['plots', 'PLOTS'], ['editor', 'EDITOR']]) {
-        const t = el('button', { class: 'pl-tab', role: 'tab', type: 'button', 'aria-selected': 'false' }, label);
+      this.tabsEl.append(homeLink, row);
+      for (const [key, label] of [['home', 'Home'], ['plots', 'Plots'], ['editor', 'Editor']]) {
+        const t = el('button', { class: 'pl-tab', id: `pl-strip-${key}`, role: 'tab', type: 'button', 'aria-selected': 'false', 'aria-label': label, 'aria-controls': 'pl-strip' }, label.toUpperCase());
         t.addEventListener('click', () => this.pressStrip(key));
         this.stripTabs[key] = t;
-        this.tabsEl.append(t);
+        row.append(t);
       }
+      U.tabKeys(row, { along: (t) => { this.showStrip(t.id.slice(9)); this.callStrip(true); } });
       const themeBtn = el('button', { class: 'pl-iconbtn theme-toggle pl-fullonly', type: 'button', 'data-on-click': 'kvot:toggleTheme', title: 'Switch theme' }, document.documentElement.dataset.theme === 'dark' ? '☀️' : '🌙');
       this.fullBtn = U.iconBtn('full', 'Full window (no site header and footer)', () => this.toggleFull(),
         { pressed: document.documentElement.classList.contains('pl-full') });
@@ -244,11 +267,11 @@
       this.btnBack = U.iconBtn('back', 'Back', () => this.goBack());
       this.btnFwd = U.iconBtn('fwd', 'Forward', () => this.goFwd());
       this.btnUp = U.iconBtn('up', 'Up one folder', () => this.cd(U.dirname(this.cwd)));
-      this.crumbs = el('div', { class: 'pl-crumbs', title: 'The current folder (click to type a path)', translate: 'no' });
+      this.crumbs = el('div', { class: 'pl-crumbs', role: 'group', 'aria-label': 'The folders it is in', title: 'The current folder (click to type a path)', translate: 'no' });
       this.crumbs.addEventListener('dblclick', () => this.editPath());
       this.crumbs.addEventListener('click', (ev) => { if (ev.target === this.crumbs) this.editPath(); });
       const browse = U.iconBtn('browse', 'Browse for a folder', () => this.editPath());
-      this.address = el('div', { class: 'pl-address' }, this.btnBack, this.btnFwd, this.btnUp, browse, this.crumbs,
+      this.address = el('div', { class: 'pl-address', role: 'group', 'aria-label': 'Current folder' }, this.btnBack, this.btnFwd, this.btnUp, browse, this.crumbs,
         U.iconBtn('refresh', 'Refresh the Current Folder', () => this.folder.refresh()));
 
       // panels
@@ -261,8 +284,8 @@
       // a window's actions (its tab's menu, and the ⋮ of its group)
       const panel = (key, title, body, menu) => {
         const head = el('div', { class: 'pl-panel-head' }, el('span', { class: 'pl-ptitle' }, title));
-        if (menu) head.append(U.iconBtn('more', `${title} actions`, (b, ev) => U.menu(ev.clientX, ev.clientY, menu())));
-        const p = el('section', { class: `pl-panel pl-p-${key}`, 'aria-label': title }, head, el('div', { class: 'pl-panel-body' }, body));
+        if (menu) head.append(U.iconBtn('more', `${title} actions`, (b, ev) => U.menu(ev.clientX, ev.clientY, menu()), { menu: true }));
+        const p = el('section', { class: `pl-panel pl-p-${key}`, 'aria-label': title }, head, el('div', { class: 'pl-panel-body', tabindex: '-1' }, body));
         p._menu = menu || null;
         return p;
       };
@@ -284,7 +307,7 @@
       ]);
 
       // the windows: tabs in groups, the groups in splits (pylab-dock.js)
-      this.main = el('div', { class: 'pl-main pl-dock' });
+      this.main = el('div', { class: 'pl-main pl-dock', tabindex: '-1' });
       this.dock = new PL.Dock(this, this.main);
       this.toolTabs = {};
       for (const [key, p] of [['folder', this.pFolder], ['details', this.pDetails], ['cmd', this.pCmd], ['ws', this.pWs], ['hist', this.pHist]]) {
@@ -292,7 +315,7 @@
       }
       this.figTabs = new Map();
 
-      // status bar
+      // status bar (it is read when it is asked for, not at every change of it: what is to be heard at once is said, tell)
       this.stateEl = el('span', { class: 'pl-state is-busy' }, el('span', { class: 'pl-dot' }), el('span', { class: 'txt' }, 'Starting'));
       this.statusText = el('span', { class: 'pl-grow' });
       this.caretEl = el('span');
@@ -301,15 +324,17 @@
       this.stopBtn.addEventListener('click', () => this.interrupt());
       this.restartBtn = el('button', { type: 'button', hidden: true, title: 'Start Python again (the workspace is cleared)' }, 'Restart Python');
       this.restartBtn.addEventListener('click', () => this.restartEngine());
-      this.status = el('div', { class: 'pl-status', role: 'status' }, this.stateEl, this.stopBtn, this.restartBtn, this.statusText, this.caretEl, this.versionEl);
+      this.status = el('div', { class: 'pl-status', role: 'status', 'aria-live': 'off' }, this.stateEl, this.stopBtn, this.restartBtn, this.statusText, this.caretEl, this.versionEl);
 
       this.figLayer = el('div', { class: 'pl-figlayer' });
       this.figures = new PL.Figures(this.figLayer);
       // windows open over the desktop's own area, clear of the toolstrip and the address bar
       this.figures.area = () => { const a = this.main.getBoundingClientRect(), l = this.figLayer.getBoundingClientRect(); return { l: a.left - l.left, t: a.top - l.top, w: a.width, h: a.height }; };
+      this.figures.on('opened', (w) => { this._cameUp = w; });
       this.figures.on('dock', (w) => this.dockFigure(w));
       this.figures.on('undock', (w) => this.dropFigureTab(w.id));
       this.figures.on('closed', (id) => this.dropFigureTab(id));
+      this.figures.on('left', (had) => { if (U.byKeys()) U.giveBack(had, () => this.keepKeys()); });
       this.figures.on('show', (w) => { const tb = this.figTabs.get(w.id); if (tb && tb.group) { this.dock.show(tb, { focus: false }); this.bringUp(tb); } });
       this.figures.on('retitle', (w) => { const tb = this.figTabs.get(w.id); if (tb) tb.setTitle(w.title.textContent); });
       r.replaceChildren(this.tabsEl, this.stripEl, this.address, this.main, this.status, this.figLayer);
@@ -345,7 +370,7 @@
     }
 
     group(label, ...items) {
-      return el('div', { class: 'pl-group', role: 'group', 'aria-label': label }, el('div', { class: 'pl-group-items' }, ...items), el('div', { class: 'pl-group-label' }, label));
+      return el('div', { class: 'pl-group', role: 'group', 'aria-label': label }, el('div', { class: 'pl-group-items' }, ...items), el('div', { class: 'pl-group-label', 'aria-hidden': 'true' }, label));
     }
 
     buildHome() {
@@ -367,7 +392,7 @@
             small('clearws', 'Clear Workspace', 'Remove every variable (clear)', () => this.clearWorkspace()),
             small('clear', 'Clear Commands', 'Empty the Command Window (clc)', () => this.cmd.clear()))),
         this.group('Environment',
-          big('layout', 'Layout', 'Show, hide and arrange the windows', (b) => this.layoutMenu(b)),
+          opensMenu(big('layout', 'Layout', 'Show, hide and arrange the windows', (b) => this.layoutMenu(b))),
           big('prefs', 'Preferences', 'Number format, fonts, and what the Editor and the desktop do by themselves', () => this.preferences())),
         this.group('Resources',
           big('help', 'Help', 'How the desktop works, and every function', () => this.openHelp()),
@@ -449,7 +474,8 @@
 
     showStrip(key) {
       this.stripKey = key;
-      for (const [k, t] of Object.entries(this.stripTabs)) t.setAttribute('aria-selected', String(k === key));
+      for (const [k, t] of Object.entries(this.stripTabs)) { t.setAttribute('aria-selected', String(k === key)); t.tabIndex = k === key ? 0 : -1; }
+      this.stripEl.setAttribute('aria-labelledby', `pl-strip-${key}`);
       this.stripEl.replaceChildren(...this.strips[key]);
       this.updateRunButtons();
     }
@@ -490,7 +516,7 @@
       const dk = this.dock.menuFor(tab);
       if (dk.length) items.push('-', ...dk);
       const r = at ? at.getBoundingClientRect() : null;
-      U.menu(r ? r.left : ev.clientX, r ? r.bottom + 2 : ev.clientY, items);
+      U.menu(r ? r.left : ev.clientX, r ? r.bottom + 2 : ev.clientY, items, `${tab.title}, actions`);
     }
 
     showTab(tab) {
@@ -539,6 +565,7 @@
       if (!t || !t.group) return;
       this.dock.remove(t);
       this.dock.park(t.view);
+      this.keepKeys();
     }
 
     /* A window shown again: beside its partner (Current Folder and Details,
@@ -736,7 +763,7 @@
       let tb = this.figTabs.get(w.id);
       if (!tb) {
         const title = w.title.textContent || `Figure ${w.fig.number}`;
-        tb = { id: `fig:${w.id}`, kind: 'figure', title, view: el('div', { class: 'pl-figdock' }), win: w };
+        tb = { id: `fig:${w.id}`, kind: 'figure', title, view: el('div', { class: 'pl-figdock', role: 'region', 'aria-label': title }), win: w };
         const btn = tabButton(title, { cls: 'pl-figtab', closeTip: 'Close the figure', iconName: 'figure',
           show: () => this.showTab(tb), close: () => this.figures.requestClose(w), menu: (ev) => this.tabMenu(tb, ev) });
         tb.btn = btn;
@@ -744,7 +771,7 @@
           { label: 'Undock', action: () => this.figures.undock(w) },
           { label: 'Close the figure', action: () => this.figures.requestClose(w) },
         ];
-        tb.setTitle = (s) => { tb.title = s; btn.title = s; U.setText(btn.querySelector('.t'), s); };
+        tb.setTitle = (s) => { tb.title = s; btn.title = s; U.setText(btn.querySelector('.t'), s); for (const e of [btn, tb.view]) e.setAttribute('aria-label', s); };
         this.figTabs.set(w.id, tb);
       }
       tb.view.append(w.el);
@@ -772,7 +799,7 @@
       window.addEventListener('pointerdown', (ev) => { if (!this.stripEl.contains(ev.target) && !this.tabsEl.contains(ev.target)) this.callStrip(false); }, true);
       this.stripEl.addEventListener('click', (ev) => { if (ev.target.closest('button')) this.callStrip(false); });
       E.on('status', (t) => this.setState('loading', t));
-      E.on('slow', () => this.statusText.textContent = 'Loading is slow: Python and its packages (about 30 MB) come from cdn.jsdelivr.net, which a firewall or a blocker may be holding back.');
+      E.on('slow', () => this.tell('Loading is slow: Python and its packages (about 30 MB) come from cdn.jsdelivr.net, which a firewall or a blocker may be holding back.'));
       E.on('fatal', (m) => { this.setState('error', 'Python could not start'); this.cmd.write(`The Python engine could not start: ${m}\n`, 'err'); this.restartBtn.hidden = false; });
       E.on('ready', (info, versions) => this.ready(info, versions));
       E.on('busy', (b) => { if (!b) for (const n of [...this.evals.keys()]) this.evalDone(n, null); this.runClock(b); this.cmd.setBusy(b); if (!this.debug) this.setState(b ? 'busy' : 'ready'); this.stopBtn.hidden = !b; this.updateRunButtons(); });
@@ -805,7 +832,7 @@
       this.cmd.on('interrupt', () => this.interrupt());
       this.cmd.on('reply', (text) => this.answerInput(text));
       this.cmd.on('link', (path, line) => this.openFile(path, line));
-      this.cmd.on('help', (name) => this.helpOn(name));
+      this.cmd.on('help', (name, call) => this.helpOn(name, call));
       this.cmd.on('script', (text) => this.newScript(text));
       this.cmd.on('page', (what) => {
         if (what.startsWith('workspace ')) this.bringBack(what.slice(10), true);
@@ -853,6 +880,7 @@
       this.builtins = info.builtins;
       this.versionEl.textContent = `Python ${versions.python} · NumPy ${versions.numpy} · SciPy ${versions.scipy}`;
       this.setState('ready');
+      U.say('Ready');
       this.restartBtn.hidden = true;
       this.ws.askStats();
       const fmt = U.store.get('format', null);
@@ -951,7 +979,7 @@
        opts: silent (no output but errors), noHistory, echoed (already shown). */
     async runCommand(code, opts = {}) {
       if (PL.engine.state !== 'ready' && !(await this.whenReady('the command will run'))) { this.cmd.write('Python is not running: restart it, then run the command again.\n', 'err'); return null; }
-      if (!opts.echoed && !opts.silent) this.cmd.echo(code, this.debug ? 'K>> ' : '>> ');
+      if (!opts.echoed && !opts.silent) this.cmd.echo(code, this.debug ? 'K>> ' : '>> ', true);
       if (!opts.noHistory && !opts.silent) this.history.add(code);
       const t = code.trim();
       if (/^(doc|helpwin)(\s|$)/.test(t)) { this.openHelp(t.split(/\s+/)[1]); return null; }
@@ -962,18 +990,28 @@
         // a function with a page of its own: a link to it
         const idx = name && PL.helpDocs ? await PL.helpDocs.names().catch(() => null) : null;
         if (h && idx && idx.names[name]) this.cmd.write(`\n    Documentation, with examples: \x01doc:${name}\x02doc ${name}\x03\n`, 'out');
+        this.cmd.ended();
         return null;
       }
+      const since = performance.now(), stopped = !!this.debug;
+      // (a command of the person's is told of: that it still runs, when nothing is heard of it, and that it has ended)
+      const still = opts.silent ? 0 : setTimeout(() => { if (this.state === 'busy' && this.inputId == null && !this._asked) this.cmd.still(); }, 3000);
+      if (!opts.silent) this.figures.news();            // (what was drawn before is none of its doing)
       let res = null;
       try {
         res = this.debug ? await this.evalStopped(code, !!opts.silent) : await PL.engine.run(code, { silent: !!opts.silent });
       } catch (e) {
         this.cmd.write(`${e.message}\n`, 'err');
+        if (!opts.silent) this.cmd.ended();
         return null;
-      }
+      } finally { clearTimeout(still); }
       if (res) {
         if (!opts.noHistory && !opts.silent) this.history.markLast(res.ok);
         this.afterRun(res);
+        if (!opts.silent) {
+          const s = (performance.now() - since) / 1000, waited = this._waited && !stopped;
+          this.cmd.ended(this.figures.news(), s >= 3 && !this._waited ? duration(s) : '', waited, !!res.asked);
+        }
         // callbacks the run left waiting (a window's SizeChangedFcn when it is first shown) run now
         if (res.pending) this.runCallbacks();
       }
@@ -1032,7 +1070,7 @@
       this.inputId = m.id;
       if (m.kind === 'key') {
         this.cmd.setMode('input', '');
-        this.statusText.textContent = 'Paused: press Enter in the Command Window to go on.';
+        this.tell('Paused: press Enter in the Command Window to go on.');
       } else this.cmd.setMode('input', m.prompt);
       this.cmd.focus();
     }
@@ -1070,11 +1108,15 @@
       } else if (req.type === 'recordstop' || req.type === 'recorddata') {
         PL.engine.reply(req.id, this.recordData(req.rec, req.type === 'recordstop'));
       } else if (req.type === 'ginput') {
-        this.statusText.textContent = 'Click points in the figure; Enter ends.';
+        this._waited = true;
+        this.tell('Click points in the figure; Enter ends.');
         this.figures.startGinput(req.figure, req.n, (pts) => { this.statusText.textContent = ''; PL.engine.reply(req.id, pts); });
       } else if (PL.asks && PL.asks[req.type]) {
         let answer = null;
+        this._waited = true;
+        this._asked = (this._asked || 0) + 1;
         try { answer = await PL.asks[req.type](this, req); } catch (e) { failed(e); }
+        this._asked -= 1;
         PL.engine.reply(req.id, answer === undefined ? null : answer);
       } else PL.engine.reply(req.id, null);
     }
@@ -1169,6 +1211,7 @@
       PL.engine.run('', { callbacks: true }).then((res) => {
         this._callbacks = false;
         if (res) this.afterRun(res);
+        this.cmd.voice.flush(true);
         // what came in while they ran
         if (this._callbacksAgain || (res && res.pending)) { this._callbacksAgain = false; this.runCallbacks(); }
       }).catch(() => { this._callbacks = false; });
@@ -1298,6 +1341,8 @@
     /* ---- the debugger --------------------------------------------------------------------- */
     onDebug(m) {
       if (m.state === 'paused') {
+        // (a command given at the prompt leaves the keyboard there, for what is typed at K>>. On a phone the Editor is brought up)
+        const stay = document.activeElement === this.cmd.ta && !U.isPhone();
         this._waited = true;
         // (a program run at K>> can stop in its turn: what was asked for after it is asked at its K>>)
         this.debug = { file: m.file, line: m.line, waitId: null, stack: m.stack || [], at: m.at || 0, queue: this.debug ? this.debug.queue : [] };
@@ -1308,7 +1353,12 @@
         this.cmd.setMode('debug');
         this.ws.update(m.ws);
         // (keyboard typed in the Command Window stops in no file)
-        if (m.file) this.openFile(m.file, null).then((doc) => { if (doc && doc.editor && this.debug && this.debug.file === m.file) doc.editor.setArrow(m.line); });
+        if (m.file) {
+          this.openFile(m.file, null, stay).then((doc) => {
+            if (doc && doc.editor && this.debug && this.debug.file === m.file) doc.editor.setArrow(m.line);
+            this.sayStop(doc, m.line);
+          });
+        } else U.say('Paused');
         this.updateRunButtons();
         this.showStrip('editor');
       } else if (m.state === 'frame') {
@@ -1318,8 +1368,18 @@
         this.stackSel.selectedIndex = m.k;
         this.ws.update(m.ws);
         this.refreshVariableViews();
-        if (f.file) this.openFile(f.file, null).then((doc) => { if (doc && doc.editor) doc.editor.gotoLine(f.line); this.cmd.focus(); });
+        // (the keyboard to K>>, whose workspace it is now, or still in the list where it was chosen by the keys)
+        const at = U.isPhone() ? null : document.activeElement === this.stackSel && U.byKeys() ? this.stackSel : this.cmd.ta;
+        const there = () => { if (at) at.focus({ preventScroll: true }); U.say(f.file ? `The workspace of ${f.name}, line ${f.line}` : `The ${f.name}`); };
+        if (!f.file) there();
+        else {
+          this.openFile(f.file, null, !!at).then((doc) => {
+            if (doc && doc.editor) doc.editor.gotoLine(f.line, !!at);
+            there();
+          });
+        }
       } else if (m.state === 'evaluated') {
+        if (m.asked) this._stepped = m.asked.startsWith('step');       // (dbstep, as the toolbar's Step)
         this.evalDone(m.n, m);
       } else if (m.state === 'running') {
         this.clearArrows();
@@ -1328,6 +1388,17 @@
         if (PL.engine.busy) this.setState('busy');
         this.debugPausedEnd();
       }
+    }
+
+    /* Where the program has stopped, told: the function, the line and what stands on it; after a step within a function the
+       line alone. (Once the Editor has the keyboard: that is told first.) */
+    sayStop(doc, line) {
+      const f = this.debug && this.debug.stack[this.debug.at], name = f ? f.name : '';
+      const code = doc && doc.editor ? (doc.editor.value.split('\n')[line - 1] || '').trim() : '';
+      const where = this._stepped && this._stopIn === name ? `Line ${line}` : `${this._stepped ? '' : 'Paused in '}${name}, line ${line}`;
+      this._stopIn = name;
+      this._stepped = false;
+      setTimeout(() => U.say(`${where}${code ? `: ${code}` : ''}`), 100);
     }
 
     debugPausedEnd() {
@@ -1370,6 +1441,7 @@
         return;
       }
       if (kind !== 'eval') this.clearArrows();
+      this._stepped = kind.startsWith('step');
       this.sendDebug({ cmd: kind });
     }
 
@@ -1414,6 +1486,7 @@
       const lines = [...set].sort((a, b) => a - b);
       if (lines.length) this.breakpoints[path] = lines; else delete this.breakpoints[path];
       this.syncBreakpoints(path);
+      U.say(`Breakpoint ${set.has(line) ? 'set' : 'cleared'} at line ${line}`);
     }
 
     /* A comment, a blank line or an end is never reached: no breakpoint there. */
@@ -1421,9 +1494,12 @@
       this.flashStatus(`Line ${line} has no statement to stop at: a breakpoint goes where a statement begins.`);
     }
 
+    /* A note in the status bar that is said too. */
+    tell(text) { this.statusText.textContent = text; U.say(text); }
+
     /* A note in the status bar for five seconds. */
     flashStatus(msg) {
-      this.statusText.textContent = msg;
+      this.tell(msg);
       setTimeout(() => { if (this.statusText.textContent === msg) this.statusText.textContent = ''; }, 5000);
     }
 
@@ -1458,6 +1534,7 @@
       if (!(this.breakpoints[path] || []).includes(line)) this.breakpoints[path] = [...(this.breakpoints[path] || []), line].sort((a, b) => a - b);
       (this.bpInfo[path] || (this.bpInfo[path] = {}))[line] = { cond: r.trim(), on: cur.on !== false };
       this.syncBreakpoints(path);
+      U.say(`Breakpoint at line ${line}, ${r.trim() ? `when ${r.trim()}` : 'every time'}`);
     }
 
     /* The breakpoint at a line turned off (kept, but the program goes past it) or on again; on undefined turns it over. */
@@ -1465,8 +1542,10 @@
       const path = doc.key;
       if (!(this.breakpoints[path] || []).includes(line)) { this.flashStatus(`Line ${line} has no breakpoint to turn off or on.`); return; }
       const cur = (this.bpInfo[path] || {})[line] || { cond: '', on: true };
-      (this.bpInfo[path] || (this.bpInfo[path] = {}))[line] = { cond: cur.cond || '', on: on === undefined ? cur.on === false : !!on };
+      const now = on === undefined ? cur.on === false : !!on;
+      (this.bpInfo[path] || (this.bpInfo[path] = {}))[line] = { cond: cur.cond || '', on: now };
       this.syncBreakpoints(path);
+      U.say(`Breakpoint at line ${line} turned ${now ? 'on' : 'off'}`);
     }
 
     /* The Editor's margin, right-clicked: what can be done with the breakpoint at that line, or to set one. */
@@ -1525,10 +1604,11 @@
       U.store.set('breakpoints', {});
       U.store.set('breakpointInfo', {});
       for (const d of this.docs) if (d.editor && d.kind === 'file') d.editor.setBreakpoints([]);
+      U.say('Every breakpoint cleared');
     }
 
     /* ---- the current folder ----------------------------------------------------------------- */
-    setCwd(path, fromEngine) {
+    setCwd(path, fromEngine, told = false) {
       if (path !== this.cwd) {
         this.back.push(this.cwd);
         if (this.back.length > 50) this.back.shift();
@@ -1537,17 +1617,18 @@
       this.cwd = path;
       U.store.set('cwd', path);
       this.renderCrumbs();
-      this.folder.show(path);
+      this.folder.show(path, told);
     }
 
+    /* A folder gone to in the desktop: where one has come is said. */
     async cd(path, record = true) {
       if (!path) return;
       const p = path.startsWith('/') ? path : U.joinPath(this.cwd, path);
       let ok = false;
       try { ok = await PL.engine.call('set_cwd', p); } catch (e) { ok = false; }
       if (!ok) { U.toast(`There is no folder ${p}`); return; }
-      if (record) this.setCwd(p, false);
-      else { this.cwd = p; U.store.set('cwd', p); this.renderCrumbs(); this.folder.show(p); }
+      if (record) this.setCwd(p, false, true);
+      else { this.cwd = p; U.store.set('cwd', p); this.renderCrumbs(); this.folder.show(p, true); }
     }
 
     goBack() { const p = this.back.pop(); if (p) { this.fwd.push(this.cwd); this.cd(p, false); } }
@@ -1558,12 +1639,16 @@
       const frag = [];
       let acc = '';
       frag.push(this.crumbBtn('/', '/'));
+      frag[0].setAttribute('aria-label', '/, the top folder');
       parts.forEach((p, i) => {
         acc += `/${p}`;
         frag.push(this.crumbBtn(p, acc));
-        if (i < parts.length - 1) frag.push(el('span', { class: 'pl-sep' }, '›'));
+        if (i < parts.length - 1) frag.push(el('span', { class: 'pl-sep', 'aria-hidden': 'true' }, '›'));
       });
+      const last = frag[frag.length - 1], had = this.crumbs.contains(document.activeElement);
+      last.setAttribute('aria-current', 'location');
       this.crumbs.replaceChildren(...frag);
+      if (had) last.focus({ preventScroll: true, focusVisible: U.byKeys() });
       this.btnBack.disabled = !this.back.length;
       this.btnFwd.disabled = !this.fwd.length;
       this.btnUp.disabled = this.cwd === '/';
@@ -1631,7 +1716,8 @@
       else this.openFile(r);
     }
 
-    async openFile(path, line) {
+    /* A file in the Editor. keep: showDoc's. */
+    async openFile(path, line, keep) {
       if (!path) return null;
       let doc = this.docs.find((d) => d.kind === 'file' && d.key === path);
       if (!doc) {
@@ -1664,7 +1750,7 @@
         this.addDoc(doc);
         this.scheduleLint(doc);
       }
-      this.showDoc(doc);
+      this.showDoc(doc, keep);
       if (line) doc.editor.gotoLine(line);
       return doc;
     }
@@ -1680,10 +1766,16 @@
       this.saveDocs();
     }
 
-    showDoc(doc) {
+    /* A document's tab to the front, and the keyboard into its Editor; keep: not from where it is, if that is still seen. */
+    showDoc(doc, keep) {
       this.setCurrentDoc(doc);
       if (doc.group) { this.dock.show(doc); this.bringUp(doc); }
-      if (doc.editor) { requestAnimationFrame(() => { doc.editor._gutterDraw(); doc.editor.focus(); }); }
+      if (doc.editor) { requestAnimationFrame(() => { doc.editor._gutterDraw(); if (!keep || !document.activeElement.getClientRects().length) doc.editor.focus(); }); } else {
+        this._cameUp = doc;
+        // (it lies over what had the keyboard, such as the Command Window: then it takes it)
+        const a = document.activeElement, had = !a || a === document.body ? this._hadKeys : a;
+        if (U.byKeys() && had && had.isConnected && !had.getClientRects().length) this.giveKeys(doc);
+      }
       if (doc.kind === 'var' && doc.vv) doc.vv.refresh();
     }
 
@@ -1705,6 +1797,11 @@
       const text = m ? `Line ${m.line}: ${m.message}` : '';
       if (text || this._said === this.statusText.textContent) this.statusText.textContent = text;
       this._said = text;
+      // for the ear: what the margin and the underlines show of a line that the caret has come to
+      const line = ed ? ed.cursorLine() : 0, came = line !== this._lineAt || doc !== this._lineOf;
+      this._lineAt = line;
+      this._lineOf = doc;
+      if (ed && came && !ed.quiet && document.activeElement === ed.ta) U.say(ed.lineSaid(line));
     }
 
     /* Several closed at once: asked once about all that is not saved in them. */
@@ -1770,15 +1867,17 @@
       }
       if (doc.editor) { doc.editor._closeTip(); doc.editor._closeComplete(); }
       const g = doc.group;
+      let next = null;
       this.dock.remove(doc);
       doc.view.remove();
       if (this.current === doc) {
         this.current = null;
         this.showCaret(null);
         // the file next to it in its group, or another
-        const next = g && g.active instanceof Doc ? g.active : this.docs[Math.min(i, this.docs.length - 1)];
+        next = g && g.active instanceof Doc ? g.active : this.docs[Math.min(i, this.docs.length - 1)];
         if (next) this.showDoc(next);
       }
+      if (!next || !next.editor) this.keepKeys(g);      // (an Editor that is shown takes the keyboard by itself, in the next frame)
       this.saveDocs();
       this.updateRunButtons();
     }
@@ -1796,6 +1895,7 @@
         await PL.engine.fs('write', { path: doc.key, data: text });
       } catch (e) { U.toast(`Could not save: ${e.message}`); return false; }
       doc.saved = text;
+      if (doc.dirty) U.say(`${doc.title} saved`);
       doc.setDirty(false);
       if (doc.bpWas) { doc.bpWas = null; this.syncBreakpoints(doc.key); }      // (lines moved: the engine has the text they are for now)
       if (U.dirname(doc.key) === this.cwd) this.folder.refresh();
@@ -1918,7 +2018,7 @@
             else { files.push({ name: `${rel}/${it.name}`, path: U.joinPath(dir, it.name), time: new Date(it.mtime * 1000) }); total += it.size; }
           }
         };
-        this.statusText.textContent = `Packing ${top}…`;
+        this.tell(`Packing ${top}…`);
         await walk(path, top);
         if (total > ZIP_MAX) throw new Error(`it holds ${U.fmtBytes(total)}, and ${U.fmtBytes(ZIP_MAX)} is the most that is packed at once`);
         let n = 0;
@@ -2535,7 +2635,7 @@
       if (ev.key === 'F11' && !ev.shiftKey) { ev.preventDefault(); this.dbg('stepin'); return; }
       if (ev.key === 'F11' && ev.shiftKey) { ev.preventDefault(); this.dbg('stepout'); return; }
       if (ev.key === 'F12') { ev.preventDefault(); this.toggleBreakpoint(doc, doc.editor.cursorLine()); return; }
-      if (ev.key === 'F1') { ev.preventDefault(); this.helpOn(doc.editor.wordAtCaret()); return; }
+      if (ev.key === 'F1') { ev.preventDefault(); this.helpOn(doc.editor.wordAtCaret(), doc.editor.callAtCaret()); return; }
       if (mod && !ev.shiftKey && !ev.altKey && (ev.key === 'd' || ev.key === 'D')) { ev.preventDefault(); this.openAt(doc); return; }
       if (mod && ev.key === 'Enter') { ev.preventDefault(); this.runSection(ev.shiftKey); return; }
       if (mod && (ev.key === 's' || ev.key === 'S')) { ev.preventDefault(); if (ev.shiftKey) this.saveAs(doc); else this.save(doc); }
@@ -2543,16 +2643,64 @@
 
     globalKey(ev) {
       const mod = U.mod(ev);
-      if (document.querySelector('.pl-modal-back, .pl-figveil')) return;
+      if (document.querySelector('.pl-modal-back, .pl-figveil') || (PL.designer && PL.designer.takesKey(ev))) return;
       if (mod && (ev.key === 'n' || ev.key === 'N') && !ev.shiftKey && !ev.altKey) { ev.preventDefault(); this.newFile('script'); return; }
       if (mod && (ev.key === 'o' || ev.key === 'O') && !ev.shiftKey) { ev.preventDefault(); this.openDialog(); return; }
       if (mod && ev.shiftKey && !ev.altKey && (ev.key === 'f' || ev.key === 'F')) { ev.preventDefault(); this.findFiles(); return; }
-      if (mod && ev.key === '0' && !ev.shiftKey) { ev.preventDefault(); this.activePanel(this.pCmd); this.cmd.focus(); return; }
-      if (mod && (ev.key === ')' || (ev.key === '0' && ev.shiftKey))) { ev.preventDefault(); if (this.current && this.current.editor) this.showDoc(this.current); return; }
+      // (the key of 0 by its place too: with Shift it is = on a Swedish or a German keyboard, and a French one has the 0 itself
+      // with Shift. Not with Alt: on Windows that and Ctrl type a sign)
+      const zero = mod && !ev.altKey && (ev.key === '0' || ev.code === 'Digit0');
+      if (zero && !ev.shiftKey) { ev.preventDefault(); this.activePanel(this.pCmd); this.cmd.focus(); return; }
+      if (zero || (mod && ev.key === ')')) { ev.preventDefault(); if (this.current && this.current.editor) this.showDoc(this.current); return; }
       if (mod && (ev.key === 's' || ev.key === 'S')) { ev.preventDefault(); this.save(); return; }
       if (mod && (ev.key === 'p' || ev.key === 'P') && !ev.shiftKey && !ev.altKey) { const own = this.ownPrint(); if (own) { ev.preventDefault(); own(); } return; }
+      if (ev.key === 'F6' && !mod && !ev.altKey && !ev.ctrlKey) { ev.preventDefault(); this.nextWindow(ev.shiftKey ? -1 : 1); return; }
       if (ev.key === 'F5' && this.debug) { ev.preventDefault(); this.dbg('continue'); return; }
       if (ev.key === 'F10' && this.debug) { ev.preventDefault(); this.dbg('step'); }
+    }
+
+    /* ---- the windows by the keys ------------------------------------------------------- */
+    /* F6: the keyboard to the next window (Shift+F6: the one before): the toolstrip, the window that each group shows, from the
+       left and from the top, and the figures over them. What has come up since (Help, a figure, a variable) is gone to first,
+       and Shift+F6 goes back from there to where one was. */
+    nextWindow(d) {
+      const a = document.activeElement;
+      // (the App Designer lies over the desktop: its own parts then, and the windows, such as the app that has been run)
+      const ad = PL.designer && PL.designer.parts();
+      const stops = [
+        ...(ad || [{ has: (e) => this.tabsEl.contains(e) || this.stripEl.contains(e) || this.address.contains(e), go: () => this.stripTabs[this.stripKey].focus({ focusVisible: true }) },
+          ...this.dock.groups.filter((g) => g.active).map((g) => ({ of: g.active, has: (e) => g.el.contains(e), go: () => this.giveKeys(g.active) }))]),
+        ...[...this.figures.wins.values()].filter((w) => !w.docked && !w.el.hidden).map((w) => ({ of: w, has: (e) => w.el.contains(e), go: () => this.giveKeys(w) })),
+        ...[this.figures.inspector].filter((i) => i && i.isOpen()).map((i) => ({ of: i.el, has: (e) => i.el.contains(e), go: () => i.takeKeys() })),
+      ];
+      const up = this._cameUp && stops.find((s) => s.of && (s.of === this._cameUp || s.of.win === this._cameUp));
+      this._cameUp = null;
+      const went = this._wentUp;
+      this._wentUp = null;
+      if (up && d > 0 && !up.has(a)) { this._wentUp = { of: up.of, from: a }; up.go(); return; }
+      const back = went && d < 0 && stops.some((s) => s.of === went.of && s.has(a)) && stops.find((s) => s.has(went.from));
+      if (back) { back.go(); return; }
+      let at = stops.findIndex((s) => s.has(a));
+      if (at < 0) at = stops.findIndex((s) => s.of && s.of.group === this.dock.active);
+      stops[(at + d + stops.length) % stops.length].go();
+    }
+
+    /* The keyboard into a window (a tab's, or a figure over the desktop): to what is typed in, else its list, else all of it. */
+    giveKeys(t) {
+      const w = t.win || (t.el && t.fig ? t : null);
+      if (w) { this.figures.focus(w); w.takeKeys(); return; }
+      this.bringUp(t);
+      const part = t.editor || t.vv || t.help || t.shown || { cmd: this.cmd, folder: this.folder, details: this.details, ws: this.ws, hist: this.histPanel }[t.key];
+      if (part && part.takeKeys) part.takeKeys();
+      else if (part && part.focus) part.focus();
+      if (!t.view.contains(document.activeElement)) { t.view.tabIndex = -1; t.view.focus({ focusVisible: true }); }
+    }
+
+    /* A window closed by the keys does not leave them nowhere: they go on in the one shown in its place, or the one in use. */
+    keepKeys(g) {
+      if (!U.byKeys() || document.activeElement !== document.body) return;
+      const t = (g && g.active) || (this.dock.active && this.dock.active.active);
+      if (t) this.giveKeys(t);
     }
 
     // the cells of the variable in use
@@ -2580,7 +2728,8 @@
     }
 
     /* ---- variables ---------------------------------------------------------------------- */
-    openVariable(name) {
+    /* go: the keyboard goes there too. */
+    openVariable(name, go) {
       const key = `var:${name}`;
       let doc = this.docs.find((d) => d.key === key);
       if (!doc) {
@@ -2590,6 +2739,7 @@
         this.addDoc(doc);
       }
       this.showDoc(doc);
+      if (go) this.giveKeys(doc);
     }
 
     refreshVariableViews() {
@@ -2713,8 +2863,11 @@
       return Promise.race([ask, new Promise((resolve) => { setTimeout(() => resolve(null), 900); })]).catch(() => null);
     }
 
-    /* F1: the Help panel on a name (the one at the caret), or its first page when there is none. */
-    helpOn(name) {
+    /* F1: the Help panel on a name (the one at the caret); where that is none of a function, as a variable's, or there is
+       none, on call, the function whose inputs are being typed; else its first page. */
+    async helpOn(name, call) {
+      const knows = async (n) => { const f = n && U.isName(n) ? await this.formsOf(n) : null; return !!f && f.kind !== 'none'; };
+      if (call) { const [at, over] = await Promise.all([knows(name), knows(call)]); if (over && !at) name = call; }
       this.openHelp(name && U.isName(name) ? name : undefined);
     }
 
@@ -2786,7 +2939,7 @@
         title: 'The Python engine',
         body: el('div', null,
           el('p', { style: { marginTop: 0 } }, 'Programs are compiled to Python and run in a worker of this tab, on Pyodide (CPython compiled to WebAssembly).'),
-          el('table', { class: 'pl-table' }, el('tbody', null, Object.entries(v).map(([k, x]) => el('tr', null, el('td', null, k), el('td', { class: 'pl-mono' }, x))))),
+          el('table', { class: 'pl-table', 'aria-label': 'Versions' }, el('tbody', null, Object.entries(v).map(([k, x]) => el('tr', null, el('td', { role: 'rowheader' }, k), el('td', { class: 'pl-mono' }, x))))),
           files),
         buttons: [{ label: 'Restart Python…', value: 'restart' }, { label: 'Close', primary: true, value: null }],
       }).then((r) => { if (r === 'restart') this.restartEngine(); });

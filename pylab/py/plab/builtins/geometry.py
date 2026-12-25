@@ -595,6 +595,11 @@ def _tri_args(args, fn, need_z):
     return ax, T, x, y, z, tail
 
 
+def in_words(h, words):
+    from ..graphics_base import in_words as put
+    put(h, words)
+
+
 @bi('triplot', arr=False)
 def triplot(nargout, *args):
     """triplot(TRI, x, y, spec): the edges of the triangles, as one line with
@@ -608,6 +613,7 @@ def triplot(nargout, *args):
         ys += [y[i] for i in loop] + [np.nan]
     pre = (ax,) if ax is not None else ()
     h = R.BUILTINS['plot'].fn(1, *pre, out(np.array(xs).reshape(-1, 1)), out(np.array(ys).reshape(-1, 1)), *tail)
+    in_words(h, {'kind': 'triangles', 'faces': T.astype(F64) + 1, 'vertices': np.column_stack([x, y])})
     return h if nargout else None
 
 
@@ -628,6 +634,7 @@ def _trisurface(nargout, args, fn, mesh):
     else:
         props += [Char.of('FaceColor'), Char.of('flat'), Char.of('EdgeColor'), Char.of('k')]
     h = R.BUILTINS['patch'].fn(1, ax, *props, *tail)
+    in_words(h, {'kind': 'triangles'})
     R.BUILTINS['view'].fn(0, ax, 3.0)
     return h if nargout else None
 

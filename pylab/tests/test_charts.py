@@ -3,7 +3,9 @@ each chart computes and makes (constant lines and regions and their
 spanning, heatmap's counts and means, boxchart's quartiles and outliers,
 swarmchart's spreading, pie and donut wedges, stackedplot's axes, plotyy,
 polarhistogram and binscatter against numpy's histograms, parallelplot,
-wordcloud), and the volume functions (fimplicit3 on a sphere, tetramesh,
+wordcloud), what the page tells a screen reader of a chart that is drawn from
+several objects, a pie's legend, arrows from one point, fill3's view, and the
+volume functions (fimplicit3 on a sphere, tetramesh,
 isocaps, isonormals, smooth3 against scipy.ndimage, reducevolume,
 subvolume, volumebounds, reducepatch, streamslice on a rotation, and
 streamparticles). How they look is the browser test's.
@@ -11,6 +13,8 @@ streamparticles). How they look is the browser test's.
     python3 test_charts.py          (from any folder)
 """
 import asyncio
+import base64
+import json
 import math
 import os
 import sys
@@ -24,7 +28,7 @@ sys.path.insert(0, os.path.join(HERE, '..', 'py'))
 
 from plab import runtime as R  # noqa: E402
 from plab.values import Char  # noqa: E402
-from plab.graphics_base import STORE, serialize_child  # noqa: E402
+from plab.graphics_base import STORE, serialize_child, serialize_figure  # noqa: E402
 
 R.setup()
 TMP = tempfile.mkdtemp(prefix='pylab-charts-')
@@ -182,6 +186,69 @@ same('wordcloud counts the words of a text, leaving out the common short ones', 
 wax = [f for f in STORE.figures.values() if f.valid][4].props['CurrentAxes']
 sizes = {c.props['String']: c.props['FontSize'] for c in kids(wax, 'text')}
 C('the largest size has the largest font', sizes['alpha'] > sizes['beta'] > sizes['gamma'], sizes)
+
+# ---- in words: what the page tells of a chart drawn from several objects (pylab/js/pylab-words.js) ---------------------------------------------
+def shown():
+    return [f for f in STORE.figures.values() if f.valid][-1]
+
+
+def words(code):
+    """The words that the objects of the current axes carry: a chart's on one of them, none ({}) on its others, None on an object that is told by its own data."""
+    run('close all; ' + code)
+    ax = shown().props['CurrentAxes']
+    return [serialize_child(c, ax).get('words') for c in ax.children if c.valid]
+
+
+def nums(spec):
+    return np.frombuffer(base64.b64decode(spec['$']), '<f8').reshape(spec['shape'])
+
+
+for code, kind, n in [("boxplot([1 2 3 4 20; 2 3 4 5 6]')", 'box', 2), ("boxchart([1 2 3 4 20]')", 'box', 1), ('heatmap(magic(3))', 'heatmap', 1), ('piechart([1 2 3])', 'pie', 1), ('donutchart([1 2 3])', 'pie', 1), ('pie3([1 2 3])', 'pie', 1),
+                      ('polarhistogram([0 1 2 3], 4)', 'histogram', 1), ('binscatter(rand(1, 50), rand(1, 50))', 'histogram2', 1), ('parallelplot([1 2; 3 4])', 'parallel', 1), ("wordcloud({'a', 'b'}, [2 1])", 'wordcloud', 1),
+                      ('plot(graph([1 2], [2 3]))', 'graph', 1), ('confusionchart([5 1; 2 7])', 'confusion', 1), ('stem3([1 2; 3 4])', 'stem', 1), ('compass([1 0], [0 1])', 'compass', 1), ('feather([1 0], [0 1])', 'quiver', 1), ('rose([0 1 2])', 'histogram', 1),
+                      ('bar3([1 2; 3 4])', 'bar', 2), ('histogram2(rand(1, 50), rand(1, 50))', 'histogram2', 1), ('spy(speye(3))', 'spy', 1), ('triplot([1 2 3], [0 1 0], [0 0 1])', 'triangles', 1), ('trisurf([1 2 3], [0 1 0], [0 0 1], [0 1 2])', 'triangles', 1)]:
+    w = words(code)
+    same(f'{code}: told as {kind}, once each, and nothing of what it is drawn from', ([x['kind'] for x in w if x], sum(x is None for x in w)), ([kind] * n, 0))
+    try:
+        json.dumps(serialize_figure(shown()))
+        C(f'{code}: ... in values that go to the page', True)
+    except TypeError as e:
+        C(f'{code}: ... in values that go to the page', False, e)
+box = [w for w in words("boxplot([1 2 3 4 20; 2 3 4 5 6]')") if w and w['at'] == 1][0]
+same('a box: its place, how many values, how many of them beyond the whiskers', (box['at'], box['n'], box['beyond'], box['horizontal']), (1, 5, 1, False))
+near('... its whiskers, quartiles and median', nums(box['stats']), [1, 1.75, 3, 8, 8])
+pie = [w for w in words("piechart([1 3], {'tea', 'coffee'})") if w][0]
+same('a pie: its names', pie['labels'], ['tea', 'coffee'])
+near('... and its parts of one', nums(pie['frac']).reshape(-1), [0.25, 0.75])
+heat = [w for w in words("heatmap({'Mon', 'Tue'}, {'early', 'late'}, [1 2; 3 4])") if w][0]
+same("a heat map: its rows' and columns' names", (heat['cols'], heat['rows'], nums(heat['c']).tolist()), (['Mon', 'Tue'], ['early', 'late'], [[1.0, 2.0], [3.0, 4.0]]))
+way = [w for w in words("plot(digraph([1 2], [2 3], [5 6], {'a', 'b', 'c'}))") if w][0]
+same('a graph: its nodes and edges', (way['nodes'], way['names'], way['named'], way['directed'], nums(way['s']).reshape(-1).tolist(), nums(way['t']).reshape(-1).tolist()), (3, ['a', 'b', 'c'], True, True, [0.0, 1.0], [1.0, 2.0]))
+
+# a legend of a pie names its parts, each in its colour
+run("close all; h = pie([1 2 3]); legend('tea', 'milk', 'water');")
+f = serialize_figure(shown())
+wedges = [c for c in f['axes'][0]['children'] if c.get('kind') == 'pie']
+got = [(e['name'], str(e['id'])) for e in f['legends'][0]['entries']]
+same("a pie's legend has a line for each part", got, [(n, f"{wedges[0]['id']}.{k + 1}") for k, n in enumerate(('tea', 'milk', 'water'))])
+W, _ = run("close all; pie([1 2]); lg = legend({'tea', 'milk'}); s = lg.String; n = numel(s);")
+same('... and its String all of them', W['n'], 2.0)
+
+# arrows that have no spacing to go by: one, or several from one point
+for code in ('quiver(0, 0, 1, 2)', 'quiver([0 0], [0 0], [3 0], [0 1])', 'quiver3(0, 0, 0, 1, 1, 1)', 'quiver(5, 5, 1e-3, 0)'):
+    run('close all; ' + code + ';')
+    h = shown().props['CurrentAxes'].children[-1]
+    near(f'{code}: drawn 0.9 times as long as given, as AutoScaleFactor says', h.extra['scale'], 0.9)
+run("close all; quiver(0, 0, 1, 2, 'off');")
+near("quiver(0, 0, 1, 2, 'off'): as long as given", shown().props['CurrentAxes'].children[-1].extra['scale'], 1)
+
+# fill3 is seen in 3-D as what plot3 draws is, also added to a plot; fill is flat
+views = []
+for code in ('fill3([0 1 1], [0 0 1], [0 1 2], [1 0 0])', 'plot3([0 1 1], [0 0 1], [0 1 2])', 'plot(1:3); hold on; fill3([1 2 2], [1 1 2], [0 1 2], [1 0 0])', 'plot(1:3); hold on; plot3([1 2 2], [1 1 2], [0 1 2])',
+             'plot3(1:3, 1:3, 1:3); view(20, 50); hold on; fill3([1 2 2], [1 1 2], [0 1 2], [1 0 0])', 'fill([0 1 1], [0 0 1], [1 0 0])'):
+    run('close all; ' + code + ';')
+    views.append(np.asarray(serialize_figure(shown())['axes'][0]['view'], float).tolist())
+same("fill3 is seen as plot3's lines are, a view that was chosen stays, fill is flat", views, [[-37.5, 30.0]] * 4 + [[20.0, 50.0], [0.0, 90.0]])
 
 # ---- volumes ----------------------------------------------------------------------------------------------------------------------------
 W, _ = run("close all; fs = fimplicit3(@(x, y, z) x.^2 + y.^2 + z.^2 - 4, [-3 3]); v = fs.Vertices; "

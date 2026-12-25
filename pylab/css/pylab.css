@@ -130,6 +130,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
   margin-bottom: -1px;
 }
 .pl-tab:hover { color: var(--pl-text); background: var(--pl-hover); }
+.pl-striptabs { display: flex; align-items: flex-end; gap: 2px; }
 .pl-tab[aria-selected="true"] {
   background: var(--pl-strip);
   border-color: var(--pl-border);
@@ -190,6 +191,10 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-small svg { width: 16px; height: 16px; flex: 0 0 auto; }
 .pl-big:hover:not(:disabled), .pl-small:hover:not(:disabled) { background: var(--pl-hover); border-color: var(--pl-border); }
 .pl-big:focus-visible, .pl-small:focus-visible, .pl-iconbtn:focus-visible, .pl-tab:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+/* what the keys have gone to, of the rest of the desktop: inside its edges, where nothing cuts the ring off (a press with
+   the mouse leaves none) */
+.pl-edtab:focus-visible, .pl-crumbs button:focus-visible, .pl-table th:focus-visible, .pl-prof th:focus-visible, .pl-wspanel:focus-visible, .pl-folder:focus-visible, .pl-hist-list:focus-visible,
+.pl-details:focus-visible, .pl-varscroll:focus-visible, .pl-pick-list:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
 .pl-big:disabled, .pl-small:disabled { opacity: 0.4; cursor: default; }
 .pl-big[aria-pressed="true"], .pl-small[aria-pressed="true"] { background: var(--pl-sel); border-color: var(--pl-border); }
 .pl-stack { display: flex; flex-direction: column; gap: 4px; padding: 4px 6px 0 0; font-size: 11.5px; color: var(--pl-muted); }
@@ -526,6 +531,8 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-varfields th, .pl-varfields td { padding: 2px 10px; border: 1px solid var(--pl-border); max-width: 420px; min-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-varfields .open { color: var(--pl-link); cursor: pointer; text-decoration: underline; }
 .pl-varfields td.can { cursor: cell; }
+.pl-varscroll:focus-visible tr.is-at td { background: var(--pl-sel); }
+.pl-varbar .what:focus { outline: none; }
 .pl-varfields td input { width: 100%; box-sizing: border-box; border: none; outline: 2px solid var(--accent-line); background: var(--input-bg); color: var(--input-text); font: inherit; }
 
 /* the grid: a frame that scrolls a thing as large as all the cells, and in it, always over the frame, the cells in view */
@@ -552,8 +559,14 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-g.has-focus td.a { box-shadow: inset 0 0 0 2px var(--accent-line); }
 .pl-g-ta { position: absolute; z-index: 4; margin: 0; padding: 0; border: none; outline: none; resize: none; opacity: 0; overflow: hidden; font: 12px/19px var(--font-mono); white-space: pre; background: transparent; color: transparent; pointer-events: none; }
 .pl-g.is-editing .pl-g-ta { box-sizing: border-box; padding: 0 5px; opacity: 1; background: var(--input-bg); color: var(--input-text); box-shadow: 0 0 0 2px var(--accent-line), var(--pl-shadow); pointer-events: auto; cursor: text; }
+/* (tabindex -1: in Firefox a box that scrolls is a stop of the Tab key besides, and here what it holds has the keyboard) */
+.pl-main, .pl-strip, .pl-panel-body, .pl-help, .pl-insp-props, .pl-g, .pl-varbar, .pl-ff-list, .pl-prof, .pl-ad-palette, .pl-ad-stage, .pl-ad-inspector, .ple { outline: none; }
 /* read out, not shown */
 .pl-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* (... within a line: what is placed by itself is a line of its own to a screen reader) */
+.pl-sr-in { font-size: 0; color: transparent; }
+/* (what is said, U.say: at the page's start, so that it makes the page no longer; its lines are lines) */
+.pl-ear { top: 0; left: 0; white-space: pre-wrap; }
 
 /* ---- views with tabs of their own (pylab-views.js) -------------------------------------- */
 .pl-view { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--pl-panel); font-size: 12.5px; }
@@ -568,6 +581,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-viewbar input[type="search"], .pl-viewbar select { padding: 3px 7px; border: 1px solid var(--input-border); border-radius: var(--radius-sm); background: var(--input-bg); color: var(--input-text); font-size: 12.5px; }
 .pl-viewbar input[type="search"] { flex: 0 1 260px; min-width: 120px; font-family: var(--font-mono); }
 .pl-report { flex: 1; min-height: 0; width: 100%; border: none; background: #fff; }
+.pl-report-start:focus-visible + .pl-report { outline: 2px solid var(--accent-line); outline-offset: -2px; }
 /* the import window (in a dialog) */
 .pl-imp { display: grid; gap: 8px; min-width: 0; }
 .pl-imp-set { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
@@ -680,7 +694,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-figwin.is-dialog { min-height: 0; min-width: 160px; }
 /* (this tells which one has the keyboard: no ring of the browser's round it, after a press on a plot) */
 .pl-figwin.is-current { border-color: var(--accent-line); }
-.pl-figwin:focus { outline: none; }
+.pl-figwin:focus, .pl-figcanvas canvas:focus { outline: none; }
 /* a modal figure: the veil under it takes the clicks meant for the rest of the page */
 .pl-figveil { position: absolute; inset: 0; pointer-events: auto; background: color-mix(in oklab, var(--overlay-bg) 45%, transparent); }
 .pl-figtitle {
@@ -720,8 +734,9 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
   display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 8px; border: 0; border-top: 1px solid var(--pl-border);
   background: var(--pl-chrome); color: var(--pl-text); font: inherit; font-weight: 600; text-align: left; cursor: pointer;
 }
-.pl-insp-ghead::before { content: '\25B8'; font-size: 10px; width: 10px; color: var(--pl-muted); }
-.pl-insp-ghead[aria-expanded="true"]::before { content: '\25BE'; }
+/* (the sign is only seen: with nothing said for it, where the browser knows how to be told) */
+.pl-insp-ghead::before { content: '\25B8'; content: '\25B8' / ''; font-size: 10px; width: 10px; color: var(--pl-muted); }
+.pl-insp-ghead[aria-expanded="true"]::before { content: '\25BE'; content: '\25BE' / ''; }
 .pl-insp-ghead:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
 .pl-insp-gbody { padding: 3px 0; }
 .pl-insp-row { display: grid; grid-template-columns: minmax(80px, 40%) minmax(0, 1fr); gap: 6px; align-items: center; padding: 1px 8px; min-height: 24px; }
@@ -828,6 +843,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-pick-row { display: flex; align-items: center; gap: 6px; padding: 2px 8px; font-size: 12.5px; cursor: default; -webkit-user-select: none; user-select: none; }
 .pl-pick-row:hover { background: var(--pl-hover); }
 .pl-pick-row.is-sel { background: var(--pl-sel-strong); }
+.pl-pick-list:focus-visible .is-at { box-shadow: inset 2px 0 0 var(--accent-line); }
 
 /* ---- the Help panel -------------------------------------------------------------------------------- */
 .pl-help { position: absolute; inset: 0; overflow: auto; padding: 14px 18px 30px; font-size: 13.5px; line-height: 1.5; }
@@ -922,6 +938,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
   .pl { grid-template: auto minmax(0, 1fr) auto / auto minmax(0, 1fr); }
   .pl-boot { grid-column: 1 / -1; }
   .pl-tabs { grid-area: 1 / 1; padding-right: 0; align-items: center; }
+  .pl-striptabs { align-items: center; }
   .pl-tabs-end { padding: 0; }
   .pl-tab { padding: 5px 10px; margin: 0; border: 1px solid transparent; border-radius: var(--radius-sm); }
   .pl-tab[aria-selected="true"]::after { content: none; }
@@ -984,6 +1001,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-ua-knob svg { cursor: grab; touch-action: none; }
 .pl-ua-knob .dial { fill: #f4f4f4; stroke: #8a8a8a; stroke-width: 1; }
 .pl-ua-knob .dot { fill: #4a7ab8; }
+.pl-ua-knob svg:focus-visible, .pl-ua-image img:focus-visible { outline: 2px solid #4a7ab8; outline-offset: -1px; border-radius: 4px; }
 .pl-ua-knob .tk, .pl-ua-gauge .tk { stroke: #555; stroke-width: 1; }
 .pl-ua-knob .lb, .pl-ua-gauge .lb { font-size: 10px; fill: currentColor; }
 .pl-ua-gauge { background: transparent; }
@@ -997,13 +1015,13 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-ua-image img { width: 100%; height: 100%; }
 
 /* ---- the app designer (pylab-designer.js) ------------------------------------------------------- */
-/* (between the site's header and footer, which lie over it) */
-.pl-ad { position: fixed; inset: calc(var(--header-height) + 10px) 3vw calc(var(--footer-height) + 10px); z-index: 900; display: flex; flex-direction: column; background: var(--pl-chrome); color: var(--pl-text);
+/* (among the figures' windows, whose layer lets a press through; between the site's header and footer, which lie over it) */
+.pl-ad { position: fixed; inset: calc(var(--header-height) + 10px) 3vw calc(var(--footer-height) + 10px); pointer-events: auto; display: flex; flex-direction: column; background: var(--pl-chrome); color: var(--pl-text);
   border: 1px solid var(--pl-border); border-radius: 6px; box-shadow: var(--pl-shadow); font: 13px "IBM Plex Sans", system-ui, sans-serif; }
 .pl-ad-bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--pl-border); }
 .pl-ad-bar button { padding: 4px 12px; border: 1px solid var(--pl-border); border-radius: 4px; background: var(--pl-panel); color: inherit; font: inherit; cursor: pointer; }
 .pl-ad-bar button:hover { border-color: #4a7ab8; }
-.pl-ad-name { width: 14em; padding: 3px 6px; border: 1px solid var(--pl-border); border-radius: 4px; font: 13px "IBM Plex Mono", monospace; background: var(--pl-panel); color: inherit; }
+.pl-ad .pl-ad-name { width: 14em; padding: 3px 6px; border: 1px solid var(--pl-border); border-radius: 4px; font: 13px "IBM Plex Mono", monospace; background: var(--pl-panel); color: inherit; }
 .pl-ad-grow { flex: 1; }
 .pl-ad-body { flex: 1; display: flex; min-height: 0; }
 .pl-ad-palette { width: 150px; flex: none; overflow: auto; padding: 8px; display: flex; flex-direction: column; gap: 3px; border-right: 1px solid var(--pl-border); }
@@ -1042,7 +1060,8 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-ad-inspector h3 { margin: 0 0 8px; font-size: 13px; }
 .pl-ad-row { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
 .pl-ad-row > span { font-size: 11px; opacity: 0.8; }
-.pl-ad-row input[type="text"], .pl-ad-row textarea { padding: 3px 6px; border: 1px solid var(--pl-border); border-radius: 3px; background: var(--pl-panel); color: inherit; font: 12px "IBM Plex Mono", monospace; }
+.pl-ad:focus { outline: none; }
+.pl-ad-row input[type="text"], .pl-ad-row textarea, .pl-ad-row select { padding: 3px 6px; border: 1px solid var(--pl-border); border-radius: 3px; background: var(--pl-panel); color: inherit; font: 12px "IBM Plex Mono", monospace; }
 .pl-ad-row textarea { resize: vertical; tab-size: 4; }
 .pl-ad-inspector > button { margin: 2px 0 8px; padding: 4px 8px; border: 1px solid var(--pl-border); border-radius: 4px; background: var(--pl-panel); color: inherit; font: inherit; cursor: pointer; }
 .pl-ad-hint { font-size: 12px; opacity: 0.8; line-height: 1.4; }
@@ -1052,10 +1071,10 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 @media screen and (max-width: 760px), screen and (max-height: 480px) and (pointer: coarse) {
   .pl-ad { inset: var(--header-height) 0 var(--footer-height); border-radius: 0; }
   .pl-ad-bar strong, .pl-ad-grow { display: none; }
-  .pl-ad-name { flex: 1; min-width: 0; font-size: 16px; }
+  .pl-ad .pl-ad-name { flex: 1; min-width: 0; font-size: 16px; }
   .pl-ad-palette { width: 110px; }
   .pl-ad-inspector { width: 180px; }
-  .pl-ad-row input[type="text"], .pl-ad-row textarea { font-size: 16px; }
+  .pl-ad-row input[type="text"], .pl-ad-row textarea, .pl-ad-row select { font-size: 16px; }
 }
 /* an upright phone: the parts in a row over the app's window, and what is picked under it */
 @media screen and (max-width: 600px) {

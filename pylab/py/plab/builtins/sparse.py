@@ -1732,6 +1732,8 @@ def spy(nargout, *args):
     pairs = [Char.of('MarkerSize'), size] if size is not None else []
     h = R.BUILTINS['plot'].fn(1, out(coo.col.astype(F64).reshape(-1, 1) + 1), out(coo.row.astype(F64).reshape(-1, 1) + 1), spec, *pairs)
     r, c = s.shape
+    from ..graphics_base import in_words
+    in_words(h, {'kind': 'spy', 'rows': int(r), 'cols': int(c), 'n': int(s.nnz)})
     R.BUILTINS['axis'].fn(0, out(np.array([[0.0, c + 1.0, 0.0, r + 1.0]])))
     R.BUILTINS['axis'].fn(0, Char.of('ij'))
     R.BUILTINS['axis'].fn(0, Char.of('equal'))

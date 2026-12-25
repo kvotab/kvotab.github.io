@@ -577,6 +577,7 @@ def waitbar(nargout, *args):
     pairs = [(k, v) for k, v in pairs if k.lower() != 'createcancelbtn']
     w, h = 360.0, 82.0 + (30.0 if cancel is not None else 0.0)
     f = dialog_figure('', w, h)
+    f.props['Tag'] = 'TMWWaitbar'
     base = 12.0 + (30.0 if cancel is not None else 0.0)
     ax = Axes(f)
     ax.props.update(Units='pixels', Position=np.array([[12.0, base, w - 24, 16.0]]), XLim=np.array([[0.0, 100.0]]), XLimMode='manual',

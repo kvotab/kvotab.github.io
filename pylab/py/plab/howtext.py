@@ -1408,7 +1408,7 @@ polarscatter:
 polarbubblechart:
     Python: graphics.py. bubblechart's series in axes marked polar, placed as polarscatter places its markers.
 quiver, quiver3:
-    Python: graphics.py. A quiver series of the arrows (quiver3's with ZData and WData), scaled so that the longest, sqrt(u^2+v^2+w^2), is 0.9 (or the scale given) of the grid spacing, sqrt(dx*dy) on a grid; a scale of 0 draws them as they are. The page projects each arrow's ends and draws its two barbs in screen space, MaxHeadSize of its drawn length.
+    Python: graphics.py. A quiver series of the arrows (quiver3's with ZData and WData), scaled so that the longest, sqrt(u^2+v^2+w^2), is 0.9 (or the scale given) of the grid spacing, sqrt(dx*dy) on a grid; one arrow, or arrows from one point, have no spacing and are drawn at that part of their own length; a scale of 0 draws them as they are. The page projects each arrow's ends and draws its two barbs in screen space, MaxHeadSize of its drawn length.
 contour, contourf, contour3, contourc:
     Python: graphics.py. Each level's lines by marching squares in Python: each grid cell is classed by which of its corners are at or above the level, the crossings on its edges are placed by linear interpolation, saddle cells are split by the mean of their corners, and the segments are joined into lines. Unless given, the levels are the round tick values inside the data's range (1, 2 or 5 times a power of ten, at most 11), or n evenly spaced ones. The contour matrix holds each line as a column [level; number of points] followed by its points. contourf's bands are filled by the page, each pixel coloured by the band of the value interpolated from the grid.
 clabel:
@@ -1422,13 +1422,13 @@ pcolor:
 image, imagesc, imshow:
     Python: graphics.py. An image object of C. image takes C's values as rows of the colormap (or as RGB when C has three pages); imagesc scales them between the colour limits. The axes run downwards (YDir 'reverse') and are seen from above. imshow keeps the pixels square, hides the axes, and shows a matrix in gray: uint8 over 0 to 255, logical and double over 0 to 1, or over the range given.
 fill, fill3, patch:
-    Python: graphics.py. Patch objects: the polygon of each column of X and Y (and Z), filled with one colour or coloured from C per face ('flat') or per vertex ('interp'). fill clears the axes unless held, patch adds to them, and patch('Faces', F, 'Vertices', V) takes the faces and vertices as given.
+    Python: graphics.py. Patch objects: the polygon of each column of X and Y (and Z), filled with one colour or coloured from C per face ('flat') or per vertex ('interp'). fill clears the axes unless held, fill3 too and turns them to the 3-D view, patch adds to them, and patch('Faces', F, 'Vertices', V) takes the faces and vertices as given.
 title, subtitle, xlabel, ylabel, zlabel:
     Python: graphics.py. Sets the String and the properties given of the axes' title, subtitle or label, a text object the axes keep.
 sgtitle, suptitle:
     Python: graphics.py. A title for the whole figure, above its axes.
 legend:
-    Python: graphics.py. A legend object listing the plotted objects (or those given) under their DisplayName: the names given, in turn, or data1, data2 and so on; the page draws each entry's line, marker or patch beside its name.
+    Python: graphics.py. A legend object listing the plotted objects (or those given) under their DisplayName: the names given, in turn, or data1, data2 and so on (a pie has an entry for each slice); the page draws each entry's line, marker or patch beside its name.
 colorbar:
     Python: graphics.py. A colorbar object beside the axes ('eastoutside' unless given), which the page draws as the colormap over the axes' colour limits.
 colormap:

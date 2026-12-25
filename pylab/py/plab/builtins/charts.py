@@ -385,6 +385,7 @@ class Heatmap(Chart):
         R._builtin('ylabel', ax, Char.of(py_str(self.p['YLabel'])) if is_str(self.p['YLabel']) else self.p['YLabel'])
         if bool(num(self.p['ColorbarVisible'])):
             R._builtin('colorbar', ax)
+        _gb().in_words(img, {'kind': 'heatmap', 'c': C, 'cols': xl, 'rows': yl}, *[h for h in ax.children if h is not img])
         ax.touch()
 
 
@@ -526,6 +527,7 @@ class BoxChart(Chart):
             if s is None:
                 continue
             c = pos + off
+            first = len(self.parts)
             if notch:
                 nh = 1.57 * (s['q3'] - s['q1']) / math.sqrt(s['n'])
                 bx = [c - w / 2, c + w / 2, c + w / 2, c + w / 4, c + w / 2, c + w / 2, c - w / 2, c - w / 2, c - w / 4, c - w / 2]
@@ -559,6 +561,8 @@ class BoxChart(Chart):
                 L.props['Marker'] = mk
                 L.props['Color'] = col
                 self.parts.append(L)
+            GB.in_words(P, {'kind': 'box', 'name': py_str(self.p['DisplayName']), 'at': float(pos), 'horizontal': horiz, 'n': int(s['n']), 'beyond': int(s['out'].size),
+                            'stats': np.array([s['wl'], s['q1'], s['med'], s['q3'], s['wh']])}, *self.parts[first + 1:])
         ax.touch()
 
 
@@ -744,12 +748,17 @@ class PieChart(Chart):
                 t.props['Position'] = np.array([[rr * math.cos(mid), rr * math.sin(mid), 0.0]])
                 t.props['HorizontalAlignment'] = 'left' if math.cos(mid) > 0.1 else 'right' if math.cos(mid) < -0.1 else 'center'
             ang += sign * span
+        centre = None
         if inner > 0 and numel(self.p['CenterLabel']):
-            t = GB.Text(ax)
+            t = centre = GB.Text(ax)
             t.props['String'] = py_str(self.p['CenterLabel'])
             t.props['Position'] = np.array([[0.0, 0.0, 0.0]])
             t.props['HorizontalAlignment'] = 'center'
             t.props['FontSize'] = 12.0
+        wedges = [h for h in ax.children if h.TYPE == 'patch']
+        if wedges:
+            others = [h for h in ax.children if h is not wedges[-1] and h is not centre]
+            GB.in_words(wedges[-1], {'kind': 'pie', 'frac': d / tot, 'labels': list(names)}, *others)
         ax.props['DataAspectRatio'] = np.array([[1.0, 1.0, 1.0]])
         ax.props['DataAspectRatioMode'] = 'manual'
         ax.props['XLim'] = np.array([[-1.6, 1.6]])
@@ -978,6 +987,8 @@ class PolarHistogram(Chart):
                 P.props['FaceAlpha'] = float(num(self.p['FaceAlpha']))
                 P.props['EdgeColor'] = (0.0, 0.0, 0.0)
                 self.parts.append(P)
+        if self.parts:
+            GB.in_words(self.parts[0], {'kind': 'histogram', 'edges': edges, 'values': vals}, *self.parts[1:])
         ax.touch()
 
 
@@ -1060,6 +1071,7 @@ class Binscatter(Chart):
         P.props['FaceColor'] = 'flat'
         P.props['EdgeColor'] = 'none'
         P.props['FaceAlpha'] = float(num(self.p['FaceAlpha']))
+        GB.in_words(P, {'kind': 'histogram2', 'xe': xe, 'ye': ye, 'n': H})
         self.parts = [P]
         ax.props['XLim'] = np.array([[xe[0], xe[-1]]])
         ax.props['YLim'] = np.array([[ye[0], ye[-1]]])
@@ -1122,6 +1134,7 @@ class ParallelPlot(Chart):
         else:
             names, order = [''] * n, ['']
         cols = np.asarray(darr(self.p['Color']), float) if numel(self.p['Color']) else np.array(_gb().COLOR_ORDER, float)
+        labels = _texts(self.p['CoordinateTickLabels'])
         for gi, grp in enumerate(order):
             rows = [i for i in range(n) if names[i] == grp]
             if not rows:
@@ -1133,7 +1146,7 @@ class ParallelPlot(Chart):
             L.props['Color'] = tuple(cols[gi % cols.shape[0]])
             L.props['LineWidth'] = float(num(self.p['LineWidth']))
             L.props['DisplayName'] = grp
-        labels = _texts(self.p['CoordinateTickLabels'])
+            GB.in_words(L, {'kind': 'parallel', 'n': len(rows), 'labels': labels, 'data': D[rows]})
         R._builtin('xticks', ax, xs.reshape(1, -1))
         R._builtin('xticklabels', ax, Cell.of_list([Char.of(s) for s in labels]))
         ax.props['XLim'] = np.array([[0.75, p + 0.25]])
@@ -1149,6 +1162,7 @@ class ParallelPlot(Chart):
                     t.props['HorizontalAlignment'] = 'center'
                     t.props['VerticalAlignment'] = va
                     t.props['FontSize'] = 8.0
+                    t.words = {}
             ax.props['YLim'] = np.array([[-0.08, 1.08]])
             ax.props['YLimMode'] = 'manual'
             R._builtin('yticks', ax, np.zeros((1, 0)))
@@ -1291,6 +1305,9 @@ class WordCloud(Chart):
             tx.props['FontSize'] = float(f)
             tx.props['Color'] = hcol if k < nh else col
             tx.props['FontWeight'] = 'bold' if k < nh else 'normal'
+        drawn = list(reversed(ax.children))
+        if drawn:
+            GB.in_words(drawn[0], {'kind': 'wordcloud', 'labels': words, 'values': sizes}, *drawn[1:])
         xs = [b[0] for b in placed] + [b[2] for b in placed]
         ys = [b[1] for b in placed] + [b[3] for b in placed]
         span = max(max(xs) - min(xs), (max(ys) - min(ys)) * 1.6, 1.0)

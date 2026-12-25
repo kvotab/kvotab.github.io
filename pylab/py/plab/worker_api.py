@@ -714,7 +714,7 @@ class Debugger:
                         self.refresh_modules()
                         tell()
                     post({'type': 'dbg', 'state': 'evaluated', 'n': cmd.get('n'), 'ok': ok, 'ws': workspace(self.paused[0]),
-                          'cwd': R.STATE['cwd'], 'stopOnError': self.stop_on_error})
+                          'cwd': R.STATE['cwd'], 'stopOnError': self.stop_on_error, 'asked': (self.asked or {}).get('cmd')})
                     if self.asked is None:
                         continue
                     cmd, self.asked = self.asked, None      # (dbcont and its kin, in the command)

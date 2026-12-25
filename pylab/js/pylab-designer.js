@@ -214,28 +214,33 @@
         el('strong', null, 'App Designer'),
         this.nameIn = el('input', { type: 'text', class: 'pl-ad-name', 'aria-label': 'App name', spellcheck: 'false' }),
         el('span', { class: 'pl-ad-grow' }),
-        this.btn('Save', () => this.save()),
-        this.btn('Run', () => this.run()),
-        this.btn('Code', () => this.showCode()),
+        this.btn('Save', () => this.save(), `The app's class file (${U.modName}S)`),
+        this.btn('Run', () => this.run(), 'Save it and run it (F5)'),
+        this.btn('Code', () => this.showCode(), 'Save it and open its class file in the Editor'),
         this.btn('Close', () => this.leave()));
       this.nameIn.value = this.app.name;
       this.nameIn.addEventListener('change', () => {
         const v = this.nameIn.value.trim();
         if (/^[A-Za-z]\w{0,62}$/.test(v)) { this.app.name = v; this.path = null; } else this.nameIn.value = this.app.name;
       });
-      this.palette = el('div', { class: 'pl-ad-palette', role: 'list', 'aria-label': 'Components' },
+      this.palette = el('div', { class: 'pl-ad-palette', role: 'group', tabindex: '-1', 'aria-label': 'Components to add' },
         ...Object.entries(KINDS).map(([k, K]) => {
-          const b = el('button', { type: 'button', draggable: 'true', role: 'listitem' }, K.label);
+          const b = el('button', { type: 'button', draggable: 'true' }, K.label);
           b.addEventListener('click', () => this.add(k));
           b.addEventListener('dragstart', (ev) => ev.dataTransfer.setData('text/x-pylab-component', k));
           return b;
         }));
-      this.stage = el('div', { class: 'pl-ad-stage', translate: 'no' });
-      this.canvas = el('div', { class: 'pl-ad-canvas', tabindex: '0', 'aria-label': "The app's window" });
+      this.stage = el('div', { class: 'pl-ad-stage', tabindex: '-1', translate: 'no' });
+      // (to a screen reader a slider in two directions: along it goes the component that is chosen, and its value, which is read
+      // as it changes, is where that is. The arrow keys come here from every reader then; Orca keeps them from an application)
+      this.canvas = el('div', { class: 'pl-ad-canvas', role: 'slider', 'aria-roledescription': '2-D slider', tabindex: '0', 'aria-label': "The app's window", 'aria-description': 'The arrow keys move the component that is chosen, Delete removes it' });
       this.stage.append(this.canvas);
-      this.inspector = el('div', { class: 'pl-ad-inspector', translate: 'no' });
-      this.el = el('div', { class: 'pl-ad', role: 'dialog', 'aria-label': 'App Designer' }, bar, el('div', { class: 'pl-ad-body' }, this.palette, this.stage, this.inspector));
-      document.body.append(this.el);
+      this.inspector = el('div', { class: 'pl-ad-inspector', role: 'group', tabindex: '-1', 'aria-label': 'Properties', translate: 'no' });
+      this.from = document.activeElement;
+      this.el = el('div', { class: 'pl-ad', role: 'dialog', tabindex: '-1', 'aria-label': 'App Designer' }, bar, el('div', { class: 'pl-ad-body' }, this.palette, this.stage, this.inspector));
+      PL.app.figLayer.append(this.el);
+      this.raise();
+      if (U.byKeys()) this.nameIn.focus({ preventScroll: true });
       this.canvas.addEventListener('pointerdown', (ev) => { if (ev.target === this.canvas) { this.select(null); } });
       this.canvas.addEventListener('dragover', (ev) => { if ([...ev.dataTransfer.types].includes('text/x-pylab-component')) ev.preventDefault(); });
       this.canvas.addEventListener('drop', (ev) => {
@@ -248,11 +253,33 @@
       this.canvas.addEventListener('keydown', (ev) => this.key(ev));
     }
 
-    btn(label, fn) {
-      const b = el('button', { type: 'button' }, label);
+    /* The parts of this window that F6 goes to; null when it is not open. */
+    parts() {
+      if (!this.el || !this.el.isConnected) return null;
+      const part = (box, at) => ({ has: (e) => box.contains(e), go: () => { this.raise(); at.focus({ focusVisible: true }); } });
+      const chosen = this.inspector.querySelector('select, input');           // (none as long as the app is empty)
+      return [part(this.nameIn.parentElement, this.nameIn), part(this.palette, this.palette.querySelector('button')), part(this.canvas, this.canvas),
+        ...(chosen ? [part(this.inspector, chosen)] : [])];
+    }
+
+    /* A key of the desktop's while this window lies over it: Save and Run are the app's, and what goes to something behind it
+       does nothing. True when it is dealt with. */
+    takesKey(ev) {
+      if (!this.el || !this.el.isConnected) return false;
+      const mod = U.mod(ev) && !ev.altKey, k = ev.code === 'Digit0' ? '0' : ev.key.toLowerCase();
+      const act = mod && !ev.shiftKey && k === 's' ? () => this.save() : ev.key === 'F5' && !mod ? () => this.run() : mod && (['n', 'o', '0', ')'].includes(k) || (ev.shiftKey && ['f', 's'].includes(k))) ? () => {} : null;
+      if (act) { ev.preventDefault(); if (!ev.repeat) act(); }
+      return !!act;
+    }
+
+    btn(label, fn, title) {
+      const b = el('button', { type: 'button', title }, label);
       b.addEventListener('click', fn);
       return b;
     }
+
+    // over the windows that are open; what comes after lies over it, such as the app when it is run
+    raise() { this.el.style.zIndex = String(++PL.app.figures.z); }
 
     // the Close button: asks first when something was changed since the app was opened or saved
     async leave() {
@@ -261,8 +288,10 @@
     }
 
     close() {
+      const had = this.el && this.el.contains(document.activeElement);
       if (this.el) this.el.remove();
       this.el = null;
+      if (had && this.from && this.from.isConnected) this.from.focus({ preventScroll: true });
     }
 
     uniqueName(base) {
@@ -286,6 +315,7 @@
       this.app.comps.push(c);
       this.select(c);
       this.draw();
+      U.say(`${name} added, at ${c.x}, ${c.y}`);
     }
 
     clamp(c) {
@@ -317,13 +347,15 @@
         ev.preventDefault();
         this.app.comps = this.app.comps.filter((o) => o !== c && o.parent !== c.name);
         this.select(null);
+        U.say(`${c.name} deleted`);
       }
     }
 
     /* The window and its components as they will look (roughly), with handles on the selected one. */
     draw() {
       const A = this.app;
-      const cv = this.canvas;
+      const cv = this.canvas, c = this.sel;
+      for (const [k, v] of Object.entries({ min: 0, max: A.w, now: c ? c.x : 0, text: c ? `${c.name} at ${c.x}, ${c.y}` : 'Nothing chosen' })) cv.setAttribute(`aria-value${k}`, String(v));
       cv.style.width = `${A.w}px`;
       cv.style.height = `${A.h}px`;
       cv.replaceChildren(...A.comps.map((c) => this.preview(c)));
@@ -403,6 +435,13 @@
         rows.push(el('label', { class: 'pl-ad-row' }, el('span', null, label), i));
         return i;
       };
+      // (drawn anew after a change: once the keyboard has gone on to the next field, and it stays there)
+      const again = () => setTimeout(() => { if (this.el) this.inspect(); });
+      // what is chosen can be chosen here too: one that lies under another, or without the mouse
+      const which = el('select', null, ["The app's window", ...A.comps.map((o) => o.name)].map((n, i) => el('option', { value: String(i) }, n)));
+      which.value = String(A.comps.indexOf(c) + 1);
+      which.addEventListener('change', () => this.select(A.comps[Number(which.value) - 1] || null));
+      if (A.comps.length) rows.push(el('label', { class: 'pl-ad-row' }, el('span', null, 'Chosen'), which));
       if (!c) {
         rows.push(el('h3', null, "The app's window"));
         field('Title', A.title, (v) => { A.title = v; });
@@ -422,12 +461,12 @@
             for (const o of A.comps) if (o.parent === c.name) o.parent = v;
             c.name = v;
           }
-          this.inspect();
+          again();
         });
         field('Position', [c.x, c.y, c.w, c.h].join(' '), (v) => {
           const n = v.trim().split(/[\s,]+/).map(Number);
           if (n.length === 4 && n.every(Number.isFinite)) { [c.x, c.y, c.w, c.h] = n; this.clamp(c); }
-          this.inspect();
+          again();
         });
         for (const [k, v] of Object.entries(c.props)) {
           if (typeof v === 'boolean') {
@@ -442,7 +481,7 @@
           field(`${K.cb[0]}`, c.callback || '', (v) => {
             v = v.trim();
             c.callback = /^[A-Za-z]\w{0,62}$/.test(v) ? v : '';
-            this.inspect();
+            again();
           }, { placeholder: `${placeholder} (a name makes the callback)` });
           if (c.callback) {
             const ta = el('textarea', { spellcheck: 'false', rows: '8', 'aria-label': 'Callback code' });
@@ -455,7 +494,10 @@
           }
         }
       }
+      const a = document.activeElement, was = this.inspector.contains(a) ? a.closest('.pl-ad-row')?.firstChild.textContent : '';
       this.inspector.replaceChildren(...rows);
+      const now = was && [...this.inspector.querySelectorAll('.pl-ad-row')].find((r) => r.firstChild.textContent === was);
+      if (now) now.querySelector('input, select, textarea').focus({ preventScroll: true });
     }
 
     /* ---- saving and running ---------------------------------------------------------- */
@@ -472,7 +514,7 @@
       // an Editor tab on the file takes the new code (the designer read its callbacks from it)
       await PL.app.reloadDoc(path, true);
       await PL.app.folder.refresh();
-      PL.app.cmd.write(`Saved the app: ${path}\n`, 'out');
+      U.toast(`${U.basename(path)} saved`);
       return path;
     }
 

@@ -21,6 +21,10 @@
 
    What was done goes to the engine as one operation (var_edit in
    plab/vareditor.py); the desktop's Workspace follows from its answer.
+
+   The cells are drawn anew at each move and the keyboard is in a text field
+   over them, which is nothing to a screen reader: the grid says what the
+   keys come to (Grid._tell).
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -66,13 +70,15 @@
       this.colHead = (c) => String(c + 1);
       this.rowHead = null;               // (r) → a text, else the row's number
       this.leftText = () => false;       // whether a column's cells stand at the left
+      this.rowText = null;               // (r) and
+      this.colText = null;               // (c) → a row's and a column's name as it is said, else its number
       this.editable = false;
       this.scroller = el('div', { class: 'pl-g-in' });
       this.ta = el('textarea', { class: 'pl-g-ta', rows: '1', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off', 'aria-label': label || 'Cell' });
       this.ta.setAttribute('data-gramm', 'false');
       this.view = el('div', { class: 'pl-g-view' }, this.scroller, this.ta);
       this.size = el('div', { class: 'pl-g-size' }, this.view);
-      this.el = el('div', { class: 'pl-g', translate: 'no' }, this.size);
+      this.el = el('div', { class: 'pl-g', tabindex: '-1', translate: 'no' }, this.size);
       this._wire();
       new ResizeObserver(() => { cancelAnimationFrame(this._rz); this._rz = requestAnimationFrame(() => { if (this.printed()) return; this._measure(); this.draw(); }); }).observe(this.el);
     }
@@ -85,6 +91,7 @@
       for (const p of [this.at, this.from]) { p.r = clamp(p.r, 0, maxR); p.c = clamp(p.c, 0, maxC); }
       this._measure();
       this.draw();
+      this._tell();
     }
 
     // the rows and columns shown: with some to type in past the last
@@ -179,6 +186,7 @@
       this.whole = whole;
       this.draw();
       this.emit('select');
+      this._tell();
     }
 
     selectAll() {
@@ -187,7 +195,44 @@
       this.whole = 'all';
       this.draw();
       this.emit('select');
+      this._tell();
     }
+
+    /* ---- for a screen reader ---- */
+    /* The cells are drawn anew at every move, and the keyboard is in the text field that lies over them: a reader hears
+       nothing of either. So what the keys have come to is said: the cell's text, then what is new of its place; of
+       several cells chosen, which they are. A change of the cell is said too; nothing while the keyboard is elsewhere, and
+       then the next is told with all of its place, as it is after a cell that was changed before it had been told (_begun). */
+    _tell() {
+      clearTimeout(this._telling);
+      this._telling = 0;
+      if (!this.heard()) { this._said = null; return; }
+      this._telling = setTimeout(() => this.tellNow(), 60);
+    }
+
+    _begun() { this.editing = true; if (this._telling) this._tell(); }
+
+    tellNow() {
+      clearTimeout(this._telling);
+      this._telling = 0;
+      if (!this.heard()) { this._said = null; return; }
+      const { r, c } = this.at, s = this.sel(), was = this._said || {};
+      const row = (i) => (this.rowText && this.rowText(i)) || `row ${i + 1}`, col = (i) => (this.colText && this.colText(i)) || `column ${i + 1}`;
+      const span = (a, b, name, many) => (b - a === 1 ? name(a) : `${many} ${name(a).replace(/^(row|column) /, '')} to ${name(b - 1).replace(/^(row|column) /, '')}`);
+      const out = r >= this.rows || c >= this.cols;
+      const text = out ? '' : this.text(r, c);
+      if (text === undefined) return;              // (said when it is here)
+      const many = s.r1 - s.r0 > 1 || s.c1 - s.c0 > 1 || this.whole;
+      const rows = span(s.r0, s.r1, row, 'rows'), cols = span(s.c0, s.c1, col, 'columns');
+      const key = many ? `${rows}, ${cols}` : '';
+      const now = this._said = { r, c, text, key };
+      if (many) { if (key !== was.key) U.say(`${this.whole === 'all' ? 'All' : this.whole === 'rows' ? rows : this.whole === 'cols' ? cols : key} selected`); return; }
+      const at = [now.r !== was.r || was.key ? row(r) : '', now.c !== was.c || was.key ? col(c) : ''].filter(Boolean);
+      if (at.length || text !== was.text) U.say([`${text || (out ? 'past the end' : 'empty')}${!out && this.opens(r, c) ? ', F2 opens it' : ''}`, ...at].join(', '));
+    }
+
+    // whether the keys are here, at the cells
+    heard() { return !this.editing && document.activeElement === this.ta; }
 
     /* ---- drawing ---- */
     _block(r, c) { return this.blocks.get(`${Math.floor(r / BR)},${Math.floor(c / BC)}`); }
@@ -227,6 +272,7 @@
             this.blocks.set(k, { rev, data });
             while (this.blocks.size > KEEP_BLOCKS) this.blocks.delete(this.blocks.keys().next().value);
             this.drawSoon();
+            this._tell();
           }, () => this.asked.delete(k));
         }
       }
@@ -284,18 +330,18 @@
       const many = s.r1 - s.r0 > 1 || s.c1 - s.c0 > 1;
       let w = this.head(), cols = '';
       for (let c = c0; c < c1; c++) { w += this.width(c); cols += `<col style="width:${len(this.width(c))}">`; }
-      let h = `<table role="grid" aria-rowcount="${this.rows}" aria-colcount="${this.cols}" style="width:${len(w)}${paper ? `;font-size:min(12px, ${(1200 / w).toFixed(4)}cqw)` : ''}"><colgroup><col style="width:${len(this.head())}">${cols}`;
+      let h = `<table aria-label="${esc(this.name || 'Cells')}" aria-rowcount="${this.rows}" aria-colcount="${this.cols}" style="width:${len(w)}${paper ? `;font-size:min(12px, ${(1200 / w).toFixed(4)}cqw)` : ''}"><colgroup><col style="width:${len(this.head())}">${cols}`;
       h += `</colgroup><thead><tr style="height:${H}"><th class="k${this.whole === 'all' ? ' h' : ''}" title="Select all">${esc(this.corner || '')}</th>`;
       for (let c = c0; c < c1; c++) {
         const out = c >= this.cols;
         const head = out ? { text: this.fixedCols ? '' : String(c + 1) } : this._head(c);
-        h += `<th class="${out ? 'o ' : ''}${c >= s.c0 && c < s.c1 ? 'h' : ''}" aria-colindex="${c + 1}" data-c="${c}"${head.title ? ` title="${esc(head.title)}"` : ''}>${esc(head.text)}${head.small ? `<small>${esc(head.small)}</small>` : ''}</th>`;
+        h += `<th class="${out ? 'o ' : ''}${c >= s.c0 && c < s.c1 ? 'h' : ''}" aria-colindex="${c + 1}" data-c="${c}"${head.title ? ` title="${esc(head.title)}"` : ''}>${esc(head.text)}${head.small ? `<span class="pl-sr-in">, </span><small>${esc(head.small)}</small>` : ''}</th>`;
       }
       h += '</tr></thead><tbody>';
       for (let r = r0; r < r1; r++) {
         const outR = r >= this.rows;
         const lab = outR ? undefined : this.label(r);
-        h += `<tr style="height:${H}" aria-rowindex="${r + 1}"><td class="rh${outR ? ' o' : ''}${r >= s.r0 && r < s.r1 ? ' h' : ''}${lab !== undefined ? ' txt' : ''}" data-r="${r}">${lab !== undefined ? esc(lab) : r + 1}</td>`;
+        h += `<tr style="height:${H}" aria-rowindex="${r + 1}"><td role="rowheader" class="rh${outR ? ' o' : ''}${r >= s.r0 && r < s.r1 ? ' h' : ''}${lab !== undefined ? ' txt' : ''}" data-r="${r}">${lab !== undefined ? esc(lab) : r + 1}</td>`;
         for (let c = c0; c < c1; c++) {
           const out = outR || c >= this.cols;
           const t = out ? '' : this.text(r, c);
@@ -346,7 +392,7 @@
 
     // the text field over the cell, with this text in it
     edit(text, all = true) {
-      this.editing = true;
+      this._begun();
       this.reveal(this.at.r, this.at.c);
       this.ta.value = text;
       this.el.classList.add('is-editing');
@@ -370,7 +416,7 @@
       this.draw();
     }
 
-    cancel() { if (this.editing) { this._endEdit(); this.draw(); this.emit('select'); } }
+    cancel() { if (this.editing) { this._endEdit(); this.draw(); this.emit('select'); this._said = null; this._tell(); } }
 
     _endEdit() {
       this.editing = false;
@@ -495,7 +541,7 @@
         if (!this.editable) { ta.value = ''; return; }
         const text = ta.value;
         this.reveal(this.at.r, this.at.c);
-        this.editing = true;
+        this._begun();
         this.el.classList.add('is-editing');
         this.draw();
         this.emit('typing', text);
@@ -506,7 +552,7 @@
         this.emit('paste', ev.clipboardData ? ev.clipboardData.getData('text/plain') : '');
       });
       ta.addEventListener('blur', () => { if (this.editing) this.commit(); this.el.classList.remove('has-focus'); });
-      ta.addEventListener('focus', () => this.el.classList.add('has-focus'));
+      ta.addEventListener('focus', () => { this.el.classList.add('has-focus'); this._said = null; this._tell(); });
       ta.addEventListener('keydown', (ev) => this._key(ev));
     }
 
@@ -553,7 +599,7 @@
       if (k === 'Enter' && !mod) { stop(); this.select(r + (ev.shiftKey ? -1 : 1), c); this.reveal(this.at.r, this.at.c); this.draw(); return; }
       // Tab goes on along the row while cells are being filled in, and leaves the grid else
       if (k === 'Tab' && this._tabs && !mod) { stop(); this.select(r, c + (ev.shiftKey ? -1 : 1)); this.reveal(this.at.r, this.at.c); this.draw(); return; }
-      if (k === 'F2') { stop(); this.begin(); return; }
+      if (k === 'F2') { stop(); if (r < this.rows && c < this.cols && this.opens(r, c)) this.emit('open', r, c); else this.begin(); return; }
       if (mod && (k === 'a' || k === 'A')) { stop(); this.selectAll(); return; }
       this.emit('key', ev);
     }
@@ -564,6 +610,8 @@
   const PLOTS = [['plot', 'g_plot'], ['bar', 'g_bar'], ['area', 'g_area'], ['stairs', 'g_stairs'], ['stem', 'g_stem'], ['scatter', 'g_scatter'], ['histogram', 'g_hist'], ['pie', 'g_pie'],
     ['imagesc', 'g_image'], ['surf', 'g_surf'], ['contour', 'g_contour']];
 
+  let views = 0;
+
   class VariableView {
     constructor(app, name) {
       this.app = app;
@@ -573,23 +621,32 @@
       this.comma = !!U.store.get('copyComma', false);
       this.kind = null;
       this.meta = null;
-      this.bar = el('div', { class: 'pl-varbar', role: 'toolbar', 'aria-label': `${name}: actions` });
+      this.id = `pl-var-${++views}`;
+      this.bar = el('div', { class: 'pl-varbar', role: 'toolbar', tabindex: '-1', 'aria-label': `${name}: actions` });
       this.line = el('div', { class: 'pl-varline' });
       this.body = el('div', { class: 'pl-varbody' });
-      this.note = el('div', { class: 'pl-varnote', role: 'status', hidden: true });
-      this.live = el('div', { class: 'pl-sr', 'aria-live': 'polite' });
-      this.el = el('div', { class: 'pl-vargrid' }, this.bar, this.line, this.note, this.body, this.live);
+      this.note = el('div', { class: 'pl-varnote', hidden: true });
+      this.el = el('div', { class: 'pl-vargrid' }, this.bar, this.line, this.note, this.body);
       this._build();
       this.refresh();
     }
 
     focus() { if (this.grid && this.body.contains(this.grid.el)) this.grid.focus(); }
 
+    /* The keyboard into the cells, or among the fields: opened just now, once they are here. */
+    async takeKeys() {
+      for (let r; r !== this.ready;) { r = this.ready; await r; }
+      const a = document.activeElement, view = this.el.parentElement;
+      if (a !== document.body && !view.contains(a)) return;                  // (the keys have gone elsewhere)
+      if (this.kind === 'grid') this.grid.focus();
+      else (this.kind === 'fields' ? this.list : this.what).focus({ preventScroll: true, focusVisible: true });
+    }
+
     /* ---- the bar and the line under it ---- */
     _build() {
-      const txt = (label, title, fn) => el('button', { class: 'pl-btn', type: 'button', title, onclick: (ev) => fn(ev.currentTarget) }, label);
+      const txt = (label, title, fn) => el('button', { class: 'pl-btn', type: 'button', title, 'aria-haspopup': label.endsWith('▾') ? 'menu' : null, onclick: (ev) => fn(ev.currentTarget) }, U.downLabel(label));
       const under = (b, items) => { const r = b.getBoundingClientRect(); U.menu(r.left, r.bottom + 2, items); };
-      this.what = el('span', { class: 'what' });
+      this.what = el('span', { class: 'what', tabindex: '-1' });
       this.pager = el('span', { class: 'pages', hidden: true });
       this.bUndo = U.iconBtn('undo', `Take the last change back (${U.modName}Z)`, () => this.step('undo'), { disabled: true });
       this.bRedo = U.iconBtn('redo', 'Make it again', () => this.step('redo'), { disabled: true });
@@ -626,11 +683,14 @@
     say(text, kind = 'err') {
       this.note.textContent = text || '';
       this.note.hidden = !text;
+      U.say(text);
       this.note.className = `pl-varnote is-${kind}`;
     }
 
     /* ---- the variable as it is now ---- */
-    async refresh() {
+    refresh() { this.ready = this._refresh(); return this.ready; }
+
+    async _refresh() {
       const seq = this._seq = (this._seq || 0) + 1;
       let v;
       const g = this.grid;
@@ -690,7 +750,7 @@
 
     _grid(v, r0, c0) {
       if (!this.grid) {
-        const g = this.grid = new Grid({ label: `${this.name}: the active cell`,
+        const g = this.grid = new Grid({
           fetch: (r, c, nr, nc) => PL.engine.call('var_view', this.name, r, c, nr, nc, JSON.stringify(this._opts())).then((b) => (b.error ? null : b)) });
         g.on('select', () => this._cell());
         g.on('typing', (t) => { this.whole.value = t; });
@@ -699,7 +759,7 @@
           const x = await PL.engine.call('var_cell', this.name, r, c, JSON.stringify(this.page)).catch(() => null);
           if (x && g.at.r === r && g.at.c === c) g.edit(x.text || '');
         });
-        g.on('open', (r, c) => this.app.openVariable(this.element(r, c)));
+        g.on('open', (r, c) => this.app.openVariable(this.element(r, c), U.byKeys()));
         g.on('head', (c) => { if (this.meta.kind === 'table') this.app.openVariable(this.field(this.meta.fields[c])); });
         g.on('paste', (t) => this.paste(t));
         g.on('menu', (ev) => U.menu(ev.clientX, ev.clientY, this.menuItems()));
@@ -711,6 +771,10 @@
       g.colHead = table ? (c) => ({ text: v.fields[c], small: v.fieldClasses[c], title: `${v.fields[c]}: ${v.fieldClasses[c]}. Press twice to open it` }) : recs ? (c) => v.fields[c] : (c) => (v.class === 'char' ? 'text' : String(c + 1));
       g.leftText = table ? (c) => !NUMERIC.has(v.fieldClasses[c]) : () => recs || !!v.text;
       g.corner = table ? v.rowHead || '' : '';
+      g.name = `${this.name}, ${v.size.replace(/[×x]/g, ' by ')} ${v.class}`;
+      g.ta.setAttribute('aria-label', g.name);
+      g.colText = table || recs ? (c) => v.fields[c] : v.class === 'char' ? () => ' ' : null;
+      g.rowText = (r) => { const l = g.label(r); return l === undefined ? '' : l; };
       g.headW = Math.max(HEAD, String(v.rows).length * 8 + 20, v.rowLabels ? 104 : 0);
       g.W = this.long && !v.text ? WIDE : v.text || recs ? 120 : NUM;
       g.set({ rows: v.rows, cols: v.cols, editable: !!v.editable, fixedCols: table || recs || v.class === 'char', fixedRows: recs });
@@ -723,25 +787,54 @@
       this._cell();
     }
 
-    /* A struct (or an object): its fields, one a row; a value that one cell can hold is changed here. */
+    /* A struct (or an object): its fields, one a row; a value that one cell can hold is changed here. By the keys: Up and
+       Down go through the fields, Enter changes one, or opens it. The box round them has the keyboard, and keeps it when
+       they are drawn anew. */
     _fields(v) {
-      const t = el('table', { class: 'pl-varfields' }, el('thead', null, el('tr', null, el('th', null, 'Field'), el('th', null, 'Value'), el('th', null, 'Size'), el('th', null, 'Class'))));
-      const b = el('tbody');
-      for (const f of v.fields) {
-        const name = el('td', { class: `txt${f.open ? ' open' : ''}` }, f.name);
-        const q = this.field(f.name);
-        if (f.open && q) name.addEventListener('click', () => this.app.openVariable(q));
-        const val = el('td', { class: `txt${f.edit ? ' can' : ''}`, title: f.edit ? 'Press twice to change it' : null }, f.value);
-        if (f.edit) val.addEventListener('dblclick', () => this._fieldEdit(val, f));
-        else if (f.open && q) val.addEventListener('dblclick', () => this.app.openVariable(q));
-        b.append(el('tr', null, name, val, el('td', { class: 'txt' }, f.size || ''), el('td', { class: 'txt' }, f.class || '')));
+      if (!this.list) {
+        this.list = el('div', { class: 'pl-varscroll', role: 'grid', tabindex: '0' });
+        this.list.addEventListener('keydown', (ev) => {
+          if (ev.target !== this.list || !this.rows.length || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+          const n = this.rows.length, i = this.rows.findIndex((r) => r.name === this.fieldAt);
+          const to = { ArrowDown: Math.min(n - 1, i + 1), ArrowUp: Math.max(0, i - 1), Home: 0, End: n - 1 }[ev.key];
+          if (to !== undefined) { ev.preventDefault(); this.fieldAt = this.rows[to].name; this._fieldMark(true); }
+          else if ((ev.key === 'Enter' || ev.key === 'F2') && i >= 0 && this.rows[i].act) { ev.preventDefault(); this.rows[i].act(); }
+        });
+        this.list.addEventListener('focus', () => { if (this.rows.length && !this.rows.some((r) => r.name === this.fieldAt)) this.fieldAt = this.rows[0].name; this._fieldMark(); });
       }
+      const box = this.list;
+      box.setAttribute('aria-label', `${v.name}, ${v.size.replace(/[×x]/g, ' by ')} ${v.class}, its fields`);
+      const t = el('table', { class: 'pl-varfields', role: 'presentation' }, el('thead', null, el('tr', { role: 'row' }, ['Field', 'Value', 'Size', 'Class'].map((h) => el('th', { role: 'columnheader' }, h)))));
+      const b = el('tbody');
+      this.rows = v.fields.map((f, i) => {
+        const name = el('td', { role: 'gridcell', class: `txt${f.open ? ' open' : ''}` }, f.name);
+        const q = this.field(f.name);
+        const open = f.open && q ? () => this.app.openVariable(q, U.byKeys()) : null;
+        if (open) name.addEventListener('click', open);
+        const val = el('td', { role: 'gridcell', class: `txt${f.edit ? ' can' : ''}`, title: f.edit ? 'Press twice to change it' : null }, f.value);
+        const act = f.edit ? () => this._fieldEdit(val, f) : open;
+        if (act) val.addEventListener('dblclick', act);
+        const tr = el('tr', { role: 'row', id: `${this.id}-${i}` }, name, val, el('td', { role: 'gridcell', class: 'txt' }, f.size || ''), el('td', { role: 'gridcell', class: 'txt' }, f.class || ''));
+        b.append(tr);
+        return { name: f.name, tr, act };
+      });
       t.append(b);
-      this._plain([el('div', { class: 'pl-varscroll' }, t)]);
+      box.replaceChildren(t);
+      this._fieldMark();
+      if (this.kind !== 'fields') this._plain([box]);
       this.kind = 'fields';
     }
 
+    // the field that the keys are at
+    _fieldMark(show) {
+      const at = this.rows.find((r) => r.name === this.fieldAt);
+      for (const r of this.rows) r.tr.classList.toggle('is-at', r === at);
+      U.atRow(this.list, at ? at.tr : null);
+      if (at && show) at.tr.scrollIntoView({ block: 'nearest' });
+    }
+
     async _fieldEdit(td, f) {
+      const byKeys = document.activeElement === this.list;
       const x = await PL.engine.call('var_cell', this.name, 0, f.name).catch(() => null);
       if (!x || x.error) return;
       const input = el('input', { type: 'text', value: x.text, spellcheck: 'false', 'aria-label': f.name });
@@ -753,6 +846,7 @@
         if (over) return;
         over = true;
         td.textContent = f.value;
+        if (byKeys && (!document.activeElement || document.activeElement === document.body)) this.list.focus({ preventScroll: true, focusVisible: true });
         if (save && input.value !== x.text) this.edit({ op: 'set', r: 0, c: f.name, text: input.value });
       };
       input.addEventListener('keydown', (ev) => {
@@ -805,12 +899,12 @@
           const x = await PL.engine.call('var_cell', this.name, r, c, JSON.stringify(this.page)).catch(() => null);
           if (seq !== this._cseq || !x || g.editing || document.activeElement === this.whole) return;
           this.whole.value = x.text || '';
-          this.live.textContent = `row ${r + 1}, column ${c + 1}: ${x.text || 'empty'}`;
         }
         if (n > 1) {
           const q = await PL.engine.call('var_stats', this.name, JSON.stringify({ ...s, page: this.page })).catch(() => null);
           if (seq !== this._cseq || !q) return;
           this.sums.textContent = q.text;
+          if (g.heard()) { g.tellNow(); U.say(q.text.replace(/ {2,}/g, ', ')); }      // (which cells first)
         }
       }, 70);
     }
@@ -837,12 +931,16 @@
       return res;
     }
 
-    step(op) { return this.edit({ op }); }
+    async step(op) {
+      const res = await this.edit({ op });
+      if (res) U.say(op === 'undo' ? 'The last change is taken back' : 'The change is made again');
+      return res;
+    }
 
     async part() {
       const s = this.grid.sel();
       const res = await this.edit({ op: 'part', ...s });
-      if (res && res.made) this.app.openVariable(res.made);
+      if (res && res.made) this.app.openVariable(res.made, U.byKeys());
     }
 
     async paste(text) {

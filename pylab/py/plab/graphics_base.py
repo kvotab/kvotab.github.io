@@ -1371,6 +1371,36 @@ class Text(GObj):
         return super().get_value(k)
 
 
+class PieSlice:
+    """A part of a pie as a legend's entry: its own name, and the colour it is drawn in."""
+    TYPE = 'patch'
+
+    def __init__(self, pie, k):
+        self.pie, self.k = pie, k
+        self.id = f'{pie.id}.{k + 1}'
+        self.props = {'DisplayName': '', 'FaceColor': tuple(float(v) for v in pie.extra['colors'][k]), 'EdgeColor': pie.props['EdgeColor'], 'FaceAlpha': 1.0}
+
+    @property
+    def valid(self):
+        return self.pie.valid
+
+    def number_value(self):
+        return self.pie.number_value()
+
+
+def legend_items(objs):
+    """What a legend of objs names: each object, a pie by its parts."""
+    items = []
+    for o in objs:
+        if isinstance(o, Series) and o.kind == 'pie':
+            if getattr(o, 'slices', None) is None:
+                o.slices = [PieSlice(o, k) for k in range(len(o.extra['colors']))]
+            items += o.slices
+        else:
+            items.append(o)
+    return items
+
+
 class Legend(GObj):
     TYPE = 'legend'
     CLASSNAME = 'matlab.graphics.illustration.Legend'
@@ -2065,6 +2095,24 @@ def patch_normals(p, faces=False):
     return out
 
 
+def in_words(first, words, *rest):
+    """A chart drawn from several objects (a box and its whiskers, a pie's wedges) is told to a screen reader by what it
+    shows, not by its strokes: first carries the words for all of them, the rest are passed over. words: 'kind', a kind
+    that pylab-words.js knows, and what that kind is told by, in place of first's own data."""
+    first.words = words
+    for h in rest:
+        h.words = {}
+
+
+def _word(v):
+    """One of in_words' values as the page reads it: numbers in an array as _arr gives them, a NumPy scalar as Python's own."""
+    if isinstance(v, np.ndarray):
+        return _arr(v)
+    if isinstance(v, np.generic):
+        return v.item()
+    return [_word(x) for x in v] if isinstance(v, (list, tuple)) else v
+
+
 def serialize_child(c, ax):
     p = c.props
     t = c.TYPE
@@ -2164,6 +2212,9 @@ def serialize_child(c, ax):
     ext = getattr(c, 'serial_extra', None)
     if ext is not None:
         d.update(ext())
+    words = getattr(c, 'words', None)
+    if words is not None:
+        d['words'] = {k: _word(v) for k, v in words.items()}
     return d
 
 
@@ -2288,6 +2339,10 @@ def serialize_figure(f):
          'version': f.version, 'windowStyle': p['WindowStyle'],
          'axes': [], 'legends': [], 'colorbars': [], 'annotations': [], 'sgtitle': None,
          'cmap': _b64(np.asarray(p['Colormap'], float))}
+    if p['Tag'] == 'TMWWaitbar':          # how far a waitbar has come, for a screen reader
+        bar = next((c for a in f.children if a.valid and a.TYPE == 'axes' for c in a.children if c.valid and c.TYPE == 'patch'), None)
+        if bar is not None:
+            d['progress'] = float(np.max(np.asarray(bar.props['XData'], float)))
     for c in reversed(f.children):
         if not c.valid:
             continue

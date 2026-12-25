@@ -146,9 +146,9 @@ HELPERS = r"""window.T = {
     if (!at) return null;
     const r = at.getBoundingClientRect();
     at.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 8, clientY: name === null ? r.bottom - 6 : r.top + 6 }));
-    return [...document.querySelectorAll('.pl-menu [role=menuitem]')].map((b) => b.textContent);
+    return [...document.querySelectorAll('.pl-menu [role^=menuitem]')].map((b) => b.textContent);
   },
-  pick(label) { const b = [...document.querySelectorAll('.pl-menu [role=menuitem]')].find((x) => x.textContent === label); if (!b) return false; b.click(); return true; },
+  pick(label) { const b = [...document.querySelectorAll('.pl-menu [role^=menuitem]')].find((x) => x.textContent === label); if (!b) return false; b.click(); return true; },
   // the page's own question answered: the text put in its field, OK pressed
   async answer(text) {
     for (let i = 0; i < 200 && !document.querySelector('.pl-dialog input[type=text]'); i++) await T.wait(20);
@@ -720,7 +720,16 @@ async def sec_help():
         await page.ev(f"T.caret('help.m', {src.index(chr(10) + chr(10)) + 1})")
         await f1(page)
         check('help: with no name at the caret, Help\'s first page', await until(page, "T.heading()[0] === 'help' && T.heading()[1] === 'PyLAB'", 8), True)
+        await page.ev(f"(() => {{ PL.app.showDoc(T.doc('help.m')); T.caret('help.m', {src.index('0, 1') + 3}); return 1; }})()")
+        await f1(page)
+        check('help: with no name there, but within the parentheses of a call, the function called', await until(page, "T.heading()[1] === 'linspace'", 8), True)
         # the Command Window
+        await page.ev("PL.app.cmd.focus(); PL.app.cmd.setLine('trapz(xs'); 1")
+        await f1(page)
+        check('help: on a variable among the inputs being typed too', await until(page, "T.heading()[1] === 'trapz'", 8), True)
+        await page.ev("PL.app.cmd.focus(); PL.app.cmd.setLine('plot(xs, cumsum'); 1")
+        await f1(page)
+        check('help: ... and on a function among them, that one', await until(page, "T.heading()[1] === 'cumsum'", 8), True)
         await page.ev("PL.app.cmd.focus(); PL.app.cmd.setLine('q = meshgrid'); 1")
         await f1(page)
         check('help: F1 in the Command Window, on the name typed', await until(page, "T.heading()[1] === 'meshgrid'", 8), True)
@@ -1235,7 +1244,7 @@ async def sec_boxes():
             await page.mouse('mouseMoved', *at)
             await page.mouse('mousePressed', *at, button='right')
             await page.mouse('mouseReleased', *at, button='right')
-            return await middle(page, '.pl-menu [role=menuitem]', label)
+            return await middle(page, '.pl-menu [role^=menuitem]', label)
 
         async def there(*names):
             """What is in the files of those names, once they are all there."""

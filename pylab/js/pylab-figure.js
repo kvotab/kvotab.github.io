@@ -119,6 +119,13 @@
     return [d[k * 3], d[k * 3 + 1], d[k * 3 + 2]];
   }
 
+  /* A legend outside the axes' box, by its Location: the side it is on, and where along it, 0 at the top (or the left), 1
+     at the bottom. */
+  const LEGEND_OUT = {
+    northoutside: ['n', 0.5], southoutside: ['s', 0.5], eastoutside: ['e', 0.5], westoutside: ['w', 0.5], northeastoutside: ['e', 0],
+    southeastoutside: ['e', 1], northwestoutside: ['w', 0], southwestoutside: ['w', 1], bestoutside: ['e', 0],
+  };
+
   /* ---- ticks -------------------------------------------------------------------- */
   function niceStep(span, maxn) {
     if (!(span > 0) || !Number.isFinite(span)) return 1;
@@ -1025,7 +1032,20 @@
       ctx.fill();
     }
 
-    axesRect(ax, W, H, cbar, legend) {
+    /* How far from the box a legend outside it stands, past what is drawn on that side: a colorbar, tick labels, a
+       label or a title. */
+    legendGap(ax, side, cbar) {
+      const bar = cbar && cbar.visible ? cbar.location || 'eastoutside' : '', shown = ax.visible !== false;
+      const is3d = ax.kind !== 'polar' && !(Math.abs(ax.view[1]) === 90 && ax.view[0] % 90 === 0);
+      if (side === 'e') return bar === 'eastoutside' ? 76 : ax.yy && ax.yy.right ? 60 : is3d ? 26 : 10;
+      if (side === 'n') return this.titleRoom(ax) + (shown && ax.xaxisLocation === 'top' ? ax.fontSize * PT * 3 : 0) + 6;
+      if (side === 'w') return shown ? 62 : 10;
+      if (bar === 'southoutside') return 72;
+      const label = shown && ax.xlabel && ax.xlabel.string && ax.xlabel.visible !== false;
+      return !shown ? 10 : Math.max(40, label ? ax.fontSize * PT * 1.4 + 10 + ax.xlabel.fontSize * PT * (ax.labelSize ?? 1.1) * 1.3 : 0);
+    }
+
+    axesRect(ctx, ax, W, H, cbar, legend) {
       const p = ax.position;
       // in its container (the figure, or a panel or tab the page placed), in its Units
       const b = ax._box || { x: 0, y: 0, w: W, h: H };
@@ -1035,11 +1055,20 @@
       else { x = b.x + p[0] * b.w; w = p[2] * b.w; h = p[3] * b.h; y = b.y + b.h - (p[1] + p[3]) * b.h; }
       if (cbar && cbar.visible && (cbar.location || 'eastoutside') === 'eastoutside') w -= Math.min(70, w * 0.16);
       if (cbar && cbar.visible && cbar.location === 'southoutside') h -= Math.min(54, h * 0.18);
-      if (legend && legend.visible && /outside$/.test(legend.location) && legend.location.startsWith('northeast')) w -= Math.min(120, w * 0.25);
       // a title (with its subtitle) that would rise past the top of the figure, or of its panel: the box comes down to make room
       // so does a figure title above axes of the figure itself
       const room = this.titleRoom(ax) + (ax._box ? 0 : this._sgRoom || 0);
       if (room > y - b.y && h - (room - (y - b.y)) >= 0.4 * h) { const d = room - (y - b.y); y += d; h -= d; }
+      // a legend beside, above or below the box that would run past the figure, or its panel: the box gives way
+      const out = legend && legend.visible && LEGEND_OUT[legend.location], size = out && this.legendLayout(ctx, legend);
+      if (size) {
+        const [side] = out, wide = side === 'e' || side === 'w', gap = this.legendGap(ax, side, cbar) + 4;
+        const over = side === 'e' ? x + w + gap + size.W - (b.x + b.w) : side === 'w' ? b.x + gap + size.W - x : side === 's' ? y + h + gap + size.H - (b.y + b.h) : b.y + gap + size.H - y;
+        const d = Math.max(0, Math.min(over, (wide ? w : h) * 0.6));
+        if (wide) w -= d; else h -= d;
+        if (side === 'w') x += d;
+        if (side === 'n') y += d;
+      }
       if (ax.kind === 'polar') {
         const s = Math.min(w, h);
         return { x: x + (w - s) / 2, y: y + (h - s) / 2, w: s, h: s };
@@ -1108,12 +1137,12 @@
     }
 
     drawAxesIn(ctx, fig, ax, W, H, legend, cbar) {
-      let rect = this.axesRect(ax, W, H, cbar, legend);
+      let rect = this.axesRect(ctx, ax, W, H, cbar, legend);
       if (ax.yy && ax.yy.right && ax.kind !== 'polar') rect = this.rightRoom(ctx, ax, rect, W);
       const is3d = !(Math.abs(ax.view[1]) === 90 && ax.view[0] % 90 === 0);
       const cmap = decode(ax.cmap) || decode(fig.cmap);
       ax._cmap = cmap;
-      if (ax.kind === 'polar') { this.drawPolar(ctx, ax, rect); if (legend) this.drawLegend(ctx, ax, rect, legend, null); return; }
+      if (ax.kind === 'polar') { this.drawPolar(ctx, ax, rect); if (legend) this.drawLegend(ctx, ax, rect, legend, cbar); return; }
       // a CameraViewAngle smaller than the automatic one: the axes drawn larger about their middle
       const k = ax.camZoom || 1;
       if (k !== 1 && !is3d) rect = { x: rect.x + rect.w * (1 - k) / 2, y: rect.y + rect.h * (1 - k) / 2, w: rect.w * k, h: rect.h * k };
@@ -1136,7 +1165,7 @@
         }
       }
       if (cbar && cbar.visible) this.drawColorbar(ctx, ax, rect, cbar, cmap);
-      if (legend && legend.visible) this.drawLegend(ctx, ax, rect, legend, cmap);
+      if (legend && legend.visible) this.drawLegend(ctx, ax, rect, legend, cbar);
     }
 
     /* ---- 2-D ---------------------------------------------------------------------- */
@@ -2526,10 +2555,11 @@
     }
 
     /* ---- legends and colorbars ---------------------------------------------------------- */
-    drawLegend(ctx, ax, rect, lg, cmap) {
+    // how a legend's entries lie and how large its box is; null for one without entries
+    legendLayout(ctx, lg) {
       const fs = lg.fontSize * PT;
       const entries = lg.entries.filter((e) => e.name !== undefined);
-      if (!entries.length) return;
+      if (!entries.length) return null;
       const sample = 30;
       const pad = 6;
       const rowH = fs * 1.35;
@@ -2543,11 +2573,22 @@
       const titleH = tsz ? tsz.height + 2 : 0;
       const W = Math.max(cols * colW + pad * 2 - 4, tsz ? tsz.width + pad * 2 : 0);
       const H = rows * rowH + pad * 2 - 2 + titleH;
+      return { fs, entries, sample, pad, rowH, cols, colW, title, titleH, W, H };
+    }
+
+    drawLegend(ctx, ax, rect, lg, cbar) {
+      const layout = this.legendLayout(ctx, lg);
+      if (!layout) return;
+      const { fs, entries, sample, pad, rowH, cols, colW, title, titleH, W, H } = layout;
       const loc = lg.location || 'northeast';
       let x, y;
       const m = 8;
       const best = loc === 'best' ? this.bestCorner(ax, rect, W, H) : loc;
-      switch (best) {
+      if (LEGEND_OUT[best]) {
+        const [side, at] = LEGEND_OUT[best], gap = this.legendGap(ax, side, cbar);
+        x = side === 'e' ? rect.x + rect.w + gap : side === 'w' ? rect.x - gap - W : rect.x + (rect.w - W) * at;
+        y = side === 's' ? rect.y + rect.h + gap : side === 'n' ? rect.y - gap - H : rect.y + (rect.h - H) * at;
+      } else switch (best) {
         case 'northwest': x = rect.x + m; y = rect.y + m; break;
         case 'southwest': x = rect.x + m; y = rect.y + rect.h - H - m; break;
         case 'southeast': x = rect.x + rect.w - W - m; y = rect.y + rect.h - H - m; break;
@@ -2555,9 +2596,6 @@
         case 'south': x = rect.x + (rect.w - W) / 2; y = rect.y + rect.h - H - m; break;
         case 'east': x = rect.x + rect.w - W - m; y = rect.y + (rect.h - H) / 2; break;
         case 'west': x = rect.x + m; y = rect.y + (rect.h - H) / 2; break;
-        case 'northeastoutside': case 'eastoutside': x = rect.x + rect.w + 10; y = rect.y; break;
-        case 'northoutside': x = rect.x + (rect.w - W) / 2; y = rect.y - H - 30; break;
-        case 'southoutside': x = rect.x + (rect.w - W) / 2; y = rect.y + rect.h + 40; break;
         default: x = rect.x + rect.w - W - m; y = rect.y + m;
       }
       ctx.save();
@@ -2783,6 +2821,11 @@
     ['jpg', 'JPEG picture (.jpg)', 'jpg', 'image/jpeg'],
   ];
 
+  // (pylab-words.js; what it cannot tell of is no reason for a figure not to be shown)
+  function inWords(fig) {
+    try { return PL.figureWords(fig); } catch (e) { console.warn('PyLAB, a figure in words:', e); return { short: '', parts: [] }; }
+  }
+
   class FigureWindow extends Emitter {
     constructor(mgr, fig) {
       super();
@@ -2796,9 +2839,9 @@
       this.selection = null;            // the object the property editor shows (outlined while it is open)
       this.title = el('span', { class: 't' });
       // (a click on one is not a click on the window under it)
-      const tb = (name, title, fn, toggle) => U.iconBtn(name, title, (b, ev) => { ev.stopPropagation(); fn(b); }, { pressed: toggle ? false : null });
+      const tb = (name, title, fn, toggle, menu) => U.iconBtn(name, title, (b, ev) => { ev.stopPropagation(); fn(b); }, { pressed: toggle ? false : null, menu });
       this.btnClose = tb('close', 'Close the figure', () => this.mgr.requestClose(this));
-      this.btnSave = tb('image', 'Copy to the clipboard, or save as a picture or a drawing (PNG, SVG, PDF, EPS, JPEG)', () => this.saveMenu());
+      this.btnSave = tb('image', 'Copy to the clipboard, or save as a picture or a drawing (PNG, SVG, PDF, EPS, JPEG)', () => this.saveMenu(), false, true);
       this.btnDock = tb('dock', 'Dock the figure in the desktop, as a tab', () => this.mgr.toggleDock(this));
       this.docked = false;
       this.titlebar = el('div', { class: 'pl-figtitle' }, icon('figure', 'pl-ficon'), this.title, this.btnDock, this.btnSave, this.btnClose);
@@ -2816,7 +2859,8 @@
         tb('grid', 'Grid on or off', () => this.mgr.run(`figure(${fig.number}); grid`)),
         tb('legend', 'Legend on or off', () => this.mgr.run(`figure(${fig.number}); if isempty(get(gca,'Legend')), legend show, else, legend off, end`)),
         tb('colorbar', 'Colorbar on or off', () => this.mgr.run(`figure(${fig.number}); if isempty(findobj(gcf,'Type','colorbar')), colorbar, else, colorbar off, end`)));
-      this.canvas = el('canvas');
+      this.canvas = el('canvas', { role: 'img', tabindex: '-1', 'aria-label': 'Nothing drawn' });
+      this.words = el('div', { class: 'pl-sr', id: `pl-figwords-${fig.id}` });
       // what the program made with uicontrol, uimenu, uitoolbar ... (pylab-ui.js)
       this.ui = new PL.FigureUI(this);
       // in edit mode a click on a control picks it, and does not press it
@@ -2829,10 +2873,13 @@
         if (ev.type === 'pointerdown') this.mgr.inspect(this, Number(c.dataset.id));
       };
       for (const t of ['pointerdown', 'mousedown', 'click', 'dblclick']) this.ui.layer.addEventListener(t, pick, true);
-      this.stage = el('div', { class: 'pl-figcanvas' }, this.canvas, this.ui.layer);
+      this.stage = el('div', { class: 'pl-figcanvas' }, this.canvas, this.words, this.ui.layer);
       this.grip = el('div', { class: 'pl-figgrip', title: 'Drag to resize' });
       this.el = el('div', { class: 'pl-figwin', role: 'dialog', 'aria-label': 'Figure', tabindex: '-1' }, this.titlebar, this.ui.menubar, this.ui.toolbars, this.tools, this.stage, this.grip);
       this.el.addEventListener('pointerdown', () => this.mgr.focus(this), true);
+      this.el.addEventListener('focus', () => { if (this._telling) this.tell(); });
+      // (what had the keyboard before it came in here has it again when the window goes)
+      this.el.addEventListener('focusin', (ev) => { if (ev.relatedTarget && !this.el.contains(ev.relatedTarget)) this.had = ev.relatedTarget; });
       this._drag();
       this._resize();
       this._interact();
@@ -2844,7 +2891,9 @@
       this.fig = fig;
       const t = fig.numberTitle ? `Figure ${fig.number}${fig.name ? `: ${fig.name}` : ''}` : (fig.name || (fig.dialog ? '' : `Figure ${fig.number}`));
       U.setText(this.title, t);
-      this.el.setAttribute('aria-label', t || 'Dialog');
+      // (a heading: as mere text a screen reader runs it into what the window says, "Figure 12 boxes")
+      if (t) { this.title.setAttribute('role', 'heading'); this.title.setAttribute('aria-level', '2'); } else { this.title.removeAttribute('role'); this.title.removeAttribute('aria-level'); }
+      this.el.setAttribute('aria-label', t || (fig.progress == null ? 'Dialog' : 'Progress'));
       this.ui.update(fig);
       // a program's own window: no plot tools unless it asks (MenuBar none hides them, as ToolBar none does)
       this.plotTools = fig.toolBar === 'figure' || (fig.toolBar !== 'none' && fig.menuBar !== 'none');
@@ -2869,6 +2918,36 @@
       this.el.hidden = !fig.visible;
       this.setPointer();
       this.redraw();
+      // (a dialog has the focus at once; of a drawing that goes on changing, what it comes to)
+      clearTimeout(this._telling);
+      this._telling = setTimeout(() => this.tell(), 400);
+      if (fig.dialog && this.el.isConnected) this.tell();
+    }
+
+    /* The figure for a screen reader, to which its canvas is nothing: in a line, the picture's name; and all that can be
+       said of it, in paragraphs after the picture (some read them by themselves as the window gets the keyboard, so nothing
+       is described by them: they would be read twice). A dialog is described by its own texts. */
+    tell() {
+      clearTimeout(this._telling);
+      this._telling = 0;
+      const { short, parts } = inWords(this.fig), far = this.fig.progress;
+      this.canvas.setAttribute('aria-label', short || 'Nothing drawn');
+      // (a waitbar is one to a screen reader too, which tells in its own way how it gets on)
+      this.canvas.setAttribute('role', far == null ? 'img' : 'progressbar');
+      if (far != null) { this.canvas.setAttribute('aria-valuenow', String(Math.round(far))); if (!this._begun) { this._begun = true; U.say(short); } }
+      // (a window of controls alone has no picture)
+      if (short || !this.ui.ctl.size) this.canvas.removeAttribute('aria-hidden'); else this.canvas.setAttribute('aria-hidden', 'true');
+      const text = parts.join('\n');
+      if (text !== this._words) { this._words = text; this.words.replaceChildren(...parts.map((p) => el('p', null, p))); }
+      const by = this.ui.tell();
+      if (by) this.el.setAttribute('aria-describedby', by); else this.el.removeAttribute('aria-describedby');
+    }
+
+    /* The keyboard into the window (F6 in the desktop): to its picture, else to the window itself. (Orca says nothing of
+       what a key goes to from a window that has the keyboard itself.) */
+    takeKeys() {
+      this.tell();
+      (this.canvas.hasAttribute('aria-hidden') ? this.el : this.canvas).focus({ preventScroll: true, focusVisible: true });
     }
 
     /* The program's Pointer, unless a figure tool shows its own. */
@@ -3649,6 +3728,7 @@
     setDocked(on) {
       this.docked = on;
       this.el.classList.toggle('is-docked', on);
+      this.el.setAttribute('role', on ? 'group' : 'dialog');
       // docked, its tab names it: the title bar goes, its buttons join the tools (the tab closes it)
       if (on) this.tools.append(this.btnDock, this.btnSave);
       else {
@@ -3674,6 +3754,7 @@
       this.current = null;
       this.engineCurrent = null;     // gcf as the engine last told it
       this.ginput = null;
+      this.fresh = new Set();        // the figures drawn since news() was asked for
       this.places = U.store.get('figplaces', {});
       this.dockNew = !!U.store.get('dockFigures', false);
     }
@@ -3766,6 +3847,7 @@
       const opened = new Set();
       for (const fig of msg.figures || []) {
         let w = this.wins.get(fig.id);
+        this.fresh.add(fig.id);
         if (!w) {
           w = new FigureWindow(this, fig);
           this.wins.set(fig.id, w);
@@ -3845,7 +3927,7 @@
     modalFocus() {
       const modal = this.modalWins();
       const top = modal[modal.length - 1];
-      if (top && !top.el.contains(document.activeElement)) top.el.focus({ preventScroll: true });
+      if (top && !top.el.contains(document.activeElement)) top.takeKeys();
     }
 
     place(w) {
@@ -3878,6 +3960,7 @@
       }
       this.focus(w);
       w.redraw();
+      if (w.fig.dialog) w.tell();
     }
 
     /* The windows side by side over the desktop's area, in the order of their numbers. */
@@ -3931,6 +4014,15 @@
       else U.restKeys(w.el);
     }
 
+    /* What has been drawn since this was last asked for, in words, a text for each figure: said when a command has ended. */
+    news() {
+      const all = [...this.fresh].map((id) => this.wins.get(id)).filter((w) => w && w.fig.visible && !w.fig.dialog);
+      this.fresh.clear();
+      const said = all.slice(0, 3).map((w) => { const { short } = inWords(w.fig); return short ? `${w.title.textContent}: ${short}` : w.title.textContent; });
+      if (all.length > said.length) said.push(`and ${all.length - said.length} more figures`);
+      return said;
+    }
+
     requestClose(w) {
       if (w.fig.closeDefault === false) { this.ui({ type: 'closerequest', id: w.id }); return; }   // the program's CloseRequestFcn decides
       this.send({ type: 'close', id: w.id });
@@ -3940,12 +4032,14 @@
     remove(id) {
       const w = this.wins.get(id);
       if (!w) return;
+      const keys = w.el.contains(document.activeElement);
       w.el.remove();
       this.wins.delete(id);
       if (this.current === id) this.current = null;
       if (this.inspector) this.inspector.figureClosed(id);
       this.emit('closed', id);
       this.updateModal();
+      if (keys) this.emit('left', w.had);
     }
 
     clear() {
@@ -3998,4 +4092,5 @@
 
   PL.Figures = Figures;
   PL.FigureRenderer = Renderer;
+  PL.figureParts = { decode, texRuns, civilOf };
 })(window);
