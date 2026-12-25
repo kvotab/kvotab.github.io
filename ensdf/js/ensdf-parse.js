@@ -1014,8 +1014,9 @@
           continue;
         }
         if (type === 'Q') {
-          if (!cont) ad.q = readQ(ln);
-          else if (ad.q) {
+          /* There is one; 45 data sets number what goes on with it 1, like a record of its own. */
+          if (!ad.q) ad.q = readQ(ln);
+          else {
             for (const f of contFields(ln.slice(9, 80))) {
               const v = f.value.split(/\s+/);
               if (f.name === 'Q-') { ad.q.qb = v[0] || ''; ad.q.dqb = v[1] || ''; }
@@ -1549,7 +1550,9 @@
         return out;
       }
 
-      /* The part of a state's decays that goes the way of a data set; NaN where nothing says. */
+      /* The part of a state's decays that goes the way of a data set, as the
+         data set itself counts them; the adopted percentage where it has no
+         branching, NaN where nothing says. */
       function branchOf(st, fam, ds) {
         const br = num((ds.norm || {}).br);
         if (Number.isFinite(br)) return br;
@@ -1649,23 +1652,34 @@
         const tot = [0, 0, 0];
         let flags = 0;
         let covered = 0;                          // the decays these are the energies of, as a part of all
-        const done = new Set();
+        const done = new Map();
         for (const ds of dsList) {
           const fam = dsFamily(ds.mode);
           if (done.has(fam) || !['A', 'B-', 'EC', 'IT'].includes(fam)) continue;
           const e = datasetEmission(n, st, fam, ds);
-          if (!e) continue;
-          done.add(fam);
-          for (let i = 0; i < 3; i++) tot[i] += e.v[i];
+          if (e) done.set(fam, e);
+        }
+        const ways = waysOf(st, done);
+        for (const [fam, e] of done) {
+          const { part, pct } = ways.get(fam);
+          if (!(part > 0)) continue;
+          /* From the decays the data set counts to those there are. Beside a
+             branching of 1, feedings of fewer are per 100 decays of the state
+             as they stand: 102mAg's of electron capture add up to 51.9, and
+             that is 51 % of its decays. */
+          const f = e.own && e.br === 1 && e.told < 0.99 && part < 1 ? Math.min(1, part / e.told) : part / (e.own ? e.br : pct || e.br);
+          for (let i = 0; i < 3; i++) tot[i] += f * e.v[i];
           flags |= e.flags;
-          covered += e.told;
+          covered += f * e.told;
         }
         /* Branches no data set covers. */
         for (const b of st._branches) {
           if (b.pct === null || b.shift.fission || b.shift.delayed) continue;
           const fam = b.shift.family;
           if (done.has(fam)) continue;
-          const f = b.pct / 100;
+          const { part, pct } = ways.get(fam);
+          const f = pct > 0 ? part * b.pct / 100 / pct : 0;      // without what a neutron or proton follows
+          if (!(f > 0)) continue;
           if (fam === 'IT' && k > 0) {
             const it = adoptedItEmission(n, k, lv);
             if (it) { for (let i = 0; i < 3; i++) tot[i] += f * it[i]; covered += f; continue; }
@@ -1684,13 +1698,62 @@
           if (it) { for (let i = 0; i < 3; i++) tot[i] += it[i]; covered = 1; }
         }
         if (!covered) return null;
-        const fission = st._branches.reduce((t, b) => t + (b.shift.fission && b.pct > 0 ? b.pct / 100 : 0), 0);
+        const fission = ways.has('SF') ? ways.get('SF').part : 0;
         if (covered < 0.9 * (1 - fission)) flags |= EMIT_MISSING;
         return { v: tot.map((x) => +(x / 1000).toPrecision(5)), flags };
       }
 
-      /* One decay data set's share, in keV per decay of the parent, and the part
-         of all decays it tells of; null where it does not say. */
+      /*
+        The part of a state's decays that each of its ways of decay counts
+        as: the percentage of its adopted level, the one the page gives and
+        the chains go by. The branching of a decay data set can be another.
+        It is of another evaluation (210Fr's alpha decay has 71 %, and 60 % is
+        adopted), or 1 where nobody has put in what it is (117mAg's beta-minus
+        decay, 94 %), and those of a state's data sets need not add up to all
+        of its decays.
+
+        What the adopted level has a percentage for and a data set tells of
+        comes first. The others follow in this order, and none gets more than
+        is left: a data set's own branching, where the adopted level has none
+        or only a limit it is within; what is adopted and no data set tells
+        of; lower limits; upper limits. An upper limit does not say that a
+        state decays so: beside all of 202Pb's electron capture, the "< 1 %"
+        of its alpha decay is nothing.
+
+        @param {Map} sets - datasetEmission() by family
+        @returns {Map} by family {pct: as adopted, delayed particles included,
+          part}, both as a part of all decays
+      */
+      function waysOf(st, sets) {
+        const ways = new Map();
+        const way = (fam) => ways.get(fam) || ways.set(fam, { pct: 0, known: false, limit: 0, part: 0 }).get(fam);
+        const limitOf = (op) => (/^(LT|LE|<=?)$/.test(op) ? -1 : /^(GT|GE|>=?)$/.test(op) ? 1 : 0);
+        for (const b of st._branches) {
+          const w = way(b.shift.family);
+          if (b.pct > 0) w.pct += b.pct / 100;
+          if (!b.shift.delayed) { w.known = b.pct !== null; w.limit = limitOf(b.op); }
+        }
+        for (const [fam, e] of sets) way(fam).set = e;
+        const list = [...ways.values()];
+        /* Percentages that add up to more than 100 are scaled down, as stateBranches() does for the chains. */
+        const all = Math.max(1, list.reduce((t, w) => t + (w.known && !w.limit ? w.pct : 0), 0));
+        for (const w of list) {
+          const { known, limit, pct, set } = w;
+          const own = set && !limitOf(set.dbr) && (!known || (limit && set.own && (set.br - pct) * limit > -1e-9));
+          [w.turn, w.want] = known && !limit ? [set ? 0 : 2, pct / all] : own ? [1, set.br] : [limit > 0 ? 3 : 4, known ? pct : set ? set.br : 0];
+        }
+        let left = 1;
+        for (const w of list.sort((v, u) => v.turn - u.turn || !v.set - !u.set || v.want - u.want)) {
+          /* A small branch of its own beside a rounded 100 % -- 225Ra's 0.026 % of alpha decay -- is let pass. */
+          w.part = w.turn === 1 && w.want < left + 0.01 ? w.want : Math.min(w.want, left);
+          left = left - w.part > 1e-9 ? left - w.part : 0;
+        }
+        return ways;
+      }
+
+      /* One decay data set's share, in keV per decay of the parent, the part
+         of all decays it tells of, and the branching it goes by: br, own
+         where that is not the adopted percentage; null where it does not say. */
       function datasetEmission(n, st, fam, ds) {
         const br = branchOf(st, fam, ds);
         if (!(br > 0)) return null;
@@ -1770,7 +1833,8 @@
         const xray = Math.min(vac, deexc - gam);
         photon += gam + xray;
         electron += deexc - gam - xray;
-        return { v: [alpha / 100, electron / 100, photon / 100], flags, told: fam === 'IT' ? br : feedI / 100 };
+        const { br: own, dbr } = ds.norm || {};
+        return { v: [alpha / 100, electron / 100, photon / 100], flags, told: fam === 'IT' ? br : feedI / 100, br, dbr, own: Number.isFinite(num(own)) };
       }
 
       /* An isomer that de-excites by IT with no data set of its own, from its adopted gamma rays. */

@@ -220,7 +220,7 @@ const text = [
     b.addText([
       rec(from, [[10, 'ADOPTED LEVELS']]), rec(from, [[8, 'Q'], [10, qRec]]),
       L(from, '0.0', '1+', state === '0.0' ? half : '9 S'), ...(own && state === '0.0' ? [rec(from, [[6, '2'], [8, 'L'], [10, own]])] : []),
-      ...(state === '0.0' ? [] : [L(from, state, '6-', half, '', 'M1')]), '',
+      ...(state === '0.0' ? [] : [L(from, state, '6-', half, '', 'M1'), ...(own ? [rec(from, [[6, '2'], [8, 'L'], [10, own]])] : [])]), '',
       rec(to, [[10, 'ADOPTED LEVELS']]), L(to, '0.0', '0+', '20 S'), ...(isomer ? [L(to, isomer, '7-', '5 S', '', 'M1')] : []), '',
       rec(to, [[10, `${from.trim()} ${mode} DECAY`]]), rec(from, [[8, 'P'], [10, state], [22, state === '0.0' ? '1+' : '6-'], [40, half], [65, q]]),
       rec(to, [[8, 'N'], ...norm]), ...(opt ? [rec(to, [[7, 'P'], [8, 'N'], [78, opt]])] : []),
@@ -310,6 +310,49 @@ const text = [
     decay({ own: '', state: '300.0', norm: [[10, '1.0'], [32, '0.14'], [42, '1.0']], levels: plain, more: it([[10, '1.0'], [32, '0.86']]) }), mev(0, 0.14 * 5.3 / 3, 0.14 + 0.86 * 0.3, 0));
   check('... while isomeric transition with no percentage is no more than what an isomer is taken for without it', decay({ own: '', state: '300.0', mode: 'XX', levels: [['0.0']], more: it([[10, '1.0']]) }).br, [['IT', 100, [[41, 100, 0, 1]], 1]]);
   check('... a stable nuclide has none, though a data set looks for one', ways({ half: 'STABLE' }), []);
+
+  /* How large a part of the decays each way counts as: 5/3 MeV of electrons
+     and 1 MeV of photons for all of the beta-minus decay, 5 MeV for the alpha
+     decay (a particle of 4800 keV and the recoil, or Q), 0.3 MeV for the
+     transition of the isomer. */
+  const br = (...v) => [[10, '1.0'], [32, v[0]], [40, v[1] || ''], [42, '1.0']];
+  const beside = (own, v, o) => decay({ own, norm: br(v), levels: plain, qRec: `${'6000'.padEnd(32)}5000`, ...o });
+  const alpha = (...v) => [rec(' 96Y ', [[10, 'ADOPTED LEVELS']]), L(' 96Y ', '0.0', '0-', '5 S'), '',
+    rec(' 96Y ', [[10, '100NB A DECAY']]), rec('100NB', [[8, 'P'], [10, '0.0'], [22, '1+'], [40, '1.5 S'], [65, '5000']]), rec(' 96Y ', [[8, 'N'], ...br(...v)]), L(' 96Y ', '0.0'), rec(' 96Y ', [[8, 'A'], [10, '4800'], [22, '100']]), ''];
+  const each3 = (list, want) => [list.map((r, i) => want[i](r) || [r.emit, r.flags]), list.map(() => true)];
+  check('toy: a way of decay counts by its adopted percentage, whether its data set has more, or less, or 1 for want of a better, or none',
+    ...each3(['0.7', '0.5', '1.0', ''].map((v) => beside('%B-=60$%SF=40', v)), Array(4).fill(mev(0, 1, 0.6, 0))));
+  const short = (own, v, x) => beside(own, v, { levels: [['0.0'], ['1000.0', beta(x), g('1000.0', x)]] });
+  check('... and once: beside a branching of 1, feedings of fewer are per 100 decays of the nuclide, and come down to the percentage if they are more',
+    ...each3([60, 90, 30].map((x) => short('%B-=60$%SF=40', '1.0', x)), [mev(0, 1, 0.6, 0), mev(0, 1, 0.6, 0), mev(0, 0.5, 0.3, 1)]));
+  check('... what a neutron follows is a part of the beta branch, and of what its data set tells', beside('%B-=60$%B-N=20$%SF=40', '0.6'), mev(0, 1, 0.6, 0));
+  check('... percentages of more than all decays are scaled down together, as in the chains', beside('%B-=60$%A=60', '0.6'), mev(2.5, 0.5 * 5 / 3, 0.5, 4));
+  check('... a limit gives way to the branching of the data set where that is within it, and not where it is not',
+    ...each3(['0.87', '0.7'].map((v) => beside('%B- GT 80$%SF LT 20', v)), [0.87, 0.8].map((x) => mev(0, x * 5 / 3, x, 0))));
+  check('... an upper limit counts as what the other ways leave, and beside all of the decays as nothing',
+    ...each3([beside('%B-=90$%A LT 20', '0.9'), beside('%B-=95$%A LT 2', '0.95'), beside('%B-=100$%A LT 20', '1.0')], [mev(0.5, 1.5, 0.9, 4), mev(0.1, 0.95 * 5 / 3, 0.95, 4), mev(0, 5 / 3, 1, 0)]));
+  check('... the smaller of two first, but the one that a data set tells of before that',
+    ...each3([{}, { more: alpha('') }].map((o) => beside('%B-=90$%A LT 20$%SF LT 5', '0.9', o)), [mev(0.25, 1.5, 0.9, 4), mev(0.5, 1.5, 0.9, 0)]));
+  check('... and after a lower limit', beside('%B- GE 70$%A LE 60', ''), mev(1.5, 0.7 * 5 / 3, 0.7, 4));
+  check('... that of a data set too, for a way the adopted level does not name, however small', ...each3(['0.02', '0.002'].map((v) => beside('%B-=100', '1.0', { more: alpha(v, 'LT') })), Array(2).fill(mev(0, 5 / 3, 1, 0))));
+  check('... where a branching that is no limit counts, a small one beside a rounded 100 %, a larger one as far as there is room',
+    ...each3([beside('%B-=100', '1.0', { more: alpha('0.002') }), beside('%B-=90', '0.9', { more: alpha('0.3') }), beside('%B-=100', '1.0', { more: alpha('0.3') })], [mev(0.01, 5 / 3, 1, 0), mev(0.5, 1.5, 0.9, 0), mev(0, 5 / 3, 1, 0)]));
+  const isomer = (own, v, ...itBr) => beside(own, v, { state: '300.0', more: it(br(...itBr)) });
+  check('... an isomer whose data sets have 133 % between them, 1 and a limit, counts for 90 % and 10 %', isomer('%B- AP 90$%IT AP 10', '1.0', '0.33', 'LT'), mev(0, 0.9 * 5.3 / 3, 0.9 + 0.03, 0));
+  check('... of one whose adopted level names only the beta decay, the isomeric transition of a data set with 1 is nothing, and what is estimated in it leaves no mark',
+    ...each3([isomer('%B- AP 100', '1.0', '1.0'), beside('%B- AP 100', '1.0', { state: '300.0', more: it([[32, '1.0']]) })], Array(2).fill(mev(0, 5.3 / 3, 1, 0))));
+  check('... and an adopted way that no data set tells of gives way to one that a data set does, though the level does not name it', beside('%IT=79$%SF=21', '0.79', { state: '300.0' }), mev(0, 0.79 * 5.3 / 3, 0.79, 0));
+  check('... and so does fission: of the half that is not, two fifths are too few', short('%SF=100', '0.5', 40), mev(0, 0.2 * 5 / 3, 0.2, 1));
+  check('... of a beta branch without a data set, what a neutron follows is left out', beside('%IT=60$%B-=40$%B-N=5', '1.0', { mode: 'XX', state: '300.0', more: it(br('0.6')) }), mev(0, 0.35 * 6.3 / 3, 0.18, 4));
+
+  /* A Q record goes on in one numbered 1: the values stay, and what the second has of them is added. */
+  const q = (...more) => {
+    const b = P.createBuilder();
+    b.addText([rec('100NB', [[10, 'ADOPTED LEVELS']]), rec('100NB', [[8, 'Q'], [10, '6000'], [20, '10'], [22, '7000'], [30, '11'], [56, '2017WA10']]), ...more.map((x) => rec('100NB', [[6, '1'], [8, 'Q'], [10, x]])), L('100NB', '0.0', '1+', '1.5 S'), ''].join('\n'));
+    return at(41, 100)(b.finish({}).summary).q;
+  };
+  check('toy: Q-values with a second record, numbered 1, that goes on with other names', [q('$S2N=12612 24$S2P=1.988E+4 3$'), q('$QA=-3918 SY 283$S2N=1.079E+4 20$')],
+    [['6000', '10', '7000', '11', '', '', '', '', '2017WA10'], ['6000', '10', '7000', '11', '', '', '-3918', 'SY', '2017WA10']]);
 }
 
 /* ---------------------------------------------------------------- 3 */
@@ -639,15 +682,22 @@ check('percent: 0.0037', C.pctText(0.0037), '0.0037 %');
   /* Data sets with feedings per 100 decays of the nuclide, which their normalisation takes times the branching once more. */
   check('117mIn, 131mTe, 145mGd, 137mCe and 197mPt: their feedings count once (ICRP 0.525, 1.64, 0.874, 0.262 and, with 197mAu, 0.409)',
     [all(49, 117, 1), all(52, 131, 1), all(64, 145, 1), all(58, 137, 1), all(78, 197, 1)], [0.525, 1.57, 0.874, 0.26, 0.394]);
+  /* Each way of decay by its adopted percentage. By the branchings of their
+     data sets 111 % of the decays of 210Fr counted, and four times too many
+     of 179Au's went by alpha decay. */
+  check('210Fr, 211Fr, 58mMn, 117mAg, 199mPb, the second isomers of 98Y and 214Rn, 271Sg and 179Au: by the adopted percentages',
+    [all(87, 210), all(87, 211), all(25, 58, 1), all(47, 117, 1), all(82, 199, 1), all(39, 98, 2), all(86, 214, 2), all(106, 271), all(79, 179)], [4.97, 6.03, 3.73, 2, 0.444, 5.64, 0.619, 4.37, 1.32]);
+  check('202Pb and 278Bh: an upper limit of alpha decay is nothing where another way takes all of the decays', [all(82, 202), em(107, 278)], [0.0112, undefined]);
   /* The mark of an energy that is too low, from less than nine in ten of the decays. */
   const low = (z, a, k = 0) => (idx.get(z, a).s[k].emitx || 0) & 1;
-  check('marked as not all known: 228Pa, 161Er, 120mI, 207Rn and 133mTe, whose feedings add up to too little, 169mRe, of which 0.2 % is known, and 87As, whose neutrons are not counted',
-    [low(91, 228), low(68, 161), low(53, 120, 1), low(86, 207), low(52, 133, 1), low(75, 169, 1), low(33, 87)], Array(7).fill(1));
+  check('marked as not all known: 228Pa, 161Er, 120mI, 207Rn, 133mTe and 247mMd, whose feedings add up to too little, 169mRe, of which 0.2 % is known, and 87As, whose neutrons are not counted',
+    [low(91, 228), low(68, 161), low(53, 120, 1), low(86, 207), low(52, 133, 1), low(101, 247, 1), low(75, 169, 1), low(33, 87)], Array(8).fill(1));
   check('... and not where one data set has few feedings and the others the rest: 54Mn, 133mBa, 197mHg, 225Ra; nor 252Cf, of which 3 % is fission',
     [low(25, 54), low(56, 133, 1), low(80, 197, 1), low(88, 225), low(98, 252)], Array(5).fill(0));
   /* What a state gives off is no more than its decays have, Q and its own
-     energy, where all of its ways are ones whose Q the file has. Alpha
-     energies are the evaluators' own, and up to 6 % above Q. */
+     energy, where all of its ways are ones whose Q the file has and allows:
+     156mPm's 2 % of alpha decay is beta-minus by its data set. Alpha energies
+     are the evaluators' own, and up to 6 % above Q. */
   const qOf = (e, i) => (e && e.q && e.q[i] ? P.num(e.q[i]) : NaN);
   let states = 0;
   const over = [];
@@ -656,7 +706,7 @@ check('percent: 0.0037', C.pctText(0.0037), '0.0037 %');
       if (!st.emit) return;
       const has = (st.br || []).reduce((t, [m, pct]) => {
         const Q = m === 'IT' ? 0 : m === 'A' ? qOf(e, 6) : m === 'B-' ? qOf(e, 0) : /^(EC|B\+|EC\+B\+)$/.test(m) ? -qOf(idx.get(e.z - 1, e.a), 0) : pct < 0.5 ? 0 : NaN;
-        return t + (pct === null ? NaN : pct / 100) * (Q + st.en);
+        return t + (pct === null || (pct && Q + st.en < 0) ? NaN : pct / 100) * (Q + st.en);
       }, 0);
       if (!(has > 0)) return;
       states++;
@@ -664,6 +714,14 @@ check('percent: 0.0037', C.pctText(0.0037), '0.0037 %');
     });
   }
   check('no state gives off more than its decays have, but for the 6 % that some alpha energies are above Q', [states > 3200, over], [true, []]);
+  /* The alpha energy by itself, against the adopted percentage: not where that is a lower limit, nor by a Q in MeV, which 186Tl has. */
+  const alphas = idx.list.flatMap((e) => e.s.flatMap((st, k) => {
+    const [, pct, , , op] = (st.br || []).find(([m]) => m === 'A') || [];
+    const has = pct / 100 * (qOf(e, 6) + st.en);
+    return st.emit && has > 0 && !/>/.test(op || '') && qOf(e, 6) > 100 ? [[C.asciiText(C.name(e.z, e.a, k, e).text), 1000 * st.emit[0] / has]] : [];
+  }));
+  check('... nor more by alpha decay than its adopted percentage of Q', [alphas.length > 800, alphas.filter(([, x]) => x > 1.06)], [true, []]);
+  check('every Q-value is a number', idx.list.filter((e) => [0, 2, 4, 6].some((i) => e.q && e.q[i] && !/^-?(\d+\.?\d*|\.\d+)(E[-+]?\d+)?$/i.test(e.q[i]))).map((e) => `${e.a} ${e.z}: ${e.q}`), []);
   check('no energy per decay is negative or not a number', idx.list.every((e) => e.s.every((st) => !st.emit || st.emit.every((x) => x >= 0 && Number.isFinite(x)))), true);
   check('only a state that is not stable goes by its own data set, and only where its adopted level names no way that can be read (26O has "2n=100", 234Bk "A~50")',
     idx.list.every((e) => e.s.every((st) => !(st.br || []).some((b) => b[3] === 2) || (!st.st && !P.branchesOf(st.dm || []).length))), true);

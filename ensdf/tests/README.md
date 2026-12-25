@@ -7,7 +7,7 @@ and headless Chrome.
 
     node ensdf/tests/test-parse.js
 
-199 checks in four parts:
+219 checks in four parts:
 
 1. **Fields**, each against what the ENSDF manual says the record means:
    NUCIDs (including `NN` for the neutron and `Z - 100` above Z = 109),
@@ -31,12 +31,16 @@ and headless Chrome.
    needs, against energies worked out by hand: feedings of the levels, with
    intensities per decay or only relative, a level whose one γ ray has none,
    and rays placed nowhere; feedings of more than all decays, upper limits
-   among them or not, and of fewer, which marks the energy as too low;
-   feedings per 100 decays of the nuclide where the normalisation is for those
-   of the branch, told by the γ rays; what comes down to an isomer, and what goes to the
-   ground state unseen; positrons given only together with electron capture
-   (11C, 18F, 68Ga, 64Cu and 89Zr as measured, to 0.02); a Q-value in MeV; and
-   the ways of decay of a state whose adopted level names none.
+   among them or not, and of fewer, which marks the energy as too low; feedings
+   per 100 decays of the nuclide where the normalisation is for those of the
+   branch, told by the γ rays; what comes down to an isomer, and what goes to
+   the ground state unseen; positrons given only together with electron capture
+   (11C, 18F, 68Ga, 64Cu and 89Zr as measured, to 0.02); a Q-value in MeV; the
+   ways of decay of a state whose adopted level names none; and how large a
+   part of the decays each way counts as, where the data set has another
+   branching than the adopted level, or 1, where the percentages come to more
+   than all decays, where one is a limit, and where an isomer has two ways out.
+   And Q-values whose record goes on in a second, numbered 1.
 3. **`fixture/ensdf.003`**, A = 3 from the 2026-09-01 release, read end to end.
 4. **The release under `ensdf/data/`**: the isomer feedings that are
    well known (234Th → 234mPa 99.85 %, 99Mo → 99mTc 87.6 %, 137Cs → 137mBa
@@ -70,29 +74,32 @@ and headless Chrome.
    nuclides must agree (1468 do for the 2026-09-01 release; the rest are
    evaluations that have moved on since 2008) — and of the energy given off
    per decay (at least 1040 of about 1260 within 5 % in all, with isomers
-   under a minute counted with their parents; 1050 are, and 1253 in their
+   under a minute counted with their parents; 1049 are, and 1252 in their
    alpha energy), with 210Po, 60Co, 137Cs, 234mPa and 55Fe by name, and
    226Ra carrying 222Rn to 214Po in equilibrium at T½ >= 1 y; twelve
-   short-lived states whose data sets leave out what feeds the levels, give
-   too much of it or go another way than an isomer is taken for (238Pa, 194Bi,
+   short-lived states whose data sets leave out what feeds the levels, give too
+   much of it or go another way than an isomer is taken for (238Pa, 194Bi,
    152Ho, 191mTl …), and 132Pr, whose energy is not known; five isomers whose
-   feedings count once (117mIn, 131mTe, 145mGd …); which energies are marked as
-   too low (207Rn, 120mI, 169mRe …) and which are whole though one of their
-   data sets is short (54Mn, 133mBa, 197mHg …); and no state at all
-   giving off more than its decays have, but for the 6 % that some alpha
-   energies in the file are above Q. Then the decay
+   feedings count once (117mIn, 131mTe, 145mGd …); nine states that go by their
+   adopted percentages where their data sets have others (210Fr, 179Au, 271Sg
+   …), and two whose alpha decay, an upper limit, counts for nothing (202Pb,
+   278Bh); which energies are marked as too low (207Rn, 120mI, 169mRe …) and
+   which are whole though one of their data sets is short (54Mn, 133mBa, 197mHg
+   …); and no state at all giving off more than its decays have, nor more by
+   alpha decay than its percentage of that, but for the 6 % that some alpha
+   energies in the file are above Q. And every Q-value a number. Then the decay
    itself: Bateman's two-member chain (15.7214 Bq after 5 d, as rdc.html
-   checks), equal half-lives (where Bateman's formula divides by zero),
-   the 238U chain in secular equilibrium after 10 My, and no atom lost over
-   10^10 years. And the decays since t = 0 that the energies integrated over
-   time are made of: N0 (1 − e^−λt) for one nuclide over 19 decades of λt,
-   Bateman's integral for the daughter, equal half-lives, the activities and
-   atoms of the 238U chain the same to the last bit with the counting or
-   without, 206Pb holding what its feeders' decays sent it, and every member
-   of the 238U chain against its activity integrated by Simpson's rule.
+   checks), equal half-lives (where Bateman's formula divides by zero), the
+   238U chain in secular equilibrium after 10 My, and no atom lost over 10^10
+   years. And the decays since t = 0 that the energies integrated over time are
+   made of: N0 (1 − e^−λt) for one nuclide over 19 decades of λt, Bateman's
+   integral for the daughter, equal half-lives, the activities and atoms of the
+   238U chain the same to the last bit with the counting or without, 206Pb
+   holding what its feeders' decays sent it, and every member of the 238U chain
+   against its activity integrated by Simpson's rule.
 
 With `--every-setting` the up-and-down comparison runs at all 55 settings the
-page offers (about 12 s; 801 357 pairs and 1 135 109 arrows for the 2026-09-01
+page offers (about 12 s; 802 223 pairs and 1 137 404 arrows for the 2026-09-01
 release), which is what the About tab says was checked.
 
 Part 4 reads the committed data, so run it again after `ensdf/scripts/gen-ensdf.mjs`
