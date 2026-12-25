@@ -25,7 +25,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
-  const { scatterType } = SM.report;
+  const { scatterType, estimatesLike, daysNote } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const MORE = { label: 'Partial Least Squares', id: 'help-p-pls' };
   const METHODS = [['kfold', 'KFold'], ['holdback', 'Holdback'], ['loo', 'Leave-One-Out'], ['none', 'None']];
@@ -80,7 +80,7 @@
     const fits = fitList(ctx);
     const multiY = ctx.roles('y').length > 1;
     const scale = !!ctx.opt('scale', true), center = !!ctx.opt('center', true);
-    ctx.container.append(ctx.note(`${ctx.roles('y').length} response${multiY ? 's' : ''} and ${ctx.roles('x').length} factors; ${center ? 'centred' : 'not centred'} and ${scale ? 'scaled' : 'not scaled'}. NIPALS (scikit-learn's PLSRegression).`));
+    ctx.container.append(ctx.note(`${ctx.roles('y').length} response${multiY ? 's' : ''} and ${ctx.roles('x').length} factor${ctx.roles('x').length > 1 ? 's' : ''}; ${center ? 'centred' : 'not centred'} and ${scale ? 'scaled' : 'not scaled'}. NIPALS (scikit-learn's PLSRegression).`));
     if (ctx.opt('launchPanel', true) && !ctx.headless) modelLaunch(ctx, fits);
     const results = [];
     for (const f of fits) {
@@ -252,7 +252,8 @@
     if (!(r.center && r.scale)) ob1.add(ctx.note(`With ${r.center ? '' : 'Centering and '}${r.scale ? '' : 'Scaling'} off the data are ${r.center ? 'centred only' : r.scale ? 'scaled only' : 'as they are'}.`));
     const ob2 = ctx.outline('Model Coefficients for Original Data', { parent, key: 'coeforig', info: 'p:pls:coef' });
     const orig = [{ term: 'Intercept', ...Object.fromEntries(ys.map((_, k) => [`c${k}`, r.intercept[k]])) }, ...r.x.map((nm, j) => ({ term: nm, ...Object.fromEntries(ys.map((_, k) => [`c${k}`, r.coef_orig[j][k]])) }))];
-    ob2.add(wide(ctx.rt({ columns: cols, rows: orig }, { key: 'plscoeforig', sortable: false })), ctx.note('The same model on the original scales: each coefficient times the Y\'s standard deviation over the X\'s, and the intercept from the means.'));
+    const inY = cols.map((c, k) => (k ? { ...c, ...estimatesLike(ctx.table.col(ys[k - 1])).estimate } : c));
+    ob2.add(wide(ctx.rt({ columns: inY, rows: orig }, { key: 'plscoeforig', sortable: false })), ctx.note(['The same model on the original scales: each coefficient times the Y\'s standard deviation over the X\'s, and the intercept from the means.', daysNote(r.x.map((nm) => ctx.table.col(nm)))].filter(Boolean).join(' ')));
   }
 
   function vipOutline(ctx, parent, f, r) {

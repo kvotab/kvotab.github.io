@@ -52,7 +52,7 @@
 (function (root) {
   'use strict';
   const SM = root.SM || (root.SM = {});
-  const { Emitter, uid, pyLit, pyJson, isTime, fmtTime } = SM.util;
+  const { Emitter, uid, pyLit, pyJson, isTime, isDate, fmtTime, formatDate, dateText, timeText } = SM.util;
 
   const SELECTED = 1, EXCLUDED = 2, HIDDEN = 4, LABELED = 8;
   const STATE_BIT = { selected: SELECTED, excluded: EXCLUDED, hidden: HIDDEN, labeled: LABELED };
@@ -276,6 +276,8 @@
   // A cell's stored value: its missing value code, or its value.
   const storedOf = (c, r) => (c.coded && c.coded[r] !== undefined ? c.coded[r] : c.values[r]);
 
+  let changes = 0;          // of every table there is: what is worked out from a column, without its table, is good until it grows
+
   class Column {
     constructor(spec) {
       this.id = spec.id || uid('c');
@@ -482,8 +484,8 @@
        most of the texts are those, and leaves the rest missing (numbersOf;
        decimal, dates and times say how they are written). What numbersOf
        found comes back; where it finds two readings and no choice is given,
-       the data type stays. */
-    setType(key, { dataType, modelingType, decimal = null, dates = null, times = null } = {}) {
+       the data type stays. asText(v) writes the numbers in another way. */
+    setType(key, { dataType, modelingType, decimal = null, dates = null, times = null, asText = null } = {}) {
       const c = this.col(key);
       if (!c) return null;
       let found = null;
@@ -497,7 +499,7 @@
         let other;                    // a value of the old type as one of the new
         if (dataType === 'character') {
           const f = c.format, dated = f && /^date(time)?$/.test(f.kind) ? f.kind : null, timed = isTime(f);
-          other = (v) => (Number.isNaN(v) ? null : dated ? dayText(v, dated) : timed ? fmtTime(v, f).replace('−', '-') : String(v));
+          other = (v) => (Number.isNaN(v) ? null : asText ? asText(v) : dated ? formatDate(v, dated) : timed ? fmtTime(v, f).replace('−', '-') : String(v));
           c.values = c.values.map(other);
           c.format = null;
         } else {
@@ -932,6 +934,7 @@
     }
 
     _changed(kind, detail) {
+      changes++;
       this.version++;
       // Saving a column (residuals, a formula) leaves every earlier result
       // valid, so caches keyed by dataVersion survive it.
@@ -966,13 +969,6 @@
     return { values, format: null, left, order: null, decimal: 'point' };
   }
 
-  // a date column's value as it is shown (SM.io.formatDate; this file is there without it, in the tests)
-  function dayText(ms, kind) {
-    if (SM.io && SM.io.formatDate) return SM.io.formatDate(ms, kind);
-    const iso = new Date(ms).toISOString();
-    return kind === 'datetime' ? iso.slice(0, 19).replace('T', ' ') : iso.slice(0, 10);
-  }
-
   function sortLevels(lv, numeric) {
     return numeric ? lv.slice().sort((a, b) => a - b) : lv.slice().sort((a, b) => collator.compare(String(a), String(b)));
   }
@@ -983,19 +979,22 @@
      after the line that reads the CSV (and the lines that turn dates and
      times back into numbers) the code gets a line per coded column it uses:
        df["x"] = df["x"].mask(df["x"].isin([999]))   # 999 is a missing value code of x
+     A date or a time that no such line makes a number of (the code keeps the
+     text, or makes dates of it itself further down) is text at that place.
      codedResult() does it to every snippet of an engine result, in place. */
   const PY_READ = /^df = pd\.read_csv\(/;
-  const PY_DATE = /^df\[.*\] = (?:\(pd\.to_datetime\(|pd\.to_timedelta\()/;
-  const codeText = (c, v) => (typeof v === 'number' ? String(v) : JSON.stringify(v));
+  const PY_DATE = /^df\[.*\] = (?:\(+pd\.to_datetime\(|pd\.to_timedelta\()/;
+  const isTimed = (c) => c.isNumeric && (isDate(c.format) || isTime(c.format));
+  const codeText = (c, v) => (typeof v !== 'number' ? JSON.stringify(v) : isTimed(c) ? (isTime(c.format) ? timeText(v) : dateText(v, c.format.kind)) : String(v));
 
   // (a name in a comment: its line breaks would end the comment, and a name comes from a file)
   const inComment = (x) => String(x).replace(/[\r\n]+/g, ' ');
 
-  function codedLine(c) {
+  function codedLine(c, asText) {
     const q = JSON.stringify(c.name);
     const codes = c.missingCodes;
     const say = codes.map((v) => codeText(c, v)).join(', ');
-    return `df[${q}] = df[${q}].mask(df[${q}].isin([${codes.map(pyLit).join(', ')}]))   # ${inComment(say)} ${codes.length > 1 ? 'are missing value codes' : 'is a missing value code'} of ${inComment(c.name)} (Column Info): missing here, as in the page`;
+    return `df[${q}] = df[${q}].mask(df[${q}].isin([${codes.map((v) => pyLit(asText ? codeText(c, v) : v)).join(', ')}]))   # ${inComment(say)} ${codes.length > 1 ? 'are missing value codes' : 'is a missing value code'} of ${inComment(c.name)} (Column Info): missing here, as in the page`;
   }
 
   // a name as Python's json.dumps writes it (non-ASCII escaped), and as JSON.stringify does
@@ -1015,8 +1014,9 @@
     for (let i = 0; i < lines.length; i++) {
       out.push(lines[i]);
       if (!PY_READ.test(lines[i])) continue;
-      while (i + 1 < lines.length && PY_DATE.test(lines[i + 1])) out.push(lines[++i]);
-      for (const c of need) out.push(codedLine(c));
+      const read = [];
+      while (i + 1 < lines.length && PY_DATE.test(lines[i + 1])) { read.push(lines[++i]); out.push(lines[i]); }
+      for (const c of need) out.push(codedLine(c, isTimed(c) && !nameForms(c.name).some((f) => read.some((line) => line.startsWith(`df[${f}] = `)))));
     }
     return out.join('\n');
   }
@@ -1035,7 +1035,7 @@
   SM.Table = Table;
   SM.Column = Column;
   SM.table = Object.freeze({
-    isMissing, toNumber, numbersOf, sortLevels, MODELING, STATE_BIT, collator,
+    isMissing, toNumber, numbersOf, sortLevels, MODELING, STATE_BIT, collator, changes: () => changes,
     // column properties (see the head of the file)
     storedOf, labelOf, labelPairs, normCodes, normLabels, normProfit, profitFor, profitAligned, ROLES, UNDECIDED, codedCode, codedResult, cleanName,
     normScripts, SCRIPT_KINDS, fromEngine,

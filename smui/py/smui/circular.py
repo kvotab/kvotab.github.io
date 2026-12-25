@@ -2,7 +2,8 @@
 
 A Y column holds angles in degrees, in radians, or on a clock of a given
 period (24 hours, 7 days, 12 months; 86,400 for a column of times of day,
-which holds seconds); the report gives the mean direction,
+which holds seconds). A column of dates goes round the year, the week or the
+day (_on_circle). The report gives the mean direction,
 the mean resultant length and the spreads, the median direction, intervals
 for the mean direction, the Rayleigh and V tests, a von Mises fit, and with
 an X column the circular-linear correlation (continuous X), the
@@ -22,7 +23,7 @@ from scipy import stats
 
 from . import data
 from .registry import api
-from .util import area as _area, code_head, col, one_line, pt as _pt
+from .util import DAY, area as _area, code_head, col, one_line, pt as _pt
 from .util import table as rtable
 
 J = json.dumps
@@ -31,8 +32,48 @@ TWO_PI = 2 * math.pi
 
 # ---- units ------------------------------------------------------------------------
 
+# The circles of dates: a full turn, and what a date's place on it is counted in.
+CIRCLES = {'year': (366.0, 'days since 1 January, 366 to a turn'), 'week': (7.0, 'days since Monday 00:00, 7 to a turn'), 'day': (86400.0, 'seconds after midnight, 86400 to a turn')}
+
+
+def _on_circle(v, units):
+    """The angles of a column's values: dates (milliseconds since 1970) as their
+    place in a year of 366 days (each day of the year has the same place in
+    every year), in the week or in the day; other numbers as they are."""
+    v = np.asarray(v, float)
+    if units == 'year':
+        out = np.full(v.shape, np.nan)
+        ok = np.isfinite(v)
+        year = np.floor(v[ok]).astype('datetime64[ms]').astype('datetime64[Y]')
+        a, b = ((year + k).astype('datetime64[D]').astype(float) for k in (0, 1))
+        day = v[ok] / DAY - a
+        out[ok] = day + ((b - a == 365) & (day >= 59))      # no 29 February: its place is empty
+        return out
+    if units == 'week':
+        return np.mod(v / DAY - 4, 7)          # 5 January 1970 was a Monday
+    return np.mod(v / 1000, 86400) if units == 'day' else v
+
+
+def _circle_code(cols):
+    """The lines that put the dates of d on their circles; cols: [(column, units)]."""
+    L = []
+    for c, units in cols:
+        if units == 'year':
+            L += [f'year = d[{J(c)}].to_numpy().astype("datetime64[ms]").astype("datetime64[Y]")',
+                  'a, b = [(year + k).astype("datetime64[D]").astype(float) for k in (0, 1)]   # 1 January of each date\'s year and of the next, in days since 1970',
+                  f'day = d[{J(c)}] / {DAY} - a',
+                  f'd = d.assign(**{{{J(c)}: day + ((b - a == 365) & (day >= 59))}})   # a date as its place in a year with a 29 February: {CIRCLES[units][1]}']
+        elif units == 'week':
+            L.append(f'd = d.assign(**{{{J(c)}: (d[{J(c)}] / {DAY} - 4) % 7}})   # a date as its place in its week: {CIRCLES[units][1]}')
+        elif units == 'day':
+            L.append(f'd = d.assign(**{{{J(c)}: d[{J(c)}] / 1000 % 86400}})   # a date as its time of day: {CIRCLES[units][1]}')
+    return L
+
+
 def _period(units, period):
     """The full circle in the column's units."""
+    if units in CIRCLES:
+        return CIRCLES[units][0]
     if units == 'degrees':
         return 360.0
     if units == 'radians':
@@ -67,7 +108,7 @@ def _rad_expr(units, P, var='x'):
 
 def _units_code(units, P):
     """The line that turns x (the column's values) into radians."""
-    what = 'degrees' if units == 'degrees' else 'radians' if units == 'radians' else 'seconds after midnight, 86400 to a turn' if P == 86400 else f'a clock of period {P:g}'
+    what = units if units in ('degrees', 'radians') else CIRCLES[units][1] if units in CIRCLES else CIRCLES['day'][1] if P == 86400 else f'a clock of period {P:g}'
     return f'theta = {_rad_expr(units, P)}   # the angles ({what}) in radians'
 
 
@@ -87,10 +128,14 @@ def _reps(f):
     return r.astype(int)
 
 
-def _frame(table, names, rows, freq):
+def _frame(table, names, rows, freq, units=()):
     """The rows with every column present and a positive Freq, repeated Freq
-    times; the index is the page's row numbers."""
+    times; the index is the page's row numbers. units: those of the first
+    columns, the angles (dates are put on their circle)."""
     df = data.frame(table, [*names, freq], rows, as_category=False)
+    for c, u in zip(names, units):
+        if u in CIRCLES:
+            df[c] = _on_circle(df[c].to_numpy(float), u)
     if freq:
         f = df[freq].to_numpy(float)
         df = df[np.isfinite(f) & (f > 0)]
@@ -123,14 +168,14 @@ def _where_lines(where):
     return [f'df = df[df[{J(w["column"])}] == {J(w["value"])}]   # only the rows where {one_line(w["column"])} is {one_line(w["value"])}' for w in where or []]
 
 
-def _head(table_name, where, cols, freq, extra=(), table=None, rows=None):
+def _head(table_name, where, cols, freq, extra=(), table=None, rows=None, units=()):
     lines = [code_head(table_name, ['from scipy import stats', *extra])]
     lines += _where_lines(where)
     lines += _rows_drop(table, rows, where)
     lines.append(f'd = df[[{", ".join(J(c) for c in [*cols, freq] if c)}]].dropna()')
     if freq:
         lines.append(_freq_code(freq))
-    return lines
+    return lines + _circle_code(zip(cols, units))
 
 
 # ---- the moments ------------------------------------------------------------------
@@ -258,7 +303,7 @@ def summary(table, column, rows=None, units='degrees', period=None, alpha=0.05, 
     (compass, ticks, bins, area, vm, group, labels), whose code comes back
     as dot_code and rose_code."""
     P = _period(units, period)
-    df = _frame(table, [column], rows, freq)
+    df = _frame(table, [column], rows, freq, [units])
     x = df[column].to_numpy(float)
     x = x[np.isfinite(x)]
     n = len(x)
@@ -296,7 +341,7 @@ def summary(table, column, rows=None, units='degrees', period=None, alpha=0.05, 
         u = V * math.sqrt(2 / n)
         out['vtest'] = {'dir': float(v_dir), 'V': V, 'u': u, 'p': float(stats.norm.sf(u))}
     back = _back_code(units, P)
-    c = _head(table_name, where, [column], freq, table=table, rows=rows)
+    c = _head(table_name, where, [column], freq, table=table, rows=rows, units=[units])
     c.append(f'x = d[{J(column)}].to_numpy(); n = len(x)')
     c.append(_units_code(units, P))
     c.append('C, S = np.cos(theta).mean(), np.sin(theta).mean(); R = np.hypot(C, S); m = np.arctan2(S, C) % (2*np.pi)')
@@ -367,7 +412,7 @@ def vonmises(table, column, rows=None, units='degrees', period=None, alpha=0.05,
     from scipy.optimize import brentq
     from scipy.special import i0e
     P = _period(units, period)
-    df = _frame(table, [column], rows, freq)
+    df = _frame(table, [column], rows, freq, [units])
     x = df[column].to_numpy(float)
     x = x[np.isfinite(x)]
     n = len(x)
@@ -411,7 +456,7 @@ def vonmises(table, column, rows=None, units='degrees', period=None, alpha=0.05,
         notes.append(f'With {n} angles κ̂ is biased upward; Best and Fisher\'s (1981) small-sample value is {k_small:.4g}.')
     out['notes'] = notes
     back = _back_code(units, P)
-    c = _head(table_name, where, [column], freq, ['from scipy import optimize, special'], table=table, rows=rows)
+    c = _head(table_name, where, [column], freq, ['from scipy import optimize, special'], table=table, rows=rows, units=[units])
     c.append(f'x = d[{J(column)}].to_numpy(); n = len(x)')
     c.append(_units_code(units, P))
     c.append('kappa, mu, _ = stats.vonmises.fit(theta, fscale=1); print(kappa, ' + back.format('mu % (2*np.pi)') + ')   # the maximum likelihood κ and μ')
@@ -435,7 +480,7 @@ def linear(table, y, x, rows=None, units='degrees', period=None, freq=None, alph
     if y == x:
         return {'error': 'Y and X are the same column'}
     P = _period(units, period)
-    df = _frame(table, [y, x], rows, freq)
+    df = _frame(table, [y, x], rows, freq, [units])
     n = len(df)
     if n < 4:
         return {'error': 'fewer than four rows with both values'}
@@ -449,14 +494,14 @@ def linear(table, y, x, rows=None, units='degrees', period=None, freq=None, alph
     R2 = min(max(R2, 0.0), 1.0)
     chi = n * R2
     out = {'n': n, 'r': math.sqrt(R2), 'r2': R2, 'r_xc': rxc, 'r_xs': rxs, 'r_cs': rcs, 'chisq': chi, 'df': 2, 'p': float(stats.chi2.sf(chi, 2))}
-    c = _head(table_name, where, [y, x], freq, table=table, rows=rows)
+    c = _head(table_name, where, [y, x], freq, table=table, rows=rows, units=[units])
     c.append(f'x = d[{J(y)}].to_numpy(); v = d[{J(x)}].to_numpy(); n = len(x)')
     c.append(_units_code(units, P))
     c.append('rxc, rxs, rcs = [np.corrcoef(a, b)[0, 1] for a, b in ((v, np.cos(theta)), (v, np.sin(theta)), (np.cos(theta), np.sin(theta)))]')
     c.append('R2 = (rxc**2 + rxs**2 - 2*rxc*rxs*rcs) / (1 - rcs**2); print(np.sqrt(R2), R2, n*R2, stats.chi2.sf(n*R2, 2))   # the circular-linear correlation (Mardia 1976)')
     out['code'] = '\n'.join(c)
     if plot:
-        out['plot_code'] = _scatter_code(table, y, x, rows, P, freq, where, table_name, plot.get('ticks') or [], False, f'{y} by {x}', (380, 300))
+        out['plot_code'] = _scatter_code(table, y, x, rows, P, freq, where, table_name, plot.get('ticks') or [], False, f'{y} by {x}', (380, 300), [units])
     return out
 
 
@@ -472,7 +517,7 @@ def circular_corr(table, y, x, rows=None, units='degrees', period=None, freq=Non
     if x_units is None:
         x_units, x_period = units, period
     P, Q = _period(units, period), _period(x_units, x_period)
-    df = _frame(table, [y, x], rows, freq)
+    df = _frame(table, [y, x], rows, freq, [units, x_units])
     n = len(df)
     if n < 4:
         return {'error': 'fewer than four rows with both values'}
@@ -485,13 +530,13 @@ def circular_corr(table, y, x, rows=None, units='degrees', period=None, freq=Non
     l20, l02, l22 = float(np.mean(sa ** 2)), float(np.mean(sb ** 2)), float(np.mean(sa ** 2 * sb ** 2))
     z = r * math.sqrt(n * l20 * l02 / l22) if l22 > 0 else math.inf
     out = {'n': n, 'r': r, 'z': z, 'p': float(2 * stats.norm.sf(abs(z)))}
-    c = _head(table_name, where, [y, x], freq, table=table, rows=rows)
+    c = _head(table_name, where, [y, x], freq, table=table, rows=rows, units=[units, x_units])
     c.append(f'n = len(d); a = {_rad_expr(units, P, "d[" + J(y) + "].to_numpy()")}; b = {_rad_expr(x_units, Q, "d[" + J(x) + "].to_numpy()")}   # the angles in radians')
     c.append('sa, sb = np.sin(a - stats.circmean(a)), np.sin(b - stats.circmean(b)); r = (sa*sb).sum() / np.sqrt((sa**2).sum() * (sb**2).sum())')
     c.append('z = r * np.sqrt(n * (sa**2).mean() * (sb**2).mean() / (sa**2 * sb**2).mean()); print(r, z, 2*stats.norm.sf(abs(z)))   # Jammalamadaka and SenGupta (2001)')
     out['code'] = '\n'.join(c)
     if plot:
-        out['plot_code'] = _scatter_code(table, y, x, rows, P, freq, where, table_name, plot.get('ticks') or [], (Q, plot.get('x_ticks') or plot.get('ticks') or []), f'{y} by {x}', (340, 320))
+        out['plot_code'] = _scatter_code(table, y, x, rows, P, freq, where, table_name, plot.get('ticks') or [], (Q, plot.get('x_ticks') or plot.get('ticks') or []), f'{y} by {x}', (340, 320), [units, x_units])
     return out
 
 
@@ -508,7 +553,7 @@ def groups(table, y, x, rows=None, units='degrees', period=None, freq=None, alph
     if y == x:
         return {'error': 'Y and X are the same column'}
     P = _period(units, period)
-    df = _frame(table, [y], rows, freq)
+    df = _frame(table, [y], rows, freq, [units])
     if not data.is_categorical(table, x):
         return {'error': 'the groups need an ordinal or nominal X'}
     gs = data.series(table, x, df.index.unique())
@@ -558,7 +603,7 @@ def groups(table, y, x, rows=None, units='degrees', period=None, freq=None, alph
         notes.append('Tied angles share their average rank in the uniform-scores test.')
     out = {'groups': grp, 'levels': levels, 'n': n, 'rbar': Rall, 'mean': _to_units(mall, P), 'resultant_sum': Rsum, 'ww': ww, 'uscores': usc, 'notes': notes}
     back = _back_code(units, P)
-    c = _head(table_name, where, [y, x], freq, table=table, rows=rows)
+    c = _head(table_name, where, [y, x], freq, table=table, rows=rows, units=[units])
     c.append(f'x = d[{J(y)}].to_numpy(); g = d[{J(x)}].to_numpy(); n = len(x)')
     c.append(_units_code(units, P))
     c.append('lv = pd.unique(g); q = len(lv); Rj = np.array([np.abs(np.exp(1j*theta[g == v]).sum()) for v in lv]); nj = np.array([(g == v).sum() for v in lv])')
@@ -584,7 +629,7 @@ BASE, BAR, RED, GREEN, MUTED, SURFACE = '#2f6690', '#8fa9c2', '#b0413e', '#3a7d4
 PALETTE = ['#2f6690', '#d9822b', '#3a7d44', '#b0413e', '#6c5b7b', '#1f9e89', '#c0a000', '#8c564b', '#e377c2', '#7f7f7f', '#17becf', '#9467bd']
 
 
-def _plot_head(table, rows, where, table_name, cols, freq):
+def _plot_head(table, rows, where, table_name, cols, freq, units=()):
     """The top of a graph's code: the table, the report's rows, the rows with
     every value and a positive Freq (each drawn once)."""
     lines = [code_head(table_name, ['import matplotlib.pyplot as plt', 'from scipy import stats'])]
@@ -593,7 +638,7 @@ def _plot_head(table, rows, where, table_name, cols, freq):
     lines.append(f'd = df[[{", ".join(J(c) for c in [*cols, freq] if c)}]].dropna()   # the rows with {"an angle" if len(cols) == 1 else "both values"}')
     if freq:
         lines.append(f'd = d[d[{J(freq)}] > 0]   # and a positive Freq')
-    return lines
+    return lines + _circle_code(zip(cols, units))
 
 
 def _ticks_code(ticks):
@@ -631,7 +676,7 @@ def _dot_code(table, column, rows, units, P, freq, alpha, where, table_name, plo
     group's mean vector."""
     compass = plot.get('compass', True) is not False
     size = 3 if n > 3000 else 4 if n > 600 else 6
-    c = _plot_head(table, rows, where, table_name, [column], freq)
+    c = _plot_head(table, rows, where, table_name, [column], freq, [units])
     c += _angle_lines(column, units, P, freq)
     c += _xy_lines(compass) + [_ticks_code(plot.get('ticks') or [])]
     c += ['k = np.minimum(71, np.floor(f * 72)).astype(int)   # 72 bins around the circle',
@@ -689,20 +734,23 @@ def _rose_code(table, column, rows, units, P, freq, alpha, where, table_name, pl
     the mean direction R̄ times the longest bar long."""
     compass = plot.get('compass', True) is not False
     nb = int(plot.get('bins') or 24)
+    edges = plot.get('edges')           # the limits of bins that are not equally wide (the months), in the circle's units
     area = plot.get('area', True) is not False
-    c = _plot_head(table, rows, where, table_name, [column], freq)
+    c = _plot_head(table, rows, where, table_name, [column], freq, [units])
     c += _angle_lines(column, units, P, freq)
-    c += [_ticks_code(plot.get('ticks') or []),
+    c.append(_ticks_code(plot.get('ticks') or []))
+    c += [f'edges = np.array({[int(e) for e in edges]}) / {P:g}; nb = len(edges) - 1; wide = np.diff(edges)   # the page\'s bins: {plot.get("said") or "their limits"}, as fractions of a turn',
+          'k = np.clip(np.searchsorted(edges, f, side="right") - 1, 0, nb - 1)'] if edges else [
           f'nb = {nb}   # the page\'s bins',
-          'k = np.minimum(nb - 1, np.floor(f * nb)).astype(int)',
-          f'counts = np.bincount(k, weights={"reps" if freq else "None"}, minlength=nb)' + ('   # Freq: a row counts that many times' if freq else ''),
+          'k = np.minimum(nb - 1, np.floor(f * nb)).astype(int)']
+    c += [f'counts = np.bincount(k, weights={"reps" if freq else "None"}, minlength=nb)' + ('   # Freq: a row counts that many times' if freq else ''),
           'rof = np.sqrt   # Rose Area Proportional to Count: the radius is the square root of the count (Fisher 1993)' if area else 'rof = lambda v: v   # the radius is the count',
-          'r = rof(counts)', 'top = max(r.max(), 1e-9)']
+          'r = rof(counts / (nb * wide))   # (for bins of the mean width)' if edges and area else 'r = rof(counts)', 'top = max(r.max(), 1e-9)']
     c += MEAN_LINES
     c += ['fig, ax = plt.subplots(figsize=(3.3, 3.3), layout="constrained", subplot_kw={"projection": "polar"})',
           'ax.set_theta_zero_location("N"); ax.set_theta_direction(-1)   # zero at the top, clockwise (compass, clock)' if compass
           else 'ax.set_theta_zero_location("E"); ax.set_theta_direction(1)   # zero at the right, counterclockwise (mathematics)',
-          f'ax.bar(2*np.pi * (np.arange(nb) + 0.5) / nb, r, width=2*np.pi / nb, color="{BAR}", edgecolor="{SURFACE}", linewidth={_pt(0.8)})']
+          f'ax.bar({"2*np.pi * (edges[:-1] + wide / 2)" if edges else "2*np.pi * (np.arange(nb) + 0.5) / nb"}, r, width={"2*np.pi * wide" if edges else "2*np.pi / nb"}, color="{BAR}", edgecolor="{SURFACE}", linewidth={_pt(0.8)})']
     if with_vm:
         c += ['kappa, mu, _ = stats.vonmises.fit(theta, fscale=1)   # the fitted von Mises (maximum likelihood), as Fit von Mises',
               'g = np.linspace(0, 2*np.pi, 361)',
@@ -717,11 +765,11 @@ def _rose_code(table, column, rows, units, P, freq, alpha, where, table_name, pl
     return '\n'.join(c)
 
 
-def _scatter_code(table, y, x, rows, P, freq, where, table_name, ticks, both, title, size):
+def _scatter_code(table, y, x, rows, P, freq, where, table_name, ticks, both, title, size, units=()):
     """An angle by an X: each row a point, the angle on its circle (0 to one
     turn) with the labels of the circle; with an X of angles, both axes so
     (both: the full circle in X's units, and its labels)."""
-    c = _plot_head(table, rows, where, table_name, [y, x], freq)
+    c = _plot_head(table, rows, where, table_name, [y, x], freq, units)
     c += [_ticks_code(ticks),
           f'a = d[{J(y)}].to_numpy() % {P!r}   # the angle, 0 to one turn']
     if both:

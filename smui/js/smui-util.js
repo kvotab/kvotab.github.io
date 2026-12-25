@@ -142,6 +142,71 @@
     return `${v < 0 ? '-' : ''}${two(Math.floor(s / 3600))}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}${frac ? `.${frac}` : ''}`;
   }
 
+  /* ---- dates, and lengths of time ------------------------------------------
+     A date is a number of milliseconds since 1970 (UTC), and its column's
+     format, { kind: 'date' } or { kind: 'datetime' }, shows it as one. What a
+     report works out from such a column is a date itself (a mean, a quantile,
+     a prediction) or a length of time (a standard deviation, a difference, a
+     residual). A length has a format that only the reports use, { kind:
+     'span', unit }: so many days, hours, minutes or seconds (SM.dates.spanOf
+     says which for a column). */
+  const DAY = 86400000;
+  const SPAN_UNITS = Object.freeze({ day: [DAY, 'day', 'days'], h: [3600000, 'h', 'h'], min: [60000, 'min', 'min'], s: [1000, 's', 's'] });
+  const FIRST_DATE = -62135596800000, PAST_DATES = 253402300800000;      // the years 1 to 9999: what lies outside them is no date, and shown as the number it is
+  const isDate = (format) => !!format && (format.kind === 'date' || format.kind === 'datetime');
+  const isSpan = (format) => !!format && format.kind === 'span';
+  // A format of a report's own, { text(v) }, such as that of the places on the circle of the year.
+  const isOwn = (format) => !!format && typeof format.text === 'function';
+  // Whether a format shows a number as something else than a number.
+  const isTimely = (format) => isTime(format) || isDate(format) || isSpan(format) || isOwn(format);
+  const inDates = (v) => typeof v === 'number' && v >= FIRST_DATE && v < PAST_DATES;
+
+  // yyyy-mm-dd, or yyyy-mm-dd hh:mm:ss: as a column of dates shows its cells, and the files have them.
+  function formatDate(ms, kind = 'date') {
+    if (Number.isNaN(ms)) return '';
+    if (!inDates(ms)) return fmt(ms);
+    const d = new Date(Math.round(ms)), day = `${String(d.getUTCFullYear()).padStart(4, '0')}-${two(d.getUTCMonth() + 1)}-${two(d.getUTCDate())}`;
+    return kind === 'datetime' ? `${day} ${two(d.getUTCHours())}:${two(d.getUTCMinutes())}:${two(d.getUTCSeconds())}` : day;
+  }
+
+  /* A date with all that it has, as the files and texts made from it have it:
+     as a column of its kind shows it, and a time of day that such a column
+     leaves out too, to the millisecond (every digit of a number is written).
+     A number that is no date stays one. */
+  function dateText(v, kind = 'date') {
+    if (!inDates(v)) return String(v);
+    const at = Math.round(v), ms = ((at % 1000) + 1000) % 1000;
+    return `${formatDate(at, at % DAY ? 'datetime' : kind)}${ms ? `.${String(ms).padStart(3, '0')}` : ''}`;
+  }
+
+  /* A date among a report's numbers, such as a mean: finer than its column
+     shows its dates, the mean of 2024-03-01 and 2024-03-02 is 2024-03-01
+     12:00. A column of dates has whole minutes, one of dates and times whole
+     seconds, and with fine their thousandths. What lies before the year 1 or
+     after 9999, such as a limit of an estimate that the data hardly tell, is
+     said to. */
+  function fmtDateStat(v, { kind = 'date', fine = false } = {}) {
+    if (!Number.isFinite(v)) return fmt(v);
+    const step = kind === 'date' ? 60000 : fine ? 1 : 1000, x = step * roundEven(v / step, 0), left = ((x % 1000) + 1000) % 1000;
+    if (!inDates(v) || !inDates(x)) return v < 0 ? '< 0001-01-01' : '> 9999-12-31';
+    if (kind === 'date') return x % DAY === 0 ? formatDate(x) : formatDate(x, 'datetime').slice(0, 16);
+    return `${formatDate(x, 'datetime')}${left ? `.${String(left).padStart(3, '0').replace(/0+$/, '')}` : ''}`;
+  }
+
+  // A length of time, of so many milliseconds: 12.35 days, 1 day, −3.2 h.
+  function fmtSpan(v, { unit = 'day' } = {}, { sig = 5 } = {}) {
+    if (typeof v !== 'number' || !Number.isFinite(v)) return fmt(v);
+    const [size, one, many] = SPAN_UNITS[unit] || SPAN_UNITS.day, n = fmt(Number((v / size).toPrecision(12)), { sig });
+    return `${n} ${n === '1' || n === '−1' ? one : many}`;
+  }
+
+  /* A number of a report as its format shows it: a time, a date, a length of
+     time, or a number (opts as fmt takes them). */
+  const fmtAs = (v, format, opts) => (isTime(format) ? fmtTimeStat(v, format) : isDate(format) ? fmtDateStat(v, format) : isSpan(format) ? fmtSpan(v, format) : isOwn(format) ? format.text(v) : fmt(v, opts));
+
+  // How a column of such dates is shown: with the time of day where one of them has one (half a millisecond is the rounding of a sum).
+  const dateFormat = (values) => ({ kind: values.some((v) => Number.isFinite(v) && Math.abs(v - DAY * Math.round(v / DAY)) >= 0.5) ? 'datetime' : 'date' });
+
   /* ---- DOM, text nodes only ------------------------------------------------ */
   // An iPhone's pad of digits has no minus sign, nor an e: where a number of any kind is typed (inputmode decimal), it shows its whole keyboard.
   const SIGNLESS = /iPhone|iPod/.test((root.navigator && root.navigator.userAgent) || '');
@@ -408,7 +473,7 @@
   }
 
   SM.util = Object.freeze({
-    Emitter, fmt, fmtP, fmtPct, isTime, fmtTime, fmtTimeStat, timeFormat, timeText, el, svg, typeIcon, TYPE_LABEL, rng, uid, debounce, download, pyStr, pyNum, pyLit, pyJson, inches, escRe, escHtml, int, rgba, oneLine, q, quantileSorted,
+    Emitter, fmt, fmtP, fmtPct, isTime, fmtTime, fmtTimeStat, timeFormat, timeText, isDate, isSpan, isOwn, isTimely, formatDate, dateText, fmtDateStat, fmtSpan, fmtAs, dateFormat, SPAN_UNITS, el, svg, typeIcon, TYPE_LABEL, rng, uid, debounce, download, pyStr, pyNum, pyLit, pyJson, inches, escRe, escHtml, int, rgba, oneLine, q, quantileSorted,
     themeColors, PALETTE, colorOf, ramp, qnorm, pnorm, ranks, listClick, listKeys, shifted,
   });
 }(typeof self !== 'undefined' ? self : this));

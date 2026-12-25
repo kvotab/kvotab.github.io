@@ -68,10 +68,12 @@ def dispatch(name, payload_json, _data=None):
         out = dict(out)
         out.setdefault('warnings', seen[:12])
     # a column of dates or of times is text in the CSV the code reads: the code
-    # turns it back into the number the page computed with (util.dated_code)
+    # turns it back into the number the page computed with (util.dated_code),
+    # but for those whose text it is after (csv_text: a date stacked with texts)
     if isinstance(out, (dict, list)) and isinstance(payload.get('table'), str):
         from .util import date_columns, dated_result, time_columns
-        out = dated_result(out, date_columns(payload['table']), time_columns(payload['table']))
+        texts = set(out.pop('csv_text', None) or ()) if isinstance(out, dict) else ()
+        out = dated_result(out, [c for c in date_columns(payload['table']) if c not in texts], [c for c in time_columns(payload['table']) if c not in texts])
     return to_json(out)
 
 

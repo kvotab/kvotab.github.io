@@ -42,9 +42,10 @@ import warnings
 import numpy as np
 
 from . import data, predictive as pv
+from .predictive import tree_units
 from .profile import expose
 from .registry import api
-from .util import code_head
+from .util import code_head, is_date, show_span, span_unit
 
 SETS = pv.SETS
 CV = 'Crossvalidation'
@@ -86,7 +87,7 @@ def weighted_scaler(A, w=None):
     wt = np.ones(len(A)) if w is None else np.asarray(w, dtype=float)
     center = wt @ A / wt.sum()
     scale = np.sqrt(wt @ (A - center) ** 2 / wt.sum())
-    scale[~(scale > 1e-12)] = 1.0
+    scale[~(scale > 1e-14 * np.abs(center))] = 1.0
     return center, scale
 
 
@@ -159,6 +160,18 @@ def inner_folds(train, k, seed):
     fold = np.full(len(train), -1)
     fold[idx[np.random.default_rng(seed).permutation(len(idx))]] = np.arange(len(idx)) % k
     return fold
+
+
+def for_trees(X, y, w, train, n_levels):
+    """X and a continuous y as the trees are to read them (tree_units, of the training rows): as they are for most
+    columns. Returns them and two functions: new rows read the same way, and a prediction back in the units of y."""
+    ww = None if w is None else w[train]
+    at, size = tree_units(X[train], ww)
+    (y0,), (ys,) = ([0.0], [1.0]) if n_levels else tree_units(y[train][:, None], ww)
+
+    def read(Xn):
+        return (np.asarray(Xn, dtype=float) - at) / size
+    return read(X), y if n_levels else (y - y0) / ys, read, lambda f: f if n_levels else y0 + ys * f
 
 
 def tree_paths(model, Xq):
@@ -284,6 +297,7 @@ def fit_tree(X, y, w, train, tune, n_levels, factors, seed, max_leaves=64, min_l
     best validation measure, or with no validation rows the best 5-fold crossvalidation within the training rows.
     A leaf's rates carry a prior of one row, as JMP's do."""
     from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
+    X, y, read, back = for_trees(X, y, w, train, n_levels)
 
     def grow(rows):
         if n_levels:
@@ -320,7 +334,7 @@ def fit_tree(X, y, w, train, tune, n_levels, factors, seed, max_leaves=64, min_l
         how = f'{folds}-fold crossvalidation within the training rows'
 
     def predict(Xn):
-        return value[leaf_after(tree_paths(m, Xn), best)]
+        return back(value[leaf_after(tree_paths(m, read(Xn)), best)])
     return predict, {'text': f'{best} splits ({best + 1} leaves), chosen by {how}', 'splits': best}
 
 
@@ -330,6 +344,7 @@ def fit_forest(X, y, w, train, tune, n_levels, factors, seed, trees=100, min_lea
     rows; the forest averages the trees (a leaf's rates carry a prior of one row). With validation rows, the
     number of trees (10, 20, ..., trees) with the best validation measure."""
     from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+    X, y, read, back = for_trees(X, y, w, train, n_levels)
     p = X.shape[1]
     if n_levels:
         m = RandomForestClassifier(n_estimators=trees, criterion='entropy', max_features=max(1, int(round(math.sqrt(p)))), min_samples_leaf=min_leaf, random_state=seed, n_jobs=1)
@@ -357,7 +372,7 @@ def fit_forest(X, y, w, train, tune, n_levels, factors, seed, trees=100, min_lea
         use, how = sizes[int(np.argmin(ls))], 'the validation rows'
 
     def predict(Xn):
-        return each(Xn)[:use].mean(axis=0)
+        return back(each(read(Xn))[:use].mean(axis=0))
     return predict, {'text': f'{use} trees ({how}), {m.max_features} of {p} columns tried at each split', 'trees': use}
 
 
@@ -366,6 +381,7 @@ def fit_boosted(X, y, w, train, tune, n_levels, factors, seed, layers=50, splits
     learning rate shrinking each; no leaf under min_leaf rows. With validation rows, the number of layers with the
     best validation measure (early stopping)."""
     from sklearn.ensemble import GradientBoostingClassifier, GradientBoostingRegressor
+    X, y, read, back = for_trees(X, y, w, train, n_levels)
     kind = GradientBoostingClassifier if n_levels else GradientBoostingRegressor
     m = kind(n_estimators=layers, learning_rate=rate, max_leaf_nodes=splits + 1, max_depth=None, min_samples_leaf=min_leaf, random_state=seed)
     m.fit(X[train], y[train], sample_weight=None if w is None else w[train])
@@ -378,8 +394,8 @@ def fit_boosted(X, y, w, train, tune, n_levels, factors, seed, layers=50, splits
         m.n_estimators_ = use
 
     def predict(Xn):
-        Xn = np.asarray(Xn, dtype=float)
-        return full_proba(m.predict_proba(Xn), m.classes_, n_levels) if n_levels else m.predict(Xn)
+        Xn = read(Xn)
+        return full_proba(m.predict_proba(Xn), m.classes_, n_levels) if n_levels else back(m.predict(Xn))
     return predict, {'text': f'{use} layers ({how}), {splits} splits per tree, learning rate {rate:g}', 'layers': use}
 
 
@@ -444,7 +460,8 @@ def fit_nb(X, y, w, train, tune, n_levels, factors, seed):
         return (np.column_stack(out) if out else None), sizes
     ww = None if w is None else w[train]
     yt = np.asarray(y[train], dtype=int)
-    gnb = GaussianNB().fit(X[train][:, cont], yt, sample_weight=ww) if cont else None
+    center, scale = weighted_scaler(np.asarray(X, dtype=float)[train][:, cont], ww)   # (GaussianNB adds a share of the largest variance to every one)
+    gnb = GaussianNB().fit((X[train][:, cont] - center) / scale, yt, sample_weight=ww) if cont else None
     C, sizes = codes(X)
     cnb = CategoricalNB(alpha=1.0, min_categories=sizes).fit(C[train], yt, sample_weight=ww) if C is not None else None
     classes = (gnb or cnb).classes_
@@ -453,7 +470,7 @@ def fit_nb(X, y, w, train, tune, n_levels, factors, seed):
         Xn = np.asarray(Xn, dtype=float)
         joint = np.zeros((len(Xn), len(classes)))
         if gnb is not None:
-            joint += gnb.predict_joint_log_proba(Xn[:, cont])
+            joint += gnb.predict_joint_log_proba((Xn[:, cont] - center) / scale)
         if cnb is not None:
             joint += cnb.predict_joint_log_proba(codes(Xn)[0])
         if gnb is not None and cnb is not None:
@@ -544,6 +561,8 @@ def fit_lda(X, y, w, train, tune, n_levels, factors, seed, terms=None):
     expand = model_terms(X, factors, train, **(terms or {}))
     A = expand(X)
     wt = np.ones(len(y)) if w is None else np.asarray(w, dtype=float)
+    center, scale = weighted_scaler(A[train], wt[train])   # (in units of their own: the inverse leaves out what is small beside the largest)
+    A = (A - center) / scale
     At, yt, wtt = A[train], np.asarray(y[train], dtype=int), wt[train]
     classes = np.unique(yt)
     means = np.array([np.average(At[yt == c], axis=0, weights=wtt[yt == c]) for c in classes])
@@ -552,7 +571,7 @@ def fit_lda(X, y, w, train, tune, n_levels, factors, seed, terms=None):
     Si = pinvh((R * wtt[:, None]).T @ R / max(wtt.sum() - len(classes), 1e-12))
 
     def predict(Xn):
-        An = expand(Xn)
+        An = (expand(Xn) - center) / scale
         d = np.stack([np.log(prior[k]) - 0.5 * np.einsum('ij,jk,ik->i', An - means[k], Si, An - means[k]) for k in range(len(classes))], axis=1)
         d -= d.max(axis=1, keepdims=True)
         p = np.exp(d)
@@ -569,14 +588,14 @@ def fit_linear(X, y, w, train, tune, n_levels, factors, seed, ordinal=False, ter
     A = expand(X)
     what = 'the main effects' + (' and two-way interactions' if (terms or {}).get('interactions') else '') + (' and squares' if (terms or {}).get('quadratic') else '')
     ww = None if w is None else w[train]
-    if not n_levels:
-        from sklearn.linear_model import LinearRegression
-        m = LinearRegression().fit(A[train], y[train], sample_weight=ww)
-        return (lambda Xn: m.predict(expand(Xn))), {'text': f'{what}, {A.shape[1]} terms and an intercept'}
     if ordinal:
         prob = ordinal_logit(A[train], y[train], ww, n_levels)
         return (lambda Xn: prob(expand(Xn))), {'text': f'cumulative logit on {what}, {A.shape[1]} terms'}
     center, scale = weighted_scaler(A[train], ww)
+    if not n_levels:
+        from sklearn.linear_model import LinearRegression
+        m = LinearRegression().fit((A[train] - center) / scale, y[train], sample_weight=ww)
+        return (lambda Xn: m.predict((expand(Xn) - center) / scale)), {'text': f'{what}, {A.shape[1]} terms and an intercept'}
     m = fit_quietly(no_penalty_logistic(), (A[train] - center) / scale, y[train], sample_weight=ww)
     return (lambda Xn: full_proba(m.predict_proba((expand(Xn) - center) / scale), m.classes_, n_levels)), {'text': f'multinomial logit on {what}, {A.shape[1]} terms'}
 
@@ -584,8 +603,9 @@ def fit_linear(X, y, w, train, tune, n_levels, factors, seed, ordinal=False, ter
 def fit_penreg(X, y, w, train, tune, n_levels, factors, seed, l1_ratio=1.0, n_lambda=100, terms=None):
     """Penalized Regression: the lasso (l1_ratio 1) or elastic net penalty path on the centred and scaled
     main effects; the penalty with the best validation measure, or with no validation rows the smallest AICc. A
-    normal response by coordinate descent (enet_path), a categorical one by logistic regression (saga, 30 penalties
-    from the one that zeroes every coefficient). terms: the Two Way Interactions and Quadratic options."""
+    normal response, in units of its standard deviation as glmnet takes it, by coordinate descent (enet_path), a
+    categorical one by logistic regression (saga, 30 penalties from the one that zeroes every coefficient). terms:
+    the Two Way Interactions and Quadratic options."""
     expand = model_terms(X, factors, train, **(terms or {}))
     A = expand(X)
     wt = np.ones(len(y)) if w is None else np.asarray(w, dtype=float)
@@ -599,9 +619,10 @@ def fit_penreg(X, y, w, train, tune, n_levels, factors, seed, l1_ratio=1.0, n_la
     if not n_levels:
         from sklearn.linear_model import enet_path
         sw = wt[train] / wt[train].mean()
-        ym = float(np.average(y[train], weights=sw))
+        (ym,), (ys,) = weighted_scaler(y[train][:, None], sw)
         r = np.sqrt(sw)
-        lambdas, coefs, _ = enet_path(Z[train] * r[:, None], (y[train] - ym) * r, l1_ratio=l1_ratio, n_alphas=n_lambda, eps=1e-3, tol=1e-8, max_iter=10000)
+        lambdas, coefs, _ = enet_path(Z[train] * r[:, None], (y[train] - ym) / ys * r, l1_ratio=l1_ratio, n_alphas=n_lambda, eps=1e-3, tol=1e-8, max_iter=10000)
+        lambdas, coefs = ys * lambdas, ys * coefs      # in the units of y
         fits = ym + Z @ coefs
         if has_tune:
             crit = [loss(y[tune], fits[tune, j], None if w is None else w[tune], 0) for j in range(len(lambdas))]
@@ -613,7 +634,7 @@ def fit_penreg(X, y, w, train, tune, n_levels, factors, seed, l1_ratio=1.0, n_la
 
         def predict(Xn):
             return ym + ((expand(Xn) - center) / scale) @ b
-        lam = lambdas[j]
+        lam = float(lambdas[j])
     else:
         from sklearn.linear_model import LogisticRegression
         from sklearn.svm import l1_min_c
@@ -637,7 +658,7 @@ def fit_penreg(X, y, w, train, tune, n_levels, factors, seed, l1_ratio=1.0, n_la
             return full_proba(logit_proba((expand(Xn) - center) / scale, b, b0), classes, n_levels)
         lam = 1 / Cs[j]
     kind = 'lasso' if l1_ratio == 1 else f'elastic net (alpha {l1_ratio:g})'
-    return predict, {'text': f'{kind}, {int(np.count_nonzero(b))} of {b.size} estimates nonzero, penalty {lam:.4g} ({"the validation rows" if has_tune else "AICc"})'}
+    return predict, {'text': f'{kind}, {int(np.count_nonzero(b))} of {b.size} estimates nonzero, penalty {lam:.4g} ({"the validation rows" if has_tune else "AICc"})', 'lambda': lam}
 
 
 def fit_stepwise(X, y, w, train, tune, n_levels, factors, seed, ordinal=False):
@@ -649,14 +670,18 @@ def fit_stepwise(X, y, w, train, tune, n_levels, factors, seed, ordinal=False):
     names = [f['name'] for f in factors]
     N = wt[train].sum()
     ww = None if w is None else w[train]
+    center, scale = weighted_scaler(np.asarray(X, dtype=float)[train], wt[train])
+
+    def read(Xn, cols):
+        return ((np.asarray(Xn, dtype=float) - center) / scale)[:, cols]
 
     def model(cols):
-        A = np.asarray(X, dtype=float)[:, cols]
+        A = read(X, cols)
         if not n_levels:
             D = np.column_stack([np.ones(int(train.sum())), A[train]])
             r = np.sqrt(wt[train])
             beta = np.linalg.lstsq(D * r[:, None], y[train] * r, rcond=None)[0]
-            f = (lambda Xn: beta[0] + np.asarray(Xn, dtype=float)[:, cols] @ beta[1:])
+            f = (lambda Xn: beta[0] + read(Xn, cols) @ beta[1:])
             sse = float(wt[train] @ (y[train] - f(X[train])) ** 2)
             return f, N * (math.log(2 * math.pi * sse / N) + 1) if sse > 0 else -np.inf, len(cols) + 2
         yt = np.asarray(y[train], dtype=int)
@@ -667,12 +692,11 @@ def fit_stepwise(X, y, w, train, tune, n_levels, factors, seed, ordinal=False):
             k = K - 1
         elif ordinal:
             prob = ordinal_logit(A[train], yt, ww, n_levels)
-            f = (lambda Xn: prob(np.asarray(Xn, dtype=float)[:, cols]))
+            f = (lambda Xn: prob(read(Xn, cols)))
             k = len(cols) + K - 1
         else:
-            center, scale = weighted_scaler(A[train], ww)
-            m = fit_quietly(no_penalty_logistic(), (A[train] - center) / scale, yt, sample_weight=ww)
-            f = (lambda Xn: full_proba(m.predict_proba((np.asarray(Xn, dtype=float)[:, cols] - center) / scale), m.classes_, n_levels))
+            m = fit_quietly(no_penalty_logistic(), A[train], yt, sample_weight=ww)
+            f = (lambda Xn: full_proba(m.predict_proba(read(Xn, cols)), m.classes_, n_levels))
             k = (K - 1) * (len(cols) + 1)
         return f, 2 * loss(y[train], f(X[train]), ww, n_levels), k
     chosen, left = [], [i for i, g in enumerate(groups) if g]
@@ -777,8 +801,9 @@ def fit_xgboost(X, y, w, train, tune, n_levels, factors, seed, rounds=100, depth
     of 0.3, up to 100 rounds (xgboost's defaults); with validation rows the number of rounds with the best
     validation measure, else every round."""
     import xgboost as xgb
+    X, y, read, back = for_trees(X, y, w, train, n_levels)
     ww = None if w is None else w[train]
-    Xt = np.asarray(X, dtype=float)[train]
+    Xt = X[train]
     if n_levels:
         classes = np.unique(y[train]).astype(int)
         m = xgb.XGBClassifier(n_estimators=rounds, max_depth=depth, learning_rate=rate, n_jobs=1, random_state=seed)
@@ -799,7 +824,7 @@ def fit_xgboost(X, y, w, train, tune, n_levels, factors, seed, rounds=100, depth
         use, how = int(np.argmin(ls)) + 1, 'the validation rows'
 
     def predict(Xn):
-        return at(Xn, use)
+        return back(at(read(Xn), use))
     return predict, {'text': f'{use} rounds ({how}), depth {depth}, learning rate {rate:g}', 'rounds': use}
 
 
@@ -808,8 +833,9 @@ def fit_lightgbm(X, y, w, train, tune, n_levels, factors, seed, rounds=100, leav
     at least 20 rows in a leaf, learning rate 0.1, up to 100 rounds (LightGBM's defaults); with validation rows the
     number of rounds with the best validation measure, else every round."""
     import lightgbm as lgb
+    X, y, read, back = for_trees(X, y, w, train, n_levels)
     ww = None if w is None else w[train]
-    Xt = np.asarray(X, dtype=float)[train]
+    Xt = X[train]
     opts = dict(n_estimators=rounds, num_leaves=leaves, learning_rate=rate, min_child_samples=min_leaf, n_jobs=1, random_state=seed,
                 verbose=-1, deterministic=True, force_row_wise=True)
     quiet = 'X does not have valid feature names'     # lightgbm names numpy's columns itself, which scikit-learn 1.8 takes for a mismatch
@@ -835,7 +861,7 @@ def fit_lightgbm(X, y, w, train, tune, n_levels, factors, seed, rounds=100, leav
         use, how = int(np.argmin(ls)) + 1, 'the validation rows'
 
     def predict(Xn):
-        return at(Xn, use)
+        return back(at(read(Xn), use))
     return predict, {'text': f'{use} rounds ({how}), at most {leaves} leaves of {min_leaf} rows or more, learning rate {rate:g}', 'rounds': use}
 
 
@@ -845,7 +871,8 @@ FITTERS = {'tree': fit_tree, 'forest': fit_forest, 'boosted': fit_boosted, 'xgbo
 EXTRA = {'enet': {'l1_ratio': 0.9}}
 # the helpers each fitter's shown code needs, beyond the common ones
 COMMON = [weighted_scaler, level_shares, loss, full_proba]
-NEEDS = {'tree': [smooth_counts, inner_folds, tree_paths, leaf_after], 'forest': [smooth_counts], 'boosted': [], 'xgboost': [], 'lightgbm': [], 'knn': [smooth_counts], 'nb': [],
+TREES = [tree_units, for_trees]
+NEEDS = {'tree': [smooth_counts, inner_folds, *TREES, tree_paths, leaf_after], 'forest': [smooth_counts, *TREES], 'boosted': TREES, 'xgboost': TREES, 'lightgbm': TREES, 'knn': [smooth_counts], 'nb': [],
          'neural': [], 'svm': [platt], 'lda': [linear_columns, model_terms], 'linear': [linear_columns, model_terms, ordinal_logit, no_penalty_logistic, fit_quietly],
          'lasso': [linear_columns, model_terms, logit_proba], 'enet': [linear_columns, model_terms, logit_proba], 'ridge': [linear_columns, model_terms, logit_proba, inner_folds],
          'stepwise': [level_shares, ordinal_logit, no_penalty_logistic, fit_quietly]}
@@ -1034,6 +1061,14 @@ def _model(table, rows, s, key):
     return pv.cached('manymodels-model', table, rows, {**s, 'method': key}, build, keep=64)
 
 
+def _told(P, info):
+    """A method's line about what it chose; the penalty on a response of dates as the length of time it is."""
+    text, lam = info['text'], info.get('lambda')
+    if lam is None or P.kind == 'categorical' or not is_date(P.table, P.y):
+        return text
+    return text.replace(f'penalty {lam:.4g}', f'penalty {show_span(lam, span_unit(P.table, P.y))}')
+
+
 def _crossvalidated(table, rows, s, key, repeats):
     """K-fold crossvalidation of one method: the held-out measures of every fold, and each row's out-of-fold
     prediction from the first repeat."""
@@ -1139,7 +1174,7 @@ def fit(table, y, x, rows=None, weight=None, freq=None, validation=None, portion
             _warn(r['label'], M['warnings'])
             f = np.asarray(M['predict'](P.X), dtype=float)
             fitted[key] = f
-            r.update({'measures': {m['set']: m for m in pv.measures(P, f)}, 'info': M['info']['text'], 'seconds': M['seconds']})
+            r.update({'measures': {m['set']: m for m in pv.measures(P, f)}, 'info': _told(P, M['info']), 'seconds': M['seconds']})
         except Exception as e:  # a method that cannot fit these data: say so, keep the others
             r['error'] = f'{type(e).__name__}: {e}'
         _tick()

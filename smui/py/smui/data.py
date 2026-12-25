@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 
 from .registry import api
+from .util import shown
 
 TABLES = {}
 
@@ -86,8 +87,8 @@ def value_labels(tid, name):
 
 
 def level_label(tid, name, value, default=None):
-    """A level as the page shows it: its value label, or default (the value
-    as text when default is None)."""
+    """A level as the page shows it: its value label, a date or a time as its
+    cells show it, or default (the value as text when default is None)."""
     labels = value_labels(tid, name)
     key = value
     if meta(tid, name).get('dataType') == 'numeric':
@@ -97,6 +98,9 @@ def level_label(tid, name, value, default=None):
             key = value
     if key in labels:
         return labels[key]
+    show = shown(tid, name, stat=False)
+    if show is not None and isinstance(key, float) and np.isfinite(key):
+        return show(key)
     if default is not None:
         return default
     if isinstance(key, float) and key.is_integer():

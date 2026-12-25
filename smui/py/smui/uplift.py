@@ -303,13 +303,13 @@ class UpliftTree(Tree):
             out.append(d)
         return out
 
-    def text(self):
+    def text(self, mean='{:.6g}'.format, apart='{:.6g}'.format):
         """The tree as lines: each node's condition, each group's count and mean (the control first), the uplift,
-        and its split's LogWorth."""
+        and its split's LogWorth. mean, apart: what writes a mean and the uplift."""
         lines = []
         for nd in self.nodes():
-            what = (f'Count {num_text(nd.count)}  control {num_text(nd.Ng[0])} rows, mean {nd.mg[0]:.6g}  treatment {num_text(nd.Ng[1])} rows, '
-                    f'mean {nd.mg[1]:.6g}  Trt Diff {nd.diff:.6g}')
+            what = (f'Count {num_text(nd.count)}  control {num_text(nd.Ng[0])} rows, mean {mean(nd.mg[0])}  treatment {num_text(nd.Ng[1])} rows, '
+                    f'mean {mean(nd.mg[1])}  Trt Diff {apart(nd.diff)}')
             split = f'  | split by {self.cols[nd.cand["j"]].name}, LogWorth {nd.cand["logworth"]:.4f}' if nd.children else ''
             lines.append(f'{"  " * len(nd.path)}{nd.label}  {what}{split}')
         return '\n'.join(lines)
@@ -350,7 +350,7 @@ import json  # noqa: E402
 
 from . import data, partition, predictive  # noqa: E402
 from .registry import api  # noqa: E402
-from .util import engine_text, formula_num, formula_ref, one_line  # noqa: E402
+from .util import engine_text, formula_num, formula_ref, formula_value, one_line  # noqa: E402
 
 SEP = partition.SEP
 
@@ -530,8 +530,9 @@ def _fit_lines(P, U, t, sp, ms, group):
 
 
 def _script(P, U, t, sp, ms, group, table_name, rows):
+    clock, mean = partition.mean_code(P, not U['binary'])
     tail = _fit_lines(P, U, t, sp, ms, group) + [
-        'print(tree.text())',
+        *clock, f'print(tree.text({mean[2:]}))',
         'for k, r2 in tree.rsquares(tree.fitted()).items():',
         "    print(['Training', 'Validation', 'Test'][k], 'RSquare', round(r2, 6))"]
     return SEP.join(['\n'.join(_head_lines(P, U, table_name, rows, sp['freq'])), partition.engine_source(), engine_source(), '\n'.join(tail)])
@@ -610,13 +611,14 @@ def _model_tail(P, U, plot):
     return '\n'.join(L)
 
 
-def draw_uplift_tree(nodes, groups, binary=False, stats=True, count=True, title='Uplift tree', mean=None):
+def draw_uplift_tree(nodes, groups, binary=False, stats=True, count=True, title='Uplift tree', mean=None, apart=None):
     """The uplift tree as the report draws it (smui-p-uplift.js), with matplotlib: a box per node, the parents
     above their children and the leaves side by side from the left, joined by elbow lines. A box shows the
     node's condition, a line per group (the treatment's first): its mean (or rate) and count; and the t Ratio,
     the Trt Diff (the uplift) and the split's LogWorth. groups: the treatment's and the control's names. The
     sizes are the page's, in pixels at 100 an inch; stats and count are its Show Split Stats and Show Split
-    Count. mean: what writes a mean or an uplift, for a response of times of day (else a number of 6 digits)."""
+    Count. mean, apart: what writes a mean, and an uplift, for a response of times or dates (else a number of
+    6 digits)."""
     import math
     import matplotlib.pyplot as plt
     from matplotlib.patches import Rectangle
@@ -643,11 +645,11 @@ def draw_uplift_tree(nodes, groups, binary=False, stats=True, count=True, title=
                 s = s.rstrip('0').rstrip('.')
         return '−' + s[1:] if s.startswith('-') else s
 
-    def val(v):
+    def val(v, says=mean):
         """A mean, a rate or an uplift as the box writes it: 4 decimals for a rate, else 6 digits."""
         if v is None or v != v:
             return '.'
-        return f'{v:.4f}'.replace('-', '−') if binary else mean(v) if mean else fmt(v, 6)
+        return f'{v:.4f}'.replace('-', '−') if binary else says(v) if says else fmt(v, 6)
 
     def clip(s, px, cw=6.4):
         n = max(3, int(px // cw))
@@ -716,7 +718,7 @@ def draw_uplift_tree(nodes, groups, binary=False, stats=True, count=True, title=
             if count:
                 ax.text(x_cnt, yy, fmt(nd['counts'][g]), fontsize=10.5 * pt, color=ink, ha='right')
             yy += ROW
-        rows = ([('t Ratio', fmt(nd['t'], 4))] if stats else []) + [('Trt Diff', val(nd['diff']))]
+        rows = ([('t Ratio', fmt(nd['t'], 4))] if stats else []) + [('Trt Diff', val(nd['diff'], apart))]
         if stats and nd['split']:
             rows.append(('LogWorth', fmt(nd['split']['logworth'], 6)))
         for k, v in rows:
@@ -916,7 +918,7 @@ def formula(table, rows=None, **kw):
     inf = P.missing == 'informative'
     diff = partition.tree_formula(t, P, lambda nd: formula_num(nd.diff), inf)
     tref = formula_ref(U['treatment'])
-    is_treat = f'{tref} == {partition._level_lit(U["treat_value"])}'
+    is_treat = f'{tref} == {formula_value(P.table, U["treatment"], U["treat_value"])}'
     pred = partition.tree_formula(t, P, lambda nd: f'If({is_treat}, {formula_num(nd.mg[1])}, {formula_num(nd.mg[0])})', inf, guard=[U['treatment']])
     out = {'difference': {'name': f'Difference {P.y}', 'expr': diff}, 'binary': U['binary']}
     if U['binary']:

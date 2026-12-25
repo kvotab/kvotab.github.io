@@ -188,7 +188,7 @@
     let res;
     try { res = await ctx.call('embedding.fit', base); } finally { off(); status.parentElement?.remove(); }
     if (res.error) { ctx.container.append(ctx.warn(res.error)); return; }
-    ctx.container.append(ctx.note(`${fmt(res.n)} rows over ${res.columns.length} column${res.columns.length === 1 ? '' : 's'}${res.standardize ? ', each standardized' : ''}; perplexity ${fmt(res.perplexity)}, ${fmt(res.iterations)} iterations, ${res.init === 'pca' ? 'the PCA start' : `a random start from the seed ${res.seed}`}.${res.notes.length ? ` ${res.notes.join(' ')}` : ''}`));
+    ctx.container.append(ctx.note(`${fmt(res.n)} rows over ${res.columns.length} column${res.columns.length === 1 ? '' : 's'}${res.standardize ? ', each standardized' : res.days ? ', dates counted in days' : ''}; perplexity ${fmt(res.perplexity)}, ${fmt(res.iterations)} iterations, ${res.init === 'pca' ? 'the PCA start' : `a random start from the seed ${res.seed}`}.${res.notes.length ? ` ${res.notes.join(' ')}` : ''}`));
     mapOutline(ctx, res);
     if (ctx.opt('details', true)) detailsOutline(ctx, res);
   }
@@ -410,7 +410,7 @@
     { key: 'init', label: 'Initialization', type: 'select', value: 'pca', choices: [['pca', 'PCA'], ['random', 'Random']],
       help: 'Where the points start: PCA (the default), the rows on their first principal components scaled small, the same start for every seed; or Random, drawn from the seed, so that another seed gives another map (structure that stays is real).' },
     { key: 'standardize', label: 'Standardize Columns', type: 'check', value: true,
-      help: 'On (the default): each column to mean 0 and standard deviation 1 before the distances are taken, so that no column dominates by its units. Off: the columns as they are, for columns on one scale.' },
+      help: 'On (the default): each column to mean 0 and standard deviation 1 before the distances are taken, so that no column dominates by its units. Off: the columns as they are (dates in days), for columns on one scale.' },
     { key: 'seed', label: 'Random Seed', type: 'text', value: '', hint: 'empty: a seed drawn now and kept with the report',
       help: 'The seed of the random start: kept with the report, so that Redo, a project and the Python code give the same map. The PCA start is not random: with it scikit-learn gives the same map for every seed. Empty: a seed drawn at the first run.' },
   ];

@@ -42,7 +42,7 @@ from scipy.stats import qmc
 
 from . import data
 from .registry import api
-from .util import code_head, col, keep_lines, lit, one_line, table as rtable
+from .util import code_head, col, keep_lines, level_fn, level_lines, lit, one_line, shown, table as rtable
 
 # ---------------------------------------------------------------------------
 # Common pieces
@@ -1085,10 +1085,11 @@ def evaluate(table, factors, rows=None, model='main', alpha=0.05, rmse=1.0, coef
         return str(v)
     for name in factors:
         s = df[name]
+        lab_ = shown(table, name, stat=False) or lab      # a date or a time as its cells show it
         if hasattr(s, 'cat'):
-            lv = [lab(v) for v in s.cat.remove_unused_categories().cat.categories]
+            lv = [lab_(v) for v in s.cat.remove_unused_categories().cat.categories]
             fs.append({'name': name, 'kind': 'categorical', 'levels': lv})
-            df[name] = s.astype(object).map(lab)
+            df[name] = s.astype(object).map(lab_)
         else:
             lo, hi = (coding.get(name) or [float(s.min()), float(s.max())])[:2]
             if not float(hi) > float(lo):
@@ -1281,8 +1282,10 @@ class _EvalCode:
             for f in cat:
                 L.append(f'    {J(f["name"])}: {J(f["levels"])},')
             L.append('}')
+            dated = [f['name'] for f in cat if shown(self.table, f['name'], stat=False)]
             L += ['label = lambda v: str(int(v)) if isinstance(v, (int, float, np.number)) and float(v).is_integer() else str(v)   # a level as text: 12.0 as 12',
-                  'for f in levels:', '    d[f] = d[f].map(label)']
+                  *level_lines(self.table, dated),
+                  'for f in levels:', '    d[f] = d[f].map(' + (f'{{{", ".join(f"{J(n)}: {level_fn(self.table, n)}" for n in dated)}}}.get(f, label))' if dated else 'label)')]
         else:
             L.append('levels = {}')
         L += ['',

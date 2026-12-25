@@ -31,7 +31,9 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, qnorm } = SM.util;
-  const { lineTrace, extent, withCode } = SM.report;
+  const { lineTrace, extent, withCode, daysNote } = SM.report;
+  // what the estimates say of the regressors that are dates, those of the count part and of the zero part
+  const perDay = (ctx, zero) => daysNote([...ctx.roles('x'), ...(zero ? ctx.roles('zx') : [])].filter((c) => !c.isCategorical));
 
   const MODELS = [['poisson', 'Poisson'], ['nb2', 'Negative Binomial (NB2)'], ['nb1', 'Negative Binomial (NB1)'], ['gp', 'Generalized Poisson'],
     ['zip', 'Zero-Inflated Poisson'], ['zinb', 'Zero-Inflated Negative Binomial'], ['zigp', 'Zero-Inflated Generalized Poisson'],
@@ -323,7 +325,8 @@
     if (ZERO[key] === 'zi') notes.push('JMP Pro\'s Generalized Regression has a single, constant Zero Inflation probability; here the inflation part has effects of its own (with Intercept only its π = 1/(1 + e^−Intercept) is JMP\'s).');
     notes.push('Nominal factors are effect coded as in JMP (the last level is minus the sum of the others). Confidence limits are Wald limits, from the inverse Hessian (statsmodels\' cov_params); JMP\'s Generalized Linear Model gives profile-likelihood limits by default.');
     if (f.estimates.alpha && ['nb2', 'nb1', 'zinb', 'hnb'].includes(key)) notes.push('α = 0 lies on the boundary of the negative binomial: its test is the likelihood ratio test in Model Comparison, not a z test.');
-    for (const n of notes) ob.add(ctx.note(n));
+    notes.push(perDay(ctx, e.zero));
+    for (const n of notes.filter(Boolean)) ob.add(ctx.note(n));
   }
 
   function ratioTables(ctx, ob, R, part, alphaLv) {
@@ -346,7 +349,7 @@
     const lv = `${fmt(100 * (1 - ctx.alpha))}%`;
     ratioTables(ctx, ob, f.ratios.count, 'Count part', lv);
     if (f.ratios.zero) ratioTables(ctx, ob, f.ratios.zero, ZERO[key] === 'zi' ? 'Zero inflation' : 'Zero hurdle', lv);
-    const notes = ['A rate ratio is the factor by which the mean count of the count part changes: per unit of a continuous term (and over its range), or from one level of a nominal factor to another.'];
+    const notes = ['A rate ratio is the factor by which the mean count of the count part changes: per unit of a continuous term (and over its range), or from one level of a nominal factor to another.', perDay(ctx, f.ratios.zero)].filter(Boolean);
     if (ZERO[key] === 'zi') notes.push('The zero-inflation part has odds ratios: of a structural zero.');
     if (ZERO[key] === 'hurdle') notes.push('The zero hurdle\'s ratios multiply the rate λ₀ of its censored Poisson, P(Y > 0) = 1 − exp(−λ₀).');
     for (const n of notes) ob.add(ctx.note(n));

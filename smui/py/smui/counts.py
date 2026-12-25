@@ -92,6 +92,7 @@ VARIANCE = {'poisson': 'Var(Y) = μ', 'nb2': 'Var(Y) = μ + αμ²', 'nb1': 'Var
 # ---------------------------------------------------------------------------
 
 _CACHE = OrderedDict()
+_OWN = set()               # the analyses (_prep's keys) in which a search failed in the table's units: their models are fitted in units of the designs' own
 _KEEP = 60
 
 
@@ -201,10 +202,11 @@ def _prep(tid, rows, spec):
     X = _design(d)
     Z = X if same else _design(dz)
     for M, part in ((X, 'count'), (Z, 'zero')):
-        if M.shape[1] and np.linalg.matrix_rank(M.to_numpy(float)) < M.shape[1]:
+        if M.shape[1] and models.rank(M.to_numpy(float)) < M.shape[1]:
             raise ValueError(f'the {part} part of the model is singular: its effects are collinear (or a factor has a level with no rows); remove an effect')
     rep = np.repeat(np.arange(len(idx)), f) if f is not None else None
-    P = {'tid': tid, 'rows': rows, 'spec': spec, 'd': d, 'dz': dz, 'same': same, 'X': X, 'Z': Z, 'idx': idx, 'y': yv,
+    own = key in _OWN or any(models.own_units(M.to_numpy(float) if rep is None else M.to_numpy(float)[rep]) is not None for M in (X, Z))
+    P = {'tid': tid, 'rows': rows, 'spec': spec, 'd': d, 'dz': dz, 'same': same, 'X': X, 'Z': Z, 'idx': idx, 'y': yv, 'own': own,
          'expo': expo, 'off': off, 'f': f, 'rep': rep, 'n': float(np.sum(f)) if f is not None else float(len(yv)),
          'effects': effects, 'zeffects': zeffects, 'key': key}
     return _cache_put(key, P)
@@ -438,6 +440,17 @@ STEPS = {'newton': {'method': 'newton', 'maxiter': 100}, 'bfgs': {'method': 'bfg
          'nm': {'method': 'nm', 'maxiter': 20000}, 'polish': {'method': 'newton', 'maxiter': 50}}
 
 
+NEAR_0 = 1e-5
+
+
+def _newton_safe(mod, params):
+    """Newton's method steps in alpha itself, BFGS over its logarithm: from an alpha this near 0, where the second
+    derivatives of statsmodels' NegativeBinomial are rounding noise, it steps to one below 0, and there their
+    trigamma of -1/alpha takes scipy hours."""
+    from statsmodels.discrete.discrete_model import NegativeBinomial
+    return not isinstance(mod, NegativeBinomial) or float(np.asarray(params)[-1]) > NEAR_0
+
+
 def _run(mod, start, plan):
     """The steps of a plan, each from where the last one ended; the warnings
     of the last step."""
@@ -469,7 +482,7 @@ def _fit_plans(mod, start, plans, alpha_pos=False):
         if e is not None or not _finite_fit(r, alpha_pos) or float(r.llf) < l0 - 1e-7 * max(1.0, abs(l0)):
             continue
         if _converged(r):
-            if plan[-1] in ('bfgs', 'nm'):
+            if plan[-1] in ('bfgs', 'nm') and _newton_safe(mod, r.params):
                 r2, w2, e2 = _run(mod, np.asarray(r.params, float), ['polish'])
                 if e2 is None and _finite_fit(r2, alpha_pos) and _converged(r2) and float(r2.llf) >= float(r.llf) - 1e-9:
                     p1, p2 = np.asarray(r.params, float), np.asarray(r2.params, float)
@@ -553,7 +566,31 @@ def _starts(base_params, alpha_hint, const):
     return out
 
 
-def _fit_core(key, y, X, Z, kw, start=None, hints=None):
+def _back(key, k, TX, TZ):
+    """The matrix that takes the k parameters of a model fitted to the
+    designs X TX and Z TZ to those on X and Z (_parts has their order)."""
+    from scipy.linalg import block_diag
+    T = [TZ, TX] if key in ZERO else [TX]
+    return block_diag(*T, np.eye(k - sum(len(t) for t in T)))
+
+
+def _fit_core(key, y, X, Z, kw, own, start=None, hints=None):
+    """_search in the designs as they are, or in units of their own (own:
+    where statsmodels' searches need them, models.own_units, or have failed
+    without them): params and cov are then taken back, and 'own' holds the
+    fit's own, with the matrix that does it. The hints are of fits to the
+    same designs, so in the same units."""
+    if not own:
+        return _search(key, y, X, Z, kw, start, hints)
+    TX, TZ = models.own_basis(X), models.own_basis(Z)
+    s0 = None if start is None else np.linalg.solve(_back(key, len(start), TX, TZ), np.asarray(start, dtype=float))
+    out = _search(key, y, X @ TX, Z @ TZ, kw, s0, hints)
+    b, V, A = out['params'], out['cov'], _back(key, len(out['params']), TX, TZ)
+    out.update(params=A @ b, cov=A @ V @ A.T, own=(b, V, A))
+    return out
+
+
+def _search(key, y, X, Z, kw, start=None, hints=None):
     """Fit one model to arrays; the result as a plain dict. start: starting
     values from the full model (the reduced fits of the effect tests).
     hints (from _get): 'base', the fit of the model this one contains at
@@ -753,7 +790,24 @@ def _get(tid, rows, spec, key):
             hints['base'] = {'res': o['res'], 'params': np.asarray(o['res'].params, float), 'llf': o['llf'], 'plan': o['plan'], 'warnings': o['warnings']}
         elif o['boundary'] is None and 'alpha' in o['parts']:
             hints['alpha'] = float(o['params'][o['parts']['alpha']][0])
-    m = _fit_core(key, y, X, Z, kw, None, hints)
+    m = _fit_core(key, y, X, Z, kw, P['own'], None, hints)
+    if not m['converged'] and not P['own'] and not P.get('settled'):
+        # in units of the designs' own the search does better; every model of the analysis then goes in them, as the code shows them together
+        kept = {k: v for k, v in _CACHE.items() if v.get('P') is P}
+        for k in kept:
+            del _CACHE[k]
+        P['own'] = True
+        try:
+            better = _get(tid, rows, spec, key)
+        except Exception:  # noqa: BLE001 - then the first fit stands
+            better = None
+        if better is not None and better['converged'] and better['llf'] >= m['llf'] - 1e-6:
+            _OWN.add(P['key'])
+            return better
+        for k in [k for k, v in _CACHE.items() if v.get('P') is P]:
+            del _CACHE[k]
+        P.update(own=False, settled=True)      # (it does no better: a separation, say)
+        _CACHE.update(kept)
     m['key'] = ck
     m['P'] = P
     _rows_part(m, P)
@@ -895,11 +949,11 @@ def _ratios(d, M, names, b, V, alpha, kind):
             j = cols[0]
             bj = float(b[j])
             sj = math.sqrt(max(V[j, j], 0)) if ok else float('nan')
-            x = d.df[a].to_numpy(float)
-            span = float(np.max(x) - np.min(x))
+            x, own = d.df[a].to_numpy(float), models.counted(d, a)       # (a date counts in days)
+            width, span = float(np.max(x) - np.min(x)), float(np.max(own) - np.min(own))
             unit.append({'term': nm, 'ratio': _exp(bj), 'lower': _exp(bj - z * sj), 'upper': _exp(bj + z * sj),
                          'p': float(stats.chi2.sf((bj / sj) ** 2, 1)) if sj > 0 else None,
-                         'range': _exp(bj * span), 'range_lower': _exp((bj - z * sj) * span), 'range_upper': _exp((bj + z * sj) * span), 'span': span})
+                         'range': _exp(bj * span), 'range_lower': _exp((bj - z * sj) * span), 'range_upper': _exp((bj + z * sj) * span), 'span': width})
         else:
             lv = d.levels[a]
             L = _design_rows(d, di, [{nm: v} for v in lv])
@@ -910,7 +964,7 @@ def _ratios(d, M, names, b, V, alpha, kind):
                     dl = L[i1] - L[i2]
                     est = float(dl @ b)
                     se = math.sqrt(max(float(dl @ V @ dl), 0)) if ok else float('nan')
-                    levels.append({'term': nm, 'level1': level_label(lv[i1]), 'level2': level_label(lv[i2]), 'ratio': _exp(est),
+                    levels.append({'term': nm, 'level1': d.level_text(a, lv[i1]), 'level2': d.level_text(a, lv[i2]), 'ratio': _exp(est),
                                    'lower': _exp(est - z * se), 'upper': _exp(est + z * se),
                                    'p': float(stats.chi2.sf((est / se) ** 2, 1)) if se > 0 else None})
     return {'kind': kind, 'unit': unit, 'levels': levels, 'skipped': skipped}
@@ -1062,7 +1116,7 @@ def _factors(P):
                 seen.add(nm)
                 a = des.alias[nm]
                 if a in des.categorical:
-                    out.append({'name': nm, 'type': 'categorical', 'levels': list(des.levels[a]), 'labels': [level_label(v) for v in des.levels[a]]})
+                    out.append({'name': nm, 'type': 'categorical', 'levels': list(des.levels[a]), 'labels': [des.level_text(a, v) for v in des.levels[a]]})
                 else:
                     xv = des.df[a].to_numpy(float)
                     out.append({'name': nm, 'type': 'continuous', 'min': float(np.min(xv)), 'max': float(np.max(xv)), 'mean': float(np.mean(xv))})
@@ -1089,7 +1143,7 @@ def _notes(m, P, model, out):
                     '(an inflation probability near 0 or 1, α near 0) or not identified by these data.')
     b = m['params']
     if 'zero' in m['parts']:
-        g = b[m['parts']['zero']]
+        g = np.linalg.solve(models.own_basis(P['Z']), b[m['parts']['zero']])      # (the intercept at 0 of a year or a date is far away by itself)
         big = np.abs(g) > 12
         if big.any():
             warn.append('The zero part has estimates beyond ±12 on its link scale: a level or a range where every count is zero (or none is), '
@@ -1178,12 +1232,15 @@ def compare(table, y, rows=None, which=(), x=(), degree=1, zx=(), zero_same=True
         P = _prep(table, rows, spec)
     except Exception as e:  # noqa: BLE001 - the data cannot be fitted: a message in the report
         return {'error': str(e) or type(e).__name__}
-    fits, failed = {}, []
-    for k in keys:
-        try:
-            fits[k] = _get(table, rows, spec, k)
-        except Exception as e:  # noqa: BLE001
-            failed.append({'model': k, 'label': LABEL[k], 'error': str(e)})
+    for _ in range(2):         # (again when one of them has shown that they need units of their own)
+        own, fits, failed = P['own'], {}, []
+        for k in keys:
+            try:
+                fits[k] = _get(table, rows, spec, k)
+            except Exception as e:  # noqa: BLE001
+                failed.append({'model': k, 'label': LABEL[k], 'error': str(e)})
+        if P['own'] == own:
+            break
     n = P['n']
     w = P['f'] if P['f'] is not None else np.ones(len(P['y']))
     rows_out = []
@@ -1274,7 +1331,7 @@ def lr_effects(table, y, rows=None, model='poisson', x=(), degree=1, zx=(), zero
             drop = set(full_idx[sl][cols])
             start = np.array([b[j] for j in range(len(b)) if j not in drop])
             Xr, Zr = (X[:, keep], Z) if part == 'count' else (X, Z[:, keep])
-            r, _w, err = _attempt(lambda: _fit_core(fitted, yy, Xr, Zr, kw, start))
+            r, _w, err = _attempt(lambda: _fit_core(fitted, yy, Xr, Zr, kw, P['own'], start))
             if err is not None or r is None:
                 rows_out.append({'source': e['label'], 'nparm': len(cols), 'df': len(cols), 'stat': None, 'p': None})
                 failed.append(e['label'])
@@ -1289,6 +1346,19 @@ def lr_effects(table, y, rows=None, model='poisson', x=(), degree=1, zx=(), zero
     return {'effects': out, 'notes': notes}
 
 
+def _raw_results(m):
+    """statsmodels' results of a fit in the units of the table's columns: its
+    own, or, for a fit in units of the design's own, one that goes on from
+    its estimates."""
+    if 'own' not in m:
+        return m['res']
+    from statsmodels.discrete.discrete_model import GeneralizedPoisson, NegativeBinomial, Poisson
+    y, X, _Z, kw = _expanded(m['P'])
+    key = m.get('model_fitted', m['model'])
+    mod = Poisson(y, X, **kw) if key == 'poisson' else GeneralizedPoisson(y, X, p=1, **kw) if key == 'gp' else NegativeBinomial(y, X, loglike_method=key, **kw)
+    return mod.fit(start_params=m['params'], disp=0, **(STEPS['newton'] if _newton_safe(mod, m['params']) else {'method': 'newton', 'maxiter': 0}))
+
+
 @api('counts.margeff')
 def margeff(table, y, rows=None, model='poisson', at='overall', method='dydx', x=(), degree=1, zx=(), zero_same=True, exposure=None,
             offset=None, freq=None, alpha=0.05, table_name='data'):
@@ -1300,7 +1370,7 @@ def margeff(table, y, rows=None, model='poisson', at='overall', method='dydx', x
         m = _get(table, rows, spec, model)
     except Exception as e:  # noqa: BLE001
         return {'error': str(e)}
-    r = m['res']   # at alpha = 0 the negative binomial's fit is the Poisson's, and so are its effects
+    r = _raw_results(m)   # at alpha = 0 the negative binomial's fit is the Poisson's, and so are its effects
     me = r.get_margeff(at=at, method=method)
     sf = me.summary_frame(alpha=alpha)
     P = m['P']
@@ -1367,13 +1437,13 @@ def _predictor(table, y, rows=None, alpha=0.05, model='poisson', x=(), degree=1,
         else:
             lo = np.zeros(len(settings))
 
-        def g(theta):
-            D = _dist(m, Xn, Zn, lo, theta)
+        theta, V, A = m.get('own') or (np.asarray(m['params'], float), m['cov'], None)
+
+        def g(t):
+            D = _dist(m, Xn, Zn, lo, t if A is None else A @ t)
             with np.errstate(divide='ignore'):
                 return np.concatenate([np.log(D.mean()), special.logit(np.clip(D.p0(), 1e-300, 1 - 1e-16))])
-        theta = np.asarray(m['params'], float)
         val, G = _gradient(g, theta)
-        V = m['cov']
         ns = len(settings)
         se = np.sqrt(np.maximum(np.einsum('ij,jk,ik->i', G, V, G), 0)) if np.all(np.isfinite(V)) else np.full(len(val), np.nan)
         lm, lp, sm_, sp = val[:ns], val[ns:], se[:ns], se[ns:]
@@ -1446,6 +1516,10 @@ def _code_designs(P):
         lines.append(f'Z = patsy.dmatrix({json.dumps(models.code_formula(P["dz"], lhs=False))}, d, return_type="dataframe")   # the zero part')
     else:
         lines.append('Z = X   # the zero part has the same effects')
+    if P['own']:
+        lines += ['from scipy.linalg import block_diag', *models.OWN_CODE,
+                  'TX, TZ = own(X), own(Z); Xo, Zo = np.asarray(X) @ TX, np.asarray(Z) @ TZ',
+                  'back = lambda k, *T: block_diag(*T, np.eye(k - sum(map(len, T))))   # the matrix that takes k estimates to the table\'s units']
     return lines
 
 
@@ -1503,11 +1577,14 @@ def _code_fit_lines(P, key, m, var):
     fitted = m.get('model_fitted', key)
     plan = m.get('plan')
     st = m.get('start') or {}
-    ctor = {'poisson': f'sm.Poisson({yv}, X{kw})', 'nb2': f'sm.NegativeBinomial({yv}, X, loglike_method="nb2"{kw})',
-            'nb1': f'sm.NegativeBinomial({yv}, X, loglike_method="nb1"{kw})', 'gp': f'sm.GeneralizedPoisson({yv}, X, p=1{kw})',
-            'zip': f'sm.ZeroInflatedPoisson({yv}, X, exog_infl=Z, inflation="logit"{kw})',
-            'zinb': f'sm.ZeroInflatedNegativeBinomialP({yv}, X, exog_infl=Z, p=2{kw})',
-            'zigp': f'sm.ZeroInflatedGeneralizedPoisson({yv}, X, exog_infl=Z, p=1{kw})'}
+    ctor_of = lambda X, Z: {'poisson': f'sm.Poisson({yv}, {X}{kw})', 'nb2': f'sm.NegativeBinomial({yv}, {X}, loglike_method="nb2"{kw})',
+                            'nb1': f'sm.NegativeBinomial({yv}, {X}, loglike_method="nb1"{kw})', 'gp': f'sm.GeneralizedPoisson({yv}, {X}, p=1{kw})',
+                            'zip': f'sm.ZeroInflatedPoisson({yv}, {X}, exog_infl={Z}, inflation="logit"{kw})',
+                            'zinb': f'sm.ZeroInflatedNegativeBinomialP({yv}, {X}, exog_infl={Z}, p=2{kw})',
+                            'zigp': f'sm.ZeroInflatedGeneralizedPoisson({yv}, {X}, exog_infl={Z}, p=1{kw})'}
+    own = P['own']
+    Xc, Zc = ('Xo', 'Zo') if own else ('X', 'Z')      # what the searches take
+    ctor = ctor_of(Xc, Zc)
 
     def sibling_lines(sib, name):
         c = _cached(P, sib) or {}
@@ -1546,19 +1623,23 @@ def _code_fit_lines(P, key, m, var):
             L += pre
             L += _plan_lines(var, ctor[key], plan, sexpr)
             L[-1] += '   # from the ZIP\'s estimates (the best of the starts tried)'
-    else:
+    if own and key not in ZERO:      # (the second derivatives of the models in two parts are taken by differences, which feel the units too)
+        steps = STEPS['newton'] if fitted not in ('nb1', 'nb2') or m['params'][-1] > NEAR_0 else {'method': 'newton', 'maxiter': 0}
+        L.append(f'{var} = {ctor_of("X", "Z")[fitted]}.fit(start_params=back(len({var}.params), TX) @ np.asarray({var}.params), '
+                 f'{", ".join(f"{k}={v!r}" for k, v in steps.items())}, disp=0)   # on from there, in the table\'s units')
+    if ZERO.get(key) == 'hurdle':
         # the hurdle in its two parts
         off = _logoff_code(P)
         offc = '' if off == 'None' else f', offset={off}'
         L.append('from statsmodels.discrete.truncated_model import TruncatedLFPoisson, TruncatedLFNegativeBinomialP')
-        L.append(f'zero = sm.GLM(({yv} > 0).astype(float), Z, family=sm.families.Binomial(link=sm.families.links.CLogLog()), offset={off}).fit(maxiter=100)')
+        L.append(f'zero = sm.GLM(({yv} > 0).astype(float), {Zc}, family=sm.families.Binomial(link=sm.families.links.CLogLog()), offset={off}).fit(maxiter=100)')
         L.append('zero = zero.model.fit(start_params=zero.params, method="newton", maxiter=100)   # Newton: standard errors from the observed information')
-        tctor = f'TruncatedLFPoisson({yv}, X{offc})'
+        tctor = f'TruncatedLFPoisson({yv}, {Xc}{offc})'
         if key == 'hp':
             L += _plan_lines('count', tctor, plan)
         else:
             L += _plan_lines('tpois', tctor, m.get('tpois_plan') or PLANS[0])
-            nbctor = f'TruncatedLFNegativeBinomialP({yv}, X, p=2{offc})'
+            nbctor = f'TruncatedLFNegativeBinomialP({yv}, {Xc}, p=2{offc})'
             if fitted == 'hp':
                 L.append('# the negative binomial count part went to alpha = 0: it is the truncated Poisson')
                 L.append('count = tpois')
@@ -1575,6 +1656,11 @@ def _code_fit_lines(P, key, m, var):
 
 def _code_params_lines(P, key, m, var):
     """params, llf and k of a fit in the code, as the report counts them."""
+    if P['own'] and key in ZERO:
+        two = ZERO[key] == 'hurdle'
+        par, cov = ('np.concatenate([zero.params, count.params])', 'block_diag(zero.cov_params(), count.cov_params())') if two else (f'np.asarray({var}.params)', f'np.asarray({var}.cov_params())')
+        return [f'{var}_params = {par}; A = back(len({var}_params), TZ, TX); {var}_params = A @ {var}_params   # the zero part first, in the table\'s units',
+                *([f'{var}_se = np.sqrt(np.diag(A @ {cov} @ A.T))'] if np.all(np.isfinite(m['cov'])) else []), f'{var}_llf = {"zero.llf + count.llf" if two else var + ".llf"}']
     if ZERO.get(key) == 'hurdle':
         return [f'{var}_params = np.concatenate([zero.params, count.params])   # the zero part first, as HurdleCountModel orders them',
                 f'{var}_llf = zero.llf + count.llf']
@@ -1590,7 +1676,7 @@ def _code_dist_lines(P, key, m, var):
     L = []
     zero = ZERO.get(key)
     if zero == 'hurdle':
-        L.append('lam = np.exp(np.asarray(X) @ np.asarray(count.params)[:X.shape[1]]' + (f' + {_logoff_code(P)}' if _logoff_code(P) != 'None' else '') + ')')
+        L.append(f'lam = np.exp({"Xo" if P["own"] else "np.asarray(X)"} @ np.asarray(count.params)[:X.shape[1]]' + (f' + {_logoff_code(P)}' if _logoff_code(P) != 'None' else '') + ')')
         L.append('w = np.asarray(zero.predict())   # P(Y > 0)')
         alpha = 'np.asarray(count.params)[-1]'
     elif zero == 'zi':
@@ -1627,7 +1713,9 @@ def _code_dist_lines(P, key, m, var):
 
 def _code_model(P, key, m, table_name, seed):
     lines = _code_frame(P, table_name) + _code_designs(P) + _code_fit_lines(P, key, m, 'fit') + _code_params_lines(P, key, m, 'fit')
-    if ZERO.get(key) != 'hurdle':
+    if P['own'] and key in ZERO:
+        lines.append('print(pd.DataFrame({"Estimate": fit_params, "Std Error": fit_se}, [*Z.columns, *X.columns, "alpha"][:len(fit_params)]))')
+    elif ZERO.get(key) != 'hurdle':
         lines.append('print(fit.summary())')
     else:
         lines += ['print(zero.summary())', 'print(count.summary())']
@@ -1660,8 +1748,7 @@ def _centred_code(P):
     names = []
     for des in (P['d'], P['dz']):
         for t in getattr(des, 'centered_main', {}) or {}:
-            a = t[2:t.index(' ')] if t.startswith('I(') else None
-            nm = des.name.get(a) if a else None
+            nm = des.name.get(models.read_factor(t)[0])
             if nm and nm not in names:
                 names.append(nm)
     if not names:

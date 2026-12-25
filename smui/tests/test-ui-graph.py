@@ -759,7 +759,7 @@ def el_smoother(check, tag, g, e):
                     continue
             worst = max(worst, best)
         else:
-            worst = max(worst, line_match(g, t, A['xy_lines']))
+            worst = max(worst, line_match(g, t, A['xy_lines'], rel_tol=True))   # (by the size of the numbers: dates are milliseconds since 1970)
     check.near(f'{tag}: Smoother: the curve', worst, 0, 1e-9)
     check(f'{tag}: Smoother: the Confidence of Fit spans the page\'s band', bands, True)
 
@@ -2680,8 +2680,9 @@ print("SMUI-MAP " + _json.dumps(_out))
     check('... a click on a point selects its row; a hidden row is not drawn', (r['sel'], r['lon'][3], r['lon'][2] is not None), ([7], None, True))
     await page.ev(r"""(async () => { await _gm.update((S) => { S.map = null; }); })()""")
 
-    # ---- a date on X stays a date axis when the page restyles a graph's traces (a Line's selection rings on drawing and
-    # on a selection): Plotly guessed the axis type again from the milliseconds and made it a number axis
+    # ---- a date on X keeps its dates on the axis when the page restyles a graph's traces (a Line's selection rings on drawing
+    # and on a selection): Plotly guesses the type of an axis again then, and a date axis of its own would read the
+    # milliseconds in the browser's time zone: the axis is one of numbers, its ticks are the page's
     r = await page.ev(r"""(async () => {
       const n = 40, d = [], y = [];
       for (let i = 0; i < n; i++) { d.push(Date.UTC(2021, 0, 4) + (i % 8) * 7 * 86400000); y.push((i % 5) + (i % 8)); }
@@ -2691,12 +2692,15 @@ print("SMUI-MAP " + _json.dumps(_out))
       const gm = () => SM.platforms.get('graphmaker').builder(rep);
       await gm().update((S) => { S.zones.x = [{ id: t.col('d').id, name: 'd' }]; S.zones.y = [{ id: t.col('y').id, name: 'y' }]; S.auto = false; S.elements = [{ type: 'line' }]; });
       const p = await drawn(gm().plot()); p.box.scrollIntoView({ block: 'center' }); await settle();
-      const drawnType = p.box._fullLayout.xaxis.type;
+      const ticksOf = () => p.box._fullLayout.xaxis._vals.map((v) => [v.x, v.text]);
+      const drawnType = p.box._fullLayout.xaxis.type, before = ticksOf();
       t.select([0, 8, 16]); await settle(); await settle();
-      const selType = p.box._fullLayout.xaxis.type, ticks = p.box._fullLayout.xaxis._vals.map((v) => v.text);
+      const selType = p.box._fullLayout.xaxis.type, ticks = ticksOf();
       t.select([]); SM.app.closeReport(rep); SM.app.closeTable(t);
-      return { drawnType, selType, datey: ticks.every((x) => /[A-Z][a-z]{2}|20\d\d/.test(x)) }; })()""")
-    check('Graph Maker: a Line over a date X is on a date axis, after drawing and after a selection', (r['drawnType'], r['selType'], r['datey']), ('date', 'date', True))
+      return { drawnType, selType, same: JSON.stringify(before) === JSON.stringify(ticks), n: ticks.length,
+        datey: ticks.every(([x, s]) => /[A-Z][a-z]{2}|20\d\d|^\d\d?$/.test(s) && x % 86400000 === 0) }; })()""")
+    check('Graph Maker: a Line over a date X has dates on its axis, at midnights (UTC), after drawing and after a selection',
+          (r['drawnType'], r['selType'], r['same'], r['n'] > 2, r['datey']), ('linear', 'linear', True, True, True))
 
     # ---- Axis Settings on a date axis in a browser that is not on UTC, over a daylight-saving change
     await stockholm_dates(page)
@@ -2750,7 +2754,7 @@ async def stockholm_dates(page):
     """Axis Settings on a date axis in a Europe/Stockholm browser, over the daylight-saving change of 2021-03-28: the page's
     dates are UTC milliseconds, Plotly reads a number given for a range or a shape in local time, so Axis Settings gives it
     the dates as text. The graph's range, ticks, reference line and range are then the data's dates exactly, the line
-    where the point of its day is, and the code's figure has the same."""
+    where the point of its day is, and the code's figure, in milliseconds too, has the same."""
     await page.call('Emulation.setTimezoneOverride', {'timezoneId': 'Europe/Stockholm'}, session=page.sid)
     DAY = 86400000
     day = lambda y, m, d: (datetime(y, m, d) - datetime(1970, 1, 1)).total_seconds() * 1000  # noqa: E731
@@ -2780,7 +2784,7 @@ async def stockholm_dates(page):
           const line = fl.shapes.find((q) => q.type === 'line'), rect = fl.shapes.find((q) => q.type === 'rect');
           const path = [...p.box.querySelectorAll('.shapelayer path')].map((q) => q.getAttribute('d')).find((q) => /^M[\d.]+,[\d.]+L[\d.]+,[\d.]+$/.test(q));
           const label = fl.annotations.find((a) => a.text === 'DST');
-          return { title, range: xa.range.map((q) => xa.r2l(q)), ticks: xa._vals.map((q) => q.x), line: xa.r2l(line.x0), rect: [xa.r2l(rect.x0), xa.r2l(rect.x1)], label: label ? xa.r2l(label.x) : null,
+          return { title, range: xa.range.map((q) => xa.r2l(q)), ticks: xa._vals.map((q) => q.x), texts: xa._vals.map((q) => q.text.replace(/<br>/g, ' ').replace(/\s+/g, ' ').trim()), line: xa.r2l(line.x0), rect: [xa.r2l(rect.x0), xa.r2l(rect.x1)], label: label ? xa.r2l(label.x) : null,
             linePx: path ? Number(/^M([\d.]+),/.exec(path)[1]) : null, pointPx: xa._offset + xa.c2p(Date.UTC(2021, 2, 28)), state: _gm.state().axes['x:d'], code }; })()""")
         check('Stockholm: a double-click on the date axis opens its window, the dates typed as dates', (r or {}).get('title'), 'X Axis Settings')
         check('Stockholm: kept as the page keeps dates, UTC milliseconds', (r['state']['min'], r['state']['max'], [q['value'] for q in r['state']['refs']]), (day(2021, 3, 25), day(2021, 4, 1), [day(2021, 3, 28), day(2021, 3, 26)]))
@@ -2791,12 +2795,12 @@ async def stockholm_dates(page):
         out = await page.ev(f'__gr.run({json.dumps(page_probe_more(r["code"] or "", []))}, _rep.table)', timeout=300)
         R, err = more_from_outputs(out.get('outputs') if isinstance(out, dict) else None)
         A = R['figures'][0]['axes'][0] if R else {}
-        dd = lambda ms: ms / DAY  # noqa: E731   (matplotlib's dates: days since 1970)
         spans = [[b['x'], b['x'] + b['w']] for b in A.get('bars', []) if (b['fc'] or '').startswith('#1f4e79')] + [sorted({q[0] for q in P['xy']}) for P in A.get('polygons', []) if (P['fc'] or '').startswith('#1f4e79')]
         pts = sorted({round(q[0], 9) for S_ in A.get('scatter', []) for q in S_['xy']})
         check('Stockholm: the code\'s figure: the same dates, ticks, line and shading, the point of the day on its line',
-              (err, A.get('xlim'), A.get('xticks'), [L['x'] for L in A.get('lines', []) if (L['color'] or '').startswith('#b0413e')], spans, round(dd(day(2021, 3, 28)), 9) in pts),
-              (None, [dd(day(2021, 3, 25)), dd(day(2021, 4, 1))], [dd(day(2021, 3, 25) + k * DAY) for k in range(8)], [[dd(day(2021, 3, 28))] * 2], [[dd(day(2021, 3, 26)), dd(day(2021, 3, 27))]], True))
+              (err, A.get('xlim'), A.get('xticks'), [L['x'] for L in A.get('lines', []) if (L['color'] or '').startswith('#b0413e')], spans, day(2021, 3, 28) in pts),
+              (None, [day(2021, 3, 25), day(2021, 4, 1)], [day(2021, 3, 25) + k * DAY for k in range(8)], [[day(2021, 3, 28)] * 2], [[day(2021, 3, 26), day(2021, 3, 27)]], True))
+        check('... the days on its ticks, and the month where it changes', [' '.join((s or '').split()) for s in A.get('xticklabels', [])], ['25', '26', '27', '28', '29', '30', '31', 'Apr'])
     finally:
         await page.ev('(() => { const t = _rep.table; if (t && t.name === "DST dates") { SM.app.closeReport(_rep); SM.app.closeTable(t); } window._rep = window.__mapRep; })()')
         await page.call('Emulation.setTimezoneOverride', {'timezoneId': ''}, session=page.sid)

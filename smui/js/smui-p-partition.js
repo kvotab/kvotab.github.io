@@ -34,7 +34,7 @@
   'use strict';
   const SM = root.SM;
   const { el, svg, fmt } = SM.util;
-  const { like, asIn } = SM.report;
+  const { like, apart, asIn, asApart } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const MORE = { label: 'Partition', id: 'help-p-partition' };
   const SETS = ['Training', 'Validation', 'Test'];
@@ -47,8 +47,9 @@
     return ob;
   }
   const sig = (v, n = 6) => fmt(v, { sig: n });
-  // A value of the response, a mean, a std dev or a difference: in the response's units.
+  // A value of the response or a mean of them, and a std dev or a difference: in the response's units.
   const inY = (S, v, n = 6) => asIn(S.yc, v, { sig: n });
+  const apartY = (S, v, n = 6) => asApart(S.yc, v, { sig: n });
 
   /* What each field of the launch dialog and the forms is for: the (i). */
   const HELP = {
@@ -222,7 +223,7 @@
     const sets = res.summary.length > 1;
     const cols = [sets ? { key: 'set', label: '', fmt: 'text' } : null,
       ...(S.cat ? [{ key: 'entropy_rsquare', label: 'Entropy RSquare', digits: 3 }, { key: 'misclassification', label: 'Misclassification Rate', digits: 4 }]
-        : [{ key: 'rsquare', label: 'RSquare', digits: 3 }, { key: 'rase', label: 'RASE', ...like(S.yc) }]),
+        : [{ key: 'rsquare', label: 'RSquare', digits: 3 }, { key: 'rase', label: 'RASE', ...apart(S.yc) }]),
       { key: 'n', label: 'N', fmt: 'int' }, { key: 'splits', label: 'Number of Splits', fmt: 'int' }, { key: 'aicc', label: 'AICc' }].filter(Boolean);
     return el('div', { class: 'sm-part-summary' }, ctx.rt({ columns: cols, rows: res.summary }, { key: 'summary', sortable: false, name: 'Partition Summary' }));
   }
@@ -406,8 +407,8 @@
     const kv = (k, v) => { g.append(txt('sm-part-k', 7, y, k), txt('sm-part-v', G.BW - 7, y, v, 'end')); y += G.ROW; };
     if (!S.cat) {
       if (G.stats) {
-        kv('Count', fmt(nd.count)); kv('Mean', inY(S, nd.mean)); kv('Std Dev', nd.sd == null ? '.' : inY(S, nd.sd));
-        if (nd.split) { kv(S.cart ? 'SS' : 'LogWorth', S.cart ? sig(nd.split.stat) : sig(nd.split.logworth)); kv('Difference', inY(S, nd.split.difference)); }
+        kv('Count', fmt(nd.count)); kv('Mean', inY(S, nd.mean)); kv('Std Dev', nd.sd == null ? '.' : apartY(S, nd.sd));
+        if (nd.split) { kv(S.cart ? 'SS' : 'LogWorth', S.cart ? sig(nd.split.stat) : sig(nd.split.logworth)); kv('Difference', apartY(S, nd.split.difference)); }
       } else kv('Mean', inY(S, nd.mean));
     } else {
       if (G.stats) {
@@ -635,7 +636,7 @@
     const h = Math.max(160, Math.min(560, 48 + 22 * nl));
     if (!S.cat) {
       const rows = res.leaves.map((lf) => ({ leaf: lf.number, label: lf.label, rule: lf.rule || lf.label, mean: lf.mean, sd: lf.sd, count: lf.count }));
-      const t = ctx.rt({ columns: [{ key: 'leaf', label: 'Leaf', fmt: 'int' }, { key: 'label', label: 'Leaf Label', fmt: 'text' }, RULE, { key: 'mean', label: 'Mean', ...like(S.yc) }, { key: 'sd', label: 'Std Dev', hidden: true, ...like(S.yc) }, { key: 'count', label: 'Count', fmt: 'int' }], rows }, { key: 'leafreport', caption: 'Response Means' });
+      const t = ctx.rt({ columns: [{ key: 'leaf', label: 'Leaf', fmt: 'int' }, { key: 'label', label: 'Leaf Label', fmt: 'text' }, RULE, { key: 'mean', label: 'Mean', ...like(S.yc) }, { key: 'sd', label: 'Std Dev', hidden: true, ...apart(S.yc) }, { key: 'count', label: 'Count', fmt: 'int' }], rows }, { key: 'leafreport', caption: 'Response Means' });
       const bars = ctx.plot([{ type: 'bar', orientation: 'h', y: labels, x: res.leaves.map((lf) => lf.mean), rows: S.leafTrain, rowsScale: res.leaves.map((lf, l) => (S.leafTrain[l].length ? lf.mean / S.leafTrain[l].length : 0)), marker: { color: SM.report.BAR }, hovertext: res.leaves.map((lf) => `leaf ${lf.number}: ${T(lf.label)}<br>mean ${inY(S, lf.mean)}, ${fmt(lf.count)} rows`), hovertemplate: '%{hovertext}<extra></extra>' }],
         { margin: { l: 44, r: 12, t: 6, b: 38 }, xaxis: { title: { text: `Mean ${res.y}` }, zeroline: true }, yaxis: { type: 'category', autorange: 'reversed', title: { text: 'Leaf' } }, bargap: 0.25 }, { width: 320, height: h, title: 'Leaf means', select: false });
       ob.add(ctx.row(el('div', { class: 'sm-part-scroll' }, t), SM.report.withCode(bars, blockOf(ctx, S, 'leaves'))));
@@ -691,7 +692,7 @@
       : { source: what, k: what.startsWith('K') ? r.k : null, rsquare: m.rsquare, rase: m.rase, sse: m.sse, n: m.n });
     const cols = [{ key: 'source', label: 'Source', fmt: 'text' }, { key: 'k', label: 'k', fmt: 'int' },
       ...(S.cat ? [{ key: 'entropy_rsquare', label: 'Entropy RSquare', digits: 4 }, { key: 'misclassification', label: 'Misclassification Rate', digits: 4 }, { key: 'neg_loglik', label: '-LogLikelihood' }]
-        : [{ key: 'rsquare', label: 'RSquare', digits: 4 }, { key: 'rase', label: 'RASE', ...like(S.yc) }, { key: 'sse', label: 'SSE' }]), { key: 'n', label: 'N' }];
+        : [{ key: 'rsquare', label: 'RSquare', digits: 4 }, { key: 'rase', label: 'RASE', ...apart(S.yc) }, { key: 'sse', label: 'SSE' }]), { key: 'n', label: 'N' }];
     ob.add(wide(ctx.rt({ columns: cols, rows: [src(r.folded, 'K Fold'), src(r.overall, 'Overall')] }, { key: 'kfold', sortable: false })),
       wide(ctx.rt({ columns: [{ key: 'fold', label: 'Fold', fmt: 'int' }, ...(r.by_column ? [{ key: 'value', label: r.by_column, fmt: 'text' }] : []), { key: 'n', label: 'N', fmt: 'int' }, { key: 'splits', label: 'Splits', fmt: 'int' }, { key: 'rsquare', label: S.cat ? 'Entropy RSquare' : 'RSquare', digits: 4 }], rows: r.folds }, { key: 'folds', caption: 'Each Fold', sortable: false })),
       ctx.note(r.by_column ? `K Fold: each row predicted by the tree grown without its fold, the ${r.k} folds of the Validation column ${r.by_column} (${r.k} trees of the best ${r.splits} splits each${S.cart ? ', CART' : ''}); Overall: this tree, grown on every row. A K Fold RSquare well below the overall one means the tree is larger than the data support; Go chooses the size by it.`

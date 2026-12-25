@@ -17,7 +17,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from scipy import optimize, stats
+from scipy import optimize, special, stats
 from statsmodels.base.model import GenericLikelihoodModel
 from statsmodels.tools.sm_exceptions import HessianInversionWarning
 from statsmodels.stats.diagnostic import lilliefors, normal_ad
@@ -27,7 +27,7 @@ from statsmodels.stats.weightstats import DescrStatsW
 
 from . import data
 from .registry import api
-from .util import code_head, rows_code
+from .util import alike, code_head, is_date, is_time, level_index, level_lines, rows_code
 
 # JMP's quantiles, top down.
 QUANTILES = [(1.0, 'maximum'), (0.995, ''), (0.975, ''), (0.90, ''), (0.75, 'quartile'), (0.50, 'median'),
@@ -253,8 +253,12 @@ def test_mean(table, column, rows=None, mu=0.0, sigma=None, wilcoxon=True, weigh
     if sigma:
         z = (d.mean - mu) / (sigma / math.sqrt(d.sum_weights))
         res['z'] = {'stat': float(z), 'sigma': sigma, 'p_two': float(2 * stats.norm.sf(abs(z))), 'p_greater': float(stats.norm.sf(z)), 'p_less': float(stats.norm.cdf(z))}
+    ties = None
     if wilcoxon and weight is None and freq is None:
-        dif = x - mu
+        raw = x - mu
+        dif, k = alike(raw, x, [mu])
+        if not np.array_equal(stats.rankdata(np.abs(dif)), stats.rankdata(np.abs(raw))):
+            ties = k      # (rounding tells some equal differences apart: the shown code rounds them too)
         dif = dif[dif != 0]
         if len(dif) >= 2:
             wr = stats.wilcoxon(dif)
@@ -266,7 +270,9 @@ def test_mean(table, column, rows=None, mu=0.0, sigma=None, wilcoxon=True, weigh
     res['code'] = '\n'.join([code_head(table_name, ['from statsmodels.stats.weightstats import DescrStatsW', 'from scipy import stats']) + _rows_text(table, rows),
                              f'x = df[{json.dumps(column)}].dropna()',
                              f'print(DescrStatsW(x, ddof=1).ttest_mean({mu!r}))   # t, p (two-sided), df',
-                             f'print(stats.wilcoxon(x - {mu!r}))'])
+                             f'dif = x - {mu!r}' if ties is None else
+                             f'dif = (x - {mu!r}).round({ties})   # rounded: the same difference of decimal numbers is a tie, though rounding tells the two apart',
+                             'print(stats.wilcoxon(dif[dif != 0]))'])
     return res
 
 
@@ -428,6 +434,10 @@ def conf_intervals(table, column, rows=None, alpha=0.05):
 
 # ---- fitted distributions -------------------------------------------------
 
+class _Known(Exception):
+    """The estimates have a formula: there is nothing to search for."""
+
+
 class _Fit(GenericLikelihoodModel):
     """Maximum likelihood on the natural parameters, for the Hessian-based
     standard errors of statsmodels' GenericLikelihoodModel."""
@@ -443,11 +453,20 @@ class _Fit(GenericLikelihoodModel):
         return s if np.isfinite(s) else -1e300
 
 
-def _families(x):
+# A fit of counts is drawn at no more than so many whole numbers.
+_MOST = 2000
+
+
+def _dated(table, column):
+    """Whether a column holds dates or times of day, which are no counts though they be whole numbers."""
+    return is_date(table, column) or is_time(table, column)
+
+
+def _families(x, dated=False):
     """(key, label, names, fit(x)->params, logpdf(x, params), pdf(grid, params), cdf(x, params), k, applicable)"""
     pos = bool(np.all(x > 0))
     unit = bool(np.all((x > 0) & (x < 1)))
-    counts = bool(np.all(x >= 0) and np.all(np.equal(np.mod(x, 1), 0)))
+    counts = not dated and bool(np.all(x >= 0) and np.all(np.equal(np.mod(x, 1), 0)))
     fam = []
     fam.append(('normal', 'Normal', ['μ (location)', 'σ (dispersion)'],
                 lambda v: [np.mean(v), np.std(v, ddof=1)],
@@ -470,7 +489,7 @@ def _families(x):
                 lambda v, p: stats.gamma.logpdf(v, p[0], scale=p[1]) if p[0] > 0 and p[1] > 0 else np.full_like(v, -np.inf),
                 lambda g, p: stats.gamma.pdf(g, p[0], scale=p[1]), lambda v, p: stats.gamma.cdf(v, p[0], scale=p[1]), pos))
     fam.append(('beta', 'Beta', ['α (shape 1)', 'β (shape 2)'],
-                lambda v: (lambda a, b, loc, sc: [a, b])(*stats.beta.fit(v, floc=0, fscale=1)),
+                _beta_start,
                 lambda v, p: stats.beta.logpdf(v, p[0], p[1]) if p[0] > 0 and p[1] > 0 else np.full_like(v, -np.inf),
                 lambda g, p: stats.beta.pdf(g, p[0], p[1]), lambda v, p: stats.beta.cdf(v, p[0], p[1]), unit))
     fam.append(('logistic', 'Logistic', ['μ (location)', 's (scale)'],
@@ -513,6 +532,18 @@ def _families(x):
 # Above this many degrees of freedom a t is a normal for any sample size
 # here; the likelihood is flat out there and the optimiser would wander.
 _T_DF_MAX = 1000.0
+
+
+def _beta_start(v):
+    """scipy's estimates, or, where its solver ends in an error (proportions
+    that lie close together, small ones), those of the mean and the variance."""
+    try:
+        a, b, _, _ = stats.beta.fit(v, floc=0, fscale=1)
+        return [a, b]
+    except Exception:
+        m = float(np.mean(v))
+        k = max(m * (1 - m) / float(np.var(v)) - 1, 0.1)
+        return [m * k, (1 - m) * k]
 
 
 def _sb_start(v):
@@ -568,6 +599,70 @@ def _mix_em(x, k, iters=500):
     return list(mu) + list(sd) + list(pi[:-1])
 
 
+# What a family's parameters are where the search goes in units u of the
+# column's own, x = at + size u: 'at' a place, 'size' a length, '' a number
+# without a unit.
+_KINDS = {
+    'logistic': ('at', 'size'), 'cauchy': ('at', 'size'), 't': ('at', 'size', ''),
+    'johnsonsu': ('', '', 'at', 'size'), 'johnsonsb': ('', '', 'at', 'size'),
+    'normal2': ('at',) * 2 + ('size',) * 2 + ('',), 'normal3': ('at',) * 3 + ('size',) * 3 + ('',) * 2,
+}
+# The sizes that the searches are made for.
+PLAIN = (0.05, 50.0)
+
+
+def own_units(x, key='normal2'):
+    """(at, size): the units (x - at) / size in which the estimates of a
+    family are searched for, (0, 1) where the column's own will do. The
+    searches end at steps of a fixed size, and the steps that give the
+    curvature, and with it the standard errors, are a share of each estimate:
+    with large or small numbers, or with numbers far from zero beside their
+    spread (dates, years), they go wrong or find no standard errors."""
+    m, s = float(np.mean(x)), float(np.std(x))
+    return (0.0, 1.0) if key not in _KINDS or not s > 0 or PLAIN[0] <= s <= PLAIN[1] and abs(m) <= 50 * s else (m, s)
+
+
+def _by_formula(x, key):
+    """(estimates, standard errors, log likelihood) of the families whose
+    estimates have a formula, or None."""
+    n = len(x)
+    if key == 'normal':   # JMP reports the sample standard deviation for σ
+        m, s = float(np.mean(x)), float(np.std(x, ddof=1))
+        return [m, s], [s / math.sqrt(n), s / math.sqrt(2 * (n - 1))], float(np.sum(stats.norm.logpdf(x, m, s)))
+    if key == 'lognormal':
+        v = np.log(x)
+        m, s = float(np.mean(v)), float(np.std(v))
+        return [m, s], [s / math.sqrt(n), s / math.sqrt(2 * n)], float(np.sum(stats.norm.logpdf(v, m, s)) - np.sum(v))
+    if key == 'exponential':
+        m = float(np.mean(x))
+        return [m], [m / math.sqrt(n)], float(-n * math.log(m) - n)
+    if key == 'poisson' and np.any(x > 0):
+        m = float(np.mean(x))
+        return [m], [math.sqrt(m / n)], float(np.sum(stats.poisson.logpmf(x, m)))
+    if key == 'gamma':
+        # log α − ψ(α) = s, the log of the mean less the mean of the logs; of
+        # the differences from the mean, so that values that lie close
+        # together (an α of millions) keep their digits, and by the series of
+        # ψ, ψ' and log Γ where α is large
+        m = float(np.mean(x))
+        d = (x - m) / m
+        s = float(np.log1p(np.mean(d)) - np.mean(np.where(d < -0.5, np.log(x / m), np.log1p(np.maximum(d, -0.5)))))
+        a = 1 / (2 * s) + 1 / 6
+        if s > 1e-6:
+            near = (3 - s + math.sqrt((s - 3) ** 2 + 24 * s)) / (12 * s)
+            a = optimize.brentq(lambda v: math.log(v) - special.digamma(v) - s, 0.6 * near, 1.4 * near, xtol=1e-14 * near)
+        large = a > 1e5
+        c = 1 / (2 * a) + 1 / (6 * a * a) if large else a * special.polygamma(1, a) - 1
+        rest = 0.5 * math.log(a / (2 * math.pi)) - 1 / (12 * a) if large else a * math.log(a) - a - special.gammaln(a)
+        return ([a, m / a], [math.sqrt(a / (n * c)), m / a * math.sqrt((1 + c) / (a * n * c))],
+                float(n * (rest - (a - 1) * s - math.log(m))))
+    return None
+
+
+def _sev_logpdf(v, p):
+    return stats.gumbel_l.logpdf(v, p[0], p[1]) if p[1] > 0 else np.full_like(v, -np.inf)
+
+
 def _converged(model, res):
     """Whether BFGS reached the maximum. Its own verdict, when it says yes.
     When it says no it has mostly met the edge of the parameters' range (a t
@@ -587,18 +682,22 @@ def _converged(model, res):
     return bool(-r.fun * n - model.loglike(est) < 0.01)
 
 
-def _fit_one(x, key, alpha=0.05, full=True):
+def _fit_one(x, key, alpha=0.05, full=True, dated=False):
     """One maximum likelihood fit. full=False (Compare Distributions) leaves
     out what only the fit's own outline shows: the standard errors, the
     goodness of fit and the curve.
 
-    The fit is Nelder-Mead from the start, then BFGS from there. Nelder-Mead
-    only polishes the start: on a flat likelihood (Johnson Su's) it often
-    stops at its 4000 steps a hair from the maximum that BFGS then reaches,
-    so its warnings and its Hessian say nothing about the estimate and are
-    left out. BFGS's are not: a search that did not converge, or standard
-    errors that cannot be had, come back as 'warning', in words."""
-    fam = {f[0]: f for f in _families(x)}
+    The normal, the lognormal, the exponential, the gamma and the Poisson have
+    formulas.
+    The others are fitted by Nelder-Mead from the start, then BFGS from
+    there, in the units of own_units (the Weibull as a smallest extreme value
+    of the logs, at mean 0 and SD 1). Nelder-Mead only polishes the start: on
+    a flat likelihood (Johnson Su's) it often stops at its 4000 steps a hair
+    from the maximum that BFGS then reaches, so its warnings and its Hessian
+    say nothing about the estimate and are left out. BFGS's are not: a search
+    that did not converge, or standard errors that cannot be had, come back
+    as 'warning', in words."""
+    fam = {f[0]: f for f in _families(x, dated)}
     if key not in fam:
         raise KeyError(f'no distribution {key!r}')
     k, label, names, start, logpdf, pdf, cdf, ok = fam[key]
@@ -606,13 +705,24 @@ def _fit_one(x, key, alpha=0.05, full=True):
         return {'dist': key, 'label': label, 'error': {
             'lognormal': 'needs every value above zero', 'weibull': 'needs every value above zero', 'exponential': 'needs every value above zero',
             'gamma': 'needs every value above zero', 'beta': 'needs every value strictly between 0 and 1',
-            'poisson': 'needs whole non-negative numbers', 'negbin': 'needs whole non-negative numbers',
+            **dict.fromkeys(('poisson', 'negbin'), 'needs counts, which dates and times are not' if dated else 'needs whole non-negative numbers'),
             'normal2': 'needs at least 12 values', 'normal3': 'needs at least 18 values', 'johnsonsb': 'needs at least 8 values'}.get(key, 'not applicable')}
     n = len(x)
-    p0 = np.asarray(start(x), dtype=float)
-    model = _Fit(x, logpdf, names)
+    if pdf is not None and key not in ('normal', 'exponential') and not np.ptp(x) > 0:
+        return {'dist': key, 'label': label, 'error': 'needs values that differ'}
+    known = _by_formula(x, key)
+    (at, size), v, find = own_units(x, key), x, logpdf
+    if key == 'weibull':   # the logarithm is a smallest extreme value: its location is log α, its scale 1/β
+        v, start, find = np.log(x), (lambda q: list(stats.gumbel_l.fit(q))), _sev_logpdf
+        at, size = float(np.mean(v)), float(np.std(v))
+    u = (v - at) / size
     warning, converged = None, True
+    p0 = np.zeros(len(names))
+    model = _Fit(u, find, names)
     try:
+        if known:
+            raise _Known
+        p0 = np.asarray(start(u), dtype=float)
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
             res = model.fit(start_params=p0, method='nm', maxiter=4000, disp=0, skip_hessian=True)
@@ -634,15 +744,23 @@ def _fit_one(x, key, alpha=0.05, full=True):
             warning = 'The maximum likelihood search did not converge: the likelihood rises further from the estimate, so the estimates, the likelihood, AICc and BIC are not those of the best fit. Data with few distinct values can make a family degenerate.'
         elif full and not np.all(np.isfinite(se)):
             warning = 'No standard errors: the curvature of the likelihood at the estimate cannot be inverted (a parameter at the edge of its range, or a likelihood flat in some direction), so the estimates have no intervals.'
+    except _Known:
+        est, se, llf = (np.asarray(q, dtype=float) for q in known)
+        llf = float(llf)
     except Exception:
         est, se, llf = p0, np.full(len(p0), np.nan), float(model.loglike(p0))
         converged = False
         warning = 'The maximum likelihood search failed: the starting values are shown, with no standard errors.'
-    if key == 'normal':   # JMP reports the sample standard deviation for σ
-        est = np.array([np.mean(x), np.std(x, ddof=1)])
-        se = np.array([est[1] / math.sqrt(n), est[1] / math.sqrt(2 * (n - 1))])
-        llf = float(np.sum(stats.norm.logpdf(x, est[0], est[1])))
-        warning, converged = None, True
+    if not known:   # back in the column's units
+        kinds = _KINDS.get(key, ('',) * len(est))
+        se[se < 1e-12 * np.maximum(1.0, np.abs(est))] = np.nan   # an estimate at its bound, beyond which there is no likelihood: no standard error
+        est = np.array([at + size * e if w == 'at' else size * e if w == 'size' else e for e, w in zip(est, kinds)])
+        se = np.array([size * e if w else e for e, w in zip(se, kinds)])
+        llf -= n * math.log(size)
+        if key == 'weibull':
+            llf -= float(np.sum(v))
+            a, b = math.exp(at + size * est[0]), 1 / (size * est[1])
+            est, se = np.array([a, b]), np.array([a * size * se[0], b * se[1] / est[1]])
     z = stats.norm.ppf(1 - alpha / 2)
     params = [{'name': nm, 'estimate': float(e), 'se': float(s), 'lower': float(e - z * s), 'upper': float(e + z * s)} for nm, e, s in zip(names, est, se)]
     kp = len(est)
@@ -668,7 +786,7 @@ def _fit_one(x, key, alpha=0.05, full=True):
     if pdf is not None:
         a = lo - pad
         if key in ('lognormal', 'weibull', 'exponential', 'gamma'):
-            a = max(a, 1e-9)
+            a = max(a, 1e-9 * min(1.0, hi))
         if key == 'beta':
             a, hi2 = 1e-6, 1 - 1e-6
         else:
@@ -676,13 +794,15 @@ def _fit_one(x, key, alpha=0.05, full=True):
         g = np.linspace(a, hi2, 200)
         out['curve'] = {'x': g.tolist(), 'pdf': pdf(g, est).tolist()}
     else:
-        ks = np.arange(int(lo), int(hi) + 1)
+        ks = np.arange(int(lo), int(hi) + 1) if hi - lo < _MOST else np.unique(np.linspace(int(lo), int(hi), _MOST).round())
         pmf = np.exp(logpdf(ks.astype(float), est))
         out['curve'] = {'x': ks.tolist(), 'pmf': pmf.tolist(), 'discrete': True}
     if key.startswith('normal') and key != 'normal':
         out['note'] = 'Estimates by EM, then maximum likelihood; the proportions of the components sum to one (the last is one minus the others).'
     if key == 't' and est[2] > 0.95 * _T_DF_MAX:
         out['note'] = f'ν is at its bound ({_T_DF_MAX:g}): the tails are no heavier than a normal distribution\'s, and the normal fit says the same with one parameter less.'
+    if key == 'negbin' and est[1] < 1 + 1e-6:
+        out['note'] = 'σ is at its bound 1: the counts vary no more than Poisson counts, and the Poisson fit says the same with one parameter less.'
     return out
 
 
@@ -695,55 +815,56 @@ def _kde(x):
     return {'dist': 'kde', 'label': 'Smooth Curve', 'params': [], 'bandwidth': bw, 'n': len(x),
             'loglik': float(np.sum(np.log(kde(x)))), 'aicc': None, 'bic': None, 'gof': [],
             'curve': {'x': g.tolist(), 'pdf': kde(g).tolist()},
-            'note': f"A Gaussian kernel density estimate (scipy gaussian_kde, Scott's bandwidth: {bw:.4g}); JMP's Smooth Curve chooses its own bandwidth."}
+            'note': f"A Gaussian kernel density estimate (scipy gaussian_kde, Scott's bandwidth); JMP's Smooth Curve chooses its own bandwidth."}
 
 
-# The fitted curve on the histogram, as code for the graph's snippet: lines
-# that fit the distribution to xf (the column's values, each row once, as the
-# fits take them) by maximum likelihood and give its density f on the grid g
-# of the report's curve (a discrete fit: its probabilities f at the whole
-# numbers g). The page scales f to the histogram's axis. scipy's fit is the
-# maximum likelihood estimate the report's fit starts from and refines.
-_GRID = 'pad = 0.08 * (xf.max() - xf.min() if xf.max() > xf.min() else abs(xf.max()) + 1)'
-_GRID_ALL = 'g = np.linspace(xf.min() - pad, xf.max() + pad, 200)'
-_GRID_POS = 'g = np.linspace(max(xf.min() - pad, 1e-9), xf.max() + pad, 200)'
-# The report's fit maximises the likelihood from scipy's estimate (statsmodels'
-# GenericLikelihoodModel: Nelder-Mead, then BFGS); where that moves it, the code does the same.
+# How the shown codes fit a family to xf, the column's values (each row once,
+# as the fits take them): the lines, the parameters in the order of the
+# report, the distribution, and the function of the density. scipy's fit is
+# the maximum likelihood estimate the report's fit starts from (statsmodels'
+# GenericLikelihoodModel: Nelder-Mead, then BFGS); where that moves it, the
+# code does the same.
 _POLISH = ('p = optimize.minimize(nll, {start}, method="Nelder-Mead", options={{"maxiter": 4000, "xatol": 1e-4, "fatol": 1e-4}}).x   # the likelihood maximised from scipy\'s estimate, as the report\'s fit\n'
            '{out} = optimize.minimize(nll, p, method="BFGS", options={{"maxiter": 200}}).x')
-_CURVES = {
-    'normal': [_GRID, _GRID_ALL, 'mu, sigma = xf.mean(), xf.std(ddof=1)   # JMP\'s σ is the sample standard deviation', 'f = stats.norm.pdf(g, mu, sigma)'],
-    'lognormal': [_GRID, _GRID_POS, 's_, loc_, scale_ = stats.lognorm.fit(xf, floc=0)', 'f = stats.lognorm.pdf(g, s_, scale=scale_)'],
-    'weibull': [_GRID, _GRID_POS, 'c_, loc_, scale_ = stats.weibull_min.fit(xf, floc=0)', 'f = stats.weibull_min.pdf(g, c_, scale=scale_)'],
-    'exponential': [_GRID, _GRID_POS, 'loc_, scale_ = stats.expon.fit(xf, floc=0)', 'f = stats.expon.pdf(g, scale=scale_)'],
-    'gamma': [_GRID, _GRID_POS, 'a_, loc_, scale_ = stats.gamma.fit(xf, floc=0)', 'f = stats.gamma.pdf(g, a_, scale=scale_)'],
-    'beta': ['g = np.linspace(1e-6, 1 - 1e-6, 200)', 'a_, b_, loc_, scale_ = stats.beta.fit(xf, floc=0, fscale=1)', 'f = stats.beta.pdf(g, a_, b_)'],
-    'logistic': [_GRID, _GRID_ALL, 'loc_, scale_ = stats.logistic.fit(xf)', 'f = stats.logistic.pdf(g, loc_, scale_)'],
-    'cauchy': [_GRID, _GRID_ALL, 'loc_, scale_ = stats.cauchy.fit(xf)', 'f = stats.cauchy.pdf(g, loc_, scale_)'],
-    't': [_GRID, _GRID_ALL, 'df_, loc_, scale_ = stats.t.fit(xf)',
-          'nll = lambda p: -np.mean(stats.t.logpdf(xf, p[2], p[0], p[1])) if p[1] > 0 and 0 < p[2] <= 1000 else 1e300   # ν at most 1000',
-          *_POLISH.format(start='[loc_, scale_, min(df_, 200)]', out='loc_, scale_, df_').split('\n'),
-          'f = stats.t.pdf(g, df_, loc_, scale_)'],
-    'johnsonsu': [_GRID, _GRID_ALL, 'nll = lambda p: -np.mean(stats.johnsonsu.logpdf(xf, *p)) if p[1] > 0 and p[3] > 0 else 1e300',
-                  *_POLISH.format(start='stats.johnsonsu.fit(xf)', out='a_, b_, loc_, scale_').split('\n'),
-                  'f = stats.johnsonsu.pdf(g, a_, b_, loc_, scale_)'],
-    'johnsonsb': [_GRID, _GRID_ALL, 'w_ = 0.05 * (xf.max() - xf.min() if xf.max() > xf.min() else 1.0)   # the threshold and range start just outside the values',
-                  'nll = lambda p: -np.mean(stats.johnsonsb.logpdf(xf, *p)) if p[1] > 0 and p[3] > 0 and np.all(np.isfinite(stats.johnsonsb.logpdf(xf, *p))) else 1e300',
-                  *_POLISH.format(start='stats.johnsonsb.fit(xf, loc=xf.min() - w_, scale=xf.max() - xf.min() + 2 * w_)', out='a_, b_, loc_, scale_').split('\n'),
-                  'f = stats.johnsonsb.pdf(g, a_, b_, loc_, scale_)'],
-    'poisson': ['g = np.arange(int(xf.min()), int(xf.max()) + 1)', 'f = stats.poisson.pmf(g, xf.mean())   # λ: the mean'],
-    'negbin': ['g = np.arange(int(xf.min()), int(xf.max()) + 1)',
-               'nll = lambda p: -stats.nbinom.logpmf(xf, p[0] / (p[1] - 1), 1 / p[1]).sum() if p[0] > 0 and p[1] > 1 else np.inf',
-               'lam, sig = optimize.minimize(nll, [xf.mean(), max(1.05, xf.var(ddof=1) / max(xf.mean(), 1e-9))], method="Nelder-Mead").x   # λ and σ (variance/mean)',
-               'f = stats.nbinom.pmf(g, lam / (sig - 1), 1 / sig)'],
-    'kde': ['kde = stats.gaussian_kde(xf)   # Scott\'s bandwidth', 'bw = kde.factor * xf.std(ddof=1)',
-            'g = np.linspace(xf.min() - 3 * bw, xf.max() + 3 * bw, 300)', 'f = kde(g)'],
+_FITS = {
+    'normal': (['mu, sigma = xf.mean(), xf.std(ddof=1)   # JMP\'s σ is the sample standard deviation'], 'mu, sigma', 'norm', 'mu, sigma'),
+    'lognormal': (['s_, loc_, scale_ = stats.lognorm.fit(xf, floc=0)'], 'np.log(scale_), s_', 'lognorm', 's_, scale=scale_'),
+    'weibull': (['c_, loc_, scale_ = stats.weibull_min.fit(xf, floc=0)'], 'scale_, c_', 'weibull_min', 'c_, scale=scale_'),
+    'exponential': (['loc_, scale_ = stats.expon.fit(xf, floc=0)'], 'scale_', 'expon', 'scale=scale_'),
+    'gamma': (['a_, loc_, scale_ = stats.gamma.fit(xf, floc=0)'], 'a_, scale_', 'gamma', 'a_, scale=scale_'),
+    'beta': (['a_, b_, loc_, scale_ = stats.beta.fit(xf, floc=0, fscale=1)'], 'a_, b_', 'beta', 'a_, b_'),
+    'logistic': (['loc_, scale_ = stats.logistic.fit(xf)'], 'loc_, scale_', 'logistic', 'loc_, scale_'),
+    'cauchy': (['loc_, scale_ = stats.cauchy.fit(xf)'], 'loc_, scale_', 'cauchy', 'loc_, scale_'),
+    't': (['df_, loc_, scale_ = stats.t.fit(xf)',
+           'nll = lambda p: -np.mean(stats.t.logpdf(xf, p[2], p[0], p[1])) if p[1] > 0 and 0 < p[2] <= 1000 else 1e300   # ν at most 1000',
+           *_POLISH.format(start='[loc_, scale_, min(df_, 200)]', out='loc_, scale_, df_').split('\n')], 'loc_, scale_, df_', 't', 'df_, loc_, scale_'),
+    'johnsonsu': (['nll = lambda p: -np.mean(stats.johnsonsu.logpdf(xf, *p)) if p[1] > 0 and p[3] > 0 else 1e300',
+                   *_POLISH.format(start='stats.johnsonsu.fit(xf)', out='a_, b_, loc_, scale_').split('\n')], 'a_, b_, loc_, scale_', 'johnsonsu', 'a_, b_, loc_, scale_'),
+    'johnsonsb': (['w_ = 0.05 * (xf.max() - xf.min() if xf.max() > xf.min() else 1.0)   # the threshold and range start just outside the values',
+                   'nll = lambda p: -np.mean(stats.johnsonsb.logpdf(xf, *p)) if p[1] > 0 and p[3] > 0 and np.all(np.isfinite(stats.johnsonsb.logpdf(xf, *p))) else 1e300',
+                   *_POLISH.format(start='stats.johnsonsb.fit(xf, loc=xf.min() - w_, scale=xf.max() - xf.min() + 2 * w_)', out='a_, b_, loc_, scale_').split('\n')],
+                  'a_, b_, loc_, scale_', 'johnsonsb', 'a_, b_, loc_, scale_'),
+    'poisson': (['lam = xf.mean()   # λ: the mean'], 'lam', 'poisson', 'lam'),
+    'negbin': (['nll = lambda p: -stats.nbinom.logpmf(xf, p[0] / (p[1] - 1), 1 / p[1]).sum() if p[0] > 0 and p[1] > 1 else np.inf',
+                'lam, sig = optimize.minimize(nll, [xf.mean(), max(1.05, xf.var(ddof=1) / max(xf.mean(), 1e-9))], method="Nelder-Mead").x   # λ and σ (variance/mean)'],
+               'lam, sig', 'nbinom', 'lam / (sig - 1), 1 / sig'),
 }
+# In units of the column's own (own_units): the lines before a fit, which then goes to xu, and those after it.
+_IN_OWN = 'm0, s0 = xf.mean(), xf.std(); xu = (xf - m0) / s0   # the searches go wrong with numbers this large, small or far from zero: at mean 0 and SD 1'
+_BACK = 'loc_, scale_ = m0 + s0 * loc_, s0 * scale_   # back in the column\'s units'
+# The logarithm of a Weibull variable is a smallest extreme value, whose fit is exact for any shape.
+_WEIBULL = ['mu_, sig_ = stats.gumbel_l.fit(np.log(xf))   # the logarithm of a Weibull variable is a smallest extreme value: the search in α and β is too coarse for a shape this large',
+            'scale_, c_ = np.exp(mu_), 1 / sig_']
+# The root of log α − ψ(α) = s for a large α, which scipy's solver finds from logs that differ by less than their last digits.
+_GAMMA = ['d_ = (xf - xf.mean()) / xf.mean(); s_ = np.log1p(d_.mean()) - np.log1p(d_).mean()   # the log of the mean less the mean of the logs: scipy\'s solver loses its digits for a shape this large',
+          'a_ = 1 / (2 * s_) + 1 / 6; scale_ = xf.mean() / a_   # log(a) - digamma(a) = s, for a large a']
+_BETA = ['m_ = xf.mean(); k_ = m_ * (1 - m_) / xf.var() - 1   # scipy\'s solver finds no end here: from the mean and the variance',
+         'nll = lambda p: -np.mean(stats.beta.logpdf(xf, *p)) if min(p) > 0 else 1e300',
+         *_POLISH.format(start='[m_ * k_, (1 - m_) * k_]', out='a_, b_').replace(' from scipy\'s estimate', '').split('\n')]
 
 
-def _mixture_curve(k):
-    return [_GRID, _GRID_ALL,
-            f'k = {k}   # a normal mixture by EM from quantile starts, as the report\'s fit starts',
+def _mixture_lines(k):
+    return [f'k = {k}   # a normal mixture by EM from quantile starts, as the report\'s fit starts',
             'mu, sd, pi = np.quantile(xf, (np.arange(k) + 0.5) / k), np.full(k, xf.std() / k + 1e-9), np.full(k, 1 / k)',
             'for _ in range(500):',
             '    dens = pi[:, None] * stats.norm.pdf(xf, mu[:, None], sd[:, None])',
@@ -755,14 +876,90 @@ def _mixture_curve(k):
             '    done = np.max(np.abs(mu_new - mu)) < 1e-10 * (1 + np.max(np.abs(mu)))',
             '    mu = mu_new',
             '    if done:',
-            '        break',
-            'f = sum(pi[j] * stats.norm.pdf(g, mu[j], sd[j]) for j in range(k))']
+            '        break']
 
 
-def _curve_code(dist):
-    if dist in ('normal2', 'normal3'):
-        return _mixture_curve(int(dist[-1]))
-    return list(_CURVES.get(dist, []))
+def steep(x):
+    """Whether a Weibull shape is too large for scipy's search in α and β: a
+    spread of the logs below 0.03, as dates have it, is one of more than 40."""
+    return float(np.std(np.log(x))) < 0.03
+
+
+def close(x):
+    """Whether the values lie too close together, for their size, for scipy's gamma fit: a shape of a million and more."""
+    return float(np.mean(x)) > 1e3 * float(np.std(x))
+
+
+def shape_scale(dist, x):
+    """(shape, scale) of the maximum likelihood fit of a Weibull or a gamma
+    distribution with its threshold at zero, as scipy gives it, and for
+    values that lie close together for their size (dates) as fit_lines' code does."""
+    if dist == 'weibull' and steep(x):
+        mu, sigma = stats.gumbel_l.fit(np.log(x))
+        return 1 / sigma, math.exp(mu)
+    if dist == 'gamma' and close(x):
+        return tuple(_by_formula(x, 'gamma')[0])
+    shape, _, scale = (stats.weibull_min if dist == 'weibull' else stats.gamma).fit(x, floc=0)
+    return shape, scale
+
+
+def log_likelihood(dist, x, frozen):
+    """The log likelihood of a fitted scipy distribution, the gamma's by its
+    formula: scipy's density loses its digits for a shape of billions (dates)."""
+    return _by_formula(x, 'gamma')[2] if dist == 'gamma' else float(np.sum(frozen.logpdf(x)))
+
+
+def fit_lines(dist, x):
+    """(lines, parameters, distribution) in the shown code: the lines that fit
+    a family to xf as the report fits it to x, its parameters in the report's
+    order and the scipy distribution with them; None for a mixture's."""
+    mixture = dist in ('normal2', 'normal3')
+    if mixture:
+        lines, params, frozen = _mixture_lines(int(dist[-1])), '*mu, *sd, *pi[:-1]', None
+    else:
+        lines, params, name, args = _FITS[dist]
+        frozen = f'stats.{name}({args})'
+    if dist == 'weibull' and steep(x):
+        lines = _WEIBULL
+    elif dist == 'gamma' and close(x):
+        lines = _GAMMA
+    elif dist == 'beta':
+        try:
+            stats.beta.fit(x, floc=0, fscale=1)
+        except Exception:
+            lines = _BETA
+    elif 'at' in _KINDS.get(dist, ()) and own_units(x, dist) != (0.0, 1.0):
+        back = 'mu, sd = m0 + s0 * mu, s0 * sd   # back in the column\'s units' if mixture else _BACK
+        lines = [_IN_OWN, *(ln.replace('xf', 'xu') for ln in lines), back]
+    return list(lines), params, frozen
+
+
+def _curve_code(dist, x):
+    """The fitted curve on the histogram, as code for the graph's snippet:
+    the fit to xf and its density f on the grid g of the report's curve (a
+    discrete fit: its probabilities f at the whole numbers g). The page
+    scales f to the histogram's axis."""
+    if dist == 'kde':
+        return ['kde = stats.gaussian_kde(xf)   # Scott\'s bandwidth', 'bw = kde.factor * xf.std(ddof=1)',
+                'g = np.linspace(xf.min() - 3 * bw, xf.max() + 3 * bw, 300)', 'f = kde(g)']
+    lines, _, frozen = fit_lines(dist, x)
+    if dist in ('poisson', 'negbin'):
+        lo, hi = int(np.min(x)), int(np.max(x))
+        grid = ['g = np.arange(int(xf.min()), int(xf.max()) + 1)' if hi - lo < _MOST else f'g = np.unique(np.linspace(int(xf.min()), int(xf.max()), {_MOST}).round())']
+        f = frozen.replace('(', '.pmf(g, ', 1)
+    else:
+        grid = ['g = np.linspace(1e-6, 1 - 1e-6, 200)'] if dist == 'beta' else [
+            'pad = 0.08 * (xf.max() - xf.min() if xf.max() > xf.min() else abs(xf.max()) + 1)', grid_line(dist, x)]
+        f = frozen.replace('(', '.pdf(g, ', 1) if frozen else 'sum(pi[j] * stats.norm.pdf(g, mu[j], sd[j]) for j in range(k))'
+    return [*grid, *lines, f'f = {f}']
+
+
+def grid_line(dist, x):
+    """The grid of a fitted density, in the shown code: pad beyond the values, above zero for the families that are."""
+    if dist not in ('lognormal', 'weibull', 'exponential', 'gamma'):
+        return 'g = np.linspace(xf.min() - pad, xf.max() + pad, 200)'
+    least = '1e-9' if np.max(x) >= 1 else '1e-9 * xf.max()'
+    return f'g = np.linspace(max(xf.min() - pad, {least}), xf.max() + pad, 200)'
 
 
 @api('distribution.fit')
@@ -770,32 +967,27 @@ def fit(table, column, rows=None, dist='normal', alpha=0.05, table_name='data'):
     x, _, _ = _values(table, column, rows)
     if len(x) < 3:
         return {'error': 'fewer than three values'}
-    head = [code_head(table_name, ['from scipy import stats', 'from statsmodels.base.model import GenericLikelihoodModel']) + _rows_text(table, rows),
-            f'x = df[{json.dumps(column)}].dropna().to_numpy()']
+    head = [code_head(table_name, ['from scipy import stats']) + _rows_text(table, rows),
+            f'xf = df[{json.dumps(column)}].dropna().to_numpy()']
     if dist == 'kde':
         out = _kde(x)
-        out['code'] = '\n'.join(head + ['kde = stats.gaussian_kde(x)   # Scott\'s bandwidth', 'print(kde.factor * x.std(ddof=1))'])
-        out['curve_code'] = _curve_code(dist)
+        out['code'] = '\n'.join(head + ['kde = stats.gaussian_kde(xf)   # Scott\'s bandwidth', 'print(kde.factor * xf.std(ddof=1))'])
+        out['curve_code'] = _curve_code(dist, x)
         return out
-    out = _fit_one(x, dist, alpha)
-    if 'error' not in out:
-        out['curve_code'] = _curve_code(dist)
-    scipy_name = {'normal': 'norm', 'lognormal': 'lognorm', 'weibull': 'weibull_min', 'exponential': 'expon', 'gamma': 'gamma',
-                  'beta': 'beta', 'logistic': 'logistic', 'cauchy': 'cauchy', 't': 't', 'johnsonsu': 'johnsonsu', 'johnsonsb': 'johnsonsb'}.get(dist)
-    if scipy_name:
-        line = f'print(stats.{scipy_name}.fit(x{", floc=0" if dist in ("lognormal", "weibull", "exponential", "gamma") else ""}))'
-    elif dist == 'poisson':
-        line = 'print(x.mean())   # the Poisson MLE of λ'
-        if 'error' not in out:
-            from statsmodels.stats.rates import confint_poisson
-            lo, hi = confint_poisson(float(np.sum(x)), float(len(x)), method='exact-c', alpha=alpha)
-            out['exact'] = {'lower': float(lo), 'upper': float(hi), 'method': 'exact (Garwood)'}
-            line += f'\nfrom statsmodels.stats.rates import confint_poisson; print(confint_poisson(x.sum(), len(x), method="exact-c", alpha={alpha!r}))   # the exact interval of λ'
-    elif dist == 'negbin':
-        line = '# λ, σ: maximise stats.nbinom.logpmf(x, λ/(σ-1), 1/σ).sum() over λ > 0, σ > 1'
-    else:
-        line = f'# a normal mixture of {dist[-1]}: EM from quantile starts, then maximise the mixture log likelihood'
-    out['code'] = '\n'.join(head + [line, '# standard errors: subclass GenericLikelihoodModel with loglike = the logpdf summed, then .fit().bse'])
+    out = _fit_one(x, dist, alpha, dated=_dated(table, column))
+    if 'error' in out:
+        return out
+    out['curve_code'] = _curve_code(dist, x)
+    lines, params, _ = fit_lines(dist, x)
+    lines = [*lines, f'print({params})   # {", ".join(p["name"] for p in out["params"])}']
+    if dist == 'poisson':
+        from statsmodels.stats.rates import confint_poisson
+        lo, hi = confint_poisson(float(np.sum(x)), float(len(x)), method='exact-c', alpha=alpha)
+        out['exact'] = {'lower': float(lo), 'upper': float(hi), 'method': 'exact (Garwood)'}
+        lines += [f'from statsmodels.stats.rates import confint_poisson; print(confint_poisson(xf.sum(), len(xf), method="exact-c", alpha={alpha!r}))   # the exact interval of λ']
+    if any('optimize.' in ln for ln in lines):
+        head[0] = head[0].replace('from scipy import stats', 'from scipy import optimize, stats', 1)
+    out['code'] = '\n'.join(head + lines + ['# standard errors: subclass statsmodels\' GenericLikelihoodModel with loglike = the log density summed, then .fit().bse'])
     return out
 
 
@@ -806,11 +998,12 @@ def fit_all(table, column, rows=None, alpha=0.05):
         return {'error': 'fewer than three values'}
     # the families this column can have, each fitted in turn; the page shows
     # the 'smui:progress' lines (the label after the counts)
-    fams = [f for f in _families(x) if f[-1]]
+    dated = _dated(table, column)
+    fams = [f for f in _families(x, dated) if f[-1]]
     fits = []
     for i, (key, label, *_rest) in enumerate(fams):
         print(f'smui:progress fitall {i} {len(fams)} Fitting the {label} distribution', flush=True)
-        r = _fit_one(x, key, alpha, full=False)
+        r = _fit_one(x, key, alpha, full=False, dated=dated)
         if 'error' not in r:
             note = None if r['converged'] else ('the search failed: its start' if 'failed' in r.get('warning', '') else 'the search did not converge')
             fits.append({'dist': key, 'label': r['label'], 'k': r['k'], 'loglik': r['loglik'], 'aicc': r['aicc'], 'bic': r['bic'], 'note': note})
@@ -999,7 +1192,7 @@ def categorical(table, column, rows=None, weight=None, freq=None, alpha=0.05, ci
     out = {'column': column, 'levels': rows_out, 'n': total, 'n_levels': len(levels), 'n_missing': int(s.isna().sum()), 'alpha': alpha,
            'ci_method': ci_method, 'ci_label': CI_METHODS[ci_method],
            'code': '\n'.join([code_head(table_name, ['from statsmodels.stats.proportion import proportion_confint']) + _rows_text(table, rows),
-                              count_line,
+                              *level_lines(table, [column]), count_line + level_index(table, column),
                               f'print(proportion_confint(counts, counts.sum(), alpha={alpha}, method={ci_method!r}))   # {CI_METHODS[ci_method]}'])}
     if plot is not None:
         out['plot_code'] = _bar_code(table, column, rows, weight, freq, levels, plot, table_name)

@@ -25,7 +25,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
-  const { scatterType, like, likeIn } = SM.report;
+  const { scatterType, like, apart, apartIn, daysNote } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const MORE = { label: 'Gaussian Process', id: 'help-p-gaussproc' };
   const CORR = [['gaussian', 'Gaussian'], ['matern52', 'Matérn ν = 5/2'], ['matern32', 'Matérn ν = 3/2']];
@@ -106,7 +106,7 @@
       xaxis: { title: { text: `${T(y.name)} Jackknife Predicted` } }, yaxis: { title: { text: T(y.name) } }, margin: { l: 58, r: 12, t: two ? 26 : 8, b: 44 },
       showlegend: two, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' },
     }, { width: 430, height: 380, title: `${y.name} actual by jackknife predicted` }, pc.head_code, pc.abp),
-    ctx.kv([['Jackknife RSquare', res.jack_rsquare], ['Jackknife RASE', res.jack_rase, 'num', like(y)], ['N (rows fitted)', res.n_fit, 'int']])));
+    ctx.kv([['Jackknife RSquare', res.jack_rsquare], ['Jackknife RASE', res.jack_rase, 'num', apart(y)], ['N (rows fitted)', res.n_fit, 'int']])));
     ob.add(ctx.note(`Each row the model is fitted to, against its jackknife prediction: the prediction of the model without that row, the kernel and the mean and scale held (in closed form, y − [K⁻¹y]ᵢ/[K⁻¹]ᵢᵢ: Rasmussen and Williams 2006, eq. 5.12)${two ? '; the diamonds are the rows not fitted, predicted by the whole model' : ''}. JMP's Gaussian Process has no validation rows: this plot is its check. The RSquare and RASE of the jackknife predictions are not in JMP's report. Drag over points to select rows.`));
   }
 
@@ -116,15 +116,16 @@
     const gauss = res.correlation === 'gaussian';
     const cols = [{ key: 'column', label: 'Column', fmt: 'text' }];
     if (gauss) cols.push({ key: 'theta', label: 'Theta' });
-    cols.push({ key: 'length', label: 'Length Scale', hidden: gauss, ...likeIn(ctx.table, 'column') });
+    cols.push({ key: 'length', label: 'Length Scale', hidden: gauss, ...apartIn(ctx.table, 'column') });
     cols.push({ key: 'total', label: 'Total Sensitivity', digits: 4 }, { key: 'main', label: 'Main Effect', digits: 4 });
     if (res.x.length > 1) res.x.forEach((nm, j) => cols.push({ key: `i${j}`, label: `${nm} Interaction`, digits: 4 }));
     ob.add(wide(ctx.rt({ caption: `${res.correlation_label} Correlation`, columns: cols, rows: res.report }, { key: 'gpreport', sortable: false })));
     ob.add(ctx.kv([['Mu', res.mu, 'num', like(y)], ['Sigma²', res.sigma2], res.nugget != null ? ['Nugget', res.nugget] : null, ['−2 LogLikelihood', res.m2ll]], { caption: 'Parameters' }));
+    const days = daysNote(res.x.map((nm) => ctx.table.col(nm)), gauss ? 'θ is per day²' : 'ℓ in the kernel is in days');
     const how = res.fanova === 'quadrature'
       ? `Each main effect E[f | x] and each pair's E[f | x, x′] are integrated over the other factors in closed form (the Gaussian correlation is a product over the factors) and over their own ranges by Gauss–Legendre quadrature${res.x.length > 2 ? '; the total variance over 2¹⁴ scrambled Sobol points (seed)' : ''}.`
       : `Matérn is not a product over the factors: the variances are pick-freeze quasi-Monte Carlo estimates over 2¹² scrambled Sobol points (Saltelli 2010, seed ${res.seed}); their last digits move with the seed.`;
-    ob.add(ctx.note(`${gauss ? 'Theta is JMP\'s θ in the correlation exp(−Σ θₖ (xₖ − x′ₖ)²). scikit-learn\'s RBF kernel is exp(−Σ (xₖ − x′ₖ)²/(2ℓₖ²)), so θ = 1/(2ℓ²), ℓ the length scale in the column\'s own units (right click, Columns, shows it). ' : 'Matérn has no θ: its length scale ℓ is per factor, in the column\'s units, and its smoothness ν is fixed. '}The sensitivities are JMP's functional ANOVA of the fitted surface with each factor uniform over its range in the rows fitted: the Main Effect is the variance of E[f | x] over the total variance, an Interaction the share of a pair beyond their main effects, and the Total Sensitivity a factor's main effect plus its interactions. ${how}`),
+    ob.add(ctx.note(`${gauss ? 'Theta is JMP\'s θ in the correlation exp(−Σ θₖ (xₖ − x′ₖ)²). scikit-learn\'s RBF kernel is exp(−Σ (xₖ − x′ₖ)²/(2ℓₖ²)), so θ = 1/(2ℓ²), ℓ the length scale in the column\'s own units (right click, Columns, shows it). ' : 'Matérn has no θ: its length scale ℓ is per factor, in the column\'s units, and its smoothness ν is fixed. '}${days && `${days} `}The sensitivities are JMP's functional ANOVA of the fitted surface with each factor uniform over its range in the rows fitted: the Main Effect is the variance of E[f | x] over the total variance, an Interaction the share of a pair beyond their main effects, and the Total Sensitivity a factor's main effect plus its interactions. ${how}`),
     ctx.note(`Mu is the mean of ${y.name} (scikit-learn's normalize_y; JMP estimates μ by generalized least squares), Sigma² the constant kernel times the variance of ${y.name}${res.nugget != null ? `, the Nugget the white-noise level over Sigma² (a ridge on the correlation matrix, as JMP adds it; the noise variance is ${fmt(res.noise_var, { sig: 5 })})` : ''}. −2 LogLikelihood is scikit-learn's log marginal likelihood on the scale of ${y.name}: −2 (log L − n log sd). Kernel: ${res.kernel}.`),
     ctx.code(res.code));
   }
@@ -254,7 +255,7 @@
       kicker: 'Gaussian Process', title: 'Model Report',
       lead: 'The fitted parameters and a functional ANOVA of the fitted surface f.',
       sections: [
-        { heading: 'Theta', text: 'JMP\'s θₖ in exp(−Σ θₖ (xₖ − x′ₖ)²): scikit-learn\'s length scale ℓₖ gives θₖ = 1/(2ℓₖ²), in the units of the column. A large θ is a factor along which the response changes fast; θ near 0 a factor with no effect.' },
+        { heading: 'Theta', text: 'JMP\'s θₖ in exp(−Σ θₖ (xₖ − x′ₖ)²): scikit-learn\'s length scale ℓₖ gives θₖ = 1/(2ℓₖ²), in the units of the column (per day² of a column of dates). A large θ is a factor along which the response changes fast; θ near 0 a factor with no effect.' },
         { heading: 'Main Effect, Interaction, Total Sensitivity', text: 'With each factor uniform over its range in the rows fitted: Main Effect = Var E[f | xₖ] / Var f; the Interaction of a pair = (Var E[f | xₖ, xₗ] − the two main effects' + '’' + ' variances) / Var f; Total Sensitivity = the main effect plus its interactions, as JMP defines it (Sobol\'s total index would add the higher-order terms). For the Gaussian correlation the conditional means are integrated in closed form and by Gauss–Legendre quadrature, the total variance over scrambled Sobol points; for Matérn all of it by pick-freeze quasi-Monte Carlo.' },
         { heading: 'Mu, Sigma², Nugget, −2 LogLikelihood', text: 'Mu is the mean of Y (normalize_y; JMP estimates μ by generalized least squares, which moves it a little); Sigma² the process variance, the constant kernel times the variance of Y; the Nugget the white-noise level over Sigma² (a ridge on the correlation matrix). −2 LogLikelihood is on the scale of Y.' },
       ],

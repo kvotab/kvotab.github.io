@@ -746,9 +746,10 @@ for fam, resp, tgt in (('normal', 'y', None), ('binomial', 'yes', 'yes')):
     for x in Ts['terms']:
         coef[names_.index(x['term'])] = x['coef'] * sd_[names_.index(x['term'])]   # on the scaled terms
     if fam == 'normal':
-        en = ElasticNet(alpha=lam, l1_ratio=0.99, tol=1e-12, max_iter=1000000).fit(Xs_, yy)
-        check.near('Term Selection, normal: at the chosen penalty, scikit-learn\'s ElasticNet fitted anew on the scaled terms', mx(coef, en.coef_), 0.0, abs_=2e-4)
-        eta_ = Xs_ @ en.coef_ + en.intercept_
+        sy_ = yy.std()
+        en = ElasticNet(alpha=lam / sy_, l1_ratio=0.99, tol=1e-12, max_iter=1000000).fit(Xs_, yy / sy_)
+        check.near('Term Selection, normal: at the chosen penalty, scikit-learn\'s ElasticNet fitted anew on the scaled terms, the response over its standard deviation (as glmnet)', mx(coef, sy_ * en.coef_), 0.0, abs_=2e-6)
+        eta_ = sy_ * (Xs_ @ en.coef_ + en.intercept_)
         k_ = int(np.sum(en.coef_ != 0)) + 2
         ll_ = -0.5 * N_ * (math.log(2 * math.pi * np.sum((yy - eta_) ** 2) / N_) + 1)
         check.near('... and its AICc: -2 log L + 2k + 2k(k + 1)/(N - k - 1), k the terms, the intercept and the variance', Ts['aicc'], -2 * ll_ + 2 * k_ + 2 * k_ * (k_ + 1) / (N_ - k_ - 1), rel=1e-6)

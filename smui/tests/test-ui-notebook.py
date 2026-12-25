@@ -65,8 +65,8 @@ DATES = r"""(async () => {
   await new Promise(res => bv.on('done', res));
   const graphCode = bv.codeBlocks().map(d => d.querySelector('code') ? d.querySelector('code').textContent : '').find(c => /plt\.show\(\)/.test(c)) || '';
   const res2 = await SM.notebook.exec('dates2', graphCode, { label: 'code', fresh: true });
-  return { conv: /pd\.to_datetime\(df\["quarter"\]\)/.test(code), errors: res.outputs.filter(o => o.type === 'error').map(o => o.evalue), first: got ? +got.data['text/plain'] : null, page: trace ? trace.y[0] : null,
-    conv2: /pd\.to_datetime\(df\["quarter"\]\)/.test(graphCode), errors2: res2.outputs.filter(o => o.type === 'error').map(o => o.evalue),
+  return { conv: /pd\.to_datetime\(df\["quarter"\], format="ISO8601"\)/.test(code), errors: res.outputs.filter(o => o.type === 'error').map(o => o.evalue), first: got ? +got.data['text/plain'] : null, page: trace ? trace.y[0] : null,
+    conv2: /pd\.to_datetime\(df\["quarter"\], format="ISO8601"\)/.test(graphCode), errors2: res2.outputs.filter(o => o.type === 'error').map(o => o.evalue),
     fig2: res2.outputs.some(o => o.data && (o.data['image/svg+xml'] || o.data['image/png'])) };
 })()"""
 

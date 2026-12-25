@@ -42,7 +42,7 @@ from scipy.stats import qmc
 
 from . import data
 from .registry import api
-from .util import code_head, one_line, rows_code
+from .util import CLOCK_AXIS_CODE, CLOCK_CODE, DATE_AXIS_CODE, code_head, is_date, is_time, one_line, rows_code
 
 J = json.dumps
 BASE, OTHER = '#2f6690', '#3a7d44'   # the page's points, and the realisations at or below a threshold (light theme)
@@ -379,6 +379,31 @@ def _sample_code(table, rows, y, x, log_y, table_name, imports):
     return L
 
 
+def _panels_code(table, rows, y, x, log_y, table_name, body, across_y=False):
+    """The code that draws a panel for each input: the sample's lines, the
+    panel's (body), and round ticks on the axes of dates and of times (the
+    inputs'; with across_y the output's too)."""
+    names = [*x, y] if across_y else list(x)
+    dates, times = [c for c in names if is_date(table, c)], [c for c in names if is_time(table, c)]
+    head, *rest = _sample_code(table, rows, y, x, log_y, table_name, ['import matplotlib.pyplot as plt'] + (['import matplotlib.dates as mdates'] if dates else []))
+    L = [head]
+    for lines in ([CLOCK_CODE, CLOCK_AXIS_CODE] if times else []) + ([DATE_AXIS_CODE] if dates else []):
+        L += ['', *lines]
+    L += [*([''] if dates or times else []), *rest, '', *body, 'for ax in axes.flat[len(inputs):]:', '    ax.set_visible(False)']
+    if dates or times:
+        L += ['fig.draw_without_rendering()   # the layout first: the ticks go by the room', 'for ax in axes.flat[:len(inputs)]:']
+        L.append('    for axis in (ax.xaxis, ax.yaxis):' if across_y else '    for axis in [ax.xaxis]:')
+        for kind, cols, fn in (('dates', dates, 'date_axis'), ('times of day', times, 'clock_axis')):
+            if cols:
+                L += [f'        if axis.get_label_text() in {J(cols)}:   # {kind}', f'            {fn}(axis)']
+        if across_y and log_y and y in times:
+            L.append('    ax.yaxis.set_major_locator(plt.FixedLocator([1, 5, 15, 60, 300, 900, 3600, 10800, 43200, 86400]))')
+        if across_y and log_y and y in dates + times:
+            L.append('    ax.yaxis.set_minor_formatter(plt.NullFormatter())')
+    L.append('plt.show()')
+    return '\n'.join(L)
+
+
 # ---------------------------------------------------------------------------
 # the page's calls
 # ---------------------------------------------------------------------------
@@ -414,19 +439,16 @@ def measures(table, y, x, rows=None, log_y=False, table_name='data'):
           '                      "SRC": src, "PCC": pcc, "SRRC": srrc, "PRCC": prcc, "S1": [first_order_index(X[:, k], y) for k in K]})',
           'print(table)',
           'print("R²", r2, "R² on ranks", r2_rank, "realisations", len(y))']
-    plots = _sample_code(table, rows, y, x, log_y, table_name, ['import matplotlib.pyplot as plt'])
-    plots += ['', 'across = min(4, len(inputs))   # four to a row, as the page lays them out',
-              'fig, axes = plt.subplots(-(-len(inputs) // across), across, figsize=(2.9 * across, 2.5 * -(-len(inputs) // across)), squeeze=False, layout="constrained")',
-              'for ax, name, x in zip(axes.flat, inputs, X.T):',
-              f'    ax.scatter(x, {"np.exp(y)" if log_y else "y"}, s=4, color="{BASE}")',
-              *(['    ax.set_yscale("log")'] if log_y else []),
-              '    ax.set_xlabel(name)',
-              f'    ax.set_ylabel({J(y)})',
-              'for ax in axes.flat[len(inputs):]:',
-              '    ax.set_visible(False)',
-              'plt.show()']
+    plots = _panels_code(table, rows, y, x, log_y, table_name, [
+        'across = min(4, len(inputs))   # four to a row, as the page lays them out',
+        'fig, axes = plt.subplots(-(-len(inputs) // across), across, figsize=(2.9 * across, 2.5 * -(-len(inputs) // across)), squeeze=False, layout="constrained")',
+        'for ax, name, x in zip(axes.flat, inputs, X.T):',
+        f'    ax.scatter(x, {"np.exp(y)" if log_y else "y"}, s=4, color="{BASE}")',
+        *(['    ax.set_yscale("log")'] if log_y else []),
+        '    ax.set_xlabel(name)',
+        f'    ax.set_ylabel({J(y)})'], across_y=True)
     return {'output': y, 'n': S['n'], 'left_out': _left_out(S, y), 'log_y': bool(log_y), 'index': S['index'],
-            'r2': r2, 'r2_rank': r2_rank, 'rows': out, 'code': '\n'.join(L), 'plots_code': '\n'.join(plots)}
+            'r2': r2, 'r2_rank': r2_rank, 'rows': out, 'code': '\n'.join(L), 'plots_code': plots}
 
 
 @api('sensitivity.distribution')
@@ -537,20 +559,17 @@ def regional_split(table, y, x, rows=None, log_y=False, split='mean', value=None
           f'above, ks, p, dummy_mean, dummy_sd = regional(X, y, threshold, rng, dummies={DUMMIES})',
           'print(pd.DataFrame({"Input": inputs, "KS": ks, "Prob > KS": p}))',
           'print("above the threshold", above.sum(), "of", len(y), "; dummy inputs", dummy_mean, "±", dummy_sd)']
-    plots = _sample_code(table, rows, y, x, log_y, table_name, ['import matplotlib.pyplot as plt'])
-    plots += ['', line, 'above = y > threshold',
-              'across = min(4, len(inputs))   # four to a row, as the page lays them out',
-              'fig, axes = plt.subplots(-(-len(inputs) // across), across, figsize=(2.9 * across, 2.5 * -(-len(inputs) // across)), squeeze=False, layout="constrained")',
-              'for ax, name, x in zip(axes.flat, inputs, X.T):',
-              f'    for part, label, color in ((x[above], "above", "{BASE}"), (x[~above], "at or below", "{OTHER}")):',
-              '        s = np.sort(part)',
-              '        ax.step(s, np.arange(1, len(s) + 1) / len(s), where="post", color=color, label=label)',
-              '    ax.set_xlabel(name)',
-              '    ax.set_ylabel("Cumulative probability")',
-              'for ax in axes.flat[len(inputs):]:',
-              '    ax.set_visible(False)',
-              'axes.flat[0].legend(fontsize=8, frameon=False)',
-              'plt.show()']
+    plots = _panels_code(table, rows, y, x, log_y, table_name, [
+        line, 'above = y > threshold',
+        'across = min(4, len(inputs))   # four to a row, as the page lays them out',
+        'fig, axes = plt.subplots(-(-len(inputs) // across), across, figsize=(2.9 * across, 2.5 * -(-len(inputs) // across)), squeeze=False, layout="constrained")',
+        'for ax, name, x in zip(axes.flat, inputs, X.T):',
+        f'    for part, label, color in ((x[above], "above", "{BASE}"), (x[~above], "at or below", "{OTHER}")):',
+        '        s = np.sort(part)',
+        '        ax.step(s, np.arange(1, len(s) + 1) / len(s), where="post", color=color, label=label)',
+        '    ax.set_xlabel(name)',
+        '    ax.set_ylabel("Cumulative probability")',
+        'axes.flat[0].legend(fontsize=8, frameon=False)'])
     return {'output': y, 'n': n, 'left_out': _left_out(S, y), 'threshold': math.exp(t) if log_y else t, 'how': how, 'split': split,
             'above': int(above.sum()), 'below': int(n - above.sum()), 'rows': out, 'dummy_mean': dummy_mean, 'dummy_sd': dummy_sd,
-            'above_rows': S['index'][above], 'below_rows': S['index'][~above], 'seed': seed, 'code': '\n'.join(L), 'plots_code': '\n'.join(plots)}
+            'above_rows': S['index'][above], 'below_rows': S['index'][~above], 'seed': seed, 'code': '\n'.join(L), 'plots_code': plots}

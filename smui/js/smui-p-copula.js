@@ -31,7 +31,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
-  const { scatterType, withCode, like, asIn, formatLike } = SM.report;
+  const { scatterType, withCode, like, asIn, asApart, formatLike } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const MORE = { label: 'Copulas', id: 'help-p-copula' };
 
@@ -472,21 +472,23 @@
       const sub = ctx.outline(c.column, { parent: ob, key: `margin:${column.id}`, menu: () => MARGIN_ITEMS.map(([v, l]) => ({ label: l, checked: ctx.opt('marginFamily', 'auto', column.id) === v, action: () => ctx.set('marginFamily', v, column.id) })) });
       wrap.append(sub.el);
       const vals = colValues(column, S.res.rows);
-      const bins = SM.report.niceBins(vals, null, column);
-      const nb = Math.max(1, Math.round((bins.end - bins.start) / bins.size));
-      const counts = new Array(nb).fill(0), members = Array.from({ length: nb }, () => []);
-      vals.forEach((v, t) => { const h = Math.min(nb - 1, Math.max(0, Math.floor((v - bins.start) / bins.size + 1e-9))); counts[h]++; members[h].push(S.res.rows[t]); });
-      const traces = [{ type: 'bar', x: counts.map((_, h) => bins.start + (h + 0.5) * bins.size), y: counts, width: bins.size, rows: members, marker: { color: SM.report.BAR, line: { color: col.surface, width: 0.8 } }, hovertemplate: '%{x}: %{y}<extra></extra>', name: c.column }];
-      if (c.chosen.curve) traces.push({ type: 'scatter', mode: 'lines', x: c.chosen.curve.x, y: c.chosen.curve.pdf.map((d) => d * vals.length * bins.size), line: { color: col.contour, width: 2 }, hoverinfo: 'skip', name: c.chosen.label });
+      const bins = SM.report.niceBins(vals, null, column), B = SM.report.binsOf(bins);
+      const counts = new Array(B.n).fill(0), members = Array.from({ length: B.n }, () => []);
+      vals.forEach((v, t) => { const h = B.of(v); counts[h]++; members[h].push(S.res.rows[t]); });
+      const traces = [{ type: 'bar', x: B.mids, y: counts, width: B.width, rows: members, marker: { color: SM.report.BAR, line: { color: col.surface, width: 0.8 } }, hovertemplate: '%{x}: %{y}<extra></extra>', name: c.column }];
+      if (c.chosen.curve) traces.push({ type: 'scatter', mode: 'lines', x: c.chosen.curve.x, y: c.chosen.curve.pdf.map((d) => d * vals.length * B.size), line: { color: col.contour, width: 2 }, hoverinfo: 'skip', name: c.chosen.label });
       const code = await plotCode(ctx, S.names, 'margin', { column: q, dist: c.chosen.dist, bins });
       const plot = withCode(ctx.plot(traces, { xaxis: { title: { text: c.column } }, yaxis: { title: { text: 'Count' }, rangemode: 'tozero' }, bargap: 0.02 }, { width: 330, height: 240, title: `${c.column} histogram with its margin` }), ctx.code(code));
-      const cands = c.candidates.map((f) => ({ ...f, params: f.params.map((p) => `${p.name.split(' ')[0]} ${nice(p.estimate)}`).join(', '), chosen: f.dist === c.chosen.dist ? '✓' : '' }));
+      // a parameter as the column has its values: a place in a column of times or dates, a length of time, or a number
+      const said = (f, p, q) => { const as = (SM.report.PARAMETERS[f.dist] || '')[q]; return as === 'p' ? asIn(column, p.estimate, { sig: 4 }) : as === 'l' ? asApart(column, p.estimate, { sig: 4 }) : nice(p.estimate); };
+      const since = SM.util.isDate(column.format) && ['lognormal', 'gamma', 'weibull', 'exponential'].includes(c.chosen.dist) ? ' A date counts here as the time since 1970-01-01.' : '';
+      const cands = c.candidates.map((f) => ({ ...f, params: f.params.map((p, j) => `${p.name.split(' ')[0]} ${said(f, p, j)}`).join(', '), chosen: f.dist === c.chosen.dist ? '✓' : '' }));
       const tbl = wide(ctx.rt({ caption: 'Fitted Distributions, Best First by AICc', columns: [{ key: 'chosen', label: '', fmt: 'text' }, { key: 'label', label: 'Distribution', fmt: 'text' }, { key: 'params', label: 'Parameters', fmt: 'text' }, { key: 'k', label: 'Number of Parameters', fmt: 'int', hidden: true },
         { key: 'loglik', label: 'LogLikelihood', hidden: true }, { key: 'aicc', label: 'AICc' }, { key: 'delta', label: 'ΔAICc' }, { key: 'bic', label: 'BIC' }, { key: 'warning', label: 'Note', fmt: 'text', hidden: !cands.some((f) => f.warning) }], rows: cands },
       { key: 'margins', onRow: (row) => ctx.set('marginFamily', row.dist, column.id), cellClass: (r) => (r.chosen ? 'sm-cop-shown' : '') }));
       sub.add(ctx.row(plot, tbl), ctx.note(c.chosen.dist === 'empirical'
         ? 'The empirical margin: its distribution function steps through i/(n + 1) at the sorted values (interpolated between them), its quantiles are JMP\'s; the curve is a kernel density estimate, used only for the contours.'
-        : `${c.chosen.label}${c.want === 'auto' ? ', the smallest AICc' : ''}: ${c.chosen.params.map((p) => `${p.name} = ${nice(p.estimate)}`).join(', ')} (maximum likelihood, as Distribution fits it). Click a line to use another; the red triangle also offers the empirical margin.`));
+        : `${c.chosen.label}${c.want === 'auto' ? ', the smallest AICc' : ''}: ${c.chosen.params.map((p, j) => `${p.name} = ${said(c.chosen, p, j)}`).join(', ')} (maximum likelihood, as Distribution fits it).${since} Click a line to use another; the red triangle also offers the empirical margin.`));
     }
     ob.add(ctx.note('The margins do not change the copula fits (those use only the ranks); they turn the copula into a joint distribution for the contours on the data scale, Joint Probabilities and Simulate.'), ctx.code(m.code));
   }
@@ -503,10 +505,10 @@
     const at = ctx.opt('calcAt', null) || {};
     const r = await ctx.call('copula.prob', { columns: names, family: f.family, params: pairParams(f, i, j, k), margins: [S.specs[i], S.specs[j]], pair: [i, j], x: at.x ?? null, y: at.y ?? null });
     const X = names[i], Y = names[j], cx = S.cols[i], cy = S.cols[j];
-    // a column of times has its value as a time, written and read (the digits a phone's keyboard gives have no colon)
+    // a column of times or dates has its value as one, written and read (the digits a phone's keyboard gives have no colon)
     const timed = (c) => !!like(c).like;
     const mk = (label, value, c) => {
-      const inp = el('input', { type: 'text', inputmode: timed(c) ? 'text' : 'decimal', size: 9, 'aria-label': label, class: 'sm-cop-input' });
+      const inp = el('input', { type: 'text', inputmode: timed(c) ? 'text' : 'decimal', size: 9, style: SM.dates.fieldStyle(c), 'aria-label': label, class: 'sm-cop-input' });
       inp.value = timed(c) ? SM.grid.editText(c, value) : String(+value.toPrecision(7));
       return inp;
     };
@@ -515,7 +517,7 @@
       const num = (s, c) => { const t = s.value.trim(); return t === '' ? null : timed(c) ? SM.grid.typedValue(c, t) : Number(t.replace(',', '.').replace('−', '-')); };
       const x = num(ix, cx), y = num(iy, cy);
       const bad = !Number.isFinite(x) ? cx : !Number.isFinite(y) ? cy : null;
-      if (bad) { SM.ui.toast(timed(bad) ? `Give a time for ${bad.name}, such as 08:30` : 'Give a number for both columns', { error: true }); return; }
+      if (bad) { SM.ui.toast(timed(bad) ? `Give a ${SM.util.isDate(bad.format) ? 'date' : 'time'} for ${bad.name}, such as ${SM.util.isDate(bad.format) ? '2024-03-01' : '08:30'}` : 'Give a number for both columns', { error: true }); return; }
       ctx.set('calcAt', { x, y });
     };
     for (const inp of [ix, iy]) inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); go(); } });

@@ -18,8 +18,8 @@
 (function (root) {
   'use strict';
   const SM = root.SM || (root.SM = {});
-  const { el, fmt, pyNum, pyLit } = SM.util;
-  const { keepLines, withCode, like, likeOf } = SM.report;
+  const { el } = SM.util;
+  const { keepLines, withCode, like, apart, likeOf, binsOf, axesIn } = SM.report;
 
   const titleOf = (ob) => { const h = ob.querySelector(':scope > .sm-ob-head h2, :scope > .sm-ob-head h3, :scope > .sm-ob-head h4'); return h ? h.textContent : ''; };
   const parentOb = (ob) => (ob.parentElement ? ob.parentElement.closest('.sm-ob') : null);
@@ -186,9 +186,12 @@
       // the new table: BootID, then a column per row of the report table
       const names = new Set(['BootID']);
       const colName = (lab) => { let nm = lab, k = 2; while (names.has(nm)) nm = `${lab} ${k++}`; names.add(nm); return nm; };
+      // A mean of times or of dates is one; a length of time is a number of its unit, which the name has: x (days).
+      const spans = labels.map((_, j) => { const as = likeOf(column, tbl._rt.rows[j]); return SM.util.isSpan(as) ? SM.util.SPAN_UNITS[as.unit] : null; });
+      const inUnit = (v, j) => (spans[j] && Number.isFinite(v) ? +(v / spans[j][0]).toPrecision(15) : v);
       const cols = labels.map((lab, j) => {
-        const values = [original[j], ...samples.map((s) => s[j])], as = likeOf(column, tbl._rt.rows[j]);   // (a mean of times is a time)
-        return { name: colName(lab), dataType: 'numeric', values, format: as ? SM.util.timeFormat(values, as) : null };
+        const values = [original[j], ...samples.map((s) => s[j])].map((v) => inUnit(v, j)), as = likeOf(column, tbl._rt.rows[j]);
+        return { name: colName(spans[j] ? `${lab} (${spans[j][2]})` : lab), dataType: 'numeric', values, format: !as || spans[j] ? null : SM.util.isDate(as) ? SM.util.dateFormat(values) : SM.util.timeFormat(values, as) };
       });
       const stat = statName(L, column);
       const where = L.titles.slice(1).join(' > ') || L.titles[0];
@@ -202,7 +205,7 @@
       if (SM.app) {
         SM.app.addTable(t, { show: false });
         const options = { statistic: stat, source: `${L.report.title}${g.label ? ` ${g.label}` : ''}`, where, seed, samples: samples.length };
-        if (jack) options.jackknife = Object.fromEntries(cols.map((c, j) => [c.name, jack.map((r) => (Number.isFinite(r[j]) ? r[j] : null))]));
+        if (jack) options.jackknife = Object.fromEntries(cols.map((c, j) => [c.name, jack.map((r) => (Number.isFinite(r[j]) ? inUnit(r[j], j) : null))]));
         if (show) SM.app.openReport(SM.platforms.get('bootstrap'), { roles: { y: t.columns.slice(1).filter((c) => c.values.some((x) => Number.isFinite(x))).map((c) => c.id) }, options }, t);
       }
       return t;
@@ -221,16 +224,13 @@
 
   function histCode(ctx, s, bins, L95, red) {
     const c = J(s.column);
-    const nb = Math.max(1, Math.round((bins.end - bins.start) / bins.size));
     const L = [SM.report.codeHead(ctx.table.name, ['import matplotlib.pyplot as plt']), ...keepLines(ctx),
       `x = df.loc[df["BootID"] > 0, ${c}].to_numpy(float)`, 'x = x[np.isfinite(x)]   # the bootstrap values (BootID 1, 2, ...)'];
     if (Number.isFinite(s.original)) L.push(`t0 = df.loc[df["BootID"] == 0, ${c}].iloc[0]   # the original estimate: BootID 0, the report itself`);
     L.push('lower, upper = np.quantile(x, [0.025, 0.975], method="weibull")   # the 95% percentile limits, JMP\'s quantiles ((n + 1)p)',
-      `start, size, nb = ${pyNum(bins.start)}, ${pyNum(bins.size)}, ${nb}   # the page's bins`,
-      'k = np.floor((x - start) / size + 1e-9).astype(int)   # each value\'s bin, as the graph counts it',
-      'counts = np.bincount(k[(k >= 0) & (k < nb)], minlength=nb)',
+      ...binsOf(bins).py('x', ', as the graph counts it'), 'counts = np.bincount(k, minlength=nb)',
       'fig, ax = plt.subplots(figsize=(3.8, 2.4), layout="constrained")',
-      `ax.bar(start + (np.arange(nb) + 0.5) * size, counts, width=0.98 * size, color="${SM.report.BAR}", edgecolor="#f8f9fb", linewidth=0.43)`);
+      `ax.bar(mids, counts, width=0.98 * size, color="${SM.report.BAR}", edgecolor="#f8f9fb", linewidth=0.43)`);
     if (Number.isFinite(s.original)) L.push(`ax.axvline(t0, color="${red}", linewidth=1.3)   # solid: the original estimate`);
     if (Number.isFinite(L95.pct_lower)) L.push(`ax.axvline(lower, color="${red}", linewidth=0.86, linestyle="--")   # dashed: the 95% percentile limits`);
     if (Number.isFinite(L95.pct_upper)) L.push(`ax.axvline(upper, color="${red}", linewidth=0.86, linestyle="--")`);
@@ -253,13 +253,13 @@
       if (s.error) { ob.add(ctx.warn(`${s.column}: ${s.error}`)); continue; }
       const col = ctx.table.col(s.column);
       const vals = s.rows.map((i) => col.values[i]).filter((v) => Number.isFinite(v));
-      const bins = SM.report.niceBins(vals, null, col);
+      const bins = SM.report.niceBins(vals, null, col, { equal: true });
       const L95 = s.limits.find((l) => Math.abs(l.coverage - 0.95) < 1e-9) || s.limits[0];
       const lines = [[s.original, 'solid'], [L95.pct_lower, 'dash'], [L95.pct_upper, 'dash']].filter(([x]) => Number.isFinite(x))
         .map(([x, dash]) => ({ type: 'line', x0: x, x1: x, yref: 'paper', y0: 0, y1: 1, line: { color: red, width: dash === 'solid' ? 1.8 : 1.2, dash } }));
       const plot = ctx.plot([{ type: 'histogram', x: s.rows.map((i) => col.values[i]), rows: s.rows, xbins: { start: bins.start, end: bins.end, size: bins.size }, name: s.column }],
-        { xaxis: { title: { text: SM.report.plotlyText(s.column) } }, yaxis: { title: { text: 'Samples' } }, shapes: lines, bargap: 0.02 }, { width: 380, height: 240, title: `${s.column} bootstrap values` });
-      const summary = ctx.kv([['Original Estimate', s.original, 'num', like(col)], ['Bootstrap Mean', s.mean, 'num', like(col)], ['Bias', s.bias, 'num', like(col)], ['Bootstrap Std Error', s.std_error, 'num', like(col)],
+        { xaxis: { title: { text: SM.report.plotlyText(s.column) } }, yaxis: { title: { text: 'Samples' } }, shapes: lines, bargap: 0.02 }, { width: 380, height: 240, title: `${s.column} bootstrap values`, ...axesIn(col, 'xaxis') });
+      const summary = ctx.kv([['Original Estimate', s.original, 'num', like(col)], ['Bootstrap Mean', s.mean, 'num', like(col)], ['Bias', s.bias, 'num', apart(col)], ['Bootstrap Std Error', s.std_error, 'num', apart(col)],
         ['Samples', s.n_samples, 'int'], s.n_missing ? ['Missing', s.n_missing, 'int'] : null]);
       const limit = (key, label) => ({ key, label, ...like(col) });
       const cols = [{ key: 'coverage', label: 'Coverage' }, limit('pct_lower', 'Pct Lower'), limit('pct_upper', 'Pct Upper'), limit('bc_lower', 'BC Lower'), limit('bc_upper', 'BC Upper')];

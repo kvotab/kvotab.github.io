@@ -19,7 +19,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
-  const { withCode, like, likeIn, asIn, axesIn } = SM.report;
+  const { withCode, like, likeIn, asApart, axesIn, estimatesIn, daysNote } = SM.report;
 
   const EST = [['ipw', 'IPW'], ['aipw', 'AIPW'], ['aipw_wls', 'AIPW (WLS)'], ['ra', 'RA'], ['ipw_ra', 'IPW-RA']];
   const EST_KEYS = EST.map((e) => e[0]);
@@ -53,8 +53,10 @@
   }
 
   const pct = (x) => fmt(x, { sig: 3 });
-  // the column whose units the effects and the means are in; a 0/1 outcome has proportions
+  // the column whose units the effects (lengths of time, where it is one of dates) and the means are in; a 0/1 outcome has proportions
   const unitsOf = (ctx, res) => (res.binary_y ? null : ctx.role('y'));
+  // what the estimates of these columns say of those that are dates
+  const perDay = (ctx, role) => daysNote(ctx.roles(role).filter((c) => !c.isCategorical));
 
   /* ---- the graphs' code ------------------------------------------------------------
      Under each graph, Python that draws it with matplotlib from a CSV export of
@@ -157,7 +159,7 @@
       columns: [{ key: 'label', label: 'Estimator', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 'z', label: 'z Ratio' },
         { key: 'p', label: 'Prob>|z|', fmt: 'p' }, { key: 'lower', label: `Lower ${lv}%` }, { key: 'upper', label: `Upper ${lv}%` }],
       rows,
-    }, { caption, sortable: false, key, units: [unitsOf(ctx, res), 'estimate', 'se', 'lower', 'upper'] });
+    }, { caption, sortable: false, key, units: [unitsOf(ctx, res), '~estimate', '~se', '~lower', '~upper'] });
   }
 
   function estimatesMenu(ctx) {
@@ -192,7 +194,7 @@
       traces.push({
         type: 'scatter', mode: 'markers', x: its.map((it) => it.estimate), y: its.map((it) => it.label), name: s.name, marker: s.marker,
         error_x: { type: 'data', symmetric: false, array: its.map((it) => it.upper - it.estimate), arrayminus: its.map((it) => it.estimate - it.lower), color: s.color, thickness: 1.5, width: 5 },
-        customdata: its.map((it) => [asIn(units, it.lower, { sig: 5 }), asIn(units, it.upper, { sig: 5 })]),
+        customdata: its.map((it) => [asApart(units, it.lower, { sig: 5 }), asApart(units, it.upper, { sig: 5 })]),
         hovertemplate: `%{y}: %{x:.5g}<br>${fmt(100 * (1 - ctx.alpha))}% interval %{customdata[0]} to %{customdata[1]}<extra></extra>`,
       });
     }
@@ -201,7 +203,7 @@
     return ctx.plot(traces, {
       showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, shapes, margin: { l: 10, r: 14, t: 30, b: 42 },
       xaxis: { title: { text: `Effect on ${esc(res.y)}` }, zeroline: false }, yaxis: { type: 'category', categoryorder: 'array', categoryarray: cats.slice().reverse(), automargin: true },
-    }, { width: 470, height: Math.max(190, 72 + 26 * items.length), title: 'estimate comparison', select: false, ...axesIn(units, 'xaxis') });
+    }, { width: 470, height: Math.max(190, 72 + 26 * items.length), title: 'estimate comparison', select: false, ...axesIn(units, '~xaxis') });
   }
 
   function estimatesOutline(ctx, res, ate, att, lab, code) {
@@ -226,7 +228,7 @@
           { key: 'm0', label: `POM(${lab.control})` }, { key: 'se0', label: 'Std Error' }, { key: 'lo0', label: `Lower ${lv}%`, hidden: true }, { key: 'hi0', label: `Upper ${lv}%`, hidden: true },
           { key: 'm1', label: `POM(${lab.treated})` }, { key: 'se1', label: 'Std Error' }, { key: 'lo1', label: `Lower ${lv}%`, hidden: true }, { key: 'hi1', label: `Upper ${lv}%`, hidden: true }],
         rows,
-      }, { caption: `Potential Outcome Means: the mean ${res.y} if every row had the level`, sortable: false, key: 'pom', units: [unitsOf(ctx, res), 'm0', 'se0', 'lo0', 'hi0', 'm1', 'se1', 'lo1', 'hi1'] }));
+      }, { caption: `Potential Outcome Means: the mean ${res.y} if every row had the level`, sortable: false, key: 'pom', units: [unitsOf(ctx, res), 'm0', '~se0', 'lo0', 'hi0', 'm1', '~se1', 'lo1', 'hi1'] }));
     }
     if (ctx.opt('forest', true)) ob.add(withCode(forestPlot(ctx, res, ate, att), ctx.code(code)));
     const notes = [`The effect of ${lab.treated} against ${lab.control} on ${res.y}, averaged over all ${res.n} rows (ATE)${att ? ' and over the treated (ATT)' : ''}. The adjusted estimates are causal effects only when no confounder is missing from the covariates and the groups overlap (see Assumptions and Estimators).`];
@@ -270,6 +272,8 @@
     const stats = ctx.kv([['RSquare (U)', f.rsquare_u], ['AICc', f.aicc], ['BIC', f.bic], ['Area under ROC (c)', f.auc], ['Observations', f.n, 'int']]);
     ob.add(ctx.row(whole, stats));
     ob.add(ctx.rt(P.estimates, { caption: 'Parameter Estimates', sortable: false, key: 'psest' }));
+    const days = perDay(ctx, 'covariates');
+    if (days) ob.add(ctx.note(days));
     ob.add(separationNote(ctx, res, lab));
     ob.add(ctx.code(res.code));
   }
@@ -435,12 +439,12 @@
     const boxes = [];
     for (const g of om.groups) {
       const sub = ctx.outline(`${g.group === 'treated' ? 'Treated' : 'Control'}: ${res.treatment} = ${g.level}`, { parent: ob, key: `outcome:${g.group}` });
-      sub.add(ctx.kv([['RSquare', g.rsquare], ['Root Mean Square Error', g.rmse], [`Mean of ${res.y}`, g.mean_y], ['Observations', g.n, 'int']], { units: [unitsOf(ctx, res), 'Root Mean Square Error', `Mean of ${res.y}`] }),
-        ctx.rt(g.estimates, { caption: 'Parameter Estimates', sortable: false, key: `outest:${g.group}` }));
+      sub.add(ctx.kv([['RSquare', g.rsquare], ['Root Mean Square Error', g.rmse], [`Mean of ${res.y}`, g.mean_y], ['Observations', g.n, 'int']], { units: [unitsOf(ctx, res), '~Root Mean Square Error', `Mean of ${res.y}`] }),
+        ctx.rt({ ...g.estimates, columns: estimatesIn(g.estimates.columns, unitsOf(ctx, res)) }, { caption: 'Parameter Estimates', sortable: false, key: `outest:${g.group}` }));
       if (g.singular) sub.add(ctx.warn('The design is singular in this group: a covariate is constant here, and its estimate is not determined.'));
       boxes.push(sub.el);
     }
-    ob.add(ctx.row(...boxes), ctx.note(`Least squares of ${res.y} on the outcome covariates in each group, as TreatmentEffect fits them (robust HC0 standard errors). RA averages the two models' predictions over all rows; AIPW corrects them with the weighted residuals.`), ctx.code(om.code));
+    ob.add(ctx.row(...boxes), ctx.note([`Least squares of ${res.y} on the outcome covariates in each group, as TreatmentEffect fits them (robust HC0 standard errors). RA averages the two models' predictions over all rows; AIPW corrects them with the weighted residuals.`, perDay(ctx, 'outcome')].filter(Boolean).join(' ')), ctx.code(om.code));
   }
 
   /* ---- assumptions and estimators ---------------------------------------------------------------------- */

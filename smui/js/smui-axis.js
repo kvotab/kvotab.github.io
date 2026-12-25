@@ -34,22 +34,25 @@
    value axis of Distribution's histogram and its box plot) says so with
    opts.axisAlso(name) -> { plotly: [the other subplots' axes across it],
    code: [the Python of their axes] }: its reference lines cross those
-   too (their labels once).
+   too (their labels once). A platform whose own code already gives its axes
+   of times and dates their ticks says so with opts.ticksInCode.
 
    An axis of a column of times (seconds after midnight) has its ticks at
-   whole minutes and hours, written as times: see "axes of times" below.
+   whole minutes and hours, written as times, and one of dates at the days
+   and months of the calendar: see "axes of times and of dates" below.
 
    A settings object: { log, min, max, inc, reverse, refs: [{ value, to,
    label, color, dash }] }, every part optional; min, max and the values
-   in the axis's units (a date axis: milliseconds since 1970, one of times:
-   seconds after midnight, as the page keeps them). On a log scale the
+   in the axis's units (an axis of dates: milliseconds since 1970, one of
+   times: seconds after midnight, as the page keeps them). On a log scale the
    increment is the ratio between two ticks (10: a tick at each power of ten
-   from the minimum).
+   from the minimum); on an axis of dates it is a number of days, or 'M3'
+   for three calendar months.
    ========================================================================== */
 (function (root) {
   'use strict';
   const SM = root.SM;
-  const { el, fmt, fmtTime } = SM.util;
+  const { el, fmt, fmtTime, isTime, isDate, isSpan, formatDate, fmtAs, SPAN_UNITS } = SM.util;
 
   // Reference line colours: [key, label, light theme, dark theme]. The code
   // under a graph draws in the light theme's, as a document does.
@@ -72,6 +75,12 @@
   const dateText = (ms) => new Date(ms).toISOString().replace('T', ' ').replace('Z', '');
   // an axis title as the page gave it to Plotly (escaped, perhaps in <b>), as plain text
   const plain = (s) => String(s || '').replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#37;/g, '%').replace(/&amp;/g, '&');
+  // the title of an axis of the drawn graph (of its _fullLayout, F), as plain text: '' where it has none, for which Plotly keeps
+  // words of its own there (Click to enter X axis title)
+  const titleOf = (F, axis) => {
+    const text = (axis && axis.title && axis.title.text) || '';
+    return Object.values(F._dfltTitle || {}).includes(text) ? '' : plain(text);
+  };
 
   /* ---- settings --------------------------------------------------------------- */
   function clean(s) {
@@ -80,7 +89,7 @@
     if (typeof s.log === 'boolean') out.log = s.log;
     if (finite(s.min)) out.min = s.min;
     if (finite(s.max)) out.max = s.max;
-    if (finite(s.inc) && s.inc > 0) out.inc = s.inc;
+    if ((finite(s.inc) && s.inc > 0) || SM.dates.monthsIn(s.inc)) out.inc = s.inc;
     if (typeof s.reverse === 'boolean') out.reverse = s.reverse;
     const refs = (Array.isArray(s.refs) ? s.refs : []).filter((r) => r && finite(r.value)).map((r) => ({
       value: r.value, to: finite(r.to) && r.to !== r.value ? r.to : null, label: r.label ? String(r.label) : '',
@@ -90,13 +99,17 @@
     return Object.keys(out).length ? out : null;
   }
 
+  // An increment of dates as the step it is (SM.dates): of so many days, or of months.
+  const stepOf = (inc) => (SM.dates.monthsIn(inc) ? inc : inc * DAY);
+
   /* An axis of a Plotly layout with the settings applied (a new object): the
      type, the range (an end left empty stays as the report draws it: its
      own end when it fixed its range, else automatic), the ticks (every
      increment from the minimum, or from 0; on a log scale from the minimum
-     or 1, the increment the ratio between ticks; on a date axis the
-     increment in days), the order. */
-  function patch(A0, s) {
+     or 1, the increment the ratio between ticks; on an axis of dates the
+     increment in days or months), the order. dated: an axis of numbers that
+     are dates. */
+  function patch(A0, s, { dated = false } = {}) {
     const A = { ...(A0 || {}) };
     s = clean(s);
     if (!s) return A;
@@ -122,11 +135,11 @@
       if (was && same) A.range = [was[1], was[0]].map(at);
       else { delete A.range; A.autorange = rev ? 'reversed' : true; }
     }
-    if (s.inc > 0) {
+    if (s.inc) {
       A.tickmode = 'linear';
       delete A.tickvals; delete A.ticktext; delete A.nticks;
       if (log) { A.dtick = Math.log10(s.inc); A.tick0 = Math.log10(s.min ?? 1); }
-      else if (date) { A.dtick = s.inc * DAY; A.tick0 = dateText(s.min ?? 0); }
+      else if (date || dated) { const from = s.min ?? SM.dates.stepDate(0, stepOf(s.inc)); A.dtick = stepOf(s.inc); A.tick0 = date ? dateText(from) : from; }
       else { A.dtick = s.inc; A.tick0 = s.min ?? 0; }
     }
     return A;
@@ -160,7 +173,7 @@
 
   /* A layout with every axis's settings of S ({ axisName: settings }) applied:
      each axis, the axes that match it, and their reference lines. */
-  function applyAll(L0, S, dark = isDark(), also = null) {
+  function applyAll(L0, S, dark = isDark(), also = null, dated = () => false) {
     if (!S) return L0;
     const L = { ...L0 };
     const shapes = [...(L0.shapes || [])], annotations = [...(L0.annotations || [])];
@@ -171,7 +184,7 @@
       any = true;
       const members = [master, ...Object.keys(L).filter((k) => isAxis(k) && k !== master && k[0] === master[0] && L[k] && L[k].matches === shortOf(master))];
       for (const m of members) {
-        L[m] = patch(L[m], s);
+        L[m] = patch(L[m], s, { dated: dated(m) });
         const anchor = L[m].anchor || (m[0] === 'x' ? 'y' : 'x');
         const kind = { log: L[m].type === 'log', date: L[m].type === 'date', dark };
         const r = refShapes(s, m[0], shortOf(m), anchor, kind);
@@ -242,24 +255,28 @@
   /* The layout a graph is drawn with (smui-report.js calls this in draw()). */
   function layout(p, L) {
     if (p.opts.axes || p.opts.axisSettings === false) return L;
-    return applyAll(L, stored(p), isDark(), p.opts.axisAlso || null);
+    return applyAll(L, stored(p), isDark(), p.opts.axisAlso || null, (name) => isDate(clockOf(p, name, L)));
   }
 
-  /* ---- axes of times ------------------------------------------------------------------ */
+  /* ---- axes of times and of dates ------------------------------------------------------- */
   /* An axis of a column of times is one of seconds, and Plotly would put its
-     ticks at 30,000 and 40,000. Here they stand at whole minutes and hours,
-     written as times, and so do the values in the texts that the mouse
-     brings up, on a colour bar and on the axes of a 3-D graph. Such an axis
-     is one titled as a column of times on a continuous scale is called
-     ("start", "start Predicted", "Mean(start)"), or one that its platform
-     says is (opts.clocks: { xaxis: the column's format }, or color for the
-     colour bars; false for an axis titled so that holds something else, or
-     for the whole graph).
+     ticks at 30,000 and 40,000; one of dates is one of milliseconds, with
+     ticks at 1.72T. Here they stand at whole minutes and hours, or at days
+     and months, written as times and dates, and so do the values in the
+     texts that the mouse brings up, on a colour bar and on the axes of a
+     3-D graph. Such an axis is one titled as a column of times or dates on
+     a continuous scale is called ("start", "start Predicted",
+     "Mean(start)"), or one that its platform says is (opts.clocks: { xaxis:
+     the column's format }, or color for the colour bars; false for an axis
+     titled so that holds something else, or for the whole graph). Lengths
+     of time, such as the residuals of dates, have a format of their own
+     ({ kind: 'span', unit }: SM.report.apart).
      The page works the ticks out, for three times the range on show, and
      again as that changes (a zoom, another size): p.clock keeps, for each
      such axis, { format, log (a log scale), own (the ticks set in Axis
-     Settings), step, lo, hi, vals (a log scale's ticks), view (what it
-     showed as they were worked out) }. */
+     Settings), step, lo, hi, vals (a log scale's ticks), first (the first
+     tick on show, where it has more text than others), view (what it showed
+     as they were worked out) }. */
   const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200];
   const VALUES_OF = /^(?:Predicted |Mean )?(.+?)(?: (?:Actual|(?:Leverage )?Residuals?|LS Means|(?:Conditional |Jackknife )?Predicted(?: (?:P[=<].*|\(marginal\)|[\d.]+ quantile))?))?$/;
   const STAT_OF = /^(?:Mean|Median|Min|Max|Sum|Range|Std Dev|Std Err|First Quartile|Third Quartile|Moving Range|EWMA|CUSUM)\((.+)\)$/;
@@ -295,11 +312,14 @@
         vals = every(step, (d) => Math.max(1, Math.ceil(from / step - 1e-9)) * step + d);
       }
     }
-    return { step: vals.join(), lo: from, hi: to, vals, tickvals: vals, ticktext: wordsAt(vals) };
+    const on = vals.filter((v) => v >= lo && v <= hi), words = wordsAt(on);      // (those on show in one way: with seconds only where one of them has some)
+    return { step: vals.join(), lo: from, hi: to, vals, tickvals: vals, ticktext: vals.map((v) => words[on.indexOf(v)] || wordsAt([v])[0]) };
   }
 
-  /* The ticks of an axis of times that shows lo to hi over so many pixels. */
+  /* The ticks of an axis of times or dates that shows lo to hi over so many pixels. */
   function clockTicks(C, letter, lo, hi, length) {
+    if (isDate(C.format)) return SM.dates.dateTicks(letter, lo, hi, length, C);
+    if (isSpan(C.format)) return SM.dates.spanTicks(letter, lo, hi, length, C);
     if (C.log) return clockLog(C, letter, lo, hi, length);
     // (08:30 takes some 30 pixels along the axis, 08:30:15 some 45, and a line of text across it; ticks nearer one another only where a single one would show)
     const shown = (s) => Math.floor(hi / s + 1e-9) - Math.ceil(lo / s - 1e-9) + 1;
@@ -314,62 +334,138 @@
     return { step, lo: lo - room, hi: hi + room, tickvals: vals, ticktext: wordsAt(vals, step) };
   }
 
-  // The format of the column of times on an axis of a layout, or null.
-  function clockOf(p, name, L, deep = 0) {
-    const said = p.opts.clocks && p.opts.clocks[name];
-    if (said !== undefined) return said || null;
-    const A = L[name] || {};
-    if (A.matches && deep < 3) return clockOf(p, axisName(A.matches), L, deep + 1);
-    return clockNamed(p.table, A.title);
+  // The format of the column of times or dates on an axis of a layout, or null: as the report says, or by the title of the axis or of
+  // one that shares its range (of a matrix of graphs, the outermost axes only have titles).
+  function clockOf(p, name, L) {
+    const all = [name, ...sharing(L, name)], said = p.opts.clocks && all.find((n) => p.opts.clocks[n] !== undefined);
+    if (said) return p.opts.clocks[said] || null;
+    for (const n of all) { const f = clockNamed(p.table, (L[n] || {}).title); if (f) return f; }
+    return null;
   }
 
-  // The format of the column of times whose values a title (Plotly's) says are there, or null.
+  // The format of the column of times or dates whose values, or lengths of time between them, a title (Plotly's) says are there, or null.
+  const APART = /^(?:Range|Std Dev|Std Err|Moving Range|CUSUM)\(|[^e] Residuals?$/, TOTAL = /^Sum\(/;       // (a Leverage Residual stands about the mean)
   function clockNamed(t, title) {
     const text = plain(typeof title === 'string' ? title : title && title.text);
     if (!text || !t || !t.columns) return null;
-    const called = (s) => t.columns.find((c) => c.name === s), c = called(text) || called((STAT_OF.exec(text) || VALUES_OF.exec(text) || [])[1]);
-    return c && c.isNumeric && c.modelingType === 'continuous' && SM.util.isTime(c.format) ? c.format : null;
+    const called = (s) => t.columns.find((c) => c.name === s), own = called(text), c = own || called((STAT_OF.exec(text) || VALUES_OF.exec(text) || [])[1]);
+    if (!c || !c.isNumeric || c.modelingType !== 'continuous') return null;
+    return (!own && TOTAL.test(text) && isDate(c.format) ? null : !own && APART.test(text) ? SM.report.apart(c) : SM.report.like(c)).like || null;
+  }
+
+  // The axis along which a trace of bars has their lengths.
+  const lengthsOn = (t) => (t.orientation === 'h' ? 'x' : 'y');
+  // The axes that share their range with an axis of a layout, that one among them.
+  function sharing(L, name) {
+    const of = (n) => (L[n] && L[n].matches ? axisName(L[n].matches) : n);
+    return Object.keys(L).filter((k) => isAxis(k) && k[0] === name[0] && of(k) === of(name));
   }
 
   /* What the traces have on an axis, [lo, hi], where the layout does not say;
      null when they have nothing there, or texts. */
-  function spanOf(p, name, A) {
+  function spanOn(p, name, A) {
     const log = A.type === 'log', r = (Array.isArray(A.range) ? A.range : []).map((v) => (log && finite(v) ? 10 ** v : v)), letter = name[0], short = shortOf(name);
     if (r.length === 2 && r.every(finite)) return [Math.min(...r), Math.max(...r)];
     let lo = Infinity, hi = -Infinity;
+    const take = (v) => { if (finite(v) && (v > 0 || !log)) { if (v < lo) lo = v; if (v > hi) hi = v; } };
     for (const t of p.traces) {
       if ((t[`${letter}axis`] || letter) !== short) continue;
+      const base = t.type === 'bar' && lengthsOn(t) === letter ? t.base : null, foot = (i) => (Array.isArray(base) ? base[i] : base);
       for (const list of [t[letter], t.lowerfence, t.upperfence]) {
         if (!list || !list.length) continue;
-        for (const v of list) { if (typeof v === 'string') return null; if (finite(v) && (v > 0 || !log)) { if (v < lo) lo = v; if (v > hi) hi = v; } }
+        for (let i = 0; i < list.length; i++) {
+          const v = list[i];
+          if (typeof v === 'string') return null;
+          if (base == null) take(v); else if (finite(v)) { take(foot(i)); take(foot(i) + v); }
+        }
       }
+      const E = t[`error_${letter}`], up = E && E.visible !== false && E.array;
+      if (up && t[letter]) t[letter].forEach((v, i) => { if (finite(v)) { take(v + up[i]); take(v - ((E.arrayminus || up)[i])); } });
     }
     if (!(lo <= hi)) return null;
     const from = r.find(finite);                 // (an end that Axis Settings gives)
     return from == null ? [lo, hi] : [Math.min(lo, from), Math.max(hi, from)];
   }
 
+  // The same with the axes of the layout L that share the axis's range.
+  function spanOf(p, name, L) {
+    const all = sharing(L, name).map((k) => spanOn(p, k, L[k])).filter(Boolean);
+    return all.length ? [Math.min(...all.map((r) => r[0])), Math.max(...all.map((r) => r[1]))] : null;
+  }
+
+  /* The ends of an axis of dates where Plotly would begin it at 0, which is
+     1970, under bars and areas; and of one with a single value, a length of
+     time too, which Plotly would show with a millisecond on either side.
+     Null where the axis is as Plotly has it. p: the graph, or no more than
+     its { traces }. */
+  function roomOf(p, name, L, format) {
+    const A = L[name];
+    if (!(isDate(format) || isSpan(format)) || A.type === 'log' || (Array.isArray(A.range) && A.range.length === 2 && A.range.every(finite))) return null;
+    const span = spanOf(p, name, L);
+    if (!span) return null;
+    const [lo, hi] = span, letter = name[0], on = new Set(sharing(L, name).map(shortOf)), zero = /^(?:tozero|nonnegative)$/.test(A.rangemode || '')
+      || p.traces.some((t) => on.has(t[`${letter}axis`] || letter) && ((t.type === 'bar' && t.base == null && lengthsOn(t) === letter) || t.fill === `tozero${letter}`));
+    if (!(lo === hi ? isDate(format) || !zero : isDate(format) && zero)) return null;
+    const pad = lo < hi ? 0.05 * (hi - lo) : isSpan(format) ? SPAN_UNITS[format.unit][0] : format.kind === 'date' ? DAY : DAY / 24;
+    const ends = (Array.isArray(A.range) ? A.range : []).slice(), rev = /reversed/.test(String(A.autorange || ''));
+    if (rev) ends.reverse();
+    return [ends[0] ?? lo - pad, ends[1] ?? hi + pad];
+  }
+
+  function roomy(p, name, L, format) {
+    const ends = roomOf(p, name, L, format);
+    if (!ends) return;
+    if (isDate(format)) delete L[name].rangemode;
+    L[name].autorangeoptions = { minallowed: ends[0], maxallowed: ends[1] };
+  }
+
   // The words for the numbers of a hover text: Plotly asks for the one of "+30600" (hoverformat below), and looks for it as in an object.
   const HOVER = '+.15~g';
-  const seconds = (s) => (/^[-+−][\d.]/.test(s) ? Number(s.replace('−', '-')) : NaN);
+  const numberOf = (s) => (/^[-+−][\d.]/.test(s) ? Number(s.replace('−', '-')) : NaN);
   const wordsOf = (format) => new Proxy({}, {
-    get: (none, k) => (k === 'hasOwnProperty' ? (s) => !Number.isNaN(seconds(String(s))) : typeof k === 'string' && !Number.isNaN(seconds(k)) ? SM.util.fmtTimeStat(seconds(k), format) : undefined),
+    get: (none, k) => (k === 'hasOwnProperty' ? (s) => !Number.isNaN(numberOf(String(s))) : typeof k === 'string' && !Number.isNaN(numberOf(k)) ? fmtAs(numberOf(k), format) : undefined),
   });
 
-  /* The layout a graph is about to be drawn with (smui-report.js, draw()): its axes of times. */
+  /* The layout a graph is about to be drawn with (smui-report.js, draw()): its axes of times and dates, and those with one end set. */
   function clocks(p, L) {
     p.clock = null;
-    if (p.opts.clocks === false) return;
+    if (p.opts.clocks !== false) timed(p, L);
+    for (const name of Object.keys(L).filter(isAxis)) oneEnd(p, name, L);
+  }
+
+  /* An axis with one of its ends set (Axis Settings: a range with a null in
+     it). Plotly 2.27 forgets such a range once the graph gets another width,
+     but keeps the options of the range it finds itself: the end becomes one.
+     An end past all that is drawn would turn the axis round; the axis then
+     goes on from there as far as the graph is wide. */
+  function oneEnd(p, name, L) {
+    const A = L[name];
+    if (!A || !Array.isArray(A.range) || A.range.length !== 2 || (A.range[0] == null) === (A.range[1] == null)) return;
+    const rev = /reversed/.test(String(A.autorange || '')), log = A.type === 'log', num = (v) => (typeof v === 'string' ? Date.parse(`${v.replace(' ', 'T')}Z`) : v);
+    const bare = { ...L, ...Object.fromEntries(sharing(L, name).map((k) => [k, { ...L[k], range: undefined }]))};
+    const [lo, hi] = rev ? A.range.slice().reverse() : A.range, span = A.type === 'date' ? null : spanOf(p, name, bare);
+    const data = span && span.map((v) => (log ? Math.log10(v) : v)), wide = data ? data[1] - data[0] || 1 : 0;
+    if (data && (lo != null ? lo >= data[1] : hi <= data[0])) { A.range = lo != null ? [lo, lo + wide] : [hi - wide, hi]; if (rev) A.range.reverse(); A.autorange = false; return; }
+    A.autorangeoptions = { ...(A.autorangeoptions || {}), ...(lo != null ? { minallowed: num(lo) } : { maxallowed: num(hi) }) };
+    A.autorange = rev ? 'reversed' : true;
+    delete A.range;
+  }
+
+  function timed(p, L) {
     for (const name of Object.keys(L).filter(isAxis)) {
       const A = L[name];
       if (!['linear', 'log', '-', undefined, null].includes(A.type) || A.tickvals) continue;
-      const format = clockOf(p, name, L), span = format && spanOf(p, name, A);
+      const format = clockOf(p, name, L), span = format && spanOf(p, name, L);
       if (!span) continue;
-      const own = A.tickmode === 'linear' && A.dtick > 0 ? { step: A.dtick, start: finite(A.tick0) ? A.tick0 : 0 } : null;
+      roomy(p, name, L, format);
+      const own = A.tickmode === 'linear' && SM.dates.isStep(A.dtick) ? { step: A.dtick, start: finite(A.tick0) ? A.tick0 : 0 } : null;
       const C = { format, own, log: A.type === 'log' }, D = Array.isArray(A.domain) ? A.domain[1] - A.domain[0] : 1;
-      const { tickvals, ticktext, ...now } = clockTicks(C, name[0], ...span, D * Math.max(60, name[0] === 'x' ? p.width - 70 : p.height - 50));
+      const T = clockTicks(C, name[0], ...span, D * Math.max(60, name[0] === 'x' ? p.width - 70 : p.height - 50));
+      if (!T) continue;
+      const { tickvals, ticktext, ...now } = T;
       for (const k of ['dtick', 'tick0', 'nticks', 'tickformat']) delete A[k];
       Object.assign(A, { tickmode: 'array', tickvals, ticktext, hoverformat: HOVER, labelalias: wordsOf(format) });
+      if (name[0] === 'y' && A.title && A.title.text && A.title.standoff == null) A.title = { ...A.title, standoff: 8 };   // clear of the words, for which Plotly else makes no room
       (p.clock = p.clock || {})[name] = Object.assign(C, now);
     }
     for (const t of p.traces) { clockTexts(p, t); clockBar(p, t); }
@@ -378,7 +474,7 @@
 
   const every = (list, f) => (Array.isArray(list) ? list.map(f) : f(list));
 
-  // A trace's hover text with a number format of its own (%{y:.4g}) for a value on an axis of times: as that axis writes it.
+  // A trace's hover text with a number format of its own (%{y:.4g}) for a value on an axis of times or dates: as that axis writes it.
   function clockTexts(p, t) {
     if (!p.clock || !t.hovertemplate) return;
     for (const letter of ['x', 'y']) {
@@ -401,13 +497,20 @@
 
   // Ticks that stand still, between two values (a colour bar's, a 3-D axis's).
   function clockFixed(format, [lo, hi], length) {
-    const T = clockTicks({ format, own: null }, 'y', lo, hi, length), at = T.tickvals.map((v, i) => i).filter((i) => T.tickvals[i] >= lo && T.tickvals[i] <= hi);
+    const T = clockTicks({ format, own: null }, 'y', lo, hi, length) || { tickvals: [], ticktext: [] }, at = T.tickvals.map((v, i) => i).filter((i) => T.tickvals[i] >= lo && T.tickvals[i] <= hi);
     return { tickmode: 'array', tickvals: at.map((i) => T.tickvals[i]), ticktext: at.map((i) => T.ticktext[i]) };
   }
 
-  /* The colour bar of a trace whose colours are times, its hover text (%{z}),
-     and its contours: at round times where the graph does not say which, with
-     their labels as Plotly writes a number on their colour bar. */
+  // The step between levels of an equal distance, such as a map's contours: about so many between lo and hi. And the first of them.
+  function evenStep(format, lo, hi, most) {
+    if (isTime(format)) return clockStep(hi - lo, most);
+    return SM.dates.bins(lo, hi, 0.7 * most, format, { equal: true }).size;
+  }
+  const evenStart = (format, lo, step) => (isDate(format) ? SM.dates.stepDate(lo - 1, step, 1) : Math.ceil(lo / step - 1e-9) * step);
+
+  /* The colour bar of a trace whose colours are times or dates, its hover text
+     (%{z}), and its contours: at round times where the graph does not say
+     which, with their labels as Plotly writes a number on their colour bar. */
   function clockBar(p, t) {
     const M = t.marker && t.marker.colorbar ? t.marker : t.colorbar ? t : null;
     const said = p.opts.clocks && p.opts.clocks.color, format = !M || M.colorbar.tickvals ? null : said !== undefined ? said : clockNamed(p.table, M.colorbar.title);
@@ -417,11 +520,14 @@
     if (M !== t) return;
     if (t.type === 'contour') {
       Object.assign(M.colorbar, { tickformat: HOVER, labelalias: wordsOf(format) });
-      const [lo, hi] = data, size = clockStep(hi - lo, t.ncontours || 15);
-      if (hi > lo && !(t.contours && t.contours.size > 0)) Object.assign(t, { autocontour: false, contours: { ...t.contours, start: Math.ceil(lo / size - 1e-9) * size, end: Math.floor(hi / size + 1e-9) * size, size } });
+      const [lo, hi] = data, size = hi > lo ? evenStep(format, lo, hi, t.ncontours || 15) : 0, start = size && evenStart(format, lo, size);
+      if (hi > lo && !(t.contours && t.contours.size > 0)) Object.assign(t, { autocontour: false, contours: { ...t.contours, start, end: start + Math.floor((hi - start) / size + 1e-9) * size, size } });
+      // A contour at a tick of the colour bar would be labelled with the tick's words ("Dec 2024" among "2024-10-06"): such a tick a hair beside it.
+      const c = t.contours || {}, hair = 2e-4 * (c.end - c.start + 2 * c.size), off = (v) => (v - c.start) / c.size;
+      if (c.showlabels && hair > 0) M.colorbar.tickvals = M.colorbar.tickvals.map((v) => (Math.abs(off(v) - Math.round(off(v))) * c.size < hair ? v + hair : v));
     }
     if (!t.text && Array.isArray(t.z) && /%\{z[:}]/.test(String(t.hovertemplate || ''))) {
-      t.text = t.z.map((row) => Array.from(row, (v) => (finite(v) ? SM.util.fmtTimeStat(v, format) : '')));
+      t.text = t.z.map((row) => Array.from(row, (v) => (finite(v) ? fmtAs(v, format) : '')));
       t.hovertemplate = every(t.hovertemplate, (s) => String(s).replace(/%\{z(?::[^}]*)?\}/g, '%{text}'));
     }
   }
@@ -441,7 +547,8 @@
      worked out once for a view of a graph of one size. (The widths of the
      ticks' texts move the margins, and those the lengths of the axes and the
      ranges that Plotly finds: two axes could change each other's ticks for
-     ever.) */
+     ever. The first tick of dates has the year, and where another has become
+     the first the view may be worked out again, a few times.) */
   function clockAgain(p) {
     const fl = p.box && p.box._fullLayout, upd = {};
     if (!p.clock || !fl) return;
@@ -449,10 +556,12 @@
       const A = fl[name];
       if (!A || A.type !== (C.log ? 'log' : 'linear') || !Array.isArray(A.range) || !A.range.every(finite)) continue;
       const r = [Math.min(...A.range), Math.max(...A.range)], size = `${fl.width} × ${fl.height}`, V = C.view;
-      if (V && V.size === size && r.every((v, i) => Math.abs(v - V.r[i]) < 0.05 * (r[1] - r[0]))) continue;
-      C.view = { r, size };
+      const near = !!V && V.size === size && r.every((v, i) => Math.abs(v - V.r[i]) < 0.05 * (r[1] - r[0]));
+      if (near && (C.first === undefined || V.again > 2)) continue;
       const [lo, hi] = C.log ? r.map((v) => 10 ** v) : r, next = clockTicks(C, name[0], lo, hi, A._length || (name[0] === 'x' ? p.width : p.height));
-      if (next.step === C.step && lo >= C.lo && hi <= C.hi) continue;
+      if (!next || (near && next.first === C.first)) continue;
+      C.view = { r, size, again: near ? V.again + 1 : 0 };
+      if (next.step === C.step && next.first === C.first && lo >= C.lo && hi <= C.hi) continue;
       const { tickvals, ticktext, ...now } = next;
       Object.assign(C, now);
       Object.assign(upd, { [`${name}.tickvals`]: tickvals, [`${name}.ticktext`]: ticktext });
@@ -481,7 +590,7 @@
     const fl = gd && gd._fullLayout && gd._fullLayout[name];
     if (!fl || !fl.range) return null;
     const master = fl.matches ? axisName(fl.matches) : name;
-    const type = fl.type, clock = (type === 'linear' && p.clock && p.clock[name] && p.clock[name].format) || null;
+    const type = fl.type, clock = (p.clock && p.clock[name] && p.clock[name].format) || null, date = type === 'date' || isDate(clock);
     let why = null;
     if (fl.visible === false || fl.showticklabels === false) why = 'the axis is not shown';
     else if (type === 'category' || type === 'multicategory' || (fl.tickmode === 'array' && !clock)) why = 'a categorical axis has no scale: its levels are its ticks';
@@ -501,13 +610,48 @@
     }
     const masterFl = gd._fullLayout[master] || fl;
     return {
-      name, master, letter: name[0], type, date: type === 'date', clock, log: type === 'log', lo, hi,
-      reversed: r[0] > r[1], title: plain((masterFl.title && masterFl.title.text) || (fl.title && fl.title.text) || ''), why,
+      name, master, letter: name[0], type, date, clock: isTime(clock) ? clock : null, span: isSpan(clock) ? clock : null, log: type === 'log', lo, hi,
+      reversed: r[0] > r[1], title: titleOf(gd._fullLayout, masterFl) || titleOf(gd._fullLayout, fl), why,
       // a second axis on the other side of the plot (a Pareto plot's Cum Percent): named by its side
       side: fl.overlaying && ((name[0] === 'y' && fl.side === 'right') || (name[0] === 'x' && fl.side === 'top')) ? fl.side : null,
       ownLog: !!ownLog, ownReversed: !!ownReversed,
       // a date axis over less than a few days shows times too
-      dateKind: type === 'date' && hi - lo < 4 * DAY ? 'datetime' : 'date',
+      dateKind: date && hi - lo < 4 * DAY ? 'datetime' : 'date',
+    };
+  }
+
+  /* How the window writes and reads what is on an axis (I, as info() gives
+     it): text(a value), hint(an end of the axis), read(a text) -> a number or
+     NaN, inc(an increment as a text), readInc(a text) -> an increment or NaN,
+     and the words around them. */
+  function wordsFor(I) {
+    const plus = (s) => s.replace('−', '-');
+    if (I.date) {
+      const text = (v) => formatDate(v, I.dateKind === 'datetime' || v % DAY ? 'datetime' : 'date');
+      return {
+        text, hint: (v) => formatDate(v, I.dateKind), read: (t) => SM.io.parseDate(t), a: 'a date', not: 'not a date (as 2024-03-01, or 2024-03-01 12:30)',
+        inc: (s) => (SM.dates.monthsIn(s) ? SM.dates.stepText(s) : String(s)), readInc: (t) => { const s = SM.dates.readStep(t); return typeof s === 'number' ? s / DAY : s; }, incNot: 'a number of days above 0, or as 6 h, 1 month or 1 year',
+        incLabel: 'Increment (days)', incHint: 'Increment: days between two ticks, or a text such as 6 h, 1 month, 3 months or 1 year; from the minimum, where there is one. Empty boxes are automatic.',
+      };
+    }
+    if (I.clock) {
+      const text = (v) => plus(SM.grid.editText({ isNumeric: true, format: { kind: 'time', short: true } }, v)), read = (t) => SM.io.parseTime(t);
+      return {
+        text, hint: (v) => text(I.hi - I.lo < 60 ? +v.toFixed(3) : Math.round(v)), read, a: 'a time', not: 'not a time (as 08:30, or 08:30:00)', inc: text, readInc: read, incNot: 'a time above 0',
+        incLabel: 'Increment (hh:mm)', incHint: 'Increment: the time between two ticks, 00:30 for half an hour, from the minimum (or from 00:00). Empty boxes are automatic.',
+      };
+    }
+    if (I.span) {
+      const [size, , many] = SPAN_UNITS[I.span.unit], text = (v) => plus(fmt(+(v / size).toPrecision(12), { sig: 12 })), read = (t) => SM.dates.readSpan(t, I.span.unit);
+      return {
+        text, hint: (v) => plus(fmt(v / size, { sig: 5 })), read, a: `in ${many}`, not: `not a length of time (a number of ${many}, or as 6 h)`, inc: text, readInc: read, incNot: `a number of ${many} above 0`, unit: ` (${many})`,
+        incLabel: `Increment (${many})`, incHint: `The axis is one of lengths of time, in ${many}; a text such as 12 h or 3 days is taken too. Increment: the step between two ticks, from the minimum (or from 0). Empty boxes are automatic.`,
+      };
+    }
+    const read = (t) => SM.table.toNumber(t.replace(',', '.'));
+    return {
+      text: String, hint: (v) => plus(fmt(v, { sig: 6 })), read, a: 'a value', not: 'not a number', inc: String, readInc: read, incNot: 'a number above 0',
+      incLabel: 'Increment', incHint: 'Increment: the step between two ticks, from the minimum (or from 0). Empty boxes are automatic.',
     };
   }
 
@@ -519,42 +663,37 @@
     if (!I) return null;
     if (I.why) { SM.ui.toast(`Axis Settings: ${I.why}.`); return null; }
     const cur = get(p, I.master) || {};
-    const uid = SM.util.uid;
+    const uid = SM.util.uid, W = wordsFor(I), unit = W.unit || '';
     const textIn = (value, placeholder, label, extra = {}) => {
-      const i = el('input', { type: 'text', id: uid('ax'), inputmode: I.date || I.clock ? null : 'decimal', placeholder, 'aria-label': label, autocomplete: 'off', ...extra });
+      const i = el('input', { type: 'text', id: uid('ax'), inputmode: I.date || I.clock || I.span ? null : 'decimal', placeholder, 'aria-label': label, autocomplete: 'off', ...extra });
       i.value = value == null ? '' : value;
       return i;
     };
-    const asTime = (v) => SM.grid.editText({ isNumeric: true, format: { kind: 'time', short: true } }, v).replace('−', '-');
-    const shown = (v) => (v == null ? '' : I.date ? SM.io.formatDate(v, I.dateKind === 'datetime' || v % DAY ? 'datetime' : 'date') : I.clock ? asTime(v) : String(v));
-    const hintOf = (v) => (I.date ? SM.io.formatDate(v, I.dateKind) : I.clock ? asTime(I.hi - I.lo < 60 ? +v.toFixed(3) : Math.round(v)) : fmt(v, { sig: 6 }).replace('−', '-'));
+    const shown = (v) => (v == null ? '' : W.text(v)), hintOf = W.hint;
     const scale = el('select', { id: uid('ax'), dataset: { ax: 'scale' }, disabled: I.date || null }, el('option', { value: 'linear', text: 'Linear' }), el('option', { value: 'log', text: 'Log' }));
     scale.value = (cur.log != null ? cur.log : I.ownLog) ? 'log' : 'linear';
     const minIn = textIn(shown(cur.min), hintOf(I.lo), 'Minimum', { dataset: { ax: 'min' } });
     const maxIn = textIn(shown(cur.max), hintOf(I.hi), 'Maximum', { dataset: { ax: 'max' } });
-    const incIn = textIn(cur.inc == null ? '' : I.clock ? asTime(cur.inc) : String(cur.inc), 'automatic', 'Increment', { dataset: { ax: 'inc' }, inputmode: I.clock ? null : 'decimal' });
+    const incIn = textIn(cur.inc == null ? '' : W.inc(cur.inc), 'automatic', 'Increment', { dataset: { ax: 'inc' } });
     const rev = el('input', { type: 'checkbox', id: uid('ax'), dataset: { ax: 'reverse' } });
     rev.checked = cur.reverse != null ? cur.reverse : I.ownReversed;
     const incHint = el('div', { class: 'full sm-dialog-lead sm-ax-hint' });
     const syncHint = () => {
-      incHint.textContent = I.date ? 'Increment: days between two ticks, from the minimum (or from 1970-01-01).'
-        : scale.value === 'log' ? 'On a log scale the increment is the ratio between two ticks: 10 puts one at each power of ten from the minimum (or from 1).'
-          : I.clock ? 'Increment: the time between two ticks, 00:30 for half an hour, from the minimum (or from 00:00). Empty boxes are automatic.'
-            : 'Increment: the step between two ticks, from the minimum (or from 0). Empty boxes are automatic.';
+      incHint.textContent = scale.value === 'log' && !I.date ? 'On a log scale the increment is the ratio between two ticks: 10 puts one at each power of ten from the minimum (or from 1).' : W.incHint;
     };
     scale.addEventListener('change', syncHint);
     syncHint();
     const grid = el('div', { class: 'sm-form sm-ax-form' },
       el('label', { for: scale.id, text: 'Scale' }), scale,
-      el('label', { for: minIn.id, text: 'Minimum' }), minIn,
-      el('label', { for: maxIn.id, text: 'Maximum' }), maxIn,
-      el('label', { for: incIn.id, text: I.date ? 'Increment (days)' : I.clock ? 'Increment (hh:mm)' : 'Increment' }), incIn, incHint,
+      el('label', { for: minIn.id, text: `Minimum${unit}` }), minIn,
+      el('label', { for: maxIn.id, text: `Maximum${unit}` }), maxIn,
+      el('label', { for: incIn.id, text: W.incLabel }), incIn, incHint,
       el('label', { for: rev.id, text: 'Reverse Order' }), el('div', null, rev));
     // reference lines: a row each
     const list = el('div', { class: 'sm-ax-refs', role: 'list', 'aria-label': 'Reference lines' });
     const rows = [];
     const addRow = (r = {}) => {
-      const value = textIn(shown(r.value), I.date ? 'a date' : I.clock ? 'a time' : 'a value', 'Reference line value', { dataset: { ax: 'ref' } });
+      const value = textIn(shown(r.value), W.a, 'Reference line value', { dataset: { ax: 'ref' } });
       const to = textIn(shown(r.to), 'to (a range)', 'Reference range to', { dataset: { ax: 'refto' } });
       const label = el('input', { type: 'text', id: uid('ax'), placeholder: 'label', 'aria-label': 'Reference line label', dataset: { ax: 'reflabel' }, autocomplete: 'off' });
       label.value = r.label || '';
@@ -563,7 +702,7 @@
       const dash = el('select', { 'aria-label': 'Reference line style', dataset: { ax: 'refdash' } }, ...DASHES.map(([k, l]) => el('option', { value: k, text: l })));
       dash.value = r.dash || 'solid';
       const rm = el('button', { type: 'button', class: 'sm-btn small', 'aria-label': 'Remove this reference line', title: 'Remove this reference line', text: '×' });
-      const row = el('div', { class: 'sm-ax-ref', role: 'listitem' }, value, to, label, color, dash, rm);
+      const row = el('div', { class: `sm-ax-ref${I.date ? ' is-dated' : ''}`, role: 'listitem' }, value, to, label, color, dash, rm);
       const R = { row, value, to, label, color, dash };
       rm.addEventListener('click', () => { row.remove(); rows.splice(rows.indexOf(R), 1); empty.hidden = rows.length > 0; });
       rows.push(R);
@@ -577,30 +716,30 @@
     for (const r of cur.refs || []) addRow(r);
     empty.hidden = rows.length > 0;
     const msg = el('div', { class: 'sm-launch-msg', role: 'alert' });
-    const lead = el('p', { class: 'sm-dialog-lead', text: `${I.title ? `${I.title}: ` : ''}the axis runs from ${hintOf(I.lo)} to ${hintOf(I.hi)} as drawn now. An empty box leaves that part as the report draws it.` });
+    const lead = el('p', { class: 'sm-dialog-lead', text: `${I.title ? `${I.title}: ` : ''}the axis runs from ${hintOf(I.lo)} to ${hintOf(I.hi)}${I.span ? ` ${SPAN_UNITS[I.span.unit][2]}` : ''} as drawn now. An empty box leaves that part as the report draws it.` });
     const body = el('div', { class: 'sm-ax-dialog' }, lead, grid, el('h3', { class: 'sm-ax-head', text: 'Reference Lines' }), list, empty, el('div', null, add), msg);
 
     const parse = (i, what) => {
       const t = i.value.trim();
       if (t === '') return null;
-      const v = I.date ? SM.io.parseDate(t) : I.clock ? SM.io.parseTime(t) : SM.table.toNumber(t.replace(',', '.'));
-      if (!Number.isFinite(v)) throw new Error(`${what}: ${I.date ? 'not a date (as 2024-03-01, or 2024-03-01 12:30)' : I.clock ? 'not a time (as 08:30, or 08:30:00)' : 'not a number'}`);
+      const v = W.read(t);
+      if (!Number.isFinite(v)) throw new Error(`${what}: ${W.not}`);
       return v;
     };
     const read = () => {
-      const log = !I.date && scale.value === 'log';
+      const log = !I.date && scale.value === 'log', step = incIn.value.trim();
       const out = {};
       if (!I.date && log !== I.ownLog) out.log = log;
       if (rev.checked !== I.ownReversed) out.reverse = rev.checked;
       const lo = parse(minIn, 'Minimum'), hi = parse(maxIn, 'Maximum');
-      const inc = I.clock ? parse(incIn, 'Increment') : incIn.value.trim() === '' ? null : SM.table.toNumber(incIn.value.trim().replace(',', '.'));
-      if (inc != null && !(inc > 0)) throw new Error(`Increment: a ${I.clock ? 'time' : 'number'} above 0`);
+      const inc = step === '' ? null : log ? SM.table.toNumber(step.replace(',', '.')) : W.readInc(step);
+      if (inc != null && !(inc > 0 || SM.dates.monthsIn(inc))) throw new Error(`Increment: ${log ? 'a number above 0' : W.incNot}`);
       if (log && inc != null && !(inc > 1)) throw new Error('Increment: on a log scale, the ratio between two ticks, above 1');
       if (log && ((lo != null && !(lo > 0)) || (hi != null && !(hi > 0)))) throw new Error('On a log scale the minimum and the maximum must be above 0');
       if (lo != null && hi != null && !(lo < hi)) throw new Error('The minimum must be below the maximum');
       if (inc != null) {
         const a = lo ?? I.lo, b = hi ?? I.hi;
-        const n = log ? Math.log(b / a) / Math.log(inc) : (b - a) / (I.date ? inc * DAY : inc);
+        const n = log ? Math.log(b / a) / Math.log(inc) : (b - a) / (I.date ? SM.dates.lengthOf(stepOf(inc)) : inc);
         if (n > MOST_TICKS) throw new Error(`Increment: that is more than ${MOST_TICKS} ticks between ${hintOf(a)} and ${hintOf(b)}`);
       }
       if (lo != null) out.min = lo;
@@ -643,7 +782,7 @@
       const set = (fn) => { const next = { ...cur }; fn(next); put(p, I.master, next); };
       items.push(
         { label: 'Axis Settings…', action: () => open(p, I.name) },
-        { label: 'Log Scale', checked: I.log, disabled: I.date, title: I.date ? 'a date axis has no log scale' : null, action: () => set((s) => {
+        { label: 'Log Scale', checked: I.log, disabled: I.date, title: I.date ? 'an axis of dates has no log scale' : null, action: () => set((s) => {
           const log = !I.log;
           if (log === I.ownLog) delete s.log; else s.log = log;
           // the increment means another thing on the other scale; what a log scale cannot show goes
@@ -811,6 +950,8 @@
   }
 
   /* ---- the graph's matplotlib code ------------------------------------------------------------- */
+  // A date as the code has it: "2024-03-01", "2024-03-01 12:30:00".
+  const pyDate = (ms) => { const left = ((ms % 1000) + 1000) % 1000; return pyStr(ms % DAY === 0 ? formatDate(ms) : `${formatDate(ms, 'datetime')}${left ? `.${String(Math.round(left)).padStart(3, '0')}` : ''}`); };
   const py = (v) => (Number.isInteger(v) && Math.abs(v) < 1e15 ? String(v) : String(v).replace('e+', 'e'));
   const pyStr = (s) => SM.util.pyJson(String(s));   // (as Python's json.dumps writes it: non-ASCII as \u escapes)
 
@@ -830,27 +971,51 @@
     '    sec = f"{t % 60:09.6f}".rstrip("0").rstrip(".")',
     '    return f"{\'−\' if s < 0 < t else \'\'}{int(t // 3600):02d}:{int(t // 60 % 60):02d}" + ("" if sec == "00" else f":{sec}")'];
 
+  /* The Python of ticks at dates (vals, a step apart, or a list where the step
+     is none), and the format of their texts: like those on the page, but with
+     the year or the day at every tick. MS: these dates as the page's numbers. */
+  function datesCode(step, vals) {
+    const m = SM.dates.monthsIn(step), every = (size) => vals.every((v) => v % size === 0), day = every(DAY);
+    const unit = [[DAY, 'days'], [DAY / 24, 'hours'], [60000, 'minutes'], [1000, 'seconds'], [1, 'milliseconds']].find(([size]) => step % size === 0);
+    const list = vals.length < 2 || !SM.dates.isStep(step) ? `pd.to_datetime([${vals.map(pyDate).join(', ')}])`
+      : `pd.date_range(${pyDate(vals[0])}, ${pyDate(vals[vals.length - 1])}, freq=${m ? pyStr(`${m}MS`) : `pd.Timedelta(${unit[1]}=${py(step / unit[0])})`})`;
+    const first = day && vals.every((v) => new Date(v).getUTCDate() === 1), form = first && vals.every((v) => new Date(v).getUTCMonth() === 0) ? '%Y' : first ? '%b %Y' : day ? '%b %d\n%Y' : every(60000) ? '%H:%M\n%b %d' : every(1000) ? '%H:%M:%S\n%b %d' : '%H:%M:%S.%f';
+    return { list, form: pyStr(form) };
+  }
+  const MS = '(ticks - pd.Timestamp(0)) / pd.Timedelta(milliseconds=1)';
+
   /* The Python (lines) of a colour bar, the Python code, of a column's values
-     from lo to hi: one of times has its ticks, no more than most, at round
-     times. */
+     from lo to hi: one of times or dates has its ticks, no more than most, at
+     round times. */
   function barCode(code, column, lo, hi, most = 8) {
-    if (!SM.util.isTime(column.format) || !(hi > lo)) return [code];
+    if (isDate(column.format) && hi > lo) {
+      const T = SM.dates.dateTicks('y', lo, hi, 34 * most, { format: column.format }), vals = T ? T.tickvals.filter((v) => v >= lo && v <= hi) : [];
+      if (!vals.length) return [code];
+      const D = datesCode(T.step, vals);
+      return [`bar = ${code}`, `ticks = ${D.list}   # dates, which are numbers of milliseconds since 1970`, `bar.set_ticks(${MS}, labels=ticks.strftime(${D.form}))`];
+    }
+    if (!isTime(column.format) || !(hi > lo)) return [code];
     return [...CLOCK_DEF, '', '', `bar = ${code}`, `bar.locator, bar.formatter = plt.MultipleLocator(${py(clockStep(hi - lo, most))}), plt.FuncFormatter(clock)`, 'bar.update_ticks()'];
   }
 
   /* The Python that gives one matplotlib axes (the Python ax) an axis's
      settings. o: { log (the axis's scale, the settings' or the report's),
-     date (a date axis in the page), reversed (the axis as drawn), also (the
-     Python of more axes that share it: its reference lines on them too) }.
-     Returns { lines, ticks } (ticks: the lines use ticks_every). */
+     date (an axis of dates in the page), dates (its ticks on show, with
+     Axis Settings' increment), unit (of lengths of time), reversed (the axis
+     as drawn), also (the Python of more axes that share it: its reference
+     lines on them too) }. Returns { lines, ticks } (ticks: the lines use
+     ticks_every). */
   function pyAxis(s, letter, ax, o) {
     s = clean(s);
     const L = [];
     if (!s) return { lines: L, ticks: false };
     const a = letter, lim = `set_${a}lim`, inv = `${a}axis_inverted()`;
     const ends = a === 'x' ? ['left', 'right'] : ['bottom', 'top'];
-    const v = (x) => (o.date ? `at(${py(x)})` : py(x));
-    if (o.date) L.push(`at = (lambda ms: ms / 86400000) if "Date" in type(${ax}.${a}axis.get_major_formatter()).__name__ else (lambda ms: ms)   # a date: days since 1970 on matplotlib's date axis, milliseconds (as the page keeps it) on a number axis`);
+    const v = (x) => (o.date ? `at(${pyDate(x)})` : py(x));
+    if (o.date && (s.min != null || s.max != null || s.inc || s.refs)) {
+      L.push('# a date as a place on the axis: days since 1970 on matplotlib\'s date axis, milliseconds, as the page keeps it, on one of numbers',
+        `at = lambda day: (pd.to_datetime(day) - pd.Timestamp(0)) / pd.Timedelta(1, "D" if "Date" in type(${ax}.${a}axis.get_major_formatter()).__name__ else "ms")`);
+    }
     if (s.log != null) L.push(`${ax}.set_${a}scale(${s.log ? '"log"' : '"linear"'})   # Scale: ${s.log ? 'Log' : 'Linear'}`);
     if (s.reverse != null) {
       L.push(s.reverse ? `if not ${ax}.${inv}:` : `if ${ax}.${inv}:`, `    ${ax}.invert_${a}axis()   # Reverse Order: ${s.reverse ? 'on' : 'off'}`);
@@ -860,11 +1025,12 @@
     else if (s.min != null) L.push(`${ax}.${lim}(${ends[rev ? 1 : 0]}=${v(s.min)})   # Minimum`);
     else if (s.max != null) L.push(`${ax}.${lim}(${ends[rev ? 0 : 1]}=${v(s.max)})   # Maximum`);
     let ticks = false;
-    if (s.inc > 0) {
+    if (s.inc && o.date) {
+      if (o.dates && o.dates.length) { const D = datesCode(stepOf(s.inc), o.dates); L.push(`ticks = ${D.list}   # Increment: a tick every ${SM.dates.stepText(stepOf(s.inc))}`, `${ax}.set_${a}ticks(at(ticks), ticks.strftime(${D.form}))`); }
+    } else if (s.inc) {
       ticks = true;
       if (o.log) L.push(`${ax}.set_${a}ticks(ticks_every(*sorted(${ax}.get_${a}lim()), ${py(s.inc)}, start=${py(s.min ?? 1)}, log=True))   # Increment: a tick every × ${py(s.inc)}`);
-      else if (o.date) L.push(`${ax}.set_${a}ticks(ticks_every(*sorted(${ax}.get_${a}lim()), at(${py(s.inc * DAY)}), start=at(${py(s.min ?? 0)})))   # Increment: a tick every ${py(s.inc)} day${s.inc === 1 ? '' : 's'}`);
-      else L.push(`${ax}.set_${a}ticks(ticks_every(*sorted(${ax}.get_${a}lim()), ${py(s.inc)}, start=${py(s.min ?? 0)}))   # Increment: a tick every ${py(s.inc)}`);
+      else L.push(`${ax}.set_${a}ticks(ticks_every(*sorted(${ax}.get_${a}lim()), ${py(s.inc)}, start=${py(s.min ?? 0)}))   # Increment: a tick every ${o.unit ? SM.util.fmtSpan(s.inc, o.unit) : py(s.inc)}`);
     }
     for (const r of s.refs || []) {
       const col = pyStr(colorOf(r.color, false));
@@ -891,42 +1057,61 @@
      platform maps other axes with opts.axisCode(name) -> the Python of
      their axes (or null: not in the code). base: the graph's own code, which
      may have clock() already (for a colour bar of times). */
+  const KINDS = { time: 'times are numbers of seconds after midnight', date: 'dates are numbers of milliseconds since 1970', span: 'lengths of time are numbers of milliseconds' };
   function codeOf(p, S, base = '') {
-    const gd = p.box, fl = gd && gd._fullLayout, times = p.clock || {};
-    if (!(S || p.clock) || !fl) return null;
+    const gd = p.box, fl = gd && gd._fullLayout, times = p.clock || {}, written = !!p.opts.ticksInCode;
+    if (!(S || (p.clock && !written)) || !fl) return null;
     const expr = (name) => {
       if (p.opts.axisCode) return p.opts.axisCode(name);
       return name === 'xaxis' || name === 'yaxis' ? 'plt.gcf().axes[0]' : null;
     };
-    const out = [], left = [], timed = new Set();
+    const out = [], left = [], timed = new Set(), kinds = new Set();
     let ticks = false, last = null, set = false;
-    for (const name of new Set([...Object.keys(S || {}), ...Object.keys(times)])) {
+    for (const name of new Set([...Object.keys(S || {}), ...(written ? [] : Object.keys(times))])) {
       const s = clean(S && S[name]), C = times[name];
       if (!s && !C) continue;
       const ax = expr(name);
       const A = fl[name];
       if (!ax || !A) { if (s) left.push(name); continue; }
       if (!s && timed.has(`${ax} ${name[0]}`)) continue;        // (axes that share one in the code)
-      const r = A.range ? A.range.map((v) => A.r2l(v)) : [0, 1];
+      const r = A.range ? A.range.map((v) => A.r2l(v)) : [0, 1], lo = Math.min(...r), hi = Math.max(...r);
       const also = p.opts.axisAlso ? ((p.opts.axisAlso(name) || {}).code || []) : [];
-      const part = pyAxis(s, name[0], 'target', { log: A.type === 'log', date: A.type === 'date', reversed: r[0] > r[1], also });
+      const date = A.type === 'date' || !!(C && isDate(C.format)), span = !!C && isSpan(C.format);
+      const dates = date && s && s.inc ? SM.dates.ticksFrom(lo, hi, stepOf(s.inc), s.min ?? SM.dates.stepDate(0, stepOf(s.inc))) : null;
+      const part = pyAxis(s, name[0], 'target', { log: A.type === 'log', date, dates, unit: span ? C.format : null, reversed: r[0] > r[1], also });
       if (s) set = true;
       if (C) {
         timed.add(`${ax} ${name[0]}`);
+        kinds.add(date ? 'date' : span ? 'span' : 'time');
+      }
+      if (written) { /* the ticks are in the platform's code */ } else if (C && date) {
+        const vals = (A.tickvals || []).filter((v) => { const x = C.log ? Math.log10(v) : v, w = 1e-9 * (hi - lo); return x >= lo - w && x <= hi + w; });
+        if (!(s && s.inc) && vals.length) {
+          const D = datesCode(C.step, vals);
+          part.lines.push(`ticks = ${D.list}`, `target.set_${name[0]}ticks(${MS}, ticks.strftime(${D.form}))`);
+        }
+        if (C.log) part.lines.push(`target.${name[0]}axis.set_minor_formatter(plt.NullFormatter())`);
+      } else if (C && span) {
+        const [size, , many] = SPAN_UNITS[C.format.unit];
+        if (!(s && s.inc)) part.lines.push(`target.${name[0]}axis.set_major_locator(plt.${C.log ? `FixedLocator([${C.vals.map(py).join(', ')}])` : `MultipleLocator(${py(C.step)})`})`);
+        part.lines.push(`target.${name[0]}axis.set_major_formatter(lambda v, _: f"{v / ${py(size)}:g} ${many}".replace("-", "−"))`);
+        if (C.log) part.lines.push(`target.${name[0]}axis.set_minor_formatter(plt.NullFormatter())`);
+      } else if (C) {
         const at = C.log ? `FixedLocator([${C.vals.filter((v) => Math.log10(v) >= Math.min(...r) - 1e-9 && Math.log10(v) <= Math.max(...r) + 1e-9).map(py).join(', ')}])` : `MultipleLocator(${py(C.step)})`;
         if (!(s && s.inc)) part.lines.push(`target.${name[0]}axis.set_major_locator(plt.${at})`);
         part.lines.push(`target.${name[0]}axis.set_major_formatter(clock)`);
         if (C.log) part.lines.push(`target.${name[0]}axis.set_minor_formatter(plt.NullFormatter())`);
       }
       if (!part.lines.length) continue;
-      const title = plain(A.title && A.title.text);
+      const title = titleOf(fl, A);
       if (ax !== last) { out.push(`target = ${ax}   # the graph's ${name === 'xaxis' || name === 'yaxis' ? 'axes' : `${title ? `${title} ` : ''}axis (${shortOf(name)})`}`); last = ax; }
       out.push(...part.lines);
       ticks = ticks || part.ticks;
     }
     if (!out.length) return null;
-    return [set ? '# Axis Settings: the axes as set on the graph above (double-click an axis there, or right-click it)' : '# the times of the axes, which are numbers of seconds after midnight, written as times',
-      ...(ticks ? [...TICKS_DEF, ''] : []), ...(timed.size && !/^def clock\(/m.test(base) ? [...CLOCK_DEF, ''] : []), ...out,
+    const said = [...kinds].map((k) => KINDS[k]).join(', ');
+    return [set ? `# Axis Settings: the axes as set on the graph above (double-click an axis there, or right-click it)${said ? `; ${said}` : ''}` : `# the axes: ${said}, and written as what they are`,
+      ...(ticks ? [...TICKS_DEF, ''] : []), ...(kinds.has('time') && !written && !/^def clock\(/m.test(base) ? [...CLOCK_DEF, ''] : []), ...out,
       ...(left.length ? [`# (the settings of ${left.map(shortOf).join(', ')} are not in this code)`] : [])];
   }
 
@@ -994,9 +1179,9 @@
         lead: 'The scale, the range, the ticks and the reference lines of a numeric axis of a graph, as JMP\'s Axis Settings: double-click the axis (on its tick labels), or right-click it for Axis Settings…, Log Scale, Reverse Order and Add Reference Line…; the red triangle\'s Axis Settings lists every graph\'s axes. The graph\'s Python code draws the same axes.',
         sections: [
           { heading: 'Fields', choices: [
-            ['Scale', '**Linear**, or **Log** (every value above 0). A date axis stays a date axis.'],
-            ['Minimum, Maximum', 'Where the axis starts and ends; an empty box leaves that end as the report draws it (from the data, or the report\'s own). On a date axis, a date: 2024-03-01, or 2024-03-01 12:30; on an axis of times, a time: 08:30, or 08:30:00.'],
-            ['Increment', 'The step between two ticks, starting from the minimum (or from 0). On a log scale, the ratio between two ticks, starting from the minimum (or from 1): 10 gives a tick at each power of ten, 2 at 1, 2, 4, 8 and so on. On a date axis, days; on an axis of times, a time: 00:30 for half an hour. Empty: automatic.'],
+            ['Scale', '**Linear**, or **Log** (every value above 0). An axis of dates has no log scale.'],
+            ['Minimum, Maximum', 'Where the axis starts and ends; an empty box leaves that end as the report draws it (from the data, or the report\'s own). On an axis of dates, a date: 2024-03-01, or 2024-03-01 12:30; on one of times of day, a time: 08:30, or 08:30:00; on one of lengths of time, such as the residuals of dates, a number in the unit that the window names, or a text such as 6 h.'],
+            ['Increment', 'The step between two ticks, starting from the minimum (or from 0). On a log scale, the ratio between two ticks, starting from the minimum (or from 1): 10 gives a tick at each power of ten, 2 at 1, 2, 4, 8 and so on. On an axis of dates, a number of days, or a text such as 6 h, 1 month, 3 months or 1 year: months begin on their first day. On an axis of times, a time: 00:30 for half an hour. Empty: automatic.'],
             ['Reverse Order', 'The axis runs from its largest value to its smallest.'],
             ['Reference Lines', 'A line across the graph at a value, with an optional label, colour (Gray, Red, Blue, Green, Orange) and style (Solid, Dashed, Dotted). Fill in **To** as well for a shaded range between the two values. × removes a line.'],
             ['Defaults', 'Takes this axis\'s settings away: the axis is drawn as the report draws it.'],
@@ -1025,5 +1210,5 @@
     });
   }
 
-  SM.axis = Object.freeze({ layout, clocks, clockNamed, clockAgain, clockOf, clockTicks, clockStep, timeSizes, barCode, wire, amend, settle, open, menuItems, info, axisAt, patch, refShapes, applyAll, clean, keyOf, get, put, pyAxis, codeOf, reportItem, paperLayout, sizeItems, sizeDialog, sizedCode, imageItems, copyGraph, saveGraph, COLORS, DASHES, colorOf });
+  SM.axis = Object.freeze({ layout, clocks, clockNamed, clockAgain, clockOf, clockTicks, clockStep, evenStep, evenStart, roomOf, timeSizes, barCode, wire, amend, settle, open, menuItems, info, axisAt, patch, refShapes, applyAll, clean, keyOf, get, put, pyAxis, codeOf, reportItem, paperLayout, sizeItems, sizeDialog, sizedCode, imageItems, copyGraph, saveGraph, COLORS, DASHES, colorOf });
 }(typeof self !== 'undefined' ? self : this));

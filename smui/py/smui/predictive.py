@@ -32,7 +32,7 @@ import pandas as pd
 
 from . import data, models
 from .registry import api
-from .util import code_head, level_label, rows_sig, source_of, thin   # (others call them as predictive.level_label, predictive.rows_sig)
+from .util import code_head, is_date, is_time, level_label, level_text, one_line, rows_sig, source_of, thin   # (others call them as predictive.level_label, predictive.rows_sig)
 
 SETS = ('Training', 'Validation', 'Test')
 SK = ('scikit-learn',)
@@ -68,6 +68,124 @@ def keep(key, obj, most=24):
 def kept(key):
     """The model keep() kept under key, or None."""
     return _KEPT.get(key) if key else None
+
+
+def tree_units(A, w=None):
+    """What scikit-learn's trees are to read each column of A in, as (a - at) / size: at 0 and size 1, the column
+    as it is, for most. The trees keep seven digits of a factor, take values within 1e-7 of each other for the same,
+    and do not split a response whose variance is under 2e-16: whole numbers of more digits go in as steps from the
+    least one (dates of whole days as days, exactly), and any other column far from zero for its spread, or of a very
+    small spread, from near its mean, in units near its SD. Returns at and size."""
+    A = np.asarray(A, dtype=float)
+    wt = np.ones(len(A)) if w is None else np.asarray(w, dtype=float)
+    mean = wt @ A / wt.sum()
+    sd = np.sqrt(wt @ (A - mean) ** 2 / wt.sum())
+    at, size = np.zeros(A.shape[1]), np.ones(A.shape[1])
+    for j in np.flatnonzero(sd > 1e-14 * np.abs(mean)):
+        v = A[:, j]
+        if np.abs(v).max() < 2 ** 53 and np.all(v == np.floor(v)) and np.any(v != v.astype(np.float32)):
+            step = float(np.gcd.reduce((v - v.min()).astype(np.int64)))
+            if np.ptp(v) < 2 ** 22 * step:
+                at[j], size[j] = float(v.min()), step
+                continue
+        if abs(mean[j]) > 1000 * sd[j] or not 1e-3 < sd[j] < 1e30:
+            size[j] = float(f'1e{math.floor(math.log10(sd[j]))}')
+            at[j] = size[j] * round(mean[j] / size[j])
+    return at, size
+
+
+class TreeInUnits:
+    """A scikit-learn tree that reads the columns of X as (x - at) / size and its response as (y - y0) / ys. Its
+    means, impurities and predictions are in the units of the data, and so are its nodes' cuts."""
+
+    def __init__(self, tree, at, size, y0=0.0, ys=1.0):
+        self.tree, self.at, self.size, self.y0, self.ys = tree, np.asarray(at), np.asarray(size), y0, ys
+
+    def read(self, X):
+        return (np.asarray(X, dtype=float) - self.at) / self.size
+
+    def fit(self, X, y, sample_weight=None):
+        as_is = self.y0 == 0 and self.ys == 1
+        self.tree.fit(self.read(X), y if as_is else (y - self.y0) / self.ys, sample_weight=sample_weight)
+        t = self.tree_ = self.tree.tree_
+        if not as_is:
+            t.value[:], t.impurity[:] = self.y0 + self.ys * t.value, self.ys ** 2 * t.impurity
+        f = np.maximum(t.feature, 0)
+        self.cuts = self.at[f] + self.size[f] * t.threshold
+        return self
+
+    def predict(self, X):
+        return self.tree.predict(self.read(X))
+
+    def predict_proba(self, X):
+        return self.tree.predict_proba(self.read(X))
+
+    def apply(self, X):
+        return self.tree.apply(self.read(X))
+
+    def decision_path(self, X):
+        return self.tree.decision_path(self.read(X))
+
+    def get_n_leaves(self):
+        return self.tree.get_n_leaves()
+
+    @property
+    def classes_(self):
+        return self.tree.classes_
+
+
+def own_units(P, residuals=False):
+    """What scikit-learn's trees read P's columns of X and its response in: (at, size, y0, ys) of tree_units over the
+    training rows, or None where they read them as they are. residuals: the trees are fitted to the response's
+    residuals, which lie about zero."""
+    tr = P.train()
+    w = P.weights(tr)
+    if not w.sum() > 0:
+        return None
+    at, size, y0, ys = np.zeros(P.X.shape[1]), np.ones(P.X.shape[1]), 0.0, 1.0
+    cols = [P.groups[e['name']][0] for e in P.enc if e['type'] == 'continuous']
+    if cols:
+        at[cols], size[cols] = tree_units(P.X[np.ix_(tr, cols)], w)
+    if P.kind == 'continuous':
+        y = np.asarray(P.target[tr], dtype=float)
+        a, s = tree_units((y - (w @ y / w.sum() if residuals else 0.0))[:, None], w)
+        y0, ys = 0.0 if residuals else float(a[0]), float(s[0])
+    return None if y0 == 0 and ys == 1 and not at.any() and np.all(size == 1) else (at, size, y0, ys)
+
+
+def in_units(P, tree):
+    """A scikit-learn tree, reading its columns in units of their own where they need them (P.own)."""
+    return tree if P.own is None else TreeInUnits(tree, *P.own)
+
+
+def units_code(P):
+    """in_units as the shown code has it: the class, and own(tree); no lines where the trees read the columns as they are."""
+    if P.own is None:
+        return []
+    at, size, y0, ys = P.own
+    what = [f'{P.features[j]} as (x - {float(at[j])!r}) / {float(size[j])!r}' for j in range(len(at)) if at[j] or size[j] != 1]
+    what += [f'{P.y} as (y - {y0!r}) / {ys!r}'] if y0 or ys != 1 else []
+    return ['', '', source_of(TreeInUnits), '', '',
+            'def own(tree):',
+            '    """The tree, reading in units of their own the columns whose digits scikit-learn would lose as they are: its trees keep',
+            '    seven of a factor, take values within 1e-7 for the same, and split no response of a variance under 2e-16."""',
+            f'    # {one_line("; ".join(what))}',
+            f'    return TreeInUnits(tree, {at.tolist()!r}, {size.tolist()!r}{f", {y0!r}, {ys!r}" if y0 or ys != 1 else ""})', '', '']
+
+
+def cut_text_of(P, j, v):
+    """A tree's cut at the value v of the continuous column j of X, as text, with the digits the tree keeps: six, or a
+    date to ten minutes; more where it reads the column in units of its own."""
+    from .partition import cut_text
+    col = P.features[j]
+    own = P.own is not None and (P.own[0][j] or P.own[1][j] != 1)
+    size = float(P.own[1][j]) if own else 1.0
+    if is_time(P.table, col):
+        return cut_text(v, True)
+    if is_date(P.table, col):
+        step = max(1, int(10 ** math.ceil(math.log10(size) - 6))) if own else 600000
+        return cut_text(step * round(v / step), 'date')
+    return f'{v:.{min(15, 6 + max(0, math.ceil(math.log10(abs(v) / size)))) if own and v else 6}g}'
 
 
 def score_frame(P, table, rows=None):
@@ -112,6 +230,7 @@ class Prepared:
         self.missing = 'informative'
         self.enc = []             # how each x column became columns of X
         self.notes = []           # what was left out, for the report
+        self.own = None           # what scikit-learn's trees read X and the response in, where not as they are (own_units)
         self.spec = {}
 
     # ---- the sets
@@ -186,7 +305,7 @@ class Prepared:
             if e['type'] == 'continuous':
                 out.append({'name': e['name'], 'type': 'continuous', 'min': e['min'], 'max': e['max'], 'mean': e['mean']})
             else:
-                out.append({'name': e['name'], 'type': 'categorical', 'levels': list(e['levels']), 'labels': [level_label(v) for v in e['levels']]})
+                out.append({'name': e['name'], 'type': 'categorical', 'levels': list(e['levels']), 'labels': [level_text(self.table, e['name'], v) for v in e['levels']]})
         return out
 
     def proba(self, model, X):
@@ -343,7 +462,7 @@ def validation_codes(table, validation, raw):
         bad = sorted(set(distinct.tolist()) - {0.0, 1.0, 2.0})
         if bad:
             raise ValueError(f'{validation}: a Validation column holds 0 (training), 1 (validation) and 2 (test), or 4 to {MAX_FOLDS} whole numbers, one per fold; '
-                             f'it has {", ".join(level_label(b) for b in bad[:5])}')
+                             f'it has {", ".join(level_text(table, validation, b) for b in bad[:5])}')
         return 'sets', np.where(ok, v, -1).astype(int), []
     vals = raw.astype(object).tolist()
     miss = [vv is None or (isinstance(vv, float) and math.isnan(vv)) for vv in vals]
@@ -525,7 +644,7 @@ def prepare(table, y, x, rows=None, weight=None, freq=None, validation=None, por
         present = [j for j in range(len(cats)) if np.any(codes == j)]
         remap = {j: i for i, j in enumerate(present)}
         P.levels = [cats[j].item() if hasattr(cats[j], 'item') else cats[j] for j in present]
-        P.labels = [level_label(v) for v in P.levels]
+        P.labels = [level_text(table, y, v) for v in P.levels]
         P.target = np.array([remap[c] for c in codes], dtype=int)
         if len(P.levels) < 2:
             raise ValueError(f'{y} has one level in these rows: nothing to classify')
@@ -564,7 +683,7 @@ def prepare(table, y, x, rows=None, weight=None, freq=None, validation=None, por
             P.features.append(e['name']); idx.append(j); j += 1
         else:
             for lv in e['levels']:
-                P.features.append(f'{e["name"]}[{level_label(lv)}]'); idx.append(j); j += 1
+                P.features.append(f'{e["name"]}[{level_text(table, e["name"], lv)}]'); idx.append(j); j += 1
             if e['indicator']:
                 P.features.append(f'{e["name"]}[Missing]'); idx.append(j); j += 1
         P.groups[e['name']] = idx

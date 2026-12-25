@@ -2,9 +2,9 @@
 """smui.html in Safari's engine, on macOS.
 
 The suites of the page itself (SUITES below: its grid, its keyboard, its
-files, its reports' tables), and the one of times of day, with its graphs and
-the engine's statistics, whole, with the checks they have for Chrome. This
-puts Safari's engine where cdp.py has Chrome: WKWebViews that are on no screen
+files, its reports' tables), and those of times of day and of dates, with their
+graphs and the engine's statistics, whole, with the checks they have for
+Chrome. This puts Safari's engine where cdp.py has Chrome: WKWebViews that are on no screen
 (webkit-page.swift, built here with swiftc). Presses and keys are real ones,
 sent to the page's own window, and nobody else's keyboard or mouse is touched.
 What a page copies goes to a clipboard of the program's own.
@@ -40,7 +40,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import cdp  # noqa: E402
 
-SUITES = ['cells', 'colpanel', 'keyboard', 'undo', 'find', 'paste', 'import', 'files', 'reportbar', 'filter', 'save', 'times']
+SUITES = ['cells', 'colpanel', 'keyboard', 'undo', 'find', 'paste', 'import', 'files', 'reportbar', 'filter', 'save', 'times', 'dates']
 SHOTS = os.environ.get('SMUI_WK_SHOTS')
 
 # What the page has to say of itself, before its own scripts; and what cannot

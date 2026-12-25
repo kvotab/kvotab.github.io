@@ -951,7 +951,7 @@ for label, kw in (('row-wise', {}), ('pairwise', {'method': 'pairwise'}), ('row-
         code_ = r[key]
         if key == 'cm_corr_code' and label == 'row-wise':
             keeps(tag, code_, WHERE_HI, grp_drop)
-            check(f'{tag}: the date column turned back into the page\'s number', 'df["dt"] = (pd.to_datetime(df["dt"]) - pd.Timestamp(0)) / pd.Timedelta(milliseconds=1)' in code_, True)
+            check(f'{tag}: the date column turned back into the page\'s number', 'df["dt"] = ((pd.to_datetime(df["dt"], format="ISO8601") - pd.Timestamp("1970-01-01")) / pd.Timedelta(milliseconds=1)).round()' in code_, True)
         F = figure(tag, code_, tq)
         ax = F['axes'][0]
         img = arr(ax['images'][0]['data']).reshape(5, 5) if ax['images'] else np.zeros((5, 5))
@@ -2095,5 +2095,132 @@ for method in ('linear', 'quadratic'):
     check(f'{tag}: each group\'s 90% ellipse from its mean and the method\'s covariance', want_ok, [True] * 3)
     if method == 'linear':
         check(f'{tag}: the linear method\'s ellipses share the pooled covariance', all(np.allclose(Sg[0], S_) for S_ in Sg), True)
+
+# ---- columns of very different sizes, and far from zero: the same rows in other units -------------------------------
+# (numpy's pseudoinverse of a covariance matrix leaves out what is under 1e-15 of the largest: a column in millions beside
+# one in thousandths used to take it out of every distance)
+rg = np.random.default_rng(11)
+nu = 90
+gu = np.array(['p', 'q', 'r'])[rg.integers(0, 3, nu)]
+U0 = np.column_stack([10 + 3 * rg.standard_normal(nu), 5 + 2 * rg.standard_normal(nu), 1 + rg.standard_normal(nu)]) @ np.array([[1, .4, .2], [0, 1, .3], [0, 0, 1]])
+U0 += np.array([{'p': [0, 0, 0], 'q': [2, 1, 0], 'r': [1, -1, 2]}[v] for v in gu])
+UC = ['a', 'b', 'c']
+
+
+def in_units(size, origin=(0, 0, 0)):
+    Z = (U0 + np.array(origin, float)) * np.array(size, float)
+    return table({**{c: Z[:, j].tolist() for j, c in enumerate(UC)}, 'g': gu.tolist()})
+
+
+def from_least(q):
+    d = np.array(q['sqdist'], float)
+    return d - d.min(1, keepdims=True)
+
+
+t_plain = in_units((1, 1, 1))
+plain_ = {'mahal': call('multivariate.outliers', table=t_plain, columns=UC), 'robust': call('outliers.multivariate', table=t_plain, columns=UC),
+          'step': call('discriminant.stepwise', table=t_plain, y=UC, x='g', entered=['a']),
+          'hc': call('hcluster.fit', table=t_plain, columns=UC, distance='mahalanobis', method='average', standardize='none'),
+          **{m_: call('discriminant.fit', table=t_plain, y=UC, x='g', method=m_, lam=0.4, gam=0.1) for m_ in ('linear', 'quadratic', 'regularized')}}
+for said, size, origin in (('a in billions', (1e9, 1, 1), (0, 0, 0)), ('a in millions, c in millionths', (1e6, 1, 1e-6), (0, 0, 0)), ('a in milliseconds since 1970', (86400000, 1, 1), (19737, 0, 0)),
+                           ('a in billionths', (1e-9, 1, 1), (0, 0, 0))):
+    tu_ = in_units(size, origin)
+    q_ = call('multivariate.outliers', table=tu_, columns=UC)
+    check.near(f'{said}: the Mahalanobis distances are those of the plain units', gap(q_['mahal'], plain_['mahal']['mahal']), 0.0, abs_=1e-9)
+    ns = run_code(f'{said}: the distances\' code', q_['code'], tu_)
+    if ns is not None:
+        check.near(f'{said}: ... and so are those of the shown code', gap(np.sqrt(ns['M2']), plain_['mahal']['mahal']), 0.0, abs_=1e-9)
+    q_ = call('outliers.multivariate', table=tu_, columns=UC)
+    check.near(f'{said}: the robust distances', gap(q_['robust'], plain_['robust']['robust']), 0.0, abs_=1e-9)
+    ns = run_code(f'{said}: the robust distances\' code', q_['robust_code'].replace('plt.show()', ''), tu_)
+    if ns is not None:
+        check.near(f'{said}: ... and those of the shown code', gap(ns['rd'], plain_['robust']['robust']), 0.0, abs_=1e-9)
+    for m_ in ('linear', 'quadratic', 'regularized'):
+        q_ = call('discriminant.fit', table=tu_, y=UC, x='g', method=m_, lam=0.4, gam=0.1)
+        P0 = plain_[m_]
+        check.near(f'{said}: Discriminant ({m_}): the squared distances from the nearest group', gap(from_least(q_), from_least(P0)), 0.0, abs_=1e-7)
+        check(f'{said}: Discriminant ({m_}): the rows misclassified', q_['summary']['n_mis'], P0['summary']['n_mis'])
+        check.near(f'{said}: Discriminant ({m_}): the multivariate tests', gap([v['F'] for v in q_['tests']], [v['F'] for v in P0['tests']]), 0.0, abs_=1e-6)
+        ns = run_code(f'{said}: Discriminant ({m_}): the code', q_['code'], tu_)
+        if ns is not None:
+            check.near(f'{said}: Discriminant ({m_}): the code\'s SqDist', gap(ns['SqDist'], q_['sqdist']), 0.0, abs_=1e-7)
+        fr_ = formula_values(tu_, call('discriminant.save', table=tu_, y=UC, x='g', method=m_, lam=0.4, gam=0.1)['columns'])
+        if fr_ is not None:
+            check.near(f'{said}: Discriminant ({m_}): the formulas saved', gap(np.column_stack([fvals(fr_, j) for j in range(3)])[q_['rows']], q_['sqdist']), 0.0, abs_=1e-7)
+    q_ = call('discriminant.stepwise', table=tu_, y=UC, x='g', entered=['a'])
+    check.near(f'{said}: the stepwise F ratios with a entered', gap([v['F'] for v in q_['columns']], [v['F'] for v in plain_['step']['columns']]), 0.0, abs_=1e-8)
+    q_ = call('hcluster.fit', table=tu_, columns=UC, distance='mahalanobis', method='average', standardize='none')
+    check.near(f'{said}: clustering by the Mahalanobis distances of the columns as they are', gap(q_['heights'], plain_['hc']['heights']), 0.0, abs_=1e-9)
+    ns = run_code(f'{said}: its code', q_['code'], tu_)
+    if ns is not None:
+        check.near(f'{said}: ... and the heights of the shown code', gap(ns['heights'], plain_['hc']['heights']), 0.0, abs_=1e-9)
+# a date among the covariates: its scoring coefficients by the day
+td_ = table({'a': (86400000 * (19737 + np.round(U0[:, 0], 6))).tolist(), 'b': U0[:, 1].tolist(), 'c': U0[:, 2].tolist(), 'g': gu.tolist()})
+import smui  # noqa: E402
+smui.data.TABLES[td_]['meta']['a']['format'] = {'kind': 'datetime'}
+check.near('the Scoring Coefficients of a date are by the day', gap(call('discriminant.fit', table=td_, y=UC, x='g')['canonical']['raw'], plain_['linear']['canonical']['raw']), 0.0, abs_=1e-5)
+
+# ---- columns that are not scaled: a date counts in days ---------------------------------------------------------------
+rd_ = np.random.default_rng(3)
+gd_ = rd_.integers(0, 3, 60)
+day_ = 19700 + np.array([0, 60, 150])[gd_] + rd_.integers(0, 40, 60)
+end_ = day_ + rd_.integers(3, 50, 60)
+val_ = np.array([10.0, 60, 25])[gd_] + 6 * rd_.standard_normal(60)
+DC = ['day', 'end', 'v']
+tn_ = table({'day': day_.astype(float), 'end': end_.astype(float), 'v': val_})
+tw_ = table({'day': day_ * 86400000.0, 'end': end_ * 86400000.0, 'v': val_})
+for c_ in DC[:2]:
+    smui.data.TABLES[tw_]['meta'][c_]['format'] = {'kind': 'date'}
+kn_, kw_ = (call('kmeans.fit', table=t_, columns=DC, k_min=2, k_max=4, standardize=False) for t_ in (tn_, tw_))
+check('K Means, the columns in their own units: the report says that dates count in days', (kn_['days'], kw_['days']), (False, True))
+check('... the clusters are those of the days since 1970', [f['labels'] for f in kw_['fits']], [f['labels'] for f in kn_['fits']])
+check.near('... and so are the distances, the criteria and the biplot', max([gap(a[q], b[q]) for a, b in zip(kw_['fits'], kn_['fits']) for q in ('distance', 'wss', 'ccc', 'pseudo_f')] + [gap(kw_['pca']['scores'], kn_['pca']['scores'])]), 0.0, abs_=1e-6)
+check.near('... the means in milliseconds', max(gap(np.array(a['means']) / [86400000, 86400000, 1], b['means']) for a, b in zip(kw_['fits'], kn_['fits'])), 0.0, abs_=1e-7)
+ns = run_code('K Means of dates as they are: its code', kw_['code'], tw_)
+if ns is not None:
+    check('... finds the report\'s clusters', [ns['fits'][f['k']].tolist() for f in kw_['fits']], [f['labels'] for f in kw_['fits']])
+f3_ = next(f for f in kw_['fits'] if f['k'] == 3)
+ns = run_code('K Means of dates as they are: the biplot\'s code', f3_['biplot_code'].replace('plt.show()', ''), tw_)
+if ns is not None:
+    check.near('... draws the rows where the page does', gap(ns['pcs'][:, :2], np.array(kw_['pca']['scores'])[:, :2]), 0.0, abs_=1e-6)
+one_ = [call('kmeans.fit', table=t_, columns=DC, k_min=3, standardize=False, single=True, steps={3: s_}) for t_ in (tn_, tw_) for s_ in (0, 2)]
+check.near('... Single Step\'s starting centres are dates again', gap(np.array(one_[2]['fits'][0]['seeds']) / [86400000, 86400000, 1], one_[0]['fits'][0]['seeds']), 0.0, abs_=1e-7)
+check('... and its second step has the same clusters', one_[3]['fits'][0]['labels'], one_[1]['fits'][0]['labels'])
+sv_ = call('kmeans.save', table=tw_, columns=DC, k=3, k_min=2, k_max=4, standardize=False)
+check.near('... Save Clusters: the squared distances in days', gap(sv_['columns'][1]['values'], f3_['distance']), 0.0, abs_=1e-9)
+for what_ in ('distances', 'formula'):
+    sv_ = call('kmeans.save', table=tw_, columns=DC, k=3, k_min=2, k_max=4, standardize=False, what=what_)
+    fr_ = formula_values(tw_, sv_['columns'])
+    if fr_ is not None:
+        if what_ == 'formula':
+            check('... Save Cluster Formula gives the report\'s clusters', [int(float(v)) for v in fr_[0]['values']], [v + 1 for v in f3_['labels']])
+        else:
+            check.near('... Save Distance Formulas: the nearest is the report\'s distance', gap(np.column_stack([fvals(fr_, j) for j in range(3)]).min(1), f3_['distance']), 0.0, abs_=1e-6)
+for how in ('none', 'rows'):
+    for dist_, meth_ in (('sqeuclidean', 'ward'), ('cityblock', 'average'), ('correlation', 'complete')):
+        lab = f'Hierarchical Cluster, {"unstandardized" if how == "none" else "standardized by rows"}, {dist_}'
+        hn_, hw_ = (call('hcluster.fit', table=t_, columns=DC, standardize=how, distance=dist_, method=meth_, n_clusters=3, two_way=True) for t_ in (tn_, tw_))
+        check(f'{lab}: the report says that dates count in days', (hn_['days'], hw_['days']), (False, True))
+        check.near(f'{lab}: the joins are those of the days since 1970', gap(hw_['heights'], hn_['heights']) / max(hn_['heights']), 0.0, abs_=1e-9)
+        ns = run_code(f'{lab}: the code', hw_['code'], tw_)
+        if ns is not None:
+            check.near(f'{lab}: ... joins them at the report\'s distances', gap(ns['heights'], hw_['heights']) / max(hw_['heights']), 0.0, abs_=1e-9)
+        a_, b_ = (call('hcluster.save', table=t_, columns=DC, standardize=how, distance=dist_, method=meth_, n_clusters=3) for t_ in (tn_, tw_))
+        fa_, fb_ = formula_values(tn_, a_['columns']), formula_values(tw_, b_['columns'])
+        if fa_ is not None:
+            check(f'{lab}: the formula for the closest cluster', fb_[0]['values'], fa_[0]['values'])
+hw_ = call('hcluster.fit', table=tw_, columns=DC[:2], standardize='none', two_way=True, n_clusters=3, label='day')
+ns = run_code('two-way clustering of dates alone: the code', hw_['twoway_code'].replace('plt.show()', ''), tw_)
+if ns is not None:
+    check('... its colour bar is written in dates', ns['bar'].ax.yaxis.get_major_formatter()(19723.2, 0), '2024-01-01')
+    check('... and its rows by the dates of their label', ns['names'][0], str(np.datetime64(int(day_[0]), 'D')))
+mn_, mw_ = (call('mds.fit', table=t_, columns=DC, standardize=False) for t_ in (tn_, tw_))
+check.near('Multidimensional Scaling of the columns as they are: dates in days', gap(mw_['coords'], mn_['coords']), 0.0, abs_=1e-6)
+for key in ('code', 'plot_code'):
+    ns = run_code(f'... the code ({key})', mw_[key].replace('plt.show()', ''), tw_)
+    if ns is not None:
+        check.near(f'... draws the report\'s map ({key})', gap(np.abs(ns['coords'][:, :2]), np.abs(np.array(mw_['coords'])[:, :2])), 0.0, abs_=1e-6)
+tiny_ = call('mds.fit', table=table({'a': (1e-7 * val_).tolist(), 'b': (1e-7 * np.sqrt(val_ + 20)).tolist()}), columns=['a', 'b'], standardize=False)
+check('distances of a millionth have their map too', (tiny_.get('error'), tiny_.get('k')), (None, 2))
 
 sys.exit(check.done())

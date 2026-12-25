@@ -27,7 +27,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, PALETTE, pyNum, inches } = SM.util;
-  const { withCode, rowLabels, like, asIn } = SM.report;
+  const { withCode, rowLabels, like, apart, asIn, binsOf, niceBins } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const MORE = { label: 'Normal Mixtures', id: 'help-p-mixtures' };
   const COVS = [['full', 'Full'], ['diag', 'Diagonal'], ['tied', 'Tied'], ['spherical', 'Spherical']];
@@ -99,16 +99,15 @@
     return L.join('\n');
   }
 
-  function densityCode(S, f, { col, bins, nb, W }) {
+  function densityCode(S, f, { col, bins, W }) {
     const out = S.res.outlier;
     const L = [f.fit_head, '', paletteLines(f, out)[0], 'x = X[:, 0]',
-      `start, size, nb = ${pyNum(bins.start)}, ${pyNum(bins.size)}, ${nb}   # the page's bins`,
-      'b = np.clip(np.floor((x - start) / size + 1e-9), 0, nb - 1).astype(int)   # each row\'s bin, as the page counts',
-      `counts = np.bincount(b, weights=${S.base.freq ? 'f' : 'None'}, minlength=nb)${S.base.freq ? '   # each row counted its Freq times' : ''}`,
-      `grid = start + (${pyNum(bins.end)} - start) * np.arange(201) / 200   # the curves' points, over the bins`,
-      'scale = N * size   # the densities scaled to counts',
+      ...bins.py('x'),
+      `counts = np.bincount(k, weights=${S.base.freq ? 'f' : 'None'}, minlength=nb)${S.base.freq ? '   # each row counted its Freq times' : ''}`,
+      `grid = ${pyNum(bins.from(0))} + ${pyNum(bins.to(bins.n - 1) - bins.from(0))} * np.arange(201) / 200   # the curves' points, over the bins`,
+      `scale = N * ${bins.equal ? 'size' : 'size.mean()'}   # the densities scaled to counts`,
       `fig, ax = plt.subplots(figsize=(${inches(W)}, 3.2), layout="constrained")`,
-      `bars = ax.bar(start + (np.arange(nb) + 0.5) * size, counts, width=size, color="${SM.report.BAR}", edgecolor="#f8f9fb", linewidth=0.58, label=${J(col.name)})`,
+      `bars = ax.bar(mids, counts, width=size, color="${SM.report.BAR}", edgecolor="#f8f9fb", linewidth=0.58, label=${J(col.name)})`,
       'total, curves = np.zeros(len(grid)), []',
       `for k_ in range(${f.k}):   # each normal cluster: its proportion times its normal density`,
       '    sd = np.sqrt(covs[k_, 0, 0])',
@@ -206,7 +205,7 @@
     const want = o('open', null);
     S.open = ok.find((f) => f.k === want) || ok.find((f) => f.k === res.best) || ok[0] || null;
     const lines = [`${plural(res.n, 'observation')}${res.n !== res.n_rows ? ` (${plural(res.n_rows, 'row')}, each counted by ${ctx.name('freq')})` : ''}`,
-      res.standardize ? 'each column scaled to standard deviation 1 for the fit (the results are in the columns\' units)' : 'the columns as they are',
+      res.standardize ? 'each column scaled to standard deviation 1 for the fit (the results are in the columns\' units)' : `the columns as they are${res.days ? ', dates counted in days' : ''}`,
       `${COV_LABEL[res.covariance].toLowerCase()} covariances (${COV_WORDS[res.covariance]})`,
       `${res.tours} tour${res.tours === 1 ? '' : 's'} from the seed ${res.seed}${res.outlier ? '; with an outlier cluster' : ''}`];
     ctx.container.append(ctx.note(`${lines.join('; ')}.${res.notes.length ? ` ${res.notes.join(' ')}` : ''}`));
@@ -262,7 +261,7 @@
     cov.value = o('covariance', 'full');
     const outl = check(o('outlier', false), 'Outlier cluster');
     const scaled = check(o('scaled', true), 'Columns scaled individually');
-    const seedIn = el('input', { type: 'text', size: 10, 'aria-label': 'Random seed', class: 'sm-mix-num', placeholder: String(base.seed) });
+    const seedIn = el('input', { type: 'text', size: 12, 'aria-label': 'Random seed', class: 'sm-mix-num', placeholder: String(base.seed) });
     seedIn.value = d.seed == null ? '' : String(d.seed);
     const lab = (text, input) => el('label', { class: 'sm-mix-control' }, el('span', { text }), input);
     const go = () => {
@@ -297,7 +296,7 @@
       lab('Outlier Cluster', outl),
       lab('Columns Scaled Individually', scaled),
       lab('Maximum Iterations', num(d.maxIter, (v) => { d.maxIter = v; }, 5, 'Maximum iterations')),
-      lab('Converge Criteria', num(d.tol, (v) => { d.tol = v; }, 7, 'Converge criteria')),
+      lab('Converge Criteria', num(d.tol, (v) => { d.tol = v; }, 9, 'Converge criteria')),
       lab('Random Seed', seedIn),
       btn));
   }
@@ -349,10 +348,10 @@
     const fitKv = ctx.kv([['-2LogLikelihood', f.m2ll], ['Number of Parameters', f.n_params, 'int'], ['AICc', f.aicc], ['BIC', f.bic], ['Iterations', f.n_iter, 'int'], ['Converged', f.converged ? 'Yes' : 'No', 'text']]);
     ob.add(ctx.row(summary, fitKv));
     if (!f.converged) ob.add(ctx.warn(`The EM stopped after ${f.n_iter} iterations without meeting the convergence criterion: raise Maximum Iterations or loosen Converge Criteria (Iterative Clustering).`));
-    const colsT = [{ key: 'c', label: 'Cluster', fmt: 'text' }, ...cols.map((c, j) => ({ key: `v${j}`, label: c.name, ...like(c) }))];
+    const colsT = (as) => [{ key: 'c', label: 'Cluster', fmt: 'text' }, ...cols.map((c, j) => ({ key: `v${j}`, label: c.name, ...as(c) }))];
     const rowsT = (M) => M.map((row, c) => Object.assign({ c: nameOf(c, f.k, out) }, ...cols.map((_, j) => ({ [`v${j}`]: row[j] }))));
-    ob.add(wide(ctx.rt({ columns: colsT, rows: rowsT(f.means), caption: 'Cluster Means' }, { key: 'means', sortable: false })),
-      wide(ctx.rt({ columns: colsT, rows: rowsT(f.sds), caption: 'Cluster Standard Deviations' }, { key: 'sds', sortable: false })));
+    ob.add(wide(ctx.rt({ columns: colsT(like), rows: rowsT(f.means), caption: 'Cluster Means' }, { key: 'means', sortable: false })),
+      wide(ctx.rt({ columns: colsT(apart), rows: rowsT(f.sds), caption: 'Cluster Standard Deviations' }, { key: 'sds', sortable: false })));
     if (out) ob.add(ctx.note(`The outlier cluster is uniform over the box that holds the rows (${cols.map((c, j) => `${c.name} ${asIn(c, res.box.lo[j], { sig: 4 })} to ${asIn(c, res.box.hi[j], { sig: 4 })}`).join(', ')}): density ${fmt(f.outlier_density, { sig: 4 })} there, proportion ${fmt(f.outlier_weight, { digits: 4 })}.`));
     ob.add(el('div', { class: 'sm-mix-legend' }, ...groups.map((rs, c) => {
       const b = el('button', { type: 'button', title: `Select the rows of cluster ${nameOf(c, f.k, out)}` }, el('span', { class: 'sm-mix-swatch', style: { background: colorOf(c, f.k, out) } }), `${out && c === f.k ? 'Outlier' : `Cluster ${c + 1}`}: ${fmt(f.counts[c])}`);
@@ -510,15 +509,14 @@
     const sub = ctx.outline('Mixture Density', { parent, key: `density:${f.k}`, info: 'mix:splom' });
     const vals = res.rows.map((r) => col.values[r]);
     const wts = res.rows.map((r) => { const fr = ctx.role('freq'); return fr ? Math.floor(fr.values[r]) : 1; });
-    const b = SM.report.niceBins(vals, null, col);
-    const nb = Math.max(1, Math.round((b.end - b.start) / b.size));
-    const counts = new Array(nb).fill(0), members = Array.from({ length: nb }, () => []);
-    vals.forEach((v, i) => { const h = Math.min(nb - 1, Math.max(0, Math.floor((v - b.start) / b.size + 1e-9))); counts[h] += wts[i]; members[h].push(res.rows[i]); });
+    const B = binsOf(niceBins(vals, null, col));
+    const counts = B.mids.map(() => 0), members = counts.map(() => []);
+    vals.forEach((v, i) => { const h = B.of(v); counts[h] += wts[i]; members[h].push(res.rows[i]); });
     const tc = SM.util.themeColors();
-    const traces = [{ type: 'bar', x: counts.map((_, h) => b.start + (h + 0.5) * b.size), y: counts, width: b.size, rows: members, marker: { color: SM.report.BAR, line: { color: tc.surface, width: 0.8 } }, hovertemplate: '%{x}: %{y}<extra></extra>', name: col.name }];
-    const lo = b.start, hi = b.end;
+    const traces = [{ type: 'bar', x: B.mids, y: counts, width: B.width, rows: members, marker: { color: SM.report.BAR, line: { color: tc.surface, width: 0.8 } }, hovertemplate: '%{x}: %{y}<extra></extra>', name: col.name }];
+    const lo = B.from(0), hi = B.to(B.n - 1);
     const xs = Array.from({ length: 201 }, (_, t) => lo + ((hi - lo) * t) / 200);
-    const scale = res.n * b.size;
+    const scale = res.n * (B.equal ? B.size : (hi - lo) / B.n);
     const tot = xs.map(() => 0);
     for (let c = 0; c < f.k; c++) {
       const mu = f.means[c][0], sd = f.sds[c][0], w = f.weights[c];
@@ -535,7 +533,7 @@
     traces.push({ type: 'scatter', mode: 'lines', x: xs, y: tot, line: { color: tc.text, width: 1.2, dash: 'dash' }, hovertemplate: 'mixture: %{y:.1f}<extra></extra>', name: 'Mixture' });
     const W = Math.min(560, roomOf(ctx));
     sub.add(ctx.row(withCode(ctx.plot(traces, { showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, xaxis: { title: { text: T(col.name) } }, yaxis: { title: { text: 'Count' }, rangemode: 'tozero' }, bargap: 0.02, margin: { l: 56, r: 12, t: 28, b: 42 } },
-      { width: W, height: 320, title: `${col.name} with the mixture, ${f.k} clusters` }), ctx.code(densityCode(S, f, { col, bins: b, nb, W })))),
+      { width: W, height: 320, title: `${col.name} with the mixture, ${f.k} clusters` }), ctx.code(densityCode(S, f, { col, bins: B, W })))),
     ctx.note('The histogram of the rows (click a bar to select them) with each cluster\'s normal density times its proportion, and their sum, scaled to counts.'));
   }
 
@@ -612,7 +610,7 @@
     tours: 'How many times EM starts, each from the labels of its own k-means run, from 1 to 100 (10); the tour with the largest likelihood is kept. More tours are safer against a poor local fit, and take longer.',
     covariance: 'The shape the clusters may take. Full (the default, JMP\'s normal mixtures): a covariance matrix for each cluster, so clusters may differ in size, shape and orientation. Diagonal: a variance for each column in each cluster and no correlations (JMP\'s Diagonal Variance, as far as its documentation says). Tied: one covariance matrix shared by every cluster. Spherical: one variance for each cluster, the same in every column (on the scaled columns when they are scaled). Tied and Spherical are scikit-learn\'s, not JMP options; fewer parameters need fewer rows.',
     outlier: 'Adds JMP\'s outlier cluster: one more cluster, uniform over the box that holds the rows, which takes the rows that no normal cluster explains, so that they do not pull the normal clusters toward them. Off by default.',
-    scaled: 'On (the default): the fit is on each column scaled to standard deviation 1, so that no column dominates by its units; the means, standard deviations and log likelihoods are reported in the columns\' own units. Off: the columns as they are.',
+    scaled: 'On (the default): the fit is on each column scaled to standard deviation 1, so that no column dominates by its units; the means, standard deviations and log likelihoods are reported in the columns\' own units. Off: the columns as they are, dates in days.',
     seed: 'The seed of the k-means starts of the tours. Empty: a seed drawn at the first run and kept with the report, so that Redo, a project and the Python code give the same clusters.',
   };
   const OPTIONS = [

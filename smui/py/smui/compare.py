@@ -229,13 +229,13 @@ def _num(s):
 
 def _shown(table, name, v):
     """A level as the page shows it: its value label (data.level_label), or the value as text."""
-    f = getattr(data, 'level_label', None)
-    if f is not None:
-        try:
-            return str(f(table, name, v))
-        except (KeyError, TypeError, ValueError):
-            pass
-    return pv.level_label(v)
+    return str(data.level_label(table, name, v))
+
+
+def _level_index(table, name, levels):
+    """The position of each level by what a column of predicted levels may hold of it: the value as text, or as the
+    page shows it (a date as a date)."""
+    return {**{pv.level_text(table, name, v): i for i, v in enumerate(levels)}, **{pv.level_label(v): i for i, v in enumerate(levels)}}
 
 
 def _check_models(models, cat_y):
@@ -342,7 +342,7 @@ def fit(table, y, models, rows=None, group=None, freq=None, average=False, alpha
                     used.add(j)
             else:
                 v = d[m['columns'][0]['name']].astype(object).tolist()
-                lab = {pv.level_label(c): i for i, c in enumerate(cats)}
+                lab = _level_index(table, y, cats)
                 bad = sorted({pv.level_label(x) for x in v if pv.level_label(x) not in lab})
                 if bad:
                     raise ValueError(f'{m["columns"][0]["name"]} holds values that are not levels of {y}: {", ".join(bad[:5])}')
@@ -391,7 +391,7 @@ def fit(table, y, models, rows=None, group=None, freq=None, average=False, alpha
                 m['complement'] = labels[rest[0]]
             fitted[m['key']] = Pm
         else:
-            lab = {pv.level_label(lv): i for i, lv in enumerate(levels)}
+            lab = _level_index(table, y, levels)
             fitted[m['key']] = np.array([lab[pv.level_label(x)] for x in d[m['columns'][0]['name']].astype(object)], dtype=int)
     if clipped:
         notes.append(f'Probabilities outside 0 to 1 in {", ".join(clipped)}: the measures take them as they are.')

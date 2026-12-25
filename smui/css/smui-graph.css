@@ -170,6 +170,7 @@
 .sm-ax-head { margin: 6px 0 0; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
 .sm-ax-refs { display: flex; flex-direction: column; gap: 5px; }
 .sm-ax-ref { display: grid; grid-template-columns: minmax(0, 7em) minmax(0, 7em) minmax(0, 1fr) auto auto auto; gap: 5px; align-items: center; }
+.sm-ax-ref.is-dated { grid-template-columns: minmax(0, 11.5em) minmax(0, 11.5em) minmax(0, 1fr) auto auto auto; }  /* 2024-03-01 12:30:45 */
 .sm-ax-ref input[type="text"], .sm-ax-ref select {
   min-width: 0; padding: 3px 6px; border: 1px solid var(--border-color); border-radius: 3px;
   background: var(--input-bg); color: var(--text-primary); font: inherit; font-size: 12px;
@@ -180,4 +181,5 @@
 @media (max-width: 760px) {
   .sm-ax-form { grid-template-columns: auto minmax(0, 1fr); }
   .sm-ax-ref { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); padding-bottom: 5px; border-bottom: 1px solid var(--border-color); }
+  .sm-ax-ref.is-dated { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }

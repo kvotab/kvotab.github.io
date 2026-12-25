@@ -149,7 +149,8 @@ for f in r['fits']:
     check.near(f'unscaled, k = {f["k"]}: −2LogLikelihood = −2 GaussianMixture.score × N', f['m2ll'], -2 * gm.score(XA) * N, rel=1e-12)
     check.near(f'unscaled, k = {f["k"]}: BIC = GaussianMixture.bic', f['bic'], gm.bic(XA), rel=1e-12)
     check.near(f'unscaled, k = {f["k"]}: the means are GaussianMixture\'s', mx(f['means'], gm.means_[o]), 0.0, abs_=1e-10)
-check('unscaled: scale 1, centre 0', (r['scale'], r['center']), ([1.0] * 3, [0.0] * 3))
+check('unscaled: scale 1', r['scale'], [1.0] * 3)
+check.near('... about the columns\' means', mx(r['center'], XA.mean(axis=0)), 0.0, abs_=1e-12)
 
 # ---- closed forms: one cluster -------------------------------------------------------------------------------------
 mean1 = XA.mean(axis=0)
@@ -344,7 +345,8 @@ def printed(out):
     return got
 
 
-def compare(res, label, rows_note=''):
+def compare(res, label, unit=1.0):
+    """unit: what the columns' numbers are divided by before they are compared (a date's milliseconds)."""
     p_ = run(res['code'])
     if not check(f'the Cluster Comparison code runs ({label})', p_.returncode, 0):
         return
@@ -362,7 +364,8 @@ def compare(res, label, rows_note=''):
     got = printed(p_.stdout)
     props = f['weights'] + ([f['outlier_weight']] if f['outlier_weight'] is not None else [])
     d = max(mx(got['proportion'], props), mx(got['count'], f['counts']),
-            max(mx(got[f'mean {j + 1}'], f['means'][j]) for j in range(f['k'])), max(mx(got[f'sd {j + 1}'], f['sds'][j]) for j in range(f['k'])))
+            max(mx(np.array(got[f'mean {j + 1}']) / unit, np.array(f['means'][j]) / unit) for j in range(f['k'])),
+            max(mx(np.array(got[f'sd {j + 1}']) / unit, np.array(f['sds'][j]) / unit) for j in range(f['k'])))
     check.near(f'... and prints its proportions, counts, means and standard deviations ({label})', d, 0.0, abs_=1e-9)
 
 
@@ -403,7 +406,7 @@ def frag_vars(code, csv_name, label):
     return ns
 
 
-def graph_checks(res, label, csv_name='data.csv', frame=None):
+def graph_checks(res, label, csv_name='data.csv', frame=None, unit=np.ones(1)):
     ok = [f for f in res['fits'] if 'error' not in f]
     if len(ok) >= 3:
         figs, err = run_snippet(res['criteria_code'].replace('data.csv', csv_name), frame, csv_name[:-4], work)
@@ -424,7 +427,7 @@ def graph_checks(res, label, csv_name='data.csv', frame=None):
     check(f'... each row\'s cluster is the report\'s ({label})', ns['cluster'].tolist(), f['labels'])
     props = f['weights'] + ([f['outlier_weight']] if f['outlier_weight'] is not None else [])
     check.near(f'... and so are the proportions, means and covariances in the columns\' units ({label})',
-               max(mx(ns['w'], props), mx(ns['means'][:f['k']], f['means']), mx(ns['covs'][:f['k']], f['covs'])), 0.0, abs_=1e-9)
+               max(mx(ns['w'], props), mx(ns['means'][:f['k']] / unit, np.array(f['means']) / unit), mx(ns['covs'][:f['k']] / np.outer(unit, unit), np.array(f['covs']) / np.outer(unit, unit))), 0.0, abs_=1e-9)
     if f['outlier_weight'] is not None:
         check.near(f'... and the outlier cluster\'s density ({label})', float(ns['box_density']), f['outlier_density'], rel=1e-12)
     if res.get('pca_lines'):
@@ -449,6 +452,55 @@ check('a By group: the code keeps its rows, drops the ones left out', all('df = 
 graph_checks(rg, 'a By group, rows left out', 'bygroup.csv', frameG)
 r1 = call('mixtures.fit', table=tB, columns=[cols[0]], k_min=2, seed=3, tours=2, outlier=True, table_name='data')
 graph_checks(r1, 'one column with the outlier cluster', frame=frameB)
+
+# ---- the same rows in other units: small numbers, large ones, far from zero --------------------------------------------
+# (GaussianMixture adds reg_covar, 1e-6, to the variances: to columns taken as they are, of numbers of a thousandth or
+# less, that was the larger part of them; and its variances of columns far from zero lose their digits)
+XU, _ = blobs([60, 50, 40], [[10, 5], [16, 7], [11, 12]], [[1, 0.8], [1, 0.8], [1, 0.8]], 21)
+nU = len(XU)
+
+
+def in_units(size, origin, **kw):
+    size, origin = np.array(size, float), np.array(origin, float)
+    r_ = call('mixtures.fit', table=table({c: (XU[:, j] + origin[j]) * size[j] for j, c in enumerate('ab')}), columns=['a', 'b'], k_min=3, seed=1, tours=3, **kw)
+    f_ = r_['fits'][0]
+    if 'error' in f_:
+        return f_['error']
+    return np.r_[f_['loglik'] + nU * np.log(size).sum(), np.ravel(np.array(f_['means']) / size - origin), np.ravel(np.array(f_['sds']) / size), f_['weights']]
+
+
+for std in (True, False):
+    for cov in COVS:
+        for out in (False, True):
+            kw = {'covariance': cov, 'standardize': std, 'outlier': out}
+            want = in_units((1, 1), (0, 0), **kw)
+            for said, size, origin in (('thousandths', (1e-3, 1e-3), (0, 0)), ('hundred-thousandths', (1e-5, 1e-5), (0, 0)), ('millions', (1e6, 1e6), (0, 0)), ('far from zero', (1, 1), (1e8, 0))):
+                got = in_units(size, origin, **kw)
+                check.near(f'{cov}{", an outlier cluster" if out else ""}, {"scaled" if std else "unscaled"}: the clusters of the same rows in {said}'.replace('in far', 'far'),
+                           mx(got, want) if not isinstance(got, str) else got, 0.0, abs_=1e-5)
+
+# ---- dates as they are count in days -------------------------------------------------------------------------------
+from smui import data as _D  # noqa: E402
+rd = np.random.default_rng(3)
+gd = rd.integers(0, 3, 120)
+dayn = 19700 + np.array([0, 60, 150])[gd] + rd.integers(0, 40, 120)
+yd = np.array([10.0, 60, 25])[gd] + 6 * rd.standard_normal(120)
+tN = table({'day': dayn.astype(float), 'y': yd})
+tD = table({'day': dayn * 86400000.0, 'y': yd})
+_D.TABLES[tD]['meta']['day']['format'] = {'kind': 'date'}
+frameD = pd.DataFrame({'day': pd.to_datetime(dayn, unit='D').strftime('%Y-%m-%d'), 'y': yd})
+frameD.to_csv(os.path.join(work, 'days.csv'), index=False)
+for cov in ('full', 'spherical'):
+    for out in (False, True):
+        kw = {'columns': ['day', 'y'], 'k_min': 2, 'k_max': 4, 'seed': 2, 'tours': 3, 'covariance': cov, 'standardize': False, 'outlier': out, 'table_name': 'days'}
+        rn, rdate = call('mixtures.fit', table=tN, **kw), call('mixtures.fit', table=tD, **kw)
+        lab = f'a date as it is ({cov}{", an outlier cluster" if out else ""})'
+        check(f'{lab}: the report says that it counts in days', (rn['days'], rdate['days']), (False, True))
+        check(f'{lab}: the clusters are those of the days since 1970', [f['labels'] for f in rdate['fits']], [f['labels'] for f in rn['fits']])
+        check.near(f'{lab}: the means and standard deviations in milliseconds',
+                   max(mx(np.array(a[q]) / [86400000, 1], b[q]) for a, b in zip(rdate['fits'], rn['fits']) for q in ('means', 'sds')), 0.0, abs_=1e-7)
+        compare(rdate, lab, np.array([86400000.0, 1]))
+        graph_checks(rdate, lab, 'days.csv', frameD, np.array([86400000.0, 1]))
 
 # ---- Save Clusters and Save Mixture Probabilities for every row; Save Mixture Formulas ---------------------------------
 # Every row of the By group whose columns are present gets its cluster and probabilities from the report's fit: the

@@ -63,7 +63,7 @@ from statsmodels.tools.numdiff import approx_hess
 
 from . import data
 from .registry import api
-from .util import PX, area as _area, code_head, pt as _pt
+from .util import PX, area as _area, bin_lines, code_head, one_line, pt as _pt
 
 # ---- the families ---------------------------------------------------------------
 
@@ -1198,8 +1198,6 @@ def density(family='indep', params=None, scale='uniform', m=60, table=None, rows
 # ---- margins ----------------------------------------------------------------------------------------
 
 MARGINS = ['normal', 'lognormal', 'gamma', 'weibull', 'exponential', 'logistic', 't', 'beta']
-SCIPY = {'normal': 'norm', 'lognormal': 'lognorm', 'gamma': 'gamma', 'weibull': 'weibull_min', 'exponential': 'expon',
-         'logistic': 'logistic', 't': 't', 'beta': 'beta'}
 
 
 def frozen(dist, v):
@@ -1276,7 +1274,7 @@ def margins(table, columns, rows=None, choice=None, alpha=0.05, table_name='data
     Distribution platform's maximum likelihood fits compared by AICc, the
     best (or the one chosen, or the empirical distribution) kept."""
     import warnings
-    from .distribution import _fit_one
+    from .distribution import _fit_one, fit_lines
     columns = list(columns or [])
     X, idx, _ = _load(table, columns, rows)
     choice = choice or {}
@@ -1314,14 +1312,14 @@ def margins(table, columns, rows=None, choice=None, alpha=0.05, table_name='data
         out['columns'].append({'column': name, 'n': len(x), 'auto': cands[0]['dist'] if cands else 'empirical', 'want': want,
                                'candidates': [{k2: v for k2, v in f.items() if k2 != 'curve'} for f in cands],
                                'chosen': chosen})
-        code.append(f'# {name}: {chosen["label"]}' + (' (the smallest AICc)' if want == 'auto' else ''))
+        what = one_line(name) + f': {chosen["label"]}' + (' (the smallest AICc)' if want == 'auto' else '')
         if chosen['dist'] == 'empirical':
-            code.append(f'print({json.dumps(name)}, "empirical: F(v) interpolates i/(n + 1) between the sorted values")')
-        elif chosen['dist'] == 'normal':
-            code.append(f'print({json.dumps(name)}, x[:, {c}].mean(), x[:, {c}].std(ddof=1))   # μ and σ (the sample standard deviation, as JMP reports it)')
+            code += [f'# {what}', f'print({json.dumps(name)}, "empirical: F(v) interpolates i/(n + 1) between the sorted values")']
         else:
-            floc = ', floc=0' if chosen['dist'] in ('lognormal', 'gamma', 'weibull', 'exponential') else ', floc=0, fscale=1' if chosen['dist'] == 'beta' else ''
-            code.append(f'print({json.dumps(name)}, stats.{SCIPY[chosen["dist"]]}.fit(x[:, {c}]{floc}))   # maximum likelihood (scipy\'s parametrisation)')
+            lines, params, _ = fit_lines(chosen['dist'], x)
+            code += [f'xf = x[:, {c}]   # {what}', *lines, f'print({json.dumps(name)}, {params})   # {", ".join(p["name"] for p in chosen["params"])}']
+    if any('optimize.' in ln for ln in code):
+        code[0] = code[0].replace('from scipy import stats', 'from scipy import optimize, stats', 1)
     out['code'] = '\n'.join(code)
     return out
 
@@ -1750,36 +1748,32 @@ def _pseudo_code(table, table_name, rows, columns, method, plot):
     return '\n'.join(c)
 
 
-# A margin fitted as the Margins code fits it (scipy's maximum likelihood; the
-# normal's σ the sample standard deviation, as JMP reports it), as a frozen
-# scipy distribution; the empirical margin as the report's Empirical.
-_MARGIN_FIT = {
-    'normal': ['return stats.norm(xf.mean(), xf.std(ddof=1))   # σ: the sample standard deviation, as JMP reports it'],
-    'lognormal': ['s_, _, scale_ = stats.lognorm.fit(xf, floc=0)', 'return stats.lognorm(s_, scale=scale_)'],
-    'weibull': ['c_, _, scale_ = stats.weibull_min.fit(xf, floc=0)', 'return stats.weibull_min(c_, scale=scale_)'],
-    'exponential': ['_, scale_ = stats.expon.fit(xf, floc=0)', 'return stats.expon(scale=scale_)'],
-    'gamma': ['a_, _, scale_ = stats.gamma.fit(xf, floc=0)', 'return stats.gamma(a_, scale=scale_)'],
-    'beta': ['a_, b_, _, _ = stats.beta.fit(xf, floc=0, fscale=1)', 'return stats.beta(a_, b_)'],
-    'logistic': ['return stats.logistic(*stats.logistic.fit(xf))'],
-    't': ['df_, loc_, scale_ = stats.t.fit(xf)',
-          'nll = lambda p: -np.mean(stats.t.logpdf(xf, p[2], p[0], p[1])) if p[1] > 0 and 0 < p[2] <= 1000 else 1e300   # ν at most 1000',
-          'p = optimize.minimize(nll, [loc_, scale_, min(df_, 200)], method="Nelder-Mead", options={"maxiter": 4000, "xatol": 1e-4, "fatol": 1e-4}).x   # the likelihood maximised, as the report\'s fit',
-          'loc_, scale_, df_ = optimize.minimize(nll, p, method="BFGS", options={"maxiter": 200}).x',
-          'return stats.t(df_, loc_, scale_)'],
-    'empirical': ['return Empirical(xf)   # the empirical distribution: its cdf through i/(n + 1) at the sorted values'],
-}
-
-
-def _margin_lines(dists):
-    """def fit_margin(xf, dist): a column's margin, fitted."""
-    c = ['def fit_margin(xf, dist):   # a column\'s margin, fitted as the Margins code fits it']
-    first = True
-    for d in dict.fromkeys(dists):
-        c.append(f'    {"if" if first else "elif"} dist == {json.dumps(d)}:')
-        c += ['        ' + ln for ln in _MARGIN_FIT[d]]
-        first = False
-    c.append('    raise ValueError(dist)')
-    return c
+def _margin_lines(table, columns, rows, margins):
+    """(lines, names) for margins, [(column index, distribution), ...]: def
+    fit_margin(xf, dist), a column's margin fitted as the report fits it, and
+    the name that each margin has there: its distribution's, with a number
+    where two columns need it fitted in different lines (Distribution's
+    fit_lines). The empirical margin is the report's Empirical."""
+    from .distribution import fit_lines
+    X, _, _ = _load(table, columns, rows)
+    ways, names = {}, []
+    for c, dist in margins:
+        if dist == 'empirical':
+            body = ['return Empirical(xf)   # the empirical distribution: its cdf through i/(n + 1) at the sorted values']
+        else:
+            lines, _, frozen = fit_lines(dist, X[:, c])
+            body = [*lines, f'return {frozen}']
+        name, k = dist, 2
+        while ways.get(name, body) != body:
+            name, k = f'{dist} {k}', k + 1
+        ways[name] = body
+        names.append(name)
+    L = ['def fit_margin(xf, dist):   # a column\'s margin, fitted as the Margins code fits it']
+    for i, (name, body) in enumerate(ways.items()):
+        L.append(f'    {"elif" if i else "if"} dist == {json.dumps(name)}:')
+        L += ['        ' + ln for ln in body]
+    L.append('    raise ValueError(dist)')
+    return L, names
 
 
 def _joint_code(table, table_name, rows, columns, method, plot):
@@ -1793,8 +1787,8 @@ def _joint_code(table, table_name, rows, columns, method, plot):
     if 'empirical' in dists:
         helpers.append(Empirical)
     c += [''] + [_src(*helpers)] + [''] + _value_lines(key, method, k)
-    c += [f'i, j = {i}, {j}   # the pair drawn: {columns[i]} across, {columns[j]} up', ''] + _margin_lines(dists) + [
-          '',
+    fit, dists = _margin_lines(table, columns, rows, [(i, dists[0]), (j, dists[1])])
+    c += [f'i, j = {i}, {j}   # the pair drawn: {columns[i]} across, {columns[j]} up', '', *fit, '',
           f'F = [fit_margin(x[:, i], {json.dumps(dists[0])}), fit_margin(x[:, j], {json.dumps(dists[1])})]   # the margins (Margins)']
     if contours:
         c += [_pair_params_line(key, i, j, k), f'lobs2 = {_lobs_pair(key)}   # the log density of the pair\'s copula',
@@ -1931,8 +1925,6 @@ def _margin_graph_code(table, table_name, rows, columns, plot):
     col = int(plot.get('column') or 0)
     dist = plot.get('dist') or 'empirical'
     b = plot.get('bins') or {'start': 0.0, 'end': 1.0, 'size': 1.0}
-    start, end, size = float(b['start']), float(b['end']), float(b['size'])
-    nb = max(1, int(round((end - start) / size)))
     c = [code_head(table_name, ['import math', 'import matplotlib.pyplot as plt', 'from scipy import optimize, stats'])] + _rows_lines(table, rows)
     c += [f'names = {json.dumps(columns)}',
           'x = df[names].dropna().to_numpy()   # the rows with a value in every column, as the copula uses',
@@ -1941,20 +1933,17 @@ def _margin_graph_code(table, table_name, rows, columns, plot):
         c += ['kde = stats.gaussian_kde(xf)   # the empirical margin: its curve a kernel density estimate (Scott\'s bandwidth)',
               'bw = kde.factor * np.std(xf, ddof=1)', 'g = np.linspace(xf.min() - 3 * bw, xf.max() + 3 * bw, 200)', 'pdf = kde(g)']
     else:
-        c += [''] + _margin_lines([dist]) + ['', f'F = fit_margin(xf, {json.dumps(dist)})',
-              'pad = 0.08 * (xf.max() - xf.min() if xf.max() > xf.min() else abs(xf.max()) + 1)']
-        if dist == 'beta':
-            c.append('g = np.linspace(1e-6, 1 - 1e-6, 200)')
-        elif dist in ('lognormal', 'weibull', 'exponential', 'gamma'):
-            c.append('g = np.linspace(max(xf.min() - pad, 1e-9), xf.max() + pad, 200)')
-        else:
-            c.append('g = np.linspace(xf.min() - pad, xf.max() + pad, 200)')
-        c.append('pdf = F.pdf(g)')
-    c += [f'start, end, size, nb = {start!r}, {end!r}, {size!r}, {nb}   # the page\'s bins',
-          'counts = np.bincount(np.clip(np.floor((xf - start) / size + 1e-9), 0, nb - 1).astype(int), minlength=nb)',
+        from .distribution import grid_line
+        fit, _ = _margin_lines(table, columns, rows, [(col, dist)])
+        c += ['', *fit, '', f'F = fit_margin(xf, {json.dumps(dist)})',
+              'pad = 0.08 * (xf.max() - xf.min() if xf.max() > xf.min() else abs(xf.max()) + 1)',
+              'g = np.linspace(1e-6, 1 - 1e-6, 200)' if dist == 'beta' else grid_line(dist, _load(table, columns, rows)[0][:, col]),
+              'pdf = F.pdf(g)']
+    c += [*bin_lines(b, 'xf'),
+          'counts = np.bincount(k, minlength=nb)',
           'fig, ax = plt.subplots(figsize=(3.3, 2.4), layout="constrained")',
-          f'ax.bar(start + (np.arange(nb) + 0.5) * size, counts, width=size, color="{BAR}", edgecolor="{SURFACE}", linewidth={_pt(0.8)})',
-          f'ax.plot(g, pdf * len(xf) * size, color="{CONTOUR}", linewidth={_pt(2)})   # the margin\'s density as counts per bin',
+          f'ax.bar(mids, counts, width=size, color="{BAR}", edgecolor="{SURFACE}", linewidth={_pt(0.8)})',
+          f'ax.plot(g, pdf * len(xf) * {"size.mean()" if b.get("edges") else "size"}, color="{CONTOUR}", linewidth={_pt(2)})   # the margin\'s density as counts per bin',
           'ax.set_ylim(bottom=0)', f'ax.set_xlabel({json.dumps(columns[col])})', 'ax.set_ylabel("Count")',
           f'ax.set_title({json.dumps(f"{columns[col]} histogram with its margin")})', 'plt.show()']
     return '\n'.join(c)
@@ -1998,9 +1987,12 @@ def _simulate_graph_code(table, table_name, rows, columns, method, plot):
     c += [f'n_sim, rng = {n_sim}, np.random.default_rng({seed})   # the page\'s number of draws and seed (Simulate…)',
           f'sim = {_rvs_var_text(key, k)}   # the copula ({LABEL[key]})']
     if not uniform:
-        fit = [d for d in dists if d != 'empirical']
-        if fit:
-            c += [''] + _margin_lines(fit) + ['']
+        fitted = [q for q in range(k) if dists[q] != 'empirical']
+        if fitted:
+            fit, names = _margin_lines(table, columns, rows, [(q, dists[q]) for q in fitted])
+            c += ['', *fit, '']
+            for q, nm in zip(fitted, names):
+                dists[q] = nm
         ppf = []
         for q in range(k):
             if dists[q] == 'empirical':

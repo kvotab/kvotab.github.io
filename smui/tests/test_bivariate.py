@@ -1607,7 +1607,7 @@ for tag, kw in (('Matched Pairs graphs, a group', {'y1': 'before', 'y2': 'after'
               ('Row', f'Difference: {y2_}-{y1_}', f'{y2_}-{y1_} by row', [4.2, 3.0]))
     if 'where' in kw:
         check(f'{tag}: the code keeps the By group\'s rows and drops the ones left out', ('df = df[df["by"] == "u"]' in r_['plot_code'], f'df = df.drop(index={[i for i in excl_mp if by_mp[i] == "u"]})' in r_['plot_code']), (True, True))
-        check(f'{tag}: the dates turned back into milliseconds', r_['plot_code'].count('pd.to_datetime(df["start"])') == 1 and r_['plot_code'].count('pd.to_datetime(df["end"])') == 1, True)
+        check(f'{tag}: the dates turned back into milliseconds', r_['plot_code'].count('pd.to_datetime(df["start"], format="ISO8601")') == 1 and r_['plot_code'].count('pd.to_datetime(df["end"], format="ISO8601")') == 1, True)
 
 # ---- errors and row lists ---------------------------------------------------------------------
 check('Y and X the same column', 'error' in call('bivariate.fit_poly', table=tid, y='before', x='before'), True)

@@ -25,6 +25,7 @@
   'use strict';
   const SM = root.SM;
   const { el, svg, fmt } = SM.util;
+  const { like, apart } = SM.report;
   const MORE = { label: 'Neural', id: 'help-p-neural' };
 
   const ACTS = [['tanh', 'TanH'], ['linear', 'Linear'], ['gauss', 'Gaussian']];
@@ -142,7 +143,7 @@
     else {
       const method = pick('method', METHODS, 'Validation Method');
       vbox = box('Validation Method', el('div', { class: 'sm-nn-fields' }, field('Method', method),
-        field('Holdback Proportion', num('portion', 'Holdback Proportion'), 'sm-nn-portion'), field('Number of Folds', num('folds', 'Number of Folds', 4), 'sm-nn-folds')));
+        field('Holdback Proportion', num('portion', 'Holdback Proportion', 6), 'sm-nn-portion'), field('Number of Folds', num('folds', 'Number of Folds', 4), 'sm-nn-folds')));
     }
     // Hidden Layer Structure: the nodes of each activation in each layer, as JMP's table has them
     const hbox = box('Hidden Layer Structure',
@@ -333,7 +334,7 @@
       return SM.predict.plotWithCode(ctx, [
         { type: 'scatter', mode: 'markers', x: xs, y: ys, rows: idx.map((i) => r.rows[i]), marker: { size: 5 }, name: set },
         { type: 'scatter', mode: 'lines', x: [lo, hi], y: [0, 0], line: { color: muted, dash: 'dot', width: 1 }, hoverinfo: 'skip', showlegend: false },
-      ], { title: { text: set, font: { size: 12 } }, margin: { l: 56, r: 12, t: 28, b: 42 }, xaxis: { title: { text: 'Predicted' } }, yaxis: { title: { text: 'Residual' }, zeroline: false } }, { width: 320, height: 280, title: `Residual by predicted ${set}`, ...SM.report.axesIn(SM.predict.unitsOf(ctx, fit), 'xaxis', 'yaxis') },
+      ], { title: { text: set, font: { size: 12 } }, margin: { l: 56, r: 12, t: 28, b: 42 }, xaxis: { title: { text: 'Predicted' } }, yaxis: { title: { text: 'Residual' }, zeroline: false } }, { width: 320, height: 280, title: `Residual by predicted ${set}`, ...SM.report.axesIn(SM.predict.unitsOf(ctx, fit), 'xaxis', '~yaxis') },
       pc.head_code, pc.rbp && pc.rbp[set]);
     });
     ob.add(ctx.row(...plots), ctx.note('The actual value less the prediction, against the prediction: a pattern means the network misses a shape in the data; a funnel, a spread that changes with the level.'));
@@ -343,13 +344,15 @@
   function estimatesOutline(ctx, parent, m, res) {
     const ob = ctx.outline('Estimates', { parent, key: `est:${m.id}`, info: 'p:neural:estimates', menu: () => [{ label: 'Remove', action: () => ctx.set('estimates', false, m.id) }] });
     const several = res.nets.length > 1;
+    // y:Intercept is a value of y, y:H1_1 a difference of two
+    const inY = (net) => (row) => { const y = net.responses.find((n) => row.parameter.startsWith(`${n}:`)), of = row.parameter === `${y}:Intercept` ? like : apart; return y ? of(ctx.table.col(y)).like : null; };
     res.nets.forEach((net, k) => {
-      ob.add(el('div', { class: 'sm-nn-scroll' }, ctx.rt({ columns: [{ key: 'parameter', label: 'Parameter', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }], rows: net.estimates },
+      ob.add(el('div', { class: 'sm-nn-scroll' }, ctx.rt({ columns: [{ key: 'parameter', label: 'Parameter', fmt: 'text' }, { key: 'estimate', label: 'Estimate', like: inY(net) }], rows: net.estimates },
         { key: `est:${m.id}:${k}`, caption: several ? `The network of ${net.responses.join(', ')}` : null, sortable: false, name: `Estimates ${modelName(m)}` })));
     });
     const tf = res.nets.some((n) => n.transformed.length);
     const cat = res.nets.some((n) => n.kind === 'categorical');
-    ob.add(ctx.note(`Hn_k is node k of hidden layer n (H1 next to the responses; H2, of a two-layer network, next to the X's); A:B is the weight on B in node A's sum, A:Intercept its constant. The weights are on the design's own scale (JMP's design: a categorical factor's effect coding, x[level] for each level but the last, the last −1; a missing value's column x Missing): the centring and scaling the network is fitted on is folded into them${tf ? ', and T(x) is a covariate after Transform Covariates, its Johnson transform' : ''}. A continuous response's output is on its own scale${cat ? '; a categorical response has the log odds of each level against the last (y[level]:H1_1), as JMP writes them' : ''}. ${res.nets.some((n) => n.boosted) ? 'A boosted network is written as the one network it is: every base model\'s nodes side by side, their outputs weighted by the learning rate (the last by 1).' : ''}`));
+    ob.add(ctx.note(`Hn_k is node k of hidden layer n (H1 next to the responses; H2, of a two-layer network, next to the X's); A:B is the weight on B in node A's sum, A:Intercept its constant. The weights are on the design's own scale (JMP's design: a categorical factor's effect coding, x[level] for each level but the last, the last −1; a missing value's column x Missing): the centring and scaling the network is fitted on is folded into them${tf ? ', and T(x) is a covariate after Transform Covariates, its Johnson transform' : ''}. A continuous response's output is on its own scale${cat ? '; a categorical response has the log odds of each level against the last (y[level]:H1_1), as JMP writes them' : ''}. ${res.nets.some((n) => n.boosted) ? 'A boosted network is written as the one network it is: every base model\'s nodes side by side, their outputs weighted by the learning rate (the last by 1).' : ''} ${SM.report.daysNote(ctx.roles('x'))}`.trim()));
   }
 
   /* ---- Fitting Details: the penalty path, tours, folds, boosting ---------------------------- */
@@ -400,7 +403,7 @@
   /* The network drawn as JMP draws it: the X columns (boxes) on the left,
      the hidden nodes (circles, with their activation) in the middle, the
      responses (boxes) on the right; every weight is a line (hover it). */
-  function diagramSVG(d) {
+  function diagramSVG(ctx, d) {
     const nIn = d.inputs.length;
     const layers = d.hidden.map((h) => h.n);
     const nOut = d.outputs.length;
@@ -422,6 +425,8 @@
     const nodes = svg('g');
     s.append(edges, nodes);
     const wtext = (v) => fmt(v, { sig: 4 });
+    // a weight of the last hidden layer, and an output's constant: in the units of the response
+    const outText = (o, v, of) => (o.kind === 'continuous' ? of(ctx.table.col(o.name), v, { sig: 4 }) : wtext(v));
     const line = (x1, y1, x2, y2, title) => svg('line', { x1, y1, x2, y2, class: 'sm-nn-edge' }, svg('title', null, title));
     // layer captions
     const caps = ['Inputs', ...d.hidden.map((h) => h.name), 'Outputs'];
@@ -447,7 +452,7 @@
     const outCols = d.outputs.map((o, i) => { const [a, bb] = d.blocks ? d.blocks[i] : [i, i + 1]; return Array.from({ length: bb - a }, (_, q) => a + q); });
     for (let a = 0; a < layers[L - 1]; a++) {
       d.outputs.forEach((o, i) => {
-        const ws = outCols[i].map((q) => `${d.out_names[q]} ${wtext(Wl[a][q])}`).join(', ');
+        const ws = outCols[i].map((q) => `${d.out_names[q]} ${outText(o, Wl[a][q], SM.report.asApart)}`).join(', ');
         edges.append(line(cols[L] + r, yOf(a, layers[L - 1]), cols[L + 1] - outW / 2, yOf(i, nOut), `${hName(L - 1, a)} → ${o.name}: ${ws}`));
       });
     }
@@ -469,7 +474,7 @@
     });
     d.outputs.forEach((o, i) => {
       const y = yOf(i, nOut);
-      const bs = outCols[i].map((q) => `${d.out_names[q]} ${wtext(b[L][q])}`).join(', ');
+      const bs = outCols[i].map((q) => `${d.out_names[q]} ${outText(o, b[L][q], SM.report.asIn)}`).join(', ');
       nodes.append(svg('g', { class: 'sm-nn-out' }, svg('rect', { x: cols[L + 1] - outW / 2, y: y - 10, width: outW, height: 20, rx: 3 }),
         svg('text', { x: cols[L + 1], y: y + 4, class: 'sm-nn-label', 'text-anchor': 'middle' }, shortName(o.name)), svg('title', null, `${o.name}: intercept ${bs}`)));
     });
@@ -481,7 +486,7 @@
     for (const net of res.nets) {
       if (res.nets.length > 1) ob.add(el('p', { class: 'sm-nn-caption', text: `The network of ${net.responses.join(', ')}` }));
       // the diagram with its code block right under it: the networks fitted (the model's head), then drawn
-      ob.add(el('div', { class: 'sm-nn-scroll sm-nn-diagram' }, diagramSVG(net.diagram)), SM.predict.graphCode(ctx, res.plots && res.plots.head_code, net.diagram_code) || '');
+      ob.add(el('div', { class: 'sm-nn-scroll sm-nn-diagram' }, diagramSVG(ctx, net.diagram)), SM.predict.graphCode(ctx, res.plots && res.plots.head_code, net.diagram_code) || '');
     }
     ob.add(ctx.note(`The X columns on the left (a categorical one is one box for its effect-coded columns), the hidden nodes in the middle, each with its activation's curve (TanH an S, Linear a line, Gaussian a bell), the response${res.responses.length > 1 ? 's, every one in the one network,' : ''} on the right; every line is a weight: hover it for its value, or a node for its intercept.`));
   }

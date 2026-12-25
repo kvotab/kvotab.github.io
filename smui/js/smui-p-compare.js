@@ -89,7 +89,7 @@
 
   /* A categorical Y's levels as the table holds them, with the texts a probability column's name may use for each. */
   function levelsOf(t, y) {
-    return t.levels(y).map((v, i) => ({ i, value: v, texts: [String(v), labelOf(y, v)].filter((x, k, a) => x && a.indexOf(x) === k) }));
+    return t.levels(y).map((v, i) => ({ i, value: v, texts: [...(SM.util.isTimely(y.format) ? [SM.grid.cellText(y, v)] : []), String(v), labelOf(y, v)].filter((x, k, a) => x && a.indexOf(x) === k) }));
   }
 
   /* Which level a column's name is the probability of: the longest Prob[level] (this page's name, JMP's
@@ -411,7 +411,7 @@
         showlegend: true, legend: lg.legend, title: { text: g == null ? '' : g, font: { size: 12 } }, margin: { l: 56, r: 8, t: 28, b: lg.bottom },
         xaxis: { title: { text: abp ? 'Predicted' : 'Row' } }, yaxis: { title: { text: abp ? S.y.name : 'Residual' }, zeroline: !abp },
         shapes: abp ? [] : [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 0, y1: 0, line: { color: muted, width: 1, dash: 'dot' } }],
-      }, { width: lg.width, height: lg.height, title: `${abp ? 'Actual by predicted' : 'Residual by row'}${gl}`, rowColors: false, ...SM.report.axesIn(S.y, ...(abp ? ['xaxis', 'yaxis'] : ['yaxis'])) }, (r.plots || {}).head_code, ((r.plots || {})[kind] || {})[String(gi)]);
+      }, { width: lg.width, height: lg.height, title: `${abp ? 'Actual by predicted' : 'Residual by row'}${gl}`, rowColors: false, ...SM.report.axesIn(S.y, ...(abp ? ['xaxis', 'yaxis'] : ['~yaxis'])) }, (r.plots || {}).head_code, ((r.plots || {})[kind] || {})[String(gi)]);
     });
     ob.add(ctx.row(...plots), ctx.note(abp
       ? `The actual ${S.y.name} against each model's prediction, every model on one graph per group; points on the dotted line are predicted exactly. Drag over points to select their rows.`
@@ -452,7 +452,7 @@
         made.push({ lv, c });
       }
       // the most likely level: the first of the largest probabilities, as the measures take it
-      const lit = (v) => (typeof v === 'number' ? String(v) : `"${String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
+      const lit = (v) => SM.predict.fVal(v, y);
       const parts = [];
       for (let i = 0; i < made.length - 1; i++) {
         const me = ref(made[i].c.name);

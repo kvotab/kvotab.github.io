@@ -52,9 +52,7 @@ import math
 import numpy as np
 
 from . import data, predictive, profile
-from .partition import cut_text
 from .registry import api
-from .util import is_time
 
 SK = predictive.SK
 LAMBDA = 0.9            # JMP's weight of a node's prior on its parent's prior
@@ -230,7 +228,7 @@ def boost_start(yt, wt, kind, n):
     return np.log(share / np.exp(np.mean(np.log(share))))
 
 
-def boost_layer(Xt, yt, wt, raw, kind, lr, rs, row_rate, tree_args, nominal, ordinal):
+def boost_layer(Xt, yt, wt, raw, kind, lr, rs, row_rate, tree_args, nominal, ordinal, own=None):
     """One layer of the boosted tree, as scikit-learn's gradient boosting
     fits a stage: the rows drawn (row_rate below 1), then a regression tree
     on the negative gradient (the residuals; for three or more levels a tree
@@ -238,8 +236,9 @@ def boost_layer(Xt, yt, wt, raw, kind, lr, rs, row_rate, tree_args, nominal, ord
     and lr times its prediction added to raw, the training rows' raw
     predictions (updated in place). Each tree reads the nominal columns in
     the order of their levels' mean residual (maps_for), so that a split
-    takes two groups of levels. rs: the one RandomState of the whole fit.
-    Returns the layer's trees, [(tree, maps)]."""
+    takes two groups of levels. rs: the one RandomState of the whole fit;
+    own: what has a tree read its columns in units of their own, if they
+    need it. Returns the layer's trees, [(tree, maps)]."""
     from sklearn.tree import DecisionTreeRegressor
     n = len(yt)
     if row_rate < 1:
@@ -259,7 +258,8 @@ def boost_layer(Xt, yt, wt, raw, kind, lr, rs, row_rate, tree_args, nominal, ord
     for k in range(neg.shape[1]):
         maps = maps_for(Xt, neg[:, k], w, nominal, ordinal)
         Xk = recode(Xt, maps)
-        tree = DecisionTreeRegressor(random_state=rs, **tree_args).fit(Xk, neg[:, k], sample_weight=w)
+        tree = DecisionTreeRegressor(random_state=rs, **tree_args)
+        tree = (tree if own is None else own(tree)).fit(Xk, neg[:, k], sample_weight=w)
         leaf = tree.apply(Xk)
         t = tree.tree_
         if kind != 'squared':
@@ -637,7 +637,7 @@ def grow_forest(P, st, terms, seed, prog):
         inbag = np.bincount(np.random.RandomState(s_b).randint(0, n_tr, n_boot, dtype=np.int32), minlength=n_tr)
         sw = w1 * inbag
         maps = maps_for(Xt, target, sw, nominal, ordinal)
-        tree = Cls(random_state=s_b, **params).fit(recode(Xt, maps), yt, sample_weight=sw)
+        tree = predictive.in_units(P, Cls(random_state=s_b, **params)).fit(recode(Xt, maps), yt, sample_weight=sw)
         T = _forest_tree(tree, maps, inbag, P, Xt, ycol if cat else yt, w1, cat, st, classes, L)
         F.trees.append(T)
         grown += 1
@@ -784,7 +784,7 @@ def grow_boosted(P, st, splits, learn, seed, prog):
     raw_all = np.tile(F.init, (len(P.index), 1))     # every row's
     best, best_v = 0, -math.inf
     for i in range(st['layers']):
-        layer = boost_layer(Xt, yt, wt, raw, loss, lr, rs, float(st['rowRate']), tree_args, nominal, ordinal)
+        layer = boost_layer(Xt, yt, wt, raw, loss, lr, rs, float(st['rowRate']), tree_args, nominal, ordinal, None if P.own is None else lambda tree: predictive.in_units(P, tree))
         for k, (tree, maps) in enumerate(layer):
             raw_all[:, k] += lr * tree.tree_.value[:, 0, 0].take(tree.apply(recode(P.X, maps)), axis=0)
         F.layers.append(layer)
@@ -879,6 +879,7 @@ def model_of(table, rows, y, x, kind, weight=None, freq=None, validation=None, p
 
     def build():
         P = _prepared(table, rows, y, x, weight, freq, validation, portion, seed, missing)
+        P.own = predictive.own_units(P, residuals=kind == 'boosted')
         M = Model()
         M.P, M.kind, M.st, M.seed = P, kind, st, seed
         has_valid = P.has(1)
@@ -1134,6 +1135,8 @@ def _code(P, M, F, table_name, rows, graph=False):
     L.append('')
     L += _source(HELPERS if forest else BOOST_HELPERS)
     L.append('')
+    L += predictive.units_code(P)
+    own = '' if P.own is None else 'own('
     nominal, ordinal = categorical_columns(P)
     L.append(f'NOMINAL = {json.dumps([[j, u] for j, u in nominal])}   # the nominal X columns: their column of X and number of levels (a split takes two groups of levels)')
     L.append(f'ORDINAL = {json.dumps(ordinal)}   # the ordinal ones: a split keeps their level order')
@@ -1155,8 +1158,8 @@ def _code(P, M, F, table_name, rows, graph=False):
         L.append('for s in seeds:')
         L.append(f'    inbag = np.bincount(np.random.RandomState(s).randint(0, len(yt), {p["n_boot"]}, dtype=np.int32), minlength=len(yt))   # the bootstrap sample: how often each training row was drawn')
         L.append('    maps = maps_for(Xt, target, wt * inbag, NOMINAL, ORDINAL)   # the order of each nominal column\'s levels in the sample')
-        L.append(f'    tree = {cls}(criterion={p["criterion"]!r}, max_features={p["max_features"]}, max_leaf_nodes={p["max_leaf_nodes"]}, '
-                 f'min_samples_leaf={p["min_samples_leaf"]}, random_state=int(s))')
+        L.append(f'    tree = {own}{cls}(criterion={p["criterion"]!r}, max_features={p["max_features"]}, max_leaf_nodes={p["max_leaf_nodes"]}, '
+                 f'min_samples_leaf={p["min_samples_leaf"]}, random_state=int(s)){")" if own else ""}')
         L.append('    tree.fit(recode(Xt, maps), yt, sample_weight=wt * inbag)')
         L.append('    oob = inbag == 0   # the training rows the tree did not see')
         if cat:
@@ -1196,7 +1199,7 @@ def _code(P, M, F, table_name, rows, graph=False):
         L.append(f'tree_args = dict(criterion="squared_error", max_leaf_nodes={p["max_leaf_nodes"]}, min_samples_leaf={p["min_samples_leaf"]}, max_features={p["max_features"]!r})')
         L.append(f'rs = np.random.RandomState({p["random_state"]})   # one RandomState for the row samples and the trees, drawn in scikit-learn\'s order')
         L.append('raw = np.tile(init, (len(yt), 1))   # the training rows\' raw predictions, which each layer adds to')
-        L.append(f'layers = [boost_layer(Xt, yt, wt, raw, KIND, {lr!r}, rs, {p["subsample"]!r}, tree_args, NOMINAL, ORDINAL) for _ in range({F.grown})]'
+        L.append(f'layers = [boost_layer(Xt, yt, wt, raw, KIND, {lr!r}, rs, {p["subsample"]!r}, tree_args, NOMINAL, ORDINAL{", own" if own else ""}) for _ in range({F.grown})]'
                  + f'   # {F.grown} layers fitted' + (' (early stopping: the last did not improve the validation statistic)' if F.stopped else ''))
         L.append(f'KEPT = {F.kept}   # the layers kept')
         L.append('')
@@ -1240,6 +1243,7 @@ def _cv_lines(P, M, F):
     K-fold Validation column predicting each fold (after the report's code, which has the helpers)."""
     cat = P.kind == 'categorical'
     p, st = F.params, M.st
+    own = '' if P.own is None else 'own('
     L = ['', f'# Crossvalidation by the {P.k} folds of {P.spec["validation"]}: each fold predicted by the model of these settings grown on the other folds', '']
     if F.kind == 'forest':
         cls = 'DecisionTreeClassifier' if cat else 'DecisionTreeRegressor'
@@ -1257,7 +1261,7 @@ def _cv_lines(P, M, F):
               f'    for s in np.random.RandomState({p["random_state"]}).randint(np.iinfo(np.int32).max, size={F.grown}):',
               '        inbag = np.bincount(np.random.RandomState(s).randint(0, len(yt), n_boot, dtype=np.int32), minlength=len(yt))',
               '        maps = maps_for(Xt, target, wt * inbag, NOMINAL, ORDINAL)',
-              f'        tree = {cls}(criterion={p["criterion"]!r}, max_features={p["max_features"]}, max_leaf_nodes={p["max_leaf_nodes"]}, min_samples_leaf={p["min_samples_leaf"]}, random_state=int(s))',
+              f'        tree = {own}{cls}(criterion={p["criterion"]!r}, max_features={p["max_features"]}, max_leaf_nodes={p["max_leaf_nodes"]}, min_samples_leaf={p["min_samples_leaf"]}, random_state=int(s)){")" if own else ""}',
               '        tree.fit(recode(Xt, maps), yt, sample_weight=wt * inbag)',
               '        oob = inbag == 0']
         if cat:
@@ -1284,7 +1288,7 @@ def _cv_lines(P, M, F):
               '    raw = np.tile(init, (len(yt), 1))',
               '    out = np.tile(init, (len(y), 1))',
               f'    for _ in range({F.grown}):',
-              f'        for k, (tree, maps) in enumerate(boost_layer(Xt, yt, wt, raw, kind, {p["learning_rate"]!r}, rs, {p["subsample"]!r}, tree_args, NOMINAL, ORDINAL)):',
+              f'        for k, (tree, maps) in enumerate(boost_layer(Xt, yt, wt, raw, kind, {p["learning_rate"]!r}, rs, {p["subsample"]!r}, tree_args, NOMINAL, ORDINAL{", own" if own else ""})):',
               f'            out[:, k] += {p["learning_rate"]!r} * tree.tree_.value[:, 0, 0].take(tree.apply(recode(X, maps)), axis=0)',
               f'    return boost_value(out, kind, cl, {len(P.levels) if cat else 0})']
     L += ['', '',
@@ -1447,14 +1451,13 @@ def _condition(P, j, left, threshold, ranks=None, missing_left=None):
     e = next(e for e in P.enc if e['name'] == col)
     if e['type'] == 'continuous':
         if P.features[j] == col:
-            cut = cut_text(threshold, True) if is_time(P.table, col) else f'{threshold:.6g}'
-            return f'{col} {"<=" if left else ">"} {cut}'
+            return f'{col} {"<=" if left else ">"} {predictive.cut_text_of(P, j, threshold)}'
         return f'{col} {"not missing" if left else "missing"}'
     u = len(e['levels'])
     pos = np.arange(u, dtype=float) if ranks is None else np.asarray(ranks, dtype=float)
-    side = [predictive.level_label(e['levels'][i]) for i in range(u) if np.isfinite(pos[i]) and (pos[i] <= threshold) == left]
+    side = [predictive.level_text(P.table, col, e['levels'][i]) for i in range(u) if np.isfinite(pos[i]) and (pos[i] <= threshold) == left]
     if missing_left is not None and bool(missing_left) == left:
-        side += [predictive.level_label(e['levels'][i]) for i in range(u) if not np.isfinite(pos[i])]
+        side += [predictive.level_text(P.table, col, e['levels'][i]) for i in range(u) if not np.isfinite(pos[i])]
         if e.get('indicator'):
             side.append('Missing')
     return f'{col}({", ".join(side)})'
@@ -1499,7 +1502,7 @@ def tree_view(table, y, x, kind='forest', rows=None, weight=None, freq=None, val
         lines.append({'depth': depth, 'text': text, 'leaf': bool(leaf), **info(node)})
         if leaf:
             return
-        f, thr = int(t.feature[node]), float(t.threshold[node])
+        f, thr = int(t.feature[node]), float(getattr(tree, 'cuts', t.threshold)[node])
         split = P.features[f] if detail == 'names' else None
         rk, ml = ranks.get(f), bool(go_left[node])
         walk(t.children_left[node], depth + 1, split or _condition(P, f, True, thr, rk, ml))

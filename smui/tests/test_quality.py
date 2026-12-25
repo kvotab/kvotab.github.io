@@ -781,7 +781,7 @@ for chart, kw, o in charts:
 # a date subgroup: the code's ticks are the dates the page shows
 r = call('quality.control_chart', table=tq, y='d', subgroup='day', chart='xbar_r', plot={}, table_name='data')
 check('a date subgroup: the page labels the points by their dates', [u['label'] for u in r['units']][:2], ['2026-03-02', '2026-03-03'])
-check('... and the code turns the column back into the page\'s number after reading it', dated(r['plot_code'], tq).count('pd.to_datetime(df["day"])'), 1)
+check('... and the code turns the column back into the page\'s number after reading it', dated(r['plot_code'], tq).count('pd.to_datetime(df["day"], format="ISO8601")'), 1)
 # By and rows left out: the statistics code keeps the report's rows
 wh = [{'column': 'operator', 'value': 'Bo'}]
 rows_bo = [i for i in range(125) if oper[i] == 'Bo' and i not in left_out]

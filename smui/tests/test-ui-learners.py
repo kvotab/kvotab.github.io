@@ -1486,7 +1486,7 @@ async def main():
     nb = 'SM.app.reports.find(r => r.platform.id === "naivebayes")'
     svm = 'SM.app.reports.find(r => r.platform.id === "svm" && r.title === "Support Vector Machines for grade")'
     await form_help(page, f"await clickPath({knn}, '*top*', ['Number of Neighbors…']);", ['Number of Neighbors, K (every K up to it is fitted)'], 'K Nearest Neighbors\' Number of Neighbors…')
-    await form_help(page, f"await clickPath({nb}, '*top*', ['Smoothing…']);", ["α, added to every count of a categorical factor's levels", 'Variance smoothing: the share of the largest variance added to each'], 'Naive Bayes\' Smoothing…')
+    await form_help(page, f"await clickPath({nb}, '*top*', ['Smoothing…']);", ["α, added to every count of a categorical factor's levels", 'Variance smoothing: the share of a factor\'s variance added in each level'], 'Naive Bayes\' Smoothing…')
     await form_help(page, f"await clickPath({svm}, '*top*', ['Cost and Gamma…']);", ['Cost', 'Gamma (empty: one over the columns of X)'], 'Support Vector Machines\' Cost and Gamma…')
     await form_help(page, f"await clickPath({svm}, '*top*', ['Tuning Design…']);", ['Fit a tuning design of Cost and Gamma', 'Number of design points'], '... and its Tuning Design…')
     s = await page.ev(info_js('slot', f"[...{knn}.body.querySelectorAll('.sm-ob-head')].find(h => h.textContent.trim() === 'Model Selection')"))

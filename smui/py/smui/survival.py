@@ -42,7 +42,7 @@ from statsmodels.tools.numdiff import approx_fprime
 
 from . import data, models
 from .registry import api
-from .util import code_head, col, one_line, show_time, table as rtable
+from .util import DAY, code_head, col, is_date, level_fn, level_lines, one_line, shown, table as rtable
 
 EULER = 0.5772156649015329
 LOG2PI = math.log(2 * math.pi)
@@ -199,7 +199,11 @@ def _start(g, X, w, base, fixed):
 def fit_ls(t, event, w, key, X=None, start=None):
     """Maximum likelihood fit of family `key` (FAMILIES) to times t with
     event (1 failure, 0 right censored) and weights w; X the design (its
-    first column the constant). A dict: params, cov, llf, converged, ..."""
+    first column the constant). A dict: params, cov, llf, converged, ...
+    The search goes in units of the data's own, the columns of the design
+    orthogonal and of mean square 1 and the times (or their logs) at mean 0
+    and SD 1: so it finds the same fit, with the same digits, whatever the
+    table's units are, and for times that differ by a thousandth or less."""
     label, base, logt, fixed = FAMILIES[key]
     t = np.asarray(t, dtype=float)
     event = np.asarray(event, dtype=float)
@@ -211,8 +215,17 @@ def fit_ls(t, event, w, key, X=None, start=None):
     g = np.log(t) if logt else t
     jac = g if logt else np.zeros_like(t)
     X = np.ones((len(t), 1)) if X is None else np.asarray(X, dtype=float)
-    mod = LocScale(g, X, event, w, base, jac, fixed)
-    p0 = np.asarray(start, dtype=float) if start is not None else _start(g, X, w, base, fixed)
+    T = models.own_basis(X)
+    at, size = float(np.mean(g)), (float(np.std(g)) or 1.0) if fixed is None else 1.0
+    mod = LocScale((g - at) / size, X @ T, event, w, base, jac, fixed)
+    p0 = _start((g - at) / size, X, w, base, fixed)
+    p0 = np.r_[np.linalg.solve(T, p0[:X.shape[1]]), p0[X.shape[1]:]]
+    if start is not None:
+        start = np.array(start, dtype=float)
+        start[0] -= at
+        start = np.r_[np.linalg.solve(T, start[:X.shape[1]] / size), start[X.shape[1]:] - math.log(size)]
+        if mod.loglike(start) > mod.loglike(p0):      # (the estimates of a larger model say nothing without a column that lies far from zero)
+            p0 = start
     nobs = len(t)
 
     def good(r):
@@ -251,10 +264,20 @@ def fit_ls(t, event, w, key, X=None, start=None):
         cov = None
     k = len(params)
     n = float(np.sum(w))
-    llf = float(mod.loglike(params))
+    llf = float(mod.loglike(params)) - math.log(size) * float(np.sum(w * (event > 0)))
+    converged = bool(good(res))
+    # back in the table's units
+    J_ = np.eye(k)
+    J_[:X.shape[1], :X.shape[1]] = size * T
+    params = J_ @ params
+    params[0] += at
+    if fixed is None:
+        params[-1] += math.log(size)
+    if cov is not None:
+        cov = J_ @ cov @ J_.T
     return {'key': key, 'label': label, 'base': base, 'logt': logt, 'fixed': fixed, 'params': params, 'cov': cov,
-            'llf': llf, 'k': k, 'n': n, 'converged': bool(good(res)), 'p': X.shape[1],
-            'n_events': float(np.sum(w * (event > 0))), 'model': mod}
+            'llf': llf, 'k': k, 'n': n, 'converged': converged, 'p': X.shape[1],
+            'n_events': float(np.sum(w * (event > 0)))}
 
 
 def _ic(llf, k, n):
@@ -310,23 +333,24 @@ def quantile_band(f, p, alpha=0.05):
 def param_rows(f, alpha=0.05):
     """The parameters of a one-sample fit, JMP's way: location and scale,
     then the alternative parameterization (Weibull alpha, beta; the
-    exponential mean theta)."""
+    exponential mean theta). 'as' says which of them are a time ('p') and
+    which a length of time ('l'); the others are plain numbers."""
     mu, logs, sig, V = _v2(f)
     zc = stats.norm.ppf(1 - alpha / 2)
     se_mu = math.sqrt(V[0, 0]) if V[0, 0] >= 0 else float('nan')
     se_s = math.sqrt(V[1, 1]) if V[1, 1] >= 0 else float('nan')
-    rows = [{'parameter': 'location μ', 'estimate': mu, 'se': se_mu, 'lower': mu - zc * se_mu, 'upper': mu + zc * se_mu}]
+    rows = [{'parameter': 'location μ', 'as': None if f['logt'] else 'p', 'estimate': mu, 'se': se_mu, 'lower': mu - zc * se_mu, 'upper': mu + zc * se_mu}]
     if f['fixed'] is None:
-        rows.append({'parameter': 'scale σ', 'estimate': sig, 'se': sig * se_s, 'lower': math.exp(logs - zc * se_s), 'upper': math.exp(logs + zc * se_s)})
+        rows.append({'parameter': 'scale σ', 'as': None if f['logt'] else 'l', 'estimate': sig, 'se': sig * se_s, 'lower': math.exp(logs - zc * se_s), 'upper': math.exp(logs + zc * se_s)})
     alt = []
     if f['key'] == 'weibull':
         a = math.exp(mu)
-        alt.append({'parameter': 'α (scale)', 'estimate': a, 'se': a * se_mu, 'lower': math.exp(mu - zc * se_mu), 'upper': math.exp(mu + zc * se_mu)})
+        alt.append({'parameter': 'α (scale)', 'as': 'p', 'estimate': a, 'se': a * se_mu, 'lower': math.exp(mu - zc * se_mu), 'upper': math.exp(mu + zc * se_mu)})
         b = 1 / sig
         alt.append({'parameter': 'β (shape)', 'estimate': b, 'se': b * se_s, 'lower': math.exp(-logs - zc * se_s), 'upper': math.exp(-logs + zc * se_s)})
     elif f['key'] == 'exponential':
         th = math.exp(mu)
-        alt.append({'parameter': 'θ (mean)', 'estimate': th, 'se': th * se_mu, 'lower': math.exp(mu - zc * se_mu), 'upper': math.exp(mu + zc * se_mu)})
+        alt.append({'parameter': 'θ (mean)', 'as': 'p', 'estimate': th, 'se': th * se_mu, 'lower': math.exp(mu - zc * se_mu), 'upper': math.exp(mu + zc * se_mu)})
     return rows, alt
 
 
@@ -427,14 +451,8 @@ def _level_text(v):
 
 def _value_text(table, name, v):
     """A value as the table shows it, for a comment: a date as a date, a time as a time."""
-    fmt = (data.meta(table, name).get('format') or {}) if table in data.TABLES else {}
-    kind = fmt.get('kind') or ''
-    if kind == 'time' and isinstance(v, (int, float)) and math.isfinite(v):
-        return show_time(v, fmt)
-    if kind.startswith('date') and isinstance(v, (int, float)) and math.isfinite(v):
-        ts = pd.Timestamp(int(v), unit='ms')
-        return ts.strftime('%Y-%m-%d' if kind == 'date' else '%Y-%m-%d %H:%M:%S')
-    return _level_text(v)
+    show = shown(table, name, stat=False)
+    return show(float(v)) if show and isinstance(v, (int, float)) and math.isfinite(v) else _level_text(v)
 
 
 def keep_lines(table, rows, where=None):
@@ -493,7 +511,21 @@ def _loglog(S, se, z):
     return lo, hi
 
 
-def _km(t, e, f, alpha=0.05, times=None, probs=None, simultaneous=False):
+def _begin(table_id, time, t):
+    """Where the curves over the times t begin: at 0, at the least time where
+    that is below it, and over dates a little before the first one."""
+    lo = float(np.min(t))
+    return lo - 0.04 * (float(np.max(t)) - lo) if is_date(table_id, time) else min(0.0, lo)
+
+
+def _begin_code(ctx, t):
+    """The same in the shown code, t the expression of the times."""
+    return f'{t}.min() - 0.04 * ({t}.max() - {t}.min())' if is_date(ctx['table'], ctx['time']) else f'min(0.0, {t}.min())'
+
+
+def _km(t, e, f, alpha=0.05, times=None, probs=None, simultaneous=False, start=None):
+    """The product-limit estimate and all that comes from it. start: where
+    its curve begins; 0 without it, or the least time where that is below."""
     te, ee = _expand(t, e, f)
     n = len(te)
     out = {'n': int(n), 'failed': int(ee.sum()), 'censored': int(n - ee.sum())}
@@ -501,7 +533,7 @@ def _km(t, e, f, alpha=0.05, times=None, probs=None, simultaneous=False):
         return out
     z = stats.norm.ppf(1 - alpha / 2)
     tau = float(te.max())
-    t0 = min(0.0, float(te.min()))
+    t0 = min(0.0, float(te.min())) if start is None else start
     if not np.any(ee > 0):
         # no failures: the curve stays at 1
         et = np.zeros(0)
@@ -553,10 +585,10 @@ def _km(t, e, f, alpha=0.05, times=None, probs=None, simultaneous=False):
         out['plot']['lcb'] = np.r_[np.nan, lcb, lcb[-1]]
         out['plot']['ucb'] = np.r_[np.nan, ucb, ucb[-1]]
 
-    # the restricted mean: the area under the curve up to the largest time,
-    # with the variance sum A_i^2 d_i / (n_i (n_i - d_i))
+    # the restricted mean: where the curve begins and the area under it up to
+    # the largest time, with the variance sum A_i^2 d_i / (n_i (n_i - d_i))
     widths = np.diff(np.r_[t0, et, tau])
-    out['mean'] = float(np.sum(np.r_[1.0, sp] * widths))
+    out['mean'] = t0 + float(np.sum(np.r_[1.0, sp] * widths))
     if len(et):
         area_after = np.cumsum((sp * widths[1:])[::-1])[::-1]
         with np.errstate(all='ignore'):
@@ -618,15 +650,16 @@ def km(table, time, rows=None, censor=None, censor_code=1, group=None, freq=None
     if not len(t):
         return {'error': 'no rows with a time' + (', a censor value' if censor else '') + (' and a group' if group else '')}
     groups = []
+    start = _begin(table, time, t) if is_date(table, time) else None   # of dates, the same for every group
     for i, lv in enumerate(r['levels']):
         m = codes == i
-        g = _km(t[m], e[m], f[m], alpha, times, probs, simultaneous)
+        g = _km(t[m], e[m], f[m], alpha, times, probs, simultaneous, start)
         g['level'] = lv
         g['points'] = _row_points(t[m], e[m], rws[m], g.pop('_steps'))
         groups.append(g)
     out = {'time': time, 'groups': groups, 'alpha': alpha, 'grouped': bool(group)}
     if group and len(groups) > 1:
-        c = _km(t, e, f, alpha, times, probs, simultaneous)
+        c = _km(t, e, f, alpha, times, probs, simultaneous, start)
         c.pop('_steps')
         c['level'] = None
         out['combined'] = c
@@ -647,9 +680,10 @@ def km(table, time, rows=None, censor=None, censor_code=1, group=None, freq=None
     lines = _read_code(table, table_name, time, censor, censor_code, freq, [time, censor, group, freq],
                        ['from statsmodels.duration.survfunc import SurvfuncRight, survdiff'], keep_lines(table, rows, where))
     if group:
-        lines += [f'for level in [{", ".join(_lit(v) for v in r["levels"])}]:   # the levels of {group} with rows, in the table\'s order',
+        say = level_fn(table, group, plain='')
+        lines += [*level_lines(table, [group]), f'for level in [{", ".join(_lit(v) for v in r["levels"])}]:   # the levels of {group} with rows, in the table\'s order',
                   f'    sf = SurvfuncRight(t[d[{json.dumps(group)}] == level], event[d[{json.dumps(group)}] == level])',
-                  '    print(level, sf.quantile(0.5), sf.quantile_ci(0.5, alpha=%g, method="cloglog"))' % alpha,
+                  f'    print({f"{say}(level)" if say else "level"}, sf.quantile(0.5), sf.quantile_ci(0.5, alpha={alpha:g}, method="cloglog"))',
                   '    print(sf.summary())',
                   f'g = d[{json.dumps(group)}]',
                   "print(survdiff(t, event, g))                     # log-rank: chi-square, p",
@@ -663,7 +697,7 @@ def km(table, time, rows=None, censor=None, censor_code=1, group=None, freq=None
     out['code'] = '\n'.join(lines)
     if plot is not None:
         ctx = dict(table=table, rows=rows, where=where, table_name=table_name, time=time, censor=censor, code=censor_code, group=group, freq=freq,
-                   levels=r['levels'], alpha=alpha)
+                   levels=r['levels'], alpha=alpha, power=_by_power(t))
         out['plot_code'] = {'survival': _km_plot(ctx, plot, False), 'failure': _km_plot(ctx, plot, True),
                             'lin': {k: _lin_plot(ctx, plot, k, bool((plot.get('lin') or {}).get(k))) for k in ('exponential', 'weibull', 'lognormal')}}
     return out
@@ -695,7 +729,7 @@ def _groups_lines(ctx, plot):
         return [f'groups = [(d, {J(ctx["time"])}, "{BASE}")]   # one curve of every row'], False
     # the page's names of the levels ([[value, name], ...]); else as the page writes a value
     names = {(float(v) if isinstance(v, (int, float)) else str(v)): nm for v, nm in (plot.get('labels') or [])}
-    labels = [names.get(float(v) if isinstance(v, (int, float, np.floating)) else str(v), _level_text(v)) for v in levels]
+    labels = [names.get(float(v) if isinstance(v, (int, float, np.floating)) else str(v), _value_text(ctx['table'], ctx['group'], v)) for v in levels]
     multi = len(levels) > 1
     colors = [PALETTE[i % len(PALETTE)] if multi else BASE for i in range(len(levels))]
     G = J(ctx['group'])
@@ -722,8 +756,8 @@ _KM_FN = [
 
 def _km_plot(ctx, plot, failure):
     """The survival (or failure) plot as the page draws it (kmPlot): a step
-    curve per group from (min(0, the first time), 1) to the largest time,
-    the pointwise and simultaneous bands when shown, the combined curve, the
+    curve per group from (min(0, the first time), 1), over dates from a
+    little before the first one, to the largest time, the pointwise and simultaneous bands when shown, the combined curve, the
     censored rows as ticks and the failures as points when shown."""
     o = lambda k: bool(plot.get(k))  # noqa: E731
     ci, pts, comb, sim = o('showCI'), o('showPoints'), o('showCombined'), o('simCI') and abs(ctx['alpha'] - 0.05) < 1e-12
@@ -733,12 +767,15 @@ def _km_plot(ctx, plot, failure):
     L += G
     if ci:
         L.append(f'z = stats.norm.ppf({1 - ctx["alpha"] / 2!r})   # for the pointwise limits')
+    dated = is_date(ctx['table'], ctx['time'])
+    if dated:
+        L.append(f'start = {_begin_code(ctx, "d[T]")}   # the curves begin a little before the first date')
     L += [''] + _KM_FN + ['']
     L += ['def curve(s):',
           '    """The steps as the page draws them' + (', with the pointwise limits (Greenwood, on the log(-log) scale)' if ci else '') +
           (' and the Hall-Wellner bands' if sim else '') + '."""',
           '    et, sp, se, t, sf = km(s)',
-          '    x = np.r_[min(0.0, t.min()), et, t.max()]',
+          f'    x = np.r_[{"start" if dated else "min(0.0, t.min())"}, et, t.max()]',
           '    y = np.r_[1.0, sp, sp[-1] if len(sp) else 1.0]']
     if ci:
         L += ['    with np.errstate(all="ignore"):',
@@ -800,6 +837,17 @@ _LIN = {  # the linearizing plots (LINPLOTS): the title, a log time axis, the y 
 }
 
 
+def _by_power(t):
+    """Whether scipy's censored fits miss the report's in the times as they
+    are, which its search moves in steps of fixed size: for times that lie
+    close together for their size (dates), or are very small."""
+    t = np.asarray(t, dtype=float)
+    if len(t) < 2 or not np.all(t > 0):
+        return False
+    s = float(np.std(np.log(t)))
+    return 0 < s and (s < 0.03 or float(np.std(t)) < 0.05)
+
+
 def _lin_plot(ctx, plot, kind, with_fit):
     """An exponential, Weibull or lognormal plot as the page draws it
     (linPlot): a point per failed row on axes where the distribution is a
@@ -821,7 +869,7 @@ def _lin_plot(ctx, plot, kind, with_fit):
           f'    ax.scatter(x, {yexpr}, s=18, color=color, label=name)',
           '    xs += list(x)']
     if with_fit:
-        L += ['lo = ' + ('min(xs) - 0.1 * (max(xs) - min(xs))' if logx else '0.0'), 'hi = max(xs) + 0.1 * (max(xs) - min(xs))',
+        L += ['lo = ' + ('min(xs) - 0.1 * (max(xs) - min(xs))' if logx or is_date(ctx['table'], ctx['time']) else '0.0'), 'hi = max(xs) + 0.1 * (max(xs) - min(xs))',
               'for s, name, color in groups:   # the fits: on these axes a straight line',
               '    t, e = np.repeat(s[T].to_numpy(float), s["n"]), np.repeat(s["event"].to_numpy(), s["n"])',
               '    if e.sum() == 0' + (' or (t <= 0).any()' if logx or kind == 'exponential' else '') + ':   # no fit: no failures, or a time not above zero',
@@ -830,11 +878,17 @@ def _lin_plot(ctx, plot, kind, with_fit):
             L += ['    mu = np.log(t.sum() / e.sum())   # the exponential MLE: theta is the total time over the failures',
                   '    ax.plot([lo, hi], [lo / np.exp(mu), hi / np.exp(mu)], color=color, linewidth=1.3, linestyle="--")']
         else:
+            power = ctx['power']
+            if power:
+                L += ['    m0, s0 = np.log(t).mean(), np.log(t).std()',
+                      '    t = np.exp((np.log(t) - m0) / s0)   # scipy\'s search is too coarse for times this close together or this small: a power of them, of the same family']
             L.append('    data = stats.CensoredData(uncensored=t[e == 1], right=t[e == 0])   # censored maximum likelihood, as the report\'s code fits it')
             if kind == 'weibull':
                 L += ['    c, _, scale = stats.weibull_min.fit(data, floc=0)   # beta (the shape), 0, alpha (the scale)', '    mu, sigma = np.log(scale), 1 / c']
             else:
                 L += ['    sigma, _, scale = stats.lognorm.fit(data, floc=0)   # sigma, 0, exp(mu)', '    mu = np.log(scale)']
+            if power:
+                L.append('    mu, sigma = m0 + s0 * mu, s0 * sigma   # of the times themselves')
             L.append('    ax.plot([lo, hi], [(lo - mu) / sigma, (hi - mu) / sigma], color=color, linewidth=1.3, linestyle="--")')
     L += ['ax.set_xlabel("Log(" + T + ")")' if logx else 'ax.set_xlabel(T)', f'ax.set_ylabel({J(ylab)})']
     if multi:
@@ -883,13 +937,23 @@ def fit_groups(table, time, rows=None, censor=None, censor_code=1, group=None, f
     for n_ in notes:
         warnings.warn(n_)
     lines = _read_code(table, table_name, time, censor, censor_code, freq, [time, censor, group, freq], ['from scipy import stats'], keep_lines(table, rows, where))
-    lines += ['# censored maximum likelihood with scipy: the failures as exact values, the censored as right-censored',
-              'data = stats.CensoredData(uncensored=t[event == 1], right=t[event == 0])']
+    lines.append('# censored maximum likelihood with scipy: the failures as exact values, the censored as right-censored')
+    power = _by_power(t)
+    if power:
+        lines += ['m0, s0 = np.log(t).mean(), np.log(t).std()',
+                  'u = np.exp((np.log(t) - m0) / s0)   # scipy\'s search is too coarse for times this close together or this small: a power of them, of the same family',
+                  'data = stats.CensoredData(uncensored=u[event == 1], right=u[event == 0])']
+    else:
+        lines.append('data = stats.CensoredData(uncensored=t[event == 1], right=t[event == 0])')
     for key in dists:
         if key == 'weibull':
-            lines.append('print(stats.weibull_min.fit(data, floc=0))   # beta (shape), 0, alpha (scale)')
+            lines += ['c, _, scale = stats.weibull_min.fit(data, floc=0)',
+                      'print(c / s0, np.exp(m0 + s0 * np.log(scale)))   # beta (shape), alpha (scale)'] if power else [
+                      'print(stats.weibull_min.fit(data, floc=0))   # beta (shape), 0, alpha (scale)']
         elif key == 'lognormal':
-            lines.append('print(stats.lognorm.fit(data, floc=0))       # sigma, 0, exp(mu)')
+            lines += ['s, _, scale = stats.lognorm.fit(data, floc=0)',
+                      'print(s0 * s, np.exp(m0 + s0 * np.log(scale)))   # sigma, exp(mu)'] if power else [
+                      'print(stats.lognorm.fit(data, floc=0))       # sigma, 0, exp(mu)']
         elif key == 'exponential':
             lines.append('print(t.sum() / event.sum())                 # theta: the exponential MLE is total time / failures')
     lines.append('# the standard errors come from the Hessian of the log-likelihood (statsmodels GenericLikelihoodModel)')
@@ -921,15 +985,21 @@ def _remember(key, make):
 
 # ---- Life Distribution --------------------------------------------------------------
 
-def _grids(t):
+def _grids(t, dated=False):
+    """The times at which the fits are worked out for the plots: 'log' for an
+    axis on a log scale, from a fifth of the first time to five times the
+    last, and 'lin'. Of dates both are the linear one: between two dates that
+    many years after 1970 the other would hardly have a point."""
     tp = t[t > 0]
     out = {}
     if len(tp):
         lo, hi = float(tp.min()), float(tp.max())
         out['log'] = np.geomspace(lo / 5, hi * 5, 181)
     lo, hi = float(t.min()), float(t.max())
-    pad = 0.6 * (hi - lo if hi > lo else abs(hi) + 1)
+    pad = 0.6 * (hi - lo if hi > lo else DAY if dated else abs(hi) + 1)
     out['lin'] = np.linspace(lo - pad, hi + pad, 181)
+    if dated and 'log' in out:
+        out['log'] = out['lin']
     return out
 
 
@@ -957,7 +1027,7 @@ def lifedist_fit(table, time, rows=None, censor=None, censor_code=1, freq=None, 
                              'lower': 1 - km_['table']['upper'], 'upper': 1 - km_['table']['lower'],
                              'failed': km_['table']['failed'], 'censored': km_['table']['censored'], 'at_risk': km_['table']['at_risk']},
            'points': {'rows': rws[fr], 'time': t[fr], 'prob': mid[fr]}, 'fits': []}
-    grids = _grids(t)
+    grids = _grids(t, is_date(table, time))
     out['grids'] = grids
     comp = []
     for key in dists:
@@ -1006,10 +1076,10 @@ def lifedist_fit(table, time, rows=None, censor=None, censor_code=1, freq=None, 
               'X = np.ones((len(t), 1))   # the location only']
     for key in dists:
         if key in FAMILIES:
-            lines.append(_nll_code(key, 'X'))
+            lines.append(_nll_code(key, 'X', far=_far_times(t)))
     out['code'] = '\n'.join(lines)
     if plot is not None:
-        ctx = dict(table=table, rows=rows, where=where, table_name=table_name, time=time, censor=censor, code=censor_code, group=None, freq=freq, alpha=alpha)
+        ctx = dict(table=table, rows=rows, where=where, table_name=table_name, time=time, censor=censor, code=censor_code, group=None, freq=freq, alpha=alpha, far=_far_times(t))
         out['plot_code'] = {'prob': _life_prob_plot(ctx, out, plot), 'cdf': {f['dist']: _life_cdf_plot(ctx, out, f, plot) for f in out['fits'] if not f.get('error')}}
     return out
 
@@ -1022,14 +1092,47 @@ _Z = {  # (log f(z) , log S(z)) of the standard distributions, as code
 }
 
 
-def _nll_code(key, X='X'):
+def _far_times(t):
+    """Whether the times, as they are ([False]) and their logs ([True]), are too
+    far from zero, too large or too small for a search in their units."""
+    def far(v):
+        s = float(np.std(v))
+        return s > 0 and (abs(float(np.mean(v))) > 100 * s or not 1e-2 <= s <= 1e3)
+    return {False: far(t), True: bool(np.all(t > 0)) and far(np.log(t))}
+
+
+def _nll_code(key, X='X', own=False, far=False):
+    """The lines that fit a family. own: the design has the units U
+    (models.OWN_CODE); far, as _far_times gives it: the times, or their logs,
+    go at mean 0 and SD 1."""
     label, base, logt, fixed = FAMILIES[key]
     lf, ls = _Z[base]
+    far = bool(far and far[logt]) and fixed is None
+    if own or far:
+        g = 'np.log(t)' if logt else 't'
+        y = f'({g} - {g}.mean()) / {g}.std()' if far else g
+        jac = ' - np.log(t)' if logt else ''
+        A = f'{X} @ U' if own else X
+        L = [f'def nll_{key}(p, A={A}, y={y}):   # {label}' + (f', the {"log " if logt else ""}times at mean 0 and SD 1' if far else ''),
+             f'    s = {"1.0" if fixed is not None else "np.exp(p[-1])"}; z = (y - A @ {"p" if fixed is not None else "p[:-1]"}) / s',
+             f'    return -np.sum(np.where(event == 1, {lf} - np.log(s){jac}, {ls}))',
+             f'y = {y}',
+             f'fit = optimize.minimize(nll_{key}, np.r_[np.linalg.lstsq({A}, y, rcond=None)[0]{", np.log(y.std())" if fixed is None else ""}], method="BFGS")']
+        b = 'fit.x' if fixed is not None else 'fit.x[:-1]'
+        b = f'U @ {b}' if own else b
+        if far:
+            b = f'{g}.std() * ({b})' if own else f'{g}.std() * {b}'
+        L.append(f'b = {b}   # back in the table\'s units')
+        if far:
+            L.append(f'b[0] += {g}.mean()')
+        tail = '' if fixed is not None else f', fit.x[-1] + np.log({g}.std())' if far else ', fit.x[-1]'
+        L.append(f'print("{label}", np.r_[b{tail}], 2 * fit.fun{f" + 2 * event.sum() * np.log({g}.std())" if far else ""})   # -2 log L')
+        return '\n'.join(L)
     y = 'np.log(t)' if logt else 't'
     jac = ' - np.log(t)' if logt else ''
     sig = '1.0' if fixed is not None else 'np.exp(p[-1])'
     nb = 'p' if fixed is not None else 'p[:-1]'
-    k0 = f'np.r_[{y}.mean(), np.zeros({X}.shape[1] - 1){", 0.0" if fixed is None else ""}]'
+    k0 = f'np.r_[{y}.mean(), np.zeros({X}.shape[1] - 1){f", np.log({y}.std())" if fixed is None else ""}]'
     return '\n'.join([
         f'def nll_{key}(p, X={X}):   # {label}',
         f'    s = {sig}; z = ({y} - X @ {nb}) / s',
@@ -1053,11 +1156,11 @@ _BASE_CDF = {'normal': 'stats.norm.cdf(z)', 'logistic': '1 / (1 + np.exp(-z))', 
 _PROB_TICKS = [0.0001, 0.001, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.98, 0.99, 0.995, 0.999, 0.9999]
 
 
-def _life_fit_lines(keys):
+def _life_fit_lines(keys, far=False):
     """The lines that fit each distribution as the report's code does (its
     negative log-likelihood minimised by BFGS), with the covariance of
     (location, log scale) from the Hessian, and give its CDF with pointwise
-    Wald limits on z."""
+    Wald limits on z. far: times that need units of their own (_far_times)."""
     L = ['X = np.ones((len(t), 1))   # the location only',
          'zc = stats.norm.ppf(1 - alpha / 2)', '',
          'def fitted(nll, x0):',
@@ -1080,8 +1183,15 @@ def _life_fit_lines(keys):
          '']
     for key in keys:
         label, base, logt, fixed = FAMILIES[key]
-        L += [_nll_code(key, 'X').split('\nfit = ')[0],
-              f'fits[{J(key)}] = fitted(nll_{key}, np.r_[{"np.log(t)" if logt else "t"}.mean(){"" if fixed is not None else ", 0.0"}]) + (lambda z: {_BASE_CDF[base]}, {logt})   # {label}: (mu{"" if fixed is not None else ", log sigma"}), their covariance, the standard CDF, a log-time family']
+        y = 'np.log(t)' if logt else 't'
+        apart = bool(far and far[logt]) and fixed is None
+        L += [_nll_code(key, 'X', far=far).split('\ny = ' if apart else '\nfit = ')[0]]
+        if apart:
+            L += [f'p, V = fitted(nll_{key}, np.r_[0.0, 0.0])',
+                  f'p, V = np.r_[{y}.mean() + {y}.std() * p[0], p[1] + np.log({y}.std())], V * np.outer([{y}.std(), 1], [{y}.std(), 1])   # back in the table\'s units']
+        x0 = f'{y}.mean()' + ('' if fixed is not None else f', np.log({y}.std())')
+        fit = '(p, V)' if apart else f'fitted(nll_{key}, np.r_[{x0}])'
+        L.append(f'fits[{J(key)}] = {fit} + (lambda z: {_BASE_CDF[base]}, {logt})   # {label}: (mu{"" if fixed is not None else ", log sigma"}), their covariance, the standard CDF, a log-time family')
     return L
 
 
@@ -1104,6 +1214,8 @@ def _life_prob_plot(ctx, res, plot):
     shown = [f for f in res['fits'] if not f.get('error')]
     bands = bool(plot.get('bands', True))
     show_np = bool(plot.get('showNP', True))
+    dated = is_date(ctx['table'], ctx['time'])
+    one = f'{DAY}' if dated else '1'
     W, H = plot.get('prob_size') or [640, 380]
     head, L = _life_head(ctx)
     L += ['# the nonparametric estimate: at each failed row, the Kaplan-Meier estimate of the failure probability at the middle of its jump (Meeker and Escobar)',
@@ -1115,7 +1227,7 @@ def _life_prob_plot(ctx, res, plot):
           'after = np.where(j < len(sp), sp[np.minimum(j, len(sp) - 1)], 1.0)',
           'pt, pp = tr[er > 0], (1 - (before + after) / 2)[er > 0]',
           'fits = {}']
-    L += _life_fit_lines([f['dist'] for f in shown])
+    L += _life_fit_lines([f['dist'] for f in shown], ctx.get('far', False))
     L += ['', f'def q(p):   # the {label} scale',
           '    with np.errstate(all="ignore"):',
           f'        return {qexpr}',
@@ -1131,12 +1243,14 @@ def _life_prob_plot(ctx, res, plot):
               'ylo, yhi = max(q(0.0001), ylo - pad), min(q(0.9999), yhi + pad)   # the points, and some room']
     L += ['tp = px if len(px) else pt' + ('[pt > 0]' if log_scale else '') + '   # the failed rows\' times',
           'xlo, xhi = tp.min(), tp.max()']
-    if log_scale:
+    if log_scale and not dated:
         L += ['xr = (xlo / 1.6, xhi * 1.6)',
               'grid = np.geomspace(tr[tr > 0].min() / 5, tr[tr > 0].max() * 5, 181)   # the report\'s grid']
     else:
-        L += ['xr = (xlo - 0.12 * (xhi - xlo or 1), xhi + 0.12 * (xhi - xlo or 1))',
-              'grid = np.linspace(tr.min() - 0.6 * (tr.max() - tr.min() or abs(tr.max()) + 1), tr.max() + 0.6 * (tr.max() - tr.min() or abs(tr.max()) + 1), 181)   # the report\'s grid']
+        wide = f'(tr.max() - tr.min() or {one if dated else "abs(tr.max()) + 1"})'
+        L += [f'room = 0.12 * (xhi - xlo or {one})',
+              'xr = (xlo - room if xlo > room else xlo / 1.6, xhi + room)' if log_scale else 'xr = (xlo - room, xhi + room)',
+              f'grid = np.linspace(tr.min() - 0.6 * {wide}, tr.max() + 0.6 * {wide}, 181)   # the report\'s grid']
     L += ['inside = (grid > 0) & (grid >= xr[0]) & (grid <= xr[1])' if log_scale else 'inside = (grid >= xr[0]) & (grid <= xr[1])',
           f'colors = {{{", ".join(f"{J(k)}: {J(FIT_COLORS[DISTS.index(k) % len(FIT_COLORS)])}" for k in [f["dist"] for f in shown])}}}   # the page\'s colours for the distributions',
           f'names = {{{", ".join(f"{J(f["dist"])}: {J(f["label"])}" for f in shown)}}}',
@@ -1168,7 +1282,7 @@ def _life_prob_plot(ctx, res, plot):
               '    last = v']
     L += ['ax.set_yticks([q(p) for p in ticks], [str(p) for p in ticks])', 'ax.set_ylim(ylo, yhi)', 'ax.set_xlim(*xr)']
     if log_scale:
-        L += ['ax.set_xscale("log")',
+        L += ['ax.set_xscale("log")'] if dated else ['ax.set_xscale("log")',
               'e0, e1 = int(np.floor(np.log10(xr[0]))), int(np.ceil(np.log10(xr[1])))   # ticks at 1, 2 and 5 times the powers of ten (the powers alone over many decades)',
               'xt = [float(f"{m * 10.0 ** e:.6g}") for e in range(e0, e1 + 1) for m in ((1,) if e1 - e0 > 5 else (1, 2, 5)) if xr[0] <= m * 10.0 ** e <= xr[1]]',
               'ax.set_xticks(xt, [f"{v:g}" for v in xt])',
@@ -1192,18 +1306,20 @@ def _life_cdf_plot(ctx, res, f, plot):
           'k = np.searchsorted(et, ut, side="right") - 1',
           'Fn = 1 - np.where(k >= 0, sp[np.maximum(k, 0)], 1.0)   # the nonparametric estimate of the failure probability',
           'fits = {}']
-    L += _life_fit_lines([f['dist']])
-    lo = '0.0' if f['logt'] else 'ut.min() - 0.1 * (ut.max() - ut.min() or 1)'
-    L += ['', f'lo, hi = {lo}, ut.max() + 0.1 * (ut.max() - ut.min() or 1)',
+    L += _life_fit_lines([f['dist']], ctx.get('far', False))
+    dated = is_date(ctx['table'], ctx['time'])   # an axis of dates does not begin in 1970
+    one = f'{DAY}' if dated else '1'
+    lo = '0.0' if f['logt'] and not dated else f'ut.min() - 0.1 * (ut.max() - ut.min() or {one})'
+    L += ['', f'lo, hi = {lo}, ut.max() + 0.1 * (ut.max() - ut.min() or {one})',
           'tr = d[T].to_numpy(float)',
-          'pad = 0.6 * (tr.max() - tr.min() or abs(tr.max()) + 1)',
+          f'pad = 0.6 * (tr.max() - tr.min() or {one if dated else "abs(tr.max()) + 1"})',
           'grid = np.linspace(tr.min() - pad, tr.max() + pad, 181)   # the report\'s grid',
           'grid = grid[(grid >= lo) & (grid <= hi)' + (' & (grid > 0)]' if f['logt'] else ']'),
           f'p, V, base, logt = fits[{J(f["dist"])}]',
           'F, L_, U_ = cdf(p, V, base, logt, grid)',
           f'fig, ax = plt.subplots(figsize=({_inch(W)}, {_inch(H)}), layout="constrained")',
           f'ax.fill_between(grid, L_, U_, color="{color}", alpha=0.15, linewidth=0)   # the pointwise limits',
-          f'ax.plot(np.r_[min(0.0, ut.min()), ut], np.r_[0.0, Fn], drawstyle="steps-post", color="{TEXT}", linewidth=1.2, label="Nonparametric")',
+          f'ax.plot(np.r_[{"lo" if dated else "min(0.0, ut.min())"}, ut], np.r_[0.0, Fn], drawstyle="steps-post", color="{TEXT}", linewidth=1.2, label="Nonparametric")',
           f'ax.plot(grid, F, color="{color}", linewidth=2, label={J(f["label"])})',
           'ax.set_xlim(lo, hi)', 'ax.set_ylim(-0.02, 1.02)', 'ax.set_xlabel(T)', 'ax.set_ylabel("Probability")',
           'ax.legend(loc="lower right", frameon=False, fontsize=8)',
@@ -1211,14 +1327,22 @@ def _life_cdf_plot(ctx, res, f, plot):
     return '\n'.join(head + L)
 
 
-def _ph_plot(ctx, rhs, ties, plot):
+def _ph_lines(rhs, ties, own):
+    """The Cox model in the shown code."""
+    if not own:
+        return [f'm = PHReg.from_formula({J("_time ~ " + rhs)}, d, status=event, ties={ties!r})']
+    return [f'X = patsy.dmatrix({J(rhs)}, d, return_type="dataframe").drop(columns="Intercept"); X = X - X.mean()   # the partial likelihood does not see the means',
+            *models.OWN_CODE, 'U = own(X)', f'm = PHReg(d["_time"], X.to_numpy() @ U, status=event, ties={ties!r})']
+
+
+def _ph_plot(ctx, rhs, ties, plot, own=False):
     """Proportional hazards' Baseline Survival: the fit as the report's code
     makes it, then Breslow's estimate at the means of the design columns."""
     W, H = plot.get('size') or [460, 300]
     lines = _read_code(ctx['table'], ctx['table_name'], ctx['time'], ctx['censor'], ctx['code'], ctx['freq'], ctx['cols'],
-                       [PLT, 'from statsmodels.duration.hazard_regression import PHReg'], keep_lines(ctx['table'], ctx['rows'], ctx['where']))
+                       [PLT, *(['import patsy'] if own else []), 'from statsmodels.duration.hazard_regression import PHReg'], keep_lines(ctx['table'], ctx['rows'], ctx['where']))
     lines[-1] = lines[-1].replace('t = ', 'd["_time"] = ')
-    lines += [f'm = PHReg.from_formula({J("_time ~ " + rhs)}, d, status=event, ties={ties!r})',
+    lines += [*_ph_lines(rhs, ties, own),
               'r = m.fit()',
               'X, t, e = m.exog, m.endog, m.status   # the design columns (effect coded), a row for each count',
               'lp = (X - X.mean(axis=0)) @ r.params   # each row\'s linear predictor against a subject at the means of the design columns',
@@ -1226,7 +1350,7 @@ def _ph_plot(ctx, rhs, ties, plot):
               '# Breslow\'s estimate of the cumulative hazard (statsmodels\' baseline_cumulative_hazard holds the value just before each failure time)',
               'H = np.cumsum([((t == u) & (e > 0)).sum() / np.exp(lp[t >= u]).sum() for u in ut])',
               f'fig, ax = plt.subplots(figsize=({_inch(W)}, {_inch(H)}), layout="constrained")',
-              f'ax.plot(np.r_[min(0.0, t.min()), ut, t.max()], np.r_[1.0, np.exp(-H), np.exp(-H[-1])], drawstyle="steps-post", color="{BASE}", linewidth=1.8)',
+              f'ax.plot(np.r_[{_begin_code(ctx, "t")}, ut, t.max()], np.r_[1.0, np.exp(-H), np.exp(-H[-1])], drawstyle="steps-post", color="{BASE}", linewidth=1.8)',
               'ax.set_ylim(-0.02, 1.02)', f'ax.set_xlabel({J(ctx["time"])})', 'ax.set_ylabel("Surviving")',
               'fig.suptitle("Baseline survival", fontsize=10)', 'plt.show()']
     return '\n'.join(lines)
@@ -1275,7 +1399,7 @@ def parametric_fit(table, time, effects=(), rows=None, censor=None, censor_code=
     ev = _events_of(table, d, censor, censor_code)
     w = d.weights if d.weights is not None else np.ones(len(t))
     X = dm.to_numpy(float)
-    if np.linalg.matrix_rank(X) < X.shape[1]:
+    if models.rank(X) < X.shape[1]:
         return {'error': 'the effects are collinear: some parameters cannot be estimated'}
     key = _key(table, rows, 'aft', time, list(effects), censor, censor_code, freq, dist)
     try:
@@ -1338,7 +1462,10 @@ def parametric_fit(table, time, effects=(), rows=None, censor=None, censor_code=
                        keep_lines(table, rows, where))
     rhs = models.code_formula(d).split('~', 1)[1].strip() if '~' in models.code_formula(d) else '1'
     lines.append(f'X = np.asarray(patsy.dmatrix({json.dumps(rhs)}, d))   # the design, with an intercept; effect coding for nominal effects')
-    lines.append(_nll_code(dist, 'X'))
+    own = models.own_units(X) is not None
+    if own:
+        lines += models.OWN_CODE + ['U = own(X)']
+    lines.append(_nll_code(dist, 'X', own, _far_times(t)))
     out['code'] = '\n'.join(lines)
     return out
 
@@ -1372,6 +1499,11 @@ def parametric_save(table, time, effects=(), rows=None, censor=None, censor_code
 
 
 # ---- Fit Proportional Hazards ------------------------------------------------------------
+
+def _exp(v):
+    """e^v, infinite where a number cannot hold it (the risk ratio per unit of a regressor of very small numbers)."""
+    return math.exp(v) if v < 709.7 else math.inf
+
 
 def _breslow(t, ev, lp):
     """Breslow's estimate of the cumulative hazard at the failure times, for
@@ -1412,16 +1544,25 @@ def phreg_fit(table, time, effects=(), rows=None, censor=None, censor_code=1, fr
     idx0 = d.df.index.to_numpy()[keep]
     if not np.any(ev0 > 0):
         return {'error': 'no failures: every time is censored'}
-    if X0.shape[1] == 0 or np.linalg.matrix_rank(X0) < X0.shape[1]:
-        return {'error': 'the effects are collinear or constant: some parameters cannot be estimated'}
     rep = np.repeat(np.arange(len(t0)), f)
     t, ev, X = t0[rep], ev0[rep], X0[rep]
-    mod = PHReg(t, X, status=ev, ties=ties)
-    res = mod.fit(disp=0)
-    b = np.asarray(res.params, dtype=float)
-    V = np.asarray(res.cov_params(), dtype=float)
+    if X0.shape[1] == 0 or models.rank(X - X.mean(axis=0)) < X0.shape[1]:
+        return {'error': 'the effects are collinear or constant: some parameters cannot be estimated'}
+
+    def cox(cols):
+        """The log-likelihood, the estimates and their covariance of the
+        columns cols: in units of the design's own where the search needs
+        them (models.own_units; the columns about their means, which the
+        partial likelihood does not see)."""
+        A = X[:, cols]
+        T = models.own_units(A - A.mean(axis=0), sizes=1e3)
+        mod = PHReg(t, A if T is None else (A - A.mean(axis=0)) @ T, status=ev, ties=ties)
+        res = mod.fit(disp=0)
+        T = np.eye(len(cols)) if T is None else T
+        return mod, float(res.llf), T @ np.asarray(res.params, dtype=float), T @ np.asarray(res.cov_params(), dtype=float) @ T.T
+    own = models.own_units(X - X.mean(axis=0), sizes=1e3) is not None
+    mod, llf, b, V = cox(list(range(X.shape[1])))
     se = np.sqrt(np.maximum(np.diag(V), 0))
-    llf = float(res.llf)
     llf0 = float(mod.loglike(np.zeros(len(b))))
     zc = stats.norm.ppf(1 - alpha / 2)
     lv = f'{100 * (1 - alpha):g}%'
@@ -1442,10 +1583,7 @@ def phreg_fit(table, time, effects=(), rows=None, censor=None, censor_code=1, fr
         if not g['cols']:
             continue
         rest = [j for j in range(X.shape[1]) if j not in g['cols']]
-        if rest:
-            llr = float(PHReg(t, X[:, rest], status=ev, ties=ties).fit(disp=0, start_params=b[rest]).llf)
-        else:
-            llr = llf0
+        llr = cox(rest)[1] if rest else llf0
         chi = 2 * (llf - llr)
         lrt.append({'source': g['label'], 'nparm': len(g['cols']), 'df': len(g['cols']), 'chisq': chi, 'p': float(stats.chi2.sf(max(chi, 0), len(g['cols'])))})
     # risk ratios: per unit and per range of each continuous effect, and
@@ -1471,7 +1609,7 @@ def phreg_fit(table, time, effects=(), rows=None, censor=None, censor_code=1, fr
                     lrr = float(c @ b)
                     s = math.sqrt(max(float(c @ V @ c), 0))
                     chi = (lrr / s) ** 2 if s > 0 else float('nan')
-                    rows_n.append({'level1': models._level_text(str(levels[i])), 'level2': models._level_text(str(levels[j])), 'rr': math.exp(lrr),
+                    rows_n.append({'level1': d.level_text(a, levels[i]), 'level2': d.level_text(a, levels[j]), 'rr': math.exp(lrr),
                                    'p': float(stats.chi2.sf(chi, 1)) if math.isfinite(chi) else None,
                                    'lower': math.exp(lrr - zc * s), 'upper': math.exp(lrr + zc * s), 'recip': math.exp(-lrr)})
             nominal.append({'effect': g['label'], 'table': rtable([col('level1', 'Level1', 'text'), col('level2', '/Level2', 'text'), col('rr', 'Risk Ratio'),
@@ -1480,10 +1618,10 @@ def phreg_fit(table, time, effects=(), rows=None, censor=None, censor_code=1, fr
             j = g['cols'][0]
             chi = (b[j] / se[j]) ** 2 if se[j] > 0 else float('nan')
             pv = float(stats.chi2.sf(chi, 1)) if math.isfinite(chi) else None
-            unit.append({'term': g['label'], 'rr': math.exp(b[j]), 'p': pv, 'lower': math.exp(b[j] - zc * se[j]), 'upper': math.exp(b[j] + zc * se[j]), 'recip': math.exp(-b[j])})
+            unit.append({'term': g['label'], 'rr': _exp(b[j]), 'p': pv, 'lower': _exp(b[j] - zc * se[j]), 'upper': _exp(b[j] + zc * se[j]), 'recip': _exp(-b[j])})
             span = float(np.max(X0[:, j]) - np.min(X0[:, j]))
-            rng.append({'term': g['label'], 'range': span, 'rr': math.exp(b[j] * span), 'p': pv, 'lower': math.exp((b[j] - zc * se[j]) * span),
-                        'upper': math.exp((b[j] + zc * se[j]) * span), 'recip': math.exp(-b[j] * span)})
+            rng.append({'term': g['label'], 'range': span * d.unit.get(a, 1), 'rr': _exp(b[j] * span), 'p': pv, 'lower': _exp((b[j] - zc * se[j]) * span),
+                        'upper': _exp((b[j] + zc * se[j]) * span), 'recip': _exp(-b[j] * span)})
     rr_cols = [col('term', 'Term', 'text'), col('rr', 'Risk Ratio'), col('p', 'Prob>ChiSq', 'p'), col('lower', f'Lower {lv}'), col('upper', f'Upper {lv}'), col('recip', 'Reciprocal')]
     # baseline survival at the means of the design columns
     xbar = X.mean(axis=0)
@@ -1496,7 +1634,7 @@ def phreg_fit(table, time, effects=(), rows=None, censor=None, censor_code=1, fr
            'range': rtable(rr_cols[:1] + [col('range', 'Range')] + rr_cols[1:], rng) if rng else None,
            'nominal': nominal, 'ties': ties,
            'summary': {'n': int(len(t)), 'events': int(ev.sum()), 'censored': int(len(t) - ev.sum())},
-           'baseline': {'time': np.r_[min(0.0, float(t.min())), ut, float(t.max())], 'surv': np.r_[1.0, np.exp(-H), np.exp(-H[-1])]},
+           'baseline': {'time': np.r_[_begin(table, time, t), ut, float(t.max())], 'surv': np.r_[1.0, np.exp(-H), np.exp(-H[-1])]},
            'scores': {'rows': idx0, 'risk': risk0, 'lp': X0 @ b}}
     lines = _read_code(table, table_name, time, censor, censor_code, freq, [time, censor] + effects, ['from statsmodels.duration.hazard_regression import PHReg'],
                        keep_lines(table, rows, where))
@@ -1504,10 +1642,14 @@ def phreg_fit(table, time, effects=(), rows=None, censor=None, censor_code=1, fr
     rhs = models.code_formula(d).split('~', 1)[1].strip()
     if plot is not None:
         ctx = dict(table=table, rows=rows, where=where, table_name=table_name, time=time, censor=censor, code=censor_code, freq=freq, cols=[time, censor] + effects)
-        out['plot_code'] = _ph_plot(ctx, rhs, ties, plot)
-    lines += [f'm = PHReg.from_formula({json.dumps("_time ~ " + rhs)}, d, status=event, ties={ties!r})',
+        out['plot_code'] = _ph_plot(ctx, rhs, ties, plot, own)
+    if own:
+        lines[0] = lines[0].replace('import numpy as np\n', 'import numpy as np\nimport patsy\n', 1)
+    lines += [*_ph_lines(rhs, ties, own),
               'r = m.fit()',
-              'print(r.summary())   # coefficients, standard errors, hazard ratios exp(coef)',
+              *(['b, se = U @ r.params, np.sqrt(np.diag(U @ r.cov_params() @ U.T))   # back in the table\'s units',
+                 'print(pd.DataFrame({"coef": b, "std err": se, "exp(coef)": np.exp(b)}, X.columns))'] if own else
+                ['print(r.summary())   # coefficients, standard errors, hazard ratios exp(coef)']),
               'print(2 * (r.llf - m.loglike(np.zeros(len(r.params)))))   # the whole-model likelihood ratio chi-square']
     out['code'] = '\n'.join(lines)
     return out

@@ -617,9 +617,11 @@
 .sm-launch-opts { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border-color); display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; font-size: 12px; }
 .sm-launch-opts label { display: inline-flex; align-items: center; gap: 6px; }
 .sm-launch-opts input[type="text"], .sm-launch-opts input[type="number"], .sm-launch-opts select { padding: 2px 5px; border: 1px solid var(--border-color); border-radius: 3px; background: var(--input-bg); color: var(--text-primary); font: inherit; }
-.sm-launch-msg { min-height: 18px; margin-top: 8px; font-size: 12px; color: #c0392b; }
+.sm-launch-msg { min-height: 18px; margin-top: 8px; font-size: 12px; color: var(--sm-nom); }
 .sm-launch-msg.is-info { color: var(--text-secondary); }
 .sm-form { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px 12px; align-items: center; font-size: 12.5px; }
+.sm-form.sm-asks { grid-template-columns: auto minmax(136px, 1fr); }
+.sm-form.sm-asks.has-dates { grid-template-columns: auto minmax(142px, 1fr); }   /* 2024-03-01 08:30:45 is seen whole beside a long label */
 .sm-form input[type="text"], .sm-form input[type="number"], .sm-form select, .sm-form textarea { padding: 3px 6px; border: 1px solid var(--border-color); border-radius: 3px; background: var(--input-bg); color: var(--text-primary); font: inherit; min-width: 0; }
 .sm-form textarea { min-height: 70px; font-family: var(--font-mono); font-size: 12px; }
 .sm-form .full { grid-column: 1 / -1; }
@@ -760,6 +762,7 @@
    chosen from; the :not()s, besides, weigh the rule above a page's own) */
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
   :is(.sm, .sm-modal-back, .sm-menu) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]), select, textarea) { font-size: 16px; }
+  .sm-form.sm-asks.has-dates { grid-template-columns: auto minmax(178px, 1fr); }
 }
 
 /* ---- dialogs: odds and ends --------------------------------------------------------------- */

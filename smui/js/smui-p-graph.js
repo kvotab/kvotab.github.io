@@ -23,17 +23,24 @@
 (function (root) {
   'use strict';
   const SM = root.SM;
-  const { el, svg, fmt, typeIcon, TYPE_LABEL, PALETTE, escHtml: esc } = SM.util;
+  const { el, svg, fmt, typeIcon, TYPE_LABEL, PALETTE, SPAN_UNITS, escHtml: esc } = SM.util;
   const { isMissing } = SM.table;
-  const { asIn } = SM.report;
+  const { asIn, asApart, like, apart, niceBins, binsOf, daysNote } = SM.report;
   const MIME = SM.launch.MIME;
 
   /* ---- small helpers ----------------------------------------------------- */
   const isCat = (c) => !!c && (c.isCategorical || !c.isNumeric);
   const isDate = (c) => !!c && c.isNumeric && !!c.format && /date/.test(c.format.kind || '');
   const isTimeCol = (c) => !!c && c.isNumeric && SM.util.isTime(c.format);
-  // The format of an axis (or a colour bar) with the values of these columns on it, when they all are times; else false.
-  const clockFor = (list) => (list.length && list.every(isTimeCol) ? list[0].format : false);
+  // The format of an axis (or a colour bar) with the values of these columns on it, when they all are times or all are dates; else false.
+  const clockFor = (list) => (list.length && (list.every(isTimeCol) || list.every(isDate)) ? like(list.find((c) => c.format.kind === 'datetime') || list[0]).like : false);
+  // The same for what lies between their values, a standard deviation or a range: of dates so many days, or hours.
+  function apartFor(list) {
+    const of = clockFor(list) ? list.map((c) => apart(c).like) : [];
+    return of.find((f) => f.unit === 'day') || of[0] || false;
+  }
+  // A gap between places on an axis of c where its one value has none: a day in a column of dates, an hour in one of dates and times.
+  const gapOf = (c) => (c.format.kind === 'date' ? SM.dates.DAY : SM.dates.DAY / 24);
   const clone = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const cellText = (c, v) => SM.grid.cellText(c, v);
@@ -352,8 +359,14 @@
 
   const STATS = [['n', 'N'], ['mean', 'Mean'], ['median', 'Median'], ['sum', 'Sum'], ['min', 'Min'], ['max', 'Max'], ['range', 'Range'], ['sd', 'Std Dev'], ['se', 'Std Err'], ['var', 'Variance'], ['pct', '% of Total'], ['q1', 'First Quartile'], ['q3', 'Third Quartile']];
   const STAT_LABEL = Object.fromEntries(STATS);
-  // a statistic of column c as text: in the column's units, but for a count, a share and a variance
-  const statText = (c, stat, v, opts) => (['n', 'pct', 'var'].includes(stat) ? fmt(v, opts) : asIn(c, v, opts));
+  /* What a statistic of column c is: a place among its values ('place'), a
+     length in their units ('length'), or neither ('number'): a count, a
+     share, a variance, and a sum of dates. */
+  const statIs = (c, stat) => (!c || ['n', 'pct', 'var'].includes(stat) || (stat === 'sum' && isDate(c)) ? 'number' : ['range', 'sd', 'se'].includes(stat) ? 'length' : 'place');
+  // The same as text.
+  const statText = (c, stat, v, opts) => ({ place: asIn, length: asApart, number: (of, x, o) => fmt(x, o) }[statIs(c, stat)](c, v, opts));
+  // The part a level's rows have in the total: of the variable's sum, or of the rows, as of dates, which have no sum.
+  const partOf = (it) => (it.part ?? 0);
   const INTERVALS = [['none', 'None'], ['range', 'Range'], ['se', 'Standard Error'], ['sd', 'Standard Deviation'], ['ci', 'Confidence Interval'], ['iqr', 'Interquartile Range']];
   const LABELS = [['none', 'None'], ['value', 'Label by Value'], ['percent', 'Label by Percent of Total Values']];
   const spline = (e) => e.method !== 'lowess';
@@ -443,7 +456,7 @@
     { type: 'histogram', label: 'Histogram', z: 25, needs: 'histogram', about: 'The distribution of one continuous variable in bins (or as a density curve); with a categorical column on the other axis, a histogram for each of its levels. Needs one continuous X or Y.', props: [
       { key: 'histStyle', label: 'Histogram Style', type: 'select', choices: [['bar', 'Bar'], ['kernel', 'Kernel Density']], dflt: 'bar', help: '**Bar** (the default): the rows counted in bins; **Kernel Density**: a Gaussian kernel density curve (scipy\'s gaussian_kde, Scott\'s bandwidth), scaled to the counts.' },
       { key: 'scale', label: 'Response Scale', type: 'select', choices: [['count', 'Count'], ['percent', 'Percent']], dflt: 'count', help: '**Count** (the default): rows in each bin (Freq counts a row that many times); **Percent**: the share of the histogram\'s rows, each group\'s and each level\'s histogram adding up to 100.' },
-      { key: 'binWidth', label: 'Bin Width (empty: automatic)', type: 'number', units: true, dflt: null, min: 0, when: (e) => e.histStyle !== 'kernel', shows: 'with the Bar style', help: 'The bins\' width in the variable\'s units; they start at a whole multiple of it. Empty (the default): a round width chosen from the number of values. Every panel and group uses the same bins.' },
+      { key: 'binWidth', label: 'Bin Width (empty: automatic)', type: 'number', units: true, dflt: null, min: 0, when: (e) => e.histStyle !== 'kernel', shows: 'with the Bar style', help: 'The bins\' width in the variable\'s units (of times 00:30 for half an hour; of dates 7 days, 6 h, 1 month or 1 year); they start at a whole multiple of it, bins of weeks on a Sunday and those of months on the first. Empty (the default): a round width chosen from the number of values. Every panel and group uses the same bins.' },
       { key: 'bw', label: 'Bandwidth Scale', type: 'number', dflt: 1, min: 0.2, max: 5, step: 0.1, when: (e) => e.histStyle === 'kernel', shows: 'with the Kernel Density style', help: 'Multiplies the density\'s bandwidth (Scott\'s rule) by this factor, 0.2 to 5 (default 1): larger is smoother.' },
       { key: 'counts', label: 'Counts', type: 'check', dflt: false, when: (e) => e.histStyle !== 'kernel', shows: 'with the Bar style', help: 'Writes each bin\'s count (or percent) above its bar.' },
     ] },
@@ -641,10 +654,25 @@
       while (k < cuts.length && v >= cuts[k]) k++;
       code[r] = k;
     }
-    const f = (x) => asIn(c, x).replace(/−/g, '-');
-    const edges = [lo, ...cuts, hi];
-    const labels = cuts.length || lo !== hi ? edges.slice(0, -1).map((a, k) => `${f(a)} - ${f(edges[k + 1])}`) : [f(lo)];
+    const labels = SM.tables.binLabels(c, lo, hi, cuts);
     return { col: c, labels, values: labels.map((_, k) => k), cuts, code, binned: true, method, n };
+  }
+
+  /* The names of a grouping column's panels, over room pixels: a bin's name is
+     written in one line, or from and to in a line each where it is too wide for
+     that, and then the days and their times too (two dates with their times are
+     long). { lines, text(label) }, the text as Plotly takes it. */
+  const HEAD_LINE = 14;
+  let headPen = null;
+  function headWidth(s) {
+    if (!headPen) headPen = document.createElement('canvas').getContext('2d');
+    headPen.font = '11px "IBM Plex Sans", verdana, sans-serif';
+    return headPen.measureText(s).width;
+  }
+  function headsOf(G, room) {
+    const one = (s) => [s], ends = (s) => { const i = s.indexOf(' - ', 1); return i < 0 ? [s] : [s.slice(0, i + 2), s.slice(i + 3)]; }, parts = (s) => ends(s).flatMap((e) => e.split(/ (?!-$)/));
+    const cut = !G || !G.binned ? one : [one, ends].find((f) => G.labels.every((s) => f(s).every((l) => headWidth(l) <= room))) || parts;
+    return { lines: G ? Math.max(1, ...G.labels.map((s) => cut(s).length)) : 1, text: (s) => cut(s).map(esc).join('<br>') };
   }
 
   /* ---- maps: the regions a Map Shape column names -------------------------------------
@@ -830,6 +858,7 @@
         for (let i = a0; i < fig.annotations.length; i++) fig.noteEl[i] = e.type;
       }
       this.layout();
+      this.rooms();
       this.fig.plan = this.plan();
       // the groups of the grouping zones as drawn (their bins, for Save Transform Column)
       this.fig.groups = Object.fromEntries([this.wrap, this.gx, this.gy, this.G].filter(Boolean).map((G) => [G.col.name, G]));
@@ -1031,7 +1060,7 @@
       const u = [...new Set(this.rows0.map((r) => fac.values[r]).filter(Number.isFinite))].sort((a, z) => a - z);
       let g = Infinity;
       for (let i = 1; i < u.length; i++) g = Math.min(g, u[i] - u[i - 1]);
-      b = Number.isFinite(g) && g > 0 ? g : (u.length ? Math.abs(u[0]) || 1 : 1);
+      b = Number.isFinite(g) && g > 0 ? g : isDate(fac) ? gapOf(fac) : (u.length ? Math.abs(u[0]) || 1 : 1);
       (this.bandCache || (this.bandCache = new Map())).set(fac.id, b);
       return b;
     }
@@ -1076,7 +1105,7 @@
         let n = 0, s = 0;
         const resp = b.R.resp;
         for (const r of it.rows) { const w = this.W(r); n += w; if (resp) s += w * resp.values[r]; }
-        it.n = n; it.sum = resp ? s : null;
+        it.n = n; it.sum = resp ? s : null; it.part = resp && !isDate(resp) ? s : n;
       }
       if (!want.size) return;
       const byResp = new Map();
@@ -1103,7 +1132,7 @@
       switch (stat) {
         case 'n': return it.n;
         case 'sum': return it.sum;
-        case 'pct': return total ? 100 * (it.sum != null ? it.sum : it.n) / total : null;
+        case 'pct': return total ? 100 * partOf(it) / total : null;
         case 'range': return it.max != null && it.min != null ? it.max - it.min : null;
         default: return it[stat] ?? null;
       }
@@ -1172,11 +1201,17 @@
       const w = B.width(), h = B.height(this.nR);
       const legendPos = S.legendPos === 'right' && w < 520 ? 'bottom' : S.legendPos;
       const title = S.show.title ? (S.title != null ? S.title : defaultTitle(this.cols)) : null;
-      const top = (title ? 30 : 8) + (this.gx ? 38 : 0) + (this.wrap ? 40 : 0) + (this.extraTop || 0);
-      const right = this.gy ? 44 : 14;
-      const M = { l: 60, r: right, t: top, b: 50 + (legendOn && legendPos === 'bottom' ? 36 : 0) };
-      const pw = Math.max(60, w - M.l - M.r - (legendOn && legendPos === 'right' ? 130 : 0)), ph = Math.max(60, h - M.t - M.b);
-      const gapX = this.nC > 1 ? (this.xKind === 'cat' ? 16 : 34) : 0, gapY = this.nR > 1 ? (this.wrap ? 34 : 16) : 0;
+      const M = { l: 60, r: this.gy ? 44 : 14, t: (title ? 30 : 8) + (this.gx ? 38 : 0) + (this.wrap ? 40 : 0) + (this.extraTop || 0), b: 50 + (legendOn && legendPos === 'bottom' ? 36 : 0) };
+      const beside = legendOn && legendPos === 'right' ? 130 : 0, gapX = this.nC > 1 ? (this.xKind === 'cat' ? 16 : 34) : 0;
+      // the names over the panels and beside them, with room for the lines they take
+      const wide = (w - M.l - M.r - beside + gapX) / this.nC, more = (H) => HEAD_LINE * (H.lines - 1);
+      const headX = headsOf(this.gx, (this.xSide ? this.cols.x.length : 1) * wide - 8), headW = headsOf(this.wrap, wide - 8);
+      const gapY = this.nR > 1 ? (this.wrap ? 34 + more(headW) : 16) : 0;
+      M.t += more(headX) + more(headW);
+      const headY = headsOf(this.gy, ((this.ySide ? this.cols.y.length : 1) * (h - M.t - M.b + gapY)) / this.nR - 8);
+      M.r += more(headY);
+      const pw = Math.max(60, w - M.l - M.r - beside), ph = Math.max(60, h - M.t - M.b);
+      const afterY = this.gy ? 0.06 + more(headY) / pw : 0;       // what lies right of the panels lies right of their names
       const cw = (pw - gapX * (this.nC - 1)) / this.nC, rh = (ph - gapY * (this.nR - 1)) / this.nR;
       this.cellPx = [cw, rh];
       this.legendOn = legendOn; this.legendAt = legendPos; this.titleText = title;
@@ -1222,16 +1257,16 @@
         L[kx] = ax;
         L[ky] = ay;
         // panel labels
-        if (P.wrapLabel != null) fig.annotations.push({ text: esc(P.wrapLabel), xref: 'paper', yref: 'paper', x: (P.dx[0] + P.dx[1]) / 2, y: P.dy[1], yanchor: 'bottom', xanchor: 'center', showarrow: false, font: { size: 11 }, bgcolor: rgba(tc.grid, 0.5) });
+        if (P.wrapLabel != null) fig.annotations.push({ text: headW.text(P.wrapLabel), xref: 'paper', yref: 'paper', x: (P.dx[0] + P.dx[1]) / 2, y: P.dy[1], yanchor: 'bottom', xanchor: 'center', showarrow: false, font: { size: 11 }, bgcolor: rgba(tc.grid, 0.5) });
         if (P.gxLabel != null && P.r === 0 && (!this.xSide || P.c % Math.max(1, this.cols.x.length) === 0)) {
           const span = this.xSide ? this.cols.x.length : 1;
           const xEnd = ((P.c + span - 1) * (cw + gapX) + cw) / pw;
-          fig.annotations.push({ text: esc(P.gxLabel), xref: 'paper', yref: 'paper', x: (P.dx[0] + clamp(xEnd, 0, 1)) / 2, y: 1, yanchor: 'bottom', yshift: 2, xanchor: 'center', showarrow: false, font: { size: 11 } });
+          fig.annotations.push({ text: headX.text(P.gxLabel), xref: 'paper', yref: 'paper', x: (P.dx[0] + clamp(xEnd, 0, 1)) / 2, y: 1, yanchor: 'bottom', yshift: 2, xanchor: 'center', showarrow: false, font: { size: 11 } });
         }
         if (P.gyLabel != null && P.c === this.nC - 1 && (!this.ySide || P.r % Math.max(1, this.cols.y.length) === 0)) {
           const span = this.ySide ? this.cols.y.length : 1;
           const yEnd = 1 - ((P.r + span - 1) * (rh + gapY) + rh) / ph;
-          fig.annotations.push({ text: esc(P.gyLabel), xref: 'paper', yref: 'paper', x: 1, xanchor: 'left', xshift: 6, y: (P.dy[1] + clamp(yEnd, 0, 1)) / 2, yanchor: 'middle', textangle: 90, showarrow: false, font: { size: 11 } });
+          fig.annotations.push({ text: headY.text(P.gyLabel), xref: 'paper', yref: 'paper', x: 1, xanchor: 'left', xshift: 6, y: (P.dy[1] + clamp(yEnd, 0, 1)) / 2, yanchor: 'middle', textangle: 90, showarrow: false, font: { size: 11 } });
         }
       }
       if (sharedX && S.show.xTitle) {
@@ -1241,23 +1276,24 @@
       // Plotly offers to edit an axis title in place; with several panels the
       // titles are edited from the red triangle instead.
       fig.editAxes = this.panels.length === 1 && Object.keys(fig.axisKeys).length === 2;
-      if (this.gx) fig.annotations.push({ text: `<b>${esc(this.gx.col.name)}</b>`, xref: 'paper', yref: 'paper', x: 0.5, y: 1, yanchor: 'bottom', yshift: 20, showarrow: false, font: { size: 11 } });
-      if (this.gy) fig.annotations.push({ text: `<b>${esc(this.gy.col.name)}</b>`, xref: 'paper', yref: 'paper', x: 1, xanchor: 'left', xshift: 24, y: 0.5, textangle: 90, showarrow: false, font: { size: 11 } });
-      if (this.wrap) fig.annotations.push({ text: `<b>${esc(this.wrap.col.name)}</b>`, xref: 'paper', yref: 'paper', x: 0.5, y: 1, yanchor: 'bottom', yshift: 18, showarrow: false, font: { size: 11 } });
+      if (this.gx) fig.annotations.push({ text: `<b>${esc(this.gx.col.name)}</b>`, xref: 'paper', yref: 'paper', x: 0.5, y: 1, yanchor: 'bottom', yshift: 20 + more(headX), showarrow: false, font: { size: 11 } });
+      if (this.gy) fig.annotations.push({ text: `<b>${esc(this.gy.col.name)}</b>`, xref: 'paper', yref: 'paper', x: 1, xanchor: 'left', xshift: 24 + more(headY), y: 0.5, textangle: 90, showarrow: false, font: { size: 11 } });
+      if (this.wrap) fig.annotations.push({ text: `<b>${esc(this.wrap.col.name)}</b>`, xref: 'paper', yref: 'paper', x: 0.5, y: 1, yanchor: 'bottom', yshift: 18 + more(headW), showarrow: false, font: { size: 11 } });
       for (const { tr, P } of this.pies || []) tr.domain = { x: P.dx, y: P.dy };
+      if (headY.lines > 1) for (const tr of fig.traces) if (tr.colorbar) tr.colorbar.x = 1.02 + afterY;
       if (legendOn) {
         const ltText = this.legendTitle != null ? this.legendTitle : this.G ? this.G.col.name : null;
         const lt = ltText ? { text: esc(ltText), side: 'top' } : undefined;
         L.legend = legendPos === 'bottom' ? { orientation: 'h', x: 0, xanchor: 'left', y: 0, yanchor: 'bottom', yref: 'container', title: lt }
           : legendPos === 'inside' ? { x: 0.99, xanchor: 'right', y: 0.99, yanchor: 'top', bgcolor: rgba(tc.surface, 0.8), bordercolor: tc.grid, borderwidth: 1, title: lt }
-            : { x: 1.02 + (this.gy ? 0.06 : 0), xanchor: 'left', y: 1, yanchor: 'top', title: lt };
+            : { x: 1.02 + afterY, xanchor: 'left', y: 1, yanchor: 'top', title: lt };
         L.legend.tracegroupgap = 2;
       }
       // a colour bar for a continuous Color column
       if (this.colorCol && !isCat(this.colorCol) && this.colorRange && this.els.some((e) => e.type === 'points') && !this.mapScale) {
         const [lo, hi] = this.colorRange;
         fig.traces.push({ type: 'scatter', x: [null], y: [null], mode: 'markers', xaxis: 'x', yaxis: 'y', hoverinfo: 'skip', showlegend: false,
-          marker: { color: [lo, hi], cmin: lo, cmax: hi, colorscale: RAMP, showscale: true, colorbar: { title: { text: esc(this.colorCol.name), side: 'right' }, thickness: 12, len: legendOn ? 0.45 : 0.8, y: legendOn ? 0 : 0.5, yanchor: legendOn ? 'bottom' : 'middle', x: 1.02 + (this.gy ? 0.06 : 0), outlinewidth: 0 } } });
+          marker: { color: [lo, hi], cmin: lo, cmax: hi, colorscale: RAMP, showscale: true, colorbar: { title: { text: esc(this.colorCol.name), side: 'right' }, thickness: 12, len: legendOn ? 0.45 : 0.8, y: legendOn ? 0 : 0.5, yanchor: legendOn ? 'bottom' : 'middle', x: 1.02 + afterY, outlinewidth: 0 } } });
       }
       fig.layout = L;
       fig.width = w;
@@ -1306,6 +1342,12 @@
         alpha: S.alpha || 0.05, panel: this.cellPx, exclusive: this.exclusive,
         colorbar: !!(this.colorCol && !isCat(this.colorCol) && this.colorRange && this.els.some((e) => e.type === 'points') && !this.mapScale),
         axes: { x: xsets.map((set) => this.setSettings('x', set)), y: ysets.map((set) => this.setSettings('y', set)) },
+        holds: { x: xsets.map((set) => this.holds('x', set)), y: ysets.map((set) => this.holds('y', set)) },
+        // the ends of the axes of dates under bars: of X by the column of panels, of Y by the row (with Wrap, of all)
+        room: Object.fromEntries(['x', 'y'].map((w) => [w, Object.entries(this.room).filter(([name]) => name[0] === w).map(([name, ends]) => {
+          const P = this.panels.find((q) => q[`${w}a`] === `${w}${name.slice(5)}`);
+          return { at: wrap ? 0 : w === 'x' ? P.c : P.r, ends };
+        })])),
         order: Object.fromEntries(Object.entries(S.order || {}).filter(([name, o]) => levels[name] && o && (!o.by || this.t.col(o.by)))),
         marker: { size: markerSizeOf(S.marker, null), alpha: markerAlphaOf(S.marker, null) },
         map: this.geo ? { scope: this.geo.scope, file: this.geo.scope === 'usa' ? 'usa_110m' : 'world_110m', lonlat: this.geo.lonlat,
@@ -1333,7 +1375,7 @@
       }
       if (kind === 'none') return { range: [-0.5, 0.5], showticklabels: false, ticks: '', showgrid: false, zeroline: false, showline: false, fixedrange: true };
       const A = kind === 'count' ? { rangemode: 'tozero', zeroline: false, automargin: true }
-        : { type: isDate(col) ? 'date' : !isDate(col) && this.S.log && this.S.log[which] ? 'log' : 'linear', zeroline: false, automargin: true };
+        : { type: !isDate(col) && this.S.log && this.S.log[which] ? 'log' : 'linear', zeroline: false, automargin: true };
       return this.settled(A, which, P);
     }
 
@@ -1352,10 +1394,50 @@
       return { which, kind, key: this.axisKey(which, P), col: col ? col.name : null, date: isDate(col) };
     }
 
-    // The format of the times on an axis, false when it holds something else (smui-axis.js).
+    /* The format of the times or dates on an axis (smui-axis.js); false when
+       it holds something else. On the axis of the continuous variable that is
+       what the elements draw there, whether its values and places among them
+       (the mean), lengths between them (the standard deviation), or counts,
+       shares and variances, which are plain numbers. */
     clockOf(which, P) {
       const set = which === 'x' ? P.xset : P.yset, kind = which === 'x' ? this.xKind : this.yKind;
-      return kind === 'cont' && !(P.axes && P.axes[which]) && set.length && set.every(isTimeCol) ? set[0].format : false;
+      if (kind !== 'cont' || !set.length || (P.axes && P.axes[which])) return false;
+      const R = axesRoles(P.series[0].xc, P.series[0].yc), drawn = R.resp && (R.horiz ? 'x' : 'y') === which ? this.done.filter((d) => d.type !== 'caption') : [];
+      const is = drawn.map((d) => (d.stat ? statIs(set[0], d.stat) : 'place'));
+      return !is.length || is.includes('place') ? clockFor(set) : is.includes('length') ? apartFor(set) : false;
+    }
+
+    /* The ends of the axes of dates under bars and areas, which reach down to
+       1970: as the graph gets them (smui-axis.js), by the first of the axes
+       that share them. They are for the graph's code; and the part of a bar
+       that shows the selected rows is measured from there. */
+    rooms() {
+      const L = this.fig.layout, first = (name) => (L[name].matches ? `${name[0]}axis${L[name].matches.slice(1)}` : name);
+      const nameOf = (tr, along) => `${along}axis${(tr[`${along}axis`] || along).slice(1)}`, bars = [];
+      for (const s of this.fig.links) {
+        const tr = this.fig.traces[s.trace], over = this.fig.traces[s.overlay], along = s.horiz ? 'x' : 'y', name = nameOf(tr, along);
+        if (s.kind !== 'bar' || tr.base != null || !SM.util.isDate(this.fig.clocks[name])) continue;
+        over[along] = s.len.map(() => null);     // (no bars of length 0, which stand in 1970, while the ends are worked out)
+        bars.push({ s, over, name });
+      }
+      this.room = {};
+      for (const [name, format] of Object.entries(this.fig.clocks)) {
+        const ends = SM.util.isDate(format) && L[name] && first(name) === name ? SM.axis.roomOf(this.fig, name, L, format) : null;
+        if (ends) this.room[name] = ends;
+      }
+      for (const { s, over, name } of bars) {
+        const r = L[name].range, ends = this.room[first(name)] || (Array.isArray(r) && r.every(Number.isFinite) ? r : null);
+        if (!ends) continue;
+        const foot = Math.min(...ends);
+        s.len = s.len.map((v) => Math.max(0, v - foot));
+        over.base = s.len.map(() => foot);
+      }
+    }
+
+    // What an axis holds, for graph.code: times, dates, lengths of time of so many milliseconds a unit; null for numbers.
+    holds(which, set) {
+      const P = this.panels.find((q) => (which === 'x' ? q.xset : q.yset) === set) || this.panels[0], f = this.fig.clocks[`${which}axis${P[`${which}a`].slice(1)}`];
+      return !f ? null : SM.util.isTime(f) ? { kind: 'time' } : SM.util.isDate(f) ? { kind: 'date' } : { kind: 'span', size: SPAN_UNITS[f.unit][0], unit: SPAN_UNITS[f.unit][2] };
     }
 
     /* An axis with its Axis Settings (smui-axis.js): type, range, ticks,
@@ -1364,8 +1446,8 @@
       const key = this.axisKey(which, P);
       const s = key && SM.axis ? SM.axis.clean(this.S.axes[key]) : null;
       if (!s) return A;
-      const out = SM.axis.patch(A, s);
-      const r = SM.axis.refShapes(s, which, which === 'x' ? P.xa : P.ya, which === 'x' ? P.ya : P.xa, { log: out.type === 'log', date: out.type === 'date' });
+      const out = SM.axis.patch(A, s, { dated: SM.util.isDate(this.clockOf(which, P)) });       // (an increment is in days on an axis of dates, not on one of lengths of time)
+      const r = SM.axis.refShapes(s, which, which === 'x' ? P.xa : P.ya, which === 'x' ? P.ya : P.xa, { log: out.type === 'log' });
       this.fig.shapes.push(...r.shapes);
       this.fig.annotations.push(...r.annotations);
       return out;
@@ -1642,7 +1724,7 @@
     if (record) E.done.push({ ...record, summary: stat, stat, interval: interval || 'none', style: e.style || 'bars', shape });
     await E.fillStats(blocks, [stat, ...(interval ? E.intervalNeeds(interval) : [])]);
     const totals = new Map();
-    for (const b of blocks) { const k = `${b.P.idx}|${b.si}`; totals.set(k, (totals.get(k) || 0) + b.items.reduce((a, it) => a + ((it.sum != null ? it.sum : it.n) || 0), 0)); }
+    for (const b of blocks) { const k = `${b.P.idx}|${b.si}`; totals.set(k, (totals.get(k) || 0) + b.items.reduce((a, it) => a + partOf(it), 0)); }
     const slots = E.slots();
     for (const b of blocks) {
       const { P, si, gi, R } = b;
@@ -1700,13 +1782,21 @@
     await summaryTraces(E, e, blocks, { stat: e.summary === 'auto' ? 'mean' : (e.summary || 'mean'), mode: 'lines', shape, record: { type: 'line', ordering: 'summarized' } });
   };
 
+  // Whether a statistic can stand on top of another one: dates cannot (a note says so where there are groups).
+  function addsUp(E, R, stat, note) {
+    if (!R || !isDate(R.resp) || statIs(R.resp, stat) !== 'place') return true;
+    if (E.slots() > 1) E.note(note);
+    return false;
+  }
+
   RENDER.area = async (E, e) => {
     const blocks = [];
     E.forCells((P, s, si, gi, rows) => { const R = axesRoles(s.xc, s.yc); blocks.push({ P, s, si, gi, R, items: E.items(R, rows) }); });
     const R0 = blocks[0] && blocks[0].R;
     const stat = e.summary === 'auto' || !e.summary ? (R0 && R0.resp ? 'mean' : 'n') : e.summary;
     const shape = e.connection === 'curve' ? 'spline' : e.connection === 'step' ? 'hv' : 'linear';
-    await summaryTraces(E, { ...e, interval: 'none' }, blocks, { stat, mode: 'lines', shape, fill: e.areaStyle !== 'stacked', stack: e.areaStyle === 'stacked', record: { type: 'area', areaStyle: e.areaStyle === 'stacked' ? 'stacked' : 'overlaid' } });
+    const stack = e.areaStyle === 'stacked' && addsUp(E, R0, stat, 'Area: dates do not add up, so the areas are overlaid.');
+    await summaryTraces(E, { ...e, interval: 'none' }, blocks, { stat, mode: 'lines', shape, fill: !stack, stack, record: { type: 'area', areaStyle: stack ? 'stacked' : 'overlaid' } });
   };
 
   RENDER.bar = async (E, e) => {
@@ -1718,12 +1808,13 @@
     if (!R0.resp && !['n', 'pct'].includes(stat)) { E.note('Bar: without a continuous variable the statistic is N.'); stat = 'n'; }
     let interval = e.interval && e.interval !== 'none' && R0.resp ? e.interval : null;
     if (interval && ['ci', 'se', 'sd'].includes(interval) && stat !== 'mean') { E.note('Bar: that error interval goes with the Mean.'); interval = null; }
-    E.done.push({ type: 'bar', barStyle: e.barStyle || 'side', stat, interval: interval || 'none', label: e.label || 'none' });
+    const style = e.barStyle === 'stacked' && !addsUp(E, R0, stat, 'Bar: dates do not add up, so the bars stand side by side.') ? 'side' : e.barStyle || 'side';
+    E.done.push({ type: 'bar', barStyle: style, stat, interval: interval || 'none', label: e.label || 'none' });
     await E.fillStats(blocks, [stat, ...(interval ? E.intervalNeeds(interval) : [])]);
     const totals = new Map();
-    for (const b of blocks) { const k = `${b.P.idx}|${b.si}`; totals.set(k, (totals.get(k) || 0) + b.items.reduce((a, it) => a + ((it.sum != null ? it.sum : it.n) || 0), 0)); }
+    for (const b of blocks) { const k = `${b.P.idx}|${b.si}`; totals.set(k, (totals.get(k) || 0) + b.items.reduce((a, it) => a + partOf(it), 0)); }
     const slots = E.slots();
-    const stacked = e.barStyle === 'stacked', needle = e.barStyle === 'needle';
+    const stacked = style === 'stacked', needle = style === 'needle';
     const cum = new Map();
     const lab = STAT_LABEL[stat] || stat;
     for (const b of blocks) {
@@ -1753,7 +1844,7 @@
       if (R.horiz) { tr.y = pos; tr.x = val; } else { tr.x = pos; tr.y = val; }
       if (e.label && e.label !== 'none') {
         const tot = totals.get(`${P.idx}|${si}`) || 1;
-        tr.text = b.items.map((it, k) => (e.label === 'percent' ? `${(100 * ((it.sum != null ? it.sum : it.n) || 0) / tot).toFixed(1)}%` : statText(R.resp, stat, val[k])));
+        tr.text = b.items.map((it, k) => (e.label === 'percent' ? `${(100 * partOf(it) / tot).toFixed(1)}%` : statText(R.resp, stat, val[k])));
         tr.textposition = stacked ? 'inside' : 'outside';
         tr.cliponaxis = false;
         tr.textfont = { size: 10 };
@@ -1822,24 +1913,20 @@
     }
   };
 
+  const MOST_BINS = 1000;         // of a histogram whose Bin Width is given
+
   RENDER.histogram = async (E, e) => {
     const s0 = E.panels[0].series[0];
     const R0 = axesRoles(s0.xc, s0.yc);
     const resp = R0.resp;
     const vals = E.rows0.map((r) => resp.values[r]).filter(Number.isFinite);
     if (!vals.length) return;
-    let bins;
-    if (e.binWidth > 0) {
-      const ex = extent(vals);
-      const size = e.binWidth, start = Math.floor(ex[0] / size) * size;
-      let end = Math.ceil(ex[1] / size) * size;
-      if (end <= ex[1]) end += size;
-      bins = { start, end, size };
-    } else bins = SM.report.niceBins(vals, null, resp);
-    const nb = Math.max(1, Math.round((bins.end - bins.start) / bins.size));
-    const centers = Array.from({ length: nb }, (_, j) => bins.start + (j + 0.5) * bins.size);
+    const ex = extent(vals);
+    let step = SM.dates.isStep(e.binWidth) && (isDate(resp) || !SM.dates.monthsIn(e.binWidth)) ? e.binWidth : null;
+    if (step && ex[1] - ex[0] > MOST_BINS * SM.dates.lengthOf(step)) { E.note(`Histogram: that Bin Width would make more than ${MOST_BINS} bins; the automatic one is used.`); step = null; }
+    const bins = niceBins(vals, null, resp, { step }), B = binsOf(bins), nb = B.n, centers = B.mids;
     const band = !!R0.fac;
-    E.done.push({ type: 'histogram', kernel: e.histStyle === 'kernel', scale: e.scale === 'percent' ? 'percent' : 'count', bins: { start: bins.start, end: bins.end, size: bins.size, nb }, binWidth: e.binWidth > 0 ? e.binWidth : null, bw: e.bw || 1, counts: !!e.counts, band });
+    E.done.push({ type: 'histogram', kernel: e.histStyle === 'kernel', scale: e.scale === 'percent' ? 'percent' : 'count', bins: { ...bins, nb }, binWidth: step, bw: e.bw || 1, counts: !!e.counts, band });
     const blocks = [];
     E.forCells((P, s, si, gi, rows) => {
       const R = axesRoles(s.xc, s.yc);
@@ -1850,7 +1937,7 @@
         for (const r of lv.rows) {
           const v = R.resp.values[r];
           if (!Number.isFinite(v)) continue;
-          const j = clamp(Math.floor((v - bins.start) / bins.size + 1e-9), 0, nb - 1);
+          const j = B.of(v);
           const w = E.W(r);
           counts[j] += w; members[j].push(r); tot += w;
         }
@@ -1892,8 +1979,8 @@
         E.fig.traces.push(tr);
         continue;
       }
-      const tr = { type: 'bar', xaxis: P.xa, yaxis: P.ya, marker: { color: E.G || E.nSeries > 1 ? rgba(color, 0.6) : color, line: { color: SM.util.themeColors().surface, width: 0.6 } }, width: centers.map(() => bins.size), ...E.legend(si, gi) };
-      const hov = centers.map((c, j) => `${esc(R.resp.name)}: ${asIn(R.resp, c - bins.size / 2)} to ${asIn(R.resp, c + bins.size / 2)}${lv.label ? `<br>${esc(lv.label)}` : ''}<br>${pct ? 'Percent' : 'Count'}: ${fmt(len[j])}`);
+      const tr = { type: 'bar', xaxis: P.xa, yaxis: P.ya, marker: { color: E.G || E.nSeries > 1 ? rgba(color, 0.6) : color, line: { color: SM.util.themeColors().surface, width: 0.6 } }, width: centers.map((_, j) => B.wide(j)), ...E.legend(si, gi) };
+      const hov = centers.map((_, j) => `${esc(R.resp.name)}: ${asIn(R.resp, B.from(j))} to ${asIn(R.resp, B.to(j))}${lv.label ? `<br>${esc(lv.label)}` : ''}<br>${pct ? 'Percent' : 'Count'}: ${fmt(len[j])}`);
       tr.hovertext = hov;
       tr.hovertemplate = '%{hovertext}<extra></extra>';
       let shown = len;
@@ -1912,13 +1999,13 @@
 
   /* Bins or levels of one heatmap axis. */
   function heatAxis(E, c, want) {
-    if (!c) return { n: 1, centers: [0], of: () => 0, spec: null };
-    if (isCat(c)) { const L = E.axisLevels(c); return { n: L.lv.length, centers: L.lv.map((_, i) => i), of: (r) => E.levelPos(c, c.values[r]), labels: L.labels, spec: { cat: c.name } }; }
+    if (!c) return { n: 1, at: [0], of: () => 0, spec: null };
+    if (isCat(c)) { const L = E.axisLevels(c); return { n: L.lv.length, at: L.lv.map((_, i) => i), of: (r) => E.levelPos(c, c.values[r]), labels: L.labels, spec: { cat: c.name } }; }
     const ex = extent(E.rows0.map((r) => c.values[r]));
-    if (!ex) return { n: 0, centers: [], of: () => null, spec: null };
-    const b = SM.report.niceBins([ex[0], ex[1]], want, c);
-    const n = Math.max(1, Math.round((b.end - b.start) / b.size));
-    return { n, centers: Array.from({ length: n }, (_, j) => b.start + (j + 0.5) * b.size), of: (r) => { const v = c.values[r]; return Number.isFinite(v) ? clamp(Math.floor((v - b.start) / b.size + 1e-9), 0, n - 1) : null; }, size: b.size, spec: { start: b.start, size: b.size, n } };
+    if (!ex) return { n: 0, at: [], of: () => null, spec: null };
+    const b = niceBins([ex[0], ex[1]], want, c), B = binsOf(b);
+    // (cells of different widths, months, by their borders)
+    return { n: B.n, at: b.edges || B.mids, of: (r) => { const v = c.values[r]; return Number.isFinite(v) ? B.of(v) : null; }, spec: { ...b, n: B.n } };
   }
 
   RENDER.heatmap = async (E, e) => {
@@ -1945,18 +2032,19 @@
       grand += tot;
       cells.push({ P, z, rows, n, tot });
     }
-    const label = cc ? `Mean(${cc.name})` : 'Count';
+    const label = cc ? `Mean(${cc.name})` : 'Count', own = isTimeCol(cc) || isDate(cc);
     cells.forEach((cl, i) => {
       const { P } = cl;
-      const tr = { type: 'heatmap', x: hx.centers, y: hy.centers, z: cl.z, xaxis: P.xa, yaxis: P.ya, colorscale: cc ? RAMP : seqScale(), zmin: Number.isFinite(zmin) ? zmin : 0, zmax: Number.isFinite(zmax) ? zmax : 1, showscale: i === 0, xgap: 1, ygap: 1,
+      const tr = { type: 'heatmap', x: hx.at, y: hy.at, z: cl.z, xaxis: P.xa, yaxis: P.ya, colorscale: cc ? RAMP : seqScale(), zmin: Number.isFinite(zmin) ? zmin : 0, zmax: Number.isFinite(zmax) ? zmax : 1, showscale: i === 0, xgap: 1, ygap: 1,
         colorbar: { title: { text: esc(label), side: 'right' }, thickness: 12, len: 0.8, outlinewidth: 0, x: 1.02 + (E.gy ? 0.06 : 0) }, hovertemplate: `${esc(label)}: %{z}<extra></extra>` };
       if (e.label && e.label !== 'none') {
-        tr.text = cl.z.map((row, iy) => row.map((v, ix) => (v == null ? '' : e.label === 'percent' ? `${(100 * cl.n[iy][ix] / (cl.tot || 1)).toFixed(1)}%` : fmt(cc ? +v.toPrecision(3) : v))));
+        tr.text = cl.z.map((row, iy) => row.map((v, ix) => (v == null ? '' : e.label === 'percent' ? `${(100 * cl.n[iy][ix] / (cl.tot || 1)).toFixed(1)}%` : own ? asIn(cc, v) : fmt(cc ? +v.toPrecision(3) : v))));
         tr.texttemplate = '%{text}';
         tr.textfont = { size: 10 };
       }
+      if (own) { tr.hovertext = cl.z.map((row) => row.map((v) => (v == null ? '' : asIn(cc, v)))); tr.hovertemplate = `${esc(label)}: %{hovertext}<extra></extra>`; }
       const ti = E.fig.traces.push(tr) - 1;
-      const oi = E.fig.traces.push({ type: 'heatmap', x: hx.centers, y: hy.centers, z: cl.z.map((row) => row.map(() => null)), xaxis: P.xa, yaxis: P.ya, colorscale: [[0, rgba(SM.report.SELECTED, 0.3)], [1, rgba(SM.report.SELECTED, 0.9)]], zmin: 0, zmax: 1, showscale: false, hoverinfo: 'skip', xgap: 1, ygap: 1 }) - 1;
+      const oi = E.fig.traces.push({ type: 'heatmap', x: hx.at, y: hy.at, z: cl.z.map((row) => row.map(() => null)), xaxis: P.xa, yaxis: P.ya, colorscale: [[0, rgba(SM.report.SELECTED, 0.3)], [1, rgba(SM.report.SELECTED, 0.9)]], zmin: 0, zmax: 1, showscale: false, hoverinfo: 'skip', xgap: 1, ygap: 1 }) - 1;
       E.fig.links.push({ trace: ti, overlay: oi, kind: 'cell', rows: cl.rows });
     });
     void grand;
@@ -2053,6 +2141,7 @@
     const R0 = axesRoles(s0.xc, s0.yc);
     let stat = e.summary === 'auto' || !e.summary ? (R0.resp ? 'sum' : 'n') : e.summary;
     if (!R0.resp) stat = 'n';
+    if (isDate(R0.resp) && stat !== 'n') { stat = 'n'; E.note(`Pie: dates do not add up, so the slices are the counts of rows with a ${R0.resp.name}.`); }
     E.done.push({ type: 'pie', pieStyle: e.pieStyle || 'pie', stat, label: e.label || 'percent' });
     const blocks = [];
     for (const P of E.panels) { const R = axesRoles(P.series[0].xc, P.series[0].yc); blocks.push({ P, si: 0, gi: -1, R, items: E.items(R, P.rows) }); }
@@ -2061,7 +2150,7 @@
       const { P, R } = b;
       if (!b.items.length) continue;
       const vals = b.items.map((it) => Math.max(0, E.statValue(it, stat, null) || 0));
-      const timed = !['n', 'pct', 'var'].includes(stat) && isTimeCol(R.resp), value = timed ? 'text' : 'value';
+      const timed = isTimeCol(R.resp) && statIs(R.resp, stat) !== 'number', value = timed ? 'text' : 'value';
       const tr = {
         type: 'pie', labels: b.items.map((it) => esc(it.label)), values: vals, sort: false, direction: 'clockwise', hole: e.pieStyle === 'ring' ? 0.45 : 0,
         marker: { colors: b.items.map((it) => PALETTE[it.pos % PALETTE.length]), line: { color: SM.util.themeColors().surface, width: 1 } },
@@ -2104,8 +2193,10 @@
     E.note(method === 'lowess'
       ? `Smoother: Local Kernel is statsmodels' lowess (span ${fmt(e.width ?? 0.667)}, ${e.robust ?? 3} robustifying iterations), not JMP's own kernel smoother.`
       : `Smoother: a cubic smoothing spline with λ = ${fmt(e.lambda ?? 0.05)} on standardized X, JMP's criterion (scipy's make_smoothing_spline).`);
-    E.done.push({ type: 'smoother', method, lam: e.lambda ?? 0.05, frac: e.width ?? 0.667, it: e.robust ?? 3, conf: method !== 'lowess' && !!e.conf });
+    const done = { type: 'smoother', method, lam: e.lambda ?? 0.05, frac: e.width ?? 0.667, it: e.robust ?? 3, conf: method !== 'lowess' && !!e.conf };
+    E.done.push(done);
     const blocks = await perPair(E, 'graph.smoother', method === 'lowess' ? { method, frac: e.width ?? 0.667, it: e.robust ?? 3 } : { method, lam: e.lambda ?? 0.05, conf: !!e.conf, alpha: E.S.alpha || 0.05 });
+    if (blocks.some((b) => b.res.plain === false)) done.plain = false;       // (then the code has the spline's own function)
     for (const b of blocks) {
       const c = b.res.curves[b.i];
       if (!c || c.error) { if (c && c.error && b.rows.length) E.note(`Smoother${b.gi >= 0 ? ` (${E.G.labels[b.gi]})` : ''}: ${c.error}.`); continue; }
@@ -2130,9 +2221,9 @@
       }
       E.fig.traces.push({ type: E.lineType(), mode: 'lines', x: f.x, y: f.y, xaxis: b.P.xa, yaxis: b.P.ya, line: { color, width: 2 }, hovertemplate: `Line of Fit${robust ? ' (robust)' : ''}<br>%{x}, %{y}<extra></extra>`, ...E.legend(b.si, b.gi) });
       const lines = [];
-      if (e.equation) lines.push(...equation(f, b.s.xc.name, b.s.yc.name));
+      if (e.equation) { lines.push(...equation(f, b.s.xc, b.s.yc)); if (isDate(b.s.xc)) E.note(`Line of Fit: ${daysNote([b.s.xc], 'coefficients are per day')}`); }
       if (e.r2 && f.r2 != null) lines.push(`R² ${fmt(f.r2, { sig: 4 })}`);
-      if (e.rmse && f.rmse != null) lines.push(`RMSE ${fmt(f.rmse, { sig: 4 })}`);
+      if (e.rmse && f.rmse != null) lines.push(`RMSE ${asApart(b.s.yc, f.rmse, { sig: 4 })}`);
       if (e.ftest && f.f != null) lines.push(`F ${fmt(f.f, { sig: 4 })}, p ${SM.util.fmtP(f.p)}`);
       if (lines.length) {
         const k = byPanel.get(b.P.idx) || 0;
@@ -2142,16 +2233,19 @@
     }
   };
 
-  /* JMP's form of the fitted polynomial, as lines of text (escaped by the caller). */
+  /* JMP's form of the fitted polynomial of the column y in the column x, as
+     lines of text (escaped by the caller). An x of dates counts in days, and
+     with a y of dates the first coefficient is a date and the others are
+     lengths of time. */
   function equation(f, x, y) {
-    const c = f.coef;
-    const term = (v, s) => `${v < 0 ? '− ' : '+ '}${fmt(Math.abs(v), { sig: 4 })}${s}`;
-    const m = fmt(f.mean, { sig: 4 });
-    const parts = [fmt(c[0], { sig: 4 })];
-    if (c.length > 1) parts.push(term(c[1], `·${x}`));
-    if (c.length > 2) parts.push(term(c[2], `·(${x} − ${m})²`));
-    if (c.length > 3) parts.push(term(c[3], `·(${x} − ${m})³`));
-    return [`${y} =`, parts.slice(0, 2).join(' '), ...(parts.length > 2 ? [parts.slice(2).join(' ')] : [])];
+    const dated = isDate(y), c = f.coef.map((v, k) => (isDate(x) ? v * SM.dates.DAY ** k : v));
+    const term = (v, s) => `${v < 0 ? '− ' : '+ '}${dated ? asApart(y, Math.abs(v), { sig: 4 }) : fmt(Math.abs(v), { sig: 4 })}${s}`;
+    const m = asIn(x, f.mean, { sig: 4 });
+    const parts = [dated ? asIn(y, c[0]) : fmt(c[0], { sig: 4 })];
+    if (c.length > 1) parts.push(term(c[1], `·${x.name}`));
+    if (c.length > 2) parts.push(term(c[2], `·(${x.name} − ${m})²`));
+    if (c.length > 3) parts.push(term(c[3], `·(${x.name} − ${m})³`));
+    return [`${y.name} =`, parts.slice(0, 2).join(' '), ...(parts.length > 2 ? [parts.slice(2).join(' ')] : [])];
   }
 
   RENDER.ellipse = async (E, e) => {
@@ -2731,7 +2825,7 @@
       const G = this.lastFig && this.lastFig.groups ? this.lastFig.groups[c.name] : null;
       if (!G || !G.binned || !SM.tables || !SM.tables.makeBinning) return;
       try {
-        const nc = await SM.tables.makeBinning(this.t, c, { method: 'custom', cuts: G.cuts.join(', '), style: 'range', formula: true, name: this.t.uniqueName(`${c.name} Binned`) });
+        const nc = await SM.tables.makeBinning(this.t, c, { method: 'custom', cuts: G.cuts, style: 'range', formula: true, name: this.t.uniqueName(`${c.name} Binned`) });
         if (nc) this.madeColumn(nc);
       } catch (e) { SM.ui.toast(`Save Transform Column: ${e.message}`, { error: true }); }
     }
@@ -2904,18 +2998,18 @@
         }
         return el('div', { class: 'sm-gm-field is-multi' }, el('span', { text: p.label }), group);
       }
-      // a number in the units of the graph's continuous variable: 00:30 when that is a column of times
-      const col = p.units ? ['x', 'y'].flatMap((z) => (this.cols && this.cols[z]) || []).find((c) => !isCat(c)) : null, timed = isTimeCol(col);
-      input = el('input', { type: 'text', inputmode: timed ? null : 'decimal', id, size: 6, dataset: { gbkey: key } });
-      input.value = v == null ? '' : timed ? SM.grid.editText(col, v) : String(v);
+      // a number in the units of the graph's continuous variable: 00:30 when that is a column of times, and 7 days or 1 month (a step of SM.dates) when it is one of dates
+      const col = p.units ? ['x', 'y'].flatMap((z) => (this.cols && this.cols[z]) || []).find((c) => !isCat(c)) : null, timed = isTimeCol(col), dated = isDate(col);
+      input = el('input', { type: 'text', inputmode: timed || dated ? null : 'decimal', id, size: 6, dataset: { gbkey: key } });
+      input.value = v == null || (!dated && typeof v === 'string') ? '' : dated ? SM.dates.stepText(v) : timed ? SM.grid.editText(col, v) : String(v);
       input.placeholder = p.dflt == null ? 'auto' : '';
       const was = input.value;
       input.addEventListener('change', () => {
         const txt = input.value.trim().replace(',', '.');
         if (txt === '') { this.setProp(idx, p.key, p.dflt); return; }
-        const n = timed ? SM.grid.typedValue(col, txt) : SM.table.toNumber(txt);
-        if (!Number.isFinite(n)) { input.value = was; return; }
-        this.setProp(idx, p.key, clamp(n, p.min ?? -Infinity, p.max ?? Infinity));
+        const n = dated ? SM.dates.readStep(txt, SM.dates.spanOf(col).unit) : timed ? SM.grid.typedValue(col, txt) : SM.table.toNumber(txt);
+        if (!(dated ? SM.dates.isStep(n) : Number.isFinite(n))) { input.value = was; return; }
+        this.setProp(idx, p.key, dated ? n : clamp(n, p.min ?? -Infinity, p.max ?? Infinity));
       });
       return el('label', { class: 'sm-gm-field', for: id }, el('span', { text: p.label }), input);
     }
@@ -3484,7 +3578,8 @@
     const tc = SM.util.themeColors();
     const wall = !tc.dark;
     const ax = (n) => ({ title: { text: esc(n) }, gridcolor: tc.grid, zerolinecolor: tc.grid, linecolor: tc.muted, color: tc.text, showbackground: wall, backgroundcolor: wall ? WALL3D : 'rgba(0,0,0,0)' });
-    return { xaxis: ax(names[0]), yaxis: ax(names[1]), zaxis: ax(names[2]), bgcolor: 'rgba(0,0,0,0)', aspectmode: 'cube' };
+    // (seen from where Plotly would, a little further off and lower down: its own first view cuts the nearest corner off, with the tick labels there)
+    return { xaxis: ax(names[0]), yaxis: ax(names[1]), zaxis: ax(names[2]), bgcolor: 'rgba(0,0,0,0)', aspectmode: 'cube', camera: { eye: { x: 1.45, y: 1.45, z: 1.35 }, center: { x: 0, y: 0, z: -0.1 } } };
   }
 
   const SYM3D = ['circle', 'square', 'diamond', 'cross', 'x', 'circle-open', 'square-open', 'diamond-open'];
@@ -3599,12 +3694,11 @@
             const vals = [], rws = [];
             for (const r of ctx.rows) { const v = xc.values[r]; if (Number.isFinite(v)) { vals.push(v); rws.push(r); } }
             if (vals.length) {
-              const b = SM.report.niceBins(vals, null, xc);
-              const nb = Math.max(1, Math.round((b.end - b.start) / b.size));
-              histBins[xc.name] = { start: b.start, size: b.size, nb };
+              const b = niceBins(vals, null, xc), B = binsOf(b), nb = B.n;
+              histBins[xc.name] = { ...b, nb };
               const cnt = new Array(nb).fill(0), mem = Array.from({ length: nb }, () => []);
-              vals.forEach((v, q) => { const jj = clamp(Math.floor((v - b.start) / b.size + 1e-9), 0, nb - 1); cnt[jj]++; mem[jj].push(rws[q]); });
-              const tr = { type: 'bar', x: cnt.map((_, jj) => b.start + (jj + 0.5) * b.size), y: cnt, width: cnt.map(() => b.size), xaxis: xa, yaxis: ya, marker: { color: barColor(), line: { width: 0.4, color: SM.util.themeColors().surface } }, hovertemplate: `${esc(xc.name)}: %{x}<br>Count: %{y}<extra></extra>`, showlegend: false };
+              vals.forEach((v, q) => { const jj = B.of(v); cnt[jj]++; mem[jj].push(rws[q]); });
+              const tr = { type: 'bar', x: B.mids, y: cnt, width: cnt.map((_, jj) => B.wide(jj)), xaxis: xa, yaxis: ya, marker: { color: barColor(), line: { width: 0.4, color: SM.util.themeColors().surface } }, hovertext: cnt.map((_, jj) => `${esc(xc.name)}: ${asIn(xc, B.from(jj))} to ${asIn(xc, B.to(jj))}`), hovertemplate: '%{hovertext}<br>Count: %{y}<extra></extra>', showlegend: false };
               const ti = traces.push(tr) - 1;
               const oi = traces.push(overlayBar(tr)) - 1;
               links.push({ trace: ti, overlay: oi, kind: 'bar', rows: mem, len: cnt, horiz: false });
@@ -3637,7 +3731,7 @@
           res.fits.forEach((f, g) => {
             if (f.error) return;
             traces.push({ type: gl ? 'scattergl' : 'scatter', mode: 'lines', x: [...f.x, ...f.x.slice().reverse()], y: [...f.fit_upper, ...f.fit_lower.slice().reverse()], fill: 'toself', fillcolor: rgba(lineCol(g), 0.14), line: { width: 0 }, xaxis: p.c.xa, yaxis: p.c.ya, hoverinfo: 'skip', showlegend: false });
-            traces.push({ type: gl ? 'scattergl' : 'scatter', mode: 'lines', x: f.x, y: f.y, xaxis: p.c.xa, yaxis: p.c.ya, line: { color: lineCol(g), width: 1.6 }, hovertemplate: `${esc(p.yc.name)} = ${fmt(f.coef[0], { sig: 4 })} + ${fmt(f.coef[1], { sig: 4 })}·${esc(p.xc.name)}<br>R² ${fmt(f.r2, { sig: 3 })}<extra></extra>`, showlegend: false });
+            traces.push({ type: gl ? 'scattergl' : 'scatter', mode: 'lines', x: f.x, y: f.y, xaxis: p.c.xa, yaxis: p.c.ya, line: { color: lineCol(g), width: 1.6 }, hovertemplate: `${esc(equation(f, p.xc, p.yc).join(' '))}<br>R² ${fmt(f.r2, { sig: 3 })}<extra></extra>`, showlegend: false });
           });
         }
         if (npOn) {
@@ -3657,6 +3751,8 @@
         points: showPts, fit: fitOn, ellipses: ellOn, shaded: ctx.opt('shaded', false), coverage: ctx.opt('coverage', 0.95), nonpar: npOn, hist: histOn, bins: histBins, nrows: ctx.rows.length });
       ctx.container.append(el('div', { class: 'sm-graph-wide' }, ...[box, code].filter(Boolean)));
       if (ctx.rows.length && cells.every((c) => c.diag)) ctx.container.append(ctx.note('Choose two or more columns for pairs.'));
+      const said = fitOn ? daysNote(pairs.map((p) => p.xc), 'coefficients are per day') : '';
+      if (said) ctx.container.append(ctx.note(`Fit Line: ${said}`));
     },
   });
 
@@ -3733,20 +3829,21 @@
   const interpMenu = (ctx, sc) => ({ label: 'Interpolation', submenu: () => [['linear', 'Linear'], ['cubic', 'Cubic'], ['nearest', 'Nearest']].map(([v, l]) => ({ label: l, checked: ctx.opt('method', 'linear', sc) === v, action: () => ctx.set('method', v, sc) })) });
   const themeMenu = (ctx, sc) => ({ label: 'Color Theme', submenu: () => Object.entries(THEMES).map(([k, [l]]) => ({ label: l, checked: ctx.opt('theme', 'ramp', sc) === k, action: () => ctx.set('theme', k, sc) })) });
 
-  // (the contours of a column of times (column) at round times: every 15 minutes)
+  // (the contours of a column of times or dates (column) at round ones: every 15 minutes, every 7 days)
   function contourLevels(zmin, zmax, spec, column) {
     if (spec && spec.size > 0) return { start: spec.min ?? zmin, end: spec.max ?? zmax, size: spec.size };
-    const n = spec && spec.n > 0 ? spec.n : 10;
+    const n = spec && spec.n > 0 ? spec.n : 10, format = like(column).like;
     if (!(zmax > zmin)) return { start: zmin, end: zmin + 1, size: 1 };
-    const size = SM.util.isTime(column.format) ? SM.axis.clockStep(zmax - zmin, n) : niceStep((zmax - zmin) / n);
-    return { start: Math.ceil(zmin / size) * size, end: Math.floor(zmax / size) * size, size };
+    if (!format) { const size = niceStep((zmax - zmin) / n); return { start: Math.ceil(zmin / size) * size, end: Math.floor(zmax / size) * size, size }; }
+    const size = SM.axis.evenStep(format, zmin, zmax, n), start = SM.axis.evenStart(format, zmin, size);
+    return { start, end: start + Math.floor((zmax - start) / size + 1e-9) * size, size };
   }
 
   const XY_LAUNCH = (lead) => ({
     lead,
     roles: [
       { key: 'y', label: 'Y', min: 1, numeric: true, types: ['continuous'], hint: 'required: the values (one graph each)', help: 'The values to draw over the plane of the two X columns; each Y column gets a graph of its own.' },
-      { key: 'x', label: 'X', min: 2, max: 2, numeric: true, types: ['continuous'], hint: 'required: two coordinates', help: 'Exactly two continuous columns, the coordinates of each row: the first across, the second up. Rows at the same pair of X values are averaged, and the values between the rows are interpolated on their Delaunay triangulation; outside the rows\' hull there are none.' },
+      { key: 'x', label: 'X', min: 2, max: 2, numeric: true, types: ['continuous'], hint: 'required: two coordinates', help: 'Exactly two continuous columns, the coordinates of each row: the first across, the second up. Rows at the same pair of X values are averaged, and the values between the rows are interpolated on their Delaunay triangulation; outside the rows\' hull there are none. Each column is taken over its own range, so that the units of the two make no difference.' },
       { key: 'by', label: 'By', hint: 'optional', help: 'A separate graph for each level of the By columns.' },
     ],
   });
@@ -3780,7 +3877,7 @@
         const o = (k, d) => ctx.opt(k, d, sc);
         const ob = ctx.outline(`Contour Plot for ${yc.name}`, { key: `c:${yc.id}`, menu: () => [
           ctx.check('Show Data Points', 'points', sc, true), ctx.check('Fill Areas', 'fill', sc, false), ctx.check('Label Contours', 'labels', sc, false), ...markerMenu(ctx),
-          { label: 'Specify Contours…', action: async () => { const cur = o('levels', {}); const v = await SM.ui.form({ title: `Specify Contours: ${yc.name}`, lead: 'Either the number of contours, or the step (with an optional first and last level). Empty: automatic.', fields: [{ key: 'n', label: 'Number of contours', type: 'number', value: cur.n ?? null, help: 'About how many contours: the step between them is the round number at or just above the range of Y divided by this (10 when empty). Not used when a Step is given.' }, { key: 'size', label: 'Step', type: 'number', column: yc, value: cur.size ?? null, help: 'The distance between two contour levels, in the units of Y; it takes the place of the number of contours.' }, { key: 'min', label: 'First level', type: 'number', column: yc, value: cur.min ?? null, help: 'With a Step: the lowest contour level (empty: the lowest interpolated value).' }, { key: 'max', label: 'Last level', type: 'number', column: yc, value: cur.max ?? null, help: 'With a Step: the highest contour level (empty: the highest interpolated value).' }] }); if (v) ctx.set('levels', v, sc); } },
+          { label: 'Specify Contours…', action: async () => { const cur = o('levels', {}); const v = await SM.ui.form({ title: `Specify Contours: ${yc.name}`, lead: 'Either the number of contours, or the step (with an optional first and last level). Empty: automatic.', fields: [{ key: 'n', label: 'Number of contours', type: 'number', value: cur.n ?? null, help: 'About how many contours: the step between them is the round number at or just above the range of Y divided by this (10 when empty). Not used when a Step is given.' }, { key: 'size', label: 'Step', type: 'number', column: yc, apart: true, value: cur.size ?? null, help: 'The distance between two contour levels, in the units of Y; it takes the place of the number of contours.' }, { key: 'min', label: 'First level', type: 'number', column: yc, value: cur.min ?? null, help: 'With a Step: the lowest contour level (empty: the lowest interpolated value).' }, { key: 'max', label: 'Last level', type: 'number', column: yc, value: cur.max ?? null, help: 'With a Step: the highest contour level (empty: the highest interpolated value).' }] }); if (v) ctx.set('levels', v, sc); } },
           interpMenu(ctx, sc), themeMenu(ctx, sc),
         ] });
         const res = await ctx.call('graph.interp', { x: xa.name, y: xb.name, z: yc.name, method: o('method', 'linear'), grid: 70 });
@@ -3796,7 +3893,7 @@
         const w = Math.min(640, availWidth(ctx)), h = Math.round(w * 0.78);
         const box = ctx.plot(traces, { xaxis: { title: { text: esc(xa.name) }, zeroline: false }, yaxis: { title: { text: esc(xb.name) }, zeroline: false }, margin: { l: 60, r: 10, t: 10, b: 46 } }, { width: w, height: h, title: `Contour plot of ${yc.name}`, plotMenu: () => markerMenu(ctx) });
         const code = await graphCode(ctx, 'contour', { size: [w, h], x: xa.name, y: xb.name, z: yc.name, method: o('method', 'linear'), grid: 70, levels: { start: lv.start, end: lv.end, size: lv.size }, fill, labels: !!o('labels', false), theme: o('theme', 'ramp'), points: !!o('points', true), marker: markerOpt(ctx) });
-        ob.add(...[box, code].filter(Boolean), ctx.note(`${res.n} points (${res.points} distinct positions), ${res.method} interpolation on a 70 × 70 grid; ${fill ? 'filled bands' : 'lines'} every ${asIn(yc, lv.size)}.`));
+        ob.add(...[box, code].filter(Boolean), ctx.note(`${res.n} points (${res.points} distinct positions), ${res.method} interpolation on a 70 × 70 grid; ${fill ? 'filled bands' : 'lines'} every ${asApart(yc, lv.size)}.`));
       }
     },
   });
@@ -3809,7 +3906,7 @@
         lead: 'The values of Y over two X columns as a surface to turn with the mouse, interpolated between the points (scipy.interpolate.griddata), with the data points as a cloud; a click on a point selects its row.',
         sections: [{ heading: 'The red triangle', choices: [
           ['Show Data Points', 'The rows as points around the surface, linked to the table. On by default.'],
-          ['Show Contours', 'Contour lines of the surface, drawn on it and projected below it.'],
+          ['Show Contours', 'Contour lines of the surface at about ten round levels, drawn on it and projected below it; a note says how far apart they are.'],
           ['Interpolation', '**Linear** (the default): a plane over each triangle of the Delaunay triangulation of the rows; **Cubic**: a smooth surface through them (Clough–Tocher); **Nearest**: the value of the nearest row, beyond the hull too.'],
           ['Color Theme', 'The colour scale of the surface: Blue to Gray to Red (the default), Viridis, Blues or Spectral.'],
           ['Grid Size…', 'How many grid points the surface has along each X (default 40).'],
@@ -3834,12 +3931,20 @@
         ] });
         const res = await ctx.call('graph.interp', { x: xa.name, y: xb.name, z: yc.name, method: o('method', 'linear'), grid: o('grid', 40) });
         if (res.error) { ob.add(ctx.warn(`${yc.name}: ${res.error}`)); continue; }
-        const traces = [{ type: 'surface', x: res.x, y: res.y, z: res.z, colorscale: THEMES[o('theme', 'ramp')][1], opacity: 0.92, colorbar: { title: { text: esc(yc.name), side: 'right' }, thickness: 12, len: 0.7, outlinewidth: 0 },
-          contours: o('contours', false) ? { z: { show: true, usecolormap: true, project: { z: true } } } : {}, hovertemplate: `${esc(xa.name)} %{x}<br>${esc(xb.name)} %{y}<br>${esc(yc.name)} %{z:.4g}<extra></extra>` }];
+        const rows = ctx.rows.filter((r) => [xa, xb, yc].every((c) => Number.isFinite(c.values[r])));
+        const Z = rows.map((r) => yc.values[r]);
+        /* The colours and the vertical axis go over the values and the
+           surface, whether the points are drawn or not. (They have to agree:
+           Plotly shifts the colours of the contours by the height of the
+           surface's middle where the colours' range is not the scene's.) */
+        const lo = Z.reduce((a, v) => Math.min(a, v), res.zmin ?? Infinity), hi = Z.reduce((a, v) => Math.max(a, v), res.zmax ?? -Infinity);
+        const lv = o('contours', false) ? contourLevels(res.zmin, res.zmax, null, yc) : null;
+        const traces = [{ type: 'surface', x: res.x, y: res.y, z: res.z, cmin: lo, cmax: hi, colorscale: THEMES[o('theme', 'ramp')][1], opacity: 0.92, colorbar: { title: { text: esc(yc.name), side: 'right' }, thickness: 12, len: 0.7, outlinewidth: 0 },
+          contours: lv ? { z: { show: true, usecolormap: true, project: { z: true }, start: lv.start, end: lv.end + lv.size / 2, size: lv.size } } : {}, hovertemplate: `${esc(xa.name)} %{x}<br>${esc(xb.name)} %{y}<br>${esc(yc.name)} %{z:.4g}<extra></extra>` }];
         const specs = [];
-        if (o('points', true)) {
-          const rows = ctx.rows.filter((r) => [xa, xb, yc].every((c) => Number.isFinite(c.values[r])));
-          const X = rows.map((r) => xa.values[r]), Y = rows.map((r) => xb.values[r]), Z = rows.map((r) => yc.values[r]);
+        if (!o('points', true)) traces.push({ type: 'scatter3d', mode: 'markers', x: [res.x[0], res.x[0]], y: [res.y[0], res.y[0]], z: [lo, hi], marker: { size: 1, opacity: 0 }, hoverinfo: 'skip', showlegend: false });
+        else {
+          const X = rows.map((r) => xa.values[r]), Y = rows.map((r) => xb.values[r]);
           const base = dark() ? '#f0e6dc' : '#2b221b';
           const ms = markerSizeOf(markerOpt(ctx), 3);
           traces.push({ type: 'scatter3d', mode: 'markers', x: X, y: Y, z: Z, rows, marker: { size: ms, color: base, opacity: markerAlphaOf(markerOpt(ctx), 1) }, hovertext: rows.map((r) => rowHover(ctx.table, r, [xa, xb, yc])), hovertemplate: '%{hovertext}<extra></extra>', showlegend: false });
@@ -3848,8 +3953,8 @@
         const w = Math.min(760, availWidth(ctx)), h = Math.round(Math.min(640, w * 0.82));
         const box = ctx.plot(traces, { scene: scene3d([xa.name, xb.name, yc.name]), margin: { l: 0, r: 0, t: 6, b: 0 }, xaxis: { visible: false }, yaxis: { visible: false } }, { width: w, height: h, title: `Surface of ${yc.name}` });
         if (specs.length) pointStates(box, specs);
-        const code = await graphCode(ctx, 'surface', { size: [w, h], x: xa.name, y: xb.name, z: yc.name, method: o('method', 'linear'), grid: o('grid', 40), contours: !!o('contours', false), theme: o('theme', 'ramp'), points: !!o('points', true), marker: markerOpt(ctx) });
-        ob.add(...[box, code].filter(Boolean), ctx.note(`${res.n} points, ${res.method} interpolation on a ${o('grid', 40)} × ${o('grid', 40)} grid; outside the points' hull the surface is missing.`));
+        const code = await graphCode(ctx, 'surface', { size: [w, h], x: xa.name, y: xb.name, z: yc.name, method: o('method', 'linear'), grid: o('grid', 40), contours: !!lv, levels: lv, theme: o('theme', 'ramp'), points: !!o('points', true), marker: markerOpt(ctx) });
+        ob.add(...[box, code].filter(Boolean), ctx.note(`${res.n} points, ${res.method} interpolation on a ${o('grid', 40)} × ${o('grid', 40)} grid; outside the points' hull the surface is missing.${lv ? ` Contours every ${asApart(yc, lv.size)}.` : ''}`));
       }
     },
   });
@@ -3954,7 +4059,7 @@
             for (const r of rs) { const v = C.col.values[r]; if (Number.isFinite(v)) { cs += W(r) * v; cw += W(r); } }
             col[i] = cw && C.range ? SM.util.ramp(C.range[1] > C.range[0] ? (cs / cw - C.range[0]) / (C.range[1] - C.range[0]) : 0.5) : pointColor();
           }
-          hov[i] = `${esc(labels[i])}${tv != null ? `<br>${esc(T.name)}: ${esc(cellText(T, tv))}` : ''}<br>${esc(X.name)}: ${asIn(X, x[i], { sig: 5 })}<br>${esc(Y.name)}: ${asIn(Y, y[i], { sig: 5 })}<br>${Z ? `${esc(Z.name)} (sum)` : 'N'}: ${asIn(Z, s[i], { sig: 5 })}<br>rows: ${rs.length}`;
+          hov[i] = `${esc(labels[i])}${tv != null ? `<br>${esc(T.name)}: ${esc(cellText(T, tv))}` : ''}<br>${esc(X.name)}: ${asIn(X, x[i], { sig: 5 })}<br>${esc(Y.name)}: ${asIn(Y, y[i], { sig: 5 })}<br>${Z && rs.length === 1 && isDate(Z) ? `${esc(Z.name)}: ${asIn(Z, s[i])}` : `${Z ? `${esc(Z.name)} (sum)` : 'N'}: ${statText(Z, 'sum', s[i], { sig: 5 })}`}<br>rows: ${rs.length}`;
         }
         return { name: String(f), label: tv == null ? '' : cellText(T, tv), x, y, s, col, hov };
       });
@@ -3968,8 +4073,9 @@
         marker: { size: f0.s, sizemode: 'area', sizeref, sizemin: 2, color: f0.col, opacity: markerAlphaOf(markerOpt(ctx), 0.72), line: { width: labels.map(() => 0.6), color: labels.map(() => rgba(SM.util.themeColors().text, 0.5)) } },
         hovertext: f0.hov, hovertemplate: '%{hovertext}<extra></extra>', showlegend: false };
       const exX = extent(rows.map((r) => X.values[r])), exY = extent(rows.map((r) => Y.values[r]));
-      const pad = (ex) => (ex ? [ex[0] - 0.08 * (ex[1] - ex[0] || 1), ex[1] + 0.08 * (ex[1] - ex[0] || 1)] : undefined);
-      const layout = { xaxis: { title: { text: esc(X.name) }, range: pad(exX), zeroline: false }, yaxis: { title: { text: esc(Y.name) }, range: pad(exY), zeroline: false }, margin: { l: 60, r: 12, t: 10, b: frames.length > 1 ? 120 : 46 }, showlegend: !!(C && C.cat), legend: C && C.cat ? { title: { text: esc(C.col.name) } } : undefined };
+      // (a single date with a day on either side, or an hour, and a single time with a minute)
+      const pad = (ex, c) => { const d = !ex ? 0 : 0.08 * (ex[1] - ex[0]) || (isDate(c) ? gapOf(c) : isTimeCol(c) ? 60 : 0.08); return ex ? [ex[0] - d, ex[1] + d] : undefined; };
+      const layout = { xaxis: { title: { text: esc(X.name) }, range: pad(exX, X), zeroline: false }, yaxis: { title: { text: esc(Y.name) }, range: pad(exY, Y), zeroline: false }, margin: { l: 60, r: 12, t: 10, b: frames.length > 1 ? 120 : 46 }, showlegend: !!(C && C.cat), legend: C && C.cat ? { title: { text: esc(C.col.name) } } : undefined };
       if (frames.length > 1) {
         layout.sliders = [{ active: 0, x: 0.2, len: 0.8, y: 0, yanchor: 'top', pad: { t: 50 }, currentvalue: { prefix: `${esc(T.name)}: `, font: { size: 12 } },
           steps: frames.map((fr) => ({ label: esc(fr.label), method: 'animate', args: [[fr.name], { mode: 'immediate', frame: { duration: 300, redraw: false }, transition: { duration: 250 } }] })) }];
@@ -4011,7 +4117,7 @@
       const lab0 = t.labelColumn();
       const code = await graphCode(ctx, 'bubble', { size: [w, h], x: X.name, y: Y.name, ids: IDs.map((c) => c.name), time: T ? T.name : null, allTimes: !!(T && ctx.opt('allTimes', false)),
         time0: times[0], time0_label: T && times[0] != null ? cellText(T, times[0]) : null, times: T && times[0] != null ? times : [], sizes: Z ? Z.name : null, freq: F ? F.name : null,
-        color: colorSpec(C), label: !!lab, label_col: lab0 ? lab0.name : null, scale: ctx.opt('scale', 1) || 1, xrange: pad(exX) || null, yrange: pad(exY) || null, marker: markerOpt(ctx) });
+        color: colorSpec(C), label: !!lab, label_col: lab0 ? lab0.name : null, scale: ctx.opt('scale', 1) || 1, xrange: pad(exX, X) || null, yrange: pad(exY, Y) || null, marker: markerOpt(ctx) });
       ctx.container.append(...[box, code, ctx.note(`${nItems} bubble${nItems === 1 ? '' : 's'}${IDs.length ? ` (one per ${IDs.map((c) => c.name).join(' × ')})` : ' (one per row)'} at the mean ${X.name} and ${Y.name}${F ? ` weighted by ${F.name}` : ''}; area proportional to ${Z ? `the sum of ${Z.name}` : 'the count of rows'}${frames.length > 1 ? `; ${frames.length} times of ${T.name}` : ''}.`)].filter(Boolean));
     },
   });
@@ -4075,10 +4181,12 @@
         const sd = Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, v.length - 1)) || 1;
         return { lo: ex[0], hi: ex[1], m, sd };
       });
+      // An axis turned upside down: about 0, and one of dates, which have none, about the middle of what all of them span.
+      const mirror = scale === 'uniform' && !center && cols.every(isDate) && rev.size > 0, ends = mirror ? Math.min(...stats.map((s) => s.lo)) + Math.max(...stats.map((s) => s.hi)) : 0;
       const val = (j, r) => {
         const s = stats[j], v = cols[j].values[r];
         let u = scale === 'std' ? (v - s.m) / s.sd : scale === 'uniform' ? (center ? v - s.m : v) : (s.hi > s.lo ? (v - s.lo) / (s.hi - s.lo) : 0.5);
-        if (rev.has(cols[j].id)) u = scale === 'range' ? 1 - u : -u;
+        if (rev.has(cols[j].id)) u = scale === 'range' ? 1 - u : ends - u;
         return u;
       };
       const G = colorer(t, ctx.role('x'), rows);
@@ -4113,11 +4221,11 @@
       const layout = { xaxis: { range: [-0.25, k - 0.75], showticklabels: false, showgrid: false, zeroline: false, showline: false, ticks: '' },
         yaxis: scale === 'range' ? { range: [-0.04, 1.04], showticklabels: false, showgrid: false, zeroline: false, showline: false, ticks: '' } : { title: { text: scale === 'std' ? 'Standardized value' : center ? 'Value − mean' : 'Value' }, zeroline: scale !== 'range' },
         shapes, annotations, margin: { l: scale === 'range' ? 20 : 60, r: G ? 120 : 20, t: 24, b: 46 }, showlegend: !!G, legend: G ? { title: { text: esc(G.col.name) } } : undefined };
-      const box = ctx.plot(traces, layout, { width: w, height: h, title: 'Parallel Plot', clocks: { yaxis: scale === 'uniform' && clockFor(cols) } });
+      const box = ctx.plot(traces, layout, { width: w, height: h, title: 'Parallel Plot', clocks: { yaxis: scale === 'uniform' && (center ? apartFor(cols) : clockFor(cols)) } });
       // The lines are the core's (a row per vertex); the overlay redraws the selected rows' lines.
       link(box, [{ trace: -1, overlay: oi, kind: 'path', rows: [], paths, list: rows }]);
       const code = await graphCode(ctx, 'parallel', { size: [w, h], ys: cols.map((c) => c.name), group: colorSpec(G), scale, center, reverse: cols.filter((c) => rev.has(c.id)).map((c) => c.name), nrows: rows.length });
-      ctx.container.append(...[box, code].filter(Boolean), ctx.note(`${rows.length} rows with every value${rows.length < ctx.rows.length ? ` (${ctx.rows.length - rows.length} with a missing value left out)` : ''}. ${scale === 'range' ? 'Each axis runs from its column\'s minimum (bottom) to its maximum (top).' : scale === 'std' ? 'Values standardized: (value − mean)/std dev.' : 'All columns on one scale.'} Drag a rectangle over an axis to select the rows through it.`));
+      ctx.container.append(...[box, code].filter(Boolean), ctx.note(`${rows.length} rows with every value${rows.length < ctx.rows.length ? ` (${ctx.rows.length - rows.length} with a missing value left out)` : ''}. ${scale === 'range' ? 'Each axis runs from its column\'s minimum (bottom) to its maximum (top).' : scale === 'std' ? 'Values standardized: (value − mean)/std dev.' : 'All columns on one scale.'}${mirror ? ' An axis marked ↓ runs the other way over the same range of dates, the latest at the bottom: the scale on the left is not its own.' : ''} Drag a rectangle over an axis to select the rows through it.`));
     },
   });
 
@@ -4157,7 +4265,7 @@
       const rows = ctx.rows;
       const n = rows.length;
       const uni = ctx.opt('uniform', false), center = ctx.opt('center', false);
-      const cont = cols.filter((c) => !isCat(c));
+      const cont = cols.filter((c) => !isCat(c)), dated = center && cont.some(isDate);      // (dates have no zero to centre at)
       let glo = Infinity, ghi = -Infinity;
       for (const c of cont) for (const r of rows) { const v = c.values[r]; if (Number.isFinite(v)) { if (v < glo) glo = v; if (v > ghi) ghi = v; } }
       const yIdx = rows.map((_, i) => i);
@@ -4181,9 +4289,9 @@
           if (uni) {
             z = rows.map((r) => [Number.isFinite(c.values[r]) ? c.values[r] : null]);
             zmin = glo; zmax = ghi;
-            if (center) { const a = Math.max(Math.abs(glo), Math.abs(ghi)); zmin = -a; zmax = a; }
+            if (center && !dated) { const a = Math.max(Math.abs(glo), Math.abs(ghi)); zmin = -a; zmax = a; }
           } else {
-            z = rows.map((r) => [Number.isFinite(c.values[r]) ? (c.values[r] - (center ? 0 : m)) / sd : null]);
+            z = rows.map((r) => [Number.isFinite(c.values[r]) ? (c.values[r] - (center && !isDate(c) ? 0 : m)) / sd : null]);
             zmin = -3; zmax = 3;
           }
           cs = RAMP;
@@ -4214,7 +4322,7 @@
       for (const c of cols) if (isCat(c)) cats[c.name] = levelsAmong(t, c, rows);
       const code = await graphCode(ctx, 'cell', { size: [w, h], ys: cols.map((c) => c.name), cats, uniform: uni, center, legend: ctx.opt('legend', true), nrows: n,
         labels: showLabels ? rows.map((r) => (lab && !isMissing(lab.values[r]) ? cellText(lab, lab.values[r]) : String(r + 1))) : null });
-      ctx.container.append(...[box, code].filter(Boolean), ctx.note(`${n} rows in table order. ${uni ? 'Continuous columns on one scale.' : `Continuous columns standardized${center ? ' about zero' : ''}, colours from −3 to 3 standard deviations.`} Categorical columns take a colour per level; missing values are left blank.`));
+      ctx.container.append(...[box, code].filter(Boolean), ctx.note(`${n} rows in table order. ${uni ? 'Continuous columns on one scale.' : `Continuous columns standardized${center ? ' about zero' : ''}, colours from −3 to 3 standard deviations.`}${dated ? ` Dates have no zero, so ${uni ? 'the scale is not centred there' : 'their columns are standardized about the mean'}.` : ''} Categorical columns take a colour per level; missing values are left blank.`));
     },
   });
 
@@ -4400,7 +4508,7 @@
     const idName = long ? ctx.name('id') : null;
     const xTitle = long ? (xc ? xc.name : `the order of each ${idName}'s rows`) : (fb.source === 'names' ? 'X (from the Y column names)' : 'Y column');
     const yTitle = long ? ctx.name('yl') : 'Y';
-    const xText = (v) => (xc && isDate(xc) ? cellText(xc, v) : (!long && fb.source === 'order' ? fb.names[Math.round(v) - 1] : asIn(xc, v, { sig: 6 })));
+    const xText = (v) => (!long && fb.source === 'order' ? fb.names[Math.round(v) - 1] : asIn(xc, v, { sig: 6 }));
     const clocks = { xaxis: clockFor(xc ? [xc] : []), yaxis: clockFor(ctx.roles(long ? 'yl' : 'y')) };
     return { n: fb.curves.length, p, x, dx: along(x), Y: fb.curves, clocks, paths: fb.curves.map(along), rows: fb.rows, labels, long, idCol, xc, idName, xTitle, yTitle, xText,
       idHead: idCol ? idCol.name : 'Row', source: fb.source, names: fb.names };
@@ -4476,7 +4584,6 @@
   function fdLayout(F, w, { legend = true, entries = 0 } = {}) {
     const bottom = w < 620;
     const ax = { title: { text: esc(F.xTitle) }, zeroline: false };
-    if (F.xc && isDate(F.xc)) ax.type = 'date';
     if (!F.long && F.source === 'order' && F.p <= 30) { ax.tickmode = 'array'; ax.tickvals = F.x; ax.ticktext = F.names.map(esc); }
     const under = legend && bottom ? 19 * (w < 460 ? entries : Math.ceil(entries / 2)) + 16 : 0;
     return {
@@ -4504,8 +4611,7 @@
     const base = { ...fdPayload(ctx) };
     delete base.by;   // a By group's rows come with the report (its where)
     const wideTicks = !F.long && F.source === 'order' && F.p <= 30 ? F.names : null;
-    return { view, ...base, label_col: !F.long && F.idCol ? F.idCol.name : null, xtitle: F.xTitle, ytitle: F.yTitle, ticks: wideTicks,
-      date_x: !!(F.xc && isDate(F.xc)), ...extra };
+    return { view, ...base, label_col: !F.long && F.idCol ? F.idCol.name : null, xtitle: F.xTitle, ytitle: F.yTitle, ticks: wideTicks, ...extra };
   }
 
   /* Where a curve passes the fences: runs of X above and below. */
@@ -4968,7 +5074,7 @@
         const parent = sets.length > 1 ? ctx.outline(set[0].name, { key: `chart:${set[0].id}` }) : null;
         const host = parent ? parent.body : ctx.container;
         if (fig.empty) { host.append(ctx.note('Nothing to chart.')); continue; }
-        const box = ctx.plot(fig.traces, fig.layout, { width: fig.width, height: fig.height, title: `${ELEMENT[element.type].label} chart`, clocks: fig.clocks });
+        const box = ctx.plot(fig.traces, fig.layout, { width: fig.width, height: fig.height, title: `${ELEMENT[element.type].label} chart`, clocks: fig.clocks, ticksInCode: true });
         link(box, fig.links);
         // the Python that draws the chart, right under it (Graph Maker's code, from the chart's plan)
         const code = fig.plan ? await graphCode(ctx, 'builder', fig.plan) : null;
@@ -4989,7 +5095,7 @@
           ['Overlay Y\'s', 'On (the default): every Y column in one graph; off: each on its own axis, stacked, sharing X.'],
           ['Sort X', 'On (the default): the points are joined in the order of X; off: in the table\'s row order.'],
           ['Connect Thru Missing', 'A line goes on across a row whose Y is missing; off, it breaks there.'],
-          ['Y Options', 'For each Y column: **Left Scale** or **Right Scale** (the axis on the right, with Overlay Y\'s), **Show Points**, **Connect Points** (the line), **Needle** (a line from 0 to each point) and **Step** (a step from each point to the next).'],
+          ['Y Options', 'For each Y column: **Left Scale** or **Right Scale** (the axis on the right, with Overlay Y\'s), **Show Points**, **Connect Points** (the line), **Needle** (a line from 0 to each point; for dates, which have no zero, from the foot of the axis) and **Step** (a step from each point to the next).'],
           ...MARKER_HELP.map(([k, v]) => [k, `Of the points (not the lines). ${v}`]),
         ] }],
         more: { label: 'Overlay Plot', id: 'help-p-overlay' },
@@ -5033,6 +5139,12 @@
       const n = ys.length;
       const layout = { margin: { l: 60, r: 60, t: 10, b: 46 }, showlegend: n > 1 || !!G, legend: { x: 1.08, y: 1 } };
       let anyRight = false;
+      // Where a needle stands: at 0, and on an axis of dates at its foot, a little under the first of them.
+      const footOf = ys.map((c) => {
+        const side = (q) => ctx.opt('right', false, q.id) === true, on = overlayY ? ys.filter((q) => side(q) === side(c)) : [c];
+        const ex = on.every(isDate) ? extent(on.map((q) => extent(ctx.rows.filter((r) => Number.isFinite(xOf(r))).map((r) => q.values[r]))).flatMap((e) => e || [])) : null;
+        return ex ? Math.floor(ex[0] - 0.05 * (ex[1] - ex[0] || 20 * gapOf(c))) : 0;
+      });
       ys.forEach((c, i) => {
         const sc = c.id;
         const right = overlayY && ctx.opt('right', false, sc) === true;
@@ -5052,7 +5164,7 @@
             name: esc(G ? `${c.name}, ${G.labels[g]}` : c.name), hovertext: rs.map((r) => rowHover(t, r, [X, c, G ? G.col : null])), hovertemplate: '%{hovertext}<extra></extra>' });
           if (ctx.opt('needle', false, sc)) {
             const nx = [], ny = [];
-            rs.forEach((r, k) => { if (yv[k] != null) { nx.push(xOf(r), xOf(r), null); ny.push(0, yv[k], null); } });
+            rs.forEach((r, k) => { if (yv[k] != null) { nx.push(xOf(r), xOf(r), null); ny.push(footOf[i], yv[k], null); } });
             traces.push({ type: 'scatter', mode: 'lines', x: nx, y: ny, xaxis: xa, yaxis: ya, line: { color: rgba(color, 0.6), width: 1 }, hoverinfo: 'skip', showlegend: false });
           }
         });
@@ -5069,6 +5181,9 @@
         layout.yaxis = { title: { text: esc(left.map((c) => c.name).join(', ')) } };
         if (anyRight) layout.yaxis2 = { overlaying: 'y', side: 'right', title: { text: esc(right.map((c) => c.name).join(', ')) }, showgrid: false, zeroline: false };
       }
+      ys.forEach((c, i) => {
+        if (footOf[i] && ctx.opt('needle', false, c.id)) layout[overlayY ? (ctx.opt('right', false, c.id) === true ? 'yaxis2' : 'yaxis') : i === 0 ? 'yaxis' : `yaxis${i + 1}`].autorangeoptions = { minallowed: footOf[i] };
+      });
       const w = Math.min(760, availWidth(ctx)), h = overlayY ? Math.round(w * 0.6) : clamp(160 * n + 60, 260, 900);
       const clocks = { xaxis: clockFor(X ? [X] : []) };
       if (overlayY) for (const side of [false, true]) clocks[side ? 'yaxis2' : 'yaxis'] = clockFor(ys.filter((c) => (ctx.opt('right', false, c.id) === true) === side));
@@ -5076,7 +5191,7 @@
       const axisCode = (name) => (overlayY ? ({ xaxis: 'ax', yaxis: 'ax', yaxis2: anyRight ? 'ax2' : null }[name] || null) : `axes[${(name.length > 5 ? Number(name.slice(5)) : 1) - 1}, 0]`);
       const box = ctx.plot(traces, layout, { width: w, height: h, title: 'Overlay Plot', plotMenu: () => markerMenu(ctx), axisCode, clocks });
       const code = await graphCode(ctx, 'overlay', { size: [w, h], x: X ? X.name : null, group: colorSpec(G), overlayY, sortX, thru, marker: markerOpt(ctx),
-        ys: ys.map((c) => ({ col: c.name, right: overlayY && ctx.opt('right', false, c.id) === true, points: ctx.opt('points', true, c.id), connect: ctx.opt('connect', true, c.id), needle: ctx.opt('needle', false, c.id), step: ctx.opt('step', false, c.id) })) });
+        ys: ys.map((c, i) => ({ col: c.name, right: overlayY && ctx.opt('right', false, c.id) === true, points: ctx.opt('points', true, c.id), connect: ctx.opt('connect', true, c.id), needle: ctx.opt('needle', false, c.id), foot: footOf[i], step: ctx.opt('step', false, c.id) })) });
       ctx.container.append(...[box, code, ctx.note(`${ys.map((c) => c.name).join(', ')} against ${X ? X.name : 'the row order'}${sortX ? ', connected in the order of X' : ', connected in row order'}.`)].filter(Boolean));
     },
   });

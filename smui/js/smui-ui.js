@@ -14,7 +14,7 @@
 (function (root) {
   'use strict';
   const SM = root.SM || (root.SM = {});
-  const { el } = SM.util;
+  const { el, fmt } = SM.util;
 
   let openMenus = [];
   // The item chosen last: its labels down from the menu's (opts.path: an
@@ -305,16 +305,26 @@
      step, min, max, placeholder, full, hint, help, helpLabel, column }].
      Resolves to { key: value } or null. A number with a column (or a
      function that gives one from the values chosen so far) is one in its
-     units, written and read as a cell of it: a time in a column of times.
+     units, written and read as a cell of it: a time in a column of times, a
+     date in one of dates. With apart: true it is a length of time in such a
+     column, of dates a number of days, or a text such as 6 h, and with
+     apart: 'step' the width of a bin, which may be '1 month' (SM.dates).
      The dialog's (i) shows its info topic and, after it, what each field is
      for (its help, or its hint), under helpLabel when the label is one of
      many alike ('Y1: Goal'); an explanation is given once. */
   function form({ title, lead, fields, okLabel = 'OK', info = null, validate = null }) {
     const chosen = Object.fromEntries(fields.map((f) => [f.key, f.value]));
-    // the column of times whose units a field has, or null
+    // How a field in the units of a column of times or dates is written and read: { text(v), read(t), hint, not, unit }; null for a plain number.
     const timed = (f, v = chosen) => {
       const c = f.type !== 'number' ? null : typeof f.column === 'function' ? f.column(v) : f.column;
-      return c && c.isNumeric && SM.util.isTime(c.format) ? c : null;
+      const time = c && c.isNumeric && SM.util.isTime(c.format), date = c && c.isNumeric && SM.util.isDate(c.format);
+      if (!time && !date) return null;
+      if (time || !f.apart) return { text: (x) => SM.grid.editText(c, x), read: (t) => SM.grid.typedValue(c, t), hint: time ? 'hh:mm' : 'yyyy-mm-dd', not: SM.grid.notValue(c), unit: '' };
+      const { unit } = SM.dates.spanOf(c), [size, , many] = SM.util.SPAN_UNITS[unit], step = f.apart === 'step', plain = (x) => fmt(+(x / size).toPrecision(12), { sig: 12 }).replace('−', '-');
+      return {
+        text: (x) => (step && SM.dates.monthsIn(x) ? SM.dates.stepText(x) : plain(x)), read: (t) => (step ? SM.dates.readStep(t, unit) : SM.dates.readSpan(t, unit)), hint: many, unit: `, in ${many}`,
+        not: `not a length of time (a number of ${many}, or a text such as ${step ? '6 h, 7 days or 1 month' : '6 h or 7 days'})`,
+      };
     };
     const seen = new Set();
     const described = [];
@@ -334,7 +344,7 @@
     }
     return new Promise((resolve) => {
       const inputs = {};
-      const grid = el('div', { class: 'sm-form' });
+      const grid = el('div', { class: 'sm-form sm-asks' });
       for (const f of fields) {
         let input;
         if (f.type === 'select') {
@@ -349,11 +359,11 @@
           input = el('textarea', { id: SM.util.uid('f'), placeholder: f.placeholder || null });
           input.value = f.value == null ? '' : String(f.value);
         } else {
-          input = el('input', { type: f.type === 'number' ? 'text' : 'text', inputmode: f.type === 'number' && !timed(f) ? 'decimal' : null, id: SM.util.uid('f'), placeholder: f.placeholder || (timed(f) ? 'hh:mm' : null) });
-          input.value = f.value == null ? '' : timed(f) ? SM.grid.editText(timed(f), f.value) : String(f.value);
+          input = el('input', { type: f.type === 'number' ? 'text' : 'text', inputmode: f.type === 'number' && !timed(f) ? 'decimal' : null, id: SM.util.uid('f'), placeholder: f.placeholder || (timed(f) ? timed(f).hint : null) });
+          input.value = f.value == null ? '' : timed(f) ? timed(f).text(f.value) : String(f.value);
         }
         inputs[f.key] = input;
-        const label = el('label', { for: input.id, text: f.label });
+        const label = el('label', { for: input.id, text: `${f.label}${timed(f) ? timed(f).unit : ''}` });
         if (f.full || f.type === 'textarea') { grid.append(el('div', { class: 'full' }, label), el('div', { class: 'full' }, input)); }
         else grid.append(label, input);
         if (f.hint) grid.append(el('div', { class: 'full sm-dialog-lead', text: f.hint }));
@@ -365,19 +375,24 @@
         for (const f of fields) {
           const i = inputs[f.key];
           if (f.type === 'check') out[f.key] = i.checked;
-          else if (f.type === 'number') { const t = i.value.trim().replace(',', '.'), c = timed(f, out); out[f.key] = t === '' ? null : c ? SM.grid.typedValue(c, t) : Number(t); }
+          else if (f.type === 'number') { const t = i.value.trim().replace(',', '.'), as = timed(f, out); out[f.key] = t === '' ? null : as ? as.read(t) : Number(t); }
           else out[f.key] = i.value;
         }
         return out;
       };
+      // (a date needs more room than a number)
+      const roomFor = (v) => grid.classList.toggle('has-dates', fields.some((f) => { const as = timed(f, v); return !!as && as.hint === 'yyyy-mm-dd'; }));
+      roomFor();
       // a number whose column another field chooses: the keys and the example of the column chosen now
       const moving = fields.filter((f) => f.type === 'number' && typeof f.column === 'function');
       if (moving.length) grid.addEventListener('change', () => {
         const v = read();
+        roomFor(v);
         for (const f of moving) {
-          const c = timed(f, v), i = inputs[f.key];
-          if (c) i.removeAttribute('inputmode'); else i.setAttribute('inputmode', 'decimal');
-          i.placeholder = f.placeholder || (c ? 'hh:mm' : '');
+          const as = timed(f, v), i = inputs[f.key], label = grid.querySelector(`label[for="${i.id}"]`);
+          if (as) i.removeAttribute('inputmode'); else i.setAttribute('inputmode', 'decimal');
+          i.placeholder = f.placeholder || (as ? as.hint : '');
+          if (label) label.textContent = `${f.label}${as ? as.unit : ''}`;
         }
       });
       dialog({
@@ -386,7 +401,7 @@
           { label: 'Cancel', result: null },
           { label: okLabel, primary: true, action: () => {
             const v = read();
-            for (const f of fields) if (f.type === 'number' && v[f.key] != null && !Number.isFinite(v[f.key])) { msg.textContent = `${f.label}: ${timed(f, v) ? 'not a time (write 08:30, or 08:30:00)' : 'not a number'}`; return false; }
+            for (const f of fields) if (f.type === 'number' && v[f.key] != null && !Number.isFinite(v[f.key]) && !(f.apart === 'step' && SM.dates.isStep(v[f.key]))) { msg.textContent = `${f.label}: ${timed(f, v) ? timed(f, v).not : 'not a number'}`; return false; }
             const err = validate ? validate(v) : null;
             if (err) { msg.textContent = err; return false; }
             resolve(v);

@@ -45,7 +45,9 @@ Four things in statsmodels 0.14.6 are worked around here:
     designs with every column but the intercept centred and scaled to
     standard deviation 1: the same models (the same propensity scores and
     predictions, so the same effects), with coefficients near 1, for which
-    the step is fine. The models' own tables are in the original units.
+    the step is fine. The models' own tables are in the original units. The
+    outcome too is taken at mean 0 and standard deviation 1 when its numbers
+    are so large (dates) or so small that the step is lost in them.
 
 The report's other parts are glue in numpy: the covariate balance
 (standardized mean differences and variance ratios before and after
@@ -66,7 +68,7 @@ from scipy.linalg import block_diag
 
 from . import data, models
 from .registry import api
-from .util import area as _area, code_head, col, one_line, pt as _pt
+from .util import area as _area, code_head, col, one_line, pt as _pt, shown
 from .util import table as rtable
 
 J = json.dumps
@@ -234,6 +236,12 @@ def _lvtext(v):
     return f'{v:g}' if isinstance(v, float) else str(v)
 
 
+def _level(table, name, v):
+    """A level of a column as the page shows it: a date or a time as its cells do."""
+    show = shown(table, name, stat=False)
+    return show(float(v)) if show else _lvtext(v)
+
+
 def _levels_of(table, name, values):
     """The distinct values present, in the page's order for a categorical
     column (its value order), ascending otherwise."""
@@ -298,7 +306,7 @@ def _sample(table, y, treatment, treated=None, outcome=None, covariates=None, ro
     if len(lv) != 2:
         where = ' in the rows used' if S.n_missing or rows is not None else ''
         raise UserError(f'the treatment {treatment} needs exactly two levels{where}; it has {len(lv)}'
-                        + (f' ({", ".join(_lvtext(v) for v in lv[:6])}{", …" if len(lv) > 6 else ""})' if lv else ''))
+                        + (f' ({", ".join(_level(table, treatment, v) for v in lv[:6])}{", …" if len(lv) > 6 else ""})' if lv else ''))
     if treated is None or (isinstance(treated, str) and treated == ''):
         tr = lv[1]
     else:
@@ -307,9 +315,10 @@ def _sample(table, y, treatment, treated=None, outcome=None, covariates=None, ro
             if (S.t_numeric and isinstance(treated, (int, float, str)) and _float_or_none(treated) == float(v)) or (not S.t_numeric and str(v) == str(treated)):
                 tr = v
         if tr is None:
-            raise UserError(f'the treated level {treated!r} is not among the levels of {treatment} ({", ".join(_lvtext(v) for v in lv)})')
+            raise UserError(f'the treated level {treated!r} is not among the levels of {treatment} ({", ".join(_level(table, treatment, v) for v in lv)})')
     S.treated = tr
     S.control = lv[0] if lv[1] == tr else lv[1]
+    S.table, S.treated_text, S.control_text = table, _level(table, treatment, S.treated), _level(table, treatment, S.control)
     S.eps = float(trim) if trim else 0.0
     if not (0 <= S.eps < 0.5):
         raise UserError('trim the propensity scores at an ε between 0 and 0.5')
@@ -356,14 +365,22 @@ def _fit_rows(S, table, idx, fit, stage):
     if n1 < 2 or n0 < 2:
         raise UserError(f'{after}there are {n1} treated and {n0} control rows; each group needs two or more')
     S.Z, S.X = Z.to_numpy(float), X.to_numpy(float)
-    if np.linalg.matrix_rank(S.Z) < S.Z.shape[1]:
+    if models.rank(S.Z) < S.Z.shape[1]:
         raise UserError(f'{after}the treatment model is singular: a covariate is constant, or one is a combination of others')
-    S.model = fit(S.t, S.Z)
+    m, sd = float(np.mean(S.y)), float(np.std(S.y))
+    S.y_own = (m, sd) if sd > 0 and (abs(m) > 1e4 * sd or not 1e-4 <= sd <= 1e6) else None
+    U = models.own_units(S.Z, sizes=1e5)      # the search, in units of the covariates' own where it needs them
+    S.own = U is not None
+    S.model = fit(S.t, S.Z if U is None else S.Z @ U)
     try:
         S.res = S.model.fit(disp=0)
     except np.linalg.LinAlgError as e:
         raise UserError(f'the propensity model could not be fitted ({e}): the covariates may separate the treated from the controls') from e
     S.p = np.asarray(S.res.predict(), dtype=float)
+    S.b, V = np.asarray(S.res.params, dtype=float), np.asarray(S.res.cov_params(), dtype=float)
+    if S.own:
+        S.b, V = U @ S.b, U @ V @ U.T
+    S.b_se = np.sqrt(np.diag(V))
 
 
 def _float_or_none(v):
@@ -390,15 +407,15 @@ def _teffect(S):
     from statsmodels.treatment.treatment_effects import TreatmentEffect
     fit = sm.Probit if S.link == 'probit' else sm.Logit
     sel = fit(S.t, standardize(S.Z)).fit(disp=0)
-    return TreatmentEffect(sm.OLS(S.y, standardize(S.X)), S.t, results_select=sel)
+    at, size = S.y_own or (0.0, 1.0)
+    return TreatmentEffect(sm.OLS((S.y - at) / size, standardize(S.X)), S.t, results_select=sel)
 
 
 # ---- the propensity model's report --------------------------------------------------------
 
 def _propensity(S, alpha):
     res = S.res
-    params = np.asarray(res.params, dtype=float)
-    se = np.asarray(res.bse, dtype=float)
+    params, se = S.b, S.b_se
     z = float(stats.norm.ppf(1 - alpha / 2))
     est = []
     for j, lab in enumerate(S.z_labels):
@@ -414,7 +431,7 @@ def _propensity(S, alpha):
              {'model': 'Full', 'nll': -llf, 'df': None, 'chisq': None, 'p': None},
              {'model': 'Reduced', 'nll': -llnull, 'df': None, 'chisq': None, 'p': None}]
     lv = f'{100 * (1 - alpha):g}%'
-    tl = f'{S.t_name} = {_lvtext(S.treated)}'
+    tl = f'{S.t_name} = {S.treated_text}'
     ret = getattr(res, 'mle_retvals', {}) or {}
     ranks = stats.rankdata(S.p)
     n1 = int(S.t.sum())
@@ -434,7 +451,7 @@ def _separation(S):
     certain = (p < CERTAIN) | (p > 1 - CERTAIN)
     ret = getattr(S.res, 'mle_retvals', {}) or {}
     out = {'n_certain': int(certain.sum()), 'rows_certain': [int(i) for i in S.idx[certain]], 'converged': bool(ret.get('converged', True)),
-           'max_abs_estimate': float(np.max(np.abs(np.asarray(S.res.params, dtype=float)))), 'levels': []}
+           'max_abs_estimate': float(np.max(np.abs(S.b))), 'levels': []}
     # a level of a categorical covariate that holds only treated or only control rows
     if S.dz is not None:
         for name in S.tcov:
@@ -446,7 +463,7 @@ def _separation(S):
                 m = (s == lv).to_numpy()
                 n1 = int(S.t[m].sum())
                 if m.sum() and (n1 == 0 or n1 == m.sum()):
-                    out['levels'].append({'column': name, 'level': _lvtext(lv), 'n': int(m.sum()), 'all': 'treated' if n1 else 'control'})
+                    out['levels'].append({'column': name, 'level': _level(S.table, name, lv), 'n': int(m.sum()), 'all': 'treated' if n1 else 'control'})
     out['state'] = 'complete' if out['n_certain'] == len(p) else ('quasi' if out['n_certain'] or out['levels'] or not out['converged'] else 'none')
     return out
 
@@ -510,7 +527,7 @@ def _balance(S, w_ate, w_att):
     for name, (kind, s, lv) in _covariate_frame(S).items():
         if kind == 'cat':
             for v in lv:
-                out.append(_balance_row(f'{name}[{_lvtext(v)}]', (s == v).to_numpy(float), True, S.t, weights))
+                out.append(_balance_row(f'{name}[{_level(S.table, name, v)}]', (s == v).to_numpy(float), True, S.t, weights))
         else:
             out.append(_balance_row(name, s, False, S.t, weights))
     return out
@@ -551,28 +568,34 @@ def _code_prep(S, table, table_name, rows, imports=()):
     lines.append(f'd = df[{J(cols)}].dropna()')
     tcol = f'd[{J(S.t_name)}]' if S.t_numeric else f'd[{J(S.t_name)}].astype(str)'
     lines.append(f't = ({tcol} == {_lit(S.treated) if S.t_numeric else J(str(_num(S.treated)))}).to_numpy(int)   '
-                 f'# 1: treated ({one_line(S.t_name)} = {one_line(_lvtext(S.treated))}), 0: control ({one_line(_lvtext(S.control))})')
+                 f'# 1: treated ({one_line(S.t_name)} = {one_line(S.treated_text)}), 0: control ({one_line(S.control_text)})')
     lines.append(f'y = d[{J(S.y_name)}].to_numpy(float)')
     fit = 'sm.Probit' if S.link == 'probit' else 'sm.Logit'
+    if S.own:
+        lines += models.OWN_CODE
     if S.trim and S.trim['n_dropped']:
         e = S.trim['eps']
         lines.append(f'Z = patsy.dmatrix({J(S.trim["z_formula_before"])}, d)')
-        lines.append(f'p = {fit}(t, Z).fit(disp=0).predict()')
+        lines.append(f'p = {fit}(t, {"np.asarray(Z) @ own(Z)" if S.own else "Z"}).fit(disp=0).predict()')
         lines.append(f'keep = (p >= {e!r}) & (p <= 1 - {e!r})   # trimming: {S.trim["n_dropped"]} rows with a propensity score outside [ε, 1 − ε] go')
         lines.append('d, t, y = d[keep], t[keep], y[keep]')
     lines.append(f'Z = patsy.dmatrix({J(S.z_formula)}, d)   # the treatment (propensity) model, effect coded')
-    lines.append(f'ps = {fit}(t, Z).fit(disp=0)   # the propensity score model' + (', refitted on the rows left' if S.trim and S.trim['n_dropped'] else ''))
+    if S.own:
+        lines.append('U = own(Z)')
+    lines.append(f'ps = {fit}(t, {"np.asarray(Z) @ U" if S.own else "Z"}).fit(disp=0)   # the propensity score model' + (', refitted on the rows left' if S.trim and S.trim['n_dropped'] else ''))
     lines.append(f'X = patsy.dmatrix({J(S.x_formula)}, d)   # the outcome model (least squares in each group)')
     return lines
 
 
 def _code_standardize(S):
     fit = 'sm.Probit' if S.link == 'probit' else 'sm.Logit'
+    y = '(y - at) / size' if S.y_own else 'y'
     return ['def standardize(M):   # every column but the intercept centred and scaled to sd 1: the same model, with coefficients',
             '    M = np.asarray(M, dtype=float)   # near 1, which the GMM\'s derivatives (a fixed step of 1e-4) need',
             '    sd = M[:, 1:].std(0)',
             '    return np.column_stack([M[:, 0], (M[:, 1:] - M[:, 1:].mean(0)) / np.where(sd > 0, sd, 1.0)])',
-            f'teff = TreatmentEffect(sm.OLS(y, standardize(X)), t, results_select={fit}(t, standardize(Z)).fit(disp=0))']
+            *(['at, size = y.mean(), y.std()   # the outcome at mean 0 and sd 1 as well: that step is lost in numbers of this size'] if S.y_own else []),
+            f'teff = TreatmentEffect(sm.OLS({y}, standardize(X)), t, results_select={fit}(t, standardize(Z)).fit(disp=0))']
 
 
 def _moments_code(S, keys):
@@ -617,7 +640,7 @@ def _balance_lines(S):
         if kind == 'cat':
             src = f'd[{J(name)}]' if all(isinstance(v, str) for v in lv) else f'd[{J(name)}].astype(float)'
             for v in lv:
-                lines.append(f'    {J(f"{name}[{_lvtext(v)}]")}: (({src} == {_lit(v)}).to_numpy(float), True),')
+                lines.append(f'    {J(f"{name}[{_level(S.table, name, v)}]")}: (({src} == {_lit(v)}).to_numpy(float), True),')
         else:
             lines.append(f'    {J(name)}: (d[{J(name)}].to_numpy(float), False),')
     lines.append('}')
@@ -658,13 +681,14 @@ def fit(table, y, treatment, treated=None, outcome=None, covariates=None, rows=N
                'n_clip': int(np.sum((p < 0.01) | (p > 0.99))), 'n_clip3': int(np.sum((p < 0.001) | (p > 0.999)))}
     binary = bool(np.all(np.isin(S.y, [0.0, 1.0])))
     out = {'n': int(len(t)), 'n_treated': int(t.sum()), 'n_control': int(len(t) - t.sum()), 'n_missing': S.n_missing,
-           'treated': _num(S.treated), 'control': _num(S.control), 'treated_text': _lvtext(S.treated), 'control_text': _lvtext(S.control),
+           'treated': _num(S.treated), 'control': _num(S.control), 'treated_text': S.treated_text, 'control_text': S.control_text,
            'y': S.y_name, 'treatment': S.t_name, 'outcome': S.outcome, 'covariates': S.tcov, 'binary_y': binary,
            'trim': {k: v for k, v in S.trim.items() if k != 'z_formula_before'} if S.trim else None, 'propensity': _propensity(S, alpha), 'overlap': overlap, 'weights': wsum,
            'scores': {'rows': [int(i) for i in S.idx], 'ps': p, 't': t, 'w_ate': w_ate, 'w_att': w_att},
            'balance': _balance(S, w_ate, w_att), 'naive': _naive(S, alpha), 'alpha': alpha}
     lines = _code_prep(S, table, table_name, rows, ['from statsmodels.stats.weightstats import CompareMeans, DescrStatsW'])
-    lines += ['print(ps.summary())',
+    lines += [*(['b, se = U @ ps.params, np.sqrt(np.diag(U @ ps.cov_params() @ U.T))   # back in the table\'s units',
+                 'print(pd.DataFrame({"coef": b, "std err": se, "z": b / se}, Z.design_info.column_names))'] if S.own else ['print(ps.summary())']),
               'p = ps.predict()   # the propensity scores',
               'w = t / p + (1 - t) / (1 - p)   # IPW weights (for the ATE)',
               'w_att = t + (1 - t) * p / (1 - p)   # weights for the effect on the treated',
@@ -680,15 +704,25 @@ def fit(table, y, treatment, treated=None, outcome=None, covariates=None, rows=N
     return out
 
 
-def _results_row(key, r, cf, alpha):
+def _results_row(key, r, cf, alpha, own=None):
+    """An estimator's effect and its potential outcome means; own: the mean and
+    the standard deviation in whose units the outcome was given."""
     ci = np.asarray(r.conf_int(alpha=alpha), dtype=float)
     parts = {}
     for j, name in enumerate(('ate', 'pom0', 'pom1')):
         parts[name] = {'estimate': float(r.effect[j]), 'se': float(r.sd[j]), 'z': float(r.statistic[j]), 'p': float(r.pvalue[j]),
                        'lower': float(ci[j, 0]), 'upper': float(ci[j, 1])}
+        if own:
+            at, size = own[0] if j else 0.0, own[1]
+            q = parts[name]
+            q.update({'estimate': at + size * q['estimate'], 'se': size * q['se'], 'lower': at + size * q['lower'], 'upper': at + size * q['upper']})
+            q['z'] = q['estimate'] / q['se'] if q['se'] > 0 else float('nan')
+            q['p'] = float(2 * stats.norm.sf(abs(q['z'])))
     cf = np.asarray(cf, dtype=float).ravel()
+    if own:
+        cf = own[1] * cf + np.r_[0.0, own[0], own[0]][:len(cf)]
     parts['closed_form'] = [float(v) for v in cf]
-    parts['gmm_gap'] = float(np.max(np.abs(np.asarray(r.effect, dtype=float) - cf) / np.maximum(1.0, np.abs(cf))))
+    parts['gmm_gap'] = float(np.max(np.abs(np.array([parts[k]['estimate'] for k in ('ate', 'pom0', 'pom1')])[:len(cf)] - cf) / np.maximum(own[1] if own else 1.0, np.abs(cf))))
     return {'key': key, 'label': LABEL[key], **parts}
 
 
@@ -698,7 +732,7 @@ def _singular_groups(S):
     bad = []
     for g, name in ((1, 'treated'), (0, 'control')):
         Xg = S.X[S.t == g]
-        if np.linalg.matrix_rank(Xg) < Xg.shape[1]:
+        if models.rank(Xg) < Xg.shape[1]:
             const = [S.x_labels[j] for j in range(1, Xg.shape[1]) if np.ptp(Xg[:, j]) == 0]
             bad.append({'group': name, 'n': int(len(Xg)), 'terms': const})
     return bad
@@ -728,7 +762,7 @@ def estimates(table, y, treatment, treated=None, outcome=None, covariates=None, 
             with _right_moments():
                 r = getattr(teff, k)(**kw)
                 cf = getattr(teff, k)(return_results=False, **kw)
-            out.append(_results_row(k, r, cf, alpha))
+            out.append(_results_row(k, r, cf, alpha, S.y_own))
         except (np.linalg.LinAlgError, ValueError, ZeroDivisionError, FloatingPointError) as e:
             out.append({'key': k, 'label': LABEL[k], 'error': f'{type(e).__name__}: {e}'})
     p = S.p
@@ -740,9 +774,12 @@ def estimates(table, y, treatment, treated=None, outcome=None, covariates=None, 
     lines += right + _code_standardize(S)
     arg = 'effect_group=1' if att else ''
     lines.append('res = {' + ', '.join(f'{J(LABEL[k])}: teff.{k}({arg})' for k in keys) + '}')
+    what = f'{"ATT (in the row ATE), POM0 and POM1 of the treated" if att else "ATE, POM0 and POM1"}: GMM standard errors'
     lines += ['for name, r in res.items():',
               '    print(name)',
-              f'    print(r.summary_frame(alpha={alpha!r}))   # {"ATT (in the row ATE), POM0 and POM1 of the treated" if att else "ATE, POM0 and POM1"}: GMM standard errors']
+              *([f'    e, ci = size * r.effect + np.r_[0, at, at], size * r.conf_int(alpha={alpha!r}) + np.c_[[0, at, at]]   # back in the outcome\'s units',
+                 f'    print(pd.DataFrame({{"effect": e, "std err": size * r.sd, "lower": ci[:, 0], "upper": ci[:, 1]}}, ["ATE", "POM0", "POM1"]))   # {what}'] if S.y_own else
+                [f'    print(r.summary_frame(alpha={alpha!r}))   # {what}'])]
     res['code'] = '\n'.join(lines)
     return res
 
@@ -757,18 +794,21 @@ def outcome_models(table, y, treatment, treated=None, outcome=None, covariates=N
     lv = f'{100 * (1 - alpha):g}%'
     groups = []
     bad = {b['group']: b for b in _singular_groups(S)}
-    fits = [sm.OLS(S.y[S.t == g], S.X[S.t == g]).fit(cov_type='HC0') for g in (0, 1)]
-    for name, r, level in (('control', fits[0], S.control), ('treated', fits[1], S.treated)):
+    fits = [models.sized(sm.OLS(S.y[S.t == g], S.X[S.t == g])).fit(cov_type='HC0') for g in (0, 1)]
+    for name, r, level in (('control', fits[0], S.control_text), ('treated', fits[1], S.treated_text)):
         ci = np.asarray(r.conf_int(alpha), dtype=float)
         est = [{'term': S.x_labels[j], 'estimate': float(r.params[j]), 'se': float(r.bse[j]), 'z': float(r.tvalues[j]), 'p': float(r.pvalues[j]),
                 'lower': float(ci[j, 0]), 'upper': float(ci[j, 1])} for j in range(len(S.x_labels))]
-        groups.append({'group': name, 'level': _lvtext(level), 'n': int(r.nobs), 'rsquare': float(r.rsquared) if r.df_model > 0 else None,
+        groups.append({'group': name, 'level': level, 'n': int(r.nobs), 'rsquare': float(r.rsquared) if r.df_model > 0 else None,
                        'rmse': float(np.sqrt(r.mse_resid)) if r.df_resid > 0 else None, 'mean_y': float(np.mean(r.model.endog)),
                        'singular': name in bad,
                        'estimates': rtable([col('term', 'Term', 'text'), col('estimate', 'Estimate'), col('se', 'Std Error'), col('z', 'z Ratio'),
                                             col('p', 'Prob>|z|', 'p'), col('lower', f'Lower {lv}'), col('upper', f'Upper {lv}')], est)})
     lines = _code_prep(S, table, table_name, rows)
-    lines += ['fits = {g: sm.OLS(y[t == g], np.asarray(X)[t == g]).fit(cov_type="HC0") for g in (0, 1)}   # as TreatmentEffect fits them',
+    uneven = any(models.uneven(S.X[S.t == g]) is not None for g in (0, 1))
+    lines += [*(['fits = {}   # as TreatmentEffect fits them', 'for g in (0, 1):', '    mod = sm.OLS(y[t == g], np.asarray(X)[t == g])',
+                 *('    ' + v for v in models.sized_code(True)), '    fits[g] = mod.fit(cov_type="HC0")'] if uneven else
+                ['fits = {g: sm.OLS(y[t == g], np.asarray(X)[t == g]).fit(cov_type="HC0") for g in (0, 1)}   # as TreatmentEffect fits them']),
               f'print(fits[0].summary(alpha={alpha!r}))   # control: least squares, HC0 standard errors',
               f'print(fits[1].summary(alpha={alpha!r}))   # treated']
     return {'groups': groups, 'code': '\n'.join(lines), 'alpha': alpha}
@@ -786,7 +826,7 @@ TEXT, MUTED, GRID, SURFACE, ACCENT = '#161b22', '#5d6773', '#dbe0e6', '#f8f9fb',
 
 
 def _labels(S):
-    return f'{S.t_name} = {_lvtext(S.treated)}', f'{S.t_name} = {_lvtext(S.control)}'
+    return f'{S.t_name} = {S.treated_text}', f'{S.t_name} = {S.control_text}'
 
 
 def _legend_line():
@@ -884,7 +924,7 @@ def _love_code(S, table, table_name, rows, plot):
 def _balance_names(S):
     out = []
     for name, (kind, s, lv) in _covariate_frame(S).items():
-        out += [f'{name}[{_lvtext(v)}]' for v in lv] if kind == 'cat' else [name]
+        out += [f'{name}[{_level(S.table, name, v)}]' for v in lv] if kind == 'cat' else [name]
     return out
 
 
@@ -905,7 +945,7 @@ def _estimates_code(S, table, table_name, rows, plot, alpha):
           'for kind, res in (("ate", ate), ("att", att)):' if att else 'for kind, res in (("ate", ate),):',
           '    for name, r in res.items():',
           f'        ci = np.asarray(r.conf_int(alpha={alpha!r}))',
-          '        items.append((name, r.effect[0], ci[0, 0], ci[0, 1], kind))',
+          f'        items.append((name, {"size * " if S.y_own else ""}r.effect[0], {"size * " if S.y_own else ""}ci[0, 0], {"size * " if S.y_own else ""}ci[0, 1], kind))',
           f'fig, ax = plt.subplots(figsize=(4.7, {max(190, 72 + 26 * (1 + len(ate) + len(att))) / 100:g}), layout="constrained")',
           f'style = {{"naive": ("Unadjusted", "s", "none", "{MUTED}"), "ate": ("ATE", "o", "{TEXT}", "{TEXT}"), "att": ("ATT", "D", "{ACCENT}", "{ACCENT}")}}',
           'for kind, (label, marker, face, color) in style.items():',

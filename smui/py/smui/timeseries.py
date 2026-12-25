@@ -36,6 +36,7 @@ order, with missing time points inserted), so the page can draw, compare and
 save the models side by side.
 """
 import functools
+import inspect
 import json
 import math
 import warnings
@@ -48,7 +49,7 @@ from scipy import stats
 
 from . import data
 from .registry import api
-from .util import code_head, is_time, pt as _pt, show_time, show_time_stat
+from .util import DAY, code_head, is_date, is_time, pt as _pt, show_date, show_date_stat, show_span, show_time, show_time_stat, span_unit
 
 DATE_KINDS = ('date', 'datetime')
 SEED = 20260926          # simulated prediction intervals: the same numbers every time
@@ -108,6 +109,9 @@ class Series:
            training part, and Xf starts with the inputs of the held-back slots
     cut    slots left out after the holdback (an origin of the rolling-origin
            cross-validation: the series as it was at that time)
+    whole  the values over the whole span, those left out and held back too,
+    wholeX and the inputs': what the units of a fit are taken from (own_units),
+           so that a model has the same ones at every origin
     season the lag of the (seasonal) naive forecast that scales MASE
     """
 
@@ -367,6 +371,7 @@ def _load(table, y, time=None, rows=None, excluded=None, inputs=None):
         S.step = step
         t = tv
     S.y, S.t, S.rows, S.X = yv, np.asarray(t, dtype=float), rows_, X
+    S.whole, S.wholeX = yv, X
     S.table, S.rows_arg = table, (None if rows is None else [int(r) for r in rows])
     S.excluded_pos = [k for k, r in enumerate(rows_) if r is not None and r in ex_set]
     if S.excluded_pos:
@@ -375,13 +380,17 @@ def _load(table, y, time=None, rows=None, excluded=None, inputs=None):
     return S
 
 
-def _value(S, name, v, stat=False):
+def _value(S, name, v, stat=False, apart=False):
     """A value of a column, or a statistic of its values, for a note: a column
-    of times has times."""
+    of dates has dates, one of times times. apart: a difference between two
+    values, of dates a length of time."""
     v = float(v)
+    fmt = data.meta(S.table, name).get('format')
+    if math.isfinite(v) and is_date(S.table, name):
+        return show_span(v, span_unit(S.table, name)) if apart else (show_date_stat if stat else show_date)(v, fmt)
     if not is_time(S.table, name) or not math.isfinite(v):
         return f'{v:.6g}'
-    return (show_time_stat if stat else show_time)(v, data.meta(S.table, name).get('format'))
+    return (show_time_stat if stat else show_time)(v, fmt)
 
 
 def _filled(S):
@@ -392,6 +401,226 @@ def _filled(S):
         return S.y.copy(), miss
     x = pd.Series(S.y).interpolate(method='linear', limit_direction='both').to_numpy(dtype=float)
     return x, miss
+
+
+# ---- the units a model is fitted in -----------------------------------------
+# statsmodels looks for the maximum of a likelihood from starting values and
+# with stopping rules, and starts the Kalman filter from a variance of 1e6
+# where differencing or a level leaves the beginning open, all of it right for
+# numbers of about one. For others (sales of thousands, rates of a thousandth,
+# dates in milliseconds) the search stops short of the maximum, and then the
+# estimates depend on the unit that the series is measured in. Such a series is
+# fitted as (y - at) / size, and what comes out of the fit is turned back.
+PLAIN = (0.05, 50.0)          # the size of the one-step surprises that need none of this
+_DATED = [(DAY, 'day'), (3600000, 'hour'), (60000, 'minute'), (1000, 'second')]
+_TIMED = [(3600, 'hour'), (60, 'minute'), (1, 'second')]
+_TENS = {-3: 'thousandths', -2: 'hundredths', -1: 'tenths', 1: 'tens', 2: 'hundreds', 3: 'thousands', 4: 'ten thousands', 5: 'hundred thousands',
+         6: 'millions', 9: 'billions'}
+
+
+def _num(v):
+    """A constant of a fit's units, as the code shown writes it."""
+    return str(int(v)) if v == int(v) and abs(v) < 1e15 else repr(float(f'{v:.12g}'))
+
+
+def _roundest(x, tol):
+    """The roundest number within tol of x: 20000 for 20017.3 and 30."""
+    if abs(x) <= tol:
+        return 0.0
+    k = math.ceil(math.log10(abs(x))) + 1
+    while True:
+        r = float(f'{round(x / 10.0 ** k) * 10.0 ** k:.15g}')
+        if abs(r - x) <= tol:
+            return r
+        k -= 1
+
+
+def _surprise(v, s=0):
+    """How large the one-step surprises of a series are, about: the least
+    standard deviation of its values, its changes, and with a season of s its
+    changes over the season. The errors of the best predictor are no larger
+    than any of them."""
+    v = np.asarray(v, dtype=float)
+    tries = [v, np.diff(v)]
+    if s >= 2 and len(v) > s + 4:
+        tries += [v[s:] - v[:-s], np.diff(v[s:] - v[:-s])]
+    sds = [float(np.std(w[np.isfinite(w)])) for w in tries if np.isfinite(w).sum() > 3]
+    top = max(sds, default=0.0)
+    return min((q for q in sds if q > 1e-9 * top), default=0.0)      # a straight line has no surprises to go by
+
+
+class Own:
+    """The units of a fit: the series as (y - at) / size. plain: its own
+    numbers, 0 and 1. unit: the name of the unit of time of a column of dates
+    or times, dated: whether at is a date."""
+
+    def __init__(self, at=0.0, size=1.0, unit='', per=1.0, dated=False):
+        self.at, self.size, self.unit, self.per, self.dated = float(at), float(size), unit, float(per), dated
+        self.plain = self.at == 0 and self.size == 1
+
+    def into(self, v):
+        """The series as the fit takes it."""
+        return v if self.plain else (np.asarray(v, dtype=float) - self.at) / self.size
+
+    def back(self, v):
+        """Places on the series' axis (predictions, levels, means), out of the fit."""
+        return v if self.plain else self.at + self.size * np.asarray(v, dtype=float)
+
+    def wide(self, v):
+        """Lengths along it (standard errors, slopes, residuals)."""
+        return v if self.plain else self.size * np.asarray(v, dtype=float)
+
+    def area(self, v):
+        """Variances."""
+        return v if self.plain else self.size ** 2 * np.asarray(v, dtype=float)
+
+    def m2ll(self, v, m):
+        """-2 log L, or a criterion made of it, over m observations."""
+        return v if self.plain or v is None else float(v) + 2 * m * math.log(self.size)
+
+    def words(self):
+        """in thousands; in tens, counted from 20000; in days since 2024-01-15."""
+        k = round(math.log10(self.size / self.per))
+        if self.unit:
+            many = f'{self.unit}s' if k == 0 else f'{_TENS[k]} of {self.unit}s' if k in _TENS else f'units of {_num(self.size / self.per)} {self.unit}s'
+            return f'in {many} ' + (f'since {show_date(self.at)}' if self.dated else 'after midnight')
+        many = '' if k == 0 else f'in {_TENS[k]}' if k in _TENS else f'in units of {_num(self.size)}'
+        return ', '.join(w for w in (many, f'counted from {_num(self.at)}' if self.at else '') if w)
+
+    def lines(self, name='yf', of='y', what='the series the model is fitted to'):
+        """The code of into(): none for a plain series."""
+        if self.plain:
+            return []
+        head = {'at': _num(self.at), 'unit': _num(self.size)} if self.at else {'unit': _num(self.size)}
+        said = ''
+        if self.unit:
+            one = f'{_num(self.size / self.per)} {self.unit}s' if self.size != self.per else f'{"an" if self.unit == "hour" else "a"} {self.unit}'
+            said = (f'   # {show_date(self.at)}, and {one} in milliseconds' if self.dated and self.at else f'   # {one} in {"milliseconds" if self.dated else "seconds"}')
+        return [f'{", ".join(head)} = {", ".join(head.values())}{said}',
+                f'{name} = {f"({of} - at)" if self.at else of} / unit   # {what}, {self.words()}'
+                + ('' if self.unit else ': the search for the maximum is made for numbers of about one')]
+
+    def turned(self, places=(), lengths=()):
+        """The code of back() and wide() over the named arrays."""
+        if self.plain:
+            return []
+        if not self.at:
+            places, lengths = [*places, *lengths], ()
+        said = '   # back in the column\'s numbers'
+        out = []
+        for names, how in ((places, 'at + unit * v' if self.at else 'unit * v'), (lengths, 'unit * v')):
+            if len(names) == 1:
+                out.append(f'{names[0]} = {how[:-1]}{names[0]}{said}')
+            elif names:
+                out.append(f'{", ".join(names)} = ({how} for v in ({", ".join(names)})){said}')
+            said = ''
+        return out
+
+    def frame(self, frame, places, alone=False):
+        """The code that prints a data frame of forecasts: places, its columns
+        that are predictions and limits; alone: it has no others."""
+        if self.plain:
+            return [f'print({frame})']
+        if self.dated:
+            return [f'fc = {frame}', f'print(pd.DataFrame({{k: pd.to_datetime(at + unit * fc[k], unit="ms").round("s") for k in {json.dumps(places)}}}))   # as dates'
+                    if self.at else f'print(pd.DataFrame({{k: pd.to_datetime(unit * fc[k], unit="ms").round("s") for k in {json.dumps(places)}}}))   # as dates']
+        if not self.at:
+            return [f'print(unit * {frame})   # back in the column\'s numbers']
+        if alone:
+            return [f'print(at + unit * {frame})   # back in the column\'s numbers']
+        return [f'fc = unit * {frame}', f'fc[{json.dumps(places)}] += at; print(fc)   # back in the column\'s numbers']
+
+    def notes(self):
+        if self.plain:
+            return []
+        why = '' if self.dated else ': its search for the maximum is made for numbers of about one, and stops too early with others'
+        return [f'statsmodels fits the model to the series {self.words()}{why}. The report has its numbers turned back; the summary that the code prints has them '
+                'in these units.']
+
+
+def _time_unit(q, kinds):
+    """The unit of time for numbers that differ by about q."""
+    return next(((per, name) for per, name in kinds if q >= PLAIN[0] * per), kinds[-1]) if q > 0 else kinds[0]
+
+
+def own_units(S, s=0, values=None, shift=True, diffuse=False, search=True, plain=PLAIN):
+    """The units for a fit of the series (Own), its own numbers where those
+    will do. s: the season; values: in place of the series, its Box-Cox
+    transformation; shift: may the zero be moved (not under a product, nor
+    for a model without a mean); diffuse: does the fit start from a variance
+    of 1e6, which a level far from zero is not small beside; search: False
+    for least squares, which only dates, so far from zero, upset; plain: the
+    sizes of the one-step surprises that need no other unit."""
+    v = np.asarray(S.whole if values is None else values, dtype=float)
+    fin = v[np.isfinite(v)]
+    dated = values is None and is_date(S.table, S.y_name)
+    timed = values is None and is_time(S.table, S.y_name)
+    q = _surprise(v, s)
+    if not len(fin) or (not dated and (not search or not q > 0)):
+        return Own()
+    per, unit = (1.0, '') if not dated and (not timed or plain[0] <= q <= plain[1]) else _time_unit(q, _DATED if dated else _TIMED)
+    size = per * (1.0 if not q > 0 or plain[0] <= q / per <= plain[1] else 10.0 ** round(math.log10(q / per)))
+    first = float(fin[0])
+    if not shift:
+        at = 0.0
+    elif dated:
+        at = DAY * math.floor(first / DAY)
+    else:
+        far = abs(first) * q / size ** 2 > 1e4 if diffuse else abs(first) > 500 * q
+        at = _roundest(first, 30 * size) if far else 0.0
+    return Own(at, size, unit, per, dated)
+
+
+class OwnX:
+    """The units of a fit's inputs, a column each: (X - at) / size. rep: what
+    the report counts an input in, days for one of dates. Its estimates come
+    out of the fit per size, and are given per rep."""
+
+    def __init__(self, names, at, size, rep, dated):
+        self.names, self.at, self.size, self.rep, self.dated = names, np.array(at, dtype=float), np.array(size, dtype=float), np.array(rep, dtype=float), dated
+        self.plain = not self.at.any() and (self.size == 1).all()
+
+    def into(self, X):
+        return X if self.plain else (np.asarray(X, dtype=float) - self.at) / self.size
+
+    def lines(self, name='Xf', of='X'):
+        if self.plain:
+            return []
+        said = '; '.join(f'{c} {w}' for c, w in dict.fromkeys(zip(self.names, self._words())) if w)
+        return [f'x_at, x_unit = [{", ".join(map(_num, self.at))}], [{", ".join(map(_num, self.size))}]   # the inputs\' units: {said}', f'{name} = ({of} - x_at) / x_unit']
+
+    def _words(self):
+        for at, size, rep, dated in zip(self.at, self.size, self.rep, self.dated):
+            if dated:
+                per, name = next(((p, w) for p, w in _DATED if size >= p), _DATED[-1])
+                yield Own(at, size, name, per, True).words() if at else f'in {name}s'
+            else:
+                yield Own(at, size).words()
+
+
+def own_inputs(S, names, shift=True, search=True):
+    """The units for the inputs of a fit (OwnX): names, the input column of
+    each of its columns (one for each lag). shift: may their zeros be moved,
+    when a constant or a level takes that up; search as own_units has it."""
+    got = {}
+    for c in dict.fromkeys(names):
+        v = np.asarray(S.wholeX[c], dtype=float)
+        v = v[np.isfinite(v)]
+        q = float(np.std(v)) if len(v) else 0.0
+        if is_date(S.table, c):
+            size = _time_unit(q, _DATED)[0] * (1.0 if q <= PLAIN[1] * DAY else 10.0 ** round(math.log10(q / DAY)))
+            got[c] = (DAY * math.floor(v[0] / DAY) if shift and len(v) else 0.0, size, DAY, True)
+            continue
+        size = 1.0 if not search or not q > 0 or PLAIN[0] <= q <= PLAIN[1] else 10.0 ** round(math.log10(q))
+        mid = float(np.mean(v)) if len(v) and search else 0.0
+        got[c] = (_roundest(mid, q) if shift and q > 0 and abs(mid) > 30 * q else 0.0, size, 1.0, False)
+    return OwnX(list(names), *([got[c][i] for c in names] for i in range(4)))
+
+
+def no_products(S, what):
+    """Why a column of dates cannot have what multiplies its values, or None:
+    2024-01-15 is no larger than any other date."""
+    return f'{what} multiplies the values, and dates have no zero of their own to multiply from' if is_date(S.table, S.y_name) else None
 
 
 # ---- code shown under the results -------------------------------------------
@@ -430,7 +659,7 @@ def _series_lines(S, where=None, graph=False):
     if S.time_name:
         T = json.dumps(S.time_name)
         if S.kind in DATE_KINDS:
-            lines.append(f'df[{T}] = pd.to_datetime(df[{T}])')
+            lines.append(f'df[{T}] = pd.to_datetime(df[{T}], format="ISO8601")')
             if S.offset is not None:
                 lines.append(f'd = df.dropna(subset=[{T}]).sort_values({T}).set_index({T}).asfreq({S.freq!r})   # {S.freq_label or S.freq}; missing dates inserted')
             else:
@@ -523,9 +752,14 @@ def _when(flags, *lines):
     return {'if': list(flags), 'lines': list(lines)}
 
 
-def _head(S, table_name, where=None, imports=()):
-    """The top of a graph's code: the table, the series (y) and its time axis (t)."""
-    return [code_head(table_name, ['import matplotlib.pyplot as plt', *imports])] + _series_lines(S, where, graph=True)
+def _date_axis(S):
+    """The line that a graph over a time axis of dates needs before it draws, if any: matplotlib's own words at the ticks run into each other."""
+    return ['plt.rcParams["date.converter"] = "concise"   # short words at the dates of the time axis'] if S.kind in DATE_KINDS else []
+
+
+def _head(S, table_name, where=None, imports=(), time=True):
+    """The top of a graph's code: the table, the series (y) and its time axis (t). time: the graph has that axis."""
+    return [code_head(table_name, ['import matplotlib.pyplot as plt', *imports]), *(_date_axis(S) if time else []), *_series_lines(S, where, graph=True)]
 
 
 def _xlabel(S):
@@ -675,10 +909,10 @@ def _model_plots(S, table_name, where, name, imports, fit, h, nlags, onestep=Tru
                      *_labels(S, S.y_name, f'{name} forecast'), 'plt.show()'],
         'resid': [*body, *fig, _trace('t', 'resid', lines=False, color='color') + '   # the residuals',
                   f'ax.axhline(0, color="{MUTED}", linewidth={_pt(1)})', *_labels(S, 'Residual', f'{name} residuals'), 'plt.show()'],
-        **_diag_recipes([*_head(S, table_name, where, [*imports, DIAG_IMPORT]), *fit], ['x = pd.Series(resid)   # the residuals'], nlags, residual=True),
+        **_diag_recipes([*_head(S, table_name, where, [*imports, DIAG_IMPORT], time=False), *fit], ['x = pd.Series(resid)   # the residuals'], nlags, residual=True),
     }
     codes['runs'] = [code_head(table_name, imports), *_series_lines(S, where, graph=True), *fit, *_runs_lines('resid', 'zero', 'the residuals')]
-    frag = {'name': name, 'imports': imports, 'series': _series_lines(S, where, graph=True), 'fit': fit, 'draw': draw,
+    frag = {'name': name, 'imports': imports, 'dates': _date_axis(S), 'series': _series_lines(S, where, graph=True), 'fit': fit, 'draw': draw,
             'racf': _resid_corr(name, nlags), 'rpacf': _resid_corr(name, nlags, partial=True)}
     if held and h:
         codes['holdback'] = [code_head(table_name, imports), *_series_lines(S, where, graph=True), *fit, *HB_DEF,
@@ -730,7 +964,8 @@ def _holdback_stats(S, mean):
     ee, aa = e[ok], a[ok]
     mse = float(np.mean(ee ** 2))
     mae = float(np.mean(np.abs(ee)))
-    return {**out, 'rmse': _f(math.sqrt(mse)), 'mse': _f(mse), 'mape': _f(100 * np.mean(np.abs(ee / aa))) if (aa != 0).all() else None,
+    shares = (aa != 0).all() and not is_date(S.table, S.y_name)
+    return {**out, 'rmse': _f(math.sqrt(mse)), 'mse': _f(mse), 'mape': _f(100 * np.mean(np.abs(ee / aa))) if shares else None,
             'mae': _f(mae), 'me': _f(np.mean(ee)), 'mase': _f(mae / scale) if scale > 0 else None}
 
 
@@ -803,8 +1038,10 @@ RUNS_CUTOFFS = {'mean': 'the mean', 'median': 'the median', 'zero': 'zero'}
 def runs_test(x, cutoff='mean', correction=True):
     """The Wald-Wolfowitz runs test of randomness about the mean, the median
     or zero: the values present, in time order, as at or above the cutoff
-    (statsmodels' runstest_1samp's rule) or below it; R, the number of runs,
-    against E = 2 n1 n2 / N + 1 and V = 2 n1 n2 (2 n1 n2 - N) / (N^2 (N - 1)).
+    (statsmodels' runstest_1samp's rule; at it but for rounding is at it, as
+    the errors of a smoothed series that stands still are) or below it; R,
+    the number of runs, against E = 2 n1 n2 / N + 1 and
+    V = 2 n1 n2 (2 n1 n2 - N) / (N^2 (N - 1)).
     Below N = 50 the distance R - E is shrunk by 1/2, the continuity
     correction of the SAS manual that statsmodels follows; statsmodels 0.14.6
     moves a distance of less than 1/2 away from 0 by 1/2 instead of to 0."""
@@ -815,7 +1052,7 @@ def runs_test(x, cutoff='mean', correction=True):
     if N < 3:
         return {'error': 'the runs test needs at least 3 values', 'cutoff': cutoff}
     c = float(np.mean(v)) if cutoff == 'mean' else float(np.median(v)) if cutoff == 'median' else 0.0
-    above = v >= c
+    above = v - c >= -1e-5 * np.max(np.abs(v - c))      # (an estimated starting level is the first value but for what the search leaves)
     n1, n2 = int(above.sum()), int(N - above.sum())
     if not n1 or not n2:
         return {'error': f'every value is {"at or above" if n1 else "below"} {RUNS_CUTOFFS[cutoff]}', 'cutoff': cutoff, 'value': c}
@@ -836,7 +1073,7 @@ def _runs_lines(x_expr, cutoff, what):
     c = {'mean': 'np.mean(v)', 'median': 'np.median(v)', 'zero': '0.0'}[cutoff]
     return [f'v = pd.Series({x_expr}).dropna().to_numpy()   # {what}: the values present, in time order',
             f'c = {c}   # about {RUNS_CUTOFFS[cutoff]}',
-            'above = v >= c; N, n1 = len(v), int(np.sum(v >= c)); n2 = N - n1   # at or above the cutoff (statsmodels\' rule), and below it',
+            'above = v - c >= -1e-5 * np.abs(v - c).max(); N, n1 = len(v), int(above.sum()); n2 = N - n1   # at or above the cutoff (statsmodels\' rule), but for rounding, and below it',
             'runs = 1 + int(np.sum(above[1:] != above[:-1]))   # the runs',
             'E = 2 * n1 * n2 / N + 1; V = 2 * n1 * n2 * (2 * n1 * n2 - N) / (N ** 2 * (N - 1))   # their expectation and variance',
             'd = runs - E',
@@ -844,6 +1081,23 @@ def _runs_lines(x_expr, cutoff, what):
             '    d = np.sign(d) * max(0.0, abs(d) - 0.5)',
             'z = d / np.sqrt(V); p = 2 * stats.norm.sf(abs(z))',
             'print(pd.Series({"Runs": runs, "Expected Runs": E, "N At or Above": n1, "N Below": n2, "z": z, "Prob > |z|": p}))']
+
+
+def level_free(v, reg):
+    """The series as a unit root test with a mean or a trend takes it: standardized. The test is the same, but beside numbers that are
+    very large, very small or far from zero (dates in milliseconds) least squares loses its digits, and at last the constant itself."""
+    v = np.asarray(v, dtype=float)
+    s = np.std(v)
+    return v if reg == 'n' or not s > 0 else (v - np.mean(v)) / s
+
+
+def lies_far(v):
+    """Does the code of a series' unit root tests have to standardize it (level_free)? By how far apart the sizes in their regression lie,
+    whose columns are the constant, the trend, the series and its changes: up to 1e9 some seven digits are left."""
+    v = np.asarray(v, dtype=float)
+    v = v[np.isfinite(v)]
+    m, s = (abs(np.mean(v)), np.std(v)) if len(v) else (0, 0)
+    return bool(s > 0 and max(m, s, len(v)) > 1e9 * min(1, s, s / m if m else 1))
 
 
 def stationarity(x):
@@ -860,7 +1114,7 @@ def stationarity(x):
     for label, reg in (('Zero Mean ADF', 'n'), ('Single Mean ADF', 'c'), ('Trend ADF', 'ct')):
         try:
             with _quiet():
-                st, p, lag, nobs, crit, _ = adfuller(v, regression=reg, autolag='AIC')
+                st, p, lag, nobs, crit, _ = adfuller(level_free(v, reg), regression=reg, autolag='AIC')
             adf.append({'test': label, 'regression': reg, 'stat': _f(st), 'p': _f(p), 'lags': int(lag), 'nobs': int(nobs),
                         'c1': _f(crit['1%']), 'c5': _f(crit['5%']), 'c10': _f(crit['10%'])})
         except Exception as e:  # too short for the lags, a constant series
@@ -870,7 +1124,7 @@ def stationarity(x):
         try:
             with warnings.catch_warnings(record=True) as w:
                 warnings.simplefilter('always')
-                st, p, lags, crit = kpss(v, regression=reg, nlags='auto')
+                st, p, lags, crit = kpss(level_free(v, reg), regression=reg, nlags='auto')
             bound = None
             for m in w:
                 if issubclass(m.category, InterpolationWarning):
@@ -907,20 +1161,38 @@ def series(table, y, time=None, rows=None, excluded=None, nlags=25, where=None, 
            'step': S.step, 'inserted': S.inserted, 'excluded_pos': S.excluded_pos, 'notes': S.notes}
     out['diag'] = diagnostics(S.y, nlags)
     out['stationarity'] = stationarity(S.y)
-    c = _code_series(S, table_name, where, ['from statsmodels.tsa.stattools import acf, pacf, adfuller, kpss',
-                                              'from statsmodels.stats.diagnostic import acorr_ljungbox'])
-    K = out['diag'].get('K', nlags)
-    miss = ', missing="conservative"' if out['diag'].get('missing') else ''
-    c += [f'print(y.mean(), y.std(), y.count())   # Mean, SD, N',
-          f'print(acf(y, nlags={K}, fft=False{miss}))   # AutoCorr; ±2 standard errors: 2*sqrt((1 + 2*cumsum(r**2))/N)',
-          f'print(pacf(y.dropna(), nlags={K}, method="ldb"))   # Partial (Levinson-Durbin on the autocorrelations)',
-          f'print(acorr_ljungbox(y.dropna(), lags={K}))   # Ljung-Box Q and p-Value',
-          'for reg in ("n", "c", "ct"):   # Zero Mean, Single Mean and Trend ADF',
-          '    print(reg, adfuller(y.dropna(), regression=reg, autolag="AIC")[:4])',
-          'print(kpss(y.dropna(), regression="c", nlags="auto"), kpss(y.dropna(), regression="ct", nlags="auto"))']
+    dg = out['diag']
+    K, gaps = dg.get('K', nlags), bool(dg.get('missing'))
+    few = K >= dg['n'] // 2                  # pacf() takes lags up to half of the values only, and no missing value
+    c = _code_series(S, table_name, where, [
+        f'from statsmodels.tsa.stattools import acf, {"levinson_durbin" if gaps or few else "pacf"}, adfuller, kpss',
+        'from scipy import stats' if gaps else 'from statsmodels.stats.diagnostic import acorr_ljungbox'])
+    c.append('print(y.mean(), y.std(), y.count())   # Mean, SD, N')
+    if 'error' not in dg:
+        band = '±2 standard errors: 2*sqrt((1 + 2*cumsum(r**2))/N)'
+        if gaps or few:
+            how, note = (', missing="conservative"', '; missing values left out pairwise') if gaps else ('', '')
+            c += [f'r = acf(y, nlags={K}, fft=False{how}); print(r)   # AutoCorr; {band}{note}',
+                  f'print(levinson_durbin(r, nlags={K}, isacov=True)[2])   # Partial (Levinson-Durbin on the autocorrelations)']
+        else:
+            c += [f'print(acf(y, nlags={K}, fft=False))   # AutoCorr; {band}',
+                  f'print(pacf(y.dropna(), nlags={K}, method="ldb"))   # Partial (Levinson-Durbin on the autocorrelations)']
+        if gaps:
+            c += [f'n, lags = y.count(), np.arange(1, {K} + 1)', 'Q = n * (n + 2) * np.cumsum(r[1:] ** 2 / (n - lags))',
+                  'print(pd.DataFrame({"lb_stat": Q, "lb_pvalue": stats.chi2.sf(Q, lags)}, index=lags))   # Ljung-Box Q and p-Value']
+        else:
+            c.append(f'print(acorr_ljungbox(y.dropna(), lags={K}))   # Ljung-Box Q and p-Value')
+    if 'error' not in out['stationarity']:
+        c += (['v = y.dropna(); w = (v - v.mean()) / v.std()   # standardized: the tests with a mean or a trend are the same, and lose no digits',
+               'for reg in ("n", "c", "ct"):   # Zero Mean, Single Mean and Trend ADF',
+               '    print(reg, adfuller(v if reg == "n" else w, regression=reg, autolag="AIC")[:4])',
+               'print(kpss(w, regression="c", nlags="auto"), kpss(w, regression="ct", nlags="auto"))'] if lies_far(S.y) else
+              ['for reg in ("n", "c", "ct"):   # Zero Mean, Single Mean and Trend ADF',
+               '    print(reg, adfuller(y.dropna(), regression=reg, autolag="AIC")[:4])',
+               'print(kpss(y.dropna(), regression="c", nlags="auto"), kpss(y.dropna(), regression="ct", nlags="auto"))'])
     out['code'] = '\n'.join(c)
     out['plot_code'] = {'series': _series_recipe(_head(S, table_name, where), 't', 'y', y, f'{y} time series', S, mean='y.mean()'),
-                        **_diag_recipes(_head(S, table_name, where, [DIAG_IMPORT]), ['x = y   # the series'], nlags)}
+                        **_diag_recipes(_head(S, table_name, where, [DIAG_IMPORT], time=False), ['x = y   # the series'], nlags)}
     # the lines that build y and t, for the graphs the page works out (the lag plot)
     out['plot_frag'] = {'series': _series_lines(S, where, graph=True)}
     # the runs test about the mean, the median or zero (Runs Test in the red triangle), with its code
@@ -940,7 +1212,7 @@ def input_series(table, y, time=None, rows=None, nlags=25, where=None, table_nam
     return {'y': y, 'kind': S.kind, 't': _arr(S.t), 'values': _arr(S.y), 'rows': S.rows, 'diag': diagnostics(S.y, nlags),
             'stationarity': stationarity(S.y),
             'plot_code': {'series': _fixed_series_recipe(_head(S, table_name, where), 't', 'y', y, f'{y} time series', S),
-                          **_diag_recipes(_head(S, table_name, where, [DIAG_IMPORT]), ['x = y   # the input series'], nlags)}}
+                          **_diag_recipes(_head(S, table_name, where, [DIAG_IMPORT], time=False), ['x = y   # the input series'], nlags)}}
 
 
 # ---- differencing and decomposition -------------------------------------------
@@ -978,7 +1250,7 @@ def difference(table, y, time=None, rows=None, excluded=None, d=1, D=0, s=12, nl
     name = f'{y} differenced'
     out['plot_code'] = {'series': _series_recipe(_head(S, table_name, where, [imp]), 't[len(t) - len(w):]', 'w', name, f'{name} time series', S,
                                                  mean='w.mean()', before=wl),
-                        **_diag_recipes(_head(S, table_name, where, [imp, DIAG_IMPORT]), [*wl, 'x = w'], nlags)}
+                        **_diag_recipes(_head(S, table_name, where, [imp, DIAG_IMPORT], time=False), [*wl, 'x = w'], nlags)}
     return out
 
 
@@ -993,8 +1265,9 @@ def detrend(table, y, time=None, rows=None, excluded=None, nlags=25, where=None,
         res = sm.OLS(S.y, sm.add_constant(t), missing='drop').fit()
     trend = res.params[0] + res.params[1] * t
     dfree = res.df_resid
-    params = [{'term': 'Intercept (β0)', 'estimate': _f(res.params[0]), 'se': _f(res.bse[0]), 't': _f(res.tvalues[0]), 'p': _f(res.pvalues[0])},
-              {'term': 'Time (β1)', 'estimate': _f(res.params[1]), 'se': _f(res.bse[1]), 't': _f(res.tvalues[1]), 'p': _f(res.pvalues[1])}]
+    # is: what an estimate is on the series' axis, a 'place' (a level) or a 'length' (what a level changes by); without it, neither (a weight, a variance)
+    params = [{'term': 'Intercept (β0)', 'estimate': _f(res.params[0]), 'se': _f(res.bse[0]), 't': _f(res.tvalues[0]), 'p': _f(res.pvalues[0]), 'is': 'place'},
+              {'term': 'Time (β1)', 'estimate': _f(res.params[1]), 'se': _f(res.bse[1]), 't': _f(res.tvalues[1]), 'p': _f(res.pvalues[1]), 'is': 'length'}]
     out = _derived(S, f'Detrended {y}', S.y - trend, nlags, {'params': params, 'trend': _arr(trend), 'df': _f(dfree), 'rsquare': _f(res.rsquared)})
     c = _code_series(S, table_name, where)
     c += ['t = np.arange(1, len(y) + 1)', 'res = sm.OLS(y.to_numpy(), sm.add_constant(t), missing="drop").fit(); print(res.summary())',
@@ -1015,7 +1288,7 @@ def _derived_plots(S, table_name, where, fit, part, label, dname, nlags):
     return {'fit': _fixed_series_recipe(head, 't', 'y', y, f'{y} {label.lower()}', S, before=fit,
                                         extra=[f'ax.plot(t, {part}, color="{RED}", linewidth={_pt(1.6)})   # the {label.lower()}']),
             'series': _fixed_series_recipe(head, 't', f'y - {part}', dname, f'{dname} time series', S, before=fit),
-            **_diag_recipes(_head(S, table_name, where, [DIAG_IMPORT]), [*fit, f'x = y - {part}   # {dname[0].lower()}{dname[1:]}'], nlags)}
+            **_diag_recipes(_head(S, table_name, where, [DIAG_IMPORT], time=False), [*fit, f'x = y - {part}   # {dname[0].lower()}{dname[1:]}'], nlags)}
 
 
 @api('timeseries.decycle')
@@ -1028,6 +1301,8 @@ def decycle(table, y, time=None, rows=None, excluded=None, units=12, constant=Tr
     U = float(units or 0)
     if not U > 1:
         return {'error': 'the number of units per cycle must be above 1'}
+    if not constant and is_date(table, y):
+        return {'error': 'a cycle without a constant swings about zero, and dates have no zero of their own: subtract a constant too'}
     t = np.arange(S.n, dtype=float)
     Xc = np.column_stack([np.cos(2 * np.pi * t / U), np.sin(2 * np.pi * t / U)])
     if constant:
@@ -1040,7 +1315,7 @@ def decycle(table, y, time=None, rows=None, excluded=None, units=12, constant=Tr
     A = math.hypot(a, bs)
     P = math.atan2(-bs, a)
     cycle = C + A * np.cos(2 * np.pi * t / U + P)
-    params = [{'term': 'Constant', 'estimate': C if constant else None}, {'term': 'Amplitude', 'estimate': A},
+    params = [{'term': 'Constant', 'estimate': C if constant else None, 'is': 'place'}, {'term': 'Amplitude', 'estimate': A, 'is': 'length'},
               {'term': 'Units per Cycle', 'estimate': U}, {'term': 'Phase', 'estimate': P}]
     out = _derived(S, f'Decycled {y}', S.y - cycle, nlags, {'params': params, 'cycle': _arr(cycle), 'units': U, 'constant': bool(constant)})
     c = _code_series(S, table_name, where)
@@ -1073,6 +1348,8 @@ def decompose(table, y, time=None, rows=None, excluded=None, method='classical',
         return {'error': f'the series needs at least two full periods ({2 * s + 1} values)'}
     x, miss = _filled(S)
     mult = model == 'multiplicative'
+    if mult and method != 'stl' and is_date(table, y):
+        return {'error': no_products(S, 'a multiplicative decomposition')}
     if mult and not (x > 0).all():
         return {'error': 'a multiplicative decomposition needs every value above zero'}
     with _quiet():
@@ -1193,7 +1470,7 @@ def spectral(table, y, time=None, rows=None, excluded=None, nlags=None, where=No
           'D = np.abs(np.cumsum(Iq)/Iq.sum() - np.arange(1, q + 1)/q).max()   # Bartlett\'s Kolmogorov-Smirnov',
           'print(kappa, D, stats.kstwobign.sf(D*np.sqrt(q)))']
     out['code'] = '\n'.join(c)
-    p = [*_head(S, table_name, where),
+    p = [*_head(S, table_name, where, time=False),
          'v = y.dropna().to_numpy(); N = len(v); i = np.arange(N)   # the values present',
          'C = np.exp(-2j * np.pi * i / N) * np.fft.fft(v)   # sums over t = 1 … N',
          'a, b = 2 / N * C.real, -2 / N * C.imag; I = N / 2 * (a ** 2 + b ** 2)   # the Fourier coefficients and the periodogram at i/N',
@@ -1274,7 +1551,7 @@ def _ccf_recipe(S, table_name, where, res, nlags):
     if not ok:
         return None
     complete = all(np.isfinite(S.y).all() and np.isfinite(S.X[c]).all() for c in ok)
-    p = [*_head(S, table_name, where, ['from statsmodels.tsa.stattools import ccf'] if complete else []),
+    p = [*_head(S, table_name, where, ['from statsmodels.tsa.stattools import ccf'] if complete else [], time=False),
          'n = int(y.count())',
          f'K = min({max(1, int(nlags or 25))}, n - 2)   # the lags either way: Autocorrelation Lags of the launch, at most n − 2',
          'lags = np.arange(-K, K + 1)',
@@ -1339,6 +1616,9 @@ def _model_out(S, kind, name, fitted, resid, fit_se, level, fc, st, summary, par
     fitted = np.asarray(fitted, dtype=float)
     fit_se = np.asarray(fit_se, dtype=float) if fit_se is not None else np.full(S.n, np.nan)
     resid = np.asarray(resid, dtype=float)
+    if is_date(S.table, S.y_name):   # dates have no zero of their own, for an error to be a share of
+        st['mape'] = None
+        summary = [['MAPE', None] if r[0] == 'MAPE' else r for r in summary]
     out = {'kind': kind, 'name': name, 'level': level, 'n': S.n,
            'fitted': _arr(fitted), 'fit_se': _arr(fit_se), 'fit_lo': _arr(fitted - z * fit_se), 'fit_hi': _arr(fitted + z * fit_se),
            'resid': _arr(resid), 'forecast': fc, 'stats': st, 'summary': summary, 'params': params,
@@ -1447,8 +1727,31 @@ def _exog(S, specs, h):
     if bad.any():
         raise NoSeries(f'the inputs have {int(bad.sum())} missing values inside the series; a transfer function needs every input value')
     if start:
-        notes.append(f'The first {start} observation{"s" if start > 1 else ""} are left out of the fit: the lagged inputs are not known there.')
+        notes.append(f'The first {f"{start} observations are" if start > 1 else "observation is"} left out of the fit: the lagged inputs are not known there.')
     return E, Ef, names, start, notes
+
+
+def _arima_params(res, names, xnames, own, ox, mdeg):
+    """An ARIMA fit's estimates and their standard errors, out of its units:
+    the trend and the variance as the series is measured, the coefficients of
+    the inputs per unit of the report's (a day of a date), and the intercept
+    of a series that is not differenced the value where every input is 0."""
+    est, se = np.array(res.params, dtype=float), np.array(res.bse, dtype=float)
+    if own.plain and ox.plain:
+        return est, se
+    by = np.array([own.size ** 2 if nm == 'sigma2' else 1.0 if nm.startswith(('ar.', 'ma.')) else own.size for nm in names])
+    ix = [names.index(nm) for nm in xnames]
+    by[ix] = own.size * ox.rep / ox.size
+    out, wide = est * by, se * by
+    trend = [j for j, nm in enumerate(names) if nm not in xnames and nm != 'sigma2' and not nm.startswith(('ar.', 'ma.'))]
+    if trend and mdeg == 0:
+        g = np.zeros(len(names))
+        g[trend[0]] = own.size
+        g[ix] = -ox.at * own.size / ox.size
+        out[trend[0]] = own.at + g @ est
+        if ox.at.any():
+            wide[trend[0]] = math.sqrt(max(0.0, float(g @ np.asarray(res.cov_params(), dtype=float) @ g)))
+    return out, wide
 
 
 @api('timeseries.arima')
@@ -1483,30 +1786,33 @@ def arima(table, y, time=None, rows=None, excluded=None, p=0, d=0, q=0, P=0, D=0
     nobs = int(np.isfinite(yfit).sum())
     if nobs - (d + D * s) < k_est + 3:
         return {'error': f'too few observations ({nobs}) for {k_est} parameters after differencing'}
-    endog = pd.Series(yfit, name=y)
-    exog = pd.DataFrame(E[start:], columns=xnames) if E is not None else None
+    # the units of the fit; without a mean and without differencing nothing takes up a moved zero
+    own = own_units(S, s, shift=bool(intercept) or mdeg > 0, diffuse=mdeg > 0)
+    ox = own_inputs(S, [sp['name'] for sp in specs for _ in range(max(0, int(sp.get('num') or 0)) + 1)], shift=bool(intercept) or mdeg > 0)
+    endog = pd.Series(own.into(yfit), name=y)
+    exog = pd.DataFrame(ox.into(E[start:]), columns=xnames) if E is not None else None
     model = ARIMA(endog, exog=exog, order=(p, d, q), seasonal_order=(P, D, Q, s), trend=trend,
                   enforce_stationarity=bool(constrain), enforce_invertibility=bool(constrain))
     its = []
     with _quiet():
         res = model.fit(method_kwargs={'maxiter': int(maxiter or 200), 'callback': lambda xk: its.append(np.array(xk, dtype=float))})
+        burn = int(res.loglikelihood_burn)
+        counted = int(np.isfinite(yfit[burn:]).sum())            # the values that the likelihood counts
         history = []
         for k, xk in enumerate(its[:500]):
             try:
-                history.append({'iter': k + 1, 'm2ll': _f(-2 * model.loglike(xk, transformed=False))})
+                history.append({'iter': k + 1, 'm2ll': _f(own.m2ll(-2 * model.loglike(xk, transformed=False), counted))})
             except Exception:
                 break
     names = list(res.param_names)
-    est = np.array(res.params, dtype=float)
-    se = np.array(res.bse, dtype=float)
+    est, se = _arima_params(res, names, xnames, own, ox, mdeg)
     sigma2 = float(est[names.index('sigma2')])
-    burn = int(res.loglikelihood_burn)
-    fitted = np.array(res.fittedvalues, dtype=float)
-    resid = np.array(res.resid, dtype=float)
+    fitted = np.array(own.back(res.fittedvalues), dtype=float)
+    resid = np.array(own.wide(res.resid), dtype=float)
     zst = np.array(res.filter_results.standardized_forecasts_error[0], dtype=float)
     valid = np.isfinite(yfit) & (np.arange(len(yfit)) >= burn) & np.isfinite(fitted)
     k = len(est) - 1
-    st = _fit_stats(yfit, fitted, valid, k, -2 * float(res.llf), ss_innov=sigma2 * float(np.nansum(zst[valid] ** 2)))
+    st = _fit_stats(yfit, fitted, valid, k, own.m2ll(-2 * float(res.llf), counted), ss_innov=sigma2 * float(np.nansum(zst[valid] ** 2)))
     dfree = st['df'] or 1
     # the parameter estimates, with JMP's names and the mean mu
     k_trend = int(getattr(res.model, 'k_trend', 0) or 0)
@@ -1516,12 +1822,14 @@ def arima(table, y, time=None, rows=None, excluded=None, p=0, d=0, q=0, P=0, D=0
     for j, nm in enumerate(names):
         if nm == 'sigma2':
             continue
-        e, s_ = est[j], se[j]
+        e, s_, what = est[j], se[j], None
         if j < k_trend:
             mu, mu_se = e * mu_factor, s_ * mu_factor
             term, factor, lag, e, s_ = 'Intercept', '', 0, mu, mu_se
+            what = 'length' if mdeg else 'place'
         elif nm in xnames:
             term, factor, lag = nm, '', int(nm.split('−')[1].rstrip(')')) if '−' in nm else 0
+            what = 'length'
         else:
             part, rest = nm.split('.', 1)
             if rest.startswith('S.L'):
@@ -1535,9 +1843,9 @@ def arima(table, y, time=None, rows=None, excluded=None, p=0, d=0, q=0, P=0, D=0
                 if part == 'ar':
                     ar1 -= e
         tt, pp = _pvals_t([e], [s_], dfree)
-        rows_p.append({'term': term, 'factor': factor, 'lag': lag, 'estimate': _f(e), 'se': _f(s_), 't': _f(tt[0]), 'p': _f(pp[0]),
+        rows_p.append({'term': term, 'factor': factor, 'lag': lag, 'estimate': _f(e), 'se': _f(s_), 't': _f(tt[0]), 'p': _f(pp[0]), **({'is': what} if what else {}),
                        'sm': nm if j >= k_trend else f'{nm} × {mu_factor}' if mu_factor != 1 else nm})
-    constant = {'estimate': _f(mu * ar1 * sar1), 'mu': _f(mu)} if mu is not None else None
+    constant = {'estimate': _f(mu * ar1 * sar1), 'mu': _f(mu), 'is': 'length' if mdeg else 'place'} if mu is not None else None
     try:
         ar_roots = np.asarray(res.arroots)
         ma_roots = np.asarray(res.maroots)
@@ -1548,11 +1856,11 @@ def arima(table, y, time=None, rows=None, excluded=None, p=0, d=0, q=0, P=0, D=0
     # one-step-ahead prediction intervals in the sample, and the forecasts
     with _quiet():
         pr = res.get_prediction()
-        fit_se = np.array(pr.se_mean, dtype=float)
+        fit_se = np.array(own.wide(pr.se_mean), dtype=float)
         if h:
-            fc = res.get_forecast(h, exog=pd.DataFrame(Ef, columns=xnames) if E is not None else None)
-            ci = np.asarray(fc.conf_int(alpha=1 - level), dtype=float)
-            fcd = _forecast(S, h, fc.predicted_mean, fc.se_mean, ci[:, 0], ci[:, 1])
+            fc = res.get_forecast(h, exog=pd.DataFrame(ox.into(Ef), columns=xnames) if E is not None else None)
+            ci = np.asarray(own.back(fc.conf_int(alpha=1 - level)), dtype=float)
+            fcd = _forecast(S, h, own.back(fc.predicted_mean), own.wide(fc.se_mean), ci[:, 0], ci[:, 1])
         else:
             fcd = _forecast(S, 0, [], [], [], [])
     # the one-step predictions Save Columns takes: every slot after the diffuse start, a missing value's too
@@ -1570,11 +1878,13 @@ def arima(table, y, time=None, rows=None, excluded=None, p=0, d=0, q=0, P=0, D=0
                ['RSquare', st['rsquare']], ['RSquare Adj', st['rsquare_adj']], ['MAPE', st['mape']], ['MAE', st['mae']],
                ['−2LogLikelihood', st['m2ll']], ['Stable', 'Yes' if stable else 'No', 'text'], ['Invertible', 'Yes' if invertible else 'No', 'text']]
     taken = f' after the {burn} observation{"s" if burn != 1 else ""} the differencing takes' if burn else ''
+    sm_ = {kk: own.m2ll(getattr(res, kk), counted) for kk in ('aic', 'bic', 'aicc')}
     notes.append(f'Exact maximum likelihood with the Kalman filter, as JMP fits ARIMA models. statsmodels counts σ² as a parameter: '
-                 f'its AIC is {res.aic:.6g} and its BIC {res.bic:.6g}; the table follows JMP, k = {k} (the variance not counted), n = {st["n"]}{taken}.')
+                 f'its AIC is {sm_["aic"]:.6g} and its BIC {sm_["bic"]:.6g}; the table follows JMP, k = {k} (the variance not counted), n = {st["n"]}{taken}.')
     notes.append('MA terms have statsmodels\' sign: θ(B) = 1 + θ₁B + …; JMP writes 1 − θ₁B − …, so its MA estimates have the opposite sign.')
     if not stable or not invertible:
         notes.append(f'The fitted model is {"not stable" if not stable else ""}{" and " if not stable and not invertible else ""}{"not invertible" if not invertible else ""}; try Constrain fit.')
+    notes += own.notes()
     name = arima_name(p, d, q, P, D, Q, s, intercept, specs)
     c = _code_series(S, table_name, where, ['from statsmodels.tsa.arima.model import ARIMA'])
     held = S.hold is not None
@@ -1597,13 +1907,14 @@ def arima(table, y, time=None, rows=None, excluded=None, p=0, d=0, q=0, P=0, D=0
         if h:
             c.append(x_future)
     trend_code = repr(trend)
-    c.append(f'res = ARIMA(y{", exog=X" if specs else ""}, order=({p}, {d}, {q}), seasonal_order=({P}, {D}, {Q}, {s}), trend={trend_code}, '
+    c += [*own.lines(), *ox.lines(), *(['X_future = (X_future - x_at) / x_unit'] if h and not ox.plain else [])]
+    c.append(f'res = ARIMA({"y" if own.plain else "yf"}{(", exog=X" if ox.plain else ", exog=Xf") if specs else ""}, order=({p}, {d}, {q}), seasonal_order=({P}, {D}, {Q}, {s}), trend={trend_code}, '
              f'enforce_stationarity={bool(constrain)}, enforce_invertibility={bool(constrain)}).fit(method_kwargs={{"maxiter": {int(maxiter or 200)}}})')
     c.append('print(res.summary())')
     if intercept and mu_factor != 1:
         c.append(f'# JMP\'s Intercept (the mean of the differenced series) is the trend coefficient times {mu_factor}')
     if h:
-        c.append(f'print(res.get_forecast({h}{", exog=X_future" if specs else ""}).summary_frame(alpha={1 - level:.6g}))')
+        c += own.frame(f'res.get_forecast({h}{", exog=X_future" if specs else ""}).summary_frame(alpha={1 - level:.6g})', ['mean', 'mean_ci_lower', 'mean_ci_upper'])
     # the graphs: the model fitted as above, then its predictions over the slots of the series
     fit = []
     if specs:
@@ -1614,25 +1925,26 @@ def arima(table, y, time=None, rows=None, excluded=None, p=0, d=0, q=0, P=0, D=0
         fit.append(f'yf, Xf = y.iloc[{start}:], X.iloc[{start}:]   # the first {start} have no lagged inputs' if start else 'yf, Xf = y, X')
         if h:
             fit.append(x_future if held else 'X_future = pd.DataFrame({' + ', '.join(f'{json.dumps(nm)}: {[_f(v) for v in Ef[:, j]]}' for j, nm in enumerate(xnames)) + '})   # the inputs of the forecast periods')
+        fit += [*own.lines(of='yf'), *ox.lines(of='Xf'), *(['X_future = (X_future - x_at) / x_unit'] if h and not ox.plain else [])]
     else:
-        fit.append('yf = y   # the series the model is fitted to')
+        fit += own.lines() or ['yf = y   # the series the model is fitted to']
     fit += [f'res = ARIMA(yf{", exog=Xf" if specs else ""}, order=({p}, {d}, {q}), seasonal_order=({P}, {D}, {Q}, {s}), trend={trend_code}, '
             f'enforce_stationarity={bool(constrain)}, enforce_invertibility={bool(constrain)}).fit(method_kwargs={{"maxiter": {int(maxiter or 200)}}})',
             _z_line(level), 'fv = np.asarray(res.fittedvalues, dtype=float)',
             'ok = yf.notna().to_numpy() & (np.arange(len(yf)) >= res.loglikelihood_burn) & np.isfinite(fv)   # the predictions the fit statistics take',
             'se = np.asarray(res.get_prediction().se_mean, dtype=float)']
-    fit += _band_lines(resid='np.asarray(res.resid, dtype=float)')
+    fit += _band_lines(resid='np.asarray(res.resid, dtype=float)') + own.turned(('fitted', 'fit_lo', 'fit_hi'), ('resid',))
     if start:
         fit.append(f'fitted, fit_lo, fit_hi, resid = (np.r_[np.full({start}, np.nan), v] for v in (fitted, fit_lo, fit_hi, resid))   # on the slots of the series')
     if h:
         fit += [f'fc = res.get_forecast({h}{", exog=X_future" if specs else ""})',
-                f'f_mean, (f_lower, f_upper) = fc.predicted_mean.to_numpy(), fc.conf_int(alpha={1 - level:.6g}).to_numpy().T', _future_line(S, h)]
+                f'f_mean, (f_lower, f_upper) = fc.predicted_mean.to_numpy(), fc.conf_int(alpha={1 - level:.6g}).to_numpy().T', *own.turned(('f_mean', 'f_lower', 'f_upper')), _future_line(S, h)]
     plot_code, plot_frag = _model_plots(S, table_name, where, name, ['from statsmodels.tsa.arima.model import ARIMA'], fit, h, nlags)
     return _model_out(S, 'arima', name, pad(fitted), pad(resid), pad(fit_se), level, fcd, st, summary,
                       {'columns': 'arima', 'rows': rows_p}, nlags, p + q + P + Q, notes, '\n'.join(c), pred={'fitted': pad(pred_v), 'se': pad(pred_se)},
                       plot_code=plot_code, plot_frag=plot_frag,
                       constant=constant, iterations=history, converged=conv, n_iter=n_iter, stable=stable, invertible=invertible,
-                      sm={'aic': _f(res.aic), 'bic': _f(res.bic), 'aicc': _f(res.aicc), 'llf': _f(res.llf), 'sigma2': _f(sigma2)},
+                      sm={**{kk: _f(v) for kk, v in sm_.items()}, 'llf': _f(own.m2ll(-2 * float(res.llf), counted) / -2), 'sigma2': _f(sigma2)},
                       spec={'p': p, 'd': d, 'q': q, 'P': P, 'D': D, 'Q': Q, 's': s, 'intercept': bool(intercept), 'constrain': bool(constrain)})
 
 
@@ -1802,9 +2114,13 @@ def smooth(table, y, time=None, rows=None, excluded=None, method='simple', s=12,
         return {'error': f'too few observations ({n}) for this model; it needs {need}'}
     if lam is not None and not (x > 0).all():
         return {'error': 'the Box-Cox transformation needs every value above zero'}
+    if (mult or lam is not None) and is_date(S.table, y):
+        return {'error': no_products(S, 'the multiplicative Winters method' if mult else 'the Box-Cox transformation')}
     xt = bc(x, lam) if lam is not None else x          # the series the model is fitted to
     if mult and not (xt > 0).all():
         return {'error': 'the multiplicative Winters method needs every value above zero' + (' after the Box-Cox transformation' if lam is not None else '')}
+    own = own_units(S, s if seasonal else 0, None if lam is None else bc(np.where(S.whole > 0, S.whole, np.nan), lam), shift=not mult)
+    xo = own.into(xt)                                  # and in the units of the fit
     level = float(level or 0.95)
     h = max(0, int(h or 0))
     notes = []
@@ -1832,7 +2148,7 @@ def smooth(table, y, time=None, rows=None, excluded=None, method='simple', s=12,
         with _quiet():
             if method == 'double':
                 def fit_at(a):
-                    m = _hw_model(xt, 'linear', s, False)
+                    m = _hw_model(xo, 'linear', s, False)
                     with m.fix_params({'smoothing_level': a * (2 - a), 'smoothing_trend': a / (2 - a)}):
                         return m.fit()
                 if a_fixed is not None:
@@ -1848,12 +2164,12 @@ def smooth(table, y, time=None, rows=None, excluded=None, method='simple', s=12,
                             fx['smoothing_seasonal'] = dm[1] * (1 - a)
                         else:
                             bd['smoothing_seasonal'] = (dm[1] * (1 - a), dm[2] * (1 - a))
-                        m = _hw_model(xt, method, s, mult, bounds=bd)
+                        m = _hw_model(xo, method, s, mult, bounds=bd)
                         with m.fix_params(fx):
                             return m.fit()
                     res = fit_at(_search_alpha(fit_at, a_lo, a_hi))
                 else:
-                    m = _hw_model(xt, method, s, mult, bounds=bounds_sm)
+                    m = _hw_model(xo, method, s, mult, bounds=bounds_sm)
                     if fixed_sm:
                         with m.fix_params(fixed_sm):
                             res = m.fit()
@@ -1870,7 +2186,7 @@ def smooth(table, y, time=None, rows=None, excluded=None, method='simple', s=12,
     except ValueError as e:        # statsmodels refuses constraints it cannot meet (a trend weight fixed above the level weight ...)
         return {'error': f'statsmodels cannot fit these constraints: {e}'}
     pv = res.params
-    fitted_t = np.array(res.fittedvalues, dtype=float)       # on the scale of the fit
+    fitted_t = np.array(own.back(res.fittedvalues), dtype=float)       # on the scale of the fit
     fitted = inv_boxcox(fitted_t, lam) if lam is not None else fitted_t
     valid = ~miss & np.isfinite(fitted)
     k = sum(1 for kk in keys if mode[kk][0] != 'fix')        # the weights estimated
@@ -1894,8 +2210,8 @@ def smooth(table, y, time=None, rows=None, excluded=None, method='simple', s=12,
         t2 = dict(th)
         t2.update(zip(free, v))
         with _quiet():
-            r2 = _hw_model(xt, 'linear' if method == 'double' else method, s, mult, **init).fit(**_sm_values(method, t2), optimized=False)
-        e = (xt - np.asarray(r2.fittedvalues, dtype=float))[valid]
+            r2 = _hw_model(xo, 'linear' if method == 'double' else method, s, mult, **init).fit(**_sm_values(method, t2), optimized=False)
+        e = (xo - np.asarray(r2.fittedvalues, dtype=float))[valid]
         ss = float(np.sum(e ** 2))
         return -0.5 * nv * (math.log(2 * math.pi * ss / nv) + 1)
 
@@ -1918,8 +2234,9 @@ def smooth(table, y, time=None, rows=None, excluded=None, method='simple', s=12,
         rows_p.append({'term': label, 'estimate': _f(e), 'se': se[kk], 't': _f(tt[0]) if m_ != 'fix' else None, 'p': _f(pp[0]) if m_ != 'fix' else None,
                        'bound': kk not in free, 'constraint': 'Fixed' if m_ == 'fix' else f'Bounded [{mode[kk][1]:g}, {mode[kk][2]:g}]' if m_ == 'bound' else 'Zero To One'})
     smv = _sm_values(method, th)
+    said = (lambda v, **kw: _value(S, y, v, **kw)) if lam is None else (lambda v, **kw: f'{float(v):.6g}')   # noqa: E731
     notes.append('statsmodels\' parameters: ' + ', '.join(f'{kk} = {v:.6g}' for kk, v in smv.items()) +
-                 (f'; starting level {init["initial_level"]:.6g}' + (f', trend {init["initial_trend"]:.6g}' if 'initial_trend' in init else '') +
+                 (f'; starting level {said(own.back(init["initial_level"]), stat=True)}' + (f', trend {said(own.wide(init["initial_trend"]), apart=True)}' if 'initial_trend' in init else '') +
                   (f' and {s} seasonal states' if seasonal else '') + ', estimated with the weights.'))
     notes.append('The weights and the starting states minimise the sum of squared one-step errors (holtwinters, initialization_method '
                  '"estimated"); JMP fits the equivalent ARIMA model, so its estimates, and above all its starting values, differ. '
@@ -1941,6 +2258,7 @@ def smooth(table, y, time=None, rows=None, excluded=None, method='simple', s=12,
                      'the other models\'.')
     if miss.any():
         notes.append(f'{int(miss.sum())} missing value{"s" if miss.sum() > 1 else ""} filled by linear interpolation for the fit; they are left out of the fit statistics.')
+    notes += own.notes()
     z = stats.norm.ppf(0.5 + level / 2)
 
     def back(v):
@@ -1954,9 +2272,9 @@ def smooth(table, y, time=None, rows=None, excluded=None, method='simple', s=12,
 
     with _quiet():
         if h:
-            mean_t = np.asarray(res.forecast(h), dtype=float)
+            mean_t = np.asarray(own.back(res.forecast(h)), dtype=float)
             if mult:
-                sims = np.asarray(res.simulate(h, repetitions=2000, error='add', random_state=SEED), dtype=float).reshape(h, -1)
+                sims = np.asarray(own.back(res.simulate(h, repetitions=2000, error='add', random_state=SEED)), dtype=float).reshape(h, -1)
                 lo_t = np.quantile(sims, 0.5 - level / 2, axis=1)
                 hi_t = np.quantile(sims, 0.5 + level / 2, axis=1)
                 fse_t = sims.std(axis=1, ddof=1)
@@ -2039,23 +2357,42 @@ def smooth(table, y, time=None, rows=None, excluded=None, method='simple', s=12,
         c.append('y = y.interpolate(limit_direction="both")')
     if lam is not None:
         c.append(f'lam = {lam!r}; yb = pd.Series(boxcox(y.to_numpy(), lam), index=y.index)   # the Box-Cox transformation')
-    c += fit_lines('yb' if lam is not None else 'y')
-    c += ['print(res.params_formatted)', (f'print(inv_boxcox(np.asarray(res.forecast({h})), lam))   # transformed back' if lam is not None else f'print(res.forecast({h}))') if h else 'print(res.fittedvalues)']
+    ynow = 'yb' if lam is not None else 'y'
+    c += own.lines(of=ynow)
+    c += fit_lines(ynow if own.plain else 'yf')
+    c.append('print(res.params_formatted)')
+    if not h:
+        c.append('print(res.fittedvalues)' if own.plain else f'print({"at + " if own.at else ""}unit * res.fittedvalues)   # back in the column\'s numbers')
+    elif lam is not None:
+        f_ = f'np.asarray(res.forecast({h}))'
+        c.append(f'print(inv_boxcox({f_ if own.plain else ("at + " if own.at else "") + "unit * " + f_}, lam))   # transformed back')
+    elif own.dated:
+        c.append(f'print(pd.to_datetime({"at + " if own.at else ""}unit * np.asarray(res.forecast({h})), unit="ms").round("s"))   # as dates')
+    else:
+        c += own.frame(f'res.forecast({h})', [], alone=True)
     # the graphs: the model fitted as above; the intervals from its moving-average weights, as the report's
     fit = ['yi = y.interpolate(limit_direction="both")   # the missing values filled for the fit' if miss.any() else 'yi = y']
     if lam is not None:
         fit.append(f'lam = {lam!r}; yb = pd.Series(boxcox(yi.to_numpy(), lam), index=yi.index)   # the Box-Cox transformation, the scale of the fit')
-    fit += fit_lines('yb' if lam is not None else 'yi')
     yfit = 'yb' if lam is not None else 'yi'
+    fit += own.lines(of=yfit)
+    if not own.plain:
+        yfit = 'yf'
+    fit += fit_lines(yfit)
     fit += [_z_line(level), 'fv = np.asarray(res.fittedvalues, dtype=float)' + ('   # on the scale of the fit' if lam is not None else ''),
             'ok = y.notna().to_numpy() & np.isfinite(fv)   # the one-step errors the fit statistics take',
             f'sd = np.sqrt(np.sum(({yfit}.to_numpy() - fv)[ok] ** 2) / (ok.sum() - {k}))   # the standard deviation of the one-step errors ({_plural(k, "weight")} estimated)']
     if lam is not None:
-        fit += ['fb = np.where(ok, fv, np.nan)   # the one-step predictions on the scale of the fit',
-                'fitted, fit_lo, fit_hi = inv_boxcox(fb, lam), inv_boxcox(fb - z * sd, lam), inv_boxcox(fb + z * sd, lam)   # and their limits, transformed back',
+        fit.append('fb = np.where(ok, fv, np.nan)   # the one-step predictions on the scale of the fit')
+        if own.plain:
+            fit.append('fitted, fit_lo, fit_hi = inv_boxcox(fb, lam), inv_boxcox(fb - z * sd, lam), inv_boxcox(fb + z * sd, lam)   # and their limits, transformed back')
+        else:
+            fit += ['fitted, fit_lo, fit_hi = fb, fb - z * sd, fb + z * sd   # and their limits', *own.turned(('fitted', 'fit_lo', 'fit_hi')),
+                    'fitted, fit_lo, fit_hi = (inv_boxcox(v, lam) for v in (fitted, fit_lo, fit_hi))   # transformed back']
+        fit += [
                 'resid = np.where(ok, yi.to_numpy() - fitted, np.nan)']
     else:
-        fit += _band_lines(se='sd', resid='yi.to_numpy() - fv')
+        fit += _band_lines(se='sd', resid=f'{yfit}.to_numpy() - fv') + own.turned(('fitted', 'fit_lo', 'fit_hi'), ('resid',))
     if h:
         fit.append(f'f_mean = np.asarray(res.forecast({h}), dtype=float)')
         if mult:
@@ -2072,6 +2409,7 @@ def smooth(table, y, time=None, rows=None, excluded=None, method='simple', s=12,
                     f'psi = {psi}',
                     'f_se = sd * np.sqrt(np.r_[1.0, 1.0 + np.cumsum(psi ** 2)])   # the h-step forecast error: σ²(1 + Σ ψ_j²)',
                     'f_lower, f_upper = f_mean - z * f_se, f_mean + z * f_se']
+        fit += own.turned(('f_mean', 'f_lower', 'f_upper'))
         if lam is not None:
             fit.append('f_mean, f_lower, f_upper = (inv_boxcox(v, lam) for v in (f_mean, f_lower, f_upper))   # transformed back')
         fit.append(_future_line(S, h))
@@ -2079,7 +2417,7 @@ def smooth(table, y, time=None, rows=None, excluded=None, method='simple', s=12,
     return _model_out(S, 'smooth', name, fitted_v, resid, fit_se, level, fcd, st, summary,
                       {'columns': 'smooth', 'rows': rows_p}, nlags, k, notes, '\n'.join(c), plot_code=plot_code, plot_frag=plot_frag, pred=pred,
                       weights=th, fit_lo_override=[_arr(fit_lo), _arr(fit_hi)] if lam is not None else None,
-                      sm={'aic': _f(res.aic), 'aicc': _f(res.aicc), 'bic': _f(res.bic), 'sse': _f(res.sse)},
+                      sm={**{kk: _f(own.m2ll(getattr(res, kk), n)) for kk in ('aic', 'aicc', 'bic')}, 'sse': _f(own.area(res.sse))},
                       spec={'method': method, 's': s, 'multiplicative': mult, 'weights': {kk: list(v) for kk, v in W.items()}, 'boxcox': lam})
 
 
@@ -2152,7 +2490,7 @@ def benchmark(table, y, time=None, rows=None, excluded=None, method='naive', s=1
     if method == 'drift':
         b_se = sig / math.sqrt(span)
         tt, pp = _pvals_t([b], [b_se], st['df'] or 1)
-        rows_p.append({'term': 'Drift (b)', 'estimate': _f(b), 'se': _f(b_se), 't': _f(tt[0]), 'p': _f(pp[0])})
+        rows_p.append({'term': 'Drift (b)', 'estimate': _f(b), 'se': _f(b_se), 't': _f(tt[0]), 'p': _f(pp[0]), 'is': 'length'})
     z = stats.norm.ppf(0.5 + level / 2)
     if h:
         steps = n - 1 - i1 + np.arange(1, h + 1)          # the periods from the last value
@@ -2322,6 +2660,64 @@ def ets_name(error, trend, seasonal, s=12):
     return f'State Space Smoothing ETS({code}){s if seasonal and seasonal != "N" else ""}'
 
 
+def ets_units(S, error, trend, seasonal, s):
+    """The units that an ETS model of the series is fitted in, and whether the
+    model has a part that multiplies."""
+    products = error == 'mul' or trend in ('M', 'Md') or seasonal == 'M'
+    return own_units(S, s if seasonal != 'N' else 0, shift=not products), products
+
+
+# where the second search of an ETS model starts: other smoothing parameters, the same starting states
+ETS_SECOND = {'smoothing_level': 0.5, 'smoothing_trend': 0.1, 'smoothing_seasonal': 0.1, 'damping_trend': 0.95}
+
+
+def ets_search(model, maxiter=1000):
+    """An ETSModel fitted by maximum likelihood. One search from statsmodels'
+    own start (L-BFGS-B with numerical derivatives) stops short of the maximum
+    for about one series in ten, now and then far from it: each search is
+    taken up again where it ended for as long as that helps, and a second one
+    starts from other smoothing parameters. Where the first has found the
+    maximum the result is its."""
+    start = np.asarray(model.start_params, dtype=float)
+    second = np.array([ETS_SECOND.get(k, v) for k, v in zip(model.param_names, start)])
+    best = None
+    for p in (start, second):
+        try:
+            res = model.fit(start_params=p, maxiter=maxiter, disp=False)
+            for _ in range(5):
+                on = model.fit(start_params=res.params, maxiter=maxiter, disp=False)
+                if not on.llf > res.llf + 1e-3:
+                    break
+                res = on
+        except Exception:
+            if best is None:
+                raise
+            break
+        if best is None or res.llf > best.llf + 1e-3:
+            best = res
+    return best
+
+
+# the same in the codes shown
+ETS_SEARCH_CODE = ['def search(model):   # the maximum of the likelihood from two starts, each search taken up again where it ended: a single one can stop short of it',
+                   '    start, best = np.asarray(model.start_params), None',
+                   f'    other = {json.dumps(ETS_SECOND)}',
+                   '    for p in (start, np.array([other.get(k, v) for k, v in zip(model.param_names, start)])):',
+                   '        res = model.fit(start_params=p, maxiter=MAXITER, disp=False)',
+                   '        for _ in range(5):',
+                   '            on = model.fit(start_params=res.params, maxiter=MAXITER, disp=False)',
+                   '            if not on.llf > res.llf + 1e-3:',
+                   '                break',
+                   '            res = on',
+                   '        if best is None or res.llf > best.llf + 1e-3:',
+                   '            best = res',
+                   '    return best', '']
+
+
+def ets_search_code(maxiter=1000):
+    return [ln.replace('MAXITER', str(int(maxiter or 1000))) for ln in ETS_SEARCH_CODE]
+
+
 @api('timeseries.ets')
 @_quietly
 def ets(table, y, time=None, rows=None, excluded=None, error='add', trend='N', seasonal='N', s=12, level=0.95, h=25, maxiter=1000,
@@ -2342,38 +2738,54 @@ def ets(table, y, time=None, rows=None, excluded=None, error='add', trend='N', s
     x, miss = _filled(S)
     n = len(x)
     mul_trend = trend in ('M', 'Md')
-    if (error == 'mul' or seasonal == 'M' or mul_trend) and not (x > 0).all():
+    own, products = ets_units(S, error, trend, seasonal, s)
+    if products and is_date(S.table, y):
+        return {'error': no_products(S, 'a model with multiplicative errors, trend or seasonality')}
+    if products and not (x > 0).all():
         return {'error': 'multiplicative errors, trend or seasonality need every value above zero'}
     if n < (2 * s + 4 if seasonal != 'N' else 8):
         return {'error': f'too few observations ({n}) for this model'}
     level = float(level or 0.95)
     h = max(0, int(h or 0))
     sm_trend = 'mul' if mul_trend else 'add' if trend != 'N' else None
-    model = ETSModel(pd.Series(x), error=error, trend=sm_trend, damped_trend=trend in ('Ad', 'Md'),
+    model = ETSModel(pd.Series(own.into(x)), error=error, trend=sm_trend, damped_trend=trend in ('Ad', 'Md'),
                      seasonal={'A': 'add', 'M': 'mul'}.get(seasonal), seasonal_periods=s if seasonal != 'N' else None,
                      initialization_method='estimated')
     with _quiet():
-        res = model.fit(disp=False, maxiter=int(maxiter or 1000))
-    fitted = np.array(res.fittedvalues, dtype=float)
+        res = ets_search(model, int(maxiter or 1000))
+    fitted = np.array(own.back(res.fittedvalues), dtype=float)
     valid = ~miss & np.isfinite(fitted)
     nparm = int(len(res.params) + 1)
-    st = _fit_stats(x, fitted, valid, nparm, -2 * float(res.llf))
+    sm_ = {kk: own.m2ll(getattr(res, kk), n) for kk in ('aic', 'aicc', 'bic')}
+    st = _fit_stats(x, fitted, valid, nparm, own.m2ll(-2 * float(res.llf), n))
     # the information criteria are statsmodels': the likelihood of the ETS model
-    st.update({'aic': _f(res.aic), 'aicc': _f(res.aicc), 'sbc': _f(res.bic)})
+    st.update({'aic': _f(sm_['aic']), 'aicc': _f(sm_['aicc']), 'sbc': _f(sm_['bic'])})
     sigma = math.sqrt(float(res.mse)) if res.mse is not None and res.mse >= 0 else None
+    if sigma is not None and error != 'mul':       # the errors of a multiplicative model are relative ones
+        sigma = float(own.wide(sigma))
     names = list(res.param_names)
     est = np.array(res.params, dtype=float)
     try:
         se = np.array(res.bse, dtype=float)
     except Exception:
         se = np.full(len(est), np.nan)
+    for j, nm in enumerate(names):                 # out of the units of the fit: the starting states
+        if nm == 'initial_level':
+            est[j], se[j] = own.back(est[j]), own.wide(se[j])
+        elif (nm == 'initial_trend' and not mul_trend) or (nm.startswith('initial_seasonal') and seasonal == 'A'):
+            est[j], se[j] = own.wide(est[j]), own.wide(se[j])
+    if seasonal != 'N':
+        # a constant moved from the level to the seasons (a factor, where they multiply) leaves every value as it is: the
+        # Hessian is singular there, and what statsmodels makes of it is noise
+        se[[j for j, nm in enumerate(names) if nm == 'initial_level' or nm.startswith('initial_seasonal') or (nm == 'initial_trend' and seasonal == 'M' and not mul_trend)]] = np.nan
     z = stats.norm.ppf(0.5 + level / 2)
     zc = stats.norm.ppf(0.975)
     rows_p = []
     for j, nm in enumerate(names):
         label = ETS_NAMES.get(nm) or (f'Initial Seasonal {int(nm.split(".")[1]) + 1}' if nm.startswith('initial_seasonal') else nm)
         e, s_ = est[j], se[j]
-        rows_p.append({'term': label, 'estimate': _f(e), 'se': _f(s_), 'lower': _f(e - zc * s_), 'upper': _f(e + zc * s_), 'sm': nm})
+        what = 'place' if nm == 'initial_level' else 'length' if (nm == 'initial_trend' and not mul_trend) or (nm.startswith('initial_seasonal') and seasonal == 'A') else None
+        rows_p.append({'term': label, 'estimate': _f(e), 'se': _f(s_), 'lower': _f(e - zc * s_), 'upper': _f(e + zc * s_), 'sm': nm, **({'is': what} if what else {})})
     with _quiet():
         if h:
             pr = res.get_prediction(start=n, end=n + h - 1, simulate_repetitions=2000, random_state=SEED)
@@ -2381,14 +2793,15 @@ def ets(table, y, time=None, rows=None, excluded=None, error='add', trend='N', s
             mean = fr['mean'].to_numpy(dtype=float)
             fv = np.asarray(getattr(pr, 'forecast_variance', np.full(h, np.nan)), dtype=float)
             fse = np.sqrt(fv) if np.isfinite(fv).all() else (fr['pi_upper'].to_numpy(dtype=float) - fr['pi_lower'].to_numpy(dtype=float)) / (2 * z)
-            fcd = _forecast(S, h, mean, fse, fr['pi_lower'], fr['pi_upper'])
+            fcd = _forecast(S, h, own.back(mean), own.wide(fse), own.back(fr['pi_lower']), own.back(fr['pi_upper']))
         else:
             fcd = _forecast(S, 0, [], [], [], [])
     fit_se = np.full(n, sigma if sigma is not None else np.nan)
     if error == 'mul':
         fit_se = fit_se * np.abs(fitted)
     states = res.states
-    comp = {c: _arr(states[c]) for c in states.columns} if hasattr(states, 'columns') else {}
+    turn = {'level': own.back, 'trend': (lambda v: v) if mul_trend else own.wide, 'seasonal': own.wide if seasonal == 'A' else (lambda v: v)}
+    comp = {c: _arr(turn.get(c, own.wide)(states[c])) for c in states.columns} if hasattr(states, 'columns') else {}
     summary = [['−2LogLikelihood', st['m2ll']], ['AIC', st['aic']], ['AICc', st['aicc']], ['BIC', st['sbc']], ['Nparm', nparm, 'int'],
                ['Sigma', sigma], ['RSquare', st['rsquare']], ['RSquare Adj', st['rsquare_adj']], ['MAPE', st['mape']], ['MAE', st['mae']]]
     notes = [f'Model type: {"multiplicative" if error == "mul" else "additive"} errors, '
@@ -2397,7 +2810,9 @@ def ets(table, y, time=None, rows=None, excluded=None, error='add', trend='N', s
              f'{f" (period {s})" if seasonal != "N" else ""}.',
              'AIC, AICc and BIC are statsmodels\': Nparm counts the smoothing parameters, the starting states and σ. '
              'Their likelihood is not comparable with the ARIMA models\' (JMP gives the same caution).']
-    simulated = error == 'mul' or seasonal == 'M' or mul_trend
+    if seasonal != 'N':
+        notes.append(f'The starting level and seasons have no standard errors: only their {"sums" if seasonal == "A" else "products"} are determined.')
+    simulated = products
     if simulated:
         notes.append('Prediction intervals: quantiles of 2000 simulated paths (a fixed seed).')
     if mul_trend:
@@ -2405,40 +2820,45 @@ def ets(table, y, time=None, rows=None, excluded=None, error='add', trend='N', s
                      'Hyndman et al. (2008) warn that it can forecast too far.')
     if miss.any():
         notes.append(f'{int(miss.sum())} missing value{"s" if miss.sum() > 1 else ""} filled by linear interpolation for the fit; they are left out of the fit statistics.')
+    notes += own.notes()
     c = _code_series(S, table_name, where, ['from statsmodels.tsa.exponential_smoothing.ets import ETSModel'])
     if miss.any():
         c.append('y = y.interpolate(limit_direction="both")')
-    c.append(f'res = ETSModel(y.reset_index(drop=True), error={error!r}, trend={sm_trend!r}, damped_trend={trend in ("Ad", "Md")}, '
-             f'seasonal={({"A": "add", "M": "mul"}.get(seasonal))!r}{", seasonal_periods=" + str(s) if seasonal != "N" else ""}).fit(disp=False)')
+    c += own.lines()
+    c += ['', *ets_search_code(maxiter)]
+    c.append(f'res = search(ETSModel({"y" if own.plain else "yf"}.reset_index(drop=True), error={error!r}, trend={sm_trend!r}, damped_trend={trend in ("Ad", "Md")}, '
+             f'seasonal={({"A": "add", "M": "mul"}.get(seasonal))!r}{", seasonal_periods=" + str(s) if seasonal != "N" else ""}))')
     c.append('print(res.summary())')
     if h:
-        c.append(f'print(res.get_prediction(start=len(y), end=len(y) + {h - 1}).summary_frame(alpha={1 - level:.6g}))')
+        c += own.frame(f'res.get_prediction(start=len(y), end=len(y) + {h - 1}).summary_frame(alpha={1 - level:.6g})', ['mean', 'pi_lower', 'pi_upper'], alone=True)
     fitted_v = np.where(valid, fitted, np.nan)
     resid = np.where(valid, x - fitted, np.nan)
-    # the graphs: the model fitted as above (the page's iterations), its predictions and the simulated or exact intervals
-    fit = ['yi = y.interpolate(limit_direction="both")   # the missing values filled for the fit' if miss.any() else 'yi = y',
-           f'res = ETSModel(yi.reset_index(drop=True), error={error!r}, trend={sm_trend!r}, damped_trend={trend in ("Ad", "Md")}, '
-           f'seasonal={({"A": "add", "M": "mul"}.get(seasonal))!r}{", seasonal_periods=" + str(s) if seasonal != "N" else ""}, '
-           f'initialization_method="estimated").fit(disp=False, maxiter={int(maxiter or 1000)})',
+    # the graphs: the model fitted as above, its predictions and the simulated or exact intervals
+    yn = 'yi' if own.plain else 'yf'
+    fit = ['yi = y.interpolate(limit_direction="both")   # the missing values filled for the fit' if miss.any() else 'yi = y', *own.lines(of='yi'),
+           '', *ets_search_code(maxiter),
+           f'res = search(ETSModel({yn}.reset_index(drop=True), error={error!r}, trend={sm_trend!r}, damped_trend={trend in ("Ad", "Md")}, '
+           f'seasonal={({"A": "add", "M": "mul"}.get(seasonal))!r}{", seasonal_periods=" + str(s) if seasonal != "N" else ""}, initialization_method="estimated"))',
            _z_line(level), 'fv = np.asarray(res.fittedvalues, dtype=float)',
            'ok = y.notna().to_numpy() & np.isfinite(fv)   # the one-step errors the fit statistics take',
            'se = np.sqrt(res.mse)' + (' * np.abs(fv)   # multiplicative errors: relative to the prediction' if error == 'mul' else '   # the standard deviation of the one-step errors'),
-           *_band_lines(resid='yi.to_numpy() - fv')]
+           *_band_lines(resid=f'{yn}.to_numpy() - fv'), *own.turned(('fitted', 'fit_lo', 'fit_hi'), ('resid',))]
     if h:
         fit += [f'fr = res.get_prediction(start=len(yi), end=len(yi) + {h - 1}, simulate_repetitions=2000, random_state={SEED}).summary_frame(alpha={1 - level:.6g})',
                 'f_mean, f_lower, f_upper = (fr[k].to_numpy() for k in ("mean", "pi_lower", "pi_upper"))'
-                + ('   # simulated (a fixed seed)' if simulated else ''), _future_line(S, h)]
+                + ('   # simulated (a fixed seed)' if simulated else ''), *own.turned(('f_mean', 'f_lower', 'f_upper')), _future_line(S, h)]
     name = ets_name(error, trend, seasonal, s)
     plot_code, plot_frag = _model_plots(S, table_name, where, name, ['from statsmodels.tsa.exponential_smoothing.ets import ETSModel'], fit, h, nlags)
     head = _head(S, table_name, where, plot_frag['imports'])
+    scaled = {'level': 'at + unit * ' if own.at else 'unit * ', 'trend': '' if mul_trend else 'unit * ', 'seasonal': 'unit * ' if seasonal == 'A' else ''} if not own.plain else {}
     plot_code['states'] = {k2: [*head, *fit, '', SIZE, COLOR, 'fig, ax = plt.subplots(figsize=size, layout="constrained")',
-                                f'ax.plot(t, res.states[{J(k2)}].to_numpy(), color=color, linewidth={_pt(1.4)})   # the {k2} state',
+                                f'ax.plot(t, {scaled.get(k2, "")}res.states[{J(k2)}].to_numpy(), color=color, linewidth={_pt(1.4)})   # the {k2} state',
                                 *_labels(S, k2[:1].upper() + k2[1:], f'{name} {k2}'), 'plt.show()'] for k2 in comp}
     pv = np.isfinite(fitted)   # Save Columns: a missing value's one-step prediction too (from the values before it, the fit's filled ones)
     return _model_out(S, 'ets', name, fitted_v, resid, np.where(valid, fit_se, np.nan), level, fcd, st, summary,
                       {'columns': 'ets', 'rows': rows_p}, nlags, 0, notes, '\n'.join(c), plot_code=plot_code, plot_frag=plot_frag,
                       pred={'fitted': np.where(pv, fitted, np.nan), 'se': np.where(pv, fit_se, np.nan)},
-                      states=comp, sigma=sigma, nparm=nparm, sm={'aic': _f(res.aic), 'aicc': _f(res.aicc), 'bic': _f(res.bic), 'llf': _f(res.llf)},
+                      states=comp, sigma=sigma, nparm=nparm, sm={**{kk: _f(v) for kk, v in sm_.items()}, 'llf': _f(own.m2ll(-2 * float(res.llf), n) / -2)},
                       spec={'error': error, 'trend': trend, 'seasonal': seasonal, 's': s})
 
 
@@ -2527,6 +2947,34 @@ def _period_text(p):
     return '∞' if not math.isfinite(p) else f'{p:.6g}'
 
 
+def uc_starts(mod, own):
+    """Where to begin the search for a structural model's maximum: at statsmodels' own starting values, with an autoregressive part that is
+    stationary, and for a cycle, whose likelihood has many maxima, also at the highest peak of the periodogram and at the likeliest of 30 frequencies."""
+    names, s = list(mod.param_names), np.array(own, dtype=float)
+    ar = [j for j, name in enumerate(names) if name.startswith('ar.L')]
+    root = np.abs(np.roots(np.r_[1, -s[ar]])).max() if ar else 0
+    if root > 0.98:
+        s[ar] *= (0.98 / root) ** np.arange(1, len(ar) + 1)
+    if 'frequency.cycle' not in names:
+        return [s]
+    from statsmodels.tsa.filters.hp_filter import hpfilter
+    f, (lo, hi), damped = names.index('frequency.cycle'), mod.cycle_frequency_bound, 'damping.cycle' in names
+    s[f] = np.clip(s[f], 0.99 * lo + 0.01 * hi, 0.01 * lo + 0.99 * hi)
+    if damped:
+        s[f + 1] = max(s[f + 1], 0.5)   # from a damping of 0 no search moves on
+
+    def at(freq):
+        a = s.copy()
+        a[f:f + 1 + damped] = [freq, 0.9][:1 + damped]
+        return a
+    v = pd.Series(np.ravel(mod.endog)).interpolate(limit_direction='both').to_numpy()
+    w, power = 2 * np.pi * np.fft.rfftfreq(len(v)), np.abs(np.fft.rfft(v - hpfilter(v)[1])) ** 2
+    inside = (w > lo) & (w < hi)
+    peak = w[inside][np.argmax(power[inside])] if inside.any() else s[f]
+    grid = np.geomspace(max(lo, min(2 * np.pi / len(v), hi / 2)), hi, 32)[1:-1]
+    return [s, at(peak), max(map(at, grid), key=mod.loglike)]
+
+
 @api('timeseries.structural')
 @_quietly
 def structural(table, y, time=None, rows=None, excluded=None, trend='local linear trend', seasonal=0, stoch_seasonal=True,
@@ -2555,9 +3003,13 @@ def structural(table, y, time=None, rows=None, excluded=None, trend='local linea
     except NoSeries as e:
         return {'error': str(e)}
     notes = list(xnotes)
-    endog = _endog(S)
+    # the units of the fit: the level takes up a moved zero, where the model has one
+    # (with the exact diffuse start the search finds its way from numbers of many sizes)
+    own = own_units(S, seasonal or fp, shift=trend != 'irregular', diffuse=not exact, plain=(0.01, 2000.0) if exact else PLAIN)
+    ox = own_inputs(S, xnames, shift=trend != 'irregular')
+    endog = _endog(S, own.into(S.y))
     index = endog.index if isinstance(endog, pd.Series) else None
-    exog = pd.DataFrame(E, columns=xnames, index=index) if E is not None else None
+    exog = pd.DataFrame(ox.into(E), columns=xnames, index=index) if E is not None else None
     freq = [{'period': fp, 'harmonics': fh}] if fp else None
     kw = {'level': trend}
     if seasonal:
@@ -2583,57 +3035,87 @@ def structural(table, y, time=None, rows=None, excluded=None, trend='local linea
     k_all = len(model.param_names)
     if nobs < k_all + model.k_states + 3:
         return {'error': f'too few observations ({nobs}) for a model with {model.k_states} states and {k_all} parameters'}
-    its = []
+    # where the search begins: statsmodels' starting values, but for a cycle and where it has none (without a level: of a series with gaps, or far from 0)
+    gaps = trend == 'irregular' and bool(np.isnan(np.asarray(S.whole, dtype=float)).any())
     with _quiet():
-        res = model.fit(method='lbfgs', maxiter=int(maxiter or 200), pgtol=1e-7, factr=1e4, disp=False,
-                        callback=lambda xk: its.append(np.array(xk, dtype=float)))
+        if gaps:
+            there = np.isfinite(S.y)
+            start = UnobservedComponents(np.asarray(endog)[there], **{**kw, **({'exog': exog.to_numpy()[there]} if exog is not None else {})}).start_params
+        else:
+            start = model.start_params
+        searched = bool(cycle or (trend == 'irregular' and (ar or gaps)) or not np.isfinite(model.untransform_params(start)).all())
+        res = its = None
+        for s0 in uc_starts(model, start) if searched else [None]:
+            path = []
+            r = model.fit(s0, method='lbfgs', maxiter=int(maxiter or 200), pgtol=1e-7, factr=1e4, disp=False,
+                          callback=lambda xk, path=path: path.append(np.array(xk, dtype=float)))
+            if res is None or np.nan_to_num(r.llf, nan=-np.inf) > np.nan_to_num(res.llf, nan=-np.inf):
+                res, its = r, path
     names = list(res.param_names)
     est = np.asarray(res.params, dtype=float)
     with _quiet():
         se = np.asarray(res.bse, dtype=float)
         zv = np.asarray(res.zvalues, dtype=float)
         pv = np.asarray(res.pvalues, dtype=float)
-    rows_p = [{'term': _uc_label(nm), 'estimate': _f(est[j]), 'se': _f(se[j]), 'z': _f(zv[j]), 'p': _f(pv[j]), 'sm': nm} for j, nm in enumerate(names)]
+    slopes = {nm: own.size * ox.rep[j] / ox.size[j] for j, nm in enumerate(f'beta.{c}' for c in xnames)}
+    by = np.array([own.size ** 2 if nm.startswith('sigma2.') else slopes.get(nm, 1.0) for nm in names])
+    est, se = est * by, se * by                # out of the units of the fit
+    rows_p = [{'term': _uc_label(nm), 'estimate': _f(est[j]), 'se': _f(se[j]), 'z': _f(zv[j]), 'p': _f(pv[j]), 'sm': nm, **({'is': 'length'} if nm in slopes else {})}
+              for j, nm in enumerate(names)]
     burn = max(int(res.loglikelihood_burn), int(getattr(res, 'nobs_diffuse', 0) or 0))
-    fitted = np.asarray(res.fittedvalues, dtype=float)
+    counted = int(np.isfinite(S.y[burn:]).sum())       # the values that the likelihood counts
+    fitted = np.asarray(own.back(res.fittedvalues), dtype=float)
     valid = np.isfinite(S.y) & (np.arange(S.n) >= burn) & np.isfinite(fitted)
     k = max(0, int(res.df_model) - 1)          # JMP's count: one variance (the scale) not counted
-    st = _fit_stats(S.y, fitted, valid, k, -2 * float(res.llf))
+    st = _fit_stats(S.y, fitted, valid, k, own.m2ll(-2 * float(res.llf), counted))
+    sm_ = {kk: own.m2ll(getattr(res, kk), counted) for kk in ('aic', 'bic', 'aicc')}
     zc = stats.norm.ppf(0.5 + level / 2)
     with _quiet():
         pr = res.get_prediction()
-        fit_se = np.asarray(pr.se_mean, dtype=float)
+        fit_se = np.asarray(own.wide(pr.se_mean), dtype=float)
         if h:
-            fc = res.get_forecast(h, exog=Ef if E is not None else None)
-            ci = np.asarray(fc.conf_int(alpha=1 - level), dtype=float)
-            fcd = _forecast(S, h, fc.predicted_mean, fc.se_mean, ci[:, 0], ci[:, 1])
+            fc = res.get_forecast(h, exog=ox.into(Ef) if E is not None else None)
+            ci = np.asarray(own.back(fc.conf_int(alpha=1 - level)), dtype=float)
+            fcd = _forecast(S, h, own.back(fc.predicted_mean), own.wide(fc.se_mean), ci[:, 0], ci[:, 1])
         else:
             fcd = _forecast(S, 0, [], [], [], [])
-    # the smoothed components, with their bands (statsmodels' plot_components)
+    # the smoothed components, with their bands (statsmodels' plot_components): the level a place, the others lengths. The effect of the
+    # inputs is that of their distance from 0, of a date from the first one
     comps = []
+    # they come from the same model of the series ten or a hundred times larger when its one-step surprises are of about one: there the
+    # approximate diffuse start, a variance of 1e6, rounds off the first of their variances. (The search is best with numbers of about one)
+    q = _surprise(own.into(S.whole), seasonal or fp)
+    big = 1 if exact or not 0 < q < 3 else int(10 ** round(math.log10(10 / q)))
+    sm_res = res
+    if big > 1:
+        with _quiet():
+            sm_res = UnobservedComponents(big * endog, **kw).smooth(
+                np.asarray(res.params, dtype=float) * [big ** 2 if nm.startswith('sigma2.') else big if nm.startswith('beta.') else 1 for nm in names])
+    beta = np.array([est[names.index(f'beta.{c}')] for c in xnames]) / ox.rep if E is not None else None
+    taken = float(np.sum(beta * np.where(ox.dated, 0.0, ox.at))) if E is not None else 0.0
 
     def add(key, label, b):
         if b is None or b['smoothed'] is None:
             return
-        m = np.asarray(b['smoothed'], dtype=float)
-        s_ = np.sqrt(np.clip(np.asarray(b['smoothed_cov'], dtype=float), 0, None))
+        m = np.asarray(b['smoothed'], dtype=float) / big
+        m = np.asarray(own.back(m) - taken if key == 'level' else own.wide(m), dtype=float)
+        s_ = own.wide(np.sqrt(np.clip(np.asarray(b['smoothed_cov'], dtype=float), 0, None)) / big)
         comps.append({'key': key, 'label': label, 'mean': _arr(m), 'lower': _arr(m - zc * s_), 'upper': _arr(m + zc * s_)})
 
     with _quiet():
-        add('level', 'Level', res.level)
-        add('trend', 'Trend (slope)', res.trend)
-        add('seasonal', 'Seasonal', res.seasonal)
-        for i, b in enumerate(res.freq_seasonal or []):
+        add('level', 'Level', sm_res.level)
+        add('trend', 'Trend (slope)', sm_res.trend)
+        add('seasonal', 'Seasonal', sm_res.seasonal)
+        for i, b in enumerate(sm_res.freq_seasonal or []):
             add(f'freq_seasonal{i}', f'Trigonometric seasonal {freq[i]["period"]}({freq[i]["harmonics"]})', b)
-        add('cycle', 'Cycle', res.cycle)
-        add('autoregressive', 'Autoregressive', res.autoregressive)
+        add('cycle', 'Cycle', sm_res.cycle)
+        add('autoregressive', 'Autoregressive', sm_res.autoregressive)
     if E is not None:
-        beta = np.array([est[names.index(f'beta.{c}')] for c in xnames])
-        comps.append({'key': 'regression', 'label': 'Regression effect', 'mean': _arr(E @ beta), 'lower': None, 'upper': None})
+        comps.append({'key': 'regression', 'label': 'Regression effect', 'mean': _arr((E - np.where(ox.dated, ox.at, 0.0)) @ beta), 'lower': None, 'upper': None})
     if model.irregular:
-        sr = res.smoother_results
-        m = np.asarray(sr.smoothed_measurement_disturbance[0], dtype=float)
-        s_ = np.sqrt(np.clip(np.asarray(sr.smoothed_measurement_disturbance_cov[0, 0], dtype=float), 0, None))
+        sr = sm_res.smoother_results
+        m = np.asarray(own.wide(np.asarray(sr.smoothed_measurement_disturbance[0], dtype=float) / big), dtype=float)
+        s_ = own.wide(np.sqrt(np.clip(np.asarray(sr.smoothed_measurement_disturbance_cov[0, 0], dtype=float), 0, None)) / big)
         comps.append({'key': 'irregular', 'label': 'Irregular', 'mean': _arr(m), 'lower': _arr(m - zc * s_), 'upper': _arr(m + zc * s_)})
     lo_f, hi_f = model.cycle_frequency_bound if cycle else (None, None)
     summary = [['DF', st['df'], 'int'], ['Sum of Squared Residuals', st['sse']], ['Variance Estimate', st['variance']], ['Standard Deviation', st['sd']],
@@ -2652,9 +3134,9 @@ def structural(table, y, time=None, rows=None, excluded=None, trend='local linea
     else:
         notes.append('Maximum likelihood with the Kalman filter (statsmodels\' UnobservedComponents), which skips missing values. The nonstationary '
                      'states start from statsmodels\' approximate diffuse initialization (a very large variance), so the first '
-                     f'{_plural(burn, "observation")} are left out of the likelihood and of the fit statistics; Exact diffuse initialization '
+                     f'{"observation is" if burn == 1 else f"{burn} observations are"} left out of the likelihood and of the fit statistics; Exact diffuse initialization '
                      'in the dialog gives Durbin and Koopman\'s exact likelihood instead.')
-    notes.append(f'statsmodels counts every parameter{" and diffuse state" if exact else ""} in its AIC: {res.aic:.6g} (BIC {res.bic:.6g}); '
+    notes.append(f'statsmodels counts every parameter{" and diffuse state" if exact else ""} in its AIC: {sm_["aic"]:.6g} (BIC {sm_["bic"]:.6g}); '
                  f'the table leaves one variance (the scale) out, as JMP leaves out the variance of ARIMA models: k = {k}, n = {st["n"]}.')
     notes.append('Standard errors from the outer product of the gradients (statsmodels\' default). A z test of a variance against 0 lies at the '
                  'edge of the parameter space, where it is conservative; a variance at 0 means that component is fixed.')
@@ -2662,11 +3144,15 @@ def structural(table, y, time=None, rows=None, excluded=None, trend='local linea
         dflt = '' if 'cycle_period_bounds' in kw else " (statsmodels' default for this frequency)"
         notes.append(f'The period of the cycle is bounded to {_period_text(2 * math.pi / hi_f)} to '
                      f'{_period_text(2 * math.pi / lo_f if lo_f > 0 else math.inf)} periods{dflt}. '
-                     'Cycle models often have several local maxima of the likelihood; try other bounds if the cycle looks wrong.')
+                     'The likelihood of a cycle often has several local maxima: this is the highest that was found from statsmodels\' starting values, '
+                     'the highest peak of the periodogram and the likeliest of 30 frequencies. Try other bounds if the cycle looks wrong.')
     if trend in ('fixed intercept', 'fixed slope') and not (seasonal and stoch_seasonal) and not freq and not (cycle and stoch_cycle) and not ar:
         notes.append('The model has no stochastic part: statsmodels adds an irregular component.')
     if not conv:
         notes.append(f'The fit did not converge within {int(maxiter or 200)} iterations: raise Maximum Iterations in the red triangle.')
+    if any(ox.dated):
+        notes.append('Regression effect: that of the inputs\' distance from 0, of a column of dates from its first date.')
+    notes += own.notes()
     name = uc_name(trend, seasonal, freq, cycle, ar, names_in)
     # the code
     c = _code_series(S, table_name, where, ['from statsmodels.tsa.statespace.structural import UnobservedComponents'])
@@ -2690,20 +3176,37 @@ def structural(table, y, time=None, rows=None, excluded=None, trend='local linea
     if ar:
         args.append(f'autoregressive={ar}')
     if names_in:
-        args.append('exog=X')
+        args.append('exog=X' if ox.plain else 'exog=Xf')
     args.append(f'use_exact_diffuse={bool(exact)}')
-    c.append(f'mod = UnobservedComponents({"y" if dated else "y.to_numpy()"}, {", ".join(args)})')
-    c.append(f'res = mod.fit(method="lbfgs", maxiter={int(maxiter or 200)}, pgtol=1e-7, factr=1e4, disp=False)')
+    units = [*own.lines(), *ox.lines(), *(['X_future = (X_future - x_at) / x_unit'] if h and not ox.plain else [])]
+    c += units
+    yn = 'y' if own.plain else 'yf'
+    how = f'method="lbfgs", maxiter={int(maxiter or 200)}, pgtol=1e-7, factr=1e4, disp=False'
+    search = [f'mod = UnobservedComponents({yn if dated else f"{yn}.to_numpy()"}, {", ".join(args)})']
+    if searched:
+        search = ['', *inspect.getsource(uc_starts).rstrip().split('\n'), '', *search]
+        if gaps:
+            there = [f'{a}[y.notna().to_numpy()]' if a.startswith('exog=') else a for a in args]
+            search.append(f'own = UnobservedComponents({yn}.dropna().to_numpy(), {", ".join(there)}).start_params   # statsmodels\' starting values, of the series without its gaps')
+        begin = f'uc_starts(mod, {"own" if gaps else "mod.start_params"})'
+        search.append(f'res = max((mod.fit(s, {how}) for s in {begin}), key=lambda r: np.nan_to_num(r.llf, nan=-np.inf))   # the best of the searches'
+                      if cycle else f'res = mod.fit({begin}[0], {how})')
+    else:
+        search.append(f'res = mod.fit({how})')
+    c += search
     c.append('print(res.summary())')
-    c.append('print(res.level.smoothed, res.level.smoothed_cov)   # also res.trend, res.seasonal, res.freq_seasonal, res.cycle, res.autoregressive')
+    comp1 = next((k for k in ('level', 'seasonal', 'cycle', 'autoregressive') if getattr(res, k) is not None), 'freq_seasonal[0]' if freq else None)
+    if comp1:
+        also = [k for k in ('level', 'trend', 'seasonal', 'freq_seasonal', 'cycle', 'autoregressive') if k != comp1 and getattr(res, k)]
+        c.append(f'print(res.{comp1}.smoothed' + (f', res.{comp1}.smoothed_cov' if big == 1 else '') + ')' + (f'   # also {", ".join("res." + k for k in also)}' if also else ''))
     if h:
-        c.append(f'print(res.get_forecast({h}{", exog=X_future" if names_in else ""}).summary_frame(alpha={1 - level:.6g}))')
+        c += own.frame(f'res.get_forecast({h}{", exog=X_future" if names_in else ""}).summary_frame(alpha={1 - level:.6g})', ['mean', 'mean_ci_lower', 'mean_ci_upper'])
     # the iteration history last: loglike() updates the model's matrices
     history = []
     with _quiet():
         for j, xk in enumerate(its[:500]):
             try:
-                history.append({'iter': j + 1, 'm2ll': _f(-2 * model.loglike(xk, transformed=False))})
+                history.append({'iter': j + 1, 'm2ll': _f(own.m2ll(-2 * model.loglike(xk, transformed=False), counted))})
             except Exception:
                 break
     fitted_v = np.where(valid, fitted, np.nan)
@@ -2718,19 +3221,24 @@ def structural(table, y, time=None, rows=None, excluded=None, trend='local linea
         fit.append(f'X = d.loc[y.index, {json.dumps(names_in)}]' + ('' if dated else '.reset_index(drop=True)') + '   # the inputs')
         if h:
             fit.append(x_future if held else x_future + '   # the inputs of the forecast periods')
-    fit += [c[next(i for i, ln in enumerate(c) if ln.startswith('mod = UnobservedComponents('))],
-            f'res = mod.fit(method="lbfgs", maxiter={int(maxiter or 200)}, pgtol=1e-7, factr=1e4, disp=False)',
+    fit += [*units, *search,
             _z_line(level), 'fv = np.asarray(res.fittedvalues, dtype=float)',
             'burn = max(res.loglikelihood_burn, res.nobs_diffuse or 0)   # the diffuse start, left out of the fit statistics',
             'ok = y.notna().to_numpy() & (np.arange(len(y)) >= burn) & np.isfinite(fv)',
-            'se = np.asarray(res.get_prediction().se_mean, dtype=float)', *_band_lines()]
+            'se = np.asarray(res.get_prediction().se_mean, dtype=float)', *_band_lines(resid=None if own.plain else 'yf.to_numpy() - fv'),
+            *own.turned(('fitted', 'fit_lo', 'fit_hi'), ('resid',))]
     if h:
         fit += [f'fc = res.get_forecast({h}{", exog=X_future" if names_in else ""})',
-                f'f_mean, (f_lower, f_upper) = np.asarray(fc.predicted_mean, dtype=float), np.asarray(fc.conf_int(alpha={1 - level:.6g}), dtype=float).T', _future_line(S, h)]
+                f'f_mean, (f_lower, f_upper) = np.asarray(fc.predicted_mean, dtype=float), np.asarray(fc.conf_int(alpha={1 - level:.6g}), dtype=float).T',
+                *own.turned(('f_mean', 'f_lower', 'f_upper')), _future_line(S, h)]
     plot_code, plot_frag = _model_plots(S, table_name, where, name, ['from statsmodels.tsa.statespace.structural import UnobservedComponents'], fit, h, nlags)
     part = {'level': 'res.level', 'trend': 'res.trend', 'seasonal': 'res.seasonal', 'cycle': 'res.cycle', 'autoregressive': 'res.autoregressive'}
-    cp = [*_head(S, table_name, where, plot_frag['imports']), *fit,
-          'parts = []   # the smoothed components (label, mean, lower, upper), with their bands from the smoothed variances']
+    cp = [*_head(S, table_name, where, plot_frag['imports']), *fit]
+    if big > 1:
+        cp += [f'big = UnobservedComponents({big} * {yn if dated else f"{yn}.to_numpy()"}, {", ".join(args)})',
+               f'res = big.smooth(np.asarray(res.params) * [{big ** 2} if p.startswith("sigma2.") else {big} if p.startswith("beta.") else 1 for p in big.param_names])'
+               f'   # the same model of {big} times the series: in numbers of about one the approximate diffuse start rounds off the first variances']
+    cp.append('parts = []   # the smoothed components (label, mean, lower, upper), with their bands from the smoothed variances')
     for comp_ in comps:
         key, label = comp_['key'], comp_['label']
         if key in part or key.startswith('freq_seasonal'):
@@ -2739,11 +3247,21 @@ def structural(table, y, time=None, rows=None, excluded=None, trend='local linea
                       f'parts.append(({J(label)}, m, m - z * s, m + z * s))')
         elif key == 'regression':
             cp.append(f'beta = np.asarray(res.params)[[res.model.param_names.index("beta." + c) for c in {json.dumps(xnames)}]]; '
-                      f'parts.append(({J(label)}, np.asarray(X, dtype=float) @ beta, None, None))   # the inputs times their coefficients')
+                      f'parts.append(({J(label)}, np.asarray({"X" if ox.plain else "Xf"}, dtype=float) @ beta, None, None))   # the inputs times their coefficients')
         elif key == 'irregular':
             cp.append('e = res.smoother_results; m = np.asarray(e.smoothed_measurement_disturbance[0], dtype=float); '
                       's = np.sqrt(np.clip(np.asarray(e.smoothed_measurement_disturbance_cov[0, 0], dtype=float), 0, None)); '
                       f'parts.append(({J(label)}, m, m - z * s, m + z * s))')
+    moved = np.where(ox.dated, 0.0, ox.at) if E is not None else np.zeros(0)
+    if moved.any():
+        cp.append(f'moved = float(np.sum(beta * [{", ".join(map(_num, moved))}] / np.array(x_unit))){f" / {big}" if big > 1 else ""}   # what the inputs\' moved zeros put into the level')
+    if not own.plain or moved.any() or big > 1:
+        zeros = {'Level': 'at / unit - moved' if own.at and moved.any() else 'at / unit' if own.at else '-moved' if moved.any() else '',
+                 'Regression effect': 'moved' if moved.any() else ''}
+        zeros = ', '.join(f'{J(k2)}: {v2}' for k2, v2 in zeros.items() if v2)
+        whole = f'v / {big}' if big > 1 else 'v'
+        whole = f'({{{zeros}}}.get(label, 0) + {whole})' if zeros else whole
+        cp.append(f'parts = [(label, *(None if v is None else {"" if own.plain else "unit * "}{whole} for v in p)) for label, *p in parts]   # back in the column\'s numbers')
     cp += ['', SIZE, COLOR, 'fig, axes = plt.subplots(len(parts), 1, sharex=True, squeeze=False, figsize=size, layout="constrained")',
            'for ax, (label, m, lo, hi) in zip(axes[:, 0], parts):',
            '    if label == "Level":',
@@ -2758,7 +3276,7 @@ def structural(table, y, time=None, rows=None, excluded=None, trend='local linea
                       '\n'.join(c), components=comps, iterations=history, converged=conv, n_iter=n_iter, burn=burn, pred=pred,
                       plot_code=plot_code, plot_frag=plot_frag,
                       cycle_bounds=[_f(2 * math.pi / hi_f), _f(2 * math.pi / lo_f) if lo_f and lo_f > 0 else None] if cycle else None,
-                      sm={'aic': _f(res.aic), 'bic': _f(res.bic), 'aicc': _f(res.aicc), 'llf': _f(res.llf), 'df_model': int(res.df_model)},
+                      sm={**{kk: _f(v) for kk, v in sm_.items()}, 'llf': _f(own.m2ll(-2 * float(res.llf), counted) / -2), 'df_model': int(res.df_model)},
                       spec={'trend': trend, 'seasonal': seasonal, 'freq': freq, 'cycle': bool(cycle), 'ar': ar, 'inputs': names_in, 'exact': bool(exact)})
 
 
@@ -2856,6 +3374,8 @@ def markov(table, y, time=None, rows=None, excluded=None, k=2, order=0, trend='c
     n = len(x)
     if n - order < 10 * k:
         return {'error': f'too few observations ({n}) for {k} regimes'}
+    own = own_units(S, shift=trend != 'n')
+    vals, x = x, own.into(x)                  # the series, and in the units of the fit
     with _quiet():
         if order:
             mod = MarkovAutoregression(x, k_regimes=k, order=order, trend=trend, switching_ar=switching_ar,
@@ -2882,7 +3402,7 @@ def markov(table, y, time=None, rows=None, excluded=None, k=2, order=0, trend='c
         ws = [w for w in caught if not issubclass(w.category, (DeprecationWarning, FutureWarning))]
         conv = err is None and math.isfinite(ll) and not any(issubclass(w.category, ConvergenceWarning) for w in ws)
         label = {'default': 'statsmodels\' default', 'quantiles': 'regimes at the quantiles'}.get(dr, f'random {i - 1}') if isinstance(dr, str) else f'random {i - 1}'
-        tried.append({'start': label, 'm2ll': _f(-2 * ll), 'converged': 'Yes' if conv else 'No', 'note': err or ''})
+        tried.append({'start': label, 'm2ll': _f(own.m2ll(-2 * ll, n - order)), 'converged': 'Yes' if conv else 'No', 'note': err or ''})
         # a later start wins only by more than rounding, so that equal maxima keep the earlier start's regime labels
         if p is not None and math.isfinite(ll) and (best is None or ll > best[1] + 1e-6):
             best = (np.asarray(p, dtype=float), ll, ws, i)
@@ -2901,13 +3421,21 @@ def markov(table, y, time=None, rows=None, excluded=None, k=2, order=0, trend='c
         se = np.asarray(res.bse, dtype=float)
         zv = np.asarray(res.tvalues, dtype=float)
         pv = np.asarray(res.pvalues, dtype=float)
+    if not own.plain:                         # out of the units of the fit
+        by = np.array([own.size if nm.startswith(('const', 'x1')) else own.size ** 2 if nm.startswith('sigma2') else 1.0 for nm in names])
+        est, se = est * by + np.array([own.at if nm.startswith('const') else 0.0 for nm in names]), se * by
+        with np.errstate(divide='ignore', invalid='ignore'):
+            zv = est / se
+        pv = 2 * stats.norm.sf(np.abs(zv))
+    sm_ = {kk: own.m2ll(getattr(res, kk), n - order) for kk in ('aic', 'bic')}
     rows_p, per = [], {}
     for j, nm in enumerate(names):
         term, regime, trans = _ms_term(nm)
+        what = {'Intercept': {'is': 'place'}, 'Trend': {'is': 'length'}}.get(term, {})
         rows_p.append({'term': term, 'regime': '' if regime is None else str(regime), 'estimate': _f(est[j]), 'se': _f(se[j]),
-                       'z': _f(zv[j]), 'p': _f(pv[j]), 'sm': nm})
+                       'z': _f(zv[j]), 'p': _f(pv[j]), 'sm': nm, **what})
         if not trans:
-            per.setdefault(term, {'term': term, 'switching': 'Yes' if regime is not None else 'No'})
+            per.setdefault(term, {'term': term, 'switching': 'Yes' if regime is not None else 'No', **what})
             for r in (range(k) if regime is None else [regime]):
                 per[term][f'r{r}'] = _f(est[j])
     P = np.asarray(res.regime_transition, dtype=float)[:, :, 0]      # P[to, from]
@@ -2924,11 +3452,11 @@ def markov(table, y, time=None, rows=None, excluded=None, k=2, order=0, trend='c
         regimes.append({'regime': f'Regime {j}', 'duration': '∞' if durations[j] == np.inf else _f(durations[j]), 'periods': int((most == j).sum()),
                         'share': _f(float(np.mean(sm_prob[:, j]))), 'stay': _f(P[j, j])})
     with _quiet():
-        fitted = np.asarray(res.predict(probabilities='predicted'), dtype=float)
+        fitted = np.asarray(own.back(res.predict(probabilities='predicted')), dtype=float)
     fitted_full = pad(fitted)
     valid = ~miss & np.isfinite(fitted_full) & (np.arange(n) >= order)
     kk = max(0, len(est) - 1)                 # JMP's count: one variance (the scale) not counted
-    st = _fit_stats(x, fitted_full, valid, kk, -2 * float(res.llf))
+    st = _fit_stats(vals, fitted_full, valid, kk, own.m2ll(-2 * float(res.llf), n - order))
     summary = [['DF', st['df'], 'int'], ['Sum of Squared Residuals', st['sse']], ['Variance Estimate', st['variance']], ['Standard Deviation', st['sd']],
                ["Akaike's 'A' Information Criterion", st['aic']], ["Schwarz's Bayesian Criterion", st['sbc']], ['AICc', st['aicc']],
                ['RSquare', st['rsquare']], ['RSquare Adj', st['rsquare_adj']], ['MAPE', st['mape']], ['MAE', st['mae']], ['−2LogLikelihood', st['m2ll']],
@@ -2940,7 +3468,7 @@ def markov(table, y, time=None, rows=None, excluded=None, k=2, order=0, trend='c
              'the Starts table shows where each one ended.',
              'The regimes are numbered as statsmodels numbers them, from 0; which one is which (high or low mean) can change with the data '
              'or the starts. The smoothed probabilities use all the data (Kim\'s smoother), the filtered ones the data up to each time.',
-             f'statsmodels counts every parameter in its AIC: {res.aic:.6g} (BIC {res.bic:.6g}); the table leaves one variance out, '
+             f'statsmodels counts every parameter in its AIC: {sm_["aic"]:.6g} (BIC {sm_["bic"]:.6g}); the table leaves one variance out, '
              f'as JMP does for ARIMA models: k = {kk}.',
              'statsmodels does not forecast Markov switching models: the predictions are one step ahead, E[y_t | y before t], '
              'from the predicted regime probabilities.']
@@ -2949,6 +3477,7 @@ def markov(table, y, time=None, rows=None, excluded=None, k=2, order=0, trend='c
     if miss.any():
         notes.append(f'{_plural(int(miss.sum()), "missing value")} filled by linear interpolation for the fit: the Hamilton filter needs every value. '
                      'They are left out of the fit statistics.')
+    notes += own.notes()
     cls = 'MarkovAutoregression' if order else 'MarkovRegression'
     imp = f'from statsmodels.tsa.regime_switching.{"markov_autoregression" if order else "markov_regression"} import {cls}'
     c = _code_series(S, table_name, where, [imp])
@@ -2958,7 +3487,8 @@ def markov(table, y, time=None, rows=None, excluded=None, k=2, order=0, trend='c
     if order:
         args.append(f'switching_ar={switching_ar}')
     args.append(f'switching_variance={bool(switching_variance)}')
-    c += [f'x = y.to_numpy(); k = {k}',
+    units = own.lines()
+    c += [*units, f'x = {"y" if own.plain else "yf"}.to_numpy(); k = {k}',
           f'mod = {cls}(x, {", ".join(args)})',
           f'xs = x[{order}:]; q = np.quantile(xs, (np.arange(k) + 0.5) / k); sd = x.std()   # a start with the regimes spread over the data',
           'spread = np.array([(0.9 if nm[2] == nm[5] else 0.1 / (k - 1)) if nm.startswith("p[") else q[int(nm[6:-1])] if nm.startswith("const[")',
@@ -2985,14 +3515,15 @@ def markov(table, y, time=None, rows=None, excluded=None, k=2, order=0, trend='c
           'print(res.expected_durations)',
           'print(res.smoothed_marginal_probabilities)   # P(regime at t | all the data)']
     name = markov_name(k, order, trend, switching_trend, switching_variance, switching_ar)
-    resid = np.where(valid, x - fitted_full, np.nan)
+    resid = np.where(valid, vals - fitted_full, np.nan)
     # the graphs: the model fitted as above (the same starts, the same seed), its one-step predictions and probabilities
-    i0, i1 = c.index(f'x = y.to_numpy(); k = {k}'), c.index('res = mod.smooth(best, cov_type="approx")')
+    i0, i1 = c.index(f'x = {"y" if own.plain else "yf"}.to_numpy(); k = {k}'), c.index('res = mod.smooth(best, cov_type="approx")')
     fit = ['yi = y.interpolate(limit_direction="both")   # the Hamilton filter needs every value' if miss.any() else 'yi = y',
-           f'x = yi.to_numpy(); k = {k}', *c[i0 + 1:i1 + 1],
+           *own.lines(of='yi'), f'x = {"yi" if own.plain else "yf"}.to_numpy(); k = {k}', *c[i0 + 1:i1 + 1],
            f'fv = np.r_[np.full({order}, np.nan), res.predict(probabilities="predicted")]   # E[y_t | y before t], from the predicted regime probabilities',
            f'ok = y.notna().to_numpy() & np.isfinite(fv) & (np.arange(len(y)) >= {order})',
            'fitted, resid = np.where(ok, fv, np.nan), np.where(ok, x - fv, np.nan)   # statsmodels gives these models no prediction intervals',
+           *own.turned(('fitted',), ('resid',)),
            f'prob = np.vstack([np.full(({order}, k), np.nan), res.smoothed_marginal_probabilities])   # P(regime at t | all the data)']
     plot_code, plot_frag = _model_plots(S, table_name, where, name, [imp], fit, 0, nlags, onestep=False)
     head = [*_head(S, table_name, where, plot_frag['imports']), *fit]
@@ -3026,7 +3557,7 @@ def markov(table, y, time=None, rows=None, excluded=None, k=2, order=0, trend='c
                       pred={'fitted': np.where(pv, fitted_full, np.nan), 'se': None},
                       k=k, order=order, per_regime=list(per.values()), transition=trans, regimes=regimes, prob=prob, fprob=fprob,
                       starts=tried, most=[None] * order + [int(v) for v in most],
-                      sm={'aic': _f(res.aic), 'bic': _f(res.bic), 'llf': _f(res.llf)},
+                      sm={**{kk_: _f(v) for kk_, v in sm_.items()}, 'llf': _f(own.m2ll(-2 * float(res.llf), n - order) / -2)},
                       spec={'k': k, 'order': order, 'trend': trend, 'switching_trend': switching_trend, 'switching_variance': bool(switching_variance),
                             'switching_ar': switching_ar, 'starts': starts})
 
@@ -3218,7 +3749,7 @@ def subseries(table, y, time=None, rows=None, excluded=None, period=12, nlags=No
     season_of = {'month': 'season = np.asarray(t.month) - 1   # the calendar month', 'quarter': 'season = np.asarray(t.quarter) - 1   # the quarter',
                  'weekday': 'season = np.asarray(t.dayofweek)   # the weekday, Monday first',
                  'position': f'season = np.arange(len(y)) % {s}   # the position in the period, from the first value'}[by]
-    plot = [*_head(S, table_name, where), season_of, f'labels = {J(labels)}',
+    plot = [*_head(S, table_name, where, time=False), season_of, f'labels = {J(labels)}',
             '', SIZE, 'fig, ax = plt.subplots(figsize=size, layout="constrained")',
             'start, ticks, names = 0, [], []',
             'for j, label in enumerate(labels):   # each season\'s values side by side, in time order',
@@ -3268,17 +3799,32 @@ def theta_model(table, y, time=None, rows=None, excluded=None, period=12, deseas
         des = False
         notes.append(f'The series is shorter than two periods of {s}: it is not deseasonalized.')
     method = method if method in ('auto', 'additive', 'multiplicative') else 'auto'
+    if is_date(S.table, y):
+        if des and method == 'multiplicative':
+            return {'error': no_products(S, 'a multiplicative seasonal pattern')}
+        method = 'additive'
+    # the units of the fit: under a multiplicative pattern (statsmodels' choice for a series above zero) the zero stays where it is
+    product = des and (method == 'multiplicative' or (method == 'auto' and float(np.min(x)) > 0))
+    if product and use_test:
+        with _quiet():
+            probe = ThetaModel(x, period=s, method=method)
+            probe._test_seasonality()       # as fit() does: without a season nothing is multiplied
+        product = bool(probe._has_seasonality)
+    own = own_units(S, s if des else 0, shift=not product, diffuse=True)
+    if own.at and method == 'auto':
+        method = 'additive'                 # that of its own numbers, not of the moved ones
+    vals, x = x, own.into(x)
     with _quiet():
         mod = ThetaModel(x, period=s if des else None, deseasonalize=des, use_test=bool(use_test), method=method)
         res = mod.fit(use_mle=bool(use_mle))
         b0, alpha = (float(v) for v in res.params)
         seasonal_found = bool(des and mod._has_seasonality)
         meth = mod.method
-        sigma2 = float(res.sigma2)
+        sigma2 = float(own.area(res.sigma2))
         if h:
-            mean = np.asarray(res.forecast(h, theta=th), dtype=float)
-            pi_sm = res.prediction_intervals(h, theta=th, alpha=1 - level)
-            sm_lo, sm_hi = pi_sm['lower'].to_numpy(dtype=float), pi_sm['upper'].to_numpy(dtype=float)
+            mean = np.asarray(own.back(res.forecast(h, theta=th)), dtype=float)
+            pi_sm = own.back(res.prediction_intervals(h, theta=th, alpha=1 - level))
+            sm_lo, sm_hi = (pi_sm.to_numpy(dtype=float) if own.plain else np.asarray(pi_sm, dtype=float)).T
         yd, seas = mod._deseasonalize_data() if seasonal_found else (x, np.empty(0))
     z = stats.norm.ppf(0.5 + level / 2)
     if h:
@@ -3306,11 +3852,12 @@ def theta_model(table, y, time=None, rows=None, excluded=None, period=12, deseas
         fac = np.asarray(seas, dtype=float)[np.arange(n) % s]
         fitted = fitted * fac if meth.startswith('mul') else fitted + fac
     fitted[0] = np.nan
+    fitted, one, b0, x = own.back(fitted), float(own.back(one)), float(own.wide(b0)), vals       # out of the units of the fit
     valid = ~miss & np.isfinite(fitted)
     sse = float(np.sum((x - fitted)[valid] ** 2))
     nv = int(valid.sum())
     st = _fit_stats(x, fitted, valid, 2, nv * (math.log(2 * math.pi * sse / nv) + 1) if sse > 0 else float('nan'))
-    rows_p = [{'term': 'Trend Slope (b0)', 'estimate': _f(b0)}, {'term': 'Level Smoothing Weight (α)', 'estimate': _f(alpha)},
+    rows_p = [{'term': 'Trend Slope (b0)', 'estimate': _f(b0), 'is': 'length'}, {'term': 'Level Smoothing Weight (α)', 'estimate': _f(alpha)},
               {'term': 'Theta (θ)', 'estimate': _f(th)}, {'term': 'Innovation Variance (σ²)', 'estimate': _f(sigma2)}]
     summary = [['DF', st['df'], 'int'], ['Sum of Squared Errors', st['sse']], ['Variance Estimate', st['variance']], ['Standard Deviation', st['sd']],
                ["Akaike's 'A' Information Criterion", st['aic']], ["Schwarz's Bayesian Criterion", st['sbc']], ['AICc', st['aicc']],
@@ -3335,25 +3882,29 @@ def theta_model(table, y, time=None, rows=None, excluded=None, period=12, deseas
                  'parameters of the whole fit (k = 2: α and b0), as for the smoothing models.')
     if miss.any():
         notes.append(f'{_plural(int(miss.sum()), "missing value")} filled by linear interpolation for the fit; they are left out of the fit statistics.')
+    notes += own.notes()
     c = _code_series(S, table_name, where, ['from statsmodels.tsa.forecasting.theta import ThetaModel'])
     if miss.any():
         c.append('y = y.interpolate(limit_direction="both")')
-    c.append(f'mod = ThetaModel(y.to_numpy(), period={s if des else None}, deseasonalize={des}, use_test={bool(use_test)}, method={method!r})')
+    c += own.lines()
+    c.append(f'mod = ThetaModel({"y" if own.plain else "yf"}.to_numpy(), period={s if des else None}, deseasonalize={des}, use_test={bool(use_test)}, method={method!r})')
     c.append(f'res = mod.fit(use_mle={bool(use_mle)}); print(res.summary())')
     if h:
         c.append(f'fc = res.forecast({h}, theta={th!r})')
         c.append(f'alpha = res.params["alpha"]; half = {z:.6f} * np.sqrt(res.sigma2 * (1 + np.arange({h}) * alpha**2))   # the IMA(1, 1) interval')
-        c.append('print(pd.DataFrame({"forecast": fc, "lower": fc - half, "upper": fc + half}))')
-        c.append(f'print(res.prediction_intervals({h}, theta={th!r}, alpha={1 - level:.6g}))   # statsmodels\' own, wider')
+        c += own.frame('pd.DataFrame({"forecast": fc, "lower": fc - half, "upper": fc + half})', ['forecast', 'lower', 'upper'], alone=True)
+        c += own.frame(f'res.prediction_intervals({h}, theta={th!r}, alpha={1 - level:.6g})', ['lower', 'upper'], alone=True)
+        c[-1] += '   # statsmodels\' own, wider' if own.plain else ': statsmodels\' own, wider'
     fitted_v = np.where(valid, fitted, np.nan)
     resid = np.where(valid, x - fitted, np.nan)
     sd = st['sd'] if st['sd'] is not None else float('nan')
     # the graphs: the model fitted as above, and the one-step theta forecasts from each origin as the report makes them
     name = f'Theta Model (θ = {th:.6g})'
-    fit = ['yi = y.interpolate(limit_direction="both")   # the missing values filled for the fit' if miss.any() else 'yi = y',
-           f'mod = ThetaModel(yi.to_numpy(), period={s if des else None}, deseasonalize={des}, use_test={bool(use_test)}, method={method!r})',
+    yn = 'yi' if own.plain else 'yf'
+    fit = ['yi = y.interpolate(limit_direction="both")   # the missing values filled for the fit' if miss.any() else 'yi = y', *own.lines(of='yi'),
+           f'mod = ThetaModel({yn}.to_numpy(), period={s if des else None}, deseasonalize={des}, use_test={bool(use_test)}, method={method!r})',
            f'res = mod.fit(use_mle={bool(use_mle)})', f'theta, b0, alpha = {th!r}, res.params["b0"], res.params["alpha"]',
-           'yd, fac = mod._deseasonalize_data() if mod._has_seasonality else (yi.to_numpy(), None)   # the series as the fit takes it (statsmodels\' own deseasonalizing)',
+           f'yd, fac = mod._deseasonalize_data() if mod._has_seasonality else ({yn}.to_numpy(), None)   # the series as the fit takes it (statsmodels\' own deseasonalizing)',
            'lev = np.empty(len(yd)); prev = yd[0]',
            'for j in range(len(yd)):   # simple exponential smoothing: the forecast of each value from the ones before it',
            '    lev[j] = prev; prev = prev + alpha * (yd[j] - prev)',
@@ -3361,15 +3912,15 @@ def theta_model(table, y, time=None, rows=None, excluded=None, period=12, deseas
     if seasonal_found:
         fit.append(f'fv = fv * fac[np.arange(len(yd)) % {s}] if mod.method.startswith("mul") else fv + fac[np.arange(len(yd)) % {s}]   # the seasonal pattern put back')
     fit += ['fv[0] = np.nan   # the first value has no forecast', _z_line(level), 'ok = y.notna().to_numpy() & np.isfinite(fv)',
-            'sd = np.sqrt(np.sum((yi.to_numpy() - fv)[ok] ** 2) / (ok.sum() - 2))   # the standard deviation of the one-step errors (α and b0 fitted)',
-            *_band_lines(se='sd', resid='yi.to_numpy() - fv')]
+            f'sd = np.sqrt(np.sum(({yn}.to_numpy() - fv)[ok] ** 2) / (ok.sum() - 2))   # the standard deviation of the one-step errors (α and b0 fitted)',
+            *_band_lines(se='sd', resid=f'{yn}.to_numpy() - fv'), *own.turned(('fitted', 'fit_lo', 'fit_hi'), ('resid',))]
     if h:
         fit += [f'f_mean = np.asarray(res.forecast({h}, theta=theta), dtype=float)',
                 f'f_se = np.sqrt(res.sigma2 * (1 + np.arange({h}) * alpha ** 2))   # the IMA(1, 1) with drift that the method is: σ²(1 + (h − 1)α²)',
                 'f_lower, f_upper = f_mean - z * f_se, f_mean + z * f_se',
                 _when(['smpi'], f'pi = res.prediction_intervals({h}, theta=theta, alpha={1 - level:.6g})   # statsmodels\' Prediction Intervals (the red triangle)',
                       'f_lower, f_upper = pi["lower"].to_numpy(), pi["upper"].to_numpy()'),
-                _future_line(S, h)]
+                *own.turned(('f_mean', 'f_lower', 'f_upper')), _future_line(S, h)]
     plot_code, plot_frag = _model_plots(S, table_name, where, name, ['from statsmodels.tsa.forecasting.theta import ThetaModel'], fit, h, nlags)
     pv = np.isfinite(fitted)   # Save Columns: a missing value's one-step theta forecast too (from the filled values before it)
     return _model_out(S, 'theta', name, fitted_v, resid, np.where(valid, sd, np.nan), level, fcd, st, summary,
@@ -3382,6 +3933,7 @@ def theta_model(table, y, time=None, rows=None, excluded=None, period=12, deseas
 # ---- the Zivot-Andrews test --------------------------------------------------------------------------------
 
 ZA_LABELS = (('c', 'Break in intercept'), ('t', 'Break in trend'), ('ct', 'Break in intercept and trend'))
+ZA_ROOM = {'c': 1, 'ct': 2, 't': 3}   # the values there must be before the first break tried, when the lags have taken theirs
 
 
 @api('timeseries.zivot')
@@ -3391,20 +3943,38 @@ def zivot(table, y, time=None, rows=None, excluded=None, trim=0.15, maxlag=None,
     one break in the intercept, the trend or both at an unknown date
     (statsmodels' zivot_andrews); the break date is the one that makes the
     test statistic smallest."""
-    from statsmodels.tsa.stattools import zivot_andrews
+    from statsmodels.tsa.stattools import adfuller, zivot_andrews
     try:
         S = load(table, y, time, rows, excluded)
     except NoSeries as e:
         return {'error': str(e)}
     pos = np.flatnonzero(np.isfinite(S.y))
-    v = S.y[pos]
+    v = level_free(S.y[pos], 'c')   # every model has an intercept
     trim = float(trim if trim not in (None, '') else 0.15)
     ml = int(maxlag) if maxlag not in (None, '') else None
     al = autolag if autolag in ('AIC', 'BIC', 't-stat') else None
+    if ml == 0:
+        al = 'AIC'   # nothing to choose from; without a criterion zivot_andrews takes a largest lag of 0 for none given
     if len(v) < 20:
         return {'error': 'the Zivot-Andrews test needs at least 20 values'}
+    # The first break tried comes after the values left out at the start, and
+    # the lags take some of these: with too few left the terms of the break
+    # cannot be told from the intercept and the trend (zivot_andrews stops, or
+    # takes a break at the other end for one there)
+    first = int(len(v) * trim)
+    try:
+        with _quiet():
+            k = adfuller(v, maxlag=ml, regression='ct', autolag=al)[2] if al else ml or int(12 * (len(v) / 100) ** 0.25)
+    except (ValueError, np.linalg.LinAlgError):
+        k = 0
     out = []
     for reg, label in ZA_LABELS:
+        if first - k < ZA_ROOM[reg]:
+            out.append({'test': label, 'regression': reg, 'error':
+                        f'the first break tried, after {_plural(first, "value")}, '
+                        + (f'leaves no room for {_plural(int(k), "lag")}: leave out more of the series at each end, or allow fewer lags' if k else
+                           'has too few of them before it: leave out more of the series at each end')})
+            continue
         try:
             with _quiet():
                 st, p, cv, lags, bp = zivot_andrews(v, trim=trim, maxlag=ml, regression=reg, autolag=al)
@@ -3414,8 +3984,11 @@ def zivot(table, y, time=None, rows=None, excluded=None, trim=0.15, maxlag=None,
         except (ValueError, np.linalg.LinAlgError) as e:
             out.append({'test': label, 'regression': reg, 'error': str(e)})
     c = _code_series(S, table_name, where, ['from statsmodels.tsa.stattools import zivot_andrews'])
-    c += ['v = y.dropna()',
-          'for reg in ("c", "t", "ct"):   # a break in the intercept, the trend, both',
+    regs = [(t['regression'], {'c': 'intercept', 't': 'trend', 'ct': 'both'}[t['regression']]) for t in out if not t.get('error')]
+    far, shown = lies_far(S.y), regs or [('c', 'intercept'), ('t', 'trend'), ('ct', 'both')]
+    c += ['v = y.dropna()' + ('; v = (v - v.mean()) / v.std()   # standardized: the test is the same, and loses no digits' if far else ''),
+          f'for reg in ({", ".join(J(r) for r, _ in shown)}{"," if len(shown) == 1 else ""}):   # a break in '
+          + ', '.join({'both': 'both'}.get(s, f'the {s}') for _, s in shown),
           f'    stat, p, crit, lags, bp = zivot_andrews(v.to_numpy(), trim={trim!r}, maxlag={ml!r}, regression=reg, autolag={al!r})',
           '    print(reg, stat, p, crit, lags, v.index[bp])   # the break: the last observation before the shift']
     notes = ['H0: a unit root with a break; H1: stationary with a break at an unknown date, where the test statistic (the t ratio of the lagged level) '
@@ -3424,12 +3997,12 @@ def zivot(table, y, time=None, rows=None, excluded=None, trim=0.15, maxlag=None,
              'simulated tables, which are close to Zivot and Andrews\' (1992).']
     if len(v) < S.n:
         notes.append(f'{_plural(S.n - len(v), "missing value")} left out, as in the ADF tests.')
-    regs = [(t['regression'], {'c': 'intercept', 't': 'trend', 'ct': 'both'}[t['regression']]) for t in out if not t.get('error')]
     plot = None
     if regs:
         dated = S.kind in DATE_KINDS
         plot = [*_head(S, table_name, where, ['from statsmodels.tsa.stattools import zivot_andrews', *(['import matplotlib.dates as mdates'] if dated else [])]),
                 'pos = np.flatnonzero(y.notna().to_numpy()); v = y.to_numpy()[pos]   # the values present',
+                *(['v = (v - v.mean()) / v.std()   # standardized: the test is the same, and loses no digits'] if far else []),
                 'breaks = {}   # each break date, with the models that put the break there',
                 f'for reg, short in {tuple(regs)!r}:',
                 f'    bp = zivot_andrews(v, trim={trim!r}, maxlag={ml!r}, regression=reg, autolag={al!r})[4]',
@@ -3476,6 +4049,37 @@ def pss_bounds(stat, k, case):
     return rows, _f(_pss_pvalue(stat, k, case, False)), _f(_pss_pvalue(stat, k, case, True))
 
 
+def _ardl_params(res, yname, inputs, own, ox, off):
+    """An ARDL's or a UECM's estimates, their covariances, standard errors, t
+    ratios and p-values out of the units of the fit: per unit of the report's
+    inputs (a day of a date), and with the constant that belongs to the zeros
+    of the series and its inputs. off: what the moved zero of the series
+    itself adds to it (that of a UECM, for changes, adds nothing)."""
+    names = list(res.params.index)
+    b, V = np.asarray(res.params, dtype=float), np.asarray(res.cov_params(), dtype=float)
+    T, at = np.zeros((len(names), len(names))), np.zeros(len(names))
+    for j, nm in enumerate(names):
+        level = not nm.startswith('D.')        # a lagged level, not a lagged change
+        root = nm.removeprefix('D.').rpartition('.L')[0]
+        k = inputs.index(root) if root in inputs else None
+        if k is not None:
+            T[j, j], at[j] = own.size * ox.rep[k] / ox.size[k], -ox.at[k] * own.size / ox.size[k] if level else 0.0
+        elif root == yname:
+            T[j, j], at[j] = 1.0, -own.at if level else 0.0
+        else:                                  # the constant, the trend, a season
+            T[j, j] = own.size
+    est = np.diag(T) * b
+    if 'const' in names:
+        i = names.index('const')
+        T[i] = np.where(np.arange(len(names)) == i, own.size, at)
+        est[i] = off + float(T[i] @ b)
+    C = T @ V @ T.T
+    se = np.sqrt(np.clip(np.diag(C), 0, None))
+    with np.errstate(divide='ignore', invalid='ignore'):
+        t = est / se
+    return est, C, se, t, 2 * (stats.t.sf(np.abs(t), res.df_resid) if res.use_t else stats.norm.sf(np.abs(t)))
+
+
 @api('timeseries.ardl')
 @_quietly
 def ardl(table, y, time=None, rows=None, excluded=None, inputs=None, maxlag=4, maxorder=4, order=None, trend='c', ic='aic', glob=False,
@@ -3507,8 +4111,11 @@ def ardl(table, y, time=None, rows=None, excluded=None, inputs=None, maxlag=4, m
     notes = list(xnotes)
     x, miss = _filled(S)
     n = len(x)
-    Y = pd.Series(x, name=y)
-    X = pd.DataFrame(E, columns=xnames)
+    # dates in days from the first one: least squares has no digits for the constant beside milliseconds since 1970
+    own = own_units(S, shift=trend != 'n', search=False)
+    ox = own_inputs(S, names_in, shift=trend != 'n', search=False)
+    Y = pd.Series(own.into(x), name=y)
+    X = pd.DataFrame(ox.into(E), columns=xnames)
     kw = {'trend': trend, 'causal': bool(causal), 'seasonal': seasonal, 'period': s if seasonal else None}
     sel = None
     with _quiet():
@@ -3541,10 +4148,15 @@ def ardl(table, y, time=None, rows=None, excluded=None, inputs=None, maxlag=4, m
     dropped = [c for c in names_in if c not in inc]
     with _quiet():
         se, tv, pv = (np.asarray(v, dtype=float) for v in (res.bse, res.tvalues, res.pvalues))
+    turned = lambda r, off: _ardl_params(r, yname, names_in, own, ox, off)   # noqa: E731
+    if not (own.plain and ox.plain):
+        est, C, se, tv, pv = turned(res, own.at)
+    # the coefficients of the series' own lags are plain numbers; the constant of a model with them is no level, but counts from the zero of the series
+    own_lag = lambda nm: {} if nm.removeprefix('D.').rpartition('.L')[0] == yname else {'is': 'length'}   # noqa: E731
     rows_p = []
     for j, nm in enumerate(pnames):
         term = 'Intercept' if nm == 'const' else 'Trend' if nm == 'trend' else nm
-        rows_p.append({'term': term, 'estimate': _f(est[j]), 'se': _f(se[j]), 't': _f(tv[j]), 'p': _f(pv[j]), 'sm': nm})
+        rows_p.append({'term': term, 'estimate': _f(est[j]), 'se': _f(se[j]), 't': _f(tv[j]), 'p': _f(pv[j]), 'sm': nm, **own_lag(nm)})
     # the long-run coefficients of the level relation y = θ0 + θ'x, by the delta method
     # (the negatives of UECM's ci_params, with its ci_bse)
     ar_idx = [pnames.index(f'{yname}.L{i}') for i in ar_lags]
@@ -3563,7 +4175,8 @@ def ardl(table, y, time=None, rows=None, excluded=None, inputs=None, maxlag=4, m
         s_ = math.sqrt(max(0.0, float(g @ C @ g)))
         t_ = th / s_ if s_ > 0 else float('nan')
         # normal p-values, as UECM's ci_pvalues have them
-        lr.append({'term': label, 'estimate': _f(th), 'se': _f(s_), 't': _f(t_), 'p': _f(2 * stats.norm.sf(abs(t_))) if math.isfinite(t_) else None})
+        lr.append({'term': label, 'estimate': _f(th), 'se': _f(s_), 't': _f(t_), 'p': _f(2 * stats.norm.sf(abs(t_))) if math.isfinite(t_) else None,
+                   'is': 'place' if label == 'Intercept' else 'length'})
     # the unrestricted error correction form and the bounds test
     case = int(case) if case not in (None, '') else CASES_OF_TREND[trend][0]
     if case not in CASES_OF_TREND[trend]:
@@ -3589,30 +4202,34 @@ def ardl(table, y, time=None, rows=None, excluded=None, inputs=None, maxlag=4, m
         un = list(ures.params.index)
         with _quiet():
             use_ = np.asarray(ures.bse, dtype=float), np.asarray(ures.tvalues, dtype=float), np.asarray(ures.pvalues, dtype=float)
-        ecm = [{'term': 'Intercept' if nm == 'const' else 'Trend' if nm == 'trend' else nm, 'estimate': _f(ures.params.iloc[j]), 'se': _f(use_[0][j]),
-                't': _f(use_[1][j]), 'p': _f(use_[2][j]), 'sm': nm} for j, nm in enumerate(un)]
+        uest = np.asarray(ures.params, dtype=float)
+        if not (own.plain and ox.plain):
+            uest, _, *use_ = turned(ures, 0.0)
+        ecm = [{'term': 'Intercept' if nm == 'const' else 'Trend' if nm == 'trend' else nm, 'estimate': _f(uest[j]), 'se': _f(use_[0][j]),
+                't': _f(use_[1][j]), 'p': _f(use_[2][j]), 'sm': nm, **own_lag(nm)} for j, nm in enumerate(un)]
         speed = _f(ures.params.get(f'{yname}.L1'))
     else:
         speed = None
         notes.append('The selected model has no input left: there is no level relation to test.')
     # fitted values, forecasts
     fitted = np.full(n, np.nan)
-    fv = np.asarray(res.fittedvalues, dtype=float)
+    fv = np.asarray(own.back(res.fittedvalues), dtype=float)
     fitted[n - len(fv):] = fv
     with _quiet():
         pr = res.get_prediction()
         fse_in = np.full(n, np.nan)
-        fse_in[n - len(fv):] = np.asarray(pr.se_mean, dtype=float)[-len(fv):]
+        fse_in[n - len(fv):] = np.asarray(own.wide(pr.se_mean), dtype=float)[-len(fv):]
         if h:
-            Xf = pd.DataFrame(Ef, columns=xnames)
+            Xf = pd.DataFrame(ox.into(Ef), columns=xnames)
             pf = res.get_prediction(start=n, end=n + h - 1, exog_oos=Xf)
             sf = pf.summary_frame(alpha=1 - level)
-            fcd = _forecast(S, h, sf['mean'], sf['mean_se'], sf['mean_ci_lower'], sf['mean_ci_upper'])
+            fcd = _forecast(S, h, own.back(sf['mean']), own.wide(sf['mean_se']), own.back(sf['mean_ci_lower']), own.back(sf['mean_ci_upper']))
         else:
             fcd = _forecast(S, 0, [], [], [], [])
     valid = ~miss & np.isfinite(fitted)
     kk = len(est)                             # JMP's count: the variance not counted
-    st = _fit_stats(x, fitted, valid, kk, -2 * float(res.llf))
+    st = _fit_stats(x, fitted, valid, kk, own.m2ll(-2 * float(res.llf), len(fv)))
+    sm_ = {k_: own.m2ll(getattr(res, k_), len(fv)) for k_ in ('aic', 'bic')}
     ordr = tuple(int(v) for v in model.ardl_order)
     name = f'ARDL({", ".join(str(v) for v in ordr)}) with {", ".join(inc) if inc else "no input"}'
     summary = [['DF', st['df'], 'int'], ['Sum of Squared Errors', st['sse']], ['Variance Estimate', st['variance']], ['Standard Deviation', st['sd']],
@@ -3624,12 +4241,12 @@ def ardl(table, y, time=None, rows=None, excluded=None, inputs=None, maxlag=4, m
         crit_s = sel.aic if ic == 'aic' else sel.bic
         for rank, (val, spec) in enumerate(crit_s.head(10).items(), 1):
             lags, orders = spec
-            selection.append({'rank': rank, 'ic': _f(val), 'ar': _lags_text(lags, ar=True), **{f'q_{c}': _lags_text((orders or {}).get(c)) for c in names_in}})
+            selection.append({'rank': rank, 'ic': _f(own.m2ll(val, n - max(maxlag, maxorder))), 'ar': _lags_text(lags, ar=True), **{f'q_{c}': _lags_text((orders or {}).get(c)) for c in names_in}})
     hold = n - len(fv)
     notes.insert(0, f'Least squares, the conditional maximum likelihood of statsmodels\' ARDL: the first {_plural(hold, "observation")} '
                     f'give the lags their starting values. Orders {how}' + (f' ({"all subsets of lags" if glob else "every lag up to each order"}; '
                                                                           f'up to {maxlag} lags of {y} and {maxorder} of each input).' if sel is not None else '.'))
-    notes.append(f'statsmodels counts σ² in its AIC: {res.aic:.6g} (BIC {res.bic:.6g}); the table follows JMP, k = {kk}.')
+    notes.append(f'statsmodels counts σ² in its AIC: {sm_["aic"]:.6g} (BIC {sm_["bic"]:.6g}); the table follows JMP, k = {kk}.')
     if dropped:
         notes.append(f'The selection leaves out {", ".join(dropped)}.')
     if miss.any():
@@ -3639,6 +4256,7 @@ def ardl(table, y, time=None, rows=None, excluded=None, inputs=None, maxlag=4, m
             notes.append(f'The error correction form needs a lagged level of every input: {", ".join(bounds["raised"])} enter it with order 1.')
         if seasonal:
             notes.append('statsmodels\' bounds test refits the error correction form without the seasonal dummies.')
+    notes += own.notes()
     # the code
     c = _code_series(S, table_name, where, ['from statsmodels.tsa.ardl import ARDL, UECM, ardl_select_order',
                                               'from statsmodels.tsa.ardl import pss_critical_values',
@@ -3647,6 +4265,8 @@ def ardl(table, y, time=None, rows=None, excluded=None, inputs=None, maxlag=4, m
         c.append('y = y.interpolate(limit_direction="both")')
     c.append(f'Y = pd.Series(y.to_numpy(), name={json.dumps(y)})')
     c.append(f'X = d.loc[y.index, {json.dumps(names_in)}].reset_index(drop=True)')
+    units = [*own.lines('Y', 'Y'), *ox.lines('X', 'X')]
+    c += units
     extra = f', trend={trend!r}' + (', causal=True' if causal else '') + (f', seasonal=True, period={s}' if seasonal else '')
     if order:
         use = [cc for cc in names_in if order.get('q', {}).get(cc) not in (None, '')]
@@ -3669,13 +4289,15 @@ def ardl(table, y, time=None, rows=None, excluded=None, inputs=None, maxlag=4, m
     held = S.hold is not None
     x_future = f'X_future = d.loc[y_hold.index, {json.dumps(names_in)}].reset_index(drop=True)   # the inputs of the held-back rows' if held else \
         'X_future = pd.DataFrame({' + ', '.join(f'{json.dumps(nm)}: {[_f(v) for v in Ef[:, j]]}' for j, nm in enumerate(xnames)) + '})'
+    if not ox.plain:
+        x_future += '\nX_future = (X_future - x_at) / x_unit'
     if h:
         c.append(x_future)
-        c.append(f'print(res.get_prediction(start=len(Y), end=len(Y) + {h - 1}, exog_oos=X_future).summary_frame(alpha={1 - level:.6g}))')
+        c += own.frame(f'res.get_prediction(start=len(Y), end=len(Y) + {h - 1}, exog_oos=X_future).summary_frame(alpha={1 - level:.6g})', ['mean', 'mean_ci_lower', 'mean_ci_upper'])
     resid = np.where(valid, x - fitted, np.nan)
     # the graphs: the model fitted as above (the same order search), its predictions after the lags' starting values, the forecasts
     fit = ['yi = y.interpolate(limit_direction="both")   # the missing values filled for the fit' if miss.any() else 'yi = y',
-           f'Y = pd.Series(yi.to_numpy(), name={json.dumps(y)})', f'X = d.loc[y.index, {json.dumps(names_in)}].reset_index(drop=True)   # the inputs']
+           f'Y = pd.Series(yi.to_numpy(), name={json.dumps(y)})', f'X = d.loc[y.index, {json.dumps(names_in)}].reset_index(drop=True)   # the inputs', *units]
     if order:
         fit.append(f'res = ARDL(Y, {int(order.get("p") or 0) or None}, X[{json.dumps(use)}], {qd}{extra}).fit()')
     else:
@@ -3683,11 +4305,12 @@ def ardl(table, y, time=None, rows=None, excluded=None, inputs=None, maxlag=4, m
     fit += [_z_line(level), 'pad = np.full(len(Y) - len(res.fittedvalues), np.nan)   # the first observations give the lags their starting values',
             'fv = np.r_[pad, np.asarray(res.fittedvalues, dtype=float)]',
             'se = np.r_[pad, np.asarray(res.get_prediction().se_mean, dtype=float)[-len(res.fittedvalues):]]',
-            'ok = y.notna().to_numpy() & np.isfinite(fv)', *_band_lines(resid='yi.to_numpy() - fv')]
+            'ok = y.notna().to_numpy() & np.isfinite(fv)', *_band_lines(resid=f'{"yi" if own.plain else "Y"}.to_numpy() - fv'),
+            *own.turned(('fitted', 'fit_lo', 'fit_hi'), ('resid',))]
     if h:
-        fit += [x_future if held else x_future + '   # the inputs of the forecast periods',
+        fit += [*(x_future if held or not ox.plain else x_future + '   # the inputs of the forecast periods').split('\n'),
                 f'sf = res.get_prediction(start=len(Y), end=len(Y) + {h - 1}, exog_oos=X_future).summary_frame(alpha={1 - level:.6g})',
-                'f_mean, f_lower, f_upper = (sf[k].to_numpy() for k in ("mean", "mean_ci_lower", "mean_ci_upper"))', _future_line(S, h)]
+                'f_mean, f_lower, f_upper = (sf[k].to_numpy() for k in ("mean", "mean_ci_lower", "mean_ci_upper"))', *own.turned(('f_mean', 'f_lower', 'f_upper')), _future_line(S, h)]
     plot_code, plot_frag = _model_plots(S, table_name, where, name, ['from statsmodels.tsa.ardl import ARDL' if order else 'from statsmodels.tsa.ardl import ardl_select_order'],
                                         fit, h, nlags)
     pv = np.isfinite(fitted)   # Save Columns: a missing value's prediction too (least squares on the filled lags)
@@ -3695,7 +4318,7 @@ def ardl(table, y, time=None, rows=None, excluded=None, inputs=None, maxlag=4, m
                       {'columns': 'ardl', 'rows': rows_p}, nlags, len(ar_lags), notes, '\n'.join(c), plot_code=plot_code, plot_frag=plot_frag,
                       pred={'fitted': np.where(pv, fitted, np.nan), 'se': np.where(pv, fse_in, np.nan)},
                       order=list(ordr), inputs_used=inc, long_run=lr, bounds=bounds, ecm=ecm, speed=speed, selection=selection,
-                      sm={'aic': _f(res.aic), 'bic': _f(res.bic), 'llf': _f(res.llf), 'sigma2': _f(res.sigma2)},
+                      sm={**{k_: _f(v) for k_, v in sm_.items()}, 'llf': _f(own.m2ll(-2 * float(res.llf), len(fv)) / -2), 'sigma2': _f(own.area(res.sigma2))},
                       spec={'trend': trend, 'ic': ic, 'glob': bool(glob), 'maxlag': maxlag, 'maxorder': maxorder, 'case': case,
                             'order': {'p': len(ar_lags) and max(ar_lags), 'q': {c_: (max(dl[c_]) if c_ in inc else None) for c_ in names_in}}})
 
@@ -3796,7 +4419,7 @@ def average(table, y, members=None, time=None, rows=None, excluded=None, level=0
                 imports.append(i)
     fit = ['members_ = []   # (fitted, fit_lo, fit_hi, f_mean, f_lower, f_upper) of each member']
     for nm, r in zip(names, res):
-        fit += ['', f'# {nm}, fitted as in its report', *r['plot_frag']['fit'],
+        fit += ['', f'# {nm}, fitted as in its report', assemble(r['plot_frag']['fit']),
                 'members_.append((fitted, fit_lo, fit_hi' + (', f_mean, f_lower, f_upper))' if h else '))')]
     k6 = 6 if h else 3
     fit += ['', f'{"fitted, fit_lo, fit_hi, f_mean, f_lower, f_upper" if h else "fitted, fit_lo, fit_hi"} = (np.mean([m_[i] for m_ in members_], axis=0) for i in range({k6}))   # the mean: missing where a member has no prediction',
@@ -3859,7 +4482,7 @@ def cross_validate(table, y, models=None, time=None, rows=None, excluded=None, o
                 row.update(n=hb['n'], rmse=hb['rmse'], mae=hb['mae'], mape=hb['mape'])
                 if m.get('id') not in fit_lines and r.get('plot_frag'):
                     mname = r.get('name') or mname
-                    fit_lines[m.get('id')] = (mname, r['plot_frag']['fit'])
+                    fit_lines[m.get('id')] = (mname, [assemble(r['plot_frag']['fit'])])
                     for i in r['plot_frag'].get('imports', []):
                         if i not in imports:
                             imports.append(i)

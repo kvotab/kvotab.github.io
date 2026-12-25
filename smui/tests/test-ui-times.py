@@ -595,7 +595,8 @@ async def the_graphs(page, hand):
       window.__p = R.plots[0]; await __until(() => __p.drawn); await __s(200); const t = __p.box.data.find((q) => q.type === 'contour'), c = t.contours;
       return [c.size, c.start % c.size, t.colorbar.tickvals.map((v, i) => [v, t.colorbar.ticktext[i]]), [...__p.box.querySelectorAll('.contourlabels text')].map((e) => e.textContent)];""", 'contours')
     if r:
-        check('... contours at whole hours or halves of one; the colour bar and the labels on the lines are times', [r[0] in (900, 1800, 3600, 7200), r[1], right(r[2]), bool(r[3]) and set(r[3]) <= {t for _, t in r[2]}], [True, 0, (True, r[0]), True])
+        # (a tick of the colour bar at a contour stands a hair beside it, else Plotly writes the tick's words on the contour)
+        check('... contours at whole hours or halves of one; the colour bar and the labels on the lines are times', [r[0] in (900, 1800, 3600, 7200), r[1], right([[round(v / 60) * 60, t] for v, t in r[2]]), bool(r[3]) and set(r[3]) <= {t for _, t in r[2]}], [True, 0, (True, r[0]), True])
         await shot(page, 'times-06-contours.png')
         code = await drawn_by_code(page)
         ok = isinstance(code, list) and len(code) == 2
@@ -659,4 +660,5 @@ async def main():
     sys.exit(check.done())
 
 
-asyncio.run(main())
+if __name__ == '__main__':
+    asyncio.run(main())

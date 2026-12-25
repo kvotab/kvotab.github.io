@@ -15,8 +15,9 @@ the right panel and colour.
 
 The Smoother is JMP's: a cubic smoothing spline on standardized X with
 lambda 0.05. scipy's make_smoothing_spline minimises the same penalised
-sum of squares, sum w (y - f(x))^2 + lambda * integral f''(x)^2 dx; its
-'Local Kernel' alternative is statsmodels' lowess.
+sum of squares, sum w (y - f(x))^2 + lambda * integral f''(x)^2 dx;
+util.smoothing_spline does so without its rounding errors, which grow with
+the number of points. The 'Local Kernel' alternative is statsmodels' lowess.
 
 statsmodels' graphics (fboxplot, hdrboxplot, rainbowplot, beanplot) draw
 with matplotlib, which the page does not load: their numbers are computed
@@ -35,12 +36,13 @@ import re
 
 import numpy as np
 from scipy import stats
-from scipy.interpolate import griddata, make_smoothing_spline
+from scipy.interpolate import griddata
 from scipy.signal import fftconvolve
 
 from . import data
 from .registry import api
-from .util import CLOCK_AXIS_CODE, CLOCK_CODE, PX, WHEN_CODE, area as _area, code_head, is_time, one_line, pt as _lw, show_time, when_call
+from .util import (_SPANS, CLOCK_AXIS_CODE, CLOCK_CODE, DATE_AXIS_CODE, DAY, DAY_CODE, PX, SPAN_AXIS_CODE, WHEN_CODE, area as _area, bin_lines, code_head, is_date, is_time, level_fn, level_lines, level_text,
+                   one_line, plain_spline, pt as _lw, show_date, shown, smoothing_spline, source_of, span_unit, step_text, when_call)
 
 # JMP's quantiles are the (n+1)p-th order statistics: numpy's 'weibull'.
 QUANTILES = [0.0, 0.005, 0.025, 0.10, 0.25, 0.50, 0.75, 0.90, 0.975, 0.995, 1.0]
@@ -204,15 +206,6 @@ def summary(table, y, rows=None, codes=None, k=None, freq=None, alpha=0.05, boxe
 
 
 # ---- the Smoother ----------------------------------------------------------------
-def _spline_fit(z, y, w, lam):
-    """A smoothing spline through tied x values: the mean of y at each x,
-    weighted by the count, gives the same penalised fit."""
-    zu, inv = np.unique(z, return_inverse=True)
-    wu = np.bincount(inv, weights=w)
-    yu = np.bincount(inv, weights=w * y) / wu
-    return make_smoothing_spline(zu, yu, w=wu, lam=lam)
-
-
 def _spline(xs, ys, ws, lam, n_grid, conf, alpha):
     if len(np.unique(xs)) < 5:
         return {'error': 'the spline needs at least 5 distinct X values'}
@@ -222,10 +215,10 @@ def _spline(xs, ys, ws, lam, n_grid, conf, alpha):
     if not sd > 0:
         return {'error': 'X does not vary'}
     z = (xs - m) / sd
-    fn = _spline_fit(z, ys, ws, lam)
     grid = np.linspace(xs.min(), xs.max(), n_grid)
     gz = (grid - m) / sd
-    out = {'x': grid, 'y': fn(gz), 'n': W, 'mean': m, 'sd': sd}
+    fit = smoothing_spline(z, ys, ws, lam)(gz)
+    out = {'x': grid, 'y': fit, 'n': W, 'mean': m, 'sd': sd, 'plain': plain_spline(z, ys, ws, lam, gz, fit, 1e-5)}
     if conf:
         # Case resampling; for many points fewer resamples, and the band is
         # the normal one, the fit plus or minus z times the resamples' spread.
@@ -237,7 +230,7 @@ def _spline(xs, ys, ws, lam, n_grid, conf, alpha):
             if len(np.unique(z[i])) < 5:
                 continue
             try:
-                curves.append(_spline_fit(z[i], ys[i], ws[i], lam)(gz))
+                curves.append(smoothing_spline(z[i], ys[i], ws[i], lam)(gz))
             except Exception:
                 continue
         if len(curves) >= 10:
@@ -271,7 +264,8 @@ def smoother(table, x, y, rows=None, codes=None, k=None, method='spline', lam=0.
     """Graph Maker's Smoother in each group. method 'spline': a cubic
     smoothing spline on standardized X (JMP's; lambda 0.05 by default), with
     an optional bootstrap Confidence of Fit; 'lowess': statsmodels' lowess
-    with span frac and it robustifying iterations (JMP's Local Kernel)."""
+    with span frac and it robustifying iterations (JMP's Local Kernel).
+    plain: scipy's own spline draws the same curves."""
     xv, yv, f, c, k = _pairs(table, x, y, rows, codes, k, freq)
     curves = []
     for idx in _split(c, k):
@@ -284,7 +278,7 @@ def smoother(table, x, y, rows=None, codes=None, k=None, method='spline', lam=0.
                 curves.append(_spline(xv[idx], yv[idx], f[idx], float(lam), n_grid, bool(conf), alpha))
         except Exception as e:  # one group's failure should not lose the others
             curves.append({'error': str(e)})
-    return {'curves': curves, 'method': method}
+    return {'curves': curves, 'method': method, 'plain': all(c.get('plain', True) for c in curves)}
 
 
 # ---- Line of Fit -----------------------------------------------------------------
@@ -330,7 +324,7 @@ def _polyfit(xs, ys, ws, degree, robust, alpha, n_grid):
     Xg = np.vander((grid - m) / s, p, increasing=True)
     out = {'x': grid, 'n': float(len(xs)), 'mean': m, 'degree': degree}
     if robust:
-        res = sm.RLM(ys, X, M=_cauchy_norm()).fit()
+        res = sm.RLM(ys, X, M=_cauchy_norm()).fit(conv='weights', maxiter=200)   # (the usual rule stops too early for a large response)
         pred = Xg @ res.params
         se = np.sqrt(np.einsum('ij,jk,ik->i', Xg, res.cov_params(), Xg))
         zq = stats.norm.ppf(1 - alpha / 2)
@@ -388,11 +382,10 @@ def ellipse(table, x, y, rows=None, codes=None, k=None, coverage=0.95, freq=None
         mu = np.array([np.sum(ws * xs), np.sum(ws * ys)]) / W
         dx, dy = xs - mu[0], ys - mu[1]
         cov = np.array([[np.sum(ws * dx * dx), np.sum(ws * dx * dy)], [np.sum(ws * dx * dy), np.sum(ws * dy * dy)]]) / (W - 1)
-        try:
-            L = np.linalg.cholesky(cov)
-        except np.linalg.LinAlgError:
+        if not cov[0, 1] ** 2 < (1 - 1e-12) * cov[0, 0] * cov[1, 1]:
             out.append({'error': 'X and Y are collinear or constant'})
             continue
+        L = np.linalg.cholesky(cov)
         pts = mu[:, None] + np.sqrt(r2) * (L @ circle)
         out.append({'x': pts[0], 'y': pts[1], 'mean': mu, 'sd': np.sqrt(np.diag(cov)), 'r': float(cov[0, 1] / np.sqrt(cov[0, 0] * cov[1, 1])), 'n': W})
     return {'ellipses': out, 'coverage': coverage}
@@ -538,7 +531,8 @@ def interp(table, x, y, z, rows=None, method='linear', grid=60, table_name='data
     """z interpolated on a regular grid over the range of x and y
     (scipy.interpolate.griddata: linear or cubic on the Delaunay
     triangulation, or nearest); outside the points' hull there is no value.
-    Points at the same (x, y) are averaged first."""
+    Points at the same (x, y) are averaged first, and x and y taken over
+    their ranges: which triangles there are would else hang on their units."""
     r = _rows(table, rows)
     xv, yv, zv = _num(table, x, r), _num(table, y, r), _num(table, z, r)
     ok = np.isfinite(xv) & np.isfinite(yv) & np.isfinite(zv)
@@ -556,7 +550,7 @@ def interp(table, x, y, z, rows=None, method='linear', grid=60, table_name='data
     gy = np.linspace(pts[:, 1].min(), pts[:, 1].max(), grid)
     GX, GY = np.meshgrid(gx, gy)
     try:
-        gz = griddata(pts, zu, (GX, GY), method=method)
+        gz = griddata(pts, zu, (GX, GY), method=method, rescale=True)
     except Exception as e:  # Qhull: the points are on a line
         return {'error': f'the points cannot be triangulated: {str(e).splitlines()[0]}'}
     return {'x': gx, 'y': gy, 'z': gz, 'n': int(len(xv)), 'points': int(len(pts)), 'method': method,
@@ -1085,6 +1079,11 @@ class _Py:
         return '\n'.join(self.lines)
 
 
+def _head_px(s):
+    """The width of a panel's title in the code's figure: matplotlib's own font at 9 points and 100 dots to the inch."""
+    return 12.5 * sum(0.636 if c.isdigit() else 0.36 if c in '-:., ' else 0.62 for c in s)
+
+
 def _py(v):
     """A JSON value as a Python literal: text in double quotes, a whole
     number without a point."""
@@ -1128,38 +1127,71 @@ def _js_number(v):
     return r
 
 
-def _is_date(table, name):
-    try:
-        m = data.meta(table, name)
-    except KeyError:
-        return False
-    return m.get('dataType') == 'numeric' and (m.get('format') or {}).get('kind') in ('date', 'datetime')
-
-
 def _timed(table, *names):
     """Whether these are all columns of times of day (seconds after midnight)."""
     names = [n for n in names if n is not None]
     return bool(names) and all(is_time(table, n) for n in names)
 
 
+def _any_dated(table, names):
+    """Whether one of these is a column of dates."""
+    return any(is_date(table, n) for n in names)
+
+
+def _dated(table, *names):
+    """Whether these are all columns of dates (milliseconds since 1970)."""
+    names = [n for n in names if n is not None]
+    return bool(names) and all(is_date(table, n) for n in names)
+
+
+def _kind(table, name, stat=None):
+    """What a statistic of a column is: 'time', 'date', or 'span', a length of
+    time between dates; None for a number, such as a count, a variance or a
+    sum of dates. A coefficient ('slope') of a line in dates is a length of
+    time, its 'intercept' a date; in times both are numbers of seconds."""
+    if name is None or stat in ('n', 'pct', 'var'):
+        return None
+    if is_time(table, name):
+        return None if stat in ('slope', 'intercept') else 'time'
+    if not is_date(table, name) or stat == 'sum':
+        return None
+    return 'span' if stat in ('range', 'sd', 'se', 'slope') else 'date'
+
+
+def _axis(table, axis, name, stat=None):
+    """The Python that writes a matplotlib axis (the Python of it) as what the
+    column's values are, or a statistic of them; '' for plain numbers."""
+    kind = _kind(table, name, stat)
+    if kind == 'span':
+        size, _one, many = _SPANS[span_unit(table, name)]
+        return f'span_axis({axis}, {size}, {_j(many)})'
+    return f'{"clock" if kind == "time" else "date"}_axis({axis})' if kind else ''
+
+
 def _clocks(table, *axes):
-    """The Python that writes axes of times as times; axes: (the Python of a
-    matplotlib axis, the column on it)."""
-    return [f'clock_axis({axis})' for axis, name in axes if _timed(table, name)]
+    """The Python that writes axes of times and of dates as what they are;
+    axes: (the Python of a matplotlib axis, the column on it)."""
+    return [t for t in (_axis(table, axis, name) for axis, name in axes) if t]
 
 
-def _bar(table, name, text):
-    """The Python of a colour bar for a column's values: one of times with its
-    ticks as times."""
-    return f'clock_axis({text}.ax.yaxis)' if _timed(table, name) else text
+def _bar(table, name, text, stat=None):
+    """The Python of a colour bar for a column's values, or a statistic of
+    them: one of times or dates with its ticks as such."""
+    return _axis(table, f'{text}.ax.yaxis', name, stat) or text
+
+
+def _said(lines):
+    """The helpers that these lines of code write times and dates with: their names."""
+    text = '\n'.join(lines)
+    names = [n for n in ('when', 'clock_axis', 'date_axis', 'span_axis', 'ms') if re.search(rf'\b{n}\(', text)]
+    if re.search(r'\bday\(|fmt=day\b', text):
+        names.append('day')
+    return (['clock'] if 'when' in names or re.search(r'\bclock\b|clock_axis\(', text) else []) + names
 
 
 def _clock_helpers(lines):
-    """The helpers that these lines of code write times with, as lines."""
-    text = '\n'.join(lines)
-    names = [n for n in ('when', 'clock_axis') if f'{n}(' in text]
-    if names or re.search(r'\bclock\b', text):
-        names.insert(0, 'clock')
+    """The same as lines."""
+    names = _said(lines)
     return [t for n in names for t in ['', *_HELPERS[n]]] + ([''] if names else [])
 
 
@@ -1168,14 +1200,22 @@ def _value_text(table, name, v):
     number as String() writes it."""
     if v is None:
         return ''
-    if isinstance(v, (int, float)) and _timed(table, name):
-        return show_time(v, data.meta(table, name).get('format'))
-    if isinstance(v, (int, float)) and _is_date(table, name):
-        import datetime
-        d = datetime.datetime(1970, 1, 1) + datetime.timedelta(milliseconds=float(v))
-        kind = (data.meta(table, name).get('format') or {}).get('kind')
-        return d.strftime('%Y-%m-%d %H:%M:%S' if kind == 'datetime' else '%Y-%m-%d')
+    if isinstance(v, (int, float)) and (_timed(table, name) or _dated(table, name)):
+        return level_text(table, name, v)
     return _js_number(v) if isinstance(v, (int, float)) else str(v)
+
+
+def _place_text(table, name, v, apart=False):
+    """A number in the units of a column, in a comment: a date, a time, with
+    apart a length of time, or the number."""
+    say = shown(table, name, stat=True, apart=apart)
+    return say(float(v)) if say else _nm(v)
+
+
+def _date_text(v):
+    """A date with all its digits, to be read by pandas: 2024-03-01, 2024-03-01 12:30:00.250."""
+    day = v % DAY == 0
+    return show_date(v, {'kind': 'date' if day else 'datetime'}) + (f'.{int(v % 1000):03d}' if v % 1000 else '')
 
 
 def _keep_lines(table, rows, where=None):
@@ -1402,6 +1442,15 @@ _HELPERS['ticks'] = [
 # Times of day, which are numbers of seconds after midnight.
 _HELPERS['clock'], _HELPERS['when'], _HELPERS['clock_axis'] = CLOCK_CODE, WHEN_CODE, CLOCK_AXIS_CODE
 
+# Dates, which are numbers of milliseconds since 1970, and the lengths of time between them.
+_HELPERS['day'] = DAY_CODE
+_HELPERS['ms'] = [
+    'def ms(day):',
+    '    """A date (or several) as the axes have it: a number of milliseconds since 1970."""',
+    '    return (pd.to_datetime(day) - pd.Timestamp(0)) / pd.Timedelta(milliseconds=1)']
+_HELPERS['date_axis'], _HELPERS['span_axis'] = DATE_AXIS_CODE, SPAN_AXIS_CODE
+_HELPERS['smoothing_spline'] = source_of(smoothing_spline).split('\n')
+
 _HELPERS['boundaries'] = [
     'def boundaries(name, layer):',
     '    """The map\'s boundaries, the file the page\'s map fetched from Plotly\'s site (cdn.plot.ly/<name>.json: Natural Earth\'s',
@@ -1447,10 +1496,9 @@ MAP_LAND, MAP_BORDER = '#dbe0e68c', '#5d677380'
 # Axis Settings' reference lines (smui-axis.js): their colours in the light theme, and matplotlib's line styles.
 _REF_COLORS = {'gray': '#5d6773', 'red': '#b0413e', 'blue': '#1f4e79', 'green': '#3a7d44', 'orange': '#b8651b'}
 _REF_DASHES = {'solid': '-', 'dash': '--', 'dot': ':'}
-DAY_MS = 86400000
 
 
-def _bins_line(spec, label):
+def _bins_line(table, spec, label):
     """The Python that cuts a grouping column into the page's bins, as Make
     Binning Column cuts them (a bin holds its lower cut, the last one its
     maximum): each row's bin number, in the column's name and (bins)."""
@@ -1458,6 +1506,8 @@ def _bins_line(spec, label):
     cuts = [float(c) for c in (b.get('cuts') or [])]
     k = len(cuts) + 1
     how = f'{k} bins of an equal width' if b.get('method') == 'width' else f'{k} bins of about equal counts, cut at its quantiles'
+    if cuts and (_dated(table, spec['col']) or _timed(table, spec['col'])):
+        how += ', at ' + ', '.join(_value_text(table, spec['col'], c) for c in cuts[:12]) + (', ...' if k > 13 else '')
     return (f'df[{_j(spec["col"] + " (bins)")}] = pd.cut(df[{_j(spec["col"])}], {_py([float("-inf")] + cuts + [float("inf")])}, right=False, labels=False)'
             f'   # {label}: {spec["col"]} in {how} (a bin holds its lower cut), as Make Binning Column cuts it')
 
@@ -1467,15 +1517,15 @@ def axis_settings_lines(s, a, ax='ax', log=False, date=False):
     Axis Settings s of its a axis ('x' or 'y'), as the page draws them
     (smui-axis.js): the scale, the order, the ends (an end not given stays
     as drawn), the ticks every increment from the minimum (or 0; on a log
-    scale the increment is the ratio between ticks, from the minimum or 1;
-    on a date axis days), and the reference lines and ranges with their
-    labels. log: the axis's scale with the settings; date: the axis shows
-    dates (matplotlib counts days since 1970, the page milliseconds).
-    Returns (lines, whether they use ticks_every)."""
+    scale the increment is the ratio between ticks, from the minimum or 1),
+    and the reference lines and ranges with their labels. log: the axis's
+    scale with the settings; date: the axis shows dates, milliseconds since
+    1970 (their Increment: _date_ticks). Returns (lines, whether they use
+    ticks_every)."""
     L = []
     if not s:
         return L, False
-    val = (lambda v: _py(v / DAY_MS)) if date else _py   # a date: days since 1970, matplotlib's unit on a date axis
+    val = (lambda v: f'ms({_j(_date_text(v))})') if date else _py
     if s.get('log') is not None:
         L.append(f'{ax}.set_{a}scale({json.dumps("log" if s["log"] else "linear")})   # Scale: {"Log" if s["log"] else "Linear"}')
     rev = False
@@ -1492,12 +1542,10 @@ def axis_settings_lines(s, a, ax='ax', log=False, date=False):
         L.append(f'{ax}.set_{a}lim({ends[0 if rev else 1]}={val(hi)})   # Maximum')
     ticks = False
     inc = s.get('inc')
-    if inc:
+    if inc and not date:
         ticks = True
         if log:
             L.append(f'{ax}.set_{a}ticks(ticks_every(*sorted({ax}.get_{a}lim()), {_py(inc)}, start={_py(lo if lo is not None else 1)}, log=True))   # Increment: a tick every × {_py(inc)}')
-        elif date:
-            L.append(f'{ax}.set_{a}ticks(ticks_every(*sorted({ax}.get_{a}lim()), {_py(inc)}, start={_py((lo or 0) / DAY_MS)}))   # Increment: a tick every {_py(inc)} day{"" if inc == 1 else "s"}')
         else:
             L.append(f'{ax}.set_{a}ticks(ticks_every(*sorted({ax}.get_{a}lim()), {_py(inc)}, start={_py(lo if lo is not None else 0)}))   # Increment: a tick every {_py(inc)}')
     for r in s.get('refs') or []:
@@ -1519,8 +1567,22 @@ def axis_settings_lines(s, a, ax='ax', log=False, date=False):
     return L, ticks
 
 
+def _date_ticks(s, a, ax='ax'):
+    """The Python of the ticks of an axis of dates (date_axis) at the Increment
+    of its Axis Settings, so many days or calendar months, from the minimum
+    on, or from where such a step begins; and what the step is."""
+    inc, lo = s['inc'], s.get('min')
+    if isinstance(inc, str):
+        start = f'"{show_date(lo)}"' if lo is not None else '"1970-01-01"'
+        return f'ms(pd.date_range({start}, pd.to_datetime(max({ax}.get_{a}lim()), unit="ms"), freq="{int(inc[1:])}MS"))', step_text(inc)
+    step = inc * DAY
+    start = lo if lo is not None else -345600000 if step > DAY and step % DAY == 0 else 0       # (weeks begin on a Sunday)
+    return f'ticks_every(*sorted({ax}.get_{a}lim()), {_py(step)}, start=ms({_j(_date_text(start))}))', step_text(step)
+
+
 # The imports each helper needs.
-_HELPER_IMPORTS = {'boundaries': ['import json', 'import os', 'import warnings', 'from matplotlib.collections import LineCollection, PolyCollection'],
+_HELPER_IMPORTS = {'date_axis': ['import matplotlib.dates as mdates'],
+                   'boundaries': ['import json', 'import os', 'import warnings', 'from matplotlib.collections import LineCollection, PolyCollection'],
                    'weighted': ['from scipy import stats', 'from statsmodels.stats.weightstats import DescrStatsW'],
                    'wbox': ['from statsmodels.stats.weightstats import DescrStatsW'],
                    'binned': ['from scipy.signal import fftconvolve']}
@@ -1581,11 +1643,17 @@ class _GB:
         self.slots = max(1, self.nG) * (self.nS if self.nS > 1 else 1)
         self.alpha = float(P.get('alpha') or 0.05)
         xs0, ys0 = ((P.get('xsets') or [[]])[0] or [None])[0], ((P.get('ysets') or [[]])[0] or [None])[0]
-        self.date = {'x': bool(xs0) and self.kind['x'] == 'cont' and _is_date(table, xs0),
-                     'y': bool(ys0) and self.kind['y'] == 'cont' and _is_date(table, ys0)}
+        self.date = {'x': bool(xs0) and self.kind['x'] == 'cont' and is_date(table, xs0),
+                     'y': bool(ys0) and self.kind['y'] == 'cont' and is_date(table, ys0)}
         self.log = {k: bool((P.get('log') or {}).get(k)) and not self.date[k] and self.kind[k] == 'cont' for k in ('x', 'y')}
-        # the axes of times, for each set of X and of Y columns
-        self.times = {k: [self.kind[k] == 'cont' and _timed(table, *s) for s in (P.get(f'{k}sets') or [[]])] for k in ('x', 'y')}
+        # what each set of X and of Y columns has on its axis, as the page says (by what is drawn), or by the columns: {kind: 'time', 'date' or
+        # 'span', lengths of time of so many milliseconds a unit (size, unit)}, None for numbers
+        self.holds = {}
+        for k in ('x', 'y'):
+            sets = P.get(f'{k}sets') or [[]]
+            said = (P.get('holds') or {}).get(k)
+            self.holds[k] = said if said is not None and len(said) == len(sets) else [
+                {'kind': 'time' if _timed(table, *s) else 'date'} if self.kind[k] == 'cont' and (_timed(table, *s) or _dated(table, *s)) else None for s in sets]
         self.many = bool(P.get('many'))
         self.geo = P.get('map') or None      # a map: Map Shapes, or points on a Background Map
         M = P.get('marker') or {}
@@ -1621,19 +1689,50 @@ class _GB:
         k = 0 if col == 'x' else 1
         return list(dict.fromkeys(p[k] for row in self.series for pairs in row for p in pairs if p[k]))
 
-    def written(self, names, value, stat=None, sig=None):
-        """The Python of the text of a value, a statistic of these columns: a
-        time as a time (rounded, a digit finer than the columns show theirs),
-        a number as fmt writes it."""
-        if stat not in ('n', 'pct', 'var') and _timed(self.table, *names):
+    def text_of(self, name, value, stat=None, sig=None):
+        """The Python of the text of a value, a statistic of a column: a time
+        as a time (rounded, a digit finer than the column shows its times), a
+        date as a date, what lies between dates in the column's unit, a
+        number as fmt writes it."""
+        kind = _kind(self.table, name, stat)
+        if kind == 'time':
             self.need('clock', 'when')
-            return when_call(value, *(data.meta(self.table, n).get('format') for n in names))
+            return when_call(value, data.meta(self.table, name).get('format'))
+        if kind == 'date':
+            self.need('day')
+            return f'day({value})'
         self.need('fmt')
+        if kind == 'span':
+            size, _one, many = _SPANS[span_unit(self.table, name)]
+            return f'fmt(({value}) / {size}, 5) + " {many}"'
         return f'fmt({value}{f", {sig}" if sig else ""})'
 
-    def drawn(self, axis, expr):
-        """The Python of coordinates as matplotlib draws them: a date axis as dates."""
-        return f'pd.to_datetime({expr}, unit="ms")' if self.date[axis] else expr
+    def written(self, col, value, stat=None, sig=None):
+        """The same for the column that col, the Python of its name, stands
+        for; where a loop's variable goes through columns of several kinds,
+        by a function for each of them."""
+        names = self.columns_of(col)
+        texts = {n: self.text_of(n, 'v', stat, sig) for n in names}
+        if len(set(texts.values())) < 2:
+            return self.text_of(names[0] if names else None, value, stat, sig)
+        name = f'{"length" if "span" in [_kind(self.table, n, stat) for n in names] else "text"}{sig or ""}_of'
+        if name not in self.helpers_consts:
+            self.pre(f'{name} = {{{", ".join(f"{_j(n)}: lambda v: {t}" for n, t in texts.items())}}}   # how a value of each column is written')
+            self.helpers_consts.add(name)
+        return f'{name}[{col}]({value})'
+
+    def among(self, col, yes, no, name='dates'):
+        """The Python of what is one thing (yes) for a column of dates and
+        another (no) for any other, for the column that col stands for."""
+        on = [n for n in self.columns_of(col) if is_date(self.table, n)] if col else []
+        if len(on) == len(self.columns_of(col) if col else []):
+            return yes if on else no
+        if not on:
+            return no
+        if name not in self.helpers_consts:
+            self.pre(f'{name} = {_py(on)}   # the columns of dates')
+            self.helpers_consts.add(name)
+        return f'({yes} if {col} in {name} else {no})'
 
     def place(self, axis, col, frame='g'):
         """The Python of the rows' places on an axis: a level's number, a value, or 0."""
@@ -1678,11 +1777,11 @@ class _GB:
         for zone, label in (('wrap', 'Wrap'), ('gx', 'Group X'), ('gy', 'Group Y')):
             spec = P.get(zone)
             if spec and spec.get('bins'):
-                pre(_bins_line(spec, label))
+                pre(_bins_line(self.table, spec, label))
         G = self.group
         if G:
             if G.get('bins'):
-                pre(_bins_line(G, G['zone']))
+                pre(_bins_line(self.table, G, G['zone']))
             pre(f'groups = {_py(G["values"])}   # {G["zone"]}: {"the bins" if G.get("bins") else "the levels"} of {G["col"]}, in the table\'s order',
                 f'colors = {_py([PALETTE[i % len(PALETTE)] for i in range(len(G["values"]))])}   # a colour for each: the page\'s palette')
         C = P.get('color')
@@ -1735,11 +1834,16 @@ class _GB:
             return math.ceil(k / nC), nC
         return (len(gy['values']) if gy else 1) * len(ysets), (len(gx['values']) if gx else 1) * len(xsets)
 
-    def panel_values(self, spec):
-        """The Python of a panel column's levels (or bins), their labels, and of its column in the rows."""
-        col = spec['col'] + ' (bins)' if spec.get('bins') else spec['col']
-        vals = list(range(len(spec['labels']))) if spec.get('bins') else spec['values']
-        return _py(vals), _py(spec['labels']), _j(col)
+    def panel_values(self, spec, room):
+        """The Python of a panel column's levels (or bins), their labels, and of its column in the rows;
+        the name of a bin that is wider than the room (pixels) for it goes into lines: from and to, and then the days and their times."""
+        if not spec.get('bins'):
+            return _py(spec['values']), _py(spec['labels']), _j(spec['col'])
+        ends = [[e for e in (s[:i + 2], s[i + 3:]) if e] if (i := s.find(' - ', 1)) > 0 else [s] for s in spec['labels']]
+        for cut in ([[s] for s in spec['labels']], ends, [[p for e in two for p in re.split(r' (?!-$)', e)] for two in ends]):
+            if all(_head_px(p) <= room for parts in cut for p in parts):
+                break
+        return _py(list(range(len(spec['labels'])))), _py(['\n'.join(parts) for parts in cut]), _j(spec['col'] + ' (bins)')
 
     def figure(self):
         P, w = self.P, self.w
@@ -1785,7 +1889,7 @@ class _GB:
             return
         if wrap:
             k = len(wrap['values'])
-            vals, labs, col = self.panel_values(wrap)
+            vals, labs, col = self.panel_values(wrap, (W - 50) / nC - 8)
             with w.block(f'for ax, level, label in zip(axes.flat, {vals}, {labs}):   # Wrap: a panel for each level of {wrap["col"]}'):
                 w(f'p = df[df[{col}] == level]', 'ax.set_title(label, fontsize=9)')
                 self.pf = 'p'
@@ -1804,7 +1908,7 @@ class _GB:
         opened = []
         conds = []
         if gy:
-            vals, labs, col = self.panel_values(gy)
+            vals, labs, col = self.panel_values(gy, (H - 90) / len(gy['values']) - 8)
             if not gx and not xs_side and not ys_side:
                 opened.append(w.block(f'for ax, b, blabel in zip(axes[:, 0], {vals}, {labs}):   # Group Y: a row of panels for each level of {gy["col"]}'))
             else:
@@ -1812,7 +1916,7 @@ class _GB:
             opened[-1].__enter__()
             conds.append(f'(df[{col}] == b)')
         if gx:
-            vals, labs, col = self.panel_values(gx)
+            vals, labs, col = self.panel_values(gx, (W - 50) / len(gx['values']) - 8)
             if not gy and not xs_side and not ys_side:
                 opened.append(w.block(f'for ax, a, alabel in zip(axes[0], {vals}, {labs}):   # Group X: a column of panels for each level of {gx["col"]}'))
             else:
@@ -2099,7 +2203,7 @@ class _GB:
                     xs = f'{xs} + {add}'
                 else:
                     ys = f'{ys} + {add}'
-        args = [self.drawn('x', xs), self.drawn('y', ys)]
+        args = [xs, ys]
         S = self.P.get('sizecol')
         if S:
             lo, hi = S['range']
@@ -2152,25 +2256,23 @@ class _GB:
             self.imp('from scipy import stats')
             w(f'st["lower"], st["upper"] = stats.t.interval({_nm(1 - self.alpha)}, st["n"] - 1, loc=st["mean"], scale=st["se"])   # the t interval of the mean')
 
-    @staticmethod
-    def stat_needs(stat, interval, resp):
+    def stat_needs(self, stat, interval, resp):
         """The columns of st a statistic and an error interval need."""
         need = []
         if stat == 'range':
             need += ['min', 'max']
         elif stat == 'pct':
-            need += ['sum'] if resp else []
+            need += ['sum'] if resp and not _dated(self.table, *self.columns_of(resp)) else []      # (dates have no sum: their part is that of their rows)
         elif stat not in ('n',):
             need.append(stat)
         need += {'ci': ['mean', 'lower'], 'se': ['mean', 'se'], 'sd': ['mean', 'sd'], 'range': ['min', 'max'], 'iqr': ['q1', 'q3']}.get(interval or 'none', [])
         return need
 
-    @staticmethod
-    def stat_value(stat, resp):
+    def stat_value(self, stat, resp):
         if stat == 'range':
             return '(st["max"] - st["min"])'
         if stat == 'pct':
-            return f'100 * st["{"sum" if resp else "n"}"] / total'
+            return f'100 * st[{self.among(resp, _j("n"), _j("sum")) if resp else _j("n")}] / total'
         return f'st["{stat}"]'
 
     def err_expr(self, kind, val):
@@ -2191,18 +2293,23 @@ class _GB:
         resp, fac = self.resp_fac(c)
         q = self.in_groups(self.pf, (resp, fac))
         f = self.freq
-        if resp:
-            self.w(f'q = {q}', f'total = (q[{resp}] * q[{_j(f)}]).sum()   # the panel\'s sum of the response (Freq counted), for % of Total' if f else f'total = q[{resp}].sum()   # the panel\'s sum of the response, for % of Total')
-        else:
-            self.w(f'q = {q}', f'total = q[{_j(f)}].sum()   # the panel\'s count of rows, for % of Total' if f else 'total = len(q)   # the panel\'s count of rows, for % of Total')
+        rows = f'q[{_j(f)}].sum()' if f else 'len(q)'
+        total = self.among(resp, rows, f'(q[{resp}] * q[{_j(f)}]).sum()' if f else f'q[{resp}].sum()') if resp else rows
+        what = 'count of rows' if total == rows else 'sum of the response' + (' (Freq counted)' if f else '') + (', or its count of rows for dates' if ' in dates ' in total else '')
+        self.w(f'q = {q}', f'total = {total}   # the panel\'s {what}, for % of Total')
 
     def band_line(self, fac):
         """band: the room of one place of a continuous factor, the narrowest step between two of its values (1 for levels)."""
         if self.R['fac_cat'] or fac is None:
             return '1'
         self.w(f'u = np.unique(df[{fac}].dropna())',
-               'band = np.diff(u).min() if len(u) > 1 else (abs(u[0]) or 1.0 if len(u) else 1.0)   # a place\'s room: the narrowest step between two values')
+               f'band = np.diff(u).min() if len(u) > 1 else {self.among(fac, self.a_gap(fac), "(abs(u[0]) or 1.0 if len(u) else 1.0)")}   # a place\'s room: the narrowest step between two values')
         return 'band'
+
+    def a_gap(self, col):
+        """The room of a single date on an axis: a day, or an hour in a column of dates and times."""
+        kinds = [(data.meta(self.table, n).get('format') or {}).get('kind') for n in self.columns_of(col) if is_date(self.table, n)]
+        return str(DAY if kinds and kinds[0] == 'date' else DAY // 24)
 
     # ---- summary statistics as points, a line or an area ------------------------------------
     def connect(self, e):
@@ -2246,14 +2353,14 @@ class _GB:
         val = self.stat_value(stat, resp)
         horiz = R['horiz']
         fa, ra = ('y', 'x') if horiz else ('x', 'y')
-        A, V = self.drawn(fa, at), self.drawn(ra, val)
+        A, V = at, val
         xy = (V, A) if horiz else (A, V)
         color = c.color
         if interval:
             lo, hi = self.interval_ends(interval)
             if e.get('style') == 'band' and not markers:
                 fb = 'fill_betweenx' if horiz else 'fill_between'
-                w(f'ax.{fb}({A}, {self.drawn(ra, lo)}, {self.drawn(ra, hi)}, color={color}, alpha=0.18, linewidth=0)   # the Error Band')
+                w(f'ax.{fb}({A}, {lo}, {hi}, color={color}, alpha=0.18, linewidth=0)   # the Error Band')
             else:
                 err = 'xerr' if horiz else 'yerr'
                 w(f'ax.errorbar({xy[0]}, {xy[1]}, {err}={self.err_expr(interval, val)}, fmt="none", ecolor={color}, elinewidth={_lw(1.3)}, capsize={_nm(4 * PX)})')
@@ -2264,7 +2371,7 @@ class _GB:
             shape = self.connect(e)
             if shape == 'spline':
                 w(f'cx, cy = {self.curve_xy(val if horiz else at, at if horiz else val)}',
-                  f'ax.plot({self.drawn("x", "cx")}, {self.drawn("y", "cy")}, color={color}, linewidth={_lw(2)})   # Curve')
+                  f'ax.plot(cx, cy, color={color}, linewidth={_lw(2)})   # Curve')
                 w(f'ax.plot({xy[0]}, {xy[1]}, "o", markersize={_nm(5 * PX)}, color={color})')
             else:
                 step = ', drawstyle="steps-post"' if shape == 'hv' else ''
@@ -2288,11 +2395,11 @@ class _GB:
         w, R = self.w, self.R
         w('# Line: a vertex for every row, joined in the table\'s order')
         c, blocks = self.cells(lambda X, Y: [X, Y], INK)
-        xs, ys = self.drawn('x', self.place('x', c.x)), self.drawn('y', self.place('y', c.y))
+        xs, ys = self.place('x', c.x), self.place('y', c.y)
         shape = self.connect(e)
         if shape == 'spline':
-            w(f'cx, cy = {self.curve_xy(self.place("x", c.x), self.place("y", c.y))}',
-              f'ax.plot({self.drawn("x", "cx")}, {self.drawn("y", "cy")}, color={c.color}, linewidth={_lw(1.6)})   # Curve',
+            w(f'cx, cy = {self.curve_xy(xs, ys)}',
+              f'ax.plot(cx, cy, color={c.color}, linewidth={_lw(1.6)})   # Curve',
               f'ax.plot({xs}, {ys}, "o", markersize={_nm(4 * PX)}, color={c.color})')
         else:
             step = '' if shape != 'hv' else (', drawstyle="steps-pre"' if R['horiz'] else ', drawstyle="steps-post"')
@@ -2308,7 +2415,6 @@ class _GB:
         lab = dict(_STAT_LABEL).get(stat, stat)
         w(f'# Area, stacked: the {lab} at each place, the groups\' areas on top of one another')
         horiz = R['horiz']
-        fa, ra = ('y', 'x') if horiz else ('x', 'y')
         shape = self.connect(e)
         opened = []
         pairs = self.pairs
@@ -2344,13 +2450,12 @@ class _GB:
         w('stack = pd.DataFrame(parts).fillna(0.0)   # every group\'s places; a group with no rows at a place adds 0 there (Plotly\'s infer zero)',
           'bottom = np.zeros(len(stack))')
         with w.block('for name, v in stack.items():'):
-            top = 'bottom + v.to_numpy()'
-            A = self.drawn(fa, 'stack.index')
+            top, A = 'bottom + v.to_numpy()', 'stack.index'
             fb = 'fill_betweenx' if horiz else 'fill_between'
             step = ', step="post"' if shape == 'hv' else ''
-            w(f'ax.{fb}({A}, {self.drawn(ra, "bottom")}, {self.drawn(ra, top)}, color=hues[name], alpha=0.55, linewidth=0{step})')
+            w(f'ax.{fb}({A}, bottom, {top}, color=hues[name], alpha=0.55, linewidth=0{step})')
             ds = ', drawstyle="steps-post"' if shape == 'hv' else ''
-            xy = (self.drawn(ra, top), A) if horiz else (A, self.drawn(ra, top))
+            xy = (top, A) if horiz else (A, top)
             w(f'ax.plot({xy[0]}, {xy[1]}, color=hues[name], linewidth={_lw(2)}{ds})',
               f'bottom = {top}')
         self.close(opened)
@@ -2368,9 +2473,7 @@ class _GB:
         resp, fac = self.resp_fac(c)
         self.stat_lines(self.key(fac), resp, self.stat_needs(stat, None, resp))
         horiz = R['horiz']
-        fa, ra = ('y', 'x') if horiz else ('x', 'y')
-        val = self.stat_value(stat, resp)
-        A, V = self.drawn(fa, 'st.index'), self.drawn(ra, val)
+        A, V = 'st.index', self.stat_value(stat, resp)
         shape = self.connect(e)
         fb = 'fill_betweenx' if horiz else 'fill_between'
         step = ', step="post"' if shape == 'hv' else ''
@@ -2403,7 +2506,7 @@ class _GB:
         c, blocks = self.cells(lambda X, Y: [x for x in self.resp_fac(_Cell(X, Y, None, '0', '0'))], BAR, before=before, si=slots > 1)
         resp, fac = self.resp_fac(c)
         band = self.band
-        self.stat_lines(self.key(fac), resp, self.stat_needs(stat, interval, resp) + (['sum'] if label == 'percent' and resp else []))
+        self.stat_lines(self.key(fac), resp, self.stat_needs(stat, interval, resp) + (self.stat_needs('pct', None, resp) if label == 'percent' else []))
         width = f'0.8 * {band}' if stacked else f'0.08 * {band}' if needle else f'{_nm(0.8 / slots * 0.92, 12)} * {band}'
         width = width.replace(' * 1', '') if band == '1' else width
         if stacked or slots == 1:
@@ -2413,7 +2516,6 @@ class _GB:
             w(f'at = st.index + (-0.4 + ({slot} + 0.5) * {_nm(0.8 / slots, 12)}) * {band}   # side by side within the place'.replace(' * 1   #', '   #'))
         w(f'v = ({self.stat_value(stat, resp)}).fillna(0.0)')
         horiz = R['horiz']
-        fa, ra = ('y', 'x') if horiz else ('x', 'y')
         if stacked:
             w('start = np.array([base.get((q, x < 0), 0.0) for q, x in zip(st.index, v)])')
             with w.block('for q, x, s0 in zip(st.index, v, start):'):
@@ -2428,21 +2530,19 @@ class _GB:
             self.imp('from matplotlib.colors import to_rgba')
         fn = 'barh' if horiz else 'bar'
         size = 'height' if horiz else 'width'
-        base_kw = (', left=' if horiz else ', bottom=') + self.drawn(ra, 'start') if stacked else ''
-        if self.date[fa] and not R['fac_cat']:
-            width = f'({width}) / 86400000'   # a date axis in days
-        w(f'bars = ax.{fn}({self.drawn(fa, "at")}, v, {size}={width}{base_kw}, color={shade}{edge})')
+        base_kw = (', left=start' if horiz else ', bottom=start') if stacked else ''
+        w(f'bars = ax.{fn}(at, v, {size}={width}{base_kw}, color={shade}{edge})')
         if label != 'none':
             if label == 'percent':
-                num = f'100 * st["{"sum" if resp else "n"}"] / total'
+                num = self.stat_value('pct', resp)
                 w(f'ax.bar_label(bars, labels=[f"{{q:.1f}}%" for q in {num}], label_type="{"center" if stacked else "edge"}", fontsize=7)   # Label by Percent of Total Values')
             else:
-                w(f'ax.bar_label(bars, labels=[{self.written(self.columns_of(resp), "q", stat)} for q in v], label_type="{"center" if stacked else "edge"}", fontsize=7)   # Label by Value')
+                w(f'ax.bar_label(bars, labels=[{self.written(resp, "q", stat)} for q in v], label_type="{"center" if stacked else "edge"}", fontsize=7)   # Label by Value')
         if interval:
             lo, hi = self.interval_ends(interval)
             err = 'xerr' if horiz else 'yerr'
             top = 'start + v' if stacked else 'v'
-            xy = (top, self.drawn(fa, 'at')) if horiz else (self.drawn(fa, 'at'), top)
+            xy = (top, 'at') if horiz else ('at', top)
             w(f'ax.errorbar({xy[0]}, {xy[1]}, {err}={self.err_expr(interval, "v")}, fmt="none", ecolor="{TEXT}", elinewidth={_lw(1.2)}, capsize={_nm(4 * PX)})')
         self.close(blocks)
 
@@ -2485,13 +2585,10 @@ class _GB:
         line = f'"{TEXT}"' if style == 'solid' else c.color
         lw = _lw(1 if style == 'thin' else 1.4)
         orient = ', orientation="horizontal"' if R['horiz'] else ''
-        pos = 'at'
-        if self.date['y' if R['horiz'] else 'x'] and not R['fac_cat']:
-            pos = 'at / 86400000'   # a date axis: bxp takes its places in days
         fl = f'{{"marker": "o", "markersize": {_nm((self.msize or 5) * PX)}, "markerfacecolor": {c.color}, "markeredgecolor": "none"{", " + chr(34) + "alpha" + chr(34) + ": " + _nm(self.malpha) if self.malpha is not None else ""}}}'
         show = 'False' if quant or e.get('outliers') is False else 'True'
         with w.block('if boxes:   # (a panel or group without values has none)'):
-            w(f'ax.bxp(list(boxes.values()), positions={pos}, widths={width}{orient}, patch_artist=True, showfliers={show},',
+            w(f'ax.bxp(list(boxes.values()), positions=at, widths={width}{orient}, patch_artist=True, showfliers={show},',
               f'       boxprops={{"facecolor": {fill}, "edgecolor": {line}, "linewidth": {lw}}}, medianprops={{"color": {line}, "linewidth": {lw}}},',
               f'       whiskerprops={{"color": {line}, "linewidth": {lw}}}, capprops={{"color": {line}, "linewidth": {lw}}}, capwidths={width} * 0.5, flierprops={fl})')
         if e.get('diamond'):
@@ -2508,8 +2605,20 @@ class _GB:
     def hist_setup(self, e):
         b = e.get('bins') or {}
         if not getattr(self, '_hist_bins', False):
-            self.pre(f'start, size, nb, end = {_nm(b.get("start", 0), 15)}, {_nm(b.get("size", 1), 15)}, {int(b.get("nb", 1))}, {_nm(b.get("end", b.get("start", 0) + b.get("nb", 1) * b.get("size", 1)), 15)}   # the histogram\'s bins, the page\'s{" (Bin Width)" if e.get("binWidth") else ""}: every panel and group has the same')
+            wide = ' (Bin Width)' if e.get('binWidth') else ''
+            if b.get('edges'):
+                self.pre(*bin_lines(b, None, f'{wide}: every panel and group has the same'), 'start, end = edges[0], edges[-1]')
+            else:
+                says = bin_lines(b)[0].split('   # the page\'s bins')[1]
+                self.pre(f'start, size, nb, end = {_nm(b.get("start", 0), 15)}, {_nm(b.get("size", 1), 15)}, {int(b.get("nb", 1))}, {_nm(b.get("end", b.get("start", 0) + b.get("nb", 1) * b.get("size", 1)), 15)}   # the histogram\'s bins, the page\'s{wide}{says}: every panel and group has the same')
             self._hist_bins = True
+
+    @staticmethod
+    def hist_k(e, values):
+        """The Python of the bin of each of the values."""
+        if (e.get('bins') or {}).get('edges'):
+            return f'np.clip(np.searchsorted(edges, {values}, side="right") - 1, 0, nb - 1)'
+        return f'np.clip(np.floor(({values} - start) / size + 1e-9), 0, nb - 1).astype(int)'
 
     def kde1_lines(self, v, f, bw, lo=None, hi=None, n=128, name='kde'):
         """Lines of a one-dimensional density of the values v (weights f): scipy's
@@ -2537,6 +2646,7 @@ class _GB:
         f = self.freq
         pct = e.get('scale') == 'percent'
         kernel = e.get('kernel')
+        size = 'size.mean()' if (e.get('bins') or {}).get('edges') else 'size'      # (calendar months: a density goes by their mean width)
         w('most = 0.0   # the longest bar of every histogram: all of them are drawn to it, as the page scales them')
         for resp, fac in dict.fromkeys(resp_fac):
             keys = cols + [fac]
@@ -2549,10 +2659,10 @@ class _GB:
                         w(f'kde = stats.gaussian_kde(s[{resp}]{", weights=s[" + _j(f) + "]" if f else ""})')
                         if float(e.get('bw') or 1) != 1:
                             w(f'kde.set_bandwidth(kde.factor * {_nm(e.get("bw"))})')
-                        w(f'most = max(most, kde(np.linspace(start, end, 128)).max() * {"size * 100" if pct else "tot * size"})')
+                        w(f'most = max(most, kde(np.linspace(start, end, 128)).max() * {f"{size} * 100" if pct else f"tot * {size}"})')
                     self.imp('from scipy import stats')
                 else:
-                    w(f'k = np.clip(np.floor((s[{resp}] - start) / size + 1e-9), 0, nb - 1).astype(int)')
+                    w(f'k = {self.hist_k(e, f"s[{resp}]")}')
                     if pct:
                         w(tot)
                     w(f'most = max(most, np.bincount(k, {"weights=s[" + _j(f) + "], " if f else ""}minlength=nb).max(){" * 100 / tot" if pct else ""})')
@@ -2588,40 +2698,38 @@ class _GB:
             if kernel:
                 self.kde1_lines(f'{frame}[{resp}]', f'{frame}[{_j(f)}]' if f else None, e.get('bw') or 1, 'start', 'end')
                 sc = ' * 0.8 / most' if band else ''
-                w(f'L = dens * size * 100{sc}   # the density scaled to the counts, in percent of the rows' if pct
-                  else f'L = dens * tot * size{sc}   # the density scaled to the counts')
+                size = 'size.mean()' if (e.get('bins') or {}).get('edges') else 'size'
+                w(f'L = dens * {size} * 100{sc}   # the density scaled to the counts, in percent of the rows' if pct
+                  else f'L = dens * tot * {size}{sc}   # the density scaled to the counts')
                 col = c.color
-                along = self.drawn('x' if horiz else 'y', 'grid')
                 if band:
                     q = 'level + 0.4' if horiz else 'level - 0.4'
                     sign = '-' if horiz else '+'
                     if horiz:
-                        w(f'ax.fill({self.drawn("x", "np.r_[grid, grid[-1], grid[0]]")}, np.r_[{q} {sign} L, {q}, {q}], facecolor=to_rgba({col}, 0.2), edgecolor={col}, linewidth={_lw(1.8)})')
+                        w(f'ax.fill(np.r_[grid, grid[-1], grid[0]], np.r_[{q} {sign} L, {q}, {q}], facecolor=to_rgba({col}, 0.2), edgecolor={col}, linewidth={_lw(1.8)})')
                     else:
-                        w(f'ax.fill(np.r_[{q} {sign} L, {q}, {q}], {self.drawn("y", "np.r_[grid, grid[-1], grid[0]]")}, facecolor=to_rgba({col}, 0.2), edgecolor={col}, linewidth={_lw(1.8)})')
+                        w(f'ax.fill(np.r_[{q} {sign} L, {q}, {q}], np.r_[grid, grid[-1], grid[0]], facecolor=to_rgba({col}, 0.2), edgecolor={col}, linewidth={_lw(1.8)})')
                     self.imp('from matplotlib.colors import to_rgba')
                 elif horiz:
-                    w(f'ax.fill_between({along}, 0, L, color={col}, alpha=0.2, linewidth=0)', f'ax.plot({along}, L, color={col}, linewidth={_lw(1.8)})')
+                    w(f'ax.fill_between(grid, 0, L, color={col}, alpha=0.2, linewidth=0)', f'ax.plot(grid, L, color={col}, linewidth={_lw(1.8)})')
                 else:
-                    w(f'ax.fill_betweenx({along}, 0, L, color={col}, alpha=0.2, linewidth=0)', f'ax.plot(L, {along}, color={col}, linewidth={_lw(1.8)})')
+                    w(f'ax.fill_betweenx(grid, 0, L, color={col}, alpha=0.2, linewidth=0)', f'ax.plot(L, grid, color={col}, linewidth={_lw(1.8)})')
             else:
-                w(f'k = np.clip(np.floor(({frame}[{resp}] - start) / size + 1e-9), 0, nb - 1).astype(int)   # each value\'s bin, as the page counts',
+                w(f'k = {self.hist_k(e, f"{frame}[{resp}]")}   # each value\'s bin, as the page counts',
                   f'counts = np.bincount(k, {"weights=" + frame + "[" + _j(f) + "], " if f else ""}minlength=nb){scale}',
-                  'mids = start + (np.arange(nb) + 0.5) * size')
+                  'mids = (edges[:-1] + edges[1:]) / 2' if (e.get('bins') or {}).get('edges') else 'mids = start + (np.arange(nb) + 0.5) * size')
                 col = f'to_rgba({c.color}, 0.6)' if colors_bar else c.color
                 if colors_bar:
                     self.imp('from matplotlib.colors import to_rgba')
-                size_ = 'size / 86400000' if self.date['x' if horiz else 'y'] else 'size'
-                mids = self.drawn('x' if horiz else 'y', 'mids')
                 if band:
                     if horiz:
-                        w(f'bars = ax.bar({mids}, -counts * 0.8 / most, width={size_}, bottom=level + 0.4, color={col}, edgecolor="{SURFACE}", linewidth={_lw(0.6)})')
+                        w(f'bars = ax.bar(mids, -counts * 0.8 / most, width=size, bottom=level + 0.4, color={col}, edgecolor="{SURFACE}", linewidth={_lw(0.6)})')
                     else:
-                        w(f'bars = ax.barh({mids}, counts * 0.8 / most, height={size_}, left=level - 0.4, color={col}, edgecolor="{SURFACE}", linewidth={_lw(0.6)})')
+                        w(f'bars = ax.barh(mids, counts * 0.8 / most, height=size, left=level - 0.4, color={col}, edgecolor="{SURFACE}", linewidth={_lw(0.6)})')
                 elif horiz:
-                    w(f'bars = ax.bar({mids}, counts, width={size_}, color={col}, edgecolor="{SURFACE}", linewidth={_lw(0.6)})')
+                    w(f'bars = ax.bar(mids, counts, width=size, color={col}, edgecolor="{SURFACE}", linewidth={_lw(0.6)})')
                 else:
-                    w(f'bars = ax.barh({mids}, counts, height={size_}, color={col}, edgecolor="{SURFACE}", linewidth={_lw(0.6)})')
+                    w(f'bars = ax.barh(mids, counts, height=size, color={col}, edgecolor="{SURFACE}", linewidth={_lw(0.6)})')
                 if e.get('counts'):
                     self.need('fmt')
                     w('ax.bar_label(bars, labels=[fmt(q) if q else "" for q in counts], fontsize=6.5)   # Counts')
@@ -2637,8 +2745,15 @@ class _GB:
             k = len(self.levels.get(spec['cat'], {}).get('values', []))
             return f'g[{col}].map(place[{col}])', f'np.arange({k + 1}) - 0.5', k
         n = int(spec['n'])
+        if spec.get('edges'):   # calendar months, once: every panel has the same
+            name = f'{axis}months'
+            if name not in self.helpers_consts:
+                self.need('ms')
+                self.pre(f'{name} = ms(pd.date_range("{show_date(spec["edges"][0])}", "{show_date(spec["edges"][-1])}", freq="{int(spec["step"][1:])}MS")).to_numpy()   # the borders of the cells of {axis.upper()}, the page\'s: {step_text(spec["step"])} each')
+                self.helpers_consts.add(name)
+            return f'np.clip(np.searchsorted({name}, g[{col}], side="right") - 1, 0, {n - 1})', name, n
         s0, sz = _nm(spec['start'], 15), _nm(spec['size'], 15)
-        return f'np.clip(np.floor((g[{col}] - {s0}) / {sz} + 1e-9), 0, {n - 1})', self.drawn(axis, f'{s0} + {sz} * np.arange({n + 1})'), n
+        return f'np.clip(np.floor((g[{col}] - {s0}) / {sz} + 1e-9), 0, {n - 1})', f'{s0} + {sz} * np.arange({n + 1})', n
 
     def el_heatmap(self, e):
         w = self.w
@@ -2677,10 +2792,8 @@ class _GB:
         label = e.get('label') or 'none'
         if label != 'none':
             with w.block('for i, j in zip(*np.nonzero(~np.isnan(Z))):'):
-                cx = f'({xedges})[j:j + 2].mean()' if not self.date['x'] else f'{xedges}[j] + ({xedges}[j + 1] - {xedges}[j]) / 2'
-                cy = f'({yedges})[i:i + 2].mean()' if not self.date['y'] else f'{yedges}[i] + ({yedges}[i + 1] - {yedges}[i]) / 2'
-                txt = 'f"{100 * N[i, j] / N.sum():.1f}%"' if label == 'percent' else self.written([cc] if cc else [], 'float(f"{Z[i, j]:.3g}")' if cc and not _timed(self.table, cc) else 'Z[i, j]')
-                w(f'ax.text({cx}, {cy}, {txt}, ha="center", va="center", fontsize=7)')
+                txt = 'f"{100 * N[i, j] / N.sum():.1f}%"' if label == 'percent' else self.text_of(cc, 'float(f"{Z[i, j]:.3g}")' if cc and not _kind(self.table, cc) else 'Z[i, j]')
+                w(f'ax.text(({xedges})[j:j + 2].mean(), ({yedges})[i:i + 2].mean(), {txt}, ha="center", va="center", fontsize=7)')
 
 
     # ---- Mosaic ------------------------------------------------------------------------------------------
@@ -2739,7 +2852,7 @@ class _GB:
         self.stat_lines(self.key(fac) if per else self.key(None), resp, [x for x in need if x != 'n'])
         color = c.color if self.group else f'"{TEXT}"'
         k = len(stats_)
-        lines = ' + "\\n" + '.join(f'"{names.get(s_, s_)}: " + {self.written(self.columns_of(resp), self.stat_value(s_, resp).replace("st[", "row["), s_, 5)}' for s_ in stats_)
+        lines = ' + "\\n" + '.join(f'"{names.get(s_, s_)}: " + {self.written(resp, self.stat_value(s_, resp).replace("st[", "row["), s_, 5)}' for s_ in stats_)
         shift = f'-{c.gi} * {(12 if per and fac else 13) * k * PX:g}' if self.group else '0'
         with w.block('for pos, row in st.iterrows():   # a place on the axis, its statistics'):
             w(f'text = {lines}')
@@ -2747,7 +2860,7 @@ class _GB:
                 if R['horiz']:
                     w(f'ax.annotate(text, (0.99, pos), xycoords=("axes fraction", "data"), xytext=(0, {shift}), textcoords="offset points", ha="right", va="center", fontsize=7, color={color})')
                 else:
-                    w(f'ax.annotate(text, ({self.drawn("x", "pos")}, 0.99), xycoords=("data", "axes fraction"), xytext=(0, {shift}), textcoords="offset points", ha="center", va="top", fontsize=7, color={color})')
+                    w(f'ax.annotate(text, (pos, 0.99), xycoords=("data", "axes fraction"), xytext=(0, {shift}), textcoords="offset points", ha="center", va="top", fontsize=7, color={color})')
             else:
                 w(f'ax.annotate(text, (0.99, 0.99), xycoords="axes fraction", xytext=(0, {shift}), textcoords="offset points", ha="right", va="top", fontsize=7, color={color}, bbox={{"facecolor": "{SURFACE}", "alpha": 0.75, "edgecolor": "none"}})')
         self.close(blocks)
@@ -2760,6 +2873,8 @@ class _GB:
         ring = e.get('pieStyle') == 'ring'
         X, Y = [_j(v) if v else None for v in self.series[0][0][0]]
         resp, fac = self.resp_fac(_Cell(X, Y, None, '0', '0'))
+        if resp and _dated(self.table, *self.columns_of(resp)):
+            stat = 'n'       # (dates do not add up)
         names = dict(_STAT_LABEL)
         w(f'# Pie: a slice for each level{f" of {json.loads(fac)}" if fac else ""}, its {names.get(stat, stat)}{f" of {json.loads(resp)}" if resp and stat != "n" else ""}')
         cols = [x for x in (resp, fac) if x]
@@ -2767,8 +2882,8 @@ class _GB:
         self.stat_lines(self.key(fac), resp if stat != 'n' else None, self.stat_needs(stat, None, resp) if stat != 'n' else [])
         w(f'v = {self.stat_value(stat, resp)}.clip(lower=0).fillna(0.0)   # a negative value makes an empty slice')
         text = {'percent': 'autopct=lambda q: f"{q:.3g}%"', 'value': 'labels=[f"{q:.10g}" for q in v], labeldistance=0.6', 'level': 'labels=[names[int(k)] for k in v.index], labeldistance=0.6' if fac else 'labels=[""]', 'none': None}.get(label)
-        if label == 'value' and stat not in ('n', 'pct', 'var') and _timed(self.table, *self.columns_of(resp)):
-            text = f'labels=[{self.written(self.columns_of(resp), "q", stat)} for q in v], labeldistance=0.6'
+        if label == 'value' and resp and _kind(self.table, self.columns_of(resp)[0], stat):
+            text = f'labels=[{self.written(resp, "q", stat)} for q in v], labeldistance=0.6'
         kinds = [f'colors=[{_py(PALETTE)}[int(k) % {len(PALETTE)}] for k in v.index]', 'startangle=90, counterclock=False']
         if text:
             kinds.append(text)
@@ -2810,19 +2925,21 @@ class _GB:
             w(f'# Smoother: statsmodels\' lowess (span {_nm(frac)}, {it} robustifying iterations), the page\'s Local Kernel')
             self.imp('from statsmodels.nonparametric.smoothers_lowess import lowess')
         else:
-            lam = float(e.get('lam', 0.05))
-            w(f'# Smoother: JMP\'s cubic smoothing spline on standardized X, lambda {_nm(lam)} (scipy\'s make_smoothing_spline){"; its Confidence of Fit by the bootstrap" if e.get("conf") else ""}')
-            self.imp('from scipy.interpolate import make_smoothing_spline')
+            lam, plain = float(e.get('lam', 0.05)), e.get('plain') is not False       # (or scipy's curve would not be the page's)
+            w(f'# Smoother: JMP\'s cubic smoothing spline on standardized X, lambda {_nm(lam)} ({"" if plain else "the criterion of "}scipy\'s make_smoothing_spline){"; its Confidence of Fit by the bootstrap" if e.get("conf") else ""}')
+            if plain:
+                self.imp('from scipy.interpolate import make_smoothing_spline')
+            else:
+                self.need('smoothing_spline')
         c, blocks = self.cells(lambda X, Y: [X, Y], INK)
         self.arrays(c)
-        X, Y = self.drawn('x', 'grid'), self.drawn('y', 'fit')
         if lowess_:
             self.repeat_whole()
             with w.block('if len(np.unique(xv)) >= 3:   # the local kernel smoother needs 3 distinct X values'):
                 w(f'fit = lowess(yv, xv, frac={_nm(frac, 12)}, it={it}, delta=0.01 * np.ptp(xv) if len(xv) > 1000 else 0.0)   # sorted X and the smoothed Y',
                   'grid, first = np.unique(fit[:, 0], return_index=True)',
                   'fit = fit[first, 1]',
-                  f'ax.plot({X}, {Y}, color={c.color}, linewidth={_lw(2.2)})')
+                  f'ax.plot(grid, fit, color={c.color}, linewidth={_lw(2.2)})')
             self.close(blocks)
             return
         with w.block('if len(np.unique(xv)) >= 5 and fv.sum() > 1:   # the spline needs 5 distinct X values (and more than one row\'s weight)' if f
@@ -2832,13 +2949,12 @@ class _GB:
                   's = np.sqrt(np.sum(fv * (xv - m) ** 2) / (fv.sum() - 1))   # JMP standardizes X (Freq-weighted)')
             else:
                 w('m, s = xv.mean(), xv.std(ddof=1)   # JMP standardizes X')
-            w('z, inv = np.unique((xv - m) / s, return_inverse=True)')
-            if f:
-                w('w = np.bincount(inv, weights=fv)   # tied X: the mean of Y, weighted by the count',
-                  f'spline = make_smoothing_spline(z, np.bincount(inv, fv * yv) / w, w=w, lam={_nm(lam, 12)})')
+            if plain:
+                w('z, inv = np.unique((xv - m) / s, return_inverse=True)',
+                  f'w = {"np.bincount(inv, weights=fv)" if f else "np.bincount(inv).astype(float)"}   # tied X: the mean of Y, weighted by the count',
+                  f'spline = make_smoothing_spline(z, np.bincount(inv, {"fv * yv" if f else "yv"}) / w, w=w, lam={_nm(lam, 12)})')
             else:
-                w('w = np.bincount(inv).astype(float)   # tied X: the mean of Y, weighted by the count',
-                  f'spline = make_smoothing_spline(z, np.bincount(inv, yv) / w, w=w, lam={_nm(lam, 12)})')
+                w(f'spline = smoothing_spline((xv - m) / s, yv, {"fv" if f else "np.ones(len(yv))"}, lam={_nm(lam, 12)})')
             w('grid = np.linspace(xv.min(), xv.max(), 120)', 'fit = spline((grid - m) / s)')
             if e.get('conf'):
                 self.imp('from scipy import stats')
@@ -2849,15 +2965,17 @@ class _GB:
                       'zi, ii = np.unique(zr[i], return_inverse=True)')
                     with w.block('if len(zi) < 5:'):
                         w('continue')
-                    w('wi = np.bincount(ii, weights=fv[i])' if f else 'wi = np.bincount(ii).astype(float)')
+                    if plain:
+                        w('wi = np.bincount(ii, weights=fv[i])' if f else 'wi = np.bincount(ii).astype(float)')
                     with w.block('try:'):
-                        w(f'curves.append(make_smoothing_spline(zi, np.bincount(ii, {"fv[i] * yv[i]" if f else "yv[i]"}) / wi, w=wi, lam={_nm(lam, 12)})((grid - m) / s))')
+                        w(f'curves.append(make_smoothing_spline(zi, np.bincount(ii, {"fv[i] * yv[i]" if f else "yv[i]"}) / wi, w=wi, lam={_nm(lam, 12)})((grid - m) / s))' if plain
+                          else f'curves.append(smoothing_spline(zr[i], yv[i], {"fv[i]" if f else "np.ones(len(i))"}, lam={_nm(lam, 12)})((grid - m) / s))')
                     with w.block('except Exception:'):
                         w('continue')
                 with w.block('if len(curves) >= 10:'):
                     w(f'half = stats.norm.ppf({_nm(1 - self.alpha / 2)}) * np.std(curves, axis=0, ddof=1)   # the fit plus or minus z times the resamples\' spread',
-                      f'ax.fill_between({X}, {self.drawn("y", "fit - half")}, {self.drawn("y", "fit + half")}, color={c.color}, alpha=0.18, linewidth=0)   # Confidence of Fit')
-            w(f'ax.plot({X}, {Y}, color={c.color}, linewidth={_lw(2.2)})')
+                      f'ax.fill_between(grid, fit - half, fit + half, color={c.color}, alpha=0.18, linewidth=0)   # Confidence of Fit')
+            w(f'ax.plot(grid, fit, color={c.color}, linewidth={_lw(2.2)})')
         self.close(blocks)
 
     # ---- Line of Fit ----------------------------------------------------------------------------------------
@@ -2881,42 +2999,46 @@ class _GB:
         c, blocks = self.cells(lambda X, Y: [X, Y], FIT_RED)
         self.arrays(c)
         self.repeat_whole()
-        G = self.drawn('x', 'grid')
         with w.block(f'if len(np.unique(xv)) >= {p} and len(xv) > {p}:   # a degree {deg} fit needs more than {p} rows at {p} distinct X values'):
             w('m, s = xv.mean(), xv.std(ddof=1) or 1.0   # fitted on standardized X: the same line, better conditioned',
               f'X = np.vander((xv - m) / s, {p}, increasing=True)',
               'grid = np.linspace(xv.min(), xv.max(), 100)',
               f'at = np.vander((grid - m) / s, {p}, increasing=True)')
             if robust:
-                w('fit = sm.RLM(yv, X, M=Cauchy()).fit()',
+                w('fit = sm.RLM(yv, X, M=Cauchy()).fit(conv="weights", maxiter=200)   # (the usual rule stops too early for a large response)',
                   'pred = at @ fit.params',
                   'se = np.sqrt(np.einsum("ij,jk,ik->i", at, fit.cov_params(), at))',
                   f'z = stats.norm.ppf({_nm(1 - a / 2)})   # the robust band takes the normal quantile')
                 if e.get('confFit', True):
-                    w(f'ax.fill_between({G}, {self.drawn("y", "pred - z * se")}, {self.drawn("y", "pred + z * se")}, color={c.color}, alpha=0.16, linewidth=0)   # Confidence of Fit')
-                w(f'ax.plot({G}, {self.drawn("y", "pred")}, color={c.color}, linewidth={_lw(2)})')
+                    w(f'ax.fill_between(grid, pred - z * se, pred + z * se, color={c.color}, alpha=0.16, linewidth=0)   # Confidence of Fit')
+                w(f'ax.plot(grid, pred, color={c.color}, linewidth={_lw(2)})')
             else:
                 w('fit = sm.OLS(yv, X).fit()',
                   f'band = fit.get_prediction(at).summary_frame(alpha={_nm(a)})')
                 if e.get('confFit', True):
-                    w(f'ax.fill_between({G}, {self.drawn("y", "band[" + chr(34) + "mean_ci_lower" + chr(34) + "]")}, {self.drawn("y", "band[" + chr(34) + "mean_ci_upper" + chr(34) + "]")}, color={c.color}, alpha=0.16, linewidth=0)   # Confidence of Fit')
+                    w(f'ax.fill_between(grid, band["mean_ci_lower"], band["mean_ci_upper"], color={c.color}, alpha=0.16, linewidth=0)   # Confidence of Fit')
                 if e.get('confPred'):
                     for k_ in ('obs_ci_lower', 'obs_ci_upper'):
-                        w(f'ax.plot({G}, {self.drawn("y", "band[" + chr(34) + k_ + chr(34) + "]")}, color={c.color}, linewidth={_lw(1)}, linestyle="--")   # Confidence of Prediction')
-                w(f'ax.plot({G}, {self.drawn("y", "band[" + chr(34) + "mean" + chr(34) + "]")}, color={c.color}, linewidth={_lw(2)})')
+                        w(f'ax.plot(grid, band["{k_}"], color={c.color}, linewidth={_lw(1)}, linestyle="--")   # Confidence of Prediction')
+                w(f'ax.plot(grid, band["mean"], color={c.color}, linewidth={_lw(2)})')
             if texts:
                 w('text = []')
                 if 'equation' in texts:
-                    w(f'b = fit.params / s ** np.arange({p})   # the coefficients of (x - mean)^j',
-                      f'terms = [fmt(b[0] - b[1] * m, 4), ("− " if b[1] < 0 else "+ ") + fmt(abs(b[1]), 4) + "·" + {c.x}]')
+                    unit = self.among(c.x, str(DAY), '1')        # (dates count in days)
+                    per = '' if unit == '1' else f'   # by the day, {DAY} ms' if unit == str(DAY) else '   # of dates by the day'
+                    if unit != '1' and not unit.isdigit():
+                        w(f'unit = {unit}   # what X counts in: dates in days')
+                        unit = 'unit'
+                    w(f'b = fit.params / s ** np.arange({p})   # the coefficients of (x - mean)^j' if unit == '1' else f'b = fit.params * ({unit} / s) ** np.arange({p})   # the coefficients of (x - mean)^j{per.replace("   # ", ", ")}',
+                      f'terms = [{self.written(c.y, "b[0] - b[1] * m" + ("" if unit == "1" else f" / {unit}"), "intercept", 4)}, ("− " if b[1] < 0 else "+ ") + {self.written(c.y, "abs(b[1])", "slope", 4)} + "·" + {c.x}]')
                     for j_, sup in ((2, '²'), (3, '³')):
                         if deg >= j_:
-                            w(f'terms.append(("− " if b[{j_}] < 0 else "+ ") + fmt(abs(b[{j_}]), 4) + "·(" + {c.x} + " − " + fmt(m, 4) + "){sup}")')
+                            w(f'terms.append(("− " if b[{j_}] < 0 else "+ ") + {self.written(c.y, f"abs(b[{j_}])", "slope", 4)} + "·(" + {c.x} + " − " + {self.written(c.x, "m", "mean", 4)} + "){sup}")')
                     w(f'text += [{c.y} + " =", " ".join(terms[:2])] + ([" ".join(terms[2:])] if len(terms) > 2 else [])   # the equation as JMP writes it')
                 if 'r2' in texts:
                     w('text.append(f"R² {fmt(fit.rsquared, 4)}")')
                 if 'rmse' in texts:
-                    w('text.append(f"RMSE {fmt(fit.scale, 4)}")   # RLM\'s robust estimate of the residuals\' scale' if robust else 'text.append(f"RMSE {fmt(np.sqrt(fit.scale), 4)}")')
+                    w(f'text.append("RMSE " + {self.written(c.y, "fit.scale", "sd", 4)})   # RLM\'s robust estimate of the residuals\' scale' if robust else f'text.append("RMSE " + {self.written(c.y, "np.sqrt(fit.scale)", "sd", 4)})')
                 if 'ftest' in texts:
                     w('text.append(f"F {fmt(fit.fvalue, 4)}, p {fmt_p(fit.f_pvalue)}")')
                 tc = c.color if (self.group or self.nS > 1) else f'"{TEXT}"'
@@ -2944,15 +3066,14 @@ class _GB:
                 w('mu = np.average(xy, axis=0, weights=fv)', 'cov = (fv * (xy - mu).T) @ (xy - mu) / (fv.sum() - 1)')
             else:
                 w('mu, cov = xy.mean(axis=0), np.cov(xy.T)')
-            with w.block('if np.linalg.eigvalsh(cov).min() > 0:   # X and Y neither constant nor on a line'):
+            with w.block('if cov[0, 1] ** 2 < (1 - 1e-12) * cov[0, 0] * cov[1, 1]:   # X and Y neither constant nor on a line'):
                 w('t = np.linspace(0, 2 * np.pi, 96)',
                   f'ellipse = mu[:, None] + np.sqrt(stats.chi2.ppf({_nm(cov_)}, 2)) * np.linalg.cholesky(cov) @ np.vstack([np.cos(t), np.sin(t)])')
-                ex, ey = self.drawn('x', 'ellipse[0]'), self.drawn('y', 'ellipse[1]')
                 if e.get('shaded'):
-                    w(f'ax.fill({ex}, {ey}, color={c.color}, alpha=0.14, linewidth=0)   # Shaded')
-                w(f'ax.plot({ex}, {ey}, color={c.color}, linewidth={_lw(1.6)})')
+                    w(f'ax.fill(ellipse[0], ellipse[1], color={c.color}, alpha=0.14, linewidth=0)   # Shaded')
+                w(f'ax.plot(ellipse[0], ellipse[1], color={c.color}, linewidth={_lw(1.6)})')
                 if e.get('meanPoint'):
-                    w(f'ax.plot({self.drawn("x", "mu[0]")}, {self.drawn("y", "mu[1]")}, marker="+", markersize={_nm(10 * PX)}, color={c.color}, linestyle="")   # the Mean Point')
+                    w(f'ax.plot(mu[0], mu[1], marker="+", markersize={_nm(10 * PX)}, color={c.color}, linestyle="")   # the Mean Point')
                 if e.get('correlation'):
                     tc = c.color if (self.group or self.nS > 1) else f'"{TEXT}"'
                     w(f'ax.annotate(f"r {{fmt(cov[0, 1] / np.sqrt(cov[0, 0] * cov[1, 1]), 4)}}", (0.99, 0.01), xycoords="axes fraction", xytext=(0, 13 * {PX} * kr), textcoords="offset points", ha="right", va="bottom", fontsize=7, color={tc})',
@@ -2999,11 +3120,10 @@ class _GB:
             else:
                 w(*exact)
             w('inner = 1 - shares(dens, at, fv)   # rises towards the mode; its contour at k/L holds a share 1 - k/L of the points')
-            X, Y = self.drawn('x', 'gx'), self.drawn('y', 'gy')
             if fill:
-                w(f'ax.contourf({X}, {Y}, inner, levels=np.arange({L + 1}) / {L}, colors=[to_rgba({c.color}, a) for a in 0.1 + 0.52 * np.arange({L}) / {L}])   # darker where the points are densest')
+                w(f'ax.contourf(gx, gy, inner, levels=np.arange({L + 1}) / {L}, colors=[to_rgba({c.color}, a) for a in 0.1 + 0.52 * np.arange({L}) / {L}])   # darker where the points are densest')
             if line:
-                w(f'ax.contour({X}, {Y}, inner, levels=np.arange({L}) / {L}, colors=[to_rgba({c.color}, {0.9 if fill else 1})], linewidths={_lw(1)})')
+                w(f'ax.contour(gx, gy, inner, levels=np.arange({L}) / {L}, colors=[to_rgba({c.color}, {0.9 if fill else 1})], linewidths={_lw(1)})')
         self.close(blocks)
 
     def pre_contour(self, e):
@@ -3046,7 +3166,7 @@ class _GB:
                 w(f'grid, dens = violin(s[{resp}].to_numpy(float){", s[" + _j(f) + "].to_numpy(float)" if f else ""})',
                   f'across = level{off} + np.r_[dens, -dens[::-1]] * {_nm(0.4 / slots, 12)} / most',
                   'along = np.r_[grid, grid[::-1]]')
-                xy = (self.drawn('x', 'along'), 'across') if R['horiz'] else ('across', self.drawn('y', 'along'))
+                xy = ('along', 'across') if R['horiz'] else ('across', 'along')
                 w(f'ax.fill({xy[0]}, {xy[1]}, facecolor=to_rgba({c.color}, {0.25 if fill else 0}), edgecolor={c.color}, linewidth={_lw(1.2) if line else 0})')
         self.close(blocks)
 
@@ -3091,7 +3211,7 @@ class _GB:
                   f'overall = np.average(q[{resp}], weights=q[{_j(f)}]) if len(q) else np.nan   # the panel\'s mean' if f else f'overall = q[{resp}].mean()   # the panel\'s mean')
                 col = f'{_py(PALETTE)}[si % {len(PALETTE)}]' if self.nS > 1 else f'"{MUTED}"'
                 line = 'axvline' if R['horiz'] else 'axhline'
-                w(f'ax.{line}({self.drawn("x" if R["horiz"] else "y", "overall")}, color={col}, linewidth={_lw(1.3)}, linestyle=":", zorder=0)   # the Overall Mean, dotted across the panel as in Kampstra\'s bean plot')
+                w(f'ax.{line}(overall, color={col}, linewidth={_lw(1.3)}, linestyle=":", zorder=0)   # the Overall Mean, dotted across the panel as in Kampstra\'s bean plot')
         c, blocks = self.cells(lambda X, Y: [x for x in self.resp_fac(_Cell(X, Y, None, '0', '0'))], INK, before=before, si=slots > 1, gi=split or slots > 1)
         resp, fac = self.resp_fac(c)
         off = '' if (split or slots == 1) else f' + (-0.4 + ({self.slot_expr(c)} + 0.5) * {_nm(0.8 / slots, 12)})'
@@ -3120,30 +3240,30 @@ class _GB:
                     w(f'across = np.r_[pos + (1 if gi else -1) * d * {half}, pos, pos]', 'along = np.r_[grid, grid[-1], grid[0]]')
                 else:
                     w(f'across = pos + np.r_[d, -d[::-1]] * {half}', 'along = np.r_[grid, grid[::-1]]')
-                xy = (self.drawn('x', 'along'), 'across') if horiz else ('across', self.drawn('y', 'along'))
+                xy = ('along', 'across') if horiz else ('across', 'along')
                 w(f'ax.fill({xy[0]}, {xy[1]}, facecolor=to_rgba({c.color}, 0.2), edgecolor={c.color}, linewidth={_lw(1.1)})')
                 if beans == 'jitter':
                     u = 'hash01(rows, 23)'
                     spread = f'(1 if gi else -1) * {u}' if split else f'(2 * {u} - 1)'
                     w(f'dots = pos + {spread} * np.interp({raw}, grid, d) * {half}   # a dot for each row, spread across the violin\'s width')
-                    xy = (self.drawn('x', raw), 'dots') if horiz else ('dots', self.drawn('y', raw))
+                    xy = (raw, 'dots') if horiz else ('dots', raw)
                     w(f'ax.scatter({xy[0]}, {xy[1]}, s={_area(4.5)}, color={c.color}, alpha=0.85, linewidths=0)')
             center = 'pos + (1 if gi else -1) * 0.125' if split else 'pos'
             if beans == 'lines':
                 seg = f'{center} - {_nm(blen, 17)}, {center} + {_nm(blen, 17)}'
                 if horiz:
-                    w(f'ax.vlines({self.drawn("x", raw)}, {seg}, color=to_rgba({c.color}, 0.8), linewidth={_lw(1.1)})   # a line for each row')
+                    w(f'ax.vlines({raw}, {seg}, color=to_rgba({c.color}, 0.8), linewidth={_lw(1.1)})   # a line for each row')
                 else:
-                    w(f'ax.hlines({self.drawn("y", raw)}, {seg}, color=to_rgba({c.color}, 0.8), linewidth={_lw(1.1)})   # a line for each row')
+                    w(f'ax.hlines({raw}, {seg}, color=to_rgba({c.color}, 0.8), linewidth={_lw(1.1)})   # a line for each row')
             if e.get('mean') is not False:
                 ends = 'pos, pos + (1 if gi else -1) * 0.5' if split else f'pos - {_nm(0.25 / slots, 12)}, pos + {_nm(0.25 / slots, 12)}'
                 if horiz:
-                    w(f'ax.plot({self.drawn("x", "[mean, mean]")}, [{ends}], color="{TEXT}", linewidth={_lw(2.6)})   # the mean')
+                    w(f'ax.plot([mean, mean], [{ends}], color="{TEXT}", linewidth={_lw(2.6)})   # the mean')
                 else:
-                    w(f'ax.plot([{ends}], {self.drawn("y", "[mean, mean]")}, color="{TEXT}", linewidth={_lw(2.6)})   # the mean')
+                    w(f'ax.plot([{ends}], [mean, mean], color="{TEXT}", linewidth={_lw(2.6)})   # the mean')
             if e.get('median') is not False:
                 at = 'pos + (1 if gi else -1) * 0.08' if split else 'pos'
-                xy = (self.drawn('x', 'median'), at) if horiz else (at, self.drawn('y', 'median'))
+                xy = ('median', at) if horiz else (at, 'median')
                 w(f'ax.plot({xy[0]}, {xy[1]}, marker="+", markersize={_nm(11 * PX)}, markeredgewidth={_lw(2)}, color="{med}", linestyle="")   # the median')
         self.close(blocks)
 
@@ -3223,11 +3343,13 @@ class _GB:
         for a, n in (('x', NX), ('y', NY)):
             sets = list(A.get(a) or [])[:n] + [None] * max(0, n - len(A.get(a) or []))
             kinds = []
-            for s in sets:
+            for q, s in enumerate(sets):
                 eff_log = s.get('log') if s and s.get('log') is not None else self.log[a]
-                lines, ticks = axis_settings_lines(s, a, 'ax', log=bool(eff_log) and not self.date[a], date=self.date[a])
+                lines, ticks = axis_settings_lines(s, a, 'ax', log=bool(eff_log) and not self.date[a], date=self.kind_on(a, q) == 'date')
                 if ticks:
                     self.need('ticks')
+                if any('ms(' in t for t in lines):
+                    self.need('ms')
                 kinds.append(lines)
             per[a] = kinds
         w('', '# Axis Settings: the axes as set on the graph (double-click an axis there, or right-click it)')
@@ -3251,38 +3373,71 @@ class _GB:
                         w(*lines)
                     first = False
 
-    def clock_axes(self):
-        """The axes of times: their ticks at whole hours or minutes, written as
-        times (once all is drawn: the ticks go by what the axes show)."""
+    def kind_on(self, a, k):
+        """What the k-th set of X or of Y columns has on its axis: 'time', 'date', 'span' or None."""
+        return ((self.holds[a][k] if k < len(self.holds[a]) else None) or {}).get('kind')
+
+    def ends(self):
+        """The ends of the axes of dates under bars and areas, which would
+        else begin at 0, in 1970, and of those of a single date: the graph's."""
         w, P = self.w, self.P
         if self.geo or P.get('exclusive'):
             return
-        per = {}
+        lines = []
         for a in ('x', 'y'):
-            for k, timed in enumerate(self.times[a]):
+            for r in (P.get('room') or {}).get(a) or []:
+                lo, hi = (float(v) for v in r['ends'])
+                on = 'ax' if self.single else 'axes.flat[0]' if P.get('wrap') else f'axes[{int(r["at"])}, 0]' if a == 'y' else f'axes[0, {int(r["at"])}]'
+                lines.append(f'{on}.set_{a}lim({_py(lo)}, {_py(hi)})   # {show_date(lo)} to {show_date(hi)}')
+        if lines:
+            w('', '# the ends of the axes of dates, as the graph has them (a bar would take one back to 1970)', *lines)
+
+    def clock_axes(self):
+        """The axes of times and of dates: their ticks at whole hours or
+        minutes, or at days and months, written as what they are (once all is
+        drawn: the ticks go by what the axes show)."""
+        w, P = self.w, self.P
+        if self.geo or P.get('exclusive'):
+            return
+        per, kinds = {}, set()
+        for a in ('x', 'y'):
+            for k, on in enumerate(self.holds[a]):
                 S = (P.get('axes') or {}).get(a) or []
                 s = (S[k] if k < len(S) else None) or {}
-                log = s['log'] if s.get('log') is not None else self.log[a]
-                if timed and not log:   # (an Increment set there: its own ticks)
-                    per.setdefault(a, {})[k] = f'ax.{a}axis.set_major_formatter(clock)' if s.get('inc') else f'clock_axis(ax.{a}axis)'
+                log, kind, axis = s['log'] if s.get('log') is not None else self.log[a], self.kind_on(a, k), f'ax.{a}axis'
+                if kind == 'date':
+                    ticks, step = _date_ticks(s, a) if s.get('inc') else (None, None)
+                    line = f'date_axis({axis}, {ticks})   # Increment: a tick every {step}' if ticks else f'date_axis({axis})'
+                    self.need('date_axis', *(['ms'] if ticks else []), *(['ticks'] if ticks and 'ticks_every' in ticks else []))
+                elif kind == 'time' and not log:   # (an Increment set there: its own ticks)
+                    line = f'{axis}.set_major_formatter(clock)' if s.get('inc') else f'clock_axis({axis})'
+                    self.need('clock', *([] if s.get('inc') else ['clock_axis']))
+                elif kind == 'span' and not log:
+                    line = f'{axis}.set_major_formatter(lambda v, _: f"{{v / {_py(on["size"])}:g}} {on["unit"]}")' if s.get('inc') else f'span_axis({axis}, {_py(on["size"])}, {_j(on["unit"])})'
+                    self.need(*([] if s.get('inc') else ['span_axis']))
+                else:
+                    continue
+                per.setdefault(a, {})[k] = line
+                kinds.add(kind)
         if not per:
             return
-        self.need('clock')
-        if any('clock_axis' in t for lines in per.values() for t in lines.values()):
-            self.need('clock_axis')
-        w('', '# the times of the axes, which are numbers of seconds after midnight, written as times')
+        if kinds == {'time'}:
+            w('', '# the times of the axes, which are numbers of seconds after midnight, written as times')
+        else:
+            what = {'time': 'times, numbers of seconds after midnight', 'date': 'dates, numbers of milliseconds since 1970', 'span': 'lengths of time, numbers of milliseconds'}
+            w('', f'# the axes of {"; of ".join(what[k] for k in ("time", "date", "span") if k in kinds)}: written as what they are')
         if self.single:
             for lines in per.values():
                 w(lines[0])
             return
-        every = [lines[0] for a, lines in per.items() if len(lines) == len(self.times[a]) and len(set(lines.values())) == 1]
+        every = [lines[0] for a, lines in per.items() if len(lines) == len(self.holds[a]) and len(set(lines.values())) == 1]
         if every:
             with w.block('for ax in axes.flat:'):
                 w(*every)
         for a, lines in per.items():
             if lines[min(lines)] in every:
                 continue
-            n = len(self.times[a])
+            n = len(self.holds[a])
             for k, line in lines.items():
                 of = (P.get(f'{a}sets') or [[]])[k][0]
                 with w.block(f'for ax in axes[:, {k}::{n}].flat:   # the panels of {one_line(of)}' if a == 'x' else f'for ax in axes[{k}::{n}].flat:   # the panels of {one_line(of)}'):
@@ -3292,6 +3447,7 @@ class _GB:
         w, P = self.w, self.P
         excl = P.get('exclusive')
         T = P.get('titles') or {}
+        self.ends()
         self.axis_settings()
         tx, ty = T.get('x') or [], T.get('y') or []
         NX, NY = len(P.get('xsets') or [[]]), len(P.get('ysets') or [[]])
@@ -3330,10 +3486,10 @@ class _GB:
         self.clock_axes()
         where = 'ax' if self.single else 'axes'
 
-        def bar(col, text):
-            if _timed(self.table, col):
-                self.need('clock', 'clock_axis')
-            w(_bar(self.table, col, text))
+        def bar(col, text, stat=None):
+            line = _bar(self.table, col, text, stat)
+            self.need(*_said([line]))
+            w(line)
         if any(e['type'] == 'heatmap' for e in self.els):
             cc = next(e.get('cc') for e in self.els if e['type'] == 'heatmap')
             w('cells = np.concatenate([np.ma.filled(m.get_array(), np.nan).ravel() for m in meshes])   # every panel\'s cells',
@@ -3345,8 +3501,8 @@ class _GB:
             if e['type'] == 'map' and e.get('stat') != 'level' and (self.geo or {}).get('shape'):
                 lo, hi = e.get('range') or [0, 1]
                 cont = bool(P.get('color') and not P['color'].get('cat'))
-                bar(P['color']['col'] if cont and e.get('stat') not in ('n', 'pct', 'var') else None,
-                    f'fig.colorbar(plt.cm.ScalarMappable(norm=plt.Normalize({_nm(lo, 12)}, {_nm(hi, 12)}), cmap={"ramp" if cont else "counts_map"}), ax={where}, label={_j(e.get("label") or "N")})')
+                bar(P['color']['col'] if cont else None,
+                    f'fig.colorbar(plt.cm.ScalarMappable(norm=plt.Normalize({_nm(lo, 12)}, {_nm(hi, 12)}), cmap={"ramp" if cont else "counts_map"}), ax={where}, label={_j(e.get("label") or "N")})', e.get('stat') or 'n')
         C = P.get('color')
         if P.get('colorbar') and C and not C.get('cat') and C.get('range'):
             lo, hi = C['range']
@@ -3412,8 +3568,9 @@ _INTERVAL_LABEL = {'range': 'range', 'se': 'standard error either side', 'sd': '
 
 
 # ---- the other graphs of the Graph menu ----------------------------------------------------
-def _head_lines(table, plan, rows, table_name, imports):
-    """The head and the report's rows (a By group's, without the rows it leaves out)."""
+def _head_lines(table, plan, rows, table_name, imports, lines=()):
+    """The head and the report's rows (a By group's, without the rows it leaves out); lines: the code after it, whose helpers' imports it has."""
+    imports = [*imports, *(t for n in _said(lines) for t in _HELPER_IMPORTS.get(n, []))]
     extra = sorted(dict.fromkeys(imports), key=lambda s: (not s.startswith('import'), s))
     return [code_head(table_name, ['import matplotlib.pyplot as plt'] + extra)] + _keep_lines(table, rows, plan.get('where'))
 
@@ -3434,6 +3591,15 @@ def _group_consts(G, what='Grouping'):
             f'colors = {_py([PALETTE[i % len(PALETTE)] for i in range(len(G["values"]))])}   # a colour for each: the page\'s palette']
 
 
+def _names_py(table, name, frame='d', number=None):
+    """The Python of the texts of a column's values as the page shows them,
+    dates and times as such (level_lines defines what it calls), and with
+    number, the Python of the rows' own names, those for the rows without a value."""
+    v, fn = f'{frame}[{_j(name)}]', level_fn(table, name, plain='')
+    text = f'{v}.map({fn}, na_action="ignore")' if fn else f'{v}.astype(str)'
+    return f'np.where({v}.notna(), {text}, {number})' if number and any(x is None or x != x for x in data.raw(table, name)) else text
+
+
 def _overlay_code(table, plan, rows, table_name):
     """The legacy Overlay Plot: Y columns against one X (or the row number),
     points and lines, on a left and a right axis, or each on an axis of its
@@ -3445,8 +3611,12 @@ def _overlay_code(table, plan, rows, table_name):
     W, H = P.get('size') or [640, 380]
     w = _Py()
     imports = []
+    named = False
     if G:
         w(*_group_consts(G))
+        named = bool(G.get('labels')) and G['labels'] != [v if isinstance(v, str) else _py(v) for v in G['values']]
+        if named:
+            w(f'names = {_py(G["labels"])}   # the levels as the table shows them')
     if X:
         order = f'.sort_values({_j(X)}, kind="stable")' if sort else ''
         w(f'd = df[df[{_j(X)}].notna()]{order}   # the rows with an X{", in the order of X (Sort X)" if sort else ", in the table" + chr(39) + "s order"}')
@@ -3462,6 +3632,7 @@ def _overlay_code(table, plan, rows, table_name):
             w('ax2 = ax.twinx()   # the right axis (Y Options > Right Scale)')
     else:
         w(f'fig, axes = plt.subplots({len(ys)}, 1, figsize=({_inch(W)}, {_inch(H)}), sharex=True, squeeze=False, layout="constrained")   # a Y on each axis (Overlay Y\'s off)')
+    feet = {}
     for i, y in enumerate(ys):
         col = y['col']
         on = ('ax2' if y.get('right') else 'ax') if over else f'axes[{i}, 0]'
@@ -3478,18 +3649,21 @@ def _overlay_code(table, plan, rows, table_name):
             style.append('drawstyle="steps-post"')
         w(f'# {col}{", on the right axis" if y.get("right") and over else ""}{", connected through missing values" if thru else ""}')
         pick = f'd.dropna(subset=[{_j(col)}])' if thru else 'd'
+        foot = _py(y.get('foot') or 0)       # (dates have no 0 for a needle to stand on: the foot of their axis)
+        if y.get('needle') and y.get('foot'):
+            feet[on] = f'{on}.set_ylim(bottom={foot})   # the needles stand on the foot of the axis, {show_date(y["foot"])}: dates have no zero'
         if G:
-            with w.block('for group, color in zip(groups, colors):'):
+            with w.block('for group, name, color in zip(groups, names, colors):' if named else 'for group, color in zip(groups, colors):'):
                 w(f'g = {pick}[{pick}[{_j(G["col"])}] == group]' if not thru else f'g = {pick}',
                   *( [f'g = g[g[{_j(G["col"])}] == group]'] if thru else []),
-                  f'{on}.plot({xs}, g[{_j(col)}], {", ".join(style)}, color=color{face("color")}, label={_j(col + ", ")} + str(group))')
+                  f'{on}.plot({xs}, g[{_j(col)}], {", ".join(style)}, color=color{face("color")}, label={_j(col + ", ")} + {"name" if named else "str(group)"})')
                 if y.get('needle'):
-                    w(f'{on}.vlines({xs}, 0, g[{_j(col)}], color=color, alpha=0.6, linewidth={_lw(1)})   # Needle')
+                    w(f'{on}.vlines({xs}, {foot}, g[{_j(col)}], color=color, alpha=0.6, linewidth={_lw(1)})   # Needle')
         else:
             color = _j(PALETTE[i % len(PALETTE)])
             w(f'g = {pick}', f'{on}.plot({xs}, g[{_j(col)}], {", ".join(style)}, color={color}{face(color)}, label={_j(col)})')
             if y.get('needle'):
-                w(f'{on}.vlines({xs}, 0, g[{_j(col)}], color={color}, alpha=0.6, linewidth={_lw(1)})   # Needle')
+                w(f'{on}.vlines({xs}, {foot}, g[{_j(col)}], color={color}, alpha=0.6, linewidth={_lw(1)})   # Needle')
     xt = X or 'Row'
     if over:
         w(f'ax.set_xlabel({_j(xt)})', f'ax.set_ylabel({_j(", ".join(y["col"] for y in ys if not (y.get("right"))))})')
@@ -3505,6 +3679,7 @@ def _overlay_code(table, plan, rows, table_name):
         if len(ys) > 1 or G:
             w('handles, labels = [sum(q, []) for q in zip(*[a.get_legend_handles_labels() for a in axes[:, 0]])]',
               'fig.legend(handles, labels, loc="outside right upper", frameon=False, fontsize=8)')
+    w(*feet.values())
     return '\n'.join(_head_lines(table, plan, rows, table_name, imports) + w.lines + ['plt.show()'])
 
 
@@ -3527,8 +3702,13 @@ def _matrix_code(table, plan, rows, table_name):
         w(*_group_consts(G, 'Group'))
         w('color_of = dict(zip(groups, colors))')
     bins = P.get('bins') or {}
-    if P.get('hist') and bins:
-        w(f'bins = {{{", ".join(f"{_j(c)}: ({_nm(b["start"], 15)}, {_nm(b["size"], 15)}, {int(b["nb"])})" for c, b in bins.items())}}}   # each column\'s histogram: the page\'s bins (start, width, count)')
+    months = {c: b for c, b in bins.items() if b.get('edges')}        # (bins of calendar months, which have a width each)
+    if P.get('hist') and len(bins) > len(months):
+        first = lambda c, b: f'ms({_j(_date_text(b["start"]))})' if _dated(table, c) else _nm(b['start'], 15)  # noqa: E731
+        w(f'bins = {{{", ".join(f"{_j(c)}: ({first(c, b)}, {_nm(b["size"], 15)}, {int(b["nb"])})" for c, b in bins.items() if c not in months)}}}   # each column\'s histogram: the page\'s bins (start, width, count){"; dates in milliseconds" if _any_dated(table, [c for c in bins if c not in months]) else ""}')
+    if P.get('hist') and months:
+        w(*(f'{"months = {" if k == 0 else "          "}{_j(c)}: ms(pd.date_range("{show_date(b["edges"][0])}", "{show_date(b["edges"][-1])}", freq="{int(b["step"][1:])}MS")).to_numpy(){"}" if k == len(months) - 1 else ","}   # the page\'s bins of {c}, calendar months: {step_text(b["step"])} each'
+            for k, (c, b) in enumerate(months.items())))
     if P.get('ellipses') or P.get('nonpar'):
         imports.append('from scipy import stats')
     if P.get('ellipses') or P.get('fit') or P.get('nonpar'):
@@ -3543,7 +3723,21 @@ def _matrix_code(table, plan, rows, table_name):
                     w('ax.set_visible(False)', 'continue')
             if not rect:
                 with w.block('if i == j:   # the diagonal: the column\'s name' + (' and its histogram' if P.get('hist') else '')):
-                    if P.get('hist'):
+                    if P.get('hist') and months:
+                        w('v = df[x].dropna()')
+                        by_month = ['edges = months[x]', 'size, nb = np.diff(edges), len(edges) - 1', 'b, mids = np.searchsorted(edges, v, side="right") - 1, (edges[:-1] + edges[1:]) / 2']
+                        if len(bins) > len(months):
+                            with w.block('if x in months:'):
+                                w(*by_month)
+                            with w.block('else:'):
+                                w('start, size, nb = bins[x]', 'b, mids = np.floor((v - start) / size + 1e-9).astype(int), start + (np.arange(nb) + 0.5) * size')
+                        else:
+                            w(*by_month)
+                        w('counts = np.bincount(np.clip(b, 0, nb - 1), minlength=nb)',
+                          f'ax.bar(mids, counts, width=size, color="{BAR}", edgecolor="{SURFACE}", linewidth={_lw(0.4)})',
+                          'ax.text(0.5, 0.97, x, transform=ax.transAxes, ha="center", va="top", fontweight="bold", fontsize=8)',
+                          'ax.set_yticks([])')
+                    elif P.get('hist'):
                         w('start, size, nb = bins[x]',
                           'v = df[x].dropna()',
                           'counts = np.bincount(np.clip(np.floor((v - start) / size + 1e-9), 0, nb - 1).astype(int), minlength=nb)',
@@ -3574,7 +3768,7 @@ def _matrix_code(table, plan, rows, table_name):
                     cov = float(P.get('coverage') or 0.95)
                     with w.block('if len(xv) >= 3:'):
                         w('mu, cov = np.mean([xv, yv], axis=1), np.cov(xv, yv)')
-                        with w.block('if np.linalg.eigvalsh(cov).min() > 0:'):
+                        with w.block('if cov[0, 1] ** 2 < (1 - 1e-12) * cov[0, 0] * cov[1, 1]:   # neither constant nor on a line'):
                             w('t = np.linspace(0, 2 * np.pi, 96)',
                               f'e = mu[:, None] + np.sqrt(stats.chi2.ppf({_nm(cov)}, 2)) * np.linalg.cholesky(cov) @ np.vstack([np.cos(t), np.sin(t)])   # the density ellipse, {_nm(100 * cov)}%')
                             if P.get('shaded'):
@@ -3608,20 +3802,26 @@ def _matrix_code(table, plan, rows, table_name):
                           f'ax.contour(gx, gy, inner, levels=[0, 0.25, 0.5, 0.75], colors=[color], linewidths={_lw(1)})   # holding 100, 75, 50 and 25% of the points')
                 if b:
                     b.__exit__(None, None, None)
-    # which cells are scatterplots: the Y of a row shared by them, the titles on the outer ones (as the page places them)
+    # which cells are scatterplots: the Y of a row shared by them, the scales and titles on the outer ones (as the page places them)
     plain = [[(rect or (i != j and not ((fm == 'lower' and j > i) or (fm == 'upper' and j < i)))) for j in range(m)] for i in range(k)]
     share = [[j for j in range(m) if plain[i][j]] for i in range(k)]
+    outer = [0 if plain[i][0] else (m - 1 if plain[i][m - 1] else None) for i in range(k)]
     if any(len(js) > 1 for js in share):
-        with w.block(f'for i, js in enumerate({_py(share)}):   # a row\'s scatterplots share their Y'):
+        with w.block(f'for i, (js, at) in enumerate({_py([[js, at] for js, at in zip(share, outer)])}):   # a row\'s scatterplots share their Y, written on the outermost'):
             with w.block('for j in js[1:]:'):
                 w('axes[i, j].sharey(axes[i, js[0]])')
+            with w.block('for j in js:'):
+                w('axes[i, j].tick_params(labelleft=j == at)')
     for j in range(m):
         at = k - 1 if plain[k - 1][j] else (0 if plain[0][j] else None)
         if at is not None:
+            if at < k - 1:
+                w(f'axes[0, {j}].xaxis.tick_top()', f'axes[0, {j}].xaxis.set_label_position("top")', f'axes[0, {j}].tick_params(labeltop=True)')
             w(f'axes[{at}, {j}].set_xlabel({_j(C_[j])})')
-    for i in range(k):
-        at = 0 if plain[i][0] else (m - 1 if plain[i][m - 1] else None)
+    for i, at in enumerate(outer):
         if at is not None:
+            if at:
+                w(f'axes[{i}, {at}].yaxis.tick_right()', f'axes[{i}, {at}].yaxis.set_label_position("right")')
             w(f'axes[{i}, {at}].set_ylabel({_j(R_[i])})')
     if G:
         w(f'fig.legend([plt.Line2D([], [], marker="o", linestyle="", color=c) for c in colors], {_py(G["labels"])}, title={_j(G["col"])}, loc="outside right upper", frameon=False, fontsize=8)')
@@ -3631,6 +3831,7 @@ def _matrix_code(table, plan, rows, table_name):
         if int(P.get('nrows') or 0) > 1500:
             helpers += _HELPERS['binned'] + ['']
             imports.append('from scipy.signal import fftconvolve')
+    helpers = _clock_helpers(w.lines)[1:] + helpers
     head = _head_lines(table, plan, rows, table_name, imports)
     return '\n'.join(head + ([''] + helpers if helpers else []) + w.lines + ['plt.show()'])
 
@@ -3648,6 +3849,7 @@ def _bubble_code(table, plan, rows, table_name):
     imports = []
     w = _Py()
     need = [X, Y] + ids + ([T] if T else [])
+    by_time = bool(T) and not P.get('allTimes')     # (All Times: a bubble over all the times)
     w(f'd = df.dropna(subset={_py(need)})' + (f'\nd = d[d[{_j(F)}] > 0]   # Freq: rows with a positive count' if F else ''))
     w('d = d.assign(_w=' + (f'd[{_j(F)}]' if F else '1.0') + ')   # each row\'s weight' + (' (Freq)' if F else ''))
     if Z:
@@ -3655,9 +3857,9 @@ def _bubble_code(table, plan, rows, table_name):
     else:
         w('d["_s"] = d["_w"]   # a bubble\'s area is its count of rows' + (' (the sum of Freq)' if F else ''))
     if ids:
-        w(f'keys = {_py(([T] if T else []) + ids)}   # {"a bubble for each ID at each time" if T else "a bubble for each ID"}')
+        w(f'keys = {_py(([T] if by_time else []) + ids)}   # {"a bubble for each ID at each time" if by_time else "a bubble for each ID, over all the times" if T else "a bubble for each ID"}')
     else:
-        w('d["_row"] = d.index', f'keys = {_py([T] if T else [])} + ["_row"]   # every row is a bubble')
+        w('d["_row"] = d.index', f'keys = {_py([T] if by_time else [])} + ["_row"]   # every row is a bubble')
     w('d["_wx"], d["_wy"] = d["_w"] * d[' + _j(X) + '], d["_w"] * d[' + _j(Y) + ']',
       'sums = d.groupby(keys, sort=False)[["_w", "_wx", "_wy", "_s"]].sum()',
       'bubbles = pd.DataFrame({"x": sums["_wx"] / sums["_w"], "y": sums["_wy"] / sums["_w"], "size": sums["_s"].clip(lower=0)})')
@@ -3684,7 +3886,7 @@ def _bubble_code(table, plan, rows, table_name):
     w('smax = bubbles["size"].max()   # the largest bubble at any time: Plotly\'s area scale (sizeref) is set by it',
       f'radius = np.sqrt(bubbles["size"] / 2 / (2 * smax / {_nm(max_px ** 2, 15)})) if smax > 0 else 0 * bubbles["size"]   # in pixels, as Plotly sizes an area: sqrt(size / 2 / sizeref)',
       'bubbles["px"] = np.where(radius > 0, 2 * np.maximum(radius, 2), 0)   # the diameter: the radius at least 2 pixels (a bubble of size 0 is not drawn)')
-    if T and not P.get('allTimes'):
+    if by_time:
         w(f'first = bubbles.loc[{_py(P.get("time0"))}]   # the first time\'s bubbles ({T} = {P.get("time0_label") or _py(P.get("time0"))}), as the page shows them before Play')
     else:
         w('first = bubbles')
@@ -3693,14 +3895,16 @@ def _bubble_code(table, plan, rows, table_name):
       f'bub = ax.scatter(first["x"], first["y"], s=({PX} * first["px"]) ** 2, c=list(first["color"]), alpha={_nm(_marker(P, 1, 0.72)[1])}, edgecolors="{TEXT}80", linewidths={_lw(0.6)})')
     if P.get('label'):
         lab = P.get('label_col')
-        if ids:
+        if any(level_fn(table, c, plain='') for c in ids):
+            w(f'd["_label"] = {" + {} + ".format(_j(", ")).join(_names_py(table, c) for c in ids)}   # Label: a bubble\'s ID')
+        elif ids:
             w(f'd["_label"] = d[{_py(ids)}].astype(str).agg(", ".join, axis=1)   # Label: a bubble\'s ID')
         elif lab:
-            w(f'd["_label"] = d[{_j(lab)}].astype(str)   # Label: the row\'s label')
+            w(f'd["_label"] = {_names_py(table, lab, number=chr(34) + "row " + chr(34) + " + (d.index + 1).astype(str)")}   # Label: the row\'s label')
         else:
             w('d["_label"] = "row " + (d.index + 1).astype(str)   # Label: the row\'s number')
         w('texts = d.groupby(keys, sort=False)["_label"].first()')
-        if T and not P.get('allTimes'):
+        if by_time:
             w(f'texts = texts.loc[{_py(P.get("time0"))}]')
         with w.block('for x, y, text in zip(first["x"], first["y"], texts.reindex(first.index)):'):
             w('ax.text(x, y, text, ha="center", va="center", fontsize=6.5)')
@@ -3711,11 +3915,12 @@ def _bubble_code(table, plan, rows, table_name):
     w(f'ax.set_xlabel({_j(X)})', f'ax.set_ylabel({_j(Y)})')
     if C and C.get('cat'):
         w(f'fig.legend([plt.Line2D([], [], marker="o", linestyle="", color=palette[k % 12]) for k in range(len(levels))], {_py(C.get("labels") or [str(v) for v in C["values"]])}, title={_j(C["col"])}, loc="outside right upper", frameon=False, fontsize=8)')
-    if T and not P.get('allTimes'):
+    if by_time:
         w(f'# An animation over {T}, as the page\'s Play: matplotlib.animation.FuncAnimation(fig, step, frames={_py(P.get("times") or [])}),',
           '# where step(t) puts the bubbles of time t: bub.set_offsets(bubbles.loc[t][["x", "y"]]); bub.set_sizes((0.72 * bubbles.loc[t]["px"]) ** 2),',
           '# bub.set_facecolors(bubbles.loc[t]["color"]); and anim.save("bubbles.gif") or, in a notebook, HTML(anim.to_jshtml()).')
-    return '\n'.join(_head_lines(table, plan, rows, table_name, imports) + w.lines + ['plt.show()'])
+    names = level_lines(table, (ids or [P.get('label_col')]) if P.get('label') else [])
+    return '\n'.join(_head_lines(table, plan, rows, table_name, imports) + (['', *names, ''] if names else []) + w.lines + ['plt.show()'])
 
 
 
@@ -3742,7 +3947,9 @@ def _parallel_code(table, plan, rows, table_name):
         w('lo, hi = d[cols].min(), d[cols].max()',
           'U = ((d[cols] - lo) / (hi - lo)).fillna(0.5)   # each axis from its column\'s minimum (0) to its maximum (1)',
           'U.loc[:, hi == lo] = 0.5')
-    if rev:
+    if rev and scale == 'uniform' and not center and _dated(table, *cols):
+        w(f'U[{_py(rev)}] = U.min().min() + U.max().max() - U[{_py(rev)}]   # Reverse Axes: dates have no zero, so within the range of them all')
+    elif rev:
         w(f'U[{_py(rev)}] = {"1 - U[" + _py(rev) + "]" if scale == "range" else "-U[" + _py(rev) + "]"}   # Reverse Axes')
     n = int(P.get('nrows') or 0)
     alpha = 0.35 if n > 500 else 0.65
@@ -3763,12 +3970,15 @@ def _parallel_code(table, plan, rows, table_name):
         times = [c for c in cols if _timed(table, c)]
         if times:
             w(f'times = {_py(times)}   # the columns of times: numbers of seconds after midnight')
-        text = lambda v: f'clock({v}) if c in times else fmt({v}, 4)' if times else f'fmt({v}, 4)'  # noqa: E731
+        dates = [c for c in cols if _dated(table, c)]
+        if dates:
+            w(f'dates = {_py(dates)}   # the columns of dates: numbers of milliseconds since 1970')
+        text = lambda v: f'{f"clock({v}) if c in times else " if times else ""}{f"day({v}) if c in dates else " if dates else ""}fmt({v}, 4)'  # noqa: E731
         with w.block('for j, c in enumerate(cols):   # each axis\'s range, as the page writes it'):
             w(f'top, bottom = (lo[c], hi[c]) if c in {_py(rev)} else (hi[c], lo[c])   # a reversed axis has its minimum at the top' if rev else 'top, bottom = hi[c], lo[c]',
               f'ax.annotate({text("top")}, (j, 1), xycoords=("data", "axes fraction"), ha="center", va="bottom", fontsize=7, color="{MUTED}")',
               f'ax.annotate({text("bottom")}, (j, 0), xycoords=("data", "axes fraction"), ha="center", va="top", fontsize=7, color="{MUTED}")')
-        helpers = _HELPERS['fmt'] + _clock_helpers(w.lines) + ([] if times else [''])
+        helpers = _HELPERS['fmt'] + (_clock_helpers(w.lines) or [''])
     else:
         w(f'ax.set_ylabel({_j("Standardized value" if scale == "std" else "Value − mean" if center else "Value")})')
         helpers = []
@@ -3794,11 +4004,12 @@ def _cell_code(table, plan, rows, table_name):
       f'ramp = LinearSegmentedColormap.from_list("ramp", {_py(RAMP)})   # the page\'s blue-grey-red',
       f'palette = {_py(PALETTE)}')
     cont = [c for c in cols if c not in cats]
+    dates = [c for c in cont if _dated(table, c)] if center else []        # (they have no zero to centre the colours at)
     if uni and cont:
-        if center:
+        if center and not dates:
             w(f'a = np.nanmax(np.abs(d[{_py(cont)}].to_numpy(float)))', 'lo, hi = -a, a   # Scale Uniformly, Center at Zero')
         else:
-            w(f'lo, hi = np.nanmin(d[{_py(cont)}].to_numpy(float)), np.nanmax(d[{_py(cont)}].to_numpy(float))   # Scale Uniformly: one scale for every continuous column')
+            w(f'lo, hi = np.nanmin(d[{_py(cont)}].to_numpy(float)), np.nanmax(d[{_py(cont)}].to_numpy(float))   # Scale Uniformly: one scale for every continuous column{", from its first value to its last: dates have no zero to centre it at" if dates else ""}')
     w('Z = np.full((len(d), len(cols)), np.nan)   # the number each cell is coloured by',
       'rgba = np.zeros((len(d), len(cols), 4))   # its colour (a missing value: none)')
     with w.block('for j, c in enumerate(cols):'):
@@ -3812,8 +4023,10 @@ def _cell_code(table, plan, rows, table_name):
         if uni:
             w('Z[:, j] = d[c]', 'norm = (Z[:, j] - lo) / (hi - lo)')
         else:
+            at = 'd[c].mean()' if not center or len(dates) == len(cont) else f'(d[c].mean() if c in {_py(dates)} else 0)' if dates else '0'
+            about = '' if not center else ', about the mean: dates have no zero' if len(dates) == len(cont) else ' about zero, dates about their mean' if dates else ' about zero'
             w('sd = d[c].std()', 'sd = sd if sd > 0 else 1.0',
-              'Z[:, j] = (d[c] - ' + ('0' if center else 'd[c].mean()') + ') / sd   # in standard deviations' + (' about zero' if center else ''), 'norm = (Z[:, j] + 3) / 6   # from −3 to 3')
+              f'Z[:, j] = (d[c] - {at}) / sd   # in standard deviations{about}', 'norm = (Z[:, j] + 3) / 6   # from −3 to 3')
         w('ok = ~np.isnan(Z[:, j])', 'rgba[ok, j] = ramp(np.clip(norm[ok], 0, 1))')
         if cats:
             b.__exit__(None, None, None)
@@ -3832,9 +4045,9 @@ def _cell_code(table, plan, rows, table_name):
     w('ax.tick_params(which="minor", length=0)')
     if P.get('legend', True) and cont:
         bar = f'fig.colorbar(plt.cm.ScalarMappable(norm=plt.Normalize({"lo, hi" if uni else "-3, 3"}), cmap=ramp), ax=ax, label={_j("Value" if uni else "Standardized")}, shrink=0.6)'
-        w(_bar(table, cont[0], bar) if uni and _timed(table, *cont) else bar)
+        w(_bar(table, cont[0], bar) if uni and (_timed(table, *cont) or _dated(table, *cont)) else bar)
     imports = ['from matplotlib.colors import LinearSegmentedColormap, to_rgba_array']
-    return '\n'.join(_head_lines(table, plan, rows, table_name, imports) + _clock_helpers(w.lines) + w.lines + ['plt.show()'])
+    return '\n'.join(_head_lines(table, plan, rows, table_name, imports, w.lines) + _clock_helpers(w.lines) + w.lines + ['plt.show()'])
 
 _TREEMAP_LAYOUT = [
     'def squarify(values, x0, y0, x1, y1):',
@@ -3934,6 +4147,7 @@ def _treemap_code(table, plan, rows, table_name):
         if C and C.get('cat'):
             return f'color_of.get({frame}[{_j(C["col"])}].iloc[0], "{MISSING}")'
         return f'to_rgba(palette[{top} % 12], {0.9 if depth == 0 else 0.62})'
+    called = [f'{fn}({v})' if fn else v for c, v in zip(cats, ('level', 'sub')) for fn in [level_fn(table, c, plain='')]]       # a tile's name
     w('', f'fig, ax = plt.subplots(figsize=({_inch(W)}, {_inch(H)}), layout="constrained")',
       f'box = children_box((0, 0, {_nm(pw, 15)}, {_nm(ph, 15)}))   # the plot\'s pixels, less the padding of the tiles\' header',
       f'first = d.groupby({_j(cats[0])})["_v"].sum().reindex(order[{_j(cats[0])}]).dropna()   # the tiles of {cats[0]}')
@@ -3942,17 +4156,18 @@ def _treemap_code(table, plan, rows, table_name):
         w(f's = d[d[{_j(cats[0])}] == level]',
           f'ax.add_patch(Rectangle((tile[0], {_nm(ph, 15)} - tile[3]), tile[2] - tile[0], tile[3] - tile[1], facecolor={color_expr("s", 0, "top")}, edgecolor="{SURFACE}", linewidth={_lw(1)}))')
         if len(cats) > 1:
-            w(f'ax.text(tile[0] + 4, {_nm(ph, 15)} - tile[1] - 4, f"{{level}}", ha="left", va="top", fontsize=7.5)   # the tile\'s header')
+            w(f'ax.text(tile[0] + 4, {_nm(ph, 15)} - tile[1] - 4, f"{{{called[0]}}}", ha="left", va="top", fontsize=7.5)   # the tile\'s header')
             w(f'second = s.groupby({_j(cats[1])})["_v"].sum().reindex(order[{_j(cats[1])}]).dropna()   # its tiles of {cats[1]}')
             with w.block('for (sub, v), inner in zip(second.items(), squarify(list(second), *children_box(tile))):'):
                 w('inner = inset(inner, 1.5)',
                   f'ss = s[s[{_j(cats[1])}] == sub]',
                   f'ax.add_patch(Rectangle((inner[0], {_nm(ph, 15)} - inner[3]), inner[2] - inner[0], inner[3] - inner[1], facecolor={color_expr("ss", 1, "top")}, edgecolor="{SURFACE}", linewidth={_lw(1)}))',
-                  f'ax.text(inner[0] + 4, {_nm(ph, 15)} - inner[1] - 4, f"{{sub}}\\n{{{"clock(v)" if timed else "v:.10g"}}}\\n{{100 * v / value:.0f}}% of {{level}}", ha="left", va="top", fontsize=7)')
+                  f'ax.text(inner[0] + 4, {_nm(ph, 15)} - inner[1] - 4, f"{{{called[1]}}}\\n{{{"clock(v)" if timed else "v:.10g"}}}\\n{{100 * v / value:.0f}}% of {{{called[0]}}}", ha="left", va="top", fontsize=7)')
         else:
-            w(f'ax.text(tile[0] + 4, {_nm(ph, 15)} - tile[1] - 4, f"{{level}}\\n{{{"clock(value)" if timed else "value:.10g"}}}\\n{{100 * value / first.sum():.0f}}%", ha="left", va="top", fontsize=7)')
+            w(f'ax.text(tile[0] + 4, {_nm(ph, 15)} - tile[1] - 4, f"{{{called[0]}}}\\n{{{"clock(value)" if timed else "value:.10g"}}}\\n{{100 * value / first.sum():.0f}}%", ha="left", va="top", fontsize=7)')
     w(f'ax.set_xlim(0, {_nm(pw, 15)})', f'ax.set_ylim(0, {_nm(ph, 15)})', 'ax.set_aspect("equal")', 'ax.axis("off")')
-    helpers = _TREEMAP_LAYOUT + (_clock_helpers(w.lines) or [''])
+    names = level_lines(table, cats)
+    helpers = _TREEMAP_LAYOUT + (['', *names] if names else []) + (_clock_helpers(w.lines) or [''])
     imports = ['from matplotlib.patches import Rectangle', 'from matplotlib.colors import to_rgba'] + (['from matplotlib.colors import LinearSegmentedColormap'] if C and C.get('range') else [])
     return '\n'.join(_head_lines(table, plan, rows, table_name, imports) + [''] + helpers + w.lines + ['plt.show()'])
 
@@ -3997,7 +4212,7 @@ def _ternary_code(table, plan, rows, table_name):
     elif C and C.get('range'):
         w(_bar(table, C['col'], f'fig.colorbar(ax.collections[-1], ax=ax, label={_j(C["col"])}, shrink=0.6)'))
     imports = ['from matplotlib.colors import LinearSegmentedColormap'] if C and C.get('range') else []
-    return '\n'.join(_head_lines(table, plan, rows, table_name, imports) + _clock_helpers(w.lines) + w.lines + ['plt.show()'])
+    return '\n'.join(_head_lines(table, plan, rows, table_name, imports, w.lines) + _clock_helpers(w.lines) + w.lines + ['plt.show()'])
 
 
 def _scatter3d_code(table, plan, rows, table_name):
@@ -4028,12 +4243,12 @@ def _scatter3d_code(table, plan, rows, table_name):
         with w.block(f'for x, y, z in zip(d[{_j(X)}], d[{_j(Y)}], d[{_j(Zc)}]):   # Drop Lines: from each point down to the lowest Z'):
             w(f'ax.plot([x, x], [y, y], [zmin, z], color="{MUTED}80", linewidth={_lw(1)})')
     w(f'ax.set_xlabel({_j(X)})', f'ax.set_ylabel({_j(Y)})', f'ax.set_zlabel({_j(Zc)})',
-      'ax.set_box_aspect((1, 1, 1))   # a cube, as the page\'s', 'ax.view_init(elev=35.26, azim=45)   # Plotly\'s first view: from (1.25, 1.25, 1.25)',
+      'ax.set_box_aspect((1, 1, 1))   # a cube, as the page\'s', 'ax.view_init(elev=35.26, azim=45)   # from where the page shows it first',
       *_clocks(table, ('ax.xaxis', X), ('ax.yaxis', Y), ('ax.zaxis', Zc)))
     if C and C.get('cat'):
         w(f'fig.legend([plt.Line2D([], [], marker="o", linestyle="", color=palette[k % 12]) for k in range({len(C["values"])})], {_py(C.get("labels") or [str(v) for v in C["values"]])}, title={_j(C["col"])}, loc="outside right upper", frameon=False, fontsize=8)')
     imports = ['from matplotlib.colors import LinearSegmentedColormap'] if C and C.get('range') else []
-    return '\n'.join(_head_lines(table, plan, rows, table_name, imports) + _clock_helpers(w.lines) + w.lines + ['plt.show()'])
+    return '\n'.join(_head_lines(table, plan, rows, table_name, imports, w.lines) + _clock_helpers(w.lines) + w.lines + ['plt.show()'])
 
 
 
@@ -4053,7 +4268,7 @@ def _grid_lines(P):
             ('method = "cubic" if len(means) >= 4 else "linear"   # the report\'s cubic interpolation (linear with fewer than four points)' if method == 'cubic'
              else f'method = {_j(method)}   # the report\'s interpolation'),
             f'gx, gy = np.linspace(means[{x}].min(), means[{x}].max(), {n}), np.linspace(means[{y}].min(), means[{y}].max(), {n})',
-            f'gz = griddata(means[[{x}, {y}]].to_numpy(), means[{z}].to_numpy(), tuple(np.meshgrid(gx, gy)), method=method)   # {n} x {n}; none outside the points\' hull']
+            f'gz = griddata(means[[{x}, {y}]].to_numpy(), means[{z}].to_numpy(), tuple(np.meshgrid(gx, gy)), method=method, rescale=True)   # {n} x {n}, X and Y each over its range{"" if method == "nearest" else "; none outside the points" + chr(39) + " hull"}']
 
 
 def _theme_lines(theme):
@@ -4064,18 +4279,25 @@ def _theme_lines(theme):
     return [f'cmap = LinearSegmentedColormap.from_list("theme", {_py([list(q) for q in pairs])})   # Color Theme: {label}'], ['from matplotlib.colors import LinearSegmentedColormap']
 
 
+def _levels_line(table, z, lv):
+    """The page's contour levels of a column, and in words where they are."""
+    start, end, size = lv.get('start', 0), lv.get('end', 1), lv.get('size', 1)
+    every = step_text(size) if _dated(table, z) else _place_text(table, z, size, apart=True)
+    return (f'levels = np.arange({_nm(start, 15)}, {_nm(end, 15)} + {_nm(size, 15)} / 2, {_nm(size, 15)})   # the page\'s contours: every {every} from {_place_text(table, z, start)} to {_place_text(table, z, end)}'
+            + (', in milliseconds' if _dated(table, z) else ''))
+
+
 def _contour_code(table, plan, rows, table_name):
     """Contour Plot: the values of Z between the points, interpolated on
     their Delaunay triangulation (griddata), as contour lines or bands at the
     page's levels."""
     P = plan
     W, H = P.get('size') or [600, 470]
-    lv = P.get('levels') or {}
     theme, timp = _theme_lines(P.get('theme') or 'ramp')
     fill = bool(P.get('fill'))
     w = _Py()
     w(*_grid_lines(P), *theme,
-      f'levels = np.arange({_nm(lv.get("start", 0), 15)}, {_nm(lv.get("end", 1), 15)} + {_nm(lv.get("size", 1), 15)} / 2, {_nm(lv.get("size", 1), 15)})   # the page\'s contours: every {_nm(lv.get("size", 1))} from {_nm(lv.get("start", 0))} to {_nm(lv.get("end", 1))}',
+      _levels_line(table, P['z'], P.get('levels') or {}),
       'norm = plt.Normalize(np.nanmin(gz), np.nanmax(gz))   # the colours over the range of the values',
       '', f'fig, ax = plt.subplots(figsize=({_inch(W)}, {_inch(H)}), layout="constrained")')
     if fill:
@@ -4084,13 +4306,13 @@ def _contour_code(table, plan, rows, table_name):
     else:
         w(f'lines = ax.contour(gx, gy, gz, levels=levels, cmap=cmap, norm=norm, linewidths={_lw(1.4)})')
     if P.get('labels'):
-        w(f'ax.clabel(lines, fontsize=7, colors="{TEXT}"{", fmt=clock" if _timed(table, P["z"]) else ""})   # Label Contours')
+        w(f'ax.clabel(lines, fontsize=7, colors="{TEXT}"{", fmt=clock" if _timed(table, P["z"]) else ", fmt=day" if _dated(table, P["z"]) else ""})   # Label Contours')
     if P.get('points', True):
         msize, malpha, _, _ = _marker(P, 5, 0.75)
         w(f'ax.scatter(d[{_j(P["x"])}], d[{_j(P["y"])}], s={_area(msize)}, color="#3d3229", alpha={_nm(malpha)}, linewidths=0)   # Show Data Points')
     w(_bar(table, P['z'], f'fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap=cmap), ax=ax, label={_j(P["z"])})'),
       f'ax.set_xlabel({_j(P["x"])})', f'ax.set_ylabel({_j(P["y"])})')
-    return '\n'.join(_head_lines(table, plan, rows, table_name, ['from scipy.interpolate import griddata'] + timp) + _clock_helpers(w.lines) + w.lines + ['plt.show()'])
+    return '\n'.join(_head_lines(table, plan, rows, table_name, ['from scipy.interpolate import griddata'] + timp, w.lines) + _clock_helpers(w.lines) + w.lines + ['plt.show()'])
 
 
 def _surface_code(table, plan, rows, table_name):
@@ -4101,21 +4323,25 @@ def _surface_code(table, plan, rows, table_name):
     theme, timp = _theme_lines(P.get('theme') or 'ramp')
     w = _Py()
     w(*_grid_lines(P), *theme,
+      f'lo, hi = min(np.nanmin(gz), d[{_j(P["z"])}].min()), max(np.nanmax(gz), d[{_j(P["z"])}].max())   # the surface and the values: the range of the colours and of the vertical axis',
+      'norm, room = plt.Normalize(lo, hi), (hi - lo) / 32',
       '', f'fig = plt.figure(figsize=({_inch(W)}, {_inch(H)}), layout="constrained")',
       'ax = fig.add_subplot(projection="3d")',
       'GX, GY = np.meshgrid(gx, gy)',
-      'surface = ax.plot_surface(GX, GY, gz, cmap=cmap, vmin=np.nanmin(gz), vmax=np.nanmax(gz), alpha=0.92, linewidth=0)   # outside the points\' hull: no surface')
+      'surface = ax.plot_surface(GX, GY, gz, cmap=cmap, norm=norm, alpha=0.92, linewidth=0)   # outside the points\' hull: no surface')
     if P.get('contours'):
-        w('ax.contour(GX, GY, gz, cmap=cmap, linewidths=0.8)   # Show Contours: on the surface,',
-          'ax.contour(GX, GY, gz, zdir="z", offset=np.nanmin(gz), cmap=cmap, linewidths=0.8)   # and projected below it')
+        w(_levels_line(table, P['z'], P.get('levels') or {}),
+          'ax.contour(GX, GY, gz, levels=levels, cmap=cmap, norm=norm, linewidths=0.8)   # Show Contours: on the surface,',
+          'ax.contour(GX, GY, gz, levels=levels, zdir="z", offset=lo - room, cmap=cmap, norm=norm, linewidths=0.8)   # and projected below it')
     if P.get('points', True):
         msize, malpha, _, alpha_set = _marker(P, 3, 1)
         w(f'ax.scatter(d[{_j(P["x"])}], d[{_j(P["y"])}], d[{_j(P["z"])}], s={_area(msize)}, color="#2b221b"{", alpha=" + _nm(malpha) if alpha_set else ""}, depthshade=False, linewidths=0)   # Show Data Points')
     w(f'ax.set_xlabel({_j(P["x"])})', f'ax.set_ylabel({_j(P["y"])})', f'ax.set_zlabel({_j(P["z"])})',
-      'ax.set_box_aspect((1, 1, 1))', 'ax.view_init(elev=35.26, azim=45)   # Plotly\'s first view: from (1.25, 1.25, 1.25)',
+      'if hi > lo:', '    ax.set_zlim(lo - room, hi + room)',
+      'ax.set_box_aspect((1, 1, 1))', 'ax.view_init(elev=35.26, azim=45)   # from where the page shows it first',
       *_clocks(table, ('ax.xaxis', P['x']), ('ax.yaxis', P['y']), ('ax.zaxis', P['z'])),
       _bar(table, P['z'], f'fig.colorbar(surface, ax=ax, label={_j(P["z"])}, shrink=0.7)'))
-    return '\n'.join(_head_lines(table, plan, rows, table_name, ['from scipy.interpolate import griddata'] + timp) + _clock_helpers(w.lines) + w.lines + ['plt.show()'])
+    return '\n'.join(_head_lines(table, plan, rows, table_name, ['from scipy.interpolate import griddata'] + timp, w.lines) + _clock_helpers(w.lines) + w.lines + ['plt.show()'])
 
 
 
@@ -4157,15 +4383,18 @@ def _fd_code(table, plan, rows, table_name):
     w('', 'x, data, ids = curves(df)', f'res = {call}')
     # the curves' names, as the page shows them: the ID's value, or the row's label, or its number
     idcol = P.get('label_col')
+    named_by = id_ if layout == 'long' else idcol
+    says = level_fn(table, named_by, plain='str') if named_by else 'str'
     if layout == 'long':
-        w('names = [str(k) for k in ids]   # a curve for each ID')
+        w(f'names = [{says}(k) for k in ids]   # a curve for each ID')
+    elif idcol and any(v is None or v != v for v in data.raw(table, idcol)):
+        w(f'names = [{says}(v) if pd.notna(v) else f"row {{r}}" for r, v in zip(ids, df.loc[ids - 1, {_j(idcol)}])]   # the curves\' names: their rows\' {idcol}, or the row\'s number')
     elif idcol:
-        w(f'names = [str(v) for v in df.loc[ids - 1, {_j(idcol)}]]   # the curves\' names: their rows\' {idcol}')
+        w(f'names = [{says}(v) for v in df.loc[ids - 1, {_j(idcol)}]]   # the curves\' names: their rows\' {idcol}')
     else:
         w('names = [f"row {r}" for r in ids]')
     xt, yt = P.get('xtitle') or 'X', P.get('ytitle') or 'Y'
-    datex = bool(P.get('date_x'))
-    X = 'pd.to_datetime(x, unit="ms")' if datex else 'x'
+    X = 'x'
     named = int(P.get('named') or 12)
     w('', f'fig, ax = plt.subplots(figsize=({_inch(W)}, {_inch(H)}), layout="constrained")')
     ink = TEXT
@@ -4253,7 +4482,7 @@ def _fd_code(table, plan, rows, table_name):
             w(f'fig.legend(loc="outside lower center", ncols={1 if W < 460 else 2}, frameon=False, fontsize=8)   # under the graph, as the page\'s at this width' if W < 620
               else 'fig.legend(loc="outside right upper", frameon=False, fontsize=8)')
     head = _head_lines(table, plan, rows, table_name, imports)
-    return '\n'.join(head + [''] + body + w.lines + ['plt.show()'])
+    return '\n'.join(head + [''] + body + (['', *level_lines(table, [named_by])] if says != 'str' else []) + w.lines + ['plt.show()'])
 
 
 _WRITERS = {'builder': lambda table, plan, rows, name: _GB(table, plan, rows, name).code(), 'overlay': _overlay_code, 'matrix': _matrix_code, 'bubble': _bubble_code, 'parallel': _parallel_code, 'cell': _cell_code, 'treemap': _treemap_code, 'ternary': _ternary_code, 'scatter3d': _scatter3d_code, 'contour': _contour_code, 'surface': _surface_code, 'functional': _fd_code}

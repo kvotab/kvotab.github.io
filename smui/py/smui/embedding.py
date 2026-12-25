@@ -24,7 +24,7 @@ import numpy as np
 
 from . import data, predictive
 from .registry import api
-from .util import code_head, keep_lines, quiet_threadpoolctl
+from .util import code_head, keep_lines, per_unit, quiet_threadpoolctl, units_of
 
 SK = predictive.SK
 J = json.dumps
@@ -124,8 +124,11 @@ def fit(table, columns, rows=None, dimension=2, perplexity=30.0, max_iter=1000, 
         perplexity = max(1.0, (n - 1) / 3.0)
         notes.append(f'The perplexity {asked:g} is not below the number of rows ({n}): {perplexity:g} is used.')
     X = df[used].to_numpy(float)
+    unit = None if standardize else units_of(table, used)   # (as they are, a date counts in days)
     if standardize:
         X = (X - X.mean(axis=0)) / X.std(axis=0, ddof=1)
+    elif unit is not None:
+        X = X / unit
     tsne = TSNE(n_components=dim, perplexity=perplexity, early_exaggeration=early, learning_rate=lr, max_iter=max_iter,
                 init=init, random_state=seed, method='barnes_hut', angle=0.5, verbose=2)
     t0 = time.time()
@@ -137,7 +140,7 @@ def fit(table, columns, rows=None, dimension=2, perplexity=30.0, max_iter=1000, 
     out = {'rows': df.index.tolist(), 'coords': np.asarray(E, float).tolist(), 'names': names, 'columns': used, 'dropped': const,
            'n': n, 'n_left': int((~ok).sum()), 'dimension': dim, 'kl': float(tsne.kl_divergence_), 'iterations': int(tsne.n_iter_) + 1,
            'learning_rate': float(np.asarray(tsne.learning_rate_)), 'learning_rate_asked': lr, 'perplexity': float(perplexity),
-           'perplexity_asked': float(asked), 'max_iter': max_iter, 'early_exaggeration': early, 'init': init, 'standardize': bool(standardize),
+           'perplexity_asked': float(asked), 'max_iter': max_iter, 'early_exaggeration': early, 'init': init, 'standardize': bool(standardize), 'days': unit is not None,
            'seed': seed, 'seconds': seconds, 'notes': notes}
     def head(extra=()):
         L = [code_head(table_name, ['from sklearn.manifold import TSNE', *extra])] + keep_lines(table, rows, where)
@@ -148,6 +151,8 @@ def fit(table, columns, rows=None, dimension=2, perplexity=30.0, max_iter=1000, 
             L.append('X = d.to_numpy(float)')
         if standardize:
             L.append('X = (X - X.mean(axis=0)) / X.std(axis=0, ddof=1)   # standardized')
+        elif unit is not None:
+            L.append(f'X = X{per_unit(unit)}   # dates in days since 1970-01-01')
         lr_text = J('auto') if lr == 'auto' else repr(lr)
         L.append(f'tsne = TSNE(n_components={dim}, perplexity={perplexity!r}, early_exaggeration={early!r}, learning_rate={lr_text}, '
                  f'max_iter={max_iter}, init={J(init)}, random_state={seed}, method="barnes_hut", angle=0.5)')

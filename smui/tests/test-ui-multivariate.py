@@ -733,7 +733,7 @@ async def chart_code(page):
             check_heat(lab, g, M, F)
         else:
             check_plot(lab, g, M, F)
-    check('charts, By: a date column\'s code turns it back into the page\'s number', all('df["dt"] = (pd.to_datetime(df["dt"]) - pd.Timestamp(0)) / pd.Timedelta(milliseconds=1)' in g['code'] for g in r['g'] if g['label'] in ('Scatterplot Matrix', 'Mahalanobis Distances', 'Color Map On Correlations') and '"dt"' in g['code']), True)
+    check('charts, By: a date column\'s code turns it back into the page\'s number', all('df["dt"] = ((pd.to_datetime(df["dt"], format="ISO8601") - pd.Timestamp("1970-01-01")) / pd.Timedelta(milliseconds=1)).round()' in g['code'] for g in r['g'] if g['label'] in ('Scatterplot Matrix', 'Mahalanobis Distances', 'Color Map On Correlations') and '"dt"' in g['code']), True)
     await page.ev("SM.app.showTab(SM.app.tabOf(SM.app.tables.find(t => t.name === 'Multivariate test')))")
 
 

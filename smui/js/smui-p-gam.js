@@ -33,7 +33,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, qnorm } = SM.util;
-  const { extent, lineTrace, withCode, axesIn, formatLike } = SM.report;
+  const { extent, lineTrace, withCode, axesIn, estimatesIn, daysNote, formatLike, formatApart } = SM.report;
 
   const FAMILIES = [['normal', 'Normal'], ['binomial', 'Binomial'], ['poisson', 'Poisson'], ['gamma', 'Gamma']];
   const FAMILY_LABEL = Object.fromEntries(FAMILIES);
@@ -132,6 +132,8 @@
   /* The response, where the linear predictor and so each partial effect is in its units: a normal one with the identity
      link; null for the others. */
   const inYUnits = (ctx, res) => (res.model.family === 'normal' && res.model.link_key === 'identity' ? ctx.role('y') : null);
+  // What the estimates of these columns, as straight lines, say of those that are dates.
+  const perDay = (cols) => daysNote(cols.filter((c) => !c.isCategorical));
 
   /* ---- Smooth Terms: one partial effect plot per term ----------------------------------- */
   // The traces of a term's plot, and where each one is (the slider restyles them in place).
@@ -216,7 +218,7 @@
       yaxis2: { overlaying: 'y', range: [0, 1], visible: false, fixedrange: true, showgrid: false, zeroline: false },
       margin: { l: 56, r: 10, t: 8, b: 42 }, showlegend: false,
     };
-    const box = ctx.plot(tr.traces, layout, { width: 380, height: 280, title: `${t.name} partial effect`, clocks: axesIn(inYUnits(ctx, res), 'yaxis').clocks });
+    const box = ctx.plot(tr.traces, layout, { width: 380, height: 280, title: `${t.name} partial effect`, clocks: axesIn(inYUnits(ctx, res), o.constant ? 'yaxis' : '~yaxis').clocks });
     const code = await plotCode(ctx, payload, 'term', { index: t.index, band: o.band, resid: o.resid, rug: o.rug, constant: o.constant });
     // the penalty slider: log10(alpha) about the term's scale
     const a0 = Math.log10(t.a0 > 0 ? t.a0 : 1);
@@ -302,9 +304,9 @@
   function estimatesOutline(ctx, res) {
     const ob = ctx.outline('Parameter Estimates', { key: 'estimates' });
     const cols = res.estimates.columns.map((c) => ({ ...c, hidden: (c.key === 'lower' || c.key === 'upper') && !ctx.opt('showCI', true) }));
-    ob.add(ctx.rt({ columns: cols, rows: res.estimates.rows }, { key: 'estimates' }));
+    ob.add(ctx.rt({ columns: estimatesIn(cols, inYUnits(ctx, res)), rows: res.estimates.rows }, { key: 'estimates' }));
     const coded = res.estimates.rows.find((r) => /\[/.test(r.term));
-    ob.add(ctx.note(`The linear part, with the smooth terms in the model. ${coded ? `A term like ${coded.term} is +1 at that level and −1 at the last one (effect coding). ` : ''}Wald tests with the penalized covariance.`));
+    ob.add(ctx.note([`The linear part, with the smooth terms in the model. ${coded ? `A term like ${coded.term} is +1 at that level and −1 at the last one (effect coding). ` : ''}Wald tests with the penalized covariance.`, perDay(ctx.roles('linear'))].filter(Boolean).join(' ')));
     if ((res.effect_tests || []).some((e) => e.nparm > 1)) {
       ob.add(ctx.rt({ columns: [{ key: 'source', label: 'Source', fmt: 'text' }, { key: 'nparm', label: 'Nparm', fmt: 'int' }, { key: 'df', label: 'DF', fmt: 'int' }, { key: 'chisq', label: 'Wald ChiSquare' }, { key: 'p', label: 'Prob>ChiSq', fmt: 'p' }], rows: res.effect_tests },
         { caption: 'Linear Effect Tests', key: 'effecttests' }));
@@ -345,7 +347,7 @@
       const ob = ctx.outline('Deviance Residual Normal Quantile Plot', { key: 'devqq' });
       const code = await plotCode(ctx, payload, 'devqq', {});
       ob.add(
-        withCode(rowPlot(ctx, { x: z, y: yv, rows: order.map((k) => d.rows[k]), xTitle: 'Normal Quantile', yTitle: 'Deviance Residual', lines: [lineTrace([zl, zh], [m + sd * zl, m + sd * zh], P.fit)], width: 360, height: 290, title: `${y} deviance residual normal quantile plot`, clocks: axesIn(res.model.family === 'normal' && ctx.role('y'), 'yaxis').clocks }), ctx.code(code)),
+        withCode(rowPlot(ctx, { x: z, y: yv, rows: order.map((k) => d.rows[k]), xTitle: 'Normal Quantile', yTitle: 'Deviance Residual', lines: [lineTrace([zl, zh], [m + sd * zl, m + sd * zh], P.fit)], width: 360, height: 290, title: `${y} deviance residual normal quantile plot`, clocks: axesIn(res.model.family === 'normal' && ctx.role('y'), '~yaxis').clocks }), ctx.code(code)),
         ctx.note('Each deviance residual against Φ⁻¹(r/(n+1)), r its rank; the line has the residuals\' mean and standard deviation.'));
     }
   }
@@ -386,12 +388,12 @@
     ];
     ob.setTitle(`Surface Plot: s(${r.xname}) + s(${r.yname})`);
     const code = await plotCode(ctx, payload, 'surface', { first: a, second: b, n: 40 });
-    ob.add(withCode(ctx.plot(traces, { xaxis: { title: { text: r.xname } }, yaxis: { title: { text: r.yname } }, margin: { l: 58, r: 12, t: 8, b: 46 } }, { width: 470, height: 380, title: `${r.xname} and ${r.yname} surface`, clocks: axesIn(inYUnits(ctx, res), 'color').clocks }), ctx.code(code)),
+    ob.add(withCode(ctx.plot(traces, { xaxis: { title: { text: r.xname } }, yaxis: { title: { text: r.yname } }, margin: { l: 58, r: 12, t: 8, b: 46 } }, { width: 470, height: 380, title: `${r.xname} and ${r.yname} surface`, clocks: axesIn(inYUnits(ctx, res), '~color').clocks }), ctx.code(code)),
       ctx.note('The sum of the two partial effects on the scale of the linear predictor (an additive model has no interaction: the contours are the two curves added). The points are the rows (linked).'));
   }
 
   /* ---- Compare with the linear model -------------------------------------------------------------- */
-  async function compareOutline(ctx, payload) {
+  async function compareOutline(ctx, res, payload) {
     const r = await ctx.call('gam.compare', { ...payload, alpha: ctx.alpha });
     const ob = ctx.outline('Compare with Linear Model', { key: 'compare', info: 'p:gam:summary', menu: () => [{ label: 'Remove', action: () => ctx.set('compare', false) }] });
     ob.add(ctx.rt({ columns: [{ key: 'model', label: 'Model', fmt: 'text' }, { key: 'df', label: 'DF (EDF)', digits: 3 }, { key: 'deviance', label: 'Deviance' }, { key: 'aic', label: 'AIC' }, { key: 'bic', label: 'BIC' }], rows: r.models }, { key: 'comparemodels', sortable: false }));
@@ -399,8 +401,8 @@
     if (t.stat != null) {
       ob.add(ctx.rt({ columns: [{ key: 'ddev', label: 'Deviance Difference' }, { key: 'ddf', label: 'DF Difference', digits: 3 }, { key: 'stat', label: t.label }, { key: 'p', label: t.label === 'F Ratio' ? 'Prob > F' : 'Prob>ChiSq', fmt: 'p' }], rows: [t] }, { caption: 'Test of the smooths against straight lines', key: 'comparetest', sortable: false }));
     } else ob.add(ctx.note('The additive model has no more degrees of freedom than the linear one: there is nothing to test.'));
-    ob.add(ctx.rt({ columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }], rows: r.linear }, { caption: 'Linear model estimates', key: 'comparelinear' }));
-    for (const n of r.notes || []) ob.add(ctx.note(n));
+    ob.add(ctx.rt({ columns: estimatesIn([{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }], inYUnits(ctx, res)), rows: r.linear }, { caption: 'Linear model estimates', key: 'comparelinear' }));
+    for (const n of [perDay([...ctx.roles('smooth'), ...ctx.roles('linear')]), ...(r.notes || [])].filter(Boolean)) ob.add(ctx.note(n));
     ob.add(ctx.code(r.code));
   }
 
@@ -411,20 +413,20 @@
     const c = o.constant ? res.intercept : 0;
     const values = pts.f.map((v) => v + c);
     return ctx.saveColumn(`s(${t.name}) ${res.model.response}`, { rows: pts.rows, values },
-      { ...formatLike(inYUnits(ctx, res), values), notes: `The partial effect of ${t.name} (on the scale of the linear predictor${o.constant ? ', with the intercept' : ', centred'}) from ${ctx.report.title}` });
+      { ...(o.constant ? formatLike : formatApart)(inYUnits(ctx, res), values), notes: `The partial effect of ${t.name} (on the scale of the linear predictor${o.constant ? ', with the intercept' : ', centred'}) from ${ctx.report.title}` });
   }
 
   function saveMenu(ctx, res) {
     const d = res.diag;
     const y = res.model.response;
     const pct = fmt(100 * (1 - ctx.alpha));
-    const sv = (name, v, c = null) => () => ctx.saveColumn(name, { rows: d.rows, values: v }, formatLike(c, v));
+    const sv = (name, v, c = null, as = formatApart) => () => ctx.saveColumn(name, { rows: d.rows, values: v }, as(c, v));
     return [
       { label: 'Predicted Values', action: sv(`Pred ${y}`, d.predicted) },
       { label: 'Residuals', action: sv(`Residual ${y}`, d.residual) },
       { label: 'Deviance Residuals', action: sv(`Deviance Residual ${y}`, d.resid_dev, res.model.family === 'normal' && ctx.role('y')) },
       { label: 'Pearson Residuals', action: sv(`Pearson Residual ${y}`, d.resid_pearson, res.model.family === 'normal' && ctx.role('y')) },
-      { label: 'Linear Predictor', action: sv(`Linear Predictor ${y}`, d.linpred, inYUnits(ctx, res)) },
+      { label: 'Linear Predictor', action: sv(`Linear Predictor ${y}`, d.linpred, inYUnits(ctx, res), formatLike) },
       { label: 'Mean Confidence Interval', action: () => { sv(`Lower ${pct}% Mean ${y}`, d.lower_mean)(); sv(`Upper ${pct}% Mean ${y}`, d.upper_mean)(); } },
       { separator: true },
       { label: 'Partial Effects', submenu: () => [
@@ -716,7 +718,7 @@
       await diagnostics(ctx, res, payload);
       if (ctx.opt('profiler', true)) await profiler(ctx, payload);
       if (ctx.opt('surface', false)) await surface(ctx, res, payload);
-      if (ctx.opt('compare', false)) await compareOutline(ctx, payload);
+      if (ctx.opt('compare', false)) await compareOutline(ctx, res, payload);
       ctx.container.append(el('p', { class: 'sm-ob-note' }, 'statsmodels\' GAM is not mgcv: the penalties are found by a local search over AIC, BIC or GCV (no REML), its GCV is stricter than mgcv\'s, and its smooth term tests are approximate (see Smooth Term Tests). ',
         typeof KvotInfo !== 'undefined' ? KvotInfo.slot('p:gam:mgcv') : null));
       ctx.container.append(ctx.code(res.code));

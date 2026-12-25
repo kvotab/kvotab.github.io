@@ -34,7 +34,7 @@
   'use strict';
   const SM = root.SM;
   const { el, svg, fmt, escRe } = SM.util;
-  const { withCode, scatterType, like, asIn, formatLike } = SM.report;
+  const { withCode, scatterType, like, apart, asIn, asApart, axesIn, estimatesLike, formatLike, formatApart } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const MORE = { label: 'Text Analysis', id: 'help-p-text' };
   const DOT = '·';
@@ -1144,7 +1144,7 @@
     let r = null;
     const ob = ctx.outline('Term Selection', { parent, key: K(S, 'termsel'), info: 'p:text:termsel', menu: () => [
       { label: 'Specifications…', action: () => termselDialog(ctx, S) },
-      { label: 'Target Level', disabled: !r || r.family !== 'binomial', submenu: () => (r && r.levels ? r.levels.map((l) => ({ label: l, checked: l === r.target, action: () => ctx.set('termsel', { ...spec, target: l }, sc) })) : []) },
+      { label: 'Target Level', disabled: !r || r.family !== 'binomial', submenu: () => (r && r.levels ? r.levels.map((l, i) => ({ label: l, checked: l === r.target, action: () => ctx.set('termsel', { ...spec, target: r.keys[i] }, sc) })) : []) },
       { label: 'Save Document Scores', disabled: !r || !!r.error, action: () => saveTermScores(ctx, S, r) },
       { separator: true },
       { label: 'Remove', action: () => ctx.set('termsel', null, sc) },
@@ -1155,12 +1155,12 @@
     const bin = r.family === 'binomial', shown = bin ? null : ycol;      // (the column in whose units its scores are)
     ob.add(wide(ctx.kv([['Response', bin ? `${r.response} = ${r.target}` : r.response], ['Distribution', bin ? 'Binomial' : 'Normal'], ['Estimation Method', `Elastic Net (α ${r.alpha})`],
       ['Validation Method', `AICc${r.early ? ', early stopping' : ''}`], ['Documents', r.n_docs], ['Terms in the DTM', r.n_terms], ['Terms Selected', r.terms.length], ['AICc', fmt(r.aicc, { sig: 7 })],
-      ['Tuning Parameter λ', fmt(r.lambda, { sig: 5 })]])),
-    ctx.note(`An elastic net of ${bin ? `the log-odds of ${r.response} = ${r.target} against the rest` : r.response} on the ${labelOf(WEIGHTINGS, r.weighting)} document term matrix (the terms seen ${r.min_freq} or more times, at most ${fmt(r.max_terms)}), each term scaled by its standard deviation: ${r.steps} of 150 penalties from ${fmt(r.lam_max, { sig: 4 })} down${r.early ? ' (stopped when ten in a row did not improve the AICc)' : ''}, the smallest AICc kept.`));
+      ['Tuning Parameter λ', asApart(shown, r.lambda, { sig: 5 })]])),
+    ctx.note(`An elastic net of ${bin ? `the log-odds of ${r.response} = ${r.target} against the rest` : r.response} on the ${labelOf(WEIGHTINGS, r.weighting)} document term matrix (the terms seen ${r.min_freq} or more times, at most ${fmt(r.max_terms)}), each term scaled by its standard deviation: ${r.steps} of 150 penalties from ${asApart(shown, r.lam_max, { sig: 4 })} down${r.early ? ' (stopped when ten in a row did not improve the AICc)' : ''}, the smallest AICc kept.`));
     const to = ctx.outline('Term Scores', { parent: ob, key: K(S, 'tsterms') });
     if (!r.terms.length) to.add(ctx.note('No term enters the model with the smallest AICc: the terms do not explain the response.'));
     else {
-      to.add(el('div', { class: 'sm-tx-list' }, ctx.rt({ columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'coef', label: 'Coefficient', digits: 4 }, { key: 'logworth', label: 'LogWorth', digits: 3 },
+      to.add(el('div', { class: 'sm-tx-list' }, ctx.rt({ columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'coef', label: 'Coefficient', digits: 4, ...estimatesLike(shown).se }, { key: 'logworth', label: 'LogWorth', digits: 3 },
         { key: 'count', label: 'Count', fmt: 'int' }, { key: 'cases', label: 'Cases', fmt: 'int', hidden: true, title: 'the documents that hold the term' }], rows: r.terms },
       { key: K(S, 'tsterms'), maxRows: 1000, onRow: (row, ev) => pick(ctx, S, 'term', row.term, ev) })));
       if (!ctx.headless) {
@@ -1169,16 +1169,16 @@
         to.add(withCode(ctx.plot([{ type: 'bar', orientation: 'h', x: top.map((x) => x.coef), y: top.map((x) => T(x.term)), rows: top.map((x) => termRows(S, x.term)),
           marker: { color: top.map((x) => (x.coef > 0 ? SM.report.BASE : '#b0413e')) }, hovertemplate: '%{y}: %{x:.4g}<extra></extra>' }],
         { margin: { l: 110, r: 14, t: 8, b: 40 }, xaxis: { title: { text: 'Coefficient' }, zeroline: true }, yaxis: { automargin: true, tickfont: { size: 10 } }, bargap: 0.25 },
-        { width: 440, height: H, title: `Term coefficients${bin ? ` (${r.response} = ${r.target})` : ` (${r.response})`}`, rowColors: false }), ctx.code((r.plot_code || {}).bars)));
+        { width: 440, height: H, title: `Term coefficients${bin ? ` (${r.response} = ${r.target})` : ` (${r.response})`}`, rowColors: false, ...(SM.util.isDate(shown && shown.format) ? axesIn(shown, '~xaxis') : {}) }), ctx.code((r.plot_code || {}).bars)));
       }
       to.add(ctx.note(`The terms the model keeps, the largest coefficient first: its change in ${bin ? 'the log-odds' : r.response} for one unit of the term's ${labelOf(WEIGHTINGS, r.weighting)} value (1: the document holds it, with Binary). LogWorth: −log10 of the term's Wald p-value, its standard error from the Hessian of the penalized likelihood on the kept terms; it does not allow for the selection (optimistic).${r.note ? ` ${r.note}` : ''} Click a term to select its rows.`));
     }
     const dso = ctx.outline('Document Scores', { parent: ob, key: K(S, 'tsdocs'), closed: true });
     const D = r.docs;
     const rows = D.rows.map((rs, d) => ({ doc: S.res.id ? String(r.doc_labels[d]) : `row ${rs[0] + 1}`, pos: D.positive[d], neg: D.negative[d], pred: D.predicted[d], act: D.actual[d], rs }));
-    dso.add(el('div', { class: 'sm-tx-list sm-tx-wide' }, ctx.rt({ columns: [{ key: 'doc', label: S.res.id || 'Row', fmt: 'text' }, { key: 'pos', label: 'Positive Contribution', digits: 4, ...like(shown) }, { key: 'neg', label: 'Negative Contribution', digits: 4, ...like(shown) },
+    dso.add(el('div', { class: 'sm-tx-list sm-tx-wide' }, ctx.rt({ columns: [{ key: 'doc', label: S.res.id || 'Row', fmt: 'text' }, { key: 'pos', label: 'Positive Contribution', digits: 4, ...apart(shown) }, { key: 'neg', label: 'Negative Contribution', digits: 4, ...apart(shown) },
       { key: 'pred', label: bin ? `Prob(${r.target})` : 'Predicted', digits: 4, ...like(shown) }, { key: 'act', label: bin ? `Is ${r.target}` : 'Actual', digits: bin ? 0 : 4, ...like(shown) }], rows }, { key: K(S, 'tsdocs'), maxRows: 1000, onRow: (row, ev) => selectRows(ctx, row.rs, ev) })),
-    ctx.note(`Each document's sum of its terms' positive and negative contributions (coefficient × value), and the model's ${bin ? 'probability of the target level' : 'prediction'}; the intercept is ${fmt(r.intercept, { sig: 5 })}.`));
+    ctx.note(`Each document's sum of its terms' positive and negative contributions (coefficient × value), and the model's ${bin ? 'probability of the target level' : 'prediction'}; the intercept is ${asIn(shown, r.intercept, { sig: 5 })}.`));
     ob.add(ctx.code(r.code));
   }
 
@@ -1217,8 +1217,8 @@
     const rows = [], out = { pos: [], neg: [], pred: [] };
     D.rows.forEach((rs, d) => { for (const x of rs) { rows.push(x); out.pos.push(D.positive[d]); out.neg.push(D.negative[d]); out.pred.push(D.predicted[d]); } });
     const bin = r.family === 'binomial', what = bin ? `${r.response} = ${r.target}` : r.response, shown = bin ? null : ctx.table.col(r.response);
-    ctx.saveColumn('Positive Contribution', { rows, values: out.pos }, { ...formatLike(shown, out.pos), notes: fromNote(ctx, `Term Selection of ${what} on ${S.col.name}: the positive terms' contribution`) });
-    ctx.saveColumn('Negative Contribution', { rows, values: out.neg }, { ...formatLike(shown, out.neg), notes: fromNote(ctx, `Term Selection of ${what} on ${S.col.name}: the negative terms' contribution`) });
+    ctx.saveColumn('Positive Contribution', { rows, values: out.pos }, { ...formatApart(shown, out.pos), notes: fromNote(ctx, `Term Selection of ${what} on ${S.col.name}: the positive terms' contribution`) });
+    ctx.saveColumn('Negative Contribution', { rows, values: out.neg }, { ...formatApart(shown, out.neg), notes: fromNote(ctx, `Term Selection of ${what} on ${S.col.name}: the negative terms' contribution`) });
     ctx.saveColumn(bin ? `Prob[${r.target}]` : `Predicted ${r.response}`, { rows, values: out.pred }, { ...formatLike(shown, out.pred), notes: fromNote(ctx, `Term Selection of ${what} on ${S.col.name}: the prediction`) });
   }
 
@@ -1337,7 +1337,7 @@
     const t = new SM.Table({
       name: SM.app.uniqueTableName(`${col.name} stacked DTM`), source: `saved from ${ctx.report.title}`,
       notes: `A row for each document of ${col.name} and each term it holds (${idc ? `the documents of ${idc.name}` : 'each row a document'}): the stacked document term matrix, for Association Analysis (Analyze > Screening; Item: Term, ID: ${idName}).`,
-      columns: [{ name: idName, dataType: num ? 'numeric' : 'character', modelingType: 'nominal', values: order.map((k) => ids[k]) }, { name: 'Term', dataType: 'character', values: order.map((k) => terms[k]) }],
+      columns: [{ name: idName, dataType: num ? 'numeric' : 'character', modelingType: 'nominal', format: idc ? idc.format : null, valueLabels: idc ? idc.valueLabels : null, values: order.map((k) => ids[k]) }, { name: 'Term', dataType: 'character', values: order.map((k) => terms[k]) }],
     });
     SM.app.addTable(t);
     SM.ui.toast(`Made the table ${t.name}: ${fmt(t.nrows)} rows, for Association Analysis`);

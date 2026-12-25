@@ -21,7 +21,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
-  const { withCode, like, asIn, axesIn, formatLike } = SM.report;
+  const { withCode, like, apart, asIn, asApart, axesIn, estimatesLike, daysNote, formatLike, formatApart } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
 
   /* ---- roles and layouts ------------------------------------------------------ */
@@ -70,13 +70,20 @@
     if (layout === 'cont') return o.measure === 'md' ? 'md' : 'smd';
     return ['or', 'rr', 'rd'].includes(o.measure) ? o.measure : 'or';
   }
-  /* The column in whose units the effects are, and so shown as times where it
-     is one of times: the effects themselves, or the means they are
+  /* The column in whose units the effects are, and so shown as times or dates
+     where it is one of these: the effects themselves, or the means they are
      differences of; null for ratios and standardized differences. */
   function unitOf(ctx) {
     const o = ctx.spec.options || {}, layout = layoutOf(o);
     return layout === 'es' ? (o.logRatio ? null : ctx.role('effect')) : layout === 'cont' && o.measure === 'md' ? ctx.role('mean1') : null;
   }
+  // Of dates, the differences of means are lengths of time, as every standard error is; the effects given as dates have
+  // no value of no effect (res.measure.null is null).
+  const isDiff = (ctx) => layoutOf(ctx.spec.options || {}) === 'cont';
+  const likeEff = (ctx) => (isDiff(ctx) ? apart : like)(unitOf(ctx));                      // how a table shows an effect and its limits
+  const sayEff = (ctx, v, opts) => (isDiff(ctx) ? asApart : asIn)(unitOf(ctx), v, opts);   // an effect in a text
+  const effAxis = (ctx, axis) => (isDiff(ctx) ? `~${axis}` : axis);                        // the axis of the effects, for axesIn
+  const noEffect = (m, x, y, color) => (m.null == null ? [] : [{ type: 'scatter', mode: 'lines', x, y, line: { color, width: 1 }, hoverinfo: 'skip', showlegend: false, name: 'No effect' }]);
   const PLURAL = { es: 'Effects', es_log: 'Ratios', smd: 'Standardized Mean Differences', md: 'Mean Differences', or: 'Odds Ratios', rr: 'Risk Ratios', rd: 'Risk Differences' };
 
   /* A table with events columns opens on the binary layout, one with means
@@ -155,7 +162,7 @@
   function valueAxis(res, vals, { log, title, withNull = true, display = false }) {
     const tx = res.measure.log && !display ? Math.exp : (x) => x;
     const xs = vals.filter((v) => v != null && Number.isFinite(v)).map(tx);
-    if (withNull) xs.push(res.measure.null);
+    if (withNull && res.measure.null != null) xs.push(res.measure.null);
     if (log) {
       const ls = xs.filter((v) => v > 0).map(Math.log10);
       let a = Math.min(...ls), b = Math.max(...ls);
@@ -278,7 +285,7 @@
     // column widths in px
     const labels = rowsY.map((it) => (it.kind === 'text' ? '' : String(it.label || '').slice(0, 36)));
     const labW = Math.max(96, Math.min(240, 14 + 6.7 * Math.max(5, ...labels.map((s) => s.length))));
-    const unit = unitOf(ctx), say = (v) => (like(unit).like ? asIn(unit, v) : fd(v, dec));
+    const unit = unitOf(ctx), say = (v) => (like(unit).like ? sayEff(ctx, v) : fd(v, dec));
     const ciText = (it) => `${say(tx(it.est))} [${say(tx(it.lo))}, ${say(tx(it.hi))}]`;
     const cis = rowsY.filter((it) => ['study', 'diamond', 'pi'].includes(it.kind)).map(ciText);
     const ciW = Math.max(110, 18 + 6.6 * Math.max(...cis.map((s) => s.length), 10));
@@ -319,7 +326,7 @@
     const core = [m.null, ...st.map((it) => tx(it.est)), ...rowsY.filter((it) => it.kind === 'diamond' || it.kind === 'pi').flatMap((it) => [tx(it.lo), tx(it.hi)])].filter(Number.isFinite);
     const full = core.concat(st.flatMap((it) => [tx(it.lo), tx(it.hi)])).filter(Number.isFinite);
     const a = Math.min(...core.map(f)), b = Math.max(...core.map(f));
-    const span = Math.max(b - a, log ? 0.3 : Math.abs(b) * 0.1 || 1);
+    const span = Math.max(b - a, log ? 0.3 : m.null == null ? Math.max(...st.map((it) => it.hi - it.lo)) : Math.abs(b) * 0.1 || 1);
     const ext = [Math.max(Math.min(...full.map(f)), a - 0.6 * span), Math.min(Math.max(...full.map(f)), b + 0.6 * span)];
     const xa = valueAxis(res, log ? ext.map((v) => 10 ** v) : ext, { log, title: `${m.display}${log ? ' (log scale)' : ''}`, display: true });
     const edge = log ? xa.range.map((v) => 10 ** v) : xa.range;
@@ -338,7 +345,7 @@
     }
     // the null line and the pooled estimate's line, over the studies and the diamonds
     const y0 = -0.5, y1 = Math.max(...rowsY.filter((it) => ['study', 'diamond', 'pi'].includes(it.kind)).map((it) => it.y)) + 0.5;
-    traces.push({ type: 'scatter', mode: 'lines', x: [m.null, m.null], y: [y0, y1], line: { color: c.muted, width: 1 }, hoverinfo: 'skip', showlegend: false, name: 'No effect' });
+    traces.push(...noEffect(m, [m.null, m.null], [y0, y1], c.muted));
     const mainD = items.filter((it) => it.kind === 'diamond' && !it.sub);
     const main = mainD.find((it) => it.which === 're') || mainD[0];
     if (main && o('fPooledLine', true)) traces.push({ type: 'scatter', mode: 'lines', x: [tx(main.est), tx(main.est)], y: [y0, y1], line: { color: main.which === 're' ? c.re : c.fe, width: 1, dash: 'dot' }, hoverinfo: 'skip', showlegend: false, name: 'Pooled estimate' });
@@ -372,13 +379,13 @@
       hovermode: 'closest',
     };
     dW.forEach((d, i) => { layout[`xaxis${4 + i}`] = { ...hidden, domain: d, anchor: 'y' }; });
-    const plot = ctx.plot(traces, layout, { width: W, height: Hpx, title: `Forest plot of ${m.plural || m.display}`, fit: false, ...axesIn(unit, 'xaxis') });
+    const plot = ctx.plot(traces, layout, { width: W, height: Hpx, title: `Forest plot of ${m.plural || m.display}`, fit: false, ...axesIn(unit, effAxis(ctx, 'xaxis')) });
     const sortBy = o('fSort', 'table');
     Object.assign(info, {
       showFE, showRE, showPI: o('fShowPI', true), weights, stats: o('fStats', true), pooledLine: o('fPooledLine', true), log, sort: sortBy,
       subgroups: !!(res.subgroups && o('subgroups', true)), mh: mhOn,
       labelOrder: sortBy === 'label' ? res.studies.slice().sort((a, b) => SM.table.collator.compare(a.label, b.label)).map((s) => s.row) : null,
-      layout: { W, H: Hpx, lab: dLab, plot: dPlot, ci: dCi, w: dW, ...axisOf(xa) }, times: like(unit).like || null,
+      layout: { W, H: Hpx, lab: dLab, plot: dPlot, ci: dCi, w: dW, ...axisOf(xa) },
     });
     return el('div', { class: 'sm-meta-scroll' }, plot);
   }
@@ -395,11 +402,11 @@
     const segX = [], segY = [];
     rows.forEach((r, i) => { segX.push(tx(r.lower), tx(r.upper), null); segY.push(i, i, null); });
     const traces = [
-      { type: 'scatter', mode: 'lines', x: [m.null, m.null], y: [-0.5, n - 0.5], line: { color: c.muted, width: 1 }, hoverinfo: 'skip', name: 'No effect' },
+      ...noEffect(m, [m.null, m.null], [-0.5, n - 0.5], c.muted),
       { type: 'scatter', mode: 'lines', x: [tx(full), tx(full)], y: [-0.5, n - 0.5], line: { color: c.re, width: 1, dash: 'dot' }, hoverinfo: 'skip', name: 'All studies' },
       { type: 'scatter', mode: 'lines', x: segX, y: segY, line: { color: c.ci, width: 1.2 }, hoverinfo: 'skip', name: 'Intervals' },
       { type: 'scatter', mode: 'markers', x: rows.map((r) => tx(r.est)), y: rows.map((_, i) => i), rows: rows.map((r) => r.row), marker: { symbol: 'diamond', size: 9, color: c.study },
-        hovertext: labels.map((l, i) => `${T(l)}: ${asIn(unit, tx(rows[i].est), { sig: 4 })} [${asIn(unit, tx(rows[i].lower), { sig: 4 })}, ${asIn(unit, tx(rows[i].upper), { sig: 4 })}]`), hovertemplate: '%{hovertext}<extra></extra>', name: 'Estimates' },
+        hovertext: labels.map((l, i) => `${T(l)}: ${sayEff(ctx, tx(rows[i].est), { sig: 4 })} [${sayEff(ctx, tx(rows[i].lower), { sig: 4 })}, ${sayEff(ctx, tx(rows[i].upper), { sig: 4 })}]`), hovertemplate: '%{hovertext}<extra></extra>', name: 'Estimates' },
     ];
     const xa = valueAxis(res, rows.flatMap((r) => [r.lower, r.upper]).concat([full]), { log, title: `${m.display}${log ? ' (log scale)' : ''}` });
     const longest = Math.max(4, ...labels.map((l) => String(l).length));
@@ -409,7 +416,7 @@
       xaxis: { ...xa, showgrid: false },
       yaxis: { tickvals: rows.map((_, i) => i), ticktext: labels.map(T), range: [n - 0.4, -0.6], showgrid: false, zeroline: false, ticks: '', automargin: true },
       margin: { l: Math.min(220, 12 + 6.6 * longest), r: 14, t: 6, b: 42 },
-    }, { width, height, title, ...axesIn(unit, 'xaxis') });
+    }, { width, height, title, ...axesIn(unit, effAxis(ctx, 'xaxis')) });
   }
 
   function funnelPlot(ctx, res, b, o, info = {}) {
@@ -430,13 +437,13 @@
       traces.push({ type: 'scatter', mode: 'lines', x: [tx(e.slope), tx(e.slope + e.intercept * smax)], y: [0, smax], line: { color: c.re, width: 1.5 }, hoverinfo: 'skip', name: 'Egger\'s line' });
     }
     traces.push({ type: 'scatter', mode: 'markers', x: b.eff.map(tx), y: b.se, rows: b.rows, marker: { size: 8, color: c.study, line: { color: c.surface, width: 1 } },
-      hovertext: b.labels.map((l, i) => `${T(l)}: ${asIn(unit, tx(b.eff[i]), { sig: 4 })}, SE ${asIn(unit, b.se[i], { sig: 4 })}`), hovertemplate: '%{hovertext}<extra></extra>', name: 'Studies' });
+      hovertext: b.labels.map((l, i) => `${T(l)}: ${sayEff(ctx, tx(b.eff[i]), { sig: 4 })}, SE ${asApart(unit, b.se[i], { sig: 4 })}`), hovertemplate: '%{hovertext}<extra></extra>', name: 'Studies' });
     const lim = o('fnLimits', true) ? [b.fe - z * smax, b.fe + z * smax] : [];
     const xa = valueAxis(res, b.eff.concat(lim), { log, title: `${m.display}${log ? ' (log scale)' : ''}`, withNull: false });
     const width = Math.min(520, Math.max(320, availWidth(ctx) - 20));
     Object.assign(info, { log, limits: o('fnLimits', true), re: o('fnRE', false), egger: !!(o('fnEggerLine', false) && b.egger), width, height: 340, ...axisOf(xa) });
     return ctx.plot(traces, { xaxis: { ...xa }, yaxis: { title: { text: 'Standard Error' }, range: [smax, 0], zeroline: false }, margin: { l: 58, r: 14, t: 8, b: 42 } },
-      { width, height: 340, title: `Funnel plot of ${m.plural || m.display}`, ...axesIn(unit, 'xaxis', 'yaxis') });
+      { width, height: 340, title: `Funnel plot of ${m.plural || m.display}`, ...axesIn(unit, effAxis(ctx, 'xaxis'), '~yaxis') });
   }
 
   function bubblePlot(ctx, mr, cv, res, info = {}) {
@@ -449,29 +456,29 @@
       { type: 'scatter', mode: 'lines', x: cv.grid, y: cv.upper.map(tx), line: { width: 0, color: c.re }, hoverinfo: 'skip', name: 'Upper' },
       { type: 'scatter', mode: 'lines', x: cv.grid, y: cv.lower.map(tx), line: { width: 0, color: c.re }, fill: 'tonexty', fillcolor: c.dark ? 'rgba(208,88,78,0.16)' : 'rgba(176,65,62,0.13)', hoverinfo: 'skip', name: `${lvText(ctx.alpha)} confidence band` },
       { type: 'scatter', mode: 'lines', x: cv.grid, y: cv.fit.map(tx), line: { color: c.re, width: 2 }, hoverinfo: 'skip', name: 'Fit' },
-      { type: 'scatter', mode: 'lines', x: [Math.min(...cv.grid), Math.max(...cv.grid)], y: [m.null, m.null], line: { color: c.muted, width: 1 }, hoverinfo: 'skip', name: 'No effect' },
+      ...noEffect(m, [Math.min(...cv.grid), Math.max(...cv.grid)], [m.null, m.null], c.muted),
       { type: 'scatter', mode: 'markers', x: cv.x, y: mr.eff.map(tx), rows: mr.rows,
         marker: { size: mr.w.map((w) => Math.max(6, 34 * Math.sqrt(w / wmax))), color: c.dark ? 'rgba(77,138,214,0.55)' : 'rgba(42,109,179,0.5)', line: { color: c.study, width: 1 } },
-        hovertext: mr.rows.map((r, i) => `${T(mr.labels ? mr.labels[i] : `row ${r + 1}`)}: ${asIn(unit, tx(mr.eff[i]), { sig: 4 })}, weight ${fmt(100 * mr.w[i], { digits: 1 })}%`), hovertemplate: '%{hovertext}<extra></extra>', name: 'Studies' },
+        hovertext: mr.rows.map((r, i) => `${T(mr.labels ? mr.labels[i] : `row ${r + 1}`)}: ${sayEff(ctx, tx(mr.eff[i]), { sig: 4 })}, weight ${fmt(100 * mr.w[i], { digits: 1 })}%`), hovertemplate: '%{hovertext}<extra></extra>', name: 'Studies' },
     ];
     const ya = valueAxis({ measure: m }, mr.eff.concat(cv.lower, cv.upper), { log, title: `${m.display}${log ? ' (log scale)' : ''}` });
     const width = Math.min(520, Math.max(320, availWidth(ctx) - 20));
     Object.assign(info, { covariate: cv.covariate, log, width, height: 330, ...axisOf(ya) });
     return ctx.plot(traces, { xaxis: { title: { text: T(cv.covariate) } }, yaxis: ya, margin: { l: 60, r: 14, t: 8, b: 42 } },
-      { width, height: 330, title: `Bubble plot of ${m.display} by ${cv.covariate}`, ...axesIn(unit, 'yaxis') });
+      { width, height: 330, title: `Bubble plot of ${m.display} by ${cv.covariate}`, ...axesIn(unit, effAxis(ctx, 'yaxis')) });
   }
 
   /* ======================================================================
      THE REPORT
      ====================================================================== */
-  function estimateColumns(res, { t = false, scale = 'effect', unit = null } = {}) {
+  function estimateColumns(ctx, res, { t = false, scale = 'effect' } = {}) {
     const lv = lvText(res.alpha);
     const m = res.measure;
     const cols = [{ key: 'model', label: 'Model', fmt: 'text' }, { key: 'method', label: 'Method', fmt: 'text' }];
     if (scale === 'ratio') {
       cols.push({ key: 'ratio', label: m.display }, { key: 'ratio_lower', label: `Lower ${lv}` }, { key: 'ratio_upper', label: `Upper ${lv}` });
     } else {
-      cols.push(...[{ key: 'est', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 'lower', label: `Lower ${lv}` }, { key: 'upper', label: `Upper ${lv}` }].map((c) => ({ ...c, ...like(unit) })));
+      cols.push({ key: 'est', label: 'Estimate', ...likeEff(ctx) }, { key: 'se', label: 'Std Error', ...apart(unitOf(ctx)) }, { key: 'lower', label: `Lower ${lv}`, ...likeEff(ctx) }, { key: 'upper', label: `Upper ${lv}`, ...likeEff(ctx) });
     }
     if (scale !== 'log') {
       cols.push({ key: 'z', label: t ? 't Ratio' : 'z Ratio' });
@@ -484,9 +491,9 @@
   /* One table of estimates; for a ratio the ratio table, then the log scale. */
   function estimateTables(ctx, res, rows, { t = false, caption = null } = {}) {
     const m = res.measure;
-    if (!m.log) return [ctx.rt({ caption, columns: estimateColumns(res, { t, unit: unitOf(ctx) }), rows }, { sortable: false })];
-    return [ctx.rt({ caption, columns: estimateColumns(res, { t, scale: 'ratio' }), rows }, { sortable: false }),
-      ctx.rt({ caption: `${caption ? `${caption}: ` : ''}${m.effect}`, columns: estimateColumns(res, { t, scale: 'log' }), rows }, { sortable: false })];
+    if (!m.log) return [ctx.rt({ caption, columns: estimateColumns(ctx, res, { t }), rows }, { sortable: false })];
+    return [ctx.rt({ caption, columns: estimateColumns(ctx, res, { t, scale: 'ratio' }), rows }, { sortable: false }),
+      ctx.rt({ caption: `${caption ? `${caption}: ` : ''}${m.effect}`, columns: estimateColumns(ctx, res, { t, scale: 'log' }), rows }, { sortable: false })];
   }
 
   function summaryOutline(ctx, res, parent) {
@@ -505,7 +512,7 @@
       const m = res.measure;
       const cols = [{ key: 'what', label: 'Model', fmt: 'text' }];
       if (m.log) cols.push({ key: 'ratio_lower', label: `${m.display} Lower ${lv}` }, { key: 'ratio_upper', label: `${m.display} Upper ${lv}` });
-      const unit = like(unitOf(ctx));
+      const unit = likeEff(ctx);
       cols.push({ key: 'lower', label: `${m.log ? `${m.effect} ` : ''}Lower ${lv}`, ...unit }, { key: 'upper', label: `${m.log ? `${m.effect} ` : ''}Upper ${lv}`, ...unit }, { key: 'df', label: 'DF (t)', fmt: 'int' });
       ob.add(ctx.rt({ caption: 'Prediction Interval', columns: cols, rows: [{ ...res.pi, what: `Random effects (${METHOD[res.method]})` }] }, { sortable: false }));
     }
@@ -529,7 +536,7 @@
     if (res.k < 2) { ob.add(ctx.note('One study: no heterogeneity to measure.')); return ob; }
     ob.add(ctx.rt({ caption: 'Test of Homogeneity', columns: [{ key: 'what', label: 'Test', fmt: 'text' }, { key: 'q', label: 'Q' }, { key: 'df', label: 'DF', fmt: 'int' }, { key: 'p', label: 'Prob > ChiSq', fmt: 'p' }],
       rows: [{ what: 'Cochran\'s Q', q: h.q, df: h.df, p: h.p }] }, { sortable: false }));
-    const meth = METHOD[res.method], unit = { like: (row) => (row.stat.startsWith('τ (') ? like(unitOf(ctx)).like : null) };      // (τ, of these, is in the units of the effect)
+    const meth = METHOD[res.method], unit = { like: (row) => (row.stat.startsWith('τ (') ? apart(unitOf(ctx)).like : null) };      // (τ, of these, is in the units of the effect)
     ob.add(ctx.rt({ caption: 'Heterogeneity Measures', columns: [{ key: 'stat', label: 'Statistic', fmt: 'text' }, { key: 'est', label: 'Estimate', ...unit }, { key: 'lo', label: `Lower ${lv}`, ...unit }, { key: 'hi', label: `Upper ${lv}`, ...unit }, { key: 'how', label: 'Interval', fmt: 'text' }],
       rows: [
         { stat: 'I² (%)', est: pct(h.i2), lo: pct(h.i2_lower), hi: pct(h.i2_upper), how: 'Higgins–Thompson' },
@@ -552,7 +559,7 @@
     const lv = lvText(res.alpha);
     const s = m.log ? (SHORT[m.display] || m.display) : '';
     const tx = m.log ? Math.exp : (x) => x;
-    const gname = ctx.name('group') || 'Group', unit = like(unitOf(ctx));
+    const gname = ctx.name('group') || 'Group', unit = likeEff(ctx);
     ob.add(ctx.rt({
       columns: [{ key: 'level', label: gname, fmt: 'text' }, { key: 'k', label: 'k', fmt: 'int' }, { key: 'fe', label: m.log ? `${s} (fixed)` : 'Fixed', ...unit }, { key: 're', label: m.log ? `${s} (random)` : 'Random', ...unit },
         { key: 'lo', label: `Lower ${lv}`, ...unit }, { key: 'hi', label: `Upper ${lv}`, ...unit }, { key: 'p', label: 'Prob>|z|', fmt: 'p' }, { key: 'q', label: 'Q' }, { key: 'df', label: 'DF', fmt: 'int' },
@@ -574,7 +581,7 @@
     const lv = lvText(res.alpha);
     const cols = [{ key: 'label', label: 'Study', fmt: 'text' }];
     if (res.subgroups) cols.push({ key: 'group', label: ctx.name('group') || 'Group', fmt: 'text' });
-    cols.push(...[{ key: 'eff', label: m.effect }, { key: 'se', label: 'Std Error' }, { key: 'lower', label: `Lower ${lv}` }, { key: 'upper', label: `Upper ${lv}` }].map((c) => ({ ...c, ...like(unitOf(ctx)) })));
+    cols.push({ key: 'eff', label: m.effect, ...likeEff(ctx) }, { key: 'se', label: 'Std Error', ...apart(unitOf(ctx)) }, { key: 'lower', label: `Lower ${lv}`, ...likeEff(ctx) }, { key: 'upper', label: `Upper ${lv}`, ...likeEff(ctx) });
     if (m.log) cols.push({ key: 'ratio', label: m.display }, { key: 'ratio_lower', label: `${SHORT[m.display] || m.display} Lower ${lv}` }, { key: 'ratio_upper', label: `${SHORT[m.display] || m.display} Upper ${lv}` });
     cols.push({ key: 'wf', label: 'Weight % (fixed)', digits: 2 }, { key: 'wr', label: `Weight % (random, ${METHOD[res.method]})`, digits: 2 }, { key: 'p', label: 'Prob>|z|', fmt: 'p', hidden: true });
     ob.add(ctx.rt({ columns: cols, rows: res.studies.map((s) => ({ ...s, wf: pct(s.w_fe), wr: pct(s.w_re) })) }, { onRow: (row) => ctx.table.select([row.row]) }),
@@ -603,7 +610,9 @@
     if (o('egger', true)) {
       const e = b.egger;
       const eg = ctx.outline('Egger\'s Regression Test', { parent: ob, key: 'egger' });
-      eg.add(ctx.rt({ columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'est', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }, { key: 'lo', label: `Lower ${lv}` }, { key: 'hi', label: `Upper ${lv}` }],
+      const slope = (as) => ({ like: (row) => (row.term.startsWith('Slope') ? as.like : null) });      // (the slope is an effect; the intercept has no unit)
+      eg.add(ctx.rt({ columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'est', label: 'Estimate', ...slope(likeEff(ctx)) }, { key: 'se', label: 'Std Error', ...slope(apart(unitOf(ctx))) }, { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' },
+        { key: 'lo', label: `Lower ${lv}`, ...slope(likeEff(ctx)) }, { key: 'hi', label: `Upper ${lv}`, ...slope(likeEff(ctx)) }],
         rows: [{ term: 'Intercept (bias)', est: e.intercept, se: e.se, t: e.t, p: e.p, lo: e.lower, hi: e.upper }, { term: 'Slope (precision)', est: e.slope, se: e.slope_se, t: e.slope_t, p: e.slope_p, lo: e.slope_lower, hi: e.slope_upper }] }, { sortable: false }),
         ctx.kv([['DF', e.df, 'int'], ['Studies', b.k, 'int']]),
         ctx.note(`Ordinary least squares (statsmodels OLS) of the standardized effect, effect/SE, on the precision, 1/SE (Egger et al. 1997): an intercept away from zero is evidence of small-study effects (asymmetry). This is the classic test, metafor's regtest(model = "lm"); metafor's default regresses on the standard error in a random-effects meta-regression.`),
@@ -629,7 +638,7 @@
       const g = miniForest(ctx, res, r.rows, r.rows.map((x) => `without ${x.label}`), r.full.est, 'Leave-one-out estimates', info);
       ob.add(withCode(g, ctx.code(await plotCode(ctx, 'loo', info))));
     }
-    const unit = like(unitOf(ctx));
+    const unit = likeEff(ctx);
     const cols = [{ key: 'label', label: 'Study Left Out', fmt: 'text' }, { key: 'est', label: 'Estimate', ...unit }, { key: 'lower', label: `Lower ${lv}`, ...unit }, { key: 'upper', label: `Upper ${lv}`, ...unit }, { key: 'p', label: r.hksj ? 'Prob>|t|' : 'Prob>|z|', fmt: 'p' }, { key: 'tau2', label: 'τ²' }, { key: 'i2p', label: 'I² (%)' }, { key: 'q', label: 'Q', hidden: true }];
     if (m.log) cols.splice(4, 0, { key: 'ratio', label: m.display }, { key: 'ratio_lower', label: `${SHORT[m.display] || m.display} Lower ${lv}` }, { key: 'ratio_upper', label: `${SHORT[m.display] || m.display} Upper ${lv}` });
     ob.add(ctx.rt({ columns: cols, rows: r.rows.map((x) => ({ ...x, i2p: pct(x.i2) })) }, { onRow: (row) => ctx.table.select([row.row]) }),
@@ -648,9 +657,8 @@
     if (cum.by && !byCol) { ob.add(ctx.warn('The ordering column is no longer in the table: choose another (Order By…).')); return; }
     const r = await ctx.call('meta.cumulative', { ...baseArgs(ctx), order_by: byCol ? byCol.name : null, descending: !!cum.desc });
     if (r.error) { ob.add(ctx.warn(r.error)); return; }
-    const m = r.measure, unit = like(unitOf(ctx));
+    const m = r.measure, unit = likeEff(ctx);
     const lv = lvText(ctx.alpha);
-    if (like(byCol).like) for (const x of r.rows) x.value = SM.grid.cellText(byCol, byCol.values[x.row]) || '.';
     if (ctx.opt('cumPlot', true)) {
       const info = {};
       const g = miniForest(ctx, res, r.rows, r.rows.map((x) => `+ ${x.label}${byCol ? ` (${x.value ?? '.'})` : ''}`), r.rows[r.rows.length - 1].est, 'Cumulative estimates', info);
@@ -679,7 +687,9 @@
       ['Studies', r.k, 'int'], ['Coefficients', r.p, 'int'], [`Residual τ² (${METHOD[r.method]})`, r.tau2], ['Residual I² (%)', pct(r.i2)],
       ['R² (τ² explained, %)', pct(r.r2)], ['τ² without covariates', r.tau2_0],
     ], { caption: 'Summary of Fit' }));
-    ob.add(ctx.rt({ caption: 'Parameter Estimates', columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'est', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 'z', label: t ? 't Ratio' : 'z Ratio' }, { key: 'p', label: t ? 'Prob>|t|' : 'Prob>|z|', fmt: 'p' }, { key: 'lower', label: `Lower ${lv}` }, { key: 'upper', label: `Upper ${lv}` }], rows: r.terms }, { sortable: false }));
+    // of effects that are dates the intercept is one too, and what the covariates add is a length of time
+    const unit = unitOf(ctx), as = estimatesLike(unit), est = isDiff(ctx) ? as.se : as.estimate;
+    ob.add(ctx.rt({ caption: 'Parameter Estimates', columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'est', label: 'Estimate', ...est }, { key: 'se', label: 'Std Error', ...as.se }, { key: 'z', label: t ? 't Ratio' : 'z Ratio' }, { key: 'p', label: t ? 'Prob>|t|' : 'Prob>|z|', fmt: 'p' }, { key: 'lower', label: `Lower ${lv}`, ...est }, { key: 'upper', label: `Upper ${lv}`, ...est }], rows: r.terms }, { sortable: false }));
     const tests = [{ what: 'Residual heterogeneity (Q_E)', stat: r.qe, df: r.qe_df, p: r.qe_p }];
     if (r.qm) tests.unshift({ what: r.qm.test === 'F' ? `Moderators (F, ${r.qm.df} and ${r.qm.df_den} DF)` : 'Moderators (Q_M, Wald χ²)', stat: r.qm.stat, df: r.qm.df, p: r.qm.p });
     ob.add(ctx.rt({ caption: 'Tests', columns: [{ key: 'what', label: 'Test', fmt: 'text' }, { key: 'stat', label: 'Statistic' }, { key: 'df', label: 'DF', fmt: 'int' }, { key: 'p', label: 'p-Value', fmt: 'p' }], rows: tests }, { sortable: false }));
@@ -690,7 +700,8 @@
       plots.push(withCode(g, ctx.code(await plotCode(ctx, 'bubble', info, { covariates: covs.map((c) => c.name) }))));
     }
     if (plots.length) ob.add(ctx.row(...plots));
-    ob.add(ctx.note(`Weighted least squares (statsmodels WLS) of ${r.measure.effect.toLowerCase()} on the covariates, weights 1/(v + τ²) with τ² the residual between-study variance (${METHOD[r.method]}), ${t ? 'the scale estimated and t tests on k − p degrees of freedom (Knapp–Hartung)' : 'the scale fixed at 1 and z tests'}: the mixed-effects meta-regression of metafor's rma with mods. Nominal covariates are dummy coded against their first level. R² is the share of τ² the covariates explain.${r.n_dropped ? ` ${r.n_dropped} studies with a missing covariate are left out.` : ''} In the bubble plots each bubble's area is proportional to its weight; the other covariates sit at their means (or first levels).`),
+    const days = daysNote(covs);
+    ob.add(ctx.note(`Weighted least squares (statsmodels WLS) of ${r.measure.effect.toLowerCase()} on the covariates, weights 1/(v + τ²) with τ² the residual between-study variance (${METHOD[r.method]}), ${t ? 'the scale estimated and t tests on k − p degrees of freedom (Knapp–Hartung)' : 'the scale fixed at 1 and z tests'}: the mixed-effects meta-regression of metafor's rma with mods. Nominal covariates are dummy coded against their first level. R² is the share of τ² the covariates explain.${r.n_dropped ? ` ${r.n_dropped} studies with a missing covariate are left out.` : ''} In the bubble plots each bubble's area is proportional to its weight; the other covariates sit at their means (or first levels).${days ? ` ${days}` : ''}`),
       ctx.code(r.code));
   }
 
@@ -797,9 +808,9 @@
       if (r.error) { SM.ui.toast(r.error, { error: true }); return; }
       const m = r.measure;
       const lv = lvText(ctx.alpha);
-      const note = `saved from ${ctx.report.title}${ctx.byLabel ? ` ${ctx.byLabel}` : ''}`, shown = (values) => ({ notes: note, ...formatLike(unitOf(ctx), values) });
+      const note = `saved from ${ctx.report.title}${ctx.byLabel ? ` ${ctx.byLabel}` : ''}`, shown = (values) => ({ notes: note, ...(isDiff(ctx) ? formatApart : formatLike)(unitOf(ctx), values) });
       if (what === 'effect') ctx.saveColumn(m.effect, { rows: r.rows, values: r.eff }, shown(r.eff));
-      else if (what === 'se') ctx.saveColumn(`Std Error ${m.effect}`, { rows: r.rows, values: r.se }, shown(r.se));
+      else if (what === 'se') ctx.saveColumn(`Std Error ${m.effect}`, { rows: r.rows, values: r.se }, { notes: note, ...formatApart(unitOf(ctx), r.se) });
       else if (what === 'var') ctx.saveColumn(`Variance ${m.effect}`, { rows: r.rows, values: r.var }, { notes: note });
       else if (what === 'ci') { ctx.saveColumn(`Lower ${lv} ${m.effect}`, { rows: r.rows, values: r.lower }, shown(r.lower)); ctx.saveColumn(`Upper ${lv} ${m.effect}`, { rows: r.rows, values: r.upper }, shown(r.upper)); }
       else if (what === 'wfe') ctx.saveColumn('Weight % Fixed', { rows: r.rows, values: r.w_fe }, { notes: note });
@@ -840,7 +851,7 @@
       if (code) box.append(ctx.code(code));   // right under the plot, inside its sideways scroller
       fo.add(box);
       const wWhat = o('fShowRE', true) ? `the random-effects model (${METHOD[res.method]})` : 'the fixed-effect model';
-      fo.add(ctx.note(`Squares: the studies, their area proportional to their weight in ${wWhat}; lines: their ${lvText(res.alpha)} confidence intervals. Diamonds: the pooled estimates and their intervals${res.pi && o('fShowPI', true) && o('fShowRE', true) ? '; the red bar is the prediction interval' : ''}. The grey line is no effect (${fmt(res.measure.null)}). Click a square or drag over squares to select the studies' rows.`));
+      fo.add(ctx.note(`Squares: the studies, their area proportional to their weight in ${wWhat}; lines: their ${lvText(res.alpha)} confidence intervals. Diamonds: the pooled estimates and their intervals${res.pi && o('fShowPI', true) && o('fShowRE', true) ? '; the red bar is the prediction interval' : ''}.${res.measure.null == null ? '' : ` The grey line is no effect (${fmt(res.measure.null)}).`} Click a square or drag over squares to select the studies' rows.`));
     }
     if (o('summary', true)) summaryOutline(ctx, res, null);
     if (o('het', true)) heterogeneityOutline(ctx, res, null);

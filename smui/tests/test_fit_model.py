@@ -783,7 +783,7 @@ lvls = ['low', 'mid', 'high', 'top']
 t14 = table({'light': light.tolist(), 'fertilizer': fert.tolist(), 'score': [lvls[i] for i in yo_c]}, types={'score': 'ordinal'}, levels={'score': lvls})
 od = call('fitmodel.logistic', table=t14, y='score', effects=[['light'], ['fertilizer']])
 Xo = pd.DataFrame({'light': light, 'fA': (fert == 'A') * 1.0 - (fert == 'C'), 'fB': (fert == 'B') * 1.0 - (fert == 'C')})
-ro = OrderedModel(pd.Series(pd.Categorical([lvls[i] for i in yo_c], lvls, ordered=True)), Xo, distr='logit').fit(method='bfgs', disp=0, maxiter=2000)
+ro = OrderedModel(pd.Series(pd.Categorical([lvls[i] for i in yo_c], lvls, ordered=True)), Xo, distr='logit').fit(method='bfgs', disp=0, maxiter=2000, gtol=1e-8)
 oe = {x['term']: x for x in od['estimates']}
 check.near('ordinal logistic: JMP\'s light = -statsmodels\'', oe['light']['estimate'], -float(ro.params['light']), rel=1e-4)
 th = ro.model.transform_threshold_params(ro.params)
@@ -986,9 +986,9 @@ t19 = table({**{f'x{i}': Xr[:, i].tolist() for i in range(6)}, 'y': yg.tolist()}
 Eg = [[f'x{i}'] for i in range(6)]
 gr = call('fitmodel.penreg', table=t19, y='y', effects=Eg, method='ridge', n_grid=20)
 Z = (Xr - Xr.mean(0)) / Xr.std(0)
-lam = gr['model']['lambda']
+lam = gr['model']['lambda'] / yg.std()   # (λ is in the unit of Y, the fit is of Y over its standard deviation)
 bz = np.linalg.solve(Z.T @ Z / nr + lam * np.eye(6), Z.T @ (yg - yg.mean()) / nr)
-check.near('ridge: the closed-form solution on the scaled predictors', float(np.max(np.abs(arr([s['estimate'] for s in gr['scaled'][1:]]) - bz))), 0.0, abs_=2e-4)
+check.near('ridge: the closed-form solution on the scaled predictors and response', float(np.max(np.abs(arr([s['estimate'] for s in gr['scaled'][1:]]) - bz))), 0.0, abs_=2e-4)
 gl = call('fitmodel.penreg', table=t19, y='y', effects=Eg, method='lasso', n_grid=30)
 check('lasso: the path starts with every term out', gl['path']['nonzero'][0], 0)
 check('lasso: the chosen model minimises AICc', gl['chosen'], int(np.nanargmin(arr(gl['path']['aicc']))))
@@ -1067,7 +1067,7 @@ gr1 = call('fitmodel.penreg', table=t19, y='y', effects=Eg, method='lasso', n_gr
 ns, err = run_code(gr1['code'], pd.DataFrame({**{f'x{i}': Xr[:, i] for i in range(6)}, 'y': yg}), 'gr')
 check('Penalized Regression code runs', err, None)
 if not err:
-    check.near('its fit has the report\'s scaled estimate of x0', float(ns['fit'].params[1]), {e_['term']: e_['estimate'] for e_ in gr1['scaled']}['x0'], abs_=1e-3)
+    check.near('its fit has the report\'s scaled estimate of x0', float(ns['params'][1]), {e_['term']: e_['estimate'] for e_ in gr1['scaled']}['x0'], abs_=1e-3)
 
 # ---- rows: a subset, and every row (rows None) -----------------------------------------------------------------
 rs1 = call('fitmodel.ls', table=tid, y='yield', effects=E, rows=list(range(40)))
@@ -2164,7 +2164,9 @@ check.near('... from λ_max = max |z\'(y - ȳ)| / N, where every term is out', r
 check('... which it is', r1['path']['nonzero'][0], 0)
 r2 = gr(y='y', method='enet', enet_alpha=0.5, weight='w')
 l2_ = np.array(r2['path']['alpha'])
-d2 = max(float(np.max(np.abs(ElasticNet(alpha=l2_[l], l1_ratio=0.5, tol=1e-12, max_iter=100000).fit(Z1w, yg_n, sample_weight=wg).coef_ - path_coefs(r2)[:, l]))) for l in (0, 13, 26, 39))
+sy_ = yg_n.std()                                                     # the fits are of Y over its standard deviation, as glmnet's
+syw = np.sqrt(np.average((yg_n - np.average(yg_n, weights=wg)) ** 2, weights=wg))
+d2 = max(float(np.max(np.abs(ElasticNet(alpha=l2_[l] / syw, l1_ratio=0.5, tol=1e-12, max_iter=100000).fit(Z1w, yg_n / syw, sample_weight=wg).coef_ * syw - path_coefs(r2)[:, l]))) for l in (0, 13, 26, 39))
 check.near('elastic net with a Weight = scikit-learn ElasticNet(sample_weight)', d2, 0.0, abs_=1e-8)
 r3 = gr(y='yb', method='lasso')
 check('a two-level Y is binomial, the first level the target', (r3['model']['distribution'], r3['model']['target']), ('Binomial', 'yes'))
@@ -2187,14 +2189,15 @@ f6 = sm.GLM(yg_c, A1, family=sm.families.Poisson()).fit_regularized(method='elas
 check.near('Poisson lasso = statsmodels GLM fit_regularized (scikit-learn has no lasso for a Poisson Y)', maxdiff(scaled_est(r6), f6.params), 0.0, abs_=1e-6)
 r7 = gr(y='y', method='lasso', adaptive=True)
 b_ols = sm.OLS(yg_n, A1).fit().params[1:]
+b_u = b_ols / sy_                                                    # of Y over its standard deviation
 l7 = np.array(r7['path']['alpha'])
 check('Adaptive Lasso, its initial fit least squares (the notes say so)', (r7['model']['method'], any('maximum likelihood estimate' in n_ for n_ in r7['notes'])), ('Adaptive Lasso', True))
-d7 = max(float(np.max(np.abs(Lasso(alpha=l7[l], tol=1e-12, max_iter=100000).fit(Z1 * np.abs(b_ols), yg_n).coef_ * np.abs(b_ols) - path_coefs(r7)[:, l]))) for l in (5, 20, 35))
+d7 = max(float(np.max(np.abs(Lasso(alpha=l7[l], tol=1e-12, max_iter=100000).fit(Z1 * np.abs(b_u), yg_n).coef_ * np.abs(b_u) - path_coefs(r7)[:, l]))) for l in (5, 20, 35))
 check.near('... = scikit-learn Lasso on the columns times |b|, the estimates times |b| again (the adaptive lasso\'s identity)', d7, 0.0, abs_=1e-8)
-check.near('... its path starts at max |z_j\'(y - ȳ)| |b_j| / N', l7[0], float(np.max(np.abs(Z1.T @ (yg_n - yg_n.mean())) * np.abs(b_ols))) / ng, rel=1e-10)
+check.near('... its path starts at max |z_j\'(y - ȳ)| |b_j| / N, b_j in standard deviations of Y', l7[0], float(np.max(np.abs(Z1.T @ (yg_n - yg_n.mean())) * np.abs(b_u))) / ng, rel=1e-10)
 r8 = gr(y='y', method='enet', enet_alpha=0.7, adaptive=True)
-f8 = sm.OLS(yg_n, A1).fit_regularized(method='elastic_net', alpha=np.r_[0, r8['path']['alpha'][r8['chosen']] / np.abs(b_ols)], L1_wt=0.7, maxiter=2000)
-check.near('Adaptive Elastic Net = statsmodels fit_regularized with each term\'s penalty (both parts) divided by |b|', maxdiff(scaled_est(r8), f8.params), 0.0, abs_=1e-6)
+f8 = sm.OLS(yg_n / sy_, A1).fit_regularized(method='elastic_net', alpha=np.r_[0, r8['path']['alpha'][r8['chosen']] / sy_ / np.abs(b_u)], L1_wt=0.7, maxiter=2000)
+check.near('Adaptive Elastic Net = statsmodels fit_regularized with each term\'s penalty (both parts) divided by |b|', maxdiff(scaled_est(r8), f8.params * sy_), 0.0, abs_=1e-6)
 r8b = gr(y='yb', method='lasso', adaptive=True)
 b_glm = sm.GLM(yb01, A1, family=sm.families.Binomial()).fit().params[1:]
 check.near('Adaptive Lasso (binomial): the initial fit is the logistic MLE', r8b['path']['alpha'][0], float(np.max(np.abs(Z1.T @ (yb01 - yb01.mean())) * np.abs(b_glm))) / ng, rel=1e-6)
@@ -2203,7 +2206,7 @@ ys_ = Xs_[:, 0] + gr_rng.normal(size=8)
 ts_ = table({**{f's{i}': Xs_[:, i].tolist() for i in range(10)}, 'y': ys_.tolist()})
 ra_ = call('fitmodel.penreg', table=ts_, y='y', effects=[[f's{i}'] for i in range(10)], method='lasso', adaptive=True)
 Zs_ = (Xs_ - Xs_.mean(0)) / Xs_.std(0)
-b_rdg = np.linalg.solve(Zs_.T @ Zs_ / 8 + 0.01 * np.eye(10), Zs_.T @ (ys_ - ys_.mean()) / 8)
+b_rdg = np.linalg.solve(Zs_.T @ Zs_ / 8 + 0.01 * np.eye(10), Zs_.T @ (ys_ - ys_.mean()) / 8) / ys_.std()
 check('Adaptive with more terms than rows: the initial fit is ridge (λ = 0.01), and the notes say so', any('ridge estimate' in n_ for n_ in ra_['notes']), True)
 check.near('... its weights 1/|b| of that ridge fit start the path', ra_['path']['alpha'][0], float(np.max(np.abs(Zs_.T @ (ys_ - ys_.mean())) * np.abs(b_rdg))) / 8, rel=1e-9)
 
@@ -2410,7 +2413,7 @@ for label, kw in [('KFold lasso (normal)', dict(y='y', criterion='kfold', folds=
     if err:
         print(rr_['code'])
         continue
-    got_ = ns['b'] if 'b' in ns and kw.get('method') in ('forward', 'pruned') else np.asarray(ns['fit'].params)
+    got_ = ns['b'] if 'b' in ns and kw.get('method') in ('forward', 'pruned') else np.asarray(ns['params'] if kw['y'] == 'y' else ns['fit'].params)
     check.near(f'... its fit has the report\'s scaled estimates: {label}', maxdiff(scaled_est(rr_), got_), 0.0, abs_=1e-4)
     if 'curve' in ns:
         check.near(f'... its curve is the report\'s: {label}', maxdiff(rr_['path']['curve'], ns['curve']) / max(1.0, float(np.max(np.abs(ns['curve'])))), 0.0, abs_=1e-5)
@@ -2456,7 +2459,7 @@ ns, err = run_code(rk_['code'], gdf_k, 'grk')
 check('  its code runs', err, None)
 if not err:
     check.near('  and its curve (the mean of the folds\' Scaled -LogLikelihood) is the report\'s', maxdiff(rk_['path']['curve'], ns['curve']) / max(1.0, float(np.max(np.abs(ns['curve'])))), 0.0, abs_=1e-5)
-    check.near('  its fit has the report\'s scaled estimates', maxdiff(scaled_est(rk_), np.asarray(ns['fit'].params)), 0.0, abs_=1e-4)
+    check.near('  its fit has the report\'s scaled estimates', maxdiff(scaled_est(rk_), np.asarray(ns['params'])), 0.0, abs_=1e-4)
 # the folds by hand: Maximum Likelihood by KFold of the column is least squares on the other folds, and its curve (one point) the mean
 # of each held-out fold's -LogLikelihood per row, the variance each fit's SSE/N
 rkm = call('fitmodel.penreg', table=tgk, y='y', effects=Eg6, method='mle', criterion='validation', validation='fold')
@@ -3119,9 +3122,9 @@ for label_, kw_, ref_ in (('binary', dict(y='yb', target='yes'), 'binary'), ('mu
         pp_ = rr_.predict(Xw_)
         want_p = np.column_stack([pp_[:, 1:], pp_[:, :1]])
     else:
-        rr_ = OrderedModel(pd.Series(pd.Categorical(yo_[fit_l], ['lo', 'mid', 'hi'], ordered=True)), Xf_[:, 1:], distr='logit').fit(method='bfgs', disp=0, maxiter=2000)
+        rr_ = OrderedModel(pd.Series(pd.Categorical(yo_[fit_l], ['lo', 'mid', 'hi'], ordered=True)), Xf_[:, 1:], distr='logit').fit(method='bfgs', disp=0, maxiter=2000, gtol=1e-8)
         want_p = np.asarray(rr_.model.predict(rr_.params, exog=Xw_[:, 1:]))
-    check.near(f'{label_} logistic: every row\'s probabilities = statsmodels\'', maxdiff(P_.ravel(), want_p.ravel()), 0.0, abs_=2e-5 if ref_ == 'ord' else 1e-6)
+    check.near(f'{label_} logistic: every row\'s probabilities = statsmodels\'', maxdiff(P_.ravel(), want_p.ravel()), 0.0, abs_=1e-6)
     if NODE:
         F_ = sv['formulas']
         got_ = saved_formulas(cols_s, F_)

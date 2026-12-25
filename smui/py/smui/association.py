@@ -40,7 +40,7 @@ import numpy as np
 
 from . import data
 from .registry import api
-from .util import source_block
+from .util import is_date, is_time, level_fn, level_lines, level_text, source_block
 
 BASE = '#2f6690'   # the points' colour, light theme
 ALGORITHMS = {'apriori': 'Apriori', 'fpgrowth': 'FP-growth'}
@@ -335,17 +335,26 @@ def _frame(table, items, id_col, freq, rows):
     import pandas as pd
     idx = np.arange(data.TABLES[table]['n']) if rows is None else np.asarray(rows, dtype=int)
     cols = list(dict.fromkeys([*items, *([id_col] if id_col else []), *([freq] if freq else [])]))
-    return pd.DataFrame({c: list(data.raw(table, c, idx)) for c in cols}, index=idx)
+    frame = {c: list(data.raw(table, c, idx)) for c in cols}
+    for c in _dated(table, [*items, id_col]):   # dates and times as the page shows them
+        frame[c] = [level_text(table, c, v) if math.isfinite(v) else None for v in frame[c]]
+    return pd.DataFrame(frame, index=idx)
+
+
+def _dated(table, names):
+    """Those of the columns that hold dates or times of day."""
+    return [c for c in dict.fromkeys(names) if c and (is_date(table, c) or is_time(table, c))]
 
 
 def _labels(table, items):
     """The Value Labels of the Item columns, keyed by the value as label()
-    writes it: {column: {value: label}}, only the columns that have some."""
+    writes it (a date or a time as the page shows it): {column: {value:
+    label}}, only the columns that have some."""
     out = {}
     for c in items:
-        vl = data.value_labels(table, c) if hasattr(data, 'value_labels') else {}
+        vl, dated = data.value_labels(table, c), _dated(table, [c])
         if vl:
-            out[c] = {label(v): lab for v, lab in vl.items() if label(v) is not None}
+            out[c] = {(level_text(table, c, v) if dated else label(v)): lab for v, lab in vl.items() if label(v) is not None}
     return out
 
 
@@ -401,6 +410,9 @@ def _code_head(table, table_name, items, id_col, freq, rows, where, extra_import
          '# the table, as File > Export CSV writes it (an empty field is missing); the item and ID columns as text',
          f'df = pd.read_csv({_py(table_name + ".csv")}, dtype={_py(dtypes)}, keep_default_na=False, na_values=[""])']
     L += _keep_lines(table, rows, where)
+    dated = _dated(table, [*items, id_col])
+    L += level_lines(table, dated)
+    L += [f'df[{_py(c)}] = df[{_py(c)}].map({level_fn(table, c)}, na_action="ignore")   # as the page shows them' for c in dated]
     return L
 
 

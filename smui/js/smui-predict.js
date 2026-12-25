@@ -65,7 +65,7 @@
   'use strict';
   const SM = root.SM || (root.SM = {});
   const { el, fmt } = SM.util;
-  const { withCode, like, axesIn } = SM.report;
+  const { withCode, apart, axesIn } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const SETS = ['Training', 'Validation', 'Test'];
   const CV = 'Crossvalidation';
@@ -138,12 +138,12 @@
   const fRef = (name) => (REF_OK.test(String(name)) ? `:${name}` : `:"${esc(name)}"`);
   const fStr = (s) => `"${esc(s)}"`;
   const fNum = (x) => (typeof x === 'number' && Number.isFinite(x) ? (x < 0 ? `(${x})` : String(x)) : '.');
-  const fVal = (v) => (typeof v === 'number' ? fNum(v) : fStr(v));
+  const fVal = (v, c = null) => (typeof v !== 'number' ? fStr(v) : c && Number.isFinite(v) && (SM.util.isDate(c.format) || SM.util.isTime(c.format)) ? SM.formula.literal(c, v) : fNum(v));    // (c: the column it is a value of)
   /* The rows of the report's By group in formula text (:by == value & ...), or null without By groups,
      as models.where_condition writes it; a formula of the group is missing for the other rows. */
   function groupCondition(ctx) {
     const where = ctx.where || [];
-    return where.length ? where.map((w) => `${fRef(w.column)} == ${fVal(w.value)}`).join(' & ') : null;
+    return where.length ? where.map((w) => `${fRef(w.column)} == ${fVal(w.value, ctx.table.col(w.column))}`).join(' & ') : null;
   }
   const inGroup = (ctx, expr) => { const c = groupCondition(ctx); return c ? `If(${c}, ${expr}, .)` : expr; };
 
@@ -168,8 +168,8 @@
   const unitsOf = (ctx, fit) => (fit && fit.kind === 'continuous' && ctx.table ? (fit.y && ctx.table.col(fit.y)) || ctx.role('y') : null);
   // col, where a measure (its key, or set|key) is in the response's own units; else null.
   const unitIf = (col, key) => (/(?:^|\|)(?:rase|mad|me|medae)$/.test(key) ? col : null);
-  // The measures' columns, these of them written as the values of the response are: as times of day.
-  const inUnits = (col, columns) => columns.map((c) => ({ ...c, ...like(unitIf(col, c.key)) }));
+  // The measures' columns, these of them written as differences between values of the response are: as times of day, or as days.
+  const inUnits = (col, columns) => columns.map((c) => ({ ...c, ...apart(unitIf(col, c.key)) }));
 
   /* The Measures of Fit of predictive.report(): a row per set; Naive Model
      (red triangle, beyond JMP) adds those of the training mean or shares. */
@@ -572,7 +572,8 @@
     if (idx.some((i) => i == null)) return null;
     const und = pm.decisions.length > pm.levels.length;
     const cols = [...idx, ...(und ? [pm.levels.length] : [])];
-    return { decisions: [...values.map(String), ...(und ? [pm.decisions[pm.levels.length]] : [])], matrix: idx.map((i) => cols.map((j) => pm.matrix[i][j])), undecided: und };
+    const named = (v) => (SM.util.isTimely(yCol.format) ? SM.grid.cellText(yCol, v) : String(v));
+    return { decisions: [...values.map(named), ...(und ? [pm.decisions[pm.levels.length]] : [])], matrix: idx.map((i) => cols.map((j) => pm.matrix[i][j])), undecided: und };
   }
 
   /* What a threshold report needs of its data for one target level: each
@@ -759,7 +760,7 @@
       if (!cols) return;
       const name = cols[0];
       const p = S.rate != null ? `(${fRef(name)} * ${S.A}) / (${fRef(name)} * ${S.A} + (1 - ${fRef(name)}) * ${S.B})` : fRef(name);
-      const expr = inGroup(ctx, `If(${p} >= ${fNum(cut)}, ${fVal(values[lv])}, ${fVal(values[o])})`);
+      const expr = inGroup(ctx, `If(${p} >= ${fNum(cut)}, ${fVal(values[lv], yCol)}, ${fVal(values[o], yCol)})`);
       try {
         ctx.saveFormula(`Called ${yName}${multi ? ` ${labelOfModel(m)}` : ''}${ctx.byLabel ? ` ${ctx.byLabel}` : ''} (${name} ≥ ${fmt(cut, { sig: 6 })})`, expr, {
           modelingType: yCol && yCol.modelingType === 'ordinal' ? 'ordinal' : 'nominal', valueOrder: values.slice(),
@@ -1034,8 +1035,8 @@
       if (!cols) return;
       const name = cols[0];
       const pr = S.rate != null ? `(${fRef(name)} * ${S.A}) / (${fRef(name)} * ${S.A} + (1 - ${fRef(name)}) * ${S.B})` : fRef(name);
-      const arms = r.labels.map((lab, j) => { const v = r.values[j]; const tq = q.thresholds[lab]; return v == null ? null : `${fVal(v)}, ${fNum(tq == null ? 2 : tq)}`; }).filter(Boolean);
-      const expr = inGroup(ctx, `If(${pr} >= Match(${fRef(gcol.name)}, ${arms.join(', ')}, ${fNum(cut)}), ${fVal(values[lv])}, ${fVal(values[o])})`);
+      const arms = r.labels.map((lab, j) => { const v = r.values[j]; const tq = q.thresholds[lab]; return v == null ? null : `${fVal(v, gcol)}, ${fNum(tq == null ? 2 : tq)}`; }).filter(Boolean);
+      const expr = inGroup(ctx, `If(${pr} >= Match(${fRef(gcol.name)}, ${arms.join(', ')}, ${fNum(cut)}), ${fVal(values[lv], ctx.role('y'))}, ${fVal(values[o], ctx.role('y'))})`);
       try {
         ctx.saveFormula(`Decision ${ctx.name('y') || 'Y'} by ${gcol.name}${named ? ` ${labelOf(m)}` : ''}${ctx.byLabel ? ` ${ctx.byLabel}` : ''}`, expr, { modelingType: 'nominal', valueOrder: values.slice(),
           notes: `${levels[lv]} when ${name} is at least the threshold of the row's ${gcol.name} (${r.labels.map((lab) => `${lab} ${q.thresholds[lab] == null ? 'none' : fmt(q.thresholds[lab], { sig: 6 })}`).join(', ')}; others ${fmt(cut, { sig: 6 })}), else ${levels[o]}${ctx.byLabel ? `, for the rows of ${ctx.byLabel} (the other rows missing)` : ''}: Group Metrics of ${ctx.report.title}${ctx.byLabel ? ` ${ctx.byLabel}` : ''}` });
@@ -1073,9 +1074,9 @@
       });
       ctx.saveFormula(`Expected Profit${suffix}`, inGroup(ctx, `Max(${made.map(fRef).join(', ')})`), { notes: `the largest of the Profit[] columns: the expected profit of the most profitable decision, by ${from}` });
       const arms = [];
-      for (let j = 0; j < made.length - 1; j++) arms.push(`${made.slice(j + 1).map((q) => `${fRef(made[j])} >= ${fRef(q)}`).join(' & ')}, ${fVal(j < values.length ? values[j] : profit.decisions[j])}`);
+      for (let j = 0; j < made.length - 1; j++) arms.push(`${made.slice(j + 1).map((q) => `${fRef(made[j])} >= ${fRef(q)}`).join(' & ')}, ${fVal(j < values.length ? values[j] : profit.decisions[j], yCol)}`);
       const lastD = profit.decisions.length - 1;
-      const expr = inGroup(ctx, `If(${arms.join(', ')}, ${fVal(lastD < values.length ? values[lastD] : profit.decisions[lastD])})`);
+      const expr = inGroup(ctx, `If(${arms.join(', ')}, ${fVal(lastD < values.length ? values[lastD] : profit.decisions[lastD], yCol)})`);
       ctx.saveFormula(`Most Profitable ${yCol.name}${suffix}`, expr, { modelingType: 'nominal', notes: `the decision with the largest expected profit (of equal ones the first), by ${from}` });
     } catch (e) { SM.ui.toast(e.message || String(e), { error: true }); }
   }

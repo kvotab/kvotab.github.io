@@ -46,6 +46,9 @@
   /* ---- shared pieces --------------------------------------------------------------- */
   const cellText = (c, v) => (isMissing(v) ? (c && c.isNumeric ? '.' : '') : SM.grid.cellText(c, v));
   const isTimeCol = (c) => !!(c && c.isNumeric && SM.util.isTime(c.format));
+  const isDateCol = (c) => !!(c && c.isNumeric && SM.util.isDate(c.format));
+  // a value of a column as text with all its digits: a time as 08:30:00 and a date as 2024-03-01 (as the CSV files have them), a number as Char( ) writes it
+  const allText = (c, v) => (!c.isNumeric ? v : isTimeCol(c) ? SM.util.timeText(v) : isDateCol(c) ? SM.util.dateText(v, c.format.kind) : SM.formula ? SM.formula.charOf(v) : String(v));
   // the value itself, not its value label (what is typed and stored); a time with the seconds its column leaves out
   const rawText = (c, v) => (isMissing(v) ? (c && c.isNumeric ? '.' : '') : isTimeCol(c) ? SM.grid.editText(c, v) : SM.grid.valueText(c, v));
   const refOf = (name) => (SM.formula ? SM.formula.refText(name) : `:"${name}"`);
@@ -91,13 +94,19 @@
     return nt;
   }
 
-  // the statistics of a column of times that are times (a variance and a CV are not)
-  const TIME_STATS = new Set(['Mean', 'Min', 'Max', 'Median', 'Quantiles', 'Mode', 'Sum', 'Std Dev', 'Std Err', 'Range', 'Interquartile Range', 'Geometric Mean']);
+  /* What the statistics of a column of times or of dates are. Places are
+     times and dates themselves; lengths are times, or lengths of time between
+     dates; sums are times, but of dates nothing (nor are a variance and a CV
+     of either). statLike gives a report's column that holds them its format. */
+  const PLACES = new Set(['Mean', 'Min', 'Max', 'Median', 'Quantiles', 'Mode']), LENGTHS = new Set(['Std Dev', 'Std Err', 'Range', 'Interquartile Range']), SUMS = new Set(['Sum', 'Geometric Mean']);
+  const statLike = (c, stat) => (!c ? {} : PLACES.has(stat) ? SM.report.like(c) : LENGTHS.has(stat) ? SM.report.apart(c) : SUMS.has(stat) ? SM.report.summed(c) : {});
 
   /* The engine's columns as a new table. A column that names a source keeps
-     that column's modeling type, value order and format; one whose values
-     come from several columns (values: Stack, Transpose) is of times when
-     all of those are. */
+     that column's modeling type, value order and format; a statistic of
+     dates or times is shown as what it is, a length of time between dates in
+     its unit, with that in the column's name; one whose values come from
+     several columns (values: Stack, Transpose) is of times when all of those
+     are, and of dates likewise. */
   function fromBackend(res, { name, sources = [], source = '', notes = '', values: several = [] }) {
     const columns = res.columns.map((c) => {
       const numeric = c.dataType === 'numeric';
@@ -105,13 +114,11 @@
       const spec = { name: c.name, dataType: c.dataType, values };
       const from = c.side === 'right' ? sources[1] : sources[0];
       const src = c.source && from ? from.col(c.source) : null;
-      if (src && src.dataType === c.dataType) {
-        if (c.role === 'stat') { if (src.format && /date/.test(src.format.kind || '')) spec.format = { ...src.format }; }
-        else Object.assign(spec, specOf(src, values), { name: c.name, formula: null, role: null });
-      }
-      const of = c.role === 'stat' && numeric && TIME_STATS.has(c.stat) && from ? from.col(c.column) : null;
-      if (isTimeCol(of)) spec.format = SM.util.timeFormat(values, of.format);
-      if ((c.role === 'data' || c.role === 'value') && numeric && several.some(isTimeCol)) spec.format = several.every(isTimeCol) ? SM.util.timeFormat(values) : null;
+      if (src && src.dataType === c.dataType && c.role !== 'stat') Object.assign(spec, specOf(src, values), { name: c.name, formula: null, role: null });
+      const of = c.role === 'stat' && numeric && from ? from.col(c.column) : null;
+      if (of && (PLACES.has(c.stat) || (SUMS.has(c.stat) && isTimeCol(of)))) Object.assign(spec, SM.report.formatLike(of, values));
+      if (of && LENGTHS.has(c.stat)) Object.assign(spec, SM.report.columnApart(of, c.name, values));
+      if ((c.role === 'data' || c.role === 'value') && numeric && several.some((x) => isTimeCol(x) || isDateCol(x))) spec.format = several.every(isTimeCol) ? SM.util.timeFormat(values) : several.every(isDateCol) ? SM.util.dateFormat(values) : null;
       if (c.levels && !numeric) { spec.valueOrder = c.levels.map(String); spec.modelingType = spec.modelingType && spec.modelingType !== 'continuous' ? spec.modelingType : (c.modelingType || 'nominal'); }
       if (c.modelingType && !spec.modelingType) spec.modelingType = c.modelingType;
       if (c.format && !spec.format) spec.format = c.format;
@@ -188,13 +195,14 @@
     ['Quantiles', 'The quantiles at the percents in Quantiles (%), JMP\'s definition: a column for each percent.'],
     ['N Missing', 'The number of rows where the column is missing.'],
     ['N Categories', 'The number of distinct values.'],
-    ['% of Total', 'The group\'s share of the column\'s sum over the whole table (for a character column, of its count), in percent.'],
+    ['% of Total', 'The group\'s share of the column\'s sum over the whole table (for a character column and one of dates, of its count), in percent.'],
     ['CV', 'The coefficient of variation: 100 × Std Dev / Mean.'],
     ['Std Err', 'The standard error of the mean: Std Dev / √N.'],
     ['Variance', 'The standard deviation squared.'],
     ['Geometric Mean', 'The exponential of the mean log; missing unless every value is positive.'],
     ['Interquartile Range', 'The third quartile minus the first.'],
     ['Mode', 'The most common value (of values tied, the smallest, or the first in alphabetical order); Weight and Freq do not count here.'],
+    ['Of a column of dates', 'The Mean, Min, Max, Median, Quantiles and Mode are dates. The Std Dev, Std Err, Range and Interquartile Range are lengths of time: in days, or in hours, minutes or seconds when the column\'s dates and times lie within a few days, as the new column\'s name says.'],
   ];
 
   function statsPicker(defaults, title = 'Statistics') {
@@ -442,7 +450,7 @@
     cast(t, {
       id: 'stack', title: 'Stack', info: 'cmd:stack',
       lead: 'Columns into rows: a Label column with the column names and a Data column with their values, one row per value; the other columns are repeated.',
-      roles: [{ key: 'cols', label: 'Stack Columns', min: 1, hint: 'required', help: 'The columns whose values go into one column, a row for each value. When they are all numeric the Data column is numeric; otherwise it is text.' }, { key: 'keep', label: 'Keep Columns', hint: 'with Select only', help: 'With Non-stacked columns set to Select: the other columns to repeat on every row of the new table.' }],
+      roles: [{ key: 'cols', label: 'Stack Columns', min: 1, hint: 'required', help: 'The columns whose values go into one column, a row for each value. When they are all numeric the Data column is numeric (of dates or of times when all of them are); otherwise it is text, a date as 2024-03-01 and a time as 08:30:00.' }, { key: 'keep', label: 'Keep Columns', hint: 'with Select only', help: 'With Non-stacked columns set to Select: the other columns to repeat on every row of the new table.' }],
       options: [
         { key: 'data', label: 'Stacked Data Column', type: 'text', value: 'Data', size: 10, help: 'The name of the new column of values (default Data).' },
         { key: 'label', label: 'Source Label Column', type: 'text', value: 'Label', size: 10, help: 'The name of the new column that says which column each value came from (default Label); it is nominal, its levels in the order of the Stack Columns.' },
@@ -498,7 +506,7 @@
     cast(t, {
       id: 'transpose', title: 'Transpose', info: 'cmd:transpose',
       lead: 'Columns become rows and rows columns. The Label column\'s values name the new columns (otherwise Row 1, Row 2, …); By transposes each level separately.',
-      roles: [{ key: 'cols', label: 'Transpose Columns', min: 1, hint: 'required', help: 'The columns that become rows: a row for each, named in the Label column, holding its value in each source row. When some are numeric and some text, every value is text.' }, { key: 'label', label: 'Label', max: 1, hint: 'optional', help: 'A column whose values name the new columns (a repeated name gets 2, 3, …); without it they are Row 1, Row 2, ….' }, { key: 'by', label: 'By', hint: 'optional', help: 'Transposes the rows of each level separately: the new table starts with the By columns, the rows of each level one after another.' }],
+      roles: [{ key: 'cols', label: 'Transpose Columns', min: 1, hint: 'required', help: 'The columns that become rows: a row for each, named in the Label column, holding its value in each source row. When some are numeric and some text, every value is text, a date as 2024-03-01 and a time as 08:30:00.' }, { key: 'label', label: 'Label', max: 1, hint: 'optional', help: 'A column whose values name the new columns (a repeated name gets 2, 3, …); without it they are Row 1, Row 2, ….' }, { key: 'by', label: 'By', hint: 'optional', help: 'Transposes the rows of each level separately: the new table starts with the By columns, the rows of each level one after another.' }],
       options: [
         { key: 'selected', label: `Transpose selected rows only (${nsel})`, type: 'check', value: false, help: 'Only the selected rows become columns (with none selected, every row); off (the default), every row.' },
         { key: 'labelName', label: 'Label column name', type: 'text', value: 'Label', size: 10, help: 'The name of the new column that holds the transposed columns\' names (default Label).' },
@@ -551,7 +559,7 @@
     for (const x of list) for (const c of x.columns) {
       if (!meta.has(c.name)) { names.push(c.name); meta.set(c.name, c); numeric.set(c.name, c.isNumeric); } else if (!c.isNumeric) numeric.set(c.name, false);
     }
-    const asText = (c, v) => (isMissing(v) ? null : isTimeCol(c) ? SM.util.timeText(v) : c.isNumeric ? (SM.formula ? SM.formula.charOf(v) : String(v)) : v);
+    const asText = (c, v) => (isMissing(v) ? null : allText(c, v));
     const valuesOf = (x, nm) => {
       const c = x.columns.find((y) => y.name === nm);
       if (!c) return new Array(x.nrows).fill(numeric.get(nm) ? NaN : null);
@@ -565,7 +573,11 @@
       const add = list.slice(1);
       const total = add.reduce((a, x) => a + x.nrows, 0);
       for (const nm of names) if (!first.columns.some((c) => c.name === nm)) { const m = meta.get(nm); first.addColumn({ ...specOf(m, []), formula: null, dataType: numeric.get(nm) ? 'numeric' : 'character', modelingType: numeric.get(nm) ? m.modelingType : (m.modelingType === 'continuous' ? 'nominal' : m.modelingType) }); }
-      for (const c of first.columns) if (c.isNumeric && numeric.get(c.name) === false) first.setType(c.id, { dataType: 'character' });
+      for (const c of first.columns) {
+        if (!c.isNumeric || numeric.get(c.name) !== false) continue;
+        const was = { isNumeric: true, format: c.format };
+        first.setType(c.id, { dataType: 'character', asText: (v) => allText(was, v) });
+      }
       if (source && !first.columns.some((c) => c.name === 'Source Table')) first.addColumn({ name: 'Source Table', dataType: 'character', values: new Array(n0).fill(first.name) });
       first.addRows(total);
       let at = n0;
@@ -588,7 +600,9 @@
       let values = [];
       for (const x of list) values = values.concat(valuesOf(x, nm));
       const num = numeric.get(nm);
-      return { ...specOf(m, values), formula: null, dataType: num ? 'numeric' : 'character', modelingType: num ? m.modelingType : (m.modelingType === 'continuous' ? 'nominal' : m.modelingType), valueOrder: num === m.isNumeric ? (m.valueOrder ? m.valueOrder.slice() : null) : null };
+      // numbers that become texts: their missing value codes and labelled values too
+      const texts = num === m.isNumeric ? {} : { format: null, specLimits: null, profitMatrix: null, missingCodes: m.missingCodes && m.missingCodes.map((v) => allText(m, v)), valueLabels: SM.table.labelPairs(m).map(([v, s]) => [allText(m, v), s]) };
+      return { ...specOf(m, values), ...texts, formula: null, dataType: num ? 'numeric' : 'character', modelingType: num ? m.modelingType : (m.modelingType === 'continuous' ? 'nominal' : m.modelingType), valueOrder: num === m.isNumeric ? (m.valueOrder ? m.valueOrder.slice() : null) : null };
     });
     if (source) columns.push({ name: 'Source Table', dataType: 'character', values: list.flatMap((x) => new Array(x.nrows).fill(x.name)), valueOrder: list.map((x) => x.name) });
     const nt = new SM.Table({ name: name || uniqueTable('Concatenated'), columns, source: `Tables > Concatenate of ${list.map((x) => x.name).join(', ')}` });
@@ -780,7 +794,6 @@
      only; clock: columns of dates or of times of day; spec: the new column's
      modeling type and value order. */
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const isDateCol = (c) => !!(c && c.isNumeric && c.format && /date/.test(c.format.kind || ''));
   const plus = (x) => (x < 0 ? `- ${numLit(-x)}` : `+ ${numLit(x)}`);
   const TRANSFORMS = [
     { group: 'Transform', label: 'Log', name: 'Log', num: true, f: (x) => `Log(${x})` },
@@ -1160,7 +1173,7 @@
       const parts = [];
       for (const it of items) {
         const nv = map.get(it.old);
-        const same = it.old === MISS ? isMissing(nv) : (numeric ? nv === it.old : String(nv) === (isTimeCol(c) ? SM.util.timeText(it.old) : c.isNumeric ? SM.formula.charOf(it.old) : it.old));
+        const same = it.old === MISS ? isMissing(nv) : (numeric ? nv === it.old : String(nv) === allText(c, it.old));
         if (same) continue;
         parts.push(it.old === MISS ? '.' : SM.formula.literal(c, it.old), lit(nv));
       }
@@ -1221,14 +1234,14 @@
         { key: 'col', label: 'Column', type: 'select', value: pre.id, choices: nums.map((c) => [c.id, c.name]), help: 'The numeric column to cut into bins; the new column goes right after it.' },
         { key: 'method', label: 'Bins', type: 'select', value: 'width', choices: [['width', 'Equal width'], ['quantile', 'Quantiles (equal counts)'], ['custom', 'Custom cut points']], help: '**Equal width** (the default): bins of one width; **Quantiles (equal counts)**: cut at the column\'s quantiles (JMP\'s definition), so that each bin holds about as many rows; **Custom cut points**: cut at the values you list.' },
         { key: 'k', label: 'Number of bins', type: 'number', value: 5, help: 'With Equal width and no Bin width, about how many bins (the width is rounded); with Quantiles, how many (fewer when quantiles tie). Default 5.' },
-        { key: 'width', label: 'Bin width (equal width; empty: rounded automatically)', type: 'number', column: (x) => t.col(x.col), value: null, help: 'With Equal width: the width of every bin, in the column\'s units (00:30 for half an hour in a column of times); empty lets the Number of bins choose a round width.' },
+        { key: 'width', label: 'Bin width (equal width; empty: rounded automatically)', type: 'number', column: (x) => t.col(x.col), apart: 'step', value: null, help: 'With Equal width: the width of every bin, in the column\'s units (00:30 for half an hour in a column of times; 7 days, 6 h, 1 month or 1 year in one of dates); empty lets the Number of bins choose a round width.' },
         { key: 'start', label: 'First cut point (equal width; optional)', type: 'number', column: (x) => t.col(x.col), value: null, help: 'With Equal width: where the bins start, their first boundary; values below it make a first bin of their own. Empty: the whole multiple of the width at or below the smallest value.' },
-        { key: 'cuts', label: 'Cut points (custom), e.g. 150, 160, 170', value: '', help: 'With Custom cut points: the boundaries between the bins, separated by commas; a value equal to a cut point goes into the bin above it. Cut points outside the column\'s range are dropped.' },
+        { key: 'cuts', label: 'Cut points (custom), e.g. 150, 160, 170', value: '', help: 'With Custom cut points: the boundaries between the bins, separated by commas (2024-04-01, 2024-07-01 in a column of dates; 08:30, 12:00 in one of times); a value equal to a cut point goes into the bin above it. Cut points outside the column\'s range are dropped.' },
         { key: 'style', label: 'Labels', type: 'select', value: 'range', choices: [['range', 'Range: 150 - 160'], ['interval', 'Interval: [150, 160)'], ['lower', 'Lower limit: 150'], ['mid', 'Midpoint: 155']], help: 'How the bins are named: by **Range** (the default), **Interval** (the last bin closed, with ]), **Lower limit** or **Midpoint**. The first bin starts at the smallest value and the last ends at the largest.' },
         { key: 'formula', label: 'As a formula column', type: 'check', value: true, help: 'On (the default): a formula column, If(:x < cut, label, …), that follows the column when it changes; off: plain text values.' },
         { key: 'name', label: 'New column name (empty: column Binned)', value: '', help: 'The new column\'s name; empty: the column\'s name and Binned. It is ordinal, its levels in the order of the bins.' },
       ],
-      validate: (x) => (x.method === 'custom' && !cutsOf(t.col(x.col), x.cuts).length ? 'Give one or more cut points' : (x.method !== 'custom' && !(x.k >= 2 || x.width > 0) ? 'Two or more bins, or a bin width' : null)),
+      validate: (x) => (x.method === 'custom' && !cutsOf(t.col(x.col), x.cuts).length ? 'Give one or more cut points' : (x.method !== 'custom' && !(x.k >= 2 || SM.dates.isStep(x.width)) ? 'Two or more bins, or a bin width' : null)),
     });
     if (!v) return;
     const c = t.col(v.col);
@@ -1238,24 +1251,35 @@
   // the cut points typed for column c
   const cutsOf = (c, text) => SM.grid.typedList(c, text).values;
 
+  const MOST_BINS = 1000;
+  /* The cut points of column c's bins, with its smallest and its largest
+     value: { cuts, lo, hi }. v as the window gives it: method ('width',
+     'quantile' or 'custom'), k, width, start, cuts (typed, or a list of numbers). A width of dates is a
+     step of SM.dates, which may be of calendar months. A bin holds its lower
+     cut, the last one its maximum too (and a day, a week or a month that
+     only the largest date is in stays a bin of its own). */
   function binCuts(c, v) {
-    const { values } = c;
-    const xs = values.filter((x) => Number.isFinite(x)).sort((a, b) => a - b);
+    const dated = isDateCol(c), tidy = (x) => (dated ? Math.round(x) : +x.toPrecision(12));
+    const xs = c.values.filter((x) => Number.isFinite(x)).sort((a, b) => a - b);
     if (!xs.length) throw new Error('the column has no values');
-    const lo = xs[0], hi = xs[xs.length - 1];
-    let cuts;
-    if (v.method === 'custom') cuts = cutsOf(c, v.cuts);
-    else if (v.method === 'quantile') { const k = Math.max(2, Math.round(v.k || 5)); cuts = []; for (let i = 1; i < k; i++) cuts.push(SM.formula.quantile(xs, i / k)); }
-    else {
-      let start, size;
-      if (v.width > 0) { size = v.width; start = v.start != null && Number.isFinite(v.start) ? v.start : Math.floor(lo / size) * size; }
-      else { const b = SM.report.niceBins(xs, Math.max(2, Math.round(v.k || 5)), c); size = b.size; start = v.start != null && Number.isFinite(v.start) ? v.start : b.start; }
-      cuts = [];
-      for (let x = start + (start <= lo ? size : 0); x <= hi && cuts.length < 1000; x += size) cuts.push(+x.toPrecision(12));
-      if (start > lo) cuts.unshift(start);
+    const lo = xs[0], hi = xs[xs.length - 1], k = Math.max(2, Math.round(v.k || 5));
+    let cuts = [], own = dated;
+    if (v.method === 'custom') { own = dated && Array.isArray(v.cuts); cuts = Array.isArray(v.cuts) ? v.cuts.slice() : cutsOf(c, v.cuts); }   // (a graph's cuts are kept as they are)
+    else if (v.method === 'quantile') {
+      for (let i = 1; i < k; i++) cuts.push(SM.formula.quantile(xs, i / k));
+      // (between two days the cut is the second one's midnight, and so for hours and minutes: the same dates lie below it)
+      if (dated) { const unit = [86400000, 3600000, 60000, 1000].find((u) => xs.every((x) => x % u === 0)) || 1; cuts = cuts.map((x) => Math.ceil(x / unit) * unit); }
+      own = false;
+    } else {
+      const width = SM.dates.isStep(v.width) && (dated || !SM.dates.monthsIn(v.width)) ? v.width : null;
+      const b = SM.report.niceBins(xs, k, c, { step: width }), step = b.step || b.size, start = Number.isFinite(v.start) ? v.start : b.start;
+      const at = (j) => (dated ? SM.dates.stepFrom(start, step, j) : start + j * step);
+      let j = start > lo ? 0 : Math.max(1, Math.floor((lo - start) / SM.dates.lengthOf(step)) - 1);
+      while (at(j) <= lo) j++;
+      for (; at(j) <= hi; j++) { if (cuts.length === MOST_BINS) throw new Error(`that makes more than ${MOST_BINS} bins`); cuts.push(at(j)); }
     }
-    cuts = [...new Set(cuts.map((x) => +x.toPrecision(12)))].sort((a, b) => a - b).filter((x) => x > lo && x <= hi);
-    if (cuts.length && cuts[cuts.length - 1] === hi) cuts.pop();
+    cuts = [...new Set(cuts.map(tidy))].sort((a, b) => a - b).filter((x) => x > lo && x <= hi);
+    if (!own && cuts.length && cuts[cuts.length - 1] === hi) cuts.pop();
     return { cuts, lo, hi };
   }
 
@@ -1266,7 +1290,7 @@
     const labels = [];
     for (let i = 0; i + 1 < edges.length; i++) {
       const a = edges[i], b = edges[i + 1], last = i + 2 === edges.length;
-      labels.push(style === 'interval' ? `[${f(a)}, ${f(b)}${last ? ']' : ')'}` : style === 'lower' ? f(a) : style === 'mid' ? f((a + b) / 2) : `${f(a)} - ${f(b)}`);
+      labels.push(style === 'interval' ? `[${f(a)}, ${f(b)}${last ? ']' : ')'}` : style === 'lower' || a === b ? f(a) : style === 'mid' ? f((a + b) / 2) : `${f(a)} - ${f(b)}`);
     }
     return labels;
   }
@@ -1539,8 +1563,11 @@
   function levelText(t, name, v) {
     const c = t.col(name);
     if (v == null || (typeof v === 'number' && Number.isNaN(v))) return '.';
-    return c ? cellText(c, v) : String(v);
+    return c && !(c.isNumeric && typeof v === 'string') ? cellText(c, v) : String(v);      // (the name of a bin of numbers is a text)
   }
+
+  // whether a column of cells holds dates
+  const datedCells = (t, h) => !!h.analysis && PLACES.has(h.stat) && isDateCol(t.col(h.analysis));
 
   function tabResult(ctx, res, { chart = false } = {}) {
     const t = ctx.table;
@@ -1550,7 +1577,7 @@
     res.cols.forEach((h, j) => {
       const parts = h.levels.map(([v, x]) => `${v}=${levelText(t, v, x)}`).concat(h.all ? ['All'] : []);
       const label = h.analysis ? `${h.label}(${[h.analysis, ...parts].join(', ')})` : parts.length ? `${h.label}(${parts.join(', ')})` : h.label;
-      cols.push({ key: `c${j}`, label, fmt: h.stat === 'N' || h.stat === 'N Missing' ? 'int' : 'num', digits: /%/.test(h.stat) ? 2 : undefined, ...(TIME_STATS.has(h.stat) && h.analysis ? SM.report.like(t.col(h.analysis)) : {}) });
+      cols.push({ key: `c${j}`, label, fmt: h.stat === 'N' || h.stat === 'N Missing' ? 'int' : 'num', digits: /%/.test(h.stat) ? 2 : undefined, ...(h.analysis ? statLike(t.col(h.analysis), h.stat) : {}) });
     });
     const rows = res.rows.map((r, i) => {
       const o = {};
@@ -1596,11 +1623,14 @@
         else break;
       }
     }
-    // Show Chart (JMP's): a bar under each value, its length the value against the largest magnitude of its column
+    // Show Chart (JMP's): a bar under each value, its length the value against the largest magnitude of its column (dates have no zero: theirs count from a little before the first)
     if (chart) {
       tbl.classList.add('smt-charted');
       res.cols.forEach((h, j) => {
-        const vals = res.values.map((r) => r[j]);
+        const held = res.values.map((r) => r[j]), there = held.filter((v) => typeof v === 'number' && Number.isFinite(v));
+        const first = datedCells(t, h) ? there.reduce((a, b) => Math.min(a, b), Infinity) : 0, last = there.reduce((a, b) => Math.max(a, b), -Infinity);
+        const foot = datedCells(t, h) ? first - ((last - first) / 19 || 1) : 0;
+        const vals = held.map((v) => (typeof v === 'number' ? v - foot : v));
         let top = 0;
         for (const v of vals) if (typeof v === 'number' && Number.isFinite(v) && Math.abs(v) > top) top = Math.abs(v);
         if (!top) return;
@@ -1636,7 +1666,7 @@
             ['Add to Columns', 'The selected column becomes a new block of columns: a column of cells for each of its levels.'],
             ['Analysis Column', 'The selected column\'s statistics fill the cells; a continuous column goes here wherever it is dropped, and several stand side by side.'],
             ['Drop zones', 'The drop zones for columns and for rows take nominal and ordinal columns (dropped on a column already there, nested in it); Analysis columns takes continuous ones. × on a column takes it out. A column in a zone can be dragged to another zone (moved), onto a column of another zone (in its place), along its own zone (reordered, or nested in another block), or anywhere else in the report (taken out).'],
-            ['Statistics', 'Click a statistic to add it or take it away; each gives a column of cells. N counts the rows (with an analysis column, its values that are not missing); % of Total, Column % and Row % are a cell\'s share of the whole table, of its column or of its row (of the rows, or of the analysis column\'s sum). The others need an analysis column: Mean, Std Dev, Min, Max, Range, Sum, Median, Quantiles (JMP\'s definition), N Missing, Mode, Variance, Std Err, CV and Interquartile Range.'],
+            ['Statistics', 'Click a statistic to add it or take it away; each gives a column of cells. N counts the rows (with an analysis column, its values that are not missing); % of Total, Column % and Row % are a cell\'s share of the whole table, of its column or of its row (of the rows, or of the analysis column\'s sum; of a column of dates, of its values that are not missing). The others need an analysis column: Mean, Std Dev, Min, Max, Range, Sum, Median, Quantiles (JMP\'s definition), N Missing, Mode, Variance, Std Err, CV and Interquartile Range. Of a column of dates the Mean, Min, Max, Median, Quantiles and Mode are dates, and the Std Dev, Std Err, Range and Interquartile Range lengths of time.'],
             ['All row (totals)', 'Adds a row for all the rows together, after the others.'],
             ['All column (totals)', 'Adds a column of cells for all the rows together, after the others.'],
             ['Include missing for grouping columns', 'A missing value in a row or column grouping becomes a level of its own. Off (the default, as in JMP): a row with a missing grouping value is left out of the whole table.'],
@@ -1651,7 +1681,7 @@
             ['Show Control Panel', 'Shows the control panel again, or hides it as Done does.'],
             ['Add All Row, Add All Column', 'The totals, as the boxes in the panel.'],
             ['Include missing for grouping columns', 'As the box in the panel.'],
-            ['Show Chart', 'A bar under each value of the table, its length the value against the largest one of its column (a negative value in red), as JMP draws it beside the numbers; the code under the table draws the cells as bars with matplotlib.'],
+            ['Show Chart', 'A bar under each value of the table, its length the value against the largest one of its column (a negative value in red; dates, which have no zero, count from a little before the first), as JMP draws it beside the numbers; the code under the table draws the cells as bars with matplotlib.'],
             ['Make Into Data Table', 'The table as a new data table, its row levels and its cells as columns.'],
           ] },
         ],
@@ -1709,7 +1739,7 @@
       out.append(tabResult(ctx, res, { chart }));
       if (!res.n) out.append(ctx.warn('No rows to tabulate: every row is excluded or has a missing grouping value.'));
       const conts = [...state.rows, ...state.cols].flat().map((r) => ({ r, c: resolveRef(t, r) })).filter((x) => x.c && !x.c.isCategorical);
-      out.append(ctx.note(`${res.n} rows${fc ? `, each counted ${fc.name} times` : ''}.${state.missing ? '' : ' Rows with a missing grouping value are left out.'}${conts.length ? ` ${conts.map((x) => `${x.c.name} groups ${x.r.as === 'bins' ? `in ${(binned[x.c.name] || { labels: [] }).labels.length} bins of equal width (a value on a cut point in the bin above)` : 'by its distinct values'}`).join('; ')}.` : ''}${chart ? ' Show Chart: each cell\'s bar is its value against the largest of its column.' : ''}`), ctx.code(res.code));
+      out.append(ctx.note(`${res.n} rows${fc ? `, each counted ${fc.name} times` : ''}.${state.missing ? '' : ' Rows with a missing grouping value are left out.'}${conts.length ? ` ${conts.map((x) => `${x.c.name} groups ${x.r.as === 'bins' ? `in ${(binned[x.c.name] || { labels: [] }).labels.length} bins of equal width (a value on a cut point in the bin above)` : 'by its distinct values'}`).join('; ')}.` : ''}${chart ? ` Show Chart: each cell's bar is its value against the largest of its column${res.cols.some((h) => datedCells(t, h)) ? '; dates have no zero, so theirs count from a little before the first' : ''}.` : ''}`), ctx.code(res.code));
       if (chart && res.chart_code) out.append(ctx.code(res.chart_code));
     },
   });
@@ -1735,7 +1765,7 @@
             ['N, N Missing', 'How many values of the column are there and how many are missing, in the included rows.'],
             ['N Categories', 'The number of distinct values.'],
             ['Min, Max', 'The smallest and the largest value of a numeric column.'],
-            ['Mean, Std Dev, Median, Lower Quartile, Upper Quartile', 'For continuous columns: the mean, the standard deviation (n − 1), the median and the quartiles.'],
+            ['Mean, Std Dev, Median, Lower Quartile, Upper Quartile', 'For continuous columns: the mean, the standard deviation (n − 1; of a column of dates, a length of time), the median and the quartiles.'],
           ] },
           { heading: 'The red triangle', text: 'Distribution of Selected does what the Distribution button does; Clear Select unselects every column.' },
         ],
@@ -1748,13 +1778,7 @@
       const t = ctx.table;
       const res = await ctx.call('tables.colviewer', { columns: t.columns.map((c) => c.name) });
       const sel = new Set(ctx.opt('sel', []));
-      const rows = res.rows.map((r) => {
-        const c = t.col(r.column);
-        const o = { ...r };
-        if (c && c.isNumeric && c.format && /date/.test(c.format.kind || '')) for (const k of ['min', 'max', 'mean', 'median', 'lq', 'uq']) if (typeof o[k] === 'number') o[k] = cellText(c, o[k]);
-        if (c && c.isNumeric && c.format && /date/.test(c.format.kind || '') && typeof o.sd === 'number') o.sd = `${fmt(o.sd / 86400000)} days`;
-        return o;
-      });
+      const rows = res.rows.map((r) => ({ ...r }));
       const bar = el('div', { class: 'smt-cvbar' });
       const b = (label, fn, primary) => { const x = el('button', { type: 'button', class: `sm-btn small${primary ? ' primary' : ''}`, text: label }); x.addEventListener('click', fn); return x; };
       const count = el('span', { class: 'sm-ob-note' });
@@ -1764,8 +1788,8 @@
         if (g) { g.colSel.clear(); for (const nm of sel) { const c = t.col(nm); if (c) g.colSel.add(c.id); } g.refresh(); SM.app.emit('columnselection', g.selectedColumns()); }
       };
       bar.append(b('Distribution', () => colviewerDistribution(ctx), true), b('Clear Select', () => { sel.clear(); ctx.set('sel', [], null, { rerun: false }); mark(); syncGrid(); }), b('Select All', () => { for (const r of rows) sel.add(r.column); ctx.set('sel', [...sel], null, { rerun: false }); mark(); syncGrid(); }), count);
-      const timed = (r) => { const c = t.col(r.column); return isTimeCol(c) ? c.format : null; };
-      const tbl = ctx.rt({ columns: res.table.columns.map((h) => (['min', 'max', 'mean', 'sd', 'median', 'lq', 'uq'].includes(h.key) ? { ...h, like: timed } : h)), rows }, {
+      const { likeIn, apartIn } = SM.report;
+      const tbl = ctx.rt({ columns: res.table.columns.map((h) => (h.key === 'sd' ? { ...h, ...apartIn(t, 'column') } : ['min', 'max', 'mean', 'median', 'lq', 'uq'].includes(h.key) ? { ...h, ...likeIn(t, 'column') } : h)), rows }, {
         name: 'Columns Viewer', className: 'smt-cv',
         onRow: (r) => { if (sel.has(r.column)) sel.delete(r.column); else sel.add(r.column); ctx.set('sel', [...sel], null, { rerun: false }); mark(); syncGrid(); },
       });
@@ -1857,7 +1881,7 @@
         const vals = new Array(t.nrows).fill(NaN);
         for (let i = 0; i < t.nrows; i++) vals[i] = c.values[i];
         rows.forEach((row, k) => { vals[row] = r.values[k]; });
-        t.addColumn({ ...specOf(c, vals), name: t.uniqueName(`Imputed[${c.name}]`), formula: null, role: null, missingCodes: null, notes: `${c.name} with its ${r.imputed} missing values imputed (${labels[method]}${res.info && res.info.shrinkage != null ? `, covariances shrunk by λ = ${fmt(res.info.shrinkage)}` : ''}${method === 'svd' ? `, rank ${res.info.rank}, ${res.info.iterations} rounds` : ''})` }, t.colIndex(c) + 1);
+        t.addColumn({ ...specOf(c, vals), name: t.uniqueName(`Imputed[${c.name}]`), ...(isDateCol(c) ? SM.report.formatLike(c, vals) : {}), formula: null, role: null, missingCodes: null, notes: `${c.name} with its ${r.imputed} missing values imputed (${labels[method]}${res.info && res.info.shrinkage != null ? `, covariances shrunk by λ = ${fmt(res.info.shrinkage)}` : ''}${method === 'svd' ? `, rank ${res.info.rank}, ${res.info.iterations} rounds` : ''})` }, t.colIndex(c) + 1);
       }
       if (v.where === 'inplace') t._changed('data', { imputed: true });
       toast(`Imputed ${n} values (${labels[method]}${res.info && res.info.shrinkage != null ? `; λ = ${fmt(res.info.shrinkage)}` : ''}${method === 'svd' ? `; rank ${res.info.rank}, ${res.info.iterations} rounds` : ''})`);
@@ -2191,7 +2215,7 @@
   const hasTable = (app) => !!app.current;
   const TOPICS = {
     'cmd:summary': { kicker: 'Tables', title: 'Summary', lead: 'A new table with one row per group (the levels of the Group columns, in their value order; a missing value makes its own group): N Rows and the statistics you tick for each Statistics Column.', sections: [
-      { heading: 'Statistics', text: 'N, Mean, Std Dev, Min, Max, Range, Sum, Median, Quantiles (JMP\'s definition, numpy\'s weibull; give the percents), N Missing, N Categories, % of Total (the group\'s share of the column\'s sum), CV, Std Err, Variance, Geometric Mean, Interquartile Range, Mode. Character columns get N, N Missing, N Categories, % of Total and Mode.' },
+      { heading: 'Statistics', text: 'N, Mean, Std Dev, Min, Max, Range, Sum, Median, Quantiles (JMP\'s definition, numpy\'s weibull; give the percents), N Missing, N Categories, % of Total (the group\'s share of the column\'s sum; for texts and dates, of its count), CV, Std Err, Variance, Geometric Mean, Interquartile Range, Mode. Character columns get N, N Missing, N Categories, % of Total and Mode. Of a column of dates, the Mean, Min, Max, Median, Quantiles and Mode are dates, and the Std Dev, Std Err, Range and Interquartile Range lengths of time, such as Range(start) (days).' },
       { heading: 'Subgroup, Weight, Freq', text: 'Subgroup puts a column per level side by side. Freq repeats a row; Weight weights the mean and the spread as statsmodels\' DescrStatsW does, as Distribution does.' },
       { heading: 'Linked', text: 'Selecting rows of the summary selects their rows in the source table.' }] },
     'cmd:subset': { kicker: 'Tables', title: 'Subset', lead: 'A new table from the selected rows, all rows or a random sample (a rate or a count, within each level of the Stratify columns, or the same count from every level), with all columns or some. Subset By makes one table per level.', sections: [
@@ -2256,7 +2280,7 @@
       { heading: 'From a launch dialog', text: 'Right click a column in a launch dialog\'s list for the same Transform, Distributional and Date Time items: the new formula column is added to the table and to the list, selected, ready to be cast into a role.' },
     ] },
     'cmd:indicator': { kicker: 'Cols > Utilities', title: 'Make Indicator Columns', lead: 'For a nominal or ordinal column, a 0/1 column per level: 1 where the row has the level, 0 elsewhere, missing where the column is missing. As formula columns, they follow the column.' },
-    'cmd:binning': { kicker: 'Cols > Utilities', title: 'Make Binning Column', lead: 'Cut a numeric column into bins: of equal width (rounded widths, or the width you give), of equal counts (quantiles, JMP\'s definition) or at your cut points. The new column is ordinal, labelled by the ranges, in their order; as a formula column it follows the column.' },
+    'cmd:binning': { kicker: 'Cols > Utilities', title: 'Make Binning Column', lead: 'Cut a numeric column into bins: of equal width (rounded widths, or the width you give), of equal counts (quantiles, JMP\'s definition) or at your cut points. The new column is ordinal, labelled by the ranges, in their order; as a formula column it follows the column. Dates are cut at whole days, weeks, months or years (hours and minutes, for a few days).' },
     'cmd:standardize': { kicker: 'Cols > Utilities', title: 'Standardize', lead: 'For each selected numeric column a formula column Col Standardize(:x): (x − mean)/standard deviation over all rows.' },
     'file:importmultiple': { kicker: 'File', title: 'Import Multiple Files', lead: 'Many files into one table, as JMP\'s Import Multiple Files: as text, a row per file with its name and its whole text (a Text column for Analyze > Text Analysis), or as data, the tables of the files one after another with a File Name column.', sections: [
       { heading: 'Fields', choices: [
@@ -2309,5 +2333,5 @@
   reg({ menu: 'Python', label: 'Script…', order: 40, enabled: hasTable, action: openScript, about: 'Python against the table, in a report tab' });
   reg({ menu: 'File', label: 'Import Multiple Files…', order: 25, action: importMultipleCommand, about: 'Many text files (or a folder of them) into one table: a row per file with its name and text, or their tables stacked' });
 
-  SM.tables = Object.freeze({ copyTable, fromBackend, concatenate, applyUpdate, applyRecode, makeBinning, nfcItems, linkRows, binCuts, TRANSFORMS, transformMenu, makeTransform, specOf, similarGroups, editDistance, subsetRows });
+  SM.tables = Object.freeze({ copyTable, fromBackend, concatenate, applyUpdate, applyRecode, makeBinning, nfcItems, linkRows, binCuts, binLabels, TRANSFORMS, transformMenu, makeTransform, specOf, similarGroups, editDistance, subsetRows });
 }(typeof self !== 'undefined' ? self : this));

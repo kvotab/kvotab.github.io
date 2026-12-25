@@ -26,7 +26,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, PALETTE, inches, int, rgba } = SM.util;
-  const { withCode, divergingScale, like, likeIn, axesIn, formatLike } = SM.report;
+  const { withCode, divergingScale, like, apart, likeIn, apartIn, estimatesIn, daysNote, axesIn, formatLike, formatApart, columnApart } = SM.report;
 
   const MORE = { label: 'Multivariate Time Series', id: 'help-p-multits' };
   const DATE_KINDS = new Set(['date', 'datetime']);
@@ -104,22 +104,32 @@
 
   /* ---- the time axis ----------------------------------------------------------
      Dates go to Plotly as ISO text (see the Time Series platform: restyling
-     x for row states makes Plotly guess the axis type again). */
+     x for row states makes Plotly guess the axis type again), with their
+     milliseconds; fine: the series has some. */
   const isDate = (S) => DATE_KINDS.has(S.kind);
   function timeKind(S) { return isDate(S) && (S.t || []).some((v) => v != null && v % 86400000 !== 0) ? 'datetime' : 'date'; }
-  const xOf = (S, t) => (isDate(S) ? t.map((v) => (v == null ? null : SM.io.formatDate(v, S.tkind))) : t);
-  const tLabel = (S, v) => (isDate(S) ? SM.io.formatDate(v, S.tkind) : S.clock ? SM.util.fmtTimeStat(v, S.clock) : fmt(v));
+  const xOf = (S, t) => (isDate(S) ? t.map((v) => (v == null ? null : SM.util.dateText(v, S.tkind))) : t);
+  const tLabel = (S, v) => (isDate(S) ? (S.fine ? SM.util.dateText : SM.io.formatDate)(v, S.tkind) : S.clock ? SM.util.fmtTimeStat(v, S.clock) : fmt(v));
   /* The kinds of the values of a result: the time axis (tkind: dates or
      date-times; clock: the format of a Time ID of times of day), and the
      column in whose units each series is analysed (cols; null: its logarithm). */
   function withKinds(ctx, S) {
     S.tkind = timeKind(S);
+    S.fine = isDate(S) && (S.t || []).some((v) => v != null && v % 1000 !== 0);
     S.clock = (S.kind === 'numeric' && like(ctx.role('time')).like) || null;
     S.cols = S.names.map((n) => (S.log ? null : ctx.table.col(n)));
     return S;
   }
-  // What makes the y axes of stacked graphs, one for each series, show times where the series is one of times.
-  const clocksOf = (cols) => ({ clocks: Object.assign({}, ...cols.map((c, i) => axesIn(c, `yaxis${i ? i + 1 : ''}`).clocks)) });
+  // What makes the y axes of stacked graphs, one for each series, show times or dates where the series is one of these; long: lengths of time.
+  const clocksOf = (cols, long = false) => ({ clocks: Object.assign({}, ...cols.map((c, i) => axesIn(c, `${long ? '~' : ''}yaxis${i ? i + 1 : ''}`).clocks)) });
+  // The columns of a table of the estimates of a series' equation: of a series of dates as Fit Model has them, and as lengths of time where the series is its differences.
+  const isDated = (c) => !!c && c.isNumeric && SM.util.isDate(c.format);
+  const inEquation = (columns, c, diff) => (!isDated(c) ? columns : diff ? columns.map((q) => (q.key === 'estimate' || q.key === 'se' ? { ...q, ...apart(c) } : q)) : estimatesIn(columns, c));
+  // The columns of dates that the models count in days.
+  const inDays = (ctx) => [...(ctx.opt('log', false) ? [] : ctx.roles('y')), ...ctx.roles('exog')];
+  // Series of dates (or times) beside others: one axis cannot show both, so the graph starts as Small Multiples.
+  const kindOf = (c) => (isDated(c) ? 'date' : like(c).like ? 'time' : '');
+  const multiplesOf = (ctx) => ctx.opt('multiples', !ctx.opt('log', false) && new Set(ctx.roles('y').map(kindOf)).size > 1);
   const xAxis = (S, extra = {}) => ({ title: { text: esc(S.time || 'Row') }, ...(isDate(S) ? { type: 'date' } : {}), ...extra });
   const linked = (rows) => rows.map((r) => (r == null ? -1 : r));
 
@@ -145,7 +155,7 @@
     const rows = linked(S.rows);
     const x = xOf(S, S.t);
     if (ctx.opt('graph', true)) {
-      const multiples = ctx.opt('multiples', false);
+      const multiples = multiplesOf(ctx);
       const traces = S.labels.map((lab, i) => ({
         type: S.t.length > 4000 ? 'scattergl' : 'scatter', mode: 'lines+markers', x, y: S.values[i], rows, name: lab, connectgaps: false,
         line: { color: colorOf(i), width: 1.2 }, marker: { size: 4, color: colorOf(i) },
@@ -162,8 +172,8 @@
         layout = { xaxis: xAxis(S), yaxis: { title: { text: S.log || S.diff ? 'Series as analysed' : 'Value' } }, showlegend: true, legend: { orientation: 'h', y: -0.24 } };
       }
       const w = plotWidth(ctx, 660);
-      // one y axis for all of them has times where every series is one of times
-      const clocks = clocksOf(multiples ? S.cols : [S.cols.every((c) => like(c).like) ? S.cols[0] : null]);
+      // one y axis for all of them has times, or dates, where every series is one of these
+      const clocks = clocksOf(multiples ? S.cols : [S.cols.every((c) => kindOf(c) && kindOf(c) === kindOf(S.cols[0])) ? S.cols[0] : null], S.diff);
       box.add(ctx.plot(traces, layout, { width: w, height, title: 'Time Series Graph', ...clocks, axisCode: axisCode(multiples ? k : 1) }), graphCode(ctx, S.plot_code && S.plot_code.series, { flags: { multiples }, size: [w, height] }));
     }
     const what = [S.freq_label ? `${S.freq_label[0].toUpperCase()}${S.freq_label.slice(1)} data` : null, `${S.n} time points`,
@@ -171,12 +181,12 @@
     box.add(ctx.note(`${what.join(', ')}.`));
     if (!ctx.opt('stationarity', true)) return;
     const ob = ctx.outline('Stationarity Summary', { parent: box, key: 'stationarity', info: 'p:multits:stationarity', menu: () => [{ label: 'Remove', action: () => ctx.set('stationarity', false) }] });
-    const units = S.log ? {} : likeIn(ctx.table, 'column');
+    const inUnits = (long) => (S.log ? {} : (long ? apartIn : likeIn)(ctx.table, 'column'));
     const rowsT = S.stationarity.map((r) => ({
       series: r.series, column: r.column, n: r.n, mean: r.mean, sd: r.sd, adf: r.adf, adf_p: r.adf_error ? r.adf_error : r.adf_p, kpss: r.kpss,
       kpss_p: r.kpss_error ? r.kpss_error : r.kpss_bound ? `${r.kpss_bound}${fmt(r.kpss_p)}` : r.kpss_p, verdict: r.verdict,
     }));
-    ob.add(ctx.rt({ columns: [{ key: 'series', label: 'Series', fmt: 'text' }, { key: 'n', label: 'N', fmt: 'int' }, { key: 'mean', label: 'Mean', ...units }, { key: 'sd', label: 'Std Dev', ...units },
+    ob.add(ctx.rt({ columns: [{ key: 'series', label: 'Series', fmt: 'text' }, { key: 'n', label: 'N', fmt: 'int' }, { key: 'mean', label: 'Mean', ...inUnits(S.diff) }, { key: 'sd', label: 'Std Dev', ...inUnits(true) },
       { key: 'adf', label: 'ADF τ' }, { key: 'adf_p', label: 'ADF Prob', fmt: 'p' }, { key: 'kpss', label: 'KPSS' }, { key: 'kpss_p', label: 'KPSS Prob', fmt: 'p' },
       { key: 'verdict', label: 'Reading', fmt: 'text' }], rows: rowsT }, { sortable: false, name: 'Stationarity Summary' }));
     const det = S.trend === 'ct' ? 'a constant and a trend' : S.trend === 'n' ? 'no constant' : 'a constant';
@@ -289,12 +299,14 @@
     const pe = ctx.outline('Parameter Estimates', { parent: ob, key: 'var:pe' });
     V.equations.forEach((e, i) => {
       const eo = ctx.outline(`Equation ${e.label}`, { parent: pe, key: `var:eq:${e.name}`, closed: i > 0 });
-      eo.add(ctx.rt({ columns: PE_COLS, rows: e.rows }, { sortable: false, name: `${e.name} equation`, key: `var-equation:${e.name}` }));
+      eo.add(ctx.rt({ columns: inEquation(PE_COLS, base.log ? null : ctx.table.col(e.name), base.diff), rows: e.rows }, { sortable: false, name: `${e.name} equation`, key: `var-equation:${e.name}` }));
     });
     pe.add(ctx.note(`Least squares, equation by equation (statsmodels' VAR). The standard errors use the residual covariance with ${V.df_resid} degrees of freedom (n − ${V.per_eq}); the p-values are from the normal distribution, as statsmodels gives them. ${V.names[0]}(t−1) is ${V.names[0]} one period before. Right click a table for the statsmodels names.`));
+    const days = daysNote(inDays(ctx));
+    if (days) pe.add(ctx.note(days));
     ob.add(ctx.row(sum.el, pe.el));
     ob.add(ctx.note('AIC, BIC and HQIC are Lütkepohl\'s, per observation: ln det Ω + penalty/n (statsmodels); they rank lags of the same data, and are not the Time Series platform\'s −2 log L + 2k.'));
-    if (ctx.opt('residCorr', true)) residCorr(ctx, V, ob, base.log ? {} : likeIn(ctx.table, 'name'));
+    if (ctx.opt('residCorr', true)) residCorr(ctx, V, ob, base.log ? {} : apartIn(ctx.table, 'name'));
     if (ctx.opt('stability', true)) stability(ctx, V, ob);
     if (ctx.opt('whiteness', true)) {
       const w = V.whiteness;
@@ -365,7 +377,7 @@
     V.names.forEach((n, i) => {
       const rows = [], values = [];
       V.resid.rows.forEach((r, k) => { if (r != null) { rows.push(r); values.push(V.resid.values[i][k] == null ? NaN : V.resid.values[i][k]); } });
-      ctx.saveColumn(`Residual ${V.labels[i]}`, { rows, values, format: formatLike(base.log ? null : ctx.table.col(n), values).format || null }, { notes: `residuals of the ${V.labels[i]} equation of the VAR(${V.p}), saved from ${ctx.report.title}` });
+      ctx.saveColumn(`Residual ${V.labels[i]}`, { rows, values }, { ...formatApart(base.log ? null : ctx.table.col(n), values), notes: `residuals of the ${V.labels[i]} equation of the VAR(${V.p}), saved from ${ctx.report.title}` });
     });
   }
 
@@ -451,13 +463,14 @@
     // Narrow cells (a phone) get their titles on two lines, in a smaller font.
     const cw = Math.max(96, Math.min(210, Math.floor((plotWidth(ctx, 60 + 210 * k) - 60) / k)));
     const narrow = cw < 150;
-    const cells = gridCells(k, k, narrow ? { gapX: 0.08, gapY: 0.2 } : {});
+    const wideLabels = !base.log && I.names.some((n) => isDated(ctx.table.col(n)));      // (20 days)
+    const cells = gridCells(k, k, narrow ? { gapX: wideLabels ? 0.18 : 0.08, gapY: 0.2 } : wideLabels ? { gapX: 0.14 } : {});
     const tc = SM.util.themeColors();
     const lc = lineColor();
     const traces = [], layout = { margin: { l: 44, r: 10, t: narrow ? 32 : 22, b: 36 }, annotations: [], shapes: [] };
-    // a response to a shock of one standard deviation is in the units of its series (to a shock of one unit, a coefficient)
-    const inUnits = I.orth && !base.log;
-    const clocks = clocksOf(cells.map((c) => (inUnits ? ctx.table.col(I.names[c.i]) : null)));
+    // a response to a shock of one standard deviation is in the units of its series (to a shock of one unit, a coefficient, which of dates is a length of time too)
+    const inUnits = (n) => { const c = base.log ? null : ctx.table.col(n); return I.orth || isDated(c) ? c : null; };
+    const clocks = clocksOf(cells.map((c) => inUnits(I.names[c.i])), true);
     for (const c of cells) {
       const resp = c.i, imp = c.j;
       const y = hs.map((h) => I.values[h][resp][imp]);
@@ -480,7 +493,7 @@
     const rowsT = [];
     for (let i = 0; i < k; i++) for (let j = 0; j < k; j++) for (const h of hs) rowsT.push({ response: I.names[i], impulse: I.names[j], h, value: I.values[h][i][j], lower: I.lower ? I.lower[h][i][j] : null, upper: I.upper ? I.upper[h][i][j] : null });
     const tb = ctx.outline('Impulse Response Table', { parent: ob, key: 'irf:table', closed: true });
-    const units = inUnits ? likeIn(ctx.table, 'response') : {};
+    const units = { like: (row) => apart(inUnits(row.response)).like };
     tb.add(ctx.rt({ columns: [{ key: 'response', label: 'Response', fmt: 'text' }, { key: 'impulse', label: 'Impulse', fmt: 'text' }, { key: 'h', label: 'h', fmt: 'int' }, { key: 'value', label: 'Response Value', ...units },
       ...(I.lower ? [{ key: 'lower', label: `Lower ${fmt(100 * (1 - ctx.alpha))}%`, ...units }, { key: 'upper', label: `Upper ${fmt(100 * (1 - ctx.alpha))}%`, ...units }] : [])], rows: rowsT }, { sortable: true, maxRows: 40, name: 'Impulse responses' }));
     ob.add(ctx.code(I.code));
@@ -510,7 +523,7 @@
       layout[`yaxis${i ? i + 1 : ''}`] = { domain: dom[i], range: [0, 1], tickformat: '.0%', title: { text: esc(F.labels[i]), font: { size: 10.5 } } };
     }
     const size = [plotWidth(ctx, 560), Math.max(260, 80 + 120 * k)];
-    ob.add(ctx.plot(traces, layout, { width: size[0], height: size[1], title: 'Variance decomposition', select: false }), graphCode(ctx, F.plot_code && F.plot_code.fevd, { size }));
+    ob.add(ctx.plot(traces, layout, { width: size[0], height: size[1], title: 'Variance decomposition', select: false, ...clocksOf(F.names.map(() => null)) }), graphCode(ctx, F.plot_code && F.plot_code.fevd, { size }));
     ob.add(ctx.note(`The share of each series' h-step forecast error variance that comes from each orthogonalized shock (res.fevd; the Cholesky ordering ${F.names.join(', ')}, as the impulse responses). The shares of a row add to 1.`));
     F.names.forEach((n, i) => {
       const sub = ctx.outline(`FEVD for ${F.labels[i]}`, { parent: ob, key: `fevd:${n}`, closed: true });
@@ -520,8 +533,8 @@
   }
 
   /* ---- forecasts ------------------------------------------------------------------------------------ */
-  // cols: the column in whose units each series is shown, or null (its logarithm)
-  function forecastPlot(ctx, S, names, cols, U, fc, { title, level, code = null }) {
+  // cols: the column in whose units each series is shown, or null (its logarithm); long: as its differences
+  function forecastPlot(ctx, S, names, cols, U, fc, { title, level, code = null, long = false }) {
     const k = names.length;
     const dom = stackDomains(k, 0.06);
     const xo = xOf(S, U.t_obs), xf = xOf(S, fc.t);
@@ -543,7 +556,7 @@
       if (x0 != null) layout.shapes.push({ type: 'line', xref: 'x', yref: `${ya} domain`, x0, x1: x0, y0: 0, y1: 1, line: { color: SM.util.themeColors().muted, width: 1, dash: 'dot' } });
     }
     const size = [plotWidth(ctx, 660), Math.max(260, 60 + 130 * k)];
-    const plot = ctx.plot(traces, layout, { width: size[0], height: size[1], title, ...clocksOf(cols), axisCode: axisCode(k) });
+    const plot = ctx.plot(traces, layout, { width: size[0], height: size[1], title, ...clocksOf(cols, long), axisCode: axisCode(k) });
     return [plot, graphCode(ctx, code, { size }),
       ctx.note(`${fc.t.length} periods ahead, from ${tLabel(S, fc.t[0])} to ${tLabel(S, fc.t[fc.t.length - 1])}, with ${fmt(100 * level)}% intervals; to the left of the dotted line the data${U.fitted ? ' and the one-step-ahead predictions' : ''}.`)];
   }
@@ -551,8 +564,8 @@
   function forecastRows(S, names, fc) {
     return fc.t.map((t, h) => ({ t: tLabel(S, t), ...Object.fromEntries(names.flatMap((n, i) => [[`m${i}`, fc.mean[i][h]], [`l${i}`, fc.lower[i][h]], [`u${i}`, fc.upper[i][h]]])) }));
   }
-  const forecastCols = (names, cols, level) => [{ key: 't', label: 'Time', fmt: 'text' }, ...names.flatMap((n, i) => [{ key: `m${i}`, label: `${n}`, ...like(cols[i]) },
-    { key: `l${i}`, label: `Lower ${fmt(100 * level)}%`, ...like(cols[i]) }, { key: `u${i}`, label: `Upper ${fmt(100 * level)}%`, ...like(cols[i]) }])];
+  const forecastCols = (names, cols, level, long) => [{ key: 't', label: 'Time', fmt: 'text' }, ...names.flatMap((n, i) => [[`m${i}`, `${n}`], [`l${i}`, `Lower ${fmt(100 * level)}%`], [`u${i}`, `Upper ${fmt(100 * level)}%`]]
+    .map(([key, label]) => ({ key, label, ...(long ? apart : like)(cols[i]) })))];
 
   function forecastPayload(ctx, base, p) {
     return { ...base, p, trend: trendOf(ctx), h: periods(ctx), alpha: ctx.alpha, original: !ctx.opt('fcTransformed', false) };
@@ -571,14 +584,14 @@
     if (F.error) { ob.add(ctx.warn(F.error)); return; }
     const U = F.original || F.transformed;
     const names = F.original ? F.names : F.labels;
-    const cols = shownAs(ctx, S, F);
+    const cols = shownAs(ctx, S, F), long = S.diff && !F.original;
     const fc = { t: F.t, mean: U.mean, lower: U.lower, upper: U.upper };
-    ob.add(...forecastPlot(ctx, S, names, cols, U, fc, { title: 'VAR forecasts', level: F.level, code: F.plot_code && F.plot_code.forecast }));
+    ob.add(...forecastPlot(ctx, S, names, cols, U, fc, { title: 'VAR forecasts', level: F.level, code: F.plot_code && F.plot_code.forecast, long }));
     if (F.original) ob.add(ctx.note(F.original_note));
     else ob.add(ctx.note(`forecast_interval: ± z standard errors from the forecast MSE of the VAR (Σ Φⱼ Σᵤ Φⱼ'), which leaves out the uncertainty of the estimated coefficients${transformed ? '; the series as analysed, not in the units of the table' : ''}.`));
     for (const n of F.notes || []) ob.add(ctx.note(n));
     const tb = ctx.outline('Forecast Table', { parent: ob, key: 'forecast:table', closed: true });
-    tb.add(ctx.rt({ columns: forecastCols(names, cols, F.level), rows: forecastRows(S, names, fc) }, { sortable: false, name: 'Forecasts', maxRows: 60 }));
+    tb.add(ctx.rt({ columns: forecastCols(names, cols, F.level, long), rows: forecastRows(S, names, fc) }, { sortable: false, name: 'Forecasts', maxRows: 60 }));
     ob.add(ctx.code(F.code));
   }
 
@@ -588,21 +601,21 @@
   function timeColumn(ctx, S, t) {
     return { name: ctx.name('time') || 'Row', dataType: 'numeric', values: t, format: isDate(S) ? { kind: S.tkind === 'datetime' ? 'datetime' : 'date' } : S.clock ? SM.util.timeFormat(t, S.clock) : null };
   }
-  const columnOf = (col, name, values) => ({ name, dataType: 'numeric', values, ...formatLike(col, values) });
+  const columnOf = (col, name, values, long = false) => (long ? columnApart(col, name, values) : { name, dataType: 'numeric', values, ...formatLike(col, values) });
 
   function saveForecasts(ctx, S, F) {
     if (!F || F.error) return;
     const U = F.original || F.transformed;
     const names = F.original ? F.names : F.labels;
     const n = U.t_obs.length, h = F.t.length;
-    const lv = fmt(F.level), cols = shownAs(ctx, S, F);
+    const lv = fmt(F.level), cols = shownAs(ctx, S, F), long = S.diff && !F.original;
     const pad = (m) => new Array(m).fill(NaN);
     const columns = [timeColumn(ctx, S, [...U.t_obs, ...F.t])];
     names.forEach((nm, i) => {
-      columns.push(columnOf(cols[i], `Actual ${nm}`, [...nan(U.observed[i]), ...pad(h)]),
-        columnOf(cols[i], `Predicted ${nm}`, [...(U.fitted ? nan(U.fitted[i]) : pad(n)), ...nan(U.mean[i])]),
-        columnOf(cols[i], `Lower CL (${lv}) ${nm}`, [...pad(n), ...nan(U.lower[i])]),
-        columnOf(cols[i], `Upper CL (${lv}) ${nm}`, [...pad(n), ...nan(U.upper[i])]));
+      columns.push(columnOf(cols[i], `Actual ${nm}`, [...nan(U.observed[i]), ...pad(h)], long),
+        columnOf(cols[i], `Predicted ${nm}`, [...(U.fitted ? nan(U.fitted[i]) : pad(n)), ...nan(U.mean[i])], long),
+        columnOf(cols[i], `Lower CL (${lv}) ${nm}`, [...pad(n), ...nan(U.lower[i])], long),
+        columnOf(cols[i], `Upper CL (${lv}) ${nm}`, [...pad(n), ...nan(U.upper[i])], long));
     });
     SM.app.addTable(new SM.Table({ name: `VAR(${F.p}) forecasts`, source: `saved from ${ctx.report.title}${ctx.byLabel ? ` ${ctx.byLabel}` : ''}`,
       notes: `One-step-ahead predictions, then ${h} forecasts of the VAR(${F.p}) with ${fmt(100 * F.level)}% limits${F.original ? ', in the units of the table' : ''}.`, columns }));
@@ -691,9 +704,12 @@
     if (E.error) vo.add(ctx.warn(E.error));
     else {
       const zcols = (first) => [...first, { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 'z', label: 'z Ratio' }, { key: 'p', label: 'Prob>|z|', fmt: 'p' }];
+      // the equations are of the differences: of a series of dates every estimate is a length of time
+      const long = { like: (row) => { const c = base.log ? null : ctx.table.col(row.equation); return isDated(c) ? apart(c).like : null; } };
+      const ofSeries = (first) => zcols(first).map((c) => (c.key === 'estimate' || c.key === 'se' ? { ...c, ...long } : c));
       vo.add(ctx.kv([['Cointegration Rank', E.rank, 'int'], ['Lagged Differences', E.k_ar_diff, 'int'], ['Deterministic Terms', E.det_label, 'text'], ['Observations Used', E.nobs, 'int'], ['Log Likelihood', E.llf]]));
       const a = ctx.outline('Loading Coefficients (α)', { parent: vo, key: 'vecm:alpha' });
-      a.add(ctx.rt({ columns: zcols([{ key: 'equation', label: 'Equation', fmt: 'text' }, { key: 'term', label: 'Term', fmt: 'text' }]), rows: E.alpha }, { sortable: false, name: 'VECM loadings' }),
+      a.add(ctx.rt({ columns: ofSeries([{ key: 'equation', label: 'Equation', fmt: 'text' }, { key: 'term', label: 'Term', fmt: 'text' }]), rows: E.alpha }, { sortable: false, name: 'VECM loadings' }),
         ctx.note('How fast each series moves back toward the long-run relations: Δy_t = α β\'y_{t−1} + Σ Γᵢ Δy_{t−i} + deterministic terms + u_t. A negative α on a series whose own β is positive pulls it back.'));
       const b = ctx.outline('Cointegrating Vectors (β)', { parent: vo, key: 'vecm:beta' });
       b.add(ctx.rt({ columns: zcols([{ key: 'relation', label: 'Relation', fmt: 'text' }, { key: 'variable', label: 'Series', fmt: 'text' }]), rows: E.beta }, { sortable: false, name: 'VECM cointegrating vectors' }),
@@ -702,12 +718,14 @@
       if (!E.k_ar_diff) g.add(ctx.note('No lagged differences in this VECM.'));
       E.gamma.forEach((eq, i) => {
         const go = ctx.outline(`Equation Δ${eq.equation}`, { parent: g, key: `vecm:gamma:${eq.equation}`, closed: i > 0 });
-        go.add(ctx.rt({ columns: zcols([{ key: 'term', label: 'Term', fmt: 'text' }]), rows: eq.rows }, { sortable: false, name: `VECM short-run ${eq.equation}`, key: `vecm-gamma:${eq.equation}` }));
+        go.add(ctx.rt({ columns: inEquation(zcols([{ key: 'term', label: 'Term', fmt: 'text' }]), base.log ? null : ctx.table.col(eq.equation), true), rows: eq.rows }, { sortable: false, name: `VECM short-run ${eq.equation}`, key: `vecm-gamma:${eq.equation}` }));
       });
       if (E.det.length) {
         const d = ctx.outline('Deterministic Terms', { parent: vo, key: 'vecm:det', closed: true });
-        d.add(ctx.rt({ columns: zcols([{ key: 'equation', label: 'Equation', fmt: 'text' }, { key: 'term', label: 'Term', fmt: 'text' }]), rows: E.det }, { sortable: false, name: 'VECM deterministic terms' }));
+        d.add(ctx.rt({ columns: ofSeries([{ key: 'equation', label: 'Equation', fmt: 'text' }, { key: 'term', label: 'Term', fmt: 'text' }]), rows: E.det }, { sortable: false, name: 'VECM deterministic terms' }));
       }
+      const days = daysNote(inDays(ctx), 'coefficients are per day, and a relation of dates is in days');
+      if (days) vo.add(ctx.note(days));
       for (const n of E.notes || []) vo.add(ctx.note(n));
       const fo = ctx.outline('VECM Forecast', { parent: vo, key: 'vecm:fc' });
       const U = { t_obs: E.observed.t, observed: E.observed.values, rows: E.observed.rows, fitted: null };
@@ -759,7 +777,7 @@
       return fn(base, p);
     };
     return [
-      { label: 'Time Series Graph', submenu: () => [ctx.check('Show Graph', 'graph', null, true), ctx.check('Small Multiples', 'multiples', null, false)] },
+      { label: 'Time Series Graph', submenu: () => [ctx.check('Show Graph', 'graph', null, true), { label: 'Small Multiples', checked: multiplesOf(ctx), action: () => ctx.set('multiples', !multiplesOf(ctx)) }] },
       ctx.check('Stationarity Summary', 'stationarity', null, true),
       { label: 'Transform', submenu: () => [ctx.check('Log Transform', 'log', null, false), ctx.check('Difference (d = 1)', 'diff', null, false)] },
       { separator: true },

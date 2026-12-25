@@ -412,9 +412,12 @@ for j in range(len(lams)):
 check.near('... without validation rows: the smallest AICc (−2 log L + 2k + 2k(k+1)/(N − k − 1), k nonzero + intercept + σ)', mx(pred(Pn.X), ym + ((An - cz) / sz) @ coefs[:, int(np.argmin(aicc))]), 0.0, abs_=1e-10)
 pred, info = S.fit_penreg(Pv.X, Pv.target, None, trv, tv, 0, Fv, SEED, l1_ratio=0.9)
 cz, sz = S.weighted_scaler(Av[trv])
-lams, coefs, _ = enet_path((Av[trv] - cz) / sz, Pv.target[trv] - Pv.target[trv].mean(), l1_ratio=0.9, n_alphas=100, eps=1e-3, tol=1e-8, max_iter=10000)
-fits = Pv.target[trv].mean() + ((Av - cz) / sz) @ coefs
-check.near('... Elastic Net: the path with l1_ratio 0.9, chosen the same way', mx(pred(Pv.X), fits[:, int(np.argmin(((Pv.target[tv][:, None] - fits[tv]) ** 2).sum(0)))]), 0.0, abs_=1e-10)
+ys = Pv.target[trv].std()
+lams, coefs, _ = enet_path((Av[trv] - cz) / sz, (Pv.target[trv] - Pv.target[trv].mean()) / ys, l1_ratio=0.9, n_alphas=100, eps=1e-3, tol=1e-8, max_iter=10000)
+fits = Pv.target[trv].mean() + ys * ((Av - cz) / sz) @ coefs
+jv = int(np.argmin(((Pv.target[tv][:, None] - fits[tv]) ** 2).sum(0)))
+check.near('... Elastic Net: the path with l1_ratio 0.9 of Y over its standard deviation (as glmnet), chosen the same way', mx(pred(Pv.X), fits[:, jv]), 0.0, abs_=1e-10)
+check('... its penalty is told in the units of Y', f'penalty {ys * lams[jv]:.4g} (the validation rows)' in info['text'], True)
 pred, info = S.fit_penreg(Pb.X, Pb.target, None, Pb.train(), Pb.mask(1), Lb, Fb, SEED)
 cl = S.linear_columns(Fb)
 Ab = Pb.X[:, cl]

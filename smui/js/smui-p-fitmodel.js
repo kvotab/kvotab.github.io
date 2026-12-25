@@ -44,7 +44,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, qnorm } = SM.util;
-  const { extent, lineTrace, withCode, like, likeIn, asIn, axesIn, formatLike } = SM.report;
+  const { extent, lineTrace, withCode, like, apart, summed, apartIn, asIn, asApart, axesIn, formatLike, formatApart, estimatesLike, estimatesIn, estimateText, daysNote } = SM.report;
 
   const PERS = [['standard', 'Standard Least Squares'], ['stepwise', 'Stepwise'], ['glm', 'Generalized Linear Model'],
     ['gee', 'Generalized Estimating Equations'], ['nominal', 'Nominal Logistic'], ['ordinal', 'Ordinal Logistic'], ['mixed', 'Mixed Model'],
@@ -601,6 +601,14 @@
     return ctx.plot(traces, lay, { width, height: height + (legend ? 22 : 0), title, clocks });
   }
 
+  // The columns of dates among a fit's factors are counted in days, which its estimates have to say: a note, or null.
+  function perDay(ctx, res) {
+    const said = daysNote((res.factors || []).filter((f) => f.type === 'continuous').map((f) => ctx.table.col(f.name)));
+    return said ? ctx.note(said) : null;
+  }
+  // The same of the effects of the dialog, for the reports that choose among them.
+  const perDayEffects = (ctx) => perDay(ctx, { factors: (ctx.spec.effects || []).filter((e) => !e.random).flatMap((e) => e.cols || []).map((id) => ctx.table.col(id)).filter((c) => c && !c.isCategorical).map((c) => ({ type: 'continuous', name: c.name })) });
+
   /* Report notes from Python, and the code. */
   function tail(ctx, parent, res) {
     for (const n of res.notes || []) parent.add(ctx.note(n));
@@ -734,7 +742,7 @@
     const lines = [lineTrace([lo, hi], [lo, hi], P.fit, 'solid', 1.4)];
     if (whole && whole.mean != null) lines.push(lineTrace([lo, hi], [whole.mean, whole.mean], P.mean, 'dot', 1.2));
     if (whole && whole.curve) lines.push(lineTrace(whole.curve.x, whole.curve.lower, P.fit, 'dash', 1), lineTrace(whole.curve.x, whole.curve.upper, P.fit, 'dash', 1));
-    const sub = whole ? ` P${pText(whole.p)} RSq=${whole.rsq != null ? whole.rsq.toFixed(2) : '.'} RMSE=${asIn(ctx.table.col(yname), whole.rmse, { sig: 5 })}` : '';
+    const sub = whole ? ` P${pText(whole.p)} RSq=${whole.rsq != null ? whole.rsq.toFixed(2) : '.'} RMSE=${asApart(ctx.table.col(yname), whole.rmse, { sig: 5 })}` : '';
     const ho = hold ? holdoutTraces(hold, hold.predicted, hold.actual) : [];
     ob.add(rowPlot(ctx, { x: d.predicted, y: d.actual, rows: d.rows, xTitle: `${yname} Predicted${sub}`, yTitle: `${yname} Actual`, lines: [...lines, ...ho], width: 400, height: 320, title: `${yname} actual by predicted`, legend: ho.length > 0 }), ctx.code(code));
     return ob;
@@ -830,7 +838,7 @@
     // the confidence limits are JMP's hidden columns (right click the table, Columns)
     const lvl = fmt(100 * (1 - ctx.alpha));
     const ci = lsm.lower ? [{ key: 'lower', label: `Lower ${lvl}%`, hidden: true }, { key: 'upper', label: `Upper ${lvl}%`, hidden: true }] : [];
-    return ctx.rt({ columns: [...cols, { key: 'lsmean', label: 'Least Sq Mean' }, { key: 'se', label: 'Std Error' }, ...ci, { key: 'mean', label: 'Mean' }], rows }, { caption: 'Least Squares Means Table', key: 'lsmeans', units: [y, 'lsmean', 'se', 'lower', 'upper', 'mean'] });
+    return ctx.rt({ columns: [...cols, { key: 'lsmean', label: 'Least Sq Mean' }, { key: 'se', label: 'Std Error' }, ...ci, { key: 'mean', label: 'Mean' }], rows }, { caption: 'Least Squares Means Table', key: 'lsmeans', units: [y, 'lsmean', '~se', 'lower', 'upper', 'mean'] });
   }
 
   /* opts: swap, the second factor of a two-way interaction on the x axis and the first overlaid (JMP's Transpose
@@ -866,7 +874,7 @@
       ctx.note('At each level of one factor, whether the least squares means of the other factor\'s levels differ: the interaction taken apart. The error degrees of freedom are the model\'s.'));
     for (const x of r.rows) {
       ctx.outline(`Test Detail: ${x.slice}`, { parent: ob, key: `slicedetail:${label}:${x.slice}`, closed: true }).add(
-        ctx.rt({ columns: [{ key: 'contrast', label: 'Contrast', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }], rows: x.detail }, { key: `slicedetail:${label}:${x.slice}`, sortable: false, units: [ctx.table.col(payload.y), 'estimate', 'se'] }));
+        ctx.rt({ columns: [{ key: 'contrast', label: 'Contrast', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }], rows: x.detail }, { key: `slicedetail:${label}:${x.slice}`, sortable: false, units: [ctx.table.col(payload.y), '~estimate', '~se'] }));
     }
     ob.add(ctx.code(r.code));
     return ob;
@@ -880,10 +888,10 @@
     if (r.error) { ob.add(ctx.warn(r.error)); return; }
     ob.add(ctx.kv([['α', r.alpha], [method === 'tukey' ? 'Q' : 't', r.critical]]));
     const lets = ctx.outline('Connecting Letters Report', { parent: ob, key: `letters:${method}:${label}` });
-    lets.add(ctx.rt({ columns: [{ key: 'level', label: 'Level', fmt: 'text' }, { key: 'letters', label: '', fmt: 'text' }, { key: 'lsmean', label: 'Least Sq Mean' }, { key: 'se', label: 'Std Error' }], rows: r.letters }, { sortable: false, key: 'letters', units: [y, 'lsmean', 'se'] }),
+    lets.add(ctx.rt({ columns: [{ key: 'level', label: 'Level', fmt: 'text' }, { key: 'letters', label: '', fmt: 'text' }, { key: 'lsmean', label: 'Least Sq Mean' }, { key: 'se', label: 'Std Error' }], rows: r.letters }, { sortable: false, key: 'letters', units: [y, 'lsmean', '~se'] }),
       ctx.note('Levels not connected by the same letter are significantly different.'));
     const od = ctx.outline('Ordered Differences Report', { parent: ob, key: `ordered:${method}:${label}` });
-    od.add(ctx.rt({ columns: [{ key: 'level', label: 'Level', fmt: 'text' }, { key: 'minus', label: '- Level', fmt: 'text' }, { key: 'diff', label: 'Difference' }, { key: 'se', label: 'Std Err Dif' }, { key: 'lower', label: 'Lower CL' }, { key: 'upper', label: 'Upper CL' }, { key: 'p', label: 'p-Value', fmt: 'p' }], rows: r.ordered }, { key: 'ordered', units: [y, 'diff', 'se', 'lower', 'upper'] }));
+    od.add(ctx.rt({ columns: [{ key: 'level', label: 'Level', fmt: 'text' }, { key: 'minus', label: '- Level', fmt: 'text' }, { key: 'diff', label: 'Difference' }, { key: 'se', label: 'Std Err Dif' }, { key: 'lower', label: 'Lower CL' }, { key: 'upper', label: 'Upper CL' }, { key: 'p', label: 'p-Value', fmt: 'p' }], rows: r.ordered }, { key: 'ordered', units: [y, '~diff', '~se', '~lower', '~upper'] }));
     ob.add(ctx.code(r.code));
   }
 
@@ -905,7 +913,10 @@
     const ob = ctx.outline('Contrast', { parent, key: `contrast:${label}`, menu: () => [{ label: 'Remove Contrasts', action: () => ctx.set(`contrast:${label}`, [], scope) }] });
     if (r.error) { ob.add(ctx.warn(r.error)); return; }
     const cols = [{ key: 'contrast', label: 'Contrast', fmt: 'int' }, ...r.labels.map((l, i) => ({ key: `w${i}`, label: l })), { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }, { key: 'ss', label: 'SS' }];
-    ob.add(ctx.rt({ columns: cols, rows: r.rows.map((x, i) => ({ ...x, ...Object.fromEntries(r.coefs[i].map((w, j) => [`w${j}`, w])) })) }, { sortable: false, key: 'contrast', units: [ctx.table.col(payload.y), 'estimate', 'se'] }));
+    // weights that sum to zero make a difference of means, to one a mean; any other sum is no value of the response
+    const y = ctx.table.col(payload.y), rows = r.rows.map((x, i) => ({ ...x, ...Object.fromEntries(r.coefs[i].map((w, j) => [`w${j}`, w])), sum: r.coefs[i].reduce((a, w) => a + w, 0) }));
+    Object.assign(cols.find((c) => c.key === 'estimate'), { like: (x) => (Math.abs(x.sum) < 1e-9 ? apart(y) : Math.abs(x.sum - 1) < 1e-9 ? like(y) : summed(y)).like });
+    ob.add(ctx.rt({ columns: cols, rows }, { sortable: false, key: 'contrast', units: [y, '~se'] }));
     if (r.joint) ob.add(ctx.rt({ columns: [{ key: 'ss', label: 'Sum of Squares' }, { key: 'numdf', label: 'Num DF', fmt: 'int' }, { key: 'dendf', label: 'Den DF' }, { key: 'f', label: 'F Ratio' }, { key: 'p', label: 'Prob > F', fmt: 'p' }], rows: [r.joint] }, { caption: 'Joint test of the contrasts', sortable: false, key: 'contrastjoint' }));
   }
 
@@ -952,13 +963,13 @@
         controls.append(mkSel(f.name, String(st.current[f.name] ?? f.levels[0]), f.levels.map((v, i) => [String(v), f.labels[i]]), (v) => { const lv = f.levels.find((x) => String(x) === v); setSt({ current: { ...st.current, [f.name]: lv } }); }));
       } else {
         const c = ctx.table.col(f.name), time = !!like(c).like;
-        const i = el('input', { type: 'text', inputmode: time ? 'text' : 'decimal', size: 8, 'aria-label': `${f.name} value` });
+        const i = el('input', { type: 'text', inputmode: time ? 'text' : 'decimal', size: 8, style: SM.dates.fieldStyle(c, true), 'aria-label': `${f.name} value` });
         const shown = () => { i.value = asIn(c, st.current[f.name] ?? f.mean, { sig: 6 }).replace('−', '-'); };
         shown();
         i.addEventListener('change', () => {
           const v = time ? SM.grid.typedValue(c, i.value) : SM.table.toNumber(i.value.replace(',', '.'));
           if (Number.isFinite(v)) { setSt({ current: { ...st.current, [f.name]: v } }); return; }
-          if (i.value.trim()) SM.ui.toast(`${f.name}: “${i.value.trim()}” is ${time ? 'not a time (write 08:30, or 08:30:00)' : 'not a number'}`, { error: true });
+          if (i.value.trim()) SM.ui.toast(`${f.name}: “${i.value.trim()}” is ${SM.grid.notValue(c)}`, { error: true });
           shown();
         });
         controls.append(el('label', { class: 'sm-fm-opt' }, el('span', { text: f.name }), i));
@@ -1079,7 +1090,7 @@
       const s = ctx.outline('Summary of Fit', { parent, key: 'sof' });
       const pairs = res.summary.rows.map((r) => [r.stat, r.value]);
       if (o('aicc', false)) pairs.push(['AICc', res.aicc], ['BIC', res.bic]);
-      s.add(ctx.kv(pairs, { units: [y, 'Root Mean Square Error', 'Mean of Response'] }));
+      s.add(ctx.kv(pairs, { units: [y, '~Root Mean Square Error', 'Mean of Response'] }));
       top.push(s.el);
     }
     if (top.length > 1) parent.add(ctx.row(...top));
@@ -1093,8 +1104,8 @@
       const showCI = o('showCI', false);
       // the optional columns, JMP's: Std Beta, VIF, Design Std Error (the Estimates menu, or right click the table)
       const cols = res.estimates.columns.map((c) => ({ ...c, hidden: (['lower', 'upper'].includes(c.key) && !showCI) || (c.key === 'vif' && !o('vif', false)) || (c.key === 'std_beta' && !o('stdBeta', false)) || (c.key === 'design_se' && !o('designSE', false)) }));
-      ctx.outline('Parameter Estimates', { parent, key: 'estimates', info: res.robust ? 'p:fitmodel:robust' : 'p:fitmodel:estimates' }).add(ctx.rt({ columns: cols, rows: res.estimates.rows },
-        { key: 'estimates', caption: res.robust ? `Robust standard errors: ${res.robust.label}; t tests on ${fmt(res.robust.df)} DF` : undefined }));
+      ctx.outline('Parameter Estimates', { parent, key: 'estimates', info: res.robust ? 'p:fitmodel:robust' : 'p:fitmodel:estimates' }).add(ctx.rt({ columns: estimatesIn(cols, y), rows: res.estimates.rows },
+        { key: 'estimates', caption: res.robust ? `Robust standard errors: ${res.robust.label}; t tests on ${fmt(res.robust.df)} DF` : undefined }), perDay(ctx, res));
     }
     if (o('effectTests', true) && res.effect_tests.rows.length) {
       const tbl = ctx.rt(res.effect_tests, { key: 'efftests', caption: res.robust ? `Wald F tests with the robust covariance (${res.robust.label})` : undefined });
@@ -1102,15 +1113,15 @@
         res.robust && res.robust.wald_f != null ? ctx.note(`Whole model, robust Wald test: F = ${fmt(res.robust.wald_f, { sig: 5 })} on ${fmt(res.robust.wald_df)} and ${fmt(res.robust.df)} DF, p${pText(res.robust.wald_p)}. (Analysis of Variance above is the usual F test.)`) : null);
     }
     if (o('expression', false)) {
-      const terms = res.expression.map((t, i) => `${i === 0 ? '' : (t.estimate < 0 ? ' − ' : ' + ')}${fmt(i === 0 ? t.estimate : Math.abs(t.estimate), { sig: 7 })}${t.term === 'Intercept' ? '' : ` · ${t.term}`}`);
+      const terms = res.expression.map((t, i) => `${i === 0 ? '' : (t.estimate < 0 ? ' − ' : ' + ')}${estimateText(y, t.term, i === 0 ? t.estimate : Math.abs(t.estimate), { sig: 7 })}${t.term === 'Intercept' ? '' : ` · ${t.term}`}`);
       ctx.outline('Prediction Expression', { parent, key: 'expression' }).add(el('p', { class: 'sm-fm-expr', text: `${y.name} = ${terms.join('')}` }),
-        ctx.note('A term name like sex[F] is +1 at that level and −1 at the last level (effect coding); a centred term (x−m) subtracts the mean.'));
+        ctx.note('A term name like sex[F] is +1 at that level and −1 at the last level (effect coding); a centred term (x−m) subtracts the mean.'), perDay(ctx, res));
     }
-    if (o('sortedEst', emph === 'screening')) sortedEstimates(ctx, parent, res, tc);
+    if (o('sortedEst', emph === 'screening')) sortedEstimates(ctx, parent, res, tc, y);
     if (o('expandedEst', false) && res.expanded) {
       const showCI = o('showCI', false);
       ctx.outline('Expanded Estimates', { parent, key: 'expanded', info: 'p:fitmodel:estimates' }).add(
-        ctx.rt({ columns: res.expanded.columns.map((c) => ({ ...c, hidden: ['lower', 'upper'].includes(c.key) && !showCI })), rows: res.expanded.rows }, { key: 'expanded', sortable: false }),
+        ctx.rt({ columns: estimatesIn(res.expanded.columns, y).map((c) => ({ ...c, hidden: ['lower', 'upper'].includes(c.key) && !showCI })), rows: res.expanded.rows }, { key: 'expanded', sortable: false }),
         ctx.note('Every level of each categorical term, the last one too: with effect coding its estimate is minus the sum of the other levels\', and a crossing\'s combinations follow from the products. The standard errors are from the covariance of the estimates.'),
         ctx.code(res.expanded.code));
     }
@@ -1119,7 +1130,7 @@
       if (res.indicator.error) ob.add(ctx.warn(res.indicator.error));
       else {
         const showCI = o('showCI', false);
-        ob.add(ctx.rt({ columns: res.indicator.columns.map((c) => ({ ...c, hidden: ['lower', 'upper'].includes(c.key) && !showCI })), rows: res.indicator.rows }, { key: 'indicator', sortable: false }),
+        ob.add(ctx.rt({ columns: estimatesIn(res.indicator.columns, y).map((c) => ({ ...c, hidden: ['lower', 'upper'].includes(c.key) && !showCI })), rows: res.indicator.rows }, { key: 'indicator', sortable: false }),
           ctx.note(res.indicator.refit ? 'The factors 0/1 coded, the last level of each the reference (0), a crossing the products. This model leaves out an effect that a crossing contains, so its indicator coding is another model: these are the estimates of that fit, by least squares.'
             : 'The same fit with the factors 0/1 coded, the last level of each the reference: a level\'s estimate is its difference from the last level (the other factors at their last levels), a crossing\'s the products of the indicators.'),
           ctx.code(res.indicator.code));
@@ -1134,7 +1145,7 @@
     }
     if (o('effectDetails', true) && res.effects.length) await effectDetails(ctx, M, parent, res, payload, y, o, emph);
     residualPlots(ctx, parent, res.diag, y.name, o, emph, res.diag.limits, res.plot_code || {}, res.holdout);
-    if (o('press', false)) ctx.outline('Press', { parent, key: 'press' }).add(ctx.kv([['Press', res.press.press], ['Press RMSE', res.press.rmse, 'num', like(y)]]), ctx.note('The sum of squared leave-one-out prediction errors, Σ(eᵢ/(1 − hᵢ))².'));
+    if (o('press', false)) ctx.outline('Press', { parent, key: 'press' }).add(ctx.kv([['Press', res.press.press], ['Press RMSE', res.press.rmse, 'num', apart(y)]]), ctx.note('The sum of squared leave-one-out prediction errors, Σ(eᵢ/(1 − hᵢ))².'));
     if (o('dw', false) && res.dw) {
       ctx.outline('Durbin-Watson', { parent, key: 'dw' }).add(ctx.rt({ columns: [{ key: 'dw', label: 'Durbin-Watson' }, { key: 'n', label: 'Number of Obs.', fmt: 'int' }, { key: 'autocorr', label: 'AutoCorrelation', digits: 4 }, { key: 'p', label: 'Prob<DW', fmt: 'p' }], rows: [res.dw] }, { sortable: false, key: 'dw' }),
         ctx.note('Prob<DW is the exact p-value for positive autocorrelation of the residuals in row order (Imhof\'s method; up to 800 rows).'));
@@ -1162,7 +1173,7 @@
     return note;
   }
 
-  function sortedEstimates(ctx, parent, res, tc) {
+  function sortedEstimates(ctx, parent, res, tc, y) {
     const P = pal();
     const rows = res.estimates.rows.filter((r) => r.term !== 'Intercept').slice().sort((a, b) => Math.abs(b.t ?? 0) - Math.abs(a.t ?? 0));
     const ob = ctx.outline('Sorted Parameter Estimates', { parent, key: 'sorted' });
@@ -1170,7 +1181,7 @@
     const h = Math.max(160, Math.min(560, 40 + 22 * rows.length));
     const tr = [{ type: 'bar', orientation: 'h', y: rows.map((r) => r.term), x: rows.map((r) => r.t), marker: { color: rows.map((r) => (r.p < ctx.alpha ? P.fit : SM.report.BAR)) }, hovertemplate: '%{y}: t = %{x:.4g}<extra></extra>' }];
     const shapes = [tc, -tc].map((v) => ({ type: 'line', x0: v, x1: v, yref: 'paper', y0: 0, y1: 1, line: { color: P.muted, dash: 'dash', width: 1 } }));
-    ob.add(ctx.row(ctx.rt({ columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }], rows }, { sortable: false, key: 'sorted' }),
+    ob.add(ctx.row(ctx.rt({ columns: estimatesIn([{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }], y), rows }, { sortable: false, key: 'sorted' }),
       withCode(ctx.plot(tr, { yaxis: { autorange: 'reversed', type: 'category' }, xaxis: { title: { text: 't Ratio' } }, shapes, margin: { l: 120, r: 12, t: 8, b: 40 } }, { width: 340, height: h, title: 'sorted t ratios', select: false }), ctx.code(codeOf(res, 'sorted')))));
   }
 
@@ -1226,7 +1237,7 @@
         { label: 'Inverse Prediction…', checked: !!ctx.opt('invpred', null, sc), action: () => inversePredictionDialog(ctx, sc, res, y) },
         c('Correlation of Estimates', 'corr', false), { separator: true }, c('Std Beta (in Parameter Estimates)', 'stdBeta', false), c('VIF (in Parameter Estimates)', 'vif', false), c('Design Std Error (in Parameter Estimates)', 'designSE', false)] },
       { label: 'Robust Standard Errors', submenu: () => robustMenu(ctx, y, 'ls') },
-      { label: 'Factor Profiling', submenu: () => [c('Profiler', 'profiler', emph === 'screening'), c('Interaction Plots', 'interaction', false), c('Contour Profiler', 'contour', false), c('Box Cox Y Transformation', 'boxcox', false)] },
+      { label: 'Factor Profiling', submenu: () => [c('Profiler', 'profiler', emph === 'screening'), c('Interaction Plots', 'interaction', false), c('Contour Profiler', 'contour', false), ...(SM.util.isDate(y.format) ? [] : [c('Box Cox Y Transformation', 'boxcox', false)])] },
       { label: 'Row Diagnostics', submenu: () => [c('Plot Regression', 'plotRegression', emph !== 'minimal'), c('Plot Actual by Predicted', 'plotActual', emph !== 'minimal'), c('Plot Effect Leverage', 'plotLeverage', emph === 'leverage'), c('Plot Residual by Predicted', 'plotResidPred', emph !== 'minimal'),
         c('Plot Residual by Row', 'plotResidRow', false), c('Plot Studentized Residuals', 'plotStudent', false), c('Plot Residual by Normal Quantiles', 'plotResidQQ', false), { separator: true }, c('Press', 'press', false), c('Durbin-Watson Test', 'dw', false)] },
       { label: 'Regression Diagnostics', submenu: () => regDiagMenu(ctx, sc) },
@@ -1392,7 +1403,7 @@
     const P = pal();
     const ob = ctx.outline('Component + Residual Plots', { parent, key: 'ccpr', info: 'p:fitmodel:influence', menu: () => [{ label: 'Remove', action: () => ctx.set('ccpr', false, sc) }] });
     if (!res.ccpr.length) { ob.add(ctx.note('The model has no continuous terms.')); return; }
-    const plots = res.ccpr.map((c, i) => withCode(rowPlot(ctx, { x: c.x, y: c.partial, rows: c.rows, xTitle: c.term, yTitle: `Component + Residual`, lines: [lineTrace(c.line.x, c.line.y, P.fit, 'solid', 1.5)], width: 330, height: 270, title: `${c.term} component plus residual`, clocks: axesIn(y, 'yaxis').clocks }), ctx.code((codeOf(res, 'ccpr') || [])[i])));
+    const plots = res.ccpr.map((c, i) => withCode(rowPlot(ctx, { x: c.x, y: c.partial, rows: c.rows, xTitle: c.term, yTitle: `Component + Residual`, lines: [lineTrace(c.line.x, c.line.y, P.fit, 'solid', 1.5)], width: 330, height: 270, title: `${c.term} component plus residual`, clocks: axesIn(y, '~yaxis').clocks }), ctx.code((codeOf(res, 'ccpr') || [])[i])));
     ob.add(ctx.row(...plots), ctx.note('For each continuous term the residual plus the term\'s part of the fit, b·x, against x (statsmodels\' plot_ccpr); the line is b·x. A curve in the points asks for a transformation or a power of the term.'));
   }
 
@@ -1409,8 +1420,8 @@
     return Number.isFinite(v) ? `rgba(${(v >> 16) & 255}, ${(v >> 8) & 255}, ${v & 255}, ${a})` : hex;
   };
 
-  /* A series with its band (lower, upper), a dashed reference line and band, a dotted vertical line. */
-  function bandPlot(ctx, { x, est, lower, upper, rows = null, hover = null, ref = null, refBand = null, vline = null, xTitle, yTitle, title, width = 330, height = 240, xaxis = {}, yfrom = 0 }) {
+  /* The estimates of a coefficient (yTitle: its term, y: the response) with their band (lower, upper), a dashed reference line and band, a dotted vertical line. */
+  function bandPlot(ctx, { x, est, lower, upper, rows = null, hover = null, ref = null, refBand = null, vline = null, xTitle, yTitle, title, width = 330, height = 240, xaxis = {}, yfrom = 0, y = null }) {
     const P = pal();
     const traces = [
       { type: 'scatter', mode: 'lines', x, y: lower, line: { width: 0, color: P.point }, hoverinfo: 'skip', showlegend: false },
@@ -1432,7 +1443,9 @@
       const pad = 0.08 * (hi - lo);
       yaxis = { ...yaxis, range: [lo - pad, hi + pad] };
     }
-    return ctx.plot(traces, { xaxis: { title: { text: txt(xTitle) }, ...xaxis }, yaxis, shapes, margin: { l: 58, r: 10, t: 8, b: 44 } }, { width, height, title });
+    // (the axis is one of the coefficient of yTitle, a term of a model of y, not of the column of that name)
+    const as = estimatesLike(y).estimate.like;
+    return ctx.plot(traces, { xaxis: { title: { text: txt(xTitle) }, ...xaxis }, yaxis, shapes, margin: { l: 58, r: 10, t: 8, b: 44 } }, { width, height, title, clocks: { yaxis: (as && as({ term: yTitle })) || false } });
   }
 
   function rrMenu(ctx, sc) {
@@ -1508,7 +1521,7 @@
       const ro = ctx.outline('Recursive Estimates', { parent: ob, key: 'rr:rec', menu: () => [{ label: 'Remove', action: () => ctx.set('rr:recursive', false, sc) }] });
       const npts = r.cusum.x.length;
       const yfrom = Math.min(npts - 1, Math.max(2 * r.k, Math.round(0.05 * npts)));
-      ro.add(ctx.row(...r.recursive.map((c, i) => withCode(bandPlot(ctx, { x: r.cusum.x, est: c.estimate, lower: c.lower, upper: c.upper, rows: recRows, hover: recHover, ref: c.full, xTitle, yTitle: c.term, title: `${c.term} recursive estimate`, width: 340, height: 230, yfrom }), ctx.code((codeOf(r, 'recursive') || [])[i])))),
+      ro.add(ctx.row(...r.recursive.map((c, i) => withCode(bandPlot(ctx, { x: r.cusum.x, est: c.estimate, lower: c.lower, upper: c.upper, rows: recRows, hover: recHover, ref: c.full, xTitle, yTitle: c.term, title: `${c.term} recursive estimate`, width: 340, height: 230, yfrom, y }), ctx.code((codeOf(r, 'recursive') || [])[i])))),
         ctx.note(`Each point is the least squares estimate from the rows up to it in the order (from observation ${start + 1} on, where every parameter is estimable); the band is ±${fmt(qnorm(1 - ctx.alpha / 2), { sig: 3 })} standard errors, the dashed line the estimate from all the rows. The vertical axis is scaled to the estimates from observation ${start + yfrom + 1} on (the first ones swing widely: drag to zoom, double click to come back). A stable coefficient settles inside its band; a drift away shows where it changes.`));
     }
     if (on['rr:cusum']) {
@@ -1537,7 +1550,7 @@
       const groups = R.x.map((end) => rowsO.slice(end - w, end));
       const hov = R.x.map((end) => `observations ${end - w + 1}–${end}: rows ${rowsO[end - w] + 1} to ${rowsO[end - 1] + 1}`);
       const ro = ctx.outline(`Rolling Regression, Window ${w}`, { parent: ob, key: 'rr:roll', menu: () => [{ label: 'Rolling Window…', action: () => rrWindowDialog(ctx, sc) }, { label: 'Remove', action: () => ctx.set('rr:rolling', false, sc) }] });
-      ro.add(ctx.row(...R.terms.map((c, i) => withCode(bandPlot(ctx, { x: R.x, est: c.estimate, lower: c.lower, upper: c.upper, rows: groups, hover: hov, ref: c.full, xTitle: `Last observation of the window (${oc ? `sorted by ${oc.name}` : 'row order'})`, yTitle: c.term, title: `${c.term} rolling estimate`, width: 340, height: 230 }), ctx.code((codeOf(r, 'rolling') || [])[i])))),
+      ro.add(ctx.row(...R.terms.map((c, i) => withCode(bandPlot(ctx, { x: R.x, est: c.estimate, lower: c.lower, upper: c.upper, rows: groups, hover: hov, ref: c.full, xTitle: `Last observation of the window (${oc ? `sorted by ${oc.name}` : 'row order'})`, yTitle: c.term, title: `${c.term} rolling estimate`, width: 340, height: 230, y }), ctx.code((codeOf(r, 'rolling') || [])[i])))),
         ctx.note(`Least squares on each window of ${w} consecutive rows, plotted at its last row, with the ${fmt(100 * (1 - ctx.alpha))}% band; the dashed line is the estimate from all the rows. A point stands for its window: clicking it selects the window's rows, and selecting rows lights up every window that holds them.`));
     }
     for (const n of r.notes || []) ob.add(ctx.note(n));
@@ -1601,7 +1614,7 @@
     const b = (label, fn) => { const x = el('button', { type: 'button', class: 'sm-btn small', text: label }); x.addEventListener('click', fn); return x; };
     const statCols = logit
       ? [{ key: 'nll', label: '-LogLikelihood' }, { key: 'rsq', label: 'RSquare' }, { key: 'p', label: 'p', fmt: 'int' }, { key: 'aicc', label: 'AICc' }, { key: 'bic', label: 'BIC' }, { key: 'n', label: 'N' }]
-      : [{ key: 'sse', label: 'SSE' }, { key: 'dfe', label: 'DFE' }, { key: 'rmse', label: 'RMSE', ...like(y) }, { key: 'rsq', label: 'RSquare' }, { key: 'rsq_adj', label: 'RSquare Adj' }, { key: 'cp', label: 'Cp' }, { key: 'p', label: 'p', fmt: 'int' }, { key: 'aicc', label: 'AICc' }, { key: 'bic', label: 'BIC' },
+      : [{ key: 'sse', label: 'SSE' }, { key: 'dfe', label: 'DFE' }, { key: 'rmse', label: 'RMSE', ...apart(y) }, { key: 'rsq', label: 'RSquare' }, { key: 'rsq_adj', label: 'RSquare Adj' }, { key: 'cp', label: 'Cp' }, { key: 'p', label: 'p', fmt: 'int' }, { key: 'aicc', label: 'AICc' }, { key: 'bic', label: 'BIC' },
         ...(res.validation ? [{ key: 'rsq_v', label: 'Validation RSquare' }] : [])];
     ctl.add(el('div', { class: 'sm-fm-controls' },
       mkSel('Stopping Rule', 'sw:rule', cfg.rule, rules),
@@ -1618,7 +1631,7 @@
     const heads = logit ? ['Lock', 'Entered', 'Parameter', 'Estimate', 'nDF', '"L-R ChiSquare"', '"Prob>ChiSq"'] : ['Lock', 'Entered', 'Parameter', 'Estimate', 'nDF', 'SS', '"F Ratio"', '"Prob>F"'];
     tbl.append(el('thead', null, el('tr', null, ...heads.map((h, i) => el('th', { class: i < 3 ? 'sm-l' : null, text: h })))));
     const body = el('tbody');
-    body.append(el('tr', null, el('td'), el('td'), el('td', { class: 'sm-l', text: logit && res.mode === 'ordinal' ? 'Intercepts' : 'Intercept' }), el('td', { text: fmt(res.intercept) }), el('td', { text: logit && res.mode !== 'binary' ? String(Math.max(1, res.levels.length - 1)) : '1' }),
+    body.append(el('tr', null, el('td'), el('td'), el('td', { class: 'sm-l', text: logit && res.mode === 'ordinal' ? 'Intercepts' : 'Intercept' }), el('td', { text: logit ? fmt(res.intercept) : estimateText(y, 'Intercept', res.intercept) }), el('td', { text: logit && res.mode !== 'binary' ? String(Math.max(1, res.levels.length - 1)) : '1' }),
       ...(logit ? [el('td', { text: '.' }), el('td', { text: '.' })] : [el('td', { text: '0' }), el('td', { text: '.' }), el('td', { text: '.' })])));
     for (const c of res.current) {
       const lock = el('input', { type: 'checkbox', 'aria-label': `Lock ${c.effect}` });
@@ -1628,12 +1641,12 @@
       ent.checked = c.entered;
       ent.addEventListener('change', () => act('toggle', { index: c.index }));
       const pTd = el('td', { text: SM.util.fmtP(c.p, 1.01).replace('*', '') });
-      body.append(el('tr', { class: c.entered ? 'is-entered' : null }, el('td', null, lock), el('td', null, ent), el('td', { class: 'sm-l', text: c.effect }), el('td', { text: fmt(c.estimate) }), el('td', { text: String(c.ndf) }),
+      body.append(el('tr', { class: c.entered ? 'is-entered' : null }, el('td', null, lock), el('td', null, ent), el('td', { class: 'sm-l', text: c.effect }), el('td', { text: logit ? fmt(c.estimate) : estimateText(y, c.effect, c.estimate) }), el('td', { text: String(c.ndf) }),
         ...(logit ? [el('td', { text: fmt(c.ss) })] : [el('td', { text: fmt(c.ss) }), el('td', { text: fmt(c.f) })]), pTd));
     }
     tbl.append(body);
     ce.add(tbl, ctx.note(logit ? 'For an entered effect: the likelihood ratio test of removing it; for one not entered: of adding it (refits of the logistic model). Check Entered to put an effect in or take it out; Lock keeps it as it is.'
-      : 'For an entered effect: the F test of removing it; for one not entered: of adding it. Check Entered to put an effect in or take it out; Lock keeps it as it is.'));
+      : 'For an entered effect: the F test of removing it; for one not entered: of adding it. Check Entered to put an effect in or take it out; Lock keeps it as it is.'), perDayEffects(ctx));
     const hist = ctx.outline('Step History', { parent, key: 'swhist' });
     const histCols = [{ key: 'step', label: 'Step', fmt: 'int' }, { key: 'parameter', label: 'Parameter', fmt: 'text' }, { key: 'action', label: 'Action', fmt: 'text' }, { key: 'p', label: '"Sig Prob"', fmt: 'p' },
       { key: 'seq_ss', label: logit ? 'L-R ChiSquare' : 'Seq SS' }, { key: 'rsq', label: 'RSquare' }, ...(logit ? [] : [{ key: 'cp', label: 'Cp' }]), { key: 'p_params', label: 'p', fmt: 'int' }, { key: 'aicc', label: 'AICc' }, { key: 'bic', label: 'BIC' },
@@ -1647,13 +1660,13 @@
       const ob = ctx.outline('All Possible Models', { parent, key: 'swall', info: 'p:fitmodel:stepwise', menu: () => [{ label: 'Change…', action: () => allModelsDialog(ctx, sc, kEff) }, { label: 'Remove', action: () => ctx.set('sw:all', false, sc) }] });
       if (r.error) ob.add(ctx.warn(r.error));
       else {
-        ob.add(ctx.rt({ columns: [{ key: 'model', label: 'Model', fmt: 'text' }, { key: 'number', label: 'Number', fmt: 'int' }, { key: 'rsq', label: 'RSquare' }, { key: 'rmse', label: 'RMSE', ...like(y) }, { key: 'aicc', label: 'AICc' }, { key: 'bic', label: 'BIC' }, { key: 'cp', label: 'Cp' }], rows: r.models.map((m) => ({ ...m, model: `${m.model}${m.best ? '  (best of its size)' : ''}${m.min_aicc ? '  (smallest AICc)' : ''}` })) },
+        ob.add(ctx.rt({ columns: [{ key: 'model', label: 'Model', fmt: 'text' }, { key: 'number', label: 'Number', fmt: 'int' }, { key: 'rsq', label: 'RSquare' }, { key: 'rmse', label: 'RMSE', ...apart(y) }, { key: 'aicc', label: 'AICc' }, { key: 'bic', label: 'BIC' }, { key: 'cp', label: 'Cp' }], rows: r.models.map((m) => ({ ...m, model: `${m.model}${m.best ? '  (best of its size)' : ''}${m.min_aicc ? '  (smallest AICc)' : ''}` })) },
           { onRow: (row) => { ctx.set('sw:entered', row.effects, sc); }, key: 'swall' }),
         ctx.note(`The ${r.per_size === 1 ? 'best model' : `${r.per_size} best models`} of each size by RSquare, up to ${r.max_terms} effect${r.max_terms === 1 ? '' : 's'}. Click a line to make it the current model.`));
       }
     }
     const avg = o('sw:avg', null);
-    if (avg && !logit) await modelAveraging(ctx, parent, payload, avg, sc, kEff);
+    if (avg && !logit) await modelAveraging(ctx, parent, payload, avg, sc, kEff, y);
     const notes = ['Effects enter and leave whole (all their terms); JMP can also split a nominal effect into its terms. AICc and BIC count the error variance as a parameter.'];
     if (logit) notes.push(`${res.mode === 'ordinal' ? 'Ordinal' : 'Nominal'} Y: each step refits the ${res.mode === 'ordinal' ? 'cumulative logit (statsmodels OrderedModel)' : res.mode === 'binary' ? 'logistic regression (a binomial GLM)' : 'multinomial logit (statsmodels MNLogit)'} and tests the effect by its likelihood ratio χ²; RSquare is the entropy RSquare, 1 − LL/LL(intercept only). All Possible Models and Model Averaging are for a continuous Y, as in JMP.`);
     if (res.validation) notes.push(`${res.validation}: every fit is the training rows' (0, or Training); Validation RSquare is 1 − SSE/SST of the validation rows (1) about their own mean. Max Validation RSquare enters the most significant effect at each step to the end and keeps the model of the path with the largest validation RSquare; it goes Forward or Backward, as JMP offers Mixed with P-value Threshold only.`);
@@ -1681,14 +1694,14 @@
     if (v) ctx.set('sw:avg', { max: v.max, cut: v.cut }, sc);
   }
 
-  async function modelAveraging(ctx, parent, payload, avg, sc, k) {
+  async function modelAveraging(ctx, parent, payload, avg, sc, k, y) {
     const r = await ctx.call('fitmodel.model_average', { ...payload, max_terms: avg.max ?? null, cutoff: avg.cut ?? 0.95, alpha: ctx.alpha });
     const ob = ctx.outline('Model Averaging', { parent, key: 'swavg', info: 'p:fitmodel:stepwise', menu: () => [{ label: 'Change…', action: () => modelAveragingDialog(ctx, sc, k) }, { label: 'Remove', action: () => ctx.set('sw:avg', null, sc) }] });
     if (r.error) { ob.add(ctx.warn(r.error)); return; }
     const lvl = fmt(100 * (1 - ctx.alpha));
-    ob.add(ctx.rt({ columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 'lower', label: `Lower ${lvl}%`, hidden: true }, { key: 'upper', label: `Upper ${lvl}%`, hidden: true }, { key: 'weight', label: 'Weight of the models with it', digits: 4 }], rows: r.estimates }, { key: 'swavgest', sortable: false }),
+    ob.add(ctx.rt({ columns: estimatesIn([{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 'lower', label: `Lower ${lvl}%`, hidden: true }, { key: 'upper', label: `Upper ${lvl}%`, hidden: true }, { key: 'weight', label: 'Weight of the models with it', digits: 4 }], y), rows: r.estimates }, { key: 'swavgest', sortable: false }),
       ctx.rt({ columns: [{ key: 'model', label: 'Model', fmt: 'text' }, { key: 'number', label: 'Number', fmt: 'int' }, { key: 'aicc', label: 'AICc' }, { key: 'rsq', label: 'RSquare' }, { key: 'weight', label: 'AICc Weight', digits: 4 }], rows: r.models }, { key: 'swavgmodels', caption: `The ${r.kept} models of the largest weights (of ${r.n_models}), until they hold ${fmt(r.cutoff)}`, sortable: false }),
-      ctx.note('Each model\'s AICc weight is exp(−ΔAICc/2) over every model of up to the maximum number of terms (Burnham and Anderson 2002); the models kept have their weights made to sum to one. A term\'s estimate is the weighted average of its estimates, 0 in a model without it; its standard error is the unconditional one, Σ w √(var + (b − b̄)²). The intercept is at 0 of the continuous columns.'),
+      ctx.note('Each model\'s AICc weight is exp(−ΔAICc/2) over every model of up to the maximum number of terms (Burnham and Anderson 2002); the models kept have their weights made to sum to one. A term\'s estimate is the weighted average of its estimates, 0 in a model without it; its standard error is the unconditional one, Σ w √(var + (b − b̄)²). The intercept is at 0 of the continuous columns.'), perDayEffects(ctx),
       ctx.code(r.code));
   }
 
@@ -1731,17 +1744,17 @@
       ctx.outline('Effect Tests', { parent, key: 'efftests' }).add(ctx.rt({ columns: [{ key: 'source', label: 'Source', fmt: 'text' }, { key: 'nparm', label: 'Nparm', fmt: 'int' }, { key: 'df', label: 'DF', fmt: 'int' },
         { key: wald ? 'wald' : 'lr', label: wald ? 'Wald ChiSquare' : 'L-R ChiSquare' }, { key: wald ? 'p_wald' : 'p', label: 'Prob>ChiSq', fmt: 'p' }], rows: res.effect_tests }, { key: 'efftests', caption: robCap }));
     }
+    const { resid, lin } = glmUnits(g, res);
     if (o('estimates', true)) {
       const ci = o('showCI', true);
-      ctx.outline('Parameter Estimates', { parent, key: 'estimates', info: res.robust ? 'p:fitmodel:robust' : null }).add(ctx.rt({ columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' },
-        { key: wald ? 'wald' : 'lr', label: wald ? 'Wald ChiSquare' : 'L-R ChiSquare' }, { key: wald ? 'p_wald' : 'p', label: 'Prob>ChiSq', fmt: 'p' }, { key: 'lower', label: `Lower ${fmt(100 * (1 - ctx.alpha))}%`, hidden: !ci }, { key: 'upper', label: `Upper ${fmt(100 * (1 - ctx.alpha))}%`, hidden: !ci }], rows: res.estimates }, { key: 'estimates', caption: robCap }));
+      ctx.outline('Parameter Estimates', { parent, key: 'estimates', info: res.robust ? 'p:fitmodel:robust' : null }).add(ctx.rt({ columns: estimatesIn([{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' },
+        { key: wald ? 'wald' : 'lr', label: wald ? 'Wald ChiSquare' : 'L-R ChiSquare' }, { key: wald ? 'p_wald' : 'p', label: 'Prob>ChiSq', fmt: 'p' }, { key: 'lower', label: `Lower ${fmt(100 * (1 - ctx.alpha))}%`, hidden: !ci }, { key: 'upper', label: `Upper ${fmt(100 * (1 - ctx.alpha))}%`, hidden: !ci }], lin), rows: res.estimates }, { key: 'estimates', caption: robCap }), perDay(ctx, res));
     }
     const d = res.diag;
     const yl = res.model.response;
-    const { resid, lin } = glmUnits(g, res);
     if (o('studDev', true)) ctx.outline('Studentized Deviance Residual by Predicted', { parent, key: 'studdev' }).add(rowPlot(ctx, { x: d.predicted, y: d.stud_dev, rows: d.rows, xTitle: `${yl} Predicted`, yTitle: 'Studentized Deviance Residual', hlines: [{ y: 0, color: P.mean }], title: 'studentized deviance residuals' }), ctx.code(codeOf(res, 'studDev')));
     const extraPlots = [['studPearson', 'Studentized Pearson Residual by Predicted', d.stud_pearson, 'Studentized Pearson Residual'], ['devPlot', 'Deviance Residual by Predicted', d.resid_dev, 'Deviance Residual', resid], ['pearPlot', 'Pearson Residual by Predicted', d.resid_pearson, 'Pearson Residual', resid]];
-    for (const [k, title, v, yt, unit] of extraPlots) if (o(k, false)) ctx.outline(title, { parent, key: k }).add(rowPlot(ctx, { x: d.predicted, y: v, rows: d.rows, xTitle: `${yl} Predicted`, yTitle: yt, hlines: [{ y: 0, color: P.mean }], title, clocks: axesIn(unit, 'yaxis').clocks }), ctx.code(codeOf(res, k)));
+    for (const [k, title, v, yt, unit] of extraPlots) if (o(k, false)) ctx.outline(title, { parent, key: k }).add(rowPlot(ctx, { x: d.predicted, y: v, rows: d.rows, xTitle: `${yl} Predicted`, yTitle: yt, hlines: [{ y: 0, color: P.mean }], title, clocks: axesIn(unit, '~yaxis').clocks }), ctx.code(codeOf(res, k)));
     if (o('actualPred', !!res.crossvalidation)) actualByPredicted(ctx, parent, { predicted: d.predicted, actual: d.actual, rows: d.rows }, null, yl, 'p:fitmodel:glm', undefined, codeOf(res, 'actualPred'), res.holdout);
     if (o('linPlot', false)) {
       const order = d.linpred.map((_, k) => k).sort((a, b) => d.linpred[a] - d.linpred[b]);
@@ -1772,7 +1785,7 @@
     const yl = res.model.response.replace(/, .*/, '');
     const pct = fmt(100 * (1 - ctx.alpha));
     const { resid, lin } = glmUnits(g, res);
-    const sv = (name, v, unit = null) => () => ctx.saveColumn(name, { rows: d.rows, values: v }, formatLike(unit, v));
+    const sv = (name, v, unit = null) => () => ctx.saveColumn(name, { rows: d.rows, values: v }, formatApart(unit, v));
     return [
       { label: 'Regression Reports', submenu: () => [c('Whole Model Test', 'wholeModel', true), c('Goodness of Fit', 'gof', true), c('Effect Tests', 'effectTests', true), c('Parameter Estimates', 'estimates', true), c('Confidence Intervals', 'showCI', true), c('Effect Summary', 'effectSummary', true)] },
       c('Overdispersion Tests and Intervals', 'overdispersion', false, { disabled: !['binomial', 'poisson'].includes(ctx.opt('dist', 'normal')) }),
@@ -1839,7 +1852,7 @@
         { key: 'se_robust', label: 'Robust Std Error', hidden: true }, { key: 'se_naive', label: 'Naive Std Error', hidden: true },
         { key: 'z', label: 'z Ratio' }, { key: 'p', label: 'Prob>|z|', fmt: 'p' }, { key: 'lower', label: `Lower ${pct}%` }, { key: 'upper', label: `Upper ${pct}%` }]
         .filter((c) => !(c.key === 'se_robust' && m.cov_key === 'robust') && !(c.key === 'se_naive' && m.cov_key === 'naive'));
-      ctx.outline('Parameter Estimates', { parent, key: 'estimates', info: 'p:fitmodel:gee' }).add(ctx.rt({ columns: cols, rows: res.estimates }, { key: 'estimates', caption: `Standard errors: ${m.cov.toLowerCase()}` }));
+      ctx.outline('Parameter Estimates', { parent, key: 'estimates', info: 'p:fitmodel:gee' }).add(ctx.rt({ columns: estimatesIn(cols, glmUnits({ cols: [y] }, res).lin), rows: res.estimates }, { key: 'estimates', caption: `Standard errors: ${m.cov.toLowerCase()}` }), perDay(ctx, res));
     }
     if (res.ratios && o('ratios', false)) geeRatios(ctx, parent, res.ratios, pct);
     if (o('effectTests', true) && res.effect_tests.length) {
@@ -1870,8 +1883,8 @@
     const ob = ctx.outline(R.kind, { parent, key: 'ratios', info: 'p:fitmodel:gee' });
     if (R.unit.length) {
       ob.add(ctx.rt({ columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'ratio', label: one }, { key: 'lower', label: `Lower ${pct}%` }, { key: 'upper', label: `Upper ${pct}%` }, { key: 'p', label: 'Prob>ChiSq', fmt: 'p' }], rows: R.unit },
-        { caption: `Unit ${R.kind}: per unit change in the regressor`, key: 'ratiounit' }),
-      ctx.rt({ columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'range', label: one }, { key: 'range_lower', label: `Lower ${pct}%` }, { key: 'range_upper', label: `Upper ${pct}%` }, { key: 'span', label: 'Range', ...likeIn(ctx.table, 'term') }], rows: R.unit },
+        { caption: `Unit ${R.kind}: per unit change in the regressor${R.unit.some((r) => SM.util.isDate((ctx.table.col(r.term) || {}).format)) ? ', a day of dates' : ''}`, key: 'ratiounit' }),
+      ctx.rt({ columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'range', label: one }, { key: 'range_lower', label: `Lower ${pct}%` }, { key: 'range_upper', label: `Upper ${pct}%` }, { key: 'span', label: 'Range', ...apartIn(ctx.table, 'term') }], rows: R.unit },
         { caption: `Range ${R.kind}: over the whole range of the regressor`, key: 'ratiorange' }));
     }
     if (R.levels.length) {
@@ -1937,7 +1950,7 @@
     const m = res.model;
     const d = res.diag;
     const { resid, lin } = glmUnits({ cols: [y] }, res);
-    const sv = (name, v, unit = null) => () => ctx.saveColumn(name, { rows: d.rows, values: v }, formatLike(unit, v));
+    const sv = (name, v, unit = null) => () => ctx.saveColumn(name, { rows: d.rows, values: v }, formatApart(unit, v));
     return [
       { label: 'Regression Reports', submenu: () => [c('Model Summary', 'modelSummary', true), c('Parameter Estimates', 'estimates', true), c('Effect Tests', 'effectTests', true), c('QIC', 'qic', true),
         c('Working Correlation', 'workcorr', true), c('Effect Summary', 'effectSummary', true)] },
@@ -1989,7 +2002,7 @@
       const cols = [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 'chisq', label: 'ChiSquare' }, { key: 'p', label: 'Prob>ChiSq', fmt: 'p' }, { key: 'lower', label: `Lower ${fmt(100 * (1 - ctx.alpha))}%`, hidden: !ci }, { key: 'upper', label: `Upper ${fmt(100 * (1 - ctx.alpha))}%`, hidden: !ci }];
       if (!ordinal && res.levels.length > 2) cols.unshift({ key: 'logit', label: 'Log Odds of', fmt: 'text' });
       if (res.unstable) cols.splice(cols.findIndex((c) => c.key === 'term') + 1, 0, { key: 'unstable', label: '', fmt: 'text' });   // JMP's Unstable mark
-      ctx.outline('Parameter Estimates', { parent, key: 'estimates' }).add(ctx.rt({ columns: cols, rows: res.estimates, footer: res.footer }, { sortable: false, key: 'estimates' }));
+      ctx.outline('Parameter Estimates', { parent, key: 'estimates' }).add(ctx.rt({ columns: cols, rows: res.estimates, footer: res.footer }, { sortable: false, key: 'estimates' }), perDay(ctx, res));
     }
     if (o('effectTests', true) && res.effect_tests.length) {
       ctx.outline('Effect Likelihood Ratio Tests', { parent, key: 'efftests' }).add(ctx.rt({ columns: [{ key: 'source', label: 'Source', fmt: 'text' }, { key: 'nparm', label: 'Nparm', fmt: 'int' }, { key: 'df', label: 'DF', fmt: 'int' }, { key: 'lr', label: 'L-R ChiSquare' }, { key: 'p', label: 'Prob>ChiSq', fmt: 'p' }], rows: res.effect_tests }, { key: 'efftests' }));
@@ -1999,8 +2012,8 @@
       const multi = !ordinal && res.levels.length > 2;
       const lvl = fmt(100 * (1 - ctx.alpha));
       if (res.odds.unit.length) {
-        ob.add(ctx.rt({ columns: [...(multi ? [{ key: 'logit', label: 'Log Odds of', fmt: 'text' }] : []), { key: 'term', label: 'Term', fmt: 'text' }, { key: 'unit', label: 'Odds Ratio' }, { key: 'lower', label: `Lower ${lvl}%` }, { key: 'upper', label: `Upper ${lvl}%` }, { key: 'p', label: 'Prob>ChiSq', fmt: 'p' }], rows: res.odds.unit }, { caption: 'Unit Odds Ratios: per unit change in the regressor', key: 'oddsunit' }),
-          ctx.rt({ columns: [...(multi ? [{ key: 'logit', label: 'Log Odds of', fmt: 'text' }] : []), { key: 'term', label: 'Term', fmt: 'text' }, { key: 'range', label: 'Odds Ratio' }, { key: 'range_lower', label: `Lower ${lvl}%` }, { key: 'range_upper', label: `Upper ${lvl}%` }, { key: 'span', label: 'Range', ...likeIn(ctx.table, 'term') }], rows: res.odds.unit }, { caption: 'Range Odds Ratios: over the whole range of the regressor', key: 'oddsrange' }));
+        ob.add(ctx.rt({ columns: [...(multi ? [{ key: 'logit', label: 'Log Odds of', fmt: 'text' }] : []), { key: 'term', label: 'Term', fmt: 'text' }, { key: 'unit', label: 'Odds Ratio' }, { key: 'lower', label: `Lower ${lvl}%` }, { key: 'upper', label: `Upper ${lvl}%` }, { key: 'p', label: 'Prob>ChiSq', fmt: 'p' }], rows: res.odds.unit }, { caption: `Unit Odds Ratios: per unit change in the regressor${res.odds.unit.some((r) => SM.util.isDate((ctx.table.col(r.term) || {}).format)) ? ', a day of dates' : ''}`, key: 'oddsunit' }),
+          ctx.rt({ columns: [...(multi ? [{ key: 'logit', label: 'Log Odds of', fmt: 'text' }] : []), { key: 'term', label: 'Term', fmt: 'text' }, { key: 'range', label: 'Odds Ratio' }, { key: 'range_lower', label: `Lower ${lvl}%` }, { key: 'range_upper', label: `Upper ${lvl}%` }, { key: 'span', label: 'Range', ...apartIn(ctx.table, 'term') }], rows: res.odds.unit }, { caption: 'Range Odds Ratios: over the whole range of the regressor', key: 'oddsrange' }));
       }
       if (res.odds.levels.length) {
         ob.add(ctx.rt({ columns: [...(multi ? [{ key: 'logit', label: 'Log Odds of', fmt: 'text' }] : []), { key: 'term', label: 'Effect', fmt: 'text' }, { key: 'level1', label: 'Level1', fmt: 'text' }, { key: 'level2', label: '/Level2', fmt: 'text' }, { key: 'or', label: 'Odds Ratio' }, { key: 'p', label: 'Prob>ChiSq', fmt: 'p' }, { key: 'lower', label: `Lower ${lvl}%` }, { key: 'upper', label: `Upper ${lvl}%` }], rows: res.odds.levels }, { caption: 'Odds ratios between levels', key: 'oddslevels' }));
@@ -2056,7 +2069,7 @@
           : { key: `s:${f.name}`, label: `${f.name} held at`, type: 'select', value: held[f.name] ?? f.labels[0], choices: f.labels.map((l) => [l, l]), help: 'The level of this factor the prediction is for.' })),
         { key: 'individual', label: 'Limits for an individual response', type: 'check', value: !!cur.individual, help: 'Off: the limits of the factor\'s value where the expected (mean) response is the value. On: where a single new response would be, so wider (JMP: confidence interval with respect to an individual rather than the expected response).' },
       ],
-      validate: (x) => { const L = SM.grid.typedList(y, x.values); return L.wrong || (L.values.length ? null : `Give one or more ${like(y).like ? 'times' : 'numbers'}`); } });
+      validate: (x) => { const L = SM.grid.typedList(y, x.values); return L.wrong || (L.values.length ? null : `Give one or more ${SM.util.isDate(y.format) ? 'dates' : like(y).like ? 'times' : 'numbers'}`); } });
     if (!v) return;
     const { values } = SM.grid.typedList(y, v.values);
     const settings = Object.fromEntries(facs.filter((f) => f.name !== v.factor).map((f) => [f.name, v[`s:${f.name}`]]).filter(([, x]) => x != null && x !== ''));
@@ -2151,7 +2164,7 @@
 
   /* ---- Mixed Model: smui-p-mixed.js draws the mixed models' reports (SM.fitmodel.mixed; the Mixed Model
      personality, and random effects in Standard Least Squares). These are the parts of this file it shares. */
-  SM.fitmodel = { PERS_LABEL, labelOf, effectLabel, findCol, pal, pText, levelText, codeOf, rowPlot, tail, perResponse,
+  SM.fitmodel = { PERS_LABEL, labelOf, effectLabel, findCol, pal, pText, levelText, codeOf, rowPlot, perDay, tail, perResponse,
     actualByPredicted, residualPlots, lsmeansTable, lsmeansPlot, comparisons, contrastDialog, contrasts, profiler, contourProfiler, interactionPlots, mixed: null,
     formulaRef, saveFormulas, rocTable };
 
@@ -2227,7 +2240,7 @@
     if (o('partial', false) && res.partial_corr) ctx.outline('Partial Correlation', { key: 'mvpc' }).add(matrixTable(ctx, res.partial_corr, res.labels, 'Correlations of the residuals'), ctx.note(`DF = ${fmt(res.dfe)}.`));
     if (o('univariate', false)) {
       const ob = ctx.outline('Univariate Tests', { key: 'mvuni' });
-      for (const u of res.univariate) ob.add(ctx.rt({ columns: [{ key: 'source', label: 'Source', fmt: 'text' }, { key: 'df', label: 'DF', fmt: 'int' }, { key: 'ss', label: 'Sum of Squares' }, { key: 'f', label: 'F Ratio' }, { key: 'p', label: 'Prob > F', fmt: 'p' }], rows: u.rows }, { caption: `${u.y}: RSquare ${fmt(u.rsq, { digits: 4 })}, RMSE ${asIn(ctx.table.col(u.y), u.rmse, { sig: 5 })}`, key: `uni:${u.y}` }));
+      for (const u of res.univariate) ob.add(ctx.rt({ columns: [{ key: 'source', label: 'Source', fmt: 'text' }, { key: 'df', label: 'DF', fmt: 'int' }, { key: 'ss', label: 'Sum of Squares' }, { key: 'f', label: 'F Ratio' }, { key: 'p', label: 'Prob > F', fmt: 'p' }], rows: u.rows }, { caption: `${u.y}: RSquare ${fmt(u.rsq, { digits: 4 })}, RMSE ${asApart(ctx.table.col(u.y), u.rmse, { sig: 5 })}`, key: `uni:${u.y}` }));
     }
     tail(ctx, ctx.top, res);
   }
@@ -2378,7 +2391,7 @@
     if (cmp) {
       const sets = ['Training', 'Validation', 'Test'].filter((x) => cmpRows.some((r) => r[`grsq_${x}`] != null));
       cmp.add(ctx.rt({ columns: [{ key: 'fit', label: 'Fit', fmt: 'text' }, { key: 'model', label: 'Model', fmt: 'text' }, { key: 'nonzero', label: 'Nonzero Parameters', fmt: 'int' }, { key: 'aicc', label: 'AICc' }, { key: 'bic', label: 'BIC' },
-        ...sets.flatMap((x) => [{ key: `grsq_${x}`, label: `${x} Generalized RSquare` }, { key: `rase_${x}`, label: `${x} RASE`, ...(res.model.distribution === 'Binomial' ? {} : like(y)) }])], rows: cmpRows }, { key: 'grcompare', sortable: false }),
+        ...sets.flatMap((x) => [{ key: `grsq_${x}`, label: `${x} Generalized RSquare` }, { key: `rase_${x}`, label: `${x} RASE`, ...(res.model.distribution === 'Binomial' ? {} : apart(y)) }])], rows: cmpRows }, { key: 'grcompare', sortable: false }),
       ctx.note('Each fit\'s training AICc and BIC and each set\'s Generalized RSquare and RASE, from its Model Summary. The fit of the Model Launch follows the launch\'s settings; Go keeps a fit as it is. A kept fit\'s red triangle removes it.'),
       ctx.code(penregCompareCode(ctx, cmpRows)));
     }
@@ -2406,17 +2419,18 @@
       ctx.kv([['Response', m.response, 'text'], ['Distribution', m.distribution, 'text'], ['Estimation Method', m.method, 'text'], ['Validation Method', m.validation, 'text'],
         [m.distribution === 'Binomial' ? 'Probability Model Link' : 'Mean Model Link', GR_LINK[m.distribution], 'text'], m.target ? ['Target level', m.target, 'text'] : null,
         m.validation_column ? ['Validation column', m.validation_column, 'text'] : null, m.seed != null ? ['Random Seed', String(m.seed), 'text'] : null]),
-      ctx.rt({ ...res.summary, columns: res.summary.columns.map((c) => ({ ...c, like: (r) => (r.measure === 'RASE' && m.distribution !== 'Binomial' ? like(y).like : null) })) }, { key: `grsummary${key}`, sortable: false })));
-    if (!m.mle) penregPath(ctx, fitOb, res, { P, sc, chooseKey, key });
+      ctx.rt({ ...res.summary, columns: res.summary.columns.map((c) => ({ ...c, like: (r) => ((r.measure === 'RASE' && m.distribution !== 'Binomial') || (r.measure === 'Lambda Penalty' && m.distribution === 'Normal') ? apart(y).like : null) })) }, { key: `grsummary${key}`, sortable: false })));
+    const inY = m.distribution === 'Normal' ? y : null;       // (another distribution's estimates are of its link)
+    if (!m.mle) penregPath(ctx, fitOb, res, { P, sc, chooseKey, key, inY });
     ctx.outline('Parameter Estimates for Centered and Scaled Predictors', { parent: fitOb, key: `grscaled${key}` }).add(
-      ctx.rt({ columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }], rows: res.scaled }, { sortable: false, key: `grscaled${key}` }));
+      ctx.rt({ columns: estimatesIn([{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }], inY), rows: res.scaled }, { sortable: false, key: `grscaled${key}` }));
     // zeroed terms in grey (not a text column: Bootstrap finds the rows again by their text); Maximum Likelihood: standard errors and Wald tests
     const zeroed = res.estimates.filter((e) => e.zero).length;
     const lvl = fmt(100 * 0.95);
     const cols = [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'estimate', label: 'Estimate' },
       ...(m.mle ? [{ key: 'se', label: 'Std Error' }, { key: 'chisq', label: 'Wald ChiSquare' }, { key: 'p', label: 'Prob > ChiSquare', fmt: 'p' }, { key: 'lower', label: `Lower ${lvl}%` }, { key: 'upper', label: `Upper ${lvl}%` }] : [])];
     ctx.outline('Parameter Estimates for Original Predictors', { parent: fitOb, key: `grest${key}` }).add(
-      ctx.rt({ columns: cols, rows: res.estimates }, { sortable: false, key: `grest${key}`, cellClass: (r) => (r.zero ? 'sm-fm-zeroed' : null) }),
+      ctx.rt({ columns: estimatesIn(cols, inY), rows: res.estimates }, { sortable: false, key: `grest${key}`, cellClass: (r) => (r.zero ? 'sm-fm-zeroed' : null) }), perDay(ctx, res),
       zeroed ? ctx.note(`${zeroed} term${zeroed > 1 ? 's' : ''} zeroed (in grey): the ${res.path.xlabel === 'Step' ? 'selection' : 'penalty'} leaves ${zeroed > 1 ? 'them' : 'it'} out.`) : null);
     if (!key && o('gr:diag', false) && m.distribution !== 'Binomial') {
       const sets = ['Training', 'Validation', 'Test'].filter((_, k) => d.set.some((v) => v === k));
@@ -2492,8 +2506,8 @@
   /* The Solution Path: the estimates on the scaled predictors (left) and the validation curve (right)
      against the magnitude of the scaled estimates or the step; the red line is the model shown. Drag it
      (in either plot) or click a point to show another; Reset to the Best Model goes back. */
-  function penregPath(ctx, fitOb, res, { P, sc, chooseKey, key = '' }) {
-    const x = res.path.x;
+  function penregPath(ctx, fitOb, res, { P, sc, chooseKey, key = '', inY = null }) {
+    const x = res.path.x, long = SM.util.isDate((inY || {}).format) ? apart(inY).like : false;     // (the scaled estimates of a date are lengths of time)
     const at = (i) => x[Math.max(0, Math.min(x.length - 1, i))];
     const choose = (i) => { if (i !== res.chosen) ctx.set(chooseKey, i === res.best ? null : i, sc); };
     const nearest = (v) => { let k = 0; for (let i = 1; i < x.length; i++) if (Math.abs(x[i] - v) < Math.abs(x[k] - v)) k = i; return k; };
@@ -2517,8 +2531,8 @@
     const pathOb = ctx.outline('Solution Path', { parent: fitOb, key: `grpath${key}`, info: 'p:fitmodel:grpath', menu: () => [{ label: 'Reset to the Best Model', action: () => ctx.set(chooseKey, null, sc), disabled: res.chosen === res.best }] });
     const config = { edits: { shapePosition: true } };
     pathOb.add(ctx.row(
-      withCode(ctx.plot(coefTr, { xaxis, yaxis: { title: { text: 'Parameter Estimates' } }, shapes, hovermode: 'x', showlegend: false }, { width: 400, height: 300, title: 'solution path', select: false, config, onDraw: wire }), ctx.code(codeOf(res, 'path'))),
-      withCode(ctx.plot(critTr, { xaxis, yaxis: { title: { text: lab } }, shapes, showlegend: false }, { width: 340, height: 300, title: `${lab} path`, select: false, config, onDraw: wire }), ctx.code(codeOf(res, 'curve')))),
+      withCode(ctx.plot(coefTr, { xaxis, yaxis: { title: { text: 'Parameter Estimates' } }, shapes, hovermode: 'x', showlegend: false }, { width: 400, height: 300, title: 'solution path', select: false, config, onDraw: wire, clocks: { xaxis: !step && long, yaxis: long } }), ctx.code(codeOf(res, 'path'))),
+      withCode(ctx.plot(critTr, { xaxis, yaxis: { title: { text: lab } }, shapes, showlegend: false }, { width: 340, height: 300, title: `${lab} path`, select: false, config, onDraw: wire, clocks: { xaxis: !step && long } }), ctx.code(codeOf(res, 'curve')))),
     ctx.note(`${step ? 'Each step enters (or, pruned, removes) a term' : 'Each point is a penalty λ, from the one that keeps every term out'}; the red line is the model shown (${res.chosen === res.best ? `the smallest ${lab}` : 'chosen on the plot; the dotted line is the best'}). Drag it, or click a point, to show another.`));
     return pathOb;
   }
@@ -2557,7 +2571,7 @@
     if (o('summaryOfFit', true)) {
       const s = ctx.outline('Summary of Fit', { parent, key: 'sof', info: 'p:fitmodel:iv' });
       s.add(ctx.kv([...res.summary.rows.map((r) => [r.stat, r.value, r.stat === 'Observations' ? 'int' : 'num']),
-        res.whole ? [`Wald F (${fmt(res.whole.df_num)}, ${fmt(res.whole.df_den)} DF)`, res.whole.f] : null, res.whole ? ['Prob > F', res.whole.p, 'p'] : null], { units: [y, 'Root Mean Square Error', 'Mean of Response'] }));
+        res.whole ? [`Wald F (${fmt(res.whole.df_num)}, ${fmt(res.whole.df_den)} DF)`, res.whole.f] : null, res.whole ? ['Prob > F', res.whole.p, 'p'] : null], { units: [y, '~Root Mean Square Error', 'Mean of Response'] }));
       top.push(s.el);
     }
     if (top.length > 1) parent.add(ctx.row(...top));
@@ -2565,8 +2579,8 @@
     if (o('estimates', true)) {
       const showCI = o('showCI', false);
       const cols = res.estimates.columns.map((c) => ({ ...c, hidden: ['lower', 'upper'].includes(c.key) && !showCI }));
-      ctx.outline('Second Stage Parameter Estimates', { parent, key: 'estimates', info: res.robust ? 'p:fitmodel:robust' : 'p:fitmodel:iv' }).add(ctx.rt({ columns: cols, rows: res.estimates.rows },
-        { key: 'estimates', caption: res.robust ? `Robust standard errors: ${res.robust.label}; t tests on ${fmt(res.robust.df)} DF` : undefined }));
+      ctx.outline('Second Stage Parameter Estimates', { parent, key: 'estimates', info: res.robust ? 'p:fitmodel:robust' : 'p:fitmodel:iv' }).add(ctx.rt({ columns: estimatesIn(cols, y), rows: res.estimates.rows },
+        { key: 'estimates', caption: res.robust ? `Robust standard errors: ${res.robust.label}; t tests on ${fmt(res.robust.df)} DF` : undefined }), perDay(ctx, res));
     }
     if (o('effectTests', true) && res.effect_tests.rows.length) {
       ctx.outline('Effect Tests', { parent, key: 'efftests' }).add(ctx.rt(res.effect_tests, { key: 'efftests', caption: `Wald F tests${res.robust ? ` with the robust covariance (${res.robust.label})` : ''}` }));
@@ -2574,7 +2588,7 @@
     if (o('iv:tests', true)) ivTests(ctx, parent, res);
     if (o('iv:ols', false) && res.ols) {
       ctx.outline('OLS and 2SLS', { parent, key: 'ivols', info: 'p:fitmodel:iv', menu: () => [{ label: 'Remove', action: () => ctx.set('iv:ols', false, sc) }] }).add(
-        ctx.rt(res.ols, { key: 'ivols' }),
+        ctx.rt({ ...res.ols, columns: estimatesIn(res.ols.columns, y) }, { key: 'ivols' }),
         ctx.note(`Least squares (RSquare ${fmt(res.ols_rsq, { digits: 4 })}) beside two-stage least squares, with the same standard errors (${m.cov.toLowerCase()}). OLS is biased when an endogenous column is correlated with the error; 2SLS is consistent but less precise: the ratio of the standard errors is the price of the instruments.`));
     }
     if (o('iv:resid', true)) {
@@ -2604,7 +2618,7 @@
       ctx.note(`The F ratio tests the excluded instruments in the regression of each endogenous column on all the instruments; the partial RSquare is their share of what the exogenous effects leave unexplained${multi ? ', and Shea\'s partial RSquare the same after the other endogenous columns are accounted for' : ''}. Cragg and Donald's statistic is the smallest eigenvalue of the first stages' joint F (with one endogenous column, its first-stage F). Stock and Yogo (2005) give its critical values by the number of endogenous columns and instruments, for a largest tolerable bias of 2SLS relative to least squares or size distortion of its 5% Wald test (with one endogenous column and one instrument, 16.38 for a 10% maximal size); they assume homoscedastic errors${res.robust ? ', while the F ratios above are robust Wald tests' : ''}.`));
     for (const f of res.first) {
       const fo = ctx.outline(`First Stage for ${f.label}`, { parent: ob, key: `ivfs:${f.label}`, closed: true });
-      fo.add(ctx.rt({ columns: f.estimates.columns.map((c) => ({ ...c, hidden: ['lower', 'upper'].includes(c.key) })), rows: f.estimates.rows }, { key: `ivfs:${f.label}`, caption: `${f.label} on the instruments: RSquare ${fmt(f.rsq, { digits: 4 })}` }));
+      fo.add(ctx.rt({ columns: estimatesIn(f.estimates.columns, ctx.table.col(f.label)).map((c) => ({ ...c, hidden: ['lower', 'upper'].includes(c.key) })), rows: f.estimates.rows }, { key: `ivfs:${f.label}`, caption: `${f.label} on the instruments: RSquare ${fmt(f.rsq, { digits: 4 })}` }));
     }
   }
 
@@ -2626,7 +2640,7 @@
   function ivMenu(ctx, y, res, sc, payload) {
     const c = (label, key, d) => ctx.check(label, key, sc, d);
     const d = res.diag;
-    const sv = (name, values) => () => ctx.saveColumn(name, { rows: d.rows, values });
+    const sv = (f, resid) => () => ctx.saveColumn(`First Stage ${resid ? 'Resid' : 'Pred'} ${f.label}`, { rows: d.rows, values: resid ? f.resid : f.fitted }, (resid ? formatApart : formatLike)(ctx.table.col(f.label), resid ? f.resid : f.fitted));
     return [
       { label: 'Regression Reports', submenu: () => [c('Summary of Fit', 'summaryOfFit', true), c('First Stage', 'iv:first', true), c('Second Stage Parameter Estimates', 'estimates', true),
         c('Effect Tests', 'effectTests', true), c('Endogeneity and Overidentification Tests', 'iv:tests', true), { separator: true }, c('Show All Confidence Intervals', 'showCI', false)] },
@@ -2638,7 +2652,7 @@
         saveFormulaItem(ctx, 'iv', payload),
         { label: 'Predicted Values', action: saveAllRows(ctx, 'iv', payload, [['predicted', `Predicted ${y.name}`]]) },
         { label: 'Residuals', action: saveAllRows(ctx, 'iv', payload, [['residual', `Residual ${y.name}`]]) },
-        ...d.first.flatMap((f) => [{ label: `First Stage Predicted ${f.label}`, action: sv(`First Stage Pred ${f.label}`, f.fitted) }, { label: `First Stage Residual ${f.label}`, action: sv(`First Stage Resid ${f.label}`, f.resid) }]),
+        ...d.first.flatMap((f) => [{ label: `First Stage Predicted ${f.label}`, action: sv(f) }, { label: `First Stage Residual ${f.label}`, action: sv(f, true) }]),
       ] },
       { separator: true },
       { label: 'Model Dialog', action: () => ctx.report.relaunch() },
@@ -2712,17 +2726,18 @@
     }
     if (o('summaryOfFit', true)) {
       const s = ctx.outline('Summary of Fit', { parent, key: 'sof', info: 'p:fitmodel:quantreg' });
-      s.add(ctx.kv(res.summary.rows.map((r) => [r.stat, r.value, ['Iterations', 'Observations'].includes(r.stat) ? 'int' : 'num'])));
+      const long = SM.util.isDate(y.format) ? apart(y) : {};      // (of dates: lengths of time)
+      s.add(ctx.kv(res.summary.rows.map((r) => [r.stat, r.value, ['Iterations', 'Observations'].includes(r.stat) ? 'int' : 'num', /^(Sum of Check|Sparsity|Bandwidth)/.test(r.stat) ? long : {}])));
       top.push(s.el);
     }
     if (top.length > 1) parent.add(ctx.row(...top));
     if (o('estimates', true)) {
       const showCI = o('showCI', true);
       const cols = res.estimates.columns.map((c) => ({ ...c, hidden: ['lower', 'upper'].includes(c.key) && !showCI }));
-      ctx.outline('Parameter Estimates', { parent, key: 'estimates', info: 'p:fitmodel:quantreg' }).add(ctx.rt({ columns: cols, rows: res.estimates.rows },
-        { key: 'estimates', caption: `The ${fmt(m.tau)} quantile; standard errors: ${m.cov_label.toLowerCase()}, t tests on ${fmt(m.n - res.estimates.rows.length)} DF` }));
+      ctx.outline('Parameter Estimates', { parent, key: 'estimates', info: 'p:fitmodel:quantreg' }).add(ctx.rt({ columns: estimatesIn(cols, y), rows: res.estimates.rows },
+        { key: 'estimates', caption: `The ${fmt(m.tau)} quantile; standard errors: ${m.cov_label.toLowerCase()}, t tests on ${fmt(m.n - res.estimates.rows.length)} DF` }), perDay(ctx, res));
     }
-    if (process && res.process) qrProcess(ctx, parent, res, sc);
+    if (process && res.process) qrProcess(ctx, parent, res, sc, y);
     if (res.lines && o('qr:lines', true)) qrLines(ctx, parent, res, y);
     if (o('qr:resid', false)) {
       ctx.outline('Residual by Predicted Plot', { parent, key: 'residpred' }).add(rowPlot(ctx, { x: d.predicted, y: d.residual, rows: d.rows, xTitle: `${SM.report.plotlyText(y.name)} Predicted ${fmt(m.tau)} quantile`, yTitle: `${SM.report.plotlyText(y.name)} Residual`, hlines: [{ y: 0, color: P.mean }], title: `${y.name} quantile residual by predicted` }), ctx.code(codeOf(res, 'resid')));
@@ -2731,15 +2746,16 @@
     tail(ctx, parent, res);
   }
 
-  function qrProcess(ctx, parent, res, sc) {
+  function qrProcess(ctx, parent, res, sc, y) {
     const pr = res.process;
     const ols = res.ols;
     const ob = ctx.outline('Quantile Process', { parent, key: 'qrprocess', info: 'p:fitmodel:qrprocess', menu: () => [ctx.check('Quantile Process Estimates', 'qr:procTable', sc, false), { label: 'Remove', action: () => ctx.set('qr:process', false, sc) }] });
     const plots = pr.terms.map((term, i) => withCode(bandPlot(ctx, { x: pr.taus, est: pr.estimate[i], lower: pr.lower[i], upper: pr.upper[i], ref: ols.estimate[i], refBand: [ols.lower[i], ols.upper[i]], vline: res.tau,
-      hover: pr.taus.map((t) => `τ = ${t}`), xTitle: 'Quantile τ', yTitle: term, title: `${term} quantile process`, width: 300, height: 230, xaxis: { range: [0, 1] } }), ctx.code((codeOf(res, 'process') || [])[i])));
+      hover: pr.taus.map((t) => `τ = ${t}`), xTitle: 'Quantile τ', yTitle: term, title: `${term} quantile process`, width: 300, height: 230, xaxis: { range: [0, 1] }, y }), ctx.code((codeOf(res, 'process') || [])[i])));
     ob.add(ctx.row(...plots), ctx.note(`Each coefficient at the ${pr.taus.length} quantiles of the process, with its pointwise ${fmt(100 * (1 - ctx.alpha))}% band; the dashed line and the pale band are the least squares estimate and its interval, the dotted line the report's quantile. A coefficient whose curve leaves the least squares band acts differently in the tails than at the mean.`));
     if (ctx.opt('qr:procTable', false, sc)) {
-      const cols = [{ key: 'tau', label: 'Quantile' }, { key: 'r1', label: 'Pseudo RSquare', digits: 4 }, ...pr.terms.flatMap((t, i) => [{ key: `b${i}`, label: t }, { key: `s${i}`, label: `${t} Std Error`, hidden: true }])];
+      const as = (term) => { const f = estimatesLike(y).estimate.like; return f ? f({ term }) : undefined; };
+      const cols = [{ key: 'tau', label: 'Quantile' }, { key: 'r1', label: 'Pseudo RSquare', digits: 4 }, ...pr.terms.flatMap((t, i) => [{ key: `b${i}`, label: t, like: as(t) }, { key: `s${i}`, label: `${t} Std Error`, hidden: true, ...estimatesLike(y).se }])];
       const rows = pr.taus.map((t, j) => ({ tau: t, r1: pr.r1[j], ...Object.fromEntries(pr.terms.flatMap((_, i) => [[`b${i}`, pr.estimate[i][j]], [`s${i}`, pr.se[i][j]]])) }));
       ctx.outline('Quantile Process Estimates', { parent: ob, key: 'qrproctable' }).add(ctx.rt({ columns: cols, rows }, { key: 'qrproctable', sortable: false, caption: 'The estimates at each quantile (right click: Columns adds the standard errors)' }));
     }
@@ -2790,9 +2806,10 @@
       kicker: 'Analyze', title: 'Fit Model',
       lead: 'Linear and generalized models of one or more responses: choose the Y, build the model from effects, pick a personality and press OK. The model is JMP\'s, the numbers are statsmodels\'.',
       sections: [
-        { heading: 'Roles', choices: [['Y', 'The response. A continuous Y gets Standard Least Squares by default, a nominal one Nominal Logistic, an ordinal one Ordinal Logistic.'], ['Weight', 'Weights of the rows (least squares: WLS weights; GLM: variance weights).'], ['Freq', 'Each row counts that many times; the degrees of freedom follow.'], ['Validation', 'A column with 0 (Training), 1 (Validation) and 2 (Test), or those words. Standard Least Squares, Stepwise, the Generalized Linear Model and Nominal and Ordinal Logistic fit the training rows and predict the others: the Crossvalidation report measures each set, and the plots mark the held-out rows. Penalized Regression: the validation rows choose the model on the path; a column of more than three values gives KFold\'s folds. The other personalities ignore it and say so.'], ['Endogenous', 'Instrumental Variables: the columns of the model effects that are correlated with the error; every effect that holds one is endogenous.'], ['Instruments', 'Instrumental Variables: the excluded instruments, columns that move the endogenous ones but have no effect of their own on Y (they stay out of the model effects).'], ['Offset', 'A known part of the linear predictor (GLM, GEE), for example log exposure.'], ['Subject', 'Generalized Estimating Equations: the rows with the same value belong together (a subject, a cluster).'], ['Time', 'GEE: the order of a subject\'s rows, for the AR(1) and Unstructured working correlations.'], ['Subgroup', 'GEE: a grouping within the subjects, for the Nested working correlation.'], ['By', 'A separate fit for each level.']] },
+        { heading: 'Roles', choices: [['Y', 'The response. A continuous Y gets Standard Least Squares by default, a nominal one Nominal Logistic, an ordinal one Ordinal Logistic.'], ['Weight', 'Weights of the rows (least squares: WLS weights; GLM: variance weights).'], ['Freq', 'Each row counts that many times; the degrees of freedom follow.'], ['Validation', 'A column with 0 (Training), 1 (Validation) and 2 (Test), or those words. Standard Least Squares, Stepwise, the Generalized Linear Model and Nominal and Ordinal Logistic fit the training rows and predict the others: the Crossvalidation report measures each set, and the plots mark the held-out rows. Penalized Regression: the validation rows choose the model on the path; a column of more than three values gives KFold\'s folds. The other personalities ignore it and say so.'], ['Endogenous', 'Instrumental Variables: the columns of the model effects that are correlated with the error; every effect that holds one is endogenous.'], ['Instruments', 'Instrumental Variables: the excluded instruments, columns that move the endogenous ones but have no effect of their own on Y (they stay out of the model effects).'], ['Offset', 'A known part of the linear predictor (GLM, GEE), for example log exposure.'], ['Subject', 'Generalized Estimating Equations: the rows with the same value belong together (a subject, a cluster).'], ['Time', 'GEE: when each of a subject\'s rows was measured, for the AR(1) and Unstructured working correlations; a column of dates or times will do.'], ['Subgroup', 'GEE: a grouping within the subjects, for the Nested working correlation.'], ['By', 'A separate fit for each level.']] },
         { heading: 'Construct Model Effects', text: 'Select columns on the left and press Add. Cross makes an interaction, a column crossed with itself a power; Nest puts an effect within a column (B[A]). The Macros add whole models; Attributes > Random Effect marks an effect as random (Mixed Model, or REML in Standard Least Squares).' },
         { heading: 'Coding', text: 'Nominal and ordinal factors are effect coded (a level\'s parameter is its difference from the average of the levels, the last level the negative sum); continuous columns in crossings and powers are centred at their means, as JMP\'s Center Polynomials (a launch option, on by default; off: the raw products x·z and x², the same fit and predictions with other estimates).' },
+        { heading: 'Dates and times', text: 'A column of dates in the model is counted in days since 1970-01-01: its estimate is the change per day, and the intercept holds at that day. A column of times of day counts in seconds. Where the response is a date, whatever is a point in time is written as a date (predictions, means, the intercept) and whatever is a length of time as one (standard errors, differences, the root mean square error, the other estimates); variances and sums of squares stay numbers, in squared milliseconds.' },
         { heading: 'Saved columns', text: 'Save Columns gives every row whose predictors have values its prediction, as JMP: also the rows the fit left out (excluded, a missing Y, a Validation column\'s held-out rows); residuals only where Y has a value. Prediction Formula (the logistic fits: Save Probability Formula) saves live formula columns in the table\'s formula language, which recompute when a predictor changes: the effect coding written out with Match, the centred crossings, the inverse link of a GLM; for the logistic fits Lin[level] (ordinal: Linear and Cum[level]), Prob[level] and Most Likely.' },
         { heading: 'Differences from JMP', list: ['Mixed (both directions) is offered with Minimum AICc and Minimum BIC too; JMP offers it with P-value Threshold only. Max Validation RSquare goes Forward or Backward.', 'A Validation column of more than three values (KFold) is used by Penalized Regression only; the other personalities take its 0, 1 and 2.', 'The confidence limits of the logistic fits are Wald limits; JMP gives profile-likelihood limits.', 'Only Standard Least Squares zeroes the dependent columns of a singular design as JMP does (Biased, Zeroed, Singularity Details); the other personalities say that the design is singular.', 'Unstable estimates are found by a test of our own (the log-likelihood along the least determined directions of the estimates); JMP\'s rule is its own.', 'Penalized Regression\'s Maximum Likelihood standard errors are statsmodels\' GLM\'s (for the normal the variance SSE/(rows − parameters)).'] },
       ],
@@ -2934,14 +2951,14 @@
         ['Choose Response', 'What the tests are made on: Identity, the responses themselves (the default); Sum, their total; Mean, their average; Contrast, each response against the last; Polynomial, their orthogonal linear, quadratic and higher trends in the order of the columns; Repeated Measures, JMP\'s design for a within-subject factor (it asks for its name).'],
         ['Y Name', 'Repeated Measures: the name of the within-subject factor (Time by default); the Within Subjects tests are named after it.'],
         ['Univariate Tests Also', 'Repeated Measures: adds Mauchly\'s sphericity test and the univariate within tests, unadjusted and with the Greenhouse–Geisser and Huynh–Feldt epsilons. Without Repeated Measures: a univariate test of each response.'],
-      ] }],
+      ] }, { heading: 'The test of the intercept', text: 'With continuous columns among the effects it holds where their main effects are 0: take the mean from such a column first to test at the mean. Columns of dates have no zero of their own, and there it holds at their mean. A note under the tests says which.' }],
       more: MORE,
     },
     'p:fitmodel:repeated': {
       kicker: 'Fit Model', title: 'Repeated Measures',
       lead: 'Each row is a subject and the Y columns are its measurements at the levels of a within-subject factor (Y Name, Time by default), in the order of the columns; rows missing a measurement are left out. The model effects are the between-subject factors. As in JMP, this is a sum and a contrast response design at once.',
       sections: [
-        { choices: [['Between Subjects', 'each effect on the sum of the responses (All Between: every effect together); one response, so each test is an exact F'], ['Within Subjects', 'the intercept on the contrasts of the responses is the within factor (Time), each effect on them its crossing with it (Time*drug); All Within Interactions tests every crossing together. The multivariate tests need no assumption on the covariance of the measurements'], ['F Test, Exact F', 'a hypothesis of one DF (or one response): the four statistics are one exact test; Value is the eigenvalue of E⁻¹H'], ['Approx. F', 'Wilks\' lambda (Rao), Pillai\'s trace, Hotelling-Lawley (McKeon) and Roy\'s maximum root (an upper bound), statsmodels\' MANOVA']] },
+        { choices: [['Between Subjects', 'each effect on the sum of the responses (All Between: every effect together); one response, so each test is an exact F'], ['Within Subjects', 'the intercept on the contrasts of the responses is the within factor (Time), each effect on them its crossing with it (Time*drug); All Within Interactions tests every crossing together. With continuous effects the within factor itself is tested where they are 0 (dates: at their mean). The multivariate tests need no assumption on the covariance of the measurements'], ['F Test, Exact F', 'a hypothesis of one DF (or one response): the four statistics are one exact test; Value is the eigenvalue of E⁻¹H'], ['Approx. F', 'Wilks\' lambda (Rao), Pillai\'s trace, Hotelling-Lawley (McKeon) and Roy\'s maximum root (an upper bound), statsmodels\' MANOVA']] },
         { heading: 'Univariate Tests Also', choices: [['Sphericity Test', 'Mauchly\'s (1940) criterion W = det(S)/(tr S/p)^p of the covariance S of the orthonormalized contrasts, p = levels − 1, with −(ν − (2p² + p + 2)/(6p)) ln W against χ² on p(p + 1)/2 − 1 DF, ν the error DF (the plain χ² p-value, as JMP; R and pingouin add a second-order term)'], ['Univar unadj Epsilon', 'the within effect as if the responses were stacked in one column: F = (tr H/(q p))/(tr E/(ν p)), valid under sphericity'], ['Univar G-G Epsilon', 'Greenhouse and Geisser (1959): both DF times ε = (tr S)²/(p tr S²), between 1/p and 1'], ['Univar H-F Epsilon', 'Huynh and Feldt (1976): ε = (N p ε_GG − 2)/(p (ν − p ε_GG)), N the subjects, capped at 1. The note gives Lecoutre\'s (1991) correction, ν + 1 in place of N, which SAS uses; they agree with one group of subjects']] },
         { heading: 'Reading them', text: 'If the sphericity test is not significant the unadjusted univariate tests serve; if it is, use the multivariate tests or the adjusted univariate ones (Greenhouse–Geisser is the safer, Huynh–Feldt the less conservative). The main within effect of an unbalanced design is the Type III one: the unweighted mean profile of the groups.' },
       ],
@@ -2998,7 +3015,7 @@
       kicker: 'Fit Model', title: 'Generalized Estimating Equations',
       lead: 'A generalized linear model for rows that are not independent: repeated measures of a subject, members of a cluster. GEE (statsmodels\' GEE, Liang and Zeger 1986) estimates the marginal mean, the average over the subjects, with a working correlation for the rows of a subject and standard errors that stay right when that correlation is wrong.',
       sections: [
-        { heading: 'Launch', choices: [['Subject', 'the column whose values group the rows (required)'], ['Time', 'the order within a subject (AR(1), Unstructured); the rows are sorted by it'], ['Subgroup', 'a grouping within the subjects (Nested)'], ['Distribution, Link', 'as the Generalized Linear Model; the negative binomial with a fixed α, the Tweedie with its power'], ['Working Correlation', 'Independence, Exchangeable (one correlation), AR(1) (α to the power of the distance), Nested (variance components), Unstructured (one per pair of times)'], ['Covariance', 'Robust (sandwich), Naive (model-based: right only when the working correlation is), Bias-reduced (Mancl and DeRouen, for few subjects)'], ['Scale', 'estimated (Pearson χ²/(N − p)) or fixed (1 for binomial and Poisson)']] },
+        { heading: 'Launch', choices: [['Subject', 'the column whose values group the rows (required)'], ['Time', 'the order within a subject (AR(1), Unstructured); the rows are sorted by it. AR(1) counts the distance of two rows in the usual distance of two neighbours in a subject, so that α is the correlation of such neighbours whatever unit Time is in, days, hours or dates'], ['Subgroup', 'a grouping within the subjects (Nested)'], ['Distribution, Link', 'as the Generalized Linear Model; the negative binomial with a fixed α, the Tweedie with its power'], ['Working Correlation', 'Independence, Exchangeable (one correlation), AR(1) (α to the power of the distance), Nested (variance components), Unstructured (one per pair of times)'], ['Covariance', 'Robust (sandwich), Naive (model-based: right only when the working correlation is), Bias-reduced (Mancl and DeRouen, for few subjects)'], ['Scale', 'estimated (Pearson χ²/(N − p)) or fixed (1 for binomial and Poisson)']] },
         { heading: 'Report', choices: [['Model Summary', 'the rows, the subjects and their sizes, the iterations'], ['Parameter Estimates', 'z tests; the right-click Columns menu adds the other standard errors'], ['Effect Tests', 'Wald χ² of each effect'], ['QIC', 'for choosing the working correlation'], ['Working Correlation', 'its parameters and the matrix of a typical subject'], ['Odds Ratios, Rate Ratios', 'for the logit and log links']] },
       ],
       more: MORE,

@@ -430,6 +430,13 @@ check('a date plus days is a date, a date minus a date is not', [F.evaluate(t, '
     ['Char(:start, 8, 1)', ['30600.0', '82800.0', '32400.0', '.'], null],
     ['"at " || :end', ['at 10:00:00.5', 'at 01:00:00', 'at 09:01:00', 'at 00:00:05'], null],
     ['Num(:start)', [30600, 82800, 32400, NaN], null],
+    ['Char(:day)', ['2025-03-30', '2025-03-30', '.', '2025-03-30'], null],
+    ['Char(:when)', ['2025-03-30 08:30:00.123', '2025-03-30 00:00:00', '.', '1969-12-31 23:00:00'], null],
+    ['Char(:day + :start)', ['2025-03-30 08:30:00', '2025-03-30 23:00:00', '.', '.'], null],
+    ['Char(:day, 13, 0)', [String(D), String(D), '.', String(D)], null],
+    ['"on " || :day', ['on 2025-03-30', 'on 2025-03-30', 'on ', 'on 2025-03-30'], null],
+    ['If(:h > 5, :day, "early")', ['2025-03-30', 'early', 'early', '2025-03-30'], null],
+    ['Char(:when - :day)', ['30600123', '0', '.', String(Date.UTC(1969, 11, 31, 23) - D)], null],
     // what goes wrong
     [':start > :when', null, /“>” takes dates or times of day, not both; Time Of Day/],
     [':start > "08:30"', null, /is text; the time 08:30 is Time HMS\(8, 30\)/],

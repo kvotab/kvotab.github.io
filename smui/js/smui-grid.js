@@ -52,7 +52,7 @@
 (function (root) {
   'use strict';
   const SM = root.SM || (root.SM = {});
-  const { el, svg, typeIcon, fmt, isTime, fmtTime, fmtTimeStat, timeText } = SM.util;
+  const { el, svg, typeIcon, fmt, isTime, fmtTime, fmtTimeStat, timeText, formatDate } = SM.util;
   const { isMissing } = SM.table;
 
   const ROW_H = 22;
@@ -427,10 +427,8 @@
           for (const v of vals) if (Number.isFinite(v)) { xs.push(v); if (v < lo) lo = v; if (v > hi) hi = v; }
           if (!xs.length) d = { kind: 'none', n: 0 };
           else {
-            const b = SM.report.niceBins(xs, Math.min(14, Math.max(4, Math.ceil(Math.log2(xs.length) + 1))), c);
-            const k = Math.max(1, Math.round((b.end - b.start) / b.size));
-            const bin = (v) => Math.min(k - 1, Math.max(0, Math.floor((v - b.start) / b.size)));
-            d = { kind: 'hist', start: b.start, size: b.size, k, bin, n: xs.length, lo, hi };
+            const b = SM.report.niceBins(xs, Math.min(14, Math.max(4, Math.ceil(Math.log2(xs.length) + 1))), c), B = SM.report.binsOf(b);
+            d = { kind: 'hist', start: b.start, size: b.size, step: b.step, k: B.n, bin: B.of, n: xs.length, lo, hi };
           }
         } else {
           const lv = t.levels(c);
@@ -477,7 +475,7 @@
         });
         box.append(SM.util.svg('line', { x1: 0, y1: H - 0.5, x2: W, y2: H - 0.5, class: 'sm-hgraph-axis' }));
         const nsel = d.sel.reduce((a, b) => a + b, 0);
-        if (d.kind === 'hist') title = `${c.name}: a histogram of ${d.n} values, ${valueText(c, d.lo)} to ${valueText(c, d.hi)}, bins of ${SM.report.asIn(c, d.size)}${nsel ? `; ${nsel} selected (darker)` : ''}`;
+        if (d.kind === 'hist') title = `${c.name}: a histogram of ${d.n} values, ${valueText(c, d.lo)} to ${valueText(c, d.hi)}, bins of ${d.step == null ? SM.report.asApart(c, d.size) : SM.dates.stepText(d.step)}${nsel ? `; ${nsel} selected (darker)` : ''}`;
         else title = `${c.name}: ${d.levels.length} levels, ${d.n} values${idx.length < d.levels.length ? `; the ${idx.length} largest drawn` : ''}: ${idx.slice(0, 6).map((i) => `${cellText(c, d.levels[i])} ${d.all[i]}`).join(', ')}${idx.length > 6 ? ', …' : ''}${nsel ? `; ${nsel} selected (darker)` : ''}`;
       }
       box.setAttribute('aria-label', title);
@@ -1253,7 +1251,7 @@
   function valueText(c, v) {
     if (c.isNumeric) {
       const f = c.format;
-      if (f && (f.kind === 'date' || f.kind === 'datetime')) return SM.io.formatDate(v, f.kind);
+      if (f && (f.kind === 'date' || f.kind === 'datetime')) return formatDate(v, f.kind);
       if (isTime(f)) return fmtTime(v, f);
       if (f && f.kind === 'fixed' && f.digits != null) return fmt(v, { digits: f.digits });
       if (f && f.kind === 'percent') return `${fmt(100 * v, { sig: 6 })}%`;
@@ -1263,9 +1261,11 @@
   }
 
   /* A number as its cell's editor opens with it: whole, where the grid shows
-     it rounded, and a time with the seconds that its column leaves out. */
+     it rounded, a time with the seconds that its column leaves out, and a
+     date with its time of day where it has one. */
   function editText(c, v) {
-    if (!c.isNumeric || isDate(c) || !Number.isFinite(v)) return valueText(c, v);
+    if (!c.isNumeric || !Number.isFinite(v)) return valueText(c, v);
+    if (isDate(c)) return SM.io.cellText(c, v);
     if (isTime(c.format)) { const t = valueText(c, v); return SM.io.parseTime(t) === v ? t : timeText(v).replace('-', '−'); }
     if (c.format && c.format.kind === 'percent') return `${+(100 * v).toPrecision(15)}%`;
     return String(v);
@@ -1296,20 +1296,26 @@
     return part ? x / 100 : x;
   }
 
+  // What a text that typedValue() cannot read is said to be, for a message.
+  const notValue = (c) => (c && c.isNumeric && isDate(c) ? 'not a date (write 2024-03-01, or 2024-03-01 12:30)' : c && isClock(c) ? 'not a time (write 08:30, or 08:30:00)' : 'not a number');
+
   /* Values of column c typed as a list, with commas, semicolons or spaces
      between them: { values, wrong }. In a column of times each is a time of
-     its own (8:30 pm is one), and wrong says which is none, for the dialog;
-     what is no number is left out, as nothing else reads it. */
+     its own (8:30 pm is one), in one of dates a date (2024-03-01 12:30 is
+     one, and with commas between them so is 1 Mar 2024), and wrong says
+     which is none, for the dialog; what is no number is left out, as nothing
+     else reads it. */
   function typedList(c, text) {
-    const clock = !!c && isClock(c), s = String(text == null ? '' : text).replace(/−/g, '-');
-    const parts = (clock ? s.replace(/\s+([ap])\.?\s?m\b\.?/gi, '$1m') : s).split(/[,;\s]+/).filter((p) => p !== '');
-    const all = parts.map((p) => (clock ? SM.io.parseTime(p) : Number(p)));
-    const none = clock ? all.findIndex((v) => !Number.isFinite(v)) : -1;
-    return { values: all.filter(Number.isFinite), wrong: none < 0 ? null : `“${parts[none]}” is not a time (write 08:30, or 08:30:00)` };
+    const clock = !!c && isClock(c), dated = !!c && c.isNumeric && isDate(c), s = String(text == null ? '' : text).replace(/−/g, '-');
+    const parts = (dated && /[,;\n]/.test(s) ? s.split(/[,;\n]/).map((p) => p.trim())
+      : (clock ? s.replace(/\s+([ap])\.?\s?m\b\.?/gi, '$1m') : dated ? s.replace(/(\d{4}-\d\d-\d\d) +(?=\d\d?:\d\d)/g, '$1T') : s).split(/[,;\s]+/)).filter((p) => p !== '');
+    const all = parts.map((p) => (clock ? SM.io.parseTime(p) : dated ? SM.io.parseDate(p) : Number(p)));
+    const none = clock || dated ? all.findIndex((v) => !Number.isFinite(v)) : -1;
+    return { values: all.filter(Number.isFinite), wrong: none < 0 ? null : `“${parts[none]}” is ${notValue(c)}` };
   }
 
   // The same values as such a list has them.
-  const listText = (c, values) => (values || []).map((v) => (c && isClock(c) ? editText(c, v) : String(v))).join(', ');
+  const listText = (c, values) => (values || []).map((v) => (c && c.isNumeric && (isClock(c) || isDate(c)) ? editText(c, v) : String(v))).join(', ');
 
-  SM.grid = Object.freeze({ Grid, cellText, valueText, editText, typedValue, typedList, listText, ROW_H });
+  SM.grid = Object.freeze({ Grid, cellText, valueText, editText, typedValue, notValue, typedList, listText, ROW_H });
 }(typeof self !== 'undefined' ? self : this));

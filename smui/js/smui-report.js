@@ -19,15 +19,19 @@
      ctx.saveFormula(name, expr, spec)   a live formula column (Save Prediction
                                        Formula): expr in smui-formula.js's language
 
-   A number that is a value of a column of times (its mean, a quantile, a
-   difference of two) is written as a time: { units: [col, 'mean', 'sd'] }
-   with ctx.rt names the columns of the table (by their keys), and with
-   ctx.kv the pairs (by their labels), that hold such numbers;
-   SM.report.like(col) in one column, or as the fourth thing of a pair, says
-   the same, and SM.report.asIn(col, v) writes one into a text. A column
-   saved to the table is shown as times when its name says that it holds the
-   column's predictions or the like (savedFormat below); a column of a new
-   table takes ...SM.report.formatLike(col, values).
+   A number that is a value of a column of times or dates (its mean, a
+   quantile) is written as a time or a date, and a length of time (its
+   standard deviation, a difference of two) as such: of times it is a time
+   too, of dates so many days or hours. { units: [col, 'mean', '~sd'] } with
+   ctx.rt names the columns of the table (by their keys), and with ctx.kv
+   the pairs (by their labels), that hold such numbers, the lengths of time
+   with a ~ before them. SM.report.like(col), for a length apart(col), in one
+   column, or as the fourth thing of a pair, says the same, and
+   SM.report.asIn(col, v), or asApart(col, v), writes one into a text. A
+   column saved to the table is shown as times or dates when its name says
+   that it holds the column's predictions or the like (savedFormat below); a
+   column of a new table takes ...SM.report.formatLike(col, values), or
+   formatApart for lengths of time.
 
    Linking. A trace may carry rows, the table row of each point (a number)
    or of each bar (an array of row numbers). Clicking a point or a bar, or
@@ -39,7 +43,7 @@
 (function (root) {
   'use strict';
   const SM = root.SM || (root.SM = {});
-  const { el, svg, fmt, fmtP, fmtPct, uid, pyStr, pyLit, pyJson, escRe, isTime, fmtTimeStat } = SM.util;
+  const { el, svg, fmt, fmtP, fmtPct, uid, pyStr, pyLit, pyJson, escRe, isTime, isSpan, isTimely, formatDate, fmtAs, SPAN_UNITS } = SM.util;
 
   const SYMBOLS = ['circle', 'square', 'diamond', 'triangle-up', 'triangle-down', 'cross', 'x', 'star', 'hexagon', 'pentagon', 'circle-open', 'square-open'];
   // The points' colour. #2f6690 is 2.3:1 on the dark theme's panels, so the
@@ -66,47 +70,106 @@
   const elapsed = (s) => (s < 60 ? `${Math.floor(s)} s` : `${Math.floor(s / 60)} min ${String(Math.floor(s % 60)).padStart(2, '0')} s`);
 
   /* ---- formatting a cell ----------------------------------------------------- */
-  // What makes a cell show its number as a column's values are shown, where the column is one of times.
-  const like = (c) => (c && c.isNumeric && isTime(c.format) ? { like: c.format } : {});
+  const isDated = (c) => !!c && c.isNumeric && SM.util.isDate(c.format);
+  // What makes a cell show its number as a column's values are shown, where the column is one of times or dates.
+  const like = (c) => (isDated(c) ? { like: SM.dates.shownAs(c) } : c && c.isNumeric && isTime(c.format) ? { like: c.format } : {});
+  // The same for a length of time in such a column: a standard deviation, a difference, a residual.
+  const apart = (c) => (isDated(c) ? { like: SM.dates.spanOf(c) } : like(c));
+  // The same for a sum of such a column: a time of times, and of dates a plain number, which means nothing.
+  const summed = (c) => (isDated(c) ? {} : like(c));
+  /* The same for the estimates of a linear model whose response y is a column
+     of dates, in the columns { estimate, se } (the limits as the estimate):
+     the intercept as a date, an effect as a length of time. {} for any other
+     response: its estimates are plain numbers. */
+  function estimatesLike(y) {
+    if (!isDated(y)) return { estimate: {}, se: {} };
+    const first = (row) => /^intercept$/i.test(String(row.term ?? '').trim());
+    return { estimate: { like: (row) => (first(row) ? like(y).like : apart(y).like) }, se: apart(y) };
+  }
+  // The columns of a table of such estimates (Term, Estimate, Std Error, limits, as the engine names them) with these formats put in.
+  function estimatesIn(columns, y) {
+    const as = estimatesLike(y);
+    return columns.map((c) => ({ ...c, ...(/^(?:estimate|lower|upper|ols|iv)$/.test(c.key) ? as.estimate : /^(?:se|se_robust|se_naive|ols_se|iv_se|diff)$/.test(c.key) ? as.se : {}) }));
+  }
+  // An estimate of the term in a text, as such a table writes it.
+  function estimateText(y, term, v, opts) {
+    const as = estimatesLike(y).estimate.like;
+    return as ? fmtAs(v, as({ term }), opts) : fmt(v, opts);
+  }
+  /* What a model says of the columns of dates among its regressors, cols: it
+     counts them in days, so that their estimates are by the day. A text for
+     a note, '' without such a column. */
+  function daysNote(cols, said = 'estimates are per day') {
+    const own = [...new Set(cols)].filter(isDated).map((c) => c.name), last = own.length > 1 ? own.pop() : null;
+    return own.length ? `The model counts ${last ? `${own.join(', ')} and ${last}` : own[0]} in days since 1970-01-01: ${last ? 'their' : 'its'} ${said}.` : '';
+  }
+  // What the parameters of a distribution fitted to a column are, in the order of distribution.py's _families: a place in it (p), a length (l) or neither.
+  const PARAMETERS = Object.freeze({ normal: 'pl', logistic: 'pl', cauchy: 'pl', t: 'pl-', johnsonsu: '--pl', johnsonsb: '--pl', weibull: 'p-', exponential: 'p', gamma: '-l', normal2: 'ppll-', normal3: 'ppplll--', poisson: 'p', negbin: 'p-' });
   // The same where every row of the table is about a column of its own, named in row[key].
   const likeIn = (table, key) => ({ like: (row) => like(table && table.col(row[key])).like });
-  // The times' format of a cell of column c of such a table, in this row; null for a plain number.
-  const likeOf = (c, row) => { const f = typeof c.like === 'function' ? c.like(row) : c.like; return isTime(f) ? f : null; };
-  // The same for the columns, or the pairs, that opts.units names: [column, name, name …].
-  const inUnits = ([c, ...names] = [], name = null) => (names.includes(name) ? like(c) : {});
-  // What tells ctx.plot (its opts) that these axes of a graph are in the units of a column: { clocks }.
-  const axesIn = (c, ...axes) => ({ clocks: Object.fromEntries(axes.map((a) => [a, like(c).like || false])) });
-  // The format of a new column whose values are in the units of c: { format }, or nothing where c is no column of times.
-  const formatLike = (c, values) => (c && c.isNumeric && isTime(c.format) && values.some((v) => Number.isFinite(v)) ? { format: SM.util.timeFormat(values, c.format) } : {});
-  // A number in the units of a column, in a text of the report.
-  const asIn = (c, v, opts) => (c && c.isNumeric && isTime(c.format) && typeof v === 'number' ? fmtTimeStat(v, c.format) : fmt(v, opts));
+  const apartIn = (table, key) => ({ like: (row) => apart(table && table.col(row[key])).like });
+  // The format of times, dates or lengths of time of a cell of column c of such a table, in this row; null for a plain number.
+  const likeOf = (c, row) => { const f = typeof c.like === 'function' ? c.like(row) : c.like; return isTimely(f) ? f : null; };
+  // The same for the columns, or the pairs, that opts.units names: [column, name, name …], a length of time as ~name.
+  const inUnits = ([c, ...names] = [], name = null) => (names.includes(name) ? like(c) : names.includes(`~${name}`) ? apart(c) : {});
+  // What tells ctx.plot (its opts) that these axes of a graph are in the units of a column, '~yaxis' that one has lengths of time: { clocks }.
+  const axesIn = (c, ...axes) => ({ clocks: Object.fromEntries(axes.map((a) => (a[0] === '~' ? [a.slice(1), apart(c).like || false] : [a, like(c).like || false]))) });
+  // The format of a new column whose values are in the units of c: { format }, or nothing where c is no column of times or dates.
+  const formatLike = (c, values) => (!c || !c.isNumeric || !values.some((v) => Number.isFinite(v)) ? {} : isTime(c.format) ? { format: SM.util.timeFormat(values, c.format) } : isDated(c) ? { format: SM.util.dateFormat(values) } : {});
+  // The same for lengths of time: of dates they are numbers of milliseconds, as a formula has them (inMs: which the column's notes say).
+  const formatApart = (c, values) => (isDated(c) ? { inMs: true } : formatLike(c, values));
+  // A column of lengths of time for a new table: of dates in the unit that its name then has, Residual y (days).
+  function columnApart(c, name, values) {
+    if (!isDated(c)) return { name, dataType: 'numeric', values, ...formatLike(c, values) };
+    const [size, , many] = SPAN_UNITS[SM.dates.spanOf(c).unit];
+    return { name: `${name} (${many})`, dataType: 'numeric', values: values.map((v) => (Number.isFinite(v) ? +(v / size).toPrecision(15) : v)) };
+  }
+  // A number in the units of a column, in a text of the report; and a length of time.
+  const asIn = (c, v, opts) => (typeof v === 'number' ? fmtAs(v, like(c).like, opts) : fmt(v, opts));
+  const asApart = (c, v, opts) => (typeof v === 'number' ? fmtAs(v, apart(c).like, opts) : fmt(v, opts));
+  /* An axis of densities over a column's values, { by, title }: over dates
+     they are by the day, or by the unit that the column's lengths of time
+     have, which is so many milliseconds; over any other column by 1. */
+  function densityIn(c) {
+    if (!isDated(c)) return { by: 1, title: 'Density' };
+    const [by, one] = SPAN_UNITS[SM.dates.spanOf(c).unit];
+    return { by, title: `Density (per ${one})` };
+  }
 
   /* The format of a column saved from a report whose values are in the
-     units of a column of times, by its name: that column's prediction, its
-     residual or a limit of these, its trend, its mean by groups (not its
-     standardized residual, its rank, a probability). Of the columns whose
-     names are in it the longest counts. Null for any other. */
+     units of a column of times or dates, by its name: that column's
+     prediction, its residual or a limit of these, its trend, its mean by
+     groups, the level a model calls (not its standardized residual, its rank, a probability). Of the
+     columns whose names are in it the longest counts: { format }, or { inMs }
+     for lengths of time of dates; {} for any other.
+     A third entry says that the name is one of lengths of time, a fourth
+     that it is one of the column's own levels: a nominal column has no
+     other in its units (Pred h, of a model of its levels, is a probability). */
   const SAVED = [
-    [/^(?:(?:Cond|Conditional|Jackknife|First Stage) )?(?:Pred|Predicted|Resid|Residuals?)(?: Formula| Quantile\([\d.]+\))? $/, /^(?: |$)/],
-    [/^Cond Pred Formula $|^Quantile\([\d.]+\) Residual $/, /^(?: |$)/],
-    [/^StdErr (?:Cond )?(?:Pred|Resid|Indiv)(?: Formula)? $/, /^(?: |$)/],
+    [/^(?:(?:Cond|Conditional|Jackknife|First Stage) )?(?:Pred|Predicted)(?: Formula| Quantile\([\d.]+\))? $|^Cond Pred Formula $/, /^(?: |$)/],
+    [/^(?:(?:Cond|Conditional|Jackknife|First Stage) )?(?:Resid|Residuals?)(?: Formula| Quantile\([\d.]+\))? $|^Quantile\([\d.]+\) Residual $/, /^(?: |$)/, true],
+    [/^StdErr (?:Cond )?(?:Pred|Resid|Indiv)(?: Formula)? $/, /^(?: |$)/, true],
     [/^(?:Lower|Upper) (?:[\d.]+% (?:Cond )?(?:Mean|Indiv)|CL(?: \([\d.]+%?\))?) $/, /^(?: |$)/],
-    [/^(?:Trend|Seasonal|Irregular|Seasonally Adjusted|Detrended|Decycled|Difference) $/, /^(?: |$)/],
-    [/^Mean Imputed\[$/, /^\]/],
+    [/^(?:Trend|Seasonally Adjusted) $/, /^(?: |$)/],
+    [/^(?:Seasonal|Irregular|Detrended|Decycled|Difference) $/, /^(?: |$)/, true],
+    [/^(?:Mean|Mode) Imputed\[$/, /^\]/, false, true],
+    [/^(?:Called|Decision|Most Likely|Most Profitable) $/, /^(?: |$)/, false, true],
     [/^[\d.]+ Quantile $/, /^(?: |$)/],
-    [/^$/, /^ (?:centered|mean) by |^ \(1 − B|^ Simulation Formula/],
+    [/^$/, /^ mean by |^ Simulation Formula/],
+    [/^$/, /^ centered by |^ \(1 − B/, true],
   ];
   function savedFormat(table, name, values) {
-    let col = null;
+    let col = null, long = false;
     for (const c of table.columns) {
       if (!c.name || (col && c.name.length <= col.name.length)) continue;
       for (let i = name.indexOf(c.name); i >= 0; i = name.indexOf(c.name, i + 1)) {
-        const before = name.slice(0, i), after = name.slice(i + c.name.length);
-        if (SAVED.some(([a, b]) => a.test(before) && b.test(after))) { col = c; break; }
+        const before = name.slice(0, i), after = name.slice(i + c.name.length), as = SAVED.find(([a, b, , level]) => (level || c.modelingType === 'continuous') && a.test(before) && b.test(after));
+        if (as) { col = c; long = !!as[2]; break; }
       }
     }
-    return formatLike(col, values).format || null;
+    return (long ? formatApart : formatLike)(col, values);
   }
+  const notesOf = (notes, inMs) => (inMs ? `${notes}; a length of time, in milliseconds` : notes);
 
   function cellText(v, f = 'num', col = {}, alpha = 0.05) {
     if (f === 'text') return v == null ? '' : String(v);
@@ -115,8 +178,8 @@
     if (f === 'p') return fmtP(typeof v === 'string' ? Number(v) : v, alpha);
     if (f === 'pct') return fmtPct(v, col.digits ?? 1);
     if (f === 'int') return fmt(Math.round(v));
-    if (isTime(col.like) && Number.isFinite(Number(v))) return fmtTimeStat(Number(v), col.like);
-    if (col.digits != null) return fmt(v, { digits: col.digits });
+    if (isTimely(col.like) && Number.isFinite(Number(v))) return fmtAs(Number(v), col.like);
+    if (col.digits != null && !(Math.abs(v) >= 1e12)) return fmt(v, { digits: col.digits });
     return fmt(v, { sig: col.sig || 7 });
   }
 
@@ -170,8 +233,8 @@
 
   /* ---- report tables --------------------------------------------------------------------- */
   /* A report table: t = { columns: [{ key, label, fmt, digits, hidden, title }],
-     rows: [{ key: value }] }, and like, the format of a column of times whose
-     values these are (SM.report.like; a function of the row where only some
+     rows: [{ key: value }] }, and like, the format of a column of times or
+     dates whose values these are (SM.report.like, apart; a function of the row where only some
      are). Columns marked hidden are optional ones the reader can show from
      the right-click menu, as JMP's Columns submenu. A click on a heading
      sorts.
@@ -316,14 +379,23 @@
     return tableFromRT({ columns, rows }, name);
   }
 
+  /* A table of a report as a data table. Its times and dates are such
+     columns, and its lengths of time numbers of their unit, which the
+     column's name has: Std Error (days). A column with dates or lengths of
+     time in some rows and other numbers in others has them as the report
+     writes them, and so has one of a format of its own. */
   function tableFromRT(t, name) {
     const columns = t.columns.map((c) => {
       const vals = t.rows.map((r) => r[c.key]);
       const numeric = (c.fmt || 'num') !== 'text' && vals.every((v) => v == null || typeof v === 'number' || v === 'Infinity' || v === '-Infinity');
+      const said = String(c.label ?? c.key), as = numeric && c.like ? t.rows.filter((r) => r[c.key] != null).map((r) => likeOf(c, r)) : [];
+      const one = as.length > 0 && as.every((f) => f && (f.kind === as[0].kind || (SM.util.isDate(f) && SM.util.isDate(as[0]))) && (!isSpan(f) || f.unit === as[0].unit)) ? as[0] : null;
+      if (!one ? as.some((f) => f && !isTime(f)) : SM.util.isOwn(one)) return { name: said, dataType: 'character', values: t.rows.map((r) => (r[c.key] == null ? null : cellText(r[c.key], c.fmt || 'num', { ...c, like: likeOf(c, r) }))) };
+      const span = isSpan(one) ? SPAN_UNITS[one.unit] : null;
       return {
-        name: String(c.label ?? c.key), dataType: numeric ? 'numeric' : 'character',
-        values: numeric ? vals.map((v) => (v == null ? NaN : SM.table.toNumber(v))) : vals.map((v) => (v == null ? null : String(v))),
-        format: c.fmt === 'p' ? { kind: 'fixed', digits: 4 } : numeric && c.like && t.rows.every((r) => r[c.key] == null || likeOf(c, r)) ? SM.util.timeFormat(vals) : null,
+        name: span ? `${said} (${span[2]})` : said, dataType: numeric ? 'numeric' : 'character',
+        values: numeric ? vals.map((v) => (v == null ? NaN : span && typeof v === 'number' ? +(v / span[0]).toPrecision(15) : SM.table.toNumber(v))) : vals.map((v) => (v == null ? null : String(v))),
+        format: c.fmt === 'p' ? { kind: 'fixed', digits: 4 } : isTime(one) ? SM.util.timeFormat(vals) : one && !span ? SM.util.dateFormat(vals) : null,
       };
     });
     return new SM.Table({ name, columns, source: 'made from a report table' });
@@ -367,8 +439,8 @@
      itself (pd.to_datetime(df[...])) is left to it. */
   function datedCode(text, table) {
     if (!text || !table || !table.columns || !/pd\.read_csv\(/.test(text)) return text;
-    // missing value codes back to missing values after the read (smui-table.js)
-    text = SM.table && SM.table.codedCode ? SM.table.codedCode(text, table) : text;
+    // (and missing value codes to missing values, after these lines: smui-table.js)
+    const coded = (code) => (SM.table && SM.table.codedCode ? SM.table.codedCode(code, table) : code);
     const need = [];
     for (const c of table.columns) {
       const time = isTime(c.format);
@@ -378,9 +450,9 @@
       if (forms.some((f) => new RegExp(`pd\\.to_${time ? 'timedelta' : 'datetime'}\\(\\s*df\\[\\s*${escRe(f)}`).test(text))) continue;
       need.push([c.name, time]);
     }
-    if (!need.length) return text;
-    const line = ([n, time]) => { const q = JSON.stringify(n); return time ? `df[${q}] = pd.to_timedelta(df[${q}]).dt.total_seconds()   # a time: text in the CSV, seconds after midnight here as in the page` : `df[${q}] = (pd.to_datetime(df[${q}]) - pd.Timestamp(0)) / pd.Timedelta(milliseconds=1)   # a date: text in the CSV, milliseconds since 1970 here as in the page`; };
-    return text.split('\n').flatMap((l) => (/^df = pd\.read_csv\(/.test(l) ? [l, ...need.map(line)] : [l])).join('\n');
+    if (!need.length) return coded(text);
+    const line = ([n, time]) => { const q = JSON.stringify(n); return time ? `df[${q}] = pd.to_timedelta(df[${q}]).dt.total_seconds()   # a time: text in the CSV, seconds after midnight here as in the page` : `df[${q}] = ((pd.to_datetime(df[${q}], format="ISO8601") - pd.Timestamp("1970-01-01")) / pd.Timedelta(milliseconds=1)).round()   # a date: text in the CSV, milliseconds since 1970 here as in the page`; };
+    return coded(text.split('\n').flatMap((l) => (/^df = pd\.read_csv\(/.test(l) ? [l, ...need.map(line)] : [l])).join('\n'));
   }
 
   /* Table text never becomes code. A level, value label or text of the table
@@ -793,7 +865,7 @@
       const data = (horiz ? t.y : t.x).filter((v) => Number.isFinite(v));
       if (t[key] && t[key].size) return;
       const format = SM.axis ? SM.axis.clockOf(this, horiz ? `yaxis${(t.yaxis || 'y').slice(1)}` : `xaxis${(t.xaxis || 'x').slice(1)}`, this.userLayout) : null;
-      const b = niceBins(data, null, format && { format });
+      const b = niceBins(data, null, format && { format }, { equal: true });
       t[key] = b;
       t.autobinx = false;
     }
@@ -817,8 +889,13 @@
       if (SM.axis) SM.axis.clocks(this, layout);
       // the axis types the page gave (category, date, log), before Plotly writes its guesses into the layout: a restyle keeps them
       const types = Object.fromEntries(Object.keys(layout).filter((k) => /^[xy]axis\d*$/.test(k) && layout[k] && layout[k].type && layout[k].type !== '-').map((k) => [k, layout[k].type]));
+      // the camera in the graph's corner saves the picture that Save Graph As does
+      const camera = SM.axis && this.report && typeof this.report.plotImage === 'function' ? {
+        modeBarButtonsToRemove: [...CONFIG.modeBarButtonsToRemove, 'toImage'],
+        modeBarButtonsToAdd: [{ name: 'savePicture', title: 'Save the graph as a PNG picture', icon: Plotly.Icons.camera, click: () => SM.axis.saveGraph(this, 'png') }],
+      } : {};
       try {
-        await Plotly.newPlot(this.box, this.traces, layout, { ...CONFIG, ...(this.opts.config || {}), toImageButtonOptions: { ...CONFIG.toImageButtonOptions, filename: (this.opts.title || 'plot').replace(/[^\w.-]+/g, '_') } });
+        await Plotly.newPlot(this.box, this.traces, layout, { ...CONFIG, ...camera, ...(this.opts.config || {}), toImageButtonOptions: { ...CONFIG.toImageButtonOptions, filename: (this.opts.title || 'plot').replace(/[^\w.-]+/g, '_') } });
       } catch (e) {
         this.box.replaceChildren(error(e));
         this.drawing = false;
@@ -1151,13 +1228,20 @@
   }
 
   /* Bins at round numbers, about as many as Sturges' rule asks for; of a
-     column of times (column) at round times: 15 minutes, an hour. */
-  function niceBins(data, want = null, column = null) {
-    const timed = !!column && isTime(column.format);
+     column of times (column) at round times, 15 minutes or an hour, and of
+     one of dates at the days, weeks, months and years of the calendar: {
+     start, end, size }, for months edges too, the borders of the bins, which
+     are of different widths (size is then their mean width; equal: none
+     such). step: the width asked for, as SM.dates has it. SM.report.binsOf
+     has what is asked of them. */
+  function niceBins(data, want = null, column = null, { step = null, equal = false } = {}) {
+    const timed = !!column && isTime(column.format), dated = !!column && (SM.util.isDate(column.format) || isSpan(column.format));
     const n = data.length;
     if (!n) return { start: 0, end: 1, size: 1 };
     let lo = Infinity, hi = -Infinity;
     for (const v of data) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    if (dated) return SM.dates.bins(lo, hi, want || Math.max(5, Math.min(40, Math.ceil(Math.log2(n) + 1))), column.format, { step, equal });
+    if (typeof step === 'number' && step > 0) { const start = Math.floor(lo / step) * step; let end = Math.ceil(hi / step) * step; if (end <= hi) end += step; return { start, end, size: step }; }
     if (lo === hi) return timed ? { start: lo - 30, end: hi + 30, size: 60 } : { start: lo - 0.5, end: hi + 0.5, size: 1 };
     const k = want || Math.max(5, Math.min(40, Math.ceil(Math.log2(n) + 1)));
     const raw = (hi - lo) / k;
@@ -1167,6 +1251,31 @@
     let end = Math.ceil(hi / size) * size;
     if (end <= hi) end += size;
     return { start, end, size };
+  }
+
+  /* What is asked of the bins that niceBins gives: n, how many; of(v), which
+     one a value is in (the first and the last take what lies beyond); from(j),
+     to(j) and mid(j); mids; wide(j), and width, which a bar trace takes, one
+     number or a list; and py(x), the Python lines that give nb, the bins'
+     borders or start and size, mids, and k, the bin of each of the values x
+     (null: without k). */
+  function binsOf(b) {
+    const E = b.edges || null, n = E ? E.length - 1 : Math.max(1, Math.round((b.end - b.start) / b.size));
+    const from = (j) => (E ? E[j] : b.start + j * b.size), mid = (j) => (E ? (E[j] + E[j + 1]) / 2 : b.start + (j + 0.5) * b.size), wide = (j) => (E ? E[j + 1] - E[j] : b.size);
+    const of = E ? (v) => { let lo = 0, hi = n; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (E[m] <= v) lo = m; else hi = m; } return lo; }
+      : (v) => Math.min(n - 1, Math.max(0, Math.floor((v - b.start) / b.size + 1e-9)));
+    return { n, of, from, to: (j) => from(j + 1), mid, wide, mids: Array.from({ length: n }, (_, j) => mid(j)), width: E ? Array.from({ length: n }, (_, j) => wide(j)) : b.size, size: b.size, equal: !E, py: (x, note = '') => binLines(b, n, x, note) };
+  }
+
+  /* The Python of bins, as smui.util.bin_lines writes it. */
+  function binLines(b, n, x, note = '') {
+    const says = b.step != null && b.start > 1e9 ? `the page's bins: ${SM.dates.stepText(b.step)} from ${formatDate(b.start, b.start % 86400000 ? 'datetime' : 'date')}, in milliseconds` : 'the page\'s bins';
+    if (!b.edges) {
+      return [`start, size, nb = ${SM.util.pyNum(b.start)}, ${SM.util.pyNum(b.size)}, ${n}   # ${says}${note}`, ...(x ? [`k = np.clip(np.floor((${x} - start) / size + 1e-9), 0, nb - 1).astype(int)   # each value's bin, as the page counts`] : []), 'mids = start + (np.arange(nb) + 0.5) * size'];
+    }
+    return [`edges = pd.date_range("${formatDate(b.start)}", "${formatDate(b.end)}", freq="${SM.dates.monthsIn(b.step)}MS")   # the page's bins, calendar months: ${SM.dates.stepText(b.step)} each${note}`,
+      'edges = ((edges - pd.Timestamp(0)) / pd.Timedelta(milliseconds=1)).to_numpy()   # as the page has them', 'size, nb = np.diff(edges), len(edges) - 1',
+      ...(x ? [`k = np.clip(np.searchsorted(edges, ${x}, side="right") - 1, 0, nb - 1)   # each value's bin`] : []), 'mids = (edges[:-1] + edges[1:]) / 2'];
   }
 
   /* ---- data filters (a report's Local Data Filter, Rows > Data Filter) ---------------------------
@@ -1207,7 +1316,7 @@
     if (v == null) return '';
     if (!isDate(c)) return SM.grid.editText(c, isMinutes(c) && Math.abs((((v % 60) + 60) % 60) - MINUTE) < 1e-6 ? Math.round(v - MINUTE) : v);
     const time = ((v % DAY) + DAY) % DAY;
-    return SM.io.formatDate(v, time && time !== DAY - 1 ? 'datetime' : c.format.kind);
+    return formatDate(v, time && time !== DAY - 1 ? 'datetime' : c.format.kind);
   }
 
   /* What a text typed there sets: null for no limit, NaN when it cannot be
@@ -1995,15 +2104,17 @@
     /* A graph as an image for a document: drawn in the light theme (paper is
        white), at its size on the page. `background` paints the paper (a
        picture for the clipboard or a file of its own, which may land on any
-       colour); without it the paper is see-through, as on the page. */
+       colour); without it the paper is see-through, as on the page. A picture
+       has none of the page's fonts: its texts are measured in one that every
+       computer has, and drawn in it. */
     async plotImage(p, format = 'svg', scale = 1, { background = null } = {}) {
       if (!p.drawn) { const closed = p.box.closest('.sm-ob.is-closed'); if (!closed) await p.draw(); }
       if (!p.drawn) return null;
       const gd = p.box;
-      let fig = gd;
+      let traces = gd.data.map((t) => ({ ...t })), layout = JSON.parse(JSON.stringify(gd.layout || {}));
+      layout.font = { ...(layout.font || {}), family: 'Arial, Helvetica, sans-serif' };
       if (SM.util.themeColors().dark) {
-        let layout = JSON.parse(JSON.stringify(gd.layout || {}));
-        layout.font = { ...(layout.font || {}), color: PAPER.text };
+        layout.font.color = PAPER.text;
         for (const k of Object.keys(layout)) if (/^[xy]axis\d*$/.test(k)) Object.assign(layout[k], { gridcolor: PAPER.grid, zerolinecolor: PAPER.grid, linecolor: PAPER.muted, tickcolor: PAPER.muted });
         if (layout.legend) layout.legend = { ...layout.legend, font: { ...(layout.legend.font || {}), color: PAPER.text } };
         // whatever else is drawn in a colour of the dark theme takes the light
@@ -2011,17 +2122,13 @@
         // the edges of bars (the ground's), a note's text, a colour map
         const paper = onPaper();
         layout = paper(layout);
-        fig = { data: gd.data.map(paper), layout };
+        traces = traces.map(paper);
         // Axis Settings' reference lines and their labels in the light theme's colours (smui-axis.js)
         if (SM.axis && SM.axis.paperLayout) SM.axis.paperLayout(layout);
       }
-      if (background) {
-        const layout = fig === gd ? JSON.parse(JSON.stringify(gd.layout || {})) : fig.layout;
-        layout.paper_bgcolor = background;
-        fig = { data: fig.data, layout };
-      }
+      if (background) layout.paper_bgcolor = background;
       try {
-        const data = await Plotly.toImage(fig, { format, width: p.width, height: p.height, scale });
+        const data = await Plotly.toImage({ data: traces, layout }, { format, width: p.width, height: p.height, scale });
         return { data, w: p.width, h: p.height, alt: p.opts.title || 'graph' };
       } catch (e) { return null; }
     }
@@ -2266,7 +2373,7 @@
 
     /* A new column in the table from values for some rows (the rest
        missing): Save Residuals, Save Predicteds, Save Principal Components. */
-    saveColumn(name, { rows, values }, spec = {}) {
+    saveColumn(name, { rows, values }, { inMs = false, ...spec } = {}) {
       if (this.headless) return null;
       const t = this.table;
       // JSON has no infinities: util.clean sends them as 'Infinity' and '-Infinity'.
@@ -2275,8 +2382,8 @@
       const numeric = spec.dataType !== 'character' && values.every((v) => v == null || typeof v === 'number');
       const full = new Array(t.nrows).fill(numeric ? NaN : null);
       rows.forEach((r, k) => { full[r] = values[k] == null ? (numeric ? NaN : null) : values[k]; });
-      const format = numeric && !('format' in spec) ? savedFormat(t, name, full) : null;
-      const c = t.addColumn({ name, dataType: numeric ? 'numeric' : 'character', values: full, notes: spec.notes || `saved from ${this.report.title}`, ...(format ? { format } : {}), ...spec });
+      const as = numeric && !('format' in spec) ? savedFormat(t, name, full) : {};
+      const c = t.addColumn({ name, dataType: numeric ? 'numeric' : 'character', values: full, ...(as.format ? { format: as.format } : {}), ...spec, notes: notesOf(spec.notes || `saved from ${this.report.title}`, inMs || as.inMs) });
       SM.ui.toast(`Saved the column ${c.name} to ${t.name}`);
       return c;
     }
@@ -2287,7 +2394,7 @@
        with the table to a file. spec as saveColumn's (modelingType,
        valueOrder, notes, format). A formula that does not compile throws,
        and nothing is added. */
-    saveFormula(name, expr, spec = {}) {
+    saveFormula(name, expr, { inMs = false, ...spec } = {}) {
       if (this.headless) return null;
       const t = this.table;
       const { modelingType, valueOrder, ...rest } = spec;
@@ -2298,8 +2405,9 @@
         t.removeColumn(c.id);
         throw e;
       }
-      const format = c.isNumeric && !c.format && !('format' in spec) ? savedFormat(t, name, c.values) : null;
+      const as = c.isNumeric && !c.format && !('format' in spec) ? savedFormat(t, name, c.values) : {}, { format } = as;
       if (format) c.format = format;
+      c.notes = notesOf(c.notes, c.isNumeric && (inMs || as.inMs));
       if (valueOrder) c.valueOrder = valueOrder;
       if (modelingType && !(modelingType === 'continuous' && !c.isNumeric)) c.modelingType = modelingType;
       if (valueOrder || modelingType || format) t._changed('schema', { info: c.id });
@@ -2489,5 +2597,5 @@
     if (tag) tag.addEventListener('load', () => { if (document.body) kickPlots(document.body); });
   }
 
-  SM.report = Object.freeze({ Report, Outline, Plot, Ctx, rt, combineRT, hasWebGL, scatterType, lineTrace, extent, divergingScale, rowLabels, plotlyText, paintedSvg, kv, like, likeIn, likeOf, asIn, axesIn, formatLike, code, codeHead, keepLines, withCode, datedCode, unbroken, note, warn, error, cellText, tableFromRT, copyText, niceBins, kickPlots, filterRows, filterActive, renderFilter, restyle, SYMBOLS, SELECTED, get BASE() { return baseColor(); }, BAR, merge });
+  SM.report = Object.freeze({ Report, Outline, Plot, Ctx, rt, combineRT, hasWebGL, scatterType, lineTrace, extent, divergingScale, rowLabels, plotlyText, paintedSvg, kv, like, apart, summed, estimatesLike, estimatesIn, estimateText, daysNote, PARAMETERS, likeIn, apartIn, likeOf, asIn, asApart, densityIn, axesIn, formatLike, formatApart, columnApart, code, codeHead, keepLines, withCode, datedCode, unbroken, note, warn, error, cellText, tableFromRT, copyText, niceBins, binsOf, kickPlots, filterRows, filterActive, renderFilter, restyle, SYMBOLS, SELECTED, get BASE() { return baseColor(); }, BAR, merge });
 }(typeof self !== 'undefined' ? self : this));

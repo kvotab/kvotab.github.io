@@ -49,8 +49,14 @@ def num_text(v):
 
 def cut_text(v, time=False):
     """A cut value as the conditions show it: a number, or for a column of times (seconds after midnight)
-    a time of day: 30600 as 08:30, 30630 as 08:30:30."""
-    if not time or not abs(v) < 1e9:
+    a time of day: 30600 as 08:30, 30630 as 08:30:30; or for one of dates (time: 'date'; milliseconds
+    since 1970) a date: 2024-05-03, 2024-05-03 12:00."""
+    if time == 'date' and -62135596800000 <= v < 253402300800000:
+        text = str(np.datetime64(round(v), 'ms')).replace('T', ' ')
+        for end in ('.000', ':00', ' 00:00'):
+            text = text.removesuffix(end)
+        return text
+    if not time or time == 'date' or not abs(v) < 1e9:
         return num_text(v)
     minutes, rest = divmod(round(abs(float(v)) * 1e6), 60000000)
     s, part = divmod(rest, 1000000)
@@ -58,10 +64,27 @@ def cut_text(v, time=False):
     return '-' + text if v < 0 else text
 
 
-def between(lo, hi):
-    """The shortest decimal c with lo < c <= hi: a cut between two neighbouring values."""
+def between(lo, hi, time=False):
+    """The shortest decimal c with lo < c <= hi: a cut between two neighbouring values. Of times and of
+    dates the roundest one: a whole hour, minute or second, the beginning of a year, a month or a day,
+    of several the one nearest the middle."""
     if not lo < hi:
         return float(hi)
+    if time == 'date' and lo >= -62135596800000 and hi < 253402300800000:
+        middle = np.datetime64(round((lo + hi) / 2), 'ms')
+        for unit in ('Y', 'M'):
+            first = middle.astype(f'datetime64[{unit}]')
+            near = [float(c.astype('datetime64[ms]').astype(float)) for c in (first, first + 1)]
+            near = [c for c in near if lo < c <= hi]
+            if near:
+                return min(near, key=lambda c: abs(c - (lo + hi) / 2))
+    if time:
+        ms = 1000 if time == 'date' else 1
+        for unit in ([86400] if time == 'date' else []) + [21600, 3600, 1800, 900, 600, 300, 60, 30, 10, 5, 1]:
+            q = unit * ms
+            first, last = math.floor(lo / q) + 1, math.floor(hi / q)
+            if first <= last:
+                return float(q * min(max(math.ceil((lo + hi) / 2 / q), first), last))
     for d in range(-15, 18):
         q = 10.0 ** -d
         c = math.floor(lo / q + 1) * q
@@ -135,9 +158,10 @@ def _H(A, W):
 
 class Col:
     """An X column read from the predictor matrix X: 'continuous' (X[:, j],
-    missing where X[:, miss] is 1; time: it holds times of day, which only
-    the conditions' texts show), or 'ordinal' / 'nominal' (the level number
-    in X[:, j], -1 when missing; levels: their names)."""
+    missing where X[:, miss] is 1; time: it holds times of day, or 'date':
+    dates, which its cuts are chosen and written as), or 'ordinal' /
+    'nominal' (the level number in X[:, j], -1 when missing; levels: their
+    names)."""
 
     def __init__(self, name, kind, j, miss=None, levels=None, time=False):
         self.name, self.kind, self.j, self.miss, self.levels, self.time = name, kind, j, miss, list(levels or []), time
@@ -145,7 +169,7 @@ class Col:
     def __repr__(self):
         import json
         extra = '' if self.kind == 'continuous' and self.miss is None else f', {self.miss!r}' if self.kind == 'continuous' else f', None, {json.dumps(self.levels)}'
-        return f'Col({json.dumps(self.name)}, {self.kind!r}, {self.j}{extra}{", time=True" if self.time else ""})'
+        return f'Col({json.dumps(self.name)}, {self.kind!r}, {self.j}{extra}{f", time={self.time!r}" if self.time else ""})'
 
     def values(self, X):
         v = np.asarray(X[:, self.j], dtype=float)
@@ -435,7 +459,7 @@ class Tree:
             lnM = min(lnM + math.log(2), math.log(max(1, allowed)))
         if col.kind == 'continuous':
             # a cut between the neighbouring values (the smallest value when only missing rows are below it)
-            cv = float(cut) if cut is not None else math.inf if k == u else float(vals[0]) if k == 0 else between(float(vals[k - 1]), float(vals[k]))
+            cv = float(cut) if cut is not None else math.inf if k == u else float(vals[0]) if k == 0 else between(float(vals[k - 1]), float(vals[k]), col.time)
             if math.isinf(cv):
                 labels = [f'{col.name} not Missing', f'{col.name} Missing']
             else:
@@ -774,14 +798,15 @@ class Tree:
             out.append(d)
         return out
 
-    def text(self):
-        """The tree as lines: each node's condition, count and mean (or Prob), and its split's LogWorth."""
+    def text(self, mean='{:.6g}'.format, apart='{:.6g}'.format):
+        """The tree as lines: each node's condition, count and mean (or Prob), and its split's LogWorth. mean,
+        apart: what writes a mean and a std dev."""
         lines = []
         for nd in self.nodes():
             if self.L:
                 what = f'Count {num_text(nd.count)}  G^2 {nd.g2:.6g}  ' + '  '.join(f'Prob[{lv}] {p:.4f}' for lv, p in zip(self.levels, nd.prob))
             else:
-                what = f'Count {num_text(nd.count)}  Mean {nd.mean:.6g}  Std Dev {nd.sd:.6g}'
+                what = f'Count {num_text(nd.count)}  Mean {mean(nd.mean)}  Std Dev {apart(nd.sd)}'
             split = f'  | split by {self.cols[nd.cand["j"]].name}, LogWorth {nd.cand["logworth"]:.4f}' if nd.children else ''
             lines.append(f'{"  " * len(nd.path)}{nd.label}  {what}{split}')
         return '\n'.join(lines)
@@ -821,7 +846,7 @@ import json  # noqa: E402
 
 from . import data, predictive, profile  # noqa: E402
 from .registry import api  # noqa: E402
-from .util import CLOCK_CODE, WHEN_CODE, engine_text, is_time, one_line, when_call  # noqa: E402   (one_line: a By group's label from the table, kept on one line in the code's comments)
+from .util import engine_text, is_date, is_time, one_line, stat_code  # noqa: E402   (one_line: a By group's label from the table, kept on one line in the code's comments)
 
 
 def engine_source():
@@ -867,7 +892,7 @@ def columns_of(P, ordinal_order=True):
     for e in P.enc:
         idx = P.groups[e['name']]
         if e['type'] == 'continuous':
-            cols.append(Col(e['name'], 'continuous', idx[0], idx[1] if len(idx) > 1 else None, time=is_time(P.table, e['name'])))
+            cols.append(Col(e['name'], 'continuous', idx[0], idx[1] if len(idx) > 1 else None, time='date' if is_date(P.table, e['name']) else is_time(P.table, e['name'])))
         else:
             ordinal = ordinal_order and data.meta(P.table, e['name']).get('modelingType') == 'ordinal'
             names = [_shown_level(P.table, e['name'], v) for v in e['levels']]
@@ -876,9 +901,8 @@ def columns_of(P, ordinal_order=True):
 
 
 def _shown_level(table, column, v):
-    """A level as the page shows it: its value label, or the value (2.0 as 2)."""
-    lab = getattr(data, 'level_label', None)
-    return lab(table, column, v, predictive.level_label(v)) if lab else predictive.level_label(v)
+    """A level as the page shows it: its value label, a date or a time as its cells show it, or the value (2.0 as 2)."""
+    return data.level_label(table, column, v, predictive.level_label(v))
 
 
 def min_count(minsize, P):
@@ -992,12 +1016,6 @@ def leaf_rules(t):
 FORMULA_MAX, DEPTH_MAX = 50000, 150    # smui-formula.js reads formulas of up to 50000 characters and 160 levels
 
 
-def _level_lit(v):
-    """A level as a value in formula text: a number, or text in quotes."""
-    from .util import formula_num, formula_str
-    return formula_num(v) if isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, bool) else formula_str(v)
-
-
 def _missing_side(rule):
     """The side a missing (or unknown) value of the split's column goes to."""
     if rule.kind == 'set':
@@ -1009,7 +1027,7 @@ def tree_formula(t, P, leaf_value, informative=True, guard=()):
     """The tree t as nested If: leaf_value(leaf) is each leaf's value as formula text. P: the prepared data (the
     levels of each categorical factor, in the order the tree codes them). guard: more columns a row must have
     (the Uplift's treatment); with informative False every factor is one of them."""
-    from .util import formula_num, formula_ref
+    from .util import formula_ref, formula_value
     levels = {e['name']: list(e['levels']) for e in P.enc if e['type'] != 'continuous'}
     depth = [0]
 
@@ -1026,7 +1044,7 @@ def tree_formula(t, P, leaf_value, informative=True, guard=()):
             cut = float(rule.cut)
             if math.isinf(cut):
                 return f'If(Is Missing({ref}), {sub[1]}, {sub[0]})'
-            cond = f'{ref} < {formula_num(cut)}' if m == 0 else f'{ref} >= {formula_num(cut)}'
+            cond = f'{ref} {"<" if m == 0 else ">="} {formula_value(P.table, col.name, cut)}'
             if informative:
                 cond = f'Is Missing({ref}) | {cond}'
             return f'If({cond}, {sub[m]}, {sub[1 - m]})'
@@ -1037,7 +1055,7 @@ def tree_formula(t, P, leaf_value, informative=True, guard=()):
         else:
             seen = set(rule.low) | set(rule.high)
             codes = [q for q in range(len(lv)) if q in (rule.low if other == 0 else rule.high) or (q not in seen and rule.big == other)]
-        cond = ' | '.join(f'{ref} == {_level_lit(lv[q])}' for q in codes)
+        cond = ' | '.join(f'{ref} == {formula_value(P.table, col.name, lv[q])}' for q in codes)
         numeric = all(isinstance(v, (int, float, np.integer, np.floating)) for v in lv)
         if informative and numeric:
             cond = f'!Is Missing({ref}) & ({cond})' if len(codes) > 1 else f'!Is Missing({ref}) & {cond}'
@@ -1142,7 +1160,8 @@ def _fit_code(P, t, sp, ms, group):
     if P.folds is not None:
         lines.append(f'tree.folds = folds   # the {P.k} folds of {P.spec["validation"]}: Go crossvalidates by them')
     lines.append(f'tree.run({_py(sp["steps"])})')
-    lines.append('print(tree.text())')
+    clock, mean = mean_code(P)
+    lines += [*clock, f'print(tree.text({mean[2:]}))']
     lines.append('for k, r2 in tree.rsquares(tree.fitted()).items():')
     lines.append("    print(['Training', 'Validation', 'Test'][k], 'RSquare', round(r2, 6))")
     return '\n'.join(lines)
@@ -1164,14 +1183,14 @@ SEP = '\n\n# ----\n'
 # predicted. The page's display choices come in `plot` (Show Points, the
 # Show Split options).
 
-def draw_tree(nodes, levels=None, small=False, stats=True, bar=True, prob=True, count=True, cart=False, title='Decision tree', mean=None):
+def draw_tree(nodes, levels=None, small=False, stats=True, bar=True, prob=True, count=True, cart=False, title='Decision tree', mean=None, apart=None):
     """The tree as the report draws it (smui-p-partition.js), with matplotlib: a box per node, the parents
     above their children and the leaves side by side from the left, joined by elbow lines. A box shows the
     node's condition, count, mean and std dev, and the split's LogWorth (CART: its SS) and Difference; or
     its G^2 and a line per level: the rate as a bar, Rate, Prob and Count. small: the Small Tree View's
     boxes (the condition, the rows, the mean or the most likely level). The sizes are the page's, in pixels
-    at 100 an inch; stats, bar, prob and count are its Show Split options. mean: what writes a mean, a std
-    dev or a difference, for a response of times of day (else a number of 6 digits)."""
+    at 100 an inch; stats, bar, prob and count are its Show Split options. mean, apart: what writes a mean,
+    and a std dev or a difference, for a response of times or dates (else a number of 6 digits)."""
     import math
     import matplotlib.pyplot as plt
     from matplotlib.patches import Rectangle
@@ -1198,9 +1217,9 @@ def draw_tree(nodes, levels=None, small=False, stats=True, bar=True, prob=True, 
                 s = s.rstrip('0').rstrip('.')
         return '−' + s[1:] if s.startswith('-') else s
 
-    def in_y(v, sig=6):
+    def in_y(v, sig=6, says=mean):
         """A mean, a std dev or a difference, in the units of the response."""
-        return fmt(v, sig) if mean is None or v is None else mean(v)
+        return fmt(v, sig) if says is None or v is None else says(v)
 
     def clip(s, px, cw=6.4):
         n = max(3, int(px // cw))
@@ -1283,9 +1302,9 @@ def draw_tree(nodes, levels=None, small=False, stats=True, bar=True, prob=True, 
         s = nd['split']
         if not cat:
             if stats:
-                rows += [('Count', fmt(nd['count'])), ('Mean', in_y(nd['mean'])), ('Std Dev', in_y(nd['sd']))]
+                rows += [('Count', fmt(nd['count'])), ('Mean', in_y(nd['mean'])), ('Std Dev', in_y(nd['sd'], says=apart))]
                 if s:
-                    rows += [('SS' if cart else 'LogWorth', fmt(s['stat'] if cart else s['logworth'], 6)), ('Difference', in_y(s['difference']))]
+                    rows += [('SS' if cart else 'LogWorth', fmt(s['stat'] if cart else s['logworth'], 6)), ('Difference', in_y(s['difference'], says=apart))]
             else:
                 rows.append(('Mean', in_y(nd['mean'])))
         elif stats:
@@ -1397,11 +1416,12 @@ def _partition_tail(P, plot):
 
 
 def mean_code(P, timed=True):
-    """For draw_tree and draw_uplift_tree, what writes a mean of a response of times of day: the lines of the
-    functions it needs, and the argument; nothing for other responses."""
-    if not timed or P.kind != 'continuous' or not is_time(P.table, P.y):
+    """For draw_tree, draw_uplift_tree and a tree's text, what writes a mean, and a difference, of a response of
+    times or dates: the lines of the functions it needs, and the arguments; nothing for other responses."""
+    (at, when), (of, span) = (stat_code(P.table, P.y, apart) if timed and P.kind == 'continuous' else ([], None) for apart in (False, True))
+    if when is None:
         return [], ''
-    return CLOCK_CODE + ['', ''] + WHEN_CODE + ['', ''], f', mean=lambda v: {when_call("v", data.meta(P.table, P.y).get("format"))}'
+    return at + ['', ''] + (of + ['', ''] if of != at else []), f', mean=lambda v: {when("v")}, apart=lambda v: {span("v")}'
 
 
 def _tree_tail(P, plot, small, cart):
@@ -1517,6 +1537,9 @@ def _cart_head(P, c, sp, group, table_name, rows):
                  if f else 'cnt = None   # every row counts once')
     helpers = '\n\n\n'.join(inspect.getsource(fn).rstrip() for fn in (cart_r2, cart_boxes))
     crit = 'criterion="log_loss", ' if L else ''
+    new = f'{cls}({crit}max_leaf_nodes=int(k), min_samples_leaf={max(1, int(math.ceil(c.ms)))}, random_state={int(sp["seed"] or 0)})'
+    new = new if P.own is None else f'own({new})'
+    helpers = '\n'.join([helpers, *predictive.units_code(P)]).rstrip()
     steps = sp['steps']
     F = [f'# Partition for {P.y}{f" ({one_line(group)})" if group else ""} by CART: scikit-learn\'s tree grown best first, the report\'s steps replayed',
          f'L = {L}   # the levels of the response (0: a continuous response)',
@@ -1525,7 +1548,7 @@ def _cart_head(P, c, sp, group, table_name, rows):
          '    """The CART tree of k leaves, grown best first (None: one leaf, no split)."""',
          '    if k < 2:',
          '        return None',
-         f'    return {cls}({crit}max_leaf_nodes=int(k), min_samples_leaf={max(1, int(math.ceil(c.ms)))}, random_state={int(sp["seed"] or 0)}).fit(X[train], y[train], sample_weight=wt[train])',
+         f'    return {new}.fit(X[train], y[train], sample_weight=wt[train])',
          '', '',
          'def predict(model):',
          '    """Every row\'s prediction: its leaf\'s rates (a column for every level) or its mean; with no split the root\'s."""',
@@ -1547,7 +1570,7 @@ def _cart_head(P, c, sp, group, table_name, rows):
               '    """The CART tree of k leaves grown on the rows (None: one leaf, no split)."""',
               '    if k < 2:',
               '        return None',
-              f'    return {cls}({crit}max_leaf_nodes=int(k), min_samples_leaf={max(1, int(math.ceil(c.ms)))}, random_state={int(sp["seed"] or 0)}).fit(X[rows], y[rows], sample_weight=wt[rows])',
+              f'    return {new}.fit(X[rows], y[rows], sample_weight=wt[rows])',
               '', '',
               'def predict_on(model, rows):',
               '    """Every row\'s prediction by a tree grown on the rows (with no split, their mean or shares)."""',
@@ -1671,7 +1694,7 @@ def _folds_json(P):
     """A K-fold Validation column's folds, for the page: their number, the column and each fold's value."""
     if P.folds is None:
         return None
-    return {'k': int(P.k), 'column': P.spec.get('validation'), 'values': [predictive.level_label(v) for v in P.fold_values]}
+    return {'k': int(P.k), 'column': P.spec.get('validation'), 'values': [predictive.level_text(P.table, P.spec['validation'], v) for v in P.fold_values]}
 
 
 @api('partition.save')
@@ -1752,7 +1775,7 @@ def kfold_api(table, y, x, rows=None, k=5, group=None, table_name='data', **kw):
     script = SEP.join([_head_code(P, sp, table_name, rows), engine_source(), '\n'.join(lines)])
     if by_column:
         for e, v in zip(per, P.fold_values):
-            e['value'] = predictive.level_label(v)
+            e['value'] = predictive.level_text(table, sp['validation'], v)
     return {'k': k, 'folds': per, 'folded': folded, 'overall': overall, 'kind': P.kind, 'splits': t.splits(), 'fold': fold.tolist(), 'script': script,
             'by_column': sp['validation'] if by_column else None}
 
@@ -1804,7 +1827,7 @@ def _cart_model(P, n_leaves, ms, seed):
     tr = P.train()
     kw = dict(max_leaf_nodes=int(n_leaves), min_samples_leaf=max(1, int(math.ceil(ms))), random_state=int(seed or 0))
     m = DecisionTreeClassifier(criterion='log_loss', **kw) if P.kind == 'categorical' else DecisionTreeRegressor(**kw)
-    return m.fit(P.X[tr], P.target[tr], sample_weight=P.weights(tr))
+    return predictive.in_units(P, m).fit(P.X[tr], P.target[tr], sample_weight=P.weights(tr))
 
 
 def _cart_fitted(P, model, root):
@@ -1883,6 +1906,7 @@ def _cart_go(P, n0, n_max, ms, seed, root, fold=None):
 def _cart_grown(table, rows, sp):
     def build():
         P = _prepared(table, rows, sp, 'onehot')
+        P.own = predictive.own_units(P)
         ms = min_count(sp['minsize'], P)
         root = _cart_root(P)
         full = _cart_model(P, 2 ** 20, ms, sp['seed'])
@@ -1917,14 +1941,14 @@ def _cart_grown(table, rows, sp):
 def cart_boxes(model, X, y, w, cnt, train, L, features, columns, root=None):
     """A fitted scikit-learn tree as the report's tree draws it (the engine's is Tree.boxes): every node,
     parents before children and left before right, with its path ('' the root, then L and R), its
-    condition (scikit-learn's cut, halfway between two values, shown to 6 digits, or as a time of day;
+    condition (scikit-learn's cut, halfway between two values, shown to 6 digits, or as a time or a date;
     for a categorical X the level against the others its training rows have), its training rows' count,
     weight, and mean and std dev, or level weights, rates and G^2 (CART does not smooth its rates: Prob
     is the rate), the first and last leaf under it, and the split made there: its column, its SS or G^2
     (the node's less its children's), the order best-first growth made it in, and the left child's mean
     less the right's. y: numbers, or level numbers 0..L-1 (L 0 for a continuous response); w: the
     weights, cnt the counts (Freq), each None for ones; features: the names of X's columns; columns:
-    [(x column, whether it is continuous ('time': and holds times of day), its columns of X)]; root: the
+    [(x column, whether it is continuous ('time', 'date': and holds these), its columns of X)]; root: the
     prediction with no split. Returns the nodes, each leaf's rows (every row, not only training ones)
     and each leaf's label."""
     import math
@@ -1954,16 +1978,24 @@ def cart_boxes(model, X, y, w, cnt, train, L, features, columns, root=None):
     column_of = {j: (name, cont, cols) for name, cont, cols in columns for j in cols}
 
     def labels(i):
-        f, thr = int(tr.feature[i]), float(tr.threshold[i])
+        f = int(tr.feature[i])
+        thr = float(getattr(model, 'cuts', tr.threshold)[i])
+        size = float(model.size[f]) if hasattr(model, 'cuts') and (model.at[f] or model.size[f] != 1) else None   # (a column read in units of its own)
         col, cont, cols = column_of[f]
         name = features[f]
         if cont:
             if name.endswith(' Missing') and f != cols[0]:
                 return [f'{col} not Missing', f'{col} Missing']
-            cut = f'{thr:.6g}'   # scikit-learn's cut, halfway between two values
+            digits = 6 if size is None or not thr else min(15, 6 + max(0, math.ceil(math.log10(abs(thr) / size))))
+            cut = f'{thr:.{digits}g}'   # scikit-learn's cut, halfway between two values
             if cont == 'time':
                 minutes, rest = divmod(round(abs(thr) * 1000), 60000)
                 cut = f'{"-" if thr < 0 else ""}{minutes // 60:02d}:{minutes % 60:02d}' + (f':{rest / 1000:06.3f}'.rstrip('0').rstrip('.') if rest else '')
+            if cont == 'date':   # to ten minutes: scikit-learn keeps seven digits of a value
+                step = 600000 if size is None else max(1, int(10 ** math.ceil(math.log10(size) - 6)))
+                cut = str(np.datetime64(step * round(thr / step), 'ms')).replace('T', ' ')
+                for end in ('.000', ':00', ' 00:00'):
+                    cut = cut.removesuffix(end)
             return [f'{col}<={cut}', f'{col}>{cut}']
         t = rows_of[i][train[rows_of[i]]]
         present = [features[q][len(col) + 1:-1] for q in cols if X[t, q].sum() > 0]   # the levels its training rows have
@@ -2068,8 +2100,9 @@ def cart_history(model, X, y, w, sets, nodes, root, L):
 
 
 def _cart_columns(P):
-    """cart_boxes' columns: each x column, whether it is continuous ('time' for times of day), its columns of X."""
-    return [(e['name'], e['type'] == 'continuous' and ('time' if is_time(P.table, e['name']) else True), list(P.groups[e['name']])) for e in P.enc]
+    """cart_boxes' columns: each x column, whether it is continuous ('time' for times of day, 'date' for dates), its columns of X."""
+    kind = lambda c: 'time' if is_time(P.table, c) else 'date' if is_date(P.table, c) else True  # noqa: E731
+    return [(e['name'], e['type'] == 'continuous' and kind(e['name']), list(P.groups[e['name']])) for e in P.enc]
 
 
 def _cart_nodes(P, c):
@@ -2084,16 +2117,25 @@ def _cart_history(P, c, nodes, leaf_rows):
 
 def _cart_code(P, c, sp, table_name, rows, group):
     n = 1 if c.model is None else int(c.model.get_n_leaves())
-    head = '\n'.join(P.code(table_name, rows, extra_imports=('from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor, export_text',)))
+    own = None if c.model is None else P.own
+    head = '\n'.join(P.code(table_name, rows, extra_imports=('from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor, export_text',)) + (predictive.units_code(P) if own else []))
     kind = 'DecisionTreeClassifier(criterion="log_loss", ' if P.kind == 'categorical' else 'DecisionTreeRegressor('
     lines = [f'# Partition for {P.y}{f" ({one_line(group)})" if group else ""} by CART: {n} leaves, grown best first']
     if n < 2:
         lines.append('print("no split: every row in one leaf")')
     else:
-        lines += [f'model = {kind}max_leaf_nodes={n}, min_samples_leaf={max(1, int(math.ceil(c.ms)))}, random_state={int(sp["seed"] or 0)})',
-                  'model.fit(X[train], y[train], sample_weight=None if w is None else w[train])',
-                  f'print(export_text(model, feature_names={json.dumps(list(P.features))}))',
-                  'print("Training RSquare" if model.__class__.__name__.endswith("Regressor") else "Training mean accuracy", model.score(X[train], y[train], sample_weight=None if w is None else w[train]))']
+        tree = f'{kind}max_leaf_nodes={n}, min_samples_leaf={max(1, int(math.ceil(c.ms)))}, random_state={int(sp["seed"] or 0)})'
+        lines += [f'model = {f"own({tree})" if own else tree}',
+                  'model.fit(X[train], y[train], sample_weight=None if w is None else w[train])']
+        names = json.dumps(list(P.features))
+        if own:   # (the cuts written into the tree last: it reads its columns in units of their own)
+            digits = max(2, 5 - math.floor(math.log10(min(float(v) for v in [*own[1], own[3]]))))
+            lines += ['print("Training RSquare" if model.tree.__class__.__name__.endswith("Regressor") else "Training mean accuracy", model.tree.score(model.read(X[train]), y[train], sample_weight=None if w is None else w[train]))',
+                      'model.tree_.threshold[:] = model.cuts   # the cuts in the units of the data, to read them',
+                      f'print(export_text(model.tree, feature_names={names}, decimals={digits}))']
+        else:
+            lines += [f'print(export_text(model, feature_names={names}))',
+                      'print("Training RSquare" if model.__class__.__name__.endswith("Regressor") else "Training mean accuracy", model.score(X[train], y[train], sample_weight=None if w is None else w[train]))']
     return SEP.join([head, '\n'.join(lines)])
 
 
@@ -2208,16 +2250,16 @@ def cart_kfold(table, y, x, rows=None, k=5, group=None, table_name='data', **kw)
     lines.append('pred = np.zeros(' + (f'(len(y), {L}))' if L else 'len(y))'))
     kind = 'DecisionTreeClassifier(criterion="log_loss", ' if L else 'DecisionTreeRegressor('
     lines += [f'for f in range({k}):', '    fit_rows = (fold >= 0) & (fold != f)',
-              f'    model = {kind}max_leaf_nodes={max(2, n)}, min_samples_leaf={max(1, int(math.ceil(c.ms)))}, random_state={int(seed)})',
+              f'    model = {"" if P.own is None else "own("}{kind}max_leaf_nodes={max(2, n)}, min_samples_leaf={max(1, int(math.ceil(c.ms)))}, random_state={int(seed)}){"" if P.own is None else ")"}',
               '    model.fit(X[fit_rows], y[fit_rows], sample_weight=None if w is None else w[fit_rows])',
               '    pred[fold == f] = ' + ('model.predict_proba(X[fold == f])   # (every level is in every fold here)' if L else 'model.predict(X[fold == f])'),
               'wt = (np.ones(len(y)) if w is None else w)[train]']
     if not L:
         lines.append("print('Folded RSquare', 1 - np.sum(wt * (y[train] - pred[train]) ** 2) / np.sum(wt * (y[train] - np.average(y[train], weights=wt)) ** 2))")
-    head = '\n'.join(P.code(table_name, rows, extra_imports=('from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor',)))
+    head = '\n'.join(P.code(table_name, rows, extra_imports=('from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor',)) + predictive.units_code(P))
     if by_column:
         for e, v in zip(per, P.fold_values):
-            e['value'] = predictive.level_label(v)
+            e['value'] = predictive.level_text(table, sp['validation'], v)
     return {'k': k, 'folds': per, 'folded': folded, 'overall': overall, 'kind': P.kind, 'splits': n - 1, 'fold': fold.tolist(), 'script': SEP.join([head, '\n'.join(lines)]),
             'by_column': sp['validation'] if by_column else None}
 

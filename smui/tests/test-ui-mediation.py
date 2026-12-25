@@ -631,6 +631,15 @@ async def imputation(page):
     tri = await page.ev(TRIANGLES)
     check('every red triangle opens, with its submenus', (tri['errors'], tri['triangles'] >= 6, tri['items'] > tri['triangles']), ([], True, True))
 
+    # an axis without a title is called by its side alone, in the menu and in its window (Plotly keeps words of its own for one)
+    r = await page.ev('''(async () => {
+      const rep = SM.app.reports.find((q) => q.title === %s), p = rep.plots.find((q) => q.opts.title === 'pooled and complete-case estimates'); p.box.scrollIntoView(); await p.draw();
+      const menu = (list) => (list || []).flatMap((it) => (it && it.submenu ? menu(typeof it.submenu === 'function' ? it.submenu() : it.submenu) : it ? [it.label] : []));
+      const items = menu(rep.body.querySelector('.sm-ob')._outline.menuItems()).filter((s) => /^X Axis/.test(s));
+      SM.axis.open(p, 'xaxis'); const d = [...document.querySelectorAll('.sm-dialog')].pop(), said = d.querySelector('.sm-dialog-lead').textContent; d.querySelector('.sm-dialog-x').click();
+      return [items.includes('X Axis…') && !items.some((s) => /Click/.test(s)), said.replace(/from .*/, 'from …')]; })()''' % json.dumps(TOP))
+    check('Axis Settings of the graph of the estimates, whose axis has no title', r, [True, 'the axis runs from …'])
+
     # ---- impute only; refusals
     r = await page.ev(open_report_js('mi', {'y': ['age', 'bmi', 'activity', 'cholesterol', 'sbp']}, {'m': 5, 'seed': 2}), timeout=300)
     check('imputing only: the report without pooled estimates', ('Pooled Estimates' in r['outlines'], 'Imputation Diagnostics' in r['outlines'], r['errors']), (False, True, []))

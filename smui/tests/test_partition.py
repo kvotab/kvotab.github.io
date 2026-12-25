@@ -660,7 +660,7 @@ for label, kw, cart in [
         check(f'{label}: fits', res['error'], None)
         continue
     if 'day' in kw['x']:
-        check(f'{label}: the head turns the date text back into the page\'s number', 'df["day"] = (pd.to_datetime(df["day"])' in res['fit']['plots']['head_code'], True)
+        check(f'{label}: the head turns the date text back into the page\'s number', 'df["day"] = ((pd.to_datetime(df["day"], format="ISO8601")' in res['fit']['plots']['head_code'], True)
     if 'rows' in kw:
         check(f'{label}: the head leaves out the rows the report leaves out', f'df = df.drop(index={sorted(set(range(n)) - set(kw["rows"]))})   # the rows the report leaves out' in res['fit']['plots']['head_code'], True)
     check(f'{label}: the go trace shown', res['go'] is not None, kw['steps'][-1]['op'] == 'go')

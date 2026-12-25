@@ -237,8 +237,8 @@ def _means_code(m1, s1, n1, m2, s2, n2, d0, alternative, equal, alpha, names):
          '# effect size (Bivariate Analysis\'s): the observed difference standardized',
          'J = np.exp(special.gammaln((n1 + n2 - 2) / 2) - 0.5 * np.log((n1 + n2 - 2) / 2) - special.gammaln((n1 + n2 - 3) / 2))   # Hedges\' exact correction']
     if equal:
-        L += ['def ncp(t, df, q):   # the noncentrality at which t is the q quantile of the noncentral t',
-              '    return optimize.brentq(lambda lam: stats.nct.cdf(t, df, lam) - q, t - 10 - abs(t), t + 10 + abs(t))',
+        from .bivariate import NCP_T_CODE
+        L += [NCP_T_CODE,
               'd = diff / sp; k = np.sqrt(1 / n1 + 1 / n2); t_d = d / k',
               'lo, hi = ncp(t_d, n1 + n2 - 2, 1 - alpha / 2) * k, ncp(t_d, n1 + n2 - 2, alpha / 2) * k',
               'print("Cohen\'s d", d, lo, hi, "Hedges\' g", J * d, J * lo, J * hi)   # the exact interval from the noncentral t']

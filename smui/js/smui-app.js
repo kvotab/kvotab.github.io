@@ -1226,7 +1226,7 @@
       // the limits, written and read as the column's values are (a phone's pad of digits has no : for a time)
       const sl = c.specLimits || {}, plain = !was.date && !SM.util.isTime(c.format);
       const specText = (key) => (sl[key] == null ? '' : plain ? String(sl[key]) : SM.grid.editText(c, sl[key]));
-      const specs = [['lsl', 'LSL'], ['target', 'Target'], ['usl', 'USL']].map(([key, label]) => ({ key, label, input: el('input', { type: 'text', inputmode: plain ? 'decimal' : null, size: 8, 'aria-label': label, placeholder: label, value: specText(key) }) }));
+      const specs = [['lsl', 'LSL'], ['target', 'Target'], ['usl', 'USL']].map(([key, label]) => ({ key, label, input: el('input', { type: 'text', inputmode: plain ? 'decimal' : null, size: 10, style: SM.dates.fieldStyle(c), 'aria-label': label, placeholder: label, value: specText(key) }) }));
       const limitOf = ({ key, input }) => (input.value.trim() === '' ? null : input.value === specText(key) ? sl[key] : SM.grid.typedValue(c, input.value));
       // Value order, for categorical columns
       let order = t.levels(c).slice();
@@ -1260,7 +1260,7 @@
         el('label', { text: 'Format' }), el('div', { class: 'sm-inline' }, fkind, el('span', { text: 'decimals' }), digits), formatNote,
         el('label', { text: 'Label column' }), el('label', { class: 'sm-inline' }, isLabel, 'Use the values as row labels in graphs'),
         el('span', { text: 'Value order' }), c.isCategorical || order.length <= 60 ? orderBox : el('span', { class: 'sm-ob-note', text: `${order.length} distinct values; the order applies to ordinal and nominal columns` }),
-        c.isNumeric ? el('label', { text: 'Spec Limits' }) : null, c.isNumeric ? el('div', { class: 'sm-inline' }, ...specs.map((x) => x.input)) : null,
+        c.isNumeric ? el('label', { text: 'Spec Limits' }) : null, c.isNumeric ? el('div', { class: 'sm-inline sm-speclimits' }, ...specs.map((x) => el('label', { class: 'sm-inline' }, el('span', { text: x.label }), x.input))) : null,
         ...(props ? props.nodes : []),
         el('label', { text: 'Notes' }), notes,
         formulaRow,

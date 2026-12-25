@@ -486,8 +486,11 @@ near_all('Nile: the irregular is the smoothed measurement disturbance', irr['mea
 check('Nile: k leaves the scale out (statsmodels counts the 2 variances and the diffuse state)', (un['stats']['k'], un['sm']['df_model']), (2, 3))
 check.near("Nile: AIC = statsmodels' AIC - 2", un['stats']['aic'], ref_n.aic - 2, rel=1e-10)
 ua = call('timeseries.structural', table=tid_nile, y='volume', time='year', trend='local level', h=0)
-ref_a = UnobservedComponents(nile['volume'].to_numpy(), level='local level').fit(**FIT)
-near_all('Nile, approximate diffuse (statsmodels\' default): the estimates', [p['estimate'] for p in ua['params']['rows']], ref_a.params, rel=1e-8)
+# (the approximate diffuse start is a variance of 1e6, which is large for numbers of about one, not for flows of a thousand: the fit is that of the flows in hundreds)
+ref_a = UnobservedComponents(nile['volume'].to_numpy() / 100, level='local level').fit(**FIT)
+near_all('Nile, approximate diffuse (statsmodels\' default): the estimates', [p['estimate'] for p in ua['params']['rows']], 100 ** 2 * ref_a.params, rel=1e-8)
+near_all('... are those of the exact diffuse start', [p['estimate'] for p in ua['params']['rows']], ref_n.params, rel=2e-5)
+check.near('... and so is the likelihood, but for the variance of the start (99 values of a hundred each)', ua['stats']['m2ll'], -2 * ref_a.llf + 2 * 99 * math.log(100), rel=1e-10)
 check('... the first observation is left out of the likelihood and of the fit statistics', (ua['burn'], ua['stats']['n'], ua['fitted'][0]), (1, 99, None))
 
 # KFAS on the US unemployment rate, as bundled with statsmodels' tests (results_structural.py)
@@ -1064,7 +1067,7 @@ check('the series graph: the points and the lines between them', line(A, tday, S
 check('... every slot, the excluded rows missing in their place', (len(A['xy_lines'][0]), A['xy_lines'][0][30][1], A['xy_lines'][0][31][1]), (120, None, None))
 check('... the Mean Line at the mean', hline(A, Sg['diag']['mean']), True)
 check('... a date axis, the labels, the title, the size', (A['xaxis_date'], A['xlabel'], A['ylabel'], A['title'], F['size']), (True, 'month', 'sales', 'sales time series', [5.6, 2.6]))
-check('... the table read as exported, the dates parsed as the Time ID', ('pd.read_csv("data.csv"' in code, 'df["month"] = pd.to_datetime(df["month"])' in code), (True, True))
+check('... the table read as exported, the dates parsed as the Time ID', ('pd.read_csv("data.csv"' in code, 'df["month"] = pd.to_datetime(df["month"], format="ISO8601")' in code), (True, True))
 for flags_, want in (({'points': True}, [('o', 'None')]), ({'lines': True}, [('None', '-')]), ({}, [])):
     F2, _ = draw(f'the series graph with {", ".join(flags_) or "neither points nor lines"}', Sg['plot_code']['series'], csv, flags_, (560, 260))
     if F2:
@@ -1604,19 +1607,38 @@ with contextlib.redirect_stdout(io.StringIO()) as progF:
 check('Time Series Forecast: no error, three series', (fF.get('error'), [s_['key'] for s_ in fF['series']]), (None, ['A', 'B', 'C']))
 check('... progress lines, the last one all done', prog_last := progF.getvalue().strip().split('\n')[-1].split()[-1] == progF.getvalue().strip().split('\n')[-1].split()[-2], True)
 TR = {'N': (None, False), 'A': ('add', False), 'Ad': ('add', True), 'M': ('mul', False), 'Md': ('mul', True)}
+
+
+def ets_model(v, e_, t_, s_, m=12):
+    return ETSModel(pd.Series(v), error=e_, trend=TR[t_][0], damped_trend=TR[t_][1], seasonal={'N': None, 'A': 'add', 'M': 'mul'}[s_],
+                    seasonal_periods=m if s_ != 'N' else None, initialization_method='estimated')
+
+
+def ets_searches(model):
+    """AICc of statsmodels' single search, and the least of the searches from four other starts, each gone on with once."""
+    once, start, least = model.fit(disp=False, maxiter=1000), np.asarray(model.start_params, dtype=float), math.inf
+    for at in ({'smoothing_level': 0.1, 'smoothing_trend': 0.01, 'smoothing_seasonal': 0.05}, {'smoothing_level': 0.9, 'smoothing_trend': 0.05, 'smoothing_seasonal': 0.05},
+               {'smoothing_level': 0.3, 'smoothing_trend': 0.2, 'smoothing_seasonal': 0.4, 'damping_trend': 0.9}, {'smoothing_level': 0.6, 'smoothing_trend': 0.1, 'smoothing_seasonal': 0.2}):
+        res = model.fit(start_params=np.array([at.get(k_, v_) for k_, v_ in zip(model.param_names, start)]), disp=False, maxiter=1000)
+        least = min(least, float(model.fit(start_params=res.params, disp=False, maxiter=1000).aicc))
+    return float(once.aicc), least
+
+
 for sF, yv_ in zip(fF['series'], (sA, sB, sC)):
     pos_ = bool((yv_ > 0).all())
     want_c = tsf.candidates('recommended', nF, 12, pos_)
     check(f'{sF["key"]}: the recommended candidates the series allows ({len(want_c)}; multiplicative ones only above zero)',
           sorted((c['error'], c['trend'], c['seasonal']) for c in sF['candidates']), sorted(want_c))
-    direct = {}
-    for e_, t_, s_ in want_c:
-        rr = ETSModel(pd.Series(yv_), error=e_, trend=TR[t_][0], damped_trend=TR[t_][1], seasonal={'N': None, 'A': 'add', 'M': 'mul'}[s_],
-                      seasonal_periods=12 if s_ != 'N' else None, initialization_method='estimated').fit(disp=False, maxiter=1000)
-        direct[(e_, t_, s_)] = float(rr.aicc)
     got_ = {(c['error'], c['trend'], c['seasonal']): c['aicc'] for c in sF['candidates']}
-    near_all(f'{sF["key"]}: every candidate\'s AICc is ETSModel\'s', [got_[k_] for k_ in want_c], [direct[k_] for k_ in want_c], rel=1e-9)
-    best_ = min(direct, key=direct.get)
+    direct, short = {}, 0
+    for k_ in want_c:
+        once_, least_ = ets_searches(ets_model(yv_, *k_))
+        direct[k_] = min(once_, least_)
+        short += once_ > got_[k_] + 1
+    check(f'{sF["key"]}: no candidate\'s AICc is above ETSModel\'s single search or five others\' ({short} of the single ones stop more than 1 short)',
+          [(k_, got_[k_], direct[k_]) for k_ in want_c if got_[k_] > direct[k_] + 0.05], [])
+    near_all(f'{sF["key"]}: every candidate\'s AICc is ETSModel\'s, the two searches made', [got_[k_] for k_ in want_c], [float(ts.ets_search(ets_model(yv_, *k_)).aicc) for k_ in want_c], rel=1e-9)
+    best_ = min(got_, key=got_.get)
     check(f'{sF["key"]}: the chosen model has the least AICc', sF['model'], tsf.model_name(*best_, 12))
     ref_f = call('timeseries.ets', table=tidF, y=sF['key'], time='month', error=best_[0], trend=best_[1], seasonal=best_[2], s=12 if best_[2] != 'N' else 0, h=6)
     near_all(f'{sF["key"]}: its forecasts and limits are timeseries.ets\' (the series\' own report)', sF['forecast']['mean'] + sF['forecast']['lower'] + sF['forecast']['upper'],
@@ -1635,8 +1657,7 @@ fH = quiet_call('tsforecast.fit', table=tidF, series=specsF[:2], time='month', h
 for sF, yv_ in zip(fH['series'], (sA, sB)):
     hbd = {}
     for c in sF['candidates']:
-        rr = ETSModel(pd.Series(yv_[:nF - 12]), error=c['error'], trend=TR[c['trend']][0], damped_trend=TR[c['trend']][1], seasonal={'N': None, 'A': 'add', 'M': 'mul'}[c['seasonal']],
-                      seasonal_periods=12 if c['seasonal'] != 'N' else None, initialization_method='estimated').fit(disp=False, maxiter=1000)
+        rr = ts.ets_search(ets_model(yv_[:nF - 12], c['error'], c['trend'], c['seasonal']))
         hbd[(c['error'], c['trend'], c['seasonal'])] = math.sqrt(np.mean((yv_[nF - 12:] - np.asarray(rr.forecast(12))) ** 2))
     got_ = {(c['error'], c['trend'], c['seasonal']): c['hb_rmse'] for c in sF['candidates']}
     near_all(f'holdback RMSE, {sF["key"]}: every candidate\'s, fitted on the first 60 values', [got_[k_] for k_ in hbd], list(hbd.values()), rel=1e-7)

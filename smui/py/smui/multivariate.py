@@ -40,7 +40,7 @@ from scipy import stats
 
 from . import data
 from .registry import api
-from .util import PX, area as _area, code_head, formula_num, formula_ref, formula_str, one_line, pt as _lw, pt as _msize, show_time
+from .util import DAY, PX, area as _area, code_head, formula_num, formula_ref, formula_str, formula_value, is_date, is_time, level_fn, level_lines, level_text, one_line, per_unit, pt as _lw, pt as _msize, shown, units_of
 
 J = json.dumps
 
@@ -83,6 +83,37 @@ def _wmean_cov(X, w, ddof=1):
     C = X - m
     cov = (w[:, None] * C).T @ C / (sw - ddof)
     return m, cov
+
+
+# Numpy's pseudoinverse leaves out what is under 1e-15 of the largest, and a covariance matrix holds the squares of the
+# columns' sizes: columns that differ that much (a date in milliseconds beside a length, a population beside a rate) are
+# taken in units of their own standard deviations, which no distance or classification depends on.
+
+def _sizes(S):
+    """The standard deviations of a covariance matrix (1 for a constant
+    column) where they differ by more than ten thousand times, else None."""
+    s = np.sqrt(np.maximum(np.diag(np.atleast_2d(S)), 0))
+    s = np.where(np.isfinite(s) & (s > 0), s, 1.0)
+    return s if s.max() > 1e4 * s.min() else None
+
+
+def _inverse(S):
+    """The (pseudo)inverse of a covariance matrix, whatever the sizes of its columns."""
+    s = _sizes(S)
+    return np.linalg.pinv(S) if s is None else np.linalg.pinv(S / np.outer(s, s)) / np.outer(s, s)
+
+
+INVERSE_DEF = [
+    'def inverse(S):   # the pseudoinverse of a covariance matrix in units of the columns\' standard deviations: they differ too much in size for one of the matrix as it is',
+    '    s = np.sqrt(np.diag(S)); s = np.where(s > 0, s, 1)',
+    '    return np.linalg.pinv(S / np.outer(s, s)) / np.outer(s, s)']
+
+
+def _own(X):
+    """The rows with each column in its own standard deviations where the columns differ that much in size, else as they
+    are; and the line of the code that does the same to its X (an array), [] where they are as they are."""
+    s = _sizes(np.cov(X, rowvar=False))
+    return (X, []) if s is None else (X / s, ['sd = X.std(0, ddof=1); X = X / np.where(sd > 0, sd, 1)   # each column in its own standard deviations: their sizes differ too much for one inverse, and no distance depends on them'])
 
 
 def _cov_to_corr(cov):
@@ -162,18 +193,8 @@ def _lvtext(v):
 
 def _value_text(table, name, v):
     """A value of a column as the page shows it: a date as its day, a time as 08:30."""
-    try:
-        m = data.meta(table, name)
-    except (KeyError, TypeError):
-        m = {}
-    kind = (m.get('format') or {}).get('kind') if m.get('dataType') == 'numeric' else None
-    if kind in ('date', 'datetime') and isinstance(v, (int, float)) and math.isfinite(v):
-        import datetime
-        d = datetime.datetime(1970, 1, 1) + datetime.timedelta(milliseconds=float(v))
-        return d.strftime('%Y-%m-%d %H:%M:%S' if kind == 'datetime' else '%Y-%m-%d')
-    if kind == 'time' and isinstance(v, (int, float)) and math.isfinite(v):
-        return show_time(v, m['format'])
-    return _lvtext(v)
+    show = shown(table, name, stat=False)
+    return show(float(v)) if show and isinstance(v, (int, float, np.floating, np.integer)) and math.isfinite(v) else _lvtext(v)
 
 
 def _keep_lines(table, rows, where=None):
@@ -328,9 +349,9 @@ def _fargmin(dists, results, names):
 
 def _fvalue(table, name, v):
     """A value of a column in formula text: a quoted text or a number."""
-    if data.meta(table, name).get('dataType') == 'numeric':
+    if data.meta(table, name).get('dataType') == 'numeric' and not (is_date(table, name) or is_time(table, name)):
         return _fnum(v)
-    return formula_str(v)
+    return formula_value(table, name, v)
 
 
 def _fguard(table, expr, where=None):
@@ -880,6 +901,8 @@ def mv_outliers(table, columns, rows=None, alpha=0.05, where=None, table_name='d
     n, p = X.shape
     if n <= p + 1:
         return {'error': f'too few rows without missing values ({n}) for {p} columns'}
+    X, own = _own(X)
+    own = [ln.replace('X.std(0, ddof=1)', 'X.std()') for ln in own]              # (X is a data frame in the code)
     m = X.mean(0)
     S = np.cov(X, rowvar=False, ddof=1).reshape(p, p)
     M = _mahal(X - m, S)
@@ -894,7 +917,7 @@ def mv_outliers(table, columns, rows=None, alpha=0.05, where=None, table_name='d
     d = 1 - n * ucl_t2 / (n - 1) ** 2
     ucl_j = math.sqrt((n - 2) * n * n / (n - 1) ** 3 * ucl_t2 / d) if d > 0 else None
     code = '\n'.join([_head(table, rows, where, table_name, ['from scipy import stats']),
-                      f'X = df[{_cols_expr(cols)}].dropna(); n, p = X.shape',
+                      f'X = df[{_cols_expr(cols)}].dropna(); n, p = X.shape', *own,
                       'S = np.cov(X, rowvar=False); e = (X - X.mean()).to_numpy()',
                       'M2 = np.einsum("ij,jk,ik->i", e, np.linalg.pinv(S), e)   # squared Mahalanobis distance = T²',
                       'J = np.sqrt((n - 2) * n**2 / (n - 1)**3 * M2 / (1 - n * M2 / (n - 1)**2))   # jackknife distance',
@@ -902,7 +925,7 @@ def mv_outliers(table, columns, rows=None, alpha=0.05, where=None, table_name='d
                       'print(np.sqrt(M2)[:5], J[:5], ucl_t2)'])
     out = {'rows': df.index.to_numpy(), 'mahal': M, 'jack': Jd, 't2': M2, 'n': n, 'p': p, 'alpha': alpha,
            'ucl_mahal': ucl_m, 'ucl_jack': ucl_j, 'ucl_t2': ucl_t2, 'code': code}
-    fit = [f'X = df[{_cols_expr(cols)}].dropna(); n, p = X.shape   # the rows with every column',
+    fit = [f'X = df[{_cols_expr(cols)}].dropna(); n, p = X.shape   # the rows with every column', *own,
            'e = (X - X.mean()).to_numpy()',
            'M2 = np.einsum("ij,jk,ik->i", e, np.linalg.pinv(np.cov(X, rowvar=False).reshape(p, p)), e)   # T², the squared Mahalanobis distance',
            f'ucl_t2 = (n - 1) ** 2 / n * stats.beta.ppf({1 - alpha!r}, p / 2, (n - p - 1) / 2)   # its upper control limit at α = {alpha:g} (Mason and Young 2002)']
@@ -1907,7 +1930,7 @@ def _sets_of(table, validation, index):
         bad = [x for x in vals if x not in (0.0, 1.0, 2.0)]
         if bad:
             folds = ' (a column of more than three values holds k folds, which Discriminant does not take)' if len(vals) > 3 else ''
-            raise ValueError(f'{validation}: a Validation column holds 0 (training), 1 (validation) and 2 (test); it has {", ".join(_lvtext(b) for b in bad[:5])}{folds}')
+            raise ValueError(f'{validation}: a Validation column holds 0 (training), 1 (validation) and 2 (test); it has {", ".join(level_text(table, validation, b) for b in bad[:5])}{folds}')
         return np.where(ok, v, -1).astype(int)
     out = []
     for vv in raw:
@@ -1985,7 +2008,7 @@ def _disc_core(table, ycols, x, rows, weight, freq, method, lam, gam, priors, pr
     # the covariance of each group for the chosen method
     Sinv, logdets, Sigs = [], [], []
     if method == 'linear':
-        Spi = np.linalg.pinv(Sp)
+        Spi = _inverse(Sp)
         Sinv = [Spi] * T
         logdets = [0.0] * T
         Sigs = [Sp] * T
@@ -2007,7 +2030,7 @@ def _disc_core(table, ycols, x, rows, weight, freq, method, lam, gam, priors, pr
             Mix = lam_ * Sp + (1 - lam_) * St
             Sig = (1 - gam_) * Mix + gam_ * np.diag(np.diag(Mix))
             sgn, ld = np.linalg.slogdet(Sig)
-            Sinv.append(np.linalg.pinv(Sig))
+            Sinv.append(_inverse(Sig))
             logdets.append(ld if sgn > 0 else float('nan'))
             Sigs.append(Sig)
     D2 = np.empty((n, T))
@@ -2133,7 +2156,7 @@ def disc_fit(table, y, x, rows=None, weight=None, freq=None, method='linear', la
             between_struct = (Bc @ raw) / bsd[:, None] / np.sqrt(np.maximum(np.einsum('ij,jk,ki->i', raw.T, Bc, raw), 1e-300))[None, :]
         canon = {'eigen': vals, 'percent': 100 * vals / vals.sum() if vals.sum() > 0 else vals * 0,
                  'cum': 100 * np.cumsum(vals) / vals.sum() if vals.sum() > 0 else vals * 0,
-                 'cancorr': cc, 'lr': lr, 'lr_tests': lr_tests, 'raw': _mat(raw), 'std': _mat(std),
+                 'cancorr': cc, 'lr': lr, 'lr_tests': lr_tests, 'raw': _mat(raw * np.array([DAY if is_date(table, c) else 1 for c in ycols])[:, None]), 'std': _mat(std),
                  'scores': _mat(cs), 'means': _mat(cm), 'total_struct': _mat(total_struct),
                  'between_struct': _mat(between_struct), 'within_struct': _mat(within_struct), 'm': m}
     except (np.linalg.LinAlgError, ValueError) as e:
@@ -2152,9 +2175,10 @@ def disc_fit(table, y, x, rows=None, weight=None, freq=None, method='linear', la
         out.update({'validation': validation, 'sets': sets, 'summaries': summaries, 'confusions': confs})
     char = data.meta(table, x).get('dataType') != 'numeric'
     vnum = bool(validation) and data.meta(table, validation).get('dataType') == 'numeric'
-    labels = [_lvtext(v) for v in present]
+    labels = [_value_text(table, x, v) for v in present]
     spec = {'ycols': ycols, 'x': x, 'weight': weight, 'freq': freq, 'char': char, 'levels': levels_all, 'labels': labels, 'method': method,
-            'lam': lam, 'gam': gam, 'priors': priors, 'q': q, 'validation': validation, 'vnum': vnum}
+            'lam': lam, 'gam': gam, 'priors': priors, 'q': q, 'validation': validation, 'vnum': vnum,
+            'uneven': any(_sizes(S) is not None for S in [Sp, *C['Sigs']]), 'own': _far(Yt)}
     out['code'] = _disc_stats_code(lambda imports: _head(table, rows, where, table_name, imports), spec)
     if plot is not None:
         head = lambda imports: _plot_head(table, rows, where, table_name, imports)  # noqa: E731
@@ -2194,7 +2218,7 @@ def disc_probs(table, y, x, rows=None, weight=None, freq=None, method='linear', 
     C = _disc_core(table, ycols, x, rows, weight, freq, method, lam, gam, priors, prior_values, validation)
     idx, Y = _present_rows(table, ycols, where)
     _, P = _disc_classify(C, Y) if len(idx) else (None, np.zeros((0, C['T'])))
-    labels = [_lvtext(v) for v in C['present']]
+    labels = [_value_text(table, x, v) for v in C['present']]
     return {'rows': idx.tolist(), 'prob': P.tolist(), 'names': [f'Prob[{lb}]' for lb in labels]}
 
 
@@ -2247,6 +2271,7 @@ def _disc_fit_lines(spec):
 def _disc_post_lines(spec):
     """Lines that classify the rows as the report does: the priors q, each
     group's covariance for the method, SqDist, the posterior probabilities P."""
+    inverse = 'inverse' if spec.get('uneven') else 'np.linalg.pinv'
     method, lam, gam, priors, q = spec['method'], spec['lam'], spec['gam'], spec['priors'], spec['q']
     M = _disc_masks(spec)
     if priors == 'proportional':
@@ -2256,7 +2281,7 @@ def _disc_post_lines(spec):
     else:
         L = ['q = np.full(T, 1 / T)   # the priors: equal probabilities']
     if method == 'linear':
-        L += ['Si, logdet = [np.linalg.pinv(Sp)] * T, np.zeros(T)   # linear: one covariance for every group, the pooled one']
+        L += [f'Si, logdet = [{inverse}(Sp)] * T, np.zeros(T)   # linear: one covariance for every group, the pooled one']
     else:
         lam_, gam_ = (0.0, 0.0) if method == 'quadratic' else (float(lam), float(gam))
         L += [f'lam, gam = {lam_!r}, {gam_!r}   # {"quadratic: each group its own covariance" if method == "quadratic" else "regularized: λ toward the pooled covariance, γ toward the diagonal"}',
@@ -2269,7 +2294,7 @@ def _disc_post_lines(spec):
               '    Mix = lam * Sp + (1 - lam) * Sk',
               '    Sig = (1 - gam) * Mix + gam * np.diag(np.diag(Mix))',
               '    sign, ld = np.linalg.slogdet(Sig)',
-              '    Si.append(np.linalg.pinv(Sig)); logdet.append(ld if sign > 0 else np.nan)',
+              f'    Si.append({inverse}(Sig)); logdet.append(ld if sign > 0 else np.nan)',
               'logdet = np.array(logdet)']
     L += ['D2 = np.column_stack([np.einsum("ij,jk,ik->i", Y - means[k], Si[k], Y - means[k]) for k in range(T)])   # the squared Mahalanobis distances',
           f'SqDist = D2 + logdet - 2 * np.log(q)   # SqDist: less 2 log(prior){"" if method == "linear" else ", plus log|S| of the group"}; the smallest wins',
@@ -2277,7 +2302,7 @@ def _disc_post_lines(spec):
           'P = np.exp(a - a.max(1, keepdims=True)); P = P / P.sum(1, keepdims=True)   # the posterior probabilities',
           'nll = -np.log(np.maximum(P[np.arange(n), t], 1e-300))   # −log of the probability of the row\'s own group',
           'mis = P.argmax(1) != t   # misclassified']
-    return L
+    return ['', *INVERSE_DEF, '', *L] if spec.get('uneven') else L
 
 
 def _disc_canon_lines(spec):
@@ -2329,7 +2354,8 @@ def _disc_stats_code(head, spec):
           f'Xd = np.column_stack([np.ones({M["n"]})] + [({M["t"]} == k).astype(float) for k in range(1, T)])   # an intercept and the categories after the first',
           f'sq = np.sqrt({M["w"]} / {M["w"]}.mean())   # {"the rows scaled by the square roots of their weights" if spec["weight"] or spec["freq"] else "(no weights: ones)"}',
           'Lc = np.zeros((T - 1, T)); Lc[:, 1:] = np.eye(T - 1)   # the hypothesis: the categories do not differ',
-          f'tests = MANOVA({M["Y"]} * sq[:, None], Xd * sq[:, None]).mv_test([("categories", Lc)]).results["categories"]["stat"]',
+          *([f'Yc = ({M["Y"]} - {M["Y"]}.mean(0)) / {M["Y"]}.std(0)   # in standard deviations from the means: the tests do not depend on the columns\' units, or on where they lie'] if spec.get('own') else []),
+          f'tests = MANOVA({"Yc" if spec.get("own") else M["Y"]} * sq[:, None], Xd * sq[:, None]).mv_test([("categories", Lc)]).results["categories"]["stat"]',
           'print(tests)   # Wilks, Pillai, Hotelling-Lawley, Roy']
     return '\n'.join(L)
 
@@ -2422,7 +2448,7 @@ def _disc_splom_code(head, spec, sp):
          f'labels, names = {J(labels)}, {J(ycols)}',
          f'colors = {J(PALETTE)}   # the page\'s palette, a colour for each category',
          f'level = {level!r}   # the ellipses\' coverage',
-         'Sig = [np.linalg.pinv(S) for S in Si]   # each group\'s covariance for the method (the inverse of the inverse used to classify)',
+         f'Sig = [{"inverse" if spec.get("uneven") else "np.linalg.pinv"}(S) for S in Si]   # each group\'s covariance for the method (the inverse of the inverse used to classify)',
          '', *ELLIPSE_DEF, '',
          'g_ = len(names) - 1',
          f'fig, axes = plt.subplots(g_, g_, figsize=({round(W) / 100:g}, {round(H) / 100:g}), squeeze=False, layout="constrained")',
@@ -2454,6 +2480,13 @@ def _py_list(vals):
     return '[' + ', '.join(_lit(v) for v in vals) + ']'
 
 
+def _far(Y):
+    """Whether the columns are so far from zero, or differ so much in size,
+    that cross products of them as they are lose the digits of a test."""
+    sd = Y.std(0)
+    return bool(np.all(sd > 0) and (np.abs(Y.mean(0)).max() > 1e4 * sd.min() or sd.max() > 1e4 * sd.min() or np.any(np.abs(Y.mean(0)) > 1e4 * sd)))
+
+
 def _manova_tests(Y, codes, T, w=None):
     """Wilks' lambda, Pillai's trace, Hotelling-Lawley and Roy from
     statsmodels' MANOVA of the covariates on the categories (the groups the
@@ -2461,6 +2494,8 @@ def _manova_tests(Y, codes, T, w=None):
     from statsmodels.multivariate.manova import MANOVA
     try:
         Y = np.asarray(Y, float)
+        if _far(Y):
+            Y = (Y - Y.mean(0)) / Y.std(0)
         codes = np.asarray(codes, int)
         Xd = np.column_stack([np.ones(len(Y))] + [(codes == j).astype(float) for j in range(1, T)])
         if w is not None:
@@ -2489,7 +2524,10 @@ def _quad_formula(A, mean, cols):
     semidefinite (an inverse covariance): the sum of the squares of the
     linear forms √λ_k v_kᵀ(y − mean) of A's eigenvectors (a zero eigenvalue
     of a pseudo-inverse left out)."""
-    lam, V = np.linalg.eigh((np.asarray(A, float) + np.asarray(A, float).T) / 2)
+    A = (np.asarray(A, float) + np.asarray(A, float).T) / 2
+    s = _sizes(A)
+    lam, V = np.linalg.eigh(A if s is None else A / np.outer(s, s))
+    V = V if s is None else V * s[:, None]
     top = max(float(lam.max()), 0.0)
     z = [_fz(c, mean[i]) for i, c in enumerate(cols)]
     terms = [_fsq(_flin(math.sqrt(lam[k]) * V[:, k], z)) for k in range(len(lam)) if lam[k] > 1e-13 * top]
@@ -2519,7 +2557,7 @@ def disc_save(table, y, x, rows=None, weight=None, freq=None, method='linear', l
         C = _disc_core(table, ycols, x, rows, weight, freq, method, lam, gam, priors, prior_values, validation)
     except ValueError as e:
         return {'error': str(e)}
-    labels = [_lvtext(v) for v in C['present']]
+    labels = [_value_text(table, x, v) for v in C['present']]
     T = C['T']
     by = _by_words(table, where)
     meth = {'linear': 'linear, the pooled covariance', 'quadratic': 'quadratic, each group\'s covariance', 'regularized': 'regularized'}.get(method, method)
@@ -2551,7 +2589,7 @@ def disc_save(table, y, x, rows=None, weight=None, freq=None, method='linear', l
         cols.append({'name': f'Prob[{labels[t]}]', 'formula': f'{ex[t]} / ({" + ".join(ex)})',
                      'notes': f'the posterior probability of {x} = {labels[t]}: exp(−SqDist/2) over its sum, from Discriminant{by}'})
     char = data.meta(table, x).get('dataType') != 'numeric'
-    res = [formula_str(lb) if char else _fnum(v) for lb, v in zip(labels, C['present'])]
+    res = [formula_str(lb) if char else _fvalue(table, x, v) for lb, v in zip(labels, C['present'])]
     chain = []
     for t in range(T - 1):
         chain.append(' & '.join(f'{S[t]} <= {S[u]}' for u in range(t + 1, T)))
@@ -2561,6 +2599,12 @@ def disc_save(table, y, x, rows=None, weight=None, freq=None, method='linear', l
     cols.append({'name': f'Pred {x}', 'formula': pred, 'modelingType': meta.get('modelingType') or 'nominal',
                  'notes': f'the most probable group, the smallest SqDist, from Discriminant{by}'})
     return {'columns': cols}
+
+
+def _standard(v):
+    """A column in standard deviations from its mean, which no test beside an intercept depends on (as it is when constant)."""
+    sd = float(np.std(v))
+    return (v - np.mean(v)) / sd if sd > 0 else v
 
 
 @api('discriminant.stepwise')
@@ -2585,9 +2629,9 @@ def disc_stepwise(table, y, x, rows=None, entered=None, weight=None, freq=None, 
     out = []
     for c in ycols:
         others = [e for e in entered if e != c]
-        base = np.column_stack([np.ones(len(df))] + [df[o].to_numpy(float) for o in others]) if others else np.ones((len(df), 1))
+        base = np.column_stack([np.ones(len(df))] + [_standard(df[o].to_numpy(float)) for o in others]) if others else np.ones((len(df), 1))
         full = np.column_stack([base, D])
-        yv = df[c].to_numpy(float)
+        yv = _standard(df[c].to_numpy(float))
         try:
             r1 = sm.WLS(yv, full, weights=w).fit()
             r0 = sm.WLS(yv, base, weights=w).fit()
@@ -2824,7 +2868,8 @@ def _hc_data(table, cols, rows, standardize='columns', robust=False, impute=Fals
     """The rows Hierarchical Cluster joins and what it joins them by: a dict
     of the rows (the table's row numbers), X (their numeric columns, missing
     values imputed with impute; None for a distance matrix), Xs (the data the
-    clustering sees: X standardized as asked, robustly by Huber's estimates
+    clustering sees: X standardized as asked (a date that is not scaled by
+    its column counts in days: unit), robustly by Huber's estimates
     with robust; Jaccard: 0/1, present or not; Gower: the numeric columns
     over their ranges; None with a nominal column or a distance matrix),
     center and scale (the column standardization, for the closest-cluster
@@ -2832,7 +2877,7 @@ def _hc_data(table, cols, rows, standardize='columns', robust=False, impute=Fals
     JMP's coordinate ones), cat (Gower's categorical columns) and notes."""
     from scipy.spatial.distance import pdist, squareform
     notes = []
-    out = {'X': None, 'Xs': None, 'center': None, 'scale': None, 'Dc': None, 'cat': [], 'notes': notes, 'matrix': bool(matrix)}
+    out = {'X': None, 'Xs': None, 'center': None, 'scale': None, 'unit': None, 'Dc': None, 'cat': [], 'notes': notes, 'matrix': bool(matrix)}
     if matrix:
         grp = _group_rows(table, where)
         keep = np.asarray(sorted(set(grp.tolist()) & set(range(data.TABLES[table]['n'])) if rows is None else rows), dtype=int)
@@ -2918,14 +2963,16 @@ def _hc_data(table, cols, rows, standardize='columns', robust=False, impute=Fals
         out['center'], out['scale'] = center, scale
         Xs = (Xn - center) / scale
     else:
-        Xs = _standardize(Xn, standardize)
+        out['unit'] = unit = units_of(table, num)
+        Xs = _standardize(Xn if unit is None else Xn / unit, standardize)
         if robust:
             notes.append('Standardize Robustly applies to Standardize By Columns (Huber\'s estimates of each column\'s mean and standard deviation).')
         if standardize == 'none':
-            out['center'], out['scale'] = np.zeros(Xn.shape[1]), np.ones(Xn.shape[1])
+            out['center'], out['scale'] = np.zeros(Xn.shape[1]), np.ones(Xn.shape[1]) if unit is None else unit
     out['Xs'] = Xs
     if distance == 'mahalanobis':
-        out['Dc'] = pdist(Xs, 'mahalanobis', VI=np.linalg.pinv(np.cov(Xs, rowvar=False).reshape(Xs.shape[1], Xs.shape[1])))
+        Xo, out['own'] = _own(Xs)
+        out['Dc'] = pdist(Xo, 'mahalanobis', VI=np.linalg.pinv(np.cov(Xo, rowvar=False).reshape(Xs.shape[1], Xs.shape[1])))
     elif distance == 'correlation':
         if Xs.shape[1] < 2 or np.any(np.ptp(Xs, axis=1) == 0):
             raise ValueError('the correlation distance needs rows that vary across the columns: a row has the same value in every column')
@@ -3036,7 +3083,7 @@ def hcluster_fit(table, columns, rows=None, method='ward', standardize='columns'
     out = {'names': cols, 'n': n, 'method': method, 'standardize': standardize, 'rows': idx,
            'merges': Z[:, :2].astype(int), 'heights': Z[:, 2], 'sizes': Z[:, 3].astype(int), 'order': order,
            'criterion': crit, 'coords': coords, 'distance': distance, 'distance_label': HC_DISTANCES[distance], 'matrix': bool(matrix),
-           'nominal': H['cat'], 'notes': H['notes'],
+           'nominal': H['cat'], 'notes': H['notes'], 'days': H['unit'] is not None,
            'data': _mat(Xs) if coords and (two_way or n * p <= 20000) else None}
     if coords and H.get('center') is not None:
         out['center'], out['scale'] = H['center'], H['scale']
@@ -3067,7 +3114,7 @@ def hcluster_fit(table, columns, rows=None, method='ward', standardize='columns'
                                  'clusters': [{'cluster': c + 1, 'count': int(np.sum(lab == c)), 'mean': float(np.mean(s[lab == c]))} for c in range(k)],
                                  'path': [{'k': q, 'mean': path[q]} for q in sorted(path)], 'best': best,
                                  'on': 'the Euclidean distances' if H['Dc'] is None else ('the distance matrix' if matrix else f'the {HC_DISTANCES[distance]} distances')}
-    S = {'cols': cols, 'method': method, 'standardize': standardize, 'robust': bool(robust), 'impute': bool(impute), 'matrix': bool(matrix),
+    S = {'cols': cols, 'method': method, 'standardize': standardize, 'robust': bool(robust), 'impute': bool(impute), 'matrix': bool(matrix), 'own': H.get('own'), 'unit': H['unit'],
          'distance': distance, 'label': label, 'table': table, 'num': H.get('num', []), 'cat': H['cat'], 'mcols': H.get('mcols')}
     k_lines = _hc_k_lines(n_clusters, n)
     fit = _hc_fit_lines(S)
@@ -3118,7 +3165,8 @@ def hcluster_save(table, columns, rows=None, method='ward', standardize='columns
     k = _hc_k(n_clusters, Z[:, 2], n)
     lab = cut_tree(Z[:, :2].astype(int), n, k, order)
     M = np.array([H['Xs'][lab == c].mean(0) for c in range(k)])
-    refs = [formula_ref(c) for c in cols]
+    unit, days = H['unit'], ', dates in days' if H['unit'] is not None else ''
+    refs = [formula_ref(c) if unit is None or unit[j] == 1 else f'({formula_ref(c)} / {_fnum(unit[j])})' for j, c in enumerate(cols)]
     if distance == 'jaccard':
         z = [f'({r} != 0)' for r in refs]
         space = 'each value present (not 0) or not'
@@ -3126,10 +3174,10 @@ def hcluster_save(table, columns, rows=None, method='ward', standardize='columns
         mean_ = f'Mean({", ".join(refs)})'
         sd_ = f'Std Dev({", ".join(refs)})'
         z = [f'(({r} - {mean_}) / {sd_})' for r in refs]
-        space = 'each row standardized across its columns'
+        space = f'each row standardized across its columns{days}'
     else:
         z = [_fz(c, H['center'][j], H['scale'][j]) for j, c in enumerate(cols)]
-        space = {'gower': 'each column over its range', 'columns': 'the columns standardized' + (' robustly (Huber)' if robust else ''), 'none': 'the columns as they are'}.get(
+        space = {'gower': 'each column over its range', 'columns': 'the columns standardized' + (' robustly (Huber)' if robust else ''), 'none': f'the columns as they are{days}'}.get(
             'gower' if distance == 'gower' else standardize, 'the columns standardized')
     dist = [_fsum([_fsq(f'{z[j]} - {_fnum(M[c, j])}' if M[c, j] >= 0 else f'{z[j]} + {_fnum(-M[c, j])}') for j in range(len(cols))]) for c in range(k)]
     expr = _fargmin(dist, [str(c + 1) for c in range(k)], cols)
@@ -3184,6 +3232,14 @@ HUBER_LINES = [
     'Xs = (Xs - np.array(center)) / np.array(scale)   # Standardize By: Columns, robustly']
 
 
+def _label_lines(table, label, line):
+    """The code's line that writes the values of the label column, as its cells show dates and times."""
+    known = table is not None and label in data.TABLES.get(table, {}).get('meta', {})
+    if known and (is_date(table, label) or is_time(table, label)):
+        return level_lines(table, [label]) + [line.format(f'{level_fn(table, label)}(v)', J(label))]
+    return [line.format('f"{v:.10g}"' if known and data.meta(table, label).get('dataType') == 'numeric' else 'str(v)', J(label))]
+
+
 def _hc_fit_lines(S):
     """Lines that cluster the rows as hcluster.fit does: X (the rows, a
     DataFrame of the numeric columns), Xs (the data the clustering sees), Z
@@ -3210,6 +3266,7 @@ def _hc_fit_lines(S):
                   *([f'X = X[df[{_cols_expr(cat)}].notna().all(axis=1) & (df[{_cols_expr(cat)}] != "").all(axis=1)]   # the rows with every level'] if cat else []),
                   'X = X[X.notna().any(axis=1)]   # the rows with a value in some column (Missing value imputation)',
                   '',
+                  *inspect.getsource(_import_tables().solved).rstrip().split('\n'), '', '',
                   *inspect.getsource(_import_tables().mvn_em).rstrip().split('\n'), '', '',
                   *inspect.getsource(_import_tables().conditional_means).rstrip().split('\n'), '', '',
                   'mu, sigma, _ = mvn_em(X.to_numpy(float))   # a multivariate normal fitted by EM',
@@ -3234,7 +3291,7 @@ def _hc_fit_lines(S):
             L += ['Xs = (X.to_numpy() != 0).astype(float)   # present (not 0) or absent: Standardize By is not used',
                   'Din = pdist(Xs.astype(bool), "jaccard")   # the Jaccard distances']
         else:
-            L.append('Xs = X.to_numpy()')
+            L.append(f'Xs = X.to_numpy(){per_unit(S["unit"])}' + ('' if S['unit'] is None else '   # dates in days since 1970-01-01'))
             if standardize == 'columns':
                 if S['robust']:
                     L += HUBER_LINES
@@ -3243,7 +3300,8 @@ def _hc_fit_lines(S):
             elif standardize == 'rows':
                 L += ['sd = Xs.std(1, ddof=1); sd = np.where(sd > 0, sd, 1.0)', 'Xs = (Xs - Xs.mean(1, keepdims=True)) / sd[:, None]   # Standardize By: Rows']
             if distance == 'mahalanobis':
-                L.append('Din = pdist(Xs, "mahalanobis", VI=np.linalg.pinv(np.cov(Xs, rowvar=False).reshape(Xs.shape[1], -1)))   # the Mahalanobis distances')
+                own = [ln.replace('X = X /', 'Xo = Xs /').replace('X.std(', 'Xs.std(') for ln in S.get('own') or []]
+                L += [*own, 'Din = pdist({0}, "mahalanobis", VI=np.linalg.pinv(np.cov({0}, rowvar=False).reshape({0}.shape[1], -1)))   # the Mahalanobis distances'.format('Xo' if own else 'Xs')]
             elif distance in ('euclidean', 'cityblock', 'chebyshev', 'correlation'):
                 L.append(f'Din = pdist(Xs, "{distance}")   # the {HC_DISTANCES[distance]} distances')
         if distance == 'sqeuclidean':
@@ -3252,9 +3310,7 @@ def _hc_fit_lines(S):
             L.append(f'Z = linkage(Din, "{method}")   # {method} linkage of the {HC_DISTANCES[distance]} distances')
     L += ['n = len(X)', 'heights, order = Z[:, 2], leaves_list(Z)   # the distance of each join; the leaves in the order of the dendrogram']
     if label:
-        numeric = table is not None and label in data.TABLES.get(table, {}).get('meta', {}) and data.meta(table, label).get('dataType') == 'numeric'
-        text = 'f"{v:.10g}"' if numeric else 'str(v)'
-        L.append(f'names = [str(r + 1) if pd.isna(v) else {text} for r, v in df.loc[X.index, {J(label)}].items()]   # each row\'s label (its number without one)')
+        L += _label_lines(table, label, 'names = [str(r + 1) if pd.isna(v) else {} for r, v in df.loc[X.index, {}].items()]   # each row\'s label (its number without one)')
     else:
         L.append('names = [str(r + 1) for r in X.index]   # each row\'s number')
     return L
@@ -3402,8 +3458,9 @@ def _hc_codes(head, S, n, p, k_lines, coords, silhouette=False):
     if coords and p >= 2:
         tall = n <= 150
         col_method = 'ward' if method in ('ward', 'centroid') else method
+        dated = S['unit'] is not None and standardize == 'none'
         if standardize == 'none' or S['distance'] in ('gower', 'jaccard'):
-            scale = ['im = ax.imshow(M, aspect="auto", cmap="viridis")   # the values']
+            scale = [f'im = ax.imshow(M, aspect="auto", cmap="viridis")   # the values{", dates in days since 1970-01-01" if dated else ""}']
         else:
             scale = [f'cmap = LinearSegmentedColormap.from_list("page", {J(DIVERGING)})   # the page\'s blue to red, centred at 0',
                      'm = np.abs(M).max()', 'im = ax.imshow(M, aspect="auto", cmap=cmap, vmin=-m, vmax=m)   # the standardized values']
@@ -3416,7 +3473,8 @@ def _hc_codes(head, S, n, p, k_lines, coords, silhouette=False):
             _fig(min(760, 120 + 40 * p), max(260, 13 * n + 90) if tall else 600), *scale,
             'ax.set_xticks(range(len(col_order)), [cols[j] for j in col_order], rotation=35, ha="right")',
             ('ax.set_yticks(range(n), [names[i] for i in order], fontsize=6.8)' if tall else 'ax.set_yticks([])'),
-            'fig.colorbar(im, ax=ax, shrink=0.8)', 'ax.set_title("Two way clustering")', 'plt.show()'])
+            *(['bar = fig.colorbar(im, ax=ax, shrink=0.8)', 'bar.ax.yaxis.set_major_formatter(lambda v, _: str(np.datetime64(round(v), "D")))   # days since 1970-01-01 as dates']
+              if dated and (S['unit'] != 1).all() else ['fig.colorbar(im, ax=ax, shrink=0.8)']), 'ax.set_title("Two way clustering")', 'plt.show()'])
     if not S['matrix'] and S['num']:
         num = S['num']
         out['parallel_code'] = '\n'.join([
@@ -3574,7 +3632,9 @@ def kmeans_fit(table, columns, rows=None, k_min=3, k_max=None, standardize=True,
     mu = (w[:, None] * X0).sum(0) / w.sum()
     sd = np.sqrt((w[:, None] * (X0 - mu) ** 2).sum(0) / (w.sum() - 1))
     sd = np.where(sd > 0, sd, 1.0)
-    X = (X0 - mu) / sd if standardize else X0.copy()
+    unit = None if standardize else units_of(table, cols)   # (in their own units a date counts in days)
+    at, by = (mu, sd) if standardize else (np.zeros(p), np.ones(p) if unit is None else unit)
+    X = (X0 - at) / by
     rng = np.random.default_rng(int(seed))
     Tss = float((w[:, None] * (X - (w[:, None] * X).sum(0) / w.sum()) ** 2).sum())
     _, Sx = _wmean_cov(X, w)
@@ -3586,8 +3646,7 @@ def kmeans_fit(table, columns, rows=None, k_min=3, k_max=None, standardize=True,
             C0 = _kmeanspp(X, k, rng)
             s_k = steps.get(k, 0)
             if s_k == 0:   # the starting centres, no rows assigned yet (JMP: no cluster assignments)
-                seeds = mu + sd * C0 if standardize else C0
-                fits.append({'k': k, 'step': 0, 'labels': None, 'seeds': _mat(seeds), 'converged': False, 'counts': None, 'means': None, 'sds': None,
+                fits.append({'k': k, 'step': 0, 'labels': None, 'seeds': _mat(at + by * C0), 'converged': False, 'counts': None, 'means': None, 'sds': None,
                              'iterations': 0, 'criterion': None, 'wss': None, 'r2': None, 'er2': None, 'ccc': None, 'pseudo_f': None, 'distance': None,
                              'centers_scaled': _mat(C0)})
                 continue
@@ -3632,25 +3691,23 @@ def kmeans_fit(table, columns, rows=None, k_min=3, k_max=None, standardize=True,
     if vals:
         best = max(vals)[1]
     # principal components of the clustering data for the biplots
-    Cm = Sx if standardize else _wmean_cov(X0, w)[1]
-    Cr = _cov_to_corr(Cm) if standardize else Cm
+    Cr = _cov_to_corr(Sx) if standardize else Sx
     evals, evecs = np.linalg.eigh(Cr)
     o = np.argsort(evals)[::-1]
     evals, evecs = evals[o], _sign_fix(evecs[:, o])
-    Zb = ((X0 - mu) / sd) if standardize else (X0 - mu)
-    pcs = Zb @ evecs
+    pcs = (X0 - mu) / by @ evecs
     out = {'names': cols, 'n': nobs, 'n_rows': n, 'rows': df.index.to_numpy(), 'fits': fits, 'best': best,
-           'standardize': bool(standardize), 'mean': mu, 'sd': sd, 'seed': int(seed), 'restarts': int(restarts), 'single': bool(single),
+           'standardize': bool(standardize), 'days': unit is not None, 'mean': mu, 'sd': sd, 'seed': int(seed), 'restarts': int(restarts), 'single': bool(single),
            'pca': {'eigenvalues': evals, 'vectors': _mat(evecs), 'scores': _mat(pcs[:, :min(p, 4)])}}
     one = {k: steps.get(k, 0) for k in range(kmin, kmax + 1)} if single else None
     out['code'] = _km_stats_code(lambda imports: _head(table, rows, where, table_name, imports), cols, weight, freq, bool(standardize), int(seed),
-                                 max(1, int(restarts)), int(max_iter), kmin, kmax, one)
+                                 max(1, int(restarts)), int(max_iter), kmin, kmax, one, unit=unit)
     head = lambda imports: _plot_head(table, rows, where, table_name, imports)  # noqa: E731
     if sum(1 for f in fits if f['labels'] is not None) >= 2:
-        out['comparison_code'] = _km_stats_code(head, cols, weight, freq, bool(standardize), int(seed), max(1, int(restarts)), int(max_iter), kmin, kmax, one, chart=True)
+        out['comparison_code'] = _km_stats_code(head, cols, weight, freq, bool(standardize), int(seed), max(1, int(restarts)), int(max_iter), kmin, kmax, one, chart=True, unit=unit)
     for f in fits:
         if f['labels'] is not None:
-            f.update(_km_codes(head, cols, weight, freq, bool(standardize), int(seed), max(1, int(restarts)), int(max_iter), kmin, f['k'], p, one))
+            f.update(_km_codes(head, cols, weight, freq, bool(standardize), int(seed), max(1, int(restarts)), int(max_iter), kmin, f['k'], p, one, unit))
     return out
 
 
@@ -3678,14 +3735,17 @@ def kmeans_save(table, columns, k, rows=None, k_min=3, k_max=None, standardize=T
     if f['labels'] is None:
         return {'error': 'no clusters yet: Step or Go assigns the rows to the starting centres'}
     k = f['k']
-    mu, sd = np.asarray(r['mean'], float), np.asarray(r['sd'], float)
     C = np.asarray(f['centers_scaled'], float)
-    scaled = bool(r['standardize'])
-    space = 'the columns scaled by their standard deviations' if scaled else 'the columns in their own units'
+    unit = units_of(table, cols)
+    if r['standardize']:
+        at, div, space = np.asarray(r['mean'], float), np.asarray(r['sd'], float), 'the columns scaled by their standard deviations'
+    else:
+        at, div = np.zeros(len(cols)), np.ones(len(cols)) if unit is None else unit
+        space = 'the columns in their own units' + (', dates in days' if unit is not None else '')
     by = _by_words(table, where)
     if what == 'clusters':
         idx, X0 = _present_rows(table, cols, where)
-        Z = (X0 - mu) / sd if scaled else X0
+        Z = (X0 - at) / div
         D = ((Z[:, None, :] - C[None, :, :]) ** 2).sum(2)
         lab = D.argmin(1)
         # the report's rows keep the report's clusters (the same once the fit has converged; Single Step's
@@ -3698,9 +3758,9 @@ def kmeans_save(table, columns, k, rows=None, k_min=3, k_max=None, standardize=T
             {'name': 'Distance', 'rows': idx, 'values': D[np.arange(len(idx)), lab],
              'notes': f'k-means, {k} clusters: the squared Euclidean distance to the nearest cluster centre ({space}){by}'}],
             'n_rows': r['n_rows']}
-    # the squared distance to each centre: ((x − centre)/sd)² summed over the columns (centre = mu + sd · the scaled centre)
-    M = mu + sd * C if scaled else C
-    dist = [_fsum([_fsq(_fz(c, M[q, j], sd[j] if scaled else 1.0)) for j, c in enumerate(cols)]) for q in range(k)]
+    # the squared distance to each centre: ((x − centre)/div)² summed over the columns (centre = at + div · the centre where the clustering is)
+    M = at + div * C
+    dist = [_fsum([_fsq(_fz(c, M[q, j], div[j])) for j, c in enumerate(cols)]) for q in range(k)]
     if what == 'distances':
         return {'columns': [{'name': f'Distance to Cluster {q + 1}', 'formula': _fguard(table, dist[q], where),
                              'notes': f'k-means, {k} clusters: the squared Euclidean distance to the centre of cluster {q + 1} ({space}){by}'}
@@ -3750,7 +3810,14 @@ KMEANS_DEF = [
     '    return lab, C, float((w * ((X - C[lab]) ** 2).sum(1)).sum()), it, change   # the clusters, the centres, the within SS, the steps, the last change']
 
 
-def _km_stats_code(head, cols, weight, freq, standardize, seed, restarts, max_iter, kmin, kmax, single=None, chart=False):
+def _km_scale_line(standardize, unit):
+    """The code's line that puts the columns where the clustering is."""
+    if standardize:
+        return 'X = (X0 - mu) / sd   # Columns Scaled Individually'
+    return f'X = X0{per_unit(unit) or ".copy()"}   # the columns in their own units{"" if unit is None else ", dates in days since 1970-01-01"}'
+
+
+def _km_stats_code(head, cols, weight, freq, standardize, seed, restarts, max_iter, kmin, kmax, single=None, chart=False, unit=None):
     """The code of K Means' report: the report's own k-means (seeded
     k-means++ starts, Lloyd's iterations, the best of the restarts) for each
     number of clusters in turn, from one stream of random numbers, with the
@@ -3776,7 +3843,7 @@ def _km_stats_code(head, cols, weight, freq, standardize, seed, restarts, max_it
          'X0 = X.to_numpy()',
          'mu = (w[:, None] * X0).sum(0) / w.sum()',
          'sd = np.sqrt((w[:, None] * (X0 - mu) ** 2).sum(0) / (w.sum() - 1)); sd = np.where(sd > 0, sd, 1.0)',
-         'X = (X0 - mu) / sd   # Columns Scaled Individually' if standardize else 'X = X0.copy()   # the columns in their own units',
+         _km_scale_line(standardize, unit),
          '', *defs, '', *CCC_DEF, '',
          'Tss = (w[:, None] * (X - (w[:, None] * X).sum(0) / w.sum()) ** 2).sum()   # the total sum of squares',
          'm = (w[:, None] * X).sum(0) / w.sum()',
@@ -3816,14 +3883,14 @@ def _km_stats_code(head, cols, weight, freq, standardize, seed, restarts, max_it
     return '\n'.join(L)
 
 
-def _km_fit_lines(cols, weight, freq, standardize, seed, restarts, max_iter, kmin, k, single=None):
+def _km_fit_lines(cols, weight, freq, standardize, seed, restarts, max_iter, kmin, k, single=None, unit=None):
     """Lines that fit k-means as kmeans.fit does: X0 (the rows), w, mu and sd,
     X (the data clustered), and lab, each row's cluster numbered by size
     (with Single Step, single: {k: steps}, by its starting centre)."""
     L = _weights_lines(cols, weight, freq) + ['X0 = X.to_numpy()',
                                               'mu = (w[:, None] * X0).sum(0) / w.sum()',
                                               'sd = np.sqrt((w[:, None] * (X0 - mu) ** 2).sum(0) / (w.sum() - 1)); sd = np.where(sd > 0, sd, 1.0)',
-                                              'X = (X0 - mu) / sd   # Columns Scaled Individually' if standardize else 'X = X0.copy()   # the columns in their own units',
+                                              _km_scale_line(standardize, unit),
                                               '', *KMEANS_DEF, *(['', '', *inspect.getsource(lloyd_steps).rstrip().split('\n')] if single is not None else []), '',
                                               f'rng = np.random.default_rng({seed})   # the report\'s seed']
     if single is not None:
@@ -3850,9 +3917,9 @@ def _km_fit_lines(cols, weight, freq, standardize, seed, restarts, max_iter, kmi
     return L
 
 
-def _km_codes(head, cols, weight, freq, standardize, seed, restarts, max_iter, kmin, k, p, single=None):
+def _km_codes(head, cols, weight, freq, standardize, seed, restarts, max_iter, kmin, k, p, single=None, unit=None):
     """The code of a k-means fit's biplot and parallel coordinate plot."""
-    fit = _km_fit_lines(cols, weight, freq, standardize, seed, restarts, max_iter, kmin, k, single) + [
+    fit = _km_fit_lines(cols, weight, freq, standardize, seed, restarts, max_iter, kmin, k, single, unit) + [
         f'names = {J(cols)}', f'colors = {J(PALETTE)}   # the page\'s palette, a colour for each cluster']
     out = {}
     if p >= 2:
@@ -3869,9 +3936,9 @@ def _km_codes(head, cols, weight, freq, standardize, seed, restarts, max_iter, k
                   'V = V * np.sign(V[np.abs(V).argmax(axis=0), np.arange(V.shape[1])])   # each eigenvector\'s largest entry positive',
                   'pcs = (X0 - mu) / sd @ V']
         else:
-            L += ['ev, V = np.linalg.eigh(wcov(X0, w)); o = np.argsort(ev)[::-1]; ev, V = ev[o], V[:, o]   # the principal components of the covariances',
+            L += ['ev, V = np.linalg.eigh(wcov(X, w)); o = np.argsort(ev)[::-1]; ev, V = ev[o], V[:, o]   # the principal components of the covariances',
                   'V = V * np.sign(V[np.abs(V).argmax(axis=0), np.arange(V.shape[1])])   # each eigenvector\'s largest entry positive',
-                  'pcs = (X0 - mu) @ V']
+                  f'pcs = (X0 - mu){per_unit(unit)} @ V']
         L += ['x, y = pcs[:, 0], pcs[:, 1]',
               'tot = np.maximum(ev, 0).sum()',
               KM_RAYS,
@@ -4438,6 +4505,7 @@ def outliers_multivariate(table, columns, rows=None, alpha=0.05, seed=20260926, 
     n, p = X.shape
     if p < 1 or n < 2 * p + 2:
         return {'error': f'{n} rows without missing values: too few for a robust estimate in {p} dimensions'}
+    X, own = _own(X)
     try:
         est = mcd(X, seed)
     except (ValueError, np.linalg.LinAlgError) as e:
@@ -4445,15 +4513,15 @@ def outliers_multivariate(table, columns, rows=None, alpha=0.05, seed=20260926, 
     rd = np.sqrt(np.maximum(np.einsum('ij,jk,ik->i', X - est['mean'], np.linalg.pinv(est['cov']), X - est['mean']), 0))
     md = _mahal(X - X.mean(0), np.cov(X, rowvar=False).reshape(p, p))
     lim = math.sqrt(stats.chi2.ppf(1 - alpha, p))
-    code = '\n'.join([_head(table, rows, where, table_name, ['from scipy import stats']), f'X = df[{_cols_expr(cols)}].dropna().to_numpy(); p = X.shape[1]',
+    code = '\n'.join([_head(table, rows, where, table_name, ['from scipy import stats']), f'X = df[{_cols_expr(cols)}].dropna().to_numpy(); p = X.shape[1]', *own,
                       'e = X - X.mean(0); md = np.sqrt(np.einsum("ij,jk,ik->i", e, np.linalg.inv(np.cov(X, rowvar=False)), e))   # classical',
                       f'limit = np.sqrt(stats.chi2.ppf({1 - alpha:g}, p)); print(md[:5], limit)',
                       '# the robust distances replace the mean and covariance by the reweighted minimum covariance determinant',
                       '# estimate (FAST-MCD); with scikit-learn: from sklearn.covariance import MinCovDet',
                       '# rd = np.sqrt(MinCovDet(random_state=0).fit(X).mahalanobis(X))'])
     out = {'rows': df.index.to_numpy(), 'robust': rd, 'classical': md, 'limit': lim, 'alpha': alpha, 'n': n, 'p': p, 'h': est['h'],
-           'mean': est['mean'], 'cov': _mat(est['cov']), 'count': int(np.sum(rd > lim)), 'code': code}
-    out.update(_mro_codes(lambda imports: _plot_head(table, rows, where, table_name, imports), cols, alpha, int(seed)))
+           'count': int(np.sum(rd > lim)), 'code': code}
+    out.update(_mro_codes(lambda imports: _plot_head(table, rows, where, table_name, imports), cols, alpha, int(seed), own))
     return out
 
 
@@ -4536,10 +4604,10 @@ MCD_DEF = [
     '    return m, S * (delta / stats.chi2.cdf(stats.chi2.ppf(delta, p), p + 2) if delta < 1 else 1.0)']
 
 
-def _mro_codes(head, cols, alpha, seed):
+def _mro_codes(head, cols, alpha, seed, own=()):
     """The code of Multivariate Robust Outliers' two graphs: the robust
     distances by row, and against the classical ones."""
-    fit = [f'X = df[{_cols_expr(cols)}].dropna()   # the rows with every column', 'rows, X = X.index.to_numpy(), X.to_numpy()', 'p = X.shape[1]',
+    fit = [f'X = df[{_cols_expr(cols)}].dropna()   # the rows with every column', 'rows, X = X.index.to_numpy(), X.to_numpy()', 'p = X.shape[1]', *own,
            '', *MCD_DEF, '',
            f'm, S = mcd(X, {seed})   # the report\'s seed',
            'rd = np.sqrt(np.maximum(np.einsum("ij,jk,ik->i", X - m, np.linalg.pinv(S), X - m), 0))   # the robust distances',
@@ -4705,6 +4773,7 @@ def _mca_codes(head, table, cols, freq, levels, K, plot):
     a = min(int(plot.get('x', 0) or 0), K - 1)
     b = min(int(plot.get('y', 1) if plot.get('y') is not None else 1), K - 1)
     char = [c for c in cols if data.meta(table, c).get('dataType') != 'numeric']
+    dated = [c for c in levels if is_date(table, c) or is_time(table, c)]
     need = [*cols, *([freq] if freq else [])]
     fit = [f'd = df.dropna(subset={J(need)})   # the rows with every column']
     if freq:
@@ -4715,13 +4784,14 @@ def _mca_codes(head, table, cols, freq, levels, K, plot):
             '',
             'def level_text(v):   # a level as the page shows it',
             '    return str(int(v)) if isinstance(v, float) and v.is_integer() else str(v)',
+            *level_lines(table, dated), *([f'written = {{{", ".join(f"{J(c)}: {level_fn(table, c)}" for c in dated)}}}   # the columns of dates and times'] if dated else []),
             '',
             'blocks, texts = [], {}',
             'for c in levels:   # the indicator matrix: a column for each level that occurs',
             f'    s = (d[c].astype(str) if c in {J(char)} else d[c]).to_numpy(dtype=object)',
             '    present = [v for v in levels[c] if (s == v).any()]',
             '    blocks.append((s[:, None] == np.array(present, dtype=object)[None, :]).astype(float))',
-            '    texts[c] = [level_text(v) for v in present]',
+            f'    texts[c] = [{"written.get(c, level_text)" if dated else "level_text"}(v) for v in present]',
             'Z = np.hstack(blocks)',
             'P = Z * f[:, None] / (Z * f[:, None]).sum()',
             'r, c = P.sum(1), P.sum(0)',
@@ -4764,7 +4834,7 @@ def _mca_codes(head, table, cols, freq, levels, K, plot):
     return out
 
 
-def _mds_codes(head, table, cols, standardize, matrix, label, n, k, n_pairs, seed):
+def _mds_codes(head, table, cols, standardize, matrix, label, n, k, n_pairs, seed, unit=None):
     """The code of Multidimensional Scaling's map and Shepard diagram, the
     scaling made as mds.fit makes it."""
     if matrix:
@@ -4777,26 +4847,26 @@ def _mds_codes(head, table, cols, standardize, matrix, label, n, k, n_pairs, see
         fit = [f'X = df[{_cols_expr(cols)}].dropna()   # the objects: the rows with every attribute', 'A = X.to_numpy()']
         if standardize:
             fit += ['sd = A.std(0, ddof=1)', 'A = (A - A.mean(0)) / np.where(sd > 0, sd, 1.0)   # the columns standardized']
+        elif unit is not None:
+            fit.append(f'A = A{per_unit(unit)}   # dates in days since 1970-01-01')
         fit.append('D = squareform(pdist(A))   # the Euclidean distances')
     fit += ['n = len(D)',
             'C = np.eye(n) - 1 / n',
             'ev, V = np.linalg.eigh(-0.5 * C @ (D ** 2) @ C)   # classical scaling: the doubly centred squared distances',
             'o = np.argsort(ev)[::-1]; ev, V = ev[o], V[:, o]',
-            'k = int(min((ev > 1e-10 * max(1.0, abs(ev[0]))).sum(), 4))   # the dimensions with a positive eigenvalue, at most 4',
+            'k = int(min((ev > 1e-10 * ev[0]).sum(), 4))   # the dimensions with a positive eigenvalue, at most 4',
             'V = V[:, :k] * np.sign(V[np.abs(V[:, :k]).argmax(axis=0), np.arange(k)])   # each dimension\'s largest entry positive',
             'coords = V * np.sqrt(ev[:k])']
     imp = ['from scipy.spatial.distance import pdist, squareform']
     if label:
-        numeric = data.meta(table, label).get('dataType') == 'numeric'
-        text = 'f"{v:.10g}"' if numeric else 'str(v)'
-        names = f'names = [str(r + 1) if pd.isna(v) else {text} for r, v in df.loc[X.index, {J(label)}].items()]   # each object\'s label (its row number without one)'
+        names = _label_lines(table, label, 'names = [str(r + 1) if pd.isna(v) else {} for r, v in df.loc[X.index, {}].items()]   # each object\'s label (its row number without one)')
     else:
-        names = 'names = [str(r + 1) for r in X.index]   # each object\'s row number'
+        names = ['names = [str(r + 1) for r in X.index]   # each object\'s row number']
     two = k >= 2
     L = [head(imp), *fit, 'x, y = coords[:, 0], ' + ('coords[:, 1]' if two else 'np.zeros(n)'), _fig(520, 440),
          f'ax.scatter(x, y, s={_area(6)}, color="{BASE}")']
     if n <= 60:
-        L += [names, 'for name, xi, yi in zip(names, x, y):', '    ax.text(xi, yi, name, ha="center", va="bottom", fontsize=6.8)']
+        L += [*names, 'for name, xi, yi in zip(names, x, y):', '    ax.text(xi, yi, name, ha="center", va="bottom", fontsize=6.8)']
     L += [*_zero_lines(), 'ax.set_aspect("equal")', 'ax.set_xlabel("Dimension 1")', f'ax.set_ylabel("{"Dimension 2" if two else ""}")',
           'ax.set_title("Multidimensional Scaling Plot")', 'plt.show()']
     out = {'plot_code': '\n'.join(L)}
@@ -4827,6 +4897,7 @@ def mds_fit(table, columns, rows=None, standardize=True, matrix=False, label=Non
     from scipy.spatial.distance import pdist, squareform
     cols = list(columns)
     df, _, _ = _frame(table, cols, rows, dropna=not matrix)
+    unit = None if matrix or standardize else units_of(table, cols)   # (in their own units a date counts in days)
     if matrix:
         D = df.to_numpy(float)
         if D.shape[0] != D.shape[1]:
@@ -4844,7 +4915,7 @@ def mds_fit(table, columns, rows=None, standardize=True, matrix=False, label=Non
         if standardize:
             sd = X.std(0, ddof=1)
             X = (X - X.mean(0)) / np.where(sd > 0, sd, 1.0)
-        D = squareform(pdist(X))
+        D = squareform(pdist(X if unit is None else X / unit))
     n = len(D)
     if n < 3:
         return {'error': 'fewer than three objects'}
@@ -4853,7 +4924,7 @@ def mds_fit(table, columns, rows=None, standardize=True, matrix=False, label=Non
     ev, V = np.linalg.eigh(B)
     o = np.argsort(ev)[::-1]
     ev, V = ev[o], V[:, o]
-    pos = ev > 1e-10 * max(1.0, abs(ev[0]))
+    pos = ev > 1e-10 * ev[0]   # (ev[0], the largest, is 0 only where every distance is)
     kmax = int(min(pos.sum(), 4))
     if kmax < 1:
         return {'error': 'no positive eigenvalues'}
@@ -4867,18 +4938,18 @@ def mds_fit(table, columns, rows=None, standardize=True, matrix=False, label=Non
     take = np.arange(len(d))
     if len(d) > 3000:
         take = np.sort(np.random.default_rng(seed).choice(len(d), 3000, replace=False))
-    tol = 1e-10 * max(1.0, abs(ev[0]))
+    tol = 1e-10 * ev[0]
     evp = ev[ev > tol]
     neg = ev[ev < -tol]
     code = '\n'.join([_head(table, rows, where, table_name, ['from scipy.spatial.distance import pdist, squareform']),
                       f'X = df[{_cols_expr(cols)}]' + ('.to_numpy(); D = (X + X.T) / 2   # the columns are the distance matrix' if matrix else '.dropna()'),
-                      '' if matrix else ('X = (X - X.mean()) / X.std()   # standardized columns' if standardize else ''),
+                      '' if matrix else ('X = (X - X.mean()) / X.std()   # standardized columns' if standardize else f'X = X{per_unit(unit)}   # dates in days since 1970-01-01' if unit is not None else ''),
                       '' if matrix else 'D = squareform(pdist(X))',
                       'n = len(D); J = np.eye(n) - 1 / n; B = -0.5 * J @ (D**2) @ J',
                       'ev, V = np.linalg.eigh(B); o = np.argsort(ev)[::-1]; ev, V = ev[o], V[:, o]',
                       'coords = V[:, :2] * np.sqrt(ev[:2]); print(ev[:4], coords[:5])   # classical MDS (sign arbitrary)'])
     out = {'names': cols, 'n': n, 'rows': df.index.to_numpy(), 'coords': _mat(Xc), 'eigenvalues': evp[:20], 'percent': 100 * evp[:20] / evp.sum(),
-           'k': kmax, 'stress': stress, 'r2': r2, 'shepard': {'d': d[take], 'dhat': dh[take]}, 'n_pairs': int(len(d)), 'matrix': bool(matrix),
+           'k': kmax, 'stress': stress, 'r2': r2, 'days': unit is not None, 'shepard': {'d': d[take], 'dhat': dh[take]}, 'n_pairs': int(len(d)), 'matrix': bool(matrix),
            'negative': float(-neg.sum() / np.abs(ev).sum()) if len(neg) else 0.0, 'code': code}
-    out.update(_mds_codes(lambda imports: _plot_head(table, rows, where, table_name, imports), table, cols, standardize, matrix, label, n, kmax, int(len(d)), int(seed)))
+    out.update(_mds_codes(lambda imports: _plot_head(table, rows, where, table_name, imports), table, cols, standardize, matrix, label, n, kmax, int(len(d)), int(seed), unit))
     return out

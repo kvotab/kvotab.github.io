@@ -27,6 +27,7 @@ import numpy as np
 
 from . import data, predictive, profile
 from .registry import api
+from .util import DAY, is_date
 
 METHODS = {'kfold': 'KFold', 'holdback': 'Holdback', 'loo': 'Leave-One-Out', 'column': 'Validation Column', 'none': 'None'}
 N_SIM = 1000             # van der Voet's randomizations (SAS's NSAMP default)
@@ -213,14 +214,15 @@ def _prepare(table, y, x, rows, validation, method, holdback, seed):
     P = predictive.prepare(table, ys[0], xs + ys[1:], rows, validation=validation or None, portion=portion, seed=seed,
                            missing='drop', categorical_y=False)
     p = len(xs)
-    X, Y = P.X[:, :p], np.column_stack([P.target, P.X[:, p:]])
+    unit = np.array([DAY if is_date(table, c) else 1 for c in xs], dtype=float)      # (dates are counted in days)
+    X, Y = P.X[:, :p] / unit, np.column_stack([P.target, P.X[:, p:]])
     frame = data.frame(table, ys + xs, rows, dropna=False)
     notes = []
     miss = int((~frame.notna().all(axis=1)).sum())
     if miss:
         notes.append(f'{miss} rows missing a Y or an X are left out.')
     notes += [t for t in P.notes if validation and f'no {validation} value' in t]
-    return P, ys, xs, X, Y, notes
+    return P, ys, xs, X, Y, unit, notes
 
 
 def _methods(validation, method):
@@ -233,7 +235,7 @@ class _Model:
 
 def _build(table, rows, y, x, validation=None, method='kfold', folds=7, holdback=0.2, factors=15, center=True, scale=True, seed=0):
     method = _methods(validation, method)
-    P, ys, xs, X, Y, notes = _prepare(table, y, x, rows, validation, method, holdback, seed)
+    P, ys, xs, X, Y, unit, notes = _prepare(table, y, x, rows, validation, method, holdback, seed)
     sets = P.sets
     tr = sets == 0
     ntr = int(tr.sum())
@@ -251,7 +253,7 @@ def _build(table, rows, y, x, validation=None, method='kfold', folds=7, holdback
     if A < 1:
         raise ValueError(f'too few rows ({ntr} training rows) for a factor')
     M = _Model()
-    M.P, M.ys, M.xs, M.X, M.Y, M.sets, M.notes = P, ys, xs, X, Y, sets, notes
+    M.P, M.ys, M.xs, M.X, M.Y, M.sets, M.unit, M.notes = P, ys, xs, X, Y, sets, unit, notes
     M.method, M.folds, M.holdback, M.center, M.scale, M.seed, M.factors_asked = method, folds, float(holdback), bool(center), bool(scale), int(seed), int(factors)
     M.A_max = A
     ysd = Y[tr].std(axis=0, ddof=1) if scale else np.ones(Y.shape[1])
@@ -328,7 +330,8 @@ def _code(M, table, table_name, rows, alpha, graph=False):
     L += _rows_code(table, rows)
     cols = list(dict.fromkeys(ys + xs + ([v] if v else [])))
     L.append(f'd = df[{json.dumps(cols)}].dropna()   # rows with every Y and X' + (' and a validation value' if v else ''))
-    L.append(f'X = d[{json.dumps(xs)}].to_numpy(float)')
+    unit = f' / {M.unit.astype(int).tolist()}   # dates in days since 1970-01-01' if (M.unit != 1).any() else ''
+    L.append(f'X = d[{json.dumps(xs)}].to_numpy(float){unit}')
     L.append(f'Y = d[{json.dumps(ys)}].to_numpy(float)')
     if v:
         if data.meta(table, v).get('dataType') == 'numeric':
@@ -556,7 +559,7 @@ def save(table, y, x, what='pred', rows=None, validation=None, method='kfold', f
     M = _model(table, rows, y, x, validation, method, folds, holdback, factors, center, scale, seed)
     a, f = M.a, M.fit
     frame = data.frame(table, M.xs + M.ys, None, dropna=False)
-    Xa = frame[M.xs].to_numpy(float)
+    Xa = frame[M.xs].to_numpy(float) / M.unit
     okx = np.isfinite(Xa).all(axis=1)
     rx = np.asarray(frame.index, dtype=int)[okx]
     if what == 'pred':
@@ -579,12 +582,12 @@ def _predictor(table, rows=None, y=(), x=(), validation=None, method='kfold', fo
     ranges in the training rows."""
     M = _model(table, rows, y, x, validation, method, folds, holdback, factors, center, scale, seed)
     tr = M.sets == 0
-    Xt = M.X[tr]
+    Xt = M.X[tr] * M.unit
     B, Bo, b0 = pls_coef(M.fit, M.a)
     factors_ = [{'name': nm, 'type': 'continuous', 'min': float(Xt[:, k].min()), 'max': float(Xt[:, k].max()), 'mean': float(Xt[:, k].mean())} for k, nm in enumerate(M.xs)]
 
     def run(settings):
-        Xs = np.array([[float(s[nm]) for nm in M.xs] for s in settings], dtype=float)
+        Xs = np.array([[float(s[nm]) for nm in M.xs] for s in settings], dtype=float) / M.unit
         pred = b0 + Xs @ Bo
         return [{'name': nm, 'pred': pred[:, k], 'lower': None, 'upper': None, 'bounded': False} for k, nm in enumerate(M.ys)]
     return profile.Predictor(factors_, run, data={nm: Xt[:, k].tolist() for k, nm in enumerate(M.xs)})

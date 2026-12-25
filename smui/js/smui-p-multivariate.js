@@ -14,7 +14,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, PALETTE, pyNum, pyLit, inches } = SM.util;
-  const { scatterType, withCode, divergingScale, like, likeIn, asIn } = SM.report;
+  const { scatterType, withCode, divergingScale, like, apart, summed, likeIn, apartIn, asIn, daysNote } = SM.report;
 
   /* ---- shared pieces ------------------------------------------------------ */
   const dark = () => SM.util.themeColors().dark;
@@ -315,7 +315,7 @@
     if (o('pairwise', false)) pairwiseOutline(ctx, res, lv);
     if (o('simpleUni', false) || o('simpleMulti', false)) {
       const ob = ctx.outline('Simple Statistics', { key: 'simple' });
-      const cols6 = [{ key: 'column', label: 'Column', fmt: 'text' }, { key: 'n', label: 'N', fmt: 'int' }, ...[['mean', 'Mean'], ['sd', 'Std Dev'], ['sum', 'Sum'], ['min', 'Minimum'], ['max', 'Maximum']].map(([key, label]) => ({ key, label, ...likeIn(ctx.table, 'column') }))];
+      const cols6 = [{ key: 'column', label: 'Column', fmt: 'text' }, { key: 'n', label: 'N', fmt: 'int' }, ...[['mean', 'Mean', likeIn], ['sd', 'Std Dev', apartIn], ['sum', 'Sum', (table, key) => ({ like: (row) => summed(table.col(row[key])).like })], ['min', 'Minimum', likeIn], ['max', 'Maximum', likeIn]].map(([key, label, as]) => ({ key, label, ...as(ctx.table, 'column') }))];
       if (o('simpleUni', false)) ob.add(ctx.rt({ columns: cols6, rows: res.uni, caption: 'Univariate Simple Statistics' }, { sortable: false }));
       if (o('simpleMulti', false)) ob.add(ctx.rt({ columns: cols6, rows: res.multi, caption: 'Multivariate Simple Statistics' }, { sortable: false }), ctx.note('On the rows with no missing value in any of the columns.'));
     }
@@ -434,7 +434,7 @@
         traces.push({ type: 'scatter', mode: 'markers', x: [null], y: [null], xaxis: xa, yaxis: ya, hoverinfo: 'skip', showlegend: false });   // so the label cell is drawn
         if (opt.hist) {
           const { v, rows: rs } = colValues(cols[i], rows);
-          const b = SM.report.niceBins(v, null, cols[i]);
+          const b = SM.report.niceBins(v, null, cols[i], { equal: true });
           const nb = Math.max(1, Math.round((b.end - b.start) / b.size));
           bins[i] = { start: b.start, size: b.size, nb };
           const counts = new Array(nb).fill(0), members = Array.from({ length: nb }, () => []);
@@ -1407,8 +1407,8 @@
     ob.add(ctx.rt({ columns: [{ key: 'test', label: 'Test', fmt: 'text' }, { key: 'value', label: 'Value', digits: 6 }, { key: 'F', label: 'Approx. F', digits: 4 }, { key: 'numdf', label: 'NumDF' }, { key: 'dendf', label: 'DenDF' }, { key: 'p', label: 'Prob>F', fmt: 'p' }], rows: res.tests }, { sortable: false }),
       ctx.note("Eigenvalues of E⁻¹H (H the between-groups, E the pooled within-groups cross products). The likelihood ratio of a row tests that its canonical correlation and all smaller ones are zero (Rao's F). The four tests are statsmodels MANOVA's; Roy's F is an upper bound."));
     const cn = Array.from({ length: C.m }, (_, j) => `Canon${j + 1}`);
-    ob.add(matrixTable(ctx, ycols, res.pooled_cov, { caption: 'Within Matrix (pooled within covariance)' }), matrixTable(ctx, cn, C.raw, { rowNames: ycols, digits: 5, caption: 'Scoring Coefficients' }), matrixTable(ctx, cn, C.std, { rowNames: ycols, digits: 5, caption: 'Standardized Scoring Coefficients' }),
-      ctx.note('The scoring coefficients make canonical variables with unit pooled within-group variance (their scores are centred at the grand mean); the standardized coefficients are for the columns scaled by their pooled within-group standard deviations.'));
+    ob.add(matrixTable(ctx, ycols, res.pooled_cov, { caption: 'Within Matrix (pooled within covariance)' }), matrixTable(ctx, cn, C.raw, { rowNames: ycols, caption: 'Scoring Coefficients' }), matrixTable(ctx, cn, C.std, { rowNames: ycols, digits: 5, caption: 'Standardized Scoring Coefficients' }),
+      ctx.note(['The scoring coefficients make canonical variables with unit pooled within-group variance (their scores are centred at the grand mean); the standardized coefficients are for the columns scaled by their pooled within-group standard deviations.', daysNote(ycols.map((nm) => ctx.table.col(nm)), 'scoring coefficients are per day')].filter(Boolean).join(' ')));
   }
 
   async function stepwisePanel(ctx, all, x) {
@@ -1634,7 +1634,7 @@
     const how = res.matrix ? 'the distances of the matrix in the columns'
       : res.distance === 'gower' ? 'Gower\'s distance (numeric columns over their ranges, levels the same or not)'
         : res.distance === 'jaccard' ? 'the Jaccard distance (each value present, not 0, or absent)'
-          : `${{ columns: `columns standardized${o('robust', false) ? ' robustly (Huber)' : ''}`, none: 'unstandardized', rows: 'rows standardized' }[standardize]}${res.distance === 'sqeuclidean' ? '' : `, ${DIST_WORDS[res.distance]} distances`}`;
+          : `${{ columns: `columns standardized${o('robust', false) ? ' robustly (Huber)' : ''}`, none: 'unstandardized', rows: 'rows standardized' }[standardize]}${res.days ? ', dates counted in days' : ''}${res.distance === 'sqeuclidean' ? '' : `, ${DIST_WORDS[res.distance]} distances`}`;
     box.append(ctx.note(`Method = ${HMETHODS.find((m) => m[0] === method)[1]}; ${how}; ${plural(n, 'row')}${!o('impute', false) && !res.matrix && n < ctx.rows.length ? ` (${dropped(ctx.rows.length - n)})` : ''}. ${k} cluster${k > 1 ? 's' : ''}.`));
     for (const t of res.notes || []) box.append(ctx.note(t));
     if (o('dendro', true)) dendrogramOutline(ctx, res, k, lab, nodeCluster, names0, members);
@@ -1682,13 +1682,16 @@
     if (o('twoWay', false) && res.col_order && res.data) {
       const ob = ctx.outline('Two Way Clustering', { key: 'twoway' });
       const colo = res.col_order;
-      const z = order.map((i) => colo.map((j) => res.data[i][j]));
       const tall = n <= 150;
-      const plain = standardize === 'none' || res.distance === 'gower' || res.distance === 'jaccard';
-      ob.add(ctx.plot([{ type: 'heatmap', z, x: colo.map((j) => names[j]), y: order.map((i) => i), colorscale: plain ? 'Viridis' : divergingScale(), zmid: plain ? undefined : 0, hovertemplate: '%{x}: %{z:.3f}<extra></extra>', colorbar: { thickness: 10 } }],
+      const scaled = res.distance === 'gower' || res.distance === 'jaccard', plain = standardize === 'none' || scaled, dated = res.days && standardize === 'none';
+      // unstandardized, a colour is a value (dates in days, unless every column holds dates) and the hover text says it as its column does
+      const whole = dated && cols.every((c) => SM.util.isDate(c.format)), at = (i, j) => res.data[i][j] * (dated ? res.scale[j] : 1);
+      const z = order.map((i) => colo.map((j) => (whole ? at(i, j) : res.data[i][j])));
+      ob.add(ctx.plot([{ type: 'heatmap', z, x: colo.map((j) => names[j]), y: order.map((i) => i), colorscale: plain ? 'Viridis' : divergingScale(), zmid: plain ? undefined : 0, colorbar: { thickness: 10 },
+        ...(dated ? { text: order.map((i) => colo.map((j) => asIn(cols[j], at(i, j)))), hovertemplate: '%{x}: %{text}<extra></extra>' } : { hovertemplate: '%{x}: %{z:.3f}<extra></extra>' }) }],
         { yaxis: { autorange: 'reversed', tickvals: tall ? order.map((i) => i) : [], ticktext: tall ? order.map((i) => names0[i]) : [], type: 'category', showgrid: false }, xaxis: { type: 'category', showgrid: false, tickangle: -35 }, margin: { l: 70, r: 10, t: 8, b: 70 } },
-        { width: fitW(Math.min(760, 120 + 40 * names.length)), height: tall ? Math.max(260, 13 * n + 90) : 600, title: 'Two way clustering', select: false }), ctx.code(res.twoway_code),
-      ctx.note(`Rows in the order of the dendrogram, columns in the order of their own clustering (${method === 'centroid' ? 'Ward' : HMETHODS.find((m) => m[0] === method)[1]} on the columns); the colours are the ${res.distance === 'gower' ? 'values over their columns\' ranges' : res.distance === 'jaccard' ? 'values present (1) or not (0)' : standardize === 'none' ? 'values' : 'standardized values'}.`));
+        { width: fitW(Math.min(760, 120 + 40 * names.length)), height: tall ? Math.max(260, 13 * n + 90) : 600, title: 'Two way clustering', select: false, clocks: { color: whole ? cols[0].format : false } }), ctx.code(res.twoway_code),
+      ctx.note(`Rows in the order of the dendrogram, columns in the order of their own clustering (${method === 'centroid' ? 'Ward' : HMETHODS.find((m) => m[0] === method)[1]} on the columns); the colours are the ${res.distance === 'gower' ? 'values over their columns\' ranges' : res.distance === 'jaccard' ? 'values present (1) or not (0)' : standardize === 'none' ? `values${dated && !whole ? ' (dates in days since 1970-01-01)' : ''}` : 'standardized values'}.`));
     }
     box.append(ctx.code(res.code));
   }
@@ -1772,9 +1775,9 @@
       cols.forEach((c) => { const v = value ? rs.map((r) => value(c, r)).filter(Number.isFinite) : colValues(c, rs).v; const mu = v.reduce((a, b) => a + b, 0) / v.length; m.push(v.length ? mu : null); s.push(v.length > 1 ? Math.sqrt(v.reduce((a, b) => a + (b - mu) ** 2, 0) / v.length) : null); });
       means.push(m); sds.push(s);
     });
-    const colsT = (cap) => [{ key: 'c', label: 'Cluster', fmt: 'int' }, { key: 'n', label: 'Count', fmt: 'int' }, ...cols.map((c, j) => ({ key: `v${j}`, label: c.name, ...like(c) }))];
+    const colsT = (as) => [{ key: 'c', label: 'Cluster', fmt: 'int' }, { key: 'n', label: 'Count', fmt: 'int' }, ...cols.map((c, j) => ({ key: `v${j}`, label: c.name, ...as(c) }))];
     const rowsT = (M) => members.map((rs, c) => Object.assign({ c: c + 1, n: rs.length }, ...cols.map((_, j) => ({ [`v${j}`]: M[c][j] }))));
-    ob.add(ctx.rt({ columns: colsT(), rows: rowsT(means), caption: 'Cluster Means' }, { sortable: false }), ctx.rt({ columns: colsT(), rows: rowsT(sds), caption: 'Cluster Standard Deviations' }, { sortable: false }), ctx.note('Standard deviations with the n divisor, as JMP\'s cluster summaries.'));
+    ob.add(ctx.rt({ columns: colsT(like), rows: rowsT(means), caption: 'Cluster Means' }, { sortable: false }), ctx.rt({ columns: colsT(apart), rows: rowsT(sds), caption: 'Cluster Standard Deviations' }, { sortable: false }), ctx.note('Standard deviations with the n divisor, as JMP\'s cluster summaries.'));
     return { means, sds };
   }
 
@@ -1888,7 +1891,7 @@
         { key: 'method', label: 'Method', type: 'select', value: 'ward', choices: HMETHODS,
           help: 'How far apart two clusters are, with JMP\'s squared Euclidean distances. Ward, the default, joins the pair that raises the within-cluster sum of squares least: compact clusters of similar size. Average: the mean distance between their rows. Centroid: between their means. Single: their closest rows (it makes long chains). Complete: their farthest rows.' },
         { key: 'standardize', label: 'Standardize By', type: 'select', value: 'columns', choices: STDBY,
-          help: 'Columns, the default: each column scaled to mean 0 and standard deviation 1 first, so that no column dominates by its units. Unstandardized: the values as they are. Rows: each row centred and scaled across its own columns, to cluster by the shape of the profile rather than its level.' },
+          help: 'Columns, the default: each column scaled to mean 0 and standard deviation 1 first, so that no column dominates by its units. Unstandardized: the values as they are, dates counted in days. Rows: each row centred and scaled across its own columns, to cluster by the shape of the profile rather than its level.' },
         { key: 'robust', label: 'Standardize Robustly', type: 'check', value: false,
           help: 'With Standardize By Columns: each column centred and scaled by Huber\'s M-estimates of its mean and standard deviation (statsmodels\' Huber) instead of the plain ones, so that outliers pull the standardization less, as JMP\'s option does.' },
         { key: 'impute', label: 'Missing value imputation', type: 'check', value: false,
@@ -1952,7 +1955,7 @@
     const box = ctx.container;
     kmControls(ctx);
     if (res.error) { box.append(ctx.warn(res.error)); return; }
-    box.append(ctx.note(`${fmt(res.n)} observations${res.n_rows < ctx.rows.length ? `; ${dropped(ctx.rows.length - res.n_rows)}` : ''}; ${res.standardize ? 'each column scaled to standard deviation 1' : 'the columns in their own units'}. ${res.single ? `Single Step: one k-means++ start for each number of clusters, from the seed ${res.seed}; Step moves it on one iteration, Go to the end.` : `k-means++ starts from the seed ${res.seed}, the best of ${res.restarts} by the within sum of squares.`}`));
+    box.append(ctx.note(`${fmt(res.n)} observations${res.n_rows < ctx.rows.length ? `; ${dropped(ctx.rows.length - res.n_rows)}` : ''}; ${res.standardize ? 'each column scaled to standard deviation 1' : `the columns in their own units${res.days ? ', dates in days' : ''}`}. ${res.single ? `Single Step: one k-means++ start for each number of clusters, from the seed ${res.seed}; Step moves it on one iteration, Go to the end.` : `k-means++ starts from the seed ${res.seed}, the best of ${res.restarts} by the within sum of squares.`}`));
     if (res.fits.length > 1 || o('comparison', true)) {
       const ob = ctx.outline('Cluster Comparison', { key: 'comparison', info: 'mv:ccc', menu: () => [ctx.check('Criteria by Number of Clusters', 'critPlot', null, true)] });
       ob.add(ctx.rt({
@@ -2053,9 +2056,9 @@
     if (res.single) ob.add(kmStepControls(ctx, f));
     ob.add(ctx.rt({ columns: [{ key: 'c', label: 'Cluster', fmt: 'int' }, { key: 'n', label: 'Count' }], rows: f.counts.map((n, c) => ({ c: c + 1, n })), caption: 'Cluster Summary' }, { sortable: false, onRow: (r, ev) => ctx.table.select(members[r.c - 1], ev.shiftKey ? 'add' : 'replace') }),
       ctx.kv([['Step', f.iterations, 'int'], ['Criterion', f.criterion]]));
-    const colsT = [{ key: 'c', label: 'Cluster', fmt: 'int' }, ...cols.map((c, j) => ({ key: `v${j}`, label: c.name, ...like(c) }))];
+    const colsT = (as) => [{ key: 'c', label: 'Cluster', fmt: 'int' }, ...cols.map((c, j) => ({ key: `v${j}`, label: c.name, ...as(c) }))];
     const rowsT = (M) => M.map((m, c) => Object.assign({ c: c + 1 }, ...cols.map((_, j) => ({ [`v${j}`]: m[j] }))));
-    ob.add(ctx.rt({ columns: colsT, rows: rowsT(f.means), caption: 'Cluster Means' }, { sortable: false }), ctx.rt({ columns: colsT, rows: rowsT(f.sds), caption: 'Cluster Standard Deviations' }, { sortable: false }));
+    ob.add(ctx.rt({ columns: colsT(like), rows: rowsT(f.means), caption: 'Cluster Means' }, { sortable: false }), ctx.rt({ columns: colsT(apart), rows: rowsT(f.sds), caption: 'Cluster Standard Deviations' }, { sortable: false }));
     ob.add(el('div', { class: 'mv-legend' }, ...members.map((rs, c) => {
       const b = el('button', { type: 'button', title: `Select the rows of cluster ${c + 1}` }, el('span', { class: 'mv-swatch', style: { background: pal(c) } }), `Cluster ${c + 1}: ${rs.length}`);
       b.addEventListener('click', (ev) => ctx.table.select(rs, ev.shiftKey ? 'add' : 'replace'));
@@ -2192,7 +2195,7 @@
         { key: 'kRange', label: 'Range of Clusters (optional)', type: 'number', value: null,
           help: 'A larger k: every k from Number of Clusters up to this one is fitted and compared by the cubic clustering criterion in Cluster Comparison. Empty fits one k.' },
         { key: 'scaled', label: 'Columns Scaled Individually', type: 'check', value: true,
-          help: 'Scale each column to standard deviation 1 before clustering (on by default), so that columns in large units do not dominate the distances. Off: the columns in their own units.' },
+          help: 'Scale each column to standard deviation 1 before clustering (on by default), so that columns in large units do not dominate the distances. Off: the columns in their own units, dates in days.' },
       ],
     },
     title: () => 'K Means Cluster',
@@ -2542,7 +2545,7 @@
     const allRows = () => [...new Set(acted().flatMap((c) => c.rows || []))].sort((a, b) => a - b);
     const values = { columns: () => acted().filter((c) => c.count > 0), cells: () => { const names = new Set(acted().map((c) => c.column)); return r.cells.filter((c) => names.has(c.column)); } };
     ob.add(eoActions(ctx, allRows, 'act on the outliers of the columns chosen in the table, or of every column listed', values),
-      eoColumnTable(ctx, 'rfo', { columns: [{ key: 'column', label: 'Column', fmt: 'text' }, ...[['center', `${{ huber: 'Huber', cauchy: 'Cauchy', quartile: 'Quartile' }[method]} Center`], ['spread', 'Spread'], ['low_t', 'Low Threshold'], ['high_t', 'High Threshold']].map(([key, label]) => ({ key, label, ...likeIn(ctx.table, 'column') })), { key: 'count', label: 'Count', fmt: 'int' }, { key: 'vals', label: 'Outliers', fmt: 'text' }], rows: cols.map((c) => ({ ...c, vals: valuesText(ctx.table.col(c.column), c.values) })), caption: 'Outliers by Column' }, cols),
+      eoColumnTable(ctx, 'rfo', { columns: [{ key: 'column', label: 'Column', fmt: 'text' }, ...[['center', `${{ huber: 'Huber', cauchy: 'Cauchy', quartile: 'Quartile' }[method]} Center`], ['spread', 'Spread'], ['low_t', 'Low Threshold'], ['high_t', 'High Threshold']].map(([key, label]) => ({ key, label, ...(key === 'spread' ? apartIn : likeIn)(ctx.table, 'column') })), { key: 'count', label: 'Count', fmt: 'int' }, { key: 'vals', label: 'Outliers', fmt: 'text' }], rows: cols.map((c) => ({ ...c, vals: valuesText(ctx.table.col(c.column), c.values) })), caption: 'Outliers by Column' }, cols),
       ctx.note({ huber: "Huber's M-estimates of location and scale (statsmodels.robust.scale.Huber).", cauchy: 'The location and scale of a Cauchy distribution fitted by maximum likelihood (scipy.stats.cauchy.fit).', quartile: 'The median and the interquartile range over 1.34898.' }[method] + ` Outliers lie more than ${fmt(K)} spreads from the centre.`));
     ctx.outline('Outliers by Cell', { key: 'rfo:cell', parent: ob, closed: true }).add(ctx.rt({ columns: [{ key: 'column', label: 'Column', fmt: 'text' }, { key: 'row', label: 'Row', fmt: 'int' }, { key: 'distance', label: 'Outlier Distance', digits: 4 }, { key: 'value', label: 'Value', ...likeIn(ctx.table, 'column') }], rows: r.cells.map((c) => ({ ...c, row: c.row + 1, _r: c.row })) }, { maxRows: 500, onRow: (row, ev) => ctx.table.select([row._r], ev.shiftKey ? 'add' : 'replace') }), ctx.note('Outlier distance: (value − centre)/spread.'));
     ob.add(ctx.code(r.code));
@@ -2747,7 +2750,7 @@
     const res = await mcall(ctx, 'mds.fit', { columns: names, standardize: o('standardize', true), matrix, label: labelName(ctx) });
     const box = ctx.container;
     if (res.error) { box.append(ctx.warn(res.error)); return; }
-    box.append(ctx.note(`${res.n} objects; classical (Torgerson) scaling of ${matrix ? 'the distance matrix in the columns' : `the Euclidean distances between the rows over ${names.length} column${names.length > 1 ? 's' : ''}${o('standardize', true) ? ', standardized' : ''}`}.`));
+    box.append(ctx.note(`${res.n} objects; classical (Torgerson) scaling of ${matrix ? 'the distance matrix in the columns' : `the Euclidean distances between the rows over ${names.length} column${names.length > 1 ? 's' : ''}${o('standardize', true) ? ', standardized' : res.days ? ', dates counted in days' : ''}`}.`));
     const lab = leafNames(ctx, res.rows);
     const tc = SM.util.themeColors();
     const X = res.coords;
@@ -2797,7 +2800,7 @@
         { key: 'format', label: 'Data Format', type: 'select', value: 'attributes', choices: [['attributes', 'Attribute List'], ['matrix', 'Distance Matrix']],
           help: 'Attribute List, the default: the rows are the objects and the columns their attributes, and the distances are Euclidean. Distance Matrix: the columns hold the distances between the rows\' objects; the matrix is made symmetric, a missing entry taken from the other side of the diagonal.' },
         { key: 'standardize', label: 'Standardize the columns', type: 'check', value: true,
-          help: 'Attribute List only: scale each column to mean 0 and standard deviation 1 before the distances (on by default), so that no attribute dominates by its units. A distance matrix is used as it is.' },
+          help: 'Attribute List only: scale each column to mean 0 and standard deviation 1 before the distances (on by default), so that no attribute dominates by its units. Off: the columns in their own units, dates in days. A distance matrix is used as it is.' },
       ],
     },
     title: () => 'Multidimensional Scaling',

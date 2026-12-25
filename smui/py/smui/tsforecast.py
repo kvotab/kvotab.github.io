@@ -12,7 +12,8 @@ periods with prediction intervals. The page draws a series' own report
 timeseries.ets, so the numbers here are that function's.
 
 Candidates are fitted as timeseries.ets fits them (the series filled by
-linear interpolation, initialization_method='estimated', maxiter 1000);
+linear interpolation, in units of its own where its numbers need them,
+initialization_method='estimated', maxiter 1000);
 their point forecasts need no simulation, so the choice is fast, and only
 the chosen model gets its prediction intervals (simulated for the
 multiplicative ones, with timeseries' fixed seed).
@@ -25,7 +26,7 @@ import pandas as pd
 
 from . import timeseries as ts
 from .registry import api
-from .util import code_head, one_line
+from .util import code_head, is_date, one_line
 
 TRENDS = {'N': (None, False), 'A': ('add', False), 'Ad': ('add', True), 'M': ('mul', False), 'Md': ('mul', True)}
 SEASONS = {'N': None, 'A': 'add', 'M': 'mul'}
@@ -70,21 +71,23 @@ def candidates(model_set, n, period, positive):
     return out
 
 
-def _ets_fit(x, e, t, s, period):
+def _ets_fit(x, e, t, s, period, own):
+    """The model of the series in the units own (timeseries.ets_units): what
+    comes out of it is in them."""
     from statsmodels.tsa.exponential_smoothing.ets import ETSModel
     trend, damped = TRENDS[t]
-    model = ETSModel(pd.Series(x), error=e, trend=trend, damped_trend=damped, seasonal=SEASONS[s],
+    model = ETSModel(pd.Series(own.into(x)), error=e, trend=trend, damped_trend=damped, seasonal=SEASONS[s],
                      seasonal_periods=period if s != 'N' else None, initialization_method='estimated')
-    return model.fit(disp=False, maxiter=1000)
+    return ts.ets_search(model)
 
 
-def _one_step(x, miss, res):
-    fitted = np.asarray(res.fittedvalues, dtype=float)
+def _one_step(x, miss, res, own, dated):
+    fitted = np.asarray(own.back(res.fittedvalues), dtype=float)
     ok = ~miss & np.isfinite(fitted)
     e = (x - fitted)[ok]
     a = x[ok]
     return {'mae': ts._f(np.mean(np.abs(e))) if ok.any() else None,
-            'mape': ts._f(100 * np.mean(np.abs(e / a))) if ok.any() and (a != 0).all() else None}
+            'mape': ts._f(100 * np.mean(np.abs(e / a))) if ok.any() and (a != 0).all() and not dated else None}
 
 
 def _progress(done, total):
@@ -114,7 +117,10 @@ def fit(table, series=None, time=None, h=12, holdback=0, criterion='aicc', model
             x, miss = ts._filled(S)
             m = int(period or 0) if int(period or 0) >= 2 else int(S.period or 0)
             n_c = S.n - H if held else S.n
-            cands = candidates(models, n_c, m, bool((x > 0).all()))
+            dated = is_date(table, sp['y'])           # dates have no zero of their own to multiply or divide by
+            if dated and criterion == 'mape':
+                raise ts.NoSeries('MAPE counts the errors in per cent of the values, and dates have no zero of their own to count from: compare the models by RMSE or MAE')
+            cands = candidates(models, n_c, m, bool((x > 0).all()) and not dated)
             loaded.append((sp, S, x, miss, m, cands, None))
         except ts.NoSeries as e:
             loaded.append((sp, None, None, None, 0, [], str(e)))
@@ -139,17 +145,20 @@ def fit(table, series=None, time=None, h=12, holdback=0, criterion='aicc', model
             _progress(done, total)
             out.append(row)
             continue
-        xh, missh = ts._filled(Sh) if held else (None, None)
+        x_, miss_ = ts._filled(Sh) if held else (x, miss)
+        dated = is_date(table, sp['y'])
         tried = []
         for e, t, s in cands:
             c = {'model': model_name(e, t, s, m), 'error': e, 'trend': t, 'seasonal': s}
             try:
-                res = _ets_fit(xh if held else x, e, t, s, m)
-                c.update(aic=ts._f(res.aic), aicc=ts._f(res.aicc), bic=ts._f(res.bic), m2ll=ts._f(-2 * float(res.llf)), nparm=int(len(res.params) + 1),
-                         sigma=ts._f(math.sqrt(float(res.mse))) if res.mse is not None and res.mse >= 0 else None,
-                         **_one_step(xh if held else x, missh if held else miss, res))
+                own, _ = ts.ets_units(S, e, t, s, m)
+                res = _ets_fit(x_, e, t, s, m, own)
+                sigma = math.sqrt(float(res.mse)) if res.mse is not None and res.mse >= 0 else None
+                c.update({k: ts._f(own.m2ll(v, len(x_))) for k, v in (('aic', res.aic), ('aicc', res.aicc), ('bic', res.bic), ('m2ll', -2 * float(res.llf)))},
+                         nparm=int(len(res.params) + 1), sigma=ts._f(sigma if sigma is None or e == 'mul' else own.wide(sigma)),
+                         **_one_step(x_, miss_, res, own, dated))
                 if held:
-                    hb = ts._holdback_stats(Sh, np.asarray(res.forecast(H), dtype=float))
+                    hb = ts._holdback_stats(Sh, np.asarray(own.back(res.forecast(H)), dtype=float))
                     c.update(hb_rmse=hb['rmse'], hb_mae=hb['mae'], hb_mape=hb['mape'], hb_mase=hb['mase'])
             except Exception as ex:  # noqa: BLE001 - a candidate that fails is listed with its error
                 c['fail'] = f'{type(ex).__name__}: {ex}'
@@ -192,24 +201,29 @@ def _code(table, time, loaded, out, criterion, H, h, level, table_name, where):
     """Python that does what the report did, from a CSV export of the table:
     each series, the candidates fitted, the best chosen, its forecasts."""
     held = criterion in HOLD_CRITERIA
+    # a candidate's units, where its series has numbers that need them: (error, trend, seasonal, at, unit), fitted as (y - at) / unit
+    units = {(k, c): ts.ets_units(S, *c, m)[0] for k, (_, S, _, _, m, cands, _) in enumerate(loaded, 1) if S is not None for c in cands}
+    own = any(not u.plain for u in units.values())
+    more = ', at=0, unit=1' if own else ''
     L = [code_head(table_name, ['from statsmodels.tsa.exponential_smoothing.ets import ETSModel']),
          f'TRENDS = {TRENDS!r}   # (statsmodels\' trend, damped) of N, A, Ad, M and Md',
-         'SEASONS = {"N": None, "A": "add", "M": "mul"}', '',
-         'def fit_ets(y, error, trend, seasonal, m):   # an ETS model, fitted as the report fits it (the missing values filled)',
+         'SEASONS = {"N": None, "A": "add", "M": "mul"}', '', *ts.ets_search_code(),
+         f'def fit_ets(y, m, error, trend, seasonal{more}):   # an ETS model, fitted as the report fits it (the missing values filled)',
          '    x = y.interpolate(limit_direction="both").reset_index(drop=True)',
-         '    return ETSModel(x, error=error, trend=TRENDS[trend][0], damped_trend=TRENDS[trend][1], seasonal=SEASONS[seasonal],',
-         '                    seasonal_periods=m if seasonal != "N" else None, initialization_method="estimated").fit(disp=False, maxiter=1000)', '']
+         *(['    x = (x - at) / unit   # the search for the maximum is made for numbers of about one'] if own else []),
+         '    return search(ETSModel(x, error=error, trend=TRENDS[trend][0], damped_trend=TRENDS[trend][1], seasonal=SEASONS[seasonal],',
+         '                           seasonal_periods=m if seasonal != "N" else None, initialization_method="estimated"))', '']
     if held:
         L += [f'H = {H}   # the last values held back: the candidates are compared on their forecasts of them ({CRITERIA[criterion]})',
-              'def score(y, error, trend, seasonal, m):',
-              '    res = fit_ets(y.iloc[:-H], error, trend, seasonal, m)',
-              '    a = y.iloc[-H:].to_numpy(); e = a - np.asarray(res.forecast(H)); ok = np.isfinite(e)',
+              f'def score(y, m, error, trend, seasonal{more}):',
+              f'    res = fit_ets(y.iloc[:-H], m, error, trend, seasonal{", at, unit" if own else ""})',
+              f'    a = y.iloc[-H:].to_numpy(); e = a - {"(at + unit * np.asarray(res.forecast(H)))" if own else "np.asarray(res.forecast(H))"}; ok = np.isfinite(e)',
               {'rmse': '    return np.sqrt(np.mean(e[ok] ** 2))', 'mae': '    return np.mean(np.abs(e[ok]))',
                'mape': '    return 100 * np.mean(np.abs(e[ok] / a[ok]))'}[criterion], '']
     else:
         attr = {'aicc': 'aicc', 'aic': 'aic', 'bic': 'bic'}[criterion]
-        L += [f'def score(y, error, trend, seasonal, m):   # {CRITERIA[criterion]}, statsmodels\' (Nparm counts the smoothing parameters, the starting states and σ)',
-              f'    return fit_ets(y, error, trend, seasonal, m).{attr}', '']
+        L += [f'def score(y, m, error, trend, seasonal{more}):   # {CRITERIA[criterion]}, statsmodels\' (Nparm counts the smoothing parameters, the starting states and σ)',
+              f'    return fit_ets(y, m, error, trend, seasonal{", at, unit" if own else ""}).{attr}{" + 2 * len(y) * np.log(unit)   # in the column" + chr(39) + "s numbers" if own else ""}', '']
     getters = []
     for k, (sp, S, x, miss, m, cands, err) in enumerate(loaded, 1):
         if S is None or not cands:
@@ -217,23 +231,28 @@ def _code(table, time, loaded, out, criterion, H, h, level, table_name, where):
         fn = f'series_{k}'
         body = ts._series_lines(S, sp.get('where') or [])
         L += [f'def {fn}(df):   # {one_line(sp.get("label") or sp.get("key"))}', *['    ' + ln for ln in body], '    return y', '']
-        getters.append((sp.get('label') or sp.get('key'), fn, m, [list(c) for c in cands]))
-    L += ['summary, forecasts = [], []', 'for name, get, m, candidates in [']
-    for name, fn, m, cands in getters:
-        L.append(f'        ({J(name)}, {fn}, {m}, {cands}),')
+        specs = ', '.join('[' + ', '.join([*map(repr, c), *([] if units[k, c].plain else [ts._num(units[k, c].at), ts._num(units[k, c].size)])]) + ']' for c in cands)
+        getters.append((sp.get('label') or sp.get('key'), fn, m, specs, is_date(table, sp['y'])))
+    some = any(d for *_, d in getters)
+    L += ['summary, forecasts = [], []', f'for name, get, m, {"dated, " if some else ""}candidates in [']
+    for name, fn, m, specs, d in getters:
+        L.append(f'        ({J(name)}, {fn}, {m}, {f"{d}, " if some else ""}[{specs}]),')
     L += [']:',
           '    y = get(df)',
           '    scores = {}',
-          '    for spec in candidates:   # (error, trend, seasonal) of every candidate of the model set that the series allows',
+          '    for spec in candidates:   # (error, trend, seasonal) of every candidate of the model set that the series allows'
+          + (', and the zero and the unit of its fit where the series\' own will not do' if own else ''),
           '        try:',
-          '            scores[tuple(spec)] = score(y, *spec, m)',
+          '            scores[tuple(spec)] = score(y, m, *spec)',
           '        except Exception:',
           '            continue',
           '    best = min(scores, key=scores.get)',
           '    model = f\'ETS({"A" if best[0] == "add" else "M"},{best[1]},{best[2]})\' + (str(m) if best[2] != "N" else "")   # ETS(M,A,M)12, as the report names it',
           f'    summary.append({{"Series": name, "Model": model, {J(CRITERIA[criterion])}: scores[best]}})',
-          '    res = fit_ets(y, *best, m)   # the chosen model on every value',
+          '    res = fit_ets(y, m, *best)   # the chosen model on every value',
           f'    fr = res.get_prediction(start=len(res.fittedvalues), end=len(res.fittedvalues) + {h - 1}, simulate_repetitions=2000, random_state={ts.SEED}).summary_frame(alpha={1 - level:.6g})',
+          *(['    at, unit = best[3:] or (0, 1); fr = at + unit * fr   # back in the column\'s numbers'] if own else []),
+          *(['    fr = fr.apply(pd.to_datetime, unit="ms") if dated else fr'] if some else []),
           '    forecasts.append(fr.assign(Series=name))',
           'print(pd.DataFrame(summary).to_string())',
           'print(pd.concat(forecasts).to_string())']

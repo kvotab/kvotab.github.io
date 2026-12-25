@@ -26,7 +26,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
-  const { like, asIn, axesIn } = SM.report;
+  const { like, apart, asIn, asApart, axesIn } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const MENU = 'Analyze/Predictive Modeling';
   const SETS = ['Training', 'Validation', 'Test'];
@@ -89,7 +89,7 @@
     nbX: 'The factors, taken as independent within each level of Y: a continuous one by a normal density per level, a categorical one by its smoothed shares of levels per level.',
     nbMissing: 'On (the default): rows missing a factor are kept, the missing value is left out of its row\'s product, and that it is missing counts as a factor of its own (Missing values, above). Off: rows missing any factor are left out.',
     alpha: 'The count added to every level of a categorical factor within every level of Y (CategoricalNB\'s alpha, 1: Laplace smoothing), so that a combination the training rows lack does not give a probability of 0. A larger α pulls the shares toward equal ones.',
-    varSmoothing: 'The share of the largest variance of a continuous factor that is added to every variance (GaussianNB\'s var_smoothing, 1e-9), so that no variance is 0. A larger share flattens the normal densities.',
+    varSmoothing: 'The share of a continuous factor\'s variance over all training rows that is added to its variance in every level (GaussianNB\'s var_smoothing, 1e-9, of standardized factors), so that no variance is 0. A larger share flattens the normal densities.',
     svmY: 'The column to predict: continuous (support vector regression, SVR) or nominal or ordinal (a support vector classifier, SVC, with Platt\'s probabilities; the order of an ordinal response is not used).',
     svmX: 'The factors, standardized by the training rows\' mean and standard deviation (a categorical one as a 0/1 column per level, not scaled): the kernel works on the distances between rows in them.',
     kernel: 'Radial Basis Function (the default): exp(−γ‖x − x′‖²), which lets the boundary (or the prediction) bend around groups of rows. Linear: a flat boundary, or a linear prediction, with Cost alone to set.',
@@ -141,7 +141,7 @@
     const yc = SM.predict.unitsOf(ctx, r.fit);
     const muted = SM.util.themeColors().muted;
     const ob = ctx.outline('Model Selection', { key: 'knnsel', info: 'p:knn:selection', menu: () => [...knnKItems(ctx, r), { separator: true }, { label: 'Remove', action: () => ctx.set('knnSelection', false) }] });
-    const tbl = ctx.rt({ ...r.path, columns: r.path.columns.map((c) => (/^rase/.test(c.key) ? { ...c, ...like(yc) } : c)) }, {
+    const tbl = ctx.rt({ ...r.path, columns: r.path.columns.map((c) => (/^rase/.test(c.key) ? { ...c, ...apart(yc) } : c)) }, {
       key: 'knnsel', sortable: false, onRow: (row) => ctx.set('knnK', row.k === r.best ? null : row.k),
       cellClass: (row, c) => [row.k === r.chosen ? 'sm-lrn-chosen' : '', c.key === 'k' && row.k === r.best ? 'sm-lrn-best' : ''].filter(Boolean).join(' '),
     });
@@ -158,7 +158,7 @@
     const plot = ctx.plot(traces, {
       showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, margin: { l: 58, r: 12, t: 30, b: 42 },
       xaxis: { title: { text: 'K' }, dtick: r.k <= 20 ? 1 : undefined, range: [0.5, r.k + 0.5] }, yaxis: { title: { text: crit }, rangemode: 'tozero' }, shapes, annotations: ann,
-    }, { width: 430, height: 300, title: `${crit} by K`, select: false, ...axesIn(yc, 'yaxis'),
+    }, { width: 430, height: 300, title: `${crit} by K`, select: false, ...axesIn(yc, '~yaxis'),
       onDraw: (gd) => gd.on('plotly_click', (ev) => { const pt = ev && ev.points && ev.points[0]; if (pt && Number.isInteger(pt.x)) ctx.set('knnK', pt.x === r.best ? null : pt.x); }) });
     const scaled = !r.standardize ? 'the factors as they are (Standardize off)' : r.scaled.length ? `${r.scaled.join(', ')} standardized by the training rows' mean and standard deviation` : 'no continuous factor to standardize';
     const pc = r.fit.plots || {};
@@ -269,13 +269,13 @@
     for (const p of r.parameters) {
       if (!p.rows.length) { tables.push(ctx.note(`${p.factor}: ${p.note}; left out.`)); continue; }
       if (p.kind === 'normal') {
-        tables.push(ctx.rt({ caption: `${p.factor}: normal density`, columns: [{ key: 'level', label: 'Level', fmt: 'text' }, { key: 'n', label: 'Count' }, { key: 'mean', label: 'Mean', ...like(ctx.table.col(p.factor)) }, { key: 'sd', label: 'Std Dev', ...like(ctx.table.col(p.factor)) }], rows: p.rows }, { key: `nbp:${p.factor}`, sortable: false }));
+        tables.push(ctx.rt({ caption: `${p.factor}: normal density`, columns: [{ key: 'level', label: 'Level', fmt: 'text' }, { key: 'n', label: 'Count' }, { key: 'mean', label: 'Mean', ...like(ctx.table.col(p.factor)) }, { key: 'sd', label: 'Std Dev', ...apart(ctx.table.col(p.factor)) }], rows: p.rows }, { key: `nbp:${p.factor}`, sortable: false }));
       } else {
         const cols = [{ key: 'level', label: 'Level', fmt: 'text' }, { key: 'n', label: 'Count' }, ...p.labels.map((l, j) => ({ key: `p${j}`, label: `P(${l})`, digits: 4 }))];
         tables.push(ctx.rt({ caption: `${p.factor}: level shares`, columns: cols, rows: p.rows }, { key: `nbp:${p.factor}`, sortable: false }));
       }
     }
-    ob.add(ctx.row(...tables), ctx.note(`For each level of the response (a line): a continuous factor's weighted mean and standard deviation over the training rows that have it, the variance with ${fmt(r.eps, { sig: 3 })} added (scikit-learn GaussianNB's var_smoothing, ${String(r.var_smoothing)}, times the largest variance of a factor); a categorical factor's shares (count + α)/(total + α × levels) with α = ${fmt(r.alpha)} (CategoricalNB). Counts are sums of Weight × Freq.`));
+    ob.add(ctx.row(...tables), ctx.note(`For each level of the response (a line): a continuous factor's weighted mean and standard deviation over the training rows that have it, the variance with ${String(r.var_smoothing)} times the factor's variance over all of these rows added (scikit-learn GaussianNB's var_smoothing, of standardized factors); a categorical factor's shares (count + α)/(total + α × levels) with α = ${fmt(r.alpha)} (CategoricalNB). Counts are sums of Weight × Freq.`));
   }
 
   async function nbSmoothing(ctx) {
@@ -283,7 +283,7 @@
       title: 'Smoothing', info: 'p:naivebayes',
       fields: [
         { key: 'alpha', label: 'α, added to every count of a categorical factor\'s levels', type: 'number', value: Number(ctx.opt('nbAlpha', 1)), help: HELP.alpha },
-        { key: 'vs', label: 'Variance smoothing: the share of the largest variance added to each', type: 'number', value: Number(ctx.opt('nbVar', 1e-9)), help: HELP.varSmoothing },
+        { key: 'vs', label: 'Variance smoothing: the share of a factor\'s variance added in each level', type: 'number', value: Number(ctx.opt('nbVar', 1e-9)), help: HELP.varSmoothing },
       ],
       validate: (x) => (!(x.alpha > 0) ? 'α is positive' : !(x.vs >= 0) ? 'The variance smoothing is zero or more' : null),
     });
@@ -376,7 +376,7 @@
     ob.add(wide(ctx.kv(pairs)));
     const lines = [`The factors are standardized by the training rows' mean and standard deviation (a level's 0/1 column as it is).`];
     if (cat) lines.push(`The probabilities are Platt's: a logistic curve on the decision function, fitted by libsvm on 5-fold cross-validation of the training rows (SVC(probability=True), random_state ${s.seed}, the report's seed). The most likely level is the one with the largest probability; the decision function's own level (svm.predict) differs from it in ${s.differs} row${s.differs === 1 ? '' : 's'}${s.differs ? ', near the boundary' : ''}.`);
-    else lines.push(`The response is standardized too (mean ${asIn(ctx.role('y'), s.ym, { sig: 5 })}, standard deviation ${asIn(ctx.role('y'), s.ys, { sig: 5 })}), so that epsilon, the width of the band without loss, is 0.1 of its standard deviation; the predictions are on the response's own scale.`);
+    else lines.push(`The response is standardized too (mean ${asIn(ctx.role('y'), s.ym, { sig: 5 })}, standard deviation ${asApart(ctx.role('y'), s.ys, { sig: 5 })}), so that epsilon, the width of the band without loss, is 0.1 of its standard deviation; the predictions are on the response's own scale.`);
     ob.add(ctx.note(lines.join(' ')));
   }
 
@@ -387,22 +387,22 @@
     const H = SM.util.themeColors();
     const ob = ctx.outline('Tuning Design', { key: 'svmtune', info: 'p:svm:tuning', menu: () => [{ label: 'Tuning Design…', action: () => tuneDialog(ctx) }, { label: 'Remove', action: () => ctx.set('tune', false) }] });
     const judged = t.how === 'validation' ? 'Validation' : 'Cross-Validated';
-    const cols = [{ key: 'cost', label: 'Cost', sig: 5 }, ...(rbf ? [{ key: 'gamma', label: 'Gamma', sig: 5 }] : []), { key: 'crit', label: `${judged} ${t.label}`, ...like(yc) }];
+    const cols = [{ key: 'cost', label: 'Cost', sig: 5 }, ...(rbf ? [{ key: 'gamma', label: 'Gamma', sig: 5 }] : []), { key: 'crit', label: `${judged} ${t.label}`, ...apart(yc) }];
     const best = t.rows[t.best];
     const tbl = ctx.rt({ columns: cols, rows: t.rows }, { key: 'svmtune', cellClass: (row, c) => (row === best ? `sm-lrn-chosen${c.key === 'crit' ? ' sm-lrn-best' : ''}` : '') });
     const good = t.rows.filter((q) => q.crit != null);
     let plot;
     if (rbf) {
       plot = ctx.plot([
-        { type: 'scatter', mode: 'markers', x: good.map((q) => q.cost), y: good.map((q) => q.gamma), marker: { size: 16, symbol: 'square', color: good.map((q) => q.crit), colorscale: ramp(), showscale: true, colorbar: { title: { text: t.label, side: 'right' }, thickness: 12, len: 0.9 }, line: { color: H.surface, width: 1 } }, text: good.map((q) => asIn(yc, q.crit, { digits: 4 })),
+        { type: 'scatter', mode: 'markers', x: good.map((q) => q.cost), y: good.map((q) => q.gamma), marker: { size: 16, symbol: 'square', color: good.map((q) => q.crit), colorscale: ramp(), showscale: true, colorbar: { title: { text: t.label, side: 'right' }, thickness: 12, len: 0.9 }, line: { color: H.surface, width: 1 } }, text: good.map((q) => asApart(yc, q.crit, { digits: 4 })),
           hovertemplate: `Cost %{x:.4g}<br>Gamma %{y:.4g}<br>${t.label} %{text}<extra></extra>`, name: 'Design' },
         { type: 'scatter', mode: 'markers', x: [best.cost], y: [best.gamma], marker: { size: 24, symbol: 'square-open', color: H.text, line: { width: 2, color: H.text } }, hoverinfo: 'skip', name: 'Best' },
-      ], { margin: { l: 62, r: 10, t: 8, b: 44 }, xaxis: { title: { text: 'Cost' }, type: 'log', dtick: 1 }, yaxis: { title: { text: 'Gamma' }, type: 'log', dtick: 1 } }, { width: 400, height: 320, title: 'Tuning design', select: false, ...axesIn(yc, 'color') });
+      ], { margin: { l: 62, r: 10, t: 8, b: 44 }, xaxis: { title: { text: 'Cost' }, type: 'log', dtick: 1 }, yaxis: { title: { text: 'Gamma' }, type: 'log', dtick: 1 } }, { width: 400, height: 320, title: 'Tuning design', select: false, ...axesIn(yc, '~color') });
     } else {
       plot = ctx.plot([
         { type: 'scatter', mode: 'lines+markers', x: good.map((q) => q.cost), y: good.map((q) => q.crit), line: { color: hueOf(0), width: 2 }, marker: { color: hueOf(0), size: 8 }, hovertemplate: `Cost %{x:.4g}: ${t.label} %{y:.4f}<extra></extra>`, name: 'Design' },
         { type: 'scatter', mode: 'markers', x: [best.cost], y: [best.crit], marker: { size: 16, symbol: 'circle-open', color: H.text, line: { width: 2, color: H.text } }, hoverinfo: 'skip', name: 'Best' },
-      ], { margin: { l: 62, r: 10, t: 8, b: 44 }, xaxis: { title: { text: 'Cost' }, type: 'log', dtick: 1 }, yaxis: { title: { text: `${judged} ${t.label}` }, rangemode: 'tozero' } }, { width: 400, height: 300, title: 'Tuning design', select: false, ...axesIn(yc, 'yaxis') });
+      ], { margin: { l: 62, r: 10, t: 8, b: 44 }, xaxis: { title: { text: 'Cost' }, type: 'log', dtick: 1 }, yaxis: { title: { text: `${judged} ${t.label}` }, rangemode: 'tozero' } }, { width: 400, height: 300, title: 'Tuning design', select: false, ...axesIn(yc, '~yaxis') });
     }
     const failed = t.rows.length - good.length;
     const pc = r.fit.plots || {};
@@ -578,7 +578,7 @@
       kicker: 'Analyze > Predictive Modeling', title: 'Naive Bayes',
       lead: 'Classifies rows into the levels of a categorical response, taking the factors as independent within each level: a level\'s probability is proportional to its share of the training rows times, for every factor, the chance of the row\'s value in that level. The model of scikit-learn\'s GaussianNB (continuous factors) and CategoricalNB (categorical ones) combined, with the class shares counted once, computed here so that a missing value can be left out.',
       sections: [
-        { heading: 'Continuous factors', text: 'A normal density per level with the weighted mean and variance (divided by the weight, not n − 1) of the training rows in the level that have the factor, plus a small share of the largest variance (GaussianNB\'s var_smoothing, 1e-9) so that no variance is 0.' },
+        { heading: 'Continuous factors', text: 'A normal density per level with the weighted mean and variance (divided by the weight, not n − 1) of the training rows in the level that have the factor, plus a small share of the factor\'s variance over all of them (GaussianNB\'s var_smoothing, 1e-9, of standardized factors) so that no variance is 0.' },
         { heading: 'Categorical factors', text: 'The level\'s smoothed shares of the factor\'s levels, (count + α)/(total + α × levels) with α = 1 (CategoricalNB\'s Laplace smoothing), so that a combination the training rows lack does not force a probability of 0. Smoothing (red triangle) changes α and the variance smoothing.' },
         { heading: 'Missing values', text: 'A value a row lacks is left out of its product (in the fit as in the prediction). With Informative Missing, that a continuous value is missing is a two-level factor of its own, and a missing level a level of its own; without it rows missing a factor are left out.' },
         { heading: 'Save Prediction Formula', text: 'Save Columns ▸ Save Prediction Formula: the model as live formula columns, a Log Score[level] per level (the log class share plus each factor\'s log density or log share, a factor the row lacks left out), Prob[level] from them, and the Most Likely level: new and edited rows are scored as the table changes.' },

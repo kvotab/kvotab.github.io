@@ -441,6 +441,10 @@ def johnson_fit(x):
     larger likelihood: (kind, a, b, loc, scale); z = a + b asinh((x - loc)/scale) (Su) or a + b log(u / (1 - u)),
     u = (x - loc)/scale (Sb), is then near normal."""
     x = np.asarray(x, dtype=float)
+    at, size = float(np.mean(x)), float(np.std(x)) or 1.0
+    if 0.05 <= size <= 50 and abs(at) <= 50 * size:   # scipy's searches are made for numbers of about this size: others go at mean 0 and SD 1
+        at, size = 0.0, 1.0
+    x = (x - at) / size
     best = None
     try:
         p = stats.johnsonsu.fit(x)
@@ -458,7 +462,8 @@ def johnson_fit(x):
             best = (ll, ('sb',) + tuple(float(v) for v in p))
     except Exception:
         pass
-    return best[1] if best else ('su', 0.0, 1.0, float(np.mean(x)), float(np.std(x)) or 1.0)
+    kind, a, b, loc, scale = best[1] if best else ('su', 0.0, 1.0, float(np.mean(x)), float(np.std(x)) or 1.0)
+    return kind, a, b, at + size * loc, size * scale
 
 
 def johnson_z(par, x):
@@ -539,7 +544,7 @@ import pandas as pd  # noqa: E402
 
 from . import data, predictive, profile  # noqa: E402
 from .registry import api  # noqa: E402
-from .util import engine_text, formula_num, formula_ref, formula_str  # noqa: E402
+from .util import DAY, engine_text, formula_num, formula_ref, formula_value, is_date  # noqa: E402
 
 SEP = predictive.SEP
 ACT_LABEL = {'tanh': 'TanH', 'linear': 'Linear', 'gauss': 'Gaussian'}
@@ -816,10 +821,17 @@ def _out_names(M):
     return out
 
 
+def _shown_layers(M):
+    """_reported_layers as the report gives them: the weights of a column of dates by the day."""
+    layers = _reported_layers(M)
+    unit = np.array([DAY if is_date(M.Ps[0].table, a) else 1 for a in _design_names(M.Ps[0], M.design)], dtype=float)
+    return [(layers[0][0] * unit[:, None], layers[0][1])] + layers[1:]
+
+
 def _estimates(M):
     """The Estimates: every weight and intercept, with JMP's names (H1_1:x1, H1_1:Intercept; H2_ for the layer
     next to the X's; y:H1_1, y[level]:H1_1)."""
-    layers = _reported_layers(M)
+    layers = _shown_layers(M)
     nh = len(layers) - 1
     hn = _hnames(nh)
     rows = []
@@ -838,7 +850,7 @@ def _diagram(M):
     """The network for the Diagram: the X columns, the hidden layers (the one next to the X's first, each node's
     activation), the responses, with every weight on the reported scale."""
     P = M.Ps[0]
-    layers = _reported_layers(M)
+    layers = _shown_layers(M)
     nh = len(layers) - 1
     names = _design_names(P, M.design)
     cols, k = {}, 0
@@ -999,10 +1011,6 @@ profile.expose('neural', _predictor)
 FORMULA_MAX = 50000
 
 
-def _level_lit(v):
-    return formula_num(v) if isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, bool) else formula_str(v)
-
-
 def _design_texts(M):
     """Each design column as formula text, on its own scale: a continuous factor (its Johnson transform; a
     missing value: the training mean, or the mean of the transforms), its missing column, a categorical factor's
@@ -1033,9 +1041,9 @@ def _design_texts(M):
                 out.append(f'Is Missing({ref})')
         else:
             levels = list(e['levels'])
-            last = '.' if e['indicator'] else _level_lit(levels[-1])
+            last = '.' if e['indicator'] else formula_value(P.table, e['name'], levels[-1])
             for lv in (levels if e['indicator'] else levels[:-1]):
-                mt = f'Match({ref}, {_level_lit(lv)}, 1, {last}, -1, 0)'
+                mt = f'Match({ref}, {formula_value(P.table, e["name"], lv)}, 1, {last}, -1, 0)'
                 # Informative Missing off: a row missing a factor has no prediction
                 out.append(mt if P.missing == 'informative' else f'If(Is Missing({ref}), ., {mt})')
     return out

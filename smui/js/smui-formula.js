@@ -477,7 +477,7 @@
 
   const numF = (c) => (c.t === 'num' ? c.f : ((f) => (r) => toNum(f(r)))(c.f));
   const strF = (c) => ((f) => (c.t === 'str' ? (r) => { const v = f(r); return v == null ? '' : v; }
-    : c.u === 'time' ? (r) => { const v = f(r); return typeof v !== 'number' ? toStr(v) : v !== v ? '' : SM.util.timeText(v); }
+    : c.u === 'time' || c.u === 'date' ? (r) => { const v = f(r); return typeof v !== 'number' ? toStr(v) : v !== v ? '' : c.u === 'time' ? SM.util.timeText(v) : SM.util.dateText(v, c.kind); }
       : (r) => toStr(f(r))))(c.f);
 
   // true, false, or null for missing
@@ -495,13 +495,14 @@
     if (ts.every((t) => t === 'str')) return 'str';
     return 'any';
   }
-  // A missing literal among text results is the empty text; a time among texts is written as one.
-  const resultF = (x, t) => (x.miss && t === 'str' ? () => null : t === 'any' && x.u === 'time' ? strF(x) : x.f);
+  // A missing literal among text results is the empty text; a time or a date among texts is written as one.
+  const resultF = (x, t) => (x.miss && t === 'str' ? () => null : t === 'any' && (x.u === 'time' || x.u === 'date') ? strF(x) : x.f);
   const missOf = (t) => (t === 'str' ? null : NaN);
 
   /* ---- units ------------------------------------------------------------------------
      What a number counts, where that is known (.u of a compiled part):
-     'date' the milliseconds of a date since 1970, 'time' the seconds of a
+     'date' the milliseconds of a date since 1970 (.kind, of a column: whether
+     it shows the time of day too), 'time' the seconds of a
      time of day or of a length of time, 'span' the milliseconds of a length
      of time from the date functions, as In Hours(2) or a date less another.
      Where two of them meet, the seconds are made milliseconds or the other
@@ -580,7 +581,7 @@
         if (env.self && col === env.self) throw new FormulaError(`a formula cannot use its own column, ${col.name}`, node.pos, node.end);
         env.refs.add(col.id);
         env.nodes.push({ pos: node.pos, end: node.end, id: col.id });
-        return { f: (r) => col.values[r], t: col.isNumeric ? 'num' : 'str', u: unitOf(col), col };
+        return { f: (r) => col.values[r], t: col.isNumeric ? 'num' : 'str', u: unitOf(col), ...(unitOf(col) === 'date' ? { kind: col.format.kind } : {}), col };
       }
       case 'idx': {
         const c = comp(node.a, env);
@@ -1239,11 +1240,11 @@
   def('e', 'Transcendental', '', 'e, 2.71828…', 0, 0, () => ({ f: () => Math.E, t: 'num', konst: true, v: Math.E }));
 
   // Character
-  def('Char', 'Character', 'x, width, decimals', 'A number as text, "." when missing; with decimals, that many decimals. A time comes as 08:30:00.', 1, 3, (node, env) => {
+  def('Char', 'Character', 'x, width, decimals', 'A number as text, "." when missing; with decimals, that many decimals. A time comes as 08:30:00, a date as 2024-03-01 (with its time as 2024-03-01 08:30:00).', 1, 3, (node, env) => {
     const cs = compArgs(node, env);
     const a = cs[0];
     if (a.t === 'str') return { f: strF(a), t: 'str' };
-    if (a.u === 'time' && !cs[2]) { const f = strF(a); return { f: (r) => f(r) || '.', t: 'str' }; }
+    if ((a.u === 'time' || a.u === 'date') && !cs[2]) { const f = strF(a); return { f: (r) => f(r) || '.', t: 'str' }; }
     const fx = numF(a);
     if (!cs[2]) return { f: (r) => charOf(fx(r)), t: 'str' };
     const fd = numF(cs[2]);
@@ -1381,17 +1382,22 @@
 
   // Date Time: dates are milliseconds since 1970 (UTC) and times of day seconds after midnight, as the table keeps them
   def('Today', 'Date Time', '', 'The date and time now.', 0, 0, (node, env) => ({ f: () => env.now, t: 'num', u: 'date' }));
+  // what constants make is worked out once
+  const once = (c, args) => { if (!args.every((x) => x.konst)) return c; const v = c.f(0); return { ...c, f: () => v, konst: true, v }; };
+  const dayOf = (day, month, year) => {
+    const [fd, fm, fy] = [day, month, year].map(numF);
+    const f = (r) => { const m = fm(r), d = fd(r), y = fy(r); return m !== m || d !== d || y !== y ? NaN : Date.UTC(y, m - 1, d); };
+    return once({ f, t: 'num', u: 'date' }, [day, month, year]);
+  };
   def('Date MDY', 'Date Time', 'month, day, year', 'The date of the month, day and year.', 3, 3, (node, env) => {
     const cs = compArgs(node, env);
     cs.forEach((c, i) => needNum(c, node.args[i], 'Date MDY'));
-    const [fm, fd, fy] = cs.map(numF);
-    return { f: (r) => { const m = fm(r), d = fd(r), y = fy(r); return m !== m || d !== d || y !== y ? NaN : Date.UTC(y, m - 1, d); }, t: 'num', u: 'date' };
+    return dayOf(cs[1], cs[0], cs[2]);
   });
   def('Date DMY', 'Date Time', 'day, month, year', 'The date of the day, month and year.', 3, 3, (node, env) => {
     const cs = compArgs(node, env);
     cs.forEach((c, i) => needNum(c, node.args[i], 'Date DMY'));
-    const [fd, fm, fy] = cs.map(numF);
-    return { f: (r) => { const m = fm(r), d = fd(r), y = fy(r); return m !== m || d !== d || y !== y ? NaN : Date.UTC(y, m - 1, d); }, t: 'num', u: 'date' };
+    return dayOf(...cs);
   });
   def('Time HMS', 'Date Time', 'hour, minute = 0, second = 0', 'The time of day, or the length of time, of so many hours, minutes and seconds: Time HMS(8, 30) is 08:30, and so is Time HMS(8.5).', 1, 3, (node, env) => {
     const cs = compArgs(node, env);
@@ -1402,7 +1408,7 @@
     const [fh, fm, fs] = [0, 1, 2].map((i) => optNum(cs[i], 0));
     // (the seconds of 1.1 hours are 3960, and not 3960.0000000000005)
     const f = (r) => { const s = fh(r) * 3600 + fm(r) * 60 + fs(r), us = Math.round(s * 1e6) / 1e6; return Math.abs(s - us) < 1e-9 ? us : fin(s); };
-    return cs.every((c) => c.konst) ? { f, t: 'num', u: 'time', konst: true, v: f(0) } : { f, t: 'num', u: 'time' };
+    return once({ f, t: 'num', u: 'time' }, cs);
   });
   def('Time Of Day', 'Date Time', 'date', 'The time in a date, 08:30 for 2025-12-31 08:30; of a time beyond 24 hours, or before midnight, the one the clock shows.', 1, 1, (node, env) => {
     const [a] = compArgs(node, env);
@@ -1687,12 +1693,20 @@
   }
 
   /* A value of column c in the text of a formula: 12.5, "text", Time
-     HMS(8, 30) in a column of times. */
+     HMS(8, 30) in a column of times, Date DMY(31, 12, 2025) + Time HMS(8, 30)
+     in one of dates (util.formula_value writes the engine's formulas so). */
   function literal(c, v) {
-    if (!c.isNumeric) return `"${String(v == null ? '' : v).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+    if (!c.isNumeric || typeof v === 'string') return `"${String(v == null ? '' : v).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
     if (!Number.isFinite(v)) return '.';
+    if (SM.util.isDate(c.format)) {
+      const day = new Date(Math.floor(v / DAY) * DAY), y = day.getUTCFullYear(), left = v - day.getTime();
+      if (!Number.isInteger(v) || !(y >= 100 && y <= 9999)) return String(v);       // (Date.UTC takes the year 24 for 1924)
+      return `Date DMY(${day.getUTCDate()}, ${day.getUTCMonth() + 1}, ${y})${left ? ` + ${timeLiteral(left / 1000)}` : ''}`;
+    }
+    return SM.util.isTime(c.format) && Math.round(Math.abs(v) * 1e6) / 1e6 === Math.abs(v) ? timeLiteral(v) : String(v);
+  }
+  function timeLiteral(v) {
     const us = Math.round(Math.abs(v) * 1e6);
-    if (!SM.util.isTime(c.format) || us / 1e6 !== Math.abs(v)) return String(v);
     const parts = [Math.floor(us / 3.6e9), Math.floor(us / 6e7) % 60, (us % 6e7) / 1e6].map((x) => (v < 0 && x ? -x : x));
     while (parts.length > 1 && !parts[parts.length - 1]) parts.pop();
     return `Time HMS(${parts.join(', ')})`;

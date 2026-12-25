@@ -39,15 +39,18 @@ with the page's own formula engine need `node` (skipped without it):
 | `test_bivariate.py` | 746 | NIST NoInt1/2, Wampler1/2, Koenker's Engel, China smoking CMH, R lawstat and exactci, JMP's Car Poll example, DescTools, Conover; effect sizes against noncentrality searches and Bonett's published examples, JZS Bayes factors against BayesFactor's published value and Ly et al.'s closed forms, Games–Howell, pingouin; Save Formula and Save Probability Formula through the formula engine, the logistic Lack of Fit against the saturated model, Hsu's MCB (the one-sided Dunnett quantile against published values and scipy's dunnett), the Unstable test |
 | `test_fit_model.py` | 1304 | NIST Longley, Wampler; Greene's Spector logit; random-effects formulas; statsmodels' GEE epil example, R gee, Stata robust/cluster/HAC, R lmtest; Stata ivreg2/ivendog (Griliches), Stata qreg (Engel), R strucchange; Penalized Regression against scikit-learn's lasso_path, ElasticNet, LogisticRegression, PoissonRegressor and LassoCV folds; repeated measures against statsmodels AnovaRM and MANOVA, Hotelling's T², JMP's documented Dogs sphericity test and pingouin; partial η² and ω²; the saved formulas of every personality through the formula engine; the Validation column's sets and Crossvalidation; Stepwise by BIC and for a categorical Y; the logistic Lack of Fit against the saturated model; Std Beta against standardized fits; the indicator parameterization; singular designs; PenReg's Maximum Likelihood against GLM; Inverse Prediction by Fieller; Test Slices against f_test; FDR over several responses |
 | `test_mixed.py` | 296 | Fit Model's mixed models: REML with unbounded variance components against the expected mean squares of balanced designs (negative estimates too), the exact split-plot F tests (Kenward–Roger gives them), a dense reference from the published formulas (the REML likelihood, the observed information, Kenward and Roger's covariance and df, Satterthwaite's df, the BLUPs and their prediction errors) for unbalanced, crossed, nested, random-coefficient and every repeated structure, statsmodels' MixedLM where the model is the same, a spatial range at infinity, the code on a CSV |
-| `test_multivariate.py` | 1876 | statsmodels/scipy, brute force, SAS's iris CCC, the bivariate-normal distance correlation; intraclass correlations against Shrout and Fleiss's published coefficients, McGraw–Wong and pingouin; Kendall's W against scipy's Friedman; the saved formulas (scores, clusters, distances, discriminant probabilities) evaluated by the page's formula engine (needs node); scikit-learn's silhouettes, scipy's distances, Gower by brute force, Huber's robust scale, Discriminant's validation sets |
-| `test_timeseries.py` | 2092 | MacKinnon critical values, Hyndman et al. variances, sunspots AR fits, Durbin–Koopman Nile, KFAS, Hamilton 1989, Stata mswitch, Zivot–Andrews 1992, PSS 2001, statsmodels' ARDL example; Forecast on Holdback (each model by statsmodels on the training values), the Naive, Seasonal Naive and Drift benchmarks (the forecast package's rwf errors), the moving average three ways, Custom constraints, Box-Cox, multiplicative trends, the runs test (and runstest_1samp's correction slip), rolling-origin cross-validation, Time Series Forecast's candidates by ETSModel; each model's one-step predictions at missing values against statsmodels' own |
+| `test_multivariate.py` | 2041 | statsmodels/scipy, brute force, SAS's iris CCC, the bivariate-normal distance correlation; intraclass correlations against Shrout and Fleiss's published coefficients, McGraw–Wong and pingouin; Kendall's W against scipy's Friedman; the saved formulas (scores, clusters, distances, discriminant probabilities) evaluated by the page's formula engine (needs node); scikit-learn's silhouettes, scipy's distances, Gower by brute force, Huber's robust scale, Discriminant's validation sets |
+| `test_timeseries.py` | 2097 | MacKinnon critical values, Hyndman et al. variances, sunspots AR fits, Durbin–Koopman Nile, KFAS, Hamilton 1989, Stata mswitch, Zivot–Andrews 1992, PSS 2001, statsmodels' ARDL example; Forecast on Holdback (each model by statsmodels on the training values), the Naive, Seasonal Naive and Drift benchmarks (the forecast package's rwf errors), the moving average three ways, Custom constraints, Box-Cox, multiplicative trends, the runs test (and runstest_1samp's correction slip), rolling-origin cross-validation, Time Series Forecast's candidates by ETSModel; each model's one-step predictions at missing values against statsmodels' own |
 | `test_survival.py` | 469 | Kaplan-Meier and Greenwood by hand, survdiff, PHReg, scipy CensoredData |
 | `test_nonlinear.py` | 472 | NIST Misra1a, Thurber, MGH09, DanWood, Rat42, Eckerle4, MGH17 |
 | `test_quality.py` | 913 | Montgomery's control-chart constants, the published median-range divisors d4 and a simulation, formulas; the Alarm Report's counts and rates by hand |
 | `test_doe.py` | 960 | design properties, statsmodels power, textbook values; split plots and blocked full factorials by their structure, the design's model fitted by REML against the exact split-plot F tests (Kenward–Roger df), Simulate Responses' formula; Evaluate Design of a split plot against the closed forms of a balanced one (its variances, Satterthwaite df, the exact noncentral F), 20,000 simulated exact tests and REML + Kenward–Roger simulations of an unbalanced one |
-| `test_graph.py` | 394 | statsmodels/scipy smoothers, fits, densities, interpolation; statsmodels' banddepth, fboxplot, hdrboxplot, rainbowplot, beanplot; the automatic bins as Make Binning Column's (JMP quantiles), Axis Settings in the code, the maps' boundaries (cdn.plot.ly, read at run time; skipped offline) |
+| `test_graph.py` | 398 | statsmodels/scipy smoothers, fits, densities, interpolation; statsmodels' banddepth, fboxplot, hdrboxplot, rainbowplot, beanplot; the automatic bins as Make Binning Column's (JMP quantiles), Axis Settings in the code, the maps' boundaries (cdn.plot.ly, read at run time; skipped offline) |
 | `test_tables.py` | 191 | pandas group-by, merge, melt/pivot, JMP quantiles; Missing Value Codes and Value Labels in the engine; Tabulate's bins; the SVD and shrunk EM imputations by their fixed points; Missing Value Clustering against scipy's Ward |
 | `test_times.py` | 51 | times of day, which are numbers of seconds after midnight: texts written by hand, for what writes a time (`util.show_time`, `show_time_stat`, `time_text`) and what chooses a new column's format; the page's own copy of `clock()`, and its functions in smui-util.js, run by Node: one text for each of 8,030 numbers, wherever it is written; the code under the graphs run on a CSV with times, its labels, cuts, limits, contours and colour bars against the report's numbers |
+| `test_dates.py` | 442 | columns of dates: texts written by hand, for what writes a date, a length of time, a step of the calendar and a date in a formula; the page's own functions (smui-util.js, smui-dates.js, smui-formula.js) run by Node, one text for each of thousands of numbers and the same bins; every platform twice (`paired_cases.py`), over dates and over the same days as plain numbers: each result, and each number that a code shown computes and draws from the CSV file, is the same in both but for its unit (`paired.py`) |
+| `test_units.py` | 790 | every platform twice in the same way: over a table, and over the same table with the responses in numbers a few million times smaller and the regressors some million times larger, or with the responses a million away from zero; `DESIGN` in it lists what a unit does change, an odds ratio by the unit or clusters of columns as they are, with the reasons |
+| `test_extremes.py` | 103 | numbers at the edges, each against a reference of its own (whole numbers, statsmodels, scipy, a formula by hand): decimal differences that are ties but for rounding, parameters much smaller than 1, a regressor in the tens of trillions, counts that are not overdispersed, strong effects, lifetimes a millionth long or all but the same, proportions close together, constant and copied columns |
 | `test_multits.py` | 321 | statsmodels' documented VAR example, MHM 1999 and MacKinnon 2010 critical values |
 | `test_counts.py` | 817 | the Stata and R results bundled with statsmodels' tests, the pscl Vuong formula |
 | `test_meta.py` | 503 | statsmodels directly, the textbook formulas, a small example worked by hand |
@@ -58,14 +61,14 @@ with the page's own formula engine need `node` (skipped without it):
 | `test_uplift.py` | 148 | Uplift: the interaction F against OLS and WLS with the split × treatment term, the likelihood-ratio χ² against two binomial GLMs (and the Poisson log-linear model with an empty cell), the best root split by brute force, the LogWorth by Monte Carlo under no interaction, the nodes against pandas and ttest_ind, Freq as repeated rows, the summary against OLS, Go, the Qini curve by brute force, the saved formulas in the page's formula engine (needs node), the code on a CSV |
 | `test_ensemble.py` | 318 | scikit-learn's forests and boosting where no X is nominal (the same trees and draws), the forest and boosting written anew with pandas where one is (two groups of levels), every grouping by brute force, out-of-bag losses and permutation importance, JMP's documented probabilities, Score Rows, K-fold crossvalidation, the code on a CSV |
 | `test_neural.py` | 171 | the gradients by finite differences, the likelihoods against scipy, Linear networks against OLS, WLS, Logit, MNLogit and QuantReg, the Johnson transforms against scipy, the penalty path, tours and folds, the saved formulas through the page's formula engine (needs node), the code on a CSV |
-| `test_learners.py` | 367 | scikit-learn's KNeighbors, GaussianNB, CategoricalNB, SVC, SVR and folds called directly, missing-value products by hand, seeded ties, distance weights, Score Rows (`knn.score`, `svm.score`), the Naive Bayes formula, the code on a CSV |
+| `test_learners.py` | 369 | scikit-learn's KNeighbors, GaussianNB, CategoricalNB, SVC, SVR and folds called directly, missing-value products by hand, seeded ties, distance weights, Score Rows (`knn.score`, `svm.score`), the Naive Bayes formula, the code on a CSV |
 | `test_gaussproc.py` | 200 | scikit-learn's GaussianProcessRegressor, the closed-form jackknife, known sensitivity indices, the code on a CSV |
 | `test_pls.py` | 335 | scikit-learn's PLSRegression and NIPALS written out, van der Voet's test, VIP by formula, the code on a CSV |
-| `test_mixtures.py` | 341 | GaussianMixture for the four structures, the one-cluster MLE, the likelihood by scipy, AICc/BIC, the EM fixed point, planted outliers, Save Mixture Formulas evaluated by the page's formula engine (needs node), the code on a CSV |
-| `test_embedding.py` | 47 | scikit-learn's TSNE (identical maps), the learning-rate formula, the exact KL divergence of the map, the code on a CSV |
+| `test_mixtures.py` | 460 | GaussianMixture for the four structures, the one-cluster MLE, the likelihood by scipy, AICc/BIC, the EM fixed point, planted outliers, Save Mixture Formulas evaluated by the page's formula engine (needs node), the code on a CSV |
+| `test_embedding.py` | 52 | scikit-learn's TSNE (identical maps), the learning-rate formula, the exact KL divergence of the map, the code on a CSV |
 | `test_text.py` | 392 | Porter's 1980 examples, the Snowball English (Porter2) stemmer against snowballstemmer 2.2.0 on 235,779 words (fetched into `local/snowball2/`, git-ignored: the 3.x releases follow Snowball 3's revised English), scikit-learn's stop words and CountVectorizer, independent term and phrase counts, JMP's weightings (log10), numpy's SVD, statsmodels' varimax, NMF and LDA; Latent Class Analysis on planted classes, Ward's clusters against scipy, Term Selection against scikit-learn's ElasticNet, VADER against vaderSentiment (skipped without it), the recodes in JMP's order (before stemming), the top loadings by absolute value, the code on a CSV |
-| `test_manymodels.py` | 273 | scikit-learn's estimators called directly, xgboost, lightgbm and Ridge called directly, statsmodels WLS, MNLogit and OrderedModel, enet_path with AICc by hand, brute-force tuning, K-fold refits, a fold column's crossvalidation, the interaction and square terms, the stacking weights against a grid, the validation column's rounding (K Fold, Stratify by Group, balanced), the code on a CSV |
-| `test_circular.py` | 226 | scipy's circmean, circvar, circstd and vonmises.fit, pingouin's circ_* (and its bundled Berens data, read at run time), the formulas, interval coverage, test sizes, simulated truth |
+| `test_manymodels.py` | 274 | scikit-learn's estimators called directly, xgboost, lightgbm and Ridge called directly, statsmodels WLS, MNLogit and OrderedModel, enet_path with AICc by hand, brute-force tuning, K-fold refits, a fold column's crossvalidation, the interaction and square terms, the stacking weights against a grid, the validation column's rounding (K Fold, Stratify by Group, balanced), the code on a CSV |
+| `test_circular.py` | 278 | scipy's circmean, circvar, circstd and vonmises.fit, pingouin's circ_* (and its bundled Berens data, read at run time), the formulas, interval coverage, test sizes, simulated truth |
 | `test_sensitivity.py` | 119 | Sensitivity Analysis: Kompartment's own functions (`kompartment/src/domain` sensitivity.js, gsa.js and salib.js, which its tests check against GlobalSensitivity.jl and SALib) run by node on the same samples with the same random draws (`sensitivity-kompartment.mjs`), every measure, on log-scaled, tied, constant and few-row samples and an output over decades; statsmodels' OLS for SRC, PCC, SRRC, PRCC and the R²s, scipy's correlations and KS test, SALib's PAWN and discrepancy (skipped without SALib); a linear model's and the Ishigami function's known indices; the code on a CSV |
 | `test_profile.py` | 50 | scipy's PchipInterpolator and sobol_indices, the Ishigami function's Sobol indices, known optima, a tree's best leaf on a grid; partial dependence and ICE by hand; Shapley values against the linear closed form, exact enumeration and additivity |
 | `test_bootstrap.py` | 56 | scipy.stats.bootstrap on the same resamples (percentile, BCa), the formulas, the code on a CSV |
@@ -78,7 +81,7 @@ with the page's own formula engine need `node` (skipped without it):
 | `test_charts.py` | 1405 | every graph's matplotlib code (Distribution, Bivariate Analysis, Fit Model) run with Agg on the exported CSV, its figure against the report's numbers: points, lines, bands, bars, boxes, texts and titles |
 | `test_notebook.py` | 43 | the notebook's Python: outputs in the order made (streams joined, the last value, a trailing `;`), rich displays (pandas HTML, a statsmodels summary, Plotly dicts, `display()`), figures at `plt.show()` and at the end (SVG; PNG at twice the size for many points), tracebacks from the cell, namespaces, `reset()`, top-level await, `table()`, `table_names()` and `new_table()` |
 | `test_jsl.py` | 439 | JSL to Python: the JSL Syntax Reference's rules (precedence, names, escapes, dates, matrices, scopes, error recovery); every translation compiled, read as Python 3.10, and run on a CSV of a small table of our own against numpy and plain Python; the page's platform specs; 400 damaged scripts; a hostile script (a carriage return in a comment, line breaks in a table's name) whose text stays comments |
-| `test-formula.js` | 498 | the parser, missing values, every function, no escape to JS |
+| `test-formula.js` | 505 | the parser, missing values, every function, no escape to JS |
 | `test-readtext.js` | 157 | text read as a table (`SM.readText`, smui-readtext.js): encodings, separators, quotes, the lines above a table and under it, names and units, numbers with either decimal mark, codes, marks for missing values, dates in every order and with the months' names, and what the remarks say |
 | `test-reread.js` | 42 | a table's file read again (`mergeOf` and `takeFrom`, smui-table.js): the cells become the new reading's, and what was set on a column stays where the column is read as it was; formulas, row states, columns filled by hand, Undo |
 | `test-cells.js` | 66 | blocks of cells (`SM.cells`, smui-cells.js) copied as text and pasted back, cleared and filled, what Edit > Undo is given for each, the sums of a block; what a typed text stores |
@@ -101,8 +104,8 @@ midnight; 08:30:00 in the CSV): code that uses one gets, after its
 code, and `SM.report.datedCode` for code the page writes); code that parses
 the column itself (`pd.to_datetime(df[...])`, a Time ID) is left to it.
 
-Browser suites, and their checks on 2026-12-24: association 56, bivariate 655, bootstrap 58, calculators 58, cells 112, circular 276, colpanel 53, compare 194, copula 249, core 259, counts 304, distribution 192, dnd 123, dock 92, doe 298, embedding 124, ensemble 407, files 40, filter 56, find 89, fitmodel 846, gam 387, gaussproc 217, graph 1187, hdf5 70, hostile 16, import 62, io 12, jsl 24, keyboard 39, large 14, learners 598, manymodels 297, mediation 397, meta 431, mixed 196, mixtures 297, multits 464, multivariate 1526, neural 346, notebook 49, open 100, partition 695, paste 36, pls 684, profiler 32, quality 539, reportbar 51, save 19, scripts 59, search 104, sensitivity 84, session 121, survival 414, tables 252, text 390, times 97, timeseries 1639, treatment 346, undo 36, uplift 232
-(17,100 in 61 suites in all).
+Browser suites, and their checks on 2026-12-25: association 56, bivariate 655, bootstrap 58, calculators 58, cells 112, circular 276, colpanel 53, compare 194, copula 249, core 259, counts 304, dates 86, dates-all 540, distribution 192, dnd 123, dock 92, doe 298, embedding 124, ensemble 407, files 40, filter 56, find 89, fitmodel 846, gam 387, gaussproc 217, graph 1185, hdf5 70, hostile 16, import 62, io 12, jsl 24, keyboard 39, large 14, learners 598, manymodels 297, mediation 398, meta 431, mixed 196, mixtures 297, multits 464, multivariate 1526, neural 346, notebook 49, open 100, partition 695, paste 36, pls 684, profiler 32, quality 539, reportbar 51, save 19, scripts 59, search 104, sensitivity 84, session 121, survival 414, tables 252, text 390, times 97, timeseries 1639, treatment 346, undo 36, uplift 232
+(17,725 in 63 suites in all).
 
 Browser tests drive headless Chrome over the DevTools protocol (`cdp.py`,
 needs the `websockets` package). Start a server on the repository root and
@@ -168,17 +171,17 @@ every run fetches the page's own files fresh.
 
 ## In Safari's engine
 
-    python3 smui/tests/test-webkit.py                    # twelve suites, two at a time
+    python3 smui/tests/test-webkit.py                    # thirteen suites, two at a time
     python3 smui/tests/test-webkit.py cells keyboard     # those named
 
-`test-webkit.py` runs twelve of the browser suites whole, with their checks, in
+`test-webkit.py` runs thirteen of the browser suites whole, with their checks, in
 the engine that Safari has, on a Mac: in WKWebViews that are on no screen.
 They are in a program of its own, `webkit-page.swift`, which it builds with
 `swiftc` (Xcode's command line tools). It takes the same server and no Chrome.
 They are the suites of what the page does by itself and a browser may do
 in another way: cells 111, colpanel 52, keyboard 39, undo 36, find 89, paste 36,
-import 52, files 40, reportbar 51, filter 53 and save 19; and times 97, with
-graphs and the engine's statistics: 675 checks.
+import 52, files 40, reportbar 51, filter 53 and save 19; and times 97 and
+dates 86, with graphs and the engine's statistics: 761 checks.
 
 Presses and keys are real ones, sent to the page's own window, and what is
 copied goes to a clipboard of the program's own. A right click, a tap and the
@@ -196,7 +199,8 @@ This is Safari's engine; Safari's own windows and an iPhone it is not.
 | File | What it is |
 |---|---|
 | `smui.html` | the page: site header and footer, the scripts in order |
-| `smui/js/smui-util.js` | events, JMP number formatting (`fmt`, `fmtP`), `el()`, `qnorm`, `ranks` |
+| `smui/js/smui-util.js` | events, JMP number formatting (`fmt`, `fmtP`), dates, lengths of time and times of day as text (`fmtDateStat`, `fmtSpan`, `fmtTimeStat`, by a format `fmtAs`), `el()`, `qnorm`, `ranks` |
+| `smui/js/smui-dates.js` | `SM.dates`: what the reports need of dates besides their texts: the unit in which a column's lengths of time are given, steps of the calendar, the ticks of an axis and the bins of a histogram, the room that a field needs for a date |
 | `smui/js/smui-table.js` | `SM.Table`: columns, modeling types, value order, row states |
 | `smui/js/smui-io.js` | files in and out: `readFile()` tells what a file is (by its first bytes, then by its name) and has it read, here or in the engine; Excel, workbooks of XML and a web page's tables, JSON; CSV out; the simulated examples |
 | `smui/js/smui-readtext.js` | `SM.readText`: a text, or the rows of a sheet, as a table: its encoding, separator, lines above and below, names, units, the kind of each column; each finding can be given instead, and remarks say what there is to say |
@@ -311,6 +315,8 @@ def anova(table, y, x, rows=None, alpha=0.05, table_name='data'):
   fmt)`, a statistic by `show_time_stat`; the code gets `util.CLOCK_CODE`
   and, for a colour bar or a 3-D axis, `CLOCK_AXIS_CODE`. (The two axes of a
   2-D graph are the page's: smui-axis.js writes them into the code.)
+- A date arrives as a float as well, milliseconds since 1970: see *Dates*
+  below.
 - Return plain dicts; `util.clean` turns numpy into JSON, NaN into null.
   Report tables use `util.table(columns, rows)` with `util.col(key, label,
   fmt)`, fmt one of `num`, `int`, `p`, `pct`, `text`.
@@ -445,9 +451,7 @@ it builds outlines into the report:
   `axisAlso(name)` gives the axes of other subplots that share one (the
   box plot under Distribution's histogram): a reference line crosses them
   too, in the graph and in the code. Only a code block that ends in
-  `plt.show()` gets the settings written in. On a date axis the page gives
-  Plotly UTC date text (millisecond numbers are read in the browser's time
-  zone).
+  `plt.show()` gets the settings written in.
 - A graph's size: every graph but those drawn with `fit: false` (a
   profiler's cells) or `resize: false` has a grip in its lower right corner
   (dragged, its arrow keys, a double-click for the report's size) and Size…
@@ -577,6 +581,119 @@ it builds outlines into the report:
 A platform's report must work in both themes (use the CSS variables of
 kvot.css, and colours that read on both; `SM.report.BASE`, the points'
 colour, is a lighter blue in the dark theme), at phone width, and with By.
+
+### Dates
+
+A column of dates (its format is `{ kind: 'date' }` or `{ kind: 'datetime' }`)
+holds milliseconds since 1970, UTC, and the engine computes with these
+numbers. What a report gives in the units of such a column is one of two
+things, and the platform says at each place which:
+
+- a place in time: a value, a mean, a quantile, a limit, a prediction. It is
+  written as a date, 2024-09-20 04:19. In a table that the engine made it is
+  named in the options, `ctx.rt(table, { units: [col, 'mean', '~sd'] })`, and
+  so is a line of `ctx.kv`; a table's column made in the page gets
+  `...like(col)`, a text `asIn(col, v)`, an axis `axesIn(col, 'yaxis')` (one
+  titled as the column is called has it by itself);
+- a length of time: a standard deviation or error, a range, a difference, a
+  residual, an RMSE, a slope. It is written in days, or for a column of dates
+  with times in the unit that its reach asks for (`SM.dates.spanOf`):
+  `...apart(col)`, `asApart(col, v)`, and a ~ before the name. Of a
+  model whose response is a date the intercept is a date and every other
+  estimate a length of time: `estimatesLike(y)`, `estimatesIn(columns, y)`,
+  `estimateText(y, term, v)`.
+
+For a column of times of day both write a time, and for any other column a
+number, so a platform marks its places once and asks nowhere what its columns
+hold. Sums, sums of squares, variances, covariances and spectral densities
+stay plain numbers. Densities over dates are by the day (`densityIn`;
+`util.density_unit` in the engine). Where every row of a table is about a
+column of its own there are `likeIn(table, key)` and `apartIn`; a number that
+is neither, such as a slope of one date over another, may bring a format of
+its own, `{ text(v) }`.
+
+- Saved columns: a length of time stays a number of milliseconds in the
+  report's own table, as a formula there has it, and the column's notes say so
+  (`formatApart`, `inMs`); in a new table it is in days, as its name then
+  says, `Std Error (days)` (`columnApart`).
+- Questions: a form's number field with `column: col` takes a date, with
+  `apart: true` a length of time (`6 h`, `7 days`; a bare number is in the
+  unit that its label names), with `apart: 'step'` the width of a bin, which
+  may be `1 month`. A field that a report makes itself gets
+  `SM.dates.fieldStyle(col)`, the room that a date needs.
+- Axes and bins: an axis of dates is an axis of numbers whose ticks the page
+  sets, at the first of a month, a Sunday, a whole hour (smui-axis.js), since
+  Plotly's own reads a number in the browser's time zone. Only the Time ID of
+  the time series platforms is on an axis of Plotly's, which is given UTC
+  text. A step (`SM.dates`) is a number of milliseconds, or `'M3'` for three
+  calendar months; `SM.report.niceBins` gives bins of whole days, weeks or
+  months. A pattern in two directions (contours) has steps of equal length,
+  so of days.
+- A model counts a date among its regressors in days since 1970, and its
+  report says so (`daysNote`): `I(v1 / 86400000)` in a formula
+  (`util.unit_of`), a vector of units for the engines that take a matrix
+  (`util.units_of`). Beside a column of ones a number near 1.7e12 costs a
+  solver its digits, and a slope by the millisecond says nothing to anybody.
+  The response stays in milliseconds. A curve (Fit Curve) counts from the
+  first date; clusters, maps and neighbours of columns as they are count a
+  date in days.
+- In the engine `util.shown(table, name)` is the function that writes a
+  statistic of a column into a text, with `apart=True` a length of time, None
+  for plain numbers; `level_text` writes a level, `formula_value` a value in
+  the text of a formula: `Date DMY(1, 3, 2024)`, `Time HMS(8, 30)`. For the
+  code shown there are `stat_code`, `level_lines` and `level_index`.
+- The CSV file has a date as text; the line that makes the number of it again
+  is put into the code by dispatch (above). A function whose code reads such a
+  column as text names it under `csv_text` in its result.
+- Not offered for dates and times: a count's distributions (Poisson, Gamma
+  Poisson, Test Rate), and what multiplies a date (Box-Cox, multiplicative
+  seasons, a MAPE).
+
+### Numbers of any size
+
+What a platform finds may not depend on the unit of a column, nor on how far
+from zero its values lie (test_units.py, test_extremes.py). Much of what it
+calls does:
+
+- Least squares: statsmodels' pseudoinverse leaves out what is under 1e-15 of
+  the largest singular value, a cube of thousands beside its intercept:
+  `models.sized(mod)`, `rank`, `pinv` and `lstsq` work with each column in
+  units of its own size. Its joint tests (`wald_test`, `f_test`, a robust
+  `fvalue`) invert a covariance of such columns: `models.wald`, `whole_wald`.
+- Searches: its maximum likelihood fits start each slope at 0.001 and stop by
+  the parameters' sizes: `models.own_units(X)` (a basis of the design's own),
+  `OrderedFit`, `QuantileFit`; the negative binomial's α is searched on a log
+  scale, and is 0, a Poisson model, where the counts are not overdispersed.
+  scipy's `least_squares` takes steps of 1.5e-8 of a parameter that is taken
+  to be 1 at least: Fit Curve and Nonlinear search in units of each
+  parameter's size. The time series fits work on (y − mean) / SD where a
+  series is outside `timeseries.PLAIN`, and give the likelihood in y's units.
+- `ETSModel.fit` stops short of the best fit for about one series in ten:
+  `timeseries.ets_search` begins from two places and takes each search up
+  again until it gains nothing. The structural models with a cycle start from
+  several periods.
+- Elastic nets: with an L1 and an L2 part the fit depends on Y's unit unless Y
+  is divided by its SD, as glmnet does it: Penalized Regression, Fit Many
+  Models and Term Selection do.
+- scikit-learn's trees hold X as float32, take two values 1e-7 apart for one
+  and leave a node alone whose variance is under 2.2e-16:
+  `predictive.tree_units` gives them columns in units of their own.
+- Distributions: the normal, lognormal, exponential, gamma and Poisson by
+  their formulas, the others fitted to values about 0 with an SD of 1; a
+  parameter at its bound has no standard error.
+- Tests on ranks: 1.3 − 1.2 and 1.2 − 1.1 are a tie in decimals and none in
+  the computer: `util.alike` rounds such differences.
+- Generalized linear models: leverages by the expected weights, as R has them
+  (`get_hat_matrix_diag(observed=False)`). GEE and MANOVA are fitted in units
+  of their columns' own; Contour and Surface Plot interpolate in the units of
+  the graph's sides, not of the columns (`griddata(..., rescale=True)`).
+- `util.smoothing_spline` in place of scipy's `make_smoothing_spline`, which
+  loses its digits where two X lie close together; `stats.nct.cdf` gives nan
+  far out, where the answer is 0 or 1.
+
+The code shown gives the report's numbers too: it stays the plain call of the
+library wherever that is right, and has the lines of these functions where it
+is not (`uneven`, `wald_uneven`, `plain_spline` tell).
 
 ### Predictive platforms (scikit-learn)
 
@@ -724,6 +841,10 @@ JSL to Python: `jsl.convert` returns the script with a marker line where each an
 `test-ui-undo.py` (36): Edit > Undo and Redo over every change of a table: a walk of one change after another, each by its own command, the whole table written down after each, then Undo to the beginning and Redo to the end, twice, and after every step the table is what it was there. The thirty steps, a change after Undo, two tables in turn, the steps of a closed table.
 
 `test-ui-times.py` (97): times of day, a column's format Time (hh:mm) or Time (hh:mm:ss), from the file to the reports. The table: a text file with times in every writing (decimals after a comma, am and pm, past 24 hours, before midnight), and one whose 1:10 can be read in two ways, which stays text and is told of; the line above the grid; times typed, refused and taken back; the square that fills; copied and pasted cells; Find and Replace; Column Info (which of the two readings, what the first number is as a time, spec limits and missing value codes); New Formula Column's Time of Day and the parts of a time, the formula editor's preview; Select Where, the Data Filter, Recode, Make Binning Column; a CSV and a project saved and read again. The reports (Distribution, Bivariate Analysis, Fit Model with its profiler, a forest, Contour Plot, Graph Maker): what in them is a time and what a number, the columns that they save, their fields typed as times; an axis's ticks at whole hours, minutes or seconds, none over another, worked out once for each view, and at rest at every width, with times on both axes too; Axis Settings in times; the hover labels; the code under the graphs, run in the page's Python, with the page's ticks. The dark theme and a phone. `python3 test-ui-times.py table graphs` runs those parts only (of table, reports, models, graphs and looks).
+
+`test-ui-dates.py` (86): dates in the reports, followed on a table of ninety made-up orders, each number compared with the same one worked out from the table with Python's standard library alone. Distribution: moments and quantiles as dates, the standard deviation and the errors as lengths of time, bars of whole calendar months, what is not offered for dates, the questions that take a date and a length of time (a bare number refused, 16 weeks taken), a fitted normal distribution, a saved column whose notes say that it holds milliseconds. Fit Y by X: a line, its equation and hover labels, saved predictions and residuals, group means, a report's table made into a data table (its errors in days, as their column says); Axis Settings with dates typed, with one end left open, a tick every second month, a line at midsummer; the code under each graph run in the page's own Python, whose figure has the same ticks. Fit Model with its profiler, dates typed into it; a tree, and the formula of its predictions with its cuts as dates; a forest's predictions for another table. Make Binning Column by three months; Time Series and its forecasts; Survival to a date; the circle of the year; a Contour Plot that is the same whatever the unit of its axis. Dates with a time of day, whose lengths of time are in hours. The dark theme, a phone.
+
+`test-ui-dates-all.py` (540): every platform on three tables, one whose measured columns are dates, one of times of day, and one whose factors are dates and times; Fit Model with each of its personalities, Graph Maker and Tabulate with a number of layouts, every check item of the red triangles on. All that a report says is read (titles, tables, notes, ticks, colour bars, labels, hover texts, fields): no number of a million or more that is neither a date nor a length of time (the exceptions are listed with their reasons), no date years before the table's and no length of time as long as the years since 1970, no level as the number behind it, no field too narrow for its text. With the word `windows` it reads every window that a red triangle opens too, some 2,000 of them. `1of2` and `2of2` are its halves, and the words of a run's name (`dates distribution`) choose single ones.
 
 `test-ui-core.py`: the frame loads without errors, the engine starts, every
 (i) has a topic and every Help link a target, the examples, the launch

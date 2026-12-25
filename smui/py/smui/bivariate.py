@@ -43,7 +43,7 @@ from scipy import stats
 
 from . import data, models
 from .registry import api
-from .util import code_head, col, one_line
+from .util import alike, code_head, col, density_unit, one_line, plain_spline, shown, smoothing_spline, source_of, unit_of
 from .util import table as rtable
 
 J = json.dumps
@@ -71,7 +71,9 @@ def _head(table_name, where=None, imports=(), table=None, rows=None):
     report does not use: excluded, or filtered out)."""
     lines = [code_head(table_name, list(imports))]
     for w in where or []:
-        lines.append(f'df = df[df[{J(w["column"])}] == {J(w["value"])}]   # only the rows where {w["column"]} is {one_line(_lvtext(w["value"]))}')
+        shows = shown(table, w['column'], stat=False)   # (a date or a time as its cells show it)
+        text = shows(float(w['value'])) if shows else _lvtext(w['value'])
+        lines.append(f'df = df[df[{J(w["column"])}] == {J(w["value"])}]   # only the rows where {one_line(w["column"])} is {one_line(text)}')
     if table is not None:
         lines += _rows_drop(table, rows, where)
     return lines
@@ -160,11 +162,12 @@ def _tab(cols, rows, **extra):
 
 
 class _XY:
-    """Continuous Y and X with the rows' weights and frequencies."""
+    """Continuous Y and X with the rows' weights and frequencies; unit: what
+    the fits divide X by (a date is counted in days, util.unit_of)."""
 
-    def __init__(self, y, x, w, f, rows, weight, freq):
+    def __init__(self, y, x, w, f, rows, weight, freq, unit=1):
         self.y, self.x, self.w, self.f, self.rows = y, x, w, f, rows
-        self.weight, self.freq = weight, freq
+        self.weight, self.freq, self.unit = weight, freq, unit
         self.wf = w * f
         self.n = len(y)
         self.N = float(np.sum(f))
@@ -186,16 +189,43 @@ def _xy(table, y, x, rows=None, weight=None, freq=None):
     yv = df[y].to_numpy(float)
     xv = df[x].to_numpy(float)
     ok = np.isfinite(yv) & np.isfinite(xv)
-    return _XY(yv[ok], xv[ok], w[ok], f[ok], df.index.to_numpy()[ok], weight, freq)
+    return _XY(yv[ok], xv[ok], w[ok], f[ok], df.index.to_numpy()[ok], weight, freq, unit_of(table, x))
+
+
+def _off(v, sds=1e4):
+    """What a fit takes off its regressor v: the mean of one so far from zero
+    beside its spread (dates and times within a day) that a line's band would
+    lose its digits, else 0."""
+    m = float(np.mean(v))
+    return m if abs(m) > sds * float(np.std(v)) > 0 else 0.0
+
+
+def _x_code(expr, unit=1, off=0.0, factor=False):
+    """X as the fits take it, in the shown code: expr, in days for a date, and
+    from off (in that unit) where the fit takes it off; factor: to be
+    multiplied, so in parentheses where it needs them."""
+    s = (expr if unit == 1 else f'{expr} / {unit}') + (f' - {off!r}' if off else '')
+    return f'({s})' if factor and off else s
+
+
+def _at_zero(off, p=2):
+    """The matrix that puts the intercept of a fit on X - off, with p
+    parameters (Intercept, slope, ...), back at X = 0; None without off."""
+    if not off:
+        return None
+    T = np.eye(p)
+    T[0, 1] = -off
+    return T
+
+
+OFF_NOTE = '   # about X\'s mean, for X lies far from zero: the report has the Intercept at X = 0, Intercept - mean * slope'
 
 
 def _fit_wls(X, yv, xy):
     """Least squares with the page's weights, the residual df from Freq."""
     import statsmodels.api as sm
     mod = sm.WLS(yv, X, weights=xy.wf) if xy.weighted else sm.OLS(yv, X)
-    if xy.freq:
-        mod.df_resid = float(xy.N - np.linalg.matrix_rank(np.asarray(X, float)))
-    return mod.fit()
+    return models.sized(mod, xy.N if xy.freq else None).fit()
 
 
 def _fit_design(d, f):
@@ -205,9 +235,7 @@ def _fit_design(d, f):
         mod = smf.wls(d.formula, data=d.df, weights=d.weights)
     else:
         mod = smf.ols(d.formula, data=d.df)
-    if f is not None:
-        mod.df_resid = float(np.sum(f) - np.linalg.matrix_rank(mod.exog))
-    res = mod.fit()
+    res = models.sized(mod, None if f is None else float(np.sum(f))).fit()
     models.attach_terms(d, res)
     return res
 
@@ -273,10 +301,14 @@ def _all_linear(res, d, table, where, weight, freq, alpha):
             'lo_indiv': pred - t * si, 'hi_indiv': pred + t * si}
 
 
-def _line_formula(a, b, x):
-    """a + b x as formula text."""
+def _line_formula(a, b, x, unit=1):
+    """a + b x as formula text (a date in days)."""
     from .util import formula_num, formula_ref
-    return f'{formula_num(a)} + {formula_num(b)} * {formula_ref(x)}'
+    return f'{formula_num(a)} + {formula_num(b)} * {_x_text(formula_ref(x), unit)}'
+
+
+def _x_text(ref, unit):
+    return ref if unit == 1 else f'({ref} / {unit})'
 
 
 def _summary_of_fit(res, yv, wf, count):
@@ -294,8 +326,9 @@ def _summary_of_fit(res, yv, wf, count):
     return _tab([col('stat', '', 'text'), col('value', '')], rows)
 
 
-def _estimates(res, names, alpha, stat='t'):
-    """Parameter Estimates from any statsmodels result with params, bse."""
+def _estimates(res, names, alpha, stat='t', T=None):
+    """Parameter Estimates from any statsmodels result with params, bse; T:
+    the matrix that takes its parameters to the report's (_at_zero)."""
     ci = np.asarray(res.conf_int(alpha))
     lv = f'{100 * (1 - alpha):g}%'
     rows = []
@@ -303,6 +336,13 @@ def _estimates(res, names, alpha, stat='t'):
         rows.append({'term': nm, 'estimate': float(np.asarray(res.params)[j]), 'se': float(np.asarray(res.bse)[j]),
                      't': float(np.asarray(res.tvalues)[j]), 'p': float(np.asarray(res.pvalues)[j]),
                      'lower': float(ci[j, 0]), 'upper': float(ci[j, 1])})
+    if T is not None:
+        b, V = T @ np.asarray(res.params, float), T @ np.asarray(res.cov_params(), float) @ T.T
+        law = stats.norm if stat == 'z' else stats.t(float(res.df_resid))
+        for j, r in enumerate(rows):
+            se = math.sqrt(V[j, j])
+            t, half = b[j] / se if se > 0 else float('nan'), float(law.ppf(1 - alpha / 2)) * se
+            r.update({'estimate': float(b[j]), 'se': se, 't': float(t), 'p': float(2 * law.sf(abs(t))), 'lower': float(b[j] - half), 'upper': float(b[j] + half)})
     lab = 'z Ratio' if stat == 'z' else 't Ratio'
     pl = 'Prob>|z|' if stat == 'z' else 'Prob>|t|'
     return _tab([col('term', 'Term', 'text'), col('estimate', 'Estimate'), col('se', 'Std Error'), col('t', lab), col('p', pl, 'p'),
@@ -488,11 +528,18 @@ def _falls_to(fun, target, start, scale, low=-math.inf):
     return float('nan')
 
 
+def nct_cdf(t, df, lam):
+    """stats.nct.cdf(t, df, λ), and the 0 or 1 for which scipy gives nan where
+    λ lies far on the other side of zero from t."""
+    p = float(stats.nct.cdf(t, df, lam))
+    return p if p == p else float(lam < t)
+
+
 def nct_interval(t, df, alpha):
     """The 1 − alpha interval of the noncentrality λ of a t statistic on df
     degrees of freedom: stats.nct.cdf(t, df, λ) is 1 − alpha/2 at the lower
     limit and alpha/2 at the upper."""
-    cdf = lambda lam: float(stats.nct.cdf(t, df, lam))
+    cdf = lambda lam: nct_cdf(t, df, lam)
     s = 2 * math.sqrt(1 + t * t / (2 * df))
     return _falls_to(cdf, 1 - alpha / 2, t, s), _falls_to(cdf, alpha / 2, t, s)
 
@@ -743,10 +790,10 @@ def bivariate_bf(table, y, x, kappa=1.0, rows=None, weight=None, freq=None, alph
 def _poly_labels(d, x):
     lab = {}
     a = d.alias[x]
-    m = d.means.get(a)
+    m = d.value_text(a, d.means.get(a))
     for i, e in enumerate(d.effects):
         for c in e.get('terms', []):
-            lab[c] = x if i == 0 else f'({x}-{m:.6g})^{i + 1}'
+            lab[c] = x if i == 0 else f'({x}-{m})^{i + 1}'
     return lab
 
 
@@ -759,7 +806,7 @@ def fit_poly(table, y, x, degree=1, rows=None, weight=None, freq=None, alpha=0.0
     if y == x:
         return {'error': 'Y and X are the same column'}
     degree = int(max(1, min(6, int(degree))))
-    d = models.build(table, y, [[x] * k for k in range(1, degree + 1)], rows, weight, freq, center=True)
+    d = models.center_main_effects(models.build(table, y, [[x] * k for k in range(1, degree + 1)], rows, weight, freq, center=True), 1e4)
     n = len(d.df)
     if n < degree + 2:
         return {'error': f'{n} rows with both values: too few for degree {degree}'}
@@ -798,16 +845,19 @@ def fit_poly(table, y, x, degree=1, rows=None, weight=None, freq=None, alpha=0.0
         c.append(f'mod = smf.wls({J(formula)}, d, weights={we})')
     else:
         c.append(f'mod = smf.ols({J(formula)}, d)')
+    own = models.sized_code(res.model.exog)
+    c += own
     if freq:
         c.append(f'mod.df_resid = d[{J(freq)}].sum() - {degree + 1}   # Freq counts rows; statsmodels counts rows once')
-    c += ['res = mod.fit()', 'print(res.summary())',
+    c += ['res = mod.fit()', 'print(res.summary())', *models.centred_code(d),
           f'print(res.get_prediction(pd.DataFrame({{{J(x)}: np.linspace(d[{J(x)}].min(), d[{J(x)}].max(), 5)}})).summary_frame(alpha={alpha}))   # confidence curves']
     out['code'] = '\n'.join(c)
     # the fragment for the graph's code: the fit to the rows s, its curve and bands
     we = _wexpr(weight, freq, 's')
     p = [f'mod = smf.wls({J(formula)}, s, weights={we})' if we else f'mod = smf.ols({J(formula)}, s)']
+    p += own
     if freq:
-        p.append(f'mod.df_resid = s[{J(freq)}].sum() - np.linalg.matrix_rank(mod.exog)   # Freq counts rows')
+        p.append(f'mod.df_resid = s[{J(freq)}].sum() - {"mod.rank" if own else "np.linalg.matrix_rank(mod.exog)"}   # Freq counts rows')
     p += ['res = mod.fit()', f'gx = np.linspace(s[{J(x)}].min(), s[{J(x)}].max(), 160)',
           f'band = res.get_prediction(pd.DataFrame({{{J(x)}: gx}})).summary_frame(alpha={alpha!r})',
           'fy, lo_fit, hi_fit, lo_ind, hi_ind = (band[k].to_numpy() for k in ("mean", "mean_ci_lower", "mean_ci_upper", "obs_ci_lower", "obs_ci_upper"))']
@@ -872,7 +922,7 @@ _TRANSFORMS = {
     'sqrt': ('Sqrt({})', np.sqrt, lambda v: np.where(v >= 0, v * v, np.nan), lambda v: v >= 0),
     'square': ('{}^2', np.square, lambda v: np.sqrt(np.where(v >= 0, v, np.nan)), lambda v: v >= 0),
     'reciprocal': ('1/{}', lambda v: 1 / v, lambda v: 1 / v, lambda v: v != 0),
-    'exp': ('Exp({})', np.exp, lambda v: np.log(np.where(v > 0, v, np.nan)), lambda v: np.isfinite(np.exp(np.clip(v, -700, 700)))),
+    'exp': ('Exp({})', np.exp, lambda v: np.log(np.where(v > 0, v, np.nan)), lambda v: v <= 709),
 }
 # X is only transformed forward: a square takes any X (the domain above is
 # Y's, whose fit is taken back by the square root)
@@ -881,7 +931,7 @@ _TR_TITLE = {'log': 'Log', 'sqrt': 'Sqrt', 'square': 'Square', 'reciprocal': 'Re
 _TR_CODE = {'none': '{}', 'log': 'np.log({})', 'sqrt': 'np.sqrt({})', 'square': '{}**2', 'reciprocal': '1/{}', 'exp': 'np.exp({})'}
 # the domains (Y's, and X's where it differs) and the way back to Y's scale, as code
 _TR_DOMAIN = {'none': 'np.isfinite({0})', 'log': '({0} > 0)', 'sqrt': '({0} >= 0)', 'square': '({0} >= 0)', 'reciprocal': '({0} != 0)',
-              'exp': 'np.isfinite(np.exp(np.clip({0}, -700, 700)))'}
+              'exp': '({0} <= 709)'}
 _TR_INVERSE = {'none': '{0}', 'log': 'np.exp({0})', 'sqrt': 'np.where({0} >= 0, {0} * {0}, np.nan)', 'square': 'np.sqrt(np.where({0} >= 0, {0}, np.nan))',
                'reciprocal': '1 / {0}', 'exp': 'np.log(np.where({0} > 0, {0}, np.nan))'}
 
@@ -891,22 +941,22 @@ _TR_FX = {'none': '{}', 'log': 'Log({})', 'sqrt': 'Sqrt({})', 'square': '{}^2', 
 _TR_FY = {'none': '{}', 'log': 'Exp({})', 'sqrt': 'If({0} >= 0, ({0})^2, .)', 'square': 'Sqrt({})', 'reciprocal': '1 / ({})', 'exp': 'Log({})'}
 
 
-def _special_formula(x, ytr, xtr, coef, mx):
+def _special_formula(x, ytr, xtr, coef, mx, unit=1):
     """Fit Special's prediction as formula text: the polynomial (its powers
     centred at mx) in the transformed X, taken back to Y's scale."""
     from .util import formula_num, formula_ref
-    xt = _TR_FX[xtr].format(formula_ref(x))
+    xt = _TR_FX[xtr].format(_x_text(formula_ref(x), unit))
     lin = f'{formula_num(coef[0])} + {formula_num(coef[1])} * {xt}'
     for k in range(2, len(coef)):
         lin += f' + {formula_num(coef[k])} * {models._shifted(xt, mx)}^{k}'
     return _TR_FY[ytr].format(lin)
 
 
-def _special_plot(y, x, ytr, xtr, degree, intercept, slope, weight, freq, alpha):
+def _special_plot(y, x, ytr, xtr, degree, intercept, slope, weight, freq, alpha, unit=1, off=0.0, own=()):
     """Fit Special's fragment: the transformed fit to the rows s in the
     transformations' domain, its curve and bands on the original scale."""
     dx = 'np.isfinite({0})' if xtr == 'square' else _TR_DOMAIN[xtr]
-    tx = lambda v: _TR_CODE[xtr].format(v)
+    tx = lambda v: _TR_CODE[xtr].format(v if unit == 1 else f'({v} / {unit})' if xtr != 'none' else f'{v} / {unit}')
     back = lambda v: _TR_INVERSE[ytr].format(f'({v})' if ' ' in v else v)   # an expression in parentheses
     we = _wexpr(weight, freq, 's')
     p = [f'yv, xv = s[{J(y)}].to_numpy(), s[{J(x)}].to_numpy()',
@@ -932,14 +982,16 @@ def _special_plot(y, x, ytr, xtr, degree, intercept, slope, weight, freq, alpha)
         pred = [f'pred = {back("a + b * xt")}']
     else:
         powers = lambda v: ''.join(f', ({v} - mx) ** {k}' for k in range(2, degree + 1))
-        if degree > 1:
-            p.append('mx = np.average(xt, weights=w)   # the powers are centred at the mean')
-        p.append(f'X = sm.add_constant(np.column_stack([xt{powers("xt")}]), has_constant="add")')
+        first = lambda v: f'{v} - mx' if off else v
+        if degree > 1 or off:
+            p.append(f'mx = np.average(xt, weights=w)   # {"the powers are" if degree > 1 else "x is"} centred at the mean')
+        p.append(f'X = sm.add_constant(np.column_stack([{first("xt")}{powers("xt")}]), has_constant="add")')
         p.append(f'mod = sm.{"WLS" if we else "OLS"}(yt, X{", weights=w" if we else ""})')
+        p += own
         if freq:
-            p.append(f'mod.df_resid = s[{J(freq)}].sum() - np.linalg.matrix_rank(X)   # Freq counts rows')
+            p.append(f'mod.df_resid = s[{J(freq)}].sum() - {"mod.rank" if own else "np.linalg.matrix_rank(X)"}   # Freq counts rows')
         p.append('res = mod.fit()')
-        p.append(f'band = res.get_prediction(sm.add_constant(np.column_stack([gt{powers("gt")}]), has_constant="add")).summary_frame(alpha={alpha!r})')
+        p.append(f'band = res.get_prediction(sm.add_constant(np.column_stack([{first("gt")}{powers("gt")}]), has_constant="add")).summary_frame(alpha={alpha!r})')
         p.append(f'fy, lo_fit, hi_fit, lo_ind, hi_ind = ({back("band[k].to_numpy()")} for k in ("mean", "mean_ci_lower", "mean_ci_upper", "obs_ci_lower", "obs_ci_upper"))'
                  + ('   # back on the original scale' if ytr != 'none' else ''))
         if ytr == 'reciprocal':
@@ -960,12 +1012,13 @@ def fit_special(table, y, x, ytr='none', xtr='none', degree=1, intercept=None, s
     if ytr not in _TRANSFORMS or xtr not in _TRANSFORMS:
         return {'error': 'unknown transformation'}
     xy = _xy(table, y, x, rows, weight, freq)
-    ok = _TRANSFORMS[ytr][3](xy.y) & _X_DOMAIN.get(xtr, _TRANSFORMS[xtr][3])(xy.x)
+    ok = _TRANSFORMS[ytr][3](xy.y) & _X_DOMAIN.get(xtr, _TRANSFORMS[xtr][3])(xy.x / xy.unit)
     dropped = int(np.sum(~ok))
     yv, xv, wf, f, rws = xy.y[ok], xy.x[ok], xy.wf[ok], xy.f[ok], xy.rows[ok]
-    sub = _XY(yv, xv, xy.w[ok], f, rws, weight, freq)
+    unit = xy.unit
+    sub = _XY(yv, xv, xy.w[ok], f, rws, weight, freq, unit)
     yt = _TRANSFORMS[ytr][1](yv)
-    xt = _TRANSFORMS[xtr][1](xv)
+    xt = _TRANSFORMS[xtr][1](xv / unit)
     degree = int(max(1, min(5, int(degree))))
     if intercept is not None or slope is not None:
         degree = 1
@@ -975,8 +1028,10 @@ def fit_special(table, y, x, ytr='none', xtr='none', degree=1, intercept=None, s
     ylab = _TRANSFORMS[ytr][0].format(y)
     xlab = _TRANSFORMS[xtr][0].format(x)
     mx = float(np.average(xt, weights=wf))
-    cols = [xt] + [(xt - mx) ** k for k in range(2, degree + 1)]
-    names = [xlab] + [f'({xlab}-{mx:.6g})^{k}' for k in range(2, degree + 1)]
+    off = mx if _off(xt) and intercept is None and slope is None else 0.0
+    cols = [xt - off] + [(xt - mx) ** k for k in range(2, degree + 1)]
+    at = shown(table, x) if xtr == 'none' else None
+    names = [xlab] + [f'({xlab}-{at(mx * unit) if at else f"{mx:.6g}"})^{k}' for k in range(2, degree + 1)]
     notes = []
     if dropped:
         notes.append(f'{dropped} rows outside the domain of the transformations are left out.')
@@ -1000,7 +1055,8 @@ def fit_special(table, y, x, ytr='none', xtr='none', degree=1, intercept=None, s
         X = sm.add_constant(np.column_stack(cols), has_constant='add')
         res = _fit_wls(X, yt, sub)
         pred_t = np.asarray(res.fittedvalues)
-        terms = [{'term': nm, 'estimate': float(b)} for nm, b in zip(['Intercept'] + names, res.params)]
+        T = _at_zero(off, len(names) + 1)
+        terms = [{'term': nm, 'estimate': float(b)} for nm, b in zip(['Intercept'] + names, res.params if T is None else T @ res.params)]
     count = float(np.sum(f))
     sst_t = float(np.sum(wf * (yt - np.average(yt, weights=wf)) ** 2))
     sse_t = float(np.sum(wf * (yt - pred_t) ** 2))
@@ -1012,7 +1068,7 @@ def fit_special(table, y, x, ytr='none', xtr='none', degree=1, intercept=None, s
     if res is not None and not fixed:
         out['summary'] = _summary_of_fit(res, yt, wf, count if not weight else float(np.sum(wf)))
         out['anova'] = _anova(res)
-        out['estimates'] = _estimates(res, ['Intercept'] + names, alpha)
+        out['estimates'] = _estimates(res, ['Intercept'] + names, alpha, T=T)
     elif res is not None:
         df_r = float(res.df_resid)
         out['summary'] = _tab([col('stat', '', 'text'), col('value', '')], [
@@ -1040,10 +1096,10 @@ def fit_special(table, y, x, ytr='none', xtr='none', degree=1, intercept=None, s
         pred = pred_t
     # the curve on the original scale
     g = _grid(float(xv.min()), float(xv.max()), 200)
-    gt = _TRANSFORMS[xtr][1](g)
+    gt = _TRANSFORMS[xtr][1](g / unit)
     curve = {'x': g}
     if res is not None and not fixed:
-        Xg = sm.add_constant(np.column_stack([gt] + [(gt - mx) ** k for k in range(2, degree + 1)]), has_constant='add')
+        Xg = sm.add_constant(np.column_stack([gt - off] + [(gt - mx) ** k for k in range(2, degree + 1)]), has_constant='add')
         sf = res.get_prediction(Xg).summary_frame(alpha=alpha)
         a, b = sf['mean_ci_lower'].to_numpy(), sf['mean_ci_upper'].to_numpy()
         c_, d_ = sf['obs_ci_lower'].to_numpy(), sf['obs_ci_upper'].to_numpy()
@@ -1058,92 +1114,168 @@ def fit_special(table, y, x, ytr='none', xtr='none', degree=1, intercept=None, s
     out['curve'] = curve
     if want_rows:
         out['row_values'] = {'rows': rws, 'predicted': pred, 'residual': yv - pred}
-        ia, xa, ya = _all_x(table, y, x, where, _X_DOMAIN.get(xtr, _TRANSFORMS[xtr][3]))
+        domain = _X_DOMAIN.get(xtr, _TRANSFORMS[xtr][3])
+        ia, xa, ya = _all_x(table, y, x, where, lambda v: domain(v / unit))
         with np.errstate(all='ignore'):
-            xta = _TRANSFORMS[xtr][1](xa)
+            xta = _TRANSFORMS[xtr][1](xa / unit)
             if res is not None and not fixed:
                 coef = np.asarray(res.params, float)
-                pa_t = coef[0] + coef[1] * xta + sum(coef[k] * (xta - mx) ** k for k in range(2, degree + 1))
+                pa_t = coef[0] + coef[1] * (xta - off) + sum(coef[k] * (xta - mx) ** k for k in range(2, degree + 1))
+                coef = coef if T is None else T @ coef
             else:
                 coef = np.array([terms[0]['estimate'], terms[1]['estimate']])
                 pa_t = coef[0] + coef[1] * xta
             pa = inv(pa_t) if ytr != 'none' else pa_t
         out['all_rows'] = {'rows': ia, 'predicted': pa, 'residual': ya - pa}
-        out['formula'] = _fit_formula_parts(table, where, _special_formula(x, ytr, xtr, coef, mx))
+        out['formula'] = _fit_formula_parts(table, where, _special_formula(x, ytr, xtr, coef, mx, unit))
     c = _head(table_name, where, table=table, rows=rows)
     c.append(f'd = df[[{J(x)}, {J(y)}{", " + J(weight) if weight else ""}{", " + J(freq) if freq else ""}]].dropna()')
-    c.append(f'yt = {_TR_CODE[ytr].format("d[" + J(y) + "]")}; xt = {_TR_CODE[xtr].format("d[" + J(x) + "]")}')
+    c.append(f'yt = {_TR_CODE[ytr].format("d[" + J(y) + "]")}; xt = {_TR_CODE[xtr].format(_x_text("d[" + J(x) + "]", unit))}')
     we = _wexpr(weight, freq)
+    own = models.sized_code(res.model.exog) if res is not None and not fixed else []
     if intercept is not None and slope is None:
         c.append(f'res = sm.{"WLS" if we else "OLS"}(yt - {intercept!r}, xt{", weights=" + we if we else ""}).fit()   # the intercept held at {intercept!r}')
     elif slope is not None and intercept is None:
         c.append(f'res = sm.{"WLS" if we else "OLS"}(yt - {slope!r} * xt, np.ones(len(d)){", weights=" + we if we else ""}).fit()   # the slope held at {slope!r}')
     elif intercept is None:
         powers = ''.join(f', (xt - {mx:.10g})**{k}' for k in range(2, degree + 1))
-        c.append(f'X = sm.add_constant(np.column_stack([xt{powers}]))')
-        c.append(f'res = sm.{"WLS" if we else "OLS"}(yt, X{", weights=" + we if we else ""}).fit()')
+        c.append(f'X = sm.add_constant(np.column_stack([xt{f" - {off!r}" if off else ""}{powers}]))' + (OFF_NOTE if off else ''))
+        if own:
+            c += [f'mod = sm.{"WLS" if we else "OLS"}(yt, X{", weights=" + we if we else ""})', *own, 'res = mod.fit()']
+        else:
+            c.append(f'res = sm.{"WLS" if we else "OLS"}(yt, X{", weights=" + we if we else ""}).fit()')
     if freq and res is not None:
         c.insert(len(c) - 1, f'# Freq: set mod.df_resid = d[{J(freq)}].sum() - (number of parameters) before .fit() to count rows as JMP does')
     c.append('print(res.summary())' if res is not None else f'print(({_TR_CODE[ytr].format("d[" + J(y) + "]")} - ({intercept!r} + {slope!r} * xt))**2).sum())')
     out['code'] = '\n'.join(c)
-    out['plot'] = _special_plot(y, x, ytr, xtr, degree, intercept, slope, weight, freq, alpha)
+    out['plot'] = _special_plot(y, x, ytr, xtr, degree, intercept, slope, weight, freq, alpha, unit, off, own)
     return out
+
+
+def gcv_lambda(x, y, w, n):
+    """The λ whose smoothing spline of y on x (weights w, n observations) has
+    the least generalised cross-validation score, (RSS / n) / (1 - df / n)²,
+    ties of x and all: a search over log λ with x in units of its mean gap, so
+    that the units of x do not matter. (make_smoothing_spline's own, lam=None,
+    looks between 0 and the number of points, whatever those units are.) The
+    spline's second derivatives solve a system of five bands (Green and
+    Silverman 1994, 2.3); df is from the bands of its inverse (Hutchinson and
+    de Hoog 1985), every λ at once."""
+    ux, inv = np.unique(np.asarray(x, float), return_inverse=True)
+    new = np.append(True, np.diff(ux) > 1e-9 * (ux[-1] - ux[0]))   # (the same x, but for rounding)
+    ux, inv = ux[new], (np.cumsum(new) - 1)[inv]
+    if len(ux) > 2000:                                        # more points than the choice needs: neighbours together
+        inv = (np.arange(len(ux)) * 2000 // len(ux))[inv]
+    total = float(np.sum(w))
+    w = np.asarray(w, float) * n / total
+    W = np.bincount(inv, w)
+    gap = (ux[-1] - ux[0]) / (len(W) - 1)
+    t, m = np.bincount(inv, w * (x - ux[0])) / W / gap, np.bincount(inv, w * y) / W
+    within = float(np.sum(w * (y - m[inv]) ** 2))
+    h, v = np.diff(t), 1 / W
+    q0, q1, q2 = 1 / h[:-1], -1 / h[:-1] - 1 / h[1:], 1 / h[1:]         # the second differences, Q'm
+    z = q0 * m[:-2] + q1 * m[1:-1] + q2 * m[2:]
+    K = [q0 ** 2 * v[:-2] + q1 ** 2 * v[1:-1] + q2 ** 2 * v[2:],        # the bands of Q'W⁻¹Q and of R
+         np.append(q1[:-1] * q0[1:] * v[1:-2] + q2[:-1] * q1[1:] * v[2:-1], 0), np.append(q2[:-2] * q0[2:] * v[2:-2], [0, 0])]
+    R = [(h[:-1] + h[1:]) / 3, np.append(h[1:-1] / 6, 0)]
+    N = len(z)
+
+    def score(lam):
+        L, zero = len(lam), np.zeros(len(lam))
+        D, E, F, u = np.ones((N + 2, L)), np.zeros((N + 2, L)), np.zeros((N + 2, L)), np.zeros((N + 2, L))
+        for i in range(N):                                    # R + λK = LDL', the last two rows empty ones that stand before the first
+            d1, d2, e1, f1, f2 = D[i - 1], D[i - 2], E[i - 1], F[i - 1], F[i - 2]
+            D[i] = R[0][i] + lam * K[0][i] - d1 * e1 * e1 - d2 * f2 * f2
+            E[i] = (R[1][i] + lam * K[1][i] - d1 * e1 * f1) / D[i]
+            F[i] = lam * K[2][i] / D[i]
+            u[i] = z[i] - e1 * u[i - 1] - f2 * u[i - 2]
+        g, s0, s1, s2, tr = np.zeros((N + 2, L)), zero, zero, zero, zero
+        t0 = t1 = zero                                        # the inverse's diagonal at i + 1 and i + 2, s1 between them
+        for i in range(N - 1, -1, -1):
+            g[i] = u[i] / D[i] - E[i] * g[i + 1] - F[i] * g[i + 2]
+            s2 = -E[i] * s1 - F[i] * t1
+            b1 = -E[i] * t0 - F[i] * s1
+            s0 = 1 / D[i] - E[i] * b1 - F[i] * s2
+            tr = tr + s0 * K[0][i] + 2 * b1 * K[1][i] + 2 * s2 * K[2][i]
+            t1, t0, s1 = t0, s0, b1
+        r = np.zeros((N + 2, L))                              # y minus the spline, over λW⁻¹
+        r[:-2] += q0[:, None] * g[:N]; r[1:-1] += q1[:, None] * g[:N]; r[2:] += q2[:, None] * g[:N]
+        rss = within + np.sum((lam * r) ** 2 * v[:, None], axis=0)
+        return rss / n / ((n - len(W) + lam * tr) / n) ** 2
+    at = np.linspace(-6, 4 * np.log10(len(W)) + 2, 41)
+    for _ in range(4):                                        # the grid about its best point, finer each time
+        k = int(np.nanargmin(score(10.0 ** at)))
+        best = at[k]
+        at = np.linspace(at[max(k - 1, 0)], at[min(k + 1, 40)], 41)
+    return float(10.0 ** best * gap ** 3 * total / n)
 
 
 @api('bivariate.fit_spline')
 def fit_spline(table, y, x, lam=None, standardize=False, rows=None, weight=None, freq=None, want_rows=False, alpha=0.05, where=None, table_name='data'):
     """Fit Spline: the cubic smoothing spline that minimises
-    sum w (y - f(x))^2 + lambda * integral f''(x)^2 dx
-    (scipy.interpolate.make_smoothing_spline). Rows with the same X are
-    combined (their weighted mean, their weights summed), which leaves the
-    criterion unchanged. lam None chooses lambda by generalised
-    cross-validation."""
-    from scipy.interpolate import make_smoothing_spline
+    sum w (y - f(x))^2 + lambda * integral f''(x)^2 dx,
+    scipy.interpolate.make_smoothing_spline's; found by smoothing_spline, whose
+    rounding errors do not grow with the number of points (the code calls
+    scipy's where that gives the same). Rows with the same X are combined
+    (their weighted mean, their weights summed), which leaves the criterion
+    unchanged. lam None chooses lambda by generalised cross-validation
+    (gcv_lambda; 'lam_used' is the lambda of the fit). A date counts in days,
+    so that lambda is in cubic days."""
     xy = _xy(table, y, x, rows, weight, freq)
-    ux, inv = np.unique(xy.x, return_inverse=True)
+    ux = np.unique(xy.x)
     if len(ux) < 5:
         return {'error': 'a smoothing spline needs at least five distinct X values'}
-    W = np.bincount(inv, weights=xy.wf)
-    yb = np.bincount(inv, weights=xy.wf * xy.y) / W
-    mx, sx = 0.0, 1.0
+    unit = xy.unit
+    mx, sx = 0.0, float(unit)
     if standardize:
         mx = float(np.average(xy.x, weights=xy.wf))
         sx = float(np.sqrt(np.sum(xy.wf * (xy.x - mx) ** 2) / (np.sum(xy.wf) - 1)))
         if not sx > 0:
-            sx = 1.0
-    xs = (ux - mx) / sx
-    spl = make_smoothing_spline(xs, yb, w=W, lam=None if lam is None else float(lam))
-    pred = spl(xs[inv])
+            sx = float(unit)
+    zx = (xy.x - mx) / sx
+    lam_used = gcv_lambda(zx, xy.y, xy.wf, xy.N) if lam is None else float(lam)
+    spl = smoothing_spline(zx, xy.y, xy.wf, lam_used)
+    pred = spl(zx)
+    plain = plain_spline(zx, xy.y, xy.wf, lam_used, zx, pred, 1e-7)
     sse = float(np.sum(xy.wf * (xy.y - pred) ** 2))
     sst = float(np.sum(xy.wf * (xy.y - np.average(xy.y, weights=xy.wf)) ** 2))
     g = _grid(float(ux[0]), float(ux[-1]), int(min(600, max(200, len(ux)))))
-    out = {'kind': 'spline', 'lam': lam, 'standardize': bool(standardize), 'n': xy.N, 'rsquare': 1 - sse / sst if sst > 0 else None, 'sse': sse,
+    out = {'kind': 'spline', 'lam': lam, 'lam_used': lam_used, 'standardize': bool(standardize), 'n': xy.N, 'rsquare': 1 - sse / sst if sst > 0 else None, 'sse': sse,
            'curve': {'x': g, 'fit': spl((g - mx) / sx)}}
     if want_rows:
         out['row_values'] = {'rows': xy.rows, 'predicted': pred, 'residual': xy.y - pred}
         ia, xa, ya = _all_x(table, y, x, where)
         pa = spl((xa - mx) / sx)
         out['all_rows'] = {'rows': ia, 'predicted': pa, 'residual': ya - pa}
-    c = _head(table_name, where, ['from scipy.interpolate import make_smoothing_spline'], table=table, rows=rows)
+    imports = ['from scipy.interpolate import make_smoothing_spline'] if plain else []
+    c = _head(table_name, where, imports, table=table, rows=rows)
     c.append(f'd = df[[{J(x)}, {J(y)}{", " + J(weight) if weight else ""}{", " + J(freq) if freq else ""}]].dropna()')
     we = _wexpr(weight, freq)
     c.append(f'd = d.assign(_w={we if we else "1.0"})')
-    c.append(f'g = d.groupby({J(x)}).apply(lambda s: pd.Series({{"y": np.average(s[{J(y)}], weights=s["_w"]), "w": s["_w"].sum()}}))   # rows with the same X combined')
-    xs = f'(g.index - {mx!r}) / {sx!r}' if standardize else 'g.index'
-    c.append(f'spl = make_smoothing_spline({xs}, g["y"], w=g["w"], lam={lam!r})')
-    c.append(f'print(spl(({xs})[:5]))')
+    if plain:
+        c.append(f'g = d.groupby({J(x)}).apply(lambda s: pd.Series({{"y": np.average(s[{J(y)}], weights=s["_w"]), "w": s["_w"].sum()}}))   # rows with the same X combined')
+    xs = f'(g.index - {mx!r}) / {sx!r}' if standardize else _x_code('g.index', unit)
+    xd = xs.replace('g.index', f'd[{J(x)}]')
+    if lam is None or not plain:
+        c += ['', '', source_of(*([gcv_lambda] if lam is None else []), *([] if plain else [smoothing_spline])), '', '']
+    if lam is None:
+        c.append(f'lam = gcv_lambda({xd}, d[{J(y)}], d["_w"], {"d[" + J(freq) + "].sum()" if freq else "len(d)"})   # by generalised cross-validation')
+    lt = 'lam' if lam is None else repr(lam)
+    c.append(f'spl = make_smoothing_spline({xs}, g["y"], w=g["w"], lam={lt})' if plain else f'spl = smoothing_spline({xd}, d[{J(y)}], d["_w"], lam={lt})')
+    c.append(f'print(spl(({xs})[:5]))' if plain else f'print(spl(np.unique({xd})[:5]))')
     out['code'] = '\n'.join(c)
     ws = _wexpr(weight, freq, 's')
-    p = [f'sw = {ws}' if ws else 'sw = pd.Series(1.0, index=s.index)',
-         f'W = sw.groupby(s[{J(x)}]).sum(); yb = (sw * s[{J(y)}]).groupby(s[{J(x)}]).sum() / W   # the rows with the same X combined',
-         'ux = W.index.to_numpy()']
+    p = [f'sw = {ws}' if ws else 'sw = pd.Series(1.0, index=s.index)']
+    p += [f'W = sw.groupby(s[{J(x)}]).sum(); yb = (sw * s[{J(y)}]).groupby(s[{J(x)}]).sum() / W   # the rows with the same X combined',
+          'ux = W.index.to_numpy()'] if plain else [f'ux = np.unique(s[{J(x)}])']
     if standardize:
         p += [f'mx = np.average(s[{J(x)}], weights=sw); sx = np.sqrt(np.sum(sw * (s[{J(x)}] - mx) ** 2) / (sw.sum() - 1)) or 1.0   # Standardize X']
     else:
-        p += ['mx, sx = 0.0, 1.0']
-    p += [f'spl = make_smoothing_spline((ux - mx) / sx, yb.to_numpy(), w=W.to_numpy(), lam={lam!r})   # lam None: by generalised cross-validation',
+        p += [f'mx, sx = 0.0, {float(unit)!r}' + ('' if unit == 1 else '   # in days')]
+    call = 'make_smoothing_spline((ux - mx) / sx, yb.to_numpy(), w=W.to_numpy(), ' if plain else f'smoothing_spline((s[{J(x)}] - mx) / sx, s[{J(y)}], sw, '
+    p += [f'spl = {call}lam={lam_used!r})' + ('   # λ by generalised cross-validation' if lam is None else ''),
           'gx = np.linspace(ux[0], ux[-1], int(min(600, max(200, len(ux)))))', 'fy = spl((gx - mx) / sx)']
-    out['plot'] = {'imports': ['from scipy.interpolate import make_smoothing_spline'], 'fit': p, 'pred': [f'pred = spl((s[{J(x)}].to_numpy() - mx) / sx)']}
+    out['plot'] = {'imports': imports, 'defs': [] if plain else [source_of(smoothing_spline)], 'fit': p, 'pred': [f'pred = spl((s[{J(x)}].to_numpy() - mx) / sx)']}
     return out
 
 
@@ -1236,6 +1368,12 @@ def fit_each(table, y, x, rows=None, weight=None, freq=None, want_rows=False, al
     return out
 
 
+# RLM's search as it comes stops when the sum of the rows' losses, in units of 1 / the response, moves by less than
+# 1e-8: at once for a response of millions, or a small one with the bisquare. The weights have no unit.
+ROBUST_FIT = {'conv': 'weights', 'maxiter': 200}
+ROBUST_CODE = 'conv="weights", maxiter=200'
+
+
 @api('bivariate.fit_robust')
 def fit_robust(table, y, x, method='huber', rows=None, weight=None, freq=None, alpha=0.05, want_rows=False, where=None, table_name='data'):
     """Robust ▸ Fit Robust: an M-estimated line (statsmodels RLM) with
@@ -1250,30 +1388,35 @@ def fit_robust(table, y, x, method='huber', rows=None, weight=None, freq=None, a
     if weight:
         notes.append('statsmodels\' RLM takes no weights: Weight is not used here.')
     norm = sm.robust.norms.TukeyBiweight() if method == 'bisquare' else sm.robust.norms.HuberT()
-    X = sm.add_constant(xv, has_constant='add')
-    res = sm.RLM(yv, X, M=norm).fit()
-    b = np.asarray(res.params, float)
+    unit = xy.unit
+    off = _off(xv / unit)
+    T = _at_zero(off)
+    X = sm.add_constant(xv / unit - off, has_constant='add')
+    res = sm.RLM(yv, X, M=norm).fit(**ROBUST_FIT)
+    b = np.asarray(res.params, float) if T is None else T @ np.asarray(res.params, float)
+    line = lambda v: res.params[0] + res.params[1] * (v / unit - off)
     g = np.array([float(xv.min()), float(xv.max())])
-    out = {'kind': 'robust', 'method': method, 'n': float(len(yv)), 'estimates': _estimates(res, ['Intercept', x], alpha, stat='z'),
+    out = {'kind': 'robust', 'method': method, 'n': float(len(yv)), 'estimates': _estimates(res, ['Intercept', x], alpha, stat='z', T=T),
            'terms': [{'term': 'Intercept', 'estimate': float(b[0])}, {'term': x, 'estimate': float(b[1])}],
            'scale': float(res.scale), 'iterations': int(res.fit_history['iteration']) if hasattr(res, 'fit_history') else None,
            'norm': 'Huber (t = 1.345)' if method != 'bisquare' else 'Tukey bisquare (c = 4.685)',
-           'notes': notes, 'curve': {'x': g, 'fit': b[0] + b[1] * g}}
+           'notes': notes, 'curve': {'x': g, 'fit': line(g)}}
     if want_rows:
-        pr = b[0] + b[1] * xy.x
+        pr = line(xy.x)
         out['row_values'] = {'rows': xy.rows, 'predicted': pr, 'residual': xy.y - pr, 'weights': _unexpand(np.asarray(res.weights, float), reps)}
         ia, xa, ya = _all_x(table, y, x, where)
-        out['all_rows'] = {'rows': ia, 'predicted': b[0] + b[1] * xa, 'residual': ya - (b[0] + b[1] * xa)}
-        out['formula'] = _fit_formula_parts(table, where, _line_formula(b[0], b[1], x))
+        out['all_rows'] = {'rows': ia, 'predicted': line(xa), 'residual': ya - line(xa)}
+        out['formula'] = _fit_formula_parts(table, where, _line_formula(b[0], b[1], x, unit))
     c = _head(table_name, where, table=table, rows=rows)
     c.append(f'd = df[[{J(x)}, {J(y)}]].dropna()')
-    c.append(f'res = sm.RLM(d[{J(y)}], sm.add_constant(d[{J(x)}]), M=sm.robust.norms.{"TukeyBiweight" if method == "bisquare" else "HuberT"}()).fit()')
+    xc = lambda s, factor=False: _x_code(s, unit, off, factor)
+    c.append(f'res = sm.RLM(d[{J(y)}], sm.add_constant({xc("d[" + J(x) + "]")}), M=sm.robust.norms.{"TukeyBiweight" if method == "bisquare" else "HuberT"}()).fit({ROBUST_CODE})' + (OFF_NOTE if off else ''))
     c.append('print(res.summary())')
     out['code'] = '\n'.join(c)
     p = [f'r = s.loc[s.index.repeat(s[{J(freq)}].round().astype(int))]   # Freq: each row counted that many times' if freq else 'r = s',
-         f'res = sm.RLM(r[{J(y)}].to_numpy(), sm.add_constant(r[{J(x)}].to_numpy()), M=sm.robust.norms.{"TukeyBiweight" if method == "bisquare" else "HuberT"}()).fit()',
-         'a, b = res.params', f'gx = np.array([r[{J(x)}].min(), r[{J(x)}].max()]); fy = a + b * gx']
-    out['plot'] = {'imports': [], 'fit': p, 'pred': [f'pred = a + b * s[{J(x)}].to_numpy()']}
+         f'res = sm.RLM(r[{J(y)}].to_numpy(), sm.add_constant({xc("r[" + J(x) + "].to_numpy()")}), M=sm.robust.norms.{"TukeyBiweight" if method == "bisquare" else "HuberT"}()).fit({ROBUST_CODE})',
+         'a, b = res.params', f'gx = np.array([r[{J(x)}].min(), r[{J(x)}].max()]); fy = a + b * {xc("gx", True)}']
+    out['plot'] = {'imports': [], 'fit': p, 'pred': [f'pred = a + b * {xc("s[" + J(x) + "].to_numpy()", True)}']}
     return out
 
 
@@ -1295,17 +1438,20 @@ def fit_orthogonal(table, y, x, mode='univariate', ratio=None, rows=None, weight
     measured with the error variance ratio delta = var(Y error)/var(X
     error): Univariate Variances (delta = s_y²/s_x², the standardised
     principal component), Equal Variances (delta = 1), Fit X to Y (delta =
-    0) or a given ratio. Standard errors by the jackknife over the
-    observations (the delta of Univariate Variances re-estimated each
-    time)."""
+    0) or a given ratio; dates count in days, X and Y alike, in the ratio
+    too. Standard errors by the jackknife over the observations (the delta
+    of Univariate Variances re-estimated each time)."""
     xy = _xy(table, y, x, rows, weight, freq)
     if xy.n < 3:
         return {'error': 'too few rows'}
     w, wf, f = xy.w, xy.wf, xy.f
     N = xy.N
     W = wf.sum()
-    Sx, Sy = np.sum(wf * xy.x), np.sum(wf * xy.y)
-    Sxx, Syy, Sxy = np.sum(wf * xy.x ** 2), np.sum(wf * xy.y ** 2), np.sum(wf * xy.x * xy.y)
+    unit, uy = xy.unit, unit_of(table, y)
+    x0, y0 = float(np.mean(xy.x)) / unit, float(np.mean(xy.y)) / uy
+    xv, yv = xy.x / unit - x0, xy.y / uy - y0     # about the means: the sums of squares of numbers far from zero lose their digits
+    Sx, Sy = np.sum(wf * xv), np.sum(wf * yv)
+    Sxx, Syy, Sxy = np.sum(wf * xv ** 2), np.sum(wf * yv ** 2), np.sum(wf * xv * yv)
 
     def fit(W_, Sx_, Sy_, Sxx_, Syy_, Sxy_):
         mx_, my_ = Sx_ / W_, Sy_ / W_
@@ -1319,12 +1465,12 @@ def fit_orthogonal(table, y, x, mode='univariate', ratio=None, rows=None, weight
         else:
             dl = np.full_like(cxx, float(ratio if ratio is not None else 1.0))
         b_ = _deming(cxx, cyy, cxy, dl)
-        return b_, my_ - b_ * mx_, dl
+        return b_, my_ - b_ * (mx_ + x0), dl       # the intercept at X = 0, less the mean of Y
 
     b, a, dl = fit(np.array(W), np.array(Sx), np.array(Sy), np.array(Sxx), np.array(Syy), np.array(Sxy))
-    b, a, dl = float(b), float(a), float(dl)
+    b, a, dl = float(b), float(a) + y0, float(dl)
     # the jackknife: leave out one observation (one unit of a row's Freq)
-    bi, ai, _ = fit(W - w, Sx - w * xy.x, Sy - w * xy.y, Sxx - w * xy.x ** 2, Syy - w * xy.y ** 2, Sxy - w * xy.x * xy.y)
+    bi, ai, _ = fit(W - w, Sx - w * xv, Sy - w * yv, Sxx - w * xv ** 2, Syy - w * yv ** 2, Sxy - w * xv * yv)
     keep = np.isfinite(bi) & (f > 0)
     bm = np.sum(f[keep] * bi[keep]) / np.sum(f[keep])
     am = np.sum(f[keep] * ai[keep]) / np.sum(f[keep])
@@ -1332,28 +1478,35 @@ def fit_orthogonal(table, y, x, mode='univariate', ratio=None, rows=None, weight
     se_a = float(np.sqrt((N - 1) / N * np.sum(f[keep] * (ai[keep] - am) ** 2)))
     t = float(stats.t.ppf(1 - alpha / 2, N - 2))
     mx, my = Sx / W, Sy / W
-    sdx = math.sqrt((Sxx - Sx * mx) / W * N / (N - 1))
-    sdy = math.sqrt((Syy - Sy * my) / W * N / (N - 1))
+    sdx = unit * math.sqrt((Sxx - Sx * mx) / W * N / (N - 1))
+    sdy = uy * math.sqrt((Syy - Sy * my) / W * N / (N - 1))
     r = (Sxy - Sx * my) / math.sqrt((Sxx - Sx * mx) * (Syy - Sy * my))
     g = np.array([float(xy.x.min()), float(xy.x.max())])
+    line = uy * (float(my) + y0 + b * (g / unit - x0 - float(mx)))
+    a, b, se_a, se_b = a * uy, b * uy, se_a * uy, se_b * uy         # in Y's own numbers, the slope to X's unit
     out = {'kind': 'orth', 'mode': mode, 'ratio': dl, 'n': N, 'intercept': a, 'slope': b, 'se_intercept': se_a, 'se_slope': se_b,
            'lower': b - t * se_b, 'upper': b + t * se_b, 'lower_intercept': a - t * se_a, 'upper_intercept': a + t * se_a, 'alpha': alpha,
-           'means': [{'variable': x, 'mean': float(mx), 'sd': sdx}, {'variable': y, 'mean': float(my), 'sd': sdy}], 'r': float(r),
-           'terms': [{'term': 'Intercept', 'estimate': a}, {'term': x, 'estimate': b}], 'curve': {'x': g, 'fit': a + b * g}}
-    c = _head(table_name, where, table=table, rows=rows)
-    c.append(f'd = df[[{J(x)}, {J(y)}]].dropna(); sxx, syy, sxy = d[{J(x)}].var(), d[{J(y)}].var(), d[{J(x)}].cov(d[{J(y)}])')
-    c.append(f'delta = {"syy / sxx" if mode == "univariate" else repr(dl)}   # var(Y error) / var(X error)')
-    c.append('b = syy / sxy if delta == 0 else (syy - delta*sxx + np.sqrt((syy - delta*sxx)**2 + 4*delta*sxy**2)) / (2*sxy)')
-    c.append(f'print(d[{J(y)}].mean() - b * d[{J(x)}].mean(), b)   # intercept, slope; the standard errors are jackknifed')
-    out['code'] = '\n'.join(c)
-    ws = _wexpr(weight, freq, 's')
+           'means': [{'variable': x, 'mean': float((mx + x0) * unit), 'sd': sdx}, {'variable': y, 'mean': float((my + y0) * uy), 'sd': sdy}], 'r': float(r),
+           'terms': [{'term': 'Intercept', 'estimate': a}, {'term': x, 'estimate': b}], 'curve': {'x': g, 'fit': line}}
     delta = {'univariate': 'syy / sxx   # Univariate Variances', 'equal': '1.0   # Equal Variances', 'x_to_y': '0.0   # Fit X to Y'}.get(mode, f'{float(ratio if ratio is not None else 1.0)!r}   # the variance ratio given')
-    p = [f'sw = {ws}' if ws else 'sw = pd.Series(1.0, index=s.index)',
-         f'mx, my = np.average(s[{J(x)}], weights=sw), np.average(s[{J(y)}], weights=sw)',
-         f'sxx, syy, sxy = (sw * (s[{J(x)}] - mx) ** 2).sum(), (sw * (s[{J(y)}] - my) ** 2).sum(), (sw * (s[{J(x)}] - mx) * (s[{J(y)}] - my)).sum()',
-         f'delta = {delta}',
-         'b = syy / sxy if delta == 0 else (syy - delta * sxx + np.sqrt((syy - delta * sxx) ** 2 + 4 * delta * sxy ** 2)) / (2 * sxy)   # the Deming slope',
-         'a = my - b * mx', f'gx = np.array([s[{J(x)}].min(), s[{J(x)}].max()]); fy = a + b * gx']
+
+    def slope(s):
+        """The lines that work out the slope b and the means from the rows s."""
+        ws = _wexpr(weight, freq, s)
+        vx, vy = f'{s}[{J(x)}]' if unit == 1 else 'sx', f'{s}[{J(y)}]' if uy == 1 else 'sy'
+        return [f'sw = {ws}' if ws else f'sw = pd.Series(1.0, index={s}.index)',
+                *([] if unit == 1 else [f'sx = {s}[{J(x)}] / {unit}   # in days']), *([] if uy == 1 else [f'sy = {s}[{J(y)}] / {uy}   # in days']),
+                f'mx, my = np.average({vx}, weights=sw), np.average({vy}, weights=sw)',
+                f'sxx, syy, sxy = (sw * ({vx} - mx) ** 2).sum(), (sw * ({vy} - my) ** 2).sum(), (sw * ({vx} - mx) * ({vy} - my)).sum()',
+                f'delta = {delta}, var(Y error) / var(X error)',
+                'b = syy / sxy if delta == 0 else (syy - delta * sxx + np.sqrt((syy - delta * sxx) ** 2 + 4 * delta * sxy ** 2)) / (2 * sxy)   # the Deming slope']
+
+    back = '' if uy == 1 else f' * {uy}'
+    c = _head(table_name, where, table=table, rows=rows) + _frame_code([x, y, weight, freq], weight, freq) + slope('d')
+    c.append(f'print((my - b * mx){back}, b{back})   # intercept, slope; the standard errors are jackknifed')
+    out['code'] = '\n'.join(c)
+    fy = f'my + b * ({_x_code("gx", unit)} - mx)'
+    p = slope('s') + [f'gx = np.array([s[{J(x)}].min(), s[{J(x)}].max()]); fy = {fy if uy == 1 else f"({fy}){back}"}']
     out['plot'] = {'imports': [], 'fit': p, 'pred': []}
     return out
 
@@ -1479,27 +1632,41 @@ def fit_quantile(table, y, x, tau=0.5, rows=None, weight=None, freq=None, alpha=
     tau = float(min(0.99, max(0.01, tau)))
     yv, xv, reps = xy.expand()
     notes = ['statsmodels\' QuantReg takes no weights: Weight is not used here.'] if weight else []
-    X = sm.add_constant(xv, has_constant='add')
-    res = sm.QuantReg(yv, X).fit(q=tau)
+    unit = xy.unit
+    X = sm.add_constant(xv / unit, has_constant='add')
+    own = models.quantile_units(yv, X)
+    res = sm.QuantReg(yv, X).fit(q=tau) if own is None else models.QuantileFit(yv, X, own, tau)
     b = np.asarray(res.params, float)
+    line = lambda v: b[0] + b[1] * (v / unit)
     g = np.array([float(xv.min()), float(xv.max())])
     out = {'kind': 'quantile', 'tau': tau, 'n': float(len(yv)), 'estimates': _estimates(res, ['Intercept', x], alpha),
            'terms': [{'term': 'Intercept', 'estimate': float(b[0])}, {'term': x, 'estimate': float(b[1])}],
-           'prsquared': float(res.prsquared), 'notes': notes, 'curve': {'x': g, 'fit': b[0] + b[1] * g}}
+           'prsquared': float(res.prsquared), 'notes': notes, 'curve': {'x': g, 'fit': line(g)}}
     if want_rows:
-        pr = b[0] + b[1] * xy.x
+        pr = line(xy.x)
         out['row_values'] = {'rows': xy.rows, 'predicted': pr, 'residual': xy.y - pr}
         ia, xa, ya = _all_x(table, y, x, where)
-        out['all_rows'] = {'rows': ia, 'predicted': b[0] + b[1] * xa, 'residual': ya - (b[0] + b[1] * xa)}
-        out['formula'] = _fit_formula_parts(table, where, _line_formula(b[0], b[1], x))
+        out['all_rows'] = {'rows': ia, 'predicted': line(xa), 'residual': ya - line(xa)}
+        out['formula'] = _fit_formula_parts(table, where, _line_formula(b[0], b[1], x, unit))
+    xc = lambda s: _x_code(s, unit)
     c = _head(table_name, where, table=table, rows=rows)
     c.append(f'd = df[[{J(x)}, {J(y)}]].dropna()')
-    c.append(f'res = smf.quantreg({J(_q(y) + " ~ " + _q(x))}, d).fit(q={tau!r}); print(res.summary())')
+    if own is None:
+        c.append(f'res = smf.quantreg({J(_q(y) + " ~ " + _q(x))}, d).fit(q={tau!r}); print(res.summary())')
+    else:
+        c += ['from statsmodels.regression.quantile_regression import QuantReg', 'from types import SimpleNamespace',
+              f'y, X = d[{J(y)}], sm.add_constant({xc("d[[" + J(x) + "]]")})', *models.quantile_code(''),
+              f'res = quantile_fit({tau!r}); print(pd.DataFrame({{"Estimate": res.params, "Std Error": res.bse}}))']
     out['code'] = '\n'.join(c)
-    p = [f'r = s.loc[s.index.repeat(s[{J(freq)}].round().astype(int))]   # Freq: each row counted that many times' if freq else 'r = s',
-         f'a, b = sm.QuantReg(r[{J(y)}].to_numpy(), sm.add_constant(r[{J(x)}].to_numpy())).fit(q={tau!r}).params   # the {tau:g} quantile of {y} given {x}',
-         f'gx = np.array([r[{J(x)}].min(), r[{J(x)}].max()]); fy = a + b * gx']
-    out['plot'] = {'imports': [], 'fit': p, 'pred': [f'pred = a + b * s[{J(x)}].to_numpy()']}
+    p = [f'r = s.loc[s.index.repeat(s[{J(freq)}].round().astype(int))]   # Freq: each row counted that many times' if freq else 'r = s']
+    if own is None:
+        p.append(f'a, b = sm.QuantReg(r[{J(y)}].to_numpy(), sm.add_constant(r[{J(x)}].to_numpy())).fit(q={tau!r}).params   # the {tau:g} quantile of {y} given {x}')
+    else:
+        p += [f'xm, xs, ys = r[{J(x)}].mean(), r[{J(x)}].std(ddof=0), r[{J(y)}].std(ddof=0) / 100   # units of their own, for x far from zero or a response of such a size',
+              f'a, b = sm.QuantReg(r[{J(y)}].to_numpy() / ys, sm.add_constant((r[{J(x)}].to_numpy() - xm) / xs)).fit(q={tau!r}).params * ys   # the {tau:g} quantile of {y} given {x}']
+    at = (lambda s: s) if own is None else (lambda s: f'({s} - xm) / xs')
+    p.append(f'gx = np.array([r[{J(x)}].min(), r[{J(x)}].max()]); fy = a + b * {at("gx")}')
+    out['plot'] = {'imports': [], 'fit': p, 'pred': [f'pred = a + b * {at("s[" + J(x) + "].to_numpy()")}']}
     return out
 
 
@@ -1606,7 +1773,8 @@ def _level_names(table, col, levels, labels):
     if labels and len(labels) == len(all_levels):
         by = {_lvtext(v): str(t) for v, t in zip(all_levels, labels)}
         return [by.get(_lvtext(v), _lvtext(v)) for v in levels]
-    return [_lvtext(v) for v in levels]
+    show = shown(table, col, stat=False)
+    return [show(float(v)) if show else _lvtext(v) for v in levels]
 
 
 def _oneway_plot(G, out, plot, table, rows, where, table_name, alpha):
@@ -1729,7 +1897,7 @@ def _oneway_plot(G, out, plot, table, rows, where, table_name, alpha):
         else:
             ctl = circ.get('control')
             ci_ = next((i for i, v in enumerate(G.levels) if ctl is not None and _lvtext(v) == _lvtext(ctl)), 0)
-            c.append(f'smp = [e.loc[e[{J(x)}] == v, {J(y)}].to_numpy() for v in levels]; c0 = {ci_}   # Dunnett\'s: each level against the control {_lvtext(G.levels[ci_])}')
+            c.append(f'smp = [e.loc[e[{J(x)}] == v, {J(y)}].to_numpy() for v in levels]; c0 = {ci_}   # Dunnett\'s: each level against the control {one_line(_level_names(table, x, [G.levels[ci_]], None)[0])}')
             c.append('others = [i for i in range(len(levels)) if i != c0]')
             c.append(f'dn = stats.dunnett(*[smp[i] for i in others], control=smp[c0], rng=np.random.default_rng({SEED}))')
             c.append('mse = sum(((v - v.mean()) ** 2).sum() for v in smp) / (sum(len(v) for v in smp) - len(levels))')
@@ -1874,7 +2042,9 @@ def oneway_ttest(table, y, x, rows=None, weight=None, freq=None, alpha=0.05, whe
 
 
 NCP_T_CODE = '''def ncp(t, df, q):   # the noncentrality at which t is the q quantile of the noncentral t
-    return optimize.brentq(lambda lam: stats.nct.cdf(t, df, lam) - q, t - 10 - abs(t), t + 10 + abs(t))'''
+    s = np.sqrt(1 + t ** 2 / (2 * df))   # its standard error, about
+    cdf = lambda lam: np.nan_to_num(stats.nct.cdf(t, df, lam), nan=float(lam < t))   # (scipy has nan for a 0 or 1 on the other side of zero)
+    return optimize.brentq(lambda lam: cdf(lam) - q, t - 8 * s, t + 8 * s)'''
 
 
 def _two_levels(G):
@@ -2034,7 +2204,7 @@ def oneway_bf(table, y, x, r=JZS_R, rows=None, weight=None, freq=None, alpha=0.0
         return {'error': 'no variation within the levels'}
     t = float(db.mean - da.mean) / (sp * math.sqrt(1 / n1 + 1 / n2))
     ne = n1 * n2 / (n1 + n2)
-    lv = [_lvtext(v) for v in G.levels]
+    lv = _level_names(table, x, G.levels, None)
     rows_out = jzs_rows(t, ne, df, r, ['δ ≠ 0', f'δ > 0 ({lv[1]} higher)', f'δ < 0 ({lv[1]} lower)'])
     out = {'table': _bf_table(rows_out), 't': t, 'df': df, 'n1': n1, 'n2': n2, 'n_eff': ne, 'r': r, 'levels': G.levels,
            'notes': ['Weight is not used here, as in the t tests; Freq is.'] if weight else []}
@@ -2837,6 +3007,8 @@ def oneway_densities(table, y, x, rows=None, weight=None, freq=None, grid=160, a
     names = _level_names(table, x, G.levels, labels)
     p = _plot_head(table, rows, where, table_name, ['from scipy import stats']) + _frame_code([y, x, weight, freq], weight, freq)
     fw = f'd[{J(freq)}]' if freq else 'pd.Series(1.0, index=d.index)'
+    by, title = (1, 'Proportion') if mode == 'proportion' else density_unit(table, y)
+    per = f' * {by}' if by > 1 else ''
     p += [f'levels = [{", ".join(_lvcode(v) for v in G.levels)}]; names = {J(names)}   # the levels of {x}, in the table\'s order',
           f'lo, hi = d[{J(y)}].min(), d[{J(y)}].max(); pad = 0.1 * (hi - lo if hi > lo else 1)', f'g = np.linspace(lo - pad, hi + pad, {int(grid)})',
           f'f = {fw}   # Freq weighs the densities (Weight is not used)',
@@ -2844,7 +3016,7 @@ def oneway_densities(table, y, x, rows=None, weight=None, freq=None, grid=160, a
           'for i, v in enumerate(levels):',
           f'    s = d[d[{J(x)}] == v]',
           f'    if s[{J(y)}].nunique() > 1:',
-          f'        curves.append((i, f[s.index].sum() / f.sum(), stats.gaussian_kde(s[{J(y)}], weights=f[s.index])(g)))',
+          f'        curves.append((i, f[s.index].sum() / f.sum(), stats.gaussian_kde(s[{J(y)}], weights=f[s.index])(g){per}))' + (f'   # {title[9:-1]}' if per else ''),
           _figure(480, 320)]
     if mode == 'compare':
         p += ['for i, share, dens in curves:', '    ax.plot(g, dens, color=colors[i % len(colors)], linewidth=1.2, label=names[i])']
@@ -2853,7 +3025,7 @@ def oneway_densities(table, y, x, rows=None, weight=None, freq=None, grid=160, a
         if mode == 'proportion':
             p += ['tot = parts.sum(axis=0); parts = np.divide(parts, tot, out=np.zeros_like(parts), where=tot > 0)   # each level\'s share at each value']
         p += ['ax.stackplot(g, parts, colors=[colors[i % len(colors)] for i, _, _ in curves], labels=[names[i] for i, _, _ in curves], alpha=0.8)']
-    p += ['ax.set_ylim(bottom=0)', f'ax.set_xlabel({J(y)})', f'ax.set_ylabel("{"Proportion" if mode == "proportion" else "Density"}")',
+    p += ['ax.set_ylim(bottom=0)', f'ax.set_xlabel({J(y)})', f'ax.set_ylabel({J(title)})',
           'fig.legend(loc="outside lower center", ncols=4, frameon=False, fontsize=8)', 'ax.set_title("Densities")', 'plt.show()']
     out['plot_code'] = '\n'.join(p)
     return out
@@ -2886,12 +3058,13 @@ def oneway_brunner(table, y, x, rows=None, weight=None, freq=None, alpha=0.05, t
         if not (0 <= low < upp <= 1):
             return {'error': 'the equivalence bounds must satisfy 0 ≤ lower < upper ≤ 1'}
     notes = []
+    names = _level_names(table, x, G.levels, None)
     pairs, eq = [], []
     for i in range(G.k):
         for j in range(i + 1, G.k):
             a, b = smp[j], smp[i]
             if len(a) < 2 or len(b) < 2:
-                notes.append(f'{_lvtext(G.levels[j])} and {_lvtext(G.levels[i])}: each level needs two values.')
+                notes.append(f'{names[j]} and {names[i]}: each level needs two values.')
                 continue
             # a zero variance (the levels do not overlap, or every value is
             # the same) makes the statistic infinite: reported below
@@ -2900,7 +3073,7 @@ def oneway_brunner(table, y, x, rows=None, weight=None, freq=None, alpha=0.05, t
             row = {'i': j, 'j': i, 'n1': len(a), 'n2': len(b), 'prob': float(r.prob1), 'somersd': float(r.somersd1)}
             if not r.var > 0:
                 row.update({'se': 0.0, 'lower': None, 'upper': None, 'stat': None, 'df': None, 'p': None, 'p_greater': None, 'p_less': None})
-                notes.append(f'{_lvtext(G.levels[j])} against {_lvtext(G.levels[i])}: the rank variance is zero (the levels do not overlap, or every value is the same), so there is no Brunner-Munzel test or interval.')
+                notes.append(f'{names[j]} against {names[i]}: the rank variance is zero (the levels do not overlap, or every value is the same), so there is no Brunner-Munzel test or interval.')
                 pairs.append(row)
                 continue
             lo, hi = r.conf_int(alpha=alpha)
@@ -2932,7 +3105,7 @@ def oneway_brunner(table, y, x, rows=None, weight=None, freq=None, alpha=0.05, t
     c.append(f'g = {{lv: s.to_numpy() for lv, s in d.groupby({J(x)}, observed=True)[{J(y)}]}}')
     if pairs:
         a_, b_ = G.levels[pairs[0]['i']], G.levels[pairs[0]['j']]
-        c.append(f'r = rank_compare_2indep(g[{_lvcode(a_)}], g[{_lvcode(b_)}])   # P({one_line(_lvtext(a_))} > {one_line(_lvtext(b_))}) + P(=)/2; the same for each pair')
+        c.append(f'r = rank_compare_2indep(g[{_lvcode(a_)}], g[{_lvcode(b_)}])   # P({one_line(names[pairs[0]["i"]])} > {one_line(names[pairs[0]["j"]])}) + P(=)/2; the same for each pair')
         c.append(f'print(r.prob1, r.conf_int(alpha={alpha!r}), r.statistic, r.df, r.pvalue)   # estimate, interval, Brunner-Munzel t, DF, Prob>|t|')
         if tost:
             c.append(f'print(r.tost_prob_superior({low!r}, {upp!r}))   # the equivalence test: p, then the two one-sided tests')
@@ -3089,7 +3262,7 @@ def oneway_rates(table, y, x, exposure=None, compare='ratio', method='score', ci
             key = t
             if key not in seen:
                 seen.add(key)
-                notes.append(f'{_lvtext(levels[a])} against {_lvtext(levels[b])}: {t}' if len(idx) > 1 else t)
+                notes.append(' against '.join(_level_names(table, x, [levels[a], levels[b]], None)) + f': {t}' if len(idx) > 1 else t)
     ps = [p_['p'] for p_ in pairs if p_['p'] is not None]
     if len(ps) > 1:
         adj = iter(multipletests(ps, method='holm')[1])
@@ -3137,7 +3310,7 @@ def oneway_rates(table, y, x, exposure=None, compare='ratio', method='score', ci
     c.append(f't = d.groupby({J(x)}, observed=True)[["_count", "_exposure"]].sum(); print(t.assign(rate=t._count / t._exposure))   # each level\'s total count, exposure and rate')
     if pairs:
         a_, b_ = levels[pairs[0]['i']], levels[pairs[0]['j']]
-        c.append(f'c1, e1 = t.loc[{_lvcode(a_)}]; c2, e2 = t.loc[{_lvcode(b_)}]   # {one_line(_lvtext(a_))} against {one_line(_lvtext(b_))}; the same for each pair')
+        c.append(f'c1, e1 = t.loc[{_lvcode(a_)}]; c2, e2 = t.loc[{_lvcode(b_)}]   # {one_line(" against ".join(_level_names(table, x, [a_, b_], None)))}; the same for each pair')
         c.append(f'print(test_poisson_2indep(c1, e1, c2, e2, method={J(method)}, compare={J(compare)}))')
         if ci_method == 'exact-cond':
             c.append('from statsmodels.stats.proportion import proportion_confint')
@@ -3190,10 +3363,22 @@ def _probs(model, xv):
     return np.diff(np.column_stack([np.zeros_like(xv), cum]), axis=1)
 
 
+def _needs_own_units(v):
+    """Whether statsmodels' logistic fits lose digits with the regressor v as
+    it is: their search adds 1e-10 to the Hessian's diagonal, which tells
+    where v lies far from zero beside its spread or is very small."""
+    m, s = float(np.mean(v)), float(np.std(v))
+    return bool(s > 0 and (abs(m) > 1000 * s or not 1e-3 <= s <= 1e8))
+
+
 def _logistic_fit(table, y, x, rows, weight, freq, target):
     """Fit the logistic model JMP would: binary (Logit, or GLM Binomial
     with frequency weights when weighted), nominal (MNLogit, the last level
-    the reference) or ordinal (OrderedModel, cumulative logit)."""
+    the reference) or ordinal (OrderedModel, cumulative logit). The search is
+    in z = (X - centre) / scale; params, cov and lines (the linear
+    predictors, (intercept, slope)) are in X's units, a date counted in days,
+    and model, the description that _probs and the page read, in the table's
+    own numbers."""
     import statsmodels.api as sm
     df, ys, xv, w, f = _logit_frame(table, y, x, rows, weight, freq)
     levels = list(ys.cat.categories)
@@ -3204,7 +3389,15 @@ def _logistic_fit(table, y, x, rows, weight, freq, target):
     wf = w * f
     notes = []
     fit = {'levels': levels, 'k': k, 'code': code, 'x': xv, 'wf': wf, 'rows': df.index.to_numpy(), 'notes': notes, 'N': float(wf.sum())}
-    X = sm.add_constant(xv, has_constant='add')
+    unit = unit_of(table, x)
+    xu = xv / unit
+    c0, s0 = float(np.mean(xu)), float(np.std(xu))
+    if not s0 > 0:
+        c0, s0 = 0.0, 1.0
+    T = np.array([[1.0, -c0 / s0], [0.0, 1 / s0]])        # from the parameters on z to those on X
+    scale_x = float(np.sqrt(np.mean(xu ** 2)))
+    fit.update({'unit': unit, 'centre': c0, 'scale': s0, 'own': _needs_own_units(xu)})
+    X = sm.add_constant((xu - c0) / s0, has_constant='add')
     if k == 2:
         t = 0
         if target is not None:
@@ -3218,34 +3411,32 @@ def _logistic_fit(table, y, x, rows, weight, freq, target):
         else:
             res = sm.Logit(yb, X).fit(disp=0)
             llnull = float(res.llnull)
-        b = np.asarray(res.params, float)
-        cov = np.asarray(res.cov_params(), float)
+        bz, Vz = np.asarray(res.params, float), np.asarray(res.cov_params(), float)
+        b, cov = T @ bz, T @ Vz @ T.T
         fit.update({'kind': 'binary', 'target': t, 'llf': float(res.llf), 'llnull': llnull, 'nparm': 2, 'df': 1,
                     'params': [{'term': 'Intercept', 'estimate': b[0], 'se': math.sqrt(cov[0, 0]), 'group': t}, {'term': x, 'estimate': b[1], 'se': math.sqrt(cov[1, 1]), 'group': t}],
-                    'cov': cov, 'coef_target': b})
+                    'cov': cov, 'lines': [(float(b[0]), float(b[1]))], 'z': (bz, Vz)})
         s = 1.0 if t == 0 else -1.0
-        fit['model'] = {'kind': 'binary', 'coef': [s * b[0], s * b[1]]}
+        fit['model'] = {'kind': 'binary', 'coef': [s * b[0], s * b[1] / unit]}
 
         def ll(v):   # by log-sigmoids: finite where separation makes the probabilities 0 and 1
             eta = X @ np.asarray(v, dtype=float)
             return float(-np.sum(wf * (yb * np.logaddexp(0.0, -eta) + (1 - yb) * np.logaddexp(0.0, eta))))
-        fit['unstable'] = _unstable_list(ll, b, cov, [1.0, float(np.sqrt(np.mean(xv ** 2)))])
+        fit['unstable'] = _unstable_list(ll, bz, Vz, [1.0, scale_x], T)
         return fit
     if weight:
         notes.append(f'statsmodels\' {"OrderedModel" if ys.cat.ordered else "MNLogit"} takes no weights: Weight is not used here.')
     reps = _reps(f) if freq else None
     if reps is not None:
-        xe, ce = np.repeat(xv, reps), np.repeat(code, reps)
+        xe, ce = np.repeat(xu, reps), np.repeat(code, reps)
     else:
-        xe, ce = xv, code
+        xe, ce = xu, code
     if ys.cat.ordered:
-        from statsmodels.miscmodels.ordinal_model import OrderedModel
         endog = pd.Series(pd.Categorical.from_codes(ce, categories=list(range(k)), ordered=True))
-        mod = OrderedModel(endog, xe[:, None], distr='logit')
-        res = mod.fit(method='bfgs', disp=0, maxiter=500)
+        res = models.OrderedFit(endog, xe[:, None])
         p = np.asarray(res.params, float)
         cov = np.asarray(res.cov_params(), float)
-        th = mod.transform_threshold_params(p)[1:-1]
+        th = res.transform_threshold_params(p)[1:-1]
         # d theta_j / d (theta_0, u_1, ..., u_j): 1, exp(u_1), ..., exp(u_j)
         Jm = np.zeros((k - 1, k))
         Jm[:, 0] = 0.0
@@ -3258,37 +3449,40 @@ def _logistic_fit(table, y, x, rows, weight, freq, target):
         Jfull[:k - 1, :] = Jm
         Jfull[k - 1, 0] = -1.0
         cv = Jfull @ cov @ Jfull.T
-        params = [{'term': f'Intercept[{_lvtext(levels[j])}]', 'estimate': float(th[j]), 'se': math.sqrt(cv[j, j]), 'group': None} for j in range(k - 1)]
+        names = _level_names(table, y, levels, None)
+        params = [{'term': f'Intercept[{names[j]}]', 'estimate': float(th[j]), 'se': math.sqrt(cv[j, j]), 'group': None} for j in range(k - 1)]
         params.append({'term': x, 'estimate': float(-p[0]), 'se': math.sqrt(cv[k - 1, k - 1]), 'group': None})
         fit.update({'kind': 'ordinal', 'llf': float(res.llf), 'llnull': float(res.llnull), 'nparm': k, 'df': 1, 'params': params, 'cov': cv,
-                    'model': {'kind': 'ordinal', 'alpha': [float(v) for v in th], 'beta': float(-p[0])}})
-        un = _unstable_list(lambda v: res.model.loglike(np.asarray(v, dtype=float)), p, cov, [float(np.sqrt(np.mean(xe ** 2)))] + [1.0] * (len(p) - 1))
+                    'lines': [(0.0, float(-p[0]))], 'model': {'kind': 'ordinal', 'alpha': [float(v) for v in th], 'beta': float(-p[0]) / unit}})
+        llz, pz, Vz, Tz = res.own
+        un = _unstable_list(llz, pz, Vz, [scale_x] + [1.0] * (len(p) - 1), Tz)
         # OrderedModel's vector: the slope, the first threshold, the log increments; Intercept[j] rests on the first j + 1 of them
         fit['unstable'] = [any(un[1:j + 2]) for j in range(k - 1)] + [un[0]] if un else None
         return fit
     # nominal: statsmodels' reference is its first category, so the last level goes first
     ce2 = (ce + 1) % k
-    res = sm.MNLogit(ce2, sm.add_constant(xe, has_constant='add')).fit(disp=0, maxiter=200)
-    P = np.asarray(res.params, float)       # (2, k-1): column m is level m against the last
-    cov = np.asarray(res.cov_params(), float)
+    res = sm.MNLogit(ce2, sm.add_constant((xe - c0) / s0, has_constant='add')).fit(disp=0, maxiter=200)
+    Pz, Vz, Tk = np.asarray(res.params, float), np.asarray(res.cov_params(), float), np.kron(np.eye(k - 1), T)
+    P = T @ Pz                              # (2, k-1): column m is level m against the last
+    cov = Tk @ Vz @ Tk.T
     params = []
     coef = []
     for m in range(k - 1):
-        coef.append([float(P[0, m]), float(P[1, m])])
+        coef.append((float(P[0, m]), float(P[1, m])))
         params.append({'term': 'Intercept', 'estimate': float(P[0, m]), 'se': math.sqrt(cov[2 * m, 2 * m]), 'group': m})
         params.append({'term': x, 'estimate': float(P[1, m]), 'se': math.sqrt(cov[2 * m + 1, 2 * m + 1]), 'group': m})
     fit.update({'kind': 'nominal', 'llf': float(res.llf), 'llnull': float(res.llnull), 'nparm': 2 * (k - 1), 'df': k - 1, 'params': params, 'cov': cov,
-                'model': {'kind': 'nominal', 'coef': coef}})
+                'lines': coef, 'model': {'kind': 'nominal', 'coef': [[a, b / unit] for a, b in coef]}})
     # MNLogit's covariance is column by column: (Intercept, x) of each level, the order of params above
-    fit['unstable'] = _unstable_list(lambda v: res.model.loglike(np.asarray(v, dtype=float).reshape(P.shape, order='F')), P.ravel(order='F'), cov,
-                                     [1.0, float(np.sqrt(np.mean(xe ** 2)))] * P.shape[1])
+    fit['unstable'] = _unstable_list(lambda v: res.model.loglike(np.asarray(v, dtype=float).reshape(Pz.shape, order='F')), Pz.ravel(order='F'), Vz,
+                                     [1.0, scale_x] * (k - 1), Tk)
     return fit
 
 
-def _unstable_list(ll, b, cov, scales=None):
+def _unstable_list(ll, b, cov, scales=None, to=None):
     """models.unstable_params as a list of booleans, or None when it cannot be judged."""
     try:
-        return [bool(v) for v in models.unstable_params(ll, b, cov, scales=scales)]
+        return [bool(v) for v in models.unstable_params(ll, b, cov, scales=scales, to=to)]
     except Exception:
         return None
 
@@ -3330,8 +3524,8 @@ def _lift(score, pos, w):
 def logistic(table, y, x, rows=None, weight=None, freq=None, alpha=0.05, target=None, where=None, table_name='data'):
     """Logistic: the Whole Model Test (likelihood ratio chi-square, the
     -LogLikelihoods, RSquare (U), AICc, BIC), Fit Details, Parameter
-    Estimates with Wald chi-squares, unit and range Odds Ratios, the
-    confusion matrix, ROC and lift curves."""
+    Estimates with Wald chi-squares, unit and range Odds Ratios (the unit of
+    a date is a day), the confusion matrix, ROC and lift curves."""
     fit = _logistic_fit(table, y, x, rows, weight, freq, target)
     k, levels, code, xv, wf = fit['k'], fit['levels'], fit['code'], fit['x'], fit['wf']
     N = fit['N']
@@ -3349,6 +3543,7 @@ def logistic(table, y, x, rows=None, weight=None, freq=None, alpha=0.05, target=
         est.append({'term': q['term'], 'estimate': e, 'se': se, 'chisq': (e / se) ** 2 if se > 0 else None, 'p': float(stats.chi2.sf((e / se) ** 2, 1)) if se > 0 else None,
                     'lower': e - z * se, 'upper': e + z * se, 'group': q['group'], 'unstable': 'Unstable' if u else ''})
     rng_x = float(xv.max() - xv.min())
+    rng_u = rng_x / fit['unit']
     odds = []
     for q in est:
         if q['term'] != x:
@@ -3356,7 +3551,7 @@ def logistic(table, y, x, rows=None, weight=None, freq=None, alpha=0.05, target=
         b, se = q['estimate'], q['se']
         xp = lambda v: math.exp(v) if v < 709.0 else float('inf')   # an unstable (separated) slope's odds ratio overflows
         odds.append({'group': q['group'], 'unit': xp(b), 'unit_lower': xp(b - z * se), 'unit_upper': xp(b + z * se),
-                     'range': xp(b * rng_x), 'range_lower': xp((b - z * se) * rng_x), 'range_upper': xp((b + z * se) * rng_x), 'range_width': rng_x})
+                     'range': xp(b * rng_u), 'range_lower': xp((b - z * se) * rng_u), 'range_upper': xp((b + z * se) * rng_u), 'range_width': rng_x})
     conf = np.zeros((k, k))
     np.add.at(conf, (code, pred), wf)
     whole = [
@@ -3400,25 +3595,41 @@ def logistic(table, y, x, rows=None, weight=None, freq=None, alpha=0.05, target=
     out['curve'] = {'x': g, 'cum': np.cumsum(Pg, axis=1)[:, :-1].T}
     c = _head(table_name, where, table=table, rows=rows)
     c.append(f'd = df[[{J(x)}, {J(y)}{", " + J(weight) if weight else ""}{", " + J(freq) if freq else ""}]].dropna()')
-    lv = [_lvtext(v) for v in levels]
+    lv = _level_names(table, y, levels, None)
     we = _wexpr(weight, freq)
+    zc = _logistic_x_code(fit)
+    lc = lambda order: f'[{", ".join(_lvcode(levels[i]) for i in order)}]'
+    if fit['own'] and fit['kind'] != 'ordinal':
+        c.append(f'm, s = {fit["centre"]!r}, {fit["scale"]!r}   # X about its mean in units of its SD, for the search loses digits with an X this far from zero or this small')
+        zc = lambda expr: f'({_x_code(expr, fit["unit"])} - m) / s'
+        c.append('T = np.array([[1, -m / s], [0, 1 / s]])   # from the estimates on that scale to those of the report')
     if fit['kind'] == 'binary':
         tl = lv[fit['target']]
-        if we:
-            c.append(f'res = smf.glm({J(f"I({_q(y)} == {J(tl)}) ~ {_q(x)}")}, d, family=sm.families.Binomial(), freq_weights={we}).fit()   # log odds of {one_line(tl)}')
+        c.append(f'd["_y"] = (d[{J(y)}] == {_lvcode(levels[fit["target"]])}).astype(int)   # log odds of {one_line(tl)} against {one_line(lv[1 - fit["target"]])}')
+        rhs = _q(x) if zc('v') == 'v' else f'I({zc(_q(x))})'
+        c.append(f'res = smf.glm({J("_y ~ " + rhs)}, d, family=sm.families.Binomial(), freq_weights={we}).fit()' if we else f'res = smf.logit({J("_y ~ " + rhs)}, d).fit()')
+        if fit['own']:
+            c += ['b, V = T @ np.asarray(res.params), T @ np.asarray(res.cov_params()) @ T.T',
+                  f'print(pd.DataFrame({{"Estimate": b, "Std Error": np.sqrt(np.diag(V))}}, ["Intercept", {J(x)}]), res.llf, res.llnull)']
         else:
-            c.append(f'd["_y"] = (d[{J(y)}].astype(str) == {J(tl)}).astype(int)   # log odds of {one_line(tl)} against {one_line(lv[1 - fit["target"]])}')
-            c.append(f'res = smf.logit({J("_y ~ " + _q(x))}, d).fit()')
-        c.append('print(res.summary(), res.llf, res.llnull)')
-    elif fit['kind'] == 'nominal':
-        c.append(f'order = {J(lv[-1:] + lv[:-1])}   # the last level first: statsmodels\' reference')
-        c.append(f'yc = pd.Categorical(d[{J(y)}].astype(str), categories=order).codes')
-        c.append(f'res = sm.MNLogit(yc, sm.add_constant(d[{J(x)}])).fit(); print(res.summary())   # log odds of each level against {one_line(lv[-1])}')
+            c.append('print(res.summary(), res.llf, res.llnull)')
     else:
-        c.append('from statsmodels.miscmodels.ordinal_model import OrderedModel')
-        c.append(f'yc = pd.Categorical(d[{J(y)}].astype(str), categories={J(lv)}, ordered=True)')
-        c.append(f'res = OrderedModel(pd.Series(yc), d[[{J(x)}]], distr="logit").fit(method="bfgs")')
-        c.append('print(res.summary())   # statsmodels: P(Y <= j) = F(threshold_j - b x); JMP reports the thresholds and -b')
+        if freq:
+            c.append(f'd = d.loc[d.index.repeat(d[{J(freq)}].round().astype(int))]   # Freq: each row counted that many times')
+        if fit['kind'] == 'nominal':
+            c.append(f'yc = pd.Categorical(d[{J(y)}], categories={lc([k - 1] + list(range(k - 1)))}).codes   # the last level first: statsmodels\' reference')
+            c.append(f'res = sm.MNLogit(yc, sm.add_constant({zc("d[" + J(x) + "]")})).fit()   # log odds of each level against {one_line(lv[-1])}')
+            if fit['own']:
+                c += [f'K = np.kron(np.eye({k - 1}), T); V = K @ np.asarray(res.cov_params()) @ K.T',
+                      f'print(pd.DataFrame({{"Estimate": (T @ np.asarray(res.params)).ravel(order="F"), "Std Error": np.sqrt(np.diag(V))}}, ["Intercept", {J(x)}] * {k - 1}), res.llf, res.llnull)']
+            else:
+                c.append('print(res.summary())')
+        else:
+            c.append('from statsmodels.miscmodels.ordinal_model import OrderedModel')
+            c += models.ORDERED_CODE
+            c.append(f'yc = pd.Series(pd.Categorical(d[{J(y)}], categories={lc(range(k))}, ordered=True))')
+            c.append(f'b, V, cuts, res = ordered_fit(yc, {_x_code("d[[" + J(x) + "]]", fit["unit"])}, "logit")')
+            c.append('print(b[0], np.sqrt(V[0, 0]), cuts, res.llf, res.llnull)   # P(Y <= j) = F(cuts_j - b x): the report has the cuts and -b')
     out['code'] = '\n'.join(c)
     # Lack of Fit (JMP's): the fitted curve against the saturated model, the levels' shares at each distinct X
     # the counts the fit's likelihood uses (MNLogit and OrderedModel: Freq, not Weight)
@@ -3426,7 +3637,7 @@ def logistic(table, y, x, rows=None, weight=None, freq=None, alpha=0.05, target=
     lof = models.logistic_lack_of_fit(xv, code, lw, k, llf, fit['df'])
     if lof is not None:
         lc = _head(table_name, where, ['from scipy import stats'], table=table, rows=rows) + _frame_code([x, y, weight, freq], weight, freq) + \
-            _logistic_probs_code(fit, y, x, weight, freq)
+            _logistic_probs_code(fit, table, y, x, weight, freq)
         wexpr = _wexpr(weight, freq) if fit['kind'] == 'binary' else (f'd[{J(freq)}]' if freq else None)
         note = '' if fit['kind'] == 'binary' else '; res.llf is of the rows repeated by Freq, as the fit'
         lof['code'] = '\n'.join(lc + models.LOGISTIC_LOF_CODE + [
@@ -3447,43 +3658,58 @@ def _logistic_threshold(fit, P, table, y, x, rows, weight, freq, where, table_na
     from . import predictive
     we = _wexpr(weight, freq)
     head = _plot_head(table, rows, where, table_name) + _frame_code([x, y, weight, freq], weight, freq) + \
-        _logistic_probs_code(fit, y, x, weight, freq) + [
+        _logistic_probs_code(fit, table, y, x, weight, freq) + [
             f'y, fitted, sets = j, probs(d[{J(x)}]), np.zeros(len(d), dtype=int)   # each row\'s level, its probabilities of both levels, one Training set',
             f'w = ({we}).to_numpy(float)' if we else 'w = None   # every row counts once']
-    th = predictive.threshold(fit['code'], P, [_lvtext(v) for v in fit['levels']], None, fit['wf'] if (weight or freq) else None, fit['rows'],
+    th = predictive.threshold(fit['code'], P, _level_names(table, y, fit['levels'], None), None, fit['wf'] if (weight or freq) else None, fit['rows'],
                               head='\n'.join(head), values=fit['levels'])
     th['target'] = int(fit['target'])
     return th
 
 
-def _logistic_probs_code(fit, y, x, weight, freq):
+def _logistic_x_code(fit):
+    """X as the code's fits take it: as it is, a date in days, and in units of
+    its own where statsmodels' search needs them."""
+    def text(expr):
+        s = _x_code(expr, fit['unit'])
+        return f'({s} - {fit["centre"]!r}) / {fit["scale"]!r}' if fit['own'] and fit['kind'] != 'ordinal' else s
+    return text
+
+
+def _logistic_probs_code(fit, table, y, x, weight, freq):
     """The lines that fit the logistic model to the rows d as the report does
     and give probs(v): the probability of each level (in the table's order) at
     the values v of X."""
     k, levels = fit['k'], fit['levels']
+    names = _level_names(table, y, levels, None)
     c = [f'levels = [{", ".join(_lvcode(v) for v in levels)}]   # the levels of {y} in these rows, in the table\'s order',
-         f'names = {J([_lvtext(v) for v in levels])}',
+         f'names = {J(names)}',
          f'j = pd.Categorical(d[{J(y)}], categories=levels).codes   # each row\'s level']
     we = _wexpr(weight, freq)
+    zc = _logistic_x_code(fit)
+    own = '   # X about its mean in units of its SD, where the search keeps its digits' if fit['own'] else ''
     if fit['kind'] == 'binary':
         t = fit['target']
-        c.append(f'd["_event"] = (j == {t}).astype(float)   # the target level, {one_line(_lvtext(levels[t]))}')
+        rhs = _q(x) if zc('v') == 'v' else f'I({zc(_q(x))})'
+        c.append(f'd["_event"] = (j == {t}).astype(float)   # the target level, {one_line(names[t])}')
         if we:
-            c.append(f'res = smf.glm("_event ~ {_q(x)}", d, family=sm.families.Binomial(), freq_weights={we}).fit()')
+            c.append(f'res = smf.glm({J("_event ~ " + rhs)}, d, family=sm.families.Binomial(), freq_weights={we}).fit(){own}')
         else:
-            c.append(f'res = smf.logit("_event ~ {_q(x)}", d).fit(disp=0)')
-        c.append(f'pt = lambda v: res.predict(pd.DataFrame({{{J(x)}: np.asarray(v, float)}})).to_numpy()   # P({one_line(_lvtext(levels[t]))})')
+            c.append(f'res = smf.logit({J("_event ~ " + rhs)}, d).fit(disp=0){own}')
+        c.append(f'pt = lambda v: res.predict(pd.DataFrame({{{J(x)}: np.asarray(v, float)}})).to_numpy()   # P({one_line(names[t])})')
         c.append('probs = lambda v: np.column_stack([pt(v), 1 - pt(v)])' if t == 0 else 'probs = lambda v: np.column_stack([1 - pt(v), pt(v)])')
         return c
     c.append(f'e = d.loc[d.index.repeat(d[{J(freq)}].round().astype(int))]   # Freq: each row counted that many times' if freq else 'e = d')
     if fit['kind'] == 'nominal':
-        c.append(f'res = sm.MNLogit((pd.Categorical(e[{J(y)}], categories=levels).codes + 1) % {k}, sm.add_constant(e[{J(x)}].to_numpy(), has_constant="add")).fit(disp=0, maxiter=200)   # the last level first: statsmodels\' reference')
-        c.append(f'probs = lambda v: res.predict(sm.add_constant(np.asarray(v, float), has_constant="add"))[:, list(range(1, {k})) + [0]]   # back in the table\'s order')
+        c.append(f'res = sm.MNLogit((pd.Categorical(e[{J(y)}], categories=levels).codes + 1) % {k}, sm.add_constant({zc("e[" + J(x) + "].to_numpy()")}, has_constant="add")).fit(disp=0, maxiter=200)   # the last level first: statsmodels\' reference')
+        c.append(f'probs = lambda v: res.predict(sm.add_constant({zc("np.asarray(v, float)")}, has_constant="add"))[:, list(range(1, {k})) + [0]]   # back in the table\'s order')
     else:
         c.append('from statsmodels.miscmodels.ordinal_model import OrderedModel')
         c.append(f'yc = pd.Series(pd.Categorical.from_codes(pd.Categorical(e[{J(y)}], categories=levels).codes, categories=list(range({k})), ordered=True))')
-        c.append(f'res = OrderedModel(yc, e[[{J(x)}]].to_numpy(), distr="logit").fit(method="bfgs", disp=0, maxiter=500)   # the cumulative logit')
-        c.append('probs = lambda v: res.model.predict(res.params, exog=np.asarray(v, float)[:, None])')
+        c += models.ORDERED_CODE
+        c.append(f'b, V, cuts, res = ordered_fit(yc, {zc("e[[" + J(x) + "]].to_numpy()")}, "logit")   # the cumulative logit, P(Y <= j) = F(cuts_j - b x)')
+        c.append(f'upto = lambda v: 1 / (1 + np.exp(-(cuts - b[0] * {_x_code("np.asarray(v, float)[:, None]", fit["unit"])})))')
+        c.append('probs = lambda v: np.diff(np.column_stack([np.zeros(len(v)), upto(v), np.ones(len(v))]), axis=1)')
     return c
 
 
@@ -3502,7 +3728,7 @@ def _logistic_plots(fit, table, y, x, rows, weight, freq, where, table_name):
     k = fit['k']
     we = _wexpr(weight, freq)
     head = lambda imports=(): _plot_head(table, rows, where, table_name, imports) + _frame_code([x, y, weight, freq], weight, freq)
-    probs = _logistic_probs_code(fit, y, x, weight, freq)
+    probs = _logistic_probs_code(fit, table, y, x, weight, freq)
     lp = head() + probs + [
         f'g = np.linspace(d[{J(x)}].min(), d[{J(x)}].max(), 200)',
         'cum = np.cumsum(probs(g), axis=1)[:, :-1]   # P(level or lower), for every level but the last',
@@ -3555,14 +3781,14 @@ def logistic_rows(table, y, x, rows=None, weight=None, freq=None, target=None, a
     fit = _logistic_fit(table, y, x, rows, weight, freq, target)
     ia, xa, _ya = _all_x(table, y, x, where)
     P = _probs(fit['model'], xa)
-    labels = [_lvtext(v) for v in fit['levels']]
+    labels = _level_names(table, y, fit['levels'], None)
     if fit['kind'] == 'binary':
-        a, b = fit['coef_target']
-        F = models.probability_formulas('binary', labels, [_fit_formula(table, where, _line_formula(a, b, x))], y, target=fit['target'])
+        (a, b), = fit['lines']
+        F = models.probability_formulas('binary', labels, [_fit_formula(table, where, _line_formula(a, b, x, fit['unit']))], y, target=fit['target'])
     elif fit['kind'] == 'nominal':
-        F = models.probability_formulas('multinomial', labels, [_fit_formula(table, where, _line_formula(a, b, x)) for a, b in fit['model']['coef']], y)
+        F = models.probability_formulas('multinomial', labels, [_fit_formula(table, where, _line_formula(a, b, x, fit['unit'])) for a, b in fit['lines']], y)
     else:
-        lin = _fit_formula(table, where, f'{formula_num(fit["model"]["beta"])} * {formula_ref(x)}')
+        lin = _fit_formula(table, where, f'{formula_num(fit["lines"][0][1])} * {_x_text(formula_ref(x), fit["unit"])}')
         F = models.probability_formulas('ordinal', labels, [lin], y, cuts=fit['model']['alpha'])
     # names and prob (rows x levels): the Decision Threshold's Save Threshold Formula saves them first (SM.predict's runSave)
     return {'rows': ia, 'levels': fit['levels'], 'probs': P.T, 'most_likely': np.argmax(P, axis=1) if len(ia) else [], 'formulas': F,
@@ -3572,12 +3798,13 @@ def logistic_rows(table, y, x, rows=None, weight=None, freq=None, target=None, a
 @api('bivariate.logistic_inverse')
 def logistic_inverse(table, y, x, probs=(0.5,), rows=None, weight=None, freq=None, alpha=0.05, target=None, where=None, table_name='data'):
     """Inverse Prediction (binary response): the X at which the probability
-    of the target level is p, with Fieller's confidence limits."""
+    of the target level is p, with Fieller's confidence limits (solved on
+    the fit's own scale, z, where an X far from zero keeps its digits)."""
     fit = _logistic_fit(table, y, x, rows, weight, freq, target)
     if fit['kind'] != 'binary':
         return {'error': 'Inverse Prediction is for a two-level response'}
-    a, b = fit['coef_target']
-    V = fit['cov']
+    (a, b), V = fit['z']
+    at = lambda v: float((fit['centre'] + fit['scale'] * v) * fit['unit'])
     z = stats.norm.ppf(1 - alpha / 2)
     out = []
     for p in probs:
@@ -3593,10 +3820,15 @@ def logistic_inverse(table, y, x, probs=(0.5,), rows=None, weight=None, freq=Non
         disc = B * B - 4 * A * C
         if A > 0 and disc >= 0:
             r1, r2 = (-B - math.sqrt(disc)) / (2 * A), (-B + math.sqrt(disc)) / (2 * A)
-            lo, hi = min(r1, r2), max(r1, r2)
-        out.append({'p': p, 'x': xp, 'lower': lo, 'upper': hi})
-    c = _head(table_name, where, table=table, rows=rows)
-    c.append('# a, b and their covariance V from the logistic fit: x = (log(p/(1-p)) - a)/b; Fieller: solve (a + b x - L)^2 = z^2 (V00 + 2 x V01 + x^2 V11)')
+            lo, hi = at(min(r1, r2)), at(max(r1, r2))
+        out.append({'p': p, 'x': at(xp), 'lower': lo, 'upper': hi})
+    c = _head(table_name, where, ['from scipy import stats'], table=table, rows=rows) + _frame_code([x, y, weight, freq], weight, freq) + _logistic_probs_code(fit, table, y, x, weight, freq)
+    back = lambda v: _x_code(f'({fit["centre"]!r} + {fit["scale"]!r} * {v})' if fit['own'] else v) + ('' if fit['unit'] == 1 else f' * {fit["unit"]}')
+    c += [f'(a, b), V, z = res.params, np.asarray(res.cov_params()), stats.norm.ppf({1 - alpha / 2!r})   # log odds = a + b x',
+          f'for p in {[float(p) for p in probs]!r}:',
+          '    L = np.log(p / (1 - p)); A, B, C = b ** 2 - z ** 2 * V[1, 1], 2 * ((a - L) * b - z ** 2 * V[0, 1]), (a - L) ** 2 - z ** 2 * V[0, 0]',
+          '    lim = np.sort(np.roots([A, B, C])) if A > 0 and B * B >= 4 * A * C else np.array([np.nan, np.nan])   # Fieller: (a + b x - L)^2 = z^2 (V00 + 2 x V01 + x^2 V11)',
+          f'    print(p, {back("(L - a) / b")}, {back("lim")})']
     return {'rows': out, 'alpha': alpha, 'target': fit['target'], 'levels': fit['levels'], 'code': '\n'.join(c)}
 
 
@@ -3636,7 +3868,7 @@ def _mosaic_plot(table, rows, where, table_name, y, x, xl, yl, weight, freq):
     share of the rows, split by the shares of Y's levels in it; Y's overall
     shares in the narrow column on the right."""
     c = _plot_head(table, rows, where, table_name) + _frame_code([y, x, weight, freq], weight, freq) + _counts_code(y, x, xl, yl, weight, freq)
-    c += [f'xnames, ynames = {J([_lvtext(v) for v in xl])}, {J([_lvtext(v) for v in yl])}',
+    c += [f'xnames, ynames = {J(_level_names(table, x, xl, None))}, {J(_level_names(table, y, yl, None))}',
           'N, rowT, colT = cnt.sum(), cnt.sum(axis=1), cnt.sum(axis=0)', f'colors = {J(PALETTE)}',
           _figure(560, 360),
           'gap = 0.012; avail = 1 - gap * (len(xl) - 1); start = 0.0; centers = []',
@@ -4012,7 +4244,7 @@ def contingency_twoprop(table, y, x, compare='diff', response=None, rows=None, w
         integer = bool(np.all(np.abs(n - np.rint(n)) < 1e-9))
         if not integer:
             notes.append('The counts are weighted (not whole numbers): the methods are used as they are, which assumes the weights are frequencies.')
-    ylab, x1, x2 = _lvtext(yl[j]), _lvtext(xl[0]), _lvtext(xl[1])
+    ylab, x1, x2 = _level_names(table, y, [yl[j]], None) + _level_names(table, x, xl[:2], None)
     what = {'diff': f'P({ylab}|{x1}) − P({ylab}|{x2})', 'ratio': f'P({ylab}|{x1}) / P({ylab}|{x2})',
             'odds-ratio': f'Odds({ylab}|{x1}) / Odds({ylab}|{x2})'}[compare]
     out = {'compare': compare, 'response': j, 'y_levels': yl, 'x_levels': xl, 'counts': n, 'count1': c1, 'nobs1': n1, 'count2': c2, 'nobs2': n2,
@@ -4165,12 +4397,13 @@ def contingency_anomp(table, y, x, event=None, rows=None, weight=None, freq=None
     c.append(f'p = n.iloc[:, {j}] / n.sum(1); pbar = n.iloc[:, {j}].sum() / n.to_numpy().sum(); ni, N = n.sum(1), n.to_numpy().sum()')
     c.append(f'h = {h!r}   # the ANOM critical value for infinite df (multivariate normal)')
     c.append('print(p, pbar - h*np.sqrt(pbar*(1-pbar)*(N-ni)/(N*ni)), pbar + h*np.sqrt(pbar*(1-pbar)*(N-ni)/(N*ni)))')
+    yname = _level_names(table, y, [yl[j]], None)[0]
     stats_lines = _counts_code(y, x, xl, yl, weight, freq) + [
-        f'n = cnt.sum(axis=1); p = cnt[:, {j}] / n; pbar = cnt[:, {j}].sum() / n.sum()   # the proportion of {one_line(_lvtext(yl[j]))} in each level, and overall',
+        f'n = cnt.sum(axis=1); p = cnt[:, {j}] / n; pbar = cnt[:, {j}].sum() / n.sum()   # the proportion of {one_line(yname)} in each level, and overall',
         'N, k = n.sum(), len(n)']
     frame = _frame_code([y, x, weight, freq], weight, freq)
-    plot = _anom_plot(x, xl, [_lvtext(v) for v in xl], table, rows, where, table_name, alpha, frame, stats_lines, None,
-                      f'Proportion of {_lvtext(yl[j])}', 'Analysis of Means for Proportions', proportion=True)
+    plot = _anom_plot(x, xl, _level_names(table, x, xl, None), table, rows, where, table_name, alpha, frame, stats_lines, None,
+                      f'Proportion of {yname}', 'Analysis of Means for Proportions', proportion=True)
     return {'levels': lv, 'event': j, 'y_levels': yl, 'pbar': pbar, 'h': h, 'alpha': alpha, 'code': '\n'.join(c), 'plot_code': plot}
 
 
@@ -4211,7 +4444,7 @@ def contingency_ca(table, y, x, rows=None, weight=None, freq=None, alpha=0.05, w
     out['code'] = '\n'.join(c)
     p = _plot_head(table, rows, where, table_name) + _frame_code([y, x, weight, freq], weight, freq) + _counts_code(y, x, xl, yl, weight, freq)
     two = k > 1
-    p += [f'xnames, ynames = {J([_lvtext(v) for v in xl])}, {J([_lvtext(v) for v in yl])}',
+    p += [f'xnames, ynames = {J(_level_names(table, x, xl, None))}, {J(_level_names(table, y, yl, None))}',
           'P = cnt / cnt.sum(); rm, cm = P.sum(axis=1), P.sum(axis=0)',
           'S = (P - np.outer(rm, cm)) / np.sqrt(np.outer(rm, cm))   # the standardised residuals',
           'U, sv, Vt = np.linalg.svd(S, full_matrices=False); k = min(cnt.shape) - 1',
@@ -4260,7 +4493,9 @@ def matched_pairs(table, y1, y2, group=None, rows=None, alpha=0.05, where=None, 
     out = {'n': n, 'mean1': float(a.mean()), 'mean2': float(b.mean()), 'diff': float(ds.mean), 'se': float(ds.std_mean), 'sd': float(ds.std),
            'lower': float(lo), 'upper': float(hi), 't': float(t), 'df': float(dof), 'p': float(p), 'p_greater': float(stats.t.sf(t, dof)), 'p_less': float(stats.t.cdf(t, dof)),
            'r': float(r.statistic) if r is not None else None, 'alpha': alpha, 'rows': df.index.to_numpy(), 'd': d, 'm': m}
-    nz = d[d != 0]
+    dr, k = alike(d, a, b)
+    ties = k if not np.array_equal(stats.rankdata(np.abs(dr)), stats.rankdata(np.abs(d))) else None      # (rounding tells some equal differences apart)
+    nz = dr[dr != 0]
     if len(nz) >= 1:
         ranks = stats.rankdata(np.abs(nz))
         S = float(np.sum(np.sign(nz) * ranks) / 2)
@@ -4268,10 +4503,10 @@ def matched_pairs(table, y1, y2, group=None, rows=None, alpha=0.05, where=None, 
         out['wilcoxon'] = {'S': S, 'p_two': float(wt.pvalue) if wt is not None else None,
                            'p_greater': float(stats.wilcoxon(nz, alternative='greater').pvalue) if wt is not None else None,
                            'p_less': float(stats.wilcoxon(nz, alternative='less').pvalue) if wt is not None else None, 'n': len(nz)}
-        M, ps = sign_test(d, 0.0)
-        npos = int(np.sum(d > 0))
+        M, ps = sign_test(dr, 0.0)
+        npos = int(np.sum(dr > 0))
         out['sign'] = {'M': float(M), 'p_two': float(ps), 'p_greater': float(stats.binomtest(npos, len(nz), 0.5, alternative='greater').pvalue),
-                       'p_less': float(stats.binomtest(npos, len(nz), 0.5, alternative='less').pvalue), 'n_pos': npos, 'n_neg': int(np.sum(d < 0)), 'n': len(nz)}
+                       'p_less': float(stats.binomtest(npos, len(nz), 0.5, alternative='less').pvalue), 'n_pos': npos, 'n_neg': int(np.sum(dr < 0)), 'n': len(nz)}
     if group:
         gs = df[group]
         if not isinstance(gs.dtype, pd.CategoricalDtype):
@@ -4294,7 +4529,11 @@ def matched_pairs(table, y1, y2, group=None, rows=None, alpha=0.05, where=None, 
     c = _head(table_name, where, ['from scipy import stats', 'from statsmodels.stats.descriptivestats import sign_test'], table=table, rows=rows)
     c.append(f'd = df[[{J(y1)}, {J(y2)}{", " + J(group) if group else ""}]].dropna(); dif = d[{J(y2)}] - d[{J(y1)}]')
     c.append(f'print(stats.ttest_rel(d[{J(y2)}], d[{J(y1)}]))   # the paired t test of {y2} - {y1}')
-    c.append('print(stats.wilcoxon(dif[dif != 0]), sign_test(dif, 0))   # Wilcoxon signed rank, sign test (M, p)')
+    if ties is None:
+        c.append('print(stats.wilcoxon(dif[dif != 0]), sign_test(dif, 0))   # Wilcoxon signed rank, sign test (M, p)')
+    else:
+        c.append(f'dr = dif.round({ties})   # the same difference of decimal numbers is a tie, though rounding tells the two apart')
+        c.append('print(stats.wilcoxon(dr[dr != 0]), sign_test(dr, 0))   # Wilcoxon signed rank, sign test (M, p)')
     c.append(f'print(stats.pearsonr(d[{J(y1)}], d[{J(y2)}]))')
     if group:
         c.append(f'print(stats.f_oneway(*[g for _, g in dif.groupby(d[{J(group)}])]))   # the mean difference across the groups')

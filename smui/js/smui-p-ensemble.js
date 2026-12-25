@@ -29,7 +29,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
-  const { like, asIn, axesIn } = SM.report;
+  const { apart, asIn, asApart, axesIn } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
 
   const KIND = {
@@ -283,7 +283,7 @@
   function overallOutline(ctx, r, K) {
     const ob = SM.predict.measures(ctx, ctx.container, r.fit, { title: 'Overall Statistics', key: 'overall' });
     if (r.individual) {
-      ob.body.prepend(ctx.rt({ columns: [{ key: 'what', label: 'Individual Trees', fmt: 'text' }, { key: 'rase', label: 'RASE', ...like(SM.predict.unitsOf(ctx, r.fit)) }], rows: r.individual }, { key: 'individual', sortable: false }));
+      ob.body.prepend(ctx.rt({ columns: [{ key: 'what', label: 'Individual Trees', fmt: 'text' }, { key: 'rase', label: 'RASE', ...apart(SM.predict.unitsOf(ctx, r.fit)) }], rows: r.individual }, { key: 'individual', sortable: false }));
     }
     const parts = [];
     if (K.id === 'forest') {
@@ -333,7 +333,7 @@
     }
     const tail = valid ? '' : ` JMP shows this report only with validation rows; here are the training${K.id === 'forest' ? ' and out-of-bag' : ''} curves.`;
     const pc = r.fit.plots || {};
-    ob.add(ctx.row(SM.predict.plotWithCode(ctx, traces, layout, { width: 540, height: 310, title: `Cumulative Validation of ${K.label}`, select: false, ...axesIn(SM.predict.unitIf(SM.predict.unitsOf(ctx, r.fit), stat), 'yaxis') }, pc.head_code, pc.cumulative)), ctx.note(`${words.join('')}.${tail}`));
+    ob.add(ctx.row(SM.predict.plotWithCode(ctx, traces, layout, { width: 540, height: 310, title: `Cumulative Validation of ${K.label}`, select: false, ...axesIn(SM.predict.unitIf(SM.predict.unitsOf(ctx, r.fit), stat), '~yaxis') }, pc.head_code, pc.cumulative)), ctx.note(`${words.join('')}.${tail}`));
     const det = ctx.outline('Cumulative Details', { parent: ob, key: 'cumdetails', closed: true });
     det.add(wide(ctx.rt(detailsTable(ctx, r, K), { key: 'cumdetails', sortable: false, maxRows: 300 })));
   }
@@ -426,7 +426,7 @@
     const est = (ln) => {
       const out = [];
       if (ln.count != null) out.push(el('span', { class: 'sm-ens-count', text: `Count ${fmt(ln.count, { sig: 6 })}` }));
-      if (ln.estimate != null) out.push(el('span', { class: 'sm-ens-est', text: `${K.id === 'boosted' ? 'Estimate' : 'Mean'} ${asIn(yc, ln.estimate, { sig: 5 })}` }));
+      if (ln.estimate != null) out.push(el('span', { class: 'sm-ens-est', text: K.id === 'boosted' ? `Estimate ${asApart(yc, ln.estimate, { sig: 5 })}` : `Mean ${asIn(yc, ln.estimate, { sig: 5 })}` }));
       if (ln.probs) out.push(el('span', { class: 'sm-ens-est', text: `Prob ${ln.probs.map(([l, p]) => `${l} ${fmt(p, { digits: 4 })}`).join(', ')}` }));
       return out;
     };

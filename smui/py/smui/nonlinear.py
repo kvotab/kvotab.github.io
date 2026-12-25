@@ -35,7 +35,7 @@ from statsmodels.tools.numdiff import approx_fprime
 from . import data
 from .registry import api
 from .survival import keep_lines
-from .util import code_head, col, table as rtable
+from .util import DAY, code_head, col, is_date, show_date, table as rtable
 
 J = json.dumps
 BASE, FIT0 = '#2f6690', '#b0413e'   # the points' colour and the first fit's (smui-p-survival.js), light theme
@@ -109,6 +109,16 @@ MODELS = {
     'log': ('Logarithmic', 'Other', ['Intercept', 'Slope'], 'a + b·log(x)', lambda x, p: p[0] + p[1] * np.log(x), None, True),
 }
 POLY_DEGREE = {'linear': 1, 'quadratic': 2, 'cubic': 3, 'quartic': 4, 'quintic': 5}
+
+# what a parameter is measured in: y a value of Y, dy a difference of two (a scale), dy/x such a one per unit of X
+# or of its powers, x and dx a value and a difference on X, a dash a rate or a power (the intercept of a polynomial
+# is Y at X = 0)
+PARAM_IN = {
+    'linear': 'y dy/x', 'quadratic': 'y dy/x dy/x', 'cubic': 'y dy/x dy/x dy/x', 'quartic': 'y dy/x dy/x dy/x dy/x', 'quintic': 'y dy/x dy/x dy/x dy/x dy/x', 'logistic2': '- x', 'logistic3': '- x y',
+    'logistic4': '- x y y', 'logistic5': '- x y y -', 'probit2': '- x', 'probit4': '- x y y', 'gompertz3': 'y - x', 'gompertz4': 'y y - x', 'weibullgrowth': 'y dx -',
+    'exp2': 'dy -', 'exp3': 'y dy -', 'biexp4': 'dy - dy -', 'biexp5': 'y dy - dy -', 'mechanistic': 'y - -', 'gaussian': 'y x dx', 'lorentzian': 'y dx x',
+    'onecomp': '- - -', 'michaelis': 'y dx', 'power': 'y -', 'log': 'y dy/x',
+}
 
 # the same models as code, for the Python shown under a fit
 MODEL_CODE = {
@@ -295,7 +305,26 @@ def _residual_fn(f, x, y, sw):
     return resid
 
 
-def _lsq(resid, p0, method='lm', max_nfev=None):
+def _own_sizes(p):
+    """The size of each parameter as a power of ten where one of them is under
+    a thousandth, else None. scipy's least_squares takes differences over
+    1.5e-8 times the greater of 1 and the parameter: too far for a rate per
+    millisecond, whose search then goes astray and whose standard error is
+    another number."""
+    p = np.abs(np.asarray(p, dtype=float))
+    if not np.any((p > 0) & (p < 1e-3)):
+        return None
+    return np.array([10.0 ** math.floor(math.log10(v)) if v > 0 else 1.0 for v in p])
+
+
+def _lsq(resid, p0, method='lm', max_nfev=None, size=None, by=1.0):
+    """Least squares from p0, the parameters counted in units of size and the
+    residuals in units of by (see _own_search)."""
+    if size is not None or by != 1:
+        size = np.ones(len(p0)) if size is None else np.asarray(size, dtype=float)
+        r = _lsq(lambda q: resid(q * size) / by, np.asarray(p0, dtype=float) / size, method, max_nfev)
+        r.x, r.fun, r.jac, r.grad, r.cost = r.x * size, r.fun * by, r.jac * by / size, r.grad * by ** 2 / size, r.cost * by ** 2
+        return r
     k = len(p0)
     kw = dict(x_scale='jac', ftol=1e-12, xtol=1e-12, gtol=1e-12, max_nfev=max_nfev or 400 * (k + 1))
     if method != 'lm':
@@ -307,12 +336,17 @@ def _lsq(resid, p0, method='lm', max_nfev=None):
         return optimize.least_squares(resid, np.asarray(p0, dtype=float), **kw)
 
 
-def _cov(resid, p, mse):
-    """MSE (J'J)^-1, J the Jacobian of the weighted residuals at p. The
+def _cov(resid, p, mse, size=None):
+    """MSE (J'J)^-1, J the Jacobian of the weighted residuals at p, by
+    differences in units of size where that is given. The
     columns of J are scaled to unit length first, so that whether the
     parameters are identifiable (the scaled J'J invertible) does not
     depend on their units."""
-    J = np.atleast_2d(approx_fprime(np.asarray(p, dtype=float), resid, centered=True))
+    p = np.asarray(p, dtype=float)
+    if size is not None:
+        cov, singular = _cov(lambda q: resid(q * size), p / size, mse)
+        return cov * np.outer(size, size), singular
+    J = np.atleast_2d(approx_fprime(p, resid, centered=True))
     if J.shape[0] != len(resid(p)):
         J = J.T
     d = np.sqrt(np.sum(J * J, axis=0))
@@ -340,7 +374,11 @@ def _summarize(sse, n, k, sst):
             'rsquare': 1 - sse / sst if sst > 0 else float('nan'), 'aicc': aicc, 'bic': bic, 'm2ll': m2ll, 'n': n, 'k': k}
 
 
-def _estimates(names, p, cov, dfe, alpha):
+def _estimates(names, p, cov, dfe, alpha, kinds=None, at=0.0, unit=1):
+    """The rows of Parameter Estimates. kinds: what each parameter is measured
+    in (PARAM_IN). at, unit: X is counted in units from at (a column of
+    dates, in days): a place or a length on X is given in the column's own
+    numbers, and a place has no t ratio, a date having no zero to test."""
     se = np.sqrt(np.maximum(np.diag(cov), 0))
     tq = stats.t.ppf(1 - alpha / 2, dfe) if dfe > 0 else float('nan')
     out = []
@@ -348,15 +386,22 @@ def _estimates(names, p, cov, dfe, alpha):
         t = e / s if s > 0 else float('nan')
         out.append({'parameter': nm, 'estimate': float(e), 'se': float(s), 'lower': float(e - tq * s), 'upper': float(e + tq * s),
                     't': float(t), 'p': float(2 * stats.t.sf(abs(t), dfe)) if math.isfinite(t) and dfe > 0 else None})
+    for r, kind in zip(out, kinds or []):
+        r['in'] = None if kind == '-' else kind
+        if unit != 1 and kind in ('x', 'dx'):
+            for key in ('estimate', 'se', 'lower', 'upper'):
+                r[key] = r[key] * unit + (at if kind == 'x' and key != 'se' else 0)
+            if kind == 'x':
+                r['t'] = r['p'] = None
     return out
 
 
-def _grad_f(f, xg, p):
+def _grad_f(f, xg, p, size=None):
     """d f(x, p) / dp at each x, by central differences: (len(x), k)."""
     p = np.asarray(p, dtype=float)
     G = np.empty((len(xg), len(p)))
     for j in range(len(p)):
-        h = 6e-6 * max(abs(p[j]), 1e-3)
+        h = 6e-6 * max(abs(p[j]), 1e-3 * (1.0 if size is None else size[j]))
         a, b = p.copy(), p.copy()
         a[j] += h
         b[j] -= h
@@ -365,23 +410,41 @@ def _grad_f(f, xg, p):
     return G
 
 
-def _band(f, xg, p, cov, dfe, alpha):
+def _band(f, xg, p, cov, dfe, alpha, size=None):
     with np.errstate(all='ignore'):
         yg = f(xg, p)
-        G = _grad_f(f, xg, p)
+        G = _grad_f(f, xg, p, size)
         se = np.sqrt(np.maximum(np.einsum('ij,jk,ik->i', G, cov, G), 0))
     tq = stats.t.ppf(1 - alpha / 2, dfe) if dfe > 0 else float('nan')
     return yg, yg - tq * se, yg + tq * se
 
 
+def _sizes(key, x, y, p):
+    """The unit of each parameter in the search: of a place or a value (an
+    inflection point, an asymptote, a coefficient of a polynomial), which may
+    lie at 0, what the spreads of X and Y make of it; of a rate, a scale or a
+    power its own size at p."""
+    X, Y = (float(np.ptp(v)) or float(np.max(np.abs(v))) or 1.0 for v in (x, y))
+    out = []
+    for j, (nm, kind, v) in enumerate(zip(MODELS[key][2], PARAM_IN[key].split(), p)):
+        natural = {'x': X, 'dx': X, 'y': Y, 'dy': Y, 'dy/x': Y if key == 'log' else Y / X ** j}.get(kind, 1.0)
+        free = kind in ('x', 'y', 'dy/x') and not re.search('Scale|Rate', nm)
+        out.append(natural if free or not (math.isfinite(v) and v != 0) else abs(v))
+    return np.array(out)
+
+
 def _fit_one(key, x, y, w, starts=None):
+    """The least squares fit from the best of the starting values, in units of
+    the parameters' own (r.size): a growth rate per unit of an X in the
+    billions is as well found as any."""
     f = MODELS[key][4]
     sw = np.sqrt(w)
     resid = _residual_fn(f, x, y, sw)
     best = None
     for s in (starts or _starts(key, x, y, w)):
         try:
-            r = _lsq(resid, s)
+            r = _lsq(resid, s, size=_sizes(key, x, y, s))
+            r.size = _sizes(key, x, y, r.x)
         except Exception:
             continue
         sse = float(np.sum(r.fun ** 2))
@@ -391,6 +454,9 @@ def _fit_one(key, x, y, w, starts=None):
             best = (r, sse)
     if best is None:
         raise ValueError('no starting values led to a fit')
+    if key in ('gaussian', 'lorentzian'):      # the width of a peak, of which the model takes the square: either sign fits
+        j = PARAM_IN[key].split().index('dx')
+        best[0].x[j] = abs(best[0].x[j])
     return best[0], best[1], resid
 
 
@@ -426,12 +492,20 @@ def fitcurve_fit(table, y, x, model, rows=None, group=None, weight=None, freq=No
     if model not in MODELS:
         return {'error': f'no model {model!r}'}
     label, family, names, formula, f, shift, xpos = MODELS[model]
-    k = len(names)
+    k, kinds = len(names), PARAM_IN[model].split()
     df, xv, yv, w, cnt, levels, codes = _curve_data(table, y, x, rows, group, weight, freq)
+    # a column of dates counts from its first day (from the day before, where X has to be above zero), in days
+    at, unit, since = 0, 1, None
+    if is_date(table, x) and len(xv):
+        at, unit = DAY * math.floor(float(np.min(xv)) / DAY), DAY
+        if xpos and at == np.min(xv):
+            at -= DAY
+        xv = (xv - at) / unit
+        since = show_date(at)
     if xpos and np.any(xv <= 0):
         return {'error': f'{label} needs every {x} above zero'}
-    out = {'model': model, 'label': label, 'family': family, 'names': names, 'formula': formula,
-           'letters': [f'{LETTERS[j]} = {nm}' for j, nm in enumerate(names)], 'groups': []}
+    out = {'model': model, 'label': label, 'family': family, 'names': names, 'formula': formula, 'since': since,
+           'letters': [f'{LETTERS[j]} = {nm}' for j, nm in enumerate(names)] + ([f'x = {x} in days since {since}'] if since else []), 'groups': []}
     total_sse, total_n = 0.0, 0.0
     fits = []
     for i, lv in enumerate(levels):
@@ -453,23 +527,25 @@ def fitcurve_fit(table, y, x, model, rows=None, group=None, weight=None, freq=No
         ybar = float(np.average(yv[m], weights=w[m]))
         sst = float(np.sum(w[m] * (yv[m] - ybar) ** 2))
         summ = _summarize(sse, n, k, sst)
-        cov, singular = _cov(resid, r.x, summ['mse'])
+        cov, singular = _cov(resid, r.x, summ['mse'], r.size)
         if singular:
             warnings.warn(f'{label}{"" if lv is None else f" ({lv})"}: the parameters are not all identifiable; the standard errors are unreliable')
         if not r.success:
             warnings.warn(f'{label}{"" if lv is None else f" ({lv})"}: {r.message}')
-        g.update({'params': r.x, 'summary': summ, 'estimates': _estimates(names, r.x, cov, summ['dfe'], alpha),
+        g.update({'params': r.x, 'summary': summ, 'estimates': _estimates(names, r.x, cov, summ['dfe'], alpha, kinds, at, unit),
                   'converged': bool(r.success), 'nfev': int(r.nfev)})
         lo, hi = float(np.min(xv[m])), float(np.max(xv[m]))
         xg = np.linspace(lo, hi, 200)
         if ci:
-            yg, bl, bu = _band(f, xg, r.x, cov, summ['dfe'], alpha)
-            g['curve'] = {'x': xg, 'y': yg, 'lower': bl, 'upper': bu}
+            yg, bl, bu = _band(f, xg, r.x, cov, summ['dfe'], alpha, r.size)
+            g['curve'] = {'x': xg * unit + at, 'y': yg, 'lower': bl, 'upper': bu}
         else:
             with np.errstate(all='ignore'):
-                g['curve'] = {'x': xg, 'y': f(xg, r.x)}
+                g['curve'] = {'x': xg * unit + at, 'y': f(xg, r.x)}
         if inverse:
-            g['inverse'] = _inverse(f, r.x, cov, summ['dfe'], alpha, lo, hi, inverse)
+            g['inverse'] = _inverse(f, r.x, cov, summ['dfe'], alpha, lo, hi, inverse, r.size)
+            for q in g['inverse'] if unit != 1 else ():
+                q.update({c: q[c] * unit + (at if c != 'se' else 0) for c in ('x', 'lower', 'upper', 'se') if q.get(c) is not None})
         total_sse += sse
         total_n += n
         fits.append({'r': r, 'cov': cov, 'n': n})
@@ -483,7 +559,7 @@ def fitcurve_fit(table, y, x, model, rows=None, group=None, weight=None, freq=No
     out['summary'] = _summarize(total_sse, total_n, k * len(good), sst_all)
     # predictions for every row with an x (its group's curve), residuals for the fitted rows
     pf = data.frame(table, [x, group], rows, dropna=True, as_category=True)
-    px = pf[x].to_numpy(float)
+    px = (pf[x].to_numpy(float) - at) / unit
     pr, pv = [], []
     for i, lv in enumerate(levels):
         if fits[i] is None:
@@ -519,15 +595,17 @@ def fitcurve_fit(table, y, x, model, rows=None, group=None, weight=None, freq=No
             except ValueError as ex:
                 out['equal'] = {'error': str(ex)}
         if parallel and shift is not None:
-            out['parallel'] = _parallel(model, xa, ya, wa, ca, idx, fits, sep_sse, sep_df, alpha, levels, cnt[mask_all])
+            out['parallel'] = _parallel(model, xa, ya, wa, ca, idx, fits, sep_sse, sep_df, alpha, levels, cnt[mask_all], at, unit)
     lines = [code_head(table_name, ['from scipy.optimize import curve_fit', 'from scipy.special import expit, ndtr'])] + keep_lines(table, rows, where) + [
              f'd = df.dropna(subset={json.dumps([c for c in (y, x, group, weight, freq) if c])})   # the rows with every value']
     wf = ' * '.join(f'd[{J(c)}]' for c in (weight, freq) if c)
     if wf:
         lines.append(f'd = d[{wf} > 0]   # the rows with a positive weight')
+    if since:
+        lines.append(f'd = d.assign(**{{{J(x)}: (d[{J(x)}] - {at}) / {unit}}})   # x counts the days since {since}' + (f' (the report gives the {names[kinds.index("x")].lower()} as a date)' if 'x' in kinds else ''))
     args = ', '.join(LETTERS[j] for j in range(k))
     body = MODEL_CODE.get(model) or ' + '.join([LETTERS[0]] + [f'{LETTERS[j]}*x**{j}' for j in range(1, k)])
-    out['plot'] = _curve_fragment(model, label, formula, args, body, k, weight, freq, ci, alpha)
+    out['plot'] = _curve_fragment(model, label, formula, args, body, k, weight, freq, ci, alpha, at, unit, since, good[0]['r'].size)
     lines += [f'def f(x, {args}):   # {label}', f'    return {body}']
     # starting values: this page's estimates, each group its own, to ten significant digits (a small parameter keeps its value)
     starts = [(lv, [float(f'{float(v):.10g}') for v in q['r'].x]) for lv, q in zip(levels, fits) if q is not None]
@@ -552,19 +630,20 @@ def fitcurve_fit(table, y, x, model, rows=None, group=None, weight=None, freq=No
     return out
 
 
-def _curve_fragment(model, label, formula, args, body, k, weight, freq, ci, alpha):
+def _curve_fragment(model, label, formula, args, body, k, weight, freq, ci, alpha, at=0, unit=1, since=None, size=None):
     """The lines of a Fit Curve model for the page's graph code (the page
     puts the graphs together: the rows, each group's fit, the points): the
     model as a function, and a function that fits it to a group's rows s from
     starting values p0 as the report's code fits it (scipy's curve_fit,
     weighted by Weight times Freq), giving its curve over the rows' X and,
     with Confidence Curves, the pointwise limits (the delta method)."""
-    fn = f'f_{model}'
+    fn, gx = f'f_{model}', f'{at} + {unit} * gx' if since else 'gx'
     w = ' * '.join(f's[{J(c)}].to_numpy(float)' for c in (weight, freq) if c) or 'np.ones(len(s))'
     L = [f'def {fn}(x, {args}):   # {label}: {formula}', f'    return {body}', '',
          f'def fit_{model}(s, p0):',
          f'    """{label} fitted to the rows s by least squares from p0 (curve_fit, as the report\'s code fits it): its curve over the rows\' X{" and the confidence curves" if ci else ""}."""',
-         '    x, y = s[X].to_numpy(float), s[Y].to_numpy(float)',
+         '    x, y = s[X].to_numpy(float), s[Y].to_numpy(float)' if not since else
+         f'    x, y = (s[X].to_numpy(float) - {at}) / {unit}, s[Y].to_numpy(float)   # x: the days since {since}',
          f'    w = {w}   # the weights: Weight times Freq',
          f'    p, pcov = curve_fit({fn}, x, y, p0=p0, sigma=1 / np.sqrt(w))',
          '    gx = np.linspace(x.min(), x.max(), 200)',
@@ -573,18 +652,19 @@ def _curve_fragment(model, label, formula, args, body, k, weight, freq, ci, alph
         L += [f'    n, k = {f"s[{J(freq)}].sum()" if freq else "len(s)"}, len(p)   # the observations (Freq counts rows) and the parameters']
         if freq:
             L.append('    pcov = pcov * (len(s) - k) / (n - k)   # MSE (J\'WJ)^-1, with N the sum of Freq')
-        L += ['    h = 6e-6 * np.maximum(np.abs(p), 1e-3)',
+        least = '1e-3' if size is None or min(size) >= 1e-3 else f'1e-3 * np.array({[float(f"{v:.0e}") for v in size]})'
+        L += [f'    h = 6e-6 * np.maximum(np.abs(p), {least})',
               f'    G = np.column_stack([({fn}(gx, *(p + h[j] * np.eye(k)[j])) - {fn}(gx, *(p - h[j] * np.eye(k)[j]))) / (2 * h[j]) for j in range(k)])   # the curve\'s gradient in the parameters',
               '    se = np.sqrt(np.maximum(np.einsum("ij,jk,ik->i", G, pcov, G), 0))',
               f'    tq = stats.t.ppf({1 - alpha / 2!r}, n - k)',
-              '    return gx, fy, fy - tq * se, fy + tq * se']
+              f'    return {gx}, fy, fy - tq * se, fy + tq * se']
     else:
-        L.append('    return gx, fy, None, None')
+        L.append(f'    return {gx}, fy, None, None')
     imports = ['from scipy.optimize import curve_fit', 'from scipy.special import expit, ndtr'] + (['from scipy import stats'] if ci else [])
     return {'imports': imports, 'lines': L, 'fit': f'fit_{model}'}
 
 
-def _parallel(model, xa, ya, wa, ca, idx, fits, sep_sse, sep_df, alpha, levels, counts):
+def _parallel(model, xa, ya, wa, ca, idx, fits, sep_sse, sep_df, alpha, levels, counts, at=0, unit=1):
     """Parallel curves: every parameter shared except the shift (the
     inflection or critical point, or the intercept of a polynomial), one
     per group."""
@@ -619,8 +699,10 @@ def _parallel(model, xa, ya, wa, ca, idx, fits, sep_sse, sep_df, alpha, levels, 
 
     pars = np.array([fits[i]['r'].x for i in idx])
     q0 = np.r_[pars[:, others].mean(axis=0), pars[:, shift]]
+    size = _sizes(model, xa, ya, pars.mean(axis=0))
+    size = np.r_[size[others], np.full(ng, size[shift])]
     try:
-        r = _lsq(resid, q0)
+        r = _lsq(resid, q0, size=size)
     except Exception as ex:
         return {'error': str(ex)}
     sse = float(np.sum(r.fun ** 2))
@@ -629,14 +711,15 @@ def _parallel(model, xa, ya, wa, ca, idx, fits, sep_sse, sep_df, alpha, levels, 
     df1 = (k - 1) * (ng - 1)
     F = ((sse - sep_sse) / df1) / (sep_sse / sep_df) if sep_df > 0 and sep_sse > 0 and df1 > 0 else float('nan')
     mse = sse / dfp if dfp > 0 else float('nan')
-    cov, _ = _cov(resid, r.x, mse)
+    cov, _ = _cov(resid, r.x, mse, size)
     pn = [names[j] for j in others] + [f'{names[shift]}[{levels[i]}]' for i in idx]
+    kinds = PARAM_IN[model].split()
     return {'F': F, 'df1': df1, 'df2': sep_df, 'p': float(stats.f.sf(F, df1, sep_df)) if math.isfinite(F) else None,
             'sse_parallel': sse, 'sse_separate': sep_sse, 'shift': names[shift], 'n': n,
-            'estimates': _estimates(pn, r.x, cov, dfp, alpha)}
+            'estimates': _estimates(pn, r.x, cov, dfp, alpha, [kinds[j] for j in others] + [kinds[shift]] * ng, at, unit)}
 
 
-def _inverse(f, p, cov, dfe, alpha, lo, hi, targets):
+def _inverse(f, p, cov, dfe, alpha, lo, hi, targets, size=None):
     """x where the curve reaches each target y, with Wald limits."""
     span = hi - lo or 1.0
     grid = np.linspace(lo - 0.25 * span, hi + 0.25 * span, 2001)
@@ -655,7 +738,7 @@ def _inverse(f, p, cov, dfe, alpha, lo, hi, targets):
             if d[j] == 0 and j > 0 and d[j - 1] == 0:
                 continue
             try:
-                xr = optimize.brentq(lambda v: float(f(np.array([v]), p)[0]) - y0, grid[j], grid[j + 1]) if d[j] != 0 or d[j + 1] != 0 else float(grid[j])
+                xr = optimize.brentq(lambda v: float(f(np.array([v]), p)[0]) - y0, grid[j], grid[j + 1], xtol=1e-12 * span) if d[j] != 0 or d[j + 1] != 0 else float(grid[j])
             except ValueError:
                 continue
             if roots and abs(xr - roots[-1]) < 1e-9 * span:
@@ -670,7 +753,7 @@ def _inverse(f, p, cov, dfe, alpha, lo, hi, targets):
             h = 1e-6 * span
             with np.errstate(all='ignore'):
                 slope = float((f(np.array([xr + h]), p)[0] - f(np.array([xr - h]), p)[0]) / (2 * h))
-                G = _grad_f(f, np.array([xr]), p)[0]
+                G = _grad_f(f, np.array([xr]), p, size)[0]
             se = math.sqrt(max(float(G @ cov @ G), 0)) / abs(slope) if slope != 0 else float('nan')
             out.append({'y': y0, 'x': xr, 'lower': xr - tq * se, 'upper': xr + tq * se, 'se': se})
     return out
@@ -906,15 +989,16 @@ def nonlinear_fit(table, y, model, start=None, rows=None, weight=None, freq=None
     if not np.all(np.isfinite(m.evaluate(p0, C))):
         return {'error': 'the model cannot be evaluated at the starting values (a log or square root of a negative number, a division by zero, an overflow): change them'}
     method = method if method in ('lm', 'trf', 'dogbox') else 'lm'
+    most = int(max_nfev) if max_nfev else None
     try:
-        r = _lsq(resid, p0, method=method, max_nfev=int(max_nfev) if max_nfev else None)
+        r, size, begin, by = _own_search(resid, p0, method, most, float(np.std(sw * yv)))
     except Exception as ex:
         return {'error': f'the fit failed: {ex}'}
     sse = float(np.sum(r.fun ** 2))
     ybar = float(np.average(yv, weights=w))
     sst = float(np.sum(w * (yv - ybar) ** 2))
     summ = _summarize(sse, n, k, sst)
-    cov, singular = _cov(resid, r.x, summ['mse'])
+    cov, singular = _cov(resid, r.x, summ['mse'], size)
     if singular:
         warnings.warn('the parameters are not all identifiable at the solution; the standard errors are unreliable')
     if not r.success:
@@ -936,7 +1020,7 @@ def nonlinear_fit(table, y, model, start=None, rows=None, weight=None, freq=None
         xg = np.linspace(lo, hi, 200)
         f1 = lambda xx, q: m.evaluate(q, [xx])  # noqa: E731
         if ci:
-            yg, bl, bu = _band(f1, xg, r.x, cov, summ['dfe'], alpha)
+            yg, bl, bu = _band(f1, xg, r.x, cov, summ['dfe'], alpha, size)
             out['curve'] = {'x': xg, 'y': yg, 'lower': bl, 'upper': bu}
         else:
             out['curve'] = {'x': xg, 'y': f1(xg, r.x)}
@@ -967,17 +1051,53 @@ def nonlinear_fit(table, y, model, start=None, rows=None, weight=None, freq=None
         lines.append(f'    {", ".join(m.params)}{"," if k == 1 else ""} = p')
     lines += [f'    return {body}']
     wexpr = f' * np.sqrt(d[{json.dumps(weight)}])' if weight else ''
-    lines += [f'fit = least_squares(lambda p: (model(p, d) - d[{json.dumps(y)}]){wexpr}, x0={[float(v) for v in p0]}, method={method!r})',
+    lines += _search_code(f'lambda p: (model(p, d) - d[{json.dumps(y)}]){wexpr}', begin, method, size, by) + [
               'J = fit.jac; mse = (fit.fun ** 2).sum() / (len(d) - len(fit.x))',
-              'cov = mse * np.linalg.inv(J.T @ J)',
+              'cov = mse * np.linalg.inv(J.T @ J)' if size is None else
+              'D = np.linalg.norm(J, axis=0); cov = mse * np.linalg.inv((J / D).T @ (J / D)) / np.outer(D, D)',
               f'print(dict(zip({m.params!r}, fit.x)), np.sqrt(np.diag(cov)))   # estimates, approximate standard errors']
     out['code'] = '\n'.join(lines)
     if plot is not None and len(m.columns) == 1:
-        out['plot_code'] = _nonlinear_plot(table_name, keep, y, m, safe, pname, p0, method, weight, freq, ci, alpha, plot)
+        out['plot_code'] = _nonlinear_plot(table_name, keep, y, m, safe, pname, begin, method, weight, freq, ci, alpha, plot, size, by)
     return out
 
 
-def _nonlinear_plot(table_name, keep, y, m, safe, pname, p0, method, weight, freq, ci, alpha, plot):
+def _own_search(resid, p0, method, most, sd):
+    """The least squares search of a typed model: (the result, the units its
+    parameters are counted in or None, the values it began at, the unit of
+    the residuals). Where the starting values or the estimates are very small
+    numbers it is made in units of the estimates' own, from the starting
+    values, or on from the estimates where that ends better. The trust region
+    methods stop at a gradient of 1e-12 whatever a response is measured in:
+    one of an SD below a hundredth goes in units of that SD's own size."""
+    by = 10.0 ** math.floor(math.log10(sd)) if method != 'lm' and 0 < sd < 1e-2 else 1.0
+    r, size = _lsq(resid, p0, method, most, _own_sizes(p0), by), _own_sizes(p0)
+    small = _own_sizes(r.x)
+    if small is None:
+        return r, size, p0, by
+    a, b = _lsq(resid, p0, method, most, small, by), _lsq(resid, r.x, method, most, small, by)
+    if a.success and a.cost <= b.cost * (1 + 1e-9):
+        return a, small, p0, by
+    return b, small, r.x, by
+
+
+def _search_code(resid, begin, method, size, by=1.0):
+    """The lines of the shown code that fit the model: fit.x, fit.fun and
+    fit.jac, in the parameters' own numbers. resid: the residuals, a function
+    of the parameters as text."""
+    x0 = [float(v) for v in begin]
+    if size is None and by == 1:
+        return [f'fit = least_squares({resid}, x0={x0}, method={method!r})   # from the starting values, as the report\'s code fits it' if resid == 'resid' else
+                f'fit = least_squares({resid}, x0={x0}, method={method!r})']
+    over = '' if by == 1 else f' / {by!r}'
+    return ([] if resid == 'resid' else [f'resid = {resid}']) + [
+        f'S = np.array({[float(v) for v in (size if size is not None else np.ones(len(x0)))]})   # the size of each parameter: '
+        'scipy takes its differences over 1.5e-8 at least, too far for a very small number' + (f'; {method} stops at a gradient of a fixed size, so the residuals go in units of {by!r}' if over else ''),
+        f'fit = least_squares(lambda q: resid(q * S){over}, x0=np.array({x0}) / S, x_scale="jac", ftol=1e-12, xtol=1e-12, gtol=1e-12, max_nfev={400 * (len(x0) + 1)}, method={method!r})',
+        'fit.x, fit.jac = fit.x * S, fit.jac / S' if not over else f'fit.x, fit.fun, fit.jac = fit.x * S, fit.fun * {by!r}, fit.jac * {by!r} / S']
+
+
+def _nonlinear_plot(table_name, keep, y, m, safe, pname, p0, method, weight, freq, ci, alpha, plot, size=None, by=1.0):
     """Nonlinear's plot (a model of one column): the fit as the report's
     code makes it (least squares from the starting values), the curve over
     the column's range, with Confidence Curves the pointwise limits (the
@@ -997,16 +1117,20 @@ def _nonlinear_plot(table_name, keep, y, m, safe, pname, p0, method, weight, fre
     L += [f'    return {body}',
           f'w = {w}   # the weights: Weight times Freq',
           'resid = lambda p: (model(p, d) - d[Y].to_numpy(float)) * np.sqrt(w)',
-          f'fit = least_squares(resid, x0={[float(v) for v in p0]}, method={method!r})   # from the starting values, as the report\'s code fits it',
+          *_search_code('resid', p0, method, size, by),
           'gx = np.linspace(d[C].min(), d[C].max(), 200)',
           'fy = model(fit.x, {C: gx})']
     if ci:
         L += [f'n, k = {f"d[{J(freq)}].sum()" if freq else "len(d)"}, len(fit.x)   # the observations (Freq counts rows) and the parameters',
               'mse = np.sum(resid(fit.x) ** 2) / (n - k)',
-              'J = np.atleast_2d(approx_fprime(fit.x, resid, centered=True))',
-              'J = J if J.shape[0] == len(w) else J.T   # a row for each observation',
-              'cov = mse * np.linalg.inv(J.T @ J)   # the approximate covariance of the estimates',
-              'h = 6e-6 * np.maximum(np.abs(fit.x), 1e-3)',
+              *(['J = np.atleast_2d(approx_fprime(fit.x, resid, centered=True))',
+                 'J = J if J.shape[0] == len(w) else J.T   # a row for each observation',
+                 'cov = mse * np.linalg.inv(J.T @ J)   # the approximate covariance of the estimates',
+                 'h = 6e-6 * np.maximum(np.abs(fit.x), 1e-3)'] if size is None and by == 1 else
+                ['J = np.atleast_2d(approx_fprime(fit.x / S, lambda q: resid(q * S), centered=True))',
+                 'J = J if J.shape[0] == len(w) else J.T   # a row for each observation',
+                 'cov = mse * np.linalg.inv(J.T @ J) * np.outer(S, S)   # the approximate covariance of the estimates',
+                 'h = 6e-6 * np.maximum(np.abs(fit.x), 1e-3 * S)']),
               'G = np.column_stack([(model(fit.x + h[j] * np.eye(k)[j], {C: gx}) - model(fit.x - h[j] * np.eye(k)[j], {C: gx})) / (2 * h[j]) for j in range(k)])   # the curve\'s gradient in the parameters',
               'se = np.sqrt(np.maximum(np.einsum("ij,jk,ik->i", G, cov, G), 0))',
               f'tq = stats.t.ppf({1 - alpha / 2!r}, n - k)']

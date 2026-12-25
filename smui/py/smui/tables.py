@@ -26,7 +26,8 @@ from statsmodels.stats.weightstats import DescrStatsW
 
 from . import data
 from .registry import api
-from .util import CLOCK_AXIS_CODE, CLOCK_CODE, code_head, col, is_time, length_format, one_line, show_time, table as rtable, time_text
+from .util import (_SPANS, CLOCK_AXIS_CODE, CLOCK_CODE, DATE_AXIS_CODE, DAY, SPAN_AXIS_CODE, code_head, col, date_line, date_text, is_date, is_time, length_format, level_fn, level_lines, one_line,
+                   show_date, show_time, span_unit, table as rtable, time_line, time_text, unit_of)
 
 MAX_SCRIPT_OUTPUT = 200000
 
@@ -54,7 +55,7 @@ def _keep_lines(tid, rows, where=None, who='the report'):
         match &= (np.asarray(v, dtype=float) == float(w['value'])) if num else np.array([x == w['value'] for x in v], dtype=bool)
         lit = repr(float(w['value'])) if num else json.dumps(w['value'])
         # (in the comment a line break of a name or a value would end it: they come from a file)
-        say = f'{w["column"]} is {w["value"]}'.replace('\n', ' ').replace('\r', ' ')
+        say = f'{w["column"]} is {_shown(tid, w["column"], float(w["value"])) if num else w["value"]}'.replace('\n', ' ').replace('\r', ' ')
         L.append(f'df = df[df[{json.dumps(w["column"])}] == {lit}]   # only the rows where {one_line(say)}')
     if rows is not None and n:
         keep = np.zeros(n, dtype=bool)
@@ -141,13 +142,31 @@ def _text(x):
 
 
 def _said(tid, name, x):
-    """A value of a column as text: as _text, a time as 08:30:00."""
-    return time_text(x) if x is not None and x == x and is_time(tid, name) else _text(x)
+    """A value of a column as text: as _text, a time or a date as File > Export
+    CSV writes it, 08:30:00 and 2024-03-01 (and its time, if it has one)."""
+    if x is None or x != x:
+        return _text(x)
+    return time_text(x) if is_time(tid, name) else date_text(x, data.meta(tid, name).get('format')) if is_date(tid, name) else _text(x)
 
 
 def _shown(tid, name, x):
-    """A value of a column as text in a name: as _text, a time as its cells show it."""
-    return show_time(x, data.meta(tid, name).get('format')) if x is not None and x == x and is_time(tid, name) else _text(x)
+    """A value of a column as text in a name: as _text, a time or a date as its cells show it."""
+    if x is None or x != x or not (is_time(tid, name) or is_date(tid, name)):
+        return _text(x)
+    return (show_time if is_time(tid, name) else show_date)(x, data.meta(tid, name).get('format'))
+
+
+def _adds(tid, name):
+    """Whether a column's values add up to something that can be shared out:
+    those of a column of numbers do, dates and texts are only counted."""
+    return _numeric(tid, name) and not is_date(tid, name)
+
+
+def _own_dates(tid, names, frame='df'):
+    """The code's lines that read the date columns among names as dates of
+    pandas' own: for a command that moves them about or groups by them. (Those
+    that a command reckons with are numbers, by util.dated_code.)"""
+    return [f'{c} = pd.to_datetime({c}, format="ISO8601")   # a date: text in the CSV' for c in (f'{frame}[{json.dumps(nm)}]' for nm in dict.fromkeys(names) if is_date(tid, nm))]
 
 
 def _val(x):
@@ -261,6 +280,9 @@ def _column(name, values, numeric=None, **extra):
 STATS = ['N', 'Mean', 'Std Dev', 'Min', 'Max', 'Range', 'Sum', 'Median', 'Quantiles', 'N Missing', 'N Categories',
          '% of Total', 'CV', 'Std Err', 'Variance', 'Geometric Mean', 'Interquartile Range', 'Mode']
 TEXT_STATS = {'N', 'N Missing', 'N Categories', '% of Total', 'Mode'}
+# of a column of dates: the statistics that are dates, and those that are lengths of time
+DATE_STATS = {'Mean', 'Min', 'Max', 'Median', 'Quantiles', 'Mode'}
+SPAN_STATS = {'Std Dev', 'Std Err', 'Range', 'Interquartile Range'}
 
 
 def _qlabel(p):
@@ -396,7 +418,7 @@ def summary(table, group=(), columns=(), stats=('Mean',), subgroup=(), weight=No
             for p in plist:
                 label = _qlabel(p) if s == 'Quantiles' else s
                 if s == '% of Total':
-                    total = (_text_stat('N', x, f) if not numeric else _stat('Sum', x, f, w))
+                    total = _stat('Sum', x, f, w) if _adds(table, c) else _text_stat('N', x, f)
                 for j in range(S):
                     sub = ', '.join(_shown(table, g, v) or '.' for g, v in zip(subgroup, slabels[j])) if subgroup else None
                     vals = []
@@ -409,7 +431,7 @@ def summary(table, group=(), columns=(), stats=('Mean',), subgroup=(), weight=No
                         fs = f[pos] if f is not None else None
                         ws = w[pos] if w is not None else None
                         if s == '% of Total':
-                            part = _text_stat('N', xs, fs) if not numeric else _stat('Sum', xs, fs, ws)
+                            part = _stat('Sum', xs, fs, ws) if _adds(table, c) else _text_stat('N', xs, fs)
                             vals.append(100.0 * part / total if total else float('nan'))
                         elif numeric:
                             vals.append(_stat(s, xs, fs, ws, p))
@@ -425,10 +447,10 @@ def summary(table, group=(), columns=(), stats=('Mean',), subgroup=(), weight=No
 
 
 def _summary_code(table_name, group, columns, stats, quantiles, subgroup, weight, freq, table=None, rows=None):
-    fn = {'N': 'count', 'Mean': 'mean', 'Std Dev': 'std', 'Min': 'min', 'Max': 'max', 'Sum': 'sum', 'Variance': 'var',
-          'Std Err': 'sem', 'Median': 'median'}
-    lines = [code_head(table_name), *(_keep_lines(table, rows, who='Summary') if table is not None else [])]
+    fn = {'N': 'count()', 'Mean': 'mean()', 'Std Dev': 'std()', 'Min': 'min()', 'Max': 'max()', 'Sum': 'sum(min_count=1)', 'Variance': 'var()',
+          'Std Err': 'sem()', 'Median': 'median()'}
     keys = group + subgroup
+    lines = [code_head(table_name), *([*_own_dates(table, [c for c in keys if c not in columns]), *_keep_lines(table, rows, who='Summary')] if table is not None else [])]
     if keys:
         lines.append(f'g = df.groupby({json.dumps(keys)}, dropna=False)   # groups with a missing value are kept')
         lines.append('out = pd.DataFrame({"N Rows": g.size()})')
@@ -438,24 +460,43 @@ def _summary_code(table_name, group, columns, stats, quantiles, subgroup, weight
     if weight or freq:
         lines.append('# The table has a Weight or Freq column: the moments are DescrStatsW\'s with weights = weight * freq,')
         lines.append('# as statsmodels.stats.weightstats.DescrStatsW(x, weights=w, ddof=1).mean, .std, .std_mean compute them.')
+    if {'Quantiles', 'Interquartile Range'} & set(stats) and any(table is None or _numeric(table, c) for c in columns):
+        lines.append('quantile = lambda s, p: np.quantile(s.dropna(), p, method="weibull") if s.count() else np.nan   # as JMP computes them')
+    places, lengths = [], []      # the statistics of dates that are dates, and lengths of time
     for c in columns:
         q = json.dumps(c)
+        part, whole = ('sum(min_count=1)', 'sum()') if table is None or _adds(table, c) else ('count()', 'count()')
         for s in stats:
+            if table is not None and not _numeric(table, c) and s not in TEXT_STATS:
+                continue
+            put = []
             if s in fn:
-                lines.append(f'out[{json.dumps(f"{s}({c})")}] = g[{q}].{fn[s]}()')
+                put.append((s, f'g[{q}].{fn[s]}'))
             elif s == 'Quantiles':
-                for p in quantiles or []:
-                    lines.append(f'out[{json.dumps(f"{_qlabel(float(p))}({c})")}] = g[{q}].apply(lambda s: np.quantile(s.dropna(), {float(p) / 100:g}, method="weibull"))')
+                put += [(_qlabel(float(p)), f'g[{q}].apply(quantile, p={float(p) / 100:g})') for p in quantiles or []]
             elif s == 'Range':
-                lines.append(f'out[{json.dumps(f"Range({c})")}] = g[{q}].max() - g[{q}].min()')
+                put.append((s, f'g[{q}].max() - g[{q}].min()'))
+            elif s == 'Interquartile Range':
+                put.append((s, f'g[{q}].apply(quantile, p=0.75) - g[{q}].apply(quantile, p=0.25)'))
+            elif s == 'Geometric Mean':
+                put.append((s, f'g[{q}].apply(lambda s: np.exp(np.log(s.dropna()).mean()) if s.min() > 0 else np.nan)'))
+            elif s == 'Mode':
+                put.append((s, f'g[{q}].apply(lambda s: s.mode().iloc[0] if s.count() else np.nan)'))
             elif s == 'N Missing':
-                lines.append(f'out[{json.dumps(f"N Missing({c})")}] = g[{q}].apply(lambda s: s.isna().sum())')
+                put.append((s, f'g[{q}].apply(lambda s: s.isna().sum())'))
             elif s == 'N Categories':
-                lines.append(f'out[{json.dumps(f"N Categories({c})")}] = g[{q}].nunique()')
+                put.append((s, f'g[{q}].nunique()'))
             elif s == 'CV':
-                lines.append(f'out[{json.dumps(f"CV({c})")}] = 100 * g[{q}].std() / g[{q}].mean()')
+                put.append((s, f'100 * g[{q}].std() / g[{q}].mean()'))
             elif s == '% of Total':
-                lines.append(f'out[{json.dumps(f"% of Total({c})")}] = 100 * g[{q}].sum() / df[{q}].sum()')
+                put.append((s, f'100 * g[{q}].{part} / df[{q}].{whole}'))
+            lines += [f'out[{json.dumps(f"{label}({c})")}] = {value}' for label, value in put]
+            if table is not None and is_date(table, c) and s in DATE_STATS | SPAN_STATS:
+                (places if s in DATE_STATS else lengths).extend(f'{label}({c})' for label, _ in put)
+    if places:
+        lines.append(f'out[{json.dumps(places)}] = out[{json.dumps(places)}].apply(pd.to_datetime, unit="ms")   # dates')
+    if lengths:
+        lines.append(f'out[{json.dumps(lengths)}] = out[{json.dumps(lengths)}].apply(pd.to_timedelta, unit="ms")   # lengths of time')
     if subgroup:
         lines.append(f'out = out.unstack({json.dumps(subgroup)})   # the Subgroup levels side by side')
     lines.append('print(out)')
@@ -495,12 +536,13 @@ def stack(table, columns, keep=(), data_name='Data', label_name='Label', id_name
     names = _unique_names([o['name'] for o in out])
     for o, nm in zip(out, names):
         o['name'] = nm
-    code = '\n'.join([code_head(table_name), *_keep_lines(table, rows, who='Stack'),
+    dates = numeric and all(is_date(table, c) for c in columns)
+    code = '\n'.join([code_head(table_name), *_own_dates(table, [*keep, *(columns if dates else [])]), *_keep_lines(table, rows, who='Stack'),
                       f'long = df.melt(id_vars={json.dumps(keep)}, value_vars={json.dumps(columns)}, var_name={json.dumps(label_name)}, value_name={json.dumps(data_name)}{", ignore_index=False" if by_row else ""})',
                       *(['long = long.sort_index(kind="stable")   # stacked by row: each row\'s values together'] if by_row else []),
                       *([f'long = long.dropna(subset=[{json.dumps(data_name)}])'] if drop_missing else []),
                       'print(long)'])
-    return {'columns': out, 'nrows': len(flat), 'code': code}
+    return {'columns': out, 'nrows': len(flat), 'code': code, 'csv_text': [] if numeric else columns}
 
 
 # ---- Tables > Split ---------------------------------------------------------------------
@@ -546,10 +588,11 @@ def split(table, split_by, columns, group=(), keep=(), rows=None, table_name='da
     names = _unique_names([o['name'] for o in out])
     for o, nm in zip(out, names):
         o['name'] = nm
-    code = '\n'.join([code_head(table_name), *_keep_lines(table, rows, who='Split'),
+    said = f'.rename(columns={level_fn(table, split_by)}{", level=1" if len(columns) > 1 else ""})' if is_date(table, split_by) or is_time(table, split_by) else ''
+    code = '\n'.join([code_head(table_name), *_own_dates(table, [c for c in [*group, *columns] if c != split_by]), *_keep_lines(table, rows, who='Split'), *level_lines(table, [split_by]),
                       f'd = df.dropna(subset=[{json.dumps(split_by)}]).copy()',
                       f'd["_row"] = d.groupby({json.dumps(group + [split_by])}, dropna=False).cumcount()   # a repeated level makes a new row',
-                      f'wide = d.pivot(index={json.dumps(group + ["_row"])}, columns={json.dumps(split_by)}, values={json.dumps(columns if len(columns) > 1 else columns[0])})',
+                      f'wide = d.pivot(index={json.dumps(group + ["_row"])}, columns={json.dumps(split_by)}, values={json.dumps(columns if len(columns) > 1 else columns[0])}){said}',
                       'print(wide.reset_index())'])
     return {'columns': out, 'nrows': R, 'code': code}
 
@@ -599,11 +642,13 @@ def transpose(table, columns, label=None, by=(), rows=None, label_name='Label', 
     uniq = _unique_names([o['name'] for o in out])
     for o, nm in zip(out, uniq):
         o['name'] = nm
-    code = '\n'.join([code_head(table_name), *_keep_lines(table, rows, who='Transpose'),
-                      f't = df[{json.dumps(columns)}]' + (f'.set_axis(df[{json.dumps(label)}].astype(str))' if label else '') + '.T',
+    dates, timely = numeric and all(is_date(table, c) for c in columns), bool(label) and (is_date(table, label) or is_time(table, label))
+    heads = f'.map({level_fn(table, label)}, na_action="ignore")' if timely else '.astype(str)'
+    code = '\n'.join([code_head(table_name), *_own_dates(table, columns if dates else []), *_keep_lines(table, rows, who='Transpose'), *level_lines(table, [label] if label else []),
+                      f't = df[{json.dumps(columns)}]' + (f'.set_axis(df[{json.dumps(label)}]{heads})' if label else '') + '.T',
                       f't.index.name = {json.dumps(label_name)}',
                       'print(t.reset_index())'])
-    return {'columns': out, 'nrows': len(out_rows), 'code': code}
+    return {'columns': out, 'nrows': len(out_rows), 'code': code, 'csv_text': [] if numeric else [c for c in columns if c != label]}
 
 
 # ---- Tables > Join and Update ---------------------------------------------------------------
@@ -628,6 +673,26 @@ def _keys(tid, names, idx, as_text):
 def _match_types(left, right, pairs):
     """Compare as text when one side of a pair is character."""
     return [not (_numeric(left, a) and _numeric(right, b)) for a, b in pairs]
+
+
+def _key_lines(left, right, pairs):
+    """The code's lines that make the matching columns of the two files (df and
+    other) comparable, and those of df whose text in the file they are compared
+    by: a date with a date, a time with a time; where one of a pair is text, a
+    date or a time as the files have it and a number as its text."""
+    lines, texts = [], []
+    for (a, b), text in zip(pairs, _match_types(left, right, pairs)):
+        if not text and is_date(left, a) and is_date(right, b):
+            lines += _own_dates(left, [a]) + _own_dates(right, [b], 'other')
+        for tid, nm, frame in ((left, a, 'df'), (right, b, 'other')):
+            timely, c = is_date(tid, nm) or is_time(tid, nm), f'{frame}[{json.dumps(nm)}]'
+            if text and frame == 'df' and timely:
+                texts.append(nm)
+            elif text and _numeric(tid, nm) and not timely:
+                lines.append(f'{c} = {c}.map("{{:.15g}}".format, na_action="ignore")   # compared as text')
+            elif not text and frame == 'other' and timely and not (is_date(left, a) and is_date(right, b)):
+                lines.append((date_line if is_date(tid, nm) else time_line)(nm, 'other'))
+    return list(dict.fromkeys(lines)), texts
 
 
 def _first_by_key(keys):
@@ -723,11 +788,14 @@ def join(table, with_table, match=(), how='inner', by_row=False, cartesian=False
     how_pd = {'inner': 'inner', 'left': 'left', 'right': 'right', 'outer': 'outer'}.get(how, 'inner')
     code = [code_head(table_name), *_keep_lines(table, rows, who='Join'), f'other = pd.read_csv({json.dumps(right_name + ".csv")}, float_precision="round_trip", keep_default_na=False, na_values=[""])']
     code += [ln.replace('df = df.', 'other = other.').replace('df.loc[', 'other.loc[') for ln in _keep_lines(with_table, with_rows, who='Join')]
+    texts = []
     if cartesian:
         code.append('joined = df.merge(other, how="cross")')
     elif by_row:
         code.append(f'joined = pd.concat([df, other], axis=1, join={json.dumps("inner" if how == "inner" else "outer")})   # row 1 with row 1, ...')
     else:
+        alike, texts = _key_lines(left, right, pairs)
+        code += alike
         if drop_left:
             code.append(f'df = df.drop_duplicates(subset={json.dumps([a for a, _ in pairs])})')
         if drop_right:
@@ -735,7 +803,7 @@ def join(table, with_table, match=(), how='inner', by_row=False, cartesian=False
         code.append(f'joined = df.merge(other, how={json.dumps(how_pd)}, left_on={json.dumps([a for a, _ in pairs])}, right_on={json.dumps([b for _, b in pairs])}, indicator={bool(match_flag)})')
         code.append('# pandas matches a missing key with a missing key; this page does not (drop them first to agree)')
     code.append('print(joined)')
-    return {'columns': out, 'nrows': len(out_pairs), 'matched': int(sum(1 for p in out_pairs if p[2] == 3)), 'code': '\n'.join(code)}
+    return {'columns': out, 'nrows': len(out_pairs), 'matched': int(sum(1 for p in out_pairs if p[2] == 3)), 'code': '\n'.join(code), 'csv_text': texts}
 
 
 def _num(x):
@@ -939,6 +1007,15 @@ def shrink_intensity(X):
     return 0.0 if den <= 0 else float(min(1.0, max(0.0, var_r[off].sum() / den)))
 
 
+def solved(S, b):
+    """The solution of S x = b for a covariance matrix S, also where one of
+    its columns follows from the others (or is constant)."""
+    try:
+        return np.linalg.solve(S, b)
+    except np.linalg.LinAlgError:
+        return np.linalg.pinv(S, rcond=1e-12, hermitian=True) @ b
+
+
 def mvn_em(X, max_iter=500, tol=1e-10, shrink=None):
     """Maximum likelihood mean and covariance of a multivariate normal from
     data with missing values (NaN), by the EM algorithm; the covariance
@@ -952,9 +1029,12 @@ def mvn_em(X, max_iter=500, tol=1e-10, shrink=None):
     miss = np.isnan(X)
     if np.any(miss.all(axis=0)):
         raise ValueError('a column has no values')
-    mu = np.nanmean(X, axis=0)
-    sig = np.diag(np.nanvar(X, axis=0))
-    sig[sig == 0] = 1e-12
+    # each column from its mean, in its own standard deviation: one of large numbers, or far from zero as dates are, then counts like any other
+    at, size = np.nanmean(X, axis=0), np.nanstd(X, axis=0)
+    size[size <= 1e-13 * np.abs(at)] = 1.0      # (a constant column)
+    X = (X - at) / size
+    mu, var = np.nanmean(X, axis=0), np.nanvar(X, axis=0)
+    sig = np.diag(np.where(var > 0, var, 1e-12))
     pats, inv = np.unique(miss, axis=0, return_inverse=True)
     inv = np.asarray(inv).reshape(-1)
     groups = [(pats[g], np.flatnonzero(inv == g)) for g in range(len(pats))]
@@ -967,7 +1047,7 @@ def mvn_em(X, max_iter=500, tol=1e-10, shrink=None):
             full = X[rows].copy()
             if m.any():
                 if o.any():
-                    B = np.linalg.solve(sig[np.ix_(o, o)], sig[np.ix_(o, m)]).T
+                    B = solved(sig[np.ix_(o, o)], sig[np.ix_(o, m)]).T
                     full[:, m] = mu[m] + (full[:, o] - mu[o]) @ B.T
                     C = sig[np.ix_(m, m)] - B @ sig[np.ix_(o, m)]
                 else:
@@ -985,6 +1065,7 @@ def mvn_em(X, max_iter=500, tol=1e-10, shrink=None):
         mu, sig = mu_new, sig_new
         if done:
             break
+    mu, sig = at + size * mu, sig * np.outer(size, size)
     if shrink is not None:
         return mu, sig, it, lam
     return mu, sig, it
@@ -1037,13 +1118,12 @@ def conditional_means(X, mu, sig):
     observed values under N(mu, sig): least squares imputation."""
     X = np.asarray(X, dtype=float).copy()
     miss = np.isnan(X)
+    size = np.sqrt(np.diag(sig))
+    size[~(size > 0)] = 1.0
+    Z, R = (X - mu) / size, sig / np.outer(size, size)      # in standard deviations, as mvn_em
     for r in np.flatnonzero(miss.any(axis=1)):
-        m = miss[r]
-        o = ~m
-        if o.any():
-            X[r, m] = mu[m] + sig[np.ix_(m, o)] @ np.linalg.solve(sig[np.ix_(o, o)], X[r, o] - mu[o])
-        else:
-            X[r, m] = mu[m]
+        m, o = miss[r], ~miss[r]
+        X[r, m] = mu[m] + (size[m] * (R[np.ix_(m, o)] @ solved(R[np.ix_(o, o)], Z[r, o])) if o.any() else 0.0)
     return X
 
 
@@ -1099,15 +1179,20 @@ def impute(table, columns, method='mean', rows=None, seed=1, n_iter=10, shrink=N
     elif method == 'mice':
         from statsmodels.imputation.mice import MICEData
         safe = [f'v{j}' for j in range(len(columns))]
-        df = pd.DataFrame(X, columns=safe)
+        unit = np.array([float(unit_of(table, c)) for c in columns])      # (dates in days: in milliseconds the models lose their digits)
+        df = pd.DataFrame(X / unit, columns=safe)
         np.random.seed(int(seed) % (2 ** 32))
         imp = MICEData(df)
         imp.update_all(int(n_iter))
-        Y = imp.data[safe].to_numpy(float)
+        Y = np.where(miss, np.where(unit == 1, imp.data[safe].to_numpy(float), np.round(imp.data[safe].to_numpy(float) * unit)), X)
         info.update({'iterations': int(n_iter), 'seed': int(seed)})
+        dated = [f'v{j}' for j in range(len(columns)) if unit[j] != 1]
+        said = one_line(', '.join(c for c in columns if is_date(table, c)))
         code = [code_head(table_name, ['from statsmodels.imputation.mice import MICEData']),
                 f'cols = {json.dumps(columns)}', 'd = df[cols].set_axis([f"v{j}" for j in range(len(cols))], axis=1)   # names patsy can read',
-                f'np.random.seed({int(seed)})', 'imp = MICEData(d)', f'imp.update_all({int(n_iter)})', 'print(imp.data)']
+                *([f'd[{json.dumps(dated)}] /= {DAY}   # dates in days since 1970-01-01: {said}'] if dated else []),
+                f'np.random.seed({int(seed)})', 'imp = MICEData(d)', f'imp.update_all({int(n_iter)})',
+                *([f'imp.data[{json.dumps(dated)}] = (imp.data[{json.dumps(dated)}] * {DAY}).round()   # in milliseconds again'] if dated else []), 'print(imp.data)']
     else:
         raise ValueError(f'no imputation method {method!r}')
     out = []
@@ -1139,11 +1224,14 @@ def colviewer(table, columns=None, rows=None, table_name='data'):
     cols = [col('column', 'Columns', 'text'), col('n', 'N', 'int'), col('n_missing', 'N Missing', 'int'), col('n_categories', 'N Categories', 'int'),
             col('min', 'Min'), col('max', 'Max'), col('mean', 'Mean'), col('sd', 'Std Dev'), col('median', 'Median'),
             col('lq', 'Lower Quartile'), col('uq', 'Upper Quartile')]
+    dates = [c for c in names if is_date(table, c)]
     code = '\n'.join([code_head(table_name), *_keep_lines(table, rows), f'd = df[{json.dumps(names)}]',
                       'num = d.select_dtypes("number")',
                       'print(pd.DataFrame({"N": d.count(), "N Missing": d.isna().sum(), "N Categories": d.nunique()}))',
                       'print(num.agg(["min", "max", "mean", "std"]).T)',
-                      'print(num.apply(lambda s: np.quantile(s.dropna(), [0.25, 0.5, 0.75], method="weibull")).T)'])
+                      'print(num.apply(lambda s: np.quantile(s.dropna(), [0.25, 0.5, 0.75], method="weibull")).T)',
+                      *([f'd = df[{json.dumps(dates)}]   # the dates, and their standard deviations as lengths of time',
+                         'print(d.agg(["min", "max", "mean", "median"]).apply(pd.to_datetime, unit="ms").T, pd.to_timedelta(d.std(), unit="ms"))'] if dates else [])])
     return {'table': rtable(cols, out), 'rows': out, 'code': code}
 
 
@@ -1213,7 +1301,7 @@ def tabulate(table, row_chains=(), col_chains=(), analysis=(), stats=('N',), all
 
     def amount(mask, a):
         """What a percentage is of: a count, or the sum of the analysis column."""
-        if a is None or not _numeric(table, a):
+        if a is None or not _adds(table, a):
             if a is None:
                 return float(ff[mask].sum())
             ok = ~_missing(xs[a][mask])
@@ -1257,6 +1345,13 @@ def tabulate(table, row_chains=(), col_chains=(), analysis=(), stats=('N',), all
         bnames[nm] = bn
         cuts = ', '.join(repr(float(x)) for x in b.get('cuts') or [])
         code.append(f'df[{json.dumps(bn)}] = pd.cut(df[{json.dumps(nm)}], [-np.inf{", " + cuts if cuts else ""}, np.inf], right=False, labels={json.dumps([str(x) for x in b.get("labels") or []])})   # the bins of {str(nm).replace(chr(10), " ").replace(chr(13), " ")}')
+    # a grouping column of dates or times: its levels as its cells show them
+    timely = [nm for nm in grouping if nm not in binned and (is_date(table, nm) or is_time(table, nm))]
+    code += level_lines(table, timely)
+    for nm in timely:
+        if nm in analysis:
+            bnames[nm] = f'{nm} (levels)'
+        code.append(f'df[{json.dumps(bnames.get(nm, nm))}] = df[{json.dumps(nm)}].map({level_fn(table, nm)}, na_action="ignore")   # its levels as the page writes them')
     idx_vars = [bnames.get(v, v) for v in row_vars]
     col_vars = [bnames.get(v, v) for v in dict.fromkeys(nm for c in cchains for nm in c)]
     agg = {'N': 'count', 'Mean': 'mean', 'Std Dev': 'std', 'Min': 'min', 'Max': 'max', 'Sum': 'sum', 'Median': 'median', 'Variance': 'var', 'Std Err': 'sem'}
@@ -1266,19 +1361,33 @@ def tabulate(table, row_chains=(), col_chains=(), analysis=(), stats=('N',), all
     else:
         tab = f'pd.crosstab({"[" + ", ".join(f"df[{json.dumps(v)}]" for v in idx_vars) + "]" if idx_vars else "pd.Series(0, index=df.index)"}, {"[" + ", ".join(f"df[{json.dumps(v)}]" for v in col_vars) + "]" if col_vars else "pd.Series(\'N\', index=df.index)"}, margins={bool(all_rows or all_cols)})'
     chart_code = None
+    # what a statistic of a column of dates is: a date, or a length of time (a sum and a variance are neither)
+    at, long = [f for f in fns if f in ('mean', 'min', 'max', 'median')], [f for f in fns if f in ('std', 'sem')]
+    dated = [nm for nm in dict.fromkeys(analysis) if is_date(table, nm)] if at or long else []
     if chart:
-        # Show Chart: each column of cells as bars, one panel per column, the rows down the side; the statistics that are times on an axis of times
+        # Show Chart: each column of cells as bars, one panel per column, the rows down the side; the statistics that are times on an axis of times, those that are dates on one of dates
         clocks = [nm for nm in dict.fromkeys(analysis) if is_time(table, nm)] if any(f not in ('count', 'var') for f in fns) else []
-        chart_code = '\n'.join([code_head(table_name, ['import matplotlib.pyplot as plt']), *(['', *CLOCK_CODE, '', *CLOCK_AXIS_CODE, ''] if clocks else []), *code[1:], f't = {tab}',
+        spans = {nm: _SPANS[span_unit(table, nm)] for nm in dated}
+        helpers = [ln for lines in ([CLOCK_CODE, CLOCK_AXIS_CODE] if clocks else []) + ([DATE_AXIS_CODE] if dated and at else []) + ([SPAN_AXIS_CODE] if dated and long else []) for ln in ['', *lines]]
+        chart_code = '\n'.join([code_head(table_name, ['import matplotlib.pyplot as plt', *(['import matplotlib.dates as mdates'] if dated and at else [])]), *([*helpers, ''] if helpers else []), *code[1:], f't = {tab}',
                                  't = t.to_frame() if isinstance(t, pd.Series) else t',
                                  *([f'clocks = [c[0] not in ("count", "var") and c[1] in {json.dumps(clocks)} for c in t.columns]   # the columns of times'] if clocks else []),
+                                 *([f'dates = [c[0] in {json.dumps(at)} and c[1] in {json.dumps(dated)} for c in t.columns]   # the columns of dates'] if dated and at else []),
+                                 *([f'spans = [{json.dumps({nm: [s[0], s[2]] for nm, s in spans.items()})}.get(c[1]) if c[0] in {json.dumps(long)} else None for c in t.columns]   # and of lengths of time: their unit'] if dated and long else []),
                                  't.columns = [", ".join(map(str, c)) if isinstance(c, tuple) else str(c) for c in t.columns]',
                                  't.index = [", ".join(map(str, i)) if isinstance(i, tuple) else str(i) for i in t.index]',
                                  'axes = t.plot.barh(subplots=True, layout=(1, t.shape[1]), sharex=False, sharey=True, legend=False, figsize=(min(12, 2.2 * t.shape[1] + 1.5), 0.3 * len(t) + 1.2), color="#2f6ec7")',
                                  'axes[0, 0].invert_yaxis()   # the first row at the top, as in the table',
                                  *(['for ax, timed in zip(axes.flat, clocks):', '    if timed:', '        clock_axis(ax.xaxis)'] if clocks else []),
+                                 *(['for j, ax in enumerate(axes.flat):', '    if dates[j]:   # dates have no zero to measure from: the bars begin a little before the first',
+                                    '        lo, hi = t.iloc[:, j].min(), t.iloc[:, j].max()', f'        room = (hi - lo) / 19 or {DAY}', '        ax.set_xlim(lo - room, hi + room)', '        date_axis(ax.xaxis)'] if dated and at else []),
+                                 *(['for ax, unit in zip(axes.flat, spans):', '    if unit:', '        span_axis(ax.xaxis, *unit)'] if dated and long else []),
                                  'plt.show()'])
-    code.append(f'print({tab})')
+    if dated:
+        code += [f't = {tab}', 'for c in t.columns:   # dates as dates, and lengths of time as such',
+                 f'    if c[1] in {json.dumps(dated)} and c[0] in {json.dumps(at + long)}:', '        t[c] = (pd.to_timedelta if c[0] in ("std", "sem") else pd.to_datetime)(t[c], unit="ms")', 'print(t)']
+    else:
+        code.append(f'print({tab})')
     code.append('# quantiles as JMP computes them: np.quantile(x, p, method="weibull")')
     return {'row_vars': row_vars, 'rows': rows_out, 'cols': cols_out, 'values': values, 'n': n, 'code': '\n'.join(code), 'chart_code': chart_code}
 

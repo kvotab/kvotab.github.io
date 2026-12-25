@@ -9,7 +9,8 @@ report's seed).
   scikit-learn's RBF kernel    k(x, x') = exp(-sum_k (x_k - x'_k)^2 / (2 l_k^2))
 
 so theta_k = 1 / (2 l_k^2), l_k the length scale of column k in the
-column's own units (the factors are not rescaled). The kernel is
+column's own units (the factors are not rescaled; dates are counted in
+days). The kernel is
 ConstantKernel (sigma^2 in units of the variance of Y) times RBF, plus
 WhiteKernel with Estimate Nugget Parameter; JMP's nugget is the ridge on the
 correlation matrix, noise / sigma^2. JMP's other correlation, Cubic, is not
@@ -37,6 +38,7 @@ import numpy as np
 
 from . import predictive, profile
 from .registry import api
+from .util import DAY, is_date, one_line
 
 CORRELATIONS = {'gaussian': 'Gaussian', 'matern52': 'Matérn ν = 5/2', 'matern32': 'Matérn ν = 3/2'}
 PROGRESS = True          # 'smui:progress' lines while the optimizer runs (the page shows them)
@@ -123,7 +125,8 @@ def fanova_mc(predict, lo, hi, seed, m=12):
     pick-freeze quasi-Monte Carlo (Saltelli 2010): A and B are 2^m scrambled
     Sobol points in the box, A_B the points of A with the columns of the
     factor (or the pair) taken from B, and Var E[f | those columns] =
-    mean(f(B) (f(A_B) - f(A))). Monte Carlo error remains."""
+    mean((f(B) - f0) (f(A_B) - f(A))), f0 the mean of f (it takes nothing
+    from the sum but error). Monte Carlo error remains."""
     import numpy as np
     from scipy.stats import qmc
     d = len(lo)
@@ -132,6 +135,7 @@ def fanova_mc(predict, lo, hi, seed, m=12):
     A, B = lo + W * u[:, :d], lo + W * u[:, d:]
     fA, fB = predict(A), predict(B)
     V = float(np.var(np.r_[fA, fB]))
+    fB = fB - np.mean(np.r_[fA, fB])
     main = np.zeros(d)
     closed = np.zeros((d, d))
     for k in range(d):
@@ -297,7 +301,9 @@ def _build(table, rows, y, x, correlation, nugget, max_rows, restarts, seed):
         raise ValueError(f'{y}: {n} rows with the response and every factor; a Gaussian process needs at least 3')
     max_rows = max(3, int(max_rows))
     fit = _fit_idx(n, max_rows, seed)
-    Xf, yf = P.X[fit], P.target[fit]
+    unit = np.array([DAY if is_date(table, c) else 1 for c in P.x], dtype=float)      # (dates are counted in days)
+    X = P.X / unit
+    Xf, yf = X[fit], P.target[fit]
     lo, hi = Xf.min(axis=0), Xf.max(axis=0)
     span = hi - lo
     for nm, s in zip(P.x, span):
@@ -307,7 +313,7 @@ def _build(table, rows, y, x, correlation, nugget, max_rows, restarts, seed):
         raise ValueError(f'{y} has one value in these rows')
     restarts = (AUTO_RESTARTS if len(fit) <= AUTO_ROWS else 0) if restarts is None or restarts == '' else max(0, int(restarts))
     M = _Model()
-    M.P, M.fit, M.Xf, M.yf, M.lo, M.hi, M.x, M.y = P, fit, Xf, yf, lo, hi, list(P.x), y
+    M.P, M.fit, M.X, M.unit, M.Xf, M.yf, M.lo, M.hi, M.x, M.y = P, fit, X, unit, Xf, yf, lo, hi, list(P.x), y
     M.correlation, M.nugget, M.seed, M.restarts, M.max_rows = correlation, bool(nugget), int(seed), restarts, max_rows
     M.jitter = 1e-10
     M.warnings = []
@@ -368,7 +374,7 @@ def _marginals(M, grid=61):
             f = marginal_rbf(M.Xf, M.w, M.mu, M.ell, M.lo, M.hi, k, t)
         else:
             f = marginal_mc(_predict(M), M.lo, M.hi, k, t, M.seed, m=QMC_PICK)
-        out.append({'x': nm, 't': t.tolist(), 'f': np.asarray(f, dtype=float).tolist()})
+        out.append({'x': nm, 't': (t * M.unit[k]).tolist(), 'f': np.asarray(f, dtype=float).tolist()})
     return out
 
 
@@ -378,7 +384,7 @@ def _marginals(M, grid=61):
 
 def _fit_lines(M):
     """The model as the report fits it: the rows fitted, the kernel, the fit and its parameters."""
-    L = []
+    L = [f'X = X / {M.unit.astype(int).tolist()}   # dates in days since 1970-01-01'] if (M.unit != 1).any() else []
     if len(M.P.index) > M.max_rows:
         L.append(f'fit = np.sort(np.random.default_rng({M.seed}).choice(len(d), {M.max_rows}, replace=False))   # the {M.max_rows} rows the model is fitted to')
     else:
@@ -497,7 +503,7 @@ def _marginal_tail(M, k, how, grid=61):
         'f_lo, f_hi = min(f.min() for f in curves), max(f.max() for f in curves)',
         'pad = 0.06 * ((f_hi - f_lo) or abs(f_hi) or 1)',
         predictive.figure(260 if d > 3 else 300, 230),   # the page's width (240 for more than three factors, 260 at least)
-        f'ax.plot(ts[{k}], curves[{k}], color="{predictive.BASE}", linewidth=2)   # {M.x[k]}',
+        f'ax.plot(ts[{k}]{"" if M.unit[k] == 1 else f" * {DAY}"}, curves[{k}], color="{predictive.BASE}", linewidth=2)   # {one_line(M.x[k])}',
         'ax.set_ylim(f_lo - pad, f_hi + pad)',
         f'ax.set_xlabel({J(M.x[k])})', f'ax.set_ylabel({J(M.y)})',
         f'ax.set_title({J(M.y + " marginal model plot of " + M.x[k])}, wrap=True)',   # wrapped when longer than the graph is wide
@@ -525,14 +531,14 @@ def fit(table, y, x, rows=None, correlation='gaussian', nugget=False, max_rows=4
     r = M.yf - jack
     sst = float(np.sum((M.yf - M.yf.mean()) ** 2))
     other = np.setdiff1d(np.arange(n), M.fit)
-    opred = M.gp.predict(P.X[other]) if len(other) else np.zeros(0)
+    opred = M.gp.predict(M.X[other]) if len(other) else np.zeros(0)
     V, main, closed, how = _fanova(M)
     S, inter, total = indices(V, main, closed) if V > 0 else (np.full(d, np.nan), np.full((d, d), np.nan), np.full(d, np.nan))
     if how == 'quadrature':            # round-off of exact zeros (a factor with no effect) shows as 0
         S, inter, total = (np.where(np.abs(a) < 1e-9, 0.0, a) for a in (S, inter, total))
     report = []
     for k, nm in enumerate(M.x):
-        row = {'column': nm, 'theta': float(1 / (2 * M.ell[k] ** 2)) if M.correlation == 'gaussian' else None, 'length': float(M.ell[k]),
+        row = {'column': nm, 'theta': float(1 / (2 * M.ell[k] ** 2)) if M.correlation == 'gaussian' else None, 'length': float(M.ell[k] * M.unit[k]),
                'total': float(total[k]), 'main': float(S[k])}
         for j in range(d):
             row[f'i{j}'] = None if j == k else float(inter[k, j])
@@ -557,7 +563,7 @@ def fit(table, y, x, rows=None, correlation='gaussian', nugget=False, max_rows=4
         'mu': M.mu, 'sigma2': M.c * M.s ** 2, 'nugget': (M.noise / M.c) if M.nugget else None, 'noise_var': M.noise * M.s ** 2 if M.nugget else None,
         'm2ll': -2 * (lml - len(M.yf) * math.log(M.s)), 'lml_normalized': lml,
         'jack_rsquare': 1 - float(np.sum(r * r)) / sst if sst > 0 else None, 'jack_rase': math.sqrt(float(np.mean(r * r))),
-        'marginal': _marginals(M), 'ranges': [[float(a), float(b)] for a, b in zip(M.lo, M.hi)],
+        'marginal': _marginals(M), 'ranges': [[float(a), float(b)] for a, b in zip(M.lo * M.unit, M.hi * M.unit)],
         'notes': notes, 'code': _code(M, table_name, rows, how),
         'plots': {'head_code': _graph_head(M, table_name, rows, how), 'abp': _abp_tail(M, n, len(other)),
                   'marginal': [_marginal_tail(M, k, how) for k in range(d)]},
@@ -571,7 +577,7 @@ def save(table, y, x, rows=None, correlation='gaussian', nugget=False, max_rows=
     predictions of the rows fitted."""
     M = _model(table, rows, y, x, correlation, nugget, max_rows, restarts, seed)
     X, rws = M.P.all_rows()
-    pred, sd = M.gp.predict(X, return_std=True) if len(rws) else (np.zeros(0), np.zeros(0))
+    pred, sd = M.gp.predict(X / M.unit, return_std=True) if len(rws) else (np.zeros(0), np.zeros(0))
     jack, _ = jackknife(M.gp, M.yf)
     return {'y': y, 'rows': rws.tolist(), 'pred': np.asarray(pred, dtype=float).tolist(), 'std': np.asarray(sd, dtype=float).tolist(),
             'jack_rows': M.P.index[M.fit].tolist(), 'jack': jack.tolist()}
@@ -584,13 +590,14 @@ def _predictor(table, rows=None, y=None, x=(), correlation='gaussian', nugget=Fa
     from scipy.stats import norm
     M = _model(table, rows, y, x, correlation, nugget, max_rows, restarts, seed)
     z = float(norm.ppf(1 - float(alpha) / 2))
-    factors = [{'name': nm, 'type': 'continuous', 'min': float(M.lo[k]), 'max': float(M.hi[k]), 'mean': float(M.Xf[:, k].mean())} for k, nm in enumerate(M.x)]
+    Xf = M.P.X[M.fit]
+    factors = [{'name': nm, 'type': 'continuous', 'min': float(Xf[:, k].min()), 'max': float(Xf[:, k].max()), 'mean': float(Xf[:, k].mean())} for k, nm in enumerate(M.x)]
 
     def run(settings):
-        X = np.array([[float(s[nm]) for nm in M.x] for s in settings], dtype=float)
+        X = np.array([[float(s[nm]) for nm in M.x] for s in settings], dtype=float) / M.unit
         mean, sd = M.gp.predict(X, return_std=True)
         return [{'name': y, 'pred': mean, 'lower': mean - z * sd, 'upper': mean + z * sd, 'bounded': False}]
-    return profile.Predictor(factors, run, data={nm: M.Xf[:, k].tolist() for k, nm in enumerate(M.x)})
+    return profile.Predictor(factors, run, data={nm: Xf[:, k].tolist() for k, nm in enumerate(M.x)})
 
 
 profile.expose('gaussproc', _predictor, packages=predictive.SK, alpha=True)

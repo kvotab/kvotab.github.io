@@ -211,11 +211,15 @@ _data.TABLES[tE]['meta']['when']['format'] = {'kind': 'date'}
 pd.DataFrame({**{c: XM[:, j] for j, c in enumerate(cols)}, 'when': [(_dt.datetime(1970, 1, 1) + _dt.timedelta(milliseconds=float(v))).strftime('%Y-%m-%d') for v in when],
               'flat': flat, 'grp': grpE}).to_csv(os.path.join(work, 'dated.csv'), index=False)
 rows_u = [i for i in range(n) if grpE[i] == 'u' and i not in (5, 6)]
+as_days = table({**colsE, 'when': when / 86400000})
+plainE, datedE = (call('embedding.fit', table=t_, columns=cols[:3] + ['when'], standardize=False, seed=21, max_iter=300) for t_ in (as_days, tE))
+check('Standardize off: a date counts in days', (mx(plainE['coords'], datedE['coords']), plainE['days'], datedE['days']), (0.0, False, True))
 for label, kw in (('a date column, a constant column with a gap', {'columns': cols[:3] + ['when', 'flat']}),
+                  ('a date column as it is', {'columns': cols[:3] + ['when', 'flat'], 'standardize': False}),
                   ('a By group with rows left out', {'columns': cols[:3] + ['when'], 'rows': rows_u, 'where': [{'column': 'grp', 'value': 'u'}]})):
     r = call('embedding.fit', table=tE, seed=21, max_iter=300, table_name='dated', **kw)
     head = r['map_head']   # the backend dates it (and the page's datedCode then leaves it as it is)
-    check(f'the map\'s lines turn the date back into milliseconds ({label})', head.count('pd.to_datetime(df["when"])'), 1)
+    check(f'the map\'s lines turn the date back into milliseconds ({label})', head.count('pd.to_datetime(df["when"], format="ISO8601")'), 1)
     if 'where' in kw:
         check(f'... keep the By group and drop the rows left out ({label})', ('df = df[df["grp"] == "u"]' in head, 'df = df.drop(index=[5, 6])' in head), (True, True))
     else:

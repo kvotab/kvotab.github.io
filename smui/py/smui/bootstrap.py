@@ -22,7 +22,7 @@ from scipy import stats
 
 from . import data
 from .registry import api
-from .util import code_head, one_line
+from .util import code_head, one_line, stat_code
 
 COVERAGE = (0.90, 0.95, 0.99)
 
@@ -115,20 +115,27 @@ def report(table, columns, rows=None, jackknife=None, coverage=COVERAGE, where=N
         res['rows'] = [int(i) for i in df.index[boot > 0]]
         out.append(res)
     name = json.dumps(cols[0]) if cols else '"x"'
-    lines = [code_head(table_name, ['from scipy import stats']), *_keep_lines(table, rows, where),
+    # a statistic of times or dates as one, its bias and its standard error as lengths of time
+    (at, when), (of, span) = (stat_code(table, cols[0], a) for a in (False, True)) if cols else (([], None), ([], None))
+    say, long = (lambda x: when(x) if when else x), (lambda x: span(x) if span else x)
+
+    def limits(p):
+        x = f'np.quantile(x, {p}, method="weibull")'
+        return f'[{when("t")} for t in {x}]' if when else x
+    lines = [code_head(table_name, ['from scipy import stats']), *_keep_lines(table, rows, where), *([''] + at + ([] if of == at else of) + [''] if at else []),
              f'x = df.loc[df["BootID"] > 0, {name}].dropna().to_numpy()   # the bootstrap values',
              f't0 = df.loc[df["BootID"] == 0, {name}].iloc[0]   # the original estimate',
-             'print(x.mean(), x.std(ddof=1), x.mean() - t0)   # mean, std error, bias',
+             f'print({say("x.mean()")}, {long("x.std(ddof=1)")}, {long("x.mean() - t0")})   # mean, std error, bias',
              'al = np.array([0.05, 0.025, 0.005])   # 90%, 95%, 99%',
-             'print(np.quantile(x, al, method="weibull"), np.quantile(x, 1 - al, method="weibull"))   # percentile limits',
+             f'print({limits("al")}, {limits("1 - al")})   # percentile limits',
              'z0 = stats.norm.ppf((np.sum(x < t0) + 0.5 * np.sum(x == t0)) / len(x))',
-             'print(np.quantile(x, stats.norm.cdf(2 * z0 + stats.norm.ppf(al)), method="weibull"), np.quantile(x, stats.norm.cdf(2 * z0 + stats.norm.ppf(1 - al)), method="weibull"))   # bias-corrected']
+             f'print({limits("stats.norm.cdf(2 * z0 + stats.norm.ppf(al))")}, {limits("stats.norm.cdf(2 * z0 + stats.norm.ppf(1 - al))")})   # bias-corrected']
     jk = (jackknife or {}).get(cols[0]) if cols else None
     if jk:
         vals = ', '.join('nan' if v is None or not np.isfinite(v) else repr(float(v)) for v in jk)
         lines += ['nan = np.nan',
                   f'jack = np.array([{vals}])   # the statistic with each row of the report left out in turn',
                   'jack = jack[np.isfinite(jack)]; d = jack.mean() - jack; a = np.sum(d**3) / (6 * np.sum(d**2)**1.5)',
-                  'w = z0 + stats.norm.ppf(al); print(np.quantile(x, stats.norm.cdf(z0 + w / (1 - a * w)), method="weibull"))   # BCa lower',
-                  'w = z0 + stats.norm.ppf(1 - al); print(np.quantile(x, stats.norm.cdf(z0 + w / (1 - a * w)), method="weibull"))   # BCa upper']
+                  f'w = z0 + stats.norm.ppf(al); print({limits("stats.norm.cdf(z0 + w / (1 - a * w))")})   # BCa lower',
+                  f'w = z0 + stats.norm.ppf(1 - al); print({limits("stats.norm.cdf(z0 + w / (1 - a * w))")})   # BCa upper']
     return {'stats': out, 'code': '\n'.join(lines)}

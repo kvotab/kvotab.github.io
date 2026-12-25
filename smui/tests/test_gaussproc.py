@@ -410,7 +410,7 @@ for label, tid, kw in (('Gaussian with a nugget', T, {'y': 'yn', 'x': XN, 'nugge
     r = call('gaussproc.fit', table=tid, seed=31, table_name='data', **kw)
     pl = r['plots']
     if tid == Td:
-        check(f'{lab}: the head turns the date\'s text back into the page\'s number', 'df["day"] = (pd.to_datetime(df["day"]) - pd.Timestamp(0)) / pd.Timedelta(milliseconds=1)' in pl['head_code'], True)
+        check(f'{lab}: the head turns the date\'s text back into the page\'s number', 'df["day"] = ((pd.to_datetime(df["day"], format="ISO8601") - pd.Timestamp("1970-01-01")) / pd.Timedelta(milliseconds=1)).round()' in pl['head_code'], True)
     if 'rows' in kw:
         check(f'{lab}: the head leaves out the rows the report leaves out', f'df = df.drop(index={sorted(set(range(n)) - set(kw["rows"]))})   # the rows the report leaves out' in pl['head_code'], True)
     tol = 1e-6 if 'noiseless' in label else 1e-9   # noiseless: the near-singular K turns round-off into 1e-8

@@ -31,7 +31,8 @@ import pandas as pd
 
 from . import data, predictive as pv, profile
 from .registry import api
-from .util import CLOCK_AXIS_CODE, CLOCK_CODE, CLOCK_LEVELS_CODE, col, formula_num, formula_ref, formula_str, is_time, source_of
+from .util import (CLOCK_AXIS_CODE, CLOCK_CODE, CLOCK_LEVELS_CODE, DAY, DAY_CODE, col, date_levels_code, formula_num, formula_ref, formula_value, is_date, is_time, level_fn, level_lines,
+                   source_of)
 
 SK = pv.SK
 EPS_P = 1e-15          # probabilities are kept inside [EPS_P, 1 - EPS_P]
@@ -612,7 +613,7 @@ def _nb_features(P, frame):
                 code = np.where(idx == -1, nl, code)
                 ncat = nl + 1
             out.append({'kind': 'levels', 'name': e['name'], 'code': code, 'ncat': ncat,
-                        'labels': [pv.level_label(v) for v in e['levels']] + (['Missing'] if ncat > nl else []), 'of': e['name']})
+                        'labels': [pv.level_text(P.table, e['name'], v) for v in e['levels']] + (['Missing'] if ncat > nl else []), 'of': e['name']})
     return out
 
 
@@ -620,8 +621,10 @@ def _nb_model(P, alpha, var_smoothing, fit_rows=None):
     """The class shares, and per factor and level the normal density's mean
     and variance or the smoothed level shares, from the training rows that
     have the factor (weighted by Weight x Freq): GaussianNB's weighted mean
-    and variance plus var_smoothing times the largest variance of a factor,
-    and CategoricalNB's (count + alpha) / (total + alpha x levels).
+    and variance plus var_smoothing times the factor's own variance (what
+    GaussianNB adds to standardized factors: a share of the largest variance
+    would drown a factor in small units beside one in large ones), and
+    CategoricalNB's (count + alpha) / (total + alpha x levels).
     fit_rows: the rows to fit (a fold's others), the training rows by default."""
     frame = data.frame(P.table, P.x, P.index, dropna=False)
     feats = _nb_features(P, frame)
@@ -632,9 +635,6 @@ def _nb_model(P, alpha, var_smoothing, fit_rows=None):
     cls = [tr & (y == c) for c in range(L)]
     count = np.array([wt[m].sum() for m in cls])
     share = count / wt[tr].sum()
-    normals = [f for f in feats if f['kind'] == 'normal']
-    spread = [float(np.var(f['v'][tr & np.isfinite(f['v'])])) for f in normals if (tr & np.isfinite(f['v'])).any()]
-    eps = var_smoothing * max(spread) if spread else 0.0
     parts = []
     for f in feats:
         if f['kind'] == 'normal':
@@ -644,6 +644,7 @@ def _nb_model(P, alpha, var_smoothing, fit_rows=None):
                 parts.append({**f, 'skip': True})
                 continue
             mu, var, n = np.zeros(L), np.zeros(L), np.zeros(L)
+            eps = var_smoothing * (float(np.var(v[tr & ok])) or 1.0)
             for c in range(L):
                 m = cls[c] & ok
                 n[c] = wt[m].sum()
@@ -665,7 +666,7 @@ def _nb_model(P, alpha, var_smoothing, fit_rows=None):
             parts.append({**f, 'count': counts, 'logp': logp, 'skip': False})
     with np.errstate(divide='ignore'):
         log_prior = np.log(share)
-    return {'log_prior': log_prior, 'share': share, 'count': count, 'parts': parts, 'eps': eps, 'alpha': alpha, 'var_smoothing': var_smoothing}
+    return {'log_prior': log_prior, 'share': share, 'count': count, 'parts': parts, 'alpha': alpha, 'var_smoothing': var_smoothing}
 
 
 def _nb_proba(P, M, feats, n):
@@ -749,7 +750,7 @@ def nb_fit(table, y, x, rows=None, weight=None, freq=None, validation=None, port
     if absent:
         notes.append(f'No training row has the level{"s" if len(absent) > 1 else ""} {", ".join(absent)}: {"their" if len(absent) > 1 else "its"} class share is 0, and so is {"their" if len(absent) > 1 else "its"} probability (at the smallest value kept, 1e-15).')
     out = {'kind': 'categorical', 'fit': rep, 'parameters': _nb_parameters(P, M), 'priors': [{'level': lab, 'n': float(c), 'share': float(s)} for lab, c, s in zip(P.labels, M['count'], M['share'])],
-           'eps': M['eps'], 'alpha': M['alpha'], 'var_smoothing': M['var_smoothing'], 'notes': notes,
+           'alpha': M['alpha'], 'var_smoothing': M['var_smoothing'], 'notes': notes,
            'code': '\n'.join(_nb_code(P, M, table_name, rows))}
     if P.k:        # a K-fold Validation column: each fold predicted by the model fitted to the others
         feats = _nb_features(P, frame)
@@ -785,8 +786,7 @@ def nb_formula(table, y, x, rows=None, weight=None, freq=None, validation=None, 
                 terms[c].append(f'If(Is Missing({ref}), {formula_num(part["logp"][c][1])}, {formula_num(part["logp"][c][0])})')
             else:
                 e = enc[part['of']]
-                numeric = all(isinstance(v, (float, int, np.floating, np.integer)) for v in e['levels'])
-                arms = ', '.join(f'{formula_num(v) if numeric else formula_str(v)}, {formula_num(part["logp"][c][j])}' for j, v in enumerate(e['levels']))
+                arms = ', '.join(f'{formula_value(P.table, part["of"], v)}, {formula_num(part["logp"][c][j])}' for j, v in enumerate(e['levels']))
                 miss = formula_num(part['logp'][c][len(e['levels'])]) if part['ncat'] > len(e['levels']) else '0'
                 terms[c].append(f'If(Is Missing({ref}), {miss}, Match({ref}, {arms}, 0))')
     scores = []
@@ -804,7 +804,7 @@ def nb_formula(table, y, x, rows=None, weight=None, freq=None, validation=None, 
         den = ' + '.join(f'Exp({formula_ref(scores[j]["name"])} - {sc})' for j in range(L))
         probs.append({'name': f'Prob[{lab}]', 'expr': f'Max({formula_num(EPS_P)}, Min({formula_num(1 - EPS_P)}, 1 / ({den})))'})
     vals = [v.item() if hasattr(v, 'item') else v for v in P.levels]
-    lit = [formula_num(v) if isinstance(v, (float, int)) and not isinstance(v, bool) else formula_str(v) for v in vals]
+    lit = [formula_value(P.table, P.y, v) for v in vals]
     arms = []
     for c in range(L - 1):
         cond = ' & '.join(f'{formula_ref(probs[c]["name"])} >= {formula_ref(probs[j]["name"])}' for j in range(c + 1, L))
@@ -832,11 +832,11 @@ def _nb_code(P, M, table_name, rows, graph=False):
             nm = json.dumps(e['name'])
             L.append(f'    {nm}: pd.to_numeric(d[{nm}], errors="coerce").to_numpy(float),')
         L += ['}',
-              'eps = ' + repr(float(M['var_smoothing'])) + ' * max((np.var(v[train & np.isfinite(v)]) for v in normal.values() if (train & np.isfinite(v)).any()), default=0.0)   # GaussianNB\'s var_smoothing',
               'for v in normal.values():',
               '    ok = np.isfinite(v)',
               '    if not (train & ok).any():',
               '        continue',
+              f'    eps = {float(M["var_smoothing"])!r} * (np.var(v[train & ok]) or 1.0)   # GaussianNB\'s var_smoothing, of standardized factors',
               '    for c in range(L):',
               '        m = cls[c] & ok',
               '        if not wt[m].sum() > 0:',
@@ -1212,13 +1212,13 @@ def _svm_tuning_tail(P, M):
     judged = 'Validation' if t['how'] == 'validation' else 'Cross-Validated'
     L = ['crit_, cost_, gamma_ = (np.array(v, dtype=float) for v in zip(*results))   # each design point\'s criterion, Cost and Gamma']
     if M['kernel'] == 'rbf':
-        times = P.kind != 'categorical' and is_time(P.table, P.y)
-        bar = f'fig.colorbar(sc, ax=ax, label="{what}")'
+        times, dates = (P.kind != 'categorical' and of(P.table, P.y) for of in (is_time, is_date))
+        bar = f'fig.colorbar(sc, ax=ax, label="{what}{" (days)" if dates else ""}")'
         L += ['', '', *CLOCK_CODE, '', '', *CLOCK_AXIS_CODE, '', ''] if times else []
         L += ['from matplotlib.colors import LinearSegmentedColormap',
               f'ramp = LinearSegmentedColormap.from_list("ramp", {json.dumps(RAMP)})',
               pv.figure(400, 320),
-              'sc = ax.scatter(cost_, gamma_, c=crit_, cmap=ramp, marker="s", s=75, edgecolors="#f8f9fb", linewidths=0.7)',
+              f'sc = ax.scatter(cost_, gamma_, c=crit_{f" / {DAY}" if dates else ""}, cmap=ramp, marker="s", s=75, edgecolors="#f8f9fb", linewidths=0.7)',
               f'ax.scatter([C], [gamma], marker="s", s=150, facecolors="none", edgecolors="{pv.TEXT}", linewidths=1.5)   # the best, fitted again',
               f'clock_axis({bar}.ax.yaxis)' if times else bar,
               'ax.set_xscale("log")', 'ax.set_yscale("log")', 'ax.set_xlabel("Cost")', 'ax.set_ylabel("Gamma")']
@@ -1269,7 +1269,7 @@ def svm_boundary(table, y, x, rows=None, weight=None, freq=None, validation=None
     Xg = P.encode_settings(settings)
     Zg = _svm_z(M, Xg)
     model = M['model']
-    held = [{'name': f['name'], 'value': cur[f['name']] if f['type'] == 'continuous' else pv.level_label(cur[f['name']])}
+    held = [{'name': f['name'], 'value': cur[f['name']] if f['type'] == 'continuous' else pv.level_text(table, f['name'], cur[f['name']])}
             for f in fac if f['name'] not in (a, b)]
     out = {'pair': [a, b], 'x': gx.tolist(), 'y': gy.tolist(), 'kind': P.kind, 'levels': list(P.labels), 'held': held}
     if P.kind == 'categorical':
@@ -1350,23 +1350,23 @@ def _boundary_tail(P, M, a, b, m, cur, held_py, two, plot):
               'most_grid = pg.argmax(1).reshape(XX.shape)   # the most likely level at each point',
               'ax.imshow(most_grid, extent=extent, origin="lower", aspect="auto", cmap=ListedColormap(colors[:len(levels)]), vmin=-0.5, vmax=len(levels) - 0.5, alpha=0.24, interpolation="nearest")']
     else:
-        times = is_time(P.table, P.y)
-        bar = f'fig.colorbar(im, ax=ax, label={J(P.y)})'
-        L += ['', '', *CLOCK_CODE, '', '', *CLOCK_AXIS_CODE, '', '', *CLOCK_LEVELS_CODE, '', ''] if times else []
+        times, dates = is_time(P.table, P.y), is_date(P.table, P.y)
+        bar = f'fig.colorbar(im, ax=ax, label={J(P.y)}{", ticks=date_levels(pred_grid, 8), format=lambda v, _: day(v)" if dates else ""})'
+        L += ['', '', *CLOCK_CODE, '', '', *CLOCK_AXIS_CODE, '', '', *CLOCK_LEVELS_CODE, '', ''] if times else ['', '', *DAY_CODE, '', '', *date_levels_code(P.table, P.y), '', ''] if dates else []
         L += ['pred_grid = (ym + ys * svm.predict(Zg)).reshape(XX.shape)',
               f'ramp = LinearSegmentedColormap.from_list("ramp", {J(RAMP)})',
               'im = ax.imshow(pred_grid, extent=extent, origin="lower", aspect="auto", cmap=ramp, alpha=0.45, interpolation="bilinear")',
-              f'cs = ax.contour(gx, gy, pred_grid, {"levels=clock_levels(pred_grid), " if times else ""}colors="#f8f9fb", linewidths=0.43)',
-              f'ax.clabel(cs, fontsize=6.8, colors="{pv.TEXT}"{", fmt=clock" if times else ""})',
+              f'cs = ax.contour(gx, gy, pred_grid, {"levels=clock_levels(pred_grid), " if times else "levels=date_levels(pred_grid), " if dates else ""}colors="#f8f9fb", linewidths=0.43)',
+              f'ax.clabel(cs, fontsize=6.8, colors="{pv.TEXT}"{", fmt=clock" if times else ", fmt=day" if dates else ""})',
               f'clock_axis({bar}.ax.yaxis)' if times else bar]
     if cat:
-        L += ['for j, name in enumerate(levels):',
+        L += [*level_lines(P.table, [P.y]), 'for j, name in enumerate(levels):',
               '    for train_rows, face in ((True, True), (False, False)):',
               '        r = ok & (y == j) & (train == train_rows)',
               '        if r.any():',
               '            ax.scatter(va[r], vb[r], s=34, marker=markers[j % len(markers)], facecolors=colors[j % len(colors)] if face else "none", edgecolors=colors[j % len(colors)] if not face else "#f8f9fb", linewidths=0.8)',
               '    if (ok & (y == j)).any():',
-              '        handles.append(Line2D([], [], linestyle="none", marker=markers[j % len(markers)], color=colors[j % len(colors)], label=str(name)))']
+              '        handles.append(Line2D([], [], linestyle="none", marker=markers[j % len(markers)], color=colors[j % len(colors)], label=' + level_fn(P.table, P.y, plain='str') + '(name)))']
     else:
         L += ['for train_rows, face in ((True, True), (False, False)):',
               '    r = ok & (train == train_rows)',

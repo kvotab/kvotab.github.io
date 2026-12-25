@@ -20,7 +20,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
-  const { withCode, asIn, axesIn } = SM.report;
+  const { withCode, asIn, axesIn, binsOf, estimatesLike, estimatesIn, estimateText, daysNote } = SM.report;
   const { isMissing } = SM.table;
 
   const MORE = { label: 'Multiple Imputation', id: 'help-p-mi' };
@@ -126,6 +126,8 @@
     const cc = new Map(A.cc.rows.map((r) => [r.name, r]));
     const terms = pooled.slice(0, 12);
     const k = terms.length;
+    // the effects on a response of dates are lengths of time, and the intercept a date
+    const yc = A.kind === 'ols' ? ctx.role('response') : null, as = estimatesLike(yc).estimate.like, clocks = {};
     const h = 64 + 56 * k;
     const gap = 26 / h;
     const lv = fmt(100 * (1 - ctx.alpha));
@@ -138,18 +140,19 @@
       const top = 1 - i * band, lo = top - band + gap;
       layout[`yaxis${ax}`] = { domain: [Math.max(0, lo), top - 0.004], range: [-0.7, 1.7], showticklabels: false, showgrid: false, zeroline: false, fixedrange: true, ticks: '' };
       layout[`xaxis${ax}`] = { anchor: `y${ax}`, zeroline: false, automargin: true, tickfont: { size: 10 } };
+      clocks[`xaxis${ax}`] = as ? as(r) : false;
       layout.annotations.push({ xref: 'paper', yref: `y${ax}`, x: -0.02, y: 0.5, xanchor: 'right', showarrow: false, text: esc(r.term), font: { size: 11, color: C.text } });
       const c = cc.get(r.name);
       const pt = (e, y, name, color, symbol, show) => ({
         type: 'scatter', mode: 'markers', x: [e.estimate], y: [y], xaxis: `x${ax}`, yaxis: `y${ax}`, name, legendgroup: name, showlegend: show,
         marker: { symbol, size: 9, color, line: { color: C.surface, width: 2 } },
         error_x: { type: 'data', symmetric: false, array: [e.upper - e.estimate], arrayminus: [e.estimate - e.lower], color, thickness: 2, width: 4 },
-        hovertemplate: `${esc(r.term)}, ${name}: %{x:.5g}<br>${lv}% interval ${fmt(e.lower, { sig: 5 })} to ${fmt(e.upper, { sig: 5 })}<extra></extra>`,
+        hovertemplate: `${esc(r.term)}, ${name}: %{x:.5g}<br>${lv}% interval ${estimateText(yc, r.term, e.lower, { sig: 5 })} to ${estimateText(yc, r.term, e.upper, { sig: 5 })}<extra></extra>`,
       });
       traces.push(pt(r, 1, `Pooled (${res.m} imputations)`, C.obs, 'circle', i === 0));
       if (c) traces.push(pt(c, 0, 'Complete cases', C.imp, 'square', i === 0));
     });
-    return ctx.plot(traces, layout, { width: 520, height: h, title: 'pooled and complete-case estimates', select: false });
+    return ctx.plot(traces, layout, { width: 520, height: h, title: 'pooled and complete-case estimates', select: false, clocks });
   }
 
   async function pooledOutline(ctx, res) {
@@ -159,13 +162,15 @@
     const effects = effectNames(ctx).map((e) => e.join('*'));
     ob.add(el('div', { class: 'sm-mi-summary' }, ctx.kv([['Model', `${A.label}: ${A.response_label} on ${effects.length ? effects.join(', ') : 'the intercept alone (the pooled mean)'}`, 'text'],
       ['Imputations', String(res.m), 'text'], ['Rows', String(res.n), 'text'], ['Complete cases', String(A.n_cc), 'text']])));
-    const pooled = ctx.rt(A.pooled, { caption: `Pooled over ${res.m} imputations (Rubin's rules)`, sortable: false, key: 'pooled', name: 'Pooled Estimates' });
-    const cc = showCC ? ctx.rt(A.cc, { caption: `Complete cases only (${A.n_cc} rows)`, sortable: false, key: 'cc', name: 'Complete-Case Fit' }) : null;
+    const y = A.kind === 'ols' ? ctx.role('response') : null, asY = (t) => ({ ...t, columns: estimatesIn(t.columns, y) });
+    const pooled = ctx.rt(asY(A.pooled), { caption: `Pooled over ${res.m} imputations (Rubin's rules)`, sortable: false, key: 'pooled', name: 'Pooled Estimates' });
+    const cc = showCC ? ctx.rt(asY(A.cc), { caption: `Complete cases only (${A.n_cc} rows)`, sortable: false, key: 'cc', name: 'Complete-Case Fit' }) : null;
     ob.add(ctx.row(el('div', { class: 'sm-mi-table' }, pooled), cc ? el('div', { class: 'sm-mi-table' }, cc) : null));
     if (showCC && ctx.opt('compare', true)) ob.add(el('div', { class: 'sm-mi-scroll' }, withCode(comparePlot(ctx, res), ctx.code(await plotCode(ctx, 'compare', { cc: true })))));
     const notes = [
       `Rubin's rules: the estimate is the mean of the ${res.m} imputations' estimates; its variance is W + (1 + 1/m) B, W the mean of their variances (within) and B the variance of their estimates (between). FMI, the fraction of missing information, is statsmodels' (1 + 1/m) B / T (R's mice calls it lambda). z tests and normal intervals, as statsmodels pools; the right-click Columns menu adds W, B and T, the relative increase in variance, the Barnard–Rubin degrees of freedom with their t test and R mice's FMI.`,
       A.cc ? `The complete-case fit uses only the ${A.n_cc} rows with every model column observed. It is unbiased when missingness depends on the covariates alone; when it depends on the response (or on anything else that the imputation uses), the complete cases are a skewed sample and the two fits part.` : null,
+      daysNote(effectsFrom(ctx.spec.effects, ctx.table).flat().filter((c) => !c.isCategorical)),
     ].filter(Boolean);
     ob.add(...notes.map((s) => ctx.note(s)), ctx.code(res.code));
   }
@@ -184,24 +189,24 @@
   function densityPlot(ctx, res, imp, c) {
     const C = colors();
     const { obs, obsRows, drawn, drawnRows, b } = densityData(res, imp, c);
-    const nb = Math.max(1, Math.round((b.end - b.start) / b.size));
+    const bins = binsOf(b);
     const bars = (vals, rows) => {
-      const counts = new Array(nb).fill(0), members = Array.from({ length: nb }, () => []);
-      vals.forEach((v, k) => { const j = Math.min(nb - 1, Math.max(0, Math.floor((v - b.start) / b.size + 1e-9))); counts[j]++; members[j].push(rows[k]); });
+      const counts = new Array(bins.n).fill(0), members = Array.from({ length: bins.n }, () => []);
+      vals.forEach((v, k) => { const j = bins.of(v); counts[j]++; members[j].push(rows[k]); });
       return { counts, members };
     };
     const O = bars(obs, obsRows), I = bars(drawn, drawnRows);
-    const x = Array.from({ length: nb }, (_, j) => b.start + (j + 0.5) * b.size);
-    const so = 1 / (Math.max(1, obs.length) * b.size), si = 1 / (Math.max(1, drawn.length) * b.size);
-    const range = (j) => `${asIn(c, b.start + j * b.size, { sig: 4 })} to ${asIn(c, b.start + (j + 1) * b.size, { sig: 4 })}`;
+    const x = bins.mids, { by, title } = SM.report.densityIn(c);
+    const each = (n) => (bins.equal ? by / (Math.max(1, n) * b.size) : x.map((_, j) => by / (Math.max(1, n) * bins.wide(j)))), so = each(obs.length), si = each(drawn.length);
+    const range = (j) => `${asIn(c, bins.from(j), { sig: 4 })} to ${asIn(c, bins.to(j), { sig: 4 })}`;
     const trace = (B, s, name, color, n) => ({
-      type: 'bar', x, y: B.counts.map((v) => v * s), width: b.size, rows: B.members, rowsScale: s, name: `${name} (${n})`,
+      type: 'bar', x, y: B.counts.map((v, j) => v * (Array.isArray(s) ? s[j] : s)), width: bins.width, rows: B.members, rowsScale: s, name: `${name} (${n})`,
       marker: { color, opacity: 0.55, line: { color: C.surface, width: 1 } },
       hovertext: B.counts.map((v, j) => `${name}: ${v} value${v === 1 ? '' : 's'}, ${range(j)}`), hovertemplate: '%{hovertext}<extra></extra>',
     });
     return ctx.plot([trace(O, so, 'Observed', C.obs, obs.length), trace(I, si, 'Imputed', C.imp, drawn.length)], {
       barmode: 'overlay', bargap: 0, showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' },
-      xaxis: { title: { text: esc(c.name) }, range: [b.start, b.end] }, yaxis: { title: { text: 'Density' }, rangemode: 'tozero' }, margin: { l: 56, r: 10, t: 30, b: 42 },
+      xaxis: { title: { text: esc(c.name) }, range: [b.start, b.end] }, yaxis: { title: { text: title }, rangemode: 'tozero' }, margin: { l: 56, r: 10, t: 30, b: 42 },
     }, { width: 400, height: 270, title: `${c.name} observed and imputed` });
   }
 
@@ -319,7 +324,7 @@
     for (const c of t.columns) {
       const vals = [];
       for (let j = 0; j < res.m; j++) for (const r of res.rows) vals.push(c.values[r]);
-      columns.push({ name: c.name, dataType: c.dataType, modelingType: c.modelingType, valueOrder: c.valueOrder, format: c.format, notes: c.notes, role: c.role, values: vals });
+      columns.push({ name: c.name, dataType: c.dataType, modelingType: c.modelingType, valueOrder: c.valueOrder, valueLabels: c.valueLabels, format: c.format, notes: c.notes, role: c.role, values: vals });
     }
     const nt = new SM.Table({ name: `${t.name} imputed (${res.m} stacked)`, source: `Multiple Imputation of ${t.name}: all ${res.m} imputations stacked`, columns });
     for (let j = 0; j < res.m; j++) {

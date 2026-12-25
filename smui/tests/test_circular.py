@@ -595,4 +595,79 @@ out_, err_ = run_snippet_more(c1['plot_code'], clock_csv(tck), 'data', tmpdir)
 A = out_['figures'][0]['axes'][0] if out_ else {}
 check('... its graph: degrees on Y, times on X', (err_, A.get('xlim'), A.get('xticklabels'), A.get('ylim'), A.get('yticklabels')), (None, [0.0, 86400.0], [t for _, t in CLOCK], [0.0, 360.0], [t for _, t in TICKS]))
 
+# ---- a column of dates: on the circle of the year, the week and the day --------------------------------------
+import datetime as dt  # noqa: E402
+
+MS, FIRSTS = 86400000, [0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335, 366]
+at_ = lambda *a: (dt.datetime(*a) - dt.datetime(1970, 1, 1)) / dt.timedelta(milliseconds=1)  # noqa: E731
+
+
+def place(v, units):
+    """A date's place on its circle, by Python's calendar: its day among the 366 of a leap year, its weekday, its time."""
+    t = dt.datetime(1970, 1, 1) + dt.timedelta(milliseconds=v)
+    of_day = (t - t.replace(hour=0, minute=0, second=0, microsecond=0)) / dt.timedelta(days=1)
+    return {'year': FIRSTS[t.month - 1] + t.day - 1 + of_day, 'week': t.weekday() + of_day, 'day': 86400 * of_day}[units]
+
+
+some = [at_(2024, 1, 1), at_(2024, 2, 29, 12), at_(2023, 2, 28, 23, 59), at_(2023, 3, 1), at_(2023, 7, 14), at_(2024, 7, 14), at_(2023, 12, 31, 23, 59, 59), at_(1969, 12, 31, 18), at_(1900, 3, 1), at_(1600, 2, 29), at_(12, 5, 6, 7)]
+for u in ('year', 'week', 'day'):
+    check(f'dates in the {u}: a date has the place that the calendar gives it', close_arr(C._on_circle(some, u), [place(v, u) for v in some]), True)
+check('... a day of the year has the same place in every year, a missing date none', (C._on_circle([at_(2023, 7, 14), at_(2024, 7, 14)], 'year').tolist(), bool(np.isnan(C._on_circle([np.nan], 'year')[0]))), ([195.0, 195.0], True))
+
+n_d = 300
+day_ex = np.round((rng.vonmises(-0.6, 1.4, n_d) % TAU) / TAU * 365 * 24 * 60) * 60000 + np.array([at_(int(y), 1, 1) for y in rng.integers(2019, 2026, n_d)])
+day_ex[7] = np.nan
+fq_d, sp_d, g_d = rng.integers(0, 3, n_d).astype(float), rng.normal(size=n_d), np.array(['a', 'b'], dtype=object)[rng.integers(0, 2, n_d)]
+other_ex = day_ex + MS * np.round(20 * rng.normal(size=n_d))
+MONTHS = [[f / 366, m] for f, m in zip(FIRSTS, 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split())]
+
+
+def dated_csv(tid):
+    """The CSV as the page writes it: dates and times as 2024-03-01 08:30:00."""
+    f_ = frame_of(tid)
+    for c in ('day', 'other'):
+        f_[c] = [None if v != v else str(np.datetime64(int(v), 'ms')).replace('T', ' ')[:19] for v in f_[c]]
+    return f_
+
+
+FREE = ('rbar', 'circ_var', 'dispersion', 'skewness', 'kurtosis')
+for u, P_ in (('year', 366.0), ('week', 7.0), ('day', 86400.0)):
+    pl_ = [place(v, u) if v == v else np.nan for v in day_ex]
+    tid = table({'day': day_ex, 'other': other_ex, 'place': pl_, 'f': fq_d, 'sp': sp_d, 'g': g_d}, levels={'g': ['a', 'b']})
+    for c in ('day', 'other'):
+        _D.TABLES[tid]['meta'][c]['format'] = {'kind': 'datetime'}
+    ON, AS = {'units': u, 'period': None}, {'units': 'clock', 'period': P_}
+    labels = MONTHS if u == 'year' else [[i / 7, str(i)] for i in range(7)] if u == 'week' else CLOCK
+    plot = {'compass': True, 'ticks': labels, 'bins': 12 if u == 'year' else 7 if u == 'week' else 24, 'edges': FIRSTS if u == 'year' else None, 'said': 'the twelve months' if u == 'year' else None, 'area': True, 'vm': True}
+    a_ = call('circular.summary', table=tid, column='day', freq='f', v_dir=P_ / 3, plot=plot, **ON)
+    b_ = call('circular.summary', table=tid, column='place', freq='f', v_dir=P_ / 3, **AS)
+    check(f'dates in the {u}: the summary is that of their places on a clock of that period', close_arr([a_[k] for k in ('mean', 'median', 'circ_sd', 'ang_dev', *FREE)], [b_[k] for k in ('mean', 'median', 'circ_sd', 'ang_dev', *FREE)]), True)
+    check(f'... its intervals and tests ({u})', close_arr([*(a_['ci']['rows'][0][k] for k in ('lower', 'upper', 'half')), a_['rayleigh']['Z'], a_['vtest']['V']], [*(b_['ci']['rows'][0][k] for k in ('lower', 'upper', 'half')), b_['rayleigh']['Z'], b_['vtest']['V']]), True)
+    for fn, kw in (('vonmises', {'column': 'day'}), ('linear', {'y': 'day', 'x': 'sp', 'plot': {'ticks': labels}}), ('groups', {'y': 'day', 'x': 'g'}), ('circular', {'y': 'day', 'x': 'other', 'x_units': u, 'x_period': None, 'plot': {'ticks': labels, 'x_ticks': labels}})):
+        r = call(f'circular.{fn}', table=tid, freq='f', **{**kw, **ON})
+        kw2 = {**kw, ('column' if fn == 'vonmises' else 'y'): 'place'}
+        if fn == 'circular':
+            tid2 = table({'place': pl_, 'other': [place(v, u) if v == v else np.nan for v in other_ex], 'f': fq_d})
+            kw2.update(x_units='clock', x_period=P_)
+        s = call(f'circular.{fn}', table=tid2 if fn == 'circular' else tid, freq='f', **{**kw2, **AS})
+        num = lambda R: [R[k] for k in {'vonmises': ('loglik', 'kappa_small'), 'linear': ('r2', 'r_xc', 'r_xs', 'p'), 'circular': ('r', 'z', 'p')}[fn]] if fn != 'groups' else [*(g[k] for g in R['groups'] for k in ('mean', 'rbar', 'circ_sd')), R['ww']['F'], R['uscores']['W']]  # noqa: E731
+        check(f'... {fn} ({u})', close_arr(num(r), num(s)), True)
+        ns = code_ns({k: v for k, v in dated_csv(tid).items()}, r['code'], f'{fn} of dates in the {u}')
+        if fn == 'circular':
+            check.near(f'... and by its code ({u})', float(ns.get('r', np.nan)), r['r'], rel=1e-9)
+            out_, err_ = run_snippet_more(r['plot_code'], dated_csv(tid), 'data', tmpdir)
+            A = out_['figures'][0]['axes'][0] if out_ else {}
+            check(f'... its graph has both axes round the {u}', (err_, A.get('xlim'), A.get('ylim'), A.get('yticklabels')), (None, [0.0, P_], [0.0, P_], [t for _, t in labels]))
+    ns = code_ns({k: v for k, v in dated_csv(tid).items()}, a_['code'], f'the summary of dates in the {u}')
+    check(f'... the code puts the dates of the CSV on the circle and gives the same mean direction ({u})', ns.get('m') is not None and abs(float(ns['m']) * P_ / TAU - a_['mean']) < 1e-9 * P_, True)
+    out_, err_ = run_snippet_more(a_['rose_code'], dated_csv(tid), 'data', tmpdir)
+    lims = np.array(FIRSTS if u == 'year' else np.linspace(0, P_, plot['bins'] + 1), float)
+    keep = np.isfinite(day_ex) & (fq_d > 0)
+    cnt = np.histogram(np.array(pl_)[keep], lims, weights=fq_d[keep])[0]
+    want = np.sqrt(cnt * P_ / len(cnt) / np.diff(lims))
+    bars = out_['figures'][0]['axes'][0]['bars'] if out_ else []
+    check(f'... the rose diagram: {plot["said"] or "equal parts"}, the area of each its count ({u})', (err_, close_arr([b['h'] for b in bars], want), close_arr([b['w'] for b in bars], TAU * np.diff(lims) / P_)), (None, True, True))
+    out_, err_ = run_snippet_more(a_['dot_code'], dated_csv(tid), 'data', tmpdir)
+    check(f'... and the dot plot, a dot for each row ({u})', (err_, len(out_['figures'][0]['axes'][0]['scatter'][0]['xy']) if out_ else 0), (None, int(keep.sum())))
+
 sys.exit(check.done())

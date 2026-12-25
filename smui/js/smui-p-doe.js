@@ -27,7 +27,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, escHtml: esc } = SM.util;
-  const { withCode } = SM.report;
+  const { withCode, asIn } = SM.report;
   const toNum = (s) => { const t = String(s ?? '').trim().replace(',', '.').replace('−', '-'); if (t === '') return null; const x = Number(t); return Number.isFinite(x) ? x : NaN; };
 
   const ORDERS = [['randomize', 'Randomize'], ['sort_lr', 'Sort Left to Right'], ['sort_rl', 'Sort Right to Left'], ['keep', 'Keep the Same']];
@@ -566,7 +566,9 @@
   function codingOf(col) {
     const m = /Coding \[low, high\]:\s*([^,]+),\s*([^\s.][^\n]*)/.exec(col.notes || '');
     if (!m) return null;
-    const lo = SM.table.toNumber(m[1]), hi = SM.table.toNumber(m[2].replace(/\.$/, ''));
+    // (of a column of dates or times also as its cells show them)
+    const read = (s) => { const x = SM.table.toNumber(s); return Number.isFinite(x) || !SM.util.isTimely(col.format) ? x : SM.grid.typedValue(col, s); };
+    const lo = read(m[1]), hi = read(m[2].replace(/\.$/, ''));
     return Number.isFinite(lo) && Number.isFinite(hi) && lo < hi ? [lo, hi] : null;
   }
 
@@ -600,9 +602,10 @@
       ...(WP.col ? { whole_plots: WP.col.name, wp_ratio: Number.isFinite(ratio) && ratio >= 0 ? ratio : 1 } : {}) });
     const pc = res.plot_code || {};
     const c = colors();
+    const inFactor = (f, v) => asIn(factors.find((q) => q.name === f.name), v);
     const fo = ctx.outline('Factors', { key: 'factors' });
     fo.add(ctx.rt({ columns: [{ key: 'name', label: 'Factor', fmt: 'text' }, { key: 'role', label: 'Role', fmt: 'text' }, { key: 'values', label: 'Values', fmt: 'text' }],
-      rows: (res.factors || []).map((f) => ({ name: f.name, role: f.kind === 'continuous' ? 'Continuous' : 'Categorical', values: f.kind === 'continuous' ? `${fmt(f.low)} to ${fmt(f.high)}${coding[f.name] ? '' : ' (the data\'s range)'}` : f.levels.join(', ') })) }, { sortable: false, key: 'factors' }));
+      rows: (res.factors || []).map((f) => ({ name: f.name, role: f.kind === 'continuous' ? 'Continuous' : 'Categorical', values: f.kind === 'continuous' ? `${inFactor(f, f.low)} to ${inFactor(f, f.high)}${coding[f.name] ? '' : ' (the data\'s range)'}` : f.levels.join(', ') })) }, { sortable: false, key: 'factors' }));
     const mo = ctx.outline('Model', { key: 'model', menu: () => MODELS.map(([k, l]) => ({ label: l, checked: model === k, action: () => ctx.set('model', k) })) });
     mo.add(el('p', { class: 'sm-doe-terms', text: (res.terms || []).join(', ') }));
     if (res.error) { ctx.container.append(ctx.warn(res.error)); return; }

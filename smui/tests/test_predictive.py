@@ -746,7 +746,7 @@ def main():
     Qd = pv.prepare(Td, 'yd', ['day', 'k'])
     rg = DecisionTreeRegressor(max_depth=3, random_state=0).fit(Qd.X, Qd.target)
     headd = util.dated_code('\n'.join(Qd.code('data', extra_imports=[pv.PLT, 'from sklearn.tree import DecisionTreeRegressor']) + ['model = DecisionTreeRegressor(max_depth=3, random_state=0).fit(X, y)'] + pv.fitted_line(Qd)), util.date_columns(Td))
-    check('graphs: a date factor: the head turns its text back into the page\'s number', 'df["day"] = (pd.to_datetime(df["day"]) - pd.Timestamp(0)) / pd.Timedelta(milliseconds=1)' in headd, True)
+    check('graphs: a date factor: the head turns its text back into the page\'s number', 'df["day"] = ((pd.to_datetime(df["day"], format="ISO8601") - pd.Timestamp("1970-01-01")) / pd.Timedelta(milliseconds=1)).round()' in headd, True)
     runs += check_shared_native(check, 'graphs: a date factor', pv.report(Qd, rg.predict(Qd.X), head=headd), Td, tmp)
     # Column Contributions' bars
     Qc = pv.prepare(T, 'y', ['x1m', 'x2', 'gm'])

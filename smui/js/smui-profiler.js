@@ -31,7 +31,7 @@
   'use strict';
   const SM = root.SM || (root.SM = {});
   const { el, fmt } = SM.util;
-  const { extent, lineTrace, like, asIn, formatLike } = SM.report;
+  const { extent, lineTrace, like, asIn, formatApart } = SM.report;
 
   function pal() {
     const c = SM.util.themeColors();
@@ -154,7 +154,10 @@
     const nf = F.length;
     const desOn = !!(des && res.desirability);
     const avail = Math.max(320, Math.min(1180, (root.innerWidth || 1200) - 150 - (desOn ? 110 : 0)));
-    const pw = Math.max(118, Math.min(215, Math.floor((avail - 130) / nf)));
+    // (a cell has room for the field under it: a date is longer than a number, and a phone's type larger)
+    const FC = F.map((f) => factorCol(ctx, f)), type = root.matchMedia && root.matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 500px)').matches ? 16 : 12;
+    const least = Math.max(118, ...FC.map((c) => (SM.dates.fieldEm(c, true) ? Math.ceil(SM.dates.fieldEm(c, true) * type) + 14 : 0)));
+    const pw = Math.max(least, Math.min(215, Math.floor((avail - 130) / nf)));
     const ph = res.responses.length > 2 ? 140 : 175;
     const grid = el('div', { class: 'sm-prof', style: { gridTemplateColumns: `minmax(92px, max-content) repeat(${nf}, max-content)${desOn ? ' max-content' : ''}` } });
     const yr = res.responses.map((r) => {
@@ -188,7 +191,7 @@
     };
     const cells = res.responses.map(() => []);
     const vals = [];
-    const FC = F.map((f) => factorCol(ctx, f)), RC = res.responses.map((r) => responseCol(ctx, r));
+    const RC = res.responses.map((r) => responseCol(ctx, r));
     const typed = (fi) => asIn(FC[fi], res.factors[fi].current, { sig: 6 }).replace('−', '-');
     let busy = false, pending = false;
     const setFactor = async (fi, x) => {
@@ -285,12 +288,12 @@
         input.value = String(Math.max(0, f.levels.findIndex((x) => x === f.current)));
         input.addEventListener('change', () => setFactor(fi, Number(input.value)));
       } else {
-        input = el('input', { type: 'text', inputmode: FC[fi] ? 'text' : 'decimal', size: 8, 'aria-label': `${f.name} current value` });
+        input = el('input', { type: 'text', inputmode: FC[fi] ? 'text' : 'decimal', size: 8, style: SM.dates.fieldStyle(FC[fi], true), 'aria-label': `${f.name} current value` });
         input.value = typed(fi);
         const apply = () => {
           const v = FC[fi] ? SM.grid.typedValue(FC[fi], input.value) : SM.table.toNumber(input.value.replace(',', '.'));
           if (Number.isFinite(v)) { setFactor(fi, v); return; }
-          if (input.value.trim()) SM.ui.toast(`${f.name}: “${input.value.trim()}” is ${FC[fi] ? 'not a time (write 08:30, or 08:30:00)' : 'not a number'}`, { error: true });
+          if (input.value.trim()) SM.ui.toast(`${f.name}: “${input.value.trim()}” is ${SM.grid.notValue(FC[fi])}`, { error: true });
           input.value = typed(fi);
         };
         input.addEventListener('change', apply);
@@ -399,7 +402,7 @@
       const r = await ctx.call(fn, { ...payload, sh_rows: rows, sh_n: v.n, sh_perm: v.perm, sh_seed: v.seed == null ? 1 : v.seed });
       for (const resp of r.responses) {
         const col = responseCol(ctx, resp);
-        r.factors.forEach((f, j) => ctx.saveColumn(`Shapley[${f}] ${resp.name}`, { rows: r.rows, values: resp.values[j] }, { ...formatLike(col, resp.values[j]), notes: `the Shapley value of ${f} in each row's ${resp.name}: its contribution against the mean prediction of ${r.n} background rows (${asIn(col, resp.base, { sig: 6 })}), by ${r.how} (seed ${v.seed}), from ${ctx.report.title}${ctx.byLabel ? ` ${ctx.byLabel}` : ''}` }));
+        r.factors.forEach((f, j) => ctx.saveColumn(`Shapley[${f}] ${resp.name}`, { rows: r.rows, values: resp.values[j] }, { ...formatApart(col, resp.values[j]), notes: `the Shapley value of ${f} in each row's ${resp.name}: its contribution against the mean prediction of ${r.n} background rows (${asIn(col, resp.base, { sig: 6 })}), by ${r.how} (seed ${v.seed}), from ${ctx.report.title}${ctx.byLabel ? ` ${ctx.byLabel}` : ''}` }));
       }
       SM.ui.toast(`Saved the Shapley values of ${r.rows.length} rows: ${r.factors.length * r.responses.length} columns`);
     } catch (e) { SM.ui.toast(e.message || String(e), { error: true }); }

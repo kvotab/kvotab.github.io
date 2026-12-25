@@ -12,6 +12,11 @@ continuous columns inside crossings and powers (JMP's Center Polynomials).
 It keeps JMP's names for the terms: sex[F], (height-157.4)*(height-157.4),
 sex[F]*(age-14.5).
 
+A regressor that is a column of dates is counted in days in the formula,
+I(v1 / 86400000), and its estimates are per day (util.unit_of has why); in
+the frame, and wherever values of it come in or go out, it stays the number
+of milliseconds that the table has.
+
 The report tables (Summary of Fit, Analysis of Variance, Parameter
 Estimates, Effect Tests, Lack of Fit) are built from statsmodels results
 with util.table's shape, so the page formats them.
@@ -26,12 +31,13 @@ import itertools
 import json
 import math
 import re
+import warnings
 
 import numpy as np
 import pandas as pd
 
 from . import data
-from .util import col, table
+from .util import DAY, col, is_date, one_line, shown, table
 
 _MODELS = {}
 _ORDER = []
@@ -48,6 +54,8 @@ class Design:
         self.name = {}         # alias -> column name
         self.categorical = set()
         self.means = {}        # alias -> mean, for centred terms
+        self.unit = {}         # alias -> what its values are divided by in the model (DAY): the columns of dates
+        self.table = None
         self.effects = []      # [{'label', 'names', 'terms': [patsy term names]}]
         self.weights = None
         self.y = None
@@ -62,26 +70,30 @@ class Design:
         if column_name == 'Intercept':
             return 'Intercept'
         if column_name in getattr(self, 'centered_main', {}):
-            return self.name[re.match(r'I\((v\d+) ', column_name).group(1)]
+            return self.name[read_factor(column_name)[0]]
         return '*'.join(self._part(p) for p in _split_colon(column_name))
 
     def _part(self, p):
         m = re.fullmatch(r'C\((v\d+), (?:Sum|Treatment)(?:\([^)]*\))?\)\[(?:S\.|T\.)?(.*)\]', p)
         if m:
-            return f'{self.name[m.group(1)]}[{_level_text(m.group(2))}]'
-        m = re.fullmatch(r'I\(\((v\d+) - ([-0-9.e+]+)\) \*\* (\d+)\)', p)
-        if m:
-            inner = f'({self.name[m.group(1)]}-{_g(float(m.group(2)))})'
-            return '*'.join([inner] * int(m.group(3)))
-        m = re.fullmatch(r'I\((v\d+) \*\* (\d+)\)', p)
-        if m:
-            return '*'.join([self.name[m.group(1)]] * int(m.group(2)))
-        m = re.fullmatch(r'I\((v\d+) - ([-0-9.e+]+)\)', p)
-        if m:
-            return f'({self.name[m.group(1)]}-{_g(float(m.group(2)))})'
-        if p in self.name:
-            return self.name[p]
+            return f'{self.name[m.group(1)]}[{self.level_text(m.group(1), m.group(2))}]'
+        f = read_factor(p)
+        if f and f[0] in self.name:
+            a, mean, _unit, k = f
+            return '*'.join([self.name[a] if mean is None else f'({self.name[a]}-{self.value_text(a, mean)})'] * k)
         return p
+
+    def level_text(self, a, v):
+        """A level of a categorical column in a term's name (v, or patsy's text of it): a date or a time as such."""
+        show = shown(self.table, self.name[a], stat=False)
+        try:
+            return show(float(str(v).strip().strip('\'"'))) if show else _level_text(str(v))
+        except ValueError:
+            return _level_text(str(v))
+
+    def value_text(self, a, v):
+        """A value of a continuous column in a term's name: a date or a time as such."""
+        return (shown(self.table, self.name[a]) or _g)(v)
 
     def effect_of(self, term_name):
         for e in self.effects:
@@ -117,6 +129,30 @@ def _g(x):
     return f'{x:.6g}'
 
 
+def factor(d, a, k=1, centred=False, name=None):
+    """The factor of a formula for a continuous column (alias a; name: the
+    text to write for it, in the shown code): the column, or centred at its
+    mean, to the power k; a date in days."""
+    s, unit = name or a, d.unit.get(a)
+    if centred:
+        s = f'{s} - {d.means.get(a)!r}'
+    if unit:
+        s = f'{f"({s})" if centred else s} / {unit}'
+    if k > 1:
+        s = f'{f"({s})" if centred or unit else s} ** {k}'
+    return s if s == (name or a) else f'I({s})'
+
+
+_FACTOR = re.compile(r'(?:I\(+)?(v\d+)(?: - ([-0-9.e+]+))?\)*(?: / (\d+))?\)*(?: \*\* (\d+))?\)*')
+
+
+def read_factor(text):
+    """What factor() wrote: (alias, the mean taken off or None, what the
+    column is divided by or None, the power), or None for another text."""
+    m = _FACTOR.fullmatch(text)
+    return (m.group(1), float(m.group(2)) if m.group(2) else None, int(m.group(3)) if m.group(3) else None, int(m.group(4) or 1)) if m else None
+
+
 def _level_text(s):
     s = s.strip()
     if len(s) >= 2 and s[0] == s[-1] and s[0] in '\'"':
@@ -147,12 +183,364 @@ def _split_colon(name):
     return parts
 
 
+def own_parts(X):
+    """C, unit upper triangular, such that each column of X C is that column of
+    X without its least squares part on the ones before it (the same space,
+    the same |X'V^-1 X|): a covariate far from zero (a year, a date) then
+    keeps its digits in the products."""
+    X = np.asarray(X, dtype=float)
+    if X.shape[1] < 2 or X.shape[0] < X.shape[1]:
+        return np.eye(X.shape[1])
+    R = np.linalg.qr(X, mode='r')
+    d = np.diag(R)
+    if not np.all(np.abs(d) > 0):
+        return np.eye(X.shape[1])
+    return np.linalg.solve(R, np.diag(d))
+
+
+def uneven(X):
+    """The size of each column of a design in which they differ by more than a
+    million (the cube of a column of thousands beside the intercept), else
+    None: what works on such columns as they are loses their digits, or whole
+    terms."""
+    size = np.abs(np.asarray(X, dtype=float)).max(axis=0, initial=0.0)
+    some = size > 0
+    if not some.any() or size[some].max() <= 1e6 * size[some].min():
+        return None
+    return np.where(some, size, 1.0)
+
+
+def rank(X):
+    """The rank of a design, whatever the sizes of its columns."""
+    size = uneven(X)
+    return int(np.linalg.matrix_rank(X if size is None else X / size))
+
+
+def pinv(X):
+    """The pseudoinverse of a design, whatever the sizes of its columns."""
+    size = uneven(X)
+    return np.linalg.pinv(X) if size is None else np.linalg.pinv(X / size, rcond=1e-13) / size[:, None]
+
+
+def lstsq(X, y):
+    """The least squares coefficients of y on a design, whatever the sizes of
+    its columns, and the rank."""
+    size = uneven(X)
+    b, _res, r, _sv = np.linalg.lstsq(X if size is None else X / size, y, rcond=None)
+    return (b if size is None else b / (size if b.ndim == 1 else size[:, None])), int(r)
+
+
+def sized(mod, freq_total=None):
+    """A least squares model ready to fit, with the error degrees of freedom of
+    the sum of a Freq column's frequencies where that is given. statsmodels
+    takes the pseudoinverse of the columns as they are and leaves out what is
+    under 1e-15 of the largest: where their sizes differ that much, it is
+    worked out here with each column in units of its own size."""
+    size = uneven(mod.exog)
+    if size is not None:
+        own = np.asarray(mod.wexog, dtype=float) / size
+        P = np.linalg.pinv(own, rcond=1e-13) / size[:, None]
+        mod.pinv_wexog, mod.normalized_cov_params, mod.rank = P, P @ P.T, int(np.linalg.matrix_rank(own))
+    if freq_total is not None:
+        mod.df_resid = float(freq_total) - rank(mod.exog)
+    return mod
+
+
+def sized_code(X, mod='mod'):
+    """sized() in the shown code: the lines between making the model and
+    fitting it, none where statsmodels is right as it is (X: the design, or
+    whether its columns are uneven)."""
+    if X is False or (X is not True and uneven(X) is None):
+        return []
+    return [f'size = np.abs({mod}.exog).max(axis=0); own = {mod}.wexog / size   # columns of such different sizes are solved in units of their own',
+            f'{mod}.pinv_wexog = np.linalg.pinv(own, rcond=1e-13) / size[:, None]; {mod}.normalized_cov_params = {mod}.pinv_wexog @ {mod}.pinv_wexog.T; '
+            f'{mod}.rank = np.linalg.matrix_rank(own)']
+
+
+def _wald_own(R, L):
+    """What wald_test() needs to test L b = 0 in units of each contrast's own
+    standard error (the inverse of the covariance and its rank), where these
+    differ so much that the covariance as it is passes for singular, or its
+    inverse loses digits; else nothing: statsmodels is right as it is."""
+    V = L @ np.asarray(R.cov_params(), dtype=float) @ L.T
+    s = np.sqrt(np.maximum(np.diag(V), 0.0))
+    if not (np.isfinite(V).all() and s.min(initial=np.inf) > 0) or s.max() <= 1e3 * s.min():
+        return {}
+    C = V / np.outer(s, s)
+    return {'invcov': np.linalg.pinv(C) / np.outer(s, s), 'df_constraints': int(np.linalg.matrix_rank(C))}
+
+
+def wald(R, L, use_f=None):
+    """statsmodels' joint test of L b = 0 (wald_test; with use_f=True its
+    f_test), whatever the sizes of the coefficients: the fit R of a year beside
+    a share, or of two instruments in other units."""
+    L = np.atleast_2d(np.asarray(L, dtype=float))
+    return R.wald_test(L, scalar=True, use_f=use_f, **_wald_own(R, L))
+
+
+def whole_wald(R):
+    """The F test of every coefficient but the constant's by the results R of
+    a least squares fit with a robust covariance (statsmodels' fvalue and
+    f_pvalue), whatever the sizes of the coefficients."""
+    at, k = R.model.data.const_idx, len(R.params)
+    L = np.eye(k)[[j for j in range(k) if j != at]]
+    if (R.model.data.k_constant and at is None) or not len(L) or not _wald_own(R, L):
+        return float(np.squeeze(R.fvalue)), float(np.squeeze(R.f_pvalue))
+    w = wald(R, L, use_f=True)
+    return float(np.squeeze(w.statistic)), float(np.squeeze(w.pvalue))
+
+
+WALD_CODE = [
+    'def joint(res, L):   # res.f_test(L), each contrast in units of its standard error: they differ too much for the covariance as it is',
+    '    V = L @ np.asarray(res.cov_params()) @ L.T',
+    '    s = np.sqrt(np.diag(V)); own = V / np.outer(s, s)',
+    '    return res.wald_test(L, invcov=np.linalg.pinv(own) / np.outer(s, s), df_constraints=np.linalg.matrix_rank(own), use_f=True, scalar=True)']
+
+
+def wald_uneven(R, L):
+    """Whether the shown code needs WALD_CODE's joint() to test L b = 0 from R."""
+    return bool(_wald_own(R, np.atleast_2d(np.asarray(L, dtype=float))))
+
+
+class OrderedFit:
+    """statsmodels' OrderedModel of an ordinal response, fitted to the columns
+    about their means in units of their SDs, with its results in the columns'
+    own: its search and the inverse of its Hessian go wrong among columns of
+    other sizes (a regressor in millions, or its square)."""
+
+    def __init__(self, y, X, distr='logit', maxiter=1000):
+        from statsmodels.miscmodels.ordinal_model import OrderedModel
+        A = np.asarray(X, dtype=float)
+        p = A.shape[1]
+        m, s = A.mean(axis=0), A.std(axis=0)
+        if np.any(~(s > 1e-13 * np.abs(m))):
+            raise ValueError('There should not be a constant in the model')
+        own = OrderedModel(y, (A - m) / s, distr=distr)
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')      # (a search that stops short is taken further)
+            f = own.fit(method='bfgs', disp=0, maxiter=maxiter, gtol=1e-8)
+        if not f.mle_retvals.get('converged', True):
+            f = own.fit(start_params=f.params, method='newton', disp=0, maxiter=100)
+        b = np.asarray(f.params, dtype=float)
+        T = np.eye(len(b))                   # F(c - (x - m)'b / s): the slopes b / s, the thresholds c + m'b / s
+        T[np.arange(p), np.arange(p)] = 1 / s
+        T[p, :p] = m / s
+        self._own, self._T = own, T
+        self.own = (own.loglike, b, np.asarray(f.cov_params(), dtype=float), T)   # the fit in its own units, and the way back: for unstable_params
+        names = list(X.columns) if isinstance(X, pd.DataFrame) else [f'x{j + 1}' for j in range(p)]
+        self.params = pd.Series(T @ b, index=names + list(own.exog_names)[p:])
+        self._cov = T @ np.asarray(f.cov_params(), dtype=float) @ T.T
+        self.bse = pd.Series(np.sqrt(np.diag(self._cov)), index=self.params.index)
+        self.llf, self.llnull, self.mle_retvals = float(f.llf), float(f.llnull), f.mle_retvals
+        self.model = self
+
+    def cov_params(self):
+        return self._cov
+
+    def loglike(self, v):
+        return self._own.loglike(np.linalg.solve(self._T, np.asarray(v, dtype=float)))
+
+    def transform_threshold_params(self, v):
+        """The thresholds, between -inf and inf, of a vector of parameters."""
+        return self._own.transform_threshold_params(np.asarray(v, dtype=float))
+
+
+# OrderedFit in the shown code: the lines that define ordered_fit(y, X, distr)
+ORDERED_CODE = [
+    'def ordered_fit(y, X, distr):   # each column about its mean in units of its SD, where the search and the standard errors keep their digits',
+    '    X = np.asarray(X, float); p = X.shape[1]; m, s = X.mean(axis=0), X.std(axis=0); om = OrderedModel(y, (X - m) / s, distr=distr)',
+    '    f = om.fit(method="bfgs", disp=0, maxiter=1000, gtol=1e-8)',
+    '    if not f.mle_retvals.get("converged", True):',
+    '        f = om.fit(start_params=f.params, method="newton", disp=0, maxiter=100)',
+    '    T = np.eye(len(f.params)); T[range(p), range(p)] = 1 / s; T[p, :p] = m / s; b = T @ np.asarray(f.params)   # back in the columns\' own units',
+    '    return b, T @ np.asarray(f.cov_params()) @ T.T, om.transform_threshold_params(b)[1:-1], f   # the parameters, their covariance, the thresholds']
+
+
+def counted(d, a):
+    """A continuous column's values as the models count them: a date in days."""
+    return d.df[a].to_numpy(float) / d.unit.get(a, 1)
+
+
+def usual_gap(t, sub):
+    """The usual distance between neighbouring values of t in a subject (the
+    median), None where no subject has two."""
+    o = np.lexsort((t, sub))
+    gaps = np.diff(t[o])[np.diff(sub[o]) == 0]
+    gaps = gaps[gaps > 0]
+    return float(np.median(gaps)) if len(gaps) else None
+
+
+def far(d, a, sds=100):
+    """Whether a column lies far from zero beside its spread (more than so many
+    standard deviations), as a year or a date does: its main effect is then a
+    copy of the intercept's column in all but the last digits, and the fits
+    that work with X'X (every generalized linear model) lose the estimates,
+    unless it is centred."""
+    x = d.df[a].to_numpy(float)
+    return len(x) > 1 and float(np.ptp(x)) > 0 and abs(d.means[a]) > sds * float(np.std(x))
+
+
+def center_main_effects(d, sds=100):
+    """A workaround for build(). In x + g + x*g it writes the crossing with x
+    centred, I(x - m), and the main effect as the raw x; patsy takes them for
+    two factors and codes g at full rank inside the crossing, which adds the
+    column (x - m)*[mean], a copy of x, and a singular design whose tests are
+    wrong. The main effect of a column that is centred in a crossing is
+    centred the same way here, so patsy sees one factor. Only the intercept
+    changes (to the prediction at the mean); the reports put it back at x = 0,
+    as JMP has it (uncentre). In a model with an intercept the main effect of
+    a column far from zero (far) is centred too, unless a crossing has the
+    column as it is."""
+    d.centered_main = {}
+    d.centered_far = set()
+    terms = [e['term'] for e in d.effects]
+    intercept = not d.rhs.endswith(' - 1')
+    for e in d.effects:
+        if len(e['names']) != 1:
+            continue
+        a = d.alias[e['names'][0]]
+        if a in d.categorical or a not in d.means:
+            continue
+        cterm = factor(d, a, 1, True)
+        others = [p for t in terms if t != e['term'] for p in _split_colon(t)]
+        if cterm not in others and intercept and factor(d, a) not in others and far(d, a, sds):
+            d.centered_far.add(a)
+        if cterm in others or a in d.centered_far:
+            e['term'] = cterm
+            d.centered_main[cterm] = float(d.means[a]) / d.unit.get(a, 1)   # (in the model's unit)
+    if d.centered_main:
+        rhs = ' + '.join(e['term'] for e in d.effects) or '1'
+        if d.rhs.endswith(' - 1'):
+            rhs += ' - 1'
+        d.rhs = rhs
+        d.formula = f'{d.y_alias} ~ {rhs}' if d.y_alias else rhs
+    return d
+
+
+def centred_code(d):
+    """The comment the code carries when a main effect was centred."""
+    cm = getattr(d, 'centered_main', None)
+    if not cm:
+        return []
+    apart = getattr(d, 'centered_far', set())
+    at = [read_factor(t)[0] for t in cm]
+    crossed, alone = [d.name[a] for a in at if a not in apart], [d.name[a] for a in at if a in apart]
+    lines = []
+    if crossed:
+        lines.append(f'# {one_line(", ".join(crossed))}: the main effect is centred like its crossings, so patsy codes the crossing as JMP does')
+    if alone:
+        lines.append(f'# {one_line(", ".join(alone))}: centred, for a column this far from zero is a copy of the intercept\'s in all but its last digits')
+    return lines + ['# The report\'s Intercept is at 0 instead of the mean: Intercept - sum(mean * slope)']
+
+
+class QuantileFit:
+    """QuantReg in the units of quantile_units, with what the reports read of
+    statsmodels' results in the table's."""
+
+    def __init__(self, y, X, units, q, **options):
+        from statsmodels.regression.quantile_regression import QuantReg
+        from scipy import stats
+        s, T = units
+        yv = np.asarray(y, dtype=float)
+        Xv = np.asarray(X, dtype=float)
+        names = list(X.columns) if isinstance(X, pd.DataFrame) else None
+        f = QuantReg(yv / s, Xv @ T).fit(q=q, **options)
+        self.params = pd.Series(s * (T @ np.asarray(f.params)), index=names)
+        self._cov = s * s * (T @ np.asarray(f.cov_params()) @ T.T)
+        self.bse = pd.Series(np.sqrt(np.diag(self._cov)), index=names)
+        self.resid = pd.Series(s * np.asarray(f.resid), index=getattr(y, 'index', None))
+        self.bandwidth, self.sparsity = s * float(f.bandwidth), s * float(f.sparsity)
+        self.iterations, self.prsquared, self.df_resid = f.iterations, f.prsquared, f.df_resid
+        self.tvalues = self.params / self.bse
+        self.pvalues = pd.Series(2 * stats.t.sf(np.abs(self.tvalues), self.df_resid), index=names)
+
+    def cov_params(self):
+        return self._cov
+
+    def conf_int(self, alpha=0.05):
+        from scipy import stats
+        half = stats.t.ppf(1 - alpha / 2, self.df_resid) * self.bse
+        return np.column_stack([self.params - half, self.params + half])
+
+
+def own_basis(X):
+    """The matrix T that makes the columns of a design X, X T, orthogonal and
+    of mean square 1: units of its own, in which every search and every
+    inverse keeps its digits. Each column points the way of the design's, so
+    that an intercept stays one of +1, where the searches start from the
+    mean. Estimates b on X T are T b on X, their covariance V is T V T'."""
+    X = np.asarray(X, dtype=float)
+    size = np.maximum(np.abs(X).max(axis=0, initial=0.0), 1e-300)
+    R = np.linalg.qr(X, mode='r')
+    return np.linalg.inv(R * np.where(np.diag(R) < 0, -1.0, 1.0)[:, None] / size) / size[:, None] * math.sqrt(len(X))
+
+
+def own_units(X, apart=100, sizes=100):
+    """own_basis(X) for a design that statsmodels' maximum likelihood fits
+    cannot search as it is, else None. They start every slope at 0.001, take
+    steps and stop by the parameters' own sizes and add 1e-10 to the
+    Hessian's diagonal: they go wrong with a column that lies far from zero
+    beside its spread (a year, a date) and with one much larger or smaller
+    than 1 or than the others. None for a singular design too."""
+    X = np.asarray(X, dtype=float)
+    size = np.abs(X).max(axis=0, initial=0.0)
+    if not X.shape[1] or not np.all(size > 0) or np.linalg.matrix_rank(X / size) < X.shape[1]:
+        return None
+    alone = np.linalg.norm(X, axis=0) / np.abs(np.diag(np.linalg.qr(X, mode='r')))       # a column's length to that of its part of its own
+    return own_basis(X) if alone.max() > apart or max(1.0, size.max()) > sizes * min(1.0, size.min()) else None
+
+
+# own_basis in the shown code, for a design the searches need it for
+OWN_CODE = [
+    '# the searches go wrong with columns this far from zero or this different in size: they go in units of the design\'s own, orthogonal columns of mean square 1',
+    'def own(A):',
+    '    R = np.linalg.qr(np.asarray(A, float), mode="r"); return np.linalg.inv(R * np.sign(np.diag(R))[:, None]) * np.sqrt(len(A))',
+]
+
+
+def quantile_units(y, X):
+    """QuantReg weighs each row by 1/|residual|, down to residuals of 1e-6,
+    solves with the products of the columns, and stops when no estimate moves
+    by 1e-6: it goes wrong for a response of very small numbers, for a
+    regressor far from zero (a year, a date) and for columns of very
+    different sizes (a square of thousands). (s, T) for those, a fit of y / s
+    on X T whose estimates b are s T b in the table's units; None where
+    QuantReg is right as it is."""
+    y, X = np.asarray(y, dtype=float), np.asarray(X, dtype=float)
+    s = float(np.std(y))
+    size = np.abs(X).max(axis=0, initial=0.0)
+    if not s > 0 or not np.all(size > 0) or np.linalg.matrix_rank(X / size) < X.shape[1]:
+        return None
+    return (s / 100, own_basis(X)) if own_units(X, 100, 1e4) is not None or not 1e-2 <= s <= 1e8 else None
+
+
+def quantile_code(options):
+    """The lines that define quantile_fit(q) in the shown code, for fits that
+    need units of their own; options: the text of QuantReg's."""
+    return ['# QuantReg weighs each row by 1/|residual| and stops at differences of 1e-6: columns this far from zero or this different in size,',
+            '# or a response this small or large, need units of their own, and the estimates and their covariance come back in the table\'s',
+            'S = y.std(ddof=0) / 100; R_ = np.linalg.qr(X.to_numpy(float), mode="r"); T_ = np.linalg.inv(R_ * np.sign(np.diag(R_))[:, None]) * np.sqrt(len(y))',
+            'def quantile_fit(q):',
+            f'    f = QuantReg(y.to_numpy(float) / S, X.to_numpy(float) @ T_).fit(q=q{", " + options if options else ""})',
+            '    b, V = S * T_ @ f.params, S ** 2 * T_ @ f.cov_params() @ T_.T',
+            '    return SimpleNamespace(params=pd.Series(b, X.columns), cov_params=lambda: pd.DataFrame(V, X.columns, X.columns), bse=pd.Series(np.sqrt(np.diag(V)), X.columns),',
+            '                           resid=y - X.to_numpy(float) @ b, bandwidth=S * f.bandwidth, sparsity=S * f.sparsity, df_resid=f.df_resid)']
+
+
+def main_unit(d, term):
+    """What takes the values of a design column back to its column's own: DAY
+    for the main effect of a column of dates, else 1."""
+    f = read_factor(term)
+    return d.unit.get(f[0], 1) if f and f[3] == 1 else 1
+
+
 def build(table_id, y, effects, rows=None, weight=None, freq=None, center=True, coding='effect',
           intercept=True, y_as_category=False, extra=()):
     """The design of a model: y (a column name, or a list for several
     responses), effects as above. Rows with a missing value in any column
     used are dropped. extra: more columns to keep in the frame (by name)."""
     d = Design()
+    d.table = table_id
     d.center = center
     d.coding = coding
     ys = y if isinstance(y, (list, tuple)) else ([y] if y else [])
@@ -189,6 +577,8 @@ def build(table_id, y, effects, rows=None, weight=None, freq=None, center=True, 
         if a not in d.categorical and a != d.y_alias and a in df:
             if pd.api.types.is_numeric_dtype(df[a]):
                 d.means[a] = float(df[a].mean())
+                if d.name[a] not in ys and is_date(table_id, d.name[a]):
+                    d.unit[a] = DAY
     terms = []
     for e in effects:
         counts = {}
@@ -201,13 +591,8 @@ def build(table_id, y, effects, rows=None, weight=None, freq=None, center=True, 
             if a in d.categorical:
                 code = 'Sum' if coding == 'effect' else 'Treatment'
                 parts.append(f'C({a}, {code})')
-            elif crossed and center:
-                m = d.means[a]
-                parts.append(f'I(({a} - {m!r}) ** {k})' if k > 1 else f'I({a} - {m!r})')
-            elif k > 1:
-                parts.append(f'I({a} ** {k})')
             else:
-                parts.append(a)
+                parts.append(factor(d, a, k, crossed and center))
         term = ':'.join(parts)
         terms.append(term)
         d.effects.append({'label': '*'.join(e), 'names': list(e), 'term': term, 'terms': []})
@@ -223,11 +608,11 @@ def build(table_id, y, effects, rows=None, weight=None, freq=None, center=True, 
         a = d.alias[e['names'][0]]
         if a in d.categorical or a not in d.means:
             continue
-        cterm = f'I({a} - {d.means[a]!r})'
+        cterm = factor(d, a, 1, True)
         if any(cterm in _split_colon(t) for j, t in enumerate(terms) if j != i):
             terms[i] = cterm
             e['term'] = cterm
-            d.centered_main[cterm] = float(d.means[a])
+            d.centered_main[cterm] = float(d.means[a]) / d.unit.get(a, 1)   # (in the model's unit)
     rhs = ' + '.join(terms) if terms else '1'
     if not intercept:
         rhs += ' - 1'
@@ -259,9 +644,7 @@ def fit_ols(d, alpha=0.05, freq_total=None):
     the error degrees of freedom are JMP's (that sum less the rank)."""
     import statsmodels.formula.api as smf
     mod = smf.wls(d.formula, data=d.df, weights=d.weights) if d.weights is not None else smf.ols(d.formula, data=d.df)
-    if freq_total is not None:
-        mod.df_resid = float(freq_total) - np.linalg.matrix_rank(mod.exog)
-    res = mod.fit()
+    res = sized(mod, freq_total).fit()
     attach_terms(d, res)
     return res
 
@@ -289,8 +672,8 @@ def summary_of_fit(d, res):
     mean = float(np.average(y, weights=w)) if w is not None else float(np.mean(y))
     n = float(np.sum(w)) if w is not None else float(len(y))
     rows = [
-        {'stat': 'RSquare', 'value': float(res.rsquared)},
-        {'stat': 'RSquare Adj', 'value': float(res.rsquared_adj)},
+        {'stat': 'RSquare', 'value': float(res.rsquared) if res.df_model or not res.k_constant else 0.0},
+        {'stat': 'RSquare Adj', 'value': float(res.rsquared_adj) if res.df_model or not res.k_constant else 0.0},
         {'stat': 'Root Mean Square Error', 'value': float(np.sqrt(res.mse_resid)) if res.df_resid > 0 else None},
         {'stat': 'Mean of Response', 'value': mean},
         {'stat': 'Observations (or Sum Wgts)', 'value': n},
@@ -300,7 +683,8 @@ def summary_of_fit(d, res):
 
 def anova(d, res):
     rows = [
-        {'source': 'Model', 'df': float(res.df_model), 'ss': float(res.ess), 'ms': float(res.ess / res.df_model) if res.df_model else None,
+        # (with the intercept alone, the difference of two sums of squares is their rounding)
+        {'source': 'Model', 'df': float(res.df_model), 'ss': float(res.ess) if res.df_model else 0.0, 'ms': float(res.ess / res.df_model) if res.df_model else None,
          'f': float(res.fvalue) if res.df_model and res.df_resid > 0 else None, 'p': float(res.f_pvalue) if res.df_model and res.df_resid > 0 else None},
         {'source': 'Error', 'df': float(res.df_resid), 'ss': float(res.ssr), 'ms': float(res.mse_resid) if res.df_resid > 0 else None, 'f': None, 'p': None},
         {'source': 'C. Total', 'df': float(res.df_model + res.df_resid), 'ss': float(res.centered_tss if res.k_constant else res.uncentered_tss), 'ms': None, 'f': None, 'p': None},
@@ -516,7 +900,8 @@ def diagnostics(d, res):
     whitened design, so weighted fits have them too (statsmodels' own
     external studentized residuals refit the model once per row)."""
     X = np.asarray(res.model.wexog, dtype=float)
-    U, sv, _vt = np.linalg.svd(X, full_matrices=False)
+    size = uneven(X)
+    U, sv, _vt = np.linalg.svd(X if size is None else X / size, full_matrices=False)
     r = int(np.sum(sv > sv.max() * max(X.shape) * np.finfo(float).eps)) if len(sv) else 0
     h = np.sum(U[:, :r] ** 2, axis=1)
     e = np.asarray(res.wresid, dtype=float)
@@ -580,13 +965,8 @@ def code_formula(d, lhs=True):
                 # level (and gives the same signs) as the report.
                 lv = [x.item() if hasattr(x, 'item') else x for x in d.levels[a]]
                 ps.append(f'C({q(n)}, {"Sum" if d.coding == "effect" else "Treatment"}, levels={lv!r})')
-            elif (crossed and d.center) or (k == 1 and f'I({a} - {d.means.get(a)!r})' in cm):
-                m = d.means[a]
-                ps.append(f'I(({q(n)} - {m!r}) ** {k})' if k > 1 else f'I({q(n)} - {m!r})')
-            elif k > 1:
-                ps.append(f'I({q(n)} ** {k})')
             else:
-                ps.append(q(n))
+                ps.append(factor(d, a, k, (crossed and d.center) or (k == 1 and factor(d, a, 1, True) in cm), q(n)))
         parts.append(':'.join(ps))
     rhs = ' + '.join(parts) if parts else '1'
     if d.rhs.endswith(' - 1'):
@@ -697,12 +1077,6 @@ def combos(widths):
 
 
 _CAT_FACTOR = re.compile(r'C\((v\d+)')
-_NUMERIC = (
-    (re.compile(r'^(v\d+)$'), lambda m, ref: ref(m.group(1))),
-    (re.compile(r'^I\(\((v\d+) - (.+)\) \*\* (\d+)\)$'), lambda m, ref: f'{_shifted(ref(m.group(1)), float(m.group(2)))}^{m.group(3)}'),
-    (re.compile(r'^I\((v\d+) - (.+)\)$'), lambda m, ref: _shifted(ref(m.group(1)), float(m.group(2)))),
-    (re.compile(r'^I\((v\d+) \*\* (\d+)\)$'), lambda m, ref: f'{ref(m.group(1))}^{m.group(2)}'),
-)
 
 
 def _shifted(r, mean):
@@ -711,13 +1085,16 @@ def _shifted(r, mean):
 
 
 def numeric_text(code, ref):
-    """A continuous factor of a design (x, x centred, a power of either) in
-    formula text; ref(alias) gives the column's reference."""
-    for rx, fn in _NUMERIC:
-        m = rx.match(code)
-        if m:
-            return fn(m, ref)
-    raise ValueError(f'no formula for the design factor {code}')
+    """A continuous factor of a design (x, x centred, a date in days, a power
+    of these) in formula text; ref(alias) gives the column's reference."""
+    f = read_factor(code)
+    if f is None:
+        raise ValueError(f'no formula for the design factor {code}')
+    a, mean, unit, k = f
+    s = ref(a) if mean is None else _shifted(ref(a), mean)
+    if unit:
+        s = f'({s} / {unit})'
+    return s if k == 1 else f'{s}^{k}'
 
 
 def formula_linear(d, di, b, tid):
@@ -729,16 +1106,14 @@ def formula_linear(d, di, b, tid):
     continuous factor as the design has it, centred ((:x - mean)) where the
     fit centred it, a power as ^; a level the fit did not see gives a
     missing value."""
-    from .util import formula_num, formula_ref, formula_str
+    from .util import formula_num, formula_ref, formula_value
     b = np.asarray(b, dtype=float)
 
     def ref(a):
         return formula_ref(d.name[a])
 
     def lit(a, v):
-        if data.meta(tid, d.name[a]).get('dataType') == 'numeric':
-            return formula_num(v)
-        return formula_str(v.item() if hasattr(v, 'item') else v)
+        return formula_value(tid, d.name[a], v)
     pieces = []
     j = 0
     for _term, subterms in di.term_codings.items():
@@ -796,14 +1171,10 @@ INVERSE_LINK = {'identity': '{}', 'log': 'Exp({})', 'logit': 'Squash({})', 'prob
 def where_condition(tid, where):
     """The condition, in formula text, that holds for the rows of a By group
     (:by == value & ...), or None without By."""
-    from .util import formula_num, formula_ref, formula_str
+    from .util import formula_ref, formula_value
     if not where:
         return None
-    conds = []
-    for w in where:
-        num = data.meta(tid, w['column']).get('dataType') == 'numeric'
-        conds.append(f'{formula_ref(w["column"])} == {formula_num(w["value"]) if num else formula_str(w["value"])}')
-    return ' & '.join(conds)
+    return ' & '.join(f'{formula_ref(w["column"])} == {formula_value(tid, w["column"], w["value"])}' for w in where)
 
 
 def formula_where(tid, where, expr):
@@ -989,7 +1360,7 @@ def indicator_estimates(d, res, alpha=0.05, df=None):
     names = list(Xi_df.columns)
     if Xi.shape[0] != Xe.shape[0]:
         raise ValueError('the indicator design does not have the fit\'s rows')
-    K = np.linalg.pinv(Xi) @ Xe
+    K = pinv(Xi) @ Xe
     scale = max(1.0, float(np.max(np.abs(Xe)))) if Xe.size else 1.0
     exact = bool(np.max(np.abs(Xi @ K - Xe)) <= 1e-8 * scale) if Xe.size else True
     use_t = getattr(res, 'use_t', True) is not False
@@ -1002,7 +1373,7 @@ def indicator_estimates(d, res, alpha=0.05, df=None):
         w = np.broadcast_to(np.asarray(getattr(res.model, 'weights', 1.0), dtype=float), (Xi.shape[0],))
         mod = sm_.WLS(np.asarray(res.model.endog, dtype=float), Xi, weights=w)
         mod.df_resid = res.model.df_resid
-        r2 = mod.fit()
+        r2 = sized(mod).fit()
         b, V, dfe, use_t = np.asarray(r2.params, dtype=float), np.asarray(r2.cov_params(), dtype=float), float(r2.df_resid), True
     T = uncentre(d, names)
     if T is not None:
@@ -1068,7 +1439,7 @@ def expanded_estimates(d, res, alpha=0.05, df=None):
                     L[j + k_] = prod
                 if not L.any():
                     continue
-                lab = '*'.join(f'{d.name[cats[i][0]]}[{_level_text(str(cats[i][3][lv[i]]))}]' if kind == 'cat' else i for kind, i in parts)
+                lab = '*'.join(f'{d.name[cats[i][0]]}[{d.level_text(cats[i][0], cats[i][3][lv[i]])}]' if kind == 'cat' else i for kind, i in parts)
                 lines.append((names[j], lab, L))
             j += ncol
     use_t = getattr(res, 'use_t', True) is not False
@@ -1086,7 +1457,7 @@ def expanded_estimates(d, res, alpha=0.05, df=None):
 
 
 # ---- Unstable estimates of a logistic fit (JMP marks them) --------------------------------------------
-def unstable_params(loglike, params, cov, tol=1e-3, scales=None):
+def unstable_params(loglike, params, cov, tol=1e-3, scales=None, to=None):
     """Which parameters of a maximum likelihood fit do not settle: along a
     direction in which the estimates are least determined (an eigenvector of
     their covariance), a step of five standard errors (at most 10 on the
@@ -1101,14 +1472,16 @@ def unstable_params(loglike, params, cov, tol=1e-3, scales=None):
     design column, so that a slope and an intercept compare by what they do
     to the linear predictor), or whose variance is not finite, is unstable.
     loglike(v) is the fit's log-likelihood at the parameter vector v (in the
-    covariance's order)."""
+    covariance's order). to: for a fit in coordinates of its own, the matrix
+    that takes its parameters to the report's: the directions are the fit's,
+    the marks (and the scales) the report's parameters'."""
     b = np.asarray(params, dtype=float).ravel()
     C = np.asarray(cov, dtype=float)
     out = np.zeros(len(b), dtype=bool)
     if not len(b):
         return out
     bad = ~np.isfinite(np.diag(C)) | (np.diag(C) < 0)
-    out |= bad
+    out |= bad if to is None else np.abs(to)[:, bad].sum(axis=1) > 0
     ok = ~bad
     if not ok.any():
         return out
@@ -1133,6 +1506,6 @@ def unstable_params(loglike, params, cov, tol=1e-3, scales=None):
         except Exception:
             continue
         if np.isfinite(L1) and L1 > L0 - tol:
-            su = np.abs(u) * (1.0 if scales is None else np.asarray(scales, dtype=float))
+            su = np.abs(u if to is None else to @ u) * (1.0 if scales is None else np.asarray(scales, dtype=float))
             out |= su >= 0.1 * np.max(su)
     return out

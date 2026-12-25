@@ -1376,7 +1376,7 @@ async def matched_pairs_charts(page):
         check(f'{lab}: the titles and the size', (ax['title'], ax['xlabel'], ax['ylabel'], F['size']), (g['label'], g['titles']['x'], g['titles']['y'], [g['w'] / 100, g['h'] / 100]))
         if i >= 2:
             check(f'{lab}: the dates turned back into milliseconds, the group\'s rows kept, the excluded ones dropped',
-                  ('pd.to_datetime(df["start"])' in g['code'], 'df = df[df["by"] ==' in g['code'], 'df = df.drop(index=' in g['code']), (True, True, True))
+                  ('pd.to_datetime(df["start"], format="ISO8601")' in g['code'], 'df = df[df["by"] ==' in g['code'], 'df = df.drop(index=' in g['code']), (True, True, True))
     await page.ev("for (const r of SM.app.reports.filter((x) => x.table && x.table.name === 'MP charts')) SM.app.closeReport(r); SM.app.closeTable(__bva.table('MP charts'));")
 
 

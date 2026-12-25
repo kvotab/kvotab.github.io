@@ -334,8 +334,14 @@ check('... without the kept model: fitted again, and said', call('knn.score', ta
 # =======================================================================================================================
 
 
+def by_sd(X, tr):
+    """Each column over its standard deviation in the rows tr: what GaussianNB's var_smoothing is a share of is then
+    each factor's own variance, as in the report, and not the largest of them."""
+    return X / X[tr].std(0)
+
+
 def nb_sklearn(P, frame, alpha=1.0, sw=None):
-    """GaussianNB on the continuous factors and CategoricalNB on the
+    """GaussianNB on the continuous factors (standardized) and CategoricalNB on the
     categorical ones (level numbers), fitted to the training rows, their
     joint log likelihoods added with the class shares counted once."""
     tr = P.train()
@@ -345,7 +351,7 @@ def nb_sklearn(P, frame, alpha=1.0, sw=None):
     jll = 0.0
     prior = None
     if cont:
-        Xc = frame[cont].to_numpy(float)
+        Xc = by_sd(frame[cont].to_numpy(float), tr)
         gnb = GaussianNB().fit(Xc[tr], y[tr], sample_weight=None if sw is None else sw[tr])
         jll = jll + gnb.predict_joint_log_proba(Xc)
         prior = np.log(gnb.class_prior_)
@@ -376,11 +382,18 @@ yv = Pb.target[Pb.mask(1)]
 check.near('Fit Details: the validation misclassification rate of those probabilities', Mb['Validation']['misclassification'],
            float(np.sum(Pb.w[Pb.mask(1)] * (want[Pb.mask(1)].argmax(1) != yv)) / Pb.w[Pb.mask(1)].sum()), abs_=1e-15)
 # the class parameters: GaussianNB's theta_ and var_, CategoricalNB's feature_log_prob_
-gnb = GaussianNB().fit(frame[['x1', 'x2']].to_numpy(float)[Pb.train()], Pb.target[Pb.train()], sample_weight=Pb.w[Pb.train()])
+Xb = frame[['x1', 'x2']].to_numpy(float)
+sdb = Xb[Pb.train()].std(0)
+gnb = GaussianNB().fit((Xb / sdb)[Pb.train()], Pb.target[Pb.train()], sample_weight=Pb.w[Pb.train()])
 par = {q['factor']: q for q in rb['parameters']}
-check.near('Class Parameters: the means are GaussianNB\'s theta_', mx([[row['mean'] for row in par[c]['rows']] for c in ('x1', 'x2')], gnb.theta_.T), 0.0, abs_=1e-12)
-check.near('... the standard deviations the root of its var_ (var_smoothing included)', mx([[row['sd'] for row in par[c]['rows']] for c in ('x1', 'x2')], np.sqrt(gnb.var_).T), 0.0, abs_=1e-12)
-check.near('... and the smoothing added is GaussianNB\'s epsilon_', rb['eps'], float(gnb.epsilon_), rel=1e-12)
+check.near('Class Parameters: the means are GaussianNB\'s theta_', mx([[row['mean'] for row in par[c]['rows']] for c in ('x1', 'x2')], (gnb.theta_ * sdb).T), 0.0, abs_=1e-12)
+check.near('... the standard deviations the root of its var_ (var_smoothing included)', mx([[row['sd'] for row in par[c]['rows']] for c in ('x1', 'x2')], (np.sqrt(gnb.var_) * sdb).T), 0.0, abs_=1e-12)
+# a factor in units a billion times smaller (milliseconds for days, grams for kilotonnes) counts for as much as before
+for big, small in ((1e9, 1), (1, 1e-9), (1e6, 1e-6)):
+    tu = table({'three': cols['three'], 'x1': (np.array(cols['x1'], dtype=float) * big).tolist(), 'x2': (np.array(cols['x2'], dtype=float) * small).tolist(), 'g': cols['g']})
+    t1 = table({k: cols[k] for k in ('three', 'x1', 'x2', 'g')})
+    a, b = (np.array(call('naivebayes.save', table=t_, y='three', x=['x1', 'x2', 'g'], seed=1)['prob']) for t_ in (tu, t1))
+    check.near(f'x1 times {big:g} and x2 times {small:g}: the same probabilities', mx(a, b), 0.0, abs_=1e-10)
 cnb = CategoricalNB(alpha=1.0, min_categories=[3]).fit(pd.Categorical(frame['g'], categories=['a', 'b', 'c']).codes[Pb.train()].reshape(-1, 1), Pb.target[Pb.train()], sample_weight=Pb.w[Pb.train()])
 check.near('... the level shares CategoricalNB\'s exp(feature_log_prob_)', mx([[row[f'p{j}'] for j in range(3)] for row in par['g']['rows']], np.exp(cnb.feature_log_prob_[0])), 0.0, abs_=1e-12)
 # another alpha, no weights
@@ -435,7 +448,7 @@ pn = call('naivebayes.profile', table=T, y='three', x=['x1', 'x2', 'g'], validat
 fr = pn['factors'][1]
 gx2 = np.linspace(fr['min'], fr['max'], 7)
 frg = pd.DataFrame({'x1': [9.0] * 7, 'x2': gx2, 'g': ['c'] * 7})
-jl = GaussianNB().fit(frame[['x1', 'x2']].to_numpy(float)[Pb.train()], Pb.target[Pb.train()], sample_weight=Pb.w[Pb.train()]).predict_joint_log_proba(frg[['x1', 'x2']].to_numpy(float))
+jl = gnb.predict_joint_log_proba(frg[['x1', 'x2']].to_numpy(float) / sdb)
 jl = jl + cnb.predict_joint_log_proba(np.full((7, 1), 2)) - np.log(share)
 pp = np.exp(jl - jl.max(1, keepdims=True))
 pp /= pp.sum(1, keepdims=True)

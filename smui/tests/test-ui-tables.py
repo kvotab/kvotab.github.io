@@ -713,7 +713,7 @@ async def main():
             if label == 'missing':
                 continue
             check(f'{label} the (i) explains every role and option', (v['roles'], v['opts'], v['thin'], v['audit']), (v['want'], v['nopts'], [], []))
-        check('Summary: the (i) explains every statistic', r['out']['Summary…']['stats'], 17)
+        check('Summary: the (i) explains every statistic, and what they are of a column of dates', r['out']['Summary…']['stats'], 18)
         check('Sort: the (i) explains the arrows beside the By columns', r['out']['Sort…']['settings'], ['▲ ▼ beside a By column'])
         check('Explore Missing Values: the (i) explains its roles', (r['out']['missing']['roles'], r['out']['missing']['thin'], r['out']['missing']['audit']), (['Y, Columns', 'By'], [], []))
         check('the dialogs are closed again', r['open'], False)

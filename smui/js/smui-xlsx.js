@@ -155,8 +155,8 @@
   /* ---- a report ------------------------------------------------------------------ */
   /* A number as a report shows it, { v, code }: its digits and its sign of a
      percentage are how the cell is shown, and the cell holds all of the number,
-     where it is known (value) and is the one shown. A time (08:30:15) is one of
-     Excel's own. A p-value the report has as <.0001 is shown as 3.2E-09, and
+     where it is known (value) and is the one shown. A time (08:30:15) and a date
+     with its number are Excel's own. A length of time (12.5 days) is a text. A p-value the report has as <.0001 is shown as 3.2E-09, and
      the asterisk of a small one is left out (strong says it): a format with
      words of its own in it is a 0 in some programs. A text is null. */
   function numberOf(text, value = null) {
@@ -167,6 +167,12 @@
     if (clock) {
       const digits = clock[4] ? clock[4].length : 0, about = clock[1] * 3600 + clock[2] * 60 + Number(clock[3] || 0);
       return typeof value === 'number' && Math.abs(value - about) <= (clock[3] ? 0.5 / 10 ** digits : 30) * (1 + 1e-6) ? timeOf(value, { short: !clock[3], digits }) : null;
+    }
+    const day = /^(\d{4})-(\d\d)-(\d\d)(?: (\d\d):(\d\d)(?::(\d\d)(?:\.(\d{1,3}))?)?)?$/.exec(t);
+    if (day) {
+      const [, y, mo, d, h, mi, s, ms] = day, about = Date.UTC(y, mo - 1, d, h || 0, mi || 0, s || 0, ms ? Number(ms.padEnd(3, '0')) : 0);
+      if (typeof value !== 'number' || !(value >= FIRST && value < LAST) || Math.abs(value - about) > (ms ? 1 : s ? 500 : h ? 30000 : DAY / 2)) return null;
+      return { v: value / DAY + DAY0, code: `yyyy-mm-dd${h ? ` hh:mm${s ? `:ss${ms ? '.000' : ''}` : ''}` : ''}` };
     }
     const m = /^-?(?:0|[1-9]\d*)?(?:\.(\d+))?(?:(e[+-]?\d+)|(%))?$/.exec(t);
     if (!m || !/^-?\.?\d/.test(t)) return null;

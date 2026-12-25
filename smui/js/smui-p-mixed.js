@@ -31,7 +31,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
-  const { like, axesIn } = SM.report;
+  const { like, apart, estimatesIn, estimatesLike, axesIn } = SM.report;
   const FM = SM.fitmodel;
   if (!FM) throw new Error('smui-p-mixed.js needs smui-p-fitmodel.js before it');
 
@@ -46,6 +46,9 @@
   const LEVELS = [0.01, 0.05, 0.10, 0.20];
 
   const hasRandom = (effects) => (effects || []).some((e) => e.random);
+  // What the distances along the Repeated columns of dates are counted in, as the engine says it (units: { name: 'day' }).
+  const UNIT_WORDS = { day: 'days', h: 'hours', min: 'minutes', s: 'seconds' };
+  const inUnitsOf = (units) => Object.entries(units || {}).map(([n, u]) => [n, UNIT_WORDS[u]]);
   const pct = (ctx) => fmt(100 * (1 - ctx.alpha));
 
   /* ---- the Repeated role (Fit Model's roles are the platform's; this one belongs to the Mixed Model) --------- */
@@ -320,7 +323,7 @@
       return;
     }
     // (meanOf: the column in whose units the least squares means are; a generalized model has them on the scale of its link)
-    const S = { ctx, M, g, y, meanOf: kind === 'glmm' ? null : y, sc, o, payload, res, kind, parent, T: TITLES[kind], random: res.random_effects.length > 0,
+    const S = { ctx, M, g, y, meanOf: kind === 'glmm' ? null : y, dated: kind !== 'glmm' && SM.util.isDate(y.format), sc, o, payload, res, kind, parent, T: TITLES[kind], random: res.random_effects.length > 0,
       structure: res.structure.kind || 'residual', iso: ['ar1', 'sp', 'spn'].includes(res.structure.kind) };
     st.menu = () => menuOf(S);
     register(S);
@@ -336,9 +339,9 @@
     // a spatial range beyond the data (a straight-line semivariogram): say why, and what to try
     if (res.spatial_inf) {
       const si = res.spatial_inf;
-      const coords = (res.structure.repeated || []).join(' and ');
+      const coords = (res.structure.repeated || []).join(' and '), along = inUnitsOf(res.structure.units), far = along.length && along.length === (res.structure.repeated || []).length && along.every((q) => q[1] === along[0][1]) ? ` ${along[0][1]}` : '';
       const shape = si.sptype === 'gau' ? 'a parabola' : 'a straight line';
-      parent.add(ctx.warn(`The ${si.parameter} range runs off to infinity: ${fmt(si.range, { sig: 4 })}, against a largest distance of ${fmt(si.dmax, { sig: 4 })} between rows that share a subject, where the fitted correlation is still ${fmt(si.corr, { sig: 4 })}. Over the distances in these data the semivariogram rises without levelling off (${shape}), which this structure reaches only with an infinite range and sill: the data fix their ratio, not either one, so the range, the sill and their standard errors mean little${res.fit.converged ? '' : ', and the fit could not converge'}. A trend is the usual reason: add the coordinates${coords ? ` (${coords})` : ''} as fixed effects, and fit again. Or try another type of spatial structure: Compare Structures, in the red triangle, fits them and ranks them by AICc.`));
+      parent.add(ctx.warn(`The ${si.parameter} range runs off to infinity: ${fmt(si.range, { sig: 4 })}${far}, against a largest distance of ${fmt(si.dmax, { sig: 4 })}${far} between rows that share a subject, where the fitted correlation is still ${fmt(si.corr, { sig: 4 })}. Over the distances in these data the semivariogram rises without levelling off (${shape}), which this structure reaches only with an infinite range and sill: the data fix their ratio, not either one, so the range, the sill and their standard errors mean little${res.fit.converged ? '' : ', and the fit could not converge'}. A trend is the usual reason: add the coordinates${coords ? ` (${coords})` : ''} as fixed effects, and fit again. Or try another type of spatial structure: Compare Structures, in the red triangle, fits them and ranks them by AICc.`));
     }
     if (res.score) parent.add(ctx.warn(`The fit did not converge. Convergence Score Test: ChiSquare ${fmt(res.score.stat, { sig: 4 })}, DF ${res.score.df}, Prob > ChiSq ${fmt(res.score.p, { sig: 4 })}${res.score.p > 0.05 ? ': not significant, so the estimates may be close to the maximum; use them with caution.' : ': the estimates are not at the maximum.'}`));
     if (kind === 'sls') {
@@ -392,7 +395,7 @@
     if (kind === 'sls') {
       const rows = res.summary.map((r) => [r.stat, r.value, r.stat.startsWith('Observations') ? 'num' : undefined]);
       if (o('aicc', false)) rows.push(['-2 Residual Log Likelihood', f.m2rll], ['AICc', f.aicc], ['BIC', f.bic]);
-      ob.add(ctx.kv(rows, { units: [S.y, 'Root Mean Square Error', 'Mean of Response'] }));
+      ob.add(ctx.kv(rows, { units: [S.y, '~Root Mean Square Error', 'Mean of Response'] }));
       return;
     }
     const pl = kind === 'glmm' ? ' Pseudo' : '';
@@ -410,10 +413,10 @@
     const cols = kind === 'sls'
       ? [{ key: 'effect', label: 'Random Effect', fmt: 'text' }, { key: 'ratio', label: 'Var Ratio' }, { key: 'var', label: 'Var Component' }, { key: 'se', label: 'Std Error' },
         { key: 'lower', label: `${p}% Lower` }, { key: 'upper', label: `${p}% Upper` }, ...(res.fit.unbounded ? [{ key: 'p', label: 'Wald p-Value', fmt: 'p' }] : []),
-        { key: 'sqrt', label: 'Sqrt Variance Component', hidden: true }, { key: 'pct', label: 'Pct of Total', digits: 3 }]
+        { key: 'sqrt', label: 'Sqrt Variance Component', hidden: true, ...apart(S.meanOf) }, { key: 'pct', label: 'Pct of Total', digits: 3 }]
       : [{ key: 'effect', label: vcOnly ? 'Variance Component' : 'Covariance Parameter', fmt: 'text' }, ...(hasSubj ? [{ key: 'subject', label: 'Subject', fmt: 'text' }] : []),
         { key: 'ratio', label: 'Var Ratio' }, { key: 'var', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 'lower', label: `${p}% Lower` }, { key: 'upper', label: `${p}% Upper` },
-        ...(res.fit.unbounded ? [{ key: 'p', label: 'Wald p-Value', fmt: 'p' }] : []), ...(vcOnly ? [{ key: 'sqrt', label: 'Sqrt Variance Component', hidden: true }, { key: 'pct', label: 'Pct of Total', digits: 3 }] : [])];
+        ...(res.fit.unbounded ? [{ key: 'p', label: 'Wald p-Value', fmt: 'p' }] : []), ...(vcOnly ? [{ key: 'sqrt', label: 'Sqrt Variance Component', hidden: true, ...apart(S.meanOf) }, { key: 'pct', label: 'Pct of Total', digits: 3 }] : [])];
     const ob = ctx.outline(S.T.vc, { parent, key: 'varcomp', info: 'p:fitmodel:mixed' });
     ob.add(ctx.rt({ columns: cols, rows: res.varcomp }, { sortable: false, key: 'varcomp' }));
     if (vcOnly && res.varcomp.some((r) => !r.total && r.var < 0)) ob.add(ctx.note(`Total is the sum of the positive variance components only; the sum of all of them is ${fmt(res.allsum, { sig: 6 })}.`));
@@ -429,6 +432,7 @@
     ob.add(ctx.rt({ columns: [{ key: 'param', label: 'Covariance Parameter', fmt: 'text' }, ...(hasSubj ? [{ key: 'subject', label: 'Subject', fmt: 'text' }] : []), { key: 'estimate', label: 'Estimate' },
       { key: 'se', label: 'Std Error' }, { key: 'lower', label: `${p}% Lower` }, { key: 'upper', label: `${p}% Upper` }], rows: res.repeated }, { sortable: false, key: 'repcov' }));
     const s = res.structure;
+    for (const [n, words] of inUnitsOf(s.units)) ob.add(ctx.note(`The distances along ${n} are counted in ${words}.`));
     ob.add(ctx.note(`${s.label}${s.repeated ? `, Repeated: ${s.repeated.join(', ')}` : ''}${s.subject && s.subject.length ? `, Subject: ${s.subject.join(', ')}` : ''}.${SPATIAL.has(s.kind) ? ' The range is the spatial parameter; Residual is the partial sill; the Nugget is scaled by the Residual (the nugget is their product).' : ''}`));
   }
 
@@ -485,8 +489,8 @@
     const p = pct(ctx);
     const ci = o('showCI', S.kind !== 'sls');
     ctx.outline(S.T.est, { parent, key: 'estimates', info: 'p:fitmodel:mixed' }).add(
-      ctx.rt({ columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 'dfden', label: 'DFDen', digits: 2 },
-        { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }, { key: 'lower', label: `${p}% Lower`, hidden: !ci }, { key: 'upper', label: `${p}% Upper`, hidden: !ci }], rows: res.estimates }, { key: 'estimates' }));
+      ctx.rt({ columns: estimatesIn([{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 'dfden', label: 'DFDen', digits: 2 },
+        { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }, { key: 'lower', label: `${p}% Lower`, hidden: !ci }, { key: 'upper', label: `${p}% Upper`, hidden: !ci }], S.meanOf), rows: res.estimates }, { key: 'estimates' }), FM.perDay(ctx, res));
   }
 
   function tests(S) {
@@ -501,7 +505,7 @@
     const p = pct(ctx);
     const ci = o('showCI', false);
     const ob = ctx.outline(S.T.blups, { parent, key: 'blups', info: 'p:fitmodel:mixed:blups' });
-    const unit = { like: (row) => (row.coef === 'Intercept' ? like(S.meanOf).like : null) };      // (a slope is in them per unit of its column)
+    const unit = { like: (row) => (row.coef === 'Intercept' || S.dated ? apart(S.meanOf).like : null) };      // (a slope is in them per unit of its column)
     for (const b of res.blups) {
       ob.add(ctx.rt({ columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'blup', label: 'BLUP', ...unit }, { key: 'se', label: 'Std Error', ...unit }, { key: 'dfden', label: 'DFDen', digits: 2 },
         { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }, { key: 'lower', label: `Lower ${p}%`, hidden: !ci, ...unit }, { key: 'upper', label: `Upper ${p}%`, hidden: !ci, ...unit }], rows: b.rows },
@@ -514,7 +518,7 @@
     const { ctx, res, parent } = S;
     const ob = ctx.outline('Random Coefficients', { parent, key: 'rcoef', info: 'p:fitmodel:mixed:blups', closed: true });
     for (const c of res.coefs) {
-      const cols = [{ key: 'level', label: c.subject || c.effect, fmt: 'text' }, ...c.coefs.map((n, j) => ({ key: `c${j}`, label: n, ...(n === 'Intercept' ? like(S.meanOf) : {}) }))];
+      const cols = [{ key: 'level', label: c.subject || c.effect, fmt: 'text' }, ...c.coefs.map((n, j) => ({ key: `c${j}`, label: n, ...(n === 'Intercept' || S.dated ? apart(S.meanOf) : {}) }))];
       ob.add(ctx.rt({ columns: cols, rows: c.levels.map((lv, i) => ({ level: lv, ...Object.fromEntries(c.coefs.map((_, j) => [`c${j}`, c.u[i][j]])) })) }, { caption: c.effect, key: `rcoef:${c.effect}` }));
       if (c.sigma) ob.add(matrixTable(ctx, c.coefs, c.sigma, `${c.effect}: the covariance of the coefficients`, `rcsig:${c.effect}`));
     }
@@ -531,7 +535,7 @@
     const lines = [];
     const hl = [];
     if (diag) { const [lo, hi] = SM.report.extent(x, y); lines.push(SM.report.lineTrace([lo, hi], [lo, hi], P.fit)); } else hl.push({ y: 0, color: P.mean });
-    ob.add(FM.rowPlot(ctx, { x, y, rows: d.rows, xTitle, yTitle, lines, hlines: hl, width: 400, height: 320, title: figTitle, clocks: axesIn(S.meanOf, 'xaxis', 'yaxis').clocks }), ctx.code(FM.codeOf(res, codeKey)));
+    ob.add(FM.rowPlot(ctx, { x, y, rows: d.rows, xTitle, yTitle, lines, hlines: hl, width: 400, height: 320, title: figTitle, clocks: axesIn(S.meanOf, 'xaxis', /resid/.test(yk) ? '~yaxis' : 'yaxis').clocks }), ctx.code(FM.codeOf(res, codeKey)));
     return ob;
   }
 
@@ -553,11 +557,11 @@
       ob.add(ctx.note(S.structure === 'residual' ? `${r.error}. Choose the columns with the Variogram outline's red triangle (Columns…).` : r.error));
       return;
     }
-    const P = FM.pal();
+    const P = FM.pal(), along = Object.fromEntries(inUnitsOf(r.units));
     const traces = [{ type: 'scatter', mode: 'markers', x: r.points.map((p) => p.h), y: r.points.map((p) => p.gamma), name: 'Empirical', marker: { size: 8, color: P.point },
       text: r.points.map((p) => `${p.n} pairs`), hovertemplate: 'distance %{x:.4g}: %{y:.5g} (%{text})<extra></extra>' }];
     r.curves.forEach((c, i) => traces.push({ type: 'scatter', mode: 'lines', x: c.h, y: c.gamma, name: c.label, line: { color: c.fit ? P.fit : SM.util.PALETTE[(i + 1) % SM.util.PALETTE.length], width: c.fit ? 1.8 : 1.3, dash: c.fit ? 'solid' : 'dash' }, hoverinfo: 'skip' }));
-    ob.add(ctx.plot(traces, { showlegend: r.curves.length > 0, xaxis: { title: { text: `Distance (${r.columns.join(', ')})` }, rangemode: 'tozero' }, yaxis: { title: { text: 'Semivariance' }, rangemode: 'tozero' }, margin: { l: 58, r: 12, t: 8, b: 46 } },
+    ob.add(ctx.plot(traces, { showlegend: r.curves.length > 0, xaxis: { title: { text: SM.report.plotlyText(`Distance (${r.columns.map((n) => (along[n] ? `${n}, in ${along[n]}` : n)).join(', ')})`) }, rangemode: 'tozero' }, yaxis: { title: { text: 'Semivariance' }, rangemode: 'tozero' }, margin: { l: 58, r: 12, t: 8, b: 46 } },
       { width: 460, height: 320, title: `${y.name} variogram`, select: false }), ctx.code(r.plot_code));
     ob.add(ctx.note('The empirical semivariance of the marginal residuals (Y minus the fixed effects\' prediction) in ten equal distance classes, pairs within a subject; the solid line from the model\'s estimates, dashed lines fitted to the points (the red triangle adds them).'));
   }
@@ -610,7 +614,7 @@
     const cols = [...fcols, { key: 'lsmean', label: 'Least Sq Mean' }, { key: 'se', label: 'Std Error' }, { key: 'dfden', label: 'DFDen', digits: 2 },
       { key: 'lower', label: `Lower ${p}%`, hidden: !S.o('showCI', S.kind !== 'sls') }, { key: 'upper', label: `Upper ${p}%`, hidden: !S.o('showCI', S.kind !== 'sls') },
       ...(glmm ? [{ key: 'mu', label: 'Mean' }, { key: 'mu_se', label: 'Std Error of Mean' }, { key: 'mu_lower', label: `Mean Lower ${p}%` }, { key: 'mu_upper', label: `Mean Upper ${p}%` }] : [{ key: 'mean', label: 'Mean' }])];
-    parentOb.add(ctx.rt({ columns: cols, rows: lsm.rows }, { caption: 'Least Squares Means Table', key: `lsm:${label}`, units: [S.meanOf, 'lsmean', 'se', 'lower', 'upper', 'mean'] }), ctx.code(r.code));
+    parentOb.add(ctx.rt({ columns: cols, rows: lsm.rows }, { caption: 'Least Squares Means Table', key: `lsm:${label}`, units: [S.meanOf, 'lsmean', '~se', 'lower', 'upper', 'mean'] }), ctx.code(r.code));
     if (glmm) parentOb.add(ctx.note(`The least squares means are on the ${lsm.link} scale of the linear predictor; Mean is its inverse (${lsm.link === 'log' ? 'a rate' : 'a probability'}), with a delta-method standard error and the interval's ends transformed.`));
     if (want.plot) lsmeansPlot(S, parentOb, label, lsm, r.code, mcIndex);
     if (want.student) await comparisons(S, parentOb, label, 'student', mcIndex);
@@ -693,12 +697,12 @@
     ob.add(ctx.kv([['α', r.alpha]]));
     const lets = ctx.outline('Connecting Letters Report', { parent: ob, key: `letters:${method}:${label}` });
     lets.add(ctx.rt({ columns: [{ key: 'level', label: 'Level', fmt: 'text' }, { key: 'letters', label: '', fmt: 'text' }, { key: 'lsmean', label: 'Least Sq Mean' }, { key: 'se', label: 'Std Error' },
-      ...(r.letters[0] && r.letters[0].mu != null ? [{ key: 'mu', label: 'Mean' }] : [])], rows: r.letters }, { sortable: false, key: 'letters', units: [S.meanOf, 'lsmean', 'se'] }),
+      ...(r.letters[0] && r.letters[0].mu != null ? [{ key: 'mu', label: 'Mean' }] : [])], rows: r.letters }, { sortable: false, key: 'letters', units: [S.meanOf, 'lsmean', '~se'] }),
     ctx.note('Levels not connected by the same letter are significantly different.'));
     const od = ctx.outline('Ordered Differences Report', { parent: ob, key: `ordered:${method}:${label}` });
     od.add(ctx.rt({ columns: [{ key: 'level', label: 'Level', fmt: 'text' }, { key: 'minus', label: '- Level', fmt: 'text' }, { key: 'diff', label: 'Difference' }, { key: 'se', label: 'Std Err Dif' },
       { key: 'dfden', label: 'DFDen', digits: 2 }, { key: 'lower', label: 'Lower CL' }, { key: 'upper', label: 'Upper CL' }, { key: 'p', label: 'p-Value', fmt: 'p' },
-      ...(r.ratio ? [{ key: 'ratio', label: r.ratio }, { key: 'ratio_lower', label: `${r.ratio} Lower` }, { key: 'ratio_upper', label: `${r.ratio} Upper` }] : [])], rows: r.ordered }, { key: 'ordered', units: [S.meanOf, 'diff', 'se', 'lower', 'upper'] }));
+      ...(r.ratio ? [{ key: 'ratio', label: r.ratio }, { key: 'ratio_lower', label: `${r.ratio} Lower` }, { key: 'ratio_upper', label: `${r.ratio} Upper` }] : [])], rows: r.ordered }, { key: 'ordered', units: [S.meanOf, '~diff', '~se', '~lower', '~upper'] }));
     if (r.ratio) od.add(ctx.note(`${r.ratio}: the difference on the ${r.ratio === 'Odds Ratio' ? 'logit' : 'log'} scale exponentiated, with its interval.`));
     ob.add(ctx.code(r.code));
   }
@@ -730,7 +734,10 @@
     const cols = [{ key: 'contrast', label: 'Contrast', fmt: 'int' }, ...r.labels.map((l, i) => ({ key: `w${i}`, label: l })), { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' },
       { key: 'dfden', label: 'DFDen', digits: 2 }, { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }, { key: 'lower', label: `Lower ${p}%` }, { key: 'upper', label: `Upper ${p}%` },
       ...(r.ratio ? [{ key: 'ratio', label: r.ratio }, { key: 'ratio_lower', label: `${r.ratio} Lower` }, { key: 'ratio_upper', label: `${r.ratio} Upper` }] : [])];
-    ob.add(ctx.rt({ columns: cols, rows: r.rows.map((x, i) => ({ ...x, ...Object.fromEntries(r.coefs[i].map((w, j) => [`w${j}`, w])) })) }, { sortable: false, key: 'contrast', units: [S.meanOf, 'estimate', 'se', 'lower', 'upper'] }));
+    // (the weights sum to zero in a comparison, to one in a mean)
+    const sum = (row) => r.coefs[row.contrast - 1].reduce((a, w) => a + w, 0), is = (row, v) => Math.abs(sum(row) - v) < 1e-9;
+    const unit = { like: (row) => (is(row, 0) ? apart(S.meanOf).like : is(row, 1) ? like(S.meanOf).like : null) };
+    ob.add(ctx.rt({ columns: cols.map((c) => ({ ...c, ...(/^(?:estimate|lower|upper)$/.test(c.key) ? unit : c.key === 'se' ? apart(S.meanOf) : {}) })), rows: r.rows.map((x, i) => ({ ...x, ...Object.fromEntries(r.coefs[i].map((w, j) => [`w${j}`, w])) })) }, { sortable: false, key: 'contrast' }));
     if (r.joint) ob.add(ctx.rt({ columns: [{ key: 'numdf', label: 'Num DF', fmt: 'int' }, { key: 'dendf', label: 'Den DF', digits: 2 }, { key: 'f', label: 'F Ratio' }, { key: 'p', label: 'Prob > F', fmt: 'p' }], rows: [r.joint] },
       { caption: 'Joint test of the contrasts', sortable: false, key: 'contrastjoint' }));
     ob.add(ctx.code(r.code));
@@ -746,7 +753,7 @@
     for (const s of r.rows) {
       ctx.outline(`Test Detail: ${s.slice}`, { parent: ob, key: `slicedet:${label}:${s.slice}`, closed: true }).add(ctx.rt({ columns: [{ key: 'contrast', label: 'Contrast', fmt: 'text' },
         { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 'dfden', label: 'DFDen', digits: 2 }, { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }], rows: s.detail },
-      { sortable: false, key: `slicedet:${s.slice}`, units: [S.meanOf, 'estimate', 'se'] }));
+      { sortable: false, key: `slicedet:${s.slice}`, units: [S.meanOf, '~estimate', '~se'] }));
     }
     ob.add(ctx.note('Each slice tests the least squares means of the other factors\' combinations at one level of a factor (the simple effects), with the mixed covariance; the slices are not adjusted for multiple comparisons.'), ctx.code(r.code));
   }
@@ -785,8 +792,8 @@
     const p = pct(ctx);
     const ob = ctx.outline('Indicator Parameterization Estimates', { parent, key: 'indicator', info: 'p:fitmodel:mixed', menu: () => [{ label: 'Remove', action: () => ctx.set('indicator', false, sc) }] });
     if (r.error) { ob.add(ctx.warn(r.error)); return; }
-    ob.add(ctx.rt({ columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 'dfden', label: 'DFDen', digits: 2 },
-      { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }, { key: 'lower', label: `${p}% Lower`, hidden: true }, { key: 'upper', label: `${p}% Upper`, hidden: true }], rows: r.rows }, { key: 'indicator' }),
+    ob.add(ctx.rt({ columns: estimatesIn([{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 'dfden', label: 'DFDen', digits: 2 },
+      { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }, { key: 'lower', label: `${p}% Lower`, hidden: true }, { key: 'upper', label: `${p}% Upper`, hidden: true }], S.meanOf), rows: r.rows }, { key: 'indicator' }),
     ctx.kv([['-2 Residual Log Likelihood', r.m2rll]]),
     ctx.note('The same fit with each nominal effect coded 0/1, its last level the reference (SAS\'s GLM parameterization, as PROC MIXED reports it): other parameters, so other standard errors and t ratios than the effect coding\'s.'), ctx.code(r.code));
   }
@@ -853,10 +860,11 @@
     const { ctx, res, sc } = S;
     if (S.kind === 'glmm') { SM.ui.toast('Simulate is for the linear mixed models here'); return; }
     const prev = S.o('simulate', null);
+    const { dated } = S, first = (term) => /^intercept$/i.test(term);
     const fields = [
       { key: 'n', label: 'Number of Samples', type: 'number', value: prev ? prev.n : 200, help: 'How many data sets to simulate and refit (JMP\'s Number of Samples). The power estimates\' intervals narrow with more.' },
       { key: 'seed', label: 'Random Seed', type: 'number', value: prev ? prev.seed : 1 + Math.floor(Math.random() * 99999), help: 'The seed of the draws: the same seed gives the same samples.' },
-      ...res.estimates.map((e, i) => ({ key: `b${i}`, label: e.term, type: 'number', value: prev && prev.beta ? prev.beta[i] : +e.estimate.toPrecision(6), helpLabel: 'A fixed effect',
+      ...res.estimates.map((e, i) => ({ key: `b${i}`, label: e.term, type: 'number', ...(dated ? { column: S.meanOf, apart: !first(e.term) } : {}), value: prev && prev.beta ? prev.beta[i] : +e.estimate.toPrecision(dated && first(e.term) ? 10 : 6), helpLabel: 'A fixed effect',
         help: 'The true value of the fixed-effect parameter in the simulation (the report\'s coding: the effect of a level, the last level the negative sum of the others). Zero for all of an effect\'s parameters checks the test\'s size.' })),
       ...res.param_names.map((nm, i) => ({ key: `t${i}`, label: nm, type: 'number', value: prev && prev.theta ? prev.theta[i] : +res.history[res.history.length - 1].params[i].toPrecision(6), helpLabel: 'A covariance parameter',
         help: 'The true value of the covariance parameter (a variance, a covariance or a correlation, as the reports name them).' })),
@@ -920,8 +928,9 @@
       ctx.rt({ columns: pwCols('Source'), rows: tests }, { caption: 'Fixed Effects Tests', sortable: false, key: 'simpower' }),
       ctx.rt({ columns: pwCols('Term'), rows: terms }, { caption: 'Fixed Effects Parameter Estimates (Prob>|t|)', sortable: false, key: 'simpowerterms' }),
       ctx.note('The share of samples whose p-value is below each α, with its Wilson 95% interval. With every true effect of a test at zero the rate is the test\'s size.'));
-    ctx.outline('Interval Coverage', { parent: ob, key: 'simcover' }).add(ctx.rt({ columns: [{ key: 'param', label: 'Parameter', fmt: 'text' }, { key: 'kind', label: 'Kind', fmt: 'text' }, { key: 'true', label: 'True Value' },
-      { key: 'mean', label: 'Mean Estimate' }, { key: 'sd', label: 'Std Dev' }, { key: 'coverage', label: `Coverage of the ${pct(ctx)}% Intervals` }, { key: 'lower', label: 'Lower 95%' }, { key: 'upper', label: 'Upper 95%' }], rows: sim.coverage },
+    const as = estimatesLike(S.meanOf), fixed = (f) => (f ? { like: (row) => (row.kind !== 'fixed' ? null : typeof f === 'function' ? f({ term: row.param }) : f) } : {});
+    ctx.outline('Interval Coverage', { parent: ob, key: 'simcover' }).add(ctx.rt({ columns: [{ key: 'param', label: 'Parameter', fmt: 'text' }, { key: 'kind', label: 'Kind', fmt: 'text' }, { key: 'true', label: 'True Value', ...fixed(as.estimate.like) },
+      { key: 'mean', label: 'Mean Estimate', ...fixed(as.estimate.like) }, { key: 'sd', label: 'Std Dev', ...fixed(as.se.like) }, { key: 'coverage', label: `Coverage of the ${pct(ctx)}% Intervals` }, { key: 'lower', label: 'Lower 95%' }, { key: 'upper', label: 'Upper 95%' }], rows: sim.coverage },
     { sortable: false, key: 'simcover' }), ctx.note('How often each interval of the report (the fixed effects\' Kenward-Roger or Satterthwaite intervals, the covariance parameters\' Wald or Satterthwaite ones) holds the true value.'));
     const code = await ctx.call('mixed.simulate_code', { ...payload, beta: sim.beta, theta: sim.theta, n: sim.done, seed: sim.seed, alpha: ctx.alpha });
     ob.add(ctx.code(code.code));

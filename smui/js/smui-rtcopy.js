@@ -137,15 +137,17 @@
     return oneLine(table.caption && table.caption.textContent) || oneLine(box && box._outline && box._outline.titleEl.textContent) || 'Report table';
   }
 
-  // A report table's own numbers, every digit of them: { columns, rows }, as rt() has them.
+  // A report table's own numbers, every digit of them: { columns, rows }, as rt() has them. A date is one, with what there is of its time of day.
   function digits(rt, { header = true } = {}) {
-    const cell = (v) => {
+    const U = SM.util, as = (c, r) => (c.like && SM.report ? SM.report.likeOf(c, r) : null);
+    const cell = (v, f) => {
+      if (f && typeof v === 'number' && Number.isFinite(v) && !U.isTime(f)) return { text: U.isOwn(f) ? f.text(v) : U.isDate(f) ? U.fmtDateStat(v, { kind: v % 60000 ? 'datetime' : 'date', fine: true }) : `${v / U.SPAN_UNITS[f.unit][0]} ${U.SPAN_UNITS[f.unit][2]}`, span: 1, down: 1 };
       const x = v === 'Infinity' ? Infinity : v === '-Infinity' ? -Infinity : v;
       return { text: x == null || (typeof x === 'number' && Number.isNaN(x)) ? '' : typeof x === 'number' ? (Number.isFinite(x) ? String(x) : x > 0 ? '∞' : '-∞') : oneLine(x), span: 1, down: 1 };
     };
     return {
       head: header ? [rt.columns.map((c) => ({ text: oneLine(c.label != null ? c.label : c.key), span: 1, down: 1 }))] : [],
-      body: rt.rows.map((r) => rt.columns.map((c) => cell(r[c.key]))),
+      body: rt.rows.map((r) => rt.columns.map((c) => cell(r[c.key], as(c, r)))),
       left: rt.columns.map((c) => (c.fmt || 'num') === 'text' || !!c.left),
     };
   }

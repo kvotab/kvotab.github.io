@@ -28,6 +28,13 @@ JMP does not have, on statsmodels.tsa.vector_ar:
   cointegration    coint_johansen and select_coint_rank, VECM, and the
                    Engle-Granger test (stattools.coint)
 
+A column of dates, whose numbers are milliseconds since 1970, is counted in
+days in the models (Prep.unit): statsmodels' least squares keeps no digits of a
+series that is 1e12 and more and varies by days. A result that is a place or a
+length of the series (its values, residuals, responses, forecasts) and the
+estimates of its equation are back in milliseconds, by the day of a regressor
+of dates.
+
 Every result carries the Python that computes it from a CSV export of the
 table.
 """
@@ -41,8 +48,8 @@ import pandas as pd
 from scipy import stats
 
 from .registry import api
-from .timeseries import BASE, DATE_KINDS, MUTED, SIZE, NoSeries, _quiet, _value, _when, left_out, load as _load_series
-from .util import code_head, pt as _pt
+from .timeseries import BASE, DATE_KINDS, MUTED, SIZE, NoSeries, _date_axis, _quiet, _value, _when, left_out, level_free, lies_far, load as _load_series
+from .util import code_head, pt as _pt, unit_of
 
 J = json.dumps
 PALETTE = ['#2f6690', '#d9822b', '#3a7d44', '#b0413e', '#6c5b7b', '#1f9e89', '#c0a000', '#8c564b', '#e377c2', '#7f7f7f', '#17becf', '#9467bd']   # the page's, light theme
@@ -100,6 +107,8 @@ class Prep:
                   exogenous columns, the times and the table rows
     Y, X, t, rows the series as analysed: L, or its first differences
     raw           the Y values over the span as in the table (missing kept)
+    unit, xunit   what the numbers of L and Y, and of X, are counted in: a
+                  day for a column of dates, else 1 (its logarithm too)
     """
 
     @property
@@ -152,7 +161,7 @@ class Prep:
             known = known[:h]
             if len(known) < h:
                 last = known[-1] if len(known) else self.X0[-1, j]
-                notes.append(f'{c}: {_plural(len(known), "future value")} from the table, the last value ({_value(self.S, c, last)}) held for the '
+                notes.append(f'{c}: {_plural(len(known), "future value")} from the table, the last value ({_value(self.S, c, last * self.xunit[j])}) held for the '
                              f'remaining {_plural(h - len(known), "period")}.')
                 known = np.concatenate([known, np.full(h - len(known), last)])
             else:
@@ -198,7 +207,9 @@ def prepare(table, y, time=None, rows=None, excluded=None, exog=None, log=False,
     if a > 0 or b < S.n - 1:
         P.notes.append(f'The analysis runs over the {b - a + 1} time points where every series has a value '
                        f'({_plural(a, "point")} left out at the start, {_plural(S.n - 1 - b, "point")} at the end).')
-    L = raw.copy()
+    P.unit = np.array([1.0 if log else float(unit_of(table, c)) for c in names])
+    P.xunit = np.array([float(unit_of(table, c)) for c in ex])
+    L = raw / P.unit
     P.filled = {}
     for j, c in enumerate(names):
         miss = ~np.isfinite(L[:, j])
@@ -208,7 +219,7 @@ def prepare(table, y, time=None, rows=None, excluded=None, exog=None, log=False,
     P.xfilled = {}
     X0 = None
     if ex:
-        X0 = xfull[a:b + 1].copy()
+        X0 = xfull[a:b + 1] / P.xunit
         for j, c in enumerate(ex):
             miss = ~np.isfinite(X0[:, j])
             if miss.any():
@@ -228,7 +239,7 @@ def prepare(table, y, time=None, rows=None, excluded=None, exog=None, log=False,
     # the exogenous values after the span, for the forecasts
     P.xnext = {}
     for j, c in enumerate(ex):
-        P.xnext[c] = np.concatenate([xfull[b + 1:, j], np.asarray(S.Xf.get(c, []), dtype=float)])
+        P.xnext[c] = np.concatenate([xfull[b + 1:, j], np.asarray(S.Xf.get(c, []), dtype=float)]) / P.xunit[j]
     if P.diff:
         P.Y, P.t, P.rows = np.diff(L, axis=0), P.t0[1:], P.rows0[1:]
         P.X = X0[1:] if ex else None
@@ -281,7 +292,7 @@ def _code_data(P, table_name, where=None, imports=(), levels=False, keep_levels=
     if S.time_name:
         T = json.dumps(S.time_name)
         if S.kind in DATE_KINDS:
-            lines.append(f'df[{T}] = pd.to_datetime(df[{T}])')
+            lines.append(f'df[{T}] = pd.to_datetime(df[{T}], format="ISO8601")')
             if S.offset is not None:
                 lines.append(f'd = df.dropna(subset=[{T}]).sort_values({T}).set_index({T}).asfreq({S.freq!r})   # {S.freq_label or S.freq}; missing dates inserted')
             else:
@@ -301,6 +312,8 @@ def _code_data(P, table_name, where=None, imports=(), levels=False, keep_levels=
         lines.append('Y = Y.interpolate(limit_direction="both")   # a VAR needs every time point: missing values filled linearly')
     if P.log:
         lines.append('Y = np.log(Y)')
+    if (P.unit != 1).any():
+        lines += [f'unit = np.array({J([int(u) for u in P.unit])})   # a day in milliseconds, for a column of dates', 'Y = Y / unit   # its dates in days since 1970-01-01']
     if P.diff:
         if levels:
             lines.append('# the levels (not the differences): the cointegration tests and the VECM take them')
@@ -309,8 +322,18 @@ def _code_data(P, table_name, where=None, imports=(), levels=False, keep_levels=
                 lines.append('L = Y.copy()   # the levels, for the forecasts in the units of the table')
             lines.append('Y = Y.diff().iloc[1:]   # first differences')
     if P.exog:
-        lines.append(f'X = d.loc[Y.index, {json.dumps(P.exog)}]' + ('.interpolate(limit_direction="both")' if P.xfilled else ''))
+        days = f' / {J([int(u) for u in P.xunit])}   # dates in days since 1970-01-01' if (P.xunit != 1).any() else ''
+        lines.append(f'X = d.loc[Y.index, {json.dumps(P.exog)}]' + ('.interpolate(limit_direction="both")' if P.xfilled else '') + days)
     return lines
+
+
+def _back(P, *names, unit='unit'):
+    """The line of a graph's code that puts what the model gave back in the
+    units of the table, as the page draws them: only for a series of dates."""
+    if not (P.unit != 1).any():
+        return []
+    many = ', '.join(names)
+    return [f'{many} = ' + (f'{many} * {unit}' if len(names) == 1 else f'(v * {unit} for v in ({many}))') + '   # dates and lengths of time in milliseconds again, as the graph has them']
 
 
 def _fit_code(P, p, trend, order=None):
@@ -349,7 +372,7 @@ def _series_plot(P, table_name, where):
     pts = f'linewidth={_pt(1.2)}, marker="o", markersize={_pt(4)}'
     return [*_code_data(P, table_name, where, graph=True),
             f'shown = {shown}   # the series as analysed, with the gaps of the table' if shown != 'raw' else 'shown = raw',
-            f't = {_tx(P, "shown")}', f'labels = {J([P.label(c) for c in P.names])}', f'palette = {J(PALETTE)}   # the page\'s colours', '', SIZE,
+            f't = {_tx(P, "shown")}', f'labels = {J([P.label(c) for c in P.names])}', f'palette = {J(PALETTE)}   # the page\'s colours', '', *_date_axis(P.S), SIZE,
             _when(['!multiples'], 'fig, ax = plt.subplots(figsize=size, layout="constrained")',
                   'for i, c in enumerate(shown):',
                   f'    ax.plot(t, shown[c], color=palette[i % len(palette)], {pts}, label=labels[i])',
@@ -380,7 +403,7 @@ def _forecast_plot(P, title, obs, fitted):
     the forecasts from the last value, their band, the end of the data. The
     lines before it leave obs (a frame), t_o, t_f, names, f_mean, f_lower and
     f_upper (h × k)."""
-    L = [f'palette = {J(PALETTE)}   # the page\'s colours', '', SIZE,
+    L = [f'palette = {J(PALETTE)}   # the page\'s colours', '', *_date_axis(P.S), SIZE,
          'fig, axes = plt.subplots(len(names), 1, sharex=True, squeeze=False, figsize=size, layout="constrained")',
          'x_f = t_o[-1:].append(t_f)' if P.S.kind in DATE_KINDS else 'x_f = np.r_[t_o[-1], t_f]',
          'for i, ax in enumerate(axes[:, 0]):',
@@ -445,14 +468,14 @@ def _adf_kpss(v, trend='c'):
     from statsmodels.tsa.stattools import adfuller, kpss
     out = {}
     try:
-        st, p, lag, nobs, crit, _ = adfuller(v, regression=trend, autolag='AIC')
+        st, p, lag, nobs, crit, _ = adfuller(level_free(v, trend), regression=trend, autolag='AIC')
         out.update({'adf': _f(st), 'adf_p': _f(p), 'adf_lags': int(lag)})
     except Exception as e:  # too short for the lags
         out['adf_error'] = str(e)
     try:
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter('always')
-            st, p, lags, crit = kpss(v, regression='ct' if trend == 'ct' else 'c', nlags='auto')
+            st, p, lags, crit = kpss(level_free(v, 'c'), regression='ct' if trend == 'ct' else 'c', nlags='auto')
         bound = None
         for m in w:
             if issubclass(m.category, InterpolationWarning):
@@ -489,7 +512,7 @@ def series(table, y, time=None, rows=None, excluded=None, exog=None, log=False, 
     summary = []
     for j, c in enumerate(P.names):
         v = P.Y[:, j]
-        r = {'series': P.label(c), 'column': c, 'n': int(len(v)), 'mean': _f(np.mean(v)), 'sd': _f(np.std(v, ddof=1)),
+        r = {'series': P.label(c), 'column': c, 'n': int(len(v)), 'mean': _f(np.mean(v) * P.unit[j]), 'sd': _f(np.std(v, ddof=1) * P.unit[j]),
              'filled': P.filled.get(c, 0)}
         if np.std(v) > 0 and len(v) >= 12:
             r.update(_adf_kpss(v, reg))
@@ -497,7 +520,7 @@ def series(table, y, time=None, rows=None, excluded=None, exog=None, log=False, 
             r['adf_error'] = r['kpss_error'] = 'needs at least 12 values that vary'
         r['verdict'] = _verdict(r, alpha)
         summary.append(r)
-    shown = P.Y.copy()
+    shown = P.Y * P.unit
     if not P.filled:
         values = shown
     else:   # the plot shows the values of the table: the filled ones are gaps
@@ -513,8 +536,11 @@ def series(table, y, time=None, rows=None, excluded=None, exog=None, log=False, 
            'values': [_arr(values[:, j]) for j in range(P.k)], 'filled': P.filled, 'log': P.log, 'diff': P.diff,
            'trend': reg, 'stationarity': summary, 'notes': P.notes, 'alpha': alpha}
     c = _code_data(P, table_name, where, ['from statsmodels.tsa.stattools import adfuller, kpss'])
+    far = any(lies_far(P.Y[:, j]) for j in range(P.k))
+    v = 'v' if far else 'Y[c]'
     c += ['for c in Y:   # ADF (a small p-value: no unit root) and KPSS (a small p-value: not stationary)',
-          f'    print(c, adfuller(Y[c], regression={reg!r}, autolag="AIC")[:2], kpss(Y[c], regression={("ct" if reg == "ct" else "c")!r}, nlags="auto")[:2])']
+          *(['    v = (Y[c] - Y[c].mean()) / Y[c].std()   # standardized: the tests are the same, and lose no digits'] if far else []),
+          f'    print(c, adfuller({"Y[c]" if reg == "n" else v}, regression={reg!r}, autolag="AIC")[:2], kpss({v}, regression={("ct" if reg == "ct" else "c")!r}, nlags="auto")[:2])']
     out['code'] = '\n'.join(c)
     out['plot_code'] = {'series': _series_plot(P, table_name, where)}
     return out
@@ -594,6 +620,7 @@ def var_fit(table, y, time=None, rows=None, excluded=None, exog=None, log=False,
     res = _fit(P, p, trend)
     p = int(res.k_ar)
     params, se, tv, pv = (np.asarray(x, dtype=float) for x in (res.params, res.stderr, res.tvalues, res.pvalues))
+    params, se = params * P.unit, se * P.unit       # (of a series of dates in milliseconds, by the day of a regressor of dates)
     terms = _terms(res, P)
     equations = []
     for i, c in enumerate(P.names):
@@ -619,13 +646,14 @@ def var_fit(table, y, time=None, rows=None, excluded=None, exog=None, log=False,
         diag['normality'] = {'stat': _f(nt.test_statistic), 'crit': _f(nt.crit_value), 'p': _f(nt.pvalue), 'df': int(nt.df)}
     except Exception as e:
         diag['normality'] = {'error': str(e)}
-    resid = np.asarray(res.resid, dtype=float)
-    sd = np.sqrt(np.diag(np.asarray(res.sigma_u, dtype=float)))
+    resid = np.asarray(res.resid, dtype=float) * P.unit
+    sigma_u = np.asarray(res.sigma_u, dtype=float) * np.outer(P.unit, P.unit)
+    sd = np.sqrt(np.diag(sigma_u))
     out = {'p': p, 'trend': trend, 'trend_label': TRENDS[trend], 'k': P.k, 'names': P.names, 'labels': [P.label(c) for c in P.names],
            'exog': P.exog, 'nobs': int(res.nobs), 'df_resid': int(res.df_resid), 'per_eq': int(res.df_model),
            'summary': {'llf': _f(res.llf), 'aic': _f(res.aic), 'bic': _f(res.bic), 'hqic': _f(res.hqic), 'fpe': _f(res.fpe),
                        'detomega': _f(res.detomega)},
-           'equations': equations, 'resid_corr': _mat(res.resid_corr), 'resid_sd': _arr(sd), 'sigma_u': _mat(res.sigma_u),
+           'equations': equations, 'resid_corr': _mat(res.resid_corr), 'resid_sd': _arr(sd), 'sigma_u': _mat(sigma_u),
            'stability': stability, **diag, 'alpha': alpha,
            'resid': {'rows': P.rows[p:], 't': _arr(P.t[p:]), 'values': [_arr(resid[:, i]) for i in range(P.k)]},
            'notes': P.notes}
@@ -770,10 +798,12 @@ def irf(table, y, time=None, rows=None, excluded=None, exog=None, log=False, dif
                 f'section 3.7; statsmodels\' {"cum_effect_stderr" if cumulative else "stderr"}).')
     else:
         band = 'No confidence bands.'
+    unit = P.unit[[P.names.index(x) for x in names]]
+    val, lo, hi = (None if v is None else v * unit[:, None] for v in (val, lo, hi))     # in the units of the responding series
     shock = (f'Orthogonalized: a shock of one standard deviation, through the Cholesky factor of the residual covariance in the '
              f'order {", ".join(names)}; a series responds at once only to the shocks of the series before it.' if orth else
-             'Not orthogonalized: a shock of one unit in one equation\'s error, the others held at zero (the moving average '
-             'coefficients of the VAR).')
+             f'Not orthogonalized: a shock of one unit{" (of dates, one day)" if (unit != 1).any() else ""} in one equation\'s error, the others held at zero '
+             '(the moving average coefficients of the VAR).')
     c = _code_data(P, table_name, where, ['from statsmodels.tsa.api import VAR', 'from scipy import stats'])
     c += [_fit_code(P, int(res.k_ar), trend, order), f'irf = res.irf({H})']
     attr = ('orth_cum_effects' if orth else 'cum_effects') if cumulative else ('orth_irfs' if orth else 'irfs')
@@ -786,7 +816,9 @@ def irf(table, y, time=None, rows=None, excluded=None, exog=None, log=False, dif
         c.append('lower, upper = resp - q*se, resp + q*se')
     # the graph: the same responses and bands, a cell for each response (row) and shock (column)
     head = c.index(f'irf = res.irf({H})')
+    each = 'unit[:, None]' if names == P.names else f'unit[{[P.names.index(x) for x in names]}][:, None]'
     g = [*_code_data(P, table_name, where, ['from statsmodels.tsa.api import VAR', 'from scipy import stats'], graph=True), *c[head - 1:],
+         *_back(P, *(['resp', 'lower', 'upper'] if lo is not None else ['resp']), unit=each),
          f'names = {J(names)}', f'H = {H}; h = np.arange(H + 1)', '', SIZE,
          'fig, axes = plt.subplots(len(names), len(names), sharex=True, squeeze=False, figsize=size, layout="constrained")',
          'for i, response in enumerate(names):   # a row for each responding series',
@@ -871,8 +903,8 @@ def forecast(table, y, time=None, rows=None, excluded=None, exog=None, log=False
     transformed = P.log or P.diff
     back = bool(original) and transformed
     out = {'names': P.names, 'labels': [P.label(c) for c in P.names], 'h': h, 'p': p, 'level': 1 - alpha, 't': P.future(h),
-           'transformed': {'mean': _mat(mean.T), 'lower': _mat(lo.T), 'upper': _mat(hi.T), 'se': _mat(se.T),
-                           'fitted': [[None] * p + _arr(fitted[:, i]) for i in range(P.k)], 'observed': [_arr(P.Y[:, i]) for i in range(P.k)],
+           'transformed': {'mean': _mat((mean * P.unit).T), 'lower': _mat((lo * P.unit).T), 'upper': _mat((hi * P.unit).T), 'se': _mat((se * P.unit).T),
+                           'fitted': [[None] * p + _arr(fitted[:, i] * P.unit[i]) for i in range(P.k)], 'observed': [_arr(P.Y[:, i] * P.unit[i]) for i in range(P.k)],
                            't_obs': _arr(P.t), 'rows': P.rows},
            'units': 'original' if back else 'as analysed', 'notes': notes}
     if back:
@@ -887,6 +919,8 @@ def forecast(table, y, time=None, rows=None, excluded=None, exog=None, log=False
         if P.log:
             lev, flo, fhi, fit_lev = np.exp(lev), np.exp(flo), np.exp(fhi), np.exp(fit_lev)
             lse = None
+        lev, flo, fhi, fit_lev = (v * P.unit for v in (lev, flo, fhi, fit_lev))
+        lse = lse if lse is None else lse * P.unit
         out['original'] = {'mean': _mat(lev.T), 'lower': _mat(flo.T), 'upper': _mat(fhi.T), 'se': _mat(lse.T) if lse is not None else None,
                            'fitted': [_arr(fit_lev[:, i]) for i in range(P.k)], 'observed': [_arr(P.raw[:, i]) for i in range(P.k)],
                            't_obs': _arr(P.t0), 'rows': P.rows0}
@@ -918,13 +952,14 @@ def forecast(table, y, time=None, rows=None, excluded=None, exog=None, log=False
          *c[c.index(_fit_code(P, p, trend)):], 'fv = np.asarray(res.fittedvalues, dtype=float)   # the one-step-ahead predictions']
     if not back:
         g += ['obs, t_o = Y, ' + _tx(P, 'Y'), f'fitted = np.vstack([np.full(({p}, {P.k}), np.nan), fv])',
-              'f_mean, f_lower, f_upper = mean, lower, upper', f'names = {J([P.label(x) for x in P.names])}']
+              'f_mean, f_lower, f_upper = mean, lower, upper', *_back(P, 'obs', 'fitted', 'f_mean', 'f_lower', 'f_upper'), f'names = {J([P.label(x) for x in P.names])}']
     else:
         if P.diff:
             g += ['f_mean, f_lower, f_upper = level, lower_level, upper_level',
                   f'fitted = np.vstack([np.full(({p + 1}, {P.k}), np.nan), L.to_numpy()[{p}:-1] + fv])   # each level the one before plus the predicted difference']
             if P.log:
                 g.append('fitted = np.exp(fitted)')
+            g += _back(P, 'fitted', 'f_mean', 'f_lower', 'f_upper')
         else:
             g += ['f_mean, f_lower, f_upper = level, lower_level, upper_level', f'fitted = np.exp(np.vstack([np.full(({p}, {P.k}), np.nan), fv]))']
         g += ['obs, t_o = raw, ' + _tx(P, 'raw') + '   # the table\'s values', f'names = {J(P.names)}']
@@ -1013,7 +1048,11 @@ def vecm(table, y, time=None, rows=None, excluded=None, exog=None, log=False, di
     def cells(est, se, tv, pv, i, j):
         return {'estimate': _f(est[i, j]), 'se': _f(se[i, j]), 'z': _f(tv[i, j]), 'p': _f(pv[i, j])}
 
-    A = [np.asarray(x, dtype=float) for x in (res.alpha, res.stderr_alpha, res.tvalues_alpha, res.pvalues_alpha)]
+    def of_series(est, se, tv, pv):
+        """The estimates of the series' equations, a row each: of a series of dates in milliseconds."""
+        return [np.asarray(est, dtype=float) * P.unit[:, None], np.asarray(se, dtype=float) * P.unit[:, None], np.asarray(tv, dtype=float), np.asarray(pv, dtype=float)]
+
+    A = of_series(res.alpha, res.stderr_alpha, res.tvalues_alpha, res.pvalues_alpha)
     alpha_rows = [{'equation': names[i], 'term': ec[j], **cells(*A, i, j)} for i in range(P.k) for j in range(r)]
     B = [np.asarray(x, dtype=float) for x in (res.beta, res.stderr_beta, res.tvalues_beta, res.pvalues_beta)]
     beta_rows = []
@@ -1029,7 +1068,7 @@ def vecm(table, y, time=None, rows=None, excluded=None, exog=None, log=False, di
         for j in range(r):
             for i, nm in enumerate(det_names):
                 beta_rows.append({'relation': ec[j], 'variable': nm, **cells(*DC, i, j)})
-    G = [np.asarray(x, dtype=float) for x in (res.gamma, res.stderr_gamma, res.tvalues_gamma, res.pvalues_gamma)]
+    G = of_series(res.gamma, res.stderr_gamma, res.tvalues_gamma, res.pvalues_gamma)
     gamma = []
     for i in range(P.k):
         rows_g = []
@@ -1041,7 +1080,7 @@ def vecm(table, y, time=None, rows=None, excluded=None, exog=None, log=False, di
     det_rows = []
     dnames = (['Intercept'] if 'co' in det else []) + (['Time Trend'] if 'lo' in det else []) + list(P.exog)
     if dnames:
-        D = [np.asarray(x, dtype=float) for x in (res.det_coef, res.stderr_det_coef, res.tvalues_det_coef, res.pvalues_det_coef)]
+        D = of_series(res.det_coef, res.stderr_det_coef, res.tvalues_det_coef, res.pvalues_det_coef)
         for i in range(P.k):
             for j, nm in enumerate(dnames):
                 if j < D[0].shape[1]:
@@ -1050,6 +1089,7 @@ def vecm(table, y, time=None, rows=None, excluded=None, exog=None, log=False, di
     Xf, notes = P.exog_future(h)
     with _quiet():
         fc, lo, hi = (np.asarray(v, dtype=float) for v in res.predict(steps=h, alpha=alpha, exog_fc=Xf))
+    fc, lo, hi = fc * P.unit, lo * P.unit, hi * P.unit
     if P.log:
         fc, lo, hi = np.exp(fc), np.exp(lo), np.exp(hi)
         notes.append('exp() undoes the logarithm: the forecasts are medians and the intervals are not symmetric.')
@@ -1065,12 +1105,12 @@ def vecm(table, y, time=None, rows=None, excluded=None, exog=None, log=False, di
     first = next(i for i, ln in enumerate(c) if ln.startswith('X_future = ') or ln.startswith('res = VECM('))
     g = [*_code_data(P, table_name, where, levels=True, imports=['from statsmodels.tsa.vector_ar.vecm import VECM'], graph=True),
          *(ln for ln in c[first:] if not ln.startswith('print('))]   # the fit and the forecasts, as above
-    g += ['f_mean, f_lower, f_upper = fc, lower, upper', 'obs, t_o = raw, ' + _tx(P, 'raw') + '   # the table\'s values', f'names = {J(names)}',
+    g += ['f_mean, f_lower, f_upper = fc, lower, upper', *_back(P, 'f_mean', 'f_lower', 'f_upper'), 'obs, t_o = raw, ' + _tx(P, 'raw') + '   # the table\'s values', f'names = {J(names)}',
           _future(P, h, 't_o[-1]'), *_forecast_plot(P, 'VECM forecasts', 'obs', None)]
     return {'names': names, 'rank': r, 'k_ar_diff': kd, 'deterministic': det, 'det_label': DETERMINISTIC[det], 'nobs': int(res.nobs),
             'plot_code': {'forecast': g},
             'llf': _f(res.llf), 'alpha': alpha_rows, 'beta': beta_rows, 'beta_matrix': _mat(B[0]), 'alpha_matrix': _mat(A[0]),
-            'gamma': gamma, 'det': det_rows, 'sigma_u': _mat(res.sigma_u),
+            'gamma': gamma, 'det': det_rows, 'sigma_u': _mat(np.asarray(res.sigma_u, dtype=float) * np.outer(P.unit, P.unit)),
             'forecast': {'t': t_fc, 'mean': _mat(fc.T), 'lower': _mat(lo.T), 'upper': _mat(hi.T), 'level': 1 - alpha},
             'observed': {'t': _arr(P.t0), 'rows': P.rows0, 'values': [_arr(P.raw[:, i]) for i in range(P.k)]},
             'log': P.log, 'notes': notes, 'code': '\n'.join(c)}

@@ -22,7 +22,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, qnorm, PALETTE, pyNum, pyLit, inches } = SM.util;
-  const { withCode, like, likeIn, asIn, formatLike } = SM.report;
+  const { withCode, like, apart, apartIn, asIn, estimatesIn, daysNote, formatLike } = SM.report;
 
   const FIT_COLORS = ['#b0413e', '#3a7d44', '#6c5b7b', '#c0a000', '#1f9e89', '#8c564b', '#e377c2', '#17becf', '#7f7f7f', '#2f6690'];
   const pct = (a) => `${fmt(100 * (1 - a))}%`;
@@ -46,6 +46,22 @@
   }
 
   const levelLabel = (col, v) => (v == null ? '' : col ? SM.grid.cellText(col, v) : String(v));
+
+  const isDated = (c) => !!c && c.isNumeric && SM.util.isDate(c.format);
+  // The least width of an axis of the times c, where they are all one: a day of dates.
+  const oneOf = (c) => (isDated(c) ? SM.dates.DAY : 1);
+  // What a model of the logs of the times, or of times from zero on, says where they are dates: '' for others.
+  const since = (c) => (isDated(c) ? ' A date counts here as the time since 1970-01-01.' : '');
+  /* The columns of a table of parameters whose rows say in kind(row) what the
+     parameter is, as the columns' names of units have it: { p: a value of the
+     time, l: a length of time … }; the others are plain numbers. The standard
+     error of either is a length of time. */
+  function paramsIn(columns, kind, units) {
+    const est = { like: (r) => (units[kind(r)] || {}).like }, se = { like: (r) => (units[`~${kind(r)}`] || units[kind(r)] || {}).like };
+    return columns.map((c) => ({ ...c, ...(/^(?:estimate|lower|upper)$/.test(c.key) ? est : c.key === 'se' ? se : {}) }));
+  }
+  // The same for the parameters of a distribution of the times c (as: 'p' a time, 'l' a length of time).
+  const lifeIn = (columns, c) => paramsIn(columns, (r) => r.as, { p: like(c), '~p': apart(c), l: apart(c) });
 
   /* A plot's width: w, or less in a narrow report (a phone). */
   function fitWidth(ctx, w) {
@@ -202,7 +218,7 @@
       fit.fit.forEach((f, i) => {
         if (f.error || f.mu == null) return;
         const g = groups[i];
-        const lo = kind === 'exponential' ? 0 : xmin - 0.1 * (xmax - xmin), hi = xmax + 0.1 * (xmax - xmin);
+        const lo = kind === 'exponential' && !isDated(ctx.role('y')) ? 0 : xmin - 0.1 * (xmax - xmin), hi = xmax + 0.1 * (xmax - xmin);   // (an axis of dates does not begin in 1970)
         const line = (xv) => (kind === 'exponential' ? xv / Math.exp(f.mu) : (xv - f.mu) / f.sigma);
         traces.push({ type: 'scatter', mode: 'lines', x: [lo, hi], y: [line(lo), line(hi)], line: { color: g ? g.color : SM.report.BASE, width: 1.3, dash: 'dash' }, hoverinfo: 'skip', showlegend: false });
       });
@@ -235,7 +251,7 @@
     }
     const fix = (a) => a.map((v) => (finite(v) ? v : NaN));
     const columns = [];
-    if (res.grouped && gcol) columns.push({ name: gcol.name, dataType: gcol.isNumeric ? 'numeric' : 'character', modelingType: 'nominal', values: cols.group.map((v) => (v == null ? (gcol.isNumeric ? NaN : null) : v)) });
+    if (res.grouped && gcol) columns.push({ name: gcol.name, dataType: gcol.isNumeric ? 'numeric' : 'character', modelingType: 'nominal', format: gcol.format, valueLabels: gcol.valueLabels, valueOrder: gcol.valueOrder, values: cols.group.map((v) => (v == null ? (gcol.isNumeric ? NaN : null) : v)) });
     const times = fix(cols.time);
     columns.push({ name: ctx.name('y'), dataType: 'numeric', values: times, ...formatLike(ctx.role('y'), times) });
     const names = { surv: 'Survival', fail: 'Failure', se: 'SurvStdErr', lower: `Lower ${pct(ctx.alpha)}`, upper: `Upper ${pct(ctx.alpha)}`, failed: 'Number failed', censored: 'Number censored', at_risk: 'At Risk' };
@@ -285,7 +301,7 @@
     const sum = ctx.outline('Summary', { key: 'summary' });
     const label = (g) => (g.label || ctx.name('y')), inY = like(ctx.role('y'));
     sum.add(ctx.rt({ columns: [{ key: 'group', label: 'Group', fmt: 'text' }, { key: 'failed', label: 'Number failed', fmt: 'int' }, { key: 'censored', label: 'Number censored', fmt: 'int' },
-      { key: 'mean', label: 'Mean', ...inY }, { key: 'se', label: 'Std Error', ...inY }], rows: all.map((g) => ({ group: label(g), failed: g.failed, censored: g.censored, mean: num(g.mean), se: num(g.mean_se) })) }, { sortable: false }));
+      { key: 'mean', label: 'Mean', ...inY }, { key: 'se', label: 'Std Error', ...apart(ctx.role('y')) }], rows: all.map((g) => ({ group: label(g), failed: g.failed, censored: g.censored, mean: num(g.mean), se: num(g.mean_se) })) }, { sortable: false }));
     sum.add(ctx.rt({ caption: 'Quantiles', columns: [{ key: 'group', label: 'Group', fmt: 'text' }, { key: 'median', label: 'Median Time', ...inY }, { key: 'lo', label: `Lower ${pct(ctx.alpha)}`, ...inY },
       { key: 'hi', label: `Upper ${pct(ctx.alpha)}`, ...inY }, { key: 'q25', label: '25% Failures', ...inY }, { key: 'q75', label: '75% Failures', ...inY }],
     rows: all.map((g) => ({ group: label(g), median: num(g.median), lo: num(g.median_lower), hi: num(g.median_upper), q25: num(g.q25), q75: num(g.q75) })) }, { sortable: false }));
@@ -309,7 +325,7 @@
       if (!ctx.opt(`plot:${k}`, false)) continue;
       const ob = ctx.outline(LINPLOTS[k].title, { key: `plot:${k}` });
       ob.add(linPlot(ctx, groups, k, ctx.opt(`fit:${k}`, false) ? fitOf(k) : null), ctx.code((pc.lin || {})[k]),
-        ctx.note({ exponential: 'Straight through the origin when the times are exponential.', weibull: 'Straight when the times are Weibull; the slope is the shape β.', lognormal: 'Straight when the times are lognormal; the slope is 1/σ.' }[k] + (ctx.opt(`fit:${k}`, false) ? ' The dashed lines are the fits.' : '')));
+        ctx.note({ exponential: 'Straight through the origin when the times are exponential.', weibull: 'Straight when the times are Weibull; the slope is the shape β.', lognormal: 'Straight when the times are lognormal; the slope is 1/σ.' }[k] + (ctx.opt(`fit:${k}`, false) ? ' The dashed lines are the fits.' : '') + since(ctx.role('y'))));
     }
     for (const k of fitKeys) {
       const f = fitOf(k);
@@ -318,8 +334,8 @@
       const errs = f.fit.filter((x) => x.error);
       for (const e of errs) ob.add(ctx.warn(`${res.grouped ? `${levelLabel(gcol, e.level)}: ` : ''}${e.error}`));
       const lvl = (v) => (res.grouped ? levelLabel(gcol, v) : ctx.name('y'));
-      ob.add(ctx.rt({ caption: 'Parameter Estimates', columns: [{ key: 'group', label: 'Group', fmt: 'text' }, { key: 'parameter', label: 'Parameter', fmt: 'text' }, { key: 'estimate', label: 'Estimate' },
-        { key: 'se', label: 'Std Error' }, { key: 'lower', label: `Lower ${pct(ctx.alpha)}` }, { key: 'upper', label: `Upper ${pct(ctx.alpha)}` }], rows: f.params.map((p) => ({ ...p, group: lvl(p.level) })) }, { sortable: false }),
+      ob.add(ctx.rt({ caption: 'Parameter Estimates', columns: lifeIn([{ key: 'group', label: 'Group', fmt: 'text' }, { key: 'parameter', label: 'Parameter', fmt: 'text' }, { key: 'estimate', label: 'Estimate' },
+        { key: 'se', label: 'Std Error' }, { key: 'lower', label: `Lower ${pct(ctx.alpha)}` }, { key: 'upper', label: `Upper ${pct(ctx.alpha)}` }], ctx.role('y')), rows: f.params.map((p) => ({ ...p, group: lvl(p.level) })) }, { sortable: false }),
       ctx.rt({ caption: 'Fit', columns: [{ key: 'group', label: 'Group', fmt: 'text' }, { key: 'n', label: 'N', fmt: 'int' }, { key: 'events', label: 'Failures', fmt: 'int' }, { key: 'm2ll', label: '−2LogLikelihood' },
         { key: 'aicc', label: 'AICc' }, { key: 'bic', label: 'BIC' }], rows: f.fit.filter((x) => !x.error).map((x) => ({ ...x, group: lvl(x.level) })) }, { sortable: false }),
       ctx.note('Maximum likelihood with right censoring (failures by their density, censored rows by their survival), statsmodels GenericLikelihoodModel; standard errors from the Hessian; intervals of positive parameters are Wald intervals on the log scale.'),
@@ -380,18 +396,19 @@
       where: whereOf(ctx), plot: { size: [fitWidth(ctx, 460), 300] } });
     if (res.error) { ctx.container.append(ctx.warn(res.error)); return; }
     ctx.phRes = res;
+    const days = daysNote(ctx.roles('x').filter((c) => !c.isCategorical));
     const wm = ctx.outline('Whole Model', { key: 'whole' });
     wm.add(ctx.rt(res.whole, { sortable: false }), ctx.kv([['Number of failures', res.summary.events, 'int'], ['Number censored', res.summary.censored, 'int'], ['Total', res.summary.n, 'int'],
       ['Ties', res.ties === 'efron' ? 'Efron' : 'Breslow', 'text']]), ctx.note('Likelihood ratio χ² of the model against no effects, from the partial likelihood (statsmodels PHReg).'));
     ctx.outline('Parameter Estimates', { key: 'est' }).add(ctx.rt(res.estimates, { sortable: false }),
-      ctx.note('Log hazard ratios: a positive estimate raises the hazard. Nominal effects are effect coded (the last level is minus the sum of the others); the limits and the ChiSquare are Wald\'s. JMP\'s limits are profile likelihood limits.'));
+      ctx.note(['Log hazard ratios: a positive estimate raises the hazard. Nominal effects are effect coded (the last level is minus the sum of the others); the limits and the ChiSquare are Wald\'s. JMP\'s limits are profile likelihood limits.', days].filter(Boolean).join(' ')));
     if (res.lr && res.lr.rows.length) ctx.outline('Effect Likelihood Ratio Tests', { key: 'lr' }).add(ctx.rt(res.lr, { sortable: false }), ctx.note('Each effect: the model refitted without it.'));
     if (ctx.opt('riskRatios', true)) {
       const ob = ctx.outline('Risk Ratios', { key: 'rr', menu: () => [{ label: 'Remove', action: () => ctx.set('riskRatios', false) }] });
       if (res.unit) ob.add(ctx.rt(res.unit, { caption: 'Unit Risk Ratios', sortable: false }));
-      if (res.range) ob.add(ctx.rt({ ...res.range, columns: res.range.columns.map((c) => (c.key === 'range' ? { ...c, ...likeIn(ctx.table, 'term') } : c)) }, { caption: 'Range Risk Ratios', sortable: false }));
+      if (res.range) ob.add(ctx.rt({ ...res.range, columns: res.range.columns.map((c) => (c.key === 'range' ? { ...c, ...apartIn(ctx.table, 'term') } : c)) }, { caption: 'Range Risk Ratios', sortable: false }));
       for (const n of res.nominal || []) ob.add(ctx.rt(n.table, { caption: `Risk Ratios for ${n.effect}`, sortable: false }));
-      ob.add(ctx.note('Unit: the hazard ratio for one unit more; range: for the whole range of the column in the data; nominal effects: the hazard of Level1 over Level2.'));
+      ob.add(ctx.note(`Unit: the hazard ratio for one unit more${days ? ' (of dates, for one day more)' : ''}; range: for the whole range of the column in the data; nominal effects: the hazard of Level1 over Level2.`));
     }
     if (ctx.opt('baseline', true) && res.baseline) {
       const ob = ctx.outline('Baseline Survival', { key: 'baseline', menu: () => [{ label: 'Remove', action: () => ctx.set('baseline', false) }] });
@@ -475,7 +492,8 @@
     const tp = px.length ? px : t.filter((v) => (S.log ? v > 0 : true));
     let [xlo, xhi] = extent(tp);
     if (!Number.isFinite(xlo) || !Number.isFinite(xhi) || (S.log && !(xlo > 0))) { xlo = 1; xhi = 10; }
-    const xr = S.log ? [Math.log10(xlo / 1.6), Math.log10(xhi * 1.6)] : [xlo - 0.12 * (xhi - xlo || 1), xhi + 0.12 * (xhi - xlo || 1)];
+    const dated = isDated(ctx.role('y')), pad2 = 0.12 * (xhi - xlo || oneOf(ctx.role('y')));
+    const xr = S.log ? (dated ? [xlo > pad2 ? xlo - pad2 : xlo / 1.6, xhi + pad2] : [xlo / 1.6, xhi * 1.6]).map(Math.log10) : [xlo - pad2, xhi + pad2];
     const grid = res.grids ? nums(res.grids[S.log ? 'log' : 'lin'] || res.grids.lin) : [];
     const within = (x) => (S.log ? x > 0 && Math.log10(x) >= xr[0] && Math.log10(x) <= xr[1] : x >= xr[0] && x <= xr[1]);
     res.fits.forEach((f, i) => {
@@ -516,7 +534,8 @@
     const N = res.nonparametric;
     const t = nums(N.time), F = nums(N.fail);
     const [tmin, tmax] = extent(t);
-    const lo = f.logt ? 0 : tmin - 0.1 * (tmax - tmin || 1), hi = tmax + 0.1 * (tmax - tmin || 1);
+    const dated = isDated(ctx.role('y')), pad = 0.1 * (tmax - tmin || oneOf(ctx.role('y')));
+    const lo = f.logt && !dated ? 0 : tmin - pad, hi = tmax + pad;   // (an axis of dates does not begin in 1970)
     const grid = nums(res.grids.lin), cv = f.curves.lin;
     const X = [], Y = [], L = [], U = [];
     grid.forEach((x, k) => {
@@ -527,7 +546,7 @@
     const traces = [
       { type: 'scatter', mode: 'lines', x: X, y: L, line: { width: 0, color }, hoverinfo: 'skip', showlegend: false },
       { type: 'scatter', mode: 'lines', x: X, y: U, line: { width: 0, color }, fill: 'tonexty', fillcolor: rgba(color, 0.15), hoverinfo: 'skip', showlegend: false },
-      { type: 'scatter', mode: 'lines', x: [Math.min(0, tmin), ...t], y: [0, ...F], line: { shape: 'hv', color: T.text, width: 1.2 }, name: 'Nonparametric', hovertemplate: 'Nonparametric<br>%{x}: %{y:.4f}<extra></extra>' },
+      { type: 'scatter', mode: 'lines', x: [dated ? lo : Math.min(0, tmin), ...t], y: [0, ...F], line: { shape: 'hv', color: T.text, width: 1.2 }, name: 'Nonparametric', hovertemplate: 'Nonparametric<br>%{x}: %{y:.4f}<extra></extra>' },
       { type: 'scatter', mode: 'lines', x: X, y: Y, line: { color, width: 2 }, name: f.label, hovertemplate: `${f.label}<br>%{x}: %{y:.4f}<extra></extra>` },
     ];
     return ctx.plot(traces, { xaxis: { title: { text: ctx.name('y') }, range: [lo, hi] }, yaxis: { title: { text: 'Probability' }, range: [-0.02, 1.02] },
@@ -562,7 +581,7 @@
     for (const [k, label] of DISTS) rowFor(k, label, dists.includes(k), (on) => ctx.set('dists', on ? DISTS.map(([x]) => x).filter((x) => x === k || dists.includes(x)) : dists.filter((x) => x !== k)));
     const chooser = el('table', { class: 'sm-rt sm-life-dists' }, el('thead', null, el('tr', null, el('th', { class: 'sm-l', text: 'Distribution' }), el('th', { text: 'Show' }), el('th', { text: 'Scale' }))), body);
     cmp.add(ctx.row(chooser, withCode(probPlot(ctx, res, dists, scale), ctx.code(pc.prob))));
-    cmp.add(ctx.note(`Points: the nonparametric (Kaplan-Meier) estimate of the failure probability at each failure, plotted at the middle of its jump. Lines: the fitted distributions${ctx.opt('bands', true) && dists.includes(scale) ? `, with pointwise ${pct(ctx.alpha)} limits for the one whose scale is shown` : ''}. On a distribution's own scale its fit is a straight line.`));
+    cmp.add(ctx.note(`Points: the nonparametric (Kaplan-Meier) estimate of the failure probability at each failure, plotted at the middle of its jump. Lines: the fitted distributions${ctx.opt('bands', true) && dists.includes(scale) ? `, with pointwise ${pct(ctx.alpha)} limits for the one whose scale is shown` : ''}. On a distribution's own scale its fit is a straight line.${dists.some((k) => LOG_FAMILY.has(k)) ? since(ctx.role('y')) : ''}`));
 
     // ---- Statistics
     const st = ctx.outline('Statistics', { key: 'stats' });
@@ -584,8 +603,9 @@
       ob.head.style.setProperty('--fit-color', color);
       ob.el.classList.add('sm-life-fit');
       if (ctx.opt(`cdf:${f.dist}`, true)) ob.add(cdfPlot(ctx, res, f, color), ctx.code((pc.cdf || {})[f.dist]));
-      ob.add(ctx.rt(f.params, { sortable: false }));
-      if (f.alt) ob.add(ctx.rt(f.alt, { caption: f.dist === 'exponential' ? 'Mean' : 'Weibull α and β', sortable: false }));
+      const lived = (t) => ({ ...t, columns: lifeIn(t.columns, ctx.role('y')) });
+      ob.add(ctx.rt(lived(f.params), { sortable: false }));
+      if (f.alt) ob.add(ctx.rt(lived(f.alt), { caption: f.dist === 'exponential' ? 'Mean' : 'Weibull α and β', sortable: false }));
       ob.add(ctx.kv([['−2LogLikelihood', num(f.m2ll)], ['AICc', num(f.aicc)], ['BIC', num(f.bic)]]));
       ctx.outline('Covariance Matrix', { parent: ob, key: `cov:${f.dist}`, closed: true }).add(ctx.rt(f.cov, { sortable: false }), ctx.note('Of the location μ and log σ, from the Hessian.'));
     }
@@ -597,8 +617,8 @@
     const fitted = res.fits.filter((f) => !f.error);
     if (fitted.length && ctx.opt('calc', true)) {
       const ob = ctx.outline('Distribution Calculator', { key: 'calc', info: 'p:lifedist-calc', menu: () => [{ label: 'Remove', action: () => ctx.set('calc', false) }] });
-      const yc = ctx.role('y'), clock = !!inY.like;   // a phone's keys for numbers have no colon
-      const tIn = el('input', { type: 'text', inputmode: clock ? null : 'decimal', size: 18, 'aria-label': 'Times', placeholder: clock ? 'e.g. 08:30, 12:00' : 'e.g. 10, 20' });
+      const yc = ctx.role('y'), clock = !!inY.like;   // a phone's keys for numbers have no colon, and no hyphen
+      const tIn = el('input', { type: 'text', inputmode: clock ? null : 'decimal', size: 18, style: isDated(yc) ? { boxSizing: 'border-box', width: 'calc(15em + 14px)', maxWidth: '100%' } : null, 'aria-label': 'Times', placeholder: isDated(yc) ? 'e.g. 2024-03-01, 2024-09-15' : clock ? 'e.g. 08:30, 12:00' : 'e.g. 10, 20' });
       tIn.value = SM.grid.listText(yc, calcT);
       const pIn = el('input', { type: 'text', inputmode: 'decimal', size: 18, 'aria-label': 'Failure probabilities', placeholder: 'e.g. 0.1, 0.5' });
       pIn.value = (calcP || []).join(', ');
@@ -652,9 +672,9 @@
     wm.add(ctx.kv([['Distribution', res.label, 'text'], ['Observations', s.n, 'int'], ['Uncensored', s.events, 'int'], ['Right Censored', s.censored, 'int'], ['−2LogLikelihood', num(s.m2ll)], ['AICc', num(s.aicc)], ['BIC', num(s.bic)]]),
       ctx.note('The model against one with the intercept only, by the likelihood ratio.'));
     const pe = ctx.outline('Parameter Estimates', { key: 'est' });
-    pe.add(ctx.rt(res.estimates, { sortable: false }));
+    pe.add(ctx.rt({ ...res.estimates, columns: estimatesIn(res.estimates.columns, res.logt ? null : ctx.role('y')) }, { sortable: false }));
     if (res.shape) pe.add(ctx.kv([['Weibull shape β = 1/σ', res.shape.estimate], [`Lower ${pct(ctx.alpha)}`, res.shape.lower], [`Upper ${pct(ctx.alpha)}`, res.shape.upper]]));
-    pe.add(ctx.note(`${res.logt ? 'log(time)' : 'time'} = x·β + σ·ε, ε a standard ${{ weibull: 'smallest extreme value', exponential: 'smallest extreme value (σ = 1)', lognormal: 'normal', loglogistic: 'logistic', frechet: 'largest extreme value', normal: 'normal', logistic: 'logistic', sev: 'smallest extreme value', lev: 'largest extreme value' }[res.dist]} variable: a positive estimate means longer times. Wald limits; nominal effects effect coded.`));
+    pe.add(ctx.note([`${res.logt ? 'log(time)' : 'time'} = x·β + σ·ε, ε a standard ${{ weibull: 'smallest extreme value', exponential: 'smallest extreme value (σ = 1)', lognormal: 'normal', loglogistic: 'logistic', frechet: 'largest extreme value', normal: 'normal', logistic: 'logistic', sev: 'smallest extreme value', lev: 'largest extreme value' }[res.dist]} variable: a positive estimate means longer times. Wald limits; nominal effects effect coded.${res.logt ? since(ctx.role('y')) : ''}`, daysNote(ctx.roles('x').filter((c) => !c.isCategorical))].filter(Boolean).join(' ')));
     if (res.lr && res.lr.rows.length) ctx.outline('Effect Likelihood Ratio Tests', { key: 'lr' }).add(ctx.rt(res.lr, { sortable: false }), ctx.note('Each effect: the model refitted without it.'));
     if (res.corr) ctx.outline('Correlation of Estimates', { key: 'corr', menu: () => [{ label: 'Remove', action: () => ctx.set('corr', false) }] }).add(ctx.rt(res.corr, { sortable: false }));
     ctx.container.append(ctx.code(res.code));
@@ -797,7 +817,10 @@
       fitted.push({ key: m, label: CURVE_LABEL[m] || m, res });
     }
     ctx.curveFits = fitted;
-    const inX = like(ctx.role('x')), inY = like(ctx.role('y'));   // what is in their units: a value found, the RMSE
+    const xc = ctx.role('x'), yc = ctx.role('y');
+    const inX = like(xc), inY = like(yc), longY = apart(yc);   // what is in their units: a value found, and as lengths of time the RMSE
+    // the parameters by what the engine says they are measured in (in); a coefficient of X is a length of time where Y is one of dates
+    const units = { y: inY, '~y': longY, dy: longY, 'dy/x': isDated(yc) ? longY : {}, x: inX, '~x': apart(xc), dx: apart(xc) };
     const plotOb = ctx.outline('Plot', { key: 'plot' });
     plotOb.add(curvePlot(ctx, pts, fitted));
     if (!models.length) plotOb.add(ctx.note('Choose a model from the red triangle of Fit Curve: polynomials, sigmoid curves, exponential growth and decay, peaks, a pharmacokinetic model, and more. Each gets automatic starting values.'));
@@ -810,7 +833,7 @@
       const rows = ok.map((m) => { const s = m.res.summary; const a = num(s.aicc); return { model: m.label, key: m.key, aicc: a, w: finite(a) && wsum > 0 ? Math.exp(-0.5 * (a - best)) / wsum : null, bic: num(s.bic), sse: s.sse, mse: num(s.mse), rmse: num(s.rmse), r2: num(s.rsquare) }; })
         .sort((a, b) => (finite(a.aicc) ? a.aicc : Infinity) - (finite(b.aicc) ? b.aicc : Infinity));
       ctx.outline('Model Comparison', { key: 'compare' }).add(ctx.rt({ columns: [{ key: 'model', label: 'Model', fmt: 'text' }, { key: 'aicc', label: 'AICc' }, { key: 'w', label: 'AICc Weight' }, { key: 'bic', label: 'BIC' },
-        { key: 'sse', label: 'SSE' }, { key: 'mse', label: 'MSE' }, { key: 'rmse', label: 'RMSE', ...inY }, { key: 'r2', label: 'R-Square' }], rows }),
+        { key: 'sse', label: 'SSE' }, { key: 'mse', label: 'MSE' }, { key: 'rmse', label: 'RMSE', ...longY }, { key: 'r2', label: 'R-Square' }], rows }),
       ctx.note('Best first by AICc. The error variance counts as a parameter; with a Group, a model has its parameters once per group.'));
     }
     // ---- one outline per model
@@ -830,17 +853,17 @@
       const sm = ctx.outline('Summary', { parent: ob, key: `sum:${m.key}` });
       if (grouped) {
         sm.add(ctx.rt({ columns: [{ key: 'group', label: 'Group', fmt: 'text' }, { key: 'n', label: 'N', fmt: 'int' }, { key: 'aicc', label: 'AICc' }, { key: 'bic', label: 'BIC' }, { key: 'sse', label: 'SSE' },
-          { key: 'mse', label: 'MSE' }, { key: 'rmse', label: 'RMSE', ...inY }, { key: 'r2', label: 'R-Square' }],
+          { key: 'mse', label: 'MSE' }, { key: 'rmse', label: 'RMSE', ...longY }, { key: 'r2', label: 'R-Square' }],
         rows: [...good.map((g) => ({ group: glabel(g.level), n: g.summary.n, aicc: num(g.summary.aicc), bic: num(g.summary.bic), sse: g.summary.sse, mse: num(g.summary.mse), rmse: num(g.summary.rmse), r2: num(g.summary.rsquare) })),
           { group: 'All groups', n: res.summary.n, aicc: num(res.summary.aicc), bic: num(res.summary.bic), sse: res.summary.sse, mse: num(res.summary.mse), rmse: num(res.summary.rmse), r2: num(res.summary.rsquare) }] }, { sortable: false }));
       } else {
         const s = res.summary;
-        sm.add(ctx.kv([['AICc', num(s.aicc)], ['BIC', num(s.bic)], ['SSE', s.sse], ['MSE', num(s.mse)], ['RMSE', num(s.rmse), 'num', inY], ['R-Square', num(s.rsquare)], ['N', s.n, 'int']]));
+        sm.add(ctx.kv([['AICc', num(s.aicc)], ['BIC', num(s.bic)], ['SSE', s.sse], ['MSE', num(s.mse)], ['RMSE', num(s.rmse), 'num', longY], ['R-Square', num(s.rsquare)], ['N', s.n, 'int']]));
       }
       const est = [];
       for (const g of good) for (const e of g.estimates) est.push({ group: glabel(g.level), ...e });
-      const cols = [{ key: 'parameter', label: 'Parameter', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 'lower', label: `Lower ${pct(ctx.alpha)}` },
-        { key: 'upper', label: `Upper ${pct(ctx.alpha)}` }, { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }];
+      const cols = paramsIn([{ key: 'parameter', label: 'Parameter', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 'lower', label: `Lower ${pct(ctx.alpha)}` },
+        { key: 'upper', label: `Upper ${pct(ctx.alpha)}` }, { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }], (r) => r.in, units);
       ctx.outline('Parameter Estimates', { parent: ob, key: `pe:${m.key}` }).add(ctx.rt({ columns: grouped ? [{ key: 'group', label: 'Group', fmt: 'text' }, ...cols] : cols, rows: est }, { sortable: false }),
         ctx.note('Least squares (scipy least_squares, Levenberg-Marquardt); standard errors from MSE·(J′J)⁻¹, Wald limits on the t distribution.'));
       if (res.parallel) {
@@ -962,6 +985,12 @@
     const mo = ctx.outline('Model', { key: 'model', info: 'p:nonlinear-model' });
     mo.add(el('pre', { class: 'sm-curve-formula', text: `${ctx.name('y')} = ${ctx.opt('model', '')}` }));
     if (res.error) { mo.add(ctx.warn(res.error)); return; }
+    // a model that is typed has its dates as every formula has them
+    const dated = res.columns.map((n) => ctx.table.col(n)).filter(isDated);
+    if (dated.length) {
+      const c = dated[0], first = extent(ctx.rows.map((r) => c.values[r]).filter(finite))[0];
+      mo.add(ctx.note(`In the model a date is a number of milliseconds since 1970-01-01, as in a formula: ${dated.map((d) => d.name).join(', ')}. (${SM.formula.refText(c.name)} - ${pyNum(first)}) / ${SM.dates.DAY} is the number of days from ${asIn(c, first)}, and easier to fit.`));
+    }
     const st = res.status;
     mo.add(ctx.rt({ caption: 'Starting Values', columns: [{ key: 'p', label: 'Parameter', fmt: 'text' }, { key: 'v', label: 'Start' }, { key: 'e', label: 'Estimate' }],
       rows: res.params.map((p, i) => ({ p, v: res.start[i], e: num(res.estimates_raw[i]) })) }, { sortable: false }));
@@ -982,7 +1011,7 @@
         ctx.code(res.plot_code));
     }
     const s = res.solution;
-    ctx.outline('Solution', { key: 'solution' }).add(ctx.kv([['SSE', s.sse], ['DFE', s.dfe, 'int'], ['MSE', num(s.mse)], ['RMSE', num(s.rmse), 'num', like(ctx.role('y'))], ['R-Square', num(s.rsquare)], ['AICc', num(s.aicc)], ['N', s.n, 'int']]));
+    ctx.outline('Solution', { key: 'solution' }).add(ctx.kv([['SSE', s.sse], ['DFE', s.dfe, 'int'], ['MSE', num(s.mse)], ['RMSE', num(s.rmse), 'num', apart(ctx.role('y'))], ['R-Square', num(s.rsquare)], ['AICc', num(s.aicc)], ['N', s.n, 'int']]));
     ctx.outline('Parameter Estimates', { key: 'est' }).add(ctx.rt(res.estimates, { sortable: false }),
       ctx.note('Approximate standard errors from MSE·(J′J)⁻¹, J the Jacobian at the estimates (central differences); Wald limits on the t distribution. JMP\'s Nonlinear limits are profile likelihood limits by default; for nearly linear parameters the two agree.'));
     if (ctx.opt('corr', true)) ctx.outline('Correlation of Estimates', { key: 'corr', menu: () => [{ label: 'Remove', action: () => ctx.set('corr', false) }] }).add(ctx.rt(res.corr, { sortable: false }));

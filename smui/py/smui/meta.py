@@ -46,7 +46,7 @@ from statsmodels.stats.meta_analysis import combine_effects, effectsize_2proport
 
 from . import data
 from .registry import api
-from .util import CLOCK_CODE, PX, WHEN_CODE, code_head, is_time, when_call
+from .util import PX, code_head, is_date, level_fn, level_lines, shown, stat_code
 
 # key: (the effect as computed, the scale it is shown on, plural, log scale)
 MEASURES = {
@@ -105,9 +105,19 @@ def _text(v):
     return str(v)
 
 
+def _name(table, column, v):
+    """A value of a column as its cells show it, a date or a time as one; None
+    for a missing one."""
+    show = shown(table, column, stat=False)
+    return _text(v) if show is None or _text(v) is None else show(v)
+
+
 class Studies:
     """The studies of a report: page rows, labels, groups, effects and
-    variances, and what was left out and why."""
+    variances, and what was left out and why. unit is the column in whose
+    units the effects are (None for ratios and standardized differences),
+    apart whether they are differences of its values, and dated whether they
+    are dates, for which there is no "no effect"."""
 
     def __init__(self):
         self.rows = np.zeros(0, dtype=int)
@@ -117,6 +127,7 @@ class Studies:
         self.dropped, self.corrected = [], []
         self.counts = None
         self.measure = 'es'
+        self.unit, self.apart, self.dated = None, False, False
         self.code = []
         self.error = None
 
@@ -136,6 +147,7 @@ class Studies:
         s.labels = [self.labels[i] for i in idx]
         s.groups = [self.groups[i] for i in idx] if self.groups is not None else None
         s.levels, s.measure = self.levels, self.measure
+        s.unit, s.apart, s.dated = self.unit, self.apart, self.dated
         if self.counts is not None:
             s.counts = {k: v[keep] for k, v in self.counts.items()}
         return s
@@ -155,12 +167,15 @@ def load(table, inp, rows=None):
     if missing:
         S.error = 'cast a column into ' + ', '.join(missing)
         return S
+    S.unit = {'es': inp.get('effect'), 'md': inp.get('mean1')}.get(S.measure)
+    S.apart = S.measure == 'md'
+    S.dated = bool(S.unit) and not S.apart and is_date(table, S.unit)
     idx = np.arange(data.TABLES[table]['n']) if rows is None else np.asarray(rows, dtype=int)
     num = {r: data.series(table, n, idx, as_category=False).to_numpy(float) for r, n in zip(LAYOUT_ROLES[layout], names)}
     lab_name, grp_name = inp.get('label'), inp.get('group')
     if lab_name:
         lv = data.series(table, lab_name, idx, as_category=False).tolist()
-        labels = [_text(v) or f'Row {r + 1}' for v, r in zip(lv, idx)]
+        labels = [_name(table, lab_name, v) or f'Row {r + 1}' for v, r in zip(lv, idx)]
     else:
         labels = [f'Row {r + 1}' for r in idx]
     groups = None
@@ -174,10 +189,10 @@ def load(table, inp, rows=None):
 
     if grp_name:
         g = data.series(table, grp_name, idx, as_category=True)
-        gv = [None if (x is None or (isinstance(x, float) and np.isnan(x))) else _text(x) for x in g.tolist()]
+        gv = [None if (x is None or (isinstance(x, float) and np.isnan(x))) else _name(table, grp_name, x) for x in g.tolist()]
         groups = gv
         drop(np.array([x is None for x in gv], dtype=bool), 'missing Group value')
-        cats = [_text(c) for c in g.cat.categories] if hasattr(g, 'cat') else sorted({x for x in gv if x is not None})
+        cats = [_name(table, grp_name, c) for c in g.cat.categories] if hasattr(g, 'cat') else sorted({x for x in gv if x is not None})
         S.levels = [c for c in cats if c in set(x for x, o in zip(gv, ok) if o)]
     anymiss = np.zeros(len(idx), dtype=bool)
     for a in num.values():
@@ -293,6 +308,25 @@ def _est(est, se, alpha, df=None):
     return {'est': est, 'se': se, 'lower': est - crit * se, 'upper': est + crit * se, 'z': stat, 'p': p, 'df': df}
 
 
+def _middle(eff, var):
+    """What the effects are counted from while they are pooled: their median
+    where they lie far from zero for their standard errors (dates, physical
+    constants), else 0. Q comes from differences of sums of w y^2, which then
+    have no digits left for it."""
+    return float(np.median(eff)) if np.max(np.abs(eff)) > FAR * math.sqrt(float(np.min(var))) else 0.0
+
+
+FAR = 1e4   # so many standard errors from zero
+
+
+def _middle_code(S, y='eff - at'):
+    """The code's lines for that, and what it pools: ([], 'eff') where the
+    effects are pooled as they are."""
+    if S.k < 2 or not _middle(S.eff, S.var):
+        return [], 'eff'
+    return ['at = np.median(eff)   # what the effects are counted from: they lie so far from zero for their standard errors that Q would lose its digits'], y
+
+
 def _hat(var, X, t2=0.0):
     """W and P = W - W X (X'WX)^-1 X'W for weights 1/(var + t2), from a QR
     factorisation of the weighted design W^(1/2) X (P = W - Z Z' with Z =
@@ -311,25 +345,28 @@ def tau2_dl(eff, var, X=None):
     generalisation of Raudenbush (2009): (Q_E - (k - p)) / tr(P), at least 0."""
     X = np.ones((len(eff), 1)) if X is None else X
     k, p = X.shape
+    eff = eff - _middle(eff, var)      # (P takes no notice of a constant: X has an intercept)
     _, P = _hat(var, X)
     qe = float(eff @ P @ eff)
     return max(0.0, (qe - (k - p)) / float(np.trace(P)))
 
 
-def _root(f, grow_from):
-    """The root of a decreasing function f on [0, inf) with f(0) > 0."""
-    hi = max(grow_from, 1e-8)
+def _root(f, eff, var):
+    """The root of a decreasing function f of tau^2 on [0, inf) with f(0) > 0,
+    to 14 digits of the smallest variance."""
+    hi = 10 * float(np.var(eff)) + float(np.max(var))
     for _ in range(200):
         if f(hi) < 0:
             break
         hi *= 4
-    return float(optimize.brentq(f, 0.0, hi, xtol=1e-14, rtol=1e-12, maxiter=500))
+    return float(optimize.brentq(f, 0.0, hi, xtol=1e-14 * float(np.min(var)), rtol=1e-12, maxiter=500))
 
 
 def tau2_pm(eff, var, X=None):
     """Paule-Mandel: tau^2 with the generalised Q equal to its degrees of freedom."""
     X = np.ones((len(eff), 1)) if X is None else X
     k, p = X.shape
+    eff = eff - _middle(eff, var)
 
     def f(t2):
         _, P = _hat(var, X, t2)
@@ -337,13 +374,14 @@ def tau2_pm(eff, var, X=None):
 
     if f(0.0) <= 0:
         return 0.0
-    return _root(f, 10 * float(np.var(eff)) + float(np.max(var)))
+    return _root(f, eff, var)
 
 
 def tau2_reml(eff, var, X=None):
     """REML: the root of the restricted log likelihood's score in tau^2,
     y'PPy - tr(P) (Viechtbauer 2005), or 0 when the score is negative there."""
     X = np.ones((len(eff), 1)) if X is None else X
+    eff = eff - _middle(eff, var)
 
     def score(t2):
         _, P = _hat(var, X, t2)
@@ -352,7 +390,7 @@ def tau2_reml(eff, var, X=None):
 
     if score(0.0) <= 0:
         return 0.0
-    return _root(score, 10 * float(np.var(eff)) + float(np.max(var)))
+    return _root(score, eff, var)
 
 
 def _ce(eff, var, method, alpha):
@@ -389,31 +427,32 @@ def pool(eff, var, method='dl', alpha=0.05, hksj=False, X1=None):
         one = _est(eff[0], math.sqrt(var[0]), alpha)
         return {'k': 1, 'fe': one, 're': dict(one), 're_hk': None, 're_show': dict(one), 'tau2': 0.0, 'raw_tau2': None, 'w_fe': np.ones(1),
                 'w_re': np.ones(1), 'q': 0.0, 'df': 0, 'p': None, 'i2': None, 'h2': None, 'res': None}
-    res = _ce(eff, var, 'pm' if method == 'pm' else 'dl', alpha)
-    fe = _est(res.mean_effect_fe, res.sd_eff_w_fe, alpha)
+    at = _middle(eff, var)
+    res = _ce(eff - at, var, 'pm' if method == 'pm' else 'dl', alpha)
+    fe = _est(at + res.mean_effect_fe, res.sd_eff_w_fe, alpha)
     i2 = float(res.i2)
     out = {'k': k, 'fe': fe, 'res': res, 'q': float(res.q), 'df': k - 1, 'p': float(res.test_homogeneity().pvalue),
            'i2': i2 if np.isfinite(i2) else 0.0, 'h2': float(res.h2), 'w_fe': np.asarray(res.weights_rel_fe, dtype=float)}
     if method in ('dl', 'pm'):
         raw = float(res.tau2)
         if raw > 0:
-            out['re'] = _est(res.mean_effect_re, res.sd_eff_w_re, alpha)
-            out['re_hk'] = _est(res.mean_effect_re, res.sd_eff_w_re_hksj, alpha, df=k - 1)
+            out['re'] = _est(at + res.mean_effect_re, res.sd_eff_w_re, alpha)
+            out['re_hk'] = _est(at + res.mean_effect_re, res.sd_eff_w_re_hksj, alpha, df=k - 1)
             out['w_re'] = np.asarray(res.weights_rel_re, dtype=float)
         else:
             # tau^2 = 0: the random-effects model is the fixed-effect one
             out['re'] = dict(fe)
-            out['re_hk'] = _est(res.mean_effect_fe, res.sd_eff_w_fe_hksj, alpha, df=k - 1)
+            out['re_hk'] = _est(at + res.mean_effect_fe, res.sd_eff_w_fe_hksj, alpha, df=k - 1)
             out['w_re'] = out['w_fe'].copy()
         out['tau2'] = max(0.0, raw)
         out['raw_tau2'] = raw
     else:
         t2 = tau2_reml(eff, var)
         X = np.ones((k, 1))
-        f = sm.WLS(eff, X, weights=1.0 / (var + t2)).fit(cov_type='fixed scale')
-        out['re'] = _est(f.params[0], f.bse[0], alpha)
-        f2 = sm.WLS(eff, X, weights=1.0 / (var + t2)).fit()   # the scale estimated: Hartung-Knapp
-        out['re_hk'] = _est(f2.params[0], f2.bse[0], alpha, df=k - 1)
+        f = sm.WLS(eff - at, X, weights=1.0 / (var + t2)).fit(cov_type='fixed scale')
+        out['re'] = _est(at + f.params[0], f.bse[0], alpha)
+        f2 = sm.WLS(eff - at, X, weights=1.0 / (var + t2)).fit()   # the scale estimated: Hartung-Knapp
+        out['re_hk'] = _est(at + f2.params[0], f2.bse[0], alpha, df=k - 1)
         w = 1.0 / (var + t2)
         out['w_re'] = w / w.sum()
         out['tau2'] = t2
@@ -461,23 +500,25 @@ def tau2_qprofile(eff, var, alpha):
         if q0 <= crit:
             out.append(0.0)
         else:
-            out.append(_root(lambda t, c=crit: qgen(eff, var, t) - c, 10 * float(np.var(eff)) + float(np.max(var))))
+            out.append(_root(lambda t, c=crit: qgen(eff, var, t) - c, eff, var))
     return out[0], out[1]
 
 
-def _code_pool(method, alpha, hksj=False):
+def _code_pool(S, method, alpha, hksj=False):
     """Lines that pool eff and var as the report does (the random effects of `method`)."""
-    c = [f'res = combine_effects(eff, var, method_re="chi2", row_names=labels, alpha={alpha!r})   # fixed effect; DerSimonian-Laird random effects',
-         f'pm = combine_effects(eff, var, method_re="iterated", alpha={alpha!r})   # Paule-Mandel',
-         'print(res.summary_frame())',
-         'k, fe, se_fe = len(eff), res.mean_effect_fe, res.sd_eff_w_fe',
+    c, y = _middle_code(S)
+    add = 'at + ' if c else ''
+    c += [f'res = combine_effects({y}, var, method_re="chi2", row_names=labels, alpha={alpha!r})   # fixed effect; DerSimonian-Laird random effects',
+         f'pm = combine_effects({y}, var, method_re="iterated", alpha={alpha!r})   # Paule-Mandel',
+         'print(res.summary_frame())' + ('   # (the effects less at)' if add else ''),
+         f'k, fe, se_fe = len(eff), {add}res.mean_effect_fe, res.sd_eff_w_fe',
          '# DerSimonian-Laird is max(0, (Q - df)/C); statsmodels leaves it negative when Q < df, and then random = fixed',
-         'dl = (res.mean_effect_re, res.sd_eff_w_re, res.tau2) if res.tau2 > 0 else (fe, se_fe, 0.0)',
-         'pm_ = (pm.mean_effect_re, pm.sd_eff_w_re, pm.tau2) if pm.tau2 > 0 else (fe, se_fe, 0.0)',
+         f'dl = ({add}res.mean_effect_re, res.sd_eff_w_re, res.tau2) if res.tau2 > 0 else (fe, se_fe, 0.0)',
+         f'pm_ = ({add}pm.mean_effect_re, pm.sd_eff_w_re, pm.tau2) if pm.tau2 > 0 else (fe, se_fe, 0.0)',
          'def reml_score(t2):   # the REML score in tau^2 (y\'PPy - tr P), zero at the REML estimate',
          '    w = 1 / (var + t2); m = w @ eff / w.sum()',
          '    return (w ** 2) @ (eff - m) ** 2 - w.sum() + (w ** 2).sum() / w.sum()',
-         't2 = 0.0 if reml_score(0) <= 0 else optimize.brentq(reml_score, 0, 100 * (eff.var() + var.max()), xtol=1e-14)',
+         't2 = 0.0 if reml_score(0) <= 0 else optimize.brentq(reml_score, 0, 100 * (eff.var() + var.max()), xtol=1e-14 * var.min())',
          'fit = sm.WLS(eff, np.ones(k), weights=1 / (var + t2)).fit(cov_type="fixed scale")',
          'reml = (fit.params[0], fit.bse[0], t2)',
          'print(res.test_homogeneity())   # Q, its p-value and df',
@@ -486,43 +527,48 @@ def _code_pool(method, alpha, hksj=False):
          'print(fe, se_fe, dl[0], dl[1], dl[2], pm_[0], pm_[2], reml[0], reml[2])']
     if hksj:
         # Hartung-Knapp: the WLS scale and t with k - 1 degrees of freedom (summary_frame's "wls" rows use the normal quantile)
-        c += ['hk_dl = res.conf_int(alpha=%r, use_t=True)[3] if res.tau2 > 0 else res.conf_int(alpha=%r, use_t=True)[2]' % (alpha, alpha),
-              'hk_pm = pm.conf_int(alpha=%r, use_t=True)[3] if pm.tau2 > 0 else pm.conf_int(alpha=%r, use_t=True)[2]' % (alpha, alpha),
+        at = 'at + np.array(%s)' if add else '%s'
+        c += ['hk_dl = ' + at % ('res.conf_int(alpha=%r, use_t=True)[3 if res.tau2 > 0 else 2]' % alpha),
+              'hk_pm = ' + at % ('pm.conf_int(alpha=%r, use_t=True)[3 if pm.tau2 > 0 else 2]' % alpha),
               'hk_reml = sm.WLS(eff, np.ones(k), weights=1 / (var + t2)).fit().conf_int(alpha=%r)[0]   # the scale estimated: t on k - 1 df' % alpha,
               'print("Hartung-Knapp", *hk_dl, *hk_pm, *hk_reml)']
     return c
 
 
-def _code_pooled_fn(method, alpha, hksj):
+def _code_pooled_fn(S, method, alpha, hksj):
     """A Python function pooled(eff, var) -> (estimate, std error, tau2) for
     the random effects of the report, for the loops of leave-one-out and
     cumulative meta-analysis."""
     name = METHODS[method]
+    middle, y = _middle_code(S)
+    add = 'at + ' if middle else ''
     if method in ('dl', 'pm'):
         mre = 'chi2' if method == 'dl' else 'iterated'
         se_re, se_fe = ('r.sd_eff_w_re_hksj', 'r.sd_eff_w_fe_hksj') if hksj else ('r.sd_eff_w_re', 'r.sd_eff_w_fe')
         return [f'def pooled(eff, var):   # the random effects of the report ({name}{", Hartung-Knapp" if hksj else ""}): estimate, std error, tau2',
                 '    if len(eff) == 1:',
                 '        return eff[0], np.sqrt(var[0]), 0.0   # one study is its own estimate',
+                *('    ' + ln for ln in middle),
                 '    with np.errstate(invalid="ignore"):   # statsmodels takes the square root of a tau2 below zero, not used then',
-                f'        r = combine_effects(eff, var, method_re="{mre}", alpha={alpha!r})',
-                f'    return (r.mean_effect_re, {se_re}, r.tau2) if r.tau2 > 0 else (r.mean_effect_fe, {se_fe}, 0.0)']
+                f'        r = combine_effects({y}, var, method_re="{mre}", alpha={alpha!r})',
+                f'    return ({add}r.mean_effect_re, {se_re}, r.tau2) if r.tau2 > 0 else ({add}r.mean_effect_fe, {se_fe}, 0.0)']
     return [f'def pooled(eff, var):   # the random effects of the report (REML{", Hartung-Knapp" if hksj else ""}): estimate, std error, tau2',
             '    if len(eff) == 1:',
             '        return eff[0], np.sqrt(var[0]), 0.0   # one study is its own estimate',
             '    def score(t2):',
             '        w = 1 / (var + t2); m = w @ eff / w.sum()',
             '        return (w ** 2) @ (eff - m) ** 2 - w.sum() + (w ** 2).sum() / w.sum()',
-            '    t2 = 0.0 if score(0) <= 0 else optimize.brentq(score, 0, 100 * (eff.var() + var.max()), xtol=1e-14)',
+            '    t2 = 0.0 if score(0) <= 0 else optimize.brentq(score, 0, 100 * (eff.var() + var.max()), xtol=1e-14 * var.min())',
             f'    fit = sm.WLS(eff, np.ones(len(eff)), weights=1 / (var + t2)).fit({"" if hksj else "cov_type=" + json.dumps("fixed scale")})',
             '    return fit.params[0], fit.bse[0], t2']
 
 
-def _label_line(S, inp):
+def _label_lines(table, inp):
     lab = inp.get('label')
     if lab:
-        return f'labels = d[{json.dumps(lab)}].astype(str).tolist()'
-    return 'labels = [f"Row {i + 1}" for i in d.index]'
+        fn = level_fn(table, lab, None)
+        return level_lines(table, [lab]) + [f'labels = d[{json.dumps(lab)}].' + (f'map({fn}, na_action="ignore").' if fn else '') + 'astype(str).tolist()']
+    return ['labels = [f"Row {i + 1}" for i in d.index]']
 
 
 def _disp(measure, x):
@@ -574,7 +620,7 @@ def combine(table, inputs, rows=None, method='dl', alpha=0.05, hksj=False, table
     and the subgroups need."""
     S = load(table, inputs, rows)
     m = S.measure
-    head = {'measure': _measure_info(m), 'dropped': S.dropped, 'corrected': S.corrected, 'k': S.k, 'method': method,
+    head = {'measure': _measure_info(S), 'dropped': S.dropped, 'corrected': S.corrected, 'k': S.k, 'method': method,
             'method_label': METHODS.get(method, method), 'alpha': alpha, 'hksj': bool(hksj)}
     if S.error:
         return {**head, 'error': S.error}
@@ -629,14 +675,14 @@ def combine(table, inputs, rows=None, method='dl', alpha=0.05, hksj=False, table
            'het': het, 'pi': pi, 'mh': mh, 'raw_tau2_dl': P['dl']['raw_tau2']}
     if S.groups is not None:
         out['subgroups'] = _subgroups(S, method, alpha, hksj)
-    lines = [code_head(table_name, IMPORTS)] + S.code + [_label_line(S, inputs)] + _code_pool(method, alpha, hksj)
+    lines = [code_head(table_name, IMPORTS)] + S.code + _label_lines(table, inputs) + _code_pool(S, method, alpha, hksj)
     out['code'] = '\n'.join(lines)
     return out
 
 
-def _measure_info(m):
-    eff, disp, plural, log = MEASURES[m]
-    return {'key': m, 'effect': eff, 'display': disp, 'plural': plural, 'log': log, 'null': 1.0 if log else 0.0}
+def _measure_info(S):
+    eff, disp, plural, log = MEASURES[S.measure]
+    return {'key': S.measure, 'effect': eff, 'display': disp, 'plural': plural, 'log': log, 'null': 1.0 if log else None if S.dated else 0.0}
 
 
 def _subgroups(S, method, alpha, hksj):
@@ -662,7 +708,7 @@ def _subgroups(S, method, alpha, hksj):
         # Q between: statsmodels' Q of the subgroup estimates; for the fixed
         # effect it is Q total minus the Q within the subgroups
         for label, e, v in (('Fixed effect', fe_est, fe_var), (f'Random effects ({METHODS[method]})', re_est, re_var)):
-            r = combine_effects(np.array(e), np.array(v), method_re='chi2', alpha=alpha)
+            r = combine_effects(np.array(e) - _middle(e, v), np.array(v), method_re='chi2', alpha=alpha)
             qb = float(r.q)
             df = len(e) - 1
             tests.append({'model': label, 'q': qb, 'df': df, 'p': float(stats.chi2.sf(qb, df)), 'i2': max(0.0, (qb - df) / qb) if qb > 0 else 0.0})
@@ -681,24 +727,28 @@ def bias(table, inputs, rows=None, method='dl', alpha=0.05, table_name='data'):
     k = S.k
     se = S.se
     p = pool(S.eff, S.var, method, alpha)
-    out = {'k': k, 'measure': _measure_info(S.measure), 'rows': [int(r) for r in S.rows], 'labels': S.labels,
+    out = {'k': k, 'measure': _measure_info(S), 'rows': [int(r) for r in S.rows], 'labels': S.labels,
            'eff': S.eff.tolist(), 'se': se.tolist(), 'fe': p['fe']['est'], 're': p['re']['est'], 'w_re': p['w_re'].tolist()}
     if k >= 3 and np.ptp(se) <= 1e-12 * float(np.max(se)):
         out['same_se'] = True   # the precision is constant: no regression on it, no rank correlation with the variance
     elif k >= 3:
-        ols = sm.OLS(S.eff / se, sm.add_constant(1.0 / se)).fit()
+        # the precision counted in that of the study in the middle, the effects from their middle: the intercept is the
+        # same, and the slope is what they make of it
+        at, u = _middle(S.eff, S.var), float(np.median(se))
+        ols = sm.OLS((S.eff - at) / se, sm.add_constant(u / se)).fit()
         ci = ols.conf_int(alpha)
+        slope, slope_se = at + u * float(ols.params[1]), u * float(ols.bse[1])
         out['egger'] = {'intercept': float(ols.params[0]), 'se': float(ols.bse[0]), 't': float(ols.tvalues[0]), 'p': float(ols.pvalues[0]),
-                        'lower': float(ci[0, 0]), 'upper': float(ci[0, 1]), 'slope': float(ols.params[1]), 'slope_se': float(ols.bse[1]),
-                        'slope_t': float(ols.tvalues[1]), 'slope_p': float(ols.pvalues[1]), 'slope_lower': float(ci[1, 0]), 'slope_upper': float(ci[1, 1]),
-                        'df': float(ols.df_resid)}
+                        'lower': float(ci[0, 0]), 'upper': float(ci[0, 1]), 'slope': slope, 'slope_se': slope_se,
+                        'slope_t': slope / slope_se if slope_se > 0 else None, 'slope_p': float(2 * stats.t.sf(abs(slope / slope_se), ols.df_resid)) if slope_se > 0 else None,
+                        'slope_lower': at + u * float(ci[1, 0]), 'slope_upper': at + u * float(ci[1, 1]), 'df': float(ols.df_resid)}
         vfe = 1.0 / np.sum(1.0 / S.var)
         tstar = (S.eff - p['fe']['est']) / np.sqrt(S.var - vfe)
         kt = stats.kendalltau(tstar, S.var)
         out['begg'] = {'tau': float(kt.statistic), 'p': float(kt.pvalue), 'n': k}
-    c = [code_head(table_name, IMPORTS)] + S.code + [
-        'se = np.sqrt(var)',
-        'egger = sm.OLS(eff / se, sm.add_constant(1 / se)).fit()   # the standardized effect on the precision',
+    middle, y = _middle_code(S, '(eff - at)')
+    c = [code_head(table_name, IMPORTS)] + S.code + ['se = np.sqrt(var)', *middle,
+        f'egger = sm.OLS({y} / se, sm.add_constant(1 / se)).fit()   # the standardized effect on the precision' + (' (its slope: the effect less at)' if middle else ''),
         f'print(egger.summary(alpha={alpha!r}))   # the intercept (const) is the small-study bias',
         'fe = (eff / var).sum() / (1 / var).sum()',
         'tstar = (eff - fe) / np.sqrt(var - 1 / (1 / var).sum())   # Begg and Mazumdar\'s standardized effects',
@@ -728,11 +778,11 @@ def leave_one_out(table, inputs, rows=None, method='dl', alpha=0.05, hksj=False,
         out.append({'row': int(S.rows[i]), 'label': S.labels[i], **r, 'fe': p['fe']['est'], 'tau2': p['tau2'],
                     'i2': max(0.0, p['i2']) if p['i2'] is not None else None, 'q': p['q'], 'q_p': p['p']})
     full = pool(S.eff, S.var, method, alpha, hksj)
-    c = [code_head(table_name, IMPORTS)] + S.code + [_label_line(S, inputs)] + _code_pooled_fn(method, alpha, hksj) + [
+    c = [code_head(table_name, IMPORTS)] + S.code + _label_lines(table, inputs) + _code_pooled_fn(S, method, alpha, hksj) + [
         'for i in range(len(eff)):   # each study left out in turn',
         '    keep = np.arange(len(eff)) != i',
         '    print(labels[i], *pooled(eff[keep], var[keep]))']
-    return {'measure': _measure_info(m), 'rows': out, 'full': _with_disp(m, full['re_show']), 'method': method, 'hksj': bool(hksj), 'code': '\n'.join(c)}
+    return {'measure': _measure_info(S), 'rows': out, 'full': _with_disp(m, full['re_show']), 'method': method, 'hksj': bool(hksj), 'code': '\n'.join(c)}
 
 
 def _order_levels(table, order_by, rows):
@@ -774,13 +824,13 @@ def cumulative(table, inputs, rows=None, order_by=None, descending=False, method
             levels = list(s.cat.categories)
             key = s.cat.codes.to_numpy(float)
             key[key < 0] = np.nan
-            shown = [_text(v) for v in s.tolist()]
+            values = [_name(table, order_by, v) for v in s.tolist()]
         else:
             key = s.to_numpy(float)
-            shown = [_text(v) for v in key]
+            values = [_name(table, order_by, v) for v in key]
     else:
         key = np.arange(k, dtype=float)
-        shown = [str(int(r) + 1) for r in S.rows]
+        values = [str(int(r) + 1) for r in S.rows]
     miss = ~np.isfinite(key)
     kk = np.where(miss, np.inf, -key if descending else key)
     order = np.lexsort((np.arange(k), kk))   # by the column, ties in row order; missing last
@@ -790,14 +840,14 @@ def cumulative(table, inputs, rows=None, order_by=None, descending=False, method
         p = pool(S.eff[sel], S.var[sel], method, alpha, hksj)
         i = order[j - 1]
         r = _with_disp(m, p['re_show'])
-        out.append({'row': int(S.rows[i]), 'label': S.labels[i], 'value': shown[i], 'k': j, **r, 'fe': p['fe']['est'], 'tau2': p['tau2'],
+        out.append({'row': int(S.rows[i]), 'label': S.labels[i], 'value': values[i], 'k': j, **r, 'fe': p['fe']['est'], 'tau2': p['tau2'],
                     'i2': max(0.0, p['i2']) if p['i2'] is not None else None})
-    c = [code_head(table_name, IMPORTS)] + S.code + [_label_line(S, inputs)] + _code_pooled_fn(method, alpha, hksj) + _key_lines(order_by, levels, descending) + [
+    c = [code_head(table_name, IMPORTS)] + S.code + _label_lines(table, inputs) + _code_pooled_fn(S, method, alpha, hksj) + _key_lines(order_by, levels, descending) + [
         'order = np.lexsort((np.arange(len(key)), np.where(np.isnan(key), np.inf, key)))   # ties in row order, missing last',
         'for j in range(1, len(eff) + 1):   # the first j studies',
         '    sel = order[:j]',
         '    print(j, labels[sel[-1]], *pooled(eff[sel], var[sel]))']
-    return {'measure': _measure_info(m), 'rows': out, 'order_by': order_by, 'descending': bool(descending), 'method': method, 'hksj': bool(hksj),
+    return {'measure': _measure_info(S), 'rows': out, 'order_by': order_by, 'descending': bool(descending), 'method': method, 'hksj': bool(hksj),
             'n_missing_order': int(miss.sum()), 'code': '\n'.join(c)}
 
 
@@ -828,32 +878,32 @@ def regression(table, inputs, covariates=None, rows=None, method='dl', alpha=0.0
     k, p = Xa.shape
     if k <= p:
         return {'error': f'{k} studies with the covariates for {p} coefficients: too few'}
-    if np.linalg.matrix_rank(Xa) < p:
+    if models.rank(Xa) < p:
         return {'error': 'the covariates are collinear (or a level has no study)'}
     t2 = {'dl': tau2_dl, 'pm': tau2_pm, 'reml': tau2_reml}[method](s.eff, s.var, Xa)
     t2_0 = {'dl': tau2_dl, 'pm': tau2_pm, 'reml': tau2_reml}[method](s.eff, s.var, None)
     w = 1.0 / (s.var + t2)
-    fit = sm.WLS(s.eff, Xa, weights=w).fit(cov_type='fixed scale')
-    fit_hk = sm.WLS(s.eff, Xa, weights=w).fit()
+    fit = models.sized(sm.WLS(s.eff, Xa, weights=w)).fit(cov_type='fixed scale')
+    fit_hk = models.sized(sm.WLS(s.eff, Xa, weights=w)).fit()
     use = fit_hk if hksj else fit
     ci = use.conf_int(alpha)
     est = [{'term': nm, 'est': float(b), 'se': float(e), 'z': float(t), 'p': float(pv), 'lower': float(ci[i, 0]), 'upper': float(ci[i, 1])}
            for i, (nm, b, e, t, pv) in enumerate(zip(names, use.params, use.bse, use.tvalues, use.pvalues))]
-    fe0 = sm.WLS(s.eff, Xa, weights=1.0 / s.var).fit()
+    fe0 = models.sized(sm.WLS(s.eff, Xa, weights=1.0 / s.var)).fit()
     qe = float(np.sum(fe0.wresid ** 2))   # the residual heterogeneity Q_E: sum of w e^2 at tau^2 = 0
     _, P0 = _hat(s.var, Xa)
     s2 = (k - p) / float(np.trace(P0))
     out = {'k': k, 'p': p, 'n_dropped': n_dropped, 'terms': est, 'tau2': t2, 'tau2_0': t2_0, 'i2': t2 / (t2 + s2) if t2 + s2 > 0 else 0.0,
            'r2': max(0.0, (t2_0 - t2) / t2_0) if t2_0 > 0 else None, 'qe': qe, 'qe_df': k - p, 'qe_p': float(stats.chi2.sf(qe, k - p)),
-           'method': method, 'hksj': bool(hksj), 'measure': _measure_info(S.measure), 'rows': [int(r) for r in s.rows], 'labels': s.labels, 'eff': s.eff.tolist(),
+           'method': method, 'hksj': bool(hksj), 'measure': _measure_info(S), 'rows': [int(r) for r in s.rows], 'labels': s.labels, 'eff': s.eff.tolist(),
            'w': (w / w.sum()).tolist()}
     if p > 1:
         R = np.eye(p)[1:]
         if hksj:
-            ft = fit_hk.f_test(R)
+            ft = models.wald(fit_hk, R, use_f=True)
             out['qm'] = {'stat': float(np.squeeze(ft.fvalue)), 'df': int(ft.df_num), 'df_den': int(ft.df_denom), 'p': float(ft.pvalue), 'test': 'F'}
         else:
-            wt = fit.wald_test(R, scalar=True)
+            wt = models.wald(fit, R)
             out['qm'] = {'stat': float(wt.statistic), 'df': p - 1, 'p': float(wt.pvalue), 'test': 'ChiSquare'}
     # the bubble plots: each continuous covariate, the others at their means (or first level)
     curves = []
@@ -876,33 +926,39 @@ def regression(table, inputs, covariates=None, rows=None, method='dl', alpha=0.0
     c = [code_head(table_name, IMPORTS + ['import patsy'])] + S.code + [
         f'X = patsy.dmatrix({q(_formula(d, covariates))}, d, return_type="dataframe")   # nominal covariates dummy coded against their first level',
         'pos = d.index.get_indexer(X.index)   # the studies with every covariate',
-        'X, eff, var = X.to_numpy(float), eff[pos], var[pos]'] + _mreg_fit_lines(method, hksj) + [
+        'X, eff, var = X.to_numpy(float), eff[pos], var[pos]'] + _mreg_fit_lines(S, Xa, method, hksj) + [
         f'print(tau2); print(fit.summary(alpha={alpha!r}))']
     out['code'] = '\n'.join(c)
     return out
 
 
-def _mreg_fit_lines(method, hksj):
+def _mreg_fit_lines(S, X, method, hksj):
     """Lines that fit the meta-regression of eff on the design matrix X as
     meta.regression does: the residual tau2 of the method, then WLS."""
-    c = ['def P(t2):   # W - W X (X\'WX)^-1 X\'W with the weights 1/(v + t2), from a QR of W^(1/2) X (X\'WX would square its condition number)',
+    from . import models
+    middle, y = _middle_code(S, 'y')
+    c = [*(['y = eff - np.median(eff)   # P takes no notice of a constant added to the effects, and their squares keep their digits so'] if middle else []),
+         'def P(t2):   # W - W X (X\'WX)^-1 X\'W with the weights 1/(v + t2), from a QR of W^(1/2) X (X\'WX would square its condition number)',
          '    sw = 1 / np.sqrt(var + t2); Z = np.linalg.qr(X * sw[:, None])[0] * sw[:, None]',
          '    return np.diag(sw ** 2) - Z @ Z.T',
          'k, p = X.shape']
     if method == 'dl':
-        c.append('tau2 = max(0, (eff @ P(0) @ eff - (k - p)) / np.trace(P(0)))   # method of moments (DerSimonian-Laird)')
+        c.append(f'tau2 = max(0, ({y} @ P(0) @ {y} - (k - p)) / np.trace(P(0)))   # method of moments (DerSimonian-Laird)')
     elif method == 'pm':
-        c += ['f = lambda t2: eff @ P(t2) @ eff - (k - p)   # Paule-Mandel: the generalised Q equals its df',
-              'tau2 = 0.0 if f(0) <= 0 else optimize.brentq(f, 0, 100 * (eff.var() + var.max()), xtol=1e-14)']
+        c += [f'f = lambda t2: {y} @ P(t2) @ {y} - (k - p)   # Paule-Mandel: the generalised Q equals its df',
+              'tau2 = 0.0 if f(0) <= 0 else optimize.brentq(f, 0, 100 * (eff.var() + var.max()), xtol=1e-14 * var.min())']
     else:
-        c += ['score = lambda t2: (P(t2) @ eff) @ (P(t2) @ eff) - np.trace(P(t2))   # REML score',
-              'tau2 = 0.0 if score(0) <= 0 else optimize.brentq(score, 0, 100 * (eff.var() + var.max()), xtol=1e-14)']
-    c.append(f'fit = sm.WLS(eff, X, weights=1 / (var + tau2)).fit({"" if hksj else "cov_type=" + json.dumps("fixed scale")})'
+        c += [f'score = lambda t2: (P(t2) @ {y}) @ (P(t2) @ {y}) - np.trace(P(t2))   # REML score',
+              'tau2 = 0.0 if score(0) <= 0 else optimize.brentq(score, 0, 100 * (eff.var() + var.max()), xtol=1e-14 * var.min())']
+    own = models.sized_code(X)
+    c += ['mod = sm.WLS(eff, X, weights=1 / (var + tau2))', *own] if own else []
+    c.append(f'fit = {"mod" if own else "sm.WLS(eff, X, weights=1 / (var + tau2))"}.fit({"" if hksj else "cov_type=" + json.dumps("fixed scale")})'
              + ('   # the scale estimated: Knapp-Hartung' if hksj else '   # the scale fixed at 1: z tests'))
     return c
 
 
 def _formula(d, covariates):
+    from . import models
     parts = []
     for cname in covariates:
         a = d.alias[cname]
@@ -911,7 +967,7 @@ def _formula(d, covariates):
             lv = d.levels[a]
             parts.append(f'C({qn}, levels={_py_levels(lv)})')
         else:
-            parts.append(qn)
+            parts.append(models.factor(d, a, name=qn))
     return ' + '.join(parts)
 
 
@@ -933,7 +989,7 @@ def save(table, inputs, rows=None, method='dl', alpha=0.05):
     se = S.se
     return {'rows': [int(r) for r in S.rows], 'eff': S.eff.tolist(), 'se': se.tolist(), 'var': S.var.tolist(),
             'lower': (S.eff - zc * se).tolist(), 'upper': (S.eff + zc * se).tolist(),
-            'w_fe': (100 * p['w_fe']).tolist(), 'w_re': (100 * p['w_re']).tolist(), 'measure': _measure_info(S.measure)}
+            'w_fe': (100 * p['w_fe']).tolist(), 'w_re': (100 * p['w_re']).tolist(), 'measure': _measure_info(S)}
 
 
 # ---- the graphs as matplotlib code -------------------------------------------------------------------------
@@ -1002,31 +1058,34 @@ MH_LINES = ['def mh(ix):   # the Mantel–Haenszel odds ratio of the studies ix 
             '    return {"est": st.logodds_pooled, "lower": lo, "upper": hi}']
 
 
-def _shown_lines(inputs, group=False, value_col=None, timed=False):
-    """labels (and the subgroups, and the ordering column's values: timed, a
-    column of times) as the page writes them."""
+def _shown_lines(table, inputs, group=False, value_col=None):
+    """labels (and the subgroups, and the ordering column's values) as the
+    page writes them."""
     lab = inputs.get('label')
-    c = []
-    if lab or group or value_col:
-        c += ['', 'def shown(v):   # a value as the page writes it: whole numbers without ".0"',
+    names = [n for n in (lab, inputs.get('group') if group else None, value_col) if n]
+    fn = {n: level_fn(table, n, 'shown') for n in names}
+    c = ['', *level_lines(table, names)] if names else []
+    if 'shown' in fn.values():
+        c += ['def shown(v):   # a value as the page writes it: whole numbers without ".0"',
               '    return (str(int(v)) if v.is_integer() else f"{v:.6g}") if isinstance(v, float) else str(v)']
     if lab:
-        c.append(f'labels = [f"Row {{i + 1}}" if pd.isna(v) else shown(v) for i, v in d[{J(lab)}].items()]   # the studies\' names')
+        c.append(f'labels = [f"Row {{i + 1}}" if pd.isna(v) else {fn[lab]}(v) for i, v in d[{J(lab)}].items()]   # the studies\' names')
     else:
         c.append('labels = [f"Row {i + 1}" for i in d.index]   # the studies\' names: their rows')
     if group:
-        c.append(f'groups = [shown(v) for v in d[{J(inputs.get("group"))}]]   # each study\'s subgroup')
+        c.append(f'groups = [{fn[inputs["group"]]}(v) for v in d[{J(inputs["group"])}]]   # each study\'s subgroup')
     if value_col:
-        c += ['', *CLOCK_CODE, ''] if timed else []
-        c.append(f'values = ["." if pd.isna(v) else {"clock" if timed else "shown"}(v) for v in d[{J(value_col)}]]   # the ordering column, as the plot names it')
+        c.append(f'values = ["." if pd.isna(v) else {fn[value_col]}(v) for v in d[{J(value_col)}]]   # the ordering column, as the plot names it')
     return c
 
 
-def _pool_lines(method):
+def _pool_lines(S, method):
     """def est(...) and def pool(eff, var): the report's pooling of some
     studies (meta.pool): the fixed effect, the random effects of the method
     (normal intervals, and Hartung-Knapp's), tau2, Q with its p-value, I2 and
     the weights. HK (set in the code) picks the random effects the plot shows."""
+    middle, y = _middle_code(S)
+    at = 'at + ' if middle else ''
     c = ['def est(e, s, df=None):   # an estimate with its interval and test: normal, or t with df degrees of freedom',
          '    crit = stats.t.isf(alpha / 2, df) if df else stats.norm.isf(alpha / 2)',
          '    p = 2 * (stats.t.sf(abs(e / s), df) if df else stats.norm.sf(abs(e / s)))',
@@ -1036,22 +1095,23 @@ def _pool_lines(method):
          '    if len(eff) == 1:   # one study is its own estimate',
          '        one = est(eff[0], np.sqrt(var[0]))',
          '        return {"fe": one, "re": one, "re_z": one, "tau2": 0.0, "q": 0.0, "df": 0, "p": None, "i2": None, "w_fe": np.ones(1), "w_re": np.ones(1)}',
+         *('    ' + ln for ln in middle),
          '    with np.errstate(invalid="ignore"):   # statsmodels takes the square root of a τ² below zero, not used then',
-         f'        r = combine_effects(eff, var, method_re="{"iterated" if method == "pm" else "chi2"}")   # the fixed effect, Q and I²'
+         f'        r = combine_effects({y}, var, method_re="{"iterated" if method == "pm" else "chi2"}")   # the fixed effect, Q and I²'
          + ('; Paule–Mandel\'s τ²' if method == 'pm' else '; DerSimonian–Laird\'s τ²' if method == 'dl' else ''),
-         '    out = {"fe": est(r.mean_effect_fe, r.sd_eff_w_fe), "q": r.q, "df": len(eff) - 1, "p": r.test_homogeneity().pvalue,',
+         f'    out = {{"fe": est({at}r.mean_effect_fe, r.sd_eff_w_fe), "q": r.q, "df": len(eff) - 1, "p": r.test_homogeneity().pvalue,',
          '           "i2": max(0.0, r.i2) if np.isfinite(r.i2) else 0.0, "w_fe": np.asarray(r.weights_rel_fe)}']
     if method in ('dl', 'pm'):
         c += ['    if r.tau2 > 0:',
-              '        out.update(re_z=est(r.mean_effect_re, r.sd_eff_w_re), hk=est(r.mean_effect_re, r.sd_eff_w_re_hksj, len(eff) - 1),',
+              f'        out.update(re_z=est({at}r.mean_effect_re, r.sd_eff_w_re), hk=est({at}r.mean_effect_re, r.sd_eff_w_re_hksj, len(eff) - 1),',
               '                   w_re=np.asarray(r.weights_rel_re), tau2=r.tau2)',
               '    else:   # τ² at zero (statsmodels leaves DerSimonian–Laird\'s below it): the random effects are the fixed effect',
-              '        out.update(re_z=out["fe"], hk=est(r.mean_effect_fe, r.sd_eff_w_fe_hksj, len(eff) - 1), w_re=out["w_fe"], tau2=0.0)']
+              f'        out.update(re_z=out["fe"], hk=est({at}r.mean_effect_fe, r.sd_eff_w_fe_hksj, len(eff) - 1), w_re=out["w_fe"], tau2=0.0)']
     else:
         c += ['    def score(t2):   # the REML score in τ², zero at the REML estimate',
               '        w = 1 / (var + t2); m = w @ eff / w.sum()',
               '        return (w ** 2) @ (eff - m) ** 2 - w.sum() + (w ** 2).sum() / w.sum()',
-              '    t2 = 0.0 if score(0) <= 0 else optimize.brentq(score, 0, 100 * (eff.var() + var.max()), xtol=1e-14)',
+              '    t2 = 0.0 if score(0) <= 0 else optimize.brentq(score, 0, 100 * (eff.var() + var.max()), xtol=1e-14 * var.min())',
               '    w = 1 / (var + t2)',
               '    f = sm.WLS(eff, np.ones(len(eff)), weights=w).fit(cov_type="fixed scale")',
               '    f2 = sm.WLS(eff, np.ones(len(eff)), weights=w).fit()   # the scale estimated: Hartung–Knapp',
@@ -1087,7 +1147,7 @@ def _head(S, table_name, extra=()):
     return [code_head(table_name, IMPORTS + ['import matplotlib.pyplot as plt', *extra])] + S.code
 
 
-def _forest_code(S, inputs, method, alpha, hksj, table_name, plot):
+def _forest_code(table, S, inputs, method, alpha, hksj, table_name, plot):
     m = MEASURES[S.measure]
     ratio = m[3]
     log = bool(ratio and plot.get('log', True) is not False)
@@ -1101,26 +1161,26 @@ def _forest_code(S, inputs, method, alpha, hksj, table_name, plot):
     none_both = 'None' if both else '1'
     c = _head(S, table_name, ['from decimal import Decimal, ROUND_HALF_UP', 'from matplotlib import transforms']
               + (['from statsmodels.stats.contingency_tables import StratifiedTable'] if mh_on else []))
-    c += _shown_lines(inputs, group=groups)
+    c += _shown_lines(table, inputs, group=groups)
     c += [f'alpha, HK = {alpha!r}, {bool(hksj)}   # the level; Hartung–Knapp intervals {"on" if hksj else "off"}',
           'se = np.sqrt(var)',
           'lower, upper = eff - stats.norm.isf(alpha / 2) * se, eff + stats.norm.isf(alpha / 2) * se   # each study\'s normal interval',
-          ''] + _pool_lines(method) + ['', 'P = pool(eff, var)   # every study']
+          ''] + _pool_lines(S, method) + ['', 'P = pool(eff, var)   # every study']
     if mh_on:
         c += [''] + MH_LINES + ['', 'M = mh(range(len(eff)))   # the fixed effect of the plot: Mantel–Haenszel\'s',
                                 'w_fe = (n1 - e1) * e2 / (n1 + n2)', 'w_fe = w_fe / w_fe.sum()   # the studies\' fixed weights: Mantel–Haenszel\'s b·c/n']
     else:
         c.append('w_fe = P["w_fe"]   # the studies\' fixed weights')
     c += [''] + FMT_LINES + ['', '', _tx_line(ratio)]
-    times = plot.get('times')
-    if times:   # effects that are times
-        c += ['', *CLOCK_CODE, '', *WHEN_CODE, '']
+    lines, say = stat_code(table, S.unit, S.apart) if S.unit else ([], None)
+    if say:   # effects that are times, dates or lengths of time
+        c += ['', *lines, '']
     elif ratio:
         c.append('dec = 2   # the texts\' decimals: two for a ratio')
     else:
         c += ['wd = np.sort((upper - lower)[upper > lower])   # the texts\' decimals: from the middle width of the studies\' intervals',
               'dec = int(max(0, min(4, 1 - np.floor(np.log10(wd[len(wd) // 2] if len(wd) else 1)))))']
-    said = (lambda v: when_call(v, times)) if times else lambda v: f'fixed(tx({v}), dec)'
+    said = say or (lambda v: f'fixed(tx({v}), dec)')
     c += [f'ci_text = lambda e, lo, hi: f"{{{said("e")}}} [{{{said("lo")}}}, {{{said("hi")}}}]"', ''] + HET_LINES
     c += ['',
           'def row(kind, label=None, e=None, lo=None, hi=None, wfe=None, wre=None, sub=False):   # a row of the plot',
@@ -1191,8 +1251,9 @@ def _forest_code(S, inputs, method, alpha, hksj, table_name, plot):
               'items.append(row("text", f"' + lead + ': {\'t\' if main[\'df\'] else \'z\'} = {fixed(main[\'z\'], 2)}, p {ptext(main[\'p\'])}"))']
         if groups:
             key = 're_z' if show_re else 'fe'
+            far = bool(_middle_code(S)[0])
             c += ['if len(tests) >= 2:   # Q between: the Q of the subgroups\' estimates',
-                  f'    qb = combine_effects(np.array([G["{key}"]["est"] for G in tests]), np.array([G["{key}"]["se"] ** 2 for G in tests]), method_re="chi2").q',
+                  f'    qb = combine_effects(np.array([G["{key}"]["est"]{" - np.median(eff)" if far else ""} for G in tests]), np.array([G["{key}"]["se"] ** 2 for G in tests]), method_re="chi2").q',
                   '    items.append(row("text", f"Test for subgroup differences (' + ('random' if show_re else 'fixed')
                   + '): Q = {fixed(qb, 2)}, df = {len(tests) - 1}, p {ptext(stats.chi2.sf(qb, len(tests) - 1))}"))']
     # the page's layout: its size, its columns, its axis
@@ -1257,8 +1318,8 @@ def _forest_code(S, inputs, method, alpha, hksj, table_name, plot):
           f'        ax.plot([x0], [it["y"]], marker="<", markersize={_pt(8)}, color="{TEXT}", clip_on=False)',
           '    if hi > x1:',
           f'        ax.plot([x1], [it["y"]], marker=">", markersize={_pt(8)}, color="{TEXT}", clip_on=False)',
-          'y0, y1 = -0.5, max(it["y"] for it in items if it["kind"] in ("study", "diamond fe", "diamond re", "pi")) + 0.5',
-          f'ax.plot([{null}, {null}], [y0, y1], color="{MUTED}", linewidth={_pt(1)})   # no effect']
+          'y0, y1 = -0.5, max(it["y"] for it in items if it["kind"] in ("study", "diamond fe", "diamond re", "pi")) + 0.5']
+    c += [] if S.dated else [f'ax.plot([{null}, {null}], [y0, y1], color="{MUTED}", linewidth={_pt(1)})   # no effect']
     if on('pooledLine') and (show_fe or show_re):
         which = 'diamond re' if show_re else 'diamond fe'
         c += [f'pooled = next(it for it in items if it["kind"] == "{which}" and not it["sub"])',
@@ -1287,8 +1348,8 @@ def _mini_code(table, S, inputs, method, alpha, hksj, table_name, plot, kind, or
     ratio = m[3]
     log = bool(ratio and plot.get('log', True) is not False)
     cum = kind == 'cumulative'
-    c = _head(S, table_name) + _shown_lines(inputs, value_col=order_by if cum else None, timed=cum and bool(order_by) and is_time(table, order_by))
-    c += [f'alpha, HK = {alpha!r}, {bool(hksj)}   # the level; Hartung–Knapp intervals {"on" if hksj else "off"}'] + _code_pooled_fn(method, alpha, hksj)
+    c = _head(S, table_name) + _shown_lines(table, inputs, value_col=order_by if cum else None)
+    c += [f'alpha, HK = {alpha!r}, {bool(hksj)}   # the level; Hartung–Knapp intervals {"on" if hksj else "off"}'] + _code_pooled_fn(S, method, alpha, hksj)
     c.append('crit = lambda n: stats.t.isf(alpha / 2, n - 1) if HK and n > 1 else stats.norm.isf(alpha / 2)   # the interval\'s quantile, n studies pooled')
     if not cum:
         c += ['rows, names = [], []   # the estimate with each study left out in turn, and its interval',
@@ -1313,7 +1374,7 @@ def _mini_code(table, S, inputs, method, alpha, hksj, table_name, plot, kind, or
     c += [_tx_line(ratio),
           'n = len(rows)',
           f'fig, ax = plt.subplots(figsize=({W / 100:g}, {H / 100:g}), layout="constrained")',
-          f'ax.plot([{null}, {null}], [-0.5, n - 0.5], color="{MUTED}", linewidth={_pt(1)})   # no effect',
+          *([] if S.dated else [f'ax.plot([{null}, {null}], [-0.5, n - 0.5], color="{MUTED}", linewidth={_pt(1)})   # no effect']),
           f'ax.plot([tx(full)] * 2, [-0.5, n - 0.5], color="{RE_C}", linewidth={_pt(1)}, linestyle=":")   # all studies',
           'for i, (e, lo, hi) in enumerate(rows):',
           f'    ax.plot([tx(lo), tx(hi)], [i, i], color="{TEXT}", linewidth={_pt(1.2)})   # the interval',
@@ -1334,9 +1395,10 @@ def _funnel_code(S, inputs, method, alpha, table_name, plot):
     c += [f'alpha = {alpha!r}', 'se = np.sqrt(var)',
           'fe = (eff / var).sum() / (1 / var).sum()   # the fixed effect']
     if re_on:
-        c += _code_pooled_fn(method, alpha, False) + ['re = pooled(eff, var)[0]   # the random effects']
+        c += _code_pooled_fn(S, method, alpha, False) + ['re = pooled(eff, var)[0]   # the random effects']
     if egger_on:
-        c += ['b0, b1 = sm.OLS(eff / se, sm.add_constant(1 / se)).fit().params   # Egger\'s regression: effect = b1 + b0·SE']
+        middle, y = _middle_code(S, '(eff - at)')
+        c += middle + [f'b0, b1 = sm.OLS({y} / se, sm.add_constant(1 / se)).fit().params{" + np.array([0, at])" if middle else ""}   # Egger\'s regression: effect = b1 + b0·SE']
     W, H = float(plot.get('width') or 480), float(plot.get('height') or 340)
     c += ['smax = 1.08 * se.max()   # the axis reaches a little past the least precise study',
           'z = stats.norm.isf(alpha / 2)',
@@ -1362,6 +1424,7 @@ def _bubble_code(table, S, inputs, covariates, method, alpha, hksj, table_name, 
     covariate, the fit and its band with the other covariates at their means
     (or first levels), as meta.regression's curves."""
     from . import models
+    import patsy
     m = MEASURES[S.measure]
     ratio = m[3]
     log = bool(ratio and plot.get('log', True) is not False)
@@ -1376,7 +1439,7 @@ def _bubble_code(table, S, inputs, covariates, method, alpha, hksj, table_name, 
     c += [f'alpha = {alpha!r}',
           f'Xd = patsy.dmatrix({J(_formula(d, covariates))}, d, return_type="dataframe")   # nominal covariates dummy coded against their first level',
           'pos = d.index.get_indexer(Xd.index)   # the studies with every covariate',
-          'X, eff, var = Xd.to_numpy(float), eff[pos], var[pos]'] + _mreg_fit_lines(method, hksj)
+          'X, eff, var = Xd.to_numpy(float), eff[pos], var[pos]'] + _mreg_fit_lines(S, patsy.dmatrix(d.rhs, d.df), method, hksj)
     c.append('crit = stats.t.isf(alpha / 2, k - p)   # Knapp–Hartung: t on k − p degrees of freedom' if hksj else 'crit = stats.norm.isf(alpha / 2)')
     others = []
     for cv in covariates:
@@ -1402,7 +1465,7 @@ def _bubble_code(table, S, inputs, covariates, method, alpha, hksj, table_name, 
     c += [f'fig, ax = plt.subplots(figsize=({W / 100:g}, {H / 100:g}), layout="constrained")',
           f'ax.fill_between(grid, tx(fitted - band), tx(fitted + band), color=("{RE_C}", 0.13), linewidth=0)   # the {100 * (1 - alpha):g}% confidence band',
           f'ax.plot(grid, tx(fitted), color="{RE_C}", linewidth={_pt(2)})   # the fit',
-          f'ax.plot([grid[0], grid[-1]], [{null}, {null}], color="{MUTED}", linewidth={_pt(1)})   # no effect',
+          *([] if S.dated else [f'ax.plot([grid[0], grid[-1]], [{null}, {null}], color="{MUTED}", linewidth={_pt(1)})   # no effect']),
           f'ax.scatter(x, tx(eff), s=(size * {PX}) ** 2, color=("{STUDY}", 0.5), edgecolors="{STUDY}", linewidths={_pt(1)}, zorder=3)   # the studies']
     c += _axis_lines(plot, log, m[1] + (' (log scale)' if log else ''), axis='y')
     c += [f'ax.set_xlabel({J(name)})', f'ax.set_title({J(f"Bubble plot of {m[1]} by {name}")})', 'plt.show()']
@@ -1420,7 +1483,7 @@ def plot_code(table, inputs, kind='forest', plot=None, rows=None, method='dl', a
     if S.error or S.k == 0:
         return {'error': S.error or 'no studies'}
     if kind == 'forest':
-        code = _forest_code(S, inputs, method, alpha, hksj, table_name, plot)
+        code = _forest_code(table, S, inputs, method, alpha, hksj, table_name, plot)
     elif kind in ('loo', 'cumulative'):
         if kind == 'loo' and S.k < 3:
             return {'error': 'leave-one-out needs three studies or more'}

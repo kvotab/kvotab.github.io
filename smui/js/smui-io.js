@@ -30,7 +30,7 @@
 (function (root) {
   'use strict';
   const SM = root.SM || (root.SM = {});
-  const { rng, isTime, timeText } = SM.util;
+  const { rng, isTime, timeText, formatDate } = SM.util;
   const { isMissing } = SM.table;
 
   /* ---- text as a table -------------------------------------------------------
@@ -489,11 +489,7 @@
   function cellText(c, v) {
     if (isMissing(v)) return '';
     if (c.isNumeric && isTime(c.format)) return timeText(v);
-    if (c.isNumeric && c.format && (c.format.kind === 'date' || c.format.kind === 'datetime') && !Number.isNaN(new Date(v).getTime())) {
-      // (a time that the column's format leaves out is written too, as every digit of a number is)
-      const ms = Math.trunc(((v % 1000) + 1000) % 1000);
-      return `${formatDate(v, v % 86400000 ? 'datetime' : c.format.kind)}${ms ? `.${String(ms).padStart(3, '0')}` : ''}`;
-    }
+    if (c.isNumeric && SM.util.isDate(c.format)) return SM.util.dateText(v, c.format.kind);
     return String(v);
   }
 
@@ -504,14 +500,6 @@
     const lines = [table.columns.map((c) => esc(c.name)).join(sep)];
     for (let i = 0; i < table.nrows; i++) lines.push(table.columns.map((c) => esc(cellText(c, stored(c, i)))).join(sep));
     return lines.join('\r\n') + '\r\n';
-  }
-
-  function formatDate(ms, kind = 'date') {
-    if (Number.isNaN(ms)) return '';
-    const d = new Date(ms);
-    const pad = (n) => String(n).padStart(2, '0');
-    const day = `${String(d.getUTCFullYear()).padStart(4, '0')}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
-    return kind === 'datetime' ? `${day} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}` : day;
   }
 
   /* ---- the example tables, simulated here --------------------------------- */

@@ -696,10 +696,13 @@ def enet_select(X, y, family, alpha=0.99, n_grid=150, ratio=1e-4, early=True, se
     deviation, with an unpenalized intercept, along n_grid penalties from
     the smallest that leaves every term out down to ratio times it. It
     minimizes -loglik/N + lambda (alpha |b|_1 + (1 - alpha) |b|^2 / 2):
-    for 'normal' scikit-learn's ElasticNet (coordinate descent) as it is;
-    for 'binomial' (y 0/1) as glmnet does (Friedman, Hastie and Tibshirani
-    2010), Newton steps of weighted least squares, each an ElasticNet with
-    the weights p(1 - p), warm started along the path. The fit with the
+    for 'normal' scikit-learn's ElasticNet (coordinate descent) of y in
+    units of its standard deviation, as glmnet takes it (the ridge's share
+    would depend on the unit of y otherwise), the penalties, the
+    coefficients and the AICc given back in y's own; for 'binomial' (y
+    0/1) as glmnet does (Friedman, Hastie and Tibshirani 2010), Newton
+    steps of weighted least squares, each an ElasticNet with the weights
+    p(1 - p), warm started along the path. The fit with the
     smallest AICc (-2 log L + 2k + 2k(k + 1)/(N - k - 1), k the nonzero
     terms and the intercept, and the variance for the normal) is kept; with
     early stopping the path ends once 10 penalties in a row fail to improve
@@ -713,6 +716,11 @@ def enet_select(X, y, family, alpha=0.99, n_grid=150, ratio=1e-4, early=True, se
     X = sp.csr_matrix(X, dtype=float)
     y = np.asarray(y, dtype=float)
     N, m = X.shape
+    at, size = 0.0, 1.0
+    if family == 'normal':
+        at = float(y.mean())
+        size = float(np.std(y - at)) or 1.0
+        y = (y - at) / size
     mean = np.asarray(X.mean(axis=0)).ravel()
     sd = np.sqrt(np.maximum(np.asarray(X.multiply(X).mean(axis=0)).ravel() - mean ** 2, 0) * N / max(N - 1, 1))
     sd = np.where(sd > 0, sd, 1.0)
@@ -751,10 +759,10 @@ def enet_select(X, y, family, alpha=0.99, n_grid=150, ratio=1e-4, early=True, se
             kpar = int(np.sum(b != 0)) + 1
         else:
             rss = float(np.sum((y - eta) ** 2))
-            ll = -0.5 * N * (np.log(2 * np.pi * rss / N) + 1) if rss > 0 else np.inf
+            ll = -0.5 * N * (np.log(2 * np.pi * rss / N) + 1 + 2 * np.log(size)) if rss > 0 else np.inf
             kpar = int(np.sum(b != 0)) + 2
         aicc = -2 * ll + 2 * kpar + (2 * kpar * (kpar + 1) / (N - kpar - 1) if N - kpar - 1 > 0 else np.inf)
-        path.append({'lambda': float(lam), 'aicc': aicc, 'nonzero': int(np.sum(b != 0)), 'b': b / sd, 'b0': b0})
+        path.append({'lambda': float(lam) * size, 'aicc': aicc, 'nonzero': int(np.sum(b != 0)), 'b': b / sd * size, 'b0': at + b0 * size})
         if best is None or aicc < path[best]['aicc']:
             best, since = l, 0
         else:
@@ -762,7 +770,7 @@ def enet_select(X, y, family, alpha=0.99, n_grid=150, ratio=1e-4, early=True, se
         if early and since >= 10 and path[-1]['nonzero'] >= 4:
             break
     return {'path': path, 'best': best, 'coef': path[best]['b'], 'intercept': path[best]['b0'], 'lambda': path[best]['lambda'],
-            'aicc': path[best]['aicc'], 'sd': sd, 'lam_max': lam_max}
+            'aicc': path[best]['aicc'], 'sd': sd, 'lam_max': lam_max * size, 'size': size}
 
 
 def enet_wald(X, y, family, fit, alpha=0.99):
@@ -778,7 +786,7 @@ def enet_wald(X, y, family, fit, alpha=0.99):
     X = sp.csr_matrix(X, dtype=float)
     y = np.asarray(y, dtype=float)
     N = X.shape[0]
-    b, b0, lam = fit['coef'], fit['intercept'], fit['lambda']
+    b, b0, lam = fit['coef'], fit['intercept'], fit['lambda'] / fit.get('size', 1.0)
     kept = np.flatnonzero(b)
     if not len(kept):
         return kept, np.array([])
@@ -944,7 +952,7 @@ def _documents(table, column, rows, id_col):
     texts = [texts[i] for i in keep]
     keys = [keys[i] for i in keep]
     pos, docs, labels = {}, [], []
-    shown = (lambda k: data.level_label(table, id_col, k, default=predictive.level_label(k))) if hasattr(data, 'level_label') else predictive.level_label
+    shown = lambda k: data.level_label(table, id_col, k, default=predictive.level_label(k))   # noqa: E731
     for i, k in enumerate(keys):
         if k not in pos:
             pos[k] = len(docs)
@@ -1713,15 +1721,18 @@ def termsel(table, column, response, rows=None, id_col=None, target=None, weight
                              'Term Selection needs two or more')
         yv = _doc_response(table, response, C)
         keep = [d for d, v in enumerate(yv) if v is not None]
-        levels = None
+        levels = keys = None
         if mt == 'nominal' or (mt == 'ordinal' and not numeric):
             if mt == 'ordinal':
                 raise ValueError(f'{response} is ordinal and character: JMP models an ordinal response by its numbers, so it must be numeric')
-            levels = [predictive.level_label(v) for v in (m.get('levels') or sorted({v for v in yv if v is not None}))]
-            tgt = predictive.level_label(target) if target not in (None, '') else levels[0]
-            if tgt not in levels:
-                raise ValueError(f'{tgt} is not a level of {response}')
-            y = np.array([1.0 if predictive.level_label(yv[d]) == tgt else 0.0 for d in keep])
+            keys = [predictive.level_label(v) for v in (m.get('levels') or sorted({v for v in yv if v is not None}))]
+            levels = [predictive.level_text(table, response, k) for k in keys]   # as the page shows them
+            want = predictive.level_label(target) if target not in (None, '') else keys[0]
+            key = want if want in keys else keys[levels.index(want)] if want in levels else None
+            if key is None:
+                raise ValueError(f'{want} is not a level of {response}')
+            tgt = levels[keys.index(key)]
+            y = np.array([1.0 if predictive.level_label(yv[d]) == key else 0.0 for d in keep])
             family = 'binomial'
             if y.min() == y.max():
                 raise ValueError(f'every document with a {response} is {"" if y[0] else "not "}{tgt}: nothing to explain')
@@ -1760,7 +1771,7 @@ def termsel(table, column, response, rows=None, id_col=None, target=None, weight
         'keep = np.flatnonzero(first.notna().to_numpy())   # the documents with a response']
     if family == 'binomial':
         lvl_expr = 'first.iloc[keep].map(lambda v: v[:-2] if v.endswith(".0") else v)' if numeric else 'first.iloc[keep]'
-        head += [f'y = ({lvl_expr} == {_py(tgt)}).to_numpy(float)   # the target level {tgt} against the rest']
+        head += [f'y = ({lvl_expr} == {_py(key)}).to_numpy(float)   # the target level {one_line(tgt)} against the rest']
     else:
         head += ['y = first.iloc[keep].to_numpy(float)']
     head += [f'fit = enet_select(Xw[keep], y, {_py(family)}, alpha={a!r}, early={bool(early)}, seed={seed})   # Elastic Net, AICc{", early stopping" if early else ""}',
@@ -1781,7 +1792,7 @@ def termsel(table, column, response, rows=None, id_col=None, target=None, weight
             'ax.set_yticks(np.arange(len(top)), [chosen[j] for j in top])', 'ax.axvline(0, color="#161b22", linewidth=0.72)',
             'ax.set_xlabel("Coefficient")', f'ax.set_title({_py("Term coefficients" + (f" ({response} = {tgt})" if tgt is not None else f" ({response})"))})', 'plt.show()'])
     doc_rows = [[int(C.rows[i]) for i in C.docs[d]] for d in keep]
-    return {'column': column, 'response': response, 'family': family, 'target': tgt, 'levels': levels, 'weighting': weighting, 'min_freq': min_freq,
+    return {'column': column, 'response': response, 'family': family, 'target': tgt, 'levels': levels, 'keys': keys, 'weighting': weighting, 'min_freq': min_freq,
             'max_terms': max_terms, 'alpha': a, 'early': bool(early), 'n_docs': len(keep), 'n_terms': len(cols), 'lambda': F['lambda'],
             'lam_max': F['lam_max'], 'aicc': F['aicc'], 'steps': len(path), 'best_step': F['best'], 'intercept': b0, 'terms': terms_out,
             'path': [{'lambda': p['lambda'], 'aicc': p['aicc'], 'nonzero': p['nonzero']} for p in path], 'note': note,

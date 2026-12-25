@@ -43,6 +43,12 @@ are handled here:
   * it keeps n x n_rep simulated effects of four kinds in memory: runs
     above ten million are refused.
 
+A continuous covariate or mediator that lies far from zero beside its spread
+(a year, a date), or in very large or small numbers, goes into the models as
+(v - at) / size (_own): the simulations draw the parameters from their joint
+normal distribution, which loses its digits on such columns. The report has
+the estimates in the columns' own units, a date's per day.
+
 The Python shown with the results uses the formula path, statsmodels'
 documented way; with the same seed it gives the report's numbers.
 """
@@ -55,11 +61,12 @@ import numpy as np
 import pandas as pd
 import patsy
 import statsmodels.api as sm
+from scipy import stats
 from statsmodels.stats.mediation import Mediation
 
 from . import data, models
 from .registry import api
-from .util import CLOCK_CODE, PX, WHEN_CODE, code_head, col, is_time, one_line, pt as _pt, q, rows_sig, show_time, when_call
+from .util import PX, code_head, col, is_date, is_time, one_line, pt as _pt, q, rows_sig, show_time, shown, stat_code, unit_of
 from .util import table as rtable
 
 J = json.dumps
@@ -101,6 +108,12 @@ def _text(v):
     return str(v)
 
 
+def _level(table, name, v):
+    """A level of a column as the page shows it: a date or a time as its cells do."""
+    show = shown(table, name, stat=False)
+    return show(float(v)) if show else _text(v)
+
+
 def _lit(v):
     """A Python literal for the code: numbers as numbers, text quoted."""
     v = _num(v)
@@ -111,10 +124,37 @@ def _g(x):
     return f'{float(x):.6g}'
 
 
-def _treat_text(info):
-    """What writes a value of a continuous treatment, or a difference of two:
-    as its column shows it, where that is one of times of day."""
-    return (lambda v: show_time(v, info['t_time'])) if info['t_time'] else _g
+def _texts(table, name):
+    """What writes a value of a continuous column and a difference of two: as
+    the column shows them, where that is one of times of day or of dates."""
+    if is_time(table, name):
+        fmt = data.meta(table, name).get('format')
+        return (lambda v: show_time(v, fmt),) * 2
+    return shown(table, name) or _g, shown(table, name, apart=True) or _g
+
+
+def _own(table, name, v):
+    """(at, size): a continuous column goes into the models as (v - at) / size.
+    size is a day for a column of dates, and at a round number near the mean
+    of a column that lies far from zero."""
+    unit = unit_of(table, name)
+    m, s = float(np.mean(v)) / unit, float(np.std(v)) / unit
+    if not s > 0:
+        return 0.0, float(unit)
+    size = 1.0 if 1e-5 <= s <= 1e5 else 10.0 ** round(math.log10(s))
+    step = 10.0 ** math.floor(math.log10(s))
+    at = round(m / step) * step if abs(m) > 100 * s else 0.0
+    return float(f'{at * unit:.15g}'), float(f'{size * unit:.15g}')
+
+
+def _own_text(expr, own):
+    """(expr - at) / size as Python, or None where it is the column as it is."""
+    at, size = own
+    if at == 0 and size == 1:
+        return None
+    n = lambda v: str(int(v)) if v == int(v) and abs(v) < 1e15 else repr(v)  # noqa: E731
+    e = f'{expr} - {n(at)}' if at > 0 else f'{expr} + {n(-at)}' if at else expr
+    return e if size == 1 else f'({e}) / {n(size)}' if at else f'{e} / {n(size)}'
 
 
 def _same(a, b):
@@ -252,10 +292,15 @@ def _frame(table, S, rows):
     t_alias = _alias('treat', taken)
     m_alias = _alias('med', taken | {t_alias})
     d = pd.DataFrame(index=df.index)
-    info = {'n': n, 'n_rows': n_rows, 'n_missing': n_rows - n, 't_alias': t_alias, 'm_alias': m_alias,
-            # how a treatment's and an outcome's times of day are shown; None for other columns
-            't_time': data.meta(table, S['treatment']).get('format') if is_time(table, S['treatment']) else None,
-            'y_time': data.meta(table, S['y']).get('format') if is_time(table, S['y']) and S['outcome_model'] not in ('logit', 'probit') else None}
+    info = {'n': n, 'n_rows': n_rows, 'n_missing': n_rows - n, 't_alias': t_alias, 'm_alias': m_alias, 'table': table,
+            # how the values of the treatment and of the mediator are written, and their differences
+            't_text': _texts(table, S['treatment']), 'm_text': _texts(table, S['mediator']),
+            # how the code writes an effect on an outcome of times of day or of dates, a length of time (stat_code), and the
+            # estimates of the two models (those of a response of times are plain numbers of seconds, as in the report's tables)
+            'effect': stat_code(table, S['y'], apart=True) if S['outcome_model'] not in ('logit', 'probit') else ([], None)}
+    info['y_code'], info['m_code'] = (stat_code(table, S[k], apart=True) if is_date(table, S[k]) and S[w] == 'ols' else ([], None) for k, w in (('y', 'outcome_model'), ('mediator', 'mediator_model')))
+    if info['m_code'][0] and info['effect'][0] and info['effect'][0] != info['m_code'][0]:      # (two dates whose lengths of time are in other units)
+        info['m_code'] = [v.replace('span = ', 'span_m = ', 1) for v in info['m_code'][0]], lambda v: f'span_m({v})'
     # the treatment
     ts = df[S['treatment']]
     if S['cat'][S['treatment']]:
@@ -272,7 +317,7 @@ def _frame(table, S, rows):
         codes = ts.cat.codes.to_numpy()
         d[t_alias] = (codes == lv.index(c1)).astype(float)
         info.update({'t_kind': 'categorical', 'control': c0, 'treated': c1, 'contrast': None,
-                     't_label': f'{S["treatment"]}[{_text(c1)}]', 'n_treated': int(d[t_alias].sum()), 'n_control': int(n - d[t_alias].sum())})
+                     't_label': f'{S["treatment"]}[{_level(table, S["treatment"], c1)}]', 'n_treated': int(d[t_alias].sum()), 'n_control': int(n - d[t_alias].sum())})
     else:
         tv = ts.to_numpy(float)
         c0, c1 = S['control'], S['treated']
@@ -286,8 +331,8 @@ def _frame(table, S, rows):
         if not (math.isfinite(c0) and math.isfinite(c1)) or c0 == c1:
             raise UserError('The control and the treated value of a continuous treatment must be two different numbers.')
         d[t_alias] = (tv - c0) / (c1 - c0)
-        g = _treat_text(info)
-        lab = S['treatment'] if (c0 == 0 and c1 == 1) else (f'({S["treatment"]}-{g(c0)})/{g(c1 - c0)}' if c0 != 0 else f'{S["treatment"]}/{g(c1)}')
+        g, apart = info['t_text']
+        lab = S['treatment'] if (c0 == 0 and c1 == 1) else (f'({S["treatment"]}-{g(c0)})/{apart(c1 - c0)}' if c0 != 0 else f'{S["treatment"]}/{g(c1)}')
         info.update({'t_kind': 'continuous', 'control': c0, 'treated': c1, 'contrast': c1 - c0, 't_label': lab})
     # the mediator and the outcome
     for key, alias, kind_key in (('mediator', m_alias, 'mediator_model'), ('y', S['y'], 'outcome_model')):
@@ -300,7 +345,7 @@ def _frame(table, S, rows):
             d[alias] = v
             info[f'{key}_levels'] = lv
             info[f'{key}_event'] = lv[1] if lv else 1
-            info[f'{key}_label'] = f'{name}[{_text(lv[1])}]' if lv else name
+            info[f'{key}_label'] = f'{name}[{_level(table, name, lv[1])}]' if lv else name
         else:
             if isinstance(s.dtype, pd.CategoricalDtype):
                 s = s.cat.remove_unused_categories()
@@ -308,12 +353,15 @@ def _frame(table, S, rows):
                 d[alias] = (s.cat.codes.to_numpy() == 1).astype(float)
                 info[f'{key}_levels'] = lv
                 info[f'{key}_event'] = lv[1]
-                info[f'{key}_label'] = f'{name}[{_text(lv[1])}]'
+                info[f'{key}_label'] = f'{name}[{_level(table, name, lv[1])}]'
             else:
                 v = s.to_numpy(float)
                 if kind == 'poisson' and (np.any(v < 0) or np.any(v != np.round(v))):
                     raise UserError(f'{name} ({what}) takes a Poisson model only when it holds counts, whole numbers of zero or more.')
                 d[alias] = v
+                if key == 'mediator' and kind == 'ols':
+                    info['m_own'] = at, size = _own(table, name, v)
+                    d[alias] = (v - at) / size
                 info[f'{key}_levels'] = None
                 info[f'{key}_event'] = None
                 info[f'{key}_label'] = name
@@ -322,7 +370,7 @@ def _frame(table, S, rows):
     if d[t_alias].std() == 0:
         raise UserError(f'{S["treatment"]} (the treatment) is constant in these rows.')
     # the covariates: continuous as they are, categorical effect coded with the page's levels
-    cov_terms, cov_levels = [], {}
+    cov_terms, cov_levels, cov_own = [], {}, {}
     for c in S['covariates']:
         s = df[c]
         if isinstance(s.dtype, pd.CategoricalDtype):
@@ -336,8 +384,14 @@ def _frame(table, S, rows):
             cov_terms.append(f'C({q(c)}, Sum, levels={pl!r})')
         else:
             d[c] = s.to_numpy(float)
-            cov_terms.append(q(c))
+            text = _own_text(q(c), _own(table, c, d[c]))
+            cov_terms.append(q(c) if text is None else f'I({text})')
+            cov_own[patsy.EvalFactor(cov_terms[-1]).name()] = (c, *_own(table, c, d[c]), unit_of(table, c))
     info['cov_levels'] = cov_levels
+    info['cov_own'] = cov_own                                # the continuous covariates by their names in the designs: the column, at, size and the report's unit
+    info['cov_first'] = [patsy.EvalFactor(t).name() for t in cov_terms]
+    info.setdefault('m_own', (0.0, 1.0))
+    info['m_unit'] = unit_of(table, S['mediator']) if S['mediator_model'] == 'ols' else 1
     rhs_m = ' + '.join([t_alias] + cov_terms)
     rhs_o = ' + '.join([t_alias, m_alias] + ([f'{t_alias}:{m_alias}'] if S['interaction'] else []) + cov_terms)
     info['f_mediator'] = f'{m_alias} ~ {rhs_m}'
@@ -354,7 +408,11 @@ def _label(name, S, info):
         if p == info['t_alias']:
             parts.append(info['t_label'])
         elif p == info['m_alias']:
-            parts.append(info['mediator_label'])
+            # (in the crossing, the mediator about the value it was taken from)
+            at, lab = info['m_own'][0], info['mediator_label']
+            parts.append(f'({lab}-{info["m_text"][0](at)})' if at and ':' in name else lab)
+        elif p in info['cov_own']:
+            parts.append(info['cov_own'][p][0])
         else:
             m = re.fullmatch(r'C\((.+), Sum, levels=.*\)\[S\.(.*)\]', p)
             if m:
@@ -363,7 +421,7 @@ def _label(name, S, info):
                     # patsy names the column after the level as given in levels=
                     lv = info['cov_levels'][c]
                     hit = next((v for v in lv if str(_num(v)) == m.group(2)), m.group(2))
-                    parts.append(f'{c}[{_text(hit)}]')
+                    parts.append(f'{c}[{_level(info["table"], c, hit)}]')
                     continue
             c = next((c for c in [S['y']] + S['covariates'] if q(c) == p), None)
             parts.append(c if c is not None else p)
@@ -379,19 +437,58 @@ def _rank(name, S, info):
     fixed = [info['t_alias'], info['m_alias'], f'{info["t_alias"]}:{info["m_alias"]}']
     if name in fixed:
         return (fixed.index(name), 0)
-    for k, c in enumerate(S['covariates']):
-        if q(c) in name:
+    for k, first in enumerate(info['cov_first']):
+        if name.startswith(first):
             return (3 + k, 0)
     return (99, 0)
 
 
-def _estimates(res, names, S, info, alpha):
-    ci = np.asarray(res.conf_int(alpha))
+def _back(names, info, which):
+    """(A, c): A b + c are a model's estimates in the columns' units, b those
+    of its columns (v - at) / size. The treatment's own estimate beside its
+    crossing with a mediator far from zero stays the one at the value the
+    mediator is taken from."""
+    A, c = np.eye(len(names)), np.zeros(len(names))
+    i0 = names.index('Intercept') if 'Intercept' in names else None
+    m = info['m_alias']
+    at_m, size_m = info['m_own']
+    for j, nm in enumerate(names):
+        if nm in info['cov_own'] or nm == m:
+            _c, at, size, unit = info['cov_own'].get(nm) or (None, at_m, size_m, info['m_unit'])
+            A[j, j] = unit / size
+            if i0 is not None:
+                A[i0, j] = -at / size
+        elif m in models._split_colon(nm):
+            A[j, j] = info['m_unit'] / size_m
+    if which == 'mediator':
+        A *= size_m
+        if i0 is not None:
+            c[i0] = at_m
+    return A, c
+
+
+def _in_units(res, names, info, which, alpha):
+    """The estimates of a model with their tests, in the columns' units."""
+    A, c = _back(names, info, which)
+    b = np.asarray(res.params, dtype=float)
+    ci = np.asarray(res.conf_int(alpha), dtype=float)
+    out = {'params': b, 'bse': np.asarray(res.bse, dtype=float), 'tvalues': np.asarray(res.tvalues, dtype=float), 'pvalues': np.asarray(res.pvalues, dtype=float), 'ci': ci}
+    if np.array_equal(A, np.eye(len(names))) and not c.any():
+        return out
+    half = (ci[:, 1] - ci[:, 0]) / 2 / out['bse']                    # the t or normal quantile
+    b, se = A @ b + c, np.sqrt(np.diag(A @ np.asarray(res.cov_params(), dtype=float) @ A.T))
+    t = b / se
+    p = 2 * (stats.t.sf(np.abs(t), res.df_resid) if getattr(res, 'use_t', False) else stats.norm.sf(np.abs(t)))
+    return {'params': b, 'bse': se, 'tvalues': t, 'pvalues': p, 'ci': np.column_stack([b - half * se, b + half * se])}
+
+
+def _estimates(res, names, S, info, alpha, which):
+    e = _in_units(res, names, info, which, alpha)
     use_t = bool(getattr(res, 'use_t', False))
     rows = []
     for j, nm in enumerate(names):
-        rows.append({'term': _label(nm, S, info), 'name': nm, 'estimate': float(res.params[j]), 'se': float(res.bse[j]),
-                     't': float(res.tvalues[j]), 'p': float(res.pvalues[j]), 'lower': float(ci[j, 0]), 'upper': float(ci[j, 1])})
+        rows.append({'term': _label(nm, S, info), 'name': nm, 'estimate': float(e['params'][j]), 'se': float(e['bse'][j]),
+                     't': float(e['tvalues'][j]), 'p': float(e['pvalues'][j]), 'lower': float(e['ci'][j, 0]), 'upper': float(e['ci'][j, 1])})
     rows.sort(key=lambda r: _rank(r['name'], S, info))   # stable: a factor's levels stay in order
     lv = f'{100 * (1 - alpha):g}%'
     stat, pl = ('t Ratio', 'Prob>|t|') if use_t else ('z Ratio', 'Prob>|z|')
@@ -399,23 +496,24 @@ def _estimates(res, names, S, info, alpha):
                    col('lower', f'Lower {lv}'), col('upper', f'Upper {lv}')], rows)
 
 
-def _fit_summary(kind, res, y):
+def _fit_summary(kind, res, y, own=(0.0, 1.0)):
     n = int(res.nobs)
     if kind == 'ols':
+        at, size = own
         return [['RSquare', float(res.rsquared), 'num'], ['RSquare Adj', float(res.rsquared_adj), 'num'],
-                ['Root Mean Square Error', float(np.sqrt(res.scale)), 'num'], ['Mean of Response', float(np.mean(y)), 'num'],
+                ['Root Mean Square Error', size * float(np.sqrt(res.scale)), 'num'], ['Mean of Response', at + size * float(np.mean(y)), 'num'],
                 ['Observations', n, 'int']]
     return [['Distribution, link', {'logit': 'Binomial, logit', 'probit': 'Binomial, probit', 'poisson': 'Poisson, log'}[kind], 'text'],
             ['−2 LogLikelihood', float(-2 * res.llf), 'num'], ['AIC', float(res.aic), 'num'], ['Deviance', float(res.deviance), 'num'],
             ['Observations', n, 'int']]
 
 
-def _path(res, names, name, alpha):
+def _path(res, names, name, alpha, info, which):
     if name not in names:
         return None
     j = names.index(name)
-    ci = np.asarray(res.conf_int(alpha))
-    return {'estimate': float(res.params[j]), 'se': float(res.bse[j]), 'p': float(res.pvalues[j]), 'lower': float(ci[j, 0]), 'upper': float(ci[j, 1])}
+    e = _in_units(res, names, info, which, alpha)
+    return {'estimate': float(e['params'][j]), 'se': float(e['bse'][j]), 'p': float(e['pvalues'][j]), 'lower': float(e['ci'][j, 0]), 'upper': float(e['ci'][j, 1])}
 
 
 # ---- the analysis -----------------------------------------------------------------------------
@@ -441,7 +539,7 @@ def fit(table, y, treatment, mediator, covariates=None, rows=None, outcome_model
     on, mn = list(Xo.columns), list(Xm.columns)
     yo, ym = Yo.iloc[:, 0].to_numpy(float), Ym.iloc[:, 0].to_numpy(float)
     for X, what in ((Xo, 'outcome'), (Xm, 'mediator')):
-        if np.linalg.matrix_rank(X.to_numpy(float)) < X.shape[1]:
+        if models.rank(X.to_numpy(float)) < X.shape[1]:
             raise_msg = f'The {what} model\'s design is singular: a covariate is constant, or one is a combination of the others (or of the treatment).'
             return {'error': raise_msg}
     t_a, m_a = info['t_alias'], info['m_alias']
@@ -478,8 +576,8 @@ def fit(table, y, treatment, mediator, covariates=None, rows=None, outcome_model
     lv = f'{100 * (1 - alpha):g}%'
     effects = rtable([col('effect', 'Effect', 'text'), col('estimate', 'Estimate'), col('lower', f'Lower {lv}'), col('upper', f'Upper {lv}'),
                       col('p', 'P-value', 'p')], eff_rows)
-    paths = {'a': _path(m_res, mn, t_a, alpha), 'b': _path(o_res, on, m_a, alpha), 'c': _path(o_res, on, t_a, alpha),
-             'i': _path(o_res, on, f'{t_a}:{m_a}', alpha) if S['interaction'] else None}
+    paths = {'a': _path(m_res, mn, t_a, alpha, info, 'mediator'), 'b': _path(o_res, on, m_a, alpha, info, 'outcome'), 'c': _path(o_res, on, t_a, alpha, info, 'outcome'),
+             'i': _path(o_res, on, f'{t_a}:{m_a}', alpha, info, 'outcome') if S['interaction'] else None}
     out = {
         'y': S['y'], 'treatment': S['treatment'], 'mediator': S['mediator'], 'covariates': S['covariates'],
         'n': info['n'], 'n_rows': info['n_rows'], 'n_missing': info['n_missing'],
@@ -494,16 +592,16 @@ def fit(table, y, treatment, mediator, covariates=None, rows=None, outcome_model
         'effects': effects,
         'draws': {'acme_ctrl': np.asarray(res.ACME_ctrl), 'acme_tx': np.asarray(res.ACME_tx), 'ade_ctrl': np.asarray(res.ADE_ctrl),
                   'ade_tx': np.asarray(res.ADE_tx)},
-        'paths': paths,
+        'paths': paths, 'mediator_at': info['m_own'][0],
         'models': {
             'mediator': {'kind': S['mediator_model'], 'label': KIND_LABEL[S['mediator_model']], 'response': info['mediator_label'],
-                         'estimates': _estimates(m_res, mn, S, info, alpha), 'summary': _fit_summary(S['mediator_model'], m_res, ym)},
+                         'estimates': _estimates(m_res, mn, S, info, alpha, 'mediator'), 'summary': _fit_summary(S['mediator_model'], m_res, ym, info['m_own'])},
             'outcome': {'kind': S['outcome_model'], 'label': KIND_LABEL[S['outcome_model']], 'response': info['y_label'],
-                        'estimates': _estimates(o_res, on, S, info, alpha), 'summary': _fit_summary(S['outcome_model'], o_res, yo)},
+                        'estimates': _estimates(o_res, on, S, info, alpha, 'outcome'), 'summary': _fit_summary(S['outcome_model'], o_res, yo)},
         },
     }
     if S['outcome_model'] == 'ols' and S['mediator_model'] == 'ols' and not S['interaction']:
-        out['product'] = {'ab': paths['a']['estimate'] * paths['b']['estimate'], 'c': paths['c']['estimate']}
+        out['product'] = {'ab': paths['a']['estimate'] / info['m_unit'] * paths['b']['estimate'], 'c': paths['c']['estimate']}
     out['notes'] = _notes(S, info, out)
     out['code'] = _code(S, info, table, table_name, rows, n_rep, method, seed, alpha)
     return out
@@ -511,7 +609,7 @@ def fit(table, y, treatment, mediator, covariates=None, rows=None, outcome_model
 
 def _notes(S, info, out):
     notes = []
-    ev = lambda v: _text(v)  # noqa: E731
+    ev = lambda v: _level(info['table'], S['y'], v)  # noqa: E731
     if out['outcome_binary']:
         yl = f'{S["y"]} = {ev(info["y_event"])}' if info['y_levels'] else f'{S["y"]} = 1'
         notes.append(f'{S["y"]} is binary: the effects are differences in the probability that {yl}, averaged over the rows (risk differences, the probability scale), '
@@ -522,9 +620,9 @@ def _notes(S, info, out):
         ml = f'{S["mediator"]} = {ev(info["mediator_event"])}' if info['mediator_levels'] else f'{S["mediator"]} = 1'
         notes.append(f'{S["mediator"]} is binary ({ml} is 1): each simulation draws it as 0 or 1 from the mediator model, so the indirect effect passes through the probability that {ml}.')
     if info['t_kind'] == 'continuous':
-        g = _treat_text(info)
+        g, apart = info['t_text']
         notes.append(f'{S["treatment"]} is continuous: the effects compare {S["treatment"]} = {g(info["treated"])} (treated) with {g(info["control"])} (control). '
-                     f'The models use {info["t_label"]}, which is 0 at the control value and 1 at the treated value; its coefficients are per {g(info["contrast"])} of {S["treatment"]}.')
+                     f'The models use {info["t_label"]}, which is 0 at the control value and 1 at the treated value; its coefficients are per {apart(info["contrast"])} of {S["treatment"]}.')
     if S['interaction']:
         notes.append(f'With the interaction {info["t_label"]}*{info["mediator_label"]} the mediator may act differently in the two conditions, so the control and treated effects can differ.')
     return notes
@@ -561,15 +659,15 @@ def _fit_code(S, info, table, table_name, rows, n_rep, method, seed, extra_impor
         return f'({expr} == {_lit(v)})' if not isinstance(v, str) else f'({expr}.astype(str) == {J(v)})'
     lines.append('# Mediation sets the exposure to 0 (control) and 1 (treated), by name: the treatment and the mediator get plain names')
     if info['t_kind'] == 'categorical':
-        lines.append(f'd[{J(t)}] = {eq(T, info["treated"])}.astype(float)   # 1: treated ({one_line(S["treatment"])} = {one_line(_text(info["treated"]))}), 0: control ({one_line(S["treatment"])} = {one_line(_text(info["control"]))})')
+        lines.append(f'd[{J(t)}] = {eq(T, info["treated"])}.astype(float)   # 1: treated ({one_line(S["treatment"])} = {one_line(_level(table, S["treatment"], info["treated"]))}), 0: control ({one_line(S["treatment"])} = {one_line(_level(table, S["treatment"], info["control"]))})')
     else:
         lines.append(f'd[{J(t)}] = ({T} - {info["control"]!r}) / ({info["treated"]!r} - {info["control"]!r})   # 0 at the control value, 1 at the treated value')
     for key, alias, expr in (('mediator', m, M), ('y', S['y'], f'd[{J(S["y"])}]')):
         lv = info[f'{key}_levels']
         if lv:
-            lines.append(f'd[{J(alias)}] = {eq(expr, lv[1])}.astype(float)   # 1: {one_line(S[key])} = {one_line(_text(lv[1]))}, 0: {one_line(S[key])} = {one_line(_text(lv[0]))}')
+            lines.append(f'd[{J(alias)}] = {eq(expr, lv[1])}.astype(float)   # 1: {one_line(S[key])} = {one_line(_level(table, S[key], lv[1]))}, 0: {one_line(S[key])} = {one_line(_level(table, S[key], lv[0]))}')
         elif alias != S[key]:
-            lines.append(f'd[{J(alias)}] = {expr}   # the mediator')
+            lines.append(f'd[{J(alias)}] = {_own_text(expr, info["m_own"]) or expr}   # the mediator')
     for c, lv in info['cov_levels'].items():
         pl = [_num(v) for v in lv]
         if any(isinstance(v, str) for v in pl):
@@ -674,28 +772,36 @@ def _diagram_code(S, info, head, plot, alpha):
     lv = f'{100 * (1 - alpha):g}'
     mlabel = {'ols': 'Least Squares', 'logit': 'Logistic (logit)', 'probit': 'Probit', 'poisson': 'Poisson (log)'}
 
+    def times(k):
+        return '' if k == 1 else f'{_g(k) if k != int(k) else int(k)} * '
+
     def line(text, bold=False, size=None):   # one line of a label, as Python: (an f-string, bold, size)
         return f'(f{J(text)}, {bold}, {size or f["lab"]})'
 
+    # an effect on times of day or dates, and an estimate for a response of dates, is a length of time and written as one, as the page writes it
+    of_y, of_m = info['y_code'][1] or (lambda v: f'sig({v})'), info['m_code'][1] or (lambda v: f'sig({v})')
+    eff_, med_ = (lambda v: f'{{{of_y(v)}}}'), (lambda v: f'{{{of_m(v)}}}')      # noqa: E731
+    at, size = info['m_own']
+    per, zero = info['m_unit'] / size, info['m_text'][0](at) if at else '0'
     # the aliases are plain names (treat, med): single quotes inside the labels' f-strings
-    se_a = [] if compact else [line(f"(SE {{sig(mm.bse['{t}'])}})")]
-    se_b = [] if compact else [line(f"(SE {{sig(om.bse['{m}'])}})")]
-    a_lines = [line(f'a = {{sig(a)}}{ms}')] + se_a
+    se_a = [] if compact else [line(f"(SE {med_('a_se')})")]
+    se_b = [] if compact else [line(f"(SE {eff_('b_se')})")]
+    a_lines = [line(f'a = {med_("a")}{ms}')] + se_a
     csz = f['lab'] if compact else 10.5
     if inter:
-        b_lines = [line('b = {sig(b)} at control,'), line(f'{{sig(b + i)}} at treated{os_}')]
+        b_lines = [line(f'b = {eff_("b")} at control,'), line(f'{eff_("b + i")} at treated{os_}')]
         if compact:
-            c_lines = [line(f'c′ = {{sig(cp)}} at {S["mediator"]} = 0, T×M {{sig(i)}}{os_}', size=csz)]
+            c_lines = [line(f'c′ = {eff_("cp")} at {S["mediator"]} = {zero}, T×M {eff_("i")}{os_}', size=csz)]
         else:
-            c_lines = [line(f'c′ = {{sig(cp)}} at {S["mediator"]} = 0', size=csz), line(f'T×M {{sig(i)}}{os_}', size=csz)]
+            c_lines = [line(f'c′ = {eff_("cp")} at {S["mediator"]} = {zero}', size=csz), line(f'T×M {eff_("i")}{os_}', size=csz)]
     else:
-        b_lines = [line(f'b = {{sig(b)}}{os_}')] + se_b
-        c_lines = [line(f"c′ = {{sig(cp)}}{os_} (SE {{sig(om.bse['{t}'])}})", size=csz)]
+        b_lines = [line(f'b = {eff_("b")}{os_}')] + se_b
+        c_lines = [line(f"c′ = {eff_('cp')}{os_} (SE {eff_('cp_se')})", size=csz)]
     mediated = "{sig(100 * prop['Estimate'], 3)}% mediated"
-    # an effect on a time of day is written as a time, as the page writes it
-    eff = (lambda v: when_call(v, info['y_time'])) if info['y_time'] else (lambda v: f'sig({v})')
+    eff = info['effect'][1] or (lambda v: f'sig({v})')
     lo_hi = [eff('e[\'Lower CI bound\']'), eff('e[\'Upper CI bound\']')]
-    c = head + SIG_LINES + (['', *CLOCK_CODE, '', *WHEN_CODE] if info['y_time'] else []) + ['',
+    defs = info['effect'][0] + [v for v in info['m_code'][0] if v not in info['effect'][0]]
+    c = head + SIG_LINES + (['', *defs] if defs else []) + ['',
          'def edge(a, b, pad=0.12):   # where the line from the box at a to the box at b leaves the first box',
          '    dx, dy = b[0] - a[0], b[1] - a[1]',
          f'    t = min(({bw} / 2 + pad) / abs(dx) if dx else np.inf, ({bh} / 2 + pad) / abs(dy) if dy else np.inf)',
@@ -709,9 +815,10 @@ def _diagram_code(S, info, head, plot, alpha):
          '',
          f'smry = med.summary(alpha={alpha!r})',
          'om, mm = outcome_model.fit(), mediator_model.fit()',
-         f'a, b, cp = mm.params[{J(t)}], om.params[{J(m)}], om.params[{J(t)}]   # the paths: the treatment on the mediator, the mediator on the outcome, the treatment on the outcome']
+         f'a, b, cp = {times(size)}mm.params[{J(t)}], {times(per)}om.params[{J(m)}], om.params[{J(t)}]   # the paths: the treatment on the mediator, the mediator on the outcome, the treatment on the outcome',
+         f'a_se, b_se, cp_se = {times(size)}mm.bse[{J(t)}], {times(per)}om.bse[{J(m)}], om.bse[{J(t)}]']
     if inter:
-        c.append(f'i = om.params[{J(t + ":" + m)}]   # the treatment × mediator interaction')
+        c.append(f'i = {times(per)}om.params[{J(t + ":" + m)}]   # the treatment × mediator interaction')
     c += ['acme, ade, tot, prop = (smry.loc[r] for r in ("ACME (average)", "ADE (average)", "Total effect", "Prop. mediated (average)"))',
           f'ci = lambda e: f"{{{lo_hi[0]}}} to {{{lo_hi[1]}}}"',
           f'fig = plt.figure(figsize=({width / 100:g}, {(height + 24) / 100:g}))',

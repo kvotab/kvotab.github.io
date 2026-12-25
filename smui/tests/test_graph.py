@@ -245,10 +245,16 @@ check('chi-square of a degenerate table is an error', 'error' in cs['tests'][1],
 gi = call('graph.interp', table=tid, x='x', y='y', z='z', grid=30, method='cubic')
 pts = pd.DataFrame({'x': x, 'y': y, 'z': z}).dropna().groupby(['x', 'y'], as_index=False).mean()
 GX, GY = np.meshgrid(gi['x'], gi['y'])
-ref = griddata(pts[['x', 'y']].to_numpy(), pts['z'].to_numpy(), (GX, GY), method='cubic')
-got = np.array([[np.nan if v is None else v for v in row] for row in gi['z']])
+ref = griddata(pts[['x', 'y']].to_numpy(), pts['z'].to_numpy(), (GX, GY), method='cubic', rescale=True)
+grid_of = lambda r_: np.array([[np.nan if v is None else v for v in row] for row in r_['z']])  # noqa: E731
+got = grid_of(gi)
 check('griddata: missing outside the hull at the same cells', bool(np.array_equal(np.isnan(got), np.isnan(ref))), True)
-check.near('griddata: cubic values', float(np.nanmax(np.abs(got - ref))), 0.0, abs_=1e-10)
+check.near('griddata: cubic values, X and Y each over its range', float(np.nanmax(np.abs(got - ref))), 0.0, abs_=1e-10)
+# (which points are neighbours is not to depend on the units: grams or kilograms, a date in days or in milliseconds)
+for way in ('linear', 'cubic', 'nearest'):
+    a_ = grid_of(call('graph.interp', table=tid, x='x', y='y', z='z', grid=30, method=way))
+    far_ = max(float(np.nanmax(np.abs(grid_of(call('graph.interp', table=table({'x': x * k_ + s_, 'y': y, 'z': z}), x='x', y='y', z='z', grid=30, method=way)) - a_))) for k_, s_ in ((1024.0, 0.0), (2.0 ** -12, 0.0), (86400000.0, 1.7e12)))
+    check.near(f'griddata, {way}: the same surface with X in another unit, and over dates', far_, 0.0, abs_=2e-3 if way == 'cubic' else 1e-4)
 check('griddata: duplicates averaged', gi['points'], len(pts))
 check('griddata on a line is an error', 'error' in call('graph.interp', table=table({'a': [1, 2, 3, 4.0], 'b': [1, 2, 3, 4.0], 'c': [1, 2, 3, 4.0]}), x='a', y='b', z='c'), True)
 
@@ -609,7 +615,7 @@ check('bean: one value, the marks without a violin', ('error' in one[0], one[0][
 # its Plotly graphs, is test-ui-graph.py's part.
 import matplotlib  # noqa: E402
 matplotlib.use('Agg')
-from smui import data as _data  # noqa: E402
+from smui import data as _data, util as _util  # noqa: E402
 from test_charts import run_snippet_more, strip_show  # noqa: E402
 
 PALETTE = graph.PALETTE
@@ -623,13 +629,14 @@ def clock_text(q, short=False):
 
 
 def gc_frame(tid_, dates=()):
-    """A table as File > Export CSV writes it: every column by name, a date as its day, a time as 08:30:00."""
+    """A table as File > Export CSV writes it: every column by name, a date as its day (one with a time of day as 2024-03-01 08:30:00), a time as 08:30:00."""
     t = _data.TABLES[tid_]
     out = {}
     for name, v in t['cols'].items():
-        if name in dates:
-            out[name] = [str(np.datetime64(int(q), 'ms').astype('datetime64[D]')) if np.isfinite(q) else '' for q in np.asarray(v, dtype=float)]
-        elif (_data.meta(tid_, name).get('format') or {}).get('kind') == 'time':
+        kind_ = (_data.meta(tid_, name).get('format') or {}).get('kind')
+        if name in dates or kind_ in ('date', 'datetime'):
+            out[name] = [_util.date_text(q, {'kind': kind_ or 'date'}) if np.isfinite(q) else '' for q in np.asarray(v, dtype=float)]
+        elif kind_ == 'time':
             out[name] = [clock_text(q) if np.isfinite(q) else '' for q in np.asarray(v, dtype=float)]
         elif _data.meta(tid_, name).get('dataType') == 'numeric':
             out[name] = np.asarray(v, dtype=float)
@@ -841,6 +848,46 @@ def el(name, **kw):
 def gc_axes(out):
     """The figure's panels (not its colour bars)."""
     return [A for A in out['figures'][0]['axes'] if not A['colorbar']] if out and out.get('figures') else []
+
+
+def gc_draw(kind, plan, tid_, rows=None):
+    """A graph's code run on the table's CSV: (code, per axes: titles, the texts and places of the ticks on show, every text; the error)."""
+    import matplotlib.pyplot as plt_
+    code = call('graph.code', kind=kind, plan=plan, table=tid_, rows=rows, table_name='Clock')['plot_code']
+    gc_frame(tid_).to_csv(os.path.join(GC_TMP, 'Clock.csv'), index=False)
+    here, err_, out = os.getcwd(), None, []
+    os.chdir(GC_TMP)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            exec(compile(strip_show(code), 'Clock', 'exec'), {'__name__': '__main__'})
+        fig_ = plt_.gcf()
+        fig_.canvas.draw()
+        for ax_ in fig_.axes:
+            A_ = {'texts': [t_.get_text() for t_ in ax_.texts], 'bar': ax_.get_label() == '<colorbar>', 'ends': sorted(ax_.get_xlim()) + sorted(ax_.get_ylim())}
+            for a_ in ('x', 'y', 'z') if hasattr(ax_, 'zaxis') else ('x', 'y'):
+                axis_ = getattr(ax_, f'{a_}axis')
+                lo_t, hi_t = sorted(getattr(ax_, f'get_{a_}lim')())
+                A_[a_] = [(float(p_), t_.get_text()) for p_, t_ in zip(axis_.get_majorticklocs(), axis_.get_majorticklabels()) if lo_t - 1e-6 <= p_ <= hi_t + 1e-6]
+                A_[f'{a_}title'] = axis_.get_label_text()
+            out.append(A_)
+    except Exception as e:  # reported by the check
+        err_ = f'{type(e).__name__}: {e}'
+    finally:
+        os.chdir(here)
+        plt_.close('all')
+    return code, out, err_
+
+
+def clocked(ticks, least=3, most=16):
+    """Ticks written as the times they stand at, at whole steps, neither too few nor too many."""
+    steps = {round(b[0] - a[0], 6) for a, b in zip(ticks, ticks[1:])}
+    return least <= len(ticks) <= most and all(t_.replace('\u2212', '-') == clock_text(p_, short=p_ % 60 == 0) for p_, t_ in ticks) and len(steps) == 1
+
+
+def dated(ticks, least=3, most=16):
+    """Ticks at whole days, months or years (or hours), each written as the part of its date that changes."""
+    ways = ('%Y', '%b', '%d', '%b-%d', '%Y-%b', '%Y-%b-%d', '%H:%M')
+    return least <= len(ticks) <= most and all(t_ in {pd.Timestamp(p_, unit='ms').strftime(w_) for w_ in ways} for p_, t_ in ticks)
 
 
 def gc_gap(line, xs, ys):
@@ -1084,8 +1131,9 @@ for xn, yn in (('output', 'quarter'), ('quarter', 'output')):
     where = 'Y' if yn == 'quarter' else 'X'
     cv = call('graph.smoother', table=tq, x=xn, y=yn, lam=0.05)['curves'][0]
     code, out, err = gc_run('builder', gm_plan(tq, [el('points'), el('smoother')], x=[xn], y=[yn]), tq, name='Cycle', dates=['quarter'])
-    check(f'a date on {where}: the code turns the date back into its number, and runs', ('pd.to_datetime(df["quarter"])' in (code or ''), err), (True, None))
-    check(f'... and draws the {where} axis as dates', gc_axes(out)[0][f'{where.lower()}axis_date'] if out else None, True)
+    check(f'a date on {where}: the code turns the date back into its number, and runs', ('pd.to_datetime(df["quarter"], format="ISO8601")' in (code or ''), err), (True, None))
+    A = gc_draw('builder', gm_plan(tq, [el('points'), el('smoother')], x=[xn], y=[yn]), tq)[1]
+    check(f'... and draws the {where} axis as dates, the other as numbers', [dated(A[0][a_]) for a_ in (where.lower(), 'x' if where == 'Y' else 'y')] if A else None, [True, False])
     ns_ = gc_ns(code, gc_frame(tq, ['quarter']), 'Cycle')
     check.near(f'... and gives the page\'s curve (its first point, date on {where})', float(ns_['spline']((ns_['grid'][0] - ns_['m']) / ns_['s'])) if 'spline' in ns_ else None, cv['y'][0], rel=1e-9)
 check('code that parses the date itself (a Time ID) is left to do so', dated_code('df = pd.read_csv("a.csv")\ndf["t"] = pd.to_datetime(df["t"])', ['t']), 'df = pd.read_csv("a.csv")\ndf["t"] = pd.to_datetime(df["t"])')
@@ -1366,10 +1414,12 @@ day = 86400000
 tdt = table({'d': [float(np.datetime64('2020-01-06', 'ms').astype(np.int64) + k_ * 7 * day) for k_ in range(40)], 'v': np.arange(40.0)})
 _data.TABLES[tdt]['meta']['d']['format'] = {'kind': 'date'}
 lo_ms = float(np.datetime64('2020-02-03', 'ms').astype(np.int64))
-code, out, err = gc_run('builder', gm_plan(tdt, [el('points')], x=['d'], y=['v'], axes={'x': [{'min': lo_ms, 'max': lo_ms + 70 * day, 'inc': 14, 'refs': [{'value': lo_ms + 35 * day, 'label': 'mid', 'color': 'green', 'dash': 'solid'}]}]}), tdt, name='Dates', dates=['d'])
+plan_ = gm_plan(tdt, [el('points')], x=['d'], y=['v'], axes={'x': [{'min': lo_ms, 'max': lo_ms + 70 * day, 'inc': 14, 'refs': [{'value': lo_ms + 35 * day, 'label': 'mid', 'color': 'green', 'dash': 'solid'}]}]})
+code, out, err = gc_run('builder', plan_, tdt, name='Dates')
 A = gc_axes(out)[0] if out else {}
-check('Axis Settings on a date X: from 2020-02-03 for 70 days (matplotlib\'s days), a tick every 14 days, a line at the 35th', (err, A.get('xlim'), [round(t_ - A['xticks'][0], 9) for t_ in A.get('xticks', [])][:6], [L_['x'] for L_ in A.get('lines', []) if L_['x'][0] == L_['x'][-1]]),
-      (None, [lo_ms / day, lo_ms / day + 70], [0, 14, 28, 42, 56, 70], [[lo_ms / day + 35] * 2]))
+check('Axis Settings on a date X: from 2020-02-03 for 70 days, a tick every 14 days, a line at the 35th', (err, A.get('xlim'), A.get('xticks', []), [L_['x'] for L_ in A.get('lines', []) if L_['x'][0] == L_['x'][-1]]),
+      (None, [lo_ms, lo_ms + 70 * day], [lo_ms + k_ * day for k_ in (0, 14, 28, 42, 56, 70)], [[lo_ms + 35 * day] * 2]))
+check('... its ticks written as dates', dated(gc_draw('builder', plan_, tdt)[1][0]['x']), True)
 
 # Order By: a categorical axis's levels by a statistic of another column, the code sorting them from the data as the page
 gdf_ = gdf.copy()
@@ -1416,40 +1466,6 @@ check('Scatterplot Matrix: Marker Size and Transparency in every cell', sorted({
 # ---- times of day: seconds after midnight in the page, 08:30:00 in its CSV ----------------------------------------
 # The code reads the CSV's times back into seconds, and writes the axes, colour bars, labels and captions of a column
 # of times as times.
-def gc_draw(kind, plan, tid_, rows=None):
-    """A graph's code run on the table's CSV: (code, per axes: titles, the texts and places of the ticks on show, every text; the error)."""
-    import matplotlib.pyplot as plt_
-    code = call('graph.code', kind=kind, plan=plan, table=tid_, rows=rows, table_name='Clock')['plot_code']
-    gc_frame(tid_).to_csv(os.path.join(GC_TMP, 'Clock.csv'), index=False)
-    here, err_, out = os.getcwd(), None, []
-    os.chdir(GC_TMP)
-    try:
-        with contextlib.redirect_stdout(io.StringIO()):
-            exec(compile(strip_show(code), 'Clock', 'exec'), {'__name__': '__main__'})
-        fig_ = plt_.gcf()
-        fig_.canvas.draw()
-        for ax_ in fig_.axes:
-            A_ = {'texts': [t_.get_text() for t_ in ax_.texts], 'bar': ax_.get_label() == '<colorbar>', 'ends': sorted(ax_.get_xlim()) + sorted(ax_.get_ylim())}
-            for a_ in ('x', 'y', 'z') if hasattr(ax_, 'zaxis') else ('x', 'y'):
-                axis_ = getattr(ax_, f'{a_}axis')
-                lo_t, hi_t = sorted(getattr(ax_, f'get_{a_}lim')())
-                A_[a_] = [(float(p_), t_.get_text()) for p_, t_ in zip(axis_.get_majorticklocs(), axis_.get_majorticklabels()) if lo_t - 1e-6 <= p_ <= hi_t + 1e-6]
-                A_[f'{a_}title'] = axis_.get_label_text()
-            out.append(A_)
-    except Exception as e:  # reported by the check
-        err_ = f'{type(e).__name__}: {e}'
-    finally:
-        os.chdir(here)
-        plt_.close('all')
-    return code, out, err_
-
-
-def clocked(ticks, least=3, most=16):
-    """Ticks written as the times they stand at, at whole steps, neither too few nor too many."""
-    steps = {round(b[0] - a[0], 6) for a, b in zip(ticks, ticks[1:])}
-    return least <= len(ticks) <= most and all(t_.replace('\u2212', '-') == clock_text(p_, short=p_ % 60 == 0) for p_, t_ in ticks) and len(steps) == 1
-
-
 rt = np.random.default_rng(12)
 nt = 60
 tcols = {'start': 28800 + 600.0 * np.arange(nt), 'stop': 28800 + 600.0 * np.arange(nt) + 60.0 * rt.integers(5, 90, nt), 'wait': rt.integers(5, 240, nt) / 4.0,

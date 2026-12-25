@@ -64,7 +64,7 @@ from scipy import stats
 from . import data, models
 from .registry import api
 from . import profile as profile_mod
-from .util import CLOCK_AXIS_CODE, CLOCK_CODE, CLOCK_LEVELS_CODE, area as _area, code_head, col, is_time, level_label, pt as _pt, rows_sig, table as rtable
+from .util import CLOCK_AXIS_CODE, CLOCK_CODE, CLOCK_LEVELS_CODE, DAY, area as _area, code_head, col, is_date, is_time, level_label, level_text, one_line, pt as _pt, rows_sig, table as rtable, unit_of
 
 _SM_FAMILY = {'normal': 'Gaussian', 'binomial': 'Binomial', 'poisson': 'Poisson', 'gamma': 'Gamma'}
 _FAMILY_LABEL = {'normal': 'Normal', 'binomial': 'Binomial', 'poisson': 'Poisson', 'gamma': 'Gamma'}
@@ -204,9 +204,10 @@ def _design(tid, rows, spec):
     take = np.repeat(np.nonzero(keep)[0], rep[keep])
     first = np.cumsum(rep[keep]) - rep[keep]      # each used row's first copy
     X = X_all.to_numpy(float)[take]
-    if np.linalg.matrix_rank(X) < X.shape[1]:
+    if models.rank(X) < X.shape[1]:
         raise ValueError('the linear terms are collinear (a level with no rows, or a column that is a copy of another): take one out')
     xs = np.column_stack([d.df[d.alias[n]].to_numpy(float) for n in spec['smooth']])[take]
+    units = np.array([unit_of(tid, n) for n in spec['smooth']], dtype=float)      # (the smooth functions, and so their penalties, count a date in days)
     terms = []
     for j, (name, t) in enumerate(zip(spec['smooth'], spec['terms'])):
         x = xs[:, j]
@@ -222,7 +223,7 @@ def _design(tid, rows, spec):
         if t['df'] != want:
             notes.append(f'{name}: the basis size is {t["df"]}, not {want} ({"at most the number of distinct values" if want > t["df"] else f"at least {lo}"}).')
         terms.append(t)
-    return {'d': d, 'y': y[take], 'y_rows': y[keep], 'info': info, 'X': X, 'X_names': list(X_all.columns), 'di': di, 'xs': xs,
+    return {'d': d, 'y': y[take], 'y_rows': y[keep], 'info': info, 'X': X, 'X_names': list(X_all.columns), 'di': di, 'xs': xs, 'units': units,
             'vw': vw[take] if vw is not None else None, 'rows': index[keep], 'first': first, 'n_rows': int(keep.sum()),
             'n': int(len(take)), 'terms': terms, 'notes': notes, 'rep': rep[keep]}
 
@@ -373,7 +374,7 @@ def _model(tid, rows, spec):
         return m
     D = _design(tid, rows, spec)
     fam = _family(spec['family'], spec['link'])
-    G = _smoother(D['xs'], spec['smooth'], D['terms'])
+    G = _smoother(D['xs'] / D['units'], spec['smooth'], D['terms'])
     ch = _choose(D, G, fam, spec)
     mod, res = _fit(D['y'], D['X'], G, ch['alpha'], fam, D['vw'])
     m = {'key': key, 'spec': spec, 'tid': tid, 'D': D, 'd': D['d'], 'G': G, 'fam': fam, 'choice': ch, 'model': mod, 'res': res,
@@ -402,7 +403,7 @@ def _curve(m, j, x):
     b = np.asarray(res.params, dtype=float)
     V = np.asarray(res.cov_params(), dtype=float)
     idx = _idx(m, j)
-    B = np.asarray(m['G'].smoothers[j].transform(np.asarray(x, dtype=float)), dtype=float)
+    B = np.asarray(m['G'].smoothers[j].transform(np.asarray(x, dtype=float) / m['D']['units'][j]), dtype=float)
     f = B @ b[idx]
     se = np.sqrt(np.maximum(np.einsum('ij,jk,ik->i', B, V[np.ix_(idx, idx)], B), 0))
     c = _const(m)
@@ -528,7 +529,7 @@ def _factors(m):
     for name in m['spec']['linear']:
         a = d.alias[name]
         if a in d.categorical:
-            out.append({'name': name, 'type': 'categorical', 'kind': 'linear', 'levels': list(d.levels[a]), 'labels': [level_label(v) for v in d.levels[a]]})
+            out.append({'name': name, 'type': 'categorical', 'kind': 'linear', 'levels': list(d.levels[a]), 'labels': [d.level_text(a, v) for v in d.levels[a]]})
         else:
             x = d.df[a].to_numpy(float)
             out.append({'name': name, 'type': 'continuous', 'kind': 'linear', 'min': float(np.min(x)), 'max': float(np.max(x)), 'mean': float(np.mean(x))})
@@ -559,7 +560,9 @@ def _notes(m):
     if ch['mode'] == 'gcv':
         notes.append('statsmodels\' GCV is scale / (1 − EDF/n)², with the scale already divided by n − EDF: it asks more of each degree of freedom '
                      'than mgcv\'s n·D/(n − EDF)², and gives smoother fits.')
-    notes.append('The penalty is α·bᵀSb, S = ∫s″(x)²dx on the column\'s own scale, so α depends on the units of x and Y (mgcv\'s λ on the same '
+    dated = [n for n, u in zip(spec['smooth'], m['D']['units']) if u != 1]
+    notes.append('The penalty is α·bᵀSb, S = ∫s″(x)²dx on the column\'s own scale' + (f' ({", ".join(dated)} in days)' if dated else '') +
+                 ', so α depends on the units of x and Y (mgcv\'s λ on the same '
                  'basis is 2α). The EDF are diag((XᵀWX + 2αS)⁻¹XᵀWX) summed over a term, as mgcv\'s edf; AIC and BIC count the total EDF as '
                  'the number of parameters, the scale not included.')
     if spec['weight']:
@@ -629,10 +632,10 @@ def _fit_lines(m, table_name, rows, extra_imports=()):
     if spec['freq']:
         lines.append(f'd = d.loc[d.index.repeat(np.floor(d[{json.dumps(spec["freq"])}] + 1e-9).astype(int))]   # {spec["freq"]}: that many copies of each row')
     if D['info']['event'] is not None and D['info'].get('levels') is not None:
-        lines.append(f'y = (d[{json.dumps(spec["y"])}] == {_pylit(D["info"]["event"])}).to_numpy(float)   # the event: {level_label(D["info"]["event"])}')
+        lines.append(f'y = (d[{json.dumps(spec["y"])}] == {_pylit(D["info"]["event"])}).to_numpy(float)   # the event: {one_line(level_text(tid, spec["y"], D["info"]["event"]))}')
     else:
         lines.append(f'y = d[{json.dumps(spec["y"])}].to_numpy(float)')
-    lines.append(f'xs = d[{json.dumps(spec["smooth"])}].to_numpy(float)')
+    lines.append(f'xs = d[{json.dumps(spec["smooth"])}].to_numpy(float)' + ('' if np.all(D['units'] == 1) else f' / {[int(u) for u in D["units"]]}   # dates in days'))
     names = json.dumps(spec['smooth'])
     if not any(cyc):
         lines.append(f'smoother = BSplines(xs, df={[t["df"] for t in D["terms"]]}, degree={[t["degree"] for t in D["terms"]]}, constraints="center", variable_names={names})')
@@ -704,8 +707,8 @@ def fit(table, rows=None, alpha=0.05, table_name='data', **model):
     est, eff = _estimates(m, alpha)
     c = _const(m)
     info = D['info']
-    return {'model': {'response': spec['y'], 'event': level_label(info['event']) if info.get('levels') is not None else None,
-                      'levels': [level_label(v) for v in info['levels']] if info.get('levels') is not None else None,
+    return {'model': {'response': spec['y'], 'event': level_text(table, spec['y'], info['event']) if info.get('levels') is not None else None,
+                      'levels': [level_text(table, spec['y'], v) for v in info['levels']] if info.get('levels') is not None else None,
                       'distribution': _FAMILY_LABEL[spec['family']], 'family': spec['family'], 'link': _LINK_LABEL[spec['link']],
                       'link_key': spec['link']},
             'summary': _summary(m), 'terms': terms, 'intercept': float(np.asarray(res.params)[c]) if c is not None else 0.0,
@@ -768,7 +771,7 @@ def _predict(m, settings, alpha):
     """The mean with its confidence interval, statsmodels' get_prediction
     (the interval of the linear predictor through the inverse link)."""
     Xl, xs = _settings_frame(m, settings)
-    pr = m['res'].get_prediction(exog=Xl, exog_smooth=xs)
+    pr = m['res'].get_prediction(exog=Xl, exog_smooth=xs / m['D']['units'])
     sf = pr.summary_frame(alpha=alpha)
     return sf['mean'].to_numpy(float), sf['mean_ci_lower'].to_numpy(float), sf['mean_ci_upper'].to_numpy(float)
 
@@ -783,7 +786,7 @@ def _predictor(table, rows=None, alpha=0.05, **model):
     if spec['family'] != 'binomial':
         name = spec['y']
     elif info.get('levels') is not None:
-        name = f'Prob[{level_label(info["event"])}]'
+        name = f'Prob[{level_text(m["tid"], spec["y"], info["event"])}]'
     else:
         name = f'Prob[{spec["y"]} = 1]'
 
@@ -828,10 +831,10 @@ def compare(table, rows=None, alpha=0.05, table_name='data', **model):
     spec = _spec(**model)
     m = _model(table, rows, spec)
     D, res = m['D'], m['res']
-    Xg = np.column_stack([D['X'], D['xs']])
+    Xg = np.column_stack([D['X'], D['xs'] / D['units']])
     kw = {'var_weights': D['vw']} if D['vw'] is not None else {}
     g = sm.GLM(D['y'], Xg, family=_family(spec['family'], spec['link']), **kw).fit()
-    p = int(np.linalg.matrix_rank(Xg))
+    p = models.rank(Xg)
     edf = float(np.sum(res.edf))
     dd = float(g.deviance - res.deviance)
     ddf = edf - p
@@ -855,7 +858,7 @@ def compare(table, rows=None, alpha=0.05, table_name='data', **model):
              (f'weights=d[{json.dumps(spec["weight"])}].to_numpy(float)' if spec['weight'] else '') + ')' +
              f'\nglm = sm.GLM(y, np.column_stack([X, xs]), family=fam{wkw}).fit()   # the smooth columns as linear terms' +
              '\nprint(glm.deviance, res.deviance, glm.aic, res.aic)' +
-             '\nddev, ddf = glm.deviance - res.deviance, res.edf.sum() - np.linalg.matrix_rank(np.column_stack([X, xs]))' +
+             '\nddev, ddf = glm.deviance - res.deviance, res.edf.sum() - ' + ('np.column_stack([X, xs]).shape[1]' if p == Xg.shape[1] else str(p)) +
              ('\nprint(ddev, ddf, stats.chi2.sf(ddev, ddf))' if known else '\nprint((ddev / ddf) / res.scale, stats.f.sf((ddev / ddf) / res.scale, ddf, res.df_resid))'))
     code = code.replace('import patsy\n', 'import patsy\nfrom scipy import stats\n', 1)
     return {'models': models_rows, 'test': test, 'known_scale': known, 'linear': lin, 'code': code,
@@ -882,6 +885,12 @@ def _first_line(spec):
     return 'first = np.ones(len(d), dtype=bool)'
 
 
+def _axis_code(m, j):
+    """The values of a smooth term's column on an axis of the graph: the days the smoother counts a date in as milliseconds again."""
+    u = int(m['D']['units'][j])
+    return (lambda s: s) if u == 1 else (lambda s: f'{s} * {u}')
+
+
 def _term_code(m, table_name, rows, plot, alpha):
     spec = m['spec']
     j = int(plot.get('index') or 0)
@@ -891,6 +900,7 @@ def _term_code(m, table_name, rows, plot, alpha):
     rug = bool(plot.get('rug', m['D']['n_rows'] <= 4000))
     const = bool(plot.get('constant')) and _const(m) is not None
     n = m['D']['n_rows']
+    on = _axis_code(m, j)
     c = _fit_lines(m, table_name, rows, ['import matplotlib.pyplot as plt', 'from scipy import stats'])
     c += [_first_line(spec),
           f'j = {j}   # the term s({name})',
@@ -911,13 +921,13 @@ def _term_code(m, table_name, rows, plot, alpha):
     c += [f'z = stats.norm.ppf({1 - alpha / 2!r})',
           'fig, ax = plt.subplots(figsize=(3.8, 2.8), layout="constrained")']
     if band:
-        c.append(f'ax.fill_between(g, c + f - z * se, c + f + z * se, color="{BAND}", alpha=0.13, linewidth=0)   # the pointwise {100 * (1 - alpha):g}% band')
+        c.append(f'ax.fill_between({on("g")}, c + f - z * se, c + f + z * se, color="{BAND}", alpha=0.13, linewidth=0)   # the pointwise {100 * (1 - alpha):g}% band')
     if resid:
         c += ['B1 = smoother.smoothers[j].transform(x[first])',
-              f'ax.scatter(x[first], c + B1 @ b[idx] + np.asarray(res.resid_working)[first], s={_area(4 if n > 500 else 5)}, color="{POINT}", alpha=0.75, label="Partial residuals")   # the term plus the working residual']
-    c.append(f'ax.plot(g, c + f, color="{FIT}", linewidth={_pt(2)})   # s({name})')
+              f'ax.scatter({on("x[first]")}, c + B1 @ b[idx] + np.asarray(res.resid_working)[first], s={_area(4 if n > 500 else 5)}, color="{POINT}", alpha=0.75, label="Partial residuals")   # the term plus the working residual']
+    c.append(f'ax.plot({on("g")}, c + f, color="{FIT}", linewidth={_pt(2)})   # s({name})')
     if rug:
-        c.append(f'ax.plot(x[first], np.full(first.sum(), 0.035), linestyle="none", marker="|", markersize={_pt(9)}, color="{MUTED}", transform=ax.get_xaxis_transform())   # the rug')
+        c.append(f'ax.plot({on("x[first]")}, np.full(first.sum(), 0.035), linestyle="none", marker="|", markersize={_pt(9)}, color="{MUTED}", transform=ax.get_xaxis_transform())   # the rug')
     c += [f'ax.axhline(0, color="{GRID}", linewidth={_pt(1)})',
           f'ax.set_xlabel({json.dumps(name)})', f'ax.set_ylabel({json.dumps(f"Intercept + s({name})" if const else f"s({name})")})',
           f'ax.set_title({json.dumps(f"{name} partial effect")})', 'plt.show()']
@@ -939,7 +949,7 @@ def _diag_code(m, table_name, rows, kind):
     s = _area(4 if n > 500 else 6)
     if kind == 'actual':
         c = _diag_head(m, table_name, rows) + ['yy = y[first]']
-        ylab = f'{yname} ({level_label(info["event"])} = 1)' if info.get('levels') is not None else f'{yname} Actual'
+        ylab = f'{yname} ({level_text(m["tid"], yname, info["event"])} = 1)' if info.get('levels') is not None else f'{yname} Actual'
         c += ['lo, hi = min(mu.min(), yy.min()), max(mu.max(), yy.max())',
               'fig, ax = plt.subplots(figsize=(3.8, 3.0), layout="constrained")',
               f'ax.scatter(mu, yy, s={s}, color="{POINT}")',
@@ -979,21 +989,23 @@ def _surface_code(m, table_name, rows, plot):
     a, b = int(plot.get('first') or 0), int(plot.get('second') or 1)
     na, nb = spec['smooth'][a], spec['smooth'][b]
     ng = int(plot.get('n') or 40)
+    ona, onb = _axis_code(m, a), _axis_code(m, b)
     # the effects of a response of times, themselves lengths of time
-    times = spec['family'] == 'normal' and spec['link'] == 'identity' and is_time(m['tid'], spec['y'])
-    bar = f'fig.colorbar(mesh, ax=ax, label={json.dumps(f"s({na}) + s({nb})")})'
+    own = spec['family'] == 'normal' and spec['link'] == 'identity'
+    times, dates = own and is_time(m['tid'], spec['y']), own and is_date(m['tid'], spec['y'])
+    bar = f'fig.colorbar(mesh, ax=ax, label={json.dumps(f"s({na}) + s({nb})" + (", in days" if dates else ""))})'
     c = _fit_lines(m, table_name, rows, ['import matplotlib.pyplot as plt'])
     c += [_first_line(spec), ''] + ([*CLOCK_CODE, '', *CLOCK_AXIS_CODE, '', *CLOCK_LEVELS_CODE] if times else LEVELS_LINES) + ['',
           'def partial(j, v):   # the partial effect of term j at the values v, centred',
           '    return smoother.smoothers[j].transform(v) @ np.asarray(res.params)[model.k_exog_linear + np.nonzero(smoother.mask[j])[0]]',
           f'a, b = {a}, {b}   # s({na}) across, s({nb}) up',
           f'ga, gb = np.linspace(xs[:, a].min(), xs[:, a].max(), {ng}), np.linspace(xs[:, b].min(), xs[:, b].max(), {ng})',
-          'z = partial(b, gb)[:, None] + partial(a, ga)[None, :]   # an additive model: the two curves added',
+          f'z = {"(" if dates else ""}partial(b, gb)[:, None] + partial(a, ga)[None, :]{f") / {DAY}" if dates else ""}   # an additive model: the two curves added{", in days" if dates else ""}',
           'fig, ax = plt.subplots(figsize=(4.7, 3.8), layout="constrained")',
-          'mesh = ax.pcolormesh(ga, gb, z, cmap="viridis", shading="gouraud")',
-          f'lines = ax.contour(ga, gb, z, levels={"clock" if times else "plotly"}_levels(z), colors="#444444", linewidths={_pt(0.5)})',
+          f'mesh = ax.pcolormesh({ona("ga")}, {onb("gb")}, z, cmap="viridis", shading="gouraud")',
+          f'lines = ax.contour({ona("ga")}, {onb("gb")}, z, levels={"clock" if times else "plotly"}_levels(z), colors="#444444", linewidths={_pt(0.5)})',
           f'ax.clabel(lines, fontsize={_pt(9)}, colors="white"{", fmt=clock" if times else ""})',
-          f'ax.scatter(xs[first, a], xs[first, b], s={_area(5)}, color=(1, 1, 1, 0.85), edgecolors="#222222", linewidths={_pt(1)})   # the rows',
+          f'ax.scatter({ona("xs[first, a]")}, {onb("xs[first, b]")}, s={_area(5)}, color=(1, 1, 1, 0.85), edgecolors="#222222", linewidths={_pt(1)})   # the rows',
           f'clock_axis({bar}.ax.yaxis)' if times else bar,
           f'ax.set_xlabel({json.dumps(na)})', f'ax.set_ylabel({json.dumps(nb)})', f'ax.set_title({json.dumps(f"{na} and {nb} surface")})', 'plt.show()']
     return '\n'.join(c)

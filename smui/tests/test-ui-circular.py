@@ -291,7 +291,7 @@ async def main():
       return { roles, selects, title: rep.title, heads: __ci.heads(rep), plots: rep.plots.map((p) => p.traces[0].type), errors: __ci.errors(rep) };
     })()''')
     check('the roles', r['roles'], ['Y, Angle', 'X', 'Freq', 'By'])
-    check('the units and the orientation to choose', r['selects'], [['degrees', 'radians', 'clock'], ['auto', 'compass', 'math']])
+    check('the units, the circle of dates and the orientation to choose', r['selects'], [['degrees', 'radians', 'clock'], ['year', 'week', 'day'], ['auto', 'compass', 'math']])
     check('the report', (r['title'], r['heads']), ('Circular Statistics', ['Circular Statistics', 'direction (°)', 'Summary Statistics', 'Confidence Intervals for the Mean Direction', 'Tests of Uniformity']))
     check('a circular dot plot and a rose diagram', r['plots'], ['scatter', 'barpolar'])
     check('no errors (the report)', r['errors'], [])

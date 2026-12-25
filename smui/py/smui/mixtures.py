@@ -18,8 +18,9 @@ starts; without the uniform cluster it is GaussianMixture's EM, which the
 tests check.
 
 By default the columns are fitted on the standardized scale (Columns Scaled
-Individually); the means, standard deviations and log likelihoods are
-reported in the columns' own units. A Freq column repeats its rows.
+Individually), else as they are, dates in days; the means, standard
+deviations and log likelihoods are reported in the columns' own units. A
+Freq column repeats its rows.
 """
 import inspect
 import json
@@ -30,11 +31,11 @@ import numpy as np
 from . import data, predictive, profile
 from .registry import api
 from .multivariate import _by_words, _fguard, _flin, _fmissing_guard, _fnum, _fsq, _fsum, _fz, _ph, _present_rows
-from .util import code_head, keep_lines, quiet_threadpoolctl   # (quiet_threadpoolctl: the tests call it here)
+from .util import code_head, keep_lines, quiet_threadpoolctl, units_of   # (quiet_threadpoolctl: the tests call it here)
 
 SK = predictive.SK
 COVARIANCES = ('full', 'diag', 'tied', 'spherical')
-REG_COVAR = 1e-6
+REG_COVAR = 1e-6          # added to the variances, so that a cluster of few distinct rows keeps some spread
 MAX_OBS = 200000          # rows after Freq repeats them
 MAX_FITS = 20             # numbers of clusters in one range
 J = json.dumps
@@ -186,14 +187,14 @@ class Data:
         if const:
             raise ValueError(f'{", ".join(const)} {"has" if len(const) == 1 else "have"} a single value in these rows: nothing to cluster by')
         self.standardize = bool(standardize)
-        if self.standardize:
-            self.m = self.Xf.mean(axis=0)
-            self.s = self.Xf.std(axis=0, ddof=1)
-        else:
-            self.m = np.zeros(self.p)
-            self.s = np.ones(self.p)
+        self.m = self.Xf.mean(axis=0)
+        self.unit = None if self.standardize else units_of(table, cols)
+        self.s = self.Xf.std(axis=0, ddof=1) if self.standardize else np.ones(self.p) if self.unit is None else self.unit
         self.Z = (self.X - self.m) / self.s
         self.Zf = (self.Xf - self.m) / self.s
+        # REG_COVAR is for variances of about 1: beside the variances of small numbers it would be the larger part
+        least = float(self.Zf.var(axis=0).min())
+        self.reg = REG_COVAR if least >= 0.01 else REG_COVAR * 10.0 ** math.floor(math.log10(least))
 
     def counts(self, labels, m):
         f = np.ones(self.n_rows) if self.f is None else self.f
@@ -265,14 +266,14 @@ def _criteria(loglik, q, N):
 def _fit_k(D, k, covariance, tours, seed, max_iter, tol, outlier):
     quiet_threadpoolctl()
     if outlier:
-        r = outlier_em(D.Zf, k, covariance, tours, seed, max_iter, tol, REG_COVAR, uniform=True)
+        r = outlier_em(D.Zf, k, covariance, tours, seed, max_iter, tol, D.reg, uniform=True)
         w = r['weights']
         order = np.argsort(-w[:k], kind='stable')
         return Mixture(np.append(w[:k][order], w[k]), r['means'][order], r['covariances'][order], log_box=r['log_box'],
                        n_iter=r['n_iter'], converged=r['converged'])
     from sklearn.mixture import GaussianMixture
     gm = GaussianMixture(n_components=k, covariance_type=covariance, n_init=tours, max_iter=max_iter, tol=tol,
-                         reg_covar=REG_COVAR, random_state=seed).fit(D.Zf)
+                         reg_covar=D.reg, random_state=seed).fit(D.Zf)
     order = np.argsort(-gm.weights_, kind='stable')
     return Mixture(gm.weights_[order], gm.means_[order], _full_covs(gm)[order], gm=gm, order=order, n_iter=gm.n_iter_, converged=gm.converged_)
 
@@ -333,10 +334,8 @@ def _to_units(D, M):
 def _pca(D):
     """Principal components of the fitting data (the correlations when the
     columns are scaled, else the covariances), for the biplot."""
-    c = D.Xf.mean(axis=0)
-    sc = D.s if D.standardize else np.ones(D.p)
-    Zp = (D.Xf - c) / sc
-    C = np.cov(Zp, rowvar=False, ddof=1)
+    c, sc = D.m, D.s
+    C = np.cov(D.Zf, rowvar=False, ddof=1)
     evals, evecs = np.linalg.eigh(np.atleast_2d(C))
     o = np.argsort(evals)[::-1]
     evals, evecs = evals[o], evecs[:, o]
@@ -391,20 +390,21 @@ def _code_data(D, table_name, extra, where=None):
     if D.standardize:
         L.append('m, s = Xf.mean(axis=0), Xf.std(axis=0, ddof=1)   # Columns Scaled Individually')
     else:
-        L.append('m, s = np.zeros(X.shape[1]), np.ones(X.shape[1])   # the columns as they are')
+        ones = 'np.ones(X.shape[1])' if D.unit is None else f'np.array({D.unit.tolist()})'
+        L.append(f'm, s = Xf.mean(axis=0), {ones}   # the columns as they are{"" if D.unit is None else ", dates in days"}, about their means')
     L.append('Z, Zf = (X - m) / s, (Xf - m) / s')
     L.append('N, p = Zf.shape')
     return L
 
 
-def _code_fit_lines(spec, k_expr, indent=''):
+def _code_fit_lines(D, spec, k_expr, indent=''):
     """The lines that fit one number of clusters into `fit` (weights, means,
     covariances on the fitting scale) and `ll` (the log likelihood)."""
     cov = spec['covariance']
     if spec['outlier']:
-        return [f'{indent}fit = outlier_em(Zf, {k_expr}, {J(cov)}, {spec["tours"]}, {spec["seed"]}, {spec["max_iter"]}, {spec["tol"]!r})',
+        return [f'{indent}fit = outlier_em(Zf, {k_expr}, {J(cov)}, {spec["tours"]}, {spec["seed"]}, {spec["max_iter"]}, {spec["tol"]!r}{"" if D.reg == REG_COVAR else f", {D.reg!r}"})',
                 f'{indent}ll = logsumexp(mixture_log_parts(Zf, fit["weights"], fit["means"], fit["covariances"], fit["log_box"]), axis=1).sum()']
-    return [f'{indent}gm = GaussianMixture(n_components={k_expr}, covariance_type={J(cov)}, n_init={spec["tours"]}, max_iter={spec["max_iter"]}, tol={spec["tol"]!r}, reg_covar={REG_COVAR!r}, random_state={spec["seed"]}).fit(Zf)',
+    return [f'{indent}gm = GaussianMixture(n_components={k_expr}, covariance_type={J(cov)}, n_init={spec["tours"]}, max_iter={spec["max_iter"]}, tol={spec["tol"]!r}, reg_covar={D.reg!r}, random_state={spec["seed"]}).fit(Zf)',
             f'{indent}ll = gm.score(Zf) * N']
 
 
@@ -431,7 +431,7 @@ def _code_functions(spec):
 def _code_comparison(D, spec, table_name, where=None):
     L = _code_data(D, table_name, _code_extra(spec), where) + _code_functions(spec)
     L.append(f'for k in range({spec["k_min"]}, {spec["k_max"] + 1}):')
-    L += _code_fit_lines(spec, 'k', '    ')
+    L += _code_fit_lines(D, spec, 'k', '    ')
     L.append('    ll -= N * np.log(s).sum()   # the log likelihood in the columns\' own units')
     L.append(f'    q = {_q_expr(spec["covariance"], spec["outlier"])}   # covariances, means and proportions')
     L.append('    aicc = -2 * ll + 2 * q + 2 * q * (q + 1) / (N - q - 1)')
@@ -444,7 +444,7 @@ def _code_fitted(D, spec, k, table_name, where=None, extra=()):
     """The lines up to one fit's proportions w, means mu and covariances cov
     on the fitting scale, each row's probabilities and its cluster."""
     L = _code_data(D, table_name, _code_extra(spec) + list(extra), where) + _code_functions(spec)
-    L += _code_fit_lines(spec, str(k))
+    L += _code_fit_lines(D, spec, str(k))
     if spec['outlier']:
         L.append(f'w, mu, cov = fit["weights"], fit["means"], fit["covariances"]')
         L.append(f'order = np.argsort(-w[:{k}], kind="stable")   # clusters numbered by their proportion, the outlier cluster last')
@@ -520,7 +520,7 @@ def _code_criteria(D, spec, ks, table_name, where=None):
     """The Cluster Criteria graph: BIC and AICc of each number of clusters."""
     L = _code_data(D, table_name, _code_extra(spec) + ['import matplotlib.pyplot as plt'], where) + _code_functions(spec)
     L += [f'ks = {list(ks)}   # the numbers of clusters fitted', 'bic, aicc = [], []', 'for k in ks:']
-    L += _code_fit_lines(spec, 'k', '    ')
+    L += _code_fit_lines(D, spec, 'k', '    ')
     L += ['    ll -= N * np.log(s).sum()   # the log likelihood in the columns\' own units',
           f'    q = {_q_expr(spec["covariance"], spec["outlier"])}   # covariances, means and proportions',
           '    aicc.append(-2 * ll + 2 * q + 2 * q * (q + 1) / (N - q - 1) if N - q - 1 > 0 else np.inf)',
@@ -564,7 +564,7 @@ def fit(table, columns, rows=None, freq=None, k_min=3, k_max=None, covariance='f
     ok = [f for f in out_fits if 'error' not in f and f[key] is not None and math.isfinite(f[key])]
     best = min(ok, key=lambda f: f[key])['k'] if ok else None
     out = {'names': D.cols, 'n': D.N, 'n_rows': D.n_rows, 'n_left': D.n_left, 'rows': D.index.tolist(), 'notes': D.notes,
-           'standardize': D.standardize, 'center': D.m.tolist(), 'scale': D.s.tolist(), 'fits': out_fits, 'best': best,
+           'standardize': D.standardize, 'days': D.unit is not None, 'center': D.m.tolist(), 'scale': D.s.tolist(), 'fits': out_fits, 'best': best,
            'choose': key, 'seed': spec['seed'], 'tours': spec['tours'], 'covariance': spec['covariance'], 'outlier': spec['outlier'],
            'max_iter': spec['max_iter'], 'tol': spec['tol'], 'p': D.p,
            'box': {'lo': D.X.min(axis=0).tolist(), 'hi': D.X.max(axis=0).tolist()} if spec['outlier'] else None,

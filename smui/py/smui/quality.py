@@ -33,6 +33,7 @@ import functools
 import itertools
 import json
 import math
+import re
 
 import numpy as np
 import pandas as pd
@@ -40,7 +41,7 @@ from scipy import optimize, special, stats
 
 from . import data
 from .registry import api
-from .util import CLOCK_CODE, WHEN_CODE, code_head, col, is_time, one_line, show_time, table as rtable, when_call
+from .util import CLOCK_CODE, WHEN_CODE, bin_lines, code_head, col, is_date, is_time, level_fn as _lab, level_index, level_lines, one_line, shown, stat_code, table as rtable, when_call
 
 # ---------------------------------------------------------------------------
 # The constants of control charts
@@ -163,28 +164,11 @@ def _label(v):
     return str(v)
 
 
-def _date_kind(tid, name):
-    """'date' or 'datetime' for a number column shown as dates, else None."""
-    try:
-        m = data.meta(tid, name)
-    except KeyError:
-        return None
-    kind = (m.get('format') or {}).get('kind')
-    return kind if m.get('dataType') == 'numeric' and kind in ('date', 'datetime') else None
-
-
 def _labeler(tid, name):
     """The function that writes a value of the column as the page labels it:
-    a date as the page shows a date (UTC), a time as its cells show it, 12.0
-    as 12."""
-    if tid in data.TABLES and is_time(tid, name):
-        fmt = data.meta(tid, name)['format']
-        return lambda v: '' if v is None or not math.isfinite(float(v)) else show_time(float(v), fmt)
-    kind = _date_kind(tid, name)
-    if not kind:
-        return _label
-    form = '%Y-%m-%d' if kind == 'date' else '%Y-%m-%d %H:%M:%S'
-    return lambda v: '' if v is None or not math.isfinite(float(v)) else pd.Timestamp(int(round(float(v))), unit='ms').strftime(form)
+    a date or a time as its cells show it, 12.0 as 12."""
+    show = shown(tid, name, stat=False)
+    return (lambda v: '' if v is None or not math.isfinite(float(v)) else show(float(v))) if show else _label
 
 
 def _codes(tid, name, rows):
@@ -246,16 +230,7 @@ def _lit(v):
 
 def _value_text(table, name, v):
     """A value as the table shows it, for a comment: a date as a date, a time as a time."""
-    if table in data.TABLES and is_time(table, name) and not isinstance(v, str):
-        return _labeler(table, name)(v)
-    try:
-        kind = ((data.meta(table, name).get('format') or {}).get('kind') or '')
-    except KeyError:
-        kind = ''
-    if kind.startswith('date') and isinstance(v, (int, float)) and math.isfinite(v):
-        ts = pd.Timestamp(int(v), unit='ms')
-        return ts.strftime('%Y-%m-%d' if kind == 'date' else '%Y-%m-%d %H:%M:%S')
-    return _label(v)
+    return _label(v) if isinstance(v, str) else _labeler(table, name)(v)
 
 
 def keep_lines(table, rows, where=None):
@@ -298,43 +273,11 @@ def _inch(px):
 
 
 def _label_lines(table, names):
-    """The code's functions that write a value as the page labels it:
-    label(v), 12 for 12.0, and for the columns of dates and times among names
-    (numbers in the code: milliseconds since 1970, seconds after midnight)
-    date(v), datetime(v), or hh_mm(v) and its like (_time_code)."""
-    L = ['def label(v):   # a value as the page writes a level: 12 for 12.0',
-         '    return f"{v:.10g}" if isinstance(v, float) else str(v)']
-    kinds = {_date_kind(table, n) for n in names if n}
-    if 'date' in kinds:
-        L += ['def date(v):   # a date as the page shows it', '    return pd.Timestamp(v, unit="ms").strftime("%Y-%m-%d")']
-    if 'datetime' in kinds:
-        L += ['def datetime(v):   # a date and time as the page shows them', '    return pd.Timestamp(v, unit="ms").strftime("%Y-%m-%d %H:%M:%S")']
-    times = {}
-    for n in names:
-        if n and table in data.TABLES and is_time(table, n):
-            times.update([_time_code(data.meta(table, n)['format'])])
-    return L + [ln for lines in times.values() for ln in lines]
-
-
-def _time_code(fmt):
-    """The code's function that writes a time as the cells of a column with
-    this format do (show_time): its name and its lines."""
-    if fmt.get('short'):
-        return 'hh_mm', ['def hh_mm(v):   # a time, in seconds after midnight, as the page shows it',
-                         '    m = round(abs(v) * 1e6) // 60_000_000',
-                         '    return ("\\u2212" if v < 0 and m else "") + f"{m // 60:02d}:{m % 60:02d}"']
-    d = max(0, min(6, int(fmt.get('digits') or 0)))
-    name = 'hh_mm_ss' + (f'_{d}' if d else '')
-    return name, [f'def {name}(v):   # a time, in seconds after midnight, as the page shows it',
-                  *([f'    n = round(abs(v) * 1e6) // {10 ** (6 - d)}', f'    s, part = divmod(n, {10 ** d})'] if d else ['    n = s = round(abs(v) * 1e6) // 1_000_000']),
-                  '    return ("\\u2212" if v < 0 and n else "") + f"{s // 3600:02d}:{s // 60 % 60:02d}:{s % 60:02d}' + (f'.{{part:0{d}d}}' if d else '') + '"']
-
-
-def _lab(table, name):
-    """The name of the code's function that labels a column's values (_label_lines)."""
-    if table in data.TABLES and is_time(table, name):
-        return _time_code(data.meta(table, name)['format'])[0]
-    return _date_kind(table, name) or 'label'
+    """The code's functions that write a value as the page labels it (_lab
+    gives the one of a column): label(v), 12 for 12.0, and those of dates and
+    times (util.level_lines)."""
+    return ['def label(v):   # a value as the page writes a level: 12 for 12.0',
+            '    return f"{v:.10g}" if isinstance(v, float) else str(v)', *level_lines(table, names)]
 
 
 def _fit(w, plot, least=300):
@@ -933,7 +876,7 @@ def control_chart(table, y, rows=None, chart='xbar_r', subgroup=None, phase=None
         if len(phases) > 1:
             cap['note'] = 'With phases, the within sigma pools the whole chart (the phases\' own sigmas are in the Limit Summaries).'
         out['capability'] = cap
-    out['code'] = _chart_code(table_name, y, chart, subgroup, phase, n_trials, subgroup_size, method, k, span, lam, ewma_l, cusum_h, cusum_k, known_mean, known_sigma, target,
+    out['code'] = _chart_code(table, table_name, y, chart, subgroup, phase, n_trials, subgroup_size, method, k, span, lam, ewma_l, cusum_h, cusum_k, known_mean, known_sigma, target,
                               keep_lines(table, rows, where))
     if plot is not None:
         out['plot_code'] = _chart_plot(table, rows, where, table_name, out, y, chart, subgroup, phase, n_trials, subgroup_size, method, k, span,
@@ -944,11 +887,12 @@ def control_chart(table, y, rows=None, chart='xbar_r', subgroup=None, phase=None
     return out
 
 
-def _chart_code(table_name, y, chart, subgroup, phase, n_trials, subgroup_size, method, k, span, lam, ewma_l, h, kk, known_mean, known_sigma, target, keep=()):
+def _chart_code(table, table_name, y, chart, subgroup, phase, n_trials, subgroup_size, method, k, span, lam, ewma_l, h, kk, known_mean, known_sigma, target, keep=()):
     Y = json.dumps(y)
     lines = [code_head(table_name, [_CONST_CODE])] + list(keep)
     keep = [y] + [c for c in (subgroup, phase, n_trials) if c]
     lines.append(f'df = df.dropna(subset={json.dumps(keep)})')
+    by = level_index(table, subgroup)
     if phase:
         lines.append(f'# Phase: every line below runs once per level of {json.dumps(phase)}: for level, df in df.groupby({json.dumps(phase)}): ...')
     if chart in ('ir', 'lj'):
@@ -970,7 +914,7 @@ def _chart_code(table_name, y, chart, subgroup, phase, n_trials, subgroup_size, 
                   f'print("Moving range:", max(0, d2({span}) * sigma - {k:g} * d3({span}) * sigma), d2({span}) * sigma, d2({span}) * sigma + {k:g} * d3({span}) * sigma)']
         return '\n'.join(lines)
     if subgroup:
-        lines.append(f'g = df.groupby({json.dumps(subgroup)}, sort=True)')
+        lines += [*level_lines(table, [subgroup]), f'g = df.groupby({json.dumps(subgroup)}, sort=True)']
     elif subgroup_size:
         lines.append(f'g = df.groupby(np.arange(len(df)) // {int(subgroup_size)})   # consecutive subgroups of {int(subgroup_size)}')
     else:
@@ -981,13 +925,13 @@ def _chart_code(table_name, y, chart, subgroup, phase, n_trials, subgroup_size, 
         if chart in ('p', 'np'):
             lines += ['pbar = count.sum() / size.sum()', 'sd = np.sqrt(pbar * (1 - pbar) / size)']
             if chart == 'p':
-                lines.append(f'print(pd.DataFrame({{"p": count / size, "LCL": np.maximum(0, pbar - {k:g} * sd), "CL": pbar, "UCL": np.minimum(1, pbar + {k:g} * sd)}}))')
+                lines.append(f'print(pd.DataFrame({{"p": count / size, "LCL": np.maximum(0, pbar - {k:g} * sd), "CL": pbar, "UCL": np.minimum(1, pbar + {k:g} * sd)}}){by})')
             else:
-                lines.append(f'print(pd.DataFrame({{"np": count, "LCL": np.maximum(0, size * (pbar - {k:g} * sd)), "CL": size * pbar, "UCL": size * (pbar + {k:g} * sd)}}))')
+                lines.append(f'print(pd.DataFrame({{"np": count, "LCL": np.maximum(0, size * (pbar - {k:g} * sd)), "CL": size * pbar, "UCL": size * (pbar + {k:g} * sd)}}){by})')
         elif chart == 'c':
             lines.append(f'cbar = count.mean(); print(max(0, cbar - {k:g} * np.sqrt(cbar)), cbar, cbar + {k:g} * np.sqrt(cbar))')
         else:
-            lines.append(f'ubar = count.sum() / size.sum(); sd = np.sqrt(ubar / size); print(pd.DataFrame({{"u": count / size, "LCL": np.maximum(0, ubar - {k:g} * sd), "CL": ubar, "UCL": ubar + {k:g} * sd}}))')
+            lines.append(f'ubar = count.sum() / size.sum(); sd = np.sqrt(ubar / size); print(pd.DataFrame({{"u": count / size, "LCL": np.maximum(0, ubar - {k:g} * sd), "CL": ubar, "UCL": ubar + {k:g} * sd}}){by})')
         return '\n'.join(lines)
     lines += [f'n, xbar = g[{Y}].size(), g[{Y}].mean()', f'r, s = g[{Y}].max() - g[{Y}].min(), g[{Y}].std(ddof=1)']
     if known_sigma is not None:
@@ -1010,24 +954,24 @@ def _chart_code(table_name, y, chart, subgroup, phase, n_trials, subgroup_size, 
         lines.append('sigma = (r / n.map(d2))[n >= 2].mean()   # the mean of R_i / d2(n_i), over the subgroups of two or more')
     lines.append(f'center = {known_mean!r}' if known_mean is not None else (f'center = {target!r}' if (target is not None and chart in ('ewma', 'cusum')) else f'center = df[{Y}].mean()'))
     if chart in ('xbar_r', 'xbar_s'):
-        lines.append(f'print(pd.DataFrame({{"XBar": xbar, "LCL": center - {k:g} * sigma / np.sqrt(n), "UCL": center + {k:g} * sigma / np.sqrt(n)}}))')
+        lines.append(f'print(pd.DataFrame({{"XBar": xbar, "LCL": center - {k:g} * sigma / np.sqrt(n), "UCL": center + {k:g} * sigma / np.sqrt(n)}}){by})')
         if chart == 'xbar_r':
-            lines.append(f'print(pd.DataFrame({{"R": r, "LCL": np.maximum(0, (n.map(d2) - {k:g} * n.map(d3)) * sigma), "CL": n.map(d2) * sigma, "UCL": (n.map(d2) + {k:g} * n.map(d3)) * sigma}}))')
+            lines.append(f'print(pd.DataFrame({{"R": r, "LCL": np.maximum(0, (n.map(d2) - {k:g} * n.map(d3)) * sigma), "CL": n.map(d2) * sigma, "UCL": (n.map(d2) + {k:g} * n.map(d3)) * sigma}}){by})')
         else:
-            lines.append(f'c = n.map(c4); print(pd.DataFrame({{"S": s, "LCL": np.maximum(0, (c - {k:g} * np.sqrt(1 - c ** 2)) * sigma), "CL": c * sigma, "UCL": (c + {k:g} * np.sqrt(1 - c ** 2)) * sigma}}))')
+            lines.append(f'c = n.map(c4); print(pd.DataFrame({{"S": s, "LCL": np.maximum(0, (c - {k:g} * np.sqrt(1 - c ** 2)) * sigma), "CL": c * sigma, "UCL": (c + {k:g} * np.sqrt(1 - c ** 2)) * sigma}}){by})')
     elif chart == 'ewma':
         lines += [f'lam, L = {float(lam)!r}, {float(ewma_l)!r}', 'z, var, out = center, 0.0, []',
                   'for m, k in zip(xbar, n):',
                   '    z = lam * m + (1 - lam) * z; var = (1 - lam) ** 2 * var + lam ** 2 * sigma ** 2 / k',
                   '    out.append((z, center - L * np.sqrt(var), center + L * np.sqrt(var)))',
-                  'print(pd.DataFrame(out, columns=["EWMA", "LCL", "UCL"], index=xbar.index))']
+                  f'print(pd.DataFrame(out, columns=["EWMA", "LCL", "UCL"], index=xbar.index){by})']
     elif chart == 'cusum':
         lines += [f'h, k = {float(h)!r}, {float(kk)!r}   # in standard errors of the subgroup mean', 'z = (xbar - center) / (sigma / np.sqrt(n))',
                   'up, lo, cp, cm = [], [], 0.0, 0.0', 'for zi in z:', '    cp = max(0, cp + zi - k); cm = max(0, cm - zi - k); up.append(cp); lo.append(-cm)',
                   'se = sigma / np.sqrt(n)   # back to the units of the data (equal subgroups)',
-                  'print(pd.DataFrame({"C+": np.array(up) * se, "C-": np.array(lo) * se, "H": h * se, "signal": np.maximum(up, np.abs(lo)) > h}, index=xbar.index))']
+                  f'print(pd.DataFrame({{"C+": np.array(up) * se, "C-": np.array(lo) * se, "H": h * se, "signal": np.maximum(up, np.abs(lo)) > h}}, index=xbar.index){by})']
     elif chart == 'run':
-        lines.append('print(xbar, xbar.mean())')
+        lines.append(f'print(xbar{by}, xbar.mean())')
     return '\n'.join(lines)
 
 
@@ -1152,8 +1096,12 @@ def _chart_plot(table, rows, where, table_name, res, y, chart, subgroup, phase, 
     if P or S:
         L += _label_lines(table, [S, P])
     timed = table in data.TABLES and is_time(table, Y) and not attribute and res['panels'][0].get('units') != 'sigma'   # (the chart is one of times)
-    if timed and not alarm and (show_center or show_limits and chart != 'run'):
-        L += CLOCK_CODE + WHEN_CODE
+    dated = table in data.TABLES and is_date(table, Y) and not attribute and res['panels'][0].get('units') != 'sigma'   # (or of dates)
+    says = [stat_code(table, Y, apart=p['key'] in ('r', 's', 'mr', 'cusum')) for p in res['panels']] if dated else []   # (ranges, standard deviations and sums of deviations: lengths of time)
+    if (timed or dated) and not alarm and (show_center or show_limits and chart != 'run'):
+        L += CLOCK_CODE + WHEN_CODE if timed else [ln for lines, _ in says for ln in lines]
+    else:
+        dated = False
     w(f'd = df.dropna(subset={J(keep)}).copy()   # the rows with every value the chart uses')
     if N:
         w(f'd = d[d[{J(N)}] >= 0]')
@@ -1370,7 +1318,7 @@ def _chart_plot(table, rows, where, table_name, res, y, chart, subgroup, phase, 
     b('    v = np.asarray(v, float)[np.isfinite(np.asarray(v, float))]')
     b('    return v[-1] if len(v) else None')
     b('')
-    b('def draw(ax, c, ylabel, zones):')
+    b(f'def draw(ax, c, ylabel, zones{", say" if dated else ""}):')
     b('    """One chart: ' + ('the shaded zones, ' if shade else '') + ('the zones, ' if show_zones or shade else '') + ('the limits, ' if show_limits and chart != 'run' else '') +
       ('the center line, ' if show_center else '') + 'the points joined (red where they fail a test, with the tests\' numbers)."""')
     b('    drawn = [c["value"]' + (', c["lower"]' if chart == 'cusum' else '') + (', c["mean"]' if chart == 'ewma' else '') + ']')
@@ -1423,8 +1371,8 @@ def _chart_plot(table, rows, where, table_name, res, y, chart, subgroup, phase, 
         b(f'    for name, q, color in ({", ".join(f"({J(a)}, {J(q)}, {col_})" for a, q, col_ in labels)}{"," if len(labels) == 1 else ""}):   # the values at the right')
         b('        v = last(c[q])')
         b('        if v is not None:')
-        text = when_call('v', data.meta(table, Y).get('format')) if timed else 'v:.5g'
-        b(f'            ax.text(1.004, v, f"{{name}}={{{text}}}".replace("-", "−"), transform=ax.get_yaxis_transform(), va="center", fontsize=8, color=color)')
+        text = when_call('v', data.meta(table, Y).get('format')) if timed else 'say(v)' if dated else 'v:.5g'
+        b(f'            ax.text(1.004, v, f"{{name}}={{{text}}}"' + ('' if dated else '.replace("-", "−")') + ', transform=ax.get_yaxis_transform(), va="center", fontsize=8, color=color)')
     b('    vals = np.concatenate([np.asarray(v, float) for v in drawn])')
     b('    vals = vals[np.isfinite(vals)]')
     b('    lo, hi = (vals.min(), vals.max()) if len(vals) else (0.0, 1.0)')
@@ -1438,9 +1386,10 @@ def _chart_plot(table, rows, where, table_name, res, y, chart, subgroup, phase, 
     else:
         b(f'fig, ax = plt.subplots(figsize=({_inch(W)}, {_inch(H)}), layout="constrained")')
         b('axes = [ax]')
-    pairs = ', '.join(f'({nm}, {J(lb)}, {bool(zn)})' for (nm, _u, zn, _l), lb in zip(panels, ylab))
-    b(f'for ax, (c, ylabel, zones) in zip(axes, ({pairs}{"," if len(panels) == 1 else ""})):')
-    b('    draw(ax, c, ylabel, zones)')
+    own = [f', {say("")[:-2]}' for _lines, say in says] if dated else [''] * len(panels)   # (what writes each chart's values: day, span)
+    pairs = ', '.join(f'({nm}, {J(lb)}, {bool(zn)}{q})' for (nm, _u, zn, _l), lb, q in zip(panels, ylab, own))
+    b(f'for ax, (c, ylabel, zones{", say" if dated else ""}) in zip(axes, ({pairs}{"," if len(panels) == 1 else ""})):')
+    b(f'    draw(ax, c, ylabel, zones{", say" if dated else ""})')
     if P:
         b('bounds = [0, *sorted(breaks), m]')
         b('for a, b in zip(bounds[:-1], bounds[1:]):   # the phases: a dashed line between them, their names above')
@@ -1511,11 +1460,12 @@ def runs_test(table, y, rows=None, subgroup=None, where=None, table_name='data')
 def _nct_interval(t_obs, df, alpha):
     """The confidence interval of the noncentrality of a noncentral t from
     one observation t_obs (the Chou-Owen interval of Cpl and Cpu)."""
+    from .bivariate import nct_cdf
     lo_p, hi_p = 1 - alpha / 2, alpha / 2
     spread = math.sqrt(1 + t_obs * t_obs / (2 * df))   # the normal approximation's standard error
 
     def root(p, sign):
-        f = lambda d: stats.nct.cdf(t_obs, df, d) - p
+        f = lambda d: nct_cdf(t_obs, df, d) - p
         for width in (4, 8, 16, 32):
             a, b = (t_obs - width * spread, t_obs) if sign < 0 else (t_obs, t_obs + width * spread)
             fa, fb = f(a), f(b)
@@ -1597,7 +1547,8 @@ def capability_core(x, lsl, usl, target, s_within, nu_within, alpha=0.05, dist='
         if 'error' in fit:
             return {**out, 'error': fit['error']}
         out['dist'] = fit['dist']
-        out['fit'] = {k: v for k, v in fit.items() if k not in ('frozen',)}
+        out['fit'] = {k: v for k, v in fit.items() if k not in ('frozen', 'lines')}
+        out['fit_lines'] = fit['lines']
         fr = fit['frozen']
         p_lo, p50, p_hi = (float(fr.ppf(q)) for q in (0.00135, 0.5, 0.99865))
         out['percentiles'] = {'p00135': p_lo, 'p50': p50, 'p99865': p_hi}
@@ -1633,11 +1584,12 @@ def capability_core(x, lsl, usl, target, s_within, nu_within, alpha=0.05, dist='
 def _fit_nonnormal(x, dist):
     """A distribution fitted by maximum likelihood (scipy), the threshold at
     zero; 'best' picks the smallest AICc of normal, lognormal, Weibull, gamma."""
+    from .distribution import fit_lines, log_likelihood, shape_scale
     fams = {
         'normal': ('Normal', lambda v: stats.norm(*stats.norm.fit(v)), 2, True),
         'lognormal': ('Lognormal', lambda v: (lambda s, loc, sc: stats.lognorm(s, loc=0, scale=sc))(*stats.lognorm.fit(v, floc=0)), 2, bool(np.all(x > 0))),
-        'weibull': ('Weibull', lambda v: (lambda c, loc, sc: stats.weibull_min(c, loc=0, scale=sc))(*stats.weibull_min.fit(v, floc=0)), 2, bool(np.all(x > 0))),
-        'gamma': ('Gamma', lambda v: (lambda a, loc, sc: stats.gamma(a, loc=0, scale=sc))(*stats.gamma.fit(v, floc=0)), 2, bool(np.all(x > 0))),
+        'weibull': ('Weibull', lambda v: (lambda c, sc: stats.weibull_min(c, loc=0, scale=sc))(*shape_scale('weibull', v)), 2, bool(np.all(x > 0))),
+        'gamma': ('Gamma', lambda v: (lambda a, sc: stats.gamma(a, loc=0, scale=sc))(*shape_scale('gamma', v)), 2, bool(np.all(x > 0))),
     }
     n = len(x)
     if dist == 'best':
@@ -1648,7 +1600,7 @@ def _fit_nonnormal(x, dist):
                 continue
             try:
                 fr = make(x)
-                ll = float(np.sum(fr.logpdf(x)))
+                ll = log_likelihood(key, x, fr)
             except Exception:
                 continue
             aicc = -2 * ll + 2 * kp + (2 * kp * (kp + 1) / (n - kp - 1) if n - kp - 1 > 0 else 0)
@@ -1671,9 +1623,12 @@ def _fit_nonnormal(x, dist):
               'lognormal': lambda: {'μ (log scale)': float(np.log(fr.kwds.get('scale', fr.args[-1] if fr.args else 1))), 'σ (log shape)': float(fr.args[0])},
               'weibull': lambda: {'α (scale)': float(fr.kwds['scale']), 'β (shape)': float(fr.args[0])},
               'gamma': lambda: {'α (shape)': float(fr.args[0]), 'σ (scale)': float(fr.kwds['scale'])}}[dist]()
-    ll = float(np.sum(fr.logpdf(x)))
+    ll = log_likelihood(dist, x, fr)
+    lines, _, frozen = fit_lines(dist, x)
+    plain = '.fit(' in ' '.join(lines) and len(lines) == 1    # scipy's own fit, in one line
     return {'dist': dist, 'label': label, 'params': params, 'loglik': ll,
-            'aicc': -2 * ll + 2 * kp + (2 * kp * (kp + 1) / (n - kp - 1) if n - kp - 1 > 0 else 0), 'frozen': fr}
+            'aicc': -2 * ll + 2 * kp + (2 * kp * (kp + 1) / (n - kp - 1) if n - kp - 1 > 0 else 0), 'frozen': fr,
+            'lines': None if plain or dist == 'normal' else [*lines, frozen]}
 
 
 @api('quality.capability')
@@ -1725,8 +1680,7 @@ def capability(table, columns, rows=None, specs=None, subgroup=None, within=None
         elif r.get('usl') is not None:
             code.append(f'usl = {r["usl"]!r}; print("Cpu", (usl - m) / (3 * sw), "Ppu", (usl - m) / (3 * so))')
         if r.get('dist') not in (None, 'normal'):
-            sc = _SCIPY_FAMILY[r['dist']]
-            code.append(f'f = stats.{sc}(*stats.{sc}.fit(x, floc=0)); p = f.ppf([0.00135, 0.5, 0.99865])   # the percentile method')
+            code += [*_fit_lines(r, 'f', 'x'), 'p = f.ppf([0.00135, 0.5, 0.99865])   # the percentile method']
     res = {'columns': out, 'code': '\n'.join(code)}
     if plot is not None:
         ctx = {'table': table, 'rows': rows, 'where': where, 'table_name': table_name, 'subgroup': subgroup, 'method': method, 'span': mr_span,
@@ -1775,6 +1729,9 @@ def _fit_lines(r, var='fr', x='x'):
     what = f'{r["fit"]["label"]}, the Best Fit (the smallest AICc of Compare Distributions)' if r['fit'].get('best') else r['fit']['label']
     if r['dist'] == 'normal':
         return [f'{var} = stats.norm(*stats.norm.fit({x}))   # {what}, by maximum likelihood']
+    if r.get('fit_lines'):   # values that lie close together for their size, as dates do
+        *lines, frozen = r['fit_lines']
+        return [*(re.sub(r'\bxf\b', x, ln) for ln in lines), f'{var} = {frozen}   # {what}, by maximum likelihood with the threshold at 0']
     return [f'{var} = stats.{fam}(*stats.{fam}.fit({x}, floc=0))   # {what}, by maximum likelihood with the threshold at 0']
 
 
@@ -1786,23 +1743,22 @@ def _cap_hist_code(ctx, r, plot):
     b = (plot.get('bins') or {}).get(c)
     if not b:
         return None
-    start, size, nb = float(b['start']), float(b['size']), int(b['nb'])
+    edges = bool(b.get('edges'))   # (calendar months: of different widths)
     cur = (plot.get('curves') or {}).get(c) or {}
     W, H = plot.get('hist_size') or [_fit(420, plot), 290]
     L = [f'c = {J(c)}',
          'x = df[c].dropna().to_numpy()   # the values the page\'s histogram counts',
-         f'start, size, nb = {_lit(start)}, {_lit(size)}, {nb}   # the page\'s bins',
-         'k = np.clip(np.floor((x - start) / size + 1e-9), 0, nb - 1).astype(int)   # each value\'s bin, as the page counts',
-         'counts = np.bincount(k, minlength=nb)',
-         'mids = start + (np.arange(nb) + 0.5) * size']
+         *bin_lines(b, 'x'),
+         'counts = np.bincount(k, minlength=nb)']
     normal = r.get('dist') in (None, 'normal')
     lims = [(r.get('lsl'), 'LSL', '-', 'spec'), (r.get('target'), 'Target', ':', 'target'), (r.get('usl'), 'USL', '-', 'spec')]
     lims = [q for q in lims if q[0] is not None]
     L.append(f'limits = [{", ".join(f"({_lit(v)}, {J(n)}, {J(ls)}, {J(COL[k])})" for v, n, ls, k in lims)}]   # the spec limits: value, name, line, colour')
-    L += ['lo, hi = min([start] + [v for v, *_ in limits]), max([start + nb * size] + [v for v, *_ in limits])',
+    first, last = ('edges[0]', 'edges[-1]') if edges else ('start', 'start + nb * size')
+    L += [f'lo, hi = min([{first}] + [v for v, *_ in limits]), max([{last}] + [v for v, *_ in limits])',
           'pad = 0.04 * (hi - lo or 1)',
           'grid = np.linspace(lo - pad, hi + pad, 160)',
-          'scale = len(x) * size   # a density on the count axis']
+          f'scale = len(x) * {"size.mean()" if edges else "size"}   # a density on the count axis']
     curves = []
     if normal:
         stats_x = _cap_values(c, ctx['subgroup'], 'v')
@@ -2099,8 +2055,10 @@ def pareto(table, cause, rows=None, freq=None, groups=None, combine=None, where=
         else:
             L.append(f'small = counts.index[{int(combine["top"])}:]   # Combine Causes: all but the {int(combine["top"])} largest, into Other')
         L.append('counts = pd.concat([counts.drop(small), pd.Series({"Other": counts[small].sum()})])   # Other last')
-    L += ['pareto = pd.DataFrame({"Count": counts, "Percent": 100 * counts / counts.sum(), "Cum Percent": 100 * counts.cumsum() / counts.sum()})',
-          'print(pareto)']
+    say = _lab(table, cause, plain='')                                             # (dates and times as the page writes them)
+    by = f'.rename(index=lambda v: v if v == "Other" else {say}(v))' if say and combined else level_index(table, cause)
+    L += [*level_lines(table, [cause]), 'pareto = pd.DataFrame({"Count": counts, "Percent": 100 * counts / counts.sum(), "Cum Percent": 100 * counts.cumsum() / counts.sum()})',
+          f'print(pareto{by})']
     if groups:
         L.append('# Test Rates Across Groups: a Poisson log-linear model of the counts in every cell of cause and group (the empty ones too), without their interaction')
         if combined:

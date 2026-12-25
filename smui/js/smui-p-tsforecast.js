@@ -24,7 +24,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, int } = SM.util;
-  const { like, likeIn, asIn, axesIn, formatLike } = SM.report;
+  const { like, apart, likeIn, apartIn, asIn, axesIn, formatLike } = SM.report;
   const MORE = { label: 'Time Series Forecast', id: 'help-p-tsforecast' };
   const D = () => SM.timeseries.draw;
 
@@ -97,7 +97,8 @@
     try { return await ctx.call('tsforecast.fit', payload); } finally { off(); note.remove(); }
   }
 
-  const tText = (ctx, s, t) => (DATE_KINDS.has(s.kind) ? SM.io.formatDate(t, s.t.some((v) => v != null && v % 86400000 !== 0) ? 'datetime' : 'date') : asIn(s.kind === 'numeric' ? ctx.role('time') : null, t));
+  const has = (s, unit) => s.t.some((v) => v != null && v % unit !== 0);
+  const tText = (ctx, s, t) => (DATE_KINDS.has(s.kind) ? (has(s, 1000) ? SM.util.dateText : SM.io.formatDate)(t, has(s, 86400000) ? 'datetime' : 'date') : asIn(s.kind === 'numeric' ? ctx.role('time') : null, t));
 
   async function render(ctx) {
     const list = seriesList(ctx);
@@ -114,11 +115,11 @@
       : { key: s.key, series: s.label, n: s.n, model: s.name.replace('State Space Smoothing ', ''), crit: s.criterion_value, aicc: s.aicc, aic: s.aic, bic: s.bic, sigma: s.sigma, mape: s.mape, mae: s.mae, y: s.y, relative: s.spec.error === 'mul',
         hb_rmse: s.hb_rmse, hb_mae: s.hb_mae, hb_mape: s.hb_mape, fitted: `${s.n_ok} of ${s.n_models}`, shown: open.has(s.key) ? '▸ report below' : '' }));
     // in the units of the series, each row's its own; the sigma of multiplicative errors is relative to the prediction
-    const units = likeIn(ctx.table, 'y');
-    const cols = [{ key: 'series', label: 'Series', fmt: 'text' }, { key: 'n', label: 'N', fmt: 'int' }, { key: 'model', label: 'Model', fmt: 'text' }, { key: 'crit', label: CRIT_LABEL[crit], ...(crit === 'rmse' || crit === 'mae' ? units : {}) },
+    const units = likeIn(ctx.table, 'y'), long = apartIn(ctx.table, 'y');
+    const cols = [{ key: 'series', label: 'Series', fmt: 'text' }, { key: 'n', label: 'N', fmt: 'int' }, { key: 'model', label: 'Model', fmt: 'text' }, { key: 'crit', label: CRIT_LABEL[crit], ...(crit === 'rmse' || crit === 'mae' ? long : {}) },
       ...(HOLD.has(crit) ? [] : ['aicc', 'aic', 'bic'].filter((k) => k !== crit).map((k) => ({ key: k, label: CRIT_LABEL[k] }))),
-      { key: 'sigma', label: 'Sigma', like: (row) => (row.relative ? null : units.like(row)) }, { key: 'mape', label: 'MAPE' }, { key: 'mae', label: 'MAE', ...units },
-      ...(held ? ['hb_rmse', 'hb_mae', 'hb_mape'].filter((k) => k !== `hb_${crit}`).map((k) => ({ key: k, label: CRIT_LABEL[k.slice(3)], ...(k === 'hb_mape' ? {} : units) })) : []),
+      { key: 'sigma', label: 'Sigma', like: (row) => (row.relative ? null : long.like(row)) }, { key: 'mape', label: 'MAPE' }, { key: 'mae', label: 'MAE', ...long },
+      ...(held ? ['hb_rmse', 'hb_mae', 'hb_mape'].filter((k) => k !== `hb_${crit}`).map((k) => ({ key: k, label: CRIT_LABEL[k.slice(3)], ...(k === 'hb_mape' ? {} : long) })) : []),
       { key: 'fitted', label: 'Models Fitted', fmt: 'text' }, { key: 'error', label: '', fmt: 'text', hidden: !rows.some((r) => r.error) }, { key: 'shown', label: '', fmt: 'text' }];
     ms.add(ctx.rt({ columns: cols, rows }, { sortable: true, name: 'Model Summary', onRow: (row) => {
       const cur = new Set(ctx.opt('open', null) || (R.series[0] ? [R.series[0].key] : []));
@@ -173,7 +174,7 @@
       mark: c.best ? '★ chosen' : c.fail || '' }));
     sel.add(ctx.rt({ columns: [{ key: 'model', label: 'Model', fmt: 'text' }, { key: 'nparm', label: 'Nparm', fmt: 'int' }, { key: 'm2ll', label: '−2LogLikelihood' },
       { key: 'aic', label: 'AIC' }, { key: 'aicc', label: 'AICc' }, { key: 'bic', label: 'BIC' },
-      ...(held ? [{ key: 'hb_rmse', label: 'Holdback RMSE', ...like(col) }, { key: 'hb_mae', label: 'Holdback MAE', ...like(col) }, { key: 'hb_mape', label: 'Holdback MAPE' }] : []),
+      ...(held ? [{ key: 'hb_rmse', label: 'Holdback RMSE', ...apart(col) }, { key: 'hb_mae', label: 'Holdback MAE', ...apart(col) }, { key: 'hb_mape', label: 'Holdback MAPE' }] : []),
       { key: 'mark', label: '', fmt: 'text' }], rows: crow }, { sortable: false, name: `${s.label} model selection` }),
     ctx.note(held ? `Every candidate fitted on the first ${s.n_slots - R.holdback} values; best first by ${CRIT_LABEL[R.criterion]}, the forecasts of the last ${R.holdback}. AIC, AICc and BIC are those fits'.`
       : `Best first by ${CRIT_LABEL[R.criterion]}.`));
@@ -182,7 +183,7 @@
     const sum = ctx.outline('Model Summary', { parent: ob, key: `tsf:${s.key}:sum` });
     sum.add(ctx.kv([['Model', name, 'text'], ...d.summaryOf(col, r)]));
     const pe = ctx.outline('Parameter Estimates', { parent: ob, key: `tsf:${s.key}:pe` });
-    pe.add(ctx.rt({ columns: d.PARAM_COLS.ets(), rows: r.params.rows }, { sortable: false, name: `${s.label} parameter estimates` }));
+    pe.add(ctx.rt({ columns: d.estimatesOf(d.PARAM_COLS.ets(), col), rows: r.params.rows }, { sortable: false, name: `${s.label} parameter estimates` }));
     ob.add(ctx.row(sum.el, pe.el));
     for (const n of r.notes || []) ob.add(ctx.note(n));
     const fc = ctx.outline('Forecast', { parent: ob, key: `tsf:${s.key}:fc` });
@@ -199,7 +200,7 @@
     const w = d.plotWidth(ctx, 620);
     eo.add(ctx.plot([{ type: 'scatter', mode: 'markers', x: S.x.slice(0, r.n), y: r.resid, rows: S.rowsLinked.slice(0, r.n), name: 'Residual', marker: { size: 5, color: d.colorOf(spec.id) } }],
       { xaxis: d.xAxis(S), yaxis: { title: { text: 'Residual' }, zeroline: true }, shapes: [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 0, y1: 0, line: { color: SM.util.themeColors().muted, width: 1 } }] },
-    { width: w, height: 220, title: `${r.name} residuals`, ...axesIn(col, 'yaxis') }), d.graphCode(ctx, (r.plot_code || {}).resid, { size: [w, 220], color: d.colorOf(spec.id) }));
+    { width: w, height: 220, title: `${r.name} residuals`, ...axesIn(col, '~yaxis') }), d.graphCode(ctx, (r.plot_code || {}).resid, { size: [w, 220], color: d.colorOf(spec.id) }));
     ob.add(ctx.code(r.code));
   }
 
@@ -251,7 +252,7 @@
   const topics = {
     'p:tsforecast': {
       kicker: 'Analyze > Specialized Modeling', title: 'Time Series Forecast',
-      lead: 'Forecasts for many series at once, as JMP\'s Time Series Forecast makes them: for each series the state space smoothing models ETS(error, trend, seasonal) of Hyndman et al. (2008) are fitted by maximum likelihood (statsmodels\' ETSModel), the best is chosen by AICc, AIC or BIC or by its forecasts of held-back values, and it forecasts the next periods with prediction intervals.',
+      lead: 'Forecasts for many series at once, as JMP\'s Time Series Forecast makes them: for each series the state space smoothing models ETS(error, trend, seasonal) of Hyndman et al. (2008) are fitted by maximum likelihood (statsmodels\' ETSModel, the maximum looked for from two starts), the best is chosen by AICc, AIC or BIC or by its forecasts of held-back values, and it forecasts the next periods with prediction intervals.',
       sections: [
         { heading: 'Roles', choices: [['Y, Time Series', 'The series: each column is one, or one column stacked with Grouping.'], ['Grouping', 'Columns whose levels (each combination) identify the series of stacked data, one series per level, labelled with the columns\' value labels.'],
           ['Time', 'Orders the rows and labels the time axis; a date column gives the calendar frequency, the seasonal period and the forecast dates.'], ['By', 'A report for each level.']] },
