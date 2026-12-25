@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <title>Bokstäver — kvot ab</title>
+  <meta name="description" content="Lär handen att skriva bokstäverna åt rätt håll, så blir handstilen snyggare och går fortare. Pennan visar varje bokstav, du följer spåret och skriver själv, och sidan ser vilken väg du skrev. Gjord för Ipad och Apple Pencil, för barn och ungdomar som redan kan läsa.">
+  <link rel="canonical" href="https://kvotab.se/bokstaver.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="kvot ab">
+  <meta property="og:title" content="Bokstäver — kvot ab">
+  <meta property="og:description" content="Lär handen att skriva bokstäverna åt rätt håll, så blir handstilen snyggare och går fortare.">
+  <meta property="og:url" content="https://kvotab.se/bokstaver.html">
+  <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
+  <meta name="twitter:card" content="summary">
+  <script>
+    // Set the theme before first paint so dark-mode visitors get no white flash.
+    (function () {
+      try {
+        var t = localStorage.getItem('kvot-theme');
+        if (!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', t);
+      } catch (e) { /* storage unavailable — site.js will apply the default */ }
+    })();
+  </script>
+  <link rel="stylesheet" href="./resources/css/kvot.css?v=20261223a">
+  <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
+  <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
+  <link rel="stylesheet" href="./bokstaver/css/bokstaver.css?v=20261225">
+  <!-- The page's own mark, in the kvot mark's language (see
+       bokstaver-icon.svg). The 32 px PNG comes first, for a browser that
+       will not take an SVG (Safari before version 26); the 180 px PNG is
+       what an iPad puts on its home screen, and the title the name it
+       suggests there. -->
+  <link rel="icon" href="./resources/images/bokstaver-icon-32.png" sizes="32x32" type="image/png">
+  <link rel="icon" href="./resources/images/bokstaver-icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./resources/images/bokstaver-icon-180.png">
+  <meta name="apple-mobile-web-app-title" content="Bokstäver">
+  <!-- Opened from there it has no bars of Safari's around it: more paper, and
+       no edge that goes back a page when a palm slides over it. iPadOS 26
+       does so with every page, an older one with those that say this. -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+</head>
+<body class="bk-body">
+<header></header>
+<div class="content bk-content" id="bk-content">
+<main class="bk" id="bk">
+
+  <!-- The page bar. On a phone the site's own header is not shown: the kvot
+       mark, the title and the theme switch stand in for it here. -->
+  <div class="bk-top" id="bk-top">
+    <div class="bk-brand">
+      <a class="bk-homelink" href="./index.html"><img src="./resources/images/kvot-logotype.svg" alt="kvot ab: startsidan" width="28" height="28"></a>
+      <h1 class="bk-h1">Bokstäver</h1>
+    </div>
+    <button type="button" class="bk-who" id="bk-who" data-on-click="bk:writers" hidden><i class="bk-drop" aria-hidden="true"></i><span id="bk-who-name"></span></button>
+    <div class="bk-top-end">
+      <button type="button" class="bk-iconbtn" data-on-click="bk:help" aria-label="Om sidan, och för vuxna" title="Om sidan, och för vuxna">
+        <svg viewBox="0 0 16 16" width="19" height="19" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"
+             stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.6"/><path d="M6.1 6.2a2 2 0 0 1 3.8.6c0 1.3-1.9 1.6-1.9 2.8"/><path d="M8 11.9v.1"/></svg>
+      </button>
+      <button type="button" class="bk-iconbtn" data-on-click="bk:settings" aria-label="Inställningar" title="Inställningar">
+        <svg viewBox="0 0 16 16" width="19" height="19" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3"
+             stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.1"/><path d="M6.75 3L6.97 1.08A7 7 0 0 1 9.03 1.08L9.25 3A5.15 5.15 0 0 1 10.65 3.59L12.16 2.37A7 7 0 0 1 13.63 3.84L12.41 5.35A5.15 5.15 0 0 1 13 6.75L14.92 6.97A7 7 0 0 1 14.92 9.03L13 9.25A5.15 5.15 0 0 1 12.41 10.65L13.63 12.16A7 7 0 0 1 12.16 13.63L10.65 12.41A5.15 5.15 0 0 1 9.25 13L9.03 14.92A7 7 0 0 1 6.97 14.92L6.75 13A5.15 5.15 0 0 1 5.35 12.41L3.84 13.63A7 7 0 0 1 2.37 12.16L3.59 10.65A5.15 5.15 0 0 1 3 9.25L1.08 9.03A7 7 0 0 1 1.08 6.97L3 6.75A5.15 5.15 0 0 1 3.59 5.35L2.37 3.84A7 7 0 0 1 3.84 2.37L5.35 3.59A5.15 5.15 0 0 1 6.75 3Z"/></svg>
+      </button>
+      <button type="button" class="theme-toggle" data-on-click="kvot:toggleTheme">🌙</button>
+      <span class="kvot-fullwin" data-parts="full"></span>
+    </div>
+  </div>
+
+  <!-- The first time: who writes, and with which hand. -->
+  <section class="bk-hello" id="bk-hello" aria-label="Kom igång" hidden>
+    <canvas class="bk-hello-film" id="bk-hello-film" role="img" aria-label="Pennan skriver början av alfabetet"></canvas>
+    <h2>Lär handen vägen</h2>
+    <p>Varje bokstav har en väg som är snabbast att skriva. När handen kan den utantill blir det snyggare, och det går fortare. Pennan visar, du följer, och sedan skriver du själv.</p>
+    <form class="bk-form" onsubmit="return false">
+      <label for="bk-who-field">Vad heter du?</label>
+      <input type="text" id="bk-who-field" maxlength="24" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done">
+      <span class="bk-form-label">Vilken hand skriver du med?</span>
+      <div id="bk-hands"></div>
+      <div class="bk-row">
+        <button type="button" class="bk-btn bk-btn-go" id="bk-hello-go">Kom igång</button>
+        <button type="button" class="bk-btn bk-btn-quiet" id="bk-hello-back" hidden>Tillbaka</button>
+        <button type="button" class="bk-btn bk-btn-quiet" id="bk-hello-file" data-on-click="bk:pick" hidden>Läs in en sparad fil</button>
+      </div>
+    </form>
+    <p class="bk-dim bk-hello-tip" id="bk-hello-tip" hidden>Lägg gärna sidan på hemskärmen först: tryck på Dela, sedan <i>Lägg till på hemskärmen</i> (ibland under <i>Visa mer</i>), och börja där. Då fyller den hela skärmen, och det som sparas ligger säkrare.</p>
+  </section>
+
+  <!-- Home. -->
+  <section class="bk-home" id="bk-home" hidden>
+    <div class="bk-tabs" role="tablist" aria-label="Bokstäver">
+      <button type="button" role="tab" id="bk-tab-today" aria-controls="bk-today" aria-selected="true" data-on-click="bk:tab" data-on-keydown="bk:tabkey" data-tab="today">I dag</button>
+      <button type="button" role="tab" id="bk-tab-letters" aria-controls="bk-letters" aria-selected="false" tabindex="-1" data-on-click="bk:tab" data-on-keydown="bk:tabkey" data-tab="letters">Bokstäver</button>
+      <button type="button" role="tab" id="bk-tab-write" aria-controls="bk-write" aria-selected="false" tabindex="-1" data-on-click="bk:tab" data-on-keydown="bk:tabkey" data-tab="write">Skriv</button>
+      <button type="button" role="tab" id="bk-tab-mine" aria-controls="bk-mine" aria-selected="false" tabindex="-1" data-on-click="bk:tab" data-on-keydown="bk:tabkey" data-tab="mine">Min handstil</button>
+    </div>
+    <div class="bk-panel" id="bk-today" role="tabpanel" aria-labelledby="bk-tab-today"></div>
+    <div class="bk-panel" id="bk-letters" role="tabpanel" aria-labelledby="bk-tab-letters" hidden></div>
+    <div class="bk-panel" id="bk-write" role="tabpanel" aria-labelledby="bk-tab-write" hidden></div>
+    <div class="bk-panel" id="bk-mine" role="tabpanel" aria-labelledby="bk-tab-mine" hidden></div>
+  </section>
+
+  <!-- An exercise: the whole window. Every button stands above the paper,
+       where the hand that writes never lies. -->
+  <section class="bk-stage" id="bk-stage" aria-label="Övning" hidden>
+    <div class="bk-bar">
+      <button type="button" class="bk-iconbtn" data-on-click="bk:quit" aria-label="Avsluta övningen" title="Avsluta övningen">✕</button>
+      <span class="bk-title" id="bk-title"></span>
+      <div class="bk-steps" id="bk-steps" role="progressbar" aria-label="Så långt har du kommit" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+      <div class="bk-tools" id="bk-tools"></div>
+    </div>
+    <div class="bk-talk">
+      <div class="bk-say" id="bk-say" role="status" aria-live="polite"><h2 id="bk-say-head"></h2><p id="bk-say-text"></p></div>
+      <ol class="bk-rhythm" id="bk-rhythm" aria-label="Pennans väg i ord" hidden></ol>
+      <div class="bk-acts" id="bk-acts"></div>
+    </div>
+    <div class="bk-sheet"><div id="bk-pad"></div><div class="bk-strip" id="bk-strip" hidden></div></div>
+  </section>
+
+  <!-- An exercise is over. -->
+  <section class="bk-done" id="bk-done" aria-label="Klart" hidden></section>
+</main>
+</div>
+
+<div class="bk-toast" id="bk-toast" role="status" hidden></div>
+<input type="file" id="bk-file" accept=".json,application/json" data-on-change="bk:file" hidden>
+
+<dialog class="bk-dialog" id="bk-look" aria-labelledby="bk-look-title">
+  <div class="bk-dialog-head"><h2 id="bk-look-title"></h2><button type="button" class="bk-iconbtn" data-on-click="bk:close" aria-label="Stäng">✕</button></div>
+  <div class="bk-dialog-body" id="bk-look-body"></div>
+</dialog>
+
+<dialog class="bk-dialog" id="bk-settings" aria-labelledby="bk-settings-title">
+  <div class="bk-dialog-head"><h2 id="bk-settings-title">Inställningar</h2><button type="button" class="bk-iconbtn" data-on-click="bk:close" aria-label="Stäng">✕</button></div>
+  <div class="bk-dialog-body" id="bk-settings-body"></div>
+</dialog>
+
+<dialog class="bk-dialog bk-dialog-small" id="bk-writers" aria-labelledby="bk-writers-title">
+  <div class="bk-dialog-head"><h2 id="bk-writers-title">Vem skriver?</h2><button type="button" class="bk-iconbtn" data-on-click="bk:close" aria-label="Stäng">✕</button></div>
+  <div class="bk-dialog-body" id="bk-writers-body"></div>
+</dialog>
+
+<dialog class="bk-dialog bk-dialog-small" id="bk-own" aria-labelledby="bk-own-title">
+  <div class="bk-dialog-head"><h2 id="bk-own-title">Egna ord</h2><button type="button" class="bk-iconbtn" data-on-click="bk:close" aria-label="Stäng">✕</button></div>
+  <div class="bk-dialog-body">
+    <p class="bk-dim">Skriv det du vill öva på, ett ord eller en mening på varje rad. Glosor till exempel. Skiljetecken och accenter hoppar sidan över.</p>
+    <textarea id="bk-own-field" rows="6" aria-label="Egna ord" autocapitalize="none" spellcheck="false"></textarea>
+    <div class="bk-dialog-foot"><button type="button" class="bk-btn bk-btn-go" id="bk-own-go">Börja skriva</button></div>
+  </div>
+</dialog>
+
+<dialog class="bk-dialog bk-dialog-small" id="bk-print" aria-labelledby="bk-print-title">
+  <div class="bk-dialog-head"><h2 id="bk-print-title">Skriv ut</h2><button type="button" class="bk-iconbtn" data-on-click="bk:close" aria-label="Stäng">✕</button></div>
+  <div class="bk-dialog-body" id="bk-print-body"></div>
+</dialog>
+
+<dialog class="bk-dialog bk-dialog-small" id="bk-ask" aria-labelledby="bk-ask-title">
+  <div class="bk-dialog-body"><h2 id="bk-ask-title"></h2><p id="bk-ask-text"></p><div class="bk-dialog-foot" id="bk-ask-foot"></div></div>
+</dialog>
+
+<dialog class="bk-dialog" id="bk-help" aria-labelledby="bk-help-title">
+  <div class="bk-dialog-head"><h2 id="bk-help-title">Om Bokstäver</h2><button type="button" class="bk-iconbtn" data-on-click="bk:close" aria-label="Stäng">✕</button></div>
+  <div class="bk-dialog-body">
+    <p>En bokstav kan se rätt ut och ändå vara skriven på ett sätt som aldrig går fort. Ett o som ritas åt fel håll syns inte på papperet, men handen får stanna och tänka. Här följer sidan pennans väg och säger vilken väg du tog.</p>
+    <h3>Så gör du</h3>
+    <ul>
+      <li><b>I dag.</b> Ett kort pass: några bokstäver som ska repeteras, en eller två nya, och ett ord. Tryck på <i>Börja</i>.</li>
+      <li><b>Bokstäver.</b> Välj vilken du vill. Pennan visar vägen, du följer spåret tre gånger och skriver sedan sex själv. Sist väljer du din finaste.</li>
+      <li><b>Skriv.</b> Ord, meningar, gåtor och Blixten: så många bokstäver du hinner på en minut.</li>
+      <li><b>Min handstil.</b> Ditt eget alfabet. Skriv något med det, spela upp det eller spara det som en bild.</li>
+    </ul>
+    <p>En bokstav som går rätt väg kommer tillbaka efter en dag, sedan efter två, fyra, åtta, sexton och trettiotvå. Går den en annan väg kommer den tillbaka i morgon.</p>
+    <h3>För vuxna</h3>
+    <p><b>Lite och ofta.</b> Fem minuter om dagen ger mer än en timme på söndagen. Den som har skrivit på ett annat sätt i flera år behöver räkna med att det går långsammare först, innan det går fortare.</p>
+    <p><b>En vana i taget.</b> Kollen i början visar vilka bokstäver som går en annan väg. De tas först. Det som redan fungerar lämnas i fred.</p>
+    <p><b>Ta med det till papperet.</b> Under <i>Bokstäver</i> finns övningsblad och en affisch att skriva ut. Be gärna om att få se de nya bokstäverna i läxan, men bara dem som är inövade.</p>
+    <h3>Varför just de här vägarna?</h3>
+    <p>I Sverige finns ingen bestämd norm för hur bokstäver skrivs. Vägarna här är de vanliga: uppifrån och ner, från vänster till höger, och rundlar åt vänster som i ett c. Då börjar a, c, d, g, o och q på samma sätt, och pennan är på väg mot nästa bokstav när den är klar. För några bokstäver finns flera bra sätt, och då godtas de också. Den som skriver med vänster hand får dra tvärstrecken åt vilket håll som helst. Utbildningsstyrelsen i Finland har <a href="https://www.oph.fi/sv/utbildning-och-examina/bokstaver-siffror-och-andra-tecken" target="_blank" rel="noopener">modellbokstäver med skrivriktningar</a> som liknar dem här, med några skillnader.</p>
+    <p>Upplägget följer forskning om skrivundervisning. I en amerikansk studie med 144 förstaklassare gav det bäst resultat att först se bokstaven med numrerade pilar och sedan <a href="https://eric.ed.gov/?id=EJ560297" target="_blank" rel="noopener">skriva den ur minnet</a>. En sammanställning av studier från förskoleklass till gymnasiet visar att <a href="https://doi.org/10.1007/s10648-015-9335-1" target="_blank" rel="noopener">undervisning i handskrift ger läsligare och snabbare skrift</a>, medan ren motorikträning inte gör det.</p>
+    <h3>Ipad och Apple Pencil</h3>
+    <ul>
+      <li>När pennan har använts en gång ger handen inget bläck. Vila den på skärmen, som på papper.</li>
+      <li>Hoppar pennan över korta streck? Ipaden kan försöka tolka handskrift själv. Stäng av det under Inställningar, Apple Pencil.</li>
+      <li>Lägg sidan på hemskärmen: tryck på Dela och välj <i>Lägg till på hemskärmen</i>, som ibland ligger under <i>Visa mer</i>. Då fyller den hela skärmen, och det som sparas ligger säkrare. Där har sidan ett eget minne. Har ni redan börjat i Safari, spara en fil där och läs in den på hemskärmens sida.</li>
+      <li>Luta plattan lite, eller lägg den platt och vrid den som ett papper: medurs för vänster hand, moturs för höger.</li>
+    </ul>
+    <h3>Det som sparas</h3>
+    <p>Bokstäver, dagar och inställningar sparas bara i den här webbläsaren. Inget skickas någonstans. Vill du flytta det till en annan enhet finns <i>Spara till fil</i> under Inställningar.</p>
+  </div>
+</dialog>
+
+<!-- What a printer gets, and nobody sees on the screen. -->
+<div id="bk-paper" aria-hidden="true"></div>
+
+<div id="kvotmap"></div>
+
+<footer></footer>
+<noscript><p class="bk-noscript">Bokstäver behöver JavaScript.</p></noscript>
+<script src="./resources/js/kvot-errors.js?v=20260921"></script>
+<script src="./resources/js/kvot-safe.js?v=20260911"></script>
+<script src="./resources/js/kvot-actions.js?v=20260902"></script>
+<script src="./resources/js/kvot-icons.js?v=20260902"></script>
+<script src="./resources/js/site.js?v=20261223"></script>
+<script src="./bokstaver/js/bokstaver-glyphs.js?v=20261225"></script>
+<script src="./bokstaver/js/bokstaver-judge.js?v=20261225"></script>
+<script src="./bokstaver/js/bokstaver-say.js?v=20261225"></script>
+<script src="./bokstaver/js/bokstaver-path.js?v=20261225"></script>
+<script src="./bokstaver/js/bokstaver-line.js?v=20261225"></script>
+<script src="./bokstaver/js/bokstaver-store.js?v=20261225"></script>
+<script src="./bokstaver/js/bokstaver-words.js?v=20261225"></script>
+<script src="./bokstaver/js/bokstaver-draw.js?v=20261225"></script>
+<script src="./bokstaver/js/bokstaver-dom.js?v=20261225"></script>
+<script src="./bokstaver/js/bokstaver-pad.js?v=20261225"></script>
+<script src="./bokstaver/js/bokstaver-stage.js?v=20261225"></script>
+<script src="./bokstaver/js/bokstaver-boxes.js?v=20261225"></script>
+<script src="./bokstaver/js/bokstaver-lesson.js?v=20261225"></script>
+<script src="./bokstaver/js/bokstaver-play.js?v=20261225"></script>
+<script src="./bokstaver/js/bokstaver-paper.js?v=20261225"></script>
+<script src="./bokstaver/js/bokstaver-mine.js?v=20261225"></script>
+<script src="./bokstaver/js/bokstaver.js?v=20261225"></script>
+<script>
+  KVOT.renderHeader('Bokstäver');
+  KVOT.renderNav('bokstaver.html');
+  KVOT.renderFooter();
+  KVOT.initMap('kvotmap');
+  BK.init();
+</script>
+</body>
+</html>

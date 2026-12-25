@@ -209,6 +209,13 @@ const KVOT = (() => {
       words: 'maths mathematics fractions ratio percent matte matematik textuppgifter problemlösning bråk procent skola',
     },
     {
+      href: './bokstaver.html',
+      label: 'Bokstäver',
+      group: 'everyday',
+      desc: 'Learn to write every letter the right way, with a pen on an iPad, in Swedish.',
+      words: 'handwriting penmanship alphabet print Apple Pencil handstil skriva för hand bokstav alfabetet textning siffror skola',
+    },
+    {
       href: './gitarr.html',
       label: 'Gitarrstämmare',
       group: 'everyday',

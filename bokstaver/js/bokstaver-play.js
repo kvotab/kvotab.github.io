@@ -1,0 +1,266 @@
+/* ==========================================================================
+   BOKSTÄVER: WRITING WORDS, A MINUTE AGAINST THE CLOCK, RIDDLES
+
+     word      a word or a sentence on lines, after a model. Every letter is
+               looked at for its way, and the row as a whole for what makes
+               it easy to read. One thing is said of it, not five.
+     blitz     as many letters as there is time for in a minute. Only those
+               that go the right way count, so there is nothing to be won by
+               being careless.
+     riddle    the answer letter by letter
+
+   A letter that has not been practised yet is never held against anybody.
+   ========================================================================== */
+(function (root) {
+  'use strict';
+
+  const GL = root.BK_GLYPHS, SAY = root.BK_SAY, P = root.BK_PATH, D = root.BK_DRAW, S = root.BK_STORE, L = root.BK_LINE, W = root.BK_WORDS;
+  const { boxes, tick, FRAME } = root.BK_BOXES, { h } = root.BK_DOM;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  // ── Words ────────────────────────────────────────────────────────────────
+
+  // How large a hundredth of a small letter is, in px: a small letter of 10, 7 and 5 mm on an iPad.
+  const SIZE = { stor: 0.52, mellan: 0.38, liten: 0.265 };
+  const NEEDS = 1.34;            // how much wider than the model somebody may write
+
+  /*
+    The rows of a text on a sheet: { unit, rows: [{ text, y, base }], height }.
+    A single word is made smaller rather than parted; a sentence is parted
+    between its words, and made smaller if it does not find room.
+  */
+  function rows(text, w, hh, unit) {
+    const edge = w < 500 ? 10 : 26, room = w - 2 * edge;
+    for (let u = unit; ; u *= 0.94) {
+      const list = D.wrap(text, room / u / NEEDS - 20), widest = Math.max(...list.map(t => D.set(t).width)), model = Math.max(0.17, u * (list.length > 1 ? 0.72 : 0.9));
+      const step = model * (GL.CAP + GL.DEEP + 26) + u * (GL.CAP + GL.DEEP + 34);
+      if ((widest * NEEDS * u + 20 * u <= room && list.length * step <= hh - 16) || u < 0.17) return { edge, unit: u, model, step, list };
+    }
+  }
+
+  const WHY = {
+    joined: ['Bokstäverna sitter ihop', 'Då går det inte att se vägen för var och en. Lyft pennan mellan bokstäverna.'],
+    few: ['Alla bokstäver är inte med än', 'Skriv färdigt, och tryck på Klar.'],
+    other: ['Svårt att läsa', 'Skriv en gång till, lite lugnare.'],
+  };
+
+  /*
+    One text to write. Resolves to { ok, letters, measures, pace, again }, or
+    { skipped: true }. `more` is what the button that goes on says.
+  */
+  function word(s, text, opt = {}) {
+    let turn = 0, state = 'write', found = null, timer = 0, sheet = null, finish = null, ghost = !!opt.ghost, looking = false;
+    const end = new Promise(ok => { finish = ok; }), day = S.dayOf();
+    s.words([]);
+
+    const pad = s.paper({
+      label: `Rader att skriva på. Texten är: ${text}`,
+      layout(w, hh) {
+        sheet = rows(text, w, hh, SIZE[s.me.size] || SIZE.mellan);
+        const { edge, unit, model, step, list } = sheet, up = GL.CAP + 14, tall = unit * (GL.CAP + GL.DEEP + 34);
+        // A single row leaves room to write it again beneath, up to three times.
+        const each = list.length === 1 ? clamp(Math.floor((hh - 8 - model * (GL.CAP + GL.DEEP + 26)) / tall), 1, 3) : 1;
+        sheet.each = each;
+        const cells = [];
+        let y = Math.max(8, Math.min(40, (hh - list.length * step - (each - 1) * tall) * 0.3));
+        list.forEach((t, k) => {
+          const base = y + model * up;
+          y += model * (GL.CAP + GL.DEEP + 26);
+          for (let i = 0; i < each; i++) { cells.push({ x: edge, y, w: w - 2 * edge, h: tall, row: k, turn: i, text: t, modelBase: base, f: { base: y + unit * up, unit, left: edge + 8 } }); y += tall; }
+        });
+        cells.forEach(c => { c.shut = c.turn !== turn; });
+        return cells;
+      },
+      paint(ctx, p) {
+        const c = D.palette(), { edge, model, list } = sheet;
+        for (const cell of p.cells) {
+          ctx.save(); if (cell.turn > turn) ctx.globalAlpha = 0.4;
+          D.lines(ctx, cell.f, cell.x, cell.x + cell.w);
+          ctx.restore();
+          if (cell.turn === 0) D.text(ctx, cell.text, { base: cell.modelBase, unit: model, left: edge + 8 }, { colour: c.text, width: 10, style: s.style });
+        }
+      },
+      over(ctx, p) { if (state === 'show' && found && !looking) marks(ctx, p); },
+      down(cell, q) {
+        if (state === 'show') { pointed(q, cell); return false; }
+        s.cancel(timer);
+        return true;
+      },
+      up(cell, run, ok) { if (ok && state === 'write') timer = s.after(1800, () => look(false)); },
+    });
+
+    const own = () => pad.cells.filter(c => c.turn === turn);
+
+    function begin() {
+      state = 'write'; found = null; pad.hidden = ghost;
+      s.strip();
+      s.say(opt.head || (sheet.list.length > 1 || text.includes(' ') ? 'Skriv av raderna' : 'Skriv av ordet'), ghost ? 'Bläcket är osynligt tills du är klar. Lita på handen!' : opt.text || 'Skriv i din egen takt. Tryck på Klar när du är färdig.');
+      s.tools([{ icon: 'ghost', aria: 'Osynligt bläck', title: 'Osynligt bläck', pressed: ghost, act: () => { ghost = !ghost; begin(); pad.draw(); } }]);
+      s.buttons([{ icon: 'undo', label: 'Ångra', act: () => { s.cancel(timer); pad.undo(); } }, { icon: 'erase', label: 'Sudda', act: () => { s.cancel(timer); own().forEach(c => { c.strokes = []; }); pad.draw(); } }, { icon: 'check', label: 'Klar', go: true, act: () => look(true) }]);
+      pad.repaint();
+    }
+
+    /** Reads what stands there. By itself it says nothing unless the whole text is there. */
+    function look(asked) {
+      s.cancel(timer);
+      if (state !== 'write') return;
+      const got = own().map(c => ({ cell: c, r: L.read(c.strokes.map(r => r.pts), c.text, { frame: FRAME, style: s.style, left: s.left }) })), bad = got.find(g => !g.r.ok);
+      if (bad) {
+        if (!asked) return;
+        const [head, why] = WHY[bad.cell.strokes.length ? bad.r.why : 'few'];
+        s.say(head, why, 'other');
+        if (bad.cell.strokes.length && bad.r.why === 'other') { bad.cell.strokes = []; pad.draw(); }
+        return;
+      }
+      found = got.flatMap(g => g.r.letters.map(l => ({ ...l, cell: g.cell, known: S.peek(s.me, l.char).level > 0, good: l.v.way === 'right' || l.v.way === 'almost' })));
+      const m = sum(got.map(g => g.r.measures)), ink = got.flatMap(g => g.cell.strokes.map(r => r.pts)), pace = L.pace(ink, found.length);
+      state = 'show'; pad.hidden = false;
+      const result = { ok: true, letters: found, measures: m, pace, text };
+      s.me.words += found.length;
+      for (const l of found) if (!l.good && l.v.way === 'other' && S.peek(s.me, l.char).level > 1) S.slip(s.me, l.char, day);
+      S.practised(s.me, day);
+      if (opt.wrote) opt.wrote(result);
+      tell(result);
+      pad.draw();
+    }
+    /** Several rows are as good as their mean. */
+    function sum(list) {
+      if (list.length === 1) return list[0];
+      const out = {};
+      for (const k of Object.keys(list[0])) { const own = list.map(m => m[k]).filter(q => q.value !== null); out[k] = own.length ? { value: own.reduce((a, q) => a + q.value, 0) / own.length, by: own.reduce((a, q) => a + q.by, 0) / own.length } : { value: null, by: 0 }; }
+      return out;
+    }
+
+    function tell(r) {
+      const taught = found.filter(l => l.known), wrong = taught.filter(l => !l.good), n = found.filter(l => l.good).length;
+      const tip = L.advice(r.measures);
+      let text;
+      if (wrong.length) { const e = SAY.explain(wrong[0].v); text = `${SAY.cap(SAY.theOne(wrong[0].char))}: ${e.text}`; } else text = tip || (n < found.length ? 'Tryck på en bokstav om du vill se vägen.' : 'Jämnt och fint.');
+      s.say(n === found.length ? (r.measures.line.value > 0.75 && !tip ? 'Snyggt! Alla gick rätt väg' : 'Alla gick rätt väg!') : `${n} av ${found.length} gick rätt väg`, text, wrong.length ? 'other' : 'good');
+      s.strip(...meters(r));
+      s.tools([]);
+      s.buttons([{ icon: 'again', label: 'En gång till', act: again }, { icon: 'go', after: true, label: opt.more || 'Nästa', go: true, act: () => finish(r) }]);
+    }
+    function again() {
+      if (turn + 1 < sheet.each) turn++; else { turn = 0; pad.cells.forEach(c => { c.strokes = []; }); }
+      pad.cells.forEach(c => { c.shut = c.turn !== turn; });
+      begin(); pad.paint(); pad.draw();
+    }
+
+    /** A dot under every letter: green for the right way, orange for another, pale for one that is not practised yet. */
+    function marks(ctx) {
+      const c = D.palette();
+      for (const l of found) {
+        const f = l.cell.f, x = f.left + (l.full.x0 + l.full.x1) / 2 * f.unit, y = f.base + (GL.DEEP + 15) * f.unit, r = clamp(f.unit * 13, 4, 7);
+        if (l.good) { ctx.fillStyle = c.good; ctx.beginPath(); ctx.arc(x, y, r * 0.7, 0, Math.PI * 2); ctx.fill(); } else tick(ctx, x, y, r * 1.35, l.known ? c.other : c.guide, 'other');
+      }
+    }
+
+    /** Pointing at a letter shows how it was written, and how it goes. */
+    async function pointed(q, cell) {
+      const l = found.filter(o => o.cell === cell).find(o => q.x > o.full.x0 - 12 && q.x < o.full.x1 + 12);
+      if (!l) return;
+      const e = SAY.explain(l.v), f = l.cell.f, runs = l.strokes.map(i => l.cell.strokes[i].pts), back = D.replay(runs, { least: 0.8, most: 1.8 }), c = D.palette(), colour = l.good ? c.good : c.other;
+      const tip = l.good ? SAY.tip(l.n, l.char) : '';
+      s.say(l.good ? `${SAY.cap(SAY.theOne(l.char))}: rätt väg` : e.head, l.good ? tip || SAY.rhythm(l.v.glyph) : e.text, l.good ? 'good' : 'other');
+      const keep = l.strokes.map(i => l.cell.strokes[i]);
+      keep.forEach(r => { r.alpha = 0.18; });
+      looking = true;
+      let ok = await pad.play((ctx, t) => {
+        const a = back.at(t);
+        runs.forEach((r, i) => { if (i <= a.stroke) D.ink(ctx, r, f, colour, { upto: i < a.stroke ? undefined : a.upto }); });
+        if (!a.done && a.q) D.pen(ctx, { ...a.q, down: a.down }, f, { size: 0.45, left: s.left });
+        return t < back.length + 0.5;
+      });
+      if (ok && !l.good) {
+        // The way it goes, over what was written and in its size.
+        const m = P.film(l.v.glyph, 250), b = l.v.glyph.body, k = f.unit, to = { base: f.base, unit: k, left: f.left + ((l.box.x0 + l.box.x1) / 2 - (b.x0 + b.x1) / 2) * k };
+        ok = await pad.play((ctx, t) => {
+          const a = m.at(Math.max(0, t - 0.3));
+          m.lanes.forEach((q2, i) => { const upto = i < a.stroke || a.done ? q2.pts.length : i === a.stroke && t > 0.3 ? Math.round(a.i) + 1 : 0; if (upto) D.ink(ctx, q2.pts, to, c.good, { upto }); });
+          D.starts(ctx, l.v.glyph, to, { size: 9, only: a.stroke, numbers: false });
+          if (!a.done) D.pen(ctx, a, to, { size: 0.45, left: s.left });
+          return t < m.length + 1;
+        });
+      }
+      keep.forEach(r => { delete r.alpha; });
+      looking = false; pad.draw();
+    }
+
+    begin();
+    return s.until(end);
+  }
+
+  /** The four things a row is judged by, as three dots each, and the pace. */
+  function meters(r) {
+    const m = r.measures, list = [['På linjen', m.line], ['Lika höga', m.size], ['Samma lutning', m.lean], ['Jämna mellanrum', m.space]];
+    return [
+      ...list.filter(q => q[1] && q[1].value !== null).map(([t, q]) => { const n = q.value > 0.74 ? 3 : q.value > 0.42 ? 2 : 1; return h('span', { class: 'bk-meter', 'data-n': n, role: 'img', 'aria-label': `${t}: ${n} av 3` }, h('span', { text: t }), h('b', {}, h('i'), h('i'), h('i'))); }),
+      r.pace ? h('span', { class: 'bk-meter is-pace' }, h('span', { text: 'Fart' }), h('b', { text: `${Math.round(r.pace)} bokstäver i minuten` })) : null,
+    ].filter(Boolean);
+  }
+
+  /** Words from a theme, one after another, until the writer has had enough. */
+  async function words(s, theme, opt = {}) {
+    const was = [], day = S.dayOf();
+    for (;;) {
+      const shaky = Object.entries(s.me.letters).filter(([, q]) => q.level > 0 && q.level < 3).map(e => e[0]);
+      const t = theme === 'egna' ? own(s.me, was) : W.pick(theme, shaky, was, Math.random, window.innerWidth < 500 ? (theme === 'mening' ? 99 : 9) : 99);
+      was.push(t); if (was.length > 10) was.shift();
+      await word(s, t, { wrote: r => { if (opt.wrote) opt.wrote(r, day); } });
+    }
+  }
+  /** The next of the writer's own; of that, what can be written and read here: letters and figures. */
+  function own(me, was) {
+    const list = me.own.map(t => [...t].map(GL.plain).filter(c => c === ' ' || GL.has(c)).join('').replace(/\s+/g, ' ').trim()).filter(Boolean), pool = list.filter(t => !was.includes(t));
+    return (pool.length ? pool : list)[0];
+  }
+
+  // ── A minute ─────────────────────────────────────────────────────────────
+
+  const MINUTE = 60;
+
+  /** Gives { right, all, wrong: the letters that went another way }; what could not be read is in neither. */
+  async function blitz(s) {
+    const narrow = window.innerWidth < 600, per = narrow ? 12 : 24;
+    s.words([]); s.tools([]); s.buttons([]);
+    s.say('Så många du hinner på en minut', 'Bara de som går rätt väg räknas. Klockan startar när du sätter ner pennan.');
+    let right = 0, all = 0, t0 = 0;
+    const wrong = [];
+    const run = boxes(s, W.shower(s.me, per * 8).map(ch => ({ ch, label: true })), {
+      how: 'fast', per, room: per, most: 0.5, label: 'Rutor med en bokstav att skriva i var och en',
+      start: () => { t0 = performance.now(); tickTock(); },
+      done: q => { all++; if (q.right) right++; else if (q.way === 'other') wrong.push(q.ch); s.say(`${right}`, all > right ? `${all - right} gick en annan väg eller blev svår att läsa` : 'Rätt väg allihop!'); },
+    });
+    s.steps = 1;
+    function tickTock() {
+      const left = MINUTE - (performance.now() - t0) / 1000;
+      s.step(0, Math.max(0, left / MINUTE));
+      if (left > 0 && !s.over) s.after(200, tickTock); else if (!s.over) {
+        // The letter that is being written may be finished.
+        run.shut = true; s.after(run.pad.active ? 900 : 250, () => run.stop());
+      }
+    }
+    s.step(0, 1);
+    await s.until(run.result);
+    return { right, all, wrong };
+  }
+
+  // ── Riddles ──────────────────────────────────────────────────────────────
+
+  async function riddle(s, r) {
+    let helped = 0, run = null;
+    const n = r.answer.length, ask = extra => s.say(r.ask, extra || `Svaret har ${n} bokstäver. Skriv en i varje ruta.`);
+    s.words([]); s.tools([]); ask();
+    const buttons = () => s.buttons([{ label: 'Ledtråd', icon: 'eye', act: () => ask(r.hint) }, { label: 'Hjälp med en bokstav', act: () => { const q = run.sheet.find(o => o.state !== 'done'); if (q) { q.help = 2; helped++; run.again(); } } }, { icon: 'erase', label: 'Sudda', act: () => run.undo() }]);
+    buttons();
+    run = boxes(s, [...r.answer].map(ch => ({ ch })), { how: 'guess', per: Math.max(n, 1), most: 0.62, label: `Rutor för svaret, ${n} bokstäver`, wrong: () => ask('Inte den bokstaven, eller så blev den svår att läsa. Prova igen.') });
+    const items = await s.until(run.result), other = items.filter(q => !q.right);
+    for (const q of other) if (S.peek(s.me, q.ch).level > 1) S.slip(s.me, q.ch, S.dayOf());
+    S.practised(s.me, S.dayOf());
+    s.say(`Rätt! Svaret är ${r.answer}.`, other.length ? `${other.map(q => q.ch).filter((c, i, a) => a.indexOf(c) === i).join(', ')} gick en annan väg. ${SAY.explain(other[0].v).text}` : 'Och alla bokstäver gick rätt väg.', 'good');
+    return { helped, other: other.map(q => q.ch) };
+  }
+
+  root.BK_PLAY = { word, words, blitz, riddle, meters, rows, SIZE };
+})(window);

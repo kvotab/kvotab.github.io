@@ -64,6 +64,7 @@ that fetch its tool without the rest of the repository.
 | [`flashcards/`](flashcards/) | [`flashcards.html`](flashcards.html) | Glosor: vocabulary cards |
 | [`winnetkakort/`](winnetkakort/) | [`winnetkakort.html`](winnetkakort.html) | Winnetkakort: number-fact cards |
 | [`blockmodellen/`](blockmodellen/) | [`blockmodellen.html`](blockmodellen.html) | Blockmodellen: the bar model for word problems |
+| [`bokstaver/`](bokstaver/) | [`bokstaver.html`](bokstaver.html) | Bokstäver: handwriting, letter by letter, with a pen on an iPad |
 | [`gitarr/`](gitarr/) | [`gitarr.html`](gitarr.html) | Gitarrstämmare: a guitar tuner |
 | [`piano/`](piano/) | [`piano.html`](piano.html) | Pianoskolan: piano lessons |
 | [`tangent/`](tangent/) | [`tangent.html`](tangent.html) | Tangent: a one-button party game |
