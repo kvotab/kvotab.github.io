@@ -101,6 +101,7 @@
     const ctx = new SM.report.Ctx(L.report, { ...g, rows }, box, g.label || '');
     ctx.headless = true;
     ctx.resampled = true;
+    ctx.wanted = L.titles;   // the outlines of the table asked for: a platform may leave out what is slow and not in them
     ctx.table = readOnly(L.report.table);
     const top = ctx.outline(L.titles[0], { level: 0 });
     ctx.container = top.body;

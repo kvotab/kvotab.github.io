@@ -48,7 +48,7 @@ from .util import table as rtable
 
 J = json.dumps
 MAX_EXPANDED = 3_000_000     # rows after repeating Freq, at most
-SEED = 20260926              # quasi-Monte Carlo integrals and subsamples: the same numbers every time
+SEED = 20260926              # quasi-Monte Carlo integrals, random tables and subsamples: the same numbers every time
 
 
 # ---- shared pieces -----------------------------------------------------------
@@ -2385,7 +2385,7 @@ def oneway_compare(table, y, x, method='student', control=None, rows=None, weigh
         out['matrix_control'] = [{'index': p_['i'], 'value': abs(p_['diff']) - dcrit * p_['se']} for p_ in pairs]
         notes.append('scipy.stats.dunnett computes the p-values and intervals from the multivariate t distribution by quasi-Monte Carlo integration (fixed seed).')
         c.append(f'from scipy import stats; s = {{k: g[{J(y)}].to_numpy() for k, g in d.groupby({J(x)}, observed=True)}}; ctrl = s.pop({J(control) if control is not None else "list(s)[0]"})')
-        c.append(f'r = stats.dunnett(*s.values(), control=ctrl); print(r.pvalue, r.confidence_interval({1 - alpha!r}))')
+        c.append(f'r = stats.dunnett(*s.values(), control=ctrl, rng=np.random.default_rng({SEED})); print(r.pvalue, r.confidence_interval({1 - alpha!r}))')
     elif method in ('hsu', 'hsu_min'):
         # Hsu's MCB (Hsu 1984, 1996): each mean against the best of the others, the largest (With Best) or the smallest,
         # constrained intervals from the one-sided Dunnett quantile of k - 1 comparisons (equal correlations 1/2)
@@ -3855,12 +3855,196 @@ def _ct_code(table_name, where, y, x, weight, freq, imports=(), table=None, rows
     return c
 
 
+def fisher_exact(n, limit=4e6):
+    """Fisher's exact test of a table of counts of any shape (Freeman and Halton 1951): the
+    probability, given the row and the column sums, of all tables that are no more probable
+    than n. An OverflowError where that takes more than `limit` steps.
+
+    The columns are dealt into two halves. Given the row sums t of the one, the halves are
+    independent: the values of log P are listed for each by itself, equal ones as one, and put
+    together through cumulative sums. Tables that cannot be more probable than n, whatever
+    the rest of them is, are added as a whole and not looked at one by one."""
+    n = np.rint(np.asarray(n, float)).astype(np.int64)
+    n = n[n.sum(1) > 0][:, n.sum(0) > 0]
+    n = n if len(n) <= n.shape[1] else n.T
+    if len(n) < 2:
+        return 1.0
+    rows, cols, N = -np.sort(-n.sum(1)), -np.sort(-n.sum(0)), int(n.sum())
+    if np.prod(rows[1:] + 1.0) > 2.0 ** 62:
+        raise OverflowError('too many rows and columns')
+    radix, steps = np.cumprod(np.r_[1, rows[1:-1] + 1]), 0
+    known = special.gammaln(np.arange(N + 1 if N < 10 ** 6 else 0) + 1.0)
+
+    def lf(k):
+        """log k!"""
+        return known[k] if len(known) else special.gammaln(k + 1.0)
+
+    def choose(a, b):
+        return lf(a) - lf(b) - lf(a - b)
+
+    # log P of n; a table whose own is less than 1e-7 away (more where N leaves fewer digits) is as probable
+    cut = lf(rows).sum() + lf(cols).sum() - lf(N) - lf(n).sum() + max(1e-7, 4e-15 * lf(N))
+    grid = 2.0 ** 39 / max(1, -cut)             # values of log P closer together than 1/grid count as one
+
+    def each(size):
+        """Each i as many times as size[i] says, and 0, 1, 2 ... beside it"""
+        nonlocal steps
+        size = size.astype(np.int64)            # (whole numbers have 32 bits in a browser)
+        steps += int(size.sum())
+        if steps > limit:
+            raise OverflowError('the table takes too many steps')
+        i = np.repeat(np.arange(len(size)), size.astype(np.intp))
+        return i, np.arange(len(i)) - (np.cumsum(size) - size)[i]
+
+    def most(t, cols):
+        """No table with the row sums t and these columns has a greater log P: each cell has the likeliest
+        count of a Poisson distribution"""
+        peak = lambda k: lf(k) - special.xlogy(k, k)
+        c = np.array(cols)
+        e = t[:, :, None] * (c / c.sum())
+        k = e.astype(np.int64)
+        return peak(t).sum(1) + peak(c).sum() - peak(c.sum()) + (k * np.log(np.maximum(e, 1)) - lf(k)).sum((1, 2))
+
+    def ways(t, c, cut):
+        """Every way to take c counts out of the row sums t[i]: i, what is left of them, log P; and for
+        each i the P of all the ways with log P <= cut[i], which are not listed"""
+        if len(t) > 1 and (np.minimum(t, c)[:, 1:] + 1.0).prod(1).sum() > 1e6:      # (many at once take much memory: in two parts)
+            h = len(t) // 2
+            one, two = ways(t[:h], c, cut[:h]), ways(t[h:], c, cut[h:])
+            return np.r_[one[0], two[0] + h], *(np.concatenate(v) for v in zip(one[1:], two[1:]))
+        low, i, part = np.zeros(len(t)), np.arange(len(t)), np.zeros(len(t))
+        need, all_, rest = np.full(len(t), c), t.sum(1), np.zeros((len(t), 0), np.int64)
+        for j in range(t.shape[1]):
+            after = t[:, j + 1:].sum(1)[i]
+            least = np.maximum(0, need - after)
+            q, x = each(np.minimum(t[i, j], need) - least + 1)
+            x += least[q]
+            i, need, part = i[q], need[q] - x, part[q] + choose(t[i[q], j], x)
+            lp = part + choose(after[q], need) - choose(all_[i], c)
+            keep = lp > cut[i]
+            low += np.bincount(i[~keep], np.exp(lp[~keep]), len(t))
+            i, need, part, lp = i[keep], need[keep], part[keep], lp[keep]
+            rest = np.column_stack([rest[q[keep]], t[i, j] - x[keep]])
+        return i, rest, lp, low
+
+    def once(t, cols, cut):
+        """spread() of the row sums that differ: their order does not matter (and their total is always the same)"""
+        t = -np.sort(-t, 1)
+        _, first, back = np.unique(t[:, 1:] @ radix, return_index=True, return_inverse=True)
+        least = np.full(len(first), np.inf)
+        np.minimum.at(least, back, cut)
+        return back, *spread(t[first], cols, least)
+
+    def spread(t, cols, cut):
+        """The values of log P of the tables with the row sums t[i] and these columns: where those of i begin,
+        the values, falling, and their P; and for each i the P of all with log P <= cut[i]"""
+        if len(cols) == 1:
+            return np.arange(len(t) + 1), np.zeros(len(t)), np.ones(len(t)), np.zeros(len(t))
+        i, rest, value, low = ways(t, cols[0], cut)
+        p = np.exp(value)
+        if len(cols) > 2:
+            keep = value + most(rest, cols[1:]) > cut[i]
+            low += np.bincount(i[~keep], p[~keep], len(t))
+            i, rest, value, p = i[keep], rest[keep], value[keep], p[keep]
+            back, start, v, w, under = once(rest, cols[1:], cut[i] - value)
+            low += np.bincount(i, p * under[back], len(t))
+            q, x = each(np.diff(start)[back])
+            x += start[back[q]]
+            i, value, p = i[q], value[q] + v[x], p[q] * w[x]
+            keep = value > cut[i]
+            low += np.bincount(i[~keep], p[~keep], len(t))
+            i, value, p = i[keep], value[keep], p[keep]
+        key = i.astype(np.int64) * 2 ** 40 + (-value * grid).astype(np.int64)
+        order = np.argsort(key, kind='stable')
+        new = np.flatnonzero(np.diff(key[order], prepend=-1))
+        i, value = i[order][new], value[order][new]
+        return np.searchsorted(i, np.arange(len(t) + 1)), value, np.add.reduceat(p[order], new) if len(new) else p, low
+
+    halves = [[cols[0]], [cols[1]]]
+    for c in cols[2:]:
+        min(halves, key=lambda h: np.prod(np.array(h) + 1.0) / sum(h)).append(c)
+    A, B = halves
+    _, t, lp, low = ways(rows[None], sum(B), np.array([cut]))                       # t: the row sums of A
+    a, b = most(t, A), most(rows - t, B)
+    keep = lp + a + b > cut
+    total = low[0] + np.exp(lp[~keep]).sum()
+    t, lp, a, b = t[keep], lp[keep], a[keep], b[keep]
+    if len(t):
+        one, two = once(t, A, cut - lp - b), once(rows - t, B, cut - lp - a)
+        if np.diff(one[1])[one[0]].sum() > np.diff(two[1])[two[0]].sum():
+            one, two = two, one
+        (i, start, v, w, under), (j, begin, v2, w2, under2) = one, two
+        P = np.exp(lp)
+        total += (P * under[i]).sum()
+        q, x = each(np.diff(start)[i])
+        x += start[i[q]]
+        tail = np.r_[w2, 0.0]                   # the P of a value and of all below it
+        for f, g in zip(begin[:-1], begin[1:]):
+            tail[f:g] = np.cumsum(w2[f:g][::-1])[::-1]
+        key = np.repeat(np.arange(len(begin) - 1), np.diff(begin)).astype(np.int64) * 2 ** 40 + (-v2 * grid).astype(np.int64)
+        far = np.clip((lp[q] + v[x] - cut) * grid, 0, 2.0 ** 40 - 1).astype(np.int64)
+        at = np.searchsorted(key, j[q].astype(np.int64) * 2 ** 40 + far)
+        total += (P[q] * w[x] * (under2[j[q]] + np.where(at < begin[j[q] + 1], tail[at], 0))).sum()
+    return min(1.0, float(total))
+
+
+def fisher_simulated(n, draws, seed):
+    """Fisher's exact test of a table of counts, estimated: the share of tables that are no
+    more probable than n among n and random tables with its row and column sums."""
+    n = np.rint(np.asarray(n, float)).astype(np.int64)
+    n = n[n.sum(1) > 0][:, n.sum(0) > 0]
+    lf = special.gammaln(np.arange(n.sum() + 1) + 1.0)      # log k!
+    tables, rng, hits = stats.random_table(n.sum(1), n.sum(0)), np.random.default_rng(seed), 0
+    size = 1 + 300000 // n.size
+    for k in range(0, draws, size):
+        some = tables.rvs(size=min(size, draws - k), random_state=rng).astype(np.int64)
+        hits += int((lf[some].sum((1, 2)) >= lf[n].sum() - 1e-7).sum())
+    return (hits + 1) / (draws + 1)
+
+
+def _fisher_work(n):
+    """About how much work fisher_exact has with a table, as a power of ten: the tables that
+    are more probable than n fill an ellipsoid, whose volume is their number."""
+    n = n if len(n) <= n.shape[1] else n.T
+    (R, C), N, r, c = n.shape, n.sum(), n.sum(1), n.sum(0)
+    E, d = np.outer(r, c) / N, (R - 1) * (C - 1)
+    v = d / 2 * np.log(np.pi * max(1e-9, ((n - E) ** 2 / E).sum()) / (N - 1)) - special.gammaln(d / 2 + 1)
+    v += (C - 1) / 2 * (np.log(r).sum() - np.log(N)) + (R - 1) / 2 * (np.log(c).sum() - np.log(N))
+    return v / np.log(10) * np.ceil(C / 2) / (C - 1)
+
+
+def _fisher(n, suspect, head, quick=False):
+    """Fisher's exact test of a table of whole counts larger than 2x2 (scipy only estimates it,
+    from other random tables each time): summed where that takes a second at most, else
+    estimated from random tables, and that where it is needed: for few rows, and where the
+    chi-square is suspect. None for other tables. head(imports): the top of its code.
+    quick: with about a tenth of the work."""
+    n = np.rint(n)[n.sum(1) > 0][:, n.sum(0) > 0]
+    N, cells = n.sum(), n.size
+    if min(n.shape) < 2:
+        return None
+    if _fisher_work(n) <= 8:
+        try:
+            return {'two': fisher_exact(n, 2e5 if quick else 4e6), 'code': '\n'.join([*head(['from scipy import special']), '', '', source_of(fisher_exact), '', '',
+                    'print(fisher_exact(n))   # (for tables larger than 2x2 scipy.stats.fisher_exact estimates this from random tables)'])}
+        except (OverflowError, MemoryError):
+            pass
+    if cells > 2000 or N > 3e6 or not (suspect or N <= 300 and cells <= 30):
+        return None
+    draws = 99999 if cells <= 50 and not quick else 9999
+    p = fisher_simulated(n, draws, SEED)
+    return {'two': p, 'se': math.sqrt(p * (1 - p) / draws), 'draws': draws,
+            'code': '\n'.join([*head(['from scipy import special, stats']), '', '', source_of(fisher_simulated), '', '',
+                               f'p = fisher_simulated(n, {draws}, {SEED}); print(p, np.sqrt(p * (1 - p) / {draws}))   # and its standard error'])}
+
+
 @api('bivariate.contingency')
-def contingency(table, y, x, rows=None, weight=None, freq=None, alpha=0.05, where=None, table_name='data'):
+def contingency(table, y, x, rows=None, weight=None, freq=None, alpha=0.05, where=None, table_name='data', fisher='full'):
     """Contingency: the table of counts (X levels as rows, Y levels as
     columns) with expected counts, deviations and cell chi-squares; Tests:
     the likelihood ratio and Pearson chi-squares, and Fisher's exact test
-    (2x2 with its one-sided forms; larger tables when small)."""
+    (2x2 with its one-sided forms; larger tables by _fisher, and for these
+    fisher 'quick' or 'none')."""
     n, xl, yl, df, w, f = _crosstab(table, y, x, rows, weight, freq)
     N = float(n.sum())
     r, c_ = n.shape
@@ -3897,12 +4081,10 @@ def contingency(table, y, x, rows=None, weight=None, freq=None, alpha=0.05, wher
             fr = stats.fisher_exact(ni, alternative='greater')
             ft = stats.fisher_exact(ni)
             out['fisher'] = {'left': float(fl.pvalue), 'right': float(fr.pvalue), 'two': float(ft.pvalue), 'odds': float(ft.statistic)}
-        elif integer and N <= 300 and r * c_ <= 30:
-            try:
-                ft = stats.fisher_exact(np.rint(n).astype(int))
-                out['fisher'] = {'two': float(ft.pvalue)}
-            except Exception:
-                pass
+        elif integer and fisher != 'none':
+            fe = _fisher(n, bool(notes), lambda imports: _ct_code(table_name, where, y, x, weight, freq, imports, table=table, rows=rows), fisher == 'quick')
+            if fe:
+                out['fisher'] = fe
     out['notes'] = notes
     c = _ct_code(table_name, where, y, x, weight, freq, ['from scipy import stats'], table=table, rows=rows)
     c.append('print(stats.chi2_contingency(n, correction=False))   # Pearson')

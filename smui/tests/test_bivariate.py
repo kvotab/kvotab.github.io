@@ -29,6 +29,10 @@ against published values:
     factors, Monte Carlo coverage, and pingouin's compute_effsize,
     compute_esci, anova, bayesfactor_ttest, bayesfactor_pearson and
     pairwise_gameshowell when it is installed (GPL: a reference only).
+  - Fisher's exact test of tables larger than 2x2: every table with the same
+    margins listed and added up in whole numbers, and two published tables:
+    Agresti's job satisfaction (p = 0.7827) and the sixth example of Mehta
+    and Patel's 1983 paper (p = 0.03929).
 
     python3 smui/tests/test_bivariate.py
 """
@@ -670,6 +674,95 @@ check.near('McNemar = statsmodels', r['mcnemar']['chisq'], float(mcnemar(t22, ex
 rc = call('bivariate.contingency', table=tid9, y='r', x='t')
 check.near('Fisher 2-Tail = scipy', rc['fisher']['two'], float(stats.fisher_exact(t22).pvalue))
 check.near('Fisher Left = scipy less', rc['fisher']['left'], float(stats.fisher_exact(t22, alternative='less').pvalue))
+
+
+# Fisher's exact test of larger tables
+def ways(rows, total):
+    """Every way to take `total` out of the row sums."""
+    if len(rows) == 1:
+        return [(total,)] if total <= rows[0] else []
+    return [(k,) + rest for k in range(min(rows[0], total) + 1) for rest in ways(rows[1:], total - k)]
+
+
+def listed(n):
+    """Fisher's exact test in whole numbers: every table with the margins of n, each as many times as
+    the counts can be dealt to give it; a table counts when no more of them give it than give n."""
+    n = [[int(v) for v in r] for r in n]
+
+    def deals(column, left):
+        return math.prod(math.comb(a, k) for a, k in zip(left, column))
+    columns, rest, mine = list(zip(*n)), [sum(r) for r in n], 1
+    for c in columns:
+        mine, rest = mine * deals(c, rest), [a - k for a, k in zip(rest, c)]
+    found = {(tuple(sum(r) for r in n), 1): 1}           # (what is left of the rows, deals so far): tables
+    for c in columns:
+        nxt = {}
+        for (left, d), times in found.items():
+            for w in ways(left, sum(c)):
+                key = (tuple(a - k for a, k in zip(left, w)), d * deals(w, left))
+                nxt[key] = nxt.get(key, 0) + times
+        found = nxt
+    total = sum(d * times for (_, d), times in found.items())
+    return sum(d * times for (_, d), times in found.items() if d * 10 ** 7 <= mine * (10 ** 7 + 1)) / total
+
+
+def counts_table(n, freq=1.0):
+    """The columns x, y and n (a Freq) of a table of counts."""
+    i, j = np.indices(np.shape(n))
+    return {'x': [f'r{v:02d}' for v in i.ravel()], 'y': [f'c{v:02d}' for v in j.ravel()], 'n': (np.ravel(n) * freq).tolist()}
+
+
+g_ = np.random.default_rng(20261225)
+off_, two_by_two, seen = 0.0, 0.0, 0
+for k in range(90):
+    R_, C_ = [(2, 3), (3, 3), (2, 5), (3, 4), (4, 3), (5, 2), (3, 5), (4, 4)][k % 8]
+    n_ = g_.multinomial(int(g_.integers(6, 34 if R_ * C_ < 12 else 15)), g_.dirichlet(np.full(R_ * C_, [0.4, 1, 5][k % 3]))).reshape(R_, C_)
+    if min((n_.sum(0) > 0).sum(), (n_.sum(1) > 0).sum()) > 1:       # (rows and columns without a count are among them)
+        off_, seen = max(off_, abs(F.fisher_exact(n_) / listed(n_) - 1)), seen + 1
+    n_ = g_.integers(0, 25, (2, 2)) + 1
+    two_by_two = max(two_by_two, abs(F.fisher_exact(n_) / stats.fisher_exact(n_).pvalue - 1))
+check('Fisher, larger tables: enough of them', seen > 70)
+check.near(f'Fisher: {seen} tables up to 4x4 = every table with the same margins added up in whole numbers', off_, 0.0, abs_=1e-12)
+check.near('  and of 2x2 tables = scipy', two_by_two, 0.0, abs_=1e-11)
+check('  a table with one row left has p = 1', (F.fisher_exact([[3, 1, 4], [0, 0, 0]]), F.fisher_exact([[3, 0], [1, 0], [2, 0]])), (1.0, 1.0))
+job_ = np.array([[1, 2, 1, 0], [3, 3, 6, 1], [10, 10, 14, 9], [6, 7, 12, 11]])
+mp6_ = np.array([[1, 2, 2, 1, 1, 0, 1], [2, 0, 0, 2, 3, 0, 0], [0, 1, 1, 1, 2, 7, 3], [1, 1, 2, 0, 0, 0, 1], [0, 1, 1, 1, 1, 0, 0]])
+fisher = lambda n, **kw: call('bivariate.contingency', table=table(counts_table(n)), y='y', x='x', freq='n', **kw).get('fisher')
+fj_, fm_ = fisher(job_), fisher(mp6_)
+check('Fisher: job satisfaction (0.7827)', round(fj_['two'], 4), 0.7827)
+check('  Mehta and Patel\'s sixth example (0.03929)', round(fm_['two'], 5), 0.03929)
+check('  the same however the table is turned', [abs(F.fisher_exact(v) / fj_['two'] - 1) < 1e-12 for v in (job_.T, job_[::-1], job_[:, [2, 0, 3, 1]])], [True] * 3)
+check('  exact, not simulated: no number of random tables, no standard error', sorted(fj_), ['code', 'two'])
+check('  above 300 counts too', sorted(fisher([[60, 45, 52], [71, 80, 49], [38, 61, 70]])), ['code', 'two'])
+rare = np.array([[999995, 5], [1999997, 3], [500000, 0]])
+want_ = [math.comb(1000000, a) * math.comb(2000000, b) * math.comb(500000, 8 - a - b) for a in range(9) for b in range(9 - a)]
+mine_ = math.comb(1000000, 5) * math.comb(2000000, 3)
+check.near('  eight cases among 3.5 million, in three groups', fisher(rare)['two'], sum(v for v in want_ if v * 10 ** 7 <= mine_ * (10 ** 7 + 1)) / sum(want_), rel=1e-6)
+half = counts_table(job_, 2)                                   # weights of 1/2 on twice the counts
+half['w'] = [0.5] * len(half['x'])
+check.near('  weights whose sums are whole numbers', call('bivariate.contingency', table=table(half), y='y', x='x', weight='w', freq='n')['fisher']['two'], fj_['two'], rel=1e-12)
+check('  not where the sums are not whole numbers', fisher(job_ * 1.5), None)
+# where the sum has too many tables: from random tables, the same ones each time, with a standard error
+wide_ = g_.multinomial(280, np.outer([0.2, 0.3, 0.1, 0.25, 0.15], [0.1, 0.2, 0.2, 0.15, 0.25, 0.1]).ravel()).reshape(5, 6)
+fw_ = fisher(wide_)
+check('Fisher, too many tables: 99,999 random ones', (fw_['draws'], sorted(fw_)), (99999, ['code', 'draws', 'se', 'two']))
+check('  the same answer the next time', fisher(wide_)['two'], fw_['two'])
+check.near('  its standard error', fw_['se'], math.sqrt(fw_['two'] * (1 - fw_['two']) / 99999), rel=1e-12)
+some_ = [n_ for n_ in (g_.multinomial(60, np.full(12, 1 / 12)).reshape(3, 4) for _ in range(12))]
+off_ = [(F.fisher_simulated(n_, 20000, 5) - p_) / math.sqrt(p_ * (1 - p_) / 20000) for n_, p_ in ((n_, F.fisher_exact(n_)) for n_ in some_)]
+check(f'  the simulation = the exact sum, in standard errors ({", ".join(f"{v:.1f}" for v in off_)})', max(map(abs, off_)) < 3.5 and abs(sum(off_)) < 3.5 * math.sqrt(12))
+most_ = np.array([[9, 4, 3, 6, 5], [5, 9, 6, 2, 8], [7, 3, 9, 6, 4], [2, 8, 5, 9, 7], [8, 5, 4, 7, 9]])
+try:
+    F.fisher_exact(most_, limit=1e4)
+    given_up = False
+except OverflowError:
+    given_up = True
+check('  the sum gives up after the steps it may take', given_up)
+check('  for Bootstrap: a quick test, or none', [fisher(job_, fisher='quick')['two'] == fj_['two'], fisher(wide_, fisher='quick')['draws'], fisher(job_, fisher='none')], [True, 9999, None])
+sparse_ = g_.multinomial(400, np.full(120, 1 / 120)).reshape(10, 12)
+check('  many cells and few counts (the chi-square is suspect): 9,999 random tables', fisher(sparse_)['draws'], 9999)
+check('  many counts, too many tables, a chi-square to trust: no Fisher\'s test', fisher(wide_ * 9), None)
+check('  and none for a table of more than 2,000 cells', fisher(np.ones((41, 50))), None)
 # CMH: the Chinese smoking tables (Agresti)
 cs = sm.datasets.china_smoking.load_pandas().data
 cities, xs_, ys_, fs_ = [], [], [], []
@@ -1102,6 +1195,28 @@ def code_ns(columns, code, label):
     check(f'the code of {label} runs', ns.get('__error__', True), True)
     return ns
 
+
+def printed(columns, code, label):
+    """What a result's code prints, run on a CSV export of its table."""
+    with tempfile.TemporaryDirectory() as tmp:
+        pd.DataFrame(columns).to_csv(os.path.join(tmp, 'data.csv'), index=False)
+        here, out = os.getcwd(), io.StringIO()
+        os.chdir(tmp)
+        try:
+            with contextlib.redirect_stdout(out):
+                exec(compile(code, label, 'exec'), {})
+        finally:
+            os.chdir(here)
+    return out.getvalue().split()
+
+
+for n_, f_ in ((job_, fj_), (mp6_, fm_), (rare, fisher(rare)), (wide_, fw_), (sparse_, fisher(sparse_))):
+    check(f'Fisher, {n_.shape[0]}x{n_.shape[1]}: its code prints the report\'s numbers', [float(v) for v in printed(counts_table(n_), f_['code'], 'fisher')], [f_[k_] for k_ in ('two', 'se') if k_ in f_])
+check.near('  with a weight too', float(printed(half, call('bivariate.contingency', table=table(half), y='y', x='x', weight='w', freq='n')['fisher']['code'], 'fisher')[0]), fj_['two'], rel=1e-12)
+du_ = {'g': np.repeat(['A', 'B', 'C', 'D'], 12).tolist(), 'y': (np.repeat([0.0, 0.4, 0.8, 1.0], 12) + g_.normal(size=48)).tolist()}
+rdu = call('bivariate.oneway_compare', table=table(du_), y='y', x='g', method='dunnett', control='A')
+ps_ = ' '.join(printed(du_, rdu['code'], 'dunnett')).split(']')[0].strip('[ ').split()
+check('Dunnett: its code prints the report\'s p-values, the same each time', [round(float(v), 8) for v in ps_], [round(p_['p'], 8) for p_ in sorted(rdu['pairs'], key=lambda p_: p_['i'])])
 
 # the code under the new results gives the report's numbers
 cols = {'score': sc_lv * 2, 'trt': ['new'] * 5 + ['active'] * 5, 'n': new_n + act_n}

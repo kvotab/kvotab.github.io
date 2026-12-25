@@ -488,6 +488,47 @@ async def main():
     await asyncio.sleep(0.4)
     await shot(page, '04-contingency.png')
 
+    # ---- Fisher's exact test of tables larger than 2x2: the published job satisfaction table, summed exactly
+    # (0.782684938966391 in whole numbers), and one with too many tables for that. Whole numbers have 32 bits here.
+    r = await page.ev('''(async () => {
+      const wide = [[7, 17, 6, 4, 35, 7], [5, 20, 5, 6, 17, 10], [3, 9, 9, 6, 7, 2], [5, 15, 11, 14, 17, 5], [4, 5, 10, 2, 15, 2]];
+      const out = {};
+      for (const [name, n] of [['Job', [[1, 2, 1, 0], [3, 3, 6, 1], [10, 10, 14, 9], [6, 7, 12, 11]]], ['Wide', wide], ['Many', wide.map((r) => r.map((v) => 9 * v))]]) {
+        const cells = n.flatMap((r, i) => r.map((v, j) => ['r' + i, 'c' + j, v])), of = (k) => cells.map((c) => c[k]);
+        const t = new SM.Table({ name, columns: [{ name: 'x', dataType: 'character', values: of(0) }, { name: 'y', dataType: 'character', values: of(1) }, { name: 'n', values: of(2) }] });
+        SM.app.addTable(t);
+        const rep = await __bva.open(name, 'bivariate', { y: ['y'], x: ['x'], freq: ['n'] }, {});
+        const h = __bva.head('Fisher\\'s Exact Test', rep);
+        out[name] = { errors: __bva.errors(rep) };
+        if (!h) continue;
+        const body = h.parentElement.querySelector(':scope > .sm-ob-body'), kv = body.querySelector('table.sm-kv');
+        const run = await SM.engine.runCell('fisher', body.querySelector('details.sm-code code').textContent, { tables: [t], current: t, label: 'fisher', fresh: true });
+        out[name] = { ...out[name], labels: kv._rt.rows.map((q) => q.label), values: kv._rt.rows.map((q) => q.value), shown: kv.innerText, note: body.querySelector('.sm-ob-note').textContent, code: JSON.stringify(run) };
+      }
+      return out; })()''', timeout=300)
+    check('no errors in the three reports', [q['errors'] for q in r.values()], [[], [], []])
+    check('Fisher, 4x4: a probability and no more', r['Job']['labels'], ['Two-sided Prob'])
+    check.near('  the published table\'s, as in whole numbers', r['Job']['values'][0], 0.782684938966391, 1e-12)
+    check('  as shown', '0.7827' in r['Job']['shown'], True)
+    check('  its code prints it', repr(r['Job']['values'][0]) in r['Job']['code'], True)
+    check('Fisher, 5x6: from random tables, with a standard error', (r['Wide']['labels'], r['Wide']['values'][2]), (['Two-sided Prob', 'Std Err', 'Random Tables'], 99999))
+    check('  and it says so', r['Wide']['note'].startswith('Estimated'), True)
+    check('  the same numbers as outside the browser', [round(v, 10) for v in r['Wide']['values'][:2]], [0.01297, 0.0003577975])
+    check('  and as its code prints', all(repr(v) in r['Wide']['code'] for v in r['Wide']['values'][:2]), True)
+    check('Fisher, 5x6 with nine times the counts: none, the chi-square will do', 'labels' in r['Many'], False)
+    # Bootstrap runs the report hundreds of times: a quick Fisher's test for its own table, none for another
+    r = await page.ev('''(async () => {
+      const rep = SM.app.reports.find((q) => q.table && q.table.name === 'Job'), kv = __bva.head('Fisher\\'s Exact Test', rep).parentElement.querySelector('table.sm-kv');
+      const tests = [...__bva.head('Tests', rep).parentElement.querySelectorAll('table.sm-rt')].find((q) => /Pearson/.test(q.textContent));
+      const asked = [], was = SM.engine.call; SM.engine.call = function (fn, body, ...rest) { asked.push(body.fisher); return was.call(this, fn, body, ...rest); };
+      try {
+        const a = await SM.bootstrap.run(kv, kv._rt.columns[1], { B: 4, seed: 2, show: false }); const first = asked.splice(0);
+        const b = await SM.bootstrap.run(tests, tests._rt.columns.find((c) => c.key === 'chisq'), { B: 4, seed: 2, show: false });
+        return { first, second: asked.splice(0), p: a.columns[1].values, chi: b.col('Pearson').values };
+      } finally { SM.engine.call = was; } })()''', timeout=300)
+    check('Bootstrap of Fisher\'s test: the quick one, five numbers', (r['first'], len([v for v in r['p'] if v is not None and 0 < v <= 1])), (['quick'] * 4, 5))
+    check('  of the chi-square: without it', (r['second'], len([v for v in r['chi'] if v is not None and v > 0])), (['none'] * 4, 5))
+
     # ---- Matched Pairs
     r = await page.ev('''(async () => { const t = __bva.table('Students');
       const rep = await __bva.open('Students', 'matchedpairs', { y: ['height (cm)', 'weight (kg)'] }, {});

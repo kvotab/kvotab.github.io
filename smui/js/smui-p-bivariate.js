@@ -1673,7 +1673,9 @@
   async function contingency(ctx, y, x, host, sc) {
     const o = (k, d) => ctx.opt(k, d, sc);
     const base = basePayload(ctx, y, x);
-    const { res, error } = await safeCall(ctx, 'bivariate.contingency', base);
+    // Fisher's test of a larger table may take a second: Bootstrap, which runs this hundreds of times, gets a quick one, and that only for its own table
+    const fisher = ctx.resampled ? { fisher: ctx.wanted.includes('Fisher\'s Exact Test') ? 'quick' : 'none' } : {};
+    const { res, error } = await safeCall(ctx, 'bivariate.contingency', { ...base, ...fisher });
     if (error) { host.add(problem(ctx, error)); return; }
     const R = res.x_levels.length, C = res.y_levels.length;
     const P = pointsOf(ctx, y, x);
@@ -1700,7 +1702,12 @@
               { t: 'Left', p: res.fisher.left, h: `Prob(${lvText(y, res.y_levels[0])}) is greater for ${lvText(x, res.x_levels[1])} than ${lvText(x, res.x_levels[0])}` },
               { t: 'Right', p: res.fisher.right, h: `Prob(${lvText(y, res.y_levels[0])}) is greater for ${lvText(x, res.x_levels[0])} than ${lvText(x, res.x_levels[1])}` },
               { t: '2-Tail', p: res.fisher.two, h: `Prob(${lvText(y, res.y_levels[0])}) is different across ${x.name}` }] }, { sortable: false }));
-          } else fe.add(ctx.kv([['Two-sided Prob', res.fisher.two, 'p']]), ctx.note('scipy\'s exact test of independence of the r×c table given its margins.'));
+          } else {
+            const { two, se, draws, code } = res.fisher;
+            fe.add(ctx.kv([['Two-sided Prob', two, 'p'], ...(draws ? [['Std Err', se], ['Random Tables', draws, 'int']] : [])]),
+              ctx.note(draws ? `Estimated: the share of tables no more probable than this one among ${fmt(draws)} random tables with the same row and column totals, the same ones each time. The exact sum over all such tables would take too long.`
+                : 'The probability, given the row and column totals, of all tables that are no more probable than this one, summed exactly (Freeman and Halton\'s extension of Fisher\'s test).'), ctx.code(code));
+          }
         }
         ob.add(notesOf(ctx, res.notes).map((node) => { node.classList.add('sm-biv-warnnote'); return node; }), ctx.code(res.code));
       }
@@ -2095,8 +2102,10 @@
     },
     'p:bivariate:contingency': {
       kicker: 'Contingency', title: 'Contingency tests',
-      lead: 'Whether Y depends on X: the likelihood ratio (G²) and Pearson chi-squares of the table (scipy chi2_contingency), and Fisher\'s exact test for small tables. -LogLike is half of G², RSquare (U) its share of the entropy of Y.',
-      sections: [{ heading: 'Warnings', text: 'With many expected counts below 5 the chi-square p-values are approximate; Fisher\'s exact test does not have that problem.' }],
+      lead: 'Whether Y depends on X: the likelihood ratio (G²) and Pearson chi-squares of the table (scipy chi2_contingency), and Fisher\'s exact test. -LogLike is half of G², RSquare (U) its share of the entropy of Y.',
+      sections: [{ heading: 'Warnings', text: 'With many expected counts below 5 the chi-square p-values are approximate; Fisher\'s exact test does not have that problem.' },
+        { heading: 'Fisher\'s Exact Test', text: 'Its two-sided probability is that of all tables with the same row and column totals that are no more probable than this one. A 2×2 table also gets the two one-sided tests (scipy fisher_exact).' },
+        { heading: 'Larger tables', text: 'scipy estimates the test of a larger table from random tables, so the page adds up the tables itself, exact in every digit shown; the code is under the result. A table with too many possibilities for that has its probability estimated from random tables, 99,999 of them or, with more than 50 cells, 9,999: the same ones each time, and with a standard error. That is done for small tables and, up to 2,000 cells, for those whose chi-square is suspect. Where the chi-square is not suspect, its p-value will do.' }],
       more: { label: 'Bivariate Analysis', id: 'help-p-bivariate' },
     },
     'p:bivariate:measures': {
@@ -2147,7 +2156,7 @@
       'statsmodels.stats.nonparametric.rank_compare_2indep (Brunner-Munzel, tost_prob_superior)', 'statsmodels.stats.rates (test_poisson_2indep, confint_poisson_2indep, confint_poisson); GLM Poisson',
       'statsmodels Logit, GLM Binomial, MNLogit, OrderedModel', 'statsmodels.stats.contingency_tables (Table, Table2x2, SquareTable, StratifiedTable, mcnemar); inter_rater.cohens_kappa',
       'statsmodels.stats.proportion (test_proportions_2indep, confint_proportions_2indep)',
-      'scipy.stats (dunnett, studentized_range, kruskal, ks_2samp, levene, bartlett, chi2_contingency, fisher_exact, multivariate_t, gaussian_kde)', 'scipy.interpolate.make_smoothing_spline',
+      'scipy.stats (dunnett, studentized_range, kruskal, ks_2samp, levene, bartlett, chi2_contingency, fisher_exact, random_table, multivariate_t, gaussian_kde)', 'Fisher\'s exact test of tables larger than 2×2, written here', 'scipy.interpolate.make_smoothing_spline',
       'scipy.stats.nct, ncf (exact effect-size intervals); scipy.integrate.quad, scipy.special.hyp2f1 (Bayes factors)'],
     launch: {
       lead: 'Cast one or more columns into each role; every Y is analysed against every X. The modeling types of the pair choose the analysis:',
