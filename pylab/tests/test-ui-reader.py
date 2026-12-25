@@ -29,8 +29,8 @@ told: a control without a name, a reference to nothing, something hidden
 that takes the keyboard, a part outside what it belongs to; in Chrome its
 own tree for screen readers is asked too.
 
-What no program can judge is how it sounds: that was listened to in Orca
-(README.md says how).
+What no program can judge is how it sounds. The words that Orca says of the
+page were read, as orca.py prints them, and not heard (README.md says how).
 
 Start a server on the repository root and headless Chrome as README.md
 says, on PYLAB_HTTP_PORT and PYLAB_CDP_PORT (defaults 8811 and 9311), then
