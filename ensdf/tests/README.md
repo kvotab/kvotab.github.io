@@ -7,7 +7,7 @@ and headless Chrome.
 
     node ensdf/tests/test-parse.js
 
-155 checks in four parts:
+188 checks in four parts:
 
 1. **Fields**, each against what the ENSDF manual says the record means:
    NUCIDs (including `NN` for the neutron and `Z - 100` above Z = 109),
@@ -27,6 +27,14 @@ and headless Chrome.
    each of which says what it is of; under both nuclides for fission measured
    on two at once. And γ-ray intensities that are relative only to the others
    from the same level, where the `PN` record says so and the numbers agree.
+   And small data sets that each leave out something the energy per decay
+   needs, against energies worked out by hand: feedings of the levels, with
+   intensities per decay or only relative, a level whose one γ ray has none,
+   and rays placed nowhere; feedings of more than all decays, upper limits
+   among them or not; what comes down to an isomer, and what goes to the
+   ground state unseen; positrons given only together with electron capture
+   (11C, 18F, 68Ga, 64Cu and 89Zr as measured, to 0.02); a Q-value in MeV; and
+   the ways of decay of a state whose adopted level names none.
 3. **`fixture/ensdf.003`**, A = 3 from the 2026-09-01 release, read end to end.
 4. **The release under `ensdf/data/`**: the isomer feedings that are
    well known (234Th → 234mPa 99.85 %, 99Mo → 99mTc 87.6 %, 137Cs → 137mBa
@@ -41,7 +49,7 @@ and headless Chrome.
    226Ra → 210Pb via 222Rn … 214Po, 210Pb → 206Pb via 210Bi and 210Po, no
    member but the start under a year, the start kept however short it lives,
    a branch with no percentage on the way leaving the known part (131In →
-   131Sn at least 81.5 %), and every chain at 1000 y built in under 5 s),
+   131Sn at least 96.8 %), and every chain at 1000 y built in under 5 s),
    the parents (the direct ones of 226Ra and 234U, each with its share; none
    for 36Cl; the chain built going up -- 226Ac reaching 226Ra by its 17 %, its
    branch to 226Th not drawn, 238U to 234U via 234Th and 234mPa at 1 y, the
@@ -57,12 +65,17 @@ and headless Chrome.
    `ensdf_120307_099.zip`, `ENSDF_0410_099.zip`) matching that list,
    a cross-check of every branch against the ICRP Publication
    107 data in `resources/js/rndecaydata.js` — at least 1460 of the 1508
-   nuclides must agree (1470 do for the 2026-09-01 release; the rest are
+   nuclides must agree (1468 do for the 2026-09-01 release; the rest are
    evaluations that have moved on since 2008) — and of the energy given off
-   per decay (at least 1000 of about 1260 within 5 % in all, with isomers
-   under a minute counted with their parents; 1025 are, and 1252 in their
+   per decay (at least 1040 of about 1260 within 5 % in all, with isomers
+   under a minute counted with their parents; 1047 are, and 1253 in their
    alpha energy), with 210Po, 60Co, 137Cs, 234mPa and 55Fe by name, and
-   226Ra carrying 222Rn to 214Po in equilibrium at T½ >= 1 y. Then the decay
+   226Ra carrying 222Rn to 214Po in equilibrium at T½ >= 1 y; twelve
+   short-lived states whose data sets leave out what feeds the levels, give
+   too much of it or go another way than an isomer is taken for (238Pa, 194Bi,
+   152Ho, 191mTl …), and 132Pr, whose energy is not known; and no state at all
+   giving off more than its decays have, but for the 6 % that some alpha
+   energies in the file are above Q. Then the decay
    itself: Bateman's two-member chain (15.7214 Bq after 5 d, as rdc.html
    checks), equal half-lives (where Bateman's formula divides by zero),
    the 238U chain in secular equilibrium after 10 My, and no atom lost over
@@ -74,7 +87,7 @@ and headless Chrome.
    of the 238U chain against its activity integrated by Simpson's rule.
 
 With `--every-setting` the up-and-down comparison runs at all 55 settings the
-page offers (about 12 s; 795 290 pairs and 1 121 653 arrows for the 2026-09-01
+page offers (about 12 s; 801 357 pairs and 1 135 109 arrows for the 2026-09-01
 release), which is what the About tab says was checked.
 
 Part 4 reads the committed data, so run it again after `ensdf/scripts/gen-ensdf.mjs`
@@ -229,7 +242,7 @@ page's scripts run). It closes its tab however the run ends. Another tab of
 the same origin that holds `kvot-ensdf` open stops it at once, with a message
 saying so.
 
-174 checks: the built-in release loads; the tab icon (drawn by
+175 checks: the built-in release loads; the tab icon (drawn by
 `scripts/gen-ensdf-icon.py`) is linked as a 32-pixel PNG, then an SVG, and a
 180-pixel touch icon, each decodes at its size, and the SVG is XML, in the
 64-unit square, named for the page and drawn in the kvot mark's three tones
@@ -239,9 +252,9 @@ superscript digits but not ⁺, ⁻ or ᵐ, so "⁹⁹ᵐ" or "β⁻" would come
 fonts); a nuclide is reached by address
 (`#60Co`), by search, by a click on the chart and by the arrow keys; a decay
 ENSDF does not give is marked on the Nuclide tab and says why (IT for an
-excited state given none, 68mCu; taken from the Q-values for a ground state,
-68Cu); every
-colour mode draws its legend; the 238U chain draws every member with no
+excited state given none, 72mGa; taken from the Q-values for a ground state,
+235Ac), and so is one that only the state's own decay data sets give (68mCu);
+every colour mode draws its legend; the 238U chain draws every member with no
 branch label on a box, bends the arrows that would cross a box and leaves the
 others straight, and has no Unicode superscripts in its text; the half-life
 settings run from all members to 1000 years, by default all but isomers
@@ -254,7 +267,7 @@ with 234Th's daughters in it); the crowded 101Br
 chain, full of β-delayed neutron branches, has no label on another label or
 on a box; a box in the chain opens its member without moving the start of
 the chain; a share that is only a lower bound says so in a box's title and
-card as in the table (131In reaches 131Sn 81.5 % or more); the series layout (the chain as Radionuclide Decay Chains draws it)
+card as in the table (131In reaches 131Sn 96.78 % or more); the series layout (the chain as Radionuclide Decay Chains draws it)
 draws every member of the 238U chain as a circle and no box, 234Th straight
 under 238U, 214Bi a step of 141.4 px to the right of 214Pb on its row, 234mPa
 over 234Pa, every arrow labelled with its mode over its share (α over 100 %),

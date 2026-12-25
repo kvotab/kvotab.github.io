@@ -223,8 +223,14 @@ const EnsdfUI = {};
     by KVOT_ENSDF_DOM.supNodes().
   */
   const supHtml = (text) => C.supRuns(text).map((r) => (r.sup ? `<sup>${esc(r.t)}</sup>` : esc(r.t))).join('');
-  /* A state's decay modes as the file states them: "α 100 %", "β⁻ ≈ 0.1 %", "ε ?". */
-  const statedModes = (st) => (st.dm || []).map((dm) => { const m = C.modeStated(dm); return `${m.mode} ${m.value === '?' ? '?' : (m.rel ? m.rel + ' ' : '') + m.value + ' %'}`; });
+  /* A state's branches the adopted level does not state: those its own decay
+     data set gives, and those the reader assumed. */
+  const ownBranches = (st) => (st.br || []).filter((b) => b[3] === 2);
+  const assumedBranches = (st) => (st.br || []).filter((b) => b[3] === 1);
+  /* A state's decay modes as the file states them, on the adopted level or on
+     its decay data set: "α 100 %", "β⁻ ≈ 0.1 %", "ε ?". */
+  const statedModes = (st) => (st.dm || []).map((dm) => { const m = C.modeStated(dm); return `${m.mode} ${m.value === '?' ? '?' : (m.rel ? m.rel + ' ' : '') + m.value + ' %'}`; })
+    .concat(ownBranches(st).map((b) => `${C.modeText(b[0])} ${C.sharePct(b[1], b[4])}`));
 
   /* A member of a chain by name, as C.name() gives it: its key, its text. */
   const nameOf = (n) => C.name(n.z, n.a, n.k, n.nuc);
@@ -306,6 +312,6 @@ const EnsdfUI = {};
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    $, esc, state, TABS, VIEWS, saveState, loadState, nameHtml, nucLink, supHtml, statedModes, nameOf, fmtDate, lifeOption, chainRows, showTip, hideTip, download, cell, savePng,
+    $, esc, state, TABS, VIEWS, saveState, loadState, nameHtml, nucLink, supHtml, statedModes, ownBranches, assumedBranches, nameOf, fmtDate, lifeOption, chainRows, showTip, hideTip, download, cell, savePng,
   });
 }(EnsdfUI));

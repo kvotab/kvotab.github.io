@@ -238,16 +238,20 @@ async def main():
         await asyncio.sleep(0.3)
         check('an unknown name is answered, not ignored', await page.ev("(document.querySelector('.failure-banner.show') || {}).textContent || ''"), lambda t: 'No nuclide called' in t)
 
-        # ---------------------------------------------------------- a decay ENSDF does not give
+        # ---------------------------------------------------------- a decay the adopted level does not give
         # Marked on the Nuclide tab, with why: an excited state given no decay
-        # decays by gamma emission (68mCu, IT); a ground state's only open beta
-        # branch is taken from the Q-values (68Cu, beta-minus).
+        # decays by gamma emission (72mGa, IT); a ground state's only open beta
+        # branch is taken from the Q-values (235Ac, beta-minus); and the state's
+        # own decay data sets come before both (68mCu, IT and beta-minus).
         inf = json.loads(await page.ev("""(async () => { const out = {};
-          for (const q of ['Cu-68m', 'Cu-68']) { ENSDFPage.select(q); await new Promise(r => setTimeout(r, 150));
-            out[q] = [...document.querySelectorAll('#nzPaneNuclide .nz-inferred[title]')].map(s => [s.closest('li').querySelector('.nz-mode').textContent, s.title.split('. ')[0]]); }
+          for (const q of ['Ga-72m', 'Ac-235', 'Cu-68m']) { ENSDFPage.select(q); await new Promise(r => setTimeout(r, 150));
+            out[q] = [...document.querySelectorAll('#nzPaneNuclide .nz-inferred[title]')].map(s => [s.closest('li').textContent.replace(/\\s+/g, ' ').trim(), s.title.split('. ')[0]]); }
           return JSON.stringify(out); })()"""))
-        check('a decay ENSDF does not give is marked and says why: IT for an excited state given none (68mCu), the Q-values for a ground state (68Cu)',
-              (inf['Cu-68m'], inf['Cu-68']), ([['IT', 'ENSDF gives no decay mode for this excited state']], [['β−', 'ENSDF gives no percentage for this mode']]))
+        check('a decay ENSDF does not give is marked and says why: IT for an excited state given none (72mGa), the Q-values for a ground state (235Ac)',
+              (inf['Ga-72m'], inf['Ac-235']), ([['IT 100 % assumed: an excited state with no decay given decays by gamma emission', 'ENSDF gives no decay mode for this excited state']],
+                                               [['β− 100 % inferred from the Q-values; not stated in ENSDF', 'ENSDF gives no percentage for this mode']]))
+        check('... and one that only the state’s own decay data sets give (68mCu) says that, with their share',
+              inf['Cu-68m'], [['IT 86 % by its decay data set', 'The adopted level gives no share for this mode'], ['β− 14 % by its decay data set', 'The adopted level gives no share for this mode']])
 
         # ---------------------------------------------------------- the hover card
         # IBM Plex Sans has the superscript digits but not ⁺, ⁻ or ᵐ, so a Unicode
@@ -379,9 +383,9 @@ async def main():
           const tr = [...document.querySelectorAll('#nzChainTable tbody tr')].find(r => r.firstElementChild.textContent === '131Sn');
           out.row = tr ? tr.lastElementChild.textContent : null;
           return JSON.stringify(out); })()"""))
-        check('a share that is only a lower bound says so in the box’s title, its card and the table: 131In reaches 131Sn 81.5 % or more',
-              ('81.5 % or more of the decays of the first nuclide' in low['title'], '81.5 % or more of the decays pass through here' in low['tip'], low['row']),
-              (True, True, '81.5 % or more'))
+        check('a share that is only a lower bound says so in the box’s title, its card and the table: 131In reaches 131Sn 96.78 % or more',
+              ('96.78 % or more of the decays of the first nuclide' in low['title'], '96.78 % or more of the decays pass through here' in low['tip'], low['row']),
+              (True, True, '96.78 % or more'))
 
         # ---------------------------------------------------------- the series layout
         # The chain drawn as Radionuclide Decay Chains (rdc.html) draws it: a circle

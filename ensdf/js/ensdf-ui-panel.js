@@ -16,7 +16,7 @@
   // What this file uses of the files before it.
   const {
     // ensdf-ui-core.js
-    $, esc, state, saveState, nameHtml, nucLink, supHtml, statedModes, fmtDate, download, cell,
+    $, esc, state, saveState, nameHtml, nucLink, supHtml, statedModes, ownBranches, assumedBranches, fmtDate, download, cell,
   } = ui;
 
   const C = KVOT_ENSDF_CORE;
@@ -96,13 +96,16 @@
     if (!st.st && st.ts > 0) html.push(`<dt>Specific activity</dt><dd>${supHtml(INV.numText(((Math.LN2 / st.ts) * C.AVOGADRO) / a))} Bq/g</dd>`);
     if (k > 0) html.push(`<dt>Level energy</dt><dd>${valUnc(DOM.energyText(st.e, st.de), st.de, 'keV')}</dd>`);
     html.push(`<dt>Spin and parity</dt><dd>${st.j ? esc(st.j) : '<span class="nz-dim">not assigned</span>'}</dd>`);
-    const inferred = (st.br || []).filter((b) => b[3]);
-    if ((st.dm && st.dm.length) || inferred.length) {
-      const items = (st.dm || []).map((dm) => `<li>${modeStatedHtml(dm)}</li>`);
-      for (const b of inferred) {
-        items.push(`<li><span class="nz-mode">${supHtml(C.modeText(b[0]))}</span> ${supHtml(C.pctText(b[1]))} <span class="nz-inferred" title="${b[0] === 'IT' ? 'ENSDF gives no decay mode for this excited state. One with none decays by gamma emission, which is how ENSDF means it.' : 'ENSDF gives no percentage for this mode. It is taken from the Q-values: this is the only beta or electron-capture branch that is energetically open.'}">${b[0] === 'IT' ? 'assumed: an excited state with no decay given decays by gamma emission' : 'inferred from the Q-values; not stated in ENSDF'}</span></li>`);
-      }
-      html.push(`<dt>Decay</dt><dd><ul class="nz-modes">${items.join('')}</ul></dd>`);
+    /* What the adopted level states, then what it does not: the way, its share, and in a few words where it is from. */
+    const modes = (st.dm || []).map((dm) => `<li>${modeStatedHtml(dm)}</li>`);
+    const further = (b, title, text) => modes.push(`<li><span class="nz-mode">${supHtml(C.modeText(b[0]))}</span> ${supHtml(C.sharePct(b[1], b[4]))} <span class="nz-inferred" title="${title}">${text}</span></li>`);
+    for (const b of ownBranches(st)) further(b, 'The adopted level gives no share for this mode. This is what the state’s own decay data set says.', 'by its decay data set');
+    for (const b of assumedBranches(st)) {
+      if (b[0] === 'IT') further(b, 'ENSDF gives no decay mode for this excited state. One with none decays by gamma emission, which is how ENSDF means it.', 'assumed: an excited state with no decay given decays by gamma emission');
+      else further(b, 'ENSDF gives no percentage for this mode. It is taken from the Q-values: this is the only beta or electron-capture branch that is energetically open.', 'inferred from the Q-values; not stated in ENSDF');
+    }
+    if (modes.length) {
+      html.push(`<dt>Decay</dt><dd><ul class="nz-modes">${modes.join('')}</ul></dd>`);
     } else if (!st.st) {
       html.push('<dt>Decay</dt><dd><span class="nz-dim">no decay mode in this database</span></dd>');
     }

@@ -492,6 +492,29 @@
     return k >= 0 && Math.abs(E[k].n - target.n) <= tol ? k : -1;
   }
 
+  /* The levels of a scheme from the top down. */
+  function fromTheTop(E) {
+    return [...E.keys()].sort((p, q) => ((E[q].n || 0) - (E[p].n || 0)) || (q - p));
+  }
+
+  /* Where the gamma rays of level i take what is in it, as [level, part of
+     it]: by their intensities, or in equal parts where none has any; null
+     where no ray can be placed. */
+  function waysDown(levels, E, i, weightOf, A) {
+    const all = [];
+    let W = 0;
+    for (const g of levels[i].gam) {
+      const f = finalLevel(E, i, g, A);
+      if (f < 0) continue;
+      const w = weightOf(g);
+      all.push([f, w]);
+      W += w;
+    }
+    if (!all.length) return null;
+    if (W > 0) return all.filter(([, w]) => w > 0).map(([f, w]) => [f, w / W]);
+    return all.map(([f]) => [f, 1 / all.length]);
+  }
+
   /**
    * Follow a cascade down a level scheme and say where it comes to rest.
    *
@@ -527,27 +550,12 @@
     if (start >= 0) { pop[start] = 1; total = 1; } else if (direct) {
       for (let i = 0; i < n; i++) { pop[i] = direct[i] || 0; total += pop[i]; }
     }
-    const outsOf = (i) => {
-      const all = [];
-      let W = 0;
-      for (const g of levels[i].gam) {
-        const f = finalLevel(E, i, g, A);
-        if (f < 0) continue;
-        const w = weightOf(g);
-        all.push([f, w]);
-        W += w;
-      }
-      if (!all.length) return null;
-      if (W > 0) return all.filter(([, w]) => w > 0).map(([f, w]) => [f, w / W]);
-      return all.map(([f]) => [f, 1 / all.length]);
-    };
     const result = new Map();
     if (total > 0) {
-      const order = [...Array(n).keys()].sort((p, q) => ((E[q].n || 0) - (E[p].n || 0)) || (q - p));
-      for (const i of order) {
+      for (const i of fromTheTop(E)) {
         if (pop[i] <= 0) continue;
         if (stateAt[i] >= 0 && i !== start) continue;
-        const outs = outsOf(i);
+        const outs = waysDown(levels, E, i, weightOf, A);
         if (outs) for (const [f, share] of outs) pop[f] += pop[i] * share;
         pop[i] = 0;
       }
@@ -591,9 +599,11 @@
   const ISOMER_MIN_S = 1e-6;
 
   /* Flags on a state's emitted energies (st.emitx). */
-  const EMIT_MISSING = 1;   // a branch has neither decay data set nor Q-value: the energies are low
-  const EMIT_SCALED = 2;    // gamma intensities only relative, scaled to the energy they carry
-  const EMIT_Q = 4;         // a branch estimated from its Q-value
+  const EMIT_MISSING = 1;   // nothing says what a branch gives off: the energies are low
+  const EMIT_SCALED = 2;    // intensities set by what they must add up to: gamma rays given only relative to each other, feedings of more than all decays
+  const EMIT_Q = 4;         // a branch estimated: from its Q-value, or with the feedings its gamma rays leave
+
+  const ELECTRON_KEV = 510.99895;    // the electron's mass
 
   /*
     K-shell (1s) binding energies in keV, Z = 1 to 100 (X-ray Data Booklet,
@@ -631,25 +641,63 @@
   const l3ShellKeV = (z) => kShellKeV(z) * (0.085 + 0.0007 * z);
 
   /*
-    What the atom gives off after electron capture with q keV to spare, per
-    capture, as [energy, of it in X-rays]. The electron comes from the K,
-    L1 or M1 shell in proportion to (q - B)^2 times its density at the
-    nucleus, so near the K threshold the K shell falls out: 235Np, with 8.6
-    keV over the uranium K edge, captures from it 5 % of the time.
+    The shell an electron is captured from with q keV to spare: the binding
+    energies of K, L1 and M1, and the weight of each, (q - B)^2 times its
+    density at the nucleus. Near the K threshold the K shell falls out: 235Np,
+    with 8.6 keV over the uranium K edge, captures from it 5 % of the time.
   */
-  function captureAtom(q, z) {
+  function captureShells(q, z) {
     const bk = kShellKeV(z), bl = l1ShellKeV(z), bm = 0.22 * bl;
     const rl = 0.07 + 0.0013 * z;
-    const w = (b, r) => (q > b ? (q - b) * (q - b) * r : 0);
-    const wk = Number.isFinite(q) ? w(bk, 1) : 1;
-    const wl = Number.isFinite(q) ? w(bl, rl) : rl;
-    const wm = Number.isFinite(q) ? w(bm, rl * 0.25) : rl * 0.25;
+    const w = (b, r) => (Number.isFinite(q) ? (q > b ? (q - b) * (q - b) * r : 0) : r);
+    return { bk, bl, bm, wk: w(bk, 1), wl: w(bl, rl), wm: w(bm, rl * 0.25) };
+  }
+
+  /* What the atom gives off after electron capture with q keV to spare, per
+     capture, as [energy, of it in X-rays]. */
+  function captureAtom(q, z) {
+    const { bk, bl, bm, wk, wl, wm } = captureShells(q, z);
     const sum = wk + wl + wm;
     if (!sum) return [0, 0];
     const pk = wk / sum, pl = wl / sum, pm = wm / sum;
     const energy = pk * bk + pl * bl + pm * bm;
     const xray = pk * fluorescenceK(z) * 0.88 * bk + pl * fluorescenceL(z) * 0.8 * l3ShellKeV(z);
     return [energy, xray];
+  }
+
+  /* The natural logarithm of the gamma function, by Lanczos; x > 0.5. */
+  function lnGamma(x) {
+    const c = [676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059,
+      12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+    const t = x + 6.5;
+    const sum = c.reduce((p, v, i) => p + v / (x + i), 0.99999999999980993);
+    return 0.5 * Math.log(2 * Math.PI) + (x - 0.5) * Math.log(t) - t + Math.log(sum);
+  }
+
+  /*
+    The share of positrons in electron-capture decay with q keV to spare to a
+    daughter of charge z, for a feeding that does not tell the two apart: the
+    rates of allowed decay (Bambynek et al., Rev. Mod. Phys. 49 (1977) 77),
+    with the Fermi function in the form of Bethe and Bacher. Of the 8,349
+    feedings of release 260901 that do tell, half are met to 0.004 and nine in
+    ten to 0.03.
+  */
+  function positronShare(q, z) {
+    const end = q / ELECTRON_KEV - 1;      // the most a positron can have, its own mass with it, in electron masses
+    if (!(end > 1)) return 0;
+    const az = z / 137.036, g = Math.sqrt(1 - az * az);
+    const N = 64, h = (end - 1) / N;       // Simpson's rule; nothing at either end
+    let sum = 0;
+    for (let i = 1; i < N; i++) {
+      const w = 1 + i * h, p2 = w * w - 1, p = Math.sqrt(p2);
+      const y = 2 * Math.PI * az * w / p;
+      sum += (i % 2 ? 4 : 2) * p * w * (end - w) ** 2 * (y / Math.expm1(y)) * (p2 / 4 + (az * w) ** 2) ** (g - 1);
+    }
+    /* What the two rates have in common, the nucleus's radius among it, is left out of both. */
+    const plus = sum * h / 3 * 2 * 4 ** (g - 1) * Math.exp(-lnGamma(2 * g + 1));
+    const { wk, wl, wm } = captureShells(q, z);
+    const capture = Math.PI / 4 * (2 * (z - 0.3) / 137.036) ** (2 * g + 1) * (wk + wl + wm) / ELECTRON_KEV ** 2;
+    return plus / (plus + capture);
   }
 
   /*
@@ -707,6 +755,152 @@
       if (Math.max(...v) === 100 || Math.abs(v.reduce((p, q) => p + q, 0) - 100) <= 2) so += 1;
     }
     return so > 0.8 * n;
+  }
+
+  /*
+    How often the gamma rays of a decay data set are given off when br of the
+    parent's decays go this way: photons(g), and transitions(g) with the
+    converted ones, per 100 decays of the parent -- or, in a set that is not
+    absolute, only relative to each other. %IG is per 100 decays as it stands;
+    RI has NR for that, and TI NT, or NR where NT is not given.
+  */
+  function rayCount(ds, br) {
+    const { nrbr } = normProducts(ds.norm || {}, ds.prod || {}, br);
+    const nt = num((ds.norm || {}).nt) * br;
+    const rays = ds.levels.flatMap((l) => l.gam).concat(ds.unplaced);
+    const any = (field) => rays.some((g) => num(g[field]) > 0);
+    const absolute = Number.isFinite(nrbr) || any('ig') || (Number.isFinite(nt) && any('ti'));
+    const kr = !absolute ? 1 : Number.isFinite(nrbr) ? nrbr : nt;
+    const kt = absolute && Number.isFinite(nt) ? nt : kr;
+    const converted = (g) => 1 + Math.max(0, num(g.cc) || 0);
+    return {
+      absolute,
+      photons: (g) => (num(g.ig) > 0 ? num(g.ig) : num(g.ri) * kr),
+      transitions: (g) => (num(g.ig) > 0 ? num(g.ig) * converted(g) : num(g.ti) > 0 ? num(g.ti) * kt : num(g.ri) * kr * converted(g)),
+    };
+  }
+
+  /* An electron-capture record's intensities, as [positrons, all]: IB, and IE
+     with it -- or NaN and TI, where the record has only the total, or leaves
+     out the part there is more of: 142Dy's has 4.1 of capture in all of 94. */
+  function captureParts(f) {
+    const [ib, ie, ti] = [f.ib, f.ie, f.ti].map((x) => Math.max(0, num(x) || 0));
+    return ti > 1.5 * (ib + ie) ? [NaN, ti] : [ib, ib + ie];
+  }
+
+  /* Per 100 decays of the parent, how many feed a level by one of its alpha,
+     beta or electron-capture records. */
+  function feedingIntensity(f, br, nbbr) {
+    if (f.kind === 'A') return Math.max(0, num(f.ia) || 0) * br;
+    if (f.kind === 'B') return Math.max(0, num(f.ib) || 0) * nbbr;
+    return f.kind === 'E' ? captureParts(f)[1] * nbbr : 0;
+  }
+
+  /*
+    The feedings of a decay data set that gives none to an excited level, from
+    its gamma rays: a level is fed by what leaves it beyond what comes down to
+    it from above -- and all of that goes on, where the rays show less of it or
+    nothing, as when the one ray of a level has no intensity. Together with
+    what the data set sends straight to the ground state (given) they are all
+    the decays. Intensities relative to each other are scaled to that. Where
+    they are per decay, what is left feeds the ground state, if the rays come
+    down to it, or else no level that is known; where the levels would take
+    more than there are, all are scaled down.
+
+    What the gamma rays carry beyond the energy of the levels fed, those that
+    are placed nowhere for one, is added to every feeding alike, no further
+    than the decay has (spare). Intensities per decay that have the levels fed
+    more than twice over are not believed in this.
+
+    Tried on the data sets of release 260901 that do give their feedings and
+    have intensities per decay: of 1,592 mean energies of the levels fed, half
+    are met to 2 % and three in four to 9 %; of the shares of isomers in 380,
+    half to 0.003 and three in four to 0.02.
+
+    @returns {Array|null} rows as levelFeedings() has them; null where the
+      intensities tell nothing: they are relative only to others from the same
+      level, or no gamma ray is placed
+  */
+  function balancedFeedings(ds, E, ground, given, br, spare) {
+    if (perLevel(ds)) return null;
+    const count = rayCount(ds, br);
+    const weightOf = (g) => Math.max(0, count.transitions(g) || 0);
+    const energyOf = (rays) => rays.reduce((t, g) => t + weightOf(g) * (num(g.e) || 0), 0);
+    const come = new Array(E.length).fill(0), net = come.slice();
+    let carried = energyOf(ds.unplaced);
+    for (const i of fromTheTop(E)) {
+      if (i === ground) continue;
+      const rays = ds.levels[i].gam;
+      const out = rays.reduce((t, g) => t + weightOf(g), 0);
+      net[i] = Math.max(0, out - come[i]);
+      carried += energyOf(rays);
+      for (const [to, part] of waysDown(ds.levels, E, i, weightOf, ds.daughter.a) || []) come[to] += part * Math.max(out, come[i]);
+    }
+    const sum = net.reduce((t, w) => t + w, 0);
+    if (!(sum > 0) && !(count.absolute && carried > 0)) return null;
+    const straight = given.reduce((t, r) => t + r.I, 0);
+    const room = Math.max(0, 100 * br - straight);
+    const k = sum > room || !count.absolute ? room / sum : 1;
+    const rows = given.slice();
+    net.forEach((w, i) => { if (w * k > 0) rows.push({ i, e: E[i].n || 0, I: w * k, f: null }); });
+    if (!straight && room > k * sum) rows.push({ i: come[ground] > 0 ? ground : -1, e: 0, I: room - k * sum, f: null });
+    const all = rows.reduce((t, r) => t + r.I, 0);
+    const more = (count.absolute && sum <= 2 * room ? carried : k * carried) - rows.reduce((t, r) => t + r.I * r.e, 0);
+    if (more > 0) for (const r of rows) r.e = Math.max(r.e, Math.min(r.e + more / all, Number.isFinite(spare) ? spare : Infinity));
+    return rows;
+  }
+
+  /*
+    What feeds the levels of a decay data set, per 100 decays of the parent,
+    when br of them go this way and one to the ground state has spare keV.
+
+    A data set that feeds no excited level leaves it to its gamma rays, see
+    above. Where those tell nothing, alpha and beta-minus decay are taken to
+    feed none; of electron capture nothing is said, for there it decides how
+    many positrons there are. What feeds no level goes straight to where the
+    branch comes to rest, the ground state or an isomer.
+
+    Feedings can add up to more than all decays, most often because some are
+    upper limits: 152Ho's 162-second state has 217 %. The limits give way
+    first, and where that is not enough all do alike.
+
+    @returns {{rows: Array, energy: number, flags: number}|null} rows of
+      {i: the level's index, -1 for none, e: its energy in keV, I, f: the
+      record, or null where there is none}; energy: what the levels were given
+      before anything gave way; flags: EMIT_Q, EMIT_SCALED
+  */
+  function levelFeedings(ds, fam, br, spare) {
+    const { nbbr } = normProducts(ds.norm || {}, ds.prod || {}, br);
+    const E = ds.levels.map((l) => levelEnergy(l.e));
+    const ground = E.findIndex((e) => e.n === 0 && !e.x);
+    let rows = [], flags = 0;
+    ds.levels.forEach((l, i) => {
+      for (const f of l.feed) {
+        const I = feedingIntensity(f, br, nbbr);
+        if (I > 0) rows.push({ i, e: E[i].n || 0, I, f });
+      }
+    });
+    if (rows.every((r) => r.i === ground)) {
+      const found = balancedFeedings(ds, E, ground, rows, br, spare);
+      if (found || !rows.length) flags |= EMIT_Q;
+      if (found) rows = found;
+      else if (!rows.length) {
+        if (fam === 'EC') return null;
+        rows = [{ i: -1, e: 0, I: 100 * br, f: null }];
+      }
+    }
+    const add = (list) => list.reduce((t, r) => t + r.I, 0);
+    const energy = rows.reduce((t, r) => t + r.I * r.e, 0);
+    const over = add(rows) - 100 * br;
+    if (over > br) {                         // one per cent is let pass, as rounding
+      const limits = rows.filter((r) => r.f && /^L[TE]$/.test(r.f.dia || r.f.dti || r.f.die || r.f.dib || ''));
+      const most = add(limits);
+      for (const r of limits) r.I *= Math.max(0, 1 - over / most);
+      const k = Math.min(1, 100 * br / add(rows));
+      for (const r of rows) r.I *= k;
+      if (over > 10 * br) flags |= EMIT_SCALED;
+    }
+    return { rows, energy, flags };
   }
 
   function createBuilder() {
@@ -934,9 +1128,10 @@
      * An IT data set has no feeding: its cascade starts at the parent level
      * itself, which is in the data set as one of the levels.
      *
+     * @param {Object|null} fed - levelFeedings() of the data set
      * @returns {Map<number, number>|null} daughter state index -> fraction
      */
-    function feedingOf(ds, dNuc, dStates, parentLevelE) {
+    function feedingOf(ds, dNuc, dStates, parentLevelE, fed) {
       const levels = ds.levels;
       if (!levels.length) return null;
       const E = levels.map((lv) => levelEnergy(lv.e));
@@ -996,19 +1191,8 @@
         const cc = num(g.cc);
         return ri * (Number.isFinite(nr) ? nr : 1) * (1 + (Number.isFinite(cc) && cc > 0 ? cc : 0));
       };
-      const direct = levels.map((lv) => {
-        let t = 0;
-        for (const f of lv.feed) {
-          let v = NaN;
-          if (f.kind === 'B') v = num(f.ib);
-          else if (f.kind === 'E') {
-            v = num(f.ti);
-            if (!Number.isFinite(v)) { const b = num(f.ib), e = num(f.ie); v = (Number.isFinite(b) ? b : 0) + (Number.isFinite(e) ? e : 0); }
-          } else if (f.kind === 'A') v = num(f.ia);
-          if (Number.isFinite(v) && v > 0) t += v;
-        }
-        return t;
-      });
+      const direct = new Array(levels.length).fill(0);
+      for (const r of fed ? fed.rows : []) if (r.i >= 0) direct[r.i] += r.I;
       return cascade(levels, E, stateAt, startAt, direct, weightOf, dNuc.a);
     }
 
@@ -1221,12 +1405,12 @@
       /*
         Decay modes the file does not give. An excited state with none decays
         by gamma emission, which is how ENSDF means it (IT). A radioactive
-        ground state with none -- 127Te, 128La in this release, where the
-        percentage sits only in a comment -- or with modes that add up to
-        much less than 100 % (251Fm gives only its 1.8 % alpha) is given the
-        beta or electron-capture branch its Q-values allow, when only one of
-        the two is open. Either way the branch is marked as inferred, and the
-        page says so wherever it shows one.
+        ground state with none, on its adopted level or in a decay data set
+        of its own (see ownBranches()) -- 235Ac in this release -- or with
+        modes that add up to much less than 100 % (251Fm gives only its 1.8 %
+        alpha) is given the beta or electron-capture branch its Q-values
+        allow, when only one of the two is open. Either way the branch is
+        marked as inferred, and the page says so wherever it shows one.
       */
       const entryById = new Map(summary.map((e) => [e.z * 1000 + e.a, e]));
       const qbOf = (z, a) => {
@@ -1257,7 +1441,8 @@
           st.br = all.map((b) => {
             const sh = b.shift;
             const row = [b.mode, b.pct, []];
-            if (b.inferred) row[3] = 1;
+            /* 1: inferred; 2: given by the state's own decay data set and not by its adopted level. */
+            if (b.inferred || b.own) row[3] = b.inferred ? 1 : 2;
             /* A percentage given as a limit (< 20, >= 99, ~ 5) keeps its sign. */
             const op = { LT: '<', GT: '>', LE: '<=', GE: '>=', AP: '~', '~': '' }[b.op] ?? (b.op === '=' ? '' : b.op || '');
             if (op) { row[3] = row[3] || 0; row[4] = op; }
@@ -1310,6 +1495,44 @@
       };
       return { summary: out, details };
 
+      /*
+        The ways of decay of a state whose adopted level gives none, from its
+        own decay data sets: 191Tl's isomer, with a data set of electron
+        capture that says 100 % and no word of it on the level. The percentage
+        is null where the data set has none -- but isomeric transition is then
+        left out, being what inferred() takes an isomer with nothing else for.
+      */
+      function ownBranches(dsList) {
+        const out = [];
+        for (const ds of dsList) {
+          const shift = modeShift(ds.mode);
+          if (!shift || shift.delayed || out.some((b) => b.shift.family === shift.family)) continue;
+          const { br, dbr } = ds.norm || {};
+          const pct = num(br) > 0 ? +(100 * num(br)).toPrecision(6) : null;
+          if (pct === null && shift.family === 'IT') continue;
+          out.push({ mode: shift.family === 'EC' ? 'EC+B+' : ds.mode, pct, op: /^(LT|GT|LE|GE|AP)$/.test(dbr) ? dbr : '=', shift, own: true });
+        }
+        return out;
+      }
+
+      /* The part of a state's decays that goes the way of a data set; NaN where nothing says. */
+      function branchOf(st, fam, ds) {
+        const br = num((ds.norm || {}).br);
+        if (Number.isFinite(br)) return br;
+        const b = st._branches.find((x) => x.shift.family === fam && !x.shift.delayed && x.pct !== null);
+        if (b) return b.pct / 100;
+        return st._branches.length === 1 && st._branches[0].pct === null ? 1 : NaN;
+      }
+
+      /* What a decay to the daughter's ground state has to spare, in keV: Q and
+         the state's own energy. Two data sets have Q in MeV, a thousandth of
+         the adopted one. */
+      function spareOf(n, st, fam, ds) {
+        const q = num((ds.parents[0] || {}).qp);
+        const own = fam === 'EC' ? -num(((ds.daughter.adopted || {}).q || {}).qb) : num((n.adopted.q || {})[fam === 'A' ? 'qa' : 'qb']);
+        return (Math.abs(own / q - 1000) < 100 ? 1000 * q : q) + st.en;
+      }
+
       function stateEntry(n, ad, li, k, dsList) {
         const lv = ad.levels[li];
         const hl = halfLife(lv.t);
@@ -1328,6 +1551,7 @@
         if (lv.mu) st.mu = lv.mu;
         if (lv.qm) st.qm = lv.qm;
         st._branches = branchesOf(lv.modes);
+        if (!st._branches.length && !hl.stable) st._branches = ownBranches(dsList);
         st._feeding = new Map();
         const dStatesFor = (dz, da) => stateIdx.get(dz * 1000 + da);
         for (const ds of dsList) {
@@ -1339,7 +1563,9 @@
           const sh = modeShift(ds.mode);
           if (!sh || sh.fission) continue;
           if (dNuc.z !== n.z + sh.dz || dNuc.a !== n.a + sh.dz + sh.dn) continue;
-          const map = feedingOf(ds, dNuc, dStates, fam === 'IT' ? levelEnergy(lv.e) : null);
+          const br = branchOf(st, fam, ds);
+          const fed = fam === 'IT' ? null : levelFeedings(ds, fam, br > 0 ? br : 1, spareOf(n, st, fam, ds));
+          const map = feedingOf(ds, dNuc, dStates, fam === 'IT' ? levelEnergy(lv.e) : null, fed);
           if (map) st._feeding.set(fam, { map, dsid: ds.dsid });
         }
         if (!hl.stable) {
@@ -1363,20 +1589,23 @@
         decays. A branch gives its particles' own energies -- the alpha
         energies, the mean beta and positron energies -- and the energy of the
         levels it feeds, less whatever is left in a daughter isomer: that is
-        given off when the isomer itself decays, and counted there. The
-        gamma rays the data set lists take their share of that de-excitation
-        energy; conversion electrons take the rest, with the X-rays and Auger
-        electrons that follow them. After electron capture the atom gives off
-        the binding energy of the captured electron as X-rays and Auger
-        electrons, which ENSDF does not list; that is estimated from the K-
-        shell binding energy and the fluorescence yield. A branch with no
-        decay data set is estimated from its Q-value where it can be (alpha:
-        all of Q; beta: a third of it) and flagged.
+        given off when the isomer itself decays, and counted there. What feeds
+        the levels is levelFeedings()'s to say. The gamma rays the data set
+        lists take their share of that de-excitation energy; conversion
+        electrons take the rest, with the X-rays and Auger electrons that
+        follow them. After electron capture the atom gives off the binding
+        energy of the captured electron as X-rays and Auger electrons, which
+        ENSDF does not list; that is estimated from the K-shell binding energy
+        and the fluorescence yield. A branch with no decay data set is
+        estimated from its Q-value where it can be (alpha: all of Q; beta: a
+        third of it) and flagged.
 
         @returns {{v: number[], flags: number}|null} flags: EMIT_MISSING where
           a branch other than fission has neither data set nor Q-value,
           EMIT_SCALED where gamma intensities were only relative and are set by
-          the energy they must carry, EMIT_Q where a branch is estimated from Q.
+          the energy they must carry, or feedings of more than all decays were
+          brought down to them, EMIT_Q where a branch is estimated from Q, or
+          its feedings were found from its gamma rays.
       */
       function emissionOf(n, ad, st, k, lv, dsList) {
         const tot = [0, 0, 0];
@@ -1386,7 +1615,7 @@
         for (const ds of dsList) {
           const fam = dsFamily(ds.mode);
           if (done.has(fam) || !['A', 'B-', 'EC', 'IT'].includes(fam)) continue;
-          const e = datasetEmission(n, st, fam, ds, lv);
+          const e = datasetEmission(n, st, fam, ds);
           if (!e) continue;
           done.add(fam);
           for (let i = 0; i < 3; i++) tot[i] += e.v[i];
@@ -1412,7 +1641,7 @@
           } else if (f > 0.001) flags |= EMIT_MISSING;
         }
         /* An isomer with no modes at all de-excites by IT. */
-        if (k > 0 && !st._branches.length && !dsList.length) {
+        if (k > 0 && !st._branches.length && !covered) {
           const it = adoptedItEmission(n, k, lv);
           if (it) { for (let i = 0; i < 3; i++) tot[i] += it[i]; covered = 1; }
         }
@@ -1420,144 +1649,87 @@
         return { v: tot.map((x) => +(x / 1000).toPrecision(5)), flags };
       }
 
-      /* One decay data set's share, in keV per decay of the parent. */
-      function datasetEmission(n, st, fam, ds, lv) {
-        const norm = ds.norm || {};
-        const pn = ds.prod || {};
-        let br = num(norm.br);
-        if (!Number.isFinite(br)) {
-          const b = st._branches.find((x) => x.shift.family === fam && !x.shift.delayed && x.pct !== null);
-          br = b ? b.pct / 100 : (st._branches.length === 1 && st._branches[0].pct === null ? 1 : NaN);
-        }
-        if (!Number.isFinite(br) || br <= 0) return null;
-        const { nrbr, nbbr } = normProducts(norm, pn, br);
+      /* One decay data set's share, in keV per decay of the parent; null where
+         it does not say. */
+      function datasetEmission(n, st, fam, ds) {
+        const br = branchOf(st, fam, ds);
+        if (!(br > 0)) return null;
+        const spare = spareOf(n, st, fam, ds);
+        const fed = fam === 'IT' ? { rows: [], energy: 0, flags: 0 } : levelFeedings(ds, fam, br, spare);
+        if (!fed) return null;
+        let { flags } = fed;
         const d = ds.daughter;
-        const dLevels = d.adopted ? d.adopted.levels : [];
-        const dStates = stateIdx.get(d.z * 1000 + d.a) || [];
-        /* Where the branch comes to rest, and the energy it leaves there. */
-        const fed = st._feeding.get(fam);
-        const kept = [];
-        let retained = 0;
-        if (fed) {
-          for (const [kk, f] of fed.map) {
-            if (kk <= 0 || dStates[kk] === undefined) continue;
-            const e = levelEnergy(dLevels[dStates[kk]].e);
-            if (!Number.isFinite(e.n)) continue;
-            retained += f * e.n;
-            kept.push(e.n);
-          }
-        }
-        const isKept = (e) => Number.isFinite(e) && kept.some((x) => Math.abs(x - e) <= Math.max(1, 0.002 * x));
-        let flags = 0;
-        let alpha = 0, electron = 0, photon = 0;
-        let feedE = 0, feedI = 0;
-        const qp = num((ds.parents[0] || {}).qp);
         const zd = d.z;
         const bk = kShellKeV(zd);
-        const E = ds.levels.map((l) => levelEnergy(l.e));
-        ds.levels.forEach((l, i) => {
-          const el = Number.isFinite(E[i].n) ? E[i].n : 0;
-          for (const f of l.feed) {
-            if (f.kind === 'A') {
-              const ia = num(f.ia), ea = num(f.e);
-              if (!(ia > 0) || !Number.isFinite(ea)) continue;
-              const I = ia * br;
-              alpha += I * ea * (1 + 4 / Math.max(1, n.a - 4));
-              feedE += I * el; feedI += I;
-            } else if (f.kind === 'B') {
-              const ib = num(f.ib);
-              if (!(ib > 0)) continue;
-              const I = ib * nbbr;
-              let eav = num(f.eav);
-              if (!Number.isFinite(eav)) { const e0 = num(f.e); eav = Number.isFinite(e0) ? e0 / 3 : 0; }
-              electron += I * eav;
-              feedE += I * el; feedI += I;
-            } else if (f.kind === 'E') {
-              const ib = num(f.ib) > 0 ? num(f.ib) * nbbr : 0;
-              let ie = num(f.ie) > 0 ? num(f.ie) * nbbr : 0;
-              if (!ib && !ie && num(f.ti) > 0) ie = num(f.ti) * nbbr;
-              if (!ib && !ie) continue;
-              let eav = num(f.eav);
-              if (!Number.isFinite(eav)) { const e0 = num(f.e); eav = Number.isFinite(e0) ? 0.4 * e0 : 0; }
-              electron += ib * eav;
-              photon += ib * 2 * 510.99895;
-              const [atom, xray] = captureAtom(Number.isFinite(qp) ? qp + st.en - el : NaN, zd);
-              photon += ie * xray;
-              electron += ie * (atom - xray);
-              feedE += (ib + ie) * el; feedI += ib + ie;
-            }
+        /* Where the branch comes to rest, and the energy it leaves there. */
+        const dLevels = d.adopted ? d.adopted.levels : [];
+        const dStates = stateIdx.get(d.z * 1000 + d.a) || [];
+        const rest = st._feeding.get(fam);
+        const kept = [];
+        let retained = 0;
+        for (const [kk, f] of rest ? rest.map : []) {
+          if (kk <= 0 || dStates[kk] === undefined) continue;
+          const e = levelEnergy(dLevels[dStates[kk]].e);
+          if (!Number.isFinite(e.n)) continue;
+          retained += f * e.n;
+          kept.push(e.n);
+        }
+        const isKept = (e) => Number.isFinite(e) && kept.some((x) => Math.abs(x - e) <= Math.max(1, 0.002 * x));
+        let alpha = 0, electron = 0, photon = 0;
+        let feedE = 0, feedI = 0;
+        for (const { i, e: above, I, f } of fed.rows) {
+          const e = above + (i < 0 ? retained : 0);
+          const left = Math.max(0, spare - e);       // what the particles have, where the record does not say
+          const { e: own, eav } = f || {};           // the particle's own energy, and the mean
+          const first = (...list) => list.find((x) => Number.isFinite(x)) || 0;
+          feedE += I * e; feedI += I;
+          if (fam === 'A') {
+            /* An alpha energy is without the recoil; what is left has it already. */
+            alpha += I * first(num(own) * (1 + 4 / Math.max(1, n.a - 4)), left);
+          } else if (fam === 'B-') {
+            electron += I * first(num(eav), num(own) / 3, left / 3);
+          } else {
+            const [ib, both] = f ? captureParts(f) : [NaN, 1];
+            const plus = I * (Number.isFinite(ib) ? ib / both : positronShare(left, zd));
+            electron += plus * first(num(eav), 0.45 * (left - 2 * ELECTRON_KEV));
+            photon += plus * 2 * ELECTRON_KEV;
+            const [atom, xray] = captureAtom(spare - e, zd);
+            photon += (I - plus) * xray;
+            electron += (I - plus) * (atom - xray);
           }
-        });
-        /* The de-excitation energy of the branch. */
-        let deexc;
-        if (fam === 'IT') deexc = 100 * br * Math.max(0, st.en - retained);
-        else if (feedI > 0) deexc = Math.max(0, feedE - feedI * retained);
-        else deexc = NaN;
-        if (feedI === 0 && fam !== 'IT') {
-          /* No feeding records: take the whole Q to the ground state. */
-          if (fam === 'A' && Number.isFinite(qp)) { alpha = 100 * br * (qp + st.en); flags |= EMIT_Q; }
-          else if (fam === 'B-' && Number.isFinite(qp)) { electron = 100 * br * (qp + st.en) / 3; flags |= EMIT_Q; }
         }
         /* Its gamma rays, what conversion they carry, and the K and L
            vacancies conversion leaves: three quarters of it in the K shell
            where the transition can reach it, in the L shell where not. */
-        let g = 0, gc = 0, rel = 0, relc = 0, vac = 0, relvac = 0;
+        const count = rayCount(ds, br);
         const xk = fluorescenceK(zd) * 0.88 * bk, xl = fluorescenceL(zd) * 0.8 * l3ShellKeV(zd);
-        const gammas = [];
-        ds.levels.forEach((l, i) => {
-          const from = E[i].n;
-          if (isKept(from) && !(fam === 'IT' && Math.abs(from - st.en) <= Math.max(1, 0.002 * st.en))) return;
-          for (const x of l.gam) gammas.push([x, from]);
-        });
-        for (const x of ds.unplaced) if (x.ri !== undefined) gammas.push([x, NaN]);
-        /* Relative intensity that ends in the ground state or a daughter isomer. */
-        let toRest = 0;
-        for (const [x, from] of gammas) {
-          const eg = num(x.e);
-          if (!Number.isFinite(eg)) continue;
-          const cc = num(x.cc) > 0 ? num(x.cc) : 0;
-          const ig = num(x.ig);
-          const ri = num(x.ri);
-          const xr = cc * (eg > bk ? 0.75 * xk + 0.2 * xl : 0.75 * xl);
-          if (Number.isFinite(ig) || (Number.isFinite(ri) && Number.isFinite(nrbr))) {
-            const I = Number.isFinite(ig) ? ig : ri * nrbr;
-            g += I * eg; gc += I * cc * eg; vac += I * xr;
-          } else if (Number.isFinite(ri)) {
-            rel += ri * eg; relc += ri * cc * eg; relvac += ri * xr;
-            const fl = x.fl ? levelEnergy(x.fl.replace(/\?$/, '')).n : from - eg;
-            if (Number.isFinite(fl) && (Math.abs(fl) <= 1 + 0.001 * eg || isKept(fl))) toRest += ri * (1 + cc);
-          }
+        const gammas = ds.unplaced.filter((x) => x.ri !== undefined);
+        for (const l of ds.levels) {
+          const from = levelEnergy(l.e).n;
+          if (!isKept(from) || (fam === 'IT' && Math.abs(from - st.en) <= Math.max(1, 0.002 * st.en))) gammas.push(...l.gam);
         }
-        if (!g && rel) {
-          /* Relative intensities only: scaled to the energy they must carry,
-             where the feedings say what that is, or else on the rule that
-             every decay ends in the ground state or an isomer. */
-          let sc = 0;
-          if (Number.isFinite(deexc) && deexc > 0) sc = deexc / (rel + relc);
-          else if (toRest > 0) {
-            sc = (100 * br) / toRest;
-            deexc = sc * (rel + relc);
-            if (fam === 'EC') {
-              const mean = deexc / (100 * br);
-              const [atom, xray] = captureAtom(Number.isFinite(qp) ? qp + st.en - mean : NaN, zd);
-              photon += 100 * br * xray;
-              electron += 100 * br * (atom - xray);
-            }
-          }
-          if (sc) {
-            g = sc * rel; gc = sc * relc; vac = sc * relvac;
-            flags |= EMIT_SCALED;
-          }
+        let g = 0, gc = 0, vac = 0;
+        for (const x of gammas) {
+          const eg = num(x.e), I = count.photons(x), cc = Math.max(0, num(x.cc) || 0);
+          if (!(I * eg > 0)) continue;
+          g += I * eg; gc += I * cc * eg;
+          vac += I * cc * (eg > bk ? 0.75 * xk + 0.2 * xl : 0.75 * xl);
         }
-        if (Number.isFinite(deexc)) {
-          const gam = Math.min(g, deexc);
-          const xray = Math.min(vac, deexc - gam);
-          photon += gam + xray;
-          electron += deexc - gam - xray;
-        } else {
-          photon += g + vac;
-          electron += Math.max(0, gc - vac);
+        /* The de-excitation energy of the branch. */
+        let deexc = Math.max(0, fam === 'IT' ? 100 * br * (st.en - retained) : feedE - feedI * retained);
+        if (g > 0 && !count.absolute) {
+          /* Relative intensities only: scaled to the energy they must carry. */
+          const k = deexc / (g + gc);
+          g *= k; vac *= k;
+          if (k > 0) flags |= EMIT_SCALED;
+        } else if (fed.energy > feedE && !kept.length) {
+          /* Of feedings that were too many, the gamma rays tell which were right, up to the energy they carry. */
+          deexc = Math.max(deexc, Math.min(g + gc, fed.energy));
         }
+        const gam = Math.min(g, deexc);
+        const xray = Math.min(vac, deexc - gam);
+        photon += gam + xray;
+        electron += deexc - gam - xray;
         return { v: [alpha / 100, electron / 100, photon / 100], flags, br };
       }
 

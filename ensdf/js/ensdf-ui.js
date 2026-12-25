@@ -25,7 +25,7 @@
   // What this file uses of the files before it.
   const {
     // ensdf-ui-core.js
-    $, esc, state, TABS, VIEWS, saveState, loadState, supHtml, statedModes, fmtDate, lifeOption, showTip, hideTip, download, cell,
+    $, esc, state, TABS, VIEWS, saveState, loadState, supHtml, statedModes, assumedBranches, fmtDate, lifeOption, showTip, hideTip, download, cell,
     // ensdf-ui-panel.js
     renderPanel,
     // ensdf-ui-radiation.js
@@ -493,7 +493,7 @@
     if (!g) { line('no adopted data'); return box; }
     line(g.st ? 'stable' : `T½ ${C.halfLifeText(g, true)}${C.halfLifeAlt(g) && !/ y$/.test(C.halfLifeText(g)) ? ` (${C.halfLifeAlt(g)})` : ''}`);
     const modes = statedModes(g);
-    const inf = (g.br || []).filter((b) => b[3]).map((b) => `${C.modeText(b[0])} ${C.pctText(b[1])} (inferred)`);
+    const inf = assumedBranches(g).map((b) => `${C.modeText(b[0])} ${C.pctText(b[1])} (inferred)`);
     if (modes.length || inf.length) line(modes.concat(inf).join(', '));
     const bits = [];
     if (g.j) bits.push(`Jπ ${g.j}`);

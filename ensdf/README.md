@@ -79,6 +79,23 @@ and the decay scheme offer these beside the state's own (`othersOf()` in
 `js/ensdf-scheme.js`). Nothing is reckoned from them: not the branches, the
 energy per decay or the chains, and Find nuclides leaves them out.
 
+Which of a daughter's isomers the decays of a state end in, and the energy it
+gives off per decay, are worked out from its decay data sets (`feedingOf()` and
+`datasetEmission()` in `js/ensdf-parse.js`). Many leave something out, and that
+is worked out from what they have. Of 3,582 data sets used, 541 of them of
+isomeric transition, 292 give no feedings of excited levels: `balancedFeedings()`
+finds them from the γ rays, from the top level down. In 411 the feedings add up
+to more than all decays, and the upper limits among them give way first. A
+record with only the total of electron capture and positrons is divided by the
+theory of allowed decay (`positronShare()`). A state whose adopted level names
+no way of decay takes it from its own data set, with the mark 2 on that branch
+in the summary; 1 marks one the reader assumes. An energy that rests on found
+or scaled feedings is flagged (`emitx`), and a state whose data do not tell has
+none. `tests/test-parse.js` says how the energies agree with ICRP Publication
+107 and whether a state gives off more than its decays have. It and the pages
+read `data/`, which a change to the reader leaves as it is until
+`scripts/gen-ensdf.mjs` is run again.
+
 Radionuclide Decay Chains (`rdc.html`), Canister Inventory and Dose
 Coefficients read ENSDF through the scripts in `js/` as well. The data of ICRP
 Publication 107 that Find nuclides compares with are the site's own copy,

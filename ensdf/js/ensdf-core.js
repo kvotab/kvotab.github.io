@@ -529,6 +529,13 @@
      The decay chain
      --------------------------------------------------------------------- */
 
+  /*
+    A row of st.br has a mark where the adopted level does not state the
+    branch: ASSUMED, by the reader, or 2, given by the state's own decay data
+    set.
+  */
+  const ASSUMED = 1;
+
   /* The branches of a state as [mode, percent or null, targets, inferred,
      limit]. Branches that add up to more than 100 % are scaled down to it
      -- but only the ones given as values: "%A=100, %SF<=20" is alpha at
@@ -539,7 +546,7 @@
     const total = br.reduce((t, b) => t + (b[1] === null || isLimit(b[4]) ? 0 : b[1]), 0);
     const scale = total > 100 ? 100 / total : 1;
     const out = [];
-    for (const [mode, pct, targets, inferred, op] of br) {
+    for (const [mode, pct, targets, mark, op] of br) {
       const limit = isLimit(op) ? op : '';
       const p = pct === null ? null : (limit ? pct : pct * scale);
       if (p !== null && minBranch && p < minBranch) continue;
@@ -547,7 +554,7 @@
          miss 1 by a little would lose decays (234Th's add up to 0.99999957). */
       const sum = targets.reduce((t, x) => t + x[3], 0);
       const tg = sum !== 1 && Math.abs(sum - 1) < 1e-3 ? targets.map((x) => [x[0], x[1], x[2], x[3] / sum]) : targets;
-      out.push([mode, p, tg, !!inferred, limit]);
+      out.push([mode, p, tg, mark === ASSUMED, limit]);
     }
     return out;
   }
@@ -566,12 +573,12 @@
     map = new Map();
     for (const n of idx.list) {
       (n.s || []).forEach((st, k) => {
-        for (const [mode, pct, targets, inferred, op] of st.br || []) {
+        for (const [mode, pct, targets, mark, op] of st.br || []) {
           for (const [z2, a2, k2, f] of targets) {
             if (k2 < 0) continue;
             const tk = `${z2},${a2},${k2}`;
             if (!map.has(tk)) map.set(tk, []);
-            map.get(tk).push({ z: n.z, a: n.a, k, mode, pct, f, op: op || '', inferred: !!inferred });
+            map.get(tk).push({ z: n.z, a: n.a, k, mode, pct, f, op: op || '', inferred: mark === ASSUMED });
           }
         }
       });
@@ -1112,7 +1119,8 @@
    * @returns {{v: number[], known: boolean, estimated: boolean, parts: Array}}
    *   known is false where the member, or one it carries, has no emitted
    *   energies in the database or lacks some of them; estimated where some
-   *   are estimated (from a Q-value, or relative gamma intensities scaled);
+   *   are estimated (from a Q-value, from gamma intensities that are only
+   *   relative, from feedings that are left out or are more than all decays);
    *   parts lists the carried states with their shares.
    */
   function chainEmission(idx, nd) {

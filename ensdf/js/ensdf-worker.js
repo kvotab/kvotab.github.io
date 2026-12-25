@@ -15,7 +15,7 @@
    cache-busting.
    ========================================================================== */
 /* global KVOT_ENSDF_OPEN */
-importScripts('./ensdf-parse.js?v=20261224k', './ensdf-open.js?v=20260923');
+importScripts('./ensdf-parse.js?v=20261225a', './ensdf-open.js?v=20260923');
 
 let details = null;
 

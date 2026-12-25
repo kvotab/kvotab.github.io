@@ -21,7 +21,7 @@
   // What this file uses of the files before it.
   const {
     // ensdf-ui-core.js
-    $, esc, state, saveState, supHtml, statedModes, download, cell,
+    $, esc, state, saveState, supHtml, statedModes, assumedBranches, download, cell,
     // ensdf-ui-find.js
     LIVES, plural,
   } = ui;
@@ -32,7 +32,7 @@
   const SRC = KVOT_ENSDF_SOURCES;
 
   /* The stamp of the worker is ensdf-sources.js's, and of ICRP 107 rdc.html's. */
-  const WORKER_URL = './ensdf/js/ensdf-worker.js?v=20261224k';
+  const WORKER_URL = './ensdf/js/ensdf-worker.js?v=20261225a';
   const ICRP_URL = './resources/js/rndecaydata.js?v=20260911';
   const ICRP = { key: 'icrp', label: 'ICRP Publication 107', short: 'ICRP 107' };
   /* How many rows a list shows before it asks. */
@@ -67,7 +67,7 @@
   /* What a state decays by, as ENSDF states it, and where it does not, as the page takes it to. */
   function modesHtml(st) {
     if (st.st) return '';
-    const said = statedModes(st).concat((st.br || []).filter((b) => b[3]).map((b) => `${C.modeText(b[0])} (inferred)`));
+    const said = statedModes(st).concat(assumedBranches(st).map((b) => `${C.modeText(b[0])} (inferred)`));
     return said.length ? supHtml(said.join(', ')) : '<span class="nz-dim">not known</span>';
   }
 
