@@ -309,11 +309,15 @@ def _build(table, rows, y, x, correlation, nugget, max_rows, restarts, seed):
     for nm, s in zip(P.x, span):
         if not s > 0:
             raise ValueError(f'{nm} has one value in the rows fitted')
+    # a column far from zero beside its range counts from its lowest value: the kernel sees differences only, and squares them after a division
+    at = np.where(np.abs(lo) > 1e3 * span, lo, 0.0)
+    if at.any():
+        X, Xf, lo, hi = X - at, Xf - at, lo - at, hi - at
     if not np.std(yf) > 0:
         raise ValueError(f'{y} has one value in these rows')
     restarts = (AUTO_RESTARTS if len(fit) <= AUTO_ROWS else 0) if restarts is None or restarts == '' else max(0, int(restarts))
     M = _Model()
-    M.P, M.fit, M.X, M.unit, M.Xf, M.yf, M.lo, M.hi, M.x, M.y = P, fit, X, unit, Xf, yf, lo, hi, list(P.x), y
+    M.P, M.fit, M.X, M.unit, M.at, M.Xf, M.yf, M.lo, M.hi, M.x, M.y = P, fit, X, unit, at, Xf, yf, lo, hi, list(P.x), y
     M.correlation, M.nugget, M.seed, M.restarts, M.max_rows = correlation, bool(nugget), int(seed), restarts, max_rows
     M.jitter = 1e-10
     M.warnings = []
@@ -374,7 +378,7 @@ def _marginals(M, grid=61):
             f = marginal_rbf(M.Xf, M.w, M.mu, M.ell, M.lo, M.hi, k, t)
         else:
             f = marginal_mc(_predict(M), M.lo, M.hi, k, t, M.seed, m=QMC_PICK)
-        out.append({'x': nm, 't': (t * M.unit[k]).tolist(), 'f': np.asarray(f, dtype=float).tolist()})
+        out.append({'x': nm, 't': ((t + M.at[k]) * M.unit[k]).tolist(), 'f': np.asarray(f, dtype=float).tolist()})
     return out
 
 
@@ -385,6 +389,8 @@ def _marginals(M, grid=61):
 def _fit_lines(M):
     """The model as the report fits it: the rows fitted, the kernel, the fit and its parameters."""
     L = [f'X = X / {M.unit.astype(int).tolist()}   # dates in days since 1970-01-01'] if (M.unit != 1).any() else []
+    if M.at.any():
+        L.append(f'at = np.array({M.at.tolist()}); X = X - at   # columns this far from zero count from their lowest value')
     if len(M.P.index) > M.max_rows:
         L.append(f'fit = np.sort(np.random.default_rng({M.seed}).choice(len(d), {M.max_rows}, replace=False))   # the {M.max_rows} rows the model is fitted to')
     else:
@@ -488,6 +494,12 @@ def _abp_tail(M, n, n_other):
     return '\n'.join(L)
 
 
+def _place(M, k, v):
+    """Values v of factor k as the table has them, in code."""
+    v = f'{v} + at[{k}]' if M.at[k] else v
+    return v if M.unit[k] == 1 else f'({v}) * {DAY}' if M.at[k] else f'{v} * {DAY}'
+
+
 def _marginal_tail(M, k, how, grid=61):
     """Marginal Model Plot of factor k: its main effect E[f | x_k] over its range in the rows fitted, on
     the scale every factor's plot shares (from the lowest to the highest of all the curves)."""
@@ -503,7 +515,7 @@ def _marginal_tail(M, k, how, grid=61):
         'f_lo, f_hi = min(f.min() for f in curves), max(f.max() for f in curves)',
         'pad = 0.06 * ((f_hi - f_lo) or abs(f_hi) or 1)',
         predictive.figure(260 if d > 3 else 300, 230),   # the page's width (240 for more than three factors, 260 at least)
-        f'ax.plot(ts[{k}]{"" if M.unit[k] == 1 else f" * {DAY}"}, curves[{k}], color="{predictive.BASE}", linewidth=2)   # {one_line(M.x[k])}',
+        f'ax.plot({_place(M, k, f"ts[{k}]")}, curves[{k}], color="{predictive.BASE}", linewidth=2)   # {one_line(M.x[k])}',
         'ax.set_ylim(f_lo - pad, f_hi + pad)',
         f'ax.set_xlabel({J(M.x[k])})', f'ax.set_ylabel({J(M.y)})',
         f'ax.set_title({J(M.y + " marginal model plot of " + M.x[k])}, wrap=True)',   # wrapped when longer than the graph is wide
@@ -563,7 +575,7 @@ def fit(table, y, x, rows=None, correlation='gaussian', nugget=False, max_rows=4
         'mu': M.mu, 'sigma2': M.c * M.s ** 2, 'nugget': (M.noise / M.c) if M.nugget else None, 'noise_var': M.noise * M.s ** 2 if M.nugget else None,
         'm2ll': -2 * (lml - len(M.yf) * math.log(M.s)), 'lml_normalized': lml,
         'jack_rsquare': 1 - float(np.sum(r * r)) / sst if sst > 0 else None, 'jack_rase': math.sqrt(float(np.mean(r * r))),
-        'marginal': _marginals(M), 'ranges': [[float(a), float(b)] for a, b in zip(M.lo * M.unit, M.hi * M.unit)],
+        'marginal': _marginals(M), 'ranges': [[float(a), float(b)] for a, b in zip((M.lo + M.at) * M.unit, (M.hi + M.at) * M.unit)],
         'notes': notes, 'code': _code(M, table_name, rows, how),
         'plots': {'head_code': _graph_head(M, table_name, rows, how), 'abp': _abp_tail(M, n, len(other)),
                   'marginal': [_marginal_tail(M, k, how) for k in range(d)]},
@@ -577,7 +589,7 @@ def save(table, y, x, rows=None, correlation='gaussian', nugget=False, max_rows=
     predictions of the rows fitted."""
     M = _model(table, rows, y, x, correlation, nugget, max_rows, restarts, seed)
     X, rws = M.P.all_rows()
-    pred, sd = M.gp.predict(X / M.unit, return_std=True) if len(rws) else (np.zeros(0), np.zeros(0))
+    pred, sd = M.gp.predict(X / M.unit - M.at, return_std=True) if len(rws) else (np.zeros(0), np.zeros(0))
     jack, _ = jackknife(M.gp, M.yf)
     return {'y': y, 'rows': rws.tolist(), 'pred': np.asarray(pred, dtype=float).tolist(), 'std': np.asarray(sd, dtype=float).tolist(),
             'jack_rows': M.P.index[M.fit].tolist(), 'jack': jack.tolist()}
@@ -594,7 +606,7 @@ def _predictor(table, rows=None, y=None, x=(), correlation='gaussian', nugget=Fa
     factors = [{'name': nm, 'type': 'continuous', 'min': float(Xf[:, k].min()), 'max': float(Xf[:, k].max()), 'mean': float(Xf[:, k].mean())} for k, nm in enumerate(M.x)]
 
     def run(settings):
-        X = np.array([[float(s[nm]) for nm in M.x] for s in settings], dtype=float) / M.unit
+        X = np.array([[float(s[nm]) for nm in M.x] for s in settings], dtype=float) / M.unit - M.at
         mean, sd = M.gp.predict(X, return_std=True)
         return [{'name': y, 'pred': mean, 'lower': mean - z * sd, 'upper': mean + z * sd, 'bounded': False}]
     return profile.Predictor(factors, run, data={nm: Xf[:, k].tolist() for k, nm in enumerate(M.x)})

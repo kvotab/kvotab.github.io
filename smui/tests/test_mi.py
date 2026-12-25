@@ -482,6 +482,17 @@ check('another alpha comes from the cache', ra['cached'], True)
 check.near('alpha 0.1: the interval of statsmodels\' conf_int(0.1)', gap([[x['lower'], x['upper']] for x in ra['analysis']['pooled']['rows']], ref.conf_int(0.1)), 0.0, abs_=1e-10)
 
 # ---- the graphs' matplotlib code, run with Agg on the CSV, against the report's numbers ----------------------------------
+# ---- a time stamp among the predictors: numbers that differ in their last digits only -----------------------------------------------
+rts = np.random.default_rng(3)
+hours, zts = np.sort(rts.uniform(0, 300, 400)), rts.normal(size=400)
+yts, gone = 2 * hours + 5 * zts + rts.normal(size=400), rts.random(400) < .3
+for said, by, zero in (('hours', 1.0, 0.0), ('seconds since 1970', 3600.0, 1.7e9), ('milliseconds since 1970', 3.6e6, 1.7e12)):
+    T_ts = table({'y': [None if g else float(v) for g, v in zip(gone, yts)], 'when': (zero + by * hours).tolist(), 'z': zts.tolist()})
+    whole = np.array(call('tables.impute', table=T_ts, columns=['y', 'when', 'z'], method='mice')['columns'][0]['values'], dtype=float)
+    check(f'imputed by a time in {said}: the values lie near the true ones', float(np.sqrt(np.mean((whole[gone] - yts[gone]) ** 2))) < 20, True)
+    pooled = call('mi.fit', table=T_ts, columns=['y', 'when', 'z'], response='y', effects=[['when'], ['z']], m=5)['analysis']['pooled']['rows']
+    check.near('... and the pooled slope is that of the numbers behind them', pooled[1]['estimate'] * by, 2.0, abs_=0.03)
+
 from test_charts import run_snippet_more  # noqa: E402
 
 OBS_C, IMP_C = '#2e6fbaff', '#b8406eff'

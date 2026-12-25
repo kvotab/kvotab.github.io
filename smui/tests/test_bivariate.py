@@ -1344,7 +1344,7 @@ check('Freq = the same rows repeated (η², its interval)', [round(x, 10) for x 
       [round(x, 10) for x in (es_rows(rr_)['η² (eta²)']['estimate'], es_rows(rr_)['η² (eta²)']['upper'])])
 
 # ---- the JZS Bayes factors
-check.near('JZS BF10 for the sleep data (t = −4.062128, 9 DF): 17.25888, BayesFactor\'s ttestBF', float(np.exp(F.jzs(-4.062127683382037, 10, 9)[0])), 17.25888, rel=3e-7)
+check.near('JZS BF10 for the sleep data (t = −4.062128, 9 DF): 17.25888, BayesFactor\'s ttestBF', float(np.exp(F.jzs(-4.062127683382037, 10, 9, np.sqrt(2) / 2)[0])), 17.25888, rel=3e-7)
 r_ = call('bivariate.oneway_bf', table=tes, y='y', x='g', rows=two_rows)
 t_ = float(stats.ttest_ind(b_, a_).statistic)
 ne_ = 18 * 23 / 41
@@ -1362,9 +1362,41 @@ check.near('prior scale r = 1: the noncentral t integral with r = 1', bf_rows(r1
 if pg is not None:
     check.near('prior scale r = 1: pingouin with r = 1', bf_rows(r1_)[0], float(pg.bayesfactor_ttest(t_, 18, 23, r=1.0)), rel=1e-8)
 check('three levels: no two-sample Bayes factor', 'error' in call('bivariate.oneway_bf', table=tes, y='y', x='g'), True)
-# a huge t stays finite in logs
-big_ = F.jzs(40.0, 5000, 9998)
-check('a huge t: log BF10 finite, the directions certain', (bool(np.isfinite(big_[0]) and big_[0] > 700), round(big_[1], 12), big_[2] < 1e-300), (True, 1.0, True))
+
+
+def jzs_log(t, n_, df_, r_, sign):
+    """The log of the one-sided factor, integrated over delta itself: the likelihood ratio of delta is exp(-mu^2/2) E[exp(z S)],
+    mu = delta sqrt(n), z = mu t/sqrt(df + t^2), S a chi variable with df + 1 degrees of freedom."""
+    u, nu_ = np.arange(-36, 8, 0.005), df_ + 1
+    dl = sign * np.exp(u)
+    s_ = np.arange(max(0.01, np.sqrt(nu_) - 14), np.sqrt(nu_) + abs(t) + 14, 0.05)
+    lp = stats.chi.logpdf(s_, nu_) + np.log(0.05)
+    lr = np.concatenate([special.logsumexp(lp + (dl[i:i + 500] * np.sqrt(n_) * t / np.sqrt(df_ + t * t))[:, None] * s_, axis=1) for i in range(0, len(u), 500)])
+    return float(special.logsumexp(lr - n_ * dl ** 2 / 2 + stats.cauchy.logpdf(dl, 0, r_) + u) + np.log(2 * 0.005))
+
+
+# strong evidence: BF10 beyond the largest number, and the factor of the other side, which is no 0
+for n_, d_ in ((40, 1.0), (200, -1.0), (400, 1.5), (1500, 1.3)):
+    got_ = F.jzs(d_ * np.sqrt(n_), n_, n_ - 1, 0.5)
+    want_ = [jzs_log(d_ * np.sqrt(n_), n_, n_ - 1, 0.5, s_) for s_ in (1, -1)]
+    check.near(f'n = {n_}, d = {d_}: log BF+0 = {got_[1]:.3f}, from the likelihood of δ integrated over the prior', got_[1], want_[0], abs_=1e-8)
+    check.near(f'... log BF−0 = {got_[2]:.3f}', got_[2], want_[1], abs_=1e-8)
+    check.near('... log BF10, the mean of the two', got_[0], np.logaddexp(*want_) - np.log(2), abs_=1e-8)
+for n_, d_ in ((2000, 1.5), (100000, 0.2), (1000000, -3.0)):
+    got_ = F.jzs(d_ * np.sqrt(n_), n_, n_ - 1, np.sqrt(2) / 2)
+    check(f'n = {n_}, d = {d_}: all three finite, the sum of the one-sided twice the two-sided one, the other side\'s below 1',
+          (bool(np.all(np.isfinite(got_))), abs(np.logaddexp(got_[1], got_[2]) - np.log(2) - got_[0]) < 1e-9, bool(-20 < min(got_[1:]) < 0)), (True, True, True))
+sy_ = es_rng.normal(0, 1, 3000)
+strong_ = {'a': sy_, 'b': sy_ + 3 + es_rng.normal(0, 1, 3000), 'g': np.where(np.arange(3000) % 2, 'p', 'q'), 'y': 4 * (np.arange(3000) % 2) + sy_}
+for fn_, kw_ in (('matchedpairs.bayes', dict(y1='a', y2='b')), ('bivariate.oneway_bf', dict(y='y', x='g')), ('bivariate.bivariate_bf', dict(y='y', x='b'))):
+    if fn_ == 'bivariate.bivariate_bf':
+        strong_['y'] = strong_['b'] * 2 + es_rng.normal(0, 0.8, 3000)
+    res_ = call(fn_, table=table(strong_), **kw_)
+    ns = code_ns(strong_, res_['code'], f'{fn_} of 3000 rows and a strong effect')
+    lb_ = [q_['log10'] for q_ in res_['table']['rows']]
+    check(f'{fn_}: BF10 is beyond 1e308 (10^{lb_[0]:.0f}), shown as infinite with its logarithm', (res_['table']['rows'][0]['bf10'], lb_[0] > 308), ('Infinity', True))
+    check(f'... the factor of the other side is a small number ({min(lb_[1:]):.2f} in log₁₀), not 0', -10 < min(lb_[1:]) < 0, True)
+    check.near('... and the code gives the three', float(np.max(np.abs(ns['lb'] / np.log(10) - lb_))) if 'lb' in ns else 9.0, 0.0, abs_=1e-9)
 
 # ---- the Bayes factor of the correlation (Ly, Verhagen and Wagenmakers 2016)
 xr_ = es_rng.normal(0, 1, 40)
@@ -1395,6 +1427,20 @@ def hyp3f2(a1, a2, a3, b1, b2, z):
         if abs(term_) < 1e-17 * abs(s_):
             break
     return s_
+
+
+for n_, r0_ in ((40, 0.35), (700, -0.8), (3000, 0.9)):      # strong evidence: the closed form in logs, the other side by quad
+    got_ = F.pearson_bf(r0_, n_, 1.0)
+    F21 = lambda a, b, c, z: float(special.hyp2f1(a, b, c, z))
+    peak_ = np.arctanh(r0_)
+    lf_ = lambda z: (n_ + 1) / 2 * np.log1p(-np.tanh(z) ** 2) - (n_ - 1.5) * np.log1p(-r0_ * np.tanh(z)) + np.log(F21(.5, .5, n_ - .5, (1 + r0_ * np.tanh(z)) / 2) / F21(.5, .5, n_ - .5, .5)) - np.log(2)
+    top_, w_ = lf_(peak_), 1 / np.sqrt(n_)
+    same_ = top_ + np.log(sum(integrate.quad(lambda z: np.exp(lf_(z) - top_), *sorted((peak_ + a * w_, peak_ + b * w_)), epsabs=0, epsrel=1e-11)[0] for a, b in ((-9, -3), (-3, 0), (0, 3), (3, 9)))) if abs(peak_) > 9 * w_ else None
+    end_ = -np.sign(r0_) * 40 / (abs(r0_) * n_ + np.sqrt(n_))
+    other_ = np.log(sum(integrate.quad(lambda z: np.exp(lf_(z)), *sorted((a * end_, b * end_)), epsabs=0, epsrel=1e-11)[0] for a, b in ((0, .02), (.02, .1), (.1, .4), (.4, 1)))) + np.log(2)
+    if same_ is not None:
+        check.near(f'r = {r0_} of {n_} pairs: log BF10 = {got_[0]:.3f}, by quad about its top', got_[0], same_, abs_=1e-7)
+    check.near(f'r = {r0_} of {n_} pairs: the log of the other side\'s factor = {min(got_):.3f}, by quad', float(got_[2] if r0_ > 0 else got_[1]), float(other_), abs_=1e-7)
 
 
 for kap_ in (1.0, 0.5, 2.0):
@@ -1513,14 +1559,10 @@ for kind_ in ('pooled', 'welch'):
             check.near('its code (welch): Bonett\'s SE', float(ns['se']), res_['table']['rows'][0]['se'], rel=1e-12)
 res_ = call('bivariate.oneway_bf', table=tes, y='y', x='g', rows=two_rows)
 ns = code_ns(cols_two, res_['code'], 'the two-sample Bayes factor')
-if 'bf' in ns:
-    check.near('its code: BF10', float(ns['bf']), res_['table']['rows'][0]['bf10'], rel=1e-7)
-    check.near('its code: BF+0', float(2 * ns['bf'] * ns['p']), res_['table']['rows'][1]['bf10'], rel=1e-7)
+check.near('its code: the three factors', float(np.max(np.abs(np.exp(ns['lb']) / bf_rows(res_) - 1))) if 'lb' in ns else 9.0, 0.0, abs_=1e-12)
 res_ = call('bivariate.bivariate_bf', table=tr_, y='y', x='x', freq='f')
 ns = code_ns({'x': xr_, 'y': yr_, 'f': fr2_}, res_['code'], 'the Bayes factor of the correlation')
-if 'bf_rho' in ns:
-    check.near('its code: BF10 of r', float(ns['bf_rho'](ns['r'], ns['n'], 1.0)), res_['table']['rows'][0]['bf10'], rel=1e-7)
-    check.near('its code: BF+0 of r', float(ns['bf_rho'](ns['r'], ns['n'], 1.0, 0, 1)), res_['table']['rows'][1]['bf10'], rel=1e-7)
+check.near('its code: the three factors of r', float(np.max(np.abs(np.exp(ns['lb']) / bf_rows(res_) - 1))) if 'lb' in ns else 9.0, 0.0, abs_=1e-12)
 res_ = call('bivariate.oneway_compare', table=tes, y='y', x='g', method='gameshowell', freq='f')
 ns = code_ns(cols_es, res_['code'], 'Games-Howell with Freq')
 if 'df_' in ns:
@@ -1532,8 +1574,8 @@ for fn_, label_ in (('matchedpairs.effect', 'the paired effect sizes'), ('matche
         check.near('its code: d_z', float(ns['dz']), res_['table']['rows'][0]['estimate'], rel=1e-12)
         check.near('its code: the exact lower limit of d_z', float(ns['lo']), res_['table']['rows'][0]['lower'], rel=1e-8)
         check.near('its code: d_av and Bonett\'s SE', float(ns['se']), res_['table']['rows'][2]['se'], rel=1e-12)
-    if 'bf' in ns:
-        check.near('its code: the paired BF10', float(ns['bf']), res_['table']['rows'][0]['bf10'], rel=1e-7)
+    if fn_ == 'matchedpairs.bayes':
+        check.near('its code: the three factors of the pairs', float(np.max(np.abs(np.exp(ns['lb']) / bf_rows(res_) - 1))) if 'lb' in ns else 9.0, 0.0, abs_=1e-12)
 
 # ---- Matched Pairs: the two graphs' matplotlib code, run on the whole table's CSV --------------
 # (dates as the page exports them: text; the code turns them back into milliseconds)

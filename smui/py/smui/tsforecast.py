@@ -205,7 +205,7 @@ def _code(table, time, loaded, out, criterion, H, h, level, table_name, where):
     units = {(k, c): ts.ets_units(S, *c, m)[0] for k, (_, S, _, _, m, cands, _) in enumerate(loaded, 1) if S is not None for c in cands}
     own = any(not u.plain for u in units.values())
     more = ', at=0, unit=1' if own else ''
-    L = [code_head(table_name, ['from statsmodels.tsa.exponential_smoothing.ets import ETSModel']),
+    L = [code_head(table_name, ['import itertools', 'from statsmodels.tsa.exponential_smoothing.ets import ETSModel']),
          f'TRENDS = {TRENDS!r}   # (statsmodels\' trend, damped) of N, A, Ad, M and Md',
          'SEASONS = {"N": None, "A": "add", "M": "mul"}', '', *ts.ets_search_code(),
          f'def fit_ets(y, m, error, trend, seasonal{more}):   # an ETS model, fitted as the report fits it (the missing values filled)',

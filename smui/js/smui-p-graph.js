@@ -1410,8 +1410,10 @@
     /* The ends of the axes of dates under bars and areas, which reach down to
        1970: as the graph gets them (smui-axis.js), by the first of the axes
        that share them. They are for the graph's code; and the part of a bar
-       that shows the selected rows is measured from there. */
+       that shows the selected rows is measured from there. Lying bars with
+       their values beside them end where these have room. */
     rooms() {
+      this.besideBars();
       const L = this.fig.layout, first = (name) => (L[name].matches ? `${name[0]}axis${L[name].matches.slice(1)}` : name);
       const nameOf = (tr, along) => `${along}axis${(tr[`${along}axis`] || along).slice(1)}`, bars = [];
       for (const s of this.fig.links) {
@@ -1431,6 +1433,19 @@
         const foot = Math.min(...ends);
         s.len = s.len.map((v) => Math.max(0, v - foot));
         over.base = s.len.map(() => foot);
+      }
+    }
+
+    besideBars() {
+      const L = this.fig.layout, wide = this.cellPx[0], spare = 0.045 * wide + 10;         // (what Plotly leaves beyond the longest bar, and most of the margin)
+      for (const tr of this.fig.traces) {
+        if (tr.type !== 'bar' || tr.orientation !== 'h' || tr.textposition !== 'outside' || !tr.text) continue;
+        const A = L[`xaxis${tr.xaxis.slice(1)}`], date = SM.util.isDate(this.fig.clocks[`xaxis${tr.xaxis.slice(1)}`]);
+        if (!A || A.type === 'log') continue;
+        const [lo, hi] = extent(tr.x) || [0, 0], foot = date ? lo - 0.05 * (hi - lo) : Math.min(0, lo);
+        const ends = tr.x.map((v, i) => { const need = 6 * String(tr.text[i]).length + 6; return v > foot && need > spare ? foot + (v - foot) / (1 - Math.min(0.5, (need - 10) / wide)) : -Infinity; });
+        const end = Math.max(...ends, A.autorangeoptions ? A.autorangeoptions.include ?? -Infinity : -Infinity);
+        if (end > hi) A.autorangeoptions = { ...A.autorangeoptions, include: end };
       }
     }
 
@@ -2032,13 +2047,13 @@
       grand += tot;
       cells.push({ P, z, rows, n, tot });
     }
-    const label = cc ? `Mean(${cc.name})` : 'Count', own = isTimeCol(cc) || isDate(cc);
+    const label = cc ? `Mean(${cc.name})` : 'Count', own = isTimeCol(cc) || isDate(cc), few = cc ? (SM.util.digitsOf(cc).sig || 5) - 2 : 0;       // (a label in a cell has few digits)
     cells.forEach((cl, i) => {
       const { P } = cl;
       const tr = { type: 'heatmap', x: hx.at, y: hy.at, z: cl.z, xaxis: P.xa, yaxis: P.ya, colorscale: cc ? RAMP : seqScale(), zmin: Number.isFinite(zmin) ? zmin : 0, zmax: Number.isFinite(zmax) ? zmax : 1, showscale: i === 0, xgap: 1, ygap: 1,
         colorbar: { title: { text: esc(label), side: 'right' }, thickness: 12, len: 0.8, outlinewidth: 0, x: 1.02 + (E.gy ? 0.06 : 0) }, hovertemplate: `${esc(label)}: %{z}<extra></extra>` };
       if (e.label && e.label !== 'none') {
-        tr.text = cl.z.map((row, iy) => row.map((v, ix) => (v == null ? '' : e.label === 'percent' ? `${(100 * cl.n[iy][ix] / (cl.tot || 1)).toFixed(1)}%` : own ? asIn(cc, v) : fmt(cc ? +v.toPrecision(3) : v))));
+        tr.text = cl.z.map((row, iy) => row.map((v, ix) => (v == null ? '' : e.label === 'percent' ? `${(100 * cl.n[iy][ix] / (cl.tot || 1)).toFixed(1)}%` : own || !cc ? asIn(cc, v) : asIn(cc, +v.toPrecision(few)))));
         tr.texttemplate = '%{text}';
         tr.textfont = { size: 10 };
       }
@@ -2196,7 +2211,7 @@
     const done = { type: 'smoother', method, lam: e.lambda ?? 0.05, frac: e.width ?? 0.667, it: e.robust ?? 3, conf: method !== 'lowess' && !!e.conf };
     E.done.push(done);
     const blocks = await perPair(E, 'graph.smoother', method === 'lowess' ? { method, frac: e.width ?? 0.667, it: e.robust ?? 3 } : { method, lam: e.lambda ?? 0.05, conf: !!e.conf, alpha: E.S.alpha || 0.05 });
-    if (blocks.some((b) => b.res.plain === false)) done.plain = false;       // (then the code has the spline's own function)
+    if (blocks.some((b) => b.res.plain === false)) done.plain = false;       // (the library's call by itself would not draw this curve)
     for (const b of blocks) {
       const c = b.res.curves[b.i];
       if (!c || c.error) { if (c && c.error && b.rows.length) E.note(`Smoother${b.gi >= 0 ? ` (${E.G.labels[b.gi]})` : ''}: ${c.error}.`); continue; }
@@ -2239,9 +2254,10 @@
      lengths of time. */
   function equation(f, x, y) {
     const dated = isDate(y), c = f.coef.map((v, k) => (isDate(x) ? v * SM.dates.DAY ** k : v));
-    const term = (v, s) => `${v < 0 ? '− ' : '+ '}${dated ? asApart(y, Math.abs(v), { sig: 4 }) : fmt(Math.abs(v), { sig: 4 })}${s}`;
-    const m = asIn(x, f.mean, { sig: 4 });
-    const parts = [dated ? asIn(y, c[0]) : fmt(c[0], { sig: 4 })];
+    const opts = SM.util.equationDigits(4, 4, x, y);
+    const term = (v, s) => `${v < 0 ? '− ' : '+ '}${dated ? asApart(y, Math.abs(v), opts) : fmt(Math.abs(v), opts)}${s}`;
+    const m = asIn(x, f.mean, opts);
+    const parts = [dated ? asIn(y, c[0]) : fmt(c[0], opts)];
     if (c.length > 1) parts.push(term(c[1], `·${x.name}`));
     if (c.length > 2) parts.push(term(c[2], `·(${x.name} − ${m})²`));
     if (c.length > 3) parts.push(term(c[3], `·(${x.name} − ${m})³`));
@@ -4075,7 +4091,7 @@
       const exX = extent(rows.map((r) => X.values[r])), exY = extent(rows.map((r) => Y.values[r]));
       // (a single date with a day on either side, or an hour, and a single time with a minute)
       const pad = (ex, c) => { const d = !ex ? 0 : 0.08 * (ex[1] - ex[0]) || (isDate(c) ? gapOf(c) : isTimeCol(c) ? 60 : 0.08); return ex ? [ex[0] - d, ex[1] + d] : undefined; };
-      const layout = { xaxis: { title: { text: esc(X.name) }, range: pad(exX, X), zeroline: false }, yaxis: { title: { text: esc(Y.name) }, range: pad(exY, Y), zeroline: false }, margin: { l: 60, r: 12, t: 10, b: frames.length > 1 ? 120 : 46 }, showlegend: !!(C && C.cat), legend: C && C.cat ? { title: { text: esc(C.col.name) } } : undefined };
+      const layout = { xaxis: { title: { text: esc(X.name) }, range: pad(exX, X), zeroline: false }, yaxis: { title: { text: esc(Y.name) }, range: pad(exY, Y), zeroline: false }, margin: { l: 60, r: frames.length > 1 ? Math.max(12, 3.6 * Math.max(...frames.map((fr) => fr.label.length))) : 12, t: 10, b: frames.length > 1 ? 120 : 46 }, showlegend: !!(C && C.cat), legend: C && C.cat ? { title: { text: esc(C.col.name) } } : undefined };
       if (frames.length > 1) {
         layout.sliders = [{ active: 0, x: 0.2, len: 0.8, y: 0, yanchor: 'top', pad: { t: 50 }, currentvalue: { prefix: `${esc(T.name)}: `, font: { size: 12 } },
           steps: frames.map((fr) => ({ label: esc(fr.label), method: 'animate', args: [[fr.name], { mode: 'immediate', frame: { duration: 300, redraw: false }, transition: { duration: 250 } }] })) }];

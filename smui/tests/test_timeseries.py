@@ -537,6 +537,37 @@ per = [s_[1] for s_ in rcy['summary'] if s_[0] == 'Cycle Period (2π/λ)'][0]
 check('... its period 2π/λ lies within the bounds', 6.0 <= per <= 48.0, True)
 rcy2 = call('timeseries.structural', table=tid_macro, y='unemp', time='quarter', trend='local level', cycle=True, cycle_lo=8, cycle_hi=40, h=0)
 check('Cycle: bounds from the dialog', rcy2['cycle_bounds'], [8.0, 40.0])
+
+
+def cycle_series(k):
+    """A random walk, a line or neither, with a cycle, fixed or wandering, and noise: every seed's own."""
+    r = np.random.default_rng(100 + k)
+    m = int(r.integers(60, 180))
+    t = np.arange(m)
+    period = r.uniform(4, m / 3)
+    c = r.uniform(.5, 3) * np.cos(2 * np.pi * t / period + r.uniform(0, 6))
+    if k % 6 in (1, 3):
+        rho, lam = r.uniform(.8, .97), 2 * np.pi / period
+        at, turn = np.zeros(2), rho * np.array([[np.cos(lam), np.sin(lam)], [-np.sin(lam), np.cos(lam)]])
+        c = np.array([(at := turn @ at + r.normal(size=2))[0] for _ in t])
+    walk = np.cumsum(r.normal(size=m) * r.uniform(.05, .6)) if k % 6 != 4 else 0.02 * t
+    return walk + c + r.normal(size=m) * r.uniform(.2, 1), ('local level', 'local linear trend', 'smooth trend', 'random walk', 'irregular', 'deterministic constant')[(k // 6) % 6]
+
+
+# the likelihood of a cycle has several maxima: the report's is not below the best of searches from 8 frequencies and 2 dampings
+for k in (48, 128, 130, 158, 160, 166):
+    y_c, level_c = cycle_series(k)
+    r_c = call('timeseries.structural', table=table({'y': y_c.tolist()}), y='y', trend=level_c, cycle=True, h=0)
+    mod_c = UnobservedComponents(y_c, level=level_c, cycle=True, stochastic_cycle=True, damped_cycle=True)
+    f_c, (lo_c, hi_c) = list(mod_c.param_names).index('frequency.cycle'), mod_c.cycle_frequency_bound
+    wide_c = -math.inf
+    for freq in np.geomspace(max(lo_c, min(2 * np.pi / len(y_c), hi_c / 2)), hi_c, 10)[1:-1]:
+        for damp in (0.7, 0.97):
+            at = np.array(mod_c.start_params, dtype=float)
+            at[f_c:f_c + 2] = freq, damp
+            with np.errstate(all='ignore'):
+                wide_c = max(wide_c, float(mod_c.fit(at, method='lbfgs', maxiter=300, disp=False).llf))
+    check(f'Cycle, a {level_c} model of series {k}: the log-likelihood reaches the best of 16 searches', -r_c['stats']['m2ll'] / 2 >= wide_c - 0.01, True)
 rtr = call('timeseries.structural', table=tid, y='sales', time='month', trend='local level', freq_period=12, freq_harmonics=2, ar=1, h=0)
 check('Trigonometric seasonal and AR part: statsmodels\' parameter names', [p['sm'] for p in rtr['params']['rows']],
       ['sigma2.irregular', 'sigma2.level', 'sigma2.freq_seasonal_12(2)', 'sigma2.ar', 'ar.L1'])
@@ -1479,13 +1510,31 @@ for lam_ in (0.0, 0.5):
 check('Box-Cox needs every value above zero', 'error' in call('timeseries.smooth', table=table({'y': (y - 200).tolist()}), y='y', method='simple', boxcox=0), True)
 
 # ---- state space smoothing: the multiplicative and the multiplicative damped trend (ETSModel(trend='mul'))
+TR = {'N': (None, False), 'A': ('add', False), 'Ad': ('add', True), 'M': ('mul', False), 'Md': ('mul', True)}
+
+
+def ets_model(v, e_, t_, s_, m=12):
+    return ETSModel(pd.Series(v), error=e_, trend=TR[t_][0], damped_trend=TR[t_][1], seasonal={'N': None, 'A': 'add', 'M': 'mul'}[s_],
+                    seasonal_periods=m if s_ != 'N' else None, initialization_method='estimated')
+
+
+def ets_searches(model):
+    """AICc of statsmodels' single search, and the least of the searches from four other starts, each gone on with once."""
+    once, start, least = model.fit(disp=False, maxiter=1000), np.asarray(model.start_params, dtype=float), math.inf
+    for at in ({'smoothing_level': 0.1, 'smoothing_trend': 0.01, 'smoothing_seasonal': 0.05}, {'smoothing_level': 0.9, 'smoothing_trend': 0.05, 'smoothing_seasonal': 0.05},
+               {'smoothing_level': 0.3, 'smoothing_trend': 0.2, 'smoothing_seasonal': 0.4, 'damping_trend': 0.9}, {'smoothing_level': 0.6, 'smoothing_trend': 0.1, 'smoothing_seasonal': 0.2}):
+        res = model.fit(start_params=np.array([at.get(k_, v_) for k_, v_ in zip(model.param_names, start)]), disp=False, maxiter=1000)
+        least = min(least, float(model.fit(start_params=res.params, disp=False, maxiter=1000).aicc))
+    return float(once.aicc), least
+
+
 for err_, tr_, se_ in (('mul', 'M', 'N'), ('mul', 'Md', 'A'), ('add', 'M', 'N'), ('mul', 'M', 'M')):
     em = call('timeseries.ets', table=tid, y='sales', time='month', error=err_, trend=tr_, seasonal=se_, s=12, h=8)
-    ref_em = ETSModel(pd.Series(y), error=err_, trend='mul', damped_trend=tr_ == 'Md', seasonal={'N': None, 'A': 'add', 'M': 'mul'}[se_],
-                      seasonal_periods=12 if se_ != 'N' else None).fit(disp=False)
+    ref_em = ts.ets_search(ets_model(y, err_, tr_, se_))
     code_ = f'{"A" if err_ == "add" else "M"},{tr_},{se_}'
     check(f'ETS({code_}): no error, its name', (em.get('error'), em['name']), (None, f'State Space Smoothing ETS({code_}){"12" if se_ != "N" else ""}'))
-    check.near(f'ETS({code_}): AICc is ETSModel(trend="mul"{", damped_trend=True" if tr_ == "Md" else ""})\'s', em['stats']['aicc'], float(ref_em.aicc), rel=1e-9)
+    check.near(f'ETS({code_}): AICc is ETSModel(trend="mul"{", damped_trend=True" if tr_ == "Md" else ""})\'s, the searches of ets_search made', em['stats']['aicc'], float(ref_em.aicc), rel=1e-9)
+    check('... and no search of ETSModel\'s own, from its start or from four others, comes below it', em['stats']['aicc'] <= min(ets_searches(ets_model(y, err_, tr_, se_))) + 0.001, True)
     near_all(f'ETS({code_}): the fitted values and the point forecasts', em['fitted'] + em['forecast']['mean'], list(ref_em.fittedvalues) + list(ref_em.forecast(8)), rel=1e-8)
     check(f'ETS({code_}): simulated prediction intervals', any('simulated' in s_ for s_ in em['notes']), True)
 check('a multiplicative trend needs every value above zero', 'error' in call('timeseries.ets', table=table({'y': (y - 200).tolist()}), y='y', error='add', trend='M'), True)
@@ -1541,6 +1590,14 @@ check('... statsmodels 0.14.6 moves a distance below 1/2 away from 0 (z ≠ 0), 
 z_nc, _ = runstest_1samp(np.array(small[:9] + [10], dtype=float), cutoff='mean', correction=False)
 rs9 = ts.runs_test(small[:9] + [10], 'mean', correction=False)
 check.near('... without the correction the two agree', rs9['z'], float(z_nc), rel=1e-12)
+# values below the mean by a 200,000th of the longest distance from it: below it, not at it but for rounding
+v_ = np.r_[np.tile([50.0, 50.0, 100.0, 0.0], 1000), 51.0]
+rs_v = call('timeseries.series', table=table({'v': v_.tolist()}), y='v')
+z_v = float(runstest_1samp(v_, cutoff='mean', correction=False)[0])
+check.near('... a series with half its values 0.00025 below its mean', rs_v['runs']['mean']['z'], z_v, rel=1e-9)
+check('... as many below as there are', rs_v['runs']['mean']['n_below'], int(np.sum(v_ < v_.mean())))
+ns = run_code('\n'.join(rs_v['runs_code']['mean']), pd.DataFrame({'v': v_}))
+check.near('... the shown code\'s', float(ns['z']) if not ns.get('error') else math.inf, z_v, rel=1e-9)
 rr = call('timeseries.arima', table=tid, y='sales', time='month', p=1, h=0)['resid_runs']
 e_ar = np.array([v for v in call('timeseries.arima', table=tid, y='sales', time='month', p=1, h=0)['resid'] if v is not None])
 check.near('the residuals\' runs test about zero (every model has it)', rr['z'], float(runstest_1samp(e_ar, cutoff=0.0, correction=True)[0]), rel=1e-12)
@@ -1606,24 +1663,6 @@ with contextlib.redirect_stdout(io.StringIO()) as progF:
     fF = call('tsforecast.fit', table=tidF, series=specsF, time='month', h=6, criterion='aicc', models='recommended')
 check('Time Series Forecast: no error, three series', (fF.get('error'), [s_['key'] for s_ in fF['series']]), (None, ['A', 'B', 'C']))
 check('... progress lines, the last one all done', prog_last := progF.getvalue().strip().split('\n')[-1].split()[-1] == progF.getvalue().strip().split('\n')[-1].split()[-2], True)
-TR = {'N': (None, False), 'A': ('add', False), 'Ad': ('add', True), 'M': ('mul', False), 'Md': ('mul', True)}
-
-
-def ets_model(v, e_, t_, s_, m=12):
-    return ETSModel(pd.Series(v), error=e_, trend=TR[t_][0], damped_trend=TR[t_][1], seasonal={'N': None, 'A': 'add', 'M': 'mul'}[s_],
-                    seasonal_periods=m if s_ != 'N' else None, initialization_method='estimated')
-
-
-def ets_searches(model):
-    """AICc of statsmodels' single search, and the least of the searches from four other starts, each gone on with once."""
-    once, start, least = model.fit(disp=False, maxiter=1000), np.asarray(model.start_params, dtype=float), math.inf
-    for at in ({'smoothing_level': 0.1, 'smoothing_trend': 0.01, 'smoothing_seasonal': 0.05}, {'smoothing_level': 0.9, 'smoothing_trend': 0.05, 'smoothing_seasonal': 0.05},
-               {'smoothing_level': 0.3, 'smoothing_trend': 0.2, 'smoothing_seasonal': 0.4, 'damping_trend': 0.9}, {'smoothing_level': 0.6, 'smoothing_trend': 0.1, 'smoothing_seasonal': 0.2}):
-        res = model.fit(start_params=np.array([at.get(k_, v_) for k_, v_ in zip(model.param_names, start)]), disp=False, maxiter=1000)
-        least = min(least, float(model.fit(start_params=res.params, disp=False, maxiter=1000).aicc))
-    return float(once.aicc), least
-
-
 for sF, yv_ in zip(fF['series'], (sA, sB, sC)):
     pos_ = bool((yv_ > 0).all())
     want_c = tsf.candidates('recommended', nF, 12, pos_)
@@ -1637,7 +1676,7 @@ for sF, yv_ in zip(fF['series'], (sA, sB, sC)):
         short += once_ > got_[k_] + 1
     check(f'{sF["key"]}: no candidate\'s AICc is above ETSModel\'s single search or five others\' ({short} of the single ones stop more than 1 short)',
           [(k_, got_[k_], direct[k_]) for k_ in want_c if got_[k_] > direct[k_] + 0.05], [])
-    near_all(f'{sF["key"]}: every candidate\'s AICc is ETSModel\'s, the two searches made', [got_[k_] for k_ in want_c], [float(ts.ets_search(ets_model(yv_, *k_)).aicc) for k_ in want_c], rel=1e-9)
+    near_all(f'{sF["key"]}: every candidate\'s AICc is ETSModel\'s, the searches of ets_search made', [got_[k_] for k_ in want_c], [float(ts.ets_search(ets_model(yv_, *k_)).aicc) for k_ in want_c], rel=1e-9)
     best_ = min(got_, key=got_.get)
     check(f'{sF["key"]}: the chosen model has the least AICc', sF['model'], tsf.model_name(*best_, 12))
     ref_f = call('timeseries.ets', table=tidF, y=sF['key'], time='month', error=best_[0], trend=best_[1], seasonal=best_[2], s=12 if best_[2] != 'N' else 0, h=6)
@@ -1661,6 +1700,8 @@ for sF, yv_ in zip(fH['series'], (sA, sB)):
         hbd[(c['error'], c['trend'], c['seasonal'])] = math.sqrt(np.mean((yv_[nF - 12:] - np.asarray(rr.forecast(12))) ** 2))
     got_ = {(c['error'], c['trend'], c['seasonal']): c['hb_rmse'] for c in sF['candidates']}
     near_all(f'holdback RMSE, {sF["key"]}: every candidate\'s, fitted on the first 60 values', [got_[k_] for k_ in hbd], list(hbd.values()), rel=1e-7)
+    check('... and none of these fits stops short of ETSModel\'s own search, nor of four others\', gone on with',
+          [(c['model'], c['aicc'], least_) for c in sF['candidates'] for least_ in [min(ets_searches(ets_model(yv_[:nF - 12], c['error'], c['trend'], c['seasonal'])))] if c['aicc'] > least_ + 0.05], [])
     b_ = min(hbd, key=hbd.get)
     check(f'... {sF["key"]}: the chosen model has the least holdback RMSE, and its criterion is that RMSE', (sF['model'], abs(sF['criterion_value'] - hbd[b_]) < 1e-7 * hbd[b_]),
           (tsf.model_name(*b_, 12), True))

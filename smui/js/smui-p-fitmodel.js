@@ -44,7 +44,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, qnorm } = SM.util;
-  const { extent, lineTrace, withCode, like, apart, summed, apartIn, asIn, asApart, axesIn, formatLike, formatApart, estimatesLike, estimatesIn, estimateText, daysNote } = SM.report;
+  const { extent, lineTrace, withCode, smaller, like, apart, summed, perRow, apartIn, asIn, asApart, axesIn, formatLike, formatApart, estimatesLike, estimatesIn, estimateText, equationText, daysNote } = SM.report;
 
   const PERS = [['standard', 'Standard Least Squares'], ['stepwise', 'Stepwise'], ['glm', 'Generalized Linear Model'],
     ['gee', 'Generalized Estimating Equations'], ['nominal', 'Nominal Logistic'], ['ordinal', 'Ordinal Logistic'], ['mixed', 'Mixed Model'],
@@ -596,14 +596,16 @@
     // with a legend (the validation and test rows marked), the rows of the fit are the Training set
     const traces = [{ type: x.length > 4000 ? 'scattergl' : 'scatter', mode: 'markers', x, y, rows, marker: { size: x.length > 500 ? 4 : 6 }, name: legend ? 'Training' : 'Rows', showlegend: legend }, ...lines];
     const shapes = hlines.map((h) => ({ type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y', y0: h.y, y1: h.y, line: { color: h.color || P.muted, width: h.width || 1, dash: h.dash || 'solid' } }));
-    const lay = { xaxis: { title: { text: xTitle } }, yaxis: { title: { text: yTitle } }, shapes, margin: { l: 58, r: 12, t: 8, b: 46 + (legend ? 22 : 0) } };
+    const lay = { xaxis: { title: { text: xTitle, ...smaller(xTitle, width - 60) } }, yaxis: { title: { text: yTitle } }, shapes, margin: { l: 58, r: 12, t: 8, b: 46 + (legend ? 22 : 0) } };
     if (legend) Object.assign(lay, { showlegend: true, legend: { orientation: 'h', x: 0, xanchor: 'left', yref: 'container', y: 0, yanchor: 'bottom' } });
     return ctx.plot(traces, lay, { width, height: height + (legend ? 22 : 0), title, clocks });
   }
 
+  // The columns of a fit's continuous factors.
+  const measured = (ctx, res) => (res.factors || []).filter((f) => f.type === 'continuous').map((f) => ctx.table.col(f.name));
   // The columns of dates among a fit's factors are counted in days, which its estimates have to say: a note, or null.
   function perDay(ctx, res) {
-    const said = daysNote((res.factors || []).filter((f) => f.type === 'continuous').map((f) => ctx.table.col(f.name)));
+    const said = daysNote(measured(ctx, res));
     return said ? ctx.note(said) : null;
   }
   // The same of the effects of the dialog, for the reports that choose among them.
@@ -915,7 +917,7 @@
     const cols = [{ key: 'contrast', label: 'Contrast', fmt: 'int' }, ...r.labels.map((l, i) => ({ key: `w${i}`, label: l })), { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }, { key: 'ss', label: 'SS' }];
     // weights that sum to zero make a difference of means, to one a mean; any other sum is no value of the response
     const y = ctx.table.col(payload.y), rows = r.rows.map((x, i) => ({ ...x, ...Object.fromEntries(r.coefs[i].map((w, j) => [`w${j}`, w])), sum: r.coefs[i].reduce((a, w) => a + w, 0) }));
-    Object.assign(cols.find((c) => c.key === 'estimate'), { like: (x) => (Math.abs(x.sum) < 1e-9 ? apart(y) : Math.abs(x.sum - 1) < 1e-9 ? like(y) : summed(y)).like });
+    Object.assign(cols.find((c) => c.key === 'estimate'), perRow((x) => (Math.abs(x.sum) < 1e-9 ? apart(y) : Math.abs(x.sum - 1) < 1e-9 ? like(y) : summed(y))));
     ob.add(ctx.rt({ columns: cols, rows }, { sortable: false, key: 'contrast', units: [y, '~se'] }));
     if (r.joint) ob.add(ctx.rt({ columns: [{ key: 'ss', label: 'Sum of Squares' }, { key: 'numdf', label: 'Num DF', fmt: 'int' }, { key: 'dendf', label: 'Den DF' }, { key: 'f', label: 'F Ratio' }, { key: 'p', label: 'Prob > F', fmt: 'p' }], rows: [r.joint] }, { caption: 'Joint test of the contrasts', sortable: false, key: 'contrastjoint' }));
   }
@@ -993,28 +995,33 @@
     const traces = [], layout = { margin: { l: 44, r: 40, t: 10, b: 30 }, annotations: [], hovermode: 'closest' };
     // the units of the axes, which have no titles: the column factor's across, the response's up (not for a probability)
     const cols = r.factors.map((n, i) => (r.types[i] === 'categorical' ? null : ctx.table.col(n))), y = ctx.table.col(payload.y), clocks = {};
-    const g = 0.045;
+    const side = Math.max(260, Math.min(620, 140 * k)), g = 0.045;
+    // the names at the ends of the lines have room before the next plot, and long numbers on an axis (or dates) beside the factor's name: all of it is wider where they need it
+    const named = (cell, ln) => (ln.at != null && like(cols[cell.row]).like ? SM.grid.editText(cols[cell.row], ln.at) : ln.label);
+    const names = Math.max(...r.cells.flatMap((cell) => cell.lines.map((ln) => String(named(cell, ln)).length))), own = y && !y.isCategorical ? like(y) : {}, digits = own.like ? 9 : own.sig || 0;
+    const inner = side - 84, need = Math.min(110, 4.9 * names + 6), least = inner + (k > 2 ? k * Math.max(0, need - 2 * g * inner) : 0), gx = k > 2 ? Math.max(g, need / least / 2) : g;
+    const wide = least + 2 * k * Math.max(0, (digits ? 4.9 * digits + 12 + 3.5 * Math.min(20, r.factors[0].length) : 0) - (0.5 / k + gx) * least);
+    layout.margin.r = Math.max(40, need - gx * wide);
     for (let i = 0; i < k; i++) {
       layout.annotations.push({ xref: 'paper', yref: 'paper', x: (i + 0.5) / k, y: 1 - (i + 0.5) / k, text: r.factors[i], showarrow: false, font: { size: 12, color: c.text } });
     }
     for (const cell of r.cells) {
       const idx = cell.row * k + cell.col + 1;
       const ax = idx === 1 ? '' : String(idx);
-      layout[`xaxis${ax}`] = { domain: [cell.col / k + g, (cell.col + 1) / k - g], anchor: `y${ax}`, type: r.types[cell.col] === 'categorical' ? 'category' : 'linear', tickfont: { size: 8 }, showgrid: false, fixedrange: true };
+      layout[`xaxis${ax}`] = { domain: [cell.col / k + gx, (cell.col + 1) / k - gx], anchor: `y${ax}`, type: r.types[cell.col] === 'categorical' ? 'category' : 'linear', tickfont: { size: 8 }, showgrid: false, fixedrange: true };
       layout[`yaxis${ax}`] = { domain: [1 - (cell.row + 1) / k + g, 1 - cell.row / k - g], anchor: `x${ax}`, tickfont: { size: 8 }, matches: idx === 2 || (k > 1 && idx === 1) ? undefined : 'y2', fixedrange: true, showticklabels: cell.col === (cell.row === 0 ? 1 : 0) };
       Object.assign(clocks, axesIn(cols[cell.col], `xaxis${ax}`).clocks, axesIn(y && !y.isCategorical ? y : null, `yaxis${ax}`).clocks);
       cell.lines.forEach((ln, q) => {
         const color = SM.util.PALETTE[q % SM.util.PALETTE.length];
-        const name = ln.at != null && like(cols[cell.row]).like ? SM.grid.editText(cols[cell.row], ln.at) : ln.label;
+        const name = named(cell, ln);
         traces.push({ type: 'scatter', mode: 'lines+markers+text', x: cell.x, y: ln.y, xaxis: `x${ax}`, yaxis: `y${ax}`, line: { color, width: 1.4 }, marker: { size: 4, color },
           text: ln.y.map((_, j) => (j === ln.y.length - 1 ? name : '')), textposition: 'middle right', textfont: { size: 8, color }, cliponaxis: false,
           hovertemplate: `${r.factors[cell.row]} = ${name}<br>${r.factors[cell.col]} = %{x}<br>${r.response} %{y:.5g}<extra></extra>`, showlegend: false });
       });
     }
-    const side = Math.max(260, Math.min(620, 140 * k));
     // (as the graph's code calls them; its plots share the response's axis)
     const axisCode = (name) => { const n = Number(name.slice(5)) || 1; return name[0] === 'y' ? 'axs[0, 1]' : `axs[${Math.floor((n - 1) / k)}, ${(n - 1) % k}]`; };
-    ob.add(withCode(ctx.plot(traces, layout, { width: side, height: side, title: 'interaction plots', select: false, clocks, axisCode }), ctx.code(r.plot_code)),
+    ob.add(withCode(ctx.plot(traces, layout, { width: Math.round(wide + layout.margin.l + layout.margin.r), height: side, title: 'interaction plots', select: false, clocks, axisCode }), ctx.code(r.plot_code)),
       ctx.note('Each plot shows the prediction across the column factor, one line for each level of the row factor (a continuous one at its minimum and maximum), the other factors averaged. Lines that are not parallel show an interaction.'));
   }
 
@@ -1113,7 +1120,7 @@
         res.robust && res.robust.wald_f != null ? ctx.note(`Whole model, robust Wald test: F = ${fmt(res.robust.wald_f, { sig: 5 })} on ${fmt(res.robust.wald_df)} and ${fmt(res.robust.df)} DF, p${pText(res.robust.wald_p)}. (Analysis of Variance above is the usual F test.)`) : null);
     }
     if (o('expression', false)) {
-      const terms = res.expression.map((t, i) => `${i === 0 ? '' : (t.estimate < 0 ? ' − ' : ' + ')}${estimateText(y, t.term, i === 0 ? t.estimate : Math.abs(t.estimate), { sig: 7 })}${t.term === 'Intercept' ? '' : ` · ${t.term}`}`);
+      const terms = res.expression.map((t, i) => `${i === 0 ? '' : (t.estimate < 0 ? ' − ' : ' + ')}${equationText(y, measured(ctx, res), t.term, i === 0 ? t.estimate : Math.abs(t.estimate))}${t.term === 'Intercept' ? '' : ` · ${t.term}`}`);
       ctx.outline('Prediction Expression', { parent, key: 'expression' }).add(el('p', { class: 'sm-fm-expr', text: `${y.name} = ${terms.join('')}` }),
         ctx.note('A term name like sex[F] is +1 at that level and −1 at the last level (effect coding); a centred term (x−m) subtracts the mean.'), perDay(ctx, res));
     }
@@ -1437,7 +1444,7 @@
     if (vline != null) shapes.push({ type: 'line', xref: 'x', x0: vline, x1: vline, yref: 'paper', y0: 0, y1: 1, line: { color: P.muted, width: 1, dash: 'dot' } });
     // yfrom: the first point the y range is made for (the recursive estimates of the first rows are wild; zoom out for them)
     const txt = SM.report.plotlyText;   // the titles hold column names and levels
-    let yaxis = { title: { text: txt(yTitle) } };
+    let yaxis = { title: { text: txt(yTitle), ...smaller(yTitle, height - 40) } };
     if (yfrom > 0) {
       const [lo, hi] = extent(est.slice(yfrom), lower.slice(yfrom), upper.slice(yfrom), ref != null ? [ref] : null);
       const pad = 0.08 * (hi - lo);
@@ -2133,9 +2140,10 @@
     traces.push({ type: 'scatter', mode: 'markers', x: p.points.x, y: p.points.y, rows: p.points.rows, marker: { size: 5 }, name: ho.length ? 'Training' : 'Rows', showlegend: ho.length > 0 }, ...ho);
     const end = (j) => (j < 0 ? 0 : j >= n - 1 ? 1 : p.cum[j][p.cum[j].length - 1]);
     const ann = res.levels.map((lv, j) => ({ xref: 'paper', x: 1.01, xanchor: 'left', yref: 'y', y: (end(j - 1) + end(j)) / 2, text: lv, showarrow: false, font: { size: 10, color: SM.util.PALETTE[j % SM.util.PALETTE.length] } }));
-    const lay = { xaxis: { title: { text: p.factor } }, yaxis: { title: { text: `${y.name} (cumulative probability)` }, range: [0, 1] }, annotations: ann, margin: { l: 58, r: 60, t: 8, b: 44 + (ho.length ? 22 : 0) } };
+    const beside = Math.min(260, Math.max(60, 12 + 6 * Math.max(...res.levels.map((lv) => String(lv).length))));       // the room of the levels' names
+    const lay = { xaxis: { title: { text: p.factor } }, yaxis: { title: { text: `${y.name} (cumulative probability)` }, range: [0, 1] }, annotations: ann, margin: { l: 58, r: beside, t: 8, b: 44 + (ho.length ? 22 : 0) } };
     if (ho.length) Object.assign(lay, { showlegend: true, legend: { orientation: 'h', x: 0, xanchor: 'left', yref: 'container', y: 0, yanchor: 'bottom' } });
-    ctx.outline('Logistic Plot', { parent, key: 'logplot', info: 'p:fitmodel:logistic' }).add(ctx.plot(traces, lay, { width: 430, height: 320 + (ho.length ? 22 : 0), title: `${y.name} logistic plot` }),
+    ctx.outline('Logistic Plot', { parent, key: 'logplot', info: 'p:fitmodel:logistic' }).add(ctx.plot(traces, lay, { width: 370 + beside, height: 320 + (ho.length ? 22 : 0), title: `${y.name} logistic plot` }),
       ctx.code(codeOf(res, 'logistic')),
       ctx.note('The curves are the fitted cumulative probabilities of the levels; each row is placed at random between the curves of its level.'));
   }
@@ -2754,7 +2762,7 @@
       hover: pr.taus.map((t) => `τ = ${t}`), xTitle: 'Quantile τ', yTitle: term, title: `${term} quantile process`, width: 300, height: 230, xaxis: { range: [0, 1] }, y }), ctx.code((codeOf(res, 'process') || [])[i])));
     ob.add(ctx.row(...plots), ctx.note(`Each coefficient at the ${pr.taus.length} quantiles of the process, with its pointwise ${fmt(100 * (1 - ctx.alpha))}% band; the dashed line and the pale band are the least squares estimate and its interval, the dotted line the report's quantile. A coefficient whose curve leaves the least squares band acts differently in the tails than at the mean.`));
     if (ctx.opt('qr:procTable', false, sc)) {
-      const as = (term) => { const f = estimatesLike(y).estimate.like; return f ? f({ term }) : undefined; };
+      const f = estimatesLike(y).estimate.like, as = (term) => (f ? () => f({ term }) : undefined);
       const cols = [{ key: 'tau', label: 'Quantile' }, { key: 'r1', label: 'Pseudo RSquare', digits: 4 }, ...pr.terms.flatMap((t, i) => [{ key: `b${i}`, label: t, like: as(t) }, { key: `s${i}`, label: `${t} Std Error`, hidden: true, ...estimatesLike(y).se }])];
       const rows = pr.taus.map((t, j) => ({ tau: t, r1: pr.r1[j], ...Object.fromEntries(pr.terms.flatMap((_, i) => [[`b${i}`, pr.estimate[i][j]], [`s${i}`, pr.se[i][j]]])) }));
       ctx.outline('Quantile Process Estimates', { parent: ob, key: 'qrproctable' }).add(ctx.rt({ columns: cols, rows }, { key: 'qrproctable', sortable: false, caption: 'The estimates at each quantile (right click: Columns adds the standard errors)' }));

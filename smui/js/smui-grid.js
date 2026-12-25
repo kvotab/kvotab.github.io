@@ -1255,7 +1255,7 @@
       if (isTime(f)) return fmtTime(v, f);
       if (f && f.kind === 'fixed' && f.digits != null) return fmt(v, { digits: f.digits });
       if (f && f.kind === 'percent') return `${fmt(100 * v, { sig: 6 })}%`;
-      return fmt(v, { sig: 10 });
+      return SM.util.fmtAs(v, SM.util.digitsOf(c), { sig: 10 });
     }
     return String(v);
   }

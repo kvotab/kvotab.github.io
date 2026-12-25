@@ -252,7 +252,7 @@
   const topics = {
     'p:tsforecast': {
       kicker: 'Analyze > Specialized Modeling', title: 'Time Series Forecast',
-      lead: 'Forecasts for many series at once, as JMP\'s Time Series Forecast makes them: for each series the state space smoothing models ETS(error, trend, seasonal) of Hyndman et al. (2008) are fitted by maximum likelihood (statsmodels\' ETSModel, the maximum looked for from two starts), the best is chosen by AICc, AIC or BIC or by its forecasts of held-back values, and it forecasts the next periods with prediction intervals.',
+      lead: 'Forecasts for many series at once, as JMP\'s Time Series Forecast makes them: for each series the state space smoothing models ETS(error, trend, seasonal) of Hyndman et al. (2008) are fitted by maximum likelihood (statsmodels\' ETSModel, the maximum looked for from four starts), the best is chosen by AICc, AIC or BIC or by its forecasts of held-back values, and it forecasts the next periods with prediction intervals.',
       sections: [
         { heading: 'Roles', choices: [['Y, Time Series', 'The series: each column is one, or one column stacked with Grouping.'], ['Grouping', 'Columns whose levels (each combination) identify the series of stacked data, one series per level, labelled with the columns\' value labels.'],
           ['Time', 'Orders the rows and labels the time axis; a date column gives the calendar frequency, the seasonal period and the forecast dates.'], ['By', 'A report for each level.']] },

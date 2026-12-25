@@ -27,7 +27,7 @@ from statsmodels.stats.weightstats import DescrStatsW
 
 from . import data
 from .registry import api
-from .util import alike, code_head, is_date, is_time, level_index, level_lines, rows_code
+from .util import alike, code_head, is_date, is_time, level_index, level_lines, rows_code, source_of
 
 # JMP's quantiles, top down.
 QUANTILES = [(1.0, 'maximum'), (0.995, ''), (0.975, ''), (0.90, ''), (0.75, 'quartile'), (0.50, 'median'),
@@ -323,7 +323,7 @@ def bayes_t(table, column, rows=None, mu=0.0, r=None, weight=None, freq=None, ta
     """Bayes Factor of Test Mean (Rouder et al. 2009): the t of the mean
     against μ₀, a Cauchy(0, r) prior on δ = (μ − μ₀)/σ under the
     alternative (r = √2/2 by default); two-sided and one-sided."""
-    from .bivariate import JZS_CODE, JZS_R, _bf_table, jzs_rows
+    from .bivariate import JZS_R, _bf_table, jzs_code, jzs_rows
     r = JZS_R if r is None else r
     if not r > 0:
         return {'error': 'the scale of the Cauchy prior must be positive'}
@@ -335,13 +335,12 @@ def bayes_t(table, column, rows=None, mu=0.0, r=None, weight=None, freq=None, ta
     if not sd > 0:
         return {'error': 'the values do not vary: no t statistic'}
     t = (float(d.mean) - mu) / (sd / math.sqrt(n))
-    rows_out = jzs_rows(t, n, n - 1, r, [f'mean ≠ {mu:g}', f'mean > {mu:g}', f'mean < {mu:g}'])
+    rows_out = jzs_rows(t, n, n - 1, r, [f'mean {s} {mu:.15g}' for s in '≠><'])
     out = {'table': _bf_table(rows_out), 't': t, 'n': n, 'df': n - 1, 'r': r, 'mu': mu}
-    c = [code_head(table_name, ['from statsmodels.stats.weightstats import DescrStatsW', 'from scipy import stats, integrate']) + _rows_text(table, rows)]
+    c = [code_head(table_name, ['from statsmodels.stats.weightstats import DescrStatsW', 'from scipy import special']) + _rows_text(table, rows)]
     c += _weighted_lines(column, weight, freq)
     c.append(f't = (m - {mu!r}) / (s / np.sqrt(n))')
-    c.append(JZS_CODE)
-    c.append(f'bf, p = jzs(t, n, n - 1, {r!r}); print(bf, 2*bf*p, 2*bf*(1 - p))   # BF10: two-sided, mean above, mean below; BF01 = 1/BF10')
+    c += jzs_code('n - 1', r, 'two-sided, mean above, mean below')
     out['code'] = '\n'.join(c)
     return out
 
@@ -354,6 +353,16 @@ def _lit(v):
     return json.dumps(str(v))
 
 
+def log_beta_cdf(x, a, b):
+    """The logarithm of the beta distribution's cdf, also where it is below the
+    smallest number of the computer: the series of the incomplete beta function."""
+    p = special.betainc(a, b, x)
+    if p > 1e-290:
+        return np.log(p)
+    j = np.arange(100000)
+    return a * np.log(x) + b * np.log1p(-x) - np.log(a) - special.betaln(a, b) + np.log1p(np.cumprod((a + b + j) / (a + 1 + j) * x).sum())
+
+
 @api('distribution.bayes_binom')
 def bayes_binom(table, column, rows=None, probs=None, a=1.0, b=1.0, weight=None, freq=None, table_name='data'):
     """Bayes Factor of Test Probabilities for a column of two levels: the
@@ -362,7 +371,6 @@ def bayes_binom(table, column, rows=None, probs=None, a=1.0, b=1.0, weight=None,
     alternative (a = b = 1, uniform, by default): BF10 = B(k + a, n − k +
     b)/(B(a, b) p₀^k (1 − p₀)^(n−k)); one-sided, the prior cut at p₀:
     BF±0 = BF10·P(p ≷ p₀ | data)/P(p ≷ p₀)."""
-    from scipy.special import betaln
     from .bivariate import _bf_row, _bf_table
     if not (a and a > 0 and b and b > 0):
         return {'error': 'the beta prior needs positive a and b'}
@@ -380,9 +388,11 @@ def bayes_binom(table, column, rows=None, probs=None, a=1.0, b=1.0, weight=None,
     if not 0 < p0 < 1:
         return {'error': 'the hypothesized probabilities must both be above zero'}
     k, n = float(lv[0]['count']), float(res['n'])
-    lb = betaln(k + a, n - k + b) - betaln(a, b) - k * math.log(p0) - (n - k) * math.log(1 - p0)
-    lpos = lb + stats.beta.logsf(p0, k + a, n - k + b) - stats.beta.logsf(p0, a, b)
-    lneg = lb + stats.beta.logcdf(p0, k + a, n - k + b) - stats.beta.logcdf(p0, a, b)
+    lb = special.betaln(k + a, n - k + b) - special.betaln(a, b) - k * math.log(p0) - (n - k) * math.log1p(-p0)
+    lpos = lb + log_beta_cdf(1 - p0, n - k + b, k + a) - log_beta_cdf(1 - p0, b, a)
+    lneg = lb + log_beta_cdf(p0, k + a, n - k + b) - log_beta_cdf(p0, a, b)
+    # (where the factors, or the posterior's two sides of p0, are out of the range of the computer's numbers, the code takes logarithms too)
+    far = abs(lb) > 600 or min(special.betainc(n - k + b, k + a, 1 - p0), special.betainc(k + a, n - k + b, p0)) < 1e-200
     name = str(labels[0]) if not isinstance(labels[0], float) or not labels[0].is_integer() else str(int(labels[0]))
     rows_out = [_bf_row(f'P({name}) ≠ {p0:g}', lb), _bf_row(f'P({name}) > {p0:g}', lpos), _bf_row(f'P({name}) < {p0:g}', lneg)]
     notes = []
@@ -396,8 +406,14 @@ def bayes_binom(table, column, rows=None, probs=None, a=1.0, b=1.0, weight=None,
     else:
         c.append(f'counts = df[{json.dumps(column)}].value_counts().reindex([{_lit(labels[0])}, {_lit(labels[1])}])')
     c.append(f'k, n, p0, a, b = counts.iloc[0], counts.sum(), {p0!r}, {a!r}, {b!r}   # the first level\'s count, its hypothesized probability, the beta prior')
-    c.append('bf = np.exp(special.betaln(k + a, n - k + b) - special.betaln(a, b) - k*np.log(p0) - (n - k)*np.log(1 - p0))')
-    c.append('print(bf, bf * stats.beta.sf(p0, k + a, n - k + b) / stats.beta.sf(p0, a, b), bf * stats.beta.cdf(p0, k + a, n - k + b) / stats.beta.cdf(p0, a, b))   # BF10: ≠, >, <; BF01 = 1/BF10')
+    if far:
+        c.append(source_of(log_beta_cdf))
+        c.append('lb = special.betaln(k + a, n - k + b) - special.betaln(a, b) - k*np.log(p0) - (n - k)*np.log1p(-p0)')
+        c.append('lb = lb + np.array([0, log_beta_cdf(1 - p0, n - k + b, k + a) - log_beta_cdf(1 - p0, b, a), log_beta_cdf(p0, k + a, n - k + b) - log_beta_cdf(p0, a, b)])')
+        c.append('print(np.exp(lb), lb / np.log(10))   # BF10: ≠, >, <; and their log₁₀. BF01 = 1/BF10')
+    else:
+        c.append('bf = np.exp(special.betaln(k + a, n - k + b) - special.betaln(a, b) - k*np.log(p0) - (n - k)*np.log1p(-p0))')
+        c.append('print(bf, bf * stats.beta.sf(p0, k + a, n - k + b) / stats.beta.sf(p0, a, b), bf * stats.beta.cdf(p0, k + a, n - k + b) / stats.beta.cdf(p0, a, b))   # BF10: ≠, >, <; BF01 = 1/BF10')
     out['code'] = '\n'.join(c)
     return out
 
@@ -464,6 +480,7 @@ def _dated(table, column):
 
 def _families(x, dated=False):
     """(key, label, names, fit(x)->params, logpdf(x, params), pdf(grid, params), cdf(x, params), k, applicable)"""
+    from .counts import _base_cdf, _base_logpmf
     pos = bool(np.all(x > 0))
     unit = bool(np.all((x > 0) & (x < 1)))
     counts = not dated and bool(np.all(x >= 0) and np.all(np.equal(np.mod(x, 1), 0)))
@@ -493,7 +510,7 @@ def _families(x, dated=False):
                 lambda v, p: stats.beta.logpdf(v, p[0], p[1]) if p[0] > 0 and p[1] > 0 else np.full_like(v, -np.inf),
                 lambda g, p: stats.beta.pdf(g, p[0], p[1]), lambda v, p: stats.beta.cdf(v, p[0], p[1]), unit))
     fam.append(('logistic', 'Logistic', ['μ (location)', 's (scale)'],
-                lambda v: list(stats.logistic.fit(v)),
+                lambda v: list(stats.logistic.fit(v, loc=np.mean(v) + np.std(v) / 10)),      # (a search that begins at a location of 0 does not leave it)
                 lambda v, p: stats.logistic.logpdf(v, p[0], p[1]) if p[1] > 0 else np.full_like(v, -np.inf),
                 lambda g, p: stats.logistic.pdf(g, p[0], p[1]), lambda v, p: stats.logistic.cdf(v, p[0], p[1]), True))
     fam.append(('cauchy', 'Cauchy', ['θ (location)', 'σ (scale)'],
@@ -524,8 +541,8 @@ def _families(x, dated=False):
                 None, lambda v, p: stats.poisson.cdf(v, p[0]), counts))
     fam.append(('negbin', 'Gamma Poisson (negative binomial)', ['λ (mean)', 'σ (overdispersion: variance/mean)'],
                 lambda v: [np.mean(v), max(1.05, np.var(v, ddof=1) / max(np.mean(v), 1e-9))],
-                lambda v, p: stats.nbinom.logpmf(v, p[0] / (p[1] - 1), 1 / p[1]) if p[0] > 0 and p[1] > 1 else np.full_like(v, -np.inf),
-                None, lambda v, p: stats.nbinom.cdf(v, p[0] / (p[1] - 1), 1 / p[1]), counts))
+                lambda v, p: _base_logpmf('nb', 1, p[1] - 1, np.float64(p[0]), v) if p[0] > 0 and p[1] >= 1 else np.full_like(v, -np.inf),
+                None, lambda v, p: _base_cdf('nb', 1, p[1] - 1, np.float64(p[0]), v), counts))      # (at σ = 1 the Poisson's)
     return fam
 
 
@@ -656,7 +673,36 @@ def _by_formula(x, key):
         rest = 0.5 * math.log(a / (2 * math.pi)) - 1 / (12 * a) if large else a * math.log(a) - a - special.gammaln(a)
         return ([a, m / a], [math.sqrt(a / (n * c)), m / a * math.sqrt((1 + c) / (a * n * c))],
                 float(n * (rest - (a - 1) * s - math.log(m))))
+    if key == 'negbin' and np.any(x > 0):
+        m, fit = float(np.mean(x)), _negbin(x)
+        if fit is None:
+            return [m, 1.0], [math.sqrt(m / n), math.nan], float(np.sum(stats.poisson.logpmf(x, m)))
+        a, se, ll, _ = fit
+        return [m, 1 + a * m], [math.sqrt(m * (1 + a * m) / n), math.hypot(m * se, a * math.sqrt(m * (1 + a * m) / n))], ll
     return None
+
+
+def _negbin(x):
+    """(α, its standard error, the log likelihood, a factor) of the negative
+    binomial with the variance m + α m² of the counts x, its mean m being
+    theirs: the root of the likelihood's slope by α, which lies between that
+    of the sample variance over the factor and times it. None where the
+    counts vary no more than Poisson counts: the likelihood is highest at α = 0."""
+    from .counts import count_rows
+    m, v = float(np.mean(x)), float(np.var(x))
+    k, w = np.unique(x, return_counts=True)
+    rows = lambda t: count_rows('nb2', k, math.log(m), math.exp(t))
+    slope = lambda t: float(w @ rows(t)[1][1])
+    if not v > m * (1 + 1e-12):
+        return None
+    t, factor = math.log((v - m) / m ** 2), 8
+    while not slope(t - math.log(factor)) > 0 > slope(t + math.log(factor)):
+        factor *= 8
+        if factor > 1e12:
+            return None
+    t = optimize.brentq(slope, t - math.log(factor), t + math.log(factor), xtol=1e-14)
+    l, _, h = rows(t)
+    return math.exp(t), 1 / math.sqrt(-float(w @ h[1][1])), float(w @ l), factor
 
 
 def _sev_logpdf(v, p):
@@ -664,13 +710,13 @@ def _sev_logpdf(v, p):
 
 
 def _converged(model, res):
-    """Whether BFGS reached the maximum. Its own verdict, when it says yes.
-    When it says no it has mostly met the edge of the parameters' range (a t
-    whose ν reaches its bound, a negative binomial at the Poisson limit),
-    where the likelihood is at its maximum and only the step fails: a short
-    Powell search from the estimate then gains nothing. A search that gains
-    more than 0.01 in the log likelihood (two-point data: Johnson Sb, a
-    normal mixture) did not converge."""
+    """Whether BFGS reached the maximum.
+
+    Its own verdict, when it says yes. When it says no it has mostly met the
+    edge of the parameters' range (a t whose ν reaches its bound), where the
+    likelihood is at its maximum and only the step fails: a short Powell search
+    from the estimate then gains nothing. A search that gains more than 0.01 in the
+    log likelihood (two-point data: Johnson Sb, a normal mixture) did not converge."""
     rv = getattr(res, 'mle_retvals', None) or {}
     if rv.get('converged', True):
         return True
@@ -687,8 +733,8 @@ def _fit_one(x, key, alpha=0.05, full=True, dated=False):
     out what only the fit's own outline shows: the standard errors, the
     goodness of fit and the curve.
 
-    The normal, the lognormal, the exponential, the gamma and the Poisson have
-    formulas.
+    The normal, the lognormal, the exponential, the gamma, the Poisson and the
+    negative binomial have formulas, or the root of one equation.
     The others are fitted by Nelder-Mead from the start, then BFGS from
     there, in the units of own_units (the Weibull as a smallest extreme value
     of the logs, at mean 0 and SD 1). Nelder-Mead only polishes the start: on
@@ -801,7 +847,7 @@ def _fit_one(x, key, alpha=0.05, full=True, dated=False):
         out['note'] = 'Estimates by EM, then maximum likelihood; the proportions of the components sum to one (the last is one minus the others).'
     if key == 't' and est[2] > 0.95 * _T_DF_MAX:
         out['note'] = f'ν is at its bound ({_T_DF_MAX:g}): the tails are no heavier than a normal distribution\'s, and the normal fit says the same with one parameter less.'
-    if key == 'negbin' and est[1] < 1 + 1e-6:
+    if key == 'negbin' and est[1] == 1:
         out['note'] = 'σ is at its bound 1: the counts vary no more than Poisson counts, and the Poisson fit says the same with one parameter less.'
     return out
 
@@ -833,7 +879,7 @@ _FITS = {
     'exponential': (['loc_, scale_ = stats.expon.fit(xf, floc=0)'], 'scale_', 'expon', 'scale=scale_'),
     'gamma': (['a_, loc_, scale_ = stats.gamma.fit(xf, floc=0)'], 'a_, scale_', 'gamma', 'a_, scale=scale_'),
     'beta': (['a_, b_, loc_, scale_ = stats.beta.fit(xf, floc=0, fscale=1)'], 'a_, b_', 'beta', 'a_, b_'),
-    'logistic': (['loc_, scale_ = stats.logistic.fit(xf)'], 'loc_, scale_', 'logistic', 'loc_, scale_'),
+    'logistic': (['loc_, scale_ = stats.logistic.fit(xf, loc=xf.mean() + xf.std() / 10)   # (a search that begins at a location of 0 does not leave it)'], 'loc_, scale_', 'logistic', 'loc_, scale_'),
     'cauchy': (['loc_, scale_ = stats.cauchy.fit(xf)'], 'loc_, scale_', 'cauchy', 'loc_, scale_'),
     't': (['df_, loc_, scale_ = stats.t.fit(xf)',
            'nll = lambda p: -np.mean(stats.t.logpdf(xf, p[2], p[0], p[1])) if p[1] > 0 and 0 < p[2] <= 1000 else 1e300   # ν at most 1000',
@@ -845,9 +891,7 @@ _FITS = {
                    *_POLISH.format(start='stats.johnsonsb.fit(xf, loc=xf.min() - w_, scale=xf.max() - xf.min() + 2 * w_)', out='a_, b_, loc_, scale_').split('\n')],
                   'a_, b_, loc_, scale_', 'johnsonsb', 'a_, b_, loc_, scale_'),
     'poisson': (['lam = xf.mean()   # λ: the mean'], 'lam', 'poisson', 'lam'),
-    'negbin': (['nll = lambda p: -stats.nbinom.logpmf(xf, p[0] / (p[1] - 1), 1 / p[1]).sum() if p[0] > 0 and p[1] > 1 else np.inf',
-                'lam, sig = optimize.minimize(nll, [xf.mean(), max(1.05, xf.var(ddof=1) / max(xf.mean(), 1e-9))], method="Nelder-Mead").x   # λ and σ (variance/mean)'],
-               'lam, sig', 'nbinom', 'lam / (sig - 1), 1 / sig'),
+    'negbin': ([], 'lam, sig', 'nbinom', ''),       # (_negbin_lines)
 }
 # In units of the column's own (own_units): the lines before a fit, which then goes to xu, and those after it.
 _IN_OWN = 'm0, s0 = xf.mean(), xf.std(); xu = (xf - m0) / s0   # the searches go wrong with numbers this large, small or far from zero: at mean 0 and SD 1'
@@ -866,7 +910,7 @@ _BETA = ['m_ = xf.mean(); k_ = m_ * (1 - m_) / xf.var() - 1   # scipy\'s solver 
 def _mixture_lines(k):
     return [f'k = {k}   # a normal mixture by EM from quantile starts, as the report\'s fit starts',
             'mu, sd, pi = np.quantile(xf, (np.arange(k) + 0.5) / k), np.full(k, xf.std() / k + 1e-9), np.full(k, 1 / k)',
-            'for _ in range(500):',
+            'for _ in range(5000):',
             '    dens = pi[:, None] * stats.norm.pdf(xf, mu[:, None], sd[:, None])',
             '    r = dens / (dens.sum(axis=0) + 1e-300)',
             '    nk = r.sum(axis=1) + 1e-12',
@@ -919,7 +963,9 @@ def fit_lines(dist, x):
     else:
         lines, params, name, args = _FITS[dist]
         frozen = f'stats.{name}({args})'
-    if dist == 'weibull' and steep(x):
+    if dist == 'negbin':
+        lines, frozen = _negbin_lines(x)
+    elif dist == 'weibull' and steep(x):
         lines = _WEIBULL
     elif dist == 'gamma' and close(x):
         lines = _GAMMA
@@ -932,6 +978,20 @@ def fit_lines(dist, x):
         back = 'mu, sd = m0 + s0 * mu, s0 * sd   # back in the column\'s units' if mixture else _BACK
         lines = [_IN_OWN, *(ln.replace('xf', 'xu') for ln in lines), back]
     return list(lines), params, frozen
+
+
+def _negbin_lines(x):
+    """The shown code of a Gamma Poisson fit, and its distribution: the root of
+    the likelihood's slope by the size λ/(σ − 1) of a negative binomial."""
+    fit = _negbin(x) if np.any(x > 0) else None
+    if fit is None:
+        return ['lam, sig = xf.mean(), 1.0   # the counts vary no more than Poisson counts: σ is at its bound 1, and this is the Poisson distribution'], 'stats.poisson(lam)'
+    a, _, _, factor = fit
+    slope = ('slope = lambda r: np.sum(np.log1p((xf - lam) / (r + lam)) + xf / (2 * r * (xf + r)) + (1 / r ** 2 - 1 / (xf + r) ** 2) / 12)   # of the log likelihood, by the size (digamma by its series, the size being large)'
+             if a < 1e-3 else 'slope = lambda r: np.sum(special.digamma(xf + r) - special.digamma(r) - np.log1p(lam / r))   # of the log likelihood, by the size')
+    return [*(['from scipy import special'] if 'special' in slope else []),
+            'lam = xf.mean(); r0 = lam ** 2 / (xf.var() - lam)   # λ: the mean; r = λ/(σ − 1): the size of the negative binomial, first from the variance', slope,
+            f'r = optimize.brentq(slope, r0 / {factor}, r0 * {factor}); sig = 1 + lam / r   # σ: variance/mean'], 'stats.nbinom(r, r / (r + lam))'
 
 
 def _curve_code(dist, x):

@@ -358,8 +358,9 @@ FAR = [
     (r'Exponential Fit', 'an exponential distribution of the time since 1970'),
     (r'Sum of Check Losses', 'a sum over the rows'),
 ]
-# What may stand in a sentence: a seed, a variance by its letter, the line's date at zero.
-SAID = re.compile(r'(?:seed|random_state|Random Seed)[ =:]*\(?\d+|(?:φ|s²|τ²)[^=]*= *[−-]?[\d.]+(?:e[+-]?\d+)?|noise variance is [\d.]+(?:e[+-]?\d+)?|(?<= )= ?(?:<br>)?[−-]?\d{4,}-\d\d-\d\d(?: \d\d:\d\d)?')
+# What may stand in a sentence: a seed, a variance by its letter, the length scales of a kernel (without end for a factor that
+# has no influence, which the restarts from some seeds find), the line's date at zero.
+SAID = re.compile(r'(?:seed|random_state|Random Seed)[ =:]*\(?\d+|length_scale=(?:\[[^\]]*\]|[\d.e+-]+)|(?:φ|s²|τ²)[^=]*= *[−-]?[\d.]+(?:e[+-]?\d+)?|noise variance is [\d.]+(?:e[+-]?\d+)?|(?<= )= ?(?:<br>)?[−-]?\d{4,}-\d\d-\d\d(?: \d\d:\d\d)?')
 
 
 def runs(platforms):

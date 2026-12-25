@@ -160,8 +160,9 @@ import statsmodels.api as sm
 nb = sm.NegativeBinomial(k, np.ones(len(k))).fit(disp=0)
 alpha_nb = float(nb.params[-1])
 fn = call('distribution.fit', table=tid2, column='k', dist='negbin')
-check.near('Gamma Poisson mean = sample mean', fn['params'][0]['estimate'], float(np.mean(k)), rel=1e-4)
-check.near('Gamma Poisson σ = 1 + α μ (statsmodels NB2)', fn['params'][1]['estimate'], 1 + alpha_nb * float(np.mean(k)), rel=1e-3)
+check.near('Gamma Poisson mean = sample mean', fn['params'][0]['estimate'], float(np.mean(k)), rel=1e-14)
+check.near('Gamma Poisson σ = 1 + α μ (statsmodels NB2)', fn['params'][1]['estimate'], 1 + alpha_nb * float(np.mean(k)), rel=1e-5)
+check.near('Gamma Poisson: the log likelihood is statsmodels\'', fn['loglik'], float(nb.llf), rel=1e-9)
 fk = call('distribution.fit', table=tid2, column='mix', dist='kde')
 check.near('smooth curve integrates to one', float(np.trapezoid(fk['curve']['pdf'], fk['curve']['x'])), 1.0, abs_=0.01)
 
@@ -298,6 +299,43 @@ for label_, kw in (('Frequencies, Clopper-Pearson', {'ci_method': 'beta'}), ('Fr
         check.near(f'{label_}: the first interval', float(proportion_confint(ns['counts'].iloc[0], ns['counts'].sum(), method=cm['ci_method'])[1]), cm['levels'][0]['upper'])
 ns = code_ns({'k': kk}, kf['code'], 'Fitted Poisson')
 
+# the Gamma Poisson: estimates, standard errors and log likelihood in exact arithmetic (60 digits), for small counts and for tens of millions
+small_ = [4] * 20 + [1] * 12 + [6] * 12 + [0, 9, 2, 6]
+large_ = [31000000, 25400000, 28900000, 35100000, 22800000, 30700000, 27300000, 33900000, 26100000, 29500000, 24700000, 38200000]
+for label, y_, want_ in (('48 counts about 4', small_, (3.7708333333333, 1.155714917307, 0.30131684369101, 0.2700501531468, -103.14461664531)),
+                         ('12 counts about 30 million', large_, (29466666.666667, 641264.64213956, 1254854.9536051, 262276.44908332, -200.35954442876))):
+    r = call('distribution.fit', table=table({'v': [float(v) for v in y_]}), column='v', dist='negbin')
+    got_ = [*(p['estimate'] for p in r['params']), *(p['se'] for p in r['params']), r['loglik']]
+    check.near(f'Gamma Poisson, {label}: λ, σ, their standard errors and the log likelihood', float(np.max(np.abs(np.array(got_) / want_ - 1))), 0.0, abs_=1e-7)
+    ns = code_ns({'v': y_}, r['code'], f'a Gamma Poisson fit, {label}')
+    check.near('... its estimates', max(abs(ns['lam'] / got_[0] - 1), abs(ns['sig'] / got_[1] - 1)) if 'sig' in ns else np.inf, 0.0, abs_=1e-9)
+# ... counts that vary hardly more than Poisson counts (a size of 100,000 and more), and those that vary less: the Poisson fit
+steps_ = np.repeat(np.arange(-6.0, 7.0), 40) * 85.0
+wide_ = np.round(1e5 + steps_ + np.tile([-3.0, 3.0], 260))
+r = call('distribution.fit', table=table({'v': wide_ - 1}), column='v', dist='negbin')
+ns = code_ns({'v': wide_ - 1}, r['code'], 'a Gamma Poisson fit of counts that vary hardly more than Poisson counts')
+check('... it is near the edge, and has a standard error', (1 < r['params'][1]['estimate'] < 1.1, r['params'][1]['se'] is not None), (True, True))
+check.near('... the code\'s σ − 1', (ns.get('sig', 0) - 1) / (r['params'][1]['estimate'] - 1), 1.0, abs_=1e-6)
+check.near('... the slope of scipy\'s likelihood along σ is 0 there', float(sum(np.diff([np.sum(stats.nbinom.logpmf(wide_ - 1, r['params'][0]['estimate'] / (s_ - 1), 1 / s_)) for s_ in r['params'][1]['estimate'] + np.array([-1, 1]) * 1e-3])) / 2e-3 * r['params'][1]['se']), 0.0, abs_=1e-3)
+for label, y_ in (('counts that vary a little less than Poisson counts', [2, 5, 3, 4, 6, 1, 4, 3, 5, 2, 7, 4, 3, 2, 5, 4, 3, 6, 4, 0, 8, 3, 4, 2, 5, 3, 7, 1]), ('counts that hardly vary', [5, 5, 6, 5, 4, 5, 5, 5])):
+    y_ = np.asarray(y_, dtype=float)
+    r, po = (call('distribution.fit', table=table({'v': y_}), column='v', dist=d_) for d_ in ('negbin', 'poisson'))
+    check(f'Gamma Poisson, {label}: σ is 1, without a standard error, and said so', (float(np.var(y_)) < float(np.mean(y_)), r['params'][1]['estimate'], r['params'][1]['se'], (r.get('note') or '')[:22]), (True, 1.0, None, 'σ is at its bound 1: t'))
+    near_ = [r['params'][0][q] - po['params'][0][q] for q in ('estimate', 'se', 'lower', 'upper')] + [r['loglik'] - po['loglik'], *(np.array(r['curve']['pmf']) - po['curve']['pmf'])]
+    check.near('... λ, its standard error, the log likelihood and the curve are the Poisson fit\'s', float(np.max(np.abs(near_))), 0.0, abs_=1e-10)
+    ns = code_ns({'v': y_}, r['code'], f'a Gamma Poisson fit, {label}')
+    check('... the code says the same', (abs(ns.get('lam', 0) - po['params'][0]['estimate']) < 1e-12, ns.get('sig')), (True, 1.0))
+
+# two parts that overlap: EM takes hundreds of steps, which the code makes until no mean moves any more
+r6_ = np.random.default_rng(6)
+near_ = np.round(np.r_[r6_.normal(0, 1, 240), r6_.normal(2.5, 1, 160)], 3)
+f2_ = call('distribution.fit', table=table({'v': near_}), column='v', dist='normal2')
+ns = code_ns({'v': near_}, f2_['code'], 'a normal 2 mixture whose parts overlap')
+if 'mu' in ns:
+    got_ = np.r_[ns['mu'], ns['sd'], ns['pi'][:1]]
+    check.near('... it ends at the report\'s estimates', float(np.max(np.abs(got_ - [p['estimate'] for p in f2_['params'][:5]]))), 0.0, abs_=2e-4)
+    check.near('... where the likelihood is no lower', max(0.0, f2_['loglik'] - float(np.sum(np.log(ns['pi'] @ stats.norm.pdf(near_, ns['mu'][:, None], ns['sd'][:, None]))))), 0.0, abs_=1e-6)
+
 # ---- Test Mean's effect size and Bayes factor, Test Probabilities' Bayes factor (round 5) ----------
 # Against pingouin (GPL: a reference only, skipped without it), the formulas and a noncentrality
 # search written out here, the noncentral t integral of the one-sided Bayes
@@ -308,7 +346,7 @@ try:
 except ImportError:
     pg = None
     print('pingouin is not installed: its reference checks are skipped')
-from scipy import integrate, special  # noqa: E402
+from scipy import integrate, optimize, special  # noqa: E402
 
 
 def ncp_bisect(t, df, q):
@@ -386,11 +424,42 @@ for label_, res_, cols_ in (('Test Mean\'s effect size', ef, {'x': x, 'g': g, 'w
     if 'd_' in ns:
         check.near(f'{label_}: d', float(ns['d_']), res_['table']['rows'][0]['estimate'], rel=1e-12)
         check.near(f'{label_}: the exact lower limit', float(ns['lo']), res_['table']['rows'][0]['lower'], rel=1e-8)
-    elif 'p' in ns and 'bf' in ns and 'k' not in ns:
-        check.near(f'{label_}: BF10', float(ns['bf']), res_['table']['rows'][0]['bf10'], rel=1e-7)
-        check.near(f'{label_}: BF+0', float(2 * ns['bf'] * ns['p']), res_['table']['rows'][1]['bf10'], rel=1e-7)
+    elif 'lb' in ns:
+        check.near(f'{label_}: the three factors', float(np.max(np.abs(np.exp(ns['lb']) / [q_['bf10'] for q_ in res_['table']['rows']] - 1))), 0.0, abs_=1e-10)
     elif 'bf' in ns:
         check.near(f'{label_}: BF10', float(ns['bf']), res_['table']['rows'][0]['bf10'], rel=1e-10)
+
+# strong evidence of a proportion: 80 % of 4000 against a half, where BF10 is beyond the largest number and the tail beyond p₀ below the smallest
+for k_, n_, p_, a_, b_ in ((3200, 4000, 0.5, 1, 1), (400, 4000, 0.5, 2, 3), (60, 90, 0.5, 1, 1)):
+    cols_ = {'v': ['yes'] * k_ + ['no'] * (n_ - k_)}
+    res_ = call('distribution.bayes_binom', table=table(cols_, levels={'v': ['yes', 'no']}), column='v', probs={'yes': p_, 'no': 1 - p_}, a=a_, b=b_)
+    lb_ = [q_['log10'] * np.log(10) for q_ in res_['table']['rows']]
+    f_ = lambda q: (k_ + a_ - 1) * np.log(q) + (n_ - k_ + b_ - 1) * np.log1p(-q) - special.betaln(a_, b_) - k_ * np.log(p_) - (n_ - k_) * np.log1p(-p_)
+    s_ = np.sqrt((k_ / n_) * (1 - k_ / n_) / n_)
+    at_ = [np.clip(k_ / n_ + j * s_, 1e-12, 1 - 1e-12) for j in (-12, -4, 0, 4, 12)]
+    top_ = f_(k_ / n_)
+    want_ = top_ + np.log(sum(integrate.quad(lambda q: np.exp(f_(q) - top_), lo_, hi_, epsabs=0, epsrel=1e-11)[0] for lo_, hi_ in zip(at_, at_[1:])))
+    check.near(f'{k_} of {n_} against {p_}: log BF10 = {want_:.2f}, by quad about the top of the likelihood', lb_[0], want_, abs_=1e-7)
+    side_ = 2 if k_ / n_ > p_ else 1                          # the side of p₀ on which the data do not lie: the integrand falls from p₀ on
+    w_ = 1 / abs((k_ + a_ - 1) / p_ - (n_ - k_ + b_ - 1) / (1 - p_))
+    to_ = [abs(p_ - (0 if side_ == 2 else 1)) * 0 + min(j * w_, p_ if side_ == 2 else 1 - p_) for j in (0, 1, 5, 20, 60)]
+    prior_ = stats.beta.cdf(p_, a_, b_) if side_ == 2 else stats.beta.sf(p_, a_, b_)
+    want_ = np.log(sum(integrate.quad(lambda q: np.exp(f_(p_ - q if side_ == 2 else p_ + q)), lo_, hi_, epsabs=0, epsrel=1e-11)[0] for lo_, hi_ in zip(to_, to_[1:]) if hi_ > lo_) / prior_)
+    check.near(f'... the log of the other side\'s factor = {want_:.3f}, by quad from p₀', lb_[side_], want_, abs_=1e-6)
+    ns = code_ns(cols_, res_['code'], f'... the code of {k_} of {n_}')
+    if 'lb' in ns:
+        check.near('... and gives the three', float(np.max(np.abs(ns['lb'] - lb_))), 0.0, abs_=1e-9)
+
+# the logistic distribution of values with a mean of 0 (residuals, say): scipy's search does not leave a location of 0
+v_ = np.random.default_rng(4).gamma(2.0, 1.0, 400)
+v_ = v_ - v_.mean()
+v_ = v_ - v_.mean()
+res_ = call('distribution.fit', table=table({'v': v_}), column='v', dist='logistic')
+best_ = optimize.minimize(lambda p: -stats.logistic.logpdf(v_, p[0], np.exp(p[1])).sum(), [0.1, 0.0], method='Nelder-Mead', options={'xatol': 1e-10, 'fatol': 1e-12, 'maxiter': 4000})
+check.near('Logistic fit of values about 0: the greatest likelihood', res_['loglik'], -best_.fun, abs_=1e-6)
+ns = code_ns({'v': v_}, res_['code'], '... its code')
+if 'loc_' in ns:
+    check.near('... whose location and scale have it too', float(stats.logistic.logpdf(v_, ns['loc_'], ns['scale_']).sum()), -best_.fun, abs_=1e-6)
 
 # excluded rows: on the whole table's CSV, the code leaves out the rows the report leaves out
 keep_ = [i for i in range(len(x)) if i % 4]

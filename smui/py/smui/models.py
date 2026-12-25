@@ -27,6 +27,7 @@ too: excluded, missing the response, held out for validation), so a saved
 prediction covers them as JMP's does; formula_linear() writes a model's
 linear predictor in the page's formula language (Save Prediction Formula).
 """
+import contextlib
 import itertools
 import json
 import math
@@ -37,7 +38,7 @@ import numpy as np
 import pandas as pd
 
 from . import data
-from .util import DAY, col, is_date, one_line, shown, table
+from .util import DAY, col, digits_for, is_date, level_label, one_line, shown, table
 
 _MODELS = {}
 _ORDER = []
@@ -92,8 +93,12 @@ class Design:
             return _level_text(str(v))
 
     def value_text(self, a, v):
-        """A value of a continuous column in a term's name: a date or a time as such."""
-        return (shown(self.table, self.name[a]) or _g)(v)
+        """A value of a continuous column in a term's name: a date or a time as such, and in a column that lies far from zero beside what is
+        between its values (seconds since 1970) with the digits that tell those apart."""
+        show = shown(self.table, self.name[a])
+        if show:
+            return show(v)
+        return f'{v:.{digits_for(v, self.df[a].max() - self.df[a].min()) or 6}g}'
 
     def effect_of(self, term_name):
         for e in self.effects:
@@ -158,10 +163,7 @@ def _level_text(s):
     if len(s) >= 2 and s[0] == s[-1] and s[0] in '\'"':
         s = s[1:-1]
     try:
-        f = float(s)
-        if f.is_integer():
-            return str(int(f))
-        return _g(f)
+        return level_label(float(s))
     except ValueError:
         return s
 
@@ -198,14 +200,17 @@ def own_parts(X):
     return np.linalg.solve(R, np.diag(d))
 
 
-def uneven(X):
+def uneven(X, y=None):
     """The size of each column of a design in which they differ by more than a
     million (the cube of a column of thousands beside the intercept), else
     None: what works on such columns as they are loses their digits, or whole
-    terms."""
+    terms. y: the response of a fit by least squares; of one that lies far
+    from zero beside its spread (a time in seconds since 1970) the rounding
+    in the pseudoinverse is a large part, and a hundred is as many as will do."""
     size = np.abs(np.asarray(X, dtype=float)).max(axis=0, initial=0.0)
     some = size > 0
-    if not some.any() or size[some].max() <= 1e6 * size[some].min():
+    far = y is not None and len(y) > 0 and abs(float(np.mean(y))) > 1e5 * float(np.std(y)) > 0
+    if not some.any() or size[some].max() <= (100 if far else 1e6) * size[some].min():
         return None
     return np.where(some, size, 1.0)
 
@@ -236,7 +241,7 @@ def sized(mod, freq_total=None):
     takes the pseudoinverse of the columns as they are and leaves out what is
     under 1e-15 of the largest: where their sizes differ that much, it is
     worked out here with each column in units of its own size."""
-    size = uneven(mod.exog)
+    size = uneven(mod.exog, mod.endog)
     if size is not None:
         own = np.asarray(mod.wexog, dtype=float) / size
         P = np.linalg.pinv(own, rcond=1e-13) / size[:, None]
@@ -246,11 +251,11 @@ def sized(mod, freq_total=None):
     return mod
 
 
-def sized_code(X, mod='mod'):
+def sized_code(X, mod='mod', y=None):
     """sized() in the shown code: the lines between making the model and
     fitting it, none where statsmodels is right as it is (X: the design, or
-    whether its columns are uneven)."""
-    if X is False or (X is not True and uneven(X) is None):
+    whether its columns are uneven; y: the response)."""
+    if X is False or (X is not True and uneven(X, y) is None):
         return []
     return [f'size = np.abs({mod}.exog).max(axis=0); own = {mod}.wexog / size   # columns of such different sizes are solved in units of their own',
             f'{mod}.pinv_wexog = np.linalg.pinv(own, rcond=1e-13) / size[:, None]; {mod}.normalized_cov_params = {mod}.pinv_wexog @ {mod}.pinv_wexog.T; '
@@ -440,12 +445,12 @@ class QuantileFit:
     def __init__(self, y, X, units, q, **options):
         from statsmodels.regression.quantile_regression import QuantReg
         from scipy import stats
-        s, T = units
+        s, T, c = units
         yv = np.asarray(y, dtype=float)
-        Xv = np.asarray(X, dtype=float)
+        Xo = np.asarray(X, dtype=float) @ T
         names = list(X.columns) if isinstance(X, pd.DataFrame) else None
-        f = QuantReg(yv / s, Xv @ T).fit(q=q, **options)
-        self.params = pd.Series(s * (T @ np.asarray(f.params)), index=names)
+        f = QuantReg((yv - c) / s, Xo).fit(q=q, **options)
+        self.params = pd.Series(T @ (s * np.asarray(f.params) + c * Xo.mean(axis=0)), index=names)          # (the constant is X T times the means of its columns)
         self._cov = s * s * (T @ np.asarray(f.cov_params()) @ T.T)
         self.bse = pd.Series(np.sqrt(np.diag(self._cov)), index=names)
         self.resid = pd.Series(s * np.asarray(f.resid), index=getattr(y, 'index', None))
@@ -475,24 +480,96 @@ def own_basis(X):
     return np.linalg.inv(R * np.where(np.diag(R) < 0, -1.0, 1.0)[:, None] / size) / size[:, None] * math.sqrt(len(X))
 
 
-def own_units(X, apart=100, sizes=100):
+def own_units(X, apart=100, sizes=100, least=0.0):
     """own_basis(X) for a design that statsmodels' maximum likelihood fits
     cannot search as it is, else None. They start every slope at 0.001, take
     steps and stop by the parameters' own sizes and add 1e-10 to the
     Hessian's diagonal: they go wrong with a column that lies far from zero
     beside its spread (a year, a date) and with one much larger or smaller
-    than 1 or than the others. None for a singular design too."""
+    than 1 or than the others. None for a singular design too.
+    apart, sizes: how many times a column may be longer than its part of its
+    own, and larger than another; least: how small one may be."""
     X = np.asarray(X, dtype=float)
     size = np.abs(X).max(axis=0, initial=0.0)
     if not X.shape[1] or not np.all(size > 0) or np.linalg.matrix_rank(X / size) < X.shape[1]:
         return None
     alone = np.linalg.norm(X, axis=0) / np.abs(np.diag(np.linalg.qr(X, mode='r')))       # a column's length to that of its part of its own
-    return own_basis(X) if alone.max() > apart or max(1.0, size.max()) > sizes * min(1.0, size.min()) else None
+    return own_basis(X) if alone.max() > apart or max(1.0, size.max()) > sizes * min(1.0, size.min()) or size.min() < least else None
+
+
+def glm_units(X):
+    """The units T in which a generalized linear model is fitted, on X T, None
+    where statsmodels is right with X as it is. Its reweighted least squares
+    leave out what is under 1e-15 of the largest: columns that differ by more
+    than a million in size (the square of a column of thousands beside the
+    intercept), or are copies of others in their first six digits, lose
+    their digits, or whole terms. A singular design has the columns' own
+    sizes."""
+    T = own_units(X, 1e6, 1e6)
+    size = uneven(X) if T is None else None
+    return T if size is None else np.diag(1 / size)
+
+
+@contextlib.contextmanager
+def perfect_by_size(y):
+    """While statsmodels fits the response y: its generalized linear models
+    warn of a perfect prediction where every error is below 1e-8, which a
+    response in billionths always has; not for one that small."""
+    with warnings.catch_warnings():
+        if float(np.ptp(np.asarray(y, dtype=float))) < 1e-3:
+            warnings.filterwarnings('ignore', 'Perfect separation or prediction detected')
+        yield
+
+
+def newton_units(X):
+    """The units T in which statsmodels' Newton fits (Logit, MNLogit) work, on
+    X T, None where they are right with X as it is. They add 1e-10 to the
+    diagonal of the Hessian over the rows: a column of small numbers (the
+    square of one in thousandths) then hardly moves, and the search stops
+    with it unfitted."""
+    T = own_units(X, 1e3, 1e6, 1e-2)
+    return glm_units(X) if T is None else T
+
+
+class OwnFit:
+    """statsmodels' results of a fit on X T, a design in units of its own, as
+    the reports read them: the estimates, their covariance and their standard
+    errors are those on X, T b and T V T' (of each equation, where there are
+    several); SAME is what is the same in both. fit: the fit on X T itself."""
+    SAME = ('converged', 'deviance', 'df_resid', 'family', 'fittedvalues', 'get_hat_matrix_diag', 'llf', 'llf_scaled', 'llnull', 'mle_retvals', 'pearson_chi2',
+            'resid_deviance', 'resid_pearson', 'scale')
+
+    def __init__(self, fit, T, X=None):
+        b = np.asarray(fit.params, dtype=float)
+        W = T if b.ndim == 1 else np.kron(np.eye(b.shape[1]), T)           # (MNLogit's covariance has one equation after the other)
+        self.fit, self.T, self.params = fit, T, T @ b
+        self._cov = W @ np.asarray(fit.cov_params(), dtype=float) @ W.T
+        self.bse = np.sqrt(np.maximum(np.diag(self._cov), 0.0)).reshape(b.shape, order='F')
+        if isinstance(X, pd.DataFrame):
+            self.params, self.bse, self._cov = pd.Series(self.params, X.columns), pd.Series(self.bse, X.columns), pd.DataFrame(self._cov, X.columns, X.columns)
+
+    def cov_params(self):
+        return self._cov
+
+    def __getattr__(self, name):
+        if name not in OwnFit.SAME:
+            raise AttributeError(name)
+        return getattr(self.fit, name)
+
+
+def own_units_code(X, T, what='X'):
+    """The lines that make T, the units of glm_units or newton_units, in the
+    shown code (none where T is None); what: the design's name there."""
+    if T is None:
+        return []
+    if np.count_nonzero(T) == len(T) < T.size:
+        return [f'T = np.diag(1 / np.abs(np.asarray({what})).max(axis=0))   # columns of such different sizes are fitted in units of their own']
+    return [*OWN_CODE, f'T = own({what})']
 
 
 # own_basis in the shown code, for a design the searches need it for
 OWN_CODE = [
-    '# the searches go wrong with columns this far from zero or this different in size: they go in units of the design\'s own, orthogonal columns of mean square 1',
+    '# the fit goes wrong with columns this far from zero, this small or this different in size: it is made in units of the design\'s own, orthogonal columns of mean square 1',
     'def own(A):',
     '    R = np.linalg.qr(np.asarray(A, float), mode="r"); return np.linalg.inv(R * np.sign(np.diag(R))[:, None]) * np.sqrt(len(A))',
 ]
@@ -503,28 +580,37 @@ def quantile_units(y, X):
     solves with the products of the columns, and stops when no estimate moves
     by 1e-6: it goes wrong for a response of very small numbers, for a
     regressor far from zero (a year, a date) and for columns of very
-    different sizes (a square of thousands). (s, T) for those, a fit of y / s
-    on X T whose estimates b are s T b in the table's units; None where
-    QuantReg is right as it is."""
+    different sizes (a square of thousands); and for a response far from zero
+    beside its spread. (s, T, c) for those, a fit of (y - c) / s on X T whose
+    estimates b are T (s b + c e) in the table's units, X T e the constant
+    (c is 0 but for a response that far from zero, with the constant among
+    what X spans); None where QuantReg is right as it is."""
     y, X = np.asarray(y, dtype=float), np.asarray(X, dtype=float)
     s = float(np.std(y))
     size = np.abs(X).max(axis=0, initial=0.0)
     if not s > 0 or not np.all(size > 0) or np.linalg.matrix_rank(X / size) < X.shape[1]:
         return None
-    return (s / 100, own_basis(X)) if own_units(X, 100, 1e4) is not None or not 1e-2 <= s <= 1e8 else None
+    c = float(np.mean(y))
+    T = own_basis(X)
+    Xo = X @ T
+    far = abs(c) > 1e5 * s and float(np.abs(Xo @ Xo.mean(axis=0) - 1).max()) < 1e-6
+    return (s / 100, T, c if far else 0.0) if far or own_units(X, 100, 1e4) is not None or not 1e-2 <= s <= 1e8 else None
 
 
-def quantile_code(options):
+def quantile_code(options, units):
     """The lines that define quantile_fit(q) in the shown code, for fits that
-    need units of their own; options: the text of QuantReg's."""
+    need units of their own; options: the text of QuantReg's; units: those of
+    quantile_units."""
+    far = units[2] != 0
     return ['# QuantReg weighs each row by 1/|residual| and stops at differences of 1e-6: columns this far from zero or this different in size,',
-            '# or a response this small or large, need units of their own, and the estimates and their covariance come back in the table\'s',
+            '# or a response this small, this large or this far from zero, need units of their own, and the estimates and their covariance come back in the table\'s',
             'S = y.std(ddof=0) / 100; R_ = np.linalg.qr(X.to_numpy(float), mode="r"); T_ = np.linalg.inv(R_ * np.sign(np.diag(R_))[:, None]) * np.sqrt(len(y))',
+            *(['y0, one = y.mean(), T_ @ (X.to_numpy(float) @ T_).mean(axis=0)   # y is fitted from its mean, which X @ one, the constant, takes back'] if far else []),
             'def quantile_fit(q):',
-            f'    f = QuantReg(y.to_numpy(float) / S, X.to_numpy(float) @ T_).fit(q=q{", " + options if options else ""})',
-            '    b, V = S * T_ @ f.params, S ** 2 * T_ @ f.cov_params() @ T_.T',
+            f'    f = QuantReg({"(y.to_numpy(float) - y0)" if far else "y.to_numpy(float)"} / S, X.to_numpy(float) @ T_).fit(q=q{", " + options if options else ""})',
+            f'    b, V = S * T_ @ f.params{" + y0 * one" if far else ""}, S ** 2 * T_ @ f.cov_params() @ T_.T',
             '    return SimpleNamespace(params=pd.Series(b, X.columns), cov_params=lambda: pd.DataFrame(V, X.columns, X.columns), bse=pd.Series(np.sqrt(np.diag(V)), X.columns),',
-            '                           resid=y - X.to_numpy(float) @ b, bandwidth=S * f.bandwidth, sparsity=S * f.sparsity, df_resid=f.df_resid)']
+            '                           resid=pd.Series(S * f.resid, y.index), bandwidth=S * f.bandwidth, sparsity=S * f.sparsity, df_resid=f.df_resid)']
 
 
 def main_unit(d, term):
@@ -693,6 +779,21 @@ def anova(d, res):
                   col('f', 'F Ratio'), col('p', 'Prob > F', 'p')], rows)
 
 
+def variance_inflation(X):
+    """statsmodels' variance inflation factor of each column of a design,
+    whatever their sizes; None where it has none."""
+    from statsmodels.stats.outliers_influence import variance_inflation_factor
+    X = np.asarray(X, dtype=float)
+    size = uneven(X)
+    out = []
+    for j in range(X.shape[1]):
+        try:
+            out.append(float(variance_inflation_factor(X if size is None else X / size, j)))
+        except Exception:
+            out.append(None)
+    return out
+
+
 def estimates(d, res, alpha=0.05, vif=False, std_beta=False, design_se=False):
     """Parameter Estimates in JMP's form (the intercept at x = 0, the terms in
     the order of the effects), with the optional columns VIF, Std Beta (the
@@ -723,17 +824,7 @@ def estimates(d, res, alpha=0.05, vif=False, std_beta=False, design_se=False):
         ci[i0] = [est[i0] - crit * se[i0], est[i0] + crit * se[i0]]
     vifs = None
     if vif:
-        from statsmodels.stats.outliers_influence import variance_inflation_factor
-        X = np.asarray(res.model.exog, dtype=float)
-        vifs = []
-        for j in range(X.shape[1]):
-            if names[j] == 'Intercept':
-                vifs.append(None)
-                continue
-            try:
-                vifs.append(float(variance_inflation_factor(X, j)))
-            except Exception:
-                vifs.append(None)
+        vifs = [None if nm == 'Intercept' else v for nm, v in zip(names, variance_inflation(res.model.exog))]
     sbeta = dse = None
     if std_beta or design_se:
         X = np.asarray(res.model.exog, dtype=float)
@@ -1361,8 +1452,7 @@ def indicator_estimates(d, res, alpha=0.05, df=None):
     if Xi.shape[0] != Xe.shape[0]:
         raise ValueError('the indicator design does not have the fit\'s rows')
     K = pinv(Xi) @ Xe
-    scale = max(1.0, float(np.max(np.abs(Xe)))) if Xe.size else 1.0
-    exact = bool(np.max(np.abs(Xi @ K - Xe)) <= 1e-8 * scale) if Xe.size else True
+    exact = bool(np.all(np.abs(Xi @ K - Xe).max(axis=0) <= 1e-8 * np.abs(Xe).max(axis=0))) if Xe.size else True
     use_t = getattr(res, 'use_t', True) is not False
     dfe = float(getattr(res, 'df_resid', np.inf)) if df is None else float(df)
     if exact:

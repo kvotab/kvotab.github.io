@@ -736,7 +736,7 @@
       ...(r.ratio ? [{ key: 'ratio', label: r.ratio }, { key: 'ratio_lower', label: `${r.ratio} Lower` }, { key: 'ratio_upper', label: `${r.ratio} Upper` }] : [])];
     // (the weights sum to zero in a comparison, to one in a mean)
     const sum = (row) => r.coefs[row.contrast - 1].reduce((a, w) => a + w, 0), is = (row, v) => Math.abs(sum(row) - v) < 1e-9;
-    const unit = { like: (row) => (is(row, 0) ? apart(S.meanOf).like : is(row, 1) ? like(S.meanOf).like : null) };
+    const unit = SM.report.perRow((row) => (is(row, 0) ? apart(S.meanOf) : is(row, 1) ? like(S.meanOf) : null));
     ob.add(ctx.rt({ columns: cols.map((c) => ({ ...c, ...(/^(?:estimate|lower|upper)$/.test(c.key) ? unit : c.key === 'se' ? apart(S.meanOf) : {}) })), rows: r.rows.map((x, i) => ({ ...x, ...Object.fromEntries(r.coefs[i].map((w, j) => [`w${j}`, w])) })) }, { sortable: false, key: 'contrast' }));
     if (r.joint) ob.add(ctx.rt({ columns: [{ key: 'numdf', label: 'Num DF', fmt: 'int' }, { key: 'dendf', label: 'Den DF', digits: 2 }, { key: 'f', label: 'F Ratio' }, { key: 'p', label: 'Prob > F', fmt: 'p' }], rows: [r.joint] },
       { caption: 'Joint test of the contrasts', sortable: false, key: 'contrastjoint' }));
@@ -860,19 +860,24 @@
     const { ctx, res, sc } = S;
     if (S.kind === 'glmm') { SM.ui.toast('Simulate is for the linear mixed models here'); return; }
     const prev = S.o('simulate', null);
-    const { dated } = S, first = (term) => /^intercept$/i.test(term);
+    const { dated } = S, first = (term) => /^intercept$/i.test(term), last = res.history[res.history.length - 1].params;
+    // The fields show these to some digits; one that is left as it stands is taken with them all: the variances of a
+    // slope over years or dates and of its intercept, at a zero far from the rows, nearly cancel.
+    const all = Object.fromEntries([...res.estimates.map((e, i) => [`b${i}`, prev && prev.beta ? prev.beta[i] : e.estimate]), ...res.param_names.map((_, i) => [`t${i}`, prev && prev.theta ? prev.theta[i] : last[i]])]);
+    const brief = (k, digits = 6) => +all[k].toPrecision(digits);
     const fields = [
       { key: 'n', label: 'Number of Samples', type: 'number', value: prev ? prev.n : 200, help: 'How many data sets to simulate and refit (JMP\'s Number of Samples). The power estimates\' intervals narrow with more.' },
       { key: 'seed', label: 'Random Seed', type: 'number', value: prev ? prev.seed : 1 + Math.floor(Math.random() * 99999), help: 'The seed of the draws: the same seed gives the same samples.' },
-      ...res.estimates.map((e, i) => ({ key: `b${i}`, label: e.term, type: 'number', ...(dated ? { column: S.meanOf, apart: !first(e.term) } : {}), value: prev && prev.beta ? prev.beta[i] : +e.estimate.toPrecision(dated && first(e.term) ? 10 : 6), helpLabel: 'A fixed effect',
+      ...res.estimates.map((e, i) => ({ key: `b${i}`, label: e.term, type: 'number', ...(dated ? { column: S.meanOf, apart: !first(e.term) } : {}), value: brief(`b${i}`, dated && first(e.term) ? 10 : 6), helpLabel: 'A fixed effect',
         help: 'The true value of the fixed-effect parameter in the simulation (the report\'s coding: the effect of a level, the last level the negative sum of the others). Zero for all of an effect\'s parameters checks the test\'s size.' })),
-      ...res.param_names.map((nm, i) => ({ key: `t${i}`, label: nm, type: 'number', value: prev && prev.theta ? prev.theta[i] : +res.history[res.history.length - 1].params[i].toPrecision(6), helpLabel: 'A covariance parameter',
+      ...res.param_names.map((nm, i) => ({ key: `t${i}`, label: nm, type: 'number', value: brief(`t${i}`), helpLabel: 'A covariance parameter',
         help: 'The true value of the covariance parameter (a variance, a covariance or a correlation, as the reports name them).' })),
     ];
     const v = await SM.ui.form({ title: 'Simulate', lead: 'Responses drawn from the model with these parameters (the fit\'s to start with), each sample refitted as this report fits it: the rejection rates of the tests (power, or the size when the effects are zero) and the coverage of the intervals.', info: 'p:fitmodel:mixed:simulate', fields,
       validate: (x) => (x.n >= 2 && x.n <= 100000 ? null : 'the number of samples: 2 to 100000') });
     if (!v) return;
-    const sim = { n: Math.round(v.n), seed: Math.round(v.seed), beta: res.estimates.map((_, i) => v[`b${i}`] ?? 0), theta: res.param_names.map((_, i) => v[`t${i}`] ?? 0) };
+    const given = (k) => { const x = v[k] ?? 0, was = fields.find((f) => f.key === k).value; return Math.abs(x - was) <= 1e-9 * Math.abs(was) ? all[k] : x; };
+    const sim = { n: Math.round(v.n), seed: Math.round(v.seed), beta: res.estimates.map((_, i) => given(`b${i}`)), theta: res.param_names.map((_, i) => given(`t${i}`)) };
     const out = await runSimulation(S, sim);
     if (out) ctx.set('simulate', { ...sim, ...out }, sc);
   }
@@ -1116,7 +1121,7 @@
       kicker: 'Mixed Model', title: 'Repeated Structure',
       lead: 'The covariance of the errors within a subject (R), JMP Pro\'s Repeated Structure: with or without random effects. The Repeated column orders the measurements (the time) or places them (coordinates); the Subject column says which rows belong together; different subjects are independent.',
       sections: [{ choices: [['Residual', 'independent errors, one variance (the default)'], ['Unequal Variances', 'a variance for each level of the Repeated column, no correlation'],
-        ['Unstructured', 'a variance for each level and a covariance for each pair: J(J+1)/2 parameters (as MANOVA)'], ['AR(1)', 'one variance, a correlation ρ to the power of the time apart (a continuous time: unequal spacing works)'],
+        ['Unstructured', 'a variance for each level and a covariance for each pair: J(J+1)/2 parameters (as MANOVA)'], ['AR(1)', 'one variance, a correlation ρ to the power of the time apart (a continuous time: unequal spacing works). ρ belongs to one unit of the Repeated column, and can be below 0 where the times are whole numbers'],
         ['Compound Symmetry', 'one variance and one correlation for every pair (a random subject intercept, but the correlation may be negative)'], ['Toeplitz', 'a correlation for each lag: J parameters'],
         ['Antedependent', 'a correlation between each pair of adjacent times; farther apart, their product'], ['Unequal Variances forms', 'the same correlations, a variance for each level'],
         ['Spatial', 'the correlation a function of the distance (Power, Exponential, Gaussian, Spherical); with Nugget, a jump at zero distance'],

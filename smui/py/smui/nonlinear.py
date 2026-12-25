@@ -35,7 +35,7 @@ from statsmodels.tools.numdiff import approx_fprime
 from . import data
 from .registry import api
 from .survival import keep_lines
-from .util import DAY, code_head, col, is_date, show_date, table as rtable
+from .util import DAY, code_head, col, is_date, number_text, show_date, table as rtable
 
 J = json.dumps
 BASE, FIT0 = '#2f6690', '#b0413e'   # the points' colour and the first fit's (smui-p-survival.js), light theme
@@ -119,6 +119,65 @@ PARAM_IN = {
     'exp2': 'dy -', 'exp3': 'y dy -', 'biexp4': 'dy - dy -', 'biexp5': 'y dy - dy -', 'mechanistic': 'y - -', 'gaussian': 'y x dx', 'lorentzian': 'y dx x',
     'onecomp': '- - -', 'michaelis': 'y dx', 'power': 'y -', 'log': 'y dy/x',
 }
+
+# What a fit far from zero needs: its search, and its standard errors, lose their digits where X or Y lies far from
+# zero beside its spread (the square of a year hardly differs from a straight line), so the curve is fitted to y - y0
+# over x - x0, and its parameters turned into those of the curve of y over x. ADDED: the parameters that y0 is added
+# to; RATES: each scale with its rate and the sign of the rate in exp(...); the polynomials and the models with a
+# place on X take x0 too, and what is left over needs its zero as it is.
+ADDED = {**{key: (0,) for key in POLY_DEGREE}, 'logistic4': (2, 3), 'logistic5': (2, 3), 'probit4': (2, 3), 'gompertz4': (0, 1), 'exp3': (0,), 'biexp5': (0,), 'log': (0,)}
+RATES = {'exp2': ((0, 1, 1),), 'exp3': ((1, 2, 1),), 'biexp4': ((0, 1, -1), (2, 3, -1)), 'biexp5': ((1, 2, -1), (3, 4, -1)), 'mechanistic': ((1, 2, -1),)}
+
+
+def _origin(v, apart):
+    """Where a fit counts the values v from: a round number just under them,
+    0 where their mean is within apart standard deviations of zero."""
+    if not len(v) or not np.ptp(v) > 0 or abs(float(np.mean(v))) <= apart * float(np.std(v)):
+        return 0.0
+    step = 10.0 ** (math.floor(math.log10(float(np.ptp(v)))) - 1)
+    return math.floor(float(np.min(v)) / step) * step
+
+
+def _origins(key, x, y):
+    """x0 and y0 for a model of the library."""
+    bends = POLY_DEGREE.get(key, 0) > 1 or key in RATES
+    free = bends or key in POLY_DEGREE or 'x' in PARAM_IN[key].split()
+    return _origin(x, 20 if bends else 1000) if free else 0.0, _origin(y, 1000) if key in ADDED else 0.0
+
+
+def _turned(key, p, x0, y0):
+    """The parameters of the curve of y over x from those p of y - y0 over
+    x - x0, and their derivatives with respect to p."""
+    p = np.asarray(p, dtype=float)
+    P, D = p.copy(), np.eye(len(p))
+    if x0 and key in POLY_DEGREE:
+        D = np.array([[math.comb(j, i) * (-x0) ** (j - i) if j >= i else 0.0 for j in range(len(p))] for i in range(len(p))])
+        P = D @ p
+    elif x0 and key in RATES:
+        for a, b, sign in RATES[key]:
+            with np.errstate(over='ignore'):
+                r = float(np.exp(-sign * p[b] * x0))
+                P[a], D[a, a], D[a, b] = r * p[a], r, -sign * x0 * r * p[a]
+    elif x0:
+        P[PARAM_IN[key].split().index('x')] += x0
+    P[list(ADDED.get(key, ()))] += y0
+    return P, D
+
+
+def _turned_code(key, x0, y0, k):
+    """_turned in the shown code: the lines after p, cov = curve_fit(...)."""
+    out = []
+    if x0 and key in POLY_DEGREE:
+        out.append(f'M = np.array([[comb(j, i) * (-x0) ** (j - i) if j >= i else 0 for j in range({k})] for i in range({k})]); p, cov = M @ p, M @ cov @ M.T   # the polynomial of x')
+    elif x0 and key in RATES:
+        for a, b, sign in RATES[key]:
+            out.append(f'D = np.eye({k}); D[{a}, {a}] = r = np.exp({"-" if sign > 0 else ""}p[{b}] * x0); p[{a}] *= r; D[{a}, {b}] = {"-" if sign > 0 else ""}x0 * p[{a}]; cov = D @ cov @ D.T   # {LETTERS[a]}, at x = 0')
+    elif x0:
+        out.append(f'p[{PARAM_IN[key].split().index("x")}] += x0')
+    if y0:
+        out += [f'p[{j}] += y0' for j in ADDED[key]]
+    return out
+
 
 # the same models as code, for the Python shown under a fit
 MODEL_CODE = {
@@ -504,6 +563,10 @@ def fitcurve_fit(table, y, x, model, rows=None, group=None, weight=None, freq=No
         since = show_date(at)
     if xpos and np.any(xv <= 0):
         return {'error': f'{label} needs every {x} above zero'}
+    # a column far from zero beside its spread counts from near its values in the fit
+    x0, y0 = _origins(model, xv, yv)
+    x0 = 0.0 if since else x0
+    xv, yv = xv - x0, yv - y0
     out = {'model': model, 'label': label, 'family': family, 'names': names, 'formula': formula, 'since': since,
            'letters': [f'{LETTERS[j]} = {nm}' for j, nm in enumerate(names)] + ([f'x = {x} in days since {since}'] if since else []), 'groups': []}
     total_sse, total_n = 0.0, 0.0
@@ -532,25 +595,32 @@ def fitcurve_fit(table, y, x, model, rows=None, group=None, weight=None, freq=No
             warnings.warn(f'{label}{"" if lv is None else f" ({lv})"}: the parameters are not all identifiable; the standard errors are unreliable')
         if not r.success:
             warnings.warn(f'{label}{"" if lv is None else f" ({lv})"}: {r.message}')
-        g.update({'params': r.x, 'summary': summ, 'estimates': _estimates(names, r.x, cov, summ['dfe'], alpha, kinds, at, unit),
-                  'converged': bool(r.success), 'nfev': int(r.nfev)})
+        g.update({'params': r.x, 'summary': summ, 'converged': bool(r.success), 'nfev': int(r.nfev)})
         lo, hi = float(np.min(xv[m])), float(np.max(xv[m]))
         xg = np.linspace(lo, hi, 200)
         if ci:
             yg, bl, bu = _band(f, xg, r.x, cov, summ['dfe'], alpha, r.size)
-            g['curve'] = {'x': xg * unit + at, 'y': yg, 'lower': bl, 'upper': bu}
+            g['curve'] = {'x': xg * unit + (at + x0), 'y': yg + y0, 'lower': bl + y0, 'upper': bu + y0}
         else:
             with np.errstate(all='ignore'):
-                g['curve'] = {'x': xg * unit + at, 'y': f(xg, r.x)}
+                g['curve'] = {'x': xg * unit + (at + x0), 'y': f(xg, r.x) + y0}
         if inverse:
-            g['inverse'] = _inverse(f, r.x, cov, summ['dfe'], alpha, lo, hi, inverse, r.size)
-            for q in g['inverse'] if unit != 1 else ():
-                q.update({c: q[c] * unit + (at if c != 'se' else 0) for c in ('x', 'lower', 'upper', 'se') if q.get(c) is not None})
+            g['inverse'] = _inverse(f, r.x, cov, summ['dfe'], alpha, lo, hi, inverse, r.size, y0)
+            for q in g['inverse'] if unit != 1 or x0 else ():
+                q.update({c: q[c] * unit + (at + x0 if c != 'se' else 0) for c in ('x', 'lower', 'upper', 'se') if q.get(c) is not None})
         total_sse += sse
         total_n += n
         fits.append({'r': r, 'cov': cov, 'n': n})
         out['groups'].append(g)
     good = [q for q in fits if q is not None]
+    # the scale of an exponential so far from x = 0 may be no number: its parameters are then those of x - x0
+    held = x0 if model in RATES and any(abs(q['r'].x[b]) * abs(x0) > 300 for q in good for _a, b, _s in RATES[model]) else 0.0     # (its square, the variance, has to be a number too)
+    if held:
+        out['letters'].append(f'x = {x} − {number_text(held)} (at {x} = 0 the {names[RATES[model][0][0]].lower()} would be no number)')
+    for g, q in zip(out['groups'], fits):
+        if q is not None:
+            P, D = _turned(model, q['r'].x, x0 - held, y0)
+            g['estimates'] = _estimates(names, P, D @ q['cov'] @ D.T, g['summary']['dfe'], alpha, kinds, at, unit)
     if not good:
         out['error'] = out['groups'][0].get('error', 'no fit') if out['groups'] else 'no rows'
         return out
@@ -559,14 +629,14 @@ def fitcurve_fit(table, y, x, model, rows=None, group=None, weight=None, freq=No
     out['summary'] = _summarize(total_sse, total_n, k * len(good), sst_all)
     # predictions for every row with an x (its group's curve), residuals for the fitted rows
     pf = data.frame(table, [x, group], rows, dropna=True, as_category=True)
-    px = (pf[x].to_numpy(float) - at) / unit
+    px = (pf[x].to_numpy(float) - at) / unit - x0
     pr, pv = [], []
     for i, lv in enumerate(levels):
         if fits[i] is None:
             continue
         mask = np.ones(len(pf), dtype=bool) if group is None else np.array([v == lv for v in pf[group].tolist()])
         with np.errstate(all='ignore'):
-            yy = f(px[mask], fits[i]['r'].x)
+            yy = f(px[mask], fits[i]['r'].x) + y0
         pr.extend(pf.index.to_numpy()[mask].tolist())
         pv.extend(yy.tolist())
     out['pred'] = {'rows': pr, 'values': pv}
@@ -595,17 +665,21 @@ def fitcurve_fit(table, y, x, model, rows=None, group=None, weight=None, freq=No
             except ValueError as ex:
                 out['equal'] = {'error': str(ex)}
         if parallel and shift is not None:
-            out['parallel'] = _parallel(model, xa, ya, wa, ca, idx, fits, sep_sse, sep_df, alpha, levels, cnt[mask_all], at, unit)
-    lines = [code_head(table_name, ['from scipy.optimize import curve_fit', 'from scipy.special import expit, ndtr'])] + keep_lines(table, rows, where) + [
+            out['parallel'] = _parallel(model, xa, ya, wa, ca, idx, fits, sep_sse, sep_df, alpha, levels, cnt[mask_all], at, unit, x0, y0)
+    back = _turned_code(model, x0 - held, y0, k)
+    lines = [code_head(table_name, [*(['from math import comb'] if any('comb(' in ln for ln in back) else []), 'from scipy.optimize import curve_fit', 'from scipy.special import expit, ndtr'])] + keep_lines(table, rows, where) + [
              f'd = df.dropna(subset={json.dumps([c for c in (y, x, group, weight, freq) if c])})   # the rows with every value']
     wf = ' * '.join(f'd[{J(c)}]' for c in (weight, freq) if c)
     if wf:
         lines.append(f'd = d[{wf} > 0]   # the rows with a positive weight')
     if since:
         lines.append(f'd = d.assign(**{{{J(x)}: (d[{J(x)}] - {at}) / {unit}}})   # x counts the days since {since}' + (f' (the report gives the {names[kinds.index("x")].lower()} as a date)' if 'x' in kinds else ''))
+    if x0 or y0:
+        lines += [', '.join(['x0'] * bool(x0) + ['y0'] * bool(y0)) + ' = ' + ', '.join([repr(x0)] * bool(x0) + [repr(y0)] * bool(y0)) + '   # so far from zero the fit loses digits: it counts from here',
+                  'd = d.assign(**{' + ', '.join([f'{J(x)}: d[{J(x)}] - x0'] * bool(x0) + [f'{J(y)}: d[{J(y)}] - y0'] * bool(y0)) + '})']
     args = ', '.join(LETTERS[j] for j in range(k))
     body = MODEL_CODE.get(model) or ' + '.join([LETTERS[0]] + [f'{LETTERS[j]}*x**{j}' for j in range(1, k)])
-    out['plot'] = _curve_fragment(model, label, formula, args, body, k, weight, freq, ci, alpha, at, unit, since, good[0]['r'].size)
+    out['plot'] = _curve_fragment(model, label, formula, args, body, k, weight, freq, ci, alpha, at, unit, since, good[0]['r'].size, x0, y0)
     lines += [f'def f(x, {args}):   # {label}', f'    return {body}']
     # starting values: this page's estimates, each group its own, to ten significant digits (a small parameter keeps its value)
     starts = [(lv, [float(f'{float(v):.10g}') for v in q['r'].x]) for lv, q in zip(levels, fits) if q is not None]
@@ -622,7 +696,8 @@ def fitcurve_fit(table, y, x, model, rows=None, group=None, weight=None, freq=No
         wexpr = f', sigma=1/np.sqrt(s[{json.dumps(weight)}])'
     lines += [f'{ind}s = ' + (f'd[d[{json.dumps(group)}] == level]' if group else 'd'),
               f'{ind}p, cov = curve_fit(f, s[{json.dumps(x)}], s[{json.dumps(y)}], p0=p0{wexpr})',
-              f'{ind}print({"level, " if group else ""}p, np.sqrt(np.diag(cov)))   # estimates and standard errors']
+              *(ind + ln for ln in back),
+              f'{ind}print({"level, " if group else ""}p, np.sqrt(np.diag(cov)))   # estimates and standard errors' + (' (x counted from x0)' if held else '')]
     if freq:
         at = next(i for i, ln in enumerate(lines) if ln.startswith('def f('))
         lines.insert(at, f'd = d.loc[d.index.repeat(d[{json.dumps(freq)}].astype(int))]   # Freq: each row as many times as its count')
@@ -630,20 +705,21 @@ def fitcurve_fit(table, y, x, model, rows=None, group=None, weight=None, freq=No
     return out
 
 
-def _curve_fragment(model, label, formula, args, body, k, weight, freq, ci, alpha, at=0, unit=1, since=None, size=None):
+def _curve_fragment(model, label, formula, args, body, k, weight, freq, ci, alpha, at=0, unit=1, since=None, size=None, x0=0.0, y0=0.0):
     """The lines of a Fit Curve model for the page's graph code (the page
     puts the graphs together: the rows, each group's fit, the points): the
     model as a function, and a function that fits it to a group's rows s from
     starting values p0 as the report's code fits it (scipy's curve_fit,
     weighted by Weight times Freq), giving its curve over the rows' X and,
     with Confidence Curves, the pointwise limits (the delta method)."""
-    fn, gx = f'f_{model}', f'{at} + {unit} * gx' if since else 'gx'
+    fn, gx = f'f_{model}', f'{at} + {unit} * gx' if since else f'gx + {x0!r}' if x0 else 'gx'
+    dx, dy, up = f' - {x0!r}' if x0 else '', f' - {y0!r}' if y0 else '', f' + {y0!r}' if y0 else ''
     w = ' * '.join(f's[{J(c)}].to_numpy(float)' for c in (weight, freq) if c) or 'np.ones(len(s))'
     L = [f'def {fn}(x, {args}):   # {label}: {formula}', f'    return {body}', '',
          f'def fit_{model}(s, p0):',
          f'    """{label} fitted to the rows s by least squares from p0 (curve_fit, as the report\'s code fits it): its curve over the rows\' X{" and the confidence curves" if ci else ""}."""',
-         '    x, y = s[X].to_numpy(float), s[Y].to_numpy(float)' if not since else
-         f'    x, y = (s[X].to_numpy(float) - {at}) / {unit}, s[Y].to_numpy(float)   # x: the days since {since}',
+         f'    x, y = s[X].to_numpy(float){dx}, s[Y].to_numpy(float){dy}{"   # so far from zero the fit loses digits: it counts from near the values" if x0 or y0 else ""}' if not since else
+         f'    x, y = (s[X].to_numpy(float) - {at}) / {unit}, s[Y].to_numpy(float){dy}   # x: the days since {since}',
          f'    w = {w}   # the weights: Weight times Freq',
          f'    p, pcov = curve_fit({fn}, x, y, p0=p0, sigma=1 / np.sqrt(w))',
          '    gx = np.linspace(x.min(), x.max(), 200)',
@@ -657,14 +733,14 @@ def _curve_fragment(model, label, formula, args, body, k, weight, freq, ci, alph
               f'    G = np.column_stack([({fn}(gx, *(p + h[j] * np.eye(k)[j])) - {fn}(gx, *(p - h[j] * np.eye(k)[j]))) / (2 * h[j]) for j in range(k)])   # the curve\'s gradient in the parameters',
               '    se = np.sqrt(np.maximum(np.einsum("ij,jk,ik->i", G, pcov, G), 0))',
               f'    tq = stats.t.ppf({1 - alpha / 2!r}, n - k)',
-              f'    return {gx}, fy, fy - tq * se, fy + tq * se']
+              f'    return {gx}, fy{up}, fy{up} - tq * se, fy{up} + tq * se']
     else:
-        L.append(f'    return {gx}, fy, None, None')
+        L.append(f'    return {gx}, fy{up}, None, None')
     imports = ['from scipy.optimize import curve_fit', 'from scipy.special import expit, ndtr'] + (['from scipy import stats'] if ci else [])
     return {'imports': imports, 'lines': L, 'fit': f'fit_{model}'}
 
 
-def _parallel(model, xa, ya, wa, ca, idx, fits, sep_sse, sep_df, alpha, levels, counts, at=0, unit=1):
+def _parallel(model, xa, ya, wa, ca, idx, fits, sep_sse, sep_df, alpha, levels, counts, at=0, unit=1, x0=0.0, y0=0.0):
     """Parallel curves: every parameter shared except the shift (the
     inflection or critical point, or the intercept of a polynomial), one
     per group."""
@@ -712,15 +788,21 @@ def _parallel(model, xa, ya, wa, ca, idx, fits, sep_sse, sep_df, alpha, levels, 
     F = ((sse - sep_sse) / df1) / (sep_sse / sep_df) if sep_df > 0 and sep_sse > 0 and df1 > 0 else float('nan')
     mse = sse / dfp if dfp > 0 else float('nan')
     cov, _ = _cov(resid, r.x, mse, size)
+    # the parameters of y over x: the shared ones from any group, each group's shift from its own and them
+    est, E, P = np.empty(len(q0)), np.zeros((len(q0), len(q0))), full(r.x)
+    for i in range(ng):
+        T, D = _turned(model, P[np.flatnonzero(gi == i)[0]], x0, y0)
+        est[:k - 1], E[:k - 1, :k - 1] = T[others], D[np.ix_(others, others)]
+        est[k - 1 + i], E[k - 1 + i, :k - 1], E[k - 1 + i, k - 1 + i] = T[shift], D[shift, others], D[shift, shift]
     pn = [names[j] for j in others] + [f'{names[shift]}[{levels[i]}]' for i in idx]
     kinds = PARAM_IN[model].split()
     return {'F': F, 'df1': df1, 'df2': sep_df, 'p': float(stats.f.sf(F, df1, sep_df)) if math.isfinite(F) else None,
             'sse_parallel': sse, 'sse_separate': sep_sse, 'shift': names[shift], 'n': n,
-            'estimates': _estimates(pn, r.x, cov, dfp, alpha, [kinds[j] for j in others] + [kinds[shift]] * ng, at, unit)}
+            'estimates': _estimates(pn, est, E @ cov @ E.T, dfp, alpha, [kinds[j] for j in others] + [kinds[shift]] * ng, at, unit)}
 
 
-def _inverse(f, p, cov, dfe, alpha, lo, hi, targets, size=None):
-    """x where the curve reaches each target y, with Wald limits."""
+def _inverse(f, p, cov, dfe, alpha, lo, hi, targets, size=None, at=0.0):
+    """x where the curve reaches each target y, with Wald limits; the curve is that of y - at."""
     span = hi - lo or 1.0
     grid = np.linspace(lo - 0.25 * span, hi + 0.25 * span, 2001)
     with np.errstate(all='ignore'):
@@ -729,9 +811,10 @@ def _inverse(f, p, cov, dfe, alpha, lo, hi, targets, size=None):
     out = []
     for y0 in targets:
         try:
-            y0 = float(y0)
+            told = float(y0)
         except (TypeError, ValueError):
             continue
+        y0 = told - at
         d = yg - y0
         roots = []
         for j in np.flatnonzero(np.isfinite(d[:-1]) & np.isfinite(d[1:]) & (np.sign(d[:-1]) * np.sign(d[1:]) <= 0)):
@@ -747,7 +830,7 @@ def _inverse(f, p, cov, dfe, alpha, lo, hi, targets, size=None):
             if len(roots) >= 3:
                 break
         if not roots:
-            out.append({'y': y0, 'x': None, 'lower': None, 'upper': None, 'note': 'not reached within the range'})
+            out.append({'y': told, 'x': None, 'lower': None, 'upper': None, 'note': 'not reached within the range'})
             continue
         for xr in roots:
             h = 1e-6 * span
@@ -755,7 +838,7 @@ def _inverse(f, p, cov, dfe, alpha, lo, hi, targets, size=None):
                 slope = float((f(np.array([xr + h]), p)[0] - f(np.array([xr - h]), p)[0]) / (2 * h))
                 G = _grad_f(f, np.array([xr]), p, size)[0]
             se = math.sqrt(max(float(G @ cov @ G), 0)) / abs(slope) if slope != 0 else float('nan')
-            out.append({'y': y0, 'x': xr, 'lower': xr - tq * se, 'upper': xr + tq * se, 'se': se})
+            out.append({'y': told, 'x': xr, 'lower': xr - tq * se, 'upper': xr + tq * se, 'se': se})
     return out
 
 

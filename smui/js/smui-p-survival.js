@@ -57,7 +57,7 @@
      time, l: a length of time … }; the others are plain numbers. The standard
      error of either is a length of time. */
   function paramsIn(columns, kind, units) {
-    const est = { like: (r) => (units[kind(r)] || {}).like }, se = { like: (r) => (units[`~${kind(r)}`] || units[kind(r)] || {}).like };
+    const est = SM.report.perRow((r) => units[kind(r)]), se = { like: (r) => (units[`~${kind(r)}`] || units[kind(r)] || {}).like };
     return columns.map((c) => ({ ...c, ...(/^(?:estimate|lower|upper)$/.test(c.key) ? est : c.key === 'se' ? se : {}) }));
   }
   // The same for the parameters of a distribution of the times c (as: 'p' a time, 'l' a length of time).
@@ -790,7 +790,7 @@
         const color = grouped ? gColor(gi) : (own || FIT_COLORS[mi % FIT_COLORS.length]);
         const ls = grouped && !single ? MPL_DASH[mi % 4] : '-';
         L.push(`s = ${rowsOf(g.level)}${grouped ? `   # ${gcol.name} ${levelLabel(gcol, g.level)}` : ''}`,
-          `gx, fy, lo, hi = ${m.res.plot.fit}(s, [${g.params.map((v) => pyNum(num(v))).join(', ')}])   # ${m.label}, from the report's estimates`);
+          `gx, fy, lo, hi = ${m.res.plot.fit}(s, [${g.params.map((v) => pyNum(num(v))).join(', ')}])   # ${m.label}, from the fit's estimates`);
         if (ci && g.curve.lower) L.push(`ax.fill_between(gx, lo, hi, color="${color}", alpha=0.14, linewidth=0)   # Confidence Curves`);
         L.push(`ax.plot(gx, fy, color="${color}", linewidth=2${ls !== '-' ? `, linestyle="${ls}"` : ''}${legendCurves ? `, label=${J(m.label)}` : ''})`);
       }

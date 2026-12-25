@@ -18,7 +18,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, qnorm, ranks, pyNum, inches } = SM.util;
-  const { withCode, like, apart, asIn, asApart } = SM.report;
+  const { withCode, like, apart, perRow, asIn, asApart } = SM.report;
   const { isMissing } = SM.table;
 
   const FITS = [['normal', 'Normal'], ['cauchy', 'Cauchy'], ['t', "Student's t"], ['lognormal', 'Lognormal'], ['weibull', 'Weibull'], ['exponential', 'Exponential'], ['gamma', 'Gamma'], ['beta', 'Beta'],
@@ -514,7 +514,7 @@
       const r = await ctx.call('distribution.ci', { column: col.name, alpha: 1 - ci });
       const ob = ctx.outline('Confidence Intervals', { parent: outline, key: 'ci', menu: () => [{ label: 'Remove', action: () => ctx.set('ci', null, sc) }] });
       if (r.error) ob.add(ctx.warn(r.error));
-      else ob.add(ctx.rt({ columns: [{ key: 'parameter', label: 'Parameter', fmt: 'text' }, ...[['estimate', 'Estimate'], ['lower', 'Lower CI'], ['upper', 'Upper CI']].map(([key, label]) => ({ key, label, like: (x) => (x.parameter === 'Variance' ? null : (x.parameter === 'Std Dev' ? apart : like)(col).like) })), { key: 'level', label: '1−Alpha' }], rows: r.rows.map((x) => ({ ...x, level: ci })) }));
+      else ob.add(ctx.rt({ columns: [{ key: 'parameter', label: 'Parameter', fmt: 'text' }, ...[['estimate', 'Estimate'], ['lower', 'Lower CI'], ['upper', 'Upper CI']].map(([key, label]) => ({ key, label, ...perRow((x) => (x.parameter === 'Variance' ? null : (x.parameter === 'Std Dev' ? apart : like)(col))) })), { key: 'level', label: '1−Alpha' }], rows: r.rows.map((x) => ({ ...x, level: ci })) }));
     }
     const pi = o('pi', null), ti = o('ti', null);
     if (pi || ti) {
@@ -527,7 +527,7 @@
           const ob = ctx.outline('Prediction Intervals', { parent: outline, key: 'pi', menu: () => [{ label: 'Remove', action: () => ctx.set('pi', null, sc) }] });
           const rowsP = [{ what: `Individual (${r.k} future value${r.k > 1 ? 's' : ''})`, lower: r.prediction.lower, upper: r.prediction.upper }, { what: `Mean of ${r.k} future`, lower: r.prediction_mean.lower, upper: r.prediction_mean.upper }];
           if (r.k > 1) rowsP.push({ what: `Std Dev of ${r.k} future`, lower: r.prediction_sd.lower, upper: r.prediction_sd.upper, long: true });
-          const as = { like: (x) => (x.long ? apart : like)(col).like };
+          const as = perRow((x) => (x.long ? apart : like)(col));
           ob.add(ctx.rt({ columns: [{ key: 'what', label: '', fmt: 'text' }, { key: 'lower', label: 'Lower PI', ...as }, { key: 'upper', label: 'Upper PI', ...as }], rows: rowsP }), ctx.note(`${fmt(100 * pi.level)}% prediction intervals from the normal model (Bonferroni over the future values), mean ${asIn(col, r.mean)}, s ${asApart(col, r.sd)}, n ${r.n}.`));
           if (!ti || rt !== r) ob.add(ctx.code(r.code));
         }
@@ -552,7 +552,7 @@
       if (f.note) ob.add(ctx.note(f.note));
       // the search not converged, or no standard errors: said in words (distribution.py)
       if (f.warning) ob.add(ctx.warn(f.warning));
-      const as = { like: (x) => (x.as === 'p' ? like(col).like : x.as === 'l' ? apart(col).like : null) }, asSe = { like: (x) => (x.as === 'p' || x.as === 'l' ? apart(col).like : null) };
+      const as = perRow((x) => (x.as === 'p' ? like(col) : x.as === 'l' ? apart(col) : null)), asSe = { like: (x) => (x.as === 'p' || x.as === 'l' ? apart(col).like : null) };
       ob.add(ctx.rt({ caption: 'Parameter Estimates', columns: [{ key: 'name', label: 'Parameter', fmt: 'text' }, { key: 'estimate', label: 'Estimate', ...as }, { key: 'se', label: 'Std Error', ...asSe }, { key: 'lower', label: `Lower ${fmt(100 * (1 - ctx.alpha))}%`, ...as }, { key: 'upper', label: `Upper ${fmt(100 * (1 - ctx.alpha))}%`, ...as }],
         rows: f.params.map((p, j) => ({ ...p, as: (SM.report.PARAMETERS[f.dist] || '')[j] })) }));
       if (f.exact) ob.add(ctx.kv([[`λ, exact ${fmt(100 * (1 - ctx.alpha))}% interval (Garwood)`, `${asIn(col, f.exact.lower)} to ${asIn(col, f.exact.upper)}`, 'text']]));
@@ -683,7 +683,7 @@
       const leaves = stems.get(k) || [];
       lines.push(`${String(k).padStart(6)} | ${leaves.join('')}${leaves.length ? `   (${leaves.length})` : ''}`);
     }
-    ob.add(el('pre', { class: 'sm-stem', text: lines.join('\n') }), ctx.note(`${col.name}: stem | leaf, leaf unit ${fmt(unit)}; for example ${String(Math.floor(Math.round(s[0] / unit) / 10))} | ${Math.abs(Math.round(s[0] / unit) % 10)} is ${fmt(Math.round(s[0] / unit) * unit)}.`));
+    ob.add(el('pre', { class: 'sm-stem', text: lines.join('\n') }), ctx.note(`${col.name}: stem | leaf, leaf unit ${fmt(unit)}; for example ${String(Math.floor(Math.round(s[0] / unit) / 10))} | ${Math.abs(Math.round(s[0] / unit) % 10)} is ${asIn(col, +(Math.round(s[0] / unit) * unit).toPrecision(15))}.`));
     return ob.el;
   }
 
@@ -951,7 +951,7 @@
       lead: 'Continuous Fit ▸ All fits every distribution the column can have (the positive ones only to values above zero, Beta to values between 0 and 1, the discrete ones to whole numbers, though not to dates and times of day) by maximum likelihood, and lists them best first by AICc. AICc Weight is each fit\'s share of exp(−AICc/2) over the list: the weight of evidence for it among these. Click a line to show that fit, with its estimates, standard errors and goodness of fit.',
       sections: [
         { heading: 'While it runs', text: 'The fits take a while on a long column (Johnson Su\'s most): the report\'s bar says which distribution is being fitted, how many of them, and the time gone, with Stop.' },
-        { heading: 'Note', text: 'The normal, lognormal, exponential, gamma and Poisson distributions have formulas for their estimates; each other fit is a Nelder-Mead search from a start, polished by BFGS, for dates and for numbers that are very large, very small or far from zero in units of their own. A fit whose search did not converge (the likelihood still rises from where it stopped, as it can on data with few distinct values) says so in a Note column, which is there only then: its −2 log L, AICc and BIC are too high. Searches that end at the edge of a family\'s range (a t whose ν reaches 1000, a negative binomial at its Poisson limit) are at their best and get no note. statsmodels\' own warnings from the searches are left out (Nelder-Mead\'s cap on its steps, which the polish then passes; BFGS at such an edge): the Note says when a search really did not converge.' },
+        { heading: 'Note', text: 'The normal, lognormal, exponential, gamma and Poisson distributions have formulas for their estimates, and those of the Gamma Poisson come from the root of one equation; each other fit is a Nelder-Mead search from a start, polished by BFGS, for dates and for numbers that are very large, very small or far from zero in units of their own. A fit whose search did not converge (the likelihood still rises from where it stopped, as it can on data with few distinct values) says so in a Note column, which is there only then: its −2 log L, AICc and BIC are too high. Searches that end at the edge of a family\'s range (a t whose ν reaches 1000) are at their best and get no note. statsmodels\' own warnings from the searches are left out (Nelder-Mead\'s cap on its steps, which the polish then passes; BFGS at such an edge): the Note says when a search really did not converge.' },
       ],
     },
     'p:distribution:rate': {

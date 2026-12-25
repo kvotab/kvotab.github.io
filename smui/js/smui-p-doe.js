@@ -868,7 +868,7 @@
   SM.platforms.register({
     id: 'power', label: 'Sample Size and Power', menu: 'DOE/Sample Size Explorers', order: 10, info: 'p:power', needsTable: false,
     about: 'Sample size, power or the detectable difference for one and two sample means, k means (ANOVA), one and two proportions (normal approximation and exact binomial), one variance, a Poisson rate (counts per unit) and the sigma quality level, with power curves against the sample size and the difference.',
-    uses: ['statsmodels.stats.power: TTestPower, TTestIndPower, FTestAnovaPower, NormalIndPower, ttest_power', 'statsmodels.stats.proportion: proportion_effectsize, power_proportions_2indep, binom_test_reject_interval', 'scipy.stats (chi2, poisson, norm)'],
+    uses: ['statsmodels.stats.power: TTestPower, TTestIndPower, FTestAnovaPower, NormalIndPower, ttest_power', 'statsmodels.stats.proportion: proportion_effectsize, power_proportions_2indep', 'scipy.stats (binom, chi2, poisson, norm)'],
     topics: {
       'p:power': {
         kicker: 'DOE > Sample Size Explorers', title: 'Sample Size and Power',

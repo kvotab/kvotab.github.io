@@ -287,6 +287,10 @@ while stats.poisson.sf(c - 2, 100) <= 0.05:
 check.near('counts per unit: exact Poisson power', ex, float(stats.poisson.sf(c - 1, 125)), rel=1e-12)
 r = P(situation='sigma', defects=3.4, opportunities=1e6)
 check.near('six sigma is 3.4 defects per million', r['values']['sigma_level'], 6.0, abs_=0.001)
+for d_ in (1e-3, 1e-9, 1e-15):                      # defects per million so rare that 1 less their share is 1
+    r = P(situation='sigma', defects=d_, opportunities=1e6)
+    check.near(f'{d_:g} defects per million: the probability beyond the sigma level is their share', float(stats.norm.sf(r['values']['sigma_level'] - 1.5)) * 1e6, d_, rel=1e-9)
+    check.near('... and the level gives the defects back', P(situation='sigma', sigma_level=r['values']['sigma_level'], opportunities=1e6)['values']['defects'], d_, rel=1e-9)
 r = P(situation='one_mean', sd=1, diff=0.5)
 check('only the difference: a power curve against n', ('n' in r['curves'], r['solved']), (True, None))
 check('the curve rises with n', r['curves']['n']['y'][5] < r['curves']['n']['y'][-1], True)
@@ -308,7 +312,7 @@ def run_code(code):
 
 for sit, kw in (('one_mean', dict(sd=1, diff=0.5, n=30)), ('two_means', dict(sd=1, diff=0.5, n=128)), ('k_means', dict(sd=1, means=[0, 0, .5, .5], n=180)),
                 ('one_prop', dict(p0=.5, p1=.6, n=200)), ('two_props', dict(p1=.6, p2=.5, n=400)), ('one_var', dict(var0=1, dvar=1, n=20)),
-                ('poisson', dict(lam0=2, dlam=.5, n=50)), ('sigma', dict(defects=3.4, opportunities=1e6))):
+                ('poisson', dict(lam0=2, dlam=.5, n=50)), ('sigma', dict(defects=3.4, opportunities=1e6)), ('sigma', dict(defects=1e-15, opportunities=1e6))):
     r = P(situation=sit, **kw)
     first = float(run_code(r['code']).split()[0])
     want = r['values'].get('power') if sit != 'sigma' else r['values']['sigma_level']

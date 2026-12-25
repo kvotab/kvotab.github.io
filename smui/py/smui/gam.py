@@ -341,6 +341,8 @@ def _choose(D, G, fam, spec):
     for c in _GRID:
         _m, r = _fit(y, X, G, c * a0, fam, vw)
         vals.append(float(getattr(r, crit)))
+    if not np.any(np.isfinite(vals)):
+        raise np.linalg.LinAlgError('no fit')
     start = a0 * _GRID[int(np.nanargmin(vals))]
     mod, r0 = _fit(y, X, G, start, fam, vw)     # select_penweight needs a fitted model
     if vw is not None:
@@ -367,18 +369,95 @@ def _choose(D, G, fam, spec):
     return out
 
 
+# ---- units of the fit's own ----------------------------------------------------
+# statsmodels' GLMGam takes errors below 1e-8 for a perfect prediction, stops
+# when the deviance moves by less than 1e-8, drops what is under 1e-15 of a
+# penalty and searches log(alpha + 1e-20): it fails, or stops early, with a
+# response or a column of very small or very large numbers, with weights like
+# that, and with a linear term far from zero. Such a fit is made in units of
+# its own, the response as (y - c) / s, the weights over w0, the smooth
+# columns over u and the linear part as X T, and its results are read in the
+# table's (_Table); an ordinary one is made as it is.
+
+def _ten(v, lo, hi):
+    """The power of ten near v, 1 where v lies between lo and hi."""
+    return 1.0 if not (v > 0 and np.isfinite(v)) or lo <= v <= hi else 10.0 ** round(math.log10(v))
+
+
+def _own(D, fam, spec):
+    """The units of a fit: s, c, w0, u and T (None for X as it is); f and at,
+    a linear predictor of the table's being f times the fit's own and `at`
+    more; v, what the fit's deviance and scale are counted in; k, each
+    term's penalty weight of the table's for one of the fit's own."""
+    y, vw, linear = D['y'], D['vw'], spec['link'] == 'identity'
+    s = c = 0.0
+    if spec['family'] in ('normal', 'gamma') and 'Intercept' in D['X_names']:
+        normal = spec['family'] == 'normal'
+        size = float(np.std(y)) if normal and linear else float(np.sqrt(np.mean(y ** 2)))
+        s = _ten(size, 1e-3, 1e4)
+        c = float(np.mean(y)) if normal and linear and abs(float(np.mean(y))) > 1e5 * size > 0 else 0.0
+    s = s or 1.0
+    w0 = _ten(float(np.mean(vw)), 1e-3, 1e3) if vw is not None and spec['family'] in ('normal', 'gamma') else 1.0
+    u = np.array([_ten(float(np.std(x)), 1e-3, 1e4) for x in (D['xs'] / D['units']).T])
+    T = models.own_units(D['X'], 1e4, 1e4, 1e-4)
+    f, at = {'identity': (s, c), 'log': (1.0, math.log(s)), 'reciprocal': (1 / s, 0.0)}.get(spec['link'], (1.0, 0.0))
+    k = u ** 3 * w0 * float(fam.weights(np.array([s]))[0] / fam.weights(np.array([1.0]))[0])     # (the penalty is as large a part of the fit)
+    return {'s': s, 'c': c, 'w0': w0, 'u': u, 'T': T, 'f': f, 'at': at, 'v': w0 * (s * s if spec['family'] == 'normal' else 1.0), 'k': k,
+            'plain': s == 1 and c == 0 and w0 == 1 and T is None and bool(np.all(u == 1))}
+
+
+class _Table:
+    """The results of a fit in units of its own (U, from _own) as statsmodels
+    would give them in the table's."""
+
+    def __init__(self, fit, U, D):
+        W = np.eye(len(fit.params))
+        k = D['X'].shape[1]
+        if U['T'] is not None:
+            W[:k, :k] = U['T']
+        self.params = U['f'] * (W @ np.asarray(fit.params, dtype=float))
+        if U['at']:
+            self.params[D['X_names'].index('Intercept')] += U['at']
+        self._cov = U['f'] ** 2 * (W @ np.asarray(fit.cov_params(), dtype=float) @ W.T)
+        self.bse = np.sqrt(np.maximum(np.diag(self._cov), 0.0))
+        n = 2 * len(D['y']) * math.log(U['s'])
+        self.llf, self.aic, self.bic_llf = fit.llf - n / 2, fit.aic + n, fit.bic_llf + n
+        for a in ('deviance', 'null_deviance', 'pearson_chi2', 'scale', 'gcv'):
+            setattr(self, a, U['v'] * getattr(fit, a))
+        for a in ('resid_deviance', 'resid_pearson'):
+            setattr(self, a, math.sqrt(U['v']) * np.asarray(getattr(fit, a), dtype=float))
+        self.resid_working = U['f'] * np.asarray(fit.resid_working, dtype=float)
+        self.fittedvalues = U['c'] + U['s'] * np.asarray(fit.fittedvalues, dtype=float)
+        for a in ('edf', 'df_resid', 'converged', 'fit_history', 'test_significance'):
+            setattr(self, a, getattr(fit, a))
+
+    def cov_params(self):
+        return self._cov
+
+
 def _model(tid, rows, spec):
+    from statsmodels.tools.sm_exceptions import PerfectSeparationError
     key = models.model_key('gam', tid, data.version(tid), rows_sig(rows), spec)
     m = models.recall(key)
     if m is not None:
         return m
     D = _design(tid, rows, spec)
     fam = _family(spec['family'], spec['link'])
-    G = _smoother(D['xs'] / D['units'], spec['smooth'], D['terms'])
-    ch = _choose(D, G, fam, spec)
-    mod, res = _fit(D['y'], D['X'], G, ch['alpha'], fam, D['vw'])
-    m = {'key': key, 'spec': spec, 'tid': tid, 'D': D, 'd': D['d'], 'G': G, 'fam': fam, 'choice': ch, 'model': mod, 'res': res,
-         'k_lin': int(mod.k_exog_linear)}
+    U = _own(D, fam, spec)
+    Do = {**D, 'y': (D['y'] - U['c']) / U['s'], 'X': D['X'] if U['T'] is None else D['X'] @ U['T'], 'vw': None if D['vw'] is None else D['vw'] / U['w0']}
+    G = _smoother(D['xs'] / D['units'] / U['u'], spec['smooth'], D['terms'])
+    try:
+        ch = _choose(Do, G, fam, {**spec, 'penalty': None if spec['penalty'] is None else np.array(spec['penalty']) / U['k']})
+        mod, fit = _fit(Do['y'], Do['X'], G, ch['alpha'], fam, Do['vw'])
+    except PerfectSeparationError as e:
+        raise ValueError(f'the model predicts every value of {spec["y"]} exactly: there is no error left to weigh the smoothness against') from e
+    except np.linalg.LinAlgError as e:
+        raise ValueError(f'statsmodels found no fit of the {_FAMILY_LABEL[spec["family"]]} distribution with the {_LINK_LABEL[spec["link"]]} link: '
+                         'its search ran off. Try another link') from e
+    ch['own'] = ch['alpha']                          # (the penalty weights in the fit's own units; alpha and a0 in the table's)
+    ch['alpha'], ch['a0'] = ch['alpha'] * U['k'], ch['a0'] * U['k']
+    m = {'key': key, 'spec': spec, 'tid': tid, 'D': D, 'd': D['d'], 'G': G, 'fam': fam, 'choice': ch, 'model': mod, 'own': U, 'Do': Do, 'fit': fit,
+         'res': fit if U['plain'] else _Table(fit, U, D), 'k_lin': int(mod.k_exog_linear)}
     models.remember(key, m)
     return m
 
@@ -403,7 +482,7 @@ def _curve(m, j, x):
     b = np.asarray(res.params, dtype=float)
     V = np.asarray(res.cov_params(), dtype=float)
     idx = _idx(m, j)
-    B = np.asarray(m['G'].smoothers[j].transform(np.asarray(x, dtype=float) / m['D']['units'][j]), dtype=float)
+    B = np.asarray(m['G'].smoothers[j].transform(np.asarray(x, dtype=float) / m['D']['units'][j] / m['own']['u'][j]), dtype=float)
     f = B @ b[idx]
     se = np.sqrt(np.maximum(np.einsum('ij,jk,ik->i', B, V[np.ix_(idx, idx)], B), 0))
     c = _const(m)
@@ -501,22 +580,23 @@ def _estimates(m, alpha):
 
 
 def _diag(m, alpha):
-    D, res = m['D'], m['res']
+    D, res, U = m['D'], m['res'], m['own']
     first = D['first']
+    # the linear predictor and its limits in the fit's own units, where no digits cancel
     X = np.asarray(m['model'].exog, dtype=float)
-    b = np.asarray(res.params, dtype=float)
-    V = np.asarray(res.cov_params(), dtype=float)
+    b = np.asarray(m['fit'].params, dtype=float)
+    V = np.asarray(m['fit'].cov_params(), dtype=float)
     eta = (X @ b)[first]
     Xf = X[first]
     se = np.sqrt(np.maximum(np.einsum('ij,jk,ik->i', Xf, V, Xf), 0))
     z = float(stats.norm.ppf(1 - alpha / 2))
     inv = m['fam'].link.inverse
     mu = np.asarray(res.fittedvalues, dtype=float)[first]
-    lo, hi = inv(eta - z * se), inv(eta + z * se)
+    lo, hi = (U['c'] + U['s'] * inv(eta + q * se) for q in (-z, z))
     y = D['y'][first]
     return {'rows': [int(r) for r in D['rows']], 'actual': y, 'predicted': mu, 'residual': y - mu,
             'resid_dev': np.asarray(res.resid_deviance, dtype=float)[first], 'resid_pearson': np.asarray(res.resid_pearson, dtype=float)[first],
-            'linpred': eta, 'lower_mean': np.minimum(lo, hi), 'upper_mean': np.maximum(lo, hi)}
+            'linpred': U['at'] + U['f'] * eta, 'lower_mean': np.minimum(lo, hi), 'upper_mean': np.maximum(lo, hi)}
 
 
 def _factors(m):
@@ -579,22 +659,49 @@ def _notes(m):
 # the code under the report
 # ---------------------------------------------------------------------------
 
+def _own_names(m):
+    """What the shown code fits, as text: the response, the linear part and the weights, in units of the fit's own where it has them."""
+    U, w = m['own'], m['spec']['weight']
+    return ('y' if U['s'] == 1 and not U['c'] else 'yo', 'X' if U['T'] is None else 'Xo',
+            None if not w else f'd[{json.dumps(w)}].to_numpy(float)' + ('' if U['w0'] == 1 else f' / {U["w0"]!r}'))
+
+
+def _table_lines(m):
+    """The code that reads a fit in units of its own in the table's: res, with what the reports and graphs take from it."""
+    U = m['own']
+    if U['plain']:
+        return []
+    f, v = ('' if q == 1 else f'{q!r} * ' for q in (U['f'], U['v']))
+    f2, r = '' if U['f'] == 1 else f'{U["f"]!r} ** 2 * ', '' if U['v'] == 1 else f'{math.sqrt(U["v"])!r} * '
+    more = '' if U['s'] == 1 else f' + {2 * len(m["D"]["y"]) * math.log(U["s"])!r}'
+    return ['# what the report shows, in the table\'s units',
+            'own, W = res, np.eye(len(res.params))' + ('' if U['T'] is None else '; W[:len(T), :len(T)] = T'),
+            f'b_ = {f}W @ np.asarray(own.params)' + (f'; b_[list(X.columns).index("Intercept")] += {"y0" if U["c"] else repr(U["at"])}' if U['at'] else ''),
+            f'res = SimpleNamespace(params=b_, cov_params=lambda: {f2}W @ np.asarray(own.cov_params()) @ W.T, edf=own.edf, df_resid=own.df_resid, test_significance=own.test_significance,',
+            f'                      fittedvalues={"y0 + " if U["c"] else ""}{"" if U["s"] == 1 else repr(U["s"]) + " * "}own.fittedvalues, resid_working={f}own.resid_working, resid_deviance={r}own.resid_deviance,',
+            f'                      scale={v}own.scale, deviance={v}own.deviance, gcv={v}own.gcv, aic=own.aic{more}, bic_llf=own.bic_llf{more})']
+
+
 def _code(m, table_name, rows):
-    k = len(m['spec']['smooth'])
-    return '\n'.join(_fit_lines(m, table_name, rows) + [
-        'print(res.summary())',
+    k, U = len(m['spec']['smooth']), m['own']
+    said = (['print(res.summary())'] if U['plain'] else
+            ['print(res.summary())   # in the units of the fit', *_table_lines(m), 'print(pd.DataFrame({"estimate": res.params, "std error": np.sqrt(np.diag(res.cov_params()))}))'])
+    f = '' if U['f'] == 1 else f'; fit, se = {U["f"]!r} * fit, {U["f"]!r} * se'
+    return '\n'.join(_fit_lines(m, table_name, rows) + said + [
         'print("EDF by term:", [res.edf[model.k_exog_linear:][m].sum() for m in smoother.mask], "total:", res.edf.sum())',
         'print("deviance", res.deviance, "AIC", res.aic, "BIC", res.bic_llf, "GCV", res.gcv)',
         f'for i in range({k}):',
         '    print(smoother.smoothers[i].variable_name, res.test_significance(i))   # Wald χ² on the term\'s EDF',
-        'fit, se = res.partial_values(0, include_constant=False)   # the first term\'s partial effect at the rows'])
+        f'fit, se = {"res" if U["plain"] else "own"}.partial_values(0, include_constant=False){f}   # the first term\'s partial effect at the rows'])
 
 
 def _fit_lines(m, table_name, rows, extra_imports=()):
     """The code that reads the table and fits the model as the report does
     (the penalty search included), up to res = model.fit()."""
-    spec, D, d, ch = m['spec'], m['D'], m['d'], m['choice']
+    spec, D, d, ch, U = m['spec'], m['D'], m['d'], m['choice'], m['own']
+    y_, X_, w_ = _own_names(m)
     tid = m['tid']
+    own_ = '' if np.all(U['k'] == 1) else f', {[float(a) for a in ch["alpha"]]!r} in the table\'s units'
     cyc = [t['basis'] == 'cc' for t in D['terms']]
     if all(cyc):
         imp = 'from statsmodels.gam.api import GLMGam, CyclicCubicSplines'
@@ -602,7 +709,7 @@ def _fit_lines(m, table_name, rows, extra_imports=()):
         imp = 'from statsmodels.gam.api import GLMGam, BSplines'
     else:
         imp = 'from statsmodels.gam.api import GLMGam\nfrom statsmodels.gam.smooth_basis import GenericSmoothers, UnivariateBSplines, UnivariateCubicCyclicSplines'
-    extra = [*extra_imports, 'import patsy', imp]
+    extra = [*([] if U['plain'] else ['from types import SimpleNamespace']), *extra_imports, 'import patsy', imp]
     if ch['mode'] == 'kfold':
         extra.append('from statsmodels.gam.gam_cross_validation.cross_validators import KFold')
     lines = [code_head(table_name, extra)]
@@ -635,7 +742,9 @@ def _fit_lines(m, table_name, rows, extra_imports=()):
         lines.append(f'y = (d[{json.dumps(spec["y"])}] == {_pylit(D["info"]["event"])}).to_numpy(float)   # the event: {one_line(level_text(tid, spec["y"], D["info"]["event"]))}')
     else:
         lines.append(f'y = d[{json.dumps(spec["y"])}].to_numpy(float)')
-    lines.append(f'xs = d[{json.dumps(spec["smooth"])}].to_numpy(float)' + ('' if np.all(D['units'] == 1) else f' / {[int(u) for u in D["units"]]}   # dates in days'))
+    size, dated = D['units'] * U['u'], not np.all(D['units'] == 1)
+    lines.append(f'xs = d[{json.dumps(spec["smooth"])}].to_numpy(float)' + ('' if np.all(size == 1) else f' / {[int(u) if u == int(u) else float(u) for u in size]}   # ' + (
+        'dates in days' if np.all(U['u'] == 1) else 'numbers this small or large in units of their own' + (', dates in days' if dated else ''))))
     names = json.dumps(spec['smooth'])
     if not any(cyc):
         lines.append(f'smoother = BSplines(xs, df={[t["df"] for t in D["terms"]]}, degree={[t["degree"] for t in D["terms"]]}, constraints="center", variable_names={names})')
@@ -652,28 +761,33 @@ def _fit_lines(m, table_name, rows, extra_imports=()):
     rhs = models.code_formula(d, lhs=False) if spec['linear'] else '1'
     lines.append(f'X = patsy.dmatrix({json.dumps(rhs)}, d, return_type="dataframe")   # the linear part{", effect coded" if d.categorical else ""}')
     lines.append(f'fam = sm.families.{_SM_FAMILY[spec["family"]]}(link=sm.families.links.{_SM_LINK[spec["link"]]}())')
-    wkw = f', var_weights=d[{json.dumps(spec["weight"])}].to_numpy(float)' if spec['weight'] else ''
-    fkw = f'weights=d[{json.dumps(spec["weight"])}].to_numpy(float)' if spec['weight'] else ''
+    if y_ != 'y':
+        lines.append(('y0 = y.mean(); ' if U['c'] else '') + f'yo = {"(y - y0)" if U["c"] else "y"} / {U["s"]!r}   # the response in units of its own: the fit goes wrong with numbers this '
+                     + ('far from zero' if U['c'] else 'small' if U['s'] < 1 else 'large'))
+    if X_ != 'X':
+        lines += [*models.OWN_CODE, 'T = own(X); Xo = X.to_numpy(float) @ T']
+    wkw = f', var_weights={w_}' if spec['weight'] else ''
+    fkw = f'weights={w_}' if spec['weight'] else ''
     if ch['mode'] in _CRITERION:
         crit = _CRITERION[ch['mode']]
         lines += ['# each term\'s scale for α, tr(BᵀWB)/tr(S); the search starts at the best common multiple of it on a grid',
-                  'w = fam.weights(fam.starting_mu(y))' + (f' * d[{json.dumps(spec["weight"])}].to_numpy(float)' if spec['weight'] else ''),
+                  f'w = fam.weights(fam.starting_mu({y_}))' + (f' * {w_}' if spec['weight'] else ''),
                   'a0 = np.array([np.sum(w[:, None] * s.basis ** 2) / np.trace(s.cov_der2) for s in smoother.smoothers])',
                   'grid = 10.0 ** np.arange(-3, 5)',
-                  f'crit = [GLMGam(y, exog=X, smoother=smoother, alpha=list(c * a0), family=fam{wkw}).fit({fkw}).{crit} for c in grid]',
+                  f'crit = [GLMGam({y_}, exog={X_}, smoother=smoother, alpha=list(c * a0), family=fam{wkw}).fit({fkw}).{crit} for c in grid]',
                   'start = a0 * grid[int(np.argmin(crit))]',
-                  f'model = GLMGam(y, exog=X, smoother=smoother, alpha=list(start), family=fam{wkw})',
+                  f'model = GLMGam({y_}, exog={X_}, smoother=smoother, alpha=list(start), family=fam{wkw})',
                   f'first = model.fit({fkw})   # select_penweight needs a fitted model']
         if spec['weight']:
             lines += ['import functools',
-                      f'model._fit_pirls = functools.partial(model._fit_pirls, weights=d[{json.dumps(spec["weight"])}].to_numpy(float))   # its refits, with the weights']
+                      f'model._fit_pirls = functools.partial(model._fit_pirls, weights={w_})   # its refits, with the weights']
         lines += ['# Nelder-Mead in log α, kept within 1e-6 to 1e7 times the scale (far above, rounding in S lets the penalty',
                   '# reach a B-spline\'s straight line and the criterion falls for nothing); basinhopping with niter=0 is one bounded run',
                   'simplex = np.log(start) + np.vstack([np.zeros(len(start)), 0.5 * np.log(10) * np.eye(len(start))])',
                   f'bounds = [(np.log(a * {_BOUNDS[0]!r}), np.log(a * {_BOUNDS[1]!r})) for a in a0]',
                   f'alpha, _, _ = model.select_penweight(criterion={json.dumps(crit)}, start_params=start, method="basinhopping", niter=0, minimizer_kwargs={{',
                   f'    "method": "Nelder-Mead", "bounds": bounds, "options": {{"xatol": 0.01, "fatol": {ch["ftol"]!r}, "maxfev": {_MAXFUN}, "initial_simplex": simplex}}}})',
-                  f'# alpha = {[float(a) for a in ch["alpha"]]!r}   # what the report found']
+                  f'# alpha = {[float(a) for a in ch["own"]]!r}   # what the report found{own_}']
     elif ch['mode'] == 'kfold':
         lines += ['class SeededKFold(KFold):   # the same shuffled folds for every α (KFold(shuffle=True) shuffles anew for each)',
                   '    def split(self, X, y=None, label=None):',
@@ -681,15 +795,15 @@ def _fit_lines(m, table_name, rows, extra_imports=()):
                   '        for fold in np.array_split(order, self.k_folds):',
                   '            test = np.zeros(X.shape[0], dtype=bool); test[fold] = True',
                   '            yield ~test, test',
-                  'w = fam.weights(fam.starting_mu(y))',
+                  f'w = fam.weights(fam.starting_mu({y_}))',
                   'a0 = np.array([np.sum(w[:, None] * s.basis ** 2) / np.trace(s.cov_der2) for s in smoother.smoothers])',
                   f'cv = SeededKFold({spec["folds"]}); cv.seed = {_SEED}',
-                  f'alpha, cvres = GLMGam(y, exog=X.to_numpy(), smoother=smoother, alpha=list(a0), family=fam).select_penweight_kfold('
+                  f'alpha, cvres = GLMGam({y_}, exog={"X.to_numpy()" if X_ == "X" else X_}, smoother=smoother, alpha=list(a0), family=fam).select_penweight_kfold('
                   f'alphas=[a * 10.0 ** np.linspace(-3, 4, {len(ch["grid"])}) for a in a0], cv_iterator=cv)',
-                  f'# alpha = {[float(a) for a in ch["alpha"]]!r}   # what the report found']
+                  f'# alpha = {[float(a) for a in ch["own"]]!r}   # what the report found{own_}']
     else:
-        lines.append(f'alpha = {[float(a) for a in ch["alpha"]]!r}   # the penalty weights, fixed')
-    lines += [f'model = GLMGam(y, exog=X, smoother=smoother, alpha=list(alpha), family=fam{wkw})',
+        lines.append(f'alpha = {[float(a) for a in ch["own"]]!r}   # the penalty weights, fixed{own_}')
+    lines += [f'model = GLMGam({y_}, exog={X_}, smoother=smoother, alpha=list(alpha), family=fam{wkw})',
               f'res = model.fit({fkw})']
     return lines
 
@@ -771,9 +885,10 @@ def _predict(m, settings, alpha):
     """The mean with its confidence interval, statsmodels' get_prediction
     (the interval of the linear predictor through the inverse link)."""
     Xl, xs = _settings_frame(m, settings)
-    pr = m['res'].get_prediction(exog=Xl, exog_smooth=xs / m['D']['units'])
+    U = m['own']
+    pr = m['fit'].get_prediction(exog=Xl if U['T'] is None else Xl @ U['T'], exog_smooth=xs / m['D']['units'] / U['u'])
     sf = pr.summary_frame(alpha=alpha)
-    return sf['mean'].to_numpy(float), sf['mean_ci_lower'].to_numpy(float), sf['mean_ci_upper'].to_numpy(float)
+    return tuple(U['c'] + U['s'] * sf[k].to_numpy(float) for k in ('mean', 'mean_ci_lower', 'mean_ci_upper'))
 
 
 def _predictor(table, rows=None, alpha=0.05, **model):
@@ -830,13 +945,20 @@ def compare(table, rows=None, alpha=0.05, table_name='data', **model):
     import statsmodels.api as sm
     spec = _spec(**model)
     m = _model(table, rows, spec)
-    D, res = m['D'], m['res']
+    D, res, U, Do = m['D'], m['res'], m['own'], m['Do']
     Xg = np.column_stack([D['X'], D['xs'] / D['units']])
-    kw = {'var_weights': D['vw']} if D['vw'] is not None else {}
-    g = sm.GLM(D['y'], Xg, family=_family(spec['family'], spec['link']), **kw).fit()
+    kw = {'var_weights': Do['vw']} if D['vw'] is not None else {}
+    T = models.glm_units(Xg)
+    g = sm.GLM(Do['y'], Xg if T is None else Xg @ T, family=_family(spec['family'], spec['link']), **kw).fit()
+    T = U['f'] * (np.eye(Xg.shape[1]) if T is None else T)
+    b, se = T @ np.asarray(g.params), np.sqrt(np.maximum(np.diag(T @ np.asarray(g.cov_params()) @ T.T), 0.0))
+    if U['at']:
+        b[D['X_names'].index('Intercept')] += U['at']
+    n2 = 2 * len(D['y']) * math.log(U['s'])
     p = models.rank(Xg)
     edf = float(np.sum(res.edf))
-    dd = float(g.deviance - res.deviance)
+    dev = U['v'] * float(g.deviance)
+    dd = dev - float(res.deviance)
     ddf = edf - p
     known = spec['family'] in ('binomial', 'poisson')
     phi = float(res.scale)
@@ -847,18 +969,19 @@ def compare(table, rows=None, alpha=0.05, table_name='data', **model):
         else:
             fr = (dd / ddf) / phi
             test.update({'stat': fr, 'label': 'F Ratio', 'p': float(stats.f.sf(max(fr, 0.0), ddf, float(res.df_resid)))})
-    models_rows = [{'model': 'Linear (GLM)', 'df': float(p), 'deviance': float(g.deviance), 'aic': float(g.aic), 'bic': float(g.bic_llf)},
+    models_rows = [{'model': 'Linear (GLM)', 'df': float(p), 'deviance': dev, 'aic': float(g.aic + n2), 'bic': float(g.bic_llf + n2)},
                    {'model': 'Additive (GAM)', 'df': edf, 'deviance': float(res.deviance), 'aic': float(res.aic), 'bic': float(res.bic_llf)}]
     names = m['D']['X_names'] + spec['smooth']
-    lin = [{'term': m['d'].label(nm) if i < len(m['D']['X_names']) else nm, 'estimate': float(np.asarray(g.params)[i]), 'se': float(np.asarray(g.bse)[i])}
+    lin = [{'term': m['d'].label(nm) if i < len(m['D']['X_names']) else nm, 'estimate': float(b[i]), 'se': float(se[i])}
            for i, nm in enumerate(names)]
-    wkw = f', var_weights=d[{json.dumps(spec["weight"])}].to_numpy(float)' if spec['weight'] else ''
-    code = _code(m, table_name, rows).split('\nmodel = GLMGam(y, exog=X, smoother=smoother, alpha=list(alpha)')[0]
-    code += ('\nres = GLMGam(y, exog=X, smoother=smoother, alpha=list(alpha), family=fam' + wkw + ').fit(' +
-             (f'weights=d[{json.dumps(spec["weight"])}].to_numpy(float)' if spec['weight'] else '') + ')' +
-             f'\nglm = sm.GLM(y, np.column_stack([X, xs]), family=fam{wkw}).fit()   # the smooth columns as linear terms' +
-             '\nprint(glm.deviance, res.deviance, glm.aic, res.aic)' +
-             '\nddev, ddf = glm.deviance - res.deviance, res.edf.sum() - ' + ('np.column_stack([X, xs]).shape[1]' if p == Xg.shape[1] else str(p)) +
+    y_, X_, w_ = _own_names(m)
+    wkw = f', var_weights={w_}' if spec['weight'] else ''
+    code = '\n'.join(_fit_lines(m, table_name, rows)[:-1])
+    code += (f'\nres = model.fit({f"weights={w_}" if spec["weight"] else ""})' +
+             f'\nglm = sm.GLM({y_}, np.column_stack([{X_}, xs]), family=fam{wkw}).fit()   # the smooth columns as linear terms' +
+             ('\nprint(glm.deviance, res.deviance, glm.aic, res.aic)' if U['v'] == 1 and U['s'] == 1 else
+              f'\nprint({U["v"]!r} * glm.deviance, {U["v"]!r} * res.deviance, glm.aic + {n2!r}, res.aic + {n2!r})   # in the table\'s units') +
+             '\nddev, ddf = glm.deviance - res.deviance, res.edf.sum() - ' + (f'np.column_stack([{X_}, xs]).shape[1]' if p == Xg.shape[1] else str(p)) +
              ('\nprint(ddev, ddf, stats.chi2.sf(ddev, ddf))' if known else '\nprint((ddev / ddf) / res.scale, stats.f.sf((ddev / ddf) / res.scale, ddf, res.df_resid))'))
     code = code.replace('import patsy\n', 'import patsy\nfrom scipy import stats\n', 1)
     return {'models': models_rows, 'test': test, 'known_scale': known, 'linear': lin, 'code': code,
@@ -887,8 +1010,8 @@ def _first_line(spec):
 
 def _axis_code(m, j):
     """The values of a smooth term's column on an axis of the graph: the days the smoother counts a date in as milliseconds again."""
-    u = int(m['D']['units'][j])
-    return (lambda s: s) if u == 1 else (lambda s: f'{s} * {u}')
+    u = float(m['D']['units'][j] * m['own']['u'][j])
+    return (lambda s: s) if u == 1 else (lambda s: f'{s} * {int(u) if u == int(u) else u!r}')
 
 
 def _term_code(m, table_name, rows, plot, alpha):
@@ -901,7 +1024,7 @@ def _term_code(m, table_name, rows, plot, alpha):
     const = bool(plot.get('constant')) and _const(m) is not None
     n = m['D']['n_rows']
     on = _axis_code(m, j)
-    c = _fit_lines(m, table_name, rows, ['import matplotlib.pyplot as plt', 'from scipy import stats'])
+    c = _fit_lines(m, table_name, rows, ['import matplotlib.pyplot as plt', 'from scipy import stats']) + _table_lines(m)
     c += [_first_line(spec),
           f'j = {j}   # the term s({name})',
           'idx = model.k_exog_linear + np.nonzero(smoother.mask[j])[0]   # its coefficients',
@@ -936,7 +1059,7 @@ def _term_code(m, table_name, rows, plot, alpha):
 
 def _diag_head(m, table_name, rows, imports=()):
     spec = m['spec']
-    c = _fit_lines(m, table_name, rows, ['import matplotlib.pyplot as plt', *imports])
+    c = _fit_lines(m, table_name, rows, ['import matplotlib.pyplot as plt', *imports]) + _table_lines(m)
     c += [_first_line(spec), 'mu = np.asarray(res.fittedvalues)[first]   # the predicted mean']
     return c
 
@@ -994,7 +1117,7 @@ def _surface_code(m, table_name, rows, plot):
     own = spec['family'] == 'normal' and spec['link'] == 'identity'
     times, dates = own and is_time(m['tid'], spec['y']), own and is_date(m['tid'], spec['y'])
     bar = f'fig.colorbar(mesh, ax=ax, label={json.dumps(f"s({na}) + s({nb})" + (", in days" if dates else ""))})'
-    c = _fit_lines(m, table_name, rows, ['import matplotlib.pyplot as plt'])
+    c = _fit_lines(m, table_name, rows, ['import matplotlib.pyplot as plt']) + _table_lines(m)
     c += [_first_line(spec), ''] + ([*CLOCK_CODE, '', *CLOCK_AXIS_CODE, '', *CLOCK_LEVELS_CODE] if times else LEVELS_LINES) + ['',
           'def partial(j, v):   # the partial effect of term j at the values v, centred',
           '    return smoother.smoothers[j].transform(v) @ np.asarray(res.params)[model.k_exog_linear + np.nonzero(smoother.mask[j])[0]]',

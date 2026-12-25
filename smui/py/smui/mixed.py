@@ -93,14 +93,36 @@ _LOG2PI = math.log(2 * math.pi)
 class _Par:
     """One covariance parameter: its report name, the side it belongs to (G:
     random effects, R: repeated / residual), what it is, and how the
-    optimizer moves it. gap: of a correlation by the unit of distance (AR(1),
-    the power correlation), the distance whose correlation it moves."""
-    __slots__ = ('label', 'side', 'kind', 'tr', 'subject', 'group', 'linear', 'fixed', 'value', 'gap')
+    optimizer moves it. gap: of AR(1)'s correlation by the unit of time, the
+    distance whose correlation it moves. power: a correlation rho by the unit
+    of distance (rho ** d at the distance d) that the engine has as the
+    distance r over which it falls to 1/e, exp(-d / r): by the year, of rows a
+    day apart, rho itself is a number of a hundred zeros or more. (Below 0, r
+    is of a correlation that changes its sign from one whole distance to the
+    next, (-exp(-1 / |r|)) ** d.)"""
+    __slots__ = ('label', 'side', 'kind', 'tr', 'subject', 'group', 'linear', 'fixed', 'value', 'gap', 'power')
 
-    def __init__(self, label, side, kind, tr, subject='', group=None, linear=True):
+    def __init__(self, label, side, kind, tr, subject='', group=None, linear=True, power=False):
         self.label, self.side, self.kind, self.tr = label, side, kind, tr
-        self.subject, self.group, self.linear = subject, group, linear
+        self.subject, self.group, self.linear, self.power = subject, group, linear, power
         self.fixed, self.value, self.gap = False, None, 1.0
+
+    def said(self, v):
+        """The parameter as the reports give it: rho for r."""
+        return float(v) if not self.power else math.copysign(math.exp(-1 / abs(v)), v) if v else 0.0
+
+    def slope(self, v):
+        """The derivative of said."""
+        if not self.power:
+            return 1.0
+        rho = abs(self.said(v))
+        return rho / v ** 2 if rho else 0.0
+
+    def meant(self, v):
+        """The parameter that the reports give so."""
+        if not self.power:
+            return float(v)
+        return math.copysign(-1 / math.log(abs(v)), v) if 0 < abs(v) < 1 else 0.0 if v == 0 else math.nan
 
 
 def _vech(c):
@@ -197,10 +219,32 @@ def _usual_distance(coords):
     return float(np.median(pos)) if len(pos) else 1.0
 
 
+def _serial(t, sub):
+    """How AR(1)'s correlation rho ** d over the times t within the subjects
+    goes, by the distances d between neighbours: {by_range: by the distance
+    over which it falls to 1/e, both: with rho below 0 too, whole: whole
+    numbers (but for rounding), least, usual: the least and the median one}.
+    rho itself, by its value at the least distance, is as good a parameter
+    where every distance is a multiple of that one and it is odd (visits 1, 2,
+    3 ...): the likelihood then goes on smoothly from rho above 0 to rho below.
+    Over even distances rho and -rho say the same, and with others the
+    likelihood is flat at 0, a point like the end of a range."""
+    o = np.lexsort((t, sub))
+    d = np.diff(t[o])[np.diff(sub[o]) == 0]
+    d = d[d > 0]
+    if not len(d):
+        return {'by_range': False, 'both': True, 'whole': False, 'least': 1.0, 'usual': 1.0}
+    w = np.rint(d)
+    whole = bool(np.all(w > 0) and w.max() < 2 ** 53 and np.all(np.abs(d - w) <= 1e-9 * d + 4 * np.finfo(float).eps * np.abs(t).max()))
+    out = {'whole': whole, 'least': float((w if whole else d).min()), 'usual': float(np.median(d))}
+    step = int(np.gcd.reduce(w.astype(np.int64))) if whole else 0
+    both = step % 2 == 1
+    return dict(out, by_range=not (both and step == out['least']), both=both)
+
+
 def _powcorr(rho, d):
-    """rho ** d and its derivative in rho (AR(1) and the power spatial
-    correlation); d is 0 on the diagonal. rho may be negative only when
-    every d is a whole number (the caller keeps it positive otherwise)."""
+    """rho ** d and its derivative in rho (AR(1)); d is 0 on the diagonal. rho
+    may be negative: every d is a whole number (_serial)."""
     if rho == 0:
         return (d == 0).astype(float), (d == 1).astype(float)
     with np.errstate(divide='ignore', invalid='ignore', over='ignore'):
@@ -213,12 +257,14 @@ class _RStruct:
     """The residual covariance R, block diagonal over subjects. kind is one
     of _R_LABEL's keys; sub the subject of each row; lev the level index of
     the Repeated column (categorical structures; J levels, lev_names their
-    labels); t the time (AR(1)); coords the coordinates (spatial); winv the
-    reciprocal weights; fixed_scale a residual variance held fixed (the
-    binomial and Poisson pseudo-data, scale 1)."""
+    labels); t the time (AR(1)) and serial what it is like (_serial); coords
+    the coordinates (spatial); winv the reciprocal weights; fixed_scale a
+    residual variance held fixed (the binomial and Poisson pseudo-data, scale
+    1). range_at: the place among the parameters of a range, the distance by
+    which a correlation falls (by_range), which may be below 0 (both)."""
 
     def __init__(self, kind, n, pidx, sub=None, lev=None, lev_names=(), t=None, coords=None, sptype='exp', winv=None,
-                 fixed_scale=None, rep_name=''):
+                 fixed_scale=None, rep_name='', serial=None):
         self.kind = kind
         self.n = n
         self.pidx = list(pidx)
@@ -232,10 +278,14 @@ class _RStruct:
         self.winv = np.ones(n) if winv is None else np.asarray(winv, dtype=float)
         self.fixed_scale = fixed_scale
         self.rep_name = rep_name
+        self.serial = serial
+        self.by_range = kind in ('sp', 'spn') or bool(serial and serial['by_range'])
+        self.both = bool(serial and serial['both'])
+        self.range_at = self.pidx[self.J if kind == 'arh' else 0] if self.by_range else None
 
     # parameters, in the order the structure uses them ----------------------------------------------------
     @staticmethod
-    def params(kind, J=0, sptype='exp', rep_name='', lev_names=(), fixed_scale=None, subject=''):
+    def params(kind, J=0, sptype='exp', rep_name='', lev_names=(), fixed_scale=None, subject='', by_range=False):
         """The structure's parameters, JMP's names."""
         P = []
         vname = [f'Var({v})' for v in lev_names]
@@ -268,7 +318,10 @@ class _RStruct:
             if kind == 'arh':
                 for v in vname:
                     var(v)
-            corr(f'AR(1){rn}')
+            if by_range:
+                P.append(_Par(f'AR(1){rn}', 'R', 'range', 'log', subject, power=True))
+            else:
+                corr(f'AR(1){rn}')
             if kind == 'ar1':
                 var('Residual')
         elif kind in ('toep', 'toeph'):
@@ -292,7 +345,7 @@ class _RStruct:
                 var(v)
             corr('Compound Symmetry')
         elif kind in ('sp', 'spn'):
-            P.append(_Par(f'Spatial {_SP_LABEL[sptype]}', 'R', 'range', 'logit' if sptype == 'pow' else 'log', subject, linear=False))
+            P.append(_Par(f'Spatial {_SP_LABEL[sptype]}', 'R', 'range', 'log', subject, linear=False, power=sptype == 'pow'))
             if kind == 'spn':
                 P.append(_Par('Nugget', 'R', 'nugget', 'log', subject, linear=False))
             var('Residual')
@@ -318,6 +371,8 @@ class _RStruct:
         if self.kind in ('ar1', 'arh'):
             tv = self.t[rows]
             g['dist'] = np.abs(tv[:, :, None] - tv[:, None, :])
+            if self.serial['whole']:
+                g['dist'] = np.rint(g['dist'])
         if self.kind in ('sp', 'spn'):
             c = self.coords[rows]
             g['dist'] = np.sqrt(np.sum((c[:, :, None, :] - c[:, None, :, :]) ** 2, axis=-1))
@@ -359,7 +414,7 @@ class _RStruct:
         # the structures with a correlation matrix C (times variances)
         if kind in ('ar1', 'arh'):
             rho = th[J] if kind == 'arh' else th[0]
-            F, dF = _powcorr(rho, g['dist'])
+            F, dF = self._spatial(g['dist'], rho) if self.by_range else _powcorr(rho, g['dist'])
             C = np.where(same, F, 0.0)
             dC = [np.where(same, dF, 0.0)]
             cidx = [self.pidx[J] if kind == 'arh' else self.pidx[0]]
@@ -451,15 +506,15 @@ class _RStruct:
             return np.where(lo == hi, 0.0, cum[hi] / np.where(cum[lo] == 0, 1e-300, cum[lo]))
 
     def _spatial(self, d, rho, deriv=True):
-        """The spatial correlation at the distances d and its derivative with
-        respect to the range (None when deriv is False); new arrays."""
-        t = self.sptype
-        if t == 'pow':
-            F, dF = _powcorr(rho, d)
-            return F, (dF if deriv else None)
-        if t == 'exp':
-            F = np.exp(-d / rho)
-            return F, (F * d / rho ** 2 if deriv else None)
+        """The correlation at the distances d and its derivative with respect
+        to the range rho (None when deriv is False); new arrays. The power
+        correlation's, and AR(1)'s, is the exponential."""
+        t = 'pow' if self.serial else self.sptype
+        if rho == 0:
+            return (d == 0).astype(float), (np.zeros(d.shape) if deriv else None)
+        if t in ('pow', 'exp'):
+            F = np.exp(-d / rho) if not (rho < 0 and self.both) else np.exp(d / rho) * np.where(np.rint(d) % 2 == 1, -1.0, 1.0)
+            return F, (F * d / (rho * abs(rho)) if deriv else None)
         if t == 'gau':
             F = np.exp(-(d / rho) ** 2)
             return F, (F * 2 * d ** 2 / rho ** 3 if deriv else None)
@@ -505,7 +560,8 @@ class _Uf:
 
 def _inverse(H):
     """The inverse of a symmetric matrix whose rows can differ in size by many
-    powers of ten (a variance beside a correlation)."""
+    powers of ten (a variance beside a correlation, the square of a column of
+    thousands beside the intercept)."""
     s = np.sqrt(np.abs(np.diag(H)))
     s = np.where(s > 0, s, 1.0)
     return np.linalg.inv(H / np.outer(s, s)) / np.outer(s, s)
@@ -524,8 +580,10 @@ class _Engine:
     the structure rs (R side), parameters pars (natural values theta)."""
 
     def __init__(self, y, X, comps, rs, pars):
-        self.y = np.asarray(y, dtype=float)
         X = np.asarray(X, dtype=float)
+        one = np.flatnonzero(np.all(X == 1, axis=0))
+        self.one = int(one[0]) if len(one) else None           # (the intercept's column)
+        self.take(y)
         # the evaluations use X C (models.own_parts); _Result gives beta and its covariance for X itself
         self.C = models.own_parts(X)
         self.X = X @ self.C
@@ -534,6 +592,15 @@ class _Engine:
         self.r = len(pars)
         self._partition()
         self._prepare()
+
+    def take(self, y):
+        """The response: without its mean y0, which the intercept gets back in
+        _Result, where that lies far from zero beside the spread (seconds since
+        1970), so that the likelihood keeps the digits its maximum needs."""
+        y = np.asarray(y, dtype=float)
+        at = float(y.mean()) if self.one is not None and len(y) else 0.0
+        self.y0 = at if 0 < 100 * float(y.std()) < abs(at) else 0.0
+        self.y = y - self.y0
 
     # ---- the blocks ------------------------------------------------------------------------------------------
     def _partition(self):
@@ -611,7 +678,7 @@ class _Engine:
         coefficients' columns), 1 for a correlation or a nugget, 0 for a range
         (its value is its size)."""
         w = 1.0 / self.rs.winv
-        r = self.y - self.X @ np.linalg.lstsq(self.X, self.y, rcond=None)[0]
+        r = self.y - self.X @ models.lstsq(self.X, self.y)[0]
         s2 = float(np.sum(r * r * w) / max(self.n - self.p, 1)) or 1.0
         out = np.array([s2 if p.kind in ('var', 'cov') else _by_unit_slope(0.5, p.gap) if p.gap != 1 else 0.0 if p.kind == 'range' else 1.0 for p in self.pars])
         for c in self.comps:
@@ -621,14 +688,24 @@ class _Engine:
                 out[k] = s2 / (ms[i] * ms[j])
         return out
 
-    def steps(self, theta):
-        """The step of each parameter for a derivative by differences at theta."""
-        h = 1e-5 * np.maximum(np.abs(theta), 1e-2 * self.sizes())
+    def steps(self, E):
+        """The step of each parameter for a derivative by differences at the
+        evaluation E (with its information): a thousandth of the standard error
+        it would have alone, so that V changes by about a thousandth at most in
+        any direction, however near a correlation is to 1 or V to the edge of
+        what it can be; and no more than a thousandth of the size over which V
+        bends: its own for a range and a variance of the R side (a hundredth of
+        it for a spherical range, where the correlation at a distance ends)."""
+        theta, bend = E['theta'], self.sizes()
         for k, p in enumerate(self.pars):
-            if p.gap != 1:
-                u = max(abs(_at_gap(theta[k], p.gap)), 1e-2)
-                h[k] = 1e-5 * u * _by_unit_slope(u, p.gap)
-        return h
+            if p.kind == 'range':
+                bend[k] = abs(theta[k]) * (0.01 if self.rs.sptype == 'sph' else 1.0)
+            elif p.kind == 'corr':
+                bend[k] = 1.0 / p.gap
+            elif p.side == 'R' and p.kind == 'var':
+                bend[k] = abs(theta[k])
+        d = np.diag(E['info'])
+        return 1e-3 * np.minimum(bend, 1.0 / np.sqrt(np.where(d > 0, d, 1e-300)))
 
     def own(self):
         """This fit in coordinates of its own for the correlated random
@@ -642,10 +719,11 @@ class _Engine:
             if any(c.c > 1 for c in self.comps):
                 B = np.eye(self.r)
                 comps = list(self.comps)
+                turns = {}
                 for i, c in enumerate(self.comps):
                     if c.c < 2:
                         continue
-                    C = models.own_parts(c.vals)
+                    C = turns[i] = models.own_parts(c.vals)
                     comps[i] = _GComp(c.label, c.codes, c.vals @ C, c.levels, c.coefs, c.pidx, c.subject)
                     for col, (a, b) in zip(c.pidx, _vech(c.c)):
                         E = np.zeros((c.c, c.c))
@@ -654,7 +732,7 @@ class _Engine:
                         for k, (u, v) in zip(c.pidx, _vech(c.c)):
                             B[k, col] = S[u, v]
                 eng = copy.copy(self)
-                eng.comps = comps
+                eng.comps, eng.turns = comps, turns          # (the model's coefficients are C times the engine's own)
                 eng._prepare()
                 self._own = (eng, B, np.linalg.inv(B))
         eng, B, Bi = self._own
@@ -799,7 +877,7 @@ class _Engine:
         except np.linalg.LinAlgError:
             return None
         ldx = 2.0 * float(np.sum(np.log(np.diag(Lx))))
-        Phi = np.linalg.inv(XtViX)
+        Phi = _inverse(XtViX)
         Phi = 0.5 * (Phi + Phi.T)
         beta = Phi @ (W.T @ y)
         e = Viy - W @ beta                 # V^-1 r = P y
@@ -1020,27 +1098,36 @@ class _Engine:
 
 class _Trans:
     """eta <-> theta: a variance component unbounded (free) or bounded at zero
-    (nonneg) as it is, a variance on the log scale, a correlation through
-    tanh, the power spatial correlation through the logistic function (one
-    by the unit of distance as that at the parameter's gap: by the day, of
-    measurements a month apart, it is close to 1), an unstructured matrix by
-    its log-Cholesky factor."""
+    (nonneg) as it is, a variance or a range on the log scale (a range below 0
+    by its size, on the side where it starts), a correlation through tanh (one
+    by the unit of distance as that at the parameter's gap), a covariance
+    matrix by the elements of its Cholesky factor. That of random coefficients may be
+    singular (a perfect correlation, a variance of 0), which is a point like
+    any other of the elements; a repeated structure's may not, and its
+    factor's diagonal goes by logarithms."""
 
     def __init__(self, pars, chol_groups):
         self.pars = pars
         self.r = len(pars)
-        self.groups = chol_groups        # [(c, [param indices in vech order])]
-        self.in_group = {k for _c, ks in chol_groups for k in ks}
+        self.below = np.ones(len(pars))          # -1 for a range below 0
+        self.groups = chol_groups        # [(c, [param indices in vech order], whether the diagonal goes by logarithms)]
+        self.in_group = {k for _c, ks, _log in chol_groups for k in ks}
+        self.diag = [k for c, ks, log in chol_groups if not log for k, (i, j) in zip(ks, _vech(c)) if i == j]     # what may end at 0
+
+    @classmethod
+    def of(cls, eng, pars):
+        """Of an engine's covariance matrices."""
+        return cls(pars, [(c.c, c.pidx, False) for c in eng.comps if c.c > 1] + ([(eng.rs.J, eng.rs.pidx, True)] if eng.rs.kind == 'un' else []))
 
     def reach(self, size):
         """The size of each eta (size: the thetas', _Engine.sizes()): 1 on a log
         or a tanh scale, the parameter's own where eta is theta itself, a
-        standard deviation for a factor's element below the diagonal."""
+        standard deviation for a factor's element."""
         out = np.array([size[k] if p.tr in ('free', 'nonneg') and size[k] > 0 else 1.0 for k, p in enumerate(self.pars)])
-        for c, ks in self.groups:
+        for c, ks, log in self.groups:
             at = dict(zip(_vech(c), ks))
             for (i, j), k in at.items():
-                out[k] = 1.0 if i == j else math.sqrt(size[at[(i, i)]]) or 1.0
+                out[k] = 1.0 if log and i == j else math.sqrt(size[at[(i, i)]]) or 1.0
         return out
 
     def eta(self, theta):
@@ -1049,13 +1136,11 @@ class _Trans:
             if k in self.in_group:
                 continue
             if p.tr == 'log':
-                eta[k] = math.log(max(theta[k], 1e-300))
+                self.below[k] = -1.0 if p.power and theta[k] < 0 else 1.0
+                eta[k] = math.log(max(self.below[k] * theta[k], 1e-300))
             elif p.tr == 'tanh':
                 eta[k] = math.atanh(min(max(_at_gap(theta[k], p.gap), -0.999999), 0.999999))
-            elif p.tr == 'logit':
-                t = min(max(_at_gap(theta[k], p.gap), 1e-9), 1 - 1e-9)
-                eta[k] = math.log(t / (1 - t))
-        for c, ks in self.groups:
+        for c, ks, log in self.groups:
             S = np.zeros((c, c))
             for k, (i, j) in zip(ks, _vech(c)):
                 S[i, j] = S[j, i] = theta[k]
@@ -1064,7 +1149,7 @@ class _Trans:
             w, Q = np.linalg.eigh(S / np.outer(s, s))
             Lc = s[:, None] * np.linalg.cholesky((Q * np.maximum(w, 1e-8)) @ Q.T)
             for k, (i, j) in zip(ks, _vech(c)):
-                eta[k] = math.log(Lc[i, i]) if i == j else Lc[i, j]
+                eta[k] = math.log(Lc[i, i]) if log and i == j else Lc[i, j]
         return eta
 
     def theta(self, eta):
@@ -1073,15 +1158,13 @@ class _Trans:
             if k in self.in_group:
                 continue
             if p.tr == 'log':
-                th[k] = math.exp(min(eta[k], 700.0))
+                th[k] = self.below[k] * math.exp(min(eta[k], 700.0))
             elif p.tr == 'tanh':
                 th[k] = _by_unit(math.tanh(eta[k]), p.gap)
-            elif p.tr == 'logit':
-                th[k] = _by_unit(1.0 / (1.0 + math.exp(-min(max(eta[k], -700.0), 700.0))), p.gap)
-        for c, ks in self.groups:
+        for c, ks, log in self.groups:
             Lc = np.zeros((c, c))
             for k, (i, j) in zip(ks, _vech(c)):
-                Lc[i, j] = math.exp(min(eta[k], 350.0)) if i == j else eta[k]
+                Lc[i, j] = math.exp(min(eta[k], 350.0)) if log and i == j else eta[k]
             S = Lc @ Lc.T
             for k, (i, j) in zip(ks, _vech(c)):
                 th[k] = S[i, j]
@@ -1094,24 +1177,52 @@ class _Trans:
             if k in self.in_group:
                 continue
             if p.tr == 'log':
-                J[k, k] = math.exp(min(eta[k], 700.0))
+                J[k, k] = self.below[k] * math.exp(min(eta[k], 700.0))
             elif p.tr == 'tanh':
                 J[k, k] = (1.0 - math.tanh(eta[k]) ** 2) * _by_unit_slope(math.tanh(eta[k]), p.gap)
-            elif p.tr == 'logit':
-                s = 1.0 / (1.0 + math.exp(-min(max(eta[k], -700.0), 700.0)))
-                J[k, k] = s * (1 - s) * _by_unit_slope(s, p.gap)
-        for c, ks in self.groups:
+        for c, ks, log in self.groups:
             Lc = np.zeros((c, c))
             vh = _vech(c)
             for k, (i, j) in zip(ks, vh):
-                Lc[i, j] = math.exp(min(eta[k], 350.0)) if i == j else eta[k]
+                Lc[i, j] = math.exp(min(eta[k], 350.0)) if log and i == j else eta[k]
             for col, (k2, (a, b)) in enumerate(zip(ks, vh)):
                 dL = np.zeros((c, c))
-                dL[a, b] = Lc[a, b] if a == b else 1.0
+                dL[a, b] = Lc[a, b] if log and a == b else 1.0
                 dS = dL @ Lc.T + Lc @ dL.T
                 for k, (i, j) in zip(ks, vh):
                     J[k, k2] = dS[i, j]
         return J
+
+    def zeroed(self, eta, low):
+        """eta with the elements of the factors' diagonals that are at low (or
+        below) made 0, and the rows beside them that are 0 but for rounding."""
+        eta = eta.copy()
+        for c, ks, log in self.groups:
+            for i in range(0 if log else c):
+                row = [k for k, (a, _b) in zip(ks, _vech(c)) if a == i]
+                if abs(eta[row[-1]]) <= low[row[-1]]:
+                    eta[row if np.all(np.abs(eta[row]) <= low[row]) else row[-1]] = 0.0
+        return eta
+
+    def bend(self, score):
+        """What the information in the elements of a factor L has beside that in
+        S = L L': minus the score of S's elements times their second
+        derivatives. At a maximum inside the edge the score is 0; on the edge
+        it is the slope of the likelihood across it."""
+        K = np.zeros((self.r, self.r))
+        for c, ks, log in self.groups:
+            if log:
+                continue
+            vh = _vech(c)
+            M = np.zeros((c, c))
+            for k, (i, j) in zip(ks, vh):
+                M[i, j] += score[k]
+                M[j, i] += score[k]
+            for k, (a, m) in zip(ks, vh):
+                for k2, (b, m2) in zip(ks, vh):
+                    if m == m2:
+                        K[k, k2] = -M[a, b]
+        return K
 
 
 # ---- the fit -----------------------------------------------------------------------------------------------------
@@ -1237,6 +1348,18 @@ def _relgrad(g, H):
         return float(g @ np.linalg.pinv(H) @ g)
 
 
+def _upright(H, size):
+    """(The information H made positive definite, whether it was): with the
+    absolute values of its eigenvalues, each parameter in its own size, a step
+    climbs where the likelihood bends upward too, and so away from a saddle (a
+    variance of 0 that would rather not be)."""
+    s = np.where(size > 0, size, 1.0)
+    w, Q = np.linalg.eigh(H / np.outer(s, s))
+    if w[0] > 1e-10:
+        return H, True
+    return ((Q * np.maximum(np.abs(w), 1e-10)) @ Q.T) * np.outer(s, s), bool(w[0] > -1e-8)
+
+
 def _optimize(eng, theta0, tr, fixed=(), maxit=250, tol=1e-10, log=None, progress=None):
     """Maximize the REML log-likelihood from theta0: Fisher scoring, then
     Newton steps with the observed information (for structures linear in
@@ -1248,13 +1371,21 @@ def _optimize(eng, theta0, tr, fixed=(), maxit=250, tol=1e-10, log=None, progres
     raise the likelihood, or leaves V not positive definite, is shortened
     to the maximum of a parabola through the likelihood there and its slope
     at the start. Bounded (nonneg) parameters stay at or above zero; one at
-    zero whose score points below zero is held there. progress: a _Progress
-    for the iterations (the page shows them for a long fit).
+    zero whose score points below zero is held there. A spatial range on its
+    way to zero, by its logarithm, is there when the likelihood has nothing
+    more to gain by it, and so is a nugget. A covariance matrix of random coefficients goes by the
+    elements of its Cholesky factor, with that product's own bend in the
+    curvature (_Trans.bend): its edge (a perfect correlation, a variance of 0)
+    is found as fast as a maximum inside, and what is there exactly 0 is 0 in
+    the end. progress: a _Progress for the iterations (the page shows them for
+    a long fit).
     Returns (theta, E, converged, iterations, history)."""
     pars = eng.pars
     r = len(pars)
     nonneg = np.array([p.tr == 'nonneg' for p in pars])
     fixed = set(fixed)
+    logs = {k for k, p in enumerate(pars) if p.kind in ('range', 'nugget')}
+    nuggets = [k for k in logs if pars[k].kind == 'nugget' and k not in fixed]
     linear = all(p.linear for p in pars)
     eta = tr.eta(theta0)
     theta = tr.theta(eta)
@@ -1262,6 +1393,9 @@ def _optimize(eng, theta0, tr, fixed=(), maxit=250, tol=1e-10, log=None, progres
         theta[k] = theta0[k]
     level = 3 if linear else 2
     size = eng.sizes()
+    reach = tr.reach(size)
+    diag = np.array(tr.diag, dtype=int)
+    low = 1e-7 * reach[diag]            # (how near to 0 the diagonal of a factor goes in the search: it can come back from there)
     # a scale of all of V (the residual variance of a homogeneous repeated structure alone) is kept at its
     # maximum for the other parameters, in closed form: the steps are those of the profile likelihood
     ks = eng.scale_index()
@@ -1288,13 +1422,23 @@ def _optimize(eng, theta0, tr, fixed=(), maxit=250, tol=1e-10, log=None, progres
         g = J.T @ E['score']
         Hf = J.T @ E['info'] @ J
         Hn = J.T @ E['obs'] @ J if 'obs' in E else None
-        active = [k for k in range(r) if k not in fixed and not (nonneg[k] and theta[k] <= 0 and g[k] <= 0)]
+        if len(diag):
+            K = tr.bend(E['score'])
+            own = np.sqrt(np.abs(np.diag(Hf)) + np.abs(np.diag(K)))
+            Hf = Hf + K
+            Hn = None if Hn is None else Hn + K
+        active = [k for k in range(r) if k not in fixed and not (nonneg[k] and theta[k] <= 0 and g[k] <= 0) and not (k in logs and abs(g[k]) < 1e-12)
+                  and not (k in nuggets and theta[k] < 1e-4 and -1e-9 < g[k] <= 0)]
         if not active:
             converged = True
             break
         ai = np.array(active)
         gA = g[ai]
-        H = Hf[np.ix_(ai, ai)]
+        H, top = Hf[np.ix_(ai, ai)], True
+        if len(diag):
+            H, top = _upright(H, own[ai])         # top: no way up by the curvature alone, so that a point without a slope is a maximum
+        rg = _relgrad(gA, H)
+        rgs.append(rg)
         if newton and Hn is not None and not quasi:
             HnA = Hn[np.ix_(ai, ai)]
             try:
@@ -1302,8 +1446,6 @@ def _optimize(eng, theta0, tr, fixed=(), maxit=250, tol=1e-10, log=None, progres
                 H = HnA
             except np.linalg.LinAlgError:
                 pass
-        rg = _relgrad(gA, Hf[np.ix_(ai, ai)])
-        rgs.append(rg)
         if quasi:
             # BFGS on the information: from where the relative gradient is below 1 (near the maximum),
             # updated by each step's change of the score; started again when the active set changes
@@ -1329,14 +1471,14 @@ def _optimize(eng, theta0, tr, fixed=(), maxit=250, tol=1e-10, log=None, progres
             log.append((it, -2 * E['ll'], rg))
         if progress is not None:
             progress(it, -2 * E['ll'])
-        if rg < tol:
+        if rg < tol and top:
             # converged; a few more steps polish the estimates to the precision of the arithmetic (one
             # for a large block, where a step costs n^3 and the likelihood is flat to its rounding)
             converged = True
             polish += 1
             if rg < 1e-22 or polish > (4 if eng.maxblock < _LAPACK_MIN else 1):
                 break
-        elif len(hist) > 6 and len(rgs) > 7 and rg < 1e-6 * (1 + abs(hist[-1][1])):
+        elif len(hist) > 6 and len(rgs) > 7 and top and rg < 1e-6 * (1 + abs(hist[-1][1])):
             # a likelihood flat to the rounding of its score (a spatial range, a large block's average
             # information): -2 log likelihood still over the last six steps, the relative gradient no
             # longer falling (it bounces at the score's rounding) and the relative Hessian criterion
@@ -1359,12 +1501,13 @@ def _optimize(eng, theta0, tr, fixed=(), maxit=250, tol=1e-10, log=None, progres
         full = np.zeros(r)
         full[ai] = step
         # keep the steps moderate, each parameter's in its own size
-        big = np.max(np.abs(full) / tr.reach(size)) if len(full) else 0.0
+        big = np.max(np.abs(full) / reach) if len(full) else 0.0
         t = 1.0 if big <= 5 else 5.0 / big
         slope = float(gA @ step)           # d ll / dt at t = 0 along the step
         accepted = False
         while t > 1e-10:
             eta2 = eta + t * full
+            eta2[diag] = np.where(np.abs(eta2[diag]) < low, low, eta2[diag])
             th2 = tr.theta(eta2)
             for k in fixed:
                 th2[k] = theta0[k]
@@ -1388,14 +1531,22 @@ def _optimize(eng, theta0, tr, fixed=(), maxit=250, tol=1e-10, log=None, progres
             else:
                 t *= 0.5
         if not accepted:
-            converged = converged or rg < 1e-6
+            converged = converged or (rg < 1e-6 and top)
             break
         dll = E2['ll'] - E['ll']
         eta, theta, E = eta2, th2, E2
         hist.append((it, -2 * E['ll'], theta.copy()))
-        if abs(dll) < 1e-15 * (1 + abs(E['ll'])) and rg < 1e-12:
+        if abs(dll) < 1e-15 * (1 + abs(E['ll'])) and rg < 1e-12 and top:
             converged = True
             break
+    gone = [k for k in nuggets if theta[k] < 1e-4 and -1e-9 < theta[k] * E['score'][k] <= 0]
+    if converged and (gone or np.any(np.abs(eta[diag]) <= low)):
+        # what the search has kept that near to 0 is 0
+        th2 = tr.theta(tr.zeroed(eta, 1e-7 * reach))
+        th2[gone] = 0.0
+        E2 = eng.evaluate(th2, level)
+        if E2 is not None and E2['ll'] >= E['ll'] - 1e-9 * (1 + abs(E['ll'])):
+            theta, E = th2, E2
     # the last evaluation is at theta, its score and information made (a large block's evaluation costs n^3)
     if E is None or not np.array_equal(E['theta'], theta):
         E = eng.evaluate(theta, level)
@@ -1405,8 +1556,9 @@ def _optimize(eng, theta0, tr, fixed=(), maxit=250, tol=1e-10, log=None, progres
 
 
 def _numeric_obs(eng, theta, fixed_idx, E=None):
-    """The observed information by central differences of the analytic
-    score (for structures with second derivatives). The column of a scale
+    """The observed information by differences of the analytic score (for
+    structures with second derivatives), at four points (at two, and closer,
+    for large blocks, where a point costs n^3). The column of a scale
     of all of V (theta_s, V = theta_s V0) is analytic, from the evaluation E
     at theta: -d2l/dtheta_s2 = (2q/theta_s - (n - p)) / (2 theta_s^2) with
     q = theta_s r'V^-1 r, and -d2l/dtheta_s dtheta_k = e'V_k e / (2 theta_s)
@@ -1428,26 +1580,35 @@ def _numeric_obs(eng, theta, fixed_idx, E=None):
         H[ks, :] = col
     else:
         ks = None
-    prog = _Progress(_ptag('remlinfo'), 2 * (r - len(fixed_idx) - (ks is not None)))
+    if eng.maxblock <= _AI_BLOCK:
+        near, points = 1.0, {-2: -1 / 12, -1: 8 / 12, 1: -8 / 12, 2: 1 / 12}
+    else:
+        near, points = 0.1, {-1: 0.5, 1: -0.5}
+    prog = _Progress(_ptag('remlinfo'), len(points) * (r - len(fixed_idx) - (ks is not None)))
     done = 0
-    steps = eng.steps(theta)
+    if E is None or 'info' not in E or not np.array_equal(E['theta'], theta):
+        E = eng.evaluate(theta, 2)
+    steps = near * eng.steps(E)
     for k in range(r):
         if k in fixed_idx or k == ks:
             continue
         h = float(steps[k])
-        tp, tm = theta.copy(), theta.copy()
-        tp[k] += h
-        tm[k] -= h
-        Ep, Em = eng.evaluate(tp, 1), eng.evaluate(tm, 1)
-        if Ep is None or Em is None:
-            # a one-sided difference at the edge of the positive definite region
-            E0 = eng.evaluate(theta, 1)
-            Ep = Ep or E0
-            Em = Em or E0
-            H[:, k] = -(Ep['score'] - Em['score']) / (h if (Ep is E0 or Em is E0) else 2 * h)
+        for _ in range(40):
+            at = {}
+            for s in points:
+                t = theta.copy()
+                t[k] += s * h
+                at[s] = eng.evaluate(t, 1)
+                if at[s] is None:
+                    break
+            if at[s] is not None:
+                break
+            h /= 4          # (within the edge of the positive definite region)
         else:
-            H[:, k] = -(Ep['score'] - Em['score']) / (2 * h)
-        done += 2
+            H[k, k] = E['info'][k, k]
+            continue
+        H[:, k] = sum(w * at[s]['score'] for s, w in points.items()) / h
+        done += len(points)
         prog(done)
     if ks is not None:
         # the scale's column is analytic: keep it, not the average with the differenced rows
@@ -1458,15 +1619,71 @@ def _numeric_obs(eng, theta, fixed_idx, E=None):
     return 0.5 * (H + H.T)
 
 
+def _singular(S):
+    """Whether a covariance matrix of random coefficients is one at the edge of
+    what it can be: a variance of 0, or a perfect correlation."""
+    s = np.sqrt(np.maximum(np.diag(S), 0))
+    return bool(np.any(s == 0) or np.linalg.eigvalsh(S / np.outer(s, s))[0] < 1e-6)
+
+
+def _by_factors(eng, E, f, H):
+    """The covariance of the covariance parameters f, from their observed
+    information H, where the covariance matrix S of some random coefficients
+    is singular. The likelihood would still rise beyond the edge, so that H is
+    no information there. That of the elements of F, S = F F', is: it has the
+    slope of the likelihood across the edge in it, and what S may do is what a
+    matrix of its rank can (SAS's FA0 structure): the rank is taken as known,
+    as a variance held at zero is. With S inside its edge it is the inverse
+    of H."""
+    at = {k: i for i, k in enumerate(f)}
+    size = eng.sizes()
+    T, bend = [], []
+    done = set()
+    for c in eng.comps:
+        if c.c < 2:
+            continue
+        vh = _vech(c.c)
+        s = np.sqrt([size[k] for k, (i, j) in zip(c.pidx, vh) if i == j])        # (each coefficient in its own size)
+        w, Q = np.linalg.eigh(c.sigma(E['theta']) / np.outer(s, s))
+        F = s[:, None] * Q * np.sqrt(np.maximum(w, 0))
+        D = np.zeros((len(f), c.c * c.c))                      # d S / d F, by the elements (a, m) of F
+        M = np.zeros((c.c, c.c))
+        for k, (i, j) in zip(c.pidx, vh):
+            for m in range(c.c):
+                D[at[k], i * c.c + m] += F[j, m]
+                D[at[k], j * c.c + m] += F[i, m]
+            M[i, j] += E['score'][k]
+            M[j, i] += E['score'][k]
+        T.append(D)
+        bend.append(-np.kron(M, np.eye(c.c)))
+        done |= set(c.pidx)
+    rest = [i for i, k in enumerate(f) if k not in done]
+    T.append(np.eye(len(f))[:, rest])
+    bend.append(np.zeros((len(rest), len(rest))))
+    T = np.hstack(T)
+    A = T.T @ H @ T
+    o = 0
+    for b in bend:
+        A[o:o + len(b), o:o + len(b)] += b
+        o += len(b)
+    s = np.sqrt(np.abs(np.diag(A)))
+    s = np.where(s > 0, s, 1.0)
+    return T / s @ np.linalg.pinv(A / np.outer(s, s), 1e-9, hermitian=True) @ (T / s).T
+
+
 class _Result:
     """A fitted mixed model: estimates, covariances and the pieces of the
     Kenward-Roger and Satterthwaite approximations."""
 
     def __init__(self, eng, theta, E, converged, iters, hist, boundary, E1=None):
-        """E1: the evaluation of the engine's own coordinates (own()), where it has some."""
+        """E1: the evaluation of the engine's own coordinates (own()), where it
+        has some. The inferences are made there (at: the engine, its
+        evaluation, its parameters' covariance and information): between the
+        covariance parameters of a slope over a year or a date the terms
+        cancel by the fourth power of its distance from zero."""
         self.eng, self.theta, self.E = eng, theta, E
         self.converged, self.iters, self.hist = converged, iters, hist
-        self.boundary = sorted(boundary)          # parameters on the zero boundary (or fixed)
+        self.boundary = sorted(boundary)          # parameters on the zero boundary (or fixed, or without a meaning there: _uncorrelated)
         pars = eng.pars
         r = len(pars)
         self.free = [k for k in range(r) if k not in self.boundary]
@@ -1479,7 +1696,11 @@ class _Result:
             H = _numeric_obs(own, E1['theta'], set(self.boundary), E1)
         f = np.array(self.free, dtype=int)
         Wc = np.zeros((r, r))
-        if len(f):
+        self.singular = [i for i, c in enumerate(own.comps) if c.c > 1 and _singular(c.sigma(E1['theta']))]     # random effects whose coefficients' covariance matrix is
+        if self.singular:
+            Wf = _by_factors(own, E1, self.free, H[np.ix_(f, f)])
+            Wc[np.ix_(f, f)] = 0.5 * (Wf + Wf.T)
+        elif len(f):
             Hf = H[np.ix_(f, f)]
             try:
                 Wf = _inverse(Hf)
@@ -1488,11 +1709,14 @@ class _Result:
             except np.linalg.LinAlgError:
                 Wf = np.linalg.pinv(Hf)
             Wc[np.ix_(f, f)] = 0.5 * (Wf + Wf.T)
-        if B is not None:
-            H, Wc = Bi.T @ H @ Bi, B @ Wc @ B.T
-        self.H = H
-        self.Wcov = Wc                            # covariance of the covariance parameters
-        self.beta = eng.C @ E['beta']             # (the engine's columns are X C)
+        self.at = own, E1, Wc, H
+        self.Wcov = Wc if B is None else B @ Wc @ B.T      # covariance of the covariance parameters
+        slope = np.array([p.slope(v) for p, v in zip(pars, theta)])
+        self.said = np.array([0.0 if p.power and k in self.boundary else p.said(v) for k, (p, v) in enumerate(zip(pars, theta))])       # as the reports give them (_Par)
+        self.said_cov = self.Wcov * np.outer(slope, slope)
+        self.beta = eng.C @ E['beta']             # (the engine's columns are X C, its response without y0)
+        if eng.y0:
+            self.beta[eng.one] += eng.y0
         self.Phi = eng.C @ E['Phi'] @ eng.C.T
         self.Phi = 0.5 * (self.Phi + self.Phi.T)
         self.ll = E['ll']
@@ -1507,7 +1731,7 @@ class _Result:
         and PROC MIXED's KENWARDROGER(FIRSTORDER))."""
         if self._kr is not None:
             return self._kr
-        eng, E = self.eng, self.E
+        eng, E, Wcov, _H = self.at
         W = E['W']
         Phi = E['Phi']                            # (in the engine's columns, X C, as W)
         f = self.free
@@ -1518,29 +1742,43 @@ class _Result:
         Lam = np.zeros_like(Phi)
         for a in f:
             for b in f:
-                w = self.Wcov[a, b]
+                w = Wcov[a, b]
                 if w == 0:
                     continue
                 Qab = VW[a].T @ ViVW[b]
                 Lam += w * (Qab - P[a] @ Phi @ P[b])
-        C = eng.C
-        PhiA = C @ (Phi + 2 * Phi @ Lam @ Phi) @ C.T
-        PhiA = 0.5 * (PhiA + PhiA.T)
-        dPhi = {k: -(C @ (Phi @ P[k] @ Phi) @ C.T) for k in f}      # d Phi / d theta_k
-        self._kr = {'PhiA': PhiA, 'dPhi': dPhi}
+        PhiA = Phi + 2 * Phi @ Lam @ Phi
+        self._kr = {'PhiA': 0.5 * (PhiA + PhiA.T), 'dPhi': {k: -(Phi @ P[k] @ Phi) for k in f}}      # (d Phi / d theta_k)
         return self._kr
 
     def cov(self, method='kr'):
-        return self.kr_parts()['PhiA'] if method == 'kr' else self.Phi
+        """The covariance of the fixed effects' estimates."""
+        C = self.eng.C
+        V = C @ self.kr_parts()['PhiA'] @ C.T if method == 'kr' else self.Phi
+        return 0.5 * (V + V.T)
 
-    def ddf(self, L, method='kr'):
+    def var(self, L, method='kr', own=False):
+        """L cov L', taken in the engine's columns, where the terms of a
+        column far from zero do not cancel (own: L is of these already)."""
+        L1 = np.atleast_2d(np.asarray(L, dtype=float))
+        L1 = L1 if own else L1 @ self.eng.C
+        return L1 @ (self.kr_parts()['PhiA'] if method == 'kr' else self.at[1]['Phi']) @ L1.T
+
+    def var_rows(self, L, method='kr'):
+        """The diagonal of var(L), for many rows."""
+        L1 = np.asarray(L, dtype=float) @ self.eng.C
+        return np.einsum('ij,jk,ik->i', L1, self.kr_parts()['PhiA'] if method == 'kr' else self.at[1]['Phi'], L1)
+
+    def ddf(self, L, method='kr', own=False):
         """(F scale lambda, denominator df) for the test of L b = 0 (L: l x p),
-        Kenward-Roger or Satterthwaite (Fai and Cornelius for l > 1)."""
+        Kenward-Roger or Satterthwaite (Fai and Cornelius for l > 1). own: L
+        is of the engine's columns already."""
         L = np.atleast_2d(np.asarray(L, dtype=float))
-        Phi = self.Phi
+        L = L if own else L @ self.eng.C
+        Phi = self.at[1]['Phi']
         f = self.free
         K = self.kr_parts()
-        W = self.Wcov
+        W = self.at[2]
         if not f:
             return 1.0, float('inf')
         if method == 'kr':
@@ -1598,9 +1836,9 @@ class _Result:
     def test(self, L, method='kr'):
         """F test of L b = 0: (F, numerator df, denominator df, p)."""
         L = np.atleast_2d(np.asarray(L, dtype=float))
-        C = L @ self.cov(method) @ L.T
+        C = self.var(L, method)
         Lb = L @ self.beta
-        LPL = L @ self.Phi @ L.T
+        LPL = self.var(L, 'model')
         q = int(np.linalg.matrix_rank(LPL, tol=1e-10 * float(np.max(np.abs(LPL)))))
         if q == 0:
             return float('nan'), 0, float('nan'), float('nan')
@@ -1617,10 +1855,10 @@ class _Result:
         degrees of freedom (JMP: no Kackar-Harville correction for BLUPs)."""
         if hasattr(self, '_blups'):
             return self._blups
-        eng, E, theta = self.eng, self.E, self.theta
-        e = E['e']
+        eng, E, W, _H = self.at
+        e, theta = E['e'], E['theta']
         out = []
-        comps = eng.comps
+        comps, named = eng.comps, self.eng.comps
         if not comps:
             self._blups = out
             return out
@@ -1629,44 +1867,42 @@ class _Result:
         Z = np.hstack(Zs)
         G = np.zeros((Z.shape[1], Z.shape[1]))
         off = np.cumsum([0] + [c.q for c in comps])
-        dG = {}
         for j, c in enumerate(comps):
             o = off[j]
             G[o:o + c.q, o:o + c.q] = np.kron(np.eye(c.nl), c.sigma(theta))
-            for k, (a, b) in zip(c.pidx, _vech(c.c)):
-                Ek = np.zeros((c.c, c.c))
-                Ek[a, b] = Ek[b, a] = 1.0
-                M = np.zeros_like(G)
-                M[o:o + c.q, o:o + c.q] = np.kron(np.eye(c.nl), Ek)
-                dG[k] = M
         PZ = eng.apply_vinv(E, Z) - E['W'] @ (E['Phi'] @ (E['W'].T @ Z))
         T = Z.T @ PZ
         T = 0.5 * (T + T.T)
         u = G @ (Z.T @ e)
-        C = G - G @ T @ G
-        pev = np.maximum(np.diag(C), 0.0)
-        # d diag(C) / d theta_k = diag(dG_k - dG_k T G - G T dG_k + G Z'P V_k P Z G)
+        TG = T @ G
+        C = G - G @ TG
         f = self.free
         B = PZ @ G                               # P Z G
-        dd = {}
-        for k in f:
-            VB = eng.vk_times(E, k, B)
-            term = np.einsum('ij,ij->j', B, VB)
-            if k in dG:
-                D = dG[k]
-                term = term + np.diag(D) - 2 * np.einsum('ij,ji->i', D, T @ G)
-            dd[k] = term
-        W = self.Wcov
-        df = np.full(len(u), np.inf)
-        if f:
-            Dm = np.array([dd[k] for k in f])            # |f| x q
-            var = np.einsum('ki,kl,li->i', Dm, W[np.ix_(f, f)], Dm)
-            with np.errstate(divide='ignore', invalid='ignore'):
-                df = np.where(var > 0, 2 * pev ** 2 / var, np.inf)
+        at = [off[j] + np.arange(c.q).reshape(c.nl, c.c) for j, c in enumerate(comps)]          # the places of each level's coefficients
+        S = [getattr(eng, 'turns', {}).get(j, np.eye(c.c)) for j, c in enumerate(comps)]        # the model's coefficients from the engine's own
+        own = lambda M, i: M[i[:, :, None], i[:, None, :]]                # noqa: E731  (each level's block)
+        turned = lambda M, s: np.einsum('ai,lij,aj->la', s, M, s)         # noqa: E731  (and its diagonal, for the model's)
+        # d C / d theta_k = dG_k - dG_k T G - G T dG_k + G Z'P V_k P Z G
+        grads = [np.zeros((len(f), c.nl, c.c)) for c in comps]
+        for m, k in enumerate(f):
+            Vk = eng.vk_times(E, k, B)
+            for j, c in enumerate(comps):
+                D = np.einsum('ila,ilb->lab', B[:, at[j]], Vk[:, at[j]])
+                if k in c.pidx:
+                    a, b = _vech(c.c)[c.pidx.index(k)]
+                    Ek = np.zeros((c.c, c.c))
+                    Ek[a, b] = Ek[b, a] = 1.0
+                    cross = np.einsum('ab,lbd->lad', Ek, own(TG, at[j]))
+                    D = D + Ek - cross - cross.transpose(0, 2, 1)
+                grads[j][m] = turned(D, S[j])
         for j, c in enumerate(comps):
-            o = off[j]
-            out.append({'comp': c, 'u': u[o:o + c.q].reshape(c.nl, c.c), 'pev': pev[o:o + c.q].reshape(c.nl, c.c),
-                        'df': df[o:o + c.q].reshape(c.nl, c.c)})
+            pev = np.maximum(turned(own(C, at[j]), S[j]), 0.0)
+            df = np.full((c.nl, c.c), np.inf)
+            if f:
+                var = np.einsum('kla,kh,hla->la', grads[j], W[np.ix_(f, f)], grads[j])
+                with np.errstate(divide='ignore', invalid='ignore'):
+                    df = np.where(var > 0, 2 * pev ** 2 / var, np.inf)
+            out.append({'comp': named[j], 'u': u[at[j]] @ S[j].T, 'pev': pev, 'df': df})
         self._blups = out
         self._Zu = Z @ u
         return out
@@ -1932,8 +2168,6 @@ def _repeated_part(d, tid, opts, n, winv, k0, glmm=None):
         coords = np.column_stack([_along(d, c, units) for c in rep])
         _check_once(sub, [tuple(r) for r in coords.tolist()], label, kind == 'sp')
         pars = _RStruct.params(kind, sptype=opts['sptype'])
-        if opts['sptype'] == 'pow':
-            pars[0].gap = _usual_distance(coords) / 3
         rs = _RStruct(kind, n, range(k0, k0 + len(pars)), sub=sub, coords=coords, sptype=opts['sptype'], winv=winv, rep_name=','.join(rep))
         desc.update(coords=coords, sub=sub, sub_labels=sub_labels, apart=units, units={c: _APART[u] for c, u in units.items()})
         return rs, pars, desc, notes
@@ -1941,27 +2175,25 @@ def _repeated_part(d, tid, opts, n, winv, k0, glmm=None):
         raise ValueError(f'the {label} structure takes one Repeated column')
     rname = rep[0]
     lev, names, raw = _levels_of_column(d, tid, rname)
-    t, units = None, {}
+    t, units, serial = None, {}, None
     if kind in ('ar1', 'arh'):
         a = d.alias[rname]
         units = _apart_units(d, rep, sub)
         t = _along(d, rname, units) if a not in d.categorical else lev.astype(float)
         if a in d.categorical:
             notes.append(f'{rname} is categorical: AR(1) takes its levels as equally spaced times (1, 2, 3, ...).')
+        serial = _serial(t, sub)
     if kind in _ONE_PER or kind in _R_UNEQ:
         if kind in _ONE_PER:
             _check_once(sub, lev.tolist(), label, True)
     J = len(names)
     if J < 2 and kind not in ('uneqvar', 'ar1'):
         raise ValueError(f'{rname} has one value: the {label} structure needs two or more')
-    pars = _RStruct.params(kind, J=J, lev_names=names, rep_name=rname)
-    whole = kind in ('ar1', 'arh') and t is not None and np.allclose(t, np.round(t))
+    pars = _RStruct.params(kind, J=J, lev_names=names, rep_name=rname, by_range=bool(serial and serial['by_range']))
     for p in pars:
-        if kind in ('ar1', 'arh') and p.kind == 'corr':
-            if not whole:
-                p.tr = 'logit'      # rho ** d for a fractional d: rho between 0 and 1
-            p.gap = models.usual_gap(t, sub) or 1.0
-    rs = _RStruct(kind, n, range(k0, k0 + len(pars)), sub=sub, lev=lev, lev_names=names, t=t, winv=winv, rep_name=rname)
+        if serial and p.kind == 'corr':
+            p.gap = serial['least']
+    rs = _RStruct(kind, n, range(k0, k0 + len(pars)), sub=sub, lev=lev, lev_names=names, t=t, winv=winv, rep_name=rname, serial=serial)
     desc.update(levels=names, raw=raw, lev=lev, sub=sub, sub_labels=sub_labels, t=t, apart=units, units={c: _APART[u] for c, u in units.items()})
     return rs, pars, desc, notes
 
@@ -1979,21 +2211,25 @@ def _check_once(sub, keys, label, strict):
 def _start(eng, pars, y, X, winv):
     """Starting values: the residual variance of least squares for the
     variances, a quarter of it for each variance component (scaled by its
-    column for a slope), small correlations (AR(1)'s at the usual gap), a
-    spatial range of a third of the median distance."""
+    column for a slope), small correlations (AR(1)'s at the usual distance), a
+    spatial range of a third of the median distance. (theta, the same in the
+    engine's own coordinates, own())."""
     n, p = X.shape
-    b = np.linalg.lstsq(X, y, rcond=None)[0]
+    b, rank = models.lstsq(X, y)
     r = y - X @ b
-    s2 = float(np.sum(r * r / winv) / max(n - np.linalg.matrix_rank(X), 1))
+    s2 = float(np.sum(r * r / winv) / max(n - rank, 1))
     s2 = s2 if s2 > 0 else 1.0
-    th = np.zeros(len(pars))
+    th, own = np.zeros(len(pars)), {}
     for c in eng.comps:
         # correlated coefficients: uncorrelated where each column is without its part on those before it
         C = models.own_parts(c.vals)
         ms = np.mean((c.vals @ C) ** 2, axis=0)
-        S = (C * (0.25 * s2 / np.where(ms > 0, ms, 1.0))) @ C.T
+        D = 0.25 * s2 / np.where(ms > 0, ms, 1.0)
+        S = (C * D) @ C.T
         for k, (i, j) in zip(c.pidx, _vech(c.c)):
             th[k] = S[i, j]
+            if c.c > 1:
+                own[k] = D[i] if i == j else 0.0
     rs = eng.rs
     kind = rs.kind
     for k in rs.pidx:
@@ -2001,81 +2237,171 @@ def _start(eng, pars, y, X, winv):
         if pk.kind == 'var':
             th[k] = s2 * (0.75 if eng.comps else 1.0)
         elif pk.kind == 'corr':
-            th[k] = _by_unit(0.3, pk.gap) if kind in ('ar1', 'arh', 'ante', 'antevar') else 0.1
+            th[k] = _by_unit(0.3, rs.serial['usual']) if rs.serial else 0.3 if kind in ('ante', 'antevar') else 0.1
         elif pk.kind == 'cov':
             th[k] = 0.0 if kind == 'un' else 0.1 * s2
         elif pk.kind == 'range':
-            med = _usual_distance(rs.coords)
-            th[k] = math.exp(-3 / med) if rs.sptype == 'pow' else med if rs.sptype == 'sph' else med / 3
+            th[k] = _usual_range(rs)
         elif pk.kind == 'nugget':
             th[k] = 0.1
     if kind == 'un':
         for kk, (i, j) in zip(rs.pidx, _vech(rs.J)):
             th[kk] = s2 if i == j else 0.0
-    return th
+    at = th.copy()
+    for k, v in own.items():
+        at[k] = v
+    return th, at
 
 
-def _search(eng, theta0, tr, **kw):
-    """_optimize in the engine's own coordinates (own()): its result, theta and
-    the history's in the model's, the evaluation in the engine's own."""
-    own, B, Bi = eng.own()
+def _usual_range(rs):
+    """A range to begin with: a correlation of 0.3 at the usual distance of two
+    times next to one another, a third of the median distance of two places."""
+    if rs.serial:
+        return -rs.serial['usual'] / math.log(0.3)
+    return _usual_distance(rs.coords) / (1 if rs.sptype == 'sph' else 3)
+
+
+def _search(eng, at0, tr, **kw):
+    """_optimize in the engine's own coordinates (own()), in which at0 is too:
+    its result, theta and the history's in the model's, the evaluation (and
+    its theta) in the engine's own."""
+    own, B, _Bi = eng.own()
     if B is None:
-        return _optimize(eng, theta0, tr, **kw)
-    th, E, conv, it, hist = _optimize(own, Bi @ np.asarray(theta0, dtype=float), tr, **kw)
+        return _optimize(eng, at0, tr, **kw)
+    th, E, conv, it, hist = _optimize(own, at0, tr, **kw)
     return B @ th, E, conv, it, [(i, v, B @ t) for i, v, t in hist]
 
 
-def _fit(eng, pars, theta0, fixed=()):
-    """REML from theta0 (and from a second start when the first stalls)."""
-    groups = [(c.c, c.pidx) for c in eng.comps if c.c > 1]
-    if eng.rs.kind == 'un':
-        groups.append((eng.rs.J, eng.rs.pidx))
-    tr = _Trans(pars, groups)
-    best = None
+def _at(res):
+    """A fit's covariance parameters, and the same in its engine's own
+    coordinates (own()): between those of a slope over dates or years, all far
+    from zero, the terms cancel, and the first alone do not give the second."""
+    return res.theta, np.array(res.at[1]['theta'], dtype=float)
+
+
+def _range_only(eng):
+    """The parameters that a structure by a range loses when no rows at
+    different places (or times) are correlated: the range, and the nugget
+    beside a residual variance, of which it is then a part, unless two rows
+    are at one place."""
+    rs = eng.rs
+    if rs.kind != 'spn':
+        return [rs.range_at] if rs.by_range else []
+    kinds = [eng.pars[k].kind for k in rs.pidx]
+    twice = any(int(np.sum(g['same'] & (g['dist'] <= 0))) > g['same'].shape[0] * g['same'].shape[1] for g in eng.gr)
+    return [k for k, kind in zip(rs.pidx, kinds) if kind == 'range' or (kind == 'nugget' and 'var' in kinds and not twice)]
+
+
+def _nearest(eng, theta):
+    """(The smallest distance between rows of a structure by a range at different
+    places, None without such rows; the size of the correlation of rows that
+    far apart, the nugget apart.)"""
+    rs = eng.rs
+    if not hasattr(rs, 'near'):
+        near = [g['dist'][g['same'] & (g['dist'] > 0)] for g in eng.gr]
+        rs.near = min((float(d.min()) for d in near if d.size), default=None)
+    return rs.near, 0.0 if rs.near is None else abs(float(rs._spatial(np.array([rs.near]), float(theta[rs.range_at]), False)[0][0]))
+
+
+def _uncorrelated(eng, theta):
+    """Those that it does not have at theta, where its range is so short that no
+    rows at different places are correlated: any shorter one is the same model."""
+    return _range_only(eng) if eng.rs.by_range and _nearest(eng, theta)[1] <= 1e-9 else []
+
+
+def _without_range(eng, theta):
+    """theta of the model without such a correlation nearest to it: a range
+    that short, the nugget (where it is a part of the residual) in the
+    residual."""
+    rs, out = eng.rs, np.array(theta, dtype=float)
+    out[rs.range_at] = (_nearest(eng, theta)[0] or 1.0) / 25
+    for k in _range_only(eng)[1:]:
+        out[rs.pidx[-1]] *= 1 + out[k]
+        out[k] = 0.0
+    return out
+
+
+def _starts(eng, start):
+    """Where the searches of a fit begin: at start, (theta, the same in the
+    engine's own coordinates); with other scales of the random effects; and,
+    as the likelihood of a range can have several maxima, at other ranges, for
+    AR(1) on the other side of no correlation too. A start without any
+    correlation, where the likelihood has no slope, gets the usual range.
+    [(theta, own, whether to end where it converges)]"""
+    rs = eng.rs
+    theta0, at0 = (np.array(t, dtype=float) for t in start)
+    if rs.by_range and _nearest(eng, theta0)[1] < 1e-6:
+        theta0[rs.range_at] = at0[rs.range_at] = _usual_range(rs)
+    if rs.kind == 'spn' and theta0[rs.pidx[1]] <= 0:
+        theta0[rs.pidx[1]] = at0[rs.pidx[1]] = 0.1
     starts = []
-    for scale in (1.0, 0.1, 3.0):
-        t0 = np.array(theta0, dtype=float)
+    for scale in (1.0, 0.1, 3.0, 0.0):
+        t0, a0 = theta0.copy(), at0.copy()
         if scale != 1.0:
             for c in eng.comps:
                 for k in c.pidx:
                     t0[k] *= scale
-        starts.append((t0, True))
-    rs = eng.rs
-    if rs.kind in ('sp', 'spn'):
-        # the spatial likelihood can have several maxima: more starts, the best kept
-        base = np.array(theta0, dtype=float)
-        kr_ = rs.pidx[0]
+                    a0[k] *= scale
+        starts.append((t0, a0, True))
+    if rs.by_range:
         alts = [(0.5, 0.01), (2.0, 0.1), (1.0, 0.01), (0.25, 0.1)] if eng.n <= 400 else [(0.5, 0.01)] if eng.n <= 1000 else []
+        if rs.both:
+            alts += [(-1.0, 0.0)] + [(-0.25, 0.0)] * (eng.n <= 400)
         for fr, nug in alts:
-            t0 = base.copy()
-            t0[kr_] = t0[kr_] ** (1 / fr) if rs.sptype == 'pow' else t0[kr_] * fr
-            if rs.kind == 'spn':
-                t0[rs.pidx[1]] = nug
-            starts.insert(1, (t0, False))
+            t0, a0 = theta0.copy(), at0.copy()
+            for t in (t0, a0):
+                t[rs.range_at] *= fr
+                if rs.kind == 'spn':
+                    t[rs.pidx[1]] = nug
+            starts.insert(1, (t0, a0, False))
+    return starts
+
+
+def _fit(eng, pars, start, fixed=()):
+    """REML from start, (theta, the same in the engine's own coordinates), from
+    a second when the first stalls, and from no random effects at all where V
+    is not positive definite at any of these (a generalized model's last
+    estimates, with the weights they give): _starts."""
+    tr = _Trans.of(eng, pars)
+    best = None
+    starts = _starts(eng, start)
+    rs = eng.rs
     # the same start twice (no G-side component for the scales to change) is fitted once
     uniq = []
-    for t0, stop in starts:
-        if not any(np.array_equal(t0, u) for u, _s in uniq):
-            uniq.append((t0, stop))
+    for t0, a0, stop in starts:
+        if not any(np.array_equal(a0, u) for _t, u, _s in uniq):
+            uniq.append((t0, a0, stop))
     starts = uniq
     prog = _Progress(_ptag('reml'), 250)
-    for t0, stop in starts:
-        th, E, conv, it, hist = _search(eng, t0, tr, fixed=fixed, progress=prog)
+    for t0, a0, stop in starts:
+        if best is not None and eng.comps and not any(np.any(t0[c.pidx]) for c in eng.comps):
+            continue
+        th, E, conv, it, hist = _search(eng, a0, tr, fixed=fixed, progress=prog)
         if E is None:
             continue
         if best is None or E['ll'] > best[1]['ll'] + 1e-9:
-            best = (th, E, conv, it, hist, t0)
-        if conv and stop and rs.kind not in ('sp', 'spn'):
+            best = (th, E, conv, it, hist, (t0, a0))
+        if conv and stop and not rs.by_range and not any(_singular(c.sigma(E['theta'])) for c in eng.comps if c.c > 1):       # (the edge can have several maxima)
             break
     if best is None:
         raise ValueError('the REML fit found no covariance parameters that give a positive definite V: try another structure, '
                          'or bounded variance components')
+    if rs.by_range and not fixed:
+        # no such correlation is an edge of the model, which the search only comes near to: by a range that goes to 0, or by a
+        # nugget that grows without end, in parameters that mean nothing there. Where that says as much it is fitted as what it is
+        at = best[1]['theta']
+        nugget = [at[k] for k in rs.pidx if pars[k].kind == 'nugget']
+        if not best[2] or _nearest(eng, at)[1] / (1 + sum(nugget)) < 0.05:
+            th, E, conv, it, hist = _search(eng, _without_range(eng, at), tr, fixed=_range_only(eng), progress=prog)
+            if E is not None and conv and E['ll'] >= best[1]['ll'] - 1e-7:
+                best = (th, E, conv, best[3] + it, best[4] + [(best[3] + i, v, t) for i, v, t in hist[1:]], best[5])
     th, E1, conv, it, hist, t0 = best
-    bnd = [k for k, p in enumerate(pars) if (p.tr == 'nonneg' and th[k] <= 0) or k in set(fixed)]
+    bnd = [k for k, p in enumerate(pars) if ((p.tr == 'nonneg' or p.kind == 'nugget') and th[k] <= 0) or k in set(fixed) | set(_uncorrelated(eng, th))]
     E = E1 if eng.own()[1] is None else eng.evaluate(th, 2)
+    if E is not None and E is not E1:
+        E.update({k: E1[k] for k in ('ll', 'logdet', 'ldx', 'rVr', 'beta', 'Phi', 'e', 'r', 'W', 'Ag', 'Fg')})      # (V is the same, to more digits)
     res = _Result(eng, th, E1 if E is None else E, conv, it, hist, bnd, E1)
-    res.start = np.asarray(t0, dtype=float)
-    res.starts = len(starts)
+    res.start = t0          # (theta, the same in the engine's own coordinates)
     return res
 
 
@@ -2114,6 +2440,28 @@ _LINKS = {
     'cloglog': (lambda m: np.log(-np.log(1 - m)), lambda e: 1 - np.exp(-np.exp(e)), lambda m: -1 / ((1 - m) * np.log(1 - m))),
     'log': (np.log, np.exp, lambda m: 1 / m),
 }
+# the slope of each link's inverse, of the linear predictor: right also where a mean is all but 0 or 1
+_SLOPES = {
+    'logit': lambda e: np.exp(-np.abs(e)) / (1 + np.exp(-np.abs(e))) ** 2,
+    'probit': stats.norm.pdf,
+    'cloglog': lambda e: np.exp(e - np.exp(e)),
+    'log': np.exp,
+}
+
+
+def _dependent(d, centred):
+    """What to say of fixed effects that are linearly dependent; centred: the
+    formula in which the random effects' columns are centred as any other.
+    The powers of one far from zero beside its spread (seconds since 1970)
+    differ in the digits a number does not have."""
+    import patsy
+    if d.nocenter:
+        Xc = np.asarray(patsy.dmatrix(centred, d.df), dtype=float)
+        if models.rank(Xc) == Xc.shape[1]:
+            far = [c for c, a in d.alias.items() if a in d.nocenter]
+            return (f'{" and ".join(far)} {"lie" if len(far) > 1 else "lies"} too far from zero beside {"their" if len(far) > 1 else "its"} spread for the powers and products '
+                    'of a column that is in a random effect too, which is not centred: use a column with the mean subtracted')
+    return 'the fixed effects are linearly dependent (some are aliased in these rows): take one of them out'
 
 
 def _mixed_model(tid, rows, spec):
@@ -2135,6 +2483,7 @@ def _mixed_model(tid, rows, spec):
                 y_as_category=bool(g), center=spec.get('center', True))
     if not g and isinstance(d.df[d.y_alias].dtype, pd.CategoricalDtype):
         raise ValueError(f'{ys[0]} is categorical: the mixed model needs a continuous Y (a Generalized Linear Model with a random effect takes a binomial one)')
+    centred = d.rhs
     d.nocenter = _nocenter(d, [c for e in rand for c in e['cols']])
     import patsy
     Xf = patsy.dmatrix(d.rhs, d.df, return_type='dataframe')
@@ -2177,9 +2526,8 @@ def _mixed_model(tid, rows, spec):
             setattr(rs, att, getattr(rs, att)[rep])
     if spec['freq'] and rs.kind in _ONE_PER and np.any(fi > 1):
         raise ValueError(f'a Freq above 1 repeats a row within its subject, which the {rdesc.get("label", "")} structure does not allow')
-    rank = int(np.linalg.matrix_rank(X))
-    if rank < X.shape[1]:
-        raise ValueError('the fixed effects are linearly dependent (some are aliased in these rows): take one of them out')
+    if models.rank(X) < X.shape[1]:
+        raise ValueError(_dependent(d, centred))
     m = _Mixed()
     m.__dict__.update({'kind': 'mixed', 'd': d, 'di': di, 'X0': X0, 'X': X, 'fe_names': fe_names, 'coder': Coder(d, di), 'rep': rep,
                        'keep': keep, 'w0': w0, 'f0': f0, 'comps': comps, 'ginfo': ginfo, 'pars': pars, 'rs': rs, 'rdesc': rdesc,
@@ -2228,7 +2576,7 @@ def _fit_glmm(m, ev, nt):
         if theta is None:
             theta = _start(eng, pars, ystar, X, rs.winv)
         res = _fit(eng, pars, theta)
-        theta = res.theta
+        theta = _at(res)
         eta_new = X @ res.beta + res.zu()
         lo, hi = (1e-10, 1 - 1e-10) if g['dist'] == 'binomial' else (1e-10, np.inf)
         mu = np.clip(inv(eta_new), lo, hi)
@@ -2272,9 +2620,10 @@ def _wald_ci(v, se, z):
 
 
 def _se_of(res, k):
+    """The standard error of a covariance parameter, as the reports give it."""
     if k in res.boundary:
         return None
-    s = res.Wcov[k, k]
+    s = res.said_cov[k, k]
     return float(math.sqrt(s)) if s > 0 else None
 
 
@@ -2363,15 +2712,15 @@ def _repeated_rows(m, alpha):
         return rows
     for k in m.rs.pidx:
         p = m.pars[k]
-        v = float(res.theta[k])
+        v = float(res.said[k])
         se = _se_of(res, k)
         if p.kind == 'var':
             lo, hi = _satt_ci(v, se, alpha)
         else:
             lo, hi = _wald_ci(v, se, z)
-            if p.kind == 'corr' and lo is not None:
+            if (p.kind == 'corr' or p.power) and lo is not None:
                 lo, hi = max(lo, -1.0), min(hi, 1.0)
-            if p.kind in ('range', 'nugget') and lo is not None:
+            if (p.kind in ('range', 'nugget') and not (p.power and m.rs.both)) and lo is not None:
                 lo = max(lo, 0.0)
         rows.append({'param': p.label, 'subject': ','.join(m.rdesc.get('subject') or []) or None, 'estimate': v, 'se': se, 'lower': lo, 'upper': hi})
     return rows
@@ -2388,7 +2737,7 @@ def _rmatrix(m):
     lev = np.arange(J)
     fake = _RStruct(rs.kind, J, rs.pidx, sub=np.zeros(J, dtype=np.int64), lev=lev, lev_names=rs.lev_names,
                     t=np.array(sorted(set(rs.t.tolist())))[:J] if rs.t is not None and len(set(rs.t.tolist())) == J else lev.astype(float),
-                    winv=np.ones(J))
+                    winv=np.ones(J), serial=rs.serial)
     R, _ = fake.block(m.res.theta, fake.prepare(np.arange(J)[None, :]))
     R = R[0]
     sd = np.sqrt(np.maximum(np.diag(R), 1e-300))
@@ -2398,13 +2747,12 @@ def _rmatrix(m):
 def _fixed_rows(m, alpha, method):
     res = m.res
     b = res.beta
-    C = res.cov(method)
     p = len(b)
     rows = []
     for j in m.order:
         L = m.T[j].copy() if m.T is not None else np.eye(p)[j]
         est = float(L @ b)
-        se = float(math.sqrt(max(L @ C @ L, 0.0)))
+        se = float(math.sqrt(max(res.var(L, method)[0, 0], 0.0)))
         _lam, df = res.ddf(L[None, :], method)
         t = est / se if se > 0 else float('nan')
         tc = float(stats.t.ppf(1 - alpha / 2, df)) if np.isfinite(df) and df > 0 else float(stats.norm.ppf(1 - alpha / 2))
@@ -2425,9 +2773,8 @@ def _effect_L(m, e):
 def _cov_fixed(m, method):
     """The covariance of the report's fixed-effect parameters (the
     intercept at 0 where a main effect was centred), in the report's order."""
-    C = m.res.cov(method)
     T = m.T if m.T is not None else np.eye(len(m.fe_names))
-    CJ = T @ C @ T.T
+    CJ = m.res.var(T, method)
     return CJ[np.ix_(m.order, m.order)]
 
 
@@ -2481,6 +2828,21 @@ def _zu_rows(m, idx=None):
     return out
 
 
+def _at_edge(m):
+    """Whether V, the covariance of the rows, is all but singular at the fit:
+    its smallest eigenvalue (from the largest of V^-1, by a few steps of the
+    power method) below a millionth of the residual variance where a variance
+    component is below zero, and where a correlation within the subjects is
+    all but 1, below what the arithmetic still gives a few digits at."""
+    least = 1e6 if m.rs.kind == 'un' or any(p.tr == 'free' and v < 0 for p, v in zip(m.pars, m.res.theta)) else 1e7 if m.rs.kind in _R_UNEQ else 1e10
+    own, E = m.res.at[:2]
+    var = [float(m.res.theta[k]) for k, p in enumerate(m.pars) if p.side == 'R' and p.kind == 'var'] or [float(np.median(m.rs.winv))]
+    B = np.random.default_rng(1).standard_normal((m.eng.n, 3))
+    for _ in range(4):
+        B = own.apply_vinv(E, B / np.linalg.norm(B, axis=0))
+    return float(np.max(np.linalg.norm(B, axis=0))) * max(var) > least
+
+
 def _notes(m, method):
     res = m.res
     out = list(m.notes)
@@ -2494,10 +2856,46 @@ def _notes(m, method):
     if bnd:
         out.append(f'{", ".join(bnd)}: the estimate is on the boundary, 0 (Unbounded Variance Components is off). The standard errors, '
                    'intervals and degrees of freedom treat it as a known zero; with the option on, its REML estimate may be below zero.')
+    lost = [m.pars[k] for k in _uncorrelated(m.eng, res.theta)]
+    apart = ('times', 'time') if m.rs.serial else ('places', 'distance')
+    if lost and lost[0].power:
+        out.append(f'{lost[0].label}: the estimate is 0{", the least it can be" if not m.rs.both else ""}: the data show no correlation of rows at different {apart[0]} beside the rest of the model. The '
+                   'standard errors, intervals and degrees of freedom treat it as known' + (', and the nugget is a part of the residual.' if len(lost) > 1 else '.'))
+    elif lost:
+        out.append(f'{lost[0].label}: the range is so short that rows at different places are not correlated, which any shorter one says as well: '
+                   'the data show no spatial correlation beside the rest of the model. It is no parameter then and has no standard error'
+                   + (', nor has the nugget, which is a part of the residual.' if len(lost) > 1 else '.'))
+    elif any(p.kind == 'nugget' and v <= 0 for p, v in zip(m.pars, res.theta)):
+        out.append('Nugget: the estimate is 0, the least it can be: rows at one place would not differ. The standard errors, intervals and degrees of '
+                   'freedom treat it as a known zero.')
+    if m.rs.by_range and not lost and m.pars[m.rs.range_at].power and abs(res.said[m.rs.range_at]) < 1e-6:
+        out.append(f'{m.pars[m.rs.range_at].label}: the correlation of rows one unit of {" and ".join(m.rdesc["repeated"])} apart is all but 0: it falls to 1/e (0.368) over a {apart[1]} of '
+                   f'{abs(res.theta[m.rs.range_at]):.4g}. In a smaller unit the estimate says more; the rest of the report is the same in any.')
     neg = [m.pars[k].label for k in range(len(m.pars)) if m.pars[k].tr == 'free' and m.res.theta[k] < 0]
     if neg:
         out.append(f'{", ".join(neg)}: the estimate is negative. With Unbounded Variance Components (JMP\'s default) a variance component may '
                    'be below zero as long as the covariance of the rows stays positive definite: a negative covariance within its levels.')
+    for i in res.singular:
+        c = m.comps[i]
+        out.append(f'{m.ginfo[i]["label"]}: the covariance matrix of the coefficients {", ".join(m.pars[k].label[4:-1] for k, (a, b) in zip(c.pidx, _vech(c.c)) if a == b)} is singular at the estimates: '
+                   + ('they are perfectly correlated, or one of them does not vary.' if np.any(res.theta[c.pidx]) else 'all of it is 0, so that they do not vary at all.') +
+                   ' The standard errors, intervals and degrees of freedom treat that as known. '
+                   'The data hold too little on so many covariance parameters: a model with fewer (without the slopes, or with one variance component for each) may do as well.')
+    if _at_edge(m):
+        out.append('The likelihood is highest at the very edge of where the covariance of the rows is positive definite: it is all but singular at '
+                   'these estimates. The standard errors, tests and degrees of freedom mean little there: turn Unbounded Variance Components off.' if neg else
+                   'The covariance of the rows is all but singular at these estimates: the correlations within a subject are all but 1. The standard '
+                   'errors, tests and degrees of freedom hold few digits there, if any: try another structure.')
+    own = {tuple(inf['cats']) for c, inf in zip(m.comps, m.ginfo) if c.coefs == ['Intercept']}
+    for c, inf in zip(m.comps, m.ginfo):
+        if c.c == 1 and c.coefs != ['Intercept'] and tuple(inf['cats']) in own:
+            v = c.vals[:, 0]
+            far = abs(float(v.mean())) / float(v.std()) if np.ptp(v) > 0 else 0.0
+            if far > 10:
+                what = c.coefs[0]
+                out.append(f'{inf["label"]}: these slopes have no covariance with the intercepts of the same levels, and what such a model says depends on where {what} '
+                           f'is zero, here {far:.0f} times its spread from its mean. Nest them as random coefficients (Attributes > Nest Random Coefficients), '
+                           f'or use a column with the mean subtracted.')
     if not res.converged:
         sc = _score_test(m)
         out.append(f'The REML fit did not converge (the relative gradient did not reach 1e-10). Convergence score test: '
@@ -2512,14 +2910,12 @@ def _score_test(m):
     """JMP's convergence score test: g' I^-1 g at the final iterate, the
     observed information, chi-square with as many DF as unbounded
     parameters."""
-    res = m.res
-    f = res.free
+    f = m.res.free
     if not f:
         return {'stat': 0.0, 'df': 0, 'p': 1.0}
-    E = res.E if res.E is not None and np.array_equal(res.E['theta'], res.theta) else m.eng.evaluate(res.theta, 1)
-    m.eng.derive(E, 1)
-    g = E['score'][f]
-    H = res.H[np.ix_(f, f)]
+    eng, E, _W, H = m.res.at
+    eng.derive(E, 1)
+    g, H = E['score'][f], H[np.ix_(f, f)]
     try:
         s = float(g @ np.linalg.solve(H, g))
     except np.linalg.LinAlgError:
@@ -2545,11 +2941,17 @@ def mixed(table, y, effects=(), rows=None, weight=None, freq=None, no_intercept=
         _TAG = old
 
 
+def _said(m, theta):
+    """Covariance parameters as the reports give them (_Par.said; the power
+    of a correlation that is not there: 0)."""
+    lost = _uncorrelated(m.eng, theta)
+    return [0.0 if p.power and k in lost else p.said(v) for k, (p, v) in enumerate(zip(m.pars, theta))]
+
+
 def _spatial_infinite(m):
     """A spatial range beyond the data: the fitted correlation at the
     largest distance within a block still 0.98 or more (the range some fifty
-    times the largest distance, or a power correlation's rho that near 1),
-    where the semivariogram rises in a straight line (or a parabola, the
+    times the largest distance), where the semivariogram rises in a straight line (or a parabola, the
     Gaussian's) over every distance there is. The maximum is then at an
     infinite range with an infinite sill: their ratio is what the data
     determine, not either. None, or {range, dmax, corr, parameter}."""
@@ -2564,10 +2966,9 @@ def _spatial_infinite(m):
             dmax = max(dmax, float(np.max(np.where(g['same'], dist, 0.0))))
     if dmax <= 0:
         return None
-    k = rs.pidx[0]
+    k = rs.range_at
     rho = float(m.res.theta[k])
-    F, _dF = rs._spatial(np.array([dmax]), rho, False)
-    corr = float(F[0])
+    corr = float(rs._spatial(np.array([dmax]), rho, False)[0][0])
     if not corr >= 0.98:
         return None
     return {'range': rho, 'dmax': dmax, 'corr': corr, 'parameter': m.pars[k].label, 'sptype': rs.sptype}
@@ -2603,13 +3004,13 @@ def _report(m, alpha, table, rows, table_name):
         'rmatrix': rm,
         'estimates': _fixed_rows(m, alpha, method), 'tests': _test_rows(m, method),
         'blups': preds, 'coefs': coefs,
-        'history': [{'iter': i, 'm2ll': v, 'params': list(th)} for i, v, th in res.hist],
+        'history': [{'iter': i, 'm2ll': v, 'params': _said(m, th)} for i, v, th in res.hist],
         'param_names': [p.label for p in m.pars],
         'factors': _factors(d), 'key': m.key, 'alpha': alpha, 'notes': _notes(m, method),
         'diag': diag, 'score': _score_test(m) if not res.converged else None, 'spatial_inf': _spatial_infinite(m),
         'lsm_effects': [e['label'] for e in d.effects if all(d.alias[c] in d.categorical for c in e['cols'])],
         'covfixed': {'names': [_tlabel(d, m.fe_names[j]) for j in m.order], 'cov': _cov_fixed(m, method)},
-        'covparms': {'names': [p.label for p in m.pars], 'cov': res.Wcov},
+        'covparms': {'names': [p.label for p in m.pars], 'cov': res.said_cov},
         'random_effects': [inf['label'] for inf in m.ginfo],
     }
     out['code'] = _mixed_code(m, table, table_name, rows, alpha)
@@ -2662,10 +3063,14 @@ def _code_R(m):
     if kind in ('sp', 'spn'):
         L.append(f'xy = {_coords_code(rd["repeated"], rd["apart"])}   # the coordinates' + _said_units(rd['apart']))
         L.append('dist = np.sqrt(((xy[:, None, :] - xy[None, :, :]) ** 2).sum(-1))')
-        f = {'pow': 'rho ** dist', 'exp': 'np.exp(-dist / rho)', 'gau': 'np.exp(-(dist / rho) ** 2)',
+        f = {'pow': 'np.exp(-dist / th[0])', 'exp': 'np.exp(-dist / rho)', 'gau': 'np.exp(-(dist / rho) ** 2)',
              'sph': 'np.where(dist < rho, 1 - 1.5 * dist / rho + 0.5 * (dist / rho) ** 3, 0.0)'}[rs.sptype]
-        L.append(f'def R(th):   # spatial {_SP_LABEL[rs.sptype].lower()}: th = [range' + (', nugget' if kind == 'spn' else '') + ', residual]')
-        L.append('    rho = th[0]')
+        rest = (', nugget' if kind == 'spn' else '') + ', residual]'
+        if rs.sptype == 'pow':
+            L.append(f'def R(th):   # spatial power, rho ** dist, by the distance over which it falls to 1/e: th = [-1 / log(rho){rest}')
+        else:
+            L.append(f'def R(th):   # spatial {_SP_LABEL[rs.sptype].lower()}: th = [range{rest}')
+            L.append('    rho = th[0]')
         L.append(f'    F = {f}')
         if kind == 'spn':
             L.append('    F = F + th[1] * np.eye(n)   # the nugget, scaled by the residual')
@@ -2682,7 +3087,8 @@ def _code_R(m):
     if kind in ('ar1', 'arh'):
         unit = rd['apart'].get(rname)
         L.append('tt = ' + ('lev.astype(float)' if a in m.d.categorical else f'd[{J(rname)}].to_numpy(float)' + (f' / {unit}' if unit else '')) + _said_units(rd['apart'], '   #'))
-        L.append('dist = np.abs(tt[:, None] - tt[None, :])')
+        rounded = rs.serial['whole'] and not np.array_equal(rs.t, np.rint(rs.t))
+        L.append('dist = np.rint(np.abs(tt[:, None] - tt[None, :]))   # (whole numbers, but for rounding)' if rounded else 'dist = np.abs(tt[:, None] - tt[None, :])')
     L.append('eye = np.eye(n, dtype=bool)')
     if kind == 'uneqvar':
         L += ['def R(th):   # a variance for each level of the Repeated column', '    return np.diag(th[lev] * winv)']
@@ -2694,7 +3100,8 @@ def _code_R(m):
               '    for t, (i, j) in zip(th, iu): S[i, j] = S[j, i] = t',
               '    return np.where(same, S[lev][:, lev], 0.0) * sw']
         return L
-    corr = {'cs': 'np.where(eye, 1.0, th[k])', 'csh': 'np.where(eye, 1.0, th[k])', 'ar1': 'th[k] ** dist', 'arh': 'th[k] ** dist',
+    ar1 = 'th[k] ** dist' if not rs.by_range else 'np.exp(-dist / th[k])' if not rs.both else 'np.sign(th[k]) ** dist * np.exp(-dist / abs(th[k]))'
+    corr = {'cs': 'np.where(eye, 1.0, th[k])', 'csh': 'np.where(eye, 1.0, th[k])', 'ar1': ar1, 'arh': ar1,
             'toep': 'np.where(eye | (lag == 0), 1.0, np.r_[1.0, th[k:k + J - 1]][lag])',
             'toeph': 'np.where(eye | (lag == 0), 1.0, np.r_[1.0, th[k:k + J - 1]][lag])',
             'ante': 'ante(th[k:k + J - 1])', 'antevar': 'ante(th[k:k + J - 1])'}[kind]
@@ -2705,26 +3112,91 @@ def _code_R(m):
               'def ante(r):   # the product of the adjacent correlations between the two levels',
               '    c = np.r_[1.0, np.cumprod(r)]',
               '    return np.where(lo == hi, 1.0, c[hi] / np.where(c[lo] == 0, 1e-300, c[lo]))']
+    if rs.by_range:
+        L.append('# rho ** dist by the distance r over which it falls to 1/e, rho = ' + ('exp(-1 / r), or below 0 -exp(1 / r)' if rs.both else 'exp(-1 / r)'))
+    what = 'r' if rs.by_range else 'the correlations'
     if uneq:
-        L += [f'def R(th):   # {_R_LABEL[kind]}: th = [a variance for each level, the correlations]',
+        L += [f'def R(th):   # {_R_LABEL[kind]}: th = [a variance for each level, {what}]',
               '    k = J',
               '    s = np.sqrt(np.maximum(th[:J], 0))[lev]',
               f'    C = {corr}',
               '    return np.where(same, C, 0.0) * np.outer(s, s) * sw']
     else:
-        L += [f'def R(th):   # {_R_LABEL[kind]}: th = [the correlations, the variance]',
+        L += [f'def R(th):   # {_R_LABEL[kind]}: th = [{what}, the variance]',
               '    k = 0',
               f'    C = {corr}',
               '    return th[-1] * np.where(same, C, 0.0) * sw']
     return L
 
 
-def _mixed_fit_code(m, table, table_name, rows, imports=(), full=False, alpha=0.05, tables=True):
+_OWN_CODE = [
+    '# columns this far from zero beside their spread are fitted without their parts on the ones before them: the terms of their covariances would cancel',
+    'def own(A):   # U, unit upper triangular: the columns of A U span what those of A do',
+    '    R = np.linalg.qr(np.asarray(A, float), mode="r"); return np.linalg.solve(R, np.diag(np.diag(R)))',
+]
+
+
+def _code_own(m):
+    """Which columns the shown code takes without their parts on those before
+    them (the report's engine always does): whether the fixed effects', and
+    the places of the random effects with several coefficients whose
+    columns' are. Those that lie more than some hundred times their spread
+    from zero (a year, a date): the products go up to the fourth power of
+    it."""
+    if not hasattr(m, 'code_own'):
+        far = lambda A: models.own_units(A, 100, math.inf) is not None       # noqa: E731
+        m.code_own = far(m.X), [i for i, c in enumerate(m.comps) if c.c > 1 and far(c.vals)]
+    return m.code_own
+
+
+def _code_theta(m, both):
+    """Covariance parameters, given as (theta, the same in the engine's own
+    coordinates), as the shown code's are (_code_own)."""
+    th, own = np.array(both[0], dtype=float), {k for i in _code_own(m)[1] for k in m.comps[i].pidx}
+    for k in own:
+        th[k] = both[1][k]
+    return th
+
+
+def _near_estimates(m, th0):
+    """The covariance parameters of a structure by a range to six digits, from
+    where the shown code's search finds the report's maximum of the several
+    that its likelihood can have (three digits are not enough for a range so
+    short that it hardly matters); None for another structure. (th0: the
+    starting values, which give a range on its way to 0 a size.)"""
+    if not m.rs.by_range:
+        return None
+    out = []
+    for v, v0, p in zip(_code_theta(m, _at(m.res)), th0, m.pars):
+        v = float(f'{v:.6g}')
+        out.append(math.copysign(max(abs(v), 1e-12 * abs(float(v0))), v) if p.kind == 'range' else v)
+    return out if _code_starts(m, out) else None
+
+
+def _code_starts(m, th):
+    """Whether V is positive definite at these parameters of the shown code."""
+    full = np.array(th, dtype=float)
+    own, B, _Bi = m.eng.own()
+    mine = {k for i in _code_own(m)[1] for k in m.comps[i].pidx}
+    if B is not None:
+        # (some effects of the code are in the engine's own coordinates, the others in the model's)
+        full = np.array([full[k] if k in mine else 0.0 for k in range(len(full))]) @ B.T + np.array([0.0 if k in mine else full[k] for k in range(len(full))])
+    return m.eng.evaluate(full, 0) is not None
+
+
+def _mixed_fit_code(m, table, table_name, rows, imports=(), full=False, alpha=0.05, tables=True, refit=False):
     """Runnable code that fits the model as the report does: the design, V
     as a function of the covariance parameters, REML by Fisher scoring with
     step halving (V kept positive definite), the fixed effects and the
-    BLUPs. full: also the Kenward-Roger (or Satterthwaite) tables."""
+    BLUPs. full: also the Kenward-Roger (or Satterthwaite) tables. refit: for
+    other responses too (Simulate's), which may have a correlation where this
+    one has none, or none where it has.
+    Where _code_own says so the fit is that of X T (beta, PhiA and ddf are of
+    these columns: a row l of the model's parameters is l @ T for them), and
+    th and Zs are of the random effects' own columns (B @ th: the report's
+    parameters)."""
     d, rs, opts = m.d, m.rs, m.opts
+    own_x, own_z = _code_own(m)
     spec = m.spec
     ycols = list(spec['y'][:2]) if m.glmm and m.glmm['dist'] == 'binomial' and len(spec['y']) > 1 else []
     extra = [c for c in [spec['weight'], spec['freq']] + ycols if c]
@@ -2737,6 +3209,10 @@ def _mixed_fit_code(m, table, table_name, rows, imports=(), full=False, alpha=0.
         L.append('d = d.iloc[rows]; X = np.asarray(Xd, dtype=float)[rows]')
     else:
         L.append('X = np.asarray(Xd, dtype=float)')
+    if own_x or own_z:
+        L += _OWN_CODE
+    if own_x:
+        L.append('T = own(X); X = X @ T   # the fixed effects\' (a row l of the model\'s parameters is l @ T for these)')
     g = m.glmm
     if g:
         if g['dist'] == 'binomial' and len(spec['y']) > 1:
@@ -2752,6 +3228,9 @@ def _mixed_fit_code(m, table, table_name, rows, imports=(), full=False, alpha=0.
         L.append('y = ev / nt')
     else:
         L.append(f'y = d[{J(spec["y"][0])}].to_numpy(float)')
+    yc = 'yc' if m.eng.y0 else 'y'
+    if m.eng.y0:
+        L.append('yc = y - y.mean()   # a response this far from zero beside its spread is fitted without its mean, which the intercept gets back')
     L.append(f'winv = 1 / d[{J(spec["weight"])}].to_numpy(float)   # R = residual variance / weight' if spec['weight'] else 'winv = np.ones(len(y))')
     L += ['n, p = X.shape',
           'def codes(cols):   # each row\'s level of the combination of cols, in the table\'s level order',
@@ -2760,21 +3239,27 @@ def _mixed_fit_code(m, table, table_name, rows, imports=(), full=False, alpha=0.
           'def indicators(k):',
           '    return (k[:, None] == np.arange(k.max() + 1)[None, :]).astype(float)',
           '# the G side: V = sum of th[k] * VG[k] over the random effects\' covariance parameters, plus R',
-          'VG, Zs = [], []']
-    for c, inf in zip(m.comps, m.ginfo):
+          'VG, Zs = [], []' + (', {}   # (Us: a random effect\'s coefficients are U times those of its own columns)' if own_z else '')]
+    if own_z:
+        L[-1] = L[-1].replace('VG, Zs =', 'VG, Zs, Us =')
+    for at, (c, inf) in enumerate(zip(m.comps, m.ginfo)):
         cats = inf['cats']
         L.append(f'Z = indicators(codes({J(cats)}))   # {one_line(inf["label"])}: its levels')
         zs = []
+        far = at in own_z
         for a, cname in enumerate(c.coefs):
             if cname == 'Intercept':
-                zs.append('Z')
+                zs.append('np.ones(n)' if far else 'Z')
             else:
                 nums = cname.split('*')
-                zs.append('Z * ' + ' * '.join(f'd[{J(nm)}].to_numpy(float)[:, None]' + (f' / {d.unit[d.alias[nm]]}' if d.alias[nm] in d.unit else '') for nm in nums))
+                zs.append(('' if far else 'Z * ') + ' * '.join(f'd[{J(nm)}].to_numpy(float)' + ('' if far else '[:, None]') + (f' / {d.unit[d.alias[nm]]}' if d.alias[nm] in d.unit else '') for nm in nums))
         if c.c == 1:
             L.append(f'Zs.append([{zs[0]}]); VG.append(Zs[-1][0] @ Zs[-1][0].T)')
         else:
-            L.append(f'Zs.append([{", ".join(zs)}])   # the coefficients {one_line(", ".join(c.coefs))}: an unstructured covariance per level')
+            if far:
+                L.append(f'z = np.column_stack([{", ".join(zs)}]); Us[{at}] = own(z); Zs.append([Z * v[:, None] for v in (z @ Us[{at}]).T])   # the coefficients {one_line(", ".join(c.coefs))}: an unstructured covariance per level')
+            else:
+                L.append(f'Zs.append([{", ".join(zs)}])   # the coefficients {one_line(", ".join(c.coefs))}: an unstructured covariance per level')
             L.append(f'for i, j in [(i, j) for i in range({c.c}) for j in range(i + 1)]:')
             L.append('    VG.append(Zs[-1][i] @ Zs[-1][j].T + (Zs[-1][j] @ Zs[-1][i].T if i != j else 0))')
     nG = sum(len(c.pidx) for c in m.comps)
@@ -2784,11 +3269,12 @@ def _mixed_fit_code(m, table, table_name, rows, imports=(), full=False, alpha=0.
     L.append(f'nG = {nG}')
     L += ['def V(th):',
           '    return sum((t * D for t, D in zip(th[:nG], VG)), np.zeros((n, n))) + R(th[nG:])',
-          'def dV(th):   # the derivatives of V (the R side numerically)',
+          *_steps_code(m),
+          'def dV(th):   # the derivatives of V (the R side numerically, from four points)',
           '    out = list(VG)',
           '    for k in range(nG, len(th)):',
-          '        h = 1e-6 * (max(abs(th[k]), 0.01 * abs(start[k])) or 1.0); a, b = th.copy(), th.copy(); a[k] += h; b[k] -= h',
-          '        out.append((R(a[nG:]) - R(b[nG:])) / (2 * h))',
+          '        h = steps(th)[k]; at = [R((th + s * h * np.eye(len(th))[k])[nG:]) for s in (-2, -1, 1, 2)]',
+          '        out.append((at[0] - 8 * at[1] + 8 * at[2] - at[3]) / (12 * h))',
           '    return out']
     ok = []
     for k, p in enumerate(m.pars):
@@ -2797,18 +3283,26 @@ def _mixed_fit_code(m, table, table_name, rows, imports=(), full=False, alpha=0.
         elif p.kind == 'var' and p.tr == 'nonneg':
             ok.append(f'th[{k}] >= 0')
         elif p.kind == 'corr':
-            ok.append(f'0 < th[{k}] < 1' if p.tr == 'logit' else f'-1 < th[{k}] < 1')
+            ok.append(f'-1 < th[{k}] < 1')
         elif p.kind == 'range':
-            ok.append(f'0 < th[{k}] < 1' if rs.sptype == 'pow' else f'th[{k}] > 0')
+            ok.append(f'th[{k}] {"!=" if rs.both else ">"} 0')
         elif p.kind == 'nugget':
             ok.append(f'th[{k}] >= 0')
-    for c in m.comps:
-        if c.c > 1:
-            k0 = c.pidx[0]
-            ok.append(f'min(np.linalg.eigvalsh(unvech(th[{k0}:{k0 + len(c.pidx)}], {c.c}))) >= 0')
     if any(c.c > 1 for c in m.comps):
         L += ['def unvech(v, c):', '    S = np.zeros((c, c))', '    for t, (i, j) in zip(v, [(i, j) for i in range(c) for j in range(i + 1)]): S[i, j] = S[j, i] = t',
               '    return S']
+    if own_z:
+        L.append(f'B = np.eye({len(m.pars)})   # B @ th: the report\'s covariance parameters, S = U S_own U\' for the random effects in columns of their own')
+        for i in own_z:
+            c = m.comps[i]
+            k0, k1 = c.pidx[0], c.pidx[0] + len(c.pidx)
+            L.append(f'B[{k0}:{k1}, {k0}:{k1}] = np.column_stack([(Us[{i}] @ unvech(v, {c.c}) @ Us[{i}].T)[np.tril_indices({c.c})] for v in np.eye({k1 - k0})])')
+    if _power(m):
+        k = rs.range_at
+        rho = '0   # (no correlation)' if k in _uncorrelated(m.eng, m.res.theta) and not refit else f'np.sign(th[{k}]) * np.exp(-1 / abs(th[{k}]))' if rs.both else f'np.exp(-1 / th[{k}])'
+        L += [f'def said(th):   # the report\'s covariance parameters: {one_line(m.pars[k].label)} is rho, the correlation by the unit of distance',
+              f'    out = {"B @ th" if own_z else "th.copy()"}; out[{k}] = {rho}',
+              '    return out']
     L += ['def valid(th):   # the parameters\' own ranges (V positive definite is checked by the Cholesky factor)',
           f'    return {" and ".join(ok) if ok else "True"}',
           'def reml(th):   # -2 REML log-likelihood and what goes with it; None where V is not positive definite',
@@ -2817,29 +3311,38 @@ def _mixed_fit_code(m, table, table_name, rows, imports=(), full=False, alpha=0.
           '    try: Lc = np.linalg.cholesky(V_)',
           '    except np.linalg.LinAlgError: return None',
           '    Q, Rx = np.linalg.qr(np.linalg.solve(Lc, X)); Ri = np.linalg.inv(Rx)   # generalized least squares: V^-1/2 X = Q Rx',
-          '    b = Ri @ (Q.T @ np.linalg.solve(Lc, y)); r = y - X @ b; H_ = np.linalg.solve(Lc.T, Q)',
+          f'    b = Ri @ (Q.T @ np.linalg.solve(Lc, {yc})); r = {yc} - X @ b; H_ = np.linalg.solve(Lc.T, Q)',
           '    Vi = np.linalg.inv(V_); logdet = 2 * np.sum(np.log(np.diag(Lc)))',
           '    val = (n - p) * np.log(2 * np.pi) + logdet + 2 * np.sum(np.log(np.abs(np.diag(Rx)))) + r @ Vi @ r',
           '    return {"m2": val, "Vi": Vi, "C": Ri @ Ri.T, "b": b, "r": r, "P": Vi - H_ @ H_.T, "logdet": logdet}',
           'def score(th, f):',
-          '    Py = f["P"] @ y',
+          '    Py = f["Vi"] @ f["r"]   # P y',
           '    return np.array([-0.5 * np.trace(f["P"] @ D) + 0.5 * Py @ D @ Py for D in dV(th)])']
     # starting values, as the report's (its search kept the start that reached the highest likelihood)
-    th0 = getattr(m.res, 'start', None)
-    if th0 is None:
-        th0 = _start(m.eng, m.pars, m.y, m.X, m.rs.winv)
-    why = ('the start the report kept of the several it tried (the likelihood of a spatial structure can have more than one maximum)'
-           if getattr(m.res, 'starts', 1) > 1 and m.rs.kind in ('sp', 'spn') else
-           'the least squares residual variance, a quarter of it per variance component')
-    L.append(f'th = start = np.array({J([float(v) for v in th0])})   # starting values: {why}')
-    bounded = [k for k, p in enumerate(m.pars) if p.tr == 'nonneg']
-    L.append(f'bounded = {J(bounded)}   # variance components held at or above zero (Unbounded Variance Components off)' if bounded else 'bounded = []   # Unbounded Variance Components: any values that keep V positive definite')
+    th0 = _code_theta(m, getattr(m.res, 'start', None) or _start(m.eng, m.pars, m.y, m.X, m.rs.winv))
+    near = _near_estimates(m, th0)
+    gone = _uncorrelated(m.eng, m.res.theta)
+    lost = 'k in lost(th)' if refit and rs.by_range else 'k in lost' if gone else ''
+    if near is not None:
+        th0 = [v if p.kind == 'range' else v0 for v, v0, p in zip(near, th0, m.pars)]        # (the size of its steps too)
+    L.append(f'th = start = np.array({J([float(v) for v in th0])})   # starting values: the least squares residual variance, a quarter of it per variance component')
+    if near is not None:
+        L.append(f'th = np.array({J(near)})   # the report\'s estimates, to six digits: the likelihood of {"a spatial structure" if not rs.serial else "such a correlation"} can have several maxima, one as high as the next')
+    if lost == 'k in lost(th)':
+        L += [f'def lost(th):   # what is no parameter where no rows at different {"places" if not rs.serial else "times"} are correlated',
+              f'    V_ = R(th[nG:]); return {J(_range_only(m.eng))} if np.max(np.abs(V_[same & (dist > 0)]), initial=0) <= 1e-9 * np.max(np.diag(V_)) else []']
+    elif gone:
+        L.append(f'lost = {J(gone)}   # no {"parameters" if len(gone) > 1 else "parameter"}: with a range this short no rows at different {"places" if not rs.serial else "times"} are correlated, which any shorter one says as well{", and the nugget is a part of the residual" if len(gone) > 1 else ""}')
+    bounded = [k for k, p in enumerate(m.pars) if p.tr == 'nonneg' or p.kind == 'nugget']
+    held = (['variance components' if any(m.pars[k].tr == 'nonneg' for k in bounded) else ''] + ['the nugget' if any(m.pars[k].kind == 'nugget' for k in bounded) else ''])
+    L.append(f'bounded = {J(bounded)}   # held at or above zero: {" and ".join(w for w in held if w)}{" (Unbounded Variance Components off)" if held[0] else ""}' if bounded
+             else 'bounded = []   # Unbounded Variance Components: any values that keep V positive definite')
     if g:
-        L += _scoring_code(call=False)
+        L += _scoring_code(m, lost, call=False)
         L += _glmm_loop_code(g)
     else:
-        L += _scoring_code()
-    L += ['beta, Phi = f["b"], f["C"]', 'print("-2 Residual Log Likelihood", f["m2"])']
+        L += _scoring_code(m, lost)
+    L += [f'beta, Phi = f["b"]{f" + y.mean() * (np.arange(p) == {m.eng.one})" if m.eng.y0 else ""}, f["C"]', 'print("-2 Residual Log Likelihood", f["m2"])']
     # BLUPs
     L += ['# the random effects\' predictions (BLUPs): G Z\'V^-1 (y - X b)', 'e = f["Vi"] @ f["r"]', 'k, blups = 0, []']
     for c in m.comps:
@@ -2849,32 +3352,116 @@ def _mixed_fit_code(m, table, table_name, rows, imports=(), full=False, alpha=0.
             L.append(f'S = unvech(th[k:k + {len(c.pidx)}], {c.c}); Zc = Zs[len(blups)]')
             L.append(f'blups.append(np.column_stack([sum(S[a, b_] * (Zc[b_].T @ e) for b_ in range({c.c})) for a in range({c.c})])); k += {len(c.pidx)}')
     if full:
-        L += _kr_code(m, alpha, tables)
-    fit_line = 'fit = SimpleNamespace(llf=-f["m2"] / 2, params=th, fe_params=beta, blups=blups)   # the fit, as a results object'
+        L += _kr_code(m, alpha, lost, tables)
+    raw = 'blups' if not own_z else '[u @ Us[i].T if i in Us else u for i, u in enumerate(blups)]' if len(own_z) < len(m.comps) else '[u @ Us[i].T for i, u in enumerate(blups)]'
+    fit_line = (f'fit = SimpleNamespace(llf=-f["m2"] / 2, params={_code_said(m)}, fe_params={"T @ beta" if own_x else "beta"}, blups={raw})   # the fit, as a results object'
+                + (', in the report\'s parameters' if own_x or own_z or _power(m) else ''))
     L.insert(1, 'from types import SimpleNamespace')
     L.append(fit_line)
     return L
 
 
-def _scoring_code(call=True):
-    L = ['def fit_reml(th):   # Fisher scoring, each step halved until -2 log L falls (and V stays positive definite)',
-         '    f = reml(th)',
-         '    for it in range(500):',
-         '        D = dV(th); PD = [f["P"] @ Dk for Dk in D]',
-         '        g = score(th, f)',
-         '        I = np.array([[0.5 * np.sum(a * b.T) for b in PD] for a in PD])   # the expected information',
-         '        free = [k for k in range(len(th)) if not (k in bounded and th[k] <= 0 and g[k] <= 0)]',
-         '        step = np.zeros(len(th)); step[free] = np.linalg.solve(I[np.ix_(free, free)], g[free])',
-         '        if g[free] @ step[free] < 1e-14: break   # the relative gradient: converged',
-         '        t = 1.0',
-         '        while t > 1e-10:',
-         '            th2 = th + t * step; th2[bounded] = np.maximum(th2[bounded], 0)',
-         '            f2 = reml(th2)',
-         '            if f2 is not None and f2["m2"] <= f["m2"] + 1e-11 * abs(f["m2"]): break',
-         '            t /= 2',
-         '        if t <= 1e-10: break',
-         '        th, f = th2, f2',
-         '    return th, f']
+def _steps_code(m):
+    """The lines of steps, the shown code's steps for derivatives by differences:
+    _Engine.steps, but for the standard error, which its place of use adds."""
+    ar1 = [k for k, p in enumerate(m.pars) if p.kind == 'corr' and m.rs.serial]
+    part = 1e-5 if m.rs.sptype == 'sph' and m.rs.kind in ('sp', 'spn') else 1e-3
+    return [f'def steps(th):   # a step for each parameter: {part:g} of its size' + (', or of the distance of AR(1)\'s correlation from 1' if ar1 else ' (the distances of a spherical correlation end at its range)' if part < 1e-3 else ''),
+            '    h = np.maximum(abs(th), 0.01 * abs(start))' + (f'; h[{ar1[0]}] = {"" if m.pars[ar1[0]].gap == 1 else f"{1 / m.pars[ar1[0]].gap:.3g} * "}max(1 - abs(th[{ar1[0]}]), 1e-6)' if ar1 else ''),
+            f'    return {part:g} * np.where(h > 0, h, 1)']
+
+
+def _power(m):
+    """Whether a correlation of the model goes by a range where the reports give
+    its value by the unit of distance (_Par.power)."""
+    return m.rs.by_range and m.pars[m.rs.range_at].power
+
+
+def _code_said(m):
+    """The report's covariance parameters in the shown code, from its th."""
+    return 'said(th)' if _power(m) else 'B @ th' if _code_own(m)[1] else 'th'
+
+
+def _blocks(m):
+    """Where the parameters have a covariance matrix of random coefficients, and
+    its size: [[the first, c]]."""
+    return [[c.pidx[0], c.c] for c in m.comps if c.c > 1]
+
+
+def _scoring_code(m, lost, call=True):
+    """The lines of fit_reml, the code's search. The covariance matrix of random
+    coefficients, and a spatial range, may end at the edge of what they can be
+    (a correlation of 1, no correlation at any distance), where steps in the
+    parameters themselves stop short: those go by the elements of the matrix'
+    Cholesky factor and by logarithms, as the engine's do (_Trans). lost: the
+    code's test of a k that is no parameter (_uncorrelated)."""
+    blocks = _blocks(m)
+    logs = [k for k, p in enumerate(m.pars) if p.kind == 'range']
+    both = m.rs.both and bool(logs)
+    L = []
+    if blocks:
+        L += [f'blocks = {J(blocks)}   # where th has a covariance matrix of random coefficients, and its size',
+              'def places(k, c):   # its elements in th, and their rows and columns',
+              '    return (np.arange(k, k + c * (c + 1) // 2), *np.tril_indices(c))']
+    if blocks or logs:
+        rng = 'a spatial range' if not m.rs.serial else 'AR(1)\'s r' + (', on its side of 0' if both else '')
+        what = (['the Cholesky factor of a covariance matrix of random coefficients'] if blocks else []) + ([f'the logarithm of {rng}'] if logs else [])
+        L += [*([f'logs = {J(logs)}   # ' + ('the spatial structure\'s range' if not m.rs.serial else 'AR(1)\'s r')] if logs else []),
+              f'def factored(th):   # the parameters e in which the search goes, where none can leave its range: {" and ".join(what)}',
+              '    e = th.copy()' + ('; e[logs] = np.log(np.abs(e[logs]))' if both else '; e[logs] = np.log(e[logs])' if logs else ''),
+              *(['    for k, c in blocks:   # (a singular matrix has one too)',
+                 '        at, i, j = places(k, c); d = np.sqrt(start[at[i == j]]); w, U = np.linalg.eigh(unvech(th[at], c) / np.outer(d, d))',
+                 '        e[at] = (d[:, None] * np.linalg.qr((U * np.sqrt(np.maximum(w, 0))).T, mode="r").T)[i, j]'] if blocks else []),
+              '    return e',
+              'def turned(e):   # th for e, and its derivatives by e',
+              '    th, J = e.copy(), np.eye(len(e))' + (f'; th[logs] = {"side * " if both else ""}np.exp(e[logs]); J[logs, logs] = th[logs]' if logs else ''),
+              *(['    for k, c in blocks:   # S = A A\'',
+                 '        at, i, j = places(k, c); A = np.zeros((c, c)); A[i, j] = e[at]; th[at] = (A @ A.T)[i, j]',
+                 '        J[np.ix_(at, at)] = np.column_stack([(np.outer(u, v) + np.outer(v, u))[i, j] for u, v in zip(np.eye(c)[i], A.T[j])])'] if blocks else []),
+              '    return th, J']
+    if blocks:
+        L += ['def bend(g):   # what the information in A has beside that in S = A A\': minus the score g times the second derivatives of S',
+              '    K = np.zeros((len(g), len(g)))',
+              '    for k, c in blocks:',
+              '        at, i, j = places(k, c); K[np.ix_(at, at)] = -(unvech(g[at], c) * (1 + np.eye(c)))[np.ix_(i, i)] * np.equal.outer(j, j)',
+              '    return K',
+              'least = np.zeros(len(start))   # how near to 0 the diagonal of A goes in the search, so that it can come back',
+              'for k, c in blocks:',
+              '    at, i, j = places(k, c); least[at[i == j]] = 1e-7 * np.sqrt(start[at[i == j]])']
+    turn, at = bool(blocks or logs), 'e' if blocks or logs else 'th'
+    skip = ([lost] if lost else []) + (['k in logs and abs(g[k]) < 1e-12'] if logs else []) + (['abs(e[k]) < 1.01 * least[k] and K[k, k] >= 0'] if blocks else []) + ['k in bounded and th[k] <= 0 and g[k] <= 0']
+    L += ['def fit_reml(th):   # Fisher scoring, near the maximum with the curvature that the changes of the score show (BFGS); each step halved until -2 log L falls (and V stays positive definite)',
+          *(['    global side; side = np.sign(th[logs])'] if both else []),
+          *([f'    e = factored(th); {"e = np.where(np.abs(e) < 1e3 * least, 1e3 * least, e); " if blocks else ""}th, J = turned(e)'] if turn else []),
+          '    f = reml(th); rel, was = np.inf, None',
+          '    for it in range(500):',
+          f'        PD = [f["P"] @ Dk for Dk in dV(th)]; g = {"J.T @ " if turn else ""}score(th, f)',
+          f'        I = {"J.T @ " if turn else ""}np.array([[0.5 * np.sum(a * b.T) for b in PD] for a in PD]){" @ J" if turn else ""}   # the expected information',
+          *(['        K = bend(score(th, f))'] if blocks else []),
+          f'        free = [k for k in range(len(th)) if not ({" or ".join(skip)})]']
+    if blocks:
+        L += ['        s = np.sqrt(np.diag(I) + np.abs(np.diag(K)))[free]; w, U = np.linalg.eigh((I + K)[np.ix_(free, free)] / np.outer(s, s))',
+              '        if rel > 1 or was != free or w[0] < -1e-8: B = (U * np.maximum(np.abs(w), 1e-10)) @ U.T * np.outer(s, s)   # (a step climbs where the likelihood bends upward too)']
+    else:
+        L += ['        if rel > 1 or was != free: B = I[np.ix_(free, free)]']
+    L += ['        else:',
+          f'            d, dg = ({at} - last[0])[free], (last[1] - g)[free]; Bd = B @ d',
+          '            if d @ dg > 0: B = B + np.outer(dg, dg) / (d @ dg) - np.outer(Bd, Bd) / (d @ Bd)',
+          f'        last, was = ({at}, g), free; s = np.sqrt(np.diag(B)); step = np.zeros(len(th))   # (each in units of its own size)',
+          '        step[free] = np.linalg.solve(B / np.outer(s, s) + 1e-12 * np.eye(len(free)), g[free] / s) / s; rel = g[free] @ step[free]',
+          ('        if rel < 1e-14 and w[0] > -1e-8: break   # the relative gradient, at the top: converged' if blocks else
+           '        if rel < 1e-14: break   # the relative gradient: converged'),
+          *(['        step /= max(1, np.max(np.abs(step[logs])) / 5)'] if logs else []),
+          '        t = 1.0',
+          '        while t > 1e-10:',
+          (f'            e2 = e + t * step; e2[bounded] = np.maximum(e2[bounded], 0); {"e2 = np.where(np.abs(e2) < least, least, e2); " if blocks else ""}th2, J2 = turned(e2)' if turn else
+           '            th2 = th + t * step; th2[bounded] = np.maximum(th2[bounded], 0)'),
+          '            f2 = reml(th2)',
+          '            if f2 is not None and f2["m2"] <= f["m2"] + 1e-11 * abs(f["m2"]): break',
+          '            t /= 2',
+          '        if t <= 1e-10: break',
+          '        e, th, J, f = e2, th2, J2, f2' if turn else '        th, f = th2, f2',
+          *(['    th = turned(np.where(np.abs(e) > least, e, 0))[0]; return th, reml(th)   # (what is that near to 0 is 0)'] if blocks else ['    return th, f'])]
     if call:
         L.append('th, f = fit_reml(th)')
     return L
@@ -2894,7 +3481,10 @@ def _glmm_loop_code(g):
          f'    eta = {lk[0]}; deta = {lk[2]}',
          '    y = eta + (ev / nt - mu) * deta',
          f'    winv = base_winv * ({var}) * deta ** 2   # 1 / the pseudo-data\'s weights']
-    L += ['    th, f = fit_reml(th)']
+    L += ['    for s in (1, 0.1, 3, 0):   # from the last estimates, or part of them where V would not be positive definite with the new weights',
+          '        t = th.copy(); t[:nG] *= s',
+          '        if reml(t) is not None: break',
+          '    th, f = fit_reml(t)']
     L += ['    e = f["Vi"] @ f["r"]; k = 0; eta = X @ f["b"]',
           '    for Zc_ in Zs:',
           '        c = len(Zc_); m_ = c * (c + 1) // 2',
@@ -2908,25 +3498,52 @@ def _glmm_loop_code(g):
     return L
 
 
-def _kr_code(m, alpha, tables=True):
+def _all_may_be_0(m):
+    """Whether every covariance parameter may be held at zero (a generalized
+    model with bounded variance components): the degrees of freedom are then
+    infinite, for which scipy's F has no p-value."""
+    return all(p.tr == 'nonneg' for p in m.pars)
+
+
+def _f_sf(m):
+    """The p-value of an F in the code."""
+    return 'stats.f.sf(F, q, dfd)' + (' if np.isfinite(dfd) else stats.chi2.sf(F * q, q)' if _all_may_be_0(m) else '')
+
+
+def _kr_code(m, alpha, lost, tables=True):
     """The Kenward-Roger (first-order) or Satterthwaite tables, as code
-    (tables=False: the covariance and the df function only)."""
+    (tables=False: the covariance and the df function only; lost: as in
+    _scoring_code)."""
     method = m.opts['ddfm']
     L = ['def inference(th, f):   # the covariance of the fixed effects and the df function at the fit',
-         '    # the covariance of the covariance parameters: the inverse observed information (the score differentiated numerically)',
-         '    H = np.zeros((len(th), len(th)))',
-         '    for k in range(len(th)):',
-         '        h = 1e-5 * max(abs(th[k]), 1e-2 * abs(start[k])); a, b = th.copy(), th.copy(); a[k] += h; b[k] -= h',
-         '        H[:, k] = -(score(a, reml(a)) - score(b, reml(b))) / (2 * h)',
-         '    free = [k for k in range(len(th)) if not (k in bounded and th[k] <= 0)]',
-         '    W = np.zeros_like(H); W[np.ix_(free, free)] = np.linalg.inv((H[np.ix_(free, free)] + H[np.ix_(free, free)].T) / 2)',
          '    Vi, C, D = f["Vi"], f["C"], dV(th)',
-         '    Pk = [-(X.T @ Vi @ Dk @ Vi @ X) for Dk in D]',
+         f'    free = [k for k in range(len(th)) if not ({f"{lost} or " if lost else ""}k in bounded and th[k] <= 0)]   # (what is held at 0 is a known zero)']
+    if all(p.linear for p in m.pars):
+        L += ['    # the covariance of the covariance parameters: the inverse of the observed information, y\'P D_a P D_b P y - 1/2 tr(P D_a P D_b), as V is linear in them',
+              '    Py, PD = f["Vi"] @ f["r"], [f["P"] @ Dk for Dk in D]',
+              '    H = np.array([[Py @ D[a] @ PD[b] @ Py - 0.5 * np.sum(PD[a] * PD[b].T) for b in range(len(th))] for a in range(len(th))])']
+    else:
+        L += ['    # the covariance of the covariance parameters: the inverse of the observed information (the score differentiated numerically, from four points)',
+              '    H = np.zeros((len(th), len(th)))',
+              '    for k in free:',
+              '        VD = Vi @ D[k]; h = min(steps(th)[k], 1e-3 / np.sqrt(0.5 * np.sum(VD * VD.T)))   # (no more than a thousandth of its standard error, were it alone)',
+              '        while None in [reml(th + s * h * np.eye(len(th))[k]) for s in (-2, 2)]: h /= 4   # (within the edge of what V can be)',
+              '        at = [score(t, reml(t)) for t in [th + s * h * np.eye(len(th))[k] for s in (-2, -1, 1, 2)]]',
+              '        H[:, k] = (-at[0] + 8 * at[1] - 8 * at[2] + at[3]) / (12 * h)']
+    if _blocks(m):
+        L += ['    # in the elements of the factors, where a perfect correlation or a variance of 0 has the slope of the likelihood across that edge in it; the matrix\' rank is taken as known',
+              '    T = turned(factored(th))[1][:, free]; A = T.T @ (H + H.T) @ T / 2 + bend(score(th, f))[np.ix_(free, free)]; s = np.sqrt(np.abs(np.diag(A)))',
+              '    W = (T / s) @ np.linalg.pinv(A / np.outer(s, s), 1e-9, hermitian=True) @ (T / s).T']
+    else:
+        L += ['    s = np.sqrt(np.abs(np.diag(H))); s = np.where(s > 0, s, 1)[free]   # (each in units of its own size)',
+              '    W = np.zeros_like(H); W[np.ix_(free, free)] = np.linalg.pinv((H + H.T)[np.ix_(free, free)] / 2 / np.outer(s, s), hermitian=True) / np.outer(s, s)']
+    L += ['    Pk = [-(X.T @ Vi @ Dk @ Vi @ X) for Dk in D]',
          '    dPhi = [-(C @ P @ C) for P in Pk]']
     if method == 'kr':
-        L += ['    Lam = sum(W[a, b] * (X.T @ Vi @ D[a] @ Vi @ D[b] @ Vi @ X - Pk[a] @ C @ Pk[b]) for a in free for b in free)',
+        L += ['    Lam = sum((W[a, b] * (X.T @ Vi @ D[a] @ Vi @ D[b] @ Vi @ X - Pk[a] @ C @ Pk[b]) for a in free for b in free), 0 * C)',
               '    PhiA = C + 2 * C @ Lam @ C   # the Kenward-Roger adjusted covariance of the fixed effects',
               '    def ddf(Lm):   # Kenward and Roger\'s F scale and denominator df for Lm b = 0',
+              *(['        if not free: return 1.0, np.inf   # (no covariance parameter is estimated)'] if _all_may_be_0(m) else []),
               '        l = np.linalg.matrix_rank(Lm @ C @ Lm.T)',
               '        Th = Lm.T @ np.linalg.inv(Lm @ C @ Lm.T) @ Lm',
               '        M = [Th @ C @ P @ C for P in Pk]',
@@ -2941,6 +3558,7 @@ def _kr_code(m, alpha, tables=True):
     else:
         L += ['    PhiA = C   # Satterthwaite: the model-based covariance of the fixed effects',
               '    def ddf(Lm):   # Satterthwaite\'s df (Fai and Cornelius\'s for several rows)',
+              *(['        if not free: return 1.0, np.inf   # (no covariance parameter is estimated)'] if _all_may_be_0(m) else []),
               '        vals, vecs = np.linalg.eigh(Lm @ C @ Lm.T); nus = []',
               '        for dv, v in zip(vals[vals > 1e-10 * vals.max()], vecs[:, vals > 1e-10 * vals.max()].T):',
               '            gk = np.array([v @ Lm @ dP @ Lm.T @ v for dP in dPhi]); nus.append(2 * dv ** 2 / (gk[free] @ W[np.ix_(free, free)] @ gk[free]))',
@@ -2954,7 +3572,9 @@ def _kr_code(m, alpha, tables=True):
         return L
     T = m.T if m.T is not None else np.eye(len(m.fe_names))
     labels = [_tlabel(m.d, m.fe_names[j]) for j in m.order]
-    L.append(f'Tm = np.array({J(np.round(T[m.order], 15).tolist())})   # the report\'s parameters: ' + ('the intercept at 0, not at the means' if m.T is not None else 'as fitted'))
+    own_x, own_z = _code_own(m)
+    to_own = ' @ T' if own_x else ''
+    L.append(f'Tm = np.array({J([[float(f"{v:.15g}") for v in r] for r in T[m.order]])}){to_own}   # the report\'s parameters: ' + ('the intercept at 0, not at the means' if m.T is not None else 'as fitted'))
     L.append(f'terms = {J(labels)}')
     L += ['for lab, Lr in zip(terms, Tm):   # Fixed Effects Parameter Estimates',
           '    est = Lr @ beta; se = np.sqrt(Lr @ PhiA @ Lr); dfd = ddf(Lr[None, :])[1]',
@@ -2968,12 +3588,18 @@ def _kr_code(m, alpha, tables=True):
     if tests:
         L.append(f'effects = {J([[lab, cols] for lab, cols in tests])}   # each effect\'s columns of X')
         L += ['for lab, cols in effects:   # Fixed Effects Tests',
-              '    Lm = np.eye(p)[cols]; q = np.linalg.matrix_rank(Lm @ Cm @ Lm.T)',
+              f'    Lm = {"T" if own_x else "np.eye(p)"}[cols]; q = np.linalg.matrix_rank(Lm @ Cm @ Lm.T)',
               '    lam, dfd = ddf(Lm)',
               '    F = lam * (Lm @ beta) @ np.linalg.pinv(Lm @ PhiA @ Lm.T) @ (Lm @ beta) / q',
-              '    print(lab, len(cols), q, dfd, F, stats.f.sf(F, q, dfd))']
+              f'    print(lab, len(cols), q, dfd, F, {_f_sf(m)})']
+    if _power(m):
+        k = m.rs.range_at
+        L += [f'tt, D = said(th), np.eye(len(th)); D[{k}, {k}] = abs(tt[{k}]) / th[{k}] ** 2   # (D: the derivative of rho = exp(-1 / r) by r)',
+              f'Wt = D @ {"B @ W @ B.T" if own_z else "W"} @ D']
+    elif own_z:
+        L += ['tt, Wt = B @ th, B @ W @ B.T']
     L += ['for k, nm in enumerate(names):   # the covariance parameters and their standard errors',
-          '    print(nm, th[k], np.sqrt(W[k, k]) if k in free else None)']
+          '    print(nm, tt[k], np.sqrt(Wt[k, k]) if k in free else None)' if own_z or _power(m) else '    print(nm, th[k], np.sqrt(W[k, k]) if k in free else None)']
     return L
 
 
@@ -2990,7 +3616,7 @@ def _mixed_plots(m, table, rows, table_name, out):
     head = _mixed_fit_code(m, table, table_name, rows, [PLT])
     head = [ln for ln in head if not ln.startswith('print(')]
     if m.spec['freq']:
-        head += ['d = d.iloc[np.unique(rows)]; X = np.asarray(Xd, dtype=float); y = y[np.unique(rows, return_index=True)[1]]   # each row once']
+        head += [f'd = d.iloc[np.unique(rows)]; X = np.asarray(Xd, dtype=float){" @ T" if _code_own(m)[0] else ""}; y = y[np.unique(rows, return_index=True)[1]]   # each row once']
     inv = ''
     if m.glmm:
         inv = {'logit': '1 / (1 + np.exp(-{}))', 'probit': 'stats.norm.cdf({})', 'cloglog': '1 - np.exp(-np.exp({}))', 'log': 'np.exp({})'}[m.glmm['link']]
@@ -3022,7 +3648,8 @@ def _mixed_interaction_parts(m, table, table_name, rows):
     inv = ''
     if m.glmm:
         inv = {'logit': '1 / (1 + np.exp(-({})))', 'probit': 'stats.norm.cdf({})', 'cloglog': '1 - np.exp(-np.exp({}))', 'log': 'np.exp({})'}[m.glmm['link']]
-    pred = f'    return {inv.format("L @ beta") if inv else "L @ beta"}   # the fixed effects\' prediction (the marginal mean)'
+    at = 'L @ T @ beta' if _code_own(m)[0] else 'L @ beta'
+    pred = f'    return {inv.format(at) if inv else at}   # the fixed effects\' prediction (the marginal mean)'
     return base, 'Xd.design_info', [pred]
 
 
@@ -3037,14 +3664,14 @@ def _mixed_predict(m, settings, alpha):
     L = m.coder.rows(settings)
     names = list(m.coder.names)
     idx = [m.fe_names.index(nm) for nm in names]
-    b = m.res.beta[idx]
-    C = m.res.cov(m.opts['ddfm'])[np.ix_(idx, idx)]
-    est = L @ b
-    se = np.sqrt(np.maximum(np.einsum('ij,jk,ik->i', L, C, L), 0))
+    est = L @ m.res.beta[idx]
+    whole = np.zeros((len(L), len(m.fe_names)))
+    whole[:, idx] = L
+    se = np.sqrt(np.maximum(m.res.var_rows(whole, m.opts['ddfm']), 0))
     tq = np.empty(len(est))
     cache = {}
     for i, Lr in enumerate(L):
-        key = tuple(np.round(Lr, 12))
+        key = Lr.tobytes()
         if key not in cache:
             Lf = np.zeros(len(m.fe_names))
             Lf[idx] = Lr
@@ -3089,10 +3716,11 @@ def _reml(m):
     E = eng.evaluate(res.theta, 0)
     E['exact'] = True
     eng.derive(E, 2)
-    kr = res.kr_parts()
-    order = list(range(len(m.pars)))
-    return {'C': res.Phi, 'b': res.beta, 'A': np.linalg.pinv(E['info']), 'info': E['info'],
-            'dC': [kr['dPhi'].get(k, np.zeros_like(res.Phi)) for k in order], 'llr': res.ll,
+    dPhi = res.kr_parts()['dPhi']                 # (by the engine's own parameters, in its columns)
+    Bi = eng.own()[2]
+    Bi = np.eye(len(m.pars)) if Bi is None else Bi
+    dC = [eng.C @ sum((Bi[k, j] * D for k, D in dPhi.items()), np.zeros_like(res.Phi)) @ eng.C.T for j in range(len(m.pars))]
+    return {'C': res.Phi, 'b': res.beta, 'A': np.linalg.pinv(E['info']), 'info': E['info'], 'dC': dC, 'llr': res.ll,
             'blups': [b['u'][:, 0] if b['u'].shape[1] == 1 else b['u'] for b in res.blups()]}
 
 
@@ -3164,16 +3792,8 @@ def _payload_model(table, rows, y, effects, weight, freq, no_intercept, center, 
     return _mixed_model(table, rows, spec)
 
 
-def _estimable_rows(m, L):
-    """Rows of L in the row space of X (estimable functions)."""
-    X = m.X0
-    P = np.linalg.pinv(X) @ X
-    dev = np.abs(L - L @ P).max(axis=1) if len(L) else np.zeros(0)
-    return dev <= 1e-7 * np.maximum(1.0, np.abs(L).max(axis=1) if len(L) else 1.0)
-
-
-def _df_of(m, L):
-    return m.res.ddf(np.atleast_2d(L), m.opts['ddfm'])[1]
+def _df_of(m, L, own=False):
+    return m.res.ddf(np.atleast_2d(L), m.opts['ddfm'], own)[1]
 
 
 def _tq(alpha, df):
@@ -3201,15 +3821,11 @@ def _mx_lsmeans(m, e, alpha):
     others = {a: AVG for a in d.categorical if a not in aliases}
     settings = [dict(others, **{a: i for a, i in zip(aliases, c)}) for c in combos]
     L = m.coder.rows(settings)
-    b = m.res.beta
-    Cf = m.res.cov(m.opts['ddfm'])
-    est = L @ b
-    C = L @ Cf @ L.T
+    est = L @ m.res.beta
+    C = m.res.var(L, m.opts['ddfm'])
     se = np.sqrt(np.maximum(np.diag(C), 0))
-    ok = _estimable_rows(m, L)
-    est = np.where(ok, est, np.nan)
-    se = np.where(ok, se, np.nan)
-    dfs = np.array([_df_of(m, L[i]) if ok[i] else np.nan for i in range(len(L))])
+    ok = np.ones(len(L), dtype=bool)          # (the fixed effects' design has full rank: every mean is estimable)
+    dfs = np.array([_df_of(m, L[i]) for i in range(len(L))])
     yv = m.y if not m.glmm else None
     raw, cnt = [], []
     w0 = m.w0
@@ -3224,17 +3840,15 @@ def _mx_lsmeans(m, e, alpha):
         raw.append(float(np.average(ya[mask], weights=wv)) if mask.any() and np.sum(wv) > 0 else None)
     del yv
     labels = [','.join(data.level_label(m.tid, names[k], levels[k][i], level_label(levels[k][i])) for k, i in enumerate(c)) for c in combos]
-    lo = np.array([est[i] - _tq(alpha, dfs[i]) * se[i] if ok[i] else np.nan for i in range(len(est))])
-    hi = np.array([est[i] + _tq(alpha, dfs[i]) * se[i] if ok[i] else np.nan for i in range(len(est))])
+    lo = np.array([est[i] - _tq(alpha, dfs[i]) * se[i] for i in range(len(est))])
+    hi = np.array([est[i] + _tq(alpha, dfs[i]) * se[i] for i in range(len(est))])
     out = {'effect': e['label'], 'factors': names, 'levels': [[levels[k][i] for k, i in enumerate(c)] for c in combos], 'labels': labels,
            'lsmean': est, 'se': se, 'dfden': dfs, 'lower': lo, 'upper': hi, 'mean': raw, 'n': cnt, 'L': L, 'C': C, 'estimable': ok,
            'combos': combos}
     if m.glmm:
         inv = _LINKS[m.glmm['link']][1]
         # the inverse link: the mean (a probability or a rate) and its delta-method standard error
-        h = 1e-6
-        dmu = (inv(est + h) - inv(est - h)) / (2 * h)
-        out.update({'mu': inv(est), 'mu_se': np.abs(dmu) * se, 'mu_lower': inv(lo), 'mu_upper': inv(hi)})
+        out.update({'mu': inv(est), 'mu_se': _SLOPES[m.glmm['link']](est) * se, 'mu_lower': inv(lo), 'mu_upper': inv(hi)})
     return out
 
 
@@ -3369,10 +3983,8 @@ def contrast(table, y, effects=(), effect=None, coefs=None, rows=None, weight=No
         return {'error': f'give one coefficient per level ({len(lsm["labels"])})'}
     Lc = K @ lsm['L']
     method = m.opts['ddfm']
-    b = m.res.beta
-    Cf = m.res.cov(method)
-    est = Lc @ b
-    cov = Lc @ Cf @ Lc.T
+    est = Lc @ m.res.beta
+    cov = m.res.var(Lc, method)
     out_rows = []
     for i in range(len(K)):
         se = math.sqrt(max(cov[i, i], 0))
@@ -3405,7 +4017,6 @@ def slices(table, y, effects=(), effect=None, rows=None, weight=None, freq=None,
         return {'error': f'{effect} is not an interaction of categorical factors: Test Slices are for crossings'}
     method = m.opts['ddfm']
     b = m.res.beta
-    Cf = m.res.cov(method)
     out = []
     for sl in _slices(lsm):
         cells = sl['cells']
@@ -3416,7 +4027,7 @@ def slices(table, y, effects=(), effect=None, rows=None, weight=None, freq=None,
         det = []
         for r in range(len(Lc)):
             est = float(Lc[r] @ b)
-            se = math.sqrt(max(float(Lc[r] @ Cf @ Lc[r]), 0.0))
+            se = math.sqrt(max(float(m.res.var(Lc[r], method)[0, 0]), 0.0))
             df = _df_of(m, Lc[r])
             t = est / se if se > 0 else float('nan')
             det.append({'contrast': f'{lsm["labels"][cells[r + 1]]} − {lsm["labels"][cells[0]]}', 'estimate': est, 'se': se, 'dfden': df, 't': t,
@@ -3454,7 +4065,7 @@ def _lsm_code(m, e, alpha, table, table_name, rows, compare=None, contrast=None,
           '    for name, v in zip(effect, cell): grid[name] = v',
           '    for name, v in means.items(): grid[name] = v',
           '    Lm.append(np.asarray(patsy.build_design_matrices([Xd.design_info], grid)[0]).mean(axis=0))',
-          'Lm = np.array(Lm); lsm = Lm @ beta; C2 = Lm @ PhiA @ Lm.T',
+          f'Lm = np.array(Lm){" @ T" if _code_own(m)[0] else ""}; lsm = Lm @ beta; C2 = Lm @ PhiA @ Lm.T',
           'for cell, v, Lr in zip(cells, lsm, Lm):   # Least Squares Means: the estimate, its standard error and df',
           '    se = np.sqrt(Lr @ PhiA @ Lr); dfd = ddf(Lr[None, :])[1]',
           f'    print(cell, v, se, dfd, v - stats.t.ppf(1 - {alpha!r} / 2, dfd) * se, v + stats.t.ppf(1 - {alpha!r} / 2, dfd) * se)']
@@ -3475,7 +4086,7 @@ def _lsm_code(m, e, alpha, table, table_name, rows, compare=None, contrast=None,
               '    print(est, se, dfd, est / se, 2 * stats.t.sf(abs(est / se), dfd))',
               'q = np.linalg.matrix_rank(Lc @ Phi @ Lc.T); lam, dfd = ddf(Lc)',
               'F = lam * (Lc @ beta) @ np.linalg.pinv(Lc @ PhiA @ Lc.T) @ (Lc @ beta) / q',
-              'print("joint", q, dfd, F, stats.f.sf(F, q, dfd))']
+              f'print("joint", q, dfd, F, {_f_sf(m)})']
     if slices:
         L += ['for fi, name in enumerate(effect):   # Test Slices: at each level of one factor, the cells of the others equal',
               '    for v in levels[fi]:',
@@ -3484,7 +4095,7 @@ def _lsm_code(m, e, alpha, table, table_name, rows, compare=None, contrast=None,
               '        Lc = np.array([Lm[j] - Lm[at[0]] for j in at[1:]])',
               '        q = np.linalg.matrix_rank(Lc @ Phi @ Lc.T); lam, dfd = ddf(Lc)',
               '        F = lam * (Lc @ beta) @ np.linalg.pinv(Lc @ PhiA @ Lc.T) @ (Lc @ beta) / q',
-              '        print(f"{name}={v}", q, dfd, F, stats.f.sf(F, q, dfd))']
+              f'        print(f"{{name}}={{v}}", q, dfd, F, {_f_sf(m)})']
     return '\n'.join(L)
 
 
@@ -3515,37 +4126,36 @@ def _row_levels(m, idx):
     return out
 
 
-def _cond_parts(m, theta):
+def _cond_parts(eng, theta):
     """The mixed model equations' inverse at theta (the prediction errors of
-    [b, u - u]): C11 = Phi, C21 = -G Z'V^-1 X Phi, C22 = G - G Z'P Z G."""
-    eng = m.eng
+    [b, u - u]): C11 = Phi, C21 = -G Z'V^-1 X Phi, C22 = G - G Z'P Z G, with
+    the engine's columns and coefficients."""
     E = eng.evaluate(theta, 0)
-    comps = m.comps
+    comps = eng.comps
     Z = np.hstack([c.dense() for c in comps]) if comps else np.zeros((eng.n, 0))
     G = np.zeros((Z.shape[1], Z.shape[1]))
     off = np.cumsum([0] + [c.q for c in comps])
     for j, c in enumerate(comps):
         G[off[j]:off[j] + c.q, off[j]:off[j] + c.q] = np.kron(np.eye(c.nl), c.sigma(theta))
-    Phi = E['Phi']                      # (in the engine's columns, X C)
+    Phi = E['Phi']
     ViZ = eng.apply_vinv(E, Z)
     PZ = ViZ - E['W'] @ (Phi @ (E['W'].T @ Z))
-    C21 = -G @ (E['W'].T @ Z).T @ Phi @ eng.C.T
+    C21 = -G @ (E['W'].T @ Z).T @ Phi
     C22 = G - G @ (Z.T @ PZ) @ G
-    return eng.C @ Phi @ eng.C.T, C21, C22, off
+    return Phi, C21, C22, off
 
 
 def _save_values(m, where, alpha):
     d, tid, res = m.d, m.tid, m.res
     method = m.opts['ddfm']
     idx, X, _ = models.new_rows(d, m.di, tid, where)
-    b = res.beta
-    Cb = res.cov(method)
-    pred = X @ b
-    se = np.sqrt(np.maximum(np.einsum('ij,jk,ik->i', X, Cb, X), 0))
+    pred = X @ res.beta
+    vf = res.var_rows(X, method)
+    se = np.sqrt(np.maximum(vf, 0))
     tq = np.empty(len(idx))
     cache = {}
     for i, xr in enumerate(X):
-        k = tuple(np.round(xr, 10))
+        k = xr.tobytes()
         if k not in cache:
             cache[k] = _tq(alpha, _df_of(m, xr))
         tq[i] = cache[k]
@@ -3554,46 +4164,48 @@ def _save_values(m, where, alpha):
     bl = res.blups()
     zu = np.zeros(len(idx))
     Zrow = []
+    eng, E, Wcov, _H = res.at
     for (codes, vals), bb, c in zip(lv, bl, m.comps):
         ok = codes >= 0
         u = np.zeros((len(idx), c.c))
         u[ok] = bb['u'][codes[ok]]
         zu += np.nansum(u * np.where(np.isfinite(vals), vals, 0), axis=1)
         Zc = np.zeros((len(idx), c.q))
+        zv = np.where(np.isfinite(vals), vals, 0) @ getattr(eng, 'turns', {}).get(len(Zrow), np.eye(c.c))      # (the coefficients of the engine's own)
         for a in range(c.c):
-            Zc[np.arange(len(idx))[ok], codes[ok] * c.c + a] = np.where(np.isfinite(vals[ok, a]), vals[ok, a], 0)
+            Zc[np.arange(len(idx))[ok], codes[ok] * c.c + a] = zv[ok, a]
         Zrow.append(Zc)
     cond = pred + zu
     out = {'predicted': pred, 'se_pred': se, 'lower_mean': pred - tq * se, 'upper_mean': pred + tq * se, 'cond': cond}
     if m.comps and len(m.rep) * sum(c.q for c in m.comps) <= 2_000_000:
-        Zr = np.hstack(Zrow)
-        Phi, C21, C22, _off = _cond_parts(m, res.theta)
+        Zr, X1 = np.hstack(Zrow), X @ eng.C
+        _Phi, C21, C22, _off = _cond_parts(eng, E['theta'])
         # JMP: the fixed part with the report's covariance, the BLUPs' parts not Kackar-Harville corrected
-        vc = np.einsum('ij,jk,ik->i', X, Cb, X) + 2 * np.einsum('ij,jk,ik->i', Zr, C21, X) + np.einsum('ij,jk,ik->i', Zr, C22, Zr)
+        vc = vf + 2 * np.einsum('ij,jk,ik->i', Zr, C21, X1) + np.einsum('ij,jk,ik->i', Zr, C22, Zr)
         se_c = np.sqrt(np.maximum(vc, 0))
         # Satterthwaite's df of each row's conditional prediction: its variance differentiated numerically in theta
         f = res.free
         grads = []
-        steps = m.eng.steps(res.theta)
+        steps = 0.1 * eng.steps(E)
         for k in f:
             h = float(steps[k])
-            tp, tm_ = res.theta.copy(), res.theta.copy()
+            tp, tm_ = E['theta'].copy(), E['theta'].copy()
             tp[k] += h
             tm_[k] -= h
             vs = []
             for th in (tp, tm_):
                 try:
-                    Ph2, C21b, C22b, _o = _cond_parts(m, th)
+                    Ph2, C21b, C22b, _o = _cond_parts(eng, th)
                 except Exception:
                     Ph2 = None
                 if Ph2 is None:
                     vs.append(None)
                     continue
-                vs.append(np.einsum('ij,jk,ik->i', X, Ph2, X) + 2 * np.einsum('ij,jk,ik->i', Zr, C21b, X) + np.einsum('ij,jk,ik->i', Zr, C22b, Zr))
+                vs.append(np.einsum('ij,jk,ik->i', X1, Ph2, X1) + 2 * np.einsum('ij,jk,ik->i', Zr, C21b, X1) + np.einsum('ij,jk,ik->i', Zr, C22b, Zr))
             grads.append((vs[0] - vs[1]) / (2 * h) if vs[0] is not None and vs[1] is not None else np.zeros(len(idx)))
         if f:
             G_ = np.array(grads)
-            Wf = res.Wcov[np.ix_(f, f)]
+            Wf = Wcov[np.ix_(f, f)]
             den = np.einsum('ki,kl,li->i', G_, Wf, G_)
             with np.errstate(divide='ignore', invalid='ignore'):
                 dfc = np.where(den > 0, 2 * vc ** 2 / den, np.inf)
@@ -3606,7 +4218,7 @@ def _save_values(m, where, alpha):
             wv = _col_num(tid, m.spec['weight'], idx) if m.spec['weight'] else np.ones(len(idx))
             wv = np.where(np.isfinite(wv) & (wv > 0), wv, 1.0)
             s2 = m.scale / wv
-            vy = s2 + sum(np.einsum('ij,jk,ik->i', Zc, np.kron(np.eye(c.nl), c.sigma(res.theta)), Zc) for Zc, c in zip(Zrow, m.comps))
+            vy = s2 + sum(np.einsum('ij,jk,ik->i', Zc, np.kron(np.eye(c.nl), c.sigma(E['theta'])), Zc) for Zc, c in zip(Zrow, eng.comps))
             si = np.sqrt(np.maximum(se ** 2 + vy, 0))
             out.update({'lower_indiv': pred - tq * si, 'upper_indiv': pred + tq * si})
             sci = np.sqrt(np.maximum(se_c ** 2 + s2, 0))
@@ -3802,7 +4414,9 @@ def structures(table, y, effects=(), rows=None, weight=None, freq=None, no_inter
 
 
 def _vario_fns():
-    return {'pow': lambda h, r: 1 - r ** h, 'exp': lambda h, r: 1 - np.exp(-h / r), 'gau': lambda h, r: 1 - np.exp(-(h / r) ** 2),
+    """The semivariograms by the distance and the range, or (the power's) by the
+    distance and the correlation at the distance 1, of a sill of 1."""
+    return {'pow': lambda h, u: 1 - u ** h, 'exp': lambda h, r: 1 - np.exp(-h / r), 'gau': lambda h, r: 1 - np.exp(-(h / r) ** 2),
             'sph': lambda h, r: np.where(h < r, 1.5 * h / r - 0.5 * (h / r) ** 3, 1.0)}
 
 
@@ -3856,13 +4470,13 @@ def variogram(table, y, effects=(), rows=None, weight=None, freq=None, no_interc
     if rs.kind in ('sp', 'spn', 'ar1'):
         if rs.kind == 'ar1':
             rho, s2 = th[rs.pidx[0]], th[rs.pidx[1]]
-            g = s2 * (1 - np.power(abs(rho), hh)) if rho > 0 else s2 * np.ones_like(hh)
+            g = s2 * (1 - (rs._spatial(hh, rho, False)[0] if rs.by_range else np.power(rho, hh))) if rho > 0 else s2 * np.ones_like(hh)
             lab = 'AR(1) (the fit)'
         else:
             rho = th[rs.pidx[0]]
             s2 = th[rs.pidx[-1]]
             nug = th[rs.pidx[1]] * s2 if rs.kind == 'spn' else 0.0
-            g = s2 * fns[rs.sptype](hh, rho) + nug
+            g = s2 * (1 - rs._spatial(hh, rho, False)[0]) + nug
             lab = f'{_SP_LABEL[rs.sptype]}{" with nugget" if rs.kind == "spn" else ""} (the fit)'
         g = np.where(hh > 0, g, 0.0)
         out_curves.append({'label': lab, 'h': hh, 'gamma': g, 'fit': True})
@@ -3884,8 +4498,6 @@ def variogram(table, y, effects=(), rows=None, weight=None, freq=None, no_interc
         far, most = float(np.median(H)), float(G.max())
         if not (far > 0 and most > 0):
             continue
-        if t == 'pow':
-            f = lambda h, u: 1 - u ** h       # noqa: E731
         x0 = [0.5 if t == 'pow' else 1.0, 1.0] + ([0.1] if nug else [])
         lb = [1e-6, 0.0, 0.0] if nug else [1e-6, 0.0]
         ub = [1 - 1e-9 if t == 'pow' else np.inf, np.inf, np.inf] if nug else [1 - 1e-9 if t == 'pow' else np.inf, np.inf]
@@ -3922,13 +4534,16 @@ def _vario_code(m, table, table_name, rows, cols, nb, units):
           'ax.plot(h, gamma, "o", color="#2f6690")']
     rs = m.rs
     if rs.kind in ('sp', 'spn'):
-        f = {'pow': 'rho ** hh', 'exp': 'np.exp(-hh / rho)', 'gau': 'np.exp(-(hh / rho) ** 2)',
+        f = {'pow': 'np.exp(-hh / rho)', 'exp': 'np.exp(-hh / rho)', 'gau': 'np.exp(-(hh / rho) ** 2)',
              'sph': 'np.where(hh < rho, 1 - 1.5 * hh / rho + 0.5 * (hh / rho) ** 3, 0.0)'}[rs.sptype]
         L += ['hh = np.linspace(0, dist.max(), 121); rho, s2 = th[nG], th[-1]',
               f'g = np.where(hh > 0, s2 * (1 - {f})' + (' + th[nG + 1] * s2' if rs.kind == 'spn' else '') + ', 0.0)' + ('   # the nugget: scaled by the residual' if rs.kind == 'spn' else ''),
               f'ax.plot(hh, g, color="{FIT}", linewidth=1.4)']
     elif rs.kind == 'ar1':
-        L += ['hh = np.linspace(0, dist.max(), 121); rho, s2 = th[nG], th[-1]', f'ax.plot(hh, np.where(hh > 0, s2 * (1 - rho ** hh), 0.0), color="{FIT}", linewidth=1.4)']
+        rho = m.res.theta[rs.range_at] if rs.by_range else m.res.theta[rs.pidx[0]]
+        f = 's2' if not rho > 0 else 's2 * (1 - np.exp(-hh / r))' if rs.by_range else 's2 * (1 - rho ** hh)'
+        L += [f'hh = np.linspace(0, dist.max(), 121); {"r" if rs.by_range else "rho"}, s2 = th[nG], th[-1]',
+              f'ax.plot(hh, np.where(hh > 0, {f}, 0.0), color="{FIT}", linewidth=1.4)']
     along = ', '.join(c + (_said_units({c: units[c]}, ', in').replace(f'{one_line(c)} in ', '') if c in units else '') for c in cols)
     L += [f'ax.set_xlabel({J("Distance (" + along + ")")}); ax.set_ylabel("Semivariance"); ax.set_title({J(m.spec["y"][0] + " variogram")})', 'plt.show()']
     return '\n'.join(L)
@@ -3938,39 +4553,63 @@ def _vario_code(m, table, table_name, rows, cols, nb, units):
 # Simulate: responses from the model (the parameters as given), refitted
 # ---------------------------------------------------------------------------
 
-def _sqrt_parts(eng, theta):
-    """The symmetric square roots that draw e ~ N(0, V(theta)): one per block
-    of V's block-diagonal part B (the same, row for row, as the square root
-    of the whole of B, in any order of the rows) and G's of the crossed
-    random effects (their variances at or above zero)."""
+def _true_theta(m, theta=None):
+    """The covariance parameters a simulation draws with, given as the reports
+    have them, as the engine has them, and the same in the engine's own
+    coordinates: the fit's (both as it holds them), where none are given or
+    where those given are the fit's. One of several that is the fit's is taken
+    as the fit has it too: a rho by the year, of rows a minute apart, is 0 in
+    the report, and its range is not."""
+    given = m.res.said if theta is None else np.asarray(theta, dtype=float)
+    if len(given) != len(m.pars):
+        return given, given
+    if np.allclose(given, m.res.said, rtol=1e-13, atol=0):
+        return _at(m.res)
+    th = np.array([t if v == s else p.meant(v) for p, v, s, t in zip(m.pars, given, m.res.said, m.res.theta)])
+    if _power(m) and th[m.rs.range_at] == 0:
+        th = _without_range(m.eng, th)
+    Bi = m.eng.own()[2]
+    return th, th if Bi is None else Bi @ th
+
+
+def _sqrt_parts(m, eng, both):
+    """The symmetric square roots that draw e ~ N(0, V), of the covariance
+    parameters both (_true_theta): one per block of V's block-diagonal part B
+    (the same, row for row, as the square root of the whole of B, in any order
+    of the rows), and G's of the crossed random effects (their variances at or
+    above zero) with their matrix: of an effect whose columns lie far from
+    zero, those of columns of its own, as the code has them."""
+    from scipy import linalg as sla, sparse
     roots = []
-    for g, rows in enumerate(eng.grows):
-        R, _ = eng.rs.block(theta, eng.gr[g])
+    theta, at = both
+    own, far = eng.own()[0], _code_own(m)[1]
+    for g, rows in enumerate(own.grows):
+        R, _ = own.rs.block(at, own.gr[g])
         V = R.copy()
-        for k, D in eng.gd[g]:
-            V += theta[k] * D
+        for k, D in own.gd[g]:
+            V += at[k] * D
         w, Q = np.linalg.eigh(V)
         roots.append(np.einsum('bij,bj,bkj->bik', Q, np.sqrt(np.maximum(w, 0)), Q))
-    Gh = None
+    Gh = Zl = None
     if eng.ql:
-        G = eng.Gl(theta)
-        w, Q = np.linalg.eigh(G)
+        low = [(own.comps[i], at) if i in far else (eng.comps[i], theta) for i in eng.low]
+        w, Q = np.linalg.eigh(sla.block_diag(*[np.kron(np.eye(c.nl), c.sigma(t)) for c, t in low]))
         if w.min() < -1e-10 * abs(w).max():
             raise ValueError('a crossed random effect has a variance below zero: it cannot be drawn apart (give it zero or more)')
-        Gh = (Q * np.sqrt(np.maximum(w, 0))) @ Q.T
-    return roots, Gh
+        Gh, Zl = (Q * np.sqrt(np.maximum(w, 0))) @ Q.T, sparse.hstack([c.sparse() for c, _t in low], format='csr')
+    return roots, Gh, Zl
 
 
 def _draw(eng, parts, rng):
     """e = B^(1/2) z1 + Zl G^(1/2) z2, z1 over the rows (in their order) and
     z2 over the crossed effects' levels, from rng."""
-    roots, Gh = parts
+    roots, Gh, Zl = parts
     z = rng.standard_normal(eng.n)
     e = np.zeros(eng.n)
     for Rh, rows in zip(roots, eng.grows):
         e[rows] = np.einsum('bij,bj->bi', Rh, z[rows])
     if Gh is not None:
-        e += np.asarray(eng.Zl @ (Gh @ rng.standard_normal(Gh.shape[0]))).reshape(-1)
+        e += np.asarray(Zl @ (Gh @ rng.standard_normal(Gh.shape[0]))).reshape(-1)
     return e
 
 
@@ -3999,14 +4638,17 @@ def simulate(table, y, effects=(), rows=None, weight=None, freq=None, no_interce
         b_true = np.linalg.solve(T, full)
     else:
         b_true = m.res.beta.copy()
-    th_true = np.asarray(theta, dtype=float) if theta is not None else m.res.theta.copy()
+    both = th_true, at = _true_theta(m, theta)
     if len(th_true) != len(m.pars) or len(b_true) != p:
         return {'error': 'give a value for every fixed effect and every covariance parameter'}
+    th_said = m.res.said if theta is None else np.asarray(theta, dtype=float)
     eng0 = m.eng
-    if eng0.evaluate(th_true, 0) is None:
-        return {'error': 'these covariance parameters do not give a positive definite covariance of the rows'}
+    if eng0.own()[0].evaluate(at, 0) is None:
+        far = [c.coefs[-1] for i, c in enumerate(m.comps) if i in _code_own(m)[1]]
+        return {'error': 'these covariance parameters do not give a positive definite covariance of the rows'
+                         + (f': the variance of the intercepts is that at {far[0]} = 0, far from the rows, and has to fit the slopes\' to many digits (a column with its mean subtracted needs no such care)' if far else '')}
     try:
-        parts = _sqrt_parts(eng0, th_true)
+        parts = _sqrt_parts(m, eng0, both)
     except ValueError as e:
         return {'error': str(e)}
     mean = m.X @ b_true
@@ -4023,9 +4665,9 @@ def simulate(table, y, effects=(), rows=None, weight=None, freq=None, no_interce
         rng = np.random.default_rng([int(seed), int(start) + i])      # each sample its own seed
         ys_ = mean + _draw(eng0, parts, rng)
         eng = copy.copy(eng0)
-        eng.y = ys_
+        eng.take(ys_)
         try:
-            res = _fit(eng, m.pars, th_true)
+            res = _fit(eng, m.pars, both)
         except ValueError:
             failed += 1
             continue
@@ -4039,14 +4681,14 @@ def simulate(table, y, effects=(), rows=None, weight=None, freq=None, no_interce
             cover[lab].append(1.0 if r['lower'] <= bt <= r['upper'] else 0.0)
         z = float(stats.norm.ppf(1 - alpha / 2))
         for k, pp in enumerate(m.pars):
-            v = float(res.theta[k])
+            v = float(res.said[k])
             cp[pp.label].append(v)
             se = _se_of(res, k)
             if se:
                 lo, hi = (_satt_ci(v, se, alpha) if pp.kind == 'var' and (pp.side == 'R' or pp.tr == 'nonneg') else (v - z * se, v + z * se))
-                cp_cover[pp.label].append(1.0 if lo is not None and lo <= th_true[k] <= hi else 0.0)
+                cp_cover[pp.label].append(1.0 if lo is not None and lo <= th_said[k] <= hi else 0.0)
     return {'tests': tests, 'terms': terms, 'cover': cover, 'estimates': est_, 'covparms': cp, 'cp_cover': cp_cover, 'failed': failed, 'n': int(n),
-            'true': {'beta': bJtrue, 'theta': th_true, 'terms': list(terms), 'params': [pp.label for pp in m.pars]}}
+            'true': {'beta': bJtrue, 'theta': th_said, 'terms': list(terms), 'params': [pp.label for pp in m.pars]}}
 
 
 def _wilson(k, n, alpha=0.05):
@@ -4103,27 +4745,39 @@ def _simulate_code(m, table, table_name, rows, alpha, beta, theta, n, seed):
     """Simulate as code: the same draws (each sample's seed, the square
     roots of V's blocks and of G's crossed part), each sample refitted by the
     code's REML and Kenward-Roger (or Satterthwaite) tests."""
-    L = [ln for ln in _mixed_fit_code(m, table, table_name, rows, full=True, alpha=alpha, tables=False)]
+    L = _mixed_fit_code(m, table, table_name, rows, full=True, alpha=alpha, tables=False, refit=True)
     eng = m.eng
     p = len(m.fe_names)
     T = m.T if m.T is not None else np.eye(p)
     Tm = T[m.order]
     low = set(eng.low)
-    L.append(f'Tm = np.array({J(np.round(Tm, 15).tolist())})   # the report\'s parameters from the fit\'s')
+    own_x, own_z = _code_own(m)
+    L.append(f'Tm = np.array({J([[float(f"{v:.15g}") for v in r] for r in Tm])}){" @ T" if own_x else ""}   # the report\'s parameters from the fit\'s')
     L.append(f'b_true = np.linalg.solve(Tm, np.array({J([float(v) for v in beta])}))   # the true fixed effects (the report\'s coding) in the fit\'s')
-    L.append(f'theta_true = np.array({J([float(v) for v in theta])})   # the true covariance parameters, in the order of names')
+    L.append(f'theta_true = np.array({J([float(v) for v in _code_theta(m, _true_theta(m, theta))])})   # the true covariance parameters, in the order of names'
+             + (f' ({_code_said(m).replace("th", "theta_true")}: the report\'s)' if own_z or _power(m) else ''))
+    if m.rs.by_range:
+        begin = [t for i, t in enumerate(_starts(eng, _true_theta(m, theta))) if i == 0 or not t[2]]
+        L.append(f'starts = np.array({J([[float(f"{v:.6g}") for v in _code_theta(m, t)] for t in begin])})   # where the search begins in each sample: the likelihood of such a range can have several maxima')
     lowk = [k for i in sorted(low) for k in m.comps[i].pidx]
     L.append(f'low = {J(lowk)}   # the crossed random effects\' parameters, drawn apart from the rest of V (as the report does)')
     L += ['th_B = theta_true.copy(); th_B[low] = 0   # V without the crossed random effects: block diagonal',
           'w_, Q_ = np.linalg.eigh(V(th_B)); Bh = (Q_ * np.sqrt(np.maximum(w_, 0))) @ Q_.T   # its symmetric square root']
     if low:
         zi = [m.comps.index(m.comps[i]) for i in sorted(low)]
-        L += [f'Zl = np.hstack([np.hstack(Zs[i]) for i in {J(zi)}])   # the crossed effects\' levels (a coefficient\'s columns together)']
+        several = any(m.comps[i].c > 1 for i in low)
+        if several:
+            zl = [f'np.stack(Zs[{i}], axis=2)' for i in zi]
+            L += [f'Zl = np.hstack([v.reshape(n, -1) for v in [{", ".join(zl)}]])   # the crossed effects\' levels (a level\'s coefficients together)']
+        else:
+            L += [f'Zl = np.hstack([np.hstack(Zs[i]) for i in {J(zi)}])   # the crossed effects\' levels (a coefficient\'s columns together)']
         L += ['G = np.zeros((Zl.shape[1], Zl.shape[1])); o = 0']
         for i in sorted(low):
             c = m.comps[i]
             if c.c == 1:
                 L.append(f'G[o:o + {c.q}, o:o + {c.q}] = theta_true[{c.pidx[0]}] * np.eye({c.q}); o += {c.q}')
+            else:
+                L.append(f'G[o:o + {c.q}, o:o + {c.q}] = np.kron(np.eye({c.nl}), unvech(theta_true[{c.pidx[0]}:{c.pidx[0] + len(c.pidx)}], {c.c})); o += {c.q}')
         L += ['w2, Q2 = np.linalg.eigh(G); Gh = (Q2 * np.sqrt(np.maximum(w2, 0))) @ Q2.T']
     tests = []
     for e in m.d.effects:
@@ -4131,19 +4785,21 @@ def _simulate_code(m, table, table_name, rows, alpha, beta, theta, n, seed):
         if cols:
             tests.append((e['label'], cols))
     L.append(f'effects = {J([[lab, cols] for lab, cols in tests])}')
+    yc = 'yc' if eng.y0 else 'y'
     L += ['pvals = {lab: [] for lab, _ in effects}',
-          'y0 = y',
+          f'{yc}0 = {yc}',
           f'for s in range({int(n)}):',
           f'    rng = np.random.default_rng([{int(seed)}, s])   # each sample its own seed',
           '    e = Bh @ rng.standard_normal(n)' + (' + Zl @ (Gh @ rng.standard_normal(Gh.shape[0]))' if low else ''),
-          '    y = X @ b_true + e',
-          '    th_s, f_s = fit_reml(theta_true.copy())',
+          f'    {yc} = X @ b_true + e' + (' - y.mean()' if eng.y0 else ''),
+          ('    th_s, f_s = fit_reml(theta_true.copy())' if not m.rs.by_range else
+           '    th_s, f_s = min((fit_reml(t) for t in starts), key=lambda v: v[1]["m2"])'),
           '    PhiA_s, ddf_s, _W, _free, C_s = inference(th_s, f_s)',
           '    for lab, cols in effects:',
-          '        Lm = np.eye(p)[cols]; q = np.linalg.matrix_rank(Lm @ C_s @ Lm.T); lam, dfd = ddf_s(Lm)',
+          f'        Lm = {"T" if own_x else "np.eye(p)"}[cols]; q = np.linalg.matrix_rank(Lm @ C_s @ Lm.T); lam, dfd = ddf_s(Lm)',
           '        F = lam * (Lm @ f_s["b"]) @ np.linalg.pinv(Lm @ PhiA_s @ Lm.T) @ (Lm @ f_s["b"]) / q',
           '        pvals[lab].append(stats.f.sf(F, q, dfd))',
-          'y = y0',
+          f'{yc} = {yc}0',
           'for lab, ps in pvals.items():   # the rejection rates',
           '    print(lab, [np.mean(np.array(ps) < a) for a in (0.01, 0.05, 0.1, 0.2)])']
     return '\n'.join(L)
@@ -4154,7 +4810,7 @@ def simulate_code(table, y, effects=(), rows=None, weight=None, freq=None, no_in
                   n=25, seed=1, table_name='data'):
     m = _payload_model(table, rows, y, effects, weight, freq, no_intercept, center, mixed)
     return {'code': _simulate_code(m, table, table_name, rows, alpha, beta if beta is not None else [r['estimate'] for r in _fixed_rows(m, alpha, m.opts['ddfm'])],
-                                   theta if theta is not None else list(m.res.theta), n, seed)}
+                                   theta if theta is not None else list(m.res.said), n, seed)}
 
 
 # ---------------------------------------------------------------------------
@@ -4179,7 +4835,8 @@ def lrt(chisq=0.0, df=1, mixture=False):
 def _rank(M):
     if M.shape[1] == 0:
         return 0
-    s = np.linalg.svd(M, compute_uv=False)
+    size = models.uneven(M)
+    s = np.linalg.svd(M if size is None else M / size, compute_uv=False)
     return int(np.sum(s > s.max() * max(M.shape) * np.finfo(float).eps * 10)) if len(s) else 0
 
 
@@ -4191,7 +4848,7 @@ def skeleton(table, y, effects=(), rows=None, weight=None, freq=None, no_interce
     effect that adds nothing (confounded with a fixed effect or an earlier
     random one) or that leaves the residual nothing (confounded with it)."""
     m = _payload_model(table, rows, y, effects, weight, freq, no_intercept, center, mixed)
-    X = m.X0
+    X = m.X0 @ models.own_parts(m.X0)         # (the same ranks, of columns far from zero too)
     n = len(X)
     names = m.fe_names
     rows_out, warn = [], []
@@ -4208,8 +4865,9 @@ def skeleton(table, y, effects=(), rows=None, weight=None, freq=None, no_interce
     for c, inf in zip(m.comps, m.ginfo):
         Z = np.zeros((len(m.d.df), c.q))
         ok = c.codes0 >= 0
+        vals = c.vals0 @ models.own_parts(c.vals0[ok])
         for a in range(c.c):
-            Z[np.arange(len(m.d.df))[ok], c.codes0[ok] * c.c + a] = c.vals0[ok, a]
+            Z[np.arange(len(m.d.df))[ok], c.codes0[ok] * c.c + a] = vals[ok, a]
         new = np.hstack([cur, Z])
         dfv = _rank(new) - _rank(cur)
         rows_out.append({'source': inf['label'], 'kind': 'Random', 'df': dfv})
@@ -4243,35 +4901,31 @@ def profile_ci(table, y, effects=(), rows=None, weight=None, freq=None, no_inter
         return {'error': 'profile-likelihood intervals are for the linear mixed models here'}
     res, eng, pars = m.res, m.eng, m.pars
     target = -2 * res.ll + float(stats.chi2.ppf(1 - alpha, 1))
-    groups = [(c.c, c.pidx) for c in eng.comps if c.c > 1]
-    if eng.rs.kind == 'un':
-        groups.append((eng.rs.J, eng.rs.pidx))
-    tr = _Trans(pars, groups)
+    tr = _Trans.of(eng, pars)
     z = float(stats.norm.ppf(1 - alpha / 2))
     out = []
     total = len(pars)
     sizes = eng.sizes()
     for k, pp in enumerate(pars):
         print(f'smui:progress profile {k} {total}', flush=True)
-        est = float(res.theta[k])
-        se = _se_of(res, k)
-        row = {'param': pp.label, 'estimate': est, 'lower': None, 'upper': None, 'wald_lower': est - z * se if se else None, 'wald_upper': est + z * se if se else None}
+        est, said = float(res.theta[k]), float(res.said[k])          # (the steps are taken in the engine's parameter)
+        se = float(math.sqrt(max(res.Wcov[k, k], 0.0)))
+        w = _se_of(res, k)
+        row = {'param': pp.label, 'estimate': said, 'lower': None, 'upper': None, 'wald_lower': said - z * w if w else None, 'wald_upper': said + z * w if w else None}
         if k in res.boundary or not se or k in tr.in_group:
             out.append(row)
             continue
         lo_ok = pp.tr in ('free', 'nonneg') or pp.kind in ('cov',)
-        warm = [res.theta.copy()]
+        warm = [_at(res)[1]]          # (in the engine's own coordinates; this parameter is the same in both)
 
         def prof(t):
             th0 = warm[0].copy()
             th0[k] = t
-            if pp.tr == 'log' and t <= 0:
+            if pp.tr == 'log' and t <= 0 and not (pp.power and eng.rs.both and t < 0):
                 return None
             if pp.tr == 'nonneg' and t < 0:
                 return None
             if pp.tr in ('tanh',) and abs(t) >= 1:
-                return None
-            if pp.tr == 'logit' and not (0 < t < 1):
                 return None
             try:
                 th, E, _c, _i, _h = _search(eng, th0, tr, fixed=(k,), maxit=100)
@@ -4279,7 +4933,7 @@ def profile_ci(table, y, effects=(), rows=None, weight=None, freq=None, no_inter
                 return None
             if E is None:
                 return None
-            warm[0] = th
+            warm[0] = np.array(E['theta'], dtype=float)
             return -2 * E['ll']
 
         for side in (-1, 1):
@@ -4300,7 +4954,7 @@ def profile_ci(table, y, effects=(), rows=None, weight=None, freq=None, no_inter
                     break
                 a = t
                 step *= 1.6
-            warm[0] = res.theta.copy()
+            warm[0] = _at(res)[1]
             if b is None:
                 if side < 0 and not lo_ok and pp.tr == 'log':
                     row['lower'] = None
@@ -4317,8 +4971,8 @@ def profile_ci(table, y, effects=(), rows=None, weight=None, freq=None, no_inter
                     lo_t = mid
                 if abs(hi_t - lo_t) < 1e-7 * max(sizes[k], abs(est)):
                     break
-            row['upper' if side > 0 else 'lower'] = 0.5 * (lo_t + hi_t)
-            warm[0] = res.theta.copy()
+            row['upper' if side > 0 else 'lower'] = pp.said(0.5 * (lo_t + hi_t))
+            warm[0] = _at(res)[1]
         out.append(row)
     print(f'smui:progress profile {total} {total}', flush=True)
     code = '\n'.join([ln for ln in _mixed_fit_code(m, table, table_name, rows) if not ln.startswith('print(')] + [
@@ -4332,7 +4986,7 @@ def profile_ci(table, y, effects=(), rows=None, weight=None, freq=None, no_inter
         '    return minimize(obj, th[free_], method="Nelder-Mead", options={"xatol": 1e-9, "fatol": 1e-10, "maxiter": 20000}).fun if free_ else obj([])',
         'for k, nm in enumerate(names):',
         '    se = np.sqrt(W[k, k]) if "W" in dir() else None',
-        '    print(nm, th[k])'])
+        f'    print(nm, {_code_said(m)}[k])' if _code_said(m) != 'B @ th' else '    print(nm, (B @ th)[k])'])
     return {'rows': out, 'code': code}
 
 
@@ -4434,17 +5088,20 @@ def indicator(table, y, effects=(), rows=None, weight=None, freq=None, no_interc
     Xi = patsy.dmatrix(rhs, _indicator_frame(d), return_type='dataframe')
     names = list(Xi.columns)
     Xi = np.asarray(Xi, dtype=float)
-    M = np.linalg.lstsq(Xi, m.X0, rcond=None)[0]
-    if np.max(np.abs(Xi @ M - m.X0)) > 1e-8 * max(1.0, float(np.max(np.abs(m.X0)))):
+    # M and its rows are of the engine's columns, which lie at right angles however far from zero the model's do
+    Ui, Xo = models.own_parts(Xi), m.X0 @ m.eng.C
+    K = models.lstsq(Xi @ Ui, Xo)[0]
+    noise = 64 * np.finfo(float).eps * np.abs(m.X0).max(axis=0) @ np.abs(m.eng.C)          # (the model's columns are larger than their own parts far from zero)
+    if np.any(np.abs(Xi @ Ui @ K - Xo).max(axis=0) > 1e-8 * np.abs(Xo).max(axis=0) + noise):
         return {'error': 'the indicator coding spans other columns than the report\'s design here (an interaction without its main effects)'}
     method = m.opts['ddfm']
-    C = m.res.cov(method)
-    b = M @ m.res.beta
-    V = M @ C @ M.T
+    M = Ui @ K
+    b = M @ np.linalg.solve(m.eng.C, m.res.beta)
+    V = m.res.var(M, method, own=True)
     out = []
     for j, nm in enumerate(names):
         se = float(math.sqrt(max(V[j, j], 0.0)))
-        df = _df_of(m, M[j])
+        df = _df_of(m, M[j], own=True)
         t = b[j] / se if se > 0 else float('nan')
         tc = _tq(alpha, df)
         out.append({'term': d.label(nm), 'estimate': float(b[j]), 'se': se, 'dfden': df, 't': t,
@@ -4452,7 +5109,7 @@ def indicator(table, y, effects=(), rows=None, weight=None, freq=None, no_interc
                     'lower': float(b[j] - tc * se), 'upper': float(b[j] + tc * se)})
     code = [ln for ln in _mixed_fit_code(m, table, table_name, rows, full=True, alpha=alpha, tables=False)] + [
         f'Xi = np.asarray(patsy.dmatrix({J(_indicator_code_rhs(d))}, d), dtype=float)   # every level 0/1 but the last',
-        'M = np.linalg.lstsq(Xi, X, rcond=None)[0]   # Xi M = X: the indicator parameters from the report\'s',
+        'Qi, Ri = np.linalg.qr(Xi); M = np.linalg.solve(Ri, Qi.T @ X)   # Xi M = X: the indicator parameters from the report\'s',
         'bi, Ci = M @ beta, M @ PhiA @ M.T',
         'for j in range(len(bi)):',
         '    se = np.sqrt(Ci[j, j]); dfd = ddf(M[j][None, :])[1]',

@@ -66,7 +66,7 @@ from statsmodels.stats.mediation import Mediation
 
 from . import data, models
 from .registry import api
-from .util import PX, code_head, col, is_date, is_time, one_line, pt as _pt, q, rows_sig, show_time, shown, stat_code, unit_of
+from .util import PX, code_head, col, in_units, is_date, is_time, level_label, one_line, pt as _pt, q, rows_sig, show_time, shown, stat_code, unit_of
 from .util import table as rtable
 
 J = json.dumps
@@ -102,10 +102,7 @@ def _num(v):
 
 def _text(v):
     """A level or a value as the page shows it: 1.0 as 1."""
-    v = _num(v)
-    if isinstance(v, float):
-        return f'{v:.6g}'
-    return str(v)
+    return level_label(_num(v))
 
 
 def _level(table, name, v):
@@ -130,7 +127,7 @@ def _texts(table, name):
     if is_time(table, name):
         fmt = data.meta(table, name).get('format')
         return (lambda v: show_time(v, fmt),) * 2
-    return shown(table, name) or _g, shown(table, name, apart=True) or _g
+    return in_units(table, name), in_units(table, name, apart=True)
 
 
 def _own(table, name, v):
@@ -801,6 +798,10 @@ def _diagram_code(S, info, head, plot, alpha):
     eff = info['effect'][1] or (lambda v: f'sig({v})')
     lo_hi = [eff('e[\'Lower CI bound\']'), eff('e[\'Upper CI bound\']')]
     defs = info['effect'][0] + [v for v in info['m_code'][0] if v not in info['effect'][0]]
+
+    def named(role, name, sub):   # the lines in a box: a name too long for it is written smaller, as small as 7
+        px = lambda text, most: min(most, max(7, round(bw / 10.2 * (width - 12) / (0.56 * max(len(text), 1)), 1)))      # noqa: E731
+        return f'[("{role}", True, {f["node"]}), ({J(name)}, False, {px(name, f["node"]):g}), ({J(sub)}, False, {px(sub, f["sub"]):g})]'
     c = head + SIG_LINES + (['', *defs] if defs else []) + ['',
          'def edge(a, b, pad=0.12):   # where the line from the box at a to the box at b leaves the first box',
          '    dx, dy = b[0] - a[0], b[1] - a[1]',
@@ -829,9 +830,9 @@ def _diagram_code(S, info, head, plot, alpha):
           f'    ax.add_patch(plt.Rectangle((p[0] - {bw} / 2, p[1] - {bh} / 2), {bw}, {bh}, facecolor=(0, 0, 0, 0.025), edgecolor="{TEXT}", linewidth={_pt(1.2)}))',
           f'for p, q, color in ((T, M, "{ACME}"), (M, Y, "{ACME}"), (T, Y, "{ADE}")):   # the indirect path in blue, the direct path in rose',
           f'    ax.annotate("", xy=edge(q, p), xytext=edge(p, q), color=color, arrowprops={{"arrowstyle": "-|>", "color": color, "lw": {_pt(2)}, "shrinkA": 0, "shrinkB": 0, "mutation_scale": 12}})',
-          f'label(*T, [("Treatment", True, {f["node"]}), ({J(S["treatment"])}, False, {f["node"]}), ({J(plot.get("tlabel") or "")}, False, {f["sub"]})])',
-          f'label(*M, [("Mediator", True, {f["node"]}), ({J(S["mediator"])}, False, {f["node"]}), ({J(mlabel[S["mediator_model"]])}, False, {f["sub"]})])',
-          f'label(*Y, [("Outcome", True, {f["node"]}), ({J(S["y"])}, False, {f["node"]}), ({J(mlabel[S["outcome_model"]])}, False, {f["sub"]})])']
+          f'label(*T, {named("Treatment", S["treatment"], plot.get("tlabel") or "")})',
+          f'label(*M, {named("Mediator", S["mediator"], mlabel[S["mediator_model"]])})',
+          f'label(*Y, {named("Outcome", S["y"], mlabel[S["outcome_model"]])})']
     est = {k: '{' + eff(f"{k}['Estimate']") + '}' for k in ('acme', 'ade', 'tot')}
     if compact:
         acme_l = [line(f"ACME {est['acme']}", True, f['eff']), f"(ci(acme), False, {f['eff']})"]

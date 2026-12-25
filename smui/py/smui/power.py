@@ -12,7 +12,7 @@ sample size given, the power curve is the answer.
   k Sample Means         statsmodels FTestAnovaPower, Cohen's f from the means
   One Sample Proportion  statsmodels NormalIndPower (one sample: ratio 0) on
                          Cohen's h (proportion_effectsize), and the exact
-                         binomial power from binom_test_reject_interval
+                         binomial power over the test's rejection region
   Two Sample Proportions statsmodels power_proportions_2indep (the pooled
                          z test)
   One Sample Variance    the chi-square test of a variance, exactly (scipy)
@@ -25,9 +25,9 @@ import json
 import math
 
 import numpy as np
-from scipy import optimize, stats
+from scipy import optimize, special, stats
 from statsmodels.stats.power import FTestAnovaPower, NormalIndPower, TTestIndPower, ttest_power
-from statsmodels.stats.proportion import binom_test_reject_interval, power_proportions_2indep, proportion_effectsize
+from statsmodels.stats.proportion import power_proportions_2indep, proportion_effectsize
 
 from .registry import api
 
@@ -52,7 +52,7 @@ def _alt(sides, sign=1):
 
 def _solve_increasing(f, target, lo, hi, grow=True):
     """The x in [lo, hi] (hi doubled while needed) where the increasing f(x)
-    reaches target."""
+    reaches target, to 1e-10 or, for a small hi, to 1e-12 of it."""
     flo = f(lo) - target
     if flo >= 0:
         return lo
@@ -64,7 +64,7 @@ def _solve_increasing(f, target, lo, hi, grow=True):
         tries += 1
     if fhi < 0:
         return float('nan')
-    return optimize.brentq(lambda x: f(x) - target, lo, hi, xtol=1e-10)
+    return optimize.brentq(lambda x: f(x) - target, lo, hi, xtol=min(1e-10, 1e-12 * hi))
 
 
 def _safe(p, ncp):
@@ -86,6 +86,41 @@ def _ceil_n(n_frac, power_at, target):
             return n, pw
         n += 1
     return None, None
+
+
+MANY_SIZES = 100_000   # up to so many sample sizes are gone through one by one
+
+
+def _smallest_exact(power_of, size, v0, v1, level, nf, target):
+    """The smallest whole sample size at which an exact test of the value v0 has at least the target power at v1, and the smallest from which every
+    larger one has it too, as the power zigzags with the size. Up to MANY_SIZES are gone through (power_of: from an array of sizes to their powers).
+    Where there are more, the critical counts are, each with the sizes it belongs to: size(c, q, v) is the size, not a whole one, at which a count
+    below c has the probability q at the value v: those within twelve standard deviations of the count expected at the approximate size nf. The
+    far tail of a two-sided test is left out there."""
+    top = int(max(10, 6 * nf))
+    if top <= MANY_SIZES:
+        n = np.arange(1, top + 40)
+        ok = power_of(n) >= target
+        if not ok[:top].any():
+            return None, None
+        return int(n[np.argmax(ok)]), int(np.flatnonzero(~ok)[-1]) + 2 if not ok.all() else 1
+    up, half = v1 >= v0, min(int(12 * math.sqrt(nf * max(v0, v1))) + 50, MANY_SIZES // 2)
+    start = max(1, int(nf * (v0 + v1) / 2) - half)
+    c = np.arange(start, start + 2 * half, dtype=float)
+    if up:      # a count of c or more rejects: up to the size where that has the level's probability at v0
+        last = np.floor(size(c, 1 - level, v0))
+        first = np.r_[1, last[:-1] + 1]
+        a, b = np.maximum(first, np.ceil(size(c, 1 - target, v1))), last
+    else:       # a count below c rejects: from the size where that has the level's probability at v0
+        first = np.ceil(size(c, level, v0))
+        last = np.r_[first[1:] - 1, first[-1]]
+        a, b = first, np.minimum(last, np.floor(size(c, target, v1)))
+    held, good = first <= last, a <= b      # the sizes a to b of first to last have the power
+    held[0] &= start == 1                   # (where the first count's sizes begin is not known then)
+    if not (held & good).any():
+        return None, None
+    short = np.where(up, np.minimum(a - 1, last), last)[held & ((a > first) if up else (b < last))]
+    return int(a[np.argmax(held & good)]), int(short[-1]) + 1 if len(short) else 1
 
 
 def _grid(lo, hi, m=60, integer=False):
@@ -224,7 +259,7 @@ def _solve_three(pw, diff, n, power, n_min, diff_name, n_name, diff_hi, integer=
 
         def f(d):
             return pw(sign * d, float(n))
-        d = _solve_increasing(f, float(power), 1e-9, diff_hi / 6)
+        d = _solve_increasing(f, float(power), 1e-9 * diff_hi / 6, diff_hi / 6)
         values['diff'] = d
         solved = 'diff'
     curves = {}
@@ -237,7 +272,7 @@ def _solve_three(pw, diff, n, power, n_min, diff_name, n_name, diff_hi, integer=
     if _given(values['n']):
         n0 = float(values['n'])
         dd = abs(float(values['diff'])) if _given(values['diff']) else diff_hi / 3
-        xs = np.linspace(0, max(2.5 * dd, 1e-9), 60)
+        xs = np.linspace(0, 2.5 * dd or diff_hi / 3, 60)
         sgn = -1.0 if _given(values['diff']) and float(values['diff']) < 0 else 1.0
         curves['diff'] = {'x': sgn * xs, 'y': [pw(sgn * x, n0) for x in xs], 'label': diff_name, 'at': n0}
     return {'values': values, 'solved': solved, 'rows': rows, 'notes': notes, 'curves': curves}
@@ -261,11 +296,16 @@ def _one_prop(alpha, sides, p0=None, p1=None, n=None, power=None, **_):
         nn = int(round(nn))
         if nn < 1:
             return float('nan')
+        return float(exact_of(pp, nn))
+
+    def exact_of(pp, nn):
+        # the test rejects at lo or less and at hi or more, a one-sided one on its own side only
         a = alt if alt == 'two-sided' else ('larger' if pp >= p0 else 'smaller')
-        lo, hi = binom_test_reject_interval(p0, nn, alpha=alpha, alternative=a)
-        return float(stats.binom.cdf(lo, nn, pp) + stats.binom.sf(hi - 1, nn, pp))
+        tail = alpha / 2 if a == 'two-sided' else alpha
+        dn = stats.binom.cdf(stats.binom.ppf(tail, nn, p0) - 1, nn, pp) if a != 'larger' else 0.0
+        return dn + (stats.binom.sf(stats.binom.isf(tail, nn, p0), nn, pp) if a != 'smaller' else 0.0)
     values = {'p1': p1, 'n': n, 'power': power}
-    rows, notes = [], ['Power by the normal approximation on Cohen\'s h = 2·asin√p − 2·asin√p₀ (statsmodels NormalIndPower, one sample) and exactly from the binomial test\'s rejection region (binom_test_reject_interval). The exact power zigzags with n.']
+    rows, notes = [], ['Power by the normal approximation on Cohen\'s h = 2·asin√p − 2·asin√p₀ (statsmodels NormalIndPower, one sample) and exactly from the binomial test\'s rejection region. The exact power zigzags with n.']
     solved = None
     if _given(p1) and _given(n):
         values['power'] = approx(float(p1), float(n))
@@ -280,18 +320,10 @@ def _one_prop(alpha, sides, p0=None, p1=None, n=None, power=None, **_):
         ni, pi = _ceil_n(nf, lambda x: approx(float(p1), x), float(power))
         if ni is not None:
             rows.append([f'Whole sample size (actual power {pi:.4f})', ni, 'int'])
-        ne = None
-        for m in range(1, int(max(10, 6 * nf)) + 1):
-            if exact(float(p1), m) >= float(power):
-                ne = m
-                break
+        ne, nx = _smallest_exact(lambda m: exact_of(float(p1), m), lambda c, q, v: special.bdtrin(c - 1, q, v), p0, float(p1),
+                                 alpha / 2 if alt == 'two-sided' else alpha, nf, float(power))
         rows.append(['Smallest n with exact power ≥ target', ne, 'int'])
-        if ne is not None:
-            # the smallest n from which every larger n also has the power
-            nx = ne
-            for m in range(ne, int(max(10, 6 * nf)) + 40):
-                if exact(float(p1), m) < float(power):
-                    nx = m + 1
+        if nx is not None:
             rows.append(['Smallest n with exact power ≥ target from there on', nx, 'int'])
     elif _given(n) and _given(power):
         f = lambda pp: approx(pp, float(n))
@@ -312,11 +344,14 @@ def _one_prop(alpha, sides, p0=None, p1=None, n=None, power=None, **_):
         nn = float(values['n'])
         xs = np.linspace(0.001, 0.999, 120)
         curves['diff'] = {'x': xs, 'y': [approx(x, nn) for x in xs], 'y_exact': [exact(x, nn) for x in xs], 'label': 'Proportion p', 'at': nn}
-    code = '\n'.join(['from statsmodels.stats.power import NormalIndPower', 'from statsmodels.stats.proportion import proportion_effectsize, binom_test_reject_interval',
+    tail = 'alpha / 2' if alt == 'two-sided' else 'alpha'
+    code = '\n'.join(['from statsmodels.stats.power import NormalIndPower', 'from statsmodels.stats.proportion import proportion_effectsize',
                       f'p0, p1, n, alpha = {p0!r}, {values["p1"]!r}, {values["n"]!r}, {alpha!r}',
                       f'h = proportion_effectsize(p1, p0); print(NormalIndPower().power(effect_size=h, nobs1=n, alpha=alpha, ratio=0, alternative={alt!r}))',
-                      f'lo, hi = binom_test_reject_interval(p0, int(round(n)), alpha=alpha, alternative={alt!r})',
-                      'print(stats.binom.cdf(lo, int(round(n)), p1) + stats.binom.sf(hi - 1, int(round(n)), p1))   # exact power'])
+                      'm = int(round(n)); dn = up = 0.0   # the exact power: the binomial probability of the rejection region',
+                      *([f'dn = stats.binom.cdf(stats.binom.ppf({tail}, m, p0) - 1, m, p1)   # so few successes that the test rejects'] if alt != 'larger' else []),
+                      *([f'up = stats.binom.sf(stats.binom.isf({tail}, m, p0), m, p1)   # so many'] if alt != 'smaller' else []),
+                      'print(dn + up)'])
     return {'values': values, 'solved': solved, 'rows': rows, 'notes': notes, 'curves': curves, 'code': code}
 
 
@@ -444,11 +479,11 @@ def _one_var(alpha, sides, var0=None, dvar=None, n=None, power=None, **_):
         if ni is not None:
             rows.append([f'Whole sample size (actual power {pi:.4f})', ni, 'int'])
     elif _given(n) and _given(power):
-        up = _solve_increasing(lambda d: pw(d, float(n)), float(power), 1e-12, 10 * v0)
+        up = _solve_increasing(lambda d: pw(d, float(n)), float(power), 1e-12 * v0, 10 * v0)
         values['dvar'] = up
         solved = 'dvar'
         if not two:
-            dn = _solve_increasing(lambda d: pw(-d, float(n)), float(power), 1e-12, v0 * (1 - 1e-9), grow=False)
+            dn = _solve_increasing(lambda d: pw(-d, float(n)), float(power), 1e-12 * v0, v0 * (1 - 1e-9), grow=False)
             if np.isfinite(dn):
                 rows.append(['Difference to detect, smaller variance', -dn])
     if _given(values['dvar']):
@@ -494,20 +529,16 @@ def _poisson(alpha, sides, lam0=None, dlam=None, n=None, power=None, **_):
         return float(up if d >= 0 else dn)
 
     def exact(d, nn):
-        l1 = l0 + d
-        mu0, mu1 = nn * l0, nn * l1
+        return float(exact_of(d, nn))
+
+    def exact_of(d, nn):
+        mu0, mu1 = nn * l0, nn * (l0 + d)
         a = alpha / 2 if two else alpha
-        hi = int(stats.poisson.isf(a, mu0)) + 1          # reject when X >= hi: P0(X >= hi) <= a
-        while hi > 0 and stats.poisson.sf(hi - 2, mu0) <= a:
-            hi -= 1
-        lo = int(stats.poisson.ppf(a, mu0)) - 1          # reject when X <= lo
-        while stats.poisson.cdf(lo + 1, mu0) <= a:
-            lo += 1
-        p_up = stats.poisson.sf(hi - 1, mu1)
-        p_dn = stats.poisson.cdf(lo, mu1) if lo >= 0 else 0.0
-        if two:
-            return float(p_up + p_dn)
-        return float(p_up if d >= 0 else p_dn)
+        hi = stats.poisson.isf(a, mu0) + 1               # reject when X >= hi: P0(X >= hi) <= a
+        lo = stats.poisson.ppf(a, mu0)                   # reject when X <= lo
+        lo = np.where(stats.poisson.cdf(lo, mu0) <= a, lo, lo - 1)
+        p_up, p_dn = stats.poisson.sf(hi - 1, mu1), stats.poisson.cdf(lo, mu1)
+        return p_up + p_dn if two else p_up if d >= 0 else p_dn
     values = {'dlam': dlam, 'n': n, 'power': power}
     rows, notes = [], ['The test of a Poisson rate per unit: the normal approximation of the total count over n units, and the exact Poisson power from the rejection region of the count. The difference to detect is λ₁ − λ₀.']
     solved = None
@@ -522,14 +553,11 @@ def _poisson(alpha, sides, lam0=None, dlam=None, n=None, power=None, **_):
         ni, pi = _ceil_n(nf, lambda x: approx(float(dlam), float(x)), float(power))
         if ni is not None:
             rows.append([f'Whole number of units (actual power {pi:.4f})', ni, 'int'])
-            ne = None
-            for m in range(1, int(max(10, 6 * nf)) + 1):
-                if exact(float(dlam), m) >= float(power):
-                    ne = m
-                    break
+            ne = _smallest_exact(lambda m: exact_of(float(dlam), m), lambda c, q, v: special.gammainccinv(c, q) / v, l0, l0 + float(dlam),
+                                 alpha / 2 if two else alpha, nf, float(power))[0]
             rows.append(['Smallest n with exact power ≥ target', ne, 'int'])
     elif _given(n) and _given(power):
-        values['dlam'] = _solve_increasing(lambda d: approx(d, float(n)), float(power), 1e-12, 10 * l0 + 10)
+        values['dlam'] = _solve_increasing(lambda d: approx(d, float(n)), float(power), 1e-12 * l0, 10 * max(l0, 1 / float(n)))
         solved = 'dlam'
     curves = {}
     if _given(values['dlam']):
@@ -554,7 +582,7 @@ def _sigma(defects=None, opportunities=None, sigma_level=None, **_):
     if _given(defects) and _given(opportunities):
         if not 0 <= float(defects) < float(opportunities):
             return {'error': 'the defects must be fewer than the opportunities'}
-        values['sigma_level'] = float(stats.norm.ppf(1 - float(defects) / float(opportunities)) + 1.5)
+        values['sigma_level'] = float(stats.norm.isf(float(defects) / float(opportunities)) + 1.5)
         solved = 'sigma_level'
     elif _given(sigma_level) and _given(opportunities):
         values['defects'] = float(opportunities) * float(stats.norm.sf(float(sigma_level) - 1.5))
@@ -568,7 +596,7 @@ def _sigma(defects=None, opportunities=None, sigma_level=None, **_):
     return {'values': values, 'solved': solved, 'rows': rows, 'curves': {},
             'notes': ['Sigma quality level = Φ⁻¹(1 − defects/opportunities) + 1.5, the customary long-term 1.5σ shift.'],
             'code': '\n'.join([HEAD, f'defects, opportunities = {values["defects"]!r}, {values["opportunities"]!r}',
-                               'print(stats.norm.ppf(1 - defects / opportunities) + 1.5)   # the sigma quality level'])}
+                               'print(stats.norm.isf(defects / opportunities) + 1.5)   # the sigma quality level'])}
 
 
 # ---- the power curves as matplotlib code ------------------------------------------------------------------
@@ -590,7 +618,7 @@ def solve(f, target, lo, hi, grow=True):
         fhi, tries = f(hi) - target, tries + 1
     if fhi < 0:
         return float("nan")
-    return optimize.brentq(lambda x: f(x) - target, lo, hi, xtol=1e-10)
+    return optimize.brentq(lambda x: f(x) - target, lo, hi, xtol=min(1e-10, 1e-12 * hi))
 '''.strip('\n')
 
 SAFE_CODE = '''
@@ -662,7 +690,7 @@ def _pre_k_means(alpha, sd=None, extra=0, means=None, **_):
 
 
 def _pre_one_prop(alpha, sides, alt, p0=None, **_):
-    return ['from statsmodels.stats.power import NormalIndPower', 'from statsmodels.stats.proportion import binom_test_reject_interval, proportion_effectsize'], [
+    return ['from statsmodels.stats.power import NormalIndPower', 'from statsmodels.stats.proportion import proportion_effectsize'], [
         f'alpha, p0 = {_r(alpha)}, {_r(p0)}   # Alpha, Null Proportion', _sides(sides, alt), '', '',
         'def approx(p, n):',
         '    """The power by the normal approximation on Cohen\'s h (statsmodels NormalIndPower, one sample)."""',
@@ -671,13 +699,15 @@ def _pre_one_prop(alpha, sides, alt, p0=None, **_):
         '    return float(NormalIndPower().power(effect_size=h, nobs1=n, alpha=alpha, ratio=0, alternative=a))',
         '', '',
         'def exact(p, n):',
-        '    """The exact power: the binomial probability of the test\'s rejection region (binom_test_reject_interval)."""',
+        '    """The exact power: the binomial probability of the test\'s rejection region, a one-sided test\'s on its own side only."""',
         '    n = int(round(n))',
         '    if n < 1:',
         '        return float("nan")',
         '    a = alt if alt == "two-sided" else ("larger" if p >= p0 else "smaller")',
-        '    lo, hi = binom_test_reject_interval(p0, n, alpha=alpha, alternative=a)',
-        '    return float(stats.binom.cdf(lo, n, p) + stats.binom.sf(hi - 1, n, p))']
+        '    tail = alpha / 2 if a == "two-sided" else alpha',
+        '    dn = 0.0 if a == "larger" else stats.binom.cdf(stats.binom.ppf(tail, n, p0) - 1, n, p)   # so few successes that the test rejects',
+        '    up = 0.0 if a == "smaller" else stats.binom.sf(stats.binom.isf(tail, n, p0), n, p)   # so many',
+        '    return float(dn + up)']
 
 
 def _pre_two_props(alpha, sides, alt, p2=None, null_diff=0.0, ratio=1.0, **_):
@@ -780,11 +810,11 @@ def _solve_lines(situation, values, solved, inputs, alt):
         return [f'n = solve({f}, power, {lo}, {hi})   # the Sample Size, computed']
     # the effect, from the sample size and the power
     if situation in ('one_mean', 'two_means'):
-        return [f'diff = solve(lambda d: power_at(d, n), power, 1e-9, sd)   # the Difference to Detect, computed']
+        return ['diff = solve(lambda d: power_at(d, n), power, 1e-9 * sd, sd)   # the Difference to Detect, computed']
     if situation == 'one_var':
-        return ['dvar = solve(lambda d: power_at(d, n), power, 1e-12, 10 * v0)   # the difference to detect, computed']
+        return ['dvar = solve(lambda d: power_at(d, n), power, 1e-12 * v0, 10 * v0)   # the difference to detect, computed']
     if situation == 'poisson':
-        return ['dlam = solve(lambda d: approx(d, n), power, 1e-12, 10 * l0 + 10)   # the difference to detect, computed']
+        return ['dlam = solve(lambda d: approx(d, n), power, 1e-12 * l0, 10 * max(l0, 1 / n))   # the difference to detect, computed']
     if situation == 'one_prop':
         if (inputs.get('p1') is None or float(inputs['p1']) >= float(inputs['p0'])):
             return ['p1 = solve(lambda p: approx(p, n), power, p0 + 1e-9, 1 - 1e-9, grow=False)   # the Proportion, computed']

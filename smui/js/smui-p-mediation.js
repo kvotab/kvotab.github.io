@@ -152,8 +152,11 @@
     const box = (p, fill) => ({ type: 'rect', xref: 'x', yref: 'y', x0: p.x - bw / 2, x1: p.x + bw / 2, y0: p.y - bh / 2, y1: p.y + bh / 2, line: { color: C.text, width: 1.2 }, fillcolor: fill, layer: 'below' });
     const fill = C.dark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.025)';
     const tLabel = treatLabel(ctx, res);
+    // a name too long for its box is written smaller, as small as 7
+    const inBox = (text, size) => Math.min(size, Math.max(7, Math.round(10 * (bw / 10.2) * (width - 12) / (0.56 * (String(text).length || 1))) / 10));
+    const sized = (text, size) => `<span style="font-size:${inBox(text, size)}px">${esc(text)}</span>`;
     const node = (p, role, name, sub) => ({ x: p.x, y: p.y, xref: 'x', yref: 'y', showarrow: false, align: 'center', font: { size: f.node, color: C.text },
-      text: `<b>${role}</b><br>${esc(name)}${sub ? `<br><span style="font-size:${f.sub}px">${esc(sub)}</span>` : ''}` });
+      text: `<b>${role}</b><br>${sized(name, f.node)}${sub ? `<br>${sized(sub, f.sub)}` : ''}` });
     const arrow = (a, b, color) => {
       const st = edge(a, b, bw, bh), e = edge(b, a, bw, bh);
       return { x: e.x, y: e.y, ax: st.x, ay: st.y, xref: 'x', yref: 'y', axref: 'x', ayref: 'y', showarrow: true, arrowhead: 2, arrowsize: 1.1, arrowwidth: 2, arrowcolor: color, text: '' };
@@ -385,9 +388,9 @@
       } else if (c) {
         const [d0, d1] = defaultContrast(c), clock = !!like(c).like;
         const num = (v) => { const x = typeof v === 'number' ? v : number({ value: v ?? '' }, c); return Number.isFinite(x) ? x : null; };
-        const text = (v) => (clock ? SM.grid.editText(c, v) : String(v)), round6 = (v) => (clock ? v : +v.toPrecision(6));
-        ctlIn.value = text(num(st.control) ?? round6(d0));
-        trtIn.value = text(num(st.treated) ?? round6(d1));
+        const text = (v) => (clock ? SM.grid.editText(c, v) : String(v)), short = (v) => (clock ? v : SM.util.shortened(v, d1 - d0));
+        ctlIn.value = text(num(st.control) ?? short(d0));
+        trtIn.value = text(num(st.treated) ?? short(d1));
         for (const i of [ctlIn, trtIn]) {   // a phone's keys for numbers have no colon, and no hyphen
           if (clock) i.removeAttribute('inputmode'); else i.setAttribute('inputmode', 'decimal');
           i.placeholder = isDated(c) ? 'yyyy-mm-dd' : clock ? 'hh:mm' : '';

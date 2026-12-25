@@ -35,6 +35,11 @@ length of the series (its values, residuals, responses, forecasts) and the
 estimates of its equation are back in milliseconds, by the day of a regressor
 of dates.
 
+Series far from zero beside their spread, or of very different sizes (a rate
+beside a gross domestic product), are fitted in units of their own: with their
+levels beside a column of ones, or beside each other, statsmodels' equations
+keep no digits. _own says when, _Var and _Vecm turn the results back.
+
 Every result carries the Python that computes it from a CSV export of the
 table.
 """
@@ -336,9 +341,24 @@ def _back(P, *names, unit='unit'):
     return [f'{many} = ' + (f'{many} * {unit}' if len(names) == 1 else f'(v * {unit} for v in ({many}))') + '   # dates and lengths of time in milliseconds again, as the graph has them']
 
 
+def _own_lines(U, exog, Y='Y'):
+    """Lines of a code that put the series Y (and the exogenous columns X) in
+    units of their own, z (and Xz), as _own found them."""
+    if U is None:
+        return []
+    of = lambda v, origin: f'{v}.mean().to_numpy(), {v}.std(ddof=0).to_numpy()' if origin else f'0.0, np.sqrt(({v} ** 2).mean()).to_numpy()'   # noqa: E731
+    L = [f'at, size = {of(Y, U.origin)}   # series this far from zero, or this different in size, are fitted in units of their own: as they are, the equations keep no digits',
+         f'z = ({Y} - at) / size' if U.origin else f'z = {Y} / size']
+    if exog:
+        L += [f'xat, xsize = {of("X", U.xorigin)}', 'Xz = (X - xat) / xsize' if U.xorigin else 'Xz = X / xsize']
+    return L
+
+
 def _fit_code(P, p, trend, order=None):
     Y = f'Y[{json.dumps(list(order))}]' if order and list(order) != P.names else 'Y'
-    return f'res = VAR({Y}{", exog=X" if P.exog else ""}).fit({int(p)}, trend={trend!r})'
+    U = _own_var(P, trend, order)
+    x = '' if not P.exog else ', exog=X' if U is None else ', exog=Xz'
+    return '\n'.join([*_own_lines(U, P.exog, Y), f'res = VAR({Y if U is None else "z"}{x}).fit({int(p)}, trend={trend!r})'])
 
 
 # ---- the graphs as matplotlib code ---------------------------------------------
@@ -422,6 +442,161 @@ def _forecast_plot(P, title, obs, fitted):
     return L
 
 
+# ---- series in units of their own --------------------------------------------------
+
+class _Own:
+    """The units a model is fitted in: (y - at) / size of the series and
+    (x - xat) / xsize of the exogenous columns."""
+
+    def y(self, v):
+        return (np.asarray(v, dtype=float) - self.at) / self.size
+
+    def x(self, v):
+        return None if v is None else (np.asarray(v, dtype=float) - self.xat) / self.xsize
+
+
+def _own(Y, X, limit, ones, origin, xorigin):
+    """The units of their own for the series Y (n x k) and the exogenous
+    columns X (or None) of a model, None where it can take them as they are:
+    where the matrix of its regressors, with a column of ones if it has one,
+    has a condition number under limit, or units do not make it better. The
+    series may count from an origin where a constant takes it up."""
+    X = np.zeros((len(Y), 0)) if X is None else X
+
+    def cond(Y, X):
+        with np.errstate(all='ignore'):
+            v = np.linalg.cond(np.column_stack([*([np.ones(len(Y))] if ones else []), Y, X]))
+        return v if np.isfinite(v) else math.inf
+    now = cond(Y, X)
+    if now < limit:
+        return None
+    U = _Own()
+    U.origin, U.xorigin = origin, xorigin
+    U.at, U.size = (Y.mean(axis=0), Y.std(axis=0)) if origin else (np.zeros(Y.shape[1]), np.sqrt((Y ** 2).mean(axis=0)))
+    U.xat, U.xsize = (X.mean(axis=0), X.std(axis=0)) if xorigin else (np.zeros(X.shape[1]), np.sqrt((X ** 2).mean(axis=0)))
+    if not (np.all(U.size > 0) and np.all(U.xsize > 0)) or not cond(U.y(Y), U.x(X)) < 0.1 * now:
+        return None
+    return U
+
+
+def _own_var(P, trend, order=None):
+    """The units of a VAR of the series as analysed, in the order of its columns."""
+    const = trend != 'n'
+    return _own(P.frame(order).to_numpy(float), P.X, 1e5, const, const, const)
+
+
+class _Var:
+    """A VAR fitted to series in units of their own, with what depends on the
+    units in those of the series as analysed. Of the regressors of the own
+    units z = (1, t, x, y(t-1), ...) those of the series are z M, M the sizes on
+    the diagonal and the origins in the row of the constant: the coefficients
+    are M^-1 B S, and their covariance turns with M^-1."""
+
+    def __init__(self, own, U):
+        self.own, self.U = own, U
+        kt, p = int(own.k_trend), int(own.k_ar)
+        size, at = np.r_[np.ones(kt), U.xsize, np.tile(U.size, p)], np.r_[np.zeros(kt), U.xat, np.tile(U.at, p)]
+        turn = np.diag(1 / size)
+        if kt:
+            turn[0] -= at / size
+        B = turn @ np.asarray(own.params, dtype=float) * U.size
+        if kt:
+            B[0] += U.at
+        Z = np.asarray(own.endog_lagged, dtype=float)
+        se = np.sqrt(np.outer(np.diag(turn @ np.linalg.inv(Z.T @ Z) @ turn.T), np.diag(np.asarray(own.sigma_u, dtype=float)))) * U.size
+        self.params = pd.DataFrame(B, own.params.index, own.params.columns)
+        self.stderr, self.tvalues, self.pvalues = se, B / se, 2 * stats.norm.sf(np.abs(B / se))
+        self.resid, self.fittedvalues = np.asarray(own.resid, dtype=float) * U.size, U.at + U.size * np.asarray(own.fittedvalues, dtype=float)
+        self.sigma_u = np.asarray(own.sigma_u, dtype=float) * np.outer(U.size, U.size)
+        logs = 2 * float(np.sum(np.log(U.size)))
+        self.llf = own.llf - own.nobs * logs / 2
+        self.aic, self.bic, self.hqic = own.aic + logs, own.bic + logs, own.hqic + logs
+        with np.errstate(over='ignore'):
+            self.fpe, self.detomega = own.fpe * np.exp(logs), own.detomega * np.exp(logs)
+
+    def __getattr__(self, name):            # (the tests, the shares of the variance and the dynamics are the same in any units)
+        return getattr(self.own, name)
+
+    def ma_rep(self, maxn=10):
+        return self.own.ma_rep(maxn) * self.U.size[:, None] / self.U.size
+
+    def forecast_interval(self, y, steps, alpha=0.05, exog_future=None):
+        return tuple(self.U.at + self.U.size * v for v in self.own.forecast_interval(self.U.y(y), steps, alpha=alpha, exog_future=self.U.x(exog_future)))
+
+
+def _coint_se(res):
+    """The standard errors of a VECM's beta and of the constants in its
+    relations. statsmodels has those of two relations or more in the wrong
+    places: they come row by row, and it lays them out by columns."""
+    r, k = int(res.coint_rank), len(res.beta)
+    S = np.array(res.stderr_coint, dtype=float)
+    S[r:] = S[r:].ravel(order='F').reshape(S[r:].shape)
+    return S[:k], S[k:]
+
+
+class _Vecm:
+    """A VECM fitted to series in units of their own, with what depends on the
+    units in those of the series. With S the sizes and S_r those of the first
+    r series (whose rows of beta are the identity): alpha S_r^-1, beta S_r
+    and Gamma S^-1 of the own units, each equation times its size. The
+    constants take up the origins, and their standard errors come from
+    statsmodels' covariances of all the coefficients."""
+
+    def __init__(self, own, U, det, m):
+        self.own, self.U = own, U
+        s, r, kd = U.size, int(own.coint_rank), int(own.k_ar) - 1
+        k, first, far = len(s), s[:r], U.at / s
+        A, B = np.asarray(own.alpha, dtype=float), np.asarray(own.beta, dtype=float)
+        self.alpha, self.stderr_alpha = A * s[:, None] / first, np.asarray(own.stderr_alpha, dtype=float) * s[:, None] / first
+        errors, F = _coint_se(own)
+        self.beta, self.stderr_beta = B * first / s[:, None], errors * first / s[:, None]
+        self.beta[:r] = np.eye(r)
+        lags = np.tile(s, kd)
+        self.gamma, self.stderr_gamma = (np.asarray(v, dtype=float) * s[:, None] / lags for v in (own.gamma, own.stderr_gamma))
+        # outside the relations: the constant, the trend, the exogenous columns
+        inside = np.asarray(own.det_coef_coint, dtype=float)
+        D, E = np.array(own.det_coef, dtype=float), np.array(own.stderr_det_coef, dtype=float)
+        if D.size:
+            per = np.r_[np.ones(D.shape[1] - m), U.xsize]
+            if 'co' in det:
+                # const = s (C* - alpha* beta*'(at/s) - B* (xat/xsize)), of the coefficients in the rows j of the covariances (kron with sigma_u)
+                j = np.r_[np.arange(r), len(B) + len(inside) + k * kd + np.r_[0, np.arange(D.shape[1] - m, D.shape[1])]].astype(int)
+                g = np.r_[-(B.T @ far), 1.0, -U.xat / U.xsize]
+                V = np.asarray(own.cov_params_default, dtype=float)
+                E[:, 0] = [math.sqrt(g @ V[np.ix_(j * k + i, j * k + i)] @ g) for i in range(k)]
+                D[:, 0] = np.column_stack([A, D[:, :1], D[:, D.shape[1] - m:]]) @ g
+            D, E = D * s[:, None] / per, E * s[:, None] / per
+        self.det_coef, self.stderr_det_coef = D, E
+        # inside them: beta'y + rho counts from the origins
+        C = inside.copy()
+        if 'ci' in det:
+            Z, X = np.asarray(own._y_lag1, dtype=float), np.asarray(own._delta_x, dtype=float)
+            R = (Z - (np.linalg.lstsq(X.T, Z.T, rcond=None)[0]).T @ X if len(X) else Z)[r:]     # (statsmodels' R_1 less its first r rows)
+            g = np.r_[-far[r:], 1.0, np.zeros(len(C) - 1)]
+            spread = np.diag(np.linalg.inv(A.T @ np.linalg.inv(np.asarray(own.sigma_u, dtype=float)) @ A))
+            F[0] = np.sqrt((g @ np.linalg.inv(R @ R.T) @ g) * spread)
+            C[0] -= B.T @ far
+        self.det_coef_coint, self.stderr_det_coef_coint = C * first, F * first
+        self.sigma_u = np.asarray(own.sigma_u, dtype=float) * np.outer(s, s)
+        self.llf = own.llf - own.nobs * float(np.sum(np.log(s)))
+
+    def __getattr__(self, name):            # (the tests of what is not a constant are the same in any units)
+        if name[:8] in ('tvalues_', 'pvalues_') and name[8:] == 'det_coef':
+            est, se = getattr(self, name[8:]), getattr(self, 'stderr_' + name[8:])
+            z = est / se if est.size else est
+            return z if name[0] == 't' else 2 * stats.norm.sf(np.abs(z)) if est.size else est
+        return getattr(self.own, name)
+
+    def predict(self, steps, alpha, exog_fc=None):
+        return tuple(self.U.at + self.U.size * v for v in self.own.predict(steps=steps, alpha=alpha, exog_fc=self.U.x(exog_fc)))
+
+
+def _own_levels(P, origin, exog=False, ones=False):
+    """The units of the levels for the cointegration models, whose equations
+    hold the squares of the series; ones: a constant stands among them."""
+    return _own(P.L, P.X0 if exog else None, 3e3, ones, origin, origin and not ones)
+
+
 def _fit(P, p, trend='c', order=None):
     from statsmodels.tsa.api import VAR
     p = int(p or 0)
@@ -432,8 +607,12 @@ def _fit(P, p, trend='c', order=None):
     per_eq = P.k * p + N_TREND[trend] + P.m
     if P.n - p - per_eq < P.k:
         raise NoSeries(f'too few observations ({P.n}) for a VAR({p}): each equation has {per_eq} coefficients')
+    U = _own_var(P, trend, order)
+    Y, X = P.frame(order), P.exog_frame()
     with _quiet():
-        return VAR(P.frame(order), exog=P.exog_frame()).fit(p, trend=trend)
+        if U is None:
+            return VAR(Y, exog=X).fit(p, trend=trend)
+        return _Var(VAR((Y - U.at) / U.size, exog=None if X is None else (X - U.xat) / U.xsize).fit(p, trend=trend), U)
 
 
 def _order(P, order):
@@ -567,19 +746,28 @@ def select_order(table, y, time=None, rows=None, excluded=None, exog=None, log=F
     if cap < 1:
         raise NoSeries(f'too few observations ({P.n}) to select a lag for {P.k} series')
     ml = min(asked, cap)
+    U, Y, X = _own_var(P, trend), P.frame(), P.exog_frame()
+    if U is not None:
+        Y, X = (Y - U.at) / U.size, None if X is None else (X - U.xat) / U.xsize
     with _quiet():
-        sel = VAR(P.frame(), exog=P.exog_frame()).select_order(ml, trend=trend)
+        sel = VAR(Y, exog=X).select_order(ml, trend=trend)
+    logs = 0.0 if U is None else 2 * float(np.sum(np.log(U.size)))      # (the criteria in the units of the series: the determinant of the residuals' covariance)
+    of = lambda c, v: v * np.exp(logs) if c == 'fpe' else v + logs   # noqa: E731
     # statsmodels starts at lag 1 when there is neither a trend nor an
     # exogenous column (a VAR(0) would have nothing to fit)
     p_min = 0 if P.exog or trend != 'n' else 1
-    rows_ = [{'lag': q, **{c: _f(sel.ics[c][q - p_min]) for c in CRITERIA}} for q in range(p_min, ml + 1)]
+    rows_ = [{'lag': q, **{c: _f(of(c, sel.ics[c][q - p_min])) for c in CRITERIA}} for q in range(p_min, ml + 1)]
     chosen = {c: int(sel.selected_orders[c]) for c in CRITERIA}
     notes = []
     if ml < asked:
         notes.append(f'The maximum lag is {ml}, not {asked}: a VAR({ml + 1}) of {P.k} series cannot be fitted on {P.n} observations.')
     c = _code_data(P, table_name, where, ['from statsmodels.tsa.api import VAR'])
-    c += [f'sel = VAR(Y{", exog=X" if P.exog else ""}).select_order({ml}, trend={trend!r})',
-          'print(sel.summary()); print(sel.selected_orders)']
+    if U is None:
+        c += [f'sel = VAR(Y{", exog=X" if P.exog else ""}).select_order({ml}, trend={trend!r})', 'print(sel.summary()); print(sel.selected_orders)']
+    else:
+        c += [*_own_lines(U, P.exog), f'sel = VAR(z{", exog=Xz" if P.exog else ""}).select_order({ml}, trend={trend!r})', 'print(sel.selected_orders)',
+              'logs = 2 * np.log(size).sum()   # the criteria in the units of the series themselves',
+              'print(pd.DataFrame({c: np.array(v) * np.exp(logs) if c == "fpe" else np.array(v) + logs for c, v in sel.ics.items()}))']
     return {'maxlags': ml, 'asked': asked, 'nobs': int(P.n - ml), 'trend': trend, 'rows': rows_, 'selected': chosen,
             'notes': notes, 'code': '\n'.join(c)}
 
@@ -608,6 +796,22 @@ def _terms(res, P, order=None):
 def companion_eigenvalues(res):
     from statsmodels.tsa.vector_ar.util import comp_matrix
     return np.linalg.eigvals(comp_matrix(res.coefs))
+
+
+def _var_back(res, P):
+    """Lines of a code that print the estimates of a VAR fitted in units of
+    their own in the units of the series, as _Var turns them."""
+    U = getattr(res, 'U', None)
+    if U is None:
+        return []
+    kt, x = int(res.k_trend), ('xsize, ', 'xat, ') if P.exog else ('', '')
+    L = [f'sizes = np.r_[{"np.ones(" + str(kt) + "), " if kt else ""}{x[0]}np.tile(size, {int(res.k_ar)})]   # the regressors\' units: the coefficients in the units of the series',
+         'back = np.diag(1 / sizes)']
+    if kt:
+        L.append(f'back[0] -= np.r_[np.zeros({kt}), {x[1]}np.tile(at, {int(res.k_ar)})] / sizes   # the constant takes up the origins')
+    return [*L, f'B = back @ res.params.to_numpy() * size{"; B[0] += at" if kt else ""}',
+            'se = np.sqrt(np.outer(np.diag(back @ np.linalg.inv(res.endog_lagged.T @ res.endog_lagged) @ back.T), np.diag(res.sigma_u))) * size',
+            'for i, c in enumerate(Y):', '    print(c, pd.DataFrame({"estimate": B[:, i], "std err": se[:, i], "t": B[:, i] / se[:, i]}, res.params.index), sep="\\n")']
 
 
 @api('multits.var')
@@ -658,7 +862,7 @@ def var_fit(table, y, time=None, rows=None, excluded=None, exog=None, log=False,
            'resid': {'rows': P.rows[p:], 't': _arr(P.t[p:]), 'values': [_arr(resid[:, i]) for i in range(P.k)]},
            'notes': P.notes}
     c = _code_data(P, table_name, where, ['from statsmodels.tsa.api import VAR', 'from statsmodels.tsa.vector_ar.util import comp_matrix'])
-    c += [_fit_code(P, p, trend), 'print(res.summary())   # coefficients, standard errors, t and p (normal) by equation',
+    c += [_fit_code(P, p, trend), 'print(res.summary())   # coefficients, standard errors, t and p (normal) by equation' + (', in the series\' own units' if hasattr(res, 'U') else ''), *_var_back(res, P),
           'print(np.linalg.eigvals(comp_matrix(res.coefs)), res.is_stable())   # stable: every eigenvalue inside the unit circle',
           f'print(res.test_whiteness(nlags={wl}, signif={alpha!r}, adjusted={bool(adjusted)}).summary())',
           f'print(res.test_normality(signif={alpha!r}).summary())']
@@ -799,7 +1003,9 @@ def irf(table, y, time=None, rows=None, excluded=None, exog=None, log=False, dif
     else:
         band = 'No confidence bands.'
     unit = P.unit[[P.names.index(x) for x in names]]
-    val, lo, hi = (None if v is None else v * unit[:, None] for v in (val, lo, hi))     # in the units of the responding series
+    own = getattr(res, 'U', None)
+    turn = np.ones((P.k, 1)) if own is None else own.size[:, None] if orth else own.size[:, None] / own.size     # (a shock of one unit of the shocked series)
+    val, lo, hi = (None if v is None else v * turn * unit[:, None] for v in (val, lo, hi))     # in the units of the responding series
     shock = (f'Orthogonalized: a shock of one standard deviation, through the Cholesky factor of the residual covariance in the '
              f'order {", ".join(names)}; a series responds at once only to the shocks of the series before it.' if orth else
              f'Not orthogonalized: a shock of one unit{" (of dates, one day)" if (unit != 1).any() else ""} in one equation\'s error, the others held at zero '
@@ -807,12 +1013,14 @@ def irf(table, y, time=None, rows=None, excluded=None, exog=None, log=False, dif
     c = _code_data(P, table_name, where, ['from statsmodels.tsa.api import VAR', 'from scipy import stats'])
     c += [_fit_code(P, int(res.k_ar), trend, order), f'irf = res.irf({H})']
     attr = ('orth_cum_effects' if orth else 'cum_effects') if cumulative else ('orth_irfs' if orth else 'irfs')
-    c.append(f'resp = irf.{attr}   # resp[h, response, impulse]')
+    by = '' if own is None else ' * size[:, None]' if orth else ' * size[:, None] / size'
+    c.append(f'resp = irf.{attr}{by}   # resp[h, response, impulse]')
     if bands == 'mc':
         c.append(f'# a bit generator as the seed: with an integer seed statsmodels 0.14 draws the same path in every replication')
-        c.append(f'lower, upper = irf.{"cum_errband_mc" if cumulative else "errband_mc"}(orth={orth}, repl={repl}, signif={alpha!r}, seed=np.random.MT19937({SEED}))')
+        mc = f'irf.{"cum_errband_mc" if cumulative else "errband_mc"}(orth={orth}, repl={repl}, signif={alpha!r}, seed=np.random.MT19937({SEED}))'
+        c.append(f'lower, upper = {mc if own is None else f"(v{by} for v in {mc})"}')
     elif bands == 'asym':
-        c.append(f'se = irf.{"cum_effect_stderr" if cumulative else "stderr"}(orth={orth}); q = stats.norm.ppf(1 - {alpha!r}/2)')
+        c.append(f'se = irf.{"cum_effect_stderr" if cumulative else "stderr"}(orth={orth}){by}; q = stats.norm.ppf(1 - {alpha!r}/2)')
         c.append('lower, upper = resp - q*se, resp + q*se')
     # the graph: the same responses and bands, a cell for each response (row) and shock (column)
     head = c.index(f'irf = res.irf({H})')
@@ -935,12 +1143,16 @@ def forecast(table, y, time=None, rows=None, excluded=None, exog=None, log=False
     c.append(_fit_code(P, p, trend))
     if P.exog:
         c.append('X_future = np.array(' + json.dumps([[_f(v) for v in row] for row in Xf]) + ')   # the exogenous columns after the span')
-    c.append(f'mean, lower, upper = res.forecast_interval(Y.values[-{p}:], {h}, alpha={alpha!r}{", exog_future=X_future" if P.exog else ""})')
+    U = getattr(res, 'U', None)
+    if U is None:
+        c.append(f'mean, lower, upper = res.forecast_interval(Y.values[-{p}:], {h}, alpha={alpha!r}{", exog_future=X_future" if P.exog else ""})')
+    else:
+        c.append(f'mean, lower, upper = (at + size * v for v in res.forecast_interval(z.values[-{p}:], {h}, alpha={alpha!r}{", exog_future=(X_future - xat) / xsize" if P.exog else ""}))')
     if back and P.diff:
         c += ['# in the units of the table: the differences summed onto the last level, with the variances of the sums',
               'level = L.iloc[-1].to_numpy() + np.cumsum(mean, axis=0)',
               f'psi = np.cumsum(res.ma_rep({h - 1}), axis=0)   # cumulated moving average coefficients',
-              f'var = np.cumsum([np.diag(m @ np.asarray(res.sigma_u) @ m.T) for m in psi], axis=0); q = stats.norm.ppf(1 - {alpha!r}/2)',
+              f'var = {"" if U is None else "size ** 2 * "}np.cumsum([np.diag(m @ np.asarray(res.sigma_u) @ m.T) for m in psi], axis=0); q = stats.norm.ppf(1 - {alpha!r}/2)',
               'lower_level, upper_level = level - q*np.sqrt(var), level + q*np.sqrt(var)']
         if P.log:
             c.append('level, lower_level, upper_level = np.exp(level), np.exp(lower_level), np.exp(upper_level)   # medians')
@@ -949,7 +1161,7 @@ def forecast(table, y, time=None, rows=None, excluded=None, exog=None, log=False
     out['code'] = '\n'.join(c)
     # the graph: the same forecasts, and the one-step-ahead predictions, in the units the page shows
     g = [*_code_data(P, table_name, where, ['from statsmodels.tsa.api import VAR', 'from scipy import stats'], keep_levels=back and P.diff, graph=True),
-         *c[c.index(_fit_code(P, p, trend)):], 'fv = np.asarray(res.fittedvalues, dtype=float)   # the one-step-ahead predictions']
+         *c[c.index(_fit_code(P, p, trend)):], f'fv = {"" if U is None else "at + size * "}np.asarray(res.fittedvalues, dtype=float)   # the one-step-ahead predictions']
     if not back:
         g += ['obs, t_o = Y, ' + _tx(P, 'Y'), f'fitted = np.vstack([np.full(({p}, {P.k}), np.nan), fv])',
               'f_mean, f_lower, f_upper = mean, lower, upper', *_back(P, 'obs', 'fitted', 'f_mean', 'f_lower', 'f_upper'), f'names = {J([P.label(x) for x in P.names])}']
@@ -995,10 +1207,12 @@ def johansen(table, y, time=None, rows=None, excluded=None, exog=None, log=False
     # with np.linalg.eig, which returns them as complex numbers with zero
     # imaginary parts; storing them in its float arrays makes numpy warn.
     # The warning says nothing about the test unless the parts are not zero.
+    U = _own_levels(P, det_order >= 0)
+    L = P.L if U is None else U.y(P.L)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always')
-        jr = coint_johansen(P.L, det_order, kd)
-        rk = select_coint_rank(P.L, det_order, kd, method=method, signif=signif)
+        jr = coint_johansen(L, det_order, kd)
+        rk = select_coint_rank(L, det_order, kd, method=method, signif=signif)
     imag = float(np.max(np.abs(np.imag(np.asarray(jr.eig))))) if np.iscomplexobj(jr.eig) else 0.0
     for w in caught:
         if issubclass(w.category, np.exceptions.ComplexWarning if hasattr(np, 'exceptions') else np.ComplexWarning) and imag <= 1e-9:
@@ -1014,12 +1228,45 @@ def johansen(table, y, time=None, rows=None, excluded=None, exog=None, log=False
     if abs(signif - alpha) > 1e-12:
         notes.append(f'The critical values are tabulated at 10%, 5% and 1%: the rank is chosen at {100 * signif:g}%, the nearest to α = {alpha:g}.')
     c = _code_data(P, table_name, where, levels=True, imports=['from statsmodels.tsa.vector_ar.vecm import coint_johansen, select_coint_rank'])
-    c += [f'jr = coint_johansen(Y, {det_order}, {kd})   # det_order {det_order}: {DET_ORDER[det_order]}',
+    c += [*_own_lines(U, []), f'jr = coint_johansen({"Y" if U is None else "z"}, {det_order}, {kd})   # det_order {det_order}: {DET_ORDER[det_order]}',
           'print(jr.eig, jr.lr1, jr.cvt, jr.lr2, jr.cvm)   # eigenvalues; trace and max-eigenvalue statistics with their 90/95/99% critical values',
-          f'print(select_coint_rank(Y, {det_order}, {kd}, method={method!r}, signif={signif!r}).summary())']
+          f'print(select_coint_rank({"Y" if U is None else "z"}, {det_order}, {kd}, method={method!r}, signif={signif!r}).summary())']
     return {'names': P.names, 'det_order': det_order, 'det_label': DET_ORDER[det_order], 'k_ar_diff': kd, 'method': method,
             'signif': signif, 'rank': int(rk.rank), 'rows': rows_, 'nobs': int(len(P.L) - kd - 1),
-            'evec': _mat(np.real(np.asarray(jr.evec))), 'log': P.log, 'notes': notes, 'code': '\n'.join(c)}
+            'evec': _mat(np.real(np.asarray(jr.evec)) / (1.0 if U is None else U.size[:, None])), 'log': P.log, 'notes': notes, 'code': '\n'.join(c)}
+
+
+def _vecm_back(P, det, r, kd):
+    """Lines of a code that print the estimates of a VECM fitted in units of
+    their own in the units of the series, as _Vecm turns them."""
+    L = [f'first = size[:{r}]   # in the units of the series (their tests are the same, but for the constant\'s):',
+         'alpha = res.alpha * size[:, None] / first', f'beta = res.beta * first / size[:, None]; beta[:{r}] = np.eye({r})', 'print(alpha, beta)']
+    if kd:
+        L += [f'gamma = res.gamma * size[:, None] / np.tile(size, {kd})', 'print(gamma)']
+    nx = P.m
+    if 'co' in det:
+        L.append('outside = res.det_coef * size[:, None]' + (f' / np.r_[np.ones({(1 + ("lo" in det))}), xsize]' if nx else '')
+                 + '; outside[:, 0] -= alpha @ beta.T @ at' + (f' + outside[:, {-nx}:] @ xat' if nx else ''))
+    elif nx:
+        L.append('outside = res.det_coef * size[:, None] / xsize')
+    if 'co' in det or nx:
+        what = ', '.join((['the constant'] if 'co' in det else []) + (['the trend'] if 'lo' in det else []) + (['the exogenous columns'] if nx else []))
+        L.append(f'print(outside)   # {what}')
+    if 'ci' in det:
+        L += ['inside = res.det_coef_coint * first; inside[0] -= beta.T @ at', f'print(inside)   # in the relations: the constant{", the trend" if "li" in det else ""}']
+    return L
+
+
+def _beta_errors(P, det, r, own):
+    """Lines of a code that print the standard errors of beta and of the
+    constants in the relations in their places (_coint_se), where the summary
+    has them in others."""
+    d = ('ci' in det) + ('li' in det)
+    if r < 2 or P.k - r + d < 2:
+        return []
+    return [f'se = res.stderr_coint.copy(); se[{r}:] = se[{r}:].ravel(order="F").reshape(se[{r}:].shape)   # of two relations or more, the summary has the standard errors of beta (and with them z and p) in the wrong places',
+            f'print(se[:{P.k}] * first / size[:, None])   # the standard errors of beta' if own else
+            'print(se)   # the standard errors of beta' + (', then of the ' + ' and the '.join(['constant'] * ('ci' in det) + ['trend'] * ('li' in det)) + ' in the relations' if d else '')]
 
 
 @api('multits.vecm')
@@ -1039,9 +1286,14 @@ def vecm(table, y, time=None, rows=None, excluded=None, exog=None, log=False, di
     kd = max(0, int(k_ar_diff or 0))
     if len(P.L) - kd - 1 < P.k * (kd + 1) + r + 3:
         raise NoSeries(f'too few observations ({len(P.L)}) for this VECM')
-    X = pd.DataFrame(P.X0, columns=P.exog) if P.exog else None
+    X, Y = pd.DataFrame(P.X0, columns=P.exog) if P.exog else None, _levels(P)
+    U = _own_levels(P, det != 'n', True, 'ci' in det)
+    if U is not None:
+        Y, X = (Y - U.at) / U.size, None if X is None else (X - U.xat) / U.xsize
     with _quiet():
-        res = VECM(_levels(P), exog=X, k_ar_diff=kd, coint_rank=r, deterministic=det).fit()
+        res = VECM(Y, exog=X, k_ar_diff=kd, coint_rank=r, deterministic=det).fit()
+        if U is not None:
+            res = _Vecm(res, U, det, P.m)
     names = P.names
     ec = [f'ec{j + 1}' for j in range(r)]
 
@@ -1054,7 +1306,13 @@ def vecm(table, y, time=None, rows=None, excluded=None, exog=None, log=False, di
 
     A = of_series(res.alpha, res.stderr_alpha, res.tvalues_alpha, res.pvalues_alpha)
     alpha_rows = [{'equation': names[i], 'term': ec[j], **cells(*A, i, j)} for i in range(P.k) for j in range(r)]
-    B = [np.asarray(x, dtype=float) for x in (res.beta, res.stderr_beta, res.tvalues_beta, res.pvalues_beta)]
+
+    def tested(est, se):
+        est, se = np.asarray(est, dtype=float), np.asarray(se, dtype=float)
+        with np.errstate(all='ignore'):
+            return [est, se, est / se, 2 * stats.norm.sf(np.abs(est / se))]
+    se_beta, se_inside = (res.stderr_beta, res.stderr_det_coef_coint) if U is not None else _coint_se(res)
+    B = tested(res.beta, se_beta)
     beta_rows = []
     for j in range(r):
         for i in range(P.k):
@@ -1063,7 +1321,7 @@ def vecm(table, y, time=None, rows=None, excluded=None, exog=None, log=False, di
                 row.update({'se': None, 'z': None, 'p': None})
             beta_rows.append(row)
     if det in ('ci', 'cili'):
-        DC = [np.asarray(x, dtype=float) for x in (res.det_coef_coint, res.stderr_det_coef_coint, res.tvalues_det_coef_coint, res.pvalues_det_coef_coint)]
+        DC = tested(res.det_coef_coint, se_inside)
         det_names = (['Constant'] if 'ci' in det else []) + (['Time Trend'] if 'li' in det else [])
         for j in range(r):
             for i, nm in enumerate(det_names):
@@ -1097,14 +1355,22 @@ def vecm(table, y, time=None, rows=None, excluded=None, exog=None, log=False, di
     c = _code_data(P, table_name, where, levels=True, imports=['from statsmodels.tsa.vector_ar.vecm import VECM'])
     if P.exog:
         c.append('X_future = np.array(' + json.dumps([[_f(v) for v in row] for row in Xf]) + ')')
-    c += [f'res = VECM(Y{", exog=X" if P.exog else ""}, k_ar_diff={kd}, coint_rank={r}, deterministic={det!r}).fit()',
-          'print(res.summary())   # alpha (loadings), beta (cointegrating vectors, first rows the identity), Gamma',
-          f'fc, lower, upper = res.predict(steps={h}, alpha={alpha!r}{", exog_fc=X_future" if P.exog else ""})']
+    if U is None:
+        c += [f'res = VECM(Y{", exog=X" if P.exog else ""}, k_ar_diff={kd}, coint_rank={r}, deterministic={det!r}).fit()',
+              'print(res.summary())   # alpha (loadings), beta (cointegrating vectors, first rows the identity), Gamma',
+              *_beta_errors(P, det, r, False),
+              f'fc, lower, upper = res.predict(steps={h}, alpha={alpha!r}{", exog_fc=X_future" if P.exog else ""})']
+    else:
+        c += [*_own_lines(U, P.exog), f'res = VECM(z{", exog=Xz" if P.exog else ""}, k_ar_diff={kd}, coint_rank={r}, deterministic={det!r}).fit()',
+              'print(res.summary())   # alpha (loadings), beta (cointegrating vectors, first rows the identity), Gamma, in the series\' own units',
+              *_vecm_back(P, det, r, kd), *_beta_errors(P, det, r, True),
+              f'fc, lower, upper = (at + size * v for v in res.predict(steps={h}, alpha={alpha!r}{", exog_fc=(X_future - xat) / xsize" if P.exog else ""}))']
     if P.log:
         c.append('fc, lower, upper = np.exp(fc), np.exp(lower), np.exp(upper)   # in the units of the table')
-    first = next(i for i, ln in enumerate(c) if ln.startswith('X_future = ') or ln.startswith('res = VECM('))
+    first = next(i for i, ln in enumerate(c) if ln.startswith(('X_future = ', 'res = VECM(', 'at, size = ')))
+    told = ('print(', *(f'{v} = ' for v in ('first', 'alpha', 'beta', 'gamma', 'outside', 'inside', 'se')))
     g = [*_code_data(P, table_name, where, levels=True, imports=['from statsmodels.tsa.vector_ar.vecm import VECM'], graph=True),
-         *(ln for ln in c[first:] if not ln.startswith('print('))]   # the fit and the forecasts, as above
+         *(ln for ln in c[first:] if not ln.startswith(told))]   # the fit and the forecasts, as above
     g += ['f_mean, f_lower, f_upper = fc, lower, upper', *_back(P, 'f_mean', 'f_lower', 'f_upper'), 'obs, t_o = raw, ' + _tx(P, 'raw') + '   # the table\'s values', f'names = {J(names)}',
           _future(P, h, 't_o[-1]'), *_forecast_plot(P, 'VECM forecasts', 'obs', None)]
     return {'names': names, 'rank': r, 'k_ar_diff': kd, 'deterministic': det, 'det_label': DETERMINISTIC[det], 'nobs': int(res.nobs),
@@ -1127,12 +1393,15 @@ def engle_granger(table, y, time=None, rows=None, excluded=None, exog=None, log=
     P = prepare(table, y, time, rows, excluded, exog, log, diff)
     tr = trend if trend in ('c', 'ct', 'n') else 'c'
     rows_ = []
+    U = _own(P.L, None, 1e5, tr != 'n', tr != 'n', False)
+    L = P.L if U is None else U.y(P.L)
     for j, c in enumerate(P.names):
         others = [i for i in range(P.k) if i != j]
-        t, pv, crit = coint(P.L[:, j], P.L[:, others], trend=tr, autolag='aic')
+        t, pv, crit = coint(L[:, j], L[:, others], trend=tr, autolag='aic')
         rows_.append({'dependent': c, 'regressors': ', '.join(P.names[i] for i in others), 'stat': _f(t), 'p': _f(pv),
                       'c1': _f(crit[0]), 'c5': _f(crit[1]), 'c10': _f(crit[2])})
     c = _code_data(P, table_name, where, levels=True, imports=['from statsmodels.tsa.stattools import coint'])
-    c += ['for c in Y:   # each series on the others; H0: no cointegration',
-          f'    print(c, coint(Y[c], Y.drop(columns=c), trend={tr!r}, autolag="aic"))   # t, p-value, 1/5/10% critical values']
+    y = 'Y' if U is None else 'z'
+    c += [*_own_lines(U, []), f'for c in {y}:   # each series on the others; H0: no cointegration',
+          f'    print(c, coint({y}[c], {y}.drop(columns=c), trend={tr!r}, autolag="aic"))   # t, p-value, 1/5/10% critical values']
     return {'names': P.names, 'trend': tr, 'rows': rows_, 'nobs': int(len(P.L)), 'log': P.log, 'code': '\n'.join(c)}

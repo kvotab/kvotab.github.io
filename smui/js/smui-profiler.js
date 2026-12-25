@@ -30,7 +30,7 @@
 (function (root) {
   'use strict';
   const SM = root.SM || (root.SM = {});
-  const { el, fmt } = SM.util;
+  const { el, fmt, shortened } = SM.util;
   const { extent, lineTrace, like, asIn, formatApart } = SM.report;
 
   function pal() {
@@ -47,11 +47,12 @@
   };
 
   // The columns of times among the factors and the responses (else null): their values are shown, and typed, as times.
-  const factorCol = (ctx, f) => { const c = f.type === 'continuous' && ctx.table ? ctx.table.col(f.name) : null; return like(c).like ? c : null; };
-  function responseCol(ctx, r) {
+  // any: a column of plain numbers too, whose digits a value is written with (asIn).
+  const factorCol = (ctx, f, any = false) => { const c = f.type === 'continuous' && ctx.table ? ctx.table.col(f.name) : null; return any || like(c).like ? c : null; };
+  function responseCol(ctx, r, any = false) {
     if (r.bounded || !ctx.table) return null;
     const c = ctx.table.col(r.name) || ctx.table.col(r.name.replace(/ \((?:quantile [\d.e-]+|mean|conditional)\)$/, ''));
-    return like(c).like ? c : null;
+    return any || like(c).like ? c : null;
   }
   const clocksOf = (fc, rc) => ({ xaxis: like(fc).like || false, yaxis: like(rc).like || false });
 
@@ -130,7 +131,7 @@
         const k = (x) => `${r.name}\u0001${x}`, column = responseCol(ctx, r);
         fields.push({ key: k('goal'), label: `${r.name}: Goal`, type: 'select', value: sp.goal, choices: GOALS, helpLabel: 'Goal', help: 'Maximize: larger values are more desirable. Minimize: smaller values are. Match Target: values near the middle point are. None: the response is left out of the overall desirability. Changing the goal keeps the points: set their desirabilities to match.' });
         ['Low', 'Middle', 'High'].forEach((nm, i) => {
-          fields.push({ key: k(`y${i}`), label: `${nm} value`, type: 'number', value: Number.isFinite(pts[i][0]) ? +Number(pts[i][0]).toPrecision(7) : pts[i][0], column, helpLabel: 'Low, Middle and High value', help: 'Three values of the response through which the desirability function runs, in any order; it is flat beyond the outer two. They start at the ends and the middle of the range the profiler\'s curves cover.' });
+          fields.push({ key: k(`y${i}`), label: `${nm} value`, type: 'number', value: Number.isFinite(pts[i][0]) ? shortened(Number(pts[i][0]), Math.max(...pts.map((p) => p[0])) - Math.min(...pts.map((p) => p[0])), 7) : pts[i][0], column, helpLabel: 'Low, Middle and High value', help: 'Three values of the response through which the desirability function runs, in any order; it is flat beyond the outer two. They start at the ends and the middle of the range the profiler\'s curves cover.' });
           fields.push({ key: k(`d${i}`), label: `${nm} desirability`, type: 'number', value: pts[i][1], helpLabel: 'Low, Middle and High desirability', help: 'How desirable each value is, from 0 (unacceptable: an overall desirability of 0) to 1 (ideal). JMP\'s defaults for Maximize are 0.0183, 0.5 and 0.9817, for Minimize the reverse, and for Match Target 0.0183, 1 and 0.0183.' });
         });
         fields.push({ key: k('importance'), label: 'Importance', type: 'number', value: sp.importance ?? 1, help: 'The weight of the response in the overall desirability, the weighted geometric mean (d₁^w₁ · d₂^w₂ · …)^(1/(w₁ + w₂ + …)): only the ratios of the importances matter, and 0 leaves the response out.' });
@@ -192,7 +193,7 @@
     const cells = res.responses.map(() => []);
     const vals = [];
     const RC = res.responses.map((r) => responseCol(ctx, r));
-    const typed = (fi) => asIn(FC[fi], res.factors[fi].current, { sig: 6 }).replace('−', '-');
+    const typed = (fi) => asIn(factorCol(ctx, res.factors[fi], true), res.factors[fi].current, { sig: 6 }).replace('−', '-');
     let busy = false, pending = false;
     const setFactor = async (fi, x) => {
       const f = res.factors[fi];
@@ -224,10 +225,10 @@
     };
     const valueBox = (ri) => {
       const r = res.responses[ri];
-      const c = r.current;
+      const c = r.current, own = responseCol(ctx, r, true);
       const d = desOn && res.desirability && res.desirability.individual ? res.desirability.individual[r.name] : null;
-      return [el('span', { class: 'sm-prof-name', text: r.name }), el('span', { class: 'sm-prof-val', text: asIn(RC[ri], c.pred, { sig: 6 }) }),
-        c.lower != null ? el('span', { class: 'sm-prof-ci', text: `[${asIn(RC[ri], c.lower, { sig: 5 })}, ${asIn(RC[ri], c.upper, { sig: 5 })}]` }) : null,
+      return [el('span', { class: 'sm-prof-name', text: r.name }), el('span', { class: 'sm-prof-val', text: asIn(own, c.pred, { sig: 6 }) }),
+        c.lower != null ? el('span', { class: 'sm-prof-ci', text: `[${asIn(own, c.lower, { sig: 5 })}, ${asIn(own, c.upper, { sig: 5 })}]` }) : null,
         d != null ? el('span', { class: 'sm-prof-ci', text: `desirability ${fmt(d, { sig: 4 })}` }) : null];
     };
     // the desirability function of a response, drawn as JMP does: the response up, desirability across
@@ -335,8 +336,8 @@
     ob.add(el('div', { class: 'sm-profwrap' }, grid), ctx.note(note || 'Drag the red dashed line of a factor, click in its plot, or type its value.'));
     if (desOn) ob.add(ctx.note('Desirability: each response\'s function at the right (click it to set it); the Desirability row is their geometric mean, weighted by importance. Maximize Desirability in the red triangle finds the best setting.'));
     if (remembered.length) {
-      const cols = [{ key: 'setting', label: 'Setting', fmt: 'int' }, ...res.factors.map((f) => ({ key: `f:${f.name}`, label: f.name, fmt: f.type === 'categorical' ? 'text' : 'num', ...like(factorCol(ctx, f)) })),
-        ...res.responses.map((r) => ({ key: `r:${r.name}`, label: r.name, ...like(responseCol(ctx, r)) })), ...(remembered.some((m) => m.D != null) ? [{ key: 'D', label: 'Desirability' }] : [])];
+      const cols = [{ key: 'setting', label: 'Setting', fmt: 'int' }, ...res.factors.map((f) => ({ key: `f:${f.name}`, label: f.name, fmt: f.type === 'categorical' ? 'text' : 'num', ...like(factorCol(ctx, f, true)) })),
+        ...res.responses.map((r) => ({ key: `r:${r.name}`, label: r.name, ...like(responseCol(ctx, r, true)) })), ...(remembered.some((m) => m.D != null) ? [{ key: 'D', label: 'Desirability' }] : [])];
       const rows = remembered.map((m) => ({ ...m, ...Object.fromEntries(res.factors.filter((f) => f.type === 'categorical').map((f) => { const i = f.levels.findIndex((x) => x === m[`f:${f.name}`] || String(x) === String(m[`f:${f.name}`])); return [`f:${f.name}`, i >= 0 ? f.labels[i] : String(m[`f:${f.name}`] ?? '')]; })) }));
       const mem = ctx.outline('Remembered Settings', { parent: ob, key: `${key}:remembered`, info: 'p:profiler', menu: () => [{ label: 'Clear', action: () => ctx.set(memKey, null, scope) }] });
       mem.add(ctx.rt({ columns: cols, rows }, { key: 'remembered', sortable: false, onRow: (row) => { const back = remembered.find((m) => m.setting === row.setting); if (back) ctx.set(stateKey, Object.fromEntries(res.factors.map((f) => [f.name, back[`f:${f.name}`]])), scope); } }),
@@ -374,12 +375,12 @@
         grid.append(ctx.plot(traces, { margin: { l: fi === 0 ? 48 : 6, r: 6, t: 6, b: 24 }, hovermode: 'closest', dragmode: false,
           xaxis: cat ? { type: 'category', tickfont: { size: 9 }, fixedrange: true, showgrid: false } : { range: [f.min, f.max], tickfont: { size: 9 }, fixedrange: true, showgrid: false, nticks: 4 },
           yaxis: { range: yr, showticklabels: fi === 0, tickfont: { size: 9 }, fixedrange: true, nticks: 5 } }, { width: pw + (fi === 0 ? 42 : 0), height: ph, select: false, fit: false, clocks: clocksOf(FC[fi], RC.get(resp.name)), title: `${resp.name} marginal over ${f.name}`, config: { displayModeBar: false } }));
-        t.x.forEach((x, i) => rows.push({ response: resp.name, factor: f.name, value: typeof x === 'number' ? asIn(FC[fi], x, { sig: 6 }) : String(x), mean: t.pd[i] }));
+        t.x.forEach((x, i) => rows.push({ response: resp.name, factor: f.name, value: typeof x === 'number' ? asIn(factorCol(ctx, f, true), x, { sig: 6 }) : String(x), mean: t.pd[i] }));
       });
     });
     grid.append(el('div', { class: 'sm-prof-y sm-prof-corner', text: 'Factors' }));
     r.factors.forEach((f, fi) => grid.append(el('div', { class: 'sm-prof-x', style: { width: `${pw + (fi === 0 ? 42 : 0)}px` } }, el('span', { class: 'sm-prof-fname', text: f.name }))));
-    const tbl = ctx.rt({ columns: [{ key: 'response', label: 'Response', fmt: 'text' }, { key: 'factor', label: 'Factor', fmt: 'text' }, { key: 'value', label: 'Value', fmt: 'text' }, { key: 'mean', label: 'Mean Prediction', like: (q) => like(RC.get(q.response)).like }], rows }, { key: `${key}:marginal`, sortable: false, maxRows: 60 });
+    const tbl = ctx.rt({ columns: [{ key: 'response', label: 'Response', fmt: 'text' }, { key: 'factor', label: 'Factor', fmt: 'text' }, { key: 'value', label: 'Value', fmt: 'text' }, { key: 'mean', label: 'Mean Prediction', ...SM.report.perRow((q) => like(RC.get(q.response))) }], rows }, { key: `${key}:marginal`, sortable: false, maxRows: 60 });
     const tbox = ctx.outline('Marginal Model Values', { parent: ob, key: `${key}:marginalvals`, closed: true });
     tbox.add(tbl);
     ob.body.prepend(el('div', { class: 'sm-profwrap' }, grid));

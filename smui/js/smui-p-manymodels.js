@@ -680,7 +680,7 @@
       lead: 'A line per method: RSquare and RASE (continuous Y), or Generalized RSquare, Entropy RSquare, the Misclassification Rate and for two levels the AUC, for each set. The methods are ranked by the first of them, RSquare or Generalized RSquare as JMP ranks them, on the validation rows (the crossvalidated ones with K-fold, the training ones with neither); bold marks the best of each column.',
       sections: [
         { heading: 'Selecting', choices: [['Click a line', 'Selects the method (or takes it out again).'], ['Select Dominant', 'Selects the methods that no other method matches or beats on every measure shown while beating on one.'], ['Run Selected', 'Opens each selected method\'s own platform (Partition, Decision Forest, Neural, …, Fit Model for the linear ones) with the same Y, X, Weight, Freq, Validation and By, the same Validation Portion and seed; a method whose platform is not here is left out.'], ['Clear Selection', 'Takes every method out of the selection.']] },
-        { heading: 'More measures', text: 'Right click the table, Columns: Mean -Log p, Mean Abs Dev, -LogLikelihood, SSE and N of each set, and for a continuous Y the Mean Error, MAPE, MPE and Median Abs Error.' },
+        { heading: 'More measures', text: 'Right click the table, Columns: Mean -Log p, Mean Abs Dev, -LogLikelihood, SSE and N of each set, and for a continuous Y the Mean Error, MAPE, MPE and Median Abs Error. The Mean Error and the MPE have a sign, and none is marked as the best.' },
         { heading: 'Ensemble of Selected', text: 'In the red triangle: the average of the selected methods and their stacking, beside them (see its (i)). Not in JMP.' },
       ],
       more: MORE,

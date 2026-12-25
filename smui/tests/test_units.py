@@ -32,7 +32,7 @@ FAR = {c: (1.0, 1e6) for c in PC.DAYS if c not in ('x', 'v', 'since', 'se')}
 
 # [(the calls, the options of Pair they have besides, or None: not compared)]
 PER_UNIT = r'odds\S*unit|ratios\S*unit|^unit\.rows'
-OWN = r'^(X|Xh|Xs|Y|xbar|xb|b0|bbar|T|B|C|U|L|A|V|Vd|a|b|bf|Cf|se|ellipse|cov)(\[|$)'      # what the codes hold in units of their own, or of several units
+OWN = r'^(X|Xh|Xs|Y|xbar|xb|b0|bbar|T|B|C|Cr|U|L|A|V|Vd|a|b|bf|Cf|se|ellipse|cov)(\[|$)'      # what the codes hold in units of their own, or of several units
 DESIGN = {
     'small': [
         (r'logistic|counts\.fit|phreg', dict(leave=PER_UNIT)),
@@ -58,6 +58,7 @@ DESIGN = {
         (r'svm\.fit regression', dict(tol=1e-2)),
         (r'forest', dict(vars_leave='^oob_sum')),
         (r'pls', dict(leave='intercept', vars_leave='^b0')),
+        (r'multits\.var', dict(vars_leave=r'^(B|se|back)(\[|$)')),                            # (the constants of the equations among them)
         (r'timeseries\.(arima|ardl|markov|detrend)|multits\.(var|vecm)', dict(leave=r'constant|det\[|long_run|params(\.rows)?\[\d+\]\.(z|t)|(params|equations\[\d\])\.rows\[0\]')),
         (r'timeseries\.cv', dict(vars_leave=r'cv\[MAPE\]')),
         (r'timeseries\.filter', dict(leave=r'cycle_diag\.mean')),

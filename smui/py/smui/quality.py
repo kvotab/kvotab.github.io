@@ -41,7 +41,7 @@ from scipy import optimize, special, stats
 
 from . import data
 from .registry import api
-from .util import CLOCK_CODE, WHEN_CODE, bin_lines, code_head, col, is_date, is_time, level_fn as _lab, level_index, level_lines, one_line, shown, stat_code, table as rtable, when_call
+from .util import CLOCK_CODE, WHEN_CODE, bin_lines, code_head, col, column_digits, is_date, is_time, level_fn as _lab, level_index, level_lines, one_line, shown, stat_code, table as rtable, when_call
 
 # ---------------------------------------------------------------------------
 # The constants of control charts
@@ -570,6 +570,13 @@ def _default_sigma(chart, units):
     return None
 
 
+def _one_level(v, width):
+    """The one value of a line of limits over the points v, None where it changes from point to point: values that differ by rounding only,
+    beside the width of the limits or beside their own size, are one."""
+    v = v[np.isfinite(v)]
+    return float(v[0]) if len(v) and np.ptp(v) <= max(1e-10 * width, 1e-14 * float(np.abs(v).max())) else None
+
+
 def _cusum_arl(k, h, shift):
     """Siegmund's approximation to the average run length of a two-sided
     tabular CUSUM (k, h in sigma units of the plotted mean) at a shift."""
@@ -823,17 +830,19 @@ def control_chart(table, y, rows=None, chart='xbar_r', subgroup=None, phase=None
         for p in phases:
             sel = [i for i in range(nu) if ph[i] == p]
             ns = sorted({units[i]['size'] if attribute else units[i]['n'] for i in sel})
-            one = lambda a: (float(a[sel][0]) if len({round(float(v), 12) for v in a[sel] if np.isfinite(v)}) == 1 else None)
+            lines_ = np.concatenate([pn[q][sel] for q in ('lcl', 'cl', 'ucl')])
+            width = float(np.ptp(lines_[np.isfinite(lines_)])) if np.isfinite(lines_).any() else 0.0
+            one = lambda a, _w=width: _one_level(a[sel], _w)
             if pn['key'] == 'ewma' and len(ns) == 1:
                 # the limits the EWMA settles to
                 s_a = sig_by_phase[p] * math.sqrt(float(lam) / ((2 - float(lam)) * ns[0]))
                 c_a = center_by_phase[p]
                 one = lambda a, _c=c_a, _s=s_a, _k=pn['k']: (_c - _k * _s) if a is pn['lcl'] else (_c + _k * _s)
-            cl_ = pn['cl'][sel]
-            finite_cl = cl_[np.isfinite(cl_)]
+            finite_cl = pn['cl'][sel][np.isfinite(pn['cl'][sel])]
+            avg = _one_level(finite_cl, width)
             lim_rows.append({
                 'points': pn['ylabel'], 'phase': phase_labels[p] if p >= 0 and phase_labels else None,
-                'lcl': one(pn['lcl']) if pn['key'] != 'run' else None, 'avg': float(finite_cl[0]) if len(finite_cl) and len(set(np.round(finite_cl, 12))) == 1 else (float(np.nanmean(cl_)) if len(finite_cl) else None),
+                'lcl': one(pn['lcl']) if pn['key'] != 'run' else None, 'avg': avg if avg is not None or not len(finite_cl) else float(np.mean(finite_cl)),
                 'ucl': one(pn['ucl']) if pn['key'] != 'run' else None,
                 'sigma': ('Binomial' if chart in ('p', 'np') else 'Poisson' if chart in ('c', 'u') else ('' if chart == 'run' else SIGMA_LABEL.get(method, method))),
                 'n': (_label(ns[0]) if len(ns) == 1 else f'{_label(ns[0])} to {_label(ns[-1])}'),
@@ -1098,6 +1107,11 @@ def _chart_plot(table, rows, where, table_name, res, y, chart, subgroup, phase, 
     timed = table in data.TABLES and is_time(table, Y) and not attribute and res['panels'][0].get('units') != 'sigma'   # (the chart is one of times)
     dated = table in data.TABLES and is_date(table, Y) and not attribute and res['panels'][0].get('units') != 'sigma'   # (or of dates)
     says = [stat_code(table, Y, apart=p['key'] in ('r', 's', 'mr', 'cusum')) for p in res['panels']] if dated else []   # (ranges, standard deviations and sums of deviations: lengths of time)
+    far = column_digits(table, Y) if table in data.TABLES and not (timed or dated or attribute) and res['panels'][0].get('units') != 'sigma' else 0
+    if far:   # (numbers far from zero beside what is between them: as many digits as tell them apart)
+        says = [([f'number = lambda v: f"{{v:.{far}g}}".replace("-", "−")   # with the digits that tell the values of {one_line(Y)} apart'], 'number({})'.format)
+                if p['key'] not in ('r', 's', 'mr', 'cusum') else (['length = lambda v: f"{v:.5g}".replace("-", "−")'], 'length({})'.format) for p in res['panels']]
+        dated = any(p['key'] not in ('r', 's', 'mr', 'cusum') for p in res['panels'])
     if (timed or dated) and not alarm and (show_center or show_limits and chart != 'run'):
         L += CLOCK_CODE + WHEN_CODE if timed else [ln for lines, _ in says for ln in lines]
     else:
@@ -1570,7 +1584,7 @@ def capability_core(x, lsl, usl, target, s_within, nu_within, alpha=0.05, dist='
         out['expected_within'] = None
         lo_, hi_ = float(np.min(x)), float(np.max(x))
         span = hi_ - lo_ if hi_ > lo_ else abs(hi_) + 1
-        a = max(lo_ - 0.2 * span, 1e-9 if fit['dist'] != 'normal' else lo_ - 0.2 * span)
+        a = lo_ - 0.2 * span if fit['dist'] == 'normal' else max(lo_ - 0.2 * span, 1e-9 * hi_)
         g = np.linspace(a, hi_ + 0.2 * span, 200)
         out['curve'] = {'x': g, 'pdf': fr.pdf(g)}
     # the goal plot's coordinates: spec-normalised mean and standard deviation
@@ -1771,7 +1785,7 @@ def _cap_hist_code(ctx, r, plot):
     elif r.get('curve'):
         L += [_cap_values(c, ctx['subgroup'], 'v')] + _fit_lines(r, 'fr', 'v')
         L += ['span = v.max() - v.min() if v.max() > v.min() else abs(v.max()) + 1',
-              'g = np.linspace(max(v.min() - 0.2 * span, 1e-9), v.max() + 0.2 * span, 200)   # the fit\'s own grid']
+              f'g = np.linspace({"v.min() - 0.2 * span" if r["fit"]["dist"] == "normal" else "max(v.min() - 0.2 * span, 1e-9 * v.max())"}, v.max() + 0.2 * span, 200)   # the fit\'s own grid']
         curves.append(('scale * fr.pdf(g)', r['fit']['label'], COL['overall'], '-'))
     L += [f'fig, ax = plt.subplots(figsize=({_inch(W)}, {_inch(H)}), layout="constrained")',
           f'ax.bar(mids, counts, width=size, color="{COL["bar"]}", edgecolor="#f8f9fb", linewidth=0.8, label="Histogram")']

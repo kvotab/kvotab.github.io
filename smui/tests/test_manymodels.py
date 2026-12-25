@@ -516,6 +516,7 @@ comp = r['compare']
 vals = {m['key']: m['measures'][comp]['rsquare'] for m in r['methods']}
 check('compared on the validation rows, ranked by validation RSquare', (comp, r['order']), ('Validation', sorted(vals, key=lambda k: -vals[k])))
 check('the best of each column is marked', r['best']['Test']['rase'], [min(r['methods'], key=lambda m: m['measures']['Test']['rase'])['key']])
+check('... but an error with a sign, whose lowest is not its best, has none marked', [(k in r['methods'][0]['measures']['Test'], k in r['best']['Test']) for k in ('me', 'mpe', 'mape')], [(True, False), (True, False), (True, True)])
 check('with RSquare and RASE of one set the dominant method is the best one', r['dominant'], [r['order'][0]])
 prog = [ln.split() for ln in out.splitlines() if ln.startswith('smui:progress manymodels')]
 check('progress lines count the fits up to the total', (prog[-1][2] == prog[-1][3], int(prog[-1][3])), (True, len(r['methods'])))

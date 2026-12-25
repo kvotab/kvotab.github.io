@@ -52,7 +52,7 @@
 (function (root) {
   'use strict';
   const SM = root.SM;
-  const { el, fmt, fmtTime, isTime, isDate, isSpan, formatDate, fmtAs, SPAN_UNITS } = SM.util;
+  const { el, fmt, digitsFor, fmtTime, isTime, isDate, isSpan, isTimely, formatDate, fmtAs, SPAN_UNITS } = SM.util;
 
   // Reference line colours: [key, label, light theme, dark theme]. The code
   // under a graph draws in the light theme's, as a document does.
@@ -338,7 +338,7 @@
   // one that shares its range (of a matrix of graphs, the outermost axes only have titles).
   function clockOf(p, name, L) {
     const all = [name, ...sharing(L, name)], said = p.opts.clocks && all.find((n) => p.opts.clocks[n] !== undefined);
-    if (said) return p.opts.clocks[said] || null;
+    if (said) return isTimely(p.opts.clocks[said]) ? p.opts.clocks[said] : null;
     for (const n of all) { const f = clockNamed(p.table, (L[n] || {}).title); if (f) return f; }
     return null;
   }
@@ -407,16 +407,19 @@
       || p.traces.some((t) => on.has(t[`${letter}axis`] || letter) && ((t.type === 'bar' && t.base == null && lengthsOn(t) === letter) || t.fill === `tozero${letter}`));
     if (!(lo === hi ? isDate(format) || !zero : isDate(format) && zero)) return null;
     const pad = lo < hi ? 0.05 * (hi - lo) : isSpan(format) ? SPAN_UNITS[format.unit][0] : format.kind === 'date' ? DAY : DAY / 24;
-    const ends = (Array.isArray(A.range) ? A.range : []).slice(), rev = /reversed/.test(String(A.autorange || ''));
+    const ends = (Array.isArray(A.range) ? A.range : []).slice(), rev = /reversed/.test(String(A.autorange || '')), also = labelEnd(A);
     if (rev) ends.reverse();
-    return [ends[0] ?? lo - pad, ends[1] ?? hi + pad];
+    return [ends[0] ?? lo - pad, ends[1] ?? Math.max(hi + pad, also ?? -Infinity)];
   }
+  // How far an axis is to go for the labels at the ends of its bars (Graph Maker's rooms()).
+  const labelEnd = (A) => (A.autorangeoptions && finite(A.autorangeoptions.include) ? A.autorangeoptions.include : null);
 
   function roomy(p, name, L, format) {
     const ends = roomOf(p, name, L, format);
     if (!ends) return;
     if (isDate(format)) delete L[name].rangemode;
-    L[name].autorangeoptions = { minallowed: ends[0], maxallowed: ends[1] };
+    const also = labelEnd(L[name]);
+    L[name].autorangeoptions = { ...(also == null ? {} : { include: also }), minallowed: ends[0], maxallowed: ends[1] };
   }
 
   // The words for the numbers of a hover text: Plotly asks for the one of "+30600" (hoverformat below), and looks for it as in an object.
@@ -430,7 +433,59 @@
   function clocks(p, L) {
     p.clock = null;
     if (p.opts.clocks !== false) timed(p, L);
+    inFull(p, L);
     for (const name of Object.keys(L).filter(isAxis)) oneEnd(p, name, L);
+  }
+
+  /* The axes whose numbers all lie far from zero beside what is between them
+     (seconds since 1970, metres north of the equator): these are written in
+     full, where Plotly would have 1.073741822B, and in a hover text with the
+     digits that tell the points apart. So are a trace's colours. */
+  const FULL = '.15~g';
+
+  /* So many of these numbers under a graph as stand side by side, where Plotly
+     would have more, turn them and let them run out of the graph. A step that
+     leaves no two of them is none: they are turned then, with room below. */
+  function fewer(p, name, L, full) {
+    const A = L[name], M = L.margin || {}, [lo, hi] = full[name], big = (r) => Math.max(...r.map(Math.abs)), most = big(full[name]), font = 0.6 * ((A.tickfont && A.tickfont.size) || 11);
+    if (name[0] !== 'x' || A.type === 'log' || A.dtick != null || (A.tickmode && A.tickmode !== 'auto') || most >= 1e15 || most < 1e-4) return;
+    const left = Math.max(M.l ?? 60, ...Object.keys(full).filter((k) => k[0] === 'y').map((k) => 6.6 * Math.log10(Math.max(1, big(full[k]))) + 40));       // (Plotly makes room for such numbers on the left)
+    const length = (Array.isArray(A.domain) ? A.domain[1] - A.domain[0] : 1) * Math.max(60, p.width - left - (M.r ?? 14)), wide = (Array.isArray(A.range) && A.range.every(finite) ? 1 : 1.1) * (hi - lo);
+    const stepOf = (n) => { const base = 10 ** Math.floor(Math.log10(wide / n)); return base * ([2, 5, 10].find((q) => q >= wide / n / base - 1e-9)); };       // (as Plotly chooses it)
+    const fits = (step) => (step / wide) * length >= font * (Math.max(1, Math.floor(Math.log10(most)) + 1) + (step < 1 ? 1 - Math.floor(Math.log10(step) + 1e-9) : 0) + (lo < 0 ? 1 : 0) + 1);
+    let n = A.nticks > 0 ? A.nticks : Math.min(9, Math.max(4, length / 80)) + 1;
+    if (fits(stepOf(n))) return;
+    for (n = Math.ceil(n) - 1; n > 0 && !fits(stepOf(n)); n--);
+    const step = n > 0 ? stepOf(n) : 0;
+    if (step && Math.floor(hi / step) - Math.ceil(lo / step) >= 1) { (p.few = p.few || {})[name] = [n, A.nticks]; A.nticks = n; } else if (A.automargin == null) A.automargin = true;
+  }
+
+  function inFull(p, L) {
+    const digits = (ends) => (ends ? digitsFor(Math.max(Math.abs(ends[0]), Math.abs(ends[1])), ends[1] - ends[0]) : 0), full = {};
+    const plain = (A) => ['linear', 'log', '-', undefined, null].includes(A.type) && (!A.tickformat || A.tickformat === FULL) && !A.labelalias && !A.ticktext;
+    for (const name of Object.keys(L).filter(isAxis)) {
+      const A = L[name], again = A.tickformat === FULL, ends = plain(A) ? spanOf(p, name, L) : null, sig = digits(ends), few = p.few && p.few[name];       // (again: of a graph that is redrawn)
+      if (few && A.nticks === few[0]) { if (few[1] == null) delete A.nticks; else A.nticks = few[1]; }
+      if (sig) { Object.assign(A, { tickformat: FULL, hoverformat: (!again && A.hoverformat) || `.${sig}~g` }); full[name] = ends; }
+      else if (again) { delete A.tickformat; delete A.hoverformat; }
+    }
+    for (const name of Object.keys(full)) fewer(p, name, L, full);
+    for (const t of p.traces) {
+      ownTexts(t, (name) => full[name]);
+      const M = barOf(t), sig = M && plain(M.colorbar) ? digits(endsOf(M === t ? t.z : Array.isArray(M.color) ? M.color : [])) : 0;
+      if (!sig) continue;
+      M.colorbar = { ...M.colorbar, tickformat: FULL };
+      if (M !== t) continue;
+      t.zhoverformat = t.zhoverformat || `.${sig}~g`;
+      if (t.hovertemplate) t.hovertemplate = every(t.hovertemplate, (s) => String(s).replace(/%\{z:[^}]*\}/g, '%{z}'));
+    }
+    if (!L.scene) return;
+    const S = { ...L.scene };
+    for (const name of ['xaxis', 'yaxis', 'zaxis']) {
+      const sig = S[name] && plain(S[name]) ? digits(sceneSpan(p, name)) : 0;
+      if (sig) S[name] = { ...S[name], tickformat: FULL, hoverformat: `.${sig}~g` };
+    }
+    L.scene = S;
   }
 
   /* An axis with one of its ends set (Axis Settings: a range with a null in
@@ -475,10 +530,11 @@
   const every = (list, f) => (Array.isArray(list) ? list.map(f) : f(list));
 
   // A trace's hover text with a number format of its own (%{y:.4g}) for a value on an axis of times or dates: as that axis writes it.
-  function clockTexts(p, t) {
-    if (!p.clock || !t.hovertemplate) return;
+  const clockTexts = (p, t) => ownTexts(t, (name) => p.clock && p.clock[name]);
+  function ownTexts(t, has) {
+    if (!t.hovertemplate) return;
     for (const letter of ['x', 'y']) {
-      if (!p.clock[axisName(t[`${letter}axis`] || letter)]) continue;
+      if (!has(axisName(t[`${letter}axis`] || letter))) continue;
       const own = new RegExp(`%\\{${letter}:[^}]*\\}`, 'g');
       t.hovertemplate = every(t.hovertemplate, (s) => String(s).replace(own, `%{${letter}}`));
     }
@@ -511,8 +567,9 @@
   /* The colour bar of a trace whose colours are times or dates, its hover text
      (%{z}), and its contours: at round times where the graph does not say
      which, with their labels as Plotly writes a number on their colour bar. */
+  const barOf = (t) => (t.marker && t.marker.colorbar ? t.marker : t.colorbar ? t : null);
   function clockBar(p, t) {
-    const M = t.marker && t.marker.colorbar ? t.marker : t.colorbar ? t : null;
+    const M = barOf(t);
     const said = p.opts.clocks && p.opts.clocks.color, format = !M || M.colorbar.tickvals ? null : said !== undefined ? said : clockNamed(p.table, M.colorbar.title);
     if (!format) return;
     const data = endsOf(M === t ? t.z : Array.isArray(M.color) ? M.color : []) || [0, 1], pick = (...list) => list.find(finite);
@@ -533,11 +590,12 @@
   }
 
   // The axes of a 3-D graph.
+  const sceneSpan = (p, name) => endsOf(p.traces.filter((t) => /3d$|^surface$/.test(t.type || '')).map((t) => endsOf(t[name[0]]) || []));
   function clockScene(p, L) {
     const S = { ...L.scene };
     for (const name of ['xaxis', 'yaxis', 'zaxis']) {
       const format = S[name] && !S[name].tickvals ? clockNamed(p.table, S[name].title) : null;
-      const span = format && endsOf(p.traces.filter((t) => /3d$|^surface$/.test(t.type || '')).map((t) => endsOf(t[name[0]]) || []));
+      const span = format && sceneSpan(p, name);
       if (span) S[name] = { ...S[name], ...clockFixed(format, span, 260), hoverformat: HOVER, labelalias: wordsOf(format) };
     }
     L.scene = S;
@@ -648,9 +706,9 @@
         incLabel: `Increment (${many})`, incHint: `The axis is one of lengths of time, in ${many}; a text such as 12 h or 3 days is taken too. Increment: the step between two ticks, from the minimum (or from 0). Empty boxes are automatic.`,
       };
     }
-    const read = (t) => SM.table.toNumber(t.replace(',', '.'));
+    const read = (t) => SM.table.toNumber(t.replace(',', '.')), sig = digitsFor(Math.max(Math.abs(I.lo), Math.abs(I.hi)), I.hi - I.lo);
     return {
-      text: String, hint: (v) => plus(fmt(v, { sig: 6 })), read, a: 'a value', not: 'not a number', inc: String, readInc: read, incNot: 'a number above 0',
+      text: String, hint: (v) => plus(fmt(v, sig ? { sig, far: true } : { sig: 6 })), read, a: 'a value', not: 'not a number', inc: String, readInc: read, incNot: 'a number above 0',
       incLabel: 'Increment', incHint: 'Increment: the step between two ticks, from the minimum (or from 0). Empty boxes are automatic.',
     };
   }

@@ -30,7 +30,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, qnorm, PALETTE, pyLit, inches } = SM.util;
-  const { withCode, like, apart, asIn, asApart, estimatesLike, estimatesIn, estimateText, daysNote } = SM.report;
+  const { withCode, like, apart, perRow, asIn, asApart, estimatesLike, estimatesIn, equationText, daysNote } = SM.report;
   const { isMissing } = SM.table;
 
   const FIT_COLORS = ['#b0413e', '#3a7d44', '#6c5b7b', '#c0a000', '#1f9e89', '#8c564b', '#d9822b', '#17becf', '#7f7f7f', '#e377c2'];
@@ -141,10 +141,10 @@
   const kvOf = (ctx, t, y = null) => ctx.kv(t.rows.map((r) => [r.stat, r.value]), { units: [y, '~Root Mean Square Error', 'Mean of Response'] });
   const rtFixed = (ctx, t, opts = {}) => ctx.rt(t, { sortable: false, ...opts });
 
-  /* The equation of a fit of y (a column; null for a transformed one): with a y of dates its intercept is a date, and a slope a length of time. */
-  function equation(yname, terms, y = null) {
+  /* The equation of a fit of y (a column; null for a transformed one) on x: with a y of dates its intercept is a date, and a slope a length of time. */
+  function equation(yname, terms, y, x) {
     if (!terms || !terms.length) return '';
-    const said = (t, v) => estimateText(y, t.term, v);
+    const said = (t, v) => equationText(y, [x], t.term, v);
     let s = `${yname} = ${said(terms[0], terms[0].estimate)}`;
     for (const t of terms.slice(1)) s += `${t.estimate < 0 ? ' − ' : ' + '}${said(t, Math.abs(t.estimate))}*${t.term}`;
     return s;
@@ -492,14 +492,14 @@
     ob.el.classList.add('sm-biv-fit');
     if (error) { ob.add(problem(ctx, error)); return; }
     const lv = `${fmt(100 * (1 - (f.alpha || ctx.alpha)))}%`;
-    const ofRow = (r) => like([x, y].find((c) => c.name === r.variable)).like, apartRow = (r) => apart([x, y].find((c) => c.name === r.variable)).like;
+    const its = (r) => [x, y].find((c) => c.name === r.variable), ofRow = perRow((r) => like(its(r))).like, apartRow = perRow((r) => apart(its(r))).like;
     const sub = (t, key, closed = false, info = null) => ctx.outline(t, { parent: ob, key: `${key}:${sc}:${f.id}:${g.label || ''}`, closed, info });
     switch (f.kind) {
       case 'mean':
         ob.add(ctx.kv([['Mean', res.mean], ['Std Dev [RMSE]', res.sd], ['Std Error', res.se], ['SSE', res.sse]], { units: [y, 'Mean', '~Std Dev [RMSE]', '~Std Error'] }));
         break;
       case 'line': case 'poly': case 'special': {
-        ob.add(el('p', { class: 'sm-biv-eq', text: equation(res.ylab || y.name, res.terms, res.ylab && res.ylab !== y.name ? null : y) }));
+        ob.add(el('p', { class: 'sm-biv-eq', text: equation(res.ylab || y.name, res.terms, res.ylab && res.ylab !== y.name ? null : y, x) }));
         if (res.summary) sub('Summary of Fit', 'sof').add(kvOf(ctx, res.summary, res.original ? null : y));
         if (res.lack_of_fit) sub('Lack Of Fit', 'lof', true).add(rtFixed(ctx, res.lack_of_fit), ctx.kv([['Max RSq', res.lack_of_fit.max_rsq]]));
         if (res.anova) sub('Analysis of Variance', 'anova').add(rtFixed(ctx, res.anova));
@@ -519,12 +519,12 @@
         ob.add(ctx.kv([['Number of Observations', res.n], ['Number of Unique Values', res.n_unique, 'int'], ['Degrees of Freedom', res.df], ['Sum of Squares', res.sse], ['Mean Square', res.ms], ['R-Square', res.rsquare]]));
         break;
       case 'robust':
-        ob.add(el('p', { class: 'sm-biv-eq', text: equation(y.name, res.terms, y) }), estimatesOf(ctx, res.estimates, y, x, { caption: 'Parameter Estimates' }),
+        ob.add(el('p', { class: 'sm-biv-eq', text: equation(y.name, res.terms, y, x) }), estimatesOf(ctx, res.estimates, y, x, { caption: 'Parameter Estimates' }),
           ctx.kv([['M-estimator', res.norm, 'text'], ['Scale (MAD)', res.scale, 'num', apart(y)], ['Iterations', res.iterations, 'int'], ['N', res.n]]),
           ctx.note('statsmodels RLM: the standard errors are its H1 sandwich and the tests use the normal distribution.'));
         break;
       case 'quantile':
-        ob.add(el('p', { class: 'sm-biv-eq', text: equation(`Q${fmt(100 * res.tau)}[${y.name}]`, res.terms, y) }), estimatesOf(ctx, res.estimates, y, x, { caption: 'Parameter Estimates' }),
+        ob.add(el('p', { class: 'sm-biv-eq', text: equation(`Q${fmt(100 * res.tau)}[${y.name}]`, res.terms, y, x) }), estimatesOf(ctx, res.estimates, y, x, { caption: 'Parameter Estimates' }),
           ctx.kv([['Pseudo RSquare (Koenker-Machado)', res.prsquared], ['N', res.n]]));
         break;
       case 'orth':
@@ -1493,8 +1493,9 @@
       for (let j = 1; j < mids.length; j++) mids[j] = Math.max(mids[j], mids[j - 1] + gapY);
       const over = mids.length ? mids[mids.length - 1] - (1 - gapY / 2) : 0;
       if (over > 0) for (let j = mids.length - 1; j >= 0; j--) mids[j] = Math.min(mids[j] - (j === mids.length - 1 ? over : 0), j < mids.length - 1 ? mids[j + 1] - gapY : 1);
+      const wide = availWidth(ctx, 560);
       const ann = names.map((nm, j) => ({ x: 1.01, xref: 'paper', y: Math.max(0.01, mids[j]), yref: 'y', text: nm, showarrow: false, xanchor: 'left', font: { size: 10.5, color: PALETTE[j % PALETTE.length] } }));
-      host.add(ctx.plot(traces, { xaxis: { title: { text: x.name } }, yaxis: { title: { text: y.name }, range: [0, 1] }, annotations: ann, margin: { l: 60, r: 80, t: 10, b: 44 } }, { width: availWidth(ctx, 560), height: 380, title: `${y.name} by ${x.name} logistic plot` }),
+      host.add(ctx.plot(traces, { xaxis: { title: { text: x.name } }, yaxis: { title: { text: y.name }, range: [0, 1] }, annotations: ann, margin: { l: 60, r: Math.min(0.45 * wide, Math.max(80, 14 + 6.3 * Math.max(...names.map((s) => s.length)))), t: 10, b: 44 } }, { width: wide, height: 380, title: `${y.name} by ${x.name} logistic plot` }),
         ctx.code(res.plot_code));
     }
     const wm = ctx.outline('Whole Model Test', { parent: host, key: `wm:${sc}`, info: 'p:bivariate:logistic' });
@@ -2262,7 +2263,7 @@
     }
     if (r.across) {
       const a = ctx.outline('Across Groups', { parent: ob, key: `mpa:${sc}` });
-      a.add(ctx.rt({ columns: [{ key: 'lv', label: group.name, fmt: 'text' }, { key: 'count', label: 'Count', fmt: 'int' }, { key: 'diff', label: 'Mean Difference' }, { key: 'mean', label: 'Mean Mean' }], rows: r.across.map((g) => ({ ...g, lv: lvText(group, g.level) })) }, { sortable: false, units: [both, '~diff', 'mean'] }));
+      a.add(ctx.rt({ columns: [{ key: 'lv', label: group.name, fmt: 'text' }, { key: 'count', label: 'Count', fmt: 'int' }, { key: 'diff', label: 'Mean Difference' }, { key: 'mean', label: 'Mean Mean' }], rows: r.across.map((g) => ({ ...g, lv: lvText(group, g.level) })) }, { sortable: false, units: [both || (like(y1).sig ? y1 : y2), '~diff', 'mean'] }));
       if (r.across_tests) a.add(ctx.rt({ columns: [{ key: 'what', label: 'Test Across Groups', fmt: 'text' }, { key: 'f', label: 'F Ratio' }, { key: 'dfn', label: 'DFNum', fmt: 'int' }, { key: 'dfd', label: 'DFDen', fmt: 'int' }, { key: 'p', label: 'Prob > F', fmt: 'p' }], rows: r.across_tests }, { sortable: false }),
         ctx.note('One-way ANOVAs (scipy f_oneway) of the differences and of the pair means across the groups.'));
     }

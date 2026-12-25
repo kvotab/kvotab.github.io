@@ -72,6 +72,7 @@ import json
 import keyword
 import math
 import re
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -81,7 +82,7 @@ from . import data, models, predictive
 from .registry import api
 from . import profile as profile_mod
 from . import util
-from .util import code_head, col, level_fn, level_label, level_lines, level_text, one_line, rows_sig, table as rtable
+from .util import code_head, col, level_fn, level_label, level_lines, level_text, one_line, rows_sig, source_of, table as rtable
 
 AVG = 'avg'          # a categorical factor averaged over its levels (LS means)
 
@@ -689,7 +690,7 @@ def _fit_ols(d, ftot=None):
     import statsmodels.formula.api as smf
     mod = smf.wls(d.formula, data=d.df, weights=d.weights) if d.weights is not None else smf.ols(d.formula, data=d.df)
     res = models.sized(mod, ftot).fit()
-    d.uneven = models.uneven(mod.exog) is not None
+    d.uneven = models.uneven(mod.exog, mod.endog) is not None
     models.attach_terms(d, res)
     if res.model.rank < res.model.exog.shape[1]:
         _zero_dependent(d, res)
@@ -726,8 +727,8 @@ def _zero_dependent(d, res):
         else:
             c, dependent = np.zeros(len(keep)), nrm == 0
         if dependent:
-            big = max(1.0, float(np.max(np.abs(c)))) if len(c) else 1.0
-            deps[j] = [(keep[k], float(c[k])) for k in range(len(keep)) if abs(c[k]) > 1e-9 * big]
+            part = np.abs(c) * np.linalg.norm(X[:, keep], axis=0) if len(c) else c   # each one's share of the column's length
+            deps[j] = [(keep[k], float(c[k])) for k in range(len(keep)) if part[k] > 1e-9 * nrm]
         else:
             keep.append(j)
     Xw = np.asarray(res.model.wexog, dtype=float)[:, keep]
@@ -767,12 +768,13 @@ def _zeroed_code(d, fit='fit'):
     order), as the report shows it."""
     if not getattr(d, 'zeroed', None):
         return []
+    far = getattr(d, 'uneven', False)
     return ['# the design is singular: as JMP, a column that is a linear combination of the ones before it (in the order of the',
             '# effects, the intercept first) is Zeroed, and the rest are fitted by least squares (statsmodels\' own answer is pinv\'s)',
             f'keep = {d.keep!r}   # the columns kept, by position',
-            f'Xk = {fit}.model.wexog[:, keep]',
-            f'b = np.zeros(len({fit}.params)); b[keep] = np.linalg.lstsq(Xk, {fit}.model.wendog, rcond=None)[0]',
-            f'V = np.zeros((len(b), len(b))); V[np.ix_(keep, keep)] = np.linalg.inv(Xk.T @ Xk) * {fit}.scale',
+            f'Xk = {fit}.model.wexog[:, keep]' + ('; own = np.abs(Xk).max(axis=0); Xk = Xk / own   # in units of their own sizes' if far else ''),
+            f'b = np.zeros(len({fit}.params)); b[keep] = np.linalg.lstsq(Xk, {fit}.model.wendog, rcond=None)[0]{" / own" if far else ""}',
+            f'V = np.zeros((len(b), len(b))); V[np.ix_(keep, keep)] = np.linalg.inv(Xk.T @ Xk) * {fit}.scale{" / np.outer(own, own)" if far else ""}',
             f'print(pd.DataFrame({{"Estimate": b, "Std Error": np.sqrt(np.diag(V))}}, index={fit}.params.index))   # a Zeroed column: 0, no standard error']
 
 
@@ -1196,9 +1198,10 @@ def ls(table, y, effects=(), rows=None, weight=None, freq=None, no_intercept=Fal
     if getattr(d, 'zeroed', None):
         out['singularity'] = _singularity_details(d)
         out['singularity']['code'] = '\n'.join(fit_lines + _zeroed_code(d) + [
+            'A = fit.model.exog; size = np.linalg.norm(A, axis=0)   # the lengths of the columns',
             f'for j in {[list(res.params.index).index(z) for z in d.zeroed]!r}:   # each zeroed column as a combination of the kept ones',
-            '    c = np.linalg.lstsq(fit.model.exog[:, keep], fit.model.exog[:, j], rcond=None)[0]',
-            '    print(fit.params.index[j], "=", {fit.params.index[k]: round(v, 10) for k, v in zip(keep, c) if abs(v) > 1e-9})'])
+            '    c = np.linalg.lstsq(A[:, keep] / size[keep], A[:, j], rcond=None)[0] / size[keep]',
+            '    print(fit.params.index[j], "=", {fit.params.index[k]: float(f"{v:.10g}") for k, v in zip(keep, c) if abs(v) * size[k] > 1e-9 * size[j]})'])
     if wexpr:
         lines.append(f'infl = sm.OLS(fit.model.wendog, {_wexog_code(d)}).fit().get_influence()   # hats, studentized residuals, Cook\'s D (of the weighted fit)')
     else:
@@ -1802,11 +1805,11 @@ def _lsmeans_code(m, e, method, alpha, table, table_name, rows, weight, freq):
         '    L.append(np.asarray(patsy.build_design_matrices([fit.model.data.design_info], grid)[0]).mean(axis=0))',
     ]
     lines += [
-        'L = np.array(L); lsm = L @ fit.params.to_numpy(); C = L @ fit.cov_params().to_numpy() @ L.T',
+        'L = np.array(L); lsm = L @ fit.params.to_numpy(); Cv = L @ fit.cov_params().to_numpy() @ L.T',
         'k, dfe = len(cells), fit.df_resid',
         (f'crit = studentized_range.ppf(1 - {alpha!r}, k, dfe) / np.sqrt(2)   # Tukey HSD' if method == 'tukey' else f'crit = stats.t.ppf(1 - {alpha!r} / 2, dfe)   # Student\'s t'),
         'for i, j in itertools.combinations(range(k), 2):',
-        '    diff = lsm[i] - lsm[j]; se = np.sqrt(C[i, i] + C[j, j] - 2 * C[i, j])',
+        '    diff = lsm[i] - lsm[j]; se = np.sqrt(Cv[i, i] + Cv[j, j] - 2 * Cv[i, j])',
         ('    p = studentized_range.sf(abs(diff) / se * np.sqrt(2), k, dfe)' if method == 'tukey' else '    p = 2 * stats.t.sf(abs(diff) / se, dfe)'),
         '    print(cells[i], cells[j], diff, se, diff - crit * se, diff + crit * se, p)',
     ]
@@ -1883,11 +1886,11 @@ def slices(table, y, effects=(), effect=None, rows=None, weight=None, freq=None,
         '        at = [i for i, c in enumerate(cells) if c[fi] == v]',
         '        if len(at) < 2: continue',
         '        Lc = np.array([L[j] - L[at[0]] for j in at[1:]])   # Test Detail: each cell against the first',
-        '        est, C = Lc @ b, Lc @ V @ Lc.T',
-        '        q = np.linalg.matrix_rank(C); F = est @ np.linalg.pinv(C) @ est / q',
+        '        est, Cv = Lc @ b, Lc @ V @ Lc.T',
+        '        q = np.linalg.matrix_rank(Cv); F = est @ np.linalg.pinv(Cv) @ est / q',
         '        print(f"{name}={v}", q, dfe, F, stats.f.sf(F, q, dfe))',
         '        for r, j in enumerate(at[1:]):',
-        '            se = np.sqrt(C[r, r]); print("   ", cells[j], "-", cells[at[0]], est[r], se, est[r] / se, 2 * stats.t.sf(abs(est[r] / se), dfe))']
+        '            se = np.sqrt(Cv[r, r]); print("   ", cells[j], "-", cells[at[0]], est[r], se, est[r] / se, 2 * stats.t.sf(abs(est[r] / se), dfe))']
     return {'effect': effect, 'rows': out, 'alpha': alpha, 'code': '\n'.join(lines)}
 
 
@@ -2293,7 +2296,8 @@ def inverse(table, y, effects=(), factor=None, values=(), settings=None, individ
     factors held at settings (continuous: their means unless given;
     categorical: a level, the first unless given), with Fieller's confidence
     limits: the x where (a + b x - y0)^2 = t^2 (Var a + 2 x Cov(a, b) +
-    x^2 Var b), a and b the prediction at x = 0 and its slope in x;
+    x^2 Var b), a the prediction at the factor's mean and b its slope, x in
+    standard deviations from there, which keeps its digits in any unit;
     individual: limits for a single new response (plus sigma^2)."""
     spec = _spec(y=y, effects=effects, weight=weight, freq=freq, no_intercept=no_intercept, robust=robust, center=center)
     m = _ls_model(table, rows, spec)
@@ -2303,11 +2307,11 @@ def inverse(table, y, effects=(), factor=None, values=(), settings=None, individ
         return {'error': 'Inverse Prediction needs a continuous factor of the model'}
     a_ = d.alias[factor]
     base = _setting(d, settings or {})
-    u = float(d.unit.get(a_, 1))   # (a date: a day)
-    pts = [dict(base, **{a_: v}) for v in (0.0, u, 2 * u)]
-    L = m['coder'].rows(pts)
-    if np.max(np.abs(L[2] - 2 * L[1] + L[0])) > 1e-9 * max(1.0, float(np.max(np.abs(L)))):
+    if any(e[0].count(factor) > 1 for e in spec['effects']):
         return {'error': f'the prediction is not a straight line in {factor} (a power of it is in the model): Inverse Prediction needs one'}
+    seen = d.df[a_].to_numpy(dtype=float)
+    at, u = float(seen.mean()), float(seen.std())
+    L = m['coder'].rows([dict(base, **{a_: v}) for v in (at, at + u)])
     L0, L1 = L[0], L[1] - L[0]
     b = res.params.to_numpy(float)
     V = np.asarray(R.cov_params(), dtype=float)
@@ -2331,7 +2335,7 @@ def inverse(table, y, effects=(), factor=None, values=(), settings=None, individ
         if A > 0 and disc >= 0:
             r1, r2 = (-B - math.sqrt(disc)) / (2 * A), (-B + math.sqrt(disc)) / (2 * A)
             lo, hi = min(r1, r2), max(r1, r2)
-        out.append({'y': y0, **{k: None if v is None else v * u for k, v in (('x', x0), ('lower', lo), ('upper', hi))}})
+        out.append({'y': y0, **{k: None if v is None else at + v * u for k, v in (('x', x0), ('lower', lo), ('upper', hi))}})
     held = []
     for n in _factor_names(d):
         if n == factor:
@@ -2346,11 +2350,12 @@ def inverse(table, y, effects=(), factor=None, values=(), settings=None, individ
     src = 'rob' if R is not res else 'fit'
     grid = {h['factor']: h['value'] for h in held}
     lines += [f'held = {json.dumps(grid)}   # the other factors, as the report holds them',
-              f'pts = pd.DataFrame([{{**held, {json.dumps(factor)}: v}} for v in (0.0, {u!r})])',
-              f'L = np.asarray(patsy.build_design_matrices([{src}.model.data.design_info], pts)[0])   # the design rows at {one_line(factor)} = 0 and {"1" if u == 1 else "a day later, in milliseconds"}',
+              f'at, u = {at!r}, {u!r}   # the mean and the standard deviation of {one_line(factor)}',
+              f'pts = pd.DataFrame([{{**held, {json.dumps(factor)}: v}} for v in (at, at + u)])',
+              f'L = np.asarray(patsy.build_design_matrices([{src}.model.data.design_info], pts)[0])   # the design rows at these two values',
               'L0, L1 = L[0], L[1] - L[0]',
               f'b, V = np.asarray({src}.params), np.asarray({src}.cov_params())',
-              'a, s = L0 @ b, L1 @ b   # the prediction at 0 and its slope',
+              'a, s = L0 @ b, L1 @ b   # the prediction at the mean, and its slope per standard deviation',
               'va, cab, vb = L0 @ V @ L0, L0 @ V @ L1, L1 @ V @ L1',
               f't = stats.t.ppf(1 - {alpha!r} / 2, {dfi!r})',
               f's2 = {"fit.scale   # a single new response: its own variance too" if individual else "0.0   # the expected response"}',
@@ -2358,7 +2363,7 @@ def inverse(table, y, effects=(), factor=None, values=(), settings=None, individ
               '    A, B, C = s * s - t * t * vb, 2 * ((a - y0) * s - t * t * cab), (a - y0) ** 2 - t * t * (va + s2)',
               '    disc = B * B - 4 * A * C   # Fieller: (a + s x - y0)^2 = t^2 (va + 2 x cab + x^2 vb (+ s2))',
               '    lims = sorted([(-B - np.sqrt(disc)) / (2 * A), (-B + np.sqrt(disc)) / (2 * A)]) if A > 0 and disc >= 0 else None',
-              '    print(y0, (y0 - a) / s, lims)' if u == 1 else f'    print(y0, (y0 - a) / s * {int(u)}, lims and [v * {int(u)} for v in lims])   # in milliseconds since 1970']
+              '    print(y0, at + u * (y0 - a) / s, lims and [at + u * v for v in lims])' + ('   # in milliseconds since 1970' if a_ in d.unit else '')]
     return {'factor': factor, 'rows': out, 'held': held, 'individual': bool(individual), 'alpha': alpha, 'code': '\n'.join(lines)}
 
 
@@ -2416,11 +2421,25 @@ def interaction(table, kind='ls', rows=None, alpha=0.05, max_factors=6, table_na
             p = _predict(m, settings, alpha)[0]['pred']
             k = len(xs)
             cells.append({'row': i, 'col': j, 'x': fc['labels'] if fc['type'] == 'categorical' else xs,
-                          'lines': [{**({'label': fr['labels'][q]} if fr['type'] == 'categorical' else {'label': level_text(table, fr['name'], float(lines[q])), 'at': float(lines[q])}),
+                          'lines': [{**({'label': fr['labels'][q]} if fr['type'] == 'categorical' else {'label': _end_label(table, fr, float(lines[q])), 'at': float(lines[q])}),
                                      'y': p[q * k:(q + 1) * k]} for q in range(len(lines))]})
     response = _predict(m, [{}], alpha)[0]['name']
     return {'factors': [f['name'] for f in facs], 'types': [f['type'] for f in facs], 'cells': cells, 'response': response,
             'plot_code': _interaction_code(m, table, rows, table_name, facs, response) if len(facs) >= 2 else None}
+
+
+def _end_label(table, f, v):
+    """The label of the line at one end of a continuous factor's range: a date
+    or a time as such, a whole number whole, else six digits, or as many as
+    level_label's where six do not tell the values of the column apart."""
+    if v.is_integer() or _far_factor(f) or util.shown(table, f['name'], stat=False):
+        return level_text(table, f['name'], v)
+    return f'{v:.6g}'
+
+
+def _far_factor(f):
+    """Whether a continuous factor lies far from zero beside its range."""
+    return bool(util.digits_for(max(abs(f['min']), abs(f['max'])), f['max'] - f['min']))
 
 
 def _interaction_code(m, table, rows, table_name, facs, response):
@@ -2468,6 +2487,8 @@ def _interaction_code(m, table, rows, table_name, facs, response):
     others = [n for n in _factor_names(d) if n not in names]   # beyond the first six: at their means, or averaged
     kinds = {n: util.stat_code(table, n) for n in conts}   # (the line of a time or a date is labelled as one)
     writes = [(call('v'), n) for n, (_lines, call) in kinds.items() if call]
+    far = [f['name'] for f in facs if f['type'] != 'categorical' and _far_factor(f)]
+    places = '{(10 if abs(v) < 1e9 else 15) if f in far else 6}' if far else '6'
     k = len(facs)
     side = max(260, min(620, 140 * k))
     c = list(base) + [
@@ -2498,7 +2519,8 @@ def _interaction_code(m, table, rows, table_name, facs, response):
           '    return pd.DataFrame(X_).groupby(g["at_"].to_numpy()).mean().to_numpy()',
           'def predict(L):', *pred,
           *dict.fromkeys(line for lines, _call in kinds.values() for line in lines if line),
-          f'lab = lambda f, v: {"".join(f"{text} if f == {J(n)} else " for text, n in writes)}str(int(v)) if float(v).is_integer() else f"{{v:.6g}}"   # a continuous line\'s label, as the page writes it',
+          *([f'far = {J(far)}   # far from zero beside their range: labels with more digits'] if far else []),
+          f'lab = lambda f, v: {"".join(f"{text} if f == {J(n)} else " for text, n in writes)}str(int(v)) if float(v).is_integer() else f"{{v:.{places}g}}"   # a continuous line\'s label, as the page writes it',
           f'colors = {J(PALETTE)}',
           f'nf = len(factors); fig, axs = plt.subplots(nf, nf, figsize=({side / 100:g}, {side / 100:g}), sharey=True, layout="constrained", squeeze=False)',
           'for i, fr in enumerate(factors):   # the row factor: a line for each of its levels (a continuous one at its minimum and maximum)',
@@ -2663,13 +2685,13 @@ class _StepLogit:
 
     def _llf(self, cols):
         """The fit on the design columns cols: its log-likelihood and, binary, its estimates."""
-        import statsmodels.api as sm
         m = self.full
         if self.mode == 'binary':
             e = (m['codes'] == m['target']).astype(float)
             if not cols:
                 return {'ll': _binary_llf(np.full(len(e), 0.5), e, m['w']), 'b': np.zeros(0)}
-            r = sm.GLM(e, m['X'].to_numpy(float)[:, cols], family=sm.families.Binomial(), freq_weights=m['w']).fit(**_IRLS)
+            A = m['X'].to_numpy(float)[:, cols]
+            r = _two_level_fit(e, A, m['w'], models.newton_units(A))
             return {'ll': _binary_llf(np.asarray(r.fittedvalues, dtype=float), e, m['w']), 'b': np.asarray(r.params, dtype=float)}
         return {'ll': _logit_llf_reduced(m, list(cols)), 'b': None}
 
@@ -3154,53 +3176,60 @@ def _irls_code(m):
 
 
 class _NegBin:
-    """The negative binomial (NB2) regression by maximum likelihood, alpha with the rest, as statsmodels'
-    NegativeBinomial fits it: in units of the design's own where its search goes wrong in the columns as they are
-    (models.own_units), the estimates and their covariance in the columns' own."""
+    """The negative binomial (NB2) regression by maximum likelihood, alpha with the rest, as Count Regression fits it
+    (counts._search: statsmodels' search, held against the exact derivatives of the likelihood): in units of the
+    design's own where it needs them (models.own_units), the estimates and their covariance in the columns' own."""
 
     def __init__(self, endog, X, off=None):
-        import statsmodels.api as sm
-        from .counts import ALPHA_MIN
+        from . import counts
         A = np.asarray(X, dtype=float)
         own = models.own_units(A)
         self.T = np.eye(A.shape[1] + 1)
         if own is not None:
             self.T[:-1, :-1] = own
+            A = A @ own
         self.names = [*(X.columns if isinstance(X, pd.DataFrame) else range(A.shape[1])), 'alpha']
-        self.mod = sm.NegativeBinomial(endog, A if own is None else A @ own, loglike_method='nb2', offset=off)
-        # BFGS searches over log(alpha) and stays above 0. Newton's method steps in alpha itself: from an alpha near 0
-        # to one below it, where the trigamma of -1/alpha in the second derivatives takes scipy hours.
-        f = self.mod.fit(disp=0, maxiter=500, method='bfgs')
-        for _ in range(3):
-            if f.mle_retvals.get('converged', True) or not f.params[-1] > ALPHA_MIN:
-                break
-            f = self.mod.fit(start_params=f.params, disp=0, maxiter=500, method='bfgs')
-        self.fit, self.llf, self.params = f, float(f.llf), pd.Series(self.T @ np.asarray(f.params, dtype=float), index=self.names)
+        self.how = counts._search('nb2', np.asarray(endog, dtype=float), A, A, {} if off is None else {'offset': np.asarray(off, dtype=float)})
+        self.fit, self.llf, self.hold = self.how['res'], self.how['llf'], counts.HOLD
+        self.params = pd.Series(self.T @ self.how['params'], index=self.names)
 
-    def cov(self, f=None):
-        return self.T @ np.asarray((f or self.fit).cov_params(), dtype=float) @ self.T.T
+    def cov(self):
+        return self.T @ self.how['cov'] @ self.T.T
 
     def robust(self, ct, kw):
-        """The covariance from statsmodels' fit(cov_type=...), alpha included."""
-        return self.cov(self.mod.fit(start_params=self.fit.params, disp=0, maxiter=500, method='bfgs', cov_type=ct, cov_kwds=kw))
+        """The covariance from statsmodels' fit(cov_type=...), alpha included; its second derivatives replaced by the
+        exact ones where they have lost their digits."""
+        b, mod = np.asarray(self.fit.params, dtype=float), self.fit.model
+        V = np.asarray(mod.fit(start_params=b, cov_type=ct, cov_kwds=kw, **self.hold).cov_params(), dtype=float)
+        if self.how['held']:
+            B = self.how['cov'] @ mod.hessian(b)
+            V = B @ V @ B.T
+        return self.T @ V @ self.T.T
 
 
 def _negbin(endog, X, off=None):
     """The negative binomial regression, and the Poisson regression it comes down to at alpha = 0: (_NegBin, None), or
     (None, the Poisson's fit) where no alpha above 0 is more likely."""
-    from .counts import ALPHA_MIN
     pois = _glm_fit(endog, X, 'poisson', 'log', off, None, None, None)
     nb, ll = _NegBin(endog, X, off), float(pois.llf)
-    if not nb.params.iloc[-1] > ALPHA_MIN or nb.llf <= ll + 1e-8 * max(1.0, abs(ll)):
+    if nb.llf <= ll + max(1e-6, 1e-10 * abs(ll)):
         return None, pois
     return nb, None
 
 
-def _glm_fit(endog, X, dist, link, offset, vw, fw, scale, alpha_nb=None, start=None):
+def _glm_fit(endog, X, dist, link, offset, vw, fw, scale, alpha_nb=None, start=None, **robust):
+    """The generalized linear model by statsmodels, in units of the design's
+    own where it needs them (models.glm_units); start: estimates to begin
+    from; robust: cov_type and cov_kwds."""
     import statsmodels.api as sm
     fam = _family(dist, link, alpha_nb if alpha_nb is not None else 1.0)
-    mod = sm.GLM(endog, X, family=fam, offset=offset, var_weights=vw, freq_weights=fw)
-    return mod.fit(scale=scale, start_params=start, **_irls(endog, link))
+    T = models.glm_units(X)
+    if T is not None and start is not None:
+        start = np.linalg.solve(T, start)
+    mod = sm.GLM(endog, X if T is None else np.asarray(X, dtype=float) @ T, family=fam, offset=offset, var_weights=vw, freq_weights=fw)
+    with models.perfect_by_size(endog):
+        res = mod.fit(scale=scale, start_params=start, **robust, **_irls(endog, link))
+    return res if T is None else models.OwnFit(res, T, X)
 
 
 def _glm_model(tid, rows, spec):
@@ -3261,7 +3290,6 @@ def _glm_robust(m, rob):
     or clusters), normal-theory tests as statsmodels' GLM makes them. The
     negative binomial's covariance is the discrete NB2 model's, alpha
     included."""
-    import statsmodels.api as sm
     if m['fw'] is not None:
         m['rob_note'] = ('Robust Standard Errors are not computed with a Freq column: statsmodels\' sandwich takes the frequencies as '
                          'weights of single rows, not as repeated rows. The standard errors are the model\'s.')
@@ -3283,10 +3311,8 @@ def _glm_robust(m, rob):
         V = m['rob_nb'] = m['nb'].robust(ct, kw)
         m['rob_V'] = V[:-1, :-1]
     else:
-        fam = _family('poisson' if m['dist'] == 'negbin' else m['dist'], m['link'])
-        mod = sm.GLM(m['endog'], m['X'], family=fam, offset=m['offset'], var_weights=m['vw'])
-        r = mod.fit(scale=m['scale_opt'], start_params=m['res'].params.to_numpy(float), cov_type=ct, cov_kwds=kw, **_irls(m['endog'], m['link']))
-        m['rob_res'] = r
+        r = _glm_fit(m['endog'], m['X'], 'poisson' if m['dist'] == 'negbin' else m['dist'], m['link'], m['offset'], m['vw'], None, m['scale_opt'],
+                     start=m['res'].params.to_numpy(float), cov_type=ct, cov_kwds=kw)
         m['rob_V'] = np.asarray(r.cov_params(), dtype=float)
     m['rob'] = rob
     m['rob_groups'] = int(len(np.unique(kw['groups']))) if t == 'cluster' else None
@@ -3324,27 +3350,38 @@ def _glm_reduced(m, keep):
     if m['dist'] == 'negbin':
         if not keep:
             # no regressors: the mean is exp(offset); only alpha is estimated
-            from scipy import optimize
-            mu = np.exp(m['offset']) if m['offset'] is not None else np.ones(n)
-            y = m['endog']
-
-            def nll(la):
-                a = math.exp(la)
-                return -float(np.sum(stats.nbinom.logpmf(y, 1 / a, 1 / (1 + a * mu))))
-            return -float(optimize.minimize_scalar(nll, bounds=(-12, 6), method='bounded').fun)
+            from .counts import climb
+            y, off = np.asarray(m['endog'], dtype=float), np.zeros(n) if m['offset'] is None else np.asarray(m['offset'], dtype=float)
+            mu = np.exp(off)
+            a = max(float(np.mean(((y - mu) ** 2 - y) / mu ** 2)), 0.01 / float(np.mean(mu)))
+            return max(float(np.sum(stats.poisson.logpmf(y, mu))), float(climb([a], 'nb2', y, np.zeros((n, 0)), off)[1].sum()))
         nbr, pois = _negbin(m['endog'], X[:, keep], m['offset'])
         return nbr.llf if nbr is not None else float(pois.llf)
     # a model without parameters: a column of zeros, whose coefficient IRLS leaves at zero
     Xr = X[:, keep] if keep else np.zeros((n, 1))
-    start = np.asarray(m['res'].params, dtype=float)[keep] if keep else None
-    try:
-        r = _glm_fit(m['endog'], Xr, m['dist'], m['link'], m['offset'], m['vw'], m['fw'], None, start=start)
-    except Exception:   # a start that is out of the link's domain
-        r = _glm_fit(m['endog'], Xr, m['dist'], m['link'], m['offset'], m['vw'], m['fw'], None)
-    mu = r.family.link.inverse(Xr @ np.asarray(r.params, dtype=float) + (m['offset'] if m['offset'] is not None else 0))
-    if m['dist'] != 'normal' and m['link'] in ('identity', 'reciprocal', 'inverse_squared') and not (r.converged and np.all((mu >= 0) & (mu <= (1 if m['dist'] == 'binomial' else np.inf)))):
-        raise ValueError('these columns do not fit the response through this link: means the distribution does not have')
-    return _glm_llf(m, res=r)
+    start, found = None, []
+    if keep:   # begin at the full model's linear predictor, as near as these columns come to it
+        w = np.nan_to_num(np.asarray(m['res'].family.weights(np.asarray(m['res'].fittedvalues, dtype=float)), dtype=float), nan=0.0, posinf=0.0, neginf=0.0)
+        for more in (m['vw'], m['fw']):
+            w = w if more is None else w * more
+        w = np.sqrt(w / (w.max() or 1.0))
+        start = models.lstsq(Xr * w[:, None], X @ np.asarray(m['res'].params, dtype=float) * w)[0]
+    for at in (start, None) if keep else (None,):
+        try:
+            with np.errstate(all='ignore'):   # (one that runs off is left out below, and the report says so: numpy's words about it say no more)
+                r = _glm_fit(m['endog'], Xr, m['dist'], m['link'], m['offset'], m['vw'], m['fw'], None, start=at)
+        except Exception:   # a start that is out of the link's domain, or a search that lost its way
+            continue
+        mu = r.family.link.inverse(Xr @ np.asarray(r.params, dtype=float) + (m['offset'] if m['offset'] is not None else 0))
+        if m['dist'] != 'normal' and m['link'] in ('identity', 'reciprocal', 'inverse_squared') and not (r.converged and np.all((mu >= 0) & (mu <= (1 if m['dist'] == 'binomial' else np.inf)))):
+            continue
+        ll = _glm_llf(m, res=r)
+        found += [ll] if np.isfinite(ll) else []
+        if found and r.converged:
+            break
+    if not found:
+        raise ValueError('these columns do not fit the response through this link')
+    return max(found)
 
 
 def _glm_lr(m, llf_full, llf_red):
@@ -3491,9 +3528,11 @@ def glm(table, y, effects=(), rows=None, weight=None, freq=None, offset=None, no
         endog = f'(d[{json.dumps(spec["y"][0])}] == {json.dumps(m["info"]["levels"][0] if not isinstance(m["info"]["levels"][0], (float, np.floating)) else float(m["info"]["levels"][0]))}).astype(float)'
     lines[0] = lines[0] + '\nimport patsy'
     lines.append(f'X = patsy.dmatrix({json.dumps(_code_formula(d, lhs=False))}, d)   # the design, effect coded')
+    T_ = models.glm_units(X) if m['nb'] is None else None
     if m['nb'] is not None:
-        lines += _negbin_code(m, 'fit', endog, 'X', f', offset=d[{json.dumps(offset)}]' if offset else '')
+        lines += _negbin_code(m, 'fit', endog, 'X', f'd[{json.dumps(offset)}]' if offset else '')
     else:
+        lines += models.own_units_code(X, T_)
         if dist == 'negbin':
             lines.append('# alpha went to its bound 0: the negative binomial is the Poisson regression')
             fam = _SM_FAMILY['poisson']
@@ -3504,8 +3543,10 @@ def glm(table, y, effects=(), rows=None, weight=None, freq=None, offset=None, no
             kw.append(f'var_weights=d[{json.dumps(weight)}]')
         if freq:
             kw.append(f'freq_weights=d[{json.dumps(freq)}]')
-        lines.append(f'fit = sm.GLM({endog}, X, family=sm.families.{fam}(link=sm.families.links.{_LINKS[link]}()){", " + ", ".join(kw) if kw else ""}).fit({"scale=" + repr("X2") if m["scale_opt"] else ""})')
+        lines.append(f'fit = sm.GLM({endog}, {"X" if T_ is None else "np.asarray(X) @ T"}, family=sm.families.{fam}(link=sm.families.links.{_LINKS[link]}(){", var_power=1.5" if dist == "tweedie" else ""}){", " + ", ".join(kw) if kw else ""}).fit({"scale=" + repr("X2") if m["scale_opt"] else ""})')
     lines.append('print(fit.summary())')
+    if T_ is not None:
+        lines.append(_on_x_code('fit'))
     if m['nb'] is None:
         lines.append('print(fit.pearson_chi2, fit.deviance, fit.df_resid)   # Goodness of Fit')
     lines.append('print(fit.llf)   # the full model\'s log-likelihood; refit without an effect for its L-R test')
@@ -3519,11 +3560,13 @@ def glm(table, y, effects=(), rows=None, weight=None, freq=None, offset=None, no
         kw = (f', cov_kwds={{"maxlags": {int(rob["maxlags"])}}}' if t == 'HAC' else
               f', cov_kwds={{"groups": pd.factorize(d[{json.dumps(rob["cluster"])}], sort=True)[0]}}' if t == 'cluster' else '')
         if m['nb'] is not None:
-            lines.append(f'rob = fit.model.fit(start_params=fit.params, disp=0, maxiter=500, method="bfgs", cov_type="{ct}"{kw})   # Robust Standard Errors')
+            lines += _negbin_robust_code(m, 'fit', 'rob', ct, kw)
         else:
             sc = ', scale="X2"' if m['scale_opt'] else ''
             lines.append(f'rob = fit.model.fit(cov_type="{ct}"{kw}{sc})   # Robust Standard Errors')
         lines.append('print(rob.summary())   # the estimates with the robust standard errors, z tests')
+        if T_ is not None:
+            lines.append(_on_x_code('rob'))
         robust_out = {'type': t, 'label': 'Sandwich (HC0)' if t == 'HC0' else _robust_label(rob, groups=m.get('rob_groups')), 'maxlags': rob.get('maxlags'),
                       'clusters': m.get('rob_groups')}
         what = {'HC0': 'the sandwich (HC0, White\'s; the quasi-likelihood or "empirical" covariance)',
@@ -3546,6 +3589,12 @@ def glm(table, y, effects=(), rows=None, weight=None, freq=None, offset=None, no
                         'are predicted by it and measured in Crossvalidation, and marked in the plots. Every other table is the training fit\'s.')
     out['plot_code'] = _glm_plots(m, table, rows, table_name, alpha, out)
     return out
+
+
+def _on_x_code(fit):
+    """The shown code's line that prints the estimates of a fit on X @ T as they are on X."""
+    return (f'print(pd.DataFrame({{"b": T @ np.asarray({fit}.params), "se": np.sqrt(np.diag(T @ np.asarray({fit}.cov_params()) @ T.T))}}, X.design_info.column_names))'
+            '   # the estimates on X; above, those on X @ T')
 
 
 def _level_col(levels, v):
@@ -3586,15 +3635,26 @@ def _glm_cv(m, table, table_name, rows):
     return _cv_report(m, idx, fitted, code='\n'.join(head + tail)), hold
 
 
-def _negbin_code(m, name, endog, X, more):
-    """The lines that fit the negative binomial as the report does; in units of the design's own (X @ T) where it did."""
+def _negbin_code(m, name, endog, X, off):
+    """The lines that fit the negative binomial (NB2: alpha by maximum likelihood) as the report does; in units of the design's own (X @ T) where it did."""
+    from .counts import fitted_lines
     own = not np.array_equal(m['nb'].T, np.eye(len(m['nb'].T)))
+    A = f'np.asarray({X}) @ T' if own else X
     return ([*models.OWN_CODE, f'T = own({X})'] if own else []) + [
-        f'{name} = sm.NegativeBinomial({endog}, {f"np.asarray({X}) @ T" if own else X}, loglike_method="nb2"{more}).fit(disp=0, maxiter=500, method="bfgs")   # NB2: alpha by maximum likelihood',
-        'for _ in range(3):   # on from where the search stopped, if it has not converged',
-        f'    if not {name}.mle_retvals["converged"]:',
-        f'        {name} = {name}.model.fit(start_params={name}.params, disp=0, maxiter=500, method="bfgs")',
-        *([f'print(T @ np.asarray({name}.params)[:-1])   # the estimates on X; below, those on X @ T'] if own and name == 'fit' else [])]
+        '# NB2: Var = mu + alpha mu^2, alpha by maximum likelihood with the rest',
+        *fitted_lines('nb2', m['nb'].how, name, f'sm.NegativeBinomial({endog}, {A}, loglike_method="nb2"{f", offset={off}" if off else ""})',
+                      f'np.asarray({endog}, float), {A if own else f"np.asarray({X})"}' + (f', off=np.asarray({off}, float)' if off else ''), own=own),
+        *([f'print(pd.DataFrame({{"b": T @ np.asarray({name}.params)[:-1], "se": np.sqrt(np.diag(T @ np.asarray({name}.cov_params())[:-1, :-1] @ T.T))}}, {X}.design_info.column_names))   # the estimates on X; below, those on X @ T']
+          if own and name == 'fit' else [])]
+
+
+def _negbin_robust_code(m, name, rob, ct, kw):
+    """rob, the results of the fit name with Robust Standard Errors, as _NegBin.robust makes them."""
+    hold = ', '.join(f'{k}={v!r}' for k, v in m['nb'].hold.items())
+    return [f'{rob} = {name}.model.fit(start_params={name}.params, {hold}, cov_type="{ct}"{kw})   # Robust Standard Errors',
+            *([f'B = np.asarray({name}.cov_params()) @ {name}.model.hessian(np.asarray({name}.params)); {rob}._results.cov_params_default = B @ np.asarray({rob}.cov_params()) @ B.T'
+               '   # by the exact second derivatives'] if m['nb'].how['held'] else []),
+            f'{rob}.mle_retvals["converged"] = True   # (no search: they are the estimates above)']
 
 
 def _glm_fit_code(m, table, table_name, rows, imports=()):
@@ -3620,10 +3680,10 @@ def _glm_fit_code(m, table, table_name, rows, imports=()):
     irls = _irls_code(m)   # the report's tolerance
     link = f'sm.families.links.{_LINKS[m["link"]]}()'
     if m['nb'] is not None:
-        lines += _negbin_code(m, 'nb', 'endog', 'X', ', offset=off')
+        lines += _negbin_code(m, 'nb', 'endog', 'X', 'off' if offset else '')
         turned = not np.array_equal(m['nb'].T, np.eye(len(m['nb'].T)))
         lines += ['b, V = T @ nb.params[:-1], T @ nb.cov_params()[:-1, :-1] @ T.T   # in the columns\' own' if turned else 'b, V = nb.params[:-1], nb.cov_params()[:-1, :-1]',
-                  f'fit = sm.GLM(endog, X, family=sm.families.NegativeBinomial(link={link}, alpha=nb.params[-1]), offset=off).fit(start_params=b, {irls})']
+                  f'fit = sm.GLM(endog, {"X @ T" if turned else "X"}, family=sm.families.NegativeBinomial(link={link}, alpha=nb.params[-1]), offset=off).fit(start_params=nb.params[:-1], {irls})']
     else:
         kw = ['offset=off']
         if weight:
@@ -3636,8 +3696,10 @@ def _glm_fit_code(m, table, table_name, rows, imports=()):
         if m['dist'] == 'tweedie':
             fam = f'sm.families.Tweedie(link={link}, var_power=1.5)'
         sc = 'scale="X2", ' if m['scale_opt'] else ''
-        lines.append(f'fit = sm.GLM(endog, X, family={fam}, {", ".join(kw)}).fit({sc}{irls})')
-        lines.append('b, V = fit.params, fit.cov_params()')
+        T = models.glm_units(m['X'])
+        lines += models.own_units_code(m['X'], T)
+        lines.append(f'fit = sm.GLM(endog, {"X" if T is None else "X @ T"}, family={fam}, {", ".join(kw)}).fit({sc}{irls})')
+        lines.append('b, V = fit.params, fit.cov_params()' if T is None else 'b, V = T @ fit.params, T @ fit.cov_params() @ T.T   # in the columns\' own')
     lines.append('eta = X @ b + (off if off is not None else 0); pred = fit.family.link.inverse(eta)   # the linear predictor, the fitted mean')
     return lines
 
@@ -3702,11 +3764,13 @@ def _glm_plots(m, table, rows, table_name, alpha, out):
             kw = (f', cov_kwds={{"maxlags": {int(rob["maxlags"])}}}' if t == 'HAC' else
                   f', cov_kwds={{"groups": pd.factorize(d[{J(rob["cluster"])}], sort=True)[0]}}' if t == 'cluster' else '')
             if m['nb'] is not None:
-                c.append(f'V = nb.model.fit(start_params=nb.params, disp=0, maxiter=500, method="bfgs", cov_type="{ct}"{kw}).cov_params()[:-1, :-1]   # Robust Standard Errors')
+                c += [*_negbin_robust_code(m, 'nb', 'rob', ct, kw), 'V = np.asarray(rob.cov_params())[:-1, :-1]']
                 if not np.array_equal(m['nb'].T, np.eye(len(m['nb'].T))):
                     c.append('V = T @ V @ T.T')
             else:
                 c.append(f'V = fit.model.fit(start_params=fit.params, cov_type="{ct}"{kw}{", scale=" + repr("X2") if m["scale_opt"] else ""}, {_irls_code(m)}).cov_params()   # Robust Standard Errors')
+                if models.glm_units(m['X']) is not None:
+                    c.append('V = T @ V @ T.T')
         c.append(f'gx = np.linspace(d[{J(xf["name"])}].min(), d[{J(xf["name"])}].max(), 81)')
         c.append(f'z = stats.norm.ppf({1 - alpha / 2!r}); inv = fit.family.link.inverse')
 
@@ -3749,7 +3813,6 @@ def _logit_model(tid, rows, spec):
     m = models.recall(key)
     if m is not None:
         return m
-    import statsmodels.api as sm
     ys = spec['y']
     if not ys:
         raise ValueError('choose a Y')
@@ -3791,20 +3854,37 @@ def _logit_model(tid, rows, spec):
     elif k == 2:
         t = _level_index(levels, spec['target']) if spec['target'] is not None else 0
         m['target'] = t
-        e = (codes == t).astype(float)
-        res = sm.GLM(e, Xa, family=sm.families.Binomial(), freq_weights=w).fit(**_IRLS)
-        m['res'] = res
+        m['T'] = models.newton_units(Xa)
+        m['res'] = _two_level_fit((codes == t).astype(float), Xa, w, m['T'])
         m['mode'] = 'binary'
     else:
-        ysm = np.where(codes == k - 1, 0, codes + 1)
-        Xe, ye = _expand(Xa, ysm, w)
-        res = sm.MNLogit(ye, Xe).fit(disp=0, method='newton', maxiter=200)
-        if not res.mle_retvals.get('converged', True):
-            res = sm.MNLogit(ye, Xe).fit(disp=0, method='bfgs', maxiter=2000)
-        m['res'] = res
+        m['T'] = models.newton_units(_expand(Xa, codes, w)[0])
+        m['res'] = _nominal_fit(codes, k, Xa, w, m['T'])
         m['mode'] = 'multinomial'
     models.remember(key, m)
     return m
+
+
+def _two_level_fit(e, X, w, T):
+    """The logistic regression of an event (0 or 1) by statsmodels' binomial
+    GLM, in the units T of models.newton_units."""
+    import statsmodels.api as sm
+    res = sm.GLM(e, X if T is None else X @ T, family=sm.families.Binomial(), freq_weights=w).fit(**_IRLS)
+    return res if T is None else models.OwnFit(res, T)
+
+
+def _nominal_fit(codes, k, X, w, T, again=True):
+    """The logistic regression of k levels, each against the last, by
+    statsmodels' MNLogit, whose reference is its first category; the weights
+    are frequencies, and T the units of models.newton_units. again: search
+    on by another method where Newton's did not get there."""
+    import statsmodels.api as sm
+    Xe, ye = _expand(X, np.where(codes == k - 1, 0, codes + 1), w)
+    mod = sm.MNLogit(ye, Xe if T is None else Xe @ T)
+    res = mod.fit(disp=0, method='newton', maxiter=200)
+    if again and not res.mle_retvals.get('converged', True):
+        res = mod.fit(disp=0, method='bfgs', maxiter=2000)
+    return res if T is None else models.OwnFit(res, T)
 
 
 def _logit_probs(m, L):
@@ -3836,28 +3916,41 @@ def _logit_probs(m, L):
 def _logit_unstable(m):
     """models.unstable_params of a logistic fit, in the fit's own parameter
     vector: the binomial GLM's, MNLogit's (column by column, as its
-    covariance) or OrderedModel's (the coefficients, then the thresholds)."""
+    covariance) or OrderedModel's (the coefficients, then the thresholds).
+    The directions are those of the design in units of its own, so that the
+    marks do not depend on the columns'."""
+    from scipy.special import logsumexp
     res, mode = m['res'], m['mode']
     try:
-        C = np.asarray(res.cov_params(), dtype=float)
-        rms = np.sqrt(np.mean(m['X'].to_numpy(float) ** 2, axis=0))   # each parameter's scale on the linear predictor
+        X = m['X'].to_numpy(float)
+        rms = np.sqrt(np.mean(X ** 2, axis=0))   # each parameter's scale on the linear predictor
+        if mode == 'ordinal':
+            ll, b, C, T = res.own
+            return models.unstable_params(ll, b, C, scales=np.r_[rms[m['beta_cols']], np.ones(len(b) - len(m['beta_cols']))], to=T)
+        T = m['T']
+        own = res if T is None else res.fit      # the fit, and what takes its parameters to those on X
+        if T is None:
+            T = models.own_basis(X) if models.rank(X) == X.shape[1] else np.diag(1 / np.where(rms > 0, rms, 1.0))
+            b, back = np.linalg.solve(T, np.asarray(own.params, dtype=float)), np.linalg.inv(T)
+        else:
+            b, back = np.asarray(own.params, dtype=float), np.eye(len(T))
+        k = 1 if b.ndim == 1 else b.shape[1]
+        K = np.kron(np.eye(k), back)
+        C, Z = K @ np.asarray(own.cov_params(), dtype=float) @ K.T, X @ T
+        w = np.ones(len(Z)) if m['w'] is None else np.asarray(m['w'], dtype=float)
         if mode == 'multinomial':
-            B = np.asarray(res.params, dtype=float)
-            return models.unstable_params(lambda v: res.model.loglike(np.asarray(v).reshape(B.shape, order='F')), B.ravel(order='F'), C,
-                                          scales=np.tile(rms, B.shape[1]))
-        if mode == 'binary':
-            # the binomial log-likelihood by log-sigmoids, finite where separation makes the probabilities 0 and 1
-            X = m['X'].to_numpy(float)
-            e = (m['codes'] == m['target']).astype(float)
-            w = np.ones(len(e)) if m['w'] is None else np.asarray(m['w'], dtype=float)
+            at = np.where(m['codes'] == m['k'] - 1, 0, m['codes'] + 1)
 
             def ll(v):
-                eta = X @ np.asarray(v, dtype=float)
+                eta = np.column_stack([np.zeros(len(Z)), Z @ np.asarray(v, dtype=float).reshape(b.shape, order='F')])
+                return float(np.sum(w * (eta[np.arange(len(Z)), at] - logsumexp(eta, axis=1))))
+        else:
+            e = (m['codes'] == m['target']).astype(float)
+
+            def ll(v):                           # by log-sigmoids, finite where separation makes the probabilities 0 and 1
+                eta = Z @ np.asarray(v, dtype=float)
                 return float(-np.sum(w * (e * np.logaddexp(0.0, -eta) + (1 - e) * np.logaddexp(0.0, eta))))
-            return models.unstable_params(ll, np.asarray(res.params, dtype=float), C, scales=rms)
-        nb_ = len(m['beta_cols'])
-        return models.unstable_params(lambda v: res.model.loglike(np.asarray(v)), np.asarray(res.params, dtype=float), C,
-                                      scales=np.r_[rms[m['beta_cols']], np.ones(len(res.params) - nb_)])
+        return models.unstable_params(ll, b.ravel(order='F'), C, scales=np.tile(rms, k), to=np.kron(np.eye(k), T))
     except Exception:   # no covariance: nothing to judge by
         return None
 
@@ -3916,7 +4009,6 @@ def _ordinal_uncenter(m, kk):
 
 
 def _logit_llf_reduced(m, keep):
-    import statsmodels.api as sm
     Xa = m['X'].to_numpy(float)
     if m['mode'] == 'binary':
         e = (m['codes'] == m['target']).astype(float)
@@ -3925,16 +4017,14 @@ def _logit_llf_reduced(m, keep):
             w = m['w'] if m['w'] is not None else np.ones(len(e))
             p = 0.5
             return float(np.sum(w * (e * math.log(p) + (1 - e) * math.log(1 - p))))
-        r = sm.GLM(e, Xr, family=sm.families.Binomial(), freq_weights=m['w']).fit(**_IRLS)
+        r = _two_level_fit(e, Xr, m['w'], models.newton_units(Xr))
         return _binary_llf(np.asarray(r.fittedvalues, dtype=float), e, m['w'])
     if m['mode'] == 'multinomial':
         k = m['k']
-        ysm = np.where(m['codes'] == k - 1, 0, m['codes'] + 1)
         if not keep:
-            w = m['w'] if m['w'] is not None else np.ones(len(ysm))
+            w = m['w'] if m['w'] is not None else np.ones(len(Xa))
             return float(np.sum(w) * math.log(1.0 / k))
-        Xe, ye = _expand(Xa[:, keep], ysm, m['w'])
-        return float(sm.MNLogit(ye, Xe).fit(disp=0, method='newton', maxiter=200).llf)
+        return float(_nominal_fit(m['codes'], k, Xa[:, keep], m['w'], models.newton_units(_expand(Xa[:, keep], m['codes'], m['w'])[0]), again=False).llf)
     bcols = [j for j in keep if j in m['beta_cols']]
     if not bcols:
         return float(m['res'].llnull)
@@ -4140,16 +4230,24 @@ def logistic(table, y, effects=(), rows=None, weight=None, freq=None, no_interce
         lines.append(f'b, V, cuts, fit = ordered_fit(y, {xs}, {json.dumps(m["distr"])})   # no intercept: the thresholds take its place')
     elif mode == 'binary':
         lines.append(f'y = (d[{yq}] == {json.dumps(levels[m["target"]] if isinstance(levels[m["target"]], str) else float(levels[m["target"]]))}).astype(float)   # the target level')
-        lines.append('fit = sm.Logit(y, X).fit()' if m['w'] is None else f'fit = sm.GLM(y, X, family=sm.families.Binomial(), freq_weights={" * ".join("d[" + json.dumps(v) + "]" for v in (weight, freq) if v)}).fit()')
+        lines += models.own_units_code(Xa, m['T'])
+        Xc = 'X' if m['T'] is None else 'np.asarray(X) @ T'
+        lines.append(f'fit = sm.Logit(y, {Xc}).fit()' if m['w'] is None else f'fit = sm.GLM(y, {Xc}, family=sm.families.Binomial(), freq_weights={" * ".join("d[" + json.dumps(v) + "]" for v in (weight, freq) if v)}).fit()')
     else:
         lines.append(f'codes = pd.Categorical(d[{yq}], categories={lvq}).codes')
         lines.append(f'y = np.where(codes == {k - 1}, 0, codes + 1)   # the last level is the reference, as in JMP')
-        lines.append('fit = sm.MNLogit(y, X).fit()')
+        lines += models.own_units_code(Xa, m['T'])
+        lines.append(f'fit = sm.MNLogit(y, {"X" if m["T"] is None else "np.asarray(X) @ T"}).fit()')
     if mode == 'ordinal':
         lines.append(f'print(pd.DataFrame({{"b": b, "se": np.sqrt(np.diag(V))}}).head({len(m["beta_cols"])}))   # the coefficients of P(Y <= j) = F(threshold_j - x\'b): the report has -b')
         lines.append('print(cuts); print(fit.llf, fit.llnull)   # the thresholds; Whole Model Test: 2 (llf - llnull)')
     else:
         lines.append('print(fit.summary()); print(fit.llf, fit.llnull)   # Whole Model Test: 2 (llf - llnull)')
+        if m['T'] is not None and mode == 'binary':
+            lines.append(_on_x_code('fit'))
+        elif m['T'] is not None:
+            lines.append(f'B = T @ np.asarray(fit.params); K = np.kron(np.eye({k - 1}), T); se = np.sqrt(np.diag(K @ np.asarray(fit.cov_params()) @ K.T)).reshape(B.shape, order="F")')
+            lines.append('print(pd.DataFrame(np.hstack([B, se]), X.design_info.column_names))   # the estimates on X, a column for each level, and their standard errors; above, those on X @ T')
     lines += _centred_code(d)
     out['code'] = '\n'.join(lines)
     out['notes'] = notes
@@ -4264,18 +4362,22 @@ def _logit_fit_code(m, table, table_name, rows):
     if mode != 'binary' and wexpr:
         lines.append('r_ = np.round(w).astype(int)   # the weights as frequencies: the rows repeated')
     rep = lambda a: f'np.repeat({a}, r_, axis=0)' if wexpr else a   # noqa: E731
+    at = 'X' if m.get('T') is None else 'X @ T'
+    b = 'fit.params' if m.get('T') is None else '(T @ fit.params)'
     if mode == 'binary':
         t = m['target']
-        lines.append(f'fit = sm.GLM((codes == {t}).astype(float), X, family=sm.families.Binomial(), freq_weights=w).fit(tol_criterion="params", atol=1e-12, rtol=1e-10, maxiter=200)   # log odds of {one_line(_ytext(m, m["levels"][t]))}')
-        lines += ['def probs(L):', f'    p = 1 / (1 + np.exp(-(L @ fit.params)))   # P({one_line(_ytext(m, m["levels"][t]))})',
+        lines += models.own_units_code(m['X'], m['T'])
+        lines.append(f'fit = sm.GLM((codes == {t}).astype(float), {at}, family=sm.families.Binomial(), freq_weights=w).fit(tol_criterion="params", atol=1e-12, rtol=1e-10, maxiter=200)   # log odds of {one_line(_ytext(m, m["levels"][t]))}')
+        lines += ['def probs(L):', f'    p = 1 / (1 + np.exp(-(L @ {b})))   # P({one_line(_ytext(m, m["levels"][t]))})',
                   f'    return np.column_stack({"[p, 1 - p]" if t == 0 else "[1 - p, p]"})']
     elif mode == 'multinomial':
         lines.append('ysm = np.where(codes == k - 1, 0, codes + 1)   # the last level is the reference, as in JMP')
-        lines.append(f'fit = sm.MNLogit({rep("ysm")}, {rep("X")}).fit(disp=0, method="newton", maxiter=200)')
+        lines += models.own_units_code(m['X'], m['T'], rep('X'))
+        lines.append(f'fit = sm.MNLogit({rep("ysm")}, {rep(at)}).fit(disp=0, method="newton", maxiter=200)')
         lines.append('if not fit.mle_retvals.get("converged", True):')
-        lines.append(f'    fit = sm.MNLogit({rep("ysm")}, {rep("X")}).fit(disp=0, method="bfgs", maxiter=2000)')
+        lines.append(f'    fit = sm.MNLogit({rep("ysm")}, {rep(at)}).fit(disp=0, method="bfgs", maxiter=2000)')
         lines.append('def probs(L):')
-        lines.append('    e = np.column_stack([np.zeros(len(L)), L @ fit.params]); e = np.exp(e - e.max(axis=1, keepdims=True)); p = e / e.sum(axis=1, keepdims=True)')
+        lines.append(f'    e = np.column_stack([np.zeros(len(L)), L @ {b}]); e = np.exp(e - e.max(axis=1, keepdims=True)); p = e / e.sum(axis=1, keepdims=True)')
         lines.append('    return np.column_stack([p[:, 1:], p[:, :1]])   # back in the table\'s order')
     else:
         keep = m['beta_cols']
@@ -4356,7 +4458,8 @@ def _iv_plots(m, table, rows, table_name):
     y = m['spec']['y'][0]
     n = len(m['d'].df)
     head = _upto(_with_plt(_iv_code(m, table, table_name, rows, {}, False).split('\n')), 'fit = IV2SLS')
-    head.append('pred = np.asarray(X) @ fit.params.to_numpy(); actual = y.to_numpy(float)   # the model\'s own prediction, Xb (not the second stage\'s)')
+    U = m['units']
+    head.append(f'pred = {"np.asarray(X) @ fit.params.to_numpy()" if not U else ("y0 + " if m["y0"] else "") + "(X.to_numpy() @ Tx) @ fit.params"}; actual = y.to_numpy(float)   # the model\'s own prediction, Xb (not the second stage\'s)')
     return {'actual': _row_plot(head + ['lo, hi = min(pred.min(), actual.min()), max(pred.max(), actual.max())'], 'pred', 'actual', n, f'{y} Predicted', f'{y} Actual',
                                 f'{y} actual by predicted', 400, 320, [f'ax.plot([lo, hi], [lo, hi], color="{FIT}", linewidth=1)']),
             'resid': _row_plot(head, 'pred', 'actual - pred', n, f'{y} Predicted', f'{y} Residual', f'{y} residual by predicted', zero=True),
@@ -4402,7 +4505,8 @@ def _qr_plots(m, table, rows, table_name, out):
                    f'    tc = stats.t.ppf({1 - out["alpha"] / 2!r}, f.df_resid)',
                    '    est.append(b); low.append(b - tc * s); upp.append(b + tc * s)',
                    'est, low, upp = np.array(est), np.array(low), np.array(upp)',
-                   'ols = sm.OLS(y, X).fit(); bo, so = T @ ols.params.to_numpy(), np.sqrt(np.maximum(np.diag(T @ ols.cov_params().to_numpy() @ T.T), 0))',
+                   *_ols_code(m['y'], m['X'])[0],
+                   ('' if _ols_code(m['y'], m['X'])[0] else 'ols = sm.OLS(y, X).fit(); ') + 'bo, so = T @ ols.params.to_numpy(), np.sqrt(np.maximum(np.diag(T @ ols.cov_params().to_numpy() @ T.T), 0))',
                    f'to = stats.t.ppf({1 - out["alpha"] / 2!r}, ols.df_resid)']
         proc = []
         for i, (j, term) in enumerate(zip(order, pr['terms'])):
@@ -4418,7 +4522,7 @@ def _qr_plots(m, table, rows, table_name, out):
     L = out.get('lines')
     if L:
         taus = [q['tau'] for q in L['lines']]
-        c = base + ['from matplotlib.colors import LinearSegmentedColormap',
+        c = base + ['from matplotlib.colors import LinearSegmentedColormap', *_ols_code(m['y'], m['X'])[0],
                     f'gx = np.linspace(d[{J(L["factor"])}].min(), d[{J(L["factor"])}].max(), 61)',
                     f'G = np.asarray(patsy.build_design_matrices([X.design_info], pd.DataFrame({{{J(L["factor"])}: gx}}))[0])',
                     f'taus = {taus!r}',
@@ -4428,7 +4532,7 @@ def _qr_plots(m, table, rows, table_name, out):
                     'for t in taus:',
                     f'    ft = {call("t")}',
                     f'    ax.plot(gx, G @ ft.params.to_numpy(), color=ramp((t - min(taus)) / (max(taus) - min(taus)) if max(taus) > min(taus) else 0.5), linewidth=1.9 if abs(t - {tau!r}) < 1e-9 else 1.2, label=f"τ = {{t}}")',
-                    f'ax.plot(gx, G @ sm.OLS(y, X).fit().params.to_numpy(), color="{TEXT}", linewidth=0.9, linestyle="--", label="Least squares")',
+                    f'ax.plot(gx, G @ {_ols_code(m["y"], m["X"])[1]}.params.to_numpy(), color="{TEXT}", linewidth=0.9, linestyle="--", label="Least squares")',
                     'ax.legend(title="Quantile", fontsize=8, frameon=False)',
                     f'ax.set_xlabel({J(L["factor"])})', f'ax.set_ylabel({J(y)})', f'ax.set_title({J(y + " quantile lines")})', 'plt.show()']
         codes['lines'] = '\n'.join(c)
@@ -4499,7 +4603,7 @@ def _gee_plots(m, table, rows, table_name, out):
     if tl:
         c += level_lines(table, [tl])
         c.append(f'labels = [{level_fn(table, tl, "")}(v) for v in d[{J(tl)}].to_numpy(float)[idx]]   # its rows\' times' if level_lines(table, [tl])
-                 else f'labels = [f"{{v:g}}" for v in d[{J(tl)}].to_numpy(float)[idx]]   # its rows\' times')
+                 else f'labels = [f"{{v:.{{10 if abs(v) < 1e9 else 15}}g}}" for v in d[{J(tl)}].to_numpy(float)[idx]]   # its rows\' times')
     else:
         c.append('labels = [f"row {j + 1}" for j in range(len(idx))]')
     c += [_fig(side + 80, side),
@@ -4733,7 +4837,8 @@ def _mv_results(Y, Xa, names, hyps, nu):
         Ls = Ls / np.abs(Ls).max(axis=1, keepdims=True)
         zero = -Ls[:, [i0]] * c if i0 is not None and Ls[:, i0].any() else None
         try:
-            t = mv.mv_test(hypotheses=[(name, Ls, pick, zero)]).results[name]
+            with np.errstate(divide='ignore'):   # (an effect so large that Wilks' lambda is 0 beside 1: the intercept of responses far from zero)
+                t = mv.mv_test(hypotheses=[(name, Ls, pick, zero)]).results[name]
             out[name] = {'stat': t['stat'], 'H': np.asarray(t['H'], dtype=float) * np.outer(u, u), 'E': E}
         except ValueError as ex:
             if 'zero-size array' not in str(ex):
@@ -4923,10 +5028,10 @@ def _repeated(d, ys, Y, X, within, table, table_name, rows):
     lines = _code_frame(d, table, table_name, rows, [], ['import patsy', 'from scipy import stats', 'from statsmodels.multivariate.manova import MANOVA'])
     lines.append(f'X = np.asarray(patsy.dmatrix({json.dumps(_code_formula(d, lhs=False))}, d))   # the design, effect coded')
     lines.append(f'Y = d[{json.dumps(ys)}].to_numpy(); n, k = Y.shape; p = k - 1   # the levels of {one_line(within)}, in this order')
-    lines.append('nu = n - np.linalg.matrix_rank(X)   # the error degrees of freedom')
-    lines.append('C = np.linalg.qr(np.vstack([-np.ones((1, p)), np.eye(p)]))[0]   # the contrasts: each response minus the first, orthonormalized')
-    lines.append('I = np.eye(X.shape[1])')
-    lines.append('L = {' + ', '.join(f'{json.dumps(b)}: ' + (f'I[{c!r}]' if c else f'np.array({L.tolist()!r})') for b, _w, L, c in Ls)
+    lines.append(f'nu = n - np.linalg.matrix_rank({"X" if models.uneven(X) is None else "X / np.abs(X).max(axis=0)"})   # the error degrees of freedom')
+    lines.append('Cn = np.linalg.qr(np.vstack([-np.ones((1, p)), np.eye(p)]))[0]   # the contrasts: each response minus the first, orthonormalized')
+    lines.append('one = np.eye(X.shape[1])')
+    lines.append('L = {' + ', '.join(f'{json.dumps(b)}: ' + (f'one[{c!r}]' if c else f'np.array({L.tolist()!r})') for b, _w, L, c in Ls)
                  + '}   # the rows of each hypothesis: the columns of its terms')
     lines.append('WS = {' + ', '.join(f'{json.dumps(w)}: {json.dumps(b)}' for b, w, _L, _c in Ls) + '}   # a within test: the same rows on the contrasts')
     far = _mv_far(Y, Xa)
@@ -4939,12 +5044,12 @@ def _repeated(d, ys, Y, X, within, table, table_name, rows):
     lines.append('mv = MANOVA(Y, X)')
     lines.append(f'between = mv.mv_test(hypotheses=[(h, L[h], np.ones((k, 1)){", zero.get(h)" if far else ""}) for h in L])   # Between Subjects: the sum of the responses')
     if multi:
-        lines.append('within = mv.mv_test(hypotheses=[(w, L[h], C) for w, h in WS.items()])   # Within Subjects: the contrasts')
+        lines.append('within = mv.mv_test(hypotheses=[(w, L[h], Cn) for w, h in WS.items()])   # Within Subjects: the contrasts')
         lines.append('print(between.summary()); print(within.summary())   # one DF (or one response): all four statistics are the exact F Test')
     else:
         lines.append('print(between.summary())')
     lines += [
-        'Rs = Y - X @ np.linalg.lstsq(X, Y, rcond=None)[0]; S = C.T @ Rs.T @ Rs @ C / nu   # the covariance of the orthonormal contrasts',
+        'Rs = Y - X @ np.linalg.lstsq(X, Y, rcond=None)[0]; S = Cn.T @ Rs.T @ Rs @ Cn / nu   # the covariance of the orthonormal contrasts',
         'gg = min(1, np.trace(S) ** 2 / (p * np.trace(S @ S)))   # Greenhouse-Geisser epsilon',
         'hf = min(1, (n * p * gg - 2) / (p * (nu - p * gg)))   # Huynh-Feldt (1976); Lecoutre (1991) puts nu + 1 for n',
     ]
@@ -4954,7 +5059,7 @@ def _repeated(d, ys, Y, X, within, table, table_name, rows):
                   'print("Sphericity Test", Wm, chi2, dfs, stats.chi2.sf(chi2, dfs))']
     lines += ['uni = {}',
               'for w, h in WS.items():   # the univariate within tests',
-              '    t1 = L[h] @ np.linalg.lstsq(X, Y, rcond=None)[0] @ C; q = np.linalg.matrix_rank(L[h])',
+              '    t1 = L[h] @ np.linalg.lstsq(X, Y, rcond=None)[0] @ Cn; q = np.linalg.matrix_rank(L[h])',
               '    H = t1.T @ np.linalg.inv(L[h] @ np.linalg.pinv(X.T @ X) @ L[h].T) @ t1',
               '    F = (np.trace(H) / (q * p)) / (np.trace(S) / p)',
               '    uni[w] = [F] + [stats.f.sf(F, e * q * p, e * nu * p) for e in (1, gg, hf)]   # unadjusted, G-G and H-F p-values',
@@ -5179,12 +5284,76 @@ def _gr_zz(Z, K):
     return (Z[:, :, None] * Z[:, None, :]).reshape(n, p * p) if K > 8 and n * p * p <= 4_000_000 else None
 
 
-def _gr_cd(G, c, B, l1, l2, tol=1e-10, maxsweep=20000):
+def exact_lasso(G, c, b, l1, l2):
+    """The b that minimises 0.5 b'G b - c'b + sum l1 |b| + 0.5 sum l2 b^2, by
+    the active-set method from the estimate b: the terms in it by a linear
+    system; one that would change its sign leaves at 0, and the one whose
+    slope most exceeds its penalty comes in. Of terms that are as good as a
+    combination of each other, one leaves too. None where that has no end."""
+    M, b, inside, sign = G + np.diag(l2), np.array(b, dtype=float), b != 0, np.sign(b)
+    for _ in range(100 + 10 * len(b)):
+        j, step, pivot = np.flatnonzero(inside), np.zeros(len(b)), 1.0
+        if len(j):
+            u = 1 / np.sqrt(np.diag(M)[j])
+            A, down = M[np.ix_(j, j)] * np.outer(u, u), u * (c - l1 * sign - M @ b)[j]
+            try:
+                pivot = np.diag(np.linalg.cholesky(A)).min()
+            except np.linalg.LinAlgError:
+                pivot = 0.0
+            if pivot > 1e-6:
+                step[j] = u * np.linalg.solve(A, down)
+            else:                               # the way along which nothing but the penalties changes
+                way = np.linalg.eigh(A)[1][:, 0]
+                step[j] = u * way * (1e20 if way @ down >= 0 else -1e20)
+        off = j[((b + step)[j] * sign[j] < 0) & (l1[j] > 0)]
+        if len(off):                            # as far as the first that comes to 0
+            t = -b[off] / step[off]
+            k = off[np.argmin(t)]
+            b = b + t.min() * step
+            b[k], inside[k] = 0, False
+            continue
+        if not pivot > 1e-6:
+            return None
+        b = b + step
+        slope = c - M @ b
+        more = np.where(inside, 0, np.abs(slope) - l1)
+        k = np.argmax(more)
+        if more[k] <= 1e-12 * np.max(np.abs(c)):
+            return b
+        inside[k], sign[k] = True, np.sign(slope[k])
+    return None
+
+
+def exact_fit(Z, y, w, b, l1, l2, mean=None):
+    """A penalized fit, from an estimate b near it: Newton's steps, each a
+    problem of exact_lasso's (mean: the mean and its slope at a linear
+    predictor; None: least squares). Z's first column is the intercept."""
+    X, start, last = Z[:, 1:], b, np.inf
+    for _ in range(100):
+        e = Z @ b
+        mu, v = mean(e) if mean else (e, 1.0)
+        v, r = w * v / w.sum(), w * (y - mu) / w.sum()
+        m, u = v @ X / v.sum(), (v @ e + r.sum()) / v.sum()
+        A = X - m
+        s = exact_lasso(A.T @ (v[:, None] * A), A.T @ (v * (e - u) + r), b[1:], l1, l2)
+        if s is None:
+            break
+        new = np.r_[u - m @ s, s]
+        step, size, b = np.max(np.abs(new - b)), np.max(np.abs(new)), new
+        if step <= 1e-10 * size or last / 2 < step <= 1e-3 * size:   # (all the digits that such terms leave)
+            return b
+        last = step
+    return start
+
+
+def _gr_cd(G, c, B, l1, l2, tol=1e-10, maxsweep=20000, slow=None):
     """Coordinate descent for K problems at once: B_k minimises
     0.5 b'G_k b - c_k'b + sum_j l1_kj |b_j| + 0.5 sum_j l2_kj b_j^2
     (G: K x p x p, c and B: K x p; B is the start and is overwritten). A
     sweep over every coordinate, then sweeps over the nonzero ones until they
-    settle, then a sweep over all again, as glmnet does."""
+    settle, then a sweep over all again, as glmnet does. It nears the solution
+    slowly where terms are highly correlated: exact_lasso does the rest (and
+    the list slow is told)."""
     K, p = c.shape
     if p == 0 or K == 0:
         return B
@@ -5197,7 +5366,7 @@ def _gr_cd(G, c, B, l1, l2, tol=1e-10, maxsweep=20000):
     den = np.where(den > 1e-14, den, 1.0)   # a column constant in these rows stays at 0
     Q = np.einsum('kij,kj->ki', G, B)
     full, js = True, range(p)
-    for _ in range(maxsweep):
+    for sweep in range(1, maxsweep + 1):
         big = 0.0
         for j in js:
             bj = B[:, j]
@@ -5210,9 +5379,16 @@ def _gr_cd(G, c, B, l1, l2, tol=1e-10, maxsweep=20000):
                 B[:, j] = nb
                 if m > big:
                     big = m
+        done = full and big < tol
+        if done and K > 20:
+            return B
+        if sweep == 100 and not done and slow is not None:
+            slow.append(True)
+        if done or sweep == min(max(100, 5 * K), 5000):
+            b = [exact_lasso(G[k], c[k], B[k], l1[k], l2[k]) for k in range(K)]
+            if done or all(v is not None for v in b):
+                return np.array([B[k] if v is None else v for k, v in enumerate(b)])
         if full:
-            if big < tol:
-                return B
             full, js = False, np.flatnonzero(np.any(B != 0, axis=0))
         elif big < tol:
             full, js = True, range(p)
@@ -5221,7 +5397,7 @@ def _gr_cd(G, c, B, l1, l2, tol=1e-10, maxsweep=20000):
     return B
 
 
-def _gr_normal_path(Z, y, w, M, lams, a1, pf):
+def _gr_normal_path(Z, y, w, M, lams, a1, pf, slow=None):
     """Penalized least squares of the problems M (K x n: 1 for a training row)
     along the penalties lams: intercepts K x L and slopes K x L x p."""
     WM = M * w[None, :]
@@ -5234,7 +5410,7 @@ def _gr_normal_path(Z, y, w, M, lams, a1, pf):
     B = np.zeros((K, p))
     out = np.zeros((K, len(lams), p))
     for l, lam in enumerate(lams):
-        B = _gr_cd(G, c, B, lam * a1 * pf, lam * (1 - a1) * pf)
+        B = _gr_cd(G, c, B, lam * a1 * pf, lam * (1 - a1) * pf, slow=slow)
         out[:, l] = B
         _gr_progress(l + 1, len(lams), K)
     return yb[:, None] - np.einsum('kp,klp->kl', m, out), out
@@ -5246,7 +5422,7 @@ def _gr_progress(done, total, K):
         print(f'smui:progress penreg {done} {total}', flush=True)
 
 
-def _gr_glm_path(Z, y, w, M, dist, lams, a1, pf, tol=1e-9, maxit=100):
+def _gr_glm_path(Z, y, w, M, dist, lams, a1, pf, tol=1e-9, maxit=100, slow=None):
     """Penalized binomial or Poisson fits of the problems M along lams: IRLS
     (Newton) steps, each a weighted least squares problem solved by coordinate
     descent, halved when the penalized objective does not fall."""
@@ -5259,6 +5435,7 @@ def _gr_glm_path(Z, y, w, M, dist, lams, a1, pf, tol=1e-9, maxit=100):
     b0 = np.log(ybar / (1 - ybar)) if dist == 'binomial' else np.log(ybar)
     B = np.zeros((K, p))
     out0, outB = np.zeros((K, len(lams))), np.zeros((K, len(lams), p))
+    at_end = lambda change, last, B: change < tol or last / 2 < change < 1e-4 * max(1.0, float(np.max(np.abs(B))) if p else 0.0)   # (nearly dependent terms leave fewer digits)
 
     def objective(b0, B, p1, p2):
         eta = b0[:, None] + B @ Z.T
@@ -5266,7 +5443,7 @@ def _gr_glm_path(Z, y, w, M, dist, lams, a1, pf, tol=1e-9, maxit=100):
 
     for l, lam in enumerate(lams):
         p1, p2 = lam * a1 * pf, lam * (1 - a1) * pf
-        F = objective(b0, B, p1, p2)
+        F, last = objective(b0, B, p1, p2), np.inf
         for _ in range(maxit):
             eta = b0[:, None] + B @ Z.T
             mu = _gr_mu(dist, eta)
@@ -5278,7 +5455,7 @@ def _gr_glm_path(Z, y, w, M, dist, lams, a1, pf, tol=1e-9, maxit=100):
             zb = Wz.sum(1) / sW
             G = (_gr_gram(Wk, Z, ZZ) - sW[:, None, None] * m[:, :, None] * m[:, None, :]) / N[:, None, None]
             c = (Wz @ Z - sW[:, None] * m * zb[:, None]) / N[:, None]
-            Bn = _gr_cd(G, c, B.copy(), p1, p2)
+            Bn = _gr_cd(G, c, B.copy(), p1, p2, slow=slow)
             b0n = zb - np.sum(m * Bn, axis=1)
             Fn = objective(b0n, Bn, p1, p2)
             t = 1.0
@@ -5292,8 +5469,9 @@ def _gr_glm_path(Z, y, w, M, dist, lams, a1, pf, tol=1e-9, maxit=100):
                 up = up & ~take
             change = max(float(np.max(np.abs(Bn - B))) if p else 0.0, float(np.max(np.abs(b0n - b0))))
             B, b0, F = Bn, b0n, Fn
-            if change < tol:
+            if at_end(change, last, B):
                 break
+            last = change
         else:
             import warnings
             warnings.warn('Penalized Regression: the Newton steps of a penalized fit stopped before they converged')
@@ -5489,7 +5667,7 @@ def _gr_setup(tid, rows, O):
     Xc = Xa[:, cols]
     mu_ = np.average(Xc[tr], axis=0, weights=w[tr]) if cols else np.zeros(0)
     sd_ = np.sqrt(np.average((Xc[tr] - mu_) ** 2, axis=0, weights=w[tr])) if cols else np.zeros(0)
-    live = sd_ > 1e-12
+    live = sd_ > 1e-14 * np.abs(Xc[tr]).max(axis=0, initial=0.0)        # (a column constant in the training rows has none of its own)
     sd_[~live] = 1.0
     Z = (Xc - mu_) / sd_
     # the normal's response in its own units, u = (y - at) / size
@@ -5596,7 +5774,7 @@ def _penreg_path(tid, rows, spec):
     V = (1.0 - M) if crit in ('kfold', 'loo') else (S['sets'] == 1)[None, :].astype(float)
     mle = method == 'mle'
     forward = method in ('forward', 'pruned') or mle   # Maximum Likelihood: one step that holds every term
-    lams, a1, pf, pf_from = None, None, None, None
+    lams, a1, pf, pf_from, slow = None, None, None, None, []
     if mle:
         A = np.column_stack([np.ones(n), Z])
         C = np.zeros((K, 1, p + 1))
@@ -5629,9 +5807,9 @@ def _penreg_path(tid, rows, spec):
         amax = float(np.max(grad)) / max(a1, 1e-3) if p and np.max(grad) > 0 else 1.0
         lams = amax * (np.logspace(0, -4, O['n_grid']) if a1 > 0 else np.logspace(1, -5, O['n_grid']))
         if dist == 'normal':
-            b0, B = _gr_normal_path(Z, y, w, M, lams, a1, pf)
+            b0, B = _gr_normal_path(Z, y, w, M, lams, a1, pf, slow=slow)
         else:
-            b0, B = _gr_glm_path(Z, y, w, M, dist, lams, a1, pf)
+            b0, B = _gr_glm_path(Z, y, w, M, dist, lams, a1, pf, slow=slow)
         L = len(lams)
     b0, B = S['at'] + S['size'] * b0, S['size'] * B      # in the response's own unit
     # the curve that picks the model, and the problem whose model is shown
@@ -5653,7 +5831,7 @@ def _penreg_path(tid, rows, spec):
         shown = [_gr_train(S, rows_k, np.r_[b0[fstar, l], B[fstar, l]], dist, None if forward else lams[l], a1 if a1 is not None else 1.0, pf) for l in range(L)]
     coefs = np.column_stack([b0[fstar], B[fstar]])
     R = {'S': S, 'O': O, 'lams': None if lams is None else lams * S['size'], 'l1': a1, 'pf': pf, 'pf_from': pf_from, 'coefs': coefs, 'curve': curve, 'best': best, 'fstar': fstar,
-         'K': K, 'train': rows_k, 'valid': V[fstar] > 0, 'shown': shown, 'forward': forward, 'mle': mle, 'crit': crit}
+         'K': K, 'train': rows_k, 'valid': V[fstar] > 0, 'shown': shown, 'forward': forward, 'mle': mle, 'crit': crit, 'slow': bool(slow)}
     models.remember(key, R)
     return R
 
@@ -5780,7 +5958,7 @@ def _gr_code(m, table, table_name, rows):
     else:
         lines.append('s = sets == 0   # the training rows scale the predictors')
     lines.append('m = np.average(X[s, 1:], axis=0, weights=w[s]); sd = np.sqrt(np.average((X[s, 1:] - m) ** 2, axis=0, weights=w[s]))')
-    lines.append('sd[sd <= 1e-12] = 1.0')
+    lines.append('sd[sd <= 1e-14 * np.abs(X[s, 1:]).max(axis=0)] = 1.0')
     lines.append('Z = np.column_stack([np.ones(len(X)), (X[:, 1:] - m) / sd])   # centred and scaled; the intercept first')
     fam = {'binomial': 'sm.families.Binomial()', 'poisson': 'sm.families.Poisson()'}.get(dist)
     inu = not forward and not fam      # a penalized fit of the normal: the response in units of its SD
@@ -5807,17 +5985,32 @@ def _gr_code(m, table, table_name, rows):
         else:
             lines.append('pf = np.ones(Z.shape[1] - 1)   # the same penalty for every term')
         lines.append(f'L1 = {a1!r}   # the lasso share of the penalty')
+        if R['slow']:
+            lines += ['', '', source_of(exact_lasso, exact_fit), '', '']
+        again = bool(a1) and not R['slow']       # a term that statsmodels has left at zero may come in from where it ended
+        what = ('on these rows (statsmodels scales the GLM\'s loss by the rows, the report by their weight)' if fam else 'on these rows, of y / sy (lam in the unit of y)')
         lines.append('def fit_at(rows, lam, start=None):')
+        lines.append(f'    """The penalized fit {what}.' + ('' if again else '"""'))
+        if again:
+            lines.append('    statsmodels\' coordinate descent keeps a coefficient that is zero after its second sweep at zero:')
+            lines.append('    so again from where it ended, until nothing changes."""')
+            lines.append('    for _ in range(50):')
+        by = '        ' if again else '    '
         if fam:
-            lines.append('    """The penalized fit on these rows (statsmodels scales the GLM\'s loss by the rows, the report by their weight)."""')
-            lines.append(f'    return sm.GLM(y[rows], Z[rows], family={fam}, var_weights=w[rows]).fit_regularized(method="elastic_net", alpha=np.r_[0, lam * pf] * w[rows].sum() / rows.sum(),')
+            lines.append(f'{by}fit = sm.GLM(y[rows], Z[rows], family={fam}, var_weights=w[rows]).fit_regularized(method="elastic_net", alpha=np.r_[0, lam * pf] * w[rows].sum() / rows.sum(),')
         else:
-            lines.append('    """The penalized fit on these rows, of y / sy (lam in the unit of y)."""')
-            lines.append('    return sm.WLS(y[rows] / sy, Z[rows], weights=w[rows]).fit_regularized(method="elastic_net", alpha=np.r_[0, lam / sy * pf],')
-        lines.append('                                         L1_wt=L1, start_params=start, maxiter=1000, cnvrg_tol=1e-12)')
+            lines.append(f'{by}fit = sm.WLS(y[rows] / sy, Z[rows], weights=w[rows]).fit_regularized(method="elastic_net", alpha=np.r_[0, lam / sy * pf],')
+        lines.append(f'{by}                                     L1_wt=L1, start_params=start, maxiter={100 if R["slow"] else 1000}, cnvrg_tol=1e-12)')
+        if again:
+            lines += ['        if start is not None and np.max(np.abs(fit.params - start)) < 1e-9:', '            break', '        start = fit.params']
+        if R['slow']:
+            mean = {'binomial': ', lambda e: (1 / (1 + np.exp(-e)), 0.25 / np.cosh(e / 2) ** 2)', 'poisson': ', lambda e: (np.exp(e), np.exp(e))'}.get(dist, '')
+            v, l = ('y[rows] / sy', 'lam / sy') if inu else ('y[rows]', 'lam')
+            lines.append('    # its coordinate descent takes thousands of sweeps with terms this highly correlated: linear systems do the rest')
+            lines.append(f'    fit._results.params = exact_fit(Z[rows], {v}, w[rows], fit.params, {l} * pf * L1, {l} * pf * (1 - L1){mean})')
+        lines.append('    return fit')
         lines.append('def path(rows):')
-        lines.append('    """The fits along the penalties, each started at the one before: statsmodels\' coordinate descent keeps a')
-        lines.append('    coefficient that is zero after its second sweep at zero, so a fit started at zero can stop short."""')
+        lines.append('    """The fits along the penalties, each started at the one before."""')
         lines.append('    fits = []')
         lines.append('    for lam in lams:')
         lines.append('        fits.append(fit_at(rows, lam, fits[-1].params if fits else None))')
@@ -6309,7 +6502,7 @@ def _gee_model(tid, rows, spec):
     gap = int(gap) if gap == int(gap) else gap
     if corr == 'ar1':
         time_arg = tvals / gap
-        struct = cs.Autoregressive(grid=False)
+        struct = lambda: cs.Autoregressive(grid=False)     # noqa: E731
     elif corr == 'unstructured':
         tuniq, tcodes = np.unique(tvals, return_inverse=True)
         if len(tuniq) > _UNSTRUCTURED_MAX:
@@ -6317,19 +6510,35 @@ def _gee_model(tid, rows, spec):
         if pd.Series(groups.astype(np.int64) * len(tuniq) + tcodes).duplicated().any():
             raise ValueError(f'the Unstructured working correlation needs each value of {tcol} at most once within a subject')
         time_arg = tcodes.astype(np.int64)
-        struct = cs.Unstructured()
-    elif corr == 'nested':
-        struct = cs.Nested()
-    elif corr == 'exchangeable':
-        struct = cs.Exchangeable()
+        struct = cs.Unstructured
     else:
-        struct = cs.Independence()
+        struct = {'nested': cs.Nested, 'exchangeable': cs.Exchangeable}.get(corr, cs.Independence)
     scale_arg = _gee_scale_arg(spec)
     ctol = _gee_ctol(X.to_numpy(float), np.asarray(endog, dtype=float), fam)
-    mod = GEE(endog, X, groups=groups, time=time_arg, family=fam, cov_struct=struct, offset=off,
-              dep_data=sub if corr == 'nested' else None)
+    make = lambda X: GEE(endog, X, groups=groups, time=time_arg, family=fam, cov_struct=struct(), offset=off,         # noqa: E731
+                         dep_data=sub if corr == 'nested' else None)
+    size = models.uneven(X.to_numpy(float))
+    own_ctol = None if size is None else _gee_ctol(X.to_numpy(float) / size, np.asarray(endog, dtype=float), fam)
     try:
-        res = mod.fit(cov_type=cov, scale=scale_arg, ctol=ctol)
+        with models.perfect_by_size(endog):
+            with warnings.catch_warnings(record=True) as said:
+                warnings.simplefilter('always')
+                res = _gee_fit(make(X), ctol, cov_type=cov, scale=scale_arg)
+            if res is not None and not res.converged and size is None:
+                with warnings.catch_warnings(record=True) as said_slow:
+                    warnings.simplefilter('always')
+                    coarse = _gee_ctol(X.to_numpy(float), np.asarray(endog, dtype=float), fam, slow=True)
+                    again = _gee_fit(make(X), coarse, cov_type=cov, scale=scale_arg) if coarse > ctol else None
+                if again is not None and again.converged:
+                    res, ctol, said = again, coarse, said_slow
+            for w in said:
+                warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
+            if size is not None and res is not None:
+                # the covariances, products of columns of very different sizes, lose digits: from the same fit in units of the columns' own
+                own = make(X.to_numpy(float) / size).fit(start_params=np.asarray(res.params) * size, ctol=own_ctol, cov_type=cov, scale=scale_arg)
+                for v in ('cov_robust', 'cov_naive', 'cov_robust_bc', 'cov_params_default'):
+                    if own is not None and getattr(own, v, None) is not None:
+                        setattr(res._results, v, np.asarray(getattr(own, v), dtype=float) / np.outer(size, size))
     except (ValueError, np.linalg.LinAlgError, FloatingPointError, ZeroDivisionError) as e:
         raise ValueError(f'statsmodels\' GEE did not fit this model with the {_GEE_CORR[corr]} working correlation ({e}); try another one '
                          '(Compare Working Correlations lists those that fit)') from e
@@ -6337,7 +6546,7 @@ def _gee_model(tid, rows, spec):
         raise ValueError('the GEE fit failed: statsmodels found the covariance of the estimates singular (see the messages)')
     m = {'kind': 'gee', 'd': d, 'res': res, 'X': X, 'endog': endog, 'y': yresp, 'info': info, 'dist': dist, 'link': link, 'corr': corr,
          'cov': cov, 'offset': off, 'groups': groups, 'glabels': glabels, 'time': tvals, 'gap': gap, 'tcodes': tcodes, 'tuniq': tuniq, 'sub': sub,
-         'slabels': slabels, 'scale_arg': scale_arg, 'ctol': ctol, 'converged': bool(res.converged) or _gee_still(res), 'nb_alpha': nb_alpha, 'var_power': var_power, 'coder': Coder(d, X.design_info),
+         'slabels': slabels, 'scale_arg': scale_arg, 'ctol': ctol, 'own_ctol': own_ctol, 'converged': bool(res.converged) or _gee_still(res), 'nb_alpha': nb_alpha, 'var_power': var_power, 'coder': Coder(d, X.design_info),
          'key': key, 'spec': spec, 'tid': tid}
     models.remember(key, m)
     return m
@@ -6348,19 +6557,58 @@ def _gee_gap(m):
     return (util.shown(m['tid'], m['spec']['time'], apart=True) or util.number_text)(m['gap'])
 
 
-def _gee_ctol(X, y, fam):
+def _gee_ctol(X, y, fam, slow=False):
     """statsmodels stops when the norm of the score is below ctol, 1e-6. A
     score has the size of the columns times that of the response: 1e-6 is
     lost in the rounding of large numbers and much of small ones, where ctol
-    is a share of that size instead."""
+    is a share of that size instead; and never less than what the rounding of
+    a response far from zero leaves of a score. slow: a coarser share, for a
+    fit that did not come to it in statsmodels' iterations."""
     with np.errstate(all='ignore'):
         mu = fam.starting_mu(y)
-        r = (y - mu) * fam.link.inverse_deriv(fam.link(mu)) / fam.variance(mu)
-        sizes = np.sqrt(np.sum((X * r[:, None]) ** 2, axis=0))
+        k = fam.link.inverse_deriv(fam.link(mu)) / fam.variance(mu)
+        sizes = np.sqrt(np.sum((X * ((y - mu) * k)[:, None]) ** 2, axis=0))
+        least = 1e-15 * float(np.sqrt(np.sum((X * (mu * k)[:, None]) ** 2)))
     big, small = float(np.sqrt(np.sum(sizes ** 2))), float(np.min(sizes, initial=np.inf, where=sizes > 0))
-    if not 0 < small <= big < np.inf or 1e-11 * big <= 1e-6 <= 1e-5 * small:
+    if not 0 < small <= big < np.inf or not least < np.inf or not slow and max(1e-11 * big, least) <= 1e-6 <= 1e-5 * small:
         return 1e-6
-    return float(f'{max(min(1e-10 * big, 1e-6 * small), 1e-13 * big):.0e}')
+    return float(f'{max(min((1e-8 if slow else 1e-10) * big, 1e-6 * small), 1e-13 * big, least):.0e}')
+
+
+def _gee_fit(mod, ctol, **kw):
+    """The fit of a GEE. The score's length, by which statsmodels stops, is that
+    of its largest part: with columns of very different sizes, or a response
+    in other units, the others are not there yet. The fit then goes on until
+    no estimate moves any more."""
+    res = mod.fit(ctol=ctol, **kw)
+    before = np.inf
+    while ctol != 1e-6 and res is not None:
+        last, res = res, mod.fit(start_params=res.params, ctol=ctol, **kw)
+        if res is None:
+            return last
+        moved = float(np.max(np.abs(np.asarray(res.params) - np.asarray(last.params)) / np.asarray(res.bse)))
+        if not 1e-10 < moved < before:
+            break
+        before = moved
+    return res
+
+
+def _gee_on_code(m, made, fit_kw, own_kw, at=''):
+    """What the report does after the first fit in the shown code: _gee_fit's
+    further steps, where statsmodels stops too early, and the covariances in
+    units of the columns' own, where their sizes differ much (made: the text
+    of the model of a design)."""
+    lines = [] if m['ctol'] == 1e-6 else [
+            f'{at}before = np.inf   # it stops by the length of the score, in which the parts of small numbers do not show: on until no estimate moves',
+            f'{at}while True:',
+            f'{at}    last, fit = fit, fit.model.fit(start_params=fit.params, {fit_kw})',
+            f'{at}    moved = (np.abs(fit.params - last.params) / fit.bse).max()',
+            f'{at}    if not 1e-10 < moved < before: break',
+            f'{at}    before = moved']
+    return lines + ([] if m['own_ctol'] is None else [
+            f'{at}size = np.abs(np.asarray(X)).max(axis=0)   # the covariances of columns of such different sizes lose digits: from the same fit in units of their own',
+            f'{at}own = {made("np.asarray(X) / size")}.fit(start_params=np.asarray(fit.params) * size, {own_kw})',
+            f'{at}for v in ("cov_robust", "cov_naive", "cov_params_default"): setattr(fit._results, v, getattr(own, v) / np.outer(size, size))'])
 
 
 def _gee_still(res):
@@ -6379,7 +6627,8 @@ def _gee_independence(m):
         from statsmodels.genmod.generalized_estimating_equations import GEE
         fam = _family(m['dist'], m['link'], m['nb_alpha'], m['var_power'])
         mod = GEE(m['endog'], m['X'], groups=m['groups'], family=fam, cov_struct=cs.Independence(), offset=m['offset'])
-        m['indep'] = mod.fit(cov_type='robust', scale=m['scale_arg'], ctol=m['ctol'])
+        with models.perfect_by_size(m['endog']):
+            m['indep'] = _gee_fit(mod, m['ctol'], cov_type='robust', scale=m['scale_arg'])
     return m['indep']
 
 
@@ -6542,8 +6791,8 @@ def _gee_code(m, table, table_name, rows, compare=False, qic_scale=None, extra_i
         fam = f'sm.families.{_SM_FAMILY[m["dist"]]}(link={L})'
     lines.append(f'fam = {fam}')
     sa = m['scale_arg']
-    fit_kw = f'cov_type={json.dumps(m["cov"])}' + (f', scale={sa!r}' if sa is not None else '') + (
-        f', ctol={m["ctol"]!r}' if m['ctol'] != 1e-6 else '')
+    fit_kw, own_kw = [f'cov_type={json.dumps(m["cov"])}' + (f', scale={sa!r}' if sa is not None else '') + (f', ctol={ctol!r}' if ctol != 1e-6 else '')
+                      for ctol in (m['ctol'], m['own_ctol'])]
     off = f', offset=d[{json.dumps(offset)}]' if offset else ''
     gap = m['gap']
     steps = f'd[{json.dumps(tcol)}].to_numpy(float)' + (f' / {gap!r}' if gap != 1 else '')
@@ -6561,7 +6810,9 @@ def _gee_code(m, table, table_name, rows, compare=False, qic_scale=None, extra_i
             lines.append(f'    if name == "unstructured": kw["time"] = pd.factorize(d[{json.dumps(tcol)}], sort=True)[0]')
         if scol:
             lines.append(f'    if name == "nested": kw["dep_data"] = pd.factorize(d[{json.dumps(scol)}], sort=True)[0]')
-        lines.append(f'    fit = sm.GEE(y, X, groups=d[{json.dumps(subj)}]{off}, family=fam, cov_struct=cs, **kw).fit({fit_kw})')
+        made = lambda X: f'sm.GEE(y, {X}, groups=d[{json.dumps(subj)}]{off}, family=fam, cov_struct=cs, **kw)'  # noqa: E731
+        lines.append(f'    fit = {made("X")}.fit({fit_kw})')
+        lines += _gee_on_code(m, made, fit_kw, own_kw, '    ')
         lines.append(f'    b = fit.params.to_numpy(); {lin}')
         lines.append('    w = fam.link.inverse_deriv(lin) ** 2 / fam.variance(fam.link.inverse(lin))   # the independence information')
         lines.append(f'    print(name, {pan}, fit.qic(scale=scale))   # QIC (Pan\'s penalty); statsmodels\' QIC and QICu')
@@ -6575,7 +6826,9 @@ def _gee_code(m, table, table_name, rows, compare=False, qic_scale=None, extra_i
         kw.append(f'time=pd.factorize(d[{json.dumps(tcol)}], sort=True)[0]')
     if m['corr'] == 'nested':
         kw.append(f'dep_data=pd.factorize(d[{json.dumps(scol)}], sort=True)[0]')
-    lines.append(f'fit = sm.GEE(y, X, {", ".join(kw)}{off}, family=fam, cov_struct=sm.cov_struct.{_GEE_STRUCT[m["corr"]]}).fit({fit_kw})')
+    made = lambda X: f'sm.GEE(y, {X}, {", ".join(kw)}{off}, family=fam, cov_struct=sm.cov_struct.{_GEE_STRUCT[m["corr"]]})'  # noqa: E731
+    lines.append(f'fit = {made("X")}.fit({fit_kw})')
+    lines += _gee_on_code(m, made, fit_kw, own_kw)
     what = {'robust': 'robust (sandwich)', 'naive': 'naive (model-based)', 'bias_reduced': 'bias-reduced'}[m['cov']]
     lines.append(f'print(fit.summary())   # the estimates with the {what} standard errors, z tests')
     lines.append('print(fit.model.cov_struct.summary())   # the working correlation\'s parameters')
@@ -6855,7 +7108,8 @@ def regdiag(table, y, effects=(), rows=None, weight=None, freq=None, no_intercep
                     skip += 1
                 if skip >= n - 1:
                     raise ValueError('the recursive residuals need a set of first rows that fits the model: the design is singular in this order')
-                rr = dg.recursive_olsresiduals(ow, skip=skip, alpha=0.95, order_by=order)
+                # the residuals' recursive residuals are the response's own, and keep their digits however far from zero it lies
+                rr = dg.recursive_olsresiduals(sm.OLS(e, Xw).fit(), skip=skip, alpha=0.95, order_by=order)
                 w = rr[3][skip:]
                 tt = stats.ttest_1samp(w, 0.0)
                 item['table'] = rtable(_DIAG_COLS, _diag_rows(('t', float(tt.statistic), float(len(w) - 1), None, float(tt.pvalue))))
@@ -6938,6 +7192,8 @@ def _regdiag_code(m, table, table_name, rows, tests, weight, freq, reset_power, 
     lines.append('e, y, X, n = ow.resid, ow.model.endog, ow.model.exog, len(ow.resid)')
     lines.append('Xh = ' + _wexog_code(d).replace('wexog', 'exog') + ('' if _has_const(np.asarray(m['res'].model.exog, dtype=float)) else '; Xh = np.column_stack([np.ones(n), Xh])') +
                  '   # the regressors of the heteroscedasticity tests')
+    res = m['res']
+    far = float(np.max(np.abs(res.model.wendog))) > 1e5 * math.sqrt(res.mse_resid) if res.df_resid > 0 and res.mse_resid > 0 else False
 
     def order_code(how):
         if how in (None, '', 'row'):
@@ -6965,7 +7221,10 @@ def _regdiag_code(m, table, table_name, rows, tests, weight, freq, reset_power, 
         elif t == 'hc':
             lines.append(f'o = {order_code(hc_order)}; k = X.shape[1]')
             lines.append('skip = next(s for s in range(k, n) if np.linalg.matrix_rank(X[o][:s]) == k)   # the first rows that fit the model')
-            lines.append('rr = dg.recursive_olsresiduals(ow, skip=skip, order_by=o)')
+            if far:
+                lines.append('rr = dg.recursive_olsresiduals(sm.OLS(e, X).fit(), skip=skip, order_by=o)   # the recursive residuals of the residuals are the response\'s, which lies too far from zero for its own')
+            else:
+                lines.append('rr = dg.recursive_olsresiduals(ow, skip=skip, order_by=o)')
             lines.append('print(stats.ttest_1samp(rr[3][skip:], 0))   # Harvey-Collier: t on the n - p recursive residuals')
         elif t == 'rainbow':
             frac = min(max(float(rainbow_frac or 0.5), 0.1), 0.9)
@@ -7120,7 +7379,6 @@ def _iv_model(tid, rows, spec):
     if m is not None:
         return m
     import patsy
-    from statsmodels.sandbox.regression.gmm import IV2SLS
     ys = spec['y']
     if not ys:
         raise ValueError('choose a Y')
@@ -7232,8 +7490,8 @@ def _iv_model(tid, rows, spec):
     if n <= max(k, Za.shape[1]):
         raise ValueError('too few rows for this model and these instruments')
     yv = d.df[d.y_alias].astype(float)
-    res = IV2SLS(yv, X, Z).fit()
-    m = {'kind': 'iv', 'd': d, 'res': res, 'X': X, 'Z': Z, 'names': names, 'znames': znames, 'excl': excl, 'exo_z': exo_z,
+    res, e, units = _iv_fit(yv, X, Z)
+    m = {'kind': 'iv', 'd': d, 'res': res, 'e': e, 'units': units, 'y0': units[2] if units else 0.0, 'X': X, 'Z': Z, 'names': names, 'znames': znames, 'excl': excl, 'exo_z': exo_z,
          'endo_cols': endo_cols, 'endo_labels': elabels, 'endo_effects': [e['label'] for e in endo_eff], 'gen': gen, 'zcode': zcode,
          'coder': Coder(d, X.design_info), 'y': yv.to_numpy(float), 'xhat': np.asarray(res.exog_hat, dtype=float), 'tid': tid,
          'key': key, 'spec': spec, 'instruments': inst, 'endog': endog}
@@ -7251,16 +7509,44 @@ def _iv_model(tid, rows, spec):
     return m
 
 
+def _iv_fit(y, X, Z):
+    """statsmodels' IV2SLS of y on X with the instruments Z, its residuals
+    y - Xb, and the units (Tx, Tz, y0) it is made in, None for y and the
+    columns as they are. It solves with the products of the columns, where
+    columns of very different sizes (a square of thousandths beside the
+    intercept) lose their digits, or are left out, and a response far from
+    zero its own: the fit is then that of y - y0 on X Tx with the instruments
+    Z Tz, read on X."""
+    from statsmodels.regression.linear_model import RegressionResultsWrapper
+    from statsmodels.sandbox.regression.gmm import IV2SLS, IVRegressionResults
+    mod = IV2SLS(y, X, Z)
+    Xa, Za, ya = X.to_numpy(float), Z.to_numpy(float), y.to_numpy(float)
+    far = 'Intercept' in X.columns and abs(float(ya.mean())) > 1e5 * float(ya.std())
+    if not far and models.uneven(Xa) is None and models.uneven(Za) is None:
+        fit = mod.fit()
+        return fit, ya - Xa @ fit.params.to_numpy(float), None
+    Tx, Tz, y0 = models.own_basis(Xa), models.own_basis(Za), float(ya.mean()) if far else 0.0
+    own = IV2SLS(ya - y0, Xa @ Tx, Za @ Tz).fit()
+    b = Tx @ np.asarray(own.params)
+    if y0:
+        b[list(X.columns).index('Intercept')] += y0
+    mod.normalized_cov_params = Tx @ np.asarray(own.normalized_cov_params) @ Tx.T
+    fit = IVRegressionResults(mod, b, normalized_cov_params=mod.normalized_cov_params)
+    fit.exog_hat = np.linalg.solve(Tx.T, np.asarray(own.exog_hat).T).T
+    return RegressionResultsWrapper(fit), np.asarray(own.resid, dtype=float), (Tx, Tz, y0)
+
+
 def _iv_robust(m):
     """The robust covariance of 2SLS with statsmodels' formulas: the scores of
     2SLS are the second stage's regressors (X projected on Z) times the
     structural residuals y - Xb, which is least squares of Xhat b + e on
     Xhat. Its get_robustcov_results gives the sandwich."""
     import statsmodels.api as sm
-    b = m['res'].params.to_numpy(float)
-    e = m['y'] - m['X'].to_numpy(float) @ b
+    b = m['res'].params.to_numpy(float, copy=True)
+    if m['y0']:
+        b[m['names'].index('Intercept')] -= m['y0']
     xh = pd.DataFrame(m['xhat'], columns=m['names'], index=m['X'].index)
-    proxy = sm.OLS(m['xhat'] @ b + e, xh).fit()
+    proxy = models.sized(sm.OLS(m['xhat'] @ b + m['e'], xh)).fit()
     return _ols_robust(proxy, m['rob'], m['groups'])
 
 
@@ -7291,13 +7577,13 @@ def _iv_first_stage(m, alpha):
     out = []
     for c, lab in zip(m['endo_cols'], m['endo_labels']):
         xj = X[c].to_numpy(float)
-        fs = sm.OLS(xj, Z).fit()
+        fs = models.sized(sm.OLS(xj, Z)).fit()
         FR = _ols_robust(fs, m['rob'], m['groups'])
         ft = models.wald(FR, Lx, use_f=True)
         m['joint'] = m.get('joint') or models.wald_uneven(FR, Lx)      # (the shown code's tests, see _iv_code)
         F = float(np.squeeze(ft.fvalue))
         if m['exo_z']:
-            ssr_r = float(sm.OLS(xj, Za[:, m['exo_z']]).fit().ssr)
+            ssr_r = float(models.sized(sm.OLS(xj, Za[:, m['exo_z']])).fit().ssr)
         else:
             ssr_r = float(xj @ xj)
         partial = (ssr_r - float(fs.ssr)) / ssr_r if ssr_r > 0 else None
@@ -7329,9 +7615,9 @@ def _cragg_donald(m):
     Z1, Z2 = Za[:, m['exo_z']], Za[:, m['excl']]
 
     def resid(A, B):
-        return A - B @ np.linalg.lstsq(B, A, rcond=None)[0] if B.shape[1] else A
+        return A - B @ models.lstsq(B, A)[0] if B.shape[1] else A
     Y2t, Z2t = resid(Y2, Z1), resid(Z2, Z1)
-    num = Y2t.T @ (Z2t @ np.linalg.lstsq(Z2t, Y2t, rcond=None)[0])
+    num = Y2t.T @ (Z2t @ models.lstsq(Z2t, Y2t)[0])
     S = Y2.T @ resid(Y2, Za) / (n - Za.shape[1])
     Ci = np.linalg.inv(np.linalg.cholesky(S))
     G = Ci @ num @ Ci.T / Z2.shape[1]
@@ -7345,13 +7631,13 @@ def _iv_tests(m, first):
     robust errors Hansen's J) test of the overidentifying restrictions."""
     import statsmodels.api as sm
     import statsmodels.stats.sandwich_covariance as sw
-    Xa, Za, y = m['X'].to_numpy(float), m['Z'].to_numpy(float), m['y']
+    Xa, Za, y = m['X'].to_numpy(float), m['Z'].to_numpy(float), m['y'] - m['y0']
     n, k = Xa.shape
     kE, L2 = len(m['endo_cols']), len(m['excl'])
     rob = m['rob']
     Vh = np.column_stack([f['control'] for f in first])
-    ols = sm.OLS(y, Xa).fit()
-    aug = sm.OLS(y, np.column_stack([Xa, Vh])).fit()
+    ols = models.sized(sm.OLS(y, Xa)).fit()
+    aug = models.sized(sm.OLS(y, np.column_stack([Xa, Vh]))).fit()
     AR = _ols_robust(aug, rob, m['groups'])
     w = models.wald(AR, np.eye(k + kE)[k:], use_f=True)
     m['joint'] = m.get('joint') or models.wald_uneven(AR, np.eye(k + kE)[k:])
@@ -7361,11 +7647,10 @@ def _iv_tests(m, first):
         endo.update({'durbin': dstat, 'durbin_df': kE, 'durbin_p': float(stats.chi2.sf(dstat, kE))})
     over = None
     if L2 > kE:
-        b = m['res'].params.to_numpy(float)
-        e = y - Xa @ b
+        e = m['e']
         dfo = L2 - kE
         if not rob:
-            s = n * float(e @ Za @ np.linalg.lstsq(Za, e, rcond=None)[0]) / float(e @ e)
+            s = n * float(e @ Za @ models.lstsq(Za, e)[0]) / float(e @ e)
             over = {'test': 'Sargan', 'stat': s, 'df': dfo, 'p': float(stats.chi2.sf(s, dfo))}
         else:
             size = np.abs(Xa).max(axis=0)
@@ -7382,7 +7667,10 @@ def _iv_tests(m, first):
             bg = np.linalg.solve(A @ Za.T @ Xa, A @ Za.T @ y)   # the efficient two-step GMM estimate
             u = Za.T @ (y - Xa @ bg)
             J = float(u @ Si @ u)
-            over = {'test': 'Hansen J', 'stat': J, 'df': dfo, 'p': float(stats.chi2.sf(J, dfo)), 'gmm': bg / size}
+            bg = bg / size
+            if m['y0']:
+                bg[m['names'].index('Intercept')] += m['y0']
+            over = {'test': 'Hansen J', 'stat': J, 'df': dfo, 'p': float(stats.chi2.sf(J, dfo)), 'gmm': bg}
     return {'endog': endo, 'overid': over, 'ols': ols}
 
 
@@ -7430,12 +7718,15 @@ def iv(table, y, effects=(), endog=(), instruments=(), rows=None, weight=None, f
            'first': [{kk: v for kk, v in f.items() if kk not in ('fitted', 'resid', 'control')} for f in first],
            'weak': {'cragg_donald': cd, 'k_endog': kE, 'excluded': L2},
            'tests': {'endog': tests['endog'], 'overid': {kk: v for kk, v in (tests['overid'] or {}).items() if kk != 'gmm'} or None},
-           'diag': {'rows': [int(i) for i in d.df.index], 'actual': yv, 'predicted': pred, 'residual': yv - pred,
+           'diag': {'rows': [int(i) for i in d.df.index], 'actual': yv, 'predicted': pred, 'residual': m['e'],
                     'first': [{'label': f['label'], 'fitted': f['fitted'], 'resid': f['resid']} for f in first]},
            'robust': {'type': rob['type'], 'label': _robust_label(rob, groups=ng), 'df': dfi, 'clusters': ng, 'maxlags': rob.get('maxlags')} if rob else None}
     if ols:
         O = _ols_robust(tests['ols'], rob, m['groups'])
-        eo = _est_table(d, names, O.params, O.cov_params(), _inference_df(O), alpha)
+        bo = np.array(O.params, dtype=float)
+        if m['y0']:
+            bo[names.index('Intercept')] += m['y0']
+        eo = _est_table(d, names, bo, O.cov_params(), _inference_df(O), alpha)
         by = {r['name']: r for r in eo['rows']}
         rows_c = []
         for r in est['rows']:
@@ -7494,8 +7785,21 @@ def _iv_code(m, table, table_name, rows, tests, ols):
     lines.append(f'Z = patsy.dmatrix({json.dumps(m["zcode"])}, d, return_type="dataframe")   # the instruments: the exogenous effects '
                  'and the excluded instruments')
     lines.append(f'y = d[{json.dumps(y)}]')
-    lines.append('fit = IV2SLS(y, X, Z).fit()   # two-stage least squares: t tests on n - p DF')
-    lines.append('print(fit.summary())')
+    U = m['units']
+    ls = 'ls({}, {})' if U else 'sm.OLS({}, {}).fit()'
+    yo = 'yo' if m['y0'] else 'y'
+    if U:
+        lines += [*models.OWN_CODE, 'Tx, Tz = own(X), own(Z)']
+        if m['y0']:
+            lines.append('y0 = y.mean(); yo = y - y0   # the response lies far from zero beside its spread')
+    lines.append('fit = IV2SLS(y, X, Z).fit()   # two-stage least squares: t tests on n - p DF' if not U else
+                 f'fit = IV2SLS({yo}.to_numpy(float), X.to_numpy() @ Tx, Z.to_numpy() @ Tz).fit()   # two-stage least squares: t tests on n - p DF')
+    if U:
+        lines.append('b, V = Tx @ fit.params, Tx @ fit.cov_params() @ Tx.T' + ('; b[X.columns.get_loc("Intercept")] += y0' if m['y0'] else ''))
+        lines.append('print(pd.DataFrame({"coef": b, "std err": np.sqrt(np.diag(V)), "t": b / np.sqrt(np.diag(V))}, X.columns), fit.rsquared)   # in the columns\' own units')
+        lines += ['def ls(y, X):   # least squares of columns this different in size', '    mod = sm.OLS(y, X)', *('    ' + ln for ln in models.sized_code(True)), '    return mod.fit()']
+    else:
+        lines.append('print(fit.summary())')
     endo = [m['names'].index(c) for c in m['endo_cols']]
     lines.append(f'endog, excl = {endo}, {m["excl"]}   # the endogenous columns of X; the excluded instruments\' columns of Z')
     if rob:
@@ -7508,9 +7812,9 @@ def _iv_code(m, table, table_name, rows, tests, ols):
             kw = f'cov_type="{t}"'
         lines.append(f'robust = dict({kw}, use_t=True)   # Robust Standard Errors')
         lines.append('xhat = fit.exog_hat   # the second stage\'s regressors: X projected on Z')
-        lines.append('rob = sm.OLS(xhat @ fit.params.to_numpy() + fit.resid.to_numpy(), xhat).fit().get_robustcov_results(**robust)   '
+        lines.append(f'rob = sm.OLS({"xhat @ fit.params + fit.resid" if U else "xhat @ fit.params.to_numpy() + fit.resid.to_numpy()"}, xhat).fit().get_robustcov_results(**robust)   '
                      '# 2SLS\'s sandwich: scores xhat * (y - Xb)')
-        lines.append('print(rob.bse, rob.tvalues)')
+        lines.append('se = np.sqrt(np.diag(Tx @ rob.cov_params() @ Tx.T)); print(se, b / se)' if U else 'print(rob.bse, rob.tvalues)')
         fit_ = '.get_robustcov_results(**robust)'
     else:
         fit_ = ''
@@ -7518,20 +7822,20 @@ def _iv_code(m, table, table_name, rows, tests, ols):
         lines += models.WALD_CODE
     joint = (lambda res, L: f'joint({res}, {L})') if m.get('joint') else (lambda res, L: f'{res}.f_test({L})')
     lines.append('for j in endog:   # the first stages: each endogenous column on Z, the F test of the excluded instruments')
-    lines.append(f'    fs = sm.OLS(X.iloc[:, j], Z).fit(){fit_}')
+    lines.append(f'    fs = {ls.format("X.iloc[:, j]", "Z")}{fit_}')
     lines.append(f'    print(X.columns[j], fs.rsquared, {joint("fs", "np.eye(Z.shape[1])[excl]")})')
-    lines.append('V = np.column_stack([sm.OLS(X.iloc[:, j], Z).fit().resid for j in endog])   # the first-stage residuals')
-    lines.append(f'aug = sm.OLS(y, np.column_stack([X, V])).fit(){fit_}')
+    lines.append(f'V = np.column_stack([{ls.format("X.iloc[:, j]", "Z")}.resid for j in endog])   # the first-stage residuals')
+    lines.append(f'aug = {ls.format(yo, "np.column_stack([X, V])")}{fit_}')
     lines.append(f'print({joint("aug", "np.eye(X.shape[1] + V.shape[1])[X.shape[1]:]")})   # Wu-Hausman F: H0 the endogenous columns are exogenous')
     if not rob:
-        lines.append('ols = sm.OLS(y, X).fit(); print(len(y) * (ols.ssr - sm.OLS(y, np.column_stack([X, V])).fit().ssr) / ols.ssr)   # Durbin chi2')
+        lines.append(f'ols = {ls.format(yo, "X")}; print(len(y) * (ols.ssr - {ls.format(yo, "np.column_stack([X, V])")}.ssr) / ols.ssr)   # Durbin chi2')
     over = tests.get('overid')
     if over and over['test'] == 'Sargan':
-        lines.append('e, Za = fit.resid.to_numpy(), np.asarray(Z)')
+        lines.append('e, Za = fit.resid, Z.to_numpy() @ Tz' if U else 'e, Za = fit.resid.to_numpy(), np.asarray(Z)')
         lines.append('print(len(e) * e @ Za @ np.linalg.lstsq(Za, e, rcond=None)[0] / (e @ e))   # Sargan chi2: n times R2 of e on Z')
     elif over:
         lines.append('import statsmodels.stats.sandwich_covariance as sw')
-        lines.append('e, ya, Za, Xa = fit.resid.to_numpy(), y.to_numpy(), *(np.asarray(A) / np.abs(np.asarray(A)).max(axis=0) for A in (Z, X))   # columns of size 1: the same J')
+        lines.append(f'e, ya, Za, Xa = {"fit.resid" if U else "fit.resid.to_numpy()"}, {yo}.to_numpy(), *(np.asarray(A) / np.abs(np.asarray(A)).max(axis=0) for A in (Z, X))   # columns of size 1: the same J')
         if rob['type'] == 'cluster':
             lines.append('S = sw.S_crosssection(Za * e[:, None], robust["groups"])')
         elif rob['type'] == 'HAC':
@@ -7541,7 +7845,7 @@ def _iv_code(m, table, table_name, rows, tests, ols):
         lines.append('W = np.linalg.pinv(S); A = Xa.T @ Za @ W; bg = np.linalg.solve(A @ Za.T @ Xa, A @ Za.T @ ya)   # two-step GMM')
         lines.append('u = Za.T @ (ya - Xa @ bg); print(u @ W @ u)   # Hansen J')
     if ols:
-        lines.append(f'print(sm.OLS(y, X).fit(){fit_}.summary())   # least squares, for contrast')
+        lines.append(f'print({ls.format("y", "X")}{fit_}.summary())   # least squares, for contrast')
     lines += _centred_code(d)
     return '\n'.join(lines)
 
@@ -7613,13 +7917,20 @@ def _qr_base(tid, rows, spec):
     return m
 
 
+def _ols_code(y, X):
+    """Least squares of y on X in the shown code: the lines that go before
+    (columns of very different sizes, models.sized) and the fit's text."""
+    own = models.sized_code(X, y=y)
+    return (['mod = sm.OLS(y, X)', *own, 'ols = mod.fit()'], 'ols') if own else ([], 'sm.OLS(y, X).fit()')
+
+
 def _qr_call(m):
     """QuantReg in the shown code: the lines that go before (the other units,
     where the fit needs them) and the text of a fit at a quantile."""
     opts = f'vcov={"iid" if m["cov"] == "iid" else "robust"!r}, kernel={m["kernel"]!r}, bandwidth={m["bw"]!r}, max_iter={_QR_MAXITER}'
     if m['units'] is None:
         return [], lambda q: f'QuantReg(y, X).fit(q={q}, {opts})'
-    return models.quantile_code(opts), lambda q: f'quantile_fit({q})'
+    return models.quantile_code(opts, m['units']), lambda q: f'quantile_fit({q})'
 
 
 def _qr_powell_code(m, q):
@@ -7671,7 +7982,7 @@ def _qr_null_loss(y, tau):
 
 def _qr_stats(m, res, tau):
     y = m['y'].to_numpy(float)
-    e = y - m['X'].to_numpy(float) @ res.params.to_numpy(float)
+    e = np.asarray(res.resid, dtype=float)
     v1 = _check_loss(e, tau)
     v0 = _qr_null_loss(y, tau)
     return {'v1': v1, 'v0': v0, 'r1': 1 - v1 / v0 if v0 > 0 else None, 'below': float(np.mean(e < 0)), 'sparsity': float(res.sparsity),
@@ -7725,7 +8036,7 @@ def quantreg(table, y, effects=(), rows=None, weight=None, freq=None, no_interce
                {'stat': 'Share of Rows Below the Fit', 'value': st['below']}, {'stat': 'Sparsity (1/f̂(0))', 'value': st['sparsity']},
                {'stat': 'Bandwidth', 'value': st['bandwidth']}, {'stat': 'Iterations', 'value': st['iterations']},
                {'stat': 'Observations', 'value': float(n)}]
-    ols = sm.OLS(m['y'], m['X']).fit()
+    ols = models.sized(sm.OLS(m['y'], m['X'])).fit()
     T = models.uncentre(d, names)
     # the terms in the effects' order, as the estimates table
     order = [names.index(r['name']) for r in est['rows']]
@@ -7830,7 +8141,8 @@ def _qr_code(m, table, table_name, rows, taus, alpha):
         lines.append(f'taus = {taus!r}')
         lines.append(f'process = pd.DataFrame({{t: {call("t")}.params for t in taus}}).T   # the quantile process')
         lines.append('print(process)')
-        lines.append(f'print(sm.OLS(y, X).fit().conf_int({alpha!r}))   # the least squares reference')
+        lines += _ols_code(m['y'], m['X'])[0]
+        lines.append(f'print({_ols_code(m["y"], m["X"])[1]}.conf_int({alpha!r}))   # the least squares reference')
     lines += _centred_code(d)
     return '\n'.join(lines)
 
@@ -7890,15 +8202,18 @@ def recursive(table, y, effects=(), rows=None, weight=None, freq=None, no_interc
     if models.rank(Xo) < k:
         raise ValueError('the rows left do not identify the model')
     rows_o = [int(i) for i in np.asarray(d.df.index)[pos]]
-    sx, sy = _rr_scale(Xo, yo)
-    rr = RecursiveLS(yo / sy, Xo / sx).fit()
+    # on the residuals of the fit to all the rows, whose recursive residuals are Y's own, however far from zero Y lies
+    bf = res.params.to_numpy(float)
+    eo = yo - Xo @ bf
+    sx, sy = _rr_scale(Xo, eo)
+    rr = RecursiveLS(eo / sy, Xo / sx).fit()
     d0 = int(max(rr.nobs_diffuse, rr.loglikelihood_burn))
     if d0 >= no - 2:
         raise ValueError('the recursion starts too late: the design has full rank only after the last rows (sort by another column)')
     T = models.uncentre(d, names)
     coef = rr.recursive_coefficients
     u = sy / sx                                          # back to the units of the data
-    B = np.asarray(coef.filtered, dtype=float) * u[:, None]                                     # k x n
+    B = np.asarray(coef.filtered, dtype=float) * u[:, None] + bf[:, None]                       # k x n
     C = np.asarray(coef.filtered_cov, dtype=float) * np.multiply.outer(u, u)[:, :, None]        # k x k x n
     if T is not None:
         B = T @ B
@@ -7948,12 +8263,14 @@ def recursive(table, y, effects=(), rows=None, weight=None, freq=None, no_interc
         w = int(window) if window not in (None, '') else min(no, max(3 * k, int(round(no / 10))))
         if not k < w <= no:
             raise ValueError(f'the window must hold more rows than the {k} parameters and at most the {no} rows')
-        ro = RollingOLS(yo, Xo, window=w).fit(use_t=True)
-        P = np.asarray(ro.params, dtype=float)             # n x k
-        Cv = np.asarray(ro.cov_params(), dtype=float)       # n x k x k
+        ro = RollingOLS(eo / sy, Xo / sx, window=w).fit(use_t=True)
+        P = np.asarray(ro.params, dtype=float) * u + bf                               # n x k
+        Cv = np.asarray(ro.cov_params(), dtype=float) * np.multiply.outer(u, u)       # n x k x k
         if T is not None:
             P = P @ T.T
             Cv = np.einsum('ij,tjk,lk->til', T, Cv, T)
+        known = full_rank(Xo / sx, w)                                                 # (statsmodels sees a singular window only where its numbers cancel exactly)
+        P[w - 1:][~known], Cv[w - 1:][~known] = np.nan, np.nan
         dfr = np.asarray(ro.df_resid, dtype=float)
         with np.errstate(invalid='ignore'):
             tc = stats.t.ppf(1 - float(alpha) / 2, dfr)
@@ -7993,29 +8310,43 @@ def recursive(table, y, effects=(), rows=None, weight=None, freq=None, no_interc
         notes.append(f'Rolling regression (statsmodels\' RollingOLS): least squares on each window of {w} consecutive rows in the same order; '
                      f'each estimate is plotted at the window\'s last row, with its {100 * (1 - float(alpha)):g}% band (t on {w} − {k} DF). '
                      'A point stands for its window: clicking it selects the window\'s rows.' +
-                     (f' {out["rolling"]["singular"]} windows have a singular design (a level of a factor missing in them) and no estimates.'
+                     (f' {out["rolling"]["singular"]} windows have a singular design (a level of a factor missing in them, say) and no estimates.'
                       if out['rolling']['singular'] else ''))
     out['notes'] = notes
-    out['code'] = _rr_code(m, table, table_name, rows, order_by, conf, w, weight)
+    out['code'] = _rr_code(m, table, table_name, rows, order_by, conf, w, weight, gaps=bool(rolling and out['rolling']['singular']))
     out['plot_code'] = _rr_plots(m, out, table, table_name, rows, order_by, conf, w, weight, alpha)
     return out
 
 
+def full_rank(X, w):
+    """Whether the design X has full rank in each window of w rows: not where a
+    factor has a single level in it, or a column is constant beside the
+    intercept. By the products of its columns there, each over its length."""
+    V = np.lib.stride_tricks.sliding_window_view(X, w, axis=0)
+    G = V @ V.transpose(0, 2, 1)
+    size = np.sqrt(np.einsum('ijj->ij', G))
+    size = np.where(size > 0, size, 1)
+    return np.linalg.eigvalsh(G / (size[:, :, None] * size[:, None, :]))[:, 0] > 1e-13
+
+
 def _rr_scale(X, y):
-    """The root mean squares of the design's columns and of Y. The recursion, a
-    Kalman filter, loses its digits on numbers far from 1 (times of day in
-    seconds, prices, dates), so it runs on the data over these; the CUSUMs
-    are the same."""
+    """The root mean squares of the design's columns and of Y (its residuals).
+    The recursion, a Kalman filter, loses its digits on numbers far from 1
+    (times of day in seconds, prices, dates), so it runs on the data over
+    these; the CUSUMs are the same."""
     sx, sy = np.sqrt((X ** 2).mean(axis=0)), float(np.sqrt((y ** 2).mean()))
     return np.where(sx > 0, sx, 1.0), sy or 1.0
 
 
 def _rr_scaled(m):
-    """Whether the code has to scale the data for the recursion too: up to some
-    10,000 it keeps 8 digits as they are, and the code is shorter."""
-    sx, sy = _rr_scale(np.asarray(m['res'].model.wexog, dtype=float), np.asarray(m['res'].model.wendog, dtype=float))
+    """Whether the code has to run the recursion on the residuals, scaled, as
+    the report does: with numbers up to some 10,000, and no farther from
+    zero than a hundred times the residuals, it keeps 8 digits as they are,
+    and the code is shorter."""
+    res = m['res']
+    sx, sy = _rr_scale(np.asarray(res.model.wexog, dtype=float), np.asarray(res.model.wendog, dtype=float))
     sizes = np.r_[sx, sy]
-    return bool(sizes.max() > 1e4 or sizes.min() < 1e-4)
+    return bool(sizes.max() > 1e4 or sizes.min() < 1e-4 or sy > 100 * np.sqrt(np.mean(np.asarray(res.wresid, dtype=float) ** 2)))
 
 
 def _rr_plots(m, out, table, table_name, rows, order_by, conf, window, weight, alpha):
@@ -8051,13 +8382,13 @@ def _rr_plots(m, out, table, table_name, rows, order_by, conf, window, weight, a
     scaled = _rr_scaled(m)
     U = 'U' if scaled else 'T'
     rec = base + (['U = T * (sy / sx)   # back to the units of the data'] if scaled else []) + [
-        f'B = {U} @ rls.recursive_coefficients.filtered; C = np.einsum("ij,jkt,lk->ilt", {U}, rls.recursive_coefficients.filtered_cov, {U})',
+        f'B = {U} @ rls.recursive_coefficients.filtered{" + (T @ b)[:, None]" if scaled else ""}; Cr = np.einsum("ij,jkt,lk->ilt", {U}, rls.recursive_coefficients.filtered_cov, {U})',
         f'z = stats.norm.ppf({1 - alpha / 2!r}); full = T @ fit.params.to_numpy()']
     npts = len(out['cusum']['x'])
     yfrom = min(npts - 1, max(2 * out['k'], round(0.05 * npts)))
     codes = {'recursive': []}
     for j, term in zip(order, terms):
-        c = rec + [f'j = {j}   # {one_line(term)}', 'est = B[j, d0:]; se = np.sqrt(np.maximum(C[j, j, d0:], 0))']
+        c = rec + [f'j = {j}   # {one_line(term)}', 'est = B[j, d0:]; se = np.sqrt(np.maximum(Cr[j, j, d0:], 0))']
         c += band('est', 'est - z * se', 'est + z * se', 't', f'{term} recursive estimate', term, xt, 'full[j]', yfrom)
         codes['recursive'].append('\n'.join(c))
     bounds = (['a = 0.850; up = a * np.sqrt(len(y) - d0) + 2 * a * (t - d0) / np.sqrt(len(y) - d0); lo = -up   # Brown, Durbin and Evans\'s 10% bound'] if conf == 0.1
@@ -8075,8 +8406,13 @@ def _rr_plots(m, out, table, table_name, rows, order_by, conf, window, weight, a
     ro = out.get('rolling')
     if ro:
         w = ro['window']
-        roll = base + [f'roll = RollingOLS(y, X, window={int(w)}).fit(use_t=True)   # least squares on each window of {w} rows',
-                       'P = np.asarray(roll.params) @ T.T; Cv = np.einsum("ij,tjk,lk->til", T, np.asarray(roll.cov_params()), T)',
+        roll = base + ([f'roll = RollingOLS(e / sy, X / sx, window={int(w)}).fit(use_t=True); U = T * (sy / sx)   # least squares on each window of {w} rows',
+                        'P = np.asarray(roll.params) @ U.T + T @ b; Cv = np.einsum("ij,tjk,lk->til", U, np.asarray(roll.cov_params()), U)'] if scaled else
+                       [f'roll = RollingOLS(y, X, window={int(w)}).fit(use_t=True)   # least squares on each window of {w} rows',
+                        'P = np.asarray(roll.params) @ T.T; Cv = np.einsum("ij,tjk,lk->til", T, np.asarray(roll.cov_params()), T)']) + ([
+                       '', '', source_of(full_rank), '', '',
+                       f'none = np.r_[np.zeros({int(w) - 1}, bool), ~full_rank(X, {int(w)})]   # the windows whose design is singular (a level of a factor missing in them, say): no estimates',
+                       'P[none], Cv[none] = np.nan, np.nan'] if ro['singular'] else []) + [
                        f'tc = stats.t.ppf({1 - alpha / 2!r}, np.asarray(roll.df_resid, dtype=float)); full = T @ fit.params.to_numpy()',
                        f'ends = np.arange({int(w)}, len(y) + 1)   # each window at its last observation']
         codes['rolling'] = []
@@ -8088,12 +8424,11 @@ def _rr_plots(m, out, table, table_name, rows, order_by, conf, window, weight, a
     return codes
 
 
-def _rr_code(m, table, table_name, rows, order_by, conf, window, weight):
+def _rr_code(m, table, table_name, rows, order_by, conf, window, weight, gaps=False):
     d = m['d']
     lines = _code_frame(d, table, table_name, rows, [weight, order_by], ['from statsmodels.regression.recursive_ls import RecursiveLS',
                                                                         'from statsmodels.regression.rolling import RollingOLS'])
-    fml = json.dumps(_code_formula(d))
-    lines.append(f'fit = smf.wls({fml}, data=d, weights=d[{json.dumps(weight)}]).fit()' if weight else f'fit = smf.ols({fml}, data=d).fit()')
+    lines += _fit_code(d, weight, None)
     if order_by:
         meta = data.meta(table, order_by)
         if meta.get('modelingType') in ('nominal', 'ordinal'):
@@ -8107,17 +8442,23 @@ def _rr_code(m, table, table_name, rows, order_by, conf, window, weight):
     lines.append('X, y = fit.model.wexog[o], fit.model.wendog[o]' + ('   # times √w: the weighted fit as least squares' if weight else ''))
     scaled = _rr_scaled(m)
     if scaled:
-        lines.append('sx, sy = np.sqrt((X ** 2).mean(axis=0)), np.sqrt((y ** 2).mean())   # the recursion loses its digits on numbers far from 1: scaled')
-    lines.append('rls = RecursiveLS(y / sy, X / sx).fit()' if scaled else 'rls = RecursiveLS(y, X).fit()')
+        lines += ['b = fit.params.to_numpy(); e = y - X @ b   # the recursion loses its digits on numbers far from 1, or far from zero beside their spread: it runs on',
+                  'sx, sy = np.sqrt((X ** 2).mean(axis=0)), np.sqrt((e ** 2).mean())   # the residuals of the fit to all the rows (their recursive residuals are the same), scaled']
+    lines.append('rls = RecursiveLS(e / sy, X / sx).fit()' if scaled else 'rls = RecursiveLS(y, X).fit()')
     lines.append('d0 = max(rls.nobs_diffuse, rls.loglikelihood_burn); t = np.arange(d0 + 1, len(y) + 1)   # the rows after the start')
-    lines.append('print(rls.recursive_coefficients.filtered[:, d0:]' + (' * (sy / sx)[:, None]' if scaled else '') + ')   # the recursive estimates; the last are least squares\'')
+    lines.append('print(rls.recursive_coefficients.filtered[:, d0:]' + (' * (sy / sx)[:, None] + b[:, None]' if scaled else '') + ')   # the recursive estimates; the last are least squares\'')
     if conf == 0.1:
         lines.append('a = 0.850; print(rls.cusum, a * np.sqrt(len(y) - d0) + 2 * a * (t - d0) / np.sqrt(len(y) - d0))   # CUSUM, its 10% bound')
     else:
         lines.append(f'print(rls.cusum, rls._cusum_significance_bounds({conf!r}, points=t))   # CUSUM and its bounds')
     lines.append(f'print(rls.cusum_squares, rls._cusum_squares_significance_bounds({conf!r}, points=t))   # CUSUM of squares and its bounds')
     if window:
-        lines.append(f'roll = RollingOLS(y, X, window={int(window)}).fit(use_t=True)   # rolling least squares')
-        lines.append('print(roll.params, roll.bse)')
+        lines.append(f'roll = RollingOLS({"e / sy, X / sx" if scaled else "y, X"}, window={int(window)}).fit(use_t=True)   # rolling least squares')
+        said = ('roll.params * (sy / sx) + b', 'roll.bse * (sy / sx)') if scaled else ('roll.params', 'roll.bse')
+        if gaps:
+            lines += ['', '', source_of(full_rank), '', '',
+                      f'known = np.flatnonzero(full_rank(X, {int(window)})) + {int(window) - 1}   # the last rows of the windows with estimates: in the others the design is singular (a level of a factor missing in them, say)']
+            said = [f'({s})[known]' if scaled else f'{s}[known]' for s in said]
+        lines.append(f'print({said[0]}, {said[1]})')
     lines += _centred_code(d)
     return '\n'.join(lines)

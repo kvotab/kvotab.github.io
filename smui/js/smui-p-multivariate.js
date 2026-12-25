@@ -315,7 +315,7 @@
     if (o('pairwise', false)) pairwiseOutline(ctx, res, lv);
     if (o('simpleUni', false) || o('simpleMulti', false)) {
       const ob = ctx.outline('Simple Statistics', { key: 'simple' });
-      const cols6 = [{ key: 'column', label: 'Column', fmt: 'text' }, { key: 'n', label: 'N', fmt: 'int' }, ...[['mean', 'Mean', likeIn], ['sd', 'Std Dev', apartIn], ['sum', 'Sum', (table, key) => ({ like: (row) => summed(table.col(row[key])).like })], ['min', 'Minimum', likeIn], ['max', 'Maximum', likeIn]].map(([key, label, as]) => ({ key, label, ...as(ctx.table, 'column') }))];
+      const cols6 = [{ key: 'column', label: 'Column', fmt: 'text' }, { key: 'n', label: 'N', fmt: 'int' }, ...[['mean', 'Mean', likeIn], ['sd', 'Std Dev', apartIn], ['sum', 'Sum', (table, key) => SM.report.perRow((row) => summed(table.col(row[key])))], ['min', 'Minimum', likeIn], ['max', 'Maximum', likeIn]].map(([key, label, as]) => ({ key, label, ...as(ctx.table, 'column') }))];
       if (o('simpleUni', false)) ob.add(ctx.rt({ columns: cols6, rows: res.uni, caption: 'Univariate Simple Statistics' }, { sortable: false }));
       if (o('simpleMulti', false)) ob.add(ctx.rt({ columns: cols6, rows: res.multi, caption: 'Multivariate Simple Statistics' }, { sortable: false }), ctx.note('On the rows with no missing value in any of the columns.'));
     }

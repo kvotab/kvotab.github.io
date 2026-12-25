@@ -68,7 +68,7 @@ from scipy.linalg import block_diag
 
 from . import data, models
 from .registry import api
-from .util import area as _area, code_head, col, one_line, pt as _pt, shown
+from .util import area as _area, code_head, col, level_label, one_line, pt as _pt, shown
 from .util import table as rtable
 
 J = json.dumps
@@ -232,8 +232,7 @@ def _num(v):
 
 
 def _lvtext(v):
-    v = _num(v)
-    return f'{v:g}' if isinstance(v, float) else str(v)
+    return level_label(_num(v))
 
 
 def _level(table, name, v):
@@ -805,7 +804,7 @@ def outcome_models(table, y, treatment, treated=None, outcome=None, covariates=N
                        'estimates': rtable([col('term', 'Term', 'text'), col('estimate', 'Estimate'), col('se', 'Std Error'), col('z', 'z Ratio'),
                                             col('p', 'Prob>|z|', 'p'), col('lower', f'Lower {lv}'), col('upper', f'Upper {lv}')], est)})
     lines = _code_prep(S, table, table_name, rows)
-    uneven = any(models.uneven(S.X[S.t == g]) is not None for g in (0, 1))
+    uneven = any(models.uneven(S.X[S.t == g], S.y[S.t == g]) is not None for g in (0, 1))
     lines += [*(['fits = {}   # as TreatmentEffect fits them', 'for g in (0, 1):', '    mod = sm.OLS(y[t == g], np.asarray(X)[t == g])',
                  *('    ' + v for v in models.sized_code(True)), '    fits[g] = mod.fit(cov_type="HC0")'] if uneven else
                 ['fits = {g: sm.OLS(y[t == g], np.asarray(X)[t == g]).fit(cov_type="HC0") for g in (0, 1)}   # as TreatmentEffect fits them']),

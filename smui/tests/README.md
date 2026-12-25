@@ -29,30 +29,31 @@ with the page's own formula engine need `node` (skipped without it):
 
 | Suite | Checks | Against |
 |---|---|---|
-| `test_distribution.py` | 173 | scipy/statsmodels directly, JMP's quantile definition, Garwood and DescTools rate intervals; the one-sample effect size and Bayes factor, the binomial Bayes factor; the code on the whole table's CSV leaves out the rows the report leaves out; Fit All's searches (no statsmodels warnings, a search that did not converge named by a short Powell search, its progress lines, the single fits' AICc) |
+| `test_distribution.py` | 208 | scipy/statsmodels directly, JMP's quantile definition, Garwood and DescTools rate intervals; the one-sample effect size and Bayes factor, the binomial Bayes factor; the code on the whole table's CSV leaves out the rows the report leaves out; Fit All's searches (no statsmodels warnings, a search that did not converge named by a short Powell search, its progress lines, the single fits' AICc) |
 | `test_models.py` | 71 | NIST Longley, anova_lm type III, JMP's ANCOVA design built by hand; the formula text of a model (Match codes, centred crossings, By) evaluated by the page's formula engine (needs node) |
 | `test_io.py` | 19 | a Stata file written by pandas (its value labels as the coded column's Value Labels; dates with and without a time of day), the encoding a .sas7bdat is asked to be read in, statsmodels.datasets |
 | `test_files.py` | 47 | the files read by packages of their own (`files.py`): the sheets of an .xls and an .ods as rows of texts (python-calamine), a locked and a damaged workbook; Parquet with every type of column, in every packing and in several groups of rows, Feather and an Arrow stream (pyarrow), pandas' index and categories, whole numbers too long for a double, damaged files. The files are made up: `made_files.py` |
 | `test_xport.py` | 33 | SAS transport files (`xport.py`), written byte by byte in `made_files.py` after SAS's descriptions of versions 5 and 8: letters in two encodings, long names and labels, IBM's numbers of every width, missing values, dates of any year, times, several data sets in one file, last rows with nothing but blanks (200 random files), files that are cut, damaged (600) or something else |
 | `test_hdf5.py` | 187 | HDF5 files as tables (`smui-hdf5-read.js`, run through h5wasm's Node build by `hdf5-read.mjs`): fixtures written by h5py (vectors, matrices, compound and enumerated types, text in both character sets, both byte orders and a type of both, float16, dimension scales, links, references, compression, hostile names), pandas' to_hdf (fixed and table formats, categories, datetimes, a MultiIndex refused), netCDF4 (CF dates, packing, fill values, char arrays), hdf5storage (MATLAB v7.3) and Kompartment's own result writer (`make-kompartment-h5.mjs`: a run, a probabilistic run, a data file) and the Data Browser's own test files (realisations, per-iteration times) and what it sends (`rb-smui.js`: a run's realisations on a /time made a dimension scale, lookup tables of distributions, each on its own times), against what those programs read back; MATLAB MAT-files read whole as the page reads them (`smui-mat.js` with the Data Browser's `rb-mat.js`): the Data Browser's fixtures written by MATLAB in -v4, -v7 and -v7.3 (`../../rb/tests/mat_fixtures.m`: its values, -v7 and -v7.3 alike), SciPy's (-v4, -v6, -v7: against loadmat), cells of numbers and text (their headings, units and titles over them, NA, text over a gap that is no heading), a file cut short, files that are none, what the Data Browser sends of one; the pickle reader on every protocol, on hostile pickles and on one APPENDS or ADDITEMS of 200,000 items; what a file's first bytes say (and which MAT-file). Needs node and h5py; pandas with PyTables, netCDF4, hdf5storage and SciPy each add their checks. h5wasm's Node build is fetched into `local/h5wasm/` (git-ignored), checked against the hashes `rb-vscode/build.mjs` pins |
 | `test_jmp.py` | 61 | JMPReader.jl's own test tables and the values its runtests.jl expects (the tables are not ours: `fetch-jmp-fixtures.py` puts them in `local/jmp/`, git-ignored; skipped without them); the table scripts JMP 18.2 wrote in them, a copy with its script block rewritten in place, a damaged block; damaged copies said in the reader's words within ten seconds each: a part's length that led back to itself, a count of rows the columns do not hold and one below zero, a compressed column's damaged bytes and one that unpacks past the limit, pooled text indices of an unknown width, an unknown kind of column and a count no column can tell |
-| `test_bivariate.py` | 746 | NIST NoInt1/2, Wampler1/2, Koenker's Engel, China smoking CMH, R lawstat and exactci, JMP's Car Poll example, DescTools, Conover; effect sizes against noncentrality searches and Bonett's published examples, JZS Bayes factors against BayesFactor's published value and Ly et al.'s closed forms, Games–Howell, pingouin; Save Formula and Save Probability Formula through the formula engine, the logistic Lack of Fit against the saturated model, Hsu's MCB (the one-sided Dunnett quantile against published values and scipy's dunnett), the Unstable test |
-| `test_fit_model.py` | 1304 | NIST Longley, Wampler; Greene's Spector logit; random-effects formulas; statsmodels' GEE epil example, R gee, Stata robust/cluster/HAC, R lmtest; Stata ivreg2/ivendog (Griliches), Stata qreg (Engel), R strucchange; Penalized Regression against scikit-learn's lasso_path, ElasticNet, LogisticRegression, PoissonRegressor and LassoCV folds; repeated measures against statsmodels AnovaRM and MANOVA, Hotelling's T², JMP's documented Dogs sphericity test and pingouin; partial η² and ω²; the saved formulas of every personality through the formula engine; the Validation column's sets and Crossvalidation; Stepwise by BIC and for a categorical Y; the logistic Lack of Fit against the saturated model; Std Beta against standardized fits; the indicator parameterization; singular designs; PenReg's Maximum Likelihood against GLM; Inverse Prediction by Fieller; Test Slices against f_test; FDR over several responses |
-| `test_mixed.py` | 296 | Fit Model's mixed models: REML with unbounded variance components against the expected mean squares of balanced designs (negative estimates too), the exact split-plot F tests (Kenward–Roger gives them), a dense reference from the published formulas (the REML likelihood, the observed information, Kenward and Roger's covariance and df, Satterthwaite's df, the BLUPs and their prediction errors) for unbalanced, crossed, nested, random-coefficient and every repeated structure, statsmodels' MixedLM where the model is the same, a spatial range at infinity, the code on a CSV |
+| `test_bivariate.py` | 775 | NIST NoInt1/2, Wampler1/2, Koenker's Engel, China smoking CMH, R lawstat and exactci, JMP's Car Poll example, DescTools, Conover; effect sizes against noncentrality searches and Bonett's published examples, JZS Bayes factors against BayesFactor's published value and Ly et al.'s closed forms, Games–Howell, pingouin; Save Formula and Save Probability Formula through the formula engine, the logistic Lack of Fit against the saturated model, Hsu's MCB (the one-sided Dunnett quantile against published values and scipy's dunnett), the Unstable test |
+| `test_fit_model.py` | 1338 | NIST Longley, Wampler; Greene's Spector logit; random-effects formulas; statsmodels' GEE epil example, R gee, Stata robust/cluster/HAC, R lmtest; Stata ivreg2/ivendog (Griliches), Stata qreg (Engel), R strucchange; Penalized Regression against scikit-learn's lasso_path, ElasticNet, LogisticRegression, PoissonRegressor and LassoCV folds; repeated measures against statsmodels AnovaRM and MANOVA, Hotelling's T², JMP's documented Dogs sphericity test and pingouin; partial η² and ω²; the saved formulas of every personality through the formula engine; the Validation column's sets and Crossvalidation; Stepwise by BIC and for a categorical Y; the logistic Lack of Fit against the saturated model; Std Beta against standardized fits; the indicator parameterization; singular designs; PenReg's Maximum Likelihood against GLM; Inverse Prediction by Fieller; Test Slices against f_test; FDR over several responses |
+| `test_mixed.py` | 471 | Fit Model's mixed models: REML with unbounded variance components against the expected mean squares of balanced designs (negative estimates too), the exact split-plot F tests (Kenward–Roger gives them), a dense reference from the published formulas (the REML likelihood, the observed information, Kenward and Roger's covariance and df, Satterthwaite's df, the BLUPs and their prediction errors) for unbalanced, crossed, nested, random-coefficient and every repeated structure, statsmodels' MixedLM where the model is the same, a spatial range at infinity, the same results whatever the unit of times and distances, no correlation at all, correlations close to 1 against 50 digits, the code on a CSV |
 | `test_multivariate.py` | 2041 | statsmodels/scipy, brute force, SAS's iris CCC, the bivariate-normal distance correlation; intraclass correlations against Shrout and Fleiss's published coefficients, McGraw–Wong and pingouin; Kendall's W against scipy's Friedman; the saved formulas (scores, clusters, distances, discriminant probabilities) evaluated by the page's formula engine (needs node); scikit-learn's silhouettes, scipy's distances, Gower by brute force, Huber's robust scale, Discriminant's validation sets |
-| `test_timeseries.py` | 2097 | MacKinnon critical values, Hyndman et al. variances, sunspots AR fits, Durbin–Koopman Nile, KFAS, Hamilton 1989, Stata mswitch, Zivot–Andrews 1992, PSS 2001, statsmodels' ARDL example; Forecast on Holdback (each model by statsmodels on the training values), the Naive, Seasonal Naive and Drift benchmarks (the forecast package's rwf errors), the moving average three ways, Custom constraints, Box-Cox, multiplicative trends, the runs test (and runstest_1samp's correction slip), rolling-origin cross-validation, Time Series Forecast's candidates by ETSModel; each model's one-step predictions at missing values against statsmodels' own |
+| `test_timeseries.py` | 2112 | MacKinnon critical values, Hyndman et al. variances, sunspots AR fits, Durbin–Koopman Nile, KFAS, Hamilton 1989, Stata mswitch, Zivot–Andrews 1992, PSS 2001, statsmodels' ARDL example; Forecast on Holdback (each model by statsmodels on the training values), the Naive, Seasonal Naive and Drift benchmarks (the forecast package's rwf errors), the moving average three ways, Custom constraints, Box-Cox, multiplicative trends, the runs test (and runstest_1samp's correction slip), rolling-origin cross-validation, Time Series Forecast's candidates by ETSModel; each model's one-step predictions at missing values against statsmodels' own |
 | `test_survival.py` | 469 | Kaplan-Meier and Greenwood by hand, survdiff, PHReg, scipy CensoredData |
 | `test_nonlinear.py` | 472 | NIST Misra1a, Thurber, MGH09, DanWood, Rat42, Eckerle4, MGH17 |
 | `test_quality.py` | 913 | Montgomery's control-chart constants, the published median-range divisors d4 and a simulation, formulas; the Alarm Report's counts and rates by hand |
-| `test_doe.py` | 960 | design properties, statsmodels power, textbook values; split plots and blocked full factorials by their structure, the design's model fitted by REML against the exact split-plot F tests (Kenward–Roger df), Simulate Responses' formula; Evaluate Design of a split plot against the closed forms of a balanced one (its variances, Satterthwaite df, the exact noncentral F), 20,000 simulated exact tests and REML + Kenward–Roger simulations of an unbalanced one |
+| `test_doe.py` | 967 | design properties, statsmodels power, textbook values; split plots and blocked full factorials by their structure, the design's model fitted by REML against the exact split-plot F tests (Kenward–Roger df), Simulate Responses' formula; Evaluate Design of a split plot against the closed forms of a balanced one (its variances, Satterthwaite df, the exact noncentral F), 20,000 simulated exact tests and REML + Kenward–Roger simulations of an unbalanced one |
 | `test_graph.py` | 398 | statsmodels/scipy smoothers, fits, densities, interpolation; statsmodels' banddepth, fboxplot, hdrboxplot, rainbowplot, beanplot; the automatic bins as Make Binning Column's (JMP quantiles), Axis Settings in the code, the maps' boundaries (cdn.plot.ly, read at run time; skipped offline) |
 | `test_tables.py` | 191 | pandas group-by, merge, melt/pivot, JMP quantiles; Missing Value Codes and Value Labels in the engine; Tabulate's bins; the SVD and shrunk EM imputations by their fixed points; Missing Value Clustering against scipy's Ward |
 | `test_times.py` | 51 | times of day, which are numbers of seconds after midnight: texts written by hand, for what writes a time (`util.show_time`, `show_time_stat`, `time_text`) and what chooses a new column's format; the page's own copy of `clock()`, and its functions in smui-util.js, run by Node: one text for each of 8,030 numbers, wherever it is written; the code under the graphs run on a CSV with times, its labels, cuts, limits, contours and colour bars against the report's numbers |
 | `test_dates.py` | 442 | columns of dates: texts written by hand, for what writes a date, a length of time, a step of the calendar and a date in a formula; the page's own functions (smui-util.js, smui-dates.js, smui-formula.js) run by Node, one text for each of thousands of numbers and the same bins; every platform twice (`paired_cases.py`), over dates and over the same days as plain numbers: each result, and each number that a code shown computes and draws from the CSV file, is the same in both but for its unit (`paired.py`) |
 | `test_units.py` | 790 | every platform twice in the same way: over a table, and over the same table with the responses in numbers a few million times smaller and the regressors some million times larger, or with the responses a million away from zero; `DESIGN` in it lists what a unit does change, an odds ratio by the unit or clusters of columns as they are, with the reasons |
-| `test_extremes.py` | 103 | numbers at the edges, each against a reference of its own (whole numbers, statsmodels, scipy, a formula by hand): decimal differences that are ties but for rounding, parameters much smaller than 1, a regressor in the tens of trillions, counts that are not overdispersed, strong effects, lifetimes a millionth long or all but the same, proportions close together, constant and copied columns |
-| `test_multits.py` | 321 | statsmodels' documented VAR example, MHM 1999 and MacKinnon 2010 critical values |
-| `test_counts.py` | 817 | the Stata and R results bundled with statsmodels' tests, the pscl Vuong formula |
+| `test_extremes.py` | 281 | numbers at the edges, each against a reference of its own (whole numbers, statsmodels, scipy, a formula by hand): decimal differences that are ties but for rounding, parameters much smaller than 1, a regressor in the tens of trillions, counts that are not overdispersed, strong effects, lifetimes a millionth long or all but the same, proportions close together, constant and copied columns |
+| `test_precision.py` | 316 | every platform twice (`paired.py`), as in `test_units.py`, over numbers a trillion times larger or smaller and a thousand million away from zero, their codes too |
+| `test_multits.py` | 323 | statsmodels' documented VAR example, MHM 1999 and MacKinnon 2010 critical values |
+| `test_counts.py` | 1136 | the Stata and R results bundled with statsmodels' tests, the pscl Vuong formula, scipy's distributions for the likelihood, its top and its curvature, levels of zeros only against the table without them, probabilities at means of all but 0 against their limits |
 | `test_meta.py` | 503 | statsmodels directly, the textbook formulas, a small example worked by hand |
 | `test_treatment.py` | 390 | statsmodels directly, the estimators' formulas, analytic sandwiches, simulated truth |
 | `test_gam.py` | 308 | statsmodels GLMGam directly, the penalty search by hand, known true functions |
@@ -67,7 +68,7 @@ with the page's own formula engine need `node` (skipped without it):
 | `test_mixtures.py` | 460 | GaussianMixture for the four structures, the one-cluster MLE, the likelihood by scipy, AICc/BIC, the EM fixed point, planted outliers, Save Mixture Formulas evaluated by the page's formula engine (needs node), the code on a CSV |
 | `test_embedding.py` | 52 | scikit-learn's TSNE (identical maps), the learning-rate formula, the exact KL divergence of the map, the code on a CSV |
 | `test_text.py` | 392 | Porter's 1980 examples, the Snowball English (Porter2) stemmer against snowballstemmer 2.2.0 on 235,779 words (fetched into `local/snowball2/`, git-ignored: the 3.x releases follow Snowball 3's revised English), scikit-learn's stop words and CountVectorizer, independent term and phrase counts, JMP's weightings (log10), numpy's SVD, statsmodels' varimax, NMF and LDA; Latent Class Analysis on planted classes, Ward's clusters against scipy, Term Selection against scikit-learn's ElasticNet, VADER against vaderSentiment (skipped without it), the recodes in JMP's order (before stemming), the top loadings by absolute value, the code on a CSV |
-| `test_manymodels.py` | 274 | scikit-learn's estimators called directly, xgboost, lightgbm and Ridge called directly, statsmodels WLS, MNLogit and OrderedModel, enet_path with AICc by hand, brute-force tuning, K-fold refits, a fold column's crossvalidation, the interaction and square terms, the stacking weights against a grid, the validation column's rounding (K Fold, Stratify by Group, balanced), the code on a CSV |
+| `test_manymodels.py` | 275 | scikit-learn's estimators called directly, xgboost, lightgbm and Ridge called directly, statsmodels WLS, MNLogit and OrderedModel, enet_path with AICc by hand, brute-force tuning, K-fold refits, a fold column's crossvalidation, the interaction and square terms, the stacking weights against a grid, the validation column's rounding (K Fold, Stratify by Group, balanced), the code on a CSV |
 | `test_circular.py` | 278 | scipy's circmean, circvar, circstd and vonmises.fit, pingouin's circ_* (and its bundled Berens data, read at run time), the formulas, interval coverage, test sizes, simulated truth |
 | `test_sensitivity.py` | 119 | Sensitivity Analysis: Kompartment's own functions (`kompartment/src/domain` sensitivity.js, gsa.js and salib.js, which its tests check against GlobalSensitivity.jl and SALib) run by node on the same samples with the same random draws (`sensitivity-kompartment.mjs`), every measure, on log-scaled, tied, constant and few-row samples and an output over decades; statsmodels' OLS for SRC, PCC, SRRC, PRCC and the R²s, scipy's correlations and KS test, SALib's PAWN and discrepancy (skipped without SALib); a linear model's and the Ishigami function's known indices; the code on a CSV |
 | `test_profile.py` | 50 | scipy's PchipInterpolator and sobol_indices, the Ishigami function's Sobol indices, known optima, a tree's best leaf on a grid; partial dependence and ICE by hand; Shapley values against the linear closed form, exact enumeration and additivity |
@@ -76,7 +77,7 @@ with the page's own formula engine need `node` (skipped without it):
 | `test_compare.py` | 147 | Model Comparison: scikit-learn's metrics with the frequencies as weights, Entropy and Generalized RSquare by formula, Model Averaging, ROC against roc_curve, lift and gains by hand, the AUC Comparison against DeLong's structural components, the code on a CSV |
 | `test_association.py` | 105 | Association Analysis: every item set counted by brute force, the rules' measures by definition, scipy's fisher_exact and statsmodels' multipletests (FDR), Apriori against FP-growth, JMP's three data formats and Freq, the code on a CSV |
 | `test_calculators.py` | 198 | Test Calculators: scipy's t tests on samples with the calculator's summaries, the effect sizes and proportion intervals by their closed forms (Wald, Agresti–Caffo, Newcombe, Katz, Woolf), Holm and Benjamini–Hochberg against multipletests, the graph's tails, the code |
-| `test_mi.py` | 371 | MICE.fit and MI.fit directly, Rubin's rules and Barnard–Rubin by formula, a Monte Carlo |
+| `test_mi.py` | 377 | MICE.fit and MI.fit directly, Rubin's rules and Barnard–Rubin by formula, a Monte Carlo |
 | `test_copula.py` | 864 | statsmodels directly, closed forms and numerical integrals, simulated truth, the shown code on a CSV |
 | `test_charts.py` | 1405 | every graph's matplotlib code (Distribution, Bivariate Analysis, Fit Model) run with Agg on the exported CSV, its figure against the report's numbers: points, lines, bands, bars, boxes, texts and titles |
 | `test_notebook.py` | 43 | the notebook's Python: outputs in the order made (streams joined, the last value, a trailing `;`), rich displays (pandas HTML, a statsmodels summary, Plotly dicts, `display()`), figures at `plt.show()` and at the end (SVG; PNG at twice the size for many points), tracebacks from the cell, namespaces, `reset()`, top-level await, `table()`, `table_names()` and `new_table()` |
@@ -104,8 +105,8 @@ midnight; 08:30:00 in the CSV): code that uses one gets, after its
 code, and `SM.report.datedCode` for code the page writes); code that parses
 the column itself (`pd.to_datetime(df[...])`, a Time ID) is left to it.
 
-Browser suites, and their checks on 2026-12-25: association 56, bivariate 655, bootstrap 58, calculators 58, cells 112, circular 276, colpanel 53, compare 194, copula 249, core 259, counts 304, dates 86, dates-all 540, distribution 192, dnd 123, dock 92, doe 298, embedding 124, ensemble 407, files 40, filter 56, find 89, fitmodel 846, gam 387, gaussproc 217, graph 1185, hdf5 70, hostile 16, import 62, io 12, jsl 24, keyboard 39, large 14, learners 598, manymodels 297, mediation 398, meta 431, mixed 196, mixtures 297, multits 464, multivariate 1526, neural 346, notebook 49, open 100, partition 695, paste 36, pls 684, profiler 32, quality 539, reportbar 51, save 19, scripts 59, search 104, sensitivity 84, session 121, survival 414, tables 252, text 390, times 97, timeseries 1639, treatment 346, undo 36, uplift 232
-(17,725 in 63 suites in all).
+Browser suites, and their checks on 2026-12-25: association 56, bivariate 655, bootstrap 58, calculators 58, cells 112, circular 276, colpanel 53, compare 194, copula 249, core 259, counts 304, dates 86, dates-all 540, distribution 192, dnd 123, dock 92, doe 298, embedding 124, ensemble 407, far 594, files 40, filter 56, find 89, fitmodel 846, gam 387, gaussproc 217, graph 1185, hdf5 70, hostile 16, import 62, io 12, jsl 24, keyboard 39, large 14, learners 598, manymodels 297, mediation 398, meta 431, mixed 196, mixtures 297, multits 464, multivariate 1526, neural 346, notebook 49, open 100, partition 695, paste 36, pls 684, profiler 32, quality 539, reportbar 51, save 19, scripts 59, search 104, sensitivity 84, session 121, survival 414, tables 252, text 390, times 97, timeseries 1639, treatment 346, undo 36, uplift 232
+(18,319 in 64 suites in all).
 
 Browser tests drive headless Chrome over the DevTools protocol (`cdp.py`,
 needs the `websockets` package). Start a server on the repository root and
@@ -652,48 +653,169 @@ its own, `{ text(v) }`.
 ### Numbers of any size
 
 What a platform finds may not depend on the unit of a column, nor on how far
-from zero its values lie (test_units.py, test_extremes.py). Much of what it
-calls does:
+from zero its values lie. test_units.py asks for it with numbers some million
+times larger or smaller and a million away from zero, test_precision.py with
+numbers a trillion times larger or smaller and a thousand million away from
+zero, as a time in seconds since 1970 is, and test_extremes.py against
+references of its own. Much of what the platforms call does depend on both:
 
 - Least squares: statsmodels' pseudoinverse leaves out what is under 1e-15 of
   the largest singular value, a cube of thousands beside its intercept:
   `models.sized(mod)`, `rank`, `pinv` and `lstsq` work with each column in
   units of its own size. Its joint tests (`wald_test`, `f_test`, a robust
   `fvalue`) invert a covariance of such columns: `models.wald`, `whole_wald`.
-- Searches: its maximum likelihood fits start each slope at 0.001 and stop by
-  the parameters' sizes: `models.own_units(X)` (a basis of the design's own),
-  `OrderedFit`, `QuantileFit`; the negative binomial's α is searched on a log
-  scale, and is 0, a Poisson model, where the counts are not overdispersed.
-  scipy's `least_squares` takes steps of 1.5e-8 of a parameter that is taken
+- A design in units of its own: `models.own_basis(X)` gives the matrix T for
+  which the columns of X T are orthogonal and of mean square 1. Every search
+  and every inverse keeps its digits there, and estimates b with the
+  covariance V on X T are T b and T V T' on X. Each of these gives T where
+  statsmodels is not right with X as it is, and else None: `own_units` for its
+  maximum likelihood fits (they start every slope at 0.001 and stop by the
+  parameters' sizes), `glm_units` for its generalized linear models (columns
+  are left out of the reweighted least squares) and `newton_units` for Logit
+  and MNLogit (the 1e-10 they add to the Hessian's diagonal holds a small
+  slope where it starts). `models.OwnFit` reads the results of such a fit on X
+  again, and `own_units_code` writes its lines in the code shown.
+- The same idea elsewhere: the quantile and ordinal fits, IV regression,
+  MANOVA, the regressions of the imputation (`mi.own_draws`), the VAR and VECM
+  (`multits._own`: the squares of the levels are in their equations) and the
+  mixed models, whose engine takes out of each column its part on those before
+  it, since their products go up to the fourth power of a column (`own()` in
+  mixed.py; covariance parameters are kept in both coordinates, as the one
+  does not give the digits of the other).
+- GEE stops by the length of the score, whose size is that of the columns
+  times the response's: `fit_model._gee_ctol`, `_gee_fit`.
+- scipy's `least_squares` takes steps of 1.5e-8 of a parameter that is taken
   to be 1 at least: Fit Curve and Nonlinear search in units of each
   parameter's size. The time series fits work on (y − mean) / SD where a
   series is outside `timeseries.PLAIN`, and give the likelihood in y's units.
 - `ETSModel.fit` stops short of the best fit for about one series in ten:
-  `timeseries.ets_search` begins from two places and takes each search up
+  `timeseries.ets_search` begins from four places and takes each search up
   again until it gains nothing. The structural models with a cycle start from
   several periods.
+- `RollingOLS` adds a row and takes one away, and notices a window whose design
+  is singular (a factor with one level in it) only where its numbers cancel
+  exactly: `fit_model.full_rank` tests every window.
 - Elastic nets: with an L1 and an L2 part the fit depends on Y's unit unless Y
   is divided by its SD, as glmnet does it: Penalized Regression, Fit Many
-  Models and Term Selection do.
+  Models and Term Selection do. Coordinate descent comes near its end slowly
+  where terms are highly correlated, and statsmodels' `fit_regularized` keeps
+  a coefficient at zero that was zero after two sweeps:
+  `fit_model.exact_lasso` and `exact_fit` take the last steps, in the report
+  and in its code.
 - scikit-learn's trees hold X as float32, take two values 1e-7 apart for one
   and leave a node alone whose variance is under 2.2e-16:
   `predictive.tree_units` gives them columns in units of their own.
 - Distributions: the normal, lognormal, exponential, gamma and Poisson by
   their formulas, the others fitted to values about 0 with an SD of 1; a
-  parameter at its bound has no standard error.
+  parameter at its bound has no standard error. The Gamma Poisson's λ is the
+  mean, and its σ the root of one equation (`_negbin`); a search stops beside
+  the top, and has wrong standard errors where the counts vary no more than
+  Poisson counts and σ is at its bound 1: there the fit is the Poisson's.
 - Tests on ranks: 1.3 − 1.2 and 1.2 − 1.1 are a tie in decimals and none in
   the computer: `util.alike` rounds such differences.
 - Generalized linear models: leverages by the expected weights, as R has them
-  (`get_hat_matrix_diag(observed=False)`). GEE and MANOVA are fitted in units
-  of their columns' own; Contour and Surface Plot interpolate in the units of
-  the graph's sides, not of the columns (`griddata(..., rescale=True)`).
+  (`get_hat_matrix_diag(observed=False)`). Contour and Surface Plot
+  interpolate in the units of the graph's sides, not of the columns
+  (`griddata(..., rescale=True)`), and lowess has a spread of X under a
+  millionth for none (`util.lowess_units`).
 - `util.smoothing_spline` in place of scipy's `make_smoothing_spline`, which
   loses its digits where two X lie close together; `stats.nct.cdf` gives nan
-  far out, where the answer is 0 or 1.
+  far out, where the answer is 0 or 1; a Bayes factor is added up by its
+  logarithms, since the likelihoods in it leave the range of a double.
+
+Counts have no unit, but may be in the millions. counts.py has the
+log-likelihood of each of its models with its exact first and second
+derivatives (`count_rows`, `count_loglik`), without the difference of two
+gamma functions, in which nothing is left of a small dispersion. By them it
+judges where a search of statsmodels ended (`_standing`: how many standard
+errors below the top) and goes on itself where that is not the top (`climb`,
+`count_fit`), and by them it has the covariance: statsmodels 0.14 leaves the
+block between the two parts out of a zero-inflated Poisson model's second
+derivatives, and its standard errors are too small wherever a zero can be of
+either kind (`zip_cov`); those of the other zero-inflated models and of the
+hurdles come from differences. Fit Model's negative binomial is the same fit;
+its α is searched on a log scale, and is 0, a Poisson model, where the counts
+are not overdispersed. The generalized Poisson's tails are summed outward
+from the count, by an integral where thousands of counts are alike
+(`_gp_ends`), and the power of an exact test is worked out at the sizes where
+its critical count changes (`power._smallest_exact`).
+
+Where every count of a level or a range is zero, the likelihood of a count
+model has no top: the logarithm of the mean there runs to minus infinity, and
+so do the estimates of the zeros where a probability runs to 0 or 1. All other
+estimates have their top. `_endless` tells such a direction from one that is
+only badly determined by going there: no probability may change 5 units of the
+linear predictor further or back, and nothing may be gained 45 units away.
+`_standing` then judges the others by themselves, and gives those at infinity
+a standard error large enough to say nothing and small enough to leave the
+others their digits (`FLOOR`); the report warns of them, since Wald's test sees
+nothing of a treatment without a single count. In the count part of a hurdle, which
+sees only the counts above zero, such a level is not there at all ('idle').
+And a zero-inflated search can stop where all zeros of the level are put down
+to the zero part and its mean stays in the hundreds: `count_fit` begins a
+second time from a Poisson model of all counts.
+
+The probabilities of such a fit are those of a mean of all but 0. A hurdle
+divides by P(Y > 0), which is then lost beside 1: `Dist` has it by
+`expm1`, the negative binomial by mean / size and not by scipy's
+size / (size + mean), and the shown code does the same where a mean is below a
+millionth (`_near_0`). Of statsmodels' two tests for excess zeros one takes
+the difference of what is then all but equal, and the other overflows for
+means above 709: `_zero_tests` has both statistics without either.
+
+The covariance parameters of a mixed model have units and edges of their own
+(mixed.py):
+
+- AR(1) and the spatial power type give rho, the correlation at one unit of
+  distance. By a unit much longer than the distances rho has hundreds of
+  zeros, so the engine has the distance r over which the correlation falls to
+  1/e, exp(-d / r), and the reports say rho for it (`_Par.said`). Between
+  times that are whole numbers AR(1)'s rho may be below 0 too: `_serial` tells
+  from the times whether rho itself is a good parameter (visits 1, 2, 3 ...)
+  or whether the search takes both sides of 0 (`_starts`).
+- Where the likelihood is highest without any correlation, a range and a
+  nugget are no parameters of the model (`_uncorrelated`): the fit ends at the
+  model without them, and a note says so.
+- A variance at 0 and random coefficients correlated ±1 are the edge of what a
+  covariance matrix can be. The search goes by the elements of its Cholesky
+  factor (`_Trans`), which are no more special there than elsewhere.
+- The information, from which the degrees of freedom come, is a difference of
+  scores at four points, in steps of a thousandth of a parameter's standard
+  error (`_Engine.steps`, `_numeric_obs`). Steps by the parameter's size are
+  too long where subjects are far apart and the correlation within them is
+  0.9999; test_mixed.py works such numbers out in 50 digits.
+- Where rows are correlated all but 1 the digits run out all the same, and a
+  note says that (`_at_edge`).
 
 The code shown gives the report's numbers too: it stays the plain call of the
 library wherever that is right, and has the lines of these functions where it
-is not (`uneven`, `wald_uneven`, `plain_spline` tell).
+is not (`uneven`, `wald_uneven`, `plain_spline` tell). `util.source_of(f, …)`
+puts functions into a code as they stand here; they then need nothing of their
+module but numpy and what the code imports.
+
+Numbers of which the first six digits are all the same (1712345001 and
+1712345002, metres north of the equator, levels 1001.001 and 1001.002) are
+written with the digits that tell them apart, and only those get more than the
+usual ones:
+
+- `SM.util.digitsFor(most, apart)`, in the engine `util.digits_for`, says how
+  many; `digitsOf(col)` and `column_digits` say it of a column, 0 or `{}`
+  where the usual digits do. `like(col)`, `asIn(col, v)`, `axesIn` and
+  `ctx.rt`'s `units` (Dates, above) follow it, and in the engine
+  `util.in_units`; a platform that marks its places for dates has marked them
+  for these. A table's estimate that is ten thousand standard errors or more
+  from zero gets the digits that its standard error leaves.
+- `fmt(v, { sig, far: true })`, `util.number_text(v, sig, far=True)` and the
+  `fmt(v, sig, far=True)` of a code shown write all of them in the exponent
+  form too, which has five at the most without `far`.
+- An equation has the coefficients' digits by which it gives what the fit
+  does, `SM.util.equationDigits` and `util.equation_digits`: its term and the
+  intercept nearly cancel.
+- The name of a level is a key: `util.level_label` has ten digits, or all the
+  fifteen of a number from 1e9 on.
+- Long labels need room: `SM.report.rowLabels` for the names at an axis,
+  `smaller(name, room)` for the title of an axis, `SM.dates.fieldStyle(col)`
+  for a field.
 
 ### Predictive platforms (scikit-learn)
 

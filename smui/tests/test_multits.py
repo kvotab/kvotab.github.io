@@ -391,6 +391,31 @@ check('... Engle-Granger rejects no cointegration', EGs['rows'][0]['p'] < 0.01, 
 Es = call('multits.vecm', table=sim, y=['consumption', 'income'], rank=1, k_ar_diff=1)
 check('... the VECM\'s beta is near (1, −0.8)', abs(Es['beta'][1]['estimate'] + 0.8) < 0.05, True)
 
+# ---- two relations among four series: which standard error is whose -------------------------------------------
+r4 = np.random.default_rng(1)
+e4, y4 = r4.normal(size=(500, 4)), np.zeros((500, 4))
+y4[:, 2:] = np.cumsum(e4[:, 2:] * [3.0, 0.3], axis=0)           # two common trends of very different sizes
+for t in range(1, 500):
+    y4[t, :2] = 0.5 * y4[t - 1, :2] + e4[t, :2] * [0.2, 2.0]
+y4[:, :2] += y4[:, 2:] @ np.array([[1.0, 0.1], [0.2, 2.0]])
+y4 = y4[100:]
+got4 = {}
+for scale in (1.0, 1000.0):
+    Y4 = y4 * [1, 1, scale, 1]
+    E4 = call('multits.vecm', table=table({f'y{j + 1}': Y4[:, j].tolist() for j in range(4)}), y=['y1', 'y2', 'y3', 'y4'], rank=2, k_ar_diff=1, deterministic='n')
+    got4[scale] = {(q['relation'], q['variable']): q['se'] for q in E4['beta'] if q['se'] is not None}
+f4 = VECM(y4, k_ar_diff=1, coint_rank=2, deterministic='n').fit()
+D4, L4, Z4 = np.diff(y4, axis=0)[1:].T, y4[1:-1].T, np.diff(y4, axis=0)[:-1].T
+off4 = lambda M: M - M @ Z4.T @ np.linalg.solve(Z4 @ Z4.T, Z4)              # less what the lagged differences explain
+R0, R1, a4 = off4(D4), off4(L4), np.asarray(f4.alpha)
+U4 = R0 - a4 @ np.asarray(f4.beta).T @ R1
+by_var = np.diag(np.linalg.inv(R1[2:] @ R1[2:].T))                         # Lutkepohl (2005, 7.2.3): the inverse of the last series' products
+by_rel = np.diag(np.linalg.inv(a4.T @ np.linalg.solve(U4 @ U4.T / U4.shape[1], a4)))      # with that of alpha' Sigma^-1 alpha
+check('VECM of rank 2: the standard errors of beta, each beside its own relation and series',
+      close([got4[1.0][(f'ec{i + 1}', f'y{j + 3}')] for i in range(2) for j in range(2)], [math.sqrt(by_var[j] * by_rel[i]) for i in range(2) for j in range(2)], rtol=1e-6), True)
+check('... y3 in numbers a thousand times larger: its own are a thousand times smaller, the other series\' as they were',
+      close([got4[1000.0][k] * (1000 if k[1] == 'y3' else 1) for k in sorted(got4[1.0])], [got4[1.0][k] for k in sorted(got4[1.0])], rtol=1e-6), True)
+
 # ---- trends without a constant, numeric Time IDs -----------------------------------------------------------
 Ln = call('multits.select_order', table=sim, y=SIM, maxlags=6, trend='n')
 ref_n = VAR(pd.DataFrame(x, columns=SIM)).select_order(6, trend='n')

@@ -31,7 +31,12 @@
    column saved to the table is shown as times or dates when its name says
    that it holds the column's predictions or the like (savedFormat below); a
    column of a new table takes ...SM.report.formatLike(col, values), or
-   formatApart for lengths of time.
+   formatApart for lengths of time. A column of plain numbers that all lie
+   far from zero beside what is between them (seconds since 1970, metres
+   north of the equator) has its values written in the same ways, with the
+   digits that tell them apart. Where the rows of a table are about
+   different columns, or only some of them are such values, its column
+   takes ...SM.report.perRow((row) => like(col) or apart(col) or null).
 
    Linking. A trace may carry rows, the table row of each point (a number)
    or of each bar (an array of row numbers). Clicking a point or a bar, or
@@ -71,20 +76,26 @@
 
   /* ---- formatting a cell ----------------------------------------------------- */
   const isDated = (c) => !!c && c.isNumeric && SM.util.isDate(c.format);
-  // What makes a cell show its number as a column's values are shown, where the column is one of times or dates.
-  const like = (c) => (isDated(c) ? { like: SM.dates.shownAs(c) } : c && c.isNumeric && isTime(c.format) ? { like: c.format } : {});
+  // What makes a cell show its number as a column's values are shown, where the column is one of times or dates; or with the digits
+  // that tell its values apart ({ sig, far }), where these all lie far from zero beside what is between them.
+  const like = (c) => (isDated(c) ? { like: SM.dates.shownAs(c) } : !c || !c.isNumeric ? {} : isTime(c.format) ? { like: c.format } : SM.util.digitsOf(c));
   // The same for a length of time in such a column: a standard deviation, a difference, a residual.
-  const apart = (c) => (isDated(c) ? { like: SM.dates.spanOf(c) } : like(c));
+  const apart = (c) => (isDated(c) ? { like: SM.dates.spanOf(c) } : c && c.isNumeric && isTime(c.format) ? { like: c.format } : {});
+  // The same for a column of a table by its rows: of(row) says it of one of them, as like(col) or apart(col) do, or null for a plain number.
+  const formOf = (as) => (as ? as.like || (as.sig ? as : null) : null);
+  const perRow = (of) => ({ like: (row) => formOf(of(row)) });
   // The same for a sum of such a column: a time of times, and of dates a plain number, which means nothing.
   const summed = (c) => (isDated(c) ? {} : like(c));
   /* The same for the estimates of a linear model whose response y is a column
      of dates, in the columns { estimate, se } (the limits as the estimate):
      the intercept as a date, an effect as a length of time. {} for any other
-     response: its estimates are plain numbers. */
+     response: its estimates are plain numbers, the intercept of one far from
+     zero with the digits of its values where no standard error (row.se) says
+     how many it is worth. */
   function estimatesLike(y) {
-    if (!isDated(y)) return { estimate: {}, se: {} };
     const first = (row) => /^intercept$/i.test(String(row.term ?? '').trim());
-    return { estimate: { like: (row) => (first(row) ? like(y).like : apart(y).like) }, se: apart(y) };
+    if (isDated(y)) return { estimate: perRow((row) => (first(row) ? like : apart)(y)), se: apart(y) };
+    return { estimate: like(y).sig ? perRow((row) => (first(row) && !(row.se > 0) ? like(y) : null)) : {}, se: {} };
   }
   // The columns of a table of such estimates (Term, Estimate, Std Error, limits, as the engine names them) with these formats put in.
   function estimatesIn(columns, y) {
@@ -96,6 +107,8 @@
     const as = estimatesLike(y).estimate.like;
     return as ? fmtAs(v, as({ term }), opts) : fmt(v, opts);
   }
+  // The same in an equation of the columns cols and y, whose terms together give what the fit does (null for a response that is no column).
+  const equationText = (y, cols, term, v) => estimateText(y, term, v, SM.util.equationDigits(7, 4, y, ...cols));
   /* What a model says of the columns of dates among its regressors, cols: it
      counts them in days, so that their estimates are by the day. A text for
      a note, '' without such a column. */
@@ -106,8 +119,8 @@
   // What the parameters of a distribution fitted to a column are, in the order of distribution.py's _families: a place in it (p), a length (l) or neither.
   const PARAMETERS = Object.freeze({ normal: 'pl', logistic: 'pl', cauchy: 'pl', t: 'pl-', johnsonsu: '--pl', johnsonsb: '--pl', weibull: 'p-', exponential: 'p', gamma: '-l', normal2: 'ppll-', normal3: 'ppplll--', poisson: 'p', negbin: 'p-' });
   // The same where every row of the table is about a column of its own, named in row[key].
-  const likeIn = (table, key) => ({ like: (row) => like(table && table.col(row[key])).like });
-  const apartIn = (table, key) => ({ like: (row) => apart(table && table.col(row[key])).like });
+  const likeIn = (table, key) => perRow((row) => like(table && table.col(row[key])));
+  const apartIn = (table, key) => perRow((row) => apart(table && table.col(row[key])));
   // The format of times, dates or lengths of time of a cell of column c of such a table, in this row; null for a plain number.
   const likeOf = (c, row) => { const f = typeof c.like === 'function' ? c.like(row) : c.like; return isTimely(f) ? f : null; };
   // The same for the columns, or the pairs, that opts.units names: [column, name, name …], a length of time as ~name.
@@ -125,7 +138,7 @@
     return { name: `${name} (${many})`, dataType: 'numeric', values: values.map((v) => (Number.isFinite(v) ? +(v / size).toPrecision(15) : v)) };
   }
   // A number in the units of a column, in a text of the report; and a length of time.
-  const asIn = (c, v, opts) => (typeof v === 'number' ? fmtAs(v, like(c).like, opts) : fmt(v, opts));
+  const asIn = (c, v, opts) => (typeof v === 'number' ? fmtAs(v, formOf(like(c)), opts) : fmt(v, opts));
   const asApart = (c, v, opts) => (typeof v === 'number' ? fmtAs(v, apart(c).like, opts) : fmt(v, opts));
   /* An axis of densities over a column's values, { by, title }: over dates
      they are by the day, or by the unit that the column's lengths of time
@@ -171,6 +184,23 @@
   }
   const notesOf = (notes, inMs) => (inMs ? `${notes}; a length of time, in milliseconds` : notes);
 
+  /* A report table's column c as the cell of its row r is written: an estimate,
+     or a limit of it, that is ten thousand standard errors or more from zero
+     (the mean of a response in seconds since 1970) with the digits that the
+     standard error leaves (a quarter of the interval's width where the row
+     has the limits only). */
+  const SURE = /^(?:estimate|mean|lsmean|pred|forecast|lower|upper)$/;
+  function cellIn(c, r) {
+    if (typeof c.like === 'function') {
+      const own = c.like(r);
+      if (isTimely(own)) return { ...c, like: own };
+      c = { ...c, like: null, ...(own && own.sig ? { far: true, sig: Math.max(c.sig || 0, own.sig) } : {}) };
+    }
+    if (c.like || c.digits != null || !SURE.test(c.key)) return c;
+    const se = r.se ?? (r.upper - r.lower) / 4, far = se > 0 ? Math.log10(Math.abs(r[c.key]) / se) : 0;
+    return far > 4 ? { ...c, far: true, sig: Math.max(c.sig || 7, Math.min(15, Math.ceil(far) + 3)) } : c;
+  }
+
   function cellText(v, f = 'num', col = {}, alpha = 0.05) {
     if (f === 'text') return v == null ? '' : String(v);
     if (v == null || (typeof v === 'number' && Number.isNaN(v))) return '.';
@@ -180,7 +210,7 @@
     if (f === 'int') return fmt(Math.round(v));
     if (isTimely(col.like) && Number.isFinite(Number(v))) return fmtAs(Number(v), col.like);
     if (col.digits != null && !(Math.abs(v) >= 1e12)) return fmt(v, { digits: col.digits });
-    return fmt(v, { sig: col.sig || 7 });
+    return fmt(v, { sig: col.sig || 7, far: col.far });
   }
 
   /* ---- outline boxes ------------------------------------------------------------- */
@@ -281,7 +311,7 @@
           }
           const v = r[c.key];
           const f = c.fmt || 'num';
-          const td = el('td', { text: cellText(v, f, typeof c.like === 'function' ? { ...c, like: likeOf(c, r) } : c, alpha) });
+          const td = el('td', { text: cellText(v, f, cellIn(c, r), alpha) });
           if (f === 'text' || c.left) td.className = 'sm-l';
           if (f === 'p' && typeof v === 'number' && v < alpha) td.classList.add('p-sig');
           if (c.title) td.title = c.title;
@@ -681,6 +711,10 @@
     if (!node) return;
     node.querySelectorAll('.sm-plot').forEach((p) => { if (p._plot && p.offsetParent !== null) p._plot.draw(); });
   }
+
+  // The font of an axis' name with so many pixels for it: a long one is
+  // written smaller, where some of it would be cut off.
+  const smaller = (name, room) => { const size = room / (0.6 * String(name).length); return size < 12 ? { font: { size: Math.max(7, size) } } : {}; };
 
   /* Plotly reads a little HTML in its text (<b>, <br>, <a href>): a value
      from a table goes in with &, < and > escaped, and shows as typed, and
@@ -1515,8 +1549,8 @@
     let lo = Infinity, hi = -Infinity;
     for (const r of F.pool) { const v = c.values[r]; if (Number.isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } }
     const any = lo <= hi, day = isDate(c), timed = isTime(c.format), long = day && c.format.kind === 'datetime';
-    // (ten digits, not the column's few decimals: the last value typed as it stands here is to keep its own row)
-    const end = (v) => (day || (c.format && c.format.kind === 'percent') ? SM.grid.valueText(c, v) : timed ? SM.grid.editText(c, v) : SM.util.fmt(v, { sig: 10 }));
+    // (ten digits or more, not the column's few decimals: the last value typed as it stands here is to keep its own row)
+    const end = (v) => (day || (c.format && c.format.kind === 'percent') ? SM.grid.valueText(c, v) : timed ? SM.grid.editText(c, v) : fmtAs(v, SM.util.digitsOf(c), { sig: 10 }));
     const whole = (v) => el('span', { style: { whiteSpace: 'nowrap' }, text: end(v) });          // (a date is not broken at its hyphens)
     const note = el('div', { class: 'sm-ob-note', id: uid('fn') }, any ? ['The data run from ', whole(lo), ' to ', whole(hi), '; empty means no limit.'] : 'No row has a value in this column.');
     const says = el('div', { class: 'sm-filter-says is-error', role: 'status' }), bad = new Map();
@@ -2597,5 +2631,5 @@
     if (tag) tag.addEventListener('load', () => { if (document.body) kickPlots(document.body); });
   }
 
-  SM.report = Object.freeze({ Report, Outline, Plot, Ctx, rt, combineRT, hasWebGL, scatterType, lineTrace, extent, divergingScale, rowLabels, plotlyText, paintedSvg, kv, like, apart, summed, estimatesLike, estimatesIn, estimateText, daysNote, PARAMETERS, likeIn, apartIn, likeOf, asIn, asApart, densityIn, axesIn, formatLike, formatApart, columnApart, code, codeHead, keepLines, withCode, datedCode, unbroken, note, warn, error, cellText, tableFromRT, copyText, niceBins, binsOf, kickPlots, filterRows, filterActive, renderFilter, restyle, SYMBOLS, SELECTED, get BASE() { return baseColor(); }, BAR, merge });
+  SM.report = Object.freeze({ Report, Outline, Plot, Ctx, rt, combineRT, hasWebGL, scatterType, lineTrace, extent, divergingScale, rowLabels, plotlyText, smaller, paintedSvg, kv, like, apart, summed, perRow, formOf, estimatesLike, estimatesIn, estimateText, equationText, daysNote, PARAMETERS, likeIn, apartIn, likeOf, asIn, asApart, densityIn, axesIn, formatLike, formatApart, columnApart, code, codeHead, keepLines, withCode, datedCode, unbroken, note, warn, error, cellText, tableFromRT, copyText, niceBins, binsOf, kickPlots, filterRows, filterActive, renderFilter, restyle, SYMBOLS, SELECTED, get BASE() { return baseColor(); }, BAR, merge });
 }(typeof self !== 'undefined' ? self : this));

@@ -40,7 +40,8 @@
      Estimates to about seven significant digits, integers as integers,
      very large or small magnitudes in exponent form, a missing value as a
      dot. p-values to four decimals, below 0.0001 as <.0001, and an
-     asterisk when below the significance level. */
+     asterisk when below the significance level. opts.sig: so many digits;
+     with opts.far the exponent form has them all, not five at the most. */
   function fmt(x, opts = {}) {
     if (x == null || x === '' || (typeof x === 'number' && Number.isNaN(x))) return '.';
     if (typeof x === 'string') return x === 'Infinity' ? '∞' : x === '-Infinity' ? '−∞' : x;
@@ -51,13 +52,50 @@
     if (Number.isInteger(x) && Math.abs(x) < 1e15) return minus(String(x));
     const a = Math.abs(x);
     const sig = opts.sig || 7;
-    if (a !== 0 && (a >= 1e9 || a < 1e-4)) return minus(x.toExponential(Math.max(0, Math.min(sig, 5) - 1)).replace('e+', 'e'));
+    if (a !== 0 && (a >= 10 ** Math.max(9, sig) || a < 1e-4)) {
+      const s = x.toExponential(Math.max(0, (opts.far ? sig : Math.min(sig, 5)) - 1)).replace('e+', 'e');
+      return minus(opts.far ? s.replace(/\.?0+e/, 'e') : s);
+    }
     let s = x.toPrecision(sig);
     if (s.includes('e')) return minus(Number(s).toString());
     if (s.includes('.')) s = s.replace(/0+$/, '').replace(/\.$/, '');
     return minus(s);
   }
   const minus = (s) => s.replace(/^-/, '−');
+
+  /* The smallest and the largest number of a column, kept until the table changes (NaN and NaN where it has none). */
+  const bounds = new WeakMap();
+  function boundsOf(c) {
+    if (!c.values) return [NaN, NaN];
+    const got = bounds.get(c), now = SM.table && SM.table.changes ? SM.table.changes() : 0;
+    if (got && got.values === c.values && got.now === now) return got.at;
+    let lo = Infinity, hi = -Infinity;
+    for (const v of c.values) if (Number.isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    const at = lo <= hi ? [lo, hi] : [NaN, NaN];
+    bounds.set(c, { values: c.values, now, at });
+    return at;
+  }
+
+  /* How many significant digits tell numbers as large as `most` apart that differ by `apart` at the most, where the usual
+     seven do not (seconds since 1970, metres north of the equator); 0 where they do. */
+  function digitsFor(most, apart) {
+    const far = Math.log10(Math.abs(most) / apart), whole = Math.floor(Math.log10(Math.abs(most))) + 1;
+    return apart > 0 && far > (whole > 9 ? 1 : 3) ? Math.min(15, Math.max(whole, Math.ceil(far) + 5)) : 0;
+  }
+  // The same for the values of a column of numbers, and what fmt() takes for one of them: { sig, far }, or {} where the usual digits do.
+  function digitsOf(c) {
+    const [lo, hi] = boundsOf(c), sig = digitsFor(Math.max(Math.abs(lo), Math.abs(hi)), hi - lo);
+    return sig ? { sig, far: true } : {};
+  }
+  /* With how many digits the coefficients of these columns, and an intercept, stand in an equation for it to give what the fit does:
+     sig, or more where a column lies far from zero beside what is between its values. Its term and the intercept then nearly cancel. */
+  function equationDigits(sig, more, ...cols) {
+    const of = (c) => { const [lo, hi] = boundsOf(c); return hi > lo ? Math.ceil(Math.log10(Math.max(Math.abs(lo), Math.abs(hi)) / (hi - lo))) + more : 0; };
+    const most = Math.min(15, Math.max(sig, ...cols.filter((c) => c && c.isNumeric).map(of)));
+    return { sig: most, far: most > sig };
+  }
+  // The number v for a field of a dialog: with sig significant digits, or as many more as it takes beside what lies `apart` from it.
+  const shortened = (v, apart, sig = 6) => (Number.isFinite(v) ? +v.toPrecision(Math.min(17, apart > 0 ? Math.max(sig, Math.ceil(Math.log10(Math.abs(v) / apart)) + sig - 1) : 17)) : v);
 
   function fmtP(p, alpha = 0.05) {
     if (p == null || (typeof p === 'number' && Number.isNaN(p))) return '.';
@@ -196,13 +234,13 @@
   // A length of time, of so many milliseconds: 12.35 days, 1 day, −3.2 h.
   function fmtSpan(v, { unit = 'day' } = {}, { sig = 5 } = {}) {
     if (typeof v !== 'number' || !Number.isFinite(v)) return fmt(v);
-    const [size, one, many] = SPAN_UNITS[unit] || SPAN_UNITS.day, n = fmt(Number((v / size).toPrecision(12)), { sig });
+    const [size, one, many] = SPAN_UNITS[unit] || SPAN_UNITS.day, n = fmt(Number((v / size).toPrecision(Math.max(12, sig))), { sig });
     return `${n} ${n === '1' || n === '−1' ? one : many}`;
   }
 
   /* A number of a report as its format shows it: a time, a date, a length of
      time, or a number (opts as fmt takes them). */
-  const fmtAs = (v, format, opts) => (isTime(format) ? fmtTimeStat(v, format) : isDate(format) ? fmtDateStat(v, format) : isSpan(format) ? fmtSpan(v, format) : isOwn(format) ? format.text(v) : fmt(v, opts));
+  const fmtAs = (v, format, opts) => (isTime(format) ? fmtTimeStat(v, format) : isDate(format) ? fmtDateStat(v, format) : isSpan(format) ? fmtSpan(v, format, opts && opts.far ? { sig: Math.max(5, opts.sig) } : {}) : isOwn(format) ? format.text(v) : fmt(v, format && format.sig ? { ...opts, far: true, sig: Math.max(format.sig, (opts && opts.sig) || 0) } : opts));
 
   // How a column of such dates is shown: with the time of day where one of them has one (half a millisecond is the rounding of a sum).
   const dateFormat = (values) => ({ kind: values.some((v) => Number.isFinite(v) && Math.abs(v - DAY * Math.round(v / DAY)) >= 0.5) ? 'datetime' : 'date' });
@@ -473,7 +511,7 @@
   }
 
   SM.util = Object.freeze({
-    Emitter, fmt, fmtP, fmtPct, isTime, fmtTime, fmtTimeStat, timeFormat, timeText, isDate, isSpan, isOwn, isTimely, formatDate, dateText, fmtDateStat, fmtSpan, fmtAs, dateFormat, SPAN_UNITS, el, svg, typeIcon, TYPE_LABEL, rng, uid, debounce, download, pyStr, pyNum, pyLit, pyJson, inches, escRe, escHtml, int, rgba, oneLine, q, quantileSorted,
+    Emitter, fmt, boundsOf, digitsFor, digitsOf, equationDigits, shortened, fmtP, fmtPct, isTime, fmtTime, fmtTimeStat, timeFormat, timeText, isDate, isSpan, isOwn, isTimely, formatDate, dateText, fmtDateStat, fmtSpan, fmtAs, dateFormat, SPAN_UNITS, el, svg, typeIcon, TYPE_LABEL, rng, uid, debounce, download, pyStr, pyNum, pyLit, pyJson, inches, escRe, escHtml, int, rgba, oneLine, q, quantileSorted,
     themeColors, PALETTE, colorOf, ramp, qnorm, pnorm, ranks, listClick, listKeys, shifted,
   });
 }(typeof self !== 'undefined' ? self : this));

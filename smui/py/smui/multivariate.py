@@ -40,7 +40,7 @@ from scipy import stats
 
 from . import data
 from .registry import api
-from .util import DAY, PX, area as _area, code_head, formula_num, formula_ref, formula_str, formula_value, is_date, is_time, level_fn, level_lines, level_text, one_line, per_unit, pt as _lw, pt as _msize, shown, units_of
+from .util import DAY, PX, area as _area, code_head, enough_weight, formula_num, formula_ref, formula_str, formula_value, is_date, is_time, level_fn, level_lines, level_text, one_line, per_unit, pt as _lw, pt as _msize, shown, units_of
 
 J = json.dumps
 
@@ -69,6 +69,8 @@ def _frame(table, columns, rows=None, weight=None, freq=None, dropna=True):
     if dropna and names:
         ok &= df[names].notna().all(axis=1).to_numpy()
     out = df.loc[ok, names].astype(float)
+    if weight and ok.any():
+        enough_weight(w[ok])
     return out, w[ok], f[ok]
 
 
@@ -1293,8 +1295,12 @@ def rotate(A, method='varimax', gamma=None, kaiser=True, power=3):
 def _pca_core(X, w, on):
     """Eigen decomposition of the correlation, covariance or unscaled
     cross-product matrix through statsmodels' PCA (on the weighted,
-    centred and scaled data). Returns the JMP-scaled eigenvalues and the
-    eigenvectors, the centring and scaling, and the matrix itself."""
+    centred and scaled data), or, for columns that differ very much in size,
+    through LAPACK's one-sided Jacobi decomposition of the data themselves:
+    in the matrix the small components drown in the rounding of the
+    largest. Returns the JMP-scaled eigenvalues and the eigenvectors, the
+    centring and scaling, the matrix itself, and whether the columns were
+    that uneven."""
     from statsmodels.multivariate.pca import PCA
     sw = float(np.sum(w))
     if on == 'unscaled':
@@ -1310,14 +1316,26 @@ def _pca_core(X, w, on):
         raise ValueError('a column is constant: its correlations are not defined')
     Z = (X - center) / scale
     M = Z * np.sqrt(w)[:, None]
-    with warnings.catch_warnings():
-        warnings.simplefilter('ignore')
-        pc = PCA(M, standardize=False, demean=False, normalize=False, method='eig')
-    vals = np.asarray(pc.eigenvals, float) / denom
-    vecs = _sign_fix(np.asarray(pc.eigenvecs, float))
-    vals = np.where(vals > 1e-12 * max(1.0, abs(vals[0])), vals, 0.0)
     C = M.T @ M / denom
-    return vals, vecs, center, scale, Z, C
+    uneven = on != 'correlations' and _sizes(C) is not None
+    if uneven:
+        from scipy.linalg import lapack
+        n, p = M.shape
+        s, _, vecs, work, _, info = lapack.dgejsv(M if n >= p else np.vstack([M, np.zeros((p - n, p))]), joba=0)
+        if info:
+            raise ValueError('the decomposition of these columns did not converge')
+        k = min(n, p)
+        s, vecs = s[:k] * work[0] / work[1], _sign_fix(vecs[:, :k])
+        noise = 1e-12 * np.linalg.norm(vecs * np.linalg.norm(M, axis=0)[:, None], axis=0)      # (of what the component is made of)
+        vals = np.where(s > noise, s, 0.0) ** 2 / denom
+    else:
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            pc = PCA(M, standardize=False, demean=False, normalize=False, method='eig')
+        vals = np.asarray(pc.eigenvals, float) / denom
+        vecs = _sign_fix(np.asarray(pc.eigenvecs, float))
+        vals = np.where(vals > 1e-12 * abs(vals[0]), vals, 0.0)
+    return vals, vecs, center, scale, Z, C, uneven
 
 
 def bartlett_equal(vals, nobs):
@@ -1354,7 +1372,7 @@ def pca_fit(table, columns, rows=None, weight=None, freq=None, on='correlations'
     if n < 2:
         return {'error': 'fewer than two rows without missing values'}
     try:
-        vals, V, center, scale, Z, C = _pca_core(X, w, on)
+        vals, V, center, scale, Z, C, uneven = _pca_core(X, w, on)
     except ValueError as e:
         return {'error': str(e)}
     nobs = _nobs(f, freq)
@@ -1388,20 +1406,25 @@ def pca_fit(table, columns, rows=None, weight=None, freq=None, on='correlations'
                            'variance': (L * L).sum(0), 'scores': _mat(Fz @ T), 'kaiser': bool(kaiser)}
     scale_line = {'correlations': 'standardize=True', 'covariances': 'standardize=False, demean=True', 'unscaled': 'standardize=False, demean=False'}[on]
     divisor = {'correlations': 'n', 'covariances': '(n - 1)', 'unscaled': 'n'}[on]
-    out['code'] = '\n'.join([
-        _head(table, rows, where, table_name, ['from statsmodels.multivariate.pca import PCA']),
-        f'X = df[{_cols_expr(cols)}].dropna(); n = len(X)',
-        f'pc = PCA(X, {scale_line}, normalize=False, method="eig")',
-        f'eig = pc.eigenvals / {divisor}   # the eigenvalues as JMP scales them (statsmodels standardizes with the n divisor)',
-        'print(eig, 100 * eig / eig.sum())',
-        'print(pc.eigenvecs)   # eigenvectors (the sign of each is arbitrary)',
-    ] + (['print(pc.eigenvecs * np.sqrt(eig.to_numpy()))   # loadings: correlations of variables and components'] if on == 'correlations' else []))
+    imp = [_PCA_JACOBI if uneven else 'from statsmodels.multivariate.pca import PCA']
+    if uneven or weight or freq:
+        out['code'] = '\n'.join([_head(table, rows, where, table_name, imp), *_pca_lines(cols, weight, freq, on, uneven),
+                                 'print(eig, 100 * eig / eig.sum())', 'print(V)   # eigenvectors (the sign of each is arbitrary)', 'print(loadings)'])
+    else:
+        out['code'] = '\n'.join([
+            _head(table, rows, where, table_name, imp),
+            f'X = df[{_cols_expr(cols)}].dropna(); n = len(X)',
+            f'pc = PCA(X, {scale_line}, normalize=False, method="eig")',
+            f'eig = pc.eigenvals / {divisor}   # the eigenvalues as JMP scales them (statsmodels standardizes with the n divisor)',
+            'print(eig, 100 * eig / eig.sum())',
+            'print(pc.eigenvecs)   # eigenvectors (the sign of each is arbitrary)',
+        ] + (['print(pc.eigenvecs * np.sqrt(eig.to_numpy()))   # loadings: correlations of variables and components'] if on == 'correlations' else []))
     if plot is not None:
         a = min(int((plot or {}).get('x', 0) or 0), k - 1)
         b = min(max(int((plot or {}).get('y', 1) if (plot or {}).get('y') is not None else 1), 0), k - 1)
         rot = (rotation, out['rotation']['k'], gamma, kaiser) if 'rotation' in out else None
         out.update(_pca_codes(lambda imports: _plot_head(table, rows, where, table_name, imports), cols, weight, freq, on, a, b,
-                              bool((plot or {}).get('ellipse')), rot))
+                              bool((plot or {}).get('ellipse')), rot, uneven, imp))
     return out
 
 
@@ -1459,7 +1482,10 @@ def _weights_lines(cols, weight, freq, what='the rows with every column'):
     return [f'X = df[{_cols_expr(cols)}].dropna()   # {what}', 'w = np.ones(len(X))']
 
 
-def _pca_lines(cols, weight, freq, on):
+_PCA_JACOBI = 'from scipy.linalg.lapack import dgejsv'
+
+
+def _pca_lines(cols, weight, freq, on, uneven=False):
     """Lines that find the principal components as pca.fit does: eig (the
     eigenvalues), V (the eigenvectors), scores and loadings."""
     L = _weights_lines(cols, weight, freq) + ['X = X.to_numpy()']
@@ -1473,12 +1499,19 @@ def _pca_lines(cols, weight, freq, on):
               'denom = w.sum() - 1']
     else:
         L += ['Z = X   # unscaled: the cross products X′X/n', 'denom = w.sum()']
-    L += ['M = Z * np.sqrt(w)[:, None]',
-          'pc = PCA(M, standardize=False, demean=False, normalize=False, method="eig")',
-          'eig = np.asarray(pc.eigenvals) / denom   # the eigenvalues, as the report scales them',
-          'eig = np.where(eig > 1e-12 * max(1.0, abs(eig[0])), eig, 0.0)   # rounding noise as 0',
-          'V = np.asarray(pc.eigenvecs)',
-          'V = V * np.sign(V[np.abs(V).argmax(axis=0), np.arange(V.shape[1])])   # each eigenvector\'s largest entry positive, as the report makes it',
+    L.append('M = Z * np.sqrt(w)[:, None]')
+    if uneven:
+        L += ['tall = np.vstack([M, np.zeros((max(0, M.shape[1] - len(M)), M.shape[1]))])   # (LAPACK wants as many rows as columns)',
+              's, U, V, *_ = dgejsv(tall, joba=0)   # the columns differ too much in size for the eigenvalues of M\'M: a one-sided Jacobi decomposition of M keeps the digits of the small ones',
+              's, V = s[:min(M.shape)], V[:, :min(M.shape)]',
+              's[s <= 1e-12 * np.linalg.norm(V * np.linalg.norm(M, axis=0)[:, None], axis=0)] = 0   # rounding noise as 0',
+              'eig = s ** 2 / denom   # the eigenvalues, as the report scales them']
+    else:
+        L += ['pc = PCA(M, standardize=False, demean=False, normalize=False, method="eig")',
+              'eig = np.asarray(pc.eigenvals) / denom   # the eigenvalues, as the report scales them',
+              'eig = np.where(eig > 1e-12 * abs(eig[0]), eig, 0.0)   # rounding noise as 0',
+              'V = np.asarray(pc.eigenvecs)']
+    L += ['V = V * np.sign(V[np.abs(V).argmax(axis=0), np.arange(V.shape[1])])   # each eigenvector\'s largest entry positive, as the report makes it',
           'scores = Z @ V   # Prin1, Prin2, ...']
     if on == 'correlations':
         L.append('loadings = V * np.sqrt(eig)   # the correlations of the columns with the components')
@@ -1551,12 +1584,12 @@ def _loading_plot_lines(Lx, Ly, xname, yname, unit, w, h, title='Loading Plot', 
     return L
 
 
-def _pca_codes(head, cols, weight, freq, on, a, b, ellipse, rot):
+def _pca_codes(head, cols, weight, freq, on, a, b, ellipse, rot, uneven=False, imp=('from statsmodels.multivariate.pca import PCA',)):
     """The code of Principal Components' graphs: the eigenvalues as bars and
     the scree plot, the score plot (the Summary Plots' and the Score Plot's),
     the loading plots, the biplot and the rotated components' loading plot."""
-    imp = ['from statsmodels.multivariate.pca import PCA']
-    fit = _pca_lines(cols, weight, freq, on) + [f'names = {J(cols)}']
+    imp = list(imp)
+    fit = _pca_lines(cols, weight, freq, on, uneven) + [f'names = {J(cols)}']
     one = on == 'correlations'
     ref = [f'ax.axhline(1, color="{RED}", linewidth={_lw(1)}, linestyle=":")   # an eigenvalue of 1'] if one else []
     xs = 'np.arange(1, len(eig) + 1)'
@@ -1980,6 +2013,8 @@ def _disc_core(table, ycols, x, rows, weight, freq, method, lam, gam, priors, pr
     code_idx = np.array([present.index(v) for v in g], int)
     Yt, ct, wt = Y[tr], code_idx[tr], w[tr]
     sw = float(wt.sum())
+    if weight:
+        enough_weight(wt, T)
     means, covs, sws = [], [], []
     E = np.zeros((p, p))
     for t in range(T):
@@ -3633,8 +3668,9 @@ def kmeans_fit(table, columns, rows=None, k_min=3, k_max=None, standardize=True,
     sd = np.sqrt((w[:, None] * (X0 - mu) ** 2).sum(0) / (w.sum() - 1))
     sd = np.where(sd > 0, sd, 1.0)
     unit = None if standardize else units_of(table, cols)   # (in their own units a date counts in days)
-    at, by = (mu, sd) if standardize else (np.zeros(p), np.ones(p) if unit is None else unit)
-    X = (X0 - at) / by
+    at, by = mu, sd if standardize else np.ones(p) if unit is None else unit
+    X = (X0 - at) / by             # (from the means: the distances are the same, and those of numbers far from zero keep their digits)
+    space = lambda C: _mat(C if standardize else C + at / by)       # noqa: E731  (the centres where the clustering is: in the columns' own units from zero)
     rng = np.random.default_rng(int(seed))
     Tss = float((w[:, None] * (X - (w[:, None] * X).sum(0) / w.sum()) ** 2).sum())
     _, Sx = _wmean_cov(X, w)
@@ -3648,7 +3684,7 @@ def kmeans_fit(table, columns, rows=None, k_min=3, k_max=None, standardize=True,
             if s_k == 0:   # the starting centres, no rows assigned yet (JMP: no cluster assignments)
                 fits.append({'k': k, 'step': 0, 'labels': None, 'seeds': _mat(at + by * C0), 'converged': False, 'counts': None, 'means': None, 'sds': None,
                              'iterations': 0, 'criterion': None, 'wss': None, 'r2': None, 'er2': None, 'ccc': None, 'pseudo_f': None, 'distance': None,
-                             'centers_scaled': _mat(C0)})
+                             'centers_scaled': space(C0)})
                 continue
             lab, C, it, change, wss, conv = lloyd_steps(X, C0, w, s_k, max_iter)
         else:
@@ -3656,7 +3692,7 @@ def kmeans_fit(table, columns, rows=None, k_min=3, k_max=None, standardize=True,
             for _ in range(max(1, int(restarts))):
                 C0 = _kmeanspp(X, k, rng)
                 res = lloyd(X, C0, w, max_iter)
-                if best is None or res[4] < best[4] - 1e-12:
+                if best is None or res[4] < best[4] * (1 - 1e-12):
                     best = res
             lab, C, it, change, wss = best
             conv = None
@@ -3685,7 +3721,7 @@ def kmeans_fit(table, columns, rows=None, k_min=3, k_max=None, standardize=True,
         dist = ((X - C[lab]) ** 2).sum(1)   # the squared Euclidean distance to its cluster's centre, where the clustering is (JMP's Distance)
         fits.append({'k': k, 'labels': lab, 'counts': counts, 'means': _mat(means), 'sds': _mat(sds), 'iterations': it,
                      'criterion': change, 'wss': wss, 'r2': r2, 'er2': er2, 'ccc': cc, 'pseudo_f': psf, 'distance': dist,
-                     'centers_scaled': _mat(C), 'step': it if single else None, 'converged': conv})
+                     'centers_scaled': space(C), 'step': it if single else None, 'converged': conv})
     best = None
     vals = [(fi['ccc'], fi['k']) for fi in fits if fi['ccc'] is not None and np.isfinite(fi['ccc'])]
     if vals:
@@ -3814,7 +3850,7 @@ def _km_scale_line(standardize, unit):
     """The code's line that puts the columns where the clustering is."""
     if standardize:
         return 'X = (X0 - mu) / sd   # Columns Scaled Individually'
-    return f'X = X0{per_unit(unit) or ".copy()"}   # the columns in their own units{"" if unit is None else ", dates in days since 1970-01-01"}'
+    return f'X = {"X0 - mu" if unit is None else f"(X0 - mu){per_unit(unit)}"}   # the columns in their own units{"" if unit is None else ", dates in days"}, from their means'
 
 
 def _km_stats_code(head, cols, weight, freq, standardize, seed, restarts, max_iter, kmin, kmax, single=None, chart=False, unit=None):
@@ -3827,7 +3863,7 @@ def _km_stats_code(head, cols, weight, freq, standardize, seed, restarts, max_it
     if single is None:
         fit = [f'    for _ in range({restarts}):   # the best of {restarts} starts by the within sum of squares',
                f'        fit = lloyd(X, kmeans_pp(X, k, rng), w, {max_iter})',
-               '        if best is None or fit[2] < best[2] - 1e-12:',
+               '        if best is None or fit[2] < best[2] * (1 - 1e-12):',
                '            best = fit',
                '    lab, C, wss, steps, change = best',
                '    order = np.argsort(-np.array([w[lab == j].sum() for j in range(k)]), kind="stable")   # the clusters numbered by size',
@@ -3902,7 +3938,7 @@ def _km_fit_lines(cols, weight, freq, standardize, seed, restarts, max_iter, kmi
         return L
     fit = [f'    for _ in range({restarts}):   # the best of {restarts} starts by the within sum of squares',
            f'        fit = lloyd(X, kmeans_pp(X, q, rng), w, {max_iter})',
-           '        if best is None or fit[2] < best[2] - 1e-12:',
+           '        if best is None or fit[2] < best[2] * (1 - 1e-12):',
            '            best = fit']
     if kmin < k:
         L += [f'for q in range({kmin}, {k + 1}):   # the report fits {kmin} to {k} clusters in turn, from one stream of random numbers',
@@ -4010,6 +4046,7 @@ def _screen_pair(yv, xv, ycat, xcat, w):
     if not ycat:
         if np.ptp(yv) == 0:
             return r
+        yv = yv - yv.mean()                 # (the tests are of differences, which keep more digits near zero)
         s_rob = _robust_sd(yv)
         if xcat:
             lv = np.unique(xv)
@@ -4038,7 +4075,7 @@ def _screen_pair(yv, xv, ycat, xcat, w):
                 F = r2 * (n - 2) / (1 - r2) if r2 < 1 else float('inf')
                 ssm = r2 * float(((yv - yv.mean()) ** 2).sum())
             else:
-                res = sm.WLS(yv, sm.add_constant(xv), weights=w).fit()
+                res = sm.WLS(yv, sm.add_constant((xv - xv.mean()) / xv.std()), weights=w).fit()
                 F, p, r2, ssm = float(res.fvalue), float(res.f_pvalue), float(res.rsquared), float(res.ess)
             r.update(test='Regression F', stat=F, df=1, p=p, r2=r2, effect=math.sqrt(ssm) / s_rob if s_rob > 0 else None)
     else:
@@ -4061,7 +4098,7 @@ def _screen_pair(yv, xv, ycat, xcat, w):
         else:
             if np.ptp(xv) == 0:
                 return r
-            Xd = sm.add_constant(xv.astype(float))
+            Xd = sm.add_constant((xv - xv.mean()) / xv.std())       # (the test is the same in any unit, the search for the fit is not)
             try:
                 with warnings.catch_warnings():
                     warnings.simplefilter('ignore')
@@ -4162,6 +4199,7 @@ SCREEN_DEF = [
     '    if n < 3 or np.ptp(y) == 0 or np.ptp(x) == 0:',
     '        return None, None, None, None, None, None',
     '    if not ycat:',
+    '        y = y - y.mean()   # the tests are of differences, which keep more digits near zero',
     '        s = robust_sd(y)',
     '        if xcat:   # the Oneway ANOVA F',
     '            lv = np.unique(x)',
@@ -4178,7 +4216,7 @@ SCREEN_DEF = [
     '            p, r2 = lr.pvalue, lr.rvalue ** 2',
     '            F, ssm = (r2 * (n - 2) / (1 - r2) if r2 < 1 else np.inf), r2 * ((y - y.mean()) ** 2).sum()',
     '        else:',
-    '            fit = sm.WLS(y, sm.add_constant(x), weights=w).fit()',
+    '            fit = sm.WLS(y, sm.add_constant((x - x.mean()) / x.std()), weights=w).fit()',
     '            F, p, r2, ssm = fit.fvalue, fit.f_pvalue, fit.rsquared, fit.ess',
     '        return p, (np.sqrt(ssm) / s if s > 0 else None), r2, F, 1, "Regression F"',
     '    ylv = np.unique(y)',
@@ -4189,7 +4227,7 @@ SCREEN_DEF = [
     '        g2, p, dof, _ = stats.chi2_contingency(tab, correction=False, lambda_="log-likelihood")',
     '        chi = stats.chi2_contingency(tab, correction=False)[0]',
     '        return p, (np.sqrt(chi / dof) if dof > 0 else None), None, g2, dof, "ChiSquare (LR)"',
-    '    X = sm.add_constant(x.astype(float))   # the likelihood-ratio chi-square of the logistic fit',
+    '    X = sm.add_constant((x - x.mean()) / x.std())   # the likelihood-ratio chi-square of the logistic fit: the same in any unit of x, and the search for the fit goes well in this one',
     '    try:',
     '        with warnings.catch_warnings():',
     '            warnings.simplefilter("ignore")',

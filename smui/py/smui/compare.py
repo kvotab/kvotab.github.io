@@ -137,7 +137,7 @@ def _best(values, key):
     if not ok:
         return []
     b = max(v for _, v in ok) if key in HIGHER else min(v for _, v in ok)
-    return [k for k, v in ok if abs(v - b) <= 1e-12 * max(1.0, abs(b))]
+    return [k for k, v in ok if abs(v - b) <= 1e-12 * max(abs(q) for _, q in ok)]
 
 
 # ---------------------------------------------------------------------------

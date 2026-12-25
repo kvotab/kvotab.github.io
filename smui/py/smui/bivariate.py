@@ -39,11 +39,11 @@ import math
 
 import numpy as np
 import pandas as pd
-from scipy import stats
+from scipy import special, stats
 
 from . import data, models
 from .registry import api
-from .util import alike, code_head, col, density_unit, one_line, plain_spline, shown, smoothing_spline, source_of, unit_of
+from .util import alike, code_head, col, density_unit, digits_for, enough_weight, lowess_units, one_line, plain_spline, shown, smoothing_spline, source_of, unit_of
 from .util import table as rtable
 
 J = json.dumps
@@ -200,21 +200,33 @@ def _off(v, sds=1e4):
     return m if abs(m) > sds * float(np.std(v)) > 0 else 0.0
 
 
-def _x_code(expr, unit=1, off=0.0, factor=False):
+def _size(v):
+    """What a fit divides its regressor v by: a power of ten for one so large
+    or so small beside the column of ones that least squares may lose one of
+    the two, else 1."""
+    s = float(np.std(v))
+    return 1.0 if not s > 0 or 1e-5 < s < 1e5 else 10.0 ** round(math.log10(s))
+
+
+def _x_code(expr, unit=1, off=0.0, factor=False, size=1.0):
     """X as the fits take it, in the shown code: expr, in days for a date, and
-    from off (in that unit) where the fit takes it off; factor: to be
-    multiplied, so in parentheses where it needs them."""
+    from off (in that unit) where the fit takes it off, and by size where it
+    divides it; factor: to be multiplied, so in parentheses where it needs
+    them."""
     s = (expr if unit == 1 else f'{expr} / {unit}') + (f' - {off!r}' if off else '')
+    if size != 1:
+        return f'{f"({s})" if off else s} / {size:g}'
     return f'({s})' if factor and off else s
 
 
-def _at_zero(off, p=2):
-    """The matrix that puts the intercept of a fit on X - off, with p
-    parameters (Intercept, slope, ...), back at X = 0; None without off."""
-    if not off:
+def _at_zero(off, p=2, size=1.0):
+    """The matrix that puts the parameters (Intercept, slope, ...; p of them)
+    of a fit on (X - off) / size back at X = 0 and per unit of X; None
+    without off and size."""
+    if not off and size == 1:
         return None
     T = np.eye(p)
-    T[0, 1] = -off
+    T[0, 1], T[1, 1] = -off / size, 1 / size
     return T
 
 
@@ -583,73 +595,23 @@ def bonett_se(d, v1, v2, n1, n2, r=None):
     return math.sqrt(d * d * (v1 * v1 + v2 * v2 + 2 * r * r * v1 * v2) / (8 * df * s2 * s2) + vd / (df * s2))
 
 
-def _peaked_integral(f, a, b, peak, width):
-    """∫ f over (a, b) (either may be infinite) for a positive f with most of
-    its mass within a few widths of peak: quad on pieces cut there."""
-    from scipy.integrate import quad
-    cuts = sorted({min(max(peak + k * width, a), b) for k in (-60, -20, -6, -2, 0, 2, 6, 20, 60)} | {a, b})
-    # f falls away from the peak: its value at the interval's point nearest
-    # the peak, times the width, bounds the integral's scale, and an absolute
-    # tolerance from it keeps about 1e-12 of the whole without chasing the
-    # relative accuracy of pieces that add nothing
-    near = min(max(peak, a), b)
-    top = f(near) if math.isfinite(near) else 0.0
-    eps = 1e-13 * top * width if top > 0 else 0.0
-    total = 0.0
-    for lo, hi in zip(cuts[:-1], cuts[1:]):
-        if hi > lo:
-            v, _ = quad(f, lo, hi, limit=200, epsabs=eps, epsrel=1e-11)
-            total += v
-    return total
-
-
-def jzs(t, n, df, r=JZS_R):
-    """Rouder et al.'s (2009, eq. 1) JZS t test: δ ~ Cauchy(0, r) as δ | g ~
-    N(0, g r²), g ~ inverse gamma(½, ½), Jeffreys' prior on σ. n is the
-    sample size (one sample, paired) or n₁n₂/(n₁ + n₂), df the t's degrees
-    of freedom. Returns log BF10 and the posterior probabilities P(δ > 0 | t)
-    and P(δ < 0 | t) under the alternative, for the one-sided Bayes factors
-    BF±0 = 2·BF10·P(δ ≷ 0 | t) (Morey and Wagenmakers 2014). Given g, σ
-    integrates out in closed form: P(δ > 0 | t, g) is the central t cdf (df
-    + 1 DF) at t·√(c(df + 1)/(df + t²(1 − c))), c = n g r²/(1 + n g r²); so
-    all three are integrals over g of Rouder's integrand, taken on log g
-    and scaled by its largest value."""
-    from scipy.integrate import quad
-    from scipy.optimize import minimize_scalar
-    t = float(t)
-    t2 = t * t
-    lnr = math.log(n * r * r)
-
-    def l1a(u):   # log(1 + n g r²) at g = e^u, without overflow
-        la = lnr + u
-        return la + math.log1p(math.exp(-la)) if la > 0 else math.log1p(math.exp(la))
-
-    def L(u):   # log of the integrand at g = e^u, times dg/du
-        if u < -700:
-            return -math.inf
-        lg = l1a(u)
-        return (-0.5 * lg - (df + 1) / 2 * math.log1p(t2 / df * math.exp(-lg))
-                - 0.5 * math.log(2 * math.pi) - 0.5 * u - 0.5 * math.exp(-u))
-
-    def q(u):
-        inv = math.exp(-l1a(u))          # 1/(1 + n g r²)
-        return t * math.sqrt((1 - inv) * (df + 1) / (df + t2 * inv))
-    grid = np.arange(-20.0, 60.0, 0.5)
-    vals = [L(u) for u in grid]
-    i = int(np.argmax(vals))
-    m = minimize_scalar(lambda u: -L(u), bounds=(grid[max(i - 1, 0)], grid[min(i + 1, len(grid) - 1)]), method='bounded', options={'xatol': 1e-10})
-    top = float(m.x) if -m.fun >= vals[i] else float(grid[i])
-    Lmax = L(top)
-
-    def integral(h):   # ∫ exp(L − Lmax) h du, split at the top; the integrand is at most 1 and about as wide
-        f = lambda u: math.exp(L(u) - Lmax) * h(u)
-        return (quad(f, -np.inf, top, limit=200, epsabs=1e-15, epsrel=1e-11)[0]
-                + quad(f, top, np.inf, limit=200, epsabs=1e-15, epsrel=1e-11)[0])
-    whole = integral(lambda u: 1.0)
-    pos = integral(lambda u: float(stats.t.cdf(q(u), df + 1)))
-    neg = integral(lambda u: float(stats.t.sf(q(u), df + 1)))
-    log_bf = Lmax + math.log(whole) + (df + 1) / 2 * math.log1p(t2 / df)
-    return log_bf, pos / whole, neg / whole
+def jzs(t, n, df, r):
+    """The logarithms of the Bayes factors of a t statistic against δ = 0 (Rouder
+    et al. 2009, eq. 1) for δ ~ Cauchy(0, r), for δ > 0 and for δ < 0 alone (that
+    half of the prior, doubled). n is the sample size, n₁n₂/(n₁ + n₂) of two
+    samples, df the t's degrees of freedom. δ | g ~ N(0, g r²) with g ~ inverse
+    gamma(½, ½): a sum over u = log g. The part of the likelihood with δ on the
+    other side than t is an incomplete beta function, far out by its integral."""
+    a, u = (df + 1) / 2, np.arange(-8, 60 + 2 * np.log1p(abs(t) / (r * np.sqrt(n))), 0.05)
+    k = n * r ** 2 * np.exp(u)
+    x = (df + t ** 2 / (1 + k)) / (df + t ** 2)
+    w = np.log(0.05) - (u + np.exp(-u) + np.log(2 * np.pi * (1 + k))) / 2
+    both = special.logsumexp(w - a * np.log(x))
+    far, (v, q) = -a * np.log(x) > 30, special.roots_laguerre(40)
+    tail = (q * (1 - x[:, None] * np.exp(-v / a)) ** -0.5).sum(axis=1) / (a * special.beta(a, 0.5))
+    against = special.logsumexp(w + np.where(far, np.log(tail), np.log(special.betainc(a, 0.5, np.where(far, 1, x))) - a * np.log(x)))
+    along = both + np.log(2 - np.exp(against - both))
+    return np.array([both, along, against] if t > 0 else [both, against, along])
 
 
 def _bf_row(label, log_bf10):
@@ -664,53 +626,32 @@ def _bf_row(label, log_bf10):
 def jzs_rows(t, n, df, r, labels):
     """The Bayes Factor table of a t statistic: two-sided, then δ > 0, δ < 0
     (labels in that order)."""
-    lb, pp, pn = jzs(t, n, df, r)
-    lpos = lb + math.log(2 * pp) if pp > 0 else -math.inf
-    lneg = lb + math.log(2 * pn) if pn > 0 else -math.inf
-    return [_bf_row(labels[0], lb), _bf_row(labels[1], lpos), _bf_row(labels[2], lneg)]
+    return [_bf_row(label, lb) for label, lb in zip(labels, jzs(t, n, df, r))]
 
 
-JZS_CODE = '''def jzs(t, n, df, r):   # Rouder et al. (2009): BF10 of a t statistic for δ ~ Cauchy(0, r), and P(δ > 0 | t)
-    w = lambda g: (1 + n*g*r**2)**-0.5 * (1 + t**2/((1 + n*g*r**2)*df))**(-(df + 1)/2) * (2*np.pi)**-0.5 * g**-1.5 * np.exp(-1/(2*g))
-    q = lambda g: t * np.sqrt(n*g*r**2/(1 + n*g*r**2) * (df + 1)/(df + t**2/(1 + n*g*r**2)))   # P(δ > 0 | t, g) is the t cdf (df + 1 DF) at q
-    I = integrate.quad(w, 0, np.inf, limit=200)[0]
-    return I / (1 + t**2/df)**(-(df + 1)/2), integrate.quad(lambda g: w(g) * stats.t.cdf(q(g), df + 1), 0, np.inf, limit=200)[0] / I'''
+def jzs_code(df, r, what):
+    """The lines under a shown t and n: the function, and the three factors."""
+    return [source_of(jzs), f'lb = jzs(t, n, {df}, {r!r}); print(np.exp(lb), lb / np.log(10))   # BF10: {what}; and their log₁₀. BF01 = 1/BF10']
 
 
-def pearson_log_bf(r, n, kappa=1.0):
-    """Ly, Verhagen and Wagenmakers' (2016) Bayes factors for a Pearson
-    correlation r of n pairs, a stretched beta(1/κ, 1/κ) prior on ρ over
-    (−1, 1) (κ = 1: uniform): the exact likelihood of ρ given r (Hotelling's
-    form of the density of r, relative to ρ = 0) integrated against the
-    prior over (−1, 1), (0, 1) and (−1, 0) (the one-sided priors doubled).
-    Returns log BF10, log BF+0, log BF−0. The integrals are taken on
-    z = atanh ρ, where the likelihood is about normal, scaled by its top."""
-    from scipy.special import betaln, hyp2f1
-    r = float(r)
-    c = n - 0.5
-    base = math.log(hyp2f1(0.5, 0.5, c, 0.5))
-    lprior0 = (1 - 2 / kappa) * math.log(2) - betaln(1 / kappa, 1 / kappa)
+def pearson_bf(r, n, kappa):
+    """The logarithms of the Bayes factors of a correlation r of n pairs against
+    ρ = 0 (Ly, Verhagen and Wagenmakers 2016), for ρ of a beta(1/κ, 1/κ)
+    distribution stretched to (-1, 1), for ρ > 0 and for ρ < 0 alone (that half
+    of the prior, doubled): the exact likelihood of ρ given r (Hotelling's form
+    of the density of r), a sum over u = log|atanh ρ| on each side."""
+    h = min(0.05, 0.4 / (np.arctanh(abs(r)) * np.sqrt(n + 2 / kappa) + 1))      # (a likelihood about 1/√n wide in atanh ρ)
+    u = np.arange(-45, 3.5, h)
+    z = np.exp(u)
+    log_1_rho2 = np.log(4) - 2 * z - 2 * np.log1p(np.exp(-2 * z))
+    prior = (1 - 2 / kappa) * np.log(2) - special.betaln(1 / kappa, 1 / kappa)
 
-    def logf(z):   # log of likelihood × prior × dρ/dz at ρ = tanh z
-        rho = math.tanh(z)
-        lone = math.log(4) - 2 * abs(z) - 2 * math.log1p(math.exp(-2 * abs(z)))   # log(1 − ρ²), exact for any z
-        return ((n - 1) / 2 * lone - (n - 1.5) * math.log1p(-rho * r) + math.log(hyp2f1(0.5, 0.5, c, (1 + rho * r) / 2)) - base
-                + lprior0 + (1 / kappa - 1) * lone + lone)
-    z0 = math.atanh(max(-0.999999, min(0.999999, r)))
-    w = 1 / math.sqrt(max(n - 3, 1))
-    zs = np.concatenate([z0 + w * np.linspace(-12, 12, 241), np.linspace(-15, 15, 301)])
-    top = max(logf(float(z)) for z in zs)
-    f = lambda z: math.exp(logf(z) - top)
-    pos = _peaked_integral(f, 0.0, np.inf, z0, w)
-    neg = _peaked_integral(f, -np.inf, 0.0, z0, w)
-    lt = lambda v: top + math.log(v) if v > 0 else -math.inf
-    return lt(pos + neg), lt(2 * pos), lt(2 * neg)
-
-
-PEARSON_CODE = '''def bf_rho(r, n, kappa, lo=-1, hi=1):   # Ly et al. (2016): the exact likelihood of ρ given r against a stretched beta prior
-    lik = lambda p: (1 - p*p)**((n - 1)/2) * (1 - p*r)**(1.5 - n) * special.hyp2f1(0.5, 0.5, n - 0.5, (1 + p*r)/2) / special.hyp2f1(0.5, 0.5, n - 0.5, 0.5)
-    prior = lambda p: 2**(1 - 2/kappa) * (1 - p*p)**(1/kappa - 1) / special.beta(1/kappa, 1/kappa)
-    return integrate.quad(lambda p: lik(p) * prior(p), lo, hi, points=[r] if lo < r < hi else None, limit=200)[0] * (2 if hi - lo < 2 else 1)'''
+    def side(sign):
+        p = sign * r * np.tanh(z)
+        ratio = special.hyp2f1(0.5, 0.5, n - 0.5, (1 + p) / 2) / special.hyp2f1(0.5, 0.5, n - 0.5, 0.5)
+        return prior + np.log(h) + special.logsumexp(u + ((n - 1) / 2 + 1 / kappa) * log_1_rho2 - (n - 1.5) * np.log1p(-p) + np.log(ratio))
+    above, below = side(1), side(-1)
+    return np.array([np.logaddexp(above, below), np.log(2) + above, np.log(2) + below])
 
 
 def _es_table(rows, alpha):
@@ -733,6 +674,7 @@ def bivariate(table, y, x, rows=None, weight=None, freq=None, alpha=0.05, where=
     xy = _xy(table, y, x, rows, weight, freq)
     if xy.n < 2:
         return {'error': 'fewer than two rows with both values', 'n': xy.n}
+    enough_weight(xy.wf)
     d = DescrStatsW(np.column_stack([xy.x, xy.y]), weights=xy.wf, ddof=1)
     cov = np.asarray(d.cov)
     sd = np.sqrt(np.diag(cov))
@@ -773,16 +715,15 @@ def bivariate_bf(table, y, x, kappa=1.0, rows=None, weight=None, freq=None, alph
     r = float(stats.pearsonr(xv, yv).statistic)
     if abs(r) >= 1 - 1e-12:
         return {'error': 'the points lie on a line (r = ±1): the Bayes factor is infinite'}
-    l2, lp, ln = pearson_log_bf(r, n, kappa)
-    rows_out = [_bf_row('ρ ≠ 0', l2), _bf_row('ρ > 0', lp), _bf_row('ρ < 0', ln)]
+    rows_out = [_bf_row(label, lb) for label, lb in zip(('ρ ≠ 0', 'ρ > 0', 'ρ < 0'), pearson_bf(r, n, kappa))]
     out = {'table': _bf_table(rows_out), 'r': r, 'n': n, 'kappa': kappa, 'notes': ['Weight is not used by the Bayes factor; Freq is.'] if weight else []}
-    c = _head(table_name, where, ['from scipy import stats, integrate, special'], table=table, rows=rows)
+    c = _head(table_name, where, ['from scipy import special, stats'], table=table, rows=rows)
     c.append(f'd = df[[{", ".join(J(v) for v in (x, y, freq) if v)}]].dropna()')
     if freq:
         c.append(_repeat_code(freq))
     c.append(f'r, n = stats.pearsonr(d[{J(x)}], d[{J(y)}]).statistic, len(d)')
-    c.append(PEARSON_CODE)
-    c.append(f'print(bf_rho(r, n, {kappa!r}), bf_rho(r, n, {kappa!r}, 0, 1), bf_rho(r, n, {kappa!r}, -1, 0))   # BF10: ρ ≠ 0, ρ > 0, ρ < 0; BF01 = 1/BF10')
+    c.append(source_of(pearson_bf))
+    c.append(f'lb = pearson_bf(r, n, {kappa!r}); print(np.exp(lb), lb / np.log(10))   # BF10: ρ ≠ 0, ρ > 0, ρ < 0; and their log₁₀. BF01 = 1/BF10')
     out['code'] = '\n'.join(c)
     return out
 
@@ -845,7 +786,7 @@ def fit_poly(table, y, x, degree=1, rows=None, weight=None, freq=None, alpha=0.0
         c.append(f'mod = smf.wls({J(formula)}, d, weights={we})')
     else:
         c.append(f'mod = smf.ols({J(formula)}, d)')
-    own = models.sized_code(res.model.exog)
+    own = models.sized_code(res.model.exog, y=res.model.endog)
     c += own
     if freq:
         c.append(f'mod.df_resid = d[{J(freq)}].sum() - {degree + 1}   # Freq counts rows; statsmodels counts rows once')
@@ -1031,7 +972,7 @@ def fit_special(table, y, x, ytr='none', xtr='none', degree=1, intercept=None, s
     off = mx if _off(xt) and intercept is None and slope is None else 0.0
     cols = [xt - off] + [(xt - mx) ** k for k in range(2, degree + 1)]
     at = shown(table, x) if xtr == 'none' else None
-    names = [xlab] + [f'({xlab}-{at(mx * unit) if at else f"{mx:.6g}"})^{k}' for k in range(2, degree + 1)]
+    names = [xlab] + [f'({xlab}-{at(mx * unit) if at else f"{mx:.{digits_for(mx, np.ptp(xt)) or 6}g}"})^{k}' for k in range(2, degree + 1)]
     notes = []
     if dropped:
         notes.append(f'{dropped} rows outside the domain of the transformations are left out.')
@@ -1132,13 +1073,13 @@ def fit_special(table, y, x, ytr='none', xtr='none', degree=1, intercept=None, s
     c.append(f'd = df[[{J(x)}, {J(y)}{", " + J(weight) if weight else ""}{", " + J(freq) if freq else ""}]].dropna()')
     c.append(f'yt = {_TR_CODE[ytr].format("d[" + J(y) + "]")}; xt = {_TR_CODE[xtr].format(_x_text("d[" + J(x) + "]", unit))}')
     we = _wexpr(weight, freq)
-    own = models.sized_code(res.model.exog) if res is not None and not fixed else []
+    own = models.sized_code(res.model.exog, y=res.model.endog) if res is not None and not fixed else []
     if intercept is not None and slope is None:
         c.append(f'res = sm.{"WLS" if we else "OLS"}(yt - {intercept!r}, xt{", weights=" + we if we else ""}).fit()   # the intercept held at {intercept!r}')
     elif slope is not None and intercept is None:
         c.append(f'res = sm.{"WLS" if we else "OLS"}(yt - {slope!r} * xt, np.ones(len(d)){", weights=" + we if we else ""}).fit()   # the slope held at {slope!r}')
     elif intercept is None:
-        powers = ''.join(f', (xt - {mx:.10g})**{k}' for k in range(2, degree + 1))
+        powers = ''.join(f', (xt - {mx!r})**{k}' for k in range(2, degree + 1))
         c.append(f'X = sm.add_constant(np.column_stack([xt{f" - {off!r}" if off else ""}{powers}]))' + (OFF_NOTE if off else ''))
         if own:
             c += [f'mod = sm.{"WLS" if we else "OLS"}(yt, X{", weights=" + we if we else ""})', *own, 'res = mod.fit()']
@@ -1228,6 +1169,7 @@ def fit_spline(table, y, x, lam=None, standardize=False, rows=None, weight=None,
     unit = xy.unit
     mx, sx = 0.0, float(unit)
     if standardize:
+        enough_weight(xy.wf)
         mx = float(np.average(xy.x, weights=xy.wf))
         sx = float(np.sqrt(np.sum(xy.wf * (xy.x - mx) ** 2) / (np.sum(xy.wf) - 1)))
         if not sx > 0:
@@ -1297,7 +1239,9 @@ def fit_lowess(table, y, x, frac=2 / 3, it=0, rows=None, weight=None, freq=None,
     it = int(max(0, min(6, int(it))))
     rng_x = float(xv.max() - xv.min())
     delta = 0.005 * rng_x if n > 3000 else 0.0
-    fitted = lowess(yv, xv, frac=frac, it=it, delta=delta, return_sorted=False)
+    own = lowess_units(xv, yv)
+    x0, y0, size = own or (0.0, 0.0, 1.0)
+    fitted = y0 + lowess(yv - y0, (xv - x0) / size, frac=frac, it=it, delta=delta / size, return_sorted=False)
     sse = float(np.sum((yv - fitted) ** 2))
     sst = float(np.sum((yv - yv.mean()) ** 2))
     order = np.argsort(xv, kind='stable')
@@ -1312,22 +1256,29 @@ def fit_lowess(table, y, x, frac=2 / 3, it=0, rows=None, weight=None, freq=None,
         out['row_values'] = {'rows': xy.rows, 'predicted': pr, 'residual': xy.y - pr}
         ia, xa, ya = _all_x(table, y, x, where)
         # a row of the fit keeps its own value; another row takes the smoother between the X values of the fit (none outside them)
-        own = pd.Series(pr, index=xy.rows)
+        of_row = pd.Series(pr, index=xy.rows)
         pa = np.where((xa >= ux[0]) & (xa <= ux[-1]), np.interp(xa, ux, fu), np.nan)
-        pa = np.where(np.isin(ia, xy.rows), own.reindex(ia).to_numpy(), pa)
+        pa = np.where(np.isin(ia, xy.rows), of_row.reindex(ia).to_numpy(), pa)
         out['all_rows'] = {'rows': ia, 'predicted': pa, 'residual': ya - pa}
     c = _head(table_name, where, ['from statsmodels.nonparametric.smoothers_lowess import lowess'], table=table, rows=rows)
     c.append(f'd = df[[{J(x)}, {J(y)}{", " + J(freq) if freq else ""}]].dropna()')
     if freq:
         c.append(f'd = d.loc[d.index.repeat(d[{J(freq)}].astype(int))]   # Freq: each row counted that many times')
-    c.append(f'fit = lowess(d[{J(y)}], d[{J(x)}], frac={frac!r}, it={it}, delta={delta!r})   # sorted (x, fitted) pairs')
+    if own:
+        c += [f'x0, y0, size = d[{J(x)}].min(), d[{J(y)}].mean(), np.ptp(d[{J(x)}])   # in units of their own: the smoother loses digits of columns this small, or this far from zero',
+              f'fit = lowess(d[{J(y)}] - y0, (d[{J(x)}] - x0) / size, frac={frac!r}, it={it}, delta={delta!r} / size) * [size, 1] + [x0, y0]   # sorted (x, fitted) pairs']
+    else:
+        c.append(f'fit = lowess(d[{J(y)}], d[{J(x)}], frac={frac!r}, it={it}, delta={delta!r})   # sorted (x, fitted) pairs')
     c.append('print(fit[:5])')
     out['code'] = '\n'.join(c)
     p = [f'r = s.loc[s.index.repeat(s[{J(freq)}].round().astype(int))]   # Freq: each row counted that many times' if freq else 'r = s',
          f'delta = 0.005 * (r[{J(x)}].max() - r[{J(x)}].min()) if len(r) > 3000 else 0.0',
-         f'fit = lowess(r[{J(y)}], r[{J(x)}], frac={frac!r}, it={it}, delta=delta)   # the (x, fitted) pairs, sorted by x',
+         *([f'x0, y0, size = r[{J(x)}].min(), r[{J(y)}].mean(), np.ptp(r[{J(x)}])   # in units of their own: the smoother loses digits of columns this small, or this far from zero',
+            f'fit = lowess(r[{J(y)}] - y0, (r[{J(x)}] - x0) / size, frac={frac!r}, it={it}, delta=delta / size) * [size, 1] + [x0, y0]   # the (x, fitted) pairs, sorted by x'] if own else
+           [f'fit = lowess(r[{J(y)}], r[{J(x)}], frac={frac!r}, it={it}, delta=delta)   # the (x, fitted) pairs, sorted by x']),
          'gx, fy = fit[:, 0], fit[:, 1]']
-    pred = [f'fitted = lowess(r[{J(y)}], r[{J(x)}], frac={frac!r}, it={it}, delta=delta, return_sorted=False)',
+    pred = [f'fitted = y0 + lowess(r[{J(y)}] - y0, (r[{J(x)}] - x0) / size, frac={frac!r}, it={it}, delta=delta / size, return_sorted=False)' if own else
+            f'fitted = lowess(r[{J(y)}], r[{J(x)}], frac={frac!r}, it={it}, delta=delta, return_sorted=False)',
             'pred = pd.Series(fitted, index=r.index).groupby(level=0).first().reindex(s.index).to_numpy()   # a row\'s first copy']
     out['plot'] = {'imports': ['from statsmodels.nonparametric.smoothers_lowess import lowess'], 'fit': p, 'pred': pred}
     return out
@@ -1390,11 +1341,12 @@ def fit_robust(table, y, x, method='huber', rows=None, weight=None, freq=None, a
     norm = sm.robust.norms.TukeyBiweight() if method == 'bisquare' else sm.robust.norms.HuberT()
     unit = xy.unit
     off = _off(xv / unit)
-    T = _at_zero(off)
-    X = sm.add_constant(xv / unit - off, has_constant='add')
+    size = _size(xv / unit - off)
+    T = _at_zero(off, size=size)
+    X = sm.add_constant((xv / unit - off) / size, has_constant='add')
     res = sm.RLM(yv, X, M=norm).fit(**ROBUST_FIT)
     b = np.asarray(res.params, float) if T is None else T @ np.asarray(res.params, float)
-    line = lambda v: res.params[0] + res.params[1] * (v / unit - off)
+    line = lambda v: res.params[0] + res.params[1] * ((v / unit - off) / size)
     g = np.array([float(xv.min()), float(xv.max())])
     out = {'kind': 'robust', 'method': method, 'n': float(len(yv)), 'estimates': _estimates(res, ['Intercept', x], alpha, stat='z', T=T),
            'terms': [{'term': 'Intercept', 'estimate': float(b[0])}, {'term': x, 'estimate': float(b[1])}],
@@ -1409,8 +1361,9 @@ def fit_robust(table, y, x, method='huber', rows=None, weight=None, freq=None, a
         out['formula'] = _fit_formula_parts(table, where, _line_formula(b[0], b[1], x, unit))
     c = _head(table_name, where, table=table, rows=rows)
     c.append(f'd = df[[{J(x)}, {J(y)}]].dropna()')
-    xc = lambda s, factor=False: _x_code(s, unit, off, factor)
-    c.append(f'res = sm.RLM(d[{J(y)}], sm.add_constant({xc("d[" + J(x) + "]")}), M=sm.robust.norms.{"TukeyBiweight" if method == "bisquare" else "HuberT"}()).fit({ROBUST_CODE})' + (OFF_NOTE if off else ''))
+    xc = lambda s, factor=False: _x_code(s, unit, off, factor, size)
+    c.append(f'res = sm.RLM(d[{J(y)}], sm.add_constant({xc("d[" + J(x) + "]")}), M=sm.robust.norms.{"TukeyBiweight" if method == "bisquare" else "HuberT"}()).fit({ROBUST_CODE})' + (OFF_NOTE if off else '')
+             + (f'   # X in units of {size:g}: the report has the slope per unit of X, slope / {size:g}' if size != 1 else ''))
     c.append('print(res.summary())')
     out['code'] = '\n'.join(c)
     p = [f'r = s.loc[s.index.repeat(s[{J(freq)}].round().astype(int))]   # Freq: each row counted that many times' if freq else 'r = s',
@@ -1520,6 +1473,7 @@ def density_ellipse(table, y, x, levels=(0.95,), rows=None, weight=None, freq=No
     xy = _xy(table, y, x, rows, weight, freq)
     if xy.n < 3:
         return {'error': 'too few rows'}
+    enough_weight(xy.wf)
     d = DescrStatsW(np.column_stack([xy.x, xy.y]), weights=xy.wf, ddof=1)
     mean = np.asarray(d.mean, float)
     cov = np.asarray(d.cov, float)
@@ -1655,15 +1609,17 @@ def fit_quantile(table, y, x, tau=0.5, rows=None, weight=None, freq=None, alpha=
         c.append(f'res = smf.quantreg({J(_q(y) + " ~ " + _q(x))}, d).fit(q={tau!r}); print(res.summary())')
     else:
         c += ['from statsmodels.regression.quantile_regression import QuantReg', 'from types import SimpleNamespace',
-              f'y, X = d[{J(y)}], sm.add_constant({xc("d[[" + J(x) + "]]")})', *models.quantile_code(''),
+              f'y, X = d[{J(y)}], sm.add_constant({xc("d[[" + J(x) + "]]")})', *models.quantile_code('', own),
               f'res = quantile_fit({tau!r}); print(pd.DataFrame({{"Estimate": res.params, "Std Error": res.bse}}))']
     out['code'] = '\n'.join(c)
     p = [f'r = s.loc[s.index.repeat(s[{J(freq)}].round().astype(int))]   # Freq: each row counted that many times' if freq else 'r = s']
     if own is None:
         p.append(f'a, b = sm.QuantReg(r[{J(y)}].to_numpy(), sm.add_constant(r[{J(x)}].to_numpy())).fit(q={tau!r}).params   # the {tau:g} quantile of {y} given {x}')
     else:
+        far = own[2] != 0
         p += [f'xm, xs, ys = r[{J(x)}].mean(), r[{J(x)}].std(ddof=0), r[{J(y)}].std(ddof=0) / 100   # units of their own, for x far from zero or a response of such a size',
-              f'a, b = sm.QuantReg(r[{J(y)}].to_numpy() / ys, sm.add_constant((r[{J(x)}].to_numpy() - xm) / xs)).fit(q={tau!r}).params * ys   # the {tau:g} quantile of {y} given {x}']
+              f'a, b = sm.QuantReg({f"(r[{J(y)}].to_numpy() - r[{J(y)}].mean())" if far else f"r[{J(y)}].to_numpy()"} / ys, sm.add_constant((r[{J(x)}].to_numpy() - xm) / xs)).fit(q={tau!r}).params * ys'
+              + (f' + np.array([r[{J(y)}].mean(), 0])' if far else '') + f'   # the {tau:g} quantile of {y} given {x}']
     at = (lambda s: s) if own is None else (lambda s: f'({s} - xm) / xs')
     p.append(f'gx = np.array([r[{J(x)}].min(), r[{J(x)}].max()]); fy = a + b * {at("gx")}')
     out['plot'] = {'imports': [], 'fit': p, 'pred': [f'pred = a + b * {at("s[" + J(x) + "].to_numpy()")}']}
@@ -2208,13 +2164,12 @@ def oneway_bf(table, y, x, r=JZS_R, rows=None, weight=None, freq=None, alpha=0.0
     rows_out = jzs_rows(t, ne, df, r, ['δ ≠ 0', f'δ > 0 ({lv[1]} higher)', f'δ < 0 ({lv[1]} lower)'])
     out = {'table': _bf_table(rows_out), 't': t, 'df': df, 'n1': n1, 'n2': n2, 'n_eff': ne, 'r': r, 'levels': G.levels,
            'notes': ['Weight is not used here, as in the t tests; Freq is.'] if weight else []}
-    c = _ow_code(G, table_name, where, ['from scipy import stats, integrate'])
+    c = _ow_code(G, table_name, where, ['from scipy import special, stats'])
     if freq:
         c.append(_repeat_code(freq))
     c.append(f'a, b = [g[{J(y)}].to_numpy() for _, g in d.groupby({J(x)}, observed=True)]')
     c.append('t, n1, n2 = stats.ttest_ind(b, a).statistic, len(a), len(b); n, df_ = n1*n2/(n1 + n2), n1 + n2 - 2   # the pooled t, second level minus first')
-    c.append(JZS_CODE)
-    c.append(f'bf, p = jzs(t, n, df_, {r!r}); print(bf, 2*bf*p, 2*bf*(1 - p))   # BF10: δ ≠ 0, δ > 0, δ < 0; BF01 = 1/BF10')
+    c += jzs_code('df_', r, 'δ ≠ 0, δ > 0, δ < 0')
     out['code'] = '\n'.join(c)
     return out
 
@@ -3826,8 +3781,8 @@ def logistic_inverse(table, y, x, probs=(0.5,), rows=None, weight=None, freq=Non
     back = lambda v: _x_code(f'({fit["centre"]!r} + {fit["scale"]!r} * {v})' if fit['own'] else v) + ('' if fit['unit'] == 1 else f' * {fit["unit"]}')
     c += [f'(a, b), V, z = res.params, np.asarray(res.cov_params()), stats.norm.ppf({1 - alpha / 2!r})   # log odds = a + b x',
           f'for p in {[float(p) for p in probs]!r}:',
-          '    L = np.log(p / (1 - p)); A, B, C = b ** 2 - z ** 2 * V[1, 1], 2 * ((a - L) * b - z ** 2 * V[0, 1]), (a - L) ** 2 - z ** 2 * V[0, 0]',
-          '    lim = np.sort(np.roots([A, B, C])) if A > 0 and B * B >= 4 * A * C else np.array([np.nan, np.nan])   # Fieller: (a + b x - L)^2 = z^2 (V00 + 2 x V01 + x^2 V11)',
+          '    L = np.log(p / (1 - p)); A, B, D = b ** 2 - z ** 2 * V[1, 1], 2 * ((a - L) * b - z ** 2 * V[0, 1]), (a - L) ** 2 - z ** 2 * V[0, 0]',
+          '    lim = np.sort(np.roots([A, B, D])) if A > 0 and B * B >= 4 * A * D else np.array([np.nan, np.nan])   # Fieller: (a + b x - L)^2 = z^2 (V00 + 2 x V01 + x^2 V11)',
           f'    print(p, {back("(L - a) / b")}, {back("lim")})']
     return {'rows': out, 'alpha': alpha, 'target': fit['target'], 'levels': fit['levels'], 'code': '\n'.join(c)}
 
@@ -4646,11 +4601,10 @@ def matched_bayes(table, y1, y2, r=JZS_R, rows=None, alpha=0.05, where=None, tab
     t = float(d.mean()) / (sd / math.sqrt(n))
     rows_out = jzs_rows(t, n, n - 1, r, ['δ ≠ 0', f'δ > 0 ({y2} higher)', f'δ < 0 ({y2} lower)'])
     out = {'table': _bf_table(rows_out), 't': t, 'n': n, 'df': n - 1, 'r': r}
-    c = _head(table_name, where, ['from scipy import stats, integrate'], table=table, rows=rows)
+    c = _head(table_name, where, ['from scipy import special, stats'], table=table, rows=rows)
     c.append(f'd = df[[{J(y1)}, {J(y2)}]].dropna(); dif = d[{J(y2)}] - d[{J(y1)}]; n = len(dif)')
     c.append('t = stats.ttest_1samp(dif, 0).statistic   # the paired t')
-    c.append(JZS_CODE)
-    c.append(f'bf, p = jzs(t, n, n - 1, {r!r}); print(bf, 2*bf*p, 2*bf*(1 - p))   # BF10: δ ≠ 0, δ > 0, δ < 0; BF01 = 1/BF10')
+    c += jzs_code('n - 1', r, 'δ ≠ 0, δ > 0, δ < 0')
     out['code'] = '\n'.join(c)
     return out
 

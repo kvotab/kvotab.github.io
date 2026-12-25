@@ -530,7 +530,7 @@ def regional_split(table, y, x, rows=None, log_y=False, split='mean', value=None
         if log_y and not float(value) > 0:
             return {'error': 'with Log Output the threshold is in the output\'s units and has to be above zero'}
         t = math.log(float(value)) if log_y else float(value)
-        how = f'{float(value):.6g}'
+        how = f'{float(value):.15g}'
         line = f'threshold = {"np.log(" if log_y else ""}{float(value)!r}{")" if log_y else ""}   # the threshold given'
     elif split == 'quantile':
         p = float(value) if value is not None else float('nan')

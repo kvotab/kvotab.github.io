@@ -94,7 +94,10 @@
   const frac = (v, P) => { const f = (v % P) / P; return f < 0 ? f + 1 : f; };
   /* An angle, a fraction of the circle, as a point at radius r. */
   const xy = (f, r, compass) => (compass ? [r * Math.sin(TAU * f), r * Math.cos(TAU * f)] : [r * Math.cos(TAU * f), r * Math.sin(TAU * f)]);
-  const unitText = (S, v) => (v == null ? '.' : S.pos.like ? fmtAs(v, S.pos.like) : S.units === 'degrees' ? `${fmt(v)}°` : S.units === 'radians' ? `${fmt(v)} rad` : fmt(v));
+  const unitText = (S, v, col = null) => {
+    const n = (x) => fmtAs(x, col && SM.util.digitsOf(col));       // (col: the column whose value this is, as it stands there)
+    return v == null ? '.' : S.pos.like ? fmtAs(v, S.pos.like) : S.units === 'degrees' ? `${n(v)}°` : S.units === 'radians' ? `${n(v)} rad` : n(v);
+  };
 
   /* The labels around the circle: [fraction, text]. */
   function ticks(S) {
@@ -211,7 +214,7 @@
     traces.push({ type: 'scatter', mode: 'lines', x: tx, y: ty, line: { color: c.muted, width: 1 }, hoverinfo: 'skip', showlegend: false });
     const type = n > 4000 ? 'scattergl' : 'scatter';
     const size = n > 3000 ? 3 : n > 600 ? 4 : 6;
-    const hover = (k) => `row ${A.rows[k] + 1}: ${S.dated ? SM.grid.cellText(col, col.values[A.rows[k]]) : unitText(S, A.vals[k])}`;
+    const hover = (k) => `row ${A.rows[k] + 1}: ${S.dated ? SM.grid.cellText(col, col.values[A.rows[k]]) : unitText(S, A.vals[k], col)}`;
     if (grp) {
       grp.levels.forEach((lv, g) => {
         const ks = A.rows.map((_, k) => k).filter((k) => grp.code[k] === g);

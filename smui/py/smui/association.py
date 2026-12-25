@@ -57,7 +57,7 @@ def label(v):
         f = float(v)
         if math.isnan(f):
             return None
-        return str(int(f)) if f.is_integer() else f'{f:.6g}'
+        return str(int(f)) if f.is_integer() else f'{f:.15g}'
     s = str(v)
     return s if s != '' else None
 

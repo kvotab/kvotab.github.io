@@ -246,7 +246,7 @@
   const unitsOf = (pn, col) => (['p', 'np', 'c', 'u'].includes(pn.key) || pn.units === 'sigma' ? null : col);
   // Whether they are lengths of time where the column has dates: ranges, standard deviations and sums of deviations.
   const isApart = (pn) => ['r', 's', 'mr', 'cusum'].includes(pn.key);
-  const likeFor = (pn, col) => (isApart(pn) ? apart : like)(unitsOf(pn, col)).like;
+  const likeFor = (pn, col) => SM.report.formOf((isApart(pn) ? apart : like)(unitsOf(pn, col)));
   const sayFor = (pn, col, v, opts) => (isApart(pn) ? asApart : asIn)(unitsOf(pn, col), v, opts);
   // A table whose rows are of one chart or the other: these columns in the units of the row's own, the one that chartOf(row) gives.
   const inChart = (table, col, chartOf, ...keys) => ({ ...table, columns: table.columns.map((c) => (keys.includes(c.key) ? { ...c, like: (row) => { const pn = chartOf(row); return pn ? likeFor(pn, col) : null; } } : c)) });
@@ -351,7 +351,7 @@
       if (o.center) { const a = last(pn.cl); if (a != null) labs.push([pn.key === 'cusum' ? 'Target' : 'Avg', a, c.center]); }
       for (const [name, v, color] of labs) {
         const text = `${name}=${sayFor(pn, col, v, { sig: 5 })}`;
-        layout.margin.r = Math.max(layout.margin.r, 8 + 5.5 * text.length);   // (a date with its time is wider than a number)
+        layout.margin.r = Math.max(layout.margin.r, 8 + 6 * text.length);   // (a date with its time is wider than a number)
         annotations.push({ xref: 'paper', x: 1.004, xanchor: 'left', yref, y: v, text, showarrow: false, font: { size: 10, color } });
       }
       const [lo, hi] = span(inRange, 0.1);
@@ -921,7 +921,7 @@
       const ob = ctx.outline('Capability Summary Report', { key: 'summary' });
       const idx = (r, name) => { const a = (r.within || []).concat(r.overall || []).find((x) => x.index === name); return a ? a.estimate : null; };
       const rows = res.columns.map((r, i) => (r.error ? { process: cols[i].name, note: r.error } : {
-        process: cols[i].name, like: like(cols[i]).like, long: apart(cols[i]).like, lsl: r.lsl, target: r.target, usl: r.usl, mean: r.mean, sd: r.sd_overall, sdw: r.sd_within, stab: r.stability,
+        process: cols[i].name, like: SM.report.formOf(like(cols[i])), long: apart(cols[i]).like, lsl: r.lsl, target: r.target, usl: r.usl, mean: r.mean, sd: r.sd_overall, sdw: r.sd_within, stab: r.stability,
         ppk: idx(r, 'Ppk'), cpk: idx(r, 'Cpk'), pp: idx(r, 'Pp'), cp: idx(r, 'Cp'),
         out: r.expected_overall ? (ppm ? 1e6 * r.expected_overall.total : 100 * r.expected_overall.total) : null, dist: r.dist && r.dist !== 'normal' ? r.fit.label : 'Normal',
       }));

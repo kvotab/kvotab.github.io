@@ -65,7 +65,7 @@
   'use strict';
   const SM = root.SM || (root.SM = {});
   const { el, fmt } = SM.util;
-  const { withCode, apart, axesIn } = SM.report;
+  const { withCode, apart, axesIn, smaller } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const SETS = ['Training', 'Validation', 'Test'];
   const CV = 'Crossvalidation';
@@ -797,7 +797,7 @@
       const title2 = `Fitted probabilities ${set}${multi ? ` ${labelOfModel(m)}` : ''}`;
       return plotWithCode(ctx, traces, {
         showlegend: false, margin: { l: 64, r: 10, t: 26, b: 40 }, title: { text: multi ? T(labelOfModel(m)) : set, font: { size: 11.5 } },
-        xaxis: { title: { text: `Prob[${T(levels[lv])}]` }, range: [0, 1] }, yaxis: { title: { text: 'Actual' }, tickvals: [0, 1], ticktext: levels.map(T), range: [-0.6, 1.6], zeroline: false },
+        xaxis: { title: { text: `Prob[${T(levels[lv])}]`, ...smaller(`Prob[${levels[lv]}]`, (multi ? 280 : 340) - Math.max(64, 6 * Math.max(...levels.map((s) => s.length)) + 30)) }, range: [0, 1] }, yaxis: { title: { text: 'Actual' }, tickvals: [0, 1], ticktext: levels.map(T), range: [-0.6, 1.6], zeroline: false },
         shapes: [{ type: 'line', x0: cut, x1: cut, yref: 'paper', y0: 0, y1: 1, line: { color: SM.util.themeColors().dark ? '#ff7a6b' : PY.fit, width: 1.8, dash: 'dash' } }],
       }, { width: multi ? 280 : 340, height: multi ? 220 : 250, title: title2, config: { edits: { shapePosition: true } },
         onDraw: (gd) => gd.on('plotly_relayout', (ev) => { if (!ev) return; const x = ev['shapes[0].x0'] ?? ev['shapes[0].x1']; if (x != null) setCut(Math.round(Number(x) * 10000) / 10000); }) },

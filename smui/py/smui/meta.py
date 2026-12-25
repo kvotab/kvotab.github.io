@@ -46,7 +46,7 @@ from statsmodels.stats.meta_analysis import combine_effects, effectsize_2proport
 
 from . import data
 from .registry import api
-from .util import PX, code_head, is_date, level_fn, level_lines, shown, stat_code
+from .util import PX, code_head, is_date, level_fn, level_label, level_lines, shown, stat_code
 
 # key: (the effect as computed, the scale it is shown on, plural, log scale)
 MEASURES = {
@@ -100,8 +100,7 @@ def _text(v):
     if isinstance(v, (float, np.floating)):
         if not np.isfinite(v):
             return None
-        v = float(v)
-        return str(int(v)) if v.is_integer() else f'{v:.6g}'
+        return level_label(v)
     return str(v)
 
 
@@ -907,8 +906,8 @@ def regression(table, inputs, covariates=None, rows=None, method='dl', alpha=0.0
             out['qm'] = {'stat': float(wt.statistic), 'df': p - 1, 'p': float(wt.pvalue), 'test': 'ChiSquare'}
     # the bubble plots: each continuous covariate, the others at their means (or first level)
     curves = []
-    V = use.cov_params()
-    crit = stats.t.isf(alpha / 2, k - p) if hksj else stats.norm.isf(alpha / 2)
+    Ri = np.linalg.inv(np.linalg.qr(Xa * np.sqrt(w)[:, None], mode='r'))   # the covariance is Ri Ri' (times the scale): read so, a covariate far from zero keeps its digits
+    crit = stats.t.isf(alpha / 2, k - p) * math.sqrt(use.scale) if hksj else stats.norm.isf(alpha / 2)
     for cname in covariates:
         a = d.alias[cname]
         if a in d.categorical:
@@ -918,7 +917,7 @@ def regression(table, inputs, covariates=None, rows=None, method='dl', alpha=0.0
         fr = d.frame_for({cname: grid})
         Xn = np.asarray(patsy.build_design_matrices([X0.design_info], fr)[0])
         yhat = Xn @ use.params
-        sehat = np.sqrt(np.einsum('ij,jk,ik->i', Xn, V, Xn))
+        sehat = np.linalg.norm(Xn @ Ri, axis=1)
         curves.append({'covariate': cname, 'x': xv.tolist(), 'grid': grid.tolist(), 'fit': yhat.tolist(),
                        'lower': (yhat - crit * sehat).tolist(), 'upper': (yhat + crit * sehat).tolist()})
     out['curves'] = curves
@@ -950,7 +949,7 @@ def _mreg_fit_lines(S, X, method, hksj):
     else:
         c += [f'score = lambda t2: (P(t2) @ {y}) @ (P(t2) @ {y}) - np.trace(P(t2))   # REML score',
               'tau2 = 0.0 if score(0) <= 0 else optimize.brentq(score, 0, 100 * (eff.var() + var.max()), xtol=1e-14 * var.min())']
-    own = models.sized_code(X)
+    own = models.sized_code(X, y=S.eff)
     c += ['mod = sm.WLS(eff, X, weights=1 / (var + tau2))', *own] if own else []
     c.append(f'fit = {"mod" if own else "sm.WLS(eff, X, weights=1 / (var + tau2))"}.fit({"" if hksj else "cov_type=" + json.dumps("fixed scale")})'
              + ('   # the scale estimated: Knapp-Hartung' if hksj else '   # the scale fixed at 1: z tests'))
@@ -1067,7 +1066,7 @@ def _shown_lines(table, inputs, group=False, value_col=None):
     c = ['', *level_lines(table, names)] if names else []
     if 'shown' in fn.values():
         c += ['def shown(v):   # a value as the page writes it: whole numbers without ".0"',
-              '    return (str(int(v)) if v.is_integer() else f"{v:.6g}") if isinstance(v, float) else str(v)']
+              '    return (str(int(v)) if v.is_integer() else f"{v:.{10 if abs(v) < 1e9 else 15}g}") if isinstance(v, float) else str(v)']
     if lab:
         c.append(f'labels = [f"Row {{i + 1}}" if pd.isna(v) else {fn[lab]}(v) for i, v in d[{J(lab)}].items()]   # the studies\' names')
     else:
@@ -1456,7 +1455,8 @@ def _bubble_code(table, S, inputs, covariates, method, alpha, hksj, table_name, 
           f'new = pd.DataFrame({{{J(name)}: grid' + ''.join(', ' + o for o in others) + '})' + ('   # the other covariates at their means, or first levels' if others else ''),
           'Xn = np.asarray(patsy.build_design_matrices([Xd.design_info], new)[0])',
           'fitted = Xn @ fit.params',
-          'band = crit * np.sqrt(np.einsum("ij,jk,ik->i", Xn, fit.cov_params(), Xn))   # the confidence band\'s half width',
+          'Ri = np.linalg.inv(np.linalg.qr(X / np.sqrt(var + tau2)[:, None], mode="r"))   # (X\'WX)^-1 is Ri Ri\'',
+          f'band = crit * {"np.sqrt(fit.scale) * " if hksj else ""}np.linalg.norm(Xn @ Ri, axis=1)   # the confidence band\'s half width',
           'w = 1 / (var + tau2); w = w / w.sum()   # the studies\' weights',
           'size = np.maximum(6, 34 * np.sqrt(w / w.max()))   # the bubbles\' diameters in pixels: their areas proportional to the weights',
           _tx_line(ratio)]

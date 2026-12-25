@@ -107,10 +107,13 @@ def _clean_factors(factors):
 
 
 def _decode(f, coded):
-    """Coded values (-1..+1, or level indices for categorical) to settings."""
+    """Coded values (-1..+1, or level indices for categorical) to settings,
+    without the rounding of the arithmetic in their last digits."""
     if f['kind'] == 'continuous':
         mid, half = (f['low'] + f['high']) / 2, (f['high'] - f['low']) / 2
-        return [float(round(mid + half * c, 12)) for c in coded]
+        far = max(abs(f['low']), abs(f['high']))
+        places = max(12, min(12 - math.floor(math.log10(2 * half)), 15 - math.ceil(math.log10(far))))   # more for a factor of small numbers
+        return [float(round(mid + half * c, places)) for c in coded]
     return [f['levels'][int(c)] for c in coded]
 
 

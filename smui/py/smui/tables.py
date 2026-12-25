@@ -1177,21 +1177,23 @@ def impute(table, columns, method='mean', rows=None, seed=1, n_iter=10, shrink=N
                 '    if np.sqrt(np.sum((Z[miss] - old) ** 2)) <= 1e-8 * np.sqrt(np.sum(Z ** 2)):', '        break',
                 'X_imputed = Z * sd + mu', 'print(X_imputed)']
     elif method == 'mice':
-        from statsmodels.imputation.mice import MICEData
+        from .mi import mice_class, own_draws, own_draws_code
         safe = [f'v{j}' for j in range(len(columns))]
         unit = np.array([float(unit_of(table, c)) for c in columns])      # (dates in days: in milliseconds the models lose their digits)
         df = pd.DataFrame(X / unit, columns=safe)
         np.random.seed(int(seed) % (2 ** 32))
-        imp = MICEData(df)
+        imp = mice_class()(df)
+        imp.own = own_draws(df)
         imp.update_all(int(n_iter))
         Y = np.where(miss, np.where(unit == 1, imp.data[safe].to_numpy(float), np.round(imp.data[safe].to_numpy(float) * unit)), X)
         info.update({'iterations': int(n_iter), 'seed': int(seed)})
         dated = [f'v{j}' for j in range(len(columns)) if unit[j] != 1]
         said = one_line(', '.join(c for c in columns if is_date(table, c)))
+        own = own_draws_code(df)
         code = [code_head(table_name, ['from statsmodels.imputation.mice import MICEData']),
                 f'cols = {json.dumps(columns)}', 'd = df[cols].set_axis([f"v{j}" for j in range(len(cols))], axis=1)   # names patsy can read',
                 *([f'd[{json.dumps(dated)}] /= {DAY}   # dates in days since 1970-01-01: {said}'] if dated else []),
-                f'np.random.seed({int(seed)})', 'imp = MICEData(d)', f'imp.update_all({int(n_iter)})',
+                *own, f'np.random.seed({int(seed)})', f'imp = {"OwnData" if own else "MICEData"}(d)', f'imp.update_all({int(n_iter)})',
                 *([f'imp.data[{json.dumps(dated)}] = (imp.data[{json.dumps(dated)}] * {DAY}).round()   # in milliseconds again'] if dated else []), 'print(imp.data)']
     else:
         raise ValueError(f'no imputation method {method!r}')

@@ -48,6 +48,7 @@ fit that the report sets beside the pooled one.
 import json
 import math
 import time
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -57,9 +58,9 @@ from scipy import stats
 from statsmodels.genmod.generalized_linear_model import GLMResults, GLMResultsWrapper
 
 from . import data, models
-from .mediation import _family, _family_code, _g, _level, _num   # (as Mediation has them: levels as the page shows them, the GLM families)
+from .mediation import _family, _family_code, _level, _num   # (as Mediation has them: levels as the page shows them, the GLM families)
 from .registry import api
-from .util import bin_lines, code_head, col, density_unit, one_line, pt as _pt, rows_sig, shown, stat_code, unit_of
+from .util import bin_lines, code_head, col, column_digits, density_unit, in_units, one_line, pt as _pt, rows_sig, stat_code, unit_of
 from .util import table as rtable
 
 J = json.dumps
@@ -185,7 +186,7 @@ def _analysis(response, effects, kind, d, info):
             else:
                 mu = means[n]
                 expr = f'({a} - {mu!r})' if k == 1 else f'({a} - {mu!r}) ** {k}'
-                parts.append([(expr, '*'.join([f'({n}-{(shown(info["table"], n) or _g)(mu * info["unit"][n])})'] * k))])
+                parts.append([(expr, '*'.join([f'({n}-{in_units(info["table"], n)(mu * info["unit"][n])})'] * k))])
         combos = [[]]
         for p in parts:
             combos = [cmb + [x] for cmb in combos for x in p]
@@ -200,7 +201,7 @@ def _analysis(response, effects, kind, d, info):
     columns = list(dict.fromkeys([response] + [n for e in effects for n in e]))
     return {'formula': f'{y} ~ {rhs}', 'labels': labels, 'order': order, 'means': means, 'kind': kind,
             'columns': columns, 'aliases': [info['alias'][c] for c in columns],
-            'uneven': models.uneven(patsy.dmatrix(rhs, d)) is not None}
+            'uneven': models.uneven(patsy.dmatrix(rhs, d), d[y].dropna().to_numpy(float) if kind == 'ols' else None) is not None}
 
 
 class _OLS(sm.OLS):
@@ -301,17 +302,61 @@ def _pooled_mean():
     return PooledMean
 
 
-def _mice_classes():
+def mice_class():
     from statsmodels.imputation.mice import MICEData
 
     class TracedMICEData(MICEData):
         """MICEData that cycles one at a time, so that its history callback
-        sees every cycle; the draws are MICEData's own."""
+        sees every cycle; the draws are MICEData's own, but for the columns in
+        `own` (own_draws)."""
+        own = ()
 
         def update_all(self, n_iter=1):
-            for _ in range(n_iter):
-                super().update_all(1)
+            with warnings.catch_warnings():   # numpy holds the covariance it draws from to one tolerance, whatever the size of its entries: the draws are right
+                warnings.filterwarnings('ignore', message='covariance is not symmetric')
+                for _ in range(n_iter):
+                    super().update_all(1)
+
+        def _perturb_gaussian(self, vname):
+            if vname not in self.own:
+                return super()._perturb_gaussian(vname)
+            y, X, _init, _fit = self.get_fitting_data(vname)
+            T = models.own_basis(X)
+            r = sm.OLS(np.asarray(y, dtype=float), np.asarray(X, dtype=float) @ T).fit()
+            self.models[vname], self.results[vname] = sm.OLS(y, X), r
+            self.params[vname] = T @ (r.params + math.sqrt(r.scale / len(X)) * np.random.standard_normal(len(T)))
     return TracedMICEData
+
+
+def own_draws(d):
+    """The columns whose regressions on the others MICEData cannot make: its
+    least squares leave out what is under 1e-15 of the largest singular
+    value, a part of a predictor in the trillions or of one far from zero
+    beside its spread (a time in seconds since 1970), and the values drawn
+    are then those of a regression without it. These are fitted, and their
+    coefficients drawn, in units of the design's own."""
+    full = d.fillna(d.mean())
+    X = {a: np.column_stack([np.ones(len(d)), full.drop(columns=a).to_numpy(float)]) for a in d.columns if d[a].isna().any()}
+    return [a for a, x in X.items() if np.linalg.cond(x) > 1e14 and models.own_units(x, 1, 1) is not None]
+
+
+def own_draws_code(d):
+    """The draws for those columns in the shown code: the class OwnData, or
+    nothing where MICEData does."""
+    own = own_draws(d)
+    if not own:
+        return []
+    return ['# the regressions on columns this far from zero, or this different in size: MICEData\'s least squares would leave out a part of them; they are',
+            '# fitted, and their coefficients drawn, in units of the design\'s own, orthogonal columns of mean square 1',
+            'class OwnData(MICEData):',
+            '    def _perturb_gaussian(self, vname):',
+            *([f'        if vname not in {own!r}:', '            return super()._perturb_gaussian(vname)'] if len(own) < d.isna().any().sum() else []),
+            '        y, X, _init, _fit = self.get_fitting_data(vname)',
+            '        size = np.abs(np.asarray(X)).max(axis=0); R = np.linalg.qr(np.asarray(X) / size, mode="r")',
+            '        T = np.linalg.inv(R * np.sign(np.diag(R))[:, None]) / size[:, None] * np.sqrt(len(X))',
+            '        r = sm.OLS(np.asarray(y), np.asarray(X) @ T).fit()',
+            '        self.models[vname], self.results[vname] = sm.OLS(y, X), r',
+            '        self.params[vname] = T @ (r.params + np.sqrt(r.scale / len(X)) * np.random.standard_normal(len(T)))', '', '']
 
 
 def _bayes_classes():
@@ -525,11 +570,12 @@ def _run(d, info, used, miss_cols, A, method, m, burnin, skip, seed):
     out = {}
     if method == 'mice':
         from statsmodels.imputation.mice import MICE
-        Traced = _mice_classes()
+        Traced = mice_class()
         dd = d.reset_index(drop=True)
         trace = _Trace(miss_cols, miss, burnin, skip, m, back=lambda c, v: _own(info, c, v))
         np.random.seed(seed)
         imp = Traced(dd, history_callback=lambda x: trace(lambda c: x.data[info['alias'][c]].to_numpy()))
+        imp.own = own_draws(d)
         for a, f in _imputation_formulas(used, info, dd).items():
             imp.set_imputer(a, formula=f)
         if A:
@@ -652,8 +698,10 @@ def _prep_lines(table, table_name, rows, used, info, d, method, seed, extra_impo
     if info['dropped']:
         lines.append('d = d.dropna(how="all")   # rows with no value in any column')
     if method == 'mice':
+        own = own_draws_code(d)
+        lines += own
         lines.append(f'np.random.seed({seed})   # statsmodels draws from numpy\'s global generator')
-        lines.append('imp = MICEData(d.reset_index(drop=True))')
+        lines.append(f'imp = {"OwnData" if own else "MICEData"}(d.reset_index(drop=True))')
         for a, f in _imputation_formulas(used, info, d.reset_index(drop=True)).items():
             lines.append(f'imp.set_imputer({J(a)}, formula={J(f)})   # a categorical predictor as C()')
         return lines
@@ -813,7 +861,7 @@ def _levels_code(head, info, used, d, column, method, m, burnin, skip, plot):
 def _trace_code(head, info, used, d, column, method, m, burnin, skip):
     cat = info['cat'][column]
     say_code, say = ([], None) if cat else stat_code(info['table'], column)
-    said = f'"observed mean " + {say("om")}' if say else 'f"observed mean {om:.4g}"'
+    said = f'"observed mean " + {say("om")}' if say else f'f"observed mean {{om:.{(0 if cat else column_digits(info["table"], column)) or 4}g}}"'
     c = head + _cycle_lines(info, used, d, column, method, m, burnin, skip, True)
     c += [*say_code, 'x = np.arange(1, len(means) + 1)',
           'takes = burnin + step * np.arange(1, m + 1)   # the cycles whose values became the imputations',

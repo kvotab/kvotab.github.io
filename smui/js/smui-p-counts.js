@@ -144,7 +144,7 @@
     try { r = await ctx.call('counts.compare', { ...base, which: keys, alpha: ctx.alpha }); } catch (e) { ob.add(ctx.error(e)); return; }
     if (r.error) { ob.add(ctx.warn(r.error)); return; }
     for (const f of r.failed) ob.add(ctx.warn(`${f.label} is left out: ${f.error}`));
-    const rows = r.models.map((m) => ({ ...m, label: `${m.label}${m.converged ? '' : ' (did not converge)'}${m.boundary ? ' (α at 0)' : ''}` }));
+    const rows = r.models.map((m) => ({ ...m, label: `${m.label}${m.converged ? '' : ' (did not converge)'}${m.boundary ? ` (α at ${m.boundary === 'top' ? 'its upper end' : '0'})` : ''}` }));
     ob.add(scroll(ctx.rt({ columns: [
       { key: 'label', label: 'Model', fmt: 'text' }, { key: 'k', label: 'k', fmt: 'int' }, { key: 'm2ll', label: '−2LogLikelihood' }, { key: 'aic', label: 'AIC' },
       { key: 'aicc', label: 'AICc' }, { key: 'weight', label: 'AICc Weight', digits: 4 }, { key: 'bic', label: 'BIC' },
@@ -323,7 +323,8 @@
       hnb: 'P(Y > 0) = 1 − exp(−exp(z′γ)) (the zero hurdle, statsmodels\' censored Poisson), and above zero an NB2 (Var = λ + αλ² before truncation) truncated at zero.' }[key];
     notes.push(v);
     if (ZERO[key] === 'zi') notes.push('JMP Pro\'s Generalized Regression has a single, constant Zero Inflation probability; here the inflation part has effects of its own (with Intercept only its π = 1/(1 + e^−Intercept) is JMP\'s).');
-    notes.push('Nominal factors are effect coded as in JMP (the last level is minus the sum of the others). Confidence limits are Wald limits, from the inverse Hessian (statsmodels\' cov_params); JMP\'s Generalized Linear Model gives profile-likelihood limits by default.');
+    notes.push('Nominal factors are effect coded as in JMP (the last level is minus the sum of the others). Confidence limits are Wald limits, from the second derivatives of the log-likelihood; JMP\'s Generalized Linear Model gives profile-likelihood limits by default.');
+    if (key === 'zip') notes.push('The standard errors are larger than those of statsmodels 0.14, whose second derivatives of this model leave out the ones by a coefficient of each part.');
     if (f.estimates.alpha && ['nb2', 'nb1', 'zinb', 'hnb'].includes(key)) notes.push('α = 0 lies on the boundary of the negative binomial: its test is the likelihood ratio test in Model Comparison, not a z test.');
     notes.push(perDay(ctx, e.zero));
     for (const n of notes.filter(Boolean)) ob.add(ctx.note(n));
@@ -602,7 +603,7 @@
       sections: [{ choices: [['Poisson', 'variance = mean'], ['Negative Binomial (NB2)', 'Var = μ + αμ²: a gamma mixture of Poissons; α is JMP\'s dispersion σ'], ['Negative Binomial (NB1)', 'Var = μ(1 + α)'],
         ['Generalized Poisson', 'Var = μ(1 + α)²; α < 0 for underdispersion'], ['Zero-inflated', 'a structural zero with probability π (a logit model of its own), otherwise the count distribution'],
         ['Hurdle', 'whether Y is above zero (complementary log-log, statsmodels\' censored Poisson), then the positive counts by the distribution truncated at zero']] },
-      { heading: 'Estimates', text: 'By part: the count part (log scale), the zero part (logit for inflation, complementary log-log for the hurdle) and α. Rate Ratios exponentiate them; Effect Tests test each effect by Wald χ², or by refitting without it.' }],
+      { heading: 'Estimates', text: 'By part: the count part (log scale), the zero part (logit for inflation, complementary log-log for the hurdle) and α. Rate Ratios exponentiate them; Effect Tests test each effect by Wald χ², or by refitting without it. Where a level has zeros only its estimate runs to minus infinity: Wald\'s test does not see such a level, the refit does.' }],
       more: MORE,
     },
     'p:counts:compare': {

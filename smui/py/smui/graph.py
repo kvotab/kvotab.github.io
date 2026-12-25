@@ -41,8 +41,8 @@ from scipy.signal import fftconvolve
 
 from . import data
 from .registry import api
-from .util import (_SPANS, CLOCK_AXIS_CODE, CLOCK_CODE, DATE_AXIS_CODE, DAY, DAY_CODE, PX, SPAN_AXIS_CODE, WHEN_CODE, area as _area, bin_lines, code_head, is_date, is_time, level_fn, level_lines, level_text,
-                   one_line, plain_spline, pt as _lw, show_date, shown, smoothing_spline, source_of, span_unit, step_text, when_call)
+from .util import (_SPANS, CLOCK_AXIS_CODE, CLOCK_CODE, DATE_AXIS_CODE, DAY, DAY_CODE, PX, SPAN_AXIS_CODE, WHEN_CODE, area as _area, bin_lines, code_head, column_digits, equation_digits, is_date, is_time, level_fn, level_lines, level_text,
+                   lowess_units, one_line, plain_spline, pt as _lw, show_date, shown, smoothing_spline, source_of, span_unit, step_text, when_call)
 
 # JMP's quantiles are the (n+1)p-th order statistics: numpy's 'weibull'.
 QUANTILES = [0.0, 0.005, 0.025, 0.10, 0.25, 0.50, 0.75, 0.90, 0.975, 0.995, 1.0]
@@ -249,13 +249,17 @@ def _lowess(xs, ys, ws, frac, it, n_grid):
     if len(np.unique(xs)) < 3:
         return {'error': 'the local kernel smoother needs at least 3 distinct X values'}
     delta = 0.01 * float(np.ptp(xs)) if len(xs) > 1000 else 0.0
-    res = lowess(ys, xs, frac=frac, it=it, delta=delta, return_sorted=True)
+    own = lowess_units(xs, ys)
+    x0, y0, size = own or (0.0, 0.0, 1.0)
+    res = lowess(ys - y0, (xs - x0) / size, frac=frac, it=it, delta=delta / size, return_sorted=True)
+    if own:
+        res = np.column_stack([np.sort(xs), y0 + res[:, 1]])
     ux, first = np.unique(res[:, 0], return_index=True)
     fy = res[first, 1]
     if len(ux) > 4 * n_grid:
         keep = np.unique(np.linspace(0, len(ux) - 1, 4 * n_grid).round().astype(int))
         ux, fy = ux[keep], fy[keep]
-    return {'x': ux, 'y': fy, 'n': float(len(xs)), 'delta': delta}
+    return {'x': ux, 'y': fy, 'n': float(len(xs)), 'delta': delta, **({'plain': False} if own else {})}
 
 
 @api('graph.smoother')
@@ -265,7 +269,7 @@ def smoother(table, x, y, rows=None, codes=None, k=None, method='spline', lam=0.
     smoothing spline on standardized X (JMP's; lambda 0.05 by default), with
     an optional bootstrap Confidence of Fit; 'lowess': statsmodels' lowess
     with span frac and it robustifying iterations (JMP's Local Kernel).
-    plain: scipy's own spline draws the same curves."""
+    plain: the library's own call draws the same curves."""
     xv, yv, f, c, k = _pairs(table, x, y, rows, codes, k, freq)
     curves = []
     for idx in _split(c, k):
@@ -924,7 +928,7 @@ def hdr(table, y=None, rows=None, layout='wide', id=None, x=None, xmode='names',
     base = {'layout': C['layout'], 'x': C['x'], 'rows': C['rows'], 'n': n, 'p': p, 'notes': list(C['notes'])}
     if n < 5:
         return {**base, 'error': f'{n} complete curve{"" if n == 1 else "s"}: an HDR boxplot needs five or more'}
-    vary = Y.std(axis=0) > 1e-12 * max(1.0, float(np.abs(Y).max()))
+    vary = Y.std(axis=0) > 1e-14 * float(np.abs(Y).max())
     if vary.sum() < 2:
         return {**base, 'error': 'the curves differ at fewer than two points'}
     thr = float(threshold)
@@ -1144,6 +1148,10 @@ def _dated(table, *names):
     return bool(names) and all(is_date(table, n) for n in names)
 
 
+# The statistics of a column that are no place among its values (SM.report.asIn is for one that is): text_of.
+_NO_PLACE = ('n', 'pct', 'var', 'sd', 'se', 'range', 'slope', 'intercept', 'sum')
+
+
 def _kind(table, name, stat=None):
     """What a statistic of a column is: 'time', 'date', or 'span', a length of
     time between dates; None for a number, such as a count, a variance or a
@@ -1307,17 +1315,17 @@ _HELPERS = {
         '        off[idx] *= (room / widest if widest > room else 1.0) / level_px',
         '    return off'],
     'fmt': [
-        'def fmt(v, sig=7):',
-        '    """A number as the page writes it (as JMP does): up to sig significant digits, no trailing zeros, − for minus."""',
+        'def fmt(v, sig=7, far=False):',
+        '    """A number as the page writes it (as JMP does): up to sig significant digits (far: in exponent form too), no trailing zeros, − for minus."""',
         '    if v is None or np.isnan(v):',
         '        return "."',
         '    if np.isinf(v):',
         '        return "∞" if v > 0 else "−∞"',
         '    if float(v).is_integer() and abs(v) < 1e15:',
         '        s = str(int(v))',
-        '    elif abs(v) >= 1e9 or abs(v) < 1e-4:',
-        '        m, e = f"{v:.{min(sig, 5) - 1}e}".split("e")',
-        '        s = f"{m}e{int(e)}"',
+        '    elif abs(v) >= 10.0 ** max(9, sig) or abs(v) < 1e-4:',
+        '        m, e = f"{v:.{(sig if far else min(sig, 5)) - 1}e}".split("e")',
+        '        s = f"{m.rstrip(\'0\').rstrip(\'.\') if far else m}e{int(e)}"',
         '    else:',
         '        s = np.format_float_positional(float(f"{v:.{sig}g}"), trim="-")',
         '    return "−" + s[1:] if s.startswith("-") else s'],
@@ -1693,7 +1701,9 @@ class _GB:
         """The Python of the text of a value, a statistic of a column: a time
         as a time (rounded, a digit finer than the column shows its times), a
         date as a date, what lies between dates in the column's unit, a
-        number as fmt writes it."""
+        number as fmt writes it, with the digits that tell the values of a
+        column far from zero apart. sig: at least so many digits, sig[0] or
+        more, sig[1], of a coefficient (equation_digits)."""
         kind = _kind(self.table, name, stat)
         if kind == 'time':
             self.need('clock', 'when')
@@ -1704,7 +1714,11 @@ class _GB:
         self.need('fmt')
         if kind == 'span':
             size, _one, many = _SPANS[span_unit(self.table, name)]
-            return f'fmt(({value}) / {size}, 5) + " {many}"'
+            return f'fmt(({value}) / {size}, {f"{max(5, sig[1])}, True" if isinstance(sig, tuple) and sig[1] > sig[0] else 5}) + " {many}"'
+        least, sig = sig if isinstance(sig, tuple) else (sig, sig)
+        far = column_digits(self.table, name) if name is not None and stat not in _NO_PLACE else 0
+        if far or sig != least:
+            return f'fmt({value}, {max(far, sig or 7)}, True)'
         return f'fmt({value}{f", {sig}" if sig else ""})'
 
     def written(self, col, value, stat=None, sig=None):
@@ -1715,7 +1729,7 @@ class _GB:
         texts = {n: self.text_of(n, 'v', stat, sig) for n in names}
         if len(set(texts.values())) < 2:
             return self.text_of(names[0] if names else None, value, stat, sig)
-        name = f'{"length" if "span" in [_kind(self.table, n, stat) for n in names] else "text"}{sig or ""}_of'
+        name = f'{"length" if "span" in [_kind(self.table, n, stat) for n in names] else "text"}{(sig[1] if isinstance(sig, tuple) else sig) or ""}_of'
         if name not in self.helpers_consts:
             self.pre(f'{name} = {{{", ".join(f"{_j(n)}: lambda v: {t}" for n, t in texts.items())}}}   # how a value of each column is written')
             self.helpers_consts.add(name)
@@ -2792,7 +2806,8 @@ class _GB:
         label = e.get('label') or 'none'
         if label != 'none':
             with w.block('for i, j in zip(*np.nonzero(~np.isnan(Z))):'):
-                txt = 'f"{100 * N[i, j] / N.sum():.1f}%"' if label == 'percent' else self.text_of(cc, 'float(f"{Z[i, j]:.3g}")' if cc and not _kind(self.table, cc) else 'Z[i, j]')
+                few = (column_digits(self.table, cc) or 5) - 2 if cc else 0
+                txt = 'f"{100 * N[i, j] / N.sum():.1f}%"' if label == 'percent' else self.text_of(cc, f'float(f"{{Z[i, j]:.{few}g}}")' if cc and not _kind(self.table, cc) else 'Z[i, j]')
                 w(f'ax.text(({xedges})[j:j + 2].mean(), ({yedges})[i:i + 2].mean(), {txt}, ha="center", va="center", fontsize=7)')
 
 
@@ -2918,14 +2933,14 @@ class _GB:
     # ---- Smoother ------------------------------------------------------------------------------------------
     def el_smoother(self, e):
         w = self.w
-        lowess_ = e.get('method') == 'lowess'
+        lowess_, plain = e.get('method') == 'lowess', e.get('plain') is not False       # (or the library's curve would not be the page's)
         f = self.freq
         if lowess_:
             frac, it = float(e.get('frac', 2 / 3)), int(e.get('it', 3))
             w(f'# Smoother: statsmodels\' lowess (span {_nm(frac)}, {it} robustifying iterations), the page\'s Local Kernel')
             self.imp('from statsmodels.nonparametric.smoothers_lowess import lowess')
         else:
-            lam, plain = float(e.get('lam', 0.05)), e.get('plain') is not False       # (or scipy's curve would not be the page's)
+            lam = float(e.get('lam', 0.05))
             w(f'# Smoother: JMP\'s cubic smoothing spline on standardized X, lambda {_nm(lam)} ({"" if plain else "the criterion of "}scipy\'s make_smoothing_spline){"; its Confidence of Fit by the bootstrap" if e.get("conf") else ""}')
             if plain:
                 self.imp('from scipy.interpolate import make_smoothing_spline')
@@ -2936,7 +2951,9 @@ class _GB:
         if lowess_:
             self.repeat_whole()
             with w.block('if len(np.unique(xv)) >= 3:   # the local kernel smoother needs 3 distinct X values'):
-                w(f'fit = lowess(yv, xv, frac={_nm(frac, 12)}, it={it}, delta=0.01 * np.ptp(xv) if len(xv) > 1000 else 0.0)   # sorted X and the smoothed Y',
+                w(*([f'fit = lowess(yv, xv, frac={_nm(frac, 12)}, it={it}, delta=0.01 * np.ptp(xv) if len(xv) > 1000 else 0.0)   # sorted X and the smoothed Y'] if plain else
+                    ['x0, y0, size = xv.min(), yv.mean(), np.ptp(xv)   # in units of their own: the smoother loses digits of columns this small, or this far from zero',
+                     f'fit = lowess(yv - y0, (xv - x0) / size, frac={_nm(frac, 12)}, it={it}, delta=0.01 if len(xv) > 1000 else 0.0) * [size, 1] + [x0, y0]   # sorted X and the smoothed Y']),
                   'grid, first = np.unique(fit[:, 0], return_index=True)',
                   'fit = fit[first, 1]',
                   f'ax.plot(grid, fit, color={c.color}, linewidth={_lw(2.2)})')
@@ -3029,11 +3046,12 @@ class _GB:
                     if unit != '1' and not unit.isdigit():
                         w(f'unit = {unit}   # what X counts in: dates in days')
                         unit = 'unit'
+                    sig = 4, equation_digits(4, 4, self.table, *self.columns_of(c.x), *self.columns_of(c.y))   # (its terms together give the fitted values)
                     w(f'b = fit.params / s ** np.arange({p})   # the coefficients of (x - mean)^j' if unit == '1' else f'b = fit.params * ({unit} / s) ** np.arange({p})   # the coefficients of (x - mean)^j{per.replace("   # ", ", ")}',
-                      f'terms = [{self.written(c.y, "b[0] - b[1] * m" + ("" if unit == "1" else f" / {unit}"), "intercept", 4)}, ("− " if b[1] < 0 else "+ ") + {self.written(c.y, "abs(b[1])", "slope", 4)} + "·" + {c.x}]')
+                      f'terms = [{self.written(c.y, "b[0] - b[1] * m" + ("" if unit == "1" else f" / {unit}"), "intercept", sig)}, ("− " if b[1] < 0 else "+ ") + {self.written(c.y, "abs(b[1])", "slope", sig)} + "·" + {c.x}]')
                     for j_, sup in ((2, '²'), (3, '³')):
                         if deg >= j_:
-                            w(f'terms.append(("− " if b[{j_}] < 0 else "+ ") + {self.written(c.y, f"abs(b[{j_}])", "slope", 4)} + "·(" + {c.x} + " − " + {self.written(c.x, "m", "mean", 4)} + "){sup}")')
+                            w(f'terms.append(("− " if b[{j_}] < 0 else "+ ") + {self.written(c.y, f"abs(b[{j_}])", "slope", sig)} + "·(" + {c.x} + " − " + {self.written(c.x, "m", "mean", sig)} + "){sup}")')
                     w(f'text += [{c.y} + " =", " ".join(terms[:2])] + ([" ".join(terms[2:])] if len(terms) > 2 else [])   # the equation as JMP writes it')
                 if 'r2' in texts:
                     w('text.append(f"R² {fmt(fit.rsquared, 4)}")')
@@ -4374,7 +4392,7 @@ def _fd_code(table, plan, rows, table_name):
         imports.append('from statsmodels.graphics.functional import banddepth')
         call = 'functional_boxplot(data)'
     else:
-        vary = Y.std(axis=0) > 1e-12 * max(1.0, float(np.abs(Y).max())) if len(Y) else np.ones(Y.shape[1], dtype=bool)
+        vary = Y.std(axis=0) > 1e-14 * float(np.abs(Y).max()) if len(Y) else np.ones(Y.shape[1], dtype=bool)
         thr = float(P.get('threshold') or 0.95)
         bw = P.get('bw') if P.get('bw') in ('normal_reference', 'cv_ml', 'cv_ls') else 'normal_reference'
         body += _hdr_def_lines(bool(np.all(vary)), thr, int(np.clip(P.get('grid') or HDR_GRID, 21, 401)), bw)

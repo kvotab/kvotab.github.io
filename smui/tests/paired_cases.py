@@ -49,8 +49,11 @@ SERIES = {'leave': r'mape|summary\[\d+\]\[1\]|resid_diag\.mean|params\.rows\[\d+
           'vars_leave': r'^(yf|xs|x|q|fc|fv|v|Y|X|x_at|Xf|spread|cycle|trend|u0|best|s|p|yd|lev|prev|pi|fr)(\[|$)'}
 META = {'leave': r'measure\.null'}                                     # (no effect is 0, of a date there is none)
 STANDARD = {'vars_leave': '^(X|S|e|m|L|V)'}                            # (the code standardizes columns that need it)
-# Fit Curve counts dates from the first: a model has a parameter less or more in its table, an inflection is a date and has no test
-CURVE = {'leave': r'letters|estimates\[\d\]\.(t|p)$', 'tol': 1e-4, 'code_tol': 1e-3}
+# Fit Curve counts dates from the first: a model has a parameter less or more in its table, an inflection is a date and has no test.
+# A response, or a column, far from zero is fitted from an origin of its own: params (what the codes start from) and the codes' columns are from there
+CURVE = {'leave': r'letters|estimates\[\d\]\.(t|p)$|\.params$', 'tol': 1e-4, 'code_tol': 1e-3, 'vars_leave': r'^(p0|d|s)(\[|$)'}
+# The additive model is fitted in units of its own where the columns need them: the search for the smoothness is in these
+ADDITIVE = {'vars_leave': r'^(xs|xo|crit|start|simplex|alpha)(\[|$)'}
 FAMILIES = ('normal', 'lognormal', 'weibull', 'exponential', 'gamma', 'logistic', 't', 'cauchy', 'normal2', 'johnsonsu', 'johnsonsb')
 
 
@@ -136,7 +139,7 @@ def cases(at=lambda column, v: v, by=lambda column, v: v):
         ('fitmodel.contrast', '', dict(y='y', effects=xgz, effect='g', coefs=[[1, -1, 0]]), {}),
         ('fitmodel.interaction', '', dict(y='y', effects=xgz), {}),
         ('fitmodel.inverse', '', dict(y='y', effects=[['x'], ['g']], factor='x', values=[at('y', 20030.0)]), {}),
-        ('gam.fit', '', dict(y='y', smooth=['x', 'z'], linear=['g']), {}),
+        ('gam.fit', '', dict(y='y', smooth=['x', 'z'], linear=['g']), ADDITIVE),
         # ---- lifetimes and curves
         ('survival.km', '', dict(time='y', censor='cens', group='h'), dict(leave=r'plot\.x')),                             # (a curve over dates begins at the first)
         ('survival.fit_groups', '', dict(time='y', censor='cens', group='h', dists=['weibull', 'lognormal', 'exponential']), {}),

@@ -286,8 +286,46 @@ def per_unit(unit):
     return '' if unit is None else f' / {unit.astype(int).tolist()}'
 
 
-def number_text(v, sig=7):
-    """A number as the report writes it (SM.util.fmt)."""
+def digits_for(most, apart):
+    """How many significant digits tell numbers as large as most apart that differ by apart at the most, where the usual six or seven do
+    not (seconds since 1970, metres north of the equator); 0 where they do. SM.util.digitsFor."""
+    most, apart = abs(float(most)), float(apart)
+    if not (0 < apart < math.inf and 0 < most < math.inf):
+        return 0
+    far, whole = math.log10(most / apart), math.floor(math.log10(most)) + 1
+    return min(15, max(whole, math.ceil(far) + 5)) if far > (1 if whole > 9 else 3) else 0
+
+
+def ends_of(table, name):
+    """The smallest and the largest number of a column (SM.util.boundsOf); None without any."""
+    from . import data
+    try:
+        v = np.asarray(data.raw(table, name), dtype=float)
+    except (KeyError, TypeError, ValueError):
+        return None
+    v = v[np.isfinite(v)]
+    return (float(v.min()), float(v.max())) if v.size else None
+
+
+def column_digits(table, name):
+    """digits_for the values of a column of plain numbers."""
+    ends = ends_of(table, name)
+    return digits_for(max(map(abs, ends)), ends[1] - ends[0]) if ends else 0
+
+
+def equation_digits(sig, more, table, *names):
+    """With how many digits the coefficients of these columns, and the intercept, stand in an equation for it to give what the fit does: sig,
+    or more where a column lies far from zero beside what is between its values. Its term and the intercept then nearly cancel.
+    SM.util.equationDigits."""
+    out = sig
+    for lo, hi in filter(None, (ends_of(table, n) for n in names)):
+        if hi > lo:
+            out = max(out, math.ceil(math.log10(max(abs(lo), abs(hi)) / (hi - lo))) + more)
+    return min(15, out)
+
+
+def number_text(v, sig=7, far=False):
+    """A number as the report writes it (SM.util.fmt); far: all its digits in exponent form too."""
     if v is None or (isinstance(v, float) and math.isnan(v)):
         return '.'
     v = float(v)
@@ -296,9 +334,9 @@ def number_text(v, sig=7):
     a = abs(v)
     if v.is_integer() and a < 1e15:
         s = str(int(v))
-    elif a >= 1e9 or a < 1e-4:
-        m, e = f'{v:.{max(0, min(sig, 5) - 1)}e}'.split('e')
-        s = f'{m}e{int(e)}'
+    elif a >= 10.0 ** max(9, sig) or a < 1e-4:
+        m, e = f'{v:.{(sig if far else max(1, min(sig, 5))) - 1}e}'.split('e')
+        s = f'{m.rstrip("0").rstrip(".") if far else m}e{int(e)}'
     else:
         s = f'{v:.{max(0, sig - 1 - math.floor(math.log10(a)))}f}' if sig > math.floor(math.log10(a)) else f'{float(f"{v:.{sig - 1}e}"):.0f}'
         s = s.rstrip('0').rstrip('.') if '.' in s else s
@@ -425,6 +463,15 @@ def shown(table, name, stat=True, apart=False):
             return lambda v: show_span(v, unit)
         return lambda v: (show_date_stat if stat else show_date)(v, fmt)
     return None
+
+
+def in_units(table, name, apart=False, sig=6):
+    """The same for any column: a plain number has sig significant digits, or as many as tell the column's values apart."""
+    show = shown(table, name, apart=apart)
+    if show:
+        return show
+    d = (0 if apart else column_digits(table, name)) or sig
+    return lambda v: f'{v:.{d}g}'
 
 
 # What code writes dates and lengths of time with, as lines: day() and span().
@@ -621,7 +668,7 @@ def level_label(v):
     """A level as the page shows it (2.0 as '2')."""
     if isinstance(v, (float, np.floating)):
         f = float(v)
-        return str(int(f)) if f.is_integer() else f'{f:.6g}'
+        return str(int(f)) if f.is_integer() else f'{f:.{10 if abs(f) < 1e9 else 15}g}'
     return str(v)
 
 
@@ -788,6 +835,24 @@ def smoothing_spline(x, y, w, lam):
     g, c = solve_banded((3, 3), a, np.column_stack([v * z, np.zeros(n)]).ravel()).reshape(n, 2).T
     f = PPoly([np.diff(c) / 6 / h, c[:-1] / 2, np.diff(g) / h - h * (2 * c[:-1] + c[1:]) / 6, g[:-1] + m], t)
     return lambda q: f((np.asarray(q, float) - u0) / size)
+
+
+def enough_weight(w, groups=1):
+    """The weights of a variance count as numbers of rows, whose sum less one
+    (for the variance within groups, less their number) divides it: an error
+    that says so where nothing or less is left."""
+    s = float(np.sum(w))
+    if not s > groups:
+        raise ValueError(f'the weights add up to {s:.6g}, but they count as numbers of rows and a variance {"" if groups == 1 else f"within {groups} groups "}'
+                         f'needs more than {groups}: give weights that add up to about the number of rows')
+
+
+def lowess_units(x, y):
+    """What statsmodels' lowess has to be told of x and y in, (x0, y0, size) for (x - x0) / size and y - y0, or None where it takes
+    them as they are: it holds a spread of x under about a millionth for none, and numbers far from zero lose digits."""
+    x0, y0, size, tall = float(np.min(x)), float(np.mean(y)), float(np.ptp(x)), float(np.ptp(y))
+    far = abs(x0) > 1e6 * size or abs(y0) > 1e6 * tall > 0
+    return (x0, y0, size) if size > 0 and (far or size < 1e-2) else None
 
 
 def plain_spline(x, y, w, lam, at, fit, tol):

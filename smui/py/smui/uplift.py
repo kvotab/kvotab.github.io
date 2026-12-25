@@ -189,8 +189,9 @@ class UpliftTree(Tree):
         AR, cR = node.T - AL, node.count - cL
         ms = self.minsize - 1e-9
         good = (cL >= ms) & (cR >= ms)
+        least = 1e-12 * sum(np.max(v, initial=0.0) for v in self._groups(node.T[None, :]))   # no weight at all, but for rounding
         for v in self._groups(AL) + self._groups(AR):
-            good &= v > 1e-12
+            good &= v > least
         if self.binary:
             s = interaction_g2(np.maximum(np.concatenate([AL, AR], axis=1), 0.0))
         else:

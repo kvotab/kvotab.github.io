@@ -389,7 +389,8 @@ class Tree:
             WL, WR = AL.sum(axis=1), AR.sum(axis=1)
         else:
             WL, WR = AL[:, 0], AR[:, 0]
-        good = (cL >= self.minsize - 1e-9) & (cR >= self.minsize - 1e-9) & (WL > 1e-12) & (WR > 1e-12)
+        least = 1e-12 * float(T.sum())   # no weight at all on a side, but for rounding
+        good = (cL >= self.minsize - 1e-9) & (cR >= self.minsize - 1e-9) & (WL > least) & (WR > least)
         with np.errstate(divide='ignore', invalid='ignore'):
             if self.L:
                 s = 2 * (_H(AL, WL) + _H(np.maximum(AR, 0), WR) - node.H)
@@ -846,7 +847,7 @@ import json  # noqa: E402
 
 from . import data, predictive, profile  # noqa: E402
 from .registry import api  # noqa: E402
-from .util import engine_text, is_date, is_time, one_line, stat_code  # noqa: E402   (one_line: a By group's label from the table, kept on one line in the code's comments)
+from .util import column_digits, engine_text, is_date, is_time, one_line, stat_code  # noqa: E402   (one_line: a By group's label from the table, kept on one line in the code's comments)
 
 
 def engine_source():
@@ -1417,10 +1418,12 @@ def _partition_tail(P, plot):
 
 def mean_code(P, timed=True):
     """For draw_tree, draw_uplift_tree and a tree's text, what writes a mean, and a difference, of a response of
-    times or dates: the lines of the functions it needs, and the arguments; nothing for other responses."""
+    times or dates: the lines of the functions it needs, and the arguments; for a response of numbers far from
+    zero its digits, and nothing for others."""
     (at, when), (of, span) = (stat_code(P.table, P.y, apart) if timed and P.kind == 'continuous' else ([], None) for apart in (False, True))
     if when is None:
-        return [], ''
+        d = column_digits(P.table, P.y) if timed and P.kind == 'continuous' else 0
+        return [], f', mean=lambda v: f"{{v:.{d}g}}".replace("-", "−")' if d else ''
     return at + ['', ''] + (of + ['', ''] if of != at else []), f', mean=lambda v: {when("v")}, apart=lambda v: {span("v")}'
 
 

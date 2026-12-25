@@ -62,6 +62,7 @@ import math
 import os
 import sys
 import tempfile
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -724,6 +725,16 @@ gnb = call('fitmodel.glm', table=t11, y='c', effects=[['light']], dist='negbin')
 rnb = sm.NegativeBinomial(cnb, sm.add_constant(light), loglike_method='nb2').fit(disp=0, method='bfgs', maxiter=500)
 check.near('negative binomial estimate', rows_of({'rows': gnb['estimates']})['light']['estimate'], float(rnb.params[1]), rel=1e-4)
 check.near('negative binomial alpha', rows_of({'rows': gnb['estimates']})['Dispersion (alpha)']['estimate'], float(rnb.params[2]), rel=1e-3)
+# ... with a level whose every count is zero (an estimate of minus infinity): the rest is what the table without that level gives
+rz = np.random.default_rng(727)
+lz, xz = np.tile(['A', 'B', 'C'], 50), rz.normal(0, 1, 150)
+cz = np.where(lz == 'A', 0, rz.negative_binomial(2, 2 / (2 + 3 * np.exp(0.3 * xz + 0.4 * (lz == 'C')))))
+pair = [call('fitmodel.glm', table=table({'g': lz[k_].tolist(), 'x': xz[k_].tolist(), 'c': cz[k_].tolist()}), y='c', effects=[['g'], ['x']], dist='negbin') for k_ in (lz != '', lz != 'A')]
+check('negative binomial, a level of zeros only: reported', [q_.get('error') for q_ in pair], [None, None])
+for name, of_ in (("x's estimate", lambda q_: rows_of({'rows': q_['estimates']})['x']['estimate']), ("x's standard error", lambda q_: rows_of({'rows': q_['estimates']})['x']['se']),
+                  ('alpha', lambda q_: rows_of({'rows': q_['estimates']})['Dispersion (alpha)']['estimate']), ("alpha's standard error", lambda q_: rows_of({'rows': q_['estimates']})['Dispersion (alpha)']['se']),
+                  ("x's likelihood ratio", lambda q_: next(e_['lr'] for e_ in q_['effect_tests'] if e_['source'] == 'x')), ('the log-likelihood', lambda q_: q_['whole'][1]['nll'])):
+    check.near(f'... {name}', of_(pair[0]), of_(pair[1]), rel=1e-6)
 # the GLM profiler: the mean from the inverse link, the interval from the linear predictor's
 pg = call('fitmodel.profile', table=t8, kind='glm', y='count', effects=[['fertilizer'], ['light']], dist='poisson', offset='logexp',
           current={'fertilizer': 'B', 'light': 6.0})
@@ -1243,6 +1254,26 @@ check.near('QIC for the normal family: Pan\'s = statsmodels\' qic() (the varianc
 ind_n = GEE(st_['score'].to_numpy(float), X_st, groups=st_['subject'].to_numpy(), cov_struct=cs.Independence()).fit()
 check.near('QIC for the normal family: at the scale of the independence fit', rnr['qic']['scale'], float(ind_n.scale), rel=1e-12)
 check('... which the report says', rnr['qic']['source'], 'independence')
+# an AR(1) fit whose last digits come slowly: at the score's length that statsmodels asks for it is not in its 60 iterations
+r_ = np.random.default_rng(3)
+s_ = np.repeat(np.arange(150), 6)
+slow_ = pd.DataFrame({'s': [f's{k:03d}' for k in s_], 't': np.tile(np.arange(6.0), 150), 'x': np.round(r_.normal(5, 1, len(s_)), 3)})
+slow_['y'] = np.round(2000 + 60 * r_.normal(size=len(s_)) + 8 * r_.normal(size=150)[s_], 1)
+fits_ = []
+for maxiter_ in (60, 2000):
+    with warnings.catch_warnings(record=True):
+        warnings.simplefilter('always')
+        fits_.append(GEE(slow_['y'].to_numpy(), sm.add_constant(slow_['x'].to_numpy()), groups=s_, time=slow_['t'].to_numpy(), cov_struct=cs.Autoregressive(grid=False)).fit(maxiter=maxiter_))
+check('a GEE that comes slowly to its last digits: statsmodels\' 60 iterations are not enough, 2000 are', [bool(f.converged) for f in fits_], [False, True])
+rsl = call('fitmodel.gee', table=table(slow_), y='y', effects=[['x']], subject='s', time='t', dist='normal', corr='ar1')
+check('... the report has no warning, for its estimates have settled', rsl.get('warnings'), None)
+check.near('... they are those of the 2000 iterations', maxdiff(np.array([x['estimate'] for x in rsl['estimates']]) / fits_[1].params, [1, 1]), 0.0, abs_=1e-6)
+check.near('... and so are the robust std errors', maxdiff(np.array([x['se'] for x in rsl['estimates']]) / fits_[1].bse, [1, 1]), 0.0, abs_=1e-6)
+ns, err = run_code(rsl['code'], slow_, 'data')
+check('... its code runs', err, None)
+if not err:
+    check('... settles too', bool(ns['fit'].converged), True)
+    check.near('... and gives the same estimates', maxdiff([x['estimate'] for x in rsl['estimates']], ns['fit'].params.to_numpy()), 0.0, abs_=1e-9)
 # the normal independence GEE is least squares with cluster-robust errors
 rni = call('fitmodel.gee', table=t_lt, y='score', effects=Elt, subject='subject', dist='normal', corr='independence')
 fo_ = sm.OLS(lt['score'].to_numpy(float), X_lt).fit()
@@ -2012,6 +2043,21 @@ rbc = call('fitmodel.recursive', table=t_br, y='y', effects=[['x'], ['g']], orde
 check('sorted by a nominal column: the rows of p first (its level order)', all(d_br['g'][r_] == 'p' for r_ in rbc['order']['rows'][:10]), True)
 check('... the recursion starts when both levels have come', rbc['start'] > int((d_br['g'] == 'p').sum()) - 1, True)
 check('... windows of one level have a singular design: no estimates, and the notes say so', rbc['rolling']['singular'] > 0 and any('singular' in n_ for n_ in rbc['notes']), True)
+for unit_, tab_ in ((1.0, t_br), (1e6, table({'x': (d_br['x'] * 1e6).tolist(), 'g': d_br['g'].tolist(), 'y': d_br['y'].tolist()}))):    # (a column that takes the code over the numbers scaled)
+    rbu = rbc if unit_ == 1 else call('fitmodel.recursive', table=tab_, y='y', effects=[['x'], ['g']], order_by='g', rolling=True, window=30)
+    rob_c = {c_['term']: arr(c_['estimate']) for c_ in rbu['rolling']['terms']}
+    both_ = np.isfinite(rob_c['x'])
+    one_level = sum(int((d_br['g'] == v_).sum()) - 29 for v_ in ('p', 'q'))
+    check(f'... they are the windows with rows of one level, all of them{"" if unit_ == 1 else ", x a million times larger"}', (rbu['rolling']['singular'], int((~both_).sum()), rob_c['x'].size - one_level), (one_level, one_level, 29))
+    srt_g = d_br.iloc[rbu['order']['rows']]
+    Xg_ = np.column_stack([np.ones(n_br), srt_g['x'], np.where(srt_g['g'] == 'p', 1.0, -1.0)])
+    want_ = np.array([np.linalg.lstsq(Xg_[i_:i_ + 30], srt_g['y'].to_numpy()[i_:i_ + 30], rcond=None)[0] for i_ in np.flatnonzero(both_)])
+    check.near('... the others are least squares on their rows', max(maxdiff(rob_c[k_][both_] * (unit_ if k_ == 'x' else 1), want_[:, j_]) for j_, k_ in enumerate(rob_c)), 0.0, abs_=1e-8)
+    dat_ = d_br.assign(x=d_br['x'] * unit_)
+    ns, err = run_code(rbu['code'], dat_, 'data')
+    check('... the code finds the same windows', err or (np.asarray(ns['known']) - 29).tolist(), np.flatnonzero(both_).tolist())
+    ns, err = run_code('import matplotlib; matplotlib.use("Agg")\n' + rbu['plot_code']['rolling'][1], dat_, 'data')
+    check('... and the graph\'s code draws the same estimates, and none in the others', err or (np.array_equal(np.isfinite(ns['est']), both_), bool(np.allclose(ns['est'][both_], rob_c['x'][both_], rtol=1e-8))), (True, True))
 t_brm = table({**{c: d_br[c].tolist() for c in d_br.columns}, 'tm': [None if i % 10 == 0 else v for i, v in enumerate(d_br['time'])]})
 rbm = call('fitmodel.recursive', table=t_brm, y='y', effects=[['x']], order_by='tm')
 check('rows without a value of the order column are left out, and the notes say so', (rbm['n'], rbm['order']['dropped'], any('left out' in n_ for n_ in rbm['notes'])), (540, 60, True))
@@ -2051,7 +2097,7 @@ ns, err = run_code(r_big['code'], d_big, 'data')
 check('... the code on large numbers runs', err, None)
 if not err:
     check.near('... its estimates, back in the units of the data, are the report\'s',
-               max(abs(float(e_) / rec_l[k_]['estimate'][-1] - 1) for k_, e_ in zip(('Intercept', 't', 't2'), ns['rls'].recursive_coefficients.filtered[:, -1] * ns['sy'] / ns['sx'])), 0.0, abs_=1e-7)
+               max(abs(float(e_) / rec_l[k_]['estimate'][-1] - 1) for k_, e_ in zip(('Intercept', 't', 't2'), ns['rls'].recursive_coefficients.filtered[:, -1] * ns['sy'] / ns['sx'] + ns['b'])), 0.0, abs_=1e-7)
 ns, err = run_code('import matplotlib; matplotlib.use("Agg")\n' + r_big['plot_code']['recursive'][1], d_big, 'data')
 check('... the code of the graph of t runs', err, None)
 if not err:
@@ -2063,8 +2109,6 @@ check('the code on numbers near 1 is not scaled', 'sx' in rr_['code'], False)
 # ======================================================================================================================
 # Penalized Regression: JMP Pro's validation methods, the adaptive methods, forward selection
 # ======================================================================================================================
-import warnings
-
 from scipy.special import gammaln
 from sklearn import metrics as skm
 from sklearn.linear_model import ElasticNet, Lasso, LassoCV, LogisticRegression, PoissonRegressor, lasso_path
@@ -2255,7 +2299,7 @@ check.near('Holdback curve = scikit-learn log_loss of the held-back rows, Logist
 check('... the chosen model is at its smallest value', rhb['chosen'], int(np.argmin(cur_h)))
 # statsmodels 0.14.6, pinned: fit_elasticnet keeps a coefficient that is zero after its second sweep at zero for good (its
 # "active set"), so fit_regularized from its default start (zeros) can stop short of the optimum. The code under the report
-# starts each fit at the one before it on the path, which reaches the report's fit.
+# starts each fit at the one before it on the path, and goes on from where it ended until nothing changes.
 lam_h = lh[rhb['chosen']]
 Ah = np.column_stack([np.ones(ng), Zh])
 glm_h = lambda start: sm.GLM(yb01[trh], Ah[trh], family=sm.families.Binomial()).fit_regularized(  # noqa: E731
@@ -2421,6 +2465,29 @@ for label, kw in [('KFold lasso (normal)', dict(y='y', criterion='kfold', folds=
         check.near(f'... its penalties are the report\'s: {label}', maxdiff(rr_['path']['alpha'], ns['lams']) / rr_['path']['alpha'][0], 0.0, abs_=1e-9)
     sm_ = summary_of(rr_)['Scaled -LogLikelihood']
     check.near(f'... the Scaled -LogLikelihood of its sets: {label}', max(abs(ns['fit_nll'][k_] - sm_[k_]) for k_ in ns['fit_nll']), 0.0, abs_=1e-5)
+
+# tables in which statsmodels, started at the fit before on the path, still leaves a term at zero that belongs in the next one
+for seed in (2, 8, 27, 42, 47, 56):
+    r_ = np.random.default_rng(seed)
+    n_, p_ = int(r_.integers(40, 200)), int(r_.integers(3, 9))
+    dist_, a_ = ('normal', 'binomial', 'poisson')[seed % 3], (1.0, .9, .5)[seed // 3 % 3]
+    X_ = r_.normal(size=(n_, 2)) @ r_.normal(size=(2, p_)) * r_.uniform(.2, 2) + r_.normal(size=(n_, p_))
+    X_ = (X_ - X_.mean(0)) / X_.std(0)
+    e_ = X_ @ (r_.normal(size=p_) * (r_.random(p_) < .6)) * .6
+    y_ = e_ + r_.normal(size=n_) if dist_ == 'normal' else r_.poisson(np.exp(np.clip(.5 + .5 * e_, -5, 4)))
+    cols_ = {'y': y_.tolist(), **{f'x{j}': X_[:, j].tolist() for j in range(p_)}}
+    rs_ = call('fitmodel.penreg', table=table(cols_), y='y', effects=[[f'x{j}'] for j in range(p_)], dist=dist_, method='lasso' if a_ == 1 else 'enet', enet_alpha=a_, n_grid=15, table_name='late')
+    want_ = path_coefs(rs_).T
+    ns, err = run_code(rs_['plot_code']['path'], pd.DataFrame(cols_), 'late')
+    check.near(f'{dist_}, {p_} correlated predictors (table {seed}): the code reaches every fit of the path', float(np.max(np.abs(ns['P_'] - want_)) / np.max(np.abs(want_))) if not err else math.inf, 0.0, abs_=1e-8)
+    once = []
+    for lam in ns['lams'] if not err else []:
+        w_ = ns['w']
+        kw_ = dict(method='elastic_net', L1_wt=a_, start_params=once[-1].params if once else None, maxiter=1000, cnvrg_tol=1e-12)
+        once.append(sm.WLS(ns['y'] / ns['sy'], ns['Z'], weights=w_).fit_regularized(alpha=np.r_[0, lam / ns['sy'] * ns['pf']], **kw_) if dist_ == 'normal' else
+                    sm.GLM(ns['y'], ns['Z'], family=sm.families.Poisson(), var_weights=w_).fit_regularized(alpha=np.r_[0, lam * ns['pf']], **kw_))
+    off_ = np.max(np.abs(np.array([f_.params[1:] for f_ in once]) * (ns['sy'] if dist_ == 'normal' else 1) - want_), axis=1) / np.max(np.abs(want_))
+    check('... one that statsmodels alone, each fit started at the one before, does not', int(np.sum(off_ > 1e-5)) > 0, True)
 
 # ---- Maximum Likelihood (no penalty), a K-fold Validation column, a binomial fit's classification, the active effects ----
 Xg6 = sm.add_constant(Xg)

@@ -50,9 +50,10 @@
   /* The columns of a table of estimates as a series of dates has them: a level
      (row.is 'place', as the backend says) is a date, what a level changes by
      ('length') a length of time; a weight or a variance is neither. The
-     estimates of any other series are plain numbers. */
+     estimates of any other series are plain numbers, a level of one far from
+     zero with the digits of its values where it has no standard error. */
   function estimatesOf(columns, col) {
-    if (!isDated(col)) return columns;
+    if (!isDated(col)) return !like(col).sig ? columns : columns.map((c) => (/^(?:estimate|lower|upper|r\d+)$/.test(c.key) ? { ...c, ...SM.report.perRow((row) => (row.is === 'place' && !(row.se > 0) ? like(col) : null)) } : c));
     const at = like(col).like, by = apart(col).like;
     return columns.map((c) => (/^(?:estimate|lower|upper|r\d+)$/.test(c.key) ? { ...c, like: (row) => (row.is === 'place' ? at : row.is === 'length' ? by : null) }
       : c.key === 'se' ? { ...c, like: (row) => (row.is ? by : null) } : c));
@@ -2413,7 +2414,7 @@
     },
     'p:timeseries:ets': {
       kicker: 'Time Series', title: 'State Space Smoothing',
-      lead: 'ETS(error, trend, seasonal) models (Hyndman et al. 2008) with additive or multiplicative errors; no, additive (A), additive damped (Ad), multiplicative (M) or multiplicative damped (Md) trend; and no, additive or multiplicative seasonality: up to 30 models, as JMP fits them, by maximum likelihood with statsmodels\' ETSModel, ranked by AICc (with Forecast on Holdback by the RMSE of their forecasts of the held-back values). Their likelihood is not comparable with the ARIMA models\', as JMP also warns. The maximum of the likelihood is looked for from two starts, each search taken up again where it ended: a single one can stop short of it. Multiplicative parts need every value above zero and get simulated prediction intervals (a fixed seed). The multiplicative trends are off at first: they can forecast too far.',
+      lead: 'ETS(error, trend, seasonal) models (Hyndman et al. 2008) with additive or multiplicative errors; no, additive (A), additive damped (Ad), multiplicative (M) or multiplicative damped (Md) trend; and no, additive or multiplicative seasonality: up to 30 models, as JMP fits them, by maximum likelihood with statsmodels\' ETSModel, ranked by AICc (with Forecast on Holdback by the RMSE of their forecasts of the held-back values). Their likelihood is not comparable with the ARIMA models\', as JMP also warns. The maximum of the likelihood is looked for from four starts, and each search taken up again where it ended: a single one can stop short of it. Multiplicative parts need every value above zero and get simulated prediction intervals (a fixed seed). The multiplicative trends are off at first: they can forecast too far.',
       sections: [{ heading: 'In the report', choices: [['A line of the selection table', 'click it to show that model\'s report, and its forecasts in the Model Comparison plots; the best by AICc (★) shows at first. The Report and Graph boxes of Model Comparison hide them again']] }],
       more: MORE,
     },

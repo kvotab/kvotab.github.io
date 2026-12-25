@@ -14,7 +14,14 @@ closed forms and independent computations:
     the log-likelihood, Kenward and Roger's (1997) adjusted covariance and
     denominator df (first order), Satterthwaite's df, the BLUPs and their
     prediction errors, for unbalanced data, crossed and nested effects,
-    random coefficients and every repeated structure;
+    random coefficients and every repeated structure, and for fits at an
+    edge (a perfect correlation, a variance of 0) in parameters that have
+    none there;
+  - the same likelihood in 50 decimal digits, for correlations within a
+    subject so close to 1 that double precision has few left;
+  - the same model said another way: the spatial power and the exponential,
+    AR(1) with its times in other units, compound symmetry and a random
+    intercept;
   - statsmodels' MixedLM where its model is the same and its estimates are
     inside the bounds;
   - the Python code under the reports, run on the table as a CSV.
@@ -30,7 +37,7 @@ import numpy as np
 import pandas as pd
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
-from scipy import stats
+from scipy import special, stats
 
 from backend import FAILED, Checks, call, table
 from smui import mixed as mx, quality
@@ -123,7 +130,9 @@ class Dense:
                     H[i, j] = H[j, i] = (self.m2ll(pp) - self.m2ll(pm) - self.m2ll(mp) + self.m2ll(mm_)) / (4 * hs[i] * hs[j])
         return H / 2
 
-    def fit_parts(self, free=None):
+    def fit_parts(self, free=None, W=None):
+        """The pieces of the inference; W: the covariance parameters' covariance, where the inverse of
+        their observed information is not it (at an edge)."""
         th = self.theta
         V = self.Vfun(th)
         Vi = np.linalg.inv(V)
@@ -132,9 +141,9 @@ class Dense:
         b = Phi @ X.T @ Vi @ self.y
         D = self.dV(th)
         free = list(range(len(th))) if free is None else free
-        W = np.zeros((len(th), len(th)))
-        Hf = self.obs(th)[np.ix_(free, free)]
-        W[np.ix_(free, free)] = np.linalg.inv(Hf)
+        if W is None:
+            W = np.zeros((len(th), len(th)))
+            W[np.ix_(free, free)] = np.linalg.inv(self.obs(th)[np.ix_(free, free)])
         P = [-(X.T @ Vi @ Dk @ Vi @ X) for Dk in D]
         Lam = np.zeros_like(Phi)
         for a in free:
@@ -914,7 +923,13 @@ check.near('... the conditional predictions on the probability scale', float(np.
 ls12 = call('mixed.lsmeans', table=t12b, y=['events', 'trials'], effects=eff12, effect='trt', mixed={'glmm': {'dist': 'binomial', 'link': 'logit'}})['lsmeans']['trt']
 mu12 = 1 / (1 + np.exp(-np.array(ls12['lsmean'])))
 check.near('LS means on the inverse link: the probability', float(np.max(np.abs(np.array([r_['mu'] for r_ in ls12['rows']]) - mu12))), 0.0, abs_=1e-10)
-check.near('... its delta-method standard error, mu(1 - mu) se', float(np.max(np.abs(np.array([r_['mu_se'] for r_ in ls12['rows']]) - mu12 * (1 - mu12) * np.array(ls12['se'])))), 0.0, abs_=1e-6)
+check.near('... its delta-method standard error, mu(1 - mu) se', float(np.max(np.abs(np.array([r_['mu_se'] for r_ in ls12['rows']]) - mu12 * (1 - mu12) * np.array(ls12['se'])))), 0.0, abs_=1e-13)
+# the inverse links' slopes by a complex step, which takes no difference: right where a mean is all but 0 or 1 too
+e12 = np.array([-40.0, -12.5, -3.0, -0.4, 0.0, 0.7, 2.5, 3.5, 12.5, 30.0])
+for link, inv12 in (('logit', lambda e: 1 / (1 + np.exp(-e))), ('probit', special.ndtr), ('cloglog', lambda e: -np.expm1(-np.exp(e))), ('log', np.exp)):
+    got12, want12 = mx._SLOPES[link](e12), np.imag(inv12(e12 + 1e-30j)) / 1e-30
+    keep12 = want12 > 1e-290
+    check.near(f'... the slope of the inverse {link} from -40 to 30', float(np.max(np.abs(got12[keep12] / want12[keep12] - 1))), 0.0, abs_=1e-9)
 cm12 = call('mixed.compare', table=t12b, y=['events', 'trials'], effects=eff12, effect='trt', method='student', mixed={'glmm': {'dist': 'binomial', 'link': 'logit'}})
 o12 = cm12['ordered'][0]
 check('the differences as odds ratios', cm12['ratio'], 'Odds Ratio')
@@ -1032,6 +1047,392 @@ for nb_, want in (('1', True), ('0', False)):
     check(f'JSL NoBounds({nb_}): Unbounded Variance Components {"on" if want else "off"}', (st_['options'].get('personality'), st_['options'].get('mxUnbounded')), ('mixed', want))
 cj = jsl_python.convert_text('Fit Model( Y( :y ), Effects( :trt, :block & Random ), Personality( "Generalized Linear Model" ), GLM Distribution( "Poisson" ), Run );', TJ, 'T')
 check('JSL: a Poisson GLM with a random effect is kept without a warning (a GLMM)', [n_['text'] for n_ in cj['notes'] if 'fixed effects only' in n_['text']], [])
+
+
+# ---- 16. fits at an edge: coefficients perfectly correlated, a variance of 0, no correlation at any distance ---------
+def edge_table(seed, n=72):
+    """12 subjects of 6 rows, 4 levels of h across them: so little on their slopes that the estimates often lie at an edge."""
+    g_ = np.random.default_rng(seed)
+    i_ = np.arange(n)
+    x_ = g_.normal(size=n).round(3)
+    y_ = 2 + 0.5 * x_ + 0.3 * ((i_ // 6) % 3 == 1) + g_.normal(size=n) + 0.25 * g_.normal(size=12)[i_ // 6] + 0.15 * x_ * g_.normal(size=12)[i_ // 6]
+    c_ = g_.poisson(np.exp(0.8 + 0.3 * x_))
+    g_.random(n)
+    return pd.DataFrame({'y': y_.round(3), 'x': x_, 's': [f's{k // 6:02d}' for k in i_], 'h': [f'h{k % 4}' for k in i_], 'w': (i_ % 6 + 1).astype(float),
+                         'c': c_.astype(float), 'e': g_.uniform(0, 10, n).round(2), 'k': g_.uniform(0, 10, n).round(2)})
+
+
+def edge_fit(d, y, *random, rc=False, **mixed):
+    eff = [{'names': ['x']}] + [{'names': list(names), 'random': True} for names in random]
+    return call('fitmodel.mixed', table=table({c: d[c].tolist() for c in d.columns}), y=y, effects=eff, table_name='edge',
+                mixed={**mixed, **({'rc': [['s', 1], ['x*s', 1]]} if rc else {})})
+
+
+def worst_said(r, d):
+    """The shown code's printed tables beside the report's: the largest relative difference of an estimate, a standard
+    error, a df or a p-value, and where (an error, if it stops)."""
+    said = []
+    d.to_csv(os.path.join(tmp, 'edge.csv'), index=False)
+    here = os.getcwd()
+    os.chdir(tmp)
+    try:
+        exec(r['code'], {'print': lambda *a: said.append(a)})
+    except Exception as e:  # reported as a failed check
+        return math.inf, f'{type(e).__name__}: {e}'
+    finally:
+        os.chdir(here)
+    out = [(0.0, '')]
+
+    def beside(lab, want, got):
+        for k, (a, b) in enumerate(zip(want, got)):
+            a, b = float(a or 0), float(b or 0)
+            out.append((0.0 if a == b else abs(a - b) / max(abs(a), 1e-3) if np.isfinite(a) and np.isfinite(b) else math.inf, f'{lab} {k}: {b:.8g}, not {a:.8g}'))
+    fixed, tests, cov = ({a[0]: a[1:] for a in reversed(said) if len(a) == k and isinstance(a[1], float) == (k != 6)} for k in (8, 6, 3))
+    for e in r['estimates']:
+        beside(e['term'], [e[k] for k in ('estimate', 'se', 'dfden', 't', 'p', 'lower', 'upper')], fixed[e['term']])
+    for e in r['tests']:
+        beside('test of ' + e['source'], [e[k] for k in ('dfden', 'f', 'p')], tests[e['source']][2:])
+    for e in [*r['varcomp'], *({'effect': q['param'], 'var': q['estimate'], 'se': q['se']} for q in r['repeated'])]:
+        if e['effect'] in cov:
+            beside(e['effect'], (e['var'], e['se']), cov[e['effect']])
+    return max(out)
+
+
+# a slope and an intercept per subject, perfectly correlated at the maximum: S = f f'. In f the maximum is an ordinary one, and
+# the reference is the dense likelihood in f and the residual variance
+d16 = edge_table(3)
+x16, y16, s16 = d16['x'].to_numpy(), d16['y'].to_numpy(), np.arange(72) // 6
+r16 = edge_fit(d16, 'y', ('s',), ('x', 's'), rc=True)
+v16 = by(r16['varcomp'], 'effect')
+th16 = np.array([v16[k]['var'] for k in ('Var(Intercept)', 'Cov(x,Intercept)', 'Var(x)', 'Residual')])
+Za, X16 = indicators(s16), np.column_stack([np.ones(72), x16])
+Zb = Za * x16[:, None]
+V16 = lambda t_: t_[0] * Za @ Za.T + t_[1] * (Za @ Zb.T + Zb @ Za.T) + t_[2] * Zb @ Zb.T + t_[3] * np.eye(72)   # noqa: E731
+of_f = lambda q: np.array([q[0] ** 2, q[0] * q[1], q[1] ** 2, q[2]])      # noqa: E731
+f16 = np.array([math.sqrt(th16[0]), th16[1] / math.sqrt(th16[0]), th16[3]])
+R16 = Dense(X16, y16, lambda q: V16(of_f(q)), f16)
+best16 = minimize(R16.m2ll, f16 * [1.1, 0.9, 1.05], method='Nelder-Mead', options={'xatol': 1e-10, 'fatol': 1e-13, 'maxiter': 4000})
+check('an intercept and a slope per subject, perfectly correlated: converged, in a few iterations', (r16['fit']['converged'], r16['fit']['iterations'] < 40), (True, True))
+check.near('... a correlation of -1 to the last digit', th16[1] / math.sqrt(th16[0] * th16[2]), -1.0, rel=1e-12)
+check.near('... its -2 Residual Log Likelihood = the least over the matrices f f\'', r16['fit']['m2rll'], best16.fun, rel=1e-12)
+inside = [minimize(lambda q: Dense(X16, y16, V16, f16).m2ll(np.array([q[0] ** 2, q[0] * q[1], q[1] ** 2 + q[2] ** 2, q[3]])), q0, method='Nelder-Mead',
+                   options={'xatol': 1e-9, 'fatol': 1e-12, 'maxiter': 6000}).fun for q0 in ([0.5, 0.0, 0.5, 1.0], [0.1, 0.1, 0.1, 1.0], [0.3, -0.3, 0.2, 0.8])]
+check('... and no matrix inside the edge does better', min(inside) >= r16['fit']['m2rll'] - 1e-8, True)
+q_ = f16
+T16 = np.array([[2 * q_[0], 0, 0], [q_[1], q_[0], 0], [0, 2 * q_[1], 0], [0, 0, 1.0]])
+W16 = T16 @ np.linalg.inv(R16.obs(q_)) @ T16.T
+for k_, lab in enumerate(('Var(Intercept)', 'Cov(x,Intercept)', 'Var(x)', 'Residual')):
+    check.near(f'... the standard error of {lab} = that of f f\' by the information in f', v16[lab]['se'], math.sqrt(W16[k_, k_]), rel=1e-4)
+fp16 = Dense(X16, y16, V16, th16).fit_parts(W=W16)
+e16, L16 = by(r16['estimates'], 'term'), np.array([[0, 1.0]])
+F16, m16 = Dense.kr(fp16, L16)
+check.near('... the slope\'s Kenward-Roger standard error', e16['x']['se'], math.sqrt(fp16['PhiA'][1, 1]), rel=1e-5)
+check.near('... its Kenward-Roger df', e16['x']['dfden'], m16, rel=1e-4)
+check.near('... its F', by(r16['tests'], 'source')['x']['f'], F16, rel=1e-5)
+check.near('... Satterthwaite\'s df', by(edge_fit(d16, 'y', ('s',), ('x', 's'), rc=True, ddfm='sat')['estimates'], 'term')['x']['dfden'], Dense.satt(fp16, L16[0]), rel=1e-4)
+check('... a note says that the matrix is singular, and what to do', [('perfectly correlated' in n_, 'a model with fewer' in n_) for n_ in r16['notes'] if 'singular' in n_], [(True, True)])
+
+# coefficients that do not vary at all: least squares
+r16z = edge_fit(edge_table(1), 'y', ('s',), ('x', 's'), rc=True)
+ols16 = sm.OLS(edge_table(1)['y'], np.column_stack([np.ones(72), edge_table(1)['x']])).fit()
+check('coefficients that do not vary at the maximum: their matrix is 0', [e_['var'] for e_ in r16z['varcomp'][:3]], [0.0, 0.0, 0.0])
+check.near('... the slope\'s standard error is least squares\'', by(r16z['estimates'], 'term')['x']['se'], float(ols16.bse.iloc[1]), rel=1e-9)
+check.near('... its df n - 2', by(r16z['estimates'], 'term')['x']['dfden'], 70.0, rel=1e-7)
+check('... a note says so', [('all of it is 0' in n_) for n_ in r16z['notes'] if 'singular' in n_], [True])
+
+# the shown code at an edge gives the report's numbers: it stopped there, or found another maximum
+for lab, seed, y_, random, kw in (
+        ('coefficients perfectly correlated', 3, 'y', (('s',), ('x', 's')), {'rc': True}),
+        ('... nearly without a variance for the intercept', 18, 'y', (('s',), ('x', 's')), {'rc': True}),
+        ('... with Satterthwaite\'s df', 18, 'y', (('s',), ('x', 's')), {'rc': True, 'ddfm': 'sat'}),
+        ('... and a crossed effect beside them', 18, 'y', (('s',), ('x', 's'), ('h',)), {'rc': True}),
+        ('coefficients that do not vary', 1, 'y', (('s',), ('x', 's')), {'rc': True}),
+        ('a bounded variance at 0', 1, 'y', (('s',),), {'unbounded': False}),
+        ('two of them, Satterthwaite\'s df', 1, 'y', (('s',), ('h',)), {'unbounded': False, 'ddfm': 'sat'}),
+        ('a Poisson model with its only variance at 0', 1, 'c', (('s',),), {'unbounded': False, 'glmm': {'dist': 'poisson', 'link': 'log'}}),
+        ('AR(1) and a bounded variance at 0', 2, 'y', (('h',),), {'unbounded': False, 'structure': 'ar1', 'repeated': ['w'], 'subject': ['s']}),
+        ('Toeplitz and a variance below 0, where whole steps overshoot', 19, 'y', (('h',),), {'structure': 'toep', 'repeated': ['w'], 'subject': ['s']}),
+        ('a spatial range so short that no two rows are correlated', 3, 'y', (('s',),), {'structure': 'sp', 'sptype': 'exp', 'repeated': ['e', 'k']}),
+        ('a spatial range beside a random effect', 34, 'y', (('s',),), {'structure': 'sp', 'sptype': 'exp', 'repeated': ['e', 'k']}),
+        ('... with a nugget', 26, 'y', (('s',),), {'structure': 'spn', 'sptype': 'exp', 'repeated': ['e', 'k']}),
+        ('... the power of the distance', 34, 'y', (('s',),), {'structure': 'sp', 'sptype': 'pow', 'repeated': ['e', 'k']}),
+        ('a spatial likelihood with two maxima 0.0006 apart', 1, 'y', (('s',),), {'structure': 'sp', 'sptype': 'exp', 'repeated': ['e', 'k']})):
+    d_ = edge_table(seed)
+    diff, where = worst_said(edge_fit(d_, y_, *random, **kw), d_)
+    check(f'the code\'s numbers, {lab}: {"the report" + chr(39) + "s" if diff < 1e-5 else where}', diff < 1e-5, True)
+
+# a range so short that no two rows are correlated is no parameter: no standard error (it was 4e141), and a note
+r16s = edge_fit(edge_table(3), 'y', ('s',), structure='sp', sptype='exp', repeated=['e', 'k'])
+r16i = edge_fit(edge_table(3), 'y', ('s',))
+check('a spatial range all but 0: no standard error of its own', ([q['se'] is None for q in r16s['repeated']], [q['lower'] is None for q in r16s['repeated']]), ([True, False], [True, False]))
+check('... a note says why', [('not correlated' in n_) for n_ in r16s['notes'] if 'Spatial' in n_], [True])
+check.near('... the slope\'s standard error and df are those of the model without the structure', float(np.max(np.abs(np.array([by(r16s['estimates'], 'term')['x'][k] / by(r16i['estimates'], 'term')['x'][k] for k in ('se', 'dfden')]) - 1))), 0.0, abs_=1e-7)
+r16n = edge_fit(edge_table(3), 'y', ('s',), structure='spn', sptype='exp', repeated=['e', 'k'])
+check('... with a nugget: that has none either', [q['se'] is None for q in r16n['repeated']], [True, True, False])
+
+# where V itself is all but singular the numbers mean little, and a note says so
+edge17 = [any('very edge' in n_ for n_ in edge_fit(edge_table(s_), 'y', ('s',), ('h',))['notes']) for s_ in (17, 0, 1, 2)]
+check('a covariance of the rows that is all but singular at the maximum: said there only', edge17, [True, False, False, False])
+
+# Simulate's code from a singular fit: the same samples, the same p-values
+t16 = table({c: d16[c].tolist() for c in d16.columns})
+eff16 = [{'names': ['x']}, {'names': ['s'], 'random': True}, {'names': ['x', 's'], 'random': True}]
+kw16 = dict(table=t16, y='y', effects=eff16, mixed={'rc': [['s', 1], ['x*s', 1]]}, beta=[r16['estimates'][0]['estimate'], 0.0], theta=[float(v_) for v_ in th16], n=6, seed=5)
+sim16 = call('mixed.simulate', **kw16, start=0)
+nsx, err = run_code(call('mixed.simulate_code', **kw16, table_name='edge')['code'], d16, 'edge')
+check('Simulate\'s code from a singular fit runs', err, None)
+if not err:
+    check.near('... its p-values are the report\'s samples\'', float(np.max(np.abs(np.array(nsx['pvals']['x']) - np.array(sim16['tests']['x'])))), 0.0, abs_=1e-6)
+
+# ---- 17. correlations by the unit of distance: the spatial power and AR(1), whatever that unit is ---------------------
+def fixed_of(r):
+    """The standard errors and df of a report's fixed effects."""
+    return np.array([[e_['se'], float(e_['dfden'])] for e_ in r['estimates']])
+
+
+def apart(r, q):
+    """How far two reports of the same model are apart: -2 log L_R (absolute), the standard errors and df (relative)."""
+    a, b = fixed_of(r), fixed_of(q)
+    same = lambda u, v: 0.0 if u == v else abs(u / v - 1)       # noqa: E731
+    return max([abs(r['fit']['m2rll'] - q['fit']['m2rll'])] + [same(u, v) for u, v in zip(a.ravel(), b.ravel())])
+
+
+# rho ** d is exp(-d / r), rho = exp(-1 / r): the power type is the exponential, also with a range far below the unit of the coordinates
+# (table 1) and with a nugget
+for seed, kind in ((1, 'sp'), (5, 'sp'), (8, 'sp'), (4, 'spn')):
+    sp17 = {t_: edge_fit(edge_table(seed), 'y', structure=kind, sptype=t_, repeated=['e', 'k']) for t_ in ('pow', 'exp')}
+    p17, e17 = sp17['pow']['repeated'][0], sp17['exp']['repeated'][0]
+    check.near(f'the spatial power = the exponential, table {seed}{" with a nugget" if kind == "spn" else ""}: -2 log L_R, standard errors and df', apart(sp17['pow'], sp17['exp']), 0.0, abs_=1e-6)
+    check.near('... its estimate is exp(-1 / range)', p17['estimate'], math.exp(-1 / e17['estimate']), rel=1e-6)
+    check.near('... with the standard error of that', p17['se'], math.exp(-1 / e17['estimate']) / e17['estimate'] ** 2 * e17['se'], rel=1e-6)
+    check('... between 0 and 1, and its limits too', 0 <= p17['lower'] <= p17['estimate'] <= p17['upper'] <= 1, True)
+    n17 = {t_: sp17[t_]['covparms']['cov'] for t_ in sp17}
+    check.near('... its variance and covariances', n17['pow'][0][-1] / n17['exp'][0][-1], math.exp(-1 / e17['estimate']) / e17['estimate'] ** 2, rel=1e-6)
+
+
+# AR(1) over times: the unit of these is no matter, nor where they begin
+def serial_table(times, seed=0, rho=0.66, big=0.0, ns=10, digits=None):
+    """ns subjects at the times: AR(1) by the place in the order, and big times a deviate of each subject's own."""
+    g_ = np.random.default_rng([78, seed])
+    t_ = np.asarray(times, dtype=float)
+    j_ = np.arange(len(t_))
+    L_ = np.linalg.cholesky(rho ** np.abs(j_[:, None] - j_[None, :]) if rho else np.eye(len(t_)))
+    x_ = g_.normal(size=ns * len(t_))
+    y_ = (g_.normal(size=(ns, len(t_))) @ L_.T + big * g_.normal(size=(ns, 1))).ravel() + 1 + 0.5 * x_
+    return pd.DataFrame({'y': y_ if digits is None else y_.round(digits), 'x': x_, 't': np.tile(t_, ns), 's': [f's{k // len(t_)}' for k in range(ns * len(t_))]})
+
+
+def serial_fit(d, kind='ar1', **mixed):
+    return edge_fit(d, 'y', structure=kind, repeated=['t'], subject=['s'], **mixed)
+
+
+visits = np.arange(6.0)
+uneven = visits + np.array([0, 0.2, -0.1, 0.1, -0.2, 0.15])
+for lab, times, seed in (('visits 1, 2, 3 ...', visits, 0), ('uneven times', uneven, 1)):
+    for kind in ('ar1', 'arh'):
+        first = serial_fit(serial_table(times, seed), kind)
+        rho17 = next(q for q in first['repeated'] if q['param'] == 'AR(1) t')
+        for unit, f_ in (('a day in years', 1 / 365.25), ('a second in days', 1 / 86400), ('a trillionth', 2.0 ** -40), ('a day in seconds', 86400.0), ('a trillion', 2.0 ** 40)):
+            r17 = serial_fit(serial_table(times * f_, seed), kind)
+            q17 = next(q for q in r17['repeated'] if q['param'] == 'AR(1) t')
+            check.near(f'{lab}, {kind}, by {unit}: converged, the same -2 log L_R, standard errors and df', apart(r17, first) if r17['fit']['converged'] else math.inf, 0.0, abs_=1e-6)
+            check.near('... rho by that unit', q17['estimate'], rho17['estimate'] ** (1 / f_), rel=1e-5, abs_=1e-300)
+        check.near('... and beginning at another time', apart(serial_fit(serial_table(times + 0.5, seed), kind), first), 0.0, abs_=1e-7)
+d17 = serial_table(visits / 365.25, 0)
+r17 = serial_fit(d17)
+check.near('rho by the year of visits a day apart: a standard error in proportion', r17['repeated'][0]['se'] / r17['repeated'][0]['estimate'],
+           serial_fit(serial_table(visits, 0))['repeated'][0]['se'] / serial_fit(serial_table(visits, 0))['repeated'][0]['estimate'] * 365.25, rel=1e-5)
+check('... a note says over how long the correlation falls to 1/e', [f'over a time of {-1 / 365.25 / math.log(serial_fit(serial_table(visits, 0))["repeated"][0]["estimate"]):.4g}' in n_ for n_ in r17['notes'] if 'all but 0' in n_], [True])
+diff, where = worst_said(r17, d17)
+check(f'... the code\'s numbers: {"the report" + chr(39) + "s" if diff < 1e-5 else where}', diff < 1e-5, True)
+d17 = serial_table(uneven, 1)
+diff, where = worst_said(serial_fit(d17, 'arh'), d17)
+check(f'... of unequal variances over uneven times: {"the report" + chr(39) + "s" if diff < 1e-5 else where}', diff < 1e-5, True)
+
+
+# whole numbers: rho below 0 where the likelihood is highest there, and 0 where it falls to both sides
+def profiled(d, rhos):
+    """The least of -2 log L_R over rho, the variance and the fixed effects at their best."""
+    s_ = d['s'].to_numpy()
+    D_ = np.where(s_[:, None] == s_[None, :], np.abs(d['t'].to_numpy()[:, None] - d['t'].to_numpy()[None, :]), np.inf)
+    X_, y_, out = np.column_stack([np.ones(len(d)), d['x']]), d['y'].to_numpy(), []
+    for r_ in rhos:
+        V_ = np.where(np.isfinite(D_), np.abs(r_) ** np.where(np.isfinite(D_), D_, 0) * np.where((D_ % 2 == 1) & (r_ < 0), -1, 1), 0)
+        w_, Q_ = np.linalg.eigh(V_)
+        if w_[0] <= 1e-10:
+            continue
+        S_ = (Q_ / np.sqrt(w_)) @ Q_.T
+        q_, R_ = np.linalg.qr(S_ @ X_)
+        e_ = S_ @ y_ - q_ @ (q_.T @ (S_ @ y_))
+        out.append((len(d) - 2) * (math.log(2 * math.pi * float(e_ @ e_) / (len(d) - 2)) + 1) + float(np.sum(np.log(w_))) + 2 * math.log(abs(np.linalg.det(R_))))
+    return min(out)
+
+
+grid = np.concatenate([np.linspace(-0.995, 0.995, 399), [0.0]])
+below = above = none = 0
+for seed in range(8):
+    for times in ((0, 3, 7, 14, 28, 60), (0, 2, 4, 6, 8, 10), (0, 30, 61, 91, 122, 152), (1, 2, 3, 5, 6, 7), (0, 3, 6, 9, 12, 15)):
+        d17 = serial_table(times, seed, rho=0)
+        r17 = serial_fit(d17)
+        rho_ = r17['repeated'][0]
+        below, above, none = below + (rho_['estimate'] < 0), above + (rho_['estimate'] > 0), none + (rho_['estimate'] == 0)
+        ok17 = r17['fit']['converged'] and r17['fit']['m2rll'] <= profiled(d17, grid) + 1e-7 and (rho_['se'] is None) == (rho_['estimate'] == 0)
+        if rho_['estimate'] == 0:
+            ls17 = sm.OLS(d17['y'].to_numpy(), np.column_stack([np.ones(60), d17['x']])).fit()
+            ok17 = ok17 and np.allclose(fixed_of(r17), np.column_stack([ls17.bse, [58, 58]]), rtol=1e-7) and sum('the data show no correlation of rows at different times' in n_ for n_ in r17['notes']) == 1
+        if not ok17:
+            check(f'AR(1) without serial correlation, times {times}, table {seed}', (r17['fit']['converged'], r17['fit']['m2rll'], profiled(d17, grid), rho_['estimate'], rho_['se'], fixed_of(r17).tolist()), 'the best of the profile')
+check('AR(1) of rows without serial correlation: 40 tables converge at the best of the profiled likelihood, below 0, above it, or at 0 as least squares', (below + above + none, below > 5, above > 5, none > 0), (40, True, True, True))
+print(f'      ({below} below 0, {above} above it, {none} at 0)')
+first17 = lambda times, ok: next(d_ for d_ in (serial_table(times, k, rho=0) for k in range(20)) if ok(serial_fit(d_)['repeated'][0]['estimate']))      # noqa: E731
+for lab, d_, sign in (('of days two by two, at 0', first17((0, 2, 4, 6, 8, 10), lambda v: v == 0), 0), ('of uneven days, below 0', first17((0, 3, 7, 14, 28, 60), lambda v: v < -0.4), -1)):
+    r17 = serial_fit(d_)
+    check(f'a correlation {lab}', float(np.sign(r17['repeated'][0]['estimate'])), float(sign))
+    diff, where = worst_said(r17, d_)
+    check(f'... the code\'s numbers: {"the report" + chr(39) + "s" if diff < 1e-5 else where}', diff < 1e-5, True)
+    kw17 = dict(table=table({c: d_[c].tolist() for c in d_.columns}), y='y', effects=[{'names': ['x']}], mixed={'structure': 'ar1', 'repeated': ['t'], 'subject': ['s']})
+    said17 = dict(beta=[1.0, 0.0], theta=[q['estimate'] for q in r17['repeated']], n=10, seed=5)
+    sim17 = call('mixed.simulate', **kw17, **said17, start=0)
+    ns17, err = run_code(call('mixed.simulate_code', **kw17, **said17, table_name='edge')['code'], d_, 'edge')
+    check('... Simulate\'s code runs', err, None)
+    if not err:
+        check.near('... its p-values are the report\'s samples\', with a correlation or without one', float(np.max(np.abs(np.array(ns17['pvals']['x']) - np.array(sim17['tests']['x'])))), 0.0, abs_=1e-6)
+    check('... Simulate says the true rho as it was given', sim17['true']['theta'][0] == r17['repeated'][0]['estimate'], True)
+    check('... some samples have a correlation above 0, some below, some none' if not sign else '... samples on both sides of 0', len({float(np.sign(v)) for v in sim17['covparms']['AR(1) t']}) > 1, True)
+    if sign:
+        vg17 = call('mixed.variogram', **kw17)['curves'][0]['gamma']
+        check.near('... no smooth curve through a correlation that changes its sign: the variogram\'s is the variance', float(np.ptp(vg17[1:])), 0.0, abs_=1e-12)
+
+# rows a minute apart with times in years: rho is too small for a number, and Simulate goes on from the fit's correlation all the same
+sims17 = []
+for f_ in (1.0, 1 / 525960):
+    d17 = serial_table(visits * f_, 0)
+    kw17 = dict(table=table({c: d17[c].tolist() for c in d17.columns}), y='y', effects=[{'names': ['x']}], mixed={'structure': 'ar1', 'repeated': ['t'], 'subject': ['s']})
+    rho_, var_ = (q['estimate'] for q in call('fitmodel.mixed', **kw17)['repeated'])
+    sims17.append((rho_, call('mixed.simulate', **kw17, beta=[1.0, 0.0], theta=[rho_, 1.5 * var_], n=5, seed=5, start=0)['tests']['x']))
+check.near('rows a minute apart, times in years, another variance in Simulate: the p-values of the same rows by the minute', float(np.max(np.abs(np.subtract(sims17[0][1], sims17[1][1])))), 0.0, abs_=1e-6)
+check('... where rho by the year is 0', (sims17[0][0] > 0.5, sims17[1][0]), (True, 0.0))
+
+# the power type and the exponential in Simulate, the profile limits, the variogram
+pair17 = {}
+for t_ in ('pow', 'exp'):
+    kw17 = dict(table=table({c: edge_table(7)[c].tolist() for c in edge_table(7).columns}), y='y', effects=[{'names': ['x']}], mixed={'structure': 'sp', 'sptype': t_, 'repeated': ['e', 'k'], 'subject': ['h']})
+    kw_ = dict(kw17, beta=[1.0, 0.2], theta=[0.5 if t_ == 'pow' else 1 / math.log(2), 1.3], n=5, seed=3)
+    pair17[t_] = (call('mixed.simulate', **kw_, start=0), call('mixed.profile_ci', **kw17)['rows'][0], call('mixed.variogram', **kw17)['curves'][0]['gamma'], call('mixed.simulate', **dict(kw_, theta=[0.0 if t_ == 'pow' else 0.004, 1.3]), start=0))
+a_, b_ = pair17['pow'], pair17['exp']
+check.near('Simulate with the power type = with the exponential: the samples\' p-values', float(np.max(np.abs(np.array(a_[0]['tests']['x']) - np.array(b_[0]['tests']['x'])))), 0.0, abs_=1e-7)
+rho_ = lambda r_: np.array([math.exp(-1 / v) if v > 0 else 0.0 for v in r_])        # noqa: E731
+check.near('... their estimates of rho', float(np.max(np.abs(np.array(a_[0]['covparms']['Spatial Power']) - rho_(b_[0]['covparms']['Spatial Exponential'])))), 0.0, abs_=1e-6)
+check('... rho may be given as 0', (a_[3]['failed'], np.allclose(a_[3]['tests']['x'], b_[3]['tests']['x'], atol=1e-6)), (0, True))
+check.near('the profile limits of rho are those of the range', float(np.max(np.abs(np.array([a_[1][k] or 0 for k in ('lower', 'upper')]) - rho_([b_[1][k] or 0 for k in ('lower', 'upper')])))), 0.0, abs_=1e-6)
+check.near('the variogram\'s curve is the same', float(np.max(np.abs(np.array(a_[2]) - np.array(b_[2])))), 0.0, abs_=1e-7)
+
+# a nugget at 0 is the model without it; no spatial correlation, with a nugget, is the model without the structure
+d17 = serial_table(visits, 1)
+n17 = [serial_fit(d17, k_, sptype='exp') for k_ in ('spn', 'sp')]
+check('a nugget whose best value is 0 is 0, without a standard error, and a note says so', (n17[0]['repeated'][1]['estimate'], n17[0]['repeated'][1]['se'], sum('Nugget: the estimate is 0' in n_ for n_ in n17[0]['notes'])), (0.0, None, 1))
+check.near('... the rest is the model without the nugget', apart(*n17), 0.0, abs_=1e-6)
+
+
+# ---- 18. subjects much further apart than the changes within them: a correlation all but 1 ------------------------------
+from decimal import Decimal, getcontext      # noqa: E402
+
+getcontext().prec = 50
+
+
+def exact(d, corr, th, j):
+    """(-2 log L_R at its least, the standard error of the fixed effect j and its df, Satterthwaite's, which are Kenward and Roger's
+    for one row) in 50 digits: V = corr(th, k, l) between the times k and l of a subject; th: where the search begins (Newton's
+    steps from differences of the likelihood)."""
+    nt = int((d['s'] == d['s'].iloc[0]).sum())
+    y_, x_ = [Decimal(float(v)) for v in d['y']], [Decimal(float(v)) for v in d['x']]
+    n_, D0, two = len(y_), Decimal(0), Decimal(2)
+
+    def f(th):
+        # (-2 log L_R but for its constant, (X'V^-1 X)^-1), by the Cholesky factor of a subject's V
+        L_ = [[D0] * nt for _ in range(nt)]
+        for a in range(nt):
+            for b in range(a + 1):
+                s_ = corr(th, a, b) - sum((L_[a][c] * L_[b][c] for c in range(b)), D0)
+                L_[a][b] = s_.sqrt() if a == b else s_ / L_[b][b]
+        logdet = 2 * sum((L_[a][a].ln() for a in range(nt)), D0) * (n_ // nt)
+        S_ = [[D0] * 3 for _ in range(3)]          # of (1, x, y)' V^-1 (1, x, y)
+        for i in range(0, n_, nt):
+            cols = [[Decimal(1)] * nt, x_[i:i + nt], y_[i:i + nt]]
+            z = []
+            for v in cols:
+                u = []
+                for a in range(nt):
+                    u.append((v[a] - sum((L_[a][c] * u[c] for c in range(a)), D0)) / L_[a][a])
+                z.append(u)
+            for p in range(3):
+                for q in range(p + 1):
+                    S_[p][q] += sum((a * b for a, b in zip(z[p], z[q])), D0)
+                    S_[q][p] = S_[p][q]
+        det = S_[0][0] * S_[1][1] - S_[0][1] ** 2
+        C = [[S_[1][1] / det, -S_[0][1] / det], [-S_[0][1] / det, S_[0][0] / det]]
+        b0, b1 = (C[k][0] * S_[0][2] + C[k][1] * S_[1][2] for k in (0, 1))
+        return logdet + det.ln() + S_[2][2] - b0 * S_[0][2] - b1 * S_[1][2], C[j][j]
+
+    def solve(A, B):
+        m_ = len(A)
+        M = [list(A[a]) + [B[a]] for a in range(m_)]
+        for a in range(m_):
+            p = max(range(a, m_), key=lambda q: abs(M[q][a]))
+            M[a], M[p] = M[p], M[a]
+            for q in range(m_):
+                if q != a:
+                    t = M[q][a] / M[a][a]
+                    M[q] = [u - t * v for u, v in zip(M[q], M[a])]
+        return [M[a][m_] / M[a][a] for a in range(m_)]
+    th = [Decimal(float(v)) for v in th]
+    r_ = range(len(th))
+    for step in range(12):
+        # (each step a hundred billionth of the distance to 1, or of the variance)
+        h = [(1 - abs(v) if k < len(th) - 1 else v) * Decimal('1e-11') for k, v in enumerate(th)]
+        at = lambda *ks: [v + sum((s_ * h[k] for k, s_ in ks if k == q), D0) for q, v in enumerate(th)]       # noqa: E731, B023
+        f0, c0 = f(th)
+        up, dn = [f(at((k, 1))) for k in r_], [f(at((k, -1))) for k in r_]
+        g = [(up[k][0] - dn[k][0]) / (2 * h[k]) for k in r_]
+        H = [[D0] * len(th) for _ in r_]
+        for k in r_:
+            H[k][k] = (up[k][0] - 2 * f0 + dn[k][0]) / h[k] ** 2
+            for q in range(k):
+                H[k][q] = H[q][k] = (f(at((k, 1), (q, 1)))[0] - f(at((k, 1), (q, -1)))[0] - f(at((k, -1), (q, 1)))[0] + f(at((k, -1), (q, -1)))[0]) / (4 * h[k] * h[q])
+        move = solve(H, g)
+        if sum(a * b for a, b in zip(move, g)) < Decimal('1e-24'):
+            break
+        th = [v - m_ for v, m_ in zip(th, move)]
+    dv = [(up[k][1] - dn[k][1]) / (2 * h[k]) for k in r_]
+    # (the information is half of H: W = 2 H^-1, df = 2 v^2 / (dv' W dv))
+    return float(f0 + (n_ - 2) * (two * Decimal(math.pi)).ln()), float(c0.sqrt()), float(c0 ** 2 / sum(a * b for a, b in zip(dv, solve(H, dv))))
+
+
+for lab, kw_, corr, big in (
+        ('compound symmetry', dict(kind='cs'), lambda th, a, b: th[1] * (1 if a == b else th[0]), 100),
+        ('AR(1)', dict(kind='ar1'), lambda th, a, b: th[1] * th[0] ** abs(a - b), 100),
+        ('AR(1), a thousandfold', dict(kind='ar1'), lambda th, a, b: th[1] * th[0] ** abs(a - b), 1000),
+        ('the exponential', dict(kind='sp', sptype='exp'), lambda th, a, b: th[1] * th[0] ** abs(a - b), 100),
+        ('Toeplitz', dict(kind='toep'), lambda th, a, b: th[4] * (1 if a == b else th[abs(a - b) - 1]), 100)):
+    d18 = serial_table(np.arange(5.0), 3, rho=0.66, big=big, ns=6)
+    r18 = serial_fit(d18, ddfm='sat', **kw_)
+    th18 = [q['estimate'] if q['param'] != 'Spatial Exponential' else math.exp(-1 / q['estimate']) for q in r18['repeated']]
+    for j_, term in enumerate(('Intercept', 'x')):
+        m2_, se_, df_ = exact(d18, corr, th18, j_)
+        e18 = by(r18['estimates'], 'term')[term]
+        if j_ == 0:
+            check(f'subjects {big} times as far apart as their rows, {lab}: a correlation of {th18[0]:.6f}; converged', r18['fit']['converged'], True)
+            check.near('... -2 log L_R in 50 digits', r18['fit']['m2rll'], m2_, rel=1e-9)
+        check.near(f'... the standard error of {term}', e18['se'], se_, rel=1e-6)
+        check.near('... its df', float(e18['dfden']), df_, rel=2e-5 if big < 1000 else 1e-4)
+    diff, where = worst_said(r18, d18)
+    check(f'... the code\'s numbers: {"the report" + chr(39) + "s" if diff < 2e-2 else where}', diff < 2e-2, True)
+    check('... no note that they mean little', [n_ for n_ in r18['notes'] if 'all but singular' in n_], [])
+
+# compound symmetry = a random intercept, whose information is exact
+d18 = serial_table(np.arange(6.0), 4, big=300)
+r18 = serial_fit(d18, 'cs'), edge_fit(d18, 'y', ('s',))
+check.near('compound symmetry at a correlation of 0.99999 = a random intercept: -2 log L_R, Kenward and Roger\'s standard errors and df', apart(*r18), 0.0, abs_=1e-5)
 
 print()
 sys.exit(check.done())

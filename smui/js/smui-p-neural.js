@@ -345,7 +345,7 @@
     const ob = ctx.outline('Estimates', { parent, key: `est:${m.id}`, info: 'p:neural:estimates', menu: () => [{ label: 'Remove', action: () => ctx.set('estimates', false, m.id) }] });
     const several = res.nets.length > 1;
     // y:Intercept is a value of y, y:H1_1 a difference of two
-    const inY = (net) => (row) => { const y = net.responses.find((n) => row.parameter.startsWith(`${n}:`)), of = row.parameter === `${y}:Intercept` ? like : apart; return y ? of(ctx.table.col(y)).like : null; };
+    const inY = (net) => (row) => { const y = net.responses.find((n) => row.parameter.startsWith(`${n}:`)), of = row.parameter === `${y}:Intercept` ? like : apart; return y ? SM.report.formOf(of(ctx.table.col(y))) : null; };
     res.nets.forEach((net, k) => {
       ob.add(el('div', { class: 'sm-nn-scroll' }, ctx.rt({ columns: [{ key: 'parameter', label: 'Parameter', fmt: 'text' }, { key: 'estimate', label: 'Estimate', like: inY(net) }], rows: net.estimates },
         { key: `est:${m.id}:${k}`, caption: several ? `The network of ${net.responses.join(', ')}` : null, sortable: false, name: `Estimates ${modelName(m)}` })));

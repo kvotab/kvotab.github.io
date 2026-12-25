@@ -153,7 +153,7 @@
         hovertemplate: `${s}: K = %{x}, ${crit} %{y:.4f}<extra></extra>` };
     });
     const shapes = [{ type: 'line', xref: 'x', yref: 'paper', x0: r.best, x1: r.best, y0: 0, y1: 1, line: { color: muted, width: 1.2, dash: 'dot' } }];
-    const ann = [{ x: r.best, y: 1, xref: 'x', yref: 'paper', xanchor: 'left', yanchor: 'top', xshift: 3, text: `best K = ${r.best}`, showarrow: false, font: { size: 10, color: muted } }];
+    const ann = [{ x: r.best, y: 1, xref: 'x', yref: 'paper', xanchor: 2 * r.best > r.k ? 'right' : 'left', yanchor: 'top', xshift: 2 * r.best > r.k ? -3 : 3, text: `best K = ${r.best}`, showarrow: false, font: { size: 10, color: muted } }];
     if (r.chosen !== r.best) shapes.push({ type: 'line', xref: 'x', yref: 'paper', x0: r.chosen, x1: r.chosen, y0: 0, y1: 1, line: { color: SM.util.themeColors().text, width: 1.2 } });
     const plot = ctx.plot(traces, {
       showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, margin: { l: 58, r: 12, t: 30, b: 42 },

@@ -530,7 +530,7 @@ class Design:
         wt = w[rows]
         self.mean = np.average(D, axis=0, weights=wt) if D.shape[1] else np.zeros(0)
         sd = np.sqrt(np.average((D - self.mean) ** 2, axis=0, weights=wt)) if D.shape[1] else np.zeros(0)
-        self.sd = np.where(sd > 1e-12, sd, 1.0)
+        self.sd = np.where(sd > 1e-14 * np.abs(D).max(axis=0, initial=0.0), sd, 1.0)
         return self
 
     def apply(self, X):

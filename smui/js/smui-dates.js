@@ -29,17 +29,7 @@
   const SPANS = Object.fromEntries(Object.keys(SPAN_UNITS).map((unit) => [unit, Object.freeze({ kind: 'span', unit })]));
 
   // What lies between a column's first and last value, kept until some table changes.
-  const reaches = new WeakMap();
-  function reachOf(c) {
-    if (!c.values) return NaN;
-    const got = reaches.get(c), now = SM.table && SM.table.changes ? SM.table.changes() : 0;
-    if (got && got.values === c.values && got.now === now) return got.reach;
-    let lo = Infinity, hi = -Infinity;
-    for (const v of c.values) if (Number.isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
-    const reach = lo <= hi ? hi - lo : NaN;
-    reaches.set(c, { values: c.values, now, reach });
-    return reach;
-  }
+  const reachOf = (c) => { const [lo, hi] = SM.util.boundsOf(c); return hi - lo; };
 
   /* The format of the lengths of time in a column of dates: days, and for
      one of dates and times by what lies between its first and its last
@@ -52,12 +42,14 @@
   // The format of the dates worked out from such a column: with thousandths of a second where it is a matter of minutes.
   const shownAs = (c) => (c.format.kind === 'datetime' && reachOf(c) < 10 * MINUTE ? { kind: 'datetime', fine: true } : c.format);
 
-  /* How wide the text of a field has to be for the dates of a column, in em:
+  /* How wide the text of a field has to be for the values of a column, in em:
      2024-03-01 12:30:45, or 2024-03-01 12:30 where they are shown as a
-     statistic of a column of days (stat); 0 for any other column, whose
-     numbers fit into a field as it is. And the style that gives a field that
-     width, within what there is, or takes it back. */
-  const fieldEm = (c, stat = false) => (c && isDate(c.format) ? (stat && c.format.kind === 'date' ? 9 : 10.6) : 0);
+     statistic of a column of days (stat), or the digits that tell numbers far
+     from zero apart; 0 for any other column, whose numbers fit into a field as
+     it is. And the style that gives a field that width, within what there is,
+     or takes it back. */
+  const wide = (c) => { const { sig } = c && c.isNumeric && !SM.util.isTime(c.format) ? SM.util.digitsOf(c) : {}; return sig ? 0.62 * (sig + 2) : 0; };
+  const fieldEm = (c, stat = false) => (c && isDate(c.format) ? (stat && c.format.kind === 'date' ? 9 : 10.6) : wide(c));
   const fieldStyle = (c, stat = false) => { const em = fieldEm(c, stat); return em ? { boxSizing: 'border-box', width: `calc(${em}em + 14px)`, maxWidth: '100%' } : { boxSizing: '', width: '', maxWidth: '' }; };
 
   /* ---- steps --------------------------------------------------------------------- */

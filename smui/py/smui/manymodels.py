@@ -74,6 +74,7 @@ USES = {'tree': 'sklearn.tree.DecisionTreeClassifier/Regressor', 'forest': 'skle
 # categorical response's by Generalized RSquare)
 SUMMARY = {'continuous': ['rsquare', 'rase'], 'categorical': ['generalized_rsquare', 'entropy_rsquare', 'misclassification', 'auc']}
 HIGHER = {'rsquare', 'entropy_rsquare', 'generalized_rsquare', 'auc'}
+UNRANKED = {'me', 'mpe'}      # (errors with a sign: the lowest is not the best)
 SPEC = ('y', 'x', 'weight', 'freq', 'validation', 'portion', 'seed', 'missing', 'kfold', 'interactions', 'quadratic')
 
 
@@ -1124,7 +1125,7 @@ def _best(values, key):
     if not ok:
         return []
     b = max(v for _, v in ok) if key in HIGHER else min(v for _, v in ok)
-    return [m for m, v in ok if abs(v - b) <= 1e-12 * max(1.0, abs(b))]
+    return [m for m, v in ok if abs(v - b) <= 1e-12 * max(abs(q) for _, q in ok)]
 
 
 def dominant(rows, keys):
@@ -1200,7 +1201,7 @@ def fit(table, y, x, rows=None, weight=None, freq=None, validation=None, portion
     compare = 'Validation' if P.has(1) else (CV if K else 'Training')
     summary = [k for k in SUMMARY[P.kind] if k != 'auc' or n_levels == 2]
     shown_sets = out['sets'] + ([CV] if K else [])
-    out['best'] = {st: {k: _best([(r['key'], r['measures'].get(st, {}).get(k)) for r in ok], k) for k in mk} for st in shown_sets}
+    out['best'] = {st: {k: _best([(r['key'], r['measures'].get(st, {}).get(k)) for r in ok], k) for k in mk if k not in UNRANKED} for st in shown_sets}
     out['dominant'] = dominant([(r['key'], r['measures'].get(compare, {})) for r in ok], summary)
     first = summary[0]
     ranked = sorted(ok, key=lambda r: -(r['measures'].get(compare, {}).get(first) if r['measures'].get(compare, {}).get(first) is not None else -np.inf))

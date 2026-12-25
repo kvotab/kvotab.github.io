@@ -175,9 +175,10 @@ def desirability(spec, y):
     from scipy.interpolate import PchipInterpolator
     pts = sorted((float(a), min(max(float(b), 0.0), 1.0)) for a, b in spec['points'])
     xs, ds = [p[0] for p in pts], [p[1] for p in pts]
+    gap = 1e-9 * (xs[-1] - xs[0] or abs(xs[0]) or 1.0)
     for i in range(1, len(xs)):          # equal points: nudge apart, keep the order
         if xs[i] <= xs[i - 1]:
-            xs[i] = xs[i - 1] + 1e-9 * max(1.0, abs(xs[i - 1]))
+            xs[i] = xs[i - 1] + max(gap, 4 * np.spacing(abs(xs[i - 1])))
     out = PchipInterpolator(xs, ds, extrapolate=False)(np.clip(y, xs[0], xs[-1]))
     out = np.where(np.isfinite(y), out, 0.0)
     return np.clip(out, 0.0, 1.0)
@@ -270,7 +271,7 @@ def maximize(pr, specs, current=None, seed=0, n_starts=512, refine=5):
     n = int(n_starts)
     if cont:
         U = qmc.Sobol(len(cont), scramble=True, seed=int(seed)).random(n)
-        C = qmc.scale(U, lo, np.where(hi > lo, hi, lo + 1e-12))
+        C = lo + U * (hi - lo)
     else:
         C = np.zeros((n, 0))
     if cats:
@@ -336,7 +337,7 @@ def importance(pr, method='uniform', n=1024, seed=0, data=None):
             v = np.sort(v[np.isfinite(v)])
             dists.append(_Empirical(v))
         else:
-            dists.append(stats.uniform(loc=f['min'], scale=max(f['max'] - f['min'], 1e-12)))
+            dists.append(stats.uniform(loc=f['min'], scale=(f['max'] - f['min']) or 1e-12 * abs(f['min']) or 1e-300))
     names = []
 
     def func(x):

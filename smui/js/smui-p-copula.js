@@ -509,7 +509,8 @@
     const timed = (c) => !!like(c).like;
     const mk = (label, value, c) => {
       const inp = el('input', { type: 'text', inputmode: timed(c) ? 'text' : 'decimal', size: 9, style: SM.dates.fieldStyle(c), 'aria-label': label, class: 'sm-cop-input' });
-      inp.value = timed(c) ? SM.grid.editText(c, value) : String(+value.toPrecision(7));
+      const [lo, hi] = SM.util.boundsOf(c);
+      inp.value = timed(c) ? SM.grid.editText(c, value) : String(SM.util.shortened(value, hi - lo, 7));
       return inp;
     };
     const ix = mk(`${X} value`, r.x, cx), iy = mk(`${Y} value`, r.y, cy);

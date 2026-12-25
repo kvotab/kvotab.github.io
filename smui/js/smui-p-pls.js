@@ -332,7 +332,7 @@
     const col = colors();
     const several = new Set(d.set).size > 1;
     ob.add(ctx.row(SM.predict.plotWithCode(ctx, bySet(r, (i) => d.rows[i] + 1, (i) => d.t2[i]), {
-      xaxis: { title: { text: 'Row' }, zeroline: false }, yaxis: { title: { text: 'T²' }, rangemode: 'tozero' }, margin: { l: 52, r: 8, t: several ? 26 : 8, b: 42 }, showlegend: several, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' },
+      xaxis: { title: { text: 'Row' }, zeroline: false }, yaxis: { title: { text: 'T²' }, rangemode: 'tozero', autorangeoptions: { include: 1.1 * r.ucl } }, margin: { l: 52, r: 8, t: several ? 26 : 8, b: 42 }, showlegend: several, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' },
       shapes: [{ type: 'line', xref: 'paper', yref: 'y', x0: 0, x1: 1, y0: r.ucl, y1: r.ucl, line: { color: col.line, width: 1.3, dash: 'dash' }, label: { text: `UCL ${fmt(r.ucl, { sig: 4 })}`, font: { size: 10, color: col.line }, textposition: 'end' } }],
     }, { width: 560, height: 270, title: 'T² by row' }, (r.plots || {}).head_code, (r.plots || {}).t2)),
     ctx.note(`Hotelling's T² of each row's X scores, Σₐ tₐ²/sₐ² with sₐ² the training variance of factor a: how far the row is from the centre of the model plane. The dashed limit is ((n − 1)²/n) times the ${fmt(100 * (1 - ctx.alpha))}% quantile of Beta(k/2, (n − k − 1)/2) (the training rows' own distribution; α from the report's Set α Level). Drag over points to select rows.`));

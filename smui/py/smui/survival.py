@@ -1549,18 +1549,20 @@ def phreg_fit(table, time, effects=(), rows=None, censor=None, censor_code=1, fr
     if X0.shape[1] == 0 or models.rank(X - X.mean(axis=0)) < X0.shape[1]:
         return {'error': 'the effects are collinear or constant: some parameters cannot be estimated'}
 
+    Xc = X - X.mean(axis=0)
+    far = bool(np.any(np.abs(X.mean(axis=0)) > 1e3 * X.std(axis=0)))
+    own = far or models.own_units(Xc, sizes=1e3) is not None
+
     def cox(cols):
         """The log-likelihood, the estimates and their covariance of the
         columns cols: in units of the design's own where the search needs
         them (models.own_units; the columns about their means, which the
-        partial likelihood does not see)."""
-        A = X[:, cols]
-        T = models.own_units(A - A.mean(axis=0), sizes=1e3)
-        mod = PHReg(t, A if T is None else (A - A.mean(axis=0)) @ T, status=ev, ties=ties)
+        partial likelihood does not see, and which it loses its digits
+        without where they lie far from zero)."""
+        T = models.own_basis(Xc[:, cols]) if own else np.eye(len(cols))
+        mod = PHReg(t, Xc[:, cols] @ T if own else X[:, cols], status=ev, ties=ties)
         res = mod.fit(disp=0)
-        T = np.eye(len(cols)) if T is None else T
         return mod, float(res.llf), T @ np.asarray(res.params, dtype=float), T @ np.asarray(res.cov_params(), dtype=float) @ T.T
-    own = models.own_units(X - X.mean(axis=0), sizes=1e3) is not None
     mod, llf, b, V = cox(list(range(X.shape[1])))
     se = np.sqrt(np.maximum(np.diag(V), 0))
     llf0 = float(mod.loglike(np.zeros(len(b))))
