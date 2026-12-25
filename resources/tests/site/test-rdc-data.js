@@ -261,11 +261,16 @@ check('moles in a becquerel of a nuclide with a half-life of a year: a year of s
     return { names: s.names, members: memberRows(s, 'Cs-137', s.names.map((n) => n === 'Cs-137' ? 5 : 0)), branches: branchRows(s),
       chart: chartRows({ timeunit: 'year', times: [0, 1], rows: [{ name: 'Cs-137', values: [5, 4.9] }, { name: 'Ba-137m', values: [0, 4.6] }], total: [5, 9.5] }) }; })()`);
   const cs = sheets.members[1], stable = sheets.members[3];
-  check('the workbook\'s nuclides: a column under each heading', sheets.members.map((r) => r.length), Array(4).fill(15));
-  check('... Cs-137: its half-life in seconds, 3.2 TBq to the gram, all of the start\'s decays, 5 Bq at the start', [cs[0], cs[1], cs[2], cs[4], cs[6], cs[13], cs[14]],
+  check('the workbook\'s nuclides: a column under each heading', sheets.members.map((r) => r.length), Array(4).fill(16));
+  check('... Cs-137: its half-life in seconds, 3.2 TBq to the gram, all of the start\'s decays, 5 Bq at the start', [cs[0], cs[1], cs[2], cs[4], cs[6], cs[14], cs[15]],
     ([n, z, a, s, b, share, at]) => n === 'Cs-137' && z === 55 && a === 137 && Math.abs(s / (30.1671 * 86400 * Y) - 1) < 1e-3 && Math.abs(b / 3.2e12 - 1) < 0.01 && share === 1 && at === 5);
-  check('... and Ba-137, which is stable: no half-life, energy, dose or activity, and all of the decays end there', [stable.map((v, i) => (v === null ? i : -1)).filter((i) => i >= 0), stable[13]],
-    ([empty, share]) => empty.join() === '4,5,6,8,9,10,11,12,14' && near(1, 1e-5)(share));
+  check('... and Ba-137, which is stable: no half-life, energy, dose or activity, and all of the decays end there', [stable.map((v, i) => (v === null ? i : -1)).filter((i) => i >= 0), stable[14]],
+    ([empty, share]) => empty.join() === '4,5,6,8,9,10,11,12,13,15' && near(1, 1e-5)(share));
+  /* What a member's energies are known as: all of them, a part, in part estimated, or none given. */
+  const energies = P(`(() => { const start = icrpRn('Cs-137'); return [{}, { energyKnown: false }, { energyEstimated: true }, { energyKnown: false, energyEstimated: true }, { energyKnown: false, Alpha_energy: 0, Electron_energy: 0, Photon_energy: 0 }]
+    .map((o) => memberRows(decaySystem(['Cs-137'], () => Object.assign({}, start, o)), 'Cs-137', [0])[1].slice(8, 12)); })()`);
+  check('... energies of which the data sets give only a part are there as at least so much, those estimated in part as that, and none where there is none',
+    energies.map((r) => [r[1] > 0, r[3]]), [[true, null], [true, 'at least these'], [true, 'estimated in part'], [true, 'at least these'], [false, 'not known']]);
   check('the workbook\'s branches: from, how, to and how much', sheets.branches, (r) => r.length === 4 && r[0].length === 6
     && r.slice(1).map((x) => x.slice(0, 3).join(' ')).sort().join('; ') === 'Ba-137m IT Ba-137; Cs-137 \u03b2- Ba-137; Cs-137 \u03b2- Ba-137m'
     && Math.abs(r.slice(1).filter((x) => x[0] === 'Cs-137').reduce((t, x) => t + x[3], 0) - 1) < 1e-5);

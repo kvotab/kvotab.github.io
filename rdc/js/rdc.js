@@ -666,16 +666,18 @@ function tableCsv(table) {
   the data leave empty is empty, not nought.
 */
 var MEMBER_HEADINGS = ['Nuclide', 'Z', 'A', 'Half-life', 'Half-life (s)', 'Decay constant (1/s)', 'Specific activity (Bq/g)', 'Atomic mass (g/mol)',
-    'Alpha energy (MeV per decay)', 'Electron energy, beta too (MeV per decay)', 'Photon energy (MeV per decay)',
+    'Alpha energy (MeV per decay)', 'Electron energy, beta too (MeV per decay)', 'Photon energy (MeV per decay)', 'Energies known as',
     'Ingestion, adult (Sv/Bq)', 'External, soil ((Sv/s)/(Bq/m\u00B3))', 'Share of the start\u2019s decays that reach it', 'At the start (Bq)'];
 function memberRows(system, start, activities) {
     var shares = sharesReaching(system, start);
     return [MEMBER_HEADINGS].concat(system.names.map(function (name, i) {
         var rec = system.records[i], life = decays(rec) ? rec.Halflife_y * perYear('second') : null;
-        var energy = function (v) { return life && rec.energyKnown !== false ? v : null; };
+        var whole = rec.energyKnown !== false, given = whole || quantityFactor(rec, 'Total_energy') > 0;
+        var energy = function (v) { return life && given ? v : null; };
+        var known = !life ? null : !given ? 'not known' : !whole ? 'at least these' : rec.energyEstimated ? 'estimated in part' : null;
         var dose = function (v) { return life && v > 0 ? v : null; };
         return [name, rec.Z, rec.A, plainLife(rec.Halflife), life, life && Math.LN2 / life, life && 1 / quantityFactor(rec, 'Mass'), molarMass(rec),
-            energy(rec.Alpha_energy), energy(rec.Electron_energy), energy(rec.Photon_energy), dose(rec.DCC_ing), dose(rec.DCC_ext),
+            energy(rec.Alpha_energy), energy(rec.Electron_energy), energy(rec.Photon_energy), known, dose(rec.DCC_ing), dose(rec.DCC_ext),
             Math.min(1, shares[i]), life ? activities[i] : null];
     }));
 }

@@ -226,8 +226,10 @@ const text = [
       rec(to, [[8, 'N'], ...norm]), ...(opt ? [rec(to, [[7, 'P'], [8, 'N'], [78, opt]])] : []),
       ...loose.map((r) => rec(to, r)), ...levels.flatMap(([e, ...records]) => [L(to, e, '', '', '', e === isomer ? 'M1' : ''), ...records.map((r) => rec(to, r))]), '', ...more,
     ].join('\n'));
-    const st = at(z, +from.slice(0, 3))(b.finish({}).summary).s[state === '0.0' ? 0 : 1];
-    return { emit: st.emit, flags: st.emitx || 0, br: st.br, share: ((st.br[0] || [])[2] || []).map(([, , k, f]) => [k, +f.toFixed(4)]) };
+    const made = b.finish({});
+    const st = at(z, +from.slice(0, 3))(made.summary).s[state === '0.0' ? 0 : 1];
+    const { rad } = (made.details.get(+from.slice(0, 3)) || { nuc: {} }).nuc[z] || {};
+    return { emit: st.emit, flags: st.emitx || 0, br: st.br, beta: ((rad && rad[0].b) || []).map((x) => x[3]), share: ((st.br[0] || [])[2] || []).map(([, , k, f]) => [k, +f.toFixed(4)]) };
   };
   const g = (e, ri = '', cc = '') => [[8, 'G'], [10, e], [22, String(ri)], [56, cc]];
   const beta = (ib, dib = '') => [[8, 'B'], [22, String(ib)], [30, dib]];
@@ -259,6 +261,25 @@ const text = [
     decay({ levels: [['0.0'], ['1000.0', beta(120), g('1000.0', 160)], ['2000.0', beta(80), g('1000.0', 80)]] }), mev(0, 1.53333, 2.4, 2));
   check('... one per cent too many is let pass', decay({ levels: [['0.0', beta(21)], ['1000.0', beta(80), g('1000.0', 80)]] }), mev(0, 1.75333, 0.8, 0));
 
+  /* Half of the decays are beta-minus, the other half fission, and of those 40 feed 2000 keV and 60 1000 keV: 20 and 30 of 100 decays of the nuclide. */
+  const half = { own: '%B-=50$%SF=50', norm: [[10, '1.0'], [32, '0.5'], [42, '1.0']] };
+  const fed = (up, low, one, two) => [['0.0'], ['1000.0', beta(low), g('1000.0', one)], ['2000.0', beta(up), g('1000.0', two)]];
+  const whole = (0.2 * 4 + 0.3 * 5) / 3;
+  check('toy: feedings per 100 decays of the branch are taken times the branching', [decay({ ...half, levels: fed(40, 60, 100, 40) })].map((r) => [mev(0, whole, 0.7, 0)(r), r.beta]), [[true, ['30', '20']]]);
+  check('... but not those per 100 decays of the nuclide, though the normalisation says so: they add up to the branch, and to what the gamma rays leave each level',
+    [decay({ ...half, levels: fed(20, 30, 100, 40) })].map((r) => [mev(0, whole, 0.7, 0)(r), r.beta]), [[true, ['30', '20']]]);
+  check('... that they add up to the branch is not enough: by these gamma rays they are half of the branch, and the other half is not told of',
+    [decay({ ...half, levels: fed(20, 30, 50, 20) })].map((r) => [mev(0, whole / 2, 0.35, 1)(r), r.beta]), [[true, ['15', '10']]]);
+  check('... where no gamma ray tells, they have to be the branch to a hundredth', [50, 48].map((ib) => decay({ ...half, levels: [['0.0', beta(ib)]] })).map((r, i) => mev(0, [1, 0.48][i], 0, i)(r)), [true, true]);
+
+  /* An energy is marked as low, 1, where it is of less than nine in ten of the decays. */
+  const some = (ground) => decay({ levels: [['0.0', beta(ground)], ['1000.0', beta(60), g('1000.0', 60)]] });
+  check('toy: feedings of 85 in 100 decays: the energy is of those, and marked; of 91 it is not', [mev(0, 0.5 + 1, 0.6, 1)(some(25)), mev(0, 0.62 + 1, 0.6, 0)(some(31))], [true, true]);
+  const four = { norm: [[10, '1.25'], [32, '0.8'], [42, '1.25']], levels: [['0.0'], ['1000.0', beta(80), g('1000.0', 80)]] };
+  check('... so is that of a nuclide with a way of decay that has no percentage, or whose beta decays are followed by neutrons in one of five',
+    [decay({ ...four, own: '%B-=80$%A=?' }).flags, decay({ own: '%B-=100$%B-N=20', levels: four.levels }).flags, decay({ ...four, own: '%B-=80$%B-N=20' }).flags], [1, 1, 1]);
+  check('... and not where the rest is fission, whose energy is not counted', decay({ ...four, own: '%B-=80$%SF=20' }), mev(0, 0.8 * 5 / 3, 0.8, 0));
+
   /* An isomer at 400 keV: 60 of 95 come by the unseen ray of the level above it, 10 by a ray that is seen, 20 straight. */
   const iso = [['0.0'], ['400.0', g('400.0', 90)], ['450.0', g('50.0')], ['1000.0', g('550.0', 60), g('600.0', 10), g('1000.0', 5)]];
   const through = decay({ isomer: '400.0', norm: br1, levels: iso });
@@ -285,6 +306,8 @@ const text = [
   check('... with no percentage where the data set has none', ways({ norm: [[10, '1.0']] }), [['B-', null, [[42, 100, 0, 1]], 2]]);
   const it = (br) => [rec('100NB', [[10, '100NB IT DECAY']]), rec('100NB', [[8, 'P'], [10, '300.0'], [22, '6-'], [40, '1.5 S']]), rec('100NB', [[8, 'N'], ...br]), L('100NB', '0.0'), L('100NB', '300.0', '', '', '', 'M1'), rec('100NB', g('300.0', 100)), ''];
   check('... an isomer too, by each data set it has', ways({ state: '300.0', norm: [[10, '1.0'], [32, '0.14'], [42, '1.0']], more: it([[10, '0.86'], [32, '0.86']]) }), (br) => JSON.stringify(br.map(([m, p, , mark]) => [m, p, mark]).sort()) === JSON.stringify([['B-', 14, 2], ['IT', 86, 2]]));
+  check('... and the energy of both is the whole of it, that of the transition with no feedings to go by',
+    decay({ own: '', state: '300.0', norm: [[10, '1.0'], [32, '0.14'], [42, '1.0']], levels: plain, more: it([[10, '1.0'], [32, '0.86']]) }), mev(0, 0.14 * 5.3 / 3, 0.14 + 0.86 * 0.3, 0));
   check('... while isomeric transition with no percentage is no more than what an isomer is taken for without it', decay({ own: '', state: '300.0', mode: 'XX', levels: [['0.0']], more: it([[10, '1.0']]) }).br, [['IT', 100, [[41, 100, 0, 1]], 1]]);
   check('... a stable nuclide has none, though a data set looks for one', ways({ half: 'STABLE' }), []);
 }
@@ -613,6 +636,15 @@ check('percent: 0.0037', C.pctText(0.0037), '0.0037 %');
   check('238Pa, 160mEu, 208Hg, 234Ac, 231Ra, 195Pb, 194Bi and 183Hg: what their gamma rays leave them, in MeV', [all(91, 238), all(63, 160, 1), all(80, 208), all(89, 234), all(88, 231), all(82, 195), all(83, 194), all(80, 183)], [2.16, 2.88, 2.31, 2.7, 1.16, 1.64, 3.81, 3.07]);
   check('152Ho, fed by upper limits of 217 %, and 191mTl and 68mCu by their own data sets', [all(67, 152), all(81, 191, 1), all(29, 68, 1)], [3.77, 1.11, 1.18]);
   check('132Pr, whose gamma rays are given relative only to those of the same level: not known', em(59, 132), undefined);
+  /* Data sets with feedings per 100 decays of the nuclide, which their normalisation takes times the branching once more. */
+  check('117mIn, 131mTe, 145mGd, 137mCe and 197mPt: their feedings count once (ICRP 0.525, 1.64, 0.874, 0.262 and, with 197mAu, 0.409)',
+    [all(49, 117, 1), all(52, 131, 1), all(64, 145, 1), all(58, 137, 1), all(78, 197, 1)], [0.525, 1.57, 0.874, 0.26, 0.394]);
+  /* The mark of an energy that is too low, from less than nine in ten of the decays. */
+  const low = (z, a, k = 0) => (idx.get(z, a).s[k].emitx || 0) & 1;
+  check('marked as not all known: 228Pa, 161Er, 120mI, 207Rn and 133mTe, whose feedings add up to too little, 169mRe, of which 0.2 % is known, and 87As, whose neutrons are not counted',
+    [low(91, 228), low(68, 161), low(53, 120, 1), low(86, 207), low(52, 133, 1), low(75, 169, 1), low(33, 87)], Array(7).fill(1));
+  check('... and not where one data set has few feedings and the others the rest: 54Mn, 133mBa, 197mHg, 225Ra; nor 252Cf, of which 3 % is fission',
+    [low(25, 54), low(56, 133, 1), low(80, 197, 1), low(88, 225), low(98, 252)], Array(5).fill(0));
   /* What a state gives off is no more than its decays have, Q and its own
      energy, where all of its ways are ones whose Q the file has. Alpha
      energies are the evaluators' own, and up to 6 % above Q. */

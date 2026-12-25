@@ -7,9 +7,9 @@
    ENSDF gives the half-lives, the branches and so the chains, as
    rdc-ensdf.js builds them for Radionuclide Decay Chains (ensdf-core.js's
    buildChain(), isomers under a second passed through), and the energy
-   each decay gives off, where the release gives it. Where it does not, the
-   energy is ICRP 107's for the same state; atomic masses are ICRP 107's
-   throughout, as ENSDF has none.
+   each decay gives off, where the release gives all of it. Where it does
+   not, the energy is ICRP 107's for the same state; atomic masses are
+   ICRP 107's throughout, as ENSDF has none.
 
    A nuclide the inventory names is the ENSDF state of that nuclide whose
    half-life is closest to ICRP 107's for the name, within a fifth of a

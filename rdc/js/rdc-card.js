@@ -79,10 +79,12 @@ function cardParents(rec) {
     }));
 }
 
-/* The energies of a decay, in MeV: what is not given says so rather than 0. */
+/* The energies of a decay, in MeV: what is not given says so rather than 0,
+   and what the data sets give only a part of is at least so much. */
 function cardEnergies(rec) {
-    if (rec.energyKnown === false) return [make('p', 'card-none', 'The decay data sets give no energies.')];
-    var sign = rec.energyEstimated ? '\u2248 ' : '';
+    var whole = rec.energyKnown !== false;
+    if (!whole && !(quantityFactor(rec, 'Total_energy') > 0)) return [make('p', 'card-none', 'The decay data sets give no energies.')];
+    var sign = !whole ? '\u2265 ' : rec.energyEstimated ? '\u2248 ' : '';
     var line = function (value) { return value > 0 ? sign + numberText(value, 4) + ' MeV' : '\u2013'; };
     return [cardFacts([['Alpha', line(rec.Alpha_energy)], ['Electrons, beta too', line(rec.Electron_energy)], ['Photons', line(rec.Photon_energy)],
         ['Together', line(quantityFactor(rec, 'Total_energy'))]])];

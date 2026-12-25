@@ -37,9 +37,9 @@
     <!-- ENSDF, the other database: the reader and the chains of the Chart of
          Nuclides (ensdf.html), where its releases come from, and the records
          this page draws made from them. -->
-    <script src="./ensdf/js/ensdf-parse.js?v=20261225a"></script>
+    <script src="./ensdf/js/ensdf-parse.js?v=20261225b"></script>
     <script src="./ensdf/js/ensdf-core.js?v=20261225a"></script>
-    <script src="./ensdf/js/ensdf-sources.js?v=20261225a"></script>
+    <script src="./ensdf/js/ensdf-sources.js?v=20261225b"></script>
     <script src="./ensdf/js/ensdf-menu.js?v=20261209c"></script>
     <script src="./rdc/js/rdc-ensdf.js?v=20261222"></script>
     <script src="./vendors/js/cytoscape.umd.js?v=20260911"></script>
@@ -197,7 +197,7 @@
             <h3 id="help-coefficients">Dose coefficients and energies</h3>
             <p>The radiotoxicity on ingestion is the activity times the committed effective dose to an adult per becquerel swallowed (Sv/Bq), from <a href="https://www.icrp.org/publication.asp?id=icrp%20publication%2072" target="_blank" rel="noopener noreferrer" title="ICRP, 1995.">ICRP Publication 72</a>. The external radiotoxicity is the activity times the effective dose rate on soil contaminated evenly to an infinite depth, (Sv/s)/(Bq/m&sup3;), from the <a href="https://www.epa.gov/radiation/federal-guidance-report-no-15-external-exposure-radionuclides-air-water-and-soil" target="_blank" rel="noopener noreferrer" title="EPA, 2019.">EPA's Federal Guidance Report 15</a>: its unit is Sv&middot;m&sup3;/s, and divided by the volume of soil the activity is spread in it is a dose rate.</p>
             <p>The coefficients are the same whatever the database. A state of ENSDF takes those of the same nuclide in ICRP Publication 107, an isomer those of the ICRP 107 isomer with its half-life; a member with none counts as zero.</p>
-            <p>The energies are those given off in one decay by alpha particles, by electrons (beta particles, conversion and Auger electrons) and by photons. With ENSDF they come from the decay data sets, as the Chart of Nuclides works them out; the X-rays and Auger electrons after electron capture, which ENSDF does not list, are estimated from the K-shell binding energy, and marked &asymp;. The decay heat is all of them as a power.</p>
+            <p>The energies are those given off in one decay by alpha particles, by electrons (beta particles, conversion and Auger electrons) and by photons. With ENSDF they come from the decay data sets, as the Chart of Nuclides works them out; the X-rays and Auger electrons after electron capture, which ENSDF does not list, are estimated from the K-shell binding energy, and marked &asymp;. Where the data sets account for only a part of the decays, the energies are those of that part, and marked &ge;. The decay heat is all of them as a power.</p>
 
             <h3 id="help-method">How the decay is worked out</h3>
             <p>The activities are the solution of the Bateman equations for the whole chain, branches and all, by a rational approximation of the matrix exponential (CRAM, order 16), right to about ten digits however far apart the half-lives are. A year is the tropical year of 365.242196 days, as in ICRP Publication 107. A stable nuclide collects what decays to it. What spontaneous fission leaves is not followed.</p>
@@ -497,10 +497,10 @@ KVOT.initMap('kvotmap');
 <script src="./rdc/js/rdc-find.js?v=20261222"></script>
 <script src="./rdc/js/rdc-link.js?v=20261222"></script>
 <script src="./rdc/js/rdc-picture.js?v=20261222"></script>
-<script src="./rdc/js/rdc.js?v=20261222"></script>
+<script src="./rdc/js/rdc.js?v=20261225b"></script>
 <script src="./rdc/js/rdc-page.js?v=20261222"></script>
 <script src="./rdc/js/rdc-graph.js?v=20261222"></script>
-<script src="./rdc/js/rdc-card.js?v=20261222"></script>
+<script src="./rdc/js/rdc-card.js?v=20261225b"></script>
 <script src="./rdc/js/rdc-chart.js?v=20261222"></script>
 <script src="./rdc/js/rdc-table.js?v=20261222"></script>
 <script src="./rdc/js/rdc-time.js?v=20261222"></script>

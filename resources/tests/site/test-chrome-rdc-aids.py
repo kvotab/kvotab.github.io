@@ -619,11 +619,13 @@ async def card(p):
     await way('Bi-213m')
     message = await p.settle("[document.querySelector('.failure-banner-text').textContent, CY.nodes().first().id()]", lambda v: 'Bi-213m' in v[0])
     check('  one with no half-life there: said, and the chain stays', message, ['Bi-213m has no half-life in ENSDF 2026-09-01, so no chain can start from it.', 'Bi-213'])
-    for name, says in (('Be-11', {'Alpha': '–', 'Electrons, beta too': '≈ 4.653 MeV', 'Photons': '≈ 1.751 MeV', 'Together': '≈ 6.403 MeV'}), ('Be-15', 'The decay data sets give no energies.')):
+    for name, what, says in (('Be-11', 'estimated', {'Alpha': '–', 'Electrons, beta too': '≈ 4.653 MeV', 'Photons': '≈ 1.751 MeV', 'Together': '≈ 6.403 MeV'}),
+                             ('Rn-207', 'known only in part', {'Alpha': '≥ 1.313 MeV', 'Electrons, beta too': '≥ 0.1762 MeV', 'Photons': '≥ 0.6462 MeV', 'Together': '≥ 2.135 MeV'}),
+                             ('Be-15', 'not known', 'The decay data sets give no energies.')):
         await p.go(f'#{name};db=ensdf-260901')
         await p.press_circle(name)
         c = await p.settle(CARD, lambda v: bool(v) and v['title'] == name)
-        check(f'  {name}, whose energies are {"estimated" if name == "Be-11" else "not known"}: it says so', c['sections']['Energy of a decay'], says)
+        check(f'  {name}, whose energies are {what}: it says so', c['sections']['Energy of a decay'], says)
     await p.go('#Eu-152n')
     await p.press_circle('Eu-152n')
     await p.need('cardIsOpen()', 'the card of Eu-152n')

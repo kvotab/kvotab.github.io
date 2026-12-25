@@ -603,6 +603,20 @@ async def part_lists():
         v = await listed(page, 'of Cs, Ba, La and Ce')
         check('... symbols, names and a stretch of atomic numbers are read', (v['sum'][v['sum'].index('nuclides'):], v['bad'], {n.lstrip('0123456789m') for n in v['names']}),
               ('nuclides and isomers of Cs, Ba, La and Ce with a half-life of 1 y or more.', [], {'Cs', 'Ba', 'La', 'Ce'}))
+        plain = [n for n in v['notes'] if n.startswith('MeV per decay')]
+
+        # An energy that is not all known.
+        await page.retype('#nzLivesElements', 'I Te')
+        await page.retype('#nzLivesFrom', '50 min')
+        await page.retype('#nzLivesTo', '1 h')
+        v = await listed(page, 'between 50 min and 1 h')
+        _, _, rows = await saved_as_csv(page)
+        check('an energy per decay that is not all known has ≥ before it (120mI, 133mTe), which the line under the list explains where there is one, and a column of its own in the file',
+              ([r.split('|')[0::3] for r in v['first']], [n.split('. ')[0] for n in v['notes'] if n.startswith('MeV per decay')], [('≥' in n, n.count('.')) for n in plain], [[r[0], r[-2]] for r in rows[4:]]),
+              ([['133mTe', '≥ 1.68'], ['120mI', '≥ 2.47'], ['134I', '3.18']], ['MeV per decay is the energy of the α particles, electrons and photons of the nuclide’s own decay, without its daughters’; “≥” marks one that is not all known'], [(False, 2)],
+               [['nuclide', 'some of that energy is not known'], ['133mTe', 'yes'], ['120mI', 'yes'], ['134I', '']]))
+        await page.retype('#nzLivesTo', '')
+        await page.retype('#nzLivesFrom', '1 y')
 
         # A way of decay.
         await page.retype('#nzLivesElements', '')
@@ -1049,6 +1063,18 @@ async def part_inventory():
         check('as amounts (mol) 60Ni is drawn too, and after a half-life each has half of what the cobalt had, the total as it was',
               (start['total'] is not None, v['total'] == start['total'], start['rows']['60Co'] == start['total'], v['rows']['60Co'] == v['rows']['60Ni'], v['rows']['60Co'] != start['rows']['60Co'], v['at']),
               (True, True, True, True, True, 'At 5.2712 years:'))
+
+        # What is not all known.
+        said = {}
+        for q in ('I-120m', 'In-117m'):
+            await page.goto(BASE + '#' + q)
+            await page.click('[data-tab="inventory"]')
+            await page.until("!!document.querySelector('.nz-inv-table tbody tr')", tries=80)
+            await page.choose('#nzInvQty', 'total')
+            await page.until("document.getElementById('nzInvNotes').textContent.includes('Energy per decay is worked out')")
+            said[q] = await page.js("[...document.querySelectorAll('#nzInvNotes li')].map((li) => li.textContent).filter((t) => t.startsWith('Not all of'))")
+        check('drawn as energy, the notes under the chart name the members whose energy is not all known: 120mI, and nothing of 117mIn’s chain', said,
+              {'I-120m': ['Not all of what these give off is known — for some of their decays the database has no data set, or one that does not say where they go, or no percentage: 120mI.'], 'In-117m': []})
         check('inventory: no error reached the console', page.errors, [])
 
 
@@ -1077,6 +1103,14 @@ async def part_panel():
         check('an isomer has its own (137mBa), an α emitter its α energy (238U), a pure β emitter electrons only (3H)',
               (out['Ba-137m'], out['U-238'], out['H-3']),
               (('1.99×1019 Bq/g', 'electrons 0.0646 · photons 0.597 MeV'), ('1.24×104 Bq/g', 'α 4.26 · electrons 0.0104 · photons 1.04×10−3 MeV (its own, without its daughters’)'), ('3.58×1014 Bq/g', 'electrons 5.68×10−3 MeV')))
+        said = {}
+        for q in ('I-120m', 'I-120', 'Te-133m', 'In-117m'):
+            await page.ev(f"ENSDFPage.select('{q}'); 1")
+            await asyncio.sleep(0.3)
+            said[q] = (await page.js(FACTS)).get('Energy per decay')
+        check('where the data sets account for less than nine in ten of the decays, that is said beside the energy (120mI, 133mTe), and not where they account for all of them (120I, 117mIn)', said,
+              {'I-120m': 'electrons 0.582 · photons 1.89 MeV (not all of it is known)', 'I-120': 'electrons 1.17 · photons 2.09 MeV',
+               'Te-133m': 'electrons 0.299 · photons 1.38 MeV (not all of it is known; its own, without its daughters’)', 'In-117m': 'electrons 0.434 · photons 0.0906 MeV (its own, without its daughters’)'})
 
         # The three tabs saved.
         await page.ev("ENSDFPage.select('Co-60'); 1")

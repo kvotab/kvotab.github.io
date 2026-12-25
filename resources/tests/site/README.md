@@ -708,7 +708,7 @@ the elements' texts, free of words run together and powers of ten written flat;
 the cells of the periodic table in an element's box, one for each element, with
 the lanthanides 57-71 in their row (it held 56-70: lutetium lit no cell and
 barium two). Last, the numbers and the times typed into the page's fields, and
-the numbers, spans of time and shares it writes. 83 checks.
+the numbers, spans of time and shares it writes. 84 checks.
 
 The page used to make some of these checks itself, on every load, writing
 what it found to the console, with more behind `?selftest=1` and
@@ -755,10 +755,10 @@ its own:
   full screen it would end.
 - **card**: a nuclide's data, in and out of the chain; its parents, from both
   databases; the members left out and counted with it; energies that ENSDF only
-  estimates or does not have; the amounts in it at the time shown; the chain
-  moved to show a member beside the card, and moved back; a slow click, which
-  is not a finger's long press and brings no menu; Escape with the help open
-  over the card, which closes the help and leaves the card.
+  estimates, gives in part or does not have; the amounts in it at the time
+  shown; the chain moved to show a member beside the card, and moved back; a
+  slow click, which is not a finger's long press and brings no menu; Escape
+  with the help open over the card, which closes the help and leaves the card.
 - **keys**: the chain by the arrow keys, Home and End, the menu and the card
   from there or from the mouse, a member out of view brought into it, the zoom,
   and what a screen reader is told; an arrow bent past a circle, straight once
@@ -789,7 +789,7 @@ its own:
 The page is given stand-ins for the clipboard and for saving a file, and what
 it hands them is what is read. Nothing is given a length of time to happen in:
 the page is asked until the thing is so, for as long as `SITE_WAIT` says (30
-s). 304 checks. Chrome gives a tab that is not in front less and less of a busy
+s). 305 checks. Chrome gives a tab that is not in front less and less of a busy
 machine, until one key takes it a quarter of a minute: started with
 `--disable-renderer-backgrounding`, `--disable-backgrounding-occluded-windows`
 and `--disable-background-timer-throttling` it does not.

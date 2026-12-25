@@ -32,7 +32,7 @@
   const SRC = KVOT_ENSDF_SOURCES;
 
   /* The stamp of the worker is ensdf-sources.js's, and of ICRP 107 rdc.html's. */
-  const WORKER_URL = './ensdf/js/ensdf-worker.js?v=20261225a';
+  const WORKER_URL = './ensdf/js/ensdf-worker.js?v=20261225b';
   const ICRP_URL = './resources/js/rndecaydata.js?v=20260911';
   const ICRP = { key: 'icrp', label: 'ICRP Publication 107', short: 'ICRP 107' };
   /* How many rows a list shows before it asks. */
@@ -161,6 +161,7 @@
     if (ask.from !== null && ask.to !== null && ask.from > ask.to) { [ask.from, ask.to] = [ask.to, ask.from]; ask.words.reverse(); }
     const rows = SELECT.select(state.idx, { from: ask.from, to: ask.to, decay: L.decay, share: ask.share, elements: ask.elements, states: L.states });
     const mode = !NO_MODE.includes(L.decay);
+    const partly = (r) => !Number.isNaN(r.energy) && !!(r.st.emitx & 1);
     const cols = [
       NAME,
       { by: 'life', label: 'T½', text: true, html: (r) => lifeHtml(r.st) },
@@ -168,12 +169,12 @@
     ];
     if (mode) cols.push({ by: 'share', label: 'Share (%)', html: (r) => (Number.isNaN(r.share) ? '?' : supHtml(INV.numText(r.share))) });
     cols.push(
-      { by: 'energy', label: 'MeV per decay', html: (r) => (Number.isNaN(r.energy) ? '' : `${r.st.emitx & 1 ? '≥ ' : ''}${supHtml(INV.numText(r.energy))}`) },
+      { by: 'energy', label: 'MeV per decay', html: (r) => (Number.isNaN(r.energy) ? '' : `${partly(r) ? '≥ ' : ''}${supHtml(INV.numText(r.energy))}`) },
       { by: 'activity', label: 'Bq/g', html: (r) => (Number.isNaN(r.activity) ? '' : supHtml(INV.numText(r.activity))) },
     );
     const notes = [];
     if (rows.length) {
-      notes.push('MeV per decay is the energy of the α particles, electrons and photons of the nuclide’s own decay, without its daughters’. Bq/g is the activity of a gram of the nuclide by itself.');
+      notes.push(`MeV per decay is the energy of the α particles, electrons and photons of the nuclide’s own decay, without its daughters’${rows.some(partly) ? '; “≥” marks one that is not all known' : ''}. Bq/g is the activity of a gram of the nuclide by itself.`);
       if (mode) notes.push(`The share is of all the decays of the nuclide${L.decay === 'bn' ? ', the ways of giving off one neutron or more taken together' : ''}; “?” is a decay ENSDF names without a share. One with only an upper limit was looked for and not seen, and is not listed.`);
       if (rows.some((r) => /^[<>~]/.test(String(r.st.t || '')) || /^(LT|GT|LE|GE|AP)/.test(String(r.st.dt || '')))) notes.push('A half-life ENSDF gives only as a limit, or as about so much, counts as that value.');
     }
@@ -519,7 +520,7 @@
       ] },
       { heading: 'Elements', text: 'Symbols, names or atomic numbers, and a hyphen from one to another: `Cs Ba`, `57-71`, `U-Cm`.' },
       { heading: 'The columns', list: [
-        '**MeV per decay** is the energy of the α particles, electrons and photons of the nuclide’s own decay, as its Nuclide tab gives it, neutrinos and daughters left out.',
+        '**MeV per decay** is the energy of the α particles, electrons and photons of the nuclide’s own decay, as its Nuclide tab gives it, neutrinos and daughters left out. **≥** marks one that is not all known.',
         '**Bq/g** is the activity of a gram of the nuclide by itself.',
         'A click on a heading puts the list in that column’s order, and again turns it round.',
       ] },

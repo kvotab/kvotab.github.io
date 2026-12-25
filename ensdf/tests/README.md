@@ -7,7 +7,7 @@ and headless Chrome.
 
     node ensdf/tests/test-parse.js
 
-188 checks in four parts:
+199 checks in four parts:
 
 1. **Fields**, each against what the ENSDF manual says the record means:
    NUCIDs (including `NN` for the neutron and `Z - 100` above Z = 109),
@@ -31,7 +31,9 @@ and headless Chrome.
    needs, against energies worked out by hand: feedings of the levels, with
    intensities per decay or only relative, a level whose one γ ray has none,
    and rays placed nowhere; feedings of more than all decays, upper limits
-   among them or not; what comes down to an isomer, and what goes to the
+   among them or not, and of fewer, which marks the energy as too low;
+   feedings per 100 decays of the nuclide where the normalisation is for those
+   of the branch, told by the γ rays; what comes down to an isomer, and what goes to the
    ground state unseen; positrons given only together with electron capture
    (11C, 18F, 68Ga, 64Cu and 89Zr as measured, to 0.02); a Q-value in MeV; and
    the ways of decay of a state whose adopted level names none.
@@ -68,12 +70,15 @@ and headless Chrome.
    nuclides must agree (1468 do for the 2026-09-01 release; the rest are
    evaluations that have moved on since 2008) — and of the energy given off
    per decay (at least 1040 of about 1260 within 5 % in all, with isomers
-   under a minute counted with their parents; 1047 are, and 1253 in their
+   under a minute counted with their parents; 1050 are, and 1253 in their
    alpha energy), with 210Po, 60Co, 137Cs, 234mPa and 55Fe by name, and
    226Ra carrying 222Rn to 214Po in equilibrium at T½ >= 1 y; twelve
    short-lived states whose data sets leave out what feeds the levels, give
    too much of it or go another way than an isomer is taken for (238Pa, 194Bi,
-   152Ho, 191mTl …), and 132Pr, whose energy is not known; and no state at all
+   152Ho, 191mTl …), and 132Pr, whose energy is not known; five isomers whose
+   feedings count once (117mIn, 131mTe, 145mGd …); which energies are marked as
+   too low (207Rn, 120mI, 169mRe …) and which are whole though one of their
+   data sets is short (54Mn, 133mBa, 197mHg …); and no state at all
    giving off more than its decays have, but for the 6 % that some alpha
    energies in the file are above Q. Then the decay
    itself: Bateman's two-member chain (15.7214 Bq after 5 d, as rdc.html
@@ -387,7 +392,7 @@ again.
     python3 ensdf/tests/test-ui-finding.py --jobs 6       six side by side
 
 On the same server and Chrome as `test-ui.py`, and the same two variables for
-other ports. 204 checks in seven parts, each in a tab of its own with a storage
+other ports. 207 checks in seven parts, each in a tab of its own with a storage
 of its own, with real keys and a real mouse; six side by side take about half a
 minute. The driver, `cdp.py`, is shared with `test-ui-decay.py`:
 
@@ -416,10 +421,11 @@ minute. The driver, `cdp.py`, is shared with `test-ui-decay.py`:
   the file let through, comes to the same answer as the file of lines --
   and the fixture opened as a database, which has no line and lets go of
   what was picked out.
-- **lists** (40): the view's two other lists. Half-lives and elements typed a
+- **lists** (41): the view's two other lists. Half-lives and elements typed a
   key at a time and never rewritten, a comma, what cannot be read (marked, with
-  a line that says how to write it), a way of decay and its least share, the
-  headings that order the list, the CSV, On chart, a nuclide opened from the
+  a line that says how to write it), an energy per decay that is not all known
+  (≥ before it), a way of decay and its least share, the headings that order
+  the list, the CSV, On chart, a nuclide opened from the
   list, what a reload keeps, the (i). What differs from ICRP 107, by half-life,
   by the energy given off per decay and in the nuclides listed; its file
   blocked, which is said, and let through, which Try again brings; two
@@ -433,15 +439,17 @@ minute. The driver, `cdp.py`, is shared with `test-ui-decay.py`:
   to its swatch, which is when the browser says "over" again), Show all, Space and
   Enter, another colouring, a colouring by a number; folded and unfolded and
   kept over a reload; folded by itself on a phone until the reader chooses.
-- **inventory** (20): a time typed over the table, never rewritten; its
+- **inventory** (21): a time typed over the table, never rewritten; its
   values worked for that time (226Ra at 1234 y is 0.586 of what it was, where
   the nearest time drawn has 0.585); the cursor at it; the pointer over the
   chart and away; a comma, text that is no time (marked, with a line under
   the field that says so, and no tooltip), nought, a time past the end, the
   field emptied; a click on the chart and Run through; the row in the
-  CSV; another unit; the total, and none for one member.
-- **panel** (15): specific activity and energy per decay on the Nuclide tab
-  (137Cs, 60Co, 137mBa, 238U, 3H, and none for 60Ni), and the Levels,
+  CSV; another unit; the total, and none for one member; the members whose
+  energy is not all known named under the chart.
+- **panel** (16): specific activity and energy per decay on the Nuclide tab
+  (137Cs, 60Co, 137mBa, 238U, 3H, and none for 60Ni; 120mI and 133mTe, whose
+  energy is not all known), and the Levels,
   Radiation and Data sets tabs saved as CSV, an isomer's under its own name,
   each γ ray with the level it ends in and what its data set is of, each button
   named by what it saves and with no tooltip.

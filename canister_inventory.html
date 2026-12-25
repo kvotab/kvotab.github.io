@@ -465,7 +465,7 @@
           <h3 id="help-half">Half-lives</h3>
           <p>The half-lives everything decays with, and turns moles into becquerels with: ICRP Publication 107’s by default. PSAR worked with half-lives of its own, those of its report’s Table D-1, with which it turned ORIGEN’s moles into becquerels. Once the report is open they can be chosen here; they then replace ICRP 107’s half-life for each nuclide they list, and the chains stay ICRP 107’s. The choice matters: PSAR’s Ni-59 lives 76 000 years and ICRP 107’s 101 000, so the same activity is a third more moles by ICRP 107.</p>
           <p>PSAR’s becquerels are turned back into moles with its own half-lives, whatever is chosen here, so that they are the moles PSAR had and compare with the moles of the inventory; from there they decay with the half-lives chosen. Only the report gives them: with the workbook alone, the half-lives chosen here are used, and the comparison says so.</p>
-          <p>An ENSDF release on the site, the one the Chart of Nuclides reads, can be chosen too. Its half-lives, its branches and so its chains, and the energy each decay gives off then take the place of ICRP 107’s, the chains built as Radionuclide Decay Chains builds them: every branch, isomers living under a second passed through. The atomic masses stay ICRP 107’s, as ENSDF gives none. A nuclide of the inventory is the state of that nuclide whose half-life in ENSDF is closest to ICRP 107’s (the inventory’s Am-242m is ENSDF’s Am-242m1). The release is read when it is first chosen. With ENSDF 2026, Ni-59 lives 76 000 years, as in PSAR, Se-79 327 000 and Th-229 7 907.</p>
+          <p>An ENSDF release on the site, the one the Chart of Nuclides reads, can be chosen too. Its half-lives, its branches and so its chains, and the energy each decay gives off then take the place of ICRP 107’s, the chains built as Radionuclide Decay Chains builds them: every branch, isomers living under a second passed through. The atomic masses stay ICRP 107’s, as ENSDF gives none, and so does the energy of a decay that ENSDF gives only in part. A nuclide of the inventory is the state of that nuclide whose half-life in ENSDF is closest to ICRP 107’s (the inventory’s Am-242m is ENSDF’s Am-242m1). The release is read when it is first chosen. With ENSDF 2026, Ni-59 lives 76 000 years, as in PSAR, Se-79 327 000 and Th-229 7 907.</p>
           <h3 id="help-type">Canisters</h3>
           <p>All canisters, or those of one reactor type. A canister’s type is that of most of its elements; in practice a canister holds one type only. Every view shows the canisters chosen here, except the comparison of the average canister with PSAR’s, which compares like with like (BWR with BWR, PWR with PWR, all with all).</p>
 
@@ -543,14 +543,14 @@
   -->
   <script src="./vendors/js/plotly-2.27.0.min.js?v=20260911"></script>
   <script src="./resources/js/rndecaydata.js?v=20260911"></script>
-  <script src="./ensdf/js/ensdf-parse.js?v=20261225a"></script>
+  <script src="./ensdf/js/ensdf-parse.js?v=20261225b"></script>
   <script src="./ensdf/js/ensdf-core.js?v=20261225a"></script>
   <script src="./canister_inventory/js/inventory-json.js?v=20261102b"></script>
   <script src="./canister_inventory/js/inventory-model.js?v=20261105"></script>
   <script src="./canister_inventory/js/inventory-psar.js?v=20261102d"></script>
-  <script src="./ensdf/js/ensdf-sources.js?v=20261225a"></script>
+  <script src="./ensdf/js/ensdf-sources.js?v=20261225b"></script>
   <script src="./rdc/js/rdc-ensdf.js?v=20261222"></script>
-  <script src="./canister_inventory/js/inventory-ensdf.js?v=20261102a"></script>
+  <script src="./canister_inventory/js/inventory-ensdf.js?v=20261225b"></script>
   <script src="./resources/js/kvot-info.js?v=20261004a"></script>
   <script src="./canister_inventory/js/inventory-ui.js?v=20261105"></script>
 </body>

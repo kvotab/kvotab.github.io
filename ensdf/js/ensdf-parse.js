@@ -599,7 +599,7 @@
   const ISOMER_MIN_S = 1e-6;
 
   /* Flags on a state's emitted energies (st.emitx). */
-  const EMIT_MISSING = 1;   // nothing says what a branch gives off: the energies are low
+  const EMIT_MISSING = 1;   // nothing says what a branch gives off, or where more than a tenth of the decays go: the energies are low
   const EMIT_SCALED = 2;    // intensities set by what they must add up to: gamma rays given only relative to each other, feedings of more than all decays
   const EMIT_Q = 4;         // a branch estimated: from its Q-value, or with the feedings its gamma rays leave
 
@@ -797,6 +797,40 @@
   }
 
   /*
+    The multiplier that has the beta and capture feedings of a data set per
+    100 decays of the parent, when br of those go this way: NB x BR, or 1 for
+    feedings that are so as they stand, and would be taken times the branching
+    once more: 117mIn's add up to 52.93, its branch is 52.9 %, and its NB is 1.
+    That the sum is the branch does not show it: 133mTe's 81 is near a branch
+    of 83.5 %, and is what is known of 100. The gamma rays do, which have a
+    multiplier of their own: what leaves a level beyond what comes down to it
+    is what feeds it. Where they do not tell, the sum has to be the branch to
+    a hundredth, as 97mTc's 3.94 is.
+  */
+  function feedingFactor(ds, br) {
+    const { nbbr } = normProducts(ds.norm || {}, ds.prod || {}, br);
+    const own = ds.levels.map((l) => l.feed.reduce((t, f) => t + (f.kind === 'A' ? 0 : feedingIntensity(f, br, 1)), 0));
+    const all = own.reduce((t, I) => t + I, 0) / (100 * br);       // the part of the branch they are, if per 100 decays of the parent
+    if (!(all > 0 && all < 1.1 && nbbr < 0.95 && all * nbbr < 0.95)) return nbbr;
+    const count = rayCount(ds, br);
+    const weightOf = (g) => Math.max(0, count.transitions(g) || 0);
+    const E = ds.levels.map((l) => levelEnergy(l.e));
+    const come = new Array(E.length).fill(0);
+    let both = 0, square = 0;
+    if (count.absolute) for (const i of fromTheTop(E)) {
+      if (E[i].n === 0 && !E[i].x) continue;                       // the ground state, which nothing leaves
+      const out = ds.levels[i].gam.reduce((t, g) => t + weightOf(g), 0);
+      for (const [to, part] of waysDown(ds.levels, E, i, weightOf, ds.daughter.a) || []) come[to] += part * out;
+      both += (out - come[i]) * own[i];
+      square += own[i] * own[i];
+    }
+    /* What feeds the levels by the rays, for each decay the data set says: 1, or the multiplier. */
+    const slope = both / square;
+    if (slope > nbbr / 2) return Math.abs(Math.log(slope)) < Math.abs(Math.log(slope / nbbr)) ? 1 : nbbr;
+    return Math.abs(all - 1) < 0.01 ? 1 : nbbr;
+  }
+
+  /*
     The feedings of a decay data set that gives none to an excited level, from
     its gamma rays: a level is fed by what leaves it beyond what comes down to
     it from above -- and all of that goes on, where the rays show less of it or
@@ -870,7 +904,7 @@
       before anything gave way; flags: EMIT_Q, EMIT_SCALED
   */
   function levelFeedings(ds, fam, br, spare) {
-    const { nbbr } = normProducts(ds.norm || {}, ds.prod || {}, br);
+    const nbbr = feedingFactor(ds, br);
     const E = ds.levels.map((l) => levelEnergy(l.e));
     const ground = E.findIndex((e) => e.n === 0 && !e.x);
     let rows = [], flags = 0;
@@ -1601,7 +1635,11 @@
         third of it) and flagged.
 
         @returns {{v: number[], flags: number}|null} flags: EMIT_MISSING where
-          a branch other than fission has neither data set nor Q-value,
+          a branch other than fission has neither data set nor Q-value, or
+          where what is counted is of less than nine in ten of the decays that
+          are not fission, because the feedings of a data set add up to too
+          little, a way of decay has no percentage or neutrons follow some of
+          the beta decays;
           EMIT_SCALED where gamma intensities were only relative and are set by
           the energy they must carry, or feedings of more than all decays were
           brought down to them, EMIT_Q where a branch is estimated from Q, or
@@ -1610,7 +1648,7 @@
       function emissionOf(n, ad, st, k, lv, dsList) {
         const tot = [0, 0, 0];
         let flags = 0;
-        let covered = 0;
+        let covered = 0;                          // the decays these are the energies of, as a part of all
         const done = new Set();
         for (const ds of dsList) {
           const fam = dsFamily(ds.mode);
@@ -1620,7 +1658,7 @@
           done.add(fam);
           for (let i = 0; i < 3; i++) tot[i] += e.v[i];
           flags |= e.flags;
-          covered += e.br;
+          covered += e.told;
         }
         /* Branches no data set covers. */
         for (const b of st._branches) {
@@ -1646,11 +1684,13 @@
           if (it) { for (let i = 0; i < 3; i++) tot[i] += it[i]; covered = 1; }
         }
         if (!covered) return null;
+        const fission = st._branches.reduce((t, b) => t + (b.shift.fission && b.pct > 0 ? b.pct / 100 : 0), 0);
+        if (covered < 0.9 * (1 - fission)) flags |= EMIT_MISSING;
         return { v: tot.map((x) => +(x / 1000).toPrecision(5)), flags };
       }
 
-      /* One decay data set's share, in keV per decay of the parent; null where
-         it does not say. */
+      /* One decay data set's share, in keV per decay of the parent, and the part
+         of all decays it tells of; null where it does not say. */
       function datasetEmission(n, st, fam, ds) {
         const br = branchOf(st, fam, ds);
         if (!(br > 0)) return null;
@@ -1730,7 +1770,7 @@
         const xray = Math.min(vac, deexc - gam);
         photon += gam + xray;
         electron += deexc - gam - xray;
-        return { v: [alpha / 100, electron / 100, photon / 100], flags, br };
+        return { v: [alpha / 100, electron / 100, photon / 100], flags, told: fam === 'IT' ? br : feedI / 100 };
       }
 
       /* An isomer that de-excites by IT with no data set of its own, from its adopted gamma rays. */
@@ -1775,7 +1815,8 @@
       const n = ds.norm || {};
       const pn = ds.prod || {};
       const br = Number.isFinite(num(n.br)) ? num(n.br) : 1;
-      const { nrbr, nbbr } = normProducts(n, pn, br);
+      const { nrbr } = normProducts(n, pn, br);
+      const nbbr = feedingFactor(ds, br);
       const np = Number.isFinite(num(pn.np)) ? num(pn.np) : num(n.np);
       const scale = (v, f) => (Number.isFinite(v) && Number.isFinite(f) ? v * f : NaN);
       /* An intensity times its normalisation, with its uncertainty, both as
