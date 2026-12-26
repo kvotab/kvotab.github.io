@@ -355,7 +355,7 @@ async def broken(bws):
         check('cut.mat, of MATLAB 7.3: refused in the same words', [[size(t) for t in got[0]], got[1]],
               [[size('cut.mat could not be opened. It is cut short: 19.5 kB of 102.8 kB are there. A copy or a download that was broken off '
                      'leaves such a file, and so does a program that has not finished writing it.')], []])
-        check('the page is as it was: an empty tree and its example', await ev("[!document.getElementById('recentFiles').hidden, document.querySelectorAll('#tree .tree-item').length, document.querySelectorAll('.file-tab').length]"), [True, 0, 0])
+        check('the page is as it was: its start screen, and no file', await ev("[document.getElementById('rbStart').checkVisibility(), document.querySelectorAll('#tree .tree-item').length, document.querySelectorAll('.file-tab').length]"), [True, 0, 0])
 
         print('\nwith others')
         got = await ev(f"{load}('cut.h5', 'good.h5', 'running.h5')")

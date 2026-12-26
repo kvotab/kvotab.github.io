@@ -224,7 +224,10 @@ HELPERS = r"""(() => {
     await updateTabs(true);
     await __wait(1200);
   };
+  // A row is picked once the tree is drawn: two files' shared one has their paths to work out first, and says it is busy.
   window.__pick = async (file, path, { group = false, ctrl = false } = {}) => {
+    const tree = document.getElementById('tree');
+    for (let i = 0; i < 1200 && (_updateTabsDebounceTimer || tree.getAttribute('aria-busy') === 'true'); i++) await __wait(50);
     await expandAndLoadPath(file, path);
     const row = findTreeItem(path, { extra: group ? '.group' : '.dataset' });
     if (!row) throw new Error('no row for ' + path);
