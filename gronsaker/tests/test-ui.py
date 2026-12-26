@@ -1142,7 +1142,7 @@ async def drawers(c):
     c.ok('each says what is in it', await p.js("[...document.querySelectorAll('.gr-drawer')].map(b => b.getAttribute('aria-label'))"), ['Grönsaker', 'Frukt', 'Bär', 'Nötter och frön'])
     usual = await p.js("[...document.querySelectorAll('.gr-usual .gr-tile')].map(t => t.dataset.veg)")
     c.ok('what most families eat lies in front of them', len(usual), 8)
-    for kind, n, chips in (('frukt', 31, True), ('bar', 15, False), ('notter', 19, False), ('gront', 72, True)):
+    for kind, n, chips in (('frukt', 32, True), ('bar', 15, False), ('notter', 19, False), ('gront', 72, True)):
         await p.click(f'.gr-drawer[data-kind="{kind}"]')
         await c.soon(p, f'{kind}: that one is open, and no other', CHEST, [[k, k == kind] for k in KINDS])
         c.ok(f'{kind}: all of its own are in it, and nothing else', await p.js(f"(l => [l.length, [...new Set(l)]])({SHELF})"), [n, [kind]])
@@ -1198,9 +1198,9 @@ async def drawers(c):
     for w, h in ((667, 325), (844, 340)) if c.browser.kind not in ('WebKit', 'Firefox') else ():
         q = await c.page(w, h)
         await q.load(family('Mamma', 'Elsa'))
-        for kind in ('frukt', 'notter'):
+        for kind in ('frukt', 'gront', 'notter'):
             await q.drawer(kind)
-            c.ok(f'{w}×{h}, {kind}: the first of what is in it can be seen', await q.js("(t => [t.top >= document.getElementById('gr-who').getBoundingClientRect().bottom, t.bottom <= document.querySelector('.gr-tabs').getBoundingClientRect().top])(document.querySelector('.gr-shelf .gr-tile').getBoundingClientRect())"), [True, True])
+            await c.soon(q, f'{w}×{h}, {kind}: the first of what is in it can be seen', "(t => [t.top >= document.getElementById('gr-who').getBoundingClientRect().bottom, t.bottom <= document.querySelector('.gr-tabs').getBoundingClientRect().top])(document.querySelector('.gr-shelf .gr-tile').getBoundingClientRect())", [True, True])
 
 
 @part
@@ -1233,11 +1233,11 @@ async def clover(c):
     await tab(p, 'Veckan')
     c.ok('the week has how many there were of each, and its clover', [await p.ev("document.querySelector('.gr-kindrow').getAttribute('aria-label')"), '1 treklöver' in await p.js(texts('.gr-facts li'))], ['1 grönsak, 1 frukt och 1 bär', True])
     await tab(p, 'Fröpåsar')
-    c.ok('the packets, kind by kind', await p.js("[...document.querySelectorAll('.gr-packkind')].map(b => b.getAttribute('aria-label'))"), ['Grönsaker: 1 av 72', 'Frukt: 1 av 30', 'Bär: 1 av 15', 'Nötter och frön: 0 av 17'])
+    c.ok('the packets, kind by kind', await p.js("[...document.querySelectorAll('.gr-packkind')].map(b => b.getAttribute('aria-label'))"), ['Grönsaker: 1 av 72', 'Frukt: 1 av 31', 'Bär: 1 av 15', 'Nötter och frön: 0 av 17'])
     await p.click('.gr-packkind[data-kind="bar"]')
     await c.soon(p, 'one kind alone', "[...document.querySelectorAll('.gr-pack')].map(b => GR_VEG.BY[b.dataset.pack].kind).filter((k, i, l) => l.indexOf(k) === i).concat(document.querySelectorAll('.gr-pack').length)", ['bar', 15])
     await p.click('.gr-packkind[data-kind="bar"]')
-    await c.soon(p, 'and all of them again, those too that are not counted', "document.querySelectorAll('.gr-pack').length", 137)
+    await c.soon(p, 'and all of them again, those too that are not counted', "document.querySelectorAll('.gr-pack').length", 138)
 
 
 @part
@@ -1305,7 +1305,7 @@ async def allergy(c):
     card = f"GR.inspect().all.cards['{WEEK}']"
     c.ok('the card of the week has other squares in place of theirs, but for the one that is crossed', await p.js(f"(k => [k.length, k.filter(x => x.startsWith('v:') && {NUTS}.includes(x.slice(2)) || (GR_GAME.TASKS[x.slice(2)] || {{}}).kind === 'notter'), k[2], k[3], k[7]])({card})"), [16, ['v:mandel'], 'v:gurka', 'v:tomat', 'v:kiwi'])
     await tab(p, 'Fröpåsar')
-    c.ok('there are fewer packets, but those that they have are kept', [await p.text('.gr-packsum'), await p.js("[...document.querySelectorAll('.gr-packkind')].map(b => b.getAttribute('aria-label'))"), await p.count('.gr-pack')], ['3av 119 fröpåsar', ['Grönsaker: 1 av 72', 'Frukt: 0 av 30', 'Bär: 0 av 15', 'Nötter och frön: 2 av 2'], 120])
+    c.ok('there are fewer packets, but those that they have are kept', [await p.text('.gr-packsum'), await p.js("[...document.querySelectorAll('.gr-packkind')].map(b => b.getAttribute('aria-label'))"), await p.count('.gr-pack')], ['3av 120 fröpåsar', ['Grönsaker: 1 av 72', 'Frukt: 0 av 31', 'Bär: 0 av 15', 'Nötter och frön: 2 av 2'], 121])
     # The wheel, the guessing game and what is thought of are asked many times over.
     c.ok('nothing that the page thinks of itself is a nut', await p.js(f"""(() => {{ const all = GR.inspect().all, nuts = new Set({NUTS}), got = new Set(), day = i => GR_STORE.plus('{TODAY}', i);
       for (let i = 0; i < 90; i++) {{ for (const s of GR_GAME.wheel(all, day(i), Math.random)) got.add(s.id || s); for (const q of GR_GAME.quiz(all, Math.random)) [q.id, ...q.options].forEach(x => got.add(x)); const h = GR_GAME.hint(all, day(i)); if (h) h.ideas.forEach(x => got.add(x)); GR_GAME.usual(all, day(i), 16).forEach(x => got.add(x)); }}
@@ -1329,7 +1329,7 @@ async def allergy(c):
     c.ok('the square with it has been exchanged', await p.js(f"{card}.includes('v:kiwi')"), False)
     await shut(p, 'packet')
     await p.drawer('frukt')
-    c.ok('it does not lie among the others', await p.js(f"[{SHELF}.length, !!document.querySelector('.gr-shelf [data-veg=kiwi]')]"), [30, False])
+    c.ok('it does not lie among the others', await p.js(f"[{SHELF}.length, !!document.querySelector('.gr-shelf [data-veg=kiwi]')]"), [31, False])
     await p.reload()
     c.ok('it is kept', await p.all('all.off'), ['gnotter', 'gfron', 'kiwi'])
     await p.click('[data-on-click="gr:settings"]')
@@ -1379,7 +1379,7 @@ async def careful(c):
     await q.load(family('Mamma', 'Elsa', days=eaten(' | '.join(f'2026-12-{d}: m1 paranotter gurka; m2 paranotter' for d in (20, 21, 22, 23)))))
     c.ok('what is never proposed does not lie in front, however often it was eaten', await q.js("[...document.querySelectorAll('.gr-usual .gr-tile')].map(t => t.dataset.veg).filter(id => GR_VEG.BY[id].quiet)"), [])
     await tab(q, 'Fröpåsar')
-    c.ok('for those who ate it, it is one more among the packets', [await q.text('.gr-packsum'), await q.count('.gr-pack:not(.is-none)')], ['2av 135 fröpåsar', 2])
+    c.ok('for those who ate it, it is one more among the packets', [await q.text('.gr-packsum'), await q.count('.gr-pack:not(.is-none)')], ['2av 136 fröpåsar', 2])
     look = "((stop, care, wish, tip) => [stop && !stop.matches('.is-care') ? stop.textContent : '', care ? care.textContent : '', !!wish, !!tip])(document.querySelector('#gr-packet .gr-stop'), document.querySelector('#gr-packet .gr-stop.is-care'), document.querySelector('#gr-packet .gr-wish'), document.querySelector('#gr-packet .is-tip'))"
     choke, never = 'Hela nötter kan fastna i halsen. Barn under fem år får dem malda, finhackade eller som slätt nötsmör.', ' Därför föreslår sidan den aldrig.'
     for id, want in (('gurka', ['', '', True, True]), ('hasselnotter', ['', choke, True, True]), ('grapefrukt', ['', 'Grapefrukt kan ändra hur en medicin verkar. Tar du medicin? Fråga på apoteket först.', True, True]),
@@ -1794,7 +1794,7 @@ async def packets(c):
     many = ' | '.join(f'2026-12-{d:02d}: m1 morot' for d in range(10, 20)) + ' | 2026-12-20: m2 tomat | 2026-12-21: m2 tomat | 2026-12-22: m2 tomat | 2026-12-23: m2 tomat; m1 gurka'
     await p.load(family('Mamma', 'Elsa', days=eaten(many), taste={'m2': {'tomat': 3}}, wish=['fankal', 'kalrot']))
     await tab(p, 'Fröpåsar')
-    c.ok('how many', await p.text('.gr-packsum'), '3av 134 fröpåsar')
+    c.ok('how many', await p.text('.gr-packsum'), '3av 135 fröpåsar')
     steps = "(id => document.querySelectorAll(`[data-pack=\"${id}\"] .gr-steps .is-on`).length)"
     c.ok('ten days are a plant, four a sprout, one a seed, none an outline', await p.js(f"['morot', 'tomat', 'gurka', 'majs'].map({steps})"), [3, 2, 1, 0])
     packs = "[...document.querySelectorAll('.gr-pack')].map(b => b.dataset.pack)"
@@ -1810,10 +1810,10 @@ async def packets(c):
     await q.press('Dela som inköpslista')
     await c.soon(q, 'with a mouse it is copied, and that is said', "[__said.shared, __said.copied, __said.toasts.includes('Listan är kopierad.')]", [[], [['Att köpa: fänkål och kiwi.']], True])
     await p.press('Kvar', '#gr-packets .gr-chip')
-    await c.soon(p, 'Kvar', packs + '.length', 131)
+    await c.soon(p, 'Kvar', packs + '.length', 132)
     await p.press('Alla', '#gr-packets .gr-chip')
     await p.press('Elsa', '#gr-packets .gr-person')
-    await c.soon(p, 'hers alone', texts('.gr-packsum'), ['1av 134 fröpåsar för Elsa'])
+    await c.soon(p, 'hers alone', texts('.gr-packsum'), ['1av 135 fröpåsar för Elsa'])
     c.ok('her tomato and no carrot', await p.js(f"['tomat', 'morot'].map({steps})"), [2, 0])
 
     # The back of one.
@@ -1852,7 +1852,7 @@ async def packets(c):
     await tab(s, 'Fröpåsar')
     c.ok('star fruit has its packet, the last of the fruits', (lambda ids: ids[ids.index('stjarnfrukt') - 1:ids.index('stjarnfrukt') + 2])(await s.js(packs)), ['drakfrukt', 'stjarnfrukt', 'blabar'])
     await s.press('Kvar', '#gr-packets .gr-chip')
-    await c.soon(s, 'it is not one of those that are left', f"[{packs}.length, {packs}.includes('stjarnfrukt'), {packs}.includes('drakfrukt')]", [133, False, True])
+    await c.soon(s, 'it is not one of those that are left', f"[{packs}.length, {packs}.includes('stjarnfrukt'), {packs}.includes('drakfrukt')]", [134, False, True])
     await s.press('Alla', '#gr-packets .gr-chip')
     await s.click('[data-pack="stjarnfrukt"]')
     await s.when(is_open('packet'))
@@ -1860,7 +1860,7 @@ async def packets(c):
     await s.press('Vill prova', '.gr-wish')
     await c.soon(s, 'somebody wants to try it', "[GR.inspect().all.wish, document.querySelector('.gr-wish').getAttribute('aria-pressed')]", [['stjarnfrukt'], 'true'])
     await shut(s, 'packet')
-    c.ok('and that is seen on the packet', [await s.ev("document.querySelector('[data-pack=stjarnfrukt]').getAttribute('aria-label')"), await s.count('[data-pack=stjarnfrukt] .gr-pack-wish'), await s.text('.gr-packsum')], ['Stjärnfrukt: inte smakat än, vill prova', 1, '1av 134 fröpåsar'])
+    c.ok('and that is seen on the packet', [await s.ev("document.querySelector('[data-pack=stjarnfrukt]').getAttribute('aria-label')"), await s.count('[data-pack=stjarnfrukt] .gr-pack-wish'), await s.text('.gr-packsum')], ['Stjärnfrukt: inte smakat än, vill prova', 1, '1av 135 fröpåsar'])
     await s.press('Vill prova', '#gr-packets .gr-chip')
     await c.soon(s, 'there it is, among what they want to try', packs, ['stjarnfrukt'])
     await s.press('Dela som inköpslista')
@@ -1868,7 +1868,7 @@ async def packets(c):
     await s.click('[data-pack="stjarnfrukt"]')
     await s.when(is_open('packet'))
     await s.press('Skriv upp för alla')
-    await c.soon(s, 'they have tasted it: it is counted like any other', f"[{ate('m1', 'm2')}, {texts('.gr-packsum')}[0]]", [[['stjarnfrukt']] * 2, '2av 135 fröpåsar'])
+    await c.soon(s, 'they have tasted it: it is counted like any other', f"[{ate('m1', 'm2')}, {texts('.gr-packsum')}[0]]", [[['stjarnfrukt']] * 2, '2av 136 fröpåsar'])
 
 
 @part
@@ -3274,7 +3274,7 @@ async def offline(c):
         site.gone = True
         for path in ('/gronsaker.html', '/gronsaker'):
             await go(path)
-            c.ok(f'no network: {path} comes up whole', await p.js(whole), ['Grönsakslandet', 2, 137, True, 0])
+            c.ok(f'no network: {path} comes up whole', await p.js(whole), ['Grönsakslandet', 2, 138, True, 0])
         await p.veg('gurka')
         await c.soon(p, 'and notes what was eaten', ate('m1', 'm2'), [['gurka']] * 2)
         gone = await p.call('Page.navigate', {'url': f'{origin}/index.html'})
@@ -3283,20 +3283,20 @@ async def offline(c):
         # A new version, and the connection breaks before all of it has come.
         site.gone, site.new, site.lost = False, True, f'gronsaker-day.js{new}'
         await go()
-        c.ok('a new version of which one file is lost on the way: the one before stands in', await p.js(whole), ['Nya Grönsakslandet', 2, 137, True, scripts - 1])
+        c.ok('a new version of which one file is lost on the way: the one before stands in', await p.js(whole), ['Nya Grönsakslandet', 2, 138, True, scripts - 1])
         await p.when("__asked.some(u => u.includes('gronsaker-day.js'))", 'the page has tried to keep it all')
         await beside(p, 300)
         site.gone = True
         await go()
-        c.ok('then no network: the version before, and the whole of it', await p.js(whole), ['Grönsakslandet', 2, 137, True, 0])
+        c.ok('then no network: the version before, and the whole of it', await p.js(whole), ['Grönsakslandet', 2, 138, True, 0])
         # The next time all of it comes, however slowly.
         site.gone, site.lost, site.slow = False, None, f'gronsaker-day.js{new}'
         await go()
-        c.ok('a slow file is waited for', await p.js(whole), ['Nya Grönsakslandet', 2, 137, True, scripts])
+        c.ok('a slow file is waited for', await p.js(whole), ['Nya Grönsakslandet', 2, 138, True, scripts])
         await p.when(f"caches.open('gronsaker-v1').then(async k => (await (await k.match(new URL('./gronsaker.html', location.href).href)).text()).includes({json.dumps(new)}) && !(await k.keys()).some(r => (r.url.includes('/gronsaker/') && r.url.endsWith({json.dumps(old)})) || r.url.endsWith('?next')))", 'the new version has taken the place of the one before, of which nothing is left')
         site.gone = True
         await go()
-        c.ok('then no network: the new version, and the whole of it', await p.js(whole), ['Nya Grönsakslandet', 2, 137, True, scripts])
+        c.ok('then no network: the new version, and the whole of it', await p.js(whole), ['Nya Grönsakslandet', 2, 138, True, scripts])
         c.ok('with what was noted', await p.js(ate('m1', 'm2')), [['gurka']] * 2)
         # A network that takes the order and says nothing.
         site.gone, site.silent = False, True
@@ -3328,7 +3328,7 @@ async def drawings(c):
       Promise.all(GR_VEG.VEG.map(v => seen(v.id, GR_BRUSH.paint('m' + v.id, GR_ART[v.id].draw)))).then(() => { window.__art = out; box.remove(); });
       return Object.keys(GR_ART).length;
     })()""")
-    c.ok('there are as many as sorts', got, 137)
+    c.ok('there are as many as sorts', got, 138)
     await p.when('!!window.__art')
     art = await p.js('window.__art')
     c.ok('none reaches outside its square', {k: v for k, v in art.items() if min(v[0], v[1]) < -1 or max(v[2], v[3]) > 101}, {})
@@ -3346,7 +3346,7 @@ async def drawings(c):
     })()""")
     await p.when('!!window.__near')
     near = await p.js('[window.__near.length, window.__near.filter(n => n[0] < .045).map(n => n.slice(1))]')
-    c.ok('no two are alike', near, [137 * 136 // 2, []])
+    c.ok('no two are alike', near, [138 * 137 // 2, []])
     faces = await p.js("""GR_VEG.VEG.map(v => { const [x, y, k] = GR_ART[v.id].face, d = 14 * k; return [v.id, x - d, y - 6 * k, x + d, y + 9 * k]; })""")
     c.ok('a face lies within its vegetable', [f for f in faces if f[1] < art[f[0]][0] or f[2] < art[f[0]][1] or f[3] > art[f[0]][2] or f[4] > art[f[0]][3]], [])
 

@@ -2,7 +2,7 @@
    GRÖNSAKSLANDET: THE BRUSH
 
    What every picture of the page is painted with, so that a hundred and
-   thirty-seven sorts, a dozen animals and a garden look as if one hand had made
+   thirty-eight sorts, a dozen animals and a garden look as if one hand had made
    them.
 
    The light comes from the upper left. A solid is therefore its own outline in

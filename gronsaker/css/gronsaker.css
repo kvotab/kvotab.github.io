@@ -1019,6 +1019,8 @@ button.gr-given-text { cursor: pointer; touch-action: manipulation; }
   .gr-bow { left: calc(50% + 53px); width: min(100% - 238px, 430px * var(--u)); }
   .gr-beds[data-n] { --bed: 30dvh; }
   .gr-dialog { max-height: 96dvh; }
+  /* An open drawer shows the whole of its first row, also where a name takes two lines. */
+  .gr-shelf { gap: 9px; padding-top: 10px; }
   .gr-care { flex-direction: row; align-items: center; gap: 16px; }
   .gr-care p { flex: 1; font-size: .88rem; line-height: 1.3; }
   .gr-care .gr-btn { flex: 0 0 auto; max-width: 156px; min-height: 0; font-size: .88rem; line-height: 1.3; text-align: left; white-space: normal; }

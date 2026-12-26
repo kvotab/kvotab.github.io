@@ -8,7 +8,7 @@ anything is noted. A wrong reading that looks right is the worst that can happen
 nuisance; a word passed over in silence, when it was food that the page knows, is nearly as bad as a
 wrong reading.
 
-A "sort" is one of the 137 vegetables, fruits, berries, nuts and seeds in `../js/gronsaker-veg.js`
+A "sort" is one of the 138 vegetables, fruits, berries, nuts and seeds in `../js/gronsaker-veg.js`
 (VEG: id, name, other words). DISHES there are dishes (tacos, pizza …) which the page asks about afterwards.
 SEVERAL are words for several sorts at once ("frukt", "bär", "bönor", "nötter"), which are asked about.
 NOTES are things that do not count but get a line of explanation (potatis, juice).

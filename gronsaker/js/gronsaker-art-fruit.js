@@ -1,7 +1,7 @@
 /* ==========================================================================
    GRÖNSAKSLANDET: FRUIT, BERRIES, NUTS AND SEEDS, PAINTED
 
-   Sixty-five pictures more, made as those of gronsaker-art.js are, and put
+   Sixty-six pictures more, made as those of gronsaker-art.js are, and put
    beside them in GR_ART. They are in a file of their own only because two are
    easier to find one's way in than one of twice the length.
 
@@ -29,6 +29,7 @@
     const PEAR = ['#cfd052', '#9da531', '#eef0a0'];       // the pear's green-yellow
     const RUSSET = ['#dcc24f', '#e3b04c'];                // the blush on the pear: its edge and its middle
     const PLUM = ['#584a9c', '#372a6c', '#9a93d4'];       // the plum's blue-violet, its shadow, its bloom
+    const PRUNE = ['#5f3854', '#351c36', '#ad84a4'];      // the prunes: the plum's violet gone dark and brown
     const FLESH = ['#f9b43c', '#e8912a', '#ffd77c'];      // the amber flesh of plum and apricot
     const PEACH = ['#ffc368', '#fb9a6a', '#f0716f'];      // the peach from its yellow side to its rose one
     const NECT = ['#cc2740', '#8f1737', '#f5a63c'];       // the nectarine's deep red, and its yellow
@@ -155,6 +156,22 @@
         + line('M54 14C53 9 54 6 57 3.5', C.brown[1], 3.6)
         + solid(oval(31, 71, 27.5, 24, 20), PLUM, { off: [-1.5, -1.5] }) + flat(oval(30.2, 70.2, 24.5, 21, 20), FLESH[0]) + flat(oval(29.6, 69.2, 20.4, 17, 20), FLESH[2])
         + flat(oval(31, 71, 15, 10.5, 30), FLESH[1]) + solid(B.leafShape(43.6, 78.6, 17, 62, 14.6, 0.45), STONE, { off: [-2, -2.2], inside: line('M43 78.6Q27 77 18 63', STONE[1], 1.3) + line('M23 66Q29 64 34 68', STONE[2], 2) });
+    } };
+    A.katrinplommon = { face: [39, 70, 0.84], draw: () => {
+      // a plum that has shrunk: the same skin round less of it, in folds from the stalk to the tip. [middle, half its length and height, turn, 1 or -1: the other way round, how many of the folds are seen]
+      const OUT = [[-1, 0.04], [-0.93, -0.34], [-0.7, -0.6], [-0.52, -0.84], [-0.16, -0.9], [0.1, -1.02], [0.48, -0.9], [0.68, -0.66], [0.92, -0.42], [1, 0], [0.9, 0.36], [0.72, 0.72], [0.36, 0.84], [0.06, 1], [-0.34, 0.92], [-0.62, 0.86], [-0.84, 0.5]];
+      const FOLDS = [[[-0.92, -0.1, 0], [-0.62, -0.42, 1.2], [-0.2, -0.56, 1.6], [0.3, -0.6, 1.3], [0.74, -0.44, 0]], [[-0.8, 0.42, 0], [-0.44, 0.68, 1.4], [0, 0.6, 1.3], [0.42, 0.68, 1.5], [0.86, 0.34, 0]], [[-1, 0.1, 0.8], [-0.76, 0.12, 1.4], [-0.5, 0.02, 0]], [[0.5, 0.04, 0], [0.74, -0.06, 1.4], [1, 0.02, 0.8]], [[-0.1, -0.58, 0], [0.16, -0.78, 1.2], [0.52, -0.78, 0]], [[0.3, 0.7, 0], [0.5, 0.42, 1], [0.8, 0.24, 0]]];
+      const prune = ([x, y, w, h, a, m, some]) => {
+        const on = (p, v = 0) => lay(p.map(q => [q[0] * w * m, (q[1] + v) * h]), x, y, a), folds = v => brief(FOLDS.slice(0, some).map(f => band(on(f, v).map((q, i) => [q[0], q[1], f[i][2] * w / 26]))).join(''));
+        const shine = (...p) => soft(lay(p.map(q => [q[0] * w, q[1] * h]), x, y, a), true);
+        return solid(brief(soft(on(OUT))), PRUNE, { off: [-w * 0.1, -h * 0.16], inside: flat(folds(0.13), PRUNE[2]) + flat(folds(0), PRUNE[1]) })
+          + glint(shine([-0.74, -0.38], [-0.58, -0.6], [-0.36, -0.74]) + (some > 4 ? shine([-0.16, -0.76], [-0.08, -0.79]) : ''), w * 0.085, 0.5);
+      };
+      const d = brief(soft(lay([[0, -27], [10, -25.6], [18, -18.6], [22, -7.6], [22, 5], [17, 17], [9, 25], [0, 27], [-10, 25], [-18, 17], [-22, 5], [-22, -7.6], [-17, -18.6], [-9, -25.6]], 66, 37, 10)));
+      return blad([63, 13, 48, 4, 22, 15], 8.4, 'leaf')
+        + skin(d, PLUM[0], flat(soft([[45, 31], [50, 18], [60, 14], [64, 19], [58, 29], [55, 43], [52, 53], [44, 47]]), PLUM[2], ' opacity=".55"'), PLUM[1], { off: [-4.4, -3.8], o: 0.85, over: flat(band([[70, 9, 0.8], [78, 18, 1.2], [82, 33, 1.1], [80, 49, 0.8], [75, 63, 0.2]]), PLUM[1]) })
+        + line('M68 14C68 10 70 7 73 5', C.brown[1], 3.2)
+        + [[18, 46, 14, 10.4, -28, 1, 3], [80, 78, 18.6, 15.6, 22, -1, 5], [38, 70, 34, 24, -7, 1, 6]].map(prune).join('');
     } };
     A.persika = { face: [38, 62, 1.15], draw: () => {
       const d = soft([[57, 22], [67, 17.5], [80, 21], [90.5, 32], [95.5, 48], [93.5, 65], [84, 81], [70, 92], [54, 96], [37, 94.5], [20.5, 86], [9.5, 72], [5, 55], [8, 38], [18.5, 25], [33, 18], [47, 17.5]]);

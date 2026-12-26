@@ -257,7 +257,7 @@
 {"f":"B","t":"mamma åt sparris och de andra två åt tomater","w":{"sparris":"Mamma","tomat":"Eva Oliver"}},
 {"f":"B","t":"Stekt zucchini till middag. Eva åt två bitar, Oliver en halv.","w":{"zucchini":"alla"},"ok":[{"w":{"zucchini":"Eva Oliver"}}],"why":"the first sentence names nobody (1.1), but the next tells of the children one by one"},
 {"f":"B","t":"Ingen av barnen ville ha spetskål","w":{}},
-{"f":"B","t":"två katrinplommon och ett halvt äpple","w":{"plommon":"Oliver","apple":"Oliver"},"now":"Oliver"},
+{"f":"B","t":"två katrinplommon och ett halvt äpple","w":{"katrinplommon":"Oliver","apple":"Oliver"},"now":"Oliver"},
 {"f":"B","t":"Oliver var sjuk och åt bara blåbärssoppa, Eva och mamma åt falafel med tomat","w":{"blabar":"Oliver","kikarter":"Mamma Eva","tomat":"Mamma Eva"}},
 {"f":"B","t":"Alla tre åt pumpasoppa med rostade pumpafrön","w":{"pumpa":"alla","pumpafron":"alla"}},
 {"f":"B","t":"Eva smakade på litchi men Oliver vågade inte","w":{"litchi":"Eva"}},

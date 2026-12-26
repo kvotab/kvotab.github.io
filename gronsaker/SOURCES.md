@@ -89,7 +89,8 @@ somebody has tasted.
 | Färska örter | [en.wikipedia.org](https://en.wikipedia.org/wiki/Basil) | [nordgen.org](https://www.nordgen.org/projects/crop-wild-relatives/plant-portraits/chives-allium-schoenoprasum-l/) |
 | Äpple | [en.wikipedia.org](https://en.wikipedia.org/wiki/Apple) | [yardandgarden.extension.iastate.edu](https://yardandgarden.extension.iastate.edu/faq/can-i-grow-apple-tree-seed) |
 | Päron | [en.wikipedia.org](https://en.wikipedia.org/wiki/Pear) | [en.wikipedia.org](https://en.wikipedia.org/wiki/Pear) |
-| Plommon | [sci.news](https://www.sci.news/biology/blue-pigmented-fruits-12669.html) | [sv.wikipedia.org](https://sv.wikipedia.org/wiki/Katrinplommon) |
+| Plommon | [sci.news](https://www.sci.news/biology/blue-pigmented-fruits-12669.html) | [svenska.se](https://svenska.se/so?q=krikon), [svenska.se](https://svenska.se/so?q=mirabell), [sv.wikipedia.org](https://sv.wikipedia.org/wiki/Krikon) |
+| Katrinplommon | [sv.wikipedia.org](https://sv.wikipedia.org/wiki/Katrinplommon) | [sv.wikipedia.org](https://sv.wikipedia.org/wiki/Bj%C3%B6rnligan), [en.wikipedia.org](https://en.wikipedia.org/wiki/Beagle_Boys) |
 | Persika | [su.se](https://www.su.se/enheter/bergianska-tradgarden/besok-oss/att-gora/blommande-persikotrad) | [su.se](https://www.su.se/enheter/bergianska-tradgarden/besok-oss/att-gora/blommande-persikotrad) |
 | Nektarin | [sv.wikipedia.org](https://sv.wikipedia.org/wiki/Nektarin) | [dictionary.com](https://www.dictionary.com/browse/nectarine) |
 | Aprikos | [airandspace.si.edu](https://airandspace.si.edu/stories/editorial/what-really-astronaut-food) | [en.wikipedia.org](https://en.wikipedia.org/wiki/Apricot) |
@@ -195,8 +196,9 @@ Some of it stands among the tips, all of it in the box for adults.
   do when somebody chokes: 1177 on
   [safety](https://www.1177.se/barn--gravid/att-ta-hand-om-barn/barnsakerhet/sakerhet-for-barn/) and on
   [first aid](https://www.1177.se/olyckor--skador/akuta-rad---forsta-hjalpen/nar-nagon-satter-i-halsen/).
-- **Raisins** are not given whole to a child under one
-  ([NHS](https://www.nhs.uk/best-start-in-life/baby/weaning/safe-weaning/preparing-food-safely/)). They can hold a mould toxin, ochratoxin A, for which Norway's
+- **Raisins, prunes and other dried fruit** are not given whole to a child under one, but in small pieces
+  ([NHS](https://www.nhs.uk/best-start-in-life/baby/weaning/safe-weaning/preparing-food-safely/)). Prunes hold sorbitol, which loosens the stomach
+  ([Rikshandboken i barnhälsovård](https://www.rikshandboken-bhv.se/amning-och-nutrition/mat-och-dryck---oversikt/kostrad-vid-trog-mage/)). Raisins can hold a mould toxin, ochratoxin A, for which Norway's
   [Mattilsynet](https://mattilsynet.no/mat-og-drikke/forbrukere/barn-og-unge/barn-under-3-ar-bor-ikke-spise-for-mye-rosiner) would have children under three eat few of them. Livsmedelsverket
   looked at the same advice in 2011 and found
   [no need of it](https://www.livsmedelsverket.se/globalassets/publikationsdatabas/rapporter/2011/2011_livsmedelsverket_22_rad_om_mat_barn_0_till_5_hanteringsrapport.pdf) (report 22, page 92), a small box a day being no danger to a
@@ -361,5 +363,6 @@ For fruit, berries, nuts and seeds these as well:
 - [SLU, examensarbete om svenska äpplen i lager](https://stud.epsilon.slu.se/20076/1/lindskog-n-20240619.pdf)
 - [SLU, examensarbete om hampa, with the month of its harvest](https://stud.epsilon.slu.se/11609/1/hansson_i_171002.pdf)
 - [Wikipedia, raisins, which are mostly dried in the sun](https://sv.wikipedia.org/wiki/Russin)
+- [Pruneau d'Agen, three kilos of plums to a kilo of prunes](https://www.pruneau.fr/wp-content/uploads/2025/07/CP-Recolte-2025-Gulfstream.pdf)
 - [FreshPlaza, melons grown outdoors in Sweden](https://www.freshplaza.com/europe/article/9541639/drier-swedish-summer-causes-lower-volume-of-local-outdoor-grown-melons)
 - Where the imported ones come from: [SCB, imports by country 2025](https://api.scb.se/OV0104/v1/doris/sv/ssd/HA/HA0201/HA0201B/ImpTotalKNAr) and [Eurostat, the EU's imports 2024](https://ec.europa.eu/eurostat/databrowser/view/ds-045409/legacyMultiFreq/table?lang=en)

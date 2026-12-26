@@ -111,6 +111,7 @@
     apple: [[8, 9, 10], [11, 12, 1, 2, 3, 4, 5], 'Äpplen som plockas på hösten kan ligga i kalla lager och säljas långt in på våren.'],
     paron: [[8, 9, 10], [11, 12], 'De flesta päron i butiken kommer från andra länder, men på hösten finns det svenska.'],
     plommon: [[8, 9, 10], [], 'Det odlas bara lite plommon i Sverige, så passa på när de är mogna.'],
+    katrinplommon: [[], [], 'Katrinplommon kommer mest från Chile. Det går åt ungefär tre kilo plommon till ett kilo katrinplommon.'],
     persika: [[], [], 'Persikor behöver mycket värme och kommer ofta från Spanien.'],
     nektarin: [[], [], 'Nektariner behöver mycket värme och kommer ofta från Spanien eller Italien.'],
     aprikos: [[], [], 'Aprikoser kommer ofta från Spanien eller Italien.'],
@@ -481,8 +482,12 @@
       tip: 'Skiva ett moget päron och lägg det på en ostmacka.' },
     plommon: {
       fact: 'Det blågrå på plommonet är ett tunt lager vax. Gnugga lite, så ser du den mörka färgen under.',
-      more: 'Katrinplommon är torkade plommon. De har troligen fått sitt namn efter ett helgon som hette Katarina.',
+      more: 'Krikon är små, runda plommon som oftast är blå. Mirabeller är små, gula och söta krikon.',
       tip: 'Dela, ta bort kärnan och lägg bitarna i fil eller yoghurt.' },
+    katrinplommon: {
+      fact: 'Katrinplommon är torkade plommon. De har troligen fått sitt namn efter ett helgon som hette Katarina.',
+      more: 'Ett annat namn är sviskon. I Kalle Anka finns det en medlem av Björnligan som älskar sviskon.',
+      tip: 'Köp urkärnade, skär dem i små bitar och lägg i gröten. Äter man många kan magen bli lös.' },
     persika: {
       fact: 'Förr trodde man att persikan kom från Persien. Därför heter den så. Men den kommer från Kina.',
       more: 'Persikan hör till samma släkte som mandeln. Det gör också häggen, med sina vita blommor.',

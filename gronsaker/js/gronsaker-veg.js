@@ -1,7 +1,7 @@
 /* ==========================================================================
    GRÖNSAKSLANDET: WHAT GROWS THERE
 
-   Seventy-two vegetables, thirty-one fruits, fifteen berries and nineteen nuts and
+   Seventy-two vegetables, thirty-two fruits, fifteen berries and nineteen nuts and
    seeds. What counts is where one finds it in a Swedish shop and what people
    call it, not what a botanist would say: a tomato is a berry, a mushroom no
    plant at all, a peanut a pea and a cherry no berry. Fresh herbs count
@@ -158,7 +158,8 @@
 
     ['apple', 'Äpple', 'karnfrukt', 'rod', 3, 'äpplet äpplen äpplena äppelklyfta äppelklyftor äppelklyftorna äppelbit äppelbitar äppelskiva äppelskivor äppelringar äppelmos äppelmoset äppelpaj äppelpajen grönt_äpple gröna_äpplen rött_äpple röda_äpplen'],
     ['paron', 'Päron', 'karnfrukt', 'gron', 3, 'päronet päronen päronklyfta päronklyftor päronbit päronbitar päronhalva päronhalvor'],
-    ['plommon', 'Plommon', 'karnfrukt', 'lila', 2, 'plommonet plommonen katrinplommon katrinplommonen sviskon mirabell mirabeller krikon'],
+    ['plommon', 'Plommon', 'karnfrukt', 'lila', 2, 'plommonet plommonen mirabell mirabeller krikon'],
+    ['katrinplommon', 'Katrin\u00ADplommon', 'karnfrukt', 'lila', 3, 'katrinplommonet katrinplommonen sviskon sviskonet sviskonen torkat_plommon torkade_plommon torkade_plommonen plommonspäckad plommonspäckat plommonspäckade'],
     ['persika', 'Persika', 'karnfrukt', 'gul', 2, 'persikan persikor persikorna persikoklyfta persikoklyftor persikohalva persikohalvor'],
     ['nektarin', 'Nektarin', 'karnfrukt', 'rod', 2, 'nektarinen nektariner nektarinerna'],
     ['aprikos', 'Aprikos', 'karnfrukt', 'gul', 2, 'aprikosen aprikoser aprikoserna'],

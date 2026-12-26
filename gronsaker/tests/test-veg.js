@@ -3,7 +3,7 @@
   Run: node gronsaker/tests/test-veg.js
 */
 'use strict';
-const assert = require('node:assert');
+const assert = require('node:assert'), fs = require('node:fs'), path = require('node:path');
 const V = require('../js/gronsaker-veg.js');
 const F = require('../js/gronsaker-facts.js');
 let checks = 0;
@@ -12,7 +12,7 @@ const same = (what, a, b) => { checks++; assert.deepStrictEqual(a, b, what); };
 
 /*
   What is kept in people's browsers names vegetables by these. One may be
-  added at the end of its group; none may ever be renamed or taken away.
+  added in its group; none may ever be renamed or taken away.
 */
 const FOR_EVER = ('tomat gurka rodpaprika gulpaprika gronpaprika majs zucchini aubergine avokado pumpa chili oliver '
   + 'morot rodbeta gulbeta polkabeta radisa palsternacka kalrot rotselleri jordartskocka majrova svartrot sotpotatis '
@@ -21,12 +21,12 @@ const FOR_EVER = ('tomat gurka rodpaprika gulpaprika gronpaprika majs zucchini a
   + 'arter sockerarter gronabonor edamame bondbonor kidneybonor vitabonor svartabonor brunabonor kikarter linser '
   + 'gullok rodlok vitlok purjolok salladslok ramslok '
   + 'sparris selleri fankal kronartskocka rabarber groddar champinjoner kantareller orter '
-  + 'apple paron plommon persika nektarin aprikos apelsin clementin citron lime grapefrukt pomelo vattenmelon honungsmelon natmelon vindruvor russin '
+  + 'apple paron plommon katrinplommon persika nektarin aprikos apelsin clementin citron lime grapefrukt pomelo vattenmelon honungsmelon natmelon vindruvor russin '
   + 'banan kiwi mango ananas granatapple fikon dadlar passionsfrukt papaya litchi kaki physalis drakfrukt stjarnfrukt '
   + 'blabar lingon hallon smultron hjortron tranbar bjornbar nypon jordgubbar korsbar svartavinbar rodavinbar krusbar havtorn aronia '
   + 'mandel hasselnotter valnotter cashewnotter jordnotter pistagenotter pekannotter paranotter macadamianotter pinjenotter kastanjer kokos '
   + 'solrosfron pumpafron sesamfron linfron chiafron hampafron vallmofron').split(' ');
-same('a hundred and thirty-seven of them', [FOR_EVER.length, V.VEG.length], [137, 137]);
+same('a hundred and thirty-eight of them', [FOR_EVER.length, V.VEG.length], [138, 138]);
 same('every one that has been noted is still there', FOR_EVER.filter(id => !V.BY[id]), []);
 
 ok('each once', new Set(V.VEG.map(v => v.id)).size === V.VEG.length);
@@ -45,7 +45,9 @@ for (const g of V.GROUPS) ok('a group of a fair size: ' + g.id, V.VEG.filter(v =
 // A family's list of what it has left out holds kinds and single sorts side by side.
 const kinds = V.KINDS.map(k => k.id);
 same('no sort and no dish is called what a kind is called', [...IDS_OF(V.VEG), ...IDS_OF(V.DISHES)].filter(id => kinds.includes(id)), []);
-same('as many of each kind as the page says', kinds.map(k => V.VEG.filter(v => v.kind === k).length), [72, 31, 15, 19]);
+same('as many of each kind as the page says', kinds.map(k => V.VEG.filter(v => v.kind === k).length), [72, 32, 15, 19]);
+const PAGE = fs.readFileSync(path.join(__dirname, '../../gronsaker.html'), 'utf8');
+same('as many seed packets as the page says: all of them where it is described, those that are proposed in the help', [/ (\d+) fröpåsar att samla\./, /<b>Fröpåsarna<\/b> är (\d+), /].map(re => Number((re.exec(PAGE) || [])[1])), [V.VEG.length, V.VEG.filter(v => !v.quiet).length]);
 same('the kinds lie one after the other', [...new Set(V.GROUPS.map(g => g.kind))], kinds);
 same('what can be left out as a whole: all but the vegetables, nuts and seeds one by one', [V.WHOLE.map(w => w.id).sort(), V.WHOLE.map(w => w.name).sort()], [[...kinds.filter(k => k !== 'gront' && k !== 'notter'), ...V.GROUPS.filter(g => g.kind === 'notter').map(g => 'g' + g.id)].sort(), ['Bär', 'Frukt', 'Frön', 'Nötter']]);
 same('with a picture of its own', V.WHOLE.map(w => [V.BY[w.pic].kind, 'g' + V.BY[w.pic].group].includes(w.id)), [true, true, true, true]);
@@ -122,7 +124,7 @@ for (const id of ['pumpafron', 'solrosfron']) ok(id + ': shelled', /skalade/.tes
 for (const [id, what] of [['vindruvor', 'på längden, i fyra bitar till små barn'], ['hallon', 'Koka frysta från andra länder en minut'], ['nektarin', 'färska hallon'], ['linfron', 'fröknäcke med linfrön'], ['kastanjer', 'Köp ätliga kastanjer. Låt en vuxen'],
   ['blabar', 'med en vuxen som kan bär'], ['smultron', 'med en vuxen som kan bär'], ['bjornbar', 'med en vuxen som kan bär'], ['vallmofron', 'Strö lite vallmofrön'], ['mandel', 'sötmandel'], ['kiwi', 'på mitten'],
   ['chiafron', 'banan'], ['edamame', 'en i taget'], ['kalrot', 'Riv den till små barn.'], ['majrova', 'Riv den till små barn.'], ['kalrabbi', 'Riv den till små barn.'], ['stjarnfrukt', 'Den som är njursjuk ska inte äta stjärnfrukt.'], ['paranotter', 'Barn ska helst inte äta paranötter.'], ['hampafron', 'Inte till barn under fyra år.']]) ok(id + ': says ' + what, tip(id).includes(what), tip(id));
-for (const id of ['plommon', 'persika', 'nektarin', 'korsbar', 'litchi', 'dadlar', 'papaya']) ok(id + ': the stone is taken out', /kärn/i.test(tip(id)), tip(id));
+for (const id of ['plommon', 'katrinplommon', 'persika', 'nektarin', 'korsbar', 'litchi', 'dadlar', 'papaya']) ok(id + ': the stone is taken out', /kärn/i.test(tip(id)), tip(id));
 // What stands in a box of its own on a packet: what to be careful with.
 const care = id => F.care(V.BY[id]);
 for (const v of V.VEG) ok(v.id + ': whole nuts, and small children', (v.group === 'notter') === /fastna i halsen. Barn under fem år/.test(F.care(v)), F.care(v));

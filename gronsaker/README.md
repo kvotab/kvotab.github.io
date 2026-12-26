@@ -82,7 +82,7 @@ git sparse-checkout add pylab
 
 | Path | What it is |
 |---|---|
-| `js/gronsaker-veg.js` | the hundred and thirty-seven sorts: name, kind, group, colour, and the words they are found by; the dishes |
+| `js/gronsaker-veg.js` | the hundred and thirty-eight sorts: name, kind, group, colour, and the words they are found by; the dishes |
 | `js/gronsaker-facts.js` | when each is harvested in Sweden, and what its seed packet tells |
 | `js/gronsaker-text.js` | the reader of words, lists and sentences |
 | `js/gronsaker-store.js` | what is remembered, and the file |
@@ -110,7 +110,7 @@ git sparse-checkout add pylab
 
 ## What there is to eat
 
-There are seventy-two vegetables, thirty-one fruits, fifteen berries, and nineteen
+There are seventy-two vegetables, thirty-two fruits, fifteen berries, and nineteen
 nuts and seeds. What counts is where one finds it in a Swedish shop, not what a
 botanist would say: a tomato is a berry, a mushroom no plant at all, a peanut a
 pea and a cherry no berry. A sort counts once a day for each person, and a bite
@@ -123,7 +123,7 @@ Three sorts, brazil nuts, hemp seeds and star fruit, are never proposed by the
 page, since small children or people with an illness are advised against them.
 They have a packet like the others, which says why, and whoever wants to try one
 can mark it there; but they are not among those still to be tasted, a hundred and
-thirty-four in all, until somebody has eaten them. The code and its comments say
+thirty-five in all, until somebody has eaten them. The code and its comments say
 *vegetable* of any sort, a pear too.
 
 To add one for everybody:

@@ -34,8 +34,16 @@ says('gurka gurka gurka', 'gurka:MPEN');
 
 // Fruit, berries, nuts and seeds, as they are and in what is made of them.
 says('två äpplen och en halv banan', 'apple:MPEN banan:MPEN');
-says('russin, torkade aprikoser och katrinplommon', 'russin:MPEN aprikos:MPEN plommon:MPEN');
+says('russin, torkade aprikoser och katrinplommon', 'russin:MPEN aprikos:MPEN katrinplommon:MPEN');
 says('torkade druvor, korinter och gröna druvor', 'russin:MPEN vindruvor:MPEN');
+// Prunes by their other name, as dried plums, and written in two. But a Katrin in the family has had fresh ones.
+says('Elsa åt tre sviskon, Nils ett plommon', 'katrinplommon:E plommon:N');
+says('torkade plommon, krikon och mirabeller', 'katrinplommon:MPEN plommon:MPEN');
+says('plommonspäckad fläskkarré med äppelmos', 'katrinplommon:MPEN apple:MPEN');
+says('katrin plommon och banan', 'katrinplommon:MPEN banan:MPEN');
+says('katrin plommon och banan', 'plommon:K banan:K', [...FAMILY, { id: 'K', name: 'Katrin' }]);
+says('Katrin åt katrinplommon, Nils åt plommon', 'katrinplommon:K plommon:N', [...FAMILY, { id: 'K', name: 'Katrin' }]);
+same('what is made of prunes is asked about with prunes, what is made of plums with plums', ['katrinplommonpuré', 'sviskonkräm', 'plommonpuré', 'plommonkräm'].map(w => T.read(w, { family: FAMILY }).unknown.map(u => u.like)), [[['katrinplommon']], [['katrinplommon']], [['plommon']], [['plommon']]]);
 says('Elsa åt jordnötssmör på mackan, Nils åt blåbärssoppa', 'jordnotter:E blabar:N');
 says('solroskärnor, pumpakärnor och chiapudding', 'solrosfron:MPEN pumpafron:MPEN chiafron:MPEN');
 says('jordgubbar med mjölk', 'jordgubbar:MPEN');
@@ -461,6 +469,7 @@ same('one\'s own is there', T.find('okr', [{ id: 'eg1', name: 'Okra' }]), ['eg1'
 same('and is what may have been in a soup of it', T.read('Elsa åt okrasoppa', { family: FAMILY, own: [{ id: 'eg1', name: 'Okra' }] }).unknown, [{ word: 'okrasoppa', like: ['eg1'] }]);
 same('all of them for a word for several', ['mandel', 'hasselnotter', 'valnotter', 'pistagenotter', 'jordnotter'].filter(id => !T.find('nötter').includes(id)), []);
 same('a new kind by its beginning', [T.find('jordg')[0], T.find('apel')[0], T.find('cash')[0], T.find('solr')[0]], ['jordgubbar', 'apelsin', 'cashewnotter', 'solrosfron']);
+same('fresh plums before prunes, and both of them there', ['plommon', 'katrinplommon'].map(id => T.find('plommon').filter(x => x === 'plommon' || x === 'katrinplommon').indexOf(id)), [0, 1]);
 // Enter notes a sort only where there is no doubt which: a whole word, the beginning of a name, or a slip in a long one.
 for (const [text, id] of [['gurka', 'gurka'], ['tom', 'tomat'], ['brocoli', 'broccoli'], ['banan', 'banan'], ['jordgubbe', 'jordgubbar'], ['chia', 'chiafron'], ['morrot', 'morot'], ['gruka', 'gurka'], ['cykel', null], ['aprikoskärna', null], ['ost', null], ['ägg', null], ['ris', null], ['potatis', null], ['juice', null], ['frukt', null], ['bär', null], ['nötter', null], ['frön', null], ['pasta', null], ['', null], ['x', null]]) same(`Enter after "${text}"`, T.sure(text), id);
 same('one\'s own by Enter', T.sure('okra', [{ id: 'eg1', name: 'Okra' }]), 'eg1');
