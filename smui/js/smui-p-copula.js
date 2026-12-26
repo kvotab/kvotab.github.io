@@ -560,6 +560,7 @@
       validate: (x) => (!(Number.isInteger(x.n) && x.n >= 1 && x.n <= 1000000) ? 'The number of rows is a whole number from 1 to 1 000 000' : !(Number.isInteger(x.seed) && x.seed >= 0) ? 'The seed is a whole number, 0 or more' : null),
     });
     if (!v) return;
+    const asked = SM.app.asked();
     let specs = null;
     if (v.scale === 'data') {
       const m = await ctx.call('copula.margins', { columns: names, choice: marginChoice(ctx, cols), alpha: ctx.alpha });
@@ -578,8 +579,8 @@
       }),
     });
     if (v.compare) ctx.set('simCompare', { n: v.n, seed: v.seed, scale: v.scale });
-    SM.app.addTable(t);
-    SM.ui.toast(`Made the table ${t.name}: ${fmt(r.n)} simulated rows`);
+    SM.app.addTable(t, { asked });
+    SM.ui.toast(`Made the table ${t.name}: ${fmt(r.n)} simulated rows`, { action: SM.app.toShow(t) });
   }
 
   async function simOutline(ctx, S) {

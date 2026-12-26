@@ -229,7 +229,7 @@
     const stamp = `${f.k}|${JSON.stringify(S.base)}`;
     const done = ctx.report._mixStamps || (ctx.report._mixStamps = {});
     const groups = groupsOf(S.res, f);
-    for (const [opt, fn] of [['colorClusters', (rs, c) => ctx.table.setColor(rs, colorIndex(c, f.k, out))], ['markClusters', (rs, c) => ctx.table.setMarker(rs, c % 12)]]) {
+    for (const [opt, fn] of [['colorClusters', (rs, c) => ctx.setColor(rs, colorIndex(c, f.k, out))], ['markClusters', (rs, c) => ctx.setMarker(rs, c % 12)]]) {
       const key = `${opt}\u0001${ctx.path}`;
       if (!ctx.opt(opt, false)) { delete done[key]; continue; }
       if (done[key] !== stamp) { groups.forEach((rs, c) => { if (rs.length) fn(rs, c); }); done[key] = stamp; }
@@ -344,7 +344,7 @@
       caption: 'Cluster Summary',
       columns: [{ key: 'c', label: 'Cluster', fmt: 'text' }, { key: 'n', label: 'Count' }, { key: 'prop', label: 'Proportion', digits: 4 }, { key: 'share', label: 'Share of Rows', digits: 4, hidden: true }],
       rows: Array.from({ length: m }, (_, c) => ({ c: nameOf(c, f.k, out), n: f.counts[c], prop: props[c], share: f.counts[c] / res.n, _c: c })),
-    }, { key: 'summary', sortable: false, onRow: (r, ev) => ctx.table.select(groups[r._c], ev.shiftKey ? 'add' : 'replace') });
+    }, { key: 'summary', sortable: false, onRow: (r, ev) => ctx.select(groups[r._c], ev.shiftKey ? 'add' : 'replace') });
     const fitKv = ctx.kv([['-2LogLikelihood', f.m2ll], ['Number of Parameters', f.n_params, 'int'], ['AICc', f.aicc], ['BIC', f.bic], ['Iterations', f.n_iter, 'int'], ['Converged', f.converged ? 'Yes' : 'No', 'text']]);
     ob.add(ctx.row(summary, fitKv));
     if (!f.converged) ob.add(ctx.warn(`The EM stopped after ${f.n_iter} iterations without meeting the convergence criterion: raise Maximum Iterations or loosen Converge Criteria (Iterative Clustering).`));
@@ -355,7 +355,7 @@
     if (out) ob.add(ctx.note(`The outlier cluster is uniform over the box that holds the rows (${cols.map((c, j) => `${c.name} ${asIn(c, res.box.lo[j], { sig: 4 })} to ${asIn(c, res.box.hi[j], { sig: 4 })}`).join(', ')}): density ${fmt(f.outlier_density, { sig: 4 })} there, proportion ${fmt(f.outlier_weight, { digits: 4 })}.`));
     ob.add(el('div', { class: 'sm-mix-legend' }, ...groups.map((rs, c) => {
       const b = el('button', { type: 'button', title: `Select the rows of cluster ${nameOf(c, f.k, out)}` }, el('span', { class: 'sm-mix-swatch', style: { background: colorOf(c, f.k, out) } }), `${out && c === f.k ? 'Outlier' : `Cluster ${c + 1}`}: ${fmt(f.counts[c])}`);
-      b.addEventListener('click', (ev) => ctx.table.select(rs, ev.shiftKey ? 'add' : 'replace'));
+      b.addEventListener('click', (ev) => ctx.select(rs, ev.shiftKey ? 'add' : 'replace'));
       return b;
     })));
     // The graphs are built when the outline is (or gets) open: a range of
@@ -394,8 +394,8 @@
     if (p >= 2) items.push(ctx.check('Cluster Correlations', 'corrs', sc, false));
     items.push(ctx.check('Profiler', 'profiler', sc, false));
     items.push({ separator: true },
-      { label: 'Save Colors to Table', action: () => groupsOf(S.res, f).forEach((rs, c) => { if (rs.length) ctx.table.setColor(rs, colorIndex(c, f.k, S.res.outlier)); }) },
-      { label: 'Save Markers to Table', action: () => groupsOf(S.res, f).forEach((rs, c) => { if (rs.length) ctx.table.setMarker(rs, c % 12); }) },
+      { label: 'Save Colors to Table', action: () => groupsOf(S.res, f).forEach((rs, c) => { if (rs.length) ctx.setColor(rs, colorIndex(c, f.k, S.res.outlier)); }) },
+      { label: 'Save Markers to Table', action: () => groupsOf(S.res, f).forEach((rs, c) => { if (rs.length) ctx.setMarker(rs, c % 12); }) },
       { label: 'Save Clusters', action: () => saveClusters(ctx, S, f) },
       { label: 'Save Mixture Probabilities', action: () => saveProbabilities(ctx, S, f) },
       { label: 'Save Mixture Formulas', action: () => saveFormulas(ctx, S, f) });

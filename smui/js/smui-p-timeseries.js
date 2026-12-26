@@ -149,21 +149,22 @@
 
   /* All the rows of this report's By group, excluded ones too: they go to
      Python as missing values, so that the spacing of the series is kept.
-     The Local Data Filter still drops rows. */
+     The Local Data Filter still drops rows. (Those the table had when the
+     report was made: a row added since would lengthen the series.) */
   function groupRows(ctx) {
     const t = ctx.table;
-    const where = ctx.where || [];
-    const cols = where.map((w) => t.col(w.column));
+    const where = ctx.where || [], n = ctx.rowIds.length;
+    const by = where.map((w) => { const c = t.col(w.column); return c ? ctx.values(c) : null; });
     let all = [];
-    for (let r = 0; r < t.nrows; r++) {
+    for (let r = 0; r < n; r++) {
       let ok = true;
-      for (let k = 0; k < where.length; k++) if (!cols[k] || cols[k].values[r] !== where[k].value) { ok = false; break; }
+      for (let k = 0; k < where.length; k++) if (!by[k] || by[k][r] !== where[k].value) { ok = false; break; }
       if (ok) all.push(r);
     }
-    if (ctx.report && typeof ctx.report.filterRows === 'function') all = ctx.report.filterRows(all);
+    if (ctx.report && typeof ctx.report.filterRows === 'function' && ctx.spec.filter) all = ctx.numbered(ctx.report.filterRows(ctx.placed(all)));
     const inc = new Set(ctx.rows);
     const excluded = all.filter((r) => !inc.has(r));
-    return { rows: all.length === t.nrows ? null : all, excluded };
+    return { rows: all.length === n ? null : all, excluded };
   }
 
   function basePayload(ctx, col) {
@@ -509,7 +510,7 @@
     ctx.note(`The periodogram I(f) = (N/2)(a² + b²) at the ${r.q} Fourier frequencies i/N; the spectral density is the periodogram smoothed with triangular weights over ${2 * r.m + 1} frequencies and scaled by 1/(4π) (JMP does not document its smoothing weights, so its curve can differ in detail). Fisher's kappa is q·max I/ΣI with its exact p-value; Bartlett's statistic is the largest gap between the cumulative periodogram and the uniform distribution.${r.dropped ? ` ${r.dropped} missing values were left out.` : ''}`), ctx.code(r.code));
   }
 
-  function saveSpectral(col, r) {
+  function saveSpectral(col, r, asked = null) {
     const f = [0, ...r.frequency], unit = SM.util.isDate(col.format) ? 'milliseconds' : SM.util.isTime(col.format) ? 'seconds' : '';
     const said = (power) => (unit ? { notes: `in ${unit}${power}` } : {});
     const t = new SM.Table({ name: `${col.name} spectral density`, source: 'saved by Time Series > Save Spectral Density', columns: [
@@ -521,7 +522,7 @@
       { name: 'Periodogram', dataType: 'numeric', values: [r.periodogram0 ?? NaN, ...r.periodogram], ...said('²') },
       { name: 'Spectral Density', dataType: 'numeric', values: [NaN, ...r.density], ...said('²') },
     ] });
-    SM.app.addTable(t);
+    SM.app.addTable(t, { asked });
   }
 
   /* ---- Lag Plot ------------------------------------------------------------------------------- */
@@ -1249,7 +1250,7 @@
     else if (spec.kind === 'bench' && spec.method === 'snaive') { expr = lag(spec.s); what = `the value ${spec.s} rows before`; }
     else if (spec.kind === 'bench') { const b = r.drift; expr = `${lag(1)} ${b < 0 ? '-' : '+'} ${String(Math.abs(b))}`; what = 'the value before plus the drift'; }
     else { const w = spec.width || 1; expr = w === 1 ? lag(1) : `(${Array.from({ length: w }, (_, j) => lag(j + 1)).join(' + ')}) / ${w}`; what = `the mean of the ${w} values before`; }
-    const rows = S.rows || [];
+    const rows = (S.rows || []).map((x) => (x == null ? null : ctx.at(x)));       // (where they are now: the formula goes by that)
     let why = null;
     if ((ctx.where || []).length) why = 'Lag() takes the rows before in the whole table, across the By groups';
     else if (rows.some((x, i) => x == null || (i && x !== rows[i - 1] + 1))) why = 'the table\'s rows are not the series\' time points one after another (sort the table by its Time ID, and give every time point a row)';
@@ -1580,7 +1581,7 @@
     SM.app.addTable(new SM.Table({ name: `${col.name} ${r.name}`, source: `saved from ${ctx.report.title}`, notes, columns }));
   }
 
-  function combineForecasts(ctx, col, S, list, results, M = {}) {
+  function combineForecasts(ctx, col, S, list, results, M = {}, asked = null) {
     const ok = list.map((s, i) => ({ s, r: results[i], rf: M.refits ? M.refits[i] : null })).filter((x) => x.r && !x.r.error);
     if (!ok.length) { SM.ui.toast('No fitted models to save'); return; }
     const rows = ok.map((x) => ({ ...x, R: modelRows(S, x.r, x.rf) }));
@@ -1596,7 +1597,7 @@
     }
     if (held) columns.push({ name: 'Set', dataType: 'character', values: [...longest.set, ...new Array(Math.max(0, nAll - longest.set.length)).fill('Forecast')] });
     SM.app.addTable(new SM.Table({ name: `${col.name} forecasts`, source: `saved from ${ctx.report.title}`, columns,
-      notes: held ? 'Each model\'s one-step-ahead predictions of the training values, its forecasts of the held-back ones (the residuals there are the forecast errors) and, refit on all rows, of the periods after the end; Set says which.' : undefined }));
+      notes: held ? 'Each model\'s one-step-ahead predictions of the training values, its forecasts of the held-back ones (the residuals there are the forecast errors) and, refit on all rows, of the periods after the end; Set says which.' : undefined }), { asked });
   }
 
   /* ---- the dialogs ---------------------------------------------------------------------------------------------------------------- */
@@ -2265,7 +2266,7 @@
     const sc = scopeOf(col);
     const o = (k, d) => ctx.opt(k, d, sc);
     const hasInputs = ctx.roles('inputs').some((c) => c.id !== col.id);
-    const withS = (fn) => async () => { const S = await seriesOf(ctx, col); if (S.error) { SM.ui.toast(S.error, { error: true }); return; } return fn(S); };
+    const withS = (fn) => async () => { const asked = SM.app.asked(), S = await seriesOf(ctx, col); if (S.error) { SM.ui.toast(S.error, { error: true }); return; } return fn(S, asked); };
     return [
       { label: 'Graph', submenu: () => [
         ctx.check('Time Series Graph', 'graph', sc, true), ctx.check('Show Points', 'points', sc, true),
@@ -2316,7 +2317,7 @@
       { label: 'Averaged Forecast…', disabled: averageable(o('models', [])).length < 2, action: withS((S) => averageDialog(ctx, col, S)) },
       { label: 'Rolling-Origin Cross-Validation…', disabled: !o('models', []).length, action: withS((S) => cvDialog(ctx, col, S)) },
       { separator: true },
-      { label: 'Combine and Save Forecasts from Models', disabled: !o('models', []).length, action: withS(async (S) => {
+      { label: 'Combine and Save Forecasts from Models', disabled: !o('models', []).length, action: withS(async (S, asked) => {
         const list = o('models', []);
         const base = basePayload(ctx, col);
         const h = horizon(ctx);
@@ -2324,9 +2325,9 @@
         const season = knownPeriod(ctx, S) || 1;
         const results = await fitAll(ctx, base, list, h, held, season);
         const refits = held && refitOn(ctx) ? await fitAll(ctx, base, list, h, 0, season) : null;
-        combineForecasts(ctx, col, { ...S, x: fx(S, S.t) }, list, results, { held, refits });
+        combineForecasts(ctx, col, { ...S, x: fx(S, S.t) }, list, results, { held, refits }, asked);
       }) },
-      { label: 'Save Spectral Density', action: async () => { const r = await ctx.call('timeseries.spectral', basePayload(ctx, col)); if (r.error) SM.ui.toast(r.error, { error: true }); else saveSpectral(col, r); } },
+      { label: 'Save Spectral Density', action: async () => { const asked = SM.app.asked(), r = await ctx.call('timeseries.spectral', basePayload(ctx, col)); if (r.error) SM.ui.toast(r.error, { error: true }); else saveSpectral(col, r, asked); } },
     ].filter(Boolean);
   }
 

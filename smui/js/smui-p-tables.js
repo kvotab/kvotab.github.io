@@ -127,10 +127,14 @@
     return new SM.Table({ name, columns, source, notes });
   }
 
+  /* Python's answer, with `asked` of when it was asked for (SM.app.asked):
+     show() takes it. Rows are those the table has now, also when Python is
+     still loading and the table is sorted meanwhile. */
   async function engine(fn, payload, table, others = []) {
+    const asked = SM.app.asked(), rowIds = payload.rows && table ? table.rowIds : null;
     if (SM.engine.state !== 'ready') toast('Waiting for the Python engine to load…');
     for (const o of others) await SM.engine.call('data.status', {}, o);
-    return SM.engine.call(fn, payload, table);
+    return Object.assign(await SM.engine.call(fn, payload, table, { rowIds }), { asked });
   }
 
   const fail = (what) => (e) => { console.error(e); toast(`${what}: ${e.message || e}`, { error: true }); };
@@ -175,9 +179,10 @@
 
   const keyPart = (v) => (typeof v === 'number' ? (Number.isNaN(v) ? 'm' : `n${v}`) : v == null || v === '' ? 'm' : `s${v}`);
 
-  function show(t, code = null) {
-    if (code) t.notes = `${t.notes ? `${t.notes}\n\n` : ''}The same with pandas, from a CSV export of the source table:\n${code}`;
-    SM.app.addTable(t);
+  // the new table, of Python's answer (engine()) or of the page's own work
+  function show(t, res = null) {
+    if (res && res.code) t.notes = `${t.notes ? `${t.notes}\n\n` : ''}The same with pandas, from a CSV export of the source table:\n${res.code}`;
+    SM.app.addTable(t, { asked: res ? res.asked : null });
     return t;
   }
 
@@ -269,8 +274,8 @@
       linkRows(nt, t, (r) => pairs.map(([a]) => keyPart(a.values[r])).join('\u0001'),
         (i) => (included && t.has(i, 'excluded') ? null : pairs.map(([, b]) => keyPart(b ? b.values[i] : null)).join('\u0001')));
     }
-    show(nt, res.code);
-    SM.ui.toast(`${nt.name}: ${nt.nrows} rows${s.options.link !== false ? '; select a row to select its rows in ' + t.name : ''}`);
+    show(nt, res);
+    SM.ui.toast(`${nt.name}: ${nt.nrows} rows${s.options.link !== false ? '; select a row to select its rows in ' + t.name : ''}`, { action: SM.app.toShow(nt) });
   }
 
   /* ---- Tables > Subset -------------------------------------------------------------- */
@@ -466,7 +471,7 @@
         const stacked = new Set(cols.map((c) => c.id));
         const keep = s.options.others === 'none' ? [] : s.options.others === 'select' ? idsOf(t, s.roles.keep) : t.columns.filter((c) => !stacked.has(c.id));
         const res = await engine('tables.stack', { columns: cols.map((c) => c.name), keep: keep.map((c) => c.name), data_name: s.options.data || 'Data', label_name: s.options.label || 'Label', id_name: (s.options.id || '').trim() || null, by_row: s.options.byRow !== false, drop_missing: !!s.options.dropMissing }, t);
-        show(fromBackend(res, { name: (s.options.name || '').trim() || uniqueTable(`${t.name} Stacked`), sources: [t], source: `Tables > Stack of ${t.name}`, values: cols }), res.code);
+        show(fromBackend(res, { name: (s.options.name || '').trim() || uniqueTable(`${t.name} Stacked`), sources: [t], source: `Tables > Stack of ${t.name}`, values: cols }), res);
       } catch (e) { fail('Stack')(e); }
     });
   }
@@ -494,7 +499,7 @@
           c.name = cols.length === 1 ? lv : `${c.split_column} ${lv}`;
         }
         const nt = fromBackend(res, { name: (s.options.name || '').trim() || uniqueTable(`${t.name} Split`), sources: [t], source: `Tables > Split of ${t.name} by ${by.name}` });
-        show(nt, res.code);
+        show(nt, res);
       } catch (e) { fail('Split')(e); }
     });
   }
@@ -515,7 +520,7 @@
     }, async (s) => {
       try {
         const res = await engine('tables.transpose', { columns: namesOf(t, s.roles.cols), label: namesOf(t, s.roles.label)[0] || null, by: namesOf(t, s.roles.by), rows: s.options.selected && nsel ? t.selectedRows() : null, label_name: s.options.labelName || 'Label' }, t);
-        show(fromBackend(res, { name: (s.options.name || '').trim() || uniqueTable(`Transpose of ${t.name}`), sources: [t], source: `Tables > Transpose of ${t.name}`, values: idsOf(t, s.roles.cols) }), res.code);
+        show(fromBackend(res, { name: (s.options.name || '').trim() || uniqueTable(`Transpose of ${t.name}`), sources: [t], source: `Tables > Transpose of ${t.name}`, values: idsOf(t, s.roles.cols) }), res);
       } catch (e) { fail('Transpose')(e); }
     });
   }
@@ -663,15 +668,16 @@
       el('div', { class: 'sm-inline' }, flag.el, merge.el), field('Output table name', nameIn), msg);
     SM.ui.dialog({
       title: 'Join', body, info: 'cmd:join', narrow: true,
-      buttons: [{ label: 'Cancel' }, { label: 'OK', primary: true, action: async () => {
+      buttons: [{ label: 'Cancel' }, { label: 'OK', primary: true, action: async (dlg) => {
         const o = other();
         if (!o) { msg.textContent = 'Choose the table to join with'; return false; }
         if (method.value === 'match' && !pp.pairs.length) { msg.textContent = 'Match at least one pair of columns'; return false; }
         const how = incMain.cb.checked && incWith.cb.checked ? 'outer' : incMain.cb.checked ? 'left' : incWith.cb.checked ? 'right' : 'inner';
         try {
           const res = await engine('tables.join', { with_table: o.id, match: method.value === 'match' ? pp.pairs : [], how, by_row: method.value === 'row', cartesian: method.value === 'cartesian', drop_left: dropMain.cb.checked, drop_right: dropWith.cb.checked, match_flag: flag.cb.checked, merge_keys: merge.cb.checked, left_name: t.name, right_name: o.name }, t, [o]);
+          if (!dlg.open) return false;       // (cancelled meanwhile)
           const nt = fromBackend(res, { name: nameIn.value.trim() || uniqueTable(`Join of ${t.name} with ${o.name}`), sources: [t, o], source: `Tables > Join of ${t.name} with ${o.name}` });
-          show(nt, res.code);
+          show(nt, res);
           toast(`${nt.name}: ${nt.nrows} rows, ${res.matched} matched`);
         } catch (e) { msg.textContent = e.message; return false; }
         return true;
@@ -700,11 +706,12 @@
       field('Replace columns in main table', rep), field('Add columns from update table', add), msg);
     SM.ui.dialog({
       title: 'Update', body, info: 'cmd:update', narrow: true,
-      buttons: [{ label: 'Cancel' }, { label: 'OK', primary: true, action: async () => {
+      buttons: [{ label: 'Cancel' }, { label: 'OK', primary: true, action: async (dlg) => {
         const o = other();
         if (method.value === 'match' && !pp.pairs.length) { msg.textContent = 'Match at least one pair of columns'; return false; }
         try {
           const res = await engine('tables.update', { with_table: o.id, match: method.value === 'match' ? pp.pairs : [], by_row: method.value === 'row', replace: rep.value === 'all' ? null : [], add: add.value === 'all' ? null : [], ignore_missing: ignore.cb.checked }, t, [o]);
+          if (!dlg.open) return false;       // (cancelled meanwhile)
           applyUpdate(t, o, res);
           SM.app.showTab(SM.app.tabOf(t));
           toast(`Updated ${t.name}: ${res.matched} rows matched, ${res.update.reduce((a, u) => a + u.changed, 0)} values changed, ${res.add.length} columns added`);
@@ -757,7 +764,7 @@
         for (const c of nt.columns) if (res.columns.find((x) => x.name === c.name && x.role === 'indicator')) c.modelingType = 'nominal';
         const pat = nt.col('Patterns');
         linkRows(nt, t, (r) => (pat ? pat.values[r] : null), (i) => patternOf(cols, i));
-        show(nt, res.code);
+        show(nt, res);
       } catch (e) { fail('Missing Data Pattern')(e); }
     });
   }
@@ -1829,9 +1836,8 @@
   }
 
   function missingRows(ctx, cols, fn) {
-    const out = [];
-    for (const r of ctx.rows) if (fn(cols.map((c) => isMissing(c.values[r])))) out.push(r);
-    return out;
+    const vs = cols.map((c) => ctx.values(c));
+    return ctx.rows.filter((r) => ctx.at(r) >= 0 && fn(vs.map((v) => isMissing(v[r]))));
   }
 
   async function imputeFrom(ctx, method) {
@@ -1867,20 +1873,21 @@
     try {
       const extra = method === 'mvn' ? { shrink: v.shrink === 'auto' ? 'auto' : v.shrink === 'fixed' ? v.lambda : null }
         : method === 'svd' ? { rank: v.rank, max_iter: Math.max(1, Math.min(100000, Math.round(v.maxiter || 500))), shrink: v.svdshrink || 0 } : {};
-      const res = await SM.engine.call('tables.impute', { columns: cols.map((c) => c.name), method, rows: ctx.rows, seed: Number.isInteger(v.seed) && v.seed >= 0 ? v.seed : 1, n_iter: Math.max(1, Math.min(100, v.iter || 10)), ...extra }, t);
+      const res = await SM.engine.call('tables.impute', { columns: cols.map((c) => c.name), method, rows: ctx.rows, seed: Number.isInteger(v.seed) && v.seed >= 0 ? v.seed : 1, n_iter: Math.max(1, Math.min(100, v.iter || 10)), ...extra }, t, { rowIds: ctx.rowIds });
       record(t, `Impute (${labels[method]})`);
-      const rows = res.rows;
+      const rows = res.rows.map((r) => ctx.at(r));        // (where they are now, -1 for one deleted since)
       let n = 0;
       for (const r of res.columns) {
         const c = t.col(r.name);
+        if (!c) continue;       // (deleted since)
         n += r.imputed;
         if (v.where === 'inplace') {
           if (c.formula) { toast(`${c.name} is a formula column; its imputed values go to a new column`); }
-          else { rows.forEach((row, k) => { if (isMissing(c.values[row])) { c.values[row] = r.values[k]; if (c.coded) c.coded[row] = undefined; } }); continue; }
+          else { rows.forEach((row, k) => { if (row >= 0 && isMissing(c.values[row])) { c.values[row] = r.values[k]; if (c.coded) c.coded[row] = undefined; } }); continue; }
         }
         const vals = new Array(t.nrows).fill(NaN);
         for (let i = 0; i < t.nrows; i++) vals[i] = c.values[i];
-        rows.forEach((row, k) => { vals[row] = r.values[k]; });
+        rows.forEach((row, k) => { if (row >= 0) vals[row] = r.values[k]; });
         t.addColumn({ ...specOf(c, vals), name: t.uniqueName(`Imputed[${c.name}]`), ...(isDateCol(c) ? SM.report.formatLike(c, vals) : {}), formula: null, role: null, missingCodes: null, notes: `${c.name} with its ${r.imputed} missing values imputed (${labels[method]}${res.info && res.info.shrinkage != null ? `, covariances shrunk by λ = ${fmt(res.info.shrinkage)}` : ''}${method === 'svd' ? `, rank ${res.info.rank}, ${res.info.iterations} rounds` : ''})` }, t.colIndex(c) + 1);
       }
       if (v.where === 'inplace') t._changed('data', { imputed: true });
@@ -1932,7 +1939,7 @@
         const i = Array.isArray(pt.pointIndex) ? pt.pointIndex[0] : Math.round(pt.y);
         const rows = byPattern[i] || [];
         const e = ev.event || {};
-        ctx.table.select(rows, e.shiftKey ? 'add' : (e.metaKey || e.ctrlKey) ? 'toggle' : 'replace');
+        ctx.select(rows, e.shiftKey ? 'add' : (e.metaKey || e.ctrlKey) ? 'toggle' : 'replace');
       }) }),
     ctx.code(mc.code),
     ctx.note(`${mc.n_patterns} missing data pattern${mc.n_patterns === 1 ? '' : 's'} of ${mc.n} rows, a row each, and the columns, each clustered by Ward's method on the missing value indicators (the columns over every row); red is missing. Click a pattern to select its rows.`));
@@ -1974,8 +1981,8 @@
         ctx.check('Missing Value Clustering', 'clustering', null, false),
         ctx.check('Missing Value Snapshot', 'snapshot', null, true),
         { separator: true },
-        { label: 'Select Rows with Missing', action: () => ctx.table.select(missingRows(ctx, cols, (m) => m.some(Boolean))) },
-        { label: 'Exclude Rows with Missing', action: () => { const r = missingRows(ctx, cols, (m) => m.some(Boolean)); record(ctx.table, 'Exclude Rows with Missing'); ctx.table.setState(r, 'excluded', true); toast(`Excluded ${r.length} rows`); } },
+        { label: 'Select Rows with Missing', action: () => ctx.select(missingRows(ctx, cols, (m) => m.some(Boolean))) },
+        { label: 'Exclude Rows with Missing', action: () => { const r = missingRows(ctx, cols, (m) => m.some(Boolean)); record(ctx.table, 'Exclude Rows with Missing'); ctx.setState(r, 'excluded', true); toast(`Excluded ${r.length} rows`); } },
         { separator: true },
         { label: 'Impute', submenu: () => [
           { label: 'Mean', action: () => imputeFrom(ctx, 'mean') }, { label: 'Median', action: () => imputeFrom(ctx, 'median') },
@@ -1990,19 +1997,19 @@
       const b = (label, fn) => { const x = el('button', { type: 'button', class: 'sm-btn small', text: label }); x.addEventListener('click', fn); return x; };
       const menu = (label, items) => { const x = el('button', { type: 'button', class: 'sm-btn small', text: `${label} ▾`, 'aria-haspopup': 'menu' }); x.addEventListener('click', () => SM.ui.menu(items(), x, { returnFocus: x })); return x; };
       ctx.container.append(el('div', { class: 'smt-mvbar' },
-        b('Select Rows with Missing', () => t.select(missingRows(ctx, cols, (m) => m.some(Boolean)))),
-        b('Exclude Rows with Missing', () => { const r = missingRows(ctx, cols, (m) => m.some(Boolean)); record(t, 'Exclude Rows with Missing'); t.setState(r, 'excluded', true); toast(`Excluded ${r.length} rows`); }),
+        b('Select Rows with Missing', () => ctx.select(missingRows(ctx, cols, (m) => m.some(Boolean)))),
+        b('Exclude Rows with Missing', () => { const r = missingRows(ctx, cols, (m) => m.some(Boolean)); record(t, 'Exclude Rows with Missing'); ctx.setState(r, 'excluded', true); toast(`Excluded ${r.length} rows`); }),
         menu('Impute', () => [{ label: 'Mean', action: () => imputeFrom(ctx, 'mean') }, { label: 'Median', action: () => imputeFrom(ctx, 'median') }, { label: 'Multivariate Normal Imputation', action: () => imputeFrom(ctx, 'mvn') }, { label: 'Multivariate SVD Imputation', action: () => imputeFrom(ctx, 'svd') }, { label: 'Chained Equations (MICE)', action: () => imputeFrom(ctx, 'mice') }]), infoSlot('p:missing')));
       ctx.container.append(ctx.kv([['Rows', res.n, 'int'], ['Rows with a missing value', res.rows_with_missing, 'int'], ['Missing cells', res.cells_missing, 'int'], ['Percent of cells', res.n && cols.length ? 100 * res.cells_missing / (res.n * cols.length) : null]]));
       if (ctx.opt('colsReport', true)) {
         const o = ctx.outline('Missing Columns Report', { key: 'cols' });
         o.add(ctx.rt({ columns: [{ key: 'column', label: 'Column', fmt: 'text' }, { key: 'n_missing', label: 'Number Missing', fmt: 'int' }, { key: 'pct', label: 'Percent Missing', digits: 2 }], rows: res.columns },
-          { onRow: (r) => { const c = t.col(r.column); if (c) t.select(ctx.rows.filter((i) => isMissing(c.values[i]))); } }), ctx.note('Click a line to select the rows where that column is missing.'));
+          { onRow: (r) => { const c = t.col(r.column); if (c) ctx.select(missingRows(ctx, [c], (m) => m[0])); } }), ctx.note('Click a line to select the rows where that column is missing.'));
       }
       if (ctx.opt('patReport', true)) {
         const o = ctx.outline('Missing Value Report', { key: 'patterns' });
         o.add(ctx.rt({ columns: [{ key: 'count', label: 'Count', fmt: 'int' }, { key: 'n_missing', label: 'Number of Columns Missing', fmt: 'int' }, { key: 'pattern', label: 'Pattern', fmt: 'text' }, { key: 'names', label: 'Columns Missing', fmt: 'text' }], rows: res.patterns.map((p) => ({ ...p, names: p.columns.join(', ') || '(none)' })) },
-          { onRow: (r) => t.select(missingRows(ctx, cols, (m) => m.map((x) => (x ? '1' : '0')).join('') === r.pattern)) }),
+          { onRow: (r) => ctx.select(missingRows(ctx, cols, (m) => m.map((x) => (x ? '1' : '0')).join('') === r.pattern)) }),
         ctx.note(`A pattern has a 1 for each missing column, in the order ${cols.map((c) => c.name).join(', ')}. Click a line to select its rows.`), ctx.code(res.code));
       }
       if (ctx.opt('clustering', false)) await missingClustering(ctx, cols);
@@ -2106,12 +2113,12 @@
         ctx.set('code', ed.value, null, { rerun: false });
         try { localStorage.setItem('smui.pyscript', ed.value); } catch (e) { /* private window */ }
         typed.add(rep);
-        const rows = ctx.rows.length === t.nrows ? null : ctx.rows;
+        const here = [...ctx.placed(ctx.rows)].sort((a, b) => a - b), rows = here.length === t.nrows ? null : here;       // (df is the table as it stands)
         outputs.set(rep, { running: true });
         renderOutput(outBox, outputs.get(rep));
         runBtn.disabled = true;
         try {
-          const r = await SM.engine.call('tables.run_script', { code: ed.value, rows }, t);
+          const r = await SM.engine.call('tables.run_script', { code: ed.value, rows }, t, { rowIds: t.rowIds });
           outputs.set(rep, { ...r, rows: rows ? rows.length : t.nrows, at: new Date().toLocaleTimeString() });
         } catch (e) {
           outputs.set(rep, { error: e.message, traceback: e.traceback || null, rows: ctx.rows.length, at: new Date().toLocaleTimeString() });
@@ -2175,7 +2182,7 @@
     body.addEventListener('drop', (ev) => { if (!ev.dataTransfer || !ev.dataTransfer.files.length) return; ev.preventDefault(); ev.stopPropagation(); files = [...ev.dataTransfer.files]; show(); });
     SM.ui.dialog({
       title: 'Import Multiple Files', body, info: 'file:importmultiple', narrow: true,
-      buttons: [{ label: 'Cancel' }, { label: 'Import', primary: true, action: async () => {
+      buttons: [{ label: 'Cancel' }, { label: 'Import', primary: true, action: async (dlg) => {
         const m = SM.io.globMatcher(filterIn.value);
         const chosen = files.filter((f) => m(f.name));
         if (!chosen.length) { msg.textContent = files.length ? 'No chosen file matches the file name filter' : 'Choose files or a folder first'; return false; }
@@ -2183,6 +2190,7 @@
         try {
           if (as.value === 'text') {
             const r = await SM.io.filesTable(chosen, { name, filter: filterIn.value, sizes: sizes.cb.checked, dates: dates.cb.checked });
+            if (!dlg.open) return false;       // (cancelled meanwhile)
             if (!r.table.nrows) { msg.textContent = 'None of the files is text'; return false; }
             app.addTable(r.table);
             toast(`${r.table.name}: ${r.table.nrows} files${r.skipped.length ? `, ${r.skipped.length} left out (not text)` : ''}`);
@@ -2196,6 +2204,7 @@
                   parts.push(tb);
                 }
               } catch (e) { bad.push(`${f.name}: ${e.message || e}`); }
+              if (!dlg.open) return false;
             }
             if (!parts.length) { msg.textContent = `No table could be read${bad.length ? `: ${bad[0]}` : ''}`; return false; }
             let nt;

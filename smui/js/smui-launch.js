@@ -358,6 +358,7 @@
      column names, the shape Recall keeps (SM.launch.last: { roles: { key:
      [names] }, options, extra }): a table script (smui-scripts.js). */
   function open({ platform, table, spec = null, recall: recalled = null, onOK }) {
+    if (SM.app) SM.app.asked();          // (a file asked for before this comes behind it)
     const L = platform.launch || { roles: [] };
     const roles = L.roles || [];
     const state = {};

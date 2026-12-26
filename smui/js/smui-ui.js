@@ -235,6 +235,11 @@
     });
   }
 
+  /* A dialog. A button's action(dialog) may take a while (Python works it
+     out): the dialog stays until it is done, unless the answer is false; the
+     button does nothing more when it is pressed again meanwhile, and an
+     action that is to do nothing once the dialog has been closed asks
+     dialog.open when its answer has come. */
   function dialog({ title, body, buttons = [], narrow = false, info = null, onClose = null, className = '' }) {
     const back = el('div', { class: 'sm-modal-back' });
     const x = el('button', { type: 'button', class: 'sm-dialog-x', 'aria-label': 'Close', text: '×' });
@@ -253,6 +258,7 @@
     const places = [placeOf(document.activeElement), pressed], front = SM.app && SM.app.activeTab;
     const api = {
       el: box,
+      get open() { return !closed; },
       close(result) {
         if (closed) return;
         closed = true;
@@ -266,8 +272,14 @@
     };
     for (const b of buttons) {
       const btn = el('button', { type: 'button', class: `sm-btn${b.primary ? ' primary' : ''}`, text: b.label });
+      let doing = false;
       btn.addEventListener('click', async () => {
-        if (b.action) { const keep = await b.action(api); if (keep === false) return; }
+        if (doing) return;
+        if (b.action) {
+          doing = true;
+          const wait = setTimeout(() => btn.setAttribute('aria-busy', 'true'), 150);
+          try { if ((await b.action(api)) === false) return; } finally { doing = false; clearTimeout(wait); btn.removeAttribute('aria-busy'); }
+        }
         api.close(b.result);
       });
       foot.append(btn);
@@ -416,7 +428,7 @@
   /* A note at the foot of the page, for a few seconds. action: { label, run },
      a button in it; with the pointer or the keyboard on it, it stays. */
   let toastTimer = null;
-  function toast(text, { error = false, ms = 3800, action = null } = {}) {
+  function toast(text, { error = false, action = null, ms = action ? 9000 : 3800 } = {}) {
     document.querySelectorAll('.sm-toast').forEach((t) => t.remove());
     const t = el('div', { class: `sm-toast${error ? ' error' : ''}`, role: error ? 'alert' : 'status', text });
     const gone = () => { clearTimeout(toastTimer); toastTimer = setTimeout(() => t.remove(), error ? ms * 1.6 : ms); };

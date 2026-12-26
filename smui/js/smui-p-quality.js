@@ -151,7 +151,7 @@
       let off = () => {};
       const update = () => {
         if (!gd.isConnected) { off(); return; }
-        const st = t.state;
+        const st = ctx.states.state;
         const xs = [], ys = [];
         for (const g of groups) {
           const X = [], Y = [];
@@ -459,7 +459,7 @@
         const to = ctx.outline(`Tests${rows.length ? ` (${rows.length} point${rows.length > 1 ? 's' : ''})` : ''}`, { parent: outline, key: `tests:${col.id}`, closed: !rows.length });
         to.add(ctx.note(`Tests chosen: ${tests.join(', ')}. ${tests.map((t) => `${t}: ${res.test_text[String(t)]}`).join('; ')}. Zones are thirds of the distance from the center line to the limits.`));
         if (rows.length) {
-          to.add(ctx.rt(inChart(res.tests_table, col, (row) => res.panels.find((pn) => pn.title === row.chart), 'value'), { onRow: (r, ev) => ctx.table.select(res.units[r.index].rows, ev && ev.shiftKey ? 'add' : 'replace'), key: 'tests' }),
+          to.add(ctx.rt(inChart(res.tests_table, col, (row) => res.panels.find((pn) => pn.title === row.chart), 'value'), { onRow: (r, ev) => ctx.select(res.units[r.index].rows, ev && ev.shiftKey ? 'add' : 'replace'), key: 'tests' }),
             ctx.note('Click a line to select the rows of that subgroup.'));
         } else to.add(ctx.note('No point fails a chosen test.'));
       }
@@ -526,7 +526,7 @@
       ctx.rt({ columns: [{ key: 'pos', label: 'Position', fmt: 'int' }, { key: 'chart', label: 'Chart', fmt: 'text' }, { key: 'test', label: 'Test', fmt: 'int' }, { key: 'what', label: 'Description', fmt: 'text' }], rows: enabled, caption: 'Enabled Tests' }, { sortable: false, key: 'alarm:tests' }));
     if (alarms.length) {
       ob.add(ctx.rt({ columns: [{ key: 'pos', label: 'Position', fmt: 'int' }, { key: 'chart', label: 'Chart', fmt: 'text' }, { key: 'sample', label: ctx.name('subgroup') || 'Sample', fmt: 'text' }, { key: 'value', label: 'Value', like: (r) => r.like }, { key: 'tests', label: 'Tests Failed', fmt: 'text' }, { key: 'n', label: 'Rows', fmt: 'int', hidden: true }], rows: alarms, caption: 'Samples Out of Control' },
-        { key: 'alarm:samples', maxRows: 500, onRow: (r, ev) => ctx.table.select(r.rows, ev && ev.shiftKey ? 'add' : 'replace') }));
+        { key: 'alarm:samples', maxRows: 500, onRow: (r, ev) => ctx.select(r.rows, ev && ev.shiftKey ? 'add' : 'replace') }));
     }
     ob.add(ctx.note(`The charts are numbered from the top of the report. A sample is out of control when it fails at least one of the tests its chart runs (the Enabled Tests: every chosen test on the charts of the process; test 1 only on the range, standard deviation and moving range charts unless Test the Range, Std Dev and Moving Range Charts too is on; EWMA and CUSUM take test 1, a run chart 2 to 4); the alarm rate is those samples over the chart's samples with a value.${alarms.length ? ' Click a line of Samples Out of Control to select its rows.' : ' No sample is out of control.'}`),
       ...(codes.length ? [ctx.code(codes.join('\n\n# ----\n'))] : []));
@@ -1132,7 +1132,7 @@
     }
     if (ctx.opt('table', true)) {
       const ob = ctx.outline('Frequencies', { key: 'freq' });
-      ob.add(ctx.rt(res.table, { onRow: (r, ev) => { const cc = causes.find((x) => x.cause === r.cause); if (cc) ctx.table.select(cc.rows, ev && ev.shiftKey ? 'add' : 'replace'); }, key: 'pareto' }),
+      ob.add(ctx.rt(res.table, { onRow: (r, ev) => { const cc = causes.find((x) => x.cause === r.cause); if (cc) ctx.select(cc.rows, ev && ev.shiftKey ? 'add' : 'replace'); }, key: 'pareto' }),
         ctx.kv([['Total', res.total], ['Rows', res.n_rows, 'int']]), ctx.note('Click a line or a bar to select the rows of that cause.'), ctx.code(res.code));
     }
     if (res.test && ctx.opt('testRates', false)) {
@@ -1328,7 +1328,7 @@
       const ob = ctx.outline('Variability Summary Report', { parent: outline, key: `sum:${y.id}` });
       const cols = res.factors.map((f, j) => ({ key: `f${j}`, label: f, fmt: 'text' })).concat([{ key: 'n', label: 'N', fmt: 'int' }, { key: 'mean', label: 'Mean' }, { key: 'sd', label: 'Std Dev' }, { key: 'range', label: 'Range' }, { key: 'min', label: 'Min' }, { key: 'max', label: 'Max' }]);
       ob.add(ctx.rt({ columns: cols, rows: res.cells.map((cl) => ({ ...Object.fromEntries(cl.levels.map((l, j) => [`f${j}`, l])), n: cl.n, mean: cl.mean, sd: cl.sd, range: cl.range, min: cl.min, max: cl.max, _rows: cl.rows })) },
-        { units: [y, 'mean', '~sd', '~range', 'min', 'max'], onRow: (r, ev) => ctx.table.select(r._rows, ev && ev.shiftKey ? 'add' : 'replace'), key: 'varsummary' }));
+        { units: [y, 'mean', '~sd', '~range', 'min', 'max'], onRow: (r, ev) => ctx.select(r._rows, ev && ev.shiftKey ? 'add' : 'replace'), key: 'varsummary' }));
     }
     if (vc) {
       const ob = ctx.outline('Variance Components', { parent: outline, key: `vc:${y.id}`, menu: () => [
@@ -1406,7 +1406,7 @@
     const ar = ctx.outline('Agreement Report', { parent: ob, key: 'agree' });
     const cols = [{ key: 'rater', label: rater.name, fmt: 'text' }, { key: 'agree', label: '% Agreement', fmt: 'pct' }, { key: 'within', label: 'Within Rater Agreement', fmt: 'pct' }];
     if (ctx.name('standard')) cols.push({ key: 'effectiveness', label: 'Effectiveness', fmt: 'pct' });
-    ar.add(ctx.rt({ columns: cols, rows: rt }, { onRow: (r, ev) => ctx.table.select(r.rows, ev && ev.shiftKey ? 'add' : 'replace'), key: 'agreement' }),
+    ar.add(ctx.rt({ columns: cols, rows: rt }, { onRow: (r, ev) => ctx.select(r.rows, ev && ev.shiftKey ? 'add' : 'replace'), key: 'agreement' }),
       ctx.note('% Agreement of a rater: of the pairs formed by one of the rater\'s ratings of a part and any other rating of that part, the share that agree. Within rater: the share of parts the rater rated the same every time.'));
     if (res.pairs.rows.length) ar.add(ctx.rt(res.pairs, { caption: 'Agreement Comparisons (Cohen\'s kappa, matched by part and trial)', key: 'kappa' }));
     if (res.fleiss) ar.add(ctx.rt(res.fleiss, { caption: 'Agreement across Categories (Fleiss\' kappa)', sortable: false, key: 'fleiss' }));

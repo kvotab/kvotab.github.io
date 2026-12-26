@@ -260,7 +260,7 @@
     for (const k of keys) total[k] = d0.n;
     rows.push(total);
     ob.add(scroll(ctx.rt({ columns: [{ key: 'k', label: y.name, fmt: 'text' }, { key: 'obs', label: 'Observed' }, { key: 'pct', label: 'Observed %', fmt: 'pct' },
-      ...keys.map((k) => ({ key: k, label: `${SHORT[k]} Expected`, sig: 6 }))], rows }, { sortable: false, key: 'cr-countdist', maxRows: 120, onRow: (r, ev) => { if (r._rows.length && ctx.table) ctx.table.select(r._rows, ev.shiftKey ? 'add' : 'replace'); } })),
+      ...keys.map((k) => ({ key: k, label: `${SHORT[k]} Expected`, sig: 6 }))], rows }, { sortable: false, key: 'cr-countdist', maxRows: 120, onRow: (r, ev) => { if (r._rows.length && ctx.table) ctx.select(r._rows, ev.shiftKey ? 'add' : 'replace'); } })),
     ctx.note('The frequency of each count, observed and expected: the expected frequency of a count is the sum over the rows of its predicted probability. Click a line to select its rows.'));
   }
 

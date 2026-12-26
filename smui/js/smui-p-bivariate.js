@@ -104,16 +104,17 @@
      frequency, and no missing value in the extra columns. */
   function pointsOf(ctx, y, x, extra = []) {
     const w = ctx.role('weight'), f = ctx.role('freq');
+    const Y = ctx.values(y), X = ctx.values(x), W = w && ctx.values(w), F = f && ctx.values(f), E = extra.map((c) => ctx.values(c));
     const rows = [], xv = [], yv = [], wv = [];
     for (const r of ctx.rows) {
-      const a = y.values[r], b = x.values[r];
+      const a = Y[r], b = X[r];
       if (isMissing(a) || isMissing(b)) continue;
       if (!y.isCategorical && !Number.isFinite(a)) continue;
       if (!x.isCategorical && !Number.isFinite(b)) continue;
-      if (extra.some((c) => isMissing(c.values[r]))) continue;
+      if (E.some((v) => isMissing(v[r]))) continue;
       let wt = 1;
-      if (w) wt *= w.values[r];
-      if (f) wt *= f.values[r];
+      if (w) wt *= W[r];
+      if (f) wt *= F[r];
       if (!(wt > 0) || !Number.isFinite(wt)) continue;
       rows.push(r); yv.push(a); xv.push(b); wv.push(wt);
     }
@@ -655,7 +656,7 @@
           const d2 = (u * u - 2 * rho * u * v + v * v) / (1 - rho * rho);
           if ((d2 <= chi) === want) sel.push(row);
         });
-        ctx.table.select(sel);
+        ctx.select(sel);
       };
       items.push({ label: 'Select Points Inside', action: () => inside(true) }, { label: 'Select Points Outside', action: () => inside(false) });
     }
@@ -1399,9 +1400,9 @@
      rows a saved prediction covers, as JMP's. */
   function groupRows(ctx) {
     const t = ctx.table, where = ctx.where || [];
-    const cols = where.map((w) => t.col(w.column));
+    const by = where.map((w) => { const c = t.col(w.column); return c ? ctx.values(c) : null; });
     const out = [];
-    for (let r = 0; r < t.nrows; r++) if (where.every((w, k) => cols[k] && cols[k].values[r] === w.value)) out.push(r);
+    for (let r = 0; r < ctx.states.nrows; r++) if (where.every((w, k) => by[k] && by[k][r] === w.value)) out.push(r);
     return out;
   }
 
@@ -1413,13 +1414,13 @@
   function oneSave(ctx, sc, y, x, kind) {
     const blockCol = ctx.role('block');
     const P = pointsOf(ctx, y, x, blockCol && blockCol.isCategorical ? [blockCol] : []);
-    const f = ctx.role('freq');
+    const f = ctx.role('freq'), F = f && ctx.values(f), X = ctx.values(x), Y = ctx.values(y);
     const groups = new Map();
     P.rows.forEach((r, i) => { const key = keyOf(P.xv[i]); if (!groups.has(key)) groups.set(key, []); groups.get(key).push(i); });
     const stat = new Map();
     const qv = new Array(P.rows.length);
     for (const [key, idx] of groups) {
-      const fw = idx.map((i) => (f ? f.values[P.rows[i]] : 1));
+      const fw = idx.map((i) => (f ? F[P.rows[i]] : 1));
       const nn = fw.reduce((a, b) => a + b, 0);
       const m = idx.reduce((a, i, j) => a + fw[j] * P.yv[i], 0) / nn;
       const sd = Math.sqrt(idx.reduce((a, i, j) => a + fw[j] * (P.yv[i] - m) ** 2, 0) / (nn - 1));
@@ -1431,11 +1432,11 @@
     if (kind === 'nquantile') { ctx.saveColumn(name, { rows: P.rows, values: qv }); return; }
     const rows = [], vals = [];
     for (const r of groupRows(ctx)) {
-      const v = x.values[r];
+      const v = X[r];
       if (isMissing(v)) continue;
       const st = stat.get(keyOf(v));
       if (!st) continue;
-      const yv = y.values[r];
+      const yv = Y[r];
       if (kind === 'predicted') { rows.push(r); vals.push(st.m); continue; }
       if (isMissing(yv) || !Number.isFinite(yv)) continue;
       rows.push(r);

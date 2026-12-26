@@ -149,7 +149,7 @@
         t.color = noColors(t.nrows);
         try { coreApply(kind); } finally { t.color = saved; }
       } else coreApply(kind);
-      const sel = anySelected(t);
+      const sel = anySelected(p.states);
       if (specs.length) highlight(p, specs, sel);
       if (opts.after) opts.after(p, sel);
     };
@@ -179,13 +179,13 @@
         const rows = rowsAt(s, pt);
         if (!rows.length) return;
         const e = ev.event || {};
-        t.select(rows, e.shiftKey ? 'add' : (e.metaKey || e.ctrlKey) ? 'toggle' : 'replace');
+        p.select(rows, e.shiftKey ? 'add' : (e.metaKey || e.ctrlKey) ? 'toggle' : 'replace');
       });
       gd.on('plotly_selected', (ev) => {
         if (!t || !ev || !ev.points || p.quiet) return;    // not an announcement of a redraw (SM.report's refreshStates)
         const rows = new Set();
         for (const pt of ev.points) { const s = byTrace.get(pt.curveNumber); if (s) for (const r of rowsAt(s, pt)) rows.add(r); }
-        if (rows.size) p.own(() => t.select([...rows], 'add'));
+        if (rows.size) p.own(() => p.select([...rows], 'add'));
       });
       if (prev) prev(gd);
     };
@@ -194,7 +194,7 @@
 
   function highlight(p, specs, sel) {
     const gd = p.box;
-    const st = p.table.state;
+    const st = p.states.state;
     const groups = new Map();      // an attribute signature -> { idx: [], upd: { attr: [] } }
     const put = (sig, idx, upd) => {
       let g = groups.get(sig);
@@ -259,11 +259,11 @@
   function pointStates(box, list) {
     const p = box._plot;
     if (!p) return box;
-    const t = p.table;
     const coreApply = p.applyStates.bind(p);
     p.applyStates = (kind) => {
       coreApply(kind);
-      if (!p.drawn || !t) return;
+      if (!p.drawn || !p.table) return;
+      const t = p.states;
       const st = t.state;
       const sel = anySelected(t);
       const lab = t.labelColumn();
@@ -3096,6 +3096,14 @@
       const seq = ++this.seq;
       this.busy++;
       const ctx = this.ctx;
+      ctx.renumber();         // (the graph is made of the table as it stands now)
+      // overtaken: by a newer drawing, or by the table (rows sorted or deleted meanwhile), of which there is then a newer one
+      const late = () => {
+        if (seq !== this.seq || this.dead) return true;
+        if (!ctx.table || !ctx.table.placesSince(ctx.rowIds)) return false;
+        this.schedule();
+        return true;
+      };
       try {
         ctx.warnings = [];
         this.status.dataset.state = 'running';
@@ -3105,7 +3113,7 @@
           this.noPython = true;
           let quick;
           try { quick = await buildFigure(this); } finally { this.noPython = false; }
-          if (seq !== this.seq || this.dead) return;
+          if (late()) return;
           this.lastFig = quick;
           this.show(quick, null);
           if (!quick.notes.some((n) => /Python engine has loaded/.test(n))) {
@@ -3118,14 +3126,14 @@
             return;
           }
           await SM.engine.ready().catch(() => null);
-          if (seq !== this.seq || this.dead) return;
+          if (late()) return;
           ctx.warnings = [];
         }
         const fig = await buildFigure(this);
-        if (seq !== this.seq || this.dead) return;
+        if (late()) return;
         // a map of regions: its code once Plotly has matched them to its boundaries (matchRegions)
         const code = fig.regions ? null : await this.codeOf(fig);
-        if (seq !== this.seq || this.dead) return;
+        if (late()) return;
         this.lastFig = fig;
         this.show(fig, code);
       } catch (e) {
@@ -4105,7 +4113,7 @@
       } });
       // Linked by ID: a click selects the bubble's rows, and bubbles with a selected row are ringed.
       link(box, [], { after: (p, sel) => {
-        const st = t.state;
+        const st = p.states.state;
         const on = itemRows.map((rs) => sel && rs.some((r) => st[r] & 1));
         try { Plotly.restyle(p.box, { 'marker.line.width': [on.map((v) => (v ? 3 : 0.6))], 'marker.line.color': [on.map((v) => (v ? SM.report.SELECTED : rgba(SM.util.themeColors().text, 0.5)))] }, [0]); } catch (e) { /* not drawn */ }
       } });
@@ -4118,14 +4126,14 @@
           if (!pt || pt.curveNumber !== 0) return;
           const rs = itemRows[pt.pointNumber] || [];
           const e = ev.event || {};
-          if (rs.length) t.select(rs, e.shiftKey ? 'add' : (e.metaKey || e.ctrlKey) ? 'toggle' : 'replace');
+          if (rs.length) p.select(rs, e.shiftKey ? 'add' : (e.metaKey || e.ctrlKey) ? 'toggle' : 'replace');
         });
         gd.on('plotly_selected', (ev) => {
           const pl = gd._plot;
           if (!ev || !ev.points || (pl && pl.quiet)) return;
           const rs = [];
           for (const pt of ev.points) if (pt.curveNumber === 0) for (const r of itemRows[pt.pointNumber] || []) rs.push(r);
-          const go = () => t.select(rs, (ev.event && ev.event.shiftKey) ? 'add' : 'replace');
+          const go = () => p.select(rs, (ev.event && ev.event.shiftKey) ? 'add' : 'replace');
           if (pl) pl.own(go); else go();
         });
       };
@@ -4450,7 +4458,7 @@
       const W = Math.min(820, availWidth(ctx));
       const box = ctx.plot([tr], { margin: { l: 4, r: 4, t: 26, b: 4 }, xaxis: { visible: false }, yaxis: { visible: false } }, { width: W, height: Math.round(W * 0.6), title: 'Treemap' });
       link(box, [], { after: (p, sel) => {
-        const st = t.state;
+        const st = p.states.state;
         const on = list.map((x) => sel && x.rows.some((r) => st[r] & 1));
         try { Plotly.restyle(p.box, { 'marker.line.width': [on.map((v) => (v ? 3.5 : 1))], 'marker.line.color': [on.map((v) => (v ? SM.report.SELECTED : tc.surface))] }, [0]); } catch (e) { /* not drawn */ }
       } });
@@ -4463,7 +4471,7 @@
           const tl = pt ? tiles.get(pt.id) : null;
           if (!tl) return true;
           const e = ev.event || {};
-          t.select(tl.rows, e.shiftKey ? 'add' : (e.metaKey || e.ctrlKey) ? 'toggle' : 'replace');
+          p.select(tl.rows, e.shiftKey ? 'add' : (e.metaKey || e.ctrlKey) ? 'toggle' : 'replace');
           return !!e.altKey;    // Alt-click zooms into the tile, as Plotly does by default
         });
       };
@@ -4554,7 +4562,7 @@
     const t = p.table;
     let hidSig = '';
     link(box, [], { after: (pl, sel) => {
-      const st = t.state;
+      const st = pl.states.state;
       const hidden = F.rows.map((rs) => rs.every((r) => st[r] & 4));
       const sig = hidden.map((h) => (h ? 1 : 0)).join('');
       if (sig !== hidSig) {
@@ -4586,7 +4594,7 @@
         const c = s ? s.vtx[pt.pointNumber] : -1;
         if (c == null || c < 0) return;
         const e = ev.event || {};
-        t.select(F.rows[c], e.shiftKey ? 'add' : (e.metaKey || e.ctrlKey) ? 'toggle' : 'replace');
+        p.select(F.rows[c], e.shiftKey ? 'add' : (e.metaKey || e.ctrlKey) ? 'toggle' : 'replace');
       });
     };
     box._curves = { F, specs, overlay };
@@ -4665,7 +4673,7 @@
     fb.outlier.forEach((o, c) => (o ? out : rest).push(c));
     const outRows = out.flatMap((c) => F.rows[c]);
     const ob = ctx.outline('Functional Boxplot', { key: 'fd:box', info: 'p:functional:box', menu: () => [
-      { label: 'Select Outliers', disabled: !out.length, action: () => t.select(outRows) },
+      { label: 'Select Outliers', disabled: !out.length, action: () => ctx.select(outRows) },
       ctx.check('Show Curves', 'fdCurves', null, false),
       ctx.check('Show Fences', 'fdFences', null, false),
     ] });
@@ -4698,7 +4706,7 @@
     if (out.length) {
       const rows = out.map((c) => ({ id: F.labels[c], depth: fb.depth[c], rank: fb.rank[c], where: fdWhere(F, fb, c), _c: c }));
       ob.add(ctx.rt({ columns: [{ key: 'id', label: F.idHead, fmt: 'text' }, { key: 'depth', label: `Depth (${FD_SHORT[fb.method]})` }, { key: 'rank', label: 'Rank', fmt: 'int' }, { key: 'where', label: 'Outside the Fences at', fmt: 'text' }], rows },
-        { caption: 'Outlying Curves', key: 'fd:outliers', name: 'Outlying Curves', onRow: (row, ev) => t.select(F.rows[row._c], selectMode(ev)) }));
+        { caption: 'Outlying Curves', key: 'fd:outliers', name: 'Outlying Curves', onRow: (row, ev) => ctx.select(F.rows[row._c], selectMode(ev)) }));
     }
     return { box, out, outRows };
   }
@@ -4708,7 +4716,7 @@
     const out = hd && !hd.error ? hd.outlier.map((o, c) => (o ? c : -1)).filter((c) => c >= 0) : [];
     const outRows = out.flatMap((c) => F.rows[c]);
     const ob = ctx.outline('HDR Boxplot', { key: 'fd:hdr', info: 'p:functional:hdr', menu: () => [
-      { label: 'Select Outliers', disabled: !out.length, action: () => t.select(outRows) },
+      { label: 'Select Outliers', disabled: !out.length, action: () => ctx.select(outRows) },
       ctx.check('Score Plot', 'fdScores', null, true),
       { label: 'Outlier Threshold…', action: async () => {
         const v = await SM.ui.form({ title: 'Outlier Threshold', lead: 'A curve is an outlier when its density is below the (1 − threshold) quantile of the densities at the curves; statsmodels\' default is 0.95.', fields: [{ key: 'q', label: 'Threshold (0.5 to 0.999)', type: 'number', value: ctx.opt('fdThreshold', 0.95), help: 'The HDR boxplot\'s outlier contour: about a share 1 − threshold of the curves always fall outside it, so 0.95 (statsmodels\' default) flags about 5% of them and 0.99 about 1%. A number between 0.5 and 1.' }], validate: (x) => (x.q > 0.5 && x.q < 1 ? null : 'The threshold must be between 0.5 and 1') });
@@ -4765,7 +4773,7 @@
     if (out.length) {
       const rows = out.map((c) => ({ id: F.labels[c], dens: hd.density[c], pc1: hd.scores[c][0], pc2: hd.scores[c][1], _c: c }));
       ob.add(ctx.rt({ columns: [{ key: 'id', label: F.idHead, fmt: 'text' }, { key: 'dens', label: 'HDR Density' }, { key: 'pc1', label: 'PC1' }, { key: 'pc2', label: 'PC2' }], rows },
-        { caption: 'Outlying Curves', key: 'fd:hdroutliers', name: 'HDR Outlying Curves', onRow: (row, ev) => t.select(F.rows[row._c], selectMode(ev)) }));
+        { caption: 'Outlying Curves', key: 'fd:hdroutliers', name: 'HDR Outlying Curves', onRow: (row, ev) => ctx.select(F.rows[row._c], selectMode(ev)) }));
     }
     return { box, scores, out, outRows };
   }
@@ -4804,7 +4812,7 @@
     const columns = [{ key: 'id', label: F.idHead, fmt: 'text' }, { key: 'depth', label: `Depth (${FD_SHORT[fb.method]})` }, { key: 'rank', label: 'Rank', fmt: 'int' }, { key: 'out', label: 'Outlier', fmt: 'text' }];
     if (H) columns.push({ key: 'hd', label: 'HDR Density' }, { key: 'hout', label: 'HDR Outlier', fmt: 'text' }, { key: 'pc1', label: 'PC1', hidden: true }, { key: 'pc2', label: 'PC2', hidden: true });
     const rows = F.rows.map((rs, c) => ({ id: F.labels[c], depth: fb.depth[c], rank: fb.rank[c], out: fb.outlier[c] ? 'Yes' : '', hd: H ? H.density[c] : null, hout: H ? (H.outlier[c] ? 'Yes' : '') : null, pc1: H ? H.scores[c][0] : null, pc2: H ? H.scores[c][1] : null, _c: c }));
-    ob.add(ctx.rt({ columns, rows }, { key: 'fd:depths', name: 'Curve Depths', maxRows: 300, onRow: (row, ev) => t.select(F.rows[row._c], selectMode(ev)) }),
+    ob.add(ctx.rt({ columns, rows }, { key: 'fd:depths', name: 'Curve Depths', maxRows: 300, onRow: (row, ev) => ctx.select(F.rows[row._c], selectMode(ev)) }),
       ctx.note('Click a line to select the curve\'s rows; a heading sorts. Right click for the PC scores (with the HDR Boxplot), Copy Table or Make into Data Table.'));
   }
 
@@ -4944,7 +4952,7 @@
         } },
         long ? null : { label: 'X Values', submenu: () => [['names', 'From the Column Names'], ['order', 'Column Order (1, 2, …)']].map(([v, l]) => ({ label: l, checked: ctx.opt('fdX', 'names') === v, action: () => ctx.set('fdX', v) })) },
         { separator: true },
-        { label: 'Select Outliers', disabled: !outRows.length, action: () => ctx.table.select(outRows) },
+        { label: 'Select Outliers', disabled: !outRows.length, action: () => ctx.select(outRows) },
         { label: 'Save Columns', disabled: !S, submenu: () => [
           { label: 'Depth', action: () => fdSave(ctx, `Depth (${FD_SHORT[S.fb.method]})`, (c) => S.fb.depth[c], { notes: `band depth, ${FD_DEPTH.find(([v]) => v === S.fb.method)[1]}` }) },
           { label: 'Depth Rank', action: () => fdSave(ctx, 'Depth Rank', (c) => S.fb.rank[c], { notes: 'depth rank, 1 the deepest curve', modelingType: 'ordinal' }) },

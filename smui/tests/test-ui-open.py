@@ -203,7 +203,9 @@ window.__recentMenu = () => { const i = SM.app.menuItems('File').find((x) => x.l
 // a file in the browser's private file system: a real handle to a real file
 window.__opfs = async (name, text) => { const dir = await navigator.storage.getDirectory(); const h = await dir.getFileHandle(name, { create: true }); const w = await h.createWritable(); await w.write(text); await w.close(); return h; };
 window.__rm = async (name) => { const dir = await navigator.storage.getDirectory(); try { await dir.removeEntry(name); return true; } catch (e) { return false; } };
-window.__settle = (ms = 250) => new Promise((r) => setTimeout(r, ms));
+// a moment, the list written as far as it has been asked to be, and what is looked for there
+window.__settle = async (ms = 250, there = null) => { await new Promise((r) => setTimeout(r, ms)); if (SM.recent.keeps()) await SM.recent.forget('nobody').catch(() => 0);
+  for (const t0 = performance.now(); there && !there() && performance.now() - t0 < 30000;) await new Promise((r) => setTimeout(r, 25)); };
 // the examples' cards
 window.__cards = () => { const h = SM.app.homeEl, f = h.querySelector('.sm-exfilter'), said = h.querySelector('.sm-exsaid');
   const all = [...h.querySelectorAll('.sm-examples .sm-exitem')];
@@ -463,7 +465,7 @@ async def recent(page, site):
         await SM.recent.reopen(SM.recent.list()[0].id); await __settle();
         out.granted = [asked.splice(0), SM.app.tables.length - n];
         answer = 'denied'; n = SM.app.tables.length; document.querySelectorAll('.sm-toast').forEach((t) => t.remove());
-        await press(); await __settle(400);
+        await press(); await __settle(100, __toast);
         out.denied = [asked.splice(0), SM.app.tables.length - n, __toast(), __names()];
       } finally { P.queryPermission = q; P.requestPermission = a; }
       return out;
@@ -471,7 +473,7 @@ async def recent(page, site):
     check('a browser that wants to be asked is asked, for reading; let, the file opens', r['granted'], [['query read', 'request read'], 1])
     check('... not let, nothing opens, it is said, and the line stays', r['denied'], [['query read', 'request read'], 0, ['weights.csv: the browser was not let read it', True], ['file: weights.csv']])
     r = await page.ev('''(async () => { await __rm('weights.csv'); const n = SM.app.tables.length; document.querySelectorAll('.sm-toast').forEach((t) => t.remove());
-      SM.app.homeEl.querySelector('.sm-recent .sm-keptlist li button').click(); await __settle(500);
+      SM.app.homeEl.querySelector('.sm-recent .sm-keptlist li button').click(); await __settle(100, __toast);
       return { added: SM.app.tables.length - n, toast: __toast(), names: __names(), db: (await __rdb()).length, box: __box() }; })()''')
     check('a file that is gone from its place: said, with the way to it, and it goes off the list',
           r, {'added': 0, 'toast': ['weights.csv is not where it was, and is off the list. File > Open finds it where it is.', True], 'names': [], 'db': 0, 'box': None})
@@ -535,7 +537,7 @@ async def recent(page, site):
       const n = SM.app.tables.length;
       const ev = new Event('drop', { bubbles: true, cancelable: true });
       Object.defineProperty(ev, 'dataTransfer', { value: { types: ['Files'], files: [f], items: [item(async () => h)] } });
-      SM.app.host.dispatchEvent(ev); await __settle(500);
+      SM.app.host.dispatchEvent(ev); await __settle(100, () => SM.app.tables.length > n && /dropped/.test(__names()[0]));
       out.dropped = [ev.defaultPrevented, SM.app.tables.slice(n).map((t) => [t.name, t.nrows]), __names()[0]];
       // a file with no handle (a browser that has none): opened, not listed
       const m = __names().length;
@@ -564,7 +566,7 @@ async def recent(page, site):
     await until(page, '!!document.querySelector(".sm-dsitem")', 30)
     await click_on(page, 'document.querySelectorAll(".sm-dsitem")[1]')
     ok = await until(page, f'SM.app.tables.length === {n + 1}', 60)
-    await asyncio.sleep(0.3)
+    await page.ev('__settle(100)')
     check('one chosen in the statsmodels Datasets dialog is listed too, at the top', (ok, await page.ev('(() => { const e = SM.recent.list()[0]; return [e.kind, e.name === SM.app.tables[SM.app.tables.length - 1].name]; })()')), (True, ['dataset', True]))
 
     # ---- ten at most; a name is text; Forget; Clear; another tab ----------------------------------------------------------------------
@@ -595,11 +597,11 @@ async def recent(page, site):
       await __rput([{ id: 'tab-b', kind: 'web', name: 'from-another-tab.csv', url: 'https://example.org/b.csv', when: now + 5000 },
         { id: 'junk-1', kind: 'web', name: 'no address', when: now + 6000 }, { id: 'junk-2', kind: 'file', name: 'no handle', handle: { name: 'x' }, when: now + 7000 }, { id: 'junk-3', kind: 'dataset', name: 5, key: 'k', when: now + 8000 }]);
       Object.defineProperty(document, 'visibilityState', { get: () => 'visible', configurable: true });
-      document.dispatchEvent(new Event('visibilitychange')); await __settle(400);
+      document.dispatchEvent(new Event('visibilitychange')); await __settle(100, () => /another/.test(__names()[0]));
       return SM.recent.list().map((e) => e.name).slice(0, 2); })()''')
     check('seen again, the page lists what another tab opened meanwhile; a record that is no entry is left out', r, ['from-another-tab.csv', '<img src=x onerror="window.__x=1">.csv'])
     await page.ev('(() => { const i = SM.app.menuItems("File").find((x) => x.label === "Open Recent"); const s = i.submenu(); s[s.length - 1].action(SM.app); })()')
-    await asyncio.sleep(0.4)
+    await page.ev('__settle(100)')
     check('Clear Recent Files empties the list and the database: no list on Home, Open Recent off',
           (await page.ev('__names()'), await page.ev('__rdb()'), await page.ev('__box()'), await page.ev('__recentMenu()')), ([], [], None, {'off': True, 'sub': ['(nothing opened lately) (off)']}))
 
@@ -622,7 +624,7 @@ async def recent(page, site):
     await page.ev('SM.app.showTab(SM.app.homeTab)')
     await click_on(page, 'SM.app.homeEl.querySelector(".sm-kept-keep input")')
     await until(page, 'SM.session.state === "off"', 5)
-    await asyncio.sleep(0.5)
+    await until(page, '__rdb().then((list) => !list.length)')
     r = await page.ev('''(async () => { const out = { keeps: SM.recent.keeps(), names: __names(), db: await __rdb(), box: __box(), menu: __recentMenu() };
       out.add = await SM.recent.add({ kind: 'web', name: 'a.csv', url: 'https://example.org/a.csv' });
       const h = await __opfs('kept.csv', 'k\\n1\\n'); await SM.app.openFiles([await h.getFile()], { handles: [h] }); await __settle();

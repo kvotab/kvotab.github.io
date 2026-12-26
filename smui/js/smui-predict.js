@@ -1131,8 +1131,8 @@
      rows of an open table with it: the report's own rows added since (those without a prediction yet), or every
      row of another table with the same columns. The predictions go to that table as columns.
        fn, payload  the platform's engine call and what it needs to find the kept model (its keep key); the call
-                    gets source (the report's table) and target_rows (the rows to score, null: every row) too,
-                    and is sent the table scored
+                    gets source and rows (the report's table and its rows) and target_rows (the rows to score,
+                    null: every row) too, and is sent the table scored
        fit          predictive.report()'s (kind, levels): the names of the prediction columns
        yName        the Y column's name (Predicted <y>); info: the dialog's (i) topic */
   async function scoreRows(ctx, { fn, payload, fit, yName = null, info = null }) {
@@ -1144,6 +1144,8 @@
     ] });
     if (!v) return;
     const target = tables.find((t) => t.id === v.t) || ctx.table;
+    // the rows by number: the report's own table's as the report has them (its model knows them so)
+    const mine = target === ctx.table, rowIds = mine ? ctx.rowIds : target.rowIds;
     const names = fit.kind === 'categorical' ? fit.levels.map((l) => `Prob[${l}]`) : [`Predicted ${yName || ctx.name('y')}`];
     let rows = null;
     const first = target.columns.find((c) => c.name === names[0]);
@@ -1151,16 +1153,20 @@
       rows = [];
       for (let i = 0; i < target.nrows; i++) { const x = first.values[i]; if (x == null || x === '' || Number.isNaN(x)) rows.push(i); }
       if (!rows.length) { SM.ui.toast(`Every row of ${target.name} has a prediction in ${first.name}`); return; }
+      if (mine) rows = ctx.numbered(rows);
     }
     try {
-      const r = await SM.engine.call(fn, { ...payload, source: ctx.table.id, target_rows: rows }, target);
+      const own = ctx.rowsArg, source = await SM.engine.have(ctx.table, ctx.rowIds);
+      const r = await SM.engine.call(fn, { rows: own, ...payload, source, target_rows: rows }, target, { rowIds });
       if (r.note) SM.ui.toast(r.note);
-      writeScores(ctx, target, r, !!(v.which === 'new' && first), ctx.table.col(yName || ctx.name('y')));
+      const to = target.placesSince(rowIds);
+      writeScores(ctx, target, to ? { ...r, rows: r.rows.map((row) => to[row]) } : r, !!(v.which === 'new' && first), ctx.table.col(yName || ctx.name('y')));
     } catch (e) { SM.ui.toast(e.message || String(e), { error: true }); }
   }
 
   /* The scores into a table: into its prediction columns when they are there (the rows scored only), else new
-     ones (the predictions of y, a column of times, are times too). */
+     ones (the predictions of y, a column of times, are times too). r.rows: where the rows scored are, -1 for one
+     that has been deleted. */
   function writeScores(ctx, t, r, into, y = null) {
     const from = `scored by ${ctx.report.title}${ctx.byLabel ? ` ${ctx.byLabel}` : ''} (the model as it fitted)`;
     const cols = r.prob ? r.names.map((nm, j) => [nm, r.prob.map((p) => p[j]), 'numeric']) : [[r.name, r.values, 'numeric']];
@@ -1170,15 +1176,15 @@
       const c = into ? t.columns.find((x) => x.name === name) : null;
       if (c) {
         const next = c.values.slice();
-        r.rows.forEach((row, k) => { next[row] = values[k] == null ? (c.isNumeric ? NaN : null) : values[k]; });
+        r.rows.forEach((row, k) => { if (row >= 0) next[row] = values[k] == null ? (c.isNumeric ? NaN : null) : values[k]; });
         t.setValues(c.id, next);
       } else {
         const full = new Array(t.nrows).fill(type === 'numeric' ? NaN : null);
-        r.rows.forEach((row, k) => { full[row] = values[k] == null ? full[row] : values[k]; });
+        r.rows.forEach((row, k) => { if (row >= 0) full[row] = values[k] == null ? full[row] : values[k]; });
         t.addColumn({ name, dataType: type, values: full, notes: from, ...(r.prob ? {} : SM.report.formatLike(y, full)), ...(type === 'character' && r.levels ? { modelingType: r.ordinal ? 'ordinal' : 'nominal', valueOrder: r.levels } : {}) });
       }
     }
-    SM.ui.toast(`Scored ${r.rows.length} rows of ${t.name}`);
+    SM.ui.toast(`Scored ${r.rows.filter((row) => row >= 0).length} rows of ${t.name}`);
   }
 
   /* What a Validation column gives, by predictive.validation_codes' rule: 'folds' for 4 to 50 distinct values

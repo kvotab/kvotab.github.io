@@ -289,8 +289,8 @@
       { separator: true },
       { label: 'Trim Propensity Scores…', action: () => trimDialog(ctx) },
       trim ? { label: 'Remove Trimming', action: () => ctx.set('trim', null) } : null,
-      trim && res.trim && res.trim.n_dropped ? { label: `Select Trimmed Rows (${res.trim.n_dropped})`, action: () => ctx.table.select(res.trim.rows) } : null,
-      { label: `Select Rows Outside Common Support (${res.overlap.n_outside})`, disabled: !res.overlap.n_outside, action: () => ctx.table.select(res.overlap.rows_outside) },
+      trim && res.trim && res.trim.n_dropped ? { label: `Select Trimmed Rows (${res.trim.n_dropped})`, action: () => ctx.select(res.trim.rows) } : null,
+      { label: `Select Rows Outside Common Support (${res.overlap.n_outside})`, disabled: !res.overlap.n_outside, action: () => ctx.select(res.overlap.rows_outside) },
     ];
   }
 
@@ -412,7 +412,7 @@
     const largest = ctx.rt({
       columns: [{ key: 'row', label: 'Row', fmt: 'int' }, { key: 'group', label: 'Group', fmt: 'text' }, { key: 'ps', label: 'Propensity', sig: 4 }, { key: 'w', label: 'Weight', sig: 5 }, { key: 'y', label: res.y, ...like(yc) }],
       rows: order.map((k) => ({ row: sc.rows[k] + 1, group: sc.t[k] === 1 ? lab.treated : lab.control, ps: sc.ps[k], w: w[k], y: yc ? yc.values[sc.rows[k]] : null })),
-    }, { caption: `The ${Math.min(N, order.length)} Largest Weights`, sortable: false, key: 'largest', onRow: (r, ev) => ctx.table.select([r.row - 1], ev && ev.shiftKey ? 'add' : (ev && (ev.metaKey || ev.ctrlKey)) ? 'toggle' : 'replace') });
+    }, { caption: `The ${Math.min(N, order.length)} Largest Weights`, sortable: false, key: 'largest', onRow: (r, ev) => ctx.select([r.row - 1], ev && ev.shiftKey ? 'add' : (ev && (ev.metaKey || ev.ctrlKey)) ? 'toggle' : 'replace') });
     ob.add(ctx.row(withCode(graph, ctx.code(code)), el('div', { class: 'sm-te-side' }, summ, largest)));
     const what = wt === 'att' ? 'For the effect on the treated a treated row weighs 1 and a control p/(1 − p), so that the controls stand for the treated.' : 'A treated row weighs 1/p and a control 1/(1 − p), p its propensity score, so that each group stands for the whole sample.';
     ob.add(ctx.note(`${what} The effective N, (Σw)²/Σw², is what the weighted group is worth in unweighted rows. ${WS.n_over_10 ? `${WS.n_over_10} row${WS.n_over_10 === 1 ? ' weighs' : 's weigh'} more than 10: rows like them are rare in their group, and IPW leans on them.` : 'No row weighs more than 10.'} Click a line of the list, or a bar, to select the rows.`));

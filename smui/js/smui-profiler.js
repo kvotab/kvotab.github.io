@@ -390,7 +390,7 @@
   /* Save Shapley Values: permutation SHAP of the rows asked for, a column per factor and response. */
   async function saveShapley(ctx, { fn, payload, key, scope }) {
     const t = ctx.table;
-    const sel = t.rowsWith ? t.rowsWith('selected') : [];
+    const sel = t.rowsWith ? ctx.numbered(t.rowsWith('selected')) : [];
     const v = await SM.ui.form({ title: 'Save Shapley Values', info: 'p:profiler:shapley', fields: [
       { key: 'rows', label: 'Rows', type: 'select', value: sel.length ? 'selected' : 'report', choices: [['report', 'The report\'s rows'], ['all', 'Every row of the table'], ...(sel.length ? [['selected', `The ${sel.length} selected rows`]] : [])], help: 'The rows whose predictions are explained: the report\'s (those it used, the excluded ones left out), every row of the table (excluded rows too), or the selected ones.' },
       { key: 'n', label: 'Background rows', type: 'number', value: 50, help: 'How many of the rows the model learned from (drawn from the seed) stand for the factors\' usual values: a factor that is not yet set takes each of these rows\' values in turn, and the prediction is averaged over them. More rows, steadier values and a slower computation.' },
@@ -398,7 +398,7 @@
       { key: 'seed', label: 'Random Seed', type: 'number', value: 1, help: 'The seed of the background rows and the orders drawn: the same seed gives the same values again.' },
     ], validate: (x) => (!(Number.isInteger(x.n) && x.n >= 1) ? 'Background rows: a whole number, 1 or more' : !(Number.isInteger(x.perm) && x.perm >= 1) ? 'Permutations: a whole number, 1 or more' : null) });
     if (!v) return;
-    const rows = v.rows === 'all' ? Array.from({ length: t.nrows }, (_, i) => i) : v.rows === 'selected' ? sel : ctx.rows.slice();
+    const rows = v.rows === 'all' ? ctx.numbered(Array.from({ length: t.nrows }, (_, i) => i)) : v.rows === 'selected' ? sel : ctx.rows.slice();
     try {
       const r = await ctx.call(fn, { ...payload, sh_rows: rows, sh_n: v.n, sh_perm: v.perm, sh_seed: v.seed == null ? 1 : v.seed });
       for (const resp of r.responses) {

@@ -468,8 +468,7 @@
      table's rows added since (those without a prediction yet) or every row of another table with the same
      columns. The dialog is SM.predict.scoreRows, as K Nearest Neighbors' and Support Vector Machines'. */
   function scoreRows(ctx, E) {
-    const own = ctx.rows.length === ctx.table.nrows ? null : ctx.rows;
-    return SM.predict.scoreRows(ctx, { fn: 'ensemble.score', payload: { ...E.base, rows: own, keep: keepOf(ctx) }, fit: E.r.fit, yName: E.base.y, info: 'p:ensemble:score' });
+    return SM.predict.scoreRows(ctx, { fn: 'ensemble.score', payload: { ...E.base, keep: keepOf(ctx) }, fit: E.r.fit, yName: E.base.y, info: 'p:ensemble:score' });
   }
 
   /* ======================================================================

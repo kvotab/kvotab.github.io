@@ -584,7 +584,7 @@
     cols.push({ key: 'eff', label: m.effect, ...likeEff(ctx) }, { key: 'se', label: 'Std Error', ...apart(unitOf(ctx)) }, { key: 'lower', label: `Lower ${lv}`, ...likeEff(ctx) }, { key: 'upper', label: `Upper ${lv}`, ...likeEff(ctx) });
     if (m.log) cols.push({ key: 'ratio', label: m.display }, { key: 'ratio_lower', label: `${SHORT[m.display] || m.display} Lower ${lv}` }, { key: 'ratio_upper', label: `${SHORT[m.display] || m.display} Upper ${lv}` });
     cols.push({ key: 'wf', label: 'Weight % (fixed)', digits: 2 }, { key: 'wr', label: `Weight % (random, ${METHOD[res.method]})`, digits: 2 }, { key: 'p', label: 'Prob>|z|', fmt: 'p', hidden: true });
-    ob.add(ctx.rt({ columns: cols, rows: res.studies.map((s) => ({ ...s, wf: pct(s.w_fe), wr: pct(s.w_re) })) }, { onRow: (row) => ctx.table.select([row.row]) }),
+    ob.add(ctx.rt({ columns: cols, rows: res.studies.map((s) => ({ ...s, wf: pct(s.w_fe), wr: pct(s.w_re) })) }, { onRow: (row) => ctx.select([row.row]) }),
       ctx.note('Click a line to select the study\'s row. Study intervals are normal: effect ± z·SE.'));
     return ob;
   }
@@ -641,7 +641,7 @@
     const unit = likeEff(ctx);
     const cols = [{ key: 'label', label: 'Study Left Out', fmt: 'text' }, { key: 'est', label: 'Estimate', ...unit }, { key: 'lower', label: `Lower ${lv}`, ...unit }, { key: 'upper', label: `Upper ${lv}`, ...unit }, { key: 'p', label: r.hksj ? 'Prob>|t|' : 'Prob>|z|', fmt: 'p' }, { key: 'tau2', label: 'τ²' }, { key: 'i2p', label: 'I² (%)' }, { key: 'q', label: 'Q', hidden: true }];
     if (m.log) cols.splice(4, 0, { key: 'ratio', label: m.display }, { key: 'ratio_lower', label: `${SHORT[m.display] || m.display} Lower ${lv}` }, { key: 'ratio_upper', label: `${SHORT[m.display] || m.display} Upper ${lv}` });
-    ob.add(ctx.rt({ columns: cols, rows: r.rows.map((x) => ({ ...x, i2p: pct(x.i2) })) }, { onRow: (row) => ctx.table.select([row.row]) }),
+    ob.add(ctx.rt({ columns: cols, rows: r.rows.map((x) => ({ ...x, i2p: pct(x.i2) })) }, { onRow: (row) => ctx.select([row.row]) }),
       ctx.note(`The random-effects estimate (${METHOD[r.method]}${r.hksj ? ', Hartung–Knapp' : ''}) with each study left out; the dotted line is the estimate from all studies. A study whose omission moves the estimate far is influential. Click a point or a line to select the study left out.`),
       ctx.code(r.code));
   }
@@ -669,7 +669,7 @@
     cols.push({ key: 'k', label: 'k', fmt: 'int' }, { key: 'est', label: 'Estimate', ...unit }, { key: 'lower', label: `Lower ${lv}`, ...unit }, { key: 'upper', label: `Upper ${lv}`, ...unit });
     if (m.log) cols.push({ key: 'ratio', label: m.display }, { key: 'ratio_lower', label: `${SHORT[m.display] || m.display} Lower ${lv}` }, { key: 'ratio_upper', label: `${SHORT[m.display] || m.display} Upper ${lv}` });
     cols.push({ key: 'p', label: r.hksj ? 'Prob>|t|' : 'Prob>|z|', fmt: 'p' }, { key: 'tau2', label: 'τ²' }, { key: 'i2p', label: 'I² (%)' });
-    ob.add(ctx.rt({ columns: cols, rows: r.rows.map((x) => ({ ...x, i2p: pct(x.i2) })) }, { sortable: false, onRow: (row) => ctx.table.select([row.row]) }),
+    ob.add(ctx.rt({ columns: cols, rows: r.rows.map((x) => ({ ...x, i2p: pct(x.i2) })) }, { sortable: false, onRow: (row) => ctx.select([row.row]) }),
       ctx.note(`Each line pools the studies up to it, in the order of ${byCol ? byCol.name : 'the rows'}${cum.desc ? ' (descending)' : ''}, ties in row order${r.n_missing_order ? `, the ${r.n_missing_order} with ${byCol.name} missing last` : ''}: random effects, ${METHOD[r.method]}. Click a point or a line to select the study added.`),
       ctx.code(r.code));
   }

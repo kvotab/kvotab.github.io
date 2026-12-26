@@ -149,12 +149,13 @@
      handle: the browser asks whether the page may (it remembers for the
      visit), and a file that is gone from its place goes off the list. */
   async function reopen(id) {
+    const asked = app.asked();
     const e = entries.find((x) => x.id === id);
     if (!e) throw new Error('that file is no longer on the list');
     if (e.kind === 'web') { SM.web.open(app, e.url, { go: true }); return true; }
     if (e.kind === 'dataset') {
       SM.ui.toast(`Loading ${e.name} from statsmodels…`);
-      await app.openDataset(e.key);
+      await app.openDataset(e.key, null, asked);
       return true;
     }
     const h = e.handle;
@@ -170,11 +171,17 @@
       }
       throw err;
     }
-    await app.openFiles([file], { handles: [h] });
+    await app.openFiles([file], { handles: [h], asked });
     return true;
   }
 
-  const run = (id) => reopen(id).catch((e) => SM.ui.toast(e.message || String(e), { error: true }));
+  // (pressed again while it is still being opened: it is opened once)
+  const coming = new Set();
+  const run = (id) => {
+    if (coming.has(id)) return Promise.resolve();
+    coming.add(id);
+    return reopen(id).catch((e) => SM.ui.toast(e.message || String(e), { error: true })).finally(() => coming.delete(id));
+  };
 
   /* ---- words ----------------------------------------------------------------- */
   function where(e) {

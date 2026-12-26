@@ -213,7 +213,7 @@
     const a = S.res.assign;
     const by = S.res.levels.map(() => []);
     a.rows.forEach((r, i) => by[a.y[i]].push(r));
-    by.forEach((rows, j) => ctx.table.setColor(rows, j % SM.util.PALETTE.length));
+    by.forEach((rows, j) => ctx.setColor(rows, j % SM.util.PALETTE.length));
     SM.ui.toast(`Coloured the rows by ${S.res.y}`);
   }
 
@@ -462,7 +462,7 @@
       if (ctx.headless) return;
       const rows = S.rowsOf(nd);
       const mode = ev && ev.shiftKey ? 'add' : ev && (ev.metaKey || ev.ctrlKey) ? 'toggle' : 'replace';
-      ctx.table.select(rows, mode);
+      ctx.select(rows, mode);
       pickNode(ctx, S, nd.path);
     };
     const menu = (ev) => {
@@ -491,7 +491,7 @@
         { separator: true },
       );
     }
-    items.push({ label: 'Select Rows', action: () => { ctx.table.select(S.rowsOf(nd)); pickNode(ctx, S, nd.path); } });
+    items.push({ label: 'Select Rows', action: () => { ctx.select(S.rowsOf(nd)); pickNode(ctx, S, nd.path); } });
     if (!S.cart) items.push({ label: 'Show Candidates', action: () => pickNode(ctx, S, nd.path, true) });
     return items;
   }
@@ -532,7 +532,7 @@
   function watchSelection(ctx, S) {
     const t = ctx.table;
     const apply = () => {
-      const st = t.state;
+      const st = ctx.states.state;
       const sel = S.leafTrain.map((rows) => { let k = 0; for (const r of rows) if (st[r] & 1) k++; return k; });
       const tot = S.leafTrain.map((rows) => rows.length);
       for (const groups of S.groups || []) {

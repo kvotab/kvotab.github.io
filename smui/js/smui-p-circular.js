@@ -119,12 +119,12 @@
 
   /* The angles of a column in the report's rows, on its circle, with Freq. */
   function anglesOf(ctx, col, S) {
-    const f = ctx.role('freq');
+    const f = ctx.role('freq'), V = ctx.values(col), F = f && ctx.values(f);
     const rows = [], vals = [], wts = [];
     for (const r of ctx.rows) {
-      const v = col.values[r];
+      const v = V[r];
       if (typeof v !== 'number' || !Number.isFinite(v)) continue;
-      const w = f ? f.values[r] : 1;
+      const w = f ? F[r] : 1;
       if (!(w > 0) || !Number.isFinite(w)) continue;
       rows.push(r); vals.push(S.at(v)); wts.push(w);
     }

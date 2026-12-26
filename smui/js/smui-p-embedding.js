@@ -301,11 +301,11 @@
   function states3d(box, L) {
     const p = box._plot;
     if (!p || !p.table) return;
-    const t = p.table;
     const core = p.applyStates.bind(p);
     p.applyStates = (kind) => {
       core(kind);
       if (!p.drawn) return;
+      const t = p.states;
       const st = t.state;
       let sel = false;
       for (let i = 0; i < t.nrows; i++) if (st[i] & 1) { sel = true; break; }

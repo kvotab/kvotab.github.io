@@ -176,10 +176,11 @@
   }
 
   /* Run code in the namespace nb, with the page's tables. Tables the code
-     sends back (smui.new_table) are added to the page. */
-  async function exec(nb, code, { label = 'cell', fresh = false } = {}) {
+     sends back (smui.new_table) are added to the page. table: the current
+     one when the run was asked for (the reader may be at another by now). */
+  async function exec(nb, code, { label = 'cell', fresh = false, table = null } = {}) {
     const app = SM.app;
-    const res = await SM.engine.runCell(nb, magics(code), { tables: app ? app.tables : [], current: app ? app.current : null, label, fresh });
+    const res = await SM.engine.runCell(nb, magics(code), { tables: app ? app.tables : [], current: app ? (app.tables.includes(table) ? table : app.current) : null, label, fresh });
     addTables(res.tables, label);
     return res;
   }
@@ -385,7 +386,7 @@
     }
 
     /* Run one cell; cells run one after another, in the order asked. */
-    run(cell) {
+    run(cell, table = SM.app ? SM.app.current : null) {
       if (!cell) return Promise.resolve(true);
       if (cell.type === 'markdown') { cell.editing = false; cell.draw(); return Promise.resolve(true); }
       cell.running = true;
@@ -396,7 +397,7 @@
         let ok = true;
         this.restarts = SM.engine.restarts;
         try {
-          const res = await exec(this.id, cell.source, { label: this.name });
+          const res = await exec(this.id, cell.source, { label: this.name, table });
           cell.outputs = res.outputs;
           cell.count = res.count;
           ok = !res.outputs.some((o) => o.type === 'error');
@@ -418,9 +419,10 @@
     }
 
     async runAll() {
+      const table = SM.app ? SM.app.current : null;       // (one table for all of them)
       for (const c of this.cells) {
         if (c.type !== 'code') { if (c.source.trim()) { c.editing = false; c.draw(); } continue; }
-        if (!(await this.run(c))) break;          // an error stops the rest, as Jupyter's Run All does
+        if (!(await this.run(c, table))) break;          // an error stops the rest, as Jupyter's Run All does
       }
     }
 
@@ -544,14 +546,14 @@
   }
 
   /* ---- the app's side ----------------------------------------------------------------------- */
-  function open(app, init = {}, { show = true } = {}) {
+  function open(app, init = {}, { show = true, came = false } = {}) {
     const nb = new Notebook(app, init);
     notebooks.push(nb);
     lastUsed = nb;
     const tab = app._addTab({ kind: 'notebook', title: nb.name, view: nb.el });
     tab.notebook = nb;
     tab.btn.title = `${nb.name}: a Python notebook`;
-    if (show) { app.showTab(tab); requestAnimationFrame(() => nb.cells[0] && nb.cells[0].focus()); }
+    if (show) { app.showTab(tab, { came }); requestAnimationFrame(() => nb.cells[0] && nb.cells[0].focus()); }
     return nb;
   }
 
@@ -566,13 +568,13 @@
     });
   }
 
-  async function openFile(app, file) {
+  async function openFile(app, file, { asked = app.asked() } = {}) {
     const text = await file.text();
     const base = file.name.replace(/\.[^.]+$/, '');
     const init = /\.ipynb$/i.test(file.name) ? fromIpynb(JSON.parse(text), base) : fromPy(text, base);
-    const nb = open(app, init);
+    const here = asked(), nb = open(app, init, { show: here, came: true });
     nb.dirty = false;
-    SM.ui.toast(`Opened ${file.name}: ${nb.cells.length} cells. Nothing has run: Run All runs them.`);
+    SM.ui.toast(`Opened ${file.name}: ${nb.cells.length} cells. Nothing has run: Run All runs them.`, { action: here ? null : { label: 'Show It', run: () => app.showTab(app.tabs.find((t) => t.notebook === nb)) } });
     return nb;
   }
 

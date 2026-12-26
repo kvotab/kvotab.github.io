@@ -44,6 +44,19 @@
    anywhere highlights them here. Points take the rows' colours and
    markers, labeled rows show their label, hidden rows are not drawn.
    Histograms show their selected part as a darker bar over the bar.
+
+   Rows by number. A report is read, clicked in and asked more while its
+   table is sorted, added to and deleted from, and Python may answer long
+   after it was asked. The numbers a report has for its rows (ctx.rows, the
+   rows of a trace, those in an answer) are the ones they had when its run
+   began, ctx.rowIds. What is done to the table with them goes through ctx,
+   which finds the rows where they are now: ctx.select(rows, mode),
+   ctx.setState, ctx.setColor, ctx.setMarker, ctx.saveColumn. ctx.call asks
+   Python about the rows as they were. What reads the table at a press
+   (which rows have a missing value now) reads ctx.values(column) and
+   ctx.states instead of the column's values and the table's row states:
+   the same, by the report's numbers. A sort during a run begins the run
+   again, so render() may read the table itself.
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -812,6 +825,7 @@
       if (!hasWebGL()) traces = traces.map((t) => (t && t.type === 'scattergl' ? { ...t, type: 'scatter' } : t));
       this.report = report;
       this.table = opts.table || (report && report.table) || null;
+      this.rowIds = this.table ? opts.rowIds || this.table.rowIds : null;       // (its rows are numbered as they stood then)
       this.opts = opts;
       // rowColors: false for a graph coloured by a column of its own (Graph
       // Maker's Color zone), where the rows' colours would fight it.
@@ -1062,18 +1076,22 @@
       return pt.pointNumber != null && rows[pt.pointNumber] != null ? [rows[pt.pointNumber]] : [];
     }
 
+    // Rows of the graph selected in the table, where they are now; and the row states by the graph's numbers.
+    select(rows, mode) { this.table.select(this.table.placed(this.rowIds, rows), mode); }
+    get states() { return this.table.statesAsNumbered(this.rowIds); }
+
     _click(ev) {
       if (!this.table || !ev || !ev.points || !ev.points.length) return;
       const rows = [...new Set(ev.points.flatMap((p) => this.rowsOf(p)))];
       if (!rows.length) return;
       const e = ev.event || {};
-      this.table.select(rows, e.shiftKey ? 'add' : (e.metaKey || e.ctrlKey) ? 'toggle' : 'replace');
+      this.select(rows, e.shiftKey ? 'add' : (e.metaKey || e.ctrlKey) ? 'toggle' : 'replace');
     }
 
     _selected(ev) {
       if (!this.table || !ev.points || this.quiet) return;
       const rows = [...new Set(ev.points.flatMap((p) => this.rowsOf(p)))];
-      this.own(() => this.table.select(rows, (ev.event && ev.event.shiftKey) ? 'add' : 'replace'));
+      this.own(() => this.select(rows, (ev.event && ev.event.shiftKey) ? 'add' : 'replace'));
     }
 
     /* A selection made in this graph (fn selects the rows): the redraw it
@@ -1120,7 +1138,7 @@
     applyStates(kind = 'all') {
       if (!this.drawn || !this.table) return;
       const selectionOnly = kind === 'selected';
-      const t = this.table;
+      const t = this.states;
       const gd = this.box;
       const st = t.state;
       let anySel = false;
@@ -1889,7 +1907,9 @@
       // A new column (Save Residuals, a formula) changes no analysis already made.
       if (e && e.added) return;
       if (this.spec.filter) this._renderFilter();
-      if (this.spec.autoRecalc) { clearTimeout(this._auto); this._auto = setTimeout(() => this.run(), 250); }
+      // Rows sorted or deleted under a run: it would find others where it has still to read. It begins again.
+      const again = this._prog && this.table.placesSince(this.rowIds);
+      if (this.spec.autoRecalc || again) { clearTimeout(this._auto); this._auto = setTimeout(() => this.run(), 250); }
       else { this.stale = true; this.staleEl.hidden = false; }
     }
 
@@ -1974,14 +1994,16 @@
       });
     }
 
-    /* The rows of each By group: the included rows, split by the By columns. */
+    /* The rows of each By group: the included rows, split by the By columns,
+       numbered as they stand now (rowIds). */
     groups() {
       const t = this.table;
       if (!t) return [{ label: null, rows: [], where: [] }];
+      const rowIds = t.rowIds;
       const rows = this.filterRows(t.includedRows());
       const byIds = (this.spec.roles && this.spec.roles.by) || [];
       const by = byIds.map((id) => t.col(id)).filter(Boolean);
-      if (!by.length) return [{ label: null, rows, where: [] }];
+      if (!by.length) return [{ label: null, rows, where: [], rowIds }];
       const levelMaps = by.map((c) => { const lv = t.levels(c); return new Map(lv.map((v, i) => [v, i])); });
       const groups = new Map();
       for (const r of rows) {
@@ -2000,7 +2022,7 @@
       const list = [...groups.values()].sort((a, b) => { for (let k = 0; k < a.key.length; k++) if (a.key[k] !== b.key[k]) return a.key[k] - b.key[k]; return 0; });
       return list.map((g) => {
         const where = by.map((c, k) => ({ column: c.name, value: t.levels(c)[g.key[k]] }));
-        return { label: where.map((w) => `${w.column}=${SM.grid.cellText(t.col(w.column), w.value)}`).join(', '), rows: g.rows, where };
+        return { label: where.map((w) => `${w.column}=${SM.grid.cellText(t.col(w.column), w.value)}`).join(', '), rows: g.rows, where, rowIds };
       });
     }
 
@@ -2052,6 +2074,7 @@
 
     async _run(seq, reason) {
       this.reason = reason;
+      this.rowIds = this.table ? this.table.rowIds : null;
       this.stale = false;
       this.staleEl.hidden = true;
       const fresh = el('div', { class: 'sm-reportcontent' });
@@ -2103,6 +2126,7 @@
         }
         if (seq !== this.seq) { for (const p of made) p.purge(); this.plots = this.plots.filter((p) => !made.includes(p)); return; }
       }
+      while (this._held) await this._held;        // (a file is being made of what is shown)
       if (seq !== this.seq) { for (const p of made) p.purge(); this.plots = this.plots.filter((p) => !made.includes(p)); return; }
       // The view stays where it is now, not where it was when the run began: a
       // report is read, and scrolled, while the rest of it is worked out. (Set
@@ -2167,9 +2191,23 @@
       } catch (e) { return null; }
     }
 
+    /* A file is made of the report as it is when it is asked for. The graphs
+       become pictures one after another, which takes its time: until all of
+       them have, a run that is done meanwhile waits with its results (two
+       minutes at most), and a report that is closed keeps its graphs. */
+    _whole(work) {
+      const file = work();
+      const done = Promise.all([this._held, file.catch(() => {})]), late = new Promise((res) => { setTimeout(res, 120000); });
+      const held = Promise.race([done, late]).then(() => { if (this._held === held) this._held = null; });
+      this._held = held;
+      return file;
+    }
+
     /* The report as a document (Save Report as HTML, Print): the open parts,
        the graphs as images, without the page's buttons and inputs. */
-    async documentHtml() {
+    documentHtml() { return this._whole(() => this._documentHtml()); }
+
+    async _documentHtml() {
       const clone = this.content.cloneNode(true);
       // diagrams drawn as SVG (a tree, a network) with their paint written in:
       // the document has none of the page's style sheets
@@ -2217,7 +2255,7 @@
 
     /* Save Report as Word: smui-docx.js, with the graphs as PNG pictures. */
     async exportDocx() {
-      const blob = await SM.docx.report(this, { plotImage: (p) => this.plotImage(p, 'png', 2) });
+      const blob = await this._whole(() => SM.docx.report(this, { plotImage: (p) => this.plotImage(p, 'png', 2) }));
       SM.util.download(`${slug(this.title)}.docx`, blob, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
       return blob;
     }
@@ -2248,9 +2286,11 @@
 
     close() {
       this.seq++;
+      clearTimeout(this._auto);
       if (this._ro) this._ro.disconnect();
       for (const f of this._unsub) f();
-      for (const p of this.plots) p.purge();
+      const plots = this.plots, away = () => { for (const p of plots) p.purge(); };
+      if (this._held) this._held.then(away); else away();
       this.plots = [];
       this.el.remove();
     }
@@ -2280,6 +2320,7 @@
       this.table = report.table;
       this.spec = report.spec;
       this.rows = group.rows;
+      this.rowIds = group.rowIds || (report.table ? report.table.rowIds : null);     // (which rows those numbers are: see the head of the file)
       this.byLabel = group.label;
       this.reason = report.reason || 'redo';
       this.where = group.where;
@@ -2304,6 +2345,37 @@
       if (!this.table) return out;
       for (const [k, ids] of Object.entries(this.spec.roles || {})) for (const id of ids || []) if (!this.table.col(id)) out.push(`${id} (${k})`);
       return out;
+    }
+
+    /* The table by the report's numbers ("Rows by number" at the head of the
+       file). at(r): where row r is now, -1 when it has been deleted;
+       placed(rows): where these are, without the deleted; numbered(rows): the
+       way back, rows of the table now as the report numbers them; values(c):
+       column c now, a deleted row's value missing. A row added since the run
+       has a number after the others'. */
+    at(r) { const to = this.table.placesSince(this.rowIds); return to ? to[r] : r; }
+    placed(rows) { return this.table.placed(this.rowIds, rows); }
+    numbered(rows) {
+      const to = this.table.placesSince(this.rowIds);
+      if (!to) return rows;
+      const back = new Int32Array(this.table.nrows);
+      to.forEach((at, r) => { if (at >= 0) back[at] = r; });
+      return rows.map((r) => back[r]);
+    }
+    values(c) {
+      const to = this.table.placesSince(this.rowIds);
+      return to ? Array.from(to, (at) => (at >= 0 ? c.values[at] : c.isNumeric ? NaN : null)) : c.values;
+    }
+    get states() { return this.table.statesAsNumbered(this.rowIds); }
+    select(rows, mode) { this.table.select(this.placed(rows), mode); }
+    setState(rows, flag, on) { this.table.setState(this.placed(rows), flag, on); }
+    setColor(rows, color) { this.table.setColor(this.placed(rows), color); }
+    setMarker(rows, marker) { this.table.setMarker(this.placed(rows), marker); }
+    // The numbers of now, for a platform that goes on to draw all of it anew from the table (Graph Maker).
+    renumber() {
+      if (!this.table || !this.table.placesSince(this.rowIds)) return;
+      this.rows = this.placed(this.rows).sort((a, b) => a - b);
+      this.rowIds = this.table.rowIds;
     }
 
     /* Options: a scoped value (one column's) wins over the report's. */
@@ -2331,18 +2403,24 @@
       return { label, checked: !!this.opt(key, dflt, scope), action: () => this.toggle(key, scope, dflt), ...extra };
     }
 
+    /* The report's rows as a payload has them. Every row, in order, goes as no
+       row list at all: the same to Python, and a long list is slow to send. A
+       resample (Bootstrap) may have as many rows as the table and still not
+       be every row. */
+    get rowsArg() {
+      const to = this.table && this.table.placesSince(this.rowIds);
+      return !this.resampled && this.table && this.rows.length === (to ? to.length : this.table.nrows) ? null : this.rows;
+    }
+
     async call(fn, payload = {}) {
-      // Every row, in order, goes as no row list at all: the same to Python,
-      // and a long list is slow to send. A resample (Bootstrap) may have as
-      // many rows as the table and still not be every row.
-      const all = !this.resampled && this.table && this.rows.length === this.table.nrows;
-      const body = { rows: all ? null : this.rows, ...payload };
+      const body = { rows: this.rowsArg, ...payload };
       const { rows, ...rest } = body;
-      const key = `${fn}\u0001${this.table ? (this.table.dataVersion ?? this.table.version) : 0}\u0001${hashRows(rows)}\u0001${JSON.stringify(rest)}`;
+      const moved = this.table && this.table.placesSince(this.rowIds);
+      const key = `${fn}\u0001${this.table ? (this.table.dataVersion ?? this.table.version) : 0}${moved ? ` ${hashRows(this.rowIds)}` : ''}\u0001${hashRows(rows)}\u0001${JSON.stringify(rest)}`;
       let r = this.headless ? null : this.report.cache.get(key);
       if (!r) {
         // the report owns the call: its progress lines go to its bar
-        r = SM.engine.call(fn, this.table ? body : rest, this.table, { owner: this.report });
+        r = SM.engine.call(fn, this.table ? body : rest, this.table, { owner: this.report, rowIds: this.rowIds });
         if (!this.headless) {
           this.report.cache.set(key, r);
           r.catch(() => this.report.cache.delete(key));
@@ -2377,7 +2455,7 @@
     plot(traces, layout, opts = {}) {
       // A headless run (Bootstrap reruns a report on resamples) draws nothing.
       if (this.headless) return el('div', { class: 'sm-plot' });
-      const p = new Plot(this.report, traces, layout, opts);
+      const p = new Plot(this.report, traces, layout, opts.table ? opts : { rowIds: this.rowIds, ...opts });
       if (this.made) this.made.push(p);
       if (this.current) this.report.plots.push(p);
       return p.box;
@@ -2415,7 +2493,8 @@
       if (spec.dataType !== 'character' && values.some((v) => typeof v === 'string') && values.every((v) => v == null || typeof v === 'number' || v in INF)) values = values.map((v) => (typeof v === 'string' ? INF[v] : v));
       const numeric = spec.dataType !== 'character' && values.every((v) => v == null || typeof v === 'number');
       const full = new Array(t.nrows).fill(numeric ? NaN : null);
-      rows.forEach((r, k) => { full[r] = values[k] == null ? (numeric ? NaN : null) : values[k]; });
+      const to = t.placesSince(this.rowIds);        // (where the rows are now; one deleted since gets nothing)
+      rows.forEach((r, k) => { const at = to ? to[r] : r; if (at >= 0) full[at] = values[k] == null ? (numeric ? NaN : null) : values[k]; });
       const as = numeric && !('format' in spec) ? savedFormat(t, name, full) : {};
       const c = t.addColumn({ name, dataType: numeric ? 'numeric' : 'character', values: full, ...(as.format ? { format: as.format } : {}), ...spec, notes: notesOf(spec.notes || `saved from ${this.report.title}`, inMs || as.inMs) });
       SM.ui.toast(`Saved the column ${c.name} to ${t.name}`);
@@ -2562,7 +2641,7 @@
 
   /* FNV-1a over the row numbers: a short cache key for a long row list. */
   function hashRows(rows) {
-    if (!Array.isArray(rows)) return String(rows);
+    if (!Array.isArray(rows) && !ArrayBuffer.isView(rows)) return String(rows);
     let h = 2166136261;
     for (let i = 0; i < rows.length; i++) { h ^= rows[i]; h = Math.imul(h, 16777619); }
     return `${rows.length}:${(h >>> 0).toString(36)}`;

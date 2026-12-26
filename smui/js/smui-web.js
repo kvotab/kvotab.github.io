@@ -155,7 +155,7 @@
       try {
         const got = await fetchFile(input.value, { signal: mine.signal, progress: (n, of) => { says.textContent = `Fetching from ${url.hostname}… ${size(n)}${of ? ` of ${size(of)}` : ''}`; } });
         says.textContent = `Opening ${got.file.name}…`;
-        const res = await app.openFiles([got.file], { origin: got.url, quiet: true });
+        const res = await app.openFiles([got.file], { origin: got.url, quiet: true, signal: mine.signal });
         if (res[0] && !res[0].ok) throw new Error(`${got.file.name}: ${res[0].error}`);
         return true;
       } catch (e) {

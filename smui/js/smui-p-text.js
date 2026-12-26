@@ -289,7 +289,7 @@
   function listsMenu(ctx, S) {
     const terms = [...S.chosen], phrases = [...S.chosenPhrases];
     return [
-      { label: 'Select Rows', disabled: !terms.length && !phrases.length, action: () => ctx.table.select(rowsFor(S)) },
+      { label: 'Select Rows', disabled: !terms.length && !phrases.length, action: () => ctx.select(rowsFor(S)) },
       { label: 'Show Text…', disabled: !terms.length && !phrases.length, action: () => showText(ctx, S, terms, phrases) },
       { separator: true },
       { label: 'Add Stop Word', disabled: !terms.length, action: () => addStop(ctx, S, terms) },
@@ -300,7 +300,7 @@
       { label: 'Select Contains', disabled: !phrases.length, action: () => selectContains(ctx, S, phrases) },
       { label: 'Select Contained', disabled: !phrases.length, action: () => selectContained(ctx, S, phrases) },
       { separator: true },
-      { label: 'Clear Selection', disabled: !terms.length && !phrases.length, action: () => { S.chosen.clear(); S.chosenPhrases.clear(); markChosen(S); ctx.table.select([]); } },
+      { label: 'Clear Selection', disabled: !terms.length && !phrases.length, action: () => { S.chosen.clear(); S.chosenPhrases.clear(); markChosen(S); ctx.select([]); } },
     ];
   }
 
@@ -321,7 +321,7 @@
     else if (ev && ev.shiftKey) set.add(value);
     else { set.clear(); other.clear(); set.add(value); }
     markChosen(S);
-    if (ctx.table) ctx.table.select(rowsFor(S));
+    if (ctx.table) ctx.select(rowsFor(S));
   }
 
   /* Mark the chosen terms in the lists and the word cloud, in place. */
@@ -354,7 +354,7 @@
       const head = items.length === 1 ? items[0] : `${items.length} ${kind === 'term' ? 'terms' : 'phrases'}`;
       SM.ui.menu([
         { head },
-        { label: 'Select Rows', action: () => ctx.table.select(kind === 'term' ? rowsFor(S, items, []) : rowsFor(S, [], items)) },
+        { label: 'Select Rows', action: () => ctx.select(kind === 'term' ? rowsFor(S, items, []) : rowsFor(S, [], items)) },
         { label: 'Show Text…', action: () => (kind === 'term' ? showText(ctx, S, items, []) : showText(ctx, S, [], items)) },
         { separator: true },
         ...(kind === 'term'
@@ -394,19 +394,19 @@
 
   /* Show Text: the texts of the rows that hold the terms, their words marked. */
   function showText(ctx, S, terms, phrases) {
-    const col = S.col;
-    const rows = rowsFor(S, terms, phrases);
+    const col = S.col, texts = ctx.values(col);
+    const rows = rowsFor(S, terms, phrases).filter((r) => ctx.at(r) >= 0);
     const forms = [];
     for (const t of terms) forms.push(...(S.res.forms[t] ? S.res.forms[t].map((f) => f[0]) : [t]));
     forms.push(...phrases);
     const re = highlighter(forms);
     const shown = rows.slice(0, 500);
     const what = [...terms, ...phrases];
-    const list = el('ol', { class: 'sm-tx-texts' }, ...shown.map((r) => el('li', null, el('span', { class: 'sm-tx-rownum', text: `Row ${r + 1}` }), el('span', { class: 'sm-tx-text' }, ...marked(col.values[r], re)))));
+    const list = el('ol', { class: 'sm-tx-texts' }, ...shown.map((r) => el('li', null, el('span', { class: 'sm-tx-rownum', text: `Row ${ctx.at(r) + 1}` }), el('span', { class: 'sm-tx-text' }, ...marked(texts[r], re)))));
     SM.ui.dialog({
       title: `Show Text: ${what.length === 1 ? what[0] : `${what.length} terms`}`, className: 'sm-tx-dialog', info: 'p:text:lists',
       body: el('div', null, el('p', { class: 'sm-dialog-lead', text: `${fmt(rows.length)} row${rows.length === 1 ? '' : 's'} of ${col.name} hold${rows.length === 1 ? 's' : ''} ${what.length === 1 ? `"${what[0]}"` : 'one of them'}${rows.length > shown.length ? `; the first ${shown.length} are shown` : ''}.` }), list),
-      buttons: [{ label: 'Select These Rows', action: () => { ctx.table.select(rows); } }, { label: 'Close', primary: true }],
+      buttons: [{ label: 'Select These Rows', action: () => { ctx.select(rows); } }, { label: 'Close', primary: true }],
     });
   }
 
@@ -824,21 +824,21 @@
   const termRows = (S, t) => { const i = S.index.get(t); return i == null ? [] : S.res.term_rows[i]; };
   /* A document as the hover and the tables name it: its ID, or its row. */
   const docName = (S, r, d) => (S.res.id ? String(r.doc_labels ? r.doc_labels[d] : d + 1) : `row ${r.doc_rows[d][0] + 1}`);
-  const selectRows = (ctx, rows, ev) => { if (ctx.table) ctx.table.select([...new Set(rows)].sort((a, b) => a - b), ev && (ev.shiftKey || ev.metaKey || ev.ctrlKey) ? 'add' : 'replace'); };
+  const selectRows = (ctx, rows, ev) => { if (ctx.table) ctx.select([...new Set(rows)].sort((a, b) => a - b), ev && (ev.shiftKey || ev.metaKey || ev.ctrlKey) ? 'add' : 'replace'); };
   const button = (label, onClick, title) => { const b = el('button', { type: 'button', class: 'sm-btn', text: label, title: title || null }); b.addEventListener('click', onClick); return b; };
 
   /* The texts of some rows, the given terms' words marked: Show Text of a cluster, of a sentiment term. */
   function showRows(ctx, S, rows, title, lead, terms = []) {
-    const col = S.col;
+    const texts = ctx.values(S.col);
     const forms = [];
     for (const t of terms) forms.push(...(S.res.forms[t] ? S.res.forms[t].map((f) => f[0]) : [t.replace(DOT, '')]));
     const re = highlighter(forms);
-    const shown = rows.slice(0, 500);
+    const shown = rows.filter((r) => ctx.at(r) >= 0).slice(0, 500);
     SM.ui.dialog({
       title, className: 'sm-tx-dialog', info: 'p:text:lists',
       body: el('div', null, el('p', { class: 'sm-dialog-lead', text: `${lead}${rows.length > shown.length ? ` The first ${shown.length} are shown.` : ''}` }),
-        el('ol', { class: 'sm-tx-texts' }, ...shown.map((r) => el('li', null, el('span', { class: 'sm-tx-rownum', text: `Row ${r + 1}` }), el('span', { class: 'sm-tx-text' }, ...marked(col.values[r], re)))))),
-      buttons: [{ label: 'Select These Rows', action: () => { ctx.table.select(rows); } }, { label: 'Close', primary: true }],
+        el('ol', { class: 'sm-tx-texts' }, ...shown.map((r) => el('li', null, el('span', { class: 'sm-tx-rownum', text: `Row ${ctx.at(r) + 1}` }), el('span', { class: 'sm-tx-text' }, ...marked(texts[r], re)))))),
+      buttons: [{ label: 'Select These Rows', action: () => { ctx.select(rows); } }, { label: 'Close', primary: true }],
     });
   }
 
@@ -856,7 +856,7 @@
         ctx.check('Cluster Mixture Probabilities', 'lcaMix', sc, true), ctx.check('Term Probabilities by Cluster', 'lcaTerms', sc, true),
         ctx.check('Top Terms by Cluster', 'lcaTop', sc, true), ctx.check('MDS Plot', 'lcaMds', sc, true), ctx.check('Cluster Probabilities by Row', 'lcaRows', sc, false)] },
       { label: 'Show Text', disabled: !r, submenu: () => (r ? members().map((rows, c) => ({ label: `Cluster ${c + 1} (${fmt(rows.length)} rows)`, action: () => showRows(ctx, S, rows, `Show Text: cluster ${c + 1}`, `The ${fmt(rows.length)} rows of the documents most likely in cluster ${c + 1}; its top terms marked.`, r.top[c].slice(0, 10).map((x) => x.term)) })) : []) },
-      { label: 'Color by Cluster', disabled: !r, action: () => { members().forEach((rows, c) => ctx.table.setColor(rows, c % 12)); SM.ui.toast(`Coloured the rows by their most likely cluster (${r.k} colours)`); } },
+      { label: 'Color by Cluster', disabled: !r, action: () => { members().forEach((rows, c) => ctx.setColor(rows, c % 12)); SM.ui.toast(`Coloured the rows by their most likely cluster (${r.k} colours)`); } },
       { label: 'Save Probabilities', action: () => lcaSave(ctx, S, spec, 'probs') },
       { label: 'Save Cluster', action: () => lcaSave(ctx, S, spec, 'cluster') },
       { separator: true },
@@ -1318,13 +1318,14 @@
   function saveStacked(ctx, col) {
     const S = peek(ctx, col);
     if (!S || !S.res) { SM.ui.toast('The report is not drawn yet', { error: true }); return; }
-    const idc = ctx.role('id');
+    const idc = ctx.role('id'), doc = idc && ctx.values(idc);
     const ids = [], terms = [];
     const missing = (v) => v == null || v === '' || (typeof v === 'number' && Number.isNaN(v));
     S.res.terms.forEach((t, i) => {
       const seen = new Set();
       for (const r of S.res.term_rows[i]) {
-        const d = idc ? idc.values[r] : r + 1;
+        const d = idc ? doc[r] : ctx.at(r) + 1;
+        if (!d && !idc) continue;       // (a row deleted since)
         if (missing(d) || seen.has(d)) continue;
         seen.add(d);
         ids.push(d);
@@ -1353,7 +1354,7 @@
     S.chosenPhrases = new Set(out);
     S.chosen.clear();
     markChosen(S);
-    ctx.table.select(rowsFor(S));
+    ctx.select(rowsFor(S));
     SM.ui.toast(`${out.length} longer phrase${out.length === 1 ? '' : 's'} contain${out.length === 1 ? 's' : ''} ${phrases.length === 1 ? `"${phrases[0]}"` : 'them'}`);
   }
   function selectContained(ctx, S, phrases) {
@@ -1363,7 +1364,7 @@
     S.chosenPhrases = new Set(sub);
     S.chosen = new Set(terms);
     markChosen(S);
-    ctx.table.select(rowsFor(S));
+    ctx.select(rowsFor(S));
     SM.ui.toast(`${sub.length} shorter phrase${sub.length === 1 ? '' : 's'} and ${terms.length} term${terms.length === 1 ? '' : 's'} inside ${phrases.length === 1 ? `"${phrases[0]}"` : 'them'}`);
   }
   function containingPhrases(ctx, S, terms) {
@@ -1371,7 +1372,7 @@
     const out = S.res.phrases.map((x) => x.phrase).filter((p) => wordsOf(p).some((w) => words.has(w)));
     S.chosenPhrases = new Set(out);
     markChosen(S);
-    ctx.table.select(rowsFor(S));
+    ctx.select(rowsFor(S));
     SM.ui.toast(`${out.length} phrase${out.length === 1 ? '' : 's'} contain${out.length === 1 ? 's' : ''} ${terms.length === 1 ? `"${terms[0]}"` : 'the terms'}`);
   }
 
@@ -1395,6 +1396,7 @@
   }
 
   async function saveTermVectors(ctx, S, spec) {
+    const asked = SM.app.asked();
     try {
       const r = await ctx.call('text.lsa', { ...lsaArgs(ctx, S, spec), show: Math.min(spec.k, 10) });
       if (r.error) { SM.ui.toast(r.error, { error: true }); return; }
@@ -1404,8 +1406,8 @@
         columns: [{ name: 'Term', dataType: 'character', values: r.terms }, { name: 'Count', dataType: 'numeric', values: r.term_counts },
           ...r.term_vectors.map((v, c) => ({ name: `Term Vec${c + 1}`, dataType: 'numeric', values: v }))],
       });
-      SM.app.addTable(t);
-      SM.ui.toast(`Made the table ${t.name}`);
+      SM.app.addTable(t, { asked });
+      SM.ui.toast(`Made the table ${t.name}`, { action: SM.app.toShow(t) });
     } catch (e) { SM.ui.toast(e.message || String(e), { error: true }); }
   }
 

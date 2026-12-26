@@ -143,13 +143,14 @@
   /* ---- the values of one column for the rows of the report ------------------- */
   function valuesOf(ctx, col) {
     const w = ctx.role('weight'), f = ctx.role('freq');
+    const V = ctx.values(col), W = w && ctx.values(w), F = f && ctx.values(f);
     const vals = [], rows = [], wts = [];
     for (const r of ctx.rows) {
-      const v = col.values[r];
+      const v = V[r];
       if (typeof v !== 'number' || !Number.isFinite(v)) continue;
       let wt = 1;
-      if (w) wt *= w.values[r];
-      if (f) wt *= f.values[r];
+      if (w) wt *= W[r];
+      if (f) wt *= F[r];
       if (!(wt > 0) || !Number.isFinite(wt)) continue;
       vals.push(v); rows.push(r); wts.push(wt);
     }
@@ -914,10 +915,10 @@
           { separator: true }, { label: 'Confidence Interval Method', submenu: () => ciMethodItems(ctx, col) }]) },
       { separator: true },
       { label: 'Save', submenu: () => [{ label: 'Level Numbers', action: () => {
-        const lv = ctx.table.levels(col);
+        const lv = ctx.table.levels(col), V = ctx.values(col);
         const m = new Map(lv.map((v, i) => [v, i + 1]));
-        const rows = ctx.rows.filter((r) => !isMissing(col.values[r]));
-        ctx.saveColumn(`Level[${col.name}]`, { rows, values: rows.map((r) => m.get(col.values[r])) }, { modelingType: 'ordinal' });
+        const rows = ctx.rows.filter((r) => !isMissing(V[r]));
+        ctx.saveColumn(`Level[${col.name}]`, { rows, values: rows.map((r) => m.get(V[r])) }, { modelingType: 'ordinal' });
       } }] },
       { label: 'Remove', action: () => removeColumn(ctx, col) },
     ];

@@ -164,15 +164,16 @@
     return t;
   }
 
+  // onMake(msg, open): open() says whether the dialog is still there when the design has come
   function designDialog({ title, info, body, onMake, extraButtons = [] }) {
     const msg = el('div', { class: 'sm-launch-msg', role: 'status' });
     const dlg = SM.ui.dialog({
       title, info, className: 'sm-doe-dialog', body: el('div', null, body, msg),
       buttons: [...extraButtons.map((b) => ({ label: b.label, action: async () => { msg.textContent = ''; try { await b.action(msg); } catch (e) { msg.textContent = e.message || String(e); } return false; } })),
         { label: 'Cancel' },
-        { label: 'Make Table', primary: true, action: async () => {
+        { label: 'Make Table', primary: true, action: async (d) => {
           msg.textContent = '';
-          try { return await onMake(msg); } catch (e) { msg.textContent = (e && e.message) || String(e); return false; }
+          try { return await onMake(msg, () => d.open); } catch (e) { msg.textContent = (e && e.message) || String(e); return false; }
         } }],
     });
     return { dlg, msg };
@@ -281,7 +282,7 @@
       body: el('div', null,
         el('p', { class: 'sm-dialog-lead', text: 'Every combination of the factors\' levels: continuous factors at their low and high values, categorical ones at each of their levels. A factor that is hard to change makes it a split plot.' }),
         section('Responses', resp.el), section('Factors', fac.el), section('Output Options', out.el, runs)),
-      onMake: async (msg) => {
+      onMake: async (msg, open) => {
         const err = fac.validate();
         if (err) { msg.textContent = err; return false; }
         const fs = fac.read();
@@ -292,6 +293,7 @@
         const payload = { factors: fs, responses: resp.read(), ...o, whole_plots: split && w != null ? w : null, blocks: !split && blocks.checked };
         last.full = { factors: fs, responses: payload.responses, output: o, split: { whole_plots: wp.value.trim(), blocks: blocks.checked, simulate: simulate.checked } };
         const res = await engineCall('doe.full_factorial', payload);
+        if (!open()) return false;
         const t = makeTable(res, 'DOE > Full Factorial Design', res.model ? [{ name: 'Model', platform: 'fitmodel', kind: 'launch', spec: res.model }] : null);
         recallModel(res.model);
         // after this dialog has closed
@@ -366,13 +368,14 @@
           r.aliases.length ? SM.report.rt({ columns: [{ key: 'effect', label: 'Effect', fmt: 'text' }, { key: 'aliases', label: 'Aliases (up to three factors)', fmt: 'text' }], rows: r.aliases }, { sortable: false }) : el('p', { class: 'sm-ob-note', text: r.design.type === 'Plackett-Burman' ? 'Partial aliasing: see Evaluate Design\'s alias matrix.' : 'No aliases among the main effects and two-factor interactions.' }));
         SM.ui.dialog({ title: 'Aliasing of Effects', body, narrow: true, buttons: [{ label: 'Close', primary: true }] });
       } }],
-      onMake: async (msg) => {
+      onMake: async (msg, open) => {
         const err = fac.validate();
         if (err) { msg.textContent = err; return false; }
         if (fac.count() < 2) { msg.textContent = 'A screening design needs two or more factors.'; return false; }
         const p = payload();
         last.screening = { factors: p.factors, responses: p.responses, output: out.read() };
         const res = await engineCall('doe.screening', p);
+        if (!open()) return false;
         makeTable(res, `DOE > Screening Design (${res.design.type}, resolution ${res.design.resolution})`);
         return true;
       },
@@ -409,7 +412,7 @@
         section('Responses', resp.el), section('Factors', fac.el), section('Choose a Design', list.el, detail,
           el('div', { class: 'sm-form' }, el('label', { text: 'Axial value α (CCD; empty: the design\'s)' }), alpha, el('label', { text: 'Inscribe (axial points at the factor limits)' }), inscribe)),
         section('Output Options', out.el)),
-      onMake: async (msg) => {
+      onMake: async (msg, open) => {
         const err = fac.validate();
         if (err) { msg.textContent = err; return false; }
         let design = list.value();
@@ -420,6 +423,7 @@
         const p = { factors: fac.read(), responses: resp.read(), design, alpha: a, inscribe: inscribe.checked, ...o };
         last.rsm = { factors: p.factors, responses: p.responses, output: o };
         const res = await engineCall('doe.rsm', p);
+        if (!open()) return false;
         makeTable(res, 'DOE > Response Surface Design');
         return true;
       },
@@ -441,7 +445,7 @@
         el('p', { class: 'sm-dialog-lead', text: 'Points spread evenly over the ranges of continuous factors, for computer experiments and for exploring a response without a model in mind.' }),
         section('Responses', resp.el), section('Factors', fac.el),
         section('Space Filling Design Methods', el('div', { class: 'sm-form' }, el('label', { text: 'Method' }), method, el('label', { text: 'Number of Runs' }), n, el('label', { text: 'Random Seed' }), seed))),
-      onMake: async (msg) => {
+      onMake: async (msg, open) => {
         const err = fac.validate();
         if (err) { msg.textContent = err; return false; }
         const runs = Math.round(toNum(n.value));
@@ -450,6 +454,7 @@
         const p = { factors: fac.read(), responses: resp.read(), n_runs: runs, method: method.value, seed: sd };
         last.space = { factors: p.factors, responses: p.responses, method: p.method, n: runs, seed: seed.value };
         const res = await engineCall('doe.space_filling', p);
+        if (!open()) return false;
         makeTable(res, `DOE > Space Filling Design (${method.options[method.selectedIndex].text})`);
         return true;
       },

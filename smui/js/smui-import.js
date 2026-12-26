@@ -282,7 +282,7 @@
       el('div', { class: 'sm-form sm-form2' }, ...top, ...ch.nodes),
       line, note, stays, shown);
 
-    const make = async () => {
+    const make = async (dlg) => {
       read();                   // (a number may have been typed since the last look)
       if (!made) { line.scrollIntoView({ block: 'nearest' }); return false; }
       const opts = ch.values(), k = sheetAt();
@@ -294,6 +294,7 @@
         line.classList.add('is-error');
         return false;
       }
+      if (!dlg.open) return false;       // (cancelled meanwhile)
       const from = SM.io.origin(t);
       if (handle) from.handle = handle;
       if (web) { from.web = web; t.source = `from ${web}`; }
@@ -372,15 +373,16 @@
 
   /* The note after File > Open: how large the tables are and what the
      reading has to tell, with a button for reading it another way when it
-     told something. */
+     told something, or for showing it when it has come behind something else. */
   function told(app, name, tables) {
     const text = `Opened ${name}: ${tables.map((t) => `${many(t.nrows, 'row')} × ${many(t.columns.length, 'column')}`).join('; ')}`;
     const remarks = [...new Set(tables.flatMap((t) => { const o = SM.io.origin(t); return o ? o.found.remarks : []; }))];
-    if (!remarks.length) { SM.ui.toast(text); return; }
+    const front = tables.some((t) => app.tabOf(t) === app.activeTab), show = front || !tables.length ? null : app.toShow(tables[tables.length - 1]);
+    if (!remarks.length) { SM.ui.toast(text, { action: show }); return; }
     const more = remarks.length > 3 ? ` … and ${remarks.length - 3} more to tell.` : '';
     const one = tables.length === 1 && can(tables[0]) ? tables[0] : null;
     SM.ui.toast(`${text}. ${sentences(remarks.slice(0, 3))}${more}`, {
-      ms: 9000, action: one ? { label: 'Read It Another Way…', run: () => again(app, one) } : null,
+      ms: 9000, action: show || (one ? { label: 'Read It Another Way…', run: () => again(app, one) } : null),
     });
   }
 

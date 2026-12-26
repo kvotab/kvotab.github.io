@@ -209,7 +209,8 @@
     try {
       const r = await ctx.call('knn.neighbors', payload);
       const from = ctx.report.title;
-      r.names.forEach((nm, j) => ctx.saveColumn(nm, { rows: r.rows, values: r.near[j] }, { notes: `the row number of neighbour ${j + 1}: the ${j === 0 ? 'nearest' : `${j + 1}th nearest`} training row (a training row is not its own), from ${from}` }));
+      const now = r.near.map((rows) => rows.map((n) => ctx.at(n - 1) + 1 || null));        // (what is saved are row numbers: those of now)
+      r.names.forEach((nm, j) => ctx.saveColumn(nm, { rows: r.rows, values: now[j] }, { notes: `the row number of neighbour ${j + 1}: the ${j === 0 ? 'nearest' : `${j + 1}th nearest`} training row (a training row is not its own), from ${from}` }));
     } catch (e) { SM.ui.toast(e.message || String(e), { error: true }); }
   }
 

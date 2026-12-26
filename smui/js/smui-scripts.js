@@ -83,7 +83,7 @@
   /* A JMP table's JSL script: converted with t as the current data table;
      the reports of the analyses it launches on open tables. */
   async function runJsl(t, sc) {
-    const app = SM.app;
+    const app = SM.app, asked = app.asked();
     const tables = app.tables.map((x) => ({ name: x.name, columns: x.columns.map((c) => ({ name: c.name, dataType: c.dataType, modelingType: c.modelingType })) }));
     let res;
     try {
@@ -100,14 +100,17 @@
       if (!p || !on) continue;
       const used = [...new Set(Object.values(step.roles || {}).flat().filter((n) => typeof n === 'string'))];
       if (used.some((n) => !on.col(n))) continue;
-      opened.push(app.openReport(p, SM.jsl.stepSpec(step, on), on));
+      opened.push(app.openReport(p, SM.jsl.stepSpec(step, on), on, { asked }));
     }
+    const action = opened.length ? app.toShow(opened[opened.length - 1]) : null;
     const left = (res.notes || []).filter((n) => n.severity !== 'info').length;
     if (!opened.length) {
       SM.jsl.open(app, { text: sc.jsl, name: sc.name });
       toast(`${sc.name} launches no analysis this page has: JSL to Python shows what it does`);
     } else if (left) {
-      toast(`${sc.name}: ${opened.length} report${opened.length > 1 ? 's' : ''} opened; ${left} part${left > 1 ? 's' : ''} of the script did not convert (right click > Show JSL)`);
+      toast(`${sc.name}: ${opened.length} report${opened.length > 1 ? 's' : ''} opened; ${left} part${left > 1 ? 's' : ''} of the script did not convert (right click > Show JSL)`, { action });
+    } else if (action) {
+      toast(`${sc.name}: ${opened.length} report${opened.length > 1 ? 's' : ''} opened`, { action });
     }
     return opened;
   }

@@ -116,6 +116,7 @@
       this.undoStack = [];
       this.redoStack = [];
       this._savedAt = new WeakMap();     // table -> what of it a file has: { version, extras }
+      this._turn = 0;            // goes on with what the reader does and asks for: asked()
       this._build();
     }
 
@@ -343,6 +344,41 @@
 
       this.homeTab = this._addTab({ kind: 'home', title: 'Home', closable: false, view: this._homeView() });
       this.helpTab = null;
+      this._watch();
+    }
+
+    /* ---- what comes late ---------------------------------------------------
+       A large file, a dataset or a table that Python makes can be seconds or
+       minutes on the way, and the reader goes on with something else. So
+       whoever asks for one takes `const asked = app.asked()` along from the
+       question, and the answer comes with it (addTable's `asked`): it comes to
+       the front if the reader is still waiting for it, and otherwise into a
+       tab behind, with a note that has a button to show it. asked() is no
+       longer true when the reader has typed or pressed since in a table, a
+       report, a notebook, Help, the side panels or a field, has brought
+       another tab to the front, begun an analysis or asked for something else.
+       What is pressed on Home, in a dialog or in a menu is no such thing by
+       itself, but what comes of it may be. */
+    asked() {
+      const turn = ++this._turn;
+      return () => this._turn === turn;
+    }
+
+    _watch() {
+      const on = (ev) => {
+        const at = ev.target instanceof Element ? ev.target : null;
+        if (!at || ev.repeat || ['Meta', 'Control', 'Shift', 'Alt', 'AltGraph', 'CapsLock'].includes(ev.key)) return;      // (⌘+Tab goes to another program)
+        if (at.closest('.sm-modal-back, .sm-menu, .sm-toast')) return;
+        const view = at.closest('.sm-view');
+        if ((view && view !== this.homeTab.view) || at.closest('.sm-side, input, textarea, select, [contenteditable]:not([contenteditable="false"])')) this._turn++;
+      };
+      for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, on, true);
+    }
+
+    // the button of a note about a table that has come behind what is in front; null for one in front
+    toShow(t) {
+      const tab = this.tabOf(t);
+      return !tab || tab === this.activeTab ? null : { label: 'Show It', run: () => { if (tab.group) this.showTab(tab); } };
     }
 
     /* The full window: the workbench without the site's header and footer
@@ -501,9 +537,11 @@
       return tab;
     }
 
-    /* The tab in front of its group, and that group the one in use. */
-    showTab(tab) {
+    /* The tab in front of its group, and that group the one in use. (came:
+       what was asked for has come; else it is the reader's doing: asked()) */
+    showTab(tab, { came = false } = {}) {
       if (!tab || !tab.group) return;
+      if (!came) this._turn++;
       if (tab !== this.activeTab) SM.ui.closeMenus(0);      // (one still open is about what was in front: a table that came by itself)
       this.dock.show(tab);
       this._activate(tab);
@@ -572,8 +610,9 @@
     }
 
     /* ---- tables ----------------------------------------------------------- */
-    // (saved: the table is as a file, an example or a dataset has it; see unsaved())
-    addTable(t, { show = true, saved = false } = {}) {
+    // (saved: the table is as a file, an example or a dataset has it; see unsaved().
+    // asked: it was asked for a while ago, and what is in front may be another thing now; see asked())
+    addTable(t, { show = true, saved = false, asked = null } = {}) {
       this.tables.push(t);
       const view = el('div', { class: 'sm-tableview' });
       const grid = new SM.grid.Grid(view, this);
@@ -581,10 +620,12 @@
       grid.setTable(t);
       const tab = this._addTab({ kind: 'table', title: t.name, view, table: t });
       t.on('schema', () => { tab.titleEl.textContent = t.name; tab.title = t.name; this.panels.renderTable(); });
-      if (show) this.showTab(tab); else this.panels.renderTable();
+      const behind = show && asked && !asked();
+      if (show && !behind) this.showTab(tab, { came: !!asked }); else this.panels.renderTable();
       this._renderHome();
       this.emit('tableadded', t);
       if (saved) this.markSaved(t);
+      if (behind) SM.ui.toast(`${t.name} is open in its own tab`, { action: this.toShow(t) });
       return t;
     }
 
@@ -640,22 +681,23 @@
        ok, error }. `handles` (one a file, or null; File > Open and a drop
        give them where the browser has them) are what Open Recent reads a
        file from again, and `origin` is the web address a file was fetched
-       from (smui-web.js), whose dialog says what went wrong itself (quiet). */
-    async openFiles(files, { handles = null, origin = null, quiet = false } = {}) {
+       from (smui-web.js), whose dialog says what went wrong itself (quiet)
+       and stops the reading with its `signal`. `asked` goes along from where
+       the files were asked for (asked()). */
+    async openFiles(files, { handles = null, origin = null, quiet = false, signal = null, asked = this.asked() } = {}) {
       const out = [];
       for (let k = 0; k < files.length; k++) {
         const f = files[k];
-        const had = new Set(this.tables);
+        let made;
         try {
-          await this._openFile(f);
+          made = await this._openFile(f, { asked, signal });
         } catch (e) {
           if (!quiet) SM.ui.toast(`${f.name}: ${e.message || e}`, { error: true });      // (quiet: the caller says it)
           out.push({ name: f.name, ok: false, error: String(e.message || e) });
           continue;
         }
         // its tables are as the file has them, and know the way back to it (Read the File Again)
-        for (const t of this.tables) {
-          if (had.has(t)) continue;
+        for (const t of made) {
           const from = SM.io.origin(t);
           if (from && handles && handles[k]) from.handle = handles[k];
           if (from && origin) from.web = origin;
@@ -671,34 +713,39 @@
       return out;
     }
 
-    async _openFile(f) {
+    // (the answer: the tables that were made of it)
+    async _openFile(f, { asked, signal = null }) {
+      const still = () => { if (signal && signal.aborted) throw new Error('cancelled'); };
       // a notebook, or a JSL script to convert
-      if (/\.(ipynb|py)$/i.test(f.name) && SM.notebook) { await SM.notebook.openFile(this, f); return; }
-      if (/\.jsl$/i.test(f.name) && SM.jsl) { await SM.jsl.openFile(this, f); return; }
+      if (/\.(ipynb|py)$/i.test(f.name) && SM.notebook) { await SM.notebook.openFile(this, f, { asked }); return []; }
+      if (/\.jsl$/i.test(f.name) && SM.jsl) { await SM.jsl.openFile(this, f); return []; }
       // HDF5, told by its first bytes whatever the name (netCDF-4 is HDF5
       // too), and MATLAB MAT-files of every version: the Open HDF5 dialog
       if (SM.hdf5) {
         const kind = await SM.hdf5.sniff(f);
-        if (kind === 'hdf5' || kind === 'mat') { await SM.hdf5.open(this, f); return; }
+        if (kind === 'hdf5' || kind === 'mat') return SM.hdf5.open(this, f, { asked });
         if (kind && SM.hdf5.NOT_HDF5[kind]) throw new Error(SM.hdf5.NOT_HDF5[kind]);
         if (SM.hdf5.isHdf5Name(f.name)) throw new Error('not an HDF5 file: it does not start with the HDF5 signature');
       }
       if (SM.io.byEngine(f.name)) SM.ui.toast(`Reading ${f.name} in the Python engine…`);
       if (/\.json$/i.test(f.name)) {
         const j = JSON.parse(await f.text());
-        if (j && j.format === 'smui-project') { this.loadProject(j); return; }
-        this.addUnique(SM.Table.fromJSON(j));
-        return;
+        still();
+        if (j && j.format === 'smui-project') return this.loadProject(j, { asked });
+        return [this.addUnique(SM.Table.fromJSON(j), { asked })];
       }
       const tables = await SM.io.readFile(f);
+      still();
       // (a web page can have a great many: the one that is wanted is chosen then)
       if (tables.length > 10 && /\.html?$/i.test(f.name)) {
-        await SM.importer.open(this, f);
-        SM.ui.toast(`${f.name} has ${tables.length} tables: choose the one to open.`);
-        return;
+        const choose = () => SM.importer.open(this, f), here = asked();
+        if (here) await choose();
+        SM.ui.toast(`${f.name} has ${tables.length} tables: choose the one to open.`, { action: here ? null : { label: 'Choose…', run: choose } });
+        return [];
       }
-      for (const t of tables) { t.source = t.source || `from ${f.name}`; this.addUnique(t); }
+      for (const t of tables) { t.source = t.source || `from ${f.name}`; this.addUnique(t, { asked }); }
       SM.importer.told(this, f.name, tables);
+      return tables;
     }
 
     openExample(key) {
@@ -743,11 +790,11 @@
     }
 
     // a statsmodels dataset by its name there; `first` runs once it is read, before its table shows
-    async openDataset(name, first = null) {
+    async openDataset(name, first = null, asked = this.asked()) {
       const r = await SM.engine.call('datasets.load', { name });
       const t = new SM.Table({ name: r.title || r.name, source: `statsmodels.datasets.${r.name}${r.source ? `. Source: ${r.source}` : ''}`, notes: [r.note, r.copyright ? `Copyright: ${r.copyright}` : ''].filter(Boolean).join(' '), columns: SM.table.fromEngine(r.columns) });
       if (first) first();
-      this.addUnique(t, { saved: true });
+      this.addUnique(t, { saved: true, asked });
       if (SM.recent) SM.recent.add({ kind: 'dataset', name: t.name, key: r.name });
       return t;
     }
@@ -791,8 +838,10 @@
 
     /* A project file's tables, reports, notebooks and tab groups, beside
        whatever is open; `what` names it in the note (a kept visit's work,
-       smui-session.js). */
-    loadProject(j, { what = 'the project', saved = true } = {}) {
+       smui-session.js). It comes in front and in its groups if the reader is
+       still waiting for it (asked()), and else its tabs come behind until
+       they are to be shown. The answer: its tables. */
+    loadProject(j, { what = 'the project', saved = true, asked = this.asked() } = {}) {
       const ids = new Map();
       const made = { table: [], report: [], notebook: [] };      // by their place in the file
       for (const tj of j.tables || []) { const t = SM.Table.fromJSON(tj); ids.set(tj.id, t); this.addTable(t, { show: false, saved }); made.table.push(t); }
@@ -815,12 +864,17 @@
         if (!obj) return null;
         return m[1] === 'notebook' ? this.tabs.find((x) => x.notebook === obj) || null : this.tabOf(obj);
       };
-      const front = j.layout ? this.dock.arrange(j.layout, find) : null;
-      // (with no groups saved: the first table of the file, in front of whatever was open)
-      const first = front || (made.table[0] ? this.tabOf(made.table[0]) : null) || this.tabs.find((x) => x.kind === 'table');
-      if (first) this.showTab(first);
+      const bring = () => {
+        const front = j.layout ? this.dock.arrange(j.layout, find) : null;
+        // (with no groups saved: the first table of the file, in front of whatever was open)
+        const first = front || (made.table[0] ? this.tabOf(made.table[0]) : null) || this.tabs.find((x) => x.kind === 'table');
+        if (first) this.showTab(first, { came: true });
+      };
+      const here = asked();
+      if (here) bring();
       const nbs = (j.notebooks || []).length;
-      SM.ui.toast(`Opened ${what}: ${(j.tables || []).length} tables, ${(j.reports || []).length} reports${nbs ? `, ${nbs} notebook${nbs > 1 ? 's' : ''}` : ''}`);
+      SM.ui.toast(`Opened ${what}: ${(j.tables || []).length} tables, ${(j.reports || []).length} reports${nbs ? `, ${nbs} notebook${nbs > 1 ? 's' : ''}` : ''}`, { action: here ? null : { label: 'Show It', run: bring } });
+      return made.table;
     }
 
     /* ---- reports ------------------------------------------------------------ */
@@ -834,13 +888,14 @@
       SM.launch.open({ platform: p, table: t, onOK: (spec) => this.openReport(p, spec, t) });
     }
 
-    openReport(platform, spec, table, { show = true } = {}) {
+    // (asked: as for addTable)
+    openReport(platform, spec, table, { show = true, asked = null } = {}) {
       if (platform.needsTable === false && !(spec && Object.values(spec.roles || {}).some((v) => v && v.length))) table = null;
       const r = new SM.report.Report(this, platform, table ? withNames(spec, table) : JSON.parse(JSON.stringify(spec || {})), table);
       this.reports.push(r);
       const tab = this._addTab({ kind: 'report', title: r.title, view: r.el, report: r });
       tab.btn.title = table ? `${table.name} – ${r.title}` : r.title;
-      if (show) this.showTab(tab);
+      if (show && (!asked || asked())) this.showTab(tab, { came: !!asked });
       r.run();
       this._renderHome();
       return r;

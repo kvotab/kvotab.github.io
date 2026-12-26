@@ -80,7 +80,7 @@
     const form = { stacked: `stacked: one Item column (${payload.items[0]}), the rows with the same ${res.id} one transaction`, columns: `each row a transaction, its items the values of ${payload.items.join(', ')}${res.id ? `, the rows with the same ${res.id} together` : ''}`,
       delimited: `each row a transaction, its items the parts of ${payload.items.join(', ')} between "${payload.delimiter}"${res.id ? `, the rows with the same ${res.id} together` : ''}` }[res.format];
     box.append(ctx.note(`${fmt(res.n_transactions)} transactions${res.weighted ? ` (${fmt(res.total)} counted with ${payload.freq})` : ''} of ${fmt(res.n_items)} items; ${form}. ${res.algorithm}: Minimum Support ${fmt(S.min_support)}, Minimum Confidence ${fmt(S.min_confidence)}, Minimum Lift ${fmt(S.min_lift)}, at most ${S.max_antecedents} antecedent${S.max_antecedents === 1 ? '' : 's'} and ${S.max_rule_size} items in a rule.${res.notes.length ? ` ${res.notes.join(' ')}` : ''}`));
-    const select = (rows, ev) => { if (ctx.table) ctx.table.select(rows, ev && (ev.shiftKey || ev.metaKey || ev.ctrlKey) ? 'add' : 'replace'); };
+    const select = (rows, ev) => { if (ctx.table) ctx.select(rows, ev && (ev.shiftKey || ev.metaKey || ev.ctrlKey) ? 'add' : 'replace'); };
     if (o('listing', false)) listingOutline(ctx, res, select);
     if (o('sets', true)) setsOutline(ctx, res, rowsOf, select);
     if (o('rules', true)) rulesOutline(ctx, res, rowsOf, select);

@@ -645,15 +645,18 @@
     const o = s.options;
     const kf = o.type === 'kfold';
     if (SM.engine.state !== 'ready') SM.ui.toast('Waiting for the Python engine to load…');
+    const was = t.rowIds;           // (the table may be sorted before the answer comes)
     const r = await SM.engine.call('manymodels.validation_column', {
       training: o.training ?? 0, validation: o.validation ?? 0, test: o.test ?? 0, strata: names('strata'), groups: names('groups'), time: names('time')[0] || null,
       seed: String(o.seed || '').trim() || null, values: o.values, name: String(o.name).trim(), kfold: kf ? o.folds : 0, balance: !!o.balance,
-    }, t);
+    }, t, { rowIds: was });
     const text = !kf && o.values === 'text';
+    const to = t.placesSince(was), values = new Array(t.nrows).fill(text ? null : NaN);
+    r.values.forEach((v, k) => { const at = to ? to[k] : k; if (at >= 0 && v != null) values[at] = v; });
     if (app.record) app.record(t, 'Make Validation Column');
     const c = t.addColumn({
       name: String(o.name).trim(), dataType: text ? 'character' : 'numeric', modelingType: 'nominal',
-      values: r.values.map((v) => (v == null ? (text ? null : NaN) : v)), valueOrder: kf ? Array.from({ length: r.kfold }, (_, i) => i + 1) : text ? ['Training', 'Validation', 'Test'] : [0, 1, 2],
+      values, valueOrder: kf ? Array.from({ length: r.kfold }, (_, i) => i + 1) : text ? ['Training', 'Validation', 'Test'] : [0, 1, 2],
       notes: `${r.notes}\n\nThe same column from a CSV export of the table (Python):\n${r.code}`,
     });
     SM.ui.toast(kf ? `Made ${c.name}: ${r.kfold} folds of ${r.counts.join(', ')} rows (seed ${r.seed})`

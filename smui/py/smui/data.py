@@ -113,6 +113,12 @@ def version(tid):
     return t['version'] if t else None
 
 
+def same_table(a, b):
+    """Whether two ids are one table's: its own, and that of its copy with the rows as a report has them, which the
+    page sends when the table has been sorted since (id~, smui-engine.js)."""
+    return str(a).rstrip('~') == str(b).rstrip('~')
+
+
 def meta(tid, name):
     return TABLES[tid]['meta'][name]
 

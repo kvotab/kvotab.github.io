@@ -60,8 +60,10 @@
   const modelsOf = (ctx) => (ctx.opt('models', []) || []).map(normalize).filter((m) => m && m.id && LAYER_KEYS[0].every((k) => Number.isInteger(m[k])));
 
   /* The excluded rows of this By group (and of the Local Data Filter): the
-     validation rows of Excluded Rows Holdback. */
-  function excludedRows(ctx) {
+     validation rows of Excluded Rows Holdback, for as long as the report is
+     looked at those it was made with. */
+  const excludedRows = (ctx) => ctx.nnExcluded || (ctx.nnExcluded = excludedNow(ctx));
+  function excludedNow(ctx) {
     const t = ctx.table;
     let rows = ctx.report.filterRows(t.rowsWith('excluded', true));
     for (const w of ctx.where || []) {

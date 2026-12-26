@@ -7,7 +7,11 @@
        const r = await SM.engine.call('distribution.continuous', { column }, table);
 
    A call that names a table sends the table first if the worker has not
-   got this version of it. Events: 'status', 'busy', 'log' (Python's
+   got this version of it. The rows that a call speaks of (payload.rows, and
+   those in its answer) are numbered as the table's rows stand; with
+   { rowIds } as they stood when the table had those (Table.rowIds): a report
+   goes on asking about the rows it was made of when the table has been
+   sorted since. Events: 'status', 'busy', 'log' (Python's
    output), 'begin' (a call starts running in the worker: running holds
    { id, fn, owner, since }) and 'progress' ({ what, done, total, text,
    owner }, from lines a backend prints as 'smui:progress <what> <done>
@@ -62,6 +66,8 @@
       this.running = null;         // the call Python is running: { id, fn, owner, since }
       this.sent = new Map();
       this.csvSent = new Map();     // table id -> the version whose CSV the notebook's files hold
+      this.earlier = new WeakMap();   // table -> its copy with the rows as they were (_numbered)
+      this.copies = 0;
       this.restarts = 0;
       this.seq = 0;
       this.busy = 0;
@@ -168,11 +174,44 @@
       this.sent.set(table.id, table.version);
     }
 
-    async call(fn, payload = {}, table = null, { owner = null } = {}) {
+    /* The table for a question about its rows as they were numbered when it
+       had rowIds: itself while every one of them is where it was, else a copy
+       with those rows in that order, under an id of its own (a table has one:
+       the last asked for). Every copy has another version; the data version
+       stays while the rows and the data are the same, so that Python knows
+       its fitted models again. */
+    _numbered(table, rowIds) {
+      if (!table || !rowIds || !table.placesSince(rowIds)) return table;
+      const was = this.earlier.get(table);
+      if (was && was.rowIds === rowIds && was.version === table.version) return was.copy;
+      const copy = table.asNumbered(rowIds);
+      copy.id = `${table.id}~`;
+      copy.version = ++this.copies;
+      copy.dataVersion = was && was.rowIds === rowIds && was.dataVersion === table.dataVersion ? was.copy.dataVersion : copy.version;
+      this.earlier.set(table, { rowIds, version: table.version, dataVersion: table.dataVersion, copy });
+      return copy;
+    }
+
+    /* A table that a question names beside its own (a payload's source): sent
+       if the worker lacks it. Resolves to the id it has there. */
+    async have(table, rowIds = null) {
+      await this.ready();
+      const t = this._numbered(table, rowIds);
+      this._sync(t);
+      return t.id;
+    }
+
+    async call(fn, payload = {}, table = null, { owner = null, rowIds = null } = {}) {
       await this.ready();
       if (!this.names.includes(fn)) throw new Error(`the engine has no ${fn}`);
-      this._sync(table);
-      const body = table ? { table: table.id, table_name: table.name, ...payload } : payload;
+      const of = this._numbered(table, rowIds);
+      const body = table ? { table: of.id, table_name: table.name, ...payload } : payload;
+      if (table && rowIds && !payload.source) {       // (with a source, rows are that table's)
+        if (body.rows === null && of.nrows > rowIds.length) body.rows = Array.from(rowIds, (_, r) => r);       // every row there was: more have been added
+        const to = table.placesSince(rowIds);
+        if (to && 'rows' in body && (body.rows ? body.rows.some((r) => to[r] < 0) : to.includes(-1))) throw new Error(`rows of ${table.name} that this was made of have been deleted since: Redo makes it of the rows there are`);
+      }
+      this._sync(of);
       const out = JSON.parse(await this._send({ type: 'call', fn, payload: body }, fn, { owner }));
       // The code in a result reads the CSV, where a missing value code is
       // the code: it gets the line that makes it missing (SM.table.codedCode).

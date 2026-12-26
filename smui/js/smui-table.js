@@ -325,6 +325,8 @@
       this.source = spec.source || '';
       this.origin = null;       // how a table of a text or a workbook was read, while it is open (smui-io.js)
       this.scripts = normScripts(spec.scripts);    // JMP's table scripts (see normScripts)
+      this._rowIds = null;      // which row is which (rowIds), once somebody has asked
+      this._idsGiven = 0;
       const cols = spec.columns || [];
       // The longest column, counted: spread into Math.max, a table of some
       // 125,000 columns ran past the stack.
@@ -607,6 +609,7 @@
       this.state = move(Uint8Array, this.state, 0);
       this.color = move(Int16Array, this.color, -1);
       this.marker = move(Int8Array, this.marker, -1);
+      if (this._rowIds) { const ids = move(Uint32Array, this._rowIds, 0); this._giveIds(ids, at, at + count); this._rowIds = ids; }
       this.nrows = n;
       this._changed('data', { rowsAdded: [at, count] });
     }
@@ -631,7 +634,73 @@
       this.state = pick(Uint8Array, this.state);
       this.color = pick(Int16Array, this.color);
       this.marker = pick(Int8Array, this.marker);
+      if (this._rowIds) this._rowIds = pick(Uint32Array, this._rowIds);
       this.nrows = order.length;
+    }
+
+    /* Which row is which: a number for each row, in the order they stand,
+       that the row keeps as long as the table is open, wherever a sort, rows
+       added and deleted, or Undo put it. A new list whenever they change,
+       never a changed one: who keeps the list of a moment (a report, while
+       Python works it out and for as long as it is looked at) can ask later
+       where its rows are. */
+    get rowIds() {
+      if (!this._rowIds) { const ids = new Uint32Array(this.nrows); this._giveIds(ids, 0, ids.length); this._rowIds = ids; }
+      return this._rowIds;
+    }
+    _giveIds(ids, from, to) { for (let r = from; r < to; r++) ids[r] = this._idsGiven++; }
+
+    /* Where the rows are now that were numbered as in ids (rowIds, then):
+       null where every one is where it was (there may be more after them),
+       else a list with the place of row r of then at r, -1 for a row deleted
+       since. The rows added since come after them, the oldest first: every
+       row of now has a number among those of then, too. */
+    placesSince(ids) {
+      const now = this.rowIds;
+      if (!ids || ids === now) return null;
+      const known = this._places;
+      if (known && known.ids === ids && known.now === now) return known.to;
+      let same = 0;
+      while (same < ids.length && ids[same] === now[same]) same++;
+      let to = null;
+      if (same < ids.length) {
+        const place = new Int32Array(this._idsGiven).fill(-1);
+        now.forEach((id, r) => { place[id] = r; });
+        const old = Int32Array.from(ids, (id) => place[id]);
+        for (const id of ids) place[id] = -1;
+        const added = place.filter((r) => r >= 0);
+        to = new Int32Array(old.length + added.length);
+        to.set(old);
+        to.set(added, old.length);
+      }
+      this._places = { ids, now, to };
+      return to;
+    }
+
+    /* These rows, numbered as in ids, where they are now, without the deleted. */
+    placed(ids, rows) {
+      const to = this.placesSince(ids);
+      return to ? Array.from(rows, (r) => to[r]).filter((r) => r >= 0) : rows;
+    }
+
+    /* The table as it was numbered then: a copy, for a question to Python
+       about its rows. A row deleted since is there, and empty. */
+    asNumbered(ids) {
+      const to = this.placesSince(ids);
+      return this.subset(to ? Array.from(to) : Array.from(ids, (_, r) => r), null, this.name);
+    }
+
+    /* The row states by the numbers of then, for a graph that was drawn with
+       them: the table itself while the rows have their places, else what a
+       graph reads of it (nrows, state, color, marker, labelColumn). */
+    statesAsNumbered(ids) {
+      const to = this.placesSince(ids);
+      if (!to) return this;
+      const n = to.length, state = new Uint8Array(n), color = new Int16Array(n).fill(-1), marker = new Int8Array(n).fill(-1);
+      to.forEach((at, r) => { if (at >= 0) { state[r] = this.state[at]; color[r] = this.color[at]; marker[r] = this.marker[at]; } });
+      const lab = this.labelColumn();
+      const label = lab && Object.create(lab, { values: { value: Array.from(to, (at) => lab.values[at]) } });
+      return { nrows: n, state, color, marker, labelColumn: () => label };
     }
 
     /* Sort by one or more columns: [{ col, desc }]. Missing values last. */
@@ -727,6 +796,7 @@
         nrows: this.nrows, name: this.name, notes: this.notes, source: this.source, origin: this.origin,
         columns: this.columns.map((c) => ({ id: c.id, name: c.name, dataType: c.dataType, width: c.width, ...propsOf(c), values: c.values.slice(), coded: c.coded ? c.coded.slice() : null })),
         state: this.state.slice(), color: this.color.slice(), marker: this.marker.slice(),
+        rowIds: this.rowIds, of: this.id,        // (the rows are these ones again when it is put back)
         scripts: copyScripts(this.scripts),
       };
     }
@@ -749,6 +819,7 @@
       this.state = s.state.slice();
       this.color = s.color.slice();
       this.marker = s.marker.slice();
+      this._rowIds = s.of === this.id && s.rowIds ? s.rowIds : null;       // (else they are rows it has not had)
       this._changed('schema', { restored: true });
       this.emit('rowstate', { kind: 'all' });
     }
@@ -875,8 +946,14 @@
     takeFrom(other) {
       const m = this.mergeOf(other), n = other.nrows;
       const state = new Uint8Array(n), color = new Int16Array(n).fill(-1), marker = new Int8Array(n).fill(-1);
-      if (m.grown) { state.set(this.state); color.set(this.color); marker.set(this.marker); }
-      this.restore({ nrows: n, name: this.name, notes: m.notes, source: other.source, origin: { ...other.origin, as: m.as }, columns: m.columns, state, color, marker, scripts: this.scripts });
+      let rowIds = null;
+      if (m.grown) {
+        state.set(this.state); color.set(this.color); marker.set(this.marker);
+        rowIds = new Uint32Array(n);
+        rowIds.set(this.rowIds);
+        this._giveIds(rowIds, this.nrows, n);
+      }
+      this.restore({ nrows: n, name: this.name, notes: m.notes, source: other.source, origin: { ...other.origin, as: m.as }, columns: m.columns, state, color, marker, rowIds, of: this.id, scripts: this.scripts });
       return m;
     }
 
@@ -885,9 +962,9 @@
       const cols = (colKeys ? colKeys.map((k) => this.col(k)).filter(Boolean) : this.columns);
       const t = new Table({
         name: name || `${this.name} subset`,
-        columns: cols.map((c) => ({ ...c, id: undefined, values: rows.map((r) => storedOf(c, r)), valueOrder: c.valueOrder, preselectRole: c.preselectRole })),
+        columns: cols.map((c) => ({ ...c, id: undefined, values: rows.map((r) => (r < 0 ? null : storedOf(c, r))), valueOrder: c.valueOrder, preselectRole: c.preselectRole })),
       });
-      for (let k = 0; k < rows.length; k++) { t.color[k] = this.color[rows[k]]; t.marker[k] = this.marker[rows[k]]; }
+      for (let k = 0; k < rows.length; k++) if (rows[k] >= 0) { t.color[k] = this.color[rows[k]]; t.marker[k] = this.marker[rows[k]]; }
       return t;
     }
 

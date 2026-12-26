@@ -67,7 +67,10 @@
     };
   }
 
-  const missingRows = (ctx, cols, fn) => ctx.rows.filter((r) => fn(cols.map((c) => isMissing(c.values[r]))));
+  function missingRows(ctx, cols, fn) {
+    const vs = cols.map((c) => ctx.values(c));
+    return ctx.rows.filter((r) => ctx.at(r) >= 0 && fn(vs.map((v) => isMissing(v[r]))));
+  }
 
   /* ---- the graphs' code ------------------------------------------------------------------------
      Under each graph, Python that draws it with matplotlib from a CSV export of
@@ -102,18 +105,18 @@
     const mr = res.missing;
     const any = (m) => m.some(Boolean);
     const ob = ctx.outline('Missing Data', { key: 'missing', info: 'p:mi:missing', menu: () => [
-      { label: 'Select Rows with Missing', action: () => t.select(missingRows(ctx, cols, any)) },
-      { label: 'Select Complete Rows', action: () => t.select(missingRows(ctx, cols, (m) => !any(m))) },
+      { label: 'Select Rows with Missing', action: () => ctx.select(missingRows(ctx, cols, any)) },
+      { label: 'Select Complete Rows', action: () => ctx.select(missingRows(ctx, cols, (m) => !any(m))) },
     ] });
     ob.add(ctx.kv([['Rows', mr.n, 'int'], ['Rows with a missing value', mr.rows_with_missing, 'int'], ['Complete rows', mr.complete, 'int'], ['Missing cells', mr.cells_missing, 'int']]));
     const cOb = ctx.outline('Missing Columns Report', { parent: ob, key: 'missing:cols' });
     cOb.add(ctx.rt({ columns: [{ key: 'column', label: 'Column', fmt: 'text' }, { key: 'n_missing', label: 'Number Missing', fmt: 'int' }, { key: 'pct', label: 'Percent Missing', digits: 2 }], rows: mr.columns },
-      { key: 'micols', onRow: (r) => { const c = t.col(r.column); if (c) t.select(ctx.rows.filter((i) => isMissing(c.values[i]))); } }),
+      { key: 'micols', onRow: (r) => { const c = t.col(r.column); if (c) ctx.select(missingRows(ctx, [c], (m) => m[0])); } }),
     ctx.note('Click a line to select the rows where that column is missing.'));
     const pOb = ctx.outline('Missing Value Report', { parent: ob, key: 'missing:patterns' });
     pOb.add(ctx.rt({ columns: [{ key: 'count', label: 'Count', fmt: 'int' }, { key: 'n_missing', label: 'Number of Columns Missing', fmt: 'int' }, { key: 'pattern', label: 'Pattern', fmt: 'text' }, { key: 'names', label: 'Columns Missing', fmt: 'text' }],
       rows: mr.patterns.map((p) => ({ ...p, names: p.columns.join(', ') || '(none)' })) },
-    { key: 'mipatterns', onRow: (r) => t.select(missingRows(ctx, cols, (m) => m.map((x) => (x ? '1' : '0')).join('') === r.pattern)) }),
+    { key: 'mipatterns', onRow: (r) => ctx.select(missingRows(ctx, cols, (m) => m.map((x) => (x ? '1' : '0')).join('') === r.pattern)) }),
     ctx.note(`A pattern has a 1 for each missing column, in the order ${cols.map((c) => c.name).join(', ')}. Click a line to select its rows.`));
     ob.add(ctx.row(cOb.el, pOb.el));
   }
@@ -260,7 +263,7 @@
       const sc = c.id;
       const sub = ctx.outline(`${imp.column}: ${imp.rows.length} missing, ${res.m} imputations`, { parent: ob, key: `diag:${sc}`, menu: () => [
         ctx.check('Observed and Imputed', 'miDist', sc, true), ctx.check('Trace', 'miTrace', sc, true),
-        { label: 'Select Rows Imputed', action: () => ctx.table.select(imp.rows) },
+        { label: 'Select Rows Imputed', action: () => ctx.select(imp.rows) },
       ] });
       const plots = [];
       if (ctx.opt('miDist', true, sc)) {
@@ -295,6 +298,9 @@
     return lv ? lv[Math.round(code)] : code;
   }
 
+  // the report's rows but those deleted from the table since
+  const stillThere = (ctx, rows) => rows.filter((r) => ctx.at(r) >= 0);
+
   function fillImputed(res, nt, rowsInNew, which) {
     for (const imp of res.imputed) {
       const c = nt.col(imp.column);
@@ -305,9 +311,9 @@
 
   function saveOne(ctx, which) {
     const res = ctx.mi.res;
-    const t = ctx.table;
-    const nt = t.subset(res.rows, null, `${t.name} imputed ${which + 1} of ${res.m}`);
-    fillImputed(res, nt, new Map(res.rows.map((r, k) => [r, k])), which);
+    const t = ctx.table, rows = stillThere(ctx, res.rows);
+    const nt = t.subset(ctx.placed(rows), null, `${t.name} imputed ${which + 1} of ${res.m}`);
+    fillImputed(res, nt, new Map(rows.map((r, k) => [r, k])), which);
     nt.source = `Multiple Imputation of ${t.name}: imputation ${which + 1} of ${res.m} (${res.method === 'mice' ? 'MICE' : 'Bayesian Gaussian'}, seed ${res.seed})`;
     nt.notes = `${nt.source}. The rows of the report${ctx.byLabel ? ` (${ctx.byLabel})` : ''} with a value in any of ${res.columns.join(', ')}; the missing values of those columns imputed.`;
     SM.app.addTable(nt);
@@ -315,21 +321,20 @@
 
   function saveStacked(ctx) {
     const res = ctx.mi.res;
-    const t = ctx.table;
-    const n = res.rows.length;
+    const t = ctx.table, rows = stillThere(ctx, res.rows), at = rows.map((r) => ctx.at(r));
+    const n = rows.length;
     const imps = [], ids = [];
-    for (let j = 0; j < res.m; j++) for (const r of res.rows) { imps.push(j + 1); ids.push(r + 1); }
+    for (let j = 0; j < res.m; j++) for (const r of at) { imps.push(j + 1); ids.push(r + 1); }
     const columns = [{ name: '.imp', dataType: 'numeric', modelingType: 'ordinal', values: imps, notes: 'the imputation, 1 to m' },
       { name: '.id', dataType: 'numeric', modelingType: 'nominal', values: ids, notes: `the row of ${t.name}` }];
     for (const c of t.columns) {
       const vals = [];
-      for (let j = 0; j < res.m; j++) for (const r of res.rows) vals.push(c.values[r]);
+      for (let j = 0; j < res.m; j++) for (const r of at) vals.push(c.values[r]);
       columns.push({ name: c.name, dataType: c.dataType, modelingType: c.modelingType, valueOrder: c.valueOrder, valueLabels: c.valueLabels, format: c.format, notes: c.notes, role: c.role, values: vals });
     }
     const nt = new SM.Table({ name: `${t.name} imputed (${res.m} stacked)`, source: `Multiple Imputation of ${t.name}: all ${res.m} imputations stacked`, columns });
     for (let j = 0; j < res.m; j++) {
-      const at = new Map(res.rows.map((r, k) => [r, j * n + k]));
-      fillImputed(res, nt, at, j);
+      fillImputed(res, nt, new Map(rows.map((r, k) => [r, j * n + k])), j);
     }
     nt.notes = `${nt.source}, ${res.method === 'mice' ? 'MICE' : 'Bayesian Gaussian'}, seed ${res.seed}. .imp is the imputation and .id the row of ${t.name}, as R's mice::complete(action = "long") lays them out.`;
     SM.app.addTable(nt);
@@ -342,10 +347,10 @@
       const c = t.col(imp.column);
       if (!c) continue;
       const pos = new Map(imp.rows.map((r, k) => [r, k]));
-      const cat = res.kinds[imp.column] === 'categorical';
+      const cat = res.kinds[imp.column] === 'categorical', now = ctx.values(c);
       const values = res.rows.map((r) => {
         const k = pos.get(r);
-        if (k == null) return c.values[r];
+        if (k == null) return now[r];
         const draws = imp.draws.map((d) => d[k]);
         if (!cat) return draws.reduce((a, b) => a + b, 0) / draws.length;
         const counts = new Map();

@@ -107,14 +107,17 @@
     return para(`<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${w}" cy="${h}"/><wp:docPr id="${n}" name="Picture ${n}" descr="${esc(img.alt || 'graph')}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${n}" name="image${n}.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg${n}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${w}" cy="${h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`, { style: 'SmPicture' });
   }
 
-  /* An inline SVG (a tree, a network, a word cloud) as a PNG: a copy with
+  /* An inline SVG (a tree, a network, a word cloud) as it is now: a copy with
      its computed paint written in (SM.report.paintedSvg, light colours in
-     the dark theme), drawn on a canvas. */
-  async function svgImage(svg) {
+     the dark theme) and its size, null for one that is not laid out. And
+     such a copy as a PNG, drawn on a canvas. */
+  function svgNow(svg) {
     const r = svg.getBoundingClientRect();
     if (!(r.width > 2 && r.height > 2)) return null;
-    const copy = SM.report.paintedSvg(svg);
-    const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(copy))}`;
+    return { src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(SM.report.paintedSvg(svg)))}`, r, alt: svg.getAttribute('aria-label') || 'diagram' };
+  }
+
+  async function svgImage({ src, r, alt }) {
     const im = new Image();
     await new Promise((res, rej) => { im.onload = res; im.onerror = rej; im.src = src; });
     const c = document.createElement('canvas');
@@ -122,7 +125,7 @@
     const g = c.getContext('2d');
     g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height);
     g.drawImage(im, 0, 0, c.width, c.height);
-    return { data: c.toDataURL('image/png'), w: Math.round(r.width), h: Math.round(r.height), alt: svg.getAttribute('aria-label') || 'diagram' };
+    return { data: c.toDataURL('image/png'), w: Math.round(r.width), h: Math.round(r.height), alt };
   }
 
   const b64bytes = (dataUrl) => {
@@ -175,23 +178,26 @@
   // where the report comes from, in a line under its title
   const about = (rep) => `${rep.table ? `Table: ${rep.table.name}. ` : ''}Made with the User Interface for statsmodels (kvotab.se/smui.html), statsmodels${SM.engine.versions ? ` ${SM.engine.versions.statsmodels}` : ''}, ${new Date().toISOString().slice(0, 10)}.`;
 
-  /* Those parts as WordprocessingML. */
+  /* Those parts as WordprocessingML: all the texts and tables as they are
+     now, and then the pictures in their places, which take their time (the
+     reader may go to another tab, or close this one, meanwhile). */
   async function bodyOf(report, images) {
-    const out = [];
-    const picture = (img) => { images.list.push(img); out.push(pictureXml(img, images.list.length)); };
+    const out = [], pictures = [];
     for (const p of parts(report)) {
       if (p.kind === 'heading') out.push(para(run(p.text), { style: `Heading${Math.min(6, p.level)}`, keepNext: true }));
       else if (p.kind === 'table') out.push(tableXml(p.el));
-      else if (p.kind === 'plot') {
-        const img = p.el._plot && images.plot ? await images.plot(p.el._plot) : null;
-        if (img) picture(img); else out.push(para(run('(graph not drawn)', { italic: true }), { style: 'SmNote' }));
-      } else if (p.kind === 'svg') {
-        const img = await svgImage(p.el).catch(() => null);
-        if (img) picture(img);
+      else if (p.kind === 'plot') pictures.push([out.push('') - 1, p.el._plot && images.plot ? () => images.plot(p.el._plot) : () => null, para(run('(graph not drawn)', { italic: true }), { style: 'SmNote' })]);
+      else if (p.kind === 'svg') {
+        const now = svgNow(p.el);
+        if (now) pictures.push([out.push('') - 1, () => svgImage(now).catch(() => null), '']);
       } else if (p.kind === 'code') {
         out.push(para(run('Python code', { bold: true }), { style: 'SmNote', keepNext: true }));
         for (const line of p.text.split('\n')) out.push(para(run(line, { mono: true }), { style: 'SmCode' }));
       } else out.push(para(run(p.text), { style: { note: 'SmNote', warning: 'SmWarn' }[p.kind] || null }));
+    }
+    for (const [at, make, without] of pictures) {
+      const img = await make();
+      out[at] = img ? pictureXml(img, images.list.push(img)) : without;
     }
     return out.join('');
   }

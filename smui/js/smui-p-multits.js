@@ -603,7 +603,7 @@
   }
   const columnOf = (col, name, values, long = false) => (long ? columnApart(col, name, values) : { name, dataType: 'numeric', values, ...formatLike(col, values) });
 
-  function saveForecasts(ctx, S, F) {
+  function saveForecasts(ctx, S, F, asked = null) {
     if (!F || F.error) return;
     const U = F.original || F.transformed;
     const names = F.original ? F.names : F.labels;
@@ -618,7 +618,7 @@
         columnOf(cols[i], `Upper CL (${lv}) ${nm}`, [...pad(n), ...nan(U.upper[i])], long));
     });
     SM.app.addTable(new SM.Table({ name: `VAR(${F.p}) forecasts`, source: `saved from ${ctx.report.title}${ctx.byLabel ? ` ${ctx.byLabel}` : ''}`,
-      notes: `One-step-ahead predictions, then ${h} forecasts of the VAR(${F.p}) with ${fmt(100 * F.level)}% limits${F.original ? ', in the units of the table' : ''}.`, columns }));
+      notes: `One-step-ahead predictions, then ${h} forecasts of the VAR(${F.p}) with ${fmt(100 * F.level)}% limits${F.original ? ', in the units of the table' : ''}.`, columns }), { asked });
   }
 
   /* ---- cointegration: Johansen, VECM, Engle-Granger ------------------------------------------------------- */
@@ -797,11 +797,12 @@
       { label: 'Number of Forecast Periods…', action: () => askNumber(ctx, { title: 'Number of Forecast Periods', label: 'Periods to forecast', key: 'forecast', value: periods(ctx), min: 1, max: 500, info: 'p:multits:forecast' }) },
       { separator: true },
       { label: 'Save Forecasts', action: withP(async (base, p) => {
+        const asked = SM.app.asked();
         const S = await ctx.call('multits.series', { ...base, trend: trendOf(ctx), alpha: ctx.alpha });
         if (S.error) { SM.ui.toast(S.error, { error: true }); return; }
         withKinds(ctx, S);
         const F = await ctx.call('multits.forecast', forecastPayload(ctx, base, p));
-        if (F.error) SM.ui.toast(F.error, { error: true }); else saveForecasts(ctx, S, F);
+        if (F.error) SM.ui.toast(F.error, { error: true }); else saveForecasts(ctx, S, F, asked);
       }) },
       { label: 'Save Residuals', action: withP((base, p) => saveResiduals(ctx, base, p)) },
     ];

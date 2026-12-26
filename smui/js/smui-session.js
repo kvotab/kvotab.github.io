@@ -359,10 +359,15 @@
     return { format: 'smui-project', version: 1, saved: new Date(meta.saved || Date.now()).toISOString(), tables, reports: meta.reports || [], notebooks: got.notebooks.result || [], layout: meta.layout || null };
   }
 
+  const coming = new Set();        // the visits being opened: pressed again, one is opened once
   async function reopen(id) {
+    if (coming.has(id)) return;
+    coming.add(id);
+    const wanted = app.asked();       // (taken as it is asked for; asked, here, is what the disk was asked)
     const v = earlier.find((x) => x.id === id);
-    const j = await read(id);
-    app.loadProject(j, { what: v ? `the work of ${when(v.saved).toLowerCase()}` : 'the kept work', saved: false });
+    let j;
+    try { j = await read(id); } finally { coming.delete(id); }
+    app.loadProject(j, { what: v ? `the work of ${when(v.saved).toLowerCase()}` : 'the kept work', saved: false, asked: wanted });
     // it is this visit's now: off the list, and out of the database once this visit is written
     adopted.add(id);
     earlier = earlier.filter((x) => x.id !== id);

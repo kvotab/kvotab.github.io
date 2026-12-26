@@ -1392,7 +1392,7 @@
     const hover = d.rows.map((r, k) => `row ${r + 1}${lab && lab.values[r] != null ? `: ${SM.report.plotlyText(lab.values[r])}` : ''}<br>Cook's D ${fmt(cd[k], { sig: 4 })}`);
     const flagged = d.rows.filter((r, k) => Math.abs(d.externally[k] ?? 0) > 2 || d.hat[k] > h2);
     const ob = ctx.outline('Influence Plot', { parent, key: 'influence', info: 'p:fitmodel:influence', menu: () => [
-      { label: `Select Influential Rows (${flagged.length})`, disabled: !flagged.length, action: () => ctx.table.select(flagged, 'replace') },
+      { label: `Select Influential Rows (${flagged.length})`, disabled: !flagged.length, action: () => ctx.select(flagged, 'replace') },
       { label: 'Remove', action: () => ctx.set('influence', false, sc) },
     ] });
     const [xl, xh] = extent(d.hat, [h3 * 1.05]);

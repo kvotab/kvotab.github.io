@@ -72,7 +72,7 @@ New Window( "Notes", Text Box( "A window of JMP's own: not converted" ) );
      on the table, closed again. { imports, lines } or a reason it has none.
      The converter's specs name their columns (roles, option scopes such as
      "height|qq", Fit Model's effects, the filter): the page's ids go in. */
-  async function analysisCode(app, step, script = '') {
+  async function analysisCode(app, step, script = '', current = app.current) {
     const P = SM.platforms.get(step.platform);
     if (!P) return { why: `this page has no analysis ${step.platform}` };
     const want = step.table ? String(step.table).toLowerCase() : null;
@@ -86,7 +86,7 @@ New Window( "Notes", Text Box( "A window of JMP's own: not converted" ) );
       const reads = [...before.matchAll(new RegExp(`^[ \\t]*${SM.util.escRe(step.frame)}\\s*=\\s*pd\\.read_(?:csv|excel)\\("([^"]+?)\\.(?:csv|txt|xlsx?)"`, 'gm'))];
       if (reads.length) return { why: `it runs on the table "${reads[reads.length - 1][1]}", which is not open here: open it (File > Open reads .jmp files) and convert again`, warn: true };
       // a table the script makes (a subset, a new table): the page's code for the same columns of the current table
-      if (has(app.current)) { t = app.current; stand = `${step.frame} is made by the script, so the code is this page's for the same columns of ${t.name}; choices it takes from the data (the bins of a histogram) come from ${t.name}` }
+      if (has(current)) { t = current; stand = `${step.frame} is made by the script, so the code is this page's for the same columns of ${t.name}; choices it takes from the data (the bins of a histogram) come from ${t.name}` }
       else return { why: `it runs on ${step.frame}, a table the script makes${used.length ? `, and no open table has its columns (${used.map((n) => `"${n}"`).join(', ')})` : ''}`, warn: true };
     }
     if (!t && P.needsTable !== false) return { why: `it runs on the table "${step.table}", which is not open here: open it (File > Open reads .jmp files) and convert again`, warn: true };
@@ -134,15 +134,16 @@ New Window( "Notes", Text Box( "A window of JMP's own: not converted" ) );
   }
 
   /* The converter's script with each marker replaced by its analysis's code
-     (indented as the marker is) and those analyses' imports moved up. */
-  async function assemble(app, res, notes, onStep) {
+     (indented as the marker is) and those analyses' imports moved up.
+     current: the current table when the script was to be converted. */
+  async function assemble(app, res, notes, onStep, current) {
     let py = res.python;
     const extra = [];
     const opened = [];
     for (const step of res.steps || []) {
       if (onStep) onStep(step);
       let got;
-      try { got = await analysisCode(app, step, res.python); } catch (e) { got = { why: `the analysis failed: ${e.message}`, warn: true }; }
+      try { got = await analysisCode(app, step, res.python, current); } catch (e) { got = { why: `the analysis failed: ${e.message}`, warn: true }; }
       const re = new RegExp(`^([ \\t]*)${step.marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[ \\t]*$`, 'm');
       const m = re.exec(py);
       const ind = m ? m[1] : '';
@@ -222,7 +223,7 @@ New Window( "Notes", Text Box( "A window of JMP's own: not converted" ) );
     status(text) { this.statusEl.textContent = text; }
 
     async convert() {
-      const app = this.app;
+      const app = this.app, current = app.current;
       const text = this.jsl.value;
       if (!text.trim()) { this.status('Nothing to convert: paste a JSL script first.'); return null; }
       this.convertBtn.disabled = true;
@@ -231,14 +232,14 @@ New Window( "Notes", Text Box( "A window of JMP's own: not converted" ) );
         const tables = app.tables.map((t) => ({ name: t.name, columns: t.columns.map((c) => ({ name: c.name, dataType: c.dataType, modelingType: c.modelingType })) }));
         let res;
         try {
-          res = await SM.engine.call('jsl.convert', { text, tables, current: app.current ? app.current.name : null });
+          res = await SM.engine.call('jsl.convert', { text, tables, current: current ? current.name : null });
         } catch (e) {
           this.status('');
           this.showNotes([{ line: 0, severity: 'error', text: `The converter: ${e.message}` }]);
           return null;
         }
         const notes = [...(res.notes || [])];
-        const done = await assemble(app, res, notes, (step) => this.status(`Line ${step.line}: running ${(SM.platforms.get(step.platform) || {}).label || step.platform} for its code…`));
+        const done = await assemble(app, res, notes, (step) => this.status(`Line ${step.line}: running ${(SM.platforms.get(step.platform) || {}).label || step.platform} for its code…`), current);
         this.python = done.python;
         this.opened = done.opened;
         this.out.value = done.python;
@@ -299,20 +300,20 @@ New Window( "Notes", Text Box( "A window of JMP's own: not converted" ) );
     }
   }
 
-  function open(app, init = {}) {
+  function open(app, init = {}, { came = false } = {}) {
     const existing = !init.text && app.tabs.find((t) => t.converter);
     if (existing) { app.showTab(existing); return existing.converter; }
     const c = new Converter(app, init);
     const tab = app._addTab({ kind: 'jsl', title: init.name || 'JSL to Python', view: c.el });
     tab.converter = c;
-    app.showTab(tab);
+    app.showTab(tab, { came });
     requestAnimationFrame(() => c.jsl.focus());
     if (init.text) c.convert();
     return c;
   }
 
   async function openFile(app, file) {
-    return open(app, { text: await file.text(), name: file.name.replace(/\.[^.]+$/, '') });
+    return open(app, { text: await file.text(), name: file.name.replace(/\.[^.]+$/, '') }, { came: true });
   }
 
   const topics = {

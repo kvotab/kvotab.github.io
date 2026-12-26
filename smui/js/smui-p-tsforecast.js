@@ -50,7 +50,7 @@
   function seriesList(ctx) {
     const t = ctx.table;
     const { rows, excluded } = SM.timeseries.groupRows(ctx);
-    const all = rows || Array.from({ length: t.nrows }, (_, i) => i);
+    const all = rows || Array.from(ctx.rowIds, (_, i) => i);
     const exc = new Set(excluded);
     const ys = ctx.roles('y');
     const gs = ctx.roles('group');

@@ -548,7 +548,7 @@ def knn_score(table, keep=None, source=None, target_rows=None, y=None, x=None, r
     else:
         P, M, ck = K_['P'], K_['M'], K_['chosen']
     X, rws = pv.score_frame(P, table, target_rows)
-    same = table == P.table
+    same = data.same_table(table, P.table)
     out = _knn_saved(P, M, rws, X, ck, fresh=not same)
     out.update({'k': ck, 'note': note})
     return out
