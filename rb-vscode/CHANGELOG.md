@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.1.23
+
+* From the site: in a file that is read a piece at a time (from 256 MB, or as
+  `hdf5Browser.readLazily` says), a row is marked as soon as it is chosen, and
+  while its values are being read the view says so and dims the chart before
+  it.
+* From the site, defects put right in such files:
+  * A picture, a table, a workbook or a script saved while the next chart was
+    being read was of the chart in view, but had the name of the next.
+  * A switch pressed meanwhile could draw the next chart with only those of
+    its lines that had been read by then.
+  * The axes set on the chart in view, or a preset saved from them, could be
+    given to the next.
+  * A row gone to from the search, the panel or a comparison could take the
+    place of what had been chosen since.
+* From the site: a file closed by the keyboard no longer takes the keyboard
+  from where it has been moved since.
+
 ## 0.1.22
 
 * More kinds of file. NetCDF (`.nc`, `.nc4`, `.cdf`), MATLAB (`.mat`, `.fig`),
