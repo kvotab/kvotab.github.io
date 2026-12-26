@@ -67,6 +67,7 @@ END
     times: '100', cells: '', phases: '', fill: false, logT: true, open: false, cell: 0, mode: 'time', at: -1,
     opened: new Map(),       // databases opened this visit, name -> text; never stored
     missingDb: null,         // a database chosen on an earlier visit and not opened on this one
+    dbPicks: 0,              // how many times one has been chosen, in the list or as a file: a file read late is used only where it was the last
     view: null,              // the last look at a run through PHREEQC
     // Inverse models: between which waters, with which phases, to what uncertainty; and what PHREEQC found.
     inv: { from: '', fromAt: 'start', to: '', toAt: 'end', phases: '', u: '0.05', range: true, minimal: true },
@@ -287,17 +288,22 @@ END
     const file = ev.target.files && ev.target.files[0];
     ev.target.value = '';
     if (!file) return;
+    const mine = ++pq.dbPicks;
     const text = await pqFileText(file);
     pqBusy(true, `Reading ${file.name} into PHREEQC…`);
     try {
       const reply = await pqRequest({ type: 'load', database: { name: file.name, text } });
       pq.opened.set(file.name, text);
-      pq.db = file.name;
-      pq.missingDb = null;
+      const last = mine === pq.dbPicks;
+      if (last) {
+        pq.db = file.name;
+        pq.missingDb = null;
+      }
       pqRenderDatabases();
       pqSave();
       setStatus(`${file.name} is loaded: ${reply.species.toLocaleString()} aqueous species and `
-        + `${reply.phases.toLocaleString()} phases, for this visit. PHREEQC ${reply.version}.`, 'ok');
+        + `${reply.phases.toLocaleString()} phases, for this visit. PHREEQC ${reply.version}.`
+        + `${last ? '' : ` ${pq.db === 'builtin' ? 'phreeqc.dat' : pq.db} stays the one used, as you chose it meanwhile.`}`, 'ok');
     } catch (e) {
       pqRenderDatabases();
       setStatus(`PHREEQC cannot read ${file.name} as a database: ${e.message}`, 'error');

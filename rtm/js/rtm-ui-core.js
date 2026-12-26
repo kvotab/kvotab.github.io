@@ -712,12 +712,13 @@ const RtmUI = {};
     });
   }
 
-  function request(message, onProgress) {
+  /** A question to the worker. With `stays`, one that is put to the next worker where this one is stopped meanwhile (endWorker). */
+  function request(message, onProgress, stays = false) {
     ensureWorker();
     const id = nextId++;
     const full = { ...message, id };
     return new Promise((resolve, reject) => {
-      pending.set(id, { resolve, reject, onProgress });
+      pending.set(id, { resolve, reject, onProgress, stays: stays ? full : null });
       if (worker) { worker.postMessage(full); return; }
       // Inline: the same handler, called directly. It replies synchronously,
       // so the promise settles before this returns.
@@ -736,12 +737,16 @@ const RtmUI = {};
    * it no longer has the one asked about, having made a run since or been
    * started again: the question is then put again with the run itself, and
    * with the text it was made with where `text` gives one.
+   *
+   * Asked with no onProgress it is what a chart of the run waits for, and
+   * not what Stop is pressed for: it stays asked when the worker is stopped.
    */
   async function askAboutRun(r, message, onProgress, text) {
-    let reply = await request(message, onProgress);
+    const stays = !onProgress;
+    let reply = await request(message, onProgress, stays);
     if (reply.missing) {
       reply = await request({ ...message, ...(text === undefined ? {} : { text }),
-        t: Float64Array.from(r.t), states: Float64Array.from(r.states), n: r.n, width: r.width }, onProgress);
+        t: Float64Array.from(r.t), states: Float64Array.from(r.states), n: r.n, width: r.width }, onProgress, stays);
     }
     return reply;
   }
@@ -785,9 +790,24 @@ const RtmUI = {};
     return ` ${INLINE_NOTE}${SERVE_NOTE}`;
   }
 
-  /** The worker ended in the middle of its work: what waited on it never hears, and the next question starts another. */
+  /**
+   * The worker ended in the middle of its work: what waited on that never hears. What stays asked (request) goes to
+   * another at once; else the next question starts one.
+   */
   function endWorker() {
-    if (worker) { worker.terminate(); worker = null; workerKind = 'none'; pending.clear(); }
+    if (!worker) return;
+    worker.terminate();
+    worker = null;
+    workerKind = 'none';
+    const stay = [...pending].filter(([, entry]) => entry.stays);
+    pending.clear();
+    if (!stay.length) return;
+    for (const [id, entry] of stay) pending.set(id, entry);
+    ensureWorker();
+    for (const [id, entry] of stay) {
+      if (worker) worker.postMessage(entry.stays);
+      else if (pending.delete(id)) entry.reject(new Error('the background worker has stopped'));
+    }
   }
 
   /** Let the browser paint before something that will block it. A tab out of sight paints nothing, and is not waited for. */

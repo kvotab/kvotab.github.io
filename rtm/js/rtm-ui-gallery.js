@@ -406,12 +406,14 @@
     const name = from && ui.modelAbout(from.text).title === title ? from.name : title || String(state.modelName || '').replace(/\.[^.]*$/, '');
     const m = !asNew && from ? { ...from, text, at: Date.now(), picture: '' }
       : { id: newId(), name: RtmLibrary.uniqueName(name, mine.map((x) => x.name)), text, at: Date.now(), picture: '' };
+    // Another model may be opened while the picture is made and the browser writes: the one kept is then not the one in the page.
+    const model = state.modelNumber;
     m.picture = await pictureNow(text);
     if (!(await put([m]))) return;
-    openedIs(m.id);
+    if (state.modelNumber === model) openedIs(m.id);
     toList('mine', true);
     await refreshMine();
-    $('rtmExample').value = `mine:${m.id}`;
+    if (state.modelNumber === model) $('rtmExample').value = `mine:${m.id}`;
     say(!asNew && from ? `The changes are saved to “${m.name}”.` : `Kept as “${m.name}”.`);
     if (byKey) toRename(m.id);
   }

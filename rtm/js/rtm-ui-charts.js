@@ -114,11 +114,11 @@
     made last, and works a kept run's out again from its numbers, sent with
     the question.
   */
-  const current = { r: null, cache: new Map(), asked: new Set(), failed: new Set() };
+  const current = { r: null, cache: new Map(), asked: new Map(), failed: new Set() };
   /** Where a run's quantities are kept: the run on show's, a kept run's, or null. */
   function holderOf(r) {
     if (r && r === state.result) {
-      if (current.r !== r) { current.r = r; current.cache = new Map(); current.asked = new Set(); current.failed = new Set(); }
+      if (current.r !== r) { current.r = r; current.cache = new Map(); current.asked = new Map(); current.failed = new Set(); }
       return current;
     }
     return keptRuns.find((k) => k.r === r) || null;
@@ -164,7 +164,8 @@
   /**
    * Has the worker work out the quantities `keys` in model cells `cells` at
    * every stored point of run r, unless they are kept or asked for already,
-   * and draws the charts again once they come. A worker that has made a run
+   * and draws the charts again once they come: over once all of them are
+   * there, those another has asked for too. A worker that has made a run
    * since -- or been started again -- has let it go, and the run is sent
    * with the question. One that fails is not asked again for this run: the
    * status says why.
@@ -172,11 +173,24 @@
   async function fetchQuantities(keys, cells, r = state.result) {
     const h = r && holderOf(r);
     if (!h || !keys.length || !cells.length) return;
-    const cache = h.cache;
     const want = [];
-    for (const k of keys) for (const c of cells) if (!cache.has(`${k}|${c}`) && !h.asked.has(`${k}|${c}`)) want.push([k, c]);
-    if (!want.length) return;
-    want.forEach(([k, c]) => h.asked.add(`${k}|${c}`));
+    const coming = new Set();
+    for (const k of keys) {
+      for (const c of cells) {
+        const id = `${k}|${c}`;
+        if (h.cache.has(id)) continue;
+        if (h.asked.has(id)) coming.add(h.asked.get(id)); else want.push([k, c]);
+      }
+    }
+    if (want.length) {
+      const asked = askQuantities(h, want, r);
+      want.forEach(([k, c]) => h.asked.set(`${k}|${c}`, asked));
+      coming.add(asked);
+    }
+    await Promise.all(coming);
+  }
+  async function askQuantities(h, want, r) {
+    const { cache, failed } = h;
     const wk = [...new Set(want.map(([k]) => k))];
     const wc = [...new Set(want.map(([, c]) => c))];
     try {
@@ -189,7 +203,7 @@
       drawRun();
       if (state.tab === 'fit') ui.drawFit();
     } catch (e) {
-      want.forEach(([k, c]) => h.failed.add(`${k}|${c}`));
+      want.forEach(([k, c]) => failed.add(`${k}|${c}`));
       setStatus(`Could not work out ${wk.map(labelOf).join(', ')}${h === current ? '' : ` for the run ${h.label}`}: ${e.message}`, 'error');
     }
   }
@@ -255,7 +269,7 @@
     let label = `kept at ${two(now.getHours())}:${two(now.getMinutes())}`;
     if (keptRuns.some((k) => k.label === label)) label += `:${two(now.getSeconds())}`;
     const k = { id: ++keptCount, label, r, text: (state.ran && state.ran.text) || state.text, stem: fileStem(),
-      cache: new Map(current.r === r ? current.cache : []), asked: new Set(), failed: new Set() };
+      cache: new Map(current.r === r ? current.cache : []), asked: new Map(), failed: new Set() };
     keptRuns.push(k);
     const own = keptRuns.filter((x) => !x.before);
     const gone = own.length > KEPT_MOST ? keptRuns.splice(keptRuns.indexOf(own[0]), 1)[0] : null;
@@ -279,7 +293,7 @@
     if (old) keptRuns.splice(keptRuns.indexOf(old), 1);
     else besideBefore = besideId;
     const k = { id: ++keptCount, before: true, label: 'as it was', r, text, stem: fileStem(),
-      cache: new Map(current.r === r ? current.cache : []), asked: new Set(), failed: new Set() };
+      cache: new Map(current.r === r ? current.cache : []), asked: new Map(), failed: new Set() };
     keptRuns.push(k);
     if (!old || besideId === old.id) besideId = k.id;
     renderBeside();
@@ -2752,21 +2766,29 @@
   /**
    * The time chart's series as a table, every stored point: the time, then
    * each key picked (every species when none is) at the cell and layer shown,
-   * or what crosses the end shown. Quantities are worked out first.
+   * or what crosses the end shown. Quantities are worked out first; false where
+   * another run has come meanwhile, which is said.
    */
   async function timeTable() {
     const r = state.result;
+    const { cell, layer } = state;
     // What is ticked that this model has: a pick outlives the model it was made in.
     const here = state.picked.filter((k) => r.model.species.includes(k) || isQuantity(k));
     const names = here.length ? here : r.model.species;
     // At the cells listed in Cells, each column saying where; or at the one cell Cell chooses, or an end.
     const tc = timeCells(r);
-    const face = !tc.several && isFace(state.cell);
+    const face = !tc.several && isFace(cell);
     const keys = face ? [] : names.filter((k) => isQuantity(k));
-    if (keys.length) await fetchQuantities(keys, tc.at.map((c) => modelCell(c, state.layer)));
+    if (keys.length) {
+      await fetchQuantities(keys, tc.at.map((c) => modelCell(c, layer)));
+      if (state.result !== r) {
+        setStatus('Nothing was saved: another run came while the numbers of the one before it were worked out. Save again, for the run on show.', 'warn');
+        return false;
+      }
+    }
     // At a cell the layer shown, at an end what crosses it.
-    const rock = state.layer > 0 && r.model.matrix ? ` rock ${state.layer}` : '';
-    const whereOf = (c) => (face ? `through the ${state.cell} end`
+    const rock = layer > 0 && r.model.matrix ? ` rock ${layer}` : '';
+    const whereOf = (c) => (face ? `through the ${cell} end`
       : `@ cell ${c}${rock}${tc.several ? ` (${Number(r.model.centres[c].toPrecision(6))} m)` : ''}`);
     const unitOf = (k) => { const q = isQuantity(k) ? quantityOf(k) : null; return q && q.unit && !q.label.includes(q.unit) ? ` (${q.unit})` : ''; };
     /*
@@ -2788,14 +2810,14 @@
     };
     // Each key at each cell, in the order picked; on an axis not the model's own -- pore volumes, another unit -- it comes first, then the time.
     const ax = timeAxis(r);
-    const at = face ? [state.cell] : tc.at;
+    const at = face ? [cell] : tc.at;
     const head = [...(ax.fixed ? [ax.pv ? 'pore volumes' : `t (${ax.sym})`] : []), timeUnit().clock || `t (${timeUnit().symbol})`];
     const cols = [];
     names.forEach((n, j) => {
       const f = shown[j] && shown[j].f ? shown[j].f : 1;
       for (const c of at) {
         head.push(headOf(n, j, whereOf(c)));
-        const s = series(n, c);
+        const s = series(n, c, layer);
         cols.push(s && f !== 1 ? s.map((v) => v * f) : s);
       }
     });
@@ -2807,7 +2829,7 @@
     // In Excel, the breakthrough numbers and every species in numbers on sheets of their own where they are shown.
     const extra = [...(state.btc && btcNow ? [btcNow.half, btcNow.out] : []), ...(state.every && everyNow ? [everyNow] : [])]
       .filter((tb) => tb.rows.length);
-    return { head, rows, name: face ? `rtm_${state.cell}_end` : `rtm_cell${at.join('_')}`, ...(extra.length ? { extra } : {}) };
+    return { head, rows, name: face ? `rtm_${cell}_end` : `rtm_cell${at.join('_')}`, ...(extra.length ? { extra } : {}) };
   }
 
   /*

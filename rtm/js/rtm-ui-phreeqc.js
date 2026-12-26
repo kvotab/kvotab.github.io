@@ -442,6 +442,8 @@
     }
     const phases = pq.phases ? pq.phases.split(/[,;]/).map((s) => s.trim()).filter(Boolean) : null;
     const water = pq.fill && pq.water.trim() ? { name: 'The water', text: pq.water } : null;
+    // Which run it is of: another may be made while PHREEQC looks at this one.
+    const { runNumber } = state;
     pqBusy(true, 'Looking at the run through PHREEQC…');
     setProgress(0);
     const started = Date.now();
@@ -454,7 +456,7 @@
         options: { times, cells, phases, siFloor: -3, unit: timeUnit().symbol },
       }, (m) => setProgress(m.total ? m.done / m.total : 0));
       // The cells' centres as the run had them, for the view against distance.
-      pq.view = { ...reply, runNumber: state.runNumber, water: !!water, centres: (r.model.centres || []).slice() };
+      pq.view = { ...reply, runNumber, water: !!water, centres: (r.model.centres || []).slice() };
       const shown = [...new Set(reply.table.cell)];
       if (!shown.includes(pq.cell)) pq.cell = shown[0];
       pqRenderView();
@@ -823,6 +825,7 @@
     if (u === null || !(u < 1)) { setStatus('The uncertainty is a fraction of each total, from 0 to below 1: 0.05 is 5 %.', 'error'); return; }
     const phases = pq.inv.phases ? pq.inv.phases.split(/[,;]/).map((x) => x.trim()).filter(Boolean) : [];
     const water = pq.fill && pq.water.trim() ? { name: 'The water', text: pq.water } : null;
+    const { runNumber } = state;
     pqBusy(true, 'PHREEQC is looking for inverse models…');
     const started = Date.now();
     try {
@@ -832,7 +835,7 @@
         modelText: (state.ran && state.ran.text) || state.text,
         options: { only: [a.pick, b.pick], inverse: { phases, uncertainty: u, range: pq.inv.range, minimal: pq.inv.minimal } },
       });
-      pq.invResult = { ...reply.inverse, runNumber: state.runNumber };
+      pq.invResult = { ...reply.inverse, runNumber };
       pqInvDraw();
       const n = reply.inverse.models.length;
       const secs = ((Date.now() - started) / 1000).toFixed(1);
@@ -952,6 +955,7 @@
         return;
       }
       pq.db = el.value;
+      pq.dbPicks++;
       pq.missingDb = null;
       pqRenderDatabases();
       pqSave();

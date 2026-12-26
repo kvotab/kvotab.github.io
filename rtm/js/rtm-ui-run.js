@@ -973,19 +973,26 @@
      --------------------------------------------------------------------- */
   async function verify() {
     if (state.running) return;
+    const { text, tab, modelNumber } = state;
     setStatus('Checking the Jacobian…');
     try {
-      const reply = await request({ type: 'verify', text: state.text });
+      const reply = await request({ type: 'verify', text });
+      // Another model since: this says nothing of that one.
+      if (state.modelNumber !== modelNumber) return;
       state.verify = reply;
-      showTab('jacobian');
       renderVerify();
+      // Its tab, unless whoever asked has gone on meanwhile, to another tab or to write in this one.
+      const at = document.activeElement;
+      const stays = state.tab !== tab || (!!at && at.matches('input, select, textarea') && !!at.closest('.rtm-pane'));
+      if (!stays) showTab('jacobian');
       const bad = reply.checks.reduce((a, c) => a + c.ndiscrepancies, 0);
+      const of = state.text === text ? '' : ' of the text as it was when you asked';
       setStatus(bad
-        ? `${bad} entr${bad === 1 ? 'y' : 'ies'} disagree with a difference; see the Jacobian tab.`
-        : 'The Jacobian agrees with a central difference everywhere it can be measured.',
+        ? `${bad} entr${bad === 1 ? 'y' : 'ies'} of the Jacobian${of} disagree with a difference; see the Jacobian tab.`
+        : `The Jacobian${of} agrees with a central difference everywhere it can be measured.${stays ? ' The Jacobian tab has the numbers.' : ''}`,
       bad ? 'error' : 'ok');
     } catch (e) {
-      setStatus(`The check failed: ${e.message}`, 'error');
+      if (state.modelNumber === modelNumber) setStatus(`The check failed: ${e.message}`, 'error');
     }
   }
 

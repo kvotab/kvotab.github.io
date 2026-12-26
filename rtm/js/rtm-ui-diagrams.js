@@ -207,21 +207,24 @@
     if (d.at === 'end' && !r) { setStatus('Run the model first: the water as it ends the run is what the run leaves.', 'error'); return; }
     const text = d.at === 'end' ? ((state.ran && state.ran.text) || state.text) : state.text;
     const stride = (state.compiled && state.compiled.stride) || 1;
+    // As it was asked for: the text and the cell can be changed while it is worked out.
+    const { composition } = state.compiled;
+    const { at, cell } = d;
     state.dgBusy = true;
     $('rtmDgGo').disabled = true;
     $('rtmStop').disabled = false;
     const started = Date.now();
     setStatus(`Working out the diagram: ${(axes.reduce((n, ax) => n * ax.n, 1) * (sat ? sat.length : 1)).toLocaleString()} points…`);
     try {
-      const reply = await askAboutRun(r, { type: 'diagram', text, at: d.at, cell: d.cell * stride, axes,
-        ...(held ? { pHAt } : {}), ...(sat ? { sat } : {}), ...(d.at === 'end' ? { runKey: r.runKey } : {}) },
+      const reply = await askAboutRun(r, { type: 'diagram', text, at, cell: cell * stride, axes,
+        ...(held ? { pHAt } : {}), ...(sat ? { sat } : {}), ...(at === 'end' ? { runKey: r.runKey } : {}) },
       (p) => { setProgress(p.frac); setStatus(`Working out the diagram: ${p.done.toLocaleString()} of ${p.npts.toLocaleString()} points…`); });
       const said = `Diagram worked out in ${((Date.now() - started) / 1000).toFixed(2)} s: `
         + `${(reply.n1 * reply.n2 * (reply.sat ? reply.sat.length : 1)).toLocaleString()} points`
         + `${reply.failed ? `, ${reply.failed.toLocaleString()} of which did not settle and are left blank` : ''}.`;
       // What the boundaries of a map are worked out from, and each map's once they are: null where they could not be.
-      state.dgResult = { reply, axes, composition: state.compiled.composition, at: d.at, cell: d.cell, text, cellIndex: d.cell * stride,
-        runKey: d.at === 'end' ? r.runKey : null, said, saidKind: reply.failed ? 'warn' : 'ok', bounds: new Map(), pHAt,
+      state.dgResult = { reply, axes, composition, at, cell, text, cellIndex: cell * stride,
+        runKey: at === 'end' ? r.runKey : null, said, saidKind: reply.failed ? 'warn' : 'ok', bounds: new Map(), pHAt,
         ladders: new Map(), couples: new Map() };
       // A saturation opens on what dissolves, its element's species ready for the other views.
       if (reply.sat) { d.show = 'solubility'; d.el = reply.sat[0].el; d.satAt = 0; }

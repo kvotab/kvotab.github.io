@@ -87,7 +87,7 @@ python3 rtm/tests/test-hdf5.py          # the HDF5 file, read with h5py
 python3 rtm/tests/test-ui.py            # needs a server and a headless Chrome
 python3 rtm/tests/test-phreeqc-ui.py    # likewise
 python3 rtm/tests/test-ui-aids.py       # likewise: the tabs, Find, renaming, the keys, the Help, links, the examples,
-                                        # the reader's own models, Try a number, what a word means
+                                        # the reader's own models, Try a number, what a word means, answers that come late
 ```
 
 [tests/README.md](tests/README.md) says what each test checks and against what,

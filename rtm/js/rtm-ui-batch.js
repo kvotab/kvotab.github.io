@@ -96,23 +96,28 @@
   function batchSheetRows(book, sheet) {
     return XLSX.utils.sheet_to_json(book.Sheets[sheet], { header: 1, raw: true, defval: null, blankrows: false });
   }
+  let tablesChosen = 0;          // how many times a table has been chosen for the batch: a file read late is put in only where it was the last
   async function pqBatchFileChosen(ev) {
     const file = ev.target.files && ev.target.files[0];
     ev.target.value = '';
     if (!file) return;
+    const mine = ++tablesChosen;
+    let read;
     try {
       if (/\.xlsx?$/i.test(file.name)) {
         if (typeof XLSX === 'undefined') await loadScript(PQ_XLSX_SRC);
         const book = XLSX.read(await file.arrayBuffer(), { type: 'array' });
         const sheet = book.SheetNames[0];
-        pq.batchTable = batchTableOf(batchSheetRows(book, sheet), file.name, { book, sheets: book.SheetNames, sheet });
+        read = batchTableOf(batchSheetRows(book, sheet), file.name, { book, sheets: book.SheetNames, sheet });
       } else {
-        pq.batchTable = batchTableOf(batchCsvRows(await pqFileText(file)), file.name);
+        read = batchTableOf(batchCsvRows(await pqFileText(file)), file.name);
       }
     } catch (e) {
       setStatus(`${file.name} could not be read as a table: ${e.message}`, 'error');
       return;
     }
+    if (mine !== tablesChosen) return;
+    pq.batchTable = read;
     pq.batchRebuilt = null;
     mixReport(null);
     const t = pq.batchTable;
@@ -557,6 +562,9 @@
     const several = solids.length || draws;
     const doing = (n) => (several ? `Running ${n.toLocaleString()} of ${total.toLocaleString()} runs`
       : `Running row ${n.toLocaleString()} of ${total.toLocaleString()}`);
+    // Asked for as it stands now: the database and the rows can be chosen anew while the parts run, for the batch after this.
+    const chosen = pqDatabase();
+    const rowsSpec = pq.batch.rows;
     pq.batchRunning = true;
     pq.batchStop = false;
     pqBusy(true, several ? `Running ${total.toLocaleString()} runs through PHREEQC…`
@@ -606,7 +614,7 @@
           }
           for (const solid of each) jobs.push({ ...un, drawn: values, solid });
         }
-        const message = { type: 'batch', database: pqDatabase(), template: text, columns, user,
+        const message = { type: 'batch', database: chosen, template: text, columns, user,
           rows: jobs.map((j) => [...t.rows[j.row], ...(j.drawn ? j.drawn.map(String) : []), ...(j.solid === null ? [] : [j.solid])]) };
         const onProgress = (msg) => { doneIn[i] = msg.done; progress(); };
         const reply = worker ? await pqRequestOn(worker, message, onProgress) : await pqRequest(message, onProgress);
@@ -643,7 +651,7 @@
       const seconds = (Date.now() - started) / 1000;
       pq.batchResult = { head, runs, names, table: t.name, sheet: t.sheet || null, asked: asked.length,
         solids: solids.length ? solids : null, groups, uncertain: draws ? uncertain : null, draws, seed, stopped, seconds, version, database, text,
-        source: t, rowsSpec: pq.batch.rows, random };
+        source: t, rowsSpec, random };
       pq.batchLook = null;
       const bad = runs.filter((r) => !r.values).length;
       const done = new Set(runs.map((r) => r.row)).size;
@@ -692,8 +700,10 @@
     const rows = batchCsvRows(text).filter((r) => r.some((v) => String(v).trim() !== ''));
     return rows.length ? [rows[0], rows.slice(1)] : [[], []];
   }
-  /** The table the waters are rebuilt from: the batch's as opened, whichever of the two the batch is on. */
-  const mixSource = () => (pq.batchRebuilt ? pq.batchRebuilt.original : pq.batchTable);
+  /** Whether the batch is on the waters rebuilt last. */
+  const mixOnRebuilt = () => !!pq.batchRebuilt && pq.batchTable === pq.batchRebuilt.rebuilt;
+  /** The table the waters are rebuilt from: the batch's, and where that is the rebuilt waters the one they were rebuilt from. */
+  const mixSource = () => (mixOnRebuilt() ? pq.batchRebuilt.original : pq.batchTable);
 
   function mixRender() {
     const panel = $('rtmMix');
@@ -774,6 +784,7 @@
     pq.mix.phases = 'Calcite';
     pq.mix.temp = '25';
     const ex = X.exampleTable();
+    tablesChosen++;
     pq.batchTable = { name: 'twelve made-up waters', columns: ex.columns, rows: ex.rows };
     pq.batchRebuilt = null;
     pq.batchResult = null;
@@ -805,6 +816,8 @@
       }
     }
     const together = lanes.length > 1 ? `, ${lanes.length} at a time` : '';
+    // Every part with the database chosen as they were asked for.
+    const chosen = pqDatabase();
     const started = Date.now();
     const results = new Array(parts.length);
     const doneIn = new Array(parts.length).fill(0);
@@ -819,7 +832,7 @@
       const lane = async (worker) => {
         while (!failure && !stopped() && next < parts.length) {
           const i = next++;
-          const message = { type: 'batch', database: pqDatabase(), template, columns, user, rows: parts[i][1] };
+          const message = { type: 'batch', database: chosen, template, columns, user, rows: parts[i][1] };
           const onProgress = (msg) => { doneIn[i] = msg.done; progress(); };
           try {
             results[i] = worker ? await pqRequestOn(worker, message, onProgress) : await pqRequest(message, onProgress);
@@ -864,7 +877,11 @@
     if (pq.busy) return;
     let X;
     try { X = await mixReady(); } catch (e) { setStatus(`The page could not load what rebuilds waters: ${e.message}`, 'error'); return; }
+    if (pq.busy) return;
     const t = mixSource();
+    // What the batch was on as they were asked for: another table chosen while they are made stays the batch's.
+    const was = pq.batchTable;
+    const before = pq.batchRebuilt;
     const fail = (msg) => { setStatus(msg, 'error'); mixReport(null); };
     if (!t) { fail('Open a table of waters first, on the batch\'s line below: CSV, or an Excel workbook, a water a row.'); return; }
     if (!pq.mix.refs.trim()) { fail('Give the reference waters: a row each, its name, pH, pe and temp, then what it has in mol/kgw, as PHREEQC names it.'); return; }
@@ -898,13 +915,18 @@
       pq.batchRebuilt = { original: t, rebuilt, refs: ref.waters.map((w) => w.name), terms: fit.terms, spec, phases: ph.phases, temp,
         database: run.database, version: run.version, seconds: run.seconds, refused, unfit: t.rows.length - ok.length,
         made: full.rows.filter(Boolean).length, stopped: run.stopped, together: run.together, fits, out, unread: ref.unread };
-      pq.batchTable = rebuilt;
-      pq.batchResult = null;
+      const stays = pq.batchTable !== was && !(before && pq.batchTable === before.rebuilt);
+      if (!stays) {
+        pq.batchTable = rebuilt;
+        pq.batchResult = null;
+      }
       const b = pq.batchRebuilt;
       setStatus(`${b.made.toLocaleString()} of ${t.rows.length.toLocaleString()} water${t.rows.length === 1 ? '' : 's'} rebuilt from `
         + `${ref.waters.length} reference waters through PHREEQC ${run.version} with ${run.database}${run.together} in ${run.seconds.toFixed(1)} s`
         + `${run.stopped ? ', then stopped' : ''}${refused.length ? `; ${refused.length.toLocaleString()} refused by PHREEQC` : ''}`
-        + `${b.unfit ? `; ${b.unfit.toLocaleString()} with nothing to fit on` : ''}. The batch now runs on the rebuilt waters.`,
+        + `${b.unfit ? `; ${b.unfit.toLocaleString()} with nothing to fit on` : ''}. ${stays
+          ? `The batch stays on ${batchTableName(pq.batchTable)}, as you chose it meanwhile: “Use the rebuilt waters” puts it on them.`
+          : 'The batch now runs on the rebuilt waters.'}`,
       refused.length || b.unfit || run.stopped ? 'warn' : 'ok');
     } catch (e) {
       fail(`The waters could not be rebuilt: ${e.message}`);
@@ -971,21 +993,26 @@
       out.push(`<p class="warn">PHREEQC refused ${b.refused.length.toLocaleString()}: row ${b.refused[0][0] + 1} first, `
         + `${esc(b.refused[0][1])}. A constituent PHREEQC does not know is named as the database names it: C(+4) in some, C(4) in others.</p>`);
     }
-    out.push(`<p>The batch's table is now the rebuilt waters, ${cols.length} columns: the table's own, then those the Simple Functions read — `
+    const on = mixOnRebuilt();
+    out.push(`<p>${on ? 'The batch\'s table is now the rebuilt waters' : `The batch's table is ${esc(batchTableName(pq.batchTable))}. The rebuilt waters have`}`
+      + `${on ? ',' : ''} ${cols.length} columns: the table's own, then those the Simple Functions read — `
       + 'pH, Eh (mV), [HCO3-] (m), [Ca]tot (m) and on — the rest of each water, the shares and the misfit. '
-      + '<button type="button" class="rtm-more" data-on-click="rtm:mixUse" data-use="original">Use the table as opened</button> '
+      + `<button type="button" class="rtm-more" data-on-click="rtm:mixUse" data-use="${on ? 'original' : 'rebuilt'}">${on
+        ? 'Use the table as opened' : 'Use the rebuilt waters'}</button> `
       + '<button type="button" class="rtm-more" data-on-click="rtm:mixSave">Save the rebuilt waters…</button></p>');
-    box.innerHTML = out.join('');
+    redraw(box, out.join(''));
     box.hidden = false;
   }
   /** The batch on the table as opened, or back on the rebuilt waters. */
   function mixUse(which) {
     const b = pq.batchRebuilt;
     if (!b) return;
+    tablesChosen++;
     pq.batchTable = which === 'original' ? b.original : b.rebuilt;
     pq.batchResult = null;
     pqBatchRender();
     mixRender();
+    mixReport(b);
     setStatus(which === 'original' ? `The batch runs on ${b.original.name} as opened again.` : 'The batch runs on the rebuilt waters again.', 'ok');
   }
   /** The rebuilt waters as a CSV file, to open again on another visit. */
@@ -2457,6 +2484,7 @@ ${charts.length ? `<script>\n${charts.map((ch, i) => `Plotly.newPlot('chart${i}'
       pq.opened.set(SF_DB_NAME, text);
     }
     pq.db = SF_DB_NAME;
+    pq.dbPicks++;
     pq.missingDb = null;
     pqRenderDatabases();
     pqSave();
@@ -2534,6 +2562,7 @@ ${charts.length ? `<script>\n${charts.map((ch, i) => `Plotly.newPlot('chart${i}'
       setStatus(`The Simple Functions' waters could not be read: ${e.message}`, 'error');
       return;
     }
+    tablesChosen++;
     pq.batchTable = batchTableOf(self.RtmSfPhreeqc.referenceRows(self.SFData.TR1061_WATERS), SF_TABLE);
     pq.batchStarter = null;
     pq.batch.rows = '';
@@ -2623,6 +2652,7 @@ ${charts.length ? `<script>\n${charts.map((ch, i) => `Plotly.newPlot('chart${i}'
     'rtm:pqBatchSheet': (ev, el) => {
       const t = pq.batchTable;
       if (!t || !t.book) return;
+      tablesChosen++;
       pq.batchTable = batchTableOf(batchSheetRows(t.book, el.value), t.name, { book: t.book, sheets: t.sheets, sheet: el.value });
       pq.batchRebuilt = null;
       mixReport(null);

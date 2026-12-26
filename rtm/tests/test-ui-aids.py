@@ -6,8 +6,10 @@ examples and the reader's own models, a number of the model on a slider,
 what the line under the text says of the word the cursor is on, the texts put
 aside, what is chosen on a tab staying chosen while there is no model to
 choose from, what one run's times are to a shorter one, a part of a chart
-zoomed in on staying as the chart is drawn again, and no press lost and
-nothing typed into nowhere where the page draws something anew meanwhile.
+zoomed in on staying as the chart is drawn again, no press lost and
+nothing typed into nowhere where the page draws something anew meanwhile, and
+an answer that comes when something else has been chosen being of what was
+asked.
 
 test-edit.js, test-link.js, test-help-find.js, test-library.js, test-tune.js,
 test-view.js and test-words.js prove the rules, which have no page in them.
@@ -16,9 +18,9 @@ reaches the rule, that what the rule answers is what the text box then holds
 and what is marked, and that the browser's own undo takes an edit back in one
 step.
 
-Twenty parts, each in a tab of its own: tabs, find, edit, keys, help, links,
-small, menus, start, gallery, examples, choices, times, mine, earlier, tune,
-view, axes, words, press.
+Twenty-two parts, each in a tab of its own: tabs, find, edit, keys, help,
+links, small, menus, start, gallery, examples, choices, times, mine, earlier,
+tune, view, axes, words, press, late, phreeqc.
 All of them, or those named:
 
     python3 rtm/tests/test-ui-aids.py
@@ -119,16 +121,27 @@ STANDINS = r"""
       close: async () => {},
     }),
   });
-  // What a worker answers, kept back while window.__late is a list, and let go when the test says so (window.__let).
+  // What a worker answers, kept back while window.__late is a list, and let go when the test says so (window.__let): any
+  // worker's, or those alone whose address has window.__lateOf in it. A worker ended meanwhile has nothing more to say.
+  // What the workers were asked, in order, is in window.__questions.
   window.__late = null;
+  window.__lateOf = '';
+  window.__questions = [];
   const Own = window.Worker;
   if (Own) {
     window.Worker = class extends Own {
+      constructor(url, ...rest) { super(url, ...rest); this.from = String(url); }
+      postMessage(m, ...rest) {
+        window.__questions.push({ type: m && m.type, database: m && m.database ? m.database.name : null, rows: m && m.rows ? m.rows.length : null });
+        super.postMessage(m, ...rest);
+      }
+      terminate() { this.ended = true; super.terminate(); }
       get onmessage() { return super.onmessage; }
       set onmessage(f) {
         super.onmessage = (ev) => {
-          if (window.__late && ev.data && ev.data.type !== 'progress') window.__late.push(() => f.call(this, ev));
-          else f.call(this, ev);
+          if (window.__late && ev.data && ev.data.type !== 'progress' && this.from.includes(window.__lateOf)) {
+            window.__late.push(() => { if (!this.ended) f.call(this, ev); });
+          } else f.call(this, ev);
         };
       }
     };
@@ -4164,11 +4177,327 @@ async def part_press(page):
       window.requestAnimationFrame = own;
       return done; })()"""))
 
+# --- answers that come late -------------------------------------------------------------------------------------------------
+# What a worker answers is kept back (window.__late), something else is done meanwhile, as a reader does who does not wait,
+# and the answer let go (window.__let): it is of what was asked, and what has been chosen or begun since stays as it is.
+def sent(*kinds):
+    """What the workers have been asked of these kinds, in order."""
+    return "window.__questions.filter((m) => %s.includes(m.type))" % json.dumps(kinds)
+
+
+async def hold(page, of=''):
+    await page.ev('window.__late = []; window.__lateOf = %s; window.__questions = []' % json.dumps(of))
+
+
+async def click(page, sel):
+    """A button pressed by a script, wherever on its tab it is."""
+    await page.ev('document.querySelector(%s).click()' % json.dumps(sel))
+
+
+async def let_go(page, n=1):
+    """The answers kept back let go, once there are as many as are waited for."""
+    await need(page, f'window.__late.length >= {n}', 'the answer kept back')
+    return await page.ev('window.__let()')
+
+
+# A water whose pH has to be worked out from what a run keeps, and with one to draw a diagram of.
+ACID = "RTM_EXAMPLES.find((e) => e.id === 'bjerrum').text"
+
+
+async def part_late(page):
+    await open_page(page, 1500, 950)
+    await set_text(page, tiny('Slow', 0.1))
+    await compiled(page)
+    said = "window.__said.filter((s) => /Jacobian/.test(s) && !/^Compiled/.test(s)).slice(-1)[0] || ''"
+
+    # --- the Jacobian's check ------------------------------------------------------------------------------------------------
+    await press(page, '[data-tab="model"]')
+    await press(page, '#rtmVerify')
+    tab = 'RtmUI.state.tab'
+    check('Check Jacobian: its tab is shown with what it found, and the line says it',
+          [await settle(page, tab, 'jacobian'), await page.ev(said), await page.ev("document.getElementById('rtmVerifyOut').textContent.length > 0")],
+          ['jacobian', 'The Jacobian agrees with a central difference everywhere it can be measured.', True])
+    await press(page, '[data-tab="model"]')
+    await hold(page)
+    await press(page, '#rtmVerify')
+    await need(page, 'window.__late.length > 0', 'the check')
+    end = await page.ev(TEXT + '.length')
+    await select_text(page, end, end)
+    await typed(page, '# mine')
+    await let_go(page)
+    await until(page, f"/as it was/.test({said})", 10)
+    await frames(page)
+    await typed(page, ', and more')
+    check('  the text written in before the answer: the tab stays, and what is typed goes into the text',
+          [await page.ev(tab), await page.ev('document.activeElement.id'), (await page.ev(TEXT))[-16:]], ['model', 'rtmText', '# mine, and more'])
+    check('  and the line says which text it is of, and where it is', await page.ev(said),
+          'The Jacobian of the text as it was when you asked agrees with a central difference everywhere it can be measured. The Jacobian tab has the numbers.')
+    await compiled(page)
+    await hold(page)
+    await press(page, '#rtmVerify')
+    await need(page, 'window.__late.length > 0', 'the check')
+    await page.ev(chosen('rtmExample', 'salinisation'))
+    before = await page.ev('window.__said.length')
+    await let_go(page)
+    await compiled(page)
+    check('  another model opened before the answer: nothing is said of the one before',
+          [await page.ev('RtmUI.state.verify'), await page.ev(tab), await page.ev(f"window.__said.slice({before}).filter((s) => /^The Jacobian/.test(s))")], [None, 'model', []])
+
+    # --- a model kept, and another opened while its picture is made ----------------------------------------------------------
+    await set_text(page, tiny('Kept', 0.2))
+    await compiled(page)
+    await run(page)
+    await press(page, '[data-tab="time"]')
+    await page.ev("window.__picture = null; (() => { const P = window.Plotly, own = P.toImage;"
+                  " P.toImage = (...a) => new Promise((r) => { window.__picture = () => { P.toImage = own; r(own.apply(P, a)); }; }); })()")
+    await press(page, '#rtmGalleryGo')
+    await press(page, '#rtmGalleryTabMine')
+    await press(page, '#rtmMineKeep')
+    await need(page, '!!window.__picture', 'the picture asked for')
+    await key(page, 'Escape')
+    await page.ev(chosen('rtmExample', 'salinisation'))
+    await compiled(page)
+    await page.ev('window.__picture()')
+    kept = await settle(page, HELD + '.then((all) => all.map((m) => m[0]))', ['Kept'])
+    await until(page, 'RtmUI.state.mine.length === 1')
+    await frames(page)
+    check('a model kept, and another opened before its picture was made: the one kept is kept, and the one in the page is still the other',
+          [kept, await page.ev("[RtmUI.state.opened.kind, RtmUI.state.opened.mine, document.getElementById('rtmExample').value]")],
+          [['Kept'], ['example', None, 'salinisation']])
+
+    # --- the uncertainty runs -----------------------------------------------------------------------------------------------------
+    await set_text(page, tiny('Uncertain', 0.1))
+    await compiled(page)
+    await press(page, '[data-tab="uncertainty"]')
+    await page.ev(chosen('rtmUnN', '8'))
+    await hold(page)
+    await page.ev("(() => { const go = document.getElementById('rtmUnGo'); go.click(); go.click(); })()")
+    await need(page, 'window.__late.length > 0', 'the runs')
+    check('Uncertainty: two presses in a row are one lot of runs', await page.ev(sent('sweep') + '.length'), 1)
+    await page.ev(chosen('rtmUnScheme', 'sobol'))
+    await page.ev(chosen('rtmUnSeed', '77'))
+    await let_go(page)
+    await need(page, 'RtmUI.state.unResult && !RtmUI.state.unBusy', 'the runs done')
+    check('  the scheme and the seed chosen anew before they are done: the runs are said to be drawn as they were',
+          [await page.ev('[RtmUI.state.unResult.scheme, String(RtmUI.state.unResult.seed)]'), await page.ev("/Latin hypercube/.test(document.getElementById('rtmUnNote').textContent)"),
+           await page.ev("document.getElementById('rtmUnScheme').value")], [['lhs', '1'], True, 'sobol'])
+
+    # --- a diagram ----------------------------------------------------------------------------------------------------------------
+    acid = await page.ev(ACID)
+    await set_text(page, acid)
+    await compiled(page)
+    await run(page)
+    await press(page, '[data-tab="diagram"]')
+    await page.ev(chosen('rtmDgAt', 'start'))
+    await hold(page)
+    await press(page, '#rtmDgGo')
+    await need(page, "window.__late.length > 0", 'the diagram')
+    await page.ev(chosen('rtmDgAt', 'end'))
+    await let_go(page)
+    await need(page, '!RtmUI.state.dgBusy && !!RtmUI.state.dgResult', 'the diagram done')
+    check('a diagram of the water as it starts, and as it ends chosen before it is worked out: it is said to be of the water as it starts',
+          await page.ev("[RtmUI.state.dgResult.at, /as it starts/.test(document.getElementById('rtmDgNote').textContent), document.getElementById('rtmDgAt').value]"), ['start', True, 'end'])
+
+    # --- what the charts of a run wait for, and Stop -----------------------------------------------------------------------------
+    await set_text(page, acid)
+    await compiled(page)
+    await run(page)
+    await press(page, '[data-tab="time"]')
+    one = "(() => { RtmUI.state.picked = [RtmUI.state.result.model.species[0]]; RtmUI.renderSeriesList(); RtmUI.drawRun(); })()"
+    await page.ev(one)
+    drawn = "(document.getElementById('rtmChartTime').data || []).map((t) => [t.name, t.y.filter(Number.isFinite).length > 1])"
+    await hold(page)
+    await page.ev("void RtmUI.run()")
+    while not await page.ev('RtmUI.state.running'):
+        await need(page, 'window.__late.length > 0 || RtmUI.state.running', 'the run')
+        await page.ev("(() => { const l = window.__late; window.__late = []; l.forEach((go) => go()); })()")
+    await page.ev("[...document.querySelectorAll('#rtmSeries input[type=checkbox]')].find((e) => e.value === 'pH').click()")
+    await until(page, sent('quantities') + '.length > 0')
+    waits = await page.ev("document.getElementById('rtmTimeNote').textContent.includes('working out pH')")
+    await page.ev('window.__late = null')
+    await press(page, '#rtmStop')
+    check('the pH asked for while another run goes on, and that run stopped: the pH of the run on show comes all the same',
+          [waits, await settle(page, drawn + ".slice(-1)[0]", ['pH', True], 20), await page.ev("document.getElementById('rtmTimeNote').textContent.includes('working out')")],
+          [True, ['pH', True], False])
+
+    # --- what is saved ------------------------------------------------------------------------------------------------------------
+    table = "(() => { const s = window.__saved.slice(-1)[0]; if (!s) return null; const [h, ...r] = s.text.trim().split('\\n').map((l) => l.split(',')); return [h.slice(-1)[0].split(' ')[0], r.every((c) => c.slice(-1)[0] !== '')]; })()"
+    await page.ev(one)
+    await run(page)
+    tick = "[...document.querySelectorAll('#rtmSeries input[type=checkbox]')].find((e) => e.value === 'pH').click()"
+    await hold(page)
+    await page.ev(tick)
+    await need(page, 'window.__late.length > 0', 'the pH')
+    await page.ev("window.__saved.length = 0; document.querySelector('[data-on-click=\"rtm:downloadCsv\"]').click()")
+    await frames(page)
+    soon = await page.ev('window.__saved.length')
+    await let_go(page)
+    check('the numbers saved while the pH is still worked out: the file waits for it, and has it',
+          [soon, await settle(page, table, ['pH', True], 20)], [0, ['pH', True]])
+    # Another run comes before the answer: the one the numbers were asked of is no longer on show.
+    await page.ev(one)
+    await run(page)
+    await hold(page)
+    await page.ev(tick)
+    await need(page, 'window.__late.length > 0', 'the pH')
+    await page.ev("window.__saved.length = 0; document.querySelector('[data-on-click=\"rtm:downloadCsv\"]').click()")
+    await page.ev("window.__kept = window.__late; window.__late = null")
+    ended = await run(page)
+    before = await page.ev('window.__said.length')
+    await page.ev("window.__kept.forEach((go) => go())")
+    line = f"window.__said.slice({before}).find((s) => /^Nothing was saved/.test(s)) || ''"
+    check('  and where another run has come by then nothing is saved, and it is said',
+          [ended[:4], await settle(page, line, 'Nothing was saved: another run came while the numbers of the one before it were worked out. Save again, for the run on show.', 20),
+           await page.ev('window.__saved.length')],
+          ['Done', 'Nothing was saved: another run came while the numbers of the one before it were worked out. Save again, for the run on show.', 0])
+
+
+# A database of a few lines, for one that is only to be there.
+LITTLE = """SOLUTION_MASTER_SPECIES
+H H+ -1 H 1.008
+H(0) H2 0 H
+H(1) H+ -1 0
+E e- 0 0 0
+O H2O 0 O 16
+O(0) O2 0 O
+O(-2) H2O 0 0
+Ca Ca+2 0 Ca 40.08
+Cl Cl- 0 Cl 35.453
+SOLUTION_SPECIES
+H+ = H+
+ log_k 0
+e- = e-
+ log_k 0
+H2O = H2O
+ log_k 0
+Ca+2 = Ca+2
+ log_k 0
+Cl- = Cl-
+ log_k 0
+H2O = OH- + H+
+ log_k -14
+2 H2O = O2 + 4 H+ + 4 e-
+ log_k -86.08
+2 H+ + 2 e- = H2
+ log_k -3.15
+END
+"""
+EACH_ROW = 'SOLUTION 1\n units mmol/kgw\n pH {pH}\n Ca {Ca}\n Cl 2 charge\nSELECTED_OUTPUT 1\n -reset false\n -pH true\n -totals Ca\nEND\n'
+
+
+async def part_phreeqc(page):
+    await open_page(page, 1500, 950)
+    # One PHREEQC at a time, so that a batch's second part is put together when its first is done.
+    await page.ev("Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 2 })")
+    await press(page, '[data-tab="phreeqc"]')
+    named = 'RtmUI.pq.batchTable && RtmUI.pq.batchTable.name'
+    free = '!RtmUI.pq.busy'
+
+    # --- a database -------------------------------------------------------------------------------------------------------------
+    await hold(page, 'phreeqc')
+    await give_files(page, '#rtmPqDbFile', [['little.dat', LITTLE]])
+    await need(page, 'window.__late.length > 0', 'the database read')
+    await page.ev(chosen('rtmPqBatchDb', 'builtin'))
+    await let_go(page)
+    await until(page, free)
+    check('a database opened, and another chosen in the list before it is read: it is there to choose, and the other is the one used',
+          [await page.ev("[RtmUI.pq.db, document.getElementById('rtmPqBatchDb').value, [...document.getElementById('rtmPqBatchDb').options].some((o) => o.value === 'little.dat')]"),
+           (await page.ev(STATUS)).endswith('phreeqc.dat stays the one used, as you chose it meanwhile.')], [['builtin', 'builtin', True], True])
+    await give_files(page, '#rtmPqDbFile', [['second.dat', LITTLE]])
+    check('  and one opened with nothing chosen meanwhile is the one used', await settle(page, "[RtmUI.pq.db, document.getElementById('rtmPqBatchDb').value]", ['second.dat', 'second.dat']),
+          ['second.dat', 'second.dat'])
+    await until(page, free)
+    await page.ev(chosen('rtmPqBatchDb', 'builtin'))
+
+    # --- a batch over a table ------------------------------------------------------------------------------------------------------
+    await give_files(page, '#rtmPqBatchFile', [['waters.csv', 'pH,Ca\n' + '7,1\n' * 250]])
+    await until(page, named + " === 'waters.csv'")
+    await page.ev("(() => { const t = document.getElementById('rtmPqBatchText'); t.value = %s; t.dispatchEvent(new Event('change', { bubbles: true })); })()" % json.dumps(EACH_ROW))
+    await hold(page, 'phreeqc')
+    await click(page, '#rtmPqBatchGo')
+    await need(page, 'window.__late.length > 0', "the batch's first part")
+    await page.ev(chosen('rtmPqBatchDb', 'little.dat'))
+    await page.ev(chosen('rtmPqBatchRows', '1-10'))
+    await let_go(page)
+    await until(page, '!RtmUI.pq.batchRunning && !!RtmUI.pq.batchResult')
+    check('a batch in two parts, and another database and other rows chosen while the first is run: both parts are run with what it was begun with',
+          [await page.ev(sent('batch')), await page.ev("(() => { const v = RtmUI.pq.batchResult; return v && [v.database, v.rowsSpec, v.runs.length, v.runs.every((r) => !!r.values)]; })()")],
+          [[{'type': 'batch', 'database': None, 'rows': 200}, {'type': 'batch', 'database': None, 'rows': 50}], ['phreeqc.dat', '', 250, True]])
+    check('  and what was chosen is there for the next', await page.ev("[RtmUI.pq.db, document.getElementById('rtmPqBatchRows').value]"), ['little.dat', '1-10'])
+    await page.ev(chosen('rtmPqBatchDb', 'builtin'))
+    await page.ev(chosen('rtmPqBatchRows', ''))
+
+    # --- two tables, the first slow to read -------------------------------------------------------------------------------------------
+    await page.ev("(() => { const own = Blob.prototype.arrayBuffer; File.prototype.arrayBuffer = function () { return this.name === 'slow.csv'"
+                  " ? new Promise((r) => { window.__slow = () => r(own.call(this)); }) : own.call(this); }; })()")
+    await give_files(page, '#rtmPqBatchFile', [['slow.csv', 'pH,Ca\n5,5\n']])
+    await need(page, '!!window.__slow', 'the slow table asked for')
+    await give_files(page, '#rtmPqBatchFile', [['quick.csv', 'pH,Ca\n6,6\n']])
+    await until(page, named + " === 'quick.csv'")
+    line = await page.ev(STATUS)
+    await page.ev('window.__slow()')
+    await frames(page, 4)
+    check('two tables chosen one after the other, the first slow to read: the second stays', [await page.ev(named), await page.ev(STATUS) == line], ['quick.csv', True])
+
+    # --- the waters rebuilt --------------------------------------------------------------------------------------------------------------
+    await click(page, '#rtmMixOpener')
+    await until(page, '!!self.RtmMix')
+    await click(page, '[data-on-click="rtm:mixExample"]')
+    await until(page, named + " === 'twelve made-up waters'")
+    await hold(page, 'phreeqc')
+    await click(page, '#rtmMixGo')
+    await need(page, 'window.__late.length > 0', 'the waters rebuilt')
+    await give_files(page, '#rtmPqBatchFile', [['mine.csv', 'pH,Ca\n7,1\n8,2\n']])
+    await until(page, named + " === 'mine.csv'")
+    await let_go(page)
+    await until(page, '!RtmUI.pq.mixRunning')
+    report = "document.querySelector('#rtmMixReport p:last-child')"
+    use = '#rtmMixReport [data-on-click="rtm:mixUse"]'
+    word = f"document.querySelector('{use}').textContent"
+    check('waters being rebuilt, and another table opened before they are done: the batch stays on that one, and the rebuilt waters are a press away',
+          [await page.ev(named), (await page.ev(STATUS)).endswith('The batch stays on mine.csv, as you chose it meanwhile: “Use the rebuilt waters” puts it on them.'),
+           (await page.ev(report + '.textContent')).startswith('The batch\'s table is mine.csv. The rebuilt waters have '), await page.ev(word)],
+          ['mine.csv', True, True, 'Use the rebuilt waters'])
+    await click(page, use)
+    check('  pressed, the batch is on them, and what is said under the panel says so',
+          [await page.ev(named), await page.ev(word), (await page.ev(report + '.textContent')).startswith('The batch\'s table is now the rebuilt waters, ')],
+          ['twelve made-up waters, rebuilt', 'Use the table as opened', True])
+    await click(page, use)
+    check('  and pressed again on the table they were rebuilt from', [await page.ev(named), await page.ev(word)], ['twelve made-up waters', 'Use the rebuilt waters'])
+    await click(page, '#rtmMixGo')
+    await until(page, "RtmUI.pq.mixRunning || /rebuilt from 3 reference waters/.test(document.getElementById('rtmStatus').textContent)")
+    await until(page, '!RtmUI.pq.mixRunning')
+    check('  rebuilt again with nothing chosen meanwhile, the batch is on the rebuilt waters',
+          [await page.ev(named), (await page.ev(STATUS)).endswith('The batch now runs on the rebuilt waters.')], ['twelve made-up waters, rebuilt', True])
+    await click(page, '#rtmMix [data-on-click="rtm:mixPanel"]')
+
+    # --- a run looked at -----------------------------------------------------------------------------------------------------------------
+    await set_text(page, await page.ev(ACID))
+    await compiled(page)
+    await run(page)
+    await press(page, '[data-tab="phreeqc"]')
+    await page.ev(chosen('rtmPqInvPhases', 'Calcite, CO2(g)'))
+    stale = "(() => { const e = document.getElementById('rtmPqStale'); return !e.hidden && e.textContent.startsWith('This is the run before the latest one'); })()"
+    for go, what, of in (('#rtmPqLook', 'a run looked at through PHREEQC, and another made before it has looked: it says that it is the run before', stale),
+                         ('#rtmPqInvGo', "  the same of the inverse models of its waters", "/of the run before the latest one$/.test(document.getElementById('rtmPqInvNote').textContent)")):
+        await hold(page, 'phreeqc')
+        await click(page, go)
+        await need(page, 'window.__late.length > 0', "PHREEQC's answer")
+        ended = await run(page)
+        await let_go(page)
+        await until(page, free)
+        late = [ended[:4], await page.ev(of)]
+        await click(page, go)
+        await until(page, free)
+        check(what + ', and looked at again that it is not', late + [await page.ev(of)], ['Done', True, False])
+
+
 
 PARTS = {'tabs': part_tabs, 'find': part_find, 'edit': part_edit, 'keys': part_keys, 'help': part_help,
          'links': part_links, 'small': part_small, 'menus': part_menus, 'start': part_start, 'gallery': part_gallery,
          'examples': part_examples, 'choices': part_choices, 'times': part_times, 'mine': part_mine, 'earlier': part_earlier,
-         'tune': part_tune, 'view': part_view, 'axes': part_axes, 'words': part_words, 'press': part_press}
+         'tune': part_tune, 'view': part_view, 'axes': part_axes, 'words': part_words, 'press': part_press,
+         'late': part_late, 'phreeqc': part_phreeqc}
 
 
 async def main():

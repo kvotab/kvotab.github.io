@@ -119,9 +119,9 @@
   }
 
   /** Whether the rows are the last fit's numbers, in its order, so that its correlations apply. */
-  function unCorrApplies() {
-    const c = state.unc.corr;
-    return !!(c && c.whats.length === state.unc.rows.length && c.whats.every((w, i) => state.unc.rows[i].what === w));
+  function unCorrApplies(u = state.unc) {
+    const c = u.corr;
+    return !!(c && c.whats.length === u.rows.length && c.whats.every((w, i) => u.rows[i].what === w));
   }
 
   function readUn() {
@@ -180,9 +180,8 @@
     return L;
   }
 
-  /** The draws: a value of each row to a run, by the scheme, from the seed, each row a stream of its own. */
-  async function unDraws() {
-    const u = state.unc;
+  /** The draws: a value of each row of u, the settings, to a run, by the scheme, from the seed, each row a stream of its own. */
+  async function unDraws(u) {
     const n = Math.round(Number(u.n));
     if (!(n >= 2 && n <= 2000)) throw new Error('Runs: from 2 to 2000.');
     const seed = Math.round(Number(u.seed));
@@ -194,7 +193,7 @@
     });
     const us = u.rows.map((row, j) => E.uniforms(u.scheme, n, seed, letters[j]));
     // Drawn together: the uniforms made normal, correlated by the fit's matrix, and made uniform again.
-    if (u.useCorr && unCorrApplies() && u.rows.length > 1) {
+    if (u.useCorr && unCorrApplies(u) && u.rows.length > 1) {
       const L = cholesky(u.corr.m);
       if (!L) throw new Error('The fit\'s correlations make no correlation matrix: draw the numbers apart.');
       const N = E.makeDistribution({ family: 'normal', params: { mu: 0, sigma: 1 } });
@@ -214,21 +213,31 @@
   async function unGo() {
     if (state.unBusy || state.running) return;
     if (!state.compiled) { setStatus('The model does not compile: there is nothing to run.', 'error'); return; }
-    const u = state.unc;
+    // As they were asked for: the rows, the scheme and the seed can be changed for the next while these are drawn and run.
+    const u = { ...state.unc, rows: state.unc.rows.map((r) => ({ ...r })) };
+    const { text, modelNumber } = state;
     const vary = u.rows.map((row) => swVary(row.what));
     if (new Set(u.rows.map((r) => r.what)).size < vary.length) { setStatus('The same number is drawn twice: name each once.', 'error'); return; }
-    let draws;
-    try { draws = await unDraws(); } catch (e) { setStatus(`The draws could not be made: ${e.message}`, 'error'); return; }
     let solver;
     try { solver = solverPayload(); } catch (e) { setStatus(e.message, 'error'); return; }
     // The model as it is written runs first, for reference, where the text gives each number.
     const base = vary.map((v) => swCurrent(`${v.kind}:${v.name}`));
     const withBase = base.every((v) => v !== null);
     const tend = solver.tend > 0 ? solver.tend : state.compiled.settings.TEND;
+    // Under way from the press: what draws may have to be fetched first, and a second press meanwhile asks for nothing more.
+    state.unBusy = true;
+    setStatus('Drawing the values…');
+    let draws;
+    try { draws = await unDraws(u); } catch (e) {
+      state.unBusy = false;
+      setStatus(`The draws could not be made: ${e.message}`, 'error');
+      return;
+    }
+    // Another model since, or a run of this one begun.
+    if (state.modelNumber !== modelNumber || state.running) { state.unBusy = false; return; }
     // Every run read at the same times: evenly over the run, and evenly in the logarithm over its last six decades.
     const times = [...new Set([...Array.from({ length: 101 }, (_, i) => (tend * i) / 100),
       ...Array.from({ length: 81 }, (_, i) => tend * 10 ** (-6 + (6 * i) / 80))].map((x) => Number(x.toPrecision(12))))].sort((a, b) => a - b);
-    state.unBusy = true;
     state.running = true;
     $('rtmRun').disabled = true;
     $('rtmStop').disabled = false;
@@ -237,12 +246,12 @@
     const combos = withBase ? [base, ...draws] : draws;
     setStatus(`Running ${combos.length} times…`);
     try {
-      const reply = await request({ type: 'sweep', text: state.text, solver, vary, combos, times, cell: u.cell }, (p) => {
+      const reply = await request({ type: 'sweep', text, solver, vary, combos, times, cell: u.cell }, (p) => {
         setProgress(p.frac);
         setStatus(`Running ${p.run + 1} of ${p.runs}: ${fmtTime(p.t)} of ${fmtTime(p.tend)}`);
       });
-      state.unResult = { reply, vary, withBase, rows: u.rows.map((r) => ({ ...r })), n: draws.length, scheme: u.scheme, seed: u.seed,
-        corr: u.useCorr && unCorrApplies() && u.rows.length > 1 };
+      state.unResult = { reply, vary, withBase, rows: u.rows, n: draws.length, scheme: u.scheme, seed: u.seed,
+        corr: u.useCorr && unCorrApplies(u) && u.rows.length > 1 };
       const runs = reply.runs.slice(withBase ? 1 : 0);
       const failed = runs.filter((r) => !r.ok);
       // A run of the uncertainty by its name: the model as written, or its draw.

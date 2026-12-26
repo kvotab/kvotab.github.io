@@ -26,7 +26,7 @@
   async function downloadCsv() {
     if (!state.result) { setStatus('Run the model first: there is nothing to save yet.', 'error'); return; }
     const tab = await timeTable();
-    saidSaved(await saveBlob(new Blob([csvOf(tab)], { type: 'text/csv' }), `${tab.name}.csv`));
+    if (tab) saidSaved(await saveBlob(new Blob([csvOf(tab)], { type: 'text/csv' }), `${tab.name}.csv`));
   }
 
   /** A table as CSV: a header, then a row per point, a blank where there is no value. */
@@ -62,14 +62,16 @@
     if (as === 'svg' || as === 'png') {
       if (!plot || plot.hidden || !plot.data) { setStatus('Draw something first: the chart is empty.', 'error'); return; }
       const box = plot.getBoundingClientRect();
+      const name = `${fileStem()}_${pane}.${as}`;
       // Made by Plotly as it would download it, and saved where asked.
       const url = await Plotly.toImage(plot, { format: as,
         width: Math.max(400, Math.round(box.width)), height: Math.max(300, Math.round(box.height)) });
-      saidSaved(await saveBlob(await (await fetch(url)).blob(), `${fileStem()}_${pane}.${as}`));
+      saidSaved(await saveBlob(await (await fetch(url)).blob(), name));
       return;
     }
-    // The time chart's every point, the others what they draw.
+    // The time chart's every point, the others what they draw; false where why there is none is said already.
     const tab = chart.table ? await chart.table() : null;
+    if (tab === false) return;
     if (!tab) { setStatus('Draw something first: the chart is empty.', 'error'); return; }
     if (as === 'csv') { saidSaved(await saveBlob(new Blob([csvOf(tab)], { type: 'text/csv' }), `${tab.name}.csv`)); return; }
     if (typeof XlsxWriter === 'undefined' || typeof JSZip === 'undefined') {

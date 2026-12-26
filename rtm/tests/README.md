@@ -10,7 +10,7 @@ Fifteen of them:
 - `test-sf-phreeqc.js` is the Simple Functions on PHREEQC (`rtm-sf-phreeqc.js`), on the same PHREEQC, in Node.
 - `test-ui-files.js` is the page script's own files (`rtm-ui-core.js` to `rtm-ui.js`) read against the rules they share, and needs only Node.
 - `test-edit.js`, `test-link.js`, `test-help-find.js`, `test-library.js`, `test-tune.js`, `test-view.js` and `test-words.js` are the rules of the page's aids, which have no page in them (`rtm-edit.js`, `rtm-link.js`, `rtm-help-find.js`, `rtm-library.js`, `rtm-tune.js`, `rtm-view.js`, `rtm-words.js`), and need only Node.
-- `test-ui-aids.py` is those aids in the page -- the row of tabs, Find and Replace, a name changed everywhere, the keys, the Help's contents and search, a model in a link, the menus, the window of the examples and of the reader's own models, the texts put aside, a number of the model on a slider, a part of a chart kept as it is drawn again, what a word of the text means, and no press lost and nothing typed into nowhere where the page draws something anew meanwhile -- with the same server and browser as `test-ui.py`.
+- `test-ui-aids.py` is those aids in the page -- the row of tabs, Find and Replace, a name changed everywhere, the keys, the Help's contents and search, a model in a link, the menus, the window of the examples and of the reader's own models, the texts put aside, a number of the model on a slider, a part of a chart kept as it is drawn again, what a word of the text means, no press lost and nothing typed into nowhere where the page draws something anew meanwhile, and an answer that comes late being of what was asked -- with the same server and browser as `test-ui.py`.
 
 ```sh
 node rtm/tests/test-model.js [--verbose]
@@ -27,7 +27,7 @@ node rtm/tests/test-library.js
 node rtm/tests/test-tune.js
 node rtm/tests/test-view.js
 node rtm/tests/test-words.js
-python3 rtm/tests/test-ui-aids.py [tabs] [find] [edit] [keys] [help] [links] [small] [menus] [start] [gallery] [examples] [choices] [times] [mine] [earlier] [tune] [view] [axes] [words] [press]
+python3 rtm/tests/test-ui-aids.py [tabs] [find] [edit] [keys] [help] [links] [small] [menus] [start] [gallery] [examples] [choices] [times] [mine] [earlier] [tune] [view] [axes] [words] [press] [late] [phreeqc]
 ```
 
 Each exits 0 when every check passes. The three browser tests expect the server on 8765 and Chrome on 9222. When another session has those, start yours on other ports and name them: `RTM_HTTP_PORT=8811 RTM_CDP_PORT=9311 python3 …`. Two runs at once need a server port each: what the page keeps, the browser keeps by the address, so that two runs at one address clear and read each other's. And start their Chrome with `--disable-renderer-backgrounding --disable-background-timer-throttling`: without them every tab but the one in front is held back. On a busy machine `RTM_PATIENCE=3` makes every pause of `test-ui.py` and `test-phreeqc-ui.py`, and the limit of every wait, three times as long; `test-ui-aids.py` has `RTM_WAIT`, the seconds it waits at most. `test-ui.py` is run whole, or in order: some of its sections go on from what the one before left chosen.
@@ -1914,8 +1914,8 @@ with a check added for each of the others.
 That the rules reach the page: the key pressed is the one answered, what a
 rule answers is what the text box then holds and what is marked, and one undo
 takes an edit back. Real keys and a real mouse (`Input.dispatchKeyEvent`,
-`Input.dispatchMouseEvent`, and `Input.insertText` for what is typed), 474
-checks: twenty parts, each in a tab of its own and runnable by name, each
+`Input.dispatchMouseEvent`, and `Input.insertText` for what is typed), 498
+checks: twenty-two parts, each in a tab of its own and runnable by name, each
 ending with a check that the page raised no error and wrote nothing on the
 console, and one check after them all, that no box of the browser's own was
 opened.
@@ -2039,6 +2039,19 @@ opened.
   above it, a run that ends while a button is down or a number half typed,
   *pause* on a chart that is playing; a × pressed twice in a hurry takes one
   row, not the one that comes up in its place.
+- **late**, 12: something else chosen, typed or run between a question and its
+  answer. The Jacobian's check says which text it is of, takes no tab from
+  somebody who writes and nothing is said of a model no longer there; a model
+  kept while its picture is made is not taken for the one opened meanwhile; the
+  uncertainty runs and a diagram are said to be of what was set as they were
+  asked for, and two presses are one lot of runs; a pH a chart waits for comes
+  though the run going on beside it is stopped; a file of numbers waits for the
+  quantities still being worked out, and is not made of a run it was not asked
+  of.
+- **phreeqc**, 12: the same on the PHREEQC tab, with PHREEQC itself: a database
+  read, a table opened, a batch in two parts, waters rebuilt and a run looked at,
+  each with another database, table, choice of rows or run chosen before the
+  answer.
 
 Nothing of the test's reaches the real clipboard or a real file. Every
 document of the test begins with stand-ins (`STANDINS`): the clipboard's two
@@ -2081,6 +2094,10 @@ cannot go on without, which stops the part saying what never came.
   `scrollend`; the mark in the Help's list, the line under the text, a
   colour that changes by a transition, the title of the browser's tab and
   the clipboard are each asked for until they are what the check expects.
+- **What comes late** is kept back: the page's `Worker` is a stand-in that
+  hands every message on, except between `hold()` and `let_go()`, when the
+  answers are kept in the order they came. So what is chosen meanwhile is chosen
+  between the question and the answer on every machine, however fast.
 - **That nothing happened** cannot be waited for. Where a key is to start no
   run, the test asks the page to compile and waits for that: the page's
   worker answers in turn, so the compile a run begins with has been answered
@@ -2089,8 +2106,8 @@ cannot go on without, which stops the part saying what never came.
 With its pauses the test took about five minutes and passed alone; with three
 runs at once on a busy machine two of the three failed, at a run that had not
 ended within its pause and at a status line read too early. As it is now it
-took about 45 s for the first seven parts, and takes some five minutes for all
-twenty with the two other browser tests going beside it. To try the waits, the
+took about 45 s for the first seven parts, and took some five minutes for the
+first twenty with the two other browser tests going beside it. To try the waits, the
 test slows its own tabs: `RTM_SLOW=10` slows the page's thread ten times
 (`Emulation.setCPUThrottlingRate`) and `RTM_LAG=60` adds 60 ms to every request
 (`Network.emulateNetworkConditions`). The first seven parts, 210 checks, pass
