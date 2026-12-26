@@ -10,6 +10,8 @@ programs beyond typing commands.
   than are drawn, and than a browser scrolls.
 - kinds: pages of arrays of three dimensions, logicals, integers, text,
   cell arrays, tables and structs.
+- late: what Python is asked for a cell answered late, as while it
+  calculates: what was typed, chosen, pasted or cut meanwhile stands.
 - files: nothing is written over unasked (Save As, a rename, a new or
   renamed variable, a saved workspace), what is downloaded is what the
   Editor shows, several files are closed with one question, a renamed
@@ -486,6 +488,172 @@ async def sec_kinds():
         check('kinds: a variable cleared: its tab says so', await until(page, "/Unrecognized function or variable 'M'/.test(W.vv().body.textContent)", 6), True)
     finally:
         await D.leave(page, 'kinds')
+
+
+# ---- late ---------------------------------------------------------------------------------------------
+# Python answers when the calculation it is at is done. Here W.hold('var_cell') keeps the answers to that question back, and W.go() lets them go.
+HOLD = r"""(() => {
+  const call = PL.engine.call.bind(PL.engine);
+  let what = null, held = [];
+  PL.engine.call = (fn, ...a) => { const p = call(fn, ...a); return fn === what ? new Promise((ok, no) => held.push(() => p.then(ok, no))) : p; };
+  W.hold = (fn) => { what = fn; return 1; };
+  // -> how many were held, once the page has taken them in (they are answered in the order they were asked)
+  W.go = async () => { what = null; const h = held; held = []; h.forEach((f) => f()); await call('var_cell', 'A', 0, 0); await T.wait(50); await T.frames(); return h.length; };
+  return 1;
+})()"""
+
+
+async def sec_late():
+    page = await fresh()
+    try:
+        await command(page, "A = [8 1 6; 3 5 7; 4 9 2]; P = magic(4)/7; B = reshape(1:8, 2, 2, 2); s = struct('k', 1, 'nm', 'bo');")
+        await page.ev(HOLD)
+
+        async def asked(how='F2'):
+            """The cell (2, 2) is to be changed, by F2 or two presses, and its text is on its way. (Another is chosen first, so that a press is the first of its own.)"""
+            await on(page, 0, 2)
+            if how == 'F2':
+                await on(page, 1, 1)
+            await page.ev("W.hold('var_cell')")
+            await (key(page, 'F2') if how == 'F2' else on(page, 1, 1, clicks=2))
+
+        async def come():
+            """The text has come: whether the cell is typed in, and what stands there."""
+            n = await page.ev('W.go()')
+            return await page.ev('[W.g().editing, W.g().ta.value]') if n else 'nothing was held'
+
+        async def press(where):
+            x, y = await page.ev(f'(() => {{ const b = {where}.getBoundingClientRect(); return [b.right - 8, b.top + b.height / 2]; }})()')
+            await page.click(x, y)
+
+        # typing in the cell
+        await page.ev("W.open('A')")
+        got = []
+        for how, put in (('F2', letters), ('two presses', letters), ('F2', typed)):       # (typed: put in without a key, as what is dictated)
+            await asked(how)
+            await put(page, '12')
+            got.append(await come())
+            if len(got) < 3:
+                await key(page, 'Escape')
+        check('late: a number typed before the text of the cell is here stands', got, [[True, '12']] * 3)
+        await key(page, 'Enter')
+        await settle(page)
+        check('late: and is entered', await value(page, 'A(2,2)'), '12')
+        await asked()
+        check('late: with nothing typed the text comes, all of it selected', (await come(), await page.ev('[W.g().ta.selectionStart, W.g().ta.selectionEnd]')), ([True, '12'], [0, 2]))
+        await key(page, 'Escape')
+        got = []
+        for then in (['Escape'], ['7', 'Escape'], ['ArrowDown', 'ArrowUp']):
+            await asked()
+            for k in then:
+                await (letters(page, k) if len(k) == 1 else key(page, k))
+            got.append(await come())
+        check('late: Escape calls it off, with a letter typed or none, and so does going to another cell, though one comes back', got, [[False, '']] * 3)
+        await asked()
+        await press('PL.app.cmd.ta')
+        await letters(page, 'q =')
+        got = await come()
+        await letters(page, ' 3')
+        check('late: who has gone on to the Command Window types on there', (got, await page.ev('PL.app.cmd.ta.value')), ([False, ''], 'q = 3'))
+        await page.ev("PL.app.cmd.setLine(''); 1")
+        await asked()
+        await page.ev('PL.app.cmd.focus(); 1')
+        check('late: nor is the keyboard taken from where a program has put it', (await come(), await page.ev('document.activeElement === PL.app.cmd.ta')), ([False, ''], True))
+        await asked()
+        await command(page, 'clear A')
+        await page.ev('W.go()')
+        await command(page, 'A = [8 1 6; 3 12 7; 4 9 2];')
+        check('late: nor a cell opened in a variable that has gone meanwhile', await until(page, "W.own().length === 3 && [W.g().editing, W.g().ta.value]", 5), [False, ''])
+        await page.ev('PL.app.cmd.focus(); 1')
+        await on(page, 1, 1, button='right')
+        await page.ev("W.hold('var_cell')")
+        await page.ev("W.pick('Change the cell')")
+        await letters(page, '7')
+        check('late: Change the cell, in the menu, has the keyboard there at once', (await come(), await page.ev('PL.app.cmd.ta.value')), ([True, '7'], ''))
+        await key(page, 'Escape')
+
+        # pasted and cut
+        await on(page, 0, 0)
+        await page.ev("W.hold('var_edit'); W.paste('10\\t20\\n30\\t40')")
+        await on(page, 2, 2)
+        await letters(page, '7')
+        got = await come(), await page.ev('W.active()')
+        await key(page, 'Enter')
+        await settle(page)
+        check('late: a cell typed in while a paste is under way is the one that gets the number', (*got, await value(page, 'A')), ([True, '7'], [2, 2], '10\t20\t6\n30\t40\t7\n4\t9\t7'))
+        await on(page, 0, 0)
+        await page.ev("W.clip = ''; W.hold('var_text')")
+        await key(page, 'x', MOD)
+        await on(page, 2, 0)
+        await page.ev('W.go()')
+        await settle(page)
+        check('late: cut, and another cell chosen at once: what was cut is emptied, not that one', (await page.ev('W.clip'), await value(page, 'A(:,1)')), ('10', '0\n30\n4'))
+        await page.ev("W.open('B')")
+        await on(page, 0, 0)
+        await page.ev("W.hold('var_text')")
+        await key(page, 'x', MOD)
+        await page.ev("(() => { const i = W.vv().pager.querySelector('input'); i.value = '2'; i.dispatchEvent(new Event('change')); return 1; })()")
+        await page.ev('W.go()')
+        await settle(page)
+        check('late: on the page it was cut from', await value(page, 'reshape(B(1,1,:), 1, 2)'), '0\t5')
+
+        # the line over the cells
+        line = "[W.vv().where.textContent, W.vv().whole.value]"
+        await page.ev("W.open('P')")
+        await on(page, 0, 0)
+        await until(page, "W.vv().whole.value === '2.2857142857142856'", 5)
+        await page.ev("W.hold('var_cell')")
+        await on(page, 1, 1)
+        await asyncio.sleep(0.2)
+        check('late: the line over the cells has the cell that is chosen, as it is drawn, not the one before', await page.ev(line), ['(2, 2)', '1.5714'])
+        await press('W.vv().whole')
+        await letters(page, '0')
+        got = await page.ev(line)
+        await key(page, 'Enter')
+        await on(page, 1, 1)
+        await press('W.vv().whole')
+        await page.ev('W.go()')
+        await settle(page)
+        check('late: it is not typed in before all of the text is here', (got, await page.ev(line), await value(page, 'isequal(P, magic(4)/7)')), (['(2, 2)', '1.5714'], ['(2, 2)', '1.5714285714285714'], '1'))
+        await page.ev('W.vv().whole.select(); 1')
+        await letters(page, '41')
+        await command(page, 'zz = 1;')
+        check('late: what is typed in it is left alone when a program has run', await page.ev(line), ['(2, 2)', '41'])
+        await page.ev("W.hold('var_cell')")
+        await key(page, 'Escape')
+        check('late: given up, it has the text of the cell again at once', await page.ev(line), ['(2, 2)', '1.5714'])
+        await page.ev('W.go()')
+        await on(page, 0, 0)
+        await page.ev("W.hold('var_cell')")
+        await on(page, 1, 1)
+        await asyncio.sleep(0.2)
+        await letters(page, '3')
+        await press('W.vv().whole')
+        await letters(page, '5')
+        await key(page, 'Enter')
+        await page.ev('W.go()')
+        await settle(page)
+        check('late: a number begun in the cell is gone on with in the line', (await value(page, 'P(2,2)'), await page.ev('W.active()')), ('35', [2, 1]))
+
+        # a struct's fields
+        await page.ev("W.open('s')")
+        got = []
+        for then in ('', 'Escape', 'ArrowDown', 'the Command Window'):
+            await page.ev("W.vv().list.focus(); 1")
+            await key(page, 'Home')
+            await page.ev("W.hold('var_cell')")
+            await key(page, 'Enter')
+            if then.startswith('the'):
+                await press('PL.app.cmd.ta')
+            elif then:
+                await key(page, then)
+            await page.ev('W.go()')
+            got.append(await page.ev("[...W.vv().body.querySelectorAll('td input')].map((i) => i.value)"))
+            if not then:
+                await key(page, 'Escape')
+        check('late: a field opens with its text, unless one has pressed Escape, gone to another or elsewhere', got, [['1'], [], [], []])
+    finally:
+        await D.leave(page, 'late')
 
 
 # ---- files -----------------------------------------------------------------------------------------------
@@ -1635,7 +1803,7 @@ async def sec_start():
         await D.leave(page, 'start')
 
 
-SECTIONS = {'grid': sec_grid, 'rows': sec_rows, 'kinds': sec_kinds, 'files': sec_files, 'checks': sec_checks, 'session': sec_session, 'views': sec_views, 'panels': sec_panels, 'typing': sec_typing, 'debug': sec_debug, 'publish': sec_publish, 'import': sec_import,
+SECTIONS = {'grid': sec_grid, 'rows': sec_rows, 'kinds': sec_kinds, 'late': sec_late, 'files': sec_files, 'checks': sec_checks, 'session': sec_session, 'views': sec_views, 'panels': sec_panels, 'typing': sec_typing, 'debug': sec_debug, 'publish': sec_publish, 'import': sec_import,
             'tabs': sec_tabs, 'labels': sec_labels, 'phone': sec_phone, 'start': sec_start}
 
 

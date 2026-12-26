@@ -286,18 +286,26 @@ async def sec_said():
         lines = got.split('\n')
         check('said: of much output the beginning, how much is left and the last line',
               (lines[0] == 'x' * 400 + '…', lines[1:4], 40 < len(lines) < 90, bool(re.fullmatch(r'2\d\d more lines, the last: line 300 of them', lines[-1]))), (True, ['line 1 of them', 'line 2 of them', 'line 3 of them'], True, True)) or print('   ', len(lines), lines[-1])
-        # a program that runs for some time: what it writes when it writes it, and that it goes on
+        # a program that runs for some time: what it writes when it writes it, and that it goes on (each step ends when the test
+        # has heard it, however long that takes)
         await asyncio.sleep(2)
-        await page.ev("EAR.told.splice(0); PL.app.cmd.ta.focus(); PL.app.cmd.ta.value = \"for k = 1:3, fprintf('step %d\\\\n', k); pause(0.8); end\"; 1")
+        goes_on = lambda k: page.ev(f"PL.engine.fs('write', {{ path: '/home/user/heard{k}.txt', data: '1' }}).then(() => 1)")
+        await page.ev("EAR.told.splice(0); PL.app.cmd.ta.focus(); PL.app.cmd.ta.value = \"for k = 1:3, fprintf('step %d\\\\n', k); while ~isfile(sprintf('/home/user/heard%d.txt', k)), pause(0.05); end; end\"; 1")
         await key(page, 'Enter')
-        got = [await until(page, f"EAR.told.some((t) => t.includes('step {k}')) && EAR.busy()", 8) for k in (1, 2, 3)]
+        got = []
+        for k in (1, 2, 3):
+            got.append(await until(page, f"EAR.told.some((t) => t.includes('step {k}')) && EAR.busy()", 8))
+            await goes_on(k)
         await until(page, '!EAR.busy()')
-        check('said: each step of a program as it comes, and not again at the end', (got, '\n'.join(await silent(page))), ([True] * 3, 'step 1\nstep 2\nstep 3'))
-        await page.ev("PL.app.cmd.ta.value = 'pause(4)'; 1")
+        # (how long it took is told as well when that was three seconds or more)
+        steps = re.sub(r'\nReady, after .*$', '', '\n'.join(await silent(page)))
+        check('said: each step of a program as it comes, and not again at the end', (got, steps), ([True] * 3, 'step 1\nstep 2\nstep 3'))
+        await page.ev("PL.app.cmd.ta.value = \"pause(4); while ~isfile('/home/user/heard4.txt'), pause(0.05); end\"; 1")
         await key(page, 'Enter')
         got = await until(page, "EAR.told.join() === 'Running' && EAR.busy()", 8)
+        await goes_on(4)
         rest = await heard(page)
-        check('said: a program that is silent for some seconds runs, and then has ended, after so long', (got, bool(re.fullmatch(r'Running\nReady, after [4-9]\.\d s', rest))), (True, True)) or print('   ', rest)
+        check('said: a program that is silent for some seconds runs, and then has ended, after so long', (got, bool(re.fullmatch(r'Running\nReady, after ([4-9]\.\d|\d\d.*) s', rest))), (True, True)) or print('   ', rest)
         # what it asks for
         check('said: what a program asks', (await run(page, "n = input('How many? '); disp(n * 2)"), await where(page)), ('How many?', ['text', 'How many?']))
         await typed(page, '21')
@@ -995,7 +1003,9 @@ async def sec_begin():
         await audit(page, 'the search with what it found')
         await key(page, 'Escape', 'Escape')
         check('begin: ... Escape gives the keyboard back to where it was', await came(page, ['text', 'Command']), ['text', 'Command'])
-        check('begin: ... what cannot be done now says why', (await ask(page, 'stop the program'), await heard(page)), ('Stop the Program, command, Ctrl+C in the Command Window, Python', 'No program is running.'))
+        # (how many it found is told 0.9 s after the typing, which may be now)
+        got = await ask(page, 'stop the program'), [t for t in (await heard(page)).split('\n') if not re.fullmatch(r'\d+ found', t)]
+        check('begin: ... what cannot be done now says why', got, ('Stop the Program, command, Ctrl+C in the Command Window, Python', ['No program is running.']))
         await key(page, 'Escape', 'Escape')
 
         check('begin: the start page asked for has the keyboard, at the first way to begin', (await ask(page, 'start page'), await came(page, ['button', 'New Script'])),

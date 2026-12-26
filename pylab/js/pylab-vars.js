@@ -45,6 +45,21 @@
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 
+  /* Python answers when it has the time: at once as a rule, but not before a calculation that goes on is done. Something
+     else may have been done by then, and an answer that went by what is chosen now would open or change the wrong cell.
+     still(box), called as something is asked for, gives a function that says whether the answer is still waited for:
+     nothing has been pressed since anywhere in the page (a key, the mouse, a finger), the box is in sight, and no
+     program's window has taken the keyboard. */
+  let pressed = 0;
+  for (const kind of ['keydown', 'pointerdown']) window.addEventListener(kind, () => { pressed += 1; }, true);
+  function still(box) {
+    const was = pressed, had = document.activeElement;
+    return () => {
+      const has = document.activeElement;
+      return pressed === was && box.getClientRects().length > 0 && (has === had || has === document.body || box.contains(has));
+    };
+  }
+
   /* ---- the grid --------------------------------------------------------------------- */
   class Grid extends Emitter {
     /* fetch(r0, c0, nr, nc) → a promise of { cells: [[text]], opens?, rowLabels? }.
@@ -622,6 +637,7 @@
       this.kind = null;
       this.meta = null;
       this.id = `pl-var-${++views}`;
+      this.lineOf = this.lineText = '';  // the cell whose text is in the line over the cells, and the whole of it (null: on its way)
       this.bar = el('div', { class: 'pl-varbar', role: 'toolbar', tabindex: '-1', 'aria-label': `${name}: actions` });
       this.line = el('div', { class: 'pl-varline' });
       this.body = el('div', { class: 'pl-varbody' });
@@ -674,8 +690,8 @@
       this.sums = el('span', { class: 'sums' });
       this.line.append(this.where, this.whole, this.sums);
       this.whole.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter') { ev.preventDefault(); this._typed(this.grid.at.r, this.grid.at.c, this.whole.value); this.grid.select(this.grid.at.r + 1, this.grid.at.c); this.grid.reveal(this.grid.at.r, this.grid.at.c); this.grid.draw(); this.grid.focus(); }
-        if (ev.key === 'Escape') { ev.preventDefault(); this._cell(); this.grid.focus(); }
+        if (ev.key === 'Enter') { ev.preventDefault(); if (this.lineText !== null) this._typed(this.grid.at.r, this.grid.at.c, this.whole.value); this.grid.select(this.grid.at.r + 1, this.grid.at.c); this.grid.reveal(this.grid.at.r, this.grid.at.c); this.grid.draw(); this.grid.focus(); }
+        if (ev.key === 'Escape') { ev.preventDefault(); this.grid.focus(); this._cell(); }
       });
     }
 
@@ -745,19 +761,25 @@
       this.bCopy.hidden = !grid;
       this.bPaste.hidden = !can;
       this.digits.hidden = !grid || (!!v.text && v.class !== 'cell') || v.kind === 'structarray' || v.kind === 'table';
-      this.whole.readOnly = !can;
+      this.can = can;
+      this._lock();
     }
+
+    // (the line can be typed in where the cell can, once the cell's whole text is there)
+    _lock() { this.whole.readOnly = !this.can || this.lineText === null; }
 
     _grid(v, r0, c0) {
       if (!this.grid) {
         const g = this.grid = new Grid({
           fetch: (r, c, nr, nc) => PL.engine.call('var_view', this.name, r, c, nr, nc, JSON.stringify(this._opts())).then((b) => (b.error ? null : b)) });
         g.on('select', () => this._cell());
-        g.on('typing', (t) => { this.whole.value = t; });
+        g.on('typing', (t) => { this.whole.value = t; if (this.lineText === null) { this.lineText = ''; this._lock(); } });
         g.on('edit', (r, c, t) => this._typed(r, c, t));
         g.on('begin', async (r, c) => {
+          const may = still(g.el);
           const x = await PL.engine.call('var_cell', this.name, r, c, JSON.stringify(this.page)).catch(() => null);
-          if (x && g.at.r === r && g.at.c === c) g.edit(x.text || '');
+          // (a letter typed meanwhile has begun the edit itself)
+          if (x && may() && !g.editing && g.at.r === r && g.at.c === c) g.edit(x.text || '');
         });
         g.on('open', (r, c) => this.app.openVariable(this.element(r, c), U.byKeys()));
         g.on('head', (c) => { if (this.meta.kind === 'table') this.app.openVariable(this.field(this.meta.fields[c])); });
@@ -834,9 +856,9 @@
     }
 
     async _fieldEdit(td, f) {
-      const byKeys = document.activeElement === this.list;
+      const byKeys = document.activeElement === this.list, may = still(this.list);
       const x = await PL.engine.call('var_cell', this.name, 0, f.name).catch(() => null);
-      if (!x || x.error) return;
+      if (!x || x.error || !may()) return;
       const input = el('input', { type: 'text', value: x.text, spellcheck: 'false', 'aria-label': f.name });
       td.replaceChildren(input);
       input.focus();
@@ -892,13 +914,23 @@
       this.where.textContent = v.kind === 'table' && inside ? `${v.fields[c]}(${r + 1})` : v.class === 'char' ? `row ${r + 1}` : `(${r + 1}, ${c + 1}${this.page.map((k) => `, ${k}`).join('')})`;
       clearTimeout(this._cellTimer);
       this.sums.textContent = '';
-      if (!inside && !g.editing) this.whole.value = '';
+      // The line has the cell's text as it is drawn until the whole of it is here, and is not typed in before that: the text
+      // of the cell before stood there else, and was entered in this one. What somebody is typing is left alone.
+      const at = `${r},${c},${this.page}`, typing = g.editing || (this.lineOf === at && document.activeElement === this.whole);
+      if (!typing && (this.lineOf !== at || this.whole.value !== this.lineText)) {
+        this.whole.value = (inside && g.text(r, c)) || '';
+        this.lineOf = at;
+        this.lineText = inside ? null : '';
+        this._lock();
+      }
       const seq = this._cseq = (this._cseq || 0) + 1;
       this._cellTimer = setTimeout(async () => {
         if (inside && !g.editing) {
           const x = await PL.engine.call('var_cell', this.name, r, c, JSON.stringify(this.page)).catch(() => null);
-          if (seq !== this._cseq || !x || g.editing || document.activeElement === this.whole) return;
+          if (seq !== this._cseq || !x || g.editing || (this.lineText !== null && document.activeElement === this.whole)) return;
           this.whole.value = x.text || '';
+          this.lineText = this.whole.value;
+          this._lock();
         }
         if (n > 1) {
           const q = await PL.engine.call('var_stats', this.name, JSON.stringify({ ...s, page: this.page })).catch(() => null);
@@ -944,11 +976,11 @@
     }
 
     async paste(text) {
-      const s = this.grid.sel();
+      const s = this.grid.sel(), may = still(this.grid.el);
       if (!text) { this.say('There is no text on the clipboard.'); return; }
       const res = await this.edit({ op: 'paste', r: s.r0, c: s.c0, nr: s.r1 - s.r0, nc: s.c1 - s.c0, text });
-      if (!res || !res.size) return;
-      // what was pasted is the selection
+      if (!res || !res.size || !may()) return;
+      // what was pasted is the selection, unless somebody has gone on to another cell
       const g = this.grid;
       g.from = { r: s.r0, c: s.c0 };
       g.at = { r: s.r0 + res.size[0] - 1, c: s.c0 + res.size[1] - 1 };
@@ -1056,7 +1088,7 @@
       return [
         opens ? { label: `Open ${this.element(at.r, at.c)}`, action: () => this.app.openVariable(this.element(at.r, at.c)) } : null,
         v.kind === 'table' && s.c1 - s.c0 === 1 && s.c0 < v.cols ? { label: `Open ${v.fields[s.c0]}`, action: () => this.app.openVariable(this.field(v.fields[s.c0])) } : null,
-        v.editable && !opens ? { label: 'Change the cell', kbd: 'F2', action: () => g.begin() } : null,
+        v.editable && !opens ? { label: 'Change the cell', kbd: 'F2', action: () => { g.focus(); g.begin(); } } : null,
         '-',
         { label: 'Copy', kbd: `${U.modName}C`, action: () => this.copy() },
         v.editable ? { label: 'Cut', kbd: `${U.modName}X`, action: () => this.cut() } : null,
@@ -1068,7 +1100,8 @@
       ];
     }
 
-    async cut() { if (await this.copy()) this.edit({ op: 'empty', ...this.grid.sel() }); }
+    // (the cells chosen now: the copy takes its time)
+    async cut() { const what = { ...this.grid.sel(), page: [...this.page] }; if (await this.copy()) this.edit({ op: 'empty', ...what }); }
 
     _key(ev) {
       const mod = U.mod(ev), k = ev.key.toLowerCase();
