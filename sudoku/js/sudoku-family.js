@@ -7,15 +7,16 @@
    it there; how that is done - when, by which way, locked how - is the
    family link's (family/README.md). One box for each person:
 
-     { settings, training, asked,
+     { settings, training, asked, mine,
        done: { games: { id: game }, solved, times, stats, daily, dailyLate,
                history: { when and which: entry } } }
 
    A setting that is as it was from the start is left out, and so are a game
    that was only looked at and whatever is 0 or empty. What stays on the
    device: the settings that go with its screen (SU_RECORD.SCREEN), which
-   game is on the board, a puzzle that is being typed in, and each game's
-   list of moves for Undo, for as long as its board is the one they led to.
+   game is on the board, a puzzle that is being typed in, what the page has
+   shown once and is not to show again, and each game's list of moves for Undo
+   and of when its digits came, for as long as its board is the one they led to.
 
    A game solved changes nearly all there is in `done` at once: it leaves the
    games, and is in the history, the statistics and the days. So `done` is
@@ -64,6 +65,7 @@ const SU_FAMILY = (() => {
       settings: Object.fromEntries(Object.entries(s.settings).filter(([k, v]) => !R.SCREEN.includes(k) && v !== R.DEFAULTS[k])),
       training: each(s.training, some),
       asked: s.asked,
+      mine: each(s.mine, slim),
       done: {
         games: each(s.games, (g) => !g.done && R.begun(g) && gameOut(g)),
         solved: each(s.solved, (bits) => R.packSolved(R.unpackSolved(bits))),
@@ -82,7 +84,7 @@ const SU_FAMILY = (() => {
     const history = inOrder(Object.values(obj(done.history)).map(R.okEntry).filter(Boolean));
     const next = R.sound(Object.assign({}, done, {
       settings: Object.assign({}, obj(at(box, 'settings')), Object.fromEntries(R.SCREEN.map((k) => [k, here.settings[k]]))),
-      training: at(box, 'training'), asked: at(box, 'asked'), times: lastTimes(done.times, history),
+      training: at(box, 'training'), asked: at(box, 'asked'), mine: at(box, 'mine'), seen: here.seen, times: lastTimes(done.times, history),
       // an entry from a day that is not here yet (a clock has been wrong) is not to be the last one for ever
       history: history.filter((e) => !R.when(e.at)).concat(history.filter((e) => R.when(e.at))),
       draft: here.draft, savedAt: here.savedAt, mark: '',
@@ -93,6 +95,7 @@ const SU_FAMILY = (() => {
     for (const g of games) {
       const board = R.boardOf(g), own = Object.values(here.games).find((o) => R.sameName(o.id, g.id) && R.boardOf(o) === board);
       g.undo = own ? own.undo : [];
+      g.pace = own ? own.pace : [];
       next.games[g.id] = g;
     }
     next.current = next.games[here.current] ? here.current : null;

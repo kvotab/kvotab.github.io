@@ -24,6 +24,7 @@
                          not cover what a hint tints
      focus               a digit to show wherever it is or may go, or 0
      dim                 a Set of cells to draw faintly, or nothing
+     frame               a Set of cells to tint as what is asked about
      peers, same         highlight the selected cell's units / its digit
      wrong, conflicts    Sets of cells to mark
      refs                a Set of cells the words beside the board name, to
@@ -185,6 +186,7 @@ const SU_BOARD = (() => {
         if (view.unsure && view.unsure.has(i)) cls += ' is-unsure';
         if (view.photo && view.photo.has(i)) cls += ' is-photo';
         if (view.dim && view.dim.has(i)) cls += ' is-dim';
+        if (view.frame && view.frame.has(i)) cls += ' h-unit';
         if (view.refs && view.refs.has(i)) cls += ' is-ref';
         if (c.cls !== cls) { c.el.className = cls; c.cls = cls; }
         const shown = d || (hl.place.has(i) ? hl.place.get(i) : 0);
@@ -364,7 +366,7 @@ const SU_BOARD = (() => {
       }
     }
     const font = o.font || "'IBM Plex Sans', system-ui, sans-serif";
-    return `<svg xmlns="${SVGNS}" viewBox="-2 -2 ${size + 4} ${size + 4}" width="${o.width || size}" height="${o.width || size}" font-family="${font}" role="img"${o.label ? ` aria-label="${o.label}"` : ''}>`
+    return `<svg${o.cls ? ` class="${o.cls}"` : ''} xmlns="${SVGNS}" viewBox="-2 -2 ${size + 4} ${size + 4}" width="${o.width || size}" height="${o.width || size}" font-family="${font}" role="img"${o.label ? ` aria-label="${o.label}"` : ''}>`
       + (o.paper ? `<rect x="-2" y="-2" width="${size + 4}" height="${size + 4}" fill="${o.paper}"/>` : '')
       + lines.join('') + text.join('') + '</svg>';
   }

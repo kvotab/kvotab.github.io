@@ -1,6 +1,6 @@
 # Tests for sudoku.html (Sudoku)
 
-Twelve suites. Seven run in Node and need nothing else:
+Eleven suites run in Node and need nothing else:
 
     node sudoku/tests/test-engine.js     # the engine, about ten seconds
     node sudoku/tests/test-scan.js       # the picture reader, about a minute
@@ -9,6 +9,10 @@ Twelve suites. Seven run in Node and need nothing else:
     node sudoku/tests/test-moves.js      # moves, at once
     node sudoku/tests/test-words.js      # the words, a few seconds
     node sudoku/tests/test-family.js     # what a family's devices share, a few seconds
+    node sudoku/tests/test-steps.js      # the first steps, and what a game tells, a few seconds
+    node sudoku/tests/test-safe.js       # what keeps the progress safe, a few seconds
+    node sudoku/tests/test-looks.js      # the colours, at once
+    node sudoku/tests/test-files.js      # the files and their versions, at once
 
 `test-engine.js` checks the grid and the exact solver (a proper puzzle has
 one solution, an open one several, a broken one none; the node cap gives
@@ -121,10 +125,12 @@ them back.
 `test-words.js` holds the page's words in the two languages against each
 other: every word in both, none empty, the same things filled in, each one
 asked for by the page and each that is asked for there, and what stands in the
-page before its script runs the English words; the Help paragraph for paragraph
-in both, with no markup but keys; and the names of cells, rows, columns and
-boxes that the page finds in the words of a hint, checked against the hint
-itself in every step of puzzles of all seven levels.
+page before its script runs the English words; the Help in both, section for
+section and part for part (texts, pictures, tables of keys, buttons), each button
+leading to a place there is, the parts of the settings called what they are
+called there, and nothing of how the page has been at other times; and the names
+of cells, rows, columns and boxes that the page finds in the words of a hint,
+checked against the hint itself in every step of puzzles of all seven levels.
 
 `test-family.js` has a person's devices without any page, brought in step by the
 family link's own code (`family/js/family-sync.js`). A game goes to the others
@@ -149,7 +155,38 @@ random (`family/tests/adapter.js`) and must all end with the same, and one puzzl
 is solved over and over on three of them, each attempt counted once:
 `test-family.js 200 7` tries 200 rounds from the seed 7.
 
-Three drive the page in headless Chrome, with real key presses, mouse clicks
+`test-steps.js` checks three things that a player is told. The first steps, for
+somebody who has never played: each has one answer, begins where the one before
+it ended, and says nothing that is not so on its board, in both languages. How a
+solved game went: from the second at which each digit came in, the longest stop,
+the digits that were left then, and the technique that was the way on; a digit
+put wrong is no step on, and a game whose notes do not lead to its solution tells
+nothing. And the level that suits a player: the middle one of the last seven
+games, one up after three of them without a hint and with a mistake each at the
+most, one down after three with four hints or more.
+
+`test-safe.js` checks what keeps the progress safe, as far as it needs no
+browser: which copies stay as the days go (played every day for a year: the last
+seven days, and one a week for eight weeks before them), each person's by
+themselves; a file of the page's asked for once more when nothing has been heard
+of it for a while, and given up after that, but waited for when it is slow and
+coming; and a text that cannot be read put aside as it is.
+
+`test-looks.js` reads the colours of the three boards, light and dark, out of the
+stylesheet: a board names the same ones in light and in dark, and what is written
+in one colour on another stands out from it (WCAG 2.1's contrast: 4.5 to 1 for
+digits and notes on every ground a cell can have, 7 to 1 for digits on the board
+of high contrast, 3 to 1 for lines, marks and coloured notes).
+
+`test-files.js` checks that the page's files are all there, each with one version
+stamp wherever it is named, and that one that is another than at the last commit
+has another stamp than there; that no script names two things the same in one
+place and no two elements of the page share an id; that the app's icons and the
+picture for links are of the size that is said, and its shortcuts lead to places
+the page knows; that the short address leads to the page with a `/` after it too;
+and that the settings offer a choice for all that is kept as one.
+
+The others drive the page in headless Chrome, with real key presses, mouse clicks
 and touches:
 
     python3 resources/tests/serve.py 8867
@@ -160,12 +197,15 @@ and touches:
     python3 sudoku/tests/test-ui.py      # about two minutes
     python3 sudoku/tests/test-ui-more.py # about two minutes
     python3 sudoku/tests/test-ui-play.py # a few minutes
+    python3 sudoku/tests/test-ui-app.py  # about two minutes
+    python3 sudoku/tests/test-ui-safe.py # about two minutes
+    python3 sudoku/tests/test-visitor.py # about a minute
 
 Check the ports first (`lsof -nP -iTCP:<port> -sTCP:LISTEN`): other sessions
-use ports too. `SU_HTTP_PORT` and `SU_CDP_PORT` choose others. Each of the three
-is made of parts, all of them run or those named after the command. What the
-page keeps is kept by the port, so parts can run side by side when each has a
-server port of its own.
+use ports too. `SU_HTTP_PORT` and `SU_CDP_PORT` choose others. Each of them, but
+for the last, is made of parts, all of them run or those named after the command.
+What the page keeps is kept by the port, so parts can run side by side when each
+has a server port of its own.
 
 `test-ui.py` has seven parts (`game lessons create picture settings layout
 persistence`; `SU_SHOTS=<dir>` saves screenshots). It starts a level from the
@@ -202,7 +242,7 @@ card stays on the screen. Last, a game left half done is on the board again
 after a reload, its digit and its undo kept, and is offered on the home page
 when the page is opened anew.
 
-`test-ui-more.py` has eleven parts, each in a tab of its own:
+`test-ui-more.py` has twelve parts, each in a tab of its own:
 
   * board: the board a grid of nine rows to a screen reader, with one cell
     the Tab key comes to and the keyboard going with the arrows; several
@@ -253,11 +293,15 @@ when the page is opened anew.
     index and the digit reader, one version of each); the page coming up
     from the copy at both its addresses; a level whose puzzles are not kept
     giving a puzzle made on the device, and saying why; the whole library
-    kept from Settings › Offline, and a level's next puzzle then coming from
-    it; and a server that takes the request and never answers giving the
+    kept from Settings › This device, and a level's next puzzle then coming
+    from it; and a server that takes the request and never answers giving the
     page from its copy in about six seconds. What that address keeps is
     cleared first and last; the part is skipped, failing, when the port is
     taken.
+  * versions: the site has a newer version while a page is kept or open: the
+    page and its files stay of one version, whichever of them comes first or not
+    at all; the copy that is whole stays until the next one is; and a page that
+    has been open for long says that there is a newer one.
   * layout: all of that at the seven sizes above, with a store of games in
     progress and a history: nothing sideways, the calendar's days and arrows
     36 px or more, a column's words within the screen at either end, and the
@@ -336,8 +380,71 @@ when the page is opened anew.
     of a window without the browser's bars, and no text is made larger on a
     phone on its side.
 
-`driver.py` is what the last two share: the browser driven over its debugging
-port, real keys, a real mouse and a real finger, and the waiting.
+`test-ui-app.py` has fourteen, on the page as somebody meets it:
+
+  * visit: the first visit: a welcome with the rule, the level to begin with, and
+    nothing that has the keyboard; not for somebody who has played.
+  * steps: the first steps by the mouse and the keys: a wrong answer told why, a
+    right one leading on, each shown when asked for, and a page loaded again at
+    the step it was at.
+  * touch: the same with a finger at five sizes of a phone and a tablet: the
+    board, the words, the keys and the buttons in the window at every step.
+  * home: the day's three puzzles, each at a press and with how far it has come;
+    the week behind them; and the level that suits.
+  * mine: puzzles typed in, pasted and opened from a link, kept with how far each
+    has come, given a name, shared, taken away and brought back.
+  * settings: their sections gone to by name, held there when something over them
+    is filled in or drawn anew, and marked as they are read; the theme, choices
+    by the arrow keys, and the facts for a report of a fault.
+  * looks: the three boards and the large digits, and a device that asks for
+    contrast or puts its own colours in.
+  * idle: a game nobody touches, paused by itself, and its time given back when
+    somebody was there.
+  * back: how a solved game went: its longest stop, drawn and told, and the
+    lesson of the technique that was the way on.
+  * library: which puzzles are shown (all, not solved, begun, solved), page after
+    page, and by the keys.
+  * places: each address of a place in the page, as the app's shortcuts open them;
+    the page's Back: pressed twice at once, pressed with something else at once,
+    and in a browser that goes nowhere; and the short address with a `/` after it.
+  * help: its sections, its search, its pictures and each of its buttons; that it
+    opens at what one is doing; and on a phone, in Swedish.
+  * print: one, two, four and six puzzles a page on A4 and on Letter, on as many
+    sheets as that makes; a game as it stands; and the solutions on pages of
+    their own.
+  * keys: from the home page into a game, through it and back by the keys alone,
+    with the place that has them always to be seen.
+
+`test-ui-safe.py` has seven, on what the page does when something round it fails:
+
+  * unkept: a browser that keeps nothing, or is full in the middle of a game: said
+    once, with a file to save to, and the game goes on.
+  * damaged: what was kept has been cut short: put aside as it was, and the latest
+    copy offered, or a file.
+  * copies: the copies of earlier days, made, listed and gone back to; a browser
+    that cannot keep them; and nothing in the settings that moves when the last
+    lines come.
+  * left: the page left for another while it makes a copy, which in Safari would
+    keep the next one waiting for its own; and gone back to.
+  * undone: a game put away, the statistics reset or everything forgotten, and
+    brought back from the message that says so or by Ctrl+Z.
+  * missing: each of the page's own scripts missing in turn, told in words with a
+    button that tries again; and a start that fails on what is kept: the page can
+    be opened without it, also in a browser with no room to put it aside, and has it
+    back when the start fails without it too.
+  * fetched: puzzles, the library's list and the digit reader that do not come,
+    come empty or fall silent.
+
+`test-visitor.py` is somebody who presses, drags, holds and types whatever there
+is to press, by a seed: `test-visitor.py 11 12` makes the visits of those two,
+and `SU_STEPS=600` a longer one. After each step nothing may have failed, the
+page may show none of a program's own words, and no clue may have changed; now
+and then the browser's entry, which Back goes by, must be of what is shown; at the
+end every move is taken back to the board it began with, and a page loaded again
+is where it was.
+
+`driver.py` is what all of them but `test-ui.py` share: the browser driven over
+its debugging port, real keys, a real mouse and a real finger, and the waiting.
 
 One suite runs them in Safari's engine, which is also that of the browsers on an
 iPhone and an iPad:
@@ -349,8 +456,9 @@ It needs macOS with Xcode's command line tools, and no server and no browser:
 `webkit-page.swift`, built when it starts, holds a page in a window that is on
 no screen and does what `driver.py` asks. The mouse and the keys are events of
 that window, a finger's presses events made in the page. It runs the parts of
-`test-ui-more.py` and `test-ui-play.py`, but for `offline` (such a page has no
-service worker), and two of its own: `solver`, the solution path of a puzzle of
+`test-ui-more.py`, `test-ui-play.py`, `test-ui-app.py` and `test-ui-safe.py`, but
+for those that need what such a page has not (a service worker, paper, answers
+broken on their way), and two of its own: `solver`, the solution path of a puzzle of
 each level, step for step what it is in Node, and `picture`, a phone's frame and
 a printed puzzle read cell for cell. `SU_AT_ONCE=<n>` says how many parts run
 side by side (4), `SU_SHOTS=<dir>` keeps a picture of each part's end.

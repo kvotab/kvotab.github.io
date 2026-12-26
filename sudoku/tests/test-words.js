@@ -41,10 +41,10 @@ const page = fs.readFileSync(path.join(ROOT, 'sudoku.html'), 'utf8');
 const script = fs.readFileSync(file('js/sudoku.js'), 'utf8');
 const asked = new Set();
 for (const m of script.matchAll(/\bt\('(\w+)'(?!\s*\+)/g)) asked.add(m[1]);
-for (const m of page.matchAll(/data-t(?:-label)?="(\w+)"/g)) asked.add(m[1]);
+for (const m of page.matchAll(/data-t(?:-label|-aria)?="(\w+)"/g)) asked.add(m[1]);
 none(`every word the page asks for is there (${asked.size} by name)`, [...asked].filter((k) => !(k in WORDS.en)));
-// built out of two parts: the levels, the colours, and the forms for one mistake
-const built = /^(?:lv[1-7]|lvd[1-7]|c[1-6]|wrong(?:Title|Text|Take)One)$/;
+// built out of two parts: the levels, the colours, the forms for one mistake, and why a level suits
+const built = /^(?:lv[1-7]|lv[dt][1-7]|c[1-6]|wrong(?:Title|Text|Take)One|suits_(?:first|same|up))$/;
 const both = script + page;
 none('every word there is, is asked for', en.filter((k) => !built.test(k) && !new RegExp(`['"]${k}['"]`).test(both)));
 const spare = [];
@@ -57,8 +57,25 @@ none('what stands in the page before the script runs is the English word', spare
 section('the Help');
 check('as many sections in both languages', HELP.en.length === HELP.sv.length);
 none('...with as many paragraphs', HELP.en.map((s, k) => (s[1].length === HELP.sv[k][1].length ? '' : s[0])).filter(Boolean));
-const paras = [...HELP.en, ...HELP.sv].flatMap((s) => s[1]);
+// every text of a part of it: a paragraph, a button's, a picture's, a table's over it and in it
+const texts = (part) => (typeof part === 'string' ? [part] : [].concat(part.text, ...(part.keys || [])));
+const paras = [...HELP.en, ...HELP.sv].flatMap((s) => s[1].flatMap(texts));
 none('only <kbd> is markup in it', paras.filter((p) => /<(?!\/?kbd>)/.test(p) || (p.match(/<kbd>/g) || []).length !== (p.match(/<\/kbd>/g) || []).length));
+none('...and none of its texts is empty', paras.filter((p) => typeof p !== 'string' || !p.trim()).map(String));
+none('...with the same parts at the same places', HELP.en.filter((s, k) => {
+  const shape = (x) => JSON.stringify([x[2], x[1].map((p) => (typeof p === 'string' ? '' : [p.go, p.figure, p.keys && p.keys.length, Array.isArray(p.text) && p.text.length]))]);
+  return shape(s) !== shape(HELP.sv[k]);
+}).map((s) => s[0]));
+none('...each section with a name of its own', HELP.en.map((s) => s[2]).filter((id, k, all) => !/^[a-z]+$/.test(id) || all.indexOf(id) !== k));
+const heads = new Set([...page.matchAll(/data-go="(\w+)"/g)].map((m) => m[1]));
+none('...and its buttons lead somewhere', HELP.en.flatMap((s) => s[1]).filter((p) => p.go && !(/^settings:/.test(p.go) ? heads.has(p.go.slice(9)) : /^(?:first|library|daily|train|import|mine|stats)$/.test(p.go))).map((p) => p.go));
+// nothing in it tells how the page was before
+none('...and it tells of the page as it is', paras.filter((p) => /\b(?:used to|no longer|was changed|new in|numera|brukade|nytt i)\b/i.test(p)));
+// what it says is under Settings is there, by the names the settings have
+for (const lang of ['en', 'sv']) {
+  const W = WORDS[lang], named = new Set([W.secLooks, W.secPlay, W.setFamily, W.secDevice, W.setData, W.secAbout]);
+  none(`...and the sections of the settings by their own names (${lang})`, HELP[lang].flatMap((s) => s[1].flatMap(texts)).flatMap((p) => [...p.matchAll(new RegExp(`${W.settings} › ([A-ZÅÄÖ][a-zåäö]*(?: den| här| enheten| device)*)`, 'g'))].map((m) => m[1])).filter((name) => !named.has(name)));
+}
 
 section('the names in the words of a hint');
 const names = (text) => X.refs(text).filter((r) => r.cells).map((r) => [r.text, r.cells.join(' ')].join(' = '));

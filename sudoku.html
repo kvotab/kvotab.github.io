@@ -13,8 +13,11 @@
   <meta property="og:title" content="Sudoku — kvot ab">
   <meta property="og:description" content="70,000 puzzles in seven levels, hints that teach, training for X-Wing and beyond, and puzzles from a photo.">
   <meta property="og:url" content="https://kvotab.se/sudoku.html">
-  <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
-  <meta name="twitter:card" content="summary">
+  <meta property="og:image" content="https://kvotab.se/sudoku/images/sudoku-share.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Sudoku: a board with an X-Wing on it as a hint draws it, the four corners ringed and the digits it removes struck out.">
+  <meta name="twitter:card" content="summary_large_image">
   <script>
     // Set the theme before first paint so dark-mode visitors get no white flash.
     (function () {
@@ -32,11 +35,88 @@
       if (l !== 'en' && l !== 'sv') l = /^sv\b/i.test(navigator.language || '') ? 'sv' : 'en';
       document.documentElement.lang = l;
     })();
+    // Whether the page has come up. When a part of it is missing (the connection broke, or the server gave an
+    // empty file), or the start itself fails, it is said in words, with a way on: the page would else stand there
+    // dead. The link to the family's devices is asked for last and can be done without: missing, it is told on the
+    // home page (SU.init), and the errors that come of it before the page is up are not the player's.
+    var SU_START = (function () {
+      var lost = [], up = false, alone = false;
+      var FAMILY = /\/family\/|\/sudoku-family\.js/;
+      window.addEventListener('error', function (e) {
+        var t = e.target, from = t && t !== window && t.tagName ? t.src || t.href || '' : '';
+        if (from && (t.tagName === 'SCRIPT' || t.tagName === 'LINK')) { lost.push(from); if (FAMILY.test(from)) alone = true; }
+        if (!up && FAMILY.test(from || e.filename || '')) { alone = true; e.stopImmediatePropagation(); }
+      }, true);
+      function $(id) { return document.getElementById(id); }
+      var KEPT = 'sudoku.v1', ASIDE = 'sudoku.v1.damaged';
+      function kept() { try { return localStorage.getItem(KEPT) || ''; } catch (e) { return ''; } }
+      // What is kept, moved from one name to the other: the browser may have no room for it twice.
+      function move(from, to) {
+        var text = '';
+        try {
+          text = localStorage.getItem(from) || '';
+          if (!text) return;
+          localStorage.removeItem(from);
+          localStorage.setItem(to, text);
+        } catch (e) { try { if (text) localStorage.setItem(from, text); } catch (err) { /* nothing is kept here */ } }
+      }
+      // `why`: 'parts' (something the page is made of is missing) or 'crash' (all of it is there, and the start failed).
+      function down(why, error) {
+        var sv = document.documentElement.lang === 'sv', crash = why === 'crash', without = crash && !!kept();
+        // (put aside, and the start fails without it, too: that was not why, and it is put back)
+        if (crash && !without) move(ASIDE, KEPT);
+        if (error) console.error('Sudoku could not start:', error);
+        $('su-down').hidden = false;
+        $('su-down-title').textContent = sv ? 'Sudoku kunde inte starta' : 'Sudoku could not start';
+        $('su-down-text').textContent = crash
+          ? (sv ? 'Något gick fel när sidan öppnades. Försök igen.' : 'Something went wrong as the page opened. Try again.')
+            + (!without ? '' : sv ? ' Hjälper det inte kan du börja utan det som är sparat här: det läggs åt sidan och går att spara till en fil under Inställningar › Data.'
+              : ' If that does not help you can begin without what is kept here: it is put aside, and can be saved to a file under Settings › Data.')
+          : (sv ? 'En del av sidan kom inte fram. Kontrollera anslutningen och försök igen. Det du har gjort är kvar.'
+            : 'A part of the page did not arrive. Check the connection and try again. What you have done is still there.');
+        $('su-down-old').textContent = sv ? 'Sidan behöver Safari 16.2, Chrome 111, Firefox 113 eller senare.' : 'The page needs Safari 16.2, Chrome 111, Firefox 113 or later.';
+        $('su-down-again').textContent = sv ? 'Försök igen' : 'Try again';
+        $('su-down-aside').textContent = sv ? 'Börja utan det som är sparat' : 'Begin without what is kept';
+        $('su-down-aside').hidden = !without;
+        $('su-down-again').onclick = again;
+        $('su-down-aside').onclick = function () {
+          move(KEPT, ASIDE);
+          history.replaceState(null, '', location.pathname);
+          location.reload();
+        };
+        $('su-down-again').focus();
+      }
+      // All that the page is made of is fetched anew, past the browser's own copies (one of them may be what is empty),
+      // for twelve seconds at the most; then the page is loaded again.
+      function again() {
+        var parts = document.querySelectorAll('script[src], link[rel="stylesheet"]'), all = [];
+        $('su-down-again').disabled = true;
+        for (var i = 0; i < parts.length; i++) {
+          var u = parts[i].src || parts[i].href;
+          if (u.indexOf(location.origin) === 0) all.push(fetch(u, { cache: 'reload' }).then(function (r) { return r.blob(); }).catch(function () { return null; }));
+        }
+        Promise.race([Promise.all(all), new Promise(function (r) { setTimeout(r, 12000); })]).then(function () { location.reload(); });
+      }
+      // Whether a script has given what it is to give. (Asked for by name: one that broke half way leaves a name that
+      // cannot even be asked what it is.)
+      function has(what) { try { return !!what(); } catch (e) { return false; } }
+      // Everything has run by now, or never will. The scripts are told by what they give, the styles by a colour of each.
+      function go() {
+        var root = getComputedStyle(document.documentElement), mine = getComputedStyle(document.body);
+        try { KVOT.renderHeader('Sudoku'); KVOT.renderNav('sudoku.html'); KVOT.renderFooter(); KVOT.initMap('kvotmap'); } catch (e) { console.error('Sudoku: the site\'s own frame', e); }
+        if (!has(function () { return SU && KVOT && SU_GEN && SU_SCAN && CY_QR; }) || !root.getPropertyValue('--bg-primary') || !mine.getPropertyValue('--su-page')) { down('parts'); return; }
+        alone = alone || !has(function () { return SU_FAMILY && KVOT_FAMILY; });
+        try { SU.init({ alone: alone }); } catch (e) { down('crash', e); return; }
+        up = true;
+        if (!alone) try { SU_FAMILY.init(); } catch (e) { console.error('Sudoku: the family', e); }
+      }
+      return { go: go, down: down, lost: lost };
+    })();
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261223a">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./sudoku/css/sudoku.css?v=20261225">
+  <link rel="stylesheet" href="./sudoku/css/sudoku.css?v=20261227">
   <link rel="stylesheet" href="./family/css/family.css?v=20261225">
   <!-- The page's own mark, in the kvot mark's language (see sudoku-icon.svg):
        a box of the grid with its centre cell raised. The 32 px PNG comes
@@ -48,8 +128,21 @@
   <link rel="icon" href="./resources/images/sudoku-icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./resources/images/sudoku-icon-180.png">
   <meta name="apple-mobile-web-app-title" content="Sudoku">
+  <link rel="manifest" href="./sudoku/sudoku.webmanifest?v=20261227">
+  <!-- the bar's colour, for an app's own window: the page keeps it to the theme and the look -->
+  <meta name="theme-color" content="#ffffff">
 </head>
 <body class="su-body">
+<!-- Said when the page could not start (SU_START, above). Its looks are its own: the styles may be what is missing. -->
+<div id="su-down" role="alert" hidden style="position:fixed; inset:0; z-index:100; overflow:auto; background:#f4f6f8; color:#161b22; font:16px/1.5 system-ui,sans-serif">
+  <div style="box-sizing:border-box; max-width:480px; margin:12vh auto 0; padding:24px">
+    <h1 id="su-down-title" style="margin:0 0 8px; font-size:22px"></h1>
+    <p id="su-down-text" style="margin:0 0 18px"></p>
+    <button type="button" id="su-down-again" style="min-height:44px; margin:0 8px 8px 0; padding:0 18px; border:0; border-radius:10px; background:#a8473a; color:#fff; font:inherit; cursor:pointer"></button>
+    <button type="button" id="su-down-aside" hidden style="min-height:44px; margin:0 0 8px; padding:0 18px; border:1px solid #8995a2; border-radius:10px; background:#fff; color:#161b22; font:inherit; cursor:pointer"></button>
+    <p id="su-down-old" style="margin:14px 0 0; color:#5b6571; font-size:14px"></p>
+  </div>
+</div>
 <header></header>
 <div class="content su-content">
 <main class="su" id="su" data-view="home">
@@ -60,7 +153,7 @@
   <div class="su-bar" id="su-bar">
     <a class="su-homelink" href="./index.html"><img src="./resources/images/kvot-logotype.svg" alt="kvot ab: the home page" width="24" height="24"></a>
     <button type="button" class="su-iconbtn su-back" id="su-back" data-icon="back" data-t-label="back" aria-label="Back" title="Back"></button>
-    <h1 class="su-title" id="su-title">Sudoku</h1>
+    <h1 class="su-title" id="su-title" tabindex="-1">Sudoku</h1>
     <div class="su-bar-game" id="su-bar-game">
       <span class="su-chip" id="su-level-chip"></span>
       <button type="button" class="su-timer" id="su-timer" data-t-label="pause" aria-label="Pause" title="Pause"><span id="su-time">0:00</span><span class="su-timer-icon" data-icon="pause"></span></button>
@@ -79,13 +172,37 @@
     <!-- Home: carry on, start a new game, and the rest. -->
     <section class="su-view su-home" id="su-home" aria-labelledby="su-title">
       <div class="su-home-inner">
-        <div class="su-continue-wrap" id="su-continue" hidden></div>
+        <div class="su-news" id="su-news" role="region" data-t-aria="news" aria-label="Worth knowing" hidden></div>
+        <!-- For somebody who has done nothing here yet: the rule, and the way to the first steps. -->
+        <section class="su-welcome" id="su-welcome" aria-labelledby="su-welcome-title" hidden>
+          <div class="su-welcome-board" id="su-welcome-board" aria-hidden="true"></div>
+          <div class="su-welcome-text">
+            <h2 id="su-welcome-title" data-t="welcomeTitle">Welcome</h2>
+            <p data-t="welcomeText">Fill the grid so that every row, every column and every box has the digits 1 to 9, once each. If you have never played, the first steps show how, one at a time.</p>
+            <div class="su-row">
+              <button type="button" class="su-btn su-btn-go" id="su-welcome-steps" data-t="firstSteps">First steps</button>
+              <button type="button" class="su-btn su-btn-quiet" id="su-welcome-know" data-t="welcomeKnow">I know how to play</button>
+            </div>
+          </div>
+        </section>
+        <!-- What is under way: the game last played, and the day's three puzzles with the week behind them. -->
+        <div class="su-home-now">
+          <div class="su-continue-wrap" id="su-continue" hidden></div>
+          <section class="su-today" aria-labelledby="su-today-name">
+            <button type="button" class="su-today-head" id="su-tile-daily">
+              <span class="su-tile-icon" data-icon="calendar"></span>
+              <span class="su-tile-text"><b id="su-today-name" data-t="daily">Daily puzzles</b><small id="su-daily-sub"></small></span>
+              <span class="su-today-week" id="su-today-week"></span>
+            </button>
+            <div class="su-today-three" id="su-today-three"></div>
+          </section>
+        </div>
         <h2 class="su-h2" data-t="newGame">New game</h2>
         <div class="su-levels" id="su-levels"></div>
         <div class="su-tiles">
-          <button type="button" class="su-tile" id="su-tile-daily"><span class="su-tile-icon" data-icon="calendar"></span><span class="su-tile-text"><b data-t="daily">Daily puzzles</b><small id="su-daily-sub"></small></span></button>
           <button type="button" class="su-tile" id="su-tile-library"><span class="su-tile-icon" data-icon="grid"></span><span class="su-tile-text"><b data-t="library">Library</b><small data-t="librarySub">70,000 puzzles in seven levels</small></span></button>
           <button type="button" class="su-tile" id="su-tile-train"><span class="su-tile-icon" data-icon="cap"></span><span class="su-tile-text"><b data-t="training">Techniques</b><small data-t="trainingSub">Lessons and practice, X-Wing and beyond</small></span></button>
+          <button type="button" class="su-tile" id="su-tile-mine"><span class="su-tile-icon" data-icon="folder"></span><span class="su-tile-text"><b data-t="mine">My puzzles</b><small id="su-mine-sub"></small></span></button>
           <button type="button" class="su-tile" id="su-tile-import"><span class="su-tile-icon" data-icon="camera"></span><span class="su-tile-text"><b data-t="import">From a photo</b><small data-t="importSub">Camera, picture or text</small></span></button>
           <button type="button" class="su-tile" id="su-tile-create"><span class="su-tile-icon" data-icon="edit"></span><span class="su-tile-text"><b data-t="create">Enter a puzzle</b><small data-t="createSub">Type it in, check it, solve it</small></span></button>
           <button type="button" class="su-tile" id="su-tile-stats"><span class="su-tile-icon" data-icon="chart"></span><span class="su-tile-text"><b data-t="stats">Statistics</b><small id="su-stats-sub"></small></span></button>
@@ -106,7 +223,11 @@
         <div class="su-boardwrap" id="su-boardwrap">
           <div class="su-boardhost" id="su-board"></div>
           <div class="su-paused" id="su-paused" hidden>
-            <button type="button" class="su-btn su-btn-go" id="su-resume" data-t="resume">Resume</button>
+            <div class="su-paused-in">
+              <p id="su-idled" data-t="idled" hidden>Nothing has been touched for ten minutes, and they are not counted.</p>
+              <button type="button" class="su-btn su-btn-go" id="su-resume" data-t="resume">Resume</button>
+              <button type="button" class="su-btn" id="su-idled-count" data-t="idledCount" hidden>Resume and count them</button>
+            </div>
           </div>
         </div>
         <div class="su-panel" id="su-panel">
@@ -143,8 +264,8 @@
           <div class="su-keys" id="su-keys">
             <div class="su-pad" id="su-pad" role="group" aria-label="Digits"></div>
             <div class="su-colours" id="su-colours" hidden>
-              <div class="su-paint" id="su-paint" role="radiogroup" data-t-label="paintWhat" aria-label="What to colour"></div>
-              <div class="su-swatches" id="su-swatches" role="group" data-t-label="colour" aria-label="Colour"></div>
+              <div class="su-paint" id="su-paint" role="radiogroup" data-t-aria="paintWhat" aria-label="What to colour"></div>
+              <div class="su-swatches" id="su-swatches" role="group" data-t-aria="colour" aria-label="Colour"></div>
             </div>
           </div>
           <div class="su-panel-foot" id="su-panel-foot">
@@ -191,7 +312,9 @@
     <!-- The library: every level's puzzles by number. -->
     <section class="su-view su-library" id="su-library" hidden>
       <div class="su-page">
-        <div class="su-seg su-seg-levels" role="tablist" id="su-lib-levels"></div>
+        <div class="su-seg su-seg-levels" role="tablist" id="su-lib-levels" data-t-aria="level" aria-label="Level"></div>
+        <p class="su-lib-about" id="su-lib-about"></p>
+        <div class="su-seg su-lib-show" role="radiogroup" id="su-lib-show" data-t-aria="showWhich" aria-label="Which puzzles"></div>
         <div class="su-lib-bar">
           <span class="su-lib-count" id="su-lib-count"></span>
           <div class="su-lib-actions">
@@ -200,7 +323,8 @@
             <button type="button" class="su-btn" id="su-lib-print" data-icon="print"><span data-t="print">Print</span></button>
           </div>
         </div>
-        <div class="su-lib-grid" id="su-lib-grid" role="list"></div>
+        <div class="su-lib-grid" id="su-lib-grid" role="group" data-rove data-t-aria="library" aria-label="Library"></div>
+        <p class="su-lib-none" id="su-lib-none" hidden></p>
         <div class="su-pager">
           <button type="button" class="su-iconbtn" id="su-lib-prev" data-icon="left" data-t-label="previous" aria-label="Previous" title="Previous"></button>
           <span class="su-pager-info" id="su-lib-pageinfo"></span>
@@ -224,10 +348,53 @@
       </div>
     </section>
 
+    <!-- The puzzles somebody has brought in: read off a picture, typed in, pasted, opened from a link. -->
+    <section class="su-view su-mine" id="su-mine" hidden>
+      <div class="su-page">
+        <p class="su-lead" id="su-mine-lead"></p>
+        <div class="su-mine-list" id="su-mine-list"></div>
+        <div class="su-row su-mine-add">
+          <button type="button" class="su-btn" id="su-mine-import" data-icon="camera"><span data-t="import">From a photo</span></button>
+          <button type="button" class="su-btn" id="su-mine-create" data-icon="edit"><span data-t="create">Enter a puzzle</span></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- The first steps: how sudoku is played, on a board that the player fills in (SU_STEPS). -->
+    <section class="su-view su-lesson su-first" id="su-first" hidden>
+      <div class="su-lesson-grid">
+        <div class="su-lesson-board">
+          <div class="su-boardhost" id="su-first-boardhost"></div>
+        </div>
+        <div class="su-lesson-side" id="su-first-side">
+          <div class="su-first-words" id="su-first-words" aria-live="polite">
+            <p class="su-first-count" id="su-first-count"></p>
+            <h2 id="su-first-head"></h2>
+            <p id="su-first-text"></p>
+          </div>
+          <p class="su-practice-say" id="su-first-say" aria-live="polite"></p>
+          <div class="su-first-foot" id="su-first-foot">
+            <div class="su-pad su-pad-row" id="su-first-pad" role="group" aria-label="Digits"></div>
+            <div class="su-first-acts" id="su-first-acts">
+              <button type="button" class="su-btn su-btn-quiet" id="su-first-prev" data-t="previous">Previous</button>
+              <button type="button" class="su-btn" id="su-first-show" data-t="showMe">Show me</button>
+              <button type="button" class="su-btn" id="su-first-hint" data-icon="bulb"><span data-t="hint">Hint</span></button>
+              <button type="button" class="su-btn su-btn-go" id="su-first-next" data-t="next">Next</button>
+            </div>
+            <div class="su-row" id="su-first-end" hidden>
+              <button type="button" class="su-btn su-btn-go" id="su-first-play" data-t="firstPlay">Play your first puzzle</button>
+              <button type="button" class="su-btn" id="su-first-train" data-t="firstTrain">See the techniques</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- The techniques: lessons by level. -->
     <section class="su-view su-train" id="su-train" hidden>
       <div class="su-page">
         <p class="su-lead" data-t="trainLead">Each lesson shows a technique on a real position. Then practise it: positions where it is the next step, or whole puzzles that need it.</p>
+        <button type="button" class="su-btn su-train-first" id="su-train-first" data-icon="cap"><span data-t="firstNew">New to sudoku? The first steps</span></button>
         <div class="su-lessons" id="su-lessons"></div>
       </div>
     </section>
@@ -301,6 +468,7 @@
             <div class="su-review-verdict">
               <p class="su-review-say" id="su-review-say" aria-live="polite"></p>
               <button type="button" class="su-btn su-btn-go" id="su-review-play" data-t="play">Play</button>
+              <button type="button" class="su-btn su-btn-go" id="su-review-retry" data-t="tryAgain" hidden>Try again</button>
             </div>
             <div class="su-row su-review-acts">
               <button type="button" class="su-btn su-btn-quiet" id="su-review-corners" data-t="adjustCorners">Adjust the corners</button>
@@ -371,7 +539,7 @@
              the same games in words. -->
         <section class="su-times" aria-labelledby="su-times-title">
           <h2 class="su-h2" id="su-times-title" data-t="timesTitle">Your times</h2>
-          <div class="su-seg su-seg-levels" role="tablist" id="su-times-levels" hidden></div>
+          <div class="su-seg su-seg-levels" role="tablist" id="su-times-levels" data-t-aria="chartLevels" aria-label="Level of the chart" hidden></div>
           <p class="su-times-lead" id="su-times-lead"></p>
           <div class="su-chart" id="su-chart" tabindex="0" role="group" hidden>
             <div class="su-chart-svg" id="su-chart-svg"></div>
@@ -419,20 +587,39 @@
   <button type="button" role="menuitem" class="su-menu-item" data-act="settings" data-icon="settings"><span data-t="settings">Settings</span></button>
 </div>
 
-<dialog class="su-dialog su-dialog-long" id="su-settings" aria-labelledby="su-settings-title">
+<!-- The settings, in sections one below the other, with the sections' names
+     beside them (above them on a phone). The Help is built the same way. -->
+<dialog class="su-dialog su-dialog-long su-dialog-wide su-dialog-split" id="su-settings" aria-labelledby="su-settings-title">
   <div class="su-dialog-head">
     <h2 id="su-settings-title" data-t="settings">Settings</h2>
     <button type="button" class="su-iconbtn" data-close data-icon="close" data-t-label="close" aria-label="Close" title="Close"></button>
   </div>
-  <div class="su-dialog-body" id="su-settings-body"></div>
+  <div class="su-split">
+    <nav class="su-split-nav" id="su-settings-nav" aria-labelledby="su-settings-title">
+      <button type="button" data-go="looks" data-t="secLooks">Looks</button>
+      <button type="button" data-go="play" data-t="secPlay">Play</button>
+      <button type="button" data-go="family" data-t="setFamily" data-family-if hidden>Family</button>
+      <button type="button" data-go="device" data-t="secDevice">This device</button>
+      <button type="button" data-go="data" data-t="setData">Data</button>
+      <button type="button" data-go="about" data-t="secAbout">About</button>
+    </nav>
+    <div class="su-dialog-body" id="su-settings-body"></div>
+  </div>
 </dialog>
 
-<dialog class="su-dialog su-dialog-long su-dialog-wide" id="su-help" aria-labelledby="su-help-title">
+<dialog class="su-dialog su-dialog-long su-dialog-wide su-dialog-split" id="su-help" aria-labelledby="su-help-title">
   <div class="su-dialog-head">
-    <h2 id="su-help-title" data-t="help">Help</h2>
+    <h2 id="su-help-title" data-t="help" tabindex="-1" autofocus>Help</h2>
+    <input type="search" class="su-find" id="su-help-find" data-t-aria="helpFind" aria-label="Search the Help" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
     <button type="button" class="su-iconbtn" data-close data-icon="close" data-t-label="close" aria-label="Close" title="Close"></button>
   </div>
-  <div class="su-dialog-body su-help-body" id="su-help-body"></div>
+  <div class="su-split">
+    <nav class="su-split-nav" id="su-help-nav" aria-labelledby="su-help-title"></nav>
+    <div class="su-dialog-body su-help-body" id="su-help-body">
+      <div id="su-help-parts"></div>
+      <p class="su-help-none" id="su-help-none" hidden></p>
+    </div>
+  </div>
 </dialog>
 
 <dialog class="su-dialog" id="su-solved" aria-labelledby="su-solved-title">
@@ -442,6 +629,12 @@
   <dl class="su-solved-stats" id="su-solved-stats"></dl>
   <p class="su-solved-best" id="su-solved-best" hidden></p>
   <p class="su-solved-best" id="su-solved-beat" hidden></p>
+  <!-- How the digits came in as the time went, and the longest stop (SU_PACE). -->
+  <section class="su-lookback" id="su-lookback" aria-labelledby="su-lookback-title" hidden>
+    <h3 id="su-lookback-title" data-t="lookBack">How it went</h3>
+    <div class="su-lookback-chart" id="su-lookback-chart" aria-hidden="true"></div>
+    <p><span id="su-lookback-text"></span> <button type="button" class="su-link" id="su-lookback-lesson" data-t="hintLesson" hidden>Lesson</button></p>
+  </section>
   <div class="su-solved-share">
     <button type="button" class="su-btn su-btn-quiet" id="su-solved-share" data-icon="share"><span data-t="shareResult">Share the result</span></button>
   </div>
@@ -478,6 +671,7 @@
   <h2 id="su-ask-title"></h2>
   <p id="su-ask-text"></p>
   <textarea id="su-ask-input" rows="4" spellcheck="false" hidden></textarea>
+  <input type="text" id="su-ask-line" maxlength="60" autocomplete="off" spellcheck="false" enterkeyhint="done" hidden>
   <div class="su-dialog-foot" id="su-ask-foot"></div>
 </dialog>
 
@@ -489,7 +683,9 @@
   <div class="su-dialog-body" id="su-print-body"></div>
 </dialog>
 
-<div class="su-toast" id="su-toast" role="status" aria-live="polite" hidden></div>
+<div class="su-toast" id="su-toast" hidden></div>
+<!-- What a message says, for a screen reader: a region that is there before the words are. -->
+<div class="su-say" id="su-say" role="status" aria-live="polite"></div>
 <div class="su-drop" id="su-drop" hidden><span data-t="dropHere">Drop the picture to read the puzzle</span></div>
 <div class="su-printout" id="su-printout" aria-hidden="true"></div>
 <input type="file" id="su-progress-file" accept=".json,application/json" hidden>
@@ -497,7 +693,7 @@
 <div id="kvotmap"></div>
 
 <footer></footer>
-<noscript><p class="su-noscript">Sudoku needs JavaScript.</p></noscript>
+<noscript><p class="su-noscript">Sudoku needs JavaScript. <span lang="sv">Sudoku behöver JavaScript.</span></p></noscript>
 <script src="./resources/js/kvot-errors.js?v=20260921"></script>
 <script src="./resources/js/kvot-safe.js?v=20260911"></script>
 <script src="./resources/js/kvot-actions.js?v=20260902"></script>
@@ -508,27 +704,26 @@
 <script src="./sudoku/js/sudoku-gen.js?v=20261129"></script>
 <script src="./sudoku/js/sudoku-text.js?v=20261223"></script>
 <script src="./sudoku/js/sudoku-lessons.js?v=20261129"></script>
-<script src="./sudoku/js/sudoku-words.js?v=20261225"></script>
-<script src="./sudoku/js/sudoku-board.js?v=20261223"></script>
+<script src="./sudoku/js/sudoku-steps.js?v=20261227"></script>
+<script src="./sudoku/js/sudoku-pace.js?v=20261227"></script>
+<script src="./sudoku/js/sudoku-words.js?v=20261227"></script>
+<script src="./sudoku/js/sudoku-board.js?v=20261227"></script>
 <script src="./sudoku/js/sudoku-scan.js?v=20261223"></script>
-<script src="./sudoku/js/sudoku-record.js?v=20261225"></script>
+<script src="./sudoku/js/sudoku-record.js?v=20261227"></script>
+<script src="./sudoku/js/sudoku-safe.js?v=20261227"></script>
+<script src="./sudoku/js/sudoku-offline.js?v=20261227"></script>
 <script src="./sudoku/js/sudoku-moves.js?v=20261223"></script>
 <script src="./sudoku/js/sudoku-picks.js?v=20261223"></script>
 <script src="./cyklar/js/cyklar-qr.js?v=20261208"></script>
-<script src="./sudoku/js/sudoku.js?v=20261226"></script>
+<script src="./sudoku/js/sudoku.js?v=20261227"></script>
 <script src="./family/js/family-merge.js?v=20261225"></script>
 <script src="./family/js/family-lock.js?v=20261225"></script>
 <script src="./family/js/family-sync.js?v=20261225"></script>
 <script src="./family/js/family-words.js?v=20261225"></script>
 <script src="./family/js/family.js?v=20261225"></script>
-<script src="./sudoku/js/sudoku-family.js?v=20261225"></script>
+<script src="./sudoku/js/sudoku-family.js?v=20261227"></script>
 <script>
-  KVOT.renderHeader('Sudoku');
-  KVOT.renderNav('sudoku.html');
-  KVOT.renderFooter();
-  KVOT.initMap('kvotmap');
-  SU.init();
-  SU_FAMILY.init();
+  SU_START.go();
 </script>
 </body>
 </html>

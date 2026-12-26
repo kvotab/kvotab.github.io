@@ -1614,7 +1614,7 @@ async def part_dialogs(page):
         await page.ev(f'(document.querySelector({json.dumps(sel)}).focus(), true)')
         await key(page, 'Enter')
         await frames(page)
-        return await page.ev(f"[document.activeElement === document.querySelector({json.dumps(sel)}), document.activeElement.getAttribute('aria-selected')]")
+        return await page.ev(f"[document.activeElement === document.querySelector({json.dumps(sel)}), document.activeElement.getAttribute('aria-selected') || document.activeElement.getAttribute('aria-checked')]")
     await menu(page, 'print')
     check('printing: the keyboard stays on what is chosen', [await chosen('[data-print="what-lib"]'), await chosen('[data-print="per-6"]')], [[True, 'true'], [True, 'true']])
     await press(page, '#su-print [data-close]')
@@ -1689,7 +1689,7 @@ async def part_layout(page):
     await open_tab(page, store=blank_store(settings={'coords': True}))
     # what no window here shows, but a phone does: its browser's bars are not in vh, and on its side it enlarges wide texts
     css = await page.ev("fetch('sudoku/css/sudoku.css').then((r) => r.text()).then((s) => s.replace(/\\/\\*[^]*?\\*\\//g, ''))")
-    check('the height of the window is taken as it is seen, and never in vh', [re.findall(r'[^\n]*\d[sl]?vh\b[^\n]*', css), '--h: 100dvh' in css], [['  --h: 100vh;'], True])
+    check('the height of the window is taken as it is seen, and never in vh', [re.findall(r'[^\n]*\d[sl]?vh\b[^\n]*', css), '--h: 100dvh' in css], [['.su-body { --h: 100vh; }'], True])
     check('...and the size of texts is the page\'s own on a phone', bool(re.search(r'html \{[^}]*-webkit-text-size-adjust: 100%', css)), True)
     for name, w, h, touch in SIZES:
         go = tap if touch else press

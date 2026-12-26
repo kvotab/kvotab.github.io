@@ -235,7 +235,8 @@ check('a time to beat goes along, in whole seconds', R.linkOf({ kind: 'lib', lev
 check('...and none when there is none', R.linkOf({ kind: 'lib', level: 2, n: 42 }, 0) === '#lib=2-42');
 check('an address read: a library number', same(R.readLink('#lib=2-42'), { kind: 'lib', level: 2, n: 42, beat: 0 }) && same(R.readLink('#lib=7-10000&t=305'), { kind: 'lib', level: 7, n: 10000, beat: 305 }));
 check('...81 cells, zeros or points', same(R.readLink('#p=' + G), { kind: 'p', cells: G, beat: 0 }) && R.readLink('#p=' + G.replace(/\./g, '0') + '&t=9').beat === 9);
-check('...what is neither says nothing', ['', '#', '#lib=8-1', '#lib=0-1', '#lib=2-0', '#lib=2', '#p=123', `#p=${G}5`, '#stats', null, undefined].every((h) => R.readLink(h) === null));
+check('...what is neither says nothing', ['', '#', '#lib=8-1', '#lib=0-1', '#lib=2-0', '#lib=2', '#p=123', `#p=${G}5`, '#nowhere', '#game', '#daily&t=3', '#x#daily', null, undefined].every((h) => R.readLink(h) === null));
+check('...and one of the page\'s places by its name', ['go', 'daily', 'library', 'train', 'first', 'mine', 'import', 'create', 'stats'].every((p) => same(R.readLink('#' + p), { kind: 'place', place: p, beat: 0 })));
 check('every address written is read back the same', [{ kind: 'lib', level: 1, n: 1 }, { kind: 'daily', level: 5, n: 9999 }].every((g) => { const r = R.readLink(R.linkOf(g, 77)); return r.level === g.level && r.n === g.n && r.beat === 77; })
   && R.readLink(R.linkOf({ kind: 'imp', givensText: G }, 5)).cells.replace(/0/g, '.') === G);
 
@@ -279,8 +280,8 @@ const store = {
   settings: Object.assign({}, DEFAULTS, { lang: 'sv', mistakes: 'show', coords: true }),
   current: 'lib:3:42',
   games: {
-    'lib:3:42': { id: 'lib:3:42', kind: 'lib', level: 3, n: 42, date: '', tier: '', tech: '', score: 812.5, title: '', givens: G, values: '534' + G.slice(3), notes: Array(81).fill('0').join(','), colours: '0'.repeat(81), elapsed: 61234, mistakes: 1, hints: 0, checks: 0, revealed: false, done: false, started: 1766400000000, undo: [[[2, 'v', 0, 4]], [[3, 'm', 0, 134217727]]], save: null, at: 1766400060000, marks: '0,'.repeat(80) + 'zik0zj', beat: 305 },
-    'imp:x': { id: 'imp:x', kind: 'imp', level: 4, n: 0, date: '', tier: '', tech: '', score: 0, title: '', givens: G, values: G, notes: Array(81).fill('0').join(','), colours: '1' + '0'.repeat(80), elapsed: 0, mistakes: 0, hints: 0, checks: 0, revealed: false, done: false, started: 1, undo: [[[0, 'k', 0, 1]]], save: { values: G, notes: '0', colours: '', marks: '' }, at: 2, marks: '', beat: 0 },
+    'lib:3:42': { id: 'lib:3:42', kind: 'lib', level: 3, n: 42, date: '', tier: '', tech: '', score: 812.5, title: '', givens: G, values: '534' + G.slice(3), notes: Array(81).fill('0').join(','), colours: '0'.repeat(81), elapsed: 61234, mistakes: 1, hints: 0, checks: 0, revealed: false, done: false, started: 1766400000000, undo: [[[2, 'v', 0, 4]], [[3, 'm', 0, 134217727]]], save: null, at: 1766400060000, marks: '0,'.repeat(80) + 'zik0zj', beat: 305, pace: [12, 25, 40, 25, 61, 0] },
+    'imp:x': { id: 'imp:x', kind: 'imp', level: 4, n: 0, date: '', tier: '', tech: '', score: 0, title: '', givens: G, values: G, notes: Array(81).fill('0').join(','), colours: '1' + '0'.repeat(80), elapsed: 0, mistakes: 0, hints: 0, checks: 0, revealed: false, done: false, started: 1, undo: [[[0, 'k', 0, 1]]], save: { values: G, notes: '0', colours: '', marks: '' }, at: 2, marks: '', beat: 0, pace: [] },
   },
   solved: { 2: 'AQ==', 3: 'Bw==' },
   times: { '2:1': 300, '3:2': 450 },
@@ -289,6 +290,8 @@ const store = {
   dailyLate: { '2026-12-19': { hard: 900 } },
   training: { xWing: { done: 3, clean: 2, next: 1, play: 0 } },
   asked: { xWing: 4, nakedPair: 1 },
+  mine: { [G]: { kind: 'imp', level: 3, score: 410.5, at: 1766400000000, name: 'Söndagens i tidningen' } },
+  seen: { welcome: 1 },
   draft: '5' + '.'.repeat(80),
   history: [lib, imp, onDay, later],
   savedAt: 1766400060000,
@@ -349,6 +352,42 @@ check('a setting that is a word is one of the words it may be', same(R.sanitise(
   const good = (k) => ({ at: k + 1, kind: 'lib', level: 2, secs: 9, n: 3 }), list = Array.from({ length: R.HISTORY_MAX }, (_, k) => good(k));
   check('entries that are none do not take the place of those that are', R.sanitise({ history: ['x', null, ...list, {}, { at: 'x' }] }, R.DEFAULTS).history.length === R.HISTORY_MAX && R.sanitise({ history: ['x', null, ...list, {}, { at: 'x' }] }, R.DEFAULTS).history[0].at === 1);
 }
+{
+  const H = '1' + G.slice(1), ok = { kind: 'own', level: 2, score: 5, at: 7, name: 'x' };
+  const mine = (o) => R.sanitise({ mine: o }, R.DEFAULTS).mine;
+  check('puzzles brought in: by their clues, of a kind that is brought in, each field checked', same(mine({
+    [G]: { kind: 'imp', level: 9, score: 'x', at: -1, name: 5, more: 1 }, [H.replace(/\./g, '0')]: ok, [H.slice(1)]: ok, x: ok, constructor: ok, [H]: 'y',
+  }), { [G]: { kind: 'imp', level: 0, score: 0, at: 0, name: '' } }) && same(mine({ [G]: Object.assign({}, ok, { kind: 'lib' }) }), {}));
+  check('...and a name in one line, of sixty characters at the most', mine({ [G]: Object.assign({}, ok, { name: '  a\n\tb  ' + 'c'.repeat(100) }) })[G].name === 'a b ' + 'c'.repeat(56));
+  check('what has been shown once: names and numbers', same(R.sanitise({ seen: { welcome: 1, 'bad id': 1, constructor: 1, steps: 'x', app: 3 } }, R.DEFAULTS).seen, { welcome: 1, app: 3 }));
+  const pace = (a) => R.okGame('x', Object.assign({}, store.games['lib:3:42'], { pace: a })).pace;
+  check('when the digits came: in order, in cells that there are, all of it or nothing', same(pace([1, 25, 1, 809, 9, 0]), [1, 25, 1, 809, 9, 0])
+    && [[1], [5, 25, 4, 25], [1, 810], [1, 2.5], ['1', 5], 'x', null, { length: 2 }, [1, -1], new Array(R.PACE_MAX + 2).fill(1)].every((a) => same(pace(a), [])));
+}
+section('the puzzles brought in');
+{
+  const s = R.sound(null), P = (k) => String(k).padStart(3, '1') + '.'.repeat(78), bring = (k, now, name) => R.keepMine(s, { givens: P(k), kind: 'own', level: 1, name }, now);
+  check('one brought in is kept, under its clues', bring(123, 10, ' En  egen ') === true && same(s.mine[P(123)], { kind: 'own', level: 1, score: 0, at: 10, name: 'En egen' }));
+  s.mine[P(123)].name = 'Min';
+  check('...and brought in again it is the one that is there, by its name', bring(123, 20, 'x') === false && s.mine[P(123)].name === 'Min' && s.mine[P(123)].at === 10);
+  check('...an empty cell written as 0 is the same puzzle', R.keepMine(s, { givens: P(123).replace(/\./g, '0'), kind: 'imp' }, 30) === false && Object.keys(s.mine).length === 1);
+  for (let k = 1; k < R.MINE_MAX; k++) bring(200 + k, 100 + k);
+  check(`${R.MINE_MAX} of them have room`, Object.keys(s.mine).length === R.MINE_MAX && P(123) in s.mine);
+  bring(999, 5);
+  check('one more, and the one brought in longest ago goes, never the new one', Object.keys(s.mine).length === R.MINE_MAX && !(P(123) in s.mine) && P(999) in s.mine);
+  const g = R.okGame('own:x', { givens: P(999), values: P(999).replace('.', '4'), kind: 'own', started: 5, at: 9 });
+  check('what has become of it: nothing yet', same(R.mineState(s, P(999)), { going: null, secs: 0 }));
+  s.games[g.id] = g;
+  check('...in progress', R.mineState(s, P(999)).going.id === 'own:x' && R.mineState(s, P(201)).going === null);
+  s.history = [{ at: 1, kind: 'own', givens: P(999), secs: 50 }, { at: 2, kind: 'own', givens: P(999), secs: 40 }, { at: 3, kind: 'own', givens: P(201), secs: 7 }];
+  check('...solved, in the time it was last solved in', R.mineState(s, P(999)).secs === 40);
+  // a store that never had such a list has the puzzles among its games
+  const from = { games: { 'own:x': { givens: P(5), kind: 'own', started: 50, level: 2 }, 'lib:1:1': { givens: P(6), kind: 'lib', started: 9 } },
+    history: [{ at: 30, kind: 'shared', givens: P(7), secs: 5, level: 3 }, { at: 40, kind: 'imp', secs: 5 }, { at: 70, kind: 'own', givens: P(5), secs: 5 }] };
+  const got = (o) => R.sanitise(o, R.DEFAULTS).mine;
+  check('a store without them has them of its games, those under way and those solved, each once, when it was begun', same(got(from), { [P(7)]: { kind: 'shared', level: 3, score: 0, at: 30, name: '' }, [P(5)]: { kind: 'own', level: 2, score: 0, at: 50, name: '' } }));
+  check('...and one with a list has the list: what is removed from it stays away', same(got(Object.assign({ mine: {} }, from)), {}));
+}
 section('the store');
 {
   const blank = R.sound(null);
@@ -359,7 +398,7 @@ section('the store');
   check('its mark goes along, if it is a short text', R.sound(marked).mark === 'kim.d1.x7' && ['', 5, {}, 'x'.repeat(81), null].every((mark) => !('mark' in R.sound(Object.assign({}, store, { mark })))) && R.sound(Object.assign({}, store, { mark: 'x'.repeat(80) })).mark.length === 80);
   check('...but is never in a file, nor taken out of one', !R.packFile(marked).includes('kim.d1') && marked.mark === 'kim.d1.x7' && !('mark' in R.readFile(JSON.stringify({ kind: R.FILE_KIND, version: 1, store: marked }), R.DEFAULTS).store));
 }
-check('nothing at all is an empty progress', same(R.sanitise(null, DEFAULTS), { settings: {}, current: null, games: {}, solved: {}, times: {}, stats: {}, daily: {}, dailyLate: {}, training: {}, asked: {}, draft: '', history: [], savedAt: 0 }));
+check('nothing at all is an empty progress', same(R.sanitise(null, DEFAULTS), { settings: {}, current: null, games: {}, solved: {}, times: {}, stats: {}, daily: {}, dailyLate: {}, training: {}, asked: {}, mine: {}, seen: {}, draft: '', history: [], savedAt: 0 }));
 check('a move: four parts, a cell, a field, two values', R.validMove([[0, 'v', 0, 9], [80, 'n', 511, 0], [3, 'k', 0, 6], [4, 'm', 0, 134217727]]) && !R.validMove([]) && !R.validMove([[81, 'v', 0, 1]]) && !R.validMove([[1, 'v', -1, 1]]) && !R.validMove([[1, 'v', 0.5, 1]]) && !R.validMove([[1, 'n', 0, 512]]));
 check('...each value one its field can have', !R.validMove([[1, 'v', 0, 10]]) && !R.validMove([[1, 'k', 7, 0]]) && !R.validMove([[1, 'm', 0, 134217728]]) && !R.validMove([[1, 'constructor', 0, 1]]) && !R.validMove([[1, 'toString', 0, 1]]));
 

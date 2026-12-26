@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""sudoku.html in Safari's engine, on macOS: the parts of test-ui-more.py and
-test-ui-play.py, with the same checks.
+"""sudoku.html in Safari's engine, on macOS: the parts of test-ui-more.py,
+test-ui-play.py, test-ui-app.py and test-ui-safe.py, with the same checks.
 
 An iPhone and an iPad have Safari's engine, whatever their browser is called.
 Here a page in it is a WKWebView: webkit-page.swift, built with swiftc, holds
@@ -11,9 +11,13 @@ where Back leads is the engine's own answer. A finger is not to be had on a
 computer: its presses are events made by a script in the page, and where the
 styles ask whether the screen is touched they are answered yes.
 
-Left out is the part `offline` of test-ui-more.py: a WKWebView has no service
-worker. A click with Ctrl held is one with the Command key here, as the Help
-says of a Mac, where Ctrl and a click is the right button.
+Left out are the parts that need what a WKWebView has not: a service worker
+(`offline` and `versions` of test-ui-more.py), answers broken on their way
+(`missing` and `fetched` of test-ui-safe.py) and paper (`print` of
+test-ui-app.py). It has the colours and the contrast of the Mac it runs on, so
+what test-ui-app.py tries with others is not tried. A click with Ctrl held is
+one with the Command key here, as the Help says of a Mac, where Ctrl and a click
+is the right button.
 
 Two parts are this test's own:
 
@@ -52,8 +56,8 @@ ROOT = HERE.parents[1]
 sys.path[:0] = [str(HERE), str(ROOT / 'resources' / 'tests')]
 import serve  # noqa: E402
 
-SUITES = {'play': 'test-ui-play', 'more': 'test-ui-more'}
-LEFT_OUT = ('more:offline',)
+SUITES = {'play': 'test-ui-play', 'more': 'test-ui-more', 'app': 'test-ui-app', 'safe': 'test-ui-safe'}
+LEFT_OUT = ('more:offline', 'more:versions', 'app:print', 'safe:missing', 'safe:fetched')
 AT_ONCE = int(os.environ.get('SU_AT_ONCE', '4'))
 SHOTS = os.environ.get('SU_SHOTS')
 
@@ -223,6 +227,14 @@ def engine_page(driver):
             elif method == 'Page.addScriptToEvaluateOnNewDocument':
                 self.first[page].append(p['source'])
                 await self.scripts(page)
+                return {'result': {'identifier': p['source']}}
+            elif method == 'Page.removeScriptToEvaluateOnNewDocument':
+                self.first[page].remove(p['identifier'])
+                await self.scripts(page)
+            elif method == 'Page.reload':
+                await self.ev('(setTimeout(() => location.reload(), 0), true)')
+            elif method == 'Input.insertText':
+                await self.ev(f"document.execCommand('insertText', false, {json.dumps(p['text'])})")
             elif method == 'Page.navigate':
                 await self.do('LOAD', p['url'], page=page)
             elif method == 'Emulation.setDeviceMetricsOverride':
@@ -247,6 +259,10 @@ def engine_page(driver):
                                 'Emulation.setFocusEmulationEnabled', 'DOM.getDocument'):
                 raise RuntimeError(f"{method}: not in Safari's engine")
             return {'result': {}}
+
+        async def short(self, *events):
+            for method, params in events:       # (the page has had each before the next is made)
+                await self.call(method, params)
 
         async def mouse(self, p):
             mods = p.get('modifiers', 0)

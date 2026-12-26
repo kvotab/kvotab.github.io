@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Emit Sudoku's icon (sudoku.html): resources/images/sudoku-icon.svg, and
-from it sudoku-icon-32.png (the fallback) and sudoku-icon-180.png (the touch
-icon, which an iPhone or an iPad puts on its home screen).
+from it sudoku-icon-32.png (the fallback), sudoku-icon-180.png (the touch
+icon, which an iPhone or an iPad puts on its home screen) and the icons of the
+installed app that sudoku/sudoku.webmanifest names: 192 and 512 pixels, and
+one of 512 whose drawing stays inside the circle that Android may cut out of
+it.
 
-    python3 scripts/gen-sudoku-icon.py            # the SVG and the two PNGs
+    python3 scripts/gen-sudoku-icon.py            # the SVG and the PNGs
     python3 scripts/gen-sudoku-icon.py --svg-only
 
 The drawing is a #, standing, in the kvot mark's isometric language
@@ -22,6 +25,8 @@ import kvot_icon as K
 OUT = K.ROOT / 'resources/images/sudoku-icon.svg'
 PNG32 = K.ROOT / 'resources/images/sudoku-icon-32.png'
 PNG180 = K.ROOT / 'resources/images/sudoku-icon-180.png'
+# The installed app's icons: file, size, and the drawing's share of the width.
+APP = (('sudoku-icon-192.png', 192, 0.76), ('sudoku-icon-512.png', 512, 0.76), ('sudoku-icon-maskable-512.png', 512, 0.6))
 
 # The inputs, in world units: the drawing is scaled to the square afterwards.
 BAR = 9             # a bar's thickness
@@ -86,6 +91,16 @@ def main():
     # Each tone in at least half the share measured when the icon was drawn.
     K.write(OUT, PNG32, PNG180, K.svg(placed, 'Sudoku', COMMENT, (('the #', len(placed)),)),
             {K.TOP: 0.023, K.RIGHT: 0.073}, {K.TOP: 0.021, K.RIGHT: 0.061, K.LEFT: 0.021})
+    if '--svg-only' in sys.argv[1:]:
+        return
+    for name, size, share in APP:
+        png, drawn = K.ROOT / 'resources/images' / name, round(size * share)
+        K.rasterise(f'<!doctype html><body style="margin:0;background:{K.TOUCH_PLATE}">'
+                    f'<img src="{OUT.as_uri()}" width="{drawn}" height="{drawn}" style="display:block;margin:{(size - drawn) // 2}px">', png, size, size)
+        bad = K.looks_drawn(png, size, {K.TOP: 0.012, K.RIGHT: 0.035, K.LEFT: 0.012})
+        if bad:
+            sys.exit(bad)
+        print(f'wrote {png.relative_to(K.ROOT)}')
 
 
 if __name__ == '__main__':

@@ -11,8 +11,9 @@ them. This proves the wiring, with real keys, a real mouse and a real
 finger: that what is pressed reaches the rule, and that what the rule
 answers is what the board, the calendar, the chart and the lists then show.
 
-Eleven parts, each in a tab of its own: board, menu, full, card, daily,
-going, stats, file, offline, layout, help. All of them, or those named:
+Twelve parts, each in a tab of its own: board, menu, full, card, daily,
+going, stats, file, offline, versions, layout, help. All of them, or those
+named:
 
     python3 sudoku/tests/test-ui-more.py
     python3 sudoku/tests/test-ui-more.py board daily
@@ -20,8 +21,9 @@ going, stats, file, offline, layout, help. All of them, or those named:
 Start the server and the browser as test-ui.py says (ports 8867 and 9367,
 or SU_HTTP_PORT and SU_CDP_PORT). The offline part starts a server of its
 own on port 8868 (SU_OFFLINE_PORT), stops it to take the network away, and
-clears what that origin kept when it ends; it is skipped, saying so, when
-the port is taken. Nothing reaches the real clipboard, the device's
+clears what that origin kept when it ends; the versions part has one there
+whose site gets a new version, and loses files, while somebody is on the
+page. Both fail, saying so, when the port is taken. Nothing reaches the real clipboard, the device's
 sharing or a real file: the page is given stand-ins that keep what they
 are handed.
 
@@ -29,7 +31,9 @@ The driver (driver.py) says how the page is asked and what it is given to
 wait. Exit status is 0 when every check passes.
 """
 import asyncio
+import email.utils
 import json
+import mimetypes
 import os
 import re
 import socket
@@ -41,9 +45,9 @@ import urllib.request
 from pathlib import Path
 
 sys.dont_write_bytecode = True      # no __pycache__ beside the tests
-from driver import (ASK, ASKED, CTRL, LIMIT, META, P1, READY, ROOT, S1, SHIFT, URL, answer, blank_store, cell,
+from driver import (ASK, ASKED, CTRL, LIMIT, META, P1, READY, ROOT, S1, SHIFT, SMALL, URL, answer, blank_store, cell,
                     cells_at, check, drag, key, library, load, need, open_tab, press, run, seed, settle, size,
-                    solved_card, spot, start, state, tap)
+                    solved_card, spot, start, state, tap, until)
 
 OFFLINE = int(os.environ.get('SU_OFFLINE_PORT', '8868'))
 
@@ -74,6 +78,7 @@ async def seen_in_both_themes(page, sel, n, what):
         await press(page, 'footer .theme-toggle')
         got = await settle(page, SMALL_BOARDS % json.dumps(sel), [theme, n, []])
         check(f'the {theme} theme chosen while {what} are shown: their lines and digits stand out in it', got, [theme, n, []])
+    check('...and each lies in the place it has', await page.ev(SMALL), [n, 0])
 
 
 # ── Parts ───────────────────────────────────────────────────────────────────
@@ -592,14 +597,14 @@ async def part_stats(page):
       const bars = [...svg.querySelectorAll('.su-chart-bar')].map((b) => b.getBBox());
       const avg = +svg.querySelector('.su-chart-avg').getAttribute('y1');
       return { base, tops: bars.map((b) => b.y), widths: bars.map((b) => b.width), avg, best: svg.querySelector('.su-chart-best').textContent,
-        avgWord: svg.querySelector('.su-chart-avgword').textContent, lead: document.getElementById('su-times-lead').textContent }; })()""")
+        avgWord: [...svg.querySelectorAll('.su-chart-avgword')].map((t) => t.textContent), lead: document.getElementById('su-times-lead').textContent }; })()""")
     check('a column for each of the level\'s games', len(geo['tops']), len(hard))
     k = [(geo['base'] - top) / s for top, s in zip(geo['tops'], hard)]
     check('...each as tall as its time', max(k) / min(k) < 1.01, True)
     mean = sum(hard) / len(hard)
     check('...the average line at the average', abs((geo['base'] - geo['avg']) / mean / k[0] - 1) < 0.01, True)
     fmt = lambda s: f'{s // 60}:{s % 60:02d}'
-    check('...the fastest named, the average written', [geo['best'], geo['avgWord']], [fmt(min(hard)), 'Average ' + fmt(int(mean))])
+    check('...the fastest named, the average written', [geo['best'], geo['avgWord']], [fmt(min(hard)), ['average', fmt(int(mean))]])
     check('...columns no wider than 24 px', max(geo['widths']) <= 24.01, True)
     check('the line over it says what it shows', geo['lead'], f'The last {len(hard)} Hard puzzles solved, the latest on the right.')
     # a pointer over the third column
@@ -663,6 +668,15 @@ async def part_stats(page):
                        " document.querySelectorAll('#su-games-list li').length, document.getElementById('su-games-lead').textContent]",
                        [0, True, 'Solve a puzzle and its time shows here, by level.', 0, 'No puzzle solved yet.'])
     check('Reset statistics forgets the games solved: no chart, no list', got, [0, True, 'Solve a puzzle and its time shows here, by level.', 0, 'No puzzle solved yet.'])
+    # one level, and times that are close to each other
+    at = int(time.time() * 1000)
+    for secs in ((200, 205, 212), (200, 230, 236), (200, 260, 270)):
+        await seed(page, blank_store(history=[{'at': at - 60000 * k, 'kind': 'lib', 'level': 2, 'n': 7 + k, 'secs': s} for k, s in enumerate(secs)]))
+        await press(page, '#su-tile-stats')
+        await need(page, 'SU.inspect().chartBars === 3', 'the chart')
+        got = await page.ev("""(() => { const b = document.querySelector('.su-chart-best'), r = b.getBBox(), y = +document.querySelector('.su-chart-avg').getAttribute('y1');
+          return [document.getElementById('su-times-levels').hidden, b.textContent, y <= r.y + 1 || y >= r.y + r.height]; })()""")
+        check(f'games of one level only, of {secs[0]}, {secs[1]} and {secs[2]} s: no level to choose, and the fastest one\'s time clear of the average\'s line', got, [True, '3:20', True])
 
 
 async def part_file(page):
@@ -843,18 +857,19 @@ async def part_offline(page):
         await need(page, "/of 70 sets/.test(document.getElementById('su-offline-line').textContent)", 'the count of the library kept')
         check('Settings › Offline: how much of the library is kept', await page.ev("document.getElementById('su-offline-line').textContent"), '0 of 70 sets of 1,000 puzzles are kept here.')
         await press(page, '#su-settings [data-close]')
-        # an earlier version of a file (the same address, another ?v=) is put out: by the worker as it keeps the new
-        # one (a set of the library, which the page's warming never touches), and by the page as it warms the copy
+        # what only an earlier version used is put out by the page when its own copy is whole: a file under another ?v=,
+        # a script that this version does not name, a set of an earlier library
         versions = ("caches.open('sudoku-v1').then(async (c) => (await c.keys()).map((r) => new URL(r.url))"
-                    ".filter((u) => u.pathname.endsWith(%s)).map((u) => u.search))")
-        await page.ev("caches.open('sudoku-v1').then((c) => Promise.all(['./sudoku/data/l3-00.txt?v=19990101', './sudoku/css/sudoku.css?v=19990101']"
+                    ".filter((u) => /\\/(%s)$/.test(u.pathname)).map((u) => u.pathname.split('/').pop() + u.search).sort())")
+        await page.ev("caches.open('sudoku-v1').then((c) => Promise.all(['./sudoku/data/l3-00.txt?v=19990101', './sudoku/css/sudoku.css?v=19990101', './sudoku/js/sudoku-gone.js?v=1']"
                       ".map((u) => c.put(new URL(u, location.href).href, new Response('old'))))).then(() => true)")
         await page.ev("fetch('./sudoku/data/l3-00.txt?v=20261129').then((r) => r.text()).then(() => true)")
-        got = await settle(page, versions % json.dumps('/l3-00.txt'), ['?v=20261129'])
-        check('the worker puts out an earlier version of a file as it keeps the new one', got, ['?v=20261129'])
+        old = versions % r'l3-00\.txt|sudoku\.css|sudoku-gone\.js'
         css = await page.ev("[...document.querySelectorAll('link[rel=stylesheet]')].map((l) => new URL(l.href)).find((u) => u.pathname.endsWith('/sudoku.css')).search")
-        await page.ev('SU.test.warm()')
-        check('...and so does the page as it warms the copy', await page.ev(versions % json.dumps('/sudoku.css')), [css])
+        want = sorted(['l3-00.txt?v=19990101', 'l3-00.txt?v=20261129', 'sudoku-gone.js?v=1', 'sudoku.css?v=19990101', 'sudoku.css' + css])
+        check('the worker keeps the new version of a file beside the one kept', await settle(page, old, want), want)
+        check('the copy is whole', await page.ev('SU.test.warm()'), True)
+        check('...and then what only an earlier version used is gone', await page.ev(old), ['l3-00.txt?v=20261129', 'sudoku.css' + css])
 
         # no network
         stop(proc)
@@ -889,7 +904,7 @@ async def part_offline(page):
         await need(page, "SU.inspect().view === 'game' && !!SU.inspect().game", 'a game of Expert')
         check('with the library kept, a level\'s next puzzle comes from it with no connection', (await state(page))['game']['id'], 'lib:5:1')
 
-        # a network that answers nothing: the copy after six seconds
+        # a network that answers nothing: the copy after four seconds
         srv, held = await silent_server(OFFLINE)
         try:
             await page.call('Page.navigate', {'url': 'about:blank'}, session=page.sid)
@@ -912,8 +927,8 @@ async def part_offline(page):
                 await asyncio.gather(going, return_exceptions=True)
             took = time.monotonic() - t0
             print(f'      (the page came up in {took:.1f} s)')
-            # six seconds for the page, and its other files at once after it (each waiting six more would be 12 s or more)
-            check('a network that answers nothing: the copy in about six seconds', 5 <= took <= 11, True)
+            # four seconds for the page, and its other files at once after it (each waiting four more would be 8 s or more)
+            check('a network that answers nothing: the copy in about four seconds', 3 <= took <= 7.5, True)
         finally:
             srv.close()
             for w in held:
@@ -925,6 +940,128 @@ async def part_offline(page):
         if page.sid:
             await page.call('Page.navigate', {'url': 'about:blank'}, session=page.sid)
             check('what the offline part kept is cleared after it', await clear_origin(page, origin), None)
+
+
+async def living_site(port):
+    """A server whose site gets another version, loses a file or goes away while somebody is on the page. What it is
+    just then is in the dict it gives: `version`, put after the ?v= of the page's own scripts and styles; `lost`, a part
+    of an address that gets no answer; `gone`, no answer to anything; and `asked`, what it has been asked for."""
+    site = {'version': '', 'lost': '', 'gone': False, 'asked': []}
+
+    async def take(reader, writer):
+        try:
+            while True:
+                path = (await reader.readuntil(b'\r\n\r\n')).split(b' ', 2)[1].decode()
+                site['asked'].append(path)
+                if site['gone'] or (site['lost'] and site['lost'] in path):
+                    break
+                file = ROOT / path.split('?')[0].lstrip('/')
+                found = file.is_file()
+                body = file.read_bytes() if found else b'not found'
+                if file.name == 'sudoku.html':
+                    body = re.sub(rb'(\./sudoku/(?:js|css)/[\w-]+\.(?:js|css)\?v=\w+)', rb'\1' + site['version'].encode(), body)
+                kind = mimetypes.guess_type(file.name)[0] or 'application/octet-stream'
+                writer.write(f'HTTP/1.1 {200 if found else 404} OK\r\nContent-Type: {kind}\r\nContent-Length: {len(body)}\r\n'
+                             f'Date: {email.utils.formatdate(usegmt=True)}\r\nCache-Control: no-cache\r\n\r\n'.encode() + body)
+                await writer.drain()
+        except (asyncio.IncompleteReadError, ConnectionError):
+            pass
+        finally:
+            writer.close()
+    return await asyncio.start_server(take, '127.0.0.1', port, limit=1 << 20), site
+
+
+async def part_versions(page):
+    """The site gets a newer version while the page is kept: a page and its files stay together."""
+    if not port_free(OFFLINE):
+        check(f'the versions part had its port ({OFFLINE})', False)
+        return
+    origin = f'http://127.0.0.1:{OFFLINE}'
+    url = f'{origin}/sudoku.html'
+    srv, site = await living_site(OFFLINE)
+    # the version of the page's own main script that is open, and those of the page and the scripts that are kept
+    open_now = "(document.querySelector('script[src*=\"sudoku/js/sudoku.js\"]') || { src: '' }).src.split('?v=')[1]"
+    page_kept = ("caches.open('sudoku-v1').then((c) => c.match(new URL('./sudoku.html', location.href).href)).then((r) => (r ? r.text() : ''))"
+                 ".then((s) => (/sudoku\\/js\\/sudoku\\.js\\?v=(\\w+)/.exec(s) || [])[1] || null)")
+    kept = "caches.open('sudoku-v1').then((c) => c.keys()).then((k) => k.map((r) => r.url).filter((u) => u.includes('sudoku/js/sudoku.js')).map((u) => u.split('?v=')[1]).sort())"
+    try:
+        await open_tab(page)
+        # (a browser's own cache as well, as a visitor has it)
+        await page.call('Network.setCacheDisabled', {'cacheDisabled': False}, session=page.sid)
+        await clear_origin(page, origin)
+        await seed(page, None, url=url, origin=origin)
+        await need(page, '!!navigator.serviceWorker.controller', 'the page in the worker\'s hands')
+        first = await page.ev(open_now)
+        check('the first version: its copy is whole', [await page.ev('SU.test.warm()'), await page.ev(page_kept), await page.ev(kept)], [True, first, [first]])
+        site['asked'] = []
+        await load(page, url)
+        # (what is asked for before the page has come up; the comparing of old copies comes later)
+        own = [p for p in site['asked'] if '?v=' in p]
+        check('come back to, the page asks the site for itself, and for none of the files whose version it has', ['/sudoku.html' in site['asked'], own], [True, []])
+
+        # half a new version: the page comes, and a script of it does not
+        site.update(version='x', lost='sudoku/js/sudoku.js')
+        page.quiet = True
+        await page.call('Page.navigate', {'url': url}, session=page.sid)
+        await need(page, "!!document.getElementById('su-down') && !document.getElementById('su-down').hidden", 'the words about a part missing')
+        check('half a new version is not a page: it says so', await page.ev(open_now), first + 'x')
+        check('...and the copy that is whole is still kept, page and scripts', [await page.ev(page_kept), first in await page.ev(kept)], [first, True])
+        site['gone'] = True
+        await press(page, '#su-down-again')
+        await need(page, READY, 'the page after Try again')
+        check('then the connection goes: Try again gives the earlier version, whole', [await page.ev(open_now), await page.ev('SU.inspect().view')], [first, 'home'])
+        page.quiet = False
+        page.muted.clear()
+
+        # all of it
+        site.update(gone=False, lost='')
+        await load(page, url)
+        check('with the site back the page is the new version', await page.ev(open_now), first + 'x')
+        check('...which takes the earlier one\'s place when it is whole', [await page.ev('SU.test.warm()'), await page.ev(page_kept), await page.ev(kept)], [True, first + 'x', [first + 'x']])
+
+        # a page left open says that there is a newer one
+        await page.ev('SU.test.look(0)')
+        await asyncio.sleep(0.5)
+        check('a page of the site\'s own version says nothing about versions', await page.ev("!!document.querySelector('[data-news=\"newer\"]')"), False)
+        await press(page, '.su-level[data-level="1"]')
+        await need(page, "SU.inspect().view === 'game' && !!SU.inspect().game", 'a game')
+        i = await page.ev("SU.inspect().game.values.indexOf('.')")
+        d = (await page.ev('SU.inspect().game.solution'))[i]
+        await press(page, cell(i))
+        await key(page, d)
+        site['version'] = 'xy'
+        await page.ev('SU.test.look(0)')
+        await need(page, "!!document.querySelector('[data-news=\"newer\"]')", 'the line about a newer version')
+        check('in a game nothing is said of it', await page.ev("document.querySelector('[data-news=\"newer\"]').checkVisibility()"), False)
+        await press(page, '#su-back')
+        await need(page, "SU.inspect().view === 'home'", 'home')
+        check('a newer version of the site: a line on the home page', await page.ev("document.querySelector('[data-news=\"newer\"] p').textContent"), 'There is a newer version of the page.')
+        await press(page, '[data-news="newer"] [data-does="newerLoad"]')
+        await need(page, f"{READY} && {open_now} === {json.dumps(first + 'xy')}", 'the newer version')
+        check('Load it: the newer version, and the game goes on where it was', await page.ev(f"JSON.parse(localStorage.getItem('sudoku.v1')).games[JSON.parse(localStorage.getItem('sudoku.v1')).current].values[{i}]"), d)
+
+        # a file changed on the site without a new address
+        await page.ev('SU.test.warm()')
+        await page.ev("caches.open('sudoku-v1').then(async (c) => { const u = document.querySelector('script[src*=\"sudoku-picks\"]').src, r = await c.match(u);"
+                      " await c.put(u, new Response(`${await r.text()}\n;window.__old = 1;`, { headers: { 'content-type': 'text/javascript', date: new Date(Date.now() - 2 * 864e5).toUTCString() } })); return true; })")
+        await load(page, url)
+        check('a copy more than a day old answers at once', await page.ev('window.__old'), 1)
+        fresh = "caches.open('sudoku-v1').then((c) => c.match(document.querySelector('script[src*=\"sudoku-picks\"]').src)).then((r) => r.text()).then((s) => !s.includes('__old'))"
+        check('...and is compared with the site behind the player\'s back', await until(page, fresh), True)
+
+        # a server in trouble, and a network that is gone while the page looks for a newer version
+        site['gone'] = True
+        page.quiet = True
+        await page.ev('SU.test.look(0)')
+        await load(page, url)
+        check('with the site gone the page is there', [await page.ev(open_now), await page.ev("!!document.querySelector('[data-news=\"newer\"]')")], [first + 'xy', False])
+    finally:
+        site['gone'] = False
+        page.quiet = False
+        if page.sid:
+            await page.call('Page.navigate', {'url': 'about:blank'}, session=page.sid)
+            check('what the versions part kept is cleared after it', await clear_origin(page, origin), None)
+        srv.close()
 
 
 SIZES = [('iPhone 390x664', 390, 664, True), ('iPhone on its side 844x340', 844, 340, True), ('iPhone SE 375x548', 375, 548, True),
@@ -996,8 +1133,9 @@ async def part_help(page):
     text = await page.ev("document.getElementById('su-help-body').textContent")
     check('the Help has the daily puzzles and the statistics', ['Daily puzzles' in heads, 'Statistics' in heads], [True, True])
     check('...several cells at once, the games in progress, the file and the copy kept',
-          ['Several cells at once' in text, 'games in progress' in text, 'Settings › Data' in text, 'Settings › Offline' in text], [True] * 4)
-    check('...and the keys: Ctrl/⌘ and a click', 'Ctrl/⌘+click pick several cells' in text, True)
+          ['Several cells at once' in text, 'games in progress' in text, 'Settings › Data' in text, 'Settings › This device' in text], [True] * 4)
+    keys = "[...document.querySelectorAll('#su-help-body tr')].map((r) => [...r.children].map((c) => c.textContent).join(': '))"
+    check('...and the keys: Ctrl/⌘ and a click', 'Ctrl or ⌘ + click: pick several cells' in await page.ev(keys), True)
     await press(page, '#su-help [data-close]')
     await press(page, '#su-setbtn')
     await press(page, '#su-settings-body [data-set="lang"][data-value="sv"]')
@@ -1007,11 +1145,11 @@ async def part_help(page):
     await need(page, "document.getElementById('su-help').open", 'the Help')
     heads = await page.ev("[...document.querySelectorAll('#su-help-body h3')].map((h) => h.textContent)")
     text = await page.ev("document.getElementById('su-help-body').textContent")
-    check('in Swedish too', ['Dagens pussel' in heads, 'Statistik' in heads, 'Flera rutor på en gång' in text, 'Ctrl/⌘+klick välj flera rutor' in text], [True] * 4)
+    check('in Swedish too', ['Dagens pussel' in heads, 'Statistik' in heads, 'Flera rutor på en gång' in text, 'Ctrl eller ⌘ + klick: välj flera rutor' in await page.ev(keys)], [True] * 4)
 
 
 PARTS = {'board': part_board, 'menu': part_menu, 'full': part_full, 'card': part_card, 'daily': part_daily, 'going': part_going,
-         'stats': part_stats, 'file': part_file, 'offline': part_offline, 'layout': part_layout, 'help': part_help}
+         'stats': part_stats, 'file': part_file, 'offline': part_offline, 'versions': part_versions, 'layout': part_layout, 'help': part_help}
 
 
 if __name__ == '__main__':

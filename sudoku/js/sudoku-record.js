@@ -19,6 +19,8 @@
                 game has been solved already, in another tab or on another
                 device;
      solved     the library's solved puzzles, a bit for each;
+     mine       the puzzles somebody has brought in: read off a picture,
+                typed, pasted or opened from a link;
      links      the address that opens a game's puzzle again, from its
                 start or as it stands, and what an address says;
      the file   all of it as a file to keep, and read back from one, every
@@ -34,15 +36,15 @@ const SU_RECORD = ((C) => {
   const DEFAULTS = {
     lang: '', mistakes: 'clash', peers: true, same: true, autoNotes: true, counts: true, timer: true,
     coords: false, celebrate: true, notesStart: 'empty', hintStyle: 'steps',
-    shade: false, awake: true, side: 'right', newFrom: 'order',
+    shade: false, awake: true, side: 'right', newFrom: 'order', idle: true, look: 'plain', digits: 'normal',
   };
   // The settings that are words, and the words they may be.
   const CHOICES = {
     lang: ['', 'en', 'sv'], mistakes: ['show', 'clash', 'never'], notesStart: ['empty', 'all'], hintStyle: ['steps', 'all'],
-    side: ['right', 'left'], newFrom: ['order', 'any'],
+    side: ['right', 'left'], newFrom: ['order', 'any'], look: ['plain', 'paper', 'contrast'], digits: ['normal', 'large'],
   };
   // Those that go with the screen the page is on, and not with who plays.
-  const SCREEN = ['lang', 'side', 'awake', 'coords', 'timer', 'counts'];
+  const SCREEN = ['lang', 'side', 'awake', 'coords', 'timer', 'counts', 'look', 'digits'];
 
   // A moment that has not come yet (a clock has been wrong) says nothing of
   // when a thing was done: a day's difference is let be, as two devices'
@@ -248,6 +250,47 @@ const SU_RECORD = ((C) => {
     return btoa(bin);
   }
 
+  // ── The puzzles somebody has brought in ───────────────────────────────────
+
+  // The library's puzzles have their numbers; one that was read off a picture,
+  // typed in, pasted or opened from a link has only its clues, and they are
+  // its name here. It stays until it is taken away: what has become of it, the
+  // games in progress and the history tell. When there are too many, the one
+  // brought in longest ago goes.
+  const MINE_MAX = 300, NAME_MAX = 60;
+  const BROUGHT = ['imp', 'own', 'shared'];
+  const okName = (s) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, NAME_MAX) : '');
+  function keepMine(store, o, now) {
+    const key = cells(o.givens), was = store.mine[key];
+    store.mine[key] = was || { kind: o.kind, level: o.level || 0, score: o.score || 0, at: now, name: okName(o.name) };
+    const all = Object.entries(store.mine).filter(([k]) => k !== key).sort(([a, x], [b, y]) => y.at - x.at || (a < b ? -1 : 1));
+    for (const [k] of all.slice(MINE_MAX - 1)) delete store.mine[k];
+    return !was;
+  }
+  // What has become of one: { going: the game in progress, or null, secs: the
+  // time it was last solved in, or 0 }.
+  function mineState(store, givens, now) {
+    const going = inProgress(store.games, null, now).find((g) => g.givens === givens) || null;
+    const solved = (store.history || []).filter((e) => e.givens === givens);
+    return { going, secs: solved.length ? solved[solved.length - 1].secs : 0 };
+  }
+
+  // ── The level that suits the player ───────────────────────────────────────
+
+  // { level, why }. Nothing solved yet ('first'): Easy, or Beginner for who has
+  // just been through the first steps. Else the level the last seven games were
+  // of, the middle one of them ('same'); one up when the last three at it went
+  // without a hint and with a mistake each at the most ('up'), one down when
+  // each of them took four hints or more ('down').
+  function suits(store) {
+    const all = (store.history || []).filter((e) => e.level >= 1 && e.level <= 7).slice(-7).map((e) => e.level).sort((a, b) => a - b);
+    if (!all.length) return { level: store.seen && store.seen.first ? 1 : 2, why: 'first' };
+    const level = all[(all.length - 1) >> 1], last = levelEntries(store.history, level, 3);
+    if (last.length === 3 && level < 7 && last.every((e) => !e.hints && (e.mistakes || 0) <= 1)) return { level: level + 1, why: 'up' };
+    if (last.length === 3 && level > 1 && last.every((e) => e.hints >= 4)) return { level: level - 1, why: 'down' };
+    return { level, why: 'same' };
+  }
+
   // ── A game solved ─────────────────────────────────────────────────────────
 
   // A game, as it is kept, that has just been solved leaves the kept ones,
@@ -265,7 +308,7 @@ const SU_RECORD = ((C) => {
     if (!st.best || ms < st.best) st.best = ms;
     if (!o.hints) st.clean++;
     // whole seconds, at least one: a time of 0 would read as not solved
-    const secs = Math.max(1, Math.round(ms / 1000));
+    const secs = Math.max(1, Math.floor(ms / 1000));       // (whole seconds, as the game's clock shows them)
     if (FROM_LIBRARY.has(o.kind) && o.n) {
       const bits = unpackSolved(store.solved[o.level]);
       markSolved(bits, o.n);
@@ -367,6 +410,9 @@ const SU_RECORD = ((C) => {
     if (m && +m[2] >= 1) return { kind: 'lib', level: +m[1], n: +m[2], beat };
     m = /[#&]g=([\w-]+)(?:&|$)/.exec(h);
     if (m) return { kind: 'g', position: unpackPosition(m[1]), beat: 0 };
+    // one of the page's places by its name (an app's icon has them in its menu); go: on with the last game
+    m = /^#(go|daily|library|train|first|mine|import|create|stats)$/.exec(h);
+    if (m) return { kind: 'place', place: m[1], beat: 0 };
     return null;
   }
 
@@ -409,10 +455,21 @@ const SU_RECORD = ((C) => {
     keep.done = !!g.done;
     keep.revealed = !!g.revealed;
     keep.undo = Array.isArray(g.undo) ? g.undo.filter(validMove).slice(-300) : [];
+    keep.pace = okPace(g.pace);
     const p = g.save;
     keep.save = isObj(p) && typeof p.values === 'string' && CELLS.test(p.values)
       ? { values: cells(p.values), notes: okNotes(p.notes, 10), colours: okColours(p.colours), marks: okMarks(p.marks) } : null;
     return keep;
+  }
+  // When each digit was put on the board: pairs of the second and of the cell
+  // times ten and the digit (0: taken away again). All of it or nothing: with
+  // a pair left out it would tell of another game.
+  const PACE_MAX = 1600;
+  const okPace = (a) => (Array.isArray(a) && a.length % 2 === 0 && a.length <= PACE_MAX && a.every((x, k) => Number.isInteger(x) && x >= 0 && (k % 2 ? x < 810 : x < 1e7 && x >= (a[k - 2] || 0))) ? a : []);
+  // A puzzle brought in, made out of anything; null when it is none.
+  function okMine(key, m) {
+    if (!CELLS.test(key) || key !== cells(key) || !isObj(m) || !BROUGHT.includes(m.kind)) return null;
+    return { kind: m.kind, level: LEVEL.test(num(m.level)) ? num(m.level) : 0, score: num(m.score), at: num(m.at), name: okName(m.name) };
   }
   // An entry of the history, made out of anything; null when it is none.
   function okEntry(e) {
@@ -435,7 +492,7 @@ const SU_RECORD = ((C) => {
   // family link which store this one has grown out of (sudoku-family.js).
   function sanitise(o, defaults) {
     const src = isObj(o) ? o : {};
-    const out = { settings: {}, current: null, games: {}, solved: {}, times: {}, stats: {}, daily: {}, dailyLate: {}, training: {}, asked: {}, draft: '', history: [], savedAt: num(src.savedAt) };
+    const out = { settings: {}, current: null, games: {}, solved: {}, times: {}, stats: {}, daily: {}, dailyLate: {}, training: {}, asked: {}, mine: {}, seen: {}, draft: '', history: [], savedAt: num(src.savedAt) };
     const set = isObj(src.settings) ? src.settings : {};
     for (const [k, v] of Object.entries(defaults || {})) {
       if (k in set && typeof set[k] === typeof v && (!CHOICES[k] || CHOICES[k].includes(set[k]))) out.settings[k] = set[k];
@@ -466,9 +523,17 @@ const SU_RECORD = ((C) => {
       }
     }
     if (isObj(src.asked)) for (const [id, n] of Object.entries(src.asked)) if (okKey(id) && /^\w{1,40}$/.test(id) && num(n)) out.asked[id] = num(n);
+    if (isObj(src.mine)) for (const [key, m] of Object.entries(src.mine)) { const keep = okMine(key, m); if (keep) out.mine[key] = keep; }
+    // what this device has shown already (a welcome), and is not to show again
+    if (isObj(src.seen)) for (const [k, v] of Object.entries(src.seen)) if (okKey(k) && /^\w{1,20}$/.test(k) && num(v)) out.seen[k] = num(v);
     if (typeof src.draft === 'string' && CELLS.test(src.draft)) out.draft = src.draft;
     if (Array.isArray(src.history)) out.history = src.history.map(okEntry).filter(Boolean).slice(-HISTORY_MAX);
     if (typeof src.mark === 'string' && src.mark && src.mark.length <= 80) out.mark = src.mark;
+    // (a store without a list of the puzzles brought in has them among its games)
+    if (!isObj(src.mine)) {
+      const brought = [...Object.values(out.games), ...out.history].filter((g) => BROUGHT.includes(g.kind) && g.givens);
+      for (const g of brought.sort((a, b) => (a.started || a.at) - (b.started || b.at))) keepMine(out, g, g.started || g.at);
+    }
     return out;
   }
   // A whole store, made out of anything, with the settings that it lacks as
@@ -500,15 +565,20 @@ const SU_RECORD = ((C) => {
     return { store: unmarked(sanitise(o.store, defaults)), saved: typeof o.saved === 'string' ? o.saved : '' };
   }
 
+  // The store of a copy the browser has of it (sudoku-safe.js): like one read
+  // from a file it has not grown out of the one that is kept here.
+  const readCopy = (text) => unmarked(sound(JSON.parse(text)));
+
   return {
-    DEFAULTS, SCREEN, when,
+    DEFAULTS, CHOICES, SCREEN, when,
     dayKey, isDay, dayNumber, addDays, monthOf, addMonths,
     DAILY_FIRST, TIERS, TIER_LEVEL, dailyRef, onItsDay, streak, dayState,
     GAMES_MAX, TIMES_MAX, begun, touched, inProgress, boardOf, besideId, sameName, keepGame, nextNumber,
-    HISTORY_MAX, entryOf, addEntry, puzzleOf, attemptOf, isSolved, levelEntries, levelTimes, judgeTime,
+    HISTORY_MAX, entryOf, addEntry, puzzleOf, attemptOf, isSolved, levelEntries, levelTimes, judgeTime, suits,
     unpackSolved, markSolved, packSolved, addSolved,
+    MINE_MAX, NAME_MAX, BROUGHT, okName, keepMine, mineState, PACE_MAX, okPace,
     linkOf, readLink, packPosition, unpackPosition,
-    FILE_KIND, FILE_VERSION, packFile, readFile, okGame, okEntry, sanitise, sound, validMove,
+    FILE_KIND, FILE_VERSION, packFile, readFile, readCopy, okGame, okEntry, sanitise, sound, validMove,
   };
 })(typeof SU_CORE !== 'undefined' ? SU_CORE : require('./sudoku-core.js'));
 

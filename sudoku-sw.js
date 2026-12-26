@@ -7,24 +7,36 @@
    (as /sudoku.html or /sudoku) and its folder. Other pages of the site are
    not its concern.
 
-   Every request of the page for a file of this site goes to the network
-   first, so that the page is always what the site has; what comes back is
-   kept, and a file of an earlier version (the same address with another
-   ?v=) is put out. With no network the copy kept answers; so it does when
-   the network has said nothing in six seconds, and then, for half a
-   minute, at once: on a network that takes the request and never answers
-   (a hotspot with nothing behind it) the page comes up in six seconds, not
-   in six for each round of files it asks for. Whatever the network does
-   answer is kept still. The page puts in what it loaded before this worker
-   was there, and the whole library when asked (Settings › Offline); both
-   use the cache named below.
+   The page is asked for on the network first, so that it is always what the
+   site has. With no network, or a server in trouble, the copy kept answers.
+   So it does when the network has said nothing in four seconds, and then,
+   for half a minute, at once: on a network that takes the request and never
+   answers (a hotspot with nothing behind it) the page comes up in four
+   seconds.
+
+   Its files have their version in their address (?v=), and what lies at such
+   an address does not change: the copy kept answers at once. A copy more
+   than a day old is compared with the site behind the player's back, so that
+   a file changed there without a new address is not kept for ever. Files
+   with no version in their address are asked for as the page is.
+
+   A page and its files belong together. A page that has come from the
+   network is put beside the copy kept, as the next one, and takes its place
+   when it has started and all of its files are here too
+   (sudoku/js/sudoku-offline.js); not until then do the files go that only
+   the earlier one used. Whoever loses the connection half way through a new
+   version has the whole of the one before it. Both scripts use the cache
+   named below.
    ========================================================================== */
 'use strict';
 
 const CACHE = 'sudoku-v1';
 const BASE = new URL('./', self.location).pathname;
-const PAGE = new URL('./sudoku.html', self.location).href;
-const isPage = (url) => url.pathname === BASE + 'sudoku.html' || url.pathname === BASE + 'sudoku';
+const PAGE = new URL('./sudoku.html', self.location).href, NEXT = PAGE + '?next';
+const WAIT = 4000;                    // ms the network has to answer in...
+const SLOW_FOR = 30000;               // ...and how long the copy answers at once after it has not
+const DAY = 24 * 3600e3;
+let slowAt = -Infinity;
 
 self.addEventListener('install', () => { self.skipWaiting(); });
 self.addEventListener('activate', (e) => {
@@ -39,53 +51,73 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET' || req.headers.has('range')) return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  const page = req.mode === 'navigate' && isPage(url);
-  const key = page ? PAGE : req.url;
+  const its = url.pathname === BASE + 'sudoku.html' || url.pathname === BASE + 'sudoku';
+  const page = its && req.mode === 'navigate';
+  if (its && !page) return;            // (the page asks what the site has of it now: that is for the network)
+  // (`reload`: asked for past every copy, by a page that a part of which did not arrive)
+  if (!page && url.searchParams.has('v') && req.cache !== 'reload' && req.cache !== 'no-store') { e.respondWith(lasting(e, req)); return; }
   // the copy is taken before anything reads the answer
-  const got = fetch(req).then((res) => ({ res, copy: res.ok && !res.redirected && res.type === 'basic' ? res.clone() : null }));
-  e.waitUntil(got.then(({ copy }) => (copy ? keep(key, copy) : null), () => null));
-  e.respondWith(answer(got, key));
+  const got = fetch(req).then((res) => ({ res, copy: whole(res) && !theirs(req) ? res.clone() : null }));
+  e.waitUntil(got.then(({ copy }) => (copy ? keep(page ? NEXT : req.url, copy) : null)).catch(() => null));
+  e.respondWith(answer(got, page ? PAGE : req.url));
 });
 
-// How long the network has to answer before the copy does, and how long
-// after it has once been that slow the copy answers at once.
-const WAIT = 6000;
-const SLOW_FOR = 30000;
-let slowAt = -Infinity;
+const whole = (res) => res.ok && !res.redirected && res.type === 'basic';
+// What the page fetches in order to keep it, it writes itself (sudoku-offline.js says so in this header).
+const theirs = (req) => (req.headers.get('accept') || '').includes('x-sudoku/keep');
 
-// The network's answer; the copy kept when there is none, or when the
-// network is silent past the wait and a copy is there; with no copy, the
-// network's answer whenever it comes. An answer from the network ends the
-// half minute of copies at once.
+// The network's answer, or the copy kept when there is none, when the server
+// says that it is in trouble, or when the network is silent past the wait;
+// with no copy, the network's answer whenever it comes.
 function answer(got, key) {
   return new Promise((resolve, reject) => {
-    let settled = false;
-    const give = (res) => { if (!settled) { settled = true; resolve(res); } };
-    const slow = Date.now() - slowAt < SLOW_FOR;
-    const timer = setTimeout(() => {
-      if (!slow) slowAt = Date.now();
-      kept(key).then(give, () => { /* none kept: wait for the network */ });
-    }, slow ? 0 : WAIT);
-    got.then(({ res }) => { clearTimeout(timer); slowAt = -Infinity; give(res); }, (err) => {
-      clearTimeout(timer);
-      kept(key).then(give, () => { if (!settled) { settled = true; reject(err); } });
+    const copy = () => kept(key).then(resolve, () => { /* none kept: wait for the network */ });
+    const early = Date.now() - slowAt < SLOW_FOR ? setTimeout(copy) : 0;
+    const late = setTimeout(() => { slowAt = Date.now(); copy(); }, WAIT);
+    const heard = () => { clearTimeout(early); clearTimeout(late); };
+    got.then(({ res }) => {
+      heard();
+      slowAt = -Infinity;
+      if (res.status >= 500) kept(key).then(resolve, () => resolve(res));
+      else resolve(res);
+    }, (err) => {
+      heard();
+      kept(key).then(resolve, () => reject(err));
     });
   });
 }
 
+// A file whose address tells its version. One that is not kept is waited
+// for, and no other version of it stands in: the page says what is missing,
+// and loaded again it is the earlier version, whole.
+async function lasting(e, req) {
+  const hit = await kept(req.url).catch(() => null);
+  if (hit) {
+    const at = Date.parse(hit.headers.get('date') || '');
+    if (Date.now() - at > DAY) e.waitUntil(fetch(req.url, { cache: 'no-cache' }).then((res) => (whole(res) ? keep(req.url, res) : null)).catch(() => null));
+    return hit;
+  }
+  const res = await fetch(req);
+  if (whole(res) && !theirs(req)) e.waitUntil(keep(req.url, res.clone()).catch(() => null));
+  return res;
+}
+
 async function kept(key) {
-  const hit = await (await caches.open(CACHE)).match(key, { ignoreVary: true });
+  const cache = await caches.open(CACHE);
+  // (a page that has not taken its place yet is better than none)
+  const hit = await cache.match(key, { ignoreVary: true }) || (key === PAGE ? await cache.match(NEXT, { ignoreVary: true }) : null);
   if (!hit) throw new TypeError('not kept: ' + key);
   return hit;
 }
 
+// An empty file is a mistake of the server's, and is not kept. One that is
+// being written is not written a second time: Safari would have it twice.
+const writing = new Set();
 async function keep(key, res) {
-  const cache = await caches.open(CACHE);
-  await cache.put(key, res);
-  const at = new URL(key);
-  if (!at.search) return;
-  for (const k of await cache.keys()) {
-    const u = new URL(k.url);
-    if (u.pathname === at.pathname && u.search !== at.search) await cache.delete(k);
-  }
+  if (writing.has(key)) return;
+  writing.add(key);
+  try {
+    const cache = await caches.open(CACHE);
+    if ((await res.clone().blob()).size) await cache.put(key, res);
+  } finally { writing.delete(key); }
 }

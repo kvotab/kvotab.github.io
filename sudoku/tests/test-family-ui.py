@@ -382,8 +382,9 @@ async def main():
         @part
         async def without():
             """Where nobody has asked for it the page is as it was."""
-            helps = "[...document.querySelectorAll('#su-help p')].filter(e => e.getClientRects().length).map(e => e.textContent).join(' ')"
-            headings = "[...document.querySelectorAll('#su-settings .su-set-title')].filter(e => e.getClientRects().length).map(e => e.textContent)"
+            helps = "[...document.querySelectorAll('#su-help-parts p')].filter(e => e.getClientRects().length).map(e => e.textContent).join(' ')"
+            headings = "[...document.querySelectorAll('#su-settings .su-sec-title')].filter(e => e.getClientRects().length).map(e => e.textContent)"
+            sections = "[...document.querySelectorAll('#su-settings-nav button')].filter(e => e.getClientRects().length).map(e => e.textContent)"
             a, b = await device(KIM, SAVED, server=False), await device(KIM, SAVED)
             for t in (a, b):
                 same('what had been done is there', [await t.js(COUNTED), len(await t.js(OFFERED))], [['3 lösta', '1 dag i rad'], 2])
@@ -402,7 +403,8 @@ async def main():
                 await close(t)
                 await settings(t)
             names = [await t.js(headings) for t in (a, b)]
-            same('in the settings it stands before what the page has for files', [names[0], names[1][-3:]], [[n for n in names[1] if n != 'Familjen'], ['Familjen', *names[0][-2:]]])
+            same('in the settings it stands before what is of this device and its files', [names[0], names[1][-4:]], [[n for n in names[1] if n != 'Familjen'], ['Familjen', *names[0][-3:]]])
+            same('...and so do the names of the sections beside them', [await t.js(sections) for t in (a, b)], names)
             same('with a way in', [await a.section(), await b.section()], ['', (await b.section()) or 'nothing'])
             for t in (a, b):
                 await t.click('#su-reset-all')
@@ -431,7 +433,7 @@ async def main():
                 same('nothing is waiting to be sent', await t.js("(g => [g.shares, g.timer, g.running])(KVOT_FAMILY.inspect().games.sudoku)"), [False, False, False])
                 same('and nobody else is asked anything', [u for u in t.asked if not u.startswith(house.origin)], [])
                 same('what is kept is what always was', sorted((await t.js(KEPT)).keys()),
-                     ['asked', 'current', 'daily', 'dailyLate', 'draft', 'games', 'history', 'savedAt', 'settings', 'solved', 'stats', 'times', 'training'])
+                     ['asked', 'current', 'daily', 'dailyLate', 'draft', 'games', 'history', 'mine', 'savedAt', 'seen', 'settings', 'solved', 'stats', 'times', 'training'])
             await clean(a, b)
 
         @part
@@ -936,9 +938,11 @@ async def main():
                 s['stats'] = {lv: [x['solved'], x['clean']] for lv, x in s['stats'].items()}
                 for d in ('daily', 'dailyLate'):
                     s[d] = {k: sorted(x) for k, x in s[d].items()}
-                for x in [*s['games'].values(), *s['history']]:
+                for x in [*s['games'].values(), *s['history'], *s['mine'].values()]:
                     for k in ('at', 'started', 'elapsed', 'secs'):
                         x.pop(k, None)
+                    if 'pace' in x:
+                        x['pace'] = x['pace'][1::2]      # (the digits, without the second each came at)
                 return theirs, s
             (theirs, mine), (_, alone) = await there(a), await there(b)
             saves = await a.js('other.saves')
@@ -1493,7 +1497,7 @@ async def main():
                     await a.shot(f"{what.replace(' ', '-')}-{theme}.png")
             await settings(a)
             await a.ev("document.querySelector('[data-family]').scrollIntoView({ block: 'center' }); 1")
-            await read('the section', '#su-settings [data-family-if]')
+            await read('the section', '#su-settings section[data-family-if]')
             await a.click('[data-family] button')
             await a.view('start')
             await read('the first view', '.kvf-dialog')
@@ -1515,7 +1519,7 @@ async def main():
             for w, h in ((320, 568), (390, 664)):
                 await a.size(w, h, True)
                 await a.ev("document.querySelector('[data-family]').scrollIntoView({ block: 'center' }); 1")
-                same(f'{w} × {h}: so is the section', await a.js("(e => e.scrollWidth <= e.clientWidth && [...e.querySelectorAll('*')].every(x => x.getBoundingClientRect().right <= innerWidth))(document.querySelector('#su-settings [data-family-if]'))"), True)
+                same(f'{w} × {h}: so is the section', await a.js("(e => e.scrollWidth <= e.clientWidth && [...e.querySelectorAll('*')].every(x => x.getBoundingClientRect().right <= innerWidth))(document.querySelector('#su-settings section[data-family-if]'))"), True)
                 same(f'{w} × {h}: a finger can press its button', await a.js("document.querySelector('[data-family] button').getBoundingClientRect().height >= 40"), True)
                 await a.shot(f'section-{w}.png')
             await close(a)

@@ -22,6 +22,7 @@ const tryPart = require(file('family/tests/adapter.js'));
 
 const ROUNDS = +process.argv[2] || 60, SEED = +process.argv[3] || 1;
 let checks = 0, failures = 0;
+process.exitCode = 1;       // until the last line has been written: a promise never kept ends the run without a word
 function check(label, got, want) {
   checks++;
   const ok = JSON.stringify(got) === JSON.stringify(want);
@@ -189,6 +190,26 @@ const even = async (f, ...pages) => {
     const { later, done } = f.server.box.data;
     check('what a later version of the page has put there stays there', [later, done.later, done.games['lib:2:15']], [1, 2, { later: 4 }]);
     check('...and takes no game away that is here', [filled(a, 'lib:2:14'), filled(b, 'lib:2:14'), going(a).length], [3, 3, 1]);
+  }
+
+  section('the puzzles brought in');
+  {
+    const a = page(), b = page(), bring = (x, n, name) => R.keepMine(x.store, { givens: clues(3, n), kind: 'imp', level: 3, name }, now());
+    const names = (x) => Object.values(x.store.mine).map((m) => m.name).sort().join();
+    bring(a, 1, 'ett'); bring(a, 2, 'två'); bring(b, 3, 'tre'); a.store.seen.welcome = 1;
+    const f = await known(a, b);
+    check('those of both are on both when they meet', [names(a), names(b)], ['ett,tre,två', 'ett,tre,två']);
+    check('...what the page has shown once is each device\'s own', [a.store.seen, b.store.seen], [{ welcome: 1 }, {}]);
+    a.store.mine[clues(3, 1)].name = 'nytt namn'; delete b.store.mine[clues(3, 2)]; bring(b, 4, 'fyra');
+    await f.sync(a, b, a);
+    check('named on one, taken away and brought in on the other: so on both', [names(a), names(b)], ['fyra,nytt namn,tre', 'fyra,nytt namn,tre']);
+    const id = begin(a, 14, '123');
+    a.store.games[id].pace = [1, 25, 2, 35, 3, 45];
+    await f.sync(a, b, a);
+    check('when a game\'s digits came is known where they were written, and nowhere else', [game(a, id).pace.length, game(b, id).pace], [6, []]);
+    write(b, id, '4');
+    await f.sync(b, a);
+    check('...and not of a board that has been gone on with elsewhere', game(a, id).pace, []);
   }
 
   section('a game on two devices');

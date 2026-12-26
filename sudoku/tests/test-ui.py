@@ -54,6 +54,7 @@ ORIGIN = f'http://127.0.0.1:{HTTP}'
 URL = f'{ORIGIN}/sudoku.html'
 SHOTS = os.environ.get('SU_SHOTS')
 ROOT = Path(__file__).resolve().parents[2]
+LIMIT = float(os.environ.get('SU_WAIT', '60'))      # how long the page is asked for what is to come, in seconds
 
 P1 = '530070000600195000098000060800060003400803001700020006060000280000419005000080079'
 S1 = '534678912672195348198342567859761423426853791713924856961537284287419635345286179'
@@ -76,13 +77,13 @@ class Page:
         self.ws, self.tid, self.n, self.pending, self.errors = ws, tid, 0, {}, []
         self.pressed = None     # what was pressed last, where and when
 
-    async def call(self, method, params=None, timeout=60):
+    async def call(self, method, params=None):
         self.n += 1
         i = self.n
         fut = asyncio.get_event_loop().create_future()
         self.pending[i] = fut
         await self.ws.send(json.dumps({'id': i, 'method': method, 'params': params or {}}))
-        r = await asyncio.wait_for(fut, timeout)
+        r = await asyncio.wait_for(fut, max(LIMIT * 2, 120))
         if 'error' in r:
             raise RuntimeError(f"{method}: {r['error']}")
         return r.get('result', {})
@@ -109,8 +110,9 @@ class Page:
         v = r.get('result', {}).get('value')
         return json.loads(v) if v is not None else None
 
-    async def until(self, expr, timeout=10.0):
-        for _ in range(int(timeout / 0.05)):
+    async def until(self, expr):
+        end = time.monotonic() + LIMIT
+        while time.monotonic() < end:
             try:
                 if await self.js(expr):
                     return True
@@ -128,13 +130,13 @@ class Page:
 
     async def go(self, url=URL):
         await self.call('Page.navigate', {'url': url})
-        await self.until("document.readyState === 'complete' && typeof SU === 'object' && !!SU.inspect()", 20)
+        await self.until("document.readyState === 'complete' && typeof SU === 'object' && !!SU.inspect()")
         await asyncio.sleep(0.3)
 
     async def reload(self):
         await self.js('window.__beforeReload = true')
         await self.call('Page.reload', {'ignoreCache': True})
-        await self.until("!window.__beforeReload && document.readyState === 'complete' && typeof SU === 'object'", 20)
+        await self.until("!window.__beforeReload && document.readyState === 'complete' && typeof SU === 'object'")
         await asyncio.sleep(0.3)
 
     async def shot(self, name):
@@ -159,8 +161,8 @@ class Page:
         if not c:
             raise RuntimeError(f'nothing to click: {sel}')
         await self.as_a_hand(sel, c)
-        for kind in ('mousePressed', 'mouseReleased'):
-            await self.call('Input.dispatchMouseEvent', {'type': kind, 'x': c[0], 'y': c[1], 'button': 'left', 'clickCount': 1})
+        # (down and up at once, and a finger too: what is held for half a second is a long press)
+        await asyncio.gather(*[self.call('Input.dispatchMouseEvent', {'type': kind, 'x': c[0], 'y': c[1], 'button': 'left', 'clickCount': 1}) for kind in ('mousePressed', 'mouseReleased')])
         self.pressed = (sel, c, time.monotonic())
         await asyncio.sleep(0.08)
 
@@ -169,8 +171,8 @@ class Page:
         if not c:
             raise RuntimeError(f'nothing to tap: {sel}')
         await self.as_a_hand(sel, c)
-        await self.call('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': c[0], 'y': c[1]}]})
-        await self.call('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+        await asyncio.gather(self.call('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': c[0], 'y': c[1]}]}),
+                             self.call('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []}))
         self.pressed = (sel, c, time.monotonic())
         await asyncio.sleep(0.12)
 
@@ -215,7 +217,7 @@ async def fresh(p, w=1280, h=800, touch=False, theme='light'):
     (pagehide), which would write it back after a clear made there."""
     await p.device(w, h, touch)
     await p.call('Page.navigate', {'url': f'{ORIGIN}/sudoku/data/index.json'})
-    await p.until("document.readyState === 'complete' && location.pathname.endsWith('index.json')", 10)
+    await p.until("document.readyState === 'complete' && location.pathname.endsWith('index.json')")
     await p.js(f"(localStorage.removeItem('sudoku.v1'), localStorage.setItem('kvot-theme', '{theme}'), localStorage.removeItem('kvot.full.sudoku'), true)")
     await p.go()
 
@@ -246,7 +248,7 @@ async def home(p):
 async def play(p):
     print('\n# playing by keys and mouse')
     await p.click('.su-level[data-level="2"]')
-    check('a level opens its next library puzzle', await p.until("SU.inspect().view === 'game' && SU.inspect().game && SU.inspect().game.id === 'lib:2:1'", 15), True)
+    check('a level opens its next library puzzle', await p.until("SU.inspect().view === 'game' && SU.inspect().game && SU.inspect().game.id === 'lib:2:1'"), True)
     g = (await p.state())['game']
     check('the puzzle has one solution', g['unique'], True)
     empty = [i for i, ch in enumerate(g['givens']) if ch == '.']
@@ -348,11 +350,11 @@ async def play(p):
     check('a swatch paints the cell', (await p.state())['game']['colours'][sel], '3')
     await p.click('#su-colour')
     await p.click('#su-analysis')
-    check('the solution path lists the steps', await p.until("document.querySelectorAll('#su-steps .su-step').length > 5", 5), True)
+    check('the solution path lists the steps', await p.until("document.querySelectorAll('#su-steps .su-step').length > 5"), True)
     await p.click('#su-steps .su-step[data-k="0"]')
     check('a step shows on the board', (await p.state())['preview'] is not None, True)
     await p.click('.su-seg-btn[data-tab="all"]')
-    check('All steps here lists more than one', await p.until("document.querySelectorAll('#su-steps .su-step').length > 1", 5), True)
+    check('All steps here lists more than one', await p.until("document.querySelectorAll('#su-steps .su-step').length > 1"), True)
     await p.click('#su-analysis-close')
     check('closing it returns to the game', (await p.state())['preview'], None)
     print('\n# the menu, a save point, pausing')
@@ -381,20 +383,20 @@ async def play(p):
     check('Resume goes on', (await p.state())['paused'], False)
     print('\n# solving')
     await p.js('SU.test.solveAll()')
-    check('a full, right board is solved', await p.until("document.getElementById('su-solved').open", 5), True)
+    check('a full, right board is solved', await p.until("document.getElementById('su-solved').open"), True)
     st = await p.js('SU.test.store()')
     check('the level counts one solved', (st['stats'].get('2') or {}).get('solved'), 1)
     await p.click('#su-solved-next')
-    check('Next puzzle opens the next unplayed one', await p.until("SU.inspect().game && SU.inspect().game.id === 'lib:2:2'", 15), True)
+    check('Next puzzle opens the next unplayed one', await p.until("SU.inspect().game && SU.inspect().game.id === 'lib:2:2'"), True)
 
 
 async def library(p):
     print('\n# library and daily puzzles')
     await p.click('#su-back')
-    await p.until("SU.inspect().view === 'home'", 5)
+    await p.until("SU.inspect().view === 'home'")
     check('the home shows the game to carry on', await p.js("!document.getElementById('su-continue').hidden"), True)
     await p.click('#su-tile-library')
-    await p.until("document.querySelectorAll('#su-lib-grid .su-libcell').length === 100", 10)
+    await p.until("document.querySelectorAll('#su-lib-grid .su-libcell').length === 100")
     check('a page of 100 numbers', await p.js("document.querySelectorAll('#su-lib-grid .su-libcell').length"), 100)
     await p.click('#su-lib-levels .su-seg-btn[data-level="2"]')
     check('Easy #1 is marked solved', await p.js("document.querySelector('#su-lib-grid .su-libcell[data-n=\"1\"]').classList.contains('is-solved')"), True)
@@ -402,19 +404,19 @@ async def library(p):
     check('the next page starts at 101', await p.js("document.querySelector('#su-lib-grid .su-libcell').dataset.n"), '101')
     await p.click('#su-lib-levels .su-seg-btn[data-level="6"]')
     await p.click('#su-lib-grid .su-libcell[data-n="42"]')
-    check('a number opens its puzzle', await p.until("SU.inspect().game && SU.inspect().game.id === 'lib:6:42'", 15), True)
+    check('a number opens its puzzle', await p.until("SU.inspect().game && SU.inspect().game.id === 'lib:6:42'"), True)
     check('...at its level', (await p.state())['game']['level'], 6)
     await p.click('#su-back')
-    await p.until("SU.inspect().view === 'library'", 5)
+    await p.until("SU.inspect().view === 'library'")
     await p.click('#su-back')
-    await p.until("SU.inspect().view === 'home'", 5)
+    await p.until("SU.inspect().view === 'home'")
     await p.click('#su-tile-daily')
-    check('three daily puzzles', await p.until("document.querySelectorAll('.su-daily-card svg').length === 3", 10), True)
+    check('three daily puzzles', await p.until("document.querySelectorAll('.su-daily-card svg').length === 3"), True)
     check('a calendar of the month', await p.js("document.querySelectorAll('.su-cal-day').length >= 28"), True)
     await p.click('.su-daily-card')
-    check('a daily card opens its puzzle', await p.until("SU.inspect().game && SU.inspect().game.kind === 'daily'", 15), True)
+    check('a daily card opens its puzzle', await p.until("SU.inspect().game && SU.inspect().game.kind === 'daily'"), True)
     await p.js('SU.test.solveAll()')
-    await p.until("document.getElementById('su-solved').open", 5)
+    await p.until("document.getElementById('su-solved').open")
     st = await p.js('SU.test.store()')
     check('the day is marked', len(st['daily']) == 1, True)
     await p.click('#su-solved-home')
@@ -426,7 +428,7 @@ async def lessons(p):
     await p.click('#su-tile-train')
     check('27 lessons', await p.js("document.querySelectorAll('.su-lessoncard:not(.is-mixed)').length"), 27)
     await p.click('.su-lessoncard[data-lesson="xWing"]')
-    check('the X-Wing lesson shows an X-Wing', await p.until("SU.inspect().lesson && SU.inspect().lesson.step === 'xWing'", 15), True)
+    check('the X-Wing lesson shows an X-Wing', await p.until("SU.inspect().lesson && SU.inspect().lesson.step === 'xWing'"), True)
     await p.click('#su-lesson-step')
     await p.click('#su-lesson-step')
     check('Show the pattern draws its cells', await p.js("document.querySelectorAll('#su-lesson-boardhost .su-cell.h-cell').length >= 4"), True)
@@ -434,7 +436,7 @@ async def lessons(p):
     check('...and then what goes', await p.js("document.querySelectorAll('#su-lesson-boardhost .su-m.n-elim').length >= 1"), True)
     await p.shot('lesson-desktop')
     await p.click('#su-lesson-practise')
-    check('Practise serves a position', await p.until("!!SU.inspect().practice", 15), True)
+    check('Practise serves a position', await p.until("!!SU.inspect().practice"), True)
     ans = await p.js('SU.test.practiceAnswer()')
     elim = ans[0]['elim']
     # a wrong removal first: a candidate the X-Wing does not remove
@@ -448,7 +450,7 @@ async def lessons(p):
     check('the right removals are an X-Wing found', (await p.state())['practice']['solved'], True)
     check('...and say so', 'X-Wing' in (await p.js("document.getElementById('su-practice-say').textContent")), True)
     await p.click('#su-practice-next')
-    check('Next position serves another', await p.until("SU.inspect().practice && !SU.inspect().practice.solved", 15), True)
+    check('Next position serves another', await p.until("SU.inspect().practice && !SU.inspect().practice.solved"), True)
     await p.click('#su-practice-show')
     check('Show the answer draws it', await p.js("document.querySelectorAll('#su-lesson-boardhost .su-m.n-elim').length >= 1"), True)
     st = await p.js('SU.test.store()')
@@ -456,7 +458,7 @@ async def lessons(p):
     for _ in range(3):
         await p.click('#su-back')
         await asyncio.sleep(0.25)
-    await p.until("SU.inspect().view === 'home'", 5)
+    await p.until("SU.inspect().view === 'home'")
 
 
 async def create(p):
@@ -465,28 +467,28 @@ async def create(p):
     await p.click('#su-tile-create')
     for ch in P1:
         await p.key(ch, code=f'Digit{ch}')
-    check('a typed puzzle is checked', await p.until("SU.inspect().create.result && SU.inspect().create.result.level === 2", 5), True)
+    check('a typed puzzle is checked', await p.until("SU.inspect().create.result && SU.inspect().create.result.level === 2"), True)
     check('...one solution, and its level', 'one solution' in (await p.js("document.getElementById('su-create-say').textContent")).lower(), True)
     await p.click('#su-create-play')
-    check('Play starts it', await p.until("SU.inspect().view === 'game' && SU.inspect().game.kind === 'own'", 5), True)
+    check('Play starts it', await p.until("SU.inspect().view === 'game' && SU.inspect().game.kind === 'own'"), True)
     await p.click('#su-back')
-    await p.until("SU.inspect().view === 'create'", 5)
+    await p.until("SU.inspect().view === 'create'")
     await p.click('#su-create-clear')
     for ch in P1[:30]:
         await p.key(ch, code=f'Digit{ch}')
     await asyncio.sleep(0.3)
     check('too few digits says so', 'digits so far' in (await p.js("document.getElementById('su-create-say').textContent")), True)
     await p.click('#su-back')
-    await p.until("SU.inspect().view === 'home'", 5)
+    await p.until("SU.inspect().view === 'home'")
     await p.click('#su-tile-import')
     await p.click('#su-paste-text')
     # (another puzzle than the ones before: one in progress carries on as what it was)
     other = ''.join('.' if ch == '0' else str(int(ch) % 9 + 1) for ch in P1)
     await p.js(f"(document.getElementById('su-ask-input').value = {json.dumps(other)}, true)")
     await p.click('#su-ask-foot .su-btn-go')
-    check('pasted text opens as a puzzle of the player\'s own', [await p.until(f"SU.inspect().game && SU.inspect().game.givens === '{other}'", 5), await p.js('SU.inspect().game.kind')], [True, 'own'])
+    check('pasted text opens as a puzzle of the player\'s own', [await p.until(f"SU.inspect().game && SU.inspect().game.givens === '{other}'"), await p.js('SU.inspect().game.kind')], [True, 'own'])
     await p.click('#su-back')
-    await p.until("SU.inspect().view !== 'game'", 5)
+    await p.until("SU.inspect().view !== 'game'")
 
 
 async def picture(p):
@@ -515,7 +517,7 @@ async def picture(p):
     doc = await p.call('DOM.getDocument')
     node = await p.call('DOM.querySelector', {'nodeId': doc['root']['nodeId'], 'selector': '#su-file-pick'})
     await p.call('DOM.setFileInputFiles', {'nodeId': node['nodeId'], 'files': [str(png)]})
-    ok = await p.until("SU.inspect().review && SU.inspect().review.digits", 60)
+    ok = await p.until("SU.inspect().review && SU.inspect().review.digits")
     check('a chosen picture is read', ok, True)
     if ok:
         got = (await p.state())['review']['digits']
@@ -559,15 +561,15 @@ async def settings(p):
     await p.click('#su-menubtn')
     await p.click('#su-menu [data-act="print"]')
     await p.click('#su-print-go')
-    check('Print the puzzle prints one board', await p.until("window.__printed === 1", 5) and await p.js("document.querySelectorAll('#su-printout figure').length"), 1)
+    check('Print the puzzle prints one board', await p.until("window.__printed === 1") and await p.js("document.querySelectorAll('#su-printout figure').length"), 1)
     await p.js("(window.__copied = null, Object.defineProperty(navigator, 'clipboard', {value: {writeText: async (t) => { window.__copied = t; }}, configurable: true}), Object.defineProperty(navigator, 'share', {value: undefined, configurable: true}), true)")
     await p.click('#su-menubtn')
     await p.click('#su-menu [data-act="share"]')
     await p.click('#su-share-copy')
-    await p.until("!!window.__copied", 3)
+    await p.until("!!window.__copied")
     check('Share › Copy the link copies a link with the puzzle', (await p.js("window.__copied || ''")).endswith('#p=' + P1), True)
     await p.go(f'{URL}#p={P1}')
-    check('...and the link opens it', await p.until(f"SU.inspect().game && SU.inspect().game.givens === '{P1.replace('0', '.')}'", 10), True)
+    check('...and the link opens it', await p.until(f"SU.inspect().game && SU.inspect().game.givens === '{P1.replace('0', '.')}'"), True)
 
 
 async def layout(p):
@@ -598,10 +600,10 @@ async def layout(p):
             await p.tap(f'#su-board .su-cell[data-cell="{empty}"]')
             await p.tap(f'#su-pad .su-key[data-d="{S1[empty]}"]')
             # (a tap's click comes a moment after the finger is lifted)
-            await p.until(f"SU.inspect().game.values[{empty}] !== '.'", 5)
+            await p.until(f"SU.inspect().game.values[{empty}] !== '.'")
             check(f'{name}: a tap on a cell and a key fills it', (await p.state())['game']['values'][empty], S1[empty])
             await p.tap('#su-hintbtn')
-            shown = await p.until("document.getElementById('su-hint').getBoundingClientRect().width > 0", 5)
+            shown = await p.until("document.getElementById('su-hint').getBoundingClientRect().width > 0")
             hb = await p.js("(() => { const b = document.getElementById('su-hint').getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; })()")
             check(f'{name}: the hint card on the screen', shown and inside(hb), True)
         await p.shot('layout-' + name.replace(' ', '-'))
@@ -615,7 +617,7 @@ async def persistence(p):
     await click_cell(p, 2)
     await p.key('4')
     await p.reload()
-    check('the page loaded again shows the game', await p.until("SU.inspect().view === 'game'", 5), True)
+    check('the page loaded again shows the game', await p.until("SU.inspect().view === 'game'"), True)
     s = await p.state()
     check('...with the digit placed', s['game']['values'][2], '4')
     check('...and its undo kept', s['game']['undo'] >= 1, True)

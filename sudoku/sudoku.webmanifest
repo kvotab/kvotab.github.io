@@ -1,0 +1,24 @@
+{
+  "name": "Sudoku",
+  "short_name": "Sudoku",
+  "description": "70,000 puzzles in seven levels, a daily puzzle, hints that teach the technique behind each move, lessons, and puzzles read from a photo.",
+  "id": "/sudoku.html",
+  "start_url": "../sudoku.html",
+  "scope": "../sudoku",
+  "display": "standalone",
+  "background_color": "#14171c",
+  "theme_color": "#14171c",
+  "lang": "en",
+  "categories": ["games", "education"],
+  "launch_handler": { "client_mode": ["focus-existing", "auto"] },
+  "icons": [
+    { "src": "../resources/images/sudoku-icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "../resources/images/sudoku-icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "../resources/images/sudoku-icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Carry on", "url": "../sudoku.html#go", "icons": [{ "src": "../resources/images/sudoku-icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Daily puzzles", "url": "../sudoku.html#daily", "icons": [{ "src": "../resources/images/sudoku-icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Library", "url": "../sudoku.html#library", "icons": [{ "src": "../resources/images/sudoku-icon-192.png", "sizes": "192x192", "type": "image/png" }] }
+  ]
+}

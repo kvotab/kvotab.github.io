@@ -1,0 +1,45 @@
+<!doctype html>
+<!-- The picture that a link to the page is shown with (images/sudoku-share.png): gen-share-picture.py photographs this
+     page at 1200 x 630. The board is the page's own (sudoku-board.js), with an X-Wing on it as a hint draws it: a
+     position of the library's (Hard, number 2655), found by the page's own solver. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>The page's share picture</title>
+  <meta name="robots" content="noindex">
+  <link rel="stylesheet" href="../../resources/css/kvot.css">
+  <link rel="stylesheet" href="../css/sudoku.css">
+  <style>
+    html { background: none; }
+    body.su-body { position: relative; inset: auto; box-sizing: border-box; width: 1200px; height: 630px; margin: 0; overflow: hidden;
+      background: linear-gradient(100deg, #f3e7da, #f4f6f8 46%); color: #161b22; font-family: 'IBM Plex Sans', sans-serif; }
+    .words { position: absolute; top: 118px; left: 64px; width: 470px; }
+    .words img { display: block; width: 122px; height: 122px; margin-left: -8px; }
+    h1 { margin: 26px 0 20px; font-size: 92px; font-weight: 700; line-height: 1; letter-spacing: -0.02em; }
+    p { margin: 0; color: #454f5a; font-size: 33px; line-height: 1.34; }
+    #board { position: absolute; top: 45px; left: 606px; width: 540px; height: 540px; }
+    #board .su-board { border-radius: 9px; box-shadow: 0 2px 5px rgba(19, 23, 28, 0.1), 0 22px 60px rgba(19, 23, 28, 0.16); }
+  </style>
+</head>
+<body class="su-body">
+  <div class="words">
+    <img src="../../resources/images/sudoku-icon.svg" alt="">
+    <h1>Sudoku</h1>
+    <p>70,000 puzzles in seven levels, and hints that teach the technique behind each move</p>
+  </div>
+  <div id="board"></div>
+  <script src="../js/sudoku-core.js"></script>
+  <script src="../js/sudoku-logic.js"></script>
+  <script src="../js/sudoku-board.js"></script>
+  <script>
+    const clues = SU_CORE.parse(new URLSearchParams(location.search).get('clues'));
+    const state = SU_LOGIC.makeState(clues);
+    let step = SU_LOGIC.nextStep(state, {});
+    while (step && step.t !== 'xWing') { SU_LOGIC.apply(state, step); step = SU_LOGIC.nextStep(state, {}); }
+    SU_BOARD.create(document.getElementById('board'), {}).update({
+      values: Array.from(state.v), givens: clues, notes: Array.from(state.c, (m, i) => (state.v[i] ? 0 : m)), hint: { step, level: 4 },
+    });
+    document.title = step ? step.t : 'no step';
+  </script>
+</body>
+</html>

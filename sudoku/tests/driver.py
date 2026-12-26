@@ -5,7 +5,7 @@ keys, a real mouse and a real finger, and the running of a test's parts.
 Used by test-ui-more.py and test-ui-play.py, which say how the server and
 the browser are started. Nothing reaches the real clipboard, the device's
 sharing or a real file: the page is given stand-ins that keep what they
-are handed.
+are handed. What the server answers can be made to fail, too (faults).
 
 Nothing is given a length of time to happen in: the page is asked until
 the thing is so, for SU_WAIT seconds at the most (60). Only the hand has a
@@ -16,6 +16,7 @@ part, naming the question. SU_SLOW slows the page's thread so many times,
 SU_LAG adds so many milliseconds to every request, to try the waits.
 """
 import asyncio
+import base64
 import json
 import math
 import os
@@ -68,7 +69,9 @@ def blank_store(**parts):
 # What every document of the test starts with: the clipboard, the device's
 # sharing and a file saved are stand-ins that keep what they are handed
 # (window.__clip, window.__shared, window.__saved); window.__shareOn says
-# whether the page finds the device's sharing at all.
+# whether the page finds the device's sharing at all. The browser's own
+# question about the page as an app, which comes when it will, never reaches
+# the page: a test hands it one of its own (askToInstall).
 STANDINS = r"""
 (() => {
   window.__clip = { text: null, calls: 0 };
@@ -91,6 +94,19 @@ STANDINS = r"""
       return;
     }
     return click.call(this);
+  };
+  window.addEventListener('beforeinstallprompt', (e) => { if (e.isTrusted) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  // `answers`: what each press gives, 'accepted', 'dismissed' or 'no' (it will not ask just then)
+  window.askToInstall = (answers) => {
+    const e = new Event('beforeinstallprompt', { cancelable: true });
+    window.__prompts = 0;
+    e.prompt = () => {
+      const a = answers[window.__prompts++ % answers.length];
+      e.userChoice = Promise.resolve({ outcome: a });
+      return a === 'no' ? Promise.reject(new DOMException('not now', 'NotAllowedError')) : Promise.resolve();
+    };
+    dispatchEvent(e);
+    return true;
   };
   // the toasts the page shows, in order, the one it starts with too
   window.__toasts = [];
@@ -123,6 +139,8 @@ class Page:
         self.quiet = False   # while the offline part has the network away, errors are kept apart (muted), not dropped
         self.muted = []
         self.pressed = None  # what was pressed last, where and when
+        self.said = []       # what the test's own script in the page has told as it went (window.__say, see listen)
+        self.faults = {}     # what becomes of the requests (see faults)
 
     async def call(self, method, params=None, session=None):
         self.n += 1
@@ -140,6 +158,11 @@ class Page:
         except asyncio.TimeoutError:
             raise RuntimeError(f'the browser gave no answer to {method} in {wait:.0f} s') from None
 
+    async def short(self, *events):
+        """Events that follow each other at once: a finger or a button that is down for half a second, as it would be on a
+        slow computer, is a long press, and does something else."""
+        await asyncio.gather(*[self.call(method, params, session=self.sid) for method, params in events])
+
     async def pump(self):
         async for raw in self.bws:
             r = json.loads(raw)
@@ -149,13 +172,28 @@ class Page:
                 (self.muted if self.quiet else self.errors).append(str(d.get('exception', {}).get('description') or d.get('text', ''))[:300])
             elif m == 'Runtime.consoleAPICalled' and r['params'].get('type') in ('error', 'assert'):
                 (self.muted if self.quiet else self.console).append(' '.join(str(a.get('value', a.get('description', ''))) for a in r['params'].get('args', []))[:300])
+            elif m == 'Runtime.bindingCalled':
+                self.said.append(r['params'].get('payload'))
             elif m == 'Page.fileChooserOpened':
                 self.chooser = r['params'].get('backendNodeId')
+            elif m == 'Fetch.requestPaused':
+                asyncio.create_task(self.served(r['params'], r.get('sessionId')))
             elif m == 'Page.javascriptDialogOpening':
                 self.dialogs += 1
                 asyncio.create_task(self.call('Page.handleJavaScriptDialog', {'accept': False}, session=r.get('sessionId')))
             if 'id' in r and r['id'] in self.pending and not self.pending[r['id']].done():
                 self.pending[r['id']].set_result(r)
+
+    async def served(self, p, session):
+        how = next((h for part, h in self.faults.items() if part in p['request']['url']), None)
+        if how == 'silent':
+            return           # taken, and never answered
+        if how == 'fail':
+            await self.call('Fetch.failRequest', {'requestId': p['requestId'], 'errorReason': 'ConnectionReset'}, session=session)
+        elif how is None:
+            await self.call('Fetch.continueRequest', {'requestId': p['requestId']}, session=session)
+        else:                # a text in its place, '' for an empty file
+            await self.call('Fetch.fulfillRequest', {'requestId': p['requestId'], 'responseCode': 200, 'body': base64.b64encode(how.encode()).decode()}, session=session)
 
     async def ev(self, expr):
         # a promise is waited for, and what it gives is what comes back
@@ -203,6 +241,21 @@ async def frames(page, n=2):
 
 async def state(page):
     return await page.ev('SU.inspect()')
+
+
+async def listen(page):
+    """From here on what the test's script in the page says by __say(text) is kept (page.said), also when that page is left."""
+    page.said = []
+    await page.call('Runtime.addBinding', {'name': '__say'}, session=page.sid)
+
+
+async def faults(page, what):
+    """From here on each request whose address has one of the parts in it is broken ('fail'), taken and never answered
+    ('silent') or answered with another text ('' for an empty file); {} mends it all."""
+    page.faults = what
+    # (past the page's own copy for playing offline, which would answer in the server's place)
+    await page.call('Network.setBypassServiceWorker', {'bypass': bool(what)}, session=page.sid)
+    await page.call('Fetch.enable' if what else 'Fetch.disable', {'patterns': [{'urlPattern': '*'}]} if what else {}, session=page.sid)
 
 
 # ── Tabs and pages ──────────────────────────────────────────────────────────
@@ -259,6 +312,7 @@ async def close_tab(page):
         except Exception:
             pass
     page.tid = page.sid = None
+    page.faults = {}
 
 
 # ── Pressing ────────────────────────────────────────────────────────────────
@@ -296,23 +350,29 @@ async def press(page, sel, mods=0, button='left', fx=0.5, fy=0.5):
     x, y = await spot(page, sel, fx, fy)
     await as_a_hand(page, sel, (x, y))
     await page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': x, 'y': y}, session=page.sid)
-    await page.call('Input.dispatchMouseEvent', {'type': 'mousePressed', 'x': x, 'y': y, 'button': button, 'buttons': 1 if button == 'left' else 2,
-                                                 'clickCount': 1, 'modifiers': mods}, session=page.sid)
-    await page.call('Input.dispatchMouseEvent', {'type': 'mouseReleased', 'x': x, 'y': y, 'button': button, 'buttons': 0, 'clickCount': 1,
-                                                 'modifiers': mods}, session=page.sid)
+    await page.short(('Input.dispatchMouseEvent', {'type': 'mousePressed', 'x': x, 'y': y, 'button': button, 'buttons': 1 if button == 'left' else 2,
+                                                   'clickCount': 1, 'modifiers': mods}),
+                     ('Input.dispatchMouseEvent', {'type': 'mouseReleased', 'x': x, 'y': y, 'button': button, 'buttons': 0, 'clickCount': 1,
+                                                   'modifiers': mods}))
     page.pressed = (sel, (x, y), time.monotonic())
 
 
 async def tap(page, sel):
     x, y = await spot(page, sel)
     await as_a_hand(page, sel, (x, y))
-    await page.call('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': x, 'y': y}]}, session=page.sid)
-    await page.call('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []}, session=page.sid)
+    await page.short(('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': x, 'y': y}]}),
+                     ('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []}))
     page.pressed = (sel, (x, y), time.monotonic())
 
 
 def cell(i):
     return f'#su-board .su-cell[data-cell="{i}"]'
+
+
+# The small pictures of boards that are shown, and how many of them do not lie in the place they have.
+SMALL = """((all) => [all.length, all.filter((s) => { const a = s.getBoundingClientRect(), b = s.parentElement.getBoundingClientRect();
+  return ['left', 'top', 'right', 'bottom'].some((k) => Math.abs(a[k] - b[k]) > 1); }).length])
+  ([...document.querySelectorAll('svg.su-smallboard')].filter((s) => s.getClientRects().length))"""
 
 
 async def drag(page, points, touch=False, mods=0):
