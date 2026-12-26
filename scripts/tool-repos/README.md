@@ -29,10 +29,11 @@ published, and nothing is changed in them.
 - **What its list names**, a file or a whole folder (with a closing `/`),
   always the tool's folder and its page.
 - **What those files use**, read from the files themselves: what a page loads
-  by its tags, what a style loads by `url()`, and every quoted path in a
-  script that names a file of this repository, read from the script's folder,
-  from the top, and from each folder with a page in it (a script's address is
-  read from its page's). A run of quoted pieces counts too, as in
+  by its tags, what a style loads by `url()`, the icons that a web manifest
+  names for the page as an app, and every quoted path in a script that names a
+  file of this repository, read from the script's folder, from the top, and
+  from each folder with a page in it (a script's address is read from its
+  page's). A run of quoted pieces counts too, as in
   `os.path.join(HERE, '..', 'rb', 'tests', 'x.mat')`. Then what those use, and
   so on. Comments are left out of the reading, where a line starts one: they
   name files they do not use. A page at the top is a link, not a use: it comes

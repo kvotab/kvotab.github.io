@@ -156,6 +156,21 @@ async def on_cell(page, r, c):
     await asyncio.sleep(0.15)
 
 
+async def copied(page, before, secs=20):
+    """The text on the clipboard as soon as it is another than the one put there before; that one when none comes in time."""
+    for _ in range(secs * 10):
+        text = await window(page, 'text')
+        if text and text != before:
+            return text
+        await asyncio.sleep(0.1)
+    return before
+
+
+async def pasted(page, r, c, rows, columns):
+    """Until cells are pasted there in the Variables view: what was pasted is the selection, once the variable has it."""
+    return await until(page, f"(() => {{ const s = PL.app.current.vv.grid.sel(); return [s.r0, s.c0, s.r1, s.c1].join() === '{r},{c},{r + rows},{c + columns}'; }})()", 20)
+
+
 async def sec_grid():
     page = await fresh()
     try:
@@ -164,8 +179,8 @@ async def sec_grid():
         await until(page, "PL.app.current && PL.app.current.kind === 'var' && PL.app.current.vv.grid && PL.app.current.vv.grid.el.getBoundingClientRect().height > 40", 6)
         shut = await window(page, 'open')
         began = []
-        for ch in ('/', "'"):
-            await on_cell(page, 1, 1)
+        for row, ch in ((1, '/'), (2, "'")):       # (two presses on one cell, as soon as these come, are a double-click)
+            await on_cell(page, row, 1)
             await key(page, ch)
             began.append(await page.ev('[PL.app.current.vv.grid.editing, document.activeElement.value]'))
             await key(page, 'Escape')
@@ -173,13 +188,13 @@ async def sec_grid():
         await on_cell(page, 0, 0)
         await key(page, 'ArrowRight', 'Shift')
         await key(page, 'ArrowDown', 'Shift')
+        await window(page, 'put', 'nothing copied yet')
         await key(page, 'c', MOD)
-        await asyncio.sleep(0.4)
-        check(f'grid: {MOD}+C copies the cells chosen', await window(page, 'text'), '8\t1\n3\t5')
+        check(f'grid: {MOD}+C copies the cells chosen', await copied(page, 'nothing copied yet'), '8\t1\n3\t5')
         await window(page, 'put', '20\t30\n40\t50')
         await on_cell(page, 1, 1)
         await key(page, 'v', MOD)
-        await asyncio.sleep(0.8)
+        await pasted(page, 1, 1, 2, 2)
         check(f'grid: {MOD}+V pastes at the chosen one', (await command(page, "clc; fprintf('%g ', A)")).split()[-9:], '8 3 4 1 20 40 6 30 50'.split())
     finally:
         await leave(page, 'grid')
@@ -237,7 +252,7 @@ async def sec_box():
         await press(page, 'PL.app.current.vv.bPaste')
         shown = await boxed(page)
         await window(page, 'paste', True)
-        await asyncio.sleep(0.8)
+        await pasted(page, 1, 0, 1, 2)
         check('box: the Paste button of the Variables view pastes at the chosen cell', (shown, (await command(page, "clc; fprintf('%g ', A)")).split()[-4:]), (True, ['1', '5', '2', '6']))
         await page.ev("PL.app.runCommand(\"t = clipboard('paste');\"); 1")
         shown = await boxed(page)

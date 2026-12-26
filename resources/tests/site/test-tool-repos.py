@@ -15,7 +15,7 @@ For each list, scripts/tool-repos/<tool>.txt, build.py works out the tool's repo
     word in its name;
   * each line in its .gitignore stands under the note that it has in the site's, and under no other;
   * each page it holds loads, by its own tags and its styles' url(), only files it holds, read
-    from the page's folder;
+    from the page's folder, and each web manifest names only icons it holds;
   * each relative import, export from, import(), require() and importScripts() of a literal path,
     in the scripts it holds, reaches a file it holds where this repository has one;
   * each link in its Markdown files to a file of this repository reaches a file it holds, or goes
@@ -30,6 +30,7 @@ repository alone and running the tool's tests in it shows (scripts/tool-repos/RE
 No server and no browser; it needs a git checkout. Exit status is 0 when every check passes.
 """
 import importlib.util
+import json
 import posixpath
 import re
 import sys
@@ -116,7 +117,13 @@ for list_file in sorted(build.HERE.glob('*.txt')):
             p = build.resolve(posixpath.dirname(css), m.group(2))
             if p and p in commit.entries and p not in files:
                 missing.append(f'{css} loads {p}')
-    check(f'{name}: its pages and styles load only files it holds', not missing, '; '.join(missing[:5]))
+    for app in sorted(f for f in files if f.endswith('.webmanifest')):
+        what = json.loads(text(files[app][0]))
+        for picture in [p for part in (what, *what.get('shortcuts', [])) for k in ('icons', 'screenshots') for p in part.get(k, [])]:
+            p = build.resolve(posixpath.dirname(app), picture['src'])
+            if p not in files:
+                missing.append(f'{app} names {p}')
+    check(f'{name}: its pages, styles and web manifests load only files it holds', not missing, '; '.join(missing[:5]))
 
     missing = []
     for f in sorted(f for f in files if f.endswith(('.js', '.mjs', '.cjs', '.html'))):

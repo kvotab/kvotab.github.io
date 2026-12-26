@@ -13,12 +13,13 @@ published; in short:
   * What its list names, always its page and its folder, and every file of
     this repository that they use, at the same paths as here, so that every
     relative path in them still works. "Use" is read from the files: what a
-    page loads by its tags, what a style loads by url(), and every quoted path
-    in a script that names a file of the repository, read from the script's
-    folder, from the top and from each folder with a page in it; also a run of
-    quoted pieces, os.path.join(HERE, '..', 'rb', 'tests', 'x.mat'). Then what
-    those use, and so on. A line that starts a comment is not read. A page at
-    the top is a link, not a use: it comes only when the list names it.
+    page loads by its tags, what a style loads by url(), the icons that a web
+    manifest names, and every quoted path in a script that names a file of the
+    repository, read from the script's folder, from the top and from each
+    folder with a page in it; also a run of quoted pieces,
+    os.path.join(HERE, '..', 'rb', 'tests', 'x.mat'). Then what those use, and
+    so on. A line that starts a comment is not read. A page at the top is a
+    link, not a use: it comes only when the list names it.
   * Every licence or notice in the folder of a file it holds and the folders
     above it, and the package.json nearest above a script.
   * At the top: LICENSE, THIRD-PARTY-NOTICES.md and resources/tests/serve.py
@@ -68,7 +69,7 @@ NEVER = {'CNAME', 'robots.txt', 'sitemap.xml', '404.html', 'index.html', 'README
 # GitHub Pages, were it ever on, would leave out the files whose names start with _ (__init__.py).
 ALWAYS = ['LICENSE', 'THIRD-PARTY-NOTICES.md', 'resources/tests/serve.py', '.nojekyll']
 
-SCAN = ('.html', '.htm', '.js', '.mjs', '.cjs', '.css', '.py', '.jl', '.sh', '.json')
+SCAN = ('.html', '.htm', '.js', '.mjs', '.cjs', '.css', '.py', '.jl', '.sh', '.json', '.webmanifest')
 SCAN_LIMIT = 1_500_000          # bytes: larger files are bundles and data, which name nothing
 SCHEME = re.compile(r'^[a-z][a-z0-9+.-]*:', re.I)
 LITERAL = re.compile(r'''(["'`])([^"'`\s<>{}()$\\|;,*]+?)\1''')
@@ -196,7 +197,7 @@ def code_of(path, text):
     if path.endswith(('.html', '.htm')):
         text = re.sub(r'<!--.*?-->', ' ', text, flags=re.S)
     starts = ('#',) if path.endswith(('.py', '.jl', '.sh')) else ('//', '/*', '*')
-    if path.endswith('.json'):
+    if path.endswith(('.json', '.webmanifest')):
         return text
     return '\n'.join(line for line in text.split('\n') if not line.lstrip().startswith(starts))
 

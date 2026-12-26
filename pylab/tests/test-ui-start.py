@@ -307,7 +307,7 @@ async def sec_fold():
         await D.press(page, '.pl-cmd')
         check('fold: a press elsewhere puts it away', (await page.ev(SHAPE))['strip'], False)
         await page.ev("PL.app.stripTabs.home.click(); [...PL.app.stripEl.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'New Script').click(); S.frames()")
-        check('fold: a press on a button does it, and puts the strip away', ((await page.ev(SHAPE))['strip'], await page.ev("PL.app.current && PL.app.current.kind")), (False, 'file'))
+        check('fold: a press on a button does it, and puts the strip away', ((await page.ev(SHAPE))['strip'], await until(page, "PL.app.current && PL.app.current.kind", 20)), (False, 'file'))
         await D.reload(page)
         await page.ev(MORE)
         check('fold: folded at the next visit too', (await page.ev(SHAPE))['strip'], False)
