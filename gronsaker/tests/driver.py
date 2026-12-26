@@ -82,6 +82,18 @@ STAND_INS = r"""
   window.__late = () => { const now = [...far.values()]; far.clear(); now.forEach(ring => ring()); };
   window.__hold = (ms = 0) => { held = performance.now() + ms; };
   window.__go = () => { if (held === null) return; behind = wall() * k - held; held = null; due.forEach((ring, id) => { due.delete(id); ring(); }); };
+
+  // A scroll that the page asks to go gently begins some frames later, on a busy computer a good many. Until it is there
+  // the page does not stand still, though it may look so. (Something may have stopped it: after two seconds it is over.)
+  const glides = new Map();
+  window.__gliding = () => { for (const [e, { to, at }] of glides) if (Math.abs(e.scrollTop - to) < 1.5 || wall() - at > 2000) glides.delete(e); return glides.size > 0; };
+  for (const name of ['scrollTo', 'scrollBy']) {
+    const plain = Element.prototype[name];
+    Element.prototype[name] = function (o, ...more) {
+      if (o && o.behavior === 'smooth') glides.set(this, { to: Math.max(0, Math.min((name === 'scrollBy' ? this.scrollTop : 0) + o.top, this.scrollHeight - this.clientHeight)), at: wall() });
+      return plain.call(this, o, ...more);
+    };
+  }
 })();
 """
 
@@ -275,7 +287,7 @@ class Page:
           const like = [...document.querySelectorAll({json.dumps(sel)})].filter(e => e.getClientRects().length && ({json.dumps(text)} === null || e.textContent.trim() === {json.dumps(text)})), thing = document.getElementById('gr-new');
           if (thing.open && !like.some(e => thing.contains(e))) {{ thing.close(); return null; }}
           if (!thing.open && GR.inspect().coming.length && !GR.busy() && document.getElementById('gr-given').hidden) return null;
-          const e = like[{index}], calm = () => GR_DOM.settled() && !GR_BARS.young() && !GR_BARS.due();
+          const e = like[{index}], calm = () => GR_DOM.settled() && !GR_BARS.young() && !GR_BARS.due() && !__gliding();
           if (!e || e.disabled || e.getAttribute('aria-disabled') === 'true' || !calm()) return null;
           const box = () => {{ const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }};
           // (A line that has just come lets a press through at first, and takes it a moment later: it is waited for.)
@@ -323,7 +335,7 @@ class Page:
 
     async def still(self):
         """Until the page has scrolled to where it was going."""
-        await self.when("""(async c => { const a = c.scrollTop; for (let i = 0; i < 6; i++) await new Promise(r => requestAnimationFrame(r)); return c.scrollTop === a; })(document.getElementById('gr-content'))""", 'the page stands still')
+        await self.when("""!__gliding() && (async c => { const a = c.scrollTop; for (let i = 0; i < 6; i++) await new Promise(r => requestAnimationFrame(r)); return c.scrollTop === a; })(document.getElementById('gr-content'))""", 'the page stands still')
 
     async def key(self, name, times=1):
         code, vk, text = KEYS.get(name, (None, ord(name[0].upper()), name if len(name) == 1 else None))
