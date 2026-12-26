@@ -802,8 +802,8 @@ async def main():
             await browser(bws, 'Target.closeTarget', {'targetId': t['id']})
         tid, page = await open_page(bws, f'{BASE}/rb.html', settle=4)
         try:
-            check('the welcome says what a right-click in the tree does', await page.ev(
-                "[...document.querySelectorAll('.welcome-section li')].some(li => /^Right-click in the tree to send the selection to the User Interface for statsmodels/.test(li.textContent))"))
+            check('the help says what a right-click in the tree does', await page.ev(
+                "(() => { openHelp(); const said = [...document.querySelectorAll('#rbHelpPanel li')].some(li => /^Right-click in the tree to send the selection to the User Interface for statsmodels/.test(li.textContent)); closeHelp(); return said; })()"))
             await page.ev(SETUP)
             await page.ev(f'({BUILD})("fx.h5", {json.dumps({"odd": ODD})})')
             await asyncio.sleep(1)

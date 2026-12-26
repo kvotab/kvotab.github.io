@@ -3,7 +3,7 @@
 worker (rb/js/rb-lazy-worker.js) does.
 
 The page cannot tell which of the two opened a file: both answer open, group,
-values and close, and the page is built on those answers. So every answer
+values, part and close, and the page is built on those answers. So every answer
 about each file is asked of both -- the reader under Node, the worker in the
 site's page in Chrome -- and they must be the same, value for value and type
 for type. The worker's answers go through src/codec.js as the reader's do, so
@@ -13,7 +13,8 @@ The files: the site's fixtures -- among them a dataset of each kind HDF5 has
 (odd.h5), and one file sound and damaged in each of its ways (whole.h5,
 damage.json) -- and one made here with h5py of what is awkward to carry: NaN,
 infinities, -0, 64-bit integers past 2**53, text that is not ASCII, links of
-each kind, a compound, a 2-D and an LZF dataset.
+each kind, a compound, a 2-D and an LZF dataset, and one that is stored in
+pieces, packed, and has scales and a label along its dimensions.
 
 When this passes, and only then, put rb-lazy-worker.js's new hash in
 build.mjs's READER_MIRRORS; the build refuses to run until the two have been
@@ -75,6 +76,10 @@ def make_awkward(path):
         g.create_dataset('strings', data=np.array(['x', 'åäö'], dtype=h5py.string_dtype()))
         g.create_dataset('compound', data=np.array([(1.5, 2), (np.nan, -1)], dtype=[('x', 'f8'), ('n', 'i4')]))
         g.create_dataset('lzf', data=np.arange(1000) * 0.5, compression='lzf', chunks=(250,))
+        along = f.create_dataset('along', data=np.arange(60, dtype=np.float32).reshape(20, 3), chunks=(5, 3), maxshape=(None, 3), compression='gzip', shuffle=True)
+        f['time'].make_scale('time')
+        along.dims[0].attach_scale(f['time'])
+        along.dims[1].label = 'layer'
         g['soft'] = h5py.SoftLink('/time')
         g['broken'] = h5py.SoftLink('/nowhere')
         g['ext'] = h5py.ExternalLink('other.h5', '/x')
@@ -90,6 +95,7 @@ PAGE_WALK = """(async (b64) => {
   out.open = Object.assign({}, opened, { fid: 'fid' });
   const queue = ['/'];
   const datasets = [];
+  out.parts = {};
   while (queue.length) {
     const g = queue.shift();
     const answer = await rbLazyCall('group', { fid, path: g });
@@ -97,7 +103,12 @@ PAGE_WALK = """(async (b64) => {
     for (const c of answer.children || []) {
       const p = g === '/' ? `/${c.name}` : `${g}/${c.name}`;
       if (c.type === 'Group') queue.push(p);
-      if (c.type === 'Dataset') datasets.push(p);
+      if (c.type !== 'Dataset') continue;
+      datasets.push(p);
+      if (!c.shape || !c.shape.length) continue;
+      // (every other of its values in each dimension, from the second)
+      const ranges = c.shape.map(n => [n > 2 ? 1 : 0, n, 2]);
+      out.parts[p] = await rbLazyCall('part', { fid, path: p, ranges }).catch(e => ({ refused: e.message }));
     }
   }
   out.values = await rbLazyCall('values', { fid, paths: datasets.concat(['/does/not/exist']) });
@@ -184,7 +195,7 @@ async def main():
                         print('        ' + line)
                 else:
                     print(f'ok    {os.path.basename(path)}: every answer the same '
-                          f'({len(reader["groups"])} groups, {values} datasets\' values{f", {unread} that cannot be read" if unread else ""})')
+                          f'({len(reader["groups"])} groups, {values} datasets\' values, parts of {len(reader["parts"])}{f", {unread} that cannot be read" if unread else ""})')
             logs = [m for k, m in page.logs if 'favicon' not in m.lower()]
             if logs:
                 print('FAIL  the page logged: ' + '; '.join(logs[:3]))
@@ -195,11 +206,14 @@ async def main():
     # The codec on its own: what goes in comes out.
     rt = subprocess.run(['node', '-e', r"""
       const { encode, decode } = require('./src/codec.js');
+      class Reference { constructor(at) { this.ref_data = at; } }
       const same = (a, b) => Object.is(a, b) || (typeof a === 'object' && a !== null && typeof b === 'object' && b !== null
         && a.constructor === b.constructor && Object.keys(a).length === Object.keys(b).length
         && Object.keys(a).every(k => same(a[k], b[k])));
       const cases = [NaN, Infinity, -Infinity, -0, 0, 5n, -(2n ** 63n), undefined, null, 'åäö', [1, NaN, [2n]],
         { a: NaN, b: { c: -0 } }, { __kvot__: 'NaN', v: 1 }, new Float64Array([1, NaN]), new BigInt64Array([2n ** 62n])];
+      // (an object of a class arrives as one of none, with what it held)
+      if (!same(decode(encode([new Reference(new Uint8Array([7, 0]))])), [{ ref_data: new Uint8Array([7, 0]) }])) console.log('FAIL a reference');
       const bad = cases.filter(c => { const d = decode(JSON.parse(JSON.stringify(encode(c), (k, v) => ArrayBuffer.isView(v) ? { __view: v.constructor.name, d: Array.from(v, String) } : v), (k, v) => v && v.__view ? new globalThis[v.__view](v.d.map(x => v.__view.startsWith('Big') ? BigInt(x) : Number(x))) : v)); return !same(c, d); });
       console.log(bad.length ? 'FAIL ' + bad.map(String).join(', ') : 'ok');
     """], capture_output=True, text=True, cwd=EXT)

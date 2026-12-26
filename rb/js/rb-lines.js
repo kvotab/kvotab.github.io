@@ -260,9 +260,10 @@ function linesBox() {
       clearTimeout(said);
       said = setTimeout(() => { status.textContent = ''; }, 2500);
     }),
-    button('⬇ CSV', 'Save the table as a CSV file', () => {
-      saveFileAs(new Blob([linesAsText(_linesTable, ',', escapeCSV)], { type: 'text/csv' }), `chart_lines_${Date.now()}.csv`);
+    button('CSV', 'Save the table as a CSV file', () => {
+      saveFileAs(new Blob([linesAsText(_linesTable, ',', escapeCSV)], { type: 'text/csv' }), chartFileName('_lines.csv'));
     }));
+  tools.lastChild.prepend(pageIcon('download'));
   label.append(_el('span', 'rb-lines-name'), tools);
 
   const scroll = _el('div', 'rb-values-box');
@@ -360,7 +361,8 @@ function refreshLinesTable() {
       const cell = _el(key === 'name' ? 'th' : 'td');
       if (key === 'name') {
         cell.scope = 'row';
-        const { color, dash, width } = plotDiv.data[row.index].line || {};
+        // (as it is drawn: a line that was given no colour has one of Plotly's)
+        const { color, dash, width } = ((plotDiv._fullData || [])[row.index] || plotDiv.data[row.index]).line || {};
         const swatch = _el('span', 'rb-lines-swatch');
         swatch.style.borderTop = `${Math.max(1.5, width || 2)}px ${{ solid: 'solid', dot: 'dotted' }[dash || 'solid'] || 'dashed'} ${color || 'currentColor'}`;
         cell.append(swatch);
@@ -383,10 +385,11 @@ function refreshLinesTable() {
   if (keyboard) box.querySelector(keyboard)?.focus({ preventScroll: true });
 
   const end = (t) => valuesShort(Number(t.toPrecision(3)));
-  box.querySelector('.rb-values-note').textContent = [
-    all ? 'Over all times.' : `Over the times in view, ${end(view[0])} to ${end(view[1])}${timeUnit ? ` ${timeUnit}` : ''}.`,
-    _linesTable.asked || at === null ? '' : `The values are at the ${topIsTotal ? 'Total’s peak' : 'highest peak'}: type a time, or click in the chart, for another.`
-  ].filter(Boolean).join(' ');
+  const note = box.querySelector('.rb-values-note');
+  note.textContent = all ? 'Over all times.' : `Over the times in view, ${end(view[0])} to ${end(view[1])}${timeUnit ? ` ${timeUnit}` : ''}.`;
+  if (!_linesTable.asked && at !== null) {
+    note.append(` The values are at the ${topIsTotal ? 'Total’s peak' : 'highest peak'}`, _el('span', 'rb-screen-only', ': type a time, or click in the chart, for another'), '.');
+  }
 }
 
 /** The same once what is under way is done: a zoom also restyles the legend's lines. */

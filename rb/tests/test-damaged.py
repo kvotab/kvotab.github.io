@@ -203,7 +203,7 @@ async def read(bws, lazy):
 
         for path, why in (('/packed', 'filter returned failure during read'), ('/texts', 'bad global heap collection signature'), ('/lists', 'bad global heap collection signature')):
             await ev(f'__select({json.dumps(path)})')
-            check(f'{path}: its values cannot be read', await ev("__panel('Values', 'Data Preview')"), [['Values', f'They cannot be read: {THERE}. (HDF5 says: {why}.)']])
+            check(f'{path}: its values cannot be read', await ev("__panel('Values', 'Value')"), [['Values', f'They cannot be read: {THERE}. (HDF5 says: {why}.)']])
         await ev("__select('/about')")
         check('a list of attributes that cannot be read', await ev("[__panel('Attributes'), document.querySelectorAll('#info .rb-values tbody tr').length]"),
               [[['Attributes', f'They cannot be read: {THERE}. (HDF5 says: bad version number for attribute message.)']], 3])
@@ -430,7 +430,7 @@ async def compressed(bws, lazy):
         await ev('__openGroups()')
         path = await ev("[...document.querySelectorAll('#tree .tree-item.dataset')].map(r => r.dataset.path).find(p => { const e = FileService.get(loadedFiles['lzf.h5'], p); const s = lazyStateOf(e); return (s ? s.known(p).filters : e.filters.map(f => f.id)).includes(32000); })")
         await ev(f'__select({json.dumps(path)})')
-        said = await ev("__panel('Values', 'Data Preview').map(([, text]) => text.slice(0, 90)).join() + __told.join(' ')")
+        said = await ev("__panel('Values', 'Value').map(([, text]) => text.slice(0, 90)).join() + __told.join(' ')")
         check('a decompressor that cannot be fetched', [w in said for w in ('lzf decompressor could not be loaded', 'annot be read')], [True, True])
         await ev('__openWay()')
         await ev("__select('/')")

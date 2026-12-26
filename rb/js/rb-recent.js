@@ -67,6 +67,8 @@ async function recentTransaction(mode, ask) {
   return new Promise((resolve, reject) => {
     const transaction = db.transaction('files', mode);
     const request = ask(transaction.objectStore('files'));
+    // (told that this is all: of a page on its way out a browser keeps only what is)
+    if (mode === 'readwrite' && transaction.commit) transaction.commit();
     transaction.oncomplete = () => resolve(request ? request.result : undefined);
     transaction.onerror = transaction.onabort = () => reject(transaction.error || new Error('no storage'));
   });
@@ -134,6 +136,7 @@ function forgetRecent(id) {
 
 /** Empty the list. */
 function forgetAllRecent() {
+  _lastVisit = null;   // (its record is among them)
   return changeRecent(async () => {
     await recentTransaction('readwrite', (store) => { store.clear(); });
     _recentFiles = [];
@@ -158,7 +161,7 @@ async function openRecent({ id, name, handle, url }) {
     }
     setFileLoadProgress(0, `${name}…`);
     await openAddress(url, { context: 'openRecent', onProgress: (as, read, total) => setFileLoadProgress(total ? read / total : null, `${as} — ${kvotFormatBytes(read)}`) });
-    await showOpenedFiles('openRecent');
+    await showOpenedFiles();
   } catch (err) {
     hideFileLoadTicker();
     if (handle && err && err.name === 'NotFoundError') {
@@ -166,7 +169,7 @@ async function openRecent({ id, name, handle, url }) {
       notifyUser(`${name} is not where it was, and is off the list. Open finds it where it is now.`);
       return;
     }
-    reportFailure('openRecent', err, { userMessage: `Could not open ${name}: ${err && err.message ? err.message : err}` });
+    reportFailure('openRecent', err, { told: notOpened(name, err) });
   }
 }
 
@@ -178,14 +181,16 @@ function recentFacts({ url, was }) {
   try { return new URL(url).hostname; } catch (_) { return 'on this computer'; }
 }
 
-/** The list under the tree's note while no file is open, and in the Open menu. */
+/** The list on the start screen, under the last visit (visitCard), and in the Open menu. */
 function showRecent() {
   const box = document.getElementById('recentFiles');
   if (box) {
     const had = box.contains(document.activeElement) ? [...box.querySelectorAll('.rb-recent-forget')].indexOf(document.activeElement) : -1;
-    box.hidden = fileOrder.length > 0 || rbInVsCode();
-    box.replaceChildren();
-    if (!box.hidden && _recentFiles.length) {
+    const none = fileOrder.length > 0 || rbInVsCode();
+    const visit = none ? null : visitCard();
+    box.replaceChildren(...(visit ? [visit] : []));
+    box.hidden = !visit && (none || !_recentFiles.length);
+    if (!none && _recentFiles.length) {
       const list = _el('ul');
       for (const entry of _recentFiles) {
         const open = _el('button', 'rb-recent-open', entry.name);
@@ -201,19 +206,10 @@ function showRecent() {
         row.append(open, forget, _el('span', 'rb-recent-facts', recentFacts(entry)));
         list.append(row);
       }
-      box.append(_el('h4', '', 'Opened before'), list);
+      box.append(_el('h3', '', 'Opened before'), list);
       // One taken off: the keyboard goes on from the one that stands there now
       const left = box.querySelectorAll('.rb-recent-forget');
       if (had >= 0 && left.length) left[Math.min(had, left.length - 1)].focus({ preventScroll: true });
-    }
-    if (!box.hidden) {
-      const example = _el('button', 'rb-recent-open', 'Open an example');
-      example.type = 'button';
-      example.title = 'Two runs of made-up numbers, to try the page with';
-      example.addEventListener('click', () => { openExample(); });
-      const line = _el('p', 'rb-recent-example', _recentFiles.length ? '' : 'No file at hand? ');
-      line.append(example);
-      box.append(line);
     }
   }
 

@@ -44,8 +44,8 @@ const KVOT = (() => {
       href: './rb.html',
       label: 'Data Browser',
       group: 'data',
-      desc: 'Open HDF5, MATLAB, JSON and XML files: walk the tree, plot and export to Excel.',
-      words: 'h5 he5 fig viewer compare datafil visa jämför',
+      desc: 'Open HDF5, NetCDF, MATLAB, CSV and JSON files: walk the tree, plot and export.',
+      words: 'h5 he5 hdf nc npy npz numpy fig xml excel viewer compare datafil visa jämför',
     },
     {
       href: './ensdf.html',

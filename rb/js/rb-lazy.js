@@ -85,13 +85,16 @@ function wantsLazyFile(file) {
 
 /* ── the worker ─────────────────────────────────────────────────────────── */
 
+/** Its address. (The copy for work without a network has it too: rb-offline.js.) */
+const RB_LAZY_WORKER = './rb/js/rb-lazy-worker.js?v=20261226';
+
 let _rbLazyWorker = null;
 let _rbLazySeq = 0;
 const _rbLazyPending = new Map();
 
 function rbLazyWorker() {
   if (_rbLazyWorker) return _rbLazyWorker;
-  _rbLazyWorker = new Worker('./rb/js/rb-lazy-worker.js?v=20261223');
+  _rbLazyWorker = new Worker(RB_LAZY_WORKER);
   _rbLazyWorker.onmessage = (event) => {
     const { id, ok, err } = event.data || {};
     const pending = _rbLazyPending.get(id);
@@ -242,6 +245,9 @@ class RbLazyDataset {
     this.shape = entity.shape;
     this.dtype = entity.dtype;
     this.metadata = entity.metadata || null;   // (only of the kinds whose dtype does not say what they are)
+    this.stored = entity.stored || null;   // (its chunks and filters, where it has any)
+    this.scales = entity.scales || null;   // (what it is along: scalesOf, rb-scales.js)
+    this.labels = entity.labels || null;
     this.attrs = rbLazyAttrs(entity);
     this.unreadAttrs = entity.unreadAttrs || '';
   }
@@ -432,8 +438,7 @@ class RbLazyState {
  */
 async function ingestHdf5Lazy(file, context = 'ingestHdf5Lazy') {
   const head = await file.slice(0, 1024 * 1024 + 8).arrayBuffer();
-  const check = validateHdf5Buffer(head);
-  if (!check.ok) throw new Error(`${file.name}: ${check.reason}`);
+  if (!validateHdf5Buffer(head).ok) throw new Error(`${file.name}: ${whyNotOpened(head)}`);
   const end = raiseHdf5End(head, file.size);
 
   const call = rbLazyCallTelling(() => { tellNotOnDisk(file.name); });
@@ -516,7 +521,14 @@ async function rbPrepareLazy(state, path, isGroup) {
       reads.push(...rbChartDatasets(group, path));
     }
   } else if (state.isDataset(path)) {
-    reads.push(path);
+    // (one too large to be read whole is read as it is looked at: partOf, rb-scales.js)
+    if (!readInParts(state.entity(path))) reads.push(path);
+    // What it is along: its scales, wherever in the file they are (rb-scales.js)
+    for (const scale of new Set((state.known(path).scales || []).flat())) {
+      if (!state.pathSet.has(scale)) continue;
+      await state.ensureGroup(rbLazyDirname(scale));
+      if (state.isDataset(scale)) reads.push(scale);
+    }
   }
   // The background choices of a chart: the "_" datasets of the group, of its
   // IndexLists, and of the file's (collectBackgroundSourceOptions).

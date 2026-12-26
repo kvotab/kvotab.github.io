@@ -23,27 +23,28 @@ try { self.postMessage({ cmd: 'started' }); } catch (e) { /* ignore */ }
 // break intersect mode with no change here. Pinned to the same bytes as well:
 // importScripts cannot check a hash, so the build is fetched with the page's
 // `integrity` -- the browser refuses anything else -- and run from those bytes.
-(async function loadH5wasm() {
-  try {
-    const response = await fetch('https://cdn.jsdelivr.net/npm/h5wasm@0.10.3/dist/iife/h5wasm.js',
-      { integrity: 'sha384-aTwh/FuQtcJd8ZKNGmoaUAXO8xDHXruMNlIXSL5FcavrkZ17sYyYy+oosr/yDsnf' });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const url = URL.createObjectURL(await response.blob());
-    try { importScripts(url); } finally { URL.revokeObjectURL(url); }
-  } catch (e) {
-    // we'll surface an error on compute requests
-    console.warn('tree-worker: failed to load h5wasm', e);
-  }
+// The second server has the same file, for when the first cannot be reached
+// (rb-libs.js).
+const h5wasmLoaded = (async function loadH5wasm() {
+  const from = async (address) => {
+    const answer = await fetch(address, { integrity: 'sha384-aTwh/FuQtcJd8ZKNGmoaUAXO8xDHXruMNlIXSL5FcavrkZ17sYyYy+oosr/yDsnf' });
+    if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
+    return answer;
+  };
+  const response = await from('https://cdn.jsdelivr.net/npm/h5wasm@0.10.3/dist/iife/h5wasm.js')
+    .catch(() => from('https://unpkg.com/h5wasm@0.10.3/dist/iife/h5wasm.js'));
+  const url = URL.createObjectURL(await response.blob());
+  try { importScripts(url); } finally { URL.revokeObjectURL(url); }
 })();
 
+/** The library, once it is here; where it cannot be had, that is thrown at once, and the page does without the worker. */
 async function waitForH5Wasm() {
-  let attempts = 0;
-  while (typeof self.h5wasm === 'undefined' && attempts < 150) {
-    await new Promise(r => setTimeout(r, 100));
-    attempts++;
+  try {
+    await h5wasmLoaded;
+    if (self.h5wasm.ready instanceof Promise) await self.h5wasm.ready;
+  } catch (e) {
+    throw new Error(`h5wasm not available in worker: ${(e && e.message) || e}`);
   }
-  if (typeof self.h5wasm === 'undefined') throw new Error('h5wasm not available in worker');
-  if (self.h5wasm.ready instanceof Promise) await self.h5wasm.ready;
   return self.h5wasm;
 }
 

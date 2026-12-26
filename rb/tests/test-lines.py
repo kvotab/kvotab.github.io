@@ -92,7 +92,7 @@ HELPERS = r"""(() => {
   window.__type = (text) => { const el = document.getElementById('linesTime'); el.value = text; el.dispatchEvent(new Event('input', { bubbles: true })); };
   window.__view = async (update) => { await Plotly.relayout('plotlyChart', update); await __wait(20); await __drawn(); };
   window.__saved = [];
-  saveFileAs = async (blob, name) => { __saved.push([name.replace(/\d+/, 'N'), await blob.text()]); };
+  saveFileAs = async (blob, name) => { __saved.push([name, await blob.text()]); };
   rbCopyText = async (text) => { window.__copied = text; return true; };
   return true;
 })()"""
@@ -300,7 +300,7 @@ async def table(bws):
         await ev('__until(() => __saved.length && window.__copied)')
         check('copied with every digit, a tab between', await ev('__copied.split("\\n")[1].split("\\t").slice(0, 3)'), ['digits', str(1 / 3), '10'])
         check('saved as a CSV file', await ev('__saved[0]'),
-              ['chart_lines_N.csv', 'Line,Peak (Bq/year),Time of peak (years),At 10 years (Bq/year),Integral (Bq)\ndigits,0.3333333333333333,10,0.3333333333333333,%s\n'
+              ['digits_one_lines.csv', 'Line,Peak (Bq/year),Time of peak (years),At 10 years (Bq/year),Integral (Bq)\ndigits,0.3333333333333333,10,0.3333333333333333,%s\n'
                % (await ev('linesTable(document.getElementById("plotlyChart"), null).rows[0].integral'))])
         integral = await ev('linesTable(document.getElementById("plotlyChart"), null).rows[0].integral')
         check('  (its integral)', abs(integral - ((0.1 + 1 / 3) / 2 * 10 + (1 / 3 + 0.2) / 2 * 10 + 0.15 * 20 + 0.05 * 60)) < 1e-12)

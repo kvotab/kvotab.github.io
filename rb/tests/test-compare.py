@@ -556,7 +556,7 @@ async def files(bws):
         check('  when it is, its unit in the head', rows[1:] and a['Time of it (years)'], '100')
         check('whole numbers of 64 bits as they are', [by['/parameters/big'][k] for k in ('There in one.h5', 'There in two.h5')], ['9007199254740992', '9007199254740993'])
         check('what cannot be measured in words', by['/parameters/names']['How they differ'], '1 of 3: “c” → “d” at 3')
-        await ev("(async () => { __type('compareFilter', 'results'); await __press('⬇ CSV'); __type('compareFilter', ''); await __until(() => __saved.length); })()")
+        await ev("(async () => { __type('compareFilter', 'results'); await __press('CSV'); __type('compareFilter', ''); await __until(() => __saved.length); })()")
         name, text = await ev("(() => { const [name, b] = __saved.pop(); return [name, new TextDecoder().decode(Uint8Array.from(atob(b), c => c.charCodeAt(0)))]; })()")
         check('CSV: what the list shows, by a name of both files', [name, len(text.strip().split('\n')), text.startswith('Path,Unit,How they differ,')], ['compare_one_and_two_values.csv', 3, True])
 
@@ -564,7 +564,7 @@ async def files(bws):
         await ev("""(async () => {
           const make = (v) => __file(({ f, group, set, say }) => { say(f, { note: v ? '=1+1' : '=HYPERLINK("http://x")' }); group('/g'); set('/g/=2+2', [v]); set('/g/@b', v ? ['=3+3'] : ['+4'], {}, null, 'S5'); });
           await __open({ 'x.h5': await make(0), '=y.h5': await make(1) });
-          openComparison(['x.h5', '=y.h5'].map(fileKey => ({ fileKey, base: '/' }))); await __done(); await __press('⬇ Excel'); await __until(() => __saved.length); })()""")
+          openComparison(['x.h5', '=y.h5'].map(fileKey => ({ fileKey, base: '/' }))); await __done(); await __press('Excel'); await __until(() => __saved.length); })()""")
         name, b64 = await ev('__saved.pop()')
         book = workbook()(b64)
         check('a sheet for what came of it and one for each list', [name, list(book.sheets)], ['compare_x_and__y.xlsx', ['Summary', 'Values', 'In one only', 'Attributes']])

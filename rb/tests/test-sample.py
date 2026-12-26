@@ -148,9 +148,9 @@ async def main():
             s = await shows(page, "'[]'")
             check('open already, they are not to be opened again', [s['names'], s['ticked'], s['load']], [made, [], 'disabled'])
             await page.ev("closeSampleDataDialog()")
-            await page.ev("(async () => { await closeFiles(fileOrder.slice()); for (let i = 0; i < 100 && document.getElementById('recentFiles').hidden; i++) await new Promise(r => setTimeout(r, 50)); })()")
-            await page.ev("(async () => { document.querySelector('.rb-recent-example button').click(); for (let i = 0; i < 200 && !(fileOrder.length === 2 && currentChartData); i++) await new Promise(r => setTimeout(r, 50)); })()", timeout=40)
-            check('Open an example, under the empty tree, opens them too', await page.ev('fileOrder'), made)
+            await page.ev("(async () => { await closeFiles(fileOrder.slice()); for (let i = 0; i < 100 && !document.getElementById('rbStart').getClientRects().length; i++) await new Promise(r => setTimeout(r, 50)); })()")
+            await page.ev("(async () => { document.querySelector('#rbStart [data-on-click=openExample]').click(); for (let i = 0; i < 200 && !(fileOrder.length === 2 && currentChartData); i++) await new Promise(r => setTimeout(r, 50)); })()", timeout=40)
+            check('Open an example, on the start screen, opens them too', await page.ev('fileOrder'), made)
 
             await page.ev("(() => { if (window._realFetch) window.fetch = window._realFetch; return 1; })()")
             check('no console errors throughout', page.logs[:3], [])

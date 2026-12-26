@@ -25,16 +25,17 @@ one. 68 checks, a few seconds, no VS Code:
 
 ## test-reader.py: the reader answers as the site's worker does
 
-The page reads a large file through four questions (open, group, values,
+The page reads a large file through five questions (open, group, values, part,
 close). On the site `rb/js/rb-lazy-worker.js` answers them; in VS Code
 `src/reader.mjs` does, in the extension host. This asks both about every group
-and every dataset of each file and compares the answers value for value and
-type for type, after the worker's have gone through `src/codec.js` as the
+and every dataset of each file, and for part of each dataset, and compares the
+answers value for value and type for type, after the worker's have gone through `src/codec.js` as the
 reader's do. The files are the site's fixtures -- a dataset of each kind HDF5
 has among them, and one file sound and damaged in each of its ways -- and one it
 makes with h5py of what is awkward to carry: NaN, the infinities, -0, 64-bit
 integers past 2^53, text that is not ASCII, soft, broken and external links, a
-compound, a 2-D and an LZF dataset.
+compound, a 2-D and an LZF dataset, and one stored in pieces, packed, with a
+scale along one of its dimensions and a label on the other. 11 checks.
 
 Needs the site's server and Chrome, as in `rb/tests/README.md`:
 
@@ -54,14 +55,14 @@ reader opens them there. Compare with the site's `--open` fingerprints:
     python3 rb/tests/compare.py site-never.json vscode-never.json
 
 and the same with `always`, where the extension's reader reads the files.
-Measured (VS Code 1.135), six fields differ in both, all in the first step,
-the page's inventory before anything is loaded, and all expected:
+Measured (VS Code 1.135), five fields differ in both, four of them in the first
+step, the page's inventory before anything is loaded, and all expected:
 
 | Field | Why |
 |---|---|
-| `dom.inventory/controlIds` | the site's map and navigation are not built in; VS Code adds `_defaultStyles` and `_vscodeApiScript` |
-| `dom.inventory/inputs` | 68 to 60: the Open button and its URL, Sample Data, Google Drive and VS Code lines, the full window button and the site's navigation and footer controls are not built in, and the light/dark toggle is the extension's own in place of the site's |
-| `dom.inventory/treePlaceholder`, `hiddenAtStart`, `chartControlLabels` | a view exists only once a file is in it, so the inventory is taken with sample-a.h5 loaded |
+| `dom.inventory/controlIds` | the Open menu, the full window button, the offer to install the page and the site's map and navigation are not built in; VS Code adds `_defaultStyles` and `_vscodeApiScript` |
+| `dom.inventory/inputs` | 82 to 71: with those go the Open menu's five lines, the start screen's buttons for a URL, Google Drive and the example, and the site's light/dark toggle; *Add Files* and a toggle of the extension's own are in their place |
+| `dom.inventory/treePlaceholder`, `hiddenAtStart` | a view exists only once a file is in it, so the inventory is taken with sample-a.h5 loaded |
 | `_extension_log` | a field only this walk has: what the pages reported to the extension (empty) |
 
 Anything else that moves is the extension showing something the site does
@@ -70,24 +71,28 @@ README names differ (`load.two.files/lazy` and the two `memfs` counts).
 
 ## test-vscode.py: what only the extension does
 
-Opening whole and lazily, past 2 GiB, compressed both ways, empty, dropped
-into the page; Save through VS Code (CSV, Excel, the Python button's script,
-presets, the tree's selection as HDF5, which the tree's menu offers here
-beside the row's own lines and without Send, the chart as a PNG of 2400 by
-1600 dots and as an SVG from the chart's menu, a dataset's values as CSV
-from their table); Add Files; the preset dialog; the files bar
-(no site header, footer or kvot mark, the boxes from its left, Add Files,
-the toggle and the ? for Help at its right end, measured in px); Help under
-the bar and down to the window's foot, where the site has its footer;
-VS Code's theme, and the light/dark toggle, kept in
-`hdf5Browser.theme` and followed by every view; Open Together, same-named
-files from two folders, a file rewritten on disk; the channel refusing
-what the page was not given; Ecolego assessments (read whole, the runs asked
-for in the page, through Add Files and Open Together, the same runs opened
-again when the file is rewritten, a run saved as HDF5); and, last, the files
-rebuilt under the running extension (as a .vsix of the same version installed
-over it does), after which a new view must say to reload the window. 56
-checks.
+Opening whole and lazily, past 2 GiB, compressed both ways, empty, dropped into
+the page; the kinds that are not HDF5 (a NumPy array, a NetCDF file of the
+classic format, a MAT-file, a CSV table through the Explorer's menu), read
+whole though `readLazily` says always, and HDF5 under another name, which is
+not; the start screen, while a file is on its way, after one that could not be
+read and when the last is closed; Save through VS Code (CSV, Excel and the
+Python script from the chart's Export menu, presets, the tree's selection as
+HDF5, which the tree's menu offers here beside the row's own lines and without
+Send, the chart as a PNG of 2400 by 1600 dots and as an SVG from the chart's
+own menu, a dataset's values as CSV from their table); Add Files; the preset
+dialog; the files bar (no site header, footer or kvot mark, the boxes from its
+left, Add Files, the toggle and the ? for Help at its right end, measured in
+px); a file closed in a view and added to it again, or written anew on the
+disk, when it stays closed; Help under the bar and down to the window's foot,
+where the site has its footer; VS Code's theme, and the light/dark toggle, kept
+in `hdf5Browser.theme` and followed by every view; Open Together, same-named
+files from two folders, a file rewritten on disk; the channel refusing what the
+page was not given; Ecolego assessments (read whole, the runs asked for in the
+page, through Add Files and Open Together, the same runs opened again when the
+file is rewritten, a run saved as HDF5); and, last, the files rebuilt under the
+running extension (as a .vsix of the same version installed over it does),
+after which a new view must say to reload the window. 69 checks.
 
     python3 rb-vscode/test/test-vscode.py
 
@@ -104,12 +109,12 @@ into the browser that was showing there and closes that editor again
 page: files from the Finder the page reads itself, addresses from the
 Explorer it passes to the extension. The test drops a file, then more (once
 the stand-in editor was closed too soon and every later drop reached
-nothing), two at once, the same file again, with Shift both kinds and a
-name that is not HDF5, and checks that a preview, Open Together and the
-setting off still open a browser of their own; last, three files dropped
-where no browser is open, which must make one browser with the three in it
-(VS Code opens a tab each and loads only the first), and a drop after it.
-25 checks, on 1.100 and 1.135.
+nothing), two at once, the same file again, a MAT-file, with Shift both
+kinds of drop, a table in text and a name that Add Files does not list, and
+checks that a preview, Open Together and the setting off still open a browser
+of their own; last, three files dropped where no browser is open, which must
+make one browser with the three in it (VS Code opens a tab each and loads only
+the first), and a drop after it. 28 checks, on 1.100 and 1.135.
 
     python3 rb-vscode/test/test-drop.py
 

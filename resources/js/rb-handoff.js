@@ -60,8 +60,9 @@
    ── What is accepted ──
 
    Only origins in RB_HANDOFF_ALLOWED_ORIGINS, only when the page was opened
-   with a #handoff hash, only bytes that pass the HDF5 signature check, and
-   only up to the same size limit the file picker enforces.
+   with a #handoff hash, only bytes of a kind the page opens from the disk too
+   (ingestFileBuffer), and only up to the same size limit the file picker
+   enforces.
    ========================================================================== */
 
 'use strict';   // see the script manifest in rb.html for why
@@ -107,8 +108,6 @@ const HANDOFF_READY_PING_MS = 1000;
 let _handoffWaitTimers = [];
 /** Interval announcing readiness, stopped when anything arrives. */
 let _handoffReadyPinger = null;
-/** The tree's own placeholder text, put back if nothing is ever sent. */
-let _handoffTreePlaceholder = null;
 
 /**
  * Say that this tab is open and waiting, from the moment it loads.
@@ -122,11 +121,7 @@ let _handoffTreePlaceholder = null;
 function beginHandoffWait() {
   setFileLoadProgress(0, 'Waiting for the other page…');
 
-  const tree = document.getElementById('tree');
-  if (tree && tree.classList.contains('loading')) {
-    _handoffTreePlaceholder = tree.textContent;
-    tree.textContent = 'Waiting for the other page to send a file…';
-  }
+  expectFile('Waiting for the other page to send a file…');
 
   _handoffWaitTimers.push(setTimeout(() => {
     setFileLoadProgress(null, 'Still waiting for the other page…');
@@ -135,10 +130,7 @@ function beginHandoffWait() {
   _handoffWaitTimers.push(setTimeout(() => {
     endHandoffWait();
     hideFileLoadTicker();
-    const treeEl = document.getElementById('tree');
-    if (treeEl && _handoffTreePlaceholder && treeEl.classList.contains('loading')) {
-      treeEl.textContent = _handoffTreePlaceholder;
-    }
+    expectFile('');
     kvotTrace('[handoff] Nothing arrived — stopped waiting.');
   }, HANDOFF_WAIT_GIVEUP_MS));
 }
@@ -213,7 +205,7 @@ function isHandoffOriginAllowed(origin) {
  * Make a sender-supplied name safe to use as a file key.
  * Names are escaped before they reach the DOM, so this is about keeping keys
  * sane rather than about injection: no path separators, no control characters,
- * bounded length, and an HDF5 extension -- or an Ecolego assessment's.
+ * bounded length, and the ending of a kind the page opens, or HDF5's.
  *
  * @param {*} name
  * @param {number} [index] - Position in a multi-file handoff, for the fallback name
@@ -228,7 +220,7 @@ function sanitizeHandoffName(name, index = 0) {
     clean = index > 0 ? `handoff-${index + 1}.h5` : 'handoff.h5';
   }
   if (clean.length > 120) clean = clean.slice(0, 120);
-  if (!/\.(h5|hdf5|he5|eas)$/i.test(clean)) clean += '.h5';
+  if (!RB_FILE_ENDING.test(clean)) clean += '.h5';
   return clean;
 }
 
@@ -279,6 +271,7 @@ async function receiveHandoffMessage(event) {
   const data = event.data;
   const entries = handoffEntriesFromMessage(data);
   const loaded = [];
+  let fileName = 'The file from the other page';
 
   /*
     Progress is reported per file and then per phase within a file. One big
@@ -294,31 +287,31 @@ async function receiveHandoffMessage(event) {
 
   try {
     for (let i = 0; i < entries.length; i++) {
-      const fileName = sanitizeHandoffName(entries[i].name, i);
+      fileName = sanitizeHandoffName(entries[i].name, i);
       phase(i, `Receiving ${fileName}…`);
+      expectFile(`Opening ${fileName}…`);
 
       const buffer = await handoffPayloadToBuffer(entries[i].payload);
       if (!buffer) throw new Error(`${fileName}: no ArrayBuffer, typed array or Blob in the message.`);
       if (buffer.byteLength > RB_HANDOFF_MAX_BYTES) {
-        throw new Error(`${fileName}: ${kvotFormatBytes(buffer.byteLength)} exceeds the `
-                        + `${kvotFormatBytes(RB_HANDOFF_MAX_BYTES)} handoff limit.`);
+        throw new Error(`${fileName}: it has ${kvotFormatBytes(buffer.byteLength)}, and another page can send up to `
+                        + `${kvotFormatBytes(RB_HANDOFF_MAX_BYTES)}. Save it there, and open it here from the disk.`);
       }
 
       phase(i, `Opening ${fileName} (${kvotFormatBytes(buffer.byteLength)})…`);
       loaded.push(...await ingestFileBuffer(fileName, buffer, 'receiveHandoffMessage'));
     }
 
-    await showOpenedFiles('receiveHandoffMessage');
+    await showOpenedFiles();
 
     replyToHandoff(event, { kvot: 'rb-opened', names: loaded });
     kvotTrace('[handoff] Opened', loaded.join(', '), 'from', event.origin);
   } catch (err) {
     hideFileLoadTicker();
     replyToHandoff(event, { kvot: 'rb-error', message: err.message || String(err) });
-    reportFailure('handoff:receive', err, {
-      userMessage: 'The file handed over by the other page could not be opened.'
-    });
+    reportFailure('handoff:receive', err, { told: notOpened(fileName, err, ', as another page sent it') });
   }
+  expectFile('');
 }
 
 /**

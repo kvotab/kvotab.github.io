@@ -242,6 +242,7 @@ function updateTabs(forceRefresh) {
     tab.addEventListener('auxclick', (e) => e.preventDefault());
   });
   markChangedFiles();
+  showStart();
   showRecent();
 
   restoreFileBoxFocus(tabsContainer, focus);
@@ -279,6 +280,7 @@ function updateTabs(forceRefresh) {
   // file is unticked and ticked again, and goes with the last file (removeFile).
   const treeModeContainer = document.getElementById('treeModeContainer');
   if (treeModeContainer) treeModeContainer.style.display = files.length > 1 ? 'inline-flex' : 'none';
+  readyTreeWorkerFor(files);
 
   // Hide search when no files
   if (files.length === 0) {
@@ -354,7 +356,7 @@ function restoreFileBoxFocus(list, focus) {
 async function closeFileBox(fileName, keepFocus) {
   const at = fileOrder.indexOf(fileName);
   const next = at < 0 ? null : (fileOrder[at + 1] ?? fileOrder[at - 1] ?? null);
-  await removeFile(fileName);
+  await closeForNow([fileName]);
   if (!keepFocus) return;
   const list = document.getElementById('fileTabs');
   if (next && fileOrder.includes(next)) restoreFileBoxFocus(list, { file: next, close: false });

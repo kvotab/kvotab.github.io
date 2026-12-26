@@ -30,13 +30,14 @@ const ask = (cmd, args) => new Promise((resolve, reject) => {
   worker.postMessage({ id, cmd, args });
 });
 
-// The walk the page side makes too: every group, then every dataset's values.
+// The walk the page side makes too: every group, and part of each dataset in it, then every dataset's values.
 const out = { groups: {} };
 const opened = await ask('open', { file: path.resolve(process.argv[2]) });
 const fid = opened.fid;
 out.open = Object.assign({}, opened, { fid: 'fid' });
 const queue = ['/'];
 const datasets = [];
+out.parts = {};
 while (queue.length) {
   const g = queue.shift();
   const answer = await ask('group', { fid, path: g });
@@ -44,7 +45,11 @@ while (queue.length) {
   for (const c of answer.children || []) {
     const p = g === '/' ? `/${c.name}` : `${g}/${c.name}`;
     if (c.type === 'Group') queue.push(p);
-    if (c.type === 'Dataset') datasets.push(p);
+    if (c.type !== 'Dataset') continue;
+    datasets.push(p);
+    if (!c.shape || !c.shape.length) continue;
+    const ranges = c.shape.map(n => [n > 2 ? 1 : 0, n, 2]);
+    out.parts[p] = await ask('part', { fid, path: p, ranges }).catch(e => ({ refused: e.message }));
   }
 }
 out.values = await ask('values', { fid, paths: datasets.concat(['/does/not/exist']) });

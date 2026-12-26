@@ -8,9 +8,20 @@
    ========================================================================== */
 
 /* The site's links are its own colour, not VS Code's link blue. */
-.welcome-panel a,
+.rb-help a,
 .url-dialog a {
   color: inherit;
+}
+
+/* ── the start screen ────────────────────────────────────────────────────
+   A view waits for its file for a moment, which is said only once it is
+   more than one: a file that is there at once shows no words before it. */
+.rb-start-wait {
+  animation: rb-vscode-waits 0s 0.4s backwards;
+}
+
+@keyframes rb-vscode-waits {
+  from { visibility: hidden; }
 }
 
 /* ── the files bar ──────────────────────────────────────────────────────

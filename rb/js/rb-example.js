@@ -98,7 +98,7 @@ async function exampleBytes(name) {
     drawn('flow', 0.004, 'm/year', { type: 'logu', a: 0.001, b: 0.02 });
 
     const borehole = f.create_group('borehole');
-    rbSetAttrs(borehole, { information: 'Measurements down a borehole: Line, in the data preview, draws them against the depth' });
+    rbSetAttrs(borehole, { information: 'Measurements down a borehole, by depth: X axis, over the chart of one of them, sets it against the depth' });
     const depth = Float64Array.from({ length: 80 }, (_, i) => 5 + 10 * i);
     put(borehole, 'depth', depth, { unit: 'm' });
     put(borehole, 'salinity', depth.map(d => 0.2 + 12 / (1 + Math.exp((420 - d) / 60)) + 0.25 * chance.normal()), { unit: 'g/l' });
@@ -118,6 +118,12 @@ async function exampleBytes(name) {
   }
 }
 
+/** Open one of the made-up runs. */
+async function openMadeFile(name, context) {
+  await ingestHdf5Buffer(name, await exampleBytes(name), context);
+  fileCameFrom({ name, as: name, made: true }, [name]);
+}
+
 /**
  * Open the made-up runs, with a chart of the first to begin with.
  *
@@ -127,8 +133,8 @@ async function exampleBytes(name) {
 async function openExample(names = EXAMPLE_FILES.map(({ name }) => name)) {
   setFileLoadProgress(null, 'Making the example…');
   try {
-    for (const name of names) await ingestHdf5Buffer(name, await exampleBytes(name), 'openExample');
-    await showOpenedFiles('openExample');
+    for (const name of names) await openMadeFile(name, 'openExample');
+    await showOpenedFiles();
   } catch (err) {
     hideFileLoadTicker();
     reportFailure('openExample', err, { userMessage: 'The example could not be made.' });

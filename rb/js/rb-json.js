@@ -173,7 +173,14 @@ async function docOpen(fileName, tree, datasets, context) {
   await yieldForPaint();
   const h5 = await easWriteHdf5(tree, (done) => setFileLoadProgress(datasets ? done / datasets : null,
     `${fileName}: ${done.toLocaleString('en-US')} of ${datasets.toLocaleString('en-US')} values written…`));
-  return [await ingestHdf5Buffer(fileName, h5, context)];
+  const name = await ingestHdf5Buffer(fileName, h5, context);
+  noteWrittenHere(name);
+  return [name];
+}
+
+/** A file is open that was written out as HDF5 as it was opened: elsewhere it is that once it is saved (pythonFileName). */
+function noteWrittenHere(fileKey) {
+  easOpenedRuns.set(fileKey, { file: loadedFiles[fileKey], saveAs: `${fileStem(fileKey).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')}.h5`, is: `what this page made of ${fileKey}` });
 }
 
 /** A text file's bytes, refused when there are none or more than the page reads of a document. */

@@ -27,6 +27,8 @@ registerActions({
   loadSelectedSampleData: () => loadSelectedSampleData(),
   openVscodeDialog:       () => openVscodeDialog(),
   closeVscodeDialog:      () => closeVscodeDialog(),
+  openExample:            () => openExample(),
+  openChartExport:        (event, el) => openChartExport(el),
   openPythonDialog:       () => openPythonDialog(),
   closePythonDialog:      () => closePythonDialog(),
   copyPythonCode:         () => copyPythonCode(),
@@ -40,6 +42,10 @@ registerActions({
   toggleFullWindow:       () => toggleFullWindow(),
   // The help, beside the page (rb-help.js).
   toggleHelp:             () => toggleHelp(),
+  openHelpAt:             (event, el) => openHelpAt(el.dataset.topic, el),
+  openMessages:           () => openMessages(),
+  // The page as an app (rb-offline.js).
+  installApp:             () => installApp(),
 
   /* ── Chart series and overlays ────────────────────────────────────────── */
   toggleDynamicLegend:     () => toggleDynamicLegend(),

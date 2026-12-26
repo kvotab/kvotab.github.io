@@ -24,29 +24,17 @@
   <link rel="icon" href="./resources/images/rb-icon-32.png" sizes="32x32" type="image/png">
   <link rel="icon" href="./resources/images/rb-icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./resources/images/rb-icon-180.png">
+  <link rel="manifest" href="./rb/rb.webmanifest">
   <title>Data Browser — kvot ab</title>
-  <meta name="description" content="Browse HDF5 (.h5), MATLAB (.mat, .fig), JSON and XML files straight in your browser: explore the tree, inspect datasets, plot them, see figures drawn and export to Excel.">
+  <meta name="description" content="Open HDF5, NetCDF, MATLAB, NumPy, CSV, JSON and XML files straight in your browser: walk the tree, see the values as charts and tables, compare two files, and save charts and data to Excel.">
   <link rel="canonical" href="https://kvotab.se/rb.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="kvot ab">
   <meta property="og:title" content="Data Browser — kvot ab">
-  <meta property="og:description" content="Browse HDF5 (.h5), MATLAB (.mat, .fig), JSON and XML files straight in your browser: explore the tree, inspect datasets, plot them, see figures drawn and export to Excel.">
+  <meta property="og:description" content="Open HDF5, NetCDF, MATLAB, NumPy, CSV, JSON and XML files straight in your browser: walk the tree, see the values as charts and tables, compare two files, and save charts and data to Excel.">
   <meta property="og:url" content="https://kvotab.se/rb.html">
   <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
   <meta name="twitter:card" content="summary">
-  <script src="https://cdn.plot.ly/plotly-2.27.0.min.js" integrity="sha384-Hl48Kq2HifOWdXEjMsKo6qxqvRLTYqIGbvlENBmkHAxZKIGCXv43H6W1jA671RzC" crossorigin="anonymous"></script>
-  <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js" integrity="sha384-eeLEhtwdMwD3X9y+8P3Cn7Idl/M+w8H4uZqkgD/2eJVkWIN1yKzEj6XegJ9dL3q0" crossorigin="anonymous"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" integrity="sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG" crossorigin="anonymous"></script>
-  <script src="./resources/js/xlsxwrite.js?v=20261223"></script>
-  <script>
-    /*
-      This flag used to be set here unconditionally, which made it true even
-      when xlsxwrite.js had failed to load - a script that 404s does not stop
-      the next one running. It survived only because its one reader also tests
-      window.XlsxWriter. Now it says what it claims to say.
-    */
-    window.xlsxReady = typeof XlsxWriter !== 'undefined';
-  </script>
   <script>
     // Set the theme before first paint so dark-mode visitors get no white flash.
     (function () {
@@ -54,13 +42,17 @@
         var t = localStorage.getItem('kvot-theme');
         if (!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
         document.documentElement.setAttribute('data-theme', t);
+        // a file is on its way (rb-handoff.js, rb-source.js): the start screen says so, and never how one is opened
+        if (/^#(handoff(=|$)|url=)/.test(location.hash) || /[?&]url=/.test(location.search)) document.documentElement.classList.add('rb-expecting');
         // the full window (the button at the files bar's right end): no site header or footer, from the first paint
         if (localStorage.getItem('kvot.rb.full') === '1') document.documentElement.classList.add('rb-full');
       } catch (e) { /* storage unavailable — site.js will apply the default */ }
+      // a window of its own, as an app (rb-offline.js): always so, and without the ways back to the site
+      if (matchMedia('(display-mode: standalone)').matches || navigator.standalone === true) document.documentElement.classList.add('rb-full', 'rb-app');
     })();
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261223a">
-  <link rel="stylesheet" href="./rb/css/rb.css?v=20261223">
+  <link rel="stylesheet" href="./rb/css/rb.css?v=20261226">
 </head>
 <body>
   <div id="dropOverlay">
@@ -69,7 +61,7 @@
   
   <header></header>
 
-  <input id="fileInput" type="file" accept=".h5,.hdf5,.he5,.eas,.mat,.fig,.json,.xml" multiple />
+  <input id="fileInput" type="file" accept=".h5,.hdf5,.he5,.hdf,.h5ad,.h5mu,.loom,.nxs,.keras,.nc,.nc4,.cdf,.mat,.fig,.npy,.npz,.csv,.tsv,.txt,.dat,.json,.jsonc,.geojson,.xml,.eas,.gz,.zip" multiple />
 
   <!-- ======================================================================
        Modal dialogs. They all share the .url-dialog-overlay / .url-dialog
@@ -79,7 +71,7 @@
   <div id="urlDialog" class="url-dialog-overlay" style="display:none;">
     <div class="url-dialog" role="dialog" aria-modal="true" aria-labelledby="urlDialogTitle">
       <h3 id="urlDialogTitle">Load a file from a URL</h3>
-      <p>Enter the direct URL to an <code>.h5</code> / <code>.hdf5</code> file, a MATLAB MAT-file (<code>.mat</code>) or figure (<code>.fig</code>), a JSON (<code>.json</code>) or XML (<code>.xml</code>) file, or an Ecolego assessment (<code>.eas</code>).</p>
+      <p>The address of the file itself, not of a page that has a link to it. It can be of any kind that opens from the disk: HDF5, NetCDF, MATLAB, NumPy, CSV, JSON, XML or Ecolego, also packed with gzip or zip.</p>
       <!-- (no letter of it is the browser's to change: Safari curls the quotes, a phone starts with a capital) -->
       <input type="text" id="urlInput" class="url-input" placeholder="https://example.com/data.h5" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />
       <!--
@@ -216,8 +208,7 @@
        files the first is drawn with full lines and the others thinner); a
        drag moves it, and × closes it (rb-tabs.js, which made tabs of them
        once, and whose class names say so still). At the right end: Open, a
-       menu of the ways in (with no file open, the hint before it says so),
-       and the full window, the page without the site's header and footer,
+       menu of the ways in, and the full window, the page without the site's header and footer,
        where the kvot mark goes to the home page and the site's light/dark
        switch stands beside the button. How the trees of several files are
        put together, ∅ ∩ ∪, is at the right of the tree's heading.
@@ -232,7 +223,6 @@
       <button class="ticker-cancel" data-on-click="cancelTreeRefresh" title="Cancel" style="display:none;">✕</button>
     </div>
     <div class="rb-bar-end">
-      <span class="rb-files-hint">No files open: drop them on the page, or</span>
       <div class="rb-open">
         <button type="button" class="rb-open-btn" id="rbOpen" popovertarget="rbOpenMenu" aria-haspopup="menu" title="Open files: from this computer, from a URL, or the sample data">Open</button>
         <div class="rb-menu" id="rbOpenMenu" popover role="menu" aria-label="Open">
@@ -245,6 +235,8 @@
         </div>
       </div>
       <button type="button" class="theme-toggle rb-fullonly" data-on-click="kvot:toggleTheme" title="Switch to dark mode" aria-label="Switch to dark mode">🌙</button>
+      <!-- from the first error on: what has gone wrong in the visit (rb-messages.js) -->
+      <button type="button" class="rb-msgbtn" id="rbMessages" data-on-click="openMessages" aria-haspopup="dialog" hidden><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2 14.4 13.4H1.6Z"/><path d="M8 6.6v3M8 11.6v.01"/></svg></button>
       <button type="button" class="rb-helpbtn" id="rbHelp" data-on-click="toggleHelp" aria-expanded="false" aria-controls="rbHelpPanel" aria-label="Help" title="Help: how the page is used, and its keys">?</button>
       <button type="button" class="rb-fullbtn" id="rbFull" data-on-click="toggleFullWindow" aria-pressed="false" aria-label="Full window" title="Full window: the page without the site's header and footer">
         <!-- four corners: out to the full window, or in again (the stylesheet shows the one that fits) -->
@@ -254,6 +246,53 @@
   </div>
 
   <div class="container">
+    <!--
+      While no file is open, in place of the two panels (rb-start.js): the
+      ways in, what was open at the last visit and before it (rb-recent.js,
+      rb-session.js), and the kinds of file that open. The endings are those
+      #fileInput takes, which rb/tests/test-start.py checks.
+    -->
+    <section class="rb-start" id="rbStart" aria-labelledby="rbStartTitle">
+      <!-- in place of the rest while a file is on its way from another page, or from the address in a link (expectFile) -->
+      <p class="rb-start-wait" id="rbExpected" role="status"></p>
+      <div class="rb-start-in">
+        <div class="rb-start-head">
+          <h2 id="rbStartTitle">See what is in a data file</h2>
+          <p>The tree of what it holds, its values as charts and tables, their statistics, and what differs between one file and another.</p>
+        </div>
+        <div class="rb-start-open">
+          <svg class="rb-start-mark" viewBox="0 0 48 48" width="44" height="44" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 27V9a3 3 0 0 1 3-3h13l10 10v11"/><path d="M27 6v10h10"/><path d="M24 23v14M18 31.5l6 6 6-6"/><path d="M8 34v5a3 3 0 0 0 3 3h26a3 3 0 0 0 3-3v-5"/></svg>
+          <p class="rb-start-drop">Drop files or a folder here</p>
+          <button type="button" class="rb-start-choose" data-on-click="openFilePicker">Choose files</button>
+          <div class="rb-start-ways">
+            <button type="button" class="rb-btn" data-on-click="openUrlDialog">From a URL…</button>
+            <button type="button" class="rb-btn rb-drive-only" data-on-click="openGoogleDrive">Google Drive…</button>
+            <button type="button" class="rb-btn" data-on-click="openExample" title="Two runs of made-up numbers, to try the page with">Open an example</button>
+          </div>
+          <p class="rb-start-private"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8 13.2 3.6V8c0 3-2.2 5.2-5.2 6.2C5 13.2 2.8 11 2.8 8V3.6Z"/><path d="m5.7 8 1.7 1.7 3-3.2"/></svg> Files are read in the browser, on this computer, and sent nowhere. <a href="./privacy.html">Privacy</a></p>
+        </div>
+        <div class="rb-start-side">
+          <div id="recentFiles" class="rb-recent" hidden></div>
+          <div class="rb-start-kinds">
+            <h3>What opens here</h3>
+            <dl>
+              <div><dt>HDF5</dt><dd>.h5 .hdf5 .he5 .hdf .nxs .h5ad .h5mu .loom .keras</dd></div>
+              <div><dt>NetCDF</dt><dd>.nc .nc4 .cdf</dd></div>
+              <div><dt>MATLAB</dt><dd>.mat .fig</dd></div>
+              <div><dt>NumPy</dt><dd>.npy .npz</dd></div>
+              <div><dt>Tables in text</dt><dd>.csv .tsv .txt .dat</dd></div>
+              <div><dt>JSON, XML</dt><dd>.json .jsonc .geojson .xml</dd></div>
+              <div><dt>Ecolego</dt><dd>.eas</dd></div>
+              <div><dt>Any of these, packed</dt><dd>.gz .zip</dd></div>
+            </dl>
+            <p>A file is known by what is in it, whatever it is called. <button type="button" class="rb-contents-go" data-on-click="openHelpAt" data-topic="kinds">More in Help</button></p>
+            <!-- while the browser offers to install the page (rb-offline.js) -->
+            <p id="rbInstall" hidden>Installed as an app, it <span class="rb-mouse-only">opens such a file at a double-click, and </span>works without a network. <button type="button" class="rb-contents-go" data-on-click="installApp">Install…</button></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <div class="panel" id="leftPanel">
       <div class="panel-heading">
         <h3>File Structure</h3>
@@ -278,8 +317,8 @@
         <input 
           type="text" 
           id="treeSearch" 
-          placeholder="Search: * any letters, / a path" 
-          aria-label="Search the tree: a star stands for any letters, a slash looks in full paths"
+          placeholder="Search names, /paths, @attributes" 
+          aria-label="Search the tree: a star stands for any letters, a slash looks in full paths, and an at sign in the attributes, as @unit=Bq"
           autocomplete="off"
           autocapitalize="off"
           autocorrect="off"
@@ -289,9 +328,7 @@
       </div>
       <!-- how many the search has found (rb-search.js) -->
       <div id="treeSearchCount" class="tree-search-count" role="status" hidden></div>
-      <div id="tree" class="loading">Drop files on the page, or use Open, to start…</div>
-      <!-- while no file is open, those opened before (rb-recent.js) -->
-      <div id="recentFiles" class="rb-recent" hidden></div>
+      <div id="tree"></div>
     </div>
 
     <div class="resize-handle" id="resizeHandle"></div>
@@ -301,124 +338,137 @@
         <!-- what the chart leaves out since it cannot be read, or why there is none (sayLeftOut) -->
         <p id="chartLeftOut" class="chart-left-out" role="status" hidden></p>
         <div id="plotlyChartContainer">
-          <h3>Chart</h3>
-          <div class="chart-controls">
-            <!--
-              Beside each lin/log, a prefix for the axis's unit: k shows Bq as
-              kBq and the values divided by 1000 (changeAxisPrefix in
-              rb-chart-axes.js). The label's own control stays the lin button;
-              a click on the select is the select's alone.
-            -->
-            <label>
-              X-axis:
-              <div class="scale-toggle" id="xScaleToggle">
-                <button data-axis="x" data-value="linear" class="active">lin</button>
-                <button data-axis="x" data-value="log">log</button>
-              </div>
-              <select id="xPrefixSelect" class="prefix-select" data-axis="x" data-on-change="changeAxisPrefix" aria-label="Prefix for the x axis's unit" title="A prefix for the x axis's unit: k shows years as kyears, the values divided by 1000">
-                <option value="P">P</option><option value="T">T</option><option value="G">G</option><option value="M">M</option><option value="k">k</option>
-                <option value="" selected>–</option>
-                <option value="m">m</option><option value="µ">µ</option><option value="n">n</option><option value="p">p</option><option value="f">f</option>
-              </select>
-            </label>
-            <label>
-              Y-axis:
-              <div class="scale-toggle" id="yScaleToggle">
-                <button data-axis="y" data-value="linear" class="active">lin</button>
-                <button data-axis="y" data-value="log">log</button>
-              </div>
-              <select id="yPrefixSelect" class="prefix-select" data-axis="y" data-on-change="changeAxisPrefix" aria-label="Prefix for the y axis's unit" title="A prefix for the y axis's unit: k shows Bq as kBq, the values divided by 1000; µ shows Sv as µSv, the values times a million">
-                <option value="P">P</option><option value="T">T</option><option value="G">G</option><option value="M">M</option><option value="k">k</option>
-                <option value="" selected>–</option>
-                <option value="m">m</option><option value="µ">µ</option><option value="n">n</option><option value="p">p</option><option value="f">f</option>
-              </select>
-            </label>
-            <label title="In a chart that is zoomed, list only the lines that are in view">
-              <input type="checkbox" id="dynamicLegend" checked data-on-change="toggleDynamicLegend">
-              Dynamic Legend
-            </label>
-            <label id="overlayGroupsLabel" style="display: none;" title="Draw the selected groups in one chart, the first with thick lines and the others thin, as intersect and union draw files, instead of a panel each">
-              <input type="checkbox" id="overlayGroups" data-on-change="toggleOverlayGroups">
-              Same chart
-            </label>
-            <label id="showTotalLabel" style="display: none;">
-              <input type="checkbox" id="showTotal" checked data-on-change="toggleShowTotal">
-              Show Total
-            </label>
-            <label id="showRatioLabel" style="display: none;">
-              <input type="checkbox" id="showRatio" data-on-change="toggleShowRatio">
-              Show Ratio
-            </label>
-            <label id="showMaxLabel" style="display: none;">
-              <input type="checkbox" id="showMax" data-on-change="toggleShowMax">
-              Show Max
-            </label>
-            <label id="showCILabel" style="display: none;">
-              <input type="checkbox" id="showCI" data-on-change="toggleShowCI">
-              CI (5-95%)
-            </label>
-            <label id="showSDOMLabel" style="display: none;" title="Standard Error of the Mean (SEM)">
-              <input type="checkbox" id="showSDOM" data-on-change="toggleShowSDOM" title="Standard Error of the Mean (SEM)">
-              SEM
-            </label>
-            <label id="showIterLabel" style="display: none;" title="Show a dotted line for this iteration (1-based)">
-              Show iteration: <input type="number" id="showIterNum" min="1" value="" data-on-input="toggleShowIteration" title="Show this realization as a dotted line on the chart (1-based)">
-            </label>
-            <label id="backgroundSourceLabel" style="display: none;">
-              Background:
-              <select id="backgroundSourceSelect" data-on-change="toggleBackgroundOverlay" title="Background overlay source"></select>
-            </label>
-            <span id="legendStatus" style="font-size: 12px; color: var(--color-text-muted);"></span>
-            <span class="preset-bar">
-              <span>
-              <button type="button" class="python-btn" id="linesTableBtn" data-on-click="toggleLinesTable" aria-pressed="false" aria-controls="chartLines" title="The chart's lines as a table under it: their peaks and when they are, and their values at a time"><span class="rb-ico rb-ico-table" aria-hidden="true"></span>Table</button>
-              <button class="python-btn" data-on-click="openPythonDialog" title="Python that draws this chart with matplotlib, from the HDF5 files"><span class="rb-ico rb-ico-code" aria-hidden="true"></span>Python</button>
-              </span>
-              <span>
-              <button id="lockAxesBtn" data-on-click="toggleAxesLock" title="Lock current axes settings" class="preset-icon-btn lock-axes-btn"><svg class="lock-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path class="lock-shackle" d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></button>
-              <select id="presetSelect" data-on-change="applySelectedPreset" title="Chart presets"></select>
-              <button data-on-click="saveCurrentAsPreset" title="Save current view as preset" class="preset-icon-btn">＋</button>
-              <button id="presetGear" data-on-click="togglePresetManager" title="The chart's axes: their limits, the presets saved, and reference lines such as a dose limit" aria-controls="presetPanel" aria-expanded="false" class="preset-icon-btn">⚙</button>
-              </span>
-            </span>
-          </div>
-          <div id="histControls" class="chart-controls" style="display: none;">
-            <span style="font-weight: 600; font-size: 13px; display: inline-flex; align-items: center; gap: 4px;">📊 Data preview</span>
-            <div class="scale-toggle hist-mode" id="histModeToggle" role="group" aria-label="Draw the values as">
-              <button type="button" data-mode="heatmap" data-on-click="setHistogramMode" aria-pressed="false" title="A cell for each value, coloured by it, the first row at the top" hidden>Heatmap</button>
-              <button type="button" data-mode="histogram" data-on-click="setHistogramMode" class="active" aria-pressed="true" title="How often each value occurs">Histogram</button>
-              <button type="button" data-mode="scatter" data-on-click="setHistogramMode" aria-pressed="false" title="Each value against its place, from 1, or against what the X axis field says">Scatter</button>
-              <button type="button" data-mode="line" data-on-click="setHistogramMode" aria-pressed="false" title="The same with the values joined in their order: against the time points where the file has as many">Line</button>
+          <!-- What the chart is of (nameChart), and what can be done with it -->
+          <div class="chart-head">
+            <h3 id="chartTitle">Chart</h3>
+            <div class="chart-acts">
+              <button type="button" class="rb-btn" id="linesTableBtn" data-on-click="toggleLinesTable" aria-pressed="false" aria-controls="chartLines" title="The chart's lines as a table under it: their peaks and when they are, and their values at a time"><span class="rb-ico rb-ico-table" aria-hidden="true"></span>Table</button>
+              <button type="button" class="rb-btn rb-btn-menu" id="chartExport" data-on-click="openChartExport" aria-haspopup="menu" aria-expanded="false" title="The chart as a picture, its data as a file, or a script that draws it"><span class="rb-ico rb-ico-download" aria-hidden="true"></span>Export</button>
+              <button type="button" class="rb-i" id="chartHelp" data-on-click="openHelpAt" data-topic="charts" aria-label="Help on this chart" title="Help on this chart"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><circle cx="8" cy="8" r="6.2"/><path d="M8 7.3v3.6M8 4.9v.01"/></svg></button>
             </div>
-            <label id="histXLabel" style="display: none;" title="What the values are drawn against, element by element: their place, or another dataset with as many values, in this group or one above it">
-              X axis: <select id="histXSelect" data-on-change="choosePreviewAgainst" aria-label="X axis"></select>
-            </label>
-            <label id="histSliceLabel" style="display: none;" title="Which matrix of the array to draw: its first two dimensions, at this place in the others, counted as MATLAB counts its pages">
-              Slice: <input type="number" id="histSliceNum" min="1" value="1" data-on-input="redrawHistogram" aria-label="Slice"> <span id="histSliceText"></span>
-            </label>
-            <label id="histDetLabel" style="display: none;">
-              <input type="checkbox" id="histDet" checked data-on-change="redrawHistogram">
-              Deterministic
-            </label>
-            <label id="histPdfLabel" style="display: none;">
-              <input type="checkbox" id="histPdf" checked data-on-change="redrawHistogram">
-              PDF
-            </label>
-            <label id="histStatsLabel">
-              <input type="checkbox" id="histStats" data-on-change="redrawHistogram">
-              Statistics from sample
-            </label>
-            <label id="histLogXLabel" style="display: none;">
-              <input type="checkbox" id="histLogX" data-on-change="redrawHistogram">
-              Log₁₀ x
-            </label>
-            <label id="histLogLabel">
-              <input type="checkbox" id="histLogScale" data-on-change="redrawHistogram">
-              <span id="histLogText">Log₁₀ scale</span>
-            </label>
-            <label id="histIterLabel" style="display: none;">
-              <span id="histIterText">Iteration:</span> <input type="number" id="histIterNum" min="1" value="" data-on-input="redrawHistogram" title="Mark this one in the chart, counted from 1">
-            </label>
+          </div>
+          <!--
+            A time chart's controls: what is shown in it on the first row, how
+            it is drawn on the quieter second.
+          -->
+          <div class="chart-controls" id="timeControls">
+            <div class="chart-row">
+              <span class="chart-row-name">Show</span>
+              <label id="showTotalLabel" style="display: none;" title="A line for the sum of the group's members">
+                <input type="checkbox" id="showTotal" checked data-on-change="toggleShowTotal">
+                Total
+              </label>
+              <label id="showRatioLabel" style="display: none;" title="In the legend, each line's largest value over the same line's in the second file">
+                <input type="checkbox" id="showRatio" data-on-change="toggleShowRatio">
+                Ratio
+              </label>
+              <label id="showMaxLabel" style="display: none;" title="In the legend, each line's largest value">
+                <input type="checkbox" id="showMax" data-on-change="toggleShowMax">
+                Max
+              </label>
+              <label id="showCILabel" style="display: none;" title="A band from the 5th to the 95th percentile of the realisations">
+                <input type="checkbox" id="showCI" data-on-change="toggleShowCI">
+                CI (5–95%)
+              </label>
+              <label id="showSDOMLabel" style="display: none;" title="A band of the standard error of the mean">
+                <input type="checkbox" id="showSDOM" data-on-change="toggleShowSDOM">
+                SEM
+              </label>
+              <label id="showIterLabel" style="display: none;" title="One realisation as a dotted line, counted from 1">
+                Iteration <input type="number" id="showIterNum" min="1" value="" data-on-input="toggleShowIteration">
+              </label>
+              <label id="overlayGroupsLabel" style="display: none;" title="Draw the selected groups in one chart, the first with thick lines and the others thin, as intersect and union draw files, instead of a panel each">
+                <input type="checkbox" id="overlayGroups" data-on-change="toggleOverlayGroups">
+                Same chart
+              </label>
+              <label id="backgroundSourceLabel" style="display: none;" title="What the lines are drawn over">
+                Background <select id="backgroundSourceSelect" data-on-change="toggleBackgroundOverlay"></select>
+              </label>
+            </div>
+            <div class="chart-row chart-row-how">
+              <!--
+                Beside each lin/log, a prefix for the axis's unit: k shows Bq as
+                kBq and the values divided by 1000 (changeAxisPrefix in
+                rb-chart-axes.js). The label's own control stays the lin button;
+                a click on the select is the select's alone.
+              -->
+              <label>
+                x axis
+                <div class="scale-toggle" id="xScaleToggle">
+                  <button data-axis="x" data-value="linear" class="active">lin</button>
+                  <button data-axis="x" data-value="log">log</button>
+                </div>
+                <select id="xPrefixSelect" class="prefix-select" data-axis="x" data-on-change="changeAxisPrefix" aria-label="Prefix for the x axis's unit" title="A prefix for the x axis's unit: k shows years as kyears, the values divided by 1000">
+                  <option value="P">P</option><option value="T">T</option><option value="G">G</option><option value="M">M</option><option value="k">k</option>
+                  <option value="" selected>–</option>
+                  <option value="m">m</option><option value="µ">µ</option><option value="n">n</option><option value="p">p</option><option value="f">f</option>
+                </select>
+              </label>
+              <label>
+                y axis
+                <div class="scale-toggle" id="yScaleToggle">
+                  <button data-axis="y" data-value="linear" class="active">lin</button>
+                  <button data-axis="y" data-value="log">log</button>
+                </div>
+                <select id="yPrefixSelect" class="prefix-select" data-axis="y" data-on-change="changeAxisPrefix" aria-label="Prefix for the y axis's unit" title="A prefix for the y axis's unit: k shows Bq as kBq, the values divided by 1000; µ shows Sv as µSv, the values times a million">
+                  <option value="P">P</option><option value="T">T</option><option value="G">G</option><option value="M">M</option><option value="k">k</option>
+                  <option value="" selected>–</option>
+                  <option value="m">m</option><option value="µ">µ</option><option value="n">n</option><option value="p">p</option><option value="f">f</option>
+                </select>
+              </label>
+              <label title="In a chart that is zoomed, list only the lines that are in view">
+                <input type="checkbox" id="dynamicLegend" checked data-on-change="toggleDynamicLegend">
+                Dynamic legend
+              </label>
+              <span id="legendStatus" class="legend-status"></span>
+              <span class="preset-bar">
+                <label class="preset-pick">View <select id="presetSelect" data-on-change="applySelectedPreset" title="The axes' limits: as the values need, or a view saved before"></select></label>
+                <button type="button" id="lockAxesBtn" data-on-click="toggleAxesLock" title="Lock current axes settings" class="rb-btn rb-btn-ico preset-icon-btn lock-axes-btn"><svg class="lock-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path class="lock-shackle" d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></button>
+                <button type="button" data-on-click="saveCurrentAsPreset" title="Save these axes as a view to come back to" aria-label="Save these axes as a view" class="rb-btn rb-btn-ico preset-icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+                <button type="button" id="presetGear" data-on-click="togglePresetManager" title="The chart's axes: their limits, the views saved, and reference lines such as a dose limit" aria-label="Axes, saved views and reference lines" aria-controls="presetPanel" aria-expanded="false" class="rb-btn rb-btn-ico preset-icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button>
+              </span>
+            </div>
+          </div>
+          <!-- What is not over time, drawn by its values (rb-chart-preview.js): what it is drawn as, then how -->
+          <div id="histControls" class="chart-controls" style="display: none;">
+            <div class="chart-row">
+              <div class="scale-toggle hist-mode" id="histModeToggle" role="group" aria-label="Draw the values as">
+                <button type="button" data-mode="heatmap" data-on-click="setHistogramMode" aria-pressed="false" title="A cell for each value, coloured by it" hidden>Heatmap</button>
+                <button type="button" data-mode="histogram" data-on-click="setHistogramMode" class="active" aria-pressed="true" title="How often each value occurs">Histogram</button>
+                <button type="button" data-mode="scatter" data-on-click="setHistogramMode" aria-pressed="false" title="Each value against its place, from 1, or against what the X axis field says">Scatter</button>
+                <button type="button" data-mode="line" data-on-click="setHistogramMode" aria-pressed="false" title="The same with the values joined in their order: against the time points where the file has as many">Line</button>
+              </div>
+              <label id="histXLabel" style="display: none;" title="What the values are drawn against, element by element: their place, or another dataset with as many values, in this group or one above it">
+                X axis <select id="histXSelect" data-on-change="choosePreviewAgainst" aria-label="X axis"></select>
+              </label>
+              <!-- which dimensions of an array are its rows and its columns, and the place in the others (showViewFields, rb-scales.js) -->
+              <span id="histView" class="rb-view" style="display: none;"></span>
+            </div>
+            <div class="chart-row chart-row-how">
+              <label id="histDetLabel" style="display: none;" title="The parameter's deterministic value, as a line">
+                <input type="checkbox" id="histDet" checked data-on-change="redrawHistogram">
+                Deterministic
+              </label>
+              <label id="histPdfLabel" style="display: none;" title="The density of the distribution that the file gives">
+                <input type="checkbox" id="histPdf" checked data-on-change="redrawHistogram">
+                PDF
+              </label>
+              <label id="histStatsLabel" title="The mean, the geometric mean, the median and the 5th and 95th percentiles, as lines">
+                <input type="checkbox" id="histStats" data-on-change="redrawHistogram">
+                Statistics
+              </label>
+              <label id="histLogXLabel" style="display: none;">
+                <input type="checkbox" id="histLogX" data-on-change="redrawHistogram">
+                Log x
+              </label>
+              <label id="histLogLabel">
+                <input type="checkbox" id="histLogScale" data-on-change="redrawHistogram">
+                <span id="histLogText">Log scale</span>
+              </label>
+              <label id="histIterLabel" style="display: none;" title="Mark this one in the chart, counted from 1">
+                <span id="histIterText">Iteration</span> <input type="number" id="histIterNum" min="1" value="" data-on-input="redrawHistogram">
+              </label>
+            </div>
           </div>
           <div id="plotlyChart"></div>
           <div class="chart-resize-handle" id="chartResizeHandle"></div>
@@ -427,104 +477,179 @@
         </div>
         
         <div>
-          <h3 id="datasetInfoHeading" style="display:none;">Dataset Information <span id="showHintButton" class="show-hint-button" title="Show tip">💡</span></h3>
+          <h3 id="datasetInfoHeading" style="display:none;">Dataset Information <button type="button" id="showHintButton" class="show-hint-button" title="A tip on selecting several" aria-label="Show the tip on selecting several"><span class="rb-ico rb-ico-tip" aria-hidden="true"></span></button></h3>
             <div class="multi-select-hint" style="display: none;" id="multiSelectHint">
-              💡 <strong>Tip:</strong> Hold Ctrl (⌘ on Mac) and click datasets, or groups that draw a chart, to draw them together; hold Shift to take all from one to another
-              <button id="multiSelectHintClose" class="hint-close" title="Dismiss" style="cursor:pointer;border:none;background:none;font-size:14px;line-height:1;">×</button>
+              <span class="rb-ico rb-ico-tip" aria-hidden="true"></span>
+              <span><strong>Tip:</strong> hold <kbd data-mac="⌘">Ctrl</kbd> and click datasets, or groups that draw a chart, to draw them together; hold <kbd>Shift</kbd> to take all from one to another.</span>
+              <button type="button" id="multiSelectHintClose" class="hint-close" title="Do not show it" aria-label="Do not show the tip">×</button>
             </div>
-            <div id="info">
-              <div class="welcome-panel">
-                <h2><span class="rb-ico rb-ico-folder" aria-hidden="true"></span> Data Browser</h2>
-                <p>An interactive browser for exploring and visualising data files: HDF5, MATLAB, JSON and XML.</p>
-                <div class="welcome-section">
-                  <h4>Getting Started</h4>
-                  <ol>
-                    <li><strong>Load files</strong> — drag &amp; drop files onto the page, or choose <em>Open</em> above: files on this computer, a file from a URL, or the sample data.<span class="rb-drive-only"> <em>Google Drive</em> there opens files from your Drive (see <a href="privacy.html#google-drive">Privacy</a>).</span></li>
-                    <li><strong>Browse</strong> — expand groups in the tree on the left to explore the file structure.</li>
-                    <li><strong>Select</strong> — click a dataset to view its values, its attributes and its chart, or a group to see what it holds.</li>
-                  </ol>
-                </div>
-                <div class="welcome-section">
-                  <h4>Files</h4>
-                  <ul>
-                    <li>Each <strong>file open</strong> is a box in the bar at the top: tick it to put it in the tree and the charts, drag it to change the order, × to close it. Right-click it to show it alone, to compare it with another or to read it again. In a chart of several files the first ticked, numbered 1, is drawn with full lines and the others thinner.</li>
-                    <li>With <strong>several files</strong> ticked, ∅ ∩ ∪ at the right of File Structure show a tree for each file, only the paths they all have (∩), or all their paths together (∪).</li>
-                    <li><strong>Compare</strong> — ≠ beside them lists what differs between two files, or two groups: the values, what only one of them has, and the attributes. Choose a line of the list to see both in the chart; the list is saved as CSV or Excel.</li>
-                    <li class="rb-site-only">A file that has <strong>changed on the disk</strong> since it was opened has a ↻ in its box: click it to read the file again, with what is open and selected in the tree kept. Safari and Firefox do not tell a page of the change: open the file again there.</li>
-                    <li class="rb-site-only"><em>Open</em> lists the files <strong>opened before</strong>, to open again; in Safari and Firefox, those opened from a URL alone. The browser keeps the list on this computer, the files’ names and addresses and not what is in them, until you choose <em>Forget these files</em>.</li>
-                    <li class="rb-site-only">Drop a <strong>folder</strong> on the page to choose among the files in it. Two files of one name are open side by side, the second with a number or its folder after the name.</li>
-                    <li class="rb-site-only">A <strong>link</strong> to what is selected, in a file opened from a URL: right-click in the tree and choose <em>Copy a link to this</em>. It opens the page with the file and the selection.</li>
-                    <li><strong>Large files</strong> open at once: from 256 MB a file is read from disk<span class="rb-drive-only"> or Google Drive</span> as you look at it, not loaded whole. Leave it as it is meanwhile: once it has been changed, moved or removed, no more of it can be read until it is opened again.</li>
-                    <li><strong>Damaged files</strong> are read as far as they can be. What cannot be read is marked in the tree, with the reason in the panel, and a chart says what it leaves out. A file whose program was stopped before it had closed it is read whole where all of it is there; its own row in the tree then has a mended copy to save, for other programs.</li>
-                    <li><strong>Full window</strong> — the four corners at the bar's right end hide the site's header and footer; the kvot mark then goes to the home page, and the light/dark switch is beside the corners.</li>
-                  </ul>
-                </div>
-                <div class="welcome-section">
-                  <h4>The Tree and the Selection</h4>
-                  <ul>
-                    <li><kbd>Ctrl</kbd>-click (<kbd>⌘</kbd> on Mac) datasets to <strong>compare multiple</strong> in one chart.</li>
-                    <li><kbd>Shift</kbd>-click takes every dataset from the one selected to the one clicked.</li>
-                    <li><kbd>Ctrl</kbd>-click groups that draw a chart of their own to draw them together, <strong>a panel each</strong>, or in one chart with <strong>Same chart</strong>.</li>
-                    <li><strong>‹ ›</strong> at File Structure go back to what was selected before, and forward again, with the chart zoomed as it was.</li>
-                    <li>Use the <strong>search bar</strong> to filter the tree — supports <code>*</code> wildcards and <code>/</code> full-path search. A term no name holds is tried on full paths, where a <code>*</code> stands for slashes too: <code>Kd*Po</code> finds <code>Kd/…/Po</code>. The line under the box says how many items were found.</li>
-                    <li>A <strong>group</strong> selected lists its <strong>Contents</strong>; a name there, or a group in the <strong>Path</strong> above it, goes to that item in the tree. The button after a path copies it.</li>
-                    <li>Right-click in the tree to send the selection to the <strong>User Interface for statsmodels</strong> for statistics, or to save it as an HDF5 file; values are drawn from its distributions, 1,000 or as many as you choose.</li>
-                  </ul>
-                </div>
-                <div class="welcome-section">
-                  <h4>Charts over Time</h4>
-                  <ul>
-                    <li><strong>Table</strong> lists the chart’s lines under it: the peak of each and when it is, the value at a time you type or click, the share of the total and the integral, of the times in view.</li>
-                    <li><strong>Reference lines</strong>, a dose limit say, are added in the window the gear opens, and drawn on every chart with an axis in their unit.</li>
-                    <li>Toggle <strong>Dynamic Legend</strong> to auto-hide traces outside the current view.</li>
-                    <li>Right-click the chart to <strong>copy</strong> it, to save it as a PNG or SVG picture, or to <strong>download</strong> its data as CSV or Excel; the bar that shows over the chart's top right corner has the same.</li>
-                    <li><strong>Python</strong>, by the chart's controls, writes the chart as a matplotlib script that draws it from the HDF5 files.</li>
-                    <li>The bar between the tree and the chart, and the one under the chart, are dragged to give either more room; a double-click puts them back. The page keeps the sizes for the next visit.</li>
-                  </ul>
-                </div>
-                <div class="welcome-section">
-                  <h4>Other Values</h4>
-                  <ul>
-                    <li>A dataset's <strong>Values</strong> are a table under its chart, with every value to scroll to: the time beside each row of a series, the columns under the names the file gives them, and of an array of more than two dimensions a <strong>Slice</strong> at a time. Cells show six digits; click one to see it with every digit. <strong>Copy</strong> puts the table on the clipboard, to paste into a spreadsheet.</li>
-                    <li>A <strong>vector</strong> of numbers that its file does not mark as a series over time is drawn by its values: as a <strong>Histogram</strong>, or with <strong>Scatter</strong> or <strong>Line</strong> each value against its place. The <strong>X axis</strong> beside them is what they are drawn against instead: the file’s time points, or any other dataset with as many values in the same group or one above it.</li>
-                    <li>A <strong>matrix</strong> is drawn as a <strong>Heatmap</strong>, its first row at the top, as a histogram of all its values, or with a series for each column; an array of more dimensions a <strong>Slice</strong> at a time, the matrix of its first two. <kbd>Ctrl</kbd>-click (<kbd>⌘</kbd> on Mac) several vectors or matrices to draw them together.</li>
-                  </ul>
-                </div>
-                <div class="welcome-section">
-                  <h4>Other Kinds of File</h4>
-                  <ul>
-                    <li>An <strong>Ecolego assessment</strong> (<code>.eas</code>) opens too: each run it keeps opens as a file of its own.</li>
-                    <li>A <strong>MATLAB MAT-file</strong> (<code>.mat</code>) opens too, in any format MATLAB saves (<code>-v4</code>, <code>-v6</code>, <code>-v7</code> and <code>-v7.3</code>): each variable is a dataset or a group in the tree, its class and size as MATLAB gives them. A cell array's elements are <code>{1}</code>, <code>{2}</code>, …, but a cell of numbers and text, as from a spreadsheet, is one table, and so is a struct array's field.</li>
-                    <li>A <strong>MATLAB figure</strong> (<code>.fig</code>) opens too, as the tree of its objects — axes, lines, texts, controls — each a group of the objects it holds and of its properties. Select the file, the figure or an object in it to see the figure drawn as MATLAB shows it, that object set apart; click an object in the drawing to select it in the tree.</li>
-                    <li>A <strong>JSON</strong> or <strong>XML</strong> file (<code>.json</code>, <code>.xml</code>) opens too, as the tree of its values: an object or an element is a group, a value a dataset, and numbers are numbers, so a list of them is drawn as any vector is. An array of objects, or elements of one tag, that hold only values is a table: a dataset for each member, its values over all of them.</li>
-                  </ul>
-                </div>
-                <div class="welcome-section">
-                  <h4>Keyboard</h4>
-                  <ul>
-                    <li><kbd>/</kbd> puts the keyboard in the search; <kbd>↓</kbd> there goes into the tree, to the first item found, and <kbd>Esc</kbd> empties the search.</li>
-                    <li>In the tree, <kbd>↑</kbd> <kbd>↓</kbd> go from row to row, <kbd>→</kbd> opens a group and then goes into it, <kbd>←</kbd> closes it or goes to the group above; <kbd>Home</kbd>, <kbd>End</kbd>, <kbd>Page Up</kbd> and <kbd>Page Down</kbd> go further, and a name's first letters go to it.</li>
-                    <li><kbd>Enter</kbd> or <kbd>Space</kbd> selects the row, with <kbd>Ctrl</kbd> (<kbd>⌘</kbd> on Mac) adds it to the selection; <kbd>Shift</kbd>+<kbd>↑</kbd> or <kbd>↓</kbd> takes the rows it goes over; <kbd>Shift</kbd>+<kbd>F10</kbd>, or the menu key, opens the row's menu.</li>
-                    <li><kbd>Alt</kbd>+<kbd>←</kbd> and <kbd>→</kbd> go back to the selection before and forward again.</li>
-                    <li>The two bars that are dragged take the arrow keys once <kbd>Tab</kbd> has reached them; <kbd>Enter</kbd> puts one back.</li>
-                  </ul>
-                </div>
-                <div class="welcome-section">
-                  <h4>Chart Controls</h4>
-                  <ul>
-                    <li><strong>Scale selectors</strong> — switch axes between linear and log scales, and give an axis's unit a prefix: <em>k</em> shows Bq as kBq, the values divided by 1000.</li>
-                    <li><strong>Show Total</strong> — for radionuclide groups, overlay a summed trace.</li>
-                    <li><strong>Show Ratio</strong> — when two files are loaded, display max-value ratios per isotope.</li>
-                    <li><strong>Show Max</strong> — append maximum trace value to each legend entry (disabled when Show Ratio is active).</li>
-                    <li><strong>Preset views</strong> — choose one in the list by the chart. The gear beside it opens a window with the chart's axes, to set by hand (a decimal comma will do), the saved presets, to use, edit, update or delete, and the reference lines. Drag it aside by its title bar while you work on the chart.</li>
-                  </ul>
-                </div>
-              </div>
-            </div>
+            <!-- what is selected (rb-info.js), or that nothing is (rb-start.js) -->
+            <div id="info"></div>
         </div>
       </div>
     </div>
   </div>
+
+  <!-- ======================================================================
+       The help: a part for each subject, which the ? in the files bar opens
+       in a panel beside the page, and an (i) at the part it is about
+       (rb-help.js). A key is written as it is called in Windows and Linux,
+       with data-mac for a Mac's. What has the class rb-site-only is not
+       shown in the VS Code extension's page (rb-vscode/build.mjs), and what
+       has the class rb-vscode-only is shown only there.
+       ====================================================================== -->
+  <template id="rbHelpText">
+    <section class="help-topic" data-topic="start">
+      <h4>Getting started</h4>
+      <ol>
+        <li class="rb-site-only"><strong>Open files</strong>: drop them on the page, or choose <em>Open</em> at the top: files on this computer, a file on a web server<span class="rb-drive-only">, files in Google Drive</span>, or two runs of made-up numbers to try the page with.</li>
+        <li class="rb-vscode-only"><strong>Open files</strong> from the Explorer, or with <em>Add Files</em>. To compare files, select them in the Explorer and choose <em>Open Together in Data Browser</em>.</li>
+        <li><strong>Look through the tree</strong>: the arrow before a group opens it, and the search above the tree finds names, paths and attributes.</li>
+        <li><strong>Select a dataset</strong> to see its chart, its values as a table, their statistics and its attributes, or <strong>a group</strong> to see what it holds.</li>
+      </ol>
+    </section>
+    <section class="help-topic" data-topic="files">
+      <h4>The files that are open</h4>
+      <ul>
+        <li>Each file is <strong>a box in the bar at the top</strong>. Its tick puts it in the tree and the charts, a drag changes the order, and × closes it. Right-click it to show it alone, to compare it with another or to read it again. In a chart of several files the first ticked, numbered 1, is drawn with full lines and the others thinner.</li>
+        <li><strong>Closed by mistake</strong>: the line at the foot of the window opens the file again for a while, with its place and what was selected in it, and so does <kbd data-mac="⌘">Ctrl</kbd>+<kbd>Z</kbd>.</li>
+        <li><strong>Several files</strong>: the signs at the right of File Structure show a tree for each file (<span class="rb-ico rb-ico-separated" role="img" aria-label="the first sign"></span>), only the paths they all have (<span class="rb-ico rb-ico-intersect" role="img" aria-label="the second sign"></span>), or all their paths together (<span class="rb-ico rb-ico-union" role="img" aria-label="the third sign"></span>).</li>
+        <li><strong>Compare</strong>: ≠ beside them lists what differs between two files, or two groups: the values, what only one of them has, and the attributes. Choose a line of the list to see both in the chart. The list is saved as CSV or Excel.</li>
+        <li class="rb-site-only"><strong>Continue where you left off</strong>: the start page offers the files that were open at the last visit, with what was open and selected in the trees and how the chart was set. The files opened before are listed there too, and in <em>Open</em>. Safari and Firefox give a page no way back to a file on the disk: choose it again there. The browser keeps the files’ names, addresses and paths on this computer, and nothing of what is in them, until you choose <em>Forget these files</em> in <em>Open</em>.</li>
+        <li class="rb-site-only">A file that has <strong>changed on the disk</strong> since it was opened has a ↻ in its box: click it to read the file again, with what is open and selected in the tree kept. Safari and Firefox do not tell a page of the change: open the file again there.</li>
+        <li class="rb-site-only">Drop a <strong>folder</strong> on the page to choose among the files in it. Two files of one name are open side by side, the second with a number or its folder after the name.</li>
+        <li class="rb-site-only">A <strong>link</strong> to what is selected, in a file opened from a URL: right-click in the tree and choose <em>Copy a link to this</em>. It opens the page with the file and the selection.</li>
+        <li><strong>Large files</strong> open at once: from 256 MB a file is read from disk<span class="rb-drive-only"> or Google Drive</span> as you look at it, not loaded whole. Leave it as it is meanwhile: once it has been changed, moved or removed, no more of it can be read until it is opened again.</li>
+        <li><strong>Damaged files</strong> are read as far as they can be. What cannot be read is marked in the tree, with the reason in the panel, and a chart says what it leaves out. A file whose program was stopped before it had closed it is read whole where all of it is there; its own row in the tree then has a mended copy to save, for other programs.</li>
+        <li class="rb-site-only"><strong>Full window</strong>: the four corners at the bar’s right end hide the site’s header and footer. The kvot mark then goes to the home page, and the light/dark switch is beside the corners.</li>
+      </ul>
+    </section>
+    <section class="help-topic" data-topic="kinds">
+      <h4>The kinds of file</h4>
+      <p>A file is known by what is in it, whatever it is called. Of one that does not open here the page says what it is, and what makes a file of it that does.</p>
+      <ul>
+        <li><strong>HDF5</strong> (<code>.h5</code>, <code>.hdf5</code>), and what is HDF5 under another name: NetCDF-4, NeXus, AnnData, Loom, Keras.</li>
+        <li><strong>NetCDF</strong> of the classic formats (<code>.nc</code>): each variable is a dataset, drawn against the coordinates the file gives its dimensions.</li>
+        <li><strong>MATLAB</strong>: a MAT-file (<code>.mat</code>) in any format MATLAB saves, <code>-v4</code> to <code>-v7.3</code>. Each variable is a dataset or a group, its class and size as MATLAB gives them. A cell array’s elements are <code>{1}</code>, <code>{2}</code>, …, but a cell of numbers and text, as from a spreadsheet, is one table, and so is a struct array’s field.</li>
+        <li><strong>A MATLAB figure</strong> (<code>.fig</code>), as the tree of its objects: axes, lines, texts, controls. Select the file, the figure or an object in it to see the figure drawn as MATLAB shows it, that object set apart; click an object in the drawing to select it in the tree.</li>
+        <li><strong>NumPy</strong>: an array (<code>.npy</code>), or an archive of them (<code>.npz</code>) with a dataset for each. An array of records is a dataset for each field.</li>
+        <li><strong>A table in text</strong> (<code>.csv</code>, <code>.tsv</code>, <code>.txt</code>, <code>.dat</code>), its columns parted by commas, semicolons, tabs, bars or spaces: a dataset for each column, under the names of the first row. A unit after a name, as in <code>flow (m3/s)</code>, is the column’s. Dates are dates, and a first column that rises all the way is what the others are drawn against.</li>
+        <li><strong>JSON and XML</strong>, as the tree of their values: an object or an element is a group, a value a dataset. A list of numbers is drawn as any vector is. An array of objects that hold only values, or elements of one tag that do, is a table: a dataset for each member.</li>
+        <li><strong>An Ecolego assessment</strong> (<code>.eas</code>): each run it keeps opens as a file of its own.</li>
+        <li><strong>Packed with gzip or zip</strong> (<code>.gz</code>, <code>.zip</code>), any of these: of an archive with several, the page asks which.</li>
+      </ul>
+    </section>
+    <section class="help-topic" data-topic="tree">
+      <h4>The tree, the selection and the search</h4>
+      <ul>
+        <li><kbd data-mac="⌘">Ctrl</kbd>-click datasets to draw <strong>several together</strong>; <kbd>Shift</kbd>-click takes all from the one selected to the one clicked. Groups that draw a chart of their own are taken together in the same way: a panel each, or one chart with <em>Same chart</em>.</li>
+        <li><strong>‹ ›</strong> at File Structure go back to what was selected before, and forward again, with the chart zoomed as it was.</li>
+        <li><strong>Search</strong> for a part of a name, with <code>*</code> for any letters. With a <code>/</code> in it the whole path is searched. A term no name holds is tried on paths, where a <code>*</code> stands for slashes too: <code>Kd*Po</code> finds <code>Kd/…/Po</code>. The line under the box says how many were found.</li>
+        <li><strong>Search the attributes</strong> with an <code>@</code>: <code>@unit</code> finds what has an attribute of that name, <code>@unit=Bq</code> what has “Bq” in it, <code>@unit="Bq"</code> what has just that, and <code>@=soil</code> any attribute with “soil” in its value.</li>
+        <li>A <strong>group</strong> selected lists its <strong>Contents</strong>. A name there, or a group in the <strong>Path</strong> above it, goes to that item in the tree. The button after a path copies it.</li>
+        <li class="rb-site-only"><strong>Right-click in the tree</strong> to send the selection to the <strong>User Interface for statsmodels</strong> for statistics, or to save it as an HDF5 file; values are drawn from its distributions, 1,000 or as many as you choose. The same menu opens or closes every group below.</li>
+        <li class="rb-vscode-only"><strong>Right-click in the tree</strong> to save the selection as an HDF5 file; values are drawn from its distributions, 1,000 or as many as you choose. The same menu opens or closes every group below.</li>
+      </ul>
+    </section>
+    <section class="help-topic" data-topic="charts">
+      <h4>A chart over time</h4>
+      <p>A dataset with a value for each of the file’s time points is drawn over time, and a group of them in one chart.</p>
+      <ul>
+        <li><strong>Total</strong> is the sum of a group’s members. <strong>Max</strong> writes each line’s largest value after its name in the legend, and <strong>Ratio</strong>, with two files ticked, how it stands to the same line in the other.</li>
+        <li>Where the file has <strong>realisations</strong>, the line is their mean. <strong>CI</strong> adds the band from the 5th to the 95th percentile, <strong>SEM</strong> the standard error of the mean, and a number at <strong>Iteration</strong> that realisation as a dotted line.</li>
+        <li>Each axis is <strong>linear or logarithmic</strong>, with a prefix for its unit: <em>k</em> shows Bq as kBq, the values divided by 1000.</li>
+        <li><strong>Drag over a part of the chart</strong> to zoom in on it, and double-click to see all of it again. <strong>Dynamic legend</strong> then lists only the lines in view. Click a name in the legend to hide its line, and double-click it to see it alone.</li>
+        <li><strong>View</strong> puts the axes as a view saved before; + saves them as they are. The padlock keeps them in the charts that follow.</li>
+        <li><strong>The axes’ window</strong>, opened by the button after +, has their limits to set by hand (a decimal comma will do), the views saved, to use, edit or delete, and the <strong>reference lines</strong>: a dose limit, say, is drawn on every chart with an axis in its unit. Drag the window aside by its title while you work on the chart.</li>
+        <li><strong>Table</strong> lists the lines under the chart: the peak of each and when it is, the value at a time you type or click, the share of the total and the integral, of the times in view.</li>
+      </ul>
+    </section>
+    <section class="help-topic" data-topic="values-charts">
+      <h4>Charts of other values</h4>
+      <ul>
+        <li>A <strong>vector</strong> of numbers is drawn as a <strong>Histogram</strong>, or with <strong>Scatter</strong> or <strong>Line</strong> each value against its place. <strong>X axis</strong> says what they are drawn against instead: the scale the file gives them, its time points, or any other dataset with as many values in the same group or one above it.</li>
+        <li>A <strong>matrix</strong> is drawn as a <strong>Heatmap</strong>, as a histogram of all its values, or with a line for each column. <kbd data-mac="⌘">Ctrl</kbd>-click several vectors or matrices to draw them together.</li>
+        <li>A <strong>parameter with a distribution</strong> is drawn as a histogram of its samples, with the density (<strong>PDF</strong>) and the deterministic value.</li>
+        <li>Of values with a <strong>long tail</strong> a histogram shows the bulk, and says how many lie outside the axis: double-click the chart to see all of them, or choose a logarithmic scale.</li>
+        <li><strong>Statistics</strong> draws the mean, the geometric mean, the median and the 5th and 95th percentiles as lines. A number at <strong>Element</strong> or <strong>Iteration</strong> marks that one.</li>
+      </ul>
+    </section>
+    <section class="help-topic" data-topic="arrays">
+      <h4>Arrays, units and dates</h4>
+      <ul>
+        <li>Of an array of <strong>three dimensions or more</strong> a part is shown at a time: <strong>Rows</strong> and <strong>Columns</strong> say which dimensions those are, and a field with a slider the place in each of the others. The chart and the table under it show the same part.</li>
+        <li><strong>Scales</strong>: where the file says what lies along a dimension, latitudes or depths say, the chart’s axes and the table’s rows and columns have those numbers.</li>
+        <li><strong>Units</strong> are read from an attribute <code>unit</code> or <code>units</code>, and names in words from <code>long_name</code>.</li>
+        <li><strong>Dates</strong> written as numbers from a day, <code>days since 1970-01-01</code>, are shown as dates, also in the calendars of climate models.</li>
+        <li><strong>Packed numbers</strong> are unpacked by the file’s <code>scale_factor</code> and <code>add_offset</code>, and its <code>_FillValue</code> is no value. The panel says how a dataset is packed.</li>
+      </ul>
+    </section>
+    <section class="help-topic" data-topic="values">
+      <h4>The table of values</h4>
+      <ul>
+        <li>Under a dataset’s chart is a table with <strong>every value</strong> to scroll to: the time beside each row of a series, and the columns under the names the file gives them. Cells show six digits; click one to see all of them. <strong>Go to</strong> a row or a column by its number.</li>
+        <li><strong>Choose several cells</strong> by a drag from one to another, by a column’s name or a row’s number, or with <kbd>Shift</kbd> and the arrow keys: the line under the table has how many they are, their sum, mean, least and greatest.</li>
+        <li><strong>Copy</strong> puts the cells chosen, or the whole table, on the clipboard, to paste into a spreadsheet. <strong>Download CSV</strong> and <strong>Download Excel</strong> save all of it.</li>
+        <li><strong>Statistics</strong>, under the table, has how many values there are, the least and the greatest with a way to where they are, the mean, percentiles, the standard deviation and the sum: of all the values, of the part shown, and of the cells chosen, side by side.</li>
+      </ul>
+    </section>
+    <section class="help-topic" data-topic="save">
+      <h4>Saving and copying</h4>
+      <ul>
+        <li><strong>Export</strong>, at the chart’s right, or a right-click on the chart: copy the chart, save it as a PNG or SVG picture, or download its data as CSV or Excel, the chart in the workbook too.</li>
+        <li><strong>Python for this chart</strong>, in the same menu, writes a chart over time as a matplotlib script that draws it from the HDF5 files.</li>
+        <li class="rb-site-only"><strong>On paper</strong>, or as a PDF: <em>Print</em> in the same menu, or <kbd data-mac="⌘">Ctrl</kbd>+<kbd>P</kbd>. That takes the chart, what is said under it, of a long table the part in view, and a comparison that is open; while this help is open, the help.</li>
+        <li><strong>The values</strong> of a dataset are copied or downloaded from the table under its chart, and what a comparison found from its own panel.</li>
+        <li><strong>As HDF5</strong>: right-click in the tree to save what is selected as a file of its own.</li>
+      </ul>
+    </section>
+    <section class="help-topic rb-site-only" data-topic="app">
+      <h4>Without a network, and as an app</h4>
+      <ul>
+        <li><strong>Without a network</strong>: the browser keeps a copy of the page after a visit, and opens that copy when there is no network. What still needs one is a file from a URL<span class="rb-drive-only"> or from Google Drive</span>, and the first file packed in a way that HDF5 does not have built in.</li>
+        <li><strong>As an app</strong>: in Chrome and Edge, <em>Install</em> on the start page, or in the browser’s own menu, gives the page a window and an icon of its own. On a computer, files can then be opened in it from their folder, by a double-click or by <em>Open with</em>.</li>
+        <li><strong>In Safari</strong>, <em>Add to Dock</em> on a Mac, and <em>Add to Home Screen</em> on an iPhone or iPad, give it a window and an icon too. Files are opened from within it.</li>
+      </ul>
+    </section>
+    <section class="help-topic" data-topic="keys">
+      <h4>Keyboard</h4>
+      <table class="help-keys">
+        <tbody>
+          <tr><th scope="rowgroup" colspan="2">Anywhere</th></tr>
+          <tr><td><kbd>/</kbd></td><td>go to the search; <kbd>↓</kbd> there goes to the first item found, and <kbd>Esc</kbd> empties it</td></tr>
+          <tr><td><kbd data-mac="⌥">Alt</kbd>+<kbd>←</kbd> <kbd>→</kbd></td><td>the selection before, and forward again</td></tr>
+          <tr><td><kbd data-mac="⌘">Ctrl</kbd>+<kbd>Z</kbd></td><td>open again the file just closed</td></tr>
+          <tr><td><kbd>Esc</kbd></td><td>shut the menu, the window or this help</td></tr>
+        </tbody>
+        <tbody>
+          <tr><th scope="rowgroup" colspan="2">In the tree</th></tr>
+          <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>from row to row; <kbd>Home</kbd>, <kbd>End</kbd>, <kbd>Page Up</kbd> and <kbd>Page Down</kbd> go further, and a name’s first letters go to it</td></tr>
+          <tr><td><kbd>→</kbd> <kbd>←</kbd></td><td>open a group and go into it; close it, or go to the group above</td></tr>
+          <tr><td><kbd>Enter</kbd> <kbd>Space</kbd></td><td>select the row; with <kbd data-mac="⌘">Ctrl</kbd> add it to the selection</td></tr>
+          <tr><td><kbd>Shift</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td><td>take the rows gone over</td></tr>
+          <tr><td><kbd>Shift</kbd>+<kbd>F10</kbd></td><td>the row’s menu</td></tr>
+        </tbody>
+        <tbody>
+          <tr><th scope="rowgroup" colspan="2">In the table of values</th></tr>
+          <tr><td>the arrow keys</td><td>from cell to cell, with <kbd data-mac="⌘">Ctrl</kbd> to the edge; with <kbd>Shift</kbd> choose the cells between</td></tr>
+          <tr><td><kbd>Shift</kbd>+<kbd>Space</kbd></td><td>the whole row; <kbd>Ctrl</kbd>+<kbd>Space</kbd> the whole column, <kbd data-mac="⌘">Ctrl</kbd>+<kbd>A</kbd> all of it</td></tr>
+          <tr><td><kbd data-mac="⌘">Ctrl</kbd>+<kbd>C</kbd></td><td>copy the cells chosen</td></tr>
+        </tbody>
+        <tbody>
+          <tr><th scope="rowgroup" colspan="2">On the bars between the panels</th></tr>
+          <tr><td>the arrow keys</td><td>move the bar, once <kbd>Tab</kbd> has reached it; <kbd>Enter</kbd>, or a double-click, puts it back. The page keeps the sizes.</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <section class="help-topic" data-topic="trouble">
+      <h4>When something goes wrong</h4>
+      <ul>
+        <li>The page says what happened and, where it can, what to do about it. <strong>Details</strong> in the message, or the sign that then stands in the bar at the top, opens the list of all that has gone wrong in the visit.</li>
+        <li><strong>Report a problem</strong>, below here and in that list, makes a text to copy or to send by e-mail: the version, the browser, the kinds of file open and their sizes, and what went wrong. The page sends nothing by itself: read it, and take out what you like, before you do.</li>
+        <li class="rb-site-only">A chart needs a library from another server. Where a network keeps it out the page tries other servers, and then says so, with a button to try again; the tree, the values and the attributes work without it.</li>
+      </ul>
+    </section>
+  </template>
 
   <div id="kvotmap"></div>
   <footer></footer>
@@ -548,17 +673,28 @@
   </script>
 
   <!--
-    h5wasm is 5.7 MB. Loading it synchronously blocked first paint even though
-    every caller already goes through waitForH5Wasm(), so it is deferred: the
-    page renders immediately and the gate handles the rest.
+    The libraries from other servers, 9 MB of them, each asked for beside all
+    else (async): the page is shown and can be used while they come, and one
+    that is late, or never comes, keeps nothing but itself waiting. What needs
+    one asks for it by waitForLibrary (rb-libs.js), which is here before them
+    to hear how each ended, and which has the same files on other servers.
 
-    It is the package's own dist/iife/h5wasm.js, which jsDelivr serves as npm
-    has it, never jsDelivr's h5wasm.min.js: jsDelivr minifies that file itself
-    and may do it again with another minifier, as it did on 17 November 2026,
-    and the integrity hash then refuses it -- every file failed to open. The
-    workers pin the same file and hash.
+    h5wasm is the package's own dist/iife/h5wasm.js, which jsDelivr serves as
+    npm has it, never jsDelivr's h5wasm.min.js: jsDelivr minifies that file
+    itself and may do it again with another minifier, as it did on 17 November
+    2026, and the integrity hash then refuses it -- every file failed to open.
+    The workers pin the same file and hash.
   -->
-  <script defer src="https://cdn.jsdelivr.net/npm/h5wasm@0.10.3/dist/iife/h5wasm.js" integrity="sha384-aTwh/FuQtcJd8ZKNGmoaUAXO8xDHXruMNlIXSL5FcavrkZ17sYyYy+oosr/yDsnf" crossorigin="anonymous"></script>
+  <script src="./rb/js/rb-libs.js?v=20261226"></script>
+  <script async src="https://cdn.jsdelivr.net/npm/h5wasm@0.10.3/dist/iife/h5wasm.js" integrity="sha384-aTwh/FuQtcJd8ZKNGmoaUAXO8xDHXruMNlIXSL5FcavrkZ17sYyYy+oosr/yDsnf" crossorigin="anonymous"></script>
+  <script async src="https://cdn.plot.ly/plotly-2.27.0.min.js" integrity="sha384-Hl48Kq2HifOWdXEjMsKo6qxqvRLTYqIGbvlENBmkHAxZKIGCXv43H6W1jA671RzC" crossorigin="anonymous"></script>
+  <script async src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" integrity="sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG" crossorigin="anonymous"></script>
+  <script async src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js" integrity="sha384-eeLEhtwdMwD3X9y+8P3Cn7Idl/M+w8H4uZqkgD/2eJVkWIN1yKzEj6XegJ9dL3q0" crossorigin="anonymous"></script>
+  <script src="./resources/js/xlsxwrite.js?v=20261223"></script>
+  <script>
+    // Whether the script above came: one that does not, does not stop the next from running.
+    window.xlsxReady = typeof XlsxWriter !== 'undefined';
+  </script>
   <!--
     The page's own scripts, in the order they load. Each file owns one concern
     and, as it loads, uses only what is above it; once all are loaded their
@@ -566,6 +702,8 @@
     (kvot-errors.js) and action dispatcher (kvot-actions.js) load earlier,
     with site.js.
 
+      rb-messages   what the reader is told when something fails, and why;
+                    what has been told, and a report of a problem
       pdf-sampler   distributions: reading a description of one, sampling it
                     as numpy does, its density
       rb-state      the state the scripts share: the files open, the
@@ -574,19 +712,28 @@
                     reading a file's nodes, attributes and values, the event
                     bus, the in-page questions, saving a file
       rb-actions    which action names this page uses, and what they call
+      rb-scales     what a file says beside its values: units, scales, dates,
+                    packed numbers; and which part of an array is looked at
       rb-hdf5       questions asked of an open file: its time points, whether
                     a dataset varies over time, which groups draw one chart
       rb-series     the statistics of a series: mean, percentiles and standard
                     error over realisations, or the columns that hold them
       rb-lazy       large local files read in a worker as they are looked at
                     (rb-lazy-worker.js), and HDF5 compression plugins
+      rb-kinds      what kind of file it is, by its first bytes, and what is
+                    said of one that does not open here
       rb-file       which files are open, ticked and in what order; how a
                     file's bytes come in, whatever brought them
       rb-source     where the files open came from: opening one from this computer
                     or from an address, reading it again when it has changed,
                     two of one name told apart, links to what is selected
       rb-recent     the files opened lately, listed to be opened again
+      rb-session    a file just closed opened again, and the last visit gone on
+                    with
       rb-example    two runs of made-up numbers, to try the page with
+      rb-start      what is shown before anything is looked at: the start
+                    screen, a file on its way, and the files with nothing
+                    in them selected
       rb-eas        Ecolego assessments (.eas), each run written as HDF5 in memory
       rb-mat        MATLAB MAT-files (.mat), written as HDF5 in memory
       rb-fig        MATLAB figures (.fig): their objects in the tree, the figure
@@ -594,6 +741,10 @@
       rb-json       JSON files (.json), written as HDF5 in memory; what JSON and
                     XML files share
       rb-xml        XML files (.xml), written as HDF5 in memory
+      rb-netcdf     NetCDF files of the classic formats (.nc), likewise
+      rb-numpy      NumPy's arrays (.npy, .npz), likewise
+      rb-table      tables in text (.csv, .tsv, .txt, .dat), likewise
+      rb-packed     files packed with gzip or zip: what is in them opened
       rb-tabs       the files bar: a box for each file, the Open menu, the
                     full window
       rb-tree       the tree: its rows, a group filled when it is opened,
@@ -626,14 +777,21 @@
                     values at a time, their shares of the total
       rb-compare    what differs between two files, or two groups: a list of it
                     beside the chart, and as CSV or Excel
+      rb-cells      cells chosen in that panel's table of values: what they
+                    are, added up, and copied
+      rb-statistics the statistics of a dataset's values
       rb-values     two parts of the information panel: a dataset's values
                     as a table, and what a group holds
       rb-info       the information panel, and a dataset as CSV or Excel
       rb-search     tree filtering, and how many it found
+      rb-search-attributes  the search by what attributes say: @unit=Bq
       rb-keys       the tree by keyboard
       rb-dragdrop   files dropped on the page
-      rb-export     the chart copied or saved as a picture, and its menu
-      rb-help       the help, opened again beside the page
+      rb-export     the chart copied or saved as a picture, and the menu of
+                    all that can be made of it
+      rb-paper      the page on paper, by the browser's own Print: the chart
+                    and what is said of it, a comparison, or the help
+      rb-help       the help, beside the page: its parts and its search
       rb-init       start-up: the listeners, the selection applied, the
                     ticker, the dialogs, files by address and the samples
       rb-resize     the bars that are dragged: the tree's size and the
@@ -645,20 +803,23 @@
       rb-drive      files picked from the reader's Google Drive; the Google
                     Cloud project it signs in through is in rb-drive-config.js,
                     and the button is hidden while that is empty
+      rb-offline    the copy of the page for a start without a network, which
+                    rb-sw.js beside this file answers from; and the page as an
+                    app with a window of its own (rb/rb.webmanifest)
 
     These are classic scripts sharing globals, not ES modules, and every one of
     them is strict ('use strict' at the top; asserted at runtime by
     rb/tests/test-strict.py, because a directive that is not the
     first statement is silently ignored). Strict mode is the part of module
     semantics worth having here: it stops a missing const from quietly creating
-    a global, which is this page's likeliest failure mode with close to a
-    thousand top-level declarations across forty-odd files.
+    a global, which is this page's likeliest failure mode with some seventeen
+    hundred top-level declarations across sixty files.
 
-    Modules themselves were weighed and declined. Some three hundred of those
+    Modules themselves were weighed and declined. Some six hundred of those
     names are used in a file other than their own; each would become an
     explicit import, and every one would come off window. The test suite in
-    rb/tests/ drives this page through bare global names, about a
-    hundred and fifty of them, so the conversion would break the whole safety
+    rb/tests/ drives this page through bare global names, about
+    three hundred of them, so the conversion would break the whole safety
     net at the moment it was most needed, and keeping it working would mean
     re-exporting most of the surface onto window anyway. Files of one concern
     each give the navigability without that trade.
@@ -666,52 +827,66 @@
     The VS Code extension builds its page from this one (rb-vscode/build.mjs)
     and takes every script listed here, so a new file needs nothing there.
   -->
-  <script src="./rb/js/pdf-sampler.js?v=20261126"></script>
-  <script src="./rb/js/rb-state.js?v=20261208"></script>
-  <script src="./rb/js/rb-utils.js?v=20261223"></script>
-  <script src="./rb/js/rb-actions.js?v=20261223"></script>
-  <script src="./rb/js/rb-hdf5.js?v=20261223"></script>
+  <script src="./rb/js/rb-messages.js?v=20261226"></script>
+  <script src="./rb/js/pdf-sampler.js?v=20261226"></script>
+  <script src="./rb/js/rb-state.js?v=20261226"></script>
+  <script src="./rb/js/rb-utils.js?v=20261226"></script>
+  <script src="./rb/js/rb-actions.js?v=20261226"></script>
+  <script src="./rb/js/rb-scales.js?v=20261226"></script>
+  <script src="./rb/js/rb-hdf5.js?v=20261226"></script>
   <script src="./rb/js/rb-series.js?v=20261208"></script>
-  <script src="./rb/js/rb-lazy.js?v=20261223"></script>
-  <script src="./rb/js/rb-file.js?v=20261223"></script>
-  <script src="./rb/js/rb-source.js?v=20261223"></script>
-  <script src="./rb/js/rb-recent.js?v=20261223"></script>
-  <script src="./rb/js/rb-example.js?v=20261223"></script>
-  <script src="./rb/js/rb-eas.js?v=20261223"></script>
+  <script src="./rb/js/rb-lazy.js?v=20261226"></script>
+  <script src="./rb/js/rb-kinds.js?v=20261226"></script>
+  <script src="./rb/js/rb-file.js?v=20261226"></script>
+  <script src="./rb/js/rb-source.js?v=20261226"></script>
+  <script src="./rb/js/rb-recent.js?v=20261226"></script>
+  <script src="./rb/js/rb-session.js?v=20261226"></script>
+  <script src="./rb/js/rb-example.js?v=20261226"></script>
+  <script src="./rb/js/rb-start.js?v=20261226"></script>
+  <script src="./rb/js/rb-eas.js?v=20261226"></script>
   <script src="./resources/js/rb-mat.js?v=20261223"></script>
-  <script src="./rb/js/rb-fig.js?v=20261222"></script>
-  <script src="./rb/js/rb-json.js?v=20261208"></script>
-  <script src="./rb/js/rb-xml.js?v=20261223"></script>
-  <script src="./rb/js/rb-tabs.js?v=20261223"></script>
-  <script src="./rb/js/rb-tree.js?v=20261223"></script>
-  <script src="./rb/js/rb-selection.js?v=20261223"></script>
+  <script src="./rb/js/rb-fig.js?v=20261226"></script>
+  <script src="./rb/js/rb-json.js?v=20261226"></script>
+  <script src="./rb/js/rb-xml.js?v=20261226"></script>
+  <script src="./rb/js/rb-netcdf.js?v=20261226"></script>
+  <script src="./rb/js/rb-numpy.js?v=20261226"></script>
+  <script src="./rb/js/rb-table.js?v=20261226"></script>
+  <script src="./rb/js/rb-packed.js?v=20261226"></script>
+  <script src="./rb/js/rb-tabs.js?v=20261226"></script>
+  <script src="./rb/js/rb-tree.js?v=20261226"></script>
+  <script src="./rb/js/rb-selection.js?v=20261226"></script>
   <script src="./rb/js/rb-place.js?v=20261223"></script>
-  <script src="./rb/js/rb-chart-base.js?v=20261223"></script>
+  <script src="./rb/js/rb-chart-base.js?v=20261226"></script>
   <script src="./resources/js/rb-chart-axes.js?v=20261223"></script>
-  <script src="./rb/js/rb-chart-presets.js?v=20261223"></script>
-  <script src="./rb/js/rb-chart-export.js?v=20261223"></script>
-  <script src="./rb/js/rb-chart-excel.js?v=20261223"></script>
-  <script src="./rb/js/rb-chart-python.js?v=20261223"></script>
-  <script src="./rb/js/rb-chart-toggles.js?v=20261223"></script>
-  <script src="./rb/js/rb-chart.js?v=20261223"></script>
-  <script src="./rb/js/rb-chart-against.js?v=20261223"></script>
-  <script src="./rb/js/rb-chart-preview.js?v=20261223"></script>
+  <script src="./rb/js/rb-chart-presets.js?v=20261226"></script>
+  <script src="./rb/js/rb-chart-export.js?v=20261226"></script>
+  <script src="./rb/js/rb-chart-excel.js?v=20261226"></script>
+  <script src="./rb/js/rb-chart-python.js?v=20261226"></script>
+  <script src="./rb/js/rb-chart-toggles.js?v=20261226"></script>
+  <script src="./rb/js/rb-chart.js?v=20261226"></script>
+  <script src="./rb/js/rb-chart-against.js?v=20261226"></script>
+  <script src="./rb/js/rb-chart-preview.js?v=20261226"></script>
   <script src="./rb/js/rb-legend.js?v=20261223"></script>
   <script src="./rb/js/rb-reflines.js?v=20261223"></script>
-  <script src="./rb/js/rb-lines.js?v=20261223"></script>
-  <script src="./rb/js/rb-compare.js?v=20261223"></script>
-  <script src="./rb/js/rb-values.js?v=20261223"></script>
-  <script src="./rb/js/rb-info.js?v=20261223"></script>
-  <script src="./rb/js/rb-search.js?v=20261223"></script>
+  <script src="./rb/js/rb-lines.js?v=20261226"></script>
+  <script src="./rb/js/rb-compare.js?v=20261226"></script>
+  <script src="./rb/js/rb-cells.js?v=20261226"></script>
+  <script src="./rb/js/rb-statistics.js?v=20261226"></script>
+  <script src="./rb/js/rb-values.js?v=20261226"></script>
+  <script src="./rb/js/rb-info.js?v=20261226"></script>
+  <script src="./rb/js/rb-search.js?v=20261226"></script>
+  <script src="./rb/js/rb-search-attributes.js?v=20261226"></script>
   <script src="./rb/js/rb-keys.js?v=20261223"></script>
   <script src="./rb/js/rb-dragdrop.js?v=20261223"></script>
-  <script src="./rb/js/rb-export.js?v=20261223"></script>
-  <script src="./rb/js/rb-help.js?v=20261222"></script>
-  <script src="./rb/js/rb-init.js?v=20261223"></script>
+  <script src="./rb/js/rb-export.js?v=20261226"></script>
+  <script src="./rb/js/rb-paper.js?v=20261226"></script>
+  <script src="./rb/js/rb-help.js?v=20261226"></script>
+  <script src="./rb/js/rb-init.js?v=20261226"></script>
   <script src="./rb/js/rb-resize.js?v=20261222"></script>
-  <script src="./resources/js/rb-handoff.js?v=20261223"></script>
-  <script src="./rb/js/rb-smui.js?v=20261223"></script>
+  <script src="./resources/js/rb-handoff.js?v=20261226"></script>
+  <script src="./rb/js/rb-smui.js?v=20261226"></script>
   <script src="./rb/js/rb-drive-config.js?v=20261110"></script>
-  <script src="./rb/js/rb-drive.js?v=20261223"></script>
+  <script src="./rb/js/rb-drive.js?v=20261226"></script>
+  <script src="./rb/js/rb-offline.js?v=20261226"></script>
 </body>
 </html>

@@ -336,7 +336,7 @@ document.addEventListener('keydown', (event) => {
   if (!by || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented) return;
   // (on a Mac they go from word to word in a text; a file's box takes them itself, rb-tabs.js)
   const inText = event.target instanceof Element && event.target.closest('input:not([type="checkbox"], [type="radio"]), textarea');
-  if (!_steps.length || rbDialogOpen() || (inText && /^(Mac|iP)/.test(navigator.platform))) return;
+  if (!_steps.length || rbDialogOpen() || (inText && MAC_KEYS)) return;
   // Taken where there is no step left too: it is the browser's own way back,
   // off the page and the files open in it
   event.preventDefault();

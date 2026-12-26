@@ -109,7 +109,7 @@ function getLabelText(label) {
       if (n.classList.contains('search-highlight')) {
         text += n.textContent;
       } else if (n.classList.contains('tree-availability') || n.classList.contains('tree-link-badge')) {
-        // skip badges
+        // skip badges (and what was found of its attributes, sayAttributeFound)
       }
     }
   }
@@ -228,13 +228,15 @@ function _restoreExpandState(state) {
  * @param {number|null} found - null for no search
  * @param {boolean} [capped=false] - Whether a file had as many as are asked for
  * @param {boolean} [looking=false] - Whether the files are still being asked
+ * @param {string} [hint=''] - With no search: how a term that was begun goes on
  */
-function showSearchCount(found, capped = false, looking = false) {
+function showSearchCount(found, capped = false, looking = false, hint = '') {
   const line = document.getElementById('treeSearchCount');
   if (!line) return;
   if (found === null) {
-    line.hidden = true;
-    line.textContent = '';
+    line.hidden = !hint;
+    line.classList.remove('none');
+    line.textContent = hint;
     return;
   }
   line.hidden = false;
@@ -260,7 +262,8 @@ function refreshSearchCount() {
 /**
  * Filter tree view based on search term
  * Shows matching items and their parents, hides non-matching items
- * @param {string} searchTerm - Search term (supports wildcards)
+ * @param {string} searchTerm - Search term (supports wildcards); one that begins with @ looks in the
+ *   attributes too, by what the files last said of it (rb-search-attributes.js)
  */
 function filterTree(searchTerm) {
   if (searchTerm !== currentSearchTerm) {
@@ -279,11 +282,13 @@ function filterTree(searchTerm) {
   const allChildren = tree.querySelectorAll('.tree-group-children');
   
   // Clear search - restore pre-search state, remove highlights
-  if (!searchTerm.trim()) {
+  const begun = isAttributeTermBegun(searchTerm);
+  if (!searchTerm.trim() || begun) {
     allItems.forEach(item => {
       item.classList.remove('search-hidden', 'search-match');
       const label = item.querySelector('.tree-label');
       if (label) {
+        sayAttributeFound(label, undefined);
         setLabelHtml(label, escapeHtml(getLabelText(label)));
       }
     });
@@ -307,8 +312,8 @@ function filterTree(searchTerm) {
     }
     _searchCapped = false;
     _searchFound = null;
-    showSearchCount(null);
-    
+    showSearchCount(null, false, false, begun ? 'An attribute: @unit, @unit=Bq, or @=soil for any of them' : '');
+
     return;
   }
 
@@ -318,7 +323,9 @@ function filterTree(searchTerm) {
   }
   
   const regexLabel = wildcardToRegex(searchTerm);
-  const isPathSearch = isPathSearchTerm(searchTerm);
+  const inAttributes = attributeTerm(searchTerm) !== null;
+  const attributeHit = inAttributes ? attributeHitsFor(searchTerm) : null;
+  const isPathSearch = !inAttributes && isPathSearchTerm(searchTerm);
   const pathRegex = isPathSearch ? wildcardToRegex(normalizePathSearchTerm(searchTerm)) : null;
   const matchingItems = new Set();
   const itemsToShow = new Set();
@@ -338,6 +345,10 @@ function filterTree(searchTerm) {
       const pathAttr = item.getAttribute('data-path') || '';
       if (pathRegex && pathRegex.test(pathAttr)) matches = true;
     }
+
+    const said = attributeHit ? attributeHit(item) : undefined;
+    if (said !== undefined) matches = true;
+    if (said !== undefined || label.querySelector('.tree-attr-hit')) sayAttributeFound(label, said);
 
     if (matches) {
       matchingItems.add(item);
@@ -443,9 +454,10 @@ const SEARCH_LOAD_LIMIT = 200;
  * @param {RegExp} regex - Tried on each item's own name
  * @param {number} [limit=SEARCH_LOAD_LIMIT]
  * @param {RegExp|null} [pathRegex=null] - Tried on each item's full path
+ * @param {function(): boolean} [wanted] - Whether they are still looked for: asked between two stretches of work
  * @returns {Promise<string[]>}
  */
-async function asyncFindMatchingPaths(fileNode, regex, limit = SEARCH_LOAD_LIMIT, pathRegex = null) {
+async function asyncFindMatchingPaths(fileNode, regex, limit = SEARCH_LOAD_LIMIT, pathRegex = null, wanted = () => true) {
   const matches = [];
   const hit = (key, path) => regex.test(key) || (pathRegex !== null && pathRegex.test(path));
   // A lazy file has every path already, and its groups need not be fetched
@@ -482,10 +494,22 @@ async function asyncFindMatchingPaths(fileNode, regex, limit = SEARCH_LOAD_LIMIT
         if (into) stack.push({ node: child, prefix: path, above: into });
       } catch (e) { ignoreFailure('asyncFindMatchingPaths', e); }
 
-      if (++processed % 200 === 0) await pause(0);
+      if (++processed % 200 === 0) {
+        await pause(0);
+        if (!wanted()) return matches;
+      }
     }
   }
   return matches;
+}
+
+/** Empty the search box, and give the tree back as it was before the search. A word typed a moment ago is not looked for after it. */
+function emptySearch() {
+  clearTimeout(searchTimeout);
+  const box = document.getElementById('treeSearch');
+  if (box) box.value = '';
+  document.getElementById('clearSearch')?.classList.remove('visible');
+  filterTree('');
 }
 
 /**

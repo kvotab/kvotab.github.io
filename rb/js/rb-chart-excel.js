@@ -1,8 +1,8 @@
 /* ==========================================================================
    RB CHART - the chart as an Excel workbook
    --------------------------------------------------------------------------
-   The chart's "Download data and chart in Excel" button. The workbook has two
-   sheets:
+   The Export menu's "Download the data and the chart as Excel". The workbook
+   has two sheets:
 
      Chart  the chart as the page draws it: the same lines in the same colours,
             widths and dashes; the same axes, lin or log, over the range on
@@ -250,9 +250,10 @@ function xlPow10(v) {
  * An axis as Excel should draw it: the range on screen, the ticks Plotly
  * placed there, labelled as Plotly labels them.
  */
-function xlAxis(ax, letter) {
+function xlAxis(ax, letter, dates = null) {
   const log = ax.type === 'log';
-  const r = (ax.range || [0, 1]).map(Number);
+  // (an axis of dates has its range in words and its ticks in milliseconds)
+  const r = dates ? ax.range.map(v => dates.of(ax.r2l(v))) : (ax.range || [0, 1]).map(Number);
   let min = log ? xlPow10(r[0]) : r[0];
   let max = log ? xlPow10(r[1]) : r[1];
   if (min > max) { const t = min; min = max; max = t; }
@@ -263,7 +264,7 @@ function xlAxis(ax, letter) {
     majorUnit = isFinite(d) && d >= 1 ? Math.pow(10, Math.round(d)) : 10;
   } else {
     // Plotly's major ticks; its minor ones are in the same list, marked.
-    const ticks = (ax._vals || []).filter(v => !v.minor).map(v => Number(v.x)).filter(isFinite).sort((a, b) => a - b);
+    const ticks = (ax._vals || []).filter(v => !v.minor).map(v => (dates ? dates.of(Number(v.x)) : Number(v.x))).filter(isFinite).sort((a, b) => a - b);
     const steps = ticks.slice(1).map((t, i) => t - ticks[i]).filter(d => d > 0);
     if (steps.length) {
       steps.sort((a, b) => a - b);
@@ -279,7 +280,8 @@ function xlAxis(ax, letter) {
   }
 
   const { format, unit } = ax.showticklabels === false ? { format: 'General', unit: null }   // an upper panel's time axis
-    : xlTickFormat(ax, log, Math.max(Math.abs(min), Math.abs(max)), majorUnit);
+    : dates ? { format: dates.format === 'General' ? 'General' : majorUnit < 1 ? 'yyyy-mm-dd hh:mm' : 'yyyy-mm-dd', unit: null }
+      : xlTickFormat(ax, log, Math.max(Math.abs(min), Math.abs(max)), majorUnit);
 
   return {
     letter,
@@ -300,6 +302,27 @@ function xlAxis(ax, letter) {
 }
 
 /**
+ * How an axis of dates goes into the workbook: as Excel's own, which are days
+ * counted from 1900 (excelDate); or, with dates before those among them, as
+ * years with decimals, 1850.5.
+ *
+ * @param {(number|null)[]} values - What the lines are drawn at, in milliseconds
+ * @returns {{of: function(number): number, format: string, unit: string}}
+ */
+function xlDates(values) {
+  const given = values.filter(v => v !== null);
+  if (given.every(ms => typeof excelDate(ms) === 'number')) {
+    return { of: ms => ms / DAY_MS + EXCEL_DAY_1970, format: given.some(ms => ms % DAY_MS) ? 'yyyy-mm-dd hh:mm:ss' : 'yyyy-mm-dd', unit: '' };
+  }
+  const of = (ms) => {
+    const year = new Date(ms).getUTCFullYear();
+    const [from, to] = [year, year + 1].map(y => gregorianDays(y, 1, 1) * DAY_MS);
+    return year + (ms - from) / (to - from);
+  };
+  return { of, format: 'General', unit: 'year' };
+}
+
+/**
  * The chart in the plot div, as what Excel needs: its panels, each with its
  * axes, label and lines, the lines' bands, and the background overlay.
  *
@@ -311,7 +334,11 @@ function xlChartModel(gd) {
   const fd = gd._fullData;
   if (!fl || !Array.isArray(fd)) return null;
   // The values are in the axes' units, with the prefix the y axis has.
-  const yExp = chartExponents().y;
+  const { x: xExp, y: yExp } = chartExponents();
+  // Those of the file's own are written with the digits it has them with (plainDigits)
+  const written = (plain, file, drawn, exp) => (plain ? valuesInUnit(Array.from(file || drawn, plain), file ? exp : 0) : drawn);
+  const dates = fl.xaxis && fl.xaxis.type === 'date'
+    ? xlDates(fd.filter(ft => ft.visible === true).flatMap(ft => Array.from((gd.data[ft.index] || {}).x || ft.x || [], xlNumber))) : null;
 
   const lines = [];
   const bands = [];
@@ -319,8 +346,10 @@ function xlChartModel(gd) {
     if (ft.visible !== true) continue;
     const ut = gd.data[ft.index] || {};
     if (ut._isSDOMHatch) continue;   // the SEM band's hatching: decoration
-    const x = Array.from(ut.x || ft.x || [], xlNumber);
-    const y = Array.from(ut.y || ft.y || [], xlNumber);
+    const { _digits, _digitsX } = (ut._bandOf && gd.data.find(t => t._bandKey === ut._bandOf)) || ut;   // (a band's are its line's)
+    let x = Array.from(written(_digitsX, ut._fileX, ut.x || ft.x || [], xExp), xlNumber);
+    if (dates) x = x.map(ms => (ms === null ? null : dates.of(ms)));
+    const y = Array.from(written(_digits, ut._fileY, ut.y || ft.y || [], yExp), xlNumber);
     if (!x.length) continue;
     if (ut._isCIBand || ut._isSDOMBand) {
       bands.push({ kind: ut._isCIBand ? 'ci' : 'sem', of: ut._bandOf || null, x, y, color: xlColor(ft.fillcolor),
@@ -378,7 +407,7 @@ function xlChartModel(gd) {
       key,
       domain,
       label: label ? xlPlainText(label.text) : '',
-      x: xlAxis(xa, 'x'),
+      x: xlAxis(xa, 'x', dates),
       y: xlAxis(ya, 'y'),
       lines: lines.filter(l => l.panel === key),
       loose: loose.filter(b => b.panel === key)
@@ -425,7 +454,8 @@ function xlChartModel(gd) {
     height: Math.max(220, Math.round(height)),
     margin: { l: margin.l || 80, r: right, t: margin.t || 25, b: margin.b || 60 },
     panels,
-    phases
+    phases,
+    dates
   };
 }
 
@@ -590,12 +620,17 @@ function xlWriteDataSheet(xlsx, model, layout, subject) {
   let row = 1;
   for (const line of subject.lines) writeCell(xlsx, row++, 0, line, f.meta, S);
 
-  const timeUnit = xlUnitOf(model.panels[model.panels.length - 1].x.title) || 'years';
+  // What the lines are drawn against, by the title of the axis: "Time (years)", or a depth, or the place of each value
+  const { title: along } = model.panels[model.panels.length - 1].x;
+  const alongUnit = /\s*\(([^()]*)\)$/.exec(along);
+  const timeName = along ? along.slice(0, alongUnit ? alongUnit.index : undefined) || along : 'Time';
+  const timeUnit = model.dates ? model.dates.unit : alongUnit ? alongUnit[1].trim() : along ? '' : 'years';
+  const timeFormat = model.dates && model.dates.format !== 'General' ? xlsx.addFormat({ numFormat: model.dates.format }) : f.general;
   for (const block of layout.blocks) {
-    writeCell(xlsx, layout.nameRow, block.timeCol, 'Time', f.name, S);
-    writeCell(xlsx, layout.unitRow, block.timeCol, timeUnit, f.unit, S);
-    block.x.forEach((v, i) => { if (v !== null) writeCell(xlsx, layout.dataRow + i, block.timeCol, v, f.general, S); });
-    xlsx.setColumn(block.timeCol, block.timeCol, 11, null, {}, S);
+    writeCell(xlsx, layout.nameRow, block.timeCol, timeName, f.name, S);
+    if (timeUnit) writeCell(xlsx, layout.unitRow, block.timeCol, timeUnit, f.unit, S);
+    block.x.forEach((v, i) => { if (v !== null) writeCell(xlsx, layout.dataRow + i, block.timeCol, v, timeFormat, S); });
+    xlsx.setColumn(block.timeCol, block.timeCol, model.dates && model.dates.format.length > 10 ? 19 : 11, null, {}, S);
 
     // The group row, merged over each panel's run of columns.
     if (layout.hasGroupRow) {
@@ -968,16 +1003,12 @@ function xlChartSubject(model) {
   return { title: paths.join(', ') || 'Chart', lines, paths, files };
 }
 
-function xlFileName(subject) {
-  const path = subject.paths.length === 1 ? subject.paths[0] : '';
-  const several = typeof selectedGroups !== 'undefined' && Array.isArray(selectedGroups) && selectedGroups.length > 1 ? 'groups' : 'datasets';
-  const leaf = path ? path.split('/').filter(Boolean).slice(-2).join('_') : (subject.paths.length ? `${subject.paths.length}_${several}` : 'chart');
-  const file = subject.files.length === 1 ? subject.files[0].replace(/\.[^.]+$/, '') : '';
-  const name = [leaf, file].filter(Boolean).join('_').replace(/[^\w.\-]+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
-  return `${(name || 'chart').slice(0, 80)}.xlsx`;
-}
-
 /* ── the button ───────────────────────────────────────────────────────── */
+
+/** Whether Excel can draw the chart on screen: line by line, as this page draws it there. It has no histogram or heatmap like the page's. */
+function excelDrawsChart() {
+  return !!currentChartData && !currentChartData.traces.some(t => t.type === 'histogram' || t.type === 'heatmap');
+}
 
 /**
  * Export the chart on screen as an Excel workbook: the chart, drawn as the
@@ -990,18 +1021,11 @@ async function downloadChartDataAsExcel() {
     notifyUser('There is no chart data to export yet.');
     return;
   }
-  // The chart is drawn in Excel line by line, and Excel has no histogram or
-  // heatmap of the page's to draw: the dataset's values are in its own export.
-  if (currentChartData.traces.some(t => t.type === 'histogram' || t.type === 'heatmap')) {
+  // (the dataset's values are in its own export)
+  if (!excelDrawsChart()) {
     notifyUser('Excel draws no histogram or heatmap: Download Excel, under the dataset\'s information, writes its values.');
     return;
   }
-  if (!window.xlsxReady || !window.XlsxWriter) {
-    reportFailure('downloadChartDataAsExcel', new Error('xlsxwrite.js did not load'),
-      { userMessage: 'The Excel export library is not loaded. Reload the page and try again' });
-    return;
-  }
-
   try {
     const gd = document.getElementById('plotlyChart');
     const model = gd ? xlChartModel(gd) : null;
@@ -1011,7 +1035,7 @@ async function downloadChartDataAsExcel() {
     }
     const subject = xlChartSubject(model);
     _xlTypeface = model.typeface;
-    const xlsx = new XlsxWriter();
+    const xlsx = new (await workbookWriter())();
 
     // Chart first, so the workbook opens on it; it prints landscape, a page wide.
     xlsx.showGridlines(XL_CHART_SHEET, false);
@@ -1028,8 +1052,8 @@ async function downloadChartDataAsExcel() {
       y += box.height;
     });
 
-    await xlsx.saveAs(xlFileName(subject));
+    await xlsx.saveAs(chartFileName('.xlsx', subject));
   } catch (err) {
-    reportFailure('downloadChartDataAsExcel', err, { userMessage: 'The Excel export failed' });
+    reportFailure('downloadChartDataAsExcel', err, { userMessage: 'The chart could not be saved as an Excel file' });
   }
 }

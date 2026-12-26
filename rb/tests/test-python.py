@@ -689,8 +689,10 @@ async def main():
             # --- the dialog -------------------------------------------------------
             await page.ev(f"(async () => {{ await __only('results.h5'); await __pick('results.h5', '/prob/conc'); await __tick('showCI', true); }})()", timeout=120)
             ui = await page.ev(r"""(async () => {
-              const button = document.querySelector('[data-on-click="openPythonDialog"]');
-              const shown = button && getComputedStyle(button).display !== 'none';
+              document.getElementById('chartExport').click();
+              await __wait(200);
+              const button = [...document.querySelectorAll('.rb-tree-menu .rb-tree-menu-item')].find(b => b.textContent === 'Python for this chart…');
+              const shown = !!button && button.getClientRects().length > 0;
               window.__copied = null;
               navigator.clipboard.writeText = async (t) => { window.__copied = t; };
               button.click();
@@ -718,7 +720,7 @@ async def main():
                        closed: getComputedStyle(dialog).display === 'none', lines: code.querySelectorAll('.ln').length,
                        codeLines: expected.split('\n').length };
             })()""", timeout=60)
-            check('the chart has a Python button', ui.get('shown'), True)
+            check('the chart\'s Export menu has its Python', ui.get('shown'), True)
             check('  which opens a dialog showing the script, as text', (ui.get('open'), ui.get('same')), (True, True))
             check('  in colour: built-ins, comments, decorators, functions, keywords, numbers and strings',
                   ui.get('kinds'), ['t-b', 't-c', 't-d', 't-f', 't-k', 't-n', 't-s'])

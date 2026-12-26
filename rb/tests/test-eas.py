@@ -535,7 +535,7 @@ async def main():
                 ended = await pick_files(page, [at(name)])
                 await page.ev(SETTLE)
                 banner = await page.ev("document.querySelector('#failureBanner .failure-banner-text')?.textContent || ''")
-                check(f'{name} is refused, saying why', (ended, says in banner, await page.ev('fileOrder.length')),
+                check(f'{name} is refused, saying why', (ended, says.lower() in banner.lower(), await page.ev('fileOrder.length')),
                       ('refused', True, before))
 
             expected_errors = ('it keeps no results', 'not a ZIP archive', 'is damaged', 'neither output times nor values')

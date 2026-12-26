@@ -36,6 +36,7 @@
  * @property {FileSystemFileHandle|null} handle - To a file on this computer, where the browser gives one
  * @property {string} [folder] - The folder it is in, where it was dropped with it
  * @property {string} url - The address it came from; '' for none
+ * @property {boolean} [made] - Whether it is one of the example's, made here (rb-example.js)
  * @property {{modified: number, size: number}|null} was - The file on the disk as it was when it was read
  * @property {Map<string, Object>} opens - What it is open as, and the file that is: itself, or a run each of an assessment
  * @property {boolean} changed - Whether it has changed on the disk since
@@ -186,6 +187,7 @@ async function chooseInFolder(entry, handle) {
       if (isFolder && depth < FOLDER_DEEPEST) await walk(one, [...path, name], depth + 1);
       else if (!isFolder && RB_FILE_ENDING.test(name)) {
         const file = one.kind ? await one.getFile() : await new Promise((resolve, reject) => { one.file(resolve, reject); });
+        if (TEXT_ENDING.test(name) && !await textHoldsTable(await file.slice(0, TABLE_HEAD).arrayBuffer())) continue;
         found.push({ file, handle: one.kind ? one : null, folder: path[path.length - 1], path: [...path.slice(1), name].join('/') });
       }
     }
@@ -233,10 +235,10 @@ async function openFiles(files, handles = [], folders = []) {
           which halted a multi-file drop until the user dismissed it — once per
           bad file — and then continued regardless of what they clicked.
         */
-        reportFailure('fileInput:load', err, { userMessage: `Could not load ${file.name}.` });
+        reportFailure('fileInput:load', err, { told: notOpened(file.name, err) });
       }
     }
-    await showOpenedFiles('fileInput:load', files.length);
+    await showOpenedFiles(files.length);
   } catch (err) {
     hideFileLoadTicker();
     reportFailure('fileInput:handler', err, { userMessage: 'Adding files failed.' });
@@ -270,7 +272,7 @@ async function sourceOnDisk(file, handle, folder) {
   // (sent here by another page, or from Google Drive: that one gives way, as it always has)
   const there = open.find(source => source.as === file.name);
   if (!there) return { name: file.name, as: file.name, handle };
-  if ((handle && there.handle) || there.url || (folder && there.folder && folder !== there.folder)) return undefined;
+  if ((handle && there.handle) || there.url || there.made || (folder && there.folder && folder !== there.folder)) return undefined;
   if (there.was && there.was.modified === file.lastModified && there.was.size === file.size) return there;
   const answer = await rbAsk({
     title: `${file.name} is open already`,
@@ -283,13 +285,14 @@ async function sourceOnDisk(file, handle, folder) {
 /**
  * Read a file from the disk, by the name it has here: one open under that name
  * gives way to it. Of an assessment chosen anew the reader is asked which runs
- * to open, as for the first time; read again, the ones that are open are.
+ * to open, as for the first time; read again, the ones that are open are, or
+ * those that `reopen` says were.
  */
-async function readFromDisk(source, file, { again = false } = {}) {
+async function readFromDisk(source, file, { again = false, reopen = again ? openRunsOf(source.as) : null } = {}) {
   const { as } = source;
   let names;
-  // A file that is written out as HDF5 in memory is read whole (isConvertedOnOpening).
-  if (!isConvertedOnOpening(as) && wantsLazyFile(file)) {
+  // A file that is written out as HDF5 in memory is read whole.
+  if (wantsLazyFile(file) && !await opensWhole(as, file)) {
     // Read from disk as it is looked at, in a worker, whatever its size: see
     // rb-lazy.js. The limit below is for reading it whole.
     names = [await ingestHdf5Lazy(as === file.name ? file : new File([file], as), 'fileInput:load')];
@@ -302,7 +305,7 @@ async function readFromDisk(source, file, { again = false } = {}) {
     */
     const size = kvotFileTooLarge(file, KVOT_FILE_SIZE_LIMITS.dataset);
     if (size.tooLarge) throw new Error(size.reason);
-    names = await ingestFileBuffer(as, await file.arrayBuffer(), 'fileInput:load', { reopen: again ? openRunsOf(as) : null });
+    names = await ingestFileBuffer(as, await file.arrayBuffer(), 'fileInput:load', { reopen });
   }
   if (names.length) source.was = { modified: file.lastModified, size: file.size };
   fileCameFrom(source, names);
@@ -320,9 +323,11 @@ async function readFromDisk(source, file, { again = false } = {}) {
  * @param {string} [how.context] - Label for failure reporting
  * @param {function(string, number, number|null): void} [how.onProgress] - Told the file's name, and how much of it has come
  * @param {boolean} [how.again] - Of an assessment: the runs that are open, without asking which
+ * @param {string[]|null} [how.reopen] - Or these
+ * @param {string} [how.as] - What it is to be called here, where that is known
  * @returns {Promise<string[]>} The names it is open as
  */
-async function openAddress(address, { context = 'openAddress', onProgress = null, again = false } = {}) {
+async function openAddress(address, { context = 'openAddress', onProgress = null, again = false, reopen = null, as = '' } = {}) {
   let parsed;
   try { parsed = new URL(address, window.location.href); } catch (_) { throw new Error('Invalid URL format.'); }
   const plan = githubFetchPlan(parsed);
@@ -331,10 +336,10 @@ async function openAddress(address, { context = 'openAddress', onProgress = null
   const url = /^https?:$/.test(parsed.protocol) ? parsed.href : '';
   const known = url && _fileSources.find(source => source.url === url && [...source.opens.keys()].some(key => sourceOf(key) === source));
   const there = _fileSources.find(source => source.as === name && source.opens.size && [...source.opens.keys()].some(key => sourceOf(key) === source));
-  const source = known || { name, as: url && there ? freeFileName(name) : name, url };
+  const source = known || { name, as: as || (url && there ? freeFileName(name) : name), url };
   const names = await ingestHdf5FromUrl(plan ? plan.url : parsed.href, context,
                                         onProgress && ((read, total) => onProgress(source.as, read, total)),
-                                        plan ? plan.headers : null, { as: source.as, reopen: again ? openRunsOf(source.as) : null });
+                                        plan ? plan.headers : null, { as: source.as, reopen: again ? openRunsOf(source.as) : reopen });
   if (url) fileCameFrom(source, names);
   return names;
 }
@@ -382,8 +387,11 @@ async function openFromPageAddress() {
   const { hash, search } = window.location;
   const said = new URLSearchParams(/^#url=/.test(hash) ? hash.slice(1) : search);
   const urls = said.getAll('url').filter(Boolean);
-  if (!urls.length) return;
+  if (!urls.length) { if (/[#?&]url=/.test(hash + search)) expectFile(''); return; }
 
+  let from = null;
+  try { from = new URL(urls[0], window.location.href); } catch (e) { ignoreFailure('openFromPageAddress', e); }   // (told of below)
+  expectFile(urls.length > 1 ? `Opening the ${urls.length} files that the link names…` : from ? `Opening ${hdf5FileNameFromUrl(from)} from ${from.host}…` : 'Opening the file that the link names…');
   setFileLoadProgress(0, 'Loading…');
   const files = [];
   for (const url of urls) {
@@ -396,13 +404,14 @@ async function openFromPageAddress() {
       files.push(names[0] || null);
     } catch (err) {
       files.push(null);
-      reportFailure('openFromPageAddress', err, { userMessage: `Could not open the file at the address in the link: ${err.message}` });
+      reportFailure('openFromPageAddress', err, { told: notOpened('The file at the address in the link', err) });
     }
   }
-  if (!files.some(Boolean)) { hideFileLoadTicker(); return; }
+  if (!files.some(Boolean)) { hideFileLoadTicker(); expectFile(''); return; }
   const trees = said.get('trees');
   if (files.length > 1 && (trees === 'union' || trees === 'intersect')) showTreeModeAs(trees);
-  await showOpenedFiles('openFromPageAddress');
+  await showOpenedFiles();
+  expectFile('');
   await selectAsLinked(said.getAll('path'), files);
 }
 
@@ -452,11 +461,11 @@ async function readFileAgain(fileKey) {
     } else {
       await openAddress(source.url, { context: 'readFileAgain', again: true });
     }
-    await showOpenedFiles('readFileAgain');
+    await showOpenedFiles();
   } catch (err) {
     hideFileLoadTicker();
     if (err && err.name === 'NotFoundError') notifyUser(`${source.name} is no longer where it was. What is shown is what it held before.`);
-    else reportFailure('readFileAgain', err, { userMessage: `Could not read ${source.as} again. What is shown is what it held before.` });
+    else reportFailure('readFileAgain', err, { told: `${source.as} could not be read again. ${whyNotRead(source.as, err)} What is shown is what it held before.` });
   }
 }
 
@@ -603,10 +612,10 @@ function openFileMenu(event, fileKey) {
   if (others.length && !(ticked.length === 1 && ticked[0] === fileKey)) {
     items.push({ text: 'Show only this file', title: 'Tick this one and none of the others', action: () => { tickOnly(fileKey); } });
   }
-  if (link) items.push({ text: 'Copy a link to it', title: 'A link that opens this page with the file', action: () => { rbCopyText(link); } });
+  if (link) items.push({ text: 'Copy a link to it', title: 'A link that opens this page with the file', action: () => { copyAndSay(link, 'The link'); } });
   if (items.length) items.push(null);
   items.push({ text: 'Close', action: () => { closeFileBox(fileKey, true); } });
-  if (others.length) items.push({ text: others.length > 1 ? 'Close the others' : 'Close the other', action: () => { closeFiles(others); } });
+  if (others.length) items.push({ text: others.length > 1 ? 'Close the others' : 'Close the other', action: () => { closeForNow(others); } });
   const check = box.querySelector('.file-tab-check');
   const place = box.getBoundingClientRect();
   // (from the keyboard there is no pointer: under the box)

@@ -607,7 +607,14 @@ function _axisGrid(prefix, v, { keep, units = null }) {
       was = now;
       showUnit();
     });
-    grid.append(_el('span', 'preset-grid-axis', A), scale, pre, min, max, unit);
+    // (a phone has no room for them in one row: there each has its label beside it, rb.css)
+    const labelled = (field, text) => {
+      const label = _el('label', 'preset-grid-label', text);
+      label.htmlFor = field.id;
+      return [label, field];
+    };
+    grid.append(_el('span', 'preset-grid-axis', A), ...labelled(scale, 'Scale'), ...labelled(pre, 'Prefix'),
+      ...labelled(min, 'Min'), ...labelled(max, 'Max'), unit);
   }
   return grid;
 }

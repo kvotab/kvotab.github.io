@@ -47,7 +47,9 @@
         if (ArrayBuffer.isView(v)) return v instanceof DataView ? { [TAG]: 'bytes', v: new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength)) } : compact(v);
         if (v instanceof ArrayBuffer) return v;
         if (Array.isArray(v)) return v.map(encode);
-        if (isPlainObject(v)) {
+        // An object of a class goes as what it holds, as a worker's answer to the page does:
+        // h5wasm has one for a reference, which the scales of a dataset are kept by
+        if (isPlainObject(v) || Object.keys(v).length) {
           const out = {};
           for (const k of Object.keys(v)) out[k] = encode(v[k]);
           // An object of the file's own that happens to use the tag is wrapped, so it comes back as it went.

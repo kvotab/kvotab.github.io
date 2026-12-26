@@ -11,11 +11,14 @@
 //   <id> EVAL <page> <base64>       the body of an async function: the text that it gives back
 //   <id> SIZE <page> <width>x<height>
 //   <id> MOUSE <page> move|down|up <x> <y> left|right|none <clicks> <modifiers>
+//   <id> WHEEL <page> <x> <y> <across> <down>      turned there, by so many px
 //   <id> KEY <page> <code> <modifiers> <base64>    a key down and up: its code on a Mac, and its text
 //   <id> TYPE <page> <base64>       the text, a key at a time
 //   <id> FILES <page> <base64>      a JSON list of paths, for the next box for files that the page opens
 //   <id> DROP <page> <x> <y> <base64>    a JSON list of paths, files and folders, dropped there as from the Finder
 //   <id> SHOT <page> <file.png>
+//   <id> PRINT <page> <file.pdf>    on A4, as the browser's Print would, with no panel and no printer
+//   <id> LIGHT <page> dark|light    the theme of the computer, which the page may follow
 //
 // (modifiers: the sum of 1 for Alt, 2 for Ctrl, 4 for Cmd and 8 for Shift)
 //
@@ -112,6 +115,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
   var loading: String?          // the LOAD that is under way
   var asked = Set<String>()     // the questions that are not answered yet
   var files: [URL] = []         // for the next box for files
+  var printing: String?         // the PRINT that is under way
 
   init(_ store: WKWebsiteDataStore) {
     let config = WKWebViewConfiguration()
@@ -210,6 +214,14 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
                                      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: Int(p[4]) ?? 0, pressure: p[0] == "down" ? 1 : 0)!
       if kind == .mouseMoved { moved(event) } else { window.sendEvent(event) }
       say(id)
+    case ("WHEEL", 4):
+      guard let across = Double(p[2]), let by = Double(p[3]),
+            let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(-by), wheel2: Int32(-across), wheel3: 0) else { return say(id, "!no wheel") }
+      // (made so it knows no window, and what it says of its place on the screen is taken for a place in ours)
+      wheel.location = CGPoint(x: Double(p[0]) ?? 0, y: NSScreen.screens[0].frame.height - (window.frame.height - (Double(p[1]) ?? 0)))
+      guard let event = NSEvent(cgEvent: wheel) else { return say(id, "!no wheel") }
+      web.scrollWheel(with: event)
+      say(id)
     case ("KEY", 4):
       let its = text(p[2]) ?? ""
       var flags = modifiers(p[1])
@@ -246,8 +258,27 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
               (try? png.write(to: URL(fileURLWithPath: p[0]))) != nil else { return say(id, "!\(String(describing: error))") }
         say(id)
       }
+    case ("PRINT", 1):
+      let info = NSPrintInfo()
+      info.jobDisposition = .save
+      info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = URL(fileURLWithPath: p[0])
+      info.paperSize = NSSize(width: 595.28, height: 841.89)
+      let job = web.printOperation(with: info)
+      job.showsPrintPanel = false
+      job.showsProgressPanel = false
+      job.view?.frame = NSRect(origin: .zero, size: info.paperSize)
+      printing = id
+      job.runModal(for: window, delegate: self, didRun: #selector(printed(_:success:info:)), contextInfo: nil)
+    case ("LIGHT", 1):
+      window.appearance = NSAppearance(named: p[0] == "dark" ? .darkAqua : .aqua)
+      say(id)
     default: say(id, "!not understood")
     }
+  }
+
+  @objc func printed(_ job: NSPrintOperation, success: Bool, info: UnsafeMutableRawPointer?) {
+    if let id = printing { say(id, success ? "ok" : "!nothing was printed") }
+    printing = nil
   }
 
   // ── Pages that come and go ──

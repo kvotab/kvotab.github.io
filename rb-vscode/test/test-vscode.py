@@ -14,12 +14,16 @@ the site. This covers what is the extension's own:
     toggle's choice kept in hdf5Browser.theme, followed by every view, and
     undone by toggling back; Help under the bar and down to the window's
     foot, where the site has its footer;
-  * what needs VS Code's dialogs: Save (CSV, Excel, presets, the tree's
-    selection as HDF5, which its right-click menu offers here beside the
-    row's own lines and without Send; the chart as a PNG and as an SVG from
-    its right-click menu; a dataset's values as CSV from their table) and
-    Add Files; and the preset name, asked in the page since prompt() shows
-    nothing here;
+  * the start screen, which a view has while its file is on its way and once
+    its last file is closed: Add Files, and none of the site's other ways in;
+  * the kinds of file: HDF5 under other names, and NetCDF, MATLAB, NumPy and
+    CSV, which are read whole whatever readLazily says;
+  * what needs VS Code's dialogs: Save (CSV and Excel from the chart's Export
+    menu, presets, the tree's selection as HDF5, which its right-click menu
+    offers here beside the row's own lines and without Send; the chart as a
+    PNG and as an SVG from its right-click menu; a dataset's values as CSV
+    from their table) and Add Files; and the preset name, asked in the page
+    since prompt() shows nothing here;
   * Open Together with two files of the same name, and a file rewritten on
     disk being read again;
   * an Ecolego assessment (.eas): read whole whatever readLazily says, opened
@@ -41,6 +45,7 @@ import asyncio
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -74,6 +79,17 @@ BAR = """(() => {
   };
 })()"""
 
+# What the start screen has, when it is shown.
+START = """(() => {
+  const el = document.getElementById('rbStart'), shown = e => !!e && e.getClientRects().length > 0 && e.checkVisibility();
+  return {
+    shown: shown(el), waits: shown(document.getElementById('rbExpected')) ? document.getElementById('rbExpected').textContent : '',
+    title: shown(document.getElementById('rbStartTitle')) ? document.getElementById('rbStartTitle').textContent : '',
+    ways: [...el.querySelectorAll('button')].filter(shown).map(b => b.textContent),
+    kinds: [...el.querySelectorAll('.rb-start-kinds dt')].filter(shown).length
+  };
+})()"""
+
 failures = []
 checks = 0
 
@@ -89,6 +105,24 @@ def check(label, got, want=True):
 
 def fixture(name):
     return os.path.abspath(os.path.join(FIXTURES, name))
+
+
+def numpy_array(values):
+    """A .npy file of these numbers."""
+    head = "{'descr': '<f8', 'fortran_order': False, 'shape': (%d,), }" % len(values)
+    head += ' ' * (-(10 + len(head) + 1) % 64) + '\n'
+    return b'\x93NUMPY\x01\x00' + struct.pack('<H', len(head)) + head.encode() + struct.pack('<%dd' % len(values), *values)
+
+
+def netcdf_classic(values):
+    """A NetCDF file of the format before HDF5, with one variable, depth."""
+    name = struct.pack('>i', 5) + b'depth\0\0\0'
+    head = b'CDF\x01' + struct.pack('>i', 0)
+    head += struct.pack('>ii', 10, 1) + name + struct.pack('>i', len(values))    # its dimension
+    head += struct.pack('>ii', 0, 0)                                             # no attributes of the file's own
+    head += struct.pack('>ii', 11, 1) + name + struct.pack('>ii', 1, 0) + struct.pack('>ii', 0, 0)
+    head += struct.pack('>ii', 6, 8 * len(values))
+    return head + struct.pack('>i', len(head) + 4) + struct.pack('>%dd' % len(values), *values)
 
 
 def make_big(path):
@@ -159,28 +193,36 @@ async def main():
         check('a radionuclide group draws its chart', traces >= 9)
 
         # --- saving goes through VS Code -----------------------------------
+        async def export(text):
+            """A line of the menu under the chart's Export button, as a reader chooses it."""
+            return await page.ev("""((text) => {
+              document.getElementById('chartExport').click();
+              const line = [...document.querySelectorAll('button.rb-tree-menu-item')].find(b => b.textContent === text);
+              if (line) line.click();
+              return !!line;
+            })(%s)""" % json.dumps(text))
+
         m = vs.mark()
-        await page.ev("downloadChartData(); true")
+        await export('Download the data as CSV')
         saved = vs.wait_event(lambda e: e['type'] == 'saved', 30, 'the CSV to be saved', since=m)
         with open(saved['path']) as fh:
             head = fh.read(200)
-        check('Download CSV is saved by the extension', (os.path.basename(saved['path']).endswith('.csv'), head.startswith('Series,X,Y')), (True, True))
+        check('the chart\'s data as CSV are saved by the extension', (os.path.basename(saved['path']).endswith('.csv'), head.startswith('Series,X,Y')), (True, True))
         m = vs.mark()
-        # The chart's own button, as a reader clicks it: its handler is in rb-init.js.
-        await page.ev("EventBus.emit('toolbar:download-excel'); true")
+        await export('Download the data and the chart as Excel')
         saved = vs.wait_event(lambda e: e['type'] == 'saved', 30, 'the workbook to be saved', since=m)
         with zipfile.ZipFile(saved['path']) as z:
-            check('  and Excel too, from the chart\'s button: a workbook with the chart in it',
+            check('  and as Excel too: a workbook with the chart in it',
                   (saved['path'].endswith('.xlsx'), 'xl/charts/chart1.xml' in z.namelist()), (True, True))
         m = vs.mark()
-        # The chart's Python button, and its dialog's Download. (Copy is not tried: in a real VS Code
+        # The chart as Python, and its dialog's Download. (Copy is not tried: in a real VS Code
         # it would put the script on the clipboard of the machine the test runs on.)
-        want = await page.ev("(async () => { document.querySelector('[data-on-click=openPythonDialog]').click();"
-                             " await new Promise(r => setTimeout(r, 500)); document.getElementById('pythonDownload').click();"
-                             " return pyChartScript(document.getElementById('plotlyChart')).code; })()")
+        await export('Python for this chart…')
+        await wait_for(page, "document.getElementById('pythonDialog').style.display !== 'none' && !!document.getElementById('pythonCode').textContent", True)
+        want = await page.ev("(document.getElementById('pythonDownload').click(), pyChartScript(document.getElementById('plotlyChart')).code)")
         saved = vs.wait_event(lambda e: e['type'] == 'saved', 30, 'the script to be saved', since=m)
         with open(saved['path'], encoding='utf-8') as fh:
-            check('  and the chart as Python, from the Python button\'s dialog: the script it shows',
+            check('  and the chart as Python, from the dialog that shows it',
                   (saved['path'].endswith('.py'), fh.read() == want), (True, True))
         await page.ev("closePythonDialog(); true")
         m = vs.mark()
@@ -241,8 +283,8 @@ async def main():
 
         m = vs.mark()
         lines = await chart_line('Save as PNG')
-        check("a right-click on the chart has its menu: the chart copied or saved as a picture, its data, and its Python",
-              lines, ['Copy the chart', 'Save as PNG', 'Save as SVG', 'Download the data as CSV', 'Download the data and the chart as Excel', 'Python for this chart…'])
+        check("a right-click on the chart has its menu: the chart copied or saved as a picture, its data, its Python, and a line to compare with",
+              lines, ['Copy the chart', 'Save as PNG', 'Save as SVG', 'Download the data as CSV', 'Download the data and the chart as Excel', 'Python for this chart…', 'Reference line…'])
         saved = vs.wait_event(lambda e: e['type'] == 'saved', 60, 'the picture to be saved', since=m)
         with open(saved['path'], 'rb') as fh:
             head = fh.read(24)
@@ -280,7 +322,8 @@ async def main():
           const r = p.getBoundingClientRect(), bar = document.getElementById('rbBar').getBoundingClientRect();
           const out = { under: Math.round(r.top - bar.bottom) >= 0, toFoot: Math.round(innerHeight - r.bottom), atRight: Math.round(innerWidth - r.right),
             expanded: document.getElementById('rbHelp').getAttribute('aria-expanded'),
-            sections: [...p.querySelectorAll('.welcome-section h4')].map(h => h.textContent) };
+            sections: [...p.querySelectorAll('.help-topic h4')].map(h => h.textContent),
+            others: p.querySelectorAll('.rb-site-only').length, own: [...p.querySelectorAll('.rb-vscode-only')].filter(l => l.getClientRects().length).length };
           document.getElementById('rbHelp').click();
           await new Promise(r => setTimeout(r, 300));
           out.closed = p.hidden;
@@ -289,6 +332,7 @@ async def main():
         check('the ? opens Help beside the page, under the files bar and down to the window\'s foot, and closes it', helped and
               [helped['under'], helped['toFoot'], helped['atRight'], helped['expanded'], 'Keyboard' in helped['sections'], helped['closed']],
               [True, 0, 0, 'true', True, True])
+        check('  with the lines that are for the extension, and none that are the site\'s alone', (helped['others'], helped['own']), (0, 2))
 
         # (the group again, which the steps below go on from)
         await page.ev("(async () => { findTreeItem(%s, { extra: '.group' }).click(); await new Promise(r => setTimeout(r, 3500)); return true; })()" % json.dumps(GROUP))
@@ -354,6 +398,21 @@ async def main():
         })()""")
         check('a file dropped in the page is read by the page\'s worker', isinstance(r, dict) and r['paths'] == 17 and len(r['time']) == 2, True)
 
+        # --- the start screen: the last file closed, and Add Files from there ---
+        check('no start screen while files are open', (await page.ev(START))['shown'], False)
+        await page.ev("(async () => { for (const key of fileOrder.slice()) await closeFileBox(key); return true; })()")
+        s = await wait_for(page, START, {'shown': True, 'waits': '', 'title': 'No file is open here', 'ways': ['Add Files', 'More in Help'], 'kinds': 8})
+        check('the last file closed, the view says so, with Add Files and none of the site\'s other ways in', s,
+              {'shown': True, 'waits': '', 'title': 'No file is open here', 'ways': ['Add Files', 'More in Help'], 'kinds': 8})
+        vs.command('nextPick', paths=[fixture('sample-b.h5')])
+        await page.ev("document.querySelector('.rb-start-choose').click(); true")
+        check('  which opens one there, that was open in this view before', await wait_for(page, "fileOrder.slice()", ['sample-b.h5']), ['sample-b.h5'])
+        vs.command('nextPick', paths=[fixture('sample-b.h5')])
+        await page.ev("document.querySelector('.rb-vscode-add').click(); true")
+        said = "(document.querySelector('#failureBanner.show .failure-banner-text') || {}).textContent || ''"
+        check('  and chosen once more, it is said to be open', (await wait_for(page, said, 'sample-b.h5 is open already.'), await page.ev("fileOrder.slice()")),
+              ('sample-b.h5 is open already.', ['sample-b.h5']))
+
         # --- the channel ------------------------------------------------------
         r = await page.ev("KvotVscodeHost.lazy('not-a-token', 'open', {}).then(() => 'answered', e => e.message)")
         check('a token this view was not given reaches nothing', r, 'that file is not open in this view')
@@ -373,10 +432,38 @@ async def main():
         r = await page.ev("loadedFiles['lzf.h5'].__lazy.call('values', { fid: 999, paths: ['/x'] }).then(() => 'answered', e => e.message)")
         check('  and answers only for what it opened for this view (a handle it never gave)', r, 'that file is not open in this view')
         r = await page.ev("loadedFiles['lzf.h5'].__lazy.call('unlink', { fid: 1 }).then(() => 'answered', e => e.message)")
-        check('  and only the four questions the page asks', r, 'unknown command unlink')
+        check('  and only the questions the page asks', r, 'unknown command unlink')
+        r = await page.ev("loadedFiles['lzf.h5'].__lazy.call('part', { fid: loadedFiles['lzf.h5'].__lazy.fid, path: '/x', ranges: [[2, 8, 3]] }).then(v => Array.from(v), e => e.message)")
+        check('  a part of a dataset among them', r, [1, 2.5])
 
-        # The toggle in one view switches every view (sample-a.h5's is still open).
-        first = await vs.page_for('sample-a.h5')
+        # --- the other kinds of file: read whole, but for HDF5 under another name ---
+        kinds = os.path.join(work, 'kinds')
+        os.makedirs(kinds)
+        shutil.copy(fixture('lzf.h5'), os.path.join(kinds, 'scan.nxs'))
+        shutil.copy(fixture('matlab-v7.mat'), os.path.join(kinds, 'model.mat'))
+        for name, data in (('depth.npy', numpy_array([1.5, 2.5, 4.0])), ('depth.nc', netcdf_classic([1.5, 2.5, 4.0])),
+                           ('lake.csv', b'time,depth\n0,1.5\n1,2.5\n2,4\n')):
+            with open(os.path.join(kinds, name), 'wb') as fh:
+                fh.write(data)
+        for name, mode, path, want in (('depth.npy', 'whole', '/depth', [1.5, 2.5, 4]), ('depth.nc', 'whole', '/depth', [1.5, 2.5, 4]),
+                                       ('model.mat', 'whole', None, None), ('scan.nxs', 'lazy', None, None)):
+            m = vs.mark()
+            vs.command('open', paths=[os.path.join(kinds, name)], own=True)
+            st = await opened(vs, m, f'{name} to open')
+            other = await vs.page_for(name)
+            got = await other.ev("Array.from(loadedFiles[%s].get(%s).value)" % (json.dumps(name), json.dumps(path))) if path else None
+            check(f'{name} opens, read {"a piece at a time" if mode == "lazy" else "whole"}', (st['opened'], got), ([{'name': name, 'mode': mode}], want))
+            await other.close()
+        m = vs.mark()
+        vs.command('together', paths=[os.path.join(kinds, 'lake.csv')])
+        st = await opened(vs, m, 'lake.csv to open')
+        other = await vs.page_for('lake.csv')
+        check('a table in text too, chosen in the Explorer\'s menu', (st['opened'], await other.ev("Array.from(loadedFiles['lake.csv'].get('/depth').value)")),
+              ([{'name': 'lake.csv', 'mode': 'whole'}], [1.5, 2.5, 4]))
+        await other.close()
+
+        # The toggle in one view switches every view (the first one is still open).
+        first = await vs.page_for('sample-b.h5')
         await page.ev("document.querySelector('.rb-theme-toggle').click(); true")
         check('the toggle in one view switches the others too',
               await wait_for(first, "document.documentElement.getAttribute('data-theme')", 'light'), 'light')
@@ -423,6 +510,16 @@ async def main():
         shutil.copy(fixture('sample-b.h5'), os.path.join(work, 'run1', 'results.h5'))
         st = vs.wait_event(lambda e: e['type'] == 'status' and e.get('why') == 'changed', 60, 'the rewritten file to be read again', since=m)
         check('a file rewritten on disk is read again', [f['name'] for f in st['opened']], ['results.h5'])
+        # (closed in the page: rewritten together with one that is open, whose coming says that both have been seen to)
+        await page.ev("closeFileBox('results.h5').then(() => true)")
+        m = vs.mark()
+        shutil.copy(fixture('sample-a.h5'), os.path.join(work, 'run1', 'results.h5'))
+        await asyncio.sleep(0.3)
+        shutil.copy(fixture('sample-a.h5'), os.path.join(work, 'run2', 'results.h5'))
+        st = vs.wait_event(lambda e: e['type'] == 'status' and e.get('why') == 'changed', 60, 'the rewritten files to be seen to', since=m)
+        check('  but one closed here is not, nor offered back as it was',
+              ([f['name'] for f in st['opened']], await page.ev("[fileOrder.slice(), document.getElementById('rbUndo').hidden]")),
+              (['results (run2).h5'], [['results (run2).h5'], True]))
         await page.close()
         page = None
 
@@ -433,6 +530,11 @@ async def main():
         vs.command('open', paths=[empty], own=True)
         e = vs.wait_event(lambda e: e['type'] == 'failed', 60, 'the empty file to be refused', since=m)
         check('an empty file is refused with a reason', e['message'], 'empty.h5 is empty.')
+        page = await vs.page()
+        s = await wait_for(page, "(%s).waits" % START, '')
+        check('  and nothing is waited for: the view has Add Files', (s, (await page.ev(START))['title']), ('', 'No file is open here'))
+        await page.close()
+        page = None
 
         # --- past 2 GiB, lazily without being asked ---------------------------
         big = os.path.join(work, 'big.h5')

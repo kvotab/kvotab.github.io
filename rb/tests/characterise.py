@@ -394,6 +394,8 @@ async def main():
     ver = json.load(urllib.request.urlopen('http://127.0.0.1:9222/json/version'))
     async with websockets.connect(ver['webSocketDebuggerUrl'], max_size=300 * 1024 * 1024) as bws:
         tid, page = await open_page(bws, settle=8)
+        # (as at a first visit: the start screen has a line, with buttons, about one before it)
+        await page.ev("typeof forgetVisit === 'function' && forgetVisit().then(() => true)")
         if opened:
             await page.ev("localStorage.setItem('kvot-rb-lazy', %s); true" % json.dumps(opened))
         fingerprint = {}

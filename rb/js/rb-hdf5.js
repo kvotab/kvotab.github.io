@@ -215,7 +215,7 @@ function getProbabilisticTimeMatrix(file, path) {
 function getTimeUnit(file, path) {
   try {
     const timeDataset = FileService.get(file, timePathFor(file, path));
-    const unit = getAttr(timeDataset, 'unit');
+    const unit = ownUnitOf(timeDataset);
     return unit !== undefined && unit !== null ? unit : '';
   } catch (e) {
     kvotWarn('Could not read time unit:', e);
@@ -280,39 +280,45 @@ function isRealNumbers(dataset) {
   return !!dataset && typeof dataset.dtype === 'string' && /^[<>|=]?[efdbBhHiIqQ]$/.test(dataset.dtype);
 }
 
-/** The longest vector the data preview draws: a million points is a second's drawing. */
+/** The most points of a vector that are each drawn: a million is a second's drawing. Of more, as many as show its shape (previewAt). */
 const RB_VECTOR_MAX = 1000000;
-/** The most cells of a matrix it draws: four million are half a second's heatmap. */
+/** The most cells of a matrix that are each drawn: four million are half a second's heatmap. */
 const RB_MATRIX_MAX = 4000000;
-/** The most values of an array of three dimensions or more it draws slices of. */
-const RB_SLICED_MAX = 50000000;
+/** The most bytes of a dataset that is read whole. Of a larger one what is looked at is read. */
+const RB_WHOLE_MAX = 512 * 1024 * 1024;
+
+/** How many bytes a dataset's values take once they are read: numbers by their type, anything else as a guess. */
+function bytesOf(dataset) {
+  const count = (Array.isArray(dataset.shape) ? dataset.shape : []).reduce((n, d) => n * Number(d), 1);
+  const size = (dataset.metadata && Number(dataset.metadata.size))
+    || { b: 1, B: 1, h: 2, H: 2, e: 2, i: 4, I: 4, f: 4 }[String(dataset.dtype).slice(-1)] || 8;
+  return count * size;
+}
+
+/** Whether a dataset is read a part at a time, since the whole of it would be too much to hold. A series over time is drawn from all of it. */
+function readInParts(dataset) {
+  return isRealNumbers(dataset) && bytesOf(dataset) > RB_WHOLE_MAX && !isTimeDependent(dataset);
+}
 
 /**
  * The values of a dataset of real numbers -- floating-point or integer -- that
  * the data preview draws: a vector, one dimension longer than one and any
  * other of length one (n, n×1 or 1×n, as a column in a MAT-file is); a
- * matrix, two dimensions longer than one; or an array of more, drawn a slice
- * at a time, the matrix of its first two dimensions at a place in the others.
- * Null for any other dataset -- text, a compound -- and for one with more
- * values than the preview draws.
+ * matrix, two dimensions longer than one; or an array of more, drawn a matrix,
+ * or a line, at a time, as is chosen (viewOf, rb-scales.js). Null for any
+ * other dataset: text, a compound, a single value.
  *
  * @param {Object} dataset - h5wasm Dataset object
+ * @param {Object} file - Its file
  * @param {function(Error)} [unread] - Told of values that cannot be read
- * @returns {{values: ArrayLike<number|bigint>, matrix: number[]|null, pages: number[]|null}|null}
- *   The values in the dataset's order; for a matrix, or each slice of a larger
- *   array, its rows and columns; for such an array, the length of each of its
- *   other dimensions. An array's values are kept as the file gave them, and
- *   read a slice at a time.
+ * @returns {{values: ArrayLike<number|bigint>|null, axes: Axis[]}|null} The values in the dataset's order, null
+ *   where it is read a part at a time; and what it is along (axesOf)
  */
-function numericPreviewValues(dataset, unread) {
+function numericPreviewValues(dataset, file, unread) {
   if (!isRealNumbers(dataset)) return null;
-  const dims = Array.isArray(dataset.shape) ? dataset.shape.map(Number) : [];
-  const long = dims.filter(d => d > 1);
-  const size = dims.reduce((n, d) => n * d, 1);
-  if (long.length < 1) return null;
-  if (long.length === 1 && size > RB_VECTOR_MAX) return null;
-  if (long.length === 2 && size > RB_MATRIX_MAX) return null;
-  if (long.length > 2 && (size > RB_SLICED_MAX || long[0] * long[1] > RB_MATRIX_MAX)) return null;
+  const axes = axesOf(dataset, file);
+  if (axes.length < 1) return null;
+  if (readInParts(dataset)) return { values: null, axes };
   let values;
   try {
     values = datasetValues(dataset);
@@ -320,9 +326,7 @@ function numericPreviewValues(dataset, unread) {
     if (unread) unread(e);
     return null;
   }
-  if (!values || values.length !== size) return null;
-  if (long.length > 2) return { values, matrix: long.slice(0, 2), pages: long.slice(2) };
-  return { values: Array.from(values, Number), matrix: long.length === 2 ? long : null, pages: null };
+  return values && values.length === axes.reduce((n, axis) => n * axis.n, 1) ? { values, axes } : null;
 }
 
 /**

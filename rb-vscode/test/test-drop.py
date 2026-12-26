@@ -138,9 +138,12 @@ async def main():
     for name in ('b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'm1', 'm2', 'm3', 'm4'):
         copies[name] = os.path.join(work, f'{name}.h5')
         shutil.copy(fixture('sample-b.h5'), copies[name])
-    notes = os.path.join(work, 'notes.txt')
+    # A table in text, which only the page can tell from any other text; and a name that Add Files does not list
+    table, notes = os.path.join(work, 'lake.txt'), os.path.join(work, 'notes.md')
+    with open(table, 'w') as fh:
+        fh.write('depth (m)\ttemperature\n0\t14\n5\t9\n10\t6\n')
     with open(notes, 'w') as fh:
-        fh.write('not HDF5\n')
+        fh.write('no data\n')
 
     vs = VSCode().start()
     page = None
@@ -183,6 +186,11 @@ async def main():
             check('the same file dropped again adds nothing', await page.ev('fileOrder.slice()'),
                   ['sample-a.h5', 'sample-b.h5', 'b1.h5', 'b2.h5', 'b3.h5'])
             before = await page.ev('fileOrder.slice()')
+            await wb.drag(box, files(fixture('matlab-v7.mat')))
+            check('a file of another kind that a double-click opens goes into it too, a MAT-file',
+                  await files_in(page, before + ['matlab-v7.mat']), before + ['matlab-v7.mat'])
+            check('  with no tab of its own', await tabs_become(vs, ['sample-a.h5']), ['sample-a.h5'])
+            before = await page.ev('fileOrder.slice()')
 
             # --- with Shift, from the Explorer: addresses ------------------
             m = vs.mark()
@@ -191,23 +199,26 @@ async def main():
             check('with Shift, a drop from the Explorer reaches the page, which passes its addresses on',
                   [os.path.basename(p) for p in e['files']], ['lzf.h5'])
             check('  and the extension adds the file', await files_in(page, before + ['lzf.h5']), before + ['lzf.h5'])
+            await wb.drag(box, addresses(table), shift=True, from_outside=False)
+            check('  a table in text too', await files_in(page, before + ['lzf.h5', 'lake.txt']), before + ['lzf.h5', 'lake.txt'])
+            before = await page.ev('fileOrder.slice()')
 
             m = vs.mark()
             await wb.drag(box, addresses(notes), shift=True, from_outside=False)
             e = vs.wait_event(lambda e: e['type'] == 'dropped', 30, 'the page to pass the drop on', since=m)
-            check('  a name that is not HDF5 is not read', e['files'], [])
+            check('  a name that Add Files does not list is not read', e['files'], [])
             await asyncio.sleep(1)
-            check('  and nothing is added', await page.ev('fileOrder.slice()'), before + ['lzf.h5'])
+            check('  and nothing is added', await page.ev('fileOrder.slice()'), before)
 
             # --- with Shift, from the Finder: files the page reads ---------
             await wb.drag(box, files(copies['b4']), shift=True, from_outside=False)
             check('with Shift, a file from the Finder is read by the page itself',
-                  await files_in(page, before + ['lzf.h5', 'b4.h5']), before + ['lzf.h5', 'b4.h5'])
+                  await files_in(page, before + ['b4.h5']), before + ['b4.h5'])
             check('  in this view, no other', len(vs.command('views')), 1)
 
             await wb.drag(box, files(copies['b5']))
             check('a plain drop after them still goes into the browser',
-                  await files_in(page, before + ['lzf.h5', 'b4.h5', 'b5.h5']), before + ['lzf.h5', 'b4.h5', 'b5.h5'])
+                  await files_in(page, before + ['b4.h5', 'b5.h5']), before + ['b4.h5', 'b5.h5'])
             await tabs_become(vs, ['sample-a.h5'])
 
             # --- what still opens a browser of its own --------------------

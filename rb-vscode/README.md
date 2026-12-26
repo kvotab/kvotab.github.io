@@ -1,12 +1,15 @@
 # Data Browser for Visual Studio Code
 
 The [Data Browser](https://kvotab.se/rb.html) from kvotab.se, as an editor for
-`.h5`, `.hdf5` and `.he5` files, and for Ecolego assessments (`.eas`). Open a
-file from the Explorer and it opens in an editor tab: the file's tree, each dataset's attributes and values, and the
-charts, with every feature the page has on the web — radionuclide groups with
-their total, several groups a panel each or in one chart, confidence bands and
-iterations, log axes and presets, intersect and union of several files,
-search, and export to CSV and Excel.
+files of data: HDF5, NetCDF, MATLAB, NumPy and Ecolego files, and tables in
+CSV. Open a file from the Explorer and it opens in an editor tab: the file's
+tree, each dataset's values as a chart and as a table, its statistics and its
+attributes, with every feature the page has on the web — groups drawn in one
+chart with their total, confidence bands and iterations, logarithmic axes,
+prefixes and presets, arrays of any dimensions a part at a time, units, scales
+and dates as the file gives them, several files side by side and what differs
+between them, a search by name and by attribute, and export to CSV, Excel, a
+picture, a Python script or a file of its own.
 
 It is the same page, not a copy of it: the build takes the site's own scripts,
 so the extension shows what kvotab.se shows.
@@ -51,31 +54,46 @@ Marketplace, and does not reach this one; the setting does.
 ## Using it
 
 * **Open a file**: double-click it in the Explorer. If another extension also
-  opens HDF5 files, VS Code asks which to use; *Open With…* on a file, or the
+  opens such files, VS Code asks which to use; *Open With…* on a file, or the
   `workbench.editorAssociations` setting, chooses.
+
+  | What it is | Its endings | How it is opened |
+  |---|---|---|
+  | HDF5, also under other names | `.h5` `.hdf5` `.he5` `.hdf` `.nxs` `.h5ad` `.h5mu` `.loom` `.keras` | a double-click |
+  | NetCDF | `.nc` `.nc4` `.cdf` | a double-click |
+  | MATLAB, its figures too | `.mat` `.fig` | a double-click |
+  | NumPy | `.npy` `.npz` | a double-click |
+  | Ecolego's assessments | `.eas` | a double-click |
+  | Tables in text | `.csv` `.tsv` | *Open Together in Data Browser* in the Explorer's right-click menu, or *Add Files*: VS Code's own editor has the double-click |
+  | Text that holds data, and packed files | `.txt` `.dat` `.json` `.jsonc` `.geojson` `.xml` `.gz` `.zip` | *Add Files* |
+
+  A file is known by what is in it, whatever it is called. What is not HDF5 is
+  written out as HDF5 in memory when it is opened, and is not changed itself.
 * **An Ecolego assessment** (`.eas`) opens as a file for each run it keeps,
   written as an HDF5 result file in memory: the tree, the charts and the
   exports work on it as on any other. When it keeps several runs, a list
   asks which to open. Rewritten on disk, it opens the same runs again.
 * **Compare files**: select them in the Explorer, right-click, *Open Together
   in Data Browser*. They open in one tab, where the ∩ and ∪ buttons combine
-  their trees. *Add Files* in the tab adds more.
+  their trees and ≠ lists what differs between two of them. *Add Files* in the
+  tab adds more.
 * **Drop files on a browser** — from the Explorer or from the Finder — and
   they go into it as more files, as *Add Files* would add them. VS Code
   opens a dropped file as an editor in the group it is dropped on, so this
-  goes for any HDF5 file opened into a group while a browser shows there: a
-  double-click in the Explorer adds it to that browser too. A single click (a
+  goes for any file with a double-click in the table above, opened into a group
+  while a browser shows there: a double-click in the Explorer adds it to that
+  browser too. A single click (a
   preview) and *Open Together* open a browser of their own, and so does a
   drop on the edge of a group, which VS Code opens beside it. Several files
   dropped at once go into one browser, also where none is open yet. For a
   browser of its own every time, turn `hdf5Browser.addToOpenBrowser` off.
-* **Save**: *Download CSV*, *Download Excel*, *Save as PNG* and *Save as
-  SVG* in the chart's right-click menu, *Download CSV* under a dataset's
-  values, *Download* in the chart's *Python* dialog, *Save as HDF5…* in the
-  tree's right-click menu (the selection, with values drawn from its
-  distributions) and *Export* in the preset manager open VS Code's Save
-  dialog, starting in the folder of the file. A saved
-  script, CSV or JSON can be opened from the message that says it was saved.
+* **Save**: *Export* at the chart's right (a picture, the data as CSV or
+  Excel, a Python script that draws it), *Download CSV* and *Download Excel*
+  at a dataset's values, CSV and Excel at what a comparison found, *Save as
+  HDF5…* in the tree's right-click menu (the selection, with values drawn from
+  its distributions) and *Export presets…* in the axes' window open VS Code's
+  Save dialog, starting in the folder of the file. A saved script, CSV or JSON
+  can be opened from the message that says it was saved.
 * A file that **changes on disk** — a run that has written new results — is
   read again when it has been left alone for a moment.
 * **Light or dark**: the page follows VS Code's theme as it changes, unless you
@@ -102,12 +120,13 @@ itself, with the same HDF5 library (h5wasm) running in VS Code's extension
 host, because a webview cannot read a file a piece at a time. In a remote
 window (SSH, WSL, containers) the extension is meant to run where the file is,
 so that only what is looked at crosses to your machine; that has not been
-tested yet. An Ecolego assessment is always read whole, up to 1 GB: its runs
-become HDF5 files only once the page has written them out.
+tested yet. A file of another kind than HDF5 is always read whole, up to 1 GB:
+it is an HDF5 file only once the page has written it out as one. (A `.nc` file
+is told by what is in it: NetCDF-4 is HDF5, and the formats before it are not.)
 
 | Setting | |
 |---|---|
-| `hdf5Browser.readLazily` | `auto` (the default: 256 MB and up), `always`, or `never` (read whole, up to 1 GB) |
+| `hdf5Browser.readLazily` | for HDF5 files: `auto` (the default: 256 MB and up), `always`, or `never` (read whole, up to 1 GB) |
 | `hdf5Browser.addToOpenBrowser` | `true` (the default): a file dropped on a browser, or opened into its group, goes into it; `false`: a browser of its own |
 | `hdf5Browser.theme` | `auto` (the default: VS Code's theme), `light` or `dark`; the files bar's toggle sets it |
 | `hdf5Browser.updates` | `install` (the default), `notify` or `off`: what a new version on kvotab.se leads to (see *Updates*) |
@@ -129,8 +148,8 @@ the machine, the user or the files open is sent. `hdf5Browser.updates` set to
 
 ## Limitations
 
-* A file on a virtual file system (not on a disk the extension can reach) is
-  always read whole, up to 1 GB.
+* A file on a virtual file system (not on a disk the extension can reach), and
+  a file that is not HDF5, is always read whole, up to 1 GB.
 * External links in a file are not followed (as on the web).
 * Tested on macOS with VS Code 1.100 and 1.135. Windows, Linux and remote
   windows are not yet tested.
@@ -139,7 +158,7 @@ the machine, the user or the files open is sent. `hdf5Browser.updates` set to
 
 | Command | |
 |---|---|
-| *Open Together in Data Browser* | Explorer context menu, on one or more HDF5 files |
+| *Open Together in Data Browser* | Explorer context menu, on one or more files of data |
 | *Data Browser: Show Log* | What the extension and its pages have reported |
 | *Data Browser: Check for Updates* | Looks for a newer version on kvotab.se now; also in the extension's gear menu in the Extensions view |
 

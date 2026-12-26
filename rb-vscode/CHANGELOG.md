@@ -1,5 +1,82 @@
 # Changelog
 
+## 0.1.22
+
+* More kinds of file. NetCDF (`.nc`, `.nc4`, `.cdf`), MATLAB (`.mat`, `.fig`),
+  NumPy (`.npy`, `.npz`) and HDF5 under other names (`.hdf`, `.nxs`, `.h5ad`,
+  `.h5mu`, `.loom`, `.keras`) open with a double-click; `.csv` and `.tsv` by
+  *Open Together in Data Browser* in the Explorer's right-click menu; and *Add
+  Files*, and a drop on a browser, take these and text tables, JSON, XML and
+  files packed with gzip or zip.
+* A view says that its file is on its way, and one whose last file has been
+  closed has *Add Files* and a list of what opens.
+* From the site: a new look. The chart's controls are in two rows, what is
+  shown and how it is drawn, and *Export* at their right end has all that can
+  be saved: a picture, the data as CSV or Excel, a Python script.
+* From the site: *≠*, beside ∅ ∩ ∪, lists what differs between two files, or
+  two groups: which values and by how much, what only one of them has, and the
+  attributes. A line of the list shows both in the chart, and the list is saved
+  as CSV or Excel.
+* From the site: *Table* at a chart over time lists its lines under it: the
+  peak of each and when it is, the value at a time typed or clicked, the share
+  of the total and the integral.
+* From the site: reference lines, a dose limit say, are added in the axes'
+  window and drawn on every chart with an axis in their unit. The table of
+  lines then says how near each peak is to them.
+* From the site: arrays of three dimensions or more, a part at a time, with a
+  slider for each of the others. Units, the scales along the dimensions, dates
+  and packed numbers are read as the file gives them, by the conventions that
+  NetCDF files follow. Vectors are drawn against their scale, or against any
+  dataset as long.
+* From the site: cells chosen in the table of values are added up and copied,
+  and a table under it has the statistics of all the values, of the part shown
+  and of the cells chosen.
+* From the site: a search by what attributes say: `@unit`, `@unit=Bq`,
+  `@=soil`.
+* From the site: the tree keeps what is open, in view and selected in it when a
+  file is added, closed or read again. A Shift-click takes all from the row
+  selected to the one clicked, and ‹ and ›, or Alt and an arrow key, go back to
+  what was selected before, and forward again.
+* From the site: a file closed by mistake is opened again, with its place, by
+  the line at the foot of the view or Ctrl+Z (⌘Z on a Mac).
+* From the site: damaged files are read as far as they can be. What cannot be
+  read is marked in the tree, with the reason in the panel, where it was shown
+  as noughts or as whatever was in memory; charts, comparisons and exports say
+  what they leave out. A file under 256 MB whose program was stopped before it
+  had closed it is read whole where all of it is there, and has a mended copy
+  to save.
+* From the site: assessments of Ecolego 4, and of runs without output times, can
+  be opened.
+* From the site: a failure is told with its reason and what can be done about
+  it. *Details* lists all that has gone wrong in the visit, and makes a report
+  of it to copy; nothing is sent by itself.
+* From the site: the help has a part for each subject, a search, and buttons
+  marked (i) that open it where it is about what they stand by.
+* From the site: a histogram of values with a long tail shows the bulk of them
+  and says how many lie outside; the density drawn over a shifted log-normal
+  distribution has the right area. One of numbers that are all below 1e-160, or
+  beyond 1e155, had up to a million bars, which could stop the view.
+* From the site: a chart copied, or saved as a picture, has the letters of the
+  view and the whole of its legend, where long names lost their last letters.
+* From the site: a file's tree is there sooner; it waited for a library that
+  only several files in one tree need. A view of one file no longer loads that
+  library, which took some 30 MB of memory.
+* From the site, defects put right:
+  * *Ratio*, with two files ticked, gave a line the ratio of the next one where
+    a sub-group stood before it in its group.
+  * A row found by a search in one file could select in another file, and a
+    chart that took long could be drawn over what had been selected since.
+  * A heatmap of more than 65,535 rows or columns was blank.
+  * A text that begins with "=" became a formula in an exported workbook.
+  * A file read a piece at a time lacked its yes/no values, the names of its
+    enumerations, its 16-bit numbers and its links, which one read whole had.
+  * A line too dark to be seen in a dark theme is drawn lighter there.
+* A file closed in a view can be added to it again, and one closed there does
+  not come back when it is written anew on the disk.
+* A dimension of a dataset without a label was called "emsc" in a file read a
+  piece at a time, and the attribute that lists a dataset's scales was shown as
+  "[object Object]".
+
 ## 0.1.21
 
 * From the site: a dataset's values are a table under its chart, with every

@@ -84,15 +84,43 @@ moves, keys and dropped files are events of the window the page is in, so what
 comes of them is the engine's own doing. That is how it was found that the right
 button ticks a file's box there while it opens its menu, that a style changed in
 the moment sizes are told counts as an error, which the page then told its reader
-of, and that its XML parser has words of its own for an entity bomb.
+of, that its XML parser has words of its own for an entity bomb, and that a quick
+drag over the names of columns stopped short of where it ended. It prints too, and
+has the computer's theme, light or dark.
 
 It has no answer to requests that a test holds back or answers itself, to a tab
-behind another or one that a page opens, or to fingers, and prints what it was
-asked for in vain. So these need Chrome: `test-drive.py`; in `test-smui.py` what is
+behind another or one that a page opens, to the browser's own dialog for files, or
+to fingers, and prints what it was asked for in vain. So these need Chrome:
+`test-drive.py`, `test-libs.py` and `test-offline.py`; in `test-smui.py` what is
 sent to a second tab; in `test-edge-cases.py` the page out of view and h5wasm held
-back; in `test-layout.py`, `narrow`, the finger on the bar. In `test-source.py`,
-`recent` needs a browser that can keep a file's handle, and Safari gives a page
-none. All the others pass in both.
+back; in `test-layout.py`, `narrow`, the finger on the bar; in `test-start.py`,
+`coming` and what is done on a phone; in `test-cells.py`, `touch`. In
+`test-source.py`, `recent`, and in `test-session.py` all but `closed` need a browser
+that can keep a file's handle, and Safari gives a page none. All the others pass in
+both.
+
+### In Firefox
+
+    python3 firefox.py --firefox /where/it/is/Firefox.app/Contents/MacOS/firefox
+    python3 test-keys.py         # as ever
+
+`firefox.py` takes Chrome's place in the same way. It is what PyLAB's tests have
+(`pylab/tests/firefox.py`, whose head says what it can be told), with what is asked
+for here besides. Firefox need not be installed, a copy in any folder will do; it
+gets a profile and a home folder of its own, which go when this ends, and is neither
+seen nor heard. That is how it was found that a table of more than 370,000 rows lost
+the names of its columns as it was scrolled, that XML which is not well formed was
+opened as if it were a file, and that the scroll bar lay over the buttons at the
+right edge of the panel.
+
+What fails there was looked into, and fails for the sake of the remote control or of
+Firefox's own ways, not of the page. The mouse is moved from one whole pixel to another
+(`test-axes.py`, `test-prefix.py`: a time beside 1,000 years), and a finger does not
+scroll (`test-cells.py`, `touch`). The dialog for files is dismissed as it opens
+(`test-session.py`, `asked`), no tab is in front of another (`test-edge-cases.py`),
+and there is no handle of a file (`test-source.py`, `recent`). Whether the page can be
+an app is asked of Chrome (`test-offline.py`, `app`). Text boxes and scroll bars have
+other sizes than Chrome's (`test-reflines.py`, `test-layout.py`). All the others pass.
 
 ## What is covered
 
@@ -142,8 +170,8 @@ served at Google's real addresses through Chrome's request interception (CDP
 scripts, and the Drive API's file requests, CORS preflights included, so
 nothing goes to Google. The stand-ins take Google's documented names; what
 Google's real scripts do with them is left to a run with the project. With
-the config empty, or its file missing, the button and the welcome sentence
-naming it are not shown and nothing is fetched from Google; with a project,
+the config empty, or its file missing, neither the Open menu, the start screen
+nor the help names it and nothing is fetched from Google; with a project,
 nothing is fetched from Google until the button is clicked. The first click
 opens the dialog and loads the two scripts once; Choose files asks for
 `drive.file` alone, with the project's client, from within the click
@@ -664,8 +692,8 @@ without anything in it running.
 
     python3 test-excel.py
 
-`test-python.py` covers the chart's Python button (`rb-chart-python.js`): a
-matplotlib script that draws the chart on screen, computing each line from the
+`test-python.py` covers *Python for this chart* in the Export menu
+(`rb-chart-python.js`): a matplotlib script that draws the chart on screen, computing each line from the
 HDF5 files as the page computed it (each trace carries its recipe, `_py`, from
 the chart builder or toggle that made it). Each case draws a chart, takes its
 script, and runs it in real Python in a folder holding the files, with
@@ -687,7 +715,7 @@ comment, and run; the page must not have run anything. With an axis's unit
 given a prefix (kyears, mBq/year), the page draws in it and the script draws
 the files' values with its labels divided, so its labels must be the page's
 and its limits the page's range in the files' units. Then the dialog:
-the button, the script shown as text in colour, a line a line, Copy and
+the menu's line, the script shown as text in colour, a line a line, Copy and
 Download. Needs h5py, numpy and matplotlib. 198 checks.
 
     python3 test-python.py
@@ -766,8 +794,8 @@ it takes away, the pointer to libxml2's own functions that ends one of them
 own (rb-xml.js XML_OWN_WORDS), whatever the parser calls it: entities that
 expand past the parser's limit, as an entity bomb's do ("Maximum entity
 amplification factor exceeded" in Chrome 159, "Entity too big" before, "Entity
-reference expansion limit reached" in Safari). The
-test checks those words for a bomb in text, a bomb in an attribute value and
+reference expansion limit reached" in Safari, and no reason at all in Firefox).
+The test checks those words for a bomb in text, a bomb in an attribute value and
 one entity referenced 50,000 times, which Safari's parser reads: then it is to
 be there whole.
 
@@ -816,18 +844,18 @@ attribute gives them. A cell has six significant digits and the one clicked
 every digit; the line over the table says how many values there are, the
 least, the greatest and the mean of those that are numbers, and how many are
 not. Copy takes the table for a spreadsheet, a tab between two cells and none
-inside one, of an array the slice on show and of a wide matrix every column,
+inside one, of an array the matrix on show and of a wide matrix every column,
 and where the browser refuses the clipboard the line says that and what to
 do; Download CSV has the whole dataset, a matrix of 360 values among them; a
-table of 1,000,001 rows is drawn for its first million, says so, and is not
-copied. A group shows what
+table of 1,000,001 rows is scrolled to its last, and is not copied, which it
+says. A group shows what
 it holds, each name a button that goes to it in the tree, through groups not
 yet opened and with a search that hides it put away; the first 200 are
 listed and the rest asked for. The path has each group on the way as a
 button, and a button that copies it and says so, or that it could not; read
 as text it is the path alone. A name, a value and a column name with markup
 in them stay text. One value, and a dataset that holds one, keep the line
-they had (Data Preview). The file is made in the page with
+they had (Value). The file is made in the page with
 h5wasm and opened in memory and then lazily, and every table and list must
 come out the same either way; two files combined (∩) have a table each. The
 clipboard and the saving of files are stand-ins. Where the page has no table
@@ -875,9 +903,9 @@ named: `keys`, `many`. 89 checks.
 
     python3 test-keys.py
 
-`test-layout.py` covers Help, the chart's menu, the two bars that are dragged
-and a narrow window. The ? at the files bar's right end opens the page's
-help, the text the page starts with, in a panel at the window's right side:
+`test-layout.py` covers where Help lies, the chart's menu, the two bars that are
+dragged and a narrow window. The ? at the files bar's right end opens the page's
+help, whose text is `test-help.py`'s, in a panel at the window's right side:
 under the files bar, down to the footer, 480 px wide, with the keyboard in it.
 The tree and the chart beside it still take a click; Escape, with the
 keyboard in the panel or on the ?, the × and the ? close it and give the
@@ -895,8 +923,8 @@ not been opened at before, where a picture has nothing done to its ground,
 and three faults of the light page's pictures passed unseen. A press
 elsewhere and a scroll of the panel close the menu; the menu is waited for
 before anything is done to it, and what a line saves is waited for and not
-read after a fixed time. The page's help said that a right-click on the chart copies it, and
-until 2026-12-22 nothing did. The bar between the tree and the panel, and the
+read after a fixed time. Each file is named after what the chart is of. The bar
+between the tree and the panel, and the
 bar under the chart (`rb-resize.js`): each is a separator that says its size,
 and says it again when the size changes by other means; it is dragged with
 the mouse, held at its limits (150 px, and six tenths of the room inside the
@@ -917,7 +945,7 @@ script have the legend at the right with room for it, whatever the page has.
 The panel's own scroll bar stands beside what it scrolls, and the chart is as
 wide, and not drawn again, when there is nothing to scroll.
 What is saved or copied goes to stand-ins. A part runs alone when
-named: `help`, `chart`, `bars`, `narrow`, `legend`. 90 checks.
+named: `help`, `chart`, `bars`, `narrow`, `legend`. 88 checks.
 
     python3 test-layout.py
 
@@ -1024,6 +1052,165 @@ overtaken by another selection while it is prepared is not drawn over it. Parts:
 
     python3 test-preview.py
 
+`test-scales.py` covers what a file says of its values beside them, and which part of
+an array is looked at (`rb-scales.js`). A file as NetCDF-4 has them, written in the
+test: a map at a time, by its longitudes and latitudes whichever way they lie in the
+file; a depth, which counts downwards; stations by name; a series against its dates; a
+line through an array. The fields of the chart and of the table under it, which follow
+each other, at the place typed, slid to or left at in another array along the same
+times; rows and columns that change places; and a field that is never written in under
+the hands that type in it. Packed numbers (`scale_factor`, `add_offset`, `_FillValue`,
+`_Unsigned`) as what they stand for, in the comparison and the Python script too. Dates
+by the calendars that have ours, the old one before October 1582 among them, and
+numbers where a calendar has not. A matrix of 7.5 million values, a line of 1.5
+million with one peak, and a dataset of 641 MB that is read a part at a time. What is
+saved: the chart's CSV and the dataset's with the coordinates round the values, and
+workbooks with dates that are dates. And all of it the same in a file read a piece at
+a time as in one in memory. Parts: `maps`, `lines`, `views`, `packed`, `dates`, `big`,
+`files`, `lazy`. Needs h5py, NumPy and openpyxl. 106 checks.
+
+    python3 test-scales.py
+
+`test-formats.py` covers the files that are not HDF5 and are read as it is: NetCDF of
+the classic formats (`rb-netcdf.js`), NumPy's `.npy` and `.npz` (`rb-numpy.js`), tables
+in text with whatever stands between their columns (`rb-table.js`), what is packed with
+gzip or zip (`rb-packed.js`), and what kind of file it is at all, by its first bytes and
+not by its name (`rb-kinds.js`). The files are made in the test by the formats' own
+descriptions or by NumPy, and what the page makes of each is compared with what went
+in. Damaged ones, those cut short and those of kinds the page does not open are refused
+in words, each kind in its own. Parts: `netcdf`, `numpy`, `tables`, `packed`, `others`.
+Needs NumPy, and SciPy where it is there, to read what the test writes. 156 checks.
+
+    python3 test-formats.py
+
+`test-libs.py` covers the libraries from other servers (`rb-libs.js`): the page there
+before they are, each had from a second server where the first has none or does not
+answer, and one that none has said to be missing where it is missed, with a way to try
+again; and the worker that makes one tree of what files share, which has HDF5 for itself:
+it is started ahead once there are two files, and not before, and the page does without
+it where that HDF5 cannot be had. The servers are played by the test. Parts: `before`,
+`another`, `none`, `silent`, `worker`. 37 checks.
+
+    python3 test-libs.py [part ...]
+
+`test-cells.py` covers the table of values as a spreadsheet (`rb-cells.js`) and the
+statistics (`rb-statistics.js`): cells chosen by a press, a drag, Shift and the keys,
+with how many they are, their sum and their mean under the table, copied as they stand
+in the file; a row or a column gone to by its number; three million rows scrolled to the
+last; of an array with more columns than a page has, a part at a time; small numbers
+with the digits that tell them apart; a finger's drag, which scrolls. The statistics are
+NumPy's to the last digits, for values whose squares are past what a number holds, or
+lost, and for whole numbers of 64 bits. And how a dataset is stored: its chunks, its
+filters, its size in the file. Parts: `cells`, `keys`, `rows`, `statistics`, `digits`,
+`facts`, `parts`, `touch`. 135 checks.
+
+    python3 test-cells.py
+
+`test-search-attributes.py` covers the search by what attributes say
+(`rb-search-attributes.js`): `@unit` finds what has such an attribute, `@unit=Bq` where
+it says that, `@=soil` in any of them; what was found stands beside the name. In one
+file, in several, in the merged trees, in a file read a piece at a time, and while
+another word is typed. Parts: `one`, `several`, `piecemeal`, `meanwhile`. 55 checks.
+
+    python3 test-search-attributes.py
+
+`test-messages.py` covers what the page tells its reader (`rb-messages.js`): the banner,
+how long it stays and that it stays while the mouse is on it, and errors that nobody
+foresaw, or that come of what was selected; the sign in the files bar and the list it
+opens; and the report of a problem, which has the page's version, the browser, what was
+told, and of the open files their kinds and sizes but not their names, to be read and
+changed before it is copied or put in an e-mail. Text from a file stays text in all of
+them. Parts: `banner`, `list`, `report`, `phone`. 53 checks.
+
+    python3 test-messages.py
+
+`test-session.py` covers what was open (`rb-session.js`). A file just closed is offered
+back for a while, by the line or by Ctrl/Cmd+Z, with its place, its tree and its
+selection, and its memory is let go when it is not taken. A page loaded again offers to
+go on from the last visit: the files, those ticked, the open groups, the selection, the
+chart's settings and its axes, compared as a whole with what they were. Files that are
+gone, changed or not let be read are told of and the rest opens; what came from another
+page, from Google Drive or by an address with a token is never kept. Where the browser
+gives no handles the files are chosen again. Parts: `closed`, `visit`, `less`, `asked`.
+51 checks.
+
+    python3 test-session.py
+
+`test-start.py` covers what is shown before anything is looked at, and what stands over a
+chart (`rb-start.js`, `rb-chart-base.js`, `rb-export.js`): the start screen, whose
+endings are those the browser's own dialog is given; a file on its way from the address
+in a link or from another page, which is said from the first thing painted, with the
+start screen back where none comes; the panel with nothing selected, with what each file
+holds; a chart's heading, the rows of its controls and the part of the help its (i)
+opens; the Export menu, by the mouse and by the keys, with what it has for each kind of
+chart; the names of the files it saves, whatever the dataset is called; and the chart's
+own buttons. On a phone too. Parts: `start`, `coming`, `nothing`, `head`, `export`.
+86 checks.
+
+    python3 test-start.py
+
+`test-histogram.py` covers what a histogram shows of values with a long tail
+(`rb-chart-preview.js`): the axis has the bulk of them, in bars of a round width that
+show their shape, it is said how many lie outside, and a double-click has them all; the
+bars' heights are the density of all the values either way. Of values whose squares are
+past what a number holds, or lost, and of a great many that are nearly all the same
+there are no more bars than can be seen, where Plotly makes up to a million. The curve
+of a distribution is scipy's, however skewed, with an area of 1; and the colours of a
+matrix's logarithms are named by the values. Parts: `tail`, `density`, `powers`. Needs
+h5py, NumPy and scipy. 74 checks.
+
+    python3 test-histogram.py
+
+`test-help.py` covers the page's help (`rb-help.js`, `#rbHelpText` in `rb.html`): its
+parts and the way to each, its search with the words marked where they stand, the version
+and *Report a problem* at its foot; and that what it says holds where that can be looked
+up: the names on the page's buttons, its numbers, its keys. It says what the page does
+and nothing of how it was. Parts: `parts`, `search`, `foot`, `text`. 36 checks.
+
+    python3 test-help.py
+
+`test-offline.py` covers the page without a network, and as an app (`rb-sw.js`,
+`rb-offline.js`, `rb.webmanifest`). It runs a proxy that everything the browser asks for
+goes by, which answers for the site out of the repository and can be cut off or fall
+silent; so it needs the browser, but no server. After the first visit all that the page
+is made of is kept, and nothing of a data file; with no network the page starts, opens
+files, one of them a piece at a time, and draws them; on a network that never answers it
+starts from the copy. A new version lost half way leaves the one before it whole, one
+that comes whole takes its place, for a file that comes empty an earlier one stands in,
+and a file changed on the site under the same address is found by the daily comparison.
+The manifest has no fault and names the endings the page opens; the start screen offers
+to install it when the browser does; and files the computer opens the app with are open,
+beside those that were. Parts: `copy`, `versions`, `app`. 67 checks.
+
+    RB_TEST_CDP=9222 python3 test-offline.py
+
+`test-paper.py` covers the page on paper (`rb-paper.js`, section 24 of `rb.css`) and the
+chart as a picture (`chartPicture` in `rb-export.js`). The browser prints, and what is on
+the sheet is asked for at the moment it takes it: a chart with what is said of it, light
+whatever the theme, and none of the page's buttons and fields; the chart drawn for the
+sheet even where the page is on a phone, with every line of a long legend, room for each
+panel, and a map whose picture is there; the tables of values, with as many columns as
+there is room for and in words which part it is; the comparison, the table of the lines,
+a figure, the help. Afterwards the page is as it was. Then the chart copied, saved as a
+PNG and as an SVG, in the page's type and with its whole legend, and what is said where
+the clipboard may not be written to. Parts: `sheet`, `chart`, `values`, `others`,
+`pictures`. Needs h5py and NumPy. 80 checks.
+
+    python3 test-paper.py
+
+The tests from `test-scales.py` on, but for those the list has after this, use `page.py`
+in place of `driver.py`: a page with a reader's hands. It presses, types and drops files
+as a reader does, waits for what a test goes on from and not for a time, and answers the
+page's requests in the servers' place where a test says so. Each page of it has storage
+of its own, as a new reader's browser has. The ports are said to it:
+
+    RB_TEST_HTTP=8893 RB_TEST_CDP=9493 python3 test-start.py export
+
+`RB_TEST_WAIT` is how long it waits before it gives up, in seconds, for a computer that is
+busy. With `RB_TEST_FAULT` it plants a fault in one of the page's scripts on its way to
+the browser, the files untouched, to see that a test fails as it should: the top of the
+file says how.
+
 `test-odd-files.py` covers what a file seldom has, and what cannot be opened at
 all, with `fixtures/odd.h5` and `fixtures/unclosed.h5`. A dataset of each kind HDF5
 has, what the tree and the panel call it, and its values: 16-bit numbers,
@@ -1068,7 +1255,8 @@ and the preview drawn of a vector and a matrix. 115 checks.
 `test-group-attrs.py` covers result files that keep the attributes their datasets
 share (`time_dependent`, `probabilistic`, `unit`, `columns`) on the group alone.
 One session is run on the same results written both ways, each in memory and
-lazily, and all four must come out the same.
+lazily, and all four must come out the same. It also asks what counts as *yes* in
+an attribute.
 
     python3 test-group-attrs.py
 

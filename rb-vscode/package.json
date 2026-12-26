@@ -1,8 +1,8 @@
 {
   "name": "hdf5-browser",
   "displayName": "Data Browser",
-  "description": "Browse HDF5 (.h5) files and Ecolego assessments (.eas) in VS Code with kvotab.se's Data Browser: explore the tree, inspect datasets, chart them and export to Excel.",
-  "version": "0.1.21",
+  "description": "Open HDF5, NetCDF, MATLAB, NumPy and Ecolego files, and tables in CSV, in VS Code with kvotab.se's Data Browser: walk the tree, see the values as charts and tables, compare files, and save charts and data to Excel.",
+  "version": "0.1.22",
   "publisher": "kvotab",
   "icon": "icon.png",
   "license": "MIT",
@@ -23,7 +23,9 @@
   "keywords": [
     "hdf5",
     "h5",
-    "hdf",
+    "netcdf",
+    "matlab",
+    "numpy",
     "viewer",
     "plot",
     "ecolego"
@@ -52,7 +54,7 @@
         "displayName": "Data Browser",
         "selector": [
           {
-            "filenamePattern": "*.{h5,hdf5,he5,eas}"
+            "filenamePattern": "*.{h5,hdf5,he5,hdf,h5ad,h5mu,loom,nxs,keras,nc,nc4,cdf,mat,fig,npy,npz,eas}"
           }
         ],
         "priority": "default"
@@ -79,7 +81,7 @@
       "explorer/context": [
         {
           "command": "kvotab.hdf5Browser.openTogether",
-          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(h5|hdf5|he5|eas)$/i",
+          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(h5|hdf5|he5|hdf|h5ad|h5mu|loom|nxs|keras|nc|nc4|cdf|mat|fig|npy|npz|eas|csv|tsv)$/i",
           "group": "navigation@20"
         }
       ],
@@ -113,12 +115,12 @@
             "Every file is read whole, up to 1 GB."
           ],
           "default": "auto",
-          "markdownDescription": "How a file is read. Read whole, it is held in the editor's memory; read lazily, the extension's HDF5 reader reads only what is looked at, so a file of any size opens at once. The same rule the [Data Browser](https://kvotab.se/rb.html) applies on the web."
+          "markdownDescription": "How an HDF5 file is read. Read whole, it is held in the editor's memory; read lazily, the extension's HDF5 reader reads only what is looked at, so a file of any size opens at once. The same rule the [Data Browser](https://kvotab.se/rb.html) applies on the web. A file of another kind is always read whole."
         },
         "hdf5Browser.addToOpenBrowser": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "A file dropped on a Data Browser goes into it as another file tab, as *Add Files* would add it, instead of opening a browser of its own. VS Code opens a dropped file as an editor in the group it was dropped on, so this takes any HDF5 file opened there while a browser shows in the group: a double-click in the Explorer too. A preview (a single click) and *Open Together* still open their own browser, and so does a drop on the edge of a group, which VS Code opens beside it."
+          "markdownDescription": "A file dropped on a Data Browser goes into it as another file tab, as *Add Files* would add it, instead of opening a browser of its own. VS Code opens a dropped file as an editor in the group it was dropped on, so this takes any file it opens by itself (HDF5, NetCDF, MATLAB, NumPy, Ecolego) opened there while a browser shows in the group: a double-click in the Explorer too. A preview (a single click) and *Open Together* still open their own browser, and so does a drop on the edge of a group, which VS Code opens beside it."
         },
         "hdf5Browser.theme": {
           "type": "string",

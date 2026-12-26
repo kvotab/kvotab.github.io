@@ -17,8 +17,8 @@ DocsView, Action.PICKED, ...); what Google's real ones do with them is not
 tested here, and needs the project.
 
 Checked:
-  - with the project empty, or its file missing, the button and the welcome
-    sentence are not shown, and nothing is fetched from Google;
+  - with the project empty, or its file missing, the button and the start
+    screen's are not shown, and nothing is fetched from Google;
   - with a project, the button shows, and still nothing is fetched from
     Google until it is clicked;
   - the first click opens the dialog and loads the two scripts once; Choose
@@ -494,6 +494,9 @@ DIALOG_SHOWN = "document.getElementById('driveDialog').style.display !== 'none'"
 DIALOG_ERROR = "document.getElementById('driveError').textContent"
 CHOOSE = "document.getElementById('driveChooseBtn')"
 BUTTON = '[data-on-click="openGoogleDrive"]'
+# How often the start screen and the help name it
+NAMED = """(() => { const shown = (s) => [...document.querySelectorAll(s)].filter(e => getComputedStyle(e).display !== 'none').length;
+  openHelp(); const help = shown('#rbHelpPanel .rb-drive-only'); closeHelp(); return [shown('#rbStart .rb-drive-only'), help]; })()"""
 
 
 async def pick(page, answer):
@@ -537,8 +540,7 @@ async def main():
             check('with no project the Google Drive item is in the Open menu but hidden',
                   await page.ev(f"(() => {{ const b = document.querySelector('{BUTTON}');"
                                 " return !!b && b.hidden && getComputedStyle(b).display === 'none'; })()"))
-            check('and the welcome panel does not name it',
-                  await page.ev("getComputedStyle(document.querySelector('#info .rb-drive-only')).display"), 'none')
+            check('and neither the start screen nor the help names it', await page.ev(NAMED), [0, 0])
             check('and the root is not marked ready',
                   await page.ev("document.documentElement.classList.contains('rb-drive-ready')"), False)
             check('nothing was fetched from Google',
@@ -563,9 +565,8 @@ async def main():
             check('beside URL, before Sample Data',
                   await page.ev("[...document.querySelectorAll('#rbOpenMenu .rb-menu-item[data-on-click]')].map(b => b.dataset.onClick).join(' ')"),
                   'openFilePicker openUrlDialog openGoogleDrive openSampleDataDialog openVscodeDialog')
-            check('and the welcome panel names it, among the ways to load files and for large ones',
-                  await page.ev("[...document.querySelectorAll('#info .rb-drive-only')]"
-                                ".map(e => getComputedStyle(e).display).join(' ')"), 'inline inline')
+            check('and the start screen has a button for it, and the help names it, among the ways to open files, for large ones and among what needs a network',
+                  await page.ev(NAMED), [1, 3])
             check('but nothing is fetched from Google before a click',
                   [r['url'] for r in page.requests if urllib.parse.urlsplit(r['url']).hostname in GOOGLE_HOSTS], [])
 
@@ -742,6 +743,11 @@ async def main():
             check('a click on the button with access refused opens it again', await settle(page, DIALOG_SHOWN))
             await page.click_at(20, 600)
             check('and a click beside it closes it', await settle(page, f'!({DIALOG_SHOWN})'))
+
+            # --- the start screen's own button --------------------------------
+            await page.load(15, CONFIG_JS)
+            await page.click('#rbStart .rb-drive-only')
+            check('the start screen\'s button opens the same dialog', await settle(page, DIALOG_SHOWN))
 
             # --- a script of Google's that does not load --------------------
             page.scripts.clear()

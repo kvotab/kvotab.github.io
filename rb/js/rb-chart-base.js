@@ -94,9 +94,9 @@ function chartThemeColors(isDark = isDarkTheme()) {
  * box is styled by .plotly-loading in rb.css, for both themes).
  *
  * @param {HTMLElement} container - The #plotlyChartContainer element
- * @param {string} [message='Loading...'] - Message shown in the overlay
+ * @param {string} [message='Loading…'] - Message shown in the overlay
  */
-function showChartLoading(container, message = 'Loading...') {
+function showChartLoading(container, message = 'Loading…') {
   if (!container) return;
   container.style.display = '';
   container.classList.add('visible');
@@ -151,14 +151,60 @@ function setIterationSelectorVisible(show) { setChartControlVisible('showIterLab
 function setBackgroundSelectorVisible(show) { setChartControlVisible('backgroundSourceLabel', show); }
 
 /**
- * The time chart's row of controls shown and the data preview's hidden, as a
- * time chart needs them (the preview turns them the other way).
+ * The time chart's controls shown and the data preview's hidden, as a time
+ * chart needs them; or the other way round.
+ *
+ * @param {boolean} [preview]
  */
-function showTimeChartControls() {
-  const controls = document.querySelector('#plotlyChartContainer .chart-controls');
-  if (controls) controls.style.display = '';
-  const histControls = document.getElementById('histControls');
-  if (histControls) histControls.style.display = 'none';
+function showTimeChartControls(preview = false) {
+  document.getElementById('timeControls').style.display = preview ? 'none' : '';
+  document.getElementById('histControls').style.display = preview ? '' : 'none';
+  document.getElementById('linesTableBtn').hidden = preview;
+  // (its (i) opens the help at the part on charts of its kind)
+  document.getElementById('chartHelp').dataset.topic = preview ? 'values-charts' : 'charts';
+}
+
+/** How many names the chart's heading has before it says how many more there are. */
+const CHART_NAMES_SHOWN = 3;
+
+/** What the chart is of: the paths selected, and the files they are drawn from. */
+function drawnNow() {
+  const { items } = selectionNow();
+  return {
+    paths: [...new Set(items.map(({ path }) => path))],
+    files: [...new Set(items.flatMap(({ path, fileKey }) => (fileKey ? [fileKey]
+      : getEnabledFiles().filter(key => checkDatasetExistsInFile(loadedFiles[key], path)))))]
+  };
+}
+
+/**
+ * What a file made of the chart is called: by what is drawn, the last two
+ * names of its path, and the file that is in; several, by how many they are.
+ *
+ * @param {string} ending - '.png', or '_lines.csv' for one of two of a kind
+ * @param {{paths: string[], files: string[]}} [of] - What is drawn
+ * @returns {string}
+ */
+function chartFileName(ending, { paths, files } = drawnNow()) {
+  const what = paths.length === 1 ? paths[0].split('/').filter(Boolean).slice(-2).join('_')
+    : paths.length ? `${paths.length}_${selectedGroups.length > 1 ? 'groups' : 'datasets'}` : 'chart';
+  return `${fileNameOf([what, files.length === 1 ? fileStem(files[0]) : ''])}${ending}`;
+}
+
+/** The chart's heading: what is selected by its name, and after that where it is, in the tree and in which files. */
+function nameChart() {
+  const heading = document.getElementById('chartTitle');
+  const { paths, files } = drawnNow();
+  if (!heading || !paths.length) return;
+  const listed = (names) => (names.length > CHART_NAMES_SHOWN + 1
+    ? `${names.slice(0, CHART_NAMES_SHOWN).join(', ')} and ${names.length - CHART_NAMES_SHOWN} more` : names.join(', '));
+  // (a whole file, by the file's name; else what it is called, the group it is in where that is one, and the files)
+  const whole = paths.length === 1 && paths[0] === '/';
+  const names = whole ? files : [...new Set(paths.map(path => path.split('/').pop() || '/'))];
+  const above = [...new Set(paths.map(rbLazyDirname))];
+  const where = whole ? '' : [above.length === 1 && above[0] !== '/' ? above[0] : '', listed(files)].filter(Boolean).join(' in ');
+  heading.replaceChildren(_el('span', 'chart-name', listed(names)), ' ', _el('span', 'chart-where', where));
+  heading.title = paths.length > 1 || files.length > 1 ? [...paths, ...files].slice(0, 30).join('\n') : '';
 }
 
 /**
@@ -495,8 +541,14 @@ window.ChartService = {
   }
 };
 
+/** Whether the page is as on paper (rb-paper.js): the chart is drawn for the sheet, and nothing else draws it meanwhile. */
+function onPaper() {
+  return document.documentElement.classList.contains('rb-paper');
+}
+
 // The theme has changed: whoever draws in its colours is told (EventBus 'theme:changed').
 new MutationObserver((mutations) => {
+  if (onPaper()) return;
   for (const m of mutations) {
     if (m.type === 'attributes' && m.attributeName === 'data-theme') {
       EventBus.emit('theme:changed', { isDark: isDarkTheme() });
@@ -577,6 +629,39 @@ function sayLeftOut(list = [], traces = []) {
   if (!note) return;
   note.textContent = leftOutText(list, traces);
   note.hidden = !list.length;
+  note.classList.remove('plain');
+}
+
+/** A word on the chart that is no failing of it, where what it leaves out would be said; '' takes it away again. */
+function sayOfChart(text) {
+  const note = document.getElementById('chartLeftOut');
+  if (!note) return;
+  if (!text) { if (note.classList.contains('plain')) note.hidden = true; return; }
+  note.textContent = text;
+  note.hidden = false;
+  note.classList.add('plain');
+}
+
+/**
+ * A chart that should be there could not be drawn: said where it would have
+ * stood, with a button for another try.
+ *
+ * @param {string} context - What was being drawn, for the log
+ * @param {Error} error
+ * @param {Function} again - Draws it anew
+ */
+function sayChartFailed(context, error, again) {
+  reportFailure(context, error);
+  hideChart();
+  const note = document.getElementById('chartLeftOut');
+  if (!note) return;
+  const retry = document.createElement('button');
+  retry.type = 'button';
+  retry.className = 'rb-btn';
+  retry.textContent = 'Try again';
+  retry.addEventListener('click', () => { sayLeftOut(); again(); });
+  note.replaceChildren(hdf5Reason(error) ? `${unreadText('The chart could not be drawn', error)} ` : `The chart could not be drawn: ${(error && error.message) || error} `, retry);
+  note.hidden = false;
 }
 
 /** For what is added to the chart there is, in steps. @returns {function(): boolean} Whether another has taken its place since */
@@ -694,8 +779,8 @@ function assignLegendRanks(traces) {
    there.
 */
 
-/** The least of a chart's width its lines have, in px. */
-const LINES_LEAST_WIDTH = 240;
+/** The least of a chart's width its lines have, in px; and of its height, where the chart is made as high as its legend needs. */
+const LINES_LEAST_WIDTH = 240, LINES_LEAST_HEIGHT = 280;
 /** With the legend under them: the margin at the lines' right, and what the x axis's numbers and name take, in px. */
 const UNDER_RIGHT = 14, UNDER_AXIS = 58;
 
@@ -725,11 +810,17 @@ function placeLegend(layout) {
   _legendPlace.right = layout.margin.r;
   _legendPlace.room = Math.max(layout.margin.r, CHART_MARGIN_WITH_LEGEND.r);
   _legendPlace.under = layout.showlegend !== false && legendGoesUnder(document.getElementById('plotlyChart').clientWidth);
-  if (!_legendPlace.under) return;
-  for (const [key, value] of Object.entries(legendMove(true))) {
+  if (_legendPlace.under) withLegend(layout, true);
+}
+
+/** A layout with its legend under the lines, or beside them. @returns {Object} The layout, whose margin and legend are others */
+function withLegend(layout, under) {
+  if (layout.showlegend === false) return layout;
+  for (const [key, value] of Object.entries(legendMove(under))) {
     const [part, name] = key.split('.');
     layout[part] = { ...layout[part], [name]: value };
   }
+  return layout;
 }
 
 /** The chart is drawn: a legend under the lines is put just below the x axis's name, now and whenever it is drawn again. */
@@ -745,8 +836,49 @@ function settleLegend(plotDiv) {
   if (Math.abs(y - legend.y) * _size.h > 3) Plotly.relayout(plotDiv, { 'legend.y': y });
 }
 
+/** Where the legend of a chart stands (_legendPlace), as Plotly.relayout takes it: nothing of a chart that has none. */
+function legendPlaced(plotDiv) {
+  return plotDiv.layout.showlegend === false ? {} : legendMove(_legendPlace.under);
+}
+
+/** What a line of the legend takes of its height, and its ends, in px. */
+const LEGEND_LINE = 19, LEGEND_ENDS = 10;
+
+/**
+ * How high a chart has to be for all of its legend to be seen, in a drawing
+ * of it that nobody can scroll.
+ *
+ * @param {HTMLElement} plotDiv
+ * @param {boolean} [under] - Whether the legend is under the lines there; as it is now where not given
+ * @returns {number} px; 0 where the chart has no legend
+ */
+function heightForLegend(plotDiv, under = _legendPlace.under) {
+  const { legend, height, margin, _size, showlegend } = plotDiv._fullLayout || {};
+  if (!showlegend || !legend || !legend._height) return 0;
+  // (under the lines now, in columns: beside them it has a line for each name)
+  if (!under && _legendPlace.under) return margin.t + margin.b + LEGEND_ENDS + LEGEND_LINE * plotDiv.querySelectorAll('.legend .traces').length;
+  // (under the lines it is given half the chart at the most)
+  return Math.ceil(under ? Math.max(2 * legend._height, legend._height + margin.t + UNDER_AXIS + LINES_LEAST_HEIGHT) : height - _size.h + legend._height);
+}
+
+/** The least height of a panel, where a chart has several under each other, and what there is around them, in px. */
+const PANEL_LEAST_HEIGHT = 130, AROUND_PANELS = 90;
+
+/**
+ * How high a chart has to be for its panels.
+ *
+ * @param {Object} layout
+ * @param {number} [each] - The height each is to have, in px
+ * @returns {number} px; 0 where it has one, or several beside each other
+ */
+function heightForPanels(layout, each = PANEL_LEAST_HEIGHT) {
+  const rows = new Set(Object.keys(layout).filter(key => /^yaxis\d*$/.test(key)).map(key => String(layout[key].domain)));
+  return rows.size > 1 ? AROUND_PANELS + each * rows.size : 0;
+}
+
 /** The chart's box has another size: the chart is drawn for it, the legend where there is room for it now. */
 function chartHasNewSize(plotDiv) {
+  if (onPaper()) return;
   const under = plotDiv.layout.showlegend !== false && legendGoesUnder(plotDiv.clientWidth);
   if (under === _legendPlace.under) {
     Plotly.Plots.resize(plotDiv);
@@ -782,12 +914,10 @@ function sizeWithLegendBeside(fl) {
  *   those two: its path or paths, and axisUnits, {exp, titles}: the prefixes
  *   the axes are drawn in and what their titles are made of (see changeAxisPrefix)
  * @param {Object} [options]
- * @param {string} [options.name='chart'] - What its exports are named (getPlotlyConfig)
  * @param {Function} [options.afterRender] - Called once Plotly has drawn it
  */
-function renderChart(traces, layout, kept, { name = 'chart', afterRender } = {}) {
+function renderChart(traces, layout, kept, { afterRender } = {}) {
   const container = document.getElementById('plotlyChartContainer');
-  const config = getPlotlyConfig(name);
 
   // The controls as a time chart has them (the data preview may have hidden
   // them), no preview on the chart any more, and no background's tooltip of
@@ -803,16 +933,15 @@ function renderChart(traces, layout, kept, { name = 'chart', afterRender } = {})
   if (lines.length) layout.shapes = [...(layout.shapes || []), ...lines];
 
   currentChartData = { traces, layout, ...kept };
+  nameChart();
   if (container) {
     container.classList.add('visible');
   }
   placeLegend(layout);
   sayLeftOut(_leftOut, traces);
 
-  const overtaken = chartAsItIs();
-  Plotly.newPlot('plotlyChart', traces, layout, config).then(() => {
-    if (overtaken()) return;   // the one that took its place is set up when it is drawn
-    const pDiv = document.getElementById('plotlyChart');
+  plotChart(traces, layout, () => renderChart(traces, layout, kept, { afterRender })).then((pDiv) => {
+    if (!pDiv) return;
     legendFollows(pDiv);
     setupDynamicLegend(pDiv);
     setupPresetRelayoutSync(pDiv);
@@ -824,4 +953,35 @@ function renderChart(traces, layout, kept, { name = 'chart', afterRender } = {})
     linesTableFollows(pDiv);
     hideChartLoading(container);
   });
+}
+
+/**
+ * Plotly draws a chart, once it is there: it comes from another server, and
+ * a file can be open before it has (rb-libs.js).
+ *
+ * @param {Array} traces
+ * @param {Object} layout
+ * @param {Function} again - Draws the same chart anew, should Plotly not be had, or stop on it
+ * @returns {Promise<HTMLElement|null>} Where it is drawn; null where it is
+ *   not, which the reader is told, or where another chart has taken its
+ *   place meanwhile, which is set up when it is drawn
+ */
+async function plotChart(traces, layout, again) {
+  const overtaken = chartAsItIs();
+  try {
+    if (!window.Plotly) {
+      showChartLoading(document.getElementById('plotlyChartContainer'), 'Loading the chart library…');
+      await waitForLibrary('plotly');
+      if (overtaken()) return null;
+    }
+    const plotDiv = document.getElementById('plotlyChart');
+    const panels = heightForPanels(layout);
+    if (panels) plotDiv.style.setProperty('--plotly-chart-min-height', `${panels}px`);
+    else plotDiv.style.removeProperty('--plotly-chart-min-height');
+    await Plotly.newPlot(plotDiv, traces, layout, getPlotlyConfig());
+    return overtaken() ? null : plotDiv;
+  } catch (err) {
+    if (!overtaken()) sayChartFailed('plotChart', err, again);
+    return null;
+  }
 }

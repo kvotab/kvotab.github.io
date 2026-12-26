@@ -158,7 +158,8 @@ TABLE = r"""(() => {
     steps: [...sec.querySelectorAll('.rb-values-step')].map(b => b.disabled),
     status: text(sec.querySelector('.rb-values-status')),
     note: text(sec.querySelector('.rb-values-note')),
-    slice: sec.querySelector('.rb-values-slice') ? [sec.querySelector('.rb-values-slice input').value, sec.querySelector('.rb-values-slice').textContent] : null,
+    place: [...sec.querySelectorAll('.rb-values-view:not([hidden]) .rb-view-field')].filter(f => f.querySelector('input'))
+      .map(f => [f.querySelector('input').value, f.textContent]),
     textCells: sec.querySelectorAll('tbody td.rb-values-text').length,
     // (in the table's part alone: the attributes' table shows an attribute's markup, made safe, on purpose)
     markup: sec.querySelectorAll('img, i, script, iframe').length,
@@ -325,21 +326,21 @@ async def the_tables(page, how):
     t = await page.ev(TABLE)
     same['cube'] = t
     check('its heading has its shape', t['label'], 'Values (2 × 3 × 4)')
-    check('the slices are counted', t['slice'], ['1', 'Slice  of 4'])
+    check('the places along its third are counted', t['place'], [['1', 'Dimension 3  of 4']])
     check('the table is the matrix of its first two dimensions, at the first place in the third',
           await page.ev(ROWS), [['1', '0', '10', '20'], ['2', '100', '110', '120']])
-    await click(page, '#info .rb-values-slice input')
-    await page.ev("document.querySelector('#info .rb-values-slice input').select()")
+    await click(page, '#info .rb-values-view input')
+    await page.ev("document.querySelector('#info .rb-values-view input').select()")
     await type_text(page, '3')
-    check('slice 3 typed, the table is that slice', await page.ev(ROWS), [['1', '2', '12', '22'], ['2', '102', '112', '122']])
+    check('3 typed, the table is the matrix at that place', await page.ev(ROWS), [['1', '2', '12', '22'], ['2', '102', '112', '122']])
     await page.ev('window.__copied.length = 0')
     await click(page, '#info .rb-values .rb-values-copy')
-    check('  and Copy takes that slice, the one on show', await page.ev('window.__copied'), ['1\t2\t3\n2\t12\t22\n102\t112\t122\n'])
-    await click(page, '#info .rb-values-slice input')
-    await page.ev("document.querySelector('#info .rb-values-slice input').select()")
+    check('  and Copy takes that matrix, the one on show', await page.ev('window.__copied'), ['1\t2\t3\n2\t12\t22\n102\t112\t122\n'])
+    await click(page, '#info .rb-values-view input')
+    await page.ev("document.querySelector('#info .rb-values-view input').select()")
     await type_text(page, '9')
-    check('a slice there is not leaves the table as it is', await page.ev(ROWS), [['1', '2', '12', '22'], ['2', '102', '112', '122']])
-    check('  and the field as it was typed', (await page.ev(TABLE))['slice'][0], '9')
+    check('a place there is not leaves the table as it is', await page.ev(ROWS), [['1', '2', '12', '22'], ['2', '102', '112', '122']])
+    check('  and the field as it was typed', (await page.ev(TABLE))['place'][0][0], '9')
 
     print(f'\ndimensions of one do not count ({how})')
     check('the 1000×1 column is selected', await select(page, '/column'))
@@ -374,12 +375,12 @@ async def the_tables(page, how):
     check('the scalar is selected', await select(page, '/one'))
     check('one value is a line, not a table', await page.ev(
         """[!!document.querySelector('#info .rb-values'), [...document.querySelectorAll('#info .info-section')]
-            .filter(s => s.querySelector('.info-label').textContent === 'Data Preview').map(s => s.querySelector('.info-content').textContent)]"""),
+            .filter(s => s.querySelector('.info-label').textContent === 'Value').map(s => s.querySelector('.info-content').textContent)]"""),
         [False, ['42']])
     check('the dataset of one value is selected', await select(page, '/big/d007'))
     check('a dataset that holds one value is a line too', await page.ev(
         """[!!document.querySelector('#info .rb-values'), [...document.querySelectorAll('#info .info-section')]
-            .filter(s => s.querySelector('.info-label').textContent === 'Data Preview').map(s => s.querySelector('.info-content').textContent)]"""),
+            .filter(s => s.querySelector('.info-label').textContent === 'Value').map(s => s.querySelector('.info-content').textContent)]"""),
         [False, ['7']])
 
     print(f'\na series ({how})')
@@ -395,15 +396,14 @@ async def the_tables(page, how):
     await click(page, '#info .rb-values .rb-values-copy')
     check('Copy takes the time with the values', await page.ev("window.__copied.map(t => t.split('\\n').slice(0, 2))"), [['Time (years)\tValue', '1\t2']])
 
-    print(f'\nmore rows than a table is drawn for ({how})')
+    print(f'\nmore rows than a browser draws one under another ({how})')
     check('the long vector is selected', await select(page, '/long'))
     await asyncio.sleep(1.5)
     t = await page.ev(TABLE)
     check('its heading says how many it has', t['label'], 'Values (1,000,001)')
-    check('the table is of the first million, and says so', [t['scrollHeight'], t['note']],
-          [24 + 1000000 * 24, 'The first 1,000,000 of 1,000,001 rows; Download CSV and Download Excel have them all.'])
+    check('the table is as high as the highest that all browsers draw, and is of them all', [t['scrollHeight'], t['note']], [24 + 8000000, ''])
     await page.ev(SCROLL % json.dumps('end'))
-    check('  whose last is the last row drawn', (await page.ev(TABLE))['last'], ['1000000', '999999'])
+    check('  whose last is the last row drawn', (await page.ev(TABLE))['last'], ['1000001', '1000000'])
     await page.ev('window.__copied.length = 0')
     await click(page, '#info .rb-values .rb-values-copy')
     t = await page.ev(TABLE)
@@ -533,11 +533,11 @@ async def one_way(bws, lazy):
             check('a compound dataset is a table of its members, under their names', u['compound'], [2, 2, ['id', 'what'], 'y', True])
             check('a shape the values do not fill is a column of the values', u['mismatch'],
                   {'rows': 5, 'cols': 1, 'slices': 1, 'headings': ['Value'], 'named': False, 'nested': False})
-            check('a cell\'s number: six digits, whole numbers in full', u['short'],
-                  ['123456789', '0.3', '1.23457e-18', '12345700000000000000', '0', '1e+21', 'NaN', 'text', '1152921504606846976'])
+            check('a cell\'s number: six digits, whole numbers in full as far as they are whole', u['short'],
+                  ['123456789', '0.3', '1.23457e-18', '1.23457e+19', '0', '1e+21', 'NaN', 'text', '1152921504606846976'])
             check('a value in full: every digit, a BigInt exact', u['text'], ['0.30000000000000004', '9007199254740993', '', 'a'])
-            check('a mean whose sum is past what a number holds is still the mean', u['huge'],
-                  {'count': 2, 'finite': 2, 'min': 1.7e308, 'max': 1.7e308, 'mean': 1.7e308})
+            check('a mean whose sum is past what a number holds is still the mean, and no sum is said', u['huge'],
+                  {'count': 2, 'finite': 2, 'min': 1.7e308, 'max': 1.7e308, 'mean': 1.7e308, 'sum': None})
             check('text has no summary, nor has nothing', [u['none'], u['empty']], [None, None])
             check('values that are all NaN are counted as that', u['allNan'], [2, 0])
             check('BigInt values are summed as numbers', u['big'], [1, 3, 2])

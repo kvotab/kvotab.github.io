@@ -12,7 +12,8 @@ tabs of one browser do, and that goes when this ends, which Ctrl+C does.
 
 What has no counterpart is answered with an error, and named here: requests that
 a test holds back or answers itself (Fetch), a page behind another tab, fingers,
-and the tabs that a page opens. README.md lists the tests that need those.
+the browser's dialog for files, and the tabs that a page opens. README.md lists the
+tests that need those.
 """
 import asyncio
 import base64
@@ -154,6 +155,10 @@ class Page:
         return {'result': {k: r[k] for k in ('type', 'value') if k in r}}
 
     async def mouse(self, p):
+        if p['type'] == 'mouseWheel':
+            await self.ask('WHEEL', p['x'], p['y'], p.get('deltaX', 0), p.get('deltaY', 0))
+            await self.settle()
+            return
         kind = {'mouseMoved': 'move', 'mousePressed': 'down', 'mouseReleased': 'up'}.get(p['type'])
         if not kind:
             raise Refused(p['type'])
@@ -216,6 +221,18 @@ class Page:
                 await self.ask('SHOT', picture)
                 with open(picture, 'rb') as f:
                     return {'data': base64.b64encode(f.read()).decode()}
+        if method == 'Page.printToPDF':   # (on A4 that stands, whatever is asked for)
+            with tempfile.TemporaryDirectory() as folder:
+                paper = os.path.join(folder, 'page.pdf')
+                await self.ask('PRINT', paper)
+                with open(paper, 'rb') as f:
+                    return {'data': base64.b64encode(f.read()).decode()}
+        if method == 'Emulation.setEmulatedMedia':
+            light = {f['name']: f['value'] for f in p.get('features', [])}.get('prefers-color-scheme')
+            if p.get('media') or not light:
+                raise Refused(method)
+            await self.ask('LIGHT', light)
+            return {}
         if method == 'Emulation.setDeviceMetricsOverride':
             await self.ask('SIZE', f'{p["width"]}x{p["height"]}')
             await self.settle()

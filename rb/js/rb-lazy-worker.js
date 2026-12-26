@@ -34,14 +34,20 @@
 /*
   h5wasm, pinned as the page's <script> tag pins it. importScripts cannot
   check a hash, so the bytes are fetched with `integrity` -- the browser
-  refuses anything but this build -- and run from those bytes.
+  refuses anything but this build -- and run from those bytes. The second
+  server has the same file, for when the first cannot be reached (rb-libs.js).
 */
 const H5WASM_URL = 'https://cdn.jsdelivr.net/npm/h5wasm@0.10.3/dist/iife/h5wasm.js';
+const H5WASM_ELSEWHERE = 'https://unpkg.com/h5wasm@0.10.3/dist/iife/h5wasm.js';
 const H5WASM_INTEGRITY = 'sha384-aTwh/FuQtcJd8ZKNGmoaUAXO8xDHXruMNlIXSL5FcavrkZ17sYyYy+oosr/yDsnf';
 
 async function loadH5wasm() {
-  const response = await fetch(H5WASM_URL, { integrity: H5WASM_INTEGRITY });
-  if (!response.ok) throw new Error(`h5wasm: HTTP ${response.status}`);
+  const from = async (address) => {
+    const answer = await fetch(address, { integrity: H5WASM_INTEGRITY });
+    if (!answer.ok) throw new Error(`h5wasm: HTTP ${answer.status}`);
+    return answer;
+  };
+  const response = await from(H5WASM_URL).catch(() => from(H5WASM_ELSEWHERE));
   const url = URL.createObjectURL(await response.blob());
   try {
     importScripts(url);
@@ -408,11 +414,16 @@ function kindOf({ type, size, enum_type }) {
   return { type, size, ...(enum_type ? { enum_type } : {}) };
 }
 
-/** A dataset's values as h5wasm reads them; 16-bit floats, which it does not, by their bits (halfFloatValues of rb-utils.js puts them together). */
-function valuesOf(dataset) {
+/**
+ * A dataset's values as h5wasm reads them, or part of them: `ranges` has from
+ * where, to where and by what step in each of its dimensions. 16-bit floats,
+ * which it does not read, by their bits (halfFloatValues of rb-utils.js puts
+ * them together).
+ */
+function valuesOf(dataset, ranges) {
   const { metadata } = dataset;
   if (metadata.type === 1 && metadata.size === 2) dataset._metadata = { ...metadata, type: 0, signed: false };
-  return dataset.value;
+  return ranges ? dataset.slice(ranges) : dataset.value;
 }
 
 /**
@@ -437,6 +448,7 @@ function entityOf(f, path, name) {
   }
   if (obj.type === 'Dataset') {
     try { e.filters = Module.get_dataset_filters(f.file_id, path).map(x => x.id); } catch (_) { e.filters = []; }
+    Object.assign(e, storedAs(f, path, obj));
   } else if (obj.type === 'BrokenSoftLink') {
     e.target = obj.target;
   } else if (obj.type === 'ExternalLink') {
@@ -447,7 +459,29 @@ function entityOf(f, path, name) {
   const link = 'target' in e || 'filename' in e ? null : linkAt(f, path);
   if (link) e.link = link;
   if ('attrs' in obj) Object.assign(e, attrsOf(f, path, obj));
+  if (obj.type === 'Dataset') Object.assign(e, alongOf(obj, e.attrs));
   return e;
+}
+
+/** How a dataset is stored, where it is in pieces or packed: `stored`, with its chunks, how long it may grow and what packs it. */
+function storedAs(f, path, obj) {
+  try {
+    const { chunks, maxshape } = obj.metadata;
+    const packed = Module.get_dataset_filters(f.file_id, path).map(({ id, name, cd_values }) => ({ id, name, cd_values: Array.from(cd_values || [], Number) }));
+    return chunks || packed.length ? { stored: { chunks: chunks || null, maxshape: maxshape || null, filters: packed } } : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+/** What a dataset is along, where scales are attached to it: `scales`, for each dimension the paths of its own, and `labels`. */
+function alongOf(obj, attrs) {
+  if (!attrs || !('DIMENSION_LIST' in attrs || 'DIMENSION_LABELS' in attrs)) return {};
+  try {
+    return { scales: obj.shape.map((_, i) => Array.from(obj.get_attached_scales(i) || [])), labels: Array.from(obj.get_dimension_labels() || []) };
+  } catch (_) {
+    return {};
+  }
 }
 
 /**
@@ -629,6 +663,17 @@ const handlers = {
       }
     }
     return { result: { values, errors }, transfer: transferables(values) };
+  },
+
+  /** Part of one dataset, too large to be read whole (valuesOf). */
+  async part({ fid, path, ranges }) {
+    const f = files.get(fid).file;
+    await ensurePlugins(f, path);
+    const obj = f.get(path);
+    if (!obj || obj.type !== 'Dataset') throw new Error('not a dataset');
+    const values = valuesOf(obj, ranges);
+    if (readFailure) throw new Error(readFailure);
+    return { result: values, transfer: transferables([values]) };
   },
 
   async close({ fid }) {

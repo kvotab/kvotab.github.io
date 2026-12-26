@@ -46,6 +46,7 @@
     writes its build in here; the extension says which build it started with.
   */
   const FILES = { stamp: '__RB_VSCODE_STAMP__', built: '__RB_VSCODE_BUILT__' };
+  window.KVOT_VSCODE_BUILD = FILES.stamp;   // (for a report of a problem: rb-messages.js)
   if (!FILES.built.startsWith('__')
       && (config.built ? config.built !== FILES.built : config.build !== FILES.stamp)) {
     post('log', { level: 'warn', text: `the page's files are build ${FILES.stamp}, the extension serving it is ${config.build}: reload the window` });

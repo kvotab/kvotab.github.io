@@ -15,7 +15,7 @@ that fetch its tool without the rest of the repository.
 
 | Folder | Page | What it is |
 |---|---|---|
-| [`rb/`](rb/) | [`rb.html`](rb.html) | Data Browser: HDF5, MAT, JSON and XML files, their trees, charts and exports |
+| [`rb/`](rb/) | [`rb.html`](rb.html) | Data Browser: HDF5, NetCDF, MAT, NumPy, CSV, JSON and XML files, their trees, charts and exports |
 | [`distributions/`](distributions/) | [`distributions.html`](distributions.html) | Probability Distributions: 38 families, fits, samples and calculations |
 | [`smui/`](smui/) | [`smui.html`](smui.html) | User Interface for statsmodels: a statistics workbench |
 | [`pylab/`](pylab/) | [`pylab.html`](pylab.html) | PyLAB: a desktop for MATLAB-language programs, run on NumPy and SciPy |

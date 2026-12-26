@@ -141,19 +141,6 @@
     .rb-files:not(:has(.file-tab)) {
       display: none;
     }
-    .rb-files-hint {
-      color: var(--color-text-muted);
-      font-size: 12px;
-      line-height: 28px;
-      white-space: nowrap;
-    }
-    /* The hint stands before Open at the right end, so that it reads on into
-       the button: "No files open: drop them on the page, or [Open]". */
-    .rb-bar:has(.file-tab) .rb-files-hint,
-    .file-load-ticker:not([hidden]) + .rb-bar-end .rb-files-hint {
-      display: none;
-    }
-
     /* A file: its tick, its place among the ticked ones, its name, and × to
        close it. The label is the tick's, so a click on the number or the name
        ticks too; a drag anywhere on the box moves it. */
@@ -365,6 +352,95 @@
       margin-bottom: 0;
     }
     
+    /*
+      The page's buttons: white with a thin border, as in the site's other
+      tools, and pressed, open or on in the selection's grey. What a window or
+      an empty page is there for is the one filled with the accent (Open,
+      .rb-start-choose, .url-btn-load), so that it is found among the others.
+    */
+    :is(.rb-btn, .info-btn-csv, .info-btn-excel) {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      flex: none;
+      box-sizing: border-box;
+      height: 28px;
+      padding: 0 10px;
+      border: 1px solid var(--color-panel-border);
+      border-radius: 6px;
+      background: var(--bg-primary);
+      color: var(--color-text-primary);
+      font: 500 12px var(--font-sans);
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    :is(.info-btn-csv, .info-btn-excel) {
+      height: 24px;
+      padding: 0 8px;
+      font-size: 11.5px;
+    }
+    :is(.rb-btn, .info-btn-csv, .info-btn-excel):hover:not(:disabled) {
+      border-color: var(--input-border);
+      background: var(--color-hover-bg);
+    }
+    :is(.rb-btn, .info-btn-csv, .info-btn-excel):is([aria-pressed="true"], [aria-expanded="true"], .active) {
+      border-color: var(--accent-line);
+      background: color-mix(in srgb, var(--accent-line) 12%, var(--bg-primary));
+    }
+    :is(.rb-btn, .info-btn-csv, .info-btn-excel):focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: 1px;
+    }
+    :is(.rb-btn, .info-btn-csv, .info-btn-excel):disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    :is(.rb-btn, .info-btn-csv, .info-btn-excel)[hidden] {
+      display: none;
+    }
+    :is(.rb-btn, .info-btn-csv, .info-btn-excel) > .rb-ico {
+      color: var(--color-text-secondary);
+      font-size: 13px;
+    }
+    /* With a menu: an arrow after its word, as Open has */
+    .rb-btn-menu::after {
+      content: '';
+      margin: 2px 0 0 1px;
+      border: 3.5px solid transparent;
+      border-top-color: currentColor;
+      border-bottom: 0;
+    }
+    /* An icon alone */
+    .rb-btn-ico {
+      width: 28px;
+      padding: 0;
+      color: var(--color-text-secondary);
+    }
+    /* (i): the help at the part on what it stands by (rb-help.js) */
+    .rb-i {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border: 0;
+      border-radius: 6px;
+      background: none;
+      color: var(--color-text-muted);
+      cursor: pointer;
+    }
+    .rb-i:hover {
+      background: var(--color-hover-bg);
+      color: var(--color-text-primary);
+    }
+    .rb-i:focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: -2px;
+    }
+
     /* Open: the ways in, as a menu. It is a popover, so a click elsewhere or
        Escape shuts it and it is drawn above everything; rb-tabs.js puts it
        under its button and moves through it with the arrow keys. Each way's
@@ -447,7 +523,7 @@
       margin: 4px 6px;
       background: var(--color-panel-border);
     }
-    /* The files opened before, in the menu and under the empty tree (rb-recent.js) */
+    /* The files opened before, in the menu and on the start screen (rb-recent.js) */
     .rb-menu-recent {
       max-width: min(30rem, calc(100vw - 20px));
     }
@@ -461,21 +537,8 @@
       font-size: 11px;
       color: var(--color-text-muted);
     }
-    .rb-recent {
-      margin-top: 16px;
-      overflow-y: auto;
-    }
-    #tree:has(+ .rb-recent:not([hidden])) {
-      flex: none;
-    }
     .rb-recent[hidden] {
       display: none;
-    }
-    .rb-recent h4 {
-      margin: 0 0 6px;
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--color-text-secondary);
     }
     .rb-recent ul {
       margin: 0;
@@ -495,31 +558,21 @@
       padding: 0;
       border: 0;
       background: none;
-      color: var(--color-kvot-primary);
-      font: inherit;
-      font-size: 13px;
+      color: var(--color-text-primary);
+      font: 500 13px var(--font-sans);
       text-align: left;
       overflow-wrap: anywhere;
-      text-decoration: underline dotted;
-      text-underline-offset: 2px;
       cursor: pointer;
     }
-    [data-theme="dark"] .rb-recent-open {
-      color: var(--color-kvot-bright);
+    .rb-recent-open:hover {
+      color: var(--accent-text);
+      text-decoration: underline;
+      text-underline-offset: 2px;
     }
     .rb-recent-facts {
       grid-row: 2;
       font-size: 11px;
       color: var(--color-text-muted);
-    }
-    .rb-recent-example {
-      margin: 0;
-      padding-top: 8px;
-      font-size: 13px;
-      color: var(--color-text-muted);
-    }
-    .rb-recent ul + .rb-recent-example {
-      border-top: 1px solid var(--color-panel-border);
     }
     .rb-recent-forget {
       grid-row: 1 / span 2;
@@ -534,6 +587,106 @@
       font: 15px/1 var(--font-sans);
       cursor: pointer;
     }
+    /* The last visit, to go on from (rb-session.js) */
+    .rb-visit {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 2px 6px;
+      align-items: center;
+      margin: 0;
+      padding: 10px 8px 12px 14px;
+      border: 1px solid var(--accent-line);
+      border-radius: 8px;
+      background: color-mix(in srgb, var(--accent-line) 8%, transparent);
+    }
+    .rb-visit-go {
+      justify-self: start;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--accent-text);
+      font: 600 14px var(--font-sans);
+      text-align: left;
+      cursor: pointer;
+    }
+    .rb-visit + h3 {
+      margin-top: 22px;
+    }
+    .rb-visit-go:hover {
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+    .rb-visit .rb-recent-facts {
+      grid-column: 1 / -1;
+      overflow-wrap: anywhere;
+    }
+
+    /* A file just closed, offered back at the foot of the window (rb-session.js) */
+    .rb-undo {
+      position: fixed;
+      left: 50%;
+      bottom: calc(48px + env(safe-area-inset-bottom, 0px));   /* above the site's footer */
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      max-width: calc(100vw - 32px);
+      box-sizing: border-box;
+      padding: 8px 8px 8px 16px;
+      border: 1px solid var(--color-panel-border);
+      border-radius: 8px;
+      background: var(--color-panel-bg);
+      box-shadow: 0 6px 24px rgb(0 0 0 / .22);
+      color: var(--color-text-primary);
+      font-size: 14px;
+      transform: translateX(-50%);
+    }
+    .rb-undo[hidden] {
+      display: none;
+    }
+    /* What is done, for a moment (sayBriefly); over the line with the way back */
+    .rb-said {
+      bottom: calc(100px + env(safe-area-inset-bottom, 0px));
+      padding: 8px 16px;
+      pointer-events: none;
+    }
+    .rb-said:empty {
+      visibility: hidden;
+    }
+    .rb-undo-text {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .rb-undo button {
+      flex: none;
+      border: 0;
+      border-radius: 5px;
+      background: none;
+      color: var(--accent-text);
+      font: inherit;
+      cursor: pointer;
+    }
+    .rb-undo-back {
+      padding: 4px 10px;
+      font-weight: 600 !important;
+    }
+    .rb-undo-away {
+      width: 28px;
+      height: 28px;
+      color: var(--color-text-muted) !important;
+      font-size: 18px !important;
+      line-height: 1;
+    }
+    .rb-undo button:hover {
+      background: var(--color-hover-bg);
+    }
+    .rb-undo button:focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: 1px;
+    }
+
     .rb-recent-forget:hover {
       background: var(--color-hover-bg);
       color: var(--color-text-primary);
@@ -543,8 +696,8 @@
       outline-offset: 1px;
     }
 
-    /* The right end: with no file open the hint, then Open, and the full
-       window's buttons, 4px apart as icons are, Open 8px from either side. */
+    /* The right end: Open, and the full window's buttons, 4px apart as icons
+       are, Open 8px from either side. */
     .rb-bar-end {
       grid-area: 1 / 3;
       display: flex;
@@ -552,7 +705,6 @@
       gap: 4px;
       margin-left: 8px;
     }
-    .rb-bar-end > .rb-files-hint,
     .rb-bar-end > .rb-open {
       margin-right: 4px;
     }
@@ -608,6 +760,8 @@
     .rb-fullbtn .rb-full-in,
     :root.rb-full .rb-fullbtn .rb-full-out { display: none; }
     :root.rb-full .rb-fullbtn .rb-full-in { display: inline; }
+    /* An app's window of its own (rb-offline.js) is always so, and has no site around it to go back to */
+    :root.rb-app .rb-bar :is(.rb-homelink, .rb-fullbtn) { display: none; }
 
     /* The site's message banner (kvot.css .failure-banner, 52px from the top
        of the window) under the files bar, not over its boxes and Open;
@@ -615,7 +769,109 @@
     .failure-banner {
       top: calc(var(--rb-bar-bottom, 80px) + 8px);
     }
+    /* Its way to the list of messages, of an error (rb-messages.js) */
+    .failure-banner-more {
+      flex: none;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--accent-text);
+      font: inherit;
+      font-weight: 500;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .failure-banner-more[hidden],
+    .rb-bar-end > .rb-msgbtn[hidden] {
+      display: none;
+    }
+    .rb-bar-end > .rb-msgbtn {
+      color: var(--color-kvot-accent);
+    }
 
+    /* The messages of the visit, and a report of a problem */
+    .url-dialog.rb-msg-dialog {
+      display: flex;
+      flex-direction: column;
+      width: 680px;
+      max-height: min(760px, 92vh);
+      box-sizing: border-box;
+    }
+    .rb-msg-list {
+      flex: 0 1 auto;
+      min-height: 60px;
+      max-height: 230px;
+      margin: 4px 0 14px;
+      padding: 0;
+      overflow-y: auto;
+      border: 1px solid var(--color-panel-border);
+      border-radius: 6px;
+      list-style: none;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .rb-msg-list[hidden],
+    .rb-msg-none[hidden] {
+      display: none;
+    }
+    .rb-msg-list li {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 2px 12px;
+      padding: 8px 12px;
+    }
+    .rb-msg-list li + li {
+      border-top: 1px solid var(--color-panel-border);
+    }
+    .rb-msg-list time {
+      color: var(--color-text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .rb-msg-text {
+      overflow-wrap: anywhere;
+    }
+    .rb-msg-list details {
+      grid-column: 2;
+      color: var(--color-text-secondary);
+      font-size: 12px;
+    }
+    .rb-msg-list summary {
+      width: fit-content;
+      cursor: pointer;
+    }
+    .rb-msg-list pre {
+      margin: 4px 0 0;
+      font-size: 11.5px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .url-dialog .rb-msg-label {
+      margin-bottom: 2px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .rb-msg-report {
+      flex: 1 1 auto;
+      min-height: 120px;
+      box-sizing: border-box;
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--color-panel-border);
+      border-radius: 6px;
+      background: var(--color-panel-bg);
+      color: var(--color-text-primary);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.5;
+      resize: vertical;
+      outline: none;
+    }
+    .rb-msg-dialog .url-dialog-buttons {
+      flex-wrap: wrap;
+      align-items: center;
+    }
     /* A phone: the boxes in one row that scrolls sideways, with the right
        end, Open and the full window's buttons, always in sight. */
     @media (max-width: 600px) {
@@ -624,14 +880,13 @@
       .rb-bar-end { margin-left: 6px; }
       .rb-files { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; max-height: none; }
       .file-tab { max-width: 170px; }
-      .rb-files-hint { display: none; }
     }
 
     /*
-      Google Drive (rb-drive.js): its way in, and the welcome text that names
-      it, stay out of sight until a Google Cloud project is configured, which
-      puts rb-drive-ready on the root element. A `hidden` attribute loses to
-      any display the item is given, so it is said here as well.
+      Google Drive (rb-drive.js): its ways in, and what the help says of it,
+      stay out of sight until a Google Cloud project is configured, which puts
+      rb-drive-ready on the root element. A `hidden` attribute loses to any
+      display the item is given, so it is said here as well.
     */
     .rb-menu-item[hidden] {
       display: none;
@@ -687,7 +942,7 @@
     .url-dialog h3 {
       margin: 0 0 6px;
       font-size: 16px;
-      color: var(--color-kvot-primary);
+      color: var(--color-text-primary);
     }
     .url-dialog p {
       margin: 0 0 14px;
@@ -705,15 +960,20 @@
       box-sizing: border-box;
       padding: 9px 12px;
       font-size: 13px;
-      border: 1px solid var(--color-panel-border);
+      border: 1px solid var(--input-border);
       border-radius: 6px;
-      background: var(--color-hover-bg);
-      color: var(--color-text-secondary);
+      background: var(--input-bg);
+      color: var(--color-text-primary);
       outline: none;
       transition: border-color 0.2s;
     }
-    .url-input:focus {
+    .url-input::placeholder {
+      color: var(--color-text-muted);
+    }
+    .url-input:focus,
+    .rb-msg-report:focus {
       border-color: var(--color-kvot-accent);
+      box-shadow: 0 0 0 2px rgba(187, 108, 93, 0.22);
     }
     .url-error {
       margin-top: 8px;
@@ -727,20 +987,26 @@
       margin-top: 16px;
     }
     .url-btn {
-      padding: 7px 18px;
-      border: none;
+      box-sizing: border-box;
+      min-height: 32px;
+      padding: 0 16px;
+      border: 1px solid transparent;
       border-radius: 6px;
-      font-size: 13px;
-      font-weight: 500;
+      font: 500 13px var(--font-sans);
       cursor: pointer;
-      transition: background 0.2s;
+    }
+    .url-btn:focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: 1px;
     }
     .url-btn-cancel {
-      background: var(--color-hover-bg);
-      color: var(--color-text-secondary);
+      border-color: var(--color-panel-border);
+      background: var(--bg-primary);
+      color: var(--color-text-primary);
     }
     .url-btn-cancel:hover {
-      background: var(--color-panel-border);
+      border-color: var(--input-border);
+      background: var(--color-hover-bg);
     }
     .url-btn-load {
       background: var(--accent-fill);
@@ -776,29 +1042,22 @@
     .vscode-steps li + li {
       margin-top: 6px;
     }
-    /* At the right of the chart's controls: what gives the chart in another form,
-       and its axes; one under the other where there is no room for both. */
+    /* The axes' limits, at the right of the second row: a view saved before,
+       the padlock, + and the axes' window */
     .preset-bar {
-      margin-left: auto;
-      display: inline-flex;
-      flex-wrap: wrap;
-      justify-content: flex-end;
-      gap: 6px 4px;
-    }
-    .preset-bar > span {
       display: inline-flex;
       align-items: center;
       gap: 4px;
+      margin-left: auto;
     }
-    /* The chart's Python button, and its dialog: wide, the code scrolling inside it. */
-    .chart-controls .python-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      padding: 4px 10px;
-      font-size: 12.5px;
-      line-height: 1;
+    .chart-controls .preset-pick {
+      margin-right: 2px;
     }
+    .chart-controls .preset-bar .rb-btn-ico {
+      width: 26px;
+      height: 26px;
+    }
+    /* The dialog of the chart's Python: wide, the code scrolling inside it. */
     .python-dialog {
       width: 1040px;
       max-width: 94vw;
@@ -1008,6 +1267,208 @@
     }
 
     /* ==========================================================================
+       5b. THE START (rb-start.js)
+       --------------------------------------------------------------------------
+       With no file open the start screen has the room of the tree and its
+       panel: the ways in at the left, the files of earlier visits and what
+       opens here at the right, one under the other in a narrow window. The
+       class rb-has-files on the root tells which of the two is there.
+       ========================================================================== */
+    .rb-start {
+      flex: 1;
+      display: flex;
+      min-width: 0;
+      overflow-y: auto;
+    }
+    .rb-has-files .rb-start,
+    html:not(.rb-has-files) .container > :is(.panel, .resize-handle) {
+      display: none;
+    }
+    /* A file on its way: that is said in place of the rest */
+    .rb-start-wait {
+      display: none;
+      margin: auto;
+      padding: 24px;
+      font-size: 16px;
+      line-height: 1.5;
+      text-align: center;
+      overflow-wrap: anywhere;
+      color: var(--color-text-secondary);
+    }
+    .rb-expecting .rb-start-wait {
+      display: block;
+    }
+    .rb-expecting .rb-start-in {
+      display: none;
+    }
+    .rb-start-in {
+      display: grid;
+      grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+      gap: 24px 48px;
+      width: min(1080px, 100%);
+      margin: min(7vh, 72px) auto auto;
+      padding: 16px 8px 24px;
+      box-sizing: border-box;
+    }
+    .rb-start-head {
+      grid-column: 1 / -1;
+    }
+    .rb-start-head h2 {
+      margin: 0 0 6px;
+      font-size: 28px;
+      font-weight: 600;
+      line-height: 1.2;
+      letter-spacing: -0.01em;
+      color: var(--color-text-primary);
+    }
+    .rb-start-head p {
+      max-width: 46em;
+      margin: 0;
+      font-size: 15px;
+      line-height: 1.5;
+      color: var(--color-text-secondary);
+    }
+    .rb-start-open {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 320px;
+      box-sizing: border-box;
+      padding: 32px 24px 24px;
+      border: 2px dashed color-mix(in srgb, var(--input-border) 65%, transparent);
+      border-radius: 12px;
+      background: var(--color-panel-bg);
+      text-align: center;
+    }
+    .rb-start-mark {
+      color: var(--accent-line);
+    }
+    .rb-start-drop {
+      margin: 12px 0 14px;
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--color-text-primary);
+    }
+    .rb-start-choose {
+      height: 40px;
+      padding: 0 26px;
+      border: 0;
+      border-radius: 8px;
+      background: var(--accent-fill);
+      color: #fff;
+      font: 600 15px var(--font-sans);
+      cursor: pointer;
+    }
+    .rb-start-choose:hover {
+      background: var(--accent-fill-hover);
+    }
+    .rb-start-choose:focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: 2px;
+    }
+    .rb-start-ways {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+      margin-top: 16px;
+    }
+    .rb-start-ways .rb-btn {
+      height: 32px;
+      padding: 0 14px;
+      font-size: 13px;
+    }
+    .rb-start-private {
+      display: block;
+      margin: 26px 0 0;
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--color-text-muted);
+    }
+    .rb-start-private svg {
+      margin-right: 3px;
+      vertical-align: -2px;
+    }
+    .rb-start-private a {
+      color: inherit;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+    .rb-start-side {
+      display: flex;
+      flex-direction: column;
+      gap: 26px;
+      min-width: 0;
+    }
+    .rb-start-side h3 {
+      margin: 0 0 6px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--color-text-primary);
+    }
+    .rb-start-kinds dl {
+      margin: 0;
+    }
+    .rb-start-kinds dl > div {
+      display: grid;
+      grid-template-columns: 9.5em minmax(0, 1fr);
+      gap: 2px 12px;
+      align-items: baseline;
+      padding: 5px 0;
+      border-top: 1px solid var(--color-panel-border);
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .rb-start-kinds dt {
+      color: var(--color-text-primary);
+    }
+    .rb-start-kinds dd {
+      margin: 0;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--color-text-muted);
+    }
+    .rb-start-kinds p {
+      margin: 0;
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--color-text-muted);
+    }
+    .rb-start-kinds dl + p {
+      padding-top: 10px;
+      border-top: 1px solid var(--color-panel-border);
+    }
+    .rb-start-kinds p + p {
+      margin-top: 8px;
+    }
+    /* A device without a mouse has nothing to drop */
+    @media (hover: none) {
+      .rb-start-drop,
+      .rb-start .rb-mouse-only {
+        display: none;
+      }
+      .rb-start-mark {
+        margin-bottom: 16px;
+      }
+    }
+    @media (max-width: 860px) {
+      .rb-start-in {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 20px;
+        margin-top: 0;
+        padding: 8px 4px 20px;
+      }
+      .rb-start-open {
+        min-height: 0;
+        padding: 24px 16px 20px;
+      }
+      .rb-start-head h2 {
+        font-size: 24px;
+      }
+    }
+
+    /* ==========================================================================
        6. MAIN LAYOUT & PANELS
        ========================================================================== */
     .container { 
@@ -1075,7 +1536,7 @@
     
     .panel h3 {
       margin: 0 0 12px 0;
-      color: var(--color-kvot-primary);
+      color: var(--color-text-primary);
       font-size: 16px;
       font-weight: 600;
     }
@@ -1102,6 +1563,17 @@
         }
         .right-panel-content::-webkit-scrollbar-track:disabled {
           background: none;
+        }
+      }
+    }
+    /* Firefox's own thin bar takes a place that is kept as well, or none: on a
+       Mac it comes over what is at the edge, which is this padding. */
+    @supports not selector(::-webkit-scrollbar) {
+      @media (pointer: fine) and (min-width: 721px) {
+        .right-panel-content {
+          margin-right: -12px;
+          padding-right: 12px;
+          scrollbar-gutter: stable;
         }
       }
     }
@@ -1138,17 +1610,15 @@
     /* Tree Item - Group Type */
     .tree-item.group { 
       font-weight: 500;
-      color: var(--color-kvot-primary);
+      color: var(--color-text-primary);
     }
     
     .tree-item.group:hover {
       background: var(--color-hover-bg);
-      color: var(--color-kvot-background);
     }
     
     .tree-item.group.expanded {
       background: var(--color-selected-bg);
-      color: var(--color-kvot-background);
       border-left: 3px solid var(--color-kvot-accent);
       padding-left: 5px;
     }
@@ -1643,6 +2113,11 @@
     .chart-left-out[hidden] {
       display: none;
     }
+    /* A word on the chart that is no failing of it (sayOfChart) */
+    .chart-left-out.plain {
+      border-left-color: var(--color-panel-border);
+      color: var(--color-text-secondary);
+    }
 
     #plotlyChartContainer {
       position: relative;
@@ -1687,7 +2162,7 @@
     }
     
     #plotlyChart {
-      /* adjustable minimum height; override via --plotly-chart-min-height */
+      /* (more for a chart of many panels: plotChart, rb-chart-base.js) */
       min-height: var(--plotly-chart-min-height, 200px);
       height: 500px;
       max-height: 2000px;
@@ -1718,34 +2193,96 @@
       background: var(--color-kvot-accent);
     }
     
-    /* Chart Controls */
-    .chart-controls {
+    /*
+      What the chart is of, and at its right what can be done with it: the
+      lines as a table, the menu that saves it, the help.
+    */
+    .chart-head {
       display: flex;
-      gap: 12px;
-      align-items: center;
-      margin-bottom: 12px;
-      padding: 12px;
-      background: var(--color-hover-bg);
-      border-radius: 6px;
       flex-wrap: wrap;
-      border: 1px solid var(--color-panel-border);
+      align-items: flex-start;
+      gap: 6px 16px;
+      margin-bottom: 8px;
     }
-    
+    .panel .chart-head h3 {
+      flex: 1 1 260px;
+      min-width: 0;
+      margin: 0;
+      line-height: 28px;
+      overflow-wrap: anywhere;
+    }
+    .chart-where {
+      margin-left: 3px;
+      font-size: 12.5px;
+      font-weight: 400;
+      color: var(--color-text-muted);
+    }
+    .chart-acts {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex: none;
+      margin-left: auto;
+    }
+
+    /*
+      Its controls: what is shown on the first row, how it is drawn on the
+      second, which is the quieter. A row with nothing in it takes no room.
+    */
+    .chart-controls {
+      display: grid;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .chart-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 16px;
+      min-height: 26px;
+      --chart-font: 13px;
+    }
+    .chart-row:not(:has(> :not(.chart-row-name, [hidden], [style*="display: none"], :empty))) {
+      display: none;
+    }
+    .chart-row-name {
+      font-size: 13px;
+      color: var(--color-text-muted);
+    }
+    .chart-row-how {
+      --chart-font: 12px;
+    }
+    .chart-row-how label {
+      color: var(--color-text-secondary);
+    }
+    /* How many of the lines a dynamic legend has now (rb-legend.js) */
+    .legend-status {
+      font-size: 12px;
+      color: var(--color-text-muted);
+    }
+    .legend-status:empty {
+      display: none;
+    }
+
     .chart-controls label {
       display: flex;
       align-items: center;
       gap: 6px;
-      font-size: 13px;
+      font-size: var(--chart-font);
       color: var(--color-text-primary);
-      font-weight: 500;
     }
     
     .chart-controls select {
-      padding: 6px 24px 6px 10px;
+      box-sizing: border-box;
+      height: 26px;
+      /* (as wide as what is chosen, where a browser can) */
+      field-sizing: content;
+      max-width: 240px;
+      padding: 0 24px 0 9px;
       border: 1px solid var(--color-panel-border);
-      border-radius: 4px;
-      font-size: 13px;
-      background: var(--color-panel-bg);
+      border-radius: 6px;
+      font: var(--chart-font) var(--font-sans);
+      background: var(--bg-primary);
       color: var(--color-text-primary);
       cursor: pointer;
       appearance: none;
@@ -1758,41 +2295,44 @@
     }
     
     .chart-controls select:hover {
-      border-color: var(--color-kvot-accent);
-      background-color: var(--color-panel-bg);
-    }
-    
-    .chart-controls select:focus {
-      border-color: var(--color-kvot-primary);
-      box-shadow: 0 0 0 3px rgba(52, 65, 38, 0.1);
+      border-color: var(--input-border);
     }
 
     .chart-controls input[type="number"] {
-      width: 54px;
-      padding: 5px 6px;
+      box-sizing: border-box;
+      width: 60px;
+      height: 26px;
+      padding: 0 6px;
       border: 1px solid var(--color-panel-border);
-      border-radius: 4px;
-      font-size: 13px;
-      font-family: inherit;
-      background: var(--color-panel-bg);
+      border-radius: 6px;
+      font: var(--chart-font) var(--font-sans);
+      background: var(--bg-primary);
       color: var(--color-text-primary);
       outline: none;
-      transition: all 0.15s ease;
       text-align: center;
     }
 
     .chart-controls input[type="number"]:hover {
-      border-color: var(--color-kvot-accent);
+      border-color: var(--input-border);
     }
 
-    .chart-controls input[type="number"]:focus {
-      border-color: var(--color-kvot-primary);
-      box-shadow: 0 0 0 3px rgba(52, 65, 38, 0.1);
+    .chart-controls :is(select, input[type="number"]):focus {
+      border-color: var(--accent-line);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-line) 25%, transparent);
+    }
+    .chart-controls input[type="checkbox"] {
+      margin: 0;
+    }
+    .chart-controls input[type="checkbox"]:focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: 1px;
     }
 
     /* Split pushbutton for axis scale selection */
     .chart-controls .scale-toggle {
       display: inline-flex;
+      box-sizing: border-box;
+      height: 22px;
       border: 1px solid var(--color-panel-border);
       border-radius: 999px; /* pill shape */
       /* no overflow hidden so the dividing line stays straight at corners */
@@ -1803,12 +2343,12 @@
     }
     .chart-controls .scale-toggle button {
       flex: 1;
-      padding: 3px 10px;
+      padding: 0 10px;
       border: none;
       background: transparent;
       color: var(--color-text-primary);
       cursor: default; /* container handles click */
-      font-size: 12px;
+      font: 12px/20px var(--font-sans);
       transition: background 0.15s ease, color 0.15s ease;
       position: relative;
       box-sizing: border-box;
@@ -1831,8 +2371,17 @@
       /* no background change on hover */
       background: transparent;
     }
-    .chart-controls .scale-toggle button:focus {
-      outline: none;
+    .chart-controls .scale-toggle button:focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: 1px;
+    }
+    /* What the values are drawn as, which is the first of its row: a size up */
+    .chart-controls .hist-mode {
+      height: 26px;
+    }
+    .chart-controls .hist-mode button {
+      padding: 0 12px;
+      line-height: 24px;
     }
 
     /* The data preview's Histogram/Scatter: a pill like lin/log, whose
@@ -1858,8 +2407,8 @@
 
     /* The prefix for an axis's unit, beside its lin/log: a pill like it */
     .chart-controls select.prefix-select {
-      padding: 3px 20px 3px 9px;
-      font-size: 12px;
+      height: 22px;
+      padding: 0 20px 0 9px;
       border-radius: 999px;
       background-position: right 6px center;
       background-size: 10px;
@@ -1869,7 +2418,7 @@
     .chart-controls .scale-toggle button:disabled,
     .chart-controls select:disabled,
     .chart-controls .preset-icon-btn:disabled {
-      opacity: 0.35;
+      opacity: 0.4;
       pointer-events: none;
       cursor: not-allowed;
     }
@@ -1888,62 +2437,12 @@
       color: rgba(0,0,0,0.5);
     }
     
-    .chart-controls button {
-      padding: 6px 12px;
-      background: var(--color-kvot-bright);
-      color: var(--color-kvot-background);
-      border: 1px solid var(--color-kvot-bright);
-      border-radius: 4px;
-      cursor: pointer;
-      font-size: 13px;
-      transition: all 0.2s;
-      font-weight: 500;
-    }
-    
-    .chart-controls button:hover {
-      background: #f5c690;
-      transform: translateY(-1px);
-      box-shadow: 0 2px 4px rgba(19, 23, 28, 0.2);
-    }
-    /* scale-toggle buttons should not shift or shadow on hover */
-    .chart-controls .scale-toggle button:hover {
-      transform: none;
-      box-shadow: none;
-    }
-    
-    .chart-controls button.secondary {
-      background: var(--color-text-secondary);
-      color: white;
-    }
-    
-    .chart-controls button.secondary:hover {
-      background: var(--color-text-primary);
-    }
-
-    /* Preset icon buttons (＋ and ⚙) */
-    .preset-icon-btn {
-      padding: 4px 8px !important;
-      font-size: 14px !important;
-      line-height: 1;
-      min-width: 28px;
-    }
-
-    /* Lock axes button */
-    .lock-axes-btn {
-      font-size: 12px !important;
-      opacity: 0.6;
-      transition: opacity 0.15s, background 0.15s, border-color 0.15s, box-shadow 0.15s;
-      display: inline-flex !important;
-      align-items: center;
-      justify-content: center;
-      border: 1.5px solid transparent;
-    }
-    .lock-axes-btn.active {
-      opacity: 1;
-      background: var(--accent-fill) !important;
-      color: #fff !important;
+    /* The axes kept in the charts that follow: the padlock is shut */
+    .lock-axes-btn.active,
+    .lock-axes-btn.active:hover:not(:disabled) {
       border-color: var(--accent-fill);
-      box-shadow: 0 0 6px color-mix(in srgb, var(--accent-fill) 50%, transparent);
+      background: var(--accent-fill);
+      color: #fff;
     }
 
     /* ---------- The axis presets window (rb-chart-presets.js) ---------- */
@@ -2127,6 +2626,11 @@
       font-weight: 700;
       color: var(--color-text-secondary);
     }
+    .preset-grid-label {
+      display: none;
+      font-size: 12px;
+      color: var(--color-text-secondary);
+    }
     .preset-grid-unit {
       max-width: 120px;
       overflow: hidden;
@@ -2185,13 +2689,13 @@
       background: var(--color-hover-bg);
     }
     .preset-btn.primary {
-      border-color: var(--color-kvot-bright);
-      background: var(--color-kvot-bright);
-      color: var(--color-kvot-background);
+      border-color: transparent;
+      background: var(--accent-fill);
+      color: #fff;
       font-weight: 600;
     }
     .preset-btn.primary:hover:not(:disabled) {
-      background: #f5c690;
+      background: var(--accent-fill-hover);
     }
     .preset-btn:disabled {
       opacity: 0.45;
@@ -2316,6 +2820,18 @@
       background: #c0392b;
       color: #fff;
     }
+    /* (high enough for a finger) */
+    @media (hover: none) and (pointer: coarse) {
+      .preset-btn {
+        min-height: 36px;
+        font-size: 13px;
+      }
+      .preset-act {
+        min-height: 32px;
+        padding: 3px 10px;
+        font-size: 12px;
+      }
+    }
     /* A preset's form, under its row */
     .preset-edit {
       margin: 2px 4px 8px 27px;
@@ -2392,6 +2908,35 @@
       font-size: 12px;
       color: var(--color-text-secondary);
     }
+    /* On a phone the fields take two lines: an axis's scale and prefix over its
+       limits, and a line's name under its value */
+    @media (max-width: 480px) {
+      .preset-grid {
+        grid-template-columns: 14px auto minmax(0, 1fr) auto minmax(0, 1fr) minmax(0, max-content);
+      }
+      .preset-grid > span:not(.preset-grid-axis, .preset-grid-unit) {
+        display: none;
+      }
+      .preset-grid-label {
+        display: block;
+      }
+      .preset-grid-label[for$="Min"] {
+        grid-column: 2;
+      }
+      .preset-grid-unit {
+        max-width: 64px;
+      }
+      .preset-section-head {
+        flex-wrap: wrap;
+        gap: 2px 10px;
+      }
+      .ref-row {
+        grid-template-columns: 16px minmax(0, 1fr) minmax(0, 1fr) auto;
+      }
+      .ref-row .ref-name {
+        grid-area: 2 / 2 / auto / 4;
+      }
+    }
     /* A line this chart has no axis for */
     .ref-row.is-elsewhere {
       opacity: 0.6;
@@ -2406,12 +2951,6 @@
       padding: 10px 14px;
       border-top: 1px solid var(--color-panel-border);
     }
-    /* The gear, while its window is open */
-    .preset-bar .preset-icon-btn.active,
-    .preset-bar .python-btn[aria-pressed="true"] {
-      box-shadow: inset 0 0 0 2px var(--color-kvot-accent);
-    }
-
     /* ==========================================================================
        10. DATASET INFO PANEL
        ========================================================================== */
@@ -2419,97 +2958,84 @@
       flex: 1;
     }
 
-    /* Welcome / introduction panel */
-    .welcome-panel {
-      padding: 4px 0;
-      line-height: 1.6;
+    /* Nothing is selected: what a selection gives, and the files (rb-start.js) */
+    .rb-nothing {
+      max-width: 780px;
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--color-text-secondary);
     }
-    .welcome-panel h2 {
-      display: flex;
-      align-items: center;
-      gap: 9px;
-      margin: 0 0 8px;
-      font-size: 20px;
-      font-weight: 700;
-      /*
-        The strongest text colour, not the brand green: that green on the dark
-        theme's brown was very nearly invisible, and the sub-headings below are
-        already the accent, so the title needs to outrank them rather than
-        compete. The colour in this line comes from the folder beside it.
-      */
+    .rb-nothing p,
+    .rb-nothing-ways {
+      margin: 0;
+    }
+    .rb-nothing-ways > div {
+      display: grid;
+      grid-template-columns: 6em minmax(0, 1fr);
+      gap: 2px 14px;
+      padding: 4px 0;
+    }
+    .rb-nothing-ways dt {
+      font-weight: 600;
       color: var(--color-text-primary);
     }
-    .welcome-panel > p {
-      margin: 0 0 18px;
-      color: var(--color-text-secondary);
-      font-size: 13px;
-    }
-    .welcome-section {
-      margin-bottom: 16px;
-      padding: 12px 14px;
-      background: var(--color-hover-bg);
-      border-radius: 6px;
-      border: 1px solid var(--color-panel-border);
-    }
-    .welcome-section h4 {
-      margin: 0 0 8px;
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--color-kvot-accent);
-    }
-    .welcome-section ol,
-    .welcome-section ul {
+    .rb-nothing-ways dd {
       margin: 0;
-      padding-left: 20px;
     }
-    .welcome-section li {
-      margin-bottom: 5px;
-      font-size: 12.5px;
-      color: var(--color-text-secondary);
+    .rb-nothing h4 {
+      margin: 24px 0 6px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--color-text-primary);
     }
-    .welcome-section li:last-child {
-      margin-bottom: 0;
+    .rb-nothing-files {
+      margin: 0;
+      padding: 0;
+      list-style: none;
     }
-    .welcome-section code {
-      background: var(--color-panel-border);
-      padding: 1px 5px;
-      border-radius: 3px;
-      font-size: 11.5px;
-      font-family: var(--font-mono);
+    .rb-nothing-files li {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0 14px;
+      padding: 8px 0;
+      border-top: 1px solid var(--color-panel-border);
     }
-    .welcome-section kbd {
-      display: inline-block;
-      padding: 1px 6px;
-      font-size: 11px;
-      font-family: var(--font-mono);
-      background: var(--color-panel-bg);
-      border: 1px solid var(--color-panel-border);
-      border-radius: 3px;
-      box-shadow: 0 1px 0 var(--color-panel-border);
+    .rb-nothing-files .rb-contents-go {
+      font-weight: 500;
+      overflow-wrap: anywhere;
     }
-    
+    .rb-nothing-facts {
+      font-size: 12px;
+      color: var(--color-text-muted);
+    }
+    .rb-nothing-title {
+      flex: 1 0 100%;
+      overflow-wrap: anywhere;
+    }
+
     .info-section { 
       margin-bottom: 16px; 
     }
     
-    .info-label { 
-      font-weight: 600; 
-      margin-bottom: 6px; 
-      color: var(--color-kvot-primary); 
+    .info-label {
+      margin-bottom: 6px;
       font-size: 13px;
+      font-weight: 600;
+      color: var(--color-text-primary);
     }
     
-    .info-content { 
-      background: var(--color-hover-bg); 
-      padding: 10px; 
-      border-radius: 4px; 
-      font-family: var(--font-mono); 
-      font-size: 12px; 
-      max-height: 300px; 
-      overflow-y: auto; 
+    .info-content {
+      max-height: 300px;
+      padding: 8px 10px;
+      overflow-y: auto;
+      border: 1px solid var(--color-panel-border);
+      border-radius: 6px;
+      background: var(--bg-primary);
+      font-family: var(--font-mono);
+      font-size: 12px;
       word-break: break-all;
       color: var(--color-text-secondary);
-      border: 1px solid var(--color-panel-border);
     }
     
     /* What a node is, in one line: type, data type and shape (rb-info.js infoFacts) */
@@ -2547,61 +3073,99 @@
       line-height: 1.45;
     }
 
-    .file-data-section {
-      margin-bottom: 12px;
-      padding: 12px;
-      background: var(--color-hover-bg);
-      border-radius: 6px;
-      border: 1px solid var(--color-panel-border);
-      border-left: 3px solid var(--color-kvot-accent);
+    /* What the panel says of one file, or of one of several selected: a line
+       between two of them, and no box around what is boxes itself */
+    .file-data-section + .file-data-section {
+      margin-top: 22px;
+      padding-top: 16px;
+      border-top: 1px solid var(--color-panel-border);
     }
-    
     .file-data-section h4 {
-      margin: 0 0 8px 0;
-      color: var(--color-kvot-background);
+      margin: 0 0 10px;
       font-size: 13px;
       font-weight: 600;
+      color: var(--color-text-primary);
+      overflow-wrap: anywhere;
     }
 
+    /* The tip on selecting several, until it is put away; not beside the
+       words on what a selection gives, which say it too */
     .multi-select-hint {
-      background: var(--color-kvot-bright);
-      color: var(--color-kvot-background);
-      padding: 8px 12px;
-      border-radius: 4px;
-      font-size: 12px;
-      margin-bottom: 12px;
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 9px;
+      margin-bottom: 14px;
+      padding: 6px 6px 6px 12px;
+      border: 1px solid var(--color-panel-border);
+      border-radius: 6px;
+      background: var(--bg-primary);
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--color-text-secondary);
     }
-    .multi-select-hint .hint-close {
-      margin-left: auto;
-      width: 16px;
-      height: 16px;
-      border-radius: 3px;
-      display: flex;
+    .multi-select-hint > .rb-ico {
+      font-size: 15px;
+      color: var(--accent-line);
+    }
+    .multi-select-hint strong {
+      font-weight: 600;
+      color: var(--color-text-primary);
+    }
+    .multi-select-hint:has(~ #info > .rb-nothing) {
+      display: none;
+    }
+    /* (nor where there are no keys to hold) */
+    @media (hover: none) {
+      .multi-select-hint,
+      .show-hint-button {
+        display: none;
+      }
+    }
+    .hint-close,
+    .show-hint-button {
+      display: inline-flex;
       align-items: center;
       justify-content: center;
-      transition: background 0.2s;
-      font-size: 14px;
-      line-height: 1;
+      flex: none;
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border: 0;
+      border-radius: 5px;
+      background: none;
+      color: var(--color-text-muted);
+      font: 16px/1 var(--font-sans);
       cursor: pointer;
     }
-    .multi-select-hint .hint-close:hover {
-      background: rgba(0, 0, 0, 0.2);
-    }
-    [data-theme="dark"] .multi-select-hint .hint-close:hover {
-      background: rgba(19, 23, 28, 0.15);
+    .hint-close {
+      margin-left: auto;
     }
     .show-hint-button {
-      cursor: pointer;
-      font-size: 14px;
+      margin-left: 4px;
       vertical-align: middle;
-      opacity: 0.6;
-      transition: opacity 0.15s;
+      font-size: 14px;
     }
+    .hint-close:hover,
     .show-hint-button:hover {
-      opacity: 1;
+      background: var(--color-hover-bg);
+      color: var(--color-text-primary);
+    }
+    .hint-close:focus-visible,
+    .show-hint-button:focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: -1px;
+    }
+    /* A key, in what the page says */
+    kbd {
+      display: inline-block;
+      padding: 0 5px;
+      border: 1px solid var(--color-panel-border);
+      border-radius: 4px;
+      background: var(--color-panel-bg);
+      box-shadow: 0 1px 0 var(--color-panel-border);
+      font: 0.88em/1.5 var(--font-mono);
+      color: var(--color-text-primary);
+      white-space: nowrap;
     }
 
     /* ==========================================================================
@@ -2796,7 +3360,28 @@
       -webkit-mask-image: var(--ico-table);
       mask-image: var(--ico-table);
     }
+    .rb-ico-tip {
+      -webkit-mask-image: var(--ico-tip);
+      mask-image: var(--ico-tip);
+    }
+    /* The signs at File Structure's right, as they are drawn there (rb.html), in what the help says of them */
+    .rb-ico-separated {
+      -webkit-mask-image: var(--ico-separated);
+      mask-image: var(--ico-separated);
+    }
+    .rb-ico-intersect {
+      -webkit-mask-image: var(--ico-intersect);
+      mask-image: var(--ico-intersect);
+    }
+    .rb-ico-union {
+      -webkit-mask-image: var(--ico-union);
+      mask-image: var(--ico-union);
+    }
     :root {
+      --ico-separated: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round'%3E%3Ccircle cx='6' cy='6' r='3.5'/%3E%3Cpath d='M4 10 8 2'/%3E%3C/svg%3E");
+      --ico-intersect: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round'%3E%3Cpath d='M2.5 10V5.5a3.5 3.5 0 0 1 7 0V10'/%3E%3C/svg%3E");
+      --ico-union: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round'%3E%3Cpath d='M2.5 2v4.5a3.5 3.5 0 0 0 7 0V2'/%3E%3C/svg%3E");
+      --ico-tip: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9.2 17.5h5.6'/%3E%3Cpath d='M10 20.5h4'/%3E%3Cpath d='M9.2 14.6A6 6 0 1 1 14.8 14.6c-.5.3-.8.8-.8 1.4h-4c0-.6-.3-1.1-.8-1.4z'/%3E%3C/svg%3E");
       --ico-table: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='4' width='18' height='16' rx='2'/%3E%3Cpath d='M3 10h18'/%3E%3Cpath d='M9 10v10'/%3E%3C/svg%3E");
       --ico-copy: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='9' width='11' height='11' rx='2'/%3E%3Cpath d='M5 15V6a2 2 0 0 1 2-2h9'/%3E%3C/svg%3E");
       --ico-cloud: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='7.5' cy='14.5' r='4.5'/%3E%3Ccircle cx='12.5' cy='11' r='6'/%3E%3Ccircle cx='17.5' cy='14.5' r='4.5'/%3E%3Crect x='7.5' y='14' width='10' height='5'/%3E%3C/svg%3E");
@@ -2884,23 +3469,6 @@
        --color-kvot-background (#13171c) as text colour are nearly invisible
        on dark surfaces. Override them with high-contrast alternatives.
        ========================================================================== */
-    [data-theme="dark"] .panel h3,
-    [data-theme="dark"] .url-dialog h3 {
-      color: var(--color-kvot-bright);
-    }
-
-    [data-theme="dark"] .tree-item.group {
-      color: #8aad6a;                  /* light olive green */
-    }
-
-    [data-theme="dark"] .tree-item.group:hover {
-      color: #c5d8b4;                  /* pale green */
-    }
-
-    [data-theme="dark"] .tree-item.group.expanded {
-      color: #c5d8b4;
-    }
-
     [data-theme="dark"] .link-badge {
       color: var(--color-kvot-bright);
     }
@@ -2917,14 +3485,6 @@
       border-left-color: #8aad6a;
     }
 
-    [data-theme="dark"] .info-label {
-      color: var(--color-kvot-bright);
-    }
-
-    [data-theme="dark"] .file-data-section h4 {
-      color: var(--color-kvot-bright);
-    }
-
     [data-theme="dark"] #dropOverlay .message {
       color: var(--color-kvot-bright);
     }
@@ -2933,28 +3493,7 @@
       background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23e8ddd0' d='M6 9L1 4h10z'/%3E%3C/svg%3E");
     }
 
-    [data-theme="dark"] .chart-controls button {
-      color: var(--color-kvot-background);
-    }
-
-    [data-theme="dark"] .chart-controls button.secondary {
-      background: var(--color-text-muted);
-      color: var(--text-primary);
-    }
-
-    [data-theme="dark"] .chart-controls button.secondary:hover {
-      background: var(--color-text-secondary);
-    }
-
-    [data-theme="dark"] .multi-select-hint {
-      color: var(--color-kvot-background);
-    }
-
     [data-theme="dark"] #treeSearch:focus {
-      box-shadow: 0 0 0 3px rgba(243, 184, 123, 0.15);
-    }
-
-    [data-theme="dark"] .chart-controls select:focus {
       box-shadow: 0 0 0 3px rgba(243, 184, 123, 0.15);
     }
 
@@ -2970,40 +3509,41 @@
     /* Root node in tree */
     .tree-item.root-node {
       font-weight: 600;
-      color: var(--color-kvot-primary);
       margin-bottom: 8px;
     }
 
-    [data-theme="dark"] .tree-item.root-node {
-      color: #8aad6a;
+    /* Attributes table, and what a group holds */
+    .info-content:has(> .attrs-table) {
+      padding: 0;
+      overflow-x: auto;
     }
-
-    [data-theme="dark"] .tree-item.root-node:hover,
-    [data-theme="dark"] .tree-item.root-node.expanded {
-      color: #c5d8b4;
-    }
-
-    /* Attributes table */
     .attrs-table {
       width: 100%;
       border-collapse: separate;
-      border-spacing: 12px 0;
+      border-spacing: 0;
       font-family: var(--font-mono);
-      font-size: 11px;
+      font-size: 12px;
       color: var(--color-text-primary);
     }
 
-    .attrs-header {
+    .attrs-table :is(th, td) {
+      padding: 5px 12px;
+      text-align: left;
+      vertical-align: baseline;
       border-bottom: 1px solid var(--color-panel-border);
-      background: var(--color-hover-bg);
+    }
+    .attrs-table tr:last-child > td {
+      border-bottom: 0;
     }
 
     .attrs-header th {
-      text-align: left;
-      padding: 6px 0;
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      background: var(--color-hover-bg);
+      font-family: var(--font-sans);
       font-weight: 600;
-      color: var(--color-text-primary);
-      border-bottom: 1px solid var(--color-panel-border);
+      color: var(--color-text-secondary);
     }
 
     .attrs-header th:first-child {
@@ -3011,18 +3551,15 @@
       white-space: nowrap;
     }
 
-    .attrs-row {
-      border-bottom: 1px solid var(--color-panel-border);
-    }
-
     .attrs-row td {
-      padding: 6px 0;
       word-break: break-word;
-      border-bottom: 1px solid var(--color-panel-border);
     }
 
     .attrs-row td:first-child {
       white-space: nowrap;
+    }
+    .attrs-row strong {
+      font-weight: 500;
     }
 
     .attrs-value {
@@ -3057,46 +3594,9 @@
       overflow-y: auto;
     }
 
-    /* Info panel action buttons (Download CSV / Download Excel) */
-    .info-btn-csv {
-      padding: 4px 8px;
-      background: var(--color-kvot-background);
-      color: var(--color-kvot-bright);
-      border: none;
-      border-radius: 3px;
-      cursor: pointer;
-      font-size: 11px;
-      font-weight: 500;
-      transition: background 0.2s;
-    }
-    .info-btn-csv:hover { background: var(--color-kvot-primary); }
-
-    .info-btn-excel {
-      padding: 6px 12px;
-      background: #217346;
-      color: white;
-      border: none;
-      border-radius: 4px;
-      cursor: pointer;
-      font-size: 12px;
-      font-weight: 500;
-      transition: background 0.2s;
-    }
-    .info-btn-excel:hover { background: #1e6b3f; }
-
-    .info-multi-header {
-      background: var(--color-kvot-bright);
-      padding: 12px;
-      border-radius: 6px;
-      margin-bottom: 16px;
-      font-weight: 600;
-      color: var(--color-kvot-background);
-    }
-
+    /* The workbook of what has no table of values to have the button at */
     .info-excel-footer {
       margin-top: 12px;
-      padding-top: 12px;
-      border-top: 1px solid var(--color-border);
     }
 
     /* A MATLAB figure drawn in the information panel (rb-fig.js). The
@@ -3169,21 +3669,50 @@
       font-size: 11px;
       color: var(--color-text-secondary);
     }
-    .rb-values-slice {
+    /* What is looked at of an array: its rows, its columns and the place in
+       each of its other dimensions (showViewFields, rb-scales.js); over the
+       chart and over the table */
+    .rb-view {
+      display: inline-flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px 14px;
+    }
+    .rb-values-view {
+      display: flex;
+      margin: 0 0 8px;
+      font-size: 12px;
+      color: var(--color-text-secondary);
+    }
+    .rb-view .rb-view-field {
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      font-size: 11.5px;
-      color: var(--color-text-secondary);
+      white-space: nowrap;
     }
-    .rb-values-slice input {
-      width: 68px;
+    .rb-values-view select,
+    .rb-values-view input {
       padding: 2px 4px;
       font: inherit;
       border: 1px solid var(--color-panel-border);
       border-radius: 3px;
       background: var(--color-panel-bg);
       color: var(--color-text-primary);
+    }
+    .rb-values-view select {
+      max-width: 220px;
+    }
+    .rb-view input[type="number"] {
+      width: 72px;
+    }
+    .rb-view input[type="range"] {
+      width: 110px;
+      margin: 0;
+      accent-color: var(--accent-line);
+    }
+    .rb-view-said {
+      color: var(--color-text-muted);
+      font-variant-numeric: tabular-nums;
     }
     .rb-values-summary {
       display: flex;
@@ -3208,9 +3737,12 @@
     .rb-values-box::-webkit-scrollbar-corner {
       background: transparent;
     }
-    .rb-values-box:focus-visible {
+    .rb-values-box:has(> table:focus-visible) {
       outline: 2px solid var(--accent-line);
       outline-offset: -1px;
+    }
+    .rb-values-box > table:focus {
+      outline: none;
     }
     .rb-values-table {
       border-collapse: separate;
@@ -3258,14 +3790,32 @@
       color: var(--color-text-secondary);
       border-right: 1px solid var(--color-panel-border);
     }
-    .rb-values-table td.rb-values-text {
+    .rb-values-table .rb-values-text {
       text-align: left;
     }
-    .rb-values-table td[data-row] {
+    /* A cell, a row by its number and a column by its name are chosen by a
+       press, and blocks of them by drawing over them (rb-cells.js): what the
+       mouse is drawn over is not marked as text besides */
+    .rb-values-table[role="grid"] {
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .rb-values-table td[data-row],
+    .rb-values-table tr[data-row] > :is(th, .rb-values-time),
+    .rb-values-table[role="grid"] thead th:not(.rb-values-time) {
       cursor: pointer;
     }
     .rb-values-table td[data-row]:hover {
       background: var(--color-hover-bg);
+    }
+    .rb-values-table tr[data-row] > th:hover,
+    .rb-values-table[role="grid"] thead th:not(.rb-values-time):hover {
+      color: var(--color-text-primary);
+      background: var(--color-selected-bg);
+    }
+    .rb-values-table td.within,
+    .rb-values-table td.within:hover {
+      background: var(--color-selected-bg);
     }
     .rb-values-table td.chosen,
     .rb-values-table td.chosen:hover {
@@ -3284,20 +3834,40 @@
       flex-wrap: wrap;
       gap: 4px 12px;
       margin-top: 6px;
-      font-family: var(--font-mono);
       font-size: 11.5px;
       color: var(--color-text-secondary);
     }
     .rb-values-chosen {
       flex: 1 1 220px;
       min-width: 0;
-      word-break: break-all;
+      overflow-wrap: anywhere;
     }
-    .rb-values-pager {
+    /* (a value stands as it does in the table; what to do there, as words do) */
+    .rb-values-chosen:not(.hint) {
+      font-family: var(--font-mono);
+    }
+    .rb-values-pager,
+    .rb-values-goto {
       display: inline-flex;
       align-items: center;
       gap: 4px;
       flex: none;
+    }
+    .rb-values-goto {
+      gap: 8px;
+    }
+    .rb-values-pager[hidden],
+    .rb-values-goto[hidden] {
+      display: none;
+    }
+    .rb-values-goto input {
+      width: 78px;
+      padding: 1px 4px;
+      font: inherit;
+      border: 1px solid var(--color-panel-border);
+      border-radius: 3px;
+      background: var(--color-panel-bg);
+      color: var(--color-text-primary);
     }
     .rb-values-step {
       width: 24px;
@@ -3322,6 +3892,87 @@
       margin-top: 4px;
       font-size: 11.5px;
       color: var(--color-text-muted);
+    }
+
+    /* The statistics, a fold under the table (rb-statistics.js), and the
+       attributes that say nothing of the values, one under theirs */
+    .rb-values-stats,
+    .rb-attrs-hidden {
+      margin-top: 8px;
+      font-size: 12px;
+    }
+    .rb-values-stats > summary,
+    .rb-attrs-hidden > summary {
+      width: fit-content;
+      padding: 2px 0;
+      color: var(--color-text-secondary);
+      cursor: pointer;
+    }
+    .rb-values-stats > summary {
+      font-weight: 600;
+      color: var(--color-text-primary);
+      font-size: 13px;
+    }
+    .rb-attrs-hidden[open] > summary {
+      margin-bottom: 4px;
+    }
+    .rb-stats-body {
+      margin-top: 4px;
+      overflow-x: auto;
+    }
+    .rb-stats-table {
+      border-collapse: collapse;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      color: var(--color-text-primary);
+    }
+    .rb-stats-table :is(th, td) {
+      padding: 3px 14px 3px 0;
+      text-align: right;
+      vertical-align: top;
+      border-bottom: 1px solid var(--color-panel-border);
+    }
+    .rb-stats-table tbody th {
+      font-family: var(--font-sans, inherit);
+      font-weight: 400;
+      text-align: left;
+      color: var(--color-text-secondary);
+      white-space: nowrap;
+    }
+    .rb-stats-table thead th {
+      max-width: 260px;
+      font-weight: 600;
+    }
+    .rb-stats-go {
+      padding: 0;
+      border: 0;
+      background: none;
+      font: inherit;
+      font-size: 11px;
+      text-align: right;
+      color: var(--color-text-muted);
+      text-decoration: underline;
+      text-decoration-color: var(--color-panel-border);
+      text-underline-offset: 2px;
+      cursor: pointer;
+    }
+    .rb-stats-go:hover {
+      color: var(--color-text-primary);
+      text-decoration-color: currentColor;
+    }
+    .rb-stats-foot {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 6px;
+    }
+    /* How the numbers are packed, after the facts */
+    .rb-packed {
+      margin: -8px 0 14px;
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--color-text-secondary);
     }
 
     /* A time chart's lines, under it (rb-lines.js): the table above with a
@@ -3434,17 +4085,15 @@
       padding: 0;
       border: 0;
       background: none;
-      color: var(--color-kvot-primary);
+      color: var(--accent-text);
       font: inherit;
       text-align: left;
-      text-decoration: underline dotted;
-      text-underline-offset: 2px;
       cursor: pointer;
     }
     .rb-contents-go:hover,
     .rb-path-up:hover {
-      color: var(--accent-text);
-      text-decoration-style: solid;
+      text-decoration: underline;
+      text-underline-offset: 2px;
     }
     .rb-contents-go:focus-visible,
     .rb-path-up:focus-visible,
@@ -3452,10 +4101,6 @@
     .rb-values-step:focus-visible {
       outline: 2px solid var(--accent-line);
       outline-offset: 1px;
-    }
-    [data-theme="dark"] .rb-contents-go,
-    [data-theme="dark"] .rb-path-up {
-      color: var(--color-kvot-bright);
     }
     .rb-contents-more {
       margin-top: 6px;
@@ -3554,12 +4199,21 @@
     .tree-search-count.none {
       color: var(--color-text-secondary);
     }
+    /* What a search of the attributes found, beside the name (rb-search-attributes.js) */
+    .tree-attr-hit {
+      margin-left: 8px;
+      font-size: 11.5px;
+      font-weight: 400;
+      color: var(--color-text-secondary);
+    }
 
     /* ==========================================================================
        21. HELP (rb-help.js)
 
        The ? at the bar's right end, and the panel it opens at the window's
-       right side, between the files bar and the site's footer, over the page.
+       right side, between the files bar and the site's footer, over the page:
+       a search, the list of its parts, the parts (#rbHelpText in rb.html),
+       and at the foot the version and a way to report a problem.
        ========================================================================== */
     .rb-bar-end > .rb-helpbtn {
       font-family: var(--font-sans);
@@ -3593,6 +4247,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 12px;
       flex: none;
       padding: 8px 10px 8px 16px;
       border-bottom: 1px solid var(--color-panel-border);
@@ -3603,7 +4258,25 @@
       font-weight: 600;
       color: var(--color-text-primary);
     }
+    .rb-help-search {
+      flex: 1 1 auto;
+      min-width: 0;
+      box-sizing: border-box;
+      height: 30px;
+      padding: 0 10px;
+      border: 1px solid var(--color-panel-border);
+      border-radius: 6px;
+      background: var(--bg-primary);
+      color: var(--color-text-primary);
+      font: 13px var(--font-sans);
+      outline: none;
+    }
+    .rb-help-search:focus {
+      border-color: var(--accent-line);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-line) 25%, transparent);
+    }
     .rb-help-close {
+      flex: none;
       width: 28px;
       height: 28px;
       padding: 0;
@@ -3620,7 +4293,8 @@
       color: var(--color-text-primary);
     }
     .rb-help-close:focus-visible,
-    .rb-help-body:focus-visible {
+    .rb-help-body:focus-visible,
+    .rb-help-parts button:focus-visible {
       outline: 2px solid var(--accent-line);
       outline-offset: -2px;
     }
@@ -3628,7 +4302,121 @@
       flex: 1;
       min-height: 0;
       overflow-y: auto;
-      padding: 12px 16px 16px;
+      padding: 12px 16px 24px;
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--color-text-secondary);
+    }
+    /* Its parts, each a way down to it */
+    .rb-help-parts {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin: 0 0 6px -8px;
+    }
+    .rb-help-parts button {
+      padding: 3px 8px;
+      border: 0;
+      border-radius: 5px;
+      background: none;
+      color: var(--accent-text);
+      font: 500 13px var(--font-sans);
+      text-align: left;
+      cursor: pointer;
+    }
+    .rb-help-parts button:hover {
+      background: var(--color-hover-bg);
+    }
+    .rb-help-none {
+      margin: 0 0 4px;
+      color: var(--color-text-muted);
+    }
+    :is(.rb-help-parts, .rb-help-none, .help-topic, .help-topic *)[hidden] {
+      display: none;
+    }
+    .help-topic {
+      padding: 14px 0 4px;
+      border-top: 1px solid var(--color-panel-border);
+    }
+    .help-topic h4 {
+      margin: 0 0 6px;
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--color-text-primary);
+    }
+    .help-topic h4:focus {
+      outline: none;
+    }
+    .help-topic p {
+      margin: 0 0 8px;
+    }
+    .help-topic :is(ol, ul) {
+      margin: 0 0 8px;
+      padding-left: 18px;
+    }
+    .help-topic li {
+      margin: 0 0 7px;
+      padding-left: 2px;
+    }
+    .help-topic li::marker {
+      color: var(--color-text-muted);
+    }
+    .help-topic strong {
+      font-weight: 600;
+      color: var(--color-text-primary);
+    }
+    .help-topic code {
+      padding: 1px 4px;
+      border-radius: 3px;
+      background: var(--color-hover-bg);
+      font-family: var(--font-mono);
+      font-size: 0.9em;
+      overflow-wrap: anywhere;
+    }
+    .help-keys {
+      width: 100%;
+      margin: 0 0 8px;
+      border-collapse: collapse;
+    }
+    .help-keys :is(th, td) {
+      padding: 5px 0;
+      text-align: left;
+      vertical-align: baseline;
+    }
+    .help-keys th {
+      padding-top: 10px;
+      font-weight: 600;
+      color: var(--color-text-primary);
+    }
+    .help-keys td {
+      border-top: 1px solid var(--color-panel-border);
+    }
+    .help-keys td:first-child {
+      width: 7.5em;
+      padding-right: 12px;
+      white-space: nowrap;
+    }
+    ::highlight(rb-help-found) {
+      background-color: var(--color-kvot-bright);
+      color: var(--on-bright);
+    }
+    .rb-help-foot {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex: none;
+      padding: 8px 16px;
+      border-top: 1px solid var(--color-panel-border);
+      font-size: 12px;
+      color: var(--color-text-muted);
+    }
+    .rb-help-foot > span {
+      margin-left: auto;
+    }
+    .rb-help-foot > a {
+      color: inherit;
+      text-decoration: underline;
+      text-underline-offset: 2px;
     }
 
     /* ==========================================================================
@@ -3736,14 +4524,13 @@
       padding: 0;
       border: 0;
       background: none;
-      color: var(--color-kvot-primary);
+      color: var(--accent-text);
       font: inherit;
-      text-decoration: underline dotted;
       text-underline-offset: 2px;
       cursor: pointer;
     }
-    [data-theme="dark"] .rb-compare-whole {
-      color: var(--color-kvot-bright);
+    .rb-compare-whole:hover {
+      text-decoration: underline;
     }
     .rb-compare-status {
       display: flex;
@@ -4042,13 +4829,6 @@
         height: 4px;
         background: var(--color-panel-border);
       }
-      /* (16px: under that, Safari on a phone zooms the page in at a tap on a field) */
-      #treeSearch,
-      .rb-values-slice input,
-      .rb-compare select,
-      .rb-compare input {
-        font-size: 16px;
-      }
       .container > .rb-compare {
         width: 100vw;
         padding: 0;
@@ -4058,5 +4838,257 @@
       .rb-help {
         width: 100vw;
         border-left: 0;
+      }
+    }
+    /* Safari on a phone zooms the page in at a tap on a field whose letters are
+       under 16px, and leaves it so: every field, those to come too */
+    @media (max-width: 720px), (hover: none) and (pointer: coarse) {
+      :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, textarea) {
+        font-size: 16px !important;
+      }
+    }
+
+    /* ==========================================================================
+       24. ON PAPER (rb-paper.js)
+
+       For as long as printing takes the page has the class rb-paper: what is
+       said of what is selected, or the help, as wide as the sheet, without
+       what is only there to be pressed. They hold whatever the width of the
+       window is, since a sheet counts as a narrow one. A box 692px wide is a
+       little more than an A4 or a Letter has with these margins in some
+       browsers, which then print it that much smaller; a sheet that lies down
+       has more, and the chart and the text take it.
+       ========================================================================== */
+    @page {
+      margin: 13mm 12mm;
+    }
+    .rb-paper {
+      --color-panel-bg: #ffffff;
+      --bg-primary: #ffffff;
+      --bg-surface: #ffffff;
+    }
+    /* (Safari prints at once, and a colour as it was on its way from the dark theme's) */
+    :is(.rb-paper, .rb-still),
+    :is(.rb-paper, .rb-still) :is(*, *::before, *::after) {
+      transition: none !important;
+      animation: none !important;
+    }
+    .rb-paper body {
+      display: block;
+      min-width: 692px;
+      height: auto;
+      padding: 0 1px !important;
+      overflow: visible;
+      background: #ffffff;
+      print-color-adjust: exact;
+      -webkit-print-color-adjust: exact;
+    }
+    /* (Plotly measures its words in a box of its own beside the page; and what is hidden stays so,
+       whatever is said of its kind below: a comparison that has been closed) */
+    .rb-paper body > :not(.container, #rbHelpPanel, #js-plotly-tester),
+    .rb-paper [hidden],
+    .rb-paper.rb-paper-help .container,
+    .rb-paper:not(.rb-paper-help) #rbHelpPanel,
+    .rb-paper .container > :not(.panel:has(.right-panel-content), .rb-compare),
+    .rb-paper :is(.chart-acts, .chart-controls, .chart-resize-handle, .plotly-loading, .modebar-container, .hoverlayer, .multi-select-hint, .show-hint-button),
+    .rb-paper .panel :is(.rb-btn, .info-btn-csv, .info-btn-excel, .info-excel-footer, .rb-path-copy, .rb-attrs-more, .rb-contents-more, .rb-save-mended, .rb-values-tools, .rb-values-foot, details:not([open])),
+    .rb-paper .rb-values-box:has(+ .rb-values-paper),
+    .rb-paper .rb-values-paper ~ .rb-values-note,
+    .rb-paper :is(.rb-screen-only, .rb-values-view, .rb-nothing > h3, .rb-nothing-ways),
+    .rb-paper .rb-compare :is(.rb-help-close, .rb-compare-file, .rb-compare-swap, .rb-compare-whole, .rb-compare-tools, .rb-compare-more, .rb-compare-tab:not([aria-selected="true"])) {
+      display: none !important;
+    }
+    /* (and what can be pressed but is read as well: a name, a group in the path) */
+    .rb-paper .panel :is(.rb-contents-go, .rb-path-up, .rb-stats-go, .rb-lines-sort) {
+      color: inherit;
+      text-decoration: none;
+    }
+    .rb-paper .container {
+      display: block;
+      padding: 0;
+      overflow: visible;
+    }
+    .rb-paper .container > .panel {
+      position: static;
+      display: block;
+      width: auto;
+      padding: 0;
+      overflow: visible;
+      border: 0;
+      border-radius: 0;
+      box-shadow: none;
+    }
+    /* The comparison: a sheet of its own, its two files by their names and the list that is open */
+    .rb-paper .container > .rb-compare {
+      break-before: page;
+    }
+    .rb-paper .rb-compare :is(.rb-help-head, .rb-compare-setup, .rb-paper-compared, .rb-compare-status, .rb-compare-tabs, .rb-compare-box, .rb-compare-foot) {
+      display: block;
+      max-height: none;
+      margin: 0 0 6px;
+      padding: 0;
+      border: 0;
+      overflow: visible;
+    }
+    .rb-paper .rb-compare .rb-compare-tab {
+      padding: 0;
+      border: 0;
+      background: none;
+      font-weight: 600;
+    }
+    .rb-paper-compared p {
+      margin: 0 0 3px;
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+    .rb-paper-compared .rb-paper-files {
+      font-weight: 600;
+    }
+    .rb-paper .right-panel-content {
+      display: block;
+      margin: 0;
+      padding: 0;
+      overflow: visible;
+    }
+    .rb-paper-head {
+      margin: 0 0 10px;
+      font-size: 11px;
+      color: var(--color-text-muted);
+    }
+    .rb-paper .panel h3 {
+      break-after: avoid;
+    }
+
+    /* The chart: drawn at one size, and as wide as the sheet */
+    .rb-paper #plotlyChart {
+      height: auto !important;
+      min-height: 0 !important;
+      max-height: none;
+      aspect-ratio: var(--paper-shape, 780 / 470);
+      break-inside: avoid;
+    }
+    .rb-paper #plotlyChart :is(.plot-container, .svg-container) {
+      width: 100% !important;
+      height: 100% !important;
+    }
+    .rb-paper #plotlyChart :is(.main-svg, .gl-container, .gl-container canvas) {
+      width: 100% !important;
+      height: 100% !important;
+    }
+
+    /* What is said of it: every line of it, not what a box had in view, and the lines closer than on the screen */
+    .rb-paper .info-section {
+      margin-bottom: 10px;
+    }
+    .rb-paper .info-label {
+      margin-bottom: 3px;
+      break-after: avoid;
+    }
+    .rb-paper .info-content {
+      max-height: none;
+      padding: 0;
+      overflow: visible;
+      border: 0;
+      background: none;
+      font-size: 11px;
+      word-break: normal;
+      overflow-wrap: anywhere;
+    }
+    .rb-paper table {
+      border-top: 1px solid var(--color-panel-border);
+    }
+    .rb-paper table :is(thead, tr) {
+      break-inside: avoid;
+    }
+    .rb-paper table :is(th, td) {
+      position: static !important;
+      height: auto;
+      padding: 2px 10px 2px 6px;
+      line-height: 1.4;
+    }
+    .rb-paper :is(.rb-lines-table, .rb-stats-table, .rb-compare-table, .attrs-table) {
+      font-size: calc(11px * var(--paper-fit, 1));
+    }
+    .rb-paper :is(.rb-lines-table, .rb-stats-table, .rb-compare-table, .attrs-table) :is(th, td) {
+      font-size: 1em;
+    }
+    .rb-paper-view {
+      margin: 0 0 4px;
+      font-size: 11.5px;
+      color: var(--color-text-secondary);
+    }
+    .rb-paper .rb-nothing h4 {
+      margin-top: 0;
+    }
+    .rb-paper .rb-values-paper .rb-values-table {
+      font-size: 10.5px;
+    }
+    .rb-paper .rb-values-paper :is(th, td) {
+      padding: 1px 9px;
+    }
+    /* (where a row goes to the next sheet Safari leaves the ground of its number on this one) */
+    .rb-paper .rb-values-paper tbody th {
+      background: none;
+    }
+    .rb-paper .rb-values-paper td.rb-values-text {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .rb-paper a {
+      color: inherit;
+    }
+
+    /* The help, all of it */
+    .rb-paper .rb-help {
+      position: static;
+      display: block;
+      width: auto;
+      height: auto;
+      border: 0;
+      box-shadow: none;
+      background: none;
+    }
+    .rb-paper .rb-help :is(.rb-help-head, .rb-help-parts, .rb-help-foot, .rb-help-none) {
+      display: none;
+    }
+    .rb-paper .rb-help-body {
+      height: auto;
+      padding: 0;
+      overflow: visible;
+    }
+    .rb-paper .help-topic :is(li, tr, h4) {
+      break-inside: avoid;
+    }
+    /* (Safari prints a mask as the box it is cut from: the signs are pictures there, black) */
+    .rb-paper .help-topic .rb-ico {
+      -webkit-mask: none;
+      mask: none;
+      background: center / contain no-repeat;
+    }
+    .rb-paper .help-topic .rb-ico-separated {
+      background-image: var(--ico-separated);
+    }
+    .rb-paper .help-topic .rb-ico-intersect {
+      background-image: var(--ico-intersect);
+    }
+    .rb-paper .help-topic .rb-ico-union {
+      background-image: var(--ico-union);
+    }
+    /* A heading stands with what is under it: it holds a place there that is not cut (Safari does not know break-after: avoid) */
+    .rb-paper :is(.help-topic, .file-data-section) h4 {
+      break-inside: avoid;
+    }
+    .rb-paper :is(.help-topic, .file-data-section) h4::after {
+      content: '';
+      display: block;
+      height: 60px;
+      margin-bottom: -60px;
+    }
+    /* An iPhone counts its sheets for a narrower paper */
+    @media print {
+      @supports (-webkit-touch-callout: none) {
+        .rb-paper body {
+          min-width: 620px;
+        }
       }
     }

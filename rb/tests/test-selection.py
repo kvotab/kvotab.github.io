@@ -194,7 +194,7 @@ async def ranges(bws):
         check('and up from it, in the tree\'s order', await ev('__names()'), ALL[:2])
         await on.click(at('Cl-36'), mods=SHIFT)
         check('to the row it begins at: that one alone, with all that one dataset shows',
-              await ev("[selectionNow().mode, __names(), document.querySelectorAll('.info-multi-header').length]"), ['single', ['Cl-36'], 0])
+              await ev("[selectionNow().mode, __names(), document.getElementById('datasetInfoHeading').firstChild.nodeValue.trim()]"), ['single', ['Cl-36'], 'Dataset Information'])
 
         await on.click(at('U-238'), mods=CTRL)
         await on.click(at('Se-79'), mods=SHIFT)

@@ -153,7 +153,7 @@ function applySelection(payload) {
     // A dataset's row or a link's, or whichever row has the path
     const markItem = (item) => mark(item, ':not(.group)', 'selected') || mark(item, '', 'selected');
     const show = (what, draw) => {
-      try { draw(); } catch (e) { kvotWarn(`selection:changed handler ${what} failed`, e); }
+      try { draw(); } catch (e) { selectionFailed(what, e); }
     };
 
     // The marks of the selection before
@@ -161,7 +161,7 @@ function applySelection(payload) {
 
     if (mode === 'none' || (mode === 'multi' && items.length === 0)) {
       // Nothing selected, or the last of several deselected
-      resetInfoPanel();
+      showNothingSelected();
       hideChart();
       selectedDatasetPath = null;
       selectedIsRadionuclidesGroup = false;
@@ -182,8 +182,13 @@ function applySelection(payload) {
       show('showMultipleDatasetAttributes', () => showMultipleDatasetAttributes(items));
     }
   } catch (e) {
-    console.error('EventBus selection:changed handler error', e);
+    selectionFailed('applySelection', e);
   }
+}
+
+/** What is selected is not shown, or not all of it: its reader would take what stands there for it otherwise. */
+function selectionFailed(what, error) {
+  reportFailure(what, error, { told: `What is selected could not be shown. ${whyFailed(error)}` });
 }
 
 // Theme-change handler (subscribed to EventBus by MutationObserver)
@@ -219,17 +224,6 @@ EventBus.on('theme:changed', ({ isDark }) => {
   }
 });
 
-// Toolbar actions (decoupled via EventBus)
-EventBus.on('toolbar:copy-chart', () => {
-  try { copyChartToClipboard(); } catch (e) { kvotWarn('toolbar:copy-chart handler failed', e); }
-});
-EventBus.on('toolbar:download-csv', () => {
-  try { downloadChartData(); } catch (e) { kvotWarn('toolbar:download-csv handler failed', e); }
-});
-EventBus.on('toolbar:download-excel', () => {
-  try { downloadChartDataAsExcel(); } catch (e) { kvotWarn('toolbar:download-excel handler failed', e); }
-});
-
 // Background search-aware expansion (runs when `filterTree` emits `search:changed`)
 EventBus.on('search:changed', ({ term }) => {
   if (!term || !term.trim()) return;
@@ -262,14 +256,17 @@ EventBus.on('search:changed', ({ term }) => {
       // (SEARCH_LOAD_LIMIT, rb-search.js) is spent on items the filter shows.
       const enabled = getEnabledFiles();
       const nameRegex = wildcardToRegex(term);
-      const pathRegex = term.includes('/') || /[.\s*]/.test(term)
+      // (of one that looks in the attributes the files' answers are what the filter goes by)
+      const inAttributes = attributeTerm(term) !== null;
+      const pathRegex = !inAttributes && (term.includes('/') || /[.\s*]/.test(term))
         ? wildcardToRegex(normalizePathSearchTerm(term)) : null;
+      const wanted = () => !state.again && currentSearchTerm === term;
       const find = async (paths) => {
         const found = [];
         for (const fk of enabled) {
           const file = loadedFiles[fk];
           if (!file) continue;
-          const inFile = await asyncFindMatchingPaths(file, nameRegex, SEARCH_LOAD_LIMIT, paths);
+          const inFile = await asyncFindMatchingPaths(file, nameRegex, SEARCH_LOAD_LIMIT, paths, wanted);
           if (inFile.length >= SEARCH_LOAD_LIMIT) capped = true;
           for (const p of inFile) found.push([fk, p]);
         }
@@ -278,10 +275,19 @@ EventBus.on('search:changed', ({ term }) => {
       // A name never holds a slash, so a term with one goes to the paths.
       let found = term.includes('/') ? [] : await find(null);
       if (!found.length && pathRegex) found = await find(pathRegex);
+      if (inAttributes) {
+        const having = await findInAttributes(enabled, term, wanted) || [];
+        for (const fk of enabled) {
+          const inFile = having.filter(([file]) => file === fk);
+          if (inFile.length > SEARCH_LOAD_LIMIT) capped = true;
+          found.push(...inFile.slice(0, SEARCH_LOAD_LIMIT));
+        }
+        if (having.length) expansions++;   // (the filter has them to show, loaded already or not)
+      }
 
       for (const [fk, p] of found) {
         // (the box has moved on, or the tree is another: no more of this one)
-        if (state.again || currentSearchTerm !== term) break;
+        if (!wanted()) break;
         if (hasTreeItemForPath(p, fk)) continue;
         const parentPath = p.substring(0, p.lastIndexOf('/')) || '/';
         await expandAndLoadPath(fk, parentPath);
@@ -323,13 +329,6 @@ EventBus.on('search:changed', ({ term }) => {
     else refreshSearchCount();
   })();
 });
-
-// Pre-warm tree worker shortly after startup so first intersect is fast.
-// Non-blocking: worker/h5wasm init happens in background and reduces
-// likelihood of the quick-fallback being triggered on first use.
-setTimeout(() => {
-  try { ensureTreeWorker(); computeIntersectedPathsViaWorker([]).catch(() => {}); } catch (e) { ignoreFailure('prewarmTreeWorker', e); }
-}, 1200);
 
 /* ==========================================================================
    THE TICKER
@@ -379,7 +378,7 @@ function setTicker(text, percent, spin = true) {
  */
 function showFileLoadTicker(current = 0, total = 0, text = '') {
   const counted = typeof current === 'number' && typeof total === 'number' && total > 1;
-  setTicker(counted ? `${current}/${total}${text ? ' — ' + text : ' Loading files…'}` : (text || 'Loading...'),
+  setTicker(counted ? `${current}/${total}${text ? ' — ' + text : ' Loading files…'}` : (text || 'Loading…'),
             counted && current >= 0 ? Math.min(100, Math.floor((current / total) * 100)) : null);
 }
 
@@ -711,7 +710,7 @@ function openUrlDialog() {
  * that needs a word about tokens rather than being taken at face value.
  */
 function explainUrlFailure(err, plan) {
-  const message = err && err.message ? err.message : String(err);
+  const message = whyFailed(err);
   if (!plan) return message;
   if (!plan.authenticated && /\b404\b/.test(message)) {
     return `${message} If that repository is private, open “Private GitHub repository” `
@@ -789,13 +788,13 @@ async function loadFromUrl() {
                             : `${fileName} — ${kvotFormatBytes(read)}`)
     });
 
-    await showOpenedFiles('loadFromUrl');
+    await showOpenedFiles();
     closeUrlDialog();
     kvotTrace('[loadFromUrl] Loaded from', plan ? plan.url : url);
   } catch (err) {
     hideFileLoadTicker();
     console.error('[loadFromUrl] Error loading from URL', plan ? plan.url : url, err);
-    errorEl.textContent = `Failed to load: ${explainUrlFailure(err, plan)}`;
+    errorEl.textContent = `The file could not be opened. ${explainUrlFailure(err, plan)}`;
     errorEl.style.display = '';
     // A rejected or missing token is the one failure worth pointing at the
     // field that causes it.
@@ -853,12 +852,13 @@ async function openSampleDataDialog() {
       files are published at the moment. The site is served from a
       repository the files can be taken out of -- they were, so as not to
       publish them -- and a reader who opens this should not be shown "HTTP
-      404" as though the page were broken. Any other failure (a manifest that
-      is not JSON, a network that is down) is still reported, because those
-      are faults.
+      404" as though the page were broken. Nor is it a fault that there is no
+      network: the page works without one (rb-offline.js), and so does the
+      example, which is made here and listed already. Any other failure (a
+      manifest that is not JSON, a server in trouble) is reported.
     */
-    const resp = await fetch('./rb/data/files.json');
-    if (resp.status === 404) return;
+    const resp = await fetch('./rb/data/files.json').catch(() => null);
+    if (!resp || resp.status === 404) return;
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const files = await resp.json();
     if (!Array.isArray(files)) return;
@@ -980,7 +980,7 @@ async function loadSelectedSampleData() {
       const fileName = checked[i];
       updateFileLoadTicker(i, checked.length, fileName);
       if (made.includes(fileName)) {
-        await ingestHdf5Buffer(fileName, await exampleBytes(fileName), 'loadSelectedSampleData');
+        await openMadeFile(fileName, 'loadSelectedSampleData');
         continue;
       }
 
@@ -991,11 +991,11 @@ async function loadSelectedSampleData() {
       await ingestFileBuffer(fileName, buffer, 'loadSelectedSampleData');
     }
 
-    await showOpenedFiles('loadSelectedSampleData', checked.length);
+    await showOpenedFiles(checked.length);
     closeSampleDataDialog();
   } catch (err) {
     hideFileLoadTicker();
-    errorEl.textContent = 'Failed to load: ' + err.message;
+    errorEl.textContent = `The file could not be opened. ${whyFailed(err)}`;
     errorEl.style.display = '';
   } finally {
     // Only back on if there is still something listed to load.
@@ -1064,11 +1064,8 @@ document.getElementById('treeSearch').addEventListener('input', (e) => {
  * @listens click
  */
 document.getElementById('clearSearch').addEventListener('click', () => {
-  const searchInput = document.getElementById('treeSearch');
-  searchInput.value = '';
-  document.getElementById('clearSearch').classList.remove('visible');
-  filterTree('');
-  searchInput.focus();
+  emptySearch();
+  document.getElementById('treeSearch').focus();
 });
 
 /**

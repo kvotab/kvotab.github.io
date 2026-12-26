@@ -8,46 +8,22 @@
 
 'use strict';   // see the script manifest in rb.html for why
 
-const H5WASM_FAILED = 'The HDF5 library (h5wasm) could not be loaded: check the connection and reload the page.';
-
 /**
- * The end of h5wasm's script: it has run, or it could not be fetched.
- *
- * rb.html defers the script, 5.7 MB, so the page is shown while it comes,
- * and a file can be opened before it is there: one dropped, chosen with
- * Open, or handed over. Such a file waits for the script however long it
- * takes to come over a slow connection -- a wait of five seconds failed it
- * while the script was still on its way -- and a script that will not come
- * (no connection, refused by its integrity hash) ends the wait at once. A
- * deferred script runs, or fails, only once the page is parsed, so these
- * listeners, put on it as this file runs, hear either. Null where there is
- * nothing to wait for: h5wasm is there already, or the page puts it there
- * in some other way.
- */
-const h5wasmScriptDone = (() => {
-  const tag = document.querySelector('script[src$="/h5wasm.js"]');
-  if (window.h5wasm || !tag || !tag.defer || tag.async) return null;
-  return new Promise((resolve, reject) => {
-    tag.addEventListener('load', () => resolve(), { once: true });
-    tag.addEventListener('error', () => reject(new Error(H5WASM_FAILED)), { once: true });
-  });
-})();
-// Heard as soon as it comes, so a failure is never unhandled; each caller is told again
-if (h5wasmScriptDone) h5wasmScriptDone.catch(() => {});
-
-/**
- * Wait for h5wasm library to be loaded and ready
+ * HDF5, once it is there: h5wasm, 5.7 MB, comes while the page is already
+ * shown (rb-libs.js), and a file can be opened before it has -- one dropped,
+ * chosen with Open, or handed over. Such a file waits for it however long it
+ * takes to come over a slow connection, and a library that will not come ends
+ * the wait at once.
  */
 async function waitForH5Wasm() {
-  if (!window.h5wasm && h5wasmScriptDone) await h5wasmScriptDone;
-  // Put there in some other way: as long as it ever took
-  for (let attempts = 0; !window.h5wasm && attempts < 50; attempts++) {
-    await new Promise(r => setTimeout(r, 100));
+  const lib = await waitForLibrary('h5wasm');
+  if (lib.ready instanceof Promise) {
+    try { await lib.ready; } catch (e) {
+      throw new Error(`The HDF5 library (h5wasm) does not run in this browser: ${(e && e.message) || e}`);
+    }
   }
-  if (!window.h5wasm) throw new Error(H5WASM_FAILED);
-  if (window.h5wasm.ready instanceof Promise) await window.h5wasm.ready;
-  hearHdf5(window.h5wasm);
-  return window.h5wasm;
+  hearHdf5(lib);
+  return lib;
 }
 
 // Install a lightweight console filter to reduce noisy h5wasm/HDF5 diagnostic
@@ -353,14 +329,25 @@ function attrValue(attr) {
 }
 
 /**
- * A dataset's values, read once: `.value` reads the dataset each time it is
- * asked for, and a lazy file's answers from what it has fetched. Undefined
- * for a node that has none. May throw, as the read may.
+ * A dataset's values, those that are packed as the numbers they stand for
+ * (unpackedValues, rb-scales.js).
  *
  * @param {Object} node - h5wasm Dataset, or one of a lazy file
  * @returns {*} A typed array, an array, a single value, or undefined
  */
 function datasetValues(node) {
+  return unpackedValues(node, storedValues(node));
+}
+
+/**
+ * A dataset's values as they are stored, read once: `.value` reads the dataset
+ * each time it is asked for, and a lazy file's answers from what it has
+ * fetched. Undefined for a node that has none. May throw, as the read may.
+ *
+ * @param {Object} node - h5wasm Dataset, or one of a lazy file
+ * @returns {*} A typed array, an array, a single value, or undefined
+ */
+function storedValues(node) {
   const { metadata } = node;
   if (metadata && metadata.type === 1 && metadata.size === 2) return halfFloatValues(node);
   const value = node.value;
@@ -369,20 +356,27 @@ function datasetValues(node) {
   return typeof node.toArray === 'function' ? node.toArray() : undefined;
 }
 
+/** Part of a dataset of numbers as it is stored: `ranges` has from where, to where and by what step in each of its dimensions. */
+function storedPart(node, ranges) {
+  const { metadata } = node;
+  return metadata.type === 1 && metadata.size === 2 ? halfFloatValues(node, ranges) : node.slice(ranges);
+}
+
 /**
  * The values of a dataset of half-precision numbers (16 bits), which h5wasm
  * does not read: it is asked for them as whole numbers of 16 bits, and each
  * is put together here from its sign, exponent and fraction.
  *
  * @param {Object} node - h5wasm Dataset
+ * @param {number[][]} [ranges] - For part of it (storedPart)
  * @returns {Float32Array|number|null} As `.value` gives the numbers of any other dataset
  */
-function halfFloatValues(node) {
+function halfFloatValues(node, ranges) {
   const metadata = node.metadata;
   let bits;
   node._metadata = { ...metadata, type: 0, signed: false };
   try {
-    bits = node.value;
+    bits = ranges ? node.slice(ranges) : node.value;
   } finally {
     node._metadata = metadata;
   }
@@ -462,18 +456,39 @@ function getAttrOrGroup(node, name) {
 }
 
 /**
- * Read all non-internal attributes from a node into a plain object.
- * Filters out attribute names starting with '_'.
+ * Whether an attribute is one that says nothing of the values: what HDF5 and
+ * NetCDF keep their scales in order with, or one whose name begins with "_",
+ * by which whoever writes it says as much. (Not `_FillValue` and `_Unsigned`,
+ * which say how the values are to be read.)
  *
  * @param {Object} node - h5wasm node (Dataset/Group) with attrs
+ * @param {string} name
+ * @returns {boolean}
+ */
+function isHiddenAttr(node, name) {
+  if (name === '_FillValue' || name === '_Unsigned') return false;
+  if (name.startsWith('_') || name === 'DIMENSION_LIST' || name === 'REFERENCE_LIST' || name === 'DIMENSION_LABELS') return true;
+  return (name === 'CLASS' || name === 'NAME') && isScale(node);
+}
+
+/** Whether a dataset is a scale: what others lie along, which HDF5 marks so. */
+function isScale(node) {
+  return getAttr(node, 'CLASS') === 'DIMENSION_SCALE';
+}
+
+/**
+ * A node's attributes as a plain object.
+ *
+ * @param {Object} node - h5wasm node (Dataset/Group) with attrs
+ * @param {boolean} [hidden] - Those that say nothing of the values (isHiddenAttr), in place of the others
  * @returns {Object.<string, *>} Map of attribute name to value
  */
-function getAllAttrs(node) {
+function getAllAttrs(node, hidden = false) {
   const out = {};
   try {
     if (!node || !node.attrs || typeof node.attrs !== 'object') return out;
     for (const attrName in node.attrs) {
-      if (attrName.startsWith('_')) continue;
+      if (isHiddenAttr(node, attrName) !== hidden) continue;
       try {
         out[attrName] = attrValue(node.attrs[attrName]);
       } catch (err) {
@@ -495,11 +510,10 @@ function getAllAttrs(node) {
  * in the WASM heap and the HDF5 handle stays open, so loading and removing a
  * large file repeatedly exhausts the tab's memory.
  *
- * @param {string} fileKey - Key in loadedFiles
+ * @param {Object} file
+ * @param {string} fileKey - What it is, or was, called
  */
-function releaseLoadedFile(fileKey) {
-  const file = loadedFiles[fileKey];
-  if (!file) return;
+function closeHdf5File(file, fileKey) {
   /* h5wasm stores the MEMFS path in `filename`; `path` is the HDF5 group
      path ('/'), which must never be handed to unlink. */
   const internalPath = (typeof file.filename === 'string' && file.filename.startsWith('/') && file.filename !== '/')
@@ -508,7 +522,14 @@ function releaseLoadedFile(fileKey) {
   try { file.close(); } catch (e) { kvotWarn('Could not close HDF5 file', fileKey, e); }
   try {
     if (internalPath && window.h5wasm && window.h5wasm.FS) window.h5wasm.FS.unlink(internalPath);
-  } catch (e) { ignoreFailure('releaseLoadedFile', e); }
+  } catch (e) { ignoreFailure('closeHdf5File', e); }
+}
+
+/** Close a file that is open, and let go of it. @param {string} fileKey - Key in loadedFiles */
+function releaseLoadedFile(fileKey) {
+  const file = loadedFiles[fileKey];
+  if (!file) return;
+  closeHdf5File(file, fileKey);
   delete loadedFiles[fileKey];
 }
 
@@ -841,6 +862,19 @@ function rbDialogButtons(okLabel, otherLabel = '') {
   return { buttons, cancel, ok, other };
 }
 
+/** The control pressed last. Safari does not give the keyboard to a button that the mouse presses. */
+let _pressedLast = null;
+document.addEventListener('click', (event) => {
+  _pressedLast = event.target instanceof Element ? event.target.closest('button, a[href], summary, [tabindex="0"]') : null;
+}, true);
+
+/** What a dialog that comes up is to give the keyboard back to: what has it, or what was pressed to have the dialog. @returns {Element|null} */
+function keyboardHolder() {
+  const at = document.activeElement;
+  const pressed = _pressedLast && _pressedLast.isConnected && _pressedLast.getClientRects().length > 0;
+  return pressed && (!at || at.contains(_pressedLast)) ? _pressedLast : at;
+}
+
 /**
  * The dialog behind rbAskText, rbAskConfirm and rbAskChoices, in the URL
  * dialog's styles. Everything in it is set as text, so a name taken from a
@@ -851,7 +885,7 @@ function rbDialogButtons(okLabel, otherLabel = '') {
 function rbAsk({ title, message = '', label = '', value = '', okLabel = 'OK', otherLabel = '', input = false,
                  choices = null, allLabel = 'All' }) {
   return new Promise((resolve) => {
-    const before = document.activeElement;
+    const before = keyboardHolder();
 
     const overlay = document.createElement('div');
     overlay.className = 'url-dialog-overlay rb-ask';
@@ -989,7 +1023,7 @@ const _dialogsUp = [];
  * @param {HTMLElement|null} [focus] - What takes the keyboard; none: the dialog itself
  */
 function putDialogUp(dialog, close, focus = null) {
-  if (!_dialogsUp.some(d => d.dialog === dialog)) _dialogsUp.push({ dialog, close, before: document.activeElement });
+  if (!_dialogsUp.some(d => d.dialog === dialog)) _dialogsUp.push({ dialog, close, before: keyboardHolder() });
   dialog.style.display = '';
   const box = dialog.querySelector('.url-dialog');
   if (box && !box.hasAttribute('tabindex')) box.tabIndex = -1;
@@ -1049,6 +1083,22 @@ document.addEventListener('click', (e) => {
   if (up) up.close();
 });
 
+/** Whether the computer is a Mac, or an iPad or iPhone, whose keys have other names than the rest. */
+const MAC_KEYS = /^(Mac|iP)/.test(navigator.platform);
+
+/**
+ * One of the stylesheet's icons (.rb-ico), which a screen reader passes over.
+ *
+ * @param {string} name - 'download', 'copy', 'link', …
+ * @returns {HTMLElement}
+ */
+function pageIcon(name) {
+  const icon = document.createElement('span');
+  icon.className = `rb-ico rb-ico-${name}`;
+  icon.setAttribute('aria-hidden', 'true');
+  return icon;
+}
+
 /* ==========================================================================
    A MENU AT A POINT
 
@@ -1084,12 +1134,15 @@ function closeMenuAt(returnFocus = false) {
  *   What can be done; null draws a line between two parts
  * @param {number} o.x
  * @param {number} o.y
- * @param {Element|null} [o.back] - What takes the focus when Escape closes it
+ * @param {number|null} [o.right] - Where its right edge is to be, in place of its left at x
+ * @param {Element|null} [o.back] - What takes the focus when Escape closes it:
+ *   a button with aria-haspopup also says that it is open, and shuts it when it is pressed again
  * @param {Element|null} [o.over] - What it was opened over: scrolled, it closes the menu
  * @returns {HTMLElement} The menu
  */
-function openMenuAt({ label, head, items, x, y, back = null, over = null }) {
+function openMenuAt({ label, head, items, x, y, right = null, back = null, over = null }) {
   closeMenuAt();
+  const button = back && back.getAttribute('aria-haspopup') ? back : null;
   const menu = document.createElement('div');
   menu.className = 'rb-tree-menu';
   menu.setAttribute('role', 'menu');
@@ -1115,7 +1168,7 @@ function openMenuAt({ label, head, items, x, y, back = null, over = null }) {
     if (it.title) b.title = it.title;
     b.addEventListener('click', (e) => {
       e.stopPropagation();
-      closeMenuAt();
+      closeMenuAt(!!button);
       it.action();
     });
     menu.appendChild(b);
@@ -1124,7 +1177,7 @@ function openMenuAt({ label, head, items, x, y, back = null, over = null }) {
   document.body.appendChild(menu);
 
   const r = menu.getBoundingClientRect();
-  menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - r.width - 4))}px`;
+  menu.style.left = `${Math.max(4, Math.min(right === null ? x : right - r.width, window.innerWidth - r.width - 4))}px`;
   menu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - r.height - 4))}px`;
 
   const onKey = (e) => {
@@ -1137,7 +1190,7 @@ function openMenuAt({ label, head, items, x, y, back = null, over = null }) {
     } else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); buttons[e.key === 'Home' ? 0 : buttons.length - 1].focus(); }
     else if (e.key === 'Tab') closeMenuAt();
   };
-  const onDown = (e) => { if (!menu.contains(e.target)) closeMenuAt(); };
+  const onDown = (e) => { if (!menu.contains(e.target) && !(button && button.contains(e.target))) closeMenuAt(); };
   const onAway = () => closeMenuAt();
   document.addEventListener('keydown', onKey, true);
   document.addEventListener('pointerdown', onDown, true);
@@ -1147,6 +1200,7 @@ function openMenuAt({ label, head, items, x, y, back = null, over = null }) {
   _rbMenuOpen = {
     menu, back,
     cleanup() {
+      if (button) button.setAttribute('aria-expanded', 'false');
       document.removeEventListener('keydown', onKey, true);
       document.removeEventListener('pointerdown', onDown, true);
       window.removeEventListener('resize', onAway);
@@ -1154,6 +1208,7 @@ function openMenuAt({ label, head, items, x, y, back = null, over = null }) {
       if (over) over.removeEventListener('scroll', onAway);
     },
   };
+  if (button) button.setAttribute('aria-expanded', 'true');
   if (buttons.length) buttons[0].focus();
   return menu;
 }
@@ -1184,6 +1239,30 @@ async function rbCopyText(text) {
       return false;
     }
   }
+}
+
+/** How long the page says that something is done, in ms. */
+const SAID_FOR_MS = 2600;
+let _saidTimer = 0;
+
+/** Say that something is done, for a moment, at the foot of the window: what shows nowhere else, such as what a menu has copied. */
+function sayBriefly(text) {
+  let line = document.getElementById('rbSaid');
+  if (!line) {
+    line = _el('div', 'rb-undo rb-said');
+    line.id = 'rbSaid';
+    line.setAttribute('role', 'status');
+    document.body.appendChild(line);
+  }
+  clearTimeout(_saidTimer);
+  // (a screen reader tells what comes to a line that is there)
+  setTimeout(() => { line.textContent = text; });
+  _saidTimer = setTimeout(() => { line.textContent = ''; }, SAID_FOR_MS);
+}
+
+/** Copy a text for a menu, which is gone by then, and say so. @param {string} what - What it is, as a sentence begins */
+async function copyAndSay(text, what) {
+  sayBriefly(`${what} ${await rbCopyText(text) ? 'is copied' : 'could not be copied'}.`);
 }
 
 /* ==========================================================================
@@ -1290,9 +1369,27 @@ function saveFileAs(what, name) {
 }
 
 /**
+ * What writes workbooks (xlsxwrite.js), once it can: a workbook is a zip
+ * file, and JSZip, which that script looked for as it was loaded, comes from
+ * another server on its own (rb-libs.js).
+ *
+ * @returns {Promise<Function>} The class XlsxWriter
+ */
+async function workbookWriter() {
+  if (!window.xlsxReady || !window.XlsxWriter) throw new Error('what writes Excel files (xlsxwrite.js) is not there: reload the page');
+  // (its own variable, which the scripts of a page share)
+  JSZip = await waitForLibrary('jszip');
+  return window.XlsxWriter;
+}
+
+/** What a cell of Excel's holds of a text. */
+const EXCEL_TEXT_MAX = 32767;
+
+/**
  * Write a cell of a workbook. Text goes as text: a name or an attribute that
  * begins with "=" would else be a formula, which a file from anywhere could
- * have Excel work out.
+ * have Excel work out. And it goes without what Excel takes for damage to the
+ * whole workbook: characters that XML has none of, and more than a cell holds.
  *
  * @param {Object} xlsx - The XlsxWriter workbook
  * @param {number} row
@@ -1302,8 +1399,12 @@ function saveFileAs(what, name) {
  * @param {string} sheet
  */
 function writeCell(xlsx, row, col, value, format, sheet) {
-  if (typeof value === 'string') xlsx.writeString(row, col, value, format, sheet);
-  else xlsx.write(row, col, value, format, sheet);
+  if (typeof value !== 'string') {
+    xlsx.write(row, col, value, format, sheet);
+    return;
+  }
+  const text = (value.toWellFormed ? value.toWellFormed() : value).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '');
+  xlsx.writeString(row, col, text.length > EXCEL_TEXT_MAX ? `${text.slice(0, EXCEL_TEXT_MAX - 1)}\u2026` : text, format, sheet);
 }
 
 /* ==========================================================================
@@ -1311,11 +1412,11 @@ function writeCell(xlsx, row, col, value, format, sheet) {
    ========================================================================== */
 
 /**
- * The ending of a name of a file the page opens: HDF5, an Ecolego
- * assessment, a MATLAB MAT-file or figure, JSON or XML (as the readers in
- * ingestFileBuffer know them by name).
+ * The ending of a name of a file the page opens: HDF5, under any of the names
+ * programs give it, an Ecolego assessment, a MATLAB MAT-file or figure,
+ * NetCDF, NumPy's arrays, a table, JSON or XML, also packed (ingestFileBuffer).
  */
-const RB_FILE_ENDING = /\.(h5|hdf5|he5|eas|mat|fig|json|jsonc|geojson|xml)$/i;
+const RB_FILE_ENDING = /(?:\.(?:h5|hdf5?|he5|hdf|h5ad|h5mu|loom|nxs|keras|nc|nc4|cdf|netcdf|eas|mat|fig|npy|npz|csv|tsv|tab|dat|txt|json|jsonc|geojson|xml)(?:\.gz)?|\.zip)$/i;
 
 /**
  * A file's name without the ending that says what kind of file it is: what
@@ -1326,6 +1427,19 @@ const RB_FILE_ENDING = /\.(h5|hdf5|he5|eas|mat|fig|json|jsonc|geojson|xml)$/i;
  */
 function fileStem(name) {
   return String(name).replace(RB_FILE_ENDING, '');
+}
+
+/**
+ * A name for a file to be saved, of the names of what is in it: letters and
+ * digits of any language, '_' for what a file's name cannot have or had better
+ * not, and no longer than a folder shows.
+ *
+ * @param {string[]} parts
+ * @returns {string}
+ */
+function fileNameOf(parts) {
+  return parts.filter(Boolean).join('_').replace(/[^\p{L}\p{N}._-]+/gu, '_').replace(/_{2,}/g, '_')
+    .replace(/^[._]+/, '').slice(0, 80).replace(/[._]+$/, '') || 'chart';
 }
 
 /**
@@ -1432,11 +1546,15 @@ function formatDataType(dtype, metadata = null, full = false) {
 }
 
 /**
- * Check if a value represents a truthy attribute (handles various formats)
- * @param {*} value - The value to check
- * @returns {boolean} True if the value is truthy
+ * Whether an attribute says yes: a 1 of any type (the 1 that Python writes is
+ * a 64-bit integer, a BigInt here) or the word true; by itself, or in an
+ * array of one, which is how MATLAB writes it.
+ *
+ * @param {*} value - The attribute's value
+ * @returns {boolean}
  */
 function isTruthyAttribute(value) {
-  return value === true || value === 1 || value === 'TRUE' || value === 'True' || value === 'true';
+  if (value && typeof value === 'object' && value.length === 1) return isTruthyAttribute(value[0]);
+  return value === true || value === 1 || value === 1n || (typeof value === 'string' && value.toLowerCase() === 'true');
 }
 

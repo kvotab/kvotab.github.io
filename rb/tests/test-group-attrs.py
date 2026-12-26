@@ -148,6 +148,10 @@ async def main():
                 check('  with nothing on the console', logs[:3], [])
                 runs[key] = session
 
+        (said,), _ = await page_run(bws, """[[true, 1, 1n, 'TRUE', 'true', ['True'], new Uint8Array([1]), new BigInt64Array([1n])],
+          [false, 0, 0n, 2, 'FALSE', '1', 'yes', '', null, undefined, [], [1, 1], new Uint8Array([0])]].map(some => some.map(isTruthyAttribute))""")
+        check('an attribute says yes by a 1 of any type or the word true, by itself or in an array of one', said, [[True] * 8, [False] * 13])
+
         reference = runs['on the datasets, in memory']
         for key, session in runs.items():
             if session is not reference:

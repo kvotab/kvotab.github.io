@@ -100,10 +100,10 @@ function driveConfig() {
 }
 
 /**
- * Show the Google Drive button, and the welcome text that names it, when a
- * project is configured and the page has the button (the VS Code build takes
- * it out). `rb-drive-ready` on the root element shows what is marked
- * `.rb-drive-only`, which survives the welcome panel being drawn again.
+ * Show Google Drive in the Open menu, on the start screen and in the help,
+ * when a project is configured and the page has it (the VS Code build takes it
+ * out). `rb-drive-ready` on the root element shows what is marked
+ * `.rb-drive-only`, the help's text too, which is made when it is first opened.
  */
 function setUpGoogleDrive() {
   const buttons = document.querySelectorAll('[data-on-click="openGoogleDrive"]');
@@ -718,7 +718,7 @@ function openDriveLaunch(launch) {
     .then(async () => {
       const details = await Promise.all(launch.ids.map(id =>
         fetchDriveDetails({ id, resourceKey: launch.keys.get(id) || '' }).catch((err) => {
-          reportFailure('googleDrive:launch', err, { userMessage: err.message });
+          reportFailure('googleDrive:launch', err, { told: whyFailed(err) });
           return null;
         })));
       const files = details.filter(Boolean);
@@ -748,8 +748,8 @@ async function fetchDriveFile(file, onProgress) {
 
 /**
  * Whether a Drive file is read a piece at a time, as a file from disk is:
- * an HDF5 file (an assessment, a MAT-file, a JSON or XML file is written as
- * HDF5 in memory, so it is read whole) of the size from which one from disk
+ * an HDF5 file (an assessment, a MAT-file, a table is written as HDF5 in
+ * memory, so it is read whole) of the size from which one from disk
  * is, or as `localStorage['kvot-rb-lazy']` says (wantsLazyFile). Its size
  * must be known: the reader is told it.
  *
@@ -840,12 +840,15 @@ function driveLazyCall(file) {
  * at, each piece a request for that range.
  *
  * @param {object} file - From driveDocument
- * @returns {Promise<string>} The name the file was registered under
+ * @returns {Promise<string|null>} The name the file was registered under; null
+ *   for one of another kind that opens here, which has to be read whole
  */
 async function openDriveFileLazily(file) {
   const head = await fetchDriveRange(file, 0, Math.min(file.size, 1024 * 1024 + 8));
-  const check = validateHdf5Buffer(head);
-  if (!check.ok) throw new Error(`${file.name}: ${check.reason}`);
+  if (!validateHdf5Buffer(head).ok) {
+    if (OPENED_KINDS.includes(fileKind(head)?.kind)) return null;
+    throw new Error(`${file.name}: ${whyNotOpened(head)}`);
+  }
   const end = raiseHdf5End(head, file.size);
   const request = driveFileRequest(file);
   if (!request) {
@@ -949,9 +952,10 @@ async function openDriveFiles(files) {
         if (driveWantsLazy(file)) {
           // A piece at a time, whatever its size: only what is looked at is fetched.
           setFileLoadProgress(null, `${count}${file.name} — opening, to be read as it is looked at`);
-          await openDriveFileLazily(file);
-          kvotTrace('[googleDrive] Opened a piece at a time', file.name);
-          continue;
+          if (await openDriveFileLazily(file)) {
+            kvotTrace('[googleDrive] Opened a piece at a time', file.name);
+            continue;
+          }
         }
         // Read whole, so held to the limit a file read whole from disk has.
         const size = kvotFileTooLarge(file, KVOT_FILE_SIZE_LIMITS.dataset);
@@ -963,10 +967,10 @@ async function openDriveFiles(files) {
         await ingestFileBuffer(file.name, buffer, 'googleDrive:load');
         kvotTrace('[googleDrive] Opened', file.name);
       } catch (err) {
-        reportFailure('googleDrive:load', err, { userMessage: `Could not open ${file.name} from Google Drive.` });
+        reportFailure('googleDrive:load', err, { told: notOpened(file.name, err, ' from Google Drive') });
       }
     }
-    await showOpenedFiles('openDriveFiles', total);
+    await showOpenedFiles(total);
   } catch (err) {
     hideFileLoadTicker();
     reportFailure('googleDrive:open', err, { userMessage: 'Opening files from Google Drive failed.' });

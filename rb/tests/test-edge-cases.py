@@ -24,7 +24,7 @@
 - Two MAT-files, figures, JSON or XML files told apart in a legend kept their
   ending: '...2...' where two HDF5 files gave '...2'. (Whole words now.)
 - The page called every file it opens HDF5: the drop overlay, the URL
-  dialog, the sample data, the welcome.
+  dialog, the sample data, the help.
 - A file opened before the h5wasm script (5.7 MB, deferred) had arrived
   failed after five seconds with the script still on its way, and a script
   that could not be fetched took those five seconds to say so.
@@ -187,17 +187,15 @@ async def words(page):
       overlay: document.querySelector('#dropOverlay .message').textContent.trim(),
       urlTitle: document.getElementById('urlDialogTitle').textContent.trim(),
       sample: document.querySelector('#sampleDataDialog p').textContent.trim(),
-      welcome: document.querySelector('.welcome-panel > p').textContent.trim(),
-      load: [...document.querySelectorAll('.welcome-panel li')].map(li => li.textContent.replace(/\s+/g, ' ').trim())
-        .find(t => t.startsWith('Load files'))
+      url: document.querySelector('#urlDialog p').textContent.trim(),
+      start: [...document.querySelectorAll('#rbStart .rb-start-kinds dt')].map(e => e.textContent)
     }))()""")
     check('the drop overlay', got.get('overlay'), 'Drop files here')
     check('the URL dialog\'s title', got.get('urlTitle'), 'Load a file from a URL')
     check('the sample data', got.get('sample'), 'Runs of made-up numbers, to try the page with: they describe nothing real.')
-    check('the welcome names the kinds of file', got.get('welcome'),
-          'An interactive browser for exploring and visualising data files: HDF5, MATLAB, JSON and XML.')
-    check('  and its first step names none of their endings', (got.get('load') or '').startswith(
-        'Load files — drag & drop files onto the page, or choose Open above'))
+    check('  which names the kinds of file', got.get('url'), 'The address of the file itself, not of a page that has a link to it. It can be of any kind that opens from the disk: '
+          'HDF5, NetCDF, MATLAB, NumPy, CSV, JSON, XML or Ecolego, also packed with gzip or zip.')
+    check('and so does the start screen', got.get('start'), ['HDF5', 'NetCDF', 'MATLAB', 'NumPy', 'Tables in text', 'JSON, XML', 'Ecolego', 'Any of these, packed'])
 
 
 async def names(page):
@@ -219,8 +217,8 @@ async def names(page):
         ['low', 'high'], ['2024-01-02', '2024-01-03'], ['_', '__'], ['alone']])
     check('a file from a URL keeps the ending of a file the page opens; .h5 where it had none',
           got.get('urls'), ['data.geojson', 'data.mat', 'data.xml', 'data.h5'])
-    got = await evd(page, "({ stems: ['a.h5', 'a.HDF5', 'a.mat', 'a.json.h5', 'a.txt'].map(fileStem) })")
-    check('fileStem takes off one ending the page knows', got.get('stems'), ['a', 'a', 'a', 'a.json', 'a.txt'])
+    got = await evd(page, "({ stems: ['a.h5', 'a.HDF5', 'a.mat', 'a.json.h5', 'a.log'].map(fileStem) })")
+    check('fileStem takes off one ending the page knows', got.get('stems'), ['a', 'a', 'a', 'a.json', 'a.log'])
 
 
 # A file opened, its tree drawn, a group in it opened, and 450 names searched, where the search

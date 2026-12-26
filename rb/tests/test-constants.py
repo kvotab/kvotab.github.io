@@ -139,7 +139,7 @@ HELPERS = r"""(() => {
   window.__preview = () => Object.fromEntries([...document.querySelectorAll('#info .file-data-section')].map(s => {
     const title = s.querySelector('h4').firstChild.textContent.trim();
     const sec = [...s.querySelectorAll('.info-section')]
-      .find(x => (x.querySelector('.info-label') || {}).textContent === 'Data Preview');
+      .find(x => (x.querySelector('.info-label') || {}).textContent === 'Value');
     return [title, sec ? sec.querySelector('.info-content').textContent : null];
   }));
   window.__hover = (i, j) => {

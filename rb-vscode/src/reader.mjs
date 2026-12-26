@@ -1,8 +1,8 @@
 /* ==========================================================================
    THE HDF5 READER IN THE EXTENSION HOST
 
-   A worker thread that answers the four questions rb-lazy-worker.js answers
-   in the page -- open, group, values, close -- with the same answers, for a
+   A worker thread that answers the questions rb-lazy-worker.js answers in
+   the page -- open, group, values, part, close -- with the same answers, for a
    file the webview cannot read a piece at a time itself. It has to live out
    here: a worker in a VS Code webview cannot fetch the webview's resources
    at all (VS Code's service worker finds no webview for the request and it
@@ -15,10 +15,10 @@
    folder the webview is served them from.
 
    The answers must stay the answers rb-lazy-worker.js gives: hearHdf5,
-   hdf5Reason, kindOf, valuesOf, attrValues, entityOf, attrsOf, linkAt,
-   unopened, pathsOf, namesOf and groupOf below are its functions, and
-   build.mjs refuses to build when rb-lazy-worker.js has changed since they
-   were last compared (test/test-reader.py compares them).
+   hdf5Reason, kindOf, valuesOf, attrValues, entityOf, storedAs, alongOf,
+   attrsOf, linkAt, unopened, pathsOf, namesOf and groupOf below are its
+   functions, and build.mjs refuses to build when rb-lazy-worker.js has
+   changed since they were last compared (test/test-reader.py compares them).
    ========================================================================== */
 
 import { parentPort, workerData } from 'node:worker_threads';
@@ -33,6 +33,10 @@ const h5wasm = await import(pathToFileURL(path.join(workerData.h5wasmDir, 'hdf5_
 await h5wasm.ready;
 const Module = h5wasm.Module;
 Module.insert_plugin_search_path(workerData.pluginDir, 0);
+// A text that is not there is at the address 0, where Emscripten's build for Node has a mark
+// of its own ("emsc"), which h5wasm read as the text: a dimension without a label was called that
+const textAt = Module.AsciiToString;
+Module.AsciiToString = at => (at ? textAt(at) : '');
 
 /* What HDF5 cannot open, list or read: the page's own hearHdf5 and hdf5Reason, of rb-utils.js. */
 
@@ -163,11 +167,16 @@ function kindOf({ type, size, enum_type }) {
   return { type, size, ...(enum_type ? { enum_type } : {}) };
 }
 
-/** A dataset's values as h5wasm reads them; 16-bit floats, which it does not, by their bits (halfFloatValues of rb-utils.js puts them together). */
-function valuesOf(dataset) {
+/**
+ * A dataset's values as h5wasm reads them, or part of them: `ranges` has from
+ * where, to where and by what step in each of its dimensions. 16-bit floats,
+ * which it does not read, by their bits (halfFloatValues of rb-utils.js puts
+ * them together).
+ */
+function valuesOf(dataset, ranges) {
   const { metadata } = dataset;
   if (metadata.type === 1 && metadata.size === 2) dataset._metadata = { ...metadata, type: 0, signed: false };
-  return dataset.value;
+  return ranges ? dataset.slice(ranges) : dataset.value;
 }
 
 /**
@@ -192,6 +201,7 @@ function entityOf(f, path, name) {
   }
   if (obj.type === 'Dataset') {
     try { e.filters = Module.get_dataset_filters(f.file_id, path).map(x => x.id); } catch (_) { e.filters = []; }
+    Object.assign(e, storedAs(f, path, obj));
   } else if (obj.type === 'BrokenSoftLink') {
     e.target = obj.target;
   } else if (obj.type === 'ExternalLink') {
@@ -202,7 +212,29 @@ function entityOf(f, path, name) {
   const link = 'target' in e || 'filename' in e ? null : linkAt(f, path);
   if (link) e.link = link;
   if ('attrs' in obj) Object.assign(e, attrsOf(f, path, obj));
+  if (obj.type === 'Dataset') Object.assign(e, alongOf(obj, e.attrs));
   return e;
+}
+
+/** How a dataset is stored, where it is in pieces or packed: `stored`, with its chunks, how long it may grow and what packs it. */
+function storedAs(f, path, obj) {
+  try {
+    const { chunks, maxshape } = obj.metadata;
+    const packed = Module.get_dataset_filters(f.file_id, path).map(({ id, name, cd_values }) => ({ id, name, cd_values: Array.from(cd_values || [], Number) }));
+    return chunks || packed.length ? { stored: { chunks: chunks || null, maxshape: maxshape || null, filters: packed } } : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+/** What a dataset is along, where scales are attached to it: `scales`, for each dimension the paths of its own, and `labels`. */
+function alongOf(obj, attrs) {
+  if (!attrs || !('DIMENSION_LIST' in attrs || 'DIMENSION_LABELS' in attrs)) return {};
+  try {
+    return { scales: obj.shape.map((_, i) => Array.from(obj.get_attached_scales(i) || [])), labels: Array.from(obj.get_dimension_labels() || []) };
+  } catch (_) {
+    return {};
+  }
 }
 
 /**
@@ -319,6 +351,13 @@ const handlers = {
       }
     }
     return { values, errors };
+  },
+
+  /** Part of one dataset, too large to be read whole (valuesOf). */
+  part({ fid, path, ranges }) {
+    const obj = held(fid).get(path);
+    if (!obj || obj.type !== 'Dataset') throw new Error('not a dataset');
+    return valuesOf(obj, ranges);
   },
 
   close({ fid }) {

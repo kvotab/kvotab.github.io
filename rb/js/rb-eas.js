@@ -64,36 +64,29 @@ const EAS_JAVA_BYTES = Object.freeze({ B: 1, C: 2, D: 8, F: 4, I: 4, J: 8, S: 2,
 const EAS_JAVA_MOST = 2e7;
 const EAS_JAVA_DEPTH = 64;
 
+/** How many bytes of numbers an attribute can hold: HDF5 has room for 64 KB, its own words among them. */
+const EAS_ATTRIBUTE_BYTES = 60000;
+
 /* Attributes written as integers; every other number is written as a double. */
 const EAS_INTEGER_ATTRIBUTES = new Set(['n_iter', 'outputs', 'series', 'not read', 'members']);
 
 /**
- * The runs opened from assessments, by the name each was registered under:
- * which assessment and run it is, and the name it is saved under as HDF5.
- * See pythonFileName.
+ * The files open that exist only here, by the name each was registered under:
+ * the runs opened from assessments, the files opened from an archive
+ * (rb-packed.js) and those written out as HDF5 as they were opened. `file` is
+ * the one open, `saveAs` the name it is saved under as HDF5 (pythonFileName),
+ * `is` what it is, in words; of a run or a file of an archive, `assessment`
+ * and `run` are what it was opened from and which one of that.
+ *
+ * @type {Map<string, {file: Object, saveAs: string, is: string, assessment?: string, run?: string}>}
  */
 const easOpenedRuns = new Map();
 
-/**
- * Whether bytes handed over are an Ecolego assessment rather than HDF5.
- *
- * By name, or for bytes that arrive under another name -- a link that does
- * not end in .eas, a handoff named .h5 -- by being a ZIP archive and not HDF5.
- * The second test matters: an HDF5 file may start with a user block, and that
- * can begin with anything.
- *
- * @param {string} fileName
- * @param {ArrayBuffer|null} buffer - null to decide by the name alone
- * @returns {boolean}
- */
-function isEcolegoAssessment(fileName, buffer) {
-  if (/\.eas$/i.test(String(fileName || ''))) return true;
-  if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 4) return false;
-  const head = new Uint8Array(buffer, 0, 4);
-  return head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04
-    && !validateHdf5Buffer(buffer).ok;
+/** What is said of a file open that exists only here; undefined for any other. */
+function openedOnlyHere(fileKey) {
+  const opened = easOpenedRuns.get(fileKey);
+  return opened && loadedFiles[fileKey] === opened.file ? opened : undefined;
 }
-
 
 /* ── the archive ─────────────────────────────────────────────────────── */
 
@@ -198,7 +191,7 @@ async function easZipRead(bytes, entry) {
   const { name, flags, method, packed, size, local } = entry;
   const damaged = () => new Error(`${name} in the archive is damaged`);
   if (flags & 0x01) {
-    throw new Error(`${name} is encrypted: Ecolego can protect a file as it saves it. Save it again without that.`);
+    throw new Error(`${name} is encrypted. Save the file again without a password, and it opens here.`);
   }
   if (size > KVOT_FILE_SIZE_LIMITS.dataset) {
     throw new Error(`${name} unpacks to ${kvotFormatBytes(size)}, more than the `
@@ -1040,11 +1033,15 @@ function easInformation(fileName, assessment, run, s) {
 
 /* ── writing it ──────────────────────────────────────────────────────── */
 
-/** Attributes onto an h5wasm object: strings, lists of strings and numbers. */
+/** Attributes onto an h5wasm object: strings, lists of strings, numbers, and lists of numbers of a type of their own. */
 function easSetAttributes(obj, attrs) {
   for (const [name, value] of Object.entries(attrs || {})) {
     if (value === undefined || value === null) continue;
-    if (typeof value === 'number') {
+    if (ArrayBuffer.isView(value)) {
+      // (HDF5 keeps an attribute's numbers with its dataset, 64 KB at most of them)
+      if (value.byteLength > EAS_ATTRIBUTE_BYTES) obj.create_attribute(name, `${value.length.toLocaleString('en-US')} numbers: ${value.slice(0, 5).join(', ')}, …`);
+      else if (value.length) obj.create_attribute(name, value, value.length === 1 ? [] : [value.length]);
+    } else if (typeof value === 'number') {
       if (!Number.isFinite(value)) continue;
       obj.create_attribute(name, value, [],
         Number.isInteger(value) && EAS_INTEGER_ATTRIBUTES.has(name) ? '<i' : '<d');
@@ -1064,6 +1061,9 @@ function easSetAttributes(obj, attrs) {
  *
  * A dataset is written as doubles of its shape, or as a list of strings,
  * unless it names its own HDF5 type, as a MAT-file's arrays do (rb-mat.js).
+ * One that is a scale of others (`scale`, its name as one), and one that has
+ * them (`along`, for each dimension its name and the path of its scale), are
+ * written so as HDF5 has it, once all are there.
  *
  * @param {Object} tree - From easRunTree or matTree
  * @param {function(number): void} [onProgress] - Series written so far
@@ -1075,6 +1075,7 @@ async function easWriteHdf5(tree, onProgress) {
   const path = `/eas_${Date.now()}_${Math.random().toString(36).slice(2, 11)}.h5`;
   let written = 0;
   let paused = performance.now();
+  const scaled = [];
   try {
     const f = new File(path, 'w');
     try {
@@ -1094,6 +1095,8 @@ async function easWriteHdf5(tree, onProgress) {
               ? into.create_dataset({ name, data })
               : into.create_dataset({ name, data, shape: child.shape, dtype: '<d' });
           easSetAttributes(ds, child.attrs);
+          if (child.scale) ds.make_scale(child.scale);
+          if (child.along && child.along.length) scaled.push([ds, child.along]);
           // Written once: what it was made from need not outlive the writing.
           child.make = null;
           written++;
@@ -1105,6 +1108,12 @@ async function easWriteHdf5(tree, onProgress) {
         }
       };
       await walk(f, tree);
+      for (const [ds, along] of scaled) {
+        along.forEach(({ name, scale }, i) => {
+          if (name) ds.set_dimension_label(i, name);
+          if (scale) ds.attach_scale(i, scale);
+        });
+      }
     } finally {
       f.close();
     }
@@ -1199,27 +1208,28 @@ async function ingestEcolegoAssessment(fileName, buffer, context = 'ingestEcoleg
       const h5 = await easWriteHdf5(tree, (done) => setFileLoadProgress(series ? done / series : null,
         `${step}: ${done.toLocaleString('en-US')} of ${series.toLocaleString('en-US')} series written…`));
       const name = await ingestHdf5Buffer(names[i], h5, context);
-      easOpenedRuns.set(name, { assessment: fileName, run: run.label, saveAs: saveName(i) });
+      easOpenedRuns.set(name, { file: loadedFiles[name], assessment: fileName, run: run.label, saveAs: saveName(i), is: `a run of ${fileName} that this page opened` });
       opened.push(name);
     } catch (err) {
       if (picked.length === 1) throw err;
-      reportFailure(context, err, { userMessage: `Could not open the run “${run.label}” of ${fileName}.` });
+      reportFailure(context, err, { told: notOpened(`The run “${run.label}” of ${fileName}`, err) });
     }
   }
   return opened;
 }
 
 /**
- * The runs of an assessment that are open now, by their labels: what an
- * assessment read again opens without asking (ingestEcolegoAssessment).
+ * The runs of an assessment that are open now, by their labels, or the files
+ * of an archive, by their names in it: what one read again opens without
+ * asking (ingestEcolegoAssessment, ingestZipFile).
  *
- * @param {string} fileName - The assessment's display name
+ * @param {string} fileName - The assessment's or the archive's display name
  * @returns {string[]}
  */
 function openRunsOf(fileName) {
   const out = [];
   for (const [fileKey, opened] of easOpenedRuns) {
-    if (opened.assessment === fileName && loadedFiles[fileKey] && !out.includes(opened.run)) out.push(opened.run);
+    if (opened.assessment === fileName && openedOnlyHere(fileKey) && !out.includes(opened.run)) out.push(opened.run);
   }
   return out;
 }
@@ -1227,42 +1237,41 @@ function openRunsOf(fileName) {
 /* ── the run as a file elsewhere ─────────────────────────────────────── */
 
 /**
- * The name a file is known by outside this page. A run opened from an
- * assessment exists only here until it is saved, and is saved as HDF5 under
- * this name (saveOpenedRun); a Python script that reads it names that file.
+ * The name a file is known by outside this page. One that exists only here --
+ * a run opened from an assessment, a table written out as HDF5 -- is saved as
+ * HDF5 under this name (saveOpenedRun); a Python script that reads it names
+ * that file.
  *
  * @param {string} fileKey - The name a file was registered under
  * @returns {string}
  */
 function pythonFileName(fileKey) {
-  const opened = easOpenedRuns.get(fileKey);
-  return opened && loadedFiles[fileKey] ? opened.saveAs : fileKey;
+  const opened = openedOnlyHere(fileKey);
+  return opened ? opened.saveAs : fileKey;
 }
 
 /**
- * The open runs among a script's files: for each name a script reads, the
- * run it is, when it is one.
+ * Those of a script's files that exist only here: for each name a script
+ * reads, what it is.
  *
  * @param {string[]} names - Names as pythonFileName gives them
- * @returns {Array<{name: string, fileKey: string, assessment: string}>}
+ * @returns {Array<{name: string, fileKey: string, is: string}>}
  */
 function openedRunsNamed(names) {
   const out = [];
   for (const [fileKey, opened] of easOpenedRuns) {
-    if (loadedFiles[fileKey] && names.includes(opened.saveAs)) {
-      out.push({ name: opened.saveAs, fileKey, assessment: opened.assessment });
-    }
+    if (openedOnlyHere(fileKey) && names.includes(opened.saveAs)) out.push({ name: opened.saveAs, fileKey, is: opened.is });
   }
   return out;
 }
 
 /**
- * Save a run opened from an assessment as the HDF5 file it was opened as.
+ * Save a file that exists only here as the HDF5 file it was opened as.
  *
  * @param {string} fileKey - The name it was registered under
  */
 function saveOpenedRun(fileKey) {
-  const opened = easOpenedRuns.get(fileKey);
+  const opened = openedOnlyHere(fileKey);
   const buffer = loadedFileBuffers[fileKey];
   if (!opened || !(buffer instanceof ArrayBuffer)) {
     notifyUser(`${fileKey} is no longer open.`);

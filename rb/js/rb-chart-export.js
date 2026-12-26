@@ -18,7 +18,7 @@
  *
  * The values are in the file's units, whatever prefix the axes show them
  * with (changeAxisPrefix): a CSV says nothing of units, so it holds the
- * numbers the file does.
+ * numbers the file does, with the digits they were written with (plainDigits).
  *
  * @returns {void}
  */
@@ -37,9 +37,17 @@ function downloadChartData() {
     // holds whatever scale the colours are on; a block for each file's.
     for (const t of heatmaps) {
       const m = t._matrix;
-      csv += `${quoted(t.name)}\nRow,${Array.from({ length: m.cols }, (_, j) => j + 1).join(',')}\n`;
+      // Each row and column by its place, or by its coordinate where the matrix is along some
+      const place = (d, i) => {
+        const places = m.along && m.along[d];
+        const at = i * (m.thin ? m.thin[d] : 1);
+        return !places ? at + 1 : places.values && !places.date ? places.values[at] : quoted(places.text(at));
+      };
+      const [rows = '', columns = ''] = m.names || [];
+      const corner = rows || columns ? quoted(`${rows || 'row'} / ${columns || 'column'}`) : 'Row';
+      csv += `${quoted(t.name)}\n${corner},${Array.from({ length: m.cols }, (_, j) => place(1, j)).join(',')}\n`;
       for (let i = 0; i < m.rows; i++) {
-        csv += `${i + 1},${Array.from(m.values.slice(i * m.cols, (i + 1) * m.cols)).join(',')}\n`;
+        csv += `${place(0, i)},${Array.from(m.values.slice(i * m.cols, (i + 1) * m.cols), m.digits || (v => v)).join(',')}\n`;
       }
     }
   } else {
@@ -49,11 +57,13 @@ function downloadChartData() {
       const x = ('_fileX' in trace ? trace._fileX : trace.x) || [];
       // A histogram's points are its values, with no y of their own.
       const y = ('_fileY' in trace ? trace._fileY : trace.y) || [];
+      const plain = trace._digits || (v => v);
+      const plainX = trace._digitsX || (v => v);
       for (let i = 0; i < x.length; i++) {
-        csv += `${name},${x[i]},${y[i] ?? ''}\n`;
+        csv += `${name},${plainX(x[i])},${plain(y[i]) ?? ''}\n`;
       }
     }
   }
   
-  saveFileAs(new Blob([csv], { type: 'text/csv' }), `chart_data_${Date.now()}.csv`);
+  saveFileAs(new Blob([csv], { type: 'text/csv' }), chartFileName('.csv'));
 }

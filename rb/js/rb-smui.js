@@ -56,6 +56,8 @@ const RB_PACKAGE_MAX_DATASETS = 50000;
 const RB_PACKAGE_MAX_VALUES = 250e6;
 /** Attributes that are a dimension scale's own bookkeeping: the package makes its own. */
 const RB_PACKAGE_SKIP_ATTRS = new Set(['DIMENSION_LIST', 'REFERENCE_LIST', 'CLASS', 'NAME', '_Netcdf4Dimid', '_Netcdf4Coordinates']);
+/** What says how numbers are packed, which those of a package are not (rbValuesOf). */
+const RB_PACKING_ATTRS = new Set(['scale_factor', 'add_offset', '_FillValue', 'missing_value', '_Unsigned']);
 
 /** Whether the page runs in the VS Code extension, where there is no smui.html to send to. */
 function rbInVsCode() {
@@ -128,9 +130,9 @@ function openTreeMenu(payload, x, y, row) {
     items.push(null);
     const offer = compareOffer(row);
     if (offer) items.push({ text: offer.text, title: offer.title, action: () => { openComparison(offer.sides); } });
-    items.push({ text: 'Copy the path', action: () => { rbCopyText(path); } });
+    items.push({ text: 'Copy the path', action: () => { copyAndSay(path, 'The path'); } });
     const link = linkTo(selectionNow());
-    if (link) items.push({ text: 'Copy a link to this', title: 'A link that opens this page with the file, and this selected in it', action: () => { rbCopyText(link); } });
+    if (link) items.push({ text: 'Copy a link to this', title: 'A link that opens this page with the file, and this selected in it', action: () => { copyAndSay(link, 'The link'); } });
     if (row.classList.contains('group') && row.querySelector('.tree-toggle:not(.no-toggle)')) {
       items.push({ text: 'Open every group below', action: () => { openGroupsBelow(row); } });
       items.push({ text: 'Close every group below', action: () => { closeGroupsBelow(row); } });
@@ -376,7 +378,7 @@ function rbAskSampleSize(plan, how, onOk) {
   dialog.appendChild(buttons);
   overlay.appendChild(dialog);
 
-  const before = document.activeElement;
+  const before = keyboardHolder();
   const finish = () => {
     document.removeEventListener('keydown', onKey, true);
     overlay.remove();
@@ -428,7 +430,7 @@ function rbChooseSend(payload, how) {
       else rbSend(whole, how, RB_SAMPLE_DEFAULT);
     }, (e) => {
       hideFileLoadTicker();
-      reportFailure('rbChooseSend', e, { userMessage: `The selection could not be read: ${e.message || e}` });
+      reportFailure('rbChooseSend', e, { told: `The selection could not be read. ${whyFailed(e)}` });
     });
     return;
   }
@@ -484,7 +486,7 @@ function rbSend(plan, how, n) {
     } catch (e) {
       hideFileLoadTicker();
       if (tab) tab.close();
-      reportFailure('rbSend', e, { userMessage: `${how === 'smui' ? 'Sending' : 'Saving'} the selection failed: ${e.message || e}` });
+      reportFailure('rbSend', e, { told: `The selection could not be ${how === 'smui' ? 'sent' : 'saved'}. ${whyFailed(e)}` });
     }
   })();
 }
@@ -515,10 +517,11 @@ function rbAttrsOf(node, notes, called) {
   const out = {};
   const unread = [];
   const all = FileService.attrs(node, unread);
+  const packed = node.type === 'Dataset' && !!packingOf(node);
   const lost = (what) => { const note = `${called}: ${what} cannot be read, the file is damaged there`; if (!notes.includes(note)) notes.push(note); };
   if (!Object.keys(all).length && unreadAttributes(node)) lost('its attributes');
   for (const [k, v] of Object.entries(all)) {
-    if (RB_PACKAGE_SKIP_ATTRS.has(k)) continue;
+    if (RB_PACKAGE_SKIP_ATTRS.has(k) || (packed && RB_PACKING_ATTRS.has(k))) continue;
     if (unread.includes(k)) { lost(`its attribute ${k}`); continue; }
     const p = rbPlainAttr(v);
     if (p != null && !(Array.isArray(p) && !p.length)) out[k] = p;
@@ -574,7 +577,7 @@ function rbSamplesOf(item, n, notes) {
   const values = rbValuesOf(item.node);
   const flat = values.data && !Array.isArray(values.data) ? values.data : null;
   const attrs = { probabilistic: 'TRUE', time_dependent: 'FALSE' };
-  const unit = getAttr(item.node, 'unit');
+  const unit = unitOf(item.node);
   if (unit != null) attrs.unit = String(unit);
   const pdf = getAttr(item.node, 'pdf');
   if (typeof pdf === 'string') attrs.pdf = pdf;

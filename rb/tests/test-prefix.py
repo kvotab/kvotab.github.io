@@ -41,6 +41,7 @@ import base64
 import io
 import json
 import re
+import struct
 import sys
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -431,8 +432,11 @@ async def main():
 
             csv = await page.ev('__csv()')
             rows = [r.split(',') for r in csv.strip().splitlines()[1:]]
+            # (kept in 32 bits: the numbers nearest to those written)
+            in_32 = lambda text: struct.unpack('f', struct.pack('f', float(text)))[0]
             check('the CSV holds the file\'s values, not the axis\'s',
-                  ([float(r[1]) for r in rows] == t['fileX'], [float(r[2]) for r in rows] == t['fileY']), (True, True))
+                  ([in_32(r[1]) for r in rows] == t['fileX'], [in_32(r[2]) for r in rows] == t['fileY']), (True, True))
+            check('  with the digits they were written with', max(len(v) for r in rows for v in r[1:]) <= 13)
 
             xl = await page.ev('__export()', timeout=60)
             cells, charts = workbook(xl['b64'])

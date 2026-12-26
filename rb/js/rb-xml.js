@@ -201,33 +201,57 @@ function xmlNode(el, ctx, depth) {
  * "Entity too big" in the Chrome before it: a bomb in text, one in an
  * attribute value, or one entity referenced 50,000 times. Safari has a limit
  * and words of its own, "Entity reference expansion limit reached", and reads
- * the last of the three.
+ * the last of the three. Firefox has the limit and no words for it.
  */
 const XML_OWN_WORDS = [
-  [/^(?:Maximum entity amplification factor exceeded|Entity too big|Entity reference expansion limit reached)\b/,
+  [/^(?:$|(?:Maximum entity amplification factor exceeded|Entity too big|Entity reference expansion limit reached)\b)/,
     (at) => `${at}its entities expand to more text than the browser will read, a limit that guards against entity bombs`]
 ];
+
+/** The element Firefox gives instead of a document that it cannot read. The one of Chrome and Safari is XHTML's, in what they have read. */
+const XML_FIREFOX_ERROR = 'http://www.mozilla.org/newlayout/xml/parsererror.xml';
+
+/**
+ * What the browser's parser found wrong with a document.
+ *
+ * Chrome and Safari: "error on line 1 at column 17: Opening and ending tag
+ * mismatch …", some with a pointer to functions of libxml2, their parser, at
+ * the end (", see xmlCtxtSetMaxAmplification."), which tells a reader nothing.
+ * Firefox has a line for what is wrong, one for the address of the page and one
+ * for the place, in the language of its menus, and the line of the file.
+ *
+ * @param {Document} doc
+ * @returns {{reason: string, line: string|undefined, column: string|undefined}|null} null where nothing is
+ */
+function xmlFault(doc) {
+  const all = [...doc.getElementsByTagName('parsererror')];
+  const firefox = all.find(e => e.namespaceURI === XML_FIREFOX_ERROR);
+  if (firefox) {
+    const [what, , place = ''] = firefox.textContent.split('\n');
+    const [, line, column] = /(\d+)\D+(\d+)/.exec(place) || [];
+    return { reason: what.replace(/^[^:]*:\s*/, '').replace(/\.$/, ''), line, column };
+  }
+  const error = all.find(e => e.namespaceURI === 'http://www.w3.org/1999/xhtml');
+  if (!error) return null;
+  const said = error.textContent.replace(/\s+/g, ' ');
+  const [, line, column, words = said.trim()] = /error on line (\d+) at column (\d+):\s*(.*?)(?:\s*Below is a rendering.*)?$/.exec(said) || [];
+  const reason = words.replace(/,?\s*see xml[A-Z]\w*(?=\.?$)/, '');
+  return { reason: line ? reason.replace(/\.$/, '') : reason, line, column };
+}
 
 /**
  * An XML document from its text; an error that says where, when it is not one:
  * in the page's words where it has its own (XML_OWN_WORDS), else in the
- * parser's less a pointer to its own functions: libxml2, the parser of Chrome
- * and Safari, ends some with ", see xmlCtxtSetMaxAmplification.", which tells
- * a reader nothing.
+ * parser's (xmlFault).
  */
 function xmlParse(text) {
   const doc = new DOMParser().parseFromString(text, 'application/xml');
-  const error = [...doc.getElementsByTagName('parsererror')].find(e => e.namespaceURI === 'http://www.w3.org/1999/xhtml');
-  if (error) {
-    const said = error.textContent.replace(/\s+/g, ' ');
-    const m = /error on line (\d+) at column (\d+):\s*(.*?)(?:\s*Below is a rendering.*)?$/.exec(said);
-    const plain = (s) => s.replace(/,?\s*see xml[A-Z]\w*(?=\.?$)/, '');
-    const reason = m ? plain(m[3]).replace(/\.$/, '') : plain(said.trim());
-    const own = XML_OWN_WORDS.find(([words]) => words.test(reason));
-    if (own) throw new Error(own[1](m ? `at line ${m[1]}, column ${m[2]}, ` : ''));
-    throw new Error(m ? `${reason} at line ${m[1]}, column ${m[2]}` : reason);
-  }
-  return doc;
+  const fault = xmlFault(doc);
+  if (!fault) return doc;
+  const { reason, line, column } = fault;
+  const own = XML_OWN_WORDS.find(([words]) => words.test(reason));
+  if (own) throw new Error(own[1](line ? `at line ${line}, column ${column}, ` : ''));
+  throw new Error(line ? `${reason} at line ${line}, column ${column}` : reason);
 }
 
 /** An XML document as the tree easWriteHdf5 writes: its root element at the top. */

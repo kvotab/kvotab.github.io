@@ -181,7 +181,7 @@ async def vectors(bws):
         await ev("__select('/hole/flux')")
         check('  the choice holds when it is there again', await ev('__field()[1]'), 'depth')
         await ev("__against('')")
-        check('its place, where that is chosen', await ev('[__lines()[0].slice(2), __titles()]'), [[[60, 1, 2, 3], [60, 0, 1, 4]], ['Element', 'Value (Bq/year)']])
+        check('its place, where that is chosen', await ev('[__lines()[0].slice(2), __titles()]'), [[[60, 1, 2, 3], [60, 0, 1, 4]], ['Element', 'flux (Bq/year)']])
         await ev("__select('/hole/level')")
         check('  for the next as well', await ev('__field()[1]'), 'Element')
         await ev("__select('/hole/short')")
@@ -222,19 +222,19 @@ async def vectors(bws):
         print('\nlog axes')
         await ev("__select('/hole/flux')")
         await ev("__against('/hole/depth')")
-        check('offered for both, where nothing is below zero and something above', await ev('__logs()'), [[False, 'Log₁₀ x'], [False, 'Log₁₀ y']])
+        check('offered for both, where nothing is below zero and something above', await ev('__logs()'), [[False, 'Log x'], [False, 'Log y']])
         await ev("__press('histLogX')")
         check('  the x axis by itself', await ev('__types()'), ['log', 'linear'])
         await ev("__press('histLogScale')")
         check('  and the y axis with it', await ev('__types()'), ['log', 'log'])
         await ev("__select('/hole/minus')")
-        check('not for what goes below zero; x keeps its own', await ev('[__logs(), __types()]'), [[[True, 'Log₁₀ x'], None], ['log', 'linear']])
+        check('not for what goes below zero; x keeps its own', await ev('[__logs(), __types()]'), [[[True, 'Log x'], None], ['log', 'linear']])
         await ev("__select('/hole/flux')")
         check('  the one it had to give up is not on again by itself', await ev('__types()'), ['log', 'linear'])
         await ev("__against('/hole/minus')")
         check('nor against what goes below zero', await ev('[__logs()[0], __types()[0]]'), [None, 'linear'])
         await ev("__against('')")
-        check('against its place there is one scale', await ev('__logs()'), [None, [False, 'Log₁₀ scale']])
+        check('against its place there is one scale', await ev('__logs()'), [None, [False, 'Log scale']])
         await ev("__draw('histogram')")
         check('a histogram has one only where every value is above zero', await ev('__logs()'), [None, None])
         check('nothing on the console', page.logs[:3], [])
@@ -320,14 +320,14 @@ async def matrix(bws):
         await ev("__draw('line')")
         check('as lines, its columns against the rows\' numbers', await ev('[__lines(), __titles()]'),
               [[['Column 1', 'lines+markers', [1, 2, 3, 4, 5], [11, 21, 31, 41, 51]], ['Column 2', 'lines+markers', [1, 2, 3, 4, 5], [12, 22, 32, 42, 52]],
-                ['Column 3', 'lines+markers', [1, 2, 3, 4, 5], [13, 23, 33, 43, 53]]], ['Row', 'Value (K)']])
+                ['Column 3', 'lines+markers', [1, 2, 3, 4, 5], [13, 23, 33, 43, 53]]], ['Row', 'wall (K)']])
         check('  what is as long as its rows or its columns to choose from', await ev('__field()'), [['Row or column', 'along', 'height'], 'Row or column'])
         await ev("__against('/m/height')")
         check('against what is as long as a column: the columns', await ev('[__lines()[0], __lines().length, __titles()]'),
-              [['Column 1', 'lines+markers', [0, 1, 2, 3, 4], [11, 21, 31, 41, 51]], 3, ['height (m)', 'Value (K)']])
+              [['Column 1', 'lines+markers', [0, 1, 2, 3, 4], [11, 21, 31, 41, 51]], 3, ['height (m)', 'wall (K)']])
         await ev("__against('/m/along')")
         check('against what is as long as a row: the rows', await ev('[__lines()[1], __lines().length, __titles()]'),
-              [['Row 2', 'lines+markers', [100, 200, 300], [21, 22, 23]], 5, ['along (cm)', 'Value (K)']])
+              [['Row 2', 'lines+markers', [100, 200, 300], [21, 22, 23]], 5, ['along (cm)', 'wall (K)']])
         await ev("__select('/m/square')")
         check('a square one: its columns', await ev('[__lines()[1], __field()]'), [['Column 2', 'lines+markers', [100, 200, 300], [12, 22, 32]], [['Row or column', 'along'], 'along']])
         # More cells a side than a browser makes a picture of (65,535 in Chrome): 0 in one half and 10 in the other,
@@ -398,19 +398,19 @@ MIXED = r"""(async () => {
 async def note(bws):
     tid, page = await start(bws)
     ev = page.ev
-    said = "[document.querySelector('.info-multi-header').textContent.replace(/^\\S+ /, ''), [...document.querySelectorAll('#info .file-data-section')].filter(s => s.querySelector('.rb-not-drawn')).map(s => s.textContent.match(/\\/in\\/\\w+|\\/out\\/\\w+/)[0])]"
+    said = "[document.getElementById('datasetInfoHeading').firstChild.nodeValue.trim(), [...document.querySelectorAll('#info .file-data-section')].filter(s => s.querySelector('.rb-not-drawn')).map(s => s.textContent.match(/\\/in\\/\\w+|\\/out\\/\\w+/)[0])]"
     try:
         print('\nseries over time with others')
         await ev(MIXED)
         await ev("__select('/out/a', '/out/b')")
-        check('two series: nothing to say', await ev(f'[{said}, __lines().length]'), [['2 datasets selected', []], 2])
+        check('two series: nothing to say', await ev(f'[{said}, __lines().length]'), [['2 datasets', []], 2])
         await ev("__select('/out/a', '/in/flux', '/in/words')")
         check('those that are not series are left out, and said to be', await ev(f'[{said}, __lines().map(l => l[0])]'),
-              [['3 datasets selected, 2 of them not in the chart', ['/in/flux', '/in/words']], ['a']])
+              [['3 datasets, 2 of them not in the chart', ['/in/flux', '/in/words']], ['a']])
         await ev("__select('/out/a', '/in/kd')")
-        check('one value is drawn flat across it, and nothing said', await ev(f'[{said}, document.getElementById("plotlyChart").data.map(t => [t.name, new Set(t.y).size])]'), [['2 datasets selected', []], [['a', 20], ['kd', 1]]])
+        check('one value is drawn flat across it, and nothing said', await ev(f'[{said}, document.getElementById("plotlyChart").data.map(t => [t.name, new Set(t.y).size])]'), [['2 datasets', []], [['a', 20], ['kd', 1]]])
         await ev("__select('/in/flux', '/in/words')")
-        check('without a series over time all are drawn by their values', await ev(f'[{said}, document.getElementById("plotlyChart").data.filter(t => t.type === "histogram").length]'), [['2 datasets selected', []], 2])
+        check('without a series over time all are drawn by their values', await ev(f'[{said}, document.getElementById("plotlyChart").data.filter(t => t.type === "histogram").length]'), [['2 datasets', []], 2])
         check('nothing on the console', page.logs[:3], [])
     finally:
         await close(bws, tid)

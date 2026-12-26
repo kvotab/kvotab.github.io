@@ -313,7 +313,7 @@ async function toggleShowCI() {
   const overtaken = chartAsItIs();
   try {
     if (shouldShowLoader) {
-      showChartLoading(chartContainer, 'Calculating confidence interval...');
+      showChartLoading(chartContainer, 'Calculating the confidence interval…');
       await yieldForPaint();
       // (a chart drawn since has its own band; unticked since, it is to have none)
       if (overtaken() || !document.getElementById('showCI').checked) return;
@@ -416,7 +416,7 @@ async function toggleShowSDOM() {
   const overtaken = chartAsItIs();
   try {
     if (shouldShowLoader) {
-      showChartLoading(chartContainer, 'Calculating SEM band...');
+      showChartLoading(chartContainer, 'Calculating the standard error…');
       await yieldForPaint();
       if (overtaken() || !document.getElementById('showSDOM').checked) return;
     }
@@ -625,6 +625,8 @@ function toggleShowIteration() {
       line: { color, width: 1, dash: 'dot' },
       showlegend: true,
       _isIterTrace: true,
+      _digits: trace._digits,
+      _digitsX: trace._digitsX,
       _py: pyDerivedRecipe(trace, 'iteration', r),
     });
   });

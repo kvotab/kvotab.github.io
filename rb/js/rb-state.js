@@ -62,8 +62,8 @@ let currentChartData = null;
 let currentPdfHistogram = false;
 /** @type {Object|null} Stored PDF histogram data for re-rendering on theme/log change */
 let currentPdfHistogramData = null;
-/** @type {{vector: string, matrix: string}} How the data preview draws a vector (histogram or scatter) and a matrix (heatmap, histogram or scatter) */
-let histogramMode = { vector: 'histogram', matrix: 'heatmap' };
+/** @type {{vector: string, scaled: string, matrix: string}} How the data preview draws a vector, one along a scale, and a matrix (previewKind) */
+let histogramMode = { vector: 'histogram', scaled: 'line', matrix: 'heatmap' };
 /** @type {string|null} Filename of the first enabled file (determines tree structure source) */
 let currentTreeFile = null;
 /** @type {string} Selected background overlay source for special group charts */
@@ -92,15 +92,6 @@ window._treeRefreshCancelled = false;
 /** @type {number} Counter for drag enter/leave events to handle nested elements */
 let dragCounter = 0;
 
-
-/**
- * The welcome panel: what the information panel shows while nothing is
- * selected. It is the page's own markup, read here before anything has put
- * something else in its place (resetInfoPanel puts it back), so the text is
- * written once, in rb.html.
- * @constant {string}
- */
-const INFO_PANEL_DEFAULT_MESSAGE = document.getElementById('info').innerHTML;
 
 /**
  * Nothing selected: no dataset, no group, no file's own tree, and no

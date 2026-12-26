@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Emit rb.html's icon: resources/images/rb-icon.svg, and from it
-rb-icon-32.png (the fallback), rb-icon-180.png (the touch icon) and
-rb-vscode/icon.png, the VS Code extension's icon, which VS Code wants as a
+rb-icon-32.png (the fallback), rb-icon-180.png (the touch icon), the icons of
+the installed app that rb/rb.webmanifest names -- 192 and 512 pixels, and one
+of 512 whose drawing stays inside the circle that Android may cut out of it --
+and rb-vscode/icon.png, the VS Code extension's icon, which VS Code wants as a
 PNG of at least 128 px.
 
-    python3 scripts/gen-rb-icon.py            # the SVG and the three PNGs
+    python3 scripts/gen-rb-icon.py            # the SVG and the PNGs
     python3 scripts/gen-rb-icon.py --svg-only
 
 The drawing is the H of the HDF Group's mark, its crossbar cut through the
@@ -59,6 +61,9 @@ SIZE = 64      # the viewBox
 PIXEL = SIZE / 16
 TOUCH_PLATE = '#352921'   # kompartment/icon-180.png's plate, as smui's and dose's
 TOUCH_DRAWN = 136         # the 64-unit square drawn this many pixels wide on 180
+
+# The installed app's icons: file, size, and the drawing's share of the width.
+APP = (('rb-icon-192.png', 192, 0.75), ('rb-icon-512.png', 512, 0.75), ('rb-icon-maskable-512.png', 512, 0.625))
 
 S = math.cos(math.pi / 6)
 TOP, RIGHT, LEFT = '#f3b87b', '#bb6c5d', '#344126'
@@ -323,7 +328,7 @@ def pixels(png):
     return w, h, out
 
 
-def looks_drawn(png, size):
+def looks_drawn(png, size, share=0.02):
     """The picture is the drawing: the right size, and each of the three tones
     is there, over the plate or the transparency, in a fair share of it."""
     w, h, px = pixels(png)
@@ -333,9 +338,22 @@ def looks_drawn(png, size):
     near = lambda p, q: all(abs(a - b) <= 6 for a, b in zip(p, q))
     for name, rgb in hexes.items():
         n = sum(1 for p in px if p[3] == 255 and near(p[:3], rgb))
-        if n < 0.02 * w * h:
+        if n < share * w * h:
             return f'{png.name} hardly holds {name} ({n} pixels): not the drawing'
     return None
+
+
+def app_icons():
+    """The installed app's, on the touch icon's plate."""
+    for name, size, share in APP:
+        png, drawn = ROOT / 'resources/images' / name, round(size * share)
+        rasterise(f'<!doctype html><body style="margin:0;background:{TOUCH_PLATE}">'
+                  f'<img src="{OUT.as_uri()}" width="{drawn}" height="{drawn}" '
+                  f'style="display:block;margin:{(size - drawn) // 2}px">', png, size, size)
+        bad = looks_drawn(png, size, 0.02 * share ** 2)
+        if bad:
+            sys.exit(bad)
+        print(f'wrote {png.relative_to(ROOT)}')
 
 
 def main():
@@ -369,6 +387,7 @@ def main():
         if bad:
             sys.exit(bad)
     print(f'wrote {PNG32.relative_to(ROOT)}, {PNG180.relative_to(ROOT)} and {VSCODE.relative_to(ROOT)}')
+    app_icons()
 
 
 if __name__ == '__main__':

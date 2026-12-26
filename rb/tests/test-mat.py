@@ -295,9 +295,11 @@ PREVIEW = """(async () => {
            vector: !!(currentPdfHistogramData && currentPdfHistogramData.vector),
            pressed: [...document.querySelectorAll('#histModeToggle button')].filter(b => !b.hidden).map(b => [b.dataset.mode, b.getAttribute('aria-pressed')]),
            disabled: [...document.querySelectorAll('#histModeToggle button')].filter(b => b.disabled).map(b => [b.dataset.mode, b.title]),
-           colorbar: ((pd.data || []).find(t => t.showscale) || {}).colorbar?.title?.text,
+           colorbar: ((pd.data || []).find(t => t.showscale) || {}).colorbar?.title?.text, ticks: ((pd.data || []).find(t => t.showscale) || {}).colorbar?.ticktext || null,
            panels: (fl.annotations || []).map(a => a.text), element: visible('histIterLabel'), stats: visible('histStatsLabel'),
-           slice: visible('histSliceLabel') ? document.getElementById('histSliceText').textContent : null,
+           view: visible('histView') ? [...document.querySelectorAll('#histView .rb-view-field')].map(f => f.querySelector('select')
+             ? f.firstChild.textContent.trim() + ' ' + f.querySelector('select').selectedOptions[0].text
+             : f.firstChild.textContent.trim() + ' ' + f.querySelector('input[type=number]').value + f.querySelector('.rb-view-said').textContent) : null,
            xAxis: visible('histXLabel') ? [...document.getElementById('histXSelect').options].map(o => o.text) : null,
            xType: fl.xaxis && fl.xaxis.type,
            log: visible('histLogLabel'), pdf: visible('histPdfLabel'), place: document.getElementById('histIterText').textContent };
@@ -647,14 +649,14 @@ async def main():
             v = await preview(page, '/v')
             check('a vector of doubles is drawn: a histogram of its values, under its name',
                   (v['shown'], v['vector'], [(t['type'], t['name'], t['n']) for t in v['traces']], v['x'], v['y']),
-                  (True, True, [('histogram', 'v', 1000)], 'Value', 'Probability Density'))
+                  (True, True, [('histogram', 'v', 1000)], 'v', 'Probability density'))
             check('  Histogram, Scatter and Line offered, Histogram pressed; log offered, the values all positive; a place is an Element',
-                  (v['pressed'], v['log'], v['place']), ([['histogram', 'true'], ['scatter', 'false'], ['line', 'false']], True, 'Element:'))
+                  (v['pressed'], v['log'], v['place']), ([['histogram', 'true'], ['scatter', 'false'], ['line', 'false']], True, 'Element'))
             await page.ev("document.querySelector('#histModeToggle button[data-mode=scatter]').click()")
             v = await page.ev(PREVIEW, timeout=30)
             check('Scatter: each value against its place, counted from 1',
                   (v['mode'], v['traces'][0]['type'], v['traces'][0]['n'], v['traces'][0]['x'], v['traces'][0]['y'], v['x'], v['y'], v['pressed']),
-                  ('scatter', 'scatter', 1000, [1, 2, 3], VECTOR[:3], 'Element', 'Value', [['histogram', 'false'], ['scatter', 'true'], ['line', 'false']]))
+                  ('scatter', 'scatter', 1000, [1, 2, 3], VECTOR[:3], 'Element', 'v', [['histogram', 'false'], ['scatter', 'true'], ['line', 'false']]))
             await page.ev("document.getElementById('histStats').click()")
             v = await page.ev(PREVIEW, timeout=30)
             mean = sum(VECTOR) / len(VECTOR)
@@ -663,7 +665,7 @@ async def main():
                   (sorted(levels), levels['Mean']['x'], levels['Mean']['y'][0]),
                   (sorted(['Mean', 'Geo. Mean', 'P5', 'P50 (median)', 'P95']), [1, 1000], mean))
             await page.ev("document.getElementById('histStats').click(); document.getElementById('histLogScale').click()")
-            check('  Log₁₀ makes its value axis logarithmic', (await page.ev(PREVIEW, timeout=30))['yType'], 'log')
+            check('  Log scale makes its value axis logarithmic', (await page.ev(PREVIEW, timeout=30))['yType'], 'log')
             await page.ev("""(() => { document.getElementById('histLogScale').click();
                 const i = document.getElementById('histIterNum'); i.value = '5'; i.dispatchEvent(new Event('input', { bubbles: true })); })()""")
             v = await page.ev(PREVIEW, timeout=30)
@@ -688,7 +690,7 @@ async def main():
             m = await preview(page, '/mtx')
             check('a matrix is drawn as a heatmap: a cell for each value, the first row at the top',
                   (m['shown'], m['traces'][0]['type'], m['traces'][0]['z'], m['x'], m['y'], m['yReversed'], m['colorbar']),
-                  (True, 'heatmap', [[0, 3, 6, 9], [1, 4, 7, 10], [2, 5, 8, 11]], 'Column', 'Row', True, 'Value'))
+                  (True, 'heatmap', [[0, 3, 6, 9], [1, 4, 7, 10], [2, 5, 8, 11]], 'Column', 'Row', True, 'mtx'))
             check('  Heatmap, Histogram, Scatter and Line offered, Heatmap pressed; no element to ask for, no statistics',
                   (m['pressed'], m['element'], m['stats']),
                   ([['heatmap', 'true'], ['histogram', 'false'], ['scatter', 'false'], ['line', 'false']], False, False))
@@ -708,8 +710,8 @@ async def main():
             await page.ev("__click('/pm', false)")
             await page.ev("document.getElementById('histLogScale').checked || document.getElementById('histLogScale').click()")
             pm = await page.ev(PREVIEW, timeout=30)
-            check('  Log₁₀ colours a positive matrix by the log of its values',
-                  (pm['traces'][0]['z'], pm['colorbar']), ([[0, 1], [2, 3]], 'log₁₀(Value)'))
+            check('  Log scale colours a positive matrix by the log of its values, the colours named by the values themselves',
+                  (pm['traces'][0]['z'], pm['colorbar'], pm['ticks']), ([[0, 1], [2, 3]], 'pm', ['1', '10', '10<sup>2</sup>', '10<sup>3</sup>']))
             await page.ev("document.getElementById('histLogScale').click()")
             nm = await preview(page, '/nm')
             check('  NaN and Inf leave their cells blank', nm['traces'][0]['z'], [[1, None], [None, 4]])
@@ -735,29 +737,32 @@ async def main():
             check('  and Excel, which has no heatmap, says where its values are',
                   said, "Excel draws no histogram or heatmap: Download Excel, under the dataset's information, writes its values.")
             c = await preview(page, '/cube')
-            check('an array of three dimensions: a heatmap of its first slice, which says which',
-                  (c['traces'][0]['type'], c['traces'][0]['name'], c['traces'][0]['z'], c['slice']),
-                  ('heatmap', 'cube (:, :, 1)', [[0, 2, 4], [1, 3, 5]], 'of 4 · (:, :, 1)'))
-            slice = "(n) => { const i = document.getElementById('histSliceNum'); i.value = String(n); i.dispatchEvent(new Event('input', { bubbles: true })); }"
-            await page.ev(f"({slice})(4)")
+            check('an array of three dimensions: a heatmap of its first page, as MATLAB has them, which says which',
+                  (c['traces'][0]['type'], c['traces'][0]['name'], c['traces'][0]['z'], c['view']),
+                  ('heatmap', 'cube (:, :, 1)', [[0, 2, 4], [1, 3, 5]], ['Rows Dimension 1 (2)', 'Columns Dimension 2 (3)', 'Dimension 3 1 of 4']))
+            place = """(dim, n) => { const i = document.querySelector(`#histView input[type=number][aria-label="Place along Dimension ${dim}"]`);
+                i.value = String(n); i.dispatchEvent(new Event('input', { bubbles: true })); }"""
+            await page.ev(f"({place})(3, 4)")
             c = await page.ev(PREVIEW, timeout=30)
-            check('  Slice 4 is A(:, :, 4)', (c['traces'][0]['z'], c['slice']), ([[18, 20, 22], [19, 21, 23]], 'of 4 · (:, :, 4)'))
+            check('  Page 4 is A(:, :, 4)', (c['traces'][0]['z'], c['traces'][0]['name'], c['view'][2]),
+                  ([[18, 20, 22], [19, 21, 23]], 'cube (:, :, 4)', 'Dimension 3 4 of 4'))
             await page.ev("document.querySelector('#histModeToggle button[data-mode=histogram]').click()")
             c = await page.ev(PREVIEW, timeout=30)
-            check('  and its histogram is the slice\'s values', [(t['type'], t['n']) for t in c['traces']], [('histogram', 6)])
+            check('  and its histogram is the page\'s values', [(t['type'], t['n']) for t in c['traces']], [('histogram', 6)])
             await page.ev("document.querySelector('#histModeToggle button[data-mode=heatmap]').click()")
             h = await preview(page, '/hyper')
-            check('  another array starts at slice 1 again', h['slice'], 'of 6 · (:, :, 1, 1)')
-            await page.ev(f"({slice})(5)")
+            check('  another array starts at its own first page, with a place for each dimension that is left',
+                  (h['traces'][0]['name'], h['view'][2:]), ('hyper (:, :, 1, 1)', ['Dimension 3 1 of 2', 'Dimension 4 1 of 3']))
+            await page.ev(f"({place})(4, 3)")
             h = await page.ev(PREVIEW, timeout=30)
-            check('  of four dimensions, its slices counted as MATLAB counts pages, the third fastest',
-                  (h['traces'][0]['z'], h['slice']), ([[16, 18], [17, 19]], 'of 6 · (:, :, 1, 3)'))
+            check('  of four dimensions, A(:, :, 1, 3)', (h['traces'][0]['z'], h['traces'][0]['name']), ([[16, 18], [17, 19]], 'hyper (:, :, 1, 3)'))
             d3 = await preview(page, '/d_3d')
-            await page.ev(f"({slice})(2)")
+            await page.ev(f"({place})(3, 2)")
             d3 = await page.ev(PREVIEW, timeout=30)
-            check('  MATLAB\'s own reshape(1:24, 2, 3, 4), slice 2', (d3['traces'][0]['z'], d3['slice']),
-                  ([[7, 9, 11], [8, 10, 12]], 'of 4 · (:, :, 2)'))
-            check('  a matrix has no slices to choose', (await preview(page, '/mtx'))['slice'], None)
+            check('  MATLAB\'s own reshape(1:24, 2, 3, 4), page 2', (d3['traces'][0]['z'], d3['traces'][0]['name']),
+                  ([[7, 9, 11], [8, 10, 12]], 'd_3d (:, :, 2)'))
+            check('  and the array left at page 4 is at page 4', (await preview(page, '/cube'))['traces'][0]['name'], 'cube (:, :, 4)')
+            check('  a matrix has no place to choose', (await preview(page, '/mtx'))['view'], None)
 
             # --- several selected --------------------------------------------------
             add = "(async (p) => { __row(p, false).dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true })); await __wait(400); })"
@@ -811,10 +816,10 @@ async def main():
             await page.ev(f"({ask})('')")
             await page.ev("document.getElementById('histLogScale').click()")
             sel = await page.ev(PREVIEW, timeout=30)
-            check('  Log₁₀ y makes the y axis logarithmic', (sel['xType'], sel['yType']), ('linear', 'log'))
+            check('  Log y makes the y axis logarithmic', (sel['xType'], sel['yType']), ('linear', 'log'))
             await page.ev("document.getElementById('histLogX').click()")
             sel = await page.ev(PREVIEW, timeout=30)
-            check('  and Log₁₀ x the x axis', (sel['xType'], sel['yType']), ('log', 'log'))
+            check('  and Log x the x axis', (sel['xType'], sel['yType']), ('log', 'log'))
             await page.ev("document.getElementById('histLogScale').click(); document.getElementById('histLogX').click()")
             await page.ev("__click('/v', false)")
             await page.ev(f"{add}('/v2')")

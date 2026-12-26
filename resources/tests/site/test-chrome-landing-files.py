@@ -66,6 +66,8 @@ async def asked(t, chrome):
     for name, contents, want in (
             ('data.h5', '', ['Data Browser', 'User Interface for statsmodels', 'Simple Functions']),
             ('DATA.H5', '', ['Data Browser', 'User Interface for statsmodels', 'Simple Functions']),
+            ('flow.nc', '', ['Data Browser', 'User Interface for statsmodels']),
+            ('runs.npz', '', ['Data Browser']),
             ('report.docx', '', ['Zoterify', 'SKB Reference Checker']),
             ('bok.se', '', ['Digital årsredovisning', 'Inkomstdeklaration']),
             ('song.flac', '', ['Karaoke']),
@@ -197,6 +199,7 @@ def picture():
 # not in view as the page opens, also what shows that it has been brought there.
 HANDED = [
     ('rb', 'numbers.json', '{"weights": [1, 2, 3]}', '/ (numbers.json)'),
+    ('rb', 'depths.csv', 'depth,flow\n1,2\n3,4\n', '/ (depths.csv)'),
     ('smui', 'table.csv', 'height,weight\n1,2\n3,4\n', 'Opened table.csv: 2 rows × 2 columns'),
     ('pylab', 'script.m', 'x = 1;\n', 'when it is ready'),
     ('kompartment', 'decay.json', ROOT / 'kompartment/examples/decay-chain.json', 'Neptunium series ingrowth'),

@@ -1,0 +1,36 @@
+{
+  "name": "Data Browser",
+  "short_name": "Data Browser",
+  "description": "Opens HDF5, NetCDF, MATLAB, NumPy, CSV, JSON and XML files: the tree of what they hold, and its values as charts and tables.",
+  "id": "/rb.html",
+  "start_url": "../rb.html",
+  "scope": "../rb",
+  "display": "standalone",
+  "background_color": "#14171c",
+  "theme_color": "#14171c",
+  "lang": "en",
+  "categories": ["productivity", "utilities", "education"],
+  "icons": [
+    { "src": "../resources/images/rb-icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "../resources/images/rb-icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "../resources/images/rb-icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "launch_handler": { "client_mode": ["focus-existing", "auto"] },
+  "file_handlers": [
+    {
+      "action": "../rb.html",
+      "accept": {
+        "application/x-hdf5": [".h5", ".hdf5", ".he5", ".hdf", ".h5ad", ".h5mu", ".loom", ".nxs", ".keras"],
+        "application/x-netcdf": [".nc", ".nc4", ".cdf"],
+        "application/x-matlab-data": [".mat", ".fig"],
+        "application/x-numpy-data": [".npy", ".npz"],
+        "application/x-ecolego": [".eas"],
+        "text/csv": [".csv"],
+        "text/tab-separated-values": [".tsv"],
+        "application/json": [".json", ".jsonc"],
+        "application/geo+json": [".geojson"],
+        "application/xml": [".xml"]
+      }
+    }
+  ]
+}

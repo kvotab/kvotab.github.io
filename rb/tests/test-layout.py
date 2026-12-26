@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Help, the chart's menu, the bars that are dragged, and a narrow window.
 
-    Help          the ? at the files bar's right end opens the page's own
-                  help, the text it starts with, in a panel at the window's
-                  right side, under the bar and over the page, which stays
-                  as it is and works; Escape, the × and the ? close it
+    Help          the ? at the files bar's right end opens the page's help in
+                  a panel at the window's right side, under the bar and over
+                  the page, which stays as it is and works; Escape, the × and
+                  the ? close it (what is in it: test-help.py)
     the chart     a right-click on it opens a menu: the chart copied or saved
                   as a PNG or SVG picture, its data as CSV or Excel, and for
                   a time chart the Python that draws it (rb-export.js). The
@@ -80,12 +80,12 @@ STANDINS = r"""(() => {
 HELP = r"""(() => {
   const p = document.getElementById('rbHelpPanel'), b = document.getElementById('rbHelp');
   if (!p) return { made: false, shown: false, expanded: b ? b.getAttribute('aria-expanded') : null, role: null, name: null, heading: null,
-    sections: [], underBar: -1, toFooter: -1, atRight: -1, width: 0, scroll: -1, focus: document.activeElement === b ? 'button' : null };
+    parts: 0, underBar: -1, toFooter: -1, atRight: -1, width: 0, scroll: -1, focus: document.activeElement === b ? 'button' : null };
   const r = p.getBoundingClientRect(), bar = document.getElementById('rbBar').getBoundingClientRect();
   const foot = document.querySelector('body > footer'), f = foot && getComputedStyle(foot).display !== 'none' ? foot.getBoundingClientRect().top : innerHeight;
   return { made: true, shown: !p.hidden && r.width > 0, expanded: b.getAttribute('aria-expanded'), role: p.getAttribute('role'),
     name: p.getAttribute('aria-label'), heading: p.querySelector('.rb-help-head h3').textContent,
-    sections: [...p.querySelectorAll('.welcome-section h4')].map(h => h.textContent),
+    parts: p.querySelectorAll('.help-topic').length,
     underBar: Math.round(r.top - bar.bottom), toFooter: Math.round(f - r.bottom), atRight: Math.round(innerWidth - r.right), width: Math.round(r.width),
     scroll: p.querySelector('.rb-help-body').scrollTop,
     focus: document.activeElement === p.querySelector('.rb-help-close') ? 'close' : document.activeElement === b ? 'button' : (document.activeElement.id || document.activeElement.tagName) };
@@ -290,16 +290,11 @@ async def the_help(bws):
           return [b.parentElement === bar, b.getAttribute('aria-label'), b.getAttribute('aria-expanded'), b.textContent.trim(), !!b.title]; })()""")
         check('the ? is at the files bar\'s right end, named Help', b, [True, 'Help', 'false', '?', True])
         await go(page, CL36)
-        check('with a dataset selected the page\'s opening text is not on it',
-              await page.ev("!!document.querySelector('#info .welcome-panel')"), False)
         await press_on(page, '#rbHelp')
         h = await page.ev(HELP)
         check('the ? opens the help beside the page', [h['made'], h.get('shown'), h['expanded']], [True, True, 'true'])
         check('  a dialog named Help', [h['role'], h['name'], h['heading']], ['dialog', 'Help', 'Help'])
-        check('  with the page\'s own text, the keys among it', h['sections'],
-              ['Getting Started', 'Files', 'The Tree and the Selection', 'Charts over Time', 'Other Values', 'Other Kinds of File', 'Keyboard', 'Chart Controls'])
-        check('  which is the text the page opens with', await page.ev(
-            "document.querySelector('#rbHelpPanel .rb-help-body').innerHTML === INFO_PANEL_DEFAULT_MESSAGE"), True)
+        check('  with the help in it', h['parts'] > 5)
         check('  under the files bar, down to the footer, at the window\'s right edge', [h['underBar'] >= 0, h['toFooter'], h['atRight'], h['width']], [True, 0, 0, 480])
         check('  the keyboard is on its ×', h['focus'], 'close')
         check('the page under it is as it was', await page.ev("[selectedDatasetPath, (document.getElementById('plotlyChart').data || []).length > 0]"), [CL36, True])
@@ -332,7 +327,7 @@ async def the_help(bws):
         check('in the full window it is under the bar still, and down to the window\'s edge', [h['underBar'] >= 0, h['toFooter']], [True, 0])
         await page.ev('setFullWindow(false); closeHelp()')
         tips = await page.ev("document.querySelector('#rbHelpPanel').textContent.replace(/\\s+/g, ' ')")
-        check('the help says what a right-click on the chart gives', 'Right-click the chart to copy it, to save it as a PNG or SVG picture, or to download its data as CSV or Excel' in tips, True)
+        check('the help says what a right-click on the chart gives', 'a right-click on the chart: copy the chart, save it as a PNG or SVG picture, or download its data as CSV or Excel' in tips, True)
         check('nothing on the console', page.logs[:3], [])
     finally:
         await close(bws, tid)
@@ -354,8 +349,8 @@ async def the_chart_menu(bws):
         await press_on(page, '#plotlyChart', button='right')
         m = await menu_open(page)
         check('a right-click on the chart opens its menu', m and m['head'], 'The chart')
-        check('  the chart as a picture, its data as a file, and for a time chart its Python',
-              m and [m['items'], m['seps']], [CHART_MENU + ['Python for this chart…', 'Reference line…'], 3])
+        check('  the chart as a picture, its data as a file, for a time chart its Python, and the page on paper',
+              m and [m['items'], m['seps']], [CHART_MENU + ['Python for this chart…', 'Print, or save as PDF…', 'Reference line…'], 4])
         check('  in view, the keyboard on its first line', m and [m['inView'], m['focus']], [True, 'Copy the chart'])
         await key(page, 'Escape')
         check('Escape closes it', await page.ev(MENU), None)
@@ -389,7 +384,7 @@ async def the_chart_menu(bws):
         await choose('Download the data as CSV')
         await until(page, 'window.__saved.length > 0')
         check('Download the data as CSV saves the chart\'s data', await page.ev(
-            "window.__saved.map(s => [/^chart_data_\\d+\\.csv$/.test(s.name), s.kind])"), [[True, 'text/csv']])
+            "window.__saved.map(s => [s.name, s.kind])"), [['total_Cl-36_sample-a.csv', 'text/csv']])
         check('  and the menu is closed', await page.ev(MENU), None)
         await choose('Download the data and the chart as Excel')
         await until(page, 'window.__excel > 0', 10)
@@ -397,17 +392,17 @@ async def the_chart_menu(bws):
         await page.ev('window.__saved.length = 0; window.__grounds.length = 0')
         await choose('Save as SVG')
         await until(page, 'window.__saved.length > 0')
-        check('Save as SVG saves a drawing', await page.ev("window.__saved.map(s => [/^chart_\\d+\\.svg$/.test(s.name), s.kind])"),
-              [[True, 'data:image/svg+xml,%3C']])
+        check('Save as SVG saves a drawing', await page.ev("window.__saved.map(s => [s.name, s.kind])"),
+              [['total_Cl-36_sample-a.svg', 'data:image/svg+xml,%3C']])
         check('  on no ground, to lie on any page', await page.ev('window.__grounds'), [['svg', 'rgba(0,0,0,0)', 'rgba(0,0,0,0)']])
         check('  and the chart on the page has its own ground again', await page.ev(GROUND), ground)
         await page.ev('window.__saved.length = 0; window.__grounds.length = 0')
         await choose('Save as PNG')
         await until(page, 'window.__saved.length > 0')
-        check('Save as PNG saves a picture', await page.ev("window.__saved.map(s => [/^chart_\\d+\\.png$/.test(s.name), s.kind])"),
-              [[True, 'data:image/png;base64,']])
+        check('Save as PNG saves a picture', await page.ev("window.__saved.map(s => [s.name, s.kind])"),
+              [['total_Cl-36_sample-a.png', 'data:image/png;base64,']])
         check('  of 2400 by 1600 dots, on white paper', [await page.ev('window.__saved.map(s => s.dots)'), await page.ev('window.__grounds')],
-              [[[2400, 1600]], [['png', '#ffffff', '#ffffff']]])
+              [[[2400, 1600]], [['svg', '#ffffff', '#ffffff']]])
         check('  the chart on the page has its own ground again', await page.ev(GROUND), ground)
         # A picture that cannot be made: said, and the chart is as it was
         await page.ev("(() => { window.__toImage = Plotly.toImage; Plotly.toImage = async () => { throw new Error('a stand-in'); }; window.__saved.length = 0; })()")
@@ -446,7 +441,7 @@ async def the_chart_menu(bws):
         await until(page, 'window.__saved.length > 0')
         flat = [str(c).replace(' ', '') for c in dark]
         check('on a dark page a picture is the chart as it looks, on its own ground',
-              [dark != ground, await page.ev('window.__grounds'), await page.ev(GROUND)], [True, [['png'] + flat], dark])
+              [dark != ground, await page.ev('window.__grounds'), await page.ev(GROUND)], [True, [['svg'] + flat], dark])
         await page.ev("document.documentElement.setAttribute('data-theme', 'light')")
         await asyncio.sleep(1.0)
 

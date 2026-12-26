@@ -21,9 +21,11 @@
        files bar is the webview's: no kvot mark and no full window button,
        Add Files for the Open menu, whose other ways (a URL, Google Drive, the
        sample data, this extension's download) are the site's, and a
-       light/dark toggle for the site's switch. The welcome text that names
-       them changes with them; the tip on the tree's menu says it saves
-       (there is no User Interface for statsmodels here to send to);
+       light/dark toggle for the site's switch. So is its start screen, which
+       a view has until its file is open and again once the last is closed:
+       it waits for the file, and has Add Files and none of the site's other
+       ways in. The help's own text tells the two apart by itself (the lines
+       of class rb-site-only and rb-vscode-only, in rb-help.js);
      * the workers the page starts are bundled as source, which is how
        webview/early.js starts them.
 
@@ -51,7 +53,7 @@ const CACHE = path.join(HERE, '.cache');
   change with them: compare, then put the new hash here.
 */
 const READER_MIRRORS = {
-  'rb/js/rb-lazy-worker.js': 'sha256-KAllmyx56VTx5Lt3HISvAK77wnuccxTLhkTQeTGSrZ0='
+  'rb/js/rb-lazy-worker.js': 'sha256-zhji5baid9McRCT/gh80FjTuyJmbf8UI3+b79rePc5c='
 };
 
 /* Files the site does not load but the extension ships, pinned here. */
@@ -62,27 +64,23 @@ const EXTRA = [
     integrity: 'sha384-AVanQsMzkodQFWEOGoE6PzX1XzHnUG4IbSjwE8Om6l1Lckxmx9NMKL1JP6wue6by' }
 ];
 
-/* The welcome panel's text is in rb.html alone: the page's scripts put back
-   what the page was served with (INFO_PANEL_DEFAULT_MESSAGE in rb-state.js),
-   so changing it here changes it wherever it is shown.
-   Its first step names the Open menu; here it names the Explorer. */
-const WELCOME_LOAD = '<li><strong>Load files</strong> — drag &amp; drop files onto the page, or choose <em>Open</em> above: files on this computer, a file from a URL, or the sample data.<span class="rb-drive-only"> <em>Google Drive</em> there opens files from your Drive (see <a href="privacy.html#google-drive">Privacy</a>).</span></li>';
-const WELCOME_LOAD_VSCODE = '<li><strong>Load files</strong> — open an <code>.h5</code> / <code>.hdf5</code> file from the Explorer, or click <em>Add Files</em>. To compare files, select them in the Explorer and choose <em>Open Together in Data Browser</em>.</li>';
-
-/* The tree's menu sends the selection to the User Interface for statsmodels on the
-   site (rb-smui.js); here, where there is none, it only saves. */
-const WELCOME_TREE = '<li>Right-click in the tree to send the selection to the <strong>User Interface for statsmodels</strong> for statistics, or to save it as an HDF5 file; values are drawn from its distributions, 1,000 or as many as you choose.</li>';
-const WELCOME_TREE_VSCODE = '<li>Right-click in the tree to <strong>save the selection</strong> as an HDF5 file; values are drawn from its distributions, 1,000 or as many as you choose.</li>';
-
-/* The full window hides the site's header and footer, which the webview has not got. */
-const WELCOME_FULL = '<li><strong>Full window</strong> — the four corners at the bar\'s right end hide the site\'s header and footer; the kvot mark then goes to the home page, and the light/dark switch is beside the corners.</li>';
-
 /* The files bar in the webview: Add Files for the site's Open menu, and the
    extension's light/dark toggle (early.js switches) for the site's switch. */
 const ADD_FILES = '<button type="button" class="rb-open-btn rb-vscode-add" data-on-click="openFilePicker">Add Files</button>';
 const THEME_TOGGLE = '<button type="button" class="rb-theme-toggle" data-on-click="vscode:toggleTheme" title="Switch between light and dark" aria-label="Switch between light and dark"><span class="rb-ico" aria-hidden="true"></span></button>';
-const FILES_HINT = '<span class="rb-files-hint">No files open: drop them on the page, or</span>';
-const FILES_HINT_VSCODE = '<span class="rb-files-hint">No files open: open one from the Explorer, or</span>';
+
+/* The start screen in the webview. A view is made for a file, so it begins by waiting
+   for that one (webview/late.js says when it has come, or will not); the rest is for a
+   reader who has closed every file in it. */
+const START_WAITS = '<p class="rb-start-wait" id="rbExpected" role="status">Opening the file…</p>';
+const START_WAYS = `<div class="rb-start-head">
+          <h2 id="rbStartTitle">No file is open here</h2>
+          <p>Open one from the Explorer, or add some to this view: files dropped on it are added too.</p>
+        </div>
+        <div class="rb-start-open">
+          <button type="button" class="rb-start-choose" data-on-click="openFilePicker">Add Files</button>
+        </div>
+        `;
 
 /* What the header script must be, and all it may be, to be dropped: the site's chrome. */
 const SITE_CHROME = ["KVOT.renderHeader('Data Browser')", "KVOT.renderNav('rb.html')", 'KVOT.renderFooter()', "KVOT.initMap('kvotmap')"];
@@ -270,8 +268,8 @@ async function main() {
     '  <link rel="stylesheet" href="{{MEDIA}}/rb-vscode/rb-vscode.css">',
     '</head>'
   ].join('\n'));
-  // In rb.css's full window from the start: the page without the site's header and footer.
-  page = page.replace(/<html lang="en">/, '<html lang="en" class="rb-full" data-theme="{{THEME}}" data-theme-default="{{THEME}}">');
+  // In rb.css's full window from the start, the page without the site's header and footer; and with its file on the way.
+  page = page.replace(/<html lang="en">/, '<html lang="en" class="rb-full rb-expecting" data-theme="{{THEME}}" data-theme-default="{{THEME}}">');
   if (!page.includes('data-theme="{{THEME}}"')) fail('rb.html\'s <html lang="en"> tag has changed');
 
   page = once(page, '<div id="kvotmap"></div>', '', 'the site map element');
@@ -287,12 +285,13 @@ async function main() {
     `<div class="rb-open">${ADD_FILES}</div>\n      `, 'the Open menu');
   page = once(page, '<button type="button" class="theme-toggle rb-fullonly" data-on-click="kvot:toggleTheme" title="Switch to dark mode" aria-label="Switch to dark mode">🌙</button>',
     THEME_TOGGLE, 'the light/dark switch in the files bar');
-  page = once(page, FILES_HINT, FILES_HINT_VSCODE, 'the files bar\'s hint');
-  page = once(page, WELCOME_FULL, '', 'the welcome panel\'s tip on the full window in rb.html');
-  page = once(page, WELCOME_LOAD, WELCOME_LOAD_VSCODE, 'the welcome panel\'s first step in rb.html');
-  page = once(page, WELCOME_TREE, WELCOME_TREE_VSCODE, 'the welcome panel\'s tip on the tree\'s menu in rb.html');
-  // What the help says of the site's own ways to files -- those opened before, a folder dropped, links -- which are not here
-  page = page.replace(/^ *<li class="rb-site-only">.*<\/li>\n/gm, '');
+  // The start screen, the webview's way; what opens here stands in it as on the site.
+  page = once(page, '<p class="rb-start-wait" id="rbExpected" role="status"></p>', START_WAITS, 'the line of a file that is on its way');
+  page = between(page, '<div class="rb-start-head">', '<div class="rb-start-side">', START_WAYS, 'the start screen\'s ways in');
+  page = between(page, '<!-- while the browser offers to install the page (rb-offline.js) -->', '\n          </div>\n        </div>\n      </div>\n    </section>', '', 'the line about the page as an app');
+  for (const id of ['rbStart', 'rbStartTitle', 'rbExpected', 'recentFiles', 'rbHelpText']) {
+    if (page.split(`id="${id}"`).length !== 2) fail(`the page has not one #${id}, which its scripts look for`);
+  }
   page = once(page, '</body>', '  <script src="{{MEDIA}}/rb-vscode/late.js"></script>\n</body>', 'the end of the body');
 
   if (/<script(?![^>]*\ssrc=)[^>]*>/i.test(page)) fail('an inline script is left in the page');
@@ -318,12 +317,15 @@ async function main() {
     }
   }
 
-  // The workers the scripts start, bundled as source for webview/early.js.
+  // The workers the scripts start, bundled as source for webview/early.js. The page
+  // names each by a constant, which rb-offline.js keeps a copy by as well.
   const workers = {};
   for (const [rel, text] of Object.entries(sources)) {
-    for (const m of text.matchAll(/new Worker\(\s*['"]([^'"]+)['"]/g)) {
-      const wrel = local(m[1]);
-      if (!fs.existsSync(path.join(ROOT, wrel))) fail(`${rel} starts a worker ${m[1]} that is not in the repo`);
+    for (const [, word, address] of text.matchAll(/new Worker\(\s*(?:(\w+)|['"]([^'"]+)['"])/g)) {
+      const at = address || (text.match(new RegExp(`^const ${word} = '([^']+)';`, 'm')) || [])[1];
+      if (!at) fail(`${rel} starts a worker by ${word}, whose address is not beside it`);
+      const wrel = local(at);
+      if (!fs.existsSync(path.join(ROOT, wrel))) fail(`${rel} starts a worker ${at} that is not in the repo`);
       workers[wrel] = read(wrel).toString('utf8');
       bundled.add(wrel);
     }
@@ -371,8 +373,13 @@ async function main() {
   write(path.join(NODE_OUT, 'h5wasm', 'package.json'), '{ "type": "module" }\n');
 
   // Nothing may name a CDN file that is not here: in the webview it would simply fail.
+  // (But the other servers in rb-libs.js, which are asked for a library only when the first
+  // has not given it: here the first is the bundled copy.)
   const bundledUrls = vendored.map(v => v.url);
-  for (const [rel, text] of Object.entries(sources)) {
+  const elsewhere = /^    others: \[[^\]]*\],$/gm;
+  if ((sources['rb/js/rb-libs.js'].match(elsewhere) || []).length !== 4) fail('rb-libs.js no longer lists the other servers of its four libraries as it did');
+  for (const [rel, whole] of Object.entries(sources)) {
+    const text = rel === 'rb/js/rb-libs.js' ? whole.replace(elsewhere, '') : whole;
     for (const m of text.matchAll(/https:\/\/(?:cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com|cdn\.plot\.ly)\/[^'"`\s)]*/g)) {
       const url = m[0].split(/[?#]/)[0];
       if (!bundledUrls.some(b => b === url || (url.endsWith('/') && b.startsWith(url)))) {

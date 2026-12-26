@@ -88,7 +88,7 @@ HELPERS = r"""(() => {
   window.__told = [];
   { const was = notifyUser; notifyUser = (text) => { __told.push(text); return was(text); }; }
   window.__failed = [];
-  { const was = reportFailure; reportFailure = (what, err, how) => { __failed.push(`${how && how.userMessage} (${err && err.message})`); return was(what, err, how); }; }
+  { const was = reportFailure; reportFailure = (what, err, how) => { __failed.push(how && how.told || `${how && how.userMessage} (${err && err.message})`); return was(what, err, how); }; }
   window.__saved = [];
   saveFileAs = async (what, name) => {
     const bytes = new Uint8Array(await (what instanceof Blob ? what : (await fetch(what))).arrayBuffer());
@@ -179,7 +179,7 @@ async def types_of(bws, lazy):
         check('an enumeration by its names, and how many there are of each', [rows['state'], tables['state']['summary']], [['WET', 'DRY', 'DRY', 'ICE'], ['2 DRY', '1 WET', '1 ICE']])
         check('  true and false', [rows['flags'], tables['flags']['summary']], [['TRUE', 'FALSE', 'TRUE'], ['2 TRUE', '1 FALSE']])
         await ev("__select('/types/one_state')")
-        check('  one alone', await ev("__panel()['Data Preview']"), 'ICE')
+        check('  one alone', await ev("__panel()['Value']"), 'ICE')
         check('a compound: a column for each member', [tables['table']['heads'], rows['table']], [['id', 'what', 'x'], [['1', 'wall', '0.5'], ['2', 'a "b", c', '1.5']]])
         check('64 bits: every digit', rows['big'], ['9007199254740993', '-9223372036854775808'])
         check('text, of a fixed length and of any', [rows['fixed'], rows['words']], [['ab', 'c'], ['x', 'longer']])
@@ -236,10 +236,10 @@ async def links_of(bws, lazy):
             await ev(f'__select({json.dumps(path)})')
             said[path] = await ev("Object.fromEntries(Object.entries(__panel()).filter(([k]) => /Type$|Link|External/.test(k)))")
         check('where it leads, and what is there', said, {
-            '/links/near': {'🔗 Soft Link': 'Target: real/x', 'Type': 'Dataset', 'Data Type': 'Float (64-bit)'},
-            '/links/alias': {'🔗 Soft Link': 'Target: /links/real', 'Type': 'Group'},
-            '/links/gone': {'Type': 'Broken Soft Link', '🔗 Link Target': '/not/there (target not found)'},
-            '/links/away': {'Type': 'External Link', '🔗 External File': 'other.h5', '🔗 External Path': '/x'},
+            '/links/near': {'Soft Link': 'Target: real/x', 'Type': 'Dataset', 'Data Type': 'Float (64-bit)'},
+            '/links/alias': {'Soft Link': 'Target: /links/real', 'Type': 'Group'},
+            '/links/gone': {'Type': 'Broken Soft Link', 'Link Target': '/not/there (target not found)'},
+            '/links/away': {'Type': 'External Link', 'External File': 'other.h5', 'External Path': '/x'},
         })
         await ev("__select('/links')")
         check('the group\'s contents count them', await ev("document.querySelector('#info .rb-contents .info-label').textContent.trim()"), 'Contents (3 groups, 1 dataset, 2 links)')
@@ -336,10 +336,10 @@ async def broken(bws):
         'running.h5': 'The program that writes it has not closed it: it is still running, or it ended before it could. '
                       '(If it has ended, h5clear -s, which comes with HDF5, makes the file readable.)',
         'damaged.h5': 'It is damaged: HDF5 cannot read it. (HDF5 says: bad object header version number.)',
-        'empty.h5': 'empty.h5 is empty.',
-        'text.h5': 'Missing HDF5 signature. The file is not a valid HDF5 payload.',
+        'empty.h5': 'It is empty.',
+        'text.h5': 'It is text, and holds no table of numbers. This page opens HDF5, NetCDF, MATLAB, NumPy, CSV, JSON, XML and Ecolego files, also packed with gzip or zip.',
     }
-    told = lambda name: f'Could not load {name}. ({says[name] if name == "empty.h5" else name + ": " + says[name]})'  # noqa: E731
+    told = lambda name: f'{name} could not be opened. {says[name]}'  # noqa: E731
     size = lambda text: re.sub(r'(\d+(\.\d)?) (kB|KB|KiB)', lambda m: f'{float(m[1]):.0f} kB', text)  # noqa: E731
     try:
         await ev('window.__bytes = {}; true')
@@ -353,8 +353,8 @@ async def broken(bws):
             check(f'{name}: refused, with the reason', [[size(t) for t in got[0]], got[1]], [[size(told(name))], []])
         got = await ev(f"{load}('cut.mat')")
         check('cut.mat, of MATLAB 7.3: refused in the same words', [[size(t) for t in got[0]], got[1]],
-              [[size('Could not load cut.mat. (cut.mat could not be read: it is cut short: 19.5 kB of 102.8 kB are there. A copy or a download that was broken off '
-                     'leaves such a file, and so does a program that has not finished writing it.)')], []])
+              [[size('cut.mat could not be opened. It is cut short: 19.5 kB of 102.8 kB are there. A copy or a download that was broken off '
+                     'leaves such a file, and so does a program that has not finished writing it.')], []])
         check('the page is as it was: an empty tree and its example', await ev("[!document.getElementById('recentFiles').hidden, document.querySelectorAll('#tree .tree-item').length, document.querySelectorAll('.file-tab').length]"), [True, 0, 0])
 
         print('\nwith others')

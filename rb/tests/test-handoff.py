@@ -145,14 +145,14 @@ async def main():
                       const out = {
                         tickerVisible: !el.hidden,
                         says: el.querySelector('.ticker-text').textContent,
-                        treeSays: w.document.getElementById('tree').textContent.trim()
+                        pageSays: w.document.getElementById('rbStart').innerText.trim()
                       };
                       window._waitFrame = f;
                       return JSON.stringify(out);
                     })()""",
                     json.dumps({'tickerVisible': True,
                                 'says': 'Waiting for the other page…',
-                                'treeSays': 'Waiting for the other page to send a file…'},
+                                'pageSays': 'Waiting for the other page to send a file…'},
                                separators=(',', ':'), ensure_ascii=False),
                     results)
         await check(page, 'a producer progress report reaches the ticker',

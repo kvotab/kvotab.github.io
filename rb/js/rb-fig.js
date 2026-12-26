@@ -3338,7 +3338,7 @@ function figShowFor(fileKey, path) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'info-btn-csv';
-      b.textContent = label;
+      b.append(pageIcon('download'), label);
       b.title = titleText;
       b.addEventListener('click', (ev) => {
         ev.stopPropagation();
@@ -3347,8 +3347,8 @@ function figShowFor(fileKey, path) {
       buttons.appendChild(b);
     };
     const count = target.figures.length;
-    button('⬇ SVG', 'Save the figure as an SVG drawing', () => saveFileAs(new Blob([figStandalone(model, fig)], { type: 'image/svg+xml' }), figSaveName(fileKey, k, count, 'svg')));
-    button('⬇ PNG', 'Save the figure as a PNG picture, at twice its size', () => figSavePng(model, fig, figSaveName(fileKey, k, count, 'png')));
+    button('SVG', 'Save the figure as an SVG drawing', () => saveFileAs(new Blob([figStandalone(model, fig)], { type: 'image/svg+xml' }), figSaveName(fileKey, k, count, 'svg')));
+    button('PNG', 'Save the figure as a PNG picture, at twice its size', () => figSavePng(model, fig, figSaveName(fileKey, k, count, 'png')));
     head.appendChild(buttons);
     block.appendChild(head);
     const canvas = document.createElement('div');

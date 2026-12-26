@@ -102,7 +102,7 @@ HELPERS = r"""(async () => {
   window.__told = [];
   { const [was, fail] = [notifyUser, reportFailure];
     notifyUser = (text, ...rest) => { __told.push(text); return was(text, ...rest); };
-    reportFailure = (context, e, how, ...rest) => { __told.push(how && how.userMessage); return fail(context, e, how, ...rest); }; }
+    reportFailure = (context, e, how, ...rest) => { __told.push(how && (how.told || how.userMessage)); return fail(context, e, how, ...rest); }; }
   const root = await navigator.storage.getDirectory();
   for await (const name of root.keys()) await root.removeEntry(name, { recursive: true });
   return true;
@@ -157,7 +157,7 @@ async def disk(bws):
         await ev("""(async () => { const whole = await __bytes(9); await __put('one', 'results.h5', whole.slice(0, 900)); await lookAtDisk(); __told.length = 0;
           document.querySelector('.file-tab-again').click(); await __until(() => __told.length); await __shown(); })()""")
         check('one that cannot be read stays as it was, and says so', await ev("[__peak('results.h5'), __marked(), __told]"),
-              [6, ['results.h5'], ['Could not read results.h5 again. What is shown is what it held before.']])
+              [6, ['results.h5'], ['results.h5 could not be read again. It is cut short: 900 B of 6.1 kB are there. A copy or a download that was broken off leaves such a file, and so does a program that has not finished writing it. What is shown is what it held before.']])
         check('  and why', await ev("/It is cut short: 900 B of \\d+(\\.\\d)? kB are there\\./.test(document.getElementById('failureBanner').textContent)"))
         check('  its bytes too, which the tree\'s worker reads', await ev("loadedFileBuffers['results.h5'].byteLength > 900"))
         page.logs[:] = [m for m in page.logs if 'readFileAgain' not in m[1] and 'HDF5' not in m[1] and '/build/' not in m[1] and 'major:' not in m[1] and 'minor:' not in m[1]]
@@ -259,17 +259,17 @@ async def recent(bws):
     menu = "[...document.querySelectorAll('#rbOpenMenu .rb-menu-name')].map(b => b.textContent)"
     try:
         print('\nkept for the next visit')
-        check('nothing opened yet: no list', await ev(f'[{under}, {menu}]'), [[], []])
+        check('nothing opened yet: no list', await ev(f'[{under}, {menu}]'), [None, []])
         await ev("(async () => { window.h1 = await __put('one', 'first.h5', 1); window.h2 = await __put('one', 'second.h5', 2); await __openHandles(h1); await __openHandles(h2); await _recentChange; })()")
         check('while files are open it is in the menu alone, the latest first', await ev(f'[{under}, {menu}]'), [None, ['second.h5', 'first.h5', 'Forget these files']])
         await ev("(async () => { await __openHandles(h1); await _recentChange; })()")
         check('  one opened again goes to the top, and is there once', await ev(menu), ['first.h5', 'second.h5', 'Forget these files'])
-        await ev("(async () => { await openAddress('/rb/tests/fixtures/sample-a.h5'); await openAddress('/rb/tests/fixtures/sample-b.h5?token=abc'); await showOpenedFiles('test'); await __shown(); await _recentChange; })()")
+        await ev("(async () => { await openAddress('/rb/tests/fixtures/sample-a.h5'); await openAddress('/rb/tests/fixtures/sample-b.h5?token=abc'); await showOpenedFiles(); await __shown(); await _recentChange; })()")
         check('an address is on it, and one that holds a token is not', await ev(menu), ['sample-a.h5', 'first.h5', 'second.h5', 'Forget these files'])
         await load_again(page, settle=1)
         await ready(page)
         await ev("(async () => { for (let i = 0; i < 200 && !_recentFiles.length; i++) await new Promise(r => setTimeout(r, 50)); })()")
-        check('after a reload it is under the empty tree', await ev(under), ['sample-a.h5', 'first.h5', 'second.h5'])
+        check('after a reload it is on the start screen', await ev(under), ['sample-a.h5', 'first.h5', 'second.h5'])
         check('  with what tells one from another', await ev("[...document.querySelectorAll('.rb-recent-facts')].map(n => n.textContent.replace(/\\d+(\\.\\d)? kB/, 'N kB').replace(/\\d\\d:\\d\\d/, 'HH:MM'))"),
               ['127.0.0.1', 'N kB, saved today HH:MM', 'N kB, saved today HH:MM'])
         # (the helpers empty the private disk, which these files are on)
@@ -285,7 +285,7 @@ async def recent(bws):
         await ev("(async () => { const x = document.querySelectorAll('.rb-recent-forget')[0]; x.focus(); x.click(); await __until(() => document.querySelectorAll('li .rb-recent-open').length === 1); })()")
         check('× takes one off, and the keyboard goes on', await ev(f"[{under}, document.activeElement.className]"), [['first.h5'], 'rb-recent-forget'])
         await ev("(async () => { document.getElementById('rbOpen').click(); await __wait(100); [...document.querySelectorAll('#rbOpenMenu .rb-menu-recent')].find(b => b.textContent === 'Forget these files').click(); await __until(() => !_recentFiles.length); })()")
-        check('all of them forgotten, in the browser\'s storage too', await ev(f'(async () => [{under}, {menu}, (await readRecent()).length])()'), [[], [], 0])
+        check('all of them forgotten, in the browser\'s storage too', await ev(f'(async () => [{under}, {menu}, (await readRecent()).length])()'), [None, [], 0])
         await ev("(async () => { for (let i = 0; i < 11; i++) await rememberOpened({ name: 'f' + i + '.h5', url: 'https://example.org/f' + i + '.h5' }); })()")
         check('it holds eight', await ev('(async () => [(await readRecent()).map(e => e.name)[0], (await readRecent()).length, _recentFiles.length])()'), ['f10.h5', 8, 8])
         check('nothing on the console', page.logs[:3], [])
@@ -306,7 +306,7 @@ async def address(bws):
               [['sample-a.h5'], 'single', [{'path': '/biosphere/vault_A/mire/total/Ra-226', 'fileKey': 'sample-a.h5'}]])
         check('  and seen in the tree', await ev("(() => { const r = findTreeItem('/biosphere/vault_A/mire/total/Ra-226').getBoundingClientRect(); return r.height > 0 && r.top >= document.getElementById('tree').getBoundingClientRect().top; })()"))
         check('its link is the address', await ev('linkTo(selectionNow())'), f'{BASE}/rb.html#url={a}&path=/biosphere/vault_A/mire/total/Ra-226')
-        await ev(f"(async () => {{ await openAddress('{b}'); await showOpenedFiles('test'); await __shown(); }})()")
+        await ev(f"(async () => {{ await openAddress('{b}'); await showOpenedFiles(); await __shown(); }})()")
         pair = "[{ path: '/biosphere/vault_A/mire/total/Ra-226', fileKey: 'sample-a.h5' }, { path: '/biosphere/vault_A/mire/total/Cl-36', fileKey: 'sample-b.h5' }]"
         link = await ev(f"linkTo({{ mode: 'multi', items: {pair} }})")
         check('of two files: each item says which', link, f'{BASE}/rb.html#url={a}&url={b}&path=1:/biosphere/vault_A/mire/total/Ra-226&path=2:/biosphere/vault_A/mire/total/Cl-36')
@@ -330,7 +330,7 @@ async def address(bws):
             await close(bws, tid2)
 
         print('\nwhich can be given away')
-        await ev(f"(async () => {{ await openAddress('{a}?sig=abc'); await showOpenedFiles('test'); await __shown(); }})()")
+        await ev(f"(async () => {{ await openAddress('{a}?sig=abc'); await showOpenedFiles(); await __shown(); }})()")
         check('another address with the same name opens beside it', await ev('fileOrder'), ['sample-a.h5', 'sample-b.h5', 'sample-a (2).h5'])
         check('  an address with a signature is in no link', await ev("linkTo({ mode: 'group', items: [{ path: '/', fileKey: 'sample-a (2).h5' }] })"), None)
         check('  which are and which are not', await ev("""['https://h.se/a.h5', 'https://h.se/a.h5?raw=true', 'https://u:p@h.se/a.h5', 'https://h.se/a.h5?X-Amz-Signature=1', 'https://h.se/a.h5?access_token=1', 'blob:https://h.se/1', 'nonsense'].map(addressIsPlain)"""),
@@ -360,7 +360,7 @@ async def menu(bws):
         print('\na right-click on a file\'s box')
         await ev("(async () => { await __openHandles(await __put('one', 'a.h5', 1)); })()")
         check('one file alone', await ev(f'{on}(0)'), ['a.h5', ['Read it again', 'Close']])
-        await ev("(async () => { await openAddress('/rb/tests/fixtures/sample-a.h5'); await showOpenedFiles('test'); await ingestHdf5Buffer('sent.h5', (await __bytes(1)).buffer); await updateTabs(true); await __shown(); })()")
+        await ev("(async () => { await openAddress('/rb/tests/fixtures/sample-a.h5'); await showOpenedFiles(); await ingestHdf5Buffer('sent.h5', (await __bytes(1)).buffer); await updateTabs(true); await __shown(); })()")
         check('from an address, among others', await ev(f'{on}(1)'), ['sample-a.h5', ['Read it again', 'Compare with a.h5…', 'Show only this file', 'Copy a link to it', 'Close', 'Close the others']])
         check('from another page: it is not known where it is', await ev(f'{on}(2)'), ['sent.h5', ['Compare with a.h5…', 'Show only this file', 'Close', 'Close the others']])
         # By a real press. Safari takes the right button on a label for a click on

@@ -295,7 +295,7 @@ function comparePair(job, rel, nodes, group, below) {
     const say = (name) => mine[name] ?? (own ? undefined : group.attrs[i][name]);
     return {
       series: isTruthyAttribute(say('time_dependent')), probabilistic: isTruthyAttribute(say('probabilistic')),
-      columns: parseColumnsAttribute(say('columns')), unit: say('unit')
+      columns: parseColumnsAttribute(say('columns')), unit: unitFrom(name => mine[name], say)
     };
   });
   job.pairs.push({ rel, nodes, told, counts: nodes.map(({ shape }) => (shape ? shape.reduce((n, d) => n * Number(d), 1) : 0)) });
@@ -372,7 +372,10 @@ async function compareRead({ fileKey }, nodes) {
   if (lazy) {
     const paths = nodes.map(node => node.path);
     const { values, errors } = await lazy.call('values', { fid: lazy.fid, paths });
-    return nodes.map(({ path, metadata }) => (path in errors ? new Error(errors[path]) : datasetValues({ metadata, value: values[path] })));
+    return nodes.map((node) => {
+      const { path, metadata } = node;
+      return path in errors ? new Error(errors[path]) : unpackedValues(node, storedValues({ metadata, value: values[path] }));
+    });
   }
   const read = [];
   for (const node of nodes) {
@@ -406,7 +409,7 @@ async function compareTimes(job, i, path) {
     if (node && node.type === 'Dataset') {
       const [values] = await compareRead(job.sides[i], [node]);
       found = values instanceof Error ? 'unread'
-        : { values: compareList(values), unit: attributeText(getAttr(node, 'unit') ?? ''), each: isTruthyAttribute(getAttr(node, 'probabilistic')) };
+        : { values: compareList(values), unit: attributeText(ownUnitOf(node) ?? ''), each: isTruthyAttribute(getAttr(node, 'probabilistic')) };
     } else if (node && node.type === 'Damaged') {
       found = 'unread';
     }
@@ -953,7 +956,7 @@ function compareFileName({ sides }) {
 async function saveComparisonAsExcel(job) {
   try {
     const name = compareFileName(job);
-    const xlsx = new XlsxWriter(`${name}.xlsx`);
+    const xlsx = new (await workbookWriter())(`${name}.xlsx`);
     const { headerFormat, labelFormat, valueFormat, titleFormat } = makeDatasetExcelFormats(xlsx);
     const S = 'Summary';
     writeCell(xlsx, 0, 0, 'What differs between two files', titleFormat, S);
@@ -1135,11 +1138,12 @@ function comparePanel() {
       clearTimeout(forget);
       forget = setTimeout(() => { said.textContent = ''; }, 2500);
     }),
-    button('info-btn-csv', '⬇ CSV', 'Save the list as a CSV file', () => {
+    button('info-btn-csv rb-saves', 'CSV', 'Save the list as a CSV file', () => {
       const text = compareTable(_comparison).map(cells => cells.map(escapeCSV).join(',')).join('\n');
       saveFileAs(new Blob([`${text}\n`], { type: 'text/csv' }), `${compareFileName(_comparison)}_${_compareView.tab}.csv`);
     }),
-    button('info-btn-csv', '⬇ Excel', 'Save all three lists as an Excel workbook', () => saveComparisonAsExcel(_comparison)));
+    button('info-btn-csv rb-saves', 'Excel', 'Save all three lists as an Excel workbook', () => saveComparisonAsExcel(_comparison)));
+  for (const saves of foot.querySelectorAll('.rb-saves')) saves.prepend(pageIcon('download'));
   page.append(tools, box, foot);
   panel.append(head, setup, status, tabs, page);
 

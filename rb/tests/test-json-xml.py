@@ -386,19 +386,19 @@ async def main():
             await pick_files(page, [at('bad.xml')])
             said = await banner(page)
             check('broken XML is refused, saying where',
-                  (bool(re.search(r'bad\.xml could not be read as XML: .+ at line 1, column \d+\.', said)) or said,
+                  (bool(re.search(r'bad\.xml could not be opened\. It could not be read as XML: .+ at line 1, column \d+\.', said)) or said,
                    await page.ev('fileOrder.length')), (True, before))
             t0 = time.time()
             await pick_files(page, [at('bomb.xml')])
             said = await banner(page)
             check('an entity that grows without end is refused, at once',
-                  ('bomb.xml could not be read as XML: ' in said and 'entit' in said.lower() or said, time.time() - t0 < 10,
+                  ('bomb.xml could not be opened. It could not be read as XML: ' in said and 'entit' in said.lower() or said, time.time() - t0 < 10,
                    await page.ev('fileOrder.length')), (True, True, before))
             check('  in words for a reader: no pointer to the parser\'s own functions',
                   re.search(r'\bxml[A-Z]\w*', said) is None or said, True)
             own = 'its entities expand to more text than the browser will read, a limit that guards against entity bombs'
             check("  in the page's own words, with the place: not the parser's",
-                  (re.search(r'bomb\.xml could not be read as XML: at line 1, column \d+, ' + own + r'\.', said) is not None
+                  (re.search(r'bomb\.xml could not be opened\. It could not be read as XML: at line 1, column \d+, ' + own + r'\.', said) is not None
                    and 'amplification' not in said.lower()) or said, True)
             in_own_words = lambda r: (isinstance(r, str) and r.startswith('refused: ') and own in r
                                       and ' could not be read as XML: at line 1, column ' in r)
@@ -434,7 +434,8 @@ async def main():
             check('  shown as text in the tree and the panel; nothing in them runs',
                   (shown, await page.ev('typeof window.__docXss')), ([True, 0], 'undefined'))
 
-            expected = ('could not be read as JSON', 'could not be read as XML', 'Downloaded content is HTML')
+            # (the last is Firefox's own line about XML that is not well formed)
+            expected = ('could not be read as JSON', 'could not be read as XML', 'Downloaded content is HTML', 'XML Parsing Error')
             check('no console errors but the refusals', [msg for kind, msg in page.logs
                   if not any(s in msg for s in expected) and 'favicon' not in msg][:3], [])
         finally:

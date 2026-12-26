@@ -220,12 +220,12 @@ async def apart(bws):
               [{'mode': 'single', 'items': [{'path': I129, 'fileKey': 'sample-a.h5'}]}, [['sample-a.h5', I129]], 1])
         await ev("(async () => { await removeFile('sample-a.h5'); await __wait(60); await __idle(); })()")
         check('the selection\'s file closed: nothing is selected, and no chart is shown',
-              await ev("[selectionNow().mode, __marked(), __chart(), !!document.querySelector('#info .welcome-panel')]"), ['none', [], None, True])
+              await ev("[selectionNow().mode, __marked(), __chart(), !!document.querySelector('#info .rb-nothing')]"), ['none', [], None, True])
         await ev("__openAs('sample-a.h5', 'sample-a.h5')")
         check('a file closed and opened again is open as it was', await ev("__open('sample-a.h5')"), ways)
         await ev("(async () => { for (const n of fileOrder.slice()) await removeFile(n); await __wait(60); await __idle(); })()")
-        check('with the last file closed the tree says how to begin',
-              await ev("[__tree.textContent.includes('Drop files'), document.querySelector('.search-container').classList.contains('visible')]"), [True, False])
+        check('with the last file closed the start screen is there, the tree behind it empty and with no search',
+              await ev("[document.getElementById('rbStart').getClientRects().length, __tree.textContent.trim(), document.querySelector('.search-container').classList.contains('visible')]"), [1, '', False])
 
         print('\nfiles of many rows')
         await ev("__make('wide-1.h5', w => { for (let i = 0; i < 90; i++) w.create_dataset({ name: 'v' + String(i).padStart(3, '0'), data: new Float64Array([i, 2, 3]) }); })")
@@ -286,7 +286,7 @@ async def modes(bws):
         check('  (a dataset of one file alone, selected in the union)', await ev('selectionNow().items'), [{'path': '/only_here/x', 'fileKey': None}])
         await ev("__mode('intersect')")
         check('a selection the intersection leaves out goes, with its panel',
-              await ev("[selectionNow().mode, __marked(), !!document.querySelector('#info .welcome-panel')]"), ['none', [], True])
+              await ev("[selectionNow().mode, __marked(), !!document.querySelector('#info .rb-nothing')]"), ['none', [], True])
         await ev("(async () => { await goToTreeItem('/time', null); await __drawn(); })()")
         check('  one they share is there to select', await ev('__marked()'), [[None, '/time']])
         await ev("__make('stranger.h5', w => { w.create_dataset({ name: 'nothing_alike', data: new Float64Array([1, 2]) }); })")

@@ -13,9 +13,9 @@
      rb-lazy-worker.js answers in the page.
 
    Either way what follows is what every way of opening files on the page
-   ends with (showOpenedFiles in rb-file.js): the tree worker, the tabs, the
-   ticker. Add Files asks the extension for VS Code's
-   open dialog, which in a remote window shows the remote machine's files.
+   ends with (showOpenedFiles in rb-file.js): the tabs, the tree, the ticker.
+   Add Files asks the extension for VS Code's open dialog, which in a remote
+   window shows the remote machine's files.
    A drop that reaches the page (only with Shift held; VS Code keeps other
    drags from a webview and the extension handles those) is files, which
    rb-dragdrop.js reads, or addresses from VS Code's Explorer, which go to
@@ -35,19 +35,35 @@
       : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
   }
 
+  /** What each file the extension has given was opened as, and the file that is: itself, or a run each of an assessment. */
+  const openedAs = new Map();
+
+  /** Whether a file the extension has given is open, or some of it. */
+  function isOpenHere(name) {
+    return [...(openedAs.get(name) || [])].some(([key, file]) => loadedFiles[key] === file);
+  }
+
+  /** Whether its reader has closed it: one that could not be opened is not closed. */
+  function wasClosedHere(name) {
+    return openedAs.has(name) && !isOpenHere(name);
+  }
+
   async function openOne(f, why) {
+    let names;
     if (f.mode === 'lazy') {
       const head = bufferOf(f.head);
-      const check = validateHdf5Buffer(head);
-      if (!check.ok) throw new Error(`${f.name}: ${check.reason}`);
+      if (!validateHdf5Buffer(head).ok) throw new Error(`${f.name}: ${whyNotOpened(head)}`);
       const call = (cmd, args) => host.lazy(f.token, cmd, args);
       let opened;
       try { opened = await call('open', {}); } catch (err) { throw hdf5OpenError(f.name, err, head, f.size); }
-      await registerLazyFile(f.name, opened, call, 'vscode:open');
+      names = [await registerLazyFile(f.name, opened, call, 'vscode:open')];
     } else {
-      await ingestFileBuffer(f.name, bufferOf(f.bytes), 'vscode:open',
-                             why === 'changed' ? { reopen: openRunsOf(f.name) } : {});
+      names = await ingestFileBuffer(f.name, bufferOf(f.bytes), 'vscode:open',
+                                     why === 'changed' ? { reopen: openRunsOf(f.name) } : {});
     }
+    // (of an assessment, the runs opened before and not now are open still)
+    const still = [...(openedAs.get(f.name) || [])].filter(([key, file]) => loadedFiles[key] === file);
+    openedAs.set(f.name, new Map([...still, ...names.map(key => [key, loadedFiles[key]])]));
   }
 
   /** Files the extension sends: opened, reopened after a change, or added. */
@@ -65,15 +81,18 @@
           opened.push({ name: f.name, mode: f.mode });
         } catch (err) {
           failed.push({ name: f.name, message: String(err && err.message || err) });
-          reportFailure('vscode:open', err, { userMessage: `Could not open ${f.name}.` });
+          reportFailure('vscode:open', err, { told: notOpened(f.name, err) });
+          // (half written, it may be: the next change on the disk opens it)
+          if (!isOpenHere(f.name)) openedAs.delete(f.name);
         }
       }
-      await showOpenedFiles('vscode:open', files.length);
+      await showOpenedFiles(files.length);
     } catch (err) {
       hideFileLoadTicker();
       failed.push({ name: '*', message: String(err && err.message || err) });
       reportFailure('vscode:open', err, { userMessage: 'Opening the files failed.' });
     }
+    expectFile('');
     host.post('status', { kind: 'opened', why, opened, failed });
   }
 
@@ -84,15 +103,40 @@
     queue = queue.then(() => openFromHost(m.files || [], m.why || 'open'));
   });
 
+  /*
+    Files this view has been given before, changed on the disk or chosen once
+    more. Of those changed, one its reader has closed stays closed. Of those
+    chosen, one that is open is so already, which is said where nothing else
+    comes of the choice; but an assessment may be chosen for another run.
+  */
+  host.on('known', (m) => {
+    queue = queue.then(() => {
+      const changed = m.why === 'changed';
+      const again = m.files.filter(({ name }) => (changed ? !wasClosedHere(name) : !isOpenHere(name) || openRunsOf(name).length > 0));
+      if (again.length) host.post('again', { why: m.why, tokens: again.map(({ token }) => token) });
+      const others = m.files.filter(file => !again.includes(file)).map(({ name }) => name);
+      if (!others.length) return;
+      if (!changed) {
+        if (m.alone) notifyUser(`${others.join(', ')} ${others.length === 1 ? 'is' : 'are'} open already.`);
+        return;
+      }
+      // (nor does one that has changed come back by Undo, as it was before)
+      if (_closedLast && _closedLast.files.some(({ file }) => others.some(name => [...openedAs.get(name).values()].includes(file)))) forgetClosed();
+    });
+  });
+
   // The extension could not read it: empty, too large to read whole, gone.
   host.on('failed', (m) => {
-    reportFailure('vscode:open', new Error(m.message), { userMessage: `Could not open ${m.name}` });
+    reportFailure('vscode:open', new Error(m.message), { told: notOpened(m.name, m.message) });
+    // (nothing else is on its way: the start screen has its ways in)
+    if (m.last) queue = queue.then(() => expectFile(''));
   });
 
   // Something to tell, not a failure: a drop of nothing the browser opens.
   host.on('notice', (m) => notifyUser(String(m.text || '')));
 
   host.on('closed', (m) => {
+    if (wasClosedHere(m.name)) return;
     // The file went away on disk; it stays on screen, but says so.
     notifyUser(`${m.name} was deleted or moved on disk. What is shown is what it held before.`);
   });

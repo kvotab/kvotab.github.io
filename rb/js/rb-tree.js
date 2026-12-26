@@ -183,10 +183,7 @@ async function goToTreeItem(path, fileKey) {
   // (Before the groups are opened: putting it away gives the tree back as
   // it was before the search.)
   if (currentSearchTerm && currentSearchTerm.trim() && target.classList.contains('search-hidden')) {
-    const box = document.getElementById('treeSearch');
-    if (box) box.value = '';
-    document.getElementById('clearSearch')?.classList.remove('visible');
-    filterTree('');
+    emptySearch();
     target = find(path, '') || target;
   }
   for (const p of above) {
@@ -477,7 +474,7 @@ async function toggleTreeMode() {
 
   // Show header ticker for long-running recalculations
   if (getTreeMode() !== 'separated') {
-    try { showFileLoadTicker(0, 0, `Calculating ${TREE_MODE_LABELS[getTreeMode()].toLowerCase()}...`); } catch (e) { ignoreFailure('toggleTreeMode', e); }
+    try { showFileLoadTicker(0, 0, `Calculating ${TREE_MODE_LABELS[getTreeMode()].toLowerCase()}…`); } catch (e) { ignoreFailure('toggleTreeMode', e); }
   }
   // Immediately show the root + inline spinner so the UI responds instantly
   try { showTreeUnderWay(); } catch (e) { ignoreFailure('toggleTreeMode', e); }
@@ -672,8 +669,7 @@ async function getIntersectedPathsAsync() {
 
   // Prefer using a worker when available and when we have stored file buffers
   try {
-    const buffersAvailable = enabledFiles.every(k => loadedFileBuffers[k] instanceof ArrayBuffer);
-    if (buffersAvailable) {
+    if (treeWorkerCanMerge(enabledFiles)) {
         // If worker exists but h5wasm inside it hasn't finished, wait a bit
         // longer for readiness before launching a compute on slower machines.
         const WORKER_STARTUP_WAIT_MS = 5000;
@@ -803,11 +799,15 @@ async function getUnionPathsAsync() {
 
 
 // Worker helpers ---------------------------------------------------------
+
+/** The address of the worker that works out the paths of the merged trees. (The copy for work without a network has it too: rb-offline.js.) */
+const RB_TREE_WORKER = './rb/js/tree-worker.js?v=20261226';
+
 function ensureTreeWorker() {
   if (treeWorker) return treeWorker;
   try {
     treeWorkerH5Ready = false;
-    treeWorker = new Worker('rb/js/tree-worker.js?v=20261223');
+    treeWorker = new Worker(RB_TREE_WORKER);
     treeWorker.onmessage = (ev) => {
       const d = ev.data || {};
       // A notice of the worker's own life carries no id; any other without
@@ -834,7 +834,7 @@ function ensureTreeWorker() {
         delete _treeWorkerPending[d.id];
       } else if (d.cmd === 'progress') {
         // forward progress to ticker if needed
-        try { updateFileLoadTicker(d.fileIndex, d.totalFiles, 'Calculating intersection...'); } catch (e) { ignoreFailure('ensureTreeWorker', e); }
+        try { updateFileLoadTicker(d.fileIndex, d.totalFiles, 'Calculating intersection…'); } catch (e) { ignoreFailure('ensureTreeWorker', e); }
         // extend/reset the worker timeout whenever we get progress so
         // long-running but active workers aren't prematurely rejected.
         try {
@@ -851,6 +851,11 @@ function ensureTreeWorker() {
         clearTimeout(p._timeout);
         p.reject(new Error(d.message || 'worker error'));
         delete _treeWorkerPending[d.id];
+        // (one that could not get its library asks for it no more: the next request makes another)
+        if (!treeWorkerH5Ready && treeWorker) {
+          treeWorker.terminate();
+          treeWorker = null;
+        }
       } else if (d.cmd === 'cancelled') {
         kvotTrace('[ensureTreeWorker] worker cancelled id=', d.id);
         clearTimeout(p._timeout);
@@ -915,6 +920,26 @@ function computeIntersectedPathsViaWorker(enabledFiles) {
   // attach the worker id so callers can cancel the in-flight request
   p._workerId = _workerId;
   return p;
+}
+
+/** Whether the worker can work out what these files share: it is sent their bytes, and of a file read a piece at a time the page has none. */
+function treeWorkerCanMerge(files) {
+  return files.length > 1 && files.every(key => loadedFileBuffers[key] instanceof ArrayBuffer);
+}
+
+/** The timer that starts the worker ahead of the first ∩. */
+let _treeWorkerAhead = null;
+
+/**
+ * Starts the worker ahead of the first ∩, a moment after there are files for
+ * it. Not before that: its HDF5 is one more for the browser to read and to
+ * keep, and a visit with one file never needs it.
+ *
+ * @param {string[]} files - The files that are ticked
+ */
+function readyTreeWorkerFor(files) {
+  clearTimeout(_treeWorkerAhead);
+  if (!treeWorker && treeWorkerCanMerge(files)) _treeWorkerAhead = setTimeout(() => ensureTreeWorkerReady(), 1200);
 }
 
 /**
@@ -984,7 +1009,7 @@ async function rebuildTreeStructure({ byFiles = false, selectionBefore } = {}) {
 
   if (enabledFiles.length === 0) {
     showTreeStartNote();
-    resetInfoPanel();
+    showNothingSelected();
     hideChart();
     tree.removeAttribute('aria-busy');
     // Nothing to do, so nothing to cancel
@@ -1085,13 +1110,13 @@ async function rebuildTreeStructure({ byFiles = false, selectionBefore } = {}) {
           const pct = Math.floor((progressSeen / totalItems) * 100);
           if (pct !== lastPct) {
             lastPct = pct;
-            updateFileLoadTicker(progressSeen, totalItems, label || 'Building tree...');
+            updateFileLoadTicker(progressSeen, totalItems, label || 'Building the tree…');
           }
         } else {
           // indeterminate — update at most every 500ms or on coarse increments
           if (now - lastTs > 500 || progressSeen % 100 === 0) {
             lastTs = now;
-            updateFileLoadTicker(progressSeen, 0, label || 'Building tree...');
+            updateFileLoadTicker(progressSeen, 0, label || 'Building the tree…');
           }
         }
       };
@@ -1101,7 +1126,7 @@ async function rebuildTreeStructure({ byFiles = false, selectionBefore } = {}) {
     // new tree before it is shown, and the rows in view stay in view.
     if (intersectedPaths) {
       // With a count the ticker shows how far; without one, its spinner alone
-      showFileLoadTicker(0, totalItems, 'Building tree...');
+      showFileLoadTicker(0, totalItems, 'Building the tree…');
       const paths = groupsOpenForMerged(enabledFiles);
       const fromApart = !_mergedTree;
       // Intersect or Union mode: single tree from first file, filtered/expanded
@@ -1129,7 +1154,7 @@ async function rebuildTreeStructure({ byFiles = false, selectionBefore } = {}) {
       const fromMerged = _mergedTree;
       const places = layFileTrees(enabledFiles);
       const toDraw = places.filter(place => !place.current);
-      if (toDraw.length) showFileLoadTicker(0, totalItems, 'Building tree...');
+      if (toDraw.length) showFileLoadTicker(0, totalItems, 'Building the tree…');
       let opened = null;
       // Each file's tree is put in its place as it is drawn
       for (const { fileKey, nodes, before } of toDraw) {
@@ -1288,14 +1313,10 @@ function makeTreeItem(classes = '') {
   return el;
 }
 
-/**
- * The tree with no file to show: the line that says how to open one, and the
- * search box put away.
- */
+/** The tree with no file to show: a line of why, where files are open but none is ticked, and the search box put away. */
 function showTreeStartNote() {
   const tree = document.getElementById('tree');
-  tree.innerHTML = '<div class="loading">Drop files on the page, or use Open, to start…</div>';
-  tree.classList.add('loading');
+  tree.replaceChildren(...(fileOrder.length ? [treeNote('No file is ticked in the bar above.')] : []));
   document.querySelector('.search-container').classList.remove('visible');
 }
 

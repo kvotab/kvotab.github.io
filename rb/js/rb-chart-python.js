@@ -311,6 +311,21 @@ def read(file, path):
     values = np.asarray(_file(file)[path][()], dtype=float).ravel()
     values.setflags(write=False)
     return values` },
+  { name: 'unpacked', needs: ['read'], code: String.raw`
+@functools.lru_cache(maxsize=None)
+def unpacked(file, path):
+    """A dataset's values, flat, as the numbers that what is stored stands for: times scale_factor, plus
+    add_offset, and NaN where it is _FillValue or missing_value (the climate and forecast conventions)."""
+    dataset = _file(file)[path]
+    stored, says = dataset[()].ravel(), dataset.attrs
+    if str(np.asarray(says.get("_Unsigned", "")).astype(str)).lower() == "true":
+        stored = stored.view(stored.dtype.str.replace("i", "u"))
+    values = stored * float(np.ravel(says.get("scale_factor", 1))[0]) + float(np.ravel(says.get("add_offset", 0))[0])
+    for name in ("_FillValue", "missing_value"):
+        if name in says:
+            values[np.isin(stored, np.asarray(says[name]).astype(stored.dtype))] = np.nan
+    values.setflags(write=False)
+    return values` },
   { name: 'attribute', needs: ['read'], code: String.raw`
 def attribute(file, path, name, n):
     """An attribute of a dataset as a series of n times: its one value throughout, or its first n
@@ -674,8 +689,9 @@ function pyChartScript(gd) {
         ? pyName(files.length > 1 ? `time_${outName(file).replace(/\.[^.]+$/, '')}` : 'time', taken, 'time')
         : pyName(String(path).split('/').filter(Boolean).pop() || 'values', taken, 'series');
       reads.set(key, name);
-      use('read');
-      data.push(`${name} = read(${pyStr(outName(file))}, ${pyStr(path)})`);
+      const how = packingOf(FileService.get(loadedFiles[file], path)) ? 'unpacked' : 'read';
+      use(how);
+      data.push(`${name} = ${how}(${pyStr(outName(file))}, ${pyStr(path)})`);
     }
     return reads.get(key);
   };
@@ -1017,7 +1033,7 @@ function pyChartScript(gd) {
     '# fig.savefig("chart.png", dpi=150, bbox_inches="tight")  # or save it',
     ''
   ];
-  return { code: out.join('\n'), fileName: xlFileName(subject).replace(/\.xlsx$/, '.py'), files: files.map(outName), literal };
+  return { code: out.join('\n'), fileName: chartFileName('.py', subject), files: files.map(outName), literal };
 }
 
 /* ── the dialog ───────────────────────────────────────────────────────── */
@@ -1117,12 +1133,13 @@ function openPythonDialog() {
   if (script.literal) {
     add(` ${script.literal === 1 ? 'One line is' : `${script.literal} lines are`} written as ${script.literal === 1 ? 'its' : 'their'} numbers: the page could not say how it read ${script.literal === 1 ? 'it' : 'them'} from the file.`);
   }
-  // A run opened from an Ecolego assessment is a file only in this page until
-  // it is saved, and the script reads it as the HDF5 file it is saved as.
+  // A file written out as HDF5 as it was opened -- a run of an assessment, a
+  // table -- is one only in this page until it is saved, and the script reads
+  // it as the HDF5 file it is saved as.
   for (const run of openedRunsNamed(script.files)) {
     add(' ');
     add(run.name, true);
-    add(` is a run of ${run.assessment} that this page opened: save it with the script. `);
+    add(` is ${run.is}: save it with the script. `);
     const save = document.createElement('button');
     save.type = 'button';
     save.className = 'url-btn url-btn-cancel python-save-run';

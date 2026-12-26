@@ -2,13 +2,18 @@
 # The paths it starts from come after the "key: value" lines: a file, or a
 # folder with a closing /. What they use comes along by itself (README.md here).
 repo: kvotab/rb
-description: Data Browser: HDF5, MAT, JSON and XML files in the browser, their trees, charts and exports. Made from kvotab/kvotab.github.io
+description: Data Browser: HDF5, NetCDF, MATLAB, NumPy, CSV, JSON and XML files in the browser, their trees, values, charts and exports. Made from kvotab/kvotab.github.io
 run: python3 resources/tests/serve.py 8000
 open: http://127.0.0.1:8000/rb.html
 note: Its Google Drive button is the site's alone, since Google lets it sign in from kvotab.se only: here its settings, in rb/js/rb-drive-config.js, are empty and the button is not shown.
 
 rb.html
 rb/
+# The page without a network, and the icons that its manifest names for the app
+rb-sw.js
+resources/images/rb-icon-192.png
+resources/images/rb-icon-512.png
+resources/images/rb-icon-maskable-512.png
 # Send to User Interface for statsmodels opens that page in another tab of the
 # same site; its worker loads the analysis package by names made when it runs
 smui.html

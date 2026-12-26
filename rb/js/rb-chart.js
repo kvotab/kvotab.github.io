@@ -445,7 +445,7 @@ function createPlotlyChart(path, savedAxisState) {
     // Get y-axis unit from the first file's dataset (best-effort)
     try {
       const dataset = FileService.get(firstFile, path);
-      const unit = getAttrOrGroup(dataset, 'unit');
+      const unit = unitOf(dataset);
       if (unit !== undefined && unit !== null) yAxisUnit = unit;
     } catch (e) {
       kvotWarn('Could not read unit from dataset:', e);
@@ -576,7 +576,7 @@ function renderPlotlyChart(ctx) {
   offerIterationSelector(traces, hasProbTime ? probTimeIterMax : null);
 
   renderChart(traces, layout, { paths: [path], _isProbTimeChart: hasProbTime, axisUnits: { exp, titles } },
-    { name: 'multi_dataset_chart', afterRender: afterTimeChartDrawn({ ...ctx, indexBackgroundSegments: segments }) });
+    { afterRender: afterTimeChartDrawn({ ...ctx, indexBackgroundSegments: segments }) });
 }
 
 
@@ -730,13 +730,13 @@ function createMultiDatasetChart(items) {
       if (!isTimeDependent(dataset)) {
         const values = constantValuesOf(dataset, nIter);
         if (values) {
-          constants.push({ at: traces.length, values, nIter, unit: getAttrOrGroup(dataset, 'unit'), fileKey, path,
+          constants.push({ at: traces.length, values, nIter, unit: unitOf(dataset), fileKey, path,
             name: traceName, line: lineFor(fileKey, baseColor) });
         }
         continue;
       }
 
-      const unitVal = getAttrOrGroup(dataset, 'unit');
+      const unitVal = unitOf(dataset);
       if (unitVal !== undefined && unitVal !== null) yAxisUnits.add(unitVal);
 
       const timeData = getTimeData(file, path);
@@ -813,11 +813,16 @@ function createMultiDatasetChart(items) {
   });
 
   renderChart(traces, layout, { paths: normalizedItems.map(d => d.path), _isProbTimeChart: hasProbTime, axisUnits: { exp, titles } },
-    { name: 'multi_dataset_chart', afterRender: afterTimeChartDrawn({ hasProbabilistic, hasSDOM, hasProbTime, wasCIChecked, wasSDOMChecked }) });
+    { afterRender: afterTimeChartDrawn({ hasProbabilistic, hasSDOM, hasProbTime, wasCIChecked, wasSDOMChecked }) });
 }
 
 function isVisibleGroupEndpoint(name) {
   return !(typeof name === 'string' && name.startsWith('_'));
+}
+
+/** Whether a member of a group is the group's total, by its name: the page adds up none beside it, which would count it in with the others. */
+function isTotalByName(name) {
+  return /^total$/i.test(name);
 }
 
 function normalizeBackgroundLabel(name) {
@@ -1195,7 +1200,7 @@ function savedTotalSeries({ group, path, effectiveTimeData, nIter, fileKey }) {
 /** A dataset's unit attribute (or its group's) as text, or '' when neither has one. */
 function unitAttrOf(node) {
   try {
-    const unit = node ? getAttrOrGroup(node, 'unit') : undefined;
+    const unit = node ? unitOf(node) : undefined;
     return unit === undefined || unit === null ? '' : String(unit);
   } catch (_) {
     return '';
@@ -1212,6 +1217,10 @@ function markTraceSource(trace, fileKey, dataset) {
   trace._fileKey = fileKey;
   trace._unit = unitAttrOf(dataset);
   trace._path = dataset.path;
+  // (what its numbers and its times are written with, where they are taken out of the chart)
+  const file = loadedFiles[fileKey];
+  trace._digits = plainDigits(dataset);
+  trace._digitsX = plainDigits(FileService.get(file, timePathFor(file, dataset.path)));
 }
 
 /**
@@ -1220,8 +1229,7 @@ function markTraceSource(trace, fileKey, dataset) {
  * named with what tells the file from the first.
  */
 function buildRadionuclideTrace({ series, dataset, datasetKey, fileKey, enabledFiles, nIter }) {
-  // Get line style for this radionuclide
-  const lineStyle = getLineStyle(datasetKey);
+  const lineStyle = getLineStyle(isTotalByName(datasetKey) ? 'Total' : datasetKey);
   let traceName = datasetKey;
   let lineWidth = lineStyle.width;
   if (enabledFiles.length > 1 && enabledFiles.indexOf(fileKey) > 0) {
@@ -1395,7 +1403,7 @@ function groupUnitOf(panel) {
   for (const fk of panel.files) {
     const file = loadedFiles[fk];
     if (!file || !checkDatasetExistsInFile(file, panel.path)) continue;
-    const unit = getAttr(FileService.get(file, panel.path), 'unit');
+    const unit = unitOf(FileService.get(file, panel.path));
     if (unit !== undefined && unit !== null && String(unit) !== '') return String(unit);
   }
   return '';
@@ -1512,7 +1520,7 @@ async function collectRadionuclideGroup(path, enabledFiles, shared, { selectedIt
         console.error('Error getting dataset keys:', e);
         continue;
       }
-      if (datasetKeys.includes('Total')) hasTotalSubNode = true;
+      if (datasetKeys.some(isTotalByName)) hasTotalSubNode = true;
       
       for (const datasetKey of datasetKeys) {
         try {
@@ -1761,8 +1769,7 @@ async function createRadionuclidesChart(path, savedAxisState) {
     });
   }
   } catch (err) {
-    console.error('createRadionuclidesChart failed:', err);
-    if (!overtaken()) hideChart();
+    if (!overtaken()) sayChartFailed('createRadionuclidesChart', err, () => createRadionuclidesChart(path, savedAxisState));
   }
 }
 
@@ -1804,9 +1811,8 @@ function renderRadionuclidesChart(ctx) {
   let yAxisUnit = '';
   try {
     const group = loadedFiles[enabledFiles[0]].get(path);
-    const unitAttr = group && group.attrs && typeof group.attrs === 'object' ? group.attrs.unit : null;
-    const unit = unitAttr ? unitAttr.value : null;
-    if (unit !== null && typeof unit !== 'undefined') yAxisUnit = unit;
+    const unit = unitOf(group);
+    if (unit !== undefined && unit !== null) yAxisUnit = unit;
   } catch (e) {
     kvotWarn('Could not read unit from group:', e);
   }
@@ -2039,59 +2045,21 @@ function layoutPanels(layout, panels) {
 }
 
 /**
- * Get standard Plotly configuration with custom toolbar buttons.
- * Configures the mode bar with:
- * - Copy to clipboard button (PNG export)
- * - Download CSV button (data export)
- * - Download Excel button (xlsx export)
- * - Standard Plotly zoom/pan/reset tools
- * - SVG export, as the chart's menu has it (saveChartPicture)
- * 
- * @param {string} filename - Base filename for exported images/data
+ * How Plotly draws a chart here, and what its bar over the chart's corner has:
+ * zooming, moving, and how the values under the pointer are shown. What is made
+ * of the chart, a picture or a file, is in the Export menu (chartExportItems),
+ * and points chosen with a box or a lasso lead to nothing on this page.
+ *
  * @returns {Object} Plotly config object
  */
-function getPlotlyConfig(filename) {
+function getPlotlyConfig() {
   return {
     displaylogo: false,
     scrollZoom: true,
     showLink: false,
     plotlyServerURL: "https://chart-studio.plotly.com",
-    modeBarButtonsToRemove: ['resetScale2d', 'toImage'],
-    modeBarButtonsToAdd: [
-      'v1hovermode',
-      {
-        name: 'Download plot as svg',
-        icon: Plotly.Icons.camera,
-        click: () => { saveChartPicture('svg', filename); }
-      },
-      {
-        name: 'Copy chart to clipboard',
-        icon: {
-          width: 500,
-          height: 600,
-          path: 'M224 0c-35.3 0-64 28.7-64 64V288v64 64c0 35.3 28.7 64 64 64H448c35.3 0 64-28.7 64-64V288 160 64c0-35.3-28.7-64-64-64H224zm0 64H448V160H224V64zM160 448c0 17.7-14.3 32-32 32H64c-17.7 0-32-14.3-32-32V384H160v64zm0-96H32V288H160v64zM32 240V176H160v64H32zM160 128V64h32v64H160z'
-        },
-        click: () => EventBus.emit('toolbar:copy-chart')
-      },
-      {
-        name: 'Download data as CSV',
-        icon: {
-          width: 512,
-          height: 512,
-          path: 'M288 32c0-17.7-14.3-32-32-32s-32 14.3-32 32V274.7l-73.4-73.4c-12.5-12.5-32.8-12.5-45.3 0s-12.5 32.8 0 45.3l128 128c12.5 12.5 32.8 12.5 45.3 0l128-128c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0L288 274.7V32zM64 352c-35.3 0-64 28.7-64 64v32c0 35.3 28.7 64 64 64H448c35.3 0 64-28.7 64-64V416c0-35.3-28.7-64-64-64H346.5l-45.3 45.3c-25 25-65.5 25-90.5 0L165.5 352H64zm368 56a24 24 0 1 1 0 48 24 24 0 1 1 0-48z'
-        },
-        click: () => EventBus.emit('toolbar:download-csv')
-      },
-      {
-        name: 'Download data and chart in Excel',
-        icon: {
-          width: 384,
-          height: 512,
-          path: 'M64 0C28.7 0 0 28.7 0 64V448c0 35.3 28.7 64 64 64H320c35.3 0 64-28.7 64-64V160H256c-17.7 0-32-14.3-32-32V0H64zM256 0V128H384L256 0zM155.7 250.2L192 302.1l36.3-51.9c7.6-10.9 22.6-13.5 33.4-5.9s13.5 22.6 5.9 33.4L221.3 344l46.4 66.2c7.6 10.9 5 25.8-5.9 33.4s-25.8 5-33.4-5.9L192 385.8l-36.3 51.9c-7.6 10.9-22.6 13.5-33.4 5.9s-13.5-22.6-5.9-33.4L162.7 344l-46.4-66.2c-7.6-10.9-5-25.8 5.9-33.4s25.8-5 33.4 5.9z'
-        },
-        click: () => EventBus.emit('toolbar:download-excel')
-      }
-    ],
+    modeBarButtonsToRemove: ['resetScale2d', 'toImage', 'select2d', 'lasso2d'],
+    modeBarButtonsToAdd: ['v1hovermode'],
     responsive: true
   };
 }

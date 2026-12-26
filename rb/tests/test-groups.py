@@ -125,7 +125,7 @@ HELPERS = r"""(() => {
       toggles: { max: shown('showMaxLabel'), ratio: shown('showRatioLabel'), total: shown('showTotalLabel'),
                  ci: shown('showCILabel'), overlay: shown('overlayGroupsLabel') },
       marked: [...document.querySelectorAll('#tree .tree-item.group.expanded')].map(r => r.getAttribute('data-path')),
-      header: (document.querySelector('#info .info-multi-header') || {}).textContent || null,
+      header: document.getElementById('datasetInfoHeading').firstChild.nodeValue.trim(),
       status: (() => { const e = document.getElementById('legendStatus'); return e.style.display === 'none' ? null : e.textContent; })(),
       // `selectedGroups` is new with this feature; without it the checks fail, not the script.
       selected: { path: selectedDatasetPath, isGroup: selectedIsRadionuclidesGroup,
@@ -167,7 +167,7 @@ async def main():
             check('Ctrl-click on a second group gives a panel each, named, in the order picked',
                   c['labels'], ['/bio/areaA', '/bio/areaB'])
             check('  both are marked in the tree, and the panel says two groups',
-                  (sorted(c['marked']), c['header']), (['/bio/areaA', '/bio/areaB'], '📊 2 groups selected'))
+                  (sorted(c['marked']), c['header']), (['/bio/areaA', '/bio/areaB'], '2 groups'))
             check('  each group\'s lines are in its own panel',
                   sorted({(t['y'], t['name']) for t in c['traces']}),
                   sorted({('y', 'Cs-137'), ('y', 'I-129'), ('y', 'Total'), ('y2', 'Cs-137'), ('y2', 'I-129'), ('y2', 'Total')}))

@@ -134,13 +134,16 @@ function scheduleUpdateTabs(delay = UPDATE_TABS_DEBOUNCE_MS) {
  * file, resets the viewer to its initial empty state.
  * 
  * @param {string} fileName - The filename to remove
+ * @param {Object} [how]
+ * @param {boolean} [how.keep] - Whether the file itself is left open, for it to be had back (closeForNow)
  * @returns {Promise<void>}
  */
-async function removeFile(fileName) {
+async function removeFile(fileName, { keep = false } = {}) {
   const wasEnabled = !!fileStates[fileName];
 
   closeFileTree(fileName);
-  releaseLoadedFile(fileName);
+  if (keep) delete loadedFiles[fileName];
+  else releaseLoadedFile(fileName);
   delete fileStates[fileName];
   delete loadedFileBuffers[fileName];
   fileOrder = fileOrder.filter(k => k !== fileName);
@@ -273,51 +276,98 @@ async function ingestHdf5Buffer(fileName, buffer, context = 'ingestHdf5Buffer') 
 /**
  * Open a file handed over by any transport, whatever it is: HDF5 as itself,
  * an Ecolego assessment as a file for each run it keeps, a MATLAB MAT-file as
- * a file of its variables (rb-mat.js), a JSON or XML file as a file of its
- * values (rb-json.js, rb-xml.js). Does not refresh the tree.
+ * a file of its variables (rb-mat.js), a NetCDF file of an older format, NumPy's
+ * arrays, a JSON or XML file and a table in text as a file of what each holds
+ * (rb-netcdf.js, rb-numpy.js, rb-json.js, rb-xml.js, rb-table.js), and what
+ * is in a file that is packed (rb-packed.js). Known by its name or by how it
+ * begins (rb-kinds.js); of any other file it is said what it is. Does not
+ * refresh the tree.
  *
  * @param {string} fileName - Display name
  * @param {ArrayBuffer} buffer - The file's bytes
  * @param {string} [context] - Label for failure reporting
- * @param {{reopen?: string[]}} [options] - For an assessment: see
- *   ingestEcolegoAssessment
+ * @param {Object} [options]
+ * @param {string[]|null} [options.reopen] - Of an assessment or an archive,
+ *   what is open of it: see ingestEcolegoAssessment
+ * @param {string} [options.called] - Its name where that is not the one it is
+ *   shown by: of a file packed in another, its own
+ * @param {number} [options.depth] - How deep in packed files it is
  * @returns {Promise<string[]>} The names registered; none when the reader
  *   chose no run
  */
 async function ingestFileBuffer(fileName, buffer, context = 'ingestFileBuffer', options = {}) {
-  if (isEcolegoAssessment(fileName, buffer)) return ingestEcolegoAssessment(fileName, buffer, context, options);
-  if (isMatFile(fileName, buffer)) return ingestMatFile(fileName, buffer, context);
-  if (isJsonFile(fileName, buffer)) return ingestJsonFile(fileName, buffer, context);
-  if (isXmlFile(fileName, buffer)) return ingestXmlFile(fileName, buffer, context);
-  return [await ingestHdf5Buffer(fileName, buffer, context)];
+  const called = options.called || fileName;
+  if (!buffer || typeof buffer.byteLength !== 'number' || buffer.byteLength === 0) throw new Error(`${fileName} is empty.`);
+  if (/\.eas$/i.test(called)) return ingestEcolegoAssessment(fileName, buffer, context, options);
+  if (isMatFile(called, buffer)) {
+    const names = await ingestMatFile(fileName, buffer, context);
+    names.forEach(noteWrittenHere);
+    return names;
+  }
+  if (validateHdf5Buffer(buffer).ok) return [await ingestHdf5Buffer(fileName, buffer, context)];
+
+  const kind = fileKind(buffer);
+  switch (kind && kind.kind) {
+    case 'zip': return ingestZipFile(fileName, buffer, context, options);
+    case 'gzip': return ingestGzipFile(fileName, buffer, context, options);
+    case 'netcdf': return ingestNetcdfFile(fileName, buffer, context);
+    case 'numpy': return ingestNumpyFile(fileName, buffer, context);
+    default:
+  }
+  if (!kind) {
+    if (isJsonFile(called, buffer)) return ingestJsonFile(fileName, buffer, context);
+    if (isXmlFile(called, buffer)) return ingestXmlFile(fileName, buffer, context);
+    const names = isText(buffer) ? await ingestTableFile(fileName, buffer, context) : null;
+    if (names) return names;
+  }
+  throw new Error(`${fileName}: ${whyNotOpened(buffer, kind)}`);
 }
 
 /**
  * Whether a file of this name is one ingestFileBuffer writes out as HDF5 in
- * memory -- an Ecolego assessment, a MAT-file, a JSON or XML file -- and so
- * has to be read whole: a worker reading a file a piece at a time (rb-lazy.js)
- * cannot do that.
+ * memory -- an Ecolego assessment, a MAT-file, a table, one that is packed --
+ * and so has to be read whole: a worker reading a file a piece at a time
+ * (rb-lazy.js) cannot do that. A name that several kinds of file have (.nc)
+ * says nothing: how the file begins does (opensWhole).
  *
  * @param {string} fileName
  * @returns {boolean}
  */
 function isConvertedOnOpening(fileName) {
-  return isEcolegoAssessment(fileName, null) || isMatFile(fileName, null)
-    || isJsonFile(fileName, null) || isXmlFile(fileName, null);
+  return /\.(?:eas|npy|npz|csv|tsv|tab|txt|dat|gz|gzip|tgz|zip)$/i.test(String(fileName || ''))
+    || isMatFile(fileName, null) || isJsonFile(fileName, null) || isXmlFile(fileName, null);
 }
 
 /**
- * What every way of opening files ends with, once the files are in: the tree
- * worker given a moment to be ready, the tabs and the tree drawn again, and
- * the ticker put away. Meanwhile the ticker says the tree is being refreshed,
- * after the count of files where the opener counted them.
+ * Whether a file on this computer has to be read whole, told by its name and
+ * by how it begins. One that this page does not open is refused here, before
+ * all of it is read.
  *
- * @param {string} context - The opener, for the log
+ * @param {string} fileName
+ * @param {Blob} file
+ * @returns {Promise<boolean>}
+ */
+async function opensWhole(fileName, file) {
+  if (isConvertedOnOpening(fileName)) return true;
+  const head = await file.slice(0, KIND_HEAD).arrayBuffer();
+  const kind = fileKind(head);
+  if (kind && !OPENED_KINDS.includes(kind.kind)) throw new Error(`${fileName}: ${whyNotOpened(head, kind)}`);
+  return !!kind;
+}
+
+/**
+ * What every way of opening files ends with, once the files are in: the tabs
+ * and the tree drawn again, and the ticker put away. Meanwhile the ticker says
+ * the tree is being refreshed, after the count of files where the opener
+ * counted them. (The tree's worker is not waited for: only one tree of what
+ * several files share asks for it, and waits for it itself.)
+ *
  * @param {number|null} [count] - How many files, where the ticker counted them
  * @returns {Promise<void>}
  */
-async function showOpenedFiles(context, count = null) {
-  try { await ensureTreeWorkerReady(5000); } catch (_) { ignoreFailure(context, _); }
+async function showOpenedFiles(count = null) {
+  forgetClosed();
+  visitBegins();
   if (count === null) setFileLoadProgress(1, 'Refreshing tree…');
   else updateFileLoadTicker(count, count, 'Refreshing tree…');
   await updateTabs(true);

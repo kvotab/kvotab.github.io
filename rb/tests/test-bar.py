@@ -11,8 +11,7 @@ hung from the site's header:
                       Delete closes it, and the keyboard goes to the next box
     the right end     Open, a menu of the ways in: files on this computer, a
                       URL, Google Drive (when configured), the sample data, and
-                      the VS Code extension; with no file open the hint before
-                      it reads on into it. Then the full window: the page
+                      the VS Code extension. Then the full window: the page
                       without the site's header and footer, the kvot mark then
                       going home and the light/dark switch beside the button;
                       kept in localStorage kvot.rb.full and put on by the
@@ -96,14 +95,21 @@ TOPS = r"""(() => { const r = (s) => document.querySelector(s).getBoundingClient
     full: Math.round(r('#rbFull').top - first.top),
     mark: m.height ? Math.round(m.top + m.height / 2 - (first.top + first.height / 2)) : null }; })()"""
 
-# The bar's right end, in px: the gap from the hint to Open (when the hint
-# shows), from Open to Help's ? and from that to the corners, and the corners'
-# inset from the bar's inner edge.
+# The bar's right end, in px: the gap from Open to Help's ? and from that to
+# the corners, and the corners' inset from the bar's inner edge.
 END = r"""(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(), bar = document.getElementById('rbBar');
-  const inner = bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight), hint = r('.rb-files-hint');
-  return { hintToOpen: hint.width ? Math.round(r('#rbOpen').left - hint.right) : null,
-    openToHelp: Math.round(r('#rbHelp').left - r('#rbOpen').right), helpToCorners: Math.round(r('#rbFull').left - r('#rbHelp').right),
+  const inner = bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight);
+  return { openToHelp: Math.round(r('#rbHelp').left - r('#rbOpen').right), helpToCorners: Math.round(r('#rbFull').left - r('#rbHelp').right),
     cornersInset: Math.round(inner - r('#rbFull').right) }; })()"""
+
+AT_END = {'openToHelp': 8, 'helpToCorners': 4, 'cornersInset': 0}
+
+# What the page under the bar has: the start screen alone, or the tree and the
+# panel alone; else what of them is there.
+WHOLE = 'the page under it'
+WHAT = r"""(() => { const there = (s) => document.querySelector(s).getClientRects().length > 0;
+  const got = [there('#rbStart'), there('#leftPanel'), there('#resizeHandle'), there('.right-panel-content')].join();
+  return got === 'true,false,false,false' ? 'start' : got === 'false,true,true,true' ? 'files' : got; })()"""
 
 # ∅ ∩ ∪ at the tree's heading: where the pill stands against the heading and
 # the ≠ after it, and that against the panel's inner edge; its height, and each
@@ -217,18 +223,15 @@ async def main():
             await page.ev("localStorage.removeItem('kvot.rb.full'); true")
 
             # --- no file open ---------------------------------------------
-            empty = await page.ev(r"""(() => { const hint = document.querySelector('.rb-files-hint');
-              return [document.querySelectorAll('#fileTabs .file-tab').length, getComputedStyle(hint).display !== 'none',
-                hint.textContent.trim(), document.getElementById('rbOpen').textContent.trim(),
+            empty = await page.ev(r"""[document.querySelectorAll('#fileTabs .file-tab').length, document.getElementById('rbOpen').textContent.trim(),
                 getComputedStyle(document.querySelector('body > header')).display,
-                getComputedStyle(document.getElementById('treeModeContainer')).display]; })()""")
-            check('with no file the bar says how to open one, beside Open',
-                  empty, [0, True, 'No files open: drop them on the page, or', 'Open', 'grid', 'none'])
-            check('  the hint, Open, Help and the corners at the bar\'s right end, Open 8px from either side, the corners at its edge',
-                  await page.ev(END), {'hintToOpen': 8, 'openToHelp': 8, 'helpToCorners': 4, 'cornersInset': 0})
-            check('  while a file is read the hint is away: what is being done is said there',
-                  await page.ev("(() => { const shown = () => getComputedStyle(document.querySelector('.rb-files-hint')).display !== 'none'; setTicker('Loading…', null); const during = shown(); hideFileLoadTicker(); return [during, shown()]; })()"),
-                  [False, True])
+                getComputedStyle(document.getElementById('treeModeContainer')).display]""")
+            check('with no file the bar has no box, and Open', empty, [0, 'Open', 'grid', 'none'])
+            check(f'  {WHOLE}: the start screen, and no tree beside a panel', await page.ev(WHAT), 'start')
+            check('  Open, Help and the corners at the bar\'s right end, the corners at its edge', await page.ev(END), AT_END)
+            check('  what is being done is said beside Open there too',
+                  [(lambda d: (d['toOpen'], d['lines'], d['turns'], d['inside']))(await page.ev(DOING % ("'Loading…'", 'null'))), await page.ev(WHAT)],
+                  [(8, 1, True, True), 'start'])
             check('and nothing is left in the site\'s header but its name',
                   await page.ev("[...document.querySelectorAll('body > header button, body > header #fileTabs')].length"), 0)
 
@@ -254,9 +257,8 @@ async def main():
             check('  each in the middle of its button', all(near(d) for o in pill['offsets'] for d in o), True)
             check('  and named for a screen reader', pill['names'], ['Separated', 'Intersect', 'Union'])
             row_two = await page.ev(ROW)
-            check('the bar\'s right end has no hint with files open: Open, Help, then the corners',
-                  await page.ev(END), {'hintToOpen': None, 'openToHelp': 8, 'helpToCorners': 4, 'cornersInset': 0})
-            check('  and the hint gone', await page.ev("getComputedStyle(document.querySelector('.rb-files-hint')).display"), 'none')
+            check('the bar\'s right end is as it was with files open', await page.ev(END), AT_END)
+            check(f'  and {WHOLE}: the tree and the panel, and no start screen', await page.ev(WHAT), 'files')
             check('the site\'s message banner stands under the bar, not over its boxes and Open', await page.ev(BANNER), [True, 8])
 
             theme = await page.ev("document.documentElement.getAttribute('data-theme')")
@@ -379,11 +381,7 @@ async def main():
             check('  and the keyboard goes to the next box', await page.ev(FOCUS), [B, 'tick'])
             await click(box(B, '.file-tab-close'))
             await settle()
-            check('× closes the last: no box, the hint again', await page.ev(
-                "[document.querySelectorAll('#fileTabs .file-tab').length, getComputedStyle(document.querySelector('.rb-files-hint')).display !== 'none']"),
-                [0, True])
-            check('  and the tree says how to start', await page.ev("document.getElementById('tree').textContent.trim()"),
-                  'Drop files on the page, or use Open, to start…')
+            check('× closes the last: no box, and the start screen again', [await page.ev("document.querySelectorAll('#fileTabs .file-tab').length"), await page.ev(WHAT)], [0, 'start'])
             await load_samples(page, [A, B])
             await asyncio.sleep(2)
             await page.ev(f"document.querySelector({json.dumps(box(B, '.file-tab-check'))}).focus(); true")

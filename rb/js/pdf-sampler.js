@@ -537,16 +537,37 @@
     const normFactor = effPmax - effPmin;
     if (normFactor <= 0) return null;
 
-    const x = [], y = [];
+    // As many points again where the probability is as over the whole range,
+    // which for a skewed distribution has the most of it between two of them;
+    // and by even ratios, for an axis of logarithms.
+    const at = [];
     for (let i = 0; i <= nPoints; i++) {
-      const xi = xMin + (xMax - xMin) * i / nPoints;
-      const fVal = pdfEval(typeKey, xi - shift, args);
-      if (fVal !== null && isFinite(fVal)) {
-        x.push(xi);
-        y.push(fVal / normFactor);
+      const part = i / nPoints;
+      at.push(xMin + (xMax - xMin) * part);
+      if (i > 0 && i < nPoints) {
+        at.push(invFn(Math.min(Math.max(effPmin + normFactor * part, eps), 1 - eps), args) + shift);
+        if (xMin > 0) at.push(xMin * (xMax / xMin) ** part);
       }
     }
-    return x.length > 0 ? { x, y } : null;
+    const density = (xi) => {
+      const fVal = pdfEval(typeKey, xi - shift, args);
+      return fVal !== null && isFinite(fVal) ? fVal / normFactor : null;
+    };
+    let points = [...new Set(at.filter(v => v >= xMin && v <= xMax))].sort((a, b) => a - b).map(xi => [xi, density(xi)]).filter(([, y]) => y !== null);
+    // One more half way between two of them wherever the straight line from the one to the other has an area of its
+    // own, as far out in a long tail
+    for (let round = 0; round < 16 && points.length < 5000; round++) {
+      const finer = points.slice(0, 1);
+      for (let i = 1; i < points.length; i++) {
+        const [x0, y0] = points[i - 1], [x1, y1] = points[i];
+        const half = (x0 + x1) / 2, y = half > x0 && half < x1 ? density(half) : null;
+        if (y !== null && Math.abs(y - (y0 + y1) / 2) * (x1 - x0) > 1e-5) finer.push([half, y]);
+        finer.push(points[i]);
+      }
+      if (finer.length === points.length) break;
+      points = finer;
+    }
+    return points.length > 0 ? { x: points.map(([x]) => x), y: points.map(([, y]) => y) } : null;
   }
 
   // ---------- utilities: BigInt -> Number and normalization ----------

@@ -1,9 +1,11 @@
 /* ==========================================================================
    DATA BROWSER FOR VISUAL STUDIO CODE
 
-   rb.html -- kvotab.se's Data Browser -- as an editor for .h5, .hdf5 and
-   .he5 files, and for Ecolego assessments (.eas), whose runs the page opens
-   as files of their own (rb/js/rb-eas.js). The page runs in a webview
+   rb.html -- kvotab.se's Data Browser -- as an editor for files of data:
+   HDF5, and the kinds the page writes out as HDF5 when they are opened
+   (NetCDF, MATLAB, NumPy, Ecolego's assessments). Those that are text (CSV,
+   JSON, XML) or packed (gzip, zip) are opened in it when they are asked for
+   there, and are otherwise VS Code's. The page runs in a webview
    as it runs on the site, from the same scripts, which build.mjs copies in;
    this is everything around it:
 
@@ -45,12 +47,24 @@ const WHOLE_MAX_BYTES = 1024 * 1024 * 1024;
 const HEAD_BYTES = 1024 * 1024 + 8;
 /** A file being written is reread once it has been left alone this long. */
 const RELOAD_QUIET_MS = 1500;
-/** What the browser opens: HDF5 files, and Ecolego assessments. */
-const OPENABLE_NAME = /\.(h5|hdf5|he5|eas)$/i;
-/** An assessment is read whole: the page writes its runs out as HDF5 in memory. */
-const ASSESSMENT_NAME = /\.eas$/i;
-const OPENABLE_TEXT = 'HDF5 files (.h5, .hdf5, .he5) and Ecolego assessments (.eas)';
-const READER_COMMANDS = new Set(['open', 'group', 'values', 'close']);
+/** What the browser opens, by its endings, as Add Files lists it. A file is known there by what is in it, whatever it is called. */
+const KINDS = Object.freeze({
+  'HDF5 files': ['h5', 'hdf5', 'he5', 'hdf', 'h5ad', 'h5mu', 'loom', 'nxs', 'keras'],
+  'NetCDF files': ['nc', 'nc4', 'cdf'],
+  'MATLAB files': ['mat', 'fig'],
+  'NumPy arrays': ['npy', 'npz'],
+  'Ecolego assessments': ['eas'],
+  'Tables in text': ['csv', 'tsv', 'txt', 'dat'],
+  'JSON and XML files': ['json', 'jsonc', 'geojson', 'xml'],
+  'Packed files': ['gz', 'zip']
+});
+const OPENABLE_NAME = new RegExp(`\\.(${Object.values(KINDS).flat().join('|')})$`, 'i');
+const OPENABLE_TEXT = 'files of data (HDF5, NetCDF, MATLAB, NumPy, CSV, JSON, XML or Ecolego, also packed with gzip or zip)';
+/** Files that are read whole whatever is set, by their name (rb-file.js isConvertedOnOpening): the page writes out what is in them as HDF5, in memory. */
+const CONVERTED_NAME = /\.(eas|mat|fig|npy|npz|csv|tsv|txt|dat|json|jsonc|geojson|xml|gz|zip)$/i;
+/** How an HDF5 file begins, at its start or after a block that some other program has put there, of 512 bytes or a power of two times that. */
+const HDF5_SIGNATURE = Buffer.from('\x89HDF\r\n\x1a\n', 'latin1');
+const READER_COMMANDS = new Set(['open', 'group', 'values', 'part', 'close']);
 /** A browser hidden this recently by a file opened into its group is still the one showing there. */
 const SHOWN_RECENTLY_MS = 2000;
 /** The most files one drop on a page may add. */
@@ -150,6 +164,15 @@ function compact(bytes) {
     : new Uint8Array(bytes);
 }
 
+/** Whether what a file begins with is that of an HDF5 file. @param {Uint8Array} head */
+function isHdf5(head) {
+  const bytes = Buffer.from(head.buffer, head.byteOffset, head.byteLength);
+  for (let at = 0; at + HDF5_SIGNATURE.length <= bytes.length; at = at ? at * 2 : 512) {
+    if (bytes.compare(HDF5_SIGNATURE, 0, HDF5_SIGNATURE.length, at, at + HDF5_SIGNATURE.length) === 0) return true;
+  }
+  return false;
+}
+
 async function readHead(uri) {
   const handle = await fs.promises.open(uri.fsPath, 'r');
   try {
@@ -198,7 +221,7 @@ function safeFileName(name) {
 
 function saveFilters(name) {
   const ext = path.extname(name).slice(1).toLowerCase();
-  const known = { csv: 'CSV', xlsx: 'Excel workbook', png: 'PNG image', json: 'JSON', py: 'Python script', h5: 'HDF5 file' };
+  const known = { csv: 'CSV', xlsx: 'Excel workbook', png: 'PNG image', svg: 'SVG image', json: 'JSON', py: 'Python script', h5: 'HDF5 file' };
   return known[ext] ? { [known[ext]]: [ext] } : undefined;
 }
 
@@ -260,14 +283,34 @@ class View {
   /** Files to show in this view; each is sent once the page is ready. */
   add(uris, why) {
     const fresh = [];
+    const known = [];
     for (const uri of uris) {
-      if ([...this.files.values()].some(f => f.uri.toString() === uri.toString())) continue;
+      const before = [...this.files.values()].find(f => f.uri.toString() === uri.toString());
+      if (before) { known.push(before); continue; }
       const file = { token: newToken(), uri, name: this.uniqueName(uri), watcher: null, timer: null };
       this.files.set(file.token, file);
       this.watch(file);
       fresh.push(file);
     }
-    if (this.ready && fresh.length) this.send(fresh, why);
+    if (!this.ready) return;
+    if (fresh.length) this.send(fresh, why);
+    if (known.length) this.ask(known, why, !fresh.length);
+  }
+
+  /**
+   * Files the page has been given before. Whether they are open in it still
+   * only the page knows, since its reader closes them there: it says which of
+   * them it wants again (sendAgain). `alone`: nothing else was chosen with
+   * them, so that nothing is seen to happen where they are open.
+   */
+  ask(files, why, alone = false) {
+    this.post({ type: 'known', why, alone, files: files.map(({ token, name }) => ({ token, name })) });
+  }
+
+  /** What the page wants of those it was asked about: files of this view, by their tokens. */
+  sendAgain({ tokens, why }) {
+    const files = (Array.isArray(tokens) ? tokens : []).map(token => this.files.get(token)).filter(Boolean);
+    if (files.length) this.send(files, why === 'changed' ? 'changed' : 'added');
   }
 
   /** rb keys files by name, so two results.h5 from two runs get their folder's name added. */
@@ -286,9 +329,8 @@ class View {
   readLazily(uri, size) {
     // The reader reads with Node, so it can reach a file on this machine's
     // disk (in a remote window, the remote one's); anything else is read whole.
-    // So is an assessment, which is no HDF5 file until the page has written
-    // its runs out as ones.
-    if (uri.scheme !== 'file' || ASSESSMENT_NAME.test(uri.path)) return false;
+    // So is one that is no HDF5 file until the page has written it out as one.
+    if (uri.scheme !== 'file' || CONVERTED_NAME.test(uri.path)) return false;
     const setting = vscode.workspace.getConfiguration('hdf5Browser').get('readLazily', 'auto');
     if (setting === 'always') return true;
     if (setting === 'never') return false;
@@ -299,11 +341,14 @@ class View {
     const { size } = await vscode.workspace.fs.stat(file.uri);
     if (size === 0) throw new Error(`${file.name} is empty.`);
     if (this.readLazily(file.uri, size)) {
-      return { token: file.token, name: file.name, size, mode: 'lazy', head: await readHead(file.uri) };
+      const head = await readHead(file.uri);
+      // The reader reads HDF5 alone: a NetCDF file may be that, or of the format before it, whatever it is called.
+      // (One too large to be read whole goes on by its beginning, from which the page says what it is.)
+      if (isHdf5(head) || size > WHOLE_MAX_BYTES) return { token: file.token, name: file.name, size, mode: 'lazy', head };
     }
     if (size > WHOLE_MAX_BYTES) {
       throw new Error(`${file.name} is ${formatBytes(size)}; more than ${formatBytes(WHOLE_MAX_BYTES)} is not read whole.`
-        + (file.uri.scheme === 'file' && !ASSESSMENT_NAME.test(file.uri.path)
+        + (file.uri.scheme === 'file' && !CONVERTED_NAME.test(file.uri.path)
           ? ' Set "Data Browser: Read Lazily" to auto or always to open it.' : ''));
     }
     const bytes = compact(await vscode.workspace.fs.readFile(file.uri));
@@ -318,7 +363,7 @@ class View {
       } catch (e) {
         const message = e && e.message ? e.message : String(e);
         this.provider.log.error(`Could not open ${file.uri.fsPath || file.uri.toString()}: ${message}`);
-        this.post({ type: 'failed', name: file.name, message });
+        this.post({ type: 'failed', name: file.name, message, last: file === files[files.length - 1] && !ready.length });
         this.provider.event({ type: 'failed', name: file.name, message });
       }
     }
@@ -348,10 +393,11 @@ class View {
     file.watcher = watcher;
   }
 
+  /** A file of this view has changed on the disk: it is read again, if it is open. */
   changed(file) {
     if (!this.files.has(file.token) || !this.ready) return;
-    this.provider.log.info(`${file.name} changed on disk; reading it again`);
-    this.send([file], 'changed');
+    this.provider.log.info(`${file.name} changed on disk`);
+    this.ask([file], 'changed');
   }
 
   async receive(m) {
@@ -362,6 +408,7 @@ class View {
         case 'lazy': return this.answer(m.id, () => this.lazy(m));
         case 'save': return await this.save(m);
         case 'pick': return await this.pick();
+        case 'again': return this.sendAgain(m);
         case 'drop': return this.dropped(m);
         case 'status': return this.status(m);
         case 'theme': return await this.provider.setThemeMode(m.mode);
@@ -461,12 +508,7 @@ class View {
       canSelectFiles: true,
       canSelectFolders: false,
       defaultUri: this.defaultFolder(),
-      filters: {
-        'HDF5 files and Ecolego assessments': ['h5', 'hdf5', 'he5', 'eas'],
-        'HDF5 files': ['h5', 'hdf5', 'he5'],
-        'Ecolego assessments': ['eas'],
-        'All files': ['*']
-      },
+      filters: { 'Files of data': Object.values(KINDS).flat(), ...KINDS, 'All files': ['*'] },
       openLabel: 'Add',
       title: 'Add files'
     });
