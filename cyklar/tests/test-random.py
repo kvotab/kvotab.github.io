@@ -7,7 +7,8 @@ draws, types and leaves by the numbers of a seed: a big screen and four phones
 tests' own relay. Three presses in four are what the screen asks for, the
 fourth is anything that can be pressed. Meanwhile the phones' pages are loaded
 again or closed and opened, a connection goes, the relay does, and so does the
-page that runs the game.
+page that runs the game. A phone that runs it may end it altogether, and starts
+another.
 
 Looked at after every press: errors, the page saying that something went
 wrong, texts that do not exist, "undefined" and blanks that were not filled
@@ -47,7 +48,7 @@ NAMES = ['Ada', 'Bo', 'Cecilia', 'Dan', 'Eve']
 VISITOR = r"""
 (() => {
   const KEY = 'cy-visitor';
-  const st = { seed: %(seed)d, name: %(name)s, code: '', mode: 'any', loads: 0, steps: 0, log: [], bad: [], kinds: {}, screens: {} };
+  const st = { seed: %(seed)d, name: %(name)s, host: %(host)s, code: '', mode: 'any', loads: 0, steps: 0, log: [], bad: [], kinds: {}, screens: {} };
   try { Object.assign(st, JSON.parse(sessionStorage.getItem(KEY) || '{}')); } catch (e) { /* a new tab */ }
   st.loads++;
   st.log.push('(the page opens)');
@@ -74,7 +75,8 @@ VISITOR = r"""
   // what is left alone: what leads to another page than the game's, and the theme and the full window, which are the site's
   const NOT = 'a[href], input[type="file"], #cy-trybtn, #cy-herebtn, #cy-ph-try, #cy-ph-pocket, #cy-ph-astv, #cy-ph-goon, .kvot-fw, [data-theme-toggle], .kvot-theme';
   // what is pressed more seldom than the rest, or no evening would get far
-  const SELDOM = { 'cy-ask-yes': 0.35, 'cy-end': 0.2, 'cy-host-end': 0.2, 'cy-newplayers': 0.3, 'cy-ph-newplayers': 0.3, 'cy-skip': 0.3, 'cy-host-skip': 0.3, 'cy-ph-tostart': 0.2, 'cy-host-leave': 0.4, 'cy-waybtn': 0.15, 'cy-back-new': 0.2 };
+  const SELDOM = { 'cy-ask-yes': 0.35, 'cy-end': 0.2, 'cy-host-end': 0.2, 'cy-newplayers': 0.3, 'cy-ph-newplayers': 0.3, 'cy-skip': 0.3, 'cy-host-skip': 0.3, 'cy-ph-tostart': 0.2, 'cy-host-leave': 0.4, 'cy-waybtn': 0.15, 'cy-back-new': 0.2,
+    'cy-ph-giveup': 0.2, 'cy-ph-back': 0.2, 'cy-ph-close': 0.3 };
 
   const shown = (e) => !!e && !e.hidden && !e.disabled && e.getClientRects().length > 0;
   const hit = (e) => {
@@ -135,6 +137,7 @@ VISITOR = r"""
     if (d) { const x = d.querySelector('[data-close]') || $('cy-ask-no'); press(x); return 'puts away ' + d.id; }
     if (i.role === 'tv') return tap('cy-start') || tap('cy-next') || (st.mode === 'any' ? tap('cy-again') : '');
     const v = i.v;
+    if (i.screen === 'start' && st.host) return tap('cy-ph-goon') || tap('cy-ph-pocket');
     if (i.screen === 'start') { if (!st.code || !shown($('cy-ph-code'))) return ''; write($('cy-ph-code'), st.code); return tap('cy-ph-codego'); }
     if (i.screen === 'lost' || i.screen === 'bad') return tap('cy-ph-retry') || tap('cy-ph-tostart');
     if (i.screen === 'connect' || i.away || !v) return '';
@@ -229,7 +232,7 @@ class Evening:
         self.story.append(f'{time.monotonic() - self.t0:.1f} s {what}')
 
     def pre(self, name):
-        return VISITOR % {'seed': self.seed * 100 + self.rnd.randrange(100), 'name': json.dumps(name)}
+        return VISITOR % {'seed': self.seed * 100 + self.rnd.randrange(100), 'name': json.dumps(name), 'host': json.dumps(self.alone and name == 'Ada')}
 
     @property
     def game(self):

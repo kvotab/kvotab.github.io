@@ -311,7 +311,8 @@ has to run while a phone's tab is in front. Its sections:
   (a tap makes it big), how many have voted, everyone's points at each result,
   a phone lost, the game standing still for it and going on when it is back
   through another's phone, the standings, the pictures saved as a PNG from the
-  phone that runs the game, playing again. When the last card seen comes right
+  phone that runs the game, playing again, and the end of the game altogether,
+  of which the others are told. When the last card seen comes right
   after that of the phone that runs the game, its button pressed deep in nested
   timers, that phone shows the drawing as the game does: what the game sends it
   comes in the order sent. And a tablet held upright, which is asked too and
@@ -509,6 +510,13 @@ has to run while a phone's tab is in front. Its sections:
   player's phone, and on no other. What each phone that is out is told, and
   that it always has a button that leads on: taken out, the game full, the
   game gone, a code that is none, the game opened in another tab.
+- `wayout`: back to the start page. From a game on this phone: before a name is
+  given; from its waiting room, at once if no one has come and after a question
+  if someone has, but not by the second of two quick presses on *I'm ready*;
+  and after the last round, with a question about the pictures. Each time no
+  game is kept or offered, its code leads nowhere, and the others are told.
+  From a game come into by mistake, which then has that player no more; from
+  a phone's code to show; and from a tablet that is the big screen.
 - `think`: the time to vote, guess and judge, on the big screen and at the top
   of each phone, its last five seconds in another colour, stopped and started
   again. When it is up, a vote chosen and not yet given is sent, and so is a
@@ -567,8 +575,8 @@ sessions use ports too. `CY_HTTP_PORT` and `CY_CDP_PORT` choose others, and
 `CY_SHOTS=<folder>` saves screenshots. Name sections to run only those:
 `test-ui.py lobby match` (the others are `rejoin language cameras nocamera
 pocket words layouts ten room look line keep keeptabs keepscan keepphone late
-again remote held soon end keys extras stand leave think setup practice front
-faults told`). Several can run at once, each with a
+again remote held soon end keys extras stand leave wayout think setup practice
+front faults told`). Several can run at once, each with a
 `CY_RELAY_PORT` of its own. The buttons that end something are pressed as a
 person presses them who has seen the step (`ENDS` in `test-ui.py`): they count
 only then. A wait gives up after three times what is written where it is asked
@@ -586,7 +594,8 @@ screen and four phones, or with an odd seed five phones, one of which runs the
 game. Three presses in four are what the screen asks for, the fourth is
 anything that can be pressed. Meanwhile pages are loaded again, or closed and
 opened a while later, a connection goes, the relay does, and so does the page
-that runs the game. After every press it looks for errors, for the page saying
+that runs the game; a phone that runs it may end it altogether, and starts
+another. After every press it looks for errors, for the page saying
 that something went wrong, for texts that do not exist and blanks not filled
 in, and whether what the game keeps of who is in contact, whose place is held
 and what its clock waits for hangs together. Now and then everybody stops, and
@@ -632,7 +641,9 @@ named as `test-ui.py`'s:
   one of them runs from Safari to Safari. Checked: the three play to the
   end, every phone drew in every round, the phone that joined in Safari's
   engine had the picture and everyone's points at each result, and both phones
-  in Safari's engine have the standings and the three pictures at the end.
+  in Safari's engine have the standings and the three pictures at the end. A
+  game left before a name is given leads back to the start page there, and so
+  does the end of the game after the last round, of which the others are told.
 - `screen`: the big screen in Safari's engine. Its camera, read with jsQR,
   lets a Chrome phone in, and so does a phone's link, pasted.
 - `room`: a room at the tests' own relay, the big screen in Chrome. A phone
@@ -689,11 +700,11 @@ cyclist under the bar, who after a change of the window's width rode to where
 its edge had been. Some of `test-ui.py` cannot be asked of it: `lobby`,
 `pocket` and `nocamera` read codes with a reader that only Chrome has, the
 sounds of `keys` never run where there is no loudspeaker, and a page cannot be
-told that it is on a tablet (`front`). And one thing Firefox does its own way
-(`room`, `keeptabs`, `leave`): a page that is loaded again, and now and then one
-that is closed, has lost its connections before it is told so. The phones of a
-game that is gone for good then hear that contact was lost, not that the game
-is over.
+told that it is on a tablet (`front`, `wayout`). And one thing Firefox does its
+own way (`room`, `keeptabs`, `leave`): a page that is loaded again, and now and
+then one that is closed, has lost its connections before it is told so. The
+phones of a game that is gone for good then hear that contact was lost, not that
+the game is over.
 
 After a change to `site.js`, run `resources/tests/site/test-chrome-nav-menu.py`
 too; `FW_PAGES=cyklar resources/tests/site/test-chrome-full-window.py` tries

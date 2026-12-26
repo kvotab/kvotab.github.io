@@ -80,6 +80,7 @@ const CY = (() => {
   const PRESS_MS = 1000;         // a press holds up the drawing of the big screen no longer than this
   const INK_GRACE_MS = 1500;
   const LAST_CALL_MS = 1200;    // so long before its time is up a phone sends what is chosen or written
+  const LAST_WORD_MS = 250;     // what is said as this page leaves its game has this long to get away
   const READER_AGAIN_MS = 5000; // a reader of codes that could not be fetched is asked for again no sooner than this
   const THUMB_LEAST = 110;      // the picture on a phone beside the votes: no smaller than this (px)
   const PIC_PTS = 8000;         // numbers of one line in one message of a picture (40 KB)
@@ -170,6 +171,7 @@ const CY = (() => {
       savePics: 'Save the pictures', saveFailed: 'Not saved',
       endGame: 'End the game',
       endConfirm: 'End the game now?',
+      closeConfirm: 'End the game? Its pictures go from all the phones: first save those you want to keep.',
       askNo: 'Keep playing',
       pause: 'Pause',
       paused: 'Paused',
@@ -563,6 +565,7 @@ const CY = (() => {
       savePics: 'Spara bilderna', saveFailed: 'Det gick inte',
       endGame: 'Avsluta spelet',
       endConfirm: 'Avsluta spelet nu?',
+      closeConfirm: 'Avsluta spelet? Bilderna försvinner från alla telefoner: spara först dem ni vill ha kvar.',
       askNo: 'Fortsätt spela',
       pause: 'Paus',
       paused: 'Pausat',
@@ -890,9 +893,11 @@ const CY = (() => {
         <p><b>To a player who is somewhere else</b>, send the link: <i>Copy the link</i> under the four letters copies it.</p>`],
       ['With phones only', `
         <p>Open this page on a phone and choose <i>Start a game on this phone</i>. That phone runs the game and plays in it; the others join through <i>Let a player in</i>, on that phone or on the phone of anyone who is in. Every phone shows the picture, the votes and the scores.</p>
-        <p>The phone that runs the game must stay awake and on this page until the game is over. Its button at the top with three lines has the settings and what the big screen otherwise does: skipping a turn, a pause, new cards, letting a player in or taking one out, ending the game.</p>`, `
+        <p>The phone that runs the game must stay awake and on this page until the game is over. Its button at the top with three lines has the settings and what the big screen otherwise does: skipping a turn, a pause, new cards, letting a player in or taking one out, ending the game.</p>
+        <p>If no one comes, or you have played enough: <i>End the game</i> in the waiting room leads back to the start page.</p>`, `
         <p>Open this page on a phone and choose <i>Start a game on this phone</i>. That phone runs the game and plays in it; the others join through <i>Let a player in</i>, on that phone or on the phone of anyone who is in: it shows a code to scan, and the four letters to type at {addr}. Every phone shows the picture, the votes and the scores.</p>
-        <p>The phone that runs the game must stay awake and on this page until the game is over. Its button at the top with three lines has the settings and what the big screen otherwise does: skipping a turn, a pause, new cards, letting a player in or taking one out, ending the game.</p>`],
+        <p>The phone that runs the game must stay awake and on this page until the game is over. Its button at the top with three lines has the settings and what the big screen otherwise does: skipping a turn, a pause, new cards, letting a player in or taking one out, ending the game.</p>
+        <p>If no one comes, or you have played enough: <i>End the game</i> in the waiting room leads back to the start page.</p>`],
       ['A round', `
         <ol>
           <li><b>Your card.</b> Hold your finger on the card on your phone to see the word, or that you are out cycling. Keep it to yourself.</li>
@@ -991,9 +996,11 @@ const CY = (() => {
         <p><b>Till en spelare som är någon annanstans</b> skickar ni länken: <i>Kopiera länken</i> under de fyra bokstäverna kopierar den.</p>`],
       ['Med bara telefoner', `
         <p>Öppna sidan på en telefon och välj <i>Starta ett spel på den här telefonen</i>. Den telefonen sköter spelet och är själv med; de andra går med via <i>Släpp in en spelare</i>, på den telefonen eller på telefonen hos någon som redan är med. Varje telefon visar bilden, rösterna och poängen.</p>
-        <p>Telefonen som sköter spelet måste vara vaken och kvar på sidan tills spelet är slut. Knappen högst upp på den med tre streck har inställningarna och det som storskärmen annars gör: hoppa över ett drag, paus, nya kort, släppa in en spelare eller ta ut en, avsluta spelet.</p>`, `
+        <p>Telefonen som sköter spelet måste vara vaken och kvar på sidan tills spelet är slut. Knappen högst upp på den med tre streck har inställningarna och det som storskärmen annars gör: hoppa över ett drag, paus, nya kort, släppa in en spelare eller ta ut en, avsluta spelet.</p>
+        <p>Kommer ingen, eller har ni spelat klart: <i>Avsluta spelet</i> i väntrummet leder tillbaka till startsidan.</p>`, `
         <p>Öppna sidan på en telefon och välj <i>Starta ett spel på den här telefonen</i>. Den telefonen sköter spelet och är själv med; de andra går med via <i>Släpp in en spelare</i>, på den telefonen eller på telefonen hos någon som redan är med: där visas en kod att skanna, och de fyra bokstäverna att skriva på {addr}. Varje telefon visar bilden, rösterna och poängen.</p>
-        <p>Telefonen som sköter spelet måste vara vaken och kvar på sidan tills spelet är slut. Knappen högst upp på den med tre streck har inställningarna och det som storskärmen annars gör: hoppa över ett drag, paus, nya kort, släppa in en spelare eller ta ut en, avsluta spelet.</p>`],
+        <p>Telefonen som sköter spelet måste vara vaken och kvar på sidan tills spelet är slut. Knappen högst upp på den med tre streck har inställningarna och det som storskärmen annars gör: hoppa över ett drag, paus, nya kort, släppa in en spelare eller ta ut en, avsluta spelet.</p>
+        <p>Kommer ingen, eller har ni spelat klart: <i>Avsluta spelet</i> i väntrummet leder tillbaka till startsidan.</p>`],
       ['En runda', `
         <ol>
           <li><b>Ditt kort.</b> Håll fingret på kortet i telefonen för att se ordet, eller att du är ute och cyklar. Visa det inte för någon.</li>
@@ -1759,7 +1766,9 @@ const CY = (() => {
     orGoTo(byId('cy-roomtext'), 'roomOr');
     byId('cy-roomcode').textContent = code;
     byId('cy-copyrow').hidden = !on;
-    byId('cy-hereline').hidden = !tv.relay;   // (and shown only where there is a finger to draw with)
+    // the way to the start page (shown only where there is a finger to draw with)
+    byId('cy-hereline').hidden = false;
+    put('cy-herebtn', tv.relay ? 'joinHere' : 'toStart');
     // the other way
     byId('cy-wayline').hidden = !tv.relay;
     if (tv.relay) {
@@ -3896,6 +3905,7 @@ const CY = (() => {
     reactAt: 0,
     bubbleTimer: null,
     doorSoon: false,    // a game taken up again whose phones scan their way back: the code is shown
+    screenAt: 0,        // since when the screen shown has been there
     standAt: 0,         // since when it says that the game stands still (0: it does not)
     head: '',           // the shown screen's heading, where it has to be said
     headDue: false,     // a screen has come under an open dialog
@@ -4130,6 +4140,42 @@ const CY = (() => {
     }, 1500);
   }
 
+  // The game that this phone runs, ended where there is no round to end: in
+  // the waiting room, or after the last one. It is asked first if that
+  // takes something from someone.
+  function askClose() {
+    const others = tv.held.size > 0 || [...tv.links.values()].some((l) => !l.local);
+    const question = tv.m.phase === 'final' ? t('closeConfirm') : others ? t('endConfirm') : '';
+    if (question) ask(question, t('endGame'), closeGame, t('cancel'));
+    else closeGame();
+  }
+
+  // The others are told that it is over, its room is closed, and nothing of
+  // it is kept.
+  function closeGame() {
+    const links = [...tv.links.values()];
+    tv.links.clear();
+    for (const l of links) if (!l.local && !l.relay) l.send({ t: 'no', why: 'over' });
+    G.toLobby(tv.m);
+    dropGame();
+    if (tv.relay) tv.relay.close();   // (which tells those who came by its code)
+    outOfGame();
+  }
+
+  // Out again before a name is given: no one has seen this player yet, and
+  // so nothing is asked.
+  function backOut() {
+    if (role === 'pocket') { askClose(); return; }
+    if (ph.link) ph.link.send({ t: 'bye' });
+    outOfGame();
+  }
+
+  function outOfGame() {
+    ph.lost = true;
+    show('');
+    setTimeout(toStart, LAST_WORD_MS);
+  }
+
   // The page opened anew where one chooses what it is to be: a game to join
   // by its code, one to run on this phone, or a big screen.
   function toStart() {
@@ -4150,7 +4196,7 @@ const CY = (() => {
     root.dataset.screen = name;
     if (name === 'board') sizePhoneBoard();
     if (ph.relay) renderAway();
-    if (name !== from) ph.head = '';
+    if (name !== from) { ph.head = ''; ph.screenAt = Date.now(); }
     if (from && name && name !== from) setTimeout(toHeading);   // (what it says is there by then)
   }
 
@@ -4195,7 +4241,7 @@ const CY = (() => {
         if (ph.profileDone) keepAwake();
         break;
       case 'no':
-        stopped(msg.why === 'removed' ? 'refused_removed' : 'refused_full');
+        stopped(msg.why === 'removed' ? 'refused_removed' : msg.why === 'over' ? 'goneEnded' : 'refused_full');
         break;
       case 'v':
         ph.v = msg.v;
@@ -4290,6 +4336,8 @@ const CY = (() => {
     show('profile');
     const input = byId('cy-ph-nameinput');
     input.value = ph.me.name || '';
+    const me = myPlayer();
+    byId('cy-ph-back').hidden = !!me && !!me.name;   // (changed later, it leads back to the waiting room)
     ph.face = Array.isArray(ph.me.avatar) ? ph.me.avatar.map((s) => s.slice()) : [];
     renderColours();
     sizeFace();
@@ -4554,9 +4602,10 @@ const CY = (() => {
     else if (v.vip && missing.length) note = waitingFor(missing.map((p) => p.name || '…'));
     else if (v.vip && own && v.own) note = t('ownEnough', { r: roundsText(v.own) });
     byId('cy-ph-waitnote').textContent = note;
-    // the phone that runs the game has its settings here too
+    // the phone that runs the game has its settings here too, and its end
     const host = role === 'pocket';
     byId('cy-ph-setline').hidden = !host;
+    byId('cy-ph-close').hidden = !host;
     if (host) {
       byId('cy-ph-setsum').textContent = settingsLine();
       byId('cy-ph-setabout').textContent = aboutText();
@@ -5153,6 +5202,7 @@ const CY = (() => {
       if (pocket) btn('cy-host-settings', t('settings'), openSettings);
       btn('cy-host-help', t('help'), openHelp);
       if (lead && playing) btn('cy-host-end', t('endGame'), () => ask(t('endConfirm'), t('endGame'), () => askHost('end')));
+      else if (pocket) btn('cy-host-end', t('endGame'), askClose);
       if (!pocket) btn('cy-host-leave', t('leave'), () => ask(t(playing ? 'leaveConfirm' : 'leaveConfirm0'), t('leave'), leaveGame, t('stay')));
       if (others.length) {
         body.append(el('h3', { class: 'cy-host-h', text: t('others') }), outList(others, (p) => {
@@ -5255,6 +5305,9 @@ const CY = (() => {
     byId('cy-ph-hostbtn').addEventListener('click', openHost);
     byId('cy-ph-standgo').addEventListener('click', meantSince(() => ph.standAt, () => askHost('away')));
     byId('cy-ph-setbtn').addEventListener('click', () => openSettings());
+    // (not by the second of two quick presses on I'm ready)
+    byId('cy-ph-close').addEventListener('click', meantSince(() => ph.screenAt, askClose));
+    byId('cy-ph-back').addEventListener('click', backOut);
     byId('cy-ph-savepics').addEventListener('click', () => savePictures(phPictures(), byId('cy-ph-savepics')));
     byId('cy-ph-newplayers').addEventListener('click', meant(() => askHost('lobby')));
     byId('cy-ph-ready').addEventListener('click', readyUp);

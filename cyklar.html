@@ -270,6 +270,7 @@
           <button type="button" class="cy-btn" id="cy-ph-send" data-t="sendLink">Send…</button>
           <input type="text" class="cy-ph-linktext" id="cy-ph-linktext" readonly data-t-label="pasteLabel" aria-label="A phone’s link" hidden>
         </div>
+        <button type="button" class="cy-linkbtn" id="cy-ph-giveup" data-tostart data-t="toStart">To the start page</button>
       </div>
 
       <div class="cy-ph-screen" data-screen="profile">
@@ -285,6 +286,7 @@
           <button type="button" class="cy-linkbtn" id="cy-ph-faceclear" data-t="clear">Clear</button>
         </div>
         <button type="button" class="cy-btn cy-go" id="cy-ph-ready" data-t="ready">I’m ready</button>
+        <button type="button" class="cy-linkbtn" id="cy-ph-back" data-t="toStart" hidden>To the start page</button>
       </div>
 
       <div class="cy-ph-screen" data-screen="wait">
@@ -310,6 +312,7 @@
         <div class="cy-ph-links">
           <button type="button" class="cy-linkbtn" id="cy-ph-edit" data-t="editMe">Change name or colour</button>
           <button type="button" class="cy-linkbtn" id="cy-ph-help" data-t="help">How to play</button>
+          <button type="button" class="cy-linkbtn" id="cy-ph-close" data-t="endGame" hidden>End the game</button>
         </div>
       </div>
 
@@ -602,7 +605,7 @@
 <script src="./cyklar/js/cyklar-board.js?v=20261222"></script>
 <script src="./cyklar/js/cyklar-sound.js?v=20261222"></script>
 <script src="./cyklar/js/cyklar-practice.js?v=20261226"></script>
-<script src="./cyklar/js/cyklar.js?v=20261226"></script>
+<script src="./cyklar/js/cyklar.js?v=20261227"></script>
 <script>
   // The game is started when all of its scripts are there; else the page says so. (Written so that a browser too old for
   // the scripts can read it.)

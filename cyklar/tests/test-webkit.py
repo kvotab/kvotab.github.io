@@ -259,6 +259,11 @@ async def pocket():
         check("a phone in Safari's engine that opens the page plainly is asked what it is to be", await host.js("[CY.inspect().role, CY.inspect().screen]"), ['choose', 'start'])
         check('... it has WebRTC, dialogs and channels between tabs, and no reader of codes of its own', await host.js(
             "[typeof RTCPeerConnection, typeof HTMLDialogElement, typeof BroadcastChannel, typeof BarcodeDetector]"), ['function', 'function', 'function', 'undefined'])
+        await host.click('#cy-ph-pocket')
+        await host.until("CY.inspect().screen === 'profile'", 10)
+        await host.click('#cy-ph-back')
+        check('a game started there and left again before a name is given: the start page, and no game is left', (await host.until(T.AT_START, 10), await host.js(T.NONE_LEFT)), (True, ['#start', False, None]))
+        await host.loaded()
         await host.run(T.CAMERA)
         await host.click('#cy-ph-pocket')
         check('Start a game on this phone: it runs a game and is in it', await host.until("CY.inspect().role === 'pocket' && CY.inspect().connected", 10), True)
@@ -333,7 +338,18 @@ async def pocket():
             (await w.until("CY.inspect().gallery === 3", 8), await w.js("[document.querySelectorAll('#cy-ph-standings li').length, document.querySelectorAll('#cy-ph-gallery canvas').length, document.getElementById('cy-ph-savepics').hidden]")) for w in (host, guest)],
             [(True, [3, 3, False])] * 2)
         await guest.shot()
-        check("no text was asked for that does not exist", (await host.js("CY.test.missed"), await guest.js("CY.test.missed")), ([], []))
+        # the end of the game: the phone that ran it goes back to the start page, and the others are told
+        await host.click('#cy-ph-hostbtn')
+        await host.until("document.getElementById('cy-hostsheet').open", 5)
+        await host.click('#cy-host-end')
+        check('End the game, after the last round: it asks first', (await host.until("document.getElementById('cy-ask').open", 5), await host.js(T.TEXT + "('cy-ask-title')")),
+              (True, 'End the game? Its pictures go from all the phones: first save those you want to keep.'))
+        told = await host.js('CY.test.missed')
+        await host.click('#cy-ask-yes')
+        check('... yes: the start page, and no game is left', (await host.until(T.AT_START, 10), await host.js(T.NONE_LEFT)), (True, ['#start', False, None]))
+        check('... the others are told, in both engines', [(await p.until("CY.inspect().screen === 'lost'", 6), await p.js(T.OUT)) for p in (guest, ada)],
+              [(True, ['The game is gone', 'The game is over, or its page was closed.', ['To the start page']])] * 2)
+        check("no text was asked for that does not exist", (told, await guest.js("CY.test.missed")), ([], []))
     finally:
         for w in (host, guest):
             if w:

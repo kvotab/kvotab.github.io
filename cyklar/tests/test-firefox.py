@@ -21,7 +21,8 @@ Not everything of test-ui.py's can be asked of Firefox:
 
 - lobby, pocket and nocamera read codes with a reader that only Chrome has.
 - Nothing sounds where there is no loudspeaker (keys).
-- A tablet's finger can not be told to a page (three checks in front).
+- A tablet's finger can not be told to a page (three checks in front, two in
+  wayout).
 - A page that is loaded again, and now and then one that is closed, has lost
   its connections before it is told so: the phones of a game that is gone for
   good hear that contact was lost, not that it is over (room, keeptabs, leave).
@@ -44,7 +45,7 @@ import websockets.exceptions
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROGRAM = os.environ.get('FIREFOX', '/Applications/Firefox.app/Contents/MacOS/firefox')
-SECTIONS = ['practice', 'look', 'words', 'line', 'keep', 'stand', 'leave', 'think', 'setup', 'faults', 'told', 'end']
+SECTIONS = ['practice', 'look', 'words', 'line', 'keep', 'stand', 'leave', 'wayout', 'think', 'setup', 'faults', 'told', 'end']
 
 
 def load(name, file):

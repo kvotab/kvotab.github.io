@@ -71,6 +71,12 @@ someone out, from the big screen or from their phone. The game does not wait
 for a player who has left. Their row stays with its points, marked so, and they
 can join again in the same place for as long as the game goes on.
 
+**And the game can be left.** The phone that runs a game with phones only ends
+it in its waiting room or after the last round: at once if no one else is in,
+else after a question. The others are told, nothing of the game is kept, and
+that phone is at the start page again. There is a way back to that page from
+every screen before the waiting room too, on any phone.
+
 **Who leads the game.** The big screen has the buttons that move a waiting
 game on: a turn skipped, the votes counted without someone, the clock stopped,
 and new cards, which starts the round over with another word and draws the
