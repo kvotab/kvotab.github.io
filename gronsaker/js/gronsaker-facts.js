@@ -124,6 +124,7 @@
     honungsmelon: [[], [], 'Honungsmeloner kommer ofta från Spanien.'],
     natmelon: [[8, 9], [], 'Några få nätmeloner odlas i Sverige, men de flesta kommer från varmare länder som Spanien.'],
     vindruvor: [[], [], 'Druvorna i butiken kommer ofta från Italien eller Spanien, och svenska druvor blir mest vin.'],
+    russin: [[], [], 'Russin kommer mest från USA och Turkiet, och druvorna får ofta torka i solen.'],
     banan: [[], [], 'Bananer växer i varma länder, och de flesta kommer från Ecuador.'],
     kiwi: [[], [], 'Kiwi kommer ofta från Italien, men minikiwi kan växa i svenska trädgårdar.'],
     mango: [[], [], 'Mango växer i varma länder, till exempel Brasilien och Peru.'],
@@ -534,6 +535,10 @@
       fact: 'Vid slottet Hampton Court i England växer en vinranka som är över 250 år. Den ger druvor än i dag.',
       more: 'Vinrankans blad går också att äta. Man lindar dem runt en fyllning och kallar det dolma.',
       tip: 'Dela druvorna på längden, i fyra bitar till små barn. Ät dem gärna med ost.' },
+    russin: {
+      fact: 'Russin är torkade vindruvor. Det går åt mer än fyra kilo druvor till ett kilo russin.',
+      more: 'Lägg några russin i bubbelvatten, så dansar de. Bubblor lyfter dem, och när bubblorna spricker sjunker de.',
+      tip: 'Koka russin i gröten, så blir de runda och mjuka igen.' },
     banan: {
       fact: 'Under en UV-lampa lyser en mogen, gul banan blått. Det upptäckte forskare år 2008.',
       more: 'Bananplantan ser ut som ett träd men är en jättestor ört. Stammen är blad som ligger tätt runt varandra.',

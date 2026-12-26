@@ -5,9 +5,10 @@
    and what becomes of it there. How that is done, when, by which way and
    locked how, is the family link's (family/README.md).
 
-     { family: { <id>: { name, animal, goal, days: { <day>: { <sort>: 1 } },
+     { family: { <id>: { name, animal, goal, week, days: { <day>: { <sort>: 1 } },
                          taste: { <sort>: 3 } } },
        order:  { family: [id] },
+       per:    'week', where the goals are for a week,
        own:    { <id>: { name, colour, kind, n } },
        dishes: { <id>: { name, veg: { <sort>: 1 } } },
        dished: { <dish>: { day, veg: { <sort>: 1 } } },
@@ -70,8 +71,9 @@
     const all = names(store.days), late = all.length > HOLDS.days ? all.sort().slice(-HOLDS.days) : all;
     const days = id => { const o = {}; for (const day of late) { const list = store.days[day][id]; if (!list) continue; const d = sorts(list); if (some(d)) o[day] = d; } return o; };
     return {
-      family: from(store.family.map(({ id, name, animal, goal }) => [ids.there(id), { name, animal, goal, days: days(id), taste: from(entries(store.taste[id]).map(([v, n]) => [sort(v), n]).filter(([v]) => v)) }])),
+      family: from(store.family.map(({ id, name, animal, goal, week }) => [ids.there(id), { name, animal, goal, ...(week ? { week } : {}), days: days(id), taste: from(entries(store.taste[id]).map(([v, n]) => [sort(v), n]).filter(([v]) => v)) }])),
       order: { family: store.family.map(m => ids.there(m.id)) },
+      ...(S.weekly(store) ? { per: store.per } : {}),
       own: from([...store.own, ...known].map(({ id, name, colour, kind, n }) => [own.get(id), { name, colour, kind, ...(n ? { n } : {}) }])),
       dishes: from(store.dishes.map(({ id, name, veg }) => [dishes.get(id), { name, veg: sorts(veg) }])),
       dished: from(entries(store.dished).map(([id, { day, veg }]) => [dishes.has(id) ? 'r:' + dishes.get(id) : DISHES.has(id) || !S.isMade(id) ? id : '', { day, veg: sorts(veg) }]).filter(([id, { veg }]) => id && some(veg))),
@@ -120,12 +122,12 @@
     for (const day of late) days[day] = {};
     for (const q of people) {
       const m = box.family[q], id = ids.here(q, () => S.newId('m'));
-      family.push({ id, name: m.name, animal: m.animal, goal: m.goal });
+      family.push({ id, name: m.name, animal: m.animal, goal: m.goal, week: m.week });
       for (const [day, d] of entries(m.days)) if (late.has(day)) days[day][id] = sorts(d, store.days[day] && store.days[day][id], S.MOST.day);
       taste[id] = from(first(m.taste, n => [1, 2, 3].includes(n), Infinity).filter(sort).slice(0, HOLDS.sorts).map(k => [sort(k), m.taste[k]]));
     }
     const placed = (list, was) => laid(list.map(x => x.id), was.map(x => x.id)).map(id => list.find(x => x.id === id));
-    return S.sound({ ...store, family, days, taste, own: placed(own, store.own), dishes: placed(dishes, store.dishes), dished, cards: box.cards, wish: sorts(box.wish, store.wish), off: sorts(box.off, store.off) }, animals);
+    return S.sound({ ...store, family, per: box.per, days, taste, own: placed(own, store.own), dishes: placed(dishes, store.dishes), dished, cards: box.cards, wish: sorts(box.wish, store.wish), off: sorts(box.off, store.off) }, animals);
   }
 
   // ── Two who meet ─────────────────────────────────────────────────────────

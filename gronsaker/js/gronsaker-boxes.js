@@ -13,7 +13,7 @@
 (function (root) {
   'use strict';
 
-  const { $, h, icon, button, ask, open, shut, aim, renew, say, toast, keepFile, stray, swapped, bared, held, names, count } = root.GR_DOM;
+  const { $, h, icon, button, seg, ask, open, shut, aim, renew, say, toast, keepFile, stray, swapped, bared, held, names, count } = root.GR_DOM;
   const P = root.GR_PICS, S = root.GR_STORE, G = root.GR_GAME, V = root.GR_VEG, { fold } = root.GR_TEXT;
 
   let app;
@@ -149,8 +149,9 @@
     const field = h('input', { type: 'text', class: 'gr-input', id: 'gr-set-' + m.id, maxlength: 20, value: m.name, 'aria-label': 'Vem är det?', autocomplete: 'off', autocapitalize: 'words', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'done' });
     field.addEventListener('change', () => { const t = S.tidy(field.value, 20); if (t) set(x => { x.name = t; }); m = me() || m; field.value = m.name; say(); });
     field.addEventListener('keydown', e => { if (e.key === 'Enter') field.blur(); });
-    const n = h('b', { 'aria-live': 'polite', text: String(m.goal) }), sorts = () => (m.goal === 1 ? 'sort' : 'sorter') + ' om dagen', words = h('span', { text: sorts() });
-    const step = by => button({ label: by < 0 ? '−' : '+', small: true, cls: 'gr-step', act: () => { set(x => { x.goal = Math.max(S.GOAL.least, Math.min(S.GOAL.most, x.goal + by)); }); m = me() || m; n.textContent = String(m.goal); words.textContent = sorts(); } });
+    const n = h('b', { 'aria-live': 'polite' }), words = h('span'), goal = () => { const { all } = app, k = S.goal(all, m); n.textContent = String(k); words.textContent = `${k === 1 ? 'sort' : 'sorter'} ${S.weekly(all) ? 'i veckan' : 'om dagen'}`; };
+    const step = by => button({ label: by < 0 ? '−' : '+', small: true, cls: 'gr-step', act: () => { set(x => S.aim(app.all, x, by)); m = me() || m; goal(); } });
+    goal();
     const less = step(-1), more = step(1), drop = button({ icon: 'trash', small: true, quiet: true, cls: 'gr-member-drop', act: async () => { if (await ask({ title: `Ta bort ${m.name}?`, text: `Allt som ${m.name} har ätit försvinner också${app.shared() ? '' : ', och kan inte hämtas tillbaka'}.${app.also()}`, yes: 'Ta bort', harm: true })) {
       const at = app.all.family.findIndex(x => x.id === id);
       app.change(() => S.drop(app.all, id), { anew: true });
@@ -171,6 +172,14 @@
     return h('label', { class: 'gr-setrow' }, h('span', {}, text, small ? h('small', { text: small }) : null), b);
   }
 
+  /** Whether the goals are for a day or for a week: one choice for all of them, so that the numbers on their beds mean the same. */
+  function per() {
+    const is = () => (S.weekly(app.all) ? 'week' : 'day'), now = is();
+    const choose = v => { if (v !== is()) app.change(() => { if (v === 'week') app.all.per = v; else delete app.all.per; }); if (v !== now) draw(); };
+    return [h('div', { class: 'gr-per' }, h('span', { 'aria-hidden': 'true', text: 'Målet gäller' }), seg('Målet gäller', [['day', 'per dag'], ['week', 'per vecka']], now, choose)),
+      now === 'week' ? h('p', { class: 'gr-dim', text: 'Då räknas olika sorter från måndag till söndag. Gurka varje dag är en sort.' }) : null];
+  }
+
   /** Leaves something out of the game, a kind or a single sort, or takes it in again. (The week's card then gets other squares for what is not proposed any longer: card() in gronsaker.js.) */
   const leave = (id, out) => app.change(() => { const { all } = app; all.off = all.off.filter(x => x !== id); if (out) all.off.push(id); }, { anew: true });
   /** The single sorts that are left out, each with a button that takes it in again. */
@@ -187,7 +196,7 @@
       const { all } = app, single = all.off.map(id => S.veg(all, id)).filter(Boolean), another = button({ icon: 'plus', label: 'En till i familjen', small: true, act: () => addOne(draw) });
       another.dataset.k = 'another';
       const kids = [
-        h('h3', { text: 'Familjen' }), h('div', { class: 'gr-members' }, all.family.map(m => memberRow(m, draw))),
+        h('h3', { text: 'Familjen' }), ...per(), h('div', { class: 'gr-members' }, all.family.map(m => memberRow(m, draw))),
         all.family.length < S.MOST.family ? h('div', { class: 'gr-row' }, another) : null,
         h('h3', { 'data-part': 'off', text: 'Allergi? Välj vad som ska vara med' }),
         h('p', { class: 'gr-dim', text: 'Det som är avstängt föreslås aldrig och ligger inte framme. Det går ändå att skriva upp. Gäller det en enda sort, öppna dess fröpåse.' }),

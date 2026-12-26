@@ -97,15 +97,21 @@
     if (before && e.fresh.length) return e.fresh.length > 2 ? `Nya smaker: ${names(e.fresh.slice(0, 2).map(low), 'och')} med flera` : `${e.fresh.length > 1 ? 'Nya smaker' : 'Ny smak'}: ${names(e.fresh.map(low))}`;
     return e.often ? `Oftast ${low(e.often)}` : '';
   }
-  /** The days that have been, with a mark where the goal was reached. */
-  const goals = (w, e, i, m) => h('p', { class: 'gr-each-goal' }, h('span', { class: 'gr-goaldots', 'aria-hidden': 'true' }, w.days.filter(d => d.key <= app.today()).map(d => h('i', { class: d.each[i].done ? 'is-on' : null }))),
-    h('span', { text: e.goals ? `Målet nått ${onDays(e.goals)}. Det är ${sorts(m.goal)} om dagen.` : `Målet är ${sorts(m.goal)} om dagen.` }));
+  /** The days that have been, with a mark where the goal was reached; or, where the goal is for the week, how far it is. */
+  function goals(w, i) {
+    const { all } = app, on = key => G.goals(all, key)[i], { goal, n, done } = on(w.days[0].key);
+    if (S.weekly(all)) return h('div', { class: 'gr-each-goal is-week' }, h('div', { class: 'gr-meter is-green', 'aria-hidden': 'true' }, h('i', { style: `width:${Math.min(100, n / goal * 100).toFixed(1)}%` })),
+      h('p', { text: `${done ? 'Veckans mål är nått. Det är' : 'Veckans mål är'} ${goal === 1 ? 'en sort' : `${goal} olika sorter`}.` }));
+    const days = w.days.filter(d => d.key <= app.today()).map(d => on(d.key).done), times = days.filter(Boolean).length;
+    return h('p', { class: 'gr-each-goal' }, h('span', { class: 'gr-goaldots', 'aria-hidden': 'true' }, days.map(d => h('i', { class: d ? 'is-on' : null }))),
+      h('span', { text: times ? `Målet nått ${onDays(times)}. Det är ${sorts(goal)} om dagen.` : `Målet är ${sorts(goal)} om dagen.` }));
+  }
   /** One of them alone: what they had that week, how much of it, and when the goal was reached. */
   function person(w, id, before) {
     const i = w.each.findIndex(e => e.id === id), e = w.each[i], m = app.all.family[i], ids = inOrder([...e.set]), say = word(e, before);
     app.sheet(m.name, [
       h('div', { class: 'gr-own-week' }, P.headImg(m.animal), h('p', { class: 'gr-big' }, h('b', { text: String(ids.length) }), h('span', { text: `${ids.length === 1 ? 'sort' : 'olika sorter'}, vecka ${w.week}` }))),
-      say ? h('p', { text: say + '.' }) : null, goals(w, e, i, m),
+      say ? h('p', { text: say + '.' }) : null, goals(w, i),
       h('div', { class: 'gr-row gr-own-sorts' }, ids.map(x => h('button', { type: 'button', class: 'gr-chip', on: { click: ev => { if (stray(ev)) return; shut('sheet'); app.packet(x); } } }, P.vegImg(veg(x)), veg(x).name))),
     ]);
   }
@@ -136,7 +142,7 @@
         if (!e.set.size) return h('li', {}, h('div', { class: 'gr-each-row' }, inner));
         return h('li', {}, h('button', { type: 'button', class: 'gr-each-row', 'data-k': 'each-' + m.id, 'aria-label': `${m.name}: ${[text, names(inOrder([...e.set]).map(low))].filter(Boolean).join('. ')}`, on: { click: ev => { if (!stray(ev)) person(w, m.id, began); } } }, inner, icon('next'), pictures(inOrder([...e.set]))));
       }))) : null,
-      n && all.family.length === 1 ? h('section', { class: 'gr-card' }, h('h2', { text: 'Din vecka' }), ...[word(w.each[0], began)].filter(Boolean).map(t => h('p', { text: t + '.' })), goals(w, w.each[0], 0, all.family[0]), pictures(inOrder([...w.set]))) : null,
+      n && all.family.length === 1 ? h('section', { class: 'gr-card' }, h('h2', { text: 'Din vecka' }), ...[word(w.each[0], began)].filter(Boolean).map(t => h('p', { text: t + '.' })), goals(w, 0), pictures(inOrder([...w.set]))) : null,
       n ? h('div', { class: 'gr-row' }, button({ icon: 'share', label: 'Spara veckan som bild', act: (e, b) => share(w, b) })) : null,
     ].filter(Boolean));
     return `${mine ? 'Den här veckan' : 'Vecka ' + w.week}, ${range(keys)}: ${n ? sorts(n) : 'inget uppskrivet'}`;

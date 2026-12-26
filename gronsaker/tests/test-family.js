@@ -170,6 +170,42 @@ const rest = async (f, ...phones) => {
     same('what is left out and what they want to try: each by itself', [a.all.off, a.all.wish, b.all.off, b.all.wish], [['bar'], ['majs', 'spenat'], ['bar'], ['majs', 'spenat']]);
   }
 
+  // ── Goals for a day or a week ──────────────────────────────────────────────
+  {
+    const f = family(), a = add(phone(), 'Mamma', 'Elsa'), b = phone(), goals = here => [S.weekly(here.all), ...here.all.family.map(m => S.goal(here.all, m))];
+    await f.sync(a, b);
+    same('by the day, and nothing is said of it', [goals(a), goals(b), 'per' in box(f), Object.values(box(f).family).some(m => 'week' in m)], [[false, 5, 5], [false, 5, 5], false, false]);
+    a.all.per = 'week'; a.all.family[1].week = 20;
+    await f.sync(a, b);
+    same('one of them would rather have it by the week: so it is on every phone, with the number that was chosen', goals(b), [true, 15, 20]);
+    b.all.family[0].week = 25; a.all.family[1].week = 10; a.all.family[1].goal = 7;
+    await f.sync(b, a, b);
+    same('each number is a thing by itself', [goals(a), goals(b), b.all.family[1].goal], [[true, 25, 10], [true, 25, 10], 7]);
+    delete b.all.per;
+    await f.sync(b, a);
+    same('back to the day is back on every phone, and the numbers for a week are kept', [goals(a), goals(b), a.all.family.map(m => m.week)], [[false, 5, 7], [false, 5, 7], [25, 10]]);
+    a.all.per = 'week'; eat(b, 'Elsa', 'gurka');
+    await f.sync(a, b, a);
+    same('what is noted meanwhile on another phone undoes nothing', [goals(b), on(a, 'Elsa')], [[true, 25, 10], ['Gurka']]);
+    ok('and then they are at rest', await rest(f, a, b));
+  }
+  {
+    // Two other phones still have the page from before there were goals for a week: it does not know of them, and passes them by.
+    const old = { ...S, sound: (raw, animals) => { const out = S.sound(raw, animals); delete out.per; for (const m of out.family) delete m.week; return out; } };
+    const Older = { ...F, part: (game, animals) => { const p = F.part(game, animals); return { ...p, into: (...of) => old.sound(p.into(...of), animals) }; } };
+    const f = family(), a = add(phone(), 'Mamma', 'Elsa'), [b, c] = [0, 1].map(() => phone(S.fresh(), { store: old, family: Older }));
+    a.all.per = 'week'; a.all.family[1].week = 20;
+    await f.sync(a, b, c);
+    same('(that page has them by the day)', [S.weekly(b.all), b.all.family.map(m => [m.name, m.goal, 'week' in m])], [false, [['Mamma', 5, false], ['Elsa', 5, false]]]);
+    eat(b, 'Elsa', 'majs'); b.all.family[1].goal = 8; b.all.family[0].name = 'Mor';
+    await f.sync(b, a, c, b, a);
+    same('what is changed there takes nothing of them away', [a.all.per, a.all.family.map(m => [m.name, m.goal, m.week]), on(a, 'Elsa')], ['week', [['Mor', 5, undefined], ['Elsa', 8, 20]], ['Majs']]);
+    const b2 = Object.assign(phone(b.all), { kept: b.kept, device: b.device });
+    await f.sync(b2);
+    same('and with a new page that phone has them too', [b2.all.per, b2.all.family.map(m => m.week)], ['week', [undefined, 20]]);
+    ok('and they come to rest, one with the older page among them', await rest(f, a, b2, c));
+  }
+
   // ── Taken away ─────────────────────────────────────────────────────────────
   {
     const f = family(), a = add(phone(), 'Mamma', 'Elsa', 'Nils'), b = phone();
@@ -498,6 +534,7 @@ const rest = async (f, ...phones) => {
         (here, r) => put(here, r, false), (here, r) => put(here, r, false),
         ({ all }, r) => { if (all.family.length) S.drop(all, some(all.family, r).id); },
         ({ all }, r) => { if (all.family.length) Object.assign(some(all.family, r), { goal: 1 + Math.floor(r() * 15), animal: some(ANIMALS, r) }); },
+        ({ all }, r) => { if (all.family.length) some(all.family, r).week = 1 + Math.floor(r() * 60); if (S.weekly(all)) delete all.per; else all.per = 'week'; },
         here => { if (here.all.own.length) dropOwn(here, here.all.own[0].name); },
         ({ all }) => { all.dishes.pop(); }, ({ all }) => { all.wish.shift(); },
         ({ all }, r) => { const k = some(['gnotter', 'gfron', 'frukt', 'bar', 'kiwi'], r); all.off = all.off.includes(k) ? all.off.filter(x => x !== k) : [...all.off, k]; for (const w of Object.keys(all.cards)) G.mend(all, w); },

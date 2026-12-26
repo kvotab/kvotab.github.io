@@ -102,7 +102,8 @@ Its parts each have a browser context of their own, and five are at work at once
 | `days` | another day, four in the morning, a phone taken up again the next day, light and season |
 | `garden`, `pause` | the rainbow, the goal, what comes to the garden and when it is shown |
 | `week` | the week, and the picture that is sent on |
-| `packets`, `facts` | the seed packets, what is told on them, what each thinks of a vegetable |
+| `weekly`, `signs` | goals for the week instead of the day: one choice for all of them, different sorts from Monday to Sunday, what the beds, the week and the lines say of it, in every size of window; and that a goal is not reached by being moved |
+| `packets`, `facts` | the seed packets, what is told on them, what each thinks of a vegetable, and one that is never proposed but can be wished for |
 | `bingo`, `wheel`, `guess` | the games |
 | `settings`, `files` | the family, the file |
 | `windows`, `asleep` | the same page in two windows, and in one that has not been told what the other wrote |

@@ -7,10 +7,14 @@
    of it, when Swedish ones are to be had, how often each in the family has
    eaten it and what they think of it.
 
-   What the family has left out of its game has no packet, and is not missed
-   among those that are left, unless somebody has eaten it. So it is with the
-   few that the page never proposes. A single sort is left out on the back of
-   its packet, and then nothing there asks anybody to taste it.
+   What the family has left out of its game has no packet, unless somebody has
+   eaten it. A single sort is left out on the back of its packet, and then
+   nothing there asks anybody to taste it.
+
+   The few that the page never proposes do have their packets, so that whoever
+   is curious finds them, with what there is to be careful about on the back,
+   and can wish for them. But neither they nor what is left out are missed: only
+   somebody who has tasted one has it counted among theirs.
 
    Nobody has to like anything. What one can think of a sort is "inte än",
    "okej" or "gott", and there is no word for never.
@@ -50,28 +54,29 @@
     const { all } = app;
     if (who && !all.family.some(m => m.id === who)) who = null;
     const had = G.packets(all, who), ever = who ? G.packets(all) : had, m = all.family.find(x => x.id === who);
-    const inGame = v => G.offers(all, v) || ever.has(v.id) || (all.wish.includes(v.id) && S.isOn(all, v)), sorts = V.VEG.filter(inGame), known = list => list.filter(v => had.has(v.id)).length;
-    const kinds = V.KINDS.map(k => ({ k: G.kind(all, k.id), list: sorts.filter(v => v.kind === k.id) })).filter(x => x.list.length);
+    // Those that there is a packet of, and those of them that are counted: what the page may propose, and what has been tasted all the same.
+    const there = v => S.isOn(all, v) || ever.has(v.id), counts = v => G.offers(all, v) || had.has(v.id), counted = V.VEG.filter(counts), known = list => list.filter(v => had.has(v.id)).length;
+    const kinds = V.KINDS.map(k => ({ k: G.kind(all, k.id), list: counted.filter(v => v.kind === k.id) })).filter(x => x.list.length);
     if (!kinds.some(x => x.k.id === kind)) kind = null;
     const some = who ? [who] : all.family.map(x => x.id);
-    const ok = { all: () => true, had: id => had.has(id), left: id => !had.has(id), good: id => some.some(x => likes(id, x)), wish: id => all.wish.includes(id) }[view];
-    const groups = [...V.GROUPS.map(g => [g.name, sorts.filter(v => v.group === g.id)]), ['Egna', all.own.map(o => veg(o.id)).filter(inGame)]].map(([name, list]) => [name, kind ? list.filter(v => v.kind === kind) : list])
-      .map(([name, list]) => [name, list.filter(v => ok(v.id)), known(list), list.length]).filter(g => g[1].length);
+    const ok = { all: () => true, had: v => had.has(v.id), left: v => counts(v) && !had.has(v.id), good: v => some.some(x => likes(v.id, x)), wish: v => all.wish.includes(v.id) }[view];
+    const groups = [...V.GROUPS.map(g => [g.name, V.VEG.filter(v => v.group === g.id)]), ['Egna', all.own.map(o => veg(o.id))]].map(([name, list]) => [name, list.filter(v => there(v) && (!kind || v.kind === kind))])
+      .map(([name, list]) => [name, list.filter(ok), known(list), list.filter(counts).length]).filter(g => g[1].length);
     const person = (id, name, animal) => h('button', { type: 'button', class: 'gr-person', style: animal ? `--c:${P.animal(animal).colour}` : '--c:var(--gr-green)', 'data-k': 'who-' + id, 'aria-pressed': String(who === id), on: { click: () => { who = id; refresh(); } } }, animal ? P.headImg(animal) : null, h('span', { text: name }));
     const row = alone() ? null : h('div', { class: 'gr-chips gr-packwho', 'data-row': 'packwho', role: 'group', 'aria-label': 'Vems påsar?' }, person(null, 'Hela familjen'), all.family.map(x => person(x.id, x.name, x.animal)));
     renew($('packets'), [
       h('section', { class: 'gr-card gr-packhead' },
-        h('p', { class: 'gr-packsum' }, h('b', { text: String(known(sorts)) }), h('span', { text: `av ${sorts.length} fröpåsar${m ? ` för ${m.name}` : ''}` })),
+        h('p', { class: 'gr-packsum' }, h('b', { text: String(known(counted)) }), h('span', { text: `av ${counted.length} fröpåsar${m ? ` för ${m.name}` : ''}` })),
         kinds.length > 1 ? h('div', { class: 'gr-packkinds', role: 'group', 'aria-label': 'Vilka påsar?' }, kinds.map(({ k, list }) => {
           const n = known(list);
           return h('button', { type: 'button', class: 'gr-packkind', 'data-kind': k.id, 'data-k': 'kind-' + k.id, 'aria-pressed': String(kind === k.id), 'aria-label': `${k.whole}: ${n} av ${list.length}`, on: { click: () => { kind = kind === k.id ? null : k.id; refresh(); } } },
             P.vegImg(V.BY[k.pics[0]]), h('span', { text: k.name }), h('i', { class: 'gr-meter is-green' }, h('i', { style: `width:${(n / list.length * 100).toFixed(1)}%` })), h('small', { text: `${n} av ${list.length}` }));
-        })) : h('div', { class: 'gr-meter is-green', 'aria-hidden': 'true' }, h('i', { style: `width:${(known(sorts) / sorts.length * 100).toFixed(1)}%` })),
+        })) : h('div', { class: 'gr-meter is-green', 'aria-hidden': 'true' }, h('i', { style: `width:${(known(counted) / counted.length * 100).toFixed(1)}%` })),
         h('p', { class: 'gr-dim', text: `En ny sort ger en ny påse. Sorten växer för varje dag ${app.you('ni', 'du')} äter den: frö, grodd, planta, skörd.` })),
       row,
       h('div', { class: 'gr-chips', 'data-row': 'packviews', role: 'group', 'aria-label': 'Visa' }, VIEWS.map(([id, name]) => h('button', { type: 'button', class: 'gr-chip', 'data-view': id, 'data-k': 'view-' + id, 'aria-pressed': String(view === id), on: { click: () => { view = id; refresh(); } } }, name))),
       view === 'wish' && groups.length ? h('div', { class: 'gr-row' }, button({ icon: 'share', label: 'Dela som inköpslista', small: true, act: shopping })) : null,
-      ...groups.map(([name, list, n, of]) => h('section', { class: 'gr-group' }, h('h3', {}, name, view === 'all' ? h('small', { text: ` ${n} av ${of}` }) : null), h('div', { class: 'gr-packs' }, list.map(v => pack(v, had.get(v.id)))))),
+      ...groups.map(([name, list, n, of]) => h('section', { class: 'gr-group' }, h('h3', {}, name, view === 'all' && of ? h('small', { text: ` ${n} av ${of}` }) : null), h('div', { class: 'gr-packs' }, list.map(v => pack(v, had.get(v.id)))))),
       groups.length ? null : h('p', { class: 'gr-dim gr-none', text: NONE[view]() }),
     ].filter(Boolean));
   }
@@ -169,7 +174,7 @@
     $('packet').dataset.c = v.colour; $('packet').dataset.of = id;
     renew($('packet-body'), [
       h('div', { class: 'gr-back-top' }, P.vegImg(v, { happy: n > 0 && all.set.faces }),
-        h('div', {}, h('h2', { id: 'gr-packet-title', 'aria-label': v.name, text: v.shown }), h('p', { text: v.own ? `${ONE[v.kind]}, ${app.you('er egen', 'din egen')}` : v.group === 'fron' ? 'Frö' : ONE[v.kind] }), why ? null : wish),
+        h('div', {}, h('h2', { id: 'gr-packet-title', 'aria-label': v.name, text: v.shown }), h('p', { text: v.own ? `${ONE[v.kind]}, ${app.you('er egen', 'din egen')}` : v.group === 'fron' ? 'Frö' : ONE[v.kind] }), S.isOn(all, v) ? wish : null),
         h('button', { type: 'button', class: 'gr-iconbtn', 'aria-label': 'Stäng', on: { click: () => shut('packet') } }, icon('cross'))),
       why ? h('p', { class: 'gr-stop', text: why }) : null,
       h('div', { class: 'gr-grown' }, h('ol', { class: 'gr-levels', 'aria-hidden': 'true' }, G.LEVELS.map((l, i) => h('li', { class: i < n ? 'is-on' : null }, h('span', { text: l.name })))),

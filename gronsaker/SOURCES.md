@@ -2,8 +2,8 @@
 
 What the page tells of a sort, be it a vegetable, a fruit, a berry, a nut or a
 seed, is in `js/gronsaker-facts.js`; what it says to adults is in the box *Om
-Grönsakslandet* in `gronsaker.html`. The pages below were read on 25 December
-2026, and each fact was then tried by somebody who looked for something against
+Grönsakslandet* in `gronsaker.html`. The pages below were read on 25 and 26
+December 2026, and each fact was then tried by somebody who looked for something against
 it. What did not hold was changed or left out.
 
 A fact that is added or changed belongs here too, with a page that says it.
@@ -103,6 +103,7 @@ somebody has tasted.
 | Honungsmelon | [en.wikipedia.org](https://en.wikipedia.org/wiki/Cucumis) | [en.wikipedia.org](https://en.wikipedia.org/wiki/Honeydew_%28melon%29) |
 | Nätmelon | [pmc.ncbi.nlm.nih.gov](https://pmc.ncbi.nlm.nih.gov/articles/PMC9147331/) | [saob.se](https://www.saob.se/artikel/?seek=kantalup), [en.wikipedia.org](https://en.wikipedia.org/wiki/Cantaloupe) |
 | Vindruvor | [hrp.org.uk](https://www.hrp.org.uk/hampton-court-palace/explore/the-great-vine/) | [en.wikipedia.org](https://en.wikipedia.org/wiki/Grape) |
+| Russin | [encyclopedia.com](https://www.encyclopedia.com/manufacturing/news-wires-white-papers-and-books/raisins) | [theconversation.com](https://theconversation.com/dancing-raisins-a-simple-kitchen-experiment-reveals-how-objects-can-extract-energy-from-their-environment-and-come-to-life-223255) |
 | Banan | [sciencedaily.com](https://www.sciencedaily.com/releases/2008/10/081020093454.htm) | [en.wikipedia.org](https://en.wikipedia.org/wiki/Banana) |
 | Kiwi | [en.wikipedia.org](https://en.wikipedia.org/wiki/Kiwifruit) | [hort.purdue.edu](https://hort.purdue.edu/newcrop/morton/kiwifruit_ars.html) |
 | Mango | [en.wikipedia.org](https://en.wikipedia.org/wiki/Anacardiaceae) | [hort.purdue.edu](https://hort.purdue.edu/newcrop/morton/mango_ars.html) |
@@ -194,6 +195,13 @@ Some of it stands among the tips, all of it in the box for adults.
   do when somebody chokes: 1177 on
   [safety](https://www.1177.se/barn--gravid/att-ta-hand-om-barn/barnsakerhet/sakerhet-for-barn/) and on
   [first aid](https://www.1177.se/olyckor--skador/akuta-rad---forsta-hjalpen/nar-nagon-satter-i-halsen/).
+- **Raisins** are not given whole to a child under one
+  ([NHS](https://www.nhs.uk/best-start-in-life/baby/weaning/safe-weaning/preparing-food-safely/)). They can hold a mould toxin, ochratoxin A, for which Norway's
+  [Mattilsynet](https://mattilsynet.no/mat-og-drikke/forbrukere/barn-og-unge/barn-under-3-ar-bor-ikke-spise-for-mye-rosiner) would have children under three eat few of them. Livsmedelsverket
+  looked at the same advice in 2011 and found
+  [no need of it](https://www.livsmedelsverket.se/globalassets/publikationsdatabas/rapporter/2011/2011_livsmedelsverket_22_rad_om_mat_barn_0_till_5_hanteringsrapport.pdf) (report 22, page 92), a small box a day being no danger to a
+  child of ten kilos ([report 21](https://www.livsmedelsverket.se/globalassets/publikationsdatabas/rapporter/2011/2011_livsmedelsverket_21_rad_om_mat_barn_0_till_5_risk_nytta_vardering.pdf)). The page says what each of them says, and
+  does propose raisins.
 - **Green leaves and nitrate**, for children under one
   ([Livsmedelsverket](https://www.livsmedelsverket.se/livsmedel-och-innehall/oonskade-amnen/nitrat-nitrit-och-nitrosaminer/)).
 - **Allergy to nuts and peanuts**, the signs of it, when to seek care and when to
@@ -272,6 +280,7 @@ large amounts of unprocessed ones can hold too much morphine
   There is no official number of sorts a day. "Thirty plants a week" comes from a
   [comparison of volunteers' intestinal bacteria](https://pubmed.ncbi.nlm.nih.gov/29795809/) that does not
   test whether thirty is a limit to anything, and the page does not mention it.
+  Five a day, and three times as many different ones in a week, are the page's own.
 - A child may need to try something new more than ten times, and is never made to:
   [Livsmedelsverket, meals in schools](https://www.livsmedelsverket.se/48e88f/globalassets/publikationsdatabas/broschyrer-foldrar/riktlinjer-for-maltider-i-skolan.pdf).
   The studies agree, though what is gained is small:
@@ -351,5 +360,6 @@ For fruit, berries, nuts and seeds these as well:
 - [SLU om hasselnötter](https://www.slu.se/en/news/2026/04/hazelnuts-are-imported-despite-growing-in-the-wild--now-slu-is-researching-swedish-production/)
 - [SLU, examensarbete om svenska äpplen i lager](https://stud.epsilon.slu.se/20076/1/lindskog-n-20240619.pdf)
 - [SLU, examensarbete om hampa, with the month of its harvest](https://stud.epsilon.slu.se/11609/1/hansson_i_171002.pdf)
+- [Wikipedia, raisins, which are mostly dried in the sun](https://sv.wikipedia.org/wiki/Russin)
 - [FreshPlaza, melons grown outdoors in Sweden](https://www.freshplaza.com/europe/article/9541639/drier-swedish-summer-causes-lower-volume-of-local-outdoor-grown-melons)
 - Where the imported ones come from: [SCB, imports by country 2025](https://api.scb.se/OV0104/v1/doris/sv/ssd/HA/HA0201/HA0201B/ImpTotalKNAr) and [Eurostat, the EU's imports 2024](https://ec.europa.eu/eurostat/databrowser/view/ds-045409/legacyMultiFreq/table?lang=en)

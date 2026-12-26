@@ -1123,7 +1123,7 @@ async def drawers(c):
     c.ok('each says what is in it', await p.js("[...document.querySelectorAll('.gr-drawer')].map(b => b.getAttribute('aria-label'))"), ['Grönsaker', 'Frukt', 'Bär', 'Nötter och frön'])
     usual = await p.js("[...document.querySelectorAll('.gr-usual .gr-tile')].map(t => t.dataset.veg)")
     c.ok('what most families eat lies in front of them', len(usual), 8)
-    for kind, n, chips in (('frukt', 30, True), ('bar', 15, False), ('notter', 19, False), ('gront', 72, True)):
+    for kind, n, chips in (('frukt', 31, True), ('bar', 15, False), ('notter', 19, False), ('gront', 72, True)):
         await p.click(f'.gr-drawer[data-kind="{kind}"]')
         await c.soon(p, f'{kind}: that one is open, and no other', CHEST, [[k, k == kind] for k in KINDS])
         c.ok(f'{kind}: all of its own are in it, and nothing else', await p.js(f"(l => [l.length, [...new Set(l)]])({SHELF})"), [n, [kind]])
@@ -1214,11 +1214,11 @@ async def clover(c):
     await tab(p, 'Veckan')
     c.ok('the week has how many there were of each, and its clover', [await p.ev("document.querySelector('.gr-kindrow').getAttribute('aria-label')"), '1 treklöver' in await p.js(texts('.gr-facts li'))], ['1 grönsak, 1 frukt och 1 bär', True])
     await tab(p, 'Fröpåsar')
-    c.ok('the packets, kind by kind', await p.js("[...document.querySelectorAll('.gr-packkind')].map(b => b.getAttribute('aria-label'))"), ['Grönsaker: 1 av 72', 'Frukt: 1 av 29', 'Bär: 1 av 15', 'Nötter och frön: 0 av 17'])
+    c.ok('the packets, kind by kind', await p.js("[...document.querySelectorAll('.gr-packkind')].map(b => b.getAttribute('aria-label'))"), ['Grönsaker: 1 av 72', 'Frukt: 1 av 30', 'Bär: 1 av 15', 'Nötter och frön: 0 av 17'])
     await p.click('.gr-packkind[data-kind="bar"]')
     await c.soon(p, 'one kind alone', "[...document.querySelectorAll('.gr-pack')].map(b => GR_VEG.BY[b.dataset.pack].kind).filter((k, i, l) => l.indexOf(k) === i).concat(document.querySelectorAll('.gr-pack').length)", ['bar', 15])
     await p.click('.gr-packkind[data-kind="bar"]')
-    await c.soon(p, 'and all of them again', "document.querySelectorAll('.gr-pack').length", 133)
+    await c.soon(p, 'and all of them again, those too that are not counted', "document.querySelectorAll('.gr-pack').length", 137)
 
 
 @part
@@ -1245,7 +1245,7 @@ async def help(c):  # noqa: A001: it is what the button is called
     c.has('of the clover', said, f'har {word[n["kinds"]]} blad', f'{word[n["need"]].capitalize()} av dem på samma dag blir en treklöver, alla {word[n["kinds"]]} en fyrklöver.')
     c.has('of the drops', said, f'en droppe vatten för varje sort ni äter på en dag och {word[n["p"]["first"]]} till när sorten är ny för er', f'En treklöver ger {word[n["p"]["clover"]]} droppar, en hel regnbåge {word[n["p"]["rainbow"]]}, och en fyrklöver {word[n["p"]["clover"] + n["p"]["fourth"]]}, precis som en rad på bingobrickan.')
     c.ok('... a row gives as many as a four-leaf clover, and a sort one', [n['p']['row'], n['p']['sort']], [n['p']['clover'] + n['p']['fourth'], 1])
-    c.has('of the goal', said, f'{word[n["goal"]].capitalize()} sorter om dagen är sidans förslag')
+    c.has('of the goal', said, f'{word[n["goal"]].capitalize()} sorter om dagen är sidans förslag', 'Där kan målet också gälla per vecka: då räknas olika sorter från måndag till söndag')
     c.ok('of what is never proposed', await p.js("GR_VEG.VEG.filter(v => v.quiet).map(v => v.name)"), ['Stjärnfrukt', 'Paranötter', 'Hampafrön'])
     c.has('... all three are there', said, 'Paranötter, hampafrön och stjärnfrukt föreslår sidan aldrig')
     # By the keys at a computer.
@@ -1284,7 +1284,7 @@ async def allergy(c):
     card = f"GR.inspect().all.cards['{WEEK}']"
     c.ok('the card of the week has other squares in place of theirs, but for the one that is crossed', await p.js(f"(k => [k.length, k.filter(x => x.startsWith('v:') && {NUTS}.includes(x.slice(2)) || (GR_GAME.TASKS[x.slice(2)] || {{}}).kind === 'notter'), k[2], k[3], k[7]])({card})"), [16, ['v:mandel'], 'v:gurka', 'v:tomat', 'v:kiwi'])
     await tab(p, 'Fröpåsar')
-    c.ok('there are fewer packets, but those that they have are kept', [await p.text('.gr-packsum'), await p.js("[...document.querySelectorAll('.gr-packkind')].map(b => b.getAttribute('aria-label'))"), await p.count('.gr-pack')], ['3av 118 fröpåsar', ['Grönsaker: 1 av 72', 'Frukt: 0 av 29', 'Bär: 0 av 15', 'Nötter och frön: 2 av 2'], 118])
+    c.ok('there are fewer packets, but those that they have are kept', [await p.text('.gr-packsum'), await p.js("[...document.querySelectorAll('.gr-packkind')].map(b => b.getAttribute('aria-label'))"), await p.count('.gr-pack')], ['3av 119 fröpåsar', ['Grönsaker: 1 av 72', 'Frukt: 0 av 30', 'Bär: 0 av 15', 'Nötter och frön: 2 av 2'], 120])
     # The wheel, the guessing game and what is thought of are asked many times over.
     c.ok('nothing that the page thinks of itself is a nut', await p.js(f"""(() => {{ const all = GR.inspect().all, nuts = new Set({NUTS}), got = new Set(), day = i => GR_STORE.plus('{TODAY}', i);
       for (let i = 0; i < 90; i++) {{ for (const s of GR_GAME.wheel(all, day(i), Math.random)) got.add(s.id || s); for (const q of GR_GAME.quiz(all, Math.random)) [q.id, ...q.options].forEach(x => got.add(x)); const h = GR_GAME.hint(all, day(i)); if (h) h.ideas.forEach(x => got.add(x)); GR_GAME.usual(all, day(i), 16).forEach(x => got.add(x)); }}
@@ -1308,7 +1308,7 @@ async def allergy(c):
     c.ok('the square with it has been exchanged', await p.js(f"{card}.includes('v:kiwi')"), False)
     await shut(p, 'packet')
     await p.drawer('frukt')
-    c.ok('it does not lie among the others', await p.js(f"[{SHELF}.length, !!document.querySelector('.gr-shelf [data-veg=kiwi]')]"), [29, False])
+    c.ok('it does not lie among the others', await p.js(f"[{SHELF}.length, !!document.querySelector('.gr-shelf [data-veg=kiwi]')]"), [30, False])
     await p.reload()
     c.ok('it is kept', await p.all('all.off'), ['gnotter', 'gfron', 'kiwi'])
     await p.click('[data-on-click="gr:settings"]')
@@ -1320,8 +1320,8 @@ async def allergy(c):
     await c.soon(p, 'all of it can be taken in again', 'GR.inspect().all.off', [])
     await shut(p, 'settings')
     c.ok('and there are four drawers', await p.js(CHEST), [[k, False] for k in KINDS])
-    # With two kinds left there is no clover to be had, and none is spoken of.
     q = await c.page()
+    # With two kinds left there is no clover to be had, and none is spoken of.
     await q.load(family('Mamma', off=['frukt', 'notter'], days=eaten(f'{TODAY}: m1 gurka hallon')))
     c.ok('no clover where there is none to be had', [await q.count('.gr-cloverrow'), await q.js(CHEST)], [0, [['gront', False], ['bar', False]]])
     # Vegetables alone.
@@ -1355,12 +1355,12 @@ async def careful(c):
     await q.load(family('Mamma', 'Elsa', days=eaten(' | '.join(f'2026-12-{d}: m1 paranotter gurka; m2 paranotter' for d in (20, 21, 22, 23)))))
     c.ok('what is never proposed does not lie in front, however often it was eaten', await q.js("[...document.querySelectorAll('.gr-usual .gr-tile')].map(t => t.dataset.veg).filter(id => GR_VEG.BY[id].quiet)"), [])
     await tab(q, 'Fröpåsar')
-    c.ok('those who ate it have its packet', [await q.text('.gr-packsum'), await q.count('[data-pack=paranotter]'), await q.count('[data-pack=hampafron], [data-pack=stjarnfrukt]')], ['2av 134 fröpåsar', 1, 0])
+    c.ok('for those who ate it, it is one more among the packets', [await q.text('.gr-packsum'), await q.count('.gr-pack:not(.is-none)')], ['2av 135 fröpåsar', 2])
     look = "((stop, care, wish, tip) => [stop && !stop.matches('.is-care') ? stop.textContent : '', care ? care.textContent : '', !!wish, !!tip])(document.querySelector('#gr-packet .gr-stop'), document.querySelector('#gr-packet .gr-stop.is-care'), document.querySelector('#gr-packet .gr-wish'), document.querySelector('#gr-packet .is-tip'))"
     choke, never = 'Hela nötter kan fastna i halsen. Barn under fem år får dem malda, finhackade eller som slätt nötsmör.', ' Därför föreslår sidan den aldrig.'
     for id, want in (('gurka', ['', '', True, True]), ('hasselnotter', ['', choke, True, True]), ('grapefrukt', ['', 'Grapefrukt kan ändra hur en medicin verkar. Tar du medicin? Fråga på apoteket först.', True, True]),
                      ('kantareller', ['', 'Plocka bara svamp som en vuxen säkert vet är ätlig. Det minsta osäker? Låt den stå.', True, True]),
-                     ('paranotter', [f'Barn ska helst inte äta paranötter.{never}', choke, False, True]), ('stjarnfrukt', [f'Den som är njursjuk ska inte äta stjärnfrukt.{never}', '', False, True])):
+                     ('paranotter', [f'Barn ska helst inte äta paranötter.{never}', choke, True, True]), ('stjarnfrukt', [f'Den som är njursjuk ska inte äta stjärnfrukt.{never}', '', True, True])):
         await q.ev(f"(GR_PACKETS.packet('{id}'), 1)")
         await q.when(is_open('packet'))
         c.ok(f'{id}: what stands on its packet', await q.js(look), want)
@@ -1639,6 +1639,125 @@ async def week(c):
     c.has('one alone', await q.text('#gr-week'), 'Din vecka', 'Ny smak: tomat.', 'Målet nått 2 dagar. Det är 2 sorter om dagen.')
 
 
+# What is said on the beds under the names that is not there whole, or broken in the middle ("12 av" and "40"), or in letters nobody can read.
+SUMS = """[...document.querySelectorAll('.gr-plank-sum > span')].filter(e => {
+  const words = document.createRange(), plank = e.closest('.gr-plank').getBoundingClientRect();
+  words.selectNodeContents(e);
+  const lines = [...words.getClientRects()];
+  return !lines.length || parseFloat(getComputedStyle(e).fontSize) < 10.8 || new Set(lines.map(r => Math.round(r.top))).size > 1 || lines.some(r => r.left < plank.left || r.right > plank.right || r.bottom > plank.bottom + 1);
+}).map(e => e.textContent)"""
+
+
+@part
+async def weekly(c):
+    """Goals for the week instead of the day: chosen once for all of them, and what counts is different sorts from Monday to Sunday."""
+    p = await c.page()
+    await p.load(family('Mamma', 'Elsa', days=eaten('2026-12-20: m2 majs | 2026-12-21: m1 gurka tomat; m2 gurka | 2026-12-23: m1 gurka; m2 gurka morot'), cards={WEEK: ['v:svartrot'] * 16}))
+    sums, won, goals = texts('.gr-plank-sum'), "[...document.querySelectorAll('.gr-bed')].map(b => b.classList.contains('is-won'))", texts('.gr-goal')
+    choice = "[...document.querySelectorAll('.gr-per [role=radio]')].map(b => [b.textContent, b.getAttribute('aria-checked')])"
+    c.ok('by the day, until somebody would have it otherwise', await p.js(sums), ['Inget än'] * 2)
+    await p.click('[data-on-click="gr:settings"]')
+    await p.when(is_open('settings'))
+    c.ok('the choice is there', [await p.js(choice), await p.js(goals)], [[['per dag', 'true'], ['per vecka', 'false']], ['Mål−5+sorter om dagen'] * 2])
+    await p.click('.gr-per button', 0, 'per vecka')
+    await c.soon(p, 'one press, and it is so for all of them', f'[{choice}, {goals}, GR.inspect().all.per]', [[['per dag', 'false'], ['per vecka', 'true']], ['Mål−15+sorter i veckan'] * 2, 'week'])
+    c.has('it says what that is', await p.text('#gr-settings-body'), 'Då räknas olika sorter från måndag till söndag. Gurka varje dag är en sort.')
+    c.ok('and it stands on the beds', await p.js(sums), ['2 av 15 i veckan'] * 2)
+    await p.click('[aria-label="Högre mål för Mamma"]')
+    for _ in range(2):
+        await p.click('[aria-label="Lägre mål för Elsa"]')
+    await c.soon(p, 'each has a goal of their own, by fives above ten', f'[{goals}, GR.inspect().all.family.map(m => [m.goal, m.week])]', [['Mål−20+sorter i veckan', 'Mål−9+sorter i veckan'], [[5, 20], [5, 9]]])
+    await p.ev("(GR.app.change(() => { GR.app.all.family[1].week = 3; }), 1)")
+    await shut(p, 'settings')
+    c.ok('kept', await p.js("(a => [a.per, a.family.map(m => m.week)])(JSON.parse(localStorage.getItem(GR_STORE.KEY)))"), ['week', [20, 3]])
+    await p.veg('majs')
+    await p.when("__said.toasts.includes('Elsa har nått sitt mål för veckan!')", 'a word of the goal')
+    await c.soon(p, 'what is new that week brings them further', f'[{sums}, {won}]', [['3 av 20 i veckan', '3 av 3 i veckan'], [False, True]])
+    c.ok('and is told to whoever does not see it', await p.js("[...document.querySelectorAll('.gr-bed')].map(b => b.getAttribute('aria-label'))"), ['Mamma, 1 sort i dag, 3 av 20 i veckan', 'Elsa, 1 sort i dag, 3 av 3 i veckan, målet är nått'])
+    await p.veg('gurka')
+    await c.soon(p, 'what they have had before that week does not', f"[{ate('m1', 'm2')}, {sums}]", [[['majs', 'gurka']] * 2, ['3 av 20 i veckan', '3 av 3 i veckan']])
+    await p.veg('blomkal', '.gr-shelf')
+    await c.soon(p, 'past the goal it is only how many', sums, ['4 av 20 i veckan', '4 sorter i veckan'])
+    await p.ev(f"(GR.app.setDay('{YESTERDAY}'), 1)")
+    await c.soon(p, 'on each day of the week it is the same, and the beds have what was eaten that day', f"[{sums}, {won}, document.querySelectorAll('.gr-plant').length]", [['4 av 20 i veckan', '4 sorter i veckan'], [False, True], 0])
+    c.ok('that is told too', await p.js("[...document.querySelectorAll('.gr-bed')].map(b => b.getAttribute('aria-label'))"), ['Mamma, inget i går, 4 av 20 i veckan', 'Elsa, inget i går, 4 av 3 i veckan, målet är nått'])
+    await p.veg('tomat')
+    await c.soon(p, 'one more, noted afterwards', sums, ['4 av 20 i veckan', '5 sorter i veckan'])
+    await p.ev("(GR.app.setDay('2026-12-20'), 1)")
+    await c.soon(p, 'the week before is another; and one that is over, where nothing was noted, is left at that', f'[{sums}, {won}]', [['', '1 av 3 i veckan'], [False, False]])
+    await p.veg('tomat')
+    await p.veg('morot')
+    await p.when("__said.toasts.includes('Elsa nådde sitt mål för vecka 51!')", 'a word of that goal')
+    c.ok('each was told of once', await p.js("[...new Set(__said.toasts)].filter(t => t.includes('mål'))"), ['Elsa har nått sitt mål för veckan!', 'Elsa nådde sitt mål för vecka 51!'])
+    await p.click('.gr-day-name')
+    await tab(p, 'Veckan')
+    far = "((e, box) => [box.querySelector('p').textContent, Math.round(100 * e.getBoundingClientRect().width / e.parentElement.getBoundingClientRect().width), document.querySelectorAll('#gr-sheet .gr-goaldots').length])(document.querySelector('#gr-sheet .gr-each-goal .gr-meter i'), document.querySelector('#gr-sheet .gr-each-goal'))"
+    for i, want in enumerate((['Veckans mål är 20 olika sorter.', 20, 0], ['Veckans mål är nått. Det är 3 olika sorter.', 100, 0])):
+        await p.click('.gr-each-row', i)
+        await p.when(is_open('sheet'))
+        await c.soon(p, 'how far it is, for one of them at a time', far, want)
+        await shut(p, 'sheet')
+    c.ok('nobody has a number beside the others', await p.js("[...document.querySelectorAll('.gr-each-row')].filter(e => /\\d/.test(e.textContent)).length"), 0)
+    await tab(p, 'Landet')
+    await p.click('[data-on-click="gr:settings"]')
+    await p.click('.gr-per button', 0, 'per dag')
+    await c.soon(p, 'by the day again, with the goals of a day, and those of a week are remembered', f"[{goals}, {sums}, 'per' in GR.inspect().all, GR.inspect().all.family.map(m => m.week)]", [['Mål−5+sorter om dagen'] * 2, ['3 av 5'] * 2, False, [20, 3]])
+
+    # A goal that is moved to where somebody is already is not reached by the next press, whoever that is about.
+    q = await c.page()
+    for more in ({}, {'per': 'week'}):
+        what = 'by the week' if more else 'by the day'
+        state = family('Mamma', 'Elsa', days=eaten(f'{TODAY}: m1 gurka tomat; m2 gurka tomat majs | 2026-12-10: m1 morot majs spenat'), cards={WEEK: ['v:svartrot'] * 16}, here=['m1'], **more)
+        for m in state['family']:
+            m['week'] = 5
+        await q.load(state)
+        await q.ev("(GR.app.change(() => { const [a, b] = GR.app.all.family; a.goal = a.week = 4; b.goal = b.week = 3; }), 1)")
+        await c.soon(q, f'{what}: Elsa has her wreath', won, [False, True])
+        await q.veg('morot')
+        await c.soon(q, f'{what}: a press for Mamma', sums, ['3 av 4 i veckan', '3 av 3 i veckan'] if more else ['3 av 4', '3 av 3'])
+        await beside(q)
+        await q.veg('majs')
+        await q.when("__said.toasts.some(t => t.startsWith('Mamma har nått sitt mål'))", 'a word of the goal that she did reach')
+        c.ok(f'{what}: and none of the other', await q.js("[...new Set(__said.toasts)].filter(t => t.includes('mål'))"), ['Mamma har nått sitt mål för veckan!' if more else 'Mamma har nått sitt mål!'])
+
+    # One alone.
+    r = await c.page()
+    await r.load(family('Kim', per='week', days=eaten('2026-12-14: m1 gurka tomat | 2026-12-21: m1 gurka tomat'), cards={WEEK: ['v:svartrot'] * 16}))
+    await r.ev("(GR.app.change(() => { GR.app.all.family[0].week = 3; }), 1)")
+    await r.veg('morot')
+    await r.when("__said.toasts.includes('Veckans mål är nått: tre olika sorter!')", 'one alone is told so')
+    await r.ev("(GR.app.setDay('2026-12-20'), 1)")
+    await r.veg('morot')
+    await r.when("__said.toasts.includes('Målet för vecka 51 är nått: tre olika sorter!')", 'and of a week that is over')
+    await tab(r, 'Veckan')
+    c.has('it stands under the week', await r.text('#gr-week'), 'Din vecka', 'Veckans mål är nått. Det är 3 olika sorter.')
+
+
+@part
+async def signs(c):
+    """The choice between the day and the week by the keys, and what then stands on the beds, however many they are and however small the window."""
+    k = await c.page(1280, 760, touch=False)
+    await k.load(family('Mamma', 'Elsa'))
+    await k.click('[data-on-click="gr:settings"]')
+    await k.when(is_open('settings'))
+    await k.ev("(document.querySelector('.gr-per [aria-checked=true]').focus(), 1)")
+    await k.key('ArrowRight')
+    await c.soon(k, 'an arrow is enough, and the keys stay where they were', "[GR.inspect().all.per, document.activeElement.textContent, document.activeElement.getAttribute('aria-checked')]", ['week', 'per vecka', 'true'])
+    await k.key('ArrowLeft')
+    await c.soon(k, 'and back', "['per' in GR.inspect().all, document.activeElement.textContent]", [False, 'per dag'])
+    twelve = 'gurka tomat morot majs gullok rodlok spenat vitkal broccoli blomkal linser arter'
+    for w, h in ((260, 443), (320, 480), (390, 664), (667, 325), (844, 340), (1280, 760)):
+        await k.size(w, h, touch=w < 1000)
+        await k.load(family('Mamma'))
+        for n in (1, 4, 5, 10) if w > 260 else (1, 4):
+            state = family(*[f'Barn {i + 1}' for i in range(n)], per='week', days=eaten(f'{TODAY}: ' + '; '.join(f'm{i + 1} {twelve}' for i in range(n))))
+            for i, m in enumerate(state['family']):
+                m['week'] = 5 if i % 2 else 40
+            await k.ev(f'(GR.take(Object.assign(GR_STORE.fresh(), {json.dumps(state)}), {{ keep: true }}), 1)')
+            await c.soon(k, f'{w}×{h}, {n} of them: how far they are', texts('.gr-plank-sum'), ['12 sorter i veckan' if i % 2 else '12 av 40 i veckan' for i in range(n)])
+            c.ok(f'{w}×{h}, {n} of them: it is there whole, and nothing goes out at the side', [await k.js(SUMS), await sideways(k)], [[], []])
+
+
 # ── The packets ──────────────────────────────────────────────────────────────
 
 @part
@@ -1647,7 +1766,7 @@ async def packets(c):
     many = ' | '.join(f'2026-12-{d:02d}: m1 morot' for d in range(10, 20)) + ' | 2026-12-20: m2 tomat | 2026-12-21: m2 tomat | 2026-12-22: m2 tomat | 2026-12-23: m2 tomat; m1 gurka'
     await p.load(family('Mamma', 'Elsa', days=eaten(many), taste={'m2': {'tomat': 3}}, wish=['fankal', 'kalrot']))
     await tab(p, 'Fröpåsar')
-    c.ok('how many', await p.text('.gr-packsum'), '3av 133 fröpåsar')
+    c.ok('how many', await p.text('.gr-packsum'), '3av 134 fröpåsar')
     steps = "(id => document.querySelectorAll(`[data-pack=\"${id}\"] .gr-steps .is-on`).length)"
     c.ok('ten days are a plant, four a sprout, one a seed, none an outline', await p.js(f"['morot', 'tomat', 'gurka', 'majs'].map({steps})"), [3, 2, 1, 0])
     packs = "[...document.querySelectorAll('.gr-pack')].map(b => b.dataset.pack)"
@@ -1663,10 +1782,10 @@ async def packets(c):
     await q.press('Dela som inköpslista')
     await c.soon(q, 'with a mouse it is copied, and that is said', "[__said.shared, __said.copied, __said.toasts.includes('Listan är kopierad.')]", [[], [['Att köpa: fänkål och kiwi.']], True])
     await p.press('Kvar', '#gr-packets .gr-chip')
-    await c.soon(p, 'Kvar', packs + '.length', 130)
+    await c.soon(p, 'Kvar', packs + '.length', 131)
     await p.press('Alla', '#gr-packets .gr-chip')
     await p.press('Elsa', '#gr-packets .gr-person')
-    await c.soon(p, 'hers alone', texts('.gr-packsum'), ['1av 133 fröpåsar för Elsa'])
+    await c.soon(p, 'hers alone', texts('.gr-packsum'), ['1av 134 fröpåsar för Elsa'])
     c.ok('her tomato and no carrot', await p.js(f"['tomat', 'morot'].map({steps})"), [2, 0])
 
     # The back of one.
@@ -1698,6 +1817,30 @@ async def packets(c):
         await p.push(195, 8)
         await p.when(f'!{is_open("packet")}', 'a press beside the box shuts it')
     c.ok('the packet is shut', await p.ev(is_open('packet')), False)
+
+    # One that the page never proposes is there for whoever looks for it, and can be wished for; but nobody is asked to taste it.
+    s = await c.page()
+    await s.load(family('Mamma', 'Elsa', days=eaten('2026-12-23: m1 gurka')))
+    await tab(s, 'Fröpåsar')
+    c.ok('star fruit has its packet, the last of the fruits', (lambda ids: ids[ids.index('stjarnfrukt') - 1:ids.index('stjarnfrukt') + 2])(await s.js(packs)), ['drakfrukt', 'stjarnfrukt', 'blabar'])
+    await s.press('Kvar', '#gr-packets .gr-chip')
+    await c.soon(s, 'it is not one of those that are left', f"[{packs}.length, {packs}.includes('stjarnfrukt'), {packs}.includes('drakfrukt')]", [133, False, True])
+    await s.press('Alla', '#gr-packets .gr-chip')
+    await s.click('[data-pack="stjarnfrukt"]')
+    await s.when(is_open('packet'))
+    c.has('what there is to be careful about is read before it is wished for', await s.text('#gr-packet'), 'Den som är njursjuk ska inte äta stjärnfrukt.')
+    await s.press('Vill prova', '.gr-wish')
+    await c.soon(s, 'somebody wants to try it', "[GR.inspect().all.wish, document.querySelector('.gr-wish').getAttribute('aria-pressed')]", [['stjarnfrukt'], 'true'])
+    await shut(s, 'packet')
+    c.ok('and that is seen on the packet', [await s.ev("document.querySelector('[data-pack=stjarnfrukt]').getAttribute('aria-label')"), await s.count('[data-pack=stjarnfrukt] .gr-pack-wish'), await s.text('.gr-packsum')], ['Stjärnfrukt: inte smakat än, vill prova', 1, '1av 134 fröpåsar'])
+    await s.press('Vill prova', '#gr-packets .gr-chip')
+    await c.soon(s, 'there it is, among what they want to try', packs, ['stjarnfrukt'])
+    await s.press('Dela som inköpslista')
+    await c.soon(s, 'and on the list for the shop', SENT, [['Att köpa: stjärnfrukt.']])
+    await s.click('[data-pack="stjarnfrukt"]')
+    await s.when(is_open('packet'))
+    await s.press('Skriv upp för alla')
+    await c.soon(s, 'they have tasted it: it is counted like any other', f"[{ate('m1', 'm2')}, {texts('.gr-packsum')}[0]]", [[['stjarnfrukt']] * 2, '2av 135 fröpåsar'])
 
 
 @part
@@ -2118,6 +2261,9 @@ async def windows(c):
         await p.ev("document.getElementById('other').contentWindow.eval('GR.app.change(() => { GR.app.all.family[0].goal = %d; }), 1')" % goal)
         await c.soon(p, 'a goal that is changed there is shown here', "document.querySelector('.gr-goal b').textContent", str(goal))
     c.ok('and what was changed here just before is not lost there', await p.js(kept), [['gurka', 'morot'], [['Mamma', 5], ['Elsa', 6]], {}])
+    for per, says in (("GR.app.all.per = 'week'", 'per vecka'), ('delete GR.app.all.per', 'per dag')):
+        await p.ev("document.getElementById('other').contentWindow.eval(%s)" % json.dumps('GR.app.change(() => { %s; }), 1' % per))
+        await c.soon(p, 'and so is whether they are for the day or the week', "document.querySelector('.gr-per [aria-checked=true]').textContent", says)
     await p.type('.gr-member:last-child input', 'Elsa M')
     await p.ev(there_too % 'majs')
     await c.soon(p, 'and one more there', ate('m1'), [['gurka', 'morot', 'majs']])
@@ -3100,7 +3246,7 @@ async def offline(c):
         site.gone = True
         for path in ('/gronsaker.html', '/gronsaker'):
             await go(path)
-            c.ok(f'no network: {path} comes up whole', await p.js(whole), ['Grönsakslandet', 2, 136, True, 0])
+            c.ok(f'no network: {path} comes up whole', await p.js(whole), ['Grönsakslandet', 2, 137, True, 0])
         await p.veg('gurka')
         await c.soon(p, 'and notes what was eaten', ate('m1', 'm2'), [['gurka']] * 2)
         gone = await p.call('Page.navigate', {'url': f'{origin}/index.html'})
@@ -3109,20 +3255,20 @@ async def offline(c):
         # A new version, and the connection breaks before all of it has come.
         site.gone, site.new, site.lost = False, True, f'gronsaker-day.js{new}'
         await go()
-        c.ok('a new version of which one file is lost on the way: the one before stands in', await p.js(whole), ['Nya Grönsakslandet', 2, 136, True, scripts - 1])
+        c.ok('a new version of which one file is lost on the way: the one before stands in', await p.js(whole), ['Nya Grönsakslandet', 2, 137, True, scripts - 1])
         await p.when("__asked.some(u => u.includes('gronsaker-day.js'))", 'the page has tried to keep it all')
         await beside(p, 300)
         site.gone = True
         await go()
-        c.ok('then no network: the version before, and the whole of it', await p.js(whole), ['Grönsakslandet', 2, 136, True, 0])
+        c.ok('then no network: the version before, and the whole of it', await p.js(whole), ['Grönsakslandet', 2, 137, True, 0])
         # The next time all of it comes, however slowly.
         site.gone, site.lost, site.slow = False, None, f'gronsaker-day.js{new}'
         await go()
-        c.ok('a slow file is waited for', await p.js(whole), ['Nya Grönsakslandet', 2, 136, True, scripts])
+        c.ok('a slow file is waited for', await p.js(whole), ['Nya Grönsakslandet', 2, 137, True, scripts])
         await p.when(f"caches.open('gronsaker-v1').then(async k => (await (await k.match(new URL('./gronsaker.html', location.href).href)).text()).includes({json.dumps(new)}) && !(await k.keys()).some(r => (r.url.includes('/gronsaker/') && r.url.endsWith({json.dumps(old)})) || r.url.endsWith('?next')))", 'the new version has taken the place of the one before, of which nothing is left')
         site.gone = True
         await go()
-        c.ok('then no network: the new version, and the whole of it', await p.js(whole), ['Nya Grönsakslandet', 2, 136, True, scripts])
+        c.ok('then no network: the new version, and the whole of it', await p.js(whole), ['Nya Grönsakslandet', 2, 137, True, scripts])
         c.ok('with what was noted', await p.js(ate('m1', 'm2')), [['gurka']] * 2)
         # A network that takes the order and says nothing.
         site.gone, site.silent = False, True
@@ -3154,7 +3300,7 @@ async def drawings(c):
       Promise.all(GR_VEG.VEG.map(v => seen(v.id, GR_BRUSH.paint('m' + v.id, GR_ART[v.id].draw)))).then(() => { window.__art = out; box.remove(); });
       return Object.keys(GR_ART).length;
     })()""")
-    c.ok('there are as many as sorts', got, 136)
+    c.ok('there are as many as sorts', got, 137)
     await p.when('!!window.__art')
     art = await p.js('window.__art')
     c.ok('none reaches outside its square', {k: v for k, v in art.items() if min(v[0], v[1]) < -1 or max(v[2], v[3]) > 101}, {})
@@ -3172,7 +3318,7 @@ async def drawings(c):
     })()""")
     await p.when('!!window.__near')
     near = await p.js('[window.__near.length, window.__near.filter(n => n[0] < .045).map(n => n.slice(1))]')
-    c.ok('no two are alike', near, [136 * 135 // 2, []])
+    c.ok('no two are alike', near, [137 * 136 // 2, []])
     faces = await p.js("""GR_VEG.VEG.map(v => { const [x, y, k] = GR_ART[v.id].face, d = 14 * k; return [v.id, x - d, y - 6 * k, x + d, y + 9 * k]; })""")
     c.ok('a face lies within its vegetable', [f for f in faces if f[1] < art[f[0]][0] or f[2] < art[f[0]][1] or f[3] > art[f[0]][2] or f[4] > art[f[0]][3]], [])
 

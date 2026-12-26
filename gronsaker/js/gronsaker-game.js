@@ -84,7 +84,16 @@
   const known = (all, list) => list.filter(id => S.veg(all, id));
   function day(all, key) {
     const set = together(all, key), on = colours(all, set);
-    return { key, set, colours: on, rainbow: on.length === RAINBOW.length, kinds: kinds(all, set), each: all.family.map(m => { const list = known(all, S.eaten(all, key, m.id)); return { id: m.id, list, colours: colours(all, list), goal: m.goal, done: list.length >= m.goal }; }) };
+    return { key, set, colours: on, rainbow: on.length === RAINBOW.length, kinds: kinds(all, set), each: all.family.map(m => { const list = known(all, S.eaten(all, key, m.id)); return { id: m.id, list, colours: colours(all, list) }; }) };
+  }
+  /**
+   * How far each of them has come on a day: [{ id, goal, n, done }], where n is
+   * how many sorts they had. Where the goals are for a week (GR_STORE.weekly) it
+   * is how many different ones they had in the week of that day, all of it.
+   */
+  function goals(all, key) {
+    const days = S.weekly(all) ? S.week(key).days : [key];
+    return all.family.map(m => { const goal = S.goal(all, m), n = new Set(days.flatMap(d => known(all, S.eaten(all, d, m.id)))).size; return { id: m.id, goal, n, done: n >= goal }; });
   }
 
   // ── Points, and the things they bring ────────────────────────────────────
@@ -241,7 +250,7 @@
         const lists = days.map(d => d.each[i].list), mine = new Set(lists.flat()), best = days.reduce((a, d) => (d.each[i].list.length > a.each[i].list.length ? d : a));
         // often: what they had on most of its days, if on more than one. fresh: what they had for the first time ever.
         const on = id => lists.filter(l => l.includes(id)).length, often = [...mine].reduce((a, id) => (on(id) > (a ? on(a) : 1) ? id : a), null);
-        return { id: m.id, set: mine, colours: colours(all, mine), goals: days.filter(d => d.each[i].done).length, best: best.each[i].list.length ? { key: best.key, n: best.each[i].list.length } : null, often, fresh: [...mine].filter(id => first[m.id].get(id) >= w.days[0]) };
+        return { id: m.id, set: mine, colours: colours(all, mine), best: best.each[i].list.length ? { key: best.key, n: best.each[i].list.length } : null, often, fresh: [...mine].filter(id => first[m.id].get(id) >= w.days[0]) };
       }),
     };
   }
@@ -282,7 +291,7 @@
     citrus: { text: 'En citrusfrukt', hard: 1, kin: 'citrus', kind: 'frukt', of: ofGroup('citrus') },
     bar: { text: 'En sorts bär', hard: 1, kin: 'bar', kind: 'bar', of: ofKind('bar') },
     not: { text: 'Nötter eller frön', hard: 1, kin: 'not', kind: 'notter', of: ofKind('notter'), halves: true },
-    mal: { text: 'Någon når sitt mål', hard: 1, kin: 'mal', old: true, test: w => aDay(w, d => d.each.some(e => e.done)) },
+    mal: { text: 'Någon når sitt mål', hard: 1, kin: 'mal', old: true, test: w => aDay(w, d => goals(w.all, d.key).some(g => g.done)) },
     farger: { text: 'Fyra färger samma dag', hard: 1, kin: 'regnbage', test: w => aDay(w, d => d.colours.length >= 4) },
     sju: { text: 'Sju sorter samma dag', hard: 1, kin: 'antal', test: w => aDay(w, d => d.set.size >= 7) },
     gront: { text: 'Tre gröna samma dag', hard: 1, kin: 'gron', test: w => aDay(w, d => [...d.set].filter(id => colourOf(w.all, id) === 'gron').length >= 3) },
@@ -300,7 +309,7 @@
     femtre: { text: 'Fem sorter tre dagar', hard: 2, kin: 'dagar', test: w => { const hit = w.days.filter(d => d.set.size >= 5); return hit.length >= 3 ? hit.slice(0, 3).map(d => d.key) : null; } },
     femfem: { text: 'Fem sorter fem dagar', hard: 3, kin: 'dagar', test: w => { const hit = w.days.filter(d => d.set.size >= 5); return hit.length >= 5 ? hit.slice(0, 5).map(d => d.key) : null; } },
     regnbage: { text: 'Hela regnbågen på en dag', hard: 3, kin: 'regnbage', test: w => aDay(w, d => d.rainbow) },
-    malalla: { text: 'Alla når målet samma dag', hard: 3, kin: 'mal', old: true, test: w => aDay(w, d => d.each.length > 0 && d.each.every(e => e.done)) },
+    malalla: { text: 'Alla når målet samma dag', hard: 3, kin: 'mal', old: true, test: w => aDay(w, d => d.each.length > 0 && goals(w.all, d.key).every(g => g.done)) },
     tio: { text: 'Tio sorter samma dag', hard: 3, kin: 'antal', test: w => aDay(w, d => d.set.size >= 10) },
     kaltre: { text: 'Tre sorters kål', hard: 3, kin: 'kal', of: ofGroup('kal'), n: 3 },
     bartre: { text: 'Tre sorters bär', hard: 3, kin: 'bar', kind: 'bar', of: ofKind('bar'), n: 3 },
@@ -417,7 +426,7 @@
   /** How things stand on a day, to be held against how they stood before a press. */
   function stands(all, key) {
     const d = day(all, key), c = card(all, S.week(key).key), n = points(all);
-    return { day: key, sorts: d.set.size, colours: d.colours, rainbow: d.rainbow, clover: clover(d.kinds), done: d.each.filter(e => e.done).map(e => e.id), rows: c.rows, squares: c.cells.map((x, i) => (x.by ? i : -1)).filter(i => i >= 0), full: c.full, points: n, things: things(n).map(t => t.id) };
+    return { day: key, sorts: d.set.size, colours: d.colours, rainbow: d.rainbow, clover: clover(d.kinds), done: goals(all, key).filter(g => g.done).map(g => g.id), rows: c.rows, squares: c.cells.map((x, i) => (x.by ? i : -1)).filter(i => i >= 0), full: c.full, points: n, things: things(n).map(t => t.id) };
   }
   /**
    * What is worth a word, the greatest first: a new thing in the garden, a full
@@ -454,7 +463,7 @@
 
   const api = {
     RAINBOW, KINDS, CLOVER, POINTS, THINGS, LEVELS, TASKS, LINES, SQUARE, USUAL,
-    seed, chance, pick, shuffled, colourOf, colours, kinds, clover, offers, played, kind, together, day, points, things, next, level, packets, firsts,
+    seed, chance, pick, shuffled, colourOf, colours, kinds, clover, offers, played, kind, together, day, goals, points, things, next, level, packets, firsts,
     ranked, usual, inSeason, harvested, hint, wheel, week, weekDays, letters, can, deal, swap, mend, asks, would, card, stands, news, quiz,
   };
   if (node) module.exports = api;

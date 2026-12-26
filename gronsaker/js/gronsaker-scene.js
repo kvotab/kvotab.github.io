@@ -211,6 +211,7 @@
   /** o.wait: so many ms until what is new comes up, or -1 for at once and without a word. */
   function refresh(o = {}) {
     const { all, day } = app, d = G.day(all, day), wait = o.wait === undefined ? -1 : o.wait, here = all.here.length ? S.here(all) : null, alone = all.family.length === 1;
+    const goals = G.goals(all, day), today = app.today(), weekly = S.weekly(all), begun = weekly ? S.week(day).key === S.week(today).key : day === today;
     weather(new Date());
     // Beds: those that are there stay, in the family's order.
     for (const [id, b] of beds) if (!all.family.some(m => m.id === id)) { b.el.remove(); beds.delete(id); }
@@ -219,15 +220,16 @@
       if (!b) beds.set(m.id, b = makeBed(m));
       dress(b, m);
       if (el.beds.children[i] !== b.el) el.beds.insertBefore(b.el, el.beds.children[i] || null);
-      const e = d.each[i], on = !!here && here.includes(m.id);
+      const e = d.each[i], on = !!here && here.includes(m.id), { goal, n, done } = goals[i];
       if (o.anew) { b.rowsEl.replaceChildren(); b.plants.clear(); }
       plant(b, e.list, wait);
-      // Past the goal there is nothing to count down to; and a day that is over, with nothing noted, is left at that.
-      b.sum.textContent = e.list.length > m.goal ? `${e.list.length} sorter` : e.list.length ? `${e.list.length} av ${m.goal}` : day === app.today() ? 'Inget än' : '\u00A0';
-      b.el.classList.toggle('is-in', on); b.el.classList.toggle('is-out', !!here && !on); b.el.classList.toggle('is-won', e.done);
+      // Past the goal there is nothing to count down to; and a day or a week that is over, with nothing noted, is left at that. In the bed is what they had that day: a number for the week says so.
+      b.sum.replaceChildren(...(n ? [n > goal ? `${n} sorter` : `${n} av ${goal}`, ...(weekly ? ['i veckan'] : [])] : [begun ? 'Inget än' : '\u00A0']).flatMap((text, k) => [k ? ' ' : '', h('span', { text })]));
+      b.el.classList.toggle('is-in', on); b.el.classList.toggle('is-out', !!here && !on); b.el.classList.toggle('is-won', done);
       // There is nobody to choose among for one who is alone.
       if (alone) b.el.removeAttribute('aria-pressed'); else b.el.setAttribute('aria-pressed', String(on));
-      b.el.setAttribute('aria-label', `${m.name}, ${e.list.length} av ${m.goal} sorter${e.done ? ', målet är nått' : ''}`);
+      const had = e.list.length;
+      b.el.setAttribute('aria-label', `${m.name}, ${weekly ? `${had ? `${had} ${had === 1 ? 'sort' : 'sorter'}` : 'inget'} ${dayWhen(day, today)}, ${n} av ${goal} i veckan` : `${n} av ${goal} sorter`}${done ? ', målet är nått' : ''}`);
     });
     el.beds.classList.toggle('is-one', alone);
     el.beds.setAttribute('aria-label', alone ? 'Din odlingslåda' : 'Vem åt? Välj en eller flera, eller ingen för alla');

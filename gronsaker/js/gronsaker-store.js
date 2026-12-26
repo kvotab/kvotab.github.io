@@ -12,9 +12,10 @@
    after itself, so all of it can be saved to a file and read again.
 
    What belongs to the family: family, days, own, dishes, dished (what was in
-   each dish the last time), cards, wish, taste and off (what is never proposed,
+   each dish the last time), cards, wish, taste, off (what is never proposed,
    for somebody may be allergic to it: fruit, berries, nuts or seeds as a whole,
-   as in GR_VEG.WHOLE, and single sorts, all of them by their ids).
+   as in GR_VEG.WHOLE, and single sorts, all of them by their ids) and per, which
+   is there when their goals are for a week and not for a day.
    What belongs to this phone or computer alone: here (who is ticked), calls
    (who is meant by "jag" and "barnen" in what is written on it), set (sound,
    faces, and who: whom a press is for to begin with, if not for everybody),
@@ -47,7 +48,7 @@
   // How many there can be, and how many a store or a file may bring: what two phones have can be laid together, whoever is in
   // two gardens that become one too. days: eleven years; sorts: in a list of them, of which the page has some hundred.
   const MOST = { family: 10, own: 60, dishes: 30, day: 400 }, HOLDS = { family: 40, own: 300, dishes: 150, dished: 200, sorts: 600, calls: 80, cards: 1000, days: 4000 };
-  const GOAL = { least: 1, most: 15, usual: 5 };
+  const GOAL = { least: 1, most: 15, usual: 5 }, WEEK = { least: 1, most: 60, fine: 10, step: 5, times: 3 };
 
   // ── Days ─────────────────────────────────────────────────────────────────
 
@@ -110,6 +111,27 @@
   function here(all) {
     const on = all.family.filter(m => all.here.includes(m.id)).map(m => m.id);
     return on.length ? on : all.family.map(m => m.id);
+  }
+
+  // ── What each of them wants to reach ─────────────────────────────────────
+
+  /*
+    So many sorts in a day (goal) or, if the family would rather have it so (per),
+    so many different ones in a week, from Monday to Sunday (week). Both numbers
+    are kept, for whoever goes back to the other. Before anybody has said how many
+    it is to be in a week, it is what one gets who reaches the goal of a day three
+    times without eating the same. A goal for a week is set one by one as far as
+    ten, and then by fives.
+  */
+  const weekly = all => all.per === 'week';
+  const within = (n, { least, most }) => Math.max(least, Math.min(most, n));
+  const even = n => (n <= WEEK.fine ? n : Math.round(n / WEEK.step) * WEEK.step);
+  const goal = (all, m) => (weekly(all) ? m.week || even(m.goal * WEEK.times) : m.goal);
+  /** One step up or down, by 1 or -1. */
+  function aim(all, m, by) {
+    if (!weekly(all)) { m.goal = within(m.goal + by, GOAL); return; }
+    const n = goal(all, m), s = WEEK.step;
+    m.week = within((by > 0 ? n < WEEK.fine : n <= WEEK.fine) ? n + by : by > 0 ? (Math.floor(n / s) + 1) * s : (Math.ceil(n / s) - 1) * s, WEEK);
   }
 
   // ── What was eaten ───────────────────────────────────────────────────────
@@ -204,7 +226,7 @@
       const name = tidy(typeof r.name === 'string' ? r.name : '', 20);
       if (!name) continue;
       taken.add(r.id);
-      out.family.push({ id: r.id, name, animal: isId(r.animal) && (!animals || animals.includes(r.animal)) ? r.animal : (animals ? animals[out.family.length % animals.length] : 'kanin'), goal: Number.isInteger(r.goal) ? Math.max(GOAL.least, Math.min(GOAL.most, r.goal)) : GOAL.usual });
+      out.family.push({ id: r.id, name, animal: isId(r.animal) && (!animals || animals.includes(r.animal)) ? r.animal : (animals ? animals[out.family.length % animals.length] : 'kanin'), goal: Number.isInteger(r.goal) ? within(r.goal, GOAL) : GOAL.usual, ...(Number.isInteger(r.week) ? { week: within(r.week, WEEK) } : {}) });
     }
     // One of their own that the page has come to know since is the page's from now on: one apple is not two sorts.
     const is = new Map();
@@ -249,6 +271,7 @@
       if (Array.isArray(c) && c.length === 16 && c.every(s => typeof s === 'string' && /^[a-z]:[a-z0-9]{1,28}$/.test(s) && !(s.slice(2) in Object.prototype))) out.cards[w] = c.slice();
     }
     if (raw.set && typeof raw.set === 'object') { out.set.sound = raw.set.sound === true; out.set.faces = raw.set.faces !== false; if (taken.has(raw.set.who)) out.set.who = raw.set.who; }
+    if (weekly(raw)) out.per = raw.per;
     if (isDay(raw.saved)) out.saved = raw.saved;
     if (typeof raw.mark === 'string' && raw.mark && raw.mark.length <= 80) out.mark = raw.mark;
     return out;
@@ -282,7 +305,8 @@
    * in both places keeps the name and the animal they have here, and has eaten
    * what either place says; the rest are added. Whoever has the same name in
    * both but was made on two phones is taken for one person. What is left out
-   * in one of them is left out: there may be an allergy behind it.
+   * in one of them is left out: there may be an allergy behind it. Their goals
+   * are by the day or by the week as they are here.
    */
   function merge(mine, read) {
     const out = sound(JSON.parse(JSON.stringify(mine))), who = {}, what = {}, dish = {}, left = crowded(mine, read);
@@ -309,12 +333,13 @@
     out.wish = [...new Set([...out.wish, ...read.wish.map(is)])].slice(0, HOLDS.sorts);
     out.off = [...new Set([...out.off, ...read.off.map(is)])].slice(0, HOLDS.sorts);
     out.seen = [...new Set([...out.seen, ...read.seen])].slice(0, 400);
+    if (!mine.family.length && weekly(read)) out.per = read.per;
     return out;
   }
 
   const api = {
-    KEY, TURN, MOST, HOLDS, GOAL, keyOf, dateOf, today, plus, isDay, weekday, monday, meant, week,
-    fresh, emptied, member, here, eaten, has, put, drop, call, own, veg, isOn, dished, tidy, newId, isMade, isId, paged, sound, load, save, toFile, fromFile, crowded, merge,
+    KEY, TURN, MOST, HOLDS, GOAL, WEEK, keyOf, dateOf, today, plus, isDay, weekday, monday, meant, week,
+    fresh, emptied, member, here, weekly, goal, aim, eaten, has, put, drop, call, own, veg, isOn, dished, tidy, newId, isMade, isId, paged, sound, load, save, toFile, fromFile, crowded, merge,
   };
   if (node) module.exports = api;
   root.GR_STORE = api;

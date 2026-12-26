@@ -95,6 +95,20 @@ const family = () => { const a = S.fresh(); a.family = [{ id: 'ma', name: 'Mamma
   same('which is this phone\'s own, so that a file does not say it', S.fromFile(S.toFile({ ...a, set: { ...a.set, who: 'pa' } })).all.set, S.fresh().set);
 }
 
+// ── What each of them wants to reach ────────────────────────────────────────
+{
+  const a = family(), m = a.family[2], at = (...by) => { for (const n of by) S.aim(a, m, n); return S.goal(a, m); }, times = (n, by) => Array(n).fill(by);
+  same('to begin with it is for a day', [S.weekly(a), 'per' in a, S.goal(a, m)], [false, false, 5]);
+  same('one more, one less, and never past the least and the most', [at(1), at(-1, -1), at(...times(9, -1)), at(...times(30, 1))], [6, 4, 1, 15]);
+  m.goal = 5; a.per = 'week';
+  same('for a week it is three times as many different ones, until somebody has said how many', [S.weekly(a), S.goal(a, m), 'week' in m], [true, 15, false]);
+  same('and an even number', Array.from({ length: 15 }, (_, i) => S.goal(a, { goal: i + 1 })), [3, 6, 9, 10, 15, 20, 20, 25, 25, 30, 35, 35, 40, 40, 45]);
+  same('by fives, and one by one below ten', [at(1), at(-1), at(-1), at(-1), at(-1), at(1), at(1), at(1)], [20, 15, 10, 9, 8, 9, 10, 15]);
+  same('never past the least and the most', [at(...times(30, 1)), at(...times(60, -1))], [60, 1]);
+  m.week = 12; same('from a number between two of them to the nearest', [at(1), (m.week = 12, at(-1)), (m.week = 58, at(1)), (m.week = 58, at(-1))], [15, 10, 60, 55]);
+  m.week = 20; delete a.per; same('each of the two is remembered', [S.goal(a, m), at(1), m.week, (a.per = 'week', S.goal(a, m)), m.goal], [5, 6, 20, 20, 6]);
+}
+
 // ── What is read ────────────────────────────────────────────────────────────
 {
   for (const bad of [null, undefined, 5, 'x', [], [1], { family: 5 }, { family: [null, 5, {}, { id: 'a' }, { id: 'ab', name: '' }, { id: '__proto__', name: 'X' }] }, { days: [] }, { days: { '2026-12-25': 5 } }]) same('nothing to use gives an empty one: ' + JSON.stringify(bad), S.sound(bad), S.fresh());
@@ -139,6 +153,9 @@ const family = () => { const a = S.fresh(); a.family = [{ id: 'ma', name: 'Mamma
   same('and that is done once', S.sound(JSON.parse(JSON.stringify(older))), older);
   const c = S.sound({ family: [{ id: 'aa', name: 'A', animal: 'drake', goal: 99 }, { id: 'aa', name: 'B' }, { id: 'bb', name: 'B', animal: 'rav', goal: -4 }, { id: 'cc', name: 'C', goal: 2.5 }] }, ['kanin', 'rav']);
   same('an unknown animal, a goal out of bounds, the same id twice', c.family, [{ id: 'aa', name: 'A', animal: 'kanin', goal: 15 }, { id: 'bb', name: 'B', animal: 'rav', goal: 1 }, { id: 'cc', name: 'C', animal: 'kanin', goal: 5 }]);
+  const weeks = [99, -4, 2.5, '12', null, 12].map(week => S.sound({ family: [{ id: 'm1', name: 'A', week }] }).family[0]);
+  same('a goal for the week out of bounds, and what is none', weeks.map(m => ('week' in m ? m.week : 'none')), [60, 1, 'none', 'none', 'none', 12]);
+  same('for the week, or else for the day', ['week', 'day', 'WEEK', 7, null, ['week'], {}].map(per => S.sound({ family: [{ id: 'm1', name: 'A' }], per })).map(s => ('per' in s ? s.per : 'none')), ['week', ...Array(6).fill('none')]);
   same('nobody has a name for an id that every object answers to', [S.sound({ family: [{ id: 'constructor', name: 'Kalle' }, { id: 'm2', name: 'Lisa' }], days: { '2026-12-25': { constructor: ['gurka'], m2: ['gurka', 'constructor'] } } })].map(s => [s.family.map(m => m.id), s.days]), [[['m2'], { '2026-12-25': { m2: ['gurka'] } }]]);
   ok('a star for every vegetable there can be', S.sound({ family: [{ id: 'm1', name: 'A' }], wish: Array.from({ length: 300 }, (_, i) => 'v' + i) }).wish.length === 300);
   // A card is kept as long as its rows are to count: for years. What no square can say is none.
@@ -178,6 +195,13 @@ const family = () => { const a = S.fresh(); a.family = [{ id: 'ma', name: 'Mamma
   const a = family(), day = '2026-12-24';
   S.put(a, day, 'el', 'gurka'); a.own = [{ id: 'e1', name: 'Okra', colour: 'gron', kind: 'gront' }]; a.off = ['gnotter']; S.put(a, day, 'ma', 'e1');
   same('to a file and back', S.fromFile(S.toFile(a)).all, a);
+
+  // Goals for the week.
+  const weekly = { ...a, per: 'week', family: a.family.map((m, i) => (i ? m : { ...m, week: 25 })) }, empty = S.fresh();
+  same('a file says whether the goals are for a week, and how many', S.fromFile(S.toFile(weekly)).all, weekly);
+  same('kept and read again too', S.sound(JSON.parse(JSON.stringify(weekly))), weekly);
+  same('what is here goes before what a file says', [S.merge(a, weekly), S.merge(weekly, a)].map(x => [S.weekly(x), x.family[0].week]), [[false, undefined], [true, 25]]);
+  same('but where nobody is yet it is as in the file', [S.merge(empty, weekly), S.merge(empty, a), S.merge({ ...empty, per: 'week' }, a)].map(x => [S.weekly(x), x.family[0].week]), [[true, 25], [false, undefined], [true, undefined]]);
 
   // The mark of whoever shares the family between devices.
   const marked = { ...a, mark: 'k3 fikon' };

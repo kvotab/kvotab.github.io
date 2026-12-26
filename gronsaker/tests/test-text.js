@@ -34,7 +34,8 @@ says('gurka gurka gurka', 'gurka:MPEN');
 
 // Fruit, berries, nuts and seeds, as they are and in what is made of them.
 says('två äpplen och en halv banan', 'apple:MPEN banan:MPEN');
-says('russin, torkade aprikoser och katrinplommon', 'vindruvor:MPEN aprikos:MPEN plommon:MPEN');
+says('russin, torkade aprikoser och katrinplommon', 'russin:MPEN aprikos:MPEN plommon:MPEN');
+says('torkade druvor, korinter och gröna druvor', 'russin:MPEN vindruvor:MPEN');
 says('Elsa åt jordnötssmör på mackan, Nils åt blåbärssoppa', 'jordnotter:E blabar:N');
 says('solroskärnor, pumpakärnor och chiapudding', 'solrosfron:MPEN pumpafron:MPEN chiafron:MPEN');
 says('jordgubbar med mjölk', 'jordgubbar:MPEN');
@@ -152,7 +153,7 @@ for (const [text, want] of [
   // Somebody new begins, though an "och" stands before the name.
   ['Vi var på kalas och Elsa åt popcorn och vindruvor', 'vindruvor:E'], ['Elsa var hungrig och Nils åt gurka', 'gurka:N'], ['Elsa och hennes kompis och Nils åt gurka', 'gurka:EN ¿kompis'], ['Elsa åt gurka, Nils också och Pappa åt majs', 'gurka:EN majs:P'], ['Vi båda, Elsa och Nils, åt gurka', 'gurka:MPEN'],
   // But this is asked about.
-  ['Vi rostade rotsaker i ugnen', '@rotsaker:MPEN'], ['Nils åt en rotfrukt', '?rotfrukt'], ['Mamma åt nötmix', '@notblandning:M'], ['Vi åt skogsbär', '?skogsbär'], ['Elsa åt en påse nötter', '?nötter'], ['Elsa åt gröt med lingonsylt', '?lingonsylt'], ['Elsa åt kompost', '?kompost'],
+  ['Vi rostade rotsaker i ugnen', '@rotsaker:MPEN'], ['Nils åt en rotfrukt', '?rotfrukt'], ['Mamma åt nötmix', '@notblandning:M'], ['Elsa åt studentblandning', '@notblandning:E'], ['Vi åt skogsbär', '?skogsbär'], ['Elsa åt en påse nötter', '?nötter'], ['Elsa åt gröt med lingonsylt', '?lingonsylt'], ['Elsa åt kompost', '?kompost'],
 ]) says(text, want);
 // Guests, who are neither eaten nor asked for.
 says('Vi hade gäster och åt broccoli och morötter', 'broccoli:MPEN morot:MPEN');
@@ -280,7 +281,7 @@ says('tacos och gurka åt Elsa, majs åt alla', 'gurka:E majs:MPEN @tacos:E');
 says('Elsa åt okra', 'eg1:E', FAMILY, { own: [{ id: 'eg1', name: 'Okra' }] });
 // What was in it is said with it: then it is not asked.
 says('Mamma drack en smoothie med blåbär och banan', 'blabar:M banan:M');
-says('Mamma åt müsli med lite russin och hasselnötter', 'vindruvor:M hasselnotter:M');
+says('Mamma åt müsli med lite russin och hasselnötter', 'russin:M hasselnotter:M');
 says('Pappa åt pizza med champinjoner och paprika, Elsa åt pizza', 'champinjoner:P rodpaprika:P @pizza:E');
 says('Vi åt en stor fruktsallad med kiwi, ananas och apelsin', 'kiwi:MPEN ananas:MPEN apelsin:MPEN');
 says('Nils åt hamburgare med sallad tomat och lök', 'gronsallad:N tomat:N gullok:N');

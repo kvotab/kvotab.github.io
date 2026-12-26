@@ -21,12 +21,12 @@ const FOR_EVER = ('tomat gurka rodpaprika gulpaprika gronpaprika majs zucchini a
   + 'arter sockerarter gronabonor edamame bondbonor kidneybonor vitabonor svartabonor brunabonor kikarter linser '
   + 'gullok rodlok vitlok purjolok salladslok ramslok '
   + 'sparris selleri fankal kronartskocka rabarber groddar champinjoner kantareller orter '
-  + 'apple paron plommon persika nektarin aprikos apelsin clementin citron lime grapefrukt pomelo vattenmelon honungsmelon natmelon vindruvor '
+  + 'apple paron plommon persika nektarin aprikos apelsin clementin citron lime grapefrukt pomelo vattenmelon honungsmelon natmelon vindruvor russin '
   + 'banan kiwi mango ananas granatapple fikon dadlar passionsfrukt papaya litchi kaki physalis drakfrukt stjarnfrukt '
   + 'blabar lingon hallon smultron hjortron tranbar bjornbar nypon jordgubbar korsbar svartavinbar rodavinbar krusbar havtorn aronia '
   + 'mandel hasselnotter valnotter cashewnotter jordnotter pistagenotter pekannotter paranotter macadamianotter pinjenotter kastanjer kokos '
   + 'solrosfron pumpafron sesamfron linfron chiafron hampafron vallmofron').split(' ');
-same('a hundred and thirty-six of them', [FOR_EVER.length, V.VEG.length], [136, 136]);
+same('a hundred and thirty-seven of them', [FOR_EVER.length, V.VEG.length], [137, 137]);
 same('every one that has been noted is still there', FOR_EVER.filter(id => !V.BY[id]), []);
 
 ok('each once', new Set(V.VEG.map(v => v.id)).size === V.VEG.length);
@@ -45,7 +45,7 @@ for (const g of V.GROUPS) ok('a group of a fair size: ' + g.id, V.VEG.filter(v =
 // A family's list of what it has left out holds kinds and single sorts side by side.
 const kinds = V.KINDS.map(k => k.id);
 same('no sort and no dish is called what a kind is called', [...IDS_OF(V.VEG), ...IDS_OF(V.DISHES)].filter(id => kinds.includes(id)), []);
-same('as many of each kind as the page says', kinds.map(k => V.VEG.filter(v => v.kind === k).length), [72, 30, 15, 19]);
+same('as many of each kind as the page says', kinds.map(k => V.VEG.filter(v => v.kind === k).length), [72, 31, 15, 19]);
 same('the kinds lie one after the other', [...new Set(V.GROUPS.map(g => g.kind))], kinds);
 same('what can be left out as a whole: all but the vegetables, nuts and seeds one by one', [V.WHOLE.map(w => w.id).sort(), V.WHOLE.map(w => w.name).sort()], [[...kinds.filter(k => k !== 'gront' && k !== 'notter'), ...V.GROUPS.filter(g => g.kind === 'notter').map(g => 'g' + g.id)].sort(), ['Bär', 'Frukt', 'Frön', 'Nötter']]);
 same('with a picture of its own', V.WHOLE.map(w => [V.BY[w.pic].kind, 'g' + V.BY[w.pic].group].includes(w.id)), [true, true, true, true]);

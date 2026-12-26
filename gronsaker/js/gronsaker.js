@@ -67,8 +67,10 @@ const GR = (function () {
   }
   /** Changes something that nobody has eaten: a name, a wish, a choice. */
   function change(fn, o = {}) {
-    const late = catchUp();
+    const late = catchUp(), aims = () => all.family.map(m => S.goal(all, m)).join(), was = aims();
     fn(); save();
+    // Whoever is at their goal because it has been moved did not get there by the next press, which may be about somebody else.
+    if (stands && aims() !== was) stands.done = G.goals(all, day).filter(g => g.done).map(g => g.id);
     if (late) follow(); else if (!o.quiet) refresh(o);
   }
 
@@ -199,6 +201,17 @@ const GR = (function () {
     return names(d.kinds.map(word)).replace(/^./, c => c.toUpperCase());
   }
   const clover = n => h('span', { class: 'gr-clover', html: P.clover(Array(n).fill(true)) });
+  /** Some of them have reached their goal on a day, or with it the goal of its week. */
+  function reached(list, on) {
+    const now = S.today(), n = S.goal(all, list[0]), who = names(list.map(m => m.name)), goal = list.length > 1 ? 'sina mål' : 'sitt mål', alone = all.family.length === 1;
+    if (S.weekly(all)) {
+      const w = S.week(on), late = w.key !== S.week(now).key, many = n === 1 ? 'en sort' : `${count(n)} olika sorter`;
+      if (alone) return `${late ? `Målet för vecka ${w.week}` : 'Veckans mål'} är nått: ${many}!`;
+      return late ? `${who} nådde ${goal} för vecka ${w.week}!` : `${who} har nått ${goal} för veckan!`;
+    }
+    const when = Scene.dayWhen(on, now);
+    return alone ? `Målet är nått: ${count(n)} ${n === 1 ? 'sort' : 'sorter'} ${when}!` : `${who} ${on === now ? `har nått ${goal}` : `nådde ${goal} ${when}`}!`;
+  }
   /**
    * Says what a press has brought about, the greatest first and never more than
    * two things. far: { day, was }, when it was about another day than the one
@@ -210,13 +223,13 @@ const GR = (function () {
     coming = untold(is.things);
     if (coming.length) { clearTimeout(asks); asks = setTimeout(present, 200); }
     if (!was || !(far || told)) { told = true; return; }
-    const news = G.news(was, is), one = k => news.find(n => n.kind === k), who = news.filter(n => n.kind === 'goal').map(n => n.id), leaves = (one('clover') || {}).id, today = on === S.today(), when = Scene.dayWhen(on, S.today());
+    const news = G.news(was, is), one = k => news.find(n => n.kind === k), who = news.filter(n => n.kind === 'goal').map(n => n.id), leaves = (one('clover') || {}).id;
     const cheer = (...of) => { if (!far) Scene.cheer(...of); };
     if (one('card')) { toast(`Hela ${plate(on)} är full! Alla sexton rutor.`); cheer(); Sound.play('rainbow'); }
     else if (one('row')) { toast(`Bingo! En hel rad på ${plate(on)}.${all.seen.includes('lek') ? '' : ' Den ligger under Lek.'}`); cheer(); Sound.play('row'); }
     else if (one('rainbow')) { toast('Hela regnbågen! Alla fem färgerna på en dag.'); cheer(); Sound.play('rainbow'); }
     else if (leaves === G.KINDS.length) { toast(`Fyrklöver! ${kindsOf(G.day(all, on))} på samma dag.`, clover(leaves)); cheer(null, 'clover'); Sound.play('rainbow'); }
-    else if (who.length) { const list = who.map(id => all.family.find(m => m.id === id)), goal = list.length > 1 ? 'sina mål' : 'sitt mål'; toast(all.family.length === 1 ? `Målet är nått: ${count(list[0].goal)} ${list[0].goal === 1 ? 'sort' : 'sorter'} ${when}!` : `${names(list.map(m => m.name))} ${today ? `har nått ${goal}` : `nådde ${goal} ${when}`}!`, P.headImg(list[0].animal, 'gr-mini')); Sound.play('goal'); }
+    else if (who.length) { const list = who.map(id => all.family.find(m => m.id === id)); toast(reached(list, on), P.headImg(list[0].animal, 'gr-mini')); Sound.play('goal'); }
     else if (leaves) { toast(`Treklöver! ${kindsOf(G.day(all, on))} på samma dag.`, clover(leaves)); cheer(null, 'clover'); Sound.play('goal'); }
     else if (fresh.length) { const v = S.veg(all, fresh[0]); toast(fresh.length > 1 ? `${count(fresh.length).replace(/^./, c => c.toUpperCase())} nya fröpåsar!` : `Ny sort! ${v.name} har fått en egen fröpåse.`, P.vegImg(v, { happy: all.set.faces })); Sound.play('goal'); }
     // (A single square says nothing to whoever has not seen a card yet.)

@@ -22,12 +22,13 @@ const eat = (a, day, who, ids) => { for (const w of who.split(' ')) for (const i
 // ── A day ───────────────────────────────────────────────────────────────────
 {
   const a = family();
-  same('an empty day', [G.day(a, DAY).set.size, G.day(a, DAY).colours, G.day(a, DAY).each.map(e => e.done)], [0, [], [false, false, false]]);
+  same('an empty day', [G.day(a, DAY).set.size, G.day(a, DAY).colours, G.goals(a, DAY).map(g => g.done)], [0, [], [false, false, false]]);
   eat(a, DAY, 'ma el', 'gurka tomat'); eat(a, DAY, 'el', 'majs'); eat(a, DAY, 'pa', 'rodlok sort9');
   let d = G.day(a, DAY);
   same('what all of them had between them, and a sort that is not known here does not count', [...d.set].sort(), ['gurka', 'majs', 'rodlok', 'tomat']);
   same('its colours in the rainbow\'s order', d.colours, ['rod', 'gul', 'gron', 'lila']);
-  same('each by their own goal', d.each.map(e => [e.id, e.list.length, e.done]), [['ma', 2, false], ['pa', 1, false], ['el', 3, true]]);
+  same('each for themselves', d.each.map(e => [e.id, e.list.length]), [['ma', 2], ['pa', 1], ['el', 3]]);
+  same('and by their own goal', G.goals(a, DAY), [{ id: 'ma', goal: 5, n: 2, done: false }, { id: 'pa', goal: 5, n: 1, done: false }, { id: 'el', goal: 3, n: 3, done: true }]);
   ok('four of five is no rainbow', !d.rainbow);
   eat(a, DAY, 'pa', 'vitlok');
   ok('five is', G.day(a, DAY).rainbow);
@@ -42,6 +43,22 @@ const eat = (a, day, who, ids) => { for (const w of who.split(' ')) for (const i
   same('two kinds are no clover', G.clover(G.day(a, DAY).kinds), 0);
   same('three are a treklöver, four a fyrklöver', [G.clover(G.day(eat(a, DAY, 'ma', 'banan'), DAY).kinds), G.clover(G.day(eat(a, DAY, 'ma', 'hallon'), DAY).kinds)], [3, 4]);
   same('seeds are of the same kind as nuts', G.day(eat(family(), DAY, 'ma', 'linfron valnotter'), DAY).kinds, ['notter']);
+}
+
+// ── A goal for the week ─────────────────────────────────────────────────────
+{
+  const a = family(), of = day => G.goals(a, day).map(g => [g.n, g.goal, g.done]), none = [0, 15, false];
+  a.per = 'week'; a.family[2].week = 3;
+  eat(a, '2026-12-20', 'el', 'majs'); eat(a, '2026-12-21', 'el', 'gurka tomat sort9'); eat(a, '2026-12-23', 'el', 'gurka');
+  same('different sorts, however many days one had them, and none that is not known here', of(DAY), [none, none, [2, 3, false]]);
+  same('the same on all of its days, from Monday to Sunday', S.week(DAY).days.map(d => of(d)[2]), Array(7).fill([2, 3, false]));
+  same('the Sunday before is of another week, and so is the Monday after', [of('2026-12-20')[2], of('2026-12-28')[2]], [[1, 3, false], [0, 3, false]]);
+  eat(a, '2026-12-27', 'el', 'morot');
+  same('one more on any of its days, and it is reached on all of them', S.week(DAY).days.map(d => of(d)[2]), Array(7).fill([3, 3, true]));
+  same('what one has had is not the others\'', of(DAY).slice(0, 2), [none, none]);
+  same('a bed still has what was eaten that day', G.day(a, '2026-12-23').each[2].list, ['gurka']);
+  delete a.per;
+  same('and by the day it is the day\'s goal again', ['2026-12-21', '2026-12-23'].map(d => of(d)[2]), [[2, 3, false], [1, 3, false]]);
 }
 
 // ── Points and things ───────────────────────────────────────────────────────
@@ -186,7 +203,7 @@ const eat = (a, day, who, ids) => { for (const w of who.split(' ')) for (const i
   const w = G.week(a, DAY);
   same('its sorts, colours, those that are new, and how many there were the week before', [[...w.set].sort(), w.colours, w.fresh.sort(), w.before], [['gurka', 'majs', 'morot'], ['gul', 'gron'], ['majs', 'morot'], 2]);
   same('what each had for the first time, and what they had on most days', w.each.map(e => [e.id, e.fresh, e.often]), [['ma', [], null], ['pa', [], null], ['el', ['gurka', 'majs', 'morot'], 'gurka']]);
-  same('each for themselves', w.each.map(e => [e.id, e.set.size, e.goals, e.best]), [['ma', 1, 0, { key: '2026-12-25', n: 1 }], ['pa', 0, 0, null], ['el', 3, 1, { key: '2026-12-21', n: 3 }]]);
+  same('each for themselves', w.each.map(e => [e.id, e.set.size, e.best]), [['ma', 1, { key: '2026-12-25', n: 1 }], ['pa', 0, null], ['el', 3, { key: '2026-12-21', n: 3 }]]);
   same('seven days', w.days.map(d => d.set.size), [3, 0, 0, 0, 1, 0, 0]);
   eat(a, '2026-12-22', 'pa', 'apple mandel'); eat(a, '2026-12-25', 'pa', 'banan hallon linfron');
   const x = G.week(a, DAY);
@@ -299,6 +316,15 @@ const eat = (a, day, who, ids) => { for (const w of who.split(' ')) for (const i
   same('a row, and with it the first thing', tell(() => eat(a, DAY, 'pa', 'vitlok')), ['thing:vattenkanna', 'row:0', 'square:3', 'colour:vit']);
   same('the rainbow says its colours itself', tell(() => eat(a, DAY, 'pa', 'rodlok')), ['rainbow']);
   same('two days are not held against each other', G.news(G.stands(a, DAY), G.stands(a, '2026-12-24')), []);
+}
+{
+  const a = family(), tell = (day, f) => { const was = G.stands(a, day); f(); return G.news(was, G.stands(a, day)).filter(n => n.kind === 'goal').map(n => n.id); };
+  a.per = 'week'; a.family[2].week = 3;
+  same('a goal for the week: not by what the day has', tell('2026-12-21', () => eat(a, '2026-12-21', 'el', 'gurka tomat')), []);
+  same('nor by the same once more', tell('2026-12-22', () => eat(a, '2026-12-22', 'el', 'gurka tomat')), []);
+  same('but by one more, on whichever day', tell('2026-12-24', () => eat(a, '2026-12-24', 'el', 'majs')), ['el']);
+  same('and it is said once that week', [tell('2026-12-24', () => eat(a, '2026-12-24', 'el', 'morot')), tell(DAY, () => eat(a, DAY, 'el', 'spenat linser vitkal'))], [[], []]);
+  same('and again the week after', tell('2026-12-28', () => eat(a, '2026-12-28', 'el', 'gurka tomat majs')), ['el']);
 }
 {
   const a = family(), tell = f => { const was = G.stands(a, DAY); f(); return G.news(was, G.stands(a, DAY)).map(n => n.kind + (n.id === undefined ? '' : ':' + n.id)); };

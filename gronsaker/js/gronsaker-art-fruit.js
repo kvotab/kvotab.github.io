@@ -1,7 +1,7 @@
 /* ==========================================================================
    GRÖNSAKSLANDET: FRUIT, BERRIES, NUTS AND SEEDS, PAINTED
 
-   Sixty-four pictures more, made as those of gronsaker-art.js are, and put
+   Sixty-five pictures more, made as those of gronsaker-art.js are, and put
    beside them in GR_ART. They are in a file of their own only because two are
    easier to find one's way in than one of twice the length.
 
@@ -42,6 +42,8 @@
     const RUBY = ['#ee5f62', '#d23f50', '#ff9a90'];       // its segments
     const POM = ['#dcdc6c', '#b3b745', '#f2f2ae'];        // the pomelo's skin
     const GRAPE = ['#bcd256', '#86a336', '#dcea8c'];      // the grapes
+    const RAISIN = ['#75423c', '#4b2730', '#a56c5f'];     // the raisins: brown with some of the grape's red left in it
+    const BOX = ['#4a93c4', '#2f6c9c', '#8fc4e4'];        // the box that they come in
     const BANAN = ['#fdd23e', '#e2a322', '#ffe988'];      // the bananas
     const KAKI = ['#f4661f', '#c94412', '#ffa04f'];       // the persimmon: redder than the pumpkin
     const COLLAR = ['#b5a55c', '#85763c', '#d6ca8e'];     // its dry collar
@@ -246,6 +248,21 @@
         + glint(rows.flat().map(([x, y, r]) => `M${P(x - r * 0.48, y - r * 0.3)}l${P(r * 0.22, -r * 0.24)}`).join(''), 2.8, 0.75)
         + line('M61 15C55 13 48 17 41 24', C.leaf[1], 2.6)
         + solid(soft(on([[0, 0, 1], ...side, [0, -38, 1], ...side.map(([x, y, c]) => [-x * 0.96, y + 1, c]).reverse()])), 'leaf', { off: [-2.2, -2.2], inside: line(rib([[0, -32], [18.6, -17.6], [-17.8, -16.6], [12, 1], [-11.4, 2]]), C.leaf[2], 1.5) });
+    } };
+    A.russin = { face: [36, 74, 0.66], draw: () => {
+      // a raisin: a grape that has shrunk, so that its skin lies in folds. [middle, half its width and height, turn, how many of the folds are seen]
+      const OUT = [[-1, 0.08], [-0.78, -0.62], [-0.36, -0.82], [0, -1], [0.42, -0.86], [0.84, -0.6], [1, 0], [0.8, 0.56], [0.36, 0.8], [0, 1], [-0.44, 0.84], [-0.86, 0.6]];
+      const FOLDS = [[[-0.58, -0.4], [-0.2, -0.64], [0.2, -0.56], [0.62, -0.6]], [[-0.42, 0.7], [-0.08, 0.6], [0.3, 0.72], [0.62, 0.5]], [[-0.94, 0.06], [-0.7, -0.08], [-0.46, 0.02]], [[0.5, -0.2], [0.74, -0.12], [0.96, -0.2]], [[-0.78, 0.44], [-0.54, 0.32], [-0.3, 0.38]], [[0.32, 0.3], [0.56, 0.18], [0.82, 0.24]]];
+      const raisin = ([x, y, w, h, a, some]) => {
+        const on = (p, v = 0) => lay(p.map(q => [q[0] * w, (q[1] + v) * h]), x, y, a), folds = v => brief(FOLDS.slice(0, some).map(f => soft(on(f, v), true)).join(''));
+        return solid(brief(soft(on(OUT))), RAISIN, { off: [-w * 0.13, -h * 0.17], inside: line(folds(0.12), RAISIN[2], w * 0.07) + line(folds(0), RAISIN[1], w * 0.08) }) + glint(soft(on([[-0.52, -0.6], [-0.3, -0.74]]), true), w * 0.13, 0.5);
+      };
+      // The box stands open behind them, with a bunch of grapes on its front.
+      const box = p => lay(p, 60, 34, 9), heap = [[45, 11, 9.4, 7], [81, 16, 9, 7], [63, 11, 11, 8]].map(q => oval(...q, 9));
+      return flat(heap.join(''), RAISIN[1]) + flat(heap.map((_, i) => oval([44, 80, 61.6][i], [10, 15, 9.8][i], [8, 7.6, 9.6][i], [5.6, 5.6, 6.6][i], 9)).join(''), RAISIN[0]) + line('M39 10L44 7.6L49 10M56 10L62 7L68 11M76 15L81 12.6L85 16', RAISIN[2], 1.3)
+        + solid(soft(box([[-26, -20, 1], [26, -20, 1], [26, 48, 1], [-26, 48, 1]])), BOX, { off: [-4, -3], inside: flat(soft(box([[-30, -24, 1], [30, -24, 1], [30, -13, 1], [-30, -13, 1]])), BOX[2])
+          + flat(box([[-10, 0], [0, 0], [10, 0], [-5, 8.6], [5, 8.6], [0, 17]]).map(([x, y]) => oval(x, y, 5.4)).join(''), GRAPE[2]) + flat(B.leafShape(63, 27, 76, 22, 7), C.pale[1]) })
+        + [[81, 65, 14.4, 10.8, -18, 4], [15, 59, 11.4, 9, 20, 4], [68, 87, 14, 10.6, 8, 4], [36, 75, 23, 18, -8, 6], [91, 86, 8, 7, 30, 2]].map(raisin).join('');
     } };
     A.banan = { face: [43, 57, 0.6], draw: () => {
       // each along its bent middle line [x, y, half its width]: the side in the shade, the broad one, the one in the light; green at the stalk

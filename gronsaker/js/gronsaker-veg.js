@@ -1,7 +1,7 @@
 /* ==========================================================================
    GRÖNSAKSLANDET: WHAT GROWS THERE
 
-   Seventy-two vegetables, thirty fruits, fifteen berries and nineteen nuts and
+   Seventy-two vegetables, thirty-one fruits, fifteen berries and nineteen nuts and
    seeds. What counts is where one finds it in a Swedish shop and what people
    call it, not what a botanist would say: a tomato is a berry, a mushroom no
    plant at all, a peanut a pea and a cherry no berry. Fresh herbs count
@@ -173,7 +173,8 @@
     ['vattenmelon', 'Vatten\u00ADmelon', 'melon', 'rod', 3, 'vattenmelonen vattenmeloner vattenmelonerna'],
     ['honungsmelon', 'Honungs\u00ADmelon', 'melon', 'gul', 3, 'honungsmelonen honungsmeloner honungsmelonerna gul_melon'],
     ['natmelon', 'Nät\u00ADmelon', 'melon', 'gul', 2, 'nätmelonen nätmeloner nätmelonerna cantaloupe cantaloupemelon cantaloupmelon galia galiamelon galiamelonen'],
-    ['vindruvor', 'Vin\u00ADdruvor', 'melon', 'gron', 3, 'vindruva vindruvan vindruvorna druva druvan druvor druvorna gröna_druvor blå_druvor röda_druvor gröna_vindruvor blå_vindruvor röda_vindruvor russin russinen'],
+    ['vindruvor', 'Vin\u00ADdruvor', 'melon', 'gron', 3, 'vindruva vindruvan vindruvorna druva druvan druvor druvorna gröna_druvor blå_druvor röda_druvor gröna_vindruvor blå_vindruvor röda_vindruvor'],
+    ['russin', 'Russin', 'melon', 'vit', 3, 'russinet russinen korint korinten korinter korinterna sultanrussin sultanrussinen torkade_vindruvor torkade_druvor'],
 
     ['banan', 'Banan', 'sydfrukt', 'gul', 3, 'bananen bananer bananerna bananskiva bananskivor bananbit bananbitar'],
     ['kiwi', 'Kiwi', 'sydfrukt', 'gron', 3, 'kiwin kiwis kiwier kiwifrukt kiwifrukter kiwiskiva kiwiskivor minikiwi'],
@@ -232,8 +233,9 @@
   /*
     Three that the page never proposes, on no bingo card, no wheel and among no
     ideas: small children are advised against them, or somebody with an illness
-    must not have them (see SOURCES.md). They lie in their drawers, have their
-    seed packets and count like all the others.
+    must not have them (see SOURCES.md). They lie in their drawers and among the
+    seed packets, where one can wish for them, and count like all the others
+    when somebody has had them.
   */
   const QUIET = ['paranotter', 'hampafron', 'stjarnfrukt'];
 
@@ -288,7 +290,7 @@
     { id: 'fruktsallad', name: 'Fruktsallad', words: ['fruktsalladen'], veg: ['apple', 'banan', 'apelsin', 'vindruvor', 'kiwi', 'paron', 'mango', 'ananas'], sure: 4 },
     { id: 'smoothie', name: 'Smoothie', words: ['smoothien', 'smoothies', 'fruktsmoothie', 'bärsmoothie'], veg: ['banan', 'jordgubbar', 'blabar', 'hallon', 'mango', 'apple', 'spenat', 'avokado'], sure: 2 },
     { id: 'filmedbar', name: 'Fil med bär', words: ['fil med bären', 'yoghurt med bär', 'yoghurten med bär', 'gröt med bär', 'gröten med bär'], veg: ['blabar', 'hallon', 'jordgubbar', 'lingon', 'banan', 'mandel', 'solrosfron'], sure: 1 },
-    { id: 'musli', name: 'Müsli', words: ['müslin', 'musli', 'fruktmüsli', 'nötmüsli', 'granola', 'granolan'], veg: ['solrosfron', 'vindruvor', 'pumpafron', 'mandel', 'hasselnotter', 'linfron', 'kokos', 'apple'], sure: 1 },
+    { id: 'musli', name: 'Müsli', words: ['müslin', 'musli', 'fruktmüsli', 'nötmüsli', 'granola', 'granolan'], veg: ['solrosfron', 'russin', 'pumpafron', 'mandel', 'hasselnotter', 'linfron', 'kokos', 'apple'], sure: 1 },
     { id: 'wok', name: 'Wok', words: ['woken', 'kycklingwok'], veg: ['broccoli', 'morot', 'rodpaprika', 'salladslok', 'sockerarter', 'vitlok', 'pakchoi', 'champinjoner', 'cashewnotter'], sure: 4 },
     { id: 'gronsakssoppa', name: 'Grönsakssoppa', words: ['grönsakssoppan'], veg: ['morot', 'palsternacka', 'purjolok', 'gullok', 'kalrot', 'rotselleri', 'vitkal', 'orter'], sure: 4 },
     { id: 'rotsaker', name: 'Rotsaker i ugn', words: ['rotsaker', 'rotfrukter', 'ugnsrostade rotsaker'], veg: ['morot', 'palsternacka', 'rodbeta', 'gullok', 'kalrot', 'sotpotatis', 'rotselleri'], sure: 4 },
@@ -297,7 +299,7 @@
     { id: 'hamburgare', name: 'Hamburgare', words: ['hamburgaren', 'burgare', 'burgaren'], veg: ['isbergssallad', 'tomat', 'rodlok', 'gurka'], sure: 3 },
     { id: 'poke', name: 'Poke bowl', words: ['poke', 'pokebowl', 'poké'], veg: ['edamame', 'avokado', 'gurka', 'morot', 'salladslok', 'rodkal', 'radisa', 'mango', 'sesamfron'], sure: 4 },
     { id: 'grekisk', name: 'Grekisk sallad', veg: ['tomat', 'gurka', 'rodlok', 'oliver', 'gronpaprika'], sure: 4 },
-    { id: 'notblandning', name: 'Nötblandning', words: ['nötblandningen', 'nötmix', 'nötmixen', 'studentmix'], veg: ['cashewnotter', 'mandel', 'hasselnotter', 'jordnotter', 'valnotter', 'paranotter', 'pistagenotter', 'solrosfron', 'pumpafron'], sure: 3 },
+    { id: 'notblandning', name: 'Nötblandning', words: ['nötblandningen', 'nötmix', 'nötmixen', 'studentmix', 'studentblandning', 'studentblandningen'], veg: ['cashewnotter', 'mandel', 'hasselnotter', 'russin', 'jordnotter', 'valnotter', 'paranotter', 'pistagenotter', 'solrosfron', 'pumpafron'], sure: 3 },
     { id: 'froknacke', name: 'Fröknäcke', words: ['fröknäcket', 'fröknäckebröd', 'fröknäckebrödet', 'frökex', 'fröbröd'], veg: ['solrosfron', 'pumpafron', 'sesamfron', 'linfron', 'chiafron'], sure: 4 },
     { id: 'julbord', name: 'Julbord', veg: ['rodkal', 'gronkal', 'brysselkal', 'rodbeta', 'vitkal', 'gullok', 'apple', 'clementin', 'lingon', 'hasselnotter'], sure: 2, month: [12] },
     { id: 'midsommar', name: 'Midsommar', veg: ['radisa', 'gronsallad', 'gurka', 'sparris', 'orter', 'jordgubbar'], sure: 2, month: [6] },

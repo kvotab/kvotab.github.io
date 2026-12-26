@@ -283,6 +283,8 @@ body.gr-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .gr-plank b { --size: calc(.97rem * clamp(1, var(--u), 1.2)); max-width: 100%; padding: 0 5px; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--gr-font); font-size: calc(var(--size) * var(--fit, 1)); font-weight: 700; }
 .gr-plank b.is-two { white-space: normal; overflow-wrap: normal; text-wrap: balance; }
 .gr-plank-sum { font-size: calc(.8rem * clamp(1, var(--u), 1.15)); font-size: min(.8rem * clamp(1, var(--u), 1.15), 25cqi); font-weight: 600; color: #47290f; }
+/* "12 av 15" and "i veckan": beside each other, or the second under the first. */
+.gr-plank-sum span { display: inline-block; white-space: nowrap; }
 /* Snow on the edge, in small heaps. */
 [data-season="winter"] .gr-plank { padding-top: 6px; background: radial-gradient(ellipse 56% 100% at 50% 0, #fff 92%, #c9dbe6 94% 99%, transparent 100%) 0 0 / 15px 6px repeat-x, #d9a067; }
 .gr-bed-tick { position: absolute; right: -4px; top: -19px; display: none; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; background: var(--gr-green-fill); color: #fff; box-shadow: 0 0 0 2px #fffdf5; }
@@ -489,6 +491,7 @@ button.gr-each-row { width: calc(100% + 8px); cursor: pointer; touch-action: man
 .gr-own-week .gr-head { width: 76px; height: 76px; }
 .gr-own-sorts { gap: 7px; }
 .gr-each-goal { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; color: var(--gr-soft); }
+.gr-each-goal.is-week { flex-flow: column; align-items: stretch; max-width: 380px; }
 .gr-goaldots { display: flex; gap: 3px; }
 .gr-goaldots i { box-sizing: border-box; width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--gr-edge); }
 .gr-goaldots i.is-on { background: var(--gr-green-fill); border-color: var(--gr-green-fill); }
@@ -761,11 +764,12 @@ button.gr-given-text { cursor: pointer; touch-action: manipulation; }
 .gr-member-animal { flex: none; width: 54px; height: 54px; padding: 3px; border: 2.5px solid var(--c); border-radius: 50%; background: var(--gr-sunk); cursor: pointer; touch-action: manipulation; }
 .gr-member-animal .gr-head { width: 100%; height: 100%; border-radius: 50%; }
 .gr-member.is-full { flex-wrap: wrap; padding: 10px; border: 1px solid var(--gr-line); border-radius: 18px; background: var(--gr-card); }
-.gr-member.is-full .gr-input { flex: 1 1 140px; width: auto; }
+.gr-member.is-full .gr-input { flex: 1 1 100px; width: auto; }
 .gr-goal { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1 1 100%; order: 3; color: var(--gr-soft); font-size: .97rem; }
 .gr-goal b { min-width: 1.5em; text-align: center; color: var(--gr-text); font-size: 1.15rem; font-variant-numeric: tabular-nums; }
 .gr-step { min-width: 42px; padding: 0; font-size: 1.2rem; }
 .gr-member-drop { padding: 0; width: 44px; }
+.gr-per { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 
 .gr-animals { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 9px; }
 .gr-animal { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 4px; border: 2px solid var(--gr-line); border-radius: 18px; background: var(--gr-card); color: var(--gr-text); font: inherit; font-weight: 600; cursor: pointer; touch-action: manipulation; }
