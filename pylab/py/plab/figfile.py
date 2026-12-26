@@ -178,6 +178,7 @@ def _build(node, parent, ctx, visible=None):
         ctx.made[h] = obj
     labels = {}
     shown = None
+    own = {k.lower() for k in Series.OWN[t][0]} if t in Series.OWN and isinstance(obj, Series) else ()
     for k, v in props:
         low = k.lower()
         if t == 'axes' and low in ('title', 'xlabel', 'ylabel', 'zlabel'):
@@ -193,7 +194,7 @@ def _build(node, parent, ctx, visible=None):
         if low == 'applicationdata':
             _appdata(obj, v)
             continue
-        if low in _SKIP:
+        if low in _SKIP or low in own:
             continue
         if t == 'figure' and low == 'visible':
             shown = v
@@ -210,11 +211,9 @@ def _build(node, parent, ctx, visible=None):
     if t == 'figure':
         _set(obj, 'Visible', visible if visible is not None else (shown if shown is not None else Char.of('on')))
     if t == 'histogram':
-        # a histogram draws its counts and edges as kept, not its data
-        vals = {k.lower(): v for k, v in props}
-        for key, name in (('values', 'values'), ('binedges', 'edges')):
-            if key in vals and _nums(vals[key]):
-                obj.extra[name] = np.asarray(_nums(vals[key]), float).reshape(1, -1)
+        # a histogram's counts and edges are drawn as kept, not worked out from its data
+        from .builtins.graphics import histogram_kept
+        histogram_kept(obj, {k.lower(): v for k, v in props})
     # an axes' title and labels: the children its Title, XLabel ... properties name
     used = set()
     for name, n in labels.items():
@@ -355,8 +354,13 @@ def _kind(o):
 def _saved(o, ctx):
     out = {}
     defaults = type(o).DEFAULTS
+    own = Series.OWN[o.kind][0] if isinstance(o, Series) and o.kind in Series.OWN else ()
+    for k in own:
+        m = _mat(o.getprop(k), ctx, k)
+        if m is not None:
+            out[k] = m
     for k, v in o.props.items():
-        if k in _NEVER or k.startswith('_') or v is None:
+        if k in _NEVER or k.startswith('_') or v is None or k in own:
             continue
         d = defaults.get(k, _MISSING)
         if callable(d) and not isinstance(d, FH):

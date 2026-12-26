@@ -230,7 +230,12 @@ class Firefox:
         for one in ('Library/Application Support', 'Library/Caches', 'Library/Preferences', 'Desktop', 'Documents', 'Downloads', 'Movies', 'Music', 'Pictures'):
             os.makedirs(os.path.join(home, one))
         os.mkdir(self.profile)
-        settings = {**SETTINGS, 'ui.useOverlayScrollbars': 0 if options.bars == 'always' else 1, **({'browser.privatebrowsing.autostart': True} if options.private else {}), **options.set}
+        through = {}
+        if storage in proxies:      # (a site on this computer is asked for through it too, as Chrome is told to with <-loopback>)
+            host, port = proxies[storage].removeprefix('http://').rsplit(':', 1)
+            through = {'network.proxy.type': 1, 'network.proxy.no_proxies_on': '', 'network.proxy.allow_hijacking_localhost': True,
+                       **{f'network.proxy.{kind}': host for kind in ('http', 'ssl')}, **{f'network.proxy.{kind}_port': int(port) for kind in ('http', 'ssl')}}
+        settings = {**SETTINGS, 'ui.useOverlayScrollbars': 0 if options.bars == 'always' else 1, **({'browser.privatebrowsing.autostart': True} if options.private else {}), **through, **options.set}
         with open(os.path.join(self.profile, 'user.js'), 'w', encoding='utf-8') as f:
             f.writelines(f'user_pref({json.dumps(k)}, {json.dumps(v)});\n' for k, v in settings.items())
         # (a home of its own too: nothing is written in the person's, and what it finds there makes no difference)
@@ -427,7 +432,12 @@ class Page:
             self.at = (x, y)
         if p['type'] != 'mouseMoved':
             actions.append({'type': 'pointerDown' if p['type'] == 'mousePressed' else 'pointerUp', 'button': BUTTONS.get(p.get('button'), 0)})
-        act = self.act({'type': 'pointer', 'id': 'mouse', 'parameters': {'pointerType': 'mouse'}, 'actions': actions})
+        if p['type'] != 'mouseMoved' and p.get('clickCount', 1) > 1:       # (one press after another counts as a new one there, however soon)
+            if len(actions) > 1:
+                await self.act({'type': 'pointer', 'id': 'mouse', 'parameters': {'pointerType': 'mouse'}, 'actions': actions[:1]})
+            act = self.again(p)
+        else:
+            act = self.act({'type': 'pointer', 'id': 'mouse', 'parameters': {'pointerType': 'mouse'}, 'actions': actions})
         if p['type'] == 'mouseReleased' and self.dropped:
             self.dropped = False
             await self.unheard(act, 'pointermove', 'mousemove', 'pointerup', 'mouseup', 'click')
@@ -439,6 +449,11 @@ class Page:
             await self.tell('Input.dragIntercepted', {'data': {'items': [], 'own': True, 'dragOperationsMask': 1}})
         if p['type'] == 'mouseReleased':
             await self.hold(0)
+
+    async def again(self, p):
+        """The second press of a double-click, or the letting go of it."""
+        kind, button = 'mousedown' if p['type'] == 'mousePressed' else 'mouseup', BUTTONS.get(p.get('button'), 0)
+        await self.inside(f'content.synthesizeMouseEvent({json.dumps(kind)}, {p["x"]}, {p["y"]}, {{ button: {button}, clickCount: {p["clickCount"]} }}, {{}});')
 
     async def unheard(self, act, *kinds):
         """Something done of which the page hears nothing (the button let go after a drag, a finger taken away)."""
@@ -553,6 +568,12 @@ class Page:
             return {}
         if method == 'Network.setCacheDisabled':
             return {}
+        if method == 'Network.clearBrowserCache':
+            await self.firefox.privileged('Services.cache2.clear(); 1')
+            return {}
+        if method == 'Network.emulateNetworkConditions':        # (with a network or without: no slow one)
+            await self.firefox.privileged(f'Services.io.offline = {json.dumps(bool(p.get("offline")))}; 1')
+            return {}
         if method == 'Input.dispatchMouseEvent':
             await self.mouse(p)
             return {}
@@ -632,13 +653,17 @@ class Page:
 
 ONE = str(uuid.uuid4())     # the storage of pages that have none of their own
 firefoxes = {}              # by storage
+proxies = {}                # the proxy of a storage that has one: 'http://host:port'
 turn = asyncio.Lock()
 pages = {}
 
 
 async def do(page, method, p, tell):
     if method == 'Target.createBrowserContext':
-        return {'browserContextId': str(uuid.uuid4())}
+        who = str(uuid.uuid4())
+        if p.get('proxyServer'):
+            proxies[who] = p['proxyServer']
+        return {'browserContextId': who}
     if method == 'Target.createTarget':
         storage = p.get('browserContextId') or ONE
         if storage not in firefoxes:

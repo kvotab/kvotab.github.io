@@ -176,9 +176,15 @@ async def dead(page, sign, then, text, before=None):
 async def on(page, r, c, clicks=1, modifiers=0, button='left'):
     x, y = await page.ev(f'W.at({r}, {c})')
     await page.mouse('mouseMoved', x, y)
-    for k in range(1, clicks + 1):
-        await page.mouse('mousePressed', x, y, button=button, clicks=k, modifiers=modifiers)
-        await page.mouse('mouseReleased', x, y, button=button, clicks=k, modifiers=modifiers)
+    await page.ev("window.__downs = []; window.__down = window.__down || (addEventListener('pointerdown', (e) => __downs.push(e.timeStamp), true), 1)")
+    for _ in range(5):
+        for k in range(1, clicks + 1):
+            await page.mouse('mousePressed', x, y, button=button, clicks=k, modifiers=modifiers)
+            await page.mouse('mouseReleased', x, y, button=button, clicks=k, modifiers=modifiers)
+        # (two presses half a second apart, on a busy computer, are no double press: once more)
+        if clicks == 1 or await until(page, '__downs.length % 2 ? null : [__downs.at(-1) - __downs.at(-2)]', 2) is None or await page.ev('__downs.at(-1) - __downs.at(-2) < 495'):
+            return
+        await asyncio.sleep(0.6)
 
 
 async def value(page, expr):
@@ -514,17 +520,17 @@ async def sec_files():
         await page.ev("T.open('two.m', 'x = 2;\\n')")
         await page.ev("T.open('one.m', 'x = 1;\\n')")
         await page.ev("PL.app.saveAs(); 1")
-        await page.ev("W.answer('OK', 'two.m')")
+        await page.ev("W.answer('Save', 'two.m')")
         check('files: Save As onto a file that is there asks', await page.ev('W.asked()'), 'Replace the file')
         await page.ev("W.answer('Cancel')")
         check('files: not agreed to, both files are as they were', (await page.ev("W.read('two.m')"), await page.ev("W.read('one.m')"), await page.ev('W.tabs()')), ('x = 2;\n', 'x = 1;\n', ['two.m', 'one.m']))
         await page.ev("PL.app.saveAs(); 1")
-        await page.ev("W.answer('OK', 'two')")
+        await page.ev("W.answer('Save', 'two')")
         await page.ev("W.answer('Replace')")
         await until(page, "W.tabs().length === 1", 5)
         check('files: agreed to, it has the text, and one tab stands for it', (await page.ev("W.read('two.m')"), await page.ev('W.tabs()')), ('x = 1;\n', ['two.m']))
         await page.ev("PL.app.saveAs(); 1")
-        await page.ev("W.answer('OK', 'sub')")
+        await page.ev("W.answer('Save', 'sub')")
         check('files: Save As adds .m, so a folder\'s name does not stand in its way', await until(page, "W.read('sub.m')", 5), 'x = 1;\n')
         # renamed onto a file that is there
         await page.ev("W.read('three.m')")
@@ -1032,7 +1038,7 @@ async def sec_panels():
         await on_row('a.m')
         await on_row('c.txt', SHIFT)
         await key(page, 'Delete')
-        check('panels: several deleted at once: named in the question', (await page.ev('W.asked()'), await page.ev("W.top().querySelector('p').textContent")), ('Delete', 'Delete these 2: a.m, c.txt? This cannot be undone.'))
+        check('panels: several deleted at once: named in the question', (await page.ev('W.asked()'), await page.ev("W.top().querySelector('p').textContent")), ('Delete', 'Delete these 2: a.m, c.txt? What is deleted can be restored for 30 days (Deleted files… in this window’s menu).'))
         await page.ev("W.answer('Delete')")
         check('panels: and gone', await until(page, "PL.app.folder.items.length === 1", 5), True)
         # Details

@@ -1491,7 +1491,8 @@
         show(dir);
       },
     });
-    if (result && save) {
+    // (ask: false when the caller asks by itself about a file that is there)
+    if (result && save && req.ask !== false) {
       const full = `${result.path.replace(/\/$/, '')}/${result.names[0]}`;
       const there = await PL.engine.fs('exists', { path: full }).catch(() => false);
       if (there && !(await U.confirm('Replace file', `${result.names[0]} is already in ${result.path}. Replace it?`, 'Replace'))) return null;

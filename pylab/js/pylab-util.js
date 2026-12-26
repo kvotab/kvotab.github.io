@@ -38,6 +38,7 @@
    bytesOf(b64), base64Of(bytes)   base64 to bytes and back
    hexOf(rgb), rgbOf(hex)          a colour [r g b] (0 to 1) and '#rrggbb'
    PHONE, isPhone()                the window in which the desktop is a phone's
+   byTouch()                       a finger is the pointer: the device has its own keyboard come up for a field
    keepScale()                     the page not enlarged by Safari at a field
    aboveKeys(boxOf)                what is typed at kept above a phone's keyboard,
    watchKeys(lineOf)               at once, and as the keyboard comes up
@@ -46,7 +47,7 @@
    isMac, mod(ev), modName         the platform's command key
    basename, dirname, joinPath     paths
    mstr(s), isName(s)              a text as a char vector, a bare name
-   fmtBytes(n)                     a size in B, KB or MB
+   fmtBytes(n)                     a size in B, KB, MB or GB
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -181,9 +182,15 @@
     bpoff: '<circle cx="12" cy="12" r="6"/>',
     bpcond: '<circle cx="9" cy="13" r="5" fill="currentColor" stroke="none"/><path d="M15.5 5.5a2.2 2.2 0 1 1 3 2.1c-.8.4-1 .9-1 1.6"/><path d="M17.5 12h.01"/>',
     bperr: '<path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z"/><path d="M12 7.5v5.5"/><circle cx="12" cy="16.3" r="1" fill="currentColor" stroke="none"/>',
+    beside: '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M12.5 4v16"/><path d="M5.5 8h4.5M5.5 11.5h3M5.5 15h4"/><path d="M15 9.5h3.5"/><path d="M14.8 17l1.6-3 1.2 1.6 1.4-2.6"/>',
     publish: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 11h6M9 14h2.5"/><path d="M9 18.5l2.2-2.6 1.8 1.6 2-2.5"/>',
+    rename: '<path d="M9 7H4.5A1.5 1.5 0 0 0 3 8.5v7A1.5 1.5 0 0 0 4.5 17H9M15 7h4.5A1.5 1.5 0 0 1 21 8.5v7a1.5 1.5 0 0 1-1.5 1.5H15"/><path d="M12 4v16M9.8 4h4.4M9.8 20h4.4"/><path d="M6 12h2.5" stroke-width="1.4"/>',
     comment: '<path d="M7 8h2M7 12h2M7 16h2"/><path d="M12 8h6M12 12h5M12 16h6"/><path d="M4 4l2 16" />',
     indent: '<path d="M4 6h16M10 10h10M10 14h10M4 18h16"/><path d="M4 9l3 3-3 3"/>',
+    compare: '<path d="M4 4h6v16H4zM14 4h6v16h-6z"/><path d="M6 8h2M6 11.5h2M16 8h2M16 15h2" stroke-width="1.3"/>',
+    openfolder: '<path d="M3 19V6h6l2 2h8v3"/><path d="M3 19l3.2-8H22l-3.2 8z" fill="currentColor" fill-opacity="0.15"/>',
+    computer: '<rect x="4.5" y="5" width="15" height="10.5" rx="1.2"/><path d="M2.5 19h19"/>',
+    storage: '<ellipse cx="12" cy="6" rx="7.5" ry="3"/><path d="M4.5 6v12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6"/><path d="M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3"/>',
     find: '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>',
     goto: '<path d="M4 6h10M4 12h7M4 18h10"/><path d="M15 9l5 3-5 3z" fill="currentColor"/>',
     clear: '<path d="M4 20h16"/><path d="M7 16l9-12 4 3-9 12H7z"/>',
@@ -204,6 +211,9 @@
     redo: '<path d="M16 5l4.5 4.5L16 14"/><path d="M20 9.5h-9.5a5.5 5.5 0 0 0 0 11H15"/>',
     refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
     down: '<path d="M5 9l7 7 7-7"/>',
+    fold: '<path d="M6 15l6-6 6 6"/>',
+    recent: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2.5"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><circle cx="12" cy="7.7" r="0.7" fill="currentColor"/>',
     more: '<circle cx="12" cy="5.5" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="18.5" r="1.4" fill="currentColor"/>',
     close: '<path d="M6 6l12 12M18 6L6 18"/>',
     minimize: '<path d="M5 12h14"/>',
@@ -531,7 +541,7 @@
 
   /* What opens a thing's menu, in words that begin a sentence (by the main pointer: a laptop with a touch screen
      has a mouse as well). */
-  const menuPress = () => (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 'Hold a finger on' : 'Right-click');
+  const menuPress = () => (byTouch() ? 'Hold a finger on' : 'Right-click');
 
   /* ---- dialogs ---------------------------------------------------------------------- */
   /* onOpen(body, submit) once it is shown: submit() answers as the primary button does (a double-click on a
@@ -568,7 +578,7 @@
         giveBack(had);
         resolve(v);
       };
-      const answer = (b) => done(typeof b.value === 'function' ? b.value(bodyEl) : b.value);
+      const answer = (b) => { if (!b.holds || !b.holds(bodyEl)) done(typeof b.value === 'function' ? b.value(bodyEl) : b.value); };
       const primary = buttons.find((b) => b.primary);
       const submit = () => { if (primary) answer(primary); };
       for (const b of buttons) {
@@ -878,6 +888,7 @@
      stacked, the page scrolling (the style sheets ask the same question). */
   const PHONE = 'screen and (max-width: 760px), screen and (max-height: 480px) and (pointer: coarse)';
   const isPhone = () => typeof matchMedia === 'function' && matchMedia(PHONE).matches;
+  const byTouch = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 
   /* Keeps the page at its size when a field is tapped on an iPhone or an iPad. Safari there enlarges the page until the
      field's text is 16 px high, and leaves it so: with the Editor's 13 px a fifth of the page is past the edge from then
@@ -960,11 +971,12 @@
   function fmtBytes(n) {
     if (n < 1024) return `${n} B`;
     if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-    return `${(n / 1024 / 1024).toFixed(1)} MB`;
+    if (n < 1024 ** 3) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+    return `${(n / 1024 ** 3).toFixed(1)} GB`;
   }
 
   PL.util = {
     el, setText, guardUndo, plainSpaces, Emitter, icon, fileIcon, iconBtn, listen, say, downLabel, tabKeys, byKeys, atRow, menuAt, menu, closeMenu, byFinger, takePress, holdPresses, watchHands, menuPress, giveBack, dialog, prompt, confirm, toast, suggest, store, download, zip,
-    bytesOf, base64Of, png, pngRows, canvasTrue, hexOf, rgbOf, PHONE, isPhone, keepScale, aboveKeys, watchKeys, restKeys, commonStart, isMac, mod, modName, basename, dirname, joinPath, mstr, isName, fmtBytes,
+    bytesOf, base64Of, png, pngRows, canvasTrue, hexOf, rgbOf, PHONE, isPhone, byTouch, keepScale, aboveKeys, watchKeys, restKeys, commonStart, isMac, mod, modName, basename, dirname, joinPath, mstr, isName, fmtBytes,
   };
 })(window);

@@ -1,8 +1,19 @@
 /* ==========================================================================
    PYLAB.HTML: HELP
 
-   The Help tab: how the desktop works, its keys, what the language covers
-   here, and every function by category (a click shows its help).
+   The Help tab. Its first page has the guide's subjects (pylab-guide.js)
+   and every function by category; a function's page shows what it does with
+   examples, and a search page what all of Help says of some words. The
+   views are asked for by name:
+
+     null               the first page
+     'topic:KEY'        a subject of the guide ('topic:functions': the first
+                        page, at its list of functions)
+     'find:WORDS'       everything in Help that has these words
+     'linspace'         the function's page
+
+     PL.helpFind        what Search offers of it: summaries(), functions(),
+                        topics()
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -41,7 +52,7 @@
     ['Types', 'class isa isnumeric isfloat isinteger islogical ischar isstring isobject double single int8 uint8 int16 uint16 int32 uint32 int64 uint64 logical cast typecast swapbytes func2str str2func symvar feval functions enumeration import'],
     ['Parallel loops', 'parfor parpool gcp getCurrentTask spmd labindex spmdIndex numlabs spmdSize backgroundPool parfeval parfevalOnAll fetchOutputs fetchNext afterEach afterAll cancel'],
     ['Programs and the workspace', 'disp display fprintf input keyboard error warning lasterr lastwarn MException throw rethrow throwAsCaller addCause getReport assert onCleanup exist clear clearvars who whos eval evalin evalc assignin inputname mfilename nargin nargout narginchk nargoutchk validateattributes isvarname iskeyword genvarname matlab.lang.makeValidName matlab.lang.makeUniqueStrings namelengthmax builtin format clc more echo diary beep sound soundsc profile help version ver computer ispc ismac isunix isdeployed usejava matlabroot userpath getenv setenv web exit quit dbstop dbclear dbstatus dbstack dbcont dbstep dbquit dbup dbdown publish checkcode mlint clipboard lookfor memoize clearCache clearAllMemoizedCaches stats timeit setpref addpref getpref ispref rmpref subsref subsasgn substruct namedargs2cell isMATLABReleaseOlderThan verLessThan'],
-    ['The desktop and the engine', 'commandwindow commandhistory workspace filebrowser openvar matlabRelease maxNumCompThreads memory license'],
+    ['The desktop and the engine', 'commandwindow commandhistory workspace filebrowser openvar visdiff matlabRelease maxNumCompThreads memory license'],
     ['Missing data and outliers', 'missing ismissing fillmissing rmmissing standardizeMissing isoutlier filloutliers smoothdata findgroups splitapply rmoutliers'],
     ['Checking arguments', 'validateattributes validatestring inputParser addRequired addOptional addParameter addParamValue parse narginchk nargoutchk nargchk mustBePositive mustBeNonnegative mustBeNegative mustBeNonpositive mustBeNonzero mustBeInteger mustBeNumeric mustBeNumericOrLogical mustBeFloat mustBeReal mustBeFinite mustBeNonNan mustBeNonempty mustBeNonsparse mustBeGreaterThan mustBeGreaterThanOrEqual mustBeLessThan mustBeLessThanOrEqual mustBeInRange mustBeMember mustBeText mustBeTextScalar mustBeNonzeroLengthText mustBeVector mustBeScalarOrEmpty mustBeA mustBeUnderlyingType mustBeNonmissing mustBeValidVariableName mustBeFile mustBeFolder'],
     ['Geometry', 'delaunay convhull voronoi voronoin tsearchn dsearchn inpolygon polyarea rectint triplot trisurf trimesh delaunayn convhulln'],
@@ -66,7 +77,7 @@
     ['Image geometry and registration', 'affine2d projective2d affinetform2d projtform2d rigidtform2d simtform2d transltform2d transformPointsForward transformPointsInverse invert outputLimits isTranslation isRigid isSimilarity imref2d worldToIntrinsic intrinsicToWorld worldToSubscript sizesMatch imwarp fitgeotrans fitgeotform2d imregcorr'],
     ['Images and colours', 'imread imwrite imfinfo image imagesc imshow im2double im2single im2uint8 im2uint16 rgb2gray im2gray cmap2gray mat2gray rgb2hsv hsv2rgb rgb2lightness ind2rgb ind2gray gray2ind rgb2ind imsplit rgb2lab lab2rgb rgb2xyz xyz2rgb rgb2ycbcr ycbcr2rgb im2int16'],
     ['Files and folders', 'pwd cd dir ls what which type edit open run mkdir rmdir delete copyfile movefile zip unzip gzip gunzip tar untar fullfile fileparts filesep pathsep tempdir tempname isfile isfolder isdir addpath rmpath path genpath rehash fopen fclose fgetl fgets fread fwrite fprintf fscanf feof ferror frewind ftell fseek fileread readlines writelines textscan textread readmatrix jsondecode jsonencode writematrix csvread csvwrite dlmread dlmwrite readcell writecell load save matfile importdata h5create h5write h5read h5readatt h5writeatt h5info h5disp readstruct writestruct xlsread xlswrite xlsfinfo readtimetable detectImportOptions setvartype setvaropts getvaropts readvars xmlread xmlwrite com.mathworks.xml.XMLUtils.createDocument fileattrib recycle'],
-    ['Line and area plots', 'plot plot3 line semilogx semilogy loglog fplot ezplot scatter scatter3 bubblechart bubblechart3 bubblesize bubblelim bar barh histogram hist area fill fill3 patch stairs stem errorbar pie polarplot fpolarplot polarscatter polarbubblechart polaraxes polar quiver quiver3 compass feather rose pareto stem3 comet comet3 bar3 bar3h histogram2 pie3 ribbon animatedline addpoints clearpoints getpoints xline yline xregion yregion swarmchart swarmchart3 plotyy gplot treelayout treeplot etreeplot ezplot3 ezpolar'],
+    ['Line and area plots', 'plot plot3 line semilogx semilogy loglog fplot ezplot scatter scatter3 bubblechart bubblechart3 bubblesize bubblelim bar barh histogram morebins fewerbins hist area fill fill3 patch stairs stem errorbar pie polarplot fpolarplot polarscatter polarbubblechart polaraxes polar quiver quiver3 compass feather rose pareto stem3 comet comet3 bar3 bar3h histogram2 pie3 ribbon animatedline addpoints clearpoints getpoints xline yline xregion yregion swarmchart swarmchart3 plotyy gplot treelayout treeplot etreeplot ezplot3 ezpolar'],
     ['Charts', 'heatmap piechart donutchart stackedplot polarhistogram wordcloud'],
     ['Clustering and dimensions', 'pdist pdist2 squareform knnsearch rangesearch mahal kmeans kmedoids linkage cluster clusterdata cophenet inconsistent optimalleaforder dendrogram dbscan spectralcluster gmdistribution fitgmdist posterior silhouette evalclusters pca pcacov ppca factoran rotatefactors cmdscale mdscale tsne procrustes canoncorr barttest nnmf corrcov createns KDTreeSearcher ExhaustiveSearcher'],
     ['Classification and regression', 'fitctree fitrtree fitcknn fitcdiscr fitcnb fitcsvm fitrsvm fitcecoc fitcensemble fitrensemble TreeBagger fitclinear fitrlinear fitcnet fitrnet fitrgp fitckernel fitrkernel templateTree templateSVM templateKNN templateDiscriminant templateNaiveBayes templateLinear templateKernel templateGP predict loss resubLoss resubPredict crossval kfoldLoss kfoldPredict oobLoss oobPredict compact view cvpartition training test repartition confusionmat confusionchart perfcurve'],
@@ -136,11 +147,13 @@
     return d ? d.pages.find((p) => p.names.includes(name)) || null : null;
   }
 
-  // text with `code` in it: a function's name in backticks links to its help
+  /* Text with `code` in it, where a function's name links to its help, and [words](topic:key), a link to a subject of the guide. */
   function inline(text, known) {
     const out = [];
-    text.split(/(`[^`]*`)/).forEach((part) => {
-      if (part.length > 1 && part[0] === '`' && part.endsWith('`')) {
+    text.split(/(`[^`]*`|\[[^\]]+\]\(topic:\w+\))/).forEach((part) => {
+      const to = /^\[([^\]]+)\]\((topic:\w+)\)$/.exec(part);
+      if (to) out.push(el('a', { href: '#', class: 'pl-helplink', 'data-help': to[2] }, to[1]));
+      else if (part.length > 1 && part[0] === '`' && part.endsWith('`')) {
         const s = part.slice(1, -1);
         const code = el('code', null, s);
         out.push(/^[A-Za-z]\w*$/.test(s) && known.has(s) ? el('a', { href: '#', class: 'pl-helplink', 'data-help': s }, code) : code);
@@ -148,6 +161,9 @@
     });
     return out;
   }
+
+  /* Every name that has a page or stands in a list, for the links in a text. */
+  async function knownNames() { return new Set([...Object.keys((await docNames()).names), ...CATEGORIES.flatMap(([, n]) => n.split(' '))]); }
 
   function codeBlock(code, cls) {
     const pre = el('pre', { class: cls });
@@ -202,14 +218,21 @@
     return summaries;
   }
 
+  /* Words that mean the same to who looks for something. */
+  const SAME = ['average mean', 'picture image photo', 'chart plot graph diagram', 'delete remove', 'spreadsheet excel xlsx', 'random simulate', 'matrix array', 'solve solution', 'slope gradient derivative', 'join merge combine concatenate',
+    'round truncate', 'size dimensions', 'biggest largest maximum', 'smallest lowest minimum', 'smooth filter', 'integrate integral area', 'text string', 'colour color', 'equation equations', 'export save write', 'import load read', 'optimise optimize minimise minimize',
+    'loop iterate', 'regression fit', 'time duration', 'debug debugger breakpoint', 'invert inverse'].map((g) => g.split(' '));
+  const sameAs = (w) => { const g = SAME.find((x) => x.includes(w)); return g ? g.filter((x) => x !== w) : []; };
+
   /* The functions that answer what is typed: the name itself, names that start with it, names that hold it, then
-     names whose summary holds every word of it (at least three letters), each kind in a sensible order. */
+     names whose summary holds every word of it (at least three letters), each kind in a sensible order; last those whose
+     summary says it in other words. */
   function findMatches(query, sums) {
     const q = query.trim().toLowerCase();
     if (!q) return [];
     const words = q.split(/\s+/).filter((w) => w.length >= 3);
     const seen = new Set();
-    const exact = [], start = [], inside = [], about = [];
+    const exact = [], start = [], inside = [], about = [], other = [];
     for (const [, names] of CATEGORIES) {
       for (const n of names.split(' ')) {
         if (seen.has(n)) continue;
@@ -228,13 +251,130 @@
             // the words as whole words ahead of their plurals and the like ('standard deviation' before '... deviations')
             const whole = phrase >= 0 && !/[a-z]/.test(s[phrase + p.length] || '');
             about.push({ n, score: phrase >= 0 ? phrase + (whole ? 0 : 50) : 1000 + at.reduce((t, i) => t + i, 0) });
+          } else {
+            const near = words.map((w, k) => (at[k] >= 0 ? at[k] : Math.min(...sameAs(w).map((x) => s.search(new RegExp(`\\b${x}`))).filter((i) => i >= 0))));
+            if (near.every((i) => Number.isFinite(i))) other.push({ n, score: near.reduce((t, i) => t + i, 0) });
           }
         }
       }
     }
     const byLength = (a, b) => a.length - b.length || a.localeCompare(b);
-    about.sort((a, b) => a.score - b.score || byLength(a.n, b.n));
-    return [...exact, ...start.sort(byLength), ...inside.sort(byLength), ...about.map((a) => a.n)];
+    for (const list of [about, other]) list.sort((a, b) => a.score - b.score || byLength(a.n, b.n));
+    return [...exact, ...start.sort(byLength), ...inside.sort(byLength), ...about.map((a) => a.n), ...other.map((a) => a.n)];
+  }
+
+  /* ---- all of Help searched ---------------------------------------------------------------
+     The guide as it is, and the functions' pages by their text alone (pylab-docs/search.json, from pylab_docs.py:
+     [names, summary, text, code] each), which is fetched the first time that something is looked for. */
+  let pagesText = null;
+  function allPages() {
+    if (!pagesText) pagesText = docJson('search.json').catch(() => { pagesText = null; return []; });
+    return pagesText;
+  }
+
+  // a subject's text in parts: [heading, text] ('' under the subject's own title)
+  function topicTexts(t) {
+    let head = '';
+    const out = [];
+    const plain = (x) => x.replace(/\[([^\]]+)\]\(topic:\w+\)/g, '$1').replace(/`/g, '');
+    for (const b of t.body) {
+      if (typeof b === 'string') out.push([head, plain(b)]);
+      else if (b.h) head = b.h;
+      else if (b.ul) for (const x of b.ul) out.push([head, plain(x)]);
+      else if (b.keys) for (const [k, x] of b.keys) out.push([head, `${k}: ${x}`]);
+      else if (b.ex) out.push([head, [b.ex.title, b.ex.intro, b.ex.after].filter(Boolean).map(plain).join('. ')]);
+    }
+    return out;
+  }
+
+  const wordsOf = (text) => [...new Set(text.toLowerCase().split(/\s+/).filter(Boolean))];
+
+  /* A place of the text where the words are, as nodes with the words marked: about `most` letters round the first. */
+  function excerpt(text, words, most = 190) {
+    const low = text.toLowerCase(), first = Math.min(...words.map((w) => low.indexOf(w)).filter((i) => i >= 0));
+    let a = Math.max(0, (Number.isFinite(first) ? first : 0) - 60);
+    if (text.length <= most + 40) a = 0;
+    else if (a) a = text.indexOf(' ', a) + 1 || a;
+    let b = Math.min(text.length, a + most);
+    if (b < text.length) b = Math.max(text.lastIndexOf(' ', b), a + 40);
+    const cut = text.slice(a, b), lowCut = cut.toLowerCase(), marks = [];
+    for (const w of words) for (let i = lowCut.indexOf(w); i >= 0; i = lowCut.indexOf(w, i + w.length)) marks.push([i, i + w.length]);
+    marks.sort((x, y) => x[0] - y[0] || y[1] - x[1]);
+    const out = [a ? '… ' : ''];
+    let at = 0;
+    for (const [i, j] of marks) { if (i < at) continue; out.push(cut.slice(at, i), el('mark', null, cut.slice(i, j))); at = j; }
+    out.push(cut.slice(at), b < text.length ? ' …' : '');
+    return out;
+  }
+
+  /* What has every one of the words, or another that means the same: { words, topics: [{ t, head, text }], pages: [{ names, summary, text (where it says it, or '') }] }, the best first. */
+  async function findAll(text) {
+    const typed = wordsOf(text), phrase = typed.join(' '), same = typed.map((w) => [w, ...sameAs(w)]), words = same.flat();
+    if (!typed.length) return { words, topics: [], pages: [] };
+    const hasTyped = (s) => { const low = s.toLowerCase(); return typed.every((w) => low.includes(w)); };
+    // (a word in the place of one typed counts where it begins a word of the text)
+    const has = (s) => { const low = s.toLowerCase(); return same.every(([w, ...others]) => low.includes(w) || others.some((x) => new RegExp(`\\b${x}`).test(low))); };
+    const topics = [];
+    for (const t of PL.guide()) {
+      const parts = topicTexts(t), found = parts.filter(([h, x]) => has(`${h} ${x}`));
+      // (a paragraph that says it all before a subject that only has the words here and there)
+      if (found.length) {
+        const by = new Map();
+        for (const [h, x] of found) if (!by.has(h)) by.set(h, x);
+        for (const [h, x] of by) topics.push({ t, head: h, text: x, score: (has(h) ? 40 : 0) + (x.toLowerCase().includes(phrase) ? 20 : 0) + (has(t.title) ? 10 : 0) });
+      } else if (has(`${t.title} ${t.about} ${parts.map((x) => x.join(' ')).join(' ')}`)) topics.push({ t, head: '', text: t.about, score: 0 });
+    }
+    topics.sort((a, b) => b.score - a.score);
+    const pages = [], sums = PL.engine.state === 'ready' ? await helpSummaries() : {};
+    const whole = new RegExp(`(^|[^\\p{L}\\p{N}_])${phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}_])`, 'iu');
+    for (const [names, summary, body, code] of await allPages()) {
+      const all = names.split(', '), low = all.map((n) => n.toLowerCase());
+      let score = 0, where = '', says = summary, first = '';
+      // by a name: the name itself, one that begins so, one that has it in it
+      const by = typed.length > 1 ? -1 : [(n) => n === phrase, (n) => n.startsWith(phrase), (n) => phrase.length > 2 && n.includes(phrase)].findIndex((is) => { const i = low.findIndex(is); if (i >= 0) first = all[i]; return i >= 0; });
+      if (by >= 0) score = [1000, 800, 650][by];
+      else {
+        // by what the page says first of itself, or what is said of one of its functions in a line of its own
+        for (const [n, s] of [['', summary], ...all.map((n) => [n, sums[n] || ''])]) {
+          const at = Math.min(60, ...words.map((w) => s.toLowerCase().indexOf(w)).filter((i) => i >= 0));
+          const k = whole.test(s) ? 600 - at : has(s) ? (hasTyped(s) ? 500 : 480) - at : 0;
+          if (k > score) { score = k; says = s; first = n; }
+        }
+      }
+      if (score < 1000) {
+        const lines = body.split('\n');
+        const line = lines.find((x) => whole.test(x)) || lines.find(has) || (has(`${names} ${summary} ${body}`) ? lines.find((x) => words.some((w) => x.toLowerCase().includes(w))) : '');
+        if (!score && line) score = (whole.test(line) ? 300 : has(line) ? 220 : 120);
+        else if (!score && has(`${names} ${summary} ${body} ${code}`)) { score = 60; where = code.split('\n').find((x) => words.some((w) => x.toLowerCase().includes(w))) || ''; }
+        if (line && score < 500) where = line;
+      }
+      if (score) pages.push({ names: first ? [first, ...all.filter((n) => n !== first)] : all, summary: says, text: where, score: score - Math.min(20, names.length / 6) });
+    }
+    pages.sort((a, b) => b.score - a.score || a.names[0].localeCompare(b.names[0]));
+    return { words, topics, pages };
+  }
+
+  /* The functions whose names are nearly what is typed (a letter wrong, left out, too many, or two that changed places). */
+  function nearNames(text) {
+    const q = text.trim().toLowerCase();
+    if (!/^[a-z]\w{2,}$/.test(q)) return [];
+    const most = q.length > 5 ? 2 : 1, out = [];
+    for (const n of new Set(CATEGORIES.flatMap(([, names]) => names.split(' ')))) {
+      const s = n.toLowerCase();
+      if (Math.abs(s.length - q.length) > most) continue;
+      let two = [], one = Array.from({ length: s.length + 1 }, (_, i) => i);
+      for (let i = 1; i <= q.length; i++) {
+        const row = [i];
+        for (let j = 1; j <= s.length; j++) {
+          row[j] = Math.min(one[j] + 1, row[j - 1] + 1, one[j - 1] + (q[i - 1] === s[j - 1] ? 0 : 1));
+          if (i > 1 && j > 1 && q[i - 1] === s[j - 2] && q[i - 2] === s[j - 1]) row[j] = Math.min(row[j], two[j - 2] + 1);
+        }
+        two = one;
+        one = row;
+      }
+      if (one[s.length] <= most) out.push([one[s.length], n]);
+    }
+    return out.sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1])).slice(0, 6).map(([, n]) => n);
   }
 
   class HelpView {
@@ -260,7 +400,7 @@
        under it, as Tab lists names in the Command Window; Tab completes a name as far as the names agree, Up and
        Down choose, Enter (or a click) opens one, Escape closes the list and then empties the field. */
     makeFind() {
-      const input = el('input', { type: 'search', placeholder: 'Find a function', 'aria-label': 'Find a function',
+      const input = el('input', { type: 'search', placeholder: 'Find in Help', 'aria-label': 'Find a function, or words in all of Help',
         spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', role: 'combobox', 'aria-expanded': 'false' });
       this.findInput = input;
       this.findBox = el('label', { class: 'pl-helpfind' }, U.icon('find'), input);
@@ -274,9 +414,8 @@
           if (!this.list) this.suggest(); else this.list.move(ev.key === 'ArrowDown' ? 1 : -1);
         } else if (ev.key === 'Enter') {
           ev.preventDefault();
-          const it = this.list && this.list.chosen();
-          const name = it || input.value.trim();
-          if (name) this.openFound(name);
+          const it = this.list && this.list.chosen(), text = input.value.trim();
+          if (it || text) this.openFound(it || `find:${text}`);
         } else if (ev.key === 'Tab' && !ev.shiftKey && input.value.trim()) {
           ev.preventDefault();
           this.completeName();
@@ -303,12 +442,14 @@
       await this.suggest();
     }
 
-    openList(items, sums) {
+    openList(names, sums) {
       this.closeList();
-      if (!items.length) return;
+      const text = this.findInput.value.trim();
+      if (!text) return;
+      const items = [...names.slice(0, 200), `find:${text}`];
       const sum = (n) => (sums && sums[n]) || '';
-      this.list = U.suggest(items.slice(0, 200), (n) => el('div', { title: sum(n) }, el('span', { class: 'n' }, n), el('span', { class: 's' }, sum(n))),
-        (n) => this.openFound(n), { cls: 'is-help', field: this.findInput, says: (n) => (sum(n) ? `${n}: ${sum(n)}` : n) });
+      const row = (n) => (n.startsWith('find:') ? el('div', { class: 'is-more' }, `“${text}” in all of Help`) : el('div', { title: sum(n) }, el('span', { class: 'n' }, n), el('span', { class: 's' }, sum(n))));
+      this.list = U.suggest(items, row, (n) => this.openFound(n), { cls: 'is-help', field: this.findInput, says: (n) => (n.startsWith('find:') ? `“${text}” in all of Help` : sum(n) ? `${n}: ${sum(n)}` : n) });
       const box = this.list.box;
       const r = this.findBox.getBoundingClientRect();
       box.style.left = `${Math.max(4, Math.min(r.left, window.innerWidth - 470))}px`;
@@ -341,11 +482,18 @@
       if (h) { h.tabIndex = -1; h.focus({ preventScroll: true, focusVisible: false }); }
     }
 
-    /* The list of all functions, or a function's help, as a new view: the view shown keeps how far it was
-       scrolled, and the views ahead of it (Forward) are dropped. The same view again is only shown again. */
+    /* The first page, a subject of the guide, what is found of some words, or a function's help, as a new view: the view
+       shown keeps how far it was scrolled, and the views ahead of it (Forward) are dropped. The same view again is only
+       shown again. */
     home() { return this.go(null); }
 
-    show(name) { return this.go(name); }
+    async show(name) {
+      if (name !== 'topic:functions') return this.go(name);
+      await this.go(null);
+      const h = this.hist[this.pos].name === null && this.el.querySelector('#pl-help-functions');
+      if (h) this.el.scrollTop += h.getBoundingClientRect().top - this.nav.getBoundingClientRect().bottom - 8;
+      return null;
+    }
 
     go(name) {
       const cur = this.hist[this.pos];
@@ -372,8 +520,9 @@
     render(entry) { this.shown = this._render(entry); return this.shown; }
 
     async _render(entry) {
-      const seq = ++this.seq, home = entry.name == null;
-      const parts = home ? await this.homeParts() : await this.pageParts(entry.name);
+      const seq = ++this.seq, home = entry.name == null, [, kind, what] = /^(topic|find):(.*)$/s.exec(entry.name || '') || [];
+      const topic = kind === 'topic' ? PL.guide().find((t) => t.key === what) : null;
+      const parts = home ? await this.homeParts() : topic ? await this.topicParts(topic) : kind === 'find' ? await this.findParts(what) : await this.pageParts(entry.name);
       if (seq !== this.seq) return;          // another view was asked for meanwhile
       this.closeList();
       // The row over the page stays, and the keyboard with a button of it that was pressed. From the search, from a link (which
@@ -383,7 +532,7 @@
       this.keys = '';
       while (nav.nextSibling) nav.nextSibling.remove();
       this.el.append(...parts);
-      U.say(home ? 'Help: all functions' : `Help: ${entry.name}`);
+      U.say(home ? 'Help: all functions' : topic ? `Help: ${topic.title}` : kind ? this.found : `Help: ${entry.name}`);
       const h = this.el.querySelector('h2');
       if (go && h) { h.tabIndex = -1; h.focus({ preventScroll: true, focusVisible: false }); }
       // where it was left; again once its figures have been drawn to their heights
@@ -409,8 +558,8 @@
       return this.nav;
     }
 
+    /* The first page: the guide's subjects, and the functions by category. */
     async homeParts() {
-      const k = U.modName;
       const lists = CATEGORIES.map(([title, names]) => {
         const list = el('div', { class: 'pl-fnlist' });
         for (const n of names.split(' ')) {
@@ -426,67 +575,80 @@
       if (idx) for (const list of lists) for (const a of list[1].querySelectorAll('a[data-fn]')) if (idx.names[a.dataset.fn]) a.classList.add('has-doc');
       return [
         el('h2', null, 'PyLAB'),
-        el('p', null, 'A desktop for programs in the MATLAB language. What you type in the Command Window and the files you run from the Editor are compiled to Python and run on NumPy and SciPy, in this browser tab (Pyodide). Nothing is sent to a server; your files are kept in this browser.'),
-        el('h3', null, 'Getting started'),
-        el('ul', null,
-          el('li', null, 'Type a command at ', el('code', null, '>>'), ' and press Enter. End it with ', el('code', null, ';'), ' to run it without showing the result.'),
-          el('li', null, 'An unfinished block (', el('code', null, 'for'), ', ', el('code', null, 'if'), ', ', el('code', null, 'function'), '…) or bracket takes another line; Shift+Enter starts a new line yourself.'),
-          el('li', null, 'Up and Down recall earlier commands (those starting with what you typed); Tab completes names; Ctrl+C stops a running program. While you type a call, the ways to call the function stand over it, the input you are at in bold; Escape sends them away. What you select in the output runs with F9.'),
-          el('li', null, 'Import Data (HOME tab) brings in a MAT-file, a spreadsheet or a text file. A spreadsheet or a text file is shown first as it would be read, with the command that reads it; what the file cannot say itself, such as its decimal sign, is chosen there.'),
-          el('li', null, 'Drop files from your computer anywhere on the desktop: they are copied into the current folder, programs and text open in the Editor and MAT-files load into the workspace. Dropped on the Current Folder they are only copied (on a folder in it, into that folder). A folder dropped is copied with its files.')),
-        el('h3', null, 'Writing programs'),
-        el('ul', null,
-          el('li', null, 'New Script opens the Editor. Save with ', el('code', null, `${k}S`), ', run with F5, run the section under the cursor with ', el('code', null, `${k}Enter`), ' and the selection with F9.'),
-          el('li', null, 'In the Editor, Tab after the start of a name completes it: with the names in the file itself, the variables in the workspace, your files and the functions; a struct’s fields after its dot. Several that fit are listed at the cursor (Up, Down and Enter choose; typing on narrows the list). The bracket at the cursor and its partner are marked, and so are the word that opens a block and its ', el('code', null, 'end'), '. F1 opens Help on the name at the cursor, in the Command Window too. Brackets and quotes come in pairs.'),
-          el('li', null, 'The Editor marks what the code checker finds while you write: a mistake in red; in amber what might be one, such as a name that nothing sets, a value never used, or code that is never reached. Rest the mouse on it, or press F8, to read why; where the checker knows what would put it right there is a button for it, and Alt+Enter does the same. The strip at the right edge has a mark for each.'),
-          el('li', null, 'Go To in the EDITOR tab lists the file’s sections and functions. ', el('code', null, `${k}D`), ' (or a click with that key held) goes to where the name at the cursor is defined, in this file or another, and Go To has the way back. Find Files (', el('code', null, U.isMac ? '⇧⌘F' : 'Ctrl+Shift+F'), ') looks for a text in all the programs of the current folder.'),
-          el('li', null, 'Find (', el('code', null, `${k}F`), ') looks for what you type as you type it and marks every match; Aa makes letter case count, ab takes whole words only.'),
-          el('li', null, 'What you type in the Editor and do not save is kept in this browser: after a reload, or a tab closed by mistake, the file opens with it, still marked as not saved. The browser asks before you leave only about text it could not keep.')),
-        el('h3', null, 'Running and debugging'),
-        el('ul', null,
-          el('li', null, 'Click in the Editor’s margin (or press F12) for a breakpoint. When a run stops there, the prompt reads ', el('code', null, 'K>>'), ': look at and change the variables, then Step (F10), Step In (F11), Step Out (Shift+F11) or Continue (F5). The mouse on a name in the Editor shows what it is worth. Workspace of, in the EDITOR tab, goes to the function that called this one and its variables. With Stop on Errors a program stops where an error is.'),
-          el('li', null, 'Run and Time runs the file and shows where its time goes: its functions, and the lines of each. Publish runs a script section by section and writes it as a page to read, with its text, code, output and figures, which you can print, save as a PDF or download as one file.'),
-          el('li', null, 'View Python in the EDITOR tab shows the Python a file compiles to.')),
-        el('h3', null, 'Variables'),
-        el('ul', null,
-          el('li', null, 'Double-click a variable in the Workspace to see it as a table, of any size. Type in a cell to change it (past the last row or column the variable grows), select cells with the mouse or with Shift and the arrows, and copy them to a spreadsheet or paste from one, with either decimal sign. The bar over the cells puts rows and columns in and out, sorts, draws the selected cells and makes them a variable of their own; ', el('code', null, `${k}Z`), ' takes a change back.'),
-          el('li', null, 'Select variables and pick a chart in the PLOTS tab. A right-click in the Workspace chooses its columns: Min, Max, Mean and others too.'),
-          el('li', null, 'The variables are kept in this browser: they are back when the page is loaded again. After a restart of Python, and at your next visit, the Command Window offers those from before. Preferences (HOME tab) turns this off, and with it what is kept goes.')),
-        el('h3', null, 'Files and windows'),
-        el('ul', null,
-          el('li', null, 'The Current Folder lists your files; right-click a file to download it, or a folder to download it with all that is in it as one ZIP file (the menu of the Current Folder itself does that for the folder shown). Your files are in this browser only, so a ZIP file on your computer is their backup: dropped here again, right-click it and choose Unpack here. Several files are chosen with Shift or ' + (U.isMac ? '⌘' : 'Ctrl') + ' and a click; drag them onto a folder to move them there.'),
-          el('li', null, 'Every window is a tab: drag a tab by its title onto another strip of tabs to stack it there, or onto the edge of a window to split that side off. The bars between the windows resize them. Layout (HOME tab) shows and hides the windows and brings back the default layout.'),
-          el('li', null, 'On a touch screen, a finger held still brings up the menu that a right-click does, and two fingers on a figure zoom it. On a phone the windows stand one under another; with the phone on its side, a tap on HOME, PLOTS or EDITOR brings the toolstrip down over them.')),
-        el('h3', null, 'Figures'),
-        el('ul', null,
-          el('li', null, 'Figures open in windows of their own; the dock button in a figure\u2019s title bar puts it in the desktop as a tab (and back), and Layout can dock every new figure. In a figure, drag to pan (or to turn a 3-D view), scroll to zoom, double-click to go back; the toolbar has zoom by box and data tips, and the button beside the title saves the figure as a picture (PNG, JPEG) or as a drawing whose lines and text stay sharp at any size (SVG, PDF, EPS).'),
-          el('li', null, 'To change a figure without commands, press the arrow at the left of its toolbar: the property editor opens beside it. Click a part of the figure (a line, the axes, the title, a label, the legend, the colorbar, an annotation, a control), or pick it in the editor\u2019s list of the figure\u2019s objects, and change its properties in the fields: colours, line styles, markers, limits, scales, grids, fonts, text and the rest. A change applies when you press Enter or leave the field. Properties a program can set but the page does not draw are listed last, under Kept, not drawn. inspect(h) and plotedit do the same from a program.'),
-          el('li', null, 'Programs can make windows of their own, with controls, menus, toolbars, context menus and dialogs (uicontrol, uimenu, msgbox and the rest under User interfaces); their callbacks run when someone uses them. ',
-            el('code', null, 'examples/wavelab.m'), ' is one.')),
-        el('h3', null, 'Keys'),
-        keysTable(k),
-        el('h3', null, 'With the keyboard alone, and with a screen reader'),
-        el('ul', null,
-          el('li', null, 'F6 goes from window to window, and Shift+F6 back: the toolstrip, each group of tabs, and the figures; first to what has just opened, such as a figure or a page of Help. ', el('code', null, `${k}0`), ' goes to the Command Window from anywhere, and ', el('code', null, `${k}Shift+0`), ' to the Editor. In a row of tabs Left and Right go through the tabs, and Delete closes one.'),
-          el('li', null, 'In the Workspace, the Current Folder and the Command History, Up, Down, Home and End choose, and Enter opens or runs. The context menu key, or Shift+F10, has the rest', U.isMac ? ' (on a Mac Control+Return, or VoiceOver’s own menu command)' : '', '. ', el('code', null, U.isMac ? '⌥↑' : 'Alt+Up'), ' goes out of a folder.'),
-          el('li', null, 'In the Editor Tab indents: press Escape first, and Tab goes on in the page. The same goes for a line begun in the Command Window, where Tab completes a name.'),
-          el('li', null, 'When a command has ended, a screen reader is told what it wrote, what it drew, and that the prompt is back. A figure is told in words: its axes, and of each line where it begins and ends, its lowest and its highest; F6 goes to its window, where all of it is read, and Shift+Tab from there to its tools and menus. In the Editor the message, the breakpoint or the pause at a line is said as the cursor comes to it.')),
-        el('h3', null, 'The language here'),
-        el('ul', null,
-          el('li', null, 'Scripts, functions with local and nested functions, anonymous functions and handles, cell arrays, structs and struct arrays, string arrays, integer and single types, logical indexing, ', el('code', null, 'end'), ' in indices, implicit expansion, comma-separated lists, varargin and varargout, global and persistent variables, try/catch with error identifiers, arguments blocks (sizes, classes, validators and name-value arguments), classes of your own (classdef files: handle and value classes, events, enumerations), packages (+folders) and import, ', el('code', null, 'containers.Map'), ' and ', el('code', null, 'dictionary'), '.'),
-          el('li', null, 'Not here: Simulink, live scripts (.mlx), Java, MEX files, and the toolboxes beyond the functions listed below.'),
-          el('li', null, 'Numbers are IEEE doubles, as NumPy and SciPy compute them; random numbers come from a Mersenne Twister, and rand with the default seed gives the usual first numbers.'),
-          el('li', null, 'Signal processing: filter design (Butterworth, Chebyshev, elliptic, window and least-squares FIR, designfilt), zero-phase and other filtering, frequency responses, windows, correlation, resampling, peaks and envelopes, and spectra (periodogram, Welch, spectrogram, coherence), computed with SciPy.'),
-          el('li', null, 'Regression and curve fitting: linear, robust, generalized linear and nonlinear models (fitlm, fitglm, fitnlm and regress, glmfit, nlinfit), curve fits of library models, expressions, interpolants and smoothing splines (fit), and smoothing, local extrema, abrupt changes and trends of data, computed with NumPy and SciPy.'),
-          el('li', null, 'Images: resizing, rotating and filtering, edges, contrast and thresholds, morphology and connected components. Files: HDF5 (h5read and the rest, through h5py), structs in XML and JSON, spreadsheets, and AVI videos written and read (VideoWriter, VideoReader).'),
-          el('li', null, 'The profiler (profile on, profile viewer), the diary, breakpoints from commands (dbstop, also if error), dbstack, the code checker (checkcode) and publish.'),
-          el('li', null, 'Statistics: probability distributions (their functions, fits and distribution objects), descriptive statistics, hypothesis tests and statistical plots, computed with SciPy. The lists below have them all.'),
-          el('li', null, 'MAT-files of versions 4 to 7 load and save; version 7.3 files load.')),
-        el('h3', null, 'Functions'),
+        el('p', { class: 'pl-doc-p' }, 'A desktop for programs in the MATLAB language. What you type in the Command Window and the files you run from the Editor are compiled to Python and run on NumPy and SciPy, in this browser tab (Pyodide). Nothing is sent to a server; your files are kept in this browser.'),
+        el('ul', { class: 'pl-topics', 'aria-label': 'The guide, by subject' }, ...PL.guide().map((t) => el('li', null, el('a', { href: '#', 'data-help': `topic:${t.key}` }, el('strong', null, t.title), el('span', null, t.about))))),
+        el('h3', { id: 'pl-help-functions' }, 'Functions'),
         el('p', { class: 'pl-doc-legend' }, 'Names in bold have a page of their own, with examples and what they give; the others show their summary, forms and how PyLAB computes them.'),
         ...lists.flat(),
         el('p', { class: 'pl-notice' }, 'MATLAB is a registered trademark of The MathWorks, Inc. PyLAB is not made by The MathWorks and is not affiliated with or endorsed by it; it runs programs written in the same language.'),
       ];
+    }
+
+    /* A subject of the guide, with the ones before and after it at its foot. */
+    async topicParts(t) {
+      const known = await knownNames(), all = PL.guide(), at = all.findIndex((x) => x.key === t.key);
+      const parts = [el('h2', null, t.title), el('p', { class: 'pl-doc-summary' }, t.about, '.')];
+      for (const b of t.body) {
+        if (typeof b === 'string') parts.push(el('p', { class: 'pl-doc-p' }, ...inline(b, known)));
+        else if (b.h) parts.push(el('h3', null, b.h));
+        else if (b.ul) parts.push(el('ul', { class: 'pl-doc-list' }, ...b.ul.map((x) => el('li', null, ...inline(x, known)))));
+        else if (b.keys) parts.push(keysTable(b.keys));
+        else if (b.ex) parts.push(this.example(b.ex, known));
+      }
+      const link = (x, way) => (x ? el('a', { href: '#', class: `pl-helplink is-${way}`, 'data-help': `topic:${x.key}`, 'aria-label': `${way === 'before' ? 'Before this' : 'Next'}: ${x.title}` }, U.icon(way === 'before' ? 'back' : 'fwd'), x.title) : el('span'));
+      parts.push(el('nav', { class: 'pl-topicnav', 'aria-label': 'The guide' }, link(all[at - 1], 'before'), link(all[at + 1], 'after')));
+      return parts;
+    }
+
+    /* What Help says of some words: subjects of the guide, then functions. */
+    async findParts(text) {
+      const { words, topics, pages } = await findAll(text);
+      const count = (n, one, more) => `${n} ${n === 1 ? one : more}`;
+      this.found = topics.length || pages.length ? `Help: ${[pages.length && count(pages.length, 'function', 'functions'), topics.length && count(topics.length, 'place in the guide', 'places in the guide')].filter(Boolean).join(' and ')} with “${text}”` : `Help: nothing with “${text}”`;
+      const parts = [el('h2', null, `“${text}” in Help`)];
+      const files = el('button', { class: 'pl-btn', type: 'button' }, 'Look in your files instead');
+      files.addEventListener('click', () => this.app.findFiles(text));
+      if (!topics.length && !pages.length) {
+        const near = nearNames(text);
+        parts.push(el('p', { class: 'pl-doc-p' }, words.length > 1 ? 'No page has all of these words. Fewer words, or the start of one, find more.' : 'No page has this word. The start of it, or another word for the same thing, may find it.'));
+        if (near.length) parts.push(el('p', { class: 'pl-doc-p' }, 'Names that are nearly the same: ', ...near.flatMap((n, i) => [i ? ', ' : '', el('a', { href: '#', class: 'pl-helplink', 'data-help': n, translate: 'no' }, el('code', null, n))]), '.'));
+        parts.push(files);
+        return parts;
+      }
+      if (topics.length) {
+        parts.push(el('h3', null, 'In the guide'), el('ul', { class: 'pl-found' }, ...topics.slice(0, 12).map(({ t, head, text: x }) => {
+          const a = el('a', { href: '#', class: 'pl-helplink' }, head ? `${t.title}: ${head}` : t.title);
+          a.addEventListener('click', async (ev) => { ev.preventDefault(); await this.show(`topic:${t.key}`); this.toHead(head, x); });
+          return el('li', null, a, el('p', null, ...excerpt(x, words)));
+        })));
+      }
+      if (pages.length) {
+        const list = el('ul', { class: 'pl-found' }), more = el('button', { class: 'pl-btn', type: 'button' });
+        let shown = 0;
+        const show = (n) => {
+          for (const p of pages.slice(shown, shown + n)) {
+            list.append(el('li', null, el('a', { href: '#', class: 'pl-helplink', 'data-help': p.names[0], translate: 'no' }, el('code', null, p.names.slice(0, 5).join(', ') + (p.names.length > 5 ? ', …' : ''))), ' ', el('span', { class: 's' }, ...excerpt(p.summary.replace(/`/g, ''), words, 400)),
+              p.text ? el('p', null, ...excerpt(p.text.replace(/`/g, ''), words)) : null));
+          }
+          shown = Math.min(pages.length, shown + n);
+          more.hidden = shown >= pages.length;
+          U.setText(more, `Show more (${shown} of ${pages.length})`);
+        };
+        more.addEventListener('click', () => { const at = list.children.length; show(60); const a = list.children[at] && list.children[at].querySelector('a'); if (a && U.byKeys()) a.focus(); });
+        show(30);
+        parts.push(el('h3', null, 'Functions'), list, more);
+      }
+      parts.push(files);
+      return parts;
+    }
+
+    /* The paragraph under a heading that has this text comes into view, and shows for a moment that it is the one. */
+    toHead(head, text) {
+      const start = text.slice(0, 40), at = [...this.el.querySelectorAll('p, li, tr, .pl-doc-ex, h3')].find((x) => (head && x.tagName === 'H3' ? false : x.textContent.replace(/\s+/g, ' ').startsWith(start.replace(/: .*$/, '')))) || [...this.el.querySelectorAll('h3')].find((h) => h.textContent === head);
+      if (!at) return;
+      at.scrollIntoView({ block: 'center' });
+      at.classList.add('is-found');
+      setTimeout(() => at.classList.remove('is-found'), 1800);
     }
 
     async pageParts(name) {
@@ -544,7 +706,7 @@
     /* A function's page: what it does, its forms, inputs and outputs, and
        examples with what they print and draw (Run, Open in Editor, Copy). */
     async docParts(name, page) {
-      const known = new Set([...Object.keys((await docNames()).names), ...CATEGORIES.flatMap(([, n]) => n.split(' '))]);
+      const known = await knownNames();
       const parts = [el('h2', { translate: 'no' }, page.names.join(', ')), el('p', { class: 'pl-doc-summary' }, ...inline(page.summary, known))];
       for (const b of page.body) parts.push(el('p', { class: 'pl-doc-p' }, ...inline(b, known)));
       if (page.syntax.length) {
@@ -586,18 +748,7 @@
     }
   }
 
-  function keysTable(k) {
-    const rows = [
-      ['Enter', 'run the command (or go on to another line in an open block)'], ['Shift+Enter', 'a new line in the Command Window'],
-      ['Up / Down', 'earlier commands'], ['Tab', 'complete a name (in the Editor: after the start of a name; Ctrl+Space anywhere)'], ['F1', 'Help on the name at the cursor, or on the function whose inputs are being typed'],
-      ['Ctrl+C', 'stop the running program'], ['Escape', 'clear the command line'], ['Ctrl+Shift+Space', 'how the function at the cursor is called'],
-      ['F5', 'run the file (Continue when stopped)'], [`${k}Enter`, 'run the section'], ['F9', 'run the selection (in the Command Window’s output too)'], [`${k}S`, 'save'], [`${k}P`, 'print the window in use'],
-      ['F12', 'breakpoint on or off'], ['F10 / F11 / Shift+F11', 'step, step in, step out'], [`${k}/`, 'comment lines out or in'],
-      [`${k}I`, 'indent the selection by its blocks'], [`${k}F`, 'find and replace'], ['F3 / Shift+F3', 'the next match of what is looked for, the one before'], [`${k}G`, 'go to a line'],
-      [`${k}D`, 'go to where the name at the cursor is defined'], ['F8 / Shift+F8', 'the next message of the code checker, the one before'], ['Alt+Enter', 'put right what the message at the cursor is about'],
-      [U.isMac ? '⇧⌘F' : 'Ctrl+Shift+F', 'find a text in the files of the folder'], ['F2', 'in the Variables view: change the cell; in the Current Folder: rename'],
-      [`${k}0`, 'the Command Window'], [`${k}Shift+0`, 'the Editor'], ['F6 / Shift+F6', 'the next window, the one before'], ['Escape, then Tab', 'out of the Editor'],
-    ];
+  function keysTable(rows) {
     const t = el('table', { class: 'pl-table', 'aria-label': 'Keys', style: { maxWidth: '640px' } });
     const b = el('tbody');
     for (const [a, d] of rows) b.append(el('tr', null, el('td', { role: 'rowheader', class: 'pl-mono', style: { width: '38%' } }, a), el('td', { style: { whiteSpace: 'normal' } }, d)));
@@ -607,4 +758,12 @@
 
   PL.HelpView = HelpView;
   PL.helpDocs = { names: docNames, page: docPage };
+  PL.helpFind = {
+    summaries: helpSummaries,
+    functions: findMatches,
+    // the guide's subjects, by their titles and what is under them
+    topics: () => PL.guide().map((t) => ({ key: `topic:${t.key}`, title: t.title, about: t.about, words: t.body.filter((b) => b.h).map((b) => b.h).join(' · ') })),
+    all: findAll,
+    near: nearNames,
+  };
 })(window);

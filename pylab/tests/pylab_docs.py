@@ -4,6 +4,7 @@ run in PyLAB, and the pages written as JSON for the Help panel.
     python3 pylab_docs.py              build every page (pylab/data/pylab-docs)
     python3 pylab_docs.py plots text   build those
     python3 pylab_docs.py --check      say which pages differ from what a build gives, beyond rounding
+    python3 pylab_docs.py --index      only what is made of the stored pages: index.json and search.json
 
 A source file (pylab/data/pylab-docs/src/NAME.txt) holds the pages of a
 group of functions, each starting with a line `@ name` (or `@ a, b, c` for
@@ -313,6 +314,17 @@ def index(built):
     return {'names': dict(sorted(names.items())), 'shared': json.loads(json.dumps(shared_arrays()))}
 
 
+def search(built):
+    """The pages' text alone, for the search in all of Help: [names, summary, text, the examples' code] of each."""
+    out = []
+    for doc in built.values():
+        for p in doc['pages']:
+            text = [*p['body'], *(t for _, t in p['syntax']), *(f'{a}: {b}' for a, b in p['inputs'] + p['outputs']),
+                    *(ex[k] for ex in p['examples'] for k in ('title', 'intro', 'after')), *p['notes']]
+            out.append([', '.join(p['names']), p['summary'], '\n'.join(t for t in text if t), '\n'.join(ex['code'] for ex in p['examples'])])
+    return out
+
+
 # ---- a build against the stored pages --------------------------------------------------------------------------------
 #
 # Rounding differs from one machine to another (another LAPACK or BLAS, another order of a sum), so a stored page is
@@ -495,7 +507,7 @@ def _built(slug):
 
 def main(argv):
     check = '--check' in argv
-    want = [a for a in argv if not a.startswith('--')] or sources()
+    want = [] if '--index' in argv else [a for a in argv if not a.startswith('--')] or sources()
     built = {}
     bad = []
     for slug in sources():
@@ -512,15 +524,17 @@ def main(argv):
         else:
             built[slug] = _built(slug) or build(slug)
     idx = index(built)
-    path = os.path.join(DOCS, 'index.json')
+    made = {'index': dumps(idx), 'search': dumps(search(built))}
     if check:
-        old = open(path, encoding='utf-8').read() if os.path.exists(path) else ''
-        if dumps(idx) != old:
-            bad.append('index')
+        for name, text in made.items():
+            path = os.path.join(DOCS, name + '.json')
+            if not os.path.exists(path) or open(path, encoding='utf-8').read() != text:
+                bad.append(name)
         print('differ beyond rounding: ' + ', '.join(bad) if bad else 'every page is as a build makes it, within rounding')
         return 1 if bad else 0
-    with open(path, 'w', encoding='utf-8') as fh:
-        fh.write(dumps(idx))
+    for name, text in made.items():
+        with open(os.path.join(DOCS, name + '.json'), 'w', encoding='utf-8') as fh:
+            fh.write(text)
     print(f"index: {len(idx['names'])} names")
     return 0
 

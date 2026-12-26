@@ -243,6 +243,7 @@ engines = []           # the last one has the new storages, another that is left
 turn = asyncio.Lock()
 pages = {}
 storages = set()       # the UUIDs of those that last, to be taken away at the end
+proxies = {}           # the proxy of a storage that has one: 'host:port'
 held = {}              # requests that wait for a test's answer
 options = None
 
@@ -408,6 +409,9 @@ class Page:
         if method == 'Page.reload':
             await self.ask('RELOAD')
             return {}
+        if method == 'Network.clearBrowserCache':
+            await self.ask('STALE')
+            return {}
         if method == 'Page.addScriptToEvaluateOnNewDocument':
             name = str(next(self.names))
             self.scripts[name] = p['source']
@@ -481,14 +485,17 @@ count = itertools.count()
 
 async def do(page, method, p, tell):
     if method == 'Target.createBrowserContext':
-        return {'browserContextId': str(uuid.uuid4())}
+        who = str(uuid.uuid4())
+        if p.get('proxyServer'):
+            proxies[who] = p['proxyServer'].removeprefix('http://')
+        return {'browserContextId': who}
     if method == 'Target.createTarget':
         context = p.get('browserContextId') or ONE
         async with turn:
             engine = await home(context)
             if not options.private:
                 storages.add(context)
-            number = await engine.ask('NEW', context, *(['private'] if options.private else []))
+            number = await engine.ask('NEW', context, *([f'through={proxies[context]}'] if context in proxies else []), *(['private'] if options.private else []))
             name = f'page-{next(count)}'
             pages[name] = Page(name, engine, number, context)
         await pages[name].before()

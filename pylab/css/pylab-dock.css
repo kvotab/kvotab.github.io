@@ -113,7 +113,7 @@
   .pl, .pl * { transition: none !important; animation: none !important; }
   body:has(.pl) > :not(.content), .pl-tabs, .pl-strip, .pl-address, .pl-status, .pl-fly, .pl-dk-sash, .pl-dk-more, .pl-dk-all, .pl-edtab .x,
   .pl-dk-tabs .pl-edtab:not(.is-active), .pl-dk-group:not(.is-focused), .pl-viewbar, .pl-varbar > :not(.what, .pages), .pl-varbar b, .pl-varline, .pl-varnote, .pl-g-ta, .pl-hist-find, .pl-cmd-in, .pl-findbar, .pl-helpnav, .pl-doc-tools,
-  .ple-gutter, .ple-ta, .ple-marks, .ple-bar, .ple-curline, .ple-sectionbg, .pl-figtools, .pl-figgrip, .pl-figtitle .pl-iconbtn, .pl-uilayer { display: none !important; }
+  .pl-beside, .pl-edview > :is(.pl-bs-sash, .ple-bar), .ple-gutter, .ple-ta, .ple-marks, .ple-curline, .ple-band, .ple-sectionbg, .pl-figtools, .pl-figgrip, .pl-figtitle .pl-iconbtn, .pl-uilayer { display: none !important; }
   body:has(.pl) .content, .pl, .pl-main.pl-dock, .pl-dk-split, .pl-dk-group, .pl-dk-head, .pl-dk-views, .pl-dk-views > :not([hidden]), .pl-panel-body, .pl-cmd,
   .pl-hist, .pl-hist-list, .pl-help, .pl-view, .pl-ff-list, .pl-prof, .pl-edview > div, .pl-varbody, .pl-varscroll, .pl-g, .pl-g-size, .pl-g-view, .pl-g-in, .ple, .ple-inner, .ple-code, .pl-figwin, .pl-figcanvas {
     display: block !important; position: static !important; width: auto !important; height: auto !important; min-height: 0 !important; margin: 0; padding: 0;

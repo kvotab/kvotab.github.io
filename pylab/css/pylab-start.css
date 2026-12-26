@@ -1,0 +1,125 @@
+/* ==========================================================================
+   PYLAB.HTML: SEARCH, THE START PAGE, THE GUIDE
+
+   The search field at the right of the toolstrip's tabs and its list
+   (pylab-search.js), the Start page (pylab-start.js), and what the Help tab
+   has beside the functions' pages: the guide's subjects and what a search
+   in all of Help found (pylab-help.js). Also About.
+   ========================================================================== */
+
+/* ---- search ------------------------------------------------------------------------ */
+.pl-search {
+  display: flex; align-items: center; gap: 6px; box-sizing: border-box; width: 240px; height: 26px; margin-right: 4px; padding: 0 5px 0 8px;
+  background: var(--input-bg); color: var(--input-text); border: 1px solid var(--input-border); border-radius: var(--radius-sm); cursor: text;
+}
+.pl-search svg { flex: none; width: 14px; height: 14px; color: var(--pl-muted); }
+.pl-search:focus-within { border-color: var(--accent-fill); box-shadow: 0 0 0 1px var(--accent-fill); }
+.pl .pl-search-in { flex: 1; min-width: 0; width: auto; height: 100%; padding: 0; border: none; outline: none; background: transparent; color: inherit; font: 12.5px var(--font-sans); -webkit-appearance: none; appearance: none; }
+.pl-search-in::-webkit-search-decoration, .pl-search-in::-webkit-search-cancel-button { -webkit-appearance: none; }
+.pl-search-in::placeholder { color: var(--pl-muted); opacity: 1; }
+.pl-search-keys { flex: none; padding: 1px 4px; border: 1px solid var(--pl-border); border-radius: 3px; color: var(--pl-muted); font: 10.5px/1.3 var(--font-mono); }
+.pl-tabs-end .pl-search-btn { display: none; }
+
+.pl-searchlist {
+  position: fixed; z-index: 10045; box-sizing: border-box; overflow: auto; overscroll-behavior: contain; padding: 3px 4px 5px;
+  background: var(--modal-bg); color: var(--pl-text); border: 1px solid var(--pl-border); border-radius: 6px; box-shadow: var(--pl-shadow); font: 13px/1.4 var(--font-sans);
+}
+.pl-search-kind { padding: 8px 8px 3px; color: var(--pl-muted); font: 10px/1.3 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; }
+.pl-search-row { display: flex; align-items: center; gap: 9px; padding: 4px 8px; border-radius: var(--radius-sm); white-space: nowrap; cursor: pointer; }
+.pl-search-row > svg { flex: none; width: 16px; height: 16px; }
+.pl-search-row .n { flex: none; max-width: 62%; overflow: hidden; text-overflow: ellipsis; }
+.pl-search-row .n b { color: var(--pl-link); font-weight: 650; }
+.pl-search-row .d { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--pl-muted); font-size: 12px; }
+.pl-search-row .k, .pl-search-row .w { flex: none; color: var(--pl-muted); font: 11px var(--font-mono); }
+.pl-search-row.is-sel { background: var(--pl-sel-strong); }
+.pl-search-row.is-off .n, .pl-search-row.is-off > svg { opacity: 0.5; }
+.pl-search-left { padding: 1px 8px 3px 33px; color: var(--pl-muted); font-size: 12px; }
+
+/* ---- the Start page ----------------------------------------------------------------- */
+.pl-start { position: absolute; inset: 0; overflow: auto; padding: 16px 26px 20px; font-size: 13.5px; line-height: 1.45; outline: none; container: start / inline-size; }
+.pl-start > * { max-width: 1060px; margin-inline: auto; }
+.pl-start-head { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 2px 14px; margin-bottom: 12px; }
+.pl-start h2 { margin: 0; font: 600 20px/1.3 var(--font-mono); }
+/* (what the desktop is and how far Python has come lie in one place, one of them seen: nothing under them moves as they change) */
+.pl-start-head p { grid-area: 1 / 2; margin: 0; color: var(--pl-muted); text-wrap: pretty; }
+.pl-start-head p.is-off { visibility: hidden; }
+.pl-start h3 { margin: 0 0 6px; color: var(--pl-muted); font: 500 11px/1.4 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; }
+.pl-start-load { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.pl-start-load .pl-loadbar { flex: 0 1 120px; width: auto; }
+.pl-start-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 26px; margin-bottom: 18px; }
+.pl-start-go { display: flex; align-items: center; gap: 9px; width: calc(100% + 16px); padding: 3px 8px; margin-left: -8px; box-sizing: border-box; border: 1px solid transparent; border-radius: var(--radius-sm); background: none; text-align: left; cursor: pointer; }
+.pl-start-go svg { flex: none; width: 16px; height: 16px; }
+.pl-start-go > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-start-go > span:first-of-type { flex: 0 1 auto; }
+.pl-start-go .d { flex: 1 1 0; min-width: 0; color: var(--pl-muted); font-size: 12px; }
+.pl-start-go .k { flex: none; margin-left: auto; color: var(--pl-muted); font: 11px var(--font-mono); }
+.pl-start-go:hover, .pl-start-card:hover { background: var(--pl-hover); border-color: var(--pl-border); }
+.pl-start-go:focus-visible, .pl-start-card:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.pl-start-none { margin: 4px 0; color: var(--pl-muted); font-size: 12.5px; text-wrap: pretty; }
+.pl-start-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(184px, 1fr)); gap: 12px; margin-top: 8px; }
+.pl-start-card { display: flex; flex-direction: column; padding: 6px 6px 9px; border: 1px solid var(--pl-border); border-radius: 6px; background: var(--pl-panel); text-align: left; cursor: pointer; }
+.pl-start-card .pic { display: block; aspect-ratio: 8 / 5; margin-bottom: 7px; overflow: hidden; background: #fff; border-radius: 3px; }
+.pl-start-card img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.pl-start-card .t { padding: 0 4px; font-weight: 600; }
+.pl-start-card .d { padding: 1px 4px 0; color: var(--pl-muted); font-size: 12px; line-height: 1.4; }
+[data-theme="dark"] .pl-start-card img { filter: brightness(0.9); }
+.pl-start-foot { margin-top: 18px; color: var(--pl-muted); font-size: 12.5px; }
+@container start (max-width: 640px) {
+  .pl-start-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pl-start-head { grid-template-columns: minmax(0, 1fr); }
+  .pl-start-head p { grid-area: 2 / 1; }
+}
+@container start (max-width: 420px) {
+  .pl-start-cols { grid-template-columns: minmax(0, 1fr); }
+  .pl-start-cards { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+}
+
+/* ---- the guide, in the Help tab ------------------------------------------------------- */
+.pl-help .pl-topics { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; margin: 14px 0 4px; padding: 0; max-width: 1000px; list-style: none; }
+.pl-help .pl-topics a { display: block; box-sizing: border-box; height: 100%; padding: 8px 11px 9px; border: 1px solid var(--pl-border); border-radius: 6px; background: var(--pl-panel); color: inherit; text-decoration: none; }
+.pl-help .pl-topics a:hover { border-color: var(--accent-line); background: var(--pl-hover); }
+.pl-help .pl-topics strong { display: block; color: var(--pl-link); font-weight: 600; }
+.pl-help .pl-topics span { display: block; color: var(--pl-muted); font-size: 12.5px; line-height: 1.4; text-wrap: pretty; }
+.pl-help .pl-doc-list { max-width: 80ch; margin: 0 0 10px; padding-left: 20px; }
+.pl-help .pl-doc-list li { margin-bottom: 5px; }
+.pl-help .pl-topicnav { display: flex; justify-content: space-between; gap: 16px; max-width: 80ch; margin-top: 26px; padding-top: 10px; border-top: 1px solid var(--pl-border); }
+.pl-help .pl-topicnav a { display: inline-flex; align-items: center; gap: 6px; }
+.pl-help .pl-topicnav a.is-after { flex-direction: row-reverse; }
+.pl-help .pl-topicnav svg { width: 14px; height: 14px; }
+.pl-help .pl-found { max-width: 92ch; margin: 0 0 12px; padding: 0; list-style: none; }
+.pl-help .pl-found li { padding: 6px 0; border-bottom: 1px solid var(--pl-border); }
+.pl-help .pl-found li:last-child { border-bottom: none; }
+.pl-help .pl-found p { margin: 2px 0 0; color: var(--pl-muted); font-size: 12.5px; }
+.pl-help .pl-found a code { font-weight: 600; }
+.pl-help mark { padding: 0 1px; border-radius: 2px; background: var(--pl-found); color: inherit; }
+.pl-help .is-found { animation: pl-isfound 1.8s ease-out; }
+@keyframes pl-isfound { 0%, 45% { background: var(--pl-found); } 100% { background: transparent; } }
+.pl-complete.is-help .is-more { color: var(--pl-link); border-top: 1px solid var(--pl-border); }
+
+/* ---- About -------------------------------------------------------------------------------- */
+.pl-about > p { margin: 0 0 12px; text-wrap: pretty; }
+.pl-about > p:last-child { margin: 12px 0 0; color: var(--pl-muted); font-size: 12px; }
+.pl-about table { table-layout: auto; }
+.pl-about td { white-space: normal; }
+.pl-about a { color: var(--pl-link); }
+
+/* ---- narrow windows and phones ---------------------------------------------------------- */
+/* the field is a button until it is asked for, and lies over the row of tabs then */
+@media screen and (max-width: 760px), screen and (max-height: 480px) and (pointer: coarse) {
+  .pl-tabs { position: relative; }
+  .pl-tabs-end .pl-search { display: none; }
+  .pl-tabs-end .pl-search-btn { display: inline-flex; }
+  .pl-tabs.is-searching .pl-search { position: absolute; z-index: 2; inset: 2px 6px; width: auto; height: auto; margin: 0; display: flex; }
+  .pl .pl-search-in { font-size: 16px; }
+  .pl-search-keys { display: none; }
+  .pl-search-row { padding-block: 7px; }
+  .pl-search-row .w { display: none; }
+  .pl-start { padding: 14px 14px 18px; }
+}
+@media (pointer: coarse) { .pl-start-go { padding-block: 8px; } }
+@media (hover: none) { .pl-start-go .k { display: none; } }
+@media (prefers-reduced-motion: reduce) { .pl-help .is-found { animation: none; background: var(--pl-found); } }
+
+@media print {
+  .pl-start-load, .pl-start-foot, .pl-help .pl-topicnav { display: none; }
+}

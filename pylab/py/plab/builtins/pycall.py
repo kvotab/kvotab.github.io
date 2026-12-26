@@ -12,15 +12,24 @@ list of them); a function handle a Python function that calls it; a Python
 object itself. Coming back: None is [], bool logical, int int64, float
 double, complex complex double, str char; anything else stays a Python
 object, which double, single, the integer classes, logical, cell, char,
-string and struct convert."""
+string and struct convert.
+
+Python files in the current folder and on the search path are modules of
+one's own, after Python's; one that has changed is imported anew. In the
+page the packages that come with its Python are fetched the first time
+something imports them."""
+import ast
 import builtins as _pybuiltins
 import contextlib
 import importlib
+import importlib.util
 import io
 import os
+import re
 import shlex
 import sys
 import types
+from importlib.machinery import SOURCE_SUFFIXES, FileFinder, SourceFileLoader
 
 import numpy as np
 
@@ -34,16 +43,172 @@ def bi(*names, **kw):
     kw.setdefault('arr', False)
 
     def deco(f):
-        def g(*a):
+        @contextlib.contextmanager
+        def told():
             try:
-                return f(*a)
+                yield
             except MError:
                 raise
             except (ValueError, TypeError, IndexError, KeyError) as e:
                 raise err(f'MATLAB:Python:{names[0]}', f'{names[0]}: {e}', names[0])
-        g.__name__, g.__doc__ = f.__name__, f.__doc__
-        return _register(*names, **kw)(g)
+
+        def g(*a):
+            with told():
+                return f(*a)
+
+        async def ag(*a):
+            with told():
+                return await f(*a)
+        h = ag if kw.get('aw') else g
+        h.__name__, h.__doc__ = f.__name__, f.__doc__
+        return _register(*names, **kw)(h)
     return deco
+
+
+# ---- modules of one's own ---------------------------------------------------------------------------------------------------------------
+
+MADE = {}           # a module's name -> (its file, what the file was when it was read)
+WAITING = {}        # a name in pyrun's __main__ -> the module it has to be given anew
+FILES = set()       # the Python files that are one's own: errors in them are told with their place
+BESIDE = []         # the folder of the file that pyrunfile runs
+
+
+def _stamp(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
+class _Source(SourceFileLoader):
+    """Read each time it is imported: a compiled form kept by the second could be that of the text before a change."""
+    def get_code(self, fullname):
+        path = self.get_filename(fullname)
+        MADE[fullname] = (path, _stamp(path))
+        FILES.add(path)
+        return self.source_to_code(self.get_data(path), path)
+
+
+def _folders():
+    return dict.fromkeys([*BESIDE, R.STATE.get('cwd') or os.getcwd(), *R.STATE['path']])
+
+
+def _spec(name, folders):
+    for d in folders:
+        s = FileFinder(d, (_Source, SOURCE_SUFFIXES)).find_spec(name)
+        if s is not None and s.loader is not None:
+            return s
+
+
+class _Own:
+    """The files of the folders, asked for after Python's own modules (a file random.py is not to stand in for the module
+    that others import); and before them what is in a package of one's own."""
+    def find_spec(self, name, path=None, target=None):
+        return _spec(name, _folders()) if path is None else None
+
+
+class _Parts:
+    def find_spec(self, name, path=None, target=None):
+        return _spec(name, path) if path is not None and name.split('.')[0] in MADE else None
+
+
+sys.meta_path.insert(0, _Parts())
+sys.meta_path.append(_Own())
+
+
+def _renew(code=''):
+    """The modules of one's own as their files are now: when one has changed, or is not where files are looked for any
+    longer, all are forgotten (one may hold what another gave it) and imported anew where they are asked for; so are the names of
+    pyrun's __main__ that its code uses."""
+    if MADE:
+        folders = _folders()
+        def same(name, path, was):
+            if _stamp(path) != was:
+                return False
+            s = '.' in name or _spec(name, folders)
+            return s is True or (s is not None and s.origin == path)
+        if not all(same(n, *m) for n, m in MADE.items()):
+            old = {n: sys.modules.pop(n, None) for n in MADE}
+            MADE.clear()
+            WAITING.update((k, v.__name__) for k, v in PY_MAIN.items() if isinstance(v, types.ModuleType) and old.get(v.__name__) is v)
+    for k, name in list(WAITING.items()) if code else ():
+        if re.search(rf'\b{k}\b', code):
+            if _spec(name.split('.')[0], _folders()) is not None:
+                PY_MAIN[k] = importlib.import_module(name)
+            # (a file that is gone: the name keeps the module it had)
+            del WAITING[k]
+
+
+# ---- packages the page fetches ----------------------------------------------------------------------------------------------------------
+
+def _imports(code):
+    """The modules that Python code imports, by the first part of their names."""
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError):
+        return set()
+    names = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            names |= {a.name.split('.')[0] for a in n.names}
+        elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+            names.add(n.module.split('.')[0])
+    return names
+
+
+def missing(names):
+    """Those of the modules, and of the ones that files of one's own among them import, that Python does not have."""
+    out_, seen, todo, folders = [], set(), list(names), _folders()
+    while todo:
+        n = todo.pop()
+        if n in seen or n in sys.stdlib_module_names or (n in sys.modules and n not in MADE):
+            continue
+        seen.add(n)
+        s = _spec(n, folders)
+        if s is None:
+            try:
+                there = importlib.util.find_spec(n) is not None
+            except (ImportError, ValueError):
+                there = False
+            if not there:
+                out_.append(n)
+            continue
+        files = [s.origin]
+        for d in s.submodule_search_locations or ():
+            files += [os.path.join(at, f) for at, _, fs in os.walk(d) for f in fs if f.endswith('.py')]
+        for f in files[:500]:
+            try:
+                with open(f, encoding='utf-8') as fh:
+                    todo += _imports(fh.read())
+            except (OSError, UnicodeDecodeError):
+                pass
+    return out_
+
+
+async def _fetched(names):
+    """The packages of the page's Python that have these modules are there."""
+    if sys.platform != 'emscripten':
+        return
+    want = missing(names)
+    if not want:
+        return
+    import pyodide_js
+    from pyodide.ffi import to_js
+    have = pyodide_js._api._import_name_to_package_name.to_py()
+    want = [n for n in want if n in have]
+    if not want:
+        return
+    R.write(f"Fetching {', '.join(want)} for Python…\n", 'info')
+    try:
+        await pyodide_js.loadPackage(to_js([have[n] for n in want]))
+        importlib.invalidate_caches()
+    except Exception:
+        pass
+    # (what it could not have it tells the browser's console only)
+    gone = [n for n in want if importlib.util.find_spec(n) is None]
+    if gone:
+        raise MError('MATLAB:Python:fetch', f"{', '.join(gone)} could not be fetched for Python: is there a network?")
 
 
 # ---- running Python: its printing into the Command Window, its errors as the language's ---------------------------------------------
@@ -58,8 +223,32 @@ class _Out(io.TextIOBase):
         return len(s)
 
 
+def _place(e, lines):
+    """Where in Python code of one's own an exception came from: the line of the code that pyrun was given, '' for one
+    line only, and the places in files, innermost first, as the language's own stack has them."""
+    said, files, tb = 0, [], e.__traceback__
+    def named(path, fn):
+        mod = os.path.splitext(os.path.basename(path))[0]
+        mod = os.path.basename(os.path.dirname(path)) if mod == '__init__' else mod
+        return mod if fn == '<module>' else f'{mod}>{fn}'
+    while tb is not None:
+        c = tb.tb_frame.f_code
+        if c.co_filename == '<pyrun>':
+            said = tb.tb_lineno
+        elif c.co_filename in FILES:
+            files.append((named(c.co_filename, c.co_qualname), c.co_filename, tb.tb_lineno))
+        tb = tb.tb_next
+    if isinstance(e, SyntaxError) and e.lineno:
+        if e.filename == '<pyrun>':
+            said = e.lineno
+        elif e.filename in FILES:
+            files.append((named(e.filename, '<module>'), e.filename, e.lineno))
+    return f' (line {said} of the code)' if said and lines > 1 else '', files[::-1]
+
+
 @contextlib.contextmanager
-def _running():
+def _running(lines=1):
+    """Around Python code: its printing shown, its exceptions told as errors of the language (lines: how many pyrun was given)."""
     o = _Out()
     try:
         with contextlib.redirect_stdout(o), contextlib.redirect_stderr(o):
@@ -71,7 +260,13 @@ def _running():
     except BaseException as e:
         if isinstance(e, KeyboardInterrupt):
             raise
-        raise MError('MATLAB:Python:PyException', f'Python Error: {type(e).__name__}: {e}')
+        line, files = _place(e, lines)
+        text = (e.msg if isinstance(e, SyntaxError) else str(e)).strip()
+        if isinstance(e, ModuleNotFoundError) and e.name:
+            text = f"No module named '{e.name}'"
+        m = MError('MATLAB:Python:PyException', f'Python Error: {type(e).__name__}{": " if text else ""}{text}{line}')
+        m.inside = files
+        raise m
 
 
 # ---- values in and out ------------------------------------------------------------------------------------------------------------------
@@ -270,12 +465,15 @@ def _resolve(name):
         raise MError('MATLAB:Python:name', f"'{name}' does not name a Python module, function or value.")
     head = parts[0]
     with _running():
+        _renew()
         if hasattr(_pybuiltins, head):
             o = getattr(_pybuiltins, head)
         else:
             try:
                 o = importlib.import_module(head)
-            except ImportError:
+            except ModuleNotFoundError as e:
+                if e.name != head:
+                    raise
                 raise MError('MATLAB:undefinedVarOrClass', f"Unable to resolve the name '{name}': Python has no module named '{head}' here.")
         for k, p in enumerate(parts[1:]):
             try:
@@ -288,14 +486,19 @@ def _resolve(name):
                     except ImportError:
                         sub = None
                 if sub is None:
-                    raise MError('MATLAB:undefinedVarOrClass', f"Unable to resolve the name '{name}': '{'.'.join(parts[:k + 1])}' has no '{p}'.")
+                    own = _spec(head, _folders()) if head not in MADE else None
+                    raise MError('MATLAB:undefinedVarOrClass', f"Unable to resolve the name '{name}': '{'.'.join(parts[:k + 1])}' has no '{p}'."
+                                 + (f" (It is Python's own module of that name that is found, before the file {own.origin}: give the file another name.)" if own is not None else ''))
                 o = sub
     return o
 
 
-def py_call(name, nargout, args):
+async def py_call(name, nargout, args):
     """The runtime's call of a name starting py.: a callable is called (with no arguments when none are given),
     anything else is its value (indexed when given arguments)."""
+    head = name.split('.')[1]
+    if not hasattr(_pybuiltins, head):
+        await _fetched([head])
     o = _resolve(name)
     if callable(o) and not isinstance(o, types.ModuleType):
         return PyCallable(o).scall(nargout, *args)
@@ -338,7 +541,8 @@ def _run_in(ns, code, filename, outs, pairs, nargout, fn):
         raise err(f'MATLAB:{fn}:pairs', f'The inputs of {fn} come as names and values.', fn)
     for i in range(0, len(pairs), 2):
         ns[py_str(pairs[i])] = to_py(pairs[i + 1])
-    with _running():
+    with _running(code.count('\n') + 1):
+        _renew(code if ns is PY_MAIN else '')
         exec(compile(code, filename, 'exec'), ns)
     if nargout > max(len(outs), 1):
         raise MError('MATLAB:TooManyOutputs', 'Too many output arguments: name an output of the Python code for each.')
@@ -352,17 +556,18 @@ def _run_in(ns, code, filename, outs, pairs, nargout, fn):
     return tuple(vals) if nargout > 1 else vals[0]
 
 
-@bi('pyrun', nout=99)
-def pyrun(nargout, *args):
+@bi('pyrun', nout=99, aw=True)
+async def pyrun(nargout, *args):
     """pyrun(code), outvars = pyrun(code, outputs, Name, Value): Python code run in the session's __main__ (its variables kept from one pyrun to the next)."""
     nargchk(args, 1, 99, 'pyrun')
     code = _code(args[0], 'pyrun')
     outs = _outnames(args[1], 'pyrun') if len(args) > 1 else []
+    await _fetched(_imports(code))
     return _run_in(PY_MAIN, code, '<pyrun>', outs, args[2:], nargout, 'pyrun')
 
 
-@bi('pyrunfile', nout=99)
-def pyrunfile(nargout, *args):
+@bi('pyrunfile', nout=99, aw=True)
+async def pyrunfile(nargout, *args):
     """pyrunfile('file.py args'), outvars = pyrunfile(file, outputs, Name, Value): a Python file run in a namespace of its own, sys.argv set from the text after its name."""
     nargchk(args, 1, 99, 'pyrunfile')
     words = shlex.split(py_str(args[0]))
@@ -377,12 +582,15 @@ def pyrunfile(nargout, *args):
         code = f.read()
     outs = _outnames(args[1], 'pyrunfile') if len(args) > 1 else []
     ns = {'__name__': '__main__', '__file__': path, '__builtins__': _pybuiltins}
-    old = sys.argv
+    old, was = sys.argv, BESIDE[:]
     sys.argv = [path] + words[1:]
+    BESIDE[:] = [os.path.dirname(path)]
+    FILES.add(path)
     try:
+        await _fetched(_imports(code))
         return _run_in(ns, code, path, outs, args[2:], nargout, 'pyrunfile')
     finally:
-        sys.argv = old
+        sys.argv, BESIDE[:] = old, was
 
 
 class PyEnv(Obj):

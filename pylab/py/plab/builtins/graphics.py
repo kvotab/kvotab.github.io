@@ -165,6 +165,8 @@ def figure(nargout, *args):
         else:
             STORE.current = f
             R.EVENT_HOOK[0] and R.EVENT_HOOK[0]({'type': 'raise', 'figure': f.id})
+            if len(args) == 1:
+                return f if nargout else None        # (nothing of it is changed)
         rest = args[1:]
     else:
         f = new_figure()
@@ -1048,69 +1050,198 @@ def barh(nargout, *args):
     return _bar(args, nargout, True)
 
 
-@bi('histogram', arr=False)
-def histogram(nargout, *args):
-    from .datafun import nice_edges, bin_counts
-    ax, rest = split_axes_arg(args)
-    _need(rest, 1, 'histogram')
-    x = darr(rest.pop(0)).reshape(-1).real
-    nbins = None
-    edges = None
-    if rest and opt_str(rest[0]) is None:
-        e = darr(rest.pop(0)).reshape(-1)
-        if e.size == 1:
-            nbins = int(e[0])
-        else:
-            edges = e
-    pairs = name_value(rest, 0)
-    norm = 'count'
-    binwidth = None
-    limits = None
-    display = 'bar'
-    orient = 'vertical'
-    keep = []
-    for k, v in pairs:
-        kl = k.lower()
-        if kl == 'normalization':
-            norm = py_str(v).lower()
-        elif kl == 'numbins':
-            nbins = int(num(v))
-        elif kl == 'binwidth':
-            binwidth = num(v)
-        elif kl == 'binedges':
-            edges = darr(v).reshape(-1)
-        elif kl == 'binlimits':
-            limits = tuple(darr(v).reshape(-1))
-        elif kl == 'displaystyle':
-            display = py_str(v).lower()
-        elif kl == 'orientation':
-            orient = py_str(v).lower()
-        else:
-            keep.append((k, v))
-    if edges is None:
+# ---- histograms: the bins worked out from the data, and again when one of their properties is set
+
+def histogram_bins(h):
+    """The edges of h's bins and the heights of its bars, from its data and from what was said last of its bins (h.binned:
+    data, by, a property's name and its value, limits; replaced and never written in, since a copy of h has it too)."""
+    from .datafun import bin_counts, nice_edges, scaled_counts
+    x, (by, v), limits = h.binned['data'], h.binned['by'], h.binned['limits']
+    if by == 'BinEdges':
+        edges = v
+    else:
         xx = x if limits is None else x[(x >= limits[0]) & (x <= limits[1])]
-        edges = nice_edges(xx, nbins, binwidth, limits)
+        edges = nice_edges(xx, v if by == 'NumBins' else None, v if by == 'BinWidth' else None, limits, v if by == 'BinMethod' else None)
     counts, _, _ = bin_counts(x, edges)
     w = np.diff(edges)
-    n = max(np.sum(np.isfinite(x)), 1)
-    vals = {'count': counts, 'probability': counts / n, 'pdf': counts / n / w, 'countdensity': counts / w,
-            'cumcount': np.cumsum(counts), 'cdf': np.cumsum(counts) / n}.get(norm, counts)
+    h.extra.update(edges=edges.astype(float), values=np.asarray(scaled_counts(counts, edges, x.size, h.props['Normalization']), float))
+    h.binned = {**h.binned, 'counts': counts}
+    h.props['NumBins'] = float(edges.size - 1)
+    h.props['BinWidth'] = float(w[0]) if w.size and np.allclose(w, w[0]) else 0.0
+    h.props['XData'] = x.reshape(1, -1)
+
+
+HIST_OWN = ('Data', 'XData', 'NumBins', 'BinWidth', 'BinEdges', 'BinLimits', 'BinMethod', 'Normalization', 'Orientation', 'DisplayStyle', 'Values', 'BinCounts')
+
+
+def histogram_set(h, k, value, draw=True):
+    """One of a histogram's own properties set; of those that say how it is binned the last one said counts."""
+    from .datafun import bin_method, bin_norm
+    def bad(text):
+        return err('MATLAB:histogram:InvalidInput', text, 'histogram')
+    if k in ('Values', 'BinCounts'):
+        raise bad(f"{k} is worked out from the data: set Data, or how it is binned.")
+    if k in ('Orientation', 'DisplayStyle'):
+        s, among = opt_lower(value), ('vertical', 'horizontal') if k == 'Orientation' else ('bar', 'stairs')
+        if s not in among:
+            raise bad(f"'{k}' is '{among[0]}' or '{among[1]}'.")
+        if k == 'Orientation':
+            h.props['Horizontal'] = s == 'horizontal'
+        else:
+            h.extra['display'] = s
+        return
+    was, new = getattr(h, 'binned', None), {}
+    if k in ('Data', 'XData'):
+        new['data'] = darr(value).reshape(-1, order='F').real.astype(float)
+        if was is None:
+            e = h.extra.get('edges')
+            was = {'by': ('BinMethod', 'auto') if e is None else ('BinEdges', np.asarray(e, float).reshape(-1)), 'limits': None}
+    elif was is None:
+        raise bad('This histogram came without its data: its bins cannot be worked out again (set its Data first).')
+    elif k == 'Normalization':
+        h.props[k] = bin_norm(value, 'histogram')
+    elif k == 'BinMethod':
+        new['by'] = (k, bin_method(value, 'histogram'))
+    elif k == 'BinLimits':
+        v = darr(value).reshape(-1)
+        if v.size != 2 or not v[0] < v[1]:
+            raise bad("'BinLimits' is a smallest and a largest value.")
+        new['limits'] = (float(v[0]), float(v[1]))
+        if was['by'][0] == 'BinEdges':
+            new['by'] = ('NumBins', was['by'][1].size - 1)
+    elif k == 'BinEdges':
+        v = darr(value).reshape(-1).astype(float)
+        if v.size < 2 or np.any(~(np.diff(v) > 0)):
+            raise bad("'BinEdges' is at least two numbers, each larger than the one before it.")
+        new.update(by=(k, v), limits=None)
+    else:
+        v = num(value)
+        if not v > 0 or not math.isfinite(v) or (k == 'NumBins' and v != math.floor(v)):
+            raise bad("'NumBins' is a positive whole number." if k == 'NumBins' else "'BinWidth' is a positive number.")
+        new['by'] = (k, int(v) if k == 'NumBins' else float(v))
+    h.binned = {**was, **new}
+    if draw:
+        histogram_bins(h)
+
+
+def histogram_get(h, k):
+    e, told = h.extra, getattr(h, 'binned', None) or {}
+    if k in ('Data', 'XData'):
+        return h.props['XData']
+    if k in ('Values', 'BinCounts', 'BinEdges'):
+        v = {'Values': e.get('values'), 'BinCounts': told.get('counts', e.get('values')), 'BinEdges': e.get('edges')}[k]
+        return EMPTY() if v is None else np.asarray(v, float).reshape(1, -1)
+    if k == 'BinLimits':
+        x = np.asarray(e.get('edges', EMPTY()), float).reshape(-1)
+        return x[[0, -1]].reshape(1, -1) if x.size else EMPTY()
+    if k == 'BinMethod':
+        return Char.of(told['by'][1] if told and told['by'][0] == 'BinMethod' else 'manual')
+    if k == 'Orientation':
+        return Char.of('horizontal' if h.props['Horizontal'] else 'vertical')
+    return Char.of(e.get('display', 'bar'))
+
+
+Series.OWN['histogram'] = (HIST_OWN, histogram_get, histogram_set)
+
+
+class _Told:
+    """What is said of a histogram that is not made yet."""
+    def __init__(self, x):
+        self.props, self.extra = {}, {'display': 'bar'}
+        self.binned = {'data': x, 'by': ('BinMethod', 'auto'), 'limits': None}
+
+
+def histogram_kept(h, kept):
+    """A histogram read from a figure file (kept: its properties there, the names in lower case): its bars are those in
+    the file, and they are worked out from the data, where the file has that, when one of its properties is set."""
+    def nums(*names):
+        for k in names:
+            try:
+                a = np.asarray(kept[k], float).reshape(-1)
+            except (KeyError, TypeError, ValueError):
+                continue
+            if a.size:
+                return a
+    def word(k, among):
+        s = opt_str(kept.get(k)) if k in kept else None
+        return s.lower() if s is not None and s.lower() in among else None
+    from .datafun import BIN_METHODS, BIN_NORMS
+    x, edges, values = nums('data', 'xdata'), nums('binedges'), nums('values')
+    counts = nums('bincounts')
+    h.props['Normalization'] = word('normalization', BIN_NORMS) or 'count'
+    h.props['Horizontal'] = word('orientation', ('horizontal',)) is not None
+    h.extra['display'] = word('displaystyle', ('stairs',)) or 'bar'
+    if x is not None:
+        m = word('binmethod', BIN_METHODS)
+        h.binned = {'data': x, 'by': ('BinMethod', m or 'auto') if m or edges is None else ('BinEdges', edges), 'limits': None}
+        h.props['XData'] = x.reshape(1, -1)
+    if edges is None or edges.size < 2 or values is None or values.size != edges.size - 1:
+        if x is not None:
+            histogram_bins(h)
+        return
+    w = np.diff(edges)
+    h.extra.update(edges=edges, values=values)
+    if x is not None and counts is not None and counts.size == values.size:
+        h.binned = {**h.binned, 'counts': counts}
+    h.props['NumBins'] = float(values.size)
+    h.props['BinWidth'] = float(w[0]) if np.allclose(w, w[0]) else 0.0
+
+
+@bi('histogram', arr=False)
+def histogram(nargout, *args):
+    ax, rest = split_axes_arg(args)
+    _need(rest, 1, 'histogram')
+    x = darr(rest.pop(0)).reshape(-1, order='F').real.astype(float)
+    told = []
+    if rest and opt_str(rest[0]) is None:
+        e = darr(rest[0]).reshape(-1)
+        told.append(('NumBins' if e.size == 1 else 'BinEdges', rest.pop(0)))
+    own = {k.lower(): k for k in HIST_OWN if k not in ('Data', 'XData', 'Values', 'BinCounts')}
+    keep = []
+    for k, v in name_value(rest, 0):
+        if k.lower() in own:
+            told.append((own[k.lower()], v))
+        else:
+            keep.append((k, v))
+    # (what is wrong with them is said before anything is drawn over; limits before the edges or the number that go by them)
+    said = _Told(x)
+    for k, v in sorted(told, key=lambda t: t[0] != 'BinLimits'):
+        histogram_set(said, k, v, False)
     ax = newplot(ax)
     h = Series(ax, 'histogram')
-    h.extra.update(edges=edges.astype(float), values=vals.astype(float), display=display)
+    h.binned = said.binned
+    h.extra.update(said.extra)
+    h.props.update(said.props)
     c = ax.next_color()
     h.props['FaceColor'] = c
     h.extra['fc'] = c
     h.props['FaceAlpha'] = 0.6
     h.props['EdgeColor'] = (0.0, 0.0, 0.0)
-    h.props['Horizontal'] = orient == 'horizontal'
-    h.props['Normalization'] = norm
-    h.props['NumBins'] = float(edges.size - 1)
-    h.props['BinWidth'] = float(w[0]) if w.size and np.allclose(w, w[0]) else 0.0
-    h.props['XData'] = x.reshape(1, -1)
+    histogram_bins(h)
     apply_props(h, keep)
     ax.touch()
     return h if nargout else None
+
+
+def _binned_anew(args, who, by):
+    nargchk(args, 1, 1, who)
+    h = args[0]
+    if not (isinstance(h, Series) and h.kind == 'histogram' and h.valid):
+        raise err(f'MATLAB:{who}:InvalidInput', f'{who} takes a histogram: the output of histogram.', who)
+    n = int(h.props['NumBins'])
+    histogram_set(h, 'NumBins', float(max(1, n + max(1, math.ceil(0.1 * n)) * by)))
+    h.touch()
+    return h.props['NumBins']
+
+
+@bi('morebins', arr=False)
+def morebins(nargout, *args):
+    return _binned_anew(args, 'morebins', 1)
+
+
+@bi('fewerbins', arr=False)
+def fewerbins(nargout, *args):
+    return _binned_anew(args, 'fewerbins', -1)
 
 
 @bi('hist', nout=2, arr=False)
@@ -3485,9 +3616,10 @@ def _find_test(k, v):
     names = {}
 
     def test(h):
-        c = names.get(type(h), _MISSING)
+        kind = (type(h), getattr(h, 'kind', None))
+        c = names.get(kind, _MISSING)
         if c is _MISSING:
-            c = names[type(h)] = h.canon(k) if hasattr(h, 'canon') else None
+            c = names[kind] = h.canon(k) if hasattr(h, 'canon') else None
         if c is not None and text is not None:
             raw = h.props.get(c, _MISSING)
             if isinstance(raw, str):
@@ -3553,8 +3685,7 @@ def _copy_tree(o, parent, made, attach=True):
     for ch in reversed(o.children):
         if ch.valid:
             _copy_tree(ch, c, made)
-    # the texts an axes or a colorbar holds outside its children
-    for name in ('title', 'xlabel', 'ylabel', 'zlabel', 'subtitle', 'label'):
+    for name in GB.OUTSIDE:
         tx = o.__dict__.get(name)
         if isinstance(tx, GObj) and tx not in o.children:
             setattr(c, name, _copy_tree(tx, c, made, attach=False))
@@ -3767,6 +3898,8 @@ def flush_figures():
             R.write(f'Warning: Figure {int(f.props["Number"])} could not be drawn: {e}\n', 'warn')
     cur = STORE.current.id if STORE.current is not None and STORE.current.valid else None
     hook({'type': 'figures', 'figures': figs, 'closed': closed, 'current': cur})
+    if R.BESIDE[0] is not None:
+        R.BESIDE[0].sent(dirty)
     from .. import uievents as E
     for f in dirty:
         E.shown(f)

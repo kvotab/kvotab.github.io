@@ -14,12 +14,14 @@ import time
 import numpy as np
 
 from . import runtime as R
+from . import beside
 from . import display as D
 from .values import (MError, Interrupt, Char, Cell, Struct, Str, FH, Obj, NOVAL, Sparse, class_of, shape_of, numel, size_str)
 # (the Variables view's calls: the page's worker finds them here with the others)
 from .vareditor import var_view, var_text, var_cell, var_stats, var_edit, var_new  # noqa: F401
 # (and those of its other parts)
-from .desk import find_text, call_forms, import_preview, import_end, profile_json, file_head, ws_columns, session_names, session_dump, session_load, stats_of  # noqa: F401
+from .desk import (find_text, call_forms, import_preview, import_end, profile_json, file_head, ws_columns,  # noqa: F401
+                   session_names, session_dump, session_load, stats_of, backup_look, backup_restore)  # noqa: F401
 
 _post = None
 _futures = {}
@@ -38,7 +40,7 @@ def _say(text, kind):
 
 def _say_errors(text, kind):
     """What a command the page runs for itself writes: its errors alone."""
-    if kind in ('err', 'internal'):
+    if kind in ('err', 'explain'):
         _say(text, kind)
 
 
@@ -142,9 +144,11 @@ async def run(code, opts_json='{}'):
     saved_hook = R.OUT_HOOK[0]
     if silent:
         R.OUT_HOOK[0] = _say_errors
-    ok = False
+    ok, begun = False, time.perf_counter()
     if R.DIARY['on'] and not silent and not opts.get('callbacks'):
         R.diary_add(code.rstrip('\n') + '\n')
+    if opts.get('beside'):
+        beside.start(post, opts['beside'])
     try:
         if opts.get('callbacks'):
             from . import uievents
@@ -158,9 +162,11 @@ async def run(code, opts_json='{}'):
             R.flush_figures()
         except Exception as e:
             post({'type': 'out', 'text': f'Warning: figures could not be sent: {e}\n', 'kind': 'warn'})
+        beside.stop()
         R.DEBUGGER.end_run()
+    took = time.perf_counter() - begun
     from .uievents import QUEUE
-    return json.dumps({'ok': ok, 'ws': workspace(R.BASE), 'cwd': R.STATE['cwd'], 'format': dict(D.FMT), 'pending': len(QUEUE),
+    return json.dumps({'ok': ok, 'took': took, 'ws': workspace(R.BASE), 'cwd': R.STATE['cwd'], 'format': dict(D.FMT), 'pending': len(QUEUE),
                        'stopOnError': R.DEBUGGER.stop_on_error})
 
 
@@ -362,6 +368,37 @@ def set_cwd(path):
 
 # ---- code checks and the compiled Python -------------------------------------------------------------
 
+def compiled_modules(known_json):
+    """What Python has compiled since the start, for the browser to keep: [path, hash, bytes] of each module's .pyc file that
+    is not among the known ({path: hash}). Such a file goes by its source's time; here it gets the hash of the text it was
+    made of instead (PEP 552), so that Python takes it at another start for that very text and no other. A person's own
+    modules are left out."""
+    from importlib.util import source_hash
+    known, made = json.loads(known_json), []
+    for m in list(sys.modules.values()):
+        spec = getattr(m, '__spec__', None)
+        path, source = getattr(spec, 'cached', None), getattr(spec, 'origin', None)
+        if not path or not source or source.startswith((HOME + '/', '/disk/')):
+            continue
+        try:
+            with open(path, 'rb') as f:
+                b = f.read()
+            if b[4:8] == bytes(4):
+                with open(source, 'rb') as f:
+                    b = b[:4] + (3).to_bytes(4, 'little') + source_hash(f.read()) + b[16:]
+        except OSError:
+            continue
+        if known.get(path) != b[8:16].hex():
+            made.append([path, b[8:16].hex(), b])
+    return made
+
+
+def explain_error(n):
+    """What there is to say of an error (Explain, under it in the Command Window)."""
+    from . import errorhelp
+    return json.dumps(errorhelp.explain(int(n)))
+
+
 def lint(text, name=''):
     """What the code checker finds in the Editor's text, for its marks: each with its line, the columns it is about
     (0-based, the end left out), whether it is a mistake or might be one, and what would put it right. name: the
@@ -373,6 +410,12 @@ def lint(text, name=''):
         res.append({'line': line, 'col0': col[0] - 1, 'col1': max(col[1], col[0]), 'id': ident, 'kind': 'error' if mistake else 'warning',
                     'message': message[len('Parse error: '):] if mistake else message, 'fix': fix})
     return json.dumps(res)
+
+
+def name_uses(text, pos):
+    """The name at a place of the Editor's text, and everywhere it is used (names.uses)."""
+    from .names import uses
+    return json.dumps(uses(text, pos))
 
 
 def statement_lines(text):
@@ -401,9 +444,9 @@ def set_format(fmt_json):
     D.FMT.update(json.loads(fmt_json))
 
 
-def help_text(name):
+def help_text(name, width=76):
     from .help import help_for
-    return json.dumps(help_for(name))
+    return json.dumps(help_for(name, width))
 
 
 def all_properties(k):
@@ -696,6 +739,7 @@ class Debugger:
                 if kind == 'eval':
                     stops, hook, ok = self.stops, R.OUT_HOOK[0], False
                     R.OUT_HOOK[0] = _say_errors if cmd.get('silent') else _say
+                    tap, beside.NOW[0] = beside.NOW[0], None        # (nothing of it is the program's)
                     try:
                         ok = await R.execute(cmd.get('text', ''), self.paused[0])
                     except Interrupt:
@@ -703,6 +747,7 @@ class Debugger:
                     finally:
                         R.flush()
                         R.OUT_HOOK[0] = hook
+                        beside.NOW[0] = tap
                     R.flush_figures()
                     ended, R.INTERRUPT[0] = R.INTERRUPT[0], False
                     if self.stops != stops:

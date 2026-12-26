@@ -23,6 +23,11 @@ keyboard, and by which name.
   Save and Run, and the app that is run over it.
 - help: a function looked for and read, files searched, a program timed, one
   published and its page gone to, a file imported.
+- begin: the start page, the search for commands, files and functions, a
+  subject of the guide, what is found in all of Help.
+- kept: Save As, a file's earlier versions, texts compared, deleted files
+  restored, Files and Storage.
+- beside: an error explained, output beside the code, a name given another.
 
 After each of these states the page is gone through for what could not be
 told: a control without a name, a reference to nothing, something hidden
@@ -119,7 +124,7 @@ HELPERS = r"""window.EAR = {
       'combobox', 'listbox', 'grid', 'tree', 'treeitem', 'img', 'dialog', 'toolbar', 'region', 'application', 'progressbar', 'tablist', 'tabpanel', 'menu', 'menubar', 'log', 'group'].map((r) => `[role=${r}]`).join(', ');
     const KEYS = ['a[href]', 'button:not(:disabled)', 'input:not(:disabled)', 'select:not(:disabled)', 'textarea:not(:disabled)', '[tabindex]'].map((s) => `${s}:not([tabindex="-1"])`).join(', ');
     // (what is not gone to, and only holds what is, such as the frame of an Editor, needs none)
-    for (const e of document.querySelectorAll(NAMED)) if (EAR.seen(e) && !EAR.name(e) && !(e.matches('[tabindex="-1"]:not([role])') && e.querySelector(KEYS))) bad('no name', e);
+    for (const e of document.querySelectorAll(NAMED)) if (EAR.seen(e) && !EAR.name(e) && !e.matches('img[alt=""]') && !(e.matches('[tabindex="-1"]:not([role])') && e.querySelector(KEYS))) bad('no name', e);
     for (const a of ['aria-labelledby', 'aria-describedby', 'aria-activedescendant', 'aria-controls', 'aria-owns']) {
       for (const e of document.querySelectorAll(`[${a}]`)) if (EAR.seen(e)) for (const id of e.getAttribute(a).split(' ')) if (document.querySelectorAll(`[id="${id}"]`).length !== 1) bad(`${a} leads to ${document.querySelectorAll(`[id="${id}"]`).length} things`, e);
     }
@@ -256,6 +261,10 @@ async def leave(page, name):
         await page.close()
 
 
+# what the first error of a visit has said after it
+MORE = 'Explain, the link before the prompt, says more of it.'
+
+
 # ---- said ---------------------------------------------------------------------------------------
 async def sec_said():
     page = await fresh()
@@ -267,7 +276,8 @@ async def sec_said():
         await page.ev("PL.app.cmd.ta.value = 'b = 3, c = \"word\"'; 1")
         await key(page, 'Enter')
         check('said: two results together, in one message', await page.ev('EAR.heard()'), ['b = 3\nc = "word"'])
-        check('said: a mistake is called one', await run(page, 'undefined_thing'), "Error: Unrecognized function or variable 'undefined_thing'.")
+        check('said: a mistake is called one, and the first time where more is said of it', await run(page, 'undefined_thing'), "Error: Unrecognized function or variable 'undefined_thing'.\n" + MORE)
+        check('said: ... the next without that', await run(page, 'undefined_thing'), "Error: Unrecognized function or variable 'undefined_thing'.")
         check('said: a figure in a line, with what the program calls its parts', await run(page, "plot(x, y, 'r--'); title('Damped'); xlabel('time (s)'); ylabel('height')"),
               'Figure 1: Damped: 1 line; time (s) from 0 to 10, height from -1 to 1')
         check('said: of many figures the first three', await run(page, 'close all; for k = 1:5, figure; plot(1:3, [1 k 2]); end'),
@@ -432,13 +442,13 @@ async def sec_keys():
             got.append([await pressed(page, sign, place, shift), await page.ev('PL.app.current.editor.value.trim()')])
         check('keys: ... a - in the place of the / is left to the browser, which makes the page smaller, and the / makes a comment wherever it is', got,
               [[True, 'a = 1;'], [False, '% a = 1;'], [False, 'a = 1;'], [False, '% a = 1;']]) or print('   ', got)
-        # as narrow as a phone, where the toolstrip shows icons alone
+        # as narrow as a phone, where the toolstrip has the names on its buttons as well
         names = "[...document.querySelectorAll('.pl-strip .pl-big')].filter(EAR.seen).map(EAR.name)"
         await page.ev("document.getElementById('pl-strip-home').click(); 1")
         wide = await page.ev(names)
         await page.call('Emulation.setDeviceMetricsOverride', {'width': 390, 'height': 844, 'deviceScaleFactor': 1, 'mobile': False}, session=page.sid)
-        got = await until(page, "!document.querySelector('.pl-strip .pl-big span').getClientRects().length", 5)
-        check('keys: on a phone the toolstrip\'s icons have the names that are written under them on a wide page', (got, await page.ev(names), wide), (True, wide, ['New Script', 'Layout', 'Preferences', 'Help']))
+        got = await until(page, "matchMedia('(max-width: 760px)').matches && [...document.querySelectorAll('.pl-strip .pl-big')].filter(EAR.seen).every((b) => b.querySelector('span').getClientRects().length)", 5)
+        check('keys: on a phone the toolstrip\'s buttons have the names of a wide page, and they are written on them', (got, await page.ev(names), wide), (True, wide, ['New Script', 'Layout', 'Preferences', 'Help']))
         await audit(page, 'the desktop on a phone')
     finally:
         await leave(page, 'keys')
@@ -637,10 +647,10 @@ async def sec_debug():
         check('debug: ... and back', await run(page, 'dbdown'), 'The workspace of try1, line 4')
         check('debug: ... something shown, and on to the end', await run(page, 'z, dbcont'), 'z = 10\nans = 10\nReady')
         await run(page, 'dbclear all')
-        check('debug: an error of a function that says so itself', await run(page, 'try1(1, 2)'), 'Error using try1\nToo many input arguments.\nError in try1 (line 1)\nfunction y = try1(x)')
+        check('debug: an error of a function that says so itself', await run(page, 'try1(1, 2)'), 'Error using try1\nToo many input arguments.\nError in try1 (line 1)\nfunction y = try1(x)\n' + MORE)
         check('debug: an error in a file, with its line', await run(page, 'try2'), 'Error: Index exceeds the number of array elements. Index must not exceed 3.\nError in try2 (line 3)\nc = b(9);')
-        got = await page.ev("[...document.querySelectorAll('.pl-cmd-out a')].slice(-1).map((a) => EAR.name(a))[0]")
-        check('debug: ... which is a link there', got, 'try2 (line 3)')
+        got = await page.ev("[...document.querySelectorAll('.pl-cmd-out a')].slice(-2).map((a) => EAR.name(a))")
+        check('debug: ... which is a link there, before the one that explains it', got, ['try2 (line 3)', 'Explain'])
     finally:
         await leave(page, 'debug')
 
@@ -879,7 +889,7 @@ async def sec_help():
         check('help: its examples\' figures in words', (len(got) > 0, all(g == ['img', True, True] for g in got)), (True, True)) or print('   ', got)
         await audit(page, 'a page with figures')
         await page.ev("[...document.querySelectorAll('.pl-help input[role=combobox]')].find(EAR.seen).focus(); EAR.told.splice(0); 1")
-        check('help: the field to look for a function', await where(page), ['combobox', 'Find a function'])
+        check('help: the field to look for a function', await where(page), ['combobox', 'Find a function, or words in all of Help'])
         await typed(page, 'linsol')
         got = await until(page, "(() => { const w = EAR.where(); return w[2] ? w : null; })()", 6)
         check('help: ... what fits it, with what it does', (got or [0, 0, ''])[2], 'linsolve: Solve A*x = b, optionally saying what kind of matrix A is.')
@@ -953,7 +963,155 @@ async def sec_help():
         await leave(page, 'help')
 
 
-SECTIONS = {'said': sec_said, 'keys': sec_keys, 'grid': sec_grid, 'editor': sec_editor, 'debug': sec_debug, 'figures': sec_figures, 'programs': sec_programs, 'designer': sec_designer, 'help': sec_help}
+# ---- begin --------------------------------------------------------------------------------------
+async def ask(page, what):
+    """Something looked for in the desktop's search, by keys; what it found first, which Enter then takes."""
+    await key(page, 'mod+k')
+    await typed(page, what)
+    got = await until(page, "(() => { const w = EAR.where(); return w && w[2] && w[1].startsWith('Search') ? w[2] : null; })()", 6)
+    await page.ev('EAR.told.splice(0); 1')
+    await key(page, 'Enter')
+    return got
+
+
+async def tabs(page, n, combo='Tab'):
+    out = []
+    for _ in range(n):
+        await key(page, combo)
+        out.append(await where(page))
+    return out
+
+
+async def sec_begin():
+    page = await fresh()
+    try:
+        await key(page, 'mod+k')
+        got = await came(page, None, 0.5)
+        check('begin: the search: a field with what it is for, at the first of what it begins with', got[:2], ['combobox', 'Search commands, files, functions and Help'])
+        await audit(page, 'the search before anything is typed')
+        await typed(page, 'plot')
+        check('begin: ... what fits: what it is and what it does, and how many there are',
+              (await until(page, "(EAR.where()[2] || '').startsWith('plot') ? EAR.where()[2] : null", 6), bool(re.fullmatch(r'\d+ found', await heard(page)))), ('plot, function, Lines and markers in 2-D.', True))
+        await audit(page, 'the search with what it found')
+        await key(page, 'Escape', 'Escape')
+        check('begin: ... Escape gives the keyboard back to where it was', await came(page, ['text', 'Command']), ['text', 'Command'])
+        check('begin: ... what cannot be done now says why', (await ask(page, 'stop the program'), await heard(page)), ('Stop the Program, command, Ctrl+C in the Command Window, Python', 'No program is running.'))
+        await key(page, 'Escape', 'Escape')
+
+        check('begin: the start page asked for has the keyboard, at the first way to begin', (await ask(page, 'start page'), await came(page, ['button', 'New Script'])),
+              ('Start Page, command, Ways to begin, the files opened last and the examples, Home › Resources', ['button', 'New Script']))
+        await audit(page, 'the start page')
+        got = await page.ev("[...document.querySelectorAll('.pl-start section')].map((s) => EAR.name(s) + ': ' + [...s.querySelectorAll('button')].map(EAR.name).slice(0, 3).join(' | '))")
+        check('begin: ... its parts by their headings, and an example with what it is', (len(got), got[0].startswith('Begin: New Script | New Function | Open…'), bool(re.match(r'Examples: \S.{20,}', got[-1]))), (4, True, True)) or print('   ', got)
+
+        check('begin: a function found has the keyboard at its heading', (await ask(page, 'regress'), await came(page, ['h2', 'regress'])),
+              ('regress, function, Multiple linear regression: least squares of y on the columns of X.', ['h2', 'regress']))
+        got = await ask(page, 'running and debugging')
+        check('begin: ... and so has a subject of the guide', ((got or '').split(',')[1].strip(), (await until(page, "EAR.where() && EAR.where()[0] === 'h2' && EAR.where()[1] !== 'regress' ? EAR.where() : null", 6) or [None])[0]), ('Help', 'h2')) or print('   ', got)
+        await audit(page, 'a subject of the guide')
+        got = await page.ev("[...document.querySelectorAll('.pl-help button')].filter(EAR.seen).map(EAR.name).filter((n, i, all) => all.indexOf(n) !== i)")
+        check('begin: ... no two buttons of it with the same name', got, [])
+        await page.ev("PL.app.openHelp('find:moving average', true); 1")
+        await until(page, "document.querySelectorAll('.pl-help mark').length > 3", 8)
+        await audit(page, 'what is found in all of Help')
+    finally:
+        await leave(page, 'begin')
+
+
+# ---- kept ---------------------------------------------------------------------------------------
+async def sec_kept():
+    page = await fresh()
+    try:
+        write = "PL.engine.fs('write', { path: '/home/user/%s', data: %s })"
+        for n, text in (('one.m', "x = 1;\ny = 2;\n"), ('two.m', 'x = 1;\n'), ('three.m', 'x = 3;\n')):
+            await page.ev(f"{write % (n, json.dumps(text))}.then(() => 1)")
+        await page.ev("PL.app.openFile('/home/user/one.m').then(() => 1)")
+        await came(page, ['text', 'Editor: one.m'])
+        # (what is written has gone to the browser's storage before it is written over)
+        await asyncio.sleep(1.5)
+        await page.ev("(() => { const t = PL.app.current.editor.ta, put = (a, b, s) => { t.setSelectionRange(a, b); document.execCommand('insertText', false, s); }; t.focus(); put(0, 6, 'x = 2;'); put(t.value.length, t.value.length, 'q = 1;\\n'); return 1; })()")
+        await key(page, 'mod+s')
+        await until(page, "PL.engine.versions('of', { path: '/home/user/one.m' }).then((v) => v.length === 1)", 10)
+        await key(page, 'shift+mod+s')
+        got = await came(page, ['text', 'File'])
+        check('kept: Save As: at the name', got, ['text', 'File'])
+        await audit(page, 'Save As')
+        await key(page, 'Escape')
+
+        got = await ask(page, 'earlier versions')
+        now = await until(page, "(() => { const w = EAR.where(); return w && w[0] === 'listbox' && w[2] && w[2].includes('next change') ? w : null; })()", 8) or await where(page)
+        check('kept: earlier versions: the list of them has the keyboard, at the last', (now[:2], bool(re.match(r'Today \d\d:\d\d(:\d\d)?( [AP]M)? next change \+2 −1$', now[-1]))), (['listbox', 'Earlier versions of one.m'], True)) or print('   ', got, now)
+        await audit(page, 'earlier versions')
+        await page.ev('EAR.told.splice(0); 1')
+        await key(page, 'F8')
+        got = [await heard(page)]
+        await key(page, 'F8')
+        got.append(await heard(page))
+        check('kept: F8 goes from difference to difference, and says each', got, ['Difference 2 of 2: line 3 put in. q = 1;', 'Difference 1 of 2: line 1 changed. x = 2;'])
+
+        await page.ev('PL.app.cmd.focus(); 1')
+        await run(page, 'delete /home/user/two.m /home/user/three.m')
+        await until(page, "PL.engine.versions('deleted').then((v) => v.length === 2)", 10)
+        await ask(page, 'deleted files')
+        await until(page, "document.querySelectorAll('.pl-deleted tbody button').length === 2", 6)
+        await audit(page, 'the deleted files')
+        await page.ev("document.querySelector('.pl-deleted tbody button').focus(); 1")
+        first, got = (await where(page))[1], []
+        for _ in range(2):
+            await key(page, 'Enter')
+            got.append((await heard(page), (await where(page))[1]))
+        names = [first.split()[-1], 'two.m' if first.endswith('three.m') else 'three.m']
+        check('kept: a deleted file restored is said, and the keyboard is at the next, then at Close', (first, got), (f'Restore {names[0]}', [(f'{names[0]} restored', f'Restore {names[1]}'), (f'{names[1]} restored', 'Close')]))
+        await key(page, 'Enter')
+        await ask(page, 'files and storage')
+        await until(page, "!!document.querySelector('.pl-storage button')", 6)
+        await audit(page, 'Files and Storage')
+        await key(page, 'Escape')
+        check('kept: ... Escape gives the keyboard back', await came(page, ['text', 'Command']), ['text', 'Command'])
+    finally:
+        await leave(page, 'kept')
+
+
+# ---- beside -------------------------------------------------------------------------------------
+async def sec_beside():
+    page = await fresh()
+    try:
+        await run(page, 'a = [1 2 3]; a(7)')
+        link = (await tabs(page, 1, 'shift+Tab'))[0] if page.browser != 'Safari' else await page.ev("[...document.querySelectorAll('.pl-cmd-out a')].pop().focus() || EAR.where()")
+        check('beside: from the prompt Shift+Tab comes to what explains the error', link, ['link', 'Explain'])
+        await key(page, 'Enter')
+        want = ['group', 'Explanation: Index exceeds the number of array elements. Index must not exceed 3.']
+        check('beside: ... which opens under it, and has the keyboard', await came(page, want), want)
+        await audit(page, 'an error explained')
+        await key(page, 'Escape')
+        check('beside: ... Escape shuts it, back at the link', await came(page, ['link', 'Explain']), ['link', 'Explain'])
+
+        text = "a = [1 2 3];\nfprintf('a has %d\\n', numel(a));\nfigure; plot(a);\nb = a(7);\n"
+        await page.ev(f"PL.engine.fs('write', {{ path: '/home/user/bad.m', data: {json.dumps(text)} }}).then(() => PL.app.openFile('/home/user/bad.m')).then(() => 1)")
+        await came(page, ['text', 'Editor: bad.m'])
+        check('beside: output shown beside the code is said', (await ask(page, 'output beside'), await heard(page)), ('Output Beside, command, What a program writes and draws, beside the lines that do it, Editor › Output', 'Output is shown beside the code'))
+        await came(page, ['text', 'Editor: bad.m'])
+        await key(page, 'F5')
+        got = [await heard(page)]
+        while 'Figure 1' not in got[-1] and len(got) < 10:
+            got.append(await heard(page, 1))
+        said = '\n'.join(filter(None, got))
+        check('beside: ... a program run then is said as ever, its error and its figure too', [s for s in ('a has 3', 'Error: Index exceeds the number of array elements. Index must not exceed 3.', 'Error in bad (line 4)', 'Figure 1: 1 line; x from 1 to 3, y from 1 to 3') if s not in said], []) or print('   ', said)
+        await audit(page, 'output beside the code')
+        got = await page.ev("[...document.querySelectorAll('.pl-bs-pane button, .pl-bs-pane a, .pl-bs-pane [role]')].filter(EAR.seen).map(EAR.name)")
+        check('beside: ... the column has the figure in words, and the way to its line and its explanation', [w for w in ('Figure 1, 1 line; x from 1 to 3, y from 1 to 3: open it in a window', 'Explain') if w not in got], []) or print('   ', got)
+
+        await page.ev("(() => { const e = PL.app.docs.find((d) => d.title === 'bad.m').editor; e.focus(); e.ta.setSelectionRange(0, 0); EAR.told.splice(0); return 1; })()")
+        await key(page, 'F2')
+        check('beside: F2 at a name asks for the new one', await came(page, ['text', 'New name']), ['text', 'New name'])
+        await audit(page, 'a name to be given another')
+        await key(page, 'Escape')
+        check('beside: ... and Escape goes back into the text', await came(page, ['text', 'Editor: bad.m']), ['text', 'Editor: bad.m'])
+    finally:
+        await leave(page, 'beside')
+
+
+SECTIONS = {'begin': sec_begin, 'kept': sec_kept, 'beside': sec_beside, 'said': sec_said, 'keys': sec_keys, 'grid': sec_grid, 'editor': sec_editor, 'debug': sec_debug, 'figures': sec_figures, 'programs': sec_programs, 'designer': sec_designer, 'help': sec_help}
 
 
 if __name__ == '__main__':

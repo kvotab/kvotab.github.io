@@ -337,7 +337,7 @@ def _write_back(files):
     wrote = set()
     for path, data in files:
         p = os.path.normpath(path)
-        if not (p == home or p.startswith(home.rstrip('/') + '/')):
+        if not p.startswith((home.rstrip('/') + '/', '/disk/')):         # (/disk: folders of the computer that are open)
             continue
         try:
             os.makedirs(os.path.dirname(p), exist_ok=True)

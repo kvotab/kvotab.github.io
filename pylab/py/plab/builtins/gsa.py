@@ -25,12 +25,14 @@ import math
 import warnings
 
 import numpy as np
-from scipy import linalg, stats
 
 from . import bi
-from ._util import err, nargchk, darr, out, num, opt_str, sval, ival
+from ._util import Later, err, nargchk, darr, out, num, opt_str, sval, ival
 from ..values import MError, Char, Cell, Struct, Str, text_list, numel
 from ..vobj import VObj
+
+linalg = Later('scipy.linalg')
+stats = Later('scipy.stats')
 
 
 def _rs():

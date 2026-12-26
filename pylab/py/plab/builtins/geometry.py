@@ -655,11 +655,8 @@ def trimesh(nargout, *args):
 
 def _qhull_errors():
     """Qhull refusing the points (too few, all on a line or a plane) reaches
-    the program as the language's error, for every function here."""
-    try:
-        from scipy.spatial import QhullError
-    except ImportError:
-        return
+    the program as the language's error, for every function here. (Known by its
+    name: scipy.spatial is loaded by the first of them that is used.)"""
     from . import REG, Info
     for name, info in list(REG.items()):
         if getattr(info.fn, '__module__', None) != __name__:
@@ -669,7 +666,9 @@ def _qhull_errors():
             def f(*a):
                 try:
                     return fn(*a)
-                except QhullError as e:
+                except RuntimeError as e:
+                    if type(e).__name__ != 'QhullError':
+                        raise
                     first = str(e).strip().split('\n')[0]
                     raise err(f'MATLAB:{name}:Qhull', f'The points cannot be triangulated: {first}', name) from None
             return f

@@ -16,14 +16,16 @@ import math
 import numpy as np
 
 from . import bi
-from ._util import err, nargchk, darr, out, opt_str, opt_lower, sval, num, is_str, dims_from, cellstr_list
+from ._util import Later, err, nargchk, darr, out, opt_str, opt_lower, sval, num, is_str, dims_from, cellstr_list
 from ..values import MError, Char, Cell, Struct, Str, FH, Obj, EMPTY, py_str
 from .. import runtime as R
 
 
+_STATS = Later('scipy.stats')
+
+
 def _st():
-    import scipy.stats as st
-    return st
+    return _STATS
 
 
 def _rs():

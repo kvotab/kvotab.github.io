@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Emit pylab's icon (pylab.html): resources/images/pylab-icon.svg, and from
-it pylab-icon-32.png (the fallback) and pylab-icon-180.png (the touch icon,
-for an iPhone's home screen).
+it pylab-icon-32.png (the fallback), pylab-icon-180.png (the touch icon, for
+an iPhone's home screen) and the icons of the installed app that
+pylab/pylab.webmanifest names: 192 and 512 pixels, and one of 512 whose
+drawing stays inside the circle that Android may cut out of it.
 
-    python3 scripts/gen-pylab-icon.py            # the SVG and the two PNGs
+    python3 scripts/gen-pylab-icon.py            # the SVG and the PNGs
     python3 scripts/gen-pylab-icon.py --svg-only
 
 The drawing is the Command Window's prompt, >>, in the kvot mark's isometric
@@ -33,6 +35,9 @@ STEP = 9            # the second chevron's point beyond the first, along x and u
 STRETCH = 1.5       # the drawing this many times taller for its width than true
                     # isometric: arms rising at 41 degrees, not 30, as the prompt's do
 SLANT = math.degrees(math.atan(STRETCH * math.tan(math.pi / 6)))
+
+# The installed app's icons: file, size, and the drawing's share of the width.
+APP = (('pylab-icon-192.png', 192, 0.74), ('pylab-icon-512.png', 512, 0.74), ('pylab-icon-maskable-512.png', 512, 0.56))
 
 COMMENT = f'''\t<!--
 \t\tThe prompt the Command Window waits at, two chevrons.
@@ -76,6 +81,16 @@ def main():
     # Each tone in at least half the share measured when the icon was drawn.
     K.write(OUT, PNG32, PNG180, K.svg(placed, 'PyLAB', COMMENT, (('the first chevron', half), ('the second', len(placed) - half))),
             {K.TOP: 0.032, K.RIGHT: 0.008}, {K.TOP: 0.029, K.RIGHT: 0.01, K.LEFT: 0.009})
+    if '--svg-only' in sys.argv[1:]:
+        return
+    for name, size, share in APP:
+        png, drawn = K.ROOT / 'resources/images' / name, round(size * share)
+        K.rasterise(f'<!doctype html><body style="margin:0;background:{K.TOUCH_PLATE}">'
+                    f'<img src="{OUT.as_uri()}" width="{drawn}" height="{drawn}" style="display:block;margin:{(size - drawn) // 2}px">', png, size, size)
+        bad = K.looks_drawn(png, size, {K.TOP: 0.016, K.RIGHT: 0.005, K.LEFT: 0.004})
+        if bad:
+            sys.exit(bad)
+        print(f'wrote {png.relative_to(K.ROOT)}')
 
 
 if __name__ == '__main__':

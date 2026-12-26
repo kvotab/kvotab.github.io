@@ -2827,10 +2827,11 @@
   }
 
   class FigureWindow extends Emitter {
-    constructor(mgr, fig) {
+    constructor(mgr, fig, back = false) {
       super();
       this.mgr = mgr;
       this.fig = fig;
+      this.back = back;                 // no window yet: its picture stands beside the code that drew it (pylab-beside.js)
       this.id = fig.id;
       this.renderer = new Renderer();
       this.renderer.onTile = () => this.redrawSoon();
@@ -2915,7 +2916,7 @@
         this.setSize(fig.width, fig.height);
       }
       this.figSize = { w: fig.width, h: fig.height };
-      this.el.hidden = !fig.visible;
+      this.el.hidden = !fig.visible || this.back;
       this.setPointer();
       this.redraw();
       // (a dialog has the focus at once; of a drawing that goes on changing, what it comes to)
@@ -3764,6 +3765,8 @@
        the program is told the figure's WindowStyle. */
     dock(w, tell = true) {
       if (w.docked || w.fig.dialog || w.fig.windowStyle === 'modal') return;
+      w.back = false;
+      w.el.hidden = !w.fig.visible;
       w.setDocked(true);
       if (tell) this.send({ type: 'windowstyle', id: w.id, style: 'docked' });
       this.emit('dock', w);
@@ -3806,6 +3809,7 @@
     inspectObject(figId, id) {
       const w = this.wins.get(figId);
       if (!w) return;
+      this.bringOut(w);
       w.el.hidden = false;
       this.focus(w, false);
       this.inspect(w, id);
@@ -3842,6 +3846,28 @@
       for (const w of this.wins.values()) if (w.ui.ctl.has(id)) { this.focus(w); w.ui.focusControl(id); }
     }
 
+    /* Whether a figure is to wait without a window (the desktop's rule, holds). */
+    waits(fig) { return !!this.holds && this.holds(fig); }
+
+    /* A figure's window is there for the first time. */
+    _open(w) {
+      this.place(w);
+      this.emit('opened', w);
+      // docked by the program (WindowStyle 'docked'), or by the desktop's choice for new figures
+      if (w.fig.windowStyle === 'docked') this.dock(w, false);
+      else if (this.dockNew && w.fig.windowStyle === 'normal' && !w.fig.dialog) this.dock(w, true);
+    }
+
+    /* The window of a figure that has waited without one. */
+    bringOut(w) {
+      if (!w.back) return;
+      w.back = false;
+      w.el.hidden = !w.fig.visible;
+      this._open(w);
+    }
+
+    bringBack() { for (const w of [...this.wins.values()]) this.bringOut(w); }
+
     apply(msg) {
       for (const id of msg.closed || []) this.remove(id);
       const opened = new Set();
@@ -3849,18 +3875,14 @@
         let w = this.wins.get(fig.id);
         this.fresh.add(fig.id);
         if (!w) {
-          w = new FigureWindow(this, fig);
+          w = new FigureWindow(this, fig, this.waits(fig));
           this.wins.set(fig.id, w);
           this.layer.append(w.el);
-          this.place(w);
-          opened.add(fig.id);
-          this.emit('opened', w);
-          // docked by the program (WindowStyle 'docked'), or by the desktop's choice for new figures
           w.engineStyle = fig.windowStyle;
-          if (fig.windowStyle === 'docked') this.dock(w, false);
-          else if (this.dockNew && fig.windowStyle === 'normal' && !fig.dialog) this.dock(w, true);
+          if (!w.back) { this._open(w); opened.add(fig.id); }
         } else {
           w.update(fig);
+          if (w.back && !this.waits(fig)) { this.bringOut(w); opened.add(fig.id); }
           // the program changed WindowStyle (a drawing sent before the page's own change says what it was, and is passed over)
           if (fig.windowStyle !== w.engineStyle) {
             w.engineStyle = fig.windowStyle;
@@ -3985,7 +4007,7 @@
 
     savePlaces() {
       for (const w of this.wins.values()) {
-        if (w.fig.dialog || w.docked) continue;
+        if (w.fig.dialog || w.docked || w.el.hidden) continue;
         this.places[w.fig.number] = { l: w.el.offsetLeft, t: w.el.offsetTop, w: w.el.offsetWidth, h: w.el.offsetHeight };
       }
       U.store.set('figplaces', this.places);
@@ -4005,9 +4027,11 @@
       if (w) this.focus(w, tell);
     }
 
-    raise(id) {
+    // (by the program, with figure(n): one that waits goes on waiting)
+    raise(id, byProgram = false) {
       const w = this.wins.get(id);
-      if (!w) return;
+      if (!w || (byProgram && w.back && this.waits(w.fig))) return;
+      this.bringOut(w);
       w.el.hidden = false;
       this.focus(w, false);
       if (w.docked) this.emit('show', w);
@@ -4063,6 +4087,7 @@
     startGinput(id, n, done) {
       const w = this.wins.get(id);
       if (!w) { done([]); return; }
+      this.bringOut(w);
       this.focus(w, false);
       this.ginput = { w, n, pts: [], done };
       w.stage.style.cursor = 'crosshair';

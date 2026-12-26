@@ -2,13 +2,15 @@
 // is on no screen. The program does what it is told on stdin, a line each, and
 // answers every line on stdout:
 //
-//   <id> NEW <a UUID> [private]     a page more, and its number: in the storage of that name, which is on the disk, or
-//                                   private: in memory alone, as that of a private window
+//   <id> NEW <a UUID> [through=<host>:<port>] [private]     a page more, and its number: in the storage of that name, which
+//                                   is on the disk, or private: in memory alone, as that of a private window. through: a
+//                                   proxy that all it asks for goes to (by CONNECT, also what is not https)
 //   <id> CLOSE <page>
 //   <id> EMPTY <a UUID>             everything in the storage of that name goes, once no page uses it any more
 //   <id> FIRST <page> <base64>      a script to run before the page's own, from the next time it is loaded
 //   <id> LOAD <page> <url>          answered when it is there
 //   <id> RELOAD <page>              and when it is there again
+//   <id> STALE <page>               what the engine itself keeps of the network goes (not what the page keeps)
 //   <id> EVAL <page> <base64>       the body of an async function: the text that it gives back
 //   <id> SIZE <page> <width>x<height>
 //   <id> MOUSE <page> move|down|up <x> <y> left|right|none <clicks> <held>
@@ -49,6 +51,7 @@
 //   pylab-webkit-page -AppleShowScrollBars Always|WhenScrolling     (bars that take room, or lie over what scrolls)
 //   pylab-webkit-page forget <UUID> ...
 import Cocoa
+import Network
 import WebKit
 
 setvbuf(stdout, nil, _IOLBF, 0)
@@ -251,6 +254,10 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegat
     web.stopLoading()
     window.contentView = nil
     window.close()
+    // Not left to the page's own end: a question that it never answers holds it, as it holds the question, and then its
+    // process with all its memory (600 MB, for one that has loaded Python) would last as long as this program.
+    let shut = NSSelectorFromString("_close")
+    if web.responds(to: shut) { web.perform(shut) }
   }
 
   /// A place in the page, counted from its top left corner, as one in the window.
@@ -296,6 +303,8 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegat
     case ("RELOAD", _):
       loading = id
       web.reload()
+    case ("STALE", _):
+      web.configuration.websiteDataStore.removeData(ofTypes: [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache], modifiedSince: .distantPast) { say(id) }
     case ("EVAL", 1):
       guard let js = text(p[0]) else { return say(id, "!not a script") }
       asked.insert(id)
@@ -541,6 +550,9 @@ var tabs: [Tab?] = []
   if p.count >= 3, p[1] == "NEW" {
     let store = stores[p[2]] ?? (p.last == "private" ? .nonPersistent() : WKWebsiteDataStore(forIdentifier: UUID(uuidString: p[2])!))
     stores[p[2]] = store
+    if let to = p.first(where: { $0.hasPrefix("through=") })?.dropFirst(8).split(separator: ":"), to.count == 2, let port = NWEndpoint.Port(String(to[1])) {
+      store.proxyConfigurations = [ProxyConfiguration(httpCONNECTProxy: .hostPort(host: NWEndpoint.Host(String(to[0])), port: port))]
+    }
     tabs.append(Tab(tabs.count, store))
     return say(p[0], String(tabs.count - 1))
   }

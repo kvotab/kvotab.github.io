@@ -940,6 +940,7 @@ async def user_interfaces(page):
     await ui_set(page, WAVE, '.pl-uislider input', '6')
     await page.ev(f"(() => {{ const i = {WAVE}.el.querySelector('.pl-uiedit input'); i.focus(); i.select(); return 1; }})()")
     await page.call('Input.insertText', {'text': '1.5'}, session=page.sid)
+    await until(page, f"{WAVE}.el.querySelector('.pl-uiedit input').value === '1.5'", 5)
     await vkey(page, 'Enter', 'Enter', 13, '\r')
     await idle(page)
     await page.ev(f"[...{WAVE}.el.querySelectorAll('.pl-uiradio')].find(l => l.textContent === 'Dotted').querySelector('input').click(); 1")
@@ -947,7 +948,7 @@ async def user_interfaces(page):
     await page.ev(f"{WAVE}.el.querySelector('.pl-uicheck input').click(); 1")
     await idle(page)
     out = await command(page, "l = findobj(0, 'Type', 'line'); fprintf('%s|%s|%s\\n', get(l, 'LineStyle'), get(l, 'Marker'), get(get(gca, 'Title'), 'String'))")
-    check('gui: popup, slider, edit, radio buttons and check box set the plot', out.rstrip().endswith(':|o|Square, frequency 6, amplitude 1.5'), True)
+    check('gui: popup, slider, edit, radio buttons and check box set the plot', out.rstrip().endswith(':|o|Square, frequency 6, amplitude 1.5'), True) or print('   ', out[-200:])
     x, y = [round(v) for v in await in_axes(page, WAVE, 3.1416, 1)]
     x0, y0, x1, y1 = [*await in_axes(page, WAVE, 0, 0), *await in_axes(page, WAVE, 1, 1)]
     await page.click(x, y)

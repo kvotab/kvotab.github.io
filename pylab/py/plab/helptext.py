@@ -765,6 +765,9 @@ histcounts: Counts of values in bins.
     [N, edges] = histcounts(X, nbins)
     [N, edges] = histcounts(X, edges)
     [N, edges, bin] = histcounts(...)
+    N = histcounts(..., 'BinMethod', 'auto' | 'scott' | 'fd' | 'integers' | 'sturges' | 'sqrt')
+    N = histcounts(..., 'BinWidth', w, 'BinLimits', [a b])
+    N = histcounts(..., 'Normalization', 'count' | 'probability' | 'percentage' | 'countdensity' | 'pdf' | 'cumcount' | 'cdf')
 histc: Counts of values between edges (the last bin holds values equal to the last edge).
     n = histc(x, edges)
     [n, bin] = histc(x, edges)
@@ -3820,10 +3823,20 @@ histogram: A histogram of data.
     histogram(X)
     histogram(X, nbins)
     histogram(X, edges)
-    histogram(..., 'Normalization', 'probability' | 'pdf' | 'count')
+    histogram(..., 'BinMethod', 'auto' | 'scott' | 'fd' | 'integers' | 'sturges' | 'sqrt')
+    histogram(..., 'BinWidth', w, 'BinLimits', [a b])
+    histogram(..., 'Normalization', 'count' | 'probability' | 'percentage' | 'countdensity' | 'pdf' | 'cumcount' | 'cdf')
+    histogram(..., 'DisplayStyle', 'bar' | 'stairs', 'Orientation', 'vertical' | 'horizontal')
     histogram(C)
     h = histogram(...)
+    * The bins are worked out again when h.NumBins, h.BinWidth, h.BinEdges, h.BinLimits, h.BinMethod or h.Data is set.
     * For a categorical array C, a bar for each category with its count (or 'probability' or 'percentage'), the axis named by the categories; h is the bars.
+morebins: A histogram's bins made more, and so narrower.
+    morebins(h)
+    n = morebins(h)
+fewerbins: A histogram's bins made fewer, and so wider.
+    fewerbins(h)
+    n = fewerbins(h)
 hist: A histogram (older; histogram is preferred), or its counts.
     hist(y)
     hist(y, nbins)
@@ -6668,13 +6681,14 @@ pyrun: Run Python code, and take its variables.
     [a, b] = pyrun(code, ["a" "b"])
     x = pyrun(code, "x", "name", value, ...)
     * code is text: a line, or a string array or cell of lines. It runs in Python's __main__, whose variables stay from one pyrun to the next; the name-value pairs are set there first. What Python prints shows in the Command Window.
-    * The functions of Python's modules are called as py.module.function(args) (py.math.sqrt(2), py.numpy.linspace(0, 1, pyargs('num', int32(5)))), its builtins as py.name (py.list({1, 2}), py.len(x)); an object's methods and attributes are read with a dot, p.method(args), and p(k) is an item of a list (from 1) or of a dict (by key). The Python is the one PyLAB runs on: in the page, the browser's (Pyodide), with NumPy, SciPy and the modules the page has loaded.
+    * The functions of Python's modules are called as py.module.function(args) (py.math.sqrt(2), py.numpy.linspace(0, 1, pyargs('num', int32(5)))), its builtins as py.name (py.list({1, 2}), py.len(x)); an object's methods and attributes are read with a dot, p.method(args), and p(k) is an item of a list (from 1) or of a dict (by key). The Python is the one PyLAB runs on: in the page, the browser's (Pyodide), with NumPy, SciPy and the packages that come with it (pandas, SymPy, scikit-learn and more), which are fetched the first time they are imported.
+    * A Python file tools.py in the current folder or on the search path is a module: import tools, py.tools.twice(21). One that has changed is read again at the next call. Python's own modules are found first.
     * Values going to Python: a scalar becomes a float (an int for an integer class, a bool for logical), a vector a 1-D NumPy array and a matrix a 2-D one, [] None, text str (a string array or char matrix a list of them), a cell a tuple, a struct a dict, a function handle a Python function that calls it. Coming back: None is [], bool logical, int int64, float double, str char; anything else stays a Python object, which double, single, the integer classes, logical, cell, char, string, struct and length convert.
 pyrunfile: Run a Python file, and take its variables.
     pyrunfile("file.py")
     pyrunfile("file.py arg1 arg2")
     x = pyrunfile(file, "x", "name", value, ...)
-    * The file runs in a namespace of its own, as __main__, with sys.argv its name and the words after it. Values cross as for pyrun.
+    * The file runs in a namespace of its own, as __main__, with sys.argv its name and the words after it. Values cross as for pyrun. It imports the modules beside it first.
 pyenv: The Python that PyLAB runs on.
     pe = pyenv
     * Its Version, Executable, Home, Status and ExecutionMode ('InProcess'). It cannot be changed: PyLAB is a Python program, and the page's Python is the browser's.
@@ -9363,6 +9377,9 @@ filebrowser: Show the Current Folder.
 openvar: Open a variable in the Variables view.
     openvar(name)
     * name is a variable's name, or a part of one such as 's.data' or 'c{2}'.
+visdiff: Compare two text files side by side.
+    visdiff(file1, file2)
+    * What differs is marked, line by line and word by word. The .m of a program's name can be left out. A file's earlier versions are in the Editor's Compare menu.
 matlabRelease: Which release this is.
     r = matlabRelease
     * PyLAB is no release of MATLAB: Release is "PyLAB", Stage "release", Update 0, Date not known. isMATLABReleaseOlderThan compares releases.

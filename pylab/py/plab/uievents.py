@@ -96,10 +96,7 @@ async def call(cb, src, evt):
 
 def report(e, obj, prop):
     """An error in a callback is shown; what was running goes on."""
-    m = R.as_merror(e)
-    m.stack = m.stack or R.stack_of(e.__traceback__)
-    R.LASTERR[0] = m
-    R.write(R.format_error(m), 'err')
+    R.report_error(e)
     if isinstance(obj, Timer):
         R.write(f"Error while evaluating {prop} for timer '{obj.props['Name']}'.\n\n", 'err')
     else:

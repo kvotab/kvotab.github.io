@@ -1138,11 +1138,64 @@ def setxor(nargout, *args):
 
 # ---- histograms and binning ---------------------------------------------------------------------
 
-def nice_edges(x, nbins=None, binwidth=None, limits=None):
-    """Bin edges as histogram and histcounts choose them: a round bin width
-    (Scott's rule when no number is given), edges on its multiples; always
-    doubles (a whole-number width would otherwise make integer edges)."""
+BIN_METHODS = ('auto', 'scott', 'fd', 'integers', 'sturges', 'sqrt')
+BIN_NORMS = ('count', 'probability', 'percentage', 'countdensity', 'pdf', 'cumcount', 'cdf')
+
+
+def nice_edges(x, nbins=None, binwidth=None, limits=None, method=None):
+    """Bin edges as histogram and histcounts choose them: a round bin width, edges on its multiples; always doubles (a
+    whole-number width would otherwise make integer edges). With no number and no width given, by the method: a bin round
+    each whole number ('integers', and 'auto' where the data are whole numbers over at most 50), Scott's rule ('scott',
+    else 'auto'), Freedman and Diaconis's ('fd'), or as many bins as Sturges's rule or the square root says."""
+    if nbins is None and binwidth is None:
+        v = x[np.isfinite(x)].astype(F64)
+        n, lo, hi = v.size, float(v.min()) if v.size else 0.0, float(v.max()) if v.size else 0.0
+        if method == 'integers' or (method in (None, 'auto') and n and hi - lo <= 50 and np.all(v == np.floor(v))):
+            a, b = (lo, hi) if limits is None else (float(limits[0]), float(limits[1]))
+            step = max(1.0, _nice((b - a) / 65536) if b - a > 65536 else 1.0)
+            inner = np.arange(math.floor(a / step + 0.5) + 0.5, b / step, 1.0) * step
+            if limits is not None:
+                return np.concatenate([[a], inner[(inner > a) & (inner < b)], [b]])
+            return np.concatenate([[(round(a / step) - 0.5) * step], inner, [(round(b / step) + 0.5) * step]])
+        if method == 'fd' and n > 1 and hi > lo:
+            q = np.quantile(v, [0.25, 0.75], method='hazen')
+            if q[1] > q[0]:
+                binwidth = max(_nice(2 * (q[1] - q[0]) / n ** (1 / 3)), _nice((hi - lo) / 1000))
+        elif method in ('sturges', 'sqrt') and n and hi > lo:
+            binwidth = _nice((hi - lo) / math.ceil(1 + math.log2(n) if method == 'sturges' else math.sqrt(n)))
     return np.asarray(_nice_edges(x, nbins, binwidth, limits), F64)
+
+
+def bin_method(v, who):
+    m = opt_lower(v)
+    if m not in BIN_METHODS:
+        raise err(f'MATLAB:{who}:InvalidInput', "'BinMethod' is 'auto', 'scott', 'fd', 'integers', 'sturges' or 'sqrt'.", who)
+    return m
+
+
+def bin_norm(v, who):
+    m = opt_lower(v)
+    if m not in BIN_NORMS:
+        raise err(f'MATLAB:{who}:InvalidNormalization', "'Normalization' is " + ', '.join(f"'{s}'" for s in BIN_NORMS[:-1]) + f" or '{BIN_NORMS[-1]}'.", who)
+    return m
+
+
+def scaled_counts(n, edges, total, norm):
+    """Counts of bins as 'Normalization' has them; total: how many values there are, binned or not."""
+    total = max(total, 1)
+    if norm == 'probability':
+        return n / total
+    if norm == 'percentage':
+        return 100 * n / total
+    if norm == 'pdf':
+        return n / total / np.diff(edges)
+    if norm == 'countdensity':
+        return n / np.diff(edges)
+    if norm == 'cumcount':
+        return np.cumsum(n)
+    if norm == 'cdf':
+        return np.cumsum(n) / total
+    return n
 
 
 def _nice_edges(x, nbins, binwidth, limits):
@@ -1180,6 +1233,10 @@ def _nice_edges(x, nbins, binwidth, limits):
         if (hi - lo) / binwidth > 1000:
             binwidth = _nice((hi - lo) / 1000)
     w = binwidth
+    if limits is not None:
+        # from the one limit to the other: the outer bins are as wide as is left for them
+        inner = w * np.arange(math.floor(lo / w) + 1, math.ceil(hi / w))
+        return np.concatenate([[lo], inner[(inner > lo) & (inner < hi)], [hi]])
     start = math.floor(lo / w) * w
     stop = math.ceil(hi / w) * w
     if stop <= hi:
@@ -1208,8 +1265,7 @@ def _nice(v):
 
 
 def bin_counts(x, edges):
-    """Counts per bin: [e(k), e(k+1)), the last bin closed."""
-    x = x[np.isfinite(x)] if x.dtype.kind == 'f' else x
+    """Counts per bin: [e(k), e(k+1)), the last bin closed; the bin of each value, and whether it is in one (a NaN is not)."""
     idx = np.searchsorted(edges, x, side='right') - 1
     idx = np.where(x == edges[-1], len(edges) - 2, idx)
     ok = (idx >= 0) & (idx < len(edges) - 1)
@@ -1225,6 +1281,7 @@ def histcounts(nargout, *args):
     edges = None
     binwidth = None
     limits = None
+    method = None
     norm = 'count'
     if rest and opt_str(rest[0]) is None:
         e = darr(rest[0]).reshape(-1)
@@ -1246,24 +1303,17 @@ def histcounts(nargout, *args):
         elif key == 'binedges':
             edges = darr(val).reshape(-1)
         elif key == 'normalization':
-            norm = opt_lower(val)
+            norm = bin_norm(val, 'histcounts')
+        elif key == 'binmethod':
+            method = bin_method(val, 'histcounts')
+        else:
+            raise err('MATLAB:histcounts:InvalidOption', f"histcounts has no option '{opt_str(rest[i]) or key}'.", 'histcounts')
         i += 2
     if edges is None:
         xx = x if limits is None else x[(x >= limits[0]) & (x <= limits[1])]
-        edges = nice_edges(xx, nbins, binwidth, limits)
+        edges = nice_edges(xx, nbins, binwidth, limits, method)
     n, idx, ok = bin_counts(x, edges)
-    w = np.diff(edges)
-    if norm == 'probability':
-        n = n / max(x.size, 1)
-    elif norm == 'pdf':
-        n = n / max(x.size, 1) / w
-    elif norm == 'countdensity':
-        n = n / w
-    elif norm == 'cumcount':
-        n = np.cumsum(n)
-    elif norm == 'cdf':
-        n = np.cumsum(n) / max(x.size, 1)
-    r = out(n.reshape(1, -1))
+    r = out(scaled_counts(n, edges, x.size, norm).reshape(1, -1))
     if nargout <= 1:
         return r
     binidx = np.where(ok, idx + 1, 0).astype(F64)

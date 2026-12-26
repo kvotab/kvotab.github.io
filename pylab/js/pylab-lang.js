@@ -25,6 +25,7 @@
    PL.lang.functions(text)   the functions a text defines, each with its line
    PL.lang.callAt(text, pos)  the call whose parentheses a place is in
    PL.lang.moved(was, now)   where the lines of a text are after a change of it
+   PL.lang.KEYWORDS          the words that are no names
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -609,5 +610,5 @@
     return `${html}</span>`;
   }
 
-  PL.lang = { lineTokens, highlight, highlightPython, complete, sections, indent, blockIndent, nextIndent, wordAt, names, assigned, matchAt, statementEnd, functions, callAt, moved };
+  PL.lang = { lineTokens, highlight, highlightPython, complete, sections, indent, blockIndent, nextIndent, wordAt, names, assigned, matchAt, statementEnd, functions, callAt, moved, KEYWORDS };
 })(window);

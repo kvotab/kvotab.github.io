@@ -504,14 +504,11 @@ async def _evaluate(code, W, path):
     try:
         await R.run_script(R.compile_file(path, code), W)
         return True
-    except MError as e:
-        e.stack = e.stack or R.stack_of(e.__traceback__)
-        R.write(R.format_error(e), 'err')
     except Interrupt:
         raise
     except Exception as e:  # noqa: BLE001 -- as a command's failure is told
         m = R.as_merror(e)
-        m.stack = R.stack_of(e.__traceback__)
+        m.stack = m.stack or R.stack_of(e.__traceback__)
         R.write(R.format_error(m), 'err')
     return False
 

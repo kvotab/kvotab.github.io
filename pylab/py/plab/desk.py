@@ -287,6 +287,95 @@ def import_end():
     SHOWN.pop(IMPORT, None)
 
 
+# ---- a copy of all the files, put back --------------------------------------------------------------------------------------
+
+BACKUP_MAX = 1 << 30          # unpacked, all of it
+
+
+def _backup_files(z, home):
+    """The files of a ZIP file with the paths they get in the home folder; the folder around them that a copy of the
+    home folder has (its own name) is left out, and so are dot files and what macOS adds."""
+    found = [(i, i.filename.replace('\\', '/').lstrip('/')) for i in z.infolist() if not i.is_dir()]
+    lead = os.path.basename(home) + '/'
+    whole = bool(found) and all(n.startswith(lead) for _, n in found)
+    out = []
+    for i, n in found:
+        n = n[len(lead):] if whole else n
+        p = os.path.normpath(os.path.join(home, n))
+        if not p.startswith(home + '/') or any(s.startswith('.') or s == '__MACOSX' for s in p[len(home) + 1:].split('/')):
+            continue
+        out.append((i, p))
+    return out
+
+
+def _alike(path, data):
+    try:
+        with open(path, 'rb') as f:
+            return f.read() == data
+    except OSError:
+        return False
+
+
+def backup_look(path, home='/home/user'):
+    """What putting a ZIP file's files into the home folder would do: how many there are, how many are there already with the
+    same contents, and the paths of those that are there with others."""
+    import zipfile
+    try:
+        with zipfile.ZipFile(path) as z:
+            files = _backup_files(z, home)
+            if sum(i.file_size for i, _ in files) > BACKUP_MAX:
+                return json.dumps({'error': 'unpacked it is larger than 1 GB.'})
+            res = {'files': len(files), 'same': 0, 'differ': []}
+            for i, p in files:
+                if os.path.isdir(p):
+                    return json.dumps({'error': f'{p[len(home) + 1:]} is a file in it and a folder here.'})
+                if not os.path.exists(p):
+                    continue
+                if os.path.getsize(p) == i.file_size and _alike(p, z.read(i)):
+                    res['same'] += 1
+                else:
+                    res['differ'].append(p[len(home) + 1:])
+    except (OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError) as e:
+        return json.dumps({'error': f'it is not a ZIP file that can be read ({e}).'})
+    res['differ'].sort(key=str.lower)
+    return json.dumps(res)
+
+
+def backup_restore(path, how='replace', home='/home/user'):
+    """The files put there, with the dates they had. how, for those that are there with other contents: 'replace' them,
+    'keep' them, or 'both' (the backup's gets _backup after its name)."""
+    import datetime
+    import zipfile
+    res = {'written': 0, 'replaced': []}
+    try:
+        with zipfile.ZipFile(path) as z:
+            for i, p in _backup_files(z, home):
+                data = z.read(i)
+                if os.path.exists(p):
+                    if _alike(p, data) or how == 'keep':
+                        continue
+                    if how == 'both':
+                        stem, ext = os.path.splitext(p)
+                        p, k = f'{stem}_backup{ext}', 2
+                        while os.path.exists(p) and not _alike(p, data):
+                            p, k = f'{stem}_backup{k}{ext}', k + 1
+                    else:
+                        res['replaced'].append(p)
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                with open(p, 'wb') as f:
+                    f.write(data)
+                res['written'] += 1
+                try:
+                    t = datetime.datetime(*i.date_time).timestamp()
+                    os.utime(p, (t, t))
+                except (ValueError, OverflowError, OSError):
+                    pass
+    except (OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError) as e:
+        res['error'] = str(e)
+    R.bump_epoch()
+    return json.dumps(res)
+
+
 # ---- the workspace kept ------------------------------------------------------------------------------------------------------
 
 def _keeps(v):

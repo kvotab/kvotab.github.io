@@ -160,6 +160,7 @@ C('no stored output or figure names a folder of the machine that built it', not 
 if len(built) == len(slugs):
     idx = D.index(built)
     C('index.json names each function once, with the shared arrays', D.dumps(idx) == open(os.path.join(D.DOCS, 'index.json'), encoding='utf-8').read())
+    C('search.json has the text of every page, for the search in all of Help', D.dumps(D.search(built)) == open(os.path.join(D.DOCS, 'search.json'), encoding='utf-8').read())
 
 # the examples' figures carry what the page draws
 figs = [(p['names'][0], ex['title'], f) for doc in built.values() for p in doc['pages'] for ex in p['examples'] for f in ex['figures']]

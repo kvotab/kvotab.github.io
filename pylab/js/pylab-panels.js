@@ -531,7 +531,10 @@
         { label: 'Upload a folder…', title: 'A folder of your computer with all that is in it', action: () => this.app.pickUploadFolder(this.path) },
         { label: 'Find Files…', action: () => this.app.findFiles() },
         { label: 'Download this folder as ZIP', title: 'The folder and all that is in it, as one file', action: () => this.app.downloadFolder(this.path) },
-        { label: 'Refresh', action: () => this.refresh() },
+        { label: 'Deleted files…', title: 'Those of the last 30 days, to be restored', action: () => this.app.deletedFiles() },
+        '-',
+        ...PL.disk.items(this.app),
+        { label: 'Refresh', action: async () => { await PL.disk.look(); this.refresh(); } },
       ];
     }
 
@@ -611,6 +614,7 @@
         U.menu(x, y, [
           { heading: `${all.length} chosen` },
           { label: 'Open', action: () => all.filter((f) => !f.dir).forEach((f) => this.open(f)) },
+          all.length === 2 && all.every((f) => !f.dir) ? { label: 'Compare the two', title: 'Side by side, what differs marked', action: () => this.app.compareFiles(...all.map((f) => U.joinPath(this.path, f.name))) } : null,
           { label: 'Download as ZIP', action: () => this.app.downloadFolder(this.path, all.map((f) => f.name)) },
           { label: 'Move to…', action: () => this.moveAsk(all.map((f) => f.name)) },
           { label: 'Delete…', kbd: 'Del', action: () => this.removeAll(all) },
@@ -630,6 +634,8 @@
         '-',
         it.dir ? { label: 'Download as ZIP', title: 'The folder and all that is in it, as one file', action: () => this.app.downloadFolder(p) }
           : { label: 'Download', action: () => this.app.downloadFile(p) },
+        it.dir ? null : { label: 'Earlier versions…', title: 'The texts it had before it was changed', action: () => this.app.openVersions(p) },
+        it.dir ? null : { label: 'Compare with…', title: 'Another file beside it, what differs marked', action: () => this.app.compareAsk(p) },
         { label: 'Rename…', kbd: 'F2', action: () => this.rename(it) },
         { label: 'Move to…', action: () => this.moveAsk([it.name]) },
         { label: 'Duplicate', disabled: it.dir, action: () => this.app.duplicateFile(p) },
@@ -697,7 +703,11 @@
       const one = items[0], n = items.length, folders = items.filter((i) => i.dir).length;
       const what = n === 1 ? `Delete ${one.dir ? 'the folder ' : ''}${one.name}${one.dir ? ' and everything in it' : ''}?`
         : `Delete these ${n}${folders ? `, ${folders === 1 ? 'a folder' : `${folders} folders`} with everything in ${folders === 1 ? 'it' : 'them'} among them` : ''}: ${items.length > 6 ? `${items.slice(0, 5).map((i) => i.name).join(', ')} and ${n - 5} more` : items.map((i) => i.name).join(', ')}?`;
-      if (!(await U.confirm('Delete', `${what} This cannot be undone.`, 'Delete'))) return;
+      const large = items.filter((i) => !i.dir && i.size > 20 * 1024 * 1024);
+      const back = !this.app.persistent ? 'This cannot be undone.' : large.length ? `${large.length === n ? (n === 1 ? 'It is' : 'They are') : large.map((i) => i.name).join(' and ') + (large.length === 1 ? ' is' : ' are')} too large to be kept, so this cannot be undone.`
+        : `${n === 1 && !one.dir ? 'It' : 'What is deleted'} can be restored for 30 days (Deleted files… in this window’s menu).`;
+      const there = PL.disk.rootOf(this.path) ? `${n === 1 ? 'It goes' : 'They go'} from the folder on your computer too. ` : '';
+      if (!(await U.confirm('Delete', `${what} ${there}${back}`, 'Delete'))) return;
       for (const it of items) {
         const p = U.joinPath(this.path, it.name);
         try { await PL.engine.fs('remove', { path: p }); this.app.fileRemoved(p); } catch (e) { U.toast(`Could not delete ${it.name}: ${e.message}`); }

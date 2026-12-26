@@ -12,6 +12,9 @@ whoever writes in them.
   nothing to complete, in a comment and in a text file.
 - marks: the bracket at the caret and its partner are marked, and a
   block's opening word and its end, where the coloured text has them.
+- names: the name the caret rests on is marked wherever it is used, with ticks
+  in the strip; F2 gives it another name there, in one step of undo, and says
+  what is wrong with a name as it is typed.
 - find: Find is case-blind until Match case is pressed, Whole word, every
   match marked and the one the search stands at marked apart, counted,
   stepped through, replaced; the bar fits a phone; the compiled Python has
@@ -149,13 +152,12 @@ HELPERS = r"""window.T = {
     return [...document.querySelectorAll('.pl-menu [role^=menuitem]')].map((b) => b.textContent);
   },
   pick(label) { const b = [...document.querySelectorAll('.pl-menu [role^=menuitem]')].find((x) => x.textContent === label); if (!b) return false; b.click(); return true; },
-  // the page's own question answered: the text put in its field, OK pressed
-  async answer(text) {
-    for (let i = 0; i < 200 && !document.querySelector('.pl-dialog input[type=text]'); i++) await T.wait(20);
+  // a name given in Save As, and Save pressed
+  async saveAs(text) {
+    for (let i = 0; i < 80 && !document.querySelector('.pl-dialog .pl-pick-list'); i++) await T.wait(25);
     const d = document.querySelector('.pl-dialog');
     d.querySelector('input[type=text]').value = text;
-    [...d.querySelectorAll('.pl-dfoot button')].find((b) => b.textContent === 'OK').click();
-    return 1;
+    [...d.querySelectorAll('.pl-dfoot button')].find((b) => b.textContent === 'Save').click();
   },
   async bytes(path) { return PL.util.base64Of(new Uint8Array(await PL.engine.fs('read', { path, binary: true }))); },
 }; 1"""
@@ -265,6 +267,9 @@ async def reload(page):
             break
         await asyncio.sleep(0.1)
     state = await wait_engine(page)
+    if state == 'ready':
+        # (Python is; the page is when what was open before is open again, and says then which Python it has)
+        await until(page, '!!PL.app.versionEl.textContent', 60)
     await idle(page)
     await page.ev(HELPERS)
     return state
@@ -301,6 +306,13 @@ async def sec_strip():
               (len(set(o['tabs'])) == 1, o['tabs'][0] > before + 20, abs(o['tabs'][0] - max(o['own'])) < 1, o['own'].index(max(o['own']))), (True, True, True, 0)) or print('   ', o)
         await page.ev("(() => { PL.app.strips.home[0].style.minHeight = ''; PL.app.fitStrip(); return 1; })()")
         check('strip: and as tall as before once it is not', (await page.ev(STRIP))['tabs'][0], before)
+        # a small laptop's window: every button of the three tabs in sight, with a program open; an app has one more
+        await page.call('Emulation.setDeviceMetricsOverride', {'width': 1280, 'height': 800, 'deviceScaleFactor': 1, 'mobile': False}, session=page.sid)
+        await asyncio.sleep(0.6)
+        await page.ev("PL.app.newScript('x = 1;'); 1")
+        await until(page, "PL.app.current && PL.app.current.kind === 'file'", 5)
+        wide = await page.ev("['home', 'plots', 'editor'].map((k) => { PL.app.showStrip(k); return PL.app.stripEl.scrollWidth - PL.app.stripEl.clientWidth; })")
+        check('strip: a window of 1280 has room for all of it', (wide, await page.ev('PL.app.appGroup.hidden')), ([0, 0, 0], True))
         await page.call('Emulation.setDeviceMetricsOverride', {'width': 900, 'height': 800, 'deviceScaleFactor': 1, 'mobile': False}, session=page.sid)
         await asyncio.sleep(0.6)
         await strip_checks(page, 'the window made narrow')
@@ -391,7 +403,8 @@ async def sec_complete():
         frame = await page.ev("T.box(T.ed('comp.m').el)")
         check('complete: at a name further along a line far down the file, the list is at the name',
               bool(box and name) and abs(box[0] - name[0]) < 3 and (name[1] + name[3] - 2 <= box[1] <= name[1] + name[3] + 10 or name[1] - 10 <= box[1] + box[3] <= name[1] + 2), True) or print('   ', box, name)
-        check('complete: and the name is in view', bool(name and frame) and frame[1] <= name[1] and name[1] + name[3] <= frame[1] + frame[3], True) or print('   ', name, frame)
+        # (the browser itself brings the caret into view, to a whole pixel)
+        check('complete: and the name is in view', bool(name and frame) and frame[1] <= name[1] and name[1] + name[3] < frame[1] + frame[3] + 1, True) or print('   ', name, frame)
         await escape(page)
 
         await begin(page, 'w = linsp')
@@ -545,6 +558,115 @@ async def sec_marks():
 
 # ---- find ---------------------------------------------------------------------------------------
 FIND = "Sigma = 1; sigma = 2;\nsigmaX = sigma + Sigma;\n% sigma here\n"
+
+
+NAMES = '''total = 0;
+for k = 1:3
+  total = total + half(k);   % total grows
+end
+s.total = total;
+disp('total')
+f = @(total) total + 1;
+
+function y = half(x)
+%HALF  Half of it.
+total = x;
+y = total/2;
+end
+'''
+
+
+async def sec_names():
+    page = await fresh()
+    try:
+        await page.ev(f"T.open('names.m', {json.dumps(NAMES)})")
+        at = [m.start() for m in re.finditer('total', NAMES)]
+        script = [at[0], at[1], at[2], at[5]]
+
+        async def rest(offset):
+            await page.ev(f"T.caret('names.m', {offset})")
+            await asyncio.sleep(0.2)
+            return await until(page, "T.ed('names.m')._used && T.marks('names.m', '.ple-use').length", 5)
+
+        check('names: the caret at rest on a variable: it is marked where the script uses it', await rest(at[1] + 2), 4)
+        check('names: ... and nowhere else', await page.ev(f"T.marked('names.m', '.ple-use', {json.dumps([[a, a + 5] for a in script])})"), True)
+        await until(page, "T.ed('names.m').el.parentElement.querySelector('.ple-bar .tick.is-use') && 1", 5)      # (the strip is there when the text has been checked)
+        check('names: a tick in the strip for each line', await page.ev("[...T.ed('names.m').el.parentElement.querySelectorAll('.ple-bar .tick.is-use')].map((t) => t.title.replace(/:.*/, ''))"), ['Line 1', 'Line 3', 'Line 5'])
+        await page.ev("[...T.ed('names.m').el.parentElement.querySelectorAll('.ple-bar .tick.is-use')][2].click(); 1")
+        check('names: a press on one goes to it, and the marks stay', await page.ev("[T.ed('names.m').ta.selectionStart, T.marks('names.m', '.ple-use').length]"), [at[5], 4])
+        await page.ev("T.caret('names.m', 'for ')")
+        check('names: gone when the caret goes elsewhere', await until(page, "T.marks('names.m', '.ple-use').length === 0", 3), True)
+        check('names: the variable of the same name in the function', await rest(at[-1] + 1), 2)
+        check('names: a function: its first line and its call', await rest(NAMES.index('half')), 2)
+        await typed(page, 'x')
+        check('names: typing takes the marks away at once', await page.ev("T.marks('names.m', '.ple-use').length"), 0)
+        await page.ev("T.reset('names.m', " + json.dumps(NAMES) + ", 0)")
+
+        # another name
+        async def ask(offset):
+            await page.ev(f"T.caret('names.m', {offset})")
+            await vkey(page, 'F2', 'F2', 113)
+            return await until(page, "document.querySelector('.pl-dialog .pl-dsaid')?.textContent", 5)
+
+        async def put(name):
+            await page.ev(f"(() => {{ const i = document.querySelector('.pl-dialog input'); i.value = {json.dumps(name)}; i.dispatchEvent(new Event('input', {{ bubbles: true }})); return 1; }})()")
+            return await page.ev("document.querySelector('.pl-dialog .pl-dsaid').textContent")
+
+        check('names: F2: how many places it is about', await ask(at[2] + 5), 'At 4 places in the script.')
+        check('names: ... the name to begin with, chosen', await until(page, "(() => { const i = document.activeElement; return i.tagName === 'INPUT' && [i.value, i.selectionStart, i.selectionEnd]; })()", 3), ['total', 0, 5])
+        check('names: what is no name', await put('2nd'), 'A name begins with a letter, and has only letters, digits and _ after it.')
+        await enter(page)
+        check('names: ... is not taken', await page.ev("[document.querySelectorAll('.pl-dialog').length, document.querySelector('.pl-dialog input').getAttribute('aria-invalid')]"), [1, 'true'])
+        check('names: a word of the language', await put('while'), 'while is a word of the language.')
+        check('names: one that is there', await put('k'), 'There is a k in the script already.')
+        check('names: a function of PyLAB’s: said, but let through', await put('cumsum'), 'At 4 places in the script. cumsum is also a function of PyLAB’s: this hides it there.')
+        await put('sumOfAll')
+        await enter(page)
+        await until(page, "!document.querySelector('.pl-dialog')", 3)
+        want = NAMES
+        for a in reversed(script):
+            want = want[:a] + 'sumOfAll' + want[a + 5:]
+        check('names: renamed there and nowhere else', await page.ev("T.ed('names.m').value"), want)
+        check('names: ... the caret where it was in the name', await page.ev("(() => { const e = T.ed('names.m'); return [T.line(e), e.ta.selectionStart === e.ta.selectionEnd, document.activeElement === e.ta]; })()"), ['  sumOfAll = sumOfAll + half(k);   % total grows', True, True])
+        check('names: ... it is said, and which text has the old name', await page.ev("document.querySelector('.pl-toast').textContent"), 'total is sumOfAll now, at 4 places. A text on line 6 has the old name still.')
+        await history(page)
+        check('names: one step of undo', await page.ev("T.ed('names.m').value"), NAMES)
+
+        # a function, by the button
+        await page.ev(f"T.caret('names.m', {NAMES.index('half')})")
+        await page.ev("PL.app.showStrip('editor'); [...document.querySelectorAll('.pl-strip button')].find((b) => b.textContent === 'Rename…').click(); 1")
+        check('names: the button in the EDITOR tab', await until(page, "document.querySelector('.pl-dialog .pl-dsaid')?.textContent", 5), 'At 2 places in this file.')
+        await put('halved')
+        await page.ev("[...document.querySelectorAll('.pl-dialog button')].find((b) => b.textContent === 'Rename').click(); 1")
+        check('names: a function renamed', await until(page, "T.ed('names.m').value.includes('function y = halved(x)') && T.ed('names.m').value.includes('total + halved(k)')", 3), True)
+        await page.ev("PL.app.save(T.doc('names.m')).then(() => PL.app.runCurrent()).then(() => 1)")
+        await idle(page)
+        check('names: ... and the program runs', (await command(page, 'disp(total)')).rstrip().endswith('3\n>>') or '     3' in (await page.ev(OUTPUT))[-20:], True)
+
+        # what cannot be
+        async def refused(offset, name='names.m'):
+            await page.ev("document.querySelector('.pl-toast')?.remove(); 1")
+            await page.ev(f"T.caret({json.dumps(name)}, {offset})")
+            await vkey(page, 'F2', 'F2', 113)
+            return await until(page, "document.querySelector('.pl-toast')?.textContent", 5)
+        now = await page.ev("T.ed('names.m').value")
+        check('names: a function of PyLAB’s own', await refused(now.index('disp') + 1), 'disp is no name of this file’s own: it can change its variables, and the functions that are in it.')
+        check('names: no name there', await refused(now.index('1:3')), 'Put the cursor on the name of a variable, or of a function that is in this file.')
+        await page.ev("T.open('broken.m', 'a = 1;\\nb = (a;\\n')")
+        check('names: a file that cannot be read', (await refused(0, 'broken.m') or '').startswith('Line 2 cannot be read ('), True)
+        await page.ev("T.open('main1.m', 'function y = main1(x)\\ny = x;\\nend\\n')")
+        await page.ev("T.caret('main1.m', 14)")
+        await vkey(page, 'F2', 'F2', 113)
+        await until(page, "!!document.querySelector('.pl-dialog input')", 5)
+        await put('other')
+        await page.ev("[...document.querySelectorAll('.pl-dialog button')].find((b) => b.textContent === 'Rename').click(); 1")
+        check('names: the file’s first function: how others call it', await until(page, "document.querySelector('.pl-toast')?.textContent.startsWith('main1 is') && document.querySelector('.pl-toast').textContent", 5), 'main1 is other now, at 1 place. Other programs call it by the file’s name, main1.m, as before.')
+        await page.ev("T.open('notes.txt', 'total and total')")
+        check('names: not in a text file', await refused(2, 'notes.txt'), 'Only names in a program file (.m) are changed.')
+        await leave(page, 'names')
+    except BaseException:
+        await page.close()
+        raise
 
 
 def places(text, word, case=False, whole=False):
@@ -744,6 +866,8 @@ async def sec_help():
         await f1(page)
         check('help: with nothing typed, Help\'s first page', await until(page, "T.heading()[1] === 'PyLAB'", 8), True)
         # (the row whose key is F1 and nothing else: F10, F11 and F12 begin with it too)
+        await page.ev("PL.app.openHelp('topic:keys'); 1")
+        await until(page, "!!PL.app.current.view.querySelector('.pl-keys, table')", 6)
         keys = await page.ev("(() => { const rows = [...PL.app.current.view.querySelectorAll('tr')].map((r) => [...r.children].map((c) => c.textContent.trim())); "
                              "return [rows.some((r) => r[0] === 'F1' && /Help/.test(r[1] || '')), rows.some((r) => r[0] === 'Tab' && /Editor/.test(r[1] || ''))]; })()")
         check('help: the keys\' table has F1 and the Editor\'s Tab', keys, [True, True])
@@ -807,7 +931,7 @@ async def sec_kept():
         check('kept: a file renamed has its text kept by the new name at once, and by the old no longer', (got, await page.ev("[!!T.doc('r0.m'), T.doc('r1.m').dirty]")), ([['r1.m', len(r0) + 6]], [False, True]))
         # saved under another name: the new file has the text, the old one what was saved, and nothing is kept by either name
         await page.ev("(() => { window.__as = PL.app.saveAs(T.doc('r1.m')); return 1; })()")
-        await page.ev("T.answer('r2.m')")
+        await page.ev("T.saveAs('r2.m')")
         await page.ev("window.__as.then(() => 1)")
         check('kept: saved under another name, nothing is kept by either name',
               (await until(page, f"({KEPT}).length === 0", 4), await page.ev("Promise.all([PL.engine.fs('read', { path: T.dir + '/r1.m' }), PL.engine.fs('read', { path: T.dir + '/r2.m' })])"),
@@ -827,8 +951,12 @@ async def sec_kept():
         await until(page, "!!(T.doc('a.m') && T.doc('b.m'))", 10)
         check('kept: two files are back with their text, the one not in the list of open files too',
               await page.ev("[T.ed('a.m').value, T.doc('a.m').dirty, T.ed('b.m').value, T.doc('b.m').dirty]"), [a0 + 'c = 3;x = 9;', True, b0 + 'x = 9;', True])
-        check('kept: a file gone from the disk is not opened, and nothing is kept of it', (await page.ev("!!T.doc('c.m')"), await page.ev(KEPT)), (False, [['a.m', len(a0) + 12], ['b.m', len(b0) + 6]]))
-        check('kept: the Command Window names both', 'a.m and b.m are open as you left them, with changes that are not saved yet.' in (await page.ev(OUTPUT)), True)
+        # (what was not saved of a file is all there is of it, when the file has gone meanwhile)
+        check('kept: and so is the text of a file gone from the disk', (await until(page, "!!T.doc('c.m')", 6), await page.ev("[T.ed('c.m').value, T.doc('c.m').dirty]"), await page.ev(KEPT)),
+              (True, ['c = 0;\nx = 9;', True], [['a.m', len(a0) + 12], ['b.m', len(b0) + 6], ['c.m', 13]]))
+        said = await page.ev(OUTPUT)
+        check('kept: the Command Window names all three', any(f'{a}.m, {b}.m and {c}.m are open as you left them, with changes that are not saved yet.' in said for a, b, c in ('abc', 'acb')), True)
+        await page.ev("PL.app.save(T.doc('c.m')).then(() => PL.app.closeDoc(T.doc('c.m'))).then(() => 1)")
         # what is kept is the file's own text by now: not a change
         await page.ev("PL.engine.fs('write', { path: T.dir + '/b.m', data: T.ed('b.m').value }).then(() => 1)")
         await asyncio.sleep(0.6)
@@ -883,7 +1011,7 @@ async def sec_zip():
         check('zip: the item is there to press', await page.ev("T.pick('Download as ZIP')"), True)
         got = os.path.join(tmp, 'pack.zip')
         for _ in range(150):
-            if os.path.exists(got) and not [n for n in os.listdir(tmp) if n.endswith('.crdownload')]:
+            if os.path.exists(got) and zipfile.is_zipfile(got):
                 break
             await asyncio.sleep(0.1)
         check('zip: the browser writes pack.zip', os.path.exists(got), True)
@@ -976,14 +1104,21 @@ async def sec_status():
         await asyncio.sleep(0.3)
         check('status: nor where the browser keeps them already', await page.ev("window.__kept.asked"), 1)
         await page.ev("window.__kept.has = false; 1")
-        # the engine's dialog
-        await page.ev("PL.app.engineInfo(); 1")
-        told = await until(page, "(() => { const d = document.querySelector('.pl-dialog'); return d && /Your files live in this browser/.test(d.textContent) && /short of room|keeps them/.test(d.textContent) && d.textContent; })()", 4) or ''
+        # the engine's dialog, in a browser that may clear them, in one that has promised not to, and in Safari
+        async def dialog(safari, promised):
+            await page.ev(f"PL.keeping.sevenDays = () => {json.dumps(safari)}; window.__kept.has = {json.dumps(promised)}; PL.app.engineInfo(); 1")
+            told = await until(page, "(() => { const d = document.querySelector('.pl-dialog'); return d && /Your files live in this browser/.test(d.textContent) && /short of room|keeps them|deletes them/.test(d.textContent) && d.textContent; })()", 8) or ''
+            await page.ev("[...document.querySelectorAll('.pl-dialog .pl-dfoot button')].find((b) => b.textContent === 'Close').click(); 1")
+            await until(page, "!document.querySelector('.pl-dialog')", 4)
+            return told
+
+        check('status: that it is Safari is told by the browser', await page.ev("PL.keeping.sevenDays() === (/^Apple/.test(navigator.vendor) && !PL.offline.installed())"), True)
+        told = await dialog(False, False)
         check('status: the engine\'s dialog says the files may be cleared, and how to copy them', 'A browser short of room may clear them: Download this folder as ZIP' in told, True) or print('   ', told[-300:])
-        await page.ev("[...document.querySelectorAll('.pl-dialog .pl-dfoot button')].find((b) => b.textContent === 'Close').click(); window.__kept.has = true; PL.app.engineInfo(); 1")
-        told = await until(page, "(() => { const d = document.querySelector('.pl-dialog'); return d && /short of room|keeps them/.test(d.textContent) && d.textContent; })()", 4) or ''
+        told = await dialog(False, True)
         check('status: or that the browser keeps them', 'The browser keeps them until this site’s data is cleared.' in told, True) or print('   ', told[-300:])
-        await page.ev("[...document.querySelectorAll('.pl-dialog .pl-dfoot button')].find((b) => b.textContent === 'Close').click(); 1")
+        told = await dialog(True, True)
+        check('status: or, whatever it has promised, that Safari deletes them, and how to back them up', 'Safari deletes them when you have not used PyLAB for seven days of browsing: Files and Storage makes a backup of them.' in told, True) or print('   ', told[-300:])
     finally:
         await leave(page, 'status')
 
@@ -1366,7 +1501,7 @@ async def sec_paper():
         await leave(page, 'paper')
 
 
-SECTIONS = {'strip': sec_strip, 'complete': sec_complete, 'marks': sec_marks, 'find': sec_find, 'help': sec_help, 'kept': sec_kept, 'zip': sec_zip, 'status': sec_status,
+SECTIONS = {'strip': sec_strip, 'complete': sec_complete, 'marks': sec_marks, 'names': sec_names, 'find': sec_find, 'help': sec_help, 'kept': sec_kept, 'zip': sec_zip, 'status': sec_status,
             'undo': sec_undo, 'presses': sec_presses, 'asks': sec_asks, 'boxes': sec_boxes, 'paper': sec_paper}
 
 

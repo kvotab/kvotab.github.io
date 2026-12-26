@@ -12,10 +12,15 @@
        const ed = new PL.Editor({ value, readOnly, language, complete, forms });
        ed.el                 the element to place
        ed.value              the text (setting it resets the undo history)
+       ed.renew(text)        the text as another has changed it: the caret, breakpoints and marks stay at what they are at
        ed.on('change' | 'cursor' | 'gutter' | 'gutterMenu' | 'key' | 'moved', fn)
        ed.setBreakpoints(lines, info) / ed.setArrow(line) / ed.setLint(items)
+       ed.setBand(line)      a band behind a line, for a while (0: none)
+       ed.watched = true     then 'edited' (where a line is now, the text), 'replaced' and 'scroll' are told as well
        ed.messageHere() / ed.nextMessage(dir) / ed.fixHere()
        ed.worth = (name) => a text      what a name is worth, shown when the mouse rests on it
+       ed.uses = (text, at) => promise of { spans }      where the name at a place is used: marked when the caret rests on it
+       ed.replaceAt(spans, text)        each of those places given another text, in one step of undo
        ed.revealLine(n, select) / ed.cursorLine() / ed.selectedText()
        ed.wordAtCaret()      the name the caret is in or beside (or selected)
        ed.callAtCaret()      the function whose parentheses the caret is in
@@ -38,7 +43,8 @@
    The bracket at the caret and its partner are marked, and so are a block's
    opening word and its end (PL.lang.matchAt), under the text; Find marks
    what it found there too, since a text field shows no selection while the
-   Find field has the focus.
+   Find field has the focus. So is a name that the caret has rested on, at every
+   place where it is used, with ticks in the strip at the right edge.
 
    An opening bracket or a quote typed brings its closing one (typing that one
    then goes past it, Backspace between the two takes both); with text
@@ -97,7 +103,10 @@
       this.bpInfo = {};
       this.arrow = 0;
       this.lint = [];
+      this.fault = null;             // { line, message }: where the program stopped
       this.worth = null;
+      this.uses = null;
+      this._used = null;             // the name the caret rested on: { spans, lines }, as the text is now
       this.tip = null;
       this.hint = forms && PL.CallHint ? new PL.CallHint({
         call: () => this._callHere(),
@@ -161,7 +170,7 @@
       });
       this.ta.addEventListener('blur', () => { this._marks(); this._closeComplete(); this._leaveTip(); if (this.hint) this.hint.close(); });
       this.ta.addEventListener('pointerdown', () => { this._closeComplete(); this._closeTip(); });
-      this.el.addEventListener('scroll', () => { this._gutterDraw(); this._closeComplete(); this._closeTip(); if (this.hint) this.hint.close(); if (this._found || this.lint.length) this._marks(); });
+      this.el.addEventListener('scroll', () => { this._gutterDraw(); this._closeComplete(); this._closeTip(); if (this.hint) this.hint.close(); if (this._found || this._used || this.lint.length) this._marks(); if (this.watched) this.emit('scroll'); });
       this.el.addEventListener('pointermove', (ev) => { if (ev.pointerType !== 'touch') this._rest(ev); });
       this.el.addEventListener('pointerleave', () => { clearTimeout(this._restTimer); this._leaveTip(); });
       const lineAt = (ev) => {
@@ -195,7 +204,31 @@
     }
 
     get value() { return this.ta.value; }
-    set value(v) { this.ta.value = this._was = String(v ?? ''); this._hist = { base: this.ta.value, undo: [], redo: [] }; this._draw(true); }
+    set value(v) {
+      this.ta.value = this._was = String(v ?? '');
+      this._used = null;
+      this._hist = { base: this.ta.value, undo: [], redo: [] };
+      this._draw(true);
+      if (this.watched) this.emit('replaced');
+    }
+
+    renew(text) {
+      const was = this.ta.value;
+      if (text === was) return;
+      const { selectionStart: a, selectionEnd: b, selectionDirection: way } = this.ta;
+      const most = Math.min(was.length, text.length);
+      let head = 0, tail = 0;
+      while (head < most && was.charCodeAt(head) === text.charCodeAt(head)) head += 1;
+      while (tail < most - head && was.charCodeAt(was.length - 1 - tail) === text.charCodeAt(text.length - 1 - tail)) tail += 1;
+      const at = (i) => (i <= head ? i : i >= was.length - tail ? i + text.length - was.length : Math.min(i, text.length - tail));
+      this.ta.value = text;
+      this.ta.setSelectionRange(at(a), at(b), way);
+      this._hist = { base: this.ta.value, undo: [], redo: [] };
+      this._follow();
+      this._draw(true);
+      this._cursor();
+    }
+
     get long() { return this.ta.value.length > LONG; }
     get readOnly() { return this.ta.readOnly; }
     set readOnly(on) { this.ta.readOnly = !!on; this.el.classList.toggle('is-readonly', !!on); }
@@ -258,6 +291,7 @@
       for (const x of this.lint) if (!lint.has(x.line) || (x.kind === 'error' && lint.get(x.line).kind !== 'error')) lint.set(x.line, x);
       for (let i = first; i <= last; i++) {
         const d = el('div', { class: 'ple-gl', style: { top: `${pad + (i - 1) * lh}px` } }, el('span', { class: 'n' }, String(i)));
+        if (this.fault && this.fault.line === i) { d.classList.add('is-fault'); d.title = this.fault.message; }
         if (this.breakpoints.has(i)) {
           // a condition: amber; turned off: hollow
           const inf = this.bpInfo[i];
@@ -302,10 +336,35 @@
     _cursor() {
       this._sections();
       this._marks();
+      this._usesSoon();
       if (this.hint) this.hint.follow();
       // (the caret stays above a phone's keyboard; where a selection ends is no concern of the page's)
       if (document.activeElement === this.ta && this.ta.selectionStart === this.ta.selectionEnd) U.aboveKeys(() => this.lineBox());
       this.emit('cursor', this.cursorLine(), this.cursorCol());
+    }
+
+    /* The name at the caret, asked for when that has rested a moment: it stays marked while the caret is at one of its places. */
+    _usesSoon() {
+      clearTimeout(this._usesTimer);
+      const ta = this.ta, at = ta.selectionStart, alone = at === ta.selectionEnd;
+      if (this._used && alone && this._used.spans.some(([a, b]) => at >= a && at <= b)) return;
+      if (this._used) { this._used = null; this._marks(); this._barDraw(); }
+      if (!this.uses || !alone || this.long || !L.wordAt(ta.value, at)) return;
+      this._usesTimer = setTimeout(async () => {
+        const text = ta.value;
+        let r = null;
+        try { r = await this.uses(text, at); } catch (e) { /* Python is not there yet */ }
+        if (!r || !r.spans || r.spans.length < 2 || ta.value !== text || ta.selectionStart !== at || ta.selectionEnd !== at) return;
+        const lines = [];              // [line, where the name is in it]
+        let ls = 0, line = 1;
+        for (const [a] of r.spans) {
+          for (let k = text.indexOf('\n', ls); k >= 0 && k < a; k = text.indexOf('\n', ls)) { ls = k + 1; line += 1; }
+          if (!lines.length || lines[lines.length - 1][0] !== line) lines.push([line, a]);
+        }
+        this._used = { spans: r.spans, lines };
+        this._marks();
+        this._barDraw();
+      }, 350);
     }
 
     /* ---- marks under the text ----------------------------------------------- */
@@ -317,38 +376,19 @@
       const ta = this.ta;
       const boxes = [];
       if (this._painted === ta.value) {
+        if (this._used) this._onShow(this._used.spans, (h, line, ls) => { const box = this._rangeBox(h[0], h[1], 'ple-use', line, ls); if (box) boxes.push(box); });
         if (this._found && this._found.hits.length) {
-          const v = ta.value;
-          const hits = this._found.hits;
-          const here = hits[this._found.at];
-          const lh = this._lh();
-          const first = Math.max(0, Math.floor(this.el.scrollTop / lh) - 2);
-          const last = Math.ceil((this.el.scrollTop + this.el.clientHeight) / lh) + 2;
-          // only the lines on show, found by where each starts: the text is gone through once, whatever was found
-          let ls = 0;
-          let line = 0;
-          while (line < first) {
-            const k = v.indexOf('\n', ls);
-            if (k < 0) break;
-            ls = k + 1;
-            line += 1;
-          }
-          if (line === first) {
-            // (the hits are in the text's order: the first of them at or after the first line on show)
-            let lo = 0;
-            let hi = hits.length;
-            while (lo < hi) { const mid = (lo + hi) >> 1; if (hits[mid][0] < ls) lo = mid + 1; else hi = mid; }
-            for (let i = lo, shown = 0; i < hits.length; i++) {
-              const h = hits[i];
-              for (let k = v.indexOf('\n', ls); k >= 0 && k < h[0]; k = v.indexOf('\n', ls)) { ls = k + 1; line += 1; }
-              if (line > last) break;
-              // (a screen of one letter's hits: 2,000 marks and the one the search stands at)
-              if (shown >= MARKS && h !== here) continue;
-              const box = this._rangeBox(h[0], h[1], h === here ? 'ple-found is-at' : 'ple-found', line, ls);
-              if (box) { boxes.push(box); shown += 1; }
-            }
-          }
+          const here = this._found.hits[this._found.at];
+          let shown = 0;
+          this._onShow(this._found.hits, (h, line, ls) => {
+            // (a screen of one letter's hits: 2,000 marks and the one the search stands at)
+            if (shown >= MARKS && h !== here) return;
+            const box = this._rangeBox(h[0], h[1], h === here ? 'ple-found is-at' : 'ple-found', line, ls);
+            if (box) { boxes.push(box); shown += 1; }
+          });
         }
+        const f = this._faultBox();
+        if (f) boxes.unshift(f);
         for (const b of this._lintBoxes()) boxes.push(b);
         if (this.language === 'matlab' && document.activeElement === ta && ta.selectionStart === ta.selectionEnd) {
           const m = L.matchAt(ta.value, ta.selectionStart);
@@ -356,6 +396,23 @@
         }
       }
       if (boxes.length || this.marksEl.firstChild) this.marksEl.replaceChildren(...boxes);
+    }
+
+    /* Of places given in the text's order, those in the lines on show: fn(place, its line, 0-based, where that starts). The
+       text is gone through once, however many there are. */
+    _onShow(places, fn) {
+      const v = this.ta.value, lh = this._lh();
+      const first = Math.max(0, Math.floor(this.el.scrollTop / lh) - 2);
+      const last = Math.ceil((this.el.scrollTop + this.el.clientHeight) / lh) + 2;
+      let ls = 0, line = 0;
+      while (line < first) { const k = v.indexOf('\n', ls); if (k < 0) return; ls = k + 1; line += 1; }
+      let lo = 0, hi = places.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (places[mid][0] < ls) lo = mid + 1; else hi = mid; }
+      for (let i = lo; i < places.length; i++) {
+        for (let k = v.indexOf('\n', ls); k >= 0 && k < places[i][0]; k = v.indexOf('\n', ls)) { ls = k + 1; line += 1; }
+        if (line > last) break;
+        fn(places[i], line, ls);
+      }
     }
 
     /* A box behind the text from offset a to b (on one line), as the coloured text has it: any font, tabs and
@@ -387,6 +444,17 @@
       return el('div', { class: cls, style: { left: `${r.left - c.left}px`, top: `${this._pad() + line * lh}px`, width: `${r.width}px`, height: `${lh}px` } });
     }
 
+    /* The line where the program stopped: a band behind it, and after its end why. */
+    _faultBox() {
+      const f = this.fault, ln = f && this.hl.children[f.line - 1];
+      if (!ln) return null;
+      const range = document.createRange();
+      range.selectNodeContents(ln);
+      const right = range.getBoundingClientRect().right - this.code.getBoundingClientRect().left;
+      return el('div', { class: 'ple-fault', style: { top: `${this._pad() + (f.line - 1) * this._lh()}px` } },
+        el('span', { style: { left: `${Math.max(right, 0) + 26}px` } }, f.message));
+    }
+
     /* The name the caret is in or beside, or the one selected: '' when there is none. */
     wordAtCaret() {
       const sel = this.selectedText().trim();
@@ -403,6 +471,16 @@
 
     setBreakpoints(lines, info) { this.breakpoints = new Set(lines); this.bpInfo = info || {}; this._gutterDraw(); }
     setArrow(line) { this.arrow = line || 0; this._gutterDraw(); if (line) this.revealLine(line, false); }
+    /* The code can be scrolled so many pixels at least, however short it is (the column of its output is longer: pylab-beside.js). */
+    get reach() { return this._reach || 0; }
+    set reach(px) { if (px !== this.reach) { this._reach = px; this.inner.style.minHeight = px ? `calc(100% + ${px}px)` : ''; } }
+    setBand(line) {
+      if (!this.band) { if (!line) return; this.band = el('div', { class: 'ple-band' }); this.curline.after(this.band); }
+      this.band.hidden = !line;
+      if (line) this.band.style.top = `${this._pad() + (line - 1) * this._lh()}px`;
+    }
+    // where the program stopped by an error, and what it said; line 0: nowhere
+    setFault(line, message = '') { this.fault = line ? { line, message } : null; this._gutterDraw(); this._marks(); }
     // what the checker found in the text as it is now
     setLint(items) { this.lint = items || []; this._gutterDraw(); this._marks(); }
 
@@ -410,12 +488,18 @@
     _follow() {
       const was = this._was, now = this.ta.value;
       this._was = now;
-      if (was === now || !(this.lint.length || this.breakpoints.size || this.arrow)) return;
+      if (was !== now) this._used = null;
+      const marks = this.lint.length || this.breakpoints.size || this.arrow || this.fault;
+      if (was === now || !(marks || this.watched)) return;
       const to = L.moved(was, now);
-      if (this.lint.length) {
+      if (this.watched) this.emit('edited', to, now);
+      if (!marks) return;
+      if (this.lint.length || this.fault) {
         // (one whose own line was typed in goes: the checker looks at the text again in a moment)
         const a = was.split('\n'), b = now.split('\n');
-        this.lint = this.lint.map((x) => { const l = to(x.line - 1); return l >= 0 && b[l] === a[x.line - 1] ? { ...x, line: l + 1 } : null; }).filter(Boolean);
+        const along = (x) => { const l = to(x.line - 1); return l >= 0 && b[l] === a[x.line - 1] ? { ...x, line: l + 1 } : null; };
+        this.lint = this.lint.map(along).filter(Boolean);
+        if (this.fault) this.fault = along(this.fault);
       }
       if (this.arrow) this.arrow = Math.max(0, to(this.arrow - 1) + 1);
       this.emit('moved', to);
@@ -461,17 +545,23 @@
       bar.style.right = `${this.el.offsetWidth - this.el.clientWidth}px`;
       const errors = this.lint.filter((x) => x.kind === 'error').length, warnings = this.lint.length - errors;
       const said = [errors ? `${errors} mistake${errors === 1 ? '' : 's'}` : '', warnings ? `${warnings} warning${warnings === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ');
-      const key = JSON.stringify([this._lines, this.lint.map((x) => [x.line, x.kind, x.message])]);
+      const used = this._used ? this._used.lines : [];
+      const key = JSON.stringify([this._lines, used, this.lint.map((x) => [x.line, x.kind, x.message])]);
       if (key === this._barKey) return;
       this._barKey = key;
       const sum = el('button', { class: `sum is-${errors ? 'error' : warnings ? 'warning' : 'ok'}`, type: 'button', tabindex: '-1',
         title: said ? `${said}: press for the next one (F8)` : 'The code checker found nothing', 'aria-label': said || 'The code checker found nothing' });
       sum.addEventListener('click', () => this.nextMessage(1));
-      bar.replaceChildren(sum, ...this.lint.map((x) => {
-        const t = el('button', { class: `tick is-${x.kind || 'error'}`, type: 'button', tabindex: '-1', title: `Line ${x.line}: ${x.message}`, style: { top: `calc(16px + (100% - 24px) * ${(x.line - 1) / Math.max(1, this._lines)})` } });
-        t.addEventListener('click', () => this._toMessage(x));
+      const tick = (line, kind, title, fn) => {
+        const t = el('button', { class: `tick is-${kind}`, type: 'button', tabindex: '-1', title, style: { top: `calc(16px + (100% - 24px) * ${(line - 1) / Math.max(1, this._lines)})` } });
+        t.addEventListener('click', fn);
         return t;
-      }));
+      };
+      // (a name used all over a long file: as many of its lines as the strip has places for)
+      const some = used.filter(([l], i) => !i || Math.floor(l / this._lines * 400) !== Math.floor(used[i - 1][0] / this._lines * 400));
+      const go = (l, a) => { this.ta.focus({ preventScroll: true }); this.ta.setSelectionRange(a, a); this.revealLine(l, false); this._cursor(); };
+      bar.replaceChildren(sum, ...some.map(([l, a]) => tick(l, 'use', `Line ${l}: the name at the cursor`, () => go(l, a))),
+        ...this.lint.map((x) => tick(x.line, x.kind || 'error', `Line ${x.line}: ${x.message}`, () => this._toMessage(x))));
     }
 
     // the message at the caret: about what it stands in, else any of its line's; null when there is none
@@ -484,7 +574,7 @@
     /* What the margin and the marks show of a line, in words: for a screen reader, which reads the text alone. */
     lineSaid(line) {
       const info = this.bpInfo[line] || {};
-      return [this.arrow === line ? 'Paused here' : '',
+      return [this.arrow === line ? 'Paused here' : '', this.fault && this.fault.line === line ? `The program stopped here: ${this.fault.message}` : '',
         this.breakpoints.has(line) ? `Breakpoint${info.on === false ? ', off' : ''}${info.cond ? `, when ${info.cond}` : ''}` : '',
         ...this.lint.filter((x) => x.line === line).map((x) => `${x.kind === 'error' ? 'Error' : 'Warning'}: ${x.message}`)].filter(Boolean).join('. ');
     }
@@ -656,7 +746,8 @@
       const b = end - q;
       const mid = text.slice(p, text.length - q);
       const nl = breaks(mid);
-      if (nl >= 2 && nl * (breaks(v) + 1) > BIG) this._bigEdit(a, b, mid, sel);
+      // (behind another tab Safari's own edit is not in the text that a page reads)
+      if ((nl >= 2 && nl * (breaks(v) + 1) > BIG) || !ta.getClientRects().length) this._bigEdit(a, b, mid, sel);
       else {
         ta.setSelectionRange(a, b);
         this._undo.look();
@@ -668,6 +759,18 @@
         if (!ok) this._bigEdit(a, b, mid, sel);
       }
       ta.setSelectionRange(caret, caret);
+    }
+
+    /* Each of these places (in the text's order) given another text, in one step of undo; the caret stays in the one it was in. */
+    replaceAt(spans, text) {
+      const v = this.ta.value, at = this.ta.selectionStart;
+      const caret = spans.reduce((c, [a, b]) => (at > b ? c + text.length - (b - a) : at > a ? c + Math.min(at - a, text.length) - (at - a) : c), at);
+      const from = spans[0][0], to = spans[spans.length - 1][1];
+      let out = '', p = from;
+      for (const [a, b] of spans) { out += v.slice(p, a) + text; p = b; }
+      this.replaceRange(from, to, out);
+      this.ta.setSelectionRange(caret, caret);
+      this._cursor();
     }
 
     /* An edit put in at once, its undo kept here (see BIG); sel is the
@@ -1088,7 +1191,9 @@
       const lh = this._lh();
       const top = this._pad() + (this.cursorLine() - 1) * lh;
       const f = this.el;
-      if (top + lh > f.scrollTop + f.clientHeight) f.scrollTop = Math.ceil(top + lh - f.clientHeight);
+      // (clientHeight is a whole number, and may be more than there is)
+      const view = f.clientHeight - Math.max(0, f.offsetHeight - f.getBoundingClientRect().height);
+      if (top + lh > f.scrollTop + view) f.scrollTop = Math.ceil(top + lh - view);
       if (top < f.scrollTop) f.scrollTop = top;
       this._revealAcross(this.ta.selectionStart, this.ta.selectionStart);
     }

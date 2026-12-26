@@ -36,6 +36,36 @@ openvar('s.data')
 # See also
 workspace
 
+@ visdiff
+Two text files side by side, with what differs between them marked.
+
+The comparison opens as a tab among the open files. A line that only one of the files has, and a line that was changed, has a sign and a colour, and in a changed line the words that differ are marked too. Longer stretches that are the same are folded away; a press on one unfolds it. Next and Previous (F8 and Shift+F8) go from one difference to another.
+
+# Syntax
+visdiff(file1, file2)
+    The two files compared, the first at the left.
+# Inputs
+file1, file2 — text
+    The names of two text files. `.m` can be left out after the name of a program.
+# Examples
+## What was changed in a list
+> One line was changed and one is new.
+writelines(["bread"; "milk, 1 litre"; "butter"], 'before.txt')
+writelines(["bread"; "milk, 2 litres"; "butter"; "cheese"], 'after.txt')
+visdiff('before.txt', 'after.txt')
+## Compared only when they differ
+> A program that checks its results against the ones expected can show what differs when something does.
+writelines(["mean 2.50"; "std 1.29"], 'expected.txt')
+writelines(["mean 2.50"; "std 1.12"], 'result.txt')
+same = isequal(fileread('expected.txt'), fileread('result.txt'))
+if ~same
+    visdiff('expected.txt', 'result.txt')
+end
+# Notes
+A file's earlier versions are compared with the text there is now from the Editor: Compare in the EDITOR tab.
+# See also
+isequal fileread
+
 @ matlabRelease
 Which release is running.
 

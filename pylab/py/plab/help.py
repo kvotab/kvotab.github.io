@@ -27,6 +27,12 @@ stem stop string strings strip subs subtitle sum summary surface switch synchron
 times title trace transpose true truncate try type union unique upper values version view wait warning web week weekday what
 which while white who whos width year years zeros zip zoom NaN Inf NaT
 polar box contour dialog histogram mesh quantile bandwidth builtin spline
+add adjacency append boundary buffer calendar cancel centroid clip cluster compare copy decomposition degree dictionary distances
+edge edges entropy enumeration estimate evaluate events feedback fit fitted forecast holes impulse inconsistent initial invert
+lag layout license linkage loss margin memory missing movie nearest overshoot parallel partition pattern perimeter pivot place
+pole posterior predict present preview progress read rectangle regions reset residuals response resume rotate scale scales
+scramble show shuffle sigma smooth specular square stack step subset subtract tall test training transform types volume wavelets
+window zero
 '''.split())
 
 # a name as the text writes it: not inside another word, a field (s.name), a handle's @, a quoted option or a format
@@ -175,9 +181,17 @@ def _file_see_also(text):
     return '\n'.join(out)
 
 
-def help_for(name):
+def _wrap(text, width, indent, more=''):
+    """A line of help for the Command Window, broken between words; the lines after the first are indented as it is, and by more."""
+    import textwrap
+    return textwrap.wrap(text, width, initial_indent=indent, subsequent_indent=indent + more, break_long_words=False, break_on_hyphens=False) or ['']
+
+
+def help_for(name, width=76):
     """{'name', 'kind', 'text'} for help NAME and doc NAME; 'text' is plain,
-    'linked' the same with links (and base_linked, how_linked, see)."""
+    its lines at most width long where they can be, 'linked' the same with
+    links. For the Help panel, which breaks its lines itself, base and
+    base_linked (without How it works), how, how_linked and see."""
     name = name.strip()
     if not name:
         return {'name': '', 'kind': 'overview', 'text': overview()}
@@ -193,28 +207,29 @@ def help_for(name):
     if entry is not None:
         names = _names()
         summary, syntax, more = entry if len(entry) == 3 else (entry[0], entry[1], '')
-        lines = [f' {name} - {summary}']
+        lines, short = [f' {name} - {summary}'], _wrap(f'{name} - {summary}', width, ' ', '   ')
         if syntax:
             lines += [''] + ['    ' + s for s in syntax]
+            short += [''] + [l for s in syntax for l in _wrap(s, width, '    ', '    ')]
         if more:
             lines += [''] + ['    ' + l for l in more.split('\n')]
-        base = '\n'.join(lines) + '\n'
-        res = {'name': name, 'kind': 'builtin', 'text': base, 'summary': summary,
-               'base_linked': linkify(base, name, names)}
-        linked = res['base_linked']
+            short += [''] + [l for m in more.split('\n') for l in _wrap(m, width, '    ')]
+        base, text = '\n'.join(lines) + '\n', '\n'.join(short) + '\n'
+        res = {'name': name, 'kind': 'builtin', 'text': text, 'summary': summary,
+               'base': base, 'base_linked': linkify(base, name, names)}
+        linked = linkify(text, name, names)
         how = HOW.get(name)
         if how:
             # the Help panel sets these out as paragraphs; the Command Window has them wrapped
-            res['base'] = base
             res['how'] = [{'p': b} if kind == 'p' else {'pre': '\n'.join(b)} for kind, b in how]
             res['how_linked'] = [{'p': linkify(b, name, names)} if kind == 'p' else {'pre': '\n'.join(b)} for kind, b in how]
-            ht = how_text(how)
+            ht = how_text(how, width)
             res['text'] += '\n' + ht
             linked += '\n' + linkify(ht, name, names)
         see = see_also(name)
         res['see'] = see
         if see:
-            plain, marked = _see_line(see)
+            plain, marked = _see_line(see, width)
             res['text'] += '\n' + '\n'.join(plain) + '\n'
             linked += '\n' + '\n'.join(marked) + '\n'
         res['linked'] = linked

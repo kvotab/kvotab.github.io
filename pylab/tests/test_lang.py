@@ -611,13 +611,24 @@ from plab.help import see_also, strip_links  # noqa: E402
 h = help_for('mean')
 lk = h['linked']
 C('help mean: functions it names are links, ordinary words and its own name are not',
-  '\x01help:std\x02std\x03' in lk and '\x01help:fitdist\x02' in lk and '\x01help:mean\x02' not in lk and 'so too median' in strip_links(lk)
+  '\x01help:std\x02std\x03' in lk and '\x01help:fitdist\x02' in lk and '\x01help:mean\x02' not in lk and 'so too median' in ' '.join(strip_links(lk).split())
   and '\x01help:median\x02median\x03,' not in lk.split('See also')[0], lk[:400])
 C('help mean: See also at the end, its names links, the same text plain in text',
   h['text'].rstrip().split('\n')[-1].startswith(' See also: ') and lk.rstrip().split('\n')[-1].count('\x01help:') == len(h['see']) >= 3
   and strip_links(lk) == h['text'], h['see'])
 C('help: every entry has a See also list of other functions that have help',
   all(see_also(n) and all(m in HELP and m != n for m in see_also(n)) for n in HELP), [n for n in HELP if not see_also(n)][:5])
+def _long(n, w=76):
+    # the lines of a function's help that are longer than w, though they have a word to break before
+    return [l for l in help_for(n, w)['text'].split('\n') if len(l) > w and ' ' in l.strip() and not l.startswith('      ')]
+
+
+C('help: every line has room in the Command Window', not any(_long(n) for n in HELP), [(n, _long(n)[:1]) for n in HELP if _long(n)][:5])
+C('help: ... in a narrow one too, and what goes on in another line is indented as it began',
+  ([(n, _long(n, 40)[:1]) for n in ('visdiff', 'histogram', 'plot', 'mean') if _long(n, 40)], help_for('visdiff', 40)['text'].split('\n')[:9]),
+  ([], [' visdiff - Compare two text files side', '    by side.', '', '    visdiff(file1, file2)', '', '    What differs is marked, line by line', '    and word by word. The .m of a', "    program's name can be left out. A", "    file's earlier versions are in the"]))
+C('help: ... a call form that is too long for a line too', help_for('histogram')['text'].split('\n')[5:7], ["    histogram(..., 'BinMethod', 'auto' | 'scott' | 'fd' | 'integers' |", "        'sturges' | 'sqrt')"])
+C('help: the Help panel gets its lines whole', [max(len(l) for l in help_for('visdiff')['base'].split('\n')) > 150, help_for('visdiff', 40)['base'] == help_for('visdiff')['base']], [True, True])
 C('help: See also lines wrap within the Command Window', all(len(l) <= 76 for n in ('plot', 'sum', 'sobolindices', 'datetime') for l in help_for(n)['text'].split(' See also')[1].split('\n')), True)
 from plab import worker_api as _WA  # noqa: E402
 from plab.helptext import HELP as _HELP  # noqa: E402

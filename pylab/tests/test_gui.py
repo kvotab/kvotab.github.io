@@ -875,8 +875,13 @@ check("a control's style is a choice", prop(insp('b'), 'Style')['options'][:3], 
 run("delete(t)")
 check('a deleted object is said to be gone', json.loads(W.inspect_object(idof('t'))), {'ok': False, 'error': 'That object has been deleted.'})
 run("figure; hh = histogram(randn(100, 1), 10);")
-check("a histogram's bins are shown, not changed (set would not count again)", (prop(insp('hh'), 'NumBins')['kind'],
-                                                                                 prop(insp('hh'), 'BinEdges')['kind']), ('readonly', 'readonly'))
+check("a histogram's number of bins can be changed, its edges are shown", (prop(insp('hh'), 'NumBins')['kind'], prop(insp('hh'), 'BinEdges')['kind']),
+      ('number', 'readonly'))
+change('hh', 'NumBins', {'kind': 'number', 'value': '4'})
+check('... and the bars are counted anew', num('[numel(hh.Values), sum(hh.Values)]'), [4.0, 100.0])
+check('... a number of bins that cannot be is refused, and nothing is changed', ('positive whole number' in change('hh', 'NumBins', {'kind': 'number', 'value': '-3'})[0], num('hh.NumBins')), (True, 4.0))
+change('hh', 'BinMethod', {'kind': 'enum', 'value': 'sturges'})
+check('... its way of choosing them is a choice', (text('hh.BinMethod'), prop(insp('hh'), 'BinMethod')['options'][0]), ('sturges', 'auto'))
 run("figure; yyaxis left; plot(1:3); yyaxis right; plot(3:-1:1); ylabel('R');")
 check('the right y-axis of yyaxis is in the tree with its label and plot',
       [r['label'] for r in json.loads(W.inspect_object(val('f').id if False else STORE.current.id))['tree']][-3:],

@@ -59,6 +59,8 @@
     begin() { this.text = ''; this.kind = 'out'; this.since = this.left = 0; this.last = ''; this.said = false; }
 
     add(text, kind) {
+      // (the link under an error: where it is, is said once, and not after every error)
+      if (kind === 'explain') { this.explain = this.explain || 'new'; return; }
       const now = performance.now();
       if (kind === 'err' && this.kind !== 'err' && !/^\s*Error/.test(text)) this.text += `\nError: ${text.trimStart()}`;
       else this.text += text;
@@ -82,6 +84,7 @@
         this.room -= Math.min(l.length, SAY_LINE);
       }
       this.text = '';
+      if (this.explain === 'new') { this.explain = 'told'; say.push('Explain, the link before the prompt, says more of it.'); }
       if (end && this.left) { say.push(this.left > 1 ? `${this.left} more lines, the last: ${short(this.last)}` : short(this.last)); this.left = 0; }
       if (say.length) { this.said = true; U.say(say.join('\n')); }
     }
@@ -148,30 +151,42 @@
           { label: 'Create script from selection', action: () => this.emit('script', this.commandsOf(text)) },
         ]);
       });
-      this.out.addEventListener('click', (ev) => {
-        const a = ev.target.closest('[data-path]');
-        if (a) { ev.preventDefault(); this.emit('link', a.dataset.path, Number(a.dataset.line) || 0); }
-        const h = ev.target.closest('[data-run]');
-        if (h) { ev.preventDefault(); this.emit('submit', h.dataset.run); }
-        const w = ev.target.closest('[data-page]');
-        if (w) { ev.preventDefault(); this.emit('page', w.dataset.page, w); }
-        const p = ev.target.closest('[data-props]');
-        if (p) {
-          ev.preventDefault();
-          PL.engine.call('all_properties', Number(p.dataset.props)).then((r) => this.write(r.text, 'out')).catch(() => {});
-        }
-      });
+      this.out.addEventListener('click', (ev) => this.press(ev));
+    }
+
+    /* A press on a link of the output (here, or beside the code). */
+    press(ev) {
+      const a = ev.target.closest('[data-path]');
+      if (a) { ev.preventDefault(); this.emit('link', a.dataset.path, Number(a.dataset.line) || 0); }
+      const h = ev.target.closest('[data-run]');
+      if (h) { ev.preventDefault(); this.emit('submit', h.dataset.run); }
+      const w = ev.target.closest('[data-page]');
+      if (w) { ev.preventDefault(); this.emit('page', w.dataset.page, w); }
+      const p = ev.target.closest('[data-props]');
+      if (p) {
+        ev.preventDefault();
+        PL.engine.call('all_properties', Number(p.dataset.props)).then((r) => this.write(r.text, 'out')).catch(() => {});
+      }
     }
 
     focus() { this.ta.focus({ preventScroll: true }); }
 
-    // where the character at an offset of the line being typed is in the window (the code's font has one width)
-    _point(at) {
-      const v = this.ta.value.slice(0, at).split('\n');
+    // how wide a character is (the code's font has one width)
+    _letter() {
       const probe = el('span', { style: { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre' } }, 'x'.repeat(40));
       this.inrow.append(probe);
-      const cw = probe.getBoundingClientRect().width / 40 || 7.8;
+      const w = probe.getBoundingClientRect().width / 40 || 7.8;
       probe.remove();
+      return w;
+    }
+
+    // how many characters a line of the output has room for; 0 while the window is not shown
+    columns() { return Math.floor(this.out.clientWidth / this._letter()); }
+
+    // where the character at an offset of the line being typed is in the window
+    _point(at) {
+      const v = this.ta.value.slice(0, at).split('\n');
+      const cw = this._letter();
       const r = this.ta.getBoundingClientRect(), h = parseFloat(getComputedStyle(this.ta).lineHeight) || 18;
       const per = Math.max(1, Math.floor(r.width / cw)), n = v[v.length - 1].length;
       return { x: r.left + (n % per) * cw, y: r.top + (v.length - 1 + Math.floor(n / per)) * h, h };

@@ -253,6 +253,7 @@ class Compiler:
         self.scope = None
         self.debug = True
         self.local = {}               # the file's local functions: name -> Python name
+        self.sections = []            # the lines its sections begin on (%%)
         self.extra = []               # parfor chunk functions: (lines, line map), at the module's end
         self.vanishing = set()        # workspace variables a command's clear may remove before their use: looked up as it runs
         self.parfor_n = 0
@@ -337,7 +338,17 @@ class Compiler:
         if g:
             out.emit('G = R.GLOBALS')
         out.emit('_na = -1; _no = -1')
-        self.block(prog.body)
+        starts = list(self.sections)
+        if prog.body and starts:
+            for k, s in enumerate(prog.body):
+                if starts and starts[0] < s.line:
+                    while starts and starts[0] < s.line:
+                        starts.pop(0)
+                    if k:
+                        out.emit('R.section()', s.line)
+                self.stmt(s)
+        else:
+            self.block(prog.body)
         out.emit('return None')
         out.ind -= 1
         body_lines, body_map = out.lines, out.map
@@ -1416,7 +1427,17 @@ class Compiler:
         self.out, self.scope, self._end = save_out, save_scope, save_end
         cap = ', '.join(f'{n!r}: R.share({self.var(n, outer)})' for n in captured)
         nparams = len([p for p in params if p != 'varargin'])
-        return f'R.Anon({fname}, {x.text!r}, {{{cap}}}, {nparams}, {"varargin" in params})'
+        made = f'R.Anon({fname}, {x.text!r}, {{{cap}}}, {nparams}, {"varargin" in params})'
+        if not captured:
+            return made
+        # (a name among them may have no value yet, as g has in g = @(n) g(n - 1): it is then no variable of the function made)
+        of = {n: self.var(n, outer).split('[', 1)[0] for n in captured}
+        there = ' and '.join(f'{n!r} in {w}' for n, w in of.items())
+        names = ', '.join(f"({n!r}, {w}, {f'LF_{n}' if n in outer.local_funcs else None})" for n, w in of.items())
+        return f'({made} if {there} else R.anon_partly({fname}, {x.text!r}, ({names},), {nparams}, {"varargin" in params}))'
+
+
+_SECTION = re.compile(r'\s*%%(\s|$)')
 
 
 def compile_source(text, builtins, kind='command', user_funcs=None, ws_names=(), ws_fh=(), ws_globals=(),
@@ -1436,6 +1457,8 @@ def compile_source(text, builtins, kind='command', user_funcs=None, ws_names=(),
         raise CompileError(f'Functions are defined in program files: save {f.name} as {f.name}.m, then call it by that name.', f.line)
     c = Compiler(builtins, user_funcs, modname, path)
     c.debug = debug
+    if '%%' in text:
+        c.sections = [k for k, ln in enumerate(text.split('\n'), 1) if _SECTION.match(ln)]
     if kind == 'command' and ws_names and re.search(r'\bclear(vars)?\b', text):
         c.vanishing = set(ws_names) - P.assigned_names(text) - set(ws_globals)
     if prog.kind == 'function':

@@ -66,7 +66,10 @@ class Page:
         fut = asyncio.get_event_loop().create_future()
         self.pending[i] = fut
         await self.bws.send(json.dumps(msg))
-        return await asyncio.wait_for(fut, timeout)
+        try:
+            return await asyncio.wait_for(fut, timeout)
+        except asyncio.TimeoutError:
+            raise TimeoutError(f'no answer in {timeout} s to {method} {json.dumps(params or {})[:300]}') from None
 
     async def pump(self):
         try:
@@ -164,14 +167,19 @@ class Page:
             await self.bws.close()
 
 
-async def open_page(url, width=1500, height=950, dark=False, mobile=False, own=False, beside=None):
+async def open_page(url, width=1500, height=950, dark=False, mobile=False, own=False, beside=None, start=False, scale=1, proxy=None, store=None, init=''):
+    """A tab with the page in it. own: storage of its own; beside: the storage of that page. PyLAB opens without its Start
+    page unless start says that it is to be there, as it is for a visitor. proxy: 'host:port' of one that all of this tab's
+    traffic goes through, loopback too (with own). store: {name: value} set in PyLAB's settings at every load.
+    init: a script that every document runs before its own."""
     ver = json.load(urllib.request.urlopen(f'http://127.0.0.1:{CDP}/json/version'))
     bws = await websockets.connect(ver['webSocketDebuggerUrl'], max_size=400 * 1024 * 1024)
     page = Page(bws)
     asyncio.create_task(page.pump())
     where = {'url': 'about:blank'}
     if own:
-        page.ctx = (await page.call('Target.createBrowserContext'))['result']['browserContextId']
+        through = {'proxyServer': f'http://{proxy}', 'proxyBypassList': '<-loopback>'} if proxy else {}
+        page.ctx = (await page.call('Target.createBrowserContext', through))['result']['browserContextId']
         where['browserContextId'] = page.ctx
     elif beside is not None and beside.ctx:
         where['browserContextId'] = beside.ctx
@@ -180,20 +188,52 @@ async def open_page(url, width=1500, height=950, dark=False, mobile=False, own=F
     for m in ('Runtime.enable', 'Page.enable', 'Network.enable'):
         await page.call(m, session=page.sid)
     await page.call('Network.setCacheDisabled', {'cacheDisabled': True}, session=page.sid)
-    await page.call('Emulation.setDeviceMetricsOverride', {'width': width, 'height': height, 'deviceScaleFactor': 1, 'mobile': mobile}, session=page.sid)
+    await page.call('Emulation.setDeviceMetricsOverride', {'width': width, 'height': height, 'deviceScaleFactor': scale, 'mobile': mobile}, session=page.sid)
     if mobile:
         await page.call('Emulation.setTouchEmulationEnabled', {'enabled': True, 'maxTouchPoints': 5}, session=page.sid)
     theme = 'dark' if dark else 'light'
-    await page.call('Page.addScriptToEvaluateOnNewDocument', {'source': f"try{{localStorage.setItem('kvot-theme','{theme}')}}catch(e){{}}"}, session=page.sid)
+    kept = f"localStorage.setItem('kvot-theme','{theme}');" + ('' if start else "localStorage.setItem('pylab.startPage','false');")
+    kept += ''.join(f'localStorage.setItem({json.dumps("pylab." + k)},{json.dumps(json.dumps(v))});' for k, v in (store or {}).items())
+    await page.call('Page.addScriptToEvaluateOnNewDocument', {'source': f"try{{{kept}}}catch(e){{}}"}, session=page.sid)
+    if init:
+        await page.call('Page.addScriptToEvaluateOnNewDocument', {'source': init}, session=page.sid)
     await page.call('Page.navigate', {'url': url}, session=page.sid)
     return page
 
 
+def changed_worker(js):
+    """A script for a document's beginning (open_page's init): the engine's worker is made of its file's text as js, an
+    expression of `text`, changes it; once the page has window.CHANGED = false, of the file as it is. (Every browser does
+    this. Another answer for an address, Fetch.fulfillRequest, does not reach a worker in all of them.)"""
+    return """(() => {
+  const Plain = window.Worker, change = """ + json.dumps('return ' + js) + """;
+  window.CHANGED = true;
+  window.Worker = class extends Plain {
+    constructor(url, o) {
+      const at = new URL(url, location.href).href;
+      super(!window.CHANGED ? at : URL.createObjectURL(new Blob([`(async () => {
+        const at = ${JSON.stringify(at)}, early = [], hold = (e) => { e.stopImmediatePropagation(); early.push(e.data); };
+        self.addEventListener('message', hold);
+        const text = new Function('text', ${JSON.stringify(change)})(await (await fetch(at)).text());
+        await import(URL.createObjectURL(new Blob([text.replaceAll('import.meta.url', JSON.stringify(at)).replaceAll('./pylab-store.mjs', new URL('pylab-store.mjs', at).href)], { type: 'text/javascript' })));
+        self.removeEventListener('message', hold);
+        for (const data of early) self.dispatchEvent(new MessageEvent('message', { data }));
+      })();`], { type: 'text/javascript' })), o);
+    }
+  };
+})();"""
+
+
 async def until(page, expr, secs=30):
     """The value of expr as soon as that counts as true, asked for ten times a second; None when it did not in time,
-    which is said: a wait in vain takes long, and what is checked after it may not be what the test means."""
+    which is said: a wait in vain takes long, and what is checked after it may not be what the test means. A question put
+    just as the page is changed for another may never be answered: it is put again."""
     for _ in range(int(secs * 10)):
-        v = await page.ev(expr)
+        try:
+            v = await page.ev(expr, timeout=40)
+        except TimeoutError as e:
+            print(f'      {e}: asked again')
+            continue
         if v == {}:
             raise TypeError(f'an element does not come over from the page, only {{}}: ask for !!(...) in {expr[:200]}')
         if v and not (isinstance(v, str) and v.startswith('EXCEPTION')):

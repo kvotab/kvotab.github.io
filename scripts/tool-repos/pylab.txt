@@ -8,6 +8,11 @@ open: http://127.0.0.1:8000/pylab.html
 
 pylab.html
 pylab/
+# The page without a network, and the icons that its manifest names for the app
+pylab-sw.js
+resources/images/pylab-icon-192.png
+resources/images/pylab-icon-512.png
+resources/images/pylab-icon-maskable-512.png
 # tests/test_gsa.py compares the sensitivity analyses with Kompartment's own
 # functions, which tests/gsa-kompartment.mjs loads by names made when it runs
 kompartment/src/domain/gsa.js

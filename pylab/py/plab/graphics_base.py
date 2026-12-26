@@ -12,6 +12,7 @@ import numpy as np
 
 from .values import (MError, NOVAL, Char, Cell, Struct, Str, FH, Obj, F64, C128, class_of, shape_of, numel,
                      _2d, EMPTY, py_str, share, size_str)
+from .beside import NOW as BESIDE
 
 _ids = itertools.count(1)
 DELETE_HOOK = [None]      # fn(obj): runs an object's DeleteFcn (set by uievents)
@@ -121,6 +122,10 @@ def parse_linespec(s):
 
 # ---- objects ---------------------------------------------------------------------------------
 
+# the texts an axes or a colorbar holds outside its children
+OUTSIDE = ('title', 'xlabel', 'ylabel', 'zlabel', 'subtitle', 'label')
+
+
 class GObj(Obj):
     """A graphics object. Properties live in a dict by their canonical
     names; get and set match names without regard to case."""
@@ -177,6 +182,8 @@ class GObj(Obj):
         if f is not None:
             f.version += 1
             STORE.dirty.add(f)
+            if BESIDE[0] is not None:
+                BESIDE[0].touched(f)
 
     SAME_AS = {}          # a property that is another under a second name (a figure's InnerPosition is its Position)
     MODED = ()            # properties with an XxxMode that turns 'manual' when they are set, and back to the default at 'auto'
@@ -266,9 +273,16 @@ class GObj(Obj):
             # DeleteFcn runs first, while the object is still there to read
             self.props['BeingDeleted'] = True
             DELETE_HOOK[0](self)
+        if BESIDE[0] is not None:
+            BESIDE[0].goes(self)
         self.touch()
         for c in list(self.children):
             c.delete_handle()
+        for name in OUTSIDE:
+            # (texts that are not among the children: they would be kept, and their axes with them)
+            c = self.__dict__.get(name)
+            if isinstance(c, GObj) and c.parent is self:
+                c.delete_handle()
         self.valid = False
         if self.parent is not None and self in self.parent.children:
             self.parent.children.remove(self)
@@ -1618,6 +1632,13 @@ class Light(GObj):
     DEFAULTS = {'Position': lambda: np.array([[1.0, 0.0, 1.0]]), 'Style': 'infinite', 'Color': (1.0, 1.0, 1.0), 'Visible': True, 'Tag': ''}
 
 
+def _own_names(kind):
+    """canon for a kind of chart with properties of its own (Series.OWN): a function of no chart in particular, so that a
+    copy does not hold on to what it was copied from."""
+    names = {k.lower(): k for k in Series.OWN[kind][0]}
+    return lambda name: names.get(name.lower()) or Series.canon(name)
+
+
 class Series(GObj):
     """A chart made of simple marks: bar, stem, stairs, area, errorbar,
     scatter, histogram, contour, quiver, pie. Its kind says how the page
@@ -1647,6 +1668,11 @@ class Series(GObj):
         super().__init__(parent, **props)
         self.kind = kind
         self.extra = {}
+        if kind in Series.OWN:
+            # (names that no other kind has)
+            for k in Series.OWN[kind][0]:
+                self.props.setdefault(k, None)
+            self.canon = _own_names(kind)
 
     @property
     def CLASSNAME(self):
@@ -1660,17 +1686,25 @@ class Series(GObj):
         if k == 'CData' and self.kind in ('scatter', 'bubblechart') and not numel(self.props['CData']) \
                 and isinstance(self.props['Color'], tuple):
             return np.array([self.props['Color']], float)
-        if k == 'Values' and self.kind == 'histogram':
-            return self.extra.get('values', EMPTY())
-        if k == 'BinEdges' and self.kind == 'histogram':
-            return self.extra.get('edges', EMPTY())
+        own = Series.OWN.get(self.kind)
+        if own is not None and k in own[0] and k not in self.PLAIN:
+            return own[1](self, k)
         return super().get_value(k)
 
     # kind -> (the properties that shape it, fn(series)): what is drawn worked out again
     # when one of them changes (bars and areas laid out, contour lines traced); set by graphics.py
     RELAYOUT = {}
 
+    # kind -> (properties it has a way of its own with, fn(series, name) that gives one, fn(series, name, value) that sets
+    # one); those in PLAIN are kept as they are and only set so
+    OWN = {}
+    PLAIN = ('Normalization', 'NumBins', 'BinWidth')
+
     def set_value(self, k, value):
+        own = Series.OWN.get(self.kind)
+        if own is not None and k in own[0]:
+            own[2](self, k, value)
+            return
         self._store(k, value)
         if k == 'LevelList':
             self.props['LevelListMode'] = 'manual'
@@ -1688,8 +1722,6 @@ class Series(GObj):
             return
         if k in ('XData', 'YData', 'ZData', 'UData', 'VData', 'CData', 'SizeData'):
             self.props[k] = np.asarray(value, float) if numel(value) and type(value) is not Char else value
-            if self.kind == 'histogram' and k == 'Data':
-                pass
             return
         super().set_value(k, value)
 

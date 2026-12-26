@@ -289,7 +289,7 @@ cumsum gradient
 @ histcounts
 Counts of values in bins.
 
-Sorts the values into bins and counts each bin: the numbers a histogram draws, without drawing it. The bins are chosen from the data unless their number or their edges are given. A value equal to an inner edge falls in the bin to its right; the last bin includes its right edge.
+Sorts the values into bins and counts each bin: the numbers a histogram draws, without drawing it. The bins are chosen from the data unless their number, their width or their edges are given. A value equal to an inner edge falls in the bin to its right; the last bin includes its right edge. A `NaN` is in no bin.
 
 # Syntax
 [N, edges] = histcounts(X)
@@ -299,7 +299,13 @@ Sorts the values into bins and counts each bin: the numbers a histogram draws, w
 [N, edges] = histcounts(X, edges)
     In bins with the given edges.
 [N, edges, bin] = histcounts(...)
-    With the bin each value fell in.
+    With the bin each value fell in, 0 for one that is in none.
+[...] = histcounts(..., 'BinMethod', method)
+    Bins chosen by a rule, as `histogram` has them: `'integers'`, `'scott'`, `'fd'`, `'sturges'`, `'sqrt'` or `'auto'`.
+[...] = histcounts(..., 'BinWidth', w, 'BinLimits', [a b])
+    In bins of the width `w`, from `a` to `b` only.
+[...] = histcounts(..., 'Normalization', scale)
+    Scaled counts: `'probability'`, `'percentage'`, `'countdensity'`, `'pdf'`, `'cumcount'` or `'cdf'`.
 # Examples
 ## Counts in given bins
 x = [1 2 2 3 3 3 4 7 8];

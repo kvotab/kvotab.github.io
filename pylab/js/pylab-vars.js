@@ -56,7 +56,7 @@
       this.rows = this.cols = 0;
       this.over = new Map();             // a column's own width, where it is not the common one
       this.W = NUM;
-      this.H = matchMedia('(pointer: coarse)').matches ? 30 : 20;
+      this.H = U.byTouch() ? 30 : 20;
       this.top = 0;                      // the first row and column in view, and how far they are scrolled past (px)
       this.left = 0;
       this.dy = this.dx = 0;

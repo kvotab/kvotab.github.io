@@ -62,7 +62,9 @@ ENUMS = {
     ('light', 'Style'): ['infinite', 'local'],
     ('uicontrol', 'Style'): ['pushbutton', 'togglebutton', 'radiobutton', 'checkbox', 'edit', 'text', 'slider', 'listbox',
                              'popupmenu', 'frame'],
-    ('histogram', 'Normalization'): ['count', 'probability', 'countdensity', 'pdf', 'cumcount', 'cdf'],
+    ('histogram', 'Normalization'): ['count', 'probability', 'percentage', 'countdensity', 'pdf', 'cumcount', 'cdf'],
+    ('histogram', 'BinMethod'): ['auto', 'scott', 'fd', 'integers', 'sturges', 'sqrt'],
+    ('histogram', 'DisplayStyle'): ['bar', 'stairs'],
 }
 
 # the properties shown first, by object type
@@ -88,7 +90,7 @@ _ROLE_TEXTS = {'Title': 'title', 'Subtitle': 'subtitle', 'XLabel': 'xlabel', 'YL
 _READONLY = {'Type', 'BeingDeleted', 'CurrentPoint', 'CurrentCharacter', 'CurrentKey', 'CurrentModifier', 'CurrentObject',
              'SelectionType', 'Number', 'Extent', 'Children', 'Parent', 'UserData', 'FileName', 'Layout', 'XAxis', 'YAxis',
              'ZAxis'}
-_HIST_READONLY = {'Values', 'BinEdges', 'NumBins', 'BinWidth', 'Normalization', 'Data'}
+_HIST_READONLY = {'Values', 'BinCounts', 'BinEdges', 'Data'}
 _BIG = 400          # arrays with more elements are shown, not edited
 
 
@@ -133,7 +135,7 @@ def _group(o, k):
         return 'Markers'
     if k in ('String', 'HorizontalAlignment', 'VerticalAlignment', 'Rotation', 'Margin') or k.startswith('Text'):
         return 'Text'
-    if k.endswith('Data') or k in ('Vertices', 'Faces', 'BinEdges', 'Values', 'NumBins', 'BinWidth', 'Normalization',
+    if k.endswith('Data') or k in ('Vertices', 'Faces', 'BinEdges', 'Values', 'NumBins', 'BinWidth', 'BinMethod', 'Normalization',
                                    'LevelList', 'LevelListMode', 'DataMapping', 'CDataMapping', 'AlphaDataMapping'):
         return 'Data'
     if 'Color' in k or 'Alpha' in k or 'Line' in k or k.endswith('Style') or 'Lighting' in k or k in ('Colormap', 'Box'):
@@ -367,9 +369,9 @@ def describe(o, k):
         d.update(kind='enum', value=raw, options=['auto', 'manual'])
         return d
     opts = _options(o, k)
-    if opts and isinstance(raw, str):
-        opts = list(opts) if raw in opts else list(opts) + [raw]
-        d.update(kind='enum', value=raw, options=opts)
+    if opts and (isinstance(raw, str) or type(v) is Char):
+        s = raw if isinstance(raw, str) else v.str()
+        d.update(kind='enum', value=s, options=list(opts) if s in opts else list(opts) + [s])
         return d
     if k == 'Colormap':
         from .colormaps import NAMES, colormap_by_name
@@ -415,7 +417,7 @@ def describe(o, k):
 # a chart's own properties, by kind (Series keeps one set of properties for every kind)
 _CHART = {
     'bar': 'FaceColor FaceAlpha EdgeColor LineWidth BarWidth BaseValue Horizontal',
-    'histogram': 'FaceColor FaceAlpha EdgeColor Horizontal Normalization NumBins BinWidth BinEdges Values',
+    'histogram': 'FaceColor FaceAlpha EdgeColor Horizontal DisplayStyle Normalization NumBins BinWidth BinMethod BinEdges Values',
     'area': 'FaceColor FaceAlpha EdgeColor LineWidth BaseValue',
     'stair': 'Color LineWidth LineStyle Marker MarkerSize MarkerFaceColor MarkerEdgeColor',
     'stem': 'ZData Color LineWidth LineStyle Marker MarkerSize MarkerFaceColor MarkerEdgeColor BaseValue',

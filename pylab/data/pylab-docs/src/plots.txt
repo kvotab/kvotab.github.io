@@ -115,7 +115,9 @@ barh histogram bar3
 @ histogram
 A histogram of data.
 
-Sorts the data into bins and draws a bar for each with its count. The bins are chosen from the data unless their number or their edges are given. `'Normalization'` scales the bars: `'probability'` to fractions that sum to 1, `'pdf'` to a density whose area is 1 (comparable with a probability density function). For the counts without drawing, use `histcounts`.
+Sorts the data into bins and draws a bar for each with its count. The bins are chosen from the data unless their number, their width or their edges are given. `'Normalization'` scales the bars: `'probability'` to fractions that sum to 1, `'pdf'` to a density whose area is 1 (comparable with a probability density function). For the counts without drawing, use `histcounts`.
+
+The histogram keeps its data: set one of its properties, `h.NumBins = 20` or `h.BinWidth = 0.5`, and the bars are worked out again.
 
 # Syntax
 histogram(X)
@@ -124,10 +126,16 @@ histogram(X, nbins)
     In `nbins` bins of equal width.
 histogram(X, edges)
     In bins with the given edges.
-histogram(..., 'Normalization', 'probability' | 'pdf' | 'count')
-    Scaled counts.
+histogram(..., 'BinMethod', method)
+    Bins chosen by a rule: `'integers'` gives each whole number a bin of its own, `'scott'` and `'fd'` go by the spread of the data, `'sturges'` and `'sqrt'` by how many there are. `'auto'`, which holds when nothing is said, takes `'integers'` for whole numbers that span at most 50, else `'scott'`.
+histogram(..., 'BinWidth', w, 'BinLimits', [a b])
+    In bins of the width `w`, from `a` to `b` only.
+histogram(..., 'Normalization', scale)
+    Scaled counts: `'probability'`, `'percentage'`, `'countdensity'`, `'pdf'`, `'cumcount'` or `'cdf'`.
+histogram(..., 'DisplayStyle', 'stairs')
+    The outline alone, for several histograms in the same axes.
 h = histogram(...)
-    The histogram object, whose `Values` and `BinEdges` hold the counts and bins.
+    The histogram object, whose `Values` and `BinEdges` hold the heights and bins.
 # Examples
 ## Normal data, and the counts drawn
 rng default
@@ -142,8 +150,42 @@ hold on
 t = linspace(0, 4, 200);
 plot(t, exp(-(t - 2).^2 / (2*0.25)) / sqrt(2*pi*0.25), 'LineWidth', 2)
 hold off
+## Whole numbers, each in a bin of its own
+> The sums of two dice, as fractions of all throws.
+rng default
+sums = sum(randi(6, 2, 5000));
+histogram(sums, 'BinMethod', 'integers', 'Normalization', 'probability')
+xticks(2:12)
+## Other bins, afterwards
+rng default
+h = histogram(randn(1, 1000), 8);
+h.BinWidth = 0.25;
+nBins = h.NumBins
 # See also
-histcounts bar histogram2
+histcounts morebins bar histogram2
+
+@ morebins, fewerbins
+A histogram's bins made more, or fewer.
+
+A tenth more of them, or a tenth fewer, but at least one: the way to look for how fine a histogram should be. The histogram keeps its data, so its bars are worked out again each time.
+
+# Syntax
+morebins(h)
+    More bins for the histogram `h`.
+fewerbins(h)
+    Fewer.
+n = morebins(h)
+    How many there are now.
+# Examples
+## Finer, a few times
+rng default
+h = histogram(randn(1, 2000), 10);
+for k = 1:5
+    n = morebins(h);
+end
+n
+# See also
+histogram
 
 @ errorbar
 Lines with error bars.

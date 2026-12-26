@@ -20,7 +20,8 @@
   engine but a phone's own has a finger for its pointer.)
 - keys: a keyboard that lies over the page (a stand-in for it): the line
   typed at stays above it, in the Command Window, the Editor and a dialog,
-  and a figure that comes up over the line puts it away.
+  and a figure that comes up over the line puts it away. As PyLAB starts, a
+  phone's keyboard stays down until somebody presses a field.
 - boxes: menus and dialogs whole in the window and clear of the site's
   header, in the page's own type and colour, their fields as large as a
   phone wants them.
@@ -32,7 +33,8 @@
 - designer: the App Designer clear of the site's header and footer, usable
   on a phone, its parts dragged by finger, and asking before what is not
   saved is lost.
-- tabs: in a narrow window a tab keeps its beginning and its x.
+- tabs: in a narrow window a tab keeps its beginning and its x; the
+  toolstrip's buttons have their names, and Run is in sight.
 
 Start a server on the repository root and headless Chrome (or Safari's
 engine, webkit.py) as README.md says, on PYLAB_HTTP_PORT and
@@ -360,7 +362,21 @@ async def sec_phone():
             await command(page, "set(gcf, 'WindowButtonMotionFcn', @(s, e) 0); drawnow")
             followed = await until(page, f"{takes} !== 'pan-y' && {takes}", 3)
             check('phone: a finger going up or down over it scrolls the column, unless a tool is chosen or the program follows the pointer', (plain, tool, followed), ('pan-y', 'none', 'none'))
-            await command(page, 'close all')
+            # a program run by its button in the Editor: what it writes, or its error, is in the Command Window above
+            await command(page, 'close all; clc')
+            await page.ev("window.__ended = 0; PL.engine.on('busy', (b) => { if (!b) window.__ended += 1; }); 1")
+            out = "(() => { const l = PL.app.cmd.lineBox(), b = PL.app.dock.host.getBoundingClientRect(); return l.top >= b.top && l.bottom <= b.bottom; })()"
+
+            async def run(code, then=out):
+                await page.ev(f"T.open('two.m', {json.dumps(code)}).then(() => T.frames())")
+                before = await page.ev(f'[{then}, Math.round(PL.app.dock.host.scrollTop)]')
+                n = await page.ev('PL.app.runBtn.click(); window.__ended')
+                await until(page, f'window.__ended > {n} && !PL.engine.busy', 20)
+                await page.ev('T.wait(300)')
+                return before[0], await page.ev(then), before[1] == await page.ev('Math.round(PL.app.dock.host.scrollTop)')
+            check('phone: what a program run from the Editor writes comes into view', await run("disp('here')\n"), (False, True, False))
+            check('phone: ... its error too, with what explains it', (await run('x = 1:3;\ny = x(9)\n'), await page.ev("PL.app.cmd.el.textContent.includes('Explain')")), ((False, True, False), True))
+            check('phone: ... one that writes nothing leaves the Editor where it is', await run('x = 1;\n'), (False, False, True))
         finally:
             await leave(page, f'phone, {size}')
 
@@ -437,6 +453,30 @@ async def sec_keys():
         await page.ev("[...document.querySelectorAll('.pl-dialog button')].find((b) => /Cancel/.test(b.textContent)).click(); T.keyboard(0); 1")
     finally:
         await leave(page, 'keys')
+    # as it starts, for a visitor: nobody has pressed a field yet. (With a mouse the Command Window has the keys at once.)
+    page = await cdp.open_page(f'{D.BASE}/pylab.html', own=True, start=True, **PHONE)
+    page.boxes = []
+    free = '[document.activeElement === document.body, document.activeElement === PL.app.cmd.ta]'
+    try:
+        check('keys: the page a visitor sees on a phone starts', await cdp.wait_engine(page), 'ready')
+        await page.call('Emulation.setFocusEmulationEnabled', {'enabled': True}, session=page.sid)
+        touch = await page.ev(COARSE)
+        want = [touch, not touch]
+        check('keys: ... with nothing that has its keyboard come up over Start', await page.ev(f"[{free}, !!document.querySelector('.pl-start').getClientRects().length]"), [want, True])
+        await D.vkey(page, 'x', 'KeyX', 88, 'x')
+        check('keys: ... the first key of a real keyboard goes to the Command Window', await page.ev('[PL.app.cmd.ta.value, document.activeElement === PL.app.cmd.ta]'), ['x', True])
+        if touch:
+            searched = await page.ev("(async () => { PL.app.cmd.ta.value = ''; PL.app.cmd.ta.blur(); PL.app.searchBox.open(); const at = document.activeElement === PL.app.searchBox.input; PL.app.searchBox.close(); return at; })()")
+            check('keys: ... nor when Search is closed', (searched, await page.ev(free)), (True, want))
+            await page.ev(D.HELPERS)
+            await page.ev("T.open('visit.m', 'a = 1;\\n').then(() => T.wait(500))")
+            await page.call('Page.reload', session=page.sid)
+            await until(page, '!window.T && !!window.PL && !!PL.app', 20)
+            await cdp.wait_engine(page)
+            check('keys: ... nor for the files open at the last visit', (await until(page, "PL.app.docs.some((d) => d.title === 'visit.m')", 10), await page.ev(f'new Promise((resolve) => setTimeout(resolve, 400)).then(() => {free})')), (True, want))
+        check("keys: no script errors, and no box of the browser's own, at the start either", (page.errors, page.boxes), ([], []))
+    finally:
+        await page.close()
 
 
 # ---- boxes --------------------------------------------------------------------------------------
@@ -641,6 +681,14 @@ async def sec_tabs():
         check('tabs: a title too long for its row is cut at its end, and the x stays', ([n for n, cut, _ in got if cut], all(ok for *_, ok in got)), (['Current Folder'], True)) or print('   ', got)
     finally:
         await leave(page, 'tabs')
+    page = await page_at(PHONE)
+    try:
+        bare = await page.ev("Object.keys(PL.app.strips).flatMap((k) => { PL.app.showStrip(k); return [...PL.app.stripEl.querySelectorAll('button')].filter((b) => b.getClientRects().length && !b.innerText.trim()).map((b) => b.getAttribute('aria-label')); })")
+        await page.ev("T.open('run.m', 'a = 1;\\n')")
+        at = "(() => { const r = [...PL.app.stripEl.querySelectorAll('button')].find((b) => b.textContent.trim() === '%s'), s = r.querySelector('span').getBoundingClientRect(); return s.width > 10 && s.left >= 0 && s.right <= innerWidth; })()"
+        check("tabs: on a phone every button of the toolstrip has its name, and Save and Run are in sight", (bare, await until(page, "PL.app.stripKey === 'editor'", 5), await page.ev(at % 'Save'), await page.ev(at % 'Run')), ([], True, True, True))
+    finally:
+        await leave(page, 'tabs, on a phone')
 
 
 SECTIONS = {'hold': sec_hold, 'figure': sec_figure, 'phone': sec_phone, 'side': sec_side, 'keys': sec_keys, 'boxes': sec_boxes, 'fields': sec_fields, 'bars': sec_bars, 'designer': sec_designer, 'tabs': sec_tabs}

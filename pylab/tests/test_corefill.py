@@ -322,6 +322,12 @@ C('maxNumCompThreads: the number before, the number set', W['old'] == W['n'] and
 C('memory: what the engine uses', W['u'].get1('MemUsedMATLAB') > 0 and 'Memory used by PyLAB' in out)
 C("license: 'test' and 'checkout' by the functions PyLAB has", W['ts'] == 1.0 and W['te'] == 0.0 and W['tc'] == 0.0 and 'does not have' in text(W['msg']))
 raises("openvar('x; disp(1)')", 'the name of a variable')
+EVENTS.clear()
+W, _ = run("fid = fopen('va.m','w'); fprintf(fid,'a = 1;'); fclose(fid); copyfile('va.m','vb.txt'); visdiff('va', 'vb.txt')")
+C('visdiff: the two files the page is asked to compare, the .m of a program put after its name',
+  [[os.path.basename(e[k]) for k in 'ab'] for e in EVENTS if e.get('what') == 'compare'] == [['va.m', 'vb.txt']], str(EVENTS))
+raises("visdiff('va', 'nofile.m')", "Unable to find the file 'nofile.m'")
+raises("visdiff('va')", 'Not enough input arguments')
 raises("license('frobnicate')", "'test', 'checkout' or 'inuse'")
 
 # ---- plots ------------------------------------------------------------------------------------------------------------------------

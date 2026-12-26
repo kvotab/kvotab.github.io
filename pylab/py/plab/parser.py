@@ -147,13 +147,14 @@ class Field(Node):
 
 
 class Anon(Node):
-    __slots__ = ('params', 'body', 'text')
+    __slots__ = ('params', 'body', 'text', 'at')
 
-    def __init__(self, params, body, text, line):
+    def __init__(self, params, body, text, line, at=None):
         self.params = params
         self.body = body
         self.text = text
         self.line = line
+        self.at = at              # where it is in the source: from, to
 
 
 class FHandle(Node):
@@ -1200,7 +1201,7 @@ class Parser:
             self.in_index = save_idx
             self.mat.pop()
             text = '@(' + ','.join(params) + ')' + unparse(body)
-            return Anon(params, body, text, t0.line)
+            return Anon(params, body, text, t0.line, (t0.pos, self.toks[self.i - 1].end))
         t = self.peek()
         if t.k != 'id':
             raise self.err('Invalid function handle: @ must be followed by a function name or a parameter list.', t)

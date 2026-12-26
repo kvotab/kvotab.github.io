@@ -397,7 +397,7 @@ ismember:
 union, intersect, setdiff, setxor:
     Python: datafun.py. The elements become Python lists and their first positions a dictionary; the result is the union, intersection, difference or symmetric difference of their sets, sorted (complex values by magnitude and angle) or, with 'stable', in the order the values first appear. ia and ib point to the first occurrences. Text and 'rows' work the same way on strings and row tuples, and graphics objects by their handle numbers, coming back as objects.
 histcounts:
-    Python: datafun.py. With no edges given, a bin width is chosen by Scott's rule, 3.5*std(x)/n^(1/3), and rounded to 1, 2 or 5 times a power of ten (at most 1000 bins), with the edges on its multiples; a number of bins gets a round width too, or exact limits when a round one cannot cover the data. Each value goes to the bin [e(k), e(k+1)) found by numpy.searchsorted, the last bin closed on the right, and numpy.bincount counts them. The normalisations divide by the number of values or the bin widths, or add up with numpy.cumsum.
+    Python: datafun.py. With no edges given, whole numbers that span at most 50 (or 'integers') get a bin each, half a step to both sides; else a bin width is chosen by Scott's rule, 3.5*std(x)/n^(1/3) ('fd': twice the interquartile range over n^(1/3); 'sturges' and 'sqrt': the range over 1 + log2(n) or sqrt(n) bins), and rounded to 1, 2 or 5 times a power of ten (at most 1000 bins), with the edges on its multiples; a number of bins gets a round width too, or exact limits when a round one cannot cover the data. Each value goes to the bin [e(k), e(k+1)) found by numpy.searchsorted, the last bin closed on the right, and numpy.bincount counts them. The normalisations divide by the number of values or the bin widths, or add up with numpy.cumsum.
 histc:
     Python: datafun.py. numpy.searchsorted of each value into the edges: bin k holds edges(k) <= x < edges(k+1), and the last bin the values equal to edges(end); numpy.bincount counts them.
 discretize:
@@ -1388,7 +1388,9 @@ bubblesize, bubblelim:
 bar, barh:
     Python: graphics.py. A bar series for each column of Y. The bars take 0.8 (or the width given) of the smallest distance between the x values; grouped bars share that width, and stacked bars pile positive and negative values separately.
 histogram:
-    Python: graphics.py, datafun.py and timetypes.py. A categorical array: the count of each category (its code), drawn by bar at 1, 2, ... on an axis the page labels with the categories' names. Otherwise The edges as histcounts chooses them (Scott's rule rounded to 1, 2 or 5 times a power of ten, or the number of bins, width, edges or limits given), the counts by histcounts' code, and the values normalised as asked ('count', 'probability', 'pdf', 'countdensity', 'cumcount' or 'cdf'); the page draws them as bars.
+    Python: graphics.py, datafun.py and timetypes.py. A categorical array: the count of each category (its code), drawn by bar at 1, 2, ... on an axis the page labels with the categories' names. Otherwise the edges as histcounts chooses them from the method, the number of bins, the width, the edges or the limits given, the counts by histcounts' code, and the values normalised as asked; the page draws them as bars, or their outline. The data and what was said last of the bins are kept with the histogram, and the edges and counts are worked out again when one of them is set.
+morebins, fewerbins:
+    Python: graphics.py. The number of bins a tenth larger or smaller (by one at least, to no fewer than one), and the bins worked out again.
 hist:
     Python: graphics.py. 10 bins of equal width between the smallest and the largest value (or the number or centres given); each value is counted in the bin with the nearest centre, by numpy.searchsorted into the midpoints and numpy.bincount, the outer bins taking everything beyond. With outputs, the counts and the centres; without, bars.
 area:
@@ -2173,7 +2175,7 @@ functiontests, localfunctions:
 matlab.unittest.TestCase.forInteractiveUse, matlab.unittest.TestRunner.withTextOutput, matlab.unittest.TestRunner.withNoPlugins, assertSuccess, addTeardown:
     Python: unittests.py. A test case of PyLAB's own for the prompt; a runner that keeps how much it reports; the teardowns kept with the running test and called last first.
 pyrun, pyrunfile, pyenv, pyargs:
-    Python: pycall.py. Python's exec in a dict kept as __main__ (pyrun) or a new one (pyrunfile, with sys.argv set), sys.stdout and sys.stderr sent to the Command Window while it runs, a Python exception made an error that names it. py.a.b names are found by importlib.import_module and getattr (Python's builtins module first), values converted both ways by PyLAB's own rules.
+    Python: pycall.py. Python's exec in a dict kept as __main__ (pyrun) or a new one (pyrunfile, with sys.argv set), sys.stdout and sys.stderr sent to the Command Window while it runs, a Python exception made an error that names it. py.a.b names are found by importlib.import_module and getattr (Python's builtins module first), values converted both ways by PyLAB's own rules. Files of one's own are found by a finder at the end of sys.meta_path, importlib.machinery.FileFinder in the current folder and those of the path, and forgotten in sys.modules when a file's time or size has changed; the imports in the code are read with ast, and those Python lacks are fetched by Pyodide's loadPackage.
 # ---- odemore.py: boundary value problems, delays, PDEs, the ode object -------------------------------------------------------------------
 bvp4c:
     Python: odemore.py. SciPy's scipy.integrate.solve_bvp: cubic pieces, continuous with their first derivatives, collocated at each interval's ends and midpoint (the three-stage Lobatto IIIA formula, fourth order), Newton's method on the collocation equations, the mesh refined where the rms residual, relative to 1 + |f|, exceeds RelTol. A FJacobian is passed to it; SingularTerm is its S.
@@ -2605,6 +2607,8 @@ fitsread, fitsinfo, fitsdisp, fitswrite:
 # ---- desktop.py: the desktop and the engine --------------------------------------------------------------------------------------------
 commandwindow, commandhistory, workspace, filebrowser, openvar:
     Python: desktop.py. A message to the page (the runtime's event hook), which shows the panel, opening its side of the desktop if it is hidden; openvar opens the Variables view of the name, which must be a name or a part of one (s.data, c{2}).
+visdiff:
+    Python: desktop.py. The two paths go to the page, which compares the texts itself (pylab-diff.js): lines that both have once each hold the two together, between them Myers's algorithm finds the longest common sequence, lines that are alike in their words are paired as changed, and their words are compared the same way.
 matlabRelease:
     Python: desktop.py. A small object whose Release is "PyLAB": the engine is no release of MATLAB.
 maxNumCompThreads:

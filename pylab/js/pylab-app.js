@@ -29,6 +29,10 @@
   /* A folder is packed into a ZIP file up to this size and this many files (the file is made in memory). */
   const ZIP_MAX = 500 * 1024 * 1024;
   const ZIP_COUNT = 20000;
+  /* The files whose text is kept when they are changed (as pylab-store.mjs has it). */
+  const VERSIONED = /\.(m|txt|md|json|csv|tsv|dat|xml|html?|fis|inp|ini|cfg|tex)$/i;
+  const SLOW = 'Loading is slow: Python and its packages (about 35 MB) come from cdn.jsdelivr.net, which a firewall or a blocker may be holding back.';
+  const SILENT = 'Nothing has come from the network for a while: PyLAB asks again.';
   const FUNCTION_TEMPLATE = (name) => `function output = ${name}(input)\n%${name.toUpperCase()}  One line about what ${name} does.\n%   output = ${name}(input) says more.\n\noutput = input;\nend\n`;
 
   /* A toolstrip button: big (its icon over its label) or small (beside it). One whose label ends in ▾ opens a menu. */
@@ -136,7 +140,7 @@
       this.key = key;
       this.title = title;
       this.view = el('div', { class: 'pl-edview', role: 'region' });
-      this.tab = tabButton(title, { cls: kind === 'var' ? 'is-var' : '', tip: key, closeTip: 'Close', named: ['file', 'var', 'image', 'page', 'python'].includes(kind),
+      this.tab = tabButton(title, { cls: kind === 'var' ? 'is-var' : '', tip: key, closeTip: 'Close', named: ['file', 'var', 'image', 'page', 'python', 'compare', 'versions'].includes(kind),
         show: () => app.showDoc(this), close: () => app.closeDoc(this), menu: (ev) => app.tabMenu(this, ev) });
       this.dirty = false;
       this._named();
@@ -162,6 +166,8 @@
         file ? { label: 'Save', action: () => app.save(this) } : null,
         app.docs.filter((d) => d.dirty).length > 1 ? { label: 'Save all', action: () => app.saveAll() } : null,
         file ? { label: 'Run', action: () => { app.showDoc(this); app.runCurrent(); } } : null,
+        file && this.dirty ? { label: 'Compare with the saved file', action: () => app.compareWithSaved(this) } : null,
+        file ? { label: 'Earlier versions…', action: () => app.openVersions(this.key) } : null,
         file ? { label: 'Show in the Current Folder', action: () => app.showInFolder(this.key) } : null,
         file ? { label: 'Copy the path', action: () => navigator.clipboard?.writeText(this.key) } : null,
       ];
@@ -179,7 +185,7 @@
     // (what is not saved is kept for the next visit, and no longer once it is saved)
     setDirty(d) {
       if (d !== this.dirty) { this.dirty = d; this.tab.classList.toggle('is-dirty', d); this._named(); }
-      if (this.kind === 'file') this.app.scheduleDraft(this);
+      if (this.kind === 'file') { this.app.scheduleDraft(this); this.app.compareSoon(); }
     }
   }
 
@@ -192,6 +198,9 @@
       this.docs = [];
       this.current = null;
       this.cwd = HOME;
+      this.waiting = [];           // files that were open in a folder of the computer that is not open yet
+      this.unkept = '';            // why the last changes to the files are not in the browser's storage
+      this.writing = false;        // whether they are on their way there, and take their time
       this.back = [];
       this.fwd = [];
       this.breakpoints = U.store.get('breakpoints', {});
@@ -219,6 +228,11 @@
         const doc = this.docs.find((d) => d.editor && d.editor.ta === field);
         return doc ? doc.editor.lineBox() : null;
       });
+      const page = PL.start.wanted();
+      if (page) this.startPage(false);
+      // (what PyLAB is, and where the examples are, stands on the Start page when that is there)
+      this.cmd.write(page ? 'Type a command and press Enter, or help for an overview.\n\n'
+        : 'PyLAB: programs in the MATLAB language, compiled to Python and run in this tab.\nType help for an overview, or open the examples folder.\n\n', 'info');
       PL.engine.start(version);
       this.setState('loading', 'Starting…');
       U.say('Python is loading');
@@ -253,6 +267,8 @@
       for (const [key, label] of [['home', 'Home'], ['plots', 'Plots'], ['editor', 'Editor']]) {
         const t = el('button', { class: 'pl-tab', id: `pl-strip-${key}`, role: 'tab', type: 'button', 'aria-selected': 'false', 'aria-label': label, 'aria-controls': 'pl-strip' }, label.toUpperCase());
         t.addEventListener('click', () => this.pressStrip(key));
+        // (where there is no button for it, on a phone, two quick taps are no wish to fold it)
+        t.addEventListener('dblclick', () => { if (this.foldBtn.getClientRects().length) this.foldStrip(!r.classList.contains('is-folded')); });
         this.stripTabs[key] = t;
         row.append(t);
       }
@@ -260,7 +276,9 @@
       const themeBtn = el('button', { class: 'pl-iconbtn theme-toggle pl-fullonly', type: 'button', 'data-on-click': 'kvot:toggleTheme', title: 'Switch theme' }, document.documentElement.dataset.theme === 'dark' ? '☀️' : '🌙');
       this.fullBtn = U.iconBtn('full', 'Full window (no site header and footer)', () => this.toggleFull(),
         { pressed: document.documentElement.classList.contains('pl-full') });
-      this.tabsEl.append(el('div', { class: 'pl-tabs-end' }, themeBtn, this.fullBtn));
+      this.searchBox = new PL.SearchBox(this);
+      this.foldBtn = U.iconBtn('fold', 'Fold the toolstrip away', () => this.foldStrip(!this.root.classList.contains('is-folded')), { cls: 'pl-foldbtn' });
+      this.tabsEl.append(el('div', { class: 'pl-tabs-end' }, this.searchBox.el, this.searchBox.btn, themeBtn, this.foldBtn, this.fullBtn));
       this.strips = { home: this.buildHome(), plots: this.buildPlots(), editor: this.buildEditorStrip() };
 
       // address bar
@@ -270,9 +288,9 @@
       this.crumbs = el('div', { class: 'pl-crumbs', role: 'group', 'aria-label': 'The folders it is in', title: 'The current folder (click to type a path)', translate: 'no' });
       this.crumbs.addEventListener('dblclick', () => this.editPath());
       this.crumbs.addEventListener('click', (ev) => { if (ev.target === this.crumbs) this.editPath(); });
-      const browse = U.iconBtn('browse', 'Browse for a folder', () => this.editPath());
-      this.address = el('div', { class: 'pl-address', role: 'group', 'aria-label': 'Current folder' }, this.btnBack, this.btnFwd, this.btnUp, browse, this.crumbs,
-        U.iconBtn('refresh', 'Refresh the Current Folder', () => this.folder.refresh()));
+      this.btnPlaces = U.iconBtn('browse', 'Places', (b) => { const r = b.getBoundingClientRect(); U.menu(r.left, r.bottom + 2, PL.disk.places(this), 'Places'); }, { menu: true });
+      this.address = el('div', { class: 'pl-address', role: 'group', 'aria-label': 'Current folder' }, this.btnBack, this.btnFwd, this.btnUp, this.btnPlaces, this.crumbs,
+        U.iconBtn('refresh', 'Refresh the Current Folder', async () => { await PL.disk.look(); this.folder.refresh(); }));
 
       // panels
       this.folder = new PL.FolderPanel(this);
@@ -324,7 +342,15 @@
       this.stopBtn.addEventListener('click', () => this.interrupt());
       this.restartBtn = el('button', { type: 'button', hidden: true, title: 'Start Python again (the workspace is cleared)' }, 'Restart Python');
       this.restartBtn.addEventListener('click', () => this.restartEngine());
-      this.status = el('div', { class: 'pl-status', role: 'status', 'aria-live': 'off' }, this.stateEl, this.stopBtn, this.restartBtn, this.statusText, this.caretEl, this.versionEl);
+      this.loadBar = el('span', { class: 'pl-loadbar', role: 'progressbar', 'aria-label': 'Python loading', 'aria-valuemin': '0', 'aria-valuemax': '100', hidden: true }, el('span'));
+      this.keptEl = el('button', { type: 'button', class: 'pl-unkept', hidden: true, title: 'The browser does not keep the last changes to your files: press to see why' }, 'Files not kept');
+      this.keptEl.addEventListener('click', () => this.filesAndStorage());
+      this.diskEl = el('button', { type: 'button', class: 'pl-unkept', hidden: true });
+      this.diskEl.addEventListener('click', () => PL.disk.again(this, this.diskEl.dataset.root));
+      this.newEl = el('button', { type: 'button', class: 'pl-newer', hidden: true, title: 'The site has a newer version of PyLAB: press to have it' }, 'New version');
+      this.newEl.addEventListener('click', () => this.takeNewVersion());
+      this.netEl = el('span', { class: 'pl-nonet', hidden: navigator.onLine !== false, title: 'This device has no network: PyLAB runs all the same' }, 'No network');
+      this.status = el('div', { class: 'pl-status', role: 'status', 'aria-live': 'off' }, this.stateEl, this.loadBar, this.stopBtn, this.restartBtn, this.keptEl, this.diskEl, this.newEl, this.netEl, this.statusText, this.caretEl, this.versionEl);
 
       this.figLayer = el('div', { class: 'pl-figlayer' });
       this.figures = new PL.Figures(this.figLayer);
@@ -354,6 +380,7 @@
         else this.restoreLayout();
       });
       this.showStrip('home');
+      if (U.store.get('stripFolded', false)) this.foldStrip(true);
       this.fitStrip();
       // (again when the fonts are in, and when the strip's width changes: a strip too wide for it has a scrollbar)
       if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => this.fitStrip());
@@ -366,7 +393,6 @@
         this._fitf = requestAnimationFrame(() => this.fitStrip());
       }).observe(this.stripEl);
       this.renderCrumbs();
-      this.cmd.write('PyLAB: programs in the MATLAB language, compiled to Python and run in this tab.\nType help for an overview, or open the examples folder.\n\n', 'info');
     }
 
     group(label, ...items) {
@@ -382,7 +408,11 @@
             small('newfunc', 'New Function', 'A new function file', () => this.newFile('function')),
             small('newapp', 'Design App', 'Lay out an app and write its class file (appdesigner)', () => PL.designer && PL.designer.open(null)),
             small('open', 'Open…', `Open a file (${k}O)`, () => this.openDialog()),
-            small('upload', 'Upload Files…', 'Copy files from your computer into the current folder', () => this.pickUpload(this.cwd)))),
+            small('upload', 'Upload Files…', 'Copy files from your computer into the current folder', () => this.pickUpload(this.cwd))),
+          el('div', { class: 'pl-col' },
+            small('recent', 'Recent ▾', 'The files opened last', (b) => this.recentMenu(b)),
+            small('findfiles', 'Find Files', `Text looked for in the files of the current folder (${U.isMac ? '⇧⌘' : 'Ctrl+Shift+'}F)`, () => this.findFiles()),
+            PL.disk.can ? small('openfolder', 'Open Folder…', 'Work in a folder on your computer: its files are read from there, and what you save goes there', () => PL.disk.open(this)) : null)),
         this.group('Variable',
           el('div', { class: 'pl-col' },
             small('import', 'Import Data…', 'Variables from a file of your computer: a MAT-file, a spreadsheet or a text file', () => this.importData()),
@@ -393,12 +423,16 @@
             small('clear', 'Clear Commands', 'Empty the Command Window (clc)', () => this.cmd.clear()))),
         this.group('Environment',
           opensMenu(big('layout', 'Layout', 'Show, hide and arrange the windows', (b) => this.layoutMenu(b))),
-          big('prefs', 'Preferences', 'Number format, fonts, and what the Editor and the desktop do by themselves', () => this.preferences())),
+          big('prefs', 'Preferences', 'Number format, fonts, and what the Editor and the desktop do by themselves', () => this.preferences()),
+          el('div', { class: 'pl-col' },
+            small('storage', 'Files and Storage', 'How much your files take and where they are, a copy of them all, and the files deleted', () => this.filesAndStorage()))),
         this.group('Resources',
           big('help', 'Help', 'How the desktop works, and every function', () => this.openHelp()),
           el('div', { class: 'pl-col' },
+            small('home', 'Start Page', 'Ways to begin, the files opened last and the examples', () => this.startPage()),
             small('examples', 'Examples', 'Go to the examples folder', () => this.cd(`${HOME}/examples`)),
-            small('python', 'Python Engine', 'What runs the programs', () => this.engineInfo()))),
+            small('python', 'Python Engine', 'What runs the programs', () => this.engineInfo()),
+            small('info', 'About PyLAB', 'Its version, what it is made of, and what to send with a question', () => this.about()))),
       ];
     }
 
@@ -408,6 +442,8 @@
 
     buildEditorStrip() {
       const k = U.modName;
+      // (a button that has nothing to do without a file, or without a text)
+      const on = (what, b) => { b.dataset.for = what; return b; };
       this.runBtn = big('run', 'Run', 'Run the file (F5)', () => this.runCurrent(), 'pl-ic-run');
       this.runSecBtn = big('runsec', 'Run Section', `Run the section under the cursor (${k}Enter)`, () => this.runSection(false), 'pl-ic-run');
       this.runAdvBtn = small('runadv', 'Run and Advance', 'Run the section, then go to the next', () => this.runSection(true), 'pl-ic-run');
@@ -421,6 +457,8 @@
       this.quitBtn = big('quitdbg', 'Quit Debugging', 'Stop the program (Shift+F5)', () => this.dbg('quit'), 'pl-ic-stop');
       this.stopErrBtn = small('bperr', 'Stop on Errors', 'Where a program meets an error, stop and debug (dbstop if error)', () => this.setStopOnErrors(this.stopErrBtn.getAttribute('aria-pressed') !== 'true'));
       this.stopErrBtn.setAttribute('aria-pressed', 'false');
+      this.besideBtn = on('file', big('beside', 'Output Beside', 'What a program writes and draws, beside the lines that do it', () => PL.beside.set(this, !PL.beside.on)));
+      this.besideBtn.setAttribute('aria-pressed', String(PL.beside.on));
       this.runGroup = this.group('Run', this.runBtn, this.runSecBtn, el('div', { class: 'pl-col' }, this.runAdvBtn, this.runSelBtn, this.runTimeBtn, this.pauseBtn));
       // the functions running, while the program is stopped: the one whose workspace is looked at
       this.stackSel = el('select', { 'aria-label': 'The functions running', title: 'The functions running, the innermost first: choose the one whose variables the Workspace and K>> show' });
@@ -429,34 +467,36 @@
       this.debugGroup = this.group('Debug', el('label', { class: 'pl-stack' }, 'Workspace of', this.stackSel), this.stepBtn, el('div', { class: 'pl-col' }, this.stepInBtn, this.stepOutBtn, this.evalSelBtn), this.contBtn, this.quitBtn);
       return [
         this.group('File',
-          big('save', 'Save', `Save (${k}S)`, () => this.save()),
+          on('file', big('save', 'Save', `Save (${k}S)`, () => this.save())),
           el('div', { class: 'pl-col' },
-            small('saveas', 'Save As…', 'Save under another name', () => this.saveAs()),
-            small('download', 'Download', 'Download the file to your computer', () => this.current && this.current.kind === 'file' && this.downloadFile(this.current.key)),
+            on('file', small('saveas', 'Save As…', 'Save under another name', () => this.saveAs())),
+            on('file', small('download', 'Download', 'Download the file to your computer', () => this.current && this.current.kind === 'file' && this.downloadFile(this.current.key))),
+            on('file', small('compare', 'Compare ▾', 'The file beside its earlier versions, the saved file or another file', (b) => this.compareMenu(b))),
             small('newscript', 'New', 'A new script', () => this.newFile('script')))),
         this.group('Navigate',
           el('div', { class: 'pl-col' },
-            small('find', 'Find', `Find and replace (${k}F)`, () => this.withEditor((e) => e.find())),
-            this.gotoBtn = small('goto', 'Go To ▾', 'A line, a section or a function of the file', (b) => this.goToMenu(b)),
+            on('text', small('find', 'Find', `Find and replace (${k}F)`, () => this.withEditor((e) => e.find()))),
+            this.gotoBtn = on('file', small('goto', 'Go To ▾', 'A line, a section or a function of the file', (b) => this.goToMenu(b))),
             small('findfiles', 'Find Files', `Text looked for in the files of the current folder (${U.isMac ? '⇧⌘' : 'Ctrl+Shift+'}F)`, () => this.findFiles()))),
         this.group('Edit',
           el('div', { class: 'pl-col' },
-            small('comment', 'Comment', `Comment the lines out (${k}/)`, () => this.withEditor((e) => e.commentLines(true))),
-            small('comment', 'Uncomment', 'Take the comment marks away', () => this.withEditor((e) => e.commentLines(false))),
-            small('indent', 'Smart Indent', `Indent by the blocks (${k}I)`, () => this.withEditor((e) => e.smartIndent())))),
+            on('file', small('comment', 'Comment', `Comment the lines out (${k}/)`, () => this.withEditor((e) => e.commentLines(true)))),
+            on('file', small('comment', 'Uncomment', 'Take the comment marks away', () => this.withEditor((e) => e.commentLines(false)))),
+            on('file', small('indent', 'Smart Indent', `Indent by the blocks (${k}I)`, () => this.withEditor((e) => e.smartIndent()))),
+            on('file', small('rename', 'Rename…', 'Another name for the variable or function at the cursor, everywhere it is used in the file (F2)', () => this.renameName())))),
         this.group('Breakpoints',
           el('div', { class: 'pl-col' },
-            small('bp', 'Set/Clear', 'A breakpoint on the cursor line (F12)', () => this.withBreakpointHere((d, ln) => this.toggleBreakpoint(d, ln))),
-            small('bpoff', 'Enable/Disable', 'Turn the breakpoint on the cursor line off, keeping it, or on again', () => this.withBreakpointHere((d, ln) => this.enableBreakpoint(d, ln))),
-            small('bpcond', 'Set Condition', 'Stop at the cursor line only when an expression is true', () => this.withBreakpointHere((d, ln) => this.breakpointCondition(d, ln))),
+            on('file', small('bp', 'Set/Clear', 'A breakpoint on the cursor line (F12)', () => this.withBreakpointHere((d, ln) => this.toggleBreakpoint(d, ln)))),
+            on('file', small('bpoff', 'Enable/Disable', 'Turn the breakpoint on the cursor line off, keeping it, or on again', () => this.withBreakpointHere((d, ln) => this.enableBreakpoint(d, ln)))),
+            on('file', small('bpcond', 'Set Condition', 'Stop at the cursor line only when an expression is true', () => this.withBreakpointHere((d, ln) => this.breakpointCondition(d, ln)))),
             small('bpclear', 'Clear All', 'Remove every breakpoint', () => this.clearAllBreakpoints())),
           el('div', { class: 'pl-col' }, this.stopErrBtn)),
         this.runGroup,
         this.debugGroup,
-        this.publishGroup = this.group('Publish',
+        this.publishGroup = this.group('Output', this.besideBtn,
           this.publishBtn = big('publish', 'Publish', 'Run the script and write it as a page to read: its text, code, output and figures', () => this.publish())),
         this.group('Python',
-          big('python', 'View Python', 'The Python this file compiles to', () => this.viewPython())),
+          on('file', big('python', 'View Python', 'The Python this file compiles to', () => this.viewPython()))),
         this.appGroup = this.group('App',
           this.designBtn = big('newapp', 'Design App', 'Open this app in the app designer (for an app made there)', () => this.current && PL.designer.open(this.current.key))),
       ];
@@ -471,6 +511,19 @@
       this.callStrip(!called);
     }
     callStrip(on) { this.stripEl.classList.toggle('is-called', on); }
+
+    /* The toolstrip folded away, for more room under it, or there again: only its tabs stay, and one pressed brings it down
+       over the windows as in a low window. */
+    foldStrip(on) {
+      this.root.classList.toggle('is-folded', on);
+      this.foldBtn.classList.toggle('is-down', on);
+      this.foldBtn.title = on ? 'Keep the toolstrip open' : 'Fold the toolstrip away';
+      this.foldBtn.setAttribute('aria-label', this.foldBtn.title);
+      U.store.set('stripFolded', on);
+      this.callStrip(false);
+      if (!on) this.fitStrip();
+      setTimeout(() => this.figures.redrawAll(), 50);
+    }
 
     showStrip(key) {
       this.stripKey = key;
@@ -536,6 +589,16 @@
       const a = g.getBoundingClientRect(), b = this.dock.host.getBoundingClientRect();
       const seen = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
       if (seen < Math.min(a.height, b.height) * 0.7) this.dock.host.scrollTop += a.top - b.top;
+    }
+
+    /* At phone width the Command Window is out of sight while the Editor is worked in: what a program run from there has
+       written comes into view, and the keyboard of the device goes. */
+    showOutput() {
+      const t = this.toolTabs.cmd, a = document.activeElement;
+      if (!U.isPhone() || !t.group) return;
+      if (U.byTouch() && a && a.matches('textarea, input') && !this.cmd.el.contains(a)) a.blur();
+      this.dock.show(t, { focus: false });
+      this.bringUp(t);
     }
 
     // the dock's calls: a group came into use, a tab into view, the layout changed
@@ -702,10 +765,12 @@
         { label: 'Close all figures', disabled: !wins.length, action: () => wins.forEach((w) => this.figures.requestClose(w)) },
         '-',
         { label: 'Default layout', action: () => this.resetLayout() },
-        { label: 'Command Window only', action: () => { for (const k of ['folder', 'details', 'ws', 'hist']) this.hideTool(k); this.showTab(this.toolTabs.cmd); } },
+        { label: 'Command Window only', action: () => this.commandOnly() },
         { label: 'Join all groups', disabled: this.dock.groups.length < 2, action: () => this.dock.join() },
       ]);
     }
+
+    commandOnly() { for (const k of ['folder', 'details', 'ws', 'hist']) this.hideTool(k); this.showTab(this.toolTabs.cmd); }
 
     /* The left side (Current Folder and Details) or the right (Workspace
        and Command History) shown or hidden together. */
@@ -798,17 +863,35 @@
       // (the toolstrip called down in a low window goes again)
       window.addEventListener('pointerdown', (ev) => { if (!this.stripEl.contains(ev.target) && !this.tabsEl.contains(ev.target)) this.callStrip(false); }, true);
       this.stripEl.addEventListener('click', (ev) => { if (ev.target.closest('button')) this.callStrip(false); });
-      E.on('status', (t) => this.setState('loading', t));
-      E.on('slow', () => this.tell('Loading is slow: Python and its packages (about 30 MB) come from cdn.jsdelivr.net, which a firewall or a blocker may be holding back.'));
-      E.on('fatal', (m) => { this.setState('error', 'Python could not start'); this.cmd.write(`The Python engine could not start: ${m}\n`, 'err'); this.restartBtn.hidden = false; });
+      E.on('status', (t, at, silent) => {
+        this.setState('loading', t);
+        this.showLoading(at);
+        if (silent) this.tell(SILENT);
+        else if (this.statusText.textContent === SILENT) this.statusText.textContent = '';
+      });
+      E.on('slow', () => this.tell(SLOW));
+      E.on('fatal', (m, why) => this.engineFailed(m, why));
+      window.addEventListener('online', () => { this.netEl.hidden = true; if (this._unreached) this.restartEngine(); });
+      window.addEventListener('offline', () => { this.netEl.hidden = false; });
+      document.addEventListener('keydown', (ev) => this.typedNowhere(ev));
+      E.on('waits', () => this.filesWait());
+      E.on('home', (m) => { this._files = this.filesHere(m); });
       E.on('ready', (info, versions) => this.ready(info, versions));
       E.on('busy', (b) => { if (!b) for (const n of [...this.evals.keys()]) this.evalDone(n, null); this.runClock(b); this.cmd.setBusy(b); if (!this.debug) this.setState(b ? 'busy' : 'ready'); this.stopBtn.hidden = !b; this.updateRunButtons(); });
       E.on('out', (m) => this.cmd.write(m.text, m.kind));
       E.on('figures', (m) => this.figures.apply(m));
-      E.on('raise', (m) => this.figures.raise(m.figure));
+      E.on('beside', (m) => PL.beside.take(m));
+      E.on('raise', (m) => this.figures.raise(m.figure, true));
       E.on('clc', () => this.cmd.clear());
       E.on('cwd', (m) => this.setCwd(m.path, true));
-      E.on('files', (m) => { if (!m.path || m.path === this.cwd || m.path.startsWith(this.cwd)) this.folder.refresh(); });
+      E.on('files', (m) => { if (!m.path || m.path === this.cwd || m.path.startsWith(this.cwd)) this.folder.refresh(); if (m.got) this.filesCame(m); this.compareSoon(); });
+      E.on('wrote', () => this.compareSoon());
+      E.on('fault', (m) => PL.errors.stopped(this, m));
+      E.on('stored', (m) => this.filesKept(m));
+      E.on('disk', (m) => PL.disk.state(this, m));
+      E.on('diskask', (m) => PL.disk.ask(this, m));
+      // (back from another program, which may have changed something in a folder of the computer)
+      window.addEventListener('focus', () => PL.disk.look(true));
       E.on('edit', (m) => (m.path ? this.openFile(m.path) : this.newFile('script')));
       E.on('appdesigner', (m) => PL.designer && PL.designer.open(m.path || null));
       E.on('desktop', (m) => this.desktopAsk(m));
@@ -817,7 +900,12 @@
       E.on('request', (m) => this.pageRequest(m.request));
       E.on('dbg', (m) => this.onDebug(m));
       E.on('dbgwait', (m) => { if (this.debug) this.debug.waitId = m.id; this.flushDebugQueue(); });
-      E.on('restart', () => { this.ws.update([]); this.figures.clear(); this.stopTimers(); this.cmd.write('\nPython was restarted: the workspace is empty and the figures are closed.\n\n', 'warn'); });
+      E.on('restart', (ran) => { this.ws.update([]); this.figures.clear(); this.stopTimers(); if (ran) this.cmd.write('\nPython was restarted: the workspace is empty and the figures are closed.\n\n', 'warn'); });
+      E.on('cut', (ran, left) => {
+        this._cut = true;
+        if (ran) this.cmd.write('\nThis page was left while a file was on its way to the browser’s storage, so Python has to be started again.\n', 'warn');
+        if (left.length) this.cmd.write(`Too large to be kept meanwhile, and as before the last change: ${left.map((p) => p.replace(`${HOME}/`, '')).join(', ')}.\n`, 'warn');
+      });
       E.on('pool', (m) => this.poolProgress(m));
       E.on('timer', (m) => this.timer(m));
       E.on('movegui', (m) => this.figures.move(m.figure, m.where));
@@ -834,16 +922,24 @@
       this.cmd.on('link', (path, line) => this.openFile(path, line));
       this.cmd.on('help', (name, call) => this.helpOn(name, call));
       this.cmd.on('script', (text) => this.newScript(text));
-      this.cmd.on('page', (what) => {
+      this.cmd.on('page', (what, link) => {
         if (what.startsWith('workspace ')) this.bringBack(what.slice(10), true);
         if (what.startsWith('open ')) window.open(what.slice(5), '_blank', 'noopener');
+        if (what === 'restart') this.restartEngine();
+        else if (what === 'storage') this.filesAndStorage();
+        else if (what === 'without') PL.engine.withoutFiles();
+        if (what.startsWith('explain ')) PL.errors.toggle(this, Number(what.slice(8)), link);
+        if (what.startsWith('versions ')) this.openVersions(what.slice(9));
+        if (what.startsWith('disk ')) PL.disk.again(this, what.slice(5));
+        if (what.startsWith('compare ')) { const d = this.docs.find((x) => x.kind === 'file' && x.key === what.slice(8)); if (d) this.compareWithSaved(d); }
       });
       this.ws.on('selection', (sel) => this.plotGallery.update(sel));
       this.folder.on('select', (p, it) => this.details.show(p, it));
       this.figures.on('event', (ev) => PL.engine.call('figure_event', JSON.stringify(ev)).catch(() => {}));
       this.figures.on('run', (code) => this.runCommand(code, { silent: true, noHistory: true }));
       this.figures.on('ui', (ev) => this.uiEvent(ev));
-      document.documentElement.addEventListener('kvot-theme-change', () => this.figures.redrawAll());
+      this.figures.holds = (fig) => PL.beside.holds(this, fig);
+      document.documentElement.addEventListener('kvot-theme-change', () => { this.figures.redrawAll(); PL.beside.redrawAll(); });
       window.addEventListener('keydown', (ev) => this.globalKey(ev));
       // The browser's own Print, from its menu: a figure over the desktop is what is printed when it has the keyboard, and of
       // a variable the cells that are here, not only those in view. (Safari takes a phone's column back to its top.)
@@ -860,13 +956,17 @@
         this.main.scrollTop = column;
       });
       // leaving the page: what is not saved is kept for the next visit, and the browser asks only about what
-      // could not be kept (a text too long for the storage, or a storage that is full or shut)
+      // could not be kept (a text too long for the storage, or a storage that is full or shut), and about what
+      // is not in the browser's storage yet, or on the computer's disk, and belongs there
       window.addEventListener('beforeunload', (ev) => {
-        if (!this.keepDrafts()) { ev.preventDefault(); ev.returnValue = ''; }
+        if (!this.keepDrafts() || this.unkept || this.writing || PL.disk.unsafe()) { ev.preventDefault(); ev.returnValue = ''; }
+        PL.engine.going();
       });
-      // (a phone's browser puts a page away without that event)
-      window.addEventListener('pagehide', () => this.keepDrafts());
-      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') this.keepDrafts(); });
+      // (a phone's browser puts a page away without that event. One that the browser keeps, to come back to, is told both
+      // ways: what is under way in its storage would stand there and keep other pages waiting, see pylab-store.mjs)
+      window.addEventListener('pagehide', (ev) => { this.keepDrafts(); PL.engine.leave(ev.persisted); });
+      window.addEventListener('pageshow', (ev) => { if (ev.persisted) PL.engine.back(); });
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { this.keepDrafts(); PL.engine.flush(); } });
       new ResizeObserver(() => { cancelAnimationFrame(this._swf); this._swf = requestAnimationFrame(() => this.sendWidth()); }).observe(this.cmd.el);
     }
 
@@ -875,8 +975,155 @@
       this.statusText.textContent = m.end ? '' : `parfor: ${m.done} of ${m.total} passes done, on ${m.workers} worker${m.workers === 1 ? '' : 's'}`;
     }
 
+    /* How far the loading has come (0 to 1; nothing: it is over), as a bar in the status bar. */
+    showLoading(at) {
+      const on = at !== undefined && at !== null;
+      this.loadBar.hidden = !on;
+      this.loading = on ? at : null;
+      if (on) {
+        const n = Math.round(100 * Math.min(1, at));
+        this.loadBar.firstChild.style.width = `${n}%`;
+        this.loadBar.setAttribute('aria-valuenow', String(n));
+      }
+      this.emit('loading', this.loading);
+    }
+
+    /* Python did not start, or broke down: what it means for the person, and the way on. */
+    engineFailed(m, why) {
+      this.showLoading(null);
+      this.debugEnd();
+      this.stopTimers();
+      this._unreached = why === 'network';
+      this.statusText.textContent = '';
+      const again = (text) => `\x01page:restart\x02${text}\x03`;
+      const kept = U.store.get('keepWorkspace', true) ? ' The workspace from before the last command can be brought back then.' : '';
+      if (why === 'network') {
+        this.setState('error', 'Python could not be fetched');
+        this.cmd.write(navigator.onLine === false
+          ? `This computer is offline, so Python could not be fetched. PyLAB starts by itself when the connection is back.\n${again('Try now')}\n\n`
+          : `Python could not be fetched from cdn.jsdelivr.net, where it is kept with its packages: the connection was lost, or a firewall, a blocker or an extension of the browser holds that address back. Your files are where they were. PyLAB starts by itself when it can be reached.\n${again('Try again')}\n\n`, 'warn');
+        this.cmd.write(`(${m})\n`, 'internal');
+        this.lookForNetwork();
+      } else if (why === 'stopped') {
+        this.setState('error', 'Python has stopped');
+        this.cmd.write(`Python broke down and has to be started again: ${m}. Your files are kept.${kept}\n${again('Start Python again')}\n\n`, 'err');
+      } else {
+        this.setState('error', 'Python could not start');
+        this.cmd.write(`The Python engine could not start: ${m}\n${why === 'browser' ? '' : `${again('Try again')}\n`}\n`, 'err');
+      }
+      this.restartBtn.textContent = why === 'stopped' ? 'Restart Python' : 'Try again';
+      this.restartBtn.hidden = why === 'browser';
+      U.say(this.stateEl.textContent);
+    }
+
+    /* Python could not be fetched: asked for now and then, and started when it answers (at most three times over: what
+       answers may still be held back). */
+    lookForNetwork() {
+      clearTimeout(this._looks);
+      if ((this._starts || 0) >= 3) return;
+      const look = async () => {
+        if (!this._unreached) return;
+        const there = !document.hidden && navigator.onLine !== false && await PL.engine.reached();
+        if (!this._unreached) return;
+        if (!there) { this._looks = setTimeout(look, 15000); return; }
+        this._starts = (this._starts || 0) + 1;
+        this.restartEngine();
+      };
+      this._looks = setTimeout(look, 15000);
+    }
+
+    /* Files that another tab of PyLAB, or in a folder of the computer another program, made, changed or deleted: here now
+       too. An open one shows its new text, unless it has changes of its own, which stay. */
+    filesCame({ got = [], gone = [], clashes = [], refused = [], disk = '' }) {
+      const mine = (p) => this.docs.find((d) => d.kind === 'file' && d.key === p);
+      for (const p of got) {
+        const d = mine(p);
+        if (d && d.dirty) this.cmd.write(`${d.title} was ${disk ? 'changed by another program' : 'saved in another tab'}. The Editor here has other changes, not saved: \x01page:compare ${p}\x02compare them\x03.\n`, 'warn');
+        if (d) this.reloadDoc(p);
+      }
+      for (const p of gone) {
+        const d = mine(p);
+        if (!d) continue;
+        if (disk) this.cmd.write(`${d.title} was deleted by another program${d.dirty ? '. The Editor has its text, not saved: saved, the file is there again' : ''}.\n`, d.dirty ? 'warn' : 'info');
+        if (!d.dirty) this.closeDoc(d); else { d.saved = null; d.setDirty(true); }
+      }
+      for (const p of clashes) this.cmd.write(`${U.basename(p)} was changed ${disk ? 'here and by another program' : 'in two tabs'} at once. The later text stands; the other is in its \x01page:versions ${p}\x02earlier versions\x03.\n`, 'warn');
+      for (const [p, why] of refused.slice(0, 5)) this.cmd.write(`${p.slice(disk.length + 1)} is not on your computer as it is here: ${why}.\n`, 'warn');
+      if (refused.length > 5) this.cmd.write(`(and ${refused.length - 5} more)\n`, 'warn');
+    }
+
+    /* Whether the browser keeps the files: told when it no longer does, for as long as it lasts, and when it does again. */
+    filesKept({ ok, why, writing }) {
+      this.writing = writing;
+      if (ok === !this.unkept) return;
+      this.unkept = ok ? '' : why;
+      this.keptEl.hidden = ok;
+      if (ok) { this.cmd.write('The files are kept in the browser again.\n', 'info'); return; }
+      this.cmd.write(why === 'room'
+        ? 'Your last changes are not kept: the browser has no more room for this site. Delete files you do not need, or download them first (Files and Storage in the HOME tab shows what takes the room).\n'
+        : why === 'answer'
+          ? 'Your last changes are not kept yet: the browser’s storage does not answer. They are written as soon as it does. Until then, leave this page open or download what you want to keep.\n'
+          : `Your last changes are not kept: the browser did not write them (${why}). Download what you want to keep.\n`, 'warn');
+    }
+
+    /* The start waits: the files are in the browser's storage, and it does not answer. */
+    filesWait() {
+      this._filesLate = true;
+      this.setState('loading', 'Waiting for your files');
+      this.cmd.write('Your files are kept in the browser’s storage, and it does not answer. In Safari, a page that you have left can hold it: close this tab then, and open PyLAB in a new one. PyLAB goes on by itself as soon as the storage answers.\n'
+        + '\x01page:without\x02Start without the files\x03 (they stay where they are, but what you save here then lasts only until the tab closes)\n\n', 'warn');
+    }
+
+    /* The files are there, long before Python is: the folder and the files open at the last visit are shown, and can be
+       worked on. (After a restart of Python they are open as they were.) */
+    async filesHere({ persistent, without }) {
+      this.persistent = persistent;
+      if (this._filesLate && persistent) this.cmd.write('The storage has answered: your files are here.\n\n', 'info');
+      this._filesLate = false;
+      const disks = PL.disk.start(this).catch(() => {});
+      if (this._came) { await disks; if (this._cut) await this.lookAtSaved(); return; }
+      this._came = true;
+      // (a large folder of the computer is not waited for: what was open in it comes when it does)
+      await Promise.race([disks, new Promise((resolve) => { setTimeout(resolve, 2500); })]);
+      const dir = U.store.get('cwd', HOME);
+      const ok = await PL.engine.fs('exists', { path: dir }).catch(() => false);
+      this.setCwd(ok === 'dir' ? dir : HOME, false);
+      this._wanted = ok !== 'dir' && PL.disk.away(dir) ? dir : null;
+      await this.restoreDocs(without);
+      this.emit('files');
+    }
+
+    /* Python was stopped as the page was left, in the middle of keeping a file: what was saved in the Editor and did not
+       come through is there still, as a text that is not saved. */
+    async lookAtSaved() {
+      this._cut = false;
+      for (const d of this.docs.filter((x) => x.kind === 'file' && x.editor)) {
+        const was = d.dirty;
+        d.saved = await PL.engine.fs('read', { path: d.key }).catch(() => null);
+        d.setDirty(d.editor.value !== d.saved);
+        if (d.dirty && !was) this.cmd.write(`${d.title}, as the Editor has it, is not in its file: save it once more${d.saved === null ? '' : ` (\x01page:compare ${d.key}\x02compare them\x03)`}.\n`, 'warn');
+      }
+    }
+
+    /* A folder of the computer is open (again): the files that were open in it, and the folder one was in when it could not
+       be waited for and nobody has gone elsewhere. */
+    async diskOpened(at) {
+      const inIt = (p) => PL.disk.rootOf(p) === at, files = this.waiting.filter(inIt);
+      this.waiting = this.waiting.filter((p) => !inIt(p));
+      if (files.length) this.backAsLeft(await this.reopen(files));
+      if (this._wanted && inIt(this._wanted) && this.cwd === HOME) await this.cd(this._wanted);
+      else if (inIt(this.cwd)) this.folder.refresh();
+    }
+
     async ready(info, versions) {
+      await this._files;
       this.versions = versions;
+      this.persistent = info.persistent;
+      this._unreached = false;
+      this._starts = 0;
+      this.restartBtn.textContent = 'Restart Python';
+      this.showLoading(null);
+      if (this.statusText.textContent === SLOW) this.statusText.textContent = '';
       this.builtins = info.builtins;
       this.versionEl.textContent = `Python ${versions.python} · NumPy ${versions.numpy} · SciPy ${versions.scipy}`;
       this.setState('ready');
@@ -886,7 +1133,7 @@
       const fmt = U.store.get('format', null);
       if (fmt) PL.engine.call('set_format', JSON.stringify(fmt)).catch(() => {});
       this.sendWidth();
-      const startDir = U.store.get('cwd', info.cwd || HOME);
+      const startDir = this.cwd;
       try {
         const ok = await PL.engine.call('set_cwd', startDir);
         this.setCwd(ok ? startDir : HOME, false);
@@ -894,11 +1141,25 @@
       } catch (e) { this.setCwd(HOME, false); }
       for (const [path, lines] of Object.entries(this.breakpoints)) PL.engine.call('set_breakpoints', path, JSON.stringify(lines), JSON.stringify(this.bpInfo[path] || {})).catch(() => {});
       if (U.store.get('stopOnErrors', false)) this.setStopOnErrors(true);
-      if (!info.persistent) this.cmd.write('This browser keeps no files between visits here: download what you want to keep.\n', 'warn');
-      if (info.fresh) this.cmd.write('The examples are in the examples folder: double-click one in the Current Folder.\n\n', 'info');
-      this.restoreDocs();
+      if (!info.persistent) this.cmd.write(info.without ? 'PyLAB has started without your files. What you save here lasts until the tab closes: download what you want to keep. Your files come back when you open PyLAB again.\n' : 'This browser keeps no files between visits here: download what you want to keep.\n', 'warn');
+      if (info.fresh && !this.docs.some((d) => d.kind === 'start')) this.cmd.write('The examples are in the examples folder: double-click one in the Current Folder.\n\n', 'info');
+      for (const d of this.docs) if (d.editor && d.kind === 'file') this.scheduleLint(d);
       if (info.kept) this.offerWorkspace(info.kept);
-      this.cmd.focus();
+      // (not from where somebody has begun to work meanwhile)
+      const a = document.activeElement;
+      if (!a || a === document.body || !a.getClientRects().length) this.toCommand();
+      PL.offline.start(this);
+    }
+
+    /* The keys to the Command Window where nobody has pressed it: as PyLAB starts, or when what had them is gone. Not where
+       a finger is the pointer: the device's own keyboard would come up over half the page (Start, most of the time). There
+       the first key of a real keyboard takes them there. */
+    toCommand() { if (!U.byTouch()) this.cmd.focus(); }
+
+    typedNowhere(ev) {
+      const a = document.activeElement;
+      if (ev.key.length !== 1 || ev.ctrlKey || ev.metaKey || ev.altKey || ev.defaultPrevented || (a && a !== document.body)) return;
+      if (U.byTouch() && this.cmd.ta.getClientRects().length) this.cmd.focus();
     }
 
     /* The workspace kept from before: this tab's own put back when its page was loaded again; after Python was
@@ -976,7 +1237,8 @@
     }
 
     /* Run code as a command line; while a program is stopped at K>>, in the workspace of the function looked at.
-       opts: silent (no output but errors), noHistory, echoed (already shown). */
+       opts: silent (no output but errors), noHistory, echoed (already shown), beside (the lines of the program doc that
+       are run, for the column beside them: { doc, path, first, last }; path is '' when the lines themselves are sent). */
     async runCommand(code, opts = {}) {
       if (PL.engine.state !== 'ready' && !(await this.whenReady('the command will run'))) { this.cmd.write('Python is not running: restart it, then run the command again.\n', 'err'); return null; }
       if (!opts.echoed && !opts.silent) this.cmd.echo(code, this.debug ? 'K>> ' : '>> ', true);
@@ -985,7 +1247,7 @@
       if (/^(doc|helpwin)(\s|$)/.test(t)) { this.openHelp(t.split(/\s+/)[1]); return null; }
       if (/^help(\s|$)/.test(t)) {
         const name = t.split(/\s+/)[1] || '';
-        const h = await PL.engine.call('help_text', name).catch(() => null);
+        const h = await PL.engine.call('help_text', name, Math.max(30, Math.min(76, this.cmd.columns() || 76))).catch(() => null);
         if (h) this.cmd.write(`${h.linked || h.text}\n`, 'out');
         // a function with a page of its own: a link to it
         const idx = name && PL.helpDocs ? await PL.helpDocs.names().catch(() => null) : null;
@@ -993,24 +1255,37 @@
         this.cmd.ended();
         return null;
       }
-      const since = performance.now(), stopped = !!this.debug;
+      if (!opts.silent) PL.errors.clear(this);
+      const since = performance.now(), stopped = !!this.debug, ed = this.current && this.current.editor, text = ed && ed.value;
       // (a command of the person's is told of: that it still runs, when nothing is heard of it, and that it has ended)
       const still = opts.silent ? 0 : setTimeout(() => { if (this.state === 'busy' && this.inputId == null && !this._asked) this.cmd.still(); }, 3000);
       if (!opts.silent) this.figures.news();            // (what was drawn before is none of its doing)
       let res = null;
+      const b = opts.beside, column = !stopped && b && b.doc.beside, run = column ? column.begin(b.first, b.last) : null;
       try {
-        res = this.debug ? await this.evalStopped(code, !!opts.silent) : await PL.engine.run(code, { silent: !!opts.silent });
+        if (stopped) res = await this.evalStopped(code, !!opts.silent);
+        else {
+          const going = PL.engine.run(code, { silent: !!opts.silent, beside: run ? { path: b.path, first: run.first, run: run.n } : undefined });
+          if (run) run.id = PL.engine.seq;
+          res = await going;
+        }
       } catch (e) {
-        this.cmd.write(`${e.message}\n`, 'err');
+        if (PL.engine.state !== 'error') this.cmd.write(`${e.message}\n`, 'err');      // (that Python broke down has been told)
         if (!opts.silent) this.cmd.ended();
         return null;
-      } finally { clearTimeout(still); }
+      } finally {
+        clearTimeout(still);
+        if (run) column.end(run, res, this._waited);
+      }
       if (res) {
         if (!opts.noHistory && !opts.silent) this.history.markLast(res.ok);
         this.afterRun(res);
         if (!opts.silent) {
           const s = (performance.now() - since) / 1000, waited = this._waited && !stopped;
-          this.cmd.ended(this.figures.news(), s >= 3 && !this._waited ? duration(s) : '', waited, !!res.asked);
+          const wrote = this.cmd.voice.said || !!this.cmd.voice.text, drew = this.figures.news();
+          this.cmd.ended(drew, s >= 3 && !this._waited ? duration(s) : '', waited, !!res.asked);
+          // (not to one who typed the command there, or goes on typing in the Editor, nor away from a figure just drawn)
+          if (!opts.echoed && !run && wrote && (!res.ok || !drew.length) && (!ed || ed.value === text)) this.showOutput();
         }
         // callbacks the run left waiting (a window's SizeChangedFcn when it is first shown) run now
         if (res.pending) this.runCallbacks();
@@ -1049,8 +1324,9 @@
       if (this.inputId != null) { PL.engine.reply(this.inputId, { interrupt: true }); this.inputId = null; this.cmd.setMode('normal'); }
       PL.engine.interrupt();
       clearTimeout(this.stuckTimer);
+      const which = PL.engine.underWay;
       this.stuckTimer = setTimeout(() => {
-        if (PL.engine.busy) {
+        if (which && PL.engine.underWay === which) {      // (that one still, and not one begun since)
           const then = U.store.get('keepWorkspace', true) ? 'the workspace from before the program can be brought back then' : 'the workspace will be lost';
           this.cmd.write(`The program does not stop (it is inside a long calculation). Restart Python to stop it; ${then}.\n`, 'warn');
           this.restartBtn.hidden = false;
@@ -1062,6 +1338,8 @@
       if (PL.engine.state === 'ready' && !(await U.confirm('Restart Python', 'Start Python again? The workspace is cleared and the figures close; your files stay.', 'Restart'))) return;
       this.restartBtn.hidden = true;
       this.debugEnd();
+      // (the files stay: also what a program has written this very moment, when the worker can still answer)
+      if (PL.engine.state === 'ready') { this.setState('loading', 'Restarting'); await Promise.race([PL.engine.kept(), new Promise((resolve) => { setTimeout(resolve, 1500); })]); }
       PL.engine.restart();
     }
 
@@ -1459,9 +1737,12 @@
       const paused = !!this.debug;
       const busy = PL.engine.busy;
       if (!this.runGroup) return;
+      // (what works on a file, or on the text of an Editor, has none now)
+      const has = { file: !!this.current && this.current.kind === 'file', text: !!this.current && !!this.current.editor };
+      for (const group of this.strips.editor) for (const b of group.querySelectorAll('[data-for]')) b.disabled = !has[b.dataset.for];
       this.debugGroup.hidden = !paused;
       // (what starts a program gives its place, while one is stopped, to what steps through it)
-      for (const g of [this.runGroup, this.publishGroup, this.appGroup]) g.hidden = paused;
+      for (const g of [this.runGroup, this.publishGroup]) g.hidden = paused;
       for (const b of [this.stepBtn, this.stepInBtn, this.stepOutBtn, this.contBtn, this.quitBtn]) b.disabled = !paused;
       const file = this.current && this.current.kind === 'file';
       this.runBtn.disabled = !file || paused;
@@ -1472,6 +1753,7 @@
       this.runSelBtn.disabled = this.evalSelBtn.disabled = !file;
       this.pauseBtn.disabled = !busy || paused;
       this.designBtn.disabled = !(file && PL.designer && PL.designer.isApp(this.current.editor.value));
+      this.appGroup.hidden = paused || this.designBtn.disabled;           // (there for an app only)
     }
 
     /* Breakpoints: kept per file, in the page and in the engine. */
@@ -1616,6 +1898,7 @@
       }
       this.cwd = path;
       U.store.set('cwd', path);
+      PL.disk.noteCwd(path);
       this.renderCrumbs();
       this.folder.show(path, told);
     }
@@ -1624,11 +1907,13 @@
     async cd(path, record = true) {
       if (!path) return;
       const p = path.startsWith('/') ? path : U.joinPath(this.cwd, path);
+      this._wanted = null;
       let ok = false;
-      try { ok = await PL.engine.call('set_cwd', p); } catch (e) { ok = false; }
+      // (the files are there before Python is, which is told of the folder when it comes)
+      try { ok = PL.engine.state === 'loading' && PL.engine.files ? (await PL.engine.fs('exists', { path: p })) === 'dir' : await PL.engine.call('set_cwd', p); } catch (e) { ok = false; }
       if (!ok) { U.toast(`There is no folder ${p}`); return; }
       if (record) this.setCwd(p, false, true);
-      else { this.cwd = p; U.store.set('cwd', p); this.renderCrumbs(); this.folder.show(p, true); }
+      else { this.cwd = p; U.store.set('cwd', p); PL.disk.noteCwd(p); this.renderCrumbs(); this.folder.show(p, true); }
     }
 
     goBack() { const p = this.back.pop(); if (p) { this.fwd.push(this.cwd); this.cd(p, false); } }
@@ -1652,6 +1937,13 @@
       this.btnBack.disabled = !this.back.length;
       this.btnFwd.disabled = !this.fwd.length;
       this.btnUp.disabled = this.cwd === '/';
+      const there = !!PL.disk.rootOf(this.cwd);
+      if (this.btnPlaces.dataset.there !== String(there)) {
+        this.btnPlaces.dataset.there = String(there);
+        this.btnPlaces.replaceChildren(icon(there ? 'computer' : 'browse'));
+        this.btnPlaces.title = there ? 'Places (this folder is on your computer)' : 'Places';
+        this.btnPlaces.setAttribute('aria-label', this.btnPlaces.title);
+      }
     }
 
     crumbBtn(label, path) {
@@ -1675,6 +1967,7 @@
 
     /* ---- files --------------------------------------------------------------------- */
     async newFile(kind, folder) {
+      if (!(await this.whenFiles())) return null;
       const dir = folder || this.cwd;
       let name = kind === 'function' ? 'untitled_function' : 'untitled';
       let n = 1;
@@ -1704,10 +1997,13 @@
 
     /* Open: the folders as a program's uigetfile shows them (pylab-ui.js). */
     async openDialog() {
+      if (!(await this.whenFiles())) return;
       const got = await PL.asks.pickfile(this, { mode: 'open', start: this.cwd, filters: [] });
-      if (!got) return;
-      const r = U.joinPath(got.path, got.names[0]);
-      // a figure opens as a figure, a MAT-file loads, a picture shows; the rest goes to the Editor
+      if (got) this.openAny(U.joinPath(got.path, got.names[0]));
+    }
+
+    /* A file opened as its kind is: a figure as a figure, a MAT-file loads, a picture shows; the rest goes to the Editor. */
+    openAny(r) {
       const how = this.opens(r);
       const q = U.mstr(r);
       if ((how === 'openfig' || how === 'load') && q) this.runCommand(`${how}(${q})`);
@@ -1716,9 +2012,32 @@
       else this.openFile(r);
     }
 
+    /* Recent: the files opened last that are still there, the ones with the same name told apart by their folder. */
+    async recentMenu(b) {
+      const r = b.getBoundingClientRect();
+      const files = (await this.recentFiles()).slice(0, 12);
+      U.menu(r.left, r.bottom + 2, files.length ? [
+        ...files.map((f) => ({ label: U.basename(f.p), kbd: PL.disk.called(U.dirname(f.p)), title: f.p, action: () => this.openFile(f.p) })),
+        '-', { label: 'Clear the list', action: () => PL.recent.clear() },
+      ] : [{ label: 'No file has been opened yet', disabled: true }]);
+    }
+
+    /* The files opened last, without those that are gone (of a folder of the computer that is not open nobody knows). */
+    async recentFiles() {
+      const there = PL.engine.files ? new Set(await PL.engine.fs('all').catch(() => [])) : null;
+      return PL.recent.list().filter((f) => !there || PL.disk.away(f.p) || !/^\/(home\/user|disk)\//.test(f.p) || there.has(f.p));
+    }
+
+    // go: the keyboard goes there too
+    startPage(go = U.byKeys()) {
+      this.openView('start', 'Start', PL.StartView);
+      if (go) this.giveKeys(this.current);
+    }
+
     /* A file in the Editor. keep: showDoc's. */
     async openFile(path, line, keep) {
-      if (!path) return null;
+      if (!path || !(await this.whenFiles())) return null;
+      if (PL.disk.away(path) && !(await PL.disk.again(this, PL.disk.rootOf(path), false))) return null;
       let doc = this.docs.find((d) => d.kind === 'file' && d.key === path);
       if (!doc) {
         let text;
@@ -1741,6 +2060,7 @@
         ed.on('change', (v) => { doc.setDirty(v !== doc.saved); this.scheduleLint(doc); this.saveDocs(); if (doc === this.current) this.updateRunButtons(); });
         ed.on('moved', (to) => this.moveBreakpoints(doc, to));
         ed.worth = (name) => this.valueText(doc, name);
+        if (program) ed.uses = (text, at) => (PL.engine.state === 'ready' ? PL.engine.call('name_uses', text, at) : Promise.resolve(null));
         ed.on('gutter', (ln) => this.toggleBreakpoint(doc, ln));
         ed.on('gutterMenu', (ln, x, y) => this.breakpointMenu(doc, ln, x, y));
         ed.on('cursor', () => { if (doc === this.current) this.showCaret(doc); });
@@ -1748,8 +2068,10 @@
         ed.on('jump', () => this.openAt(doc));
         doc.view.append(ed.el);
         this.addDoc(doc);
+        PL.beside.join(this, doc);
         this.scheduleLint(doc);
       }
+      if (!this._restoring) PL.recent.note(path);
       this.showDoc(doc, keep);
       if (line) doc.editor.gotoLine(line);
       return doc;
@@ -1770,13 +2092,26 @@
     showDoc(doc, keep) {
       this.setCurrentDoc(doc);
       if (doc.group) { this.dock.show(doc); this.bringUp(doc); }
-      if (doc.editor) { requestAnimationFrame(() => { doc.editor._gutterDraw(); if (!keep || !document.activeElement.getClientRects().length) doc.editor.focus(); }); } else {
+      if (doc.editor) {
+        const alone = this._restoring && U.byTouch();      // (nobody pressed it: see toCommand)
+        requestAnimationFrame(() => { doc.editor._gutterDraw(); if (!alone && (!keep || !document.activeElement.getClientRects().length)) doc.editor.focus(); });
+      } else {
         this._cameUp = doc;
         // (it lies over what had the keyboard, such as the Command Window: then it takes it)
         const a = document.activeElement, had = !a || a === document.body ? this._hadKeys : a;
         if (U.byKeys() && had && had.isConnected && !had.getClientRects().length) this.giveKeys(doc);
       }
       if (doc.kind === 'var' && doc.vv) doc.vv.refresh();
+      if (doc.shown && doc.shown.follow) doc.shown.follow();
+    }
+
+    /* The comparisons in view follow the files and the Editor's texts. */
+    compareSoon() {
+      if (this._compares || !this.docs.some((d) => d.shown && d.shown.follow)) return;
+      this._compares = setTimeout(() => {
+        this._compares = 0;
+        for (const d of this.docs) if (d.shown && d.shown.follow && d.view.getClientRects().length) d.shown.follow();
+      }, 300);
     }
 
     // the document the EDITOR tab, Save and Run work on
@@ -1834,7 +2169,7 @@
       if (!there) return true;
       const name = U.basename(path), where = U.basename(U.dirname(path)) || '/';
       if (there === 'dir' || dir) { U.toast(`There is ${there === 'dir' ? 'a folder' : 'a file'} ${name} in ${where} already.`, 4000); return false; }
-      return U.confirm('Replace the file', `${name} is in ${where} already. Replace it? What is in it now is lost.`, 'Replace');
+      return U.confirm('Replace the file', `${name} is in ${where} already. Replace it? ${this.persistent && VERSIONED.test(name) ? 'What is in it now is kept among its earlier versions.' : 'What is in it now is lost.'}`, 'Replace');
     }
 
     /* The Current Folder on a file's folder, the file chosen in it. */
@@ -1866,6 +2201,7 @@
         this.syncBreakpoints(doc.key);
       }
       if (doc.editor) { doc.editor._closeTip(); doc.editor._closeComplete(); }
+      PL.beside.leave(doc);
       const g = doc.group;
       let next = null;
       this.dock.remove(doc);
@@ -1905,8 +2241,13 @@
     }
 
     /* The browser asked, once a visit and when something is first saved, to keep this page's files for good: a
-       browser short of room clears the storage of pages it has not promised that (some ask the person first). */
+       browser short of room clears the storage of pages it has not promised that (some ask the person first). Safari
+       clears it by the calendar, whatever it has promised: that is told once. */
     askToKeep() {
+      if (PL.keeping.sevenDays() && !U.store.get('toldSevenDays', false)) {
+        U.store.set('toldSevenDays', true);
+        this.cmd.write('Safari deletes the files of a page that you have not used for seven days of browsing. \x01page:storage\x02Files and Storage\x03 makes a backup of them.\n\n', 'warn');
+      }
       const st = navigator.storage;
       if (this._askedToKeep || !st || !st.persist || !st.persisted) return;
       this._askedToKeep = true;
@@ -1915,9 +2256,10 @@
 
     async saveAs(doc = this.current) {
       if (!doc || doc.kind !== 'file') return;
-      const name = await U.prompt('Save As', 'File (in the folder of this one)', U.basename(doc.key));
-      if (!name) return;
-      const path = name.startsWith('/') ? name : U.joinPath(U.dirname(doc.key), /\.\w+$/.test(name) ? name : `${name}.m`);
+      const got = await PL.asks.pickfile(this, { mode: 'save', title: 'Save As', start: U.dirname(doc.key), name: U.basename(doc.key), filters: [], ask: false });
+      if (!got) return;
+      const name = got.names[0];
+      const path = name.startsWith('/') ? name : U.joinPath(got.path, /\.\w+$/.test(name) ? name : `${name}.m`);
       if (path === doc.key) { this.save(doc); return; }
       if (!(await this.mayReplace(path))) return;
       try { await PL.engine.fs('write', { path, data: doc.editor.value }); } catch (e) { U.toast(e.message); return; }
@@ -1948,6 +2290,13 @@
         if (gone) await gone;       // (else at once: its unsaved text is kept by the new name whatever comes next)
         d.setKey(moved(d.key));
       }
+      for (const d of this.docs.filter((x) => x.kind === 'versions' && inIt(x.shown.path))) {
+        d.shown.setPath(moved(d.shown.path));
+        d.key = `versions:${d.shown.path}`;
+        d.setTitle(`${U.basename(d.shown.path)}: versions`);
+        d.tab.title = `Earlier versions of ${d.shown.path}`;
+      }
+      PL.recent.moved(from, to);
       const paths = [...new Set([...Object.keys(this.breakpoints), ...Object.keys(this.bpInfo)])].filter(inIt);
       for (const p of paths) {
         const lines = this.breakpoints[p], info = this.bpInfo[p];
@@ -1962,6 +2311,7 @@
     }
 
     fileRemoved(path) {
+      PL.recent.forget(path);
       for (const d of [...this.docs]) if (d.kind === 'file' && (d.key === path || d.key.startsWith(`${path}/`))) { d.setDirty(false); this.closeDoc(d); }
     }
 
@@ -1995,9 +2345,9 @@
 
     /* A folder with all that is in it, as one ZIP file for the person to save: the folder's own name leads each
        path in it, so that unpacked it is the folder again (empty folders too); only: the names of those in it to
-       take, when not all. Files whose names begin with
+       take, when not all; as: another name for the ZIP file. Files whose names begin with
        a dot are left out, as the Current Folder leaves them out. */
-    async downloadFolder(path, only = null) {
+    async downloadFolder(path, only = null, as = '') {
       if (this._zipping) { U.toast('A folder is being packed already.'); return; }
       // (taken before anything is waited for: asked twice at once, it is packed once)
       this._zipping = true;
@@ -2032,8 +2382,8 @@
             : { name: f.name, data: new Uint8Array(await PL.engine.fs('read', { path: f.path, binary: true })), time: f.time });
         }
         const blob = await U.zip(entries);
-        U.download(`${top}.zip`, blob, 'application/zip');
-        U.toast(`${top}.zip: ${files.length} file${files.length === 1 ? '' : 's'}, ${U.fmtBytes(blob.size)}${unsaved ? ` (${unsaved === 1 ? 'one' : unsaved} with changes that are not saved yet)` : ''}.`, 4000);
+        U.download(`${as || top}.zip`, blob, 'application/zip');
+        U.toast(`${as || top}.zip: ${files.length} file${files.length === 1 ? '' : 's'}, ${U.fmtBytes(blob.size)}${unsaved ? ` (${unsaved === 1 ? 'one' : unsaved} with changes that are not saved yet)` : ''}.`, 4000);
       } catch (e) {
         U.toast(`${top} was not packed: ${e.message || e}.`, 6000);
       } finally {
@@ -2105,6 +2455,17 @@
       if (!items.length) for (const file of dt.files || []) items.push({ entry: null, file });
       if (items.length) return this.copyIn(items, into, open);
       return null;
+    }
+
+    /* True once the files are there: a second or two after the page, long before Python is ready. */
+    whenFiles() {
+      if (PL.engine.files) return Promise.resolve(true);
+      if (PL.engine.state !== 'loading') { U.toast('Your files are not here: Python has to be started first.', 4000); return Promise.resolve(false); }
+      return new Promise((resolve) => {
+        const offs = [];
+        const end = (ok) => { offs.forEach((off) => off()); resolve(ok); };
+        offs.push(PL.engine.on('home', () => end(true)), PL.engine.on('fatal', () => end(false)));
+      });
     }
 
     /* True once Python is ready (at once if it is), false if it is not running or fails to start; while it
@@ -2263,8 +2624,9 @@
       try { text = await PL.engine.fs('read', { path }); } catch (e) { return; }
       if (doc.dirty && !force) { doc.saved = text; doc.setDirty(doc.editor.value !== text); return; }
       doc.saved = text;
-      doc.editor.value = text;
+      doc.editor.renew(text);
       doc.setDirty(false);
+      if (doc.bpWas) { doc.bpWas = null; this.syncBreakpoints(path); }      // (moved with their lines)
       this.scheduleLint(doc);
     }
 
@@ -2288,51 +2650,70 @@
 
     /* Open files are remembered, and what of their text is not saved is kept too (keepDraft). */
     saveDocs() {
-      const files = this.docs.filter((d) => d.kind === 'file').map((d) => d.key);
+      const files = [...this.docs.filter((d) => d.kind === 'file').map((d) => d.key), ...this.waiting];
       U.store.set('open', { files, current: this.current && this.current.kind === 'file' ? this.current.key : null });
     }
 
     /* The files open at the last visit, open again, each with the text it had when that was not saved; a file
-       that has such text kept comes back even if it was not among them (another tab's list was kept last). */
-    async restoreDocs() {
+       that has such text kept comes back even if it was not among them (another tab's list was kept last). Those in a
+       folder of the computer that is not open wait for it (diskOpened). */
+    async restoreDocs(without = false) {
       const o = U.store.get('open', null) || {};
-      const kept = U.store.keys('draft:').map((k) => k.slice(6));
       const files = [...(o.files || [])];
+      const kept = U.store.keys('draft:').map((k) => k.slice(6));
       for (const p of kept) if (!files.includes(p)) files.push(p);
-      if (!files.length) return;
+      this.waiting = files.filter((p) => PL.disk.away(p) && (PL.disk.known.has(PL.disk.rootOf(p)) || kept.includes(p)));
+      const here = files.filter((p) => !PL.disk.away(p));
+      if (!here.length) return;
       // (the layout they were in, read before reopening them changes it)
       const saved = U.store.get('dock', null);
+      // (the files back in the groups they were in)
+      const back = await this.reopen(here, () => { if (saved && saved.tree && !U.isPhone()) this.arrangeSaved(saved.tree); });
+      // (those that are not here because the start did not wait for the files are open again at the next one)
+      if (without) this.waiting.push(...here.filter((p) => !this.docs.some((d) => d.key === p)));
+      const cur = this.docs.find((d) => d.key === o.current);
+      if (cur) {
+        this._restoring = true;      // (a phone begins at the Command Window)
+        try { this.showDoc(cur); } finally { this._restoring = false; }
+      }
+      this.backAsLeft(back);
+      this.toCommand();
+    }
+
+    /* Files opened, each with the text it had when that was not saved: the titles of those that have one. then: what else
+       is done before the layout is kept again. */
+    async reopen(files, then = () => {}) {
+      const kept = U.store.keys('draft:').map((k) => k.slice(6));
       const back = [];
       this._restoring = true;
       try {
         for (const p of files) {
-          const exists = await PL.engine.fs('exists', { path: p }).catch(() => false);
+          const d = kept.includes(p) ? U.store.get(`draft:${p}`, null) : null, text = d && typeof d.text === 'string' ? d.text : '';
+          let exists = await PL.engine.fs('exists', { path: p }).catch(() => null);
+          // (a file that is gone, made a moment before the page went or deleted by another: what was not saved of it is not)
+          if (exists === false && text.trim()) exists = await PL.engine.fs('write', { path: p, data: '' }).then(() => 'file', () => null);
           const doc = exists === 'file' ? await this.openFile(p) : null;
           if (!kept.includes(p)) continue;
-          const d = U.store.get(`draft:${p}`, null);
-          if (doc && doc.editor && d && typeof d.text === 'string' && d.text !== doc.saved) {
-            doc.editor.value = d.text;
+          if (text.trim() && !(doc && doc.editor)) continue;      // (it stays, for another time)
+          if (doc && doc.editor && d && text !== doc.saved) {
+            doc.editor.value = text;
             doc.editor.ta.setSelectionRange(0, 0);
             doc.draftKey = `draft:${p}`;
             doc.setDirty(true);
             if (this.breakpoints[p]) doc.bpWas = { lines: this.breakpoints[p], info: this.bpInfo[p] };
             this.scheduleLint(doc);
             back.push(doc.title);
-          } else U.store.remove(`draft:${p}`);      // (the file is gone, or has that text by now)
+          } else U.store.remove(`draft:${p}`);      // (the file has that text by now)
         }
-        // the files back in the groups they were in
-        if (saved && saved.tree && !U.isPhone()) this.arrangeSaved(saved.tree);
+        then();
       } finally { this._restoring = false; }
-      const cur = this.docs.find((d) => d.key === o.current);
-      if (cur) {
-        this._restoring = true;      // (a phone begins at the Command Window)
-        try { this.showDoc(cur); } finally { this._restoring = false; }
-      }
-      if (back.length) {
-        const list = back.length > 3 ? `${back.slice(0, 3).join(', ')} and ${back.length - 3} more` : back.join(', ').replace(/, ([^,]*)$/, ' and $1');
-        this.cmd.write(`${list} ${back.length > 1 ? 'are' : 'is'} open as you left ${back.length > 1 ? 'them' : 'it'}, with changes that are not saved yet.\n\n`, 'info');
-      }
-      this.cmd.focus();
+      return back;
+    }
+
+    backAsLeft(back) {
+      if (!back.length) return;
+      const list = back.length > 3 ? `${back.slice(0, 3).join(', ')} and ${back.length - 3} more` : back.join(', ').replace(/, ([^,]*)$/, ' and $1');
+      this.cmd.write(`${list} ${back.length > 1 ? 'are' : 'is'} open as you left ${back.length > 1 ? 'them' : 'it'}, with changes that are not saved yet.\n\n`, 'info');
     }
 
     /* ---- what is not saved, kept -------------------------------------------------------- */
@@ -2450,9 +2831,12 @@
        (or one whose name is no name) through run. */
     runFile(path) {
       const name = U.basename(path).replace(/\.m$/i, '');
-      if (U.dirname(path) === this.cwd && U.isName(name)) return this.runCommand(name);
+      const doc = this.docs.find((d) => d.kind === 'file' && d.key === path);
+      // (the lines of a text with changes that are not saved are not those that run)
+      const opts = doc && !doc.dirty ? { beside: { doc, path } } : {};
+      if (U.dirname(path) === this.cwd && U.isName(name)) return this.runCommand(name, opts);
       const q = U.mstr(path);
-      if (q) return this.runCommand(`run(${q})`);
+      if (q) return this.runCommand(`run(${q})`, opts);
       U.toast('A file whose name holds a control character cannot be run: rename it first.', 5000);
       return Promise.resolve(null);
     }
@@ -2513,10 +2897,101 @@
       return doc.shown;
     }
 
-    /* Text looked for in files: the one selected in the Editor to begin with. */
-    findFiles() {
+    /* ---- texts compared, and what files were (pylab-diff.js, pylab-files.js) --------------- */
+    /* Two texts in a tab of their own; key names the tab (the same two again: the same tab). o: CompareView.show's. */
+    openCompare(key, title, o) {
+      let doc = this.docs.find((d) => d.key === `compare:${key}`);
+      if (!doc) {
+        doc = new Doc(this, 'compare', `compare:${key}`, title);
+        doc.tab.title = title;
+        doc.shown = new PL.CompareView(this);
+        doc.view.append(doc.shown.el);
+        this.addDoc(doc);
+      }
+      doc.shown.follow = null;
+      this.showDoc(doc);
+      doc.shown.show(o);
+      if (U.byKeys()) this.giveKeys(doc);
+      return doc;
+    }
+
+    /* The Editor's text and the saved file; again: the view there is, as the two are now (one closed or deleted since: as it was). */
+    async compareWithSaved(doc, view = null) {
+      let text;
+      try { text = await PL.engine.fs('read', { path: doc.key }); } catch (e) { if (!view) U.toast(`${doc.title} is not there any more: ${e.message}`); return; }
+      if (view && !this.docs.includes(doc)) return;
+      const o = {
+        title: [el('b', null, doc.title), ': the saved file, and the Editor’s text'], program: /\.m$/i.test(doc.key),
+        a: { name: 'Saved', text }, b: { name: 'In the Editor', text: doc.editor.value }, none: 'Everything is saved',
+        acts: [
+          { label: 'Take the Saved Text', title: 'The Editor gets the saved file’s text (Undo there brings its own back)', disabled: text === doc.editor.value, fn: () => doc.editor.replaceRange(0, doc.editor.value.length, text) },
+          { label: 'Save', title: 'The Editor’s text into the file', primary: true, disabled: text === doc.editor.value, fn: () => this.save(doc) },
+        ],
+      };
+      if (view) { view.show(o); return; }
+      const at = this.openCompare(`saved:${doc.key}`, `${doc.title}: changes`, o);
+      at.shown.follow = () => this.compareWithSaved(doc, at.shown);
+    }
+
+    /* Two files side by side, as the Editor has them where they are open. */
+    async compareFiles(a, b, view = null) {
+      const text = async (p) => {
+        const t = this.docText(p);
+        if (t !== null) return t;
+        const s = await PL.engine.fs('read', { path: p });
+        if (s.includes('\u0000')) throw new Error(`${U.basename(p)} is not a text file`);
+        return s;
+      };
+      let ta, tb;
+      try { [ta, tb] = [await text(a), await text(b)]; } catch (e) { if (!view) U.toast(`They cannot be compared: ${e.message}.`, 4000); return; }
+      const [na, nb] = U.basename(a) === U.basename(b) ? [a, b] : [U.basename(a), U.basename(b)];
+      const o = { a: { name: na, text: ta }, b: { name: nb, text: tb }, program: /\.m$/i.test(a) && /\.m$/i.test(b) };
+      if (view) { view.show(o); return; }
+      const at = this.openCompare(`${a} ${b}`, `${U.basename(a)} and ${U.basename(b)}`, o);
+      at.shown.follow = () => this.compareFiles(a, b, at.shown);
+    }
+
+    async compareAsk(path) {
+      const got = await PL.asks.pickfile(this, { mode: 'open', title: `Compare ${U.basename(path)} with`, start: U.dirname(path), filters: [] });
+      if (got) this.compareFiles(path, U.joinPath(got.path, got.names[0]));
+    }
+
+    compareMenu(b) {
       const d = this.current;
-      const sel = d && d.editor ? d.editor.selectedText() : '';
+      if (!d || d.kind !== 'file') return;
+      const r = b.getBoundingClientRect();
+      U.menu(r.left, r.bottom + 2, [
+        { label: 'Earlier versions…', title: 'The texts the file had before it was changed', action: () => this.openVersions(d.key) },
+        { label: 'With the saved file', title: 'What has been changed in the Editor and is not saved', disabled: !d.dirty, action: () => this.compareWithSaved(d) },
+        { label: 'With another file…', action: () => this.compareAsk(d.key) },
+      ]);
+    }
+
+    /* A file's earlier versions: one tab for each file. */
+    openVersions(path) {
+      const key = `versions:${path}`;
+      let doc = this.docs.find((d) => d.key === key);
+      if (!doc) {
+        doc = new Doc(this, 'versions', key, `${U.basename(path)}: versions`);
+        doc.tab.title = `Earlier versions of ${path}`;
+        doc.shown = new PL.VersionsView(this, path);
+        doc.view.append(doc.shown.el);
+        this.addDoc(doc);
+      }
+      this.showDoc(doc);
+      if (U.byKeys()) this.giveKeys(doc);
+      return doc.shown.last;
+    }
+
+    filesAndStorage() { return PL.keeping.storage(this); }
+    deletedFiles() { return PL.keeping.deleted(this); }
+    // (a promise: done when the backup chosen is in, or none was)
+    pickBackup() { return new Promise((resolve) => { pickFiles({ accept: '.zip,application/zip' }, (files) => resolve(files.length ? PL.keeping.restore(this, files[0]) : null)); }); }
+
+    /* Text looked for in files: the one selected in the Editor to begin with. */
+    findFiles(text) {
+      const d = this.current;
+      const sel = text || (d && d.editor ? d.editor.selectedText() : '');
       const v = this.openView('find', 'Find Files', PL.FindFilesView);
       requestAnimationFrame(() => v.focus(sel && !sel.includes('\n') ? sel : ''));
     }
@@ -2548,6 +3023,54 @@
     jump(doc, line) {
       if (doc === this.current && doc.editor) this.leaveTrail(doc);
       doc.editor.gotoLine(line);
+    }
+
+    /* Another name for the variable or the function at the caret, wherever the file means the same by it (names.py): asked
+       for with what is wrong with it told as it is typed, and put in as one step of undo. */
+    async renameName(doc = this.current) {
+      const ed = doc && doc.kind === 'file' && doc.editor;
+      if (!ed || !/\.m$/i.test(doc.key)) { U.toast('Only names in a program file (.m) are changed.'); return; }
+      const text = ed.value;
+      let r;
+      try { r = await PL.engine.call('name_uses', text, ed.ta.selectionStart); } catch (e) { U.toast('Python has to be running for this: it reads the file.', 4000); return; }
+      const no = !r ? 'Put the cursor on the name of a variable, or of a function that is in this file.'
+        : r.error ? `Line ${r.line} cannot be read (${r.error.replace(/\.$/, '')}), so it is not known what each name in the file is.`
+          : r.kind === 'other' ? `${r.name} is no name of this file’s own: it can change its variables, and the functions that are in it.`
+            : r.fixed ? `${r.name} is a name that the language gives.` : '';
+      if (no) { U.toast(no, 5000); return; }
+      const n = r.spans.length, places = `${n} place${n === 1 ? '' : 's'}`;
+      const taken = new Set(r.taken);
+      const input = el('input', { type: 'text', value: r.name, spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', class: 'is-code' });
+      const said = el('p', { class: 'pl-dsaid', role: 'status' });
+      const wrong = () => {
+        const v = input.value.trim();
+        if (v === r.name) return '';
+        if (!/^[A-Za-z]\w*$/.test(v)) return 'A name begins with a letter, and has only letters, digits and _ after it.';
+        if (v.length > 63) return 'A name has 63 characters at most.';
+        if (PL.lang.KEYWORDS.has(v)) return `${v} is a word of the language.`;
+        if (taken.has(v)) return `There is a ${v} ${r.where} already.`;
+        return '';
+      };
+      const tell = () => {
+        const v = input.value.trim(), w = wrong();
+        said.classList.toggle('is-wrong', !!w);
+        input.setAttribute('aria-invalid', String(!!w));
+        U.setText(said, w || `At ${places} ${r.where}.${v !== r.name && this.builtins && this.builtins.includes(v) ? ` ${v} is also a function of PyLAB’s: this hides it there.` : ''}`);
+      };
+      input.addEventListener('input', tell);
+      tell();
+      const name = await U.dialog({
+        title: `Rename ${r.name}`,
+        body: el('div', null, el('label', null, 'New name', input), said),
+        buttons: [{ label: 'Cancel', value: null }, { label: 'Rename', primary: true, holds: () => { const w = wrong(); if (w) { U.say(w); input.focus(); } return !!w; }, value: () => input.value.trim() }],
+      });
+      if (!name || name === r.name || ed.value !== text) return;
+      ed.replaceAt(r.spans, name);
+      const old = r.texts.length > 3 ? `Texts on ${r.texts.length} lines have` : `${r.texts.length > 1 ? 'Texts on lines' : 'A text on line'} ${r.texts.join(', ').replace(/, (\d+)$/, ' and $1')} ${r.texts.length > 1 ? 'have' : 'has'}`;
+      const more = [r.main ? `Other programs call it by the file’s name, ${doc.title}, as before.` : '',
+        r.kind === 'global' ? 'It is global: other files that use it are as they were.' : '',
+        r.texts.length ? `${old} the old name still.` : ''].filter(Boolean).join(' ');
+      U.toast(`${r.name} is ${name} now, at ${places}.${more ? ` ${more}` : ''}`, more ? 8000 : 2600);
     }
 
     leaveTrail(doc) {
@@ -2596,7 +3119,7 @@
       const s = secs.find((x) => line >= x.start && line <= x.end) || secs[0];
       if (!s) return;
       const code = text.split('\n').slice(s.start, s.end + 1).join('\n');
-      this.runCommand(code, { noHistory: false });
+      this.runCommand(code, { noHistory: false, beside: { doc: d, path: '', first: s.start + 1, last: s.end + 1 } });
       if (advance) {
         const next = secs[secs.indexOf(s) + 1];
         if (next) d.editor.gotoLine(next.start + 1);
@@ -2607,7 +3130,8 @@
       const d = this.current;
       if (!d || !d.editor) return;
       const sel = d.editor.selectedText() || d.editor.value.split('\n')[d.editor.cursorLine() - 1];
-      if (sel.trim()) this.runCommand(sel);
+      const first = d.editor.cursorLine();
+      if (sel.trim()) this.runCommand(sel, { beside: { doc: d, path: '', first, last: first + sel.replace(/\n$/, '').split('\n').length - 1 } });
     }
 
     async viewPython() {
@@ -2635,6 +3159,7 @@
       if (ev.key === 'F11' && !ev.shiftKey) { ev.preventDefault(); this.dbg('stepin'); return; }
       if (ev.key === 'F11' && ev.shiftKey) { ev.preventDefault(); this.dbg('stepout'); return; }
       if (ev.key === 'F12') { ev.preventDefault(); this.toggleBreakpoint(doc, doc.editor.cursorLine()); return; }
+      if (ev.key === 'F2' && !mod && !ev.shiftKey && !ev.altKey) { ev.preventDefault(); this.renameName(doc); return; }
       if (ev.key === 'F1') { ev.preventDefault(); this.helpOn(doc.editor.wordAtCaret(), doc.editor.callAtCaret()); return; }
       if (mod && !ev.shiftKey && !ev.altKey && (ev.key === 'd' || ev.key === 'D')) { ev.preventDefault(); this.openAt(doc); return; }
       if (mod && ev.key === 'Enter') { ev.preventDefault(); this.runSection(ev.shiftKey); return; }
@@ -2646,6 +3171,7 @@
       if (document.querySelector('.pl-modal-back, .pl-figveil') || (PL.designer && PL.designer.takesKey(ev))) return;
       if (mod && (ev.key === 'n' || ev.key === 'N') && !ev.shiftKey && !ev.altKey) { ev.preventDefault(); this.newFile('script'); return; }
       if (mod && (ev.key === 'o' || ev.key === 'O') && !ev.shiftKey) { ev.preventDefault(); this.openDialog(); return; }
+      if (mod && (ev.key === 'k' || ev.key === 'K') && !ev.shiftKey && !ev.altKey) { ev.preventDefault(); this.searchBox.open(); return; }
       if (mod && ev.shiftKey && !ev.altKey && (ev.key === 'f' || ev.key === 'F')) { ev.preventDefault(); this.findFiles(); return; }
       // (the key of 0 by its place too: with Shift it is = on a Swedish or a German keyboard, and a French one has the 0 itself
       // with Shift. Not with Alt: on Windows that and Ctrl type a sign)
@@ -2725,6 +3251,7 @@
       else if (m.what === 'report') this.openReport(m.path, m.source);
       else if (m.what === 'profiler') this.openView('profile', 'Profiler', PL.ProfileView).refresh();
       else if (m.what === 'openvar' && m.name) this.openVariable(m.name);
+      else if (m.what === 'compare') this.compareFiles(m.a, m.b);
     }
 
     /* ---- variables ---------------------------------------------------------------------- */
@@ -2872,7 +3399,8 @@
     }
 
     /* ---- help, preferences, info ------------------------------------------------------------- */
-    openHelp(name) {
+    // go: the keyboard goes to the page, at its heading
+    openHelp(name, go = false) {
       let doc = this.docs.find((d) => d.kind === 'help');
       if (!doc) {
         doc = new Doc(this, 'help', 'help', 'Help');
@@ -2882,6 +3410,87 @@
       }
       this.showDoc(doc);
       if (name) doc.help.show(name); else doc.help.home();
+      if (go) this.giveKeys(doc);
+    }
+
+    /* ---- what can be asked of the desktop, for Search (pylab-search.js) ---- */
+    /* The buttons of HOME and EDITOR as they are, and what else there is: { label, detail, where, keys, pic, off (why not now), run }. */
+    commands() {
+      const out = [], had = new Set();
+      const file = !!this.current && this.current.kind === 'file';
+      for (const [key, tab] of [['home', 'Home'], ['editor', 'Editor']]) {
+        for (const group of this.strips[key]) {
+          for (const b of group.querySelectorAll('.pl-big, .pl-small')) {
+            const label = b.getAttribute('aria-label'), title = b.title, keys = (/ \(([^()]+)\)$/.exec(title) || [])[1] || '';
+            // (what is hidden now, as the debugger's Run Selection, only where nothing else has its name)
+            if (!label || had.has(label + title) || (group.hidden && had.has(label))) continue;
+            had.add(label + title).add(label);
+            const off = !b.disabled && !group.hidden ? ''
+              : group === this.debugGroup ? 'That is for a program that is stopped at a breakpoint.'
+                : this.debug ? 'Not while a program is stopped.' : !file ? 'Open a program file first.' : PL.engine.busy ? 'Not while a program runs.' : 'There is nothing for it to do now.';
+            const about = title.replace(/ \([^()]+\)$/, '');
+            out.push({ label, detail: about === label ? '' : about, where: `${tab} › ${group.getAttribute('aria-label')}`, keys, off,
+              pic: () => b.querySelector('svg').cloneNode(true),
+              // (a menu opens at its button, which has to be seen)
+              run: () => { if (b.getAttribute('aria-haspopup')) { this.showStrip(key); this.callStrip(true); } b.click(); } });
+          }
+        }
+      }
+      const more = (pic, where, label, detail, run, off = '') => out.push({ label, detail, where, off, run, pic: () => U.icon(pic) });
+      const wins = [...this.figures.wins.values()].filter((w) => !w.fig.dialog);
+      more('folder', 'Files', 'Go to Folder…', 'The current folder, by its path', () => this.editPath());
+      more('folder', 'Files', 'New Folder…', 'In the current folder', () => this.newFolder());
+      more('download', 'Files', 'Download This Folder as ZIP', 'The current folder and all that is in it, as one file', () => this.downloadFolder(this.cwd));
+      more('undo', 'Files', 'Deleted Files…', 'Those of the last 30 days, to be restored', () => this.deletedFiles());
+      more('undo', 'Files', 'Earlier Versions…', 'What the file in the Editor was before it was changed', () => this.openVersions(this.current.key), file ? '' : 'Open a file first.');
+      more('save', 'Files', 'Save All', 'Every file with changes that are not saved', () => this.saveAll(), this.docs.some((d) => d.dirty) ? '' : 'All files are saved.');
+      more('close', 'Files', 'Close All Files', 'Every tab beside the windows of the desktop', () => this.closeDocs([...this.docs]), this.docs.length ? '' : 'No file is open.');
+      more('layout', 'Layout', 'Default Layout', 'Every window at its place', () => this.resetLayout());
+      more('layout', 'Layout', 'Command Window Only', 'The sides put away', () => this.commandOnly());
+      more('full', 'Layout', 'Full Window', 'Without the site’s header and footer, or with them again', () => this.toggleFull());
+      more('fold', 'Layout', 'Fold the Toolstrip', 'Only its tabs stay; or all of it again', () => this.foldStrip(!this.root.classList.contains('is-folded')));
+      more('dock', 'Figures', 'Dock New Figures', 'A new figure as a tab of the desktop, or in a window of its own again', () => this.figures.setDockNew(!this.figures.dockNew));
+      more('figure', 'Figures', 'Tile the Figures', 'Side by side over the desktop', () => this.figures.tile(), wins.some((w) => !w.docked && !w.el.hidden) ? '' : 'No figure is open in a window.');
+      more('figure', 'Figures', 'Close All Figures', '', () => wins.forEach((w) => this.figures.requestClose(w)), wins.length ? '' : 'No figure is open.');
+      if (PL.offline.canInstall()) more('download', 'PyLAB', 'Install as an App…', 'A window and an icon of its own; your files are the same there', () => PL.offline.install());
+      more('stop', 'Python', 'Stop the Program', 'Ctrl+C in the Command Window', () => this.interrupt(), PL.engine.busy ? '' : 'No program is running.');
+      more('refresh', 'Python', 'Restart Python…', 'The workspace is cleared; the files stay', () => this.restartEngine());
+      more('clear', 'Command History', 'Clear Command History…', '', () => this.histPanel.askClear());
+      if (window.KVOT && KVOT.toggleTheme) more('prefs', 'Look', 'Light or Dark', 'The other theme', () => KVOT.toggleTheme());
+      return out;
+    }
+
+    /* The site has a newer version than the one that is open (pylab-offline.js): said once, and the way to it stays. */
+    newVersion() {
+      if (!this.newEl.hidden) return;
+      this.newEl.hidden = false;
+      U.say('There is a newer version of PyLAB: a button in the status bar loads it');
+    }
+    async takeNewVersion() {
+      const busy = PL.engine.busy ? ' The program that runs now is stopped.' : '';
+      const ok = await U.dialog({ title: 'A newer version of PyLAB', width: 460,
+        body: el('p', { style: { margin: '0' } }, `The page is loaded again to have it. Your files stay, and so does what is not saved in the Editor${U.store.get('keepWorkspace', true) ? ', and the variables' : '; the variables go'}.${busy}`),
+        buttons: [{ label: 'Later', value: false }, { label: 'Load It Now', primary: true, value: true }] });
+      if (ok) location.reload();
+    }
+
+    /* What this is and what it is made of, and a text about it to send with a question. */
+    about() {
+      const v = this.versions || {}, build = document.documentElement.dataset.build || '';
+      const made = [['Pyodide', v.pyodide, 'Python for the browser', 'MPL 2.0', 'https://pyodide.org'], ['Python', v.python, 'the language the programs are compiled to', 'PSF', 'https://www.python.org'],
+        ['NumPy', v.numpy, 'arrays and linear algebra', 'BSD', 'https://numpy.org'], ['SciPy', v.scipy, 'numerical methods, statistics', 'BSD', 'https://scipy.org'], ['IBM Plex', '', 'the typefaces', 'OFL 1.1', 'https://github.com/IBM/plex']];
+      const facts = () => [`PyLAB ${build}`, `Python ${v.python || '(not loaded)'}, NumPy ${v.numpy || '-'}, SciPy ${v.scipy || '-'}, Pyodide ${v.pyodide || '-'}`, `Engine: ${PL.engine.state}${PL.engine.busy ? ', running a program' : ''}`,
+        `Browser: ${navigator.userAgent}`, `Window: ${window.innerWidth} by ${window.innerHeight}, ${window.devicePixelRatio} pixels to a point, ${document.documentElement.dataset.theme} theme`, `Files kept: ${this.persistent === false ? 'no' : this.unkept ? `no (${this.unkept})` : 'yes'}`].join('\n');
+      const body = el('div', { class: 'pl-about' },
+        el('p', null, 'A desktop for programs in the MATLAB language. They are compiled to Python and run on NumPy and SciPy in this browser tab; nothing you write is sent to a server.'),
+        el('table', { class: 'pl-table', 'aria-label': 'What it is made of' }, el('tbody', null, ...made.map(([name, ver, what, licence, url]) => el('tr', null,
+          el('td', { role: 'rowheader' }, el('a', { href: url, target: '_blank', rel: 'noopener' }, name)), el('td', { class: 'pl-mono' }, ver || ''), el('td', null, what), el('td', null, licence))))),
+        el('p', { class: 'pl-muted' }, `Version ${build}, by kvot ab. MATLAB is a registered trademark of The MathWorks, Inc., which neither made nor endorses PyLAB.`));
+      U.dialog({ title: 'About PyLAB', body, width: 560, buttons: [{ label: 'Copy the details', value: 'copy' }, { label: 'Close', primary: true, value: null }] }).then((r) => {
+        if (r !== 'copy') return;
+        const done = navigator.clipboard ? navigator.clipboard.writeText(facts()) : Promise.reject(new Error('no clipboard'));
+        done.then(() => U.toast('Copied: the versions, the browser and the state of the engine. Paste it with your question.', 5000), () => this.cmd.write(`${facts()}\n\n`, 'info'));
+      });
     }
 
     async preferences() {
@@ -2927,11 +3536,12 @@
     engineInfo() {
       const v = this.versions || {};
       // whether the browser has promised to keep the files (askToKeep asks it to, at the first save)
-      const files = el('p', null, 'Your files live in this browser (IndexedDB), in /home/user.');
+      const files = el('p', null, `Your files live in this browser (IndexedDB), in /home/user${PL.disk.rootOf(this.cwd) ? '; those of a folder on your computer stay there, and are here in /disk' : ''}.`);
       const st = navigator.storage;
       if (st && st.persisted) {
         st.persisted().then((yes) => {
-          files.append(yes ? ' The browser keeps them until this site’s data is cleared.'
+          files.append(PL.keeping.sevenDays() ? ' Safari deletes them when you have not used PyLAB for seven days of browsing: Files and Storage makes a backup of them.'
+            : yes ? ' The browser keeps them until this site’s data is cleared.'
             : ' A browser short of room may clear them: Download this folder as ZIP, in the Current Folder’s menu, gives you a copy of your own.');
         }).catch(() => {});
       }

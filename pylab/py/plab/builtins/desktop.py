@@ -1,6 +1,7 @@
 """The desktop and the engine itself: commandwindow, commandhistory,
-workspace, filebrowser and openvar show parts of the page; matlabRelease,
-maxNumCompThreads, memory and license say what this engine is and has.
+workspace, filebrowser, openvar and visdiff show parts of the page;
+matlabRelease, maxNumCompThreads, memory and license say what this engine is
+and has.
 """
 import os
 import re
@@ -72,6 +73,28 @@ def openvar(nargout, *args):
     if not _VARNAME.match(name.replace(' ', '')):
         raise err('MATLAB:openvar:InvalidName', 'openvar takes the name of a variable, or of a part of one such as s.data or c{2}.', 'openvar')
     _event('openvar', name=name.replace(' ', ''))
+    return None
+
+
+@bi('visdiff')
+def visdiff(nargout, *args):
+    """visdiff(file1, file2): the two text files side by side in the
+    Editor's place, what differs marked."""
+    from .iofun import abspath
+    nargchk(args, 2, 2, 'visdiff')
+    paths = []
+    for v in args:
+        name = sval(v, 'file name', 'visdiff')
+        p = abspath(name)
+        stem, ext = os.path.splitext(name)
+        if not os.path.isfile(p) and ext in ('', '.m'):
+            p = abspath(stem + '.m')
+            if not os.path.isfile(p) and '/' not in name:
+                p = R.find_file(stem) or p
+        if not os.path.isfile(p):
+            raise err('MATLAB:visdiff:FileNotFound', f"Unable to find the file '{name}'.", 'visdiff')
+        paths.append(p)
+    _event('compare', a=paths[0], b=paths[1])
     return None
 
 

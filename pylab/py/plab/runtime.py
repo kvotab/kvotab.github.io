@@ -25,6 +25,7 @@ from .ops import (plus, minus, times, rdivide, ldivide, power, mtimes, mrdivide,
 from .index import (idx, cidx, cidx1, fld, fld1, dyn_name, asgn, casgn, fasgn, asgn_chain, endv, one, cs_count, cs_assign)
 from . import display as D
 from . import ops as _ops
+from .beside import NOW as BESIDE
 
 INF = math.inf
 NINF = -math.inf
@@ -825,6 +826,18 @@ class Anon(FH):
         return self.src
 
 
+def anon_partly(fn, src, names, nparams, vararg):
+    """@(...) where some of the names are variables of the program that have no value yet: such a one is a function, if
+    there is one of that name, and else unknown when the handle is called. names: (name, workspace, local function)."""
+    cap = {}
+    for n, ws, local in names:
+        if n in ws:
+            cap[n] = share(ws[n])
+        elif local is not None or resolve(n) is not None:
+            cap[n] = NamedFH(n, local)
+    return Anon(fn, src, cap, nparams, vararg)
+
+
 class NamedFH(FH):
     """@name: a function found by name when called (a builtin or a file)."""
     __slots__ = ('fname', 'target')
@@ -949,7 +962,7 @@ async def call(W, name, nargout, args):
         name = full + name[len(name.split('.', 1)[0]):]
     if name.startswith('py.') and PY_CALL[0] is not None:
         # py.module.function(...), py.list(...): Python's (builtins/pycall.py)
-        return PY_CALL[0](name, nargout, args)
+        return await PY_CALL[0](name, nargout, args)
     if '.' in name and name.count('.') == 1:
         # ClassName.staticMethod(...) or ClassName.Constant
         from . import classdef as CD
@@ -1033,6 +1046,8 @@ def write(text, kind='out'):
         return
     if DIARY['on'] and kind != 'internal':
         diary_add(text)
+    if BESIDE[0] is not None:
+        BESIDE[0].out(text, kind)
     if OUT_HOOK[0] is not None:
         _out.append((kind, text))
         if len(_out) > 200:
@@ -1055,6 +1070,14 @@ def flush():
         _out.clear()
         for k, ts in merged:
             OUT_HOOK[0](''.join(ts), k)
+    if BESIDE[0] is not None:
+        BESIDE[0].flush()
+
+
+def section():
+    """A script comes to a section of it (a line with %%), compiled into it before the section's first statement."""
+    if BESIDE[0] is not None:
+        BESIDE[0].section()
 
 
 def take_output():
@@ -1149,7 +1172,7 @@ def caught(e):
     `catch, errordlg(lasterr)` expects."""
     if isinstance(e, MError):
         if not e.stack:
-            e.stack = stack_of(e.__traceback__)
+            e.stack = stack_at(e)
         LASTERR[0] = e
         return e
     m = as_merror(e)
@@ -1161,12 +1184,10 @@ def caught(e):
 def as_merror(e):
     if isinstance(e, MError):
         return e
-    if isinstance(e, KeyError):
-        return MError('MATLAB:internal', f'Internal error: missing key {e}.')
     if isinstance(e, RecursionError):
-        return MError('MATLAB:recursionLimit', 'Maximum recursion limit reached.')
-    if isinstance(e, MemoryError):
-        return MError('MATLAB:nomem', 'Out of memory.')
+        return MError('MATLAB:recursionLimit', 'Maximum recursion limit reached: a function called itself, or functions called each other, without coming to an end.')
+    if isinstance(e, MemoryError) or (isinstance(e, ValueError) and _TOO_BIG.search(str(e))):
+        return MError('MATLAB:nomem', _no_room(e))
     if isinstance(e, TypeError):
         s = str(e)
         if 'positional argument' in s or 'takes' in s and 'given' in s:
@@ -1177,9 +1198,44 @@ def as_merror(e):
         return MError('MATLAB:divideByZero', 'Division by zero.')
     if isinstance(e, (np.linalg.LinAlgError,)):
         return MError('MATLAB:linalg', str(e))
-    m = MError('MATLAB:internal', f'{type(e).__name__}: {e}')
+    # nothing the program did wrong: named as what it is, with the function it was in, and the whole of it kept for a report
+    where = _builtin_of(e.__traceback__)
+    m = MError('MATLAB:internal', f'Internal error{f" in {where}" if where else ""}: {_first_line(e)}')
     m.internal = traceback.format_exception(type(e), e, e.__traceback__)
     return m
+
+
+_TOO_BIG = re.compile(r'array is too big|Maximum allowed (?:dimension|size) exceeded')
+
+
+def _no_room(e):
+    """An array that does not fit, with the size that was asked for where numpy tells it."""
+    m = re.search(r'Unable to allocate ([\d.]+) (?:([KMGTPE])i)?B for an array with shape \(([\d, ]+)\)', str(e))
+    if not m:
+        return 'Out of memory: the array asked for is too large.'
+    dims = [d.strip() for d in m.group(3).split(',') if d.strip()]
+    dims = [dims[0], '1'] if len(dims) == 1 else dims
+    return f"Out of memory: there is no room for an array of {'x'.join(dims)} ({m.group(1).rstrip('.')} {m.group(2) or ''}B)."
+
+
+def _first_line(e):
+    s = (str(e).strip().split('\n') or [''])[0]
+    s = f'{type(e).__name__}: {s}' if s else type(e).__name__
+    return s if len(s) <= 300 else s[:299] + '…'
+
+
+def _builtin_of(tb):
+    """The function of PyLAB's own that was running where an error came from: the first of its frames after the
+    program's."""
+    name = None
+    while tb is not None:
+        code = tb.tb_frame.f_code
+        if code.co_filename.startswith('<plab:'):
+            name = None
+        elif name is None and f'{os.sep}builtins{os.sep}' in code.co_filename:
+            name = code.co_name if code.co_name in BUILTINS else code.co_name.rstrip('_') if code.co_name.rstrip('_') in BUILTINS else None
+        tb = tb.tb_next
+    return name
 
 
 MODULES = {}       # python filename -> CompiledModule
@@ -1212,6 +1268,11 @@ def stack_of(tb):
     return out
 
 
+def stack_at(e):
+    """Where an error came from, the places in Python files of one's own first (pycall.py)."""
+    return list(getattr(e, 'inside', ())) + stack_of(e.__traceback__)
+
+
 def stack_of_frames():
     """The compiled functions running now, innermost first: [{name, file,
     line}] (for the debugger's stack list)."""
@@ -1238,6 +1299,12 @@ def source_line(path, line):
             mod = m
             break
     text = mod.text if mod else None
+    if text is None and path.endswith('.py'):
+        try:
+            with open(path, encoding='utf-8') as fh:
+                text = fh.read()
+        except (OSError, UnicodeDecodeError):
+            pass
     if text is None:
         return ''
     lines = text.split('\n')
@@ -1256,22 +1323,23 @@ def format_error(e):
     if isinstance(e, Interrupt):
         return 'Operation terminated by user.\n'
     m = as_merror(e)
-    stack = m.stack or stack_of(e.__traceback__)
+    stack = m.stack or stack_at(e)
     lines = []
-    user_frames = [s for s in stack if not s[0].startswith('@(') or True]
-    if getattr(m, 'from_error_fn', False) and user_frames:
-        name, path, ln = user_frames[0]
-        label = name.split('>')[-1] if '>' not in name else name
-        lines.append('Error using ' + (link(path, ln, label) if path != 'command' else label))
-        lines.append(m.message)
-        rest = user_frames[1:]
+    rest = list(stack)
+    if getattr(m, 'from_error_fn', False) and rest:
+        name, path, ln = rest.pop(0)
+        # (given at the prompt itself, the message stands alone)
+        if name != 'command':
+            lines.append('Error using ' + (link(path, ln, name) if path != 'command' else name))
     elif m.fn:
         lines.append(f'Error using {m.fn}')
-        lines.append(m.message)
-        rest = user_frames
-    else:
-        lines.append(m.message)
-        rest = user_frames
+    if getattr(m, 'file', None):
+        # a program file whose text is wrong: which, where in it, and that line
+        at = _place(m, m.text)
+        lines.append('Error: File: ' + link(m.file, m.line, f'{os.path.basename(m.file)}, line {m.line}' + (f', column {at[1] + 1}' if at else '')))
+        if at:
+            lines += [' ' + at[0], ' ' + ' ' * at[1] + '↑']
+    lines.append(m.message)
     if m.identifier == 'MATLAB:UndefinedFunction':
         mm = re.match(r"Unrecognized function or variable '([A-Za-z]\w*)'\.$", m.message)
         if mm:
@@ -1279,17 +1347,65 @@ def format_error(e):
     rest = [f for f in rest if f[0] != 'command']
     if rest:
         lines.append('')
-        for name, path, ln in rest:
-            if name.startswith('@'):
-                # an anonymous function is named by its text, with no line
-                lines.append('Error in ' + (link(path, ln, name) if path != 'command' else name))
-                continue
-            lines.append('Error in ' + link(path, ln, f'{name} (line {ln})'))
-            src = source_line(path, ln)
-            if src:
-                lines.append(src.lstrip())
+        for frames, times in rounds(rest):
+            for name, path, ln in frames:
+                if name.startswith('@'):
+                    # an anonymous function is named by its text, with no line
+                    lines.append('Error in ' + (link(path, ln, name) if path != 'command' else name))
+                    continue
+                lines.append('Error in ' + link(path, ln, f'{name} (line {ln})'))
+                src = source_line(path, ln)
+                if src:
+                    lines.append(src.lstrip())
+            if times > 1:
+                lines.append(f'(this {times} times)' if len(frames) == 1 else f'(these {len(frames)} in turn, {times} times)')
     text = '\n'.join(lines)
     return text + '\n'
+
+
+def rounds(frames, most=8):
+    """[(frames, times)]: a list in which calls repeat, as they do where a function calls itself, with each round once."""
+    out, i = [], 0
+    while i < len(frames):
+        for p in range(1, most + 1):
+            one, n = frames[i:i + p], 1
+            while frames[i + n * p:i + (n + 1) * p] == one:
+                n += 1
+            if n > 2:
+                break
+        else:
+            p, one, n = 1, frames[i:i + 1], 1
+        out.append((one, n))
+        i += n * p
+    return out
+
+
+def report_error(e):
+    """An error that ended a command, told in the Command Window; a page gets a record of it too, which Explain and the
+    mark in the Editor are made from (errorhelp)."""
+    m = as_merror(e)
+    m.stack = m.stack or stack_at(e)
+    LASTERR[0] = m
+    if BESIDE[0] is not None:
+        BESIDE[0].failed(e)
+    write(format_error(m), 'err')
+    explained(e, m)
+    return m
+
+
+def explained(e, m):
+    if OUT_HOOK[0] is None or EVENT_HOOK[0] is None:
+        return
+    try:
+        from . import errorhelp
+        n = errorhelp.note(e, m)
+        rec = errorhelp.KEPT[-1]
+    except Exception:                    # (never an error about an error)
+        return
+    if n:
+        write(link('page', f'explain {n}', 'Explain') + '\n', 'explain')
+    flush()
+    EVENT_HOOK[0]({'type': 'fault', 'n': n, 'path': rec['path'], 'line': rec['line'], 'message': m.message})
 
 
 # ---- files and the path -----------------------------------------------------------------
@@ -1369,10 +1485,22 @@ def imported(W, name):
 _FUNCTION_LINE = re.compile(r'function\b\s*(?:\[[^\]]*\]\s*=\s*|[A-Za-z]\w*\s*=\s*)?([A-Za-z]\w*)')
 
 
+DISK = '/disk'          # where the folders of the computer are that the page has open
+
+
+def disks():
+    """Those folders."""
+    try:
+        return [d for d in (os.path.join(DISK, n) for n in sorted(os.listdir(DISK))) if os.path.isdir(d)]
+    except OSError:
+        return []
+
+
 def where_else(name):
     """For the Command Window's error when a name is no function or
     variable: lines that say where a program of that name is after all.
-    A file name.m in a folder under the home folder that is not searched,
+    A file name.m in a folder under the home folder, or in one of the
+    computer's that is open, that is not searched,
     or a file in a searched folder whose function is called name (a file
     is called by its own name); else the name it may be a slip of. Looked for only when the error is shown,
     never for one that try/catch takes."""
@@ -1381,13 +1509,14 @@ def where_else(name):
     out = []
     folders = []
     seen = 0
-    for d, subs, files in os.walk(home):
-        seen += 1
-        if seen > 2000:
-            break
-        subs[:] = sorted(s for s in subs if not s.startswith('.')) if d[len(home):].count('/') < 5 else []
-        if d not in searched and name + '.m' in files:
-            folders.append(d)
+    for top in [home, *disks()]:
+        for d, subs, files in os.walk(top):
+            seen += 1
+            if seen > 2000:
+                break
+            subs[:] = sorted(s for s in subs if not s.startswith('.')) if d[len(top):].count('/') < 5 else []
+            if d not in searched and name + '.m' in files:
+                folders.append(d)
     if folders:
         where = folders[0] if len(folders) == 1 else ', '.join(folders[:3]) + (' and more' if len(folders) > 3 else '')
         out.append(f'{name}.m is in {where}, which is not the current folder or on the path: cd to its folder, or add the folder with addpath, to call {name}.')
@@ -1486,6 +1615,16 @@ def load_file(path):
 
 
 def compile_file(path, text):
+    """A program file as a module. An error in its text carries the file with it (e.file), its line and its place there."""
+    try:
+        return _compile_file(path, text)
+    except MError as e:
+        if getattr(e, 'line', None) and not getattr(e, 'file', None):
+            e.file, e.text = path, text
+        raise
+
+
+def _compile_file(path, text):
     from .compiler import compile_source
     from . import classdef as CD
     name = os.path.splitext(os.path.basename(path))[0]
@@ -1590,7 +1729,11 @@ async def execute(text, W=None):
     try:
         fn, mod = compile_command(text, W)
     except MError as e:
+        if BESIDE[0] is not None:
+            BESIDE[0].failed(e)
         write(format_parse_error(e, text), 'err')
+        e.text = text
+        explained(e, e)
         return False
     try:
         await fn(W)
@@ -1599,26 +1742,10 @@ async def execute(text, W=None):
         flush()
         write('Operation terminated by user.\n', 'err')
         return False
-    except MError as e:
-        e.stack = e.stack or stack_of(e.__traceback__)
-        LASTERR[0] = e
-        write(format_error(e), 'err')
-        await stop_at_error(e)
-        return False
-    except RecursionError as e:
-        m = MError('MATLAB:recursionLimit', 'Maximum recursion limit reached. Use set(0,\'RecursionLimit\',N) to change the limit. Be aware that exceeding your available stack space can crash the program and/or your computer.')
-        m.stack = stack_of(e.__traceback__)
-        LASTERR[0] = m
-        write(format_error(m), 'err')
-        return False
     except Exception as e:
-        m = as_merror(e)
-        m.stack = stack_of(e.__traceback__)
-        LASTERR[0] = m
-        write(format_error(m), 'err')
-        if getattr(m, 'internal', None):
-            write(''.join(m.internal[-3:]), 'internal')
-        await stop_at_error(e)
+        report_error(e)
+        if not isinstance(e, RecursionError):
+            await stop_at_error(e)
         return False
 
 
@@ -1647,17 +1774,21 @@ async def stop_at_error(e):
 LASTERR = [None]
 
 
-def format_parse_error(e, text):
-    line = getattr(e, 'line', None)
-    pos = getattr(e, 'pos', None)
+def _place(e, text):
+    """The line of a text where an error in it is, and how far into it (from 0); None when that is not known."""
+    line, pos = getattr(e, 'line', None), getattr(e, 'pos', None)
     lines = text.split('\n')
+    if not line or not 0 < line <= len(lines) or pos is None:
+        return None
+    src = lines[line - 1]
+    return src, min(max(0, pos - sum(len(ln) + 1 for ln in lines[:line - 1])), len(src))
+
+
+def format_parse_error(e, text):
     out = []
-    if line and 0 < line <= len(lines) and pos is not None:
-        start = sum(len(l) + 1 for l in lines[:line - 1])
-        col = max(0, pos - start)
-        src = lines[line - 1]
-        out.append(' ' + src)
-        out.append(' ' + ' ' * col + '↑')
+    at = _place(e, text)
+    if at:
+        out += [' ' + at[0], ' ' + ' ' * at[1] + '↑']
     out.append('Error: ' + e.message)
     return '\n'.join(out) + '\n'
 

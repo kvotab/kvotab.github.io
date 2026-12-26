@@ -1,5 +1,8 @@
 """Helpers the builtins share: reading arguments, shaping results."""
+import importlib
 import math
+import sys
+
 import numpy as np
 
 from ..values import (MError, Char, Cell, Struct, Str, FH, Obj, F64, C128, INT_TYPES, DTYPE_CLASS,
@@ -159,7 +162,38 @@ def ival(v, what='input', fn=None):
     return int(x)
 
 
+# the bytes that one array can have: in a page half of the 4 GB that 32-bit addresses reach
+ROOM = [2 ** 31 if sys.maxsize < 2 ** 32 else 2 ** 63]
+
+
+class Later:
+    """A library loaded when something of it is first asked for: SciPy's statistics take as long to load as all the
+    rest at the start of a session, and most sessions never ask for them."""
+
+    def __init__(self, name):
+        self.__dict__['_name'] = name
+
+    def __getattr__(self, what):
+        got = self.__dict__[what] = getattr(importlib.import_module(self._name), what)
+        return got
+
+
+def _gb(n):
+    return f'{n / 2 ** 30:.1f} GB' if n < 2 ** 50 else f'{n / 2 ** 40:.3g} TB'
+
+
 def dims_from(args, fn, allow_class=True):
+    """(size, class, complex) as asked for by the inputs of zeros, ones, rand ...; refused when no array can be so large."""
+    dims, klass, cplx = _dims_from(args, fn, allow_class)
+    n = math.prod(dims)
+    if n > 2 ** 24:
+        n *= np.dtype(np_dtype(klass, cplx)).itemsize if klass in NUMERIC_CLASSES or klass in ('logical', 'char') else 8
+        if n >= ROOM[0]:
+            raise MError('MATLAB:array:SizeLimitExceeded', f"Requested {'x'.join(str(d) for d in dims)} array ({_gb(n)}) exceeds the {_gb(ROOM[0])} that one array can have here.")
+    return dims, klass, cplx
+
+
+def _dims_from(args, fn, allow_class):
     """zeros(n), zeros(m,n,...), zeros([m n ...]) with an optional class name
     or 'like', x at the end: (shape, class, complex?)."""
     args = list(args)
