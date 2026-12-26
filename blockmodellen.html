@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <!-- The security rule. A script puts it in: as a plain tag it would make Chrome fetch the page's scripts one at a time. -->
+  <script>document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "base-uri 'self'; object-src 'none'" }));</script>
   <title>Blockmodellen — kvot ab</title>
   <meta name="description" content="Lär dig blockmodellen, Singaporemetoden för textuppgifter i matte: korta förklaringar, exempel att stega igenom och uppgifter där du ritar modellen själv, steg för steg. Del och helhet, jämförelse, gånger så många, bråk, före och efter, förhållande och procent. Prov, arbetsblad och en tavla för egna modeller.">
   <link rel="canonical" href="https://kvotab.se/blockmodellen.html">

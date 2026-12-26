@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <!-- The security rule. A script puts it in: as a plain tag it would make Chrome fetch the page's scripts one at a time. -->
+  <script>document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "base-uri 'self'; object-src 'none'" }));</script>
   <title>Sudoku — kvot ab</title>
   <meta name="description" content="Sudoku for computer, iPad and iPhone: 70,000 puzzles in seven levels from beginner to extreme, a daily puzzle, hints in four steps that teach the technique behind each move, lessons and training for X-Wing, Swordfish, XY-Wing, unique rectangles, colouring, chains and more, a solver that solves any valid puzzle and explains every step, and puzzles read from a photo or the camera.">
   <link rel="canonical" href="https://kvotab.se/sudoku.html">

@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
-  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <!-- The security rule. A script puts it in: as a plain tag it would make Chrome fetch the page's scripts one at a time. -->
+  <script>document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "base-uri 'self'; object-src 'none'" }));</script>
   <title>Zoterify — kvot ab</title>
   <meta name="description" content="Turn the plain-text citations in a Word document into live Zotero citations, matched against your own zotero.sqlite, and get the document back with every change tracked for review. Nothing is uploaded.">
   <link rel="canonical" href="https://kvotab.se/zoterify.html">

@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <!-- The security rule. A script puts it in: as a plain tag it would make Chrome fetch the page's scripts one at a time. -->
+  <script>document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "base-uri 'self'; object-src 'none'" }));</script>
   <title>Karaoke — kvot ab</title>
   <meta name="description" content="Karaoke with any song on YouTube, or with a music file of your own: paste a link from YouTube or YouTube Music, search for a song, or open a file. The words are fetched and shown in time with the music, filling as they are sung. Keep a list of who sings what, slow the song down, practise some lines over and over, change the words to sing something of your own, and turn the singer down: in a file of your own the page tells the voice from the music, in your browser, and moves the song to another key.">
   <link rel="canonical" href="https://kvotab.se/karaoke.html">

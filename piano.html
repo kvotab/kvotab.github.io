@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <!-- The security rule. A script puts it in: as a plain tag it would make Chrome fetch the page's scripts one at a time. -->
+  <script>document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "base-uri 'self'; object-src 'none'" }));</script>
   <title>Pianoskolan — kvot ab</title>
   <meta name="description" content="Lär dig spela piano i korta lektioner, med julsånger som Bjällerklang, Nu tändas tusen juleljus och Sankta Lucia. Sidan lyssnar på pianot genom mikrofonen och visar om tonen blev rätt. Poäng, stjärnor och dagar i rad gör det roligt att öva lite varje dag.">
   <link rel="canonical" href="https://kvotab.se/piano.html">

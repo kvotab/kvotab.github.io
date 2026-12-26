@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <!-- The security rule. A script puts it in: as a plain tag it would make Chrome fetch the page's scripts one at a time. -->
+  <script>document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "base-uri 'self'; object-src 'none'" }));</script>
   <title>Premiär — kvot ab</title>
   <meta name="description" content="Premiär is a party game of film trailers, or of music videos, for 1 to 10 players. A trailer plays on the big screen; the film is put where it belongs in a line of films, by the year it came out. Play in turns, all at once, or together with one line for all. Play with phones, joined by QR code, or with the mouse and the keyboard. The trailers are streamed from the Internet Archive and Wikimedia Commons, the music videos from YouTube.">
   <link rel="canonical" href="https://kvotab.se/premiar.html">

@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <!-- The security rule. A script puts it in: as a plain tag it would make Chrome fetch the page's scripts one at a time. -->
+  <script>document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "base-uri 'self'; object-src 'none'" }));</script>
   <title>Grönsakslandet — kvot ab</title>
   <meta name="description" content="Hur många sorters grönsaker, frukter, bär, nötter och frön äter familjen i dag? Tryck på det ni har ätit, så växer det i landet: ett djur och en odlingslåda för var och en, en regnbåge att fylla, bingo varje vecka och 136 fröpåsar att samla.">
   <link rel="canonical" href="https://kvotab.se/gronsaker.html">

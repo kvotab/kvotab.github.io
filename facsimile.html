@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
-  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <!-- The security rule. A script puts it in: as a plain tag it would make Chrome fetch the page's scripts one at a time. -->
+  <script>document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "base-uri 'self'; object-src 'none'" }));</script>
   <title>Canister Radiolysis — kvot ab</title>
   <meta name="description" content="Solve the FACSIMILE radiolysis and corrosion model of the gas in an intact spent-fuel canister in your browser: edit the reactions, choose a scenario, integrate with a sparse-Jacobian stiff solver and chart the result.">
   <link rel="canonical" href="https://kvotab.se/facsimile.html">

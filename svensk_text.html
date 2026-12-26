@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <!-- The security rule. A script puts it in: as a plain tag it would make Chrome fetch the page's scripts one at a time. -->
+  <script>document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "base-uri 'self'; object-src 'none'" }));</script>
   <title>Svensk text — kvot ab</title>
   <meta name="description" content="Translate English subtitles (.srt, .vtt, .ass, or the ones inside an .mkv film) into Swedish in the browser, for free, with Google's translator built into Chrome. Whole sentences go to the translator instead of single subtitles, every subtitle is checked against Swedish subtitling limits, and those that are too fast to read get a shorter wording to choose.">
   <link rel="canonical" href="https://kvotab.se/svensk_text.html">

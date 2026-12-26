@@ -131,9 +131,9 @@ to be what the finger reaches, and whatever is to come of it is asked for until 
 is so. What is not so after 30 seconds (`GR_WAIT`) stops the part, with what was
 waited for and what the page said; where it is what a press was to bring about, that
 check fails and the part goes on. Where many files have to come first, the seconds are
-counted from the last one that did: Chrome fetches the page's scripts one after another,
-the page puts the files of its copy for a kitchen without a connection aside one after
-another, and on a computer with too much to do all of them together can take longer.
+counted from the last one that did: on a computer with too much to do, the page's more
+than thirty scripts and the files of its copy for a kitchen without a connection, which
+it puts aside one after another, can take longer than that.
 Such a computer can also leave the page without any time for a minute: when it wakes up
 it is asked some more times before it is given up. It is always Christmas Day 2026 at a
 quarter past twelve, unless a part asks for another day. The page's own clock goes four

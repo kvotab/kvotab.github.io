@@ -13,10 +13,11 @@
      * every script and stylesheet is served from the extension, the CDN ones
        from copies that must match the hashes rb.html pins (the page keeps its
        integrity attributes, so the browser checks them again);
-     * of the three inline scripts, the Excel flag becomes a file, since the
-       webview's policy runs no inline script; the theme one is dropped,
-       because early.js themes; and so is the header one, which draws only
-       the site's header, navigation, footer and map;
+     * of the four inline scripts, the Excel flag becomes a file, since the
+       webview's policy runs no inline script. The other three are dropped:
+       the theme one, because early.js themes; the one that puts the site's
+       policy in, because the webview has a stricter policy; and the header
+       one, which draws only the site's header, navigation, footer and map;
      * the page is in rb.css's full window (no site header or footer), and its
        files bar is the webview's: no kvot mark and no full window button,
        Add Files for the Open menu, whose other ways (a URL, Google Drive, the
@@ -81,6 +82,9 @@ const START_WAYS = `<div class="rb-start-head">
           <button type="button" class="rb-start-choose" data-on-click="openFilePicker">Add Files</button>
         </div>
         `;
+
+/* What the script with the site's policy must be to be dropped. */
+const SITE_POLICY = `document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "base-uri 'self'; object-src 'none'" }));`;
 
 /* What the header script must be, and all it may be, to be dropped: the site's chrome. */
 const SITE_CHROME = ["KVOT.renderHeader('Data Browser')", "KVOT.renderNav('rb.html')", 'KVOT.renderFooter()', "KVOT.initMap('kvotmap')"];
@@ -194,8 +198,9 @@ async function main() {
   const xlsxFlag = inline.filter(s => s.body.includes('window.xlsxReady'));
   const themeBoot = inline.filter(s => s.body.includes("localStorage.getItem('kvot-theme')"));
   const header = inline.filter(s => s.body.includes('KVOT.renderHeader'));
-  if (inline.length !== 3 || xlsxFlag.length !== 1 || themeBoot.length !== 1 || header.length !== 1) {
-    fail(`rb.html has ${inline.length} inline scripts; expected exactly the Excel flag, the theme and the header.`);
+  const policy = inline.filter(s => s.body.trim() === SITE_POLICY);
+  if (inline.length !== 4 || xlsxFlag.length !== 1 || themeBoot.length !== 1 || header.length !== 1 || policy.length !== 1) {
+    fail(`rb.html's inline scripts (${inline.length}) are not the four expected: the site's policy (word for word SITE_POLICY), the Excel flag, the theme and the header.`);
   }
 
   // The header script draws the site's header, navigation, footer and map,
@@ -217,7 +222,7 @@ async function main() {
 
   for (const s of scripts) {
     let replacement;
-    if (s === themeBoot[0]) {
+    if (s === themeBoot[0] || s === policy[0]) {
       replacement = '';
     } else if (s === xlsxFlag[0]) {
       replacement = '<script src="{{MEDIA}}/rb-vscode/xlsx-flag.js"></script>';

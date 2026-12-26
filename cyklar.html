@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <!-- The security rule. A script puts it in: as a plain tag it would make Chrome fetch the page's scripts one at a time. -->
+  <script>document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "base-uri 'self'; object-src 'none'" }));</script>
   <title>Ute och cyklar — kvot ab</title>
   <meta name="description" content="Ute och cyklar is a drawing party game for 3 to 10 players: every player draws on their own phone, with a big screen for the picture or with the phones only. Everyone but one knows the word; that one is out cycling. Take turns adding to one picture with a little ink each, then vote for who did not know. Play with the game’s words or your own. The phones join by QR code.">
   <link rel="canonical" href="https://kvotab.se/cyklar.html">

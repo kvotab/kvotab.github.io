@@ -671,7 +671,7 @@ const RtmUI = {};
     + 'finishes: the progress bar cannot move and Stop cannot be heard.';
   const SERVE_NOTE = location.protocol === 'file:'
     ? ' A page opened from the disk cannot start one. Serving this folder — '
-      + '"python3 -m http.server" in it, then the address it prints — gives you a '
+      + '"python3 resources/tests/serve.py 8000" in it, then the address it prints — gives you a '
       + 'background worker, a live progress bar and a Stop that works.'
     : '';
 

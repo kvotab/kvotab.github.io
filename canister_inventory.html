@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
-  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <!-- The security rule. A script puts it in: as a plain tag it would make Chrome fetch the page's scripts one at a time. -->
+  <script>document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "base-uri 'self'; object-src 'none'" }));</script>
   <title>Canister Inventory — kvot ab</title>
   <meta name="description" content="Browse a spent-fuel radionuclide inventory canister by canister: nuclides, parts, reactors, decay heat and decay over time, in moles, becquerels or grams, as packed or in any later year, and set it beside SKB’s PSAR inventory. Everything is read in the browser.">
   <link rel="canonical" href="https://kvotab.se/canister_inventory.html">

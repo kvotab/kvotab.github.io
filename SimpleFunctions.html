@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
-  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <!-- The security rule. A script puts it in: as a plain tag it would make Chrome fetch the page's scripts one at a time. -->
+  <script>document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "base-uri 'self'; object-src 'none'" }));</script>
   <title>Simple Functions — kvot ab</title>
   <meta name="description" content="Radionuclide solubility limits by SKB’s Simple Functions, in your browser: the SR-Site and PSAR calculation of the solubility of 20 elements in the water of a failed canister, probabilistic over groundwater compositions and thermodynamic data, with the speciation, the controlling solids and the sensitivities.">
   <link rel="canonical" href="https://kvotab.se/SimpleFunctions.html">

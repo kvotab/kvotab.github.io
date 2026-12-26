@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <!-- The security rule. A script puts it in: as a plain tag it would make Chrome fetch the page's scripts one at a time. -->
+  <script>document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "base-uri 'self'; object-src 'none'" }));</script>
   <title>Vectorize — kvot ab</title>
   <meta name="description" content="Turn a drawing, scan, photograph or logo into a smooth SVG in the browser: in one colour, only the black lines of a cartoon, or a shape for each of its colours. Even out the light, straighten a photograph, take parts out, erase and draw, and save it as SVG, PNG, PDF or DXF, or as a poster over many sheets of paper. Nothing is uploaded.">
   <link rel="canonical" href="https://kvotab.se/vectorize.html">

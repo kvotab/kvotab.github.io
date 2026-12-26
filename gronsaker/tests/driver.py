@@ -243,9 +243,7 @@ class Page:
         await self.ready()
 
     async def ready(self):
-        # Chrome fetches the page's scripts, more than thirty, one after another: where a page has its Content-Security-Policy in
-        # a meta tag, Chrome does not look further down for what it can fetch beforehand. On a computer with too much to do all of
-        # them together can take longer than WAIT.
+        # More than thirty scripts have to come first, and on a computer with too much to do that can take longer than WAIT.
         await self.when("typeof GR !== 'undefined' && document.readyState === 'complete' && (!document.getElementById('gr-hello').hidden || !document.getElementById('gr-home').hidden)", 'the page is ready', grows=FILES)
         await self.ev('document.fonts.ready.then(() => 1)')
 

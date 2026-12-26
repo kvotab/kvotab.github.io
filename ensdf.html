@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
-  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <!-- The security rule. A script puts it in: as a plain tag it would make Chrome fetch the page's scripts one at a time. -->
+  <script>document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "base-uri 'self'; object-src 'none'" }));</script>
   <title>Chart of Nuclides (ENSDF) — kvot ab</title>
   <meta name="description" content="An interactive chart of nuclides drawn from the Evaluated Nuclear Structure Data File (ENSDF): half-lives, decay modes, Q-values, level schemes and decay radiation for every nuclide, and the whole decay chain from any radionuclide. Open another ENSDF release to switch database.">
   <link rel="canonical" href="https://kvotab.se/ensdf.html">

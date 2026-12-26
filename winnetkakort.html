@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <!-- The security rule. A script puts it in: as a plain tag it would make Chrome fetch the page's scripts one at a time. -->
+  <script>document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "base-uri 'self'; object-src 'none'" }));</script>
   <title>Winnetkakort — kvot ab</title>
   <meta name="description" content="Öva talfakta med Winnetkakort: uppgiften på framsidan, svaret på baksidan, och en hög för det du kan och en för det du behöver öva mer på. Plus och minus, multiplikationstabellerna, division, bråk, procent, negativa tal, enheter och högar du gör själv.">
   <link rel="canonical" href="https://kvotab.se/winnetkakort.html">

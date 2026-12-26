@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
-  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <!-- The security rule. A script puts it in: as a plain tag it would make Chrome fetch the page's scripts one at a time. -->
+  <script>document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "base-uri 'self'; object-src 'none'" }));</script>
   <title>FARF31 — kvot ab</title>
   <meta name="description" content="Far-field radionuclide transport along a stream tube, the model of SKB’s FARF31 in your browser: advection and dispersion, matrix diffusion into rock of finite depth with linear sorption, sorption on the fracture surfaces as an option, and radioactive chain decay, solved in the Laplace domain and convolved with the release you give. Runs compared, inputs varied one by one or drawn at random, a table of stream tubes run at once.">
   <link rel="canonical" href="https://kvotab.se/FARF31.html">

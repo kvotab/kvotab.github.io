@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <!-- resizes-content: on Android the keyboard shrinks the page rather than covering the card (not so on an iPhone: flashcards.js) -->
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
-  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <!-- The security rule. A script puts it in: as a plain tag it would make Chrome fetch the page's scripts one at a time. -->
+  <script>document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "base-uri 'self'; object-src 'none'" }));</script>
   <title>Glosor — kvot ab</title>
   <meta name="description" content="Öva glosor i engelska och spanska med kort: ordet på framsidan, översättningen på baksidan, och en hög för det du kan och en för det du behöver öva mer på. Teman från färger och djur till oregelbundna verb, egna glosor från skolan, inskrivna eller fotade, uppläsning av orden, förhör, och kort, ordlistor och förhör att skriva ut.">
   <link rel="canonical" href="https://kvotab.se/flashcards.html">

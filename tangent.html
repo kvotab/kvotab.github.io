@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <!-- The security rule. A script puts it in: as a plain tag it would make Chrome fetch the page's scripts one at a time. -->
+  <script>document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "base-uri 'self'; object-src 'none'" }));</script>
   <title>Tangent — kvot ab</title>
   <meta name="description" content="Tangent is a party game for up to eight players on one screen: an iPad or a phone on the table, or a computer's keyboard, mouse and gamepads. Each player has one button, or two. Your ship circles and throws spheres of your colour; tap to fly off along the tangent, tap again to circle. The last ship left takes the round. Nine more games: football, paint, tag, collecting stars, king of the circle, light trails, a race, everyone together against a cannon, and a mix with another game each round. Computers make up the numbers.">
   <link rel="canonical" href="https://kvotab.se/tangent.html">

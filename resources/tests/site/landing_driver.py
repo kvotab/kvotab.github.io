@@ -1,6 +1,7 @@
-"""What the two tests of the landing page share: headless Chrome with a tab
-in a browser context of its own for each part, so that nothing is kept from one
-to another and the parts can run side by side, and the count of the checks."""
+"""What the two tests of the landing page and test-chrome-page-rule.py share:
+headless Chrome with a tab in a browser context of its own for each part, so that
+nothing is kept from one to another and the parts can run side by side, and the
+count of the checks."""
 import asyncio, json, os, sys, time, traceback, urllib.request
 
 import websockets
@@ -88,7 +89,7 @@ class Tab:
         await self.call('Network.setCacheDisabled', {'cacheDisabled': True})
         # The visits are not counted; and `outside` says whether anything else is asked of the network, as the
         # map's tiles and the libraries that some projects have from a CDN.
-        await self.call('Network.setBlockedURLs', {'urls': ['*goatcounter*', '*cloudflareinsights*'] + ([] if outside else ['*jawg.io*', '*openstreetmap*', '*cloudflare*', '*googleapis*', '*jsdelivr*'])})
+        await self.call('Network.setBlockedURLs', {'urls': ['*goatcounter*', '*cloudflareinsights*'] + ([] if outside else ['*jawg.io*', '*openstreetmap*', '*cloudflare*', '*googleapis*', '*jsdelivr*', '*plot.ly*'])})
         await self.call('Emulation.setFocusEmulationEnabled', {'enabled': True})
         await self.screen(width, height, phone, theme)
         if before:

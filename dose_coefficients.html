@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
-  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <!-- The security rule. A script puts it in: as a plain tag it would make Chrome fetch the page's scripts one at a time. -->
+  <script>document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "base-uri 'self'; object-src 'none'" }));</script>
   <title>Dose Coefficients — kvot ab</title>
   <meta name="description" content="Committed equivalent and effective dose coefficients for members of the public, by age at intake, for ingestion and inhalation of radionuclides, calculated in your browser with the ICRP's own models: the ICRP 60 system of Publications 56–72 (the values compiled in Publication 119) or the ICRP 103 system of Publication 158 and its Parts 2 and 3; and dose rate coefficients for external exposure to radionuclides in air, water and soil, as Federal Guidance Reports 12 and 15 calculate them.">
   <link rel="canonical" href="https://kvotab.se/dose_coefficients.html">

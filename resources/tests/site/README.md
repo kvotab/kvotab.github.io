@@ -1463,6 +1463,32 @@ a project takes a dropped file can break it without a word**: run its part
 then. The projects fetch their libraries from the CDNs they always do. There
 are 154 checks.
 
+## test-chrome-page-rule.py
+
+    python3 resources/tests/site/test-chrome-page-rule.py    # expect 148/148
+    python3 resources/tests/site/test-chrome-page-rule.py written rb    # only these
+
+The pages in `PAGES` have a security rule, a Content-Security-Policy: HTML that
+gets into a page, as from a file somebody opens, can neither lead the page's
+relative addresses to another site (`<base href>`) nor show an `<object>`.
+GitHub Pages sends no headers of ours, so the rule has to stand in the page. But
+after a `<meta>` tag with such a rule Chrome does not look further down the page
+while it waits for a script, and fetches the scripts one at a time, on every
+visit. So the first script of these pages puts the tag in: the rule holds from
+there on, and the scripts are fetched together.
+
+**A new page with the rule takes the same comment and script**, and its name
+goes into `PAGES`; its rule may say more than theirs. `written` lets a plain tag
+stand where the page waits for fewer than eight scripts (`defer`, `async` and
+modules not counted), as on distributions, kompartment, pylab and smui. A page
+in the folder that is not in the repository, with such a tag, adds a check.
+
+In Chrome no script after a page's head is answered until all of them have been
+asked for. Then a `<base>` and an `<object>` are put into the page, as a file
+might bring them: no address may lead elsewhere, nothing may be shown, and the
+browser must say that it stopped both. The test needs the server and Chrome, on
+`SITE_HTTP_PORT` and `SITE_CDP_PORT`.
+
 ## test-chrome-visit-count.py
 
 The visit count: what a page tells GoatCounter, and when it tells it nothing.
