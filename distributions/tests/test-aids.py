@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """distributions.html's aids in headless Chrome: what is about the
 distributions rather than in them. Undo, the File menu and the links, the
-marks and the chart as a picture, the decimal comma and the tables copied, the
-set as code, how sure a fit is, fits to percentiles, mixtures, rank
-correlations, the families by their shapes, the keys, a phone and the Help.
+marks and the chart as a picture, the decimal comma and the tables copied, what
+cannot be read in a field, the set as code, how sure a fit is, fits to
+percentiles, mixtures, rank correlations, the families by their shapes, the
+keys, a phone and the Help.
 
 test-parts.mjs, test-code.py and test-engine.mjs prove the rules and the
 numbers, which have no page in them. This proves the wiring, with real keys
@@ -11,10 +12,10 @@ and a real mouse where a person would use them: that what is pressed reaches
 the rule, and that what the rule answers is what the page then shows, copies
 or saves.
 
-Thirteen parts, each in a tab and a storage of its own, three at a time:
+Fourteen parts, each in a tab and a storage of its own, three at a time:
 
-  undo     files     chart     data      code      sure     percentiles
-  mixture  together  shapes    keys      phone     help
+  undo     files     chart     data      wrong     code      sure
+  percentiles        mixture   together  shapes    keys      phone     help
 
 All of them, or those named:
 
@@ -123,7 +124,7 @@ async def undo(p):
     # one removed comes back, from the line that says it is gone too
     await p.do('add')
     p.check('one added', [await p.letters(), (await undo_words(p))[0]], ['ABC', 'Undo: C: Normal added'])
-    await p.set('#dsName', 'Third')
+    await p.set('#dsCalled', 'Third')
     await p.press('#dsList .ds-item.active .ds-remove')
     p.check('one removed, with Undo beside the words', [await p.letters(), await p.ev(STATUS)], ['AB', 'C: Third removed. Undo'])
     await p.press('#dsStatus [data-on-click="ds:undo"]')
@@ -168,6 +169,21 @@ async def undo(p):
 
 
 # ---- files and links -------------------------------------------------------------------------
+# settings unlike those of a first visit: the part of the state, the setting, the control that shows it, or the name of the
+# radio buttons that do, and what it is set to
+SETTINGS = [
+    *[('chart', *s) for s in (('top', 'dsTop', 'sf'), ('bottom', 'dsBottom', 'hazard'), ('logx', 'dsLogX', False), ('logy', 'dsLogY', True), ('logyBelow', 'dsLogYBelow', True), ('showData', 'dsShowData', False),
+      ('showSamples', 'dsShowSamples', True), ('pmin', 'dsPmin', '1'), ('pmax', 'dsPmax', '98'), ('xmin', 'dsXmin', '2'), ('xmax', 'dsXmax', '30'), ('xname', 'dsXtitle', 'dose'), ('markMean', 'dsMarkMean', True), ('markMedian', 'dsMarkMedian', False),
+      ('markMode', 'dsMarkMode', True), ('markPct', 'dsMarkPct', True), ('markP', 'dsMarkP', '7'), ('shade', 'dsShade', True), ('sa', 'dsSa', '3'), ('sb', 'dsSb', '9'))],
+    ('stats', 'digits', 'dsDigits', 3), ('stats', 'percentiles', 'dsPercentiles', '1, 2, 3'),
+    *[('fit', *s) for s in (('kind', 'dsFitKind*', 'continuous'), ('mle', 'dsFitMle', False), ('mom', 'dsFitMom', True), ('criterion', 'dsFitCriterion', 'bic'), ('trials', 'dsFitTrials', '70'), ('plot', 'dsFitPlot*', 'qq'), ('plotLogx', 'dsFitPlotLogX', True),
+      ('limits', 'dsFitLimits', 'half'), ('comma', 'dsFitComma', True), ('bootN', 'dsBootN', '199'), ('bootSeed', 'dsBootSeed', '6'), ('points', 'dsPointsText', '5 1; 50 2'), ('pointsComma', 'dsPointsComma', True), ('pointsLogx', 'dsPointsLogX', True))],
+    *[('calc', *s) for s in (('x', 'dsCalcX', '3'), ('a', 'dsCalcA', '1'), ('b', 'dsCalcB', '2'), ('pcts', 'dsCalcPcts', '1, 99'), ('cover', 'dsCalcCover', '80'), ('t', 'dsCalcT', '4'), ('level', 'dsCalcLevel', '90'), ('mcExpr', 'dsCalcMcExpr', 'A + B'),
+      ('mcN', 'dsCalcMcN', '500'), ('mcSeed', 'dsCalcMcSeed', '3'), ('mcScheme', 'dsCalcMcScheme', 'sobol'))],
+    *[('sample', *s) for s in (('n', 'dsSampleN', '77'), ('seed', 'dsSampleSeed', '9'), ('scheme', 'dsSampleScheme', 'halton'))],
+]
+
+
 async def files(p):
     mine = kept(*ALL_KINDS, chart={'top': 'cdf', 'bottom': 'none', 'logx': True, 'markMedian': True, 'xname': 'dose, mSv'}, stats={'digits': 8, 'percentiles': '5, 95'}, sample={'n': '256', 'skip': ['D'], 'corr': [{'a': 'A', 'b': 'B', 'r': '0.5'}]})
     await p.load(state=mine)
@@ -184,7 +200,7 @@ async def files(p):
     await p.key('ArrowDown')
     down = await p.ev(where)
     await p.key('ArrowUp', times=2)
-    p.check('  the arrows go through it and round its end', [down, await p.ev(where)], ['Save the set', 'Start again'])
+    p.check('  the arrows go through it and round its end', [down, await p.ev(where)], ['Worked examples…', 'Start again'])
     await p.key('Home')
     p.check('  Home goes to the top', await p.ev(where), 'Open a set…')
     p.check('  it lies under its button, inside the window', await p.ev("(() => { const m = document.getElementById('dsFileMenu').getBoundingClientRect(), b = document.querySelector('[popovertarget=dsFileMenu]').getBoundingClientRect(); return m.top >= b.bottom && m.left >= 0 && m.right <= innerWidth && m.bottom <= innerHeight; })()"))
@@ -206,19 +222,43 @@ async def files(p):
     p.check('Open a set asks for a file', await p.ev('window.__asked === true'))
     await p.do('reset')
     p.check('(started again)', await p.letters(), 'AB')
+    await p.ev("window.__says = []; new MutationObserver(() => { window.__says.push(document.getElementById('dsStatus').textContent); }).observe(document.getElementById('dsStatus'), { childList: true })")
     await give_file(p, '#dsFile', 'work.json', text)
-    p.check('opened: it says what came', await p.until(f"{STATUS} === 'work.json: 8 distributions.'"))
+    p.check('opened: it says what came', await p.until("window.__says.includes('work.json: 8 distributions.')"))
     await p.settled()
-    p.check('  and goes on saying it when its Monte Carlo is drawn', await p.ev(STATUS), 'work.json: 8 distributions.')
+    p.check('  and nothing else when its Monte Carlo is drawn', await p.ev('[...new Set(window.__says.filter(Boolean))]'), ['work.json: 8 distributions.'])
     p.check('  the same distributions, with the same numbers', [await p.names(), await p.js(facts)], [names, numbers])
-    p.check('  the settings of every tab with them', [await p.value('#dsTop'), await p.value('#dsBottom'), await p.value('#dsXname'), await p.value('#dsDigits'), await p.value('#dsSampleN')], ['cdf', 'none', 'dose, mSv', '8', '256'])
+    p.check('  the settings of every tab with them', [await p.value('#dsTop'), await p.value('#dsBottom'), await p.value('#dsXtitle'), await p.value('#dsDigits'), await p.value('#dsSampleN')], ['cdf', 'none', 'dose, mSv', '8', '256'])
     await p.do('fileSave')
     p.check('  and saved again it is the same file', await p.saved('distributions.json') == text)
+    # another after it, with every setting another than it has been: each control shows what it says
+    whole = json.loads(text)
+    for part, key, _, value in SETTINGS:
+        whole[part][key] = value
+    ids = {LETTERS[d['slot']]: d['id'] for d in whole['dists']}
+    whole['calc'].update(cx=ids['C'], cy=ids['A'])
+    pair = "['dsCalcCX', 'dsCalcCY'].map((id) => document.getElementById(id).selectedOptions[0].textContent.slice(0, 1)).join('')"
+    await p.tab('calc')
+    p.check('  (two of them are compared)', await p.ev(pair), 'AB')
+    await p.tab('chart')
+    await p.set('#dsPmin', 'abc')
+    showing = f"""return {json.dumps(SETTINGS)}.map(([part, key, id, said]) => {{ const e = id.endsWith('*') ? document.querySelector(`input[name="${{id.slice(0, -1)}}"]:checked`) : document.getElementById(id);
+      const is = typeof said === 'boolean' ? e.checked : typeof said === 'number' ? Number(e.value) : e.value; return is === said ? '' : `${{part}}.${{key}}: ${{is}}`; }}).filter(Boolean);"""
+    p.check('  (none of these is what the page has now)', len(await p.js(showing)), len(SETTINGS))
+    await give_file(p, '#dsFile', 'others.json', json.dumps(whole))
+    p.check('another set opened: every control shows its settings', await p.until(f"{STATUS} === 'others.json: 8 distributions.'") and await p.js(showing), [])
+    await p.settled()
+    p.check('  and the page keeps them as they are', await p.js(f"return {json.dumps(SETTINGS)}.filter(([part, key, , said]) => ui.app.state[part][key] !== said).map((s) => s[1]);"), [])
+    p.check('  and none is red for what was typed in it before', await p.ev("document.querySelectorAll('[aria-invalid=true]').length"), 0)
+    await p.tab('calc')
+    p.check('  and the two compared are those of the set', await p.ev(pair), 'CA')
+    await p.tab('chart')
+    await p.press('#dsUndo')
     await p.press('#dsUndo')
     p.check('Undo brings back what was there', [await p.letters(), await p.value('#dsTop')], ['AB', 'pdf'])
-    for name, bad in (('notes.txt', 'some words'), ('other.json', '{"v": 1, "rows": []}')):
+    for name, bad, said in (('notes.txt', 'some words', 'could not be read: there is no number in it.'), ('other.json', '{"v": 1, "rows": []}', 'is not a set of distributions saved by this page.')):
         await give_file(p, '#dsFile', name, bad)
-        p.check(f'{name} is refused, and nothing changes', await p.until(f"{STATUS} === '{name} is not a set of distributions saved by this page.'") and await p.letters() == 'AB')
+        p.check(f'{name} is refused, and nothing changes', await p.until(f"{STATUS} === '{name} {said}'") and await p.letters() == 'AB')
 
     # a link, copied and followed
     await p.press('#dsRedo')
@@ -236,7 +276,7 @@ async def files(p):
     await p.load(frag=frag, state=kept())
     p.check('followed on a page with nothing of the reader\'s own: the set is there', await p.until(f"{STATUS} === 'The link’s 8 distributions.'") and await p.names() == names)
     await p.settled()
-    p.check('  with the same numbers, charted the same', [await p.js(facts), await p.value('#dsTop'), await p.value('#dsXname'), await p.ev("document.getElementById('dsLogX').checked")], [numbers, 'cdf', 'dose, mSv', True])
+    p.check('  with the same numbers, charted the same', [await p.js(facts), await p.value('#dsTop'), await p.value('#dsXtitle'), await p.ev("document.getElementById('dsLogX').checked")], [numbers, 'cdf', 'dose, mSv', True])
     p.check('  the draws left out and tied as they were', await p.js("return [ui.app.state.sample.skip.map((id) => ui.app.letterOf(ui.app.state.dists.find((d) => d.id === id))), ui.app.pairs()];"), [['D'], [{'a': 'A', 'b': 'B', 'r': 0.5}]])
     p.check('  the address without it, and no offer', [await p.ev('location.hash'), await p.ev(offer)], ['', False])
     await p.press('#dsUndo')
@@ -350,12 +390,12 @@ async def chart(p):
 
     # the axis' name
     xname = "[document.getElementById('dsPlotTop'), document.getElementById('dsPlotBottom')].map((d) => d.layout.{}.title.text)"
-    await p.set('#dsXname', 'dose, <mSv> & up')
+    await p.set('#dsXtitle', 'dose, <mSv> & up')
     p.check('the axis has the name typed, as text', await p.ev(xname.format('xaxis')), ['dose, &lt;mSv&gt; &amp; up'] * 2)
     await p.set('#dsTop', 'quantile')
     p.check('  which stands beside the quantile function', (await p.ev(xname.format('yaxis')))[0], 'dose, &lt;mSv&gt; &amp; up')
     await p.set('#dsTop', 'pdf')
-    await p.set('#dsXname', '')
+    await p.set('#dsXtitle', '')
 
     # the chart out of the page
     p.check('(the page is dark)', await p.ev("document.getElementById('dsPlotTop').layout.paper_bgcolor") != '#ffffff')
@@ -377,6 +417,12 @@ async def chart(p):
     await p.set('#dsBottom', 'none')
     await p.do('chartCopy')
     p.check('one chart, one picture', await p.until(f'(async () => (await {size}(window.__clip.blob))[1] === 800)()'))
+    # in one and the same turn drawn, taken away, drawn and taken away: Plotly is not done with the first when the last has gone
+    await p.set('#dsBottom', 'cdf')
+    before = len(p.errors)
+    await p.ev(p.setting('#dsBottom', 'hazard') + p.setting('#dsBottom', 'none') + p.setting('#dsBottom', 'cdf') + p.setting('#dsBottom', 'none') + '0')
+    await p.settled()
+    p.check('a chart taken away before it is ready is no fault', [await p.ev("document.getElementById('dsPlotBottom').hidden"), p.errors[before:], await p.ev("[...document.querySelectorAll('.failure-banner')].filter((b) => b.checkVisibility()).length")], [True, [], 0])
     await p.set('#dsBottom', 'sf')
     await menu(p, 'dsChartExport', 'curvesCsv')
     csv = (await p.saved('distribution-curves.csv') or '').lstrip('\ufeff')
@@ -389,7 +435,11 @@ async def chart(p):
     await p.do('toggleVisible', 1)
     p.check('with nothing in the chart it says what is missing', await p.ev("!document.getElementById('dsChartEmpty').hidden"))
     await p.do('chartPng')
-    p.check('  and there is no picture of it', await p.until(f"{STATUS} === 'The chart could not be saved: there is nothing in the chart.'"))
+    nothing = f"{STATUS} === 'The chart could not be made a picture: there is nothing in it.'"
+    p.check('  and there is no picture of it', await p.until(nothing))
+    await p.ev("document.getElementById('dsStatus').textContent = ''")
+    await p.do('chartCopy')
+    p.check('  nor one to copy, for the same reason', await p.until(nothing))
     await p.do('toggleVisible', 0)
 
     # from the Calculate tab
@@ -405,10 +455,14 @@ async def chart(p):
     three = kept(dist('A', 'empirical', emp={'method': 'histogram', 'bins': 'count', 'binCount': '8'}, data=some),
                  family('B', 'lognormal', 'gm-gsd', {'gm': 0.75, 'gsd': 1.6}), family('C', 'triangular', 'a-c-b', {'a': 0.2, 'c': 0.6, 'b': 1.8}), chart={'markMean': True})
     words = """['dsPlotTop', 'dsPlotBottom'].map((id) => {
-      const boxes = (sel) => [...document.querySelectorAll(`#${id} .scatterlayer ${sel}`)].map((e) => e.getBoundingClientRect());
+      /* without the edge around the letters, which Firefox counts in */
+      const boxes = (sel) => [...document.querySelectorAll(`#${id} .scatterlayer ${sel}`)].map((e) => {
+        const [b, m] = [e.getBBox(), e.getScreenCTM()];
+        return { left: m.e + m.a * b.x, right: m.e + m.a * (b.x + b.width), top: m.f + m.d * b.y, bottom: m.f + m.d * (b.y + b.height) };
+      });
       const [text, dots] = [boxes('.textpoint text'), boxes('.points path.point')];
-      /* a line of text is two pixels and more higher than its letters, above and below */
-      const over = (a, b) => a.left < b.right && a.right > b.left && a.top + 2 < b.bottom - 2 && a.bottom - 2 > b.top + 2;
+      /* a line of text is two pixels and more higher than its letters, above and below, and in Firefox as much longer */
+      const over = (a, b) => a.left + 1 < b.right - 1 && a.right - 1 > b.left + 1 && a.top + 2 < b.bottom - 2 && a.bottom - 2 > b.top + 2;
       return [text.length, dots.length, text.filter((w, i) => dots.some((d) => over(w, d)) || text.some((o, j) => j < i && over(w, o))).length];
     })"""
     await p.load(state=three)
@@ -446,7 +500,7 @@ async def data(p):
     # the example
     await p.ev("document.querySelector('#dsFitValues [data-on-click=\"ds:fitExample\"]').click()")
     await p.settled()
-    p.check('an example to fit, made up here', [await p.text('#dsFitParse'), await p.ev("document.getElementById('dsFitComma').checked")], ['120 values read.', False])
+    p.check('an example to fit, made up here', [await p.text('#dsFitParse'), await p.ev("document.getElementById('dsFitComma').checked")], ['The example: 120 values read.', False])
     top = [r[2] for r in (await p.table('#dsFitTable'))[1:6]]
     p.check('  is near what it was drawn from', 'Lognormal (MLE)' in top)
     await p.do('fitAddBest')
@@ -519,8 +573,8 @@ async def data(p):
         dist('D', 'mc', mc={'expr': 'C * 2', 'n': '500', 'seed': '3', 'scheme': 'lhs', 'method': 'kde'}, name='Twice')))
     there = "[document.querySelector('.ds-tabs .active').dataset.tab, document.getElementById('dsFitParse').textContent, document.querySelectorAll('#dsFitTable tr').length > 10]"
     label = 'return ui.app.state.fit.fileLabel;'
-    for i, what, words in ((1, 'a distribution’s data', ['10 values read.', 'A: Ten']), (4, 'an expression’s draws', ['500 values read.', '500 draws of D: Twice']),
-                           (3, 'the data a family was fitted to', ['7 values read.', 'seven.csv'])):
+    for i, what, words in ((1, 'a distribution’s data', ['A: Ten: 10 values read.', 'A: Ten']), (4, 'an expression’s draws', ['500 draws of D: Twice: 500 values read.', '500 draws of D: Twice']),
+                           (3, 'the data a family was fitted to', ['seven.csv: 7 values read.', 'seven.csv'])):
         await p.press(f'#dsList .ds-item:nth-child({i}) .ds-item-main')
         await p.press('#dsToFit')
         p.check(f'{what} fitted without pasting', [await p.ev(there), await p.js(label)], [['fit', words[0], True], words[1]])
@@ -529,6 +583,139 @@ async def data(p):
     p.check('  nothing to fit in one without data', await p.ev("document.getElementById('dsToFit').disabled"))
     await p.set('#dsEmpData', '4 5 6')
     p.check('  until some are typed', await p.ev("document.getElementById('dsToFit').disabled"), False)
+
+
+# ---- what cannot be read --------------------------------------------------------------------
+# Every field there is to see is given a word and then what it had: it says that it cannot read the word, as it looks and to
+# a screen reader, and says so no longer. `words` are the fields that take words, or are read when a button is pressed.
+FIELDS = """const root = document.getElementById('dsRoot');
+  const probe = document.createElement('i');
+  probe.style.color = 'var(--accent-text)';
+  root.append(probe);
+  const red = getComputedStyle(probe).color;
+  probe.remove();
+  for (const d of root.querySelectorAll('#dsEditor details')) d.open = true;
+  const words = ['dsCalled', 'dsXtitle', 'dsCalcMcExpr', 'dsCalcMcN', 'dsCalcMcSeed', 'mc.expr'];
+  const nameOf = (e) => e.id || e.dataset.path || e.getAttribute('aria-label');
+  const out = [];
+  const seen = [];
+  /* a field given a text, and its answer waited for: whether it came */
+  const give = async (e, text, want) => {
+    e.value = text;
+    for (const type of ['input', 'change']) e.dispatchEvent(new Event(type, { bubbles: true }));
+    const is = () => e.getAttribute('aria-invalid') === 'true';
+    for (const end = performance.now() + 20000; is() !== want && performance.now() < end;) await new Promise((r) => requestAnimationFrame(r));
+    return is() === want;
+  };
+  for (const e of [...document.querySelectorAll(`${where} input[type="text"]`)].filter((x) => x.checkVisibility({ visibilityProperty: true }) && !words.includes(nameOf(x)))) {
+    const was = e.value;
+    seen.push(nameOf(e));
+    if (!await give(e, 'abc', true)) out.push(`${nameOf(e)}: says nothing`);
+    else if (getComputedStyle(e).borderTopColor !== red) out.push(`${nameOf(e)}: looks as before`);
+    if (!await give(e, was, false)) out.push(`${nameOf(e)}: still wrong when it is right`);
+  }
+  await window.__settled(40000);
+  return [seen, out];"""
+
+
+async def wrong(p):
+    known = dist('I', family='lognormal', param='known', known=[{'prop': 'median', 'p': '', 'value': '10'}, {'prop': 'q', 'p': '95', 'value': '31'}])
+    await p.load(state=kept(*ALL_KINDS, known, chart={'bins': {'rule': 'width', 'value': '1'}}, sample={'n': '64', 'corr': [{'a': 'A', 'b': 'B', 'r': '0.5'}]}, fit={'text': '4 7 7 9 12 3 8', 'kind': 'discrete', 'bins': {'rule': 'count', 'value': '5'}}))
+    where = lambda sel: f'const where = {json.dumps(sel)};' + FIELDS
+    # the editor, for each kind of distribution, beside the tab that has least to draw
+    await p.tab('help')
+    for letter, fields in (('A', 'values.mu-sigma.mu values.mu-sigma.sigma shift trunc.lo trunc.hi'), ('C', 'values.shape-scale.k values.shape-scale.theta shift trunc.lo trunc.hi'), ('E', 'emp.binCount shift trunc.lo trunc.hi'),
+                           ('G', 'mix.weights.A mix.weights.B'), ('H', 'mc.n mc.seed shift'), ('I', 'known.0.value known.1.p known.1.value')):
+        await p.ev(f"[...document.querySelectorAll('#dsList .ds-item-main')].find((b) => b.querySelector('.ds-letter').textContent === '{letter}').click()")
+        await p.settled()
+        seen, out = await p.js(where('#dsEditor'))
+        p.check(f'the editor of {letter}: a field that cannot be read is red, until it can', [out, [f for f in fields.split() if f not in seen]], [[], []])
+    # the tabs
+    for tab, first, fields in (('chart', "document.getElementById('dsMarks').showPopover()", 'dsPmin dsPmax dsXmin dsXmax dsBinsValue'), ('stats', '', 'dsPercentiles'), ('sample', "document.getElementById('dsCorrBox').open = true", 'dsSampleN dsSampleSeed'),
+                               ('fit', '', 'dsFitTrials dsBootN dsBootSeed'), ('calc', '', 'dsCalcX dsCalcA dsCalcB dsCalcPcts dsCalcCover dsCalcT dsCalcLevel')):
+        await p.tab(tab)
+        seen, out = await p.js(f"{first}; " + where(f'#pane-{tab}'))
+        p.check(f'the {tab} tab: the same', [out, [f for f in fields.split() if f not in seen]], [[], []])
+        if tab == 'sample':
+            p.check('  a rank correlation is one of them', [s for s in seen if s not in ('dsSampleN', 'dsSampleSeed')] != [])
+    await p.tab('chart')
+    await p.ev("document.getElementById('dsMarks').showPopover()")
+    seen, out = await p.js(where('#dsMarks'))
+    p.check('  and the marks', [out, seen], [[], ['dsMarkP', 'dsSa', 'dsSb']])
+    await p.ev("document.getElementById('dsMarks').hidePopover()")
+
+    # two ends the wrong way round are both red
+    reds = "[...document.querySelectorAll('[aria-invalid=true]')].map((e) => e.id).join(' ')"
+    await p.set('#dsXmin', '30')
+    p.check('one end of x is enough', await p.ev(reds), '')
+    await p.set('#dsXmax', '10')
+    p.check('  the lower above the upper: both are red', await p.ev(reds), 'dsXmin dsXmax')
+    await p.press('#dsXall')
+    p.check('  and all of x again is neither', [await p.ev(reds), await p.value('#dsXmin')], ['', ''])
+
+    # lists of percentiles, as a Swede would write them too
+    heads = "[...document.querySelectorAll('{} thead th')].map((e) => e.textContent)"
+    await p.tab('stats')
+    await p.set('#dsPercentiles', '2,5; 97,5')
+    p.check('2,5; 97,5 are two percentiles', [[c[0] for c in await p.table('#dsStatsTable') if re.match(r'P?[0-9.]+', c[0])], await p.ev(reds)], [['P2.5', 'P97.5'], ''])
+    await p.set('#dsPercentiles', '5, 50, 150')
+    p.check('  and 150 is none', [[c[0] for c in await p.table('#dsStatsTable') if re.match(r'P?[0-9.]+', c[0])], await p.ev(reds)], [['P5', 'P50'], 'dsPercentiles'])
+    await p.set('#dsPercentiles', '5, 50')
+    await p.tab('calc')
+    await p.set('#dsCalcPcts', ', '.join(str(k) for k in range(1, 14)))
+    p.check('thirteen percentiles are one too many', [(await p.ev(heads.format('#dsCalcQuantTable')))[1:14], await p.ev(reds)], [[f'P{k}' for k in range(1, 13)] + ['central 95 %'], 'dsCalcPcts'])
+    await p.set('#dsCalcPcts', '50')
+
+    # an interval with one end
+    async def between():
+        return (await p.ev(heads.format('#dsCalcProbTable')))[3], await p.ev("document.querySelector('#dsCalcProbTable tbody tr').cells[3].textContent")
+    await p.set('#dsCalcA', '')
+    await p.set('#dsCalcB', '5')
+    p.check('no a: all up to b', await between(), ('P(X ≤ 5)', '0.5'))
+    await p.set('#dsCalcA', '7')
+    p.check('a above b: none, and both are red', [await between(), await p.ev(reds)], [('P(7 < X ≤ 5)', '0'), 'dsCalcA dsCalcB'])
+    await p.press('[data-on-click="ds:calcShade"]')
+    p.check('  nothing to shade, and it is said', [await p.ev(STATUS), await p.ev("document.querySelector('.ds-tabs .active').dataset.tab")], ['Give a and b as numbers, the smaller first; one of them may be left empty.', 'calc'])
+    await p.set('#dsCalcB', '')
+    p.check('no b: all above a', [await between(), await p.ev(reds)], [('P(X > 7)', '0.15866'), ''])
+    await p.press('[data-on-click="ds:calcShade"]')
+    p.check('  which the chart shades', [await p.value('#dsSa'), await p.value('#dsSb'), (await p.ev(heads.format('#dsBelowTable')))[-1]], ['7', '', 'P(X ≥ 7)'])
+
+    # the card that makes a distribution looks at its fields when it is asked to
+    await p.tab('calc')
+    said = "[document.getElementById('dsCalcMcMsg').hidden ? '' : document.getElementById('dsCalcMcMsg').textContent, [...document.querySelectorAll('#dsCalcMc [aria-invalid=true]')].map((e) => e.id).join(' ')]"
+    there = await p.letters()
+    await p.set('#dsCalcMcN', '1,5')
+    await p.set('#dsCalcMcSeed', 'x')
+    for expr, why, where_ in (('', 'The expression is empty.', 'dsCalcMcExpr '), ('2 + 3', 'The expression names no distribution: it needs a letter, such as A.', 'dsCalcMcExpr '), ('A * Z', 'There is no distribution “Z”.', 'dsCalcMcExpr '), ('A * B', '', '')):
+        await p.set('#dsCalcMcExpr', expr)
+        await p.do('mcAdd')
+        p.check(f'{expr or "no expression"}: what is wrong with it, and with its numbers', await p.ev(said), [f'{why} The number of draws must be a whole number from 2 to 1,000,000. The seed must be a whole number.'.strip(), f'{where_}dsCalcMcN dsCalcMcSeed'])
+    p.check('  and nothing is added', await p.letters(), there)
+    await p.set('#dsCalcMcSeed', '5')
+    p.check('  typed in again, it says nothing', await p.ev(said), ['', ''])
+    # a count is one, whatever stands between its thousands
+    await p.set('#dsCalcMcN', '3,000')
+    await p.do('mcAdd')
+    p.check('3,000 draws are three thousand', [await p.letters(), (await p.desc())[:9]], [there + 'J', 'n = 3,000'])
+    await p.set('[data-path="mc.n"]', '4 000')
+    p.check('  and 4 000 four', (await p.desc())[:9], 'n = 4,000')
+    await p.set('[data-path="mc.expr"]', 'log(A - 5)')
+    p.check('  of which those with no logarithm are left out', bool(re.match(r'[12],\d{3} of the 4,000 draws gave no finite number and are left out\.$', await p.text('#dsEditorNote') or '')))
+    await p.set('[data-path="mc.expr"]', 'A *')
+    p.check('  an expression that ends too early is red', [await p.error(), await p.ev("document.querySelector('[data-path=\"mc.expr\"]').getAttribute('aria-invalid')")], ['The expression ends too early.', 'true'])
+    await p.tab('sample')
+    await p.set('#dsSampleN', '2.500')
+    await p.do('sampleDraw')
+    p.check('2.500 draws of each are two and a half thousand', '2,500' in (await p.text('#dsSampleState') or ''))
+    await p.set('#dsSampleN', '1,000')
+    await p.ev("document.getElementById('dsSampleN').focus()")
+    await p.key('ArrowDown')
+    p.check('  and one less than 1,000 is 999', await p.value('#dsSampleN'), '999')
+    await p.ev("[...document.querySelectorAll('#dsList .ds-item-main')][0].click()")
+    await p.set('#dsFamily', 'binomial')
+    await p.set('#dsEditor .ds-fields input', '1,000')
+    p.check('a binomial of 1,000 trials has a thousand', await p.of('D.params.n'), 1000)
 
 
 # ---- the set as code -------------------------------------------------------------------------------
@@ -618,6 +805,7 @@ async def sure(p):
     await p.tick(drawn)
     await p.tick('input[name=dsFitPlot][value=cdf]')
     p.check('a band about the fit in the cumulative plot', await p.ev(band), 1)
+    p.check('  the names of the fits still in a row over it', await p.ev("(() => { const names = [...document.querySelectorAll('#dsFitPlot .legend .traces')].map((e) => Math.round(e.getBoundingClientRect().top)); return [names.length > 2, new Set(names).size]; })()"), [True, 1])
     await p.tick(drawn, False)
     p.check('  not when that fit is not drawn', await p.ev(band), 0)
     await p.tick(drawn)
@@ -625,17 +813,23 @@ async def sure(p):
     p.check('another fit has no result yet', await p.ev(out), False)
     await p.set('#dsBootWhich', 'gamma|mle')
     p.check('  and the first still has its own', await p.ev(out))
+    await p.set('#dsBootSeed', '5')
+    p.check('  the report has the seed they were drawn by, not one typed since', '(Gamma, seed 4)' in await p.js('return ui.app.fitPanel.report().sure.words;'))
+    await p.set('#dsBootSeed', '4')
     await p.set('#dsFitText', '\n'.join(map(str, values[:50])))
     p.check('  not beside other data', [await p.value('#dsBootWhich'), await p.ev(out)], ['gamma|mle', False])
     await p.set('#dsFitText', '\n'.join(map(str, values)))
     p.check('  and again with its own', await p.ev(out))
-    # run with the plot already there, the band is in it at once
+    # one that is not among those drawn, nor in the table: it comes into both, with its band
     await p.set('#dsBootWhich', 'normal|mle')
-    await p.tick('#dsFitTable input[data-key="normal|mle"]')
     of = "(() => { const t = document.getElementById('dsFitPlot').data; return t.filter((b) => b.name === '95 % band').map((b) => t.find((c) => c !== b && c.line.color === b.line.color).name); })()"
-    p.check('(the band is the first one\'s)', await p.ev(of), ['Gamma (MLE)'])
+    there = "!!document.querySelector('#dsFitTable input[data-key=\"normal|mle\"]')"
+    p.check('(the band is the first one\'s, and the other is not in the table)', [await p.ev(of), await p.ev(there)], [['Gamma (MLE)'], False])
     await p.press('#dsBootRun')
-    p.check('as soon as samples of another are drawn, the band is about that one', await p.ev(of), ['Normal (MLE)'])
+    p.check('as soon as samples of another are drawn, it is drawn too, and the band is about that one', [await p.ev(of), await p.ev(there)], [['Normal (MLE)'], True])
+    for key in await p.ev("[...document.querySelectorAll('#dsFitTable tbody input:checked')].map((e) => e.dataset.key)"):
+        await p.tick(f'#dsFitTable input[data-key="{key}"]', False)
+    p.check('none need be drawn: the data are there alone', await p.ev("document.getElementById('dsFitPlot').data.map((t) => t.name)"), ['data'])
 
     # a long run beside other work: stopped, or ended by other data, and nothing waits for it. A family fitted by a search
     # takes long enough to be watched
@@ -680,8 +874,13 @@ async def percentiles(p):
     p.check('the Fit tab has a side for percentiles', [await p.ev(shown), await p.text('#dsPointsRead')], [[False, True, False], 'No percentiles yet.'])
     await p.press('[data-on-click="ds:pointsExample"]')
     p.check('the example is read and fitted', [await p.ev(shown), await p.text('#dsPointsRead'), await p.value('#dsPointsText')], [[False, True, True], '3 percentiles read.', '5 2\n50 10\n95 40'])
+    few = (await p.table('#dsPointsTable'))[1:]
+    all_of = await p.text('#dsPointsMore')
+    p.check('  the table begins with the ten nearest, and says how many there are', [[r[1] for r in few], bool(re.fullmatch(r'Show all \d\d families( and the \d+ that could not be fitted)?', all_of))], [[str(i) for i in range(1, 11)], True])
+    await p.press('#dsPointsMore button')
     head, *rows = await p.table('#dsPointsTable')
     fitted = [r for r in rows if r[1]]
+    p.check('  asked for, all of them, the same ones first', [rows[:10] == few, all_of.startswith(f'Show all {len(fitted)} families'), await p.text('#dsPointsMore'), await p.ev("document.activeElement.dataset.onClick")], [True, True, 'Only the 10 nearest', 'ds:pointsAllFits'])
     p.check('  a row for each family, the percentiles given at the head', [head[4:8], len(fitted) > 15], [['Off by (% points)', 'P5, given 2', 'P50, given 10', 'P95, given 40'], True])
     off = [float(r[4]) for r in fitted]
     p.check('  nearest first, those that go through them all off by 0', [off == sorted(off), fitted[0][4:8]], [True, ['0', '2', '10', '40']])
@@ -705,9 +904,14 @@ async def percentiles(p):
     p.check('  and says where it came from', await p.text('#dsFitInfo'), 'Fitted to 3 percentiles, 0.96 percentage points off them.')
     await p.press('[data-on-click="ds:pointsAddBest"]')
     p.check('the nearest is the first in the table, goes through them all and says so', [await p.text('#dsList .ds-item.active .ds-item-name'), await p.of('[D.quantile(0.05), D.quantile(0.5), D.isf(0.05)].map((v) => +v.toPrecision(9))'), await p.text('#dsFitInfo')], [f'C{fitted[0][2]} (percentiles)', [2, 10, 40], 'Fitted to 3 percentiles, going through them all.'])
-    await p.press('[data-on-click="ds:pointsCsv"]')
+    far = fitted[-1][2]
+    await p.ev(f"[...document.querySelectorAll('#dsPointsTable tbody tr')].find((r) => r.cells[2].textContent === {json.dumps(far)}).querySelector('input').click()")
+    await p.settled()
+    await p.press('#dsPointsMore button')
+    p.check('the ten nearest again, and one further off that is drawn', [[r[1], r[2]] for r in (await p.table('#dsPointsTable'))[1:]], [r[1:3] for r in fitted if int(r[1]) <= 10 or r[2] == far])
+    await menu(p, 'dsFitExport', 'fitCsv')
     csv = (await p.saved('percentile-fits.csv') or '').lstrip('\ufeff')
-    p.check('the table as CSV', [csv.startswith('"Rank","Family","Parameters"'), csv.count('"Lognormal"')], [True, 1])
+    p.check('the table as CSV, with every family', [csv.startswith('"Rank","Family","Parameters"'), csv.count('"Lognormal"'), len(csv.strip().splitlines()) - 1], [True, 1, len(rows)])
 
     # what is wrong with them, and the decimal comma
     for typed, words in (('5 2', 'at least two percentiles'), ('5 2\n50 1', 'The values must rise with the per cent'), ('5 2\n5 3', 'The 5 % value is given twice.'), ('0 2\n50 3', 'Every percentile must lie between 0 and 100.')):
@@ -723,7 +927,7 @@ async def percentiles(p):
     p.check('Clear empties it, with the keyboard in it', [await p.ev(shown), await p.text('#dsPointsRead'), await p.ev('document.activeElement.id')], [[False, True, False], 'No percentiles yet.', 'dsPointsText'])
     await p.tab('sample')
     await p.do('sampleToFit')
-    p.check('a sample sent to the Fit tab: its side for values', [await p.ev(shown), await p.text('#dsFitParse')], [[True, False, False], '1,000 values read.'])
+    p.check('a sample sent to the Fit tab: its side for values, and what they are', [await p.ev(shown), bool(re.match(r'1,000 draws of A.* \(.*, seed 1\): 1,000 values read\.$', await p.text('#dsFitParse')))], [[True, False, False], True])
     await p.press('[aria-label="What the families are fitted to"] label:nth-child(2)')
     await p.press('[aria-label="What the families are fitted to"] label:nth-child(1)')
     p.check('and back to values', await p.ev(shown), [True, False, False])
@@ -756,10 +960,18 @@ async def mixture(p):
     await p.set(weight('C'), '')
     await p.set(weight('B'), '1')
 
-    # it follows its parts
+    # it follows its parts, and what is not made of them stays as it is
     await p.press('#dsList .ds-item:nth-child(2) .ds-item-main')
+    await p.js("window.__was = new Map(ui.items().map((it) => [it.letter, it.D]));")
+    same = "return ui.items().filter((it) => it.D === window.__was.get(it.letter)).map((it) => it.letter).join('');"
+    await p.set('#dsNote', 'measured')
+    await p.set('#dsPmax', '99')
+    p.check('a note and another axis: every distribution is the one it was', await p.js(same), 'ABCD')
     await p.set('[data-path="values.mu-sigma.mu"]', '9')
     p.check('a part changed changes it', await p.stat('mean', 'D'), 4.5)
+    p.check('  and nothing else is made again', await p.js(same), 'AC')
+    p.check('  the curves are of the new one', await p.js("const [b] = ui.items().filter((it) => it.letter === 'B'); const t = document.getElementById('dsPlotTop').data.find((x) => x.name.startsWith('B:') && x.x.length > 50); return [Math.max(...t.y) === t.y[t.x.reduce((k, x, i) => (Math.abs(x - 9) < Math.abs(t.x[k] - 9) ? i : k), 0)], t.y.every((y, i) => y === b.D.pdf(t.x[i]))];"), [True, True])
+    await p.set('#dsPmax', '99.9')
     await p.press('#dsList .ds-item:nth-child(2) .ds-remove')
     await p.press('#dsList .ds-item:last-child .ds-item-main')
     p.check('a part removed is named', [await p.error(), await p.text(f'#dsMix label:has({weight("B")}) .ds-mix-name')], ['There is no distribution B any more: empty its weight, or bring it back with Undo.', ' B: removed'])
@@ -967,13 +1179,14 @@ async def keys(p):
     await p.press('#dsPmin')
     await p.key('ArrowUp')
     p.check('  in the chart\'s own fields too', await p.value('#dsPmin'), '0.2')
-    await p.press('#dsName')
+    await p.press('#dsCalled')
     await p.type('5')
     await p.key('ArrowUp')
-    p.check('  and not in a name', await p.value('#dsName'), '5')
+    p.check('  and not in a name', await p.value('#dsCalled'), '5')
 
     await p.press('#tab-fit')
     await p.do('fitExample')
+    await p.do('fitMeasures')
     await p.ev("document.querySelector('#dsFitTable th[data-criterion=bic]').focus()")
     await p.key('Enter')
     sorted_by = "[document.querySelector('#dsFitTable th[aria-sort]').textContent, document.querySelector('#dsFitTable th[aria-sort]').getAttribute('aria-sort'), document.activeElement.dataset.criterion, document.getElementById('dsFitCriterion').value]"
@@ -1015,10 +1228,14 @@ async def phone(p):
     p.check('  that follows what is typed', await p.ev("document.querySelector('#dsPreview svg').innerHTML") != shape)
     p.check('  no sideways scroll', await p.ev(sideways), 0)
     # each kind's editor, and what lies in the boxes that are shut
+    named = set()
     for i, kind in enumerate(('a family', 'a shift', 'bounds', 'counts', 'data', 'a table', 'a mixture', 'a Monte Carlo'), 1):
         await p.press(f'#dsList .ds-item:nth-child({i}) .ds-item-main')
         await p.ev("for (const d of document.querySelectorAll('#dsEditor details')) d.open = true")
         p.check(f'  nor in the editor of {kind}', await p.ev(sideways), 0)
+        # an iPhone offers to fill in a person where the word name is by a field, whatever autocomplete says
+        named |= set(await p.ev("[...document.querySelectorAll('.ds input:not([type=checkbox], [type=radio], [type=file])')].filter((e) => /name/i.test(e.id) || /\\bname\\b/i.test([e.placeholder, e.getAttribute('aria-label'), e.parentElement.textContent].join(' '))).map((e) => e.id || e.dataset.path)"))
+    p.check('no field is taken for a person\'s name', named, set())
     await p.press('[popovertarget="dsFileMenu"]')
     m = await p.ev(box.format('#dsFileMenu'))
     p.check('a menu keeps inside the window', m[0] >= 0 and m[1] >= 0 and m[2] <= 390 and m[3] <= 664)
@@ -1026,21 +1243,25 @@ async def phone(p):
     p.check('a window takes the whole screen', await p.ev(box.format('#dsCode')), [0, 0, 390, 664])
     await p.press('#dsCode [data-on-click="ds:dialogClose"]')
     await p.press('#dsEditor [data-on-click="ds:pick"]')
-    p.check('  the families too, and the keyboard does not cover them', [await p.ev(box.format('#dsPicker')), await p.ev("document.activeElement.id === 'dsPickSearch'")], [[0, 0, 390, 664], False])
+    p.check('  the families too', await p.ev(box.format('#dsPicker')), [0, 0, 390, 664])
+    phone_like = await p.ev("matchMedia('(hover: none) and (pointer: coarse)').matches")     # Safari's engine on a Mac always has a mouse
+    if phone_like:
+        p.check('  and the keyboard does not cover them', await p.ev("document.activeElement.id === 'dsPickSearch'"), False)
     p.check('  with two cards or more beside each other', await p.ev("(() => { const [a, b] = document.querySelectorAll('#dsPickGrid .ds-pick'); return a.offsetTop === b.offsetTop; })()"))
     await p.press('#dsPicker [data-on-click="ds:dialogClose"]')
     await p.press('#dsList .ds-item:nth-child(5) .ds-item-main')
     await p.press('#dsToFit')
-    p.check('data handed from there to the Fit tab open it', [await p.ev("document.querySelector('.ds-tabs .active').dataset.tab"), await p.text('#dsFitParse'), await p.ev("document.getElementById('dsFitText').getClientRects().length > 0")], ['fit', '10 values read.', True])
+    p.check('data handed from there to the Fit tab open it', [await p.ev("document.querySelector('.ds-tabs .active').dataset.tab"), await p.text('#dsFitParse'), await p.ev("document.getElementById('dsFitText').getClientRects().length > 0")], ['fit', 'ten values: 10 values read.', True])
     await p.press('#tab-dists')
     # the line that says what was done
-    foot = "(() => { const e = document.querySelector('.ds-side-foot'), r = e.getBoundingClientRect(); return e.getClientRects().length ? [Math.round(r.bottom) <= innerHeight, r.height > 10] : null; })()"
+    foot = "(() => { const e = document.querySelector('.ds-toast'), r = e.getBoundingClientRect(), s = getComputedStyle(e); return s.boxShadow === 'none' ? null : [Math.round(r.bottom) <= innerHeight && r.top > innerHeight - 90, r.left >= 0 && r.right <= innerWidth]; })()"
     await p.press('#dsList .ds-item:nth-child(4) .ds-remove')
     p.check('what was done is said at the foot of the screen', [await p.ev(foot), (await p.ev(STATUS)).startswith('D: Poisson removed.')], [[True, True], True])
     await p.press('#dsStatus [data-on-click="ds:undo"]')
     p.check('  and taken back from there', await p.letters(), 'ABCDEFGH')
-    await p.ev("document.getElementById('dsStatus').textContent = ''")
-    p.check('  the line is gone when it says nothing', await p.ev(foot), None)
+    p.check('  where another one says so', (await p.ev(STATUS)).startswith('Undone:'))
+    await p.press('.ds-toast > .ds-remove')
+    p.check('  the message is gone when it is closed', [await p.ev(foot), await p.ev(STATUS)], [None, ''])
     # every other tab, with what can be opened open
     await p.press('#tab-chart')
     p.check('back to the chart', await p.ev("[document.querySelector('.ds-side-scroll').getClientRects().length, document.getElementById('pane-chart').hidden, document.getElementById('dsPreview').getClientRects().length]"), [0, False, 0])
@@ -1050,12 +1271,31 @@ async def phone(p):
     p.check('  its two ends beside each other', await p.ev("document.getElementById('dsSa').offsetTop === document.getElementById('dsSb').offsetTop"))
     await p.press('#dsPlotTop', 0.5, 0.85)
     p.check('  and a press on the chart shuts it', await p.ev(OPEN.format('dsMarks')), False)
+    # the tables as a screen reader has them: their names, and the rows that do not say what they are of
+    tables = []
+
+    async def look_at_tables():
+        tables.extend(await p.ev("[...document.querySelectorAll('.ds-pane:not([hidden]) table')].filter((t) => t.getClientRects().length && t.rows.length).map((t) => [t.getAttribute('aria-label') || `${t.id} has no name`, [...t.tBodies].flatMap((b) => [...b.rows]).filter((r) => !r.classList.contains('group') && r.querySelectorAll('th[scope=row]').length !== 1).map((r) => r.textContent.slice(0, 40))])"))
+
     for name in ('chart', 'stats', 'calc'):
         await p.tab(name)
+        await look_at_tables()
         p.check(f'nothing sideways in the tab {name}', await p.ev(sideways), 0)
+    await p.tab('stats')
+    await p.ev("document.querySelector('[popovertarget=dsStatsExport]').focus()")
+    for _ in range(4):
+        await p.key('Tab')
+        if await p.ev("document.activeElement.matches('.ds-table-wrap')"):
+            break
+    for _ in range(8):      # (Safari's engine glides, and a first touch of the key is over before it has begun to)
+        await p.key('ArrowRight')
+        if await p.until("document.activeElement.scrollLeft > 0", 1):
+            break
+    p.check('a table wider than the window is a stop of the Tab key, and the arrows move it', await p.ev("[document.activeElement.className, document.activeElement.getAttribute('aria-label'), document.activeElement.scrollLeft > 0]"), ['ds-table-wrap', 'Statistics', True])
     await p.tab('sample')
     await p.ev("document.getElementById('dsCorrBox').open = true")
     await p.do('corrAdd')
+    await look_at_tables()
     p.check('the Sample tab with a pair: nothing sideways', await p.ev(sideways), 0)
     await p.tab('fit')
     await p.do('fitExample')
@@ -1063,11 +1303,17 @@ async def phone(p):
     await p.set('#dsBootWhich', 'lognormal|mle')
     await p.do('bootRun')
     p.check('the Fit tab with its results and a run: nothing sideways', [await p.ev(sideways), await p.ev("document.getElementById('dsBootOut').getClientRects().length > 0")], [0, True])
+    await look_at_tables()
     await p.tick('input[name=dsFitFrom][value=percentiles]')
     await p.do('pointsExample')
     p.check('  nor with percentiles', [await p.ev(sideways), await p.ev("document.getElementById('dsPointsResults').getClientRects().length > 0")], [0, True])
+    await look_at_tables()
     await p.tab('help')
     p.check('nor in the Help', await p.ev(sideways), 0)
+    await look_at_tables()
+    p.check('every table has a name', [name for name, _ in tables], ['The shown distributions in numbers', 'Statistics', 'Probabilities', 'Percentiles and intervals', 'Tails and expectations', 'Two distributions', 'The draws beside the exact values', 'The first draws',
+                                                                     'The fits', 'The tests, by the samples drawn', 'The parameters and how sure they are', 'The families, nearest first', 'The keys', 'References'])
+    p.check('  and each of its rows says what it is of', [(name, rows) for name, rows in tables if rows], [])
     p.check('  where the list of its sections stands over the text, and goes with it', await p.ev("(() => { const nav = document.querySelector('.ds-help-nav'); return [nav.getBoundingClientRect().bottom <= document.getElementById('dsHelpText').getBoundingClientRect().top + 1, getComputedStyle(nav).position]; })()"), [True, 'static'])
     await p.press('#dsHelpToc a[href="#help-boot"]')
     p.check('  and a section pressed is gone to, under the tabs, and marked', [await p.ev("(() => { const t = document.getElementById('help-boot').getBoundingClientRect().top - document.querySelector('.ds-tabbar').getBoundingClientRect().bottom; return t >= -2 && t < 60; })()"), await p.ev("(document.querySelector('#dsHelpToc [aria-current]') || {}).textContent")], [True, 'How sure a fit is'])
@@ -1091,10 +1337,39 @@ async def phone(p):
     p.check('  the fits too', await p.ev(wide), [['dsFitPlot', 0]])
     await p.size(390, 664, mobile=True)
     await p.press('#tab-chart')
+    # a phone's own keyboard
+    if phone_like:
+        await p.press('#tab-dists')
+        foot = "[document.querySelector('body > footer').getClientRects().length > 0, innerHeight - Math.round(document.querySelector('.content').getBoundingClientRect().bottom) > 20]"
+        there = await p.ev(foot)
+        await p.press('#dsCalled')
+        p.check('while something is typed the site\'s footer is not in the way', [there, await p.ev(foot)], [[True, True], [False, False]])
+        await p.press('#dsList .ds-item .ds-item-main')
+        await p.press('#dsEditor [data-path="values.mu-sigma.mu"]')
+        await p.press('#dsEditor [data-path="values.mu-sigma.sigma"]')
+        p.check('  nor on the way from one field to another', await p.ev(f"[document.activeElement.dataset.path, ...{foot}]"), ['values.mu-sigma.sigma', False, False])
+        await p.ev('document.activeElement.blur()')
+        p.check('  and is back when no field has the keyboard', await p.until(f"{foot}.join() === 'true,true'", 10))
+    else:
+        p.lines.append('    not looked at: what a phone\'s keyboard does (this browser says it has a mouse)')
     # turned to a wide window with the column open
     await p.press('#tab-dists')
     await p.size(1440, 900)
+    await p.tab('chart')
+    p.check('a table that has room is no stop of the Tab key', await p.ev("[document.getElementById('dsBelowTable').rows.length > 2, document.querySelectorAll('#dsStrip [tabindex]').length]"), [True, 0])
     p.check('in a wide window both are there again', await p.ev("[document.querySelector('.ds-side-scroll').getClientRects().length > 0, document.querySelectorAll('.ds-pane:not([hidden])').length, document.getElementById('dsPreview').getClientRects().length, !!document.getElementById('tab-dists').offsetParent]"), [True, 1, 0, False])
+
+    # an iPhone's keyboard for decimal numbers has neither a minus sign nor an e: the numbers that may need one get the whole keyboard
+    await p.load(state=kept(*ALL_KINDS), source="Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1' });")
+    fields = "[...document.querySelectorAll('.ds input')].filter((e) => {}).map((e) => e.id || e.dataset.path)"
+    p.check('an iPhone\'s keyboard of decimals only comes for numbers that are never below zero',
+            [await p.ev(fields.format("e.inputMode === 'decimal' && !('plain' in e.dataset)")), await p.ev(fields.format("e.inputMode === 'decimal'") + '.length > 3'), await p.ev(fields.format("'signed' in e.dataset && e.inputMode === 'text'") + '.length > 5')], [[], True, True])
+    await p.press('#dsList .ds-item .ds-item-main')
+    mu = '#dsEditor [data-path="values.mu-sigma.mu"]'
+    await p.press(mu)
+    await p.set(mu, '-1.5e-3')
+    await p.key('ArrowUp')
+    p.check('  and the arrow keys step them there too', await p.value(mu), '-1.4e-3')
 
 
 # ---- the Help ------------------------------------------------------------------------------------------------------
@@ -1104,8 +1379,8 @@ async def helps(p):
     toc = "[...document.querySelectorAll('#dsHelpToc a')]"
     here = "(document.querySelector('#dsHelpToc [aria-current]') || {}).textContent"
     at_top = "Math.abs(document.getElementById('{}').getBoundingClientRect().top - document.getElementById('pane-help').getBoundingClientRect().top) < 40"
-    p.check('every section is listed beside the text', await p.ev(f"JSON.stringify({toc}.map((a) => a.getAttribute('href').slice(1))) === JSON.stringify([...document.querySelectorAll('#dsHelpText h3[id], #dsHelpText h4[id^=help-]')].map((h) => h.id)) && {toc}.length"), 24)
-    p.check('  the first marked', await p.ev(here), 'The distributions')
+    p.check('every section is listed beside the text', await p.ev(f"JSON.stringify({toc}.map((a) => a.getAttribute('href').slice(1))) === JSON.stringify([...document.querySelectorAll('#dsHelpText h3[id], #dsHelpText h4[id^=help-]')].map((h) => h.id)) && {toc}.length"), 31)
+    p.check('  the first marked', await p.ev(here), 'Where to begin')
     p.check('every link in the Help has its place', await p.ev("[...document.querySelectorAll('#pane-help a[href^=\"#\"]')].map((a) => a.getAttribute('href').slice(1)).filter((id) => id && !document.getElementById(id))"), [])
     await p.press('#dsHelpToc a[href="#help-corr"]')
     p.check('one pressed: there, marked, and in the address', [await p.ev(at_top.format('help-corr')), await p.ev(here), await p.ev('location.hash')], [True, 'Rank correlations', '#help-corr'])
@@ -1157,11 +1432,12 @@ async def helps(p):
     p.check('left, the address is the page\'s again', await p.ev('location.hash'), '')
     await p.press('[data-info-key="tab:chart"] .info-btn')
     await p.press('.info-panel a, .info-panel .info-panel-more, .info-panel-body button')
-    p.check('an (i)\'s Read more opens the Help at its section', [await p.ev("document.querySelector('.ds-tabs .active').dataset.tab"), await p.until(at_top.format('help-chart'), 10)], ['help', True])
+    p.check('an (i)\'s Read more opens the Help at its section, with its address', [await p.ev("document.querySelector('.ds-tabs .active').dataset.tab"), await p.until(at_top.format('help-chart'), 10), await p.ev('location.hash')], ['help', True, '#help-chart'])
     # Chrome holds the text still while the formulas above it grow, and Safari does not
     loose = "addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('style'), { textContent: '* { overflow-anchor: none !important; }' })));"
-    # a stand-in for MathJax, which takes its time and draws when it is told to: a line on top of every family
-    slow = "window.MathJax = { typesetPromise: ([box]) => new Promise((done) => { window.__draw = () => { for (const c of box.querySelectorAll('.ds-fam')) c.prepend(Object.assign(document.createElement('p'), { textContent: 'Drawn.' })); done(); }; }) };"
+    # a stand-in for MathJax, which takes its time and draws when it is told to, and for its typefaces, which come when they are told to: each a line on top of every family
+    slow = ("window.MathJax = { typesetPromise: ([box]) => new Promise((done) => { const line = (t) => { for (const c of box.querySelectorAll('.ds-fam')) c.prepend(Object.assign(document.createElement('p'), { textContent: t })); };"
+            " window.__draw = () => { line('Drawn.'); Object.defineProperty(document.fonts, 'ready', { get: () => new Promise((got) => { window.__set = () => { line('Set.'); got(); }; }) }); done(); }; }) };")
     for left in (False, True):
         await p.load(source=loose + slow)
         await p.press('#tab-help')
@@ -1170,13 +1446,45 @@ async def helps(p):
         if left:
             await p.ev("(() => { const b = document.getElementById('pane-help'); b.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 900 })); b.scrollTop += 900; })()")
         await p.ev('window.__draw()')
+        await p.until('!!window.__set')
         await p.settled()
-        p.check('  but a reader who has gone on is left alone' if left else 'a family pressed before the formulas are drawn: there, and still there when they are', [there, await p.ev(at_top.format('fam-gamma'))], [True, not left])
+        drawn = await p.ev(at_top.format('fam-gamma'))
+        await p.ev('window.__set()')
+        await p.settled()
+        p.check('  but a reader who has gone on is left alone' if left else 'a family pressed before the formulas are drawn: there, still there when they are, and when their typefaces have come', [there, drawn, await p.ev(at_top.format('fam-gamma'))], [True, not left, not left])
+    # and by an (i), just after another place had been gone to: the formulas not drawn yet, that one must not come back
+    await p.load(source=loose + slow)
+    await p.press('#tab-help')
+    await p.press('#dsHelpToc a[href="#help-mixture"]')
+    await p.press('#tab-chart')
+    await p.press('[data-info-key="tab:chart"] .info-btn')
+    await p.press('.info-panel-more')
+    there = [await p.ev(at_top.format('help-chart'))]
+    await p.ev('window.__draw()')
+    await p.until('!!window.__set')
+    await p.ev('window.__set()')
+    await p.settled()
+    p.check('Read more straight after another section: there, and still there when the formulas are drawn', there + [await p.ev(at_top.format('help-chart'))], [True, True])
     await p.load(frag='#fam-gamma', source=loose)
     p.check('a family has an address of its own', [await p.ev("document.querySelector('.ds-tabs .active').dataset.tab"), await p.until(at_top.format('fam-gamma'))], ['help', True])
     p.check('  still there once the formulas are drawn', await p.until("document.querySelectorAll('#fam-gamma mjx-container').length > 0") and await p.until(at_top.format('fam-gamma'), 10))
+    # what a formula is drawn in is as high as its words were, when its typefaces are there already: its place is of the same size, and it is wider
+    got = await p.ev("""(async () => {
+      const two = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const b = [...document.querySelectorAll('#dsHelpFamilies dd')].find((x) => x.scrollWidth <= x.clientWidth && x.tabIndex < 0);
+      const size = () => [b.clientWidth, b.clientHeight].join();
+      const was = size();
+      const wide = Object.assign(document.createElement('span'), { style: 'display: inline-block; width: 1900px; height: 1px; margin-right: -1900px' });
+      b.append(wide);
+      await two();
+      const got = [size() === was, b.scrollWidth > 1000, b.tabIndex, parseFloat(getComputedStyle(b).paddingBottom) >= 5];
+      wide.remove();
+      await two();
+      return [...got, b.tabIndex];
+    })()""")
+    p.check('a formula that becomes wider than its place is a stop of the Tab key, with room under it for its bar, also when the place stays as it was; and no longer when it has room', got, [True, True, 0, True, -1])
 
 
 if __name__ == '__main__':
-    main([('undo', undo), ('files', files), ('chart', chart), ('data', data), ('code', code), ('sure', sure), ('percentiles', percentiles),
+    main([('undo', undo), ('files', files), ('chart', chart), ('data', data), ('wrong', wrong), ('code', code), ('sure', sure), ('percentiles', percentiles),
           ('mixture', mixture), ('together', together), ('shapes', shapes), ('keys', keys), ('phone', phone), ('help', helps)])

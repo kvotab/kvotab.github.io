@@ -309,6 +309,7 @@ class Page:
     def __init__(self, name, engine, number, context):
         self.name, self.engine, self.number, self.context = name, engine, number, context
         self.url, self.scripts, self.nodes, self.tell = 'about:blank', {}, [], deaf
+        self.names = itertools.count(1)
         self.asks = False    # (a test chooses the files when the page opens a box for some)
 
     async def ask(self, what, *words):
@@ -408,10 +409,14 @@ class Page:
             await self.ask('RELOAD')
             return {}
         if method == 'Page.addScriptToEvaluateOnNewDocument':
-            name = str(len(self.scripts) + 1)
+            name = str(next(self.names))
             self.scripts[name] = p['source']
             await self.before()
             return {'identifier': name}
+        if method == 'Page.removeScriptToEvaluateOnNewDocument':
+            self.scripts.pop(p['identifier'], None)
+            await self.before()
+            return {}
         if method == 'Page.captureScreenshot':
             clip = p.get('clip')
             with tempfile.TemporaryDirectory() as folder:

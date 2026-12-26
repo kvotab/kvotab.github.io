@@ -17,15 +17,28 @@
       for fitted distributions and against formulas.
    8. The distributions as Kompartment writes them (code.js), read by its own
       reader (test-code.py runs the Python).
-   9. The small rules: a number stepped, a decimal comma told, a probability
-      between two values, the marks, the search of the Help, the colours of
-      a picture.
+   9. The small rules: a number stepped, a decimal comma told, a count, a
+      list of percentiles, a file named, what is worked out only once
+      (once.js), a probability between two values, the marks, the search of
+      the Help, the colours of a picture.
    10. Expectations (expect.js) and what the Calculate tab makes of them
       (calcmath.js), for data, tables and mixtures, whose quantile functions
       jump, against exact values.
+   11. What the browser keeps (store.js): written, read back, moved aside
+      when it cannot be read, and shared by two windows.
+   12. The stamps (stamp.mjs): every module in the page's list as it is now,
+      and none that nothing uses.
+   13. Values known only as limits (limits.js and fit.js) against SciPy
+      (limits-ref.json): the fits, their standard errors, the curve of the
+      data themselves, and what the charts draw of it.
+   14. Data as other programs write them (datafile.js): numbers, columns,
+      texts and Excel workbooks, and what is refused.
+   15. A distribution in words (words.js).
+   16. The worked examples (examples.js): each a whole set, and every number
+      in its words what the page makes of it.
 
-   parts-ref.json is gen-parts-ref.py's. Exit status 0 when every check
-   passes.
+   parts-ref.json is gen-parts-ref.py's, limits-ref.json gen-limits-ref.py's.
+   Exit status 0 when every check passes.
    ========================================================================== */
 
 import fs from 'node:fs';
@@ -42,6 +55,8 @@ const ref = JSON.parse(fs.readFileSync(path.join(HERE, 'parts-ref.json'), 'utf8'
 
 let checks = 0;
 let failed = 0;
+/* how long the processor has worked since process.cpuUsage() gave `since`, in ms: on a busy computer the clock goes on without it */
+const worked = (since) => { const t = process.cpuUsage(since); return (t.user + t.system) / 1000; };
 function check(label, ok, detail = '') {
   checks++;
   if (!ok) { failed++; console.log(`FAIL  ${label}${detail !== '' ? `: ${detail}` : ''}`); } else if (VERBOSE) console.log(`ok    ${label}`);
@@ -69,7 +84,7 @@ const copy = (v) => JSON.parse(JSON.stringify(v));
 /* ---- 1. the state ------------------------------------------------------------------------ */
 
 const S = await imp('state.js');
-const { FAMILIES } = await imp('families.js');
+const { FAMILIES, parameterisationsOf } = await imp('families.js');
 if (on(1)) {
   const st = S.initialState();
   same('a new state has no distribution', st.dists, []);
@@ -82,6 +97,7 @@ if (on(1)) {
   check('a number changed is work', !S.isExample(changed));
   check('a distribution removed is work', !S.isExample({ ...st, dists: st.dists.slice(1) }));
   check('data to fit are work', !S.isExample({ ...st, fit: { ...st.fit, text: '1 2 3' } }));
+  check('a title, or a note on the set or on one of them, is work', [{ about: { title: 'x', text: '' } }, { about: { title: '', text: 'x' } }, { dists: st.dists.map((d, i) => (i ? d : { ...d, note: 'x' })) }].every((own) => !S.isExample({ ...st, ...own })));
   check('percentiles to fit are work', !S.isExample({ ...st, fit: { ...st.fit, points: '5 1' } }));
   check('which one is hidden is work', !S.isExample({ ...st, dists: st.dists.map((d, i) => ({ ...d, visible: i > 0 })) }));
 
@@ -96,7 +112,7 @@ if (on(1)) {
   /* a set with one of every kind, there and back */
   const full = S.initialState();
   const add = (kind, family, more) => { const d = Object.assign(S.blankDist(full.dists, kind, family), more); full.dists.push(d); return d; };
-  add('family', 'weibull', { name: 'Life — “x”\n', fitInfo: { method: 'mle', n: 40, logL: -12.5, aic: 29, rms: null, se: { k: 0.1 }, params: { k: 2, lambda: 3 } }, data: [1, 2.5, 3e-7], dataLabel: 'file.csv' });
+  add('family', 'weibull', { name: 'Life — “x”\n', note: 'From the bench.\nTwo lines.', fitInfo: { method: 'mle', n: 40, limits: 3, logL: -12.5, aic: 29, rms: null, se: { k: 0.1 }, params: { k: 2, lambda: 3 } }, data: [1, 2.5, 3e-7], limits: [{ sign: '<', at: 0.5, n: 2 }, { sign: '≥', at: 9, n: 1 }], dataLabel: 'file.csv' });
   add('family', 'normal', { param: 'known', known: [{ prop: 'mean', p: '', value: '3' }, { prop: 'q', p: '95', value: '7,5' }], _lastParams: { mu: 3, sigma: 2 }, trunc: { lo: '5', hi: '', by: 'percentile' } });
   add('empirical', 'normal', { data: [3, 1, 2, 2, 5.5], dataLabel: 'typed' }).emp.comma = true;
   add('table', 'normal', { visible: false }).table = { mode: 'pmf', text: '1 0,5\n2 0,5', comma: true };
@@ -105,10 +121,12 @@ if (on(1)) {
   full.active = full.dists[2].id;
   full.tab = 'calc';
   full.sideWidth = 512;
-  Object.assign(full.chart, { top: 'hazard', bottom: 'none', logx: true, pmin: '1', markPct: true, markP: '10 90', shade: true, sa: '1', xname: 'Flow, m³/s', bins: { rule: 'count', value: '12' } });
+  full.about = { title: 'Flows, station 7', text: 'Read off by hand.\n“Two” of them twice.' };
+  Object.assign(full.chart, { top: 'hazard', bottom: 'none', logx: true, logyBelow: true, pmin: '1', markPct: true, markP: '10 90', shade: true, sa: '1', xname: 'Flow, m³/s', bins: { rule: 'count', value: '12' } });
   full.fit.text = '1, 2, 3\n4';
   full.fit.families = { continuous: ['normal'], discrete: null };
   full.fit.points = '5 1\n95 9';
+  Object.assign(full.fit, { fileLabel: 'flows.xlsx, sheet “1”', column: 3, limits: 'half', allFits: true, measures: true });
   full.sample.corr = [{ a: 'A', b: 'C', r: '0.7' }];
   full.sample.skip = [full.dists[3].id];
   const text = S.setText(full);
@@ -128,12 +146,13 @@ if (on(1)) {
   check('a link holds no data of the Fit tab', linked.fit.text === '' && linked.fit.points === '');
   same('the letters, kinds and names', linked.dists.map((d) => [d.slot, d.kind, d.name, d.visible]), full.dists.map((d) => [d.slot, d.kind, d.name, d.visible]));
   same('the chart', linked.chart, full.chart);
+  same('the title and the notes', [linked.about, linked.dists.map((d) => d.note)], [full.about, full.dists.map((d) => d.note)]);
   same('the sample, with the one left out by its new id', { ...linked.sample, skip: linked.sample.skip.length }, { ...full.sample, skip: 1 });
   check('left out: the same distribution', linked.dists.find((d) => d.id === linked.sample.skip[0]).slot === 3);
   check('selected: the same distribution', linked.dists.find((d) => d.id === linked.active).slot === 2);
   same('the parts of each kind', linked.dists.map((d) => [d.emp, d.table, d.mix, d.mc]), full.dists.map((d) => [d.emp, d.table, d.mix, d.mc]));
   same('a fit is said to be one', linked.dists[0].fitInfo, full.dists[0].fitInfo);
-  same('data, and where they came from', [linked.dists[0].data, linked.dists[0].dataLabel, linked.dists[2].data], [full.dists[0].data, 'file.csv', full.dists[2].data]);
+  same('data, their limits, and where they came from', [linked.dists[0].data, linked.dists[0].limits, linked.dists[0].dataLabel, linked.dists[2].data], [full.dists[0].data, full.dists[0].limits, 'file.csv', full.dists[2].data]);
   same('known values, and where their search starts', [linked.dists[1].known, linked.dists[1]._lastParams, linked.dists[1].trunc], [full.dists[1].known, full.dists[1]._lastParams, full.dists[1].trunc]);
   /* the leaner text of a set of families is short */
   const plain = S.initialState();
@@ -159,7 +178,7 @@ if (on(1)) {
   same('weights only for letters', hurt.dists[2].mix.weights, { A: '1', C: '' });
   same('data are the numbers among them', hurt.dists[2].data, [1, 2]);
   same('a fit by no method the page has is none', hurt.dists[2].fitInfo, null);
-  same('a fit keeps the numbers it has', hurt.dists[3].fitInfo, { method: 'mle', n: null, logL: null, aic: null, rms: null, se: null, params: { mu: 1 } });
+  same('a fit keeps the numbers it has', hurt.dists[3].fitInfo, { method: 'mle', n: null, limits: null, logL: null, aic: null, rms: null, se: null, params: { mu: 1 } });
   same('truncation by value, the other bounds kept', hurt.dists[3].trunc, { lo: '3', hi: '', by: 'value', kept: { by: 'value', lo: '1', hi: '' } });
   same('a setting takes the type of its default', [hurt.chart.top, hurt.chart.bottom, hurt.chart.logx, hurt.chart.pmin, hurt.chart.xname, hurt.chart.extra, hurt.chart.bins], ['pdf', 'cdf', false, '5', '', undefined, { rule: 'fd', value: '' }]);
   same('the tab, the width and the one selected', [hurt.tab, hurt.sideWidth, hurt.active === hurt.dists[0].id], ['chart', null, true]);
@@ -172,6 +191,24 @@ if (on(1)) {
   same('an older set keeps its shading', [older.chart.shade, older.chart.sa, older.chart.sb], [true, '2', '5']);
   const newer = S.readState({ v: 1, dists: [], calc: { a: '2', b: '5', shade: true }, chart: { shade: false, sa: '7' } });
   same('and one written since its own', [newer.chart.shade, newer.chart.sa], [false, '7']);
+  /* the logarithmic y-axis was one setting for both charts */
+  const ylogs = (chart) => { const s = S.readState({ v: 1, dists: [], chart }).chart; return [s.logy, s.logyBelow]; };
+  same('an older set has its logarithmic y-axis in both charts', [ylogs({ logy: true }), ylogs({ logy: false }), ylogs({})], [[true, true], [false, false], [false, false]]);
+  same('  and one written since in each its own', [ylogs({ logy: true, logyBelow: false }), ylogs({ logy: false, logyBelow: true })], [[true, false], [false, true]]);
+
+  /* what is said of a set and of a distribution: so much, and text whatever is stored */
+  const wordy = S.readState({ v: 1, about: { title: 'T'.repeat(500), text: 'x'.repeat(9000), more: 1 }, dists: [{ slot: 0, kind: 'family', family: 'normal', note: 'n'.repeat(9000) }, { slot: 1, kind: 'family', family: 'normal', note: { a: 1 } }] });
+  same('a title and notes no longer than the page takes', [wordy.about.title.length, wordy.about.text.length, Object.keys(wordy.about), wordy.dists.map((d) => d.note.length)], [S.TITLE_MAX, S.NOTE_MAX, ['title', 'text'], [S.NOTE_MAX, 0]]);
+  same('  and none where something else is stored', [S.readState({ v: 1, dists: [], about: 'x' }).about, S.readState({ v: 1, dists: [], about: { title: 7, text: ['x'] } }).about], [{ title: '', text: '' }, { title: '7', text: '' }]);
+
+  /* limits from a file: only what is one, and only with data */
+  const limited = (more) => S.readState({ v: 1, dists: [{ slot: 0, kind: 'family', family: 'normal', data: [1, 2], ...more }] }).dists[0].limits;
+  same('limits read: the equal ones counted, and what is none left out', limited({ limits: [{ sign: '<', at: 1, n: 1 }, { sign: '<', at: 1, n: 2 }, { sign: '=', at: 1, n: 1 }, { sign: '<', at: '1', n: 1 }, { sign: '<', at: 1, n: 0.5 }, { sign: '<', at: 1, n: 1e9 }, null, 3, { sign: '>', at: 5, n: 1 }] }), [{ sign: '<', at: 1, n: 3 }, { sign: '>', at: 5, n: 1 }]);
+  same('  none without data, none that are no list', [limited({ data: [], limits: [{ sign: '<', at: 1, n: 1 }] }), limited({ data: null, limits: [{ sign: '<', at: 1, n: 1 }] }), limited({ limits: 'x' }), limited({ limits: [] })], [null, null, null, null]);
+  const odds = (fit) => { const f = S.readState({ v: 1, dists: [], fit }).fit; return [f.limits, f.column, f.allFits, f.measures]; };
+  same('what is done with limits, and the column, are choices of the page', [odds({ limits: 'zero', column: 1.5, allFits: 'yes', measures: 1 }), odds({ limits: 'none', column: 4, allFits: true, measures: true }), odds({ column: -7 })], [['limits', -1, false, false], ['none', 4, true, true], ['limits', -1, false, false]]);
+  const empirical = { slot: 0, id: 'e', kind: 'empirical', data: [1, 2], limits: [{ sign: '<', at: 1, n: 1 }] };
+  check('a link has the limits of a fit, not of an empirical distribution', !S.linkText(S.readState({ v: 1, dists: [empirical] })).includes('"limits":[') && S.linkText(S.readState({ v: 1, dists: [{ ...empirical, kind: 'family', family: 'normal' }] })).includes('"limits":['));
 }
 
 /* ---- 2. a set in a link ------------------------------------------------------------------ */
@@ -352,6 +389,9 @@ if (on(3)) {
     ['a shift', (d) => { d.shift = '3'; }, 'A, shift changed'],
     ['a truncation', (d) => { d.trunc.lo = '3'; }, 'A, truncation changed'],
     ['weights', (d) => { d.mix.weights.B = '1'; }, 'A, weights changed'],
+    ['a note', (d) => { d.note = 'why'; }, 'A, note changed'],
+    ['data, with their limits and where they came from', (d) => { d.data = [1, 2, 3]; d.limits = [{ sign: '<', at: 1, n: 1 }]; d.dataLabel = 'x'; }, 'A, data changed'],
+    ['  the limits alone', (d) => { d.limits = [{ sign: '<', at: 1, n: 1 }]; }, 'A, data changed'],
     ['two at once', (d) => { d.shift = '3'; d.name = 'y'; }, 'A · y changed'],
   ]) {
     const from = copy(st.dists).map((d, i) => ({ ...d, data: st.dists[i].data }));
@@ -364,7 +404,8 @@ if (on(3)) {
   Object.assign(st.stats, { digits: 8 });
   Object.assign(st.calc, { a: '3' });
   Object.assign(st.sample, { n: '77' });
-  const old = copy({ chart: st.chart, stats: st.stats, fit: st.fit, calc: st.calc, sample: st.sample });
+  st.about = { title: 'The old one', text: 'with a note' };
+  const old = copy({ about: st.about, chart: st.chart, stats: st.stats, fit: st.fit, calc: st.calc, sample: st.sample });
   h.see(st);
   const prev = { ...st };
   const next = { ...S.initialState(), dists: S.exampleDists().slice(0, 1) };
@@ -921,6 +962,63 @@ if (on(9)) {
   same('how long a job took', [0, 40.4, 999.4, 999.6, 2345, 61000].map(F.fmtTook), ['1 ms', '40 ms', '999 ms', '1.0 s', '2.3 s', '61.0 s']);
   same('read as they are said to be', [F.parseNumberList('1,5 2,25', true).values, F.parseNumberList('1,5 2,25', false).values], [[1.5, 2.25], [1, 5, 2, 25]]);
 
+  /* a count has no decimals, whatever stands between its thousands */
+  for (const [text, want] of [
+    ['10000', 10000], ['10,000', 10000], ['10.000', 10000], ['10 000', 10000], ['10’000', 10000], ["1'000'000", 1000000], [' 1,000,000 ', 1000000], ['-10,000', -10000], ['−10,000', -10000], ['999', 999],
+    ['1,5', 1.5], ['1.5', 1.5], ['1,0000', 1], ['1000,000', 1000], ['0.500', 0.5], ['1,000.5', NaN], ['1,000.000', NaN], ['1e4', 10000], ['', NaN], ['abc', NaN], [null, NaN], [1.234, 1.234],
+  ]) check(`the count ${JSON.stringify(text)} is ${want}`, Object.is(F.parseCount(text), want), F.parseCount(text));
+  same('  and as text, without the marks of its thousands', ['10,000', '10.000', '10\u00a0000', '−1,000', '1,5', 'x', null].map(F.countText), ['10000', '10000', '10000', '−1000', '1,5', 'x', '']);
+  /* a list of percentiles: those that are any, and whether everything is */
+  for (const [text, most, values, all] of [
+    ['5, 95', 12, [5, 95], true], ['5 50;95', 12, [5, 50, 95], true], ['2,5; 97,5', 12, [2.5, 97.5], true], ['2,5;50', 12, [2.5, 50], true], ['0.1, 99.9', 12, [0.1, 99.9], true], ['2,5', 12, [2, 5], true],
+    ['5, 95;', 12, [5, 95], true], ['', 12, [], true], [null, 12, [], true],
+    ['5, x, 95', 12, [5, 95], false], ['0, 50, 100', 12, [50], false], ['-5, 50', 12, [50], false], ['150', 12, [], false], ['1, 2, 3', 2, [1, 2], false], ['1, 2, 3', undefined, [1, 2, 3], true],
+  ]) same(`the percentiles ${JSON.stringify(text)}${most === 2 ? ', two at the most' : ''}`, F.parsePercentiles(text, most), { values, all });
+  {
+    const { wrongDraws, wrongSeed, MC_MAX } = await imp('mc.js');
+    same('so many draws will do', [2, 10000, MC_MAX].map(wrongDraws), ['', '', '']);
+    same('  and these will not', [1, 0, -5, 1.5, MC_MAX + 1, NaN].map((n) => wrongDraws(n)), new Array(6).fill('The number of draws must be a whole number from 2 to 1,000,000.'));
+    same('a seed is any whole number', [0, 1, -7, 1.5, NaN].map(wrongSeed), ['', '', '', 'The seed must be a whole number.', 'The seed must be a whole number.']);
+  }
+
+  {
+    /* what has been worked out of a distribution: once, and again when it is long ago or never came */
+    const { once } = await imp('once.js');
+    let made = 0;
+    const [A, B] = [{}, {}];
+    const ask = (D, what) => once(D, what, () => { made += 1; return `${what}${made}`; });
+    same('worked out once for each distribution and each question', [ask(A, 'x'), ask(A, 'x'), ask(A, 'y'), ask(B, 'x'), ask(A, 'x'), made], ['x1', 'x1', 'y2', 'x3', 'x1', 3]);
+    for (let i = 0; i < 23; i++) ask(A, `z${i}`);
+    same('  the last asked for are kept', [ask(A, 'x'), made], ['x1', 26]);
+    same('  and the first goes when there are many', [ask(A, 'y'), made], ['y27', 27]);
+    same('  nothing is a result too', [once(A, 'none', () => { made += 1; }), once(A, 'none', () => 'again'), made], [undefined, undefined, 28]);
+    let said = '';
+    try { once(A, 'bad', () => { throw new Error('no'); }); } catch (e) { said = e.message; }
+    same('  and what fails is tried again', [said, once(A, 'bad', () => 'good')], ['no', 'good']);
+    /* the curves: one of the same distribution between the same ends is there already, any other is its own */
+    const { curve } = await imp('chart.js');
+    const calls = { n: 0 };
+    const D0 = makeDistribution(N(0, 1));
+    const D = { ...D0, pdf: (x) => { calls.n += 1; return D0.pdf(x); }, cdf: (x) => { calls.n += 1; return D0.cdf(x); }, at: (u, v) => { calls.n += 1; return D0.at(u, v); } };
+    const s = { logx: false, pmin: 0.1, pmax: 99.9 };
+    const first = curve(D, 'pdf', -3, 3, s);
+    const n1 = calls.n;
+    check('a curve drawn again costs nothing', curve(D, 'pdf', -3, 3, { ...s, logy: true }) === first && calls.n === n1, calls.n);
+    const below = curve(D, 'cdf', -3, 3, s);
+    check('  the one below it no quantile', calls.n - n1 === below.x.length, `${calls.n - n1} of ${below.x.length}`);
+    for (const [what, c] of [['another end', curve(D, 'pdf', -3, 4, s)], ['a logarithmic axis', curve(D, 'pdf', 0.1, 3, { ...s, logx: true })], ['other percentiles', curve(D, 'pdf', -3, 3, { ...s, pmax: 90 })]]) check(`  with ${what} it is another`, c !== first && c.y.some((y, i) => y !== first.y[i]) && c.x.length === c.y.length);
+    const fresh = curve(makeDistribution(N(0, 1)), 'pdf', -3, 3, s);
+    same('  the points are those of one worked out alone', [fresh.x, fresh.y], [first.x, first.y]);
+  }
+
+  /* a file has the name of the set, with what it has of it */
+  const named = (title) => F.fileNamed(title, 'distribution-fits.csv', 'fits');
+  same('a file of a set without a name', [named(''), named('   '), named(null), named('...')], new Array(4).fill('distribution-fits.csv'));
+  same('  and of one with a name', [named('Flows, station 7'), F.fileNamed('Flows', 'distributions.json')], ['Flows, station 7 - fits.csv', 'Flows.json']);
+  same('  without what a system refuses in it', [named('a/b\\c:d*e?f"g<h>i|j'), named('.hidden. '), named('two\nlines\u0007'), named('turned\u202etxt.exe')], ['a b c d e f g h i j - fits.csv', 'hidden - fits.csv', 'two lines - fits.csv', 'turned txt.exe - fits.csv']);
+  same('  and no longer than sixty characters', named('x'.repeat(200)), `${'x'.repeat(60)} - fits.csv`);
+  check('  and none that only seems to end', named(`${'x'.repeat(59)}. more`) === `${'x'.repeat(59)} - fits.csv`, named(`${'x'.repeat(59)}. more`));
+
   /* P(a <= X <= b), both ends with what they hold */
   const normal = makeDistribution(N(0, 1));
   const poisson = makeDistribution({ family: 'poisson', params: { lambda: 3 } });
@@ -936,6 +1034,17 @@ if (on(9)) {
   near('Poisson, from 2 up', probBetween(poisson, 2, Infinity), 1 - pois(0) - pois(1), 1e-13);
   same('data, 2 to 5 and 2 alone and between two values', [probBetween(data, 2, 5), probBetween(data, 2, 2), probBetween(data, 3, 4)], [0.75, 0.5, 0]);
   same('the ends the wrong way round, all, and an end that is no number', [probBetween(normal, 1, -1), probBetween(normal, -Infinity, Infinity), probBetween(normal, NaN, 1)], [0, 1, 0]);
+  /* P(a < X <= b) of the Calculate tab: no lower end without a, no upper end without b */
+  {
+    const { probabilities } = await imp('calcmath.js');
+    const p = (D, a, b) => probabilities(D, 0, a, b).between;
+    near('above a and up to b', p(normal, -1, 1), 0.6826894921370859, 1e-14);
+    near('  up to b alone', p(normal, -Infinity, 1), 0.8413447460685429, 1e-14);
+    near('  above a alone, far in the tail', p(normal, 10, Infinity), 7.61985302416047e-24, 1e-10);
+    near('  of counts, above 2', p(poisson, 2, Infinity), 1 - pois(0) - pois(1) - pois(2), 1e-13);
+    near('  and up to 2', p(poisson, -Infinity, 2), pois(0) + pois(1) + pois(2), 1e-13);
+    same('  neither end, the wrong way round, and an end that is no number', [p(normal, -Infinity, Infinity), p(normal, 1, -1), p(normal, NaN, 1), p(normal, 1, NaN)].map(String), ['1', '0', 'NaN', 'NaN']);
+  }
 
   /* the marks */
   const gamma = makeDistribution({ family: 'gamma', params: { k: 3, theta: 2 } });
@@ -1638,6 +1747,551 @@ if (on(10)) {
   }
 }
 function pareto10(alpha) { return { family: 'pareto', params: { alpha, xm: 1 } }; }
+
+/* ---- 11. what the browser keeps -------------------------------------------------------------- */
+
+if (on(11)) {
+  const { makeStore, KEY, sameWork } = await imp('store.js');
+  const pauseOf = (ms) => new Promise((r) => { setTimeout(r, ms); });
+  /* a storage with room for so many characters */
+  const boxOf = (room = Infinity) => {
+    const m = new Map();
+    return {
+      getItem: (k) => (m.has(k) ? m.get(k) : null),
+      setItem(k, v) { const rest = [...m].reduce((a, [x, y]) => a + (x === k ? 0 : x.length + y.length), 0); if (rest + k.length + v.length > room) throw new Error('QuotaExceededError'); m.set(k, String(v)); },
+      removeItem: (k) => { m.delete(k); }, keys: () => [...m.keys()],
+    };
+  };
+  const mine = (name, more = {}) => S.readState({ v: 1, active: 'A', dists: [{ slot: 0, id: 'A', kind: 'family', family: 'normal', name, ...more }] });
+  /* a window: its state, what it was told, and its store */
+  const windowOn = (box, state = null, opts = {}) => {
+    const w = { state, told: [], taken: 0 };
+    w.store = makeStore({ box: () => box, state: () => w.state, adopt: (next) => { w.state = next; w.taken += 1; w.store.soon(); }, say: (what) => w.told.push(what), pause: 5, ...opts });
+    const got = w.store.open();
+    if (!state) w.state = got.state || { ...S.initialState(), dists: S.exampleDists() };
+    w.got = got;
+    w.store.started();
+    w.name = (name) => { w.state.dists[0].name = name; w.store.soon(); };
+    return w;
+  };
+  const kept = (box) => { const t = box.getItem(KEY); return t === null ? null : JSON.parse(t).dists[0].name || ''; };
+
+  const box = boxOf();
+  const a = windowOn(box, mine('one'));
+  same('nothing kept: a first visit', a.got, {});
+  a.store.soon();
+  same('a change is not written at once', kept(box), null);
+  await pauseOf(20);
+  same('  but after a pause', kept(box), 'one');
+  a.name('two');
+  a.store.flush();
+  same('  or when the page is left', kept(box), 'two');
+  const later = windowOn(box);
+  same('the next visit has it', [later.state.dists[0].name, later.got.missing], ['two', []]);
+  same('  and leaves nothing behind but the set', box.keys(), [KEY]);
+
+  /* two windows */
+  const b = windowOn(box);
+  a.name('three');
+  a.store.flush();
+  check('what one window keeps the other takes up', b.store.look() && b.state.dists[0].name === 'three');
+  same('  once', [b.store.look(), b.taken], [false, 1]);
+  await pauseOf(20);
+  same('  without sending it back', [a.store.look(), a.taken], [false, 0]);
+  a.name('four');
+  a.store.flush();
+  b.state.tab = 'stats';
+  b.store.soon();
+  await pauseOf(20);
+  same('a window where only a tab was opened does not write over it', [kept(box), b.state.dists[0].name], ['four', 'four']);
+  a.name('five');
+  a.store.flush();
+  b.name('mine');
+  same('what is being made here comes first', [b.store.look(), b.state.dists[0].name], [false, 'mine']);
+  b.store.flush();
+  same('  and is what the other window then takes up', [kept(box), a.store.look(), a.state.dists[0].name], ['mine', true, 'mine']);
+  const one = mine('x');
+  const other = S.readState(copy({ ...one, tab: 'fit', active: null, sideWidth: 300 }));
+  check('the same work, whatever tab is open', sameWork(one, other) && !sameWork(one, mine('y')));
+  other.dists[0]._lastParams = { mu: 1 };
+  check('  and whatever the page remembers for itself', sameWork(one, other));
+
+  /* what cannot be read */
+  for (const [what, text] of [['text that is no set', '{"v": 1, "dists": 3}'], ['text cut short', '{"v":1,"dists":[{"slot":0'], ['a set of a later page', '{"v":2,"dists":[]}']]) {
+    const bad = boxOf();
+    bad.setItem(KEY, text);
+    const w = windowOn(bad);
+    same(`${what}: the page starts with its example`, [w.got.aside, S.isExample(w.state)], ['unread', true]);
+    w.store.soon();
+    await pauseOf(20);
+    const [put] = w.store.aside();
+    same('  and what was there is kept aside, whole', [put.why, put.text], ['unread', text]);
+    same('  at the next visit too', windowOn(bad).store.aside().map((x) => x.text), [text]);
+    w.store.drop(put.key);
+    same('  until it is thrown away', [w.store.aside(), bad.keys()], [[], [KEY]]);
+  }
+  const twice = boxOf();
+  for (const text of ['first', 'second', 'second', 'third']) { twice.setItem(KEY, text); windowOn(twice); }
+  same('one after another: each is kept, the same one once', windowOn(twice).store.aside().map((x) => x.text), ['first', 'second', 'third']);
+  const full = boxOf(180);
+  full.setItem(KEY, 'x'.repeat(100));
+  const w0 = windowOn(full);
+  same('  with room for it only once: moved', [w0.store.aside().map((x) => x.text.length), full.getItem(KEY)], [[100], null]);
+  const packed = boxOf(160);
+  packed.setItem(KEY, 'x'.repeat(100));
+  const w4 = windowOn(packed);
+  w4.store.soon();
+  await pauseOf(20);
+  same('  without room to move it: it stays, and nothing is written over it', [w4.store.aside().map((x) => x.text.length), packed.getItem(KEY).length, w4.store.look()], [[100], 100, false]);
+  w4.state = mine('n');
+  w4.store.drop(w4.store.aside()[0].key);
+  await pauseOf(20);
+  same('  until it is thrown away', [w4.store.aside(), packed.getItem(KEY) === null, w4.told], [[], true, ['refused']]);
+
+  /* a start that never ended */
+  const slow = boxOf();
+  let clock = 1000;
+  const opts = { now: () => clock };
+  slow.setItem(KEY, JSON.stringify(mine('heavy')));
+  makeStore({ box: () => slow, state: () => null, adopt() {}, say() {}, ...opts }).open();
+  clock += 5000;
+  same('another window opened meanwhile has the set as well', windowOn(slow, null, opts).state.dists[0].name, 'heavy');
+  makeStore({ box: () => slow, state: () => null, adopt() {}, say() {}, ...opts }).open();
+  clock += 60000;
+  const after = windowOn(slow, null, opts);
+  same('a page that did not come up the last time starts with its example', [after.got.aside, S.isExample(after.state)], ['stuck', true]);
+  same('  the set aside', JSON.parse(after.store.aside()[0].text).dists[0].name, 'heavy');
+  same('  and the time after that nothing is wrong', windowOn(slow, null, opts).got.aside, undefined);
+  const broken = boxOf();
+  broken.setItem(KEY, JSON.stringify(mine('breaks it')));
+  const w1 = windowOn(broken);
+  w1.store.failed();
+  same('a set the page breaks on is put aside too', [w1.store.aside().map((x) => [x.why, JSON.parse(x.text).dists[0].name]), broken.getItem(KEY)], [[['failed', 'breaks it']], null]);
+
+  /* no room */
+  const many = Array.from({ length: 30000 }, (_, i) => i / 7);
+  const small = boxOf(100000);
+  const w2 = windowOn(small, mine('big', { data: many, dataLabel: 'the well' }));
+  w2.store.soon();
+  await pauseOf(20);
+  same('data there is no room for: all the rest is kept, and it is said', [kept(small), w2.told], ['big', ['large']]);
+  const w3 = windowOn(small);
+  same('  the next visit knows what is missing', [w3.got.missing, w3.state.dists[0].data, w3.state.dists[0].dataLabel], [[{ slot: 0, n: 30000 }], null, 'the well']);
+  w3.state.dists[0].data = many;
+  w2.name('renamed');
+  w2.store.flush();
+  check('  a window that has them keeps them when the other changes something else', w3.store.look() && w3.state.dists[0].name === 'renamed' && w3.state.dists[0].data === null ? false : w3.state.dists[0].data.length === 30000 && w3.state.dists[0].name === 'renamed');
+  same('  said once', w2.told, ['large']);
+  const none = windowOn({ getItem() { throw new Error('SecurityError'); }, setItem() { throw new Error('SecurityError'); }, removeItem() { throw new Error('SecurityError'); } }, mine('z'));
+  none.store.soon();
+  await pauseOf(20);
+  same('no storage at all: the page goes on, and says so', [none.told, none.store.aside(), none.store.look()], [['refused'], [], false]);
+
+  /* a run of sets from another window is one step */
+  const { makeHistory } = await imp('history.js');
+  const h = makeHistory({ nameOf: (d) => d.name });
+  const s0 = mine('start');
+  h.see(s0);
+  let was = s0;
+  for (const name of ['n', 'ne', 'new']) { const next = mine(name); h.see(next, { label: 'elsewhere', was, key: 'window' }); was = next; }
+  same('what another window goes on with is one step', [h.canUndo(), h.undo().dists[0].name, h.canUndo()], [true, 'start', false]);
+  same('  made again whole', h.redo().dists[0].name, 'new');
+  const typed = copy(was);
+  typed.dists[0].name = 'here';
+  h.see(typed);
+  h.see(mine('there'), { label: 'elsewhere', was: typed, key: 'window' });
+  same('  and what was done here between two of them is its own', [h.undo().dists[0].name, h.undo().dists[0].name, h.undo().dists[0].name], ['here', 'new', 'start']);
+}
+
+/* ---- 12. the stamps ----------------------------------------------------------------------- */
+
+if (on(12)) {
+  const { old, modulesOf, importsOf } = await import(path.join(HERE, 'stamp.mjs'));
+  const { createHash } = await import('node:crypto');
+  const JS = path.join(HERE, '..', 'js');
+  const sha = (text) => createHash('sha256').update(text).digest('hex').slice(0, 8);
+  same('the stamps are those of the files: if not, run node distributions/tests/stamp.mjs', old(), []);
+  same('an import over several lines, and one that is handed on, are seen', importsOf("import {\n  a,\n  b,\n} from './x.js';\nexport { c } from './y-2.js';\nimport './z.js';\nconst w = new URL('./w.js', here);\n// import './no.js'\n"), ['x.js', 'y-2.js', 'z.js']);
+  const files = fs.readdirSync(JS).filter((f) => f.endsWith('.js')).sort();
+  const [page, crew] = [modulesOf(), modulesOf('worker.js')];
+  same('every module is used by the page or by its worker', files.filter((f) => !page.includes(f) && !crew.includes(f)), []);
+  /* the page's own words, apart from what wrote them */
+  const html = fs.readFileSync(path.join(HERE, '..', '..', 'distributions.html'), 'utf8');
+  const map = JSON.parse(/<script type="importmap">([\s\S]*?)<\/script>/.exec(html)[1]).imports;
+  const at = (f) => `./distributions/js/${f}`;
+  const want = Object.fromEntries(page.filter((f) => f !== 'ui.js').map((f) => [at(f), `${at(f)}?v=${sha(fs.readFileSync(path.join(JS, f)))}`]));
+  same('the import map has them all', map, want);
+  const own = `${at('ui.js')}?v=${sha(fs.readFileSync(path.join(JS, 'ui.js')))}`;
+  same('they are all asked for at once', [...html.matchAll(/<link rel="modulepreload" href="([^"]+)">/g)].map((m) => m[1]), [...Object.values(want), own]);
+  same('the page starts the same one', /<script type="module"[^>]* src="([^"]+)"/.exec(html)[1], own);
+  check('the map comes before the first module', html.indexOf('type="importmap"') < html.indexOf('modulepreload') && html.indexOf('type="importmap"') < html.indexOf('type="module"'));
+  const V = await imp('version.js');
+  same('the worker\'s files are listed', [...V.WORKER_FILES], crew.map((f) => `./${f}`));
+  check('the version is a day and a stamp', /^20\d\d-\d\d-\d\d \([0-9a-f]{8}\)$/.test(V.VERSION), V.VERSION);
+}
+
+/* ---- 13. limits --------------------------------------------------------------------------- */
+
+if (on(13)) {
+  const L = await imp('limits.js');
+  const F = await imp('fit.js');
+  const { describeSample } = await imp('kit.js');
+  const { makeDistribution } = await imp('dist.js');
+  const lref = JSON.parse(fs.readFileSync(path.join(HERE, 'limits-ref.json'), 'utf8'));
+
+  /* read and written */
+  const read = (t) => L.readLimit(t, (x) => (x.trim() === '' ? NaN : Number(x)));
+  same('a limit as it is written', ['<0.5', '< 0.5', '<=2', '≤ 2', '>100', '>= 7', '≥7', '=<3'].map(read), [['<', 0.5], ['<', 0.5], ['≤', 2], ['≤', 2], ['>', 100], ['≥', 7], ['≥', 7], ['≤', 3]].map(([sign, at]) => ({ sign, at })));
+  same('  what is none', ['0.5', '<', '<LOD', '0.5<', ''].map(read), [null, null, null, null, null]);
+  const some = [{ sign: '>', at: 9 }, { sign: '<', at: 2 }, { sign: '<', at: 1 }, { sign: '≤', at: 2 }, { sign: '<', at: 2 }];
+  const grouped = L.groupLimits(some);
+  same('equal ones are counted, those below first', grouped, [['<', 1, 1], ['<', 2, 2], ['≤', 2, 1], ['>', 9, 1]].map(([sign, at, n]) => ({ sign, at, n })));
+  same('  none are null', L.groupLimits([]), null);
+  same('  counted, in words and written out', [L.countLimits(grouped), L.limitWords(grouped.slice(0, 2), String), L.limitWords(grouped, String), L.limitEntries(grouped)], [5, '1 below 1, 2 below 2', '4 below a limit, 1 above one', ['<1', '<2', '<2', '≤2', '>9']]);
+  same('half the limit in the place of each', [L.substitute([3.5], [{ sign: '<', at: 1, n: 2 }, { sign: '>', at: 9, n: 1 }]), L.substitute([3], [{ sign: '<', at: 5, n: 1 }, { sign: '<', at: 1, n: 1 }]), L.substitute([], [{ sign: '<', at: -2, n: 1 }])], [[3.5, 0.5, 0.5, 9], [3, 2, 0], [-2]]);
+
+  /* the curve of the data themselves */
+  const group = (list) => L.groupLimits((list || []).map(([sign, at]) => ({ sign, at })));
+  const sorted = (v) => Float64Array.from(v).sort();
+  for (const [name, s] of Object.entries(lref)) {
+    const steps = L.stepsOf(sorted(s.values), group(s.limits));
+    near(`${name}: the steps add up to one`, steps.reduce((a, x) => a + x.mass, 0), 1, 1e-10);
+    if (s.cells) {
+      const at = (x) => (Number.isFinite(x) ? x : null);
+      const mine = steps.map((x) => [at(x.lo), at(x.hi), x.mass]);
+      const want = s.cells.filter((c) => c[2] > 1e-6);
+      check(`${name}: the stretches and their shares`, mine.length === want.length && want.every((c, i) => c[0] === mine[i][0] && c[1] === mine[i][1] && close(mine[i][2], c[2], 1e-5)), JSON.stringify([mine, want]));
+      continue;
+    }
+    const upTo = (x) => steps.filter((p) => p.hi <= x).reduce((a, p) => a + p.mass, 0);
+    const off = Math.max(...s.curve.at.map((x, i) => Math.abs(upTo(x) - s.curve.F[i])), Math.abs((steps[0].lo === -Infinity ? steps[0].mass : 0) - s.curve.under));
+    check(`${name}: the cumulative curve, Kaplan and Meier's or Turnbull's`, off < (s.limits.some(([g]) => '<≤'.includes(g)) && s.limits.some(([g]) => '>≥'.includes(g)) ? 1e-5 : 1e-9), off);
+  }
+  near('gap: a third in the stretch where no value is', L.stepsOf([1, 9], group(lref.gap.limits))[1].mass, 1 / 3, 1e-10);
+  const plain = L.stepsOf([1, 2, 2, 5], null);
+  same('without limits: a step of 1/n for each value', plain.map((x) => [x.lo, x.mass, x.n]), [[1, 0.25, 1], [2, 0.5, 2], [5, 0.25, 1]]);
+  same('  the plotting positions (i - 1/2)/n', L.positionsOf(plain), { x: [1, 2, 2, 5], p: [0.125, 0.375, 0.625, 0.875] });
+  same('  as a line', L.stepLine(plain, 0, 9), { x: [0, 1, 2, 5, 9], y: [0, 0.25, 0.75, 1, 1] });
+  const normal = makeDistribution({ family: 'normal', params: { mu: 2, sigma: 2 } });
+  near('  and the K-S D is the usual one', L.ksOfSteps(normal, plain), F.ksDistance(normal, sorted([1, 2, 2, 5])), 1e-14);
+  const pois = makeDistribution({ family: 'poisson', params: { lambda: 2.2 } });
+  near('  for counts too', L.ksOfSteps(pois, plain), F.ksDistance(pois, sorted([1, 2, 2, 5])), 1e-14);
+  const below = L.stepsOf([1, 2, 2, 5], group([['<', 0.5]]));
+  same('a share below the smallest value: the line starts at its limit', L.stepLine(below, 0, 9), { x: [0.5, 1, 2, 5, 9], y: [0.2, 0.4, 0.8, 1, 1] });
+  const above = L.stepsOf([1, 2, 2, 5], group([['>', 6]]));
+  const line = L.stepLine(above, 0, 9);
+  same('  one above the largest: the line ends there', [line.x, line.y.map((v) => +v.toFixed(12)), L.stepQuantile(above, 0.5), L.stepQuantile(above, 0.9)], [[0, 1, 2, 5, 6], [0, 0.2, 0.6, 0.8, 0.8], 2, null]);
+  check('  a K-S D of what is known only', L.ksOfSteps(makeDistribution({ family: 'uniform', params: { a: 0, b: 1000 } }), below) > 0.99);
+
+  /* the fits */
+  for (const [name, s] of Object.entries(lref)) {
+    if (!s.fits) continue;
+    const limits = group(s.limits);
+    const { results, sample } = F.fitAll(s.values, { kind: s.kind, methods: ['mle', 'mom'], trials: s.trials, limits });
+    same(`${name}: how many it is about`, [sample.n, sample.total], [s.values.length, s.values.length + s.limits.length]);
+    for (const [fam, want] of Object.entries(s.fits)) {
+      const r = results.find((x) => x.family === fam && x.method === 'mle');
+      if (r.why) { check(`${name}, ${fam}: fitted`, false, r.why); continue; }
+      near(`${name}, ${fam}: the log-likelihood`, r.logL, want.logL, 1e-9);
+      /* any middle value is a Laplace's best */
+      check(`${name}, ${fam}: the parameters`, Object.entries(want.params).every(([k, v]) => (fam === 'laplace' && k === 'mu') || close(r.params[k], v, 2e-5)), JSON.stringify([r.params, want.params]));
+      const se = Object.entries(want.se);
+      if (se.every(([, v]) => typeof v === 'number' && Number.isFinite(v))) check(`${name}, ${fam}: their standard errors`, !!r.se && se.every(([k, v]) => close(r.se[k], v, 2e-3)), JSON.stringify([r.se, want.se]));
+      const k = r.k;
+      const n = s.values.length + s.limits.length;
+      check(`${name}, ${fam}: the criteria count every value`, close(r.aic, 2 * k - 2 * want.logL, 1e-9) && close(r.bic, k * Math.log(n) - 2 * want.logL, 1e-9) && close(r.aicc, r.aic + (2 * k * (k + 1)) / (n - k - 1), 1e-9));
+      check(`${name}, ${fam}: no test that needs them all`, [r.ad, r.adP, r.cvm, r.ksP, r.chi2, r.chi2p].every(Number.isNaN) && r.ks > 0 && r.ks < 1);
+    }
+    const others = results.filter((r) => r.method === 'mle' && !(r.family in s.fits));
+    check(`${name}: every other family is fitted, or says why not`, others.every((r) => (r.why ? r.why.length > 5 : Number.isFinite(r.logL))), others.filter((r) => !r.why && !Number.isFinite(r.logL)).map((r) => r.family).join());
+    check(`${name}: no moments of half-known values`, results.filter((r) => r.method === 'mom').every((r) => r.why));
+  }
+  const lab = lref.lab;
+  const whyOf = (fam, values, limits, opts = {}) => F.fitAll(values, { families: [fam], limits: group(limits), ...opts }).results[0].why || '';
+  check('a family that ends at the least and the largest value is not', whyOf('uniform', lab.values, lab.limits).includes('which limits do not tell') && whyOf('pareto', lab.values, lab.limits).includes('which limits do not tell'));
+  check('a binomial needs its number of trials', whyOf('binomial', lref.counts.values, lref.counts.limits, { kind: 'discrete' }).includes('number of trials'));
+  check('a limit of 0 is no value above 0', whyOf('lognormal', lab.values, [['<', 0]]).includes('above zero'));
+  const real = { kind: 'continuous' };
+  check('two values and three limits are five', whyOf('normal', [1, 2], [['<', 1], ['<', 1], ['<', 1]], real) === '' && whyOf('normal', [1, 2], [['<', 1], ['<', 1]], real).includes('at least 5'));
+  /* a limit so far off that it says nothing changes nothing */
+  const free = F.fitAll(lab.values, { families: ['lognormal'] }).results[0];
+  const loose = F.fitAll(lab.values, { families: ['lognormal'], limits: group([['<', 1e9], ['>', 1e-9]]) }).results[0];
+  check('a limit that says nothing changes no fit', close(loose.params.mu, free.params.mu, 1e-6, 1e-7) && close(loose.logL, free.logL, 1e-10), JSON.stringify([loose.params, free.params]));
+
+  /* what the charts draw: 1, 2, 2 and 5 with one below 0.5 and one above 8 */
+  const C = await imp('chart.js');
+  const data = sorted([1, 2, 2, 5]);
+  const both = group([['<', 0.5], ['>', 8]]);
+  const steps = L.stepsOf(data, both);
+  const area = (t) => { let a = 0; for (let i = 1; i < t.x.length; i++) a += (t.x[i] - t.x[i - 1]) * (t.y[i] + t.y[i - 1]) / 2; return a; };
+  const bins = { rule: 'count', value: '4' };
+  const fits = [{ key: 'n', name: 'A normal', colour: '#123456', D: normal }];
+  const plotOf = (kind, more = { limits: both, steps, xname: 'Flow <m³/s>' }) => C.fitFigure(data, fits, kind, LIGHT, false, bins, more);
+  const byName = (fig, name) => fig.data.find((t) => t.name === name);
+  const inSixths = (list) => list.map((v) => +(6 * v).toFixed(9));
+  near('the histogram has the share that is known, and no more', area(byName(plotOf('pdf'), 'data')), 4 / 6, 1e-12);
+  near('  all of it without limits', area(byName(plotOf('pdf', {}), 'data')), 1, 1e-12);
+  const wide = plotOf('cdf');
+  check('  the axis reaches the limits', wide.layout.xaxis.range[0] < 0.5 && wide.layout.xaxis.range[1] > 8 && plotOf('cdf', {}).layout.xaxis.range[1] < 8, JSON.stringify(wide.layout.xaxis.range));
+  same('  the axis is called what the values are, as text', [wide.layout.xaxis.title.text, plotOf('cdf', {}).layout.xaxis.title.text], ['Flow &lt;m³/s&gt;', 'x']);
+  same('  the curve of the data ends where they do', [byName(wide, 'data').x, inSixths(byName(wide, 'data').y)], [[0.5, 1, 2, 5, 8], [1, 2, 4, 5, 5]]);
+  const pp = byName(plotOf('pp'), 'A normal');
+  same('  a value for each that is known, at its own place among them all', [inSixths(pp.x), pp.y.length], [[1.5, 2.5, 3.5, 4.5], 4]);
+  const qq = byName(plotOf('qq'), 'A normal');
+  check('  in the Q-Q plot too', qq.y.join() === '1,2,2,5' && qq.x.every((q, i) => close(q, normal.quantile((i + 1.5) / 6), 1e-9)), JSON.stringify(qq.x));
+  const item = { key: 'A', name: 'A', slot: 0, D: normal, data, limits: both, steps, visible: true };
+  const sf = C.figure([item], 'sf', { logx: false, logy: false, showData: true, showSamples: false, pmin: 0.1, pmax: 99.9, xmin: NaN, xmax: NaN, bins }, LIGHT).data.find((t) => t.name === 'data');
+  same('  in the Chart tab as well: P(X > x) of the data', [sf.x, inSixths(sf.y)], [[0.5, 1, 2, 5, 8], [5, 4, 2, 1, 1]]);
+  const counts = byName(C.fitFigure(data, [{ key: 'p', name: 'P', colour: '#123456', D: pois }], 'pdf', LIGHT, false, bins, { limits: both, steps }), 'data');
+  same('  the frequencies of counts are of them all', [counts.x, inSixths(counts.y)], [[1, 2, 5], [1, 2, 1]]);
+
+  /* many of them */
+  const n = 60000;
+  const begun = process.cpuUsage();
+  const lots = drawSample(makeDistribution({ family: 'lognormal', params: { mu: 0, sigma: 1 } }), 'random', n, 5, 'A').values;
+  const known = lots.filter((v) => v >= 0.5).sort();
+  const under = [{ sign: '<', at: 0.5, n: n - known.length }];
+  const long = byName(C.fitFigure(known, [], 'cdf', LIGHT, true, bins, { limits: under, steps: L.stepsOf(known, under) }), 'data');
+  check('sixty thousand values with limits: a curve of some thousand points that ends at one', long.x.length <= 4001 && long.x.length > 2000 && close(long.y[long.y.length - 1], 1, 1e-9) && close(long.y[0], under[0].n / n, 1e-9), `${long.x.length}, ${long.y[0]}, ${long.y[long.y.length - 1]}`);
+  check('  in seconds at most', worked(begun) < 20000, `${worked(begun)} ms`);
+}
+
+/* ---- 14. data as other programs write them ------------------------------------------------ */
+
+if (on(14)) {
+  const D = await imp('datafile.js');
+
+  /* a number in a cell, where the column's decimal mark is a point, and where it is a comma */
+  for (const [text, point, comma] of [
+    ['12', 12, 12], ['1.5', 1.5, 1.5], ['1,5', 1.5, 1.5], ['1,234.5', 1234.5, 1234.5], ['1.234,5', 1234.5, 1234.5], ['1,234', 1234, 1.234], ['1.234', 1.234, 1234],
+    ['1,234,567', 1234567, 1234567], ['1.234.567', 1234567, 1234567], ['0,123', 0.123, 0.123], ['1234,567', 1234.567, 1234.567], ['1,2345', 1.2345, 1.2345],
+    ['1 234,5', 1234.5, 1234.5], ['1 234 567', 1234567, 1234567], ['1\u00a0234', 1234, 1234], ['1\u202f234.25', 1234.25, 1234.25], ['1\'234.5', 1234.5, 1234.5], ['1’234', 1234, 1234],
+    ['−3.5', -3.5, -3.5], ['–3', -3, -3], ['- 3', -3, -3], ['+4', 4, 4], ['.5', 0.5, 0.5], ['5.', 5, 5], [',5', 0.5, 0.5], ['1.5e-3', 0.0015, 0.0015], ['1,5E3', 1500, 1500], ['2 e5', 200000, 200000], [' 7 ', 7, 7],
+    ['12,34,567', NaN, NaN], ['1.2.3', NaN, NaN], ['1,23,4', NaN, NaN], ['1,234.5,6', NaN, NaN], ['12 34', NaN, NaN], ['50%', NaN, NaN], ['2026-12-25', NaN, NaN], ['12:30', NaN, NaN], ['1/2', NaN, NaN], ['x', NaN, NaN], ['', NaN, NaN], [null, NaN, NaN], ['e5', NaN, NaN], ['0x10', NaN, NaN], ['Infinity', NaN, NaN],
+  ]) check(`the number ${JSON.stringify(text)}`, Object.is(D.readNumber(text), point) && Object.is(D.readNumber(text, ','), comma), `${D.readNumber(text)}, ${D.readNumber(text, ',')}`);
+
+  /* a text: what is read of it, as { name: numbers } or a list */
+  const signs = (limits) => (limits || []).map((l) => `${l.sign}${l.at}${l.n > 1 ? `×${l.n}` : ''}`);
+  const table = (text, comma) => { const t = D.readTable(text, comma); return t && Object.fromEntries(t.columns.map((c) => [c.name, [...c.values, ...signs(c.limits), ...(c.skipped ? [`${c.skipped} no number`] : [])]])); };
+  const T = (label, text, want, comma) => same(label, table(text, comma), want);
+  T('a CSV with names', 'a,b\n1,2\n3,4\n', { a: [1, 3], b: [2, 4] });
+  T('  Windows line ends, a mark before it all, blanks in the cells', '\ufeffa , b\r\n1 , 2\r\n 3, 4\r\n\r\n', { a: [1, 3], b: [2, 4] });
+  T('  old Mac line ends', 'a,b\r1,2\r3,4', { a: [1, 3], b: [2, 4] });
+  T('one from a country with decimal commas', 'a;b\n1,5;2\n3,25;4', { a: [1.5, 3.25], b: [2, 4] });
+  T('tabs, as from a spreadsheet', 'Flow, m³/s\tTemp\n1.5\t20\n2.5\t21', { 'Flow, m³/s': [1.5, 2.5], Temp: [20, 21] });
+  T('blanks between columns', 'x     y\n1.0   2.0\n10.0  20.5\n3     4', { x: [1, 10, 3], y: [2, 20.5, 4] });
+  T('  with names of several words', 'Time (h)   Dose rate\n0          1.5\n1          2.5\n2          3.5', { 'Time (h)': [0, 1, 2], 'Dose rate': [1.5, 2.5, 3.5] });
+  T('no names', '1,2\n3,4\n5,6', { 'Column 1': [1, 3, 5], 'Column 2': [2, 4, 6] });
+  T('text beside the numbers', 'site,value\nNorth,1.5\nSouth,2.5\nEast,3.5', { value: [1.5, 2.5, 3.5] });
+  T('cells in quotes, with the mark, a quote and a line break in them', 'name,v\n"a, b",1\n"say ""x""",2\n"two\nlines",3', { v: [1, 2, 3] });
+  T('  numbers in quotes', '"v","w"\n"1,234.5","2"\n"2,500.25","3"', { v: [1234.5, 2500.25], w: [2, 3] });
+  T('  a quote that is never closed', 'size,n\n5" pipe,1\n6" pipe,2', { n: [1, 2] });
+  T('title lines above the names', 'Survey of wells\nLaboratory 7\n\nwell,depth,Cl\nA,12,35\nB,14,42\nC,9,38', { depth: [12, 14, 9], Cl: [35, 42, 38] });
+  T('units under the names', 'depth;Cl\nm;mg/L\n12,5;35\n14;42,5', { 'depth (m)': [12.5, 14], 'Cl (mg/L)': [35, 42.5] });
+  T('  in brackets', 'depth\tCl\n(m)\t[mg/L]\n12.5\t35\n14\t42.5', { 'depth (m)': [12.5, 14], 'Cl (mg/L)': [35, 42.5] });
+  T('remarks on lines with a #, the last of them the names', '# made by a program\n# t x\n0 1.5\n1 2.5\n2 3.5', { t: [0, 1, 2], x: [1.5, 2.5, 3.5] });
+  T('  and errors of a spreadsheet are none', 'a,b\n1,#N/A\n2,5\n#DIV/0!,6', { a: [1, 2, '1 no number'], b: [5, 6, '1 no number'] });
+  T('what the mark is, on a line of its own', 'sep=;\na;b\n1,5;2\n2,5;3', { a: [1.5, 2.5], b: [2, 3] });
+  T('empty cells, and words where numbers should be', 'a,b\n1,\n,2\nn.d.,3\n4,5', { a: [1, 4, '1 no number'], b: [2, 3, 5] });
+  T('limits', 'Cl\tNO3\n<0.5\t3\n1.2\t>100\n<0.5\t≤ 2\n3.1\t4', { Cl: [1.2, 3.1, '<0.5×2'], NO3: [3, 4, '≤2', '>100'] });
+  T('thousands with commas in one column, plain numbers in the other', 'a;b\n1,234;5\n12,500.5;6\n900;7', { a: [1234, 12500.5, 900], b: [5, 6, 7] });
+  T('  what the others in the column say goes for one that does not', 'a;b\n1,234;5\n2,5;6\n3,75;7', { a: [1.234, 2.5, 3.75], b: [5, 6, 7] });
+  T('a single column with its name over it', 'Concentration\n1.5\n2.5\n<0.5\n4', { Concentration: [1.5, 2.5, 4, '<0.5'] });
+  T('  thousands in it', 'Pop\n1 234\n12 500\n900', { Pop: [1234, 12500, 900] });
+  T('  with commas', '1,234\n12,500\n900', { '': [1234, 12500, 900] });
+  T('  with decimal commas', 'x\n1,5\n2,25\n3', { x: [1.5, 2.25, 3] }, true);
+  T('a comma that parts no columns, by the box', 'a b\n1,5 2\n3,5 4', { a: [1.5, 3.5], b: [2, 4] }, true);
+  T('dates beside the numbers are no numbers', 'date,v\n2026-01-01,1.5\n2026-01-02,2.5\n2026-01-03,3.5', { v: [1.5, 2.5, 3.5] });
+  T('a table with a line that is too short', 'a,b,c\n1,2,3\n4,5\n6,7,8\n9,1,2\n3,4,5\n6,7,8\n9,1,2', { a: [1, 4, 6, 9, 3, 6, 9], b: [2, 5, 7, 1, 4, 7, 1], c: [3, 8, 2, 5, 8, 2] });
+  for (const [label, text] of [['a list on lines of any length', '1 2 3\n4 5\n6'], ['one line', '1, 2, 3, 4'], ['nothing', ''], ['words', 'some words\nand others']]) same(`no table: ${label}`, D.readTable(text), null);
+
+  /* the numbers the Fit tab takes */
+  const V = (text, opts) => { const v = D.readValues(text, opts); return { values: v.values, limits: signs(v.limits), skipped: v.skipped, name: v.name, columns: v.columns && v.columns.map((c) => c.name) }; };
+  same('a list', V('1, 2 3;4\nx'), { values: [1, 2, 3, 4], limits: [], skipped: 1, name: '', columns: null });
+  same('  with limits, a sign on its own too', V('1.5 <0.5 > 3 2'), { values: [1.5, 2], limits: ['<0.5', '>3'], skipped: 0, name: '', columns: null });
+  same('a column that only counts the rows is not the one to begin with', V('nr,v\n1,5.5\n2,6.5\n3,7.5'), { values: [5.5, 6.5, 7.5], limits: [], skipped: 0, name: 'v', columns: ['nr', 'v'] });
+  same('  but can be asked for', V('nr,v\n1,5.5\n2,6.5\n3,7.5', { column: 0 }).values, [1, 2, 3]);
+  same('  one that is not there gives the best', V('nr,v\n1,5.5\n2,6.5\n3,7.5', { column: 9 }).name, 'v');
+  same('  nor is one with a few numbers in it', V('a,b\n1.5,\n,2\n,3\n,4.5\n,5').name, 'b');
+  const doubt = D.readValues('a;b\n1,234;5\n2,345;6');
+  same('a comma that can be read both ways is told, with what it was read as', [doubt.values, doubt.doubt], [[1.234, 2.345], { text: '1,234', value: 1.234 }]);
+  same('  not when the box says what it is', D.readValues('a;b\n1,234;5\n2,345;6', { comma: true }).doubt, null);
+  check('limits are among what a column has', V('v\n<1\n<1\n>3\n2').limits.join() === '<1×2,>3');
+
+  /* what the commas are, where it is sure */
+  for (const [text, want] of [['1,5 2 3,25', true], ['0,05\n0,10', true], ['x\n1,5\n2,5', true], ['1,5;2\n3;4,25', true], ['1, 2, 3', null], ['a,b\n1,2\n3,4', null], ['1.5,2.5', false], ['1,2', null], ['1 2 3', null], ['', null], ['1,234 5,678', null]]) same(`what the commas are in ${JSON.stringify(text)}`, D.commasAre(text), want);
+
+  /* the bytes of a text */
+  const utf16 = (text, big) => { const out = new Uint8Array(2 + 2 * text.length); out.set(big ? [0xfe, 0xff] : [0xff, 0xfe]); for (let i = 0; i < text.length; i++) out.set(big ? [text.charCodeAt(i) >> 8, text.charCodeAt(i) & 255] : [text.charCodeAt(i) & 255, text.charCodeAt(i) >> 8], 2 + 2 * i); return out; };
+  same('UTF-8, UTF-16 both ways round and the older Windows letters', [new TextEncoder().encode('\ufeffm³ å'), utf16('m³ å'), utf16('m³ å', true), Uint8Array.from([0x6d, 0xb3, 0x20, 0xe5])].map((b) => D.decodeText(b)), new Array(4).fill('m³ å'));
+  throws('bytes that are no text', () => D.decodeText(Uint8Array.from([1, 0, 0, 2])), 'neither text nor');
+
+  /* files: what the page asks a File for, and a stand-in for JSZip that has the parts as JSON after the mark of a ZIP file */
+  const fileOf = (bytes, size = bytes.length) => ({ size, arrayBuffer: async () => Uint8Array.from(bytes).buffer });
+  const bytesOf = (text) => new TextEncoder().encode(text);
+  const book = (parts) => fileOf([0x50, 0x4b, 3, 4, ...bytesOf(JSON.stringify(parts))]);
+  const partOf = (text) => ({ internalStream: () => {
+    const heard = {};
+    const stream = { on(what, f) { heard[what] = f; return stream; }, pause() { stream.paused = true; }, resume() {
+      if (text === 'BOMB') { const block = new Uint8Array(16 * 1024 * 1024); for (let i = 0; i < 40; i++) heard.data(block); heard.end(); return stream; }
+      if (text === 'BROKEN') { heard.error(new Error('x')); return stream; }
+      const b = bytesOf(text);
+      for (let i = 0; i < b.length; i += 7) heard.data(b.slice(i, i + 7));
+      heard.end();
+      return stream;
+    } };
+    return stream;
+  } });
+  const zip = async () => ({ async loadAsync(bytes) {
+    const parts = JSON.parse(new TextDecoder().decode(bytes.slice(4)));
+    return { file: (n) => (n instanceof RegExp ? Object.keys(parts).filter((k) => n.test(k)).map((k) => partOf(parts[k])) : n in parts ? partOf(parts[n]) : null) };
+  } });
+  const sheetsXml = (...names) => `<workbook><workbookPr/><sheets>${names.map(([n, state], i) => `<sheet name="${n}" sheetId="${i + 1}"${state ? ` state="${state}"` : ''} r:id="r${i + 1}"/>`).join('')}</sheets></workbook>`;
+  const linksXml = (...targets) => `<Relationships>${targets.map((t, i) => `<Relationship Id="r${i + 1}" Target="${t}"/>`).join('')}</Relationships>`;
+  const sheet = (rows) => `<worksheet><sheetData>${rows}</sheetData></worksheet>`;
+  const cell = (r, v, t = '', s = '') => `<c r="${r}"${s ? ` s="${s}"` : ''}${t ? ` t="${t}"` : ''}>${t === 'inlineStr' ? `<is><t>${v}</t></is>` : `<v>${v}</v>`}</c>`;
+  const whole = {
+    'xl/workbook.xml': sheetsXml(['Notes &amp; more'], ['Kept', 'hidden'], ['Data']),
+    'xl/_rels/workbook.xml.rels': linksXml('worksheets/sheet1.xml', '/xl/worksheets/sheet2.xml', 'worksheets/sheet3.xml'),
+    'xl/sharedStrings.xml': '<sst><si><t>Flow</t></si><si><r><t>m</t></r><r><t xml:space="preserve">³ &lt;5</t></r></si><si/><si><t>say &quot;x&quot;</t><rPh><t>no</t></rPh></si></sst>',
+    'xl/styles.xml': '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd hh:mm"/><numFmt numFmtId="165" formatCode="[Red]0.0&quot; dm&quot;"/><numFmt numFmtId="166" formatCode="[h]:mm"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/></cellXfs></styleSheet>',
+    'xl/worksheets/sheet1.xml': sheet(`<row r="1">${cell('A1', 'Read me', 'inlineStr')}</row>`),
+    'xl/worksheets/sheet2.xml': sheet(`<row r="1">${cell('A1', 7)}</row>`),
+    'xl/worksheets/sheet3.xml': sheet(`<row r="1">${cell('A1', 0, 's')}${cell('C1', 1, 's')}<c r="D1" t="s"/></row><row r="2"/><row r="3">${cell('A3', 1.5)}${cell('B3', 46381, '', 1)}${cell('C3', 2)}</row>`
+      + `<row r="4">${cell('A4', '1e-3')}${cell('B4', 46381.75, '', 2)}${cell('C4', 3, '', 3)}</row><row r="5">${cell('A5', 3)}${cell('B5', 0.25, '', 4)}<c r="C5"/>${cell('D5', 1, 'b')}</row><row r="6">${cell('A6', 'a "b"', 'str')}${cell('B6', '#N/A', 'e')}${cell('C6', 3, 's')}</row>`),
+  };
+  const opened = await D.openData(book(whole), zip);
+  same('a workbook’s sheets, but for the hidden one', opened.sheets, ['Notes & more', 'Data']);
+  same('  a sheet as the text it would be pasted as', (await opened.text(1)).split('\n'), ['Flow\t\tm³ <5\t', '1.5\t2026-12-25\t2\t', '0.001\t2026-12-25 18:00\t3\t', '3\t06:00\t\tTRUE', '"a ""b"""\t#N/A\t"say ""x"""\t']);
+  same('  the first sheet with numbers is not the first of all', [await D.firstSheet(opened), await D.firstSheet(await D.openData(book({ ...whole, 'xl/worksheets/sheet3.xml': sheet([5, 6, 7, 8, 9].map((v, i) => `<row r="${i + 1}">${cell(`A${i + 1}`, v)}</row>`).join('')) }), zip))], [0, 1]);
+  const early = await D.openData(book({ ...whole, 'xl/workbook.xml': whole['xl/workbook.xml'].replace('<workbookPr/>', '<workbookPr date1904="1"/>') }), zip);
+  same('  days counted from 1904', (await early.text(1)).split('\n')[1].split('\t')[1], '2030-12-26');
+  const prefixed = (xml) => xml.replace(/<(\/?)(?=\w)/g, '<$1x:');
+  same('  a program that writes a prefix before every name', (await (await D.openData(book(Object.fromEntries(Object.entries(whole).map(([k, v]) => [k, prefixed(v)]))), zip)).text(1)).split('\n')[1], '1.5\t2026-12-25\t2\t');
+  same('  sheets that are all hidden are all told', (await D.openData(book({ ...whole, 'xl/workbook.xml': sheetsXml(['One', 'hidden'], ['Two', 'veryHidden']) }), zip)).sheets, ['One', 'Two']);
+  same('  a sheet that is a chart is none', (await D.openData(book({ ...whole, 'xl/_rels/workbook.xml.rels': linksXml('chartsheets/sheet1.xml', 'worksheets/sheet2.xml', 'worksheets/sheet3.xml'), 'xl/chartsheets/sheet1.xml': '<x/>' }), zip)).sheets, ['Data']);
+  same('  rows and cells need not say where they are', D.sheetRows(sheet('<row><c><v>1</v></c><c t="inlineStr"><is><t>two</t></is></c></row><row/><row ht="15"/><row spans="1:2"><c/><c><v>4</v></c></row>'), []), [[1, 'two'], ['', 4]]);
+  const text = await D.openData(fileOf(bytesOf('a,b\n1,2')), () => { throw new Error('not asked for'); });
+  same('a text has no sheets, and needs no JSZip', [text.sheets, await text.text()], [[], 'a,b\n1,2']);
+  const refused = async (label, file, words) => throwsLater(`refused: ${label}`, async () => (await D.openData(file, zip)).text(0), words);
+  await refused('more than fifty megabytes', fileOf([], 51 * 1024 * 1024), 'larger than 50 MB');
+  await refused('a workbook of the older kind, or a locked one', fileOf([0xd0, 0xcf, 0x11, 0xe0, 1]), 'save it as .xlsx without a password');
+  await refused('a PDF', fileOf(bytesOf('%PDF-1.7')), 'copy the numbers out of it');
+  await refused('a picture', fileOf([0x89, 0x50, 0x4e, 0x47, 13, 10, 0, 0]), 'neither text nor an Excel workbook');
+  await refused('an OpenDocument sheet', book({ 'content.xml': '<x/>' }), 'OpenDocument');
+  await refused('a binary workbook', book({ 'xl/workbook.bin': 'x' }), 'binary workbook');
+  await refused('a ZIP file of something else', book({ 'a.txt': 'x' }), 'neither text nor an Excel workbook');
+  await refused('a ZIP file that is damaged', fileOf([0x50, 0x4b, 3, 4, 1, 2]), 'damaged');
+  await refused('a workbook without a sheet', book({ ...whole, 'xl/workbook.xml': '<workbook><sheets/></workbook>' }), 'no sheet of cells');
+  await refused('a sheet that unpacks to gigabytes', book({ ...whole, 'xl/worksheets/sheet1.xml': 'BOMB' }), 'more than this page reads');
+  await refused('a part that is damaged', book({ ...whole, 'xl/worksheets/sheet1.xml': 'BROKEN' }), 'damaged');
+  await refused('a cell beyond the last column', book({ ...whole, 'xl/worksheets/sheet1.xml': sheet(`<row r="1">${cell('ZZZZZ1', 1)}</row>`) }), 'outside what a sheet can hold');
+  same('a cell with a tab, a quote or a line break is one cell again', table(D.rowsText([['a\tb', 'c'], [1, 'x "y"\nz'], [2, '']])), { 'a\tb': [1, 2] });
+
+  /* much of it */
+  const begun = process.cpuUsage();
+  const rows = Array.from({ length: 200000 }, (_, i) => `${i + 1},${(i * 7919) % 10007 / 10},w${i % 9}`).join('\n');
+  const big = D.readValues(`nr,v,site\n${rows}`);
+  check('two hundred thousand lines, in seconds', big.name === 'v' && big.values.length === 200000 && worked(begun) < 15000, `${big.name}, ${big.values.length}, ${worked(begun)} ms`);
+  check('a list of 300,000 numbers', D.readValues(Array.from({ length: 300000 }, (_, i) => i % 7).join(' ')).values.length === 300000);
+}
+
+/* ---- 15. a distribution in words ------------------------------------------------------------ */
+
+if (on(15)) {
+  const W = await imp('words.js');
+  const made = (d) => S.repairDist({ slot: 0, kind: 'family', family: 'normal', ...d });
+  const words = (d) => W.wholeWords(made(d));
+  const five = { 'mu-sigma': { mu: '5', sigma: '2' } };
+  for (const [want, d] of [
+    ['Normal: Mean μ 5, SD σ 2,5', { values: { 'mu-sigma': { mu: '5', sigma: ' 2,5 ' } } }],
+    ['Normal: Mean μ 5, SD σ 2; shifted by 3; truncated to 0 to 9', { values: five, shift: '3', trunc: { lo: '0', hi: '9' } }],
+    ['Normal: Mean μ 5, SD σ 2; truncated to values from 0', { values: five, trunc: { lo: '0' } }],
+    ['Normal: Mean μ 5, SD σ 2; truncated at its percentiles up to 95 %', { values: five, trunc: { hi: '95', by: 'percentile' } }],
+    ['Normal: Mean μ 5, SD σ 2; truncated at its percentiles 5 % to 95 %', { values: five, trunc: { lo: '5', hi: '95', by: 'percentile' } }],
+    ['Normal: solved for mean 3 and the 95 % percentile 7', { param: 'known', known: [{ prop: 'mean', value: '3' }, { prop: 'q', p: '95', value: '7' }] }],
+    ['Empirical (kernel density): 3 values (typed); bandwidth by Silverman’s rule', { kind: 'empirical', data: [1, 2, 3], dataLabel: 'typed' }],
+    ['Empirical (kernel density): 1 value; bandwidth 0.4, in ln x', { kind: 'empirical', data: [1], emp: { bw: 'given', bwValue: '0.4', log: true } }],
+    ['Empirical (histogram): 1,200 values; 12 bins', { kind: 'empirical', data: new Array(1200).fill(1), emp: { method: 'histogram', bins: 'count', binCount: '12' } }],
+    ['Empirical (histogram): 2 values; bins by the Freedman–Diaconis rule', { kind: 'empirical', data: [1, 2], emp: { method: 'histogram', bins: 'fd' } }],
+    ['Cumulative table: x and the probability of at most x: 0: 0; 1: 0.5; 3: 1', { kind: 'table', table: { text: '0 0\n1 0.5\n3 1' } }],
+    ['Probability table: x and its probability: 1: 0.5; 2: 0.5', { kind: 'table', table: { mode: 'pmf', text: '1 0,5\n2 0,5', comma: true } }],
+    ['Mixture of A, B and D: weights A 0.5, B 2, D 3', { kind: 'mix', mix: { weights: { A: '0.5', B: '2', C: '0', D: '3', E: '' } } }],
+  ]) check(`in words: ${want.slice(0, 70)}`, words(d) === want, words(d));
+  same('  the expression of a Monte Carlo once', words({ kind: 'mc', mc: { expr: 'A * B', n: '5000', seed: '7', scheme: 'lhs', method: 'ecdf' }, shift: '1' }).split('A * B').length, 2);
+  const long = words({ kind: 'table', table: { text: Array.from({ length: 100 }, (_, i) => `${i} ${i / 99}`).join('\n') } });
+  check('  a table of many rows is cut', long.endsWith('; and 76 more rows') && long.length < 1200, long.slice(-60));
+  const whole = (d) => !/undefined|NaN|\[object/.test(W.wholeWords(d));
+  check('no kind without words', ['empirical', 'table', 'mix', 'mc'].every((kind) => W.kindLabel(made({ kind })).length > 5 && whole(made({ kind }))));
+  same('nor any family, in any of the ways it is given', FAMILIES.filter((f) => !parameterisationsOf(f).every((par) => { const d = made({ family: f.id, param: par.id, values: { [par.id]: S.valuesFor(par, f.defaults) } }); return d.param === par.id && whole(d) && W.wholeWords(d).startsWith(`${f.label}: `); })).map((f) => f.id), []);
+
+  const fitted = (info, params) => W.fitWords(made({ fitInfo: { method: 'mle', n: 40, params: { mu: 5, sigma: 2 }, ...info } }), { family: FAMILIES.find((f) => f.id === 'normal'), params });
+  const at = { mu: 5, sigma: 2 };
+  same('where a fit came from', [fitted({ logL: -12.5 }, at), fitted({ method: 'mom' }, at), fitted({ n: 43, limits: 3, logL: -9 }, at), fitted({ method: 'points', n: 3, rms: 1e-9 }, at), fitted({ method: 'points', n: 3, rms: 0.0096 }, at)],
+    ['Fitted by maximum likelihood to 40 values, log-likelihood -12.5.', 'Fitted by the method of moments to 40 values.', 'Fitted by maximum likelihood to 40 values and 3 limits, log-likelihood -9.', 'Fitted to 3 percentiles, going through them all.', 'Fitted to 3 percentiles, 0.96 percentage points off them.']);
+  same('  and that it is the fit no more', fitted({}, { mu: 6, sigma: 2 }), 'Fitted by maximum likelihood to 40 values; its parameters have been changed since. The fit gave μ = 5, σ = 2.');
+  check('  the last bits are no change', fitted({}, { mu: 5 * (1 + 1e-12), sigma: 2 }).endsWith('40 values.'));
+}
+
+/* ---- 16. the worked examples ------------------------------------------------------------------ */
+
+if (on(16)) {
+  const { EXAMPLES, exampleState, exampleShapes } = await imp('examples.js');
+  const { fitAll, rankFits } = await imp('fit.js');
+  const { readValues } = await imp('datafile.js');
+  const { substitute } = await imp('limits.js');
+  const { describeSample } = await imp('kit.js');
+  same('seven of them, each with a name of its own', [EXAMPLES.length, new Set(EXAMPLES.map((x) => x.id)).size, new Set(EXAMPLES.map((x) => x.title)).size], [7, 7, 7]);
+  const of = (d) => { const par = parameterisationsOf(FAMILIES.find((f) => f.id === d.family)).find((p) => p.id === d.param); return makeDistribution({ family: d.family, params: par.to(Object.fromEntries(par.fields.map((f) => [f.key, Number(d.values[d.param][f.key])]))) }); };
+  const told = {};
+  for (const x of EXAMPLES) {
+    const s = exampleState(x);
+    same(`${x.id}: a set the page reads as it is`, S.readState(JSON.parse(S.setText(s))), copy(s));
+    check(`${x.id}: a tab, and no more words than there is room for`, ['chart', 'fit'].includes(x.tab) && x.text.length < 600 && s.about.text === x.text && s.about.title === x.title && x.title.length < 45 && x.words.length < 140);
+    check(`${x.id}: its shapes can be drawn`, exampleShapes(x).length > 0 && exampleShapes(x).every((spec) => Number.isFinite(makeDistribution(spec).quantile(0.5))));
+    same(`${x.id}: made anew each time, the same`, copy(exampleState(x).dists.map(({ id, ...d }) => d)), copy(s.dists.map(({ id, ...d }) => d)));
+    told[x.id] = { text: x.text, words: x.words, D: s.dists.map((d) => (d.kind === 'family' ? of(d) : null)), got: s.fit.text ? readValues(s.fit.text) : null };
+  }
+  /* what their words say, against what the page makes of them */
+  const has = (id, ...bits) => check(`${id}: it is so that ${bits.join(', ')}`, bits.every((b) => told[id].text.includes(b)), told[id].text);
+  const figures = (v, n) => String(+v.toPrecision(n));
+
+  const [ln, ga] = told.tails.D;
+  has('tails', `${figures(ln.stats().mean, 3)} and ${figures(ln.stats().sd, 2)}`, 'nearly a third larger');
+  check('tails: the same mean and SD', close(ga.stats().mean, ln.stats().mean, 1e-4) && close(ga.stats().sd, ln.stats().sd, 1e-4));
+  check('tails: nearly a third larger at the 99.9th percentile', ln.quantile(0.999) / ga.quantile(0.999) > 1.28 && ln.quantile(0.999) / ga.quantile(0.999) < 1.334, ln.quantile(0.999) / ga.quantile(0.999));
+
+  const lab = told.limits.got;
+  const gmOf = (values, limits) => { const { params } = fitAll(values, { families: ['lognormal'], methods: ['mle'], ...(limits ? { limits } : {}) }).results[0]; return [Math.exp(params.mu), Math.exp(params.sigma)].map((v) => v.toFixed(2)); };
+  const [g, sd] = gmOf(lab.values, lab.limits);
+  const [g0, sd0] = gmOf(lab.values, null);
+  has('limits', `Of the ${lab.values.length + lab.limits[0].n} samples ${lab.limits[0].n} are`, `a geometric mean of ${g} for 0.8, and a geometric SD of ${sd} for 2.4`, `it is ${g0} and ${sd0}`);
+  check('limits: half the limit in their place is another fit', gmOf(substitute(lab.values, lab.limits), null)[0] !== g);
+
+  has('expert', `its median is ${figures(told.expert.D[0].quantile(0.5), 2)} where the expert said 10`, 'a triangle from 2 to 40 with its top at 10');
+
+  const ranked = (values, kind) => rankFits(fitAll(values, { methods: ['mle'], kind }).results, 'aic').filter((r) => !r.why);
+  const year = told.extremes.got;
+  const best = ranked(year.values, 'continuous');
+  const about = describeSample(year.values);
+  const A = told.extremes.D[0];
+  same('extremes: sixty years, and the GEV and the Gumbel first', [year.values.length, best.slice(0, 2).map((r) => r.family).sort()], [60, ['gev', 'gumbel']]);
+  check('extremes: A has the mean and the SD of the data', close(about.mean, A.stats().mean, 1e-4) && close(about.sd1, A.stats().sd, 1e-3), JSON.stringify([about.mean, about.sd1]));
+  has('extremes', `the hundred-year level ${Math.round(makeDistribution({ family: best[0].family, params: best[0].params }).quantile(0.99) - A.quantile(0.99))} cm lower`);
+
+  const [asIs, disturbed, , single] = told.outliers.D;
+  near('outliers: D has the SD of the mixture', single.stats().sd, Math.sqrt(0.9 * asIs.stats().variance + 0.1 * disturbed.stats().variance), 1e-5);
+  check('outliers: five times as noisy', disturbed.stats().sd === 5 * asIs.stats().sd && told.outliers.words.includes('five times as noisy'));
+
+  const weeks = told.counts.got.values;
+  const spread = describeSample(weeks);
+  const poisson = told.counts.D[0];
+  near('counts: A has the mean of the data', poisson.stats().mean, spread.mean, 1e-4);
+  check('counts: three times the variance', close(spread.sd1 ** 2 / spread.mean, 3, 0.05), spread.sd1 ** 2 / spread.mean);
+  same('counts: the negative binomial comes first', ranked(weeks, 'discrete')[0].family, 'negbinomial');
+  has('counts', `in ${['none', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'][weeks.filter((v) => v >= 10).length]} of ${weeks.length}`, 'in one week of a hundred');
+  check('counts: ten or more, one week in a hundred by A', close(poisson.sf(9), 0.01, 0.2), poisson.sf(9));
+}
 
 console.log(`\n${checks - failed} of ${checks} checks passed`);
 process.exitCode = failed ? 1 : 0;

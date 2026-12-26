@@ -27,7 +27,7 @@ export function probBetween(D, a, b) {
   return Math.min(1, Math.max(0, p));
 }
 
-/** P(X <= x), P(X > x), P(a < X <= b), the density (or probability) and hazard at x. */
+/** P(X <= x), P(X > x), P(a < X <= b), an infinite end being no bound, the density (or probability) and hazard at x. */
 export function probabilities(D, x, a, b) {
   const out = { cdf: NaN, sf: NaN, between: NaN, density: NaN, hazard: NaN };
   if (Number.isFinite(x)) {
@@ -36,8 +36,10 @@ export function probabilities(D, x, a, b) {
     out.density = D.pdf(x);
     out.hazard = D.hazard(x);
   }
-  if (Number.isFinite(a) && Number.isFinite(b)) {
+  if (!Number.isNaN(a) && !Number.isNaN(b)) {
     if (b < a) out.between = 0;
+    else if (a === -Infinity) out.between = b === Infinity ? 1 : D.cdf(b);
+    else if (b === Infinity) out.between = D.sf(a);
     else {
       /* from whichever side keeps the digits */
       const Fa = D.cdf(a);

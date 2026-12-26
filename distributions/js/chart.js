@@ -15,16 +15,27 @@
    percentiles of each distribution, and the area between two values under
    the selected one.
 
+   Of data that are known in part only as limits (limits.js), a histogram has
+   the values that are known, as shares of them all, and the cumulative curve
+   is the one the limits leave them.
+
+   Every point of a curve is drawn: Plotly otherwise leaves out those near a
+   straight line, and in a wide chart the corners that makes are seen.
+
    Marks follow the page's chart rules: 2px lines, a 10 % wash under a
    density, hairline solid grid, the legend above the plot whenever there are
    two or more distributions, one tooltip listing every curve at the x under
    the pointer, value first. Names are escaped before they reach Plotly.
+
+   No page in it but for theme() and colourKey(): plotter.js puts a figure in
+   its place.
    ========================================================================== */
 
 import { normQuantile, normCdf, LN10 } from './special.js';
-import { escapeHtml, fmt, parseNum } from './format.js';
-import { symbolOf } from './kit.js';
+import { escapeHtml, fmt, parseCount, parseNum } from './format.js';
 import { binCount } from './empirical.js';
+import { once } from './once.js';
+import { countLimits, stepLine, positionsOf } from './limits.js';
 
 export const FUNCTIONS = {
   pdf: { label: 'Density / probability', short: 'f(x)' },
@@ -73,6 +84,20 @@ export function colourKey(slot, th, dotted = false) {
   return key;
 }
 
+/** What a row or a column of a table is of: the key of the curve and the name, which takes several lines where it is long. */
+export function keyed(slot, th, name, dotted = false) {
+  const box = document.createElement('span');
+  box.className = 'ds-named';
+  box.append(colourKey(slot, th, dotted), name);
+  return box;
+}
+
+/* A name in a chart so many pixels wide, cut where it would take more than a share of that. */
+function nameFor(name, width, share) {
+  const most = width > 0 ? Math.max(14, Math.floor((width - 70) * share / 6)) : Infinity;
+  return name.length > most ? `${name.slice(0, most - 1).trimEnd()}…` : name;
+}
+
 export function withAlpha(colour, alpha) {
   const hex = String(colour).replace('#', '');
   const n = parseInt(hex.length === 3 ? hex.replace(/./g, (c) => c + c) : hex, 16);
@@ -86,6 +111,13 @@ function probRange(s) {
   return [Math.min(Math.max(s.pmin / 100, 1e-12), 0.49), Math.max(Math.min(s.pmax / 100, 1 - 1e-12), 0.51)];
 }
 
+/* The least and the largest of what is known of some data, sorted: their values and their limits. */
+function endsOf(data, limits) {
+  let [a, b] = [data[0], data[data.length - 1]];
+  for (const { at } of limits || []) { a = Math.min(a, at); b = Math.max(b, at); }
+  return [a, b];
+}
+
 /**
  * The x-range covering every item's [Q(pmin), Q(pmax)] (and its data, when
  * shown), or the values given. For a log axis, positive.
@@ -96,8 +128,7 @@ export function axisRange(items, s) {
   const [pmin, pmax] = probRange(s);
   for (const it of items) {
     const D = it.D;
-    let a = D.quantile(pmin);
-    let b = D.isf(1 - pmax);
+    let [a, b] = once(D, `ends ${pmin} ${pmax}`, () => [D.quantile(pmin), D.isf(1 - pmax)]);
     if (s.logx) {
       if (!(b > 0)) continue;
       if (!(a > 0)) a = Math.max(D.quantile(0.5) > 0 ? D.quantile(0.5) / 1e3 : b / 1e6, Number.MIN_VALUE);
@@ -106,8 +137,7 @@ export function axisRange(items, s) {
     if (Number.isFinite(a)) lo = Math.min(lo, a);
     if (Number.isFinite(b)) hi = Math.max(hi, b);
     if (s.showData && it.data && it.data.length) {
-      const d0 = it.data[0];
-      const d1 = it.data[it.data.length - 1];
+      const [d0, d1] = endsOf(it.data, it.limits);
       if (!s.logx || d0 > 0) lo = Math.min(lo, d0);
       hi = Math.max(hi, d1);
     }
@@ -144,15 +174,13 @@ function valueGrid(D, lo, hi, s) {
   }
   /* quantiles evenly spread in normal scores, for the tails */
   const [pmin, pmax] = probRange(s);
-  const z0 = normQuantile(pmin);
-  const z1 = normQuantile(pmax);
-  const M = 160;
-  for (let i = 0; i <= M; i++) {
-    const z = z0 + (z1 - z0) * i / M;
-    const u = normCdf(z);
-    const x = D.at(u, normCdf(-z));
-    if (x > lo && x < hi) xs.push(x);
-  }
+  const spread = once(D, `spread ${pmin} ${pmax}`, () => {
+    const z0 = normQuantile(pmin);
+    const z1 = normQuantile(pmax);
+    const M = 160;
+    return Array.from({ length: M + 1 }, (_, i) => { const z = z0 + (z1 - z0) * i / M; return D.at(normCdf(z), normCdf(-z)); });
+  });
+  for (const x of spread) if (x > lo && x < hi) xs.push(x);
   /* the support ends, with a point just outside, so a jump is drawn as an edge */
   for (const e of D.support) {
     if (!Number.isFinite(e) || e < lo || e > hi) continue;
@@ -180,8 +208,13 @@ function stemLines(c, off) {
  * where stems marks a discrete distribution drawn as stems.
  */
 export function curve(D, fn, lo, hi, s) {
-  if (fn === 'quantile') return quantileCurve(D, s);
-  if (D.kind === 'discrete') return discreteCurve(D, fn, lo, hi);
+  return once(D, [fn, lo, hi, !!s.logx, ...probRange(s)].join(' '), () => {
+    if (fn === 'quantile') return quantileCurve(D, s);
+    return D.kind === 'discrete' ? discreteCurve(D, fn, lo, hi) : smoothCurve(D, fn, lo, hi, s);
+  });
+}
+
+function smoothCurve(D, fn, lo, hi, s) {
   const xs = valueGrid(D, lo, hi, s);
   const y = xs.map((x) => {
     if (fn === 'pdf') { const f = D.pdf(x); return clean(s.logx ? f * x * LN10 : f); }
@@ -264,7 +297,7 @@ export function histogramBins(vals, bins) {
   const a = vals[0];
   const b = vals[n - 1];
   const rule = (bins && bins.rule) || 'fd';
-  const v = bins ? parseNum(bins.value) : NaN;
+  const v = bins ? (rule === 'count' ? parseCount : parseNum)(bins.value) : NaN;
   if (rule === 'width' && v > 0 && Number.isFinite(v)) {
     const a0 = Math.floor(a / v) * v;
     const k = Math.min(MAX_BINS, Math.max(1, Math.ceil((b - a0) / v)));
@@ -292,13 +325,13 @@ export function syncBinsField(sel, input, bins) {
   input.hidden = !needs;
   input.placeholder = bins.rule === 'count' ? 'bins' : 'width';
   input.setAttribute('aria-label', bins.rule === 'count' ? 'Number of bins' : 'Bin width (in decades on a logarithmic x-axis)');
-  const v = parseNum(bins.value);
+  const v = (bins.rule === 'count' ? parseCount : parseNum)(bins.value);
   const ok = !needs || String(bins.value).trim() === '' || (bins.rule === 'count' ? Number.isInteger(v) && v >= 1 && v <= MAX_BINS : v > 0 && Number.isFinite(v));
   input.setAttribute('aria-invalid', String(!ok));
 }
 
-/* A histogram of the data as a stepped area: density (per decade on a log axis). */
-function histogramTrace(data, lo, hi, s, colour, key, what = 'data') {
+/* A histogram of the data as a stepped area: density (per decade on a log axis), of `total` values where some are not among them. */
+function histogramTrace(data, lo, hi, s, colour, key, what = 'data', total = data.length) {
   const vals = s.logx ? data.filter((v) => v > 0).map(Math.log10) : Array.from(data);
   const n = vals.length;
   if (n < 2) return null;
@@ -311,7 +344,7 @@ function histogramTrace(data, lo, hi, s, colour, key, what = 'data') {
   for (let i = 0; i < k; i++) {
     const e0 = a + i * width;
     const e1 = a + (i + 1) * width;
-    const h = counts[i] / (data.length * width);   // density of log10 x, per decade, or of x
+    const h = counts[i] / (total * width);   // density of log10 x, per decade, or of x
     const X0 = s.logx ? Math.pow(10, e0) : e0;
     const X1 = s.logx ? Math.pow(10, e1) : e1;
     if (i === 0) { xs.push(X0); ys.push(0); }
@@ -326,16 +359,13 @@ function histogramTrace(data, lo, hi, s, colour, key, what = 'data') {
   };
 }
 
-/* The empirical CDF as steps; past 4,000 values at 2,000 evenly spaced
-   ranks, which a screen cannot tell from every step. */
-function ecdfTrace(data, lo, hi, fn, colour, key, what = 'data') {
+/* The empirical CDF as the corners of its steps; past 4,000 values at 2,000
+   evenly spaced ranks, which a screen cannot tell from every step. */
+function ecdfLine(data, lo, hi) {
   const n = data.length;
-  const xs = [lo];
-  const ys = [fn === 'cdf' ? 0 : 1];
-  const step = (i) => {
-    xs.push(data[i]);
-    ys.push(fn === 'cdf' ? (i + 1) / n : 1 - (i + 1) / n);
-  };
+  const x = [lo];
+  const y = [0];
+  const step = (i) => { x.push(data[i]); y.push((i + 1) / n); };
   if (n > 4000) {
     const m = 2000;
     let last = -1;
@@ -345,43 +375,57 @@ function ecdfTrace(data, lo, hi, fn, colour, key, what = 'data') {
       if (i > last) { step(i); last = i; }
     }
   } else {
-    for (let i = 0; i < n; i++) {
-      if (i + 1 < n && data[i + 1] === data[i]) continue;
-      step(i);
-    }
+    for (let i = 0; i < n; i++) if (i + 1 >= n || data[i + 1] !== data[i]) step(i);
   }
-  xs.push(hi);
-  ys.push(ys[ys.length - 1]);
+  x.push(hi);
+  y.push(y[y.length - 1]);
+  return { x, y };
+}
+
+/* The same for data with limits among them, whose steps are given (limits.js). */
+function stepsLine(steps, lo, hi) {
+  const { x, y } = stepLine(steps, lo, hi);
+  const every = Math.ceil(x.length / 4000);
+  const kept = (v, i) => i % every === 0 || i === x.length - 1;
+  return every > 1 ? { x: x.filter(kept), y: y.filter(kept) } : { x, y };
+}
+
+function ecdfTrace(data, lo, hi, fn, colour, key, what = 'data', steps = null) {
+  const { x, y } = steps ? stepsLine(steps, lo, hi) : ecdfLine(data, lo, hi);
   return {
-    type: 'scatter', mode: 'lines', x: xs, y: ys, line: { color: withAlpha(colour, 0.6), width: 1.5, shape: 'hv', dash: overlayLine(what) },
+    type: 'scatter', mode: 'lines', x, y: fn === 'cdf' ? y : y.map((v) => 1 - v), line: { color: withAlpha(colour, 0.6), width: 1.5, shape: 'hv', dash: overlayLine(what) },
     hoverinfo: 'skip', showlegend: false, legendgroup: key, name: what,
   };
 }
 
-function frequencyTrace(data, colour, key, what = 'data') {
+function frequencyTrace(data, colour, key, what = 'data', total = data.length) {
   const counts = new Map();
   for (const v of data) counts.set(v, (counts.get(v) || 0) + 1);
   const xs = [...counts.keys()].sort((a, b) => a - b);
   return {
-    type: 'scatter', mode: 'markers', x: xs, y: xs.map((x) => counts.get(x) / data.length),
+    type: 'scatter', mode: 'markers', x: xs, y: xs.map((x) => counts.get(x) / total),
     marker: { symbol: what === 'sample' ? 'diamond-open' : 'circle-open', size: 9, color: colour, line: { width: 2 } },
     hoverinfo: 'skip', showlegend: false, legendgroup: key, name: what,
   };
 }
 
+/* Each value with its plotting position: the middle of its own step. */
+const positions = (data, steps) => (steps ? positionsOf(steps) : { x: data, p: Float64Array.from(data, (_, i) => (i + 0.5) / data.length) });
+
 /* Sorted values against their plotting positions, at most 400 of them. */
-function quantileMarkers(data, colour, key, what) {
-  const n = data.length;
+function quantileMarkers(data, colour, key, what, steps = null) {
+  const at = positions(data, steps);
+  const n = at.x.length;
   const step = Math.max(1, Math.floor(n / 400));
   const px = [];
   const py = [];
-  for (let i = 0; i < n; i += step) { px.push((i + 0.5) / n); py.push(data[i]); }
+  for (let i = 0; i < n; i += step) { px.push(at.p[i]); py.push(at.x[i]); }
   return { type: 'scatter', mode: 'markers', x: px, y: py, marker: { size: 4, color: withAlpha(colour, 0.5), symbol: what === 'sample' ? 'diamond' : 'circle' }, hoverinfo: 'skip', showlegend: false, legendgroup: key, name: what };
 }
 
 /* ---- what every chart shares ------------------------------------------------------------------------- */
 
-const FONT = '"IBM Plex Sans", verdana, sans-serif';
+const FONT = '"IBM Plex Sans", "Helvetica Neue", Arial, sans-serif';
 
 /* An axis in the theme's colours. */
 const axisBase = (th) => ({ gridcolor: th.grid, linecolor: th.grid, zeroline: false, color: th.text2, tickfont: { size: 11, color: th.text2 }, automargin: true });
@@ -392,7 +436,7 @@ function layoutBase(th, several, b) {
     paper_bgcolor: th.bg, plot_bgcolor: th.bg,
     font: { family: FONT, size: 11, color: th.text2 },
     margin: { l: 58, r: 14, t: several ? 34 : 12, b },
-    legend: { orientation: 'h', x: 0, xanchor: 'left', y: 1.01, yanchor: 'bottom', font: { size: 11, color: th.text }, bgcolor: 'rgba(0,0,0,0)' },
+    legend: { orientation: 'h', traceorder: 'normal', x: 0, xanchor: 'left', y: 1.01, yanchor: 'bottom', font: { size: 11, color: th.text }, bgcolor: 'rgba(0,0,0,0)' },
     hoverlabel: { bgcolor: th.bg, bordercolor: th.grid, font: { color: th.text, size: 12, family: FONT } },
   };
 }
@@ -507,7 +551,7 @@ function heights(traces, above = -Infinity) {
 /**
  * The traces and layout of one chart.
  *
- * @param {Array<{key, name, slot, D, data, visible}>} items
+ * @param {Array<{key, name, slot, D, data, limits, steps, visible}>} items   limits and steps: of data known in part only as limits
  * @param {string} fn         one of FUNCTIONS
  * @param {Object} s          { logx, logy, showData, showSamples, pmin, pmax, xmin, xmax }
  * @param {Object} th         theme()
@@ -544,7 +588,9 @@ export function figure(items, fn, s, th, opts = {}) {
   const offsetOf = (it) => (dodge ? (stemmed.indexOf(it) - (stemmed.length - 1) / 2) * dodge : 0);
   for (const it of items) {
     const { colour, dash } = slotStyle(it.slot, th);
-    const name = escapeHtml(it.name);
+    const wide = opts.size && opts.size[0];
+    const name = escapeHtml(nameFor(it.name, wide, 1));
+    const brief = escapeHtml(nameFor(it.name, wide, 0.6)); /* beside its value, in the box under the pointer */
     const key = it.key;
     if (!it.visible || !it.D) {
       traces.push({ type: 'scatter', mode: 'lines', x: [], y: [], name, legendgroup: key, visible: 'legendonly', showlegend: several, line: { color: colour, width: 2, dash } });
@@ -552,16 +598,18 @@ export function figure(items, fn, s, th, opts = {}) {
     }
     const D = it.D;
     const c = curve(D, fn, lo, hi, sx);
-    const hover = `<b>%{y:.4~g}</b>  ${name}<extra></extra>`;
+    const hover = `<b>%{y:.4~g}</b>  ${brief}<extra></extra>`;
     for (const [what, on, values] of [['data', s.showData, it.data], ['sample', s.showSamples, it.sample]]) {
       if (!on || !values || values.length < 2 || fn === 'hazard') continue;
       let t = null;
-      if (fn === 'pdf') t = D.kind === 'discrete' ? frequencyTrace(values, colour, key, what) : histogramTrace(values, lo, hi, sx, colour, key, what);
-      else if (fn === 'cdf' || fn === 'sf') t = ecdfTrace(values, lo, hi, fn, colour, key, what);
-      else if (fn === 'quantile') t = quantileMarkers(values, colour, key, what);
+      const steps = what === 'data' && it.limits ? it.steps : null;
+      const total = values.length + (steps ? countLimits(it.limits) : 0);
+      if (fn === 'pdf') t = D.kind === 'discrete' ? frequencyTrace(values, colour, key, what, total) : histogramTrace(values, lo, hi, sx, colour, key, what, total);
+      else if (fn === 'cdf' || fn === 'sf') t = ecdfTrace(values, lo, hi, fn, colour, key, what, steps);
+      else if (fn === 'quantile') t = quantileMarkers(values, colour, key, what, steps);
       if (t) fills.push(t);
     }
-    markWith(it, colour, name);
+    markWith(it, colour, brief);
     if (c.stems) {
       const off = offsetOf(it);
       if (fn === 'pdf' && opts.shade && opts.shade.key === key) {
@@ -572,11 +620,11 @@ export function figure(items, fn, s, th, opts = {}) {
       traces.push({
         type: 'scatter', mode: 'markers', x: off ? c.x.map((v) => v + off) : c.x, y: c.y, customdata: c.x, name, legendgroup: key, showlegend: false,
         marker: c.x.length <= 80 ? { size: 9, color: colour, line: { color: th.bg, width: 2 } } : { size: 6, color: colour, opacity: 0 },
-        hovertemplate: off ? `<b>%{y:.4~g}</b>  ${name} at %{customdata}<extra></extra>` : hover,
+        hovertemplate: off ? `<b>%{y:.4~g}</b>  ${brief} at %{customdata}<extra></extra>` : hover,
       });
       continue;
     }
-    const line = { color: colour, width: 2, dash, shape: c.step ? 'hv' : 'linear' };
+    const line = { color: colour, width: 2, dash, shape: c.step ? 'hv' : 'linear', simplify: false };
     const isDensity = fn === 'pdf';
     traces.push({
       type: 'scatter', mode: 'lines', x: c.x, y: c.y, name, legendgroup: key, showlegend: several, line,
@@ -640,26 +688,6 @@ export function figure(items, fn, s, th, opts = {}) {
   return { data: [...fills, ...traces, ...onTop], layout, range: [lo, hi] };
 }
 
-/** Plotly's options for every chart on the page. */
-const PLOT_CONFIG = {
-  responsive: true,
-  displaylogo: false,
-  modeBarButtonsToRemove: ['lasso2d', 'select2d', 'autoScale2d', 'toggleSpikelines', 'hoverCompareCartesian', 'hoverClosestCartesian'],
-  toImageButtonOptions: { format: 'png', filename: 'distributions', scale: 2 },
-};
-
-/**
- * A chart put in its place on the page, as wide as that is now. In a tab that
- * is not open a place has no width, and Plotly would take one of its own: the
- * chart waits until the tab is opened, which draws what is in it.
- */
-export function plot(div, fig) {
-  if (!div.offsetParent) return;
-  Plotly.react(div, fig.data, fig.layout, PLOT_CONFIG);
-  /* the window may have been turned, or made wider, while another tab was open */
-  if (Math.abs(div._fullLayout.width - div.clientWidth) > 1) Plotly.Plots.resize(div);
-}
-
 /* ---- the fit diagnostics ------------------------------------------------------------------------------- */
 
 /**
@@ -669,35 +697,38 @@ export function plot(div, fig) {
  * @param {Float64Array} data sorted
  * @param {Array<{key, name, colour, D, band}>} fits   band: [{p, lo, hi}], where samples of
  *   the fit put its percentiles, drawn in the cumulative plot
+ * @param {Object} [opts]   { limits, steps: of data known in part only as limits, xname: what the values are }
  */
-export function fitFigure(data, fits, kind, th, logx, bins) {
-  const n = data.length;
+export function fitFigure(data, fits, kind, th, logx, bins, { limits = null, steps = null, xname = '' } = {}) {
+  const total = data.length + countLimits(limits);
   const traces = [];
   const name = (f) => escapeHtml(f.name);
-  const s = { logx: logx && data[0] > 0, logy: false, showData: true, pmin: 0.1, pmax: 99.9, bins };
-  let lo = data[0];
-  let hi = data[n - 1];
+  const [first, last] = endsOf(data, limits);
+  const s = { logx: logx && first > 0, logy: false, showData: true, pmin: 0.1, pmax: 99.9, bins };
+  let lo = first;
+  let hi = last;
   const pad = (hi - lo) * 0.05 || Math.abs(lo) * 0.1 || 1;
   if (!s.logx) { lo -= pad; hi += pad; } else { lo /= 1.2; hi *= 1.2; }
   const discrete = fits.length && fits.every((f) => f.D.kind === 'discrete');
   const several = fits.length > 1;
-  let xtitle = 'x';
+  let xtitle = escapeHtml(String(xname ?? '').trim()) || 'x';
   let ytitle = '';
   if (kind === 'pdf') {
-    if (discrete) traces.push(frequencyTrace(data, th.data, 'data'));
-    else { const h = histogramTrace(data, lo, hi, s, th.data, 'data'); if (h) traces.push(h); }
+    if (discrete) traces.push(frequencyTrace(data, th.data, 'data', 'data', total));
+    else { const h = histogramTrace(data, lo, hi, s, th.data, 'data', 'data', total); if (h) traces.push(h); }
     const dodge = discrete && fits.length > 1 && hi - lo < 300 ? Math.min(0.14, 0.42 / fits.length) : 0;
     fits.forEach((f, j) => {
       const c = curve(f.D, 'pdf', lo, hi, s);
       if (c.stems) {
         const off = dodge ? (j - (fits.length - 1) / 2) * dodge : 0;
-        traces.push({ type: 'scatter', mode: 'lines', ...stemLines(c, off), name: name(f), legendgroup: f.key, line: { color: f.colour, width: 2 }, hoverinfo: 'skip' });
+        traces.push({ type: 'scatter', mode: 'lines', ...stemLines(c, off), name: name(f), legendgroup: f.key, line: { color: f.colour, width: 2, simplify: false }, hoverinfo: 'skip' });
         traces.push({ type: 'scatter', mode: 'markers', x: c.x.map((v) => v + off), y: c.y, customdata: c.x, name: name(f), legendgroup: f.key, showlegend: false, marker: { size: 8, color: f.colour, line: { color: th.bg, width: 2 } }, hovertemplate: `<b>%{y:.4~g}</b>  ${name(f)} at %{customdata}<extra></extra>` });
       } else {
-        traces.push({ type: 'scatter', mode: 'lines', x: c.x, y: c.y, name: name(f), line: { color: f.colour, width: 2 }, hovertemplate: `<b>%{y:.4~g}</b>  ${name(f)}<extra></extra>` });
+        traces.push({ type: 'scatter', mode: 'lines', x: c.x, y: c.y, name: name(f), line: { color: f.colour, width: 2, simplify: false }, hovertemplate: `<b>%{y:.4~g}</b>  ${name(f)}<extra></extra>` });
       }
     });
-    ytitle = discrete ? 'Probability (circles: the data)' : s.logx ? 'Density per decade (shaded: the data)' : 'Density (shaded: the data)';
+    const what = limits ? 'the values that are known' : 'the data';
+    ytitle = discrete ? `Probability (circles: ${what})` : `${s.logx ? 'Density per decade' : 'Density'} (shaded: ${what})`;
   } else if (kind === 'cdf') {
     for (const f of fits.filter((x) => x.band)) {
       const there = f.band.filter((b) => Number.isFinite(b.lo) && Number.isFinite(b.hi) && (!s.logx || b.lo > 0));
@@ -706,24 +737,28 @@ export function fitFigure(data, fits, kind, th, logx, bins) {
         fill: 'toself', fillcolor: withAlpha(f.colour, 0.18), line: { width: 0, color: f.colour }, hoverinfo: 'skip', name: '95 % band',
       });
     }
-    traces.push({ ...ecdfTrace(data, lo, hi, 'cdf', th.data, 'data'), name: 'data', line: { color: th.data, width: 2, shape: 'hv' } });
+    traces.push({ ...ecdfTrace(data, lo, hi, 'cdf', th.data, 'data', 'data', limits ? steps : null), name: 'data', line: { color: th.data, width: 2, shape: 'hv' } });
     for (const f of fits) {
       const c = curve(f.D, 'cdf', lo, hi, s);
-      traces.push({ type: 'scatter', mode: 'lines', x: c.x, y: c.y, name: name(f), line: { color: f.colour, width: 2, shape: c.step ? 'hv' : 'linear' }, hovertemplate: `<b>%{y:.4~g}</b>  ${name(f)}<extra></extra>` });
+      traces.push({ type: 'scatter', mode: 'lines', x: c.x, y: c.y, name: name(f), line: { color: f.colour, width: 2, shape: c.step ? 'hv' : 'linear', simplify: false }, hovertemplate: `<b>%{y:.4~g}</b>  ${name(f)}<extra></extra>` });
     }
     ytitle = 'P(X ≤ x) (grey steps: the data)';
   } else if (kind === 'pp') {
     traces.push({ type: 'scatter', mode: 'lines', x: [0, 1], y: [0, 1], line: { color: th.muted, width: 1 }, hoverinfo: 'skip', showlegend: false });
+    const at = positions(data, limits ? steps : null);
+    const n = at.x.length;
     const step = Math.max(1, Math.floor(n / 1000));
     for (const f of fits) {
       const px = [];
       const py = [];
-      for (let i = 0; i < n; i += step) { px.push((i + 0.5) / n); py.push(f.D.cdf(data[i])); }
-      traces.push({ type: 'scatter', mode: n <= 60 ? 'lines+markers' : 'lines', x: px, y: py, name: name(f), line: { color: f.colour, width: 2 }, marker: { size: 8, color: f.colour, line: { color: th.bg, width: 2 } }, hovertemplate: `<b>%{y:.4~g}</b>  ${name(f)}<extra></extra>` });
+      for (let i = 0; i < n; i += step) { px.push(at.p[i]); py.push(f.D.cdf(at.x[i])); }
+      traces.push({ type: 'scatter', mode: n <= 60 ? 'lines+markers' : 'lines', x: px, y: py, name: name(f), line: { color: f.colour, width: 2, simplify: false }, marker: { size: 8, color: f.colour, line: { color: th.bg, width: 2 } }, hovertemplate: `<b>%{y:.4~g}</b>  ${name(f)}<extra></extra>` });
     }
-    xtitle = 'Empirical probability (i − ½)/n';
+    xtitle = limits ? 'Empirical probability, with what the limits tell' : 'Empirical probability (i − ½)/n';
     ytitle = 'Fitted probability F(xᵢ)';
   } else {
+    const at = positions(data, limits ? steps : null);
+    const n = at.x.length;
     const step = Math.max(1, Math.floor(n / 1000));
     let qlo = Infinity;
     let qhi = -Infinity;
@@ -731,18 +766,18 @@ export function fitFigure(data, fits, kind, th, logx, bins) {
       const px = [];
       const py = [];
       for (let i = 0; i < n; i += step) {
-        const u = (i + 0.5) / n;
+        const u = at.p[i];
         const q = f.D.at(u, 1 - u);
         px.push(q);
-        py.push(data[i]);
+        py.push(at.x[i]);
         if (Number.isFinite(q)) { qlo = Math.min(qlo, q); qhi = Math.max(qhi, q); }
       }
-      traces.push({ type: 'scatter', mode: n <= 60 ? 'lines+markers' : 'lines', x: px, y: py, name: name(f), line: { color: f.colour, width: 2 }, marker: { size: 8, color: f.colour, line: { color: th.bg, width: 2 } }, hovertemplate: `<b>%{y:.4~g}</b>  ${name(f)}<extra></extra>` });
+      traces.push({ type: 'scatter', mode: n <= 60 ? 'lines+markers' : 'lines', x: px, y: py, name: name(f), line: { color: f.colour, width: 2, simplify: false }, marker: { size: 8, color: f.colour, line: { color: th.bg, width: 2 } }, hovertemplate: `<b>%{y:.4~g}</b>  ${name(f)}<extra></extra>` });
     }
     const a = Math.min(qlo, data[0]);
-    const b = Math.max(qhi, data[n - 1]);
+    const b = Math.max(qhi, data[data.length - 1]);
     traces.unshift({ type: 'scatter', mode: 'lines', x: [a, b], y: [a, b], line: { color: th.muted, width: 1 }, hoverinfo: 'skip', showlegend: false });
-    xtitle = 'Fitted quantile Q((i − ½)/n)';
+    xtitle = limits ? 'Fitted quantile at the data’s empirical probability' : 'Fitted quantile Q((i − ½)/n)';
     ytitle = 'Data, sorted';
   }
   const axis = axisBase(th);
@@ -777,7 +812,7 @@ export function pointFigure(rows, fits, th, logx) {
   const range = s.logx ? [Math.min(lo, x0 / 1.1), Math.max(hi, x1 * 1.1)] : [Math.min(lo, x0 - 0.05 * (x1 - x0)), Math.max(hi, x1 + 0.05 * (x1 - x0))];
   const traces = fits.map((f) => {
     const c = curve(f.D, 'cdf', range[0], range[1], s);
-    return { type: 'scatter', mode: 'lines', x: c.x, y: c.y, name: escapeHtml(f.name), line: { color: f.colour, width: 2 }, hovertemplate: `<b>%{y:.4~g}</b>  ${escapeHtml(f.name)}<extra></extra>` };
+    return { type: 'scatter', mode: 'lines', x: c.x, y: c.y, name: escapeHtml(f.name), line: { color: f.colour, width: 2, simplify: false }, hovertemplate: `<b>%{y:.4~g}</b>  ${escapeHtml(f.name)}<extra></extra>` };
   });
   traces.push({ type: 'scatter', mode: 'markers', x: pts.map((p) => p[1]), y: pts.map((p) => p[0] / 100), name: 'the percentiles given', marker: { size: 10, color: th.data, line: { color: th.bg, width: 2 } }, hovertemplate: 'P%{customdata} is %{x}<extra></extra>', customdata: pts.map((p) => p[0]) });
   const axis = axisBase(th);
@@ -805,12 +840,4 @@ export function curveRows(items, fn, s) {
     for (let i = 0; i < c.x.length; i++) if (c.x[i] !== null && c.y[i] !== null) rows.push([it.name, String(c.x[i]), String(c.y[i])]);
   }
   return rows;
-}
-
-/** A short description of a distribution's parameters (and shift), for the list and the tables. */
-export function describeParams(D, sig = 4) {
-  if (!D) return '';
-  const parts = D.family ? D.family.params.map((p) => `${symbolOf(p)} = ${fmt(D.params[p.key], sig)}`) : [];
-  if (D.shift) parts.push(`shifted by ${fmt(D.shift, sig)}`);
-  return parts.join(', ');
 }

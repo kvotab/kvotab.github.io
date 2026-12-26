@@ -22,8 +22,8 @@
    No page in it: tests/test-parts.mjs runs it in Node.
    ========================================================================== */
 
-/* What of the settings a whole set brings with it. */
-const SETTINGS = ['chart', 'stats', 'fit', 'calc', 'sample'];
+/** What of the settings a whole set brings with it. */
+export const SETTINGS = ['about', 'chart', 'stats', 'fit', 'calc', 'sample'];
 
 const copy = (v) => JSON.parse(JSON.stringify(v));
 
@@ -66,7 +66,7 @@ function differences(a, b, path = '') {
 }
 
 const PART_WORDS = {
-  name: 'name', shift: 'shift', trunc: 'truncation', known: 'known values', values: 'parameters', data: 'data', dataLabel: 'data',
+  name: 'name', note: 'note', shift: 'shift', trunc: 'truncation', known: 'known values', values: 'parameters', data: 'data', limits: 'data', dataLabel: 'data',
   emp: 'method', table: 'table', mc: 'Monte Carlo', mix: 'weights',
 };
 
@@ -98,9 +98,11 @@ export function describeChange(before, after, nameOf) {
   if (parts.length === 1 && parts[0] === 'visible') return { label: `${name} ${d.visible ? 'shown' : 'hidden'}`, key: `${d.id}:visible` };
   if (parts.includes('kind') || parts.includes('family')) return { label: `${name}, family changed`, key: '' };
   if (parts.includes('param')) return { label: `${name}, given another way`, key: '' };
-  const word = parts.length === 1 || (parts.length === 2 && parts.includes('data') && parts.includes('dataLabel')) ? PART_WORDS[parts[0]] : '';
+  /* data come with a name and, some of them, as limits: one thing changed */
+  const words = new Set(parts.map((p) => PART_WORDS[p]));
+  const word = words.size === 1 ? [...words][0] : '';
   /* the same field typed into again goes on with the same step */
-  const fields = paths.filter((p) => p !== 'dataLabel');
+  const fields = parts.includes('data') ? paths.filter((p) => !/^(dataLabel|limits)\b/.test(p)) : paths;
   return { label: word ? `${name}, ${word} changed` : `${name} changed`, key: fields.length === 1 ? `${d.id}:${fields[0]}` : '' };
 }
 
@@ -122,13 +124,21 @@ export function makeHistory({ nameOf, limit = 100, mergeMs = 2000, now = () => D
    * The state as it is now. A difference from the last one seen is a step.
    *
    * @param {Object} state
-   * @param {{label?: string, was?: Object}} [opts]   a whole set put in the
-   *   place of another: its words, and the state that was there, whose
-   *   settings the step brings back too
+   * @param {{label?: string, was?: Object, key?: string}} [opts]   a whole set
+   *   put in the place of another: its words, and the state that was there,
+   *   whose settings the step brings back too. With a key, sets that come one
+   *   after another with nothing done between them are one step
    */
-  function see(state, { label = '', was = null } = {}) {
+  function see(state, { label = '', was = null, key = '' } = {}) {
     if (was) {
-      const step = { before: snapshot(was, true), after: snapshot(state, true), label, key: '', at: now() };
+      const top = undos[undos.length - 1];
+      if (key && top && top.key === key && same(top.after, snapshot(was))) {
+        top.after = snapshot(state, true);
+        redos = [];
+        last = snapshot(state);
+        return true;
+      }
+      const step = { before: snapshot(was, true), after: snapshot(state, true), label, key, at: now() };
       undos.push(step);
       if (undos.length > limit) undos.shift();
       redos = [];

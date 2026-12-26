@@ -16,11 +16,16 @@ import { EXPRESSION_FUNCTIONS } from './expr.js';
 import { MC_MAX } from './mc.js';
 import { SCHEMES, SAMPLE_MAX, SAMPLE_TOTAL_MAX, SEQUENCE_DIMENSIONS, LETTERS } from './sampling.js';
 import { FIT_AUTO_MAX } from './fitpanel.js';
+import { FIT_ROWS } from './pointpanel.js';
+import { FILE_MAX_MB } from './datafile.js';
 import { SAMPLE_AUTO_MAX } from './samplepanel.js';
 import { BOOT_MIN, BOOT_MAX } from './bootstrap.js';
-import { KINDS } from './state.js';
+import { KINDS, NOTE_MAX, PCTS_MAX } from './state.js';
 
 const more = (label, id) => ({ label, id });
+
+/* what is said wherever a list of percentiles is typed */
+const LISTED = 'with commas or spaces between them. Where semicolons stand between them, a comma is a decimal mark: `2,5; 97,5`.';
 
 export function infoTopics(app) {
   const active = () => app.activeDist();
@@ -34,21 +39,21 @@ export function infoTopics(app) {
       const hidden = ds.filter((d) => !d.visible).map((d) => app.fullName(d));
       return {
         kicker: 'Section', title: 'Distributions',
-        lead: 'Every distribution on the page, each with its letter, colour and name. The charts draw them together, the Statistics tab lists them side by side, and the Monte Carlo expressions name them by their letters.',
+        lead: 'Every distribution on the page, each with its letter, colour and name. The charts draw them together, the Statistics tab lists them side by side, and the Monte Carlo expressions name them by their letters. A set that has been given a title has it here, with the first lines of its notes under it.',
         facts: [['On the page', `${ds.length} of ${LETTERS.length}`], ['Selected', active() ? app.fullName(active()) : '—'], ['Hidden in the charts', hidden.length ? hidden.join(', ') : 'none']],
         sections: [{
           heading: 'On each row',
           list: [
             '**The dot** hides the distribution in the charts, or shows it again. It stays in the tables. A click on its name in a chart’s legend does the same.',
             '**The name** selects the distribution for the editor below. The line under it says what it is, or why it is not defined.',
-            '**×** removes it. The line at the foot of the column then has an **Undo**.',
+            '**×** removes it. The words that come at the foot of the page then have an **Undo**.',
           ],
         }, {
           heading: 'The buttons',
           list: [
             '**+ Add** adds a normal distribution with the mean and standard deviation of the selected one; change its family in the editor.',
             '**Duplicate** copies the selected distribution: the quick way to see what changing one number does.',
-            '**File** saves the whole set, with its data and settings, or opens one; copies a link that carries the set; shows the distributions as code for Python or Kompartment; and starts again.',
+            '**File** opens a saved set or a worked example; gives the set a title and notes; saves it whole, with its data and settings, or copies a link that carries it; makes a report to print or to send; shows the distributions as code for Python or Kompartment; and starts again.',
             '**The two arrows** take back the last change to the distributions, or make it again: up to a hundred steps. What is typed into one field is one step.',
           ],
         }, {
@@ -69,6 +74,7 @@ export function infoTopics(app) {
             '**↑** and **↓** in a number change its last figure by one, with Shift by ten.',
             '**Facts** under the fields give the support, the mean and SD and the median of the distribution as it now is.',
             '**Shift** moves it along x, and **Truncation** limits it to an interval.',
+            '**Note** has room for where it comes from and what it is for.',
             'A fitted distribution carries its data, which the charts draw behind it; **Remove the data** drops them. A line says how it was fitted, and what the fit gave once its parameters have been changed.',
           ],
         }],
@@ -76,9 +82,9 @@ export function infoTopics(app) {
       };
     },
 
-    'set:name': {
-      kicker: 'Setting', title: 'Name',
-      lead: 'A name of your own for the distribution, shown in the list, the legends and the tables after its letter. Left empty, the family (or kind) is used. The letter stays the same whatever the name, and is what a Monte Carlo expression uses.',
+    'set:label': {
+      kicker: 'Setting', title: 'Label',
+      lead: 'What the distribution is called in the list, the legends, the tables and the files, after its letter. Left empty, the family (or kind) is used. The letter stays the same whatever the label, and is what a Monte Carlo expression uses.',
     },
 
     'set:family': () => {
@@ -287,6 +293,16 @@ export function infoTopics(app) {
       more: more('Shift', 'help-shift'),
     },
 
+    'set:note': {
+      kicker: 'Setting', title: 'Note',
+      lead: 'Words of your own on the distribution: a source, an assumption, a date, what it is for.',
+      sections: [{ list: [
+        `Up to ${NOTE_MAX.toLocaleString('en')} characters, kept with the distribution. They go with it into a saved file and into a link, and stand with it in the report.`,
+        'What is said of the whole set goes under **Title and notes…** in the File menu.',
+      ] }],
+      more: more('Titles, notes and reports', 'help-report'),
+    },
+
     'set:mcMethod': {
       kicker: 'Setting', title: 'The draws as',
       lead: 'How the draws become a distribution: the same four methods as an empirical distribution. Kernel density gives a smooth curve; interpolated keeps the draws’ own percentiles exactly.',
@@ -297,11 +313,12 @@ export function infoTopics(app) {
     /* ---- the chart ---- */
     'tab:chart': () => {
       const c = app.state.chart;
+      const axis = (log) => (log ? 'log' : 'linear');
       const labels = { pdf: 'density / probability', cdf: 'cumulative probability', sf: 'exceedance probability', quantile: 'quantile function', hazard: 'hazard rate', none: 'nothing' };
       return {
         kicker: 'Tab', title: 'Chart',
         lead: 'Every visible distribution drawn together, in one chart and, if chosen, a second one below.',
-        facts: [['Above', labels[c.top]], ['Below', labels[c.bottom]], ['Axes', `${c.logx ? 'log' : 'linear'} x, ${c.logy ? 'log' : 'linear'} y`]],
+        facts: [['Above', labels[c.top]], ['Below', labels[c.bottom]], ['Axes', `${axis(c.logx)} x, ${axis(c.logy)} y${c.bottom !== 'none' && c.logyBelow !== c.logy ? `, ${axis(c.logyBelow)} y below` : ''}`]],
         sections: [{
           choices: [
             ['Density / probability', 'The density of a continuous distribution; the probability of each value of a discrete one, drawn as stems.'],
@@ -316,6 +333,8 @@ export function infoTopics(app) {
             '**samples** draws each distribution’s draws from the Sample tab the same way, with dotted outlines.',
             '**Marks** puts the mean, the median, the mode or percentiles on the curves, and shades an interval under the selected one’s density.',
             'Pointing at a chart lists the value of every curve at that x. Clicking a name in the legend hides or shows that distribution.',
+            'A **drag across a chart** shows the part of x it was drawn over, in both charts; a double click, or **all** beside the boxes, shows all of it again.',
+            'Of data with limits among them (“<0.5”) the steps have the limits in them; the histogram has the values that are known, as shares of them all.',
             'Under the chart are the mean, SD, median, mode and 5th and 95th percentiles of every distribution it shows, the selected one in bold, and with **samples** ticked those of each one’s draws below it.',
           ],
         }, {
@@ -323,7 +342,7 @@ export function infoTopics(app) {
           list: [
             '**Copy as a picture** puts both charts on the clipboard as one picture, on white whatever theme the page has.',
             '**Save as a picture** is the same as a PNG file, at twice its size on the page; **Save as a drawing** as an SVG file, sharp at any size.',
-            '**Save the curves’ values** writes both charts as CSV: the distribution, x (or p for the quantile function) and the value, one row per point drawn.',
+            '**Save the curves’ values** writes both charts as an Excel workbook or as CSV: the distribution, x (or p for the quantile function) and the value, one row per point drawn.',
           ],
         }],
         more: more('The chart', 'help-chart'),
@@ -332,10 +351,10 @@ export function infoTopics(app) {
 
     'set:range': {
       kicker: 'Setting', title: 'The axes and the histograms',
-      lead: 'How the charts are drawn: these settings hold for both of them.',
+      lead: 'How the charts are drawn. Along x they are the same for both; the y-axis of each can be logarithmic by itself.',
       sections: [{ list: [
         '**x from percentile … to**: the x-axis covers every visible distribution from its lowest to its highest percentile given here (0.1 and 99.9 unless changed), and the data drawn with them. Values typed into **or values** replace either end.',
-        '**log x** draws the density per decade, x·f(x)·ln 10, so that areas on the logarithmic axis are still probabilities. **log y** is the way to read a tail.',
+        '**log x** draws the density per decade, x·f(x)·ln 10, so that areas on the logarithmic axis are still probabilities. **log y** is for the upper chart and **log y below** for the lower: the way to read a tail, best where the lower chart is the exceedance probability.',
         '**bins** sets the histograms: a rule (Freedman–Diaconis, the default, Scott, Sturges, square root, Rice), a number of bins, or a bin width (in decades on a log x-axis, the edges at its multiples, so that histograms side by side share them).',
         '**x is** names the x-axis: what the quantity is, and its unit. It is in the pictures and the CSV of **Export** too.',
       ] }],
@@ -347,6 +366,7 @@ export function infoTopics(app) {
       lead: 'Points and an area drawn on the curves, in both charts.',
       sections: [{ list: [
         '**Mean, median, mode, percentiles**: each ticked is marked on every curve, at its height there, with its name at the selected distribution’s. A mean that is infinite has no mark.',
+        `**percentiles** takes up to ${PCTS_MAX}, ${LISTED}`,
         '**shade from … to** fills the area between two values under the selected distribution’s density: the probability of lying between them. An empty end is no end. The first time, it takes the middle half of the distribution.',
         'While something is shaded, the table under the chart has a column with that probability, P(a ≤ X ≤ b), for every distribution. The Calculate tab’s **Shade a to b in the chart** sets the same two values.',
       ] }],
@@ -361,8 +381,9 @@ export function infoTopics(app) {
         list: [
           'A moment shown as **∞** is infinite: one tail makes it so while the moments below it are finite. **undefined** means both tails do, or a lower moment is already infinite. A distribution of a single value has no skewness or kurtosis.',
           'Excess kurtosis is zero for a normal distribution. Entropy is the differential entropy, in nats, for a continuous distribution.',
-          'A distribution that carries data also gets its number of values, its log-likelihood and K–S D against them.',
-          '**Significant digits** round the table. **Export** copies it, to paste into a spreadsheet, or saves it as CSV, both with every digit.',
+          'A distribution that carries data also gets its number of values, how many of them are limits, its log-likelihood and K–S D against them.',
+          `**Percentiles** takes any list, ${LISTED}`,
+          '**Significant digits** round the table. **Export** copies it, to paste into a spreadsheet, or saves it as Excel or CSV, all with every digit.',
         ],
       }],
       more: more('Statistics', 'help-stats'),
@@ -387,6 +408,7 @@ export function infoTopics(app) {
         '**Off by** is the root mean square difference between the probabilities given and the family’s own at the same values, in percentage points.',
         'A family needs at least as many percentiles as it has free parameters, and with exactly as many it usually goes through them all: one more tells the families apart.',
         'The columns after it are the family’s values at the percentiles given. The fits ticked in the first column are drawn against them, up to eight.',
+        `The table begins with the ${FIT_ROWS} nearest; the words under it show all of them. What **Export** saves has everything.`,
         '**Add** puts the family among the distributions, with the parameters found.',
       ] }],
       more: more('From percentiles', 'help-points'),
@@ -394,17 +416,40 @@ export function infoTopics(app) {
 
     'fit:data': {
       kicker: 'Fit', title: 'Data',
-      lead: 'The values to fit: pasted or typed, opened from a CSV or text file, or dropped on the box.',
+      lead: 'The values to fit: typed, pasted, or from a file, by **Open a file…** or dropped anywhere on the page.',
       sections: [{
+        heading: 'What can be read',
         list: [
+          `Text and CSV files, Excel workbooks (.xlsx, .xlsm) and what is copied from a spreadsheet, up to ${FILE_MAX_MB} MB. A workbook with several sheets offers a choice of **Sheet**.`,
           'Numbers may be separated by spaces, tabs, commas, semicolons or new lines. Text that is not a number is skipped and counted.',
-          'With **decimal comma** a comma is part of a number (1,5) and only the other characters separate.',
-          'A table of several columns (from a file, or pasted from a spreadsheet) offers a choice of **Column**; a first line of names is read as the header.',
+          'A table of several columns offers a choice of **Column**, by the names over them. The page begins with the first that is mostly numbers and does not only count the rows.',
+          'With **decimal comma** a comma is part of a number (1,5) and only the other characters separate. The line under the box says when the commas look like decimal marks.',
+          'A value known only as a limit is written `<0.5` or `>100`, and counts as one.',
+        ],
+      }, {
+        heading: 'The buttons',
+        list: [
+          '**Example** puts a made-up sample in the box, and **Clear** empties it. What was there can be put back from the words at the foot of the page.',
           'The figures under the box describe the data; SD is the sample SD, with n − 1.',
         ],
       }],
-      more: more('Fitting to data', 'help-fit'),
+      more: more('Data files', 'help-files'),
     },
+
+    'fit:limits': () => ({
+      kicker: 'Fit', title: 'Limits',
+      lead: 'Some of the values are known only to lie below or above something, such as a detection limit: `<0.5`, `>100`. What the fits make of them:',
+      sections: [{ choices: [
+        ['count as limits', 'A limit counts by the probability the family has of lying there. Nothing is made up, and nothing that is known is thrown away.', app.state.fit.limits === 'limits'],
+        ['as half the limit', 'A value below 0.5 counts as 0.25: a common habit, which gives the data a spread they do not have. A value above a limit counts as the limit.', app.state.fit.limits === 'half'],
+        ['left out', 'Only the values that are known count, which makes what lies low look higher than it is.', app.state.fit.limits === 'none'],
+      ] }, { list: [
+        'Where limits count, the fits are by maximum likelihood; the method of moments has no use for them. The standard errors allow for them.',
+        'The steps of the cumulative plot are the Kaplan–Meier estimate (Turnbull’s, where some limits are below and some above), and K–S D is the largest gap to them where the data say something.',
+        'Anderson–Darling, Cramér–von Mises, chi-square and the samples of **How sure a fit is** need every value, and are left out.',
+      ] }],
+      more: more('Limits', 'help-limits'),
+    }),
 
     'fit:settings': () => {
       const f = app.state.fit;
@@ -447,9 +492,10 @@ export function infoTopics(app) {
 
     'fit:results': {
       kicker: 'Fit', title: 'The fits, best first',
-      lead: 'Every family fitted, scored on the same data and sorted by the criterion chosen; a click on a column’s heading sorts by it.',
+      lead: 'The families fitted, scored on the same data and sorted by the criterion chosen; a click on a column’s heading sorts by it.',
       sections: [{
         list: [
+          `The table begins with the ${FIT_ROWS} best and the measures most used. The words under it show all the fits, and all the measures. What **Export** saves has everything.`,
           '**Parameters** with ± their standard errors, from the curvature of the log-likelihood at its maximum, where the family is regular.',
           '**Δ** is the difference from the best by the chosen criterion; **Weight** the Akaike weight exp(−Δ/2), normalised over the fits of the same method.',
           '**K–S D** and **A²** carry in brackets the p-value for a distribution chosen before the data were seen. A fitted one gets one that is too large, so they rank and do not test; **How sure a fit is**, under the plot, gives ones that do.',
@@ -467,12 +513,15 @@ export function infoTopics(app) {
       sections: [{
         choices: [
           ['Density', 'Over a histogram of the data (or, for counts, the frequency of each value).'],
-          ['Cumulative', 'Over the empirical cumulative curve.'],
+          ['Cumulative', 'Over the empirical cumulative curve. Where some values are limits the curve has them in it: it begins at the smallest limit, with the share of the data below it.'],
           ['P–P', 'The fitted probability of each value against its empirical probability. On the diagonal is a perfect fit.'],
           ['Q–Q', 'The sorted data against the fitted quantiles. A curve leaving the diagonal at the ends is a tail the fit gets wrong.'],
         ],
       }, {
-        list: ['**bins** sets the histogram of the density plot: a rule (Freedman–Diaconis, Scott, Sturges, square root, Rice), a number of bins, or a bin width (in decades on a log x-axis, the edges at its multiples).'],
+        list: [
+          '**bins** sets the histogram of the density plot: a rule (Freedman–Diaconis, Scott, Sturges, square root, Rice), a number of bins, or a bin width (in decades on a log x-axis, the edges at its multiples).',
+          'A drag across the plot enlarges a part of it, and a double click shows all of it again. **Export** at the top of the tab copies or saves the plot.',
+        ],
       }],
       more: more('Ranking the fits', 'help-criteria'),
     },
@@ -484,7 +533,7 @@ export function infoTopics(app) {
         ['p by the samples', 'The share of the samples that lie as far from their own fits as the data do from theirs. A small one says that the data are not like values from the family; a large one finds nothing against it. It allows for the parameters having been fitted to the same data, which **p by the table** does not.'],
         ['Standard error', 'The spread (SD) of the samples’ parameters and percentiles.'],
         ['95 % interval', 'The middle 95 % of them: how far another sample of this size could have moved the fit, were the family the right one.'],
-        ['The band', 'In the **Cumulative** plot, the middle 95 % of the samples’ curves about the fit.'],
+        ['The band', 'In the **Cumulative** plot, the middle 95 % of the samples’ curves about the fit, which is drawn there after a run.'],
       ] }, { list: [
         `**samples**: from ${BOOT_MIN} to ${BOOT_MAX.toLocaleString('en')}; 999 gives p to about 0.01. The same seed gives the same result.`,
         'A run takes from a second to some minutes, by the size of the data and the family. It is thrown away when the data or the settings of the fit change.',
@@ -502,7 +551,7 @@ export function infoTopics(app) {
     'calc:prob': {
       kicker: 'Calculate', title: 'Probabilities',
       lead: 'For every distribution: P(X ≤ x), P(X > x), P(a < X ≤ b), the density (or probability) at x and the hazard rate at x.',
-      sections: [{ list: ['The numbers start at the median and the quartiles of the selected distribution.', '**Shade a to b in the chart** opens the Chart tab with that area filled under the selected distribution’s density; the table there gives the probability of it for all of them.', 'For a discrete distribution the probability between is of the values above a and up to b.'] }],
+      sections: [{ list: ['The numbers start at the median and the quartiles of the selected distribution.', 'With **a** or **b** left empty the interval has no end on that side.', '**Shade a to b in the chart** opens the Chart tab with that area filled under the selected distribution’s density; the table there gives the probability of it for all of them.', 'For a discrete distribution the probability between is of the values above a and up to b.'] }],
       more: more('Calculations', 'help-calc'),
     },
 
@@ -512,7 +561,7 @@ export function infoTopics(app) {
       sections: [{ choices: [
         ['central', 'The same probability left out on each side: from the (100 − c)/2 to the (100 + c)/2 percentile.'],
         ['shortest', 'The narrowest interval holding the probability: for a skewed distribution it moves towards the mode, and for a unimodal one it is the highest-density interval. Where the central one is as narrow as any, that one is given.'],
-      ] }],
+      ] }, { text: `Up to ${PCTS_MAX} percentiles, ${LISTED}` }],
       more: more('Calculations', 'help-calc'),
     },
 

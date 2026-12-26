@@ -15,8 +15,9 @@
 
 import { FAMILIES, GROUPS, parameterisationsOf } from './families.js';
 import { DOMAINS, symbolOf } from './kit.js';
-import { el, loadScript } from './dom.js';
+import { el, loadScript, scrolls } from './dom.js';
 import { search, wordsOf, found } from './helpfind.js';
+import { VERSION } from './version.js';
 
 const MATHJAX = {
   src: 'https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js',
@@ -101,6 +102,7 @@ function buildFamilies(container) {
     }
   }
   container.prepend(toc);
+  for (const dd of container.querySelectorAll('dd')) scrolls(dd);
   return loadMathJax().then((MJ) => MJ.typesetPromise([container])).catch(() => {
     container.prepend(el('p', { class: 'ds-hint', text: 'The formulas are shown as TeX: MathJax, which draws them, could not be loaded.' }));
   });
@@ -120,7 +122,7 @@ export function setupHelp(show) {
   let links = [];            // [{ a, h }] of the list, in the text's order
   let blocks = null;         // what the search looks through: { title, text, heading, node }
   let hits = [];
-  let moved = false;         // whether the reader has scrolled since the last place was gone to
+  let held = null;           // goes to the last place again, until the reader goes on from it or the text is at rest
   let open = false;          // whether the Help is the tab that is open
 
   /** Everything that is made the first time the Help is opened. */
@@ -128,6 +130,7 @@ export function setupHelp(show) {
     open = true;
     if (typeset) return;
     typeset = buildFamilies($('dsHelpFamilies'));
+    $('dsVersion').textContent = `Version ${VERSION}`;
     links = [...text.querySelectorAll('h3[id], h4[id^="help-"]')].map((h) => {
       const a = el('a', { href: `#${h.id}`, 'data-on-click': 'ds:helpLink', text: h.textContent });
       $('dsHelpToc').append(el('li', { class: h.tagName === 'H4' ? 'sub' : '' }, a));
@@ -135,7 +138,8 @@ export function setupHelp(show) {
     });
     /* the pane scrolls, or, on a phone, what holds it */
     for (const box of [pane, pane.closest('.content')]) if (box) box.addEventListener('scroll', spy, { passive: true });
-    for (const what of ['wheel', 'touchmove', 'keydown', 'pointerdown']) pane.addEventListener(what, () => { moved = true; }, { passive: true });
+    for (const what of ['wheel', 'touchmove', 'keydown', 'pointerdown']) pane.addEventListener(what, () => { held = null; }, { passive: true, capture: true });
+    new ResizeObserver(() => { if (held && !pane.hidden) held(); }).observe(text);
     spy();
   }
 
@@ -151,17 +155,32 @@ export function setupHelp(show) {
 
   const setAddress = (id) => window.history.replaceState(null, '', `${location.pathname}${location.search}${id ? `#${id}` : ''}`);
 
+  /* When the text is at rest: its formulas are drawn, and no typeface is on its
+     way (Safari can call them ready before the last of them has come). */
+  async function rest() {
+    await typeset;
+    do {
+      await document.fonts.ready;
+      await new Promise((resolve) => { setTimeout(resolve, 500); });
+    } while (document.fonts.status === 'loading');
+  }
+
+  /* To a place in the text, and there again each time that the text grows or
+     shrinks before it is at rest, which moves what is below. */
+  function goTo(node, block) {
+    const there = () => { node.scrollIntoView({ block }); spy(); };
+    held = there;
+    there();
+    rest().then(() => { if (held === there) held = null; });
+  }
+
   /** Go to a heading or a family by its id; false when there is none. */
   function go(id) {
     show();
     const h = document.getElementById(id);
     if (!h || !text.contains(h)) return false;
-    const there = () => { h.scrollIntoView({ block: 'start' }); spy(); };
-    there();
+    goTo(h, 'start');
     setAddress(id);
-    /* the formulas, once drawn, move what is below them */
-    moved = false;
-    typeset.then(() => { if (!moved && !pane.hidden) there(); });
     return true;
   }
 
@@ -215,8 +234,7 @@ export function setupHelp(show) {
     'ds:helpHit': (ev, a) => {
       ev.preventDefault();
       const { node } = blocks[hits[Number(a.dataset.i)].index];
-      node.scrollIntoView({ block: /^H/.test(node.tagName) ? 'start' : 'center' });
-      moved = true;
+      goTo(node, /^H/.test(node.tagName) ? 'start' : 'center');
       markIn(node);
       for (const x of $('dsHelpHits').querySelectorAll('[aria-current]')) x.removeAttribute('aria-current');
       a.setAttribute('aria-current', 'true');

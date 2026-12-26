@@ -10,12 +10,15 @@
    ========================================================================== */
 
 import { probabilities, centralInterval, shortestInterval, tailStats, compare, compareEffort, COMPARE_LONG } from './calcmath.js';
-import { fmt, parseNum, parseNumberList } from './format.js';
+import { fmt, parseCount, parseNum, parsePercentiles } from './format.js';
+import { PCTS_MAX } from './state.js';
 import { parseExpression } from './expr.js';
-import { theme, colourKey } from './chart.js';
-import { copyText, tableText } from './dom.js';
+import { wrongDraws, wrongSeed } from './mc.js';
+import { theme, keyed } from './chart.js';
+import { rowHead, copyText, tableText, tableCells } from './dom.js';
 import { SCHEMES } from './sampling.js';
 import { specKey } from './signature.js';
+import { once } from './once.js';
 
 export function setupCalc(app) {
   const $ = (id) => document.getElementById(id);
@@ -30,6 +33,7 @@ export function setupCalc(app) {
     const sel = $('dsCalcMcScheme');
     if (!sel.options.length) for (const [k, label] of SCHEMES) sel.append(new Option(label, k));
     sel.value = s.mcScheme;
+    for (const id of ['dsCalcCX', 'dsCalcCY']) $(id).replaceChildren();     // filled by render, with the pair of these settings
   }
   function store() {
     const s = c();
@@ -67,8 +71,7 @@ export function setupCalc(app) {
     const th = theme();
     for (const it of its) {
       const tr = body.insertRow();
-      const name = tr.insertCell();
-      name.append(colourKey(it.slot, th), document.createTextNode(it.name));
+      tr.append(rowHead(keyed(it.slot, th, it.name)));
       if (!it.D) {
         const td = tr.insertCell();
         td.colSpan = cols.length;
@@ -84,12 +87,29 @@ export function setupCalc(app) {
 
   const pct = (v) => (Number.isFinite(v) ? fmt(v, 5) : '—');
 
+  /* A field is red when it has something that cannot be read, or that will not do. */
+  const mark = (id, ok) => $(id).setAttribute('aria-invalid', String(!ok));
+  const typed = (id) => $(id).value.trim();
+  /* The number of a field that may be left empty, and what it then stands for. */
+  function read(id, empty = NaN) {
+    if (typed(id) === '') { mark(id, true); return empty; }
+    const v = parseNum(typed(id));
+    mark(id, Number.isFinite(v) || v === empty);
+    return v;
+  }
+  /* The interval from a to b, an empty end being no bound. */
+  function interval() {
+    const a = read('dsCalcA', -Infinity);
+    const b = read('dsCalcB', Infinity);
+    if (b < a) { mark('dsCalcA', false); mark('dsCalcB', false); }
+    return [a, b];
+  }
+
   function renderProb(its) {
-    const x = parseNum($('dsCalcX').value);
-    const a = parseNum($('dsCalcA').value);
-    const b = parseNum($('dsCalcB').value);
-    $('dsCalcX').setAttribute('aria-invalid', String($('dsCalcX').value.trim() !== '' && !Number.isFinite(x)));
-    const cols = [`P(X ≤ ${fmt(x, 4)})`, `P(X > ${fmt(x, 4)})`, `P(${fmt(a, 4)} < X ≤ ${fmt(b, 4)})`, `f(${fmt(x, 4)})`, `h(${fmt(x, 4)})`];
+    const x = read('dsCalcX');
+    const [a, b] = interval();
+    const between = a === -Infinity ? `P(X ≤ ${fmt(b, 4)})` : b === Infinity ? `P(X > ${fmt(a, 4)})` : `P(${fmt(a, 4)} < X ≤ ${fmt(b, 4)})`;
+    const cols = [`P(X ≤ ${fmt(x, 4)})`, `P(X > ${fmt(x, 4)})`, between, `f(${fmt(x, 4)})`, `h(${fmt(x, 4)})`];
     table('dsCalcProbTable', cols, its, (D) => {
       const r = probabilities(D, x, a, b);
       return [pct(r.cdf), pct(r.sf), pct(r.between), fmt(r.density, 5), fmt(r.hazard, 5)];
@@ -97,16 +117,17 @@ export function setupCalc(app) {
   }
 
   function renderQuant(its) {
-    const ps = parseNumberList($('dsCalcPcts').value).values.filter((p) => p > 0 && p < 100).slice(0, 12);
-    const cover = parseNum($('dsCalcCover').value);
+    const { values: ps, all } = parsePercentiles($('dsCalcPcts').value, PCTS_MAX);
+    mark('dsCalcPcts', all);
+    const cover = parseNum(typed('dsCalcCover'));
     const okCover = cover > 0 && cover < 100;
-    $('dsCalcCover').setAttribute('aria-invalid', String(!okCover));
+    mark('dsCalcCover', okCover);
     const cols = [...ps.map((p) => `P${+p}`), ...(okCover ? [`central ${+cover} %`, `shortest ${+cover} %`] : [])];
     table('dsCalcQuantTable', cols, its, (D) => {
       const out = ps.map((p) => fmt(p <= 50 ? D.quantile(p / 100) : D.isf(1 - p / 100), 6));
       if (okCover) {
-        const ci = centralInterval(D, cover / 100);
-        const si = shortestInterval(D, cover / 100);
+        const ci = once(D, `central ${cover}`, () => centralInterval(D, cover / 100));
+        const si = once(D, `shortest ${cover}`, () => shortestInterval(D, cover / 100));
         out.push(`${fmt(ci[0], 5)} to ${fmt(ci[1], 5)}`, `${fmt(si[0], 5)} to ${fmt(si[1], 5)}`);
       }
       return out;
@@ -114,13 +135,13 @@ export function setupCalc(app) {
   }
 
   function renderTail(its) {
-    const t = parseNum($('dsCalcT').value);
-    const level = parseNum($('dsCalcLevel').value);
+    const t = read('dsCalcT');
+    const level = parseNum(typed('dsCalcLevel'));
     const okLevel = level > 0 && level < 100;
-    $('dsCalcLevel').setAttribute('aria-invalid', String(!okLevel));
-    const cols = [`P(X > ${fmt(t, 4)})`, `E[X | X > ${fmt(t, 4)}]`, `E[X | X ≤ ${fmt(t, 4)}]`, `E[(X − ${fmt(t, 4)})⁺]`, `value at ${+level} %`, `mean beyond it`];
+    mark('dsCalcLevel', okLevel);
+    const cols = [`P(X > ${fmt(t, 4)})`, `E[X | X > ${fmt(t, 4)}]`, `E[X | X ≤ ${fmt(t, 4)}]`, `E[(X − ${fmt(t, 4)})⁺]`, `value at ${okLevel ? +level : '—'} %`, 'mean beyond it'];
     table('dsCalcTailTable', cols, its, (D) => {
-      const r = tailStats(D, t, okLevel ? level / 100 : NaN);
+      const r = once(D, `tail ${t} ${okLevel ? level : ''}`, () => tailStats(D, t, okLevel ? level / 100 : NaN));
       return [pct(r.pAbove), fmt(r.above, 6), fmt(r.below, 6), fmt(r.excess, 5), fmt(r.var, 6), fmt(r.tvar, 6)];
     });
   }
@@ -168,7 +189,7 @@ export function setupCalc(app) {
     const Y = its.find((it) => it.key === $('dsCalcCY').value);
     if (!X || !Y) return;
     const body = t.createTBody();
-    const rowOf = (label, value) => { const tr = body.insertRow(); tr.insertCell().textContent = label; tr.insertCell().textContent = value; };
+    const rowOf = (label, value) => { const tr = body.insertRow(); tr.append(rowHead(label)); tr.insertCell().textContent = value; };
     if (!X.D || !Y.D) { rowOf('', `${!X.D ? X.letter : Y.letter} has an error.`); return; }
     if (X.key === Y.key) { rowOf('', 'Choose two different distributions.'); return; }
     compareNow(X, Y);
@@ -198,18 +219,25 @@ export function setupCalc(app) {
   }
 
   /* ---- Monte Carlo ---- */
-  function addMc() {
-    const msg = $('dsCalcMcMsg');
-    const expr = $('dsCalcMcExpr').value.trim();
-    msg.hidden = true;
+  const MC_FIELDS = ['dsCalcMcExpr', 'dsCalcMcN', 'dsCalcMcSeed'];
+  /* What is wrong in each of the three fields, '' for nothing. */
+  function wrongMc(expr) {
+    const letters = app.items().map((it) => it.letter);
+    let why = '';
     try {
-      const its = app.items();
-      parseExpression(expr, (name) => its.some((it) => it.letter === name));
-    } catch (e) {
-      msg.textContent = e.message;
-      msg.hidden = false;
-      return;
-    }
+      if (!parseExpression(expr, (name) => letters.includes(name)).variables.length) why = `The expression names no distribution: it needs a letter, such as ${letters[0] || 'A'}.`;
+    } catch (e) { why = e.message; }
+    return [why, wrongDraws(parseCount(typed('dsCalcMcN'))), wrongSeed(parseCount(typed('dsCalcMcSeed')))];
+  }
+  function sayMc(wrong) {
+    MC_FIELDS.forEach((id, i) => mark(id, !wrong[i]));
+    $('dsCalcMcMsg').textContent = wrong.filter(Boolean).join(' ');
+    $('dsCalcMcMsg').hidden = !wrong.some(Boolean);
+    return wrong.some(Boolean);
+  }
+  function addMc() {
+    const expr = typed('dsCalcMcExpr');
+    if (sayMc(wrongMc(expr))) return;
     const d = app.addFromPanel((x) => {
       x.kind = 'mc';
       x.mc = { expr, n: $('dsCalcMcN').value, seed: $('dsCalcMcSeed').value, scheme: $('dsCalcMcScheme').value, method: 'kde' };
@@ -226,14 +254,27 @@ export function setupCalc(app) {
       clearTimeout(timer);
       timer = setTimeout(render, 120);
     },
-    'ds:calcShade': () => app.shadeInterval($('dsCalcA').value.trim(), $('dsCalcB').value.trim()),
+    'ds:calcShade': () => {
+      const [a, b] = interval();
+      if (b > a && (a > -Infinity || b < Infinity)) app.shadeInterval(typed('dsCalcA'), typed('dsCalcB'));
+      else app.status('Give a and b as numbers, the smaller first; one of them may be left empty.', 'error');
+    },
     'ds:calcCopy': (ev, b) => copyText(tableText($(b.dataset.table)))
       .then(() => app.status('The table is copied, as it is shown.'), () => app.status('The browser did not let the page copy.', 'error')),
     'ds:mcAdd': () => addMc(),
   });
-  for (const id of ['dsCalcMcExpr', 'dsCalcMcN', 'dsCalcMcSeed', 'dsCalcMcScheme']) {
-    $(id).addEventListener('change', store);
-  }
+  for (const id of [...MC_FIELDS, 'dsCalcMcScheme']) $(id).addEventListener('change', store);
+  /* what was wrong is being put right */
+  for (const id of MC_FIELDS) $(id).addEventListener('input', () => sayMc(['', '', '']));
   restore();
-  return { render, reset() { restore(); if (app.state.tab === 'calc') render(); } };
+  return {
+    render,
+    reset() { restore(); if (app.state.tab === 'calc') render(); },
+    /** The tables for the report, as they are shown: [{ title, table }]. */
+    report() {
+      render();
+      return [['Probabilities', 'dsCalcProbTable'], ['Percentiles and intervals', 'dsCalcQuantTable'], ['Tails and expectations', 'dsCalcTailTable']]
+        .map(([title, id]) => ({ title, table: tableCells($(id)) })).filter((c) => c.table.rows.length);
+    },
+  };
 }

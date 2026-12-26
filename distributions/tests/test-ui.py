@@ -4,7 +4,7 @@ sampling and calculating with them. What was added later (undo, files and
 links, marks, mixtures, correlations, the bootstrap and the rest) is in
 test-aids.py; browser.py is what the two share.
 
-Five parts, each in a tab and a storage of its own, three at a time:
+Nine parts, each in a tab and a storage of its own, three at a time:
 
   define   The page loads with its two example distributions drawn and no
            script error; every (i) has a topic and no control sits inside a
@@ -40,6 +40,18 @@ Five parts, each in a tab and a storage of its own, three at a time:
            extreme members stops after two seconds, saying so.
   look     The dark theme reaches the charts; the full window; and a phone has
            no sideways scroll and no field that makes iOS zoom.
+  room     Two distributions with names longer than most, on a narrow
+           phone, a phone and a small window: nothing is wider than its place,
+           the actions stand at the right end of their rows, the names leave
+           room for the numbers beside them, and a chart shows as much of a
+           name as it has room for.
+  reach, reachside, reachphone
+           Sixteen distributions, which the column has no room for, in an
+           ordinary window, on a phone on its side and on an upright one:
+           every field and button of every tab, menu and window can be
+           brought into the window by a person's scrolling; the Tab key
+           brings each that it goes to wholly in sight, there and back; and
+           nothing is where another layout would not have it.
 
 Start a server on the repository root and headless Chrome first, on ports
 8851 and 9351 unless DS_HTTP_PORT and DS_CDP_PORT say otherwise (README.md
@@ -202,12 +214,22 @@ async def fit(p):
     # ---- fitting ------------------------------------------------------------------------------------------------
     await p.tab('fit')
     await p.set('#dsFitText', data)
-    p.check('a pasted sample is fitted by itself', await p.ev(f"!{results}.hidden && document.querySelectorAll('#dsFitTable tbody tr').length > 10"))
+    fits_shown = "document.querySelectorAll('#dsFitTable tbody tr').length"
+    p.check('a pasted sample is fitted by itself, the ten best shown', [await p.ev(f"!{results}.hidden"), await p.ev(fits_shown)], [True, 10])
     p.check('400 values read', await p.text('#dsFitParse'), '400 values read.')
     p.check('the gamma ranks in the top five by AIC', 'Gamma (MLE)' in [r[2] for r in (await p.table('#dsFitTable'))[1:6]])
     p.check('standard errors are shown', '±' in (await p.table('#dsFitTable'))[1][3])
     await p.set('#dsFitCriterion', 'ks')
     p.check('ranking by K–S marks its column', await p.text('#dsFitTable th.sorted'), 'K–S D (p)')
+    few = await p.table('#dsFitTable')
+    await p.do('fitAllFits')
+    await p.do('fitMeasures')
+    whole = await p.table('#dsFitTable')
+    p.check('all of them, and all the measures, when they are asked for', [len(few[0]), len(whole) > 25, whole[0][4:-2]], [len(whole[0]) - 5, True, ['Log L', 'AIC', 'AICc', 'BIC', 'Δ', 'Weight', 'K–S D (p)', 'A² (p)', 'W²']])
+    p.check('  those that could not be fitted at the end, with the reason', all(r[-2].startswith('Not fitted: ') for r in whole[1:] if not r[1]) and whole[-1][1] == '')
+    await p.do('fitAllFits')
+    await p.do('fitMeasures')
+    p.check('  and the ten best again', await p.table('#dsFitTable'), few)
     await p.tick('input[name=dsFitPlot][value=qq]')
     p.check('the Q–Q plot draws three fits and the diagonal', await p.ev("document.getElementById('dsFitPlot').data.length"), 4)
     n0 = await p.ev(count)
@@ -366,7 +388,7 @@ async def samples(p):
       return ((await zip.file('xl/worksheets/sheet1.xml').async('string')).match(/<row /g) || []).length; }})()"""), 1025)
     await p.ev("(() => { const s = document.getElementById('dsSampleFitWhich'); s.value = s.options[0].value; })()")
     await p.do('sampleToFit')
-    p.check('Fit these takes a sample to the Fit tab', [await p.ev("document.querySelector('.ds-tabs .active').dataset.tab"), await p.text('#dsFitParse')], ['fit', '1,024 values read.'])
+    p.check('Fit these takes a sample to the Fit tab', [await p.ev("document.querySelector('.ds-tabs .active').dataset.tab"), (await p.text('#dsFitParse')).startswith('1,024 draws of A'), (await p.text('#dsFitParse')).endswith('): 1,024 values read.')], ['fit', True, True])
     await p.tab('sample')
     await p.do('sampleNone')
     await p.ev("document.querySelectorAll('#dsSampleWhich input')[0].click()")
@@ -398,11 +420,11 @@ async def samples(p):
     below = "document.getElementById('dsBelowTable')"
     shown = await p.js('return ui.items().filter((it) => it.visible && it.D).length;')
     p.check('under the chart, a row for each distribution it shows', [shown, await p.ev(f'{below}.tBodies[0].rows.length')], [9, 9])
-    p.check('the selected one in bold', await p.text('#dsBelowTable tr.active td'), await p.js('return ui.app.fullName(ui.app.activeDist());'))
+    p.check('the selected one in bold', await p.text('#dsBelowTable tr.active th'), await p.js('return ui.app.fullName(ui.app.activeDist());'))
     await p.tick('#dsShowSamples')
     rows = await p.ev(f"[...{below}.tBodies[0].rows].map((r) => r.classList.contains('ds-below-draws'))")
     p.check('with samples shown, a row for each one\'s draws, below its own', rows, [False, True] * 9)
-    p.check('which says how many and how', bool(re.match(r'^its 1,000 draws \(', await p.text('#dsBelowTable tr.ds-below-draws td') or '')))
+    p.check('which says how many and how', bool(re.match(r'^its 1,000 draws \(', await p.text('#dsBelowTable tr.ds-below-draws th') or '')))
 
     # ---- the histograms' bins ------------------------------------------------------------------------------------------------
     filled = "document.getElementById('dsPlotTop').data.filter((t) => t.name === 'sample' && t.fill === 'tozeroy')"
@@ -612,5 +634,102 @@ async def look(p):
     await p.shot('phone')
 
 
+# ---- little room ---------------------------------------------------------------------------------------------------------
+async def room(p):
+    name = 'Concentration of dissolved organic carbon in the deepest boreholes in the '  # longer still than one can be typed
+    dists = [{**NORMAL01, 'id': i, 'slot': k, 'name': name + season} for k, (i, season) in enumerate((('A', 'summer'), ('B', 'winter')))]
+    named = [f'{d["id"]}: {d["name"]}' for d in dists]
+    # what is wider than its place: the page, and what is open in it
+    wider = "[document.querySelector('.content'), ...document.querySelectorAll('.ds-pane:not([hidden])')].map((e) => Math.max(0, e.scrollWidth - e.clientWidth))"
+    # the rows whose actions are not at their right end
+    adrift = """[...document.querySelectorAll('.ds-end')].filter((e) => e.getClientRects().length && Math.abs(e.parentElement.getBoundingClientRect().right
+      - parseFloat(getComputedStyle(e.parentElement).paddingRight) - e.getBoundingClientRect().right) > 1).map((e) => e.textContent.trim())"""
+    # what part of its table's room the column with the names takes: it stays in place, and the numbers scroll beside it
+    taken = """Math.max(0, ...[...document.querySelectorAll('.ds-table-wrap')].filter((w) => w.getClientRects().length && w.querySelector('tbody .ds-named'))
+      .map((w) => w.querySelector('tbody .ds-named').closest('th').getBoundingClientRect().width / w.clientWidth))"""
+    inside = "(sel) => { const c = document.getElementById('dsPlotTop').getBoundingClientRect(); return [...document.querySelectorAll('#dsPlotTop ' + sel)].map((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.left >= c.left - 1 && r.right <= c.right + 1; }); }"
+    for width, height, mobile in ((320, 568, True), (390, 844, True), (1100, 760, False)):
+        await p.size(width, height, mobile)
+        await p.load(state={'v': 1, 'active': 'A', 'about': {'title': name + 'whole year'}, 'dists': dists})
+        got = {}
+        for tab in (['dists'] if mobile else []) + ['chart', 'stats', 'sample', 'fit', 'calc']:
+            await p.tab(tab)
+            if tab == 'fit':
+                await p.do('fitExample')
+                await p.until("!!document.querySelector('#dsFitTable tbody tr')")
+                await p.settled()
+            got[tab] = [sum(await p.ev(wider)), await p.ev(adrift), await p.ev(taken) < 0.65]
+        p.check(f'{width} wide, long names: nothing is wider than its place, the actions stand at the right end, the names leave room for the numbers', got, {tab: [0, [], True] for tab in got})
+        heads = await p.ev("[...document.querySelectorAll('#dsStatsTable thead th')].map((e) => e.textContent)")
+        p.check('  a table has them in full', heads, ['Statistic', *named])
+
+        if mobile:
+            # the tables of fits drawn sideways, to the last column
+            stays = """(() => { const t = document.getElementById('%s'); const w = t.closest('.ds-table-wrap'); t.querySelector('tbody th').scrollIntoView({ block: 'center' }); w.scrollLeft = 1e4;
+              const all = w.getBoundingClientRect(); const name = t.querySelector('tbody th'); const n = name.getBoundingClientRect(); const add = t.querySelector('tbody td:last-child').getBoundingClientRect();
+              return [w.scrollLeft > 50, Math.abs(n.left - all.left) < 2, name.contains(document.elementFromPoint(n.left + 8, n.top + n.height / 2)), Math.abs(add.right - all.right) < 2]; })()"""
+            await p.tab('fit')
+            got = [await p.ev(stays % 'dsFitTable')]
+            await p.ev("document.querySelector('input[name=dsFitFrom][value=percentiles]').click()")
+            await p.do('pointsExample')
+            await p.until("!!document.querySelector('#dsPointsTable tbody tr')")
+            await p.settled()
+            got.append(await p.ev(stays % 'dsPointsTable'))
+            p.check('  the names of the fits stay when their tables are drawn sideways, and so does Add', got, [[True] * 4] * 2)
+
+        await p.tab('chart')
+        texts = await p.ev("[...document.querySelectorAll('#dsPlotTop .legendtext')].map((e) => e.textContent)")
+        p.check('  a chart too, or as much of them as it has room for', [all(n.startswith(t[:-1]) and t.endswith('…') and len(t) > 25 for t, n in zip(texts, named)) if mobile else texts == named, await p.ev(f'({inside})(".legendtext")')], [True, [True, True]])
+        x, y = await p.ev("(() => { const r = document.querySelector('#dsPlotTop .nsewdrag').getBoundingClientRect(); return [r.left + r.width * 0.4, r.top + r.height * 0.6]; })()")
+        await p.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': x, 'y': y})
+        there = await p.until("document.querySelectorAll('#dsPlotTop .hoverlayer .legendtext').length > 1", 10)
+        p.check('  and so has the box under the pointer, which is all in the chart', [there, await p.ev(f'({inside})(".hoverlayer .bg")')], [True, [True]])
+
+
+# ---- 7. everything within reach -------------------------------------------------------------
+def reach(width, height, mobile):
+    async def part(p):
+        dists = [{**NORMAL01, 'id': letter, 'slot': k} for k, letter in enumerate('ABCDEFGHIJKLMNOP')]
+        await p.size(width, height, mobile)
+        await p.load(state={'v': 1, 'active': 'A', 'about': {'title': 'Sixteen', 'text': 'Of all there can be'}, 'dists': dists})
+        got = {}
+        stops = {}
+        moves = {}
+        for tab in (['dists'] if width < 760 else []) + ['chart', 'stats', 'sample', 'fit', 'calc', 'help', 'stats', 'calc']:
+            await p.tab(tab)
+            if tab == 'fit':
+                await p.do('fitExample')
+                await p.until("!!document.querySelector('#dsFitTable tbody tr')")
+                await p.settled()
+            moves[tab] = moves.get(tab) or [v for v in [await p.late()] if v != [True, []]]
+            if tab in got:      # a second time only for that: what is made anew then is of the size that it had
+                continue
+            got[tab] = await p.beyond()
+            stops[tab] = await p.stops()
+            for menu in await p.ev("[...document.querySelectorAll('[popovertarget]')].filter((b) => b.getClientRects().length && !b.disabled).map((b) => b.getAttribute('popovertarget'))"):
+                if menu not in got:
+                    await p.press(f'[popovertarget={menu}]')
+                    got[menu] = await p.beyond() if await p.until(f"document.getElementById('{menu}').matches(':popover-open')", 10) else 'does not open'
+                    await p.ev(f"document.getElementById('{menu}').hidePopover()")
+        for action, window in (('about', 'dsAbout'), ('examples', 'dsExamples'), ('code', 'dsCode'), ('report', 'dsReport'), ('pick', 'dsPicker')):
+            await p.do(action)
+            got[window] = await p.beyond() if await p.until(f"document.getElementById('{window}').open", 10) else 'does not open'
+            stops[window] = await p.stops()
+            await p.ev(f"document.getElementById('{window}').close()")
+        p.check(f'{width} × {height}, sixteen distributions: everything there is to press or fill in can be scrolled to by hand', {k: v for k, v in got.items() if v}, {})
+        p.check('  in six tabs, six menus and five windows', len(got), 18 if width < 760 else 17)
+        p.check('  what the keyboard comes to is wholly in sight, there and back', {k: v[1] if isinstance(v, list) else v for k, v in stops.items() if not isinstance(v, list) or v[1]}, {})
+        p.check('  in the same tabs and windows, at hundreds of stops', [len(stops), sum(v[0] for v in stops.values() if isinstance(v, list)) > 500], [12 if width < 760 else 11, True])
+        p.check('  and another layout moves nothing', {k: v for k, v in moves.items() if v}, {})
+        if width > 1000:
+            await p.tab('fit')
+            of_two = "const to = [...document.querySelectorAll('#dsFitTable th.sortable')].pop(), end = document.querySelector('#dsFitTable tbody td:last-child')"
+            behind = await p.ev(f"(() => {{ {of_two}; to.closest('.ds-table-wrap').scrollLeft = 0; to.previousElementSibling.focus(); return to.getBoundingClientRect().right > end.getBoundingClientRect().left + 20; }})()")
+            await p.key('Tab')
+            p.check('  a real Tab key too brings out a heading that is half behind the last column', [behind, await p.until(f"(() => {{ {of_two}; return to === document.activeElement && to.getBoundingClientRect().right <= end.getBoundingClientRect().left + 1; }})()", 10)], [True, True])
+    return part
+
+
 if __name__ == '__main__':
-    main([('define', define), ('fit', fit), ('samples', samples), ('shift', shift), ('look', look)])
+    main([('define', define), ('fit', fit), ('samples', samples), ('shift', shift), ('look', look), ('room', room),
+          ('reach', reach(1280, 720, False)), ('reachside', reach(844, 390, True)), ('reachphone', reach(390, 844, True))])

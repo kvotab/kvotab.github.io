@@ -4,7 +4,7 @@
    How a number is shown (to a number of significant figures, with an
    exponent outside 1e-4 to 1e6), how a number typed into a field is read
    (a decimal comma is accepted where it cannot be a separator), and how a
-   list of numbers or a table of columns is read from pasted text or a file.
+   list of numbers is read. Files and tables are datafile.js's.
    ========================================================================== */
 
 /** A number for display; '—' for none, ∞ for an infinite one. */
@@ -53,23 +53,38 @@ export function parseNum(text) {
   return Number(s);
 }
 
+/** A count as it was typed, without what marks off its thousands: it has no decimals, so 10,000 and 10.000 are ten thousand, as 10 000 is. */
+export function countText(text) {
+  const s = String(text ?? '').trim();
+  return /^[-+−–]?[1-9]\d{0,2}([.,'’\s])\d{3}(\1\d{3})*$/.test(s) ? s.replace(/[.,'’\s]/g, '') : s;
+}
+
+/** The number typed into a field for a count, or NaN. */
+export const parseCount = (text) => (typeof text === 'number' ? text : parseNum(countText(text)));
+
 /**
  * The numbers in a block of text, separated by white space, commas or
  * semicolons (with decimalComma, by white space and semicolons only, a
- * comma being part of a number). Tokens that are not numbers are counted.
+ * comma being part of a number). Tokens that are not numbers are counted,
+ * limits ("<0.5") among them unless something that reads them (limits.js) is
+ * given.
  */
-export function parseNumberList(text, decimalComma = false) {
-  const tokens = String(text ?? '').split(decimalComma ? /[\s;]+/ : /[\s,;]+/).filter(Boolean);
+export function parseNumberList(text, decimalComma = false, { limit = null } = {}) {
+  const joined = limit ? String(text ?? '').replace(/([<>≤≥]=?)\s+(?=[-+−–]?[\d.,])/g, '$1') : String(text ?? '');
+  const tokens = joined.split(decimalComma ? /[\s;]+/ : /[\s,;]+/).filter(Boolean);
   const values = [];
+  const limits = [];
   let skipped = 0;
   for (const t of tokens) {
     /* parseNum reads a single comma as the decimal mark; without decimalComma
        the commas were separators and none is left in a token */
     const v = parseNum(t);
+    const l = limit && !Number.isFinite(v) ? limit(t, parseNum) : null;
     if (Number.isFinite(v)) values.push(v);
+    else if (l) limits.push(l);
     else skipped++;
   }
-  return { values, skipped };
+  return limit ? { values, skipped, limits } : { values, skipped };
 }
 
 /**
@@ -82,39 +97,14 @@ export function looksDecimalComma(text) {
 }
 
 /**
- * Columns of a delimited table (tab, semicolon or comma, whichever the
- * lines agree on), with a header row when the first line is not numbers.
- * null when the text is one column.
+ * The percentiles of a list as it was typed, those above 0 and below 100 and
+ * no more than `most` of them, and whether that is all of what was typed. With
+ * semicolons in the list a comma is a decimal mark ("2,5; 97,5").
  */
-export function parseColumns(text, decimalComma = false) {
-  const lines = String(text ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  if (lines.length < 2) return null;
-  const candidates = decimalComma ? ['\t', ';'] : ['\t', ';', ','];
-  let delim = null;
-  for (const d of candidates) {
-    const counts = lines.slice(0, 50).map((l) => l.split(d).length);
-    if (counts[0] > 1 && counts.every((c) => c === counts[0])) { delim = d; break; }
-  }
-  if (!delim) {
-    const counts = lines.slice(0, 50).map((l) => l.split(/\s+/).length);
-    if (counts[0] > 1 && counts.every((c) => c === counts[0])) delim = /\s+/;
-  }
-  if (!delim) return null;
-  const rows = lines.map((l) => l.split(delim).map((c) => c.trim().replace(/^"(.*)"$/, '$1')));
-  /* parseNum reads a cell's one comma as the decimal mark; split by commas, a cell has none left */
-  const headerLike = rows[0].some((c) => c && !Number.isFinite(parseNum(c)));
-  const header = headerLike ? rows[0] : rows[0].map((_, i) => `Column ${i + 1}`);
-  const body = headerLike ? rows.slice(1) : rows;
-  const columns = header.map((_, j) => {
-    const values = [];
-    let skipped = 0;
-    for (const r of body) {
-      const v = parseNum(r[j] ?? '');
-      if (Number.isFinite(v)) values.push(v); else skipped++;
-    }
-    return { name: header[j] || `Column ${j + 1}`, values, skipped };
-  });
-  return { header, columns };
+export function parsePercentiles(text, most = Infinity) {
+  const { values, skipped } = parseNumberList(text, /;/.test(text) && looksDecimalComma(text));
+  const within = values.filter((p) => p > 0 && p < 100);
+  return { values: within.slice(0, most), all: !skipped && within.length === values.length && within.length <= most };
 }
 
 /** Pairs of numbers, one pair per line ("x v"), for the tables. */
@@ -145,6 +135,19 @@ export function csvCell(v) {
 /** A CSV file of rows, with the byte-order mark Excel needs to read UTF-8. */
 export function csvText(rows) {
   return '﻿' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
+}
+
+/**
+ * The name of a file: the plain one, or, where the set has a name, that and
+ * what the file has of it. No sign a system refuses in a name is let through.
+ *
+ * @param {string} title   of the set, or ''
+ * @param {string} plain   'distribution-fits.csv'
+ * @param {string} [what]  'fits'
+ */
+export function fileNamed(title, plain, what = '') {
+  const name = String(title ?? '').replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069/\\:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60).replace(/^[. ]+|[. ]+$/g, '');
+  return name ? `${name}${what ? ` - ${what}` : ''}${plain.slice(plain.lastIndexOf('.'))}` : plain;
 }
 
 /** Save text, or a Blob as it is, as a file. */

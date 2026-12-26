@@ -1,4 +1,4 @@
-"""What the two browser tests of distributions.html, test-ui.py and test-aids.py, share.
+"""What the browser tests of distributions.html share.
 
 A test is a list of parts, each a function that is given a page. A part has a
 browser context to itself: a tab and a storage of its own, the page loaded in
@@ -6,11 +6,11 @@ it with nothing kept from before. No part sees another's, so they run side by
 side, DS_AT_ONCE at a time (three), and any of them can be run by name.
 
 Nothing is given a length of time to happen in. The page tells when it is
-done: its short timers (a pause after typing, the saving of the page) and the
-jobs its workers have been given are counted by the stand-ins below, and
-settled() waits until there are none and two frames have been drawn. What
-comes later than that is waited for by what it changes (until), for DS_WAIT
-seconds at the most (60).
+done: its short timers (a pause after typing, the saving of the page), what it
+fetches and the jobs its workers have been given are counted by the stand-ins
+below, and settled() waits until there are none and two frames have been
+drawn. What comes later than that is waited for by what it changes (until),
+for DS_WAIT seconds at the most (60).
 
 Nothing reaches the real clipboard or a real file: the page is given
 stand-ins, and what it hands them is what is read (window.__clip,
@@ -44,7 +44,9 @@ ASK = 0.05
 
 STANDINS = r"""
 (() => {
-  /* what the page has still to do: its timers of up to two seconds, and its workers' jobs */
+  /* a frame in the page is no page of its own; and once is enough, where a browser goes on with those of the last page */
+  if (window !== window.top || window.__settled) return;
+  /* what the page has still to do: its timers of up to two seconds, what it fetches, and its workers' jobs */
   const set = window.setTimeout;
   const clear = window.clearTimeout;
   const live = new Set();
@@ -56,6 +58,17 @@ STANDINS = r"""
     return id;
   };
   window.clearTimeout = function (id) { live.delete(id); late.delete(id); clear.call(window, id); };
+  /* a file is handed over whole, and is off the list only when the page has had it */
+  const F = window.fetch;
+  window.__fetched = [];
+  window.fetch = async (what, how = {}) => {
+    jobs += 1;
+    window.__fetched.push([String(what), how.cache || '']);
+    try {
+      const r = await F.call(window, what, how);
+      return new Response(await r.arrayBuffer(), { status: r.status, headers: r.headers });
+    } finally { set.call(window, () => { jobs -= 1; }, 0); }
+  };
   const W = window.Worker;
   window.__sent = [];
   window.Worker = class extends W {
@@ -72,10 +85,13 @@ STANDINS = r"""
     for (let quiet = 0; quiet < 2;) {
       await new Promise((r) => requestAnimationFrame(r));
       quiet = live.size + jobs ? 0 : quiet + 1;
-      if (performance.now() > end) return `still ${live.size} timers and ${jobs} jobs`;
+      if (performance.now() > end) return live.size + jobs ? `still ${live.size} timers and ${jobs} jobs` : 'nothing left to do, but hardly a frame drawn: the computer is busy';
     }
     return true;
   };
+
+  /* a script that has come, or that never will */
+  for (const k of ['load', 'error']) window.addEventListener(k, (e) => { if (e.target instanceof HTMLScriptElement) e.target.__came = true; }, true);
 
   /* what is there only for a moment: start() is run, and then() the moment the element's text is what is looked for,
      before anything else happens; its answer, or false if that never comes */
@@ -143,6 +159,115 @@ STANDINS = r"""
 SET = ("(sel, v) => { const e = document.querySelector(sel); if (!e) throw new Error('no ' + sel);"
        " e.value = v; e.dispatchEvent(new Event('input', {bubbles: true})); e.dispatchEvent(new Event('change', {bubbles: true})); }")
 
+# What can be pressed or typed in, in what lies uppermost (a window, a menu or the page), but not be brought into the
+# browser's window by a person's scrolling: a script can scroll a box whose overflow is hidden, and a person cannot.
+BEYOND = r"""(() => {
+  const called = (e) => `${e.id || String(e.className).split(' ')[0] || e.tagName} ${(e.getAttribute('aria-label') || e.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 24)}`.trim();
+  const over = [...document.querySelectorAll('dialog[open], :popover-open')].pop();
+  const foot = document.querySelector('footer');
+  const page = document.scrollingElement;
+  const out = [];
+  for (const e of (over || document.querySelector('.content')).querySelectorAll('button, input, select, textarea, summary, a[href], [tabindex="0"]')) {
+    const r = e.getBoundingClientRect();
+    if (!e.checkVisibility({ visibilityProperty: true }) || r.width < 2 || r.height < 2) continue;
+    /* where it can be brought: its own place, or, in a box that scrolls, that box's; as [from, to] down and across */
+    const at = [[r.top, r.bottom], [r.left, r.right]];
+    let why = '';
+    let fixed = false;
+    for (let a = e; a && a !== document.documentElement && !why;) {
+      const s = getComputedStyle(a);
+      if (a !== e && s.display !== 'contents') {
+        const q = a.getBoundingClientRect();
+        for (const [i, way, all, room, gone, from, to] of [[0, s.overflowY, a.scrollHeight, a.clientHeight, a.scrollTop, q.top, q.bottom], [1, s.overflowX, a.scrollWidth, a.clientWidth, a.scrollLeft, q.left, q.right]]) {
+          if (/auto|scroll/.test(way) && all > room + 1) {
+            if (at[i][0] - from + gone < -2 || at[i][1] - from + gone > all + 2) why = `past the end of ${called(a)}`;
+            at[i] = [from, to];
+          } else if (/hidden|clip/.test(way) && (at[i][0] < from - 2 || at[i][1] > to + 2)) why = `cut off by ${called(a)}`;
+        }
+      }
+      if (a === over || s.position === 'fixed') { fixed = true; break; }
+      a = s.position === 'absolute' ? a.offsetParent : a.parentElement;
+    }
+    /* what the page itself scrolls must clear the site's footer, which lies still over its foot */
+    const floor = !fixed && foot && getComputedStyle(foot).position === 'fixed' ? foot.getBoundingClientRect().top : innerHeight;
+    if (!why && !fixed && page.scrollHeight > innerHeight + 1) { if (at[0][1] + scrollY > page.scrollHeight - innerHeight + floor + 2) why = 'under the footer'; } else if (!why && (at[0][0] < -2 || at[0][1] > floor + 2)) why = 'above or below the window';
+    if (!why && (at[1][0] < -2 || at[1][1] > innerWidth + 2)) why = 'beside the window';
+    if (why) out.push(`${called(e)}: ${why}`);
+  }
+  return out;
+})()"""
+
+# What another layout would move, once the typefaces have come and ten frames have had the same height. Safari's engine
+# counts a sideways scroll bar that takes room into what is round its box one layout late: what is pressed then goes away
+# under the press.
+LATE = r"""(async () => {
+  const high = () => [...document.querySelectorAll('.ds-pane:not([hidden]), .content')].map((e) => e.scrollHeight).join();
+  for (let same = 0, was = '', i = 0; same < 10 && i < 600; i++) {
+    await new Promise((r) => requestAnimationFrame(r));
+    const now = `${high()} ${document.fonts.status}`;
+    same = now === was && document.fonts.status === 'loaded' ? same + 1 : 0;
+    was = now;
+  }
+  const seen = [...document.querySelectorAll('.content :is(button, input, select, textarea, table, .ds-table-wrap, .js-plotly-plot)')].filter((e) => e.getClientRects().length);
+  const places = () => seen.map((e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round).join(' '); });
+  const was = places();
+  const boxes = [...document.querySelectorAll('.content *')].filter((e) => e.getClientRects().length && /auto|scroll/.test(getComputedStyle(e).overflow));
+  for (const px of ['1px', '']) { for (const b of boxes) b.style.paddingBottom = px; void document.body.offsetHeight; }
+  const now = places();
+  return [boxes.length > 0, seen.map((e, i) => (was[i] === now[i] ? '' : `${e.id || e.className || e.tagName}: ${was[i]} -> ${now[i]}`)).filter(Boolean)];
+})()"""
+
+# How much of each of the keyboard's stops lies out of sight when it has been gone to, forwards and then back: behind the
+# tabs, a column that stays or the site's footer, or beyond the edge of a box that scrolls. Of one larger than there is
+# room for, three quarters of the room have to show it.
+STOPS = r"""(async () => {
+  const called = (e) => `${e.id || String(e.className).split(' ')[0] || e.tagName} ${(e.getAttribute('aria-label') || e.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 24)}`.trim();
+  const over = [...document.querySelectorAll('dialog[open], :popover-open')].pop();
+  const foot = document.querySelector('footer');
+  const tabs = document.querySelector('.ds-tabbar');
+  const lacks = (e) => {
+    const r = e.getBoundingClientRect();
+    const free = [[0, innerHeight], [0, innerWidth]];
+    const within = (i, from, to) => { free[i] = [Math.max(free[i][0], from), Math.min(free[i][1], to)]; };
+    let fixed = false;
+    for (let a = e.parentElement; a && a !== document.body && !fixed; a = a.parentElement) {
+      const s = getComputedStyle(a);
+      if (s.display === 'contents') continue;
+      const q = a.getBoundingClientRect();
+      if (s.overflowY !== 'visible') within(0, q.top + a.clientTop, q.top + a.clientTop + a.clientHeight);
+      if (s.overflowX !== 'visible') within(1, q.left + a.clientLeft, q.left + a.clientLeft + a.clientWidth);
+      fixed = a === over || s.position === 'fixed';
+    }
+    const cell = e.closest('.ds-fits :is(th, td)');
+    if (cell && getComputedStyle(cell).left === 'auto' && getComputedStyle(cell).right === 'auto') {
+      const row = cell.closest('table').tBodies[0].rows[0];
+      within(1, row.querySelector('th').getBoundingClientRect().right, row.lastElementChild.getBoundingClientRect().left);
+    }
+    if (!fixed) {
+      if (foot && foot.getClientRects().length) within(0, 0, foot.getBoundingClientRect().top);
+      if (getComputedStyle(tabs).position === 'sticky' && !tabs.contains(e)) within(0, tabs.getBoundingClientRect().bottom, innerHeight);
+    }
+    return [[r.top, r.bottom], [r.left, r.right]].map(([from, to], i) => Math.round(Math.min(to - from, 0.75 * Math.max(0, free[i][1] - free[i][0]) || to - from) - Math.max(0, Math.min(to, free[i][1]) - Math.max(from, free[i][0]))));
+  };
+  const all = [...(over || document.querySelector('.content')).querySelectorAll('button, input, select, textarea, summary, a[href], [tabindex="0"]')]
+    .filter((e) => !e.disabled && e.tabIndex >= 0 && e.checkVisibility({ visibilityProperty: true }) && e.getBoundingClientRect().width >= 2 && e.getBoundingClientRect().height >= 2);
+  const out = [];
+  let went = 0;
+  for (const back of [false, true]) {
+    for (const e of back ? [...all].reverse() : all) {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+      e.focus();
+      if (document.activeElement !== e) continue;
+      went += 1;
+      let by = lacks(e);
+      for (let i = 0; i < 3 && Math.max(...by) > 1; i++) { await new Promise((r) => requestAnimationFrame(r)); by = lacks(e); }
+      if (Math.max(...by) > 1) out.push(`${called(e)}: ${by[0]} px down and ${by[1]} across${back ? ', going back' : ''}`);
+    }
+  }
+  if (document.activeElement) document.activeElement.blur();
+  return [went, out];
+})()"""
+
 # where the page keeps its state
 KEPT = 'kvot-distributions'
 
@@ -175,6 +300,8 @@ class Page:
         self.errors = []
         self.dialogs = 0
         self.scripts = []
+        self.on = {}        # what a part does at an event of the browser's, by its name
+        self.loads = 0
         self.lines = []
         self.checks = 0
         self.failures = []
@@ -203,6 +330,8 @@ class Page:
             elif m == 'Page.javascriptDialogOpening':
                 self.dialogs += 1
                 asyncio.ensure_future(self.call('Page.handleJavaScriptDialog', {'accept': True}))
+            elif m in self.on:
+                asyncio.ensure_future(self.on[m](r['params']))
             if 'id' in r and r['id'] in self.pending and not self.pending[r['id']].done():
                 self.pending[r['id']].set_result(r)
 
@@ -260,8 +389,11 @@ class Page:
     async def load(self, theme='light', frag='', source='', state=None):
         """The page loaded, by way of about:blank, as an address that differs only after its # loads nothing;
         with what its storage holds, or with a state put there first."""
-        kept = f"localStorage.setItem({json.dumps(KEPT)}, {json.dumps(json.dumps(state))});" if state is not None else ''
-        await self.on_new_document(f"try{{localStorage.setItem('kvot-theme', {json.dumps(theme)});{kept}}}catch(e){{}};" + source)
+        self.loads += 1
+        put = f"localStorage.setItem({json.dumps(KEPT)}, {json.dumps(json.dumps(state))});" if state is not None else ''
+        await self.on_new_document(f"if (window === window.top) try {{ if (Number(sessionStorage.getItem('load') || 0) < {self.loads}) {{ sessionStorage.setItem('load', '{self.loads}'); localStorage.setItem('kvot-theme', {json.dumps(theme)}); {put} }} }} catch (e) {{}}\n" + source)
+        # no page is left with a script on its way: Firefox writes of that one as of one with the wrong content
+        await self.until("![...document.querySelectorAll('script[integrity]')].some((s) => !s.__came)", 20)
         for _ in range(2):
             await self.call('Page.navigate', {'url': 'about:blank'})
             await self.until("location.href === 'about:blank'", 20)
@@ -273,7 +405,9 @@ class Page:
         return False
 
     async def tab(self, name):
-        await self.ev(f"document.querySelector('.ds-tabs [data-tab=\"{name}\"]').click()")
+        got = await self.ev(f"document.querySelector('.ds-tabs [data-tab=\"{name}\"]').click()")
+        if got is not None:
+            self.check(f'the tab {name}', got, None)
         await self.settled()
 
     async def do(self, action, i=0):
@@ -300,7 +434,9 @@ class Page:
 
     async def tick(self, sel, on=True):
         """A box ticked or not, or a radio button chosen, by a click where it is not so already."""
-        await self.ev(f"(() => {{ const e = document.querySelector({json.dumps(sel)}); if (e.checked !== {json.dumps(on)}) e.click(); }})()")
+        got = await self.ev(f"(() => {{ const e = document.querySelector({json.dumps(sel)}); if (!e) return 'not there'; if (e.checked !== {json.dumps(on)}) e.click(); return true; }})()")
+        if got is not True:
+            self.check(f'a box to tick, {sel}', got, True)
         await self.settled()
 
     async def text(self, sel):
@@ -340,13 +476,26 @@ class Page:
         """The text of a file the page has saved."""
         return await self.ev(f'window.__savedText({json.dumps(name)})')
 
+    async def beyond(self):
+        """What a person cannot reach by scrolling, of the controls in the window or the menu that is open, or in the page."""
+        return await self.ev(BEYOND)
+
+    async def stops(self):
+        """How many of the keyboard's stops there are, there and back, and which of them are partly out of sight when it is on them."""
+        return await self.ev(STOPS)
+
+    async def late(self):
+        """What another layout would move, of what is in sight; [True, []] where boxes that scroll were tried and nothing does."""
+        return await self.ev(LATE)
+
     # ---- a real mouse and real keys -------------------------------------------------------
     async def press(self, sel, dx=0.5, dy=0.5):
-        """The mouse pressed on the middle of an element, once it stands still there with nothing over it."""
+        """The mouse pressed on the middle of an element, once it stands still there with nothing over it: where a person's scrolling can bring it."""
         find = f"""(async () => {{
           const e = document.querySelector({json.dumps(sel)});
           if (!e) return 'none';
           e.scrollIntoView({{ block: 'nearest', inline: 'nearest' }});
+          for (let a = e.parentElement; a && a !== document.documentElement; a = a.parentElement) if (/hidden|clip/.test(getComputedStyle(a).overflowY) && a.scrollTop) return 'where only a script can scroll to it';
           const at = () => {{ const r = e.getBoundingClientRect(); return [r.left + r.width * {dx}, r.top + r.height * {dy}]; }};
           for (let i = 0, was = at(); i < 120; i++) {{
             await new Promise((r) => requestAnimationFrame(r));
@@ -409,7 +558,7 @@ async def _part(name, body, gate):
         pump = asyncio.ensure_future(page.pump())
         context = None
         try:
-            context = (await page.call('Target.createBrowserContext', {'disposeOnDetach': True}, session=False))['result']['browserContextId']
+            context = page.context = (await page.call('Target.createBrowserContext', {'disposeOnDetach': True}, session=False))['result']['browserContextId']
             tid = (await page.call('Target.createTarget', {'url': 'about:blank', 'browserContextId': context}, session=False))['result']['targetId']
             page.sid = (await page.call('Target.attachToTarget', {'targetId': tid, 'flatten': True}, session=False))['result']['sessionId']
             for m in ('Runtime.enable', 'Page.enable', 'Network.enable'):

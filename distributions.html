@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
   <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
   <title>Probability Distributions — kvot ab</title>
-  <meta name="description" content="Define, draw and compare probability distributions in the browser: 38 parametric families in several parameterisations each, empirical distributions from data, mixtures, truncation, summary statistics, fits to data or to percentiles ranked by AIC, BIC and goodness-of-fit tests with bootstrap intervals, correlated samples, Monte Carlo expressions, and the same distributions as Python code.">
+  <meta name="description" content="Define, draw and compare probability distributions in the browser: 38 parametric families in several parameterisations each, empirical distributions from data, mixtures, truncation, summary statistics, fits to data (from text, CSV or Excel, detection limits included) or to percentiles, ranked by AIC, BIC and goodness-of-fit tests with bootstrap intervals, correlated samples, Monte Carlo expressions, a report to print, and the same distributions as Python code.">
   <link rel="canonical" href="https://kvotab.se/distributions.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="kvot ab">
@@ -14,8 +14,23 @@
   <meta property="og:url" content="https://kvotab.se/distributions.html">
   <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
   <meta name="twitter:card" content="summary">
-  <script src="https://cdn.plot.ly/plotly-2.27.0.min.js" integrity="sha384-Hl48Kq2HifOWdXEjMsKo6qxqvRLTYqIGbvlENBmkHAxZKIGCXv43H6W1jA671RzC" crossorigin="anonymous"></script>
   <script>
+    // A script of the page that does not come is remembered here, before any is asked for: Plotly's,
+    // which plotter.js then asks for in another place, or one the page cannot start without, which is said.
+    document.addEventListener('error', function (e) {
+      var s = e.target;
+      if (!s || s.tagName !== 'SCRIPT') return;
+      s.setAttribute('data-failed', '1');
+      var said = document.getElementById('dsDead');
+      if (said && s.hasAttribute('data-needed')) said.hidden = false;
+    }, true);
+    // A file that came empty, or cut, is no error of its tag. But every module has run by the time the page has
+    // loaded, or never will: a page that is not up then, or has no looks, says that it could not start.
+    window.addEventListener('load', function () {
+      var root = document.getElementById('dsRoot');
+      var has = function (e, name) { return !!getComputedStyle(e).getPropertyValue(name); };
+      if (!root.classList.contains('up') || !has(root, '--ds-c1') || !has(document.documentElement, '--bg-primary')) document.getElementById('dsDead').hidden = false;
+    });
     // Set the theme before first paint so dark-mode visitors get no white flash.
     (function () {
       try {
@@ -29,17 +44,152 @@
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261223a">
   <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
-  <link rel="stylesheet" href="./distributions/css/distributions.css?v=20261224">
+  <link rel="stylesheet" href="./distributions/css/distributions.css?v=a391782f">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
+  <!-- the modules, by their stamps: written by distributions/tests/stamp.mjs -->
+  <script type="importmap">
+  {"imports": {
+  "./distributions/js/special.js": "./distributions/js/special.js?v=f6752a01",
+  "./distributions/js/numeric.js": "./distributions/js/numeric.js?v=e9cecdd8",
+  "./distributions/js/kit.js": "./distributions/js/kit.js?v=bb21eaed",
+  "./distributions/js/shapes.js": "./distributions/js/shapes.js?v=e1deec48",
+  "./distributions/js/continuous.js": "./distributions/js/continuous.js?v=a11ce17d",
+  "./distributions/js/discrete.js": "./distributions/js/discrete.js?v=ae0f18b9",
+  "./distributions/js/families.js": "./distributions/js/families.js?v=97c57057",
+  "./distributions/js/rng.js": "./distributions/js/rng.js?v=ca281511",
+  "./distributions/js/expect.js": "./distributions/js/expect.js?v=50c220f7",
+  "./distributions/js/empirical.js": "./distributions/js/empirical.js?v=66ea3446",
+  "./distributions/js/mixture.js": "./distributions/js/mixture.js?v=ea3f2eab",
+  "./distributions/js/dist.js": "./distributions/js/dist.js?v=6d03cb43",
+  "./distributions/js/limits.js": "./distributions/js/limits.js?v=2ea1a47f",
+  "./distributions/js/fit.js": "./distributions/js/fit.js?v=2794756e",
+  "./distributions/js/format.js": "./distributions/js/format.js?v=ac5e0929",
+  "./distributions/js/correlate.js": "./distributions/js/correlate.js?v=dff6d3fe",
+  "./distributions/js/sampling.js": "./distributions/js/sampling.js?v=0047ed5d",
+  "./distributions/js/once.js": "./distributions/js/once.js?v=48ed44b2",
+  "./distributions/js/chart.js": "./distributions/js/chart.js?v=a54c19a7",
+  "./distributions/js/state.js": "./distributions/js/state.js?v=102c8fab",
+  "./distributions/js/store.js": "./distributions/js/store.js?v=273e3000",
+  "./distributions/js/history.js": "./distributions/js/history.js?v=a9eaef16",
+  "./distributions/js/solve.js": "./distributions/js/solve.js?v=e98c52a3",
+  "./distributions/js/expr.js": "./distributions/js/expr.js?v=22487a90",
+  "./distributions/js/mc.js": "./distributions/js/mc.js?v=1b532b08",
+  "./distributions/js/calcmath.js": "./distributions/js/calcmath.js?v=f4af9809",
+  "./distributions/js/bootstrap.js": "./distributions/js/bootstrap.js?v=e2ebd6d1",
+  "./distributions/js/pointfit.js": "./distributions/js/pointfit.js?v=f3a84ee5",
+  "./distributions/js/jobs.js": "./distributions/js/jobs.js?v=4a360799",
+  "./distributions/js/version.js": "./distributions/js/version.js?v=b26f257e",
+  "./distributions/js/crew.js": "./distributions/js/crew.js?v=4b9f8786",
+  "./distributions/js/signature.js": "./distributions/js/signature.js?v=eb34ded4",
+  "./distributions/js/dom.js": "./distributions/js/dom.js?v=2ef0bbf4",
+  "./distributions/js/corrpanel.js": "./distributions/js/corrpanel.js?v=177821b7",
+  "./distributions/js/excel.js": "./distributions/js/excel.js?v=12e17fb2",
+  "./distributions/js/samplepanel.js": "./distributions/js/samplepanel.js?v=ffd6ed05",
+  "./distributions/js/words.js": "./distributions/js/words.js?v=3aaba99c",
+  "./distributions/js/paper.js": "./distributions/js/paper.js?v=842ef711",
+  "./distributions/js/plotter.js": "./distributions/js/plotter.js?v=079fce81",
+  "./distributions/js/sketch.js": "./distributions/js/sketch.js?v=d29eae1b",
+  "./distributions/js/statstable.js": "./distributions/js/statstable.js?v=66d0cf49",
+  "./distributions/js/datafile.js": "./distributions/js/datafile.js?v=f67a4749",
+  "./distributions/js/datapanel.js": "./distributions/js/datapanel.js?v=ea9ee210",
+  "./distributions/js/pointpanel.js": "./distributions/js/pointpanel.js?v=5365cb39",
+  "./distributions/js/bootpanel.js": "./distributions/js/bootpanel.js?v=b6a382ea",
+  "./distributions/js/fitpanel.js": "./distributions/js/fitpanel.js?v=ae3bde6c",
+  "./distributions/js/calcpanel.js": "./distributions/js/calcpanel.js?v=21541cea",
+  "./distributions/js/helpfind.js": "./distributions/js/helpfind.js?v=6a26acf9",
+  "./distributions/js/help.js": "./distributions/js/help.js?v=248668e8",
+  "./distributions/js/link.js": "./distributions/js/link.js?v=537aa107",
+  "./distributions/js/filemenu.js": "./distributions/js/filemenu.js?v=d0f00b68",
+  "./distributions/js/code.js": "./distributions/js/code.js?v=b15faabb",
+  "./distributions/js/codepanel.js": "./distributions/js/codepanel.js?v=618ae254",
+  "./distributions/js/picker.js": "./distributions/js/picker.js?v=9dd76338",
+  "./distributions/js/pictures.js": "./distributions/js/pictures.js?v=1f1809c8",
+  "./distributions/js/report.js": "./distributions/js/report.js?v=55efd1af",
+  "./distributions/js/examples.js": "./distributions/js/examples.js?v=4fe6d0ac",
+  "./distributions/js/drops.js": "./distributions/js/drops.js?v=d81d1c99",
+  "./distributions/js/menus.js": "./distributions/js/menus.js?v=14e860dd",
+  "./distributions/js/keys.js": "./distributions/js/keys.js?v=6c499856",
+  "./distributions/js/info.js": "./distributions/js/info.js?v=28e370fe"
+  }}
+  </script>
+  <link rel="modulepreload" href="./distributions/js/special.js?v=f6752a01">
+  <link rel="modulepreload" href="./distributions/js/numeric.js?v=e9cecdd8">
+  <link rel="modulepreload" href="./distributions/js/kit.js?v=bb21eaed">
+  <link rel="modulepreload" href="./distributions/js/shapes.js?v=e1deec48">
+  <link rel="modulepreload" href="./distributions/js/continuous.js?v=a11ce17d">
+  <link rel="modulepreload" href="./distributions/js/discrete.js?v=ae0f18b9">
+  <link rel="modulepreload" href="./distributions/js/families.js?v=97c57057">
+  <link rel="modulepreload" href="./distributions/js/rng.js?v=ca281511">
+  <link rel="modulepreload" href="./distributions/js/expect.js?v=50c220f7">
+  <link rel="modulepreload" href="./distributions/js/empirical.js?v=66ea3446">
+  <link rel="modulepreload" href="./distributions/js/mixture.js?v=ea3f2eab">
+  <link rel="modulepreload" href="./distributions/js/dist.js?v=6d03cb43">
+  <link rel="modulepreload" href="./distributions/js/limits.js?v=2ea1a47f">
+  <link rel="modulepreload" href="./distributions/js/fit.js?v=2794756e">
+  <link rel="modulepreload" href="./distributions/js/format.js?v=ac5e0929">
+  <link rel="modulepreload" href="./distributions/js/correlate.js?v=dff6d3fe">
+  <link rel="modulepreload" href="./distributions/js/sampling.js?v=0047ed5d">
+  <link rel="modulepreload" href="./distributions/js/once.js?v=48ed44b2">
+  <link rel="modulepreload" href="./distributions/js/chart.js?v=a54c19a7">
+  <link rel="modulepreload" href="./distributions/js/state.js?v=102c8fab">
+  <link rel="modulepreload" href="./distributions/js/store.js?v=273e3000">
+  <link rel="modulepreload" href="./distributions/js/history.js?v=a9eaef16">
+  <link rel="modulepreload" href="./distributions/js/solve.js?v=e98c52a3">
+  <link rel="modulepreload" href="./distributions/js/expr.js?v=22487a90">
+  <link rel="modulepreload" href="./distributions/js/mc.js?v=1b532b08">
+  <link rel="modulepreload" href="./distributions/js/calcmath.js?v=f4af9809">
+  <link rel="modulepreload" href="./distributions/js/bootstrap.js?v=e2ebd6d1">
+  <link rel="modulepreload" href="./distributions/js/pointfit.js?v=f3a84ee5">
+  <link rel="modulepreload" href="./distributions/js/jobs.js?v=4a360799">
+  <link rel="modulepreload" href="./distributions/js/version.js?v=b26f257e">
+  <link rel="modulepreload" href="./distributions/js/crew.js?v=4b9f8786">
+  <link rel="modulepreload" href="./distributions/js/signature.js?v=eb34ded4">
+  <link rel="modulepreload" href="./distributions/js/dom.js?v=2ef0bbf4">
+  <link rel="modulepreload" href="./distributions/js/corrpanel.js?v=177821b7">
+  <link rel="modulepreload" href="./distributions/js/excel.js?v=12e17fb2">
+  <link rel="modulepreload" href="./distributions/js/samplepanel.js?v=ffd6ed05">
+  <link rel="modulepreload" href="./distributions/js/words.js?v=3aaba99c">
+  <link rel="modulepreload" href="./distributions/js/paper.js?v=842ef711">
+  <link rel="modulepreload" href="./distributions/js/plotter.js?v=079fce81">
+  <link rel="modulepreload" href="./distributions/js/sketch.js?v=d29eae1b">
+  <link rel="modulepreload" href="./distributions/js/statstable.js?v=66d0cf49">
+  <link rel="modulepreload" href="./distributions/js/datafile.js?v=f67a4749">
+  <link rel="modulepreload" href="./distributions/js/datapanel.js?v=ea9ee210">
+  <link rel="modulepreload" href="./distributions/js/pointpanel.js?v=5365cb39">
+  <link rel="modulepreload" href="./distributions/js/bootpanel.js?v=b6a382ea">
+  <link rel="modulepreload" href="./distributions/js/fitpanel.js?v=ae3bde6c">
+  <link rel="modulepreload" href="./distributions/js/calcpanel.js?v=21541cea">
+  <link rel="modulepreload" href="./distributions/js/helpfind.js?v=6a26acf9">
+  <link rel="modulepreload" href="./distributions/js/help.js?v=248668e8">
+  <link rel="modulepreload" href="./distributions/js/link.js?v=537aa107">
+  <link rel="modulepreload" href="./distributions/js/filemenu.js?v=d0f00b68">
+  <link rel="modulepreload" href="./distributions/js/code.js?v=b15faabb">
+  <link rel="modulepreload" href="./distributions/js/codepanel.js?v=618ae254">
+  <link rel="modulepreload" href="./distributions/js/picker.js?v=9dd76338">
+  <link rel="modulepreload" href="./distributions/js/pictures.js?v=1f1809c8">
+  <link rel="modulepreload" href="./distributions/js/report.js?v=55efd1af">
+  <link rel="modulepreload" href="./distributions/js/examples.js?v=4fe6d0ac">
+  <link rel="modulepreload" href="./distributions/js/drops.js?v=d81d1c99">
+  <link rel="modulepreload" href="./distributions/js/menus.js?v=14e860dd">
+  <link rel="modulepreload" href="./distributions/js/keys.js?v=6c499856">
+  <link rel="modulepreload" href="./distributions/js/info.js?v=28e370fe">
+  <link rel="modulepreload" href="./distributions/js/ui.js?v=bcdb8e87">
+  <!-- to here -->
+  <script async fetchpriority="low" id="dsPlotly" src="./vendors/js/plotly-2.27.0.min.js?v=20260911"></script>
 </head>
 <body>
   <header></header>
 
   <div class="content">
+    <noscript><p class="ds-dead">The page is made of JavaScript, which this browser does not run here. Allow it for kvotab.se and load the page again.</p></noscript>
+    <div class="ds-dead" id="dsDead" role="alert" hidden>
+      <p><b>The page could not start.</b> A part of it may not have arrived, if the connection was broken for a moment. What you have made here earlier is still in this browser.</p>
+      <button type="button" class="ds-btn" id="dsDeadAgain">Load the page again</button>
+    </div>
     <div class="ds" id="dsRoot">
       <!-- ===================== the column on the left ===================== -->
-      <aside class="ds-side" id="dsSide">
+      <aside class="ds-side" id="dsSide" aria-label="The distributions">
         <div class="ds-side-scroll">
           <!-- on a phone, where the charts are on another tab: the distributions, small -->
           <div class="ds-preview" id="dsPreview" hidden></div>
@@ -47,15 +197,17 @@
           <div class="kvot-info-sec">
             <span class="kvot-info-slot" data-info-key="sec:dists"></span>
             <details class="ds-sec" open>
-              <summary><span class="ds-sec-title">Distributions</span><span class="ds-count" id="dsCount"></span></summary>
+              <summary><span class="ds-sec-title" id="dsSetTitle">Distributions</span><span class="ds-count" id="dsCount"></span></summary>
+              <button type="button" class="ds-set-notes" id="dsSetNotes" data-on-click="ds:about" aria-description="The notes of the set: read or change them" hidden><span></span></button>
               <ul class="ds-list" id="dsList" aria-label="Distributions"></ul>
               <div class="ds-list-actions">
                 <button type="button" class="ds-btn small" id="dsAdd" data-on-click="ds:add">+ Add</button>
                 <button type="button" class="ds-btn small secondary" id="dsDuplicate" data-on-click="ds:duplicate">Duplicate</button>
                 <button type="button" class="ds-btn small secondary ds-menu-btn" popovertarget="dsFileMenu" aria-haspopup="menu" aria-expanded="false">File</button>
-                <span class="ds-spacer"></span>
-                <button type="button" class="ds-iconbtn" id="dsUndo" data-on-click="ds:undo" aria-label="Undo" disabled><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 2.5 2.5 5.5l3 3M2.8 5.5h6.4a4 4 0 0 1 0 8H6"/></svg></button>
-                <button type="button" class="ds-iconbtn" id="dsRedo" data-on-click="ds:redo" aria-label="Redo" disabled><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m10.5 2.5 3 3-3 3M13.2 5.5H6.8a4 4 0 0 0 0 8H10"/></svg></button>
+                <span class="ds-end">
+                  <button type="button" class="ds-iconbtn" id="dsUndo" data-on-click="ds:undo" aria-label="Undo" disabled><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 2.5 2.5 5.5l3 3M2.8 5.5h6.4a4 4 0 0 1 0 8H6"/></svg></button>
+                  <button type="button" class="ds-iconbtn" id="dsRedo" data-on-click="ds:redo" aria-label="Redo" disabled><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m10.5 2.5 3 3-3 3M13.2 5.5H6.8a4 4 0 0 0 0 8H10"/></svg></button>
+                </span>
               </div>
             </details>
           </div>
@@ -69,11 +221,8 @@
           </div>
 
         </div>
-        <div class="ds-side-foot">
-          <div class="ds-status" id="dsStatus" role="status" aria-live="polite"></div>
-        </div>
+        <div class="ds-resize" id="dsResize" role="separator" aria-orientation="vertical" aria-label="Resize the column of distributions" aria-controls="dsSide" aria-valuemin="250" aria-valuenow="340" tabindex="0"></div>
       </aside>
-      <div class="ds-resize" id="dsResize" role="separator" aria-orientation="vertical" aria-label="Resize the column of distributions" tabindex="0"></div>
 
       <!-- ===================== the work area ===================== -->
       <main class="ds-main">
@@ -93,7 +242,7 @@
           </nav>
           <span class="ds-tabend">
             <button type="button" class="theme-toggle ds-fullonly" data-on-click="kvot:toggleTheme" title="Switch to dark mode" aria-label="Switch to dark mode">🌙</button>
-            <button type="button" class="ds-fullbtn" id="dsFull" data-on-click="ds:full" aria-pressed="false" aria-label="Full window" title="Full window: the page without the site's header and footer">
+            <button type="button" class="ds-fullbtn" id="dsFull" data-on-click="ds:full" aria-pressed="false" aria-label="Full window" title="Full window: the page without the site’s header and footer">
               <!-- four corners: out to the full window, or in again (the stylesheet shows the one that fits) -->
               <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path class="ds-full-out" d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/><path class="ds-full-in" d="M6 2v4H2M10 2v4h4M14 10h-4v4M2 10h4v4"/></svg>
             </button>
@@ -102,12 +251,12 @@
 
         <div class="ds-offer" id="dsOffer" role="status" hidden>
           <span id="dsOfferText"></span>
-          <button type="button" class="ds-btn small" data-on-click="ds:offerOpen">Open it</button>
-          <button type="button" class="ds-btn small secondary" data-on-click="ds:offerLeave">Leave it</button>
+          <span class="ds-offer-buttons" id="dsOfferButtons"></span>
         </div>
 
         <!-- ---- Chart ---- -->
         <section class="ds-pane" id="pane-chart" role="tabpanel" aria-labelledby="tab-chart">
+          <h2 class="ds-unseen">Chart</h2>
           <div class="ds-toolbar">
             <label>Chart <select id="dsTop" data-on-change="ds:chartSetting">
               <option value="pdf" selected>Density / probability</option>
@@ -127,46 +276,53 @@
             <label><input type="checkbox" id="dsShowData" checked data-on-change="ds:chartSetting"> data</label>
             <label><input type="checkbox" id="dsShowSamples" data-on-change="ds:chartSetting"> samples</label>
             <button type="button" class="ds-btn small secondary ds-menu-btn" id="dsMarksBtn" popovertarget="dsMarks" aria-haspopup="dialog" aria-expanded="false">Marks</button>
-            <span class="ds-spacer"></span>
-            <button type="button" class="ds-btn small secondary ds-menu-btn" popovertarget="dsChartExport" aria-haspopup="menu" aria-expanded="false">Export</button>
-            <span class="kvot-info-slot" data-info-key="tab:chart"></span>
+            <span class="ds-end">
+              <button type="button" class="ds-btn small secondary ds-menu-btn" popovertarget="dsChartExport" aria-haspopup="menu" aria-expanded="false">Export</button>
+              <span class="kvot-info-slot" data-info-key="tab:chart"></span>
+            </span>
           </div>
           <div class="ds-toolbar quiet">
-            <label>x from percentile <input type="text" inputmode="decimal" class="num" id="dsPmin" value="0.1" data-on-input="ds:chartSetting" aria-label="Lowest percentile shown"></label>
-            <label>to <input type="text" inputmode="decimal" class="num" id="dsPmax" value="99.9" data-on-input="ds:chartSetting" aria-label="Highest percentile shown"></label>
+            <label>x from percentile <input type="text" inputmode="decimal" data-plain class="num" id="dsPmin" value="0.1" data-on-input="ds:chartSetting" aria-label="Lowest percentile shown"></label>
+            <label>to <input type="text" inputmode="decimal" data-plain class="num" id="dsPmax" value="99.9" data-on-input="ds:chartSetting" aria-label="Highest percentile shown"></label>
             <label>or values <input type="text" inputmode="decimal" class="num" id="dsXmin" placeholder="auto" data-on-input="ds:chartSetting" aria-label="Lowest x shown"></label>
             <label>to <input type="text" inputmode="decimal" class="num" id="dsXmax" placeholder="auto" data-on-input="ds:chartSetting" aria-label="Highest x shown"></label>
-            <label><input type="checkbox" id="dsLogX" data-on-change="ds:chartSetting"> log x</label>
-            <label><input type="checkbox" id="dsLogY" data-on-change="ds:chartSetting"> log y</label>
+            <button type="button" class="ds-link" id="dsXall" data-on-click="ds:xAll" aria-label="All of x again" hidden>all</button>
+            <span class="ds-pair ds-logs">log <label><input type="checkbox" id="dsLogX" data-on-change="ds:chartSetting" aria-label="log x"> x</label>
+              <label><input type="checkbox" id="dsLogY" data-on-change="ds:chartSetting" aria-label="log y"> y</label>
+              <label><input type="checkbox" id="dsLogYBelow" data-on-change="ds:chartSetting" aria-label="log y below"> y below</label></span>
             <span class="ds-pair"><label>bins <select id="dsBins" data-on-change="ds:chartSetting" aria-label="How the histograms are binned"></select></label>
-              <input type="text" inputmode="decimal" class="num" id="dsBinsValue" data-on-input="ds:chartSetting" aria-label="Number of bins" hidden></span>
-            <label>x is <input type="text" id="dsXname" class="ds-xname" maxlength="80" placeholder="its name, unit" data-on-input="ds:chartSetting" autocomplete="off" aria-label="Title of the x-axis"></label>
-            <span class="ds-spacer"></span>
-            <span class="kvot-info-slot" data-info-key="set:range"></span>
+              <input type="text" inputmode="decimal" data-plain class="num" id="dsBinsValue" data-on-input="ds:chartSetting" aria-label="Number of bins" hidden></span>
+            <label>x is <input type="text" id="dsXtitle" class="ds-xtitle" maxlength="80" placeholder="quantity, unit" data-on-input="ds:chartSetting" autocomplete="off" aria-label="Title of the x-axis"></label>
+            <span class="ds-end">
+              <span class="kvot-info-slot" data-info-key="set:range"></span>
+            </span>
           </div>
           <p class="ds-empty" id="dsChartEmpty" hidden>Nothing to draw: every distribution is hidden or has an error.</p>
           <div class="ds-plot" id="dsPlotTop"></div>
           <div class="ds-plot small" id="dsPlotBottom"></div>
           <p class="ds-chart-note" id="dsChartNote"></p>
-          <div class="ds-strip" id="dsStrip"></div>
+          <div class="ds-strip" id="dsStrip" hidden><div class="ds-table-wrap"><table class="ds-table ds-below" id="dsBelowTable" aria-label="The shown distributions in numbers"></table></div></div>
         </section>
 
         <!-- ---- Statistics ---- -->
         <section class="ds-pane" id="pane-stats" role="tabpanel" aria-labelledby="tab-stats" hidden>
+          <h2 class="ds-unseen">Statistics</h2>
           <div class="ds-toolbar">
             <label>Significant digits <select id="dsDigits" data-on-change="ds:statsSetting">
               <option>3</option><option>4</option><option selected>5</option><option>6</option><option>8</option><option>10</option><option>15</option>
             </select></label>
             <label>Percentiles <input type="text" id="dsPercentiles" class="num" style="width: 21em" value="1, 5, 10, 25, 50, 75, 90, 95, 99" data-on-input="ds:statsSetting" aria-label="Percentiles to list, in per cent"></label>
-            <span class="ds-spacer"></span>
-            <button type="button" class="ds-btn small secondary ds-menu-btn" popovertarget="dsStatsExport" aria-haspopup="menu" aria-expanded="false">Export</button>
-            <span class="kvot-info-slot" data-info-key="tab:stats"></span>
+            <span class="ds-end">
+              <button type="button" class="ds-btn small secondary ds-menu-btn" popovertarget="dsStatsExport" aria-haspopup="menu" aria-expanded="false">Export</button>
+              <span class="kvot-info-slot" data-info-key="tab:stats"></span>
+            </span>
           </div>
-          <div class="ds-table-wrap"><table class="ds-table" id="dsStatsTable"></table></div>
+          <div class="ds-table-wrap"><table class="ds-table" id="dsStatsTable" aria-label="Statistics"></table></div>
         </section>
 
         <!-- ---- Sample ---- -->
         <section class="ds-pane" id="pane-sample" role="tabpanel" aria-labelledby="tab-sample" hidden>
+          <h2 class="ds-unseen">Sample</h2>
           <div class="ds-toolbar">
             <label>Draws of each <input type="text" inputmode="numeric" class="num" id="dsSampleN" value="1000" data-on-input="ds:sampleSetting" aria-label="Draws of each distribution"></label>
             <label>Scheme <select id="dsSampleScheme" data-on-change="ds:sampleSetting" aria-label="Sampling scheme"></select></label>
@@ -174,9 +330,10 @@
             <button type="button" class="ds-btn small" id="dsSampleDraw" data-on-click="ds:sampleDraw">Draw</button>
             <button type="button" class="ds-btn small secondary" id="dsSampleStop" data-on-click="ds:sampleStop" hidden>Stop</button>
             <label class="ds-check"><input type="checkbox" id="dsSampleShow" data-on-change="ds:sampleShow"> show in the chart</label>
-            <span class="ds-spacer"></span>
-            <button type="button" class="ds-btn small secondary ds-menu-btn" id="dsSampleExportBtn" popovertarget="dsSampleExport" aria-haspopup="menu" aria-expanded="false" disabled>Export</button>
-            <span class="kvot-info-slot" data-info-key="tab:sample"></span>
+            <span class="ds-end">
+              <button type="button" class="ds-btn small secondary ds-menu-btn" id="dsSampleExportBtn" popovertarget="dsSampleExport" aria-haspopup="menu" aria-expanded="false" disabled>Export</button>
+              <span class="kvot-info-slot" data-info-key="tab:sample"></span>
+            </span>
           </div>
           <div class="ds-toolbar ds-sample-which-bar">
             <span class="ds-sample-label">Distributions</span>
@@ -196,27 +353,31 @@
           <p class="ds-msg note" id="dsSampleNote" hidden></p>
           <div class="ds-progress" id="dsSampleProgress" hidden><div></div></div>
           <p class="ds-hint" id="dsSampleState" role="status" aria-live="polite"></p>
-          <div class="ds-table-wrap"><table class="ds-table ds-sample-table" id="dsSampleTable"></table></div>
+          <div class="ds-table-wrap"><table class="ds-table ds-sample-table" id="dsSampleTable" aria-label="The draws beside the exact values"></table></div>
           <div class="ds-toolbar ds-sample-fit">
             <label>Fit the draws of <select id="dsSampleFitWhich" aria-label="Distribution whose draws are fitted"></select></label>
             <button type="button" class="ds-btn small secondary" id="dsSampleFit" data-on-click="ds:sampleToFit" disabled>Fit these</button>
-            <span class="ds-spacer"></span>
-            <span class="kvot-info-slot" data-info-key="sample:out"></span>
+            <span class="ds-end">
+              <span class="kvot-info-slot" data-info-key="sample:out"></span>
+            </span>
           </div>
           <h3 class="ds-sample-head">The first draws</h3>
-          <div class="ds-table-wrap"><table class="ds-table" id="dsSamplePreview"></table></div>
+          <div class="ds-table-wrap"><table class="ds-table" id="dsSamplePreview" aria-label="The first draws"></table></div>
         </section>
 
         <!-- ---- Fit to data ---- -->
         <section class="ds-pane" id="pane-fit" role="tabpanel" aria-labelledby="tab-fit" hidden>
+          <h2 class="ds-unseen">Fit to data</h2>
           <div class="ds-toolbar">
             <span>Fit to</span>
             <span class="ds-seg" role="radiogroup" aria-label="What the families are fitted to">
               <label><input type="radio" name="dsFitFrom" value="values" checked data-on-change="ds:fitFrom"><span>values</span></label>
               <label><input type="radio" name="dsFitFrom" value="percentiles" data-on-change="ds:fitFrom"><span>percentiles</span></label>
             </span>
-            <span class="ds-spacer"></span>
-            <span class="kvot-info-slot" data-info-key="fit:from"></span>
+            <span class="ds-end">
+              <button type="button" class="ds-btn small secondary ds-menu-btn" id="dsFitExportBtn" popovertarget="dsFitExport" aria-haspopup="menu" aria-expanded="false" disabled>Export</button>
+              <span class="kvot-info-slot" data-info-key="fit:from"></span>
+            </span>
           </div>
 
           <div id="dsFitPoints" hidden>
@@ -235,11 +396,12 @@
             <div id="dsPointsResults" hidden>
               <div class="ds-results-head">
                 <h3>The families, nearest first</h3>
-                <span class="ds-spacer"></span>
-                <button type="button" class="ds-btn small secondary" data-on-click="ds:pointsAddBest">Add the nearest to the distributions</button>
-                <button type="button" class="ds-btn small secondary" data-on-click="ds:pointsCsv">Save as CSV</button>
+                <span class="ds-end">
+                  <button type="button" class="ds-btn small secondary" data-on-click="ds:pointsAddBest">Add the nearest to the distributions</button>
+                </span>
               </div>
-              <div class="ds-table-wrap"><table class="ds-table" id="dsPointsTable"></table></div>
+              <div class="ds-table-wrap"><table class="ds-table ds-fits" id="dsPointsTable" aria-label="The families, nearest first"></table></div>
+              <p class="ds-more" id="dsPointsMore"></p>
               <div class="ds-results-head">
                 <h3>The curves and the percentiles</h3>
                 <label class="ds-check"><input type="checkbox" id="dsPointsLogX" data-on-change="ds:pointsLogx"> log x</label>
@@ -253,17 +415,25 @@
             <div class="ds-card">
               <div class="ds-card-head">Data<span class="ds-spacer"></span><span class="kvot-info-slot" data-info-key="fit:data"></span></div>
               <div class="ds-drop" id="dsFitDrop">
-                <textarea id="dsFitText" spellcheck="false" placeholder="Paste or type numbers, separated by spaces, commas, semicolons or new lines, or drop a CSV or text file here" aria-label="Data to fit" data-on-input="ds:fitData"></textarea>
+                <textarea id="dsFitText" spellcheck="false" placeholder="Paste or type numbers, or a table with its column names, or drop a text, CSV or Excel file here. A value known only as a limit is written &lt;0.5 or &gt;100." aria-label="Data to fit" data-on-input="ds:fitData"></textarea>
               </div>
-              <div class="ds-inline" style="margin-top: 6px">
+              <div class="ds-inline ds-data-row">
                 <button type="button" class="ds-btn small secondary" data-on-click="ds:fitOpen">Open a file…</button>
-                <input type="file" id="dsFitFile" accept=".csv,.txt,.tsv,.dat,text/plain,text/csv" hidden data-on-change="ds:fitFile">
-                <label class="ds-check"><input type="checkbox" id="dsFitComma" data-on-change="ds:fitData"> decimal comma (1,5)</label>
-                <label id="dsFitColumnWrap" hidden>Column <select id="dsFitColumn" data-on-change="ds:fitData"></select></label>
+                <input type="file" id="dsFitFile" hidden data-on-change="ds:fitFile">
                 <button type="button" class="ds-btn small secondary" data-on-click="ds:fitExample">Example</button>
                 <button type="button" class="ds-btn small secondary" data-on-click="ds:fitClear">Clear</button>
+                <label class="ds-check"><input type="checkbox" id="dsFitComma" data-on-change="ds:fitComma"> decimal comma (1,5)</label>
               </div>
-              <p class="ds-hint" id="dsFitParse"></p>
+              <div class="ds-inline ds-data-row">
+                <label id="dsFitSheetWrap" hidden>Sheet <select id="dsFitSheet" data-on-change="ds:fitSheet"></select></label>
+                <label id="dsFitColumnWrap" hidden>Column <select id="dsFitColumn" data-on-change="ds:fitColumn"></select></label>
+                <span class="ds-pair" id="dsFitLimitsRow" hidden><label>Limits <select id="dsFitLimits" data-on-change="ds:fitLimits">
+                  <option value="limits">count as limits</option>
+                  <option value="half">as half the limit</option>
+                  <option value="none">left out</option>
+                </select></label><span class="kvot-info-slot" data-info-key="fit:limits"></span></span>
+              </div>
+              <p class="ds-hint" id="dsFitParse" role="status" aria-live="polite"></p>
               <div class="ds-summary" id="dsFitSummary"></div>
             </div>
             <div class="ds-card">
@@ -281,7 +451,7 @@
                   <label class="ds-check"><input type="checkbox" id="dsFitMom" data-on-change="ds:fitSetting"> method of moments</label>
                 </div>
                 <div class="ds-inline"><span>Rank by</span>
-                  <select id="dsFitCriterion" data-on-change="ds:fitRank"></select>
+                  <select id="dsFitCriterion" data-on-change="ds:fitRank" aria-label="What the fits are ranked by"></select>
                 </div>
                 <div class="ds-inline" id="dsFitTrialsRow"><span>Binomial trials n</span>
                   <input type="text" inputmode="numeric" id="dsFitTrials" class="ds-input num" style="width: 8em" placeholder="estimate" data-on-input="ds:fitSetting" aria-label="Number of trials for the binomial and beta-binomial">
@@ -307,12 +477,13 @@
           <div id="dsFitResults" hidden>
             <div class="ds-results-head">
               <h3>The fits, best first</h3>
-              <span class="ds-spacer"></span>
-              <button type="button" class="ds-btn small secondary" data-on-click="ds:fitAddBest">Add the best to the distributions</button>
-              <button type="button" class="ds-btn small secondary" data-on-click="ds:fitCsv">Save as CSV</button>
-              <span class="kvot-info-slot" data-info-key="fit:results"></span>
+              <span class="ds-end">
+                <button type="button" class="ds-btn small secondary" data-on-click="ds:fitAddBest">Add the best to the distributions</button>
+                <span class="kvot-info-slot" data-info-key="fit:results"></span>
+              </span>
             </div>
-            <div class="ds-table-wrap"><table class="ds-table" id="dsFitTable"></table></div>
+            <div class="ds-table-wrap"><table class="ds-table ds-fits" id="dsFitTable" aria-label="The fits"></table></div>
+            <p class="ds-more" id="dsFitMore"></p>
             <div class="ds-results-head">
               <h3>The fits against the data</h3>
               <span class="ds-seg" role="radiogroup" aria-label="Diagnostic plot">
@@ -323,11 +494,13 @@
               </span>
               <label class="ds-check"><input type="checkbox" id="dsFitPlotLogX" data-on-change="ds:fitPlot"> log x</label>
               <span class="ds-inline" id="dsFitBinsWrap"><label>bins <select id="dsFitBins" data-on-change="ds:fitPlot" aria-label="How the histogram is binned"></select></label>
-                <input type="text" inputmode="decimal" class="num" id="dsFitBinsValue" data-on-input="ds:fitPlot" aria-label="Number of bins" hidden></span>
-              <span class="ds-spacer"></span>
-              <span class="kvot-info-slot" data-info-key="fit:plot"></span>
+                <input type="text" inputmode="decimal" data-plain class="num" id="dsFitBinsValue" data-on-input="ds:fitPlot" aria-label="Number of bins" hidden></span>
+              <span class="ds-end">
+                <span class="kvot-info-slot" data-info-key="fit:plot"></span>
+              </span>
             </div>
             <div class="ds-plot" id="dsFitPlot"></div>
+            <p class="ds-hint" id="dsBootNone" hidden>How sure these fits are is not worked out by samples: the samples would need to know how the limits came about. The standard errors in the table count the limits.</p>
             <div class="ds-card ds-boot" id="dsBoot" hidden>
               <div class="ds-card-head">How sure a fit is<span class="ds-spacer"></span><span class="kvot-info-slot" data-info-key="fit:boot"></span></div>
               <p class="ds-card-sub">Samples as large as the data are drawn from a fit and each is fitted again: how the fits differ is how far the data settle it, and how far the samples lie from theirs is what the tests are read against.</p>
@@ -343,8 +516,8 @@
               <div id="dsBootOut" hidden>
                 <p class="ds-boot-words" id="dsBootWords"></p>
                 <div class="ds-boot-tables">
-                  <div class="ds-table-wrap"><table class="ds-table" id="dsBootTests"></table></div>
-                  <div class="ds-table-wrap"><table class="ds-table" id="dsBootRanges"></table></div>
+                  <div class="ds-table-wrap"><table class="ds-table" id="dsBootTests" aria-label="The tests, by the samples drawn"></table></div>
+                  <div class="ds-table-wrap"><table class="ds-table" id="dsBootRanges" aria-label="The parameters and how sure they are"></table></div>
                 </div>
               </div>
             </div>
@@ -355,8 +528,9 @@
               <button type="button" class="ds-btn small secondary" data-on-click="ds:fitEmpirical" data-method="kde">Kernel density</button>
               <button type="button" class="ds-btn small secondary" data-on-click="ds:fitEmpirical" data-method="histogram">Histogram</button>
               <button type="button" class="ds-btn small secondary" data-on-click="ds:fitEmpirical" data-method="ecdf">Empirical CDF</button>
-              <span class="ds-spacer"></span>
-              <span class="kvot-info-slot" data-info-key="fit:empirical"></span>
+              <span class="ds-end">
+                <span class="kvot-info-slot" data-info-key="fit:empirical"></span>
+              </span>
             </div>
           </div>
           </div>
@@ -364,39 +538,40 @@
 
         <!-- ---- Calculate ---- -->
         <section class="ds-pane" id="pane-calc" role="tabpanel" aria-labelledby="tab-calc" hidden>
+          <h2 class="ds-unseen">Calculate</h2>
           <div class="ds-calc">
             <div class="ds-card" id="dsCalcProb">
               <div class="ds-card-head">Probabilities<span class="ds-spacer"></span><button type="button" class="ds-link" data-on-click="ds:calcCopy" data-table="dsCalcProbTable" aria-label="Copy the table: Probabilities">copy</button><span class="kvot-info-slot" data-info-key="calc:prob"></span></div>
-              <div class="ds-inline">x <input type="text" inputmode="decimal" class="num" id="dsCalcX" value="" data-on-input="ds:calc" aria-label="x">
-                between a <input type="text" inputmode="decimal" class="num" id="dsCalcA" value="" data-on-input="ds:calc" aria-label="a">
-                and b <input type="text" inputmode="decimal" class="num" id="dsCalcB" value="" data-on-input="ds:calc" aria-label="b">
+              <div class="ds-inline"><label>x <input type="text" inputmode="decimal" class="num" id="dsCalcX" value="" data-on-input="ds:calc" aria-label="x"></label>
+                <label>between a <input type="text" inputmode="decimal" class="num" id="dsCalcA" value="" data-on-input="ds:calc" aria-label="a"></label>
+                <label>and b <input type="text" inputmode="decimal" class="num" id="dsCalcB" value="" data-on-input="ds:calc" aria-label="b"></label>
                 <button type="button" class="ds-btn small secondary" data-on-click="ds:calcShade">Shade a to b in the chart</button></div>
-              <div class="ds-table-wrap"><table class="ds-table" id="dsCalcProbTable"></table></div>
+              <div class="ds-table-wrap"><table class="ds-table" id="dsCalcProbTable" aria-label="Probabilities"></table></div>
             </div>
             <div class="ds-card" id="dsCalcQuant">
               <div class="ds-card-head">Percentiles and intervals<span class="ds-spacer"></span><button type="button" class="ds-link" data-on-click="ds:calcCopy" data-table="dsCalcQuantTable" aria-label="Copy the table: Percentiles and intervals">copy</button><span class="kvot-info-slot" data-info-key="calc:quant"></span></div>
-              <div class="ds-inline">percentiles <input type="text" class="num wide" id="dsCalcPcts" value="0.1, 2.5, 50, 97.5, 99.9" data-on-input="ds:calc" aria-label="Percentiles"></div>
-              <div class="ds-inline">interval holding <input type="text" inputmode="decimal" class="num" id="dsCalcCover" value="95" data-on-input="ds:calc" aria-label="Coverage in per cent"> %</div>
-              <div class="ds-table-wrap"><table class="ds-table" id="dsCalcQuantTable"></table></div>
+              <div class="ds-inline"><label class="wide">percentiles <input type="text" class="num wide" id="dsCalcPcts" value="0.1, 2.5, 50, 97.5, 99.9" data-on-input="ds:calc" aria-label="Percentiles"></label></div>
+              <div class="ds-inline"><label>interval holding <input type="text" inputmode="decimal" data-plain class="num" id="dsCalcCover" value="95" data-on-input="ds:calc" aria-label="Coverage in per cent"> %</label></div>
+              <div class="ds-table-wrap"><table class="ds-table" id="dsCalcQuantTable" aria-label="Percentiles and intervals"></table></div>
             </div>
             <div class="ds-card" id="dsCalcTail">
               <div class="ds-card-head">Tails and expectations<span class="ds-spacer"></span><button type="button" class="ds-link" data-on-click="ds:calcCopy" data-table="dsCalcTailTable" aria-label="Copy the table: Tails and expectations">copy</button><span class="kvot-info-slot" data-info-key="calc:tail"></span></div>
-              <div class="ds-inline">threshold t <input type="text" inputmode="decimal" class="num" id="dsCalcT" value="" data-on-input="ds:calc" aria-label="Threshold">
-                level <input type="text" inputmode="decimal" class="num" id="dsCalcLevel" value="95" data-on-input="ds:calc" aria-label="Level in per cent"> %</div>
-              <div class="ds-table-wrap"><table class="ds-table" id="dsCalcTailTable"></table></div>
+              <div class="ds-inline"><label>threshold t <input type="text" inputmode="decimal" class="num" id="dsCalcT" value="" data-on-input="ds:calc" aria-label="Threshold"></label>
+                <label>level <input type="text" inputmode="decimal" data-plain class="num" id="dsCalcLevel" value="95" data-on-input="ds:calc" aria-label="Level in per cent"> %</label></div>
+              <div class="ds-table-wrap"><table class="ds-table" id="dsCalcTailTable" aria-label="Tails and expectations"></table></div>
             </div>
             <div class="ds-card" id="dsCalcCompare">
               <div class="ds-card-head">Two distributions<span class="ds-spacer"></span><button type="button" class="ds-link" data-on-click="ds:calcCopy" data-table="dsCalcCompareTable" aria-label="Copy the table: Two distributions">copy</button><span class="kvot-info-slot" data-info-key="calc:compare"></span></div>
-              <div class="ds-inline">X <select id="dsCalcCX" data-on-change="ds:calc" aria-label="X"></select> Y <select id="dsCalcCY" data-on-change="ds:calc" aria-label="Y"></select></div>
-              <div class="ds-table-wrap"><table class="ds-table" id="dsCalcCompareTable"></table></div>
+              <div class="ds-inline"><label>X <select id="dsCalcCX" data-on-change="ds:calc" aria-label="X"></select></label> <label>Y <select id="dsCalcCY" data-on-change="ds:calc" aria-label="Y"></select></label></div>
+              <div class="ds-table-wrap"><table class="ds-table" id="dsCalcCompareTable" aria-label="Two distributions"></table></div>
             </div>
             <div class="ds-card" id="dsCalcMc">
               <div class="ds-card-head">Monte Carlo of an expression<span class="ds-spacer"></span><span class="kvot-info-slot" data-info-key="calc:mc"></span></div>
               <p class="ds-card-sub">Draws the distributions an expression names, by their letters, and makes the results a distribution of their own, which stays up to date with them.</p>
-              <div class="ds-inline">expression <input type="text" class="num wide" id="dsCalcMcExpr" value="" placeholder="e.g. A * B + 2" spellcheck="false" aria-label="Expression"></div>
-              <div class="ds-inline">draws <input type="text" inputmode="numeric" class="num" id="dsCalcMcN" value="10000" aria-label="Number of draws">
-                seed <input type="text" inputmode="numeric" class="num" id="dsCalcMcSeed" value="1" aria-label="Seed"></div>
-              <div class="ds-inline">scheme <select id="dsCalcMcScheme" aria-label="Sampling scheme"></select></div>
+              <div class="ds-inline"><label class="wide">expression <input type="text" class="num wide" id="dsCalcMcExpr" value="" placeholder="e.g. A * B + 2" spellcheck="false" aria-label="Expression"></label></div>
+              <div class="ds-inline"><label>draws <input type="text" inputmode="numeric" class="num" id="dsCalcMcN" value="10000" aria-label="Number of draws"></label>
+                <label>seed <input type="text" inputmode="numeric" class="num" id="dsCalcMcSeed" value="1" aria-label="Seed"></label>
+                <label>scheme <select id="dsCalcMcScheme" aria-label="Sampling scheme"></select></label></div>
               <div class="ds-inline"><button type="button" class="ds-btn small" data-on-click="ds:mcAdd">Add as a distribution</button></div>
               <p class="ds-msg error" id="dsCalcMcMsg" hidden></p>
             </div>
@@ -415,21 +590,43 @@
           <h2>Probability distributions</h2>
           <p>This page defines probability distributions, draws them together, lists their summary statistics,
             samples them, fits them to data and calculates with them. Everything is computed in the browser; nothing you enter
-            leaves it. The distributions, the data and the settings are kept in this browser's storage, so they are
-            there on your next visit; <a href="#" data-on-click="ds:reset">start again</a> clears them. The four corners at
-            the right end of the tabs give the page the full window, without the site's header and footer; the kvot mark
-            at the left of the tabs then goes to the home page, and the light/dark switch stands beside the corners.</p>
+            leaves it.</p>
+
+          <h3 id="help-start">Where to begin</h3>
+          <ul>
+            <li><b>With a distribution.</b> <b>+ Add</b> under the list puts one there. Choose its family, by name or
+              with <b>Browse…</b> by its shape, choose what it is given by, and type the numbers: the charts and the tables
+              follow as you type.</li>
+            <li><b>With data.</b> Paste numbers into <b>Fit to data</b>, or drop a file of them anywhere on the page. The
+              families are fitted and ranked, and <b>Add</b> puts one of them in the list, with the data drawn behind it.</li>
+            <li><b>With percentiles.</b> Where a report or an expert gives only those, choose <b>percentiles</b> at the top
+              of <b>Fit to data</b>.</li>
+            <li><b>With an example.</b> <b>File</b>, <b>Worked examples…</b> has seven small pieces of work, each with a few
+              words on what there is to see in it: two shapes with the same mean and SD, measurements below a detection
+              limit, a result made of uncertain numbers, an expert’s percentiles, yearly extremes, a mixture, and counts
+              that vary too much. One takes the place of your set, and <b>Undo</b> brings yours back.</li>
+          </ul>
+          <p>Then read it off: the <b>Chart</b>, the <b>Statistics</b> side by side, probabilities, percentiles and
+            intervals under <b>Calculate</b>, and draws under <b>Sample</b>. Distributions can be combined, by weights as a
+            <a href="#help-mixture" data-on-click="ds:helpLink">mixture</a> or by an expression such as
+            <code>A * B</code> as a <a href="#help-mc" data-on-click="ds:helpLink">Monte Carlo</a>. An (i) beside a setting
+            says what it does and what its choices are.</p>
+          <p>The four corners at the right end of the tabs give the page the full window, without the site’s header and
+            footer; the kvot mark at the left of the tabs then goes to the home page, and the light/dark switch stands beside
+            the corners.</p>
 
           <h3 id="help-dists">The distributions</h3>
-          <p>The list on the left holds up to 16 distributions. Each has a letter (A, B, …), a colour and a name
+          <p>The list on the left holds up to 16 distributions. Each has a letter (A, B, …), a colour and a label
             you can change. Click a distribution to edit it below the list; its coloured dot shows or hides it in
             the charts, and × removes it. <b>Duplicate</b> copies the selected distribution, which is the quick way
             to see what a change of one parameter does. The colours are a palette checked for colour-blind readers;
             the ninth to sixteenth distributions repeat the eight colours with dashed lines.</p>
           <p>Every change to the distributions can be taken back, a hundred steps far: the two arrows at the right end of
             the buttons under the list, or Ctrl+Z and Ctrl+Shift+Z (⌘Z and ⇧⌘Z on a Mac) while the keyboard is not in a
-            field. What is typed into one field is one step. Opening a set and starting again are steps too, and bring
-            the settings of the tabs back with them.</p>
+            field. What is typed into one field is one step. Opening a set or an example and starting again are steps too,
+            and bring the settings of the tabs back with them.</p>
+          <p>A <b>Note</b> at the foot of the editor has room for where a distribution comes from and what it is for. It
+            stays with it, also in a saved file, a link and the <a href="#help-report" data-on-click="ds:helpLink">report</a>.</p>
           <p>A distribution is one of five kinds, chosen in the family list, or by its shape with <b>Browse…</b> beside
             it, which shows a small picture of every family and searches what is said about them:</p>
           <ul>
@@ -443,6 +640,15 @@
           </ul>
           <p>Changing the family of a distribution keeps what can be kept: the new family starts at the same mean
             and standard deviation when it can have them, and at its own default otherwise.</p>
+
+          <h3 id="help-numbers">Typing numbers</h3>
+          <p>A number may have a decimal point or a decimal comma: 1.5 and 1,5 are the same number, and 1e-6 is a millionth.
+            A count, such as a number of draws or of trials, has no decimals, and there 10,000 is ten thousand, as 10.000 and
+            10 000 are. In a list of percentiles a comma stands between two of them, but where there are semicolons it is a
+            decimal mark: 2,5; 50; 97,5. How the numbers of a file or of a long list are read is told under
+            <a href="#help-files" data-on-click="ds:helpLink">Data files</a>.</p>
+          <p>A field with a red edge has something in it that cannot be read or that will not do, such as a percentile above
+            100, or two ends the wrong way round. The page goes on without it until it is put right.</p>
 
           <h3 id="help-params">Parameterisations</h3>
           <p>Most families can be given in more than one way. A lognormal, for example, by μ and σ of ln X, by the
@@ -461,7 +667,7 @@
             deviation, variance, coefficient of variation, a percentile, the geometric mean or the geometric SD,
             in any combination: a gamma with a median of 4 and a 95th percentile of 20, a triangular distribution
             through three percentiles, a Weibull with a given mean and CV. The page searches for the parameters
-            (Nelder–Mead from several starting points, then Newton's method) until every value is met to about
+            (Nelder–Mead from several starting points, then Newton’s method) until every value is met to about
             twelve significant figures. When no member of the family has the values, the distribution is not
             drawn until they are possible, and the message names the nearest member and the values it has: a
             lognormal cannot have a mean below its median, nor an exponential a CV other than 1. A mean, median,
@@ -499,15 +705,15 @@
           <ul>
             <li><b>Interpolated</b>: the cumulative curve through the sorted values, rising by 1/(n − 1) from each
               to the next. Its percentiles are the usual sample percentiles (type 7, the default of R, NumPy and
-              Excel's PERCENTILE.INC), and its density is constant between neighbouring values. It never goes below
+              Excel’s PERCENTILE.INC), and its density is constant between neighbouring values. It never goes below
               the smallest value or above the largest.</li>
-            <li><b>Kernel density</b>: a normal curve of width h (the bandwidth) on every value. Silverman's rule,
-              h = 0.9 min(SD, IQR/1.34) n<sup>−1/5</sup>, or Scott's, h = 1.06 SD n<sup>−1/5</sup>, or a width you
+            <li><b>Kernel density</b>: a normal curve of width h (the bandwidth) on every value. Silverman’s rule,
+              h = 0.9 min(SD, IQR/1.34) n<sup>−1/5</sup>, or Scott’s, h = 1.06 SD n<sup>−1/5</sup>, or a width you
               give. <i>In ln x</i> puts the kernels on the logarithms, for positive, skewed data: the result has no
               probability below zero. Above 2,000 values the kernels are placed on 4,096 bins, which changes
               nothing visible while the bandwidth spans several bins; the moments are always exact.</li>
-            <li><b>Histogram</b>: equal-width bins from the smallest value to the largest, by Sturges'
-              (1 + log₂ n bins), Freedman–Diaconis' (width 2 IQR n<sup>−1/3</sup>), Scott's (width 3.49 SD
+            <li><b>Histogram</b>: equal-width bins from the smallest value to the largest, by Sturges’
+              (1 + log₂ n bins), Freedman–Diaconis’ (width 2 IQR n<sup>−1/3</sup>), Scott’s (width 3.49 SD
               n<sup>−1/3</sup>) or the square-root rule, or a count you give; the probability of a bin is spread
               evenly over it.</li>
             <li><b>Empirical CDF</b>: probability 1/n on each value, the sample itself as a discrete
@@ -521,9 +727,9 @@
 
           <h3 id="help-tables">Tables</h3>
           <p>A <b>cumulative table</b> is a list of values with their cumulative probabilities, one pair per line
-            ("x F"), straight lines between them: the way an expert's percentiles are often written down. F must
+            (“x F”), straight lines between them: the way an expert’s percentiles are often written down. F must
             start at 0, end at 1 and never decrease. A <b>probability table</b> lists values with their
-            probabilities ("x p"), a discrete distribution; probabilities that do not add up to one are scaled so
+            probabilities (“x p”), a discrete distribution; probabilities that do not add up to one are scaled so
             that they do, and the page says so. With <b>decimal comma</b> ticked, 0,25 is a quarter and a space or a
             semicolon stands between the two numbers.</p>
           <p>A few percentiles that a smooth curve should come near, and not go through, are for the Fit tab: see
@@ -551,11 +757,11 @@
             gives the same result every time, independently of the others unless
             <a href="#help-corr" data-on-click="ds:helpLink">rank correlations</a> are asked for, and by one of the
             sampling schemes of the <a href="#help-sample" data-on-click="ds:helpLink">Sample tab</a>: simple
-            random, Latin hypercube (each letter's draws one from each of n equally probable strata, in random
+            random, Latin hypercube (each letter’s draws one from each of n equally probable strata, in random
             order), centred Latin hypercube, or the Sobol or Halton sequence, in which the letters are the
             dimensions, so that their draws together fill the space of their probabilities evenly and the
-            result's mean and percentiles settle much faster than with random draws. A simple random or Latin
-            hypercube draw of a letter is the Sample tab's draw of it with the same seed. Draws whose result is
+            result’s mean and percentiles settle much faster than with random draws. A simple random or Latin
+            hypercube draw of a letter is the Sample tab’s draw of it with the same seed. Draws whose result is
             not a finite number are left out and counted.</p>
           <p>The result is an empirical distribution of the draws, made the way you choose (kernel density by
             default), and it is recomputed whenever a distribution it uses changes. An expression may use another
@@ -575,35 +781,39 @@
             density are comparable when the values are one apart, as counts are.</p>
           <p>With <b>log x</b> the density is drawn per decade, x f(x) ln 10, so that the area under each curve on
             the logarithmic axis is still its probability and a lognormal is a symmetric bell. <b>Log y</b> is the
-            way to read tails, in the exceedance chart above all.</p>
+            way to read tails, in the exceedance chart above all. The lower chart has its own, <b>log y below</b>,
+            so that a density can stand over its tail.</p>
           <p>The x-axis covers the 0.1st to the 99.9th percentile of every visible distribution unless other
             percentiles or values are given. <b>Data</b> draws the data a distribution carries (a fitted
             distribution carries its data) as a histogram behind its density and as steps beside its cumulative
             curve; <b>samples</b> draws the draws of the Sample tab the same way, with dotted outlines. Pointing at
             the chart shows the value of every curve at that x; clicking a name in the legend
-            hides or shows that distribution, as its dot in the list does. <b>x is</b> names the axis, with a unit if
-            it has one. <b>bins</b> sets the histograms: a
+            hides or shows that distribution, as its dot in the list does. A <b>drag across a chart</b> shows the part of x
+            it was drawn over, in both charts, and puts its ends in the boxes; a double click in the chart, or <b>all</b>
+            beside the boxes, shows all of it again. On a touch screen a finger scrolls the page, and the boxes are the way.
+            <b>x is</b> names the axis, with a unit if it has one. <b>bins</b> sets the histograms: a
             rule (Freedman–Diaconis, the default, Scott, Sturges, square root or Rice), a number of bins, or a bin
             width, in decades on a logarithmic x-axis, with the edges at multiples of the width so that histograms
-            side by side share them; the Fit tab's density plot has a <b>bins</b> of its own. Under the chart are
+            side by side share them; the Fit tab’s density plot has a <b>bins</b> of its own. Under the chart are
             the mean, SD, median, mode and 5th and 95th percentiles of every distribution it shows, the selected
-            one in bold, and with <b>samples</b> ticked those of each one's draws below it.</p>
+            one in bold, and with <b>samples</b> ticked those of each one’s draws below it.</p>
           <p><b>Marks</b> puts the mean, the median, the mode and any percentiles you list on every curve, with their
-            names at the selected distribution's, and shades the area between two values under its density; an empty end
+            names at the selected distribution’s, and shades the area between two values under its density; an empty end
             is no end. While something is shaded the table below the chart has a column with the probability of it,
             P(a ≤ X ≤ b), for every distribution.</p>
           <p><b>Export</b> gives the two charts as one picture, on white whatever theme the page has: copied, for
             pasting into a document or a slide, saved as PNG at twice its size on the page, or saved as SVG, which stays
-            sharp at any size. The curves' values are saved as CSV, those of both charts.</p>
+            sharp at any size. The curves’ values, those of both charts, are saved as an Excel workbook or as CSV.</p>
 
           <h3 id="help-stats">Statistics</h3>
           <p>The Statistics tab lists every distribution side by side: its parameters, support, mean, median,
             mode, standard deviation, variance, coefficient of variation, skewness, excess kurtosis (zero for a
             normal), entropy (differential entropy, in nats, for a continuous distribution), geometric mean and
             geometric SD (for a distribution on positive values), interquartile range, median absolute deviation
-            and the percentiles you list. A distribution carrying data also gets its sample size, log-likelihood
-            and Kolmogorov–Smirnov D against its data. <b>Export</b> copies the table, for a spreadsheet, or saves it as
-            CSV, with every number at its full precision.</p>
+            and the percentiles you list. A distribution carrying data also gets its sample size, how many of the data are
+            only <a href="#help-limits" data-on-click="ds:helpLink">limits</a>, its log-likelihood and
+            Kolmogorov–Smirnov’s D against its data. <b>Export</b> copies the table, for a spreadsheet, or saves it as an
+            Excel workbook or as CSV, with every number at its full precision.</p>
           <p>A moment that does not exist is shown as <b>∞</b> when one tail makes it infinite and the moments below
             it are finite (a Pareto with α = 3 has an infinite skewness), and as <b>undefined</b> when both tails do,
             or when a lower moment is already infinite (a Cauchy has no mean; a Pareto with α = 1 has an infinite
@@ -614,16 +824,16 @@
           <h3 id="help-sample">Samples</h3>
           <p>The Sample tab draws n values of each distribution you choose. Every draw is an inverse transform: a
             number u between 0 and 1 becomes the value at probability u, read from the upper tail when u is above
-            one half, so that the tail keeps its digits. The scheme decides the u's:</p>
+            one half, so that the tail keeps its digits. The scheme decides the u’s:</p>
           <ul>
             <li><b>Simple random</b>: independent draws from the generator (xoshiro128**), as a Monte Carlo
-              simulation takes them. The mean of n draws is off the distribution's by about SD/√n.</li>
+              simulation takes them. The mean of n draws is off the distribution’s by about SD/√n.</li>
             <li><b>Latin hypercube</b>: the probabilities cut into n equal strata, one draw at a random place in
               each, in random order (McKay, Beckman and Conover 1979). Every part of the distribution is drawn from in
               proportion, the tails included.</li>
             <li><b>Latin hypercube, centred</b>: the same at the middle of each stratum, so that the draws are the
               quantiles at (i − ½)/n, in random order.</li>
-            <li><b>Sobol sequence</b>: Sobol's low-discrepancy sequence (1967) with the direction numbers of Joe and
+            <li><b>Sobol sequence</b>: Sobol’s low-discrepancy sequence (1967) with the direction numbers of Joe and
               Kuo (2008), scrambled by a random lower triangular matrix and a random digital shift (Matoušek 1998),
               which keep its structure: when n is a power of two, each of n equal strata of probability holds one
               draw of every distribution.</li>
@@ -637,10 +847,10 @@
             and P the sixteenth, so that the samples of several distributions together fill the space of their
             probabilities evenly.</p>
           <p>The table sets each statistic of the draws (the mean, the SD with n − 1, the ends and the percentiles,
-            type 7) over the distribution's own, and gives Kolmogorov–Smirnov's D between the draws' cumulative curve
-            and the distribution's, with its p-value. A Latin hypercube or low-discrepancy sample is more even than
+            type 7) over the distribution’s own, and gives Kolmogorov–Smirnov’s D between the draws’ cumulative curve
+            and the distribution’s, with its p-value. A Latin hypercube or low-discrepancy sample is more even than
             random draws are, so its D is smaller and its p-value close to 1. With <b>show in the chart</b> (the same
-            setting as the chart's <b>samples</b> box) the draws appear in the chart, with dotted outlines: a
+            setting as the chart’s <b>samples</b> box) the draws appear in the chart, with dotted outlines: a
             histogram behind each density, steps beside each cumulative curve, points along each quantile function.
             <b>Export</b> saves them as CSV or as Excel or copies them for a spreadsheet, and <b>Fit these</b> hands the
             draws of one distribution to the Fit tab.</p>
@@ -650,7 +860,7 @@
           <h4 id="help-corr">Rank correlations</h4>
           <p>Draws of different distributions are independent unless a <b>rank correlation</b> is asked for between
             them, in the box above the table: 1 when the highest value of one always comes with the highest of the other,
-            −1 when it comes with the lowest, 0 when neither says anything of the other. It is Spearman's: the
+            −1 when it comes with the lowest, 0 when neither says anything of the other. It is Spearman’s: the
             correlation of the ranks of the values, so that it means the same for a normal and for a very skewed
             distribution.</p>
           <p>It holds for the draws of this tab and for every Monte Carlo expression. The draws themselves do not
@@ -664,51 +874,92 @@
             lets the others hold (Dempster 1972).</p>
 
           <h3 id="help-fit">Fitting to data</h3>
-          <p>Paste data into the Fit tab, open a CSV or text file, or drop one on the box. Numbers may be separated
-            by spaces, tabs, commas, semicolons or new lines; with <b>decimal comma</b> a comma is part of a number
-            and only the other separators count. A file with several columns, or pasted columns, offers a choice of
-            column; text that is not a number is skipped and counted. What is on the page already needs no pasting:
-            <b>Fit these</b> takes the data of a distribution or the draws of an expression from its editor, and a
-            sample from the Sample tab.</p>
+          <p>Paste data into the Fit tab, or open a file. What is on the page already needs no pasting: <b>Fit these</b>
+            takes the data of a distribution or the draws of an expression from its editor, and a sample from the Sample
+            tab. The fits come by themselves when the data or a setting changes; above 20,000 values, <b>Fit and rank</b>
+            starts them.</p>
+          <h4 id="help-files">Data files</h4>
+          <p>A file is opened by <b>Open a file…</b>, or dropped anywhere on the page, whichever tab is open. It is read in
+            the browser and sent nowhere. What can be read, up to 50 MB:</p>
+          <ul>
+            <li><b>Text</b>: CSV, TSV, TXT, DAT and the like, in UTF-8, UTF-16 or Windows’ older letters. Either a list of
+              numbers, with spaces, tabs, commas, semicolons or new lines between them, or a table. The mark between a
+              table’s columns is found by itself, a cell may stand in quotes, title lines above the names are passed over,
+              units under the names go with them, and a line that begins with # is a remark.</li>
+            <li><b>Excel workbooks</b> (.xlsx and .xlsm): the values of the cells as they are stored, with all their figures,
+              however few the sheet shows. <b>Sheet</b> chooses among several. An older .xls has to be saved as .xlsx
+              first.</li>
+            <li>What is <b>copied from a spreadsheet</b> and pasted into the box is a table like any other.</li>
+          </ul>
+          <p>Of a table’s columns the page takes the first that is mostly numbers and does not only count the rows;
+            <b>Column</b> has the others, each with how many numbers it has. Text that is not a number is skipped and counted.
+            In a table, thousands may be marked off by a blank, a comma, a point or an apostrophe: the other numbers of the
+            column tell which mark is the decimal one, and where none of them does, the line under the box says what a number
+            such as 1,234 was read as. In a list, a comma stands between numbers unless <b>decimal comma</b> is ticked. The
+            page ticks it by itself for pasted or opened data where that is certain.</p>
+          <p>New data take the place of the old, and the words at the foot of the page then offer to put those back.</p>
+          <h4 id="help-limits">Limits: “&lt;0.5” and “&gt;100”</h4>
+          <p>What an instrument cannot see is reported as less than its limit, and what is beyond its range as more. Such a
+            value is not known, but it says on which side of the limit the truth lies. Written as <code>&lt;0.5</code> or
+            <code>&gt;100</code> among the data (<code>≤</code>, <code>≥</code>, <code>&lt;=</code> and <code>&gt;=</code>
+            too) it is read as a limit, and <b>Limits</b> says what is made of it:</p>
+          <ul>
+            <li><b>count as limits</b>, unless you choose otherwise: in the likelihood each value counts by the family’s
+              density there, and each limit by the family’s probability of lying beyond it. Nothing is made up and nothing
+              that is known is thrown away.</li>
+            <li><b>as half the limit</b>: 0.25 for &lt;0.5, and the limit itself for &gt;100. A common habit, for comparing
+              with work that did so. The numbers put in make the spread wrong, and more so the more they are.</li>
+            <li><b>left out</b>: what is left lies too high (or too low), as only one side is missing.</li>
+          </ul>
+          <p>With limits the fits are by maximum likelihood, and the standard errors allow for them. The curve of the data
+            themselves is the one that makes them most likely with no family assumed: Kaplan and Meier’s (1958) where all the
+            limits are on one side, Turnbull’s (1976) where they are on both. K–S D is the largest gap to it where the data
+            say something. It has no p-value, and A², W², χ² and the samples of
+            <a href="#help-boot" data-on-click="ds:helpLink">How sure a fit is</a> are left out: they need every value. A
+            histogram has the values that are known, each bar as a share of them all. At least some of the values have to be
+            known, and where more than half are limits the page says so: the fit then rests on the few, and on the family
+            being the right one (Helsel 2012).</p>
+          <h4 id="help-fit-families">Which families</h4>
           <p><b>Families</b> chooses continuous or discrete families; <i>by the data</i> picks discrete when every
             value is a whole number of zero or more, and continuous otherwise. A continuous and a discrete fit cannot
-            be ranked against each other: one's likelihood is a density, the other's a probability.</p>
+            be ranked against each other: one’s likelihood is a density, the other’s a probability.</p>
           <h4 id="help-fit-methods">Maximum likelihood and the method of moments</h4>
           <p><b>Maximum likelihood</b> finds the parameters under which the data are the most probable. Closed
-            forms where they exist (normal, lognormal, exponential, Pareto, inverse Gaussian and others), Newton's
-            method on the likelihood equations of the gamma and the beta, Brent's method on the one equation left
+            forms where they exist (normal, lognormal, exponential, Pareto, inverse Gaussian and others), Newton’s
+            method on the likelihood equations of the gamma and the beta, Brent’s method on the one equation left
             for the Weibull and the Gumbel once the other parameter is written in terms of it, and Nelder–Mead
             elsewhere; the triangles have a mode that is always one of the values, and are searched
             over the values for the mode and over the ends. Where SciPy fits the same family, the page reaches at
-            least SciPy's maximum (its tests check it). A fit that is regular gets standard errors from the curvature
+            least SciPy’s maximum (its tests check it). A fit that is regular gets standard errors from the curvature
             of the log-likelihood at its maximum.</p>
           <p>The <b>method of moments</b> gives the member whose mean and variance (and skewness, for three
-            parameters; the kurtosis for the Student t, which is symmetric) are the sample's. It is the method that matches what is known from a mean and an SD
+            parameters; the kurtosis for the Student t, which is symmetric) are the sample’s. It is the method that matches what is known from a mean and an SD
             alone, and it is often worse in the tails. It matches the moments of the values themselves, not of
             their logarithms, so on a log shape it differs from maximum likelihood. A family that cannot be as
             skewed as the sample gets the nearest member, and a note says so.</p>
-          <p>Some parameters are fixed, not fitted: the beta's ends at 0 and 1, the PERT's λ at 4, the
-            generalized Pareto's threshold at 0, and for the binomial and beta-binomial the number of trials when
-            you give it. Without a number of trials the binomial's n is estimated by profile likelihood.</p>
+          <p>Some parameters are fixed, not fitted: the beta’s ends at 0 and 1, the PERT’s λ at 4, the
+            generalized Pareto’s threshold at 0, and for the binomial and beta-binomial the number of trials when
+            you give it. Without a number of trials the binomial’s n is estimated by profile likelihood.</p>
           <h4 id="help-points">From percentiles</h4>
-          <p>When there are no data, only what is known of a quantity as percentiles (a table in a report, an expert's
-            answer to "what value would you be surprised to see it above?"), choose <b>percentiles</b> at the top of the
+          <p>When there are no data, only what is known of a quantity as percentiles (a table in a report, an expert’s
+            answer to “what value would you be surprised to see it above?”), choose <b>percentiles</b> at the top of the
             tab and type them, one to a line: the percentile in per cent, then the value. Every continuous family is
             brought as near to them as it can come, and they are ranked by how far off they are: the root mean square
-            difference between the probabilities given and the family's own at the same values, in percentage points.
+            difference between the probabilities given and the family’s own at the same values, in percentage points.
             Differences in probability count a value in the middle and one in a tail alike, whatever the unit.</p>
           <p>A family needs at least as many percentiles as it has free parameters. With exactly as many it usually goes
             through them all (off by 0), which says nothing about whether it is the right one: a third or a fourth
-            percentile tells the families apart. Student's t is kept to one degree of freedom or more, below which its tails
-            are so flat that it can be near any percentile without being near the values. The table lists the value each
-            family has at the percentiles given, the plot its cumulative curve against them, and <b>Add</b> puts one among
-            the distributions.</p>
+            percentile tells the families apart. Student’s t is kept to one degree of freedom or more, below which its tails
+            are so flat that it can be near any percentile without being near the values. The table begins with the ten
+            nearest, and the words under it show all of them. It lists the value each family has at the percentiles given,
+            the plot shows its cumulative curve against them, and <b>Add</b> puts one among the distributions.</p>
           <h4 id="help-criteria">Ranking the fits</h4>
-          <p>Every fit is scored on the data and the table is sorted by the criterion you choose:</p>
+          <p>Every fit is scored on the data and the table is sorted by the criterion you choose. It begins with the ten best
+            fits and the measures most used; the words under it show all of them. The measures are:</p>
           <ul>
             <li><b>AIC</b> = 2k − 2 ln L, where L is the likelihood and k the number of parameters fitted; <b>AICc</b>
               adds 2k(k + 1)/(n − k − 1), the correction for a small sample; <b>BIC</b> = k ln n − 2 ln L charges
-              more for parameters. Smaller is better. The table shows each fit's difference from the best (Δ) and
+              more for parameters. Smaller is better. The table shows each fit’s difference from the best (Δ) and
               its Akaike weight, exp(−Δ/2) normalised over the fits of the same method: roughly, the probability
               that the fit is the best of those tried.</li>
             <li><b>K–S D</b>, the Kolmogorov–Smirnov statistic: the largest vertical gap between the empirical and
@@ -716,7 +967,7 @@
             <li><b>A²</b>, Anderson–Darling: the squared gaps weighted towards the tails, where a limit is usually
               read.</li>
             <li><b>W²</b>, Cramér–von Mises: the squared gaps, unweighted.</li>
-            <li><b>χ² p</b>, for a discrete fit: Pearson's chi-square over cells with an expected count of at least
+            <li><b>χ² p</b>, for a discrete fit: Pearson’s chi-square over cells with an expected count of at least
               five, with its degrees of freedom reduced by the parameters fitted. A small p says the fit is
               poor.</li>
           </ul>
@@ -727,7 +978,9 @@
             taken on the values strictly inside.</p>
           <p><b>Add</b> puts a fit into the list of distributions, carrying the data with it. The P–P and Q–Q plots
             show the fits against the data: on the diagonal is a perfect fit, and a curve away from it at the ends
-            is a tail the fit gets wrong.</p>
+            is a tail the fit gets wrong. A drag across the plot enlarges a part of it, and a double click shows all of it
+            again. <b>Export</b> at the top of the tab saves all the fits with all the measures, as an Excel workbook or as
+            CSV, and copies or saves the plot.</p>
           <p>A fitted distribution remembers its fit: the editor says how it was fitted and to how many values, and,
             when its parameters have been changed by hand, what the fit gave.</p>
           <h4 id="help-boot">How sure a fit is</h4>
@@ -738,11 +991,12 @@
             <li><b>Can the data have come from this family?</b> Each sample lies at some distance from its own fit. The
               p-value is the share of the samples that lie as far from theirs as the data do from the fit, by each of the
               tests. A small one says that the data are not like values from the family; a large one does not prove the
-              family, it only finds nothing against it. Unlike the tables' p-values, these allow for the parameters
+              family, it only finds nothing against it. Unlike the tables’ p-values, these allow for the parameters
               having been fitted to the same data.</li>
-            <li><b>How well do the data settle it?</b> The spread of the samples' parameters is the standard error, and
+            <li><b>How well do the data settle it?</b> The spread of the samples’ parameters is the standard error, and
               the middle 95 % of them the interval, of each parameter and of the 1st, 5th, 50th, 95th and 99th
-              percentiles. In the cumulative plot the middle 95 % of the samples' curves is a band about the fit.</li>
+              percentiles. In the cumulative plot, where the fit is drawn after a run, the middle 95 % of the samples’
+              curves is a band about it.</li>
           </ul>
           <p>The intervals take the family for granted: they say how far another sample of the same size would have moved
             the fit, not how wrong the family might be. A run takes from a second to some minutes, by the size of the data
@@ -751,8 +1005,8 @@
           <h3 id="help-calc">Calculations</h3>
           <ul>
             <li><b>Probabilities</b>: P(X ≤ x), P(X &gt; x), P(a &lt; X ≤ b), the density (or probability) at x and
-              the hazard rate at x, for every distribution. <b>Shade a to b in the chart</b> shows the interval under the
-              selected one's density.</li>
+              the hazard rate at x, for every distribution. With a or b left empty the interval has no end on that side.
+              <b>Shade a to b in the chart</b> shows it under the selected one’s density.</li>
             <li><b>Percentiles and intervals</b>: the values at the percentiles you list, the central interval
               holding a given probability (equal tails), and the shortest interval holding it, which differs from
               the central one for a skewed distribution.</li>
@@ -773,30 +1027,59 @@
           <ul>
             <li><b>Save the set</b> writes everything into a file, distributions.json: the distributions with their
               data, and the settings of every tab. <b>Open a set…</b> reads one back, in the place of the set on the page;
-              Undo brings that back.</li>
+              Undo brings that back. A saved set can also be dropped anywhere on the page.</li>
+            <li><b>Worked examples…</b> opens one of seven, as a set of its own: see
+              <a href="#help-start" data-on-click="ds:helpLink">Where to begin</a>.</li>
+            <li><b>Title and notes…</b> and <b>Report…</b>: see
+              <a href="#help-report" data-on-click="ds:helpLink">below</a>.</li>
             <li><b>Copy a link to the set</b> puts an address on the clipboard that carries the whole set in it, after
               its #, a part that a browser does not send to any server. Whoever opens it gets the distributions and how
               they are charted, but not what is typed in the Fit and Calculate tabs. On a page that already holds
-              distributions of the reader's own, the link's set is offered and not put in their place. A set with much data
+              distributions of the reader’s own, the link’s set is offered and not put in their place. A set with much data
               makes a link too long for most programs, and the page then says to save a file.</li>
             <li><b>As code…</b> shows the set as a Python script for NumPy and SciPy, in which each distribution stands
-              under its letter with SciPy's methods (pdf, cdf, sf, ppf, isf, mean, std, rvs), its shift, its bounds and
-              its parts included. A Monte Carlo distribution is drawn anew there, with random numbers of NumPy's own. For
+              under its letter with SciPy’s methods (pdf, cdf, sf, ppf, isf, mean, std, rvs), its shift, its bounds and
+              its parts included. A Monte Carlo distribution is drawn anew there, with random numbers of NumPy’s own. For
               <b>Kompartment</b> it shows what the PDF column of a data workbook takes, for the families that
               Kompartment has.</li>
             <li><b>Start again</b> puts the two distributions of a first visit in the place of the set, and every setting
               at its default. Undo takes it back.</li>
           </ul>
+          <h4 id="help-report">Titles, notes and reports</h4>
+          <p>A set can have a <b>title</b> and <b>notes</b>: what it is of, where the numbers come from, what was assumed.
+            The title stands over the list and on the browser’s tab, and the names of the files saved from the page begin with
+            it, so that three analyses do not all become distributions.json. Both follow the set into a file or a link.</p>
+          <p><b>Report…</b> makes one document of the work: the title and the notes; every distribution, as it is given, with
+            its parameters and its note; the charts; the statistics; the fits with their plot and what the samples say of how
+            sure one is; and, where they are ticked, the calculations, the draws in figures and every value of the data. At
+            its foot are the day and the version of the page, so that a number can be traced to what made it. The window
+            shows the report as it will be. <b>Print or save as PDF</b> hands it to the browser’s own print window, where a
+            PDF is one of the printers, and <b>Save as a web page</b> writes it to a file that needs nothing else to be read.
+            On a phone or a tablet the report opens on a tab of its own, to be printed or shared from there.</p>
+          <p>The browser’s own print command prints the tab that is open, in light colours and without the buttons.</p>
+          <h4 id="help-kept">What is kept, and where</h4>
+          <p>The distributions, the data and the settings are kept in this browser’s storage, on this computer, and are there
+            on your next visit; <a href="#" data-on-click="ds:reset">start again</a> clears them. They are not sent anywhere,
+            and nobody else can bring them back: save a set you need as a file.</p>
+          <ul>
+            <li>The storage holds some five million characters. When a set is larger than that, everything but the longest
+              data is kept, and the page says so.</li>
+            <li>The page may be open in several windows. What is changed in one is taken up by the others when they are
+              looked at, as a step that Undo takes back there.</li>
+            <li>If the page cannot read what was kept, or did not come up with it, it starts with its example and sets yours
+              aside: a line above the tabs offers to open it, to save it as a file or to throw it away.</li>
+          </ul>
 
           <h3 id="help-keys">The keys</h3>
-          <div class="ds-table-wrap"><table class="ds-ref"><tbody>
-            <tr><td>↑ and ↓ in a number</td><td>change its last figure by one, with Shift by ten: 0.25 becomes 0.26.</td></tr>
-            <tr><td>← and → on the tabs</td><td>go to the next tab, Home and End to the first and the last.</td></tr>
-            <tr><td>Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y</td><td>undo and redo a change to the distributions (⌘ on a Mac), while the keyboard is not in a field.</td></tr>
-            <tr><td>Enter on a column's heading</td><td>ranks the fits by it.</td></tr>
-            <tr><td>/ on this tab</td><td>goes to the search, which takes parts of words, several words at once and, between
+          <div class="ds-table-wrap"><table class="ds-ref" aria-label="The keys"><tbody>
+            <tr><th scope="row">↑ and ↓ in a number</th><td>change its last figure by one, with Shift by ten: 0.25 becomes 0.26.</td></tr>
+            <tr><th scope="row">← and → on the tabs</th><td>go to the next tab, Home and End to the first and the last.</td></tr>
+            <tr><th scope="row">Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y</th><td>undo and redo a change to the distributions (⌘ on a Mac), while the keyboard is not in a field.</td></tr>
+            <tr><th scope="row">Enter on a column’s heading</th><td>ranks the fits by it.</td></tr>
+            <tr><th scope="row">/ on this tab</th><td>goes to the search, which takes parts of words, several words at once and, between
                 double quotes, a phrase as it stands; Esc empties it.</td></tr>
-            <tr><td>← and → on the edge of the left column</td><td>make it narrower and wider.</td></tr>
+            <tr><th scope="row">← and → on the edge of the left column</th><td>make it narrower and wider.</td></tr>
+            <tr><th scope="row">Ctrl+P</th><td>prints the open tab, or the report while its window is open (⌘P on a Mac).</td></tr>
           </tbody></table></div>
 
           <h3 id="help-families">The families</h3>
@@ -807,119 +1090,155 @@
           <div id="dsHelpFamilies"></div>
 
           <h3 id="help-numerics">How the numbers are computed</h3>
-          <p>The special functions are written for this page: Cody's rational approximations for erf and erfc,
-            Wichura's algorithm AS 241 for the normal quantile (with one Halley step), Stirling's series and Taylor
-            series for log Γ, Loader's saddle-point form for binomial and Poisson probabilities, which stays
+          <p>The special functions are written for this page: Cody’s rational approximations for erf and erfc,
+            Wichura’s algorithm AS 241 for the normal quantile (with one Halley step), Stirling’s series and Taylor
+            series for log Γ, Loader’s saddle-point form for binomial and Poisson probabilities, which stays
             accurate for millions of trials, and series and continued fractions for the incomplete gamma and beta
             functions, with their inverses by safeguarded Halley iteration. Near its mean, from a shape of 20 on, the
-            incomplete gamma function uses Temme's uniform asymptotic expansion, and so does the incomplete beta
+            incomplete gamma function uses Temme’s uniform asymptotic expansion, and so does the incomplete beta
             function with both shapes large; a beta with one shape far larger than the other, or with one at most 1,
-            uses the sums of incomplete gamma functions and the series of DiDonato and Morris's Algorithm 708. Each of
+            uses the sums of incomplete gamma functions and the series of DiDonato and Morris’s Algorithm 708. Each of
             a pair of complementary probabilities is computed directly where it is small, so that tail probabilities
             of 10⁻¹⁰⁰ keep their precision, and every quantile function has an upper-tail form for the same reason.
-            The incomplete gamma function's front factor, x<sup>a</sup>e<sup>−x</sup>/Γ(a + 1), is formed in
-            Dekker's double-double arithmetic, and its probabilities are good to a few units in the last place down
+            The incomplete gamma function’s front factor, x<sup>a</sup>e<sup>−x</sup>/Γ(a + 1), is formed in
+            Dekker’s double-double arithmetic, and its probabilities are good to a few units in the last place down
             to 10⁻³⁰⁰.</p>
           <p>Where a family has no closed form, the moments, entropy and logarithmic moments are integrals over the
             quantile function by tanh-sinh quadrature, split where the density has a corner, and quantiles are found
-            by Brent's method. So are the conditional means. The quantile function of data, of a table and of a
+            by Brent’s method. So are the conditional means. The quantile function of data, of a table and of a
             mixture can jump over a gap, which no such rule follows: there the integrals run over the values, piece by
             piece between the places where the density changes, and over a mixture part by part.</p>
           <p>Two continuous distributions are compared by an integral over the one and another over the other, of what
             each value adds to the overlap, the Hellinger distance and the divergences for every unit of the sum of
             the two densities. That stays small even where a density has no bound. Each piece of those integrals has a
             few nodes and is halved, and halved again, where they are not enough.</p>
+          <p>A likelihood with limits in it is climbed by Nelder and Mead’s search and then by Newton’s method, from the
+            fit of the data with half of each limit in its place; the logarithms of the tail probabilities keep their figures
+            where the probabilities themselves are too small for a number. Where many different limits stand among the values,
+            Turnbull’s curve is found by repeating his self-consistency step until no share changes by more than
+            10⁻¹³.</p>
           <p>Where a family has a closed form, the entropy and the logarithmic moments are written so that they keep
             their precision for shapes from 10⁻³⁰⁰ to 10³⁰⁰, where the terms of the usual formulas are far larger than
             their sum. The page is tested against SciPy for every family at ordinary and awkward parameters, in both
             tails, and where SciPy itself loses precision (some far tails, binomials of millions of trials, the GEV
             near ξ = 0) against mpmath at 40 digits: densities, probabilities and quantiles agree to about ten
-            significant figures.</p>
+            significant figures. The fits with limits are tested against SciPy’s fits of censored data, the
+            draws of the sequences against SciPy’s, and the scripts of <b>As code…</b> by running them.</p>
 
           <h3 id="help-refs">References</h3>
-          <div class="ds-table-wrap"><table class="ds-ref"><tbody>
-            <tr><td>Cody 1969</td><td>Rational Chebyshev approximations for the error function. Mathematics of Computation 23, 631–637.</td></tr>
-            <tr><td>Wichura 1988</td><td>Algorithm AS 241: the percentage points of the normal distribution. Applied Statistics 37, 477–484.</td></tr>
-            <tr><td>Loader 2000</td><td>Fast and accurate computation of binomial probabilities. Technical note, Bell Laboratories.</td></tr>
-            <tr><td>Temme 1979</td><td>The asymptotic expansion of the incomplete gamma functions. SIAM Journal on Mathematical Analysis 10, 757–766.</td></tr>
-            <tr><td>Temme 1987</td><td>Incomplete Laplace integrals: uniform asymptotic expansion with application to the incomplete beta function. SIAM Journal on Mathematical Analysis 18, 1638–1663.</td></tr>
-            <tr><td>DiDonato and Morris 1992</td><td>Algorithm 708: significant digit computation of the incomplete beta function ratios. ACM Transactions on Mathematical Software 18, 360–373.</td></tr>
-            <tr><td>Dekker 1971</td><td>A floating-point technique for extending the available precision. Numerische Mathematik 18, 224–242.</td></tr>
-            <tr><td>DLMF</td><td>NIST Digital Library of Mathematical Functions, chapters 5 (gamma), 7 (error functions) and 8 (incomplete gamma and beta).</td></tr>
-            <tr><td>Johnson, Kotz and Balakrishnan 1994–95</td><td>Continuous Univariate Distributions, volumes 1 and 2. Wiley.</td></tr>
-            <tr><td>Johnson, Kemp and Kotz 2005</td><td>Univariate Discrete Distributions, 3rd ed. Wiley.</td></tr>
-            <tr><td>Coles 2001</td><td>An Introduction to Statistical Modeling of Extreme Values. Springer.</td></tr>
-            <tr><td>Akaike 1974</td><td>A new look at the statistical model identification. IEEE Transactions on Automatic Control 19, 716–723.</td></tr>
-            <tr><td>Burnham and Anderson 2002</td><td>Model Selection and Multimodel Inference, 2nd ed. Springer.</td></tr>
-            <tr><td>Stephens 1974</td><td>EDF statistics for goodness of fit and some comparisons. Journal of the American Statistical Association 69, 730–737.</td></tr>
-            <tr><td>Marsaglia and Marsaglia 2004</td><td>Evaluating the Anderson–Darling distribution. Journal of Statistical Software 9(2).</td></tr>
-            <tr><td>Silverman 1986</td><td>Density Estimation for Statistics and Data Analysis. Chapman and Hall.</td></tr>
-            <tr><td>Hyndman and Fan 1996</td><td>Sample quantiles in statistical packages. The American Statistician 50, 361–365.</td></tr>
-            <tr><td>McKay, Beckman and Conover 1979</td><td>A comparison of three methods for selecting values of input variables in the analysis of output from a computer code. Technometrics 21, 239–245.</td></tr>
-            <tr><td>Sobol 1967</td><td>On the distribution of points in a cube and the approximate evaluation of integrals. USSR Computational Mathematics and Mathematical Physics 7(4), 86–112.</td></tr>
-            <tr><td>Bratley and Fox 1988</td><td>Algorithm 659: implementing Sobol's quasirandom sequence generator. ACM Transactions on Mathematical Software 14, 88–100.</td></tr>
-            <tr><td>Joe and Kuo 2008</td><td>Constructing Sobol sequences with better two-dimensional projections. SIAM Journal on Scientific Computing 30, 2635–2654.</td></tr>
-            <tr><td>Matoušek 1998</td><td>On the L2-discrepancy for anchored boxes. Journal of Complexity 14, 527–556.</td></tr>
-            <tr><td>Halton 1960</td><td>On the efficiency of certain quasi-random sequences of points in evaluating multi-dimensional integrals. Numerische Mathematik 2, 84–90.</td></tr>
-            <tr><td>Blackman and Vigna 2021</td><td>Scrambled linear pseudorandom number generators. ACM Transactions on Mathematical Software 47(4).</td></tr>
-            <tr><td>Takahasi and Mori 1974</td><td>Double exponential formulas for numerical integration. Publications of RIMS 9, 721–741.</td></tr>
-            <tr><td>Iman and Conover 1982</td><td>A distribution-free approach to inducing rank correlation among input variables. Communications in Statistics – Simulation and Computation 11, 311–334.</td></tr>
-            <tr><td>Pearson 1907</td><td>On further methods of determining correlation. Drapers' Company Research Memoirs, Biometric Series IV.</td></tr>
-            <tr><td>Higham 2002</td><td>Computing the nearest correlation matrix: a problem from finance. IMA Journal of Numerical Analysis 22, 329–343.</td></tr>
-            <tr><td>Dempster 1972</td><td>Covariance selection. Biometrics 28, 157–175.</td></tr>
-            <tr><td>Lilliefors 1967</td><td>On the Kolmogorov–Smirnov test for normality with mean and variance unknown. Journal of the American Statistical Association 62, 399–402.</td></tr>
-            <tr><td>Stute, González Manteiga and Presedo Quindimil 1993</td><td>Bootstrap based goodness-of-fit-tests. Metrika 40, 243–256.</td></tr>
-            <tr><td>Davison and Hinkley 1997</td><td>Bootstrap Methods and Their Application. Cambridge University Press.</td></tr>
-            <tr><td>O'Hagan et al. 2006</td><td>Uncertain Judgements: Eliciting Experts' Probabilities. Wiley.</td></tr>
+          <div class="ds-table-wrap"><table class="ds-ref" aria-label="References"><tbody>
+            <tr><th scope="row">Cody 1969</th><td>Rational Chebyshev approximations for the error function. Mathematics of Computation 23, 631–637.</td></tr>
+            <tr><th scope="row">Wichura 1988</th><td>Algorithm AS 241: the percentage points of the normal distribution. Applied Statistics 37, 477–484.</td></tr>
+            <tr><th scope="row">Loader 2000</th><td>Fast and accurate computation of binomial probabilities. Technical note, Bell Laboratories.</td></tr>
+            <tr><th scope="row">Temme 1979</th><td>The asymptotic expansion of the incomplete gamma functions. SIAM Journal on Mathematical Analysis 10, 757–766.</td></tr>
+            <tr><th scope="row">Temme 1987</th><td>Incomplete Laplace integrals: uniform asymptotic expansion with application to the incomplete beta function. SIAM Journal on Mathematical Analysis 18, 1638–1663.</td></tr>
+            <tr><th scope="row">DiDonato and Morris 1992</th><td>Algorithm 708: significant digit computation of the incomplete beta function ratios. ACM Transactions on Mathematical Software 18, 360–373.</td></tr>
+            <tr><th scope="row">Dekker 1971</th><td>A floating-point technique for extending the available precision. Numerische Mathematik 18, 224–242.</td></tr>
+            <tr><th scope="row">DLMF</th><td>NIST Digital Library of Mathematical Functions, chapters 5 (gamma), 7 (error functions) and 8 (incomplete gamma and beta).</td></tr>
+            <tr><th scope="row">Johnson, Kotz and Balakrishnan 1994–95</th><td>Continuous Univariate Distributions, volumes 1 and 2. Wiley.</td></tr>
+            <tr><th scope="row">Johnson, Kemp and Kotz 2005</th><td>Univariate Discrete Distributions, 3rd ed. Wiley.</td></tr>
+            <tr><th scope="row">Coles 2001</th><td>An Introduction to Statistical Modeling of Extreme Values. Springer.</td></tr>
+            <tr><th scope="row">Akaike 1974</th><td>A new look at the statistical model identification. IEEE Transactions on Automatic Control 19, 716–723.</td></tr>
+            <tr><th scope="row">Burnham and Anderson 2002</th><td>Model Selection and Multimodel Inference, 2nd ed. Springer.</td></tr>
+            <tr><th scope="row">Stephens 1974</th><td>EDF statistics for goodness of fit and some comparisons. Journal of the American Statistical Association 69, 730–737.</td></tr>
+            <tr><th scope="row">Marsaglia and Marsaglia 2004</th><td>Evaluating the Anderson–Darling distribution. Journal of Statistical Software 9(2).</td></tr>
+            <tr><th scope="row">Silverman 1986</th><td>Density Estimation for Statistics and Data Analysis. Chapman and Hall.</td></tr>
+            <tr><th scope="row">Hyndman and Fan 1996</th><td>Sample quantiles in statistical packages. The American Statistician 50, 361–365.</td></tr>
+            <tr><th scope="row">McKay, Beckman and Conover 1979</th><td>A comparison of three methods for selecting values of input variables in the analysis of output from a computer code. Technometrics 21, 239–245.</td></tr>
+            <tr><th scope="row">Sobol 1967</th><td>On the distribution of points in a cube and the approximate evaluation of integrals. USSR Computational Mathematics and Mathematical Physics 7(4), 86–112.</td></tr>
+            <tr><th scope="row">Bratley and Fox 1988</th><td>Algorithm 659: implementing Sobol’s quasirandom sequence generator. ACM Transactions on Mathematical Software 14, 88–100.</td></tr>
+            <tr><th scope="row">Joe and Kuo 2008</th><td>Constructing Sobol sequences with better two-dimensional projections. SIAM Journal on Scientific Computing 30, 2635–2654.</td></tr>
+            <tr><th scope="row">Matoušek 1998</th><td>On the L2-discrepancy for anchored boxes. Journal of Complexity 14, 527–556.</td></tr>
+            <tr><th scope="row">Halton 1960</th><td>On the efficiency of certain quasi-random sequences of points in evaluating multi-dimensional integrals. Numerische Mathematik 2, 84–90.</td></tr>
+            <tr><th scope="row">Blackman and Vigna 2021</th><td>Scrambled linear pseudorandom number generators. ACM Transactions on Mathematical Software 47(4).</td></tr>
+            <tr><th scope="row">Takahasi and Mori 1974</th><td>Double exponential formulas for numerical integration. Publications of RIMS 9, 721–741.</td></tr>
+            <tr><th scope="row">Iman and Conover 1982</th><td>A distribution-free approach to inducing rank correlation among input variables. Communications in Statistics – Simulation and Computation 11, 311–334.</td></tr>
+            <tr><th scope="row">Pearson 1907</th><td>On further methods of determining correlation. Drapers’ Company Research Memoirs, Biometric Series IV.</td></tr>
+            <tr><th scope="row">Higham 2002</th><td>Computing the nearest correlation matrix: a problem from finance. IMA Journal of Numerical Analysis 22, 329–343.</td></tr>
+            <tr><th scope="row">Dempster 1972</th><td>Covariance selection. Biometrics 28, 157–175.</td></tr>
+            <tr><th scope="row">Kaplan and Meier 1958</th><td>Nonparametric estimation from incomplete observations. Journal of the American Statistical Association 53, 457–481.</td></tr>
+            <tr><th scope="row">Turnbull 1976</th><td>The empirical distribution function with arbitrarily grouped, censored and truncated data. Journal of the Royal Statistical Society B 38, 290–295.</td></tr>
+            <tr><th scope="row">Helsel 2012</th><td>Statistics for Censored Environmental Data Using Minitab and R, 2nd ed. Wiley.</td></tr>
+            <tr><th scope="row">Lilliefors 1967</th><td>On the Kolmogorov–Smirnov test for normality with mean and variance unknown. Journal of the American Statistical Association 62, 399–402.</td></tr>
+            <tr><th scope="row">Stute, González Manteiga and Presedo Quindimil 1993</th><td>Bootstrap based goodness-of-fit-tests. Metrika 40, 243–256.</td></tr>
+            <tr><th scope="row">Davison and Hinkley 1997</th><td>Bootstrap Methods and Their Application. Cambridge University Press.</td></tr>
+            <tr><th scope="row">O’Hagan et al. 2006</th><td>Uncertain Judgements: Eliciting Experts’ Probabilities. Wiley.</td></tr>
           </tbody></table></div>
+          <p class="ds-version" id="dsVersion"></p>
           </div>
         </section>
+
+        <!-- the menus of the buttons above, and of File -->
+        <div class="ds-menu" id="dsFileMenu" popover role="menu" aria-label="File">
+          <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:fileOpen">Open a set…</button>
+          <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:examples">Worked examples…</button>
+          <div class="ds-menu-sep" role="separator"></div>
+          <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:about">Title and notes…</button>
+          <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:fileSave" data-hint=".json">Save the set</button>
+          <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:copyLink">Copy a link to the set</button>
+          <div class="ds-menu-sep" role="separator"></div>
+          <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:report" data-hint="print, PDF, .html">Report…</button>
+          <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:code" data-hint="Python, Kompartment">As code…</button>
+          <div class="ds-menu-sep" role="separator"></div>
+          <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:reset">Start again</button>
+        </div>
+        <div class="ds-menu" id="dsChartExport" popover role="menu" aria-label="Export the chart">
+          <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:chartCopy">Copy as a picture</button>
+          <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:chartPng" data-hint=".png">Save as a picture</button>
+          <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:chartSvg" data-hint=".svg">Save as a drawing</button>
+          <div class="ds-menu-sep" role="separator"></div>
+          <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:curvesExcel" data-hint=".xlsx">Save the curves’ values</button>
+          <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:curvesCsv" data-hint=".csv">Save the curves’ values</button>
+        </div>
+        <div class="ds-menu" id="dsStatsExport" popover role="menu" aria-label="Export the statistics">
+          <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:statsCopy">Copy the table</button>
+          <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:statsExcel" data-hint=".xlsx">Save as Excel</button>
+          <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:statsCsv" data-hint=".csv">Save as CSV</button>
+        </div>
+        <div class="ds-menu" id="dsSampleExport" popover role="menu" aria-label="Export the draws">
+          <button type="button" class="ds-menu-item" role="menuitem" id="dsSampleCopy" data-on-click="ds:sampleCopy" disabled>Copy</button>
+          <button type="button" class="ds-menu-item" role="menuitem" id="dsSampleExcel" data-on-click="ds:sampleExcel" data-hint=".xlsx" disabled>Save as Excel</button>
+          <button type="button" class="ds-menu-item" role="menuitem" id="dsSampleCsv" data-on-click="ds:sampleCsv" data-hint=".csv" disabled>Save as CSV</button>
+        </div>
+        <div class="ds-menu" id="dsFitExport" popover role="menu" aria-label="Export the fits">
+          <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:fitPlotCopy">Copy the plot as a picture</button>
+          <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:fitPlotPng" data-hint=".png">Save the plot as a picture</button>
+          <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:fitPlotSvg" data-hint=".svg">Save the plot as a drawing</button>
+          <div class="ds-menu-sep" role="separator"></div>
+          <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:fitExcel" data-hint=".xlsx">Save the fits as Excel</button>
+          <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:fitCsv" data-hint=".csv">Save the fits as CSV</button>
+        </div>
+        <div class="ds-pop" id="dsMarks" popover role="dialog" aria-label="Marks on the curves">
+          <div class="ds-pop-head">On every curve<span class="ds-spacer"></span><span class="kvot-info-slot" data-info-key="set:marks"></span></div>
+          <div class="ds-inline">
+            <label class="ds-check"><input type="checkbox" id="dsMarkMean" data-on-change="ds:chartSetting"> mean</label>
+            <label class="ds-check"><input type="checkbox" id="dsMarkMedian" data-on-change="ds:chartSetting"> median</label>
+            <label class="ds-check"><input type="checkbox" id="dsMarkMode" data-on-change="ds:chartSetting"> mode</label>
+          </div>
+          <div class="ds-inline">
+            <label class="ds-check"><input type="checkbox" id="dsMarkPct" data-on-change="ds:chartSetting"> percentiles</label>
+            <input type="text" class="num" id="dsMarkP" value="5, 95" data-on-input="ds:chartSetting" aria-label="Percentiles to mark, in per cent">
+          </div>
+          <div class="ds-pop-head">Under the selected one’s density</div>
+          <div class="ds-inline">
+            <label class="ds-check"><input type="checkbox" id="dsShade" data-on-change="ds:chartSetting"> shade from</label>
+            <input type="text" inputmode="decimal" class="num" id="dsSa" placeholder="no end" data-on-input="ds:shadeEnd" aria-label="Shade from">
+            <span>to</span>
+            <input type="text" inputmode="decimal" class="num" id="dsSb" placeholder="no end" data-on-input="ds:shadeEnd" aria-label="Shade to">
+          </div>
+        </div>
       </main>
 
+      <!-- a few words of what was done, over the foot of the page, for a while -->
+      <div class="ds-toast">
+        <div class="ds-status" id="dsStatus" role="status" aria-live="polite"></div>
+        <button type="button" class="ds-remove" data-on-click="ds:statusClose" aria-label="Close the message">×</button>
+      </div>
+
+      <!-- while a file is held over the page -->
+      <div class="ds-dropsign" id="dsDropSign" hidden><p><b>Drop the file anywhere here</b>A file of numbers goes to Fit to data; a saved set is opened.</p></div>
+
       <input type="file" id="dsFile" accept=".json,application/json" hidden data-on-change="ds:fileChosen">
-      <div class="ds-menu" id="dsFileMenu" popover role="menu" aria-label="File">
-        <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:fileOpen">Open a set…</button>
-        <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:fileSave" data-hint=".json">Save the set</button>
-        <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:copyLink">Copy a link to the set</button>
-        <div class="ds-menu-sep" role="separator"></div>
-        <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:code" data-hint="Python, Kompartment">As code…</button>
-        <div class="ds-menu-sep" role="separator"></div>
-        <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:reset">Start again</button>
-      </div>
-      <div class="ds-menu" id="dsChartExport" popover role="menu" aria-label="Export the chart">
-        <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:chartCopy">Copy as a picture</button>
-        <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:chartPng" data-hint=".png">Save as a picture</button>
-        <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:chartSvg" data-hint=".svg">Save as a drawing</button>
-        <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:curvesCsv" data-hint=".csv">Save the curves’ values</button>
-      </div>
-      <div class="ds-menu" id="dsStatsExport" popover role="menu" aria-label="Export the statistics">
-        <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:statsCopy">Copy the table</button>
-        <button type="button" class="ds-menu-item" role="menuitem" data-on-click="ds:statsCsv" data-hint=".csv">Save as CSV</button>
-      </div>
-      <div class="ds-menu" id="dsSampleExport" popover role="menu" aria-label="Export the draws">
-        <button type="button" class="ds-menu-item" role="menuitem" id="dsSampleCopy" data-on-click="ds:sampleCopy" disabled>Copy</button>
-        <button type="button" class="ds-menu-item" role="menuitem" id="dsSampleCsv" data-on-click="ds:sampleCsv" data-hint=".csv" disabled>Save as CSV</button>
-        <button type="button" class="ds-menu-item" role="menuitem" id="dsSampleExcel" data-on-click="ds:sampleExcel" data-hint=".xlsx" disabled>Save as Excel</button>
-      </div>
-      <div class="ds-pop" id="dsMarks" popover role="dialog" aria-label="Marks on the curves">
-        <div class="ds-pop-head">On every curve<span class="ds-spacer"></span><span class="kvot-info-slot" data-info-key="set:marks"></span></div>
-        <div class="ds-inline">
-          <label class="ds-check"><input type="checkbox" id="dsMarkMean" data-on-change="ds:chartSetting"> mean</label>
-          <label class="ds-check"><input type="checkbox" id="dsMarkMedian" data-on-change="ds:chartSetting"> median</label>
-          <label class="ds-check"><input type="checkbox" id="dsMarkMode" data-on-change="ds:chartSetting"> mode</label>
-        </div>
-        <div class="ds-inline">
-          <label class="ds-check"><input type="checkbox" id="dsMarkPct" data-on-change="ds:chartSetting"> percentiles</label>
-          <input type="text" class="num" id="dsMarkP" value="5, 95" data-on-input="ds:chartSetting" aria-label="Percentiles to mark, in per cent">
-        </div>
-        <div class="ds-pop-head">Under the selected one’s density</div>
-        <div class="ds-inline">
-          <label class="ds-check"><input type="checkbox" id="dsShade" data-on-change="ds:chartSetting"> shade from</label>
-          <input type="text" inputmode="decimal" class="num" id="dsSa" placeholder="no end" data-on-input="ds:shadeEnd" aria-label="Shade from">
-          <span>to</span>
-          <input type="text" inputmode="decimal" class="num" id="dsSb" placeholder="no end" data-on-input="ds:shadeEnd" aria-label="Shade to">
-        </div>
-      </div>
 
       <dialog class="ds-dialog" id="dsPicker" aria-labelledby="dsPickTitle">
         <div class="ds-dialog-head"><h2 id="dsPickTitle">Choose a family by its shape</h2><span class="ds-spacer"></span><button type="button" class="ds-remove" data-on-click="ds:dialogClose" aria-label="Close">×</button></div>
@@ -937,20 +1256,70 @@
             <label><input type="radio" name="dsCodeKind" value="kompartment" data-on-change="ds:codeKind"><span>Kompartment</span></label>
           </span>
           <span class="ds-hint" id="dsCodeSaid" role="status" aria-live="polite"></span>
-          <span class="ds-spacer"></span>
-          <button type="button" class="ds-btn small" id="dsCodeCopy" data-on-click="ds:codeCopy" autofocus>Copy</button>
-          <button type="button" class="ds-btn small secondary" id="dsCodeSave" data-on-click="ds:codeSave">Save as .py</button>
+          <span class="ds-end">
+            <button type="button" class="ds-btn small" id="dsCodeCopy" data-on-click="ds:codeCopy" autofocus>Copy</button>
+            <button type="button" class="ds-btn small secondary" id="dsCodeSave" data-on-click="ds:codeSave">Save as .py</button>
+          </span>
         </div>
         <p class="ds-hint" id="dsCodeNote"></p>
         <pre class="ds-code" id="dsCodeText" tabindex="0" aria-label="The script"></pre>
-        <div class="ds-table-wrap ds-code-wrap" hidden><table class="ds-table ds-code-table" id="dsCodeTable" hidden></table></div>
+        <div class="ds-table-wrap ds-code-wrap" hidden><table class="ds-table ds-code-table" id="dsCodeTable" aria-label="The distributions for Kompartment" hidden></table></div>
+      </dialog>
+      <dialog class="ds-dialog ds-narrow" id="dsAbout" aria-labelledby="dsAboutTitle">
+        <div class="ds-dialog-head"><h2 id="dsAboutTitle">Title and notes of the set</h2><span class="ds-spacer"></span><button type="button" class="ds-remove" data-on-click="ds:dialogClose" aria-label="Close">×</button></div>
+        <div class="ds-about">
+          <label class="ds-field"><span>Title</span><input type="text" class="ds-input" data-about="title" data-on-input="ds:aboutEdit" maxlength="120" autocomplete="off" placeholder="What the set is of" autofocus></label>
+          <label class="ds-field"><span>Notes</span><textarea class="ds-input" data-about="text" data-on-input="ds:aboutEdit" rows="8" maxlength="4000" placeholder="Where the numbers come from, what was assumed, what the result is for…"></textarea></label>
+          <p class="ds-hint">The title stands over the list and on the browser’s tab, and the names of the files saved from here begin with it. Title and notes are kept with the set, follow it into a file or a link, and head the report.</p>
+          <div class="ds-inline"><button type="button" class="ds-btn" data-on-click="ds:dialogClose">Done</button></div>
+        </div>
+      </dialog>
+      <dialog class="ds-dialog" id="dsExamples" aria-labelledby="dsExamplesTitle">
+        <div class="ds-dialog-head"><h2 id="dsExamplesTitle">Worked examples</h2><span class="ds-spacer"></span><button type="button" class="ds-remove" data-on-click="ds:dialogClose" aria-label="Close">×</button></div>
+        <p class="ds-hint">Each opens in the place of your set, and Undo brings yours back. The data in them are made up.</p>
+        <div class="ds-pick-grid ds-wide" id="dsExampleList"></div>
+      </dialog>
+      <dialog class="ds-dialog ds-report" id="dsReport" aria-labelledby="dsReportTitle">
+        <div class="ds-dialog-head"><h2 id="dsReportTitle">Report</h2><span class="ds-spacer"></span><button type="button" class="ds-remove" data-on-click="ds:dialogClose" aria-label="Close">×</button></div>
+        <div class="ds-report-cols">
+          <div class="ds-about">
+            <label class="ds-field"><span>Title</span><input type="text" class="ds-input" data-about="title" data-on-input="ds:aboutEdit" maxlength="120" autocomplete="off" placeholder="Probability distributions"></label>
+            <label class="ds-field"><span>Notes</span><textarea class="ds-input" data-about="text" data-on-input="ds:aboutEdit" rows="5" maxlength="4000" placeholder="Where the numbers come from, what was assumed, what the result is for…"></textarea></label>
+            <fieldset class="ds-parts"><legend>Besides the distributions</legend><div id="dsReportParts"></div></fieldset>
+            <div class="ds-inline">
+              <button type="button" class="ds-btn" id="dsReportPrint" data-on-click="ds:reportPrint">Print or save as PDF</button>
+              <button type="button" class="ds-btn secondary" data-on-click="ds:reportSave">Save as a web page</button>
+            </div>
+            <p class="ds-hint" id="dsReportState" role="status" aria-live="polite"></p>
+          </div>
+          <iframe class="ds-report-view" id="dsReportView" aria-label="The report as it will be" sandbox="allow-same-origin allow-modals"></iframe>
+        </div>
       </dialog>
     </div>
   </div>
   <footer></footer>
-  <script src="./resources/js/kvot-errors.js?v=20260921"></script>
-  <script src="./resources/js/kvot-safe.js?v=20260911"></script>
-  <script src="./resources/js/kvot-actions.js?v=20260902"></script>
+  <script nomodule>
+    // a browser from before 2018 has no modules, and nothing below would start
+    document.getElementById('dsDead').hidden = false;
+    document.querySelector('#dsDead p').textContent = 'This browser is too old for this page. It works in Chrome, Edge, Firefox and Safari from the last few years.';
+  </script>
+  <script>
+    // The page loaded again, once its parts have been asked for anew, past what the browser has kept of them: Safari
+    // does not ask again for one that did not come, and where a wrong file came in its place no browser does for minutes.
+    document.getElementById('dsDeadAgain').addEventListener('click', function () {
+      this.disabled = true;
+      this.textContent = 'Loading…';
+      var again = function () { location.reload(); };
+      var parts = document.querySelectorAll('script[src], link[rel="modulepreload"], link[rel="stylesheet"]');
+      Promise.race([
+        Promise.all([].map.call(parts, function (e) { return fetch(e.src || e.href, { cache: 'reload' }).then(function (r) { return r.blob(); }).catch(function () {}); })),
+        new Promise(function (done) { setTimeout(done, 10000); })
+      ]).then(again, again);
+    });
+  </script>
+  <script data-needed src="./resources/js/kvot-errors.js?v=20260921"></script>
+  <script data-needed src="./resources/js/kvot-safe.js?v=20260911"></script>
+  <script data-needed src="./resources/js/kvot-actions.js?v=20260902"></script>
   <script src="./resources/js/kvot-icons.js?v=20260902"></script>
   <script src="./resources/js/site.js?v=20261223"></script>
   <script>
@@ -963,7 +1332,7 @@
       distributions/js/*.js     the distributions, the fits and the calculations (see their headers)
       kvot-info                 the (i) next to each setting and its panel
   -->
-  <script src="./resources/js/kvot-info.js?v=20261004a"></script>
-  <script type="module" src="./distributions/js/ui.js?v=20261223e"></script>
+  <script data-needed src="./resources/js/kvot-info.js?v=20261004a"></script>
+  <script type="module" data-needed src="./distributions/js/ui.js?v=bcdb8e87"></script>
 </body>
 </html>

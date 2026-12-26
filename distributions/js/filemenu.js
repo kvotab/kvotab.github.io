@@ -9,13 +9,15 @@
 
    A link opened on a page that holds nothing of the reader's own puts its
    set there at once; over a set of their own, it is offered in a line above
-   the tabs, to be opened or left.
+   the tabs, to be opened or left. The same line offers a set the page could
+   not come up with (store.js), and tells what there is to see in a worked
+   example (examples.js) for as long as the set is the example's.
    ========================================================================== */
 
 import { initialState, exampleDists, isExample, readState, setText, linkText } from './state.js';
 import { pack, unpack, readHash } from './link.js';
 import { download } from './format.js';
-import { copyText } from './dom.js';
+import { el, copyText } from './dom.js';
 
 /** The longest link copied: past this, mail and chat programs cut or refuse it. */
 export const LINK_MAX = 60000;
@@ -23,8 +25,29 @@ const FILE_MAX = 60 * 1024 * 1024;
 
 const how = (n) => `${n} distribution${n === 1 ? '' : 's'}`;
 
+/* The line above the tabs that asks or tells something, with its buttons: one thing at a time, the next when it is answered. */
+function askingLine(line, words, buttons) {
+  const asked = [];
+  function show() {
+    const [first] = asked;
+    line.hidden = !first;
+    if (!first) return;
+    words.replaceChildren(...(first.title ? [el('b', { text: `${first.title}. ` })] : []), first.text);
+    buttons.replaceChildren(...first.buttons.map(([label, action], i) => el('button', { type: 'button', class: `ds-btn small${i || first.title ? ' secondary' : ''}`, 'data-on-click': action, text: label })));
+  }
+  const end = (key) => { const at = asked.findIndex((a) => a.key === key); if (at >= 0) asked.splice(at, 1); show(); };
+  return { ask(one) { end(one.key); asked.push(one); show(); }, end };
+}
+
+const ASIDE = {
+  unread: 'What this browser had kept of your distributions could not be read, so the page has started with its example. It is set aside as it was.',
+  stuck: 'The page did not come up with your distributions the last time, so it has started with its example. They are set aside.',
+  failed: 'The page could not start with your distributions, so it has started with its example. They are set aside.',
+};
+
 export function setupFile(app) {
   const $ = (id) => document.getElementById(id);
+  const line = askingLine($('dsOffer'), $('dsOfferText'), $('dsOfferButtons'));
   let offered = null;      // the set a link brought, until it is opened or left
 
   /* ---- a link ---- */
@@ -59,10 +82,44 @@ export function setupFile(app) {
     const keepOwn = () => { for (const k of ['fit', 'calc']) if (!(k in got)) next[k] = app.state[k]; };
     if (isExample(app.state)) { keepOwn(); app.replaceState(next, 'the set of a link opened'); app.status(`The link’s ${how(next.dists.length)}.`); return; }
     offered = () => { keepOwn(); app.replaceState(next, 'the set of a link opened'); };
-    $('dsOfferText').textContent = `The link brought a set of ${how(next.dists.length)}. Opened, it takes the place of yours; Undo brings yours back.`;
-    $('dsOffer').hidden = false;
+    line.ask({
+      key: 'link', text: `The link brought a set of ${how(next.dists.length)}. Opened, it takes the place of yours; Undo brings yours back.`,
+      buttons: [['Open it', 'ds:offerOpen'], ['Leave it', 'ds:offerLeave']],
+    });
   }
-  function endOffer() { offered = null; $('dsOffer').hidden = true; }
+  function endOffer() { offered = null; line.end('link'); }
+
+  /* ---- what the page could not come up with ---- */
+  function offerAside() {
+    const [first] = app.store.aside();
+    if (!first) { line.end('aside'); return; }
+    line.ask({
+      key: 'aside', text: ASIDE[first.why] || ASIDE.unread,
+      buttons: [['Save it as a file', 'ds:asideSave'], ...(first.why === 'unread' ? [] : [['Open it anyway', 'ds:asideOpen']]), ['Throw it away', 'ds:asideDrop']],
+    });
+  }
+  function openAside() {
+    const [first] = app.store.aside();
+    let next = null;
+    try { next = first && readState(JSON.parse(first.text)); } catch (e) { next = null; }
+    if (!next) { app.status('It could not be read. Save it as a file to keep it.', 'error'); return; }
+    try { app.replaceState(next, 'the set kept aside opened'); } catch (e) {
+      app.replaceState({ ...initialState(), dists: exampleDists() }, 'the example back');
+      app.status(`The page cannot show it: ${e.message}. Save it as a file to keep it.`, 'error');
+      return;
+    }
+    app.store.drop(first.key);
+    offerAside();
+  }
+
+  /* ---- an example ---- */
+  let guided = '';         // the words of the example that is open
+  app.guide = ({ title, text }) => {
+    guided = text;
+    line.ask({ key: 'example', title, text, buttons: [['Another example…', 'ds:examples'], ['Put this away', 'ds:guideEnd']] });
+    app.showTitle();
+  };
+  function endGuide() { guided = ''; line.end('example'); app.showTitle(); }
 
   /** What the address asks for: a set, or a place of the Help. */
   function readAddress() {
@@ -76,8 +133,8 @@ export function setupFile(app) {
   window.addEventListener('hashchange', readAddress);
 
   /* ---- a file ---- */
+  /** A saved set opened from its file. */
   async function openFile(file) {
-    if (!file) return;
     if (file.size > FILE_MAX) { app.status(`${file.name} is larger than ${FILE_MAX / 1024 / 1024} MB.`, 'error'); return; }
     let next = null;
     try { next = readState(JSON.parse(await file.text())); } catch (e) { next = null; }
@@ -88,17 +145,28 @@ export function setupFile(app) {
   }
 
   registerActions({
-    'ds:fileSave': () => download('distributions.json', setText(app.state), 'application/json'),
+    'ds:fileSave': () => download(app.fileName('distributions.json'), setText(app.state), 'application/json'),
     'ds:fileOpen': () => $('dsFile').click(),
-    'ds:fileChosen': (ev, input) => { const f = input.files && input.files[0]; input.value = ''; openFile(f); },
+    'ds:fileChosen': (ev, input) => { const f = input.files && input.files[0]; input.value = ''; if (f) app.takeFile(f); },
     'ds:copyLink': () => { copyLink(); },
     'ds:offerOpen': () => { const open = offered; endOffer(); if (open) open(); },
     'ds:offerLeave': () => endOffer(),
+    'ds:asideSave': () => { const [first] = app.store.aside(); if (first) download('distributions-set-aside.json', first.text, 'application/json'); },
+    'ds:guideEnd': endGuide,
+    'ds:asideOpen': openAside,
+    'ds:asideDrop': () => { const [first] = app.store.aside(); if (first) app.store.drop(first.key); offerAside(); },
     'ds:reset': (ev) => {
       ev.preventDefault();
       app.replaceState({ ...initialState(), dists: exampleDists() }, 'started again');
       app.status('Started again.', '', { label: 'Undo', action: 'ds:undo' });
     },
   });
-  return { readAddress };
+  return {
+    readAddress, offerAside, open: openFile,
+    /** After every change: an example's words go when the set is no longer the example's. Whether they stand there. */
+    guiding() {
+      if (guided && app.state.about.text !== guided) { guided = ''; line.end('example'); }
+      return !!guided;
+    },
+  };
 }

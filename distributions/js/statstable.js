@@ -9,8 +9,11 @@
    ========================================================================== */
 
 import { fmt, fmtStat } from './format.js';
-import { theme, colourKey, describeParams } from './chart.js';
+import { el, rowHead } from './dom.js';
+import { theme, keyed } from './chart.js';
+import { describeParams } from './words.js';
 import { ksDistance } from './fit.js';
+import { limitWords, limitsLogLik, ksOfSteps } from './limits.js';
 
 function supportOf(D, sig) {
   const [a, b] = D.support;
@@ -18,11 +21,12 @@ function supportOf(D, sig) {
   return `${Number.isFinite(a) ? fmt(a, sig) : '−∞'} to ${Number.isFinite(b) ? fmt(b, sig) : '∞'}`;
 }
 
-/* How well a distribution describes the data it carries, sorted: log-likelihood and K-S D. */
-function dataFit(D, data) {
+/* How well a distribution describes the data it carries, sorted, and their limits: log-likelihood and K-S D. */
+function dataFit(D, { data, limits, steps }) {
   let ll = 0;
   for (const x of data) ll += D.logpdf(x);
-  return { ll, ks: ksDistance(D, data) };
+  if (!limits) return { ll, ks: ksDistance(D, data) };
+  return { ll: ll + limitsLogLik({ discrete: D.kind === 'discrete', logcdf: D.logcdf, logsf: D.logsf }, limits), ks: ksOfSteps(D, steps) };
 }
 
 /**
@@ -30,7 +34,7 @@ function dataFit(D, data) {
  * are words; { label, group } for a heading. Each value is [shown, exact]
  * so the CSV can carry the exact one.
  */
-function statsRows(items, settings) {
+export function statsRows(items, settings) {
   const sig = settings.digits;
   const rows = [];
   const group = (label) => rows.push({ label, group: true });
@@ -83,9 +87,10 @@ function statsRows(items, settings) {
   if (items.some((it) => it.D && it.data && it.dist.kind === 'family')) {
     group('Against its data');
     add('Values', (D, s, it) => (it.data && it.dist.kind === 'family' ? [it.data.length.toLocaleString('en'), String(it.data.length)] : ['—', '']));
+    if (items.some((it) => it.D && it.limits)) add('Limits', (D, s, it) => (it.limits ? [limitWords(it.limits, fmt), limitWords(it.limits, fmt, Infinity)] : it.data && it.dist.kind === 'family' ? ['0', '0'] : ['—', '']), true);
     const fits = new Map();
     const fitOf = (it) => {
-      if (!fits.has(it.key)) fits.set(it.key, it.data && it.dist.kind === 'family' ? dataFit(it.D, it.data) : null);
+      if (!fits.has(it.key)) fits.set(it.key, it.data && it.dist.kind === 'family' ? dataFit(it.D, it) : null);
       return fits.get(it.key);
     };
     add('Log-likelihood', (D, s, it) => { const f = fitOf(it); return f ? num(f.ll) : ['—', '']; });
@@ -106,7 +111,7 @@ export function renderStatsTable(table, items, settings) {
   head.append(corner);
   for (const it of items) {
     const c = document.createElement('th');
-    c.append(colourKey(it.slot, th), document.createTextNode(it.name));
+    c.append(keyed(it.slot, th, it.name));
     if (!it.visible) {
       c.classList.add('dim');
       const note = document.createElement('span');
@@ -116,10 +121,10 @@ export function renderStatsTable(table, items, settings) {
     }
     head.append(c);
   }
-  const body = table.createTBody();
+  let body = null;      // each group of rows is a body of its own, which stays together on paper
   const errorRow = items.some((it) => !it.D);
   if (errorRow) {
-    const tr = body.insertRow();
+    const tr = table.createTBody().insertRow();
     const td = tr.insertCell();
     td.textContent = '';
     for (const it of items) {
@@ -128,15 +133,16 @@ export function renderStatsTable(table, items, settings) {
     }
   }
   for (const r of rows) {
+    if (r.group || !body) body = table.createTBody();
     const tr = body.insertRow();
     if (r.group) {
       tr.className = 'group';
       const td = tr.insertCell();
       td.colSpan = items.length + 1;
-      td.textContent = r.label;
+      td.append(el('div', { text: r.label }));
       continue;
     }
-    tr.insertCell().textContent = r.label;
+    tr.append(rowHead(r.label));
     for (const [shown] of r.values) {
       const td = tr.insertCell();
       td.textContent = shown;

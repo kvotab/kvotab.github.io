@@ -3,8 +3,9 @@
 
    What the page keeps between visits, writes into a file and carries in a
    link: the distributions as they were typed (strings, so that a half-typed
-   number stays as typed) and the settings of each tab. Here are its
-   defaults and the two ways it leaves the page and comes back:
+   number stays as typed), the name of the set and what is said of it, and
+   the settings of each tab. Here are its defaults and the two ways it
+   leaves the page and comes back:
 
      setText(state)    the set as a file: everything but this browser's own
                        column width and open tab
@@ -26,11 +27,19 @@ import { familyById, parameterisationsOf, KNOWN } from './families.js';
 import { LETTERS, knownScheme } from './sampling.js';
 import { fmtField, parseNum } from './format.js';
 import { HIST_BINS } from './chart.js';
+import { groupLimits } from './limits.js';
 
 export const STATE_VERSION = 1;
 
 /* a distribution's letter is its slot's: as many as the letters, which are as many as the sequences' dimensions */
 export const MAX_DISTS = LETTERS.length;
+
+/* the longest name of a set, and the longest note on it or on a distribution, in characters */
+export const TITLE_MAX = 120;
+export const NOTE_MAX = 4000;
+
+/** The most percentiles marked on the curves, and in the table of the Calculate tab. */
+export const PCTS_MAX = 12;
 
 /** The kinds that are no family, with their words in the family list. */
 export const KINDS = [
@@ -50,9 +59,9 @@ export function uid() { return 'd' + Math.random().toString(36).slice(2, 9) + Da
 /** A distribution as a new one starts, all but its slot: a stored one lacking a part takes it from here too. */
 export function distDefaults() {
   return {
-    id: uid(), name: '', visible: true, kind: 'family', family: 'normal', param: '', values: {},
+    id: uid(), name: '', note: '', visible: true, kind: 'family', family: 'normal', param: '', values: {},
     known: [], shift: '', trunc: { lo: '', hi: '', by: 'value' },
-    data: null, dataLabel: '', fitInfo: null,
+    data: null, limits: null, dataLabel: '', fitInfo: null,
     emp: { method: 'kde', bw: 'silverman', bwValue: '', log: false, bins: 'sturges', binCount: '', comma: false },
     table: { mode: 'cdf', text: '0 0\n1 0.25\n3 0.75\n4 1', comma: false },
     mix: { weights: {} },
@@ -83,15 +92,17 @@ export function blankDist(dists, kind = 'family', family = 'normal') {
 export function initialState() {
   return {
     v: STATE_VERSION, dists: [], active: null, tab: 'chart', sideWidth: null,
+    about: { title: '', text: '' },
     chart: {
-      top: 'pdf', bottom: 'cdf', logx: false, logy: false, showData: true, showSamples: false,
+      top: 'pdf', bottom: 'cdf', logx: false, logy: false, logyBelow: false, showData: true, showSamples: false,
       pmin: '0.1', pmax: '99.9', xmin: '', xmax: '', bins: { rule: 'fd', value: '' },
       markMean: false, markMedian: false, markMode: false, markPct: false, markP: '5, 95',
       shade: false, sa: '', sb: '', xname: '',
     },
     stats: { digits: 5, percentiles: '1, 5, 10, 25, 50, 75, 90, 95, 99' },
     fit: {
-      from: 'values', text: '', fileLabel: '', comma: false, column: 0, kind: 'auto', mle: true, mom: false, criterion: 'aic', trials: '', families: null,
+      from: 'values', text: '', fileLabel: '', comma: false, column: -1, limits: 'limits',
+      kind: 'auto', mle: true, mom: false, criterion: 'aic', trials: '', families: null, allFits: false, measures: false,
       plot: 'pdf', plotLogx: false, bins: { rule: 'fd', value: '' }, bootN: '999', bootSeed: '1',
       points: '', pointsComma: false, pointsLogx: false,
     },
@@ -119,10 +130,10 @@ export function exampleDists() {
   return dists;
 }
 
-/** Whether a state holds nothing of the reader's own: the two distributions of a first visit, unchanged, and no data to fit. */
+/** Whether a state holds nothing of the reader's own: the two distributions of a first visit, unchanged, nothing said of them and no data to fit. */
 export function isExample(state) {
   const bare = (dists) => JSON.stringify(dists.map((d) => { const { id, ...rest } = leanDist(d); return rest; }));
-  return bare(state.dists) === bare(exampleDists()) && !state.fit.text.trim() && !state.fit.points.trim();
+  return bare(state.dists) === bare(exampleDists()) && ![state.fit.text, state.fit.points, state.about.title, state.about.text].some((t) => t.trim());
 }
 
 /* ---- reading ---------------------------------------------------------------------- */
@@ -151,7 +162,14 @@ function readFitInfo(f) {
   const g = obj(f);
   if (!['mle', 'mom', 'points'].includes(g.method)) return null;
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-  return { method: g.method, n: num(g.n), logL: num(g.logL), aic: num(g.aic), rms: num(g.rms), se: numbersOf(g.se), params: numbersOf(g.params) };
+  return { method: g.method, n: num(g.n), limits: num(g.limits), logL: num(g.logL), aic: num(g.aic), rms: num(g.rms), se: numbersOf(g.se), params: numbersOf(g.params) };
+}
+
+/* The values of some data known only as limits (limits.js), or null. */
+function readLimits(list) {
+  if (!Array.isArray(list)) return null;
+  const good = (l) => l && typeof l === 'object' && ['<', '≤', '>', '≥'].includes(l.sign) && Number.isFinite(l.at) && Number.isInteger(l.n) && l.n > 0 && l.n <= 1e7;
+  return groupLimits(list.filter(good));
 }
 
 /** A stored distribution with any part it lacks filled in, an unknown family replaced and what the page does not know left out. */
@@ -167,6 +185,7 @@ export function repairDist(d) {
     id: typeof d.id === 'string' && d.id ? d.id.slice(0, 80) : blank.id,
     slot: d.slot,
     name: text(d.name).slice(0, 200),
+    note: text(d.note).slice(0, NOTE_MAX),
     visible: d.visible !== false,
     kind: oneOf(d.kind, KIND_IDS, 'family'),
     family: d.family, param: d.param, values: obj(d.values),
@@ -193,6 +212,7 @@ export function repairDist(d) {
   if (out.param !== KNOWN && !out.values[out.param]) out.values[out.param] = valuesFor(pars.find((p) => p.id === out.param), familyById(out.family).defaults);
   out.known = Array.isArray(d.known) ? d.known.filter((r) => r && typeof r === 'object' && typeof r.prop === 'string').map((r) => ({ prop: r.prop, p: text(r.p), value: text(r.value) })) : [];
   out.data = Array.isArray(d.data) ? d.data.filter(Number.isFinite) : null;
+  out.limits = out.data && out.data.length ? readLimits(d.limits) : null;
   const last = numbersOf(d._lastParams);
   if (last) out._lastParams = last;
   return out;
@@ -225,8 +245,9 @@ export function readState(got) {
     active: typeof got.active === 'string' ? got.active : null,
     tab: oneOf(got.tab, ['chart', 'stats', 'sample', 'fit', 'calc', 'help'], 'chart'),
     sideWidth: Number.isFinite(got.sideWidth) && got.sideWidth > 0 ? got.sideWidth : null,
-    chart: section('chart'), stats: section('stats'), fit: section('fit'), calc: section('calc'), sample: section('sample'),
+    about: section('about'), chart: section('chart'), stats: section('stats'), fit: section('fit'), calc: section('calc'), sample: section('sample'),
   };
+  next.about = { title: next.about.title.slice(0, TITLE_MAX), text: next.about.text.slice(0, NOTE_MAX) };
   next.sample.scheme = knownScheme(next.sample.scheme);
   next.calc.mcScheme = knownScheme(next.calc.mcScheme);
   /* a histogram's bins: a rule, or a number or width typed */
@@ -240,13 +261,16 @@ export function readState(got) {
   const FNS = ['pdf', 'cdf', 'sf', 'quantile', 'hazard'];
   next.chart.top = oneOf(next.chart.top, FNS, base.chart.top);
   next.chart.bottom = oneOf(next.chart.bottom, [...FNS, 'none'], base.chart.bottom);
+  /* one setting was both charts' */
+  if (!('logyBelow' in obj(got.chart))) next.chart.logyBelow = next.chart.logy;
   /* the shading was a setting of the Calculate tab, between its a and b */
   if (obj(got.calc).shade === true && !('shade' in obj(got.chart))) Object.assign(next.chart, { shade: true, sa: next.calc.a, sb: next.calc.b });
   next.stats.digits = oneOf(next.stats.digits, [3, 4, 5, 6, 8, 10, 15], base.stats.digits);
   next.fit.from = oneOf(next.fit.from, ['values', 'percentiles'], 'values');
   next.fit.kind = oneOf(next.fit.kind, ['auto', 'continuous', 'discrete'], 'auto');
   next.fit.plot = oneOf(next.fit.plot, ['pdf', 'cdf', 'pp', 'qq'], 'pdf');
-  next.fit.column = Number.isInteger(next.fit.column) && next.fit.column >= 0 ? next.fit.column : 0;
+  next.fit.column = Number.isInteger(next.fit.column) && next.fit.column >= 0 ? next.fit.column : -1;
+  next.fit.limits = oneOf(next.fit.limits, ['limits', 'half', 'none'], 'limits');
   const fams = obj(got.fit).families;
   const names = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : null);
   next.fit.families = fams && typeof fams === 'object' && !Array.isArray(fams) ? { continuous: names(fams.continuous), discrete: names(fams.discrete) } : null;
@@ -276,6 +300,7 @@ function plainDist(d) {
 export function leanDist(d) {
   const out = { id: d.id, slot: d.slot, kind: d.kind };
   if (d.name) out.name = d.name;
+  if (d.note) out.note = d.note;
   if (!d.visible) out.visible = false;
   if (String(d.shift).trim()) out.shift = d.shift;
   if (String(d.trunc.lo).trim() || String(d.trunc.hi).trim()) out.trunc = { lo: d.trunc.lo, hi: d.trunc.hi, by: d.trunc.by };
@@ -290,27 +315,31 @@ export function leanDist(d) {
   if (d.kind === 'table') out.table = d.table;
   if (d.kind === 'mix') out.mix = d.mix;
   if (d.kind === 'mc') out.mc = d.mc;
-  if ((d.kind === 'empirical' || d.kind === 'family') && d.data && d.data.length) { out.data = d.data; if (d.dataLabel) out.dataLabel = d.dataLabel; }
+  if ((d.kind === 'empirical' || d.kind === 'family') && d.data && d.data.length) {
+    out.data = d.data;
+    if (d.limits && d.kind === 'family') out.limits = d.limits;
+    if (d.dataLabel) out.dataLabel = d.dataLabel;
+  }
   return out;
 }
 
-/* Stands for a list of numbers while the rest is written with a line for each part; no key or name on the page starts with a zero character. */
+/* Stands for a list of data while the rest is written with a line for each part; no key or name on the page starts with a zero character. */
 const MARK = `${String.fromCharCode(0)}list `;
 
-/** The set as the text of a file: JSON, a line for each setting and one for each list of numbers. */
+/** The set as the text of a file: JSON, a line for each setting and one for each list of data. */
 export function setText(state) {
   const { sideWidth, tab, ...rest } = state;
   const lists = [];
   const marked = JSON.stringify({ ...rest, dists: state.dists.map(plainDist) }, (key, v) => {
-    if (key === 'data' && Array.isArray(v)) { lists.push(JSON.stringify(v)); return `${MARK}${lists.length - 1}`; }
+    if ((key === 'data' || key === 'limits') && Array.isArray(v)) { lists.push(JSON.stringify(v)); return `${MARK}${lists.length - 1}`; }
     return v;
   }, 1);
   return `${marked.replace(/"\\u0000list (\d+)"/g, (m, i) => lists[Number(i)] ?? m)}\n`;
 }
 
 /**
- * The set as the text a link carries: the distributions with only what
- * their kinds use, named by their letters, and the settings of what is
+ * The set as the text a link carries: its name, the distributions with only
+ * what their kinds use, named by their letters, and the settings of what is
  * drawn, listed and sampled.
  */
 export function linkText(state) {
@@ -318,6 +347,7 @@ export function linkText(state) {
   const { skip, ...sample } = state.sample;
   return JSON.stringify({
     v: STATE_VERSION,
+    ...(state.about.title || state.about.text ? { about: state.about } : {}),
     active: nameOf.get(state.active) || null,
     dists: state.dists.map((d) => ({ ...leanDist(d), id: letterOf(d) })),
     chart: state.chart, stats: state.stats,

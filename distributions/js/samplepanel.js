@@ -19,12 +19,13 @@
    ========================================================================== */
 
 import { SCHEMES, SAMPLE_MAX, SAMPLE_TOTAL_MAX, SEQUENCE_DIMENSIONS, SEQUENCE_LIMIT, SAMPLE_PERCENTILES } from './sampling.js';
-import { fmt, fmtTook, parseNum, csvText, download } from './format.js';
-import { theme, colourKey } from './chart.js';
-import { loadScript, copyText } from './dom.js';
+import { fmt, fmtStat, fmtTook, parseCount, csvText, download } from './format.js';
+import { theme, colourKey, keyed } from './chart.js';
+import { rowHead, copyText } from './dom.js';
 import { specKey } from './signature.js';
 import { pairsTouching, groupsOf } from './correlate.js';
 import { setupCorr } from './corrpanel.js';
+import { saveWorkbook } from './excel.js';
 
 /** Up to this many draws in all are taken by themselves; above it, Draw takes them. */
 export const SAMPLE_AUTO_MAX = 200000;
@@ -44,8 +45,8 @@ export function setupSample(app) {
   /* the settings in the boxes, read and checked */
   function settings() {
     const s = st();
-    const n = parseNum(s.n);
-    const seed = parseNum(s.seed);
+    const n = parseCount(s.n);
+    const seed = parseCount(s.seed);
     return { n, seed, scheme: s.scheme, nOk: Number.isInteger(n) && n >= 1 && n <= SAMPLE_MAX, seedOk: Number.isInteger(seed) };
   }
 
@@ -243,7 +244,7 @@ export function setupSample(app) {
     head.append(corner);
     for (const it of its) {
       const c = document.createElement('th');
-      c.append(colourKey(it.slot, th), document.createTextNode(it.name));
+      c.append(keyed(it.slot, th, it.name));
       head.append(c);
     }
     const body = table.createTBody();
@@ -256,7 +257,7 @@ export function setupSample(app) {
     });
     const row = (label, f) => {
       const tr = body.insertRow();
-      tr.insertCell().textContent = label;
+      tr.append(rowHead(label));
       for (const c of cells) {
         const td = tr.insertCell();
         if (!c.r) { td.className = 'dim text'; td.textContent = label === 'Draws' ? c.text : ''; continue; }
@@ -296,7 +297,7 @@ export function setupSample(app) {
     const n = Math.min(PREVIEW_ROWS, cols[0].r.values.length);
     for (let i = 0; i < n; i++) {
       const tr = body.insertRow();
-      tr.insertCell().textContent = String(i + 1);
+      tr.append(rowHead(String(i + 1)));
       for (const c of cols) tr.insertCell().textContent = fmt(c.r.values[i], 8);
     }
   }
@@ -314,9 +315,10 @@ export function setupSample(app) {
     for (let i = 0; i < n; i++) rows.push(cols.map((c) => String(c.r.values[i])));
     return rows;
   }
-  function fileStem() {
+  function fileName(ext) {
     const set = settings();
-    return `samples-${set.scheme}-n${set.n}-seed${set.seed}`;
+    const what = `samples-${set.scheme}-n${set.n}-seed${set.seed}`;
+    return app.fileName(`${what}.${ext}`, what);
   }
 
   /* The distributions left out of the draws. The chart is on another tab,
@@ -348,7 +350,7 @@ export function setupSample(app) {
     'ds:sampleDraw': () => draw(true),
     'ds:sampleStop': () => { job = null; app.stopJobs(); },
     'ds:sampleShow': (ev, cb) => { app.setShowSamples(cb.checked); },
-    'ds:sampleCsv': () => { if (columns().length) download(`${fileStem()}.csv`, csvText(tableRows())); },
+    'ds:sampleCsv': () => { if (columns().length) download(fileName('csv'), csvText(tableRows())); },
     'ds:sampleCopy': async () => {
       const text = tableRows().map((r) => r.join('\t')).join('\n');
       try { await copyText(text); app.status('The draws are copied, a column for each distribution.'); } catch (e) { app.status('The browser did not let the page copy; save them as CSV instead.', 'error'); }
@@ -365,42 +367,38 @@ export function setupSample(app) {
     },
   });
 
-  /* ---- Excel: the writer and JSZip are loaded the first time they are asked for ---- */
-
-  let excelReady = null;
-  async function saveExcel() {
+  /* The draws, a column for each distribution, and on a sheet of their own the settings they were made by. */
+  function saveExcel() {
     const cols = columns();
     if (!cols.length) return;
-    try {
-      if (!excelReady) {
-        excelReady = (async () => {
-          if (!window.JSZip) await loadScript(JSZIP.src, JSZIP.integrity);
-          /* the writer takes JSZip from the page as it loads, so JSZip first */
-          if (!window.XlsxWriter) await loadScript('./resources/js/xlsxwrite.js?v=20261004');
-        })();
-      }
-      await excelReady;
-    } catch (e) {
-      excelReady = null;
-      app.status(`Excel could not be written: ${e.message}. Save as CSV instead.`, 'error');
-      return;
-    }
     const set = settings();
-    const n = cols[0].r.values.length;
-    const data = [];
-    for (let i = 0; i < n; i++) data.push(cols.map((c) => c.r.values[i]));
-    const scheme = SCHEMES.find(([k]) => k === set.scheme)[1];
-    const about = [['Scheme', scheme, ''], ['Draws of each', n, ''], ['Seed', set.seed, ''], ...groupsOf(corr.pairs()).flatMap((g) => [...g.pairs.map((p) => [`Rank correlation of ${p.a} and ${p.b}, asked for`, p.asked, '']), ...g.moved.map((p) => [`Rank correlation of ${p.a} and ${p.b}, used in its place`, p.used, ''])])];
-    for (const c of cols) { const s = c.it.D.stats(); about.push([c.it.name, s.mean, s.sd]); }
-    try {
-      const xlsx = new window.XlsxWriter(`${fileStem()}.xlsx`);
-      xlsx.writeData(data, 'Samples', { header: cols.map((c) => c.it.name) });
-      xlsx.writeData(about, 'Settings', { header: ['', 'Exact mean (or the setting)', 'Exact SD'] });
-      /* save() builds the file; handing it over is the page's to do */
-      download(`${fileStem()}.xlsx`, await xlsx.save());
-    } catch (e) {
-      app.status(`Excel could not be written: ${e.message}. Save as CSV instead.`, 'error');
-    }
+    const about = [
+      ['Scheme', SCHEMES.find(([k]) => k === set.scheme)[1]], ['Draws of each', cols[0].r.values.length], ['Seed', set.seed],
+      ...groupsOf(corr.pairs()).flatMap((g) => [...g.pairs.map((p) => [`Rank correlation of ${p.a} and ${p.b}, asked for`, p.asked]), ...g.moved.map((p) => [`Rank correlation of ${p.a} and ${p.b}, used in its place`, p.used])]),
+      ...cols.map((c) => { const s = c.it.D.stats(); return [c.it.name, ...[s.mean, s.sd].map((v) => (Number.isFinite(v) ? v : fmtStat(v)))]; }),
+    ];
+    saveWorkbook(app, fileName('xlsx'), [
+      { name: 'Samples', head: cols.map((c) => c.it.name), rows: Array.from(cols[0].r.values, (_, i) => cols.map((c) => c.r.values[i])) },
+      { name: 'Settings', head: ['', 'Exact mean (or the setting)', 'Exact SD'], rows: about, widths: [44, 28, 16] },
+    ]);
+  }
+
+  /** The draws for the report, against what their distributions have: { words, labels, columns }; null where none are drawn. */
+  function report() {
+    const cols = columns();
+    if (!cols.length) return null;
+    const set = settings();
+    const digits = Number(app.state.stats.digits) || 5;
+    const pairs = groupsOf(corr.pairs()).flatMap((g) => g.pairs.map((p) => `${p.a} and ${p.b} ${fmt(p.used, 3)}`));
+    const both = (drawn, exact) => `${fmt(drawn, digits)} (${fmt(exact, digits)})`;
+    return {
+      words: `${cols[0].r.values.length.toLocaleString('en')} draws of each: ${SCHEMES.find(([k]) => k === set.scheme)[1]}, seed ${set.seed}${pairs.length ? `, with the rank correlations ${pairs.join(', ')}` : ''}. In brackets, what the distribution itself has.`,
+      labels: ['Mean', 'Standard deviation', ...SAMPLE_PERCENTILES.map((p) => (p === 50 ? 'Median' : `P${p}`)), 'Least and largest', 'K–S D (p)'],
+      columns: cols.map(({ it, r: { summary: s } }) => {
+        const st = it.D.stats();
+        return { name: it.name, slot: it.slot, cells: [both(s.mean, st.mean), both(s.sd, st.sd), ...SAMPLE_PERCENTILES.map((p, i) => both(s.q[i], it.D.quantile(p / 100))), `${fmt(s.min, digits)} and ${fmt(s.max, digits)}`, `${fmt(s.ks, 3)} (${fmt(s.ksP, 2)})`] };
+      }),
+    };
   }
 
   restore();
@@ -408,6 +406,7 @@ export function setupSample(app) {
 
   return {
     update,
+    report,
     /** The rank correlations asked for, as numbers. */
     pairs: corr.pairs,
     render,
@@ -417,9 +416,3 @@ export function setupSample(app) {
     syncShow() { $('dsSampleShow').checked = !!app.state.chart.showSamples; },
   };
 }
-
-/* The JSZip the site's other pages pin (rb.html, facsimile.html), for the Excel writer. */
-const JSZIP = {
-  src: 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js',
-  integrity: 'sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG',
-};

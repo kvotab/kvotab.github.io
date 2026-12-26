@@ -3,7 +3,8 @@
 
    The state (state.js) is a list of distributions as the user typed them
    (strings, so that a half-typed number stays as typed), the selected one,
-   and the settings of each tab; it is kept in this browser's storage.
+   and the settings of each tab; it is kept in this browser's storage
+   (store.js), and is the same in every window the page is open in.
    Everything shown is worked out from it: each distribution's spec
    (dist.js), from the spec the evaluated distribution, from those the list,
    the editor, the charts and the tables. After every change the state is
@@ -18,30 +19,33 @@
 
    A Monte Carlo distribution's draws are made in the page's worker and kept
    with a signature of everything they depend on, so they are redrawn only
-   when one of their distributions changes. The fits run in the same worker;
-   the samples that say how sure a fit is have one to themselves, as they can
-   take minutes.
+   when one of their distributions changes. The fits run in the same worker
+   (crew.js).
 
    On a phone the column on the left is a tab of its own, the first.
    ========================================================================== */
 
 import { FAMILIES, familyById, GROUPS, parameterisationsOf, KNOWN, fixedKeys } from './families.js';
-import { MAX_DISTS, KINDS, letterOf, valuesFor, blankDist, initialState, exampleDists, readState } from './state.js';
-import { makeHistory } from './history.js';
+import { MAX_DISTS, NOTE_MAX, PCTS_MAX, KINDS, letterOf, valuesFor, blankDist, initialState, exampleDists } from './state.js';
+import { makeStore, KEY } from './store.js';
+import { makeHistory, SETTINGS } from './history.js';
 import { makeDistribution } from './dist.js';
 import { DOMAINS, PROPERTIES, propertyById } from './kit.js';
 import { solveKnown, matchFamily, KNOWN_TIME_MS } from './solve.js';
 import { EMPIRICAL_METHODS, BIN_RULES, BANDWIDTH_RULES } from './empirical.js';
 import { parseExpression } from './expr.js';
-import { MC_MAX } from './mc.js';
+import { wrongDraws, wrongSeed } from './mc.js';
 import { SCHEMES, SCHEME_SHORT, LETTERS } from './sampling.js';
 import { pairsTouching, groupsOf } from './correlate.js';
 import { probBetween } from './calcmath.js';
-import { runJobHere } from './jobs.js';
+import { countLimits, limitWords, stepsOf } from './limits.js';
+import { runJob, stopJobs } from './crew.js';
 import { specKey } from './signature.js';
 import { setupSample } from './samplepanel.js';
-import { fmt, fmtField, fmtStat, parseNum, parseNumberList, parsePairs, looksDecimalComma, csvText, download } from './format.js';
-import { figure, plot, theme, slotStyle, colourKey, curveRows, describeParams, fillBins, syncBinsField } from './chart.js';
+import { fmt, fmtField, fmtStat, parseCount, parseNum, parseNumberList, parsePairs, parsePercentiles, looksDecimalComma, csvText, download, fileNamed } from './format.js';
+import { FUNCTIONS, figure, theme, slotStyle, colourKey, keyed, curveRows, fillBins, syncBinsField } from './chart.js';
+import { kindLabel, mixLetters, fitWords, describeParams, closeTo } from './words.js';
+import { plot, unplot, resizePlots, onPlotly } from './plotter.js';
 import { sketch } from './sketch.js';
 import { renderStatsTable, statsCsvRows } from './statstable.js';
 import { setupFit } from './fitpanel.js';
@@ -51,14 +55,18 @@ import { setupFile } from './filemenu.js';
 import { setupCode } from './codepanel.js';
 import { setupPicker } from './picker.js';
 import { setupPictures } from './pictures.js';
+import { setupReport } from './report.js';
+import { setupPaper, onPaper } from './paper.js';
+import { setupExamples } from './examples.js';
+import { saveWorkbook, cells } from './excel.js';
+import { setupDrops } from './drops.js';
 import { setupMenus } from './menus.js';
 import { setupKeys } from './keys.js';
-import { el, copyText } from './dom.js';
+import { el, rowHead, scrolls, signed, copyText } from './dom.js';
 import { infoTopics } from './info.js';
 
 /* ---- constants ------------------------------------------------------------------- */
 
-const STORAGE_KEY = 'kvot-distributions';
 const SHOW_DATA_MAX = 5000;
 
 const $ = (id) => document.getElementById(id);
@@ -71,39 +79,16 @@ state.dists = exampleDists();
 /** A new distribution in the first free slot, or null when every slot is taken. */
 const newDist = (kind, family) => blankDist(state.dists, kind, family);
 
-function load() {
-  let next = null;
-  try { next = readState(JSON.parse(localStorage.getItem(STORAGE_KEY))); } catch (e) { next = null; }
-  if (!next) return false;
-  state = next;
-  return true;
-}
-
-let saveTimer = null;
-let storageWarned = false;
-function saveSoon() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(save, 500);
-}
-function save() {
-  const text = JSON.stringify(state);
-  try {
-    localStorage.setItem(STORAGE_KEY, text);
-  } catch (e) {
-    /* too much for the browser's storage: keep everything but the largest data */
-    try {
-      const slim = JSON.parse(text);
-      for (const d of slim.dists) if (d.data && d.data.length > 20000) { d.data = null; d.dataLabel = ''; }
-      if (slim.fit && slim.fit.text && slim.fit.text.length > 200000) slim.fit.text = '';
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(slim));
-      if (!storageWarned) status('The largest data sets are too big for this browser’s storage and will not be there on your next visit.', 'error');
-      storageWarned = true;
-    } catch (e2) {
-      if (!storageWarned) status('This browser does not let the page keep its distributions between visits.', 'error');
-      storageWarned = true;
-    }
-  }
-}
+/* What is kept in this browser, and what another window of the page has kept since. */
+const store = makeStore({
+  box: () => window.localStorage,
+  state: () => state,
+  adopt: takeUp,
+  say: (what) => status(what === 'large'
+    ? 'The largest data sets are too big for this browser’s storage and will not be there on your next visit. Save the set as a file to keep them.'
+    : 'This browser does not let the page keep its distributions between visits. Save the set as a file to keep it.', 'error'),
+});
+const saveSoon = store.soon;
 
 /* ---- names ----------------------------------------------------------------------------- */
 
@@ -111,28 +96,12 @@ const activeDist = () => state.dists.find((d) => d.id === state.active) || null;
 const distById = (id) => state.dists.find((d) => d.id === id) || null;
 const distByLetter = (letter) => state.dists.find((d) => letterOf(d) === letter) || null;
 const isLetter = (name) => name.length === 1 && LETTERS.includes(name);
-/* Two numbers the same to nine figures: what was typed is kept while it still gives what is there. */
-const closeTo = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b), 1e-300);
-
-function kindLabel(d) {
-  if (d.kind === 'empirical') return `Empirical (${(EMPIRICAL_METHODS.find((m) => m[0] === d.emp.method) || ['', 'interpolated'])[1].split(' (')[0].toLowerCase()})`;
-  if (d.kind === 'table') return d.table.mode === 'pmf' ? 'Probability table' : 'Cumulative table';
-  if (d.kind === 'mix') { const l = mixLetters(d); return l.length ? `Mixture of ${l.length > 1 ? `${l.slice(0, -1).join(', ')} and ` : ''}${l[l.length - 1]}` : 'Mixture'; }
-  if (d.kind === 'mc') return d.mc.expr ? `Monte Carlo: ${d.mc.expr}` : 'Monte Carlo';
-  const fam = familyById(d.family);
-  return fam ? fam.label : 'Distribution';
-}
 
 /** The name shown: what the user typed, or the family. */
 function distName(d) { return (d.name || '').trim() || kindLabel(d); }
 const fullName = (d) => `${letterOf(d)}: ${distName(d)}`;
 
 /* ---- what a distribution is made of --------------------------------------------------------- */
-
-/* The letters a mixture has a weight for that is not zero. */
-function mixLetters(d) {
-  return Object.keys(d.mix.weights).filter((l) => String(d.mix.weights[l]).trim() !== '' && parseNum(d.mix.weights[l]) !== 0).sort();
-}
 
 /** The letters of the distributions another is made of: none, for most kinds. */
 function lettersOf(d) {
@@ -169,6 +138,9 @@ function shiftOf(d) {
   const v = typedShift(d);
   return Number.isFinite(v) ? v : 0;
 }
+
+/** The number typed for a parameter, by what it may be: a count is read as one. */
+const readParam = (domain, text) => (/int$/.test(domain) ? parseCount : parseNum)(text ?? '');
 
 /* A known-value row as numbers, or which of its fields is wrong. */
 function readKnownRow(r) {
@@ -272,7 +244,7 @@ function buildSpec(d, specs) {
     }
     if (d.emp.method === 'histogram') {
       if (d.emp.bins === 'count') {
-        const k = parseNum(d.emp.binCount);
+        const k = parseCount(d.emp.binCount);
         if (!(Number.isInteger(k) && k >= 1 && k <= 10000)) { fieldErrors['emp.binCount'] = 'a whole number from 1 to 10000'; return fail('Give a number of bins from 1 to 10,000.'); }
         spec.bins = k;
       } else spec.bins = d.emp.bins;
@@ -310,15 +282,15 @@ function buildSpec(d, specs) {
   }
 
   if (d.kind === 'mc') {
-    if (d._cycle) return fail('The expression uses this distribution itself, through another Monte Carlo distribution.');
+    if (d._cycle) { fieldErrors['mc.expr'] = 'uses itself'; return fail('The expression uses this distribution itself, through another Monte Carlo distribution.'); }
     const run = mcRuns.get(d.id);
     const want = mcSignature(d, specs);
-    if (want.error) return fail(want.error);
+    if (want.error) { if (want.field) fieldErrors[want.field] = want.error; return fail(want.error); }
     if (!run || run.sig !== want.sig) { requestMc(d, want); return { spec: null, error: '', fieldErrors, note: '', pending: true }; }
     if (run.status === 'running') return { spec: null, error: '', fieldErrors, note: '', pending: true };
     if (run.status === 'error') return fail(run.error);
     if (run.values.length < 2) return fail('Fewer than two draws gave a finite number.');
-    const note = run.dropped ? `${run.dropped.toLocaleString('en')} of the ${Number(d.mc.n).toLocaleString('en')} draws gave no finite number and are left out.` : '';
+    const note = run.dropped ? `${run.dropped.toLocaleString('en')} of the ${parseCount(d.mc.n).toLocaleString('en')} draws gave no finite number and are left out.` : '';
     return done({ family: 'empirical', method: d.mc.method, data: run.values, trunc }, note);
   }
 
@@ -332,7 +304,7 @@ function buildSpec(d, specs) {
     const store = d.values[KNOWN] || {};
     for (const key of fixedKeys(fam)) {
       const def = fam.params.find((p) => p.key === key);
-      const v = parseNum(store[key] ?? '');
+      const v = readParam(def.domain, store[key]);
       const why = !Number.isFinite(v) ? 'is missing' : (DOMAINS[def.domain] || DOMAINS.real).check(v);
       if (why) { fieldErrors[`values.${KNOWN}.${key}`] = why; return fail(`${def.label} ${why}.`); }
       fixed[key] = v;
@@ -365,7 +337,7 @@ function buildSpec(d, specs) {
   const values = {};
   const store = d.values[par.id] || {};
   for (const f of par.fields) {
-    const v = parseNum(store[f.key] ?? '');
+    const v = readParam(f.domain, store[f.key]);
     if (!Number.isFinite(v)) { fieldErrors[`values.${par.id}.${f.key}`] = 'missing'; return fail(`${f.label} is missing.`); }
     const why = (DOMAINS[f.domain] || DOMAINS.real).check(v);
     if (why) { fieldErrors[`values.${par.id}.${f.key}`] = why; return fail(`${f.label} ${why}.`); }
@@ -385,23 +357,24 @@ function describeRow(row, value) {
 
 const mcRuns = new Map();   // id -> { sig, status, values, dropped, inputs, error }
 
-/** What a Monte Carlo distribution's draws depend on, or why it cannot be drawn. */
+/** What a Monte Carlo distribution's draws depend on, or why it cannot be drawn, with the field to be put right. */
 function mcSignature(d, specs) {
   const expr = String(d.mc.expr || '').trim();
-  if (!expr) return { error: 'Type an expression of the distributions’ letters, such as A * B.' };
-  const n = parseNum(d.mc.n);
-  if (!(Number.isInteger(n) && n >= 2 && n <= MC_MAX)) return { error: `The number of draws must be a whole number from 2 to ${MC_MAX.toLocaleString('en')}.` };
-  const seed = parseNum(d.mc.seed);
-  if (!Number.isInteger(seed)) return { error: 'The seed must be a whole number.' };
+  const badExpr = (error) => ({ error, field: 'mc.expr' });
+  if (!expr) return badExpr('Type an expression of the distributions’ letters, such as A * B.');
+  const n = parseCount(d.mc.n);
+  const seed = parseCount(d.mc.seed);
+  const wrong = wrongDraws(n) || wrongSeed(seed);
+  if (wrong) return { error: wrong, field: wrongDraws(n) ? 'mc.n' : 'mc.seed' };
   let vars;
   try {
     vars = parseExpression(expr, (name) => !!distByLetter(name)).variables;
-  } catch (e) { return { error: e.message }; }
-  if (!vars.length) return { error: 'The expression names no distribution.' };
+  } catch (e) { return badExpr(e.message); }
+  if (!vars.length) return badExpr('The expression names no distribution.');
   const deps = {};
   for (const letter of vars) {
     const dep = distByLetter(letter);
-    if (dep.id === d.id) return { error: 'The expression uses this distribution itself.' };
+    if (dep.id === d.id) return badExpr('The expression uses this distribution itself.');
     const s = specs.get(dep.id);
     if (!s || !s.spec) return { error: s && s.pending ? 'Waiting for the distributions it uses.' : `${letter} has an error; it cannot be drawn.` };
     deps[letter] = s.spec;
@@ -412,73 +385,6 @@ function mcSignature(d, specs) {
   const sig = JSON.stringify([expr, n, seed, scheme, pairs]) + Object.keys(deps).sort().map((k) => `|${k}:${specKey(deps[k])}`).join('');
   return { sig, deps, expr, n, seed, scheme, pairs };
 }
-
-let workerBroken = false;
-let jobId = 0;
-
-/* A worker, made when the first job comes, and what it has been given. */
-function makeCrew() {
-  let worker = null;
-  const jobs = new Map();
-  function get() {
-    if (workerBroken) return null;
-    if (worker) return worker;
-    try {
-      worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
-      worker.onmessage = (ev) => {
-        const m = ev.data;
-        const job = jobs.get(m.id);
-        if (!job) return;
-        if (m.type === 'progress') { if (job.progress) job.progress(m.done, m.total, m.label); return; }
-        jobs.delete(m.id);
-        if (m.type === 'error') job.reject(new Error(m.message));
-        else job.resolve(m.result);
-      };
-      worker.onerror = () => {
-        workerBroken = true;
-        for (const [, job] of jobs) job.reject(new Error('worker failed'));
-        jobs.clear();
-        worker = null;
-      };
-    } catch (e) {
-      workerBroken = true;
-      worker = null;
-    }
-    return worker;
-  }
-  return {
-    /** A job in the worker, or in the page when there is no worker. */
-    run(type, payload, progress) {
-      const w = get();
-      if (!w) return Promise.resolve().then(() => runJobHere(type, payload, progress));
-      return new Promise((resolve, reject) => {
-        const id = ++jobId;
-        jobs.set(id, { resolve, reject, progress });
-        w.postMessage({ id, type, payload });
-      }).catch((e) => {
-        if (e.message === 'worker failed') return runJobHere(type, payload, progress);
-        throw e;
-      });
-    },
-    /** Stop everything it has been given. */
-    stop() {
-      if (worker) { worker.terminate(); worker = null; }
-      for (const [, job] of jobs) job.reject(new Error('stopped'));
-      jobs.clear();
-    },
-  };
-}
-
-/* One worker for the fits and the draws, one after the other, and one of its
-   own for the samples of "How sure a fit is", which can take minutes, and for
-   the comparisons, of which only the last is wanted: nothing else waits for
-   those or is stopped with them. */
-const crews = { most: makeCrew(), bootstrap: makeCrew(), compare: makeCrew() };
-const crewOf = (type) => crews[type] || crews.most;
-const runJob = (type, payload, progress) => crewOf(type).run(type, payload, progress);
-
-/** Stop every job in the worker (a fit the user stopped), or the one of a kind that has a worker to itself. */
-const stopJobs = (type) => crewOf(type).stop();
 
 function requestMc(d, want) {
   mcRuns.set(d.id, { sig: want.sig, status: 'running', values: null, dropped: 0, error: '' });
@@ -525,13 +431,25 @@ function evaluationOrder() {
   return [...order, ...round];
 }
 
+/* Each distribution as it was made last, by the text of its spec: one that is as it was is not made again, and has its
+   statistics and its curves with it (once.js). */
+const made = new Map();   // id -> { key, D }
+function distributionOf(id, spec) {
+  const key = specKey(spec);
+  const was = made.get(id);
+  if (was && was.key === key) return was.D;
+  const D = makeDistribution(spec);
+  made.set(id, { key, D });
+  return D;
+}
+
 function recompute() {
   const specs = new Map();
   for (const d of evaluationOrder()) {
     const r = buildSpec(d, specs);
     if (r.spec) {
       try {
-        r.D = makeDistribution(r.spec);
+        r.D = distributionOf(d.id, r.spec);
         if (r.D.note) r.note = r.note ? `${r.note} ${r.D.note}` : r.D.note;
         if (r.D.params) d._lastParams = r.D.params;
       } catch (e) {
@@ -543,8 +461,7 @@ function recompute() {
     specs.set(d.id, r);
     derived.set(d.id, r);
   }
-  for (const id of [...derived.keys()]) if (!distById(id)) derived.delete(id);
-  for (const id of [...mcRuns.keys()]) if (!distById(id)) mcRuns.delete(id);
+  for (const kept of [derived, mcRuns, made]) for (const id of [...kept.keys()]) if (!distById(id)) kept.delete(id);
 }
 
 /* Data sorted once per data set: an edit makes a new array, and nothing sorts or writes these in place. */
@@ -555,20 +472,32 @@ function sortedOf(data) {
   return s;
 }
 
+/* The cumulative curve of data with limits among them (limits.js), worked out once for each of the two. */
+const stepsKept = new WeakMap();
+function stepsFor(data, limits) {
+  const kept = stepsKept.get(data);
+  if (kept && kept.limits === limits) return kept.steps;
+  const steps = stepsOf(sortedOf(data), limits);
+  stepsKept.set(data, { limits, steps });
+  return steps;
+}
+
 /** Every distribution as the charts and tables take it. */
 export function items() {
   return state.dists.map((d) => {
     const r = derived.get(d.id) || {};
     const data = d.data && (d.kind === 'empirical' || (d.kind === 'family' && d.data.length)) ? sortedOf(d.data) : null;
+    const limits = data && d.kind === 'family' ? d.limits : null;
+    const steps = limits ? stepsFor(d.data, limits) : null;
     const sample = samplePanel ? samplePanel.sortedSample(d.id, letterOf(d)) : null;
-    return { key: d.id, dist: d, name: fullName(d), kind: kindLabel(d), letter: letterOf(d), slot: d.slot, D: r.D || null, error: r.error || '', pending: !!r.pending, visible: d.visible, data, sample };
+    return { key: d.id, dist: d, name: fullName(d), kind: kindLabel(d), letter: letterOf(d), slot: d.slot, D: r.D || null, error: r.error || '', pending: !!r.pending, visible: d.visible, data, limits, steps, sample };
   });
 }
 
 /* ---- the status line ---------------------------------------------------------------------------- */
 
 let statusTimer = null;
-/** A line at the foot of the column; `then` is a button after it, { label, action }. */
+/** A few words over the foot of the page, for a while; `then` is a button after them, { label, action }. */
 function status(text, tone = '', then = null) {
   const line = $('dsStatus');
   if (!line) return;
@@ -577,7 +506,7 @@ function status(text, tone = '', then = null) {
   line.classList.toggle('error', tone === 'error');
   clearTimeout(statusTimer);
   const shown = line.textContent;
-  if (text) statusTimer = setTimeout(() => { if (line.textContent === shown) line.textContent = ''; }, then ? 15000 : 9000);
+  if (text) statusTimer = setTimeout(() => { if (line.textContent === shown) line.textContent = ''; }, tone === 'error' ? 20000 : then ? 15000 : 9000);
 }
 
 /* ---- the list ------------------------------------------------------------------------------------ */
@@ -630,12 +559,25 @@ function renderList() {
     list.append(li);
   }
   $('dsCount').textContent = `${state.dists.length} of ${MAX_DISTS}`;
+  showTitle();
   $('dsAdd').disabled = state.dists.length >= MAX_DISTS;
   $('dsDuplicate').disabled = state.dists.length >= MAX_DISTS || !activeDist();
   for (const [id, can, label, word] of [['dsUndo', steps.canUndo(), steps.undoLabel(), 'Undo'], ['dsRedo', steps.canRedo(), steps.redoLabel(), 'Redo']]) {
     $(id).disabled = !can;
     $(id).setAttribute('aria-label', can ? `${word}: ${label}` : word);
   }
+}
+
+/* The set's title, where it has one: over the list, and on the window; its notes under it, as far as there is room and
+   while they do not stand over the tabs, as those of an example do. */
+const PAGE_TITLE = document.title;
+function showTitle() {
+  const title = state.about.title.trim();
+  const text = state.about.text.trim();
+  $('dsSetTitle').textContent = title || 'Distributions';
+  document.title = title ? `${title} — Probability Distributions` : PAGE_TITLE;
+  $('dsSetNotes').hidden = !text || (!!fileMenu && fileMenu.guiding());
+  $('dsSetNotes').firstElementChild.textContent = text;
 }
 
 function describeItem(d, r) {
@@ -696,7 +638,8 @@ function renderEditor() {
     box.append(el('p', { class: 'ds-hint', text: 'No distribution. Add one with + Add.' }));
     return;
   }
-  box.append(row('Name', 'set:name', el('input', { type: 'text', id: 'dsName', 'data-path': 'name', 'data-on-input': 'ds:edit', value: d.name, placeholder: kindLabel(d), maxlength: '60', autocomplete: 'off' }), 'dsName'));
+  /* no field has the word name by it: an iPhone would offer to fill in a person */
+  box.append(row('Label', 'set:label', el('input', { type: 'text', id: 'dsCalled', 'data-path': 'name', 'data-on-input': 'ds:edit', value: d.name, placeholder: kindLabel(d), maxlength: '60', autocomplete: 'off' }), 'dsCalled'));
   box.append(row('Family', 'set:family', el('div', { class: 'ds-withbtn' }, kindSelect(d), el('button', { type: 'button', class: 'ds-btn small secondary', 'data-on-click': 'ds:pick', 'aria-label': 'Browse the families by their shapes', text: 'Browse…' })), 'dsFamily'));
   if (d.kind === 'family') renderFamilyEditor(box, d);
   else if (d.kind === 'empirical') renderEmpiricalEditor(box, d);
@@ -709,7 +652,7 @@ function renderEditor() {
   /* shift */
   const sh = el('details', { class: 'ds-sub', id: 'dsShiftBox' });
   if (String(d.shift ?? '').trim() !== '') sh.open = true;
-  sh.append(el('summary', { class: 'ds-sub-title', style: 'cursor: pointer' }, 'Shift'));
+  sh.append(el('summary', { class: 'ds-sub-title' }, 'Shift'));
   if (d.kind === 'family' && d.fitInfo) box.append(el('p', { class: 'ds-hint', id: 'dsFitInfo' }));
   const wholeOnly = d.kind === 'family' && (familyById(d.family) || {}).kind === 'discrete';
   sh.append(el('div', { class: 'ds-fields' },
@@ -721,7 +664,7 @@ function renderEditor() {
   /* truncation */
   const tr = el('details', { class: 'ds-sub', id: 'dsTruncBox' });
   if (String(d.trunc.lo).trim() !== '' || String(d.trunc.hi).trim() !== '') tr.open = true;
-  const sum = el('summary', { class: 'ds-sub-title', style: 'cursor: pointer' }, 'Truncation');
+  const sum = el('summary', { class: 'ds-sub-title' }, 'Truncation');
   tr.append(sum);
   const byP = d.trunc.by === 'percentile';
   const radio = (value, text) => el('label', {}, el('input', { type: 'radio', name: 'dsTruncBy', value, checked: (d.trunc.by || 'value') === value, 'data-on-change': 'ds:truncBy' }), el('span', { text }));
@@ -735,10 +678,16 @@ function renderEditor() {
   line.append(KvotInfo.slot('set:trunc'));
   tr.append(tf, line);
   box.append(tr);
+  /* a note */
+  const nt = el('details', { class: 'ds-sub', id: 'dsNoteBox', open: d.note.trim() !== '' }, el('summary', { class: 'ds-sub-title' }, 'Note'));
+  const ta = el('textarea', { class: 'ds-input', id: 'dsNote', 'data-path': 'note', 'data-on-input': 'ds:edit', rows: '3', maxlength: String(NOTE_MAX), 'aria-label': 'Note on the distribution', placeholder: 'Where it comes from, what it is for…' });
+  ta.value = d.note;
+  nt.append(ta, el('div', { class: 'kvot-info-line' }, el('span', { class: 'ds-hint', text: 'Kept with the distribution, and printed in the report.' }), KvotInfo.slot('set:note')));
+  box.append(nt);
   if (d.kind === 'family' && d.data && d.data.length) {
     const att = el('div', { class: 'ds-sub' },
       el('div', { class: 'kvot-info-line' }, el('span', { class: 'ds-sub-title', text: 'Data' }), KvotInfo.slot('set:famData')),
-      el('p', { class: 'ds-hint', text: `${d.dataLabel || 'Data'}: ${d.data.length.toLocaleString('en')} values, drawn behind the curves when Data is ticked in the chart.` }),
+      el('p', { class: 'ds-hint', text: `${d.dataLabel || 'Data'}: ${d.data.length.toLocaleString('en')} values${d.limits ? ` and ${countLimits(d.limits).toLocaleString('en')} limits (${limitWords(d.limits, fmt)})` : ''}, drawn behind the curves when Data is ticked in the chart.` }),
       el('div', { class: 'ds-inline' }, fitButton(), el('button', { type: 'button', class: 'ds-btn small secondary', 'data-on-click': 'ds:detachData', text: 'Remove the data' })));
     box.append(att);
   }
@@ -840,6 +789,7 @@ const typedData = new WeakMap();
 function readTyped(d, text) {
   const { values, skipped } = parseNumberList(text, d.emp.comma);
   d.data = values;
+  d.limits = null;
   d.dataLabel = '';
   typedData.set(values, { text, skipped });
 }
@@ -851,6 +801,7 @@ function readWords(d) {
   if (!n && !(typed && typed.text.trim())) return '';
   const out = [`${n.toLocaleString('en')} value${n === 1 ? '' : 's'}`];
   if (typed && typed.skipped) out.push(`, ${typed.skipped.toLocaleString('en')} that ${typed.skipped === 1 ? 'is no number' : 'are no numbers'} left out`);
+  if (d.limits) out.push(`; the ${countLimits(d.limits).toLocaleString('en')} limits that came with them are left out`);
   if (typed && !d.emp.comma && looksDecimalComma(typed.text)) out.push('. The commas look like decimal marks: tick the box');
   return `${out.join('')}.`;
 }
@@ -915,16 +866,6 @@ function renderInputs(box, d, D) {
   KvotInfo.mount(box);
 }
 
-/* Where a fitted distribution came from, and whether it is still the fit. */
-function fitWords(d, D) {
-  const f = d.fitInfo;
-  const how = f.method === 'points' ? `Fitted to ${f.n} percentiles${f.rms === null ? '' : f.rms < 1e-6 ? ', going through them all' : `, ${fmt(100 * f.rms, 2)} percentage points off them`}` : `Fitted by ${f.method === 'mle' ? 'maximum likelihood' : 'the method of moments'}${f.n ? ` to ${f.n.toLocaleString('en')} values` : ''}${f.logL !== null ? `, log-likelihood ${fmt(f.logL, 5)}` : ''}`;
-  if (!f.params || !D || !D.params) return `${how}.`;
-  const fam = familyById(d.family);
-  if (fam.params.every((p) => f.params[p.key] === undefined || closeTo(D.params[p.key], f.params[p.key]))) return `${how}.`;
-  return `${how}; its parameters have been changed since. The fit gave ${describeParams({ family: fam, params: { ...D.params, ...f.params } }, 5)}.`;
-}
-
 /* What changes while typing: messages, red fields, facts. The editor itself is not rebuilt. */
 function updateEditorState() {
   const d = activeDist();
@@ -965,7 +906,7 @@ function updateEditorState() {
   if (tn) tn.textContent = truncNote(d, r.D);
   $('dsEditorTitle').textContent = fullName(d);
   /* left empty, the name is what the distribution is made of, as it is now */
-  $('dsName').placeholder = kindLabel(d);
+  $('dsCalled').placeholder = kindLabel(d);
 }
 
 /* The line under the bounds: what they hold, and where percentiles cut. */
@@ -1012,6 +953,7 @@ function setFamily(d, value) {
       /* a start: a sample of the distribution as it was */
       const n = 200;
       d.data = Array.from({ length: n }, (_, i) => +prev.quantile((i + 0.5) / n).toPrecision(8));
+      d.limits = null;
       d.dataLabel = 'percentiles of the previous distribution';
     }
     if (kind === 'mix' && !mixLetters(d).length) {
@@ -1073,7 +1015,7 @@ function setParam(d, id) {
 function sameParams(fam, par, values, params) {
   const v = {};
   for (const f of par.fields) {
-    const x = parseNum(values[f.key]);
+    const x = readParam(f.domain, values[f.key]);
     if (!Number.isFinite(x)) return false;
     v[f.key] = x;
   }
@@ -1112,7 +1054,7 @@ function knownRowsGive(fam, rows, store, params, shift = 0) {
   const read = rows.map(readKnownRow);
   if (read.some((x) => !x.row)) return false;
   const fixed = {};
-  for (const key of fixedKeys(fam)) fixed[key] = parseNum(store[key]);
+  for (const key of fixedKeys(fam)) fixed[key] = readParam(fam.params.find((p) => p.key === key).domain, store[key]);
   let got;
   try { got = solveKnownCached(fam, read.map((x) => x.row), fixed, params, shift); } catch (e) { return false; }
   return fam.free.keys.every((key) => closeTo(got[key], params[key]));
@@ -1140,6 +1082,7 @@ function refresh({ editor = false } = {}) {
   if (editor) renderEditor(); else updateEditorState();
   renderPane();
   if (codePanel) codePanel.render();
+  if (app.report) app.report.changed();
   saveSoon();
   if (typeof KvotInfo !== 'undefined') KvotInfo.refresh();
 }
@@ -1182,12 +1125,29 @@ function replaceState(next, label) {
   refresh({ editor: true });
 }
 
+/**
+ * What another window of the page has kept since: this one shows it too, with
+ * its own tab and selection as they were, as a step that can be taken back.
+ */
+function takeUp(next) {
+  clearTimeout(refreshTimer);
+  steps.see(state);
+  const was = state;
+  const settings = SETTINGS.some((k) => JSON.stringify(was[k]) !== JSON.stringify(next[k]));
+  state = { ...next, tab: was.tab, sideWidth: was.sideWidth, active: next.dists.some((d) => d.id === was.active) ? was.active : next.active };
+  steps.see(state, { label: 'the changes of another window', was, key: 'window' });
+  if (settings) settingsChanged();
+  refresh({ editor: true });
+  status('Changed in another window of this page.', '', { label: 'Undo', action: 'ds:undo' });
+}
+
 /* ---- the panes ---------------------------------------------------------------------------------------- */
 
 let fitPanel = null;
 let calcPanel = null;
 let samplePanel = null;
 let codePanel = null;
+let fileMenu = null;
 let help = null;
 
 /* On a phone the column on the left is a tab beside the others. */
@@ -1229,10 +1189,11 @@ function renderPane() {
   if (samplePanel) samplePanel.update();
 }
 
-function chartSettings() {
+/* What a chart is drawn by; the lower one has a logarithmic y-axis of its own. */
+function chartSettings(below = false) {
   const c = state.chart;
   return {
-    logx: !!c.logx, logy: !!c.logy, showData: !!c.showData, showSamples: !!c.showSamples, bins: c.bins,
+    logx: !!c.logx, logy: !!(below ? c.logyBelow : c.logy), showData: !!c.showData, showSamples: !!c.showSamples, bins: c.bins,
     pmin: Number.isFinite(parseNum(c.pmin)) ? parseNum(c.pmin) : 0.1,
     pmax: Number.isFinite(parseNum(c.pmax)) ? parseNum(c.pmax) : 99.9,
     xmin: String(c.xmin).trim() === '' ? NaN : parseNum(c.xmin),
@@ -1241,8 +1202,7 @@ function chartSettings() {
 }
 
 function statsSettings() {
-  const pcts = parseNumberList(state.stats.percentiles).values.filter((p) => p > 0 && p < 100);
-  return { digits: Number(state.stats.digits) || 5, percentiles: pcts };
+  return { digits: Number(state.stats.digits) || 5, percentiles: parsePercentiles(state.stats.percentiles).values };
 }
 
 /* What is shaded, from a to b, an empty end being none; null for nothing. */
@@ -1254,14 +1214,12 @@ function shading() {
   return c.shade && state.active && b > a && (Number.isFinite(a) || Number.isFinite(b)) ? { key: state.active, a, b } : null;
 }
 
-const percentilesOf = (text, most) => parseNumberList(text).values.filter((p) => p > 0 && p < 100).slice(0, most);
-
 /* What the charts have besides their curves. */
 function chartExtras() {
   const c = state.chart;
   return {
     shade: shading(), named: state.active, xname: c.xname,
-    marks: { mean: c.markMean, median: c.markMedian, mode: c.markMode, pcts: c.markPct ? percentilesOf(c.markP, 12) : [] },
+    marks: { mean: c.markMean, median: c.markMedian, mode: c.markMode, pcts: c.markPct ? parsePercentiles(c.markP, PCTS_MAX).values : [] },
   };
 }
 
@@ -1270,7 +1228,7 @@ function figures(th) {
   const its = items();
   if (!its.some((it) => it.visible && it.D)) return [];
   return [['dsPlotTop', state.chart.top], ['dsPlotBottom', state.chart.bottom]].filter(([, fn]) => fn !== 'none')
-    .map(([id, fn]) => ({ id, fn, fig: figure(its, fn, chartSettings(), th, chartExtras()) }));
+    .map(([id, fn]) => ({ id, fn, fig: figure(its, fn, chartSettings(id === 'dsPlotBottom'), th, chartExtras()) }));
 }
 
 /* The distributions above their editor on a phone, the selected one on top. */
@@ -1289,64 +1247,74 @@ function drawCharts() {
   const extras = chartExtras();
   const visible = its.filter((it) => it.visible && it.D);
   $('dsChartEmpty').hidden = visible.length > 0;
+  $('dsChartEmpty').textContent = its.length ? 'Nothing to draw: every distribution is hidden or has an error.' : 'Nothing to draw: there is no distribution. Add one with + Add, or from the Fit to data tab.';
+  /* what stands under the charts first: they share the room it leaves */
+  renderStrip(visible);
+  $('dsXall').hidden = !(Number.isFinite(s.xmin) || Number.isFinite(s.xmax));
   const plots = [['dsPlotTop', state.chart.top], ['dsPlotBottom', state.chart.bottom]];
-  for (const [id, fn] of plots) {
+  const drawn = ([, fn]) => fn !== 'none' && visible.length > 0;
+  for (const p of plots) { $(p[0]).hidden = !drawn(p); if (!drawn(p)) unplot($(p[0])); }
+  for (const [id, fn] of plots.filter(drawn)) {
     const div = $(id);
-    if (fn === 'none' || !visible.length) {
-      div.hidden = true;
-      if (div.data) Plotly.purge(div);
-      continue;
-    }
-    div.hidden = false;
-    const fig = figure(its, fn, s, th, { ...extras, size: [div.clientWidth, div.clientHeight] });
-    plot(div, fig);
-    if (div.on && !div._dsLegend) {
-      div._dsLegend = true;
-      div.on('plotly_legendclick', (ev) => {
-        const trace = ev.data[ev.curveNumber];
-        const d = trace && distById(trace.legendgroup);
-        if (d) { d.visible = !d.visible; refresh(); }
-        return false;
-      });
-      div.on('plotly_legenddoubleclick', () => false);
-    }
+    const fig = figure(its, fn, chartSettings(id === 'dsPlotBottom'), th, { ...extras, size: [div.clientWidth, div.clientHeight] });
+    plot(div, fig, {
+      label: `${FUNCTIONS[fn].label} of ${visible.map((it) => it.name).join('; ')}`,
+      onLegend: (id2) => { const d = distById(id2); if (d) { d.visible = !d.visible; refresh(); } },
+      /* a quantile function has probabilities along its axis, all of those shown */
+      onRange: fn === 'quantile' ? null : showRange,
+      /* the words of the marks are placed by the size of the chart */
+      onSize: () => { if (state.tab === 'chart' && !onSide() && marksOn()) drawCharts(); },
+    });
   }
   const notes = [];
   if (s.logx && visible.some((it) => it.D.support[0] < 0)) notes.push('A logarithmic x-axis shows only the positive part of a distribution that reaches below zero.');
+  const limited = visible.filter((it) => it.limits && s.showData);
+  if (limited.length) notes.push(`${limited.map((it) => `Of the data of ${it.letter}, ${countLimits(it.limits).toLocaleString('en')} are only limits (${limitWords(it.limits, fmt)})`).join('. ')}. The bars have the values that are known, as shares of them all; the steps have the limits in them too.`);
   if (visible.some((it) => it.D.kind === 'discrete') && visible.some((it) => it.D.kind === 'continuous') && (state.chart.top === 'pdf' || state.chart.bottom === 'pdf')) notes.push('Stems are probabilities, curves densities: comparable where the values are one apart.');
   $('dsChartNote').textContent = notes.join(' ');
-  renderStrip(visible);
+}
+
+/* A range of x marked by a drag in a chart, or null for all of it: the boxes take it, in as many figures as it needs. */
+function showRange(range) {
+  let ends = ['', ''];
+  if (range) {
+    const [a, b] = range;
+    const figures = 4 + Math.max(0, Math.ceil(Math.log10(Math.max(Math.abs(a), Math.abs(b)) / (b - a))));
+    ends = [a, b].map((v) => String(+v.toPrecision(Math.min(15, figures))));
+  }
+  $('dsXmin').value = ends[0];
+  $('dsXmax').value = ends[1];
+  readChartBoxes();
 }
 
 /* The main numbers of every distribution the chart shows, under it, and of
    each one's draws where the chart shows them too; the selected one in bold. */
 function renderStrip(its) {
-  const strip = $('dsStrip');
-  strip.replaceChildren();
+  const table = $('dsBelowTable');
+  table.replaceChildren();
+  $('dsStrip').hidden = !its.length;
   if (!its.length) return;
   const digits = statsSettings().digits;
   const th = theme();
   const shade = shading();
   const between = shade && (shade.a === -Infinity ? `P(X ≤ ${fmt(shade.b, 4)})` : shade.b === Infinity ? `P(X ≥ ${fmt(shade.a, 4)})` : `P(${fmt(shade.a, 4)} ≤ X ≤ ${fmt(shade.b, 4)})`);
-  const table = el('table', { class: 'ds-table ds-below', id: 'dsBelowTable' });
   const head = table.createTHead().insertRow();
-  for (const label of ['', 'Mean', 'SD', 'Median', 'Mode', '5th percentile', '95th percentile', ...(shade ? [between] : [])]) head.append(el('th', { text: label }));
+  for (const label of ['Distribution', 'Mean', 'SD', 'Median', 'Mode', '5th percentile', '95th percentile', ...(shade ? [between] : [])]) head.append(el('th', { text: label }));
   const body = table.createTBody();
   for (const it of its) {
     const st = it.D.stats();
     const tr = body.insertRow();
     if (it.key === state.active) tr.classList.add('active');
-    tr.insertCell().append(colourKey(it.slot, th), document.createTextNode(it.name));
+    tr.append(rowHead(keyed(it.slot, th, it.name)));
     for (const v of [fmtStat(st.mean, digits), fmtStat(st.sd, digits), fmt(st.median, digits), st.modeText || fmt(st.mode, digits), fmt(it.D.quantile(0.05), digits), fmt(it.D.isf(0.05), digits), ...(shade ? [fmt(probBetween(it.D, shade.a, shade.b), digits)] : [])]) tr.insertCell().textContent = v;
     const sm = samplePanel ? samplePanel.summaryFor(it.key, it.letter) : null;
     if (sm) {
       const dr = body.insertRow();
       dr.className = 'ds-below-draws';
-      dr.insertCell().append(colourKey(it.slot, th, true), document.createTextNode(`its ${sm.n.toLocaleString('en')} draws (${SCHEME_SHORT[state.sample.scheme] || state.sample.scheme})`));
+      dr.append(rowHead(keyed(it.slot, th, `its ${sm.n.toLocaleString('en')} draws (${SCHEME_SHORT[state.sample.scheme] || state.sample.scheme})`, true)));
       for (const v of [fmt(sm.mean, digits), fmt(sm.sd, digits), fmt(sm.q[2], digits), '—', fmt(sm.q[1], digits), fmt(sm.q[3], digits), ...(shade ? ['—'] : [])]) dr.insertCell().textContent = v;
     }
   }
-  strip.append(el('div', { class: 'ds-table-wrap' }, table));
 }
 
 /* ---- actions ----------------------------------------------------------------------------------------------- */
@@ -1380,8 +1348,7 @@ function setFull(on) {
   document.documentElement.classList.toggle('ds-full', !!on);
   try { localStorage.setItem(FULL_KEY, on ? '1' : '0'); } catch (e) { /* storage unavailable: for this visit only */ }
   fullState();
-  // The charts follow the window and not their box.
-  resizeCharts();
+  resizePlots();
 }
 
 function fullState() {
@@ -1390,14 +1357,7 @@ function fullState() {
   if (!b) return;
   b.setAttribute('aria-pressed', String(on));
   b.setAttribute('aria-label', on ? 'Leave the full window' : 'Full window');
-  b.title = on ? 'Show the site\'s header and footer again' : 'Full window: the page without the site\'s header and footer';
-}
-
-function resizeCharts() {
-  for (const id of ['dsPlotTop', 'dsPlotBottom', 'dsFitPlot', 'dsPointsPlot']) {
-    const div = $(id);
-    if (div && div.data && !div.hidden && div.offsetParent) Plotly.Plots.resize(div);
-  }
+  b.title = on ? 'Show the site’s header and footer again' : 'Full window: the page without the site’s header and footer';
 }
 
 /* The middle half of the selected distribution, as something to shade. */
@@ -1411,14 +1371,31 @@ function middleHalf() {
   $('dsSb').value = c.sb;
 }
 
-/* The Marks button says when something is marked; ends the wrong way round are red. */
-function marksState() {
+function marksOn() {
   const c = state.chart;
-  $('dsMarksBtn').classList.toggle('on', c.markMean || c.markMedian || c.markMode || c.markPct || c.shade);
-  const end = (t) => String(t).trim() === '' || Number.isFinite(parseNum(t));
-  const cross = Number.isFinite(parseNum(c.sa)) && Number.isFinite(parseNum(c.sb)) && !(parseNum(c.sb) > parseNum(c.sa));
-  $('dsSa').setAttribute('aria-invalid', String(!end(c.sa) || cross));
-  $('dsSb').setAttribute('aria-invalid', String(!end(c.sb) || cross));
+  return c.markMean || c.markMedian || c.markMode || c.markPct;
+}
+
+/* What the boxes of the chart and the statistics say of themselves: the Marks
+   button, that something is marked; a field, by its red, that it cannot be
+   read, or that two ends are the wrong way round. */
+function boxesState() {
+  const c = state.chart;
+  $('dsMarksBtn').classList.toggle('on', marksOn() || c.shade);
+  const red = (id, wrong) => $(id).setAttribute('aria-invalid', String(wrong));
+  const between = (text, lo, hi) => parseNum(text) > lo && parseNum(text) < hi;
+  const ends = (idA, a, idB, b) => {
+    const [u, v] = [a, b].map(parseNum);
+    const crossed = Number.isFinite(u) && Number.isFinite(v) && !(v > u);
+    red(idA, crossed || (String(a).trim() !== '' && !Number.isFinite(u)));
+    red(idB, crossed || (String(b).trim() !== '' && !Number.isFinite(v)));
+  };
+  ends('dsSa', c.sa, 'dsSb', c.sb);
+  ends('dsXmin', c.xmin, 'dsXmax', c.xmax);
+  red('dsPmin', !between(c.pmin, 0, 50));
+  red('dsPmax', !between(c.pmax, 50, 100));
+  red('dsMarkP', !parsePercentiles(c.markP, PCTS_MAX).all);
+  red('dsPercentiles', !parsePercentiles(state.stats.percentiles).all);
 }
 
 /* The chart's settings, read from their boxes. */
@@ -1428,6 +1405,8 @@ function readChartBoxes() {
   c.bottom = $('dsBottom').value;
   c.logx = $('dsLogX').checked;
   c.logy = $('dsLogY').checked;
+  c.logyBelow = $('dsLogYBelow').checked;
+  $('dsLogYBelow').parentElement.hidden = c.bottom === 'none';
   c.showData = $('dsShowData').checked;
   c.showSamples = $('dsShowSamples').checked;
   if (samplePanel) samplePanel.syncShow();
@@ -1437,7 +1416,7 @@ function readChartBoxes() {
   c.pmax = $('dsPmax').value;
   c.xmin = $('dsXmin').value;
   c.xmax = $('dsXmax').value;
-  c.xname = $('dsXname').value;
+  c.xname = $('dsXtitle').value;
   c.markMean = $('dsMarkMean').checked;
   c.markMedian = $('dsMarkMedian').checked;
   c.markMode = $('dsMarkMode').checked;
@@ -1448,18 +1427,23 @@ function readChartBoxes() {
   /* the first time, the middle half of the selected distribution */
   if ($('dsShade').checked && !c.shade && !c.sa.trim() && !c.sb.trim()) middleHalf();
   c.shade = $('dsShade').checked;
-  marksState();
-  const bad = (id, v, ok) => $(id).setAttribute('aria-invalid', ok(v) ? 'false' : 'true');
-  bad('dsPmin', parseNum(c.pmin), (v) => v > 0 && v < 50);
-  bad('dsPmax', parseNum(c.pmax), (v) => v > 50 && v < 100);
-  bad('dsXmin', c.xmin, (v) => String(v).trim() === '' || Number.isFinite(parseNum(v)));
-  bad('dsXmax', c.xmax, (v) => String(v).trim() === '' || Number.isFinite(parseNum(v)));
+  boxesState();
   if (state.tab === 'chart') drawCharts();
   /* samples just asked for are drawn: what the chart lacks comes after a pause */
   if (samplePanel) samplePanel.update();
   saveSoon();
   KvotInfo.refresh();
 }
+
+/* What the charts draw, as tables: one for each chart, { fn, rows }. */
+function curveTables() {
+  const its = items();
+  const s = chartSettings();
+  return [state.chart.top, state.chart.bottom].filter((fn) => fn !== 'none').map((fn) => ({ fn, rows: curveRows(its, fn, s) }));
+}
+
+/** The set's title and notes in their fields. */
+function showAbout() { for (const input of document.querySelectorAll('[data-about]')) input.value = state.about[input.dataset.about]; }
 
 registerActions({
   'ds:full': () => setFull(!document.documentElement.classList.contains('ds-full')),
@@ -1562,17 +1546,23 @@ registerActions({
     const d = activeDist();
     const values = d ? valuesOf(d) : [];
     if (!values.length) return;
-    app.fitPanel.setData(values, d.kind === 'mc' ? `${values.length.toLocaleString('en')} draws of ${fullName(d)}` : d.dataLabel || fullName(d));
+    app.fitPanel.setData(values, d.kind === 'mc' ? `${values.length.toLocaleString('en')} draws of ${fullName(d)}` : d.dataLabel || fullName(d), d.kind === 'family' ? d.limits : null);
     openTab('fit');
   },
-  'ds:detachData': () => { const d = activeDist(); if (d) { d.data = null; d.dataLabel = ''; d.fitInfo = null; refresh({ editor: true }); } },
+  'ds:detachData': () => { const d = activeDist(); if (d) { d.data = null; d.limits = null; d.dataLabel = ''; d.fitInfo = null; refresh({ editor: true }); } },
   'ds:chartSetting': readChartBoxes,
+  'ds:xAll': () => { showRange(null); $('dsXmin').focus({ preventScroll: true }); },
+  'ds:statusClose': () => status(''),
   'ds:curvesCsv': () => {
-    const its = items();
-    const s = chartSettings();
-    const top = curveRows(its, state.chart.top, s);
-    const below = state.chart.bottom === 'none' ? [] : curveRows(its, state.chart.bottom, s);
-    download('distribution-curves.csv', csvText(below.length ? [...top, [], ...below] : top));
+    const [top, below] = curveTables();
+    download(app.fileName('distribution-curves.csv', 'curves'), csvText(below ? [...top.rows, [], ...below.rows] : top.rows));
+  },
+  'ds:curvesExcel': () => {
+    const tables = curveTables();
+    /* two sheets cannot have one name: the same chart twice is told apart by a number */
+    const twice = tables.length > 1 && tables[0].fn === tables[1].fn;
+    const sheetName = (fn, i) => `${twice ? `${i + 1} ` : ''}${FUNCTIONS[fn].label.replace(/ \/.*/, '')}`;
+    saveWorkbook(app, app.fileName('distribution-curves.xlsx', 'curves'), tables.map(({ fn, rows: [head, ...rows] }, i) => ({ name: sheetName(fn, i), head, rows: cells(rows), widths: [34, 24, 24] })));
   },
   /* an end typed ticks the shading, and both emptied take it off */
   'ds:shadeEnd': () => {
@@ -1582,12 +1572,20 @@ registerActions({
   'ds:statsSetting': () => {
     state.stats.digits = Number($('dsDigits').value);
     state.stats.percentiles = $('dsPercentiles').value;
+    boxesState();
     renderStatsTable($('dsStatsTable'), items(), statsSettings());
     saveSoon();
   },
   'ds:statsCopy': () => copyText(statsCsvRows(items(), statsSettings()).map((r) => r.join('\t')).join('\n'))
     .then(() => status('The table is copied.'), () => status('The browser did not let the page copy; save it as CSV instead.', 'error')),
-  'ds:statsCsv': () => download('distribution-statistics.csv', csvText(statsCsvRows(items(), statsSettings()))),
+  'ds:statsCsv': () => download(app.fileName('distribution-statistics.csv', 'statistics'), csvText(statsCsvRows(items(), statsSettings()))),
+  'ds:statsExcel': () => {
+    const [head, ...rows] = statsCsvRows(items(), statsSettings());
+    saveWorkbook(app, app.fileName('distribution-statistics.xlsx', 'statistics'), [{ name: 'Statistics', head, rows: cells(rows), widths: [28, ...head.slice(1).map(() => 30)] }]);
+  },
+  /* the title of the set and what is said of it, typed in either of the windows that have them */
+  'ds:about': () => { showAbout(); $('dsAbout').showModal(); },
+  'ds:aboutEdit': (ev, input) => { state.about[input.dataset.about] = input.value; showTitle(); saveSoon(); },
 });
 
 /* ---- the column's width ---------------------------------------------------------------------------------- */
@@ -1595,8 +1593,9 @@ registerActions({
 function setupResize() {
   const handle = $('dsResize');
   const root = $('dsRoot');
-  const apply = (w) => { root.style.setProperty('--ds-side-width', `${w}px`); };
-  if (state.sideWidth) apply(state.sideWidth);
+  const apply = (w) => { root.style.setProperty('--ds-side-width', `${w}px`); told(w); };
+  const told = (w) => { for (const [k, v] of [['valuenow', w], ['valuemax', Math.max(300, window.innerWidth * 0.6)]]) handle.setAttribute(`aria-${k}`, String(Math.round(v))); };
+  if (state.sideWidth) apply(state.sideWidth); else told($('dsSide').getBoundingClientRect().width || 340);
   let start = null;
   handle.addEventListener('pointerdown', (ev) => {
     if (ev.button) return;
@@ -1638,6 +1637,8 @@ function applySettingsToControls() {
   $('dsBottom').value = c.bottom;
   $('dsLogX').checked = !!c.logx;
   $('dsLogY').checked = !!c.logy;
+  $('dsLogYBelow').checked = !!c.logyBelow;
+  $('dsLogYBelow').parentElement.hidden = c.bottom === 'none';
   $('dsShowData').checked = !!c.showData;
   $('dsShowSamples').checked = !!c.showSamples;
   fillBins($('dsBins'), $('dsBinsValue'), c.bins);
@@ -1645,7 +1646,7 @@ function applySettingsToControls() {
   $('dsPmax').value = c.pmax;
   $('dsXmin').value = c.xmin;
   $('dsXmax').value = c.xmax;
-  $('dsXname').value = c.xname;
+  $('dsXtitle').value = c.xname;
   $('dsMarkMean').checked = c.markMean;
   $('dsMarkMedian').checked = c.markMedian;
   $('dsMarkMode').checked = c.markMode;
@@ -1654,19 +1655,38 @@ function applySettingsToControls() {
   $('dsShade').checked = c.shade;
   $('dsSa').value = c.sa;
   $('dsSb').value = c.sb;
-  marksState();
   $('dsDigits').value = String(state.stats.digits);
   $('dsPercentiles').value = state.stats.percentiles;
+  boxesState();
 }
 
-/** What the other panels need of the page. */
+/** What the other panels need of the page; the panels themselves come to it as they are set up. */
 export const app = {
   get state() { return state; },
-  items, refresh, refreshSoon, status, saveSoon, addFromPanel, runJob, stopJobs, fullName, activeDist, letterOf, replaceState, openTab, figures,
+  items, refresh, refreshSoon, status, saveSoon, addFromPanel, runJob, stopJobs, fullName, activeDist, letterOf, replaceState, openTab, figures, store,
   derived: (id) => derived.get(id) || {},
   /** The most values the data box shows; a larger set is kept but not shown. */
   showDataMax: SHOW_DATA_MAX,
   redraw: () => renderPane(),
+  /** The open tab drawn for paper, on a phone the one behind the column of distributions; gives how to go back. */
+  tabForPaper() {
+    const was = sideOpen;
+    sideOpen = false;
+    renderPane();
+    return () => { sideOpen = was; renderPane(); };
+  },
+  statsSettings,
+  showAbout, showTitle,
+  /** A file's name: the plain one, or after the set's title, with what the file has of it. */
+  fileName: (plain, what = '') => fileNamed(state.about.title, plain, what),
+  /** A file from anywhere: a saved set is opened, anything else is data to fit. */
+  async takeFile(file) {
+    let start = '';
+    try { start = await file.slice(0, 200).text(); } catch (e) { /* what cannot be read is told of below */ }
+    if (/\.json$/i.test(file.name) || /^\uFEFF?\s*\{/.test(start)) { fileMenu.open(file); return; }
+    openTab('fit');
+    fitPanel.openFile(file);
+  },
   /** A family, or one of the kinds that are none, for the selected distribution. */
   chooseFamily(value) { const d = activeDist(); if (d) { setFamily(d, value); refresh({ editor: true }); const sel = $('dsFamily'); if (sel) sel.focus({ preventScroll: true }); } },
   /** The Help at a heading or a family. */
@@ -1689,7 +1709,7 @@ export const app = {
     for (const d of evaluationOrder()) {
       const r = derived.get(d.id) || {};
       if (!r.D) { (r.pending ? pending : left).push(letterOf(d)); continue; }
-      const mc = d.kind === 'mc' ? { expr: String(d.mc.expr).trim(), n: parseNum(d.mc.n), seed: parseNum(d.mc.seed), scheme: d.mc.scheme, pairs: app.pairs(), letters } : null;
+      const mc = d.kind === 'mc' ? { expr: String(d.mc.expr).trim(), n: parseCount(d.mc.n), seed: parseCount(d.mc.seed), scheme: d.mc.scheme, pairs: app.pairs(), letters } : null;
       list.push({ letter: letterOf(d), title: distName(d), spec: r.spec, D: r.D, mc });
     }
     return { items: list, left, pending };
@@ -1705,47 +1725,54 @@ export const app = {
 };
 
 function boot() {
-  load();
+  const kept = store.open();
+  if (kept.state) state = kept.state;
   if (!state.dists.length) state.dists = exampleDists();
   if (!state.active) state.active = state.dists[0].id;
-  /* a stored state the page cannot start from is put aside, not left to stop it */
-  const restart = () => {
-    state = { ...initialState(), dists: exampleDists() };
-    state.active = state.dists[0].id;
-    try { localStorage.removeItem(STORAGE_KEY); } catch (e) { /* nothing kept */ }
-  };
-  try { applySettingsToControls(); } catch (e) { restart(); applySettingsToControls(); }
   setupResize();
+  for (const box of document.querySelectorAll('.ds-table-wrap')) scrolls(box);
+  for (const field of document.querySelectorAll('input[inputmode="decimal"]')) signed(field);
   help = setupHelp(() => { if (state.tab !== 'help' || onSide()) openTab('help'); });
   KvotInfo.setup({
     topics: infoTopics(app),
-    onMore: () => openTab('help'),
+    /* by the Help's own way, which gives the place its address and keeps it while the formulas are drawn */
+    onMore: (more) => help.go(more.id),
   });
-  let fresh = false;
-  try {
-    fitPanel = setupFit(app);
-    calcPanel = setupCalc(app);
-    samplePanel = setupSample(app);
-    refresh({ editor: true });
-  } catch (e) {
-    restart();
+  const start = () => {
     applySettingsToControls();
     if (!fitPanel) fitPanel = setupFit(app); else fitPanel.reset();
     if (!calcPanel) calcPanel = setupCalc(app); else calcPanel.reset();
     if (!samplePanel) samplePanel = setupSample(app); else samplePanel.reset();
+    Object.assign(app, { fitPanel, calcPanel, samplePanel });
     refresh({ editor: true });
-    fresh = true;
+  };
+  try { start(); } catch (e) {
+    /* what was kept stops the page: it is moved aside, and the page starts with its example */
+    reportFailure('start with the distributions kept', e);
+    store.failed();
+    state = { ...initialState(), dists: exampleDists() };
+    state.active = state.dists[0].id;
+    start();
   }
-  app.fitPanel = fitPanel;
-  if (fresh) status('What this browser had kept for the page could not be read; the page started again.', 'error');
+  store.started();
+  onPlotly(renderPane);
   document.documentElement.addEventListener('kvot-theme-change', () => { renderList(); renderPane(); });
-  window.addEventListener('resize', resizeCharts);
-  phone.addEventListener('change', () => renderPane());
+  phone.addEventListener('change', () => { if (!onPaper()) renderPane(); });
+  /* another window of the page, and this one left */
+  window.addEventListener('storage', (ev) => { if (ev.key === KEY && document.visibilityState === 'visible') store.look(); });
+  window.addEventListener('focus', () => store.look());
+  window.addEventListener('pageshow', (ev) => { if (ev.persisted) store.look(); });
+  window.addEventListener('blur', () => store.flush());
+  window.addEventListener('pagehide', () => store.flush());
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') store.look(); else store.flush(); });
   fullState();
   setupMenus();
   setupPictures(app);
   setupPicker(app);
   codePanel = setupCode(app);
+  app.report = setupReport(app);
+  setupPaper(app);
+  setupExamples(app);
   setupKeys({ openTab });
   /* undo and redo, but in a field the browser's own, of what is typed there */
   document.addEventListener('keydown', (ev) => {
@@ -1756,7 +1783,15 @@ function boot() {
     ev.preventDefault();
     travel(way);
   });
-  setupFile(app).readAddress();
+  fileMenu = setupFile(app);
+  setupDrops(app);
+  fileMenu.readAddress();
+  fileMenu.offerAside();
+  if (kept.missing && kept.missing.length) {
+    const lost = kept.missing.map((m) => `${LETTERS[m.slot]} (${m.n.toLocaleString('en')} values)`).join(', ');
+    status(`The data of ${lost} were more than this browser keeps, and are not here: open their file again.`, 'error');
+  }
+  $('dsRoot').classList.add('up');
 }
 
 boot();

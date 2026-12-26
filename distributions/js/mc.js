@@ -22,6 +22,10 @@ import { inputRanks } from './correlate.js';
 
 export const MC_MAX = 1000000;
 
+/** What is wrong with a number of draws, or with a seed; '' for nothing. */
+export const wrongDraws = (n) => (Number.isInteger(n) && n >= 2 && n <= MC_MAX ? '' : `The number of draws must be a whole number from 2 to ${MC_MAX.toLocaleString('en')}.`);
+export const wrongSeed = (seed) => (Number.isInteger(seed) ? '' : 'The seed must be a whole number.');
+
 /**
  * @param {Object<string, Object>} specs  the spec of each letter the expression may name
  * @param {string} expr
@@ -33,7 +37,7 @@ export const MC_MAX = 1000000;
  */
 export function runMonteCarlo(specs, expr, n, seed, scheme = 'random', pairs = []) {
   if (!SCHEMES.some(([k]) => k === scheme)) throw new Error(`Unknown sampling scheme ${scheme}.`);
-  if (!(Number.isInteger(n) && n >= 2 && n <= MC_MAX)) throw new Error(`The number of draws must be a whole number from 2 to ${MC_MAX.toLocaleString('en')}.`);
+  if (wrongDraws(n)) throw new Error(wrongDraws(n));
   const { tree, variables } = parseExpression(expr, (name) => Object.prototype.hasOwnProperty.call(specs, name));
   if (!variables.length) throw new Error('The expression names no distribution.');
   const env = {};

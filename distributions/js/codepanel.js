@@ -38,7 +38,7 @@ export function setupCode(app) {
       const rows = items.map((it) => ({ it, got: kompartmentText(it) }));
       script = rows.filter((r) => r.got.text).map((r) => `${r.it.letter}\t${r.it.title}\t${r.got.text}`).join('\n');
       $('dsCodeTable').replaceChildren(...rows.map(({ it, got }) => el('tr', {},
-        el('td', { class: 'text' }, el('b', { text: it.letter }), ` ${it.title}`),
+        el('th', { scope: 'row', class: 'text' }, el('b', { text: it.letter }), ` ${it.title}`),
         got.text ? el('td', { class: 'text' }, el('code', { text: got.text })) : el('td', { class: 'text dim', text: `${got.why}.` }),
         el('td', {}, got.text ? el('button', { type: 'button', class: 'ds-btn small secondary', 'data-on-click': 'ds:codeCopyOne', 'data-text': got.text, 'aria-label': `Copy ${it.letter}`, text: 'Copy' }) : null))));
     }
@@ -61,7 +61,7 @@ export function setupCode(app) {
     'ds:codeKind': render,
     'ds:codeCopy': () => copy(script, kind() === 'python' ? 'The script is copied.' : 'Copied, a line for each distribution.'),
     'ds:codeCopyOne': (ev, b) => copy(b.dataset.text, 'Copied.'),
-    'ds:codeSave': () => download('distributions.py', script, 'text/x-python;charset=utf-8'),
+    'ds:codeSave': () => download(app.fileName('distributions.py'), script, 'text/x-python;charset=utf-8'),
     'ds:dialogClose': (ev, b) => b.closest('dialog').close(),
   });
   /* a press beside the window shuts it */

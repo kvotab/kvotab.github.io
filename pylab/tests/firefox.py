@@ -525,8 +525,11 @@ class Page:
             await self.ask('browsingContext.reload', wait='interactive')
             return {}
         if method == 'Page.addScriptToEvaluateOnNewDocument':
-            await self.firefox.ask('script.addPreloadScript', {'functionDeclaration': f'() => {{ (0, eval)({json.dumps(p["source"])}); }}', 'contexts': [self.context]})
-            return {'identifier': str(next(self.scripts))}
+            r = await self.firefox.ask('script.addPreloadScript', {'functionDeclaration': f'() => {{ (0, eval)({json.dumps(p["source"])}); }}', 'contexts': [self.context]})
+            return {'identifier': r['script']}
+        if method == 'Page.removeScriptToEvaluateOnNewDocument':
+            await self.firefox.ask('script.removePreloadScript', {'script': p['identifier']})
+            return {}
         if method == 'Page.captureScreenshot':
             clip = p.get('clip')
             if clip and clip.get('scale', 1) != 1:

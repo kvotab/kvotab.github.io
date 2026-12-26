@@ -16,9 +16,13 @@
   --ds-c1: #2a78d6; --ds-c2: #eb6834; --ds-c3: #1baf7a; --ds-c4: #eda100;
   --ds-c5: #e87ba4; --ds-c6: #008300; --ds-c7: #4a3aa7; --ds-c8: #e34948;
   --ds-data: #798490;
+  position: relative;
   display: grid;
   /* No more of the window than the edge allows (setupResize in ui.js): in one made smaller the panel would have all of it, and the edge lie outside. */
-  grid-template-columns: min(var(--ds-side-width, 340px), 60%) 8px minmax(0, 1fr);
+  grid-template-columns: min(var(--ds-side-width, 340px), 60%) minmax(0, 1fr);
+  /* One row, as high as the window however long the list is: the column and the open tab each scroll by themselves. */
+  grid-template-rows: minmax(0, 1fr);
+  column-gap: 8px;
   height: 100%;
   overflow: hidden;
   font-family: var(--font-sans);
@@ -34,25 +38,40 @@
 
 /* ---- the column on the left ------------------------------------------------ */
 .ds-side {
+  position: relative;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
   min-width: 0;
   height: 100%;
-  overflow: hidden;
   border-right: 1px solid var(--border-color);
   background: var(--bg-surface);
 }
-.ds-side-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 0 14px 12px; }
-.ds-side-foot { flex: 0 0 auto; padding: 7px 14px 9px; border-top: 1px solid var(--border-color); background: var(--bg-secondary); }
-.ds-status { min-height: 1.45em; font-size: 12px; line-height: 1.45; color: var(--text-secondary); overflow-wrap: anywhere; }
-.ds-status.error { color: var(--accent-text); }
-/* touch-action: none, else a finger that drags the edge is taken to scroll, and the drag ends */
-.ds-resize { cursor: col-resize; touch-action: none; display: flex; align-items: stretch; justify-content: center; position: relative; z-index: 1; }
+.ds-side-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; scroll-padding-block: 20px; scrollbar-gutter: stable; padding: 0 14px 12px; }
+/* What was done, in a few words over the foot of the work, for a while. The words' own box is always there, for a
+   screen reader to hear them come; its frame shows only with them. */
+.ds-toast { position: absolute; right: 24px; bottom: 16px; z-index: 8; display: flex; align-items: flex-start; gap: 6px; box-sizing: border-box; max-width: min(34rem, calc(100% - 48px)); padding: 9px 8px 9px 14px; border: 1px solid var(--border-color); border-left: 3px solid var(--color-kvot-bright); border-radius: 8px; background: var(--bg-primary); box-shadow: 0 6px 22px var(--shadow-color); }
+.ds-toast:has(.ds-status:empty) { padding: 0; border-color: transparent; background: none; box-shadow: none; pointer-events: none; }
+.ds-toast:has(.ds-status:empty) > .ds-remove { display: none; }
+.ds-toast:has(.ds-status.error) { border-left-color: var(--accent-line); }
+.ds-toast > .ds-remove { flex: none; margin: -2px 0; }
+.ds-status { font-size: 12.5px; line-height: 1.45; color: var(--text-primary); overflow-wrap: anywhere; }
+.ds-status .ds-link { font-size: inherit; font-weight: 600; color: var(--text-primary); }
+/* the page that could not start says so in the place of its tools */
+.ds-dead { max-width: 40rem; margin: 12vh auto 0; padding: 0 24px; font: 14px/1.6 var(--font-sans); color: var(--text-primary); }
+.ds-dead[hidden] { display: none; }
+.ds-dead:not([hidden]) ~ .ds { display: none; }
+/* until the page is up */
+.ds:not(.up) .ds-list:empty::before { content: 'Loading…'; padding: 4px 6px; font-size: 12px; color: var(--text-muted); }
+/* its edge, in the gap beside it; touch-action: none, else a finger that drags it is taken to scroll, and the drag ends */
+.ds-resize { position: absolute; top: 0; bottom: 0; left: calc(100% + 1px); z-index: 1; display: flex; align-items: stretch; justify-content: center; width: 8px; cursor: col-resize; touch-action: none; }
 .ds-resize::after { content: ''; width: 3px; border-radius: 2px; transition: background 0.15s; }
 .ds-resize:hover::after, .ds-resize.active::after, .ds-resize:focus-visible::after { background: var(--color-kvot-accent); }
 .ds-resize:focus-visible { outline: none; }
 @media (pointer: coarse) { .ds-resize::before { content: ''; position: absolute; inset: 48px -8px 0; } } /* room for a finger, under the row of tabs */
+
+/* heard, not seen: a heading of a tab, a column's name where a button says it to the eye */
+.ds-unseen { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* a folding section of the column */
 .ds-sec { margin: 0 0 4px; }
@@ -73,7 +92,15 @@
 .ds-sec > summary::before { content: '▸'; position: absolute; left: 0; transition: transform 0.15s; color: var(--text-muted); }
 .ds-sec[open] > summary::before { transform: rotate(90deg); }
 .ds-sec > summary .ds-sec-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ds-count { font: 11px var(--font-sans); color: var(--text-muted); }
+.ds-count { font: 11px var(--font-sans); color: var(--text-muted); white-space: nowrap; }
+/* the title of the set, in two lines where it needs them */
+.ds-sec > summary #dsSetTitle { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
+/* the notes of the set, two lines of them: a press shows them all */
+.ds-set-notes { display: block; width: 100%; margin: -2px 0 8px; padding: 3px 6px; border: 0; border-left: 2px solid var(--border-color); background: none; color: var(--text-secondary); font: 11.5px/1.45 var(--font-sans); text-align: left; cursor: pointer; }
+.ds-set-notes[hidden] { display: none; }
+.ds-set-notes > span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
+.ds-set-notes:hover { border-left-color: var(--accent-line); color: var(--text-primary); }
+.ds-set-notes:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
 
 /* ---- the list of distributions --------------------------------------------- */
 .ds-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 3px; }
@@ -135,20 +162,20 @@
 }
 .ds-row textarea, textarea.ds-input { font: 12px/1.45 var(--font-mono); resize: vertical; min-height: 6.5em; }
 .ds-row input.num, .ds-input.num { font-family: var(--font-mono); }
-.ds-row input[aria-invalid="true"], .ds-input[aria-invalid="true"] { border-color: var(--accent-text); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-text) 15%, transparent); }
+/* a field that cannot be read, wherever it stands */
+#dsRoot :is(input, textarea)[aria-invalid="true"] { border-color: var(--accent-text); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-text) 15%, transparent); }
+#dsRoot :is(input, textarea)[aria-invalid="true"]:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -1px; }
 .ds-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px 10px; align-items: end; margin: 0 0 8px; }
 .ds-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ds-field > span { font-size: 11.5px; color: var(--text-secondary); line-height: 1.3; }
 .ds-field > span small { color: var(--text-muted); font-size: 10.5px; }
 .ds-field input { box-sizing: border-box; width: 100%; padding: 4px 6px; border: 1px solid var(--input-border); border-radius: 4px; background: var(--input-bg); color: var(--input-text); font: 13px var(--font-mono); }
-.ds-field input[aria-invalid="true"] { border-color: var(--accent-text); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-text) 15%, transparent); }
 /* "known values": a property, a percentage when it is a percentile, and the value */
 .ds-known { display: flex; flex-direction: column; gap: 6px; margin: 0 0 8px; }
 .ds-known-row { display: grid; grid-template-columns: minmax(0, 1.4fr) 4.2em minmax(0, 1fr); gap: 6px; align-items: center; }
 .ds-known-row select, .ds-known-row input { box-sizing: border-box; width: 100%; padding: 4px 5px; border: 1px solid var(--input-border); border-radius: 4px; background: var(--input-bg); color: var(--input-text); font: 12px var(--font-sans); }
 .ds-known-row input { font-family: var(--font-mono); font-size: 13px; }
 .ds-known-row input.pct[hidden] { visibility: hidden; display: block; }
-.ds-known-row input[aria-invalid="true"] { border-color: var(--accent-text); }
 .ds-msg { margin: 0 0 8px; padding: 6px 9px; border-radius: 6px; font-size: 12px; line-height: 1.45; }
 .ds-msg:empty, .ds-msg[hidden] { display: none; }
 .ds-msg.error { border: 1px solid color-mix(in srgb, var(--accent-text) 45%, var(--border-color)); background: color-mix(in srgb, var(--accent-text) 8%, var(--bg-primary)); color: var(--text-primary); }
@@ -237,7 +264,6 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 .ds-pop .ds-inline + .ds-pop-head { margin-top: 12px; }
 .ds-pop .ds-inline { min-height: 26px; }
 .ds-pop input[type="text"] { box-sizing: border-box; width: 5.6em; height: 25px; padding: 2px 5px; border: 1px solid var(--input-border); border-radius: 4px; background: var(--input-bg); color: var(--input-text); font: 12px var(--font-mono); }
-.ds-pop input[aria-invalid="true"] { border-color: var(--accent-text); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-text) 15%, transparent); }
 .ds-pop #dsMarkP { flex: 1 1 8em; }
 /* a browser without popovers has no menus: they are not left lying in the page */
 @supports not selector(:popover-open) { .ds-menu, .ds-pop { display: none; } }
@@ -255,7 +281,7 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 .ds-search:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 0; }
 
 /* the families by their shapes */
-.ds-pick-grid { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); grid-auto-rows: max-content; gap: 8px; align-items: stretch; overflow-y: auto; padding: 2px 18px 18px; }
+.ds-pick-grid { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); grid-auto-rows: max-content; gap: 8px; align-items: stretch; overflow-y: auto; scroll-padding-block: 20px; padding: 2px 18px 18px; }
 .ds-pick { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 10px 9px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-surface); color: inherit; font: 12px/1.4 var(--font-sans); text-align: left; cursor: pointer; }
 .ds-pick[hidden] { display: none; }
 .ds-pick:hover { border-color: var(--accent-line); }
@@ -266,6 +292,8 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 .ds-pick-range { font-size: 11px; color: var(--text-muted); }
 .ds-pick-words { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 7; line-clamp: 7; font-size: 11.5px; color: var(--text-secondary); }
 .ds-pick-grid .ds-empty { grid-column: 1 / -1; }
+.ds-pick-grid.ds-wide { grid-template-columns: repeat(auto-fill, minmax(min(100%, 235px), 1fr)); }
+.ds-wide .ds-pick-shape { height: 64px; }
 .ds-sketch { display: block; width: 100%; height: 100%; }
 .ds-sketch-axis { stroke: var(--border-color); stroke-width: 1; vector-effect: non-scaling-stroke; }
 
@@ -275,6 +303,28 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 .ds-code-wrap { flex: 0 1 auto; min-height: 0; margin: 0 18px 18px; }
 .ds-code-table code { font-family: var(--font-mono); user-select: all; }
 .ds-code-table td.dim { white-space: normal; }
+
+/* the title and the notes of the set, and beside them the report as it will be */
+.ds-narrow { width: min(560px, calc(100vw - 24px)); }
+.ds-about { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 2px 18px 16px; }
+.ds-about .ds-field > span { color: var(--text-primary); font-size: 12px; }
+.ds-about .ds-field input, .ds-about .ds-field textarea { padding: 6px 8px; font: 13px/1.45 var(--font-sans); }
+.ds-about .ds-hint { margin: 0; font-size: 11.5px; }
+.ds-about .ds-hint:empty { display: none; }
+.ds-report { width: min(1240px, calc(100vw - 24px)); height: calc(100dvh - 32px); }
+.ds-report-cols { flex: 1 1 auto; display: grid; grid-template-columns: 19rem minmax(0, 1fr); min-height: 0; }
+.ds-report .ds-about { overflow-y: auto; }
+.ds-report-view { display: block; box-sizing: border-box; width: 100%; height: 100%; border: 0; border-top: 1px solid var(--border-color); border-left: 1px solid var(--border-color); border-bottom-right-radius: 9px; background: #fff; }
+.ds-parts { min-width: 0; margin: 0; padding: 0; border: 0; }
+.ds-parts legend { margin: 0 0 4px; padding: 0; font-size: 12px; color: var(--text-primary); }
+.ds-parts .ds-check { display: flex; padding: 2px 0; }
+.ds-parts .ds-check:has(:disabled) { color: var(--text-muted); cursor: default; }
+
+/* ---- a file held over the page --------------------------------------------------- */
+.ds-dropsign { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 20px; background: var(--overlay-bg); pointer-events: none; }
+.ds-dropsign[hidden] { display: none; }
+.ds-dropsign p { max-width: 26rem; margin: 0; padding: 26px 34px; border: 2px dashed var(--accent-line); border-radius: 12px; background: var(--bg-primary); color: var(--text-secondary); font: 13px/1.5 var(--font-sans); text-align: center; box-shadow: 0 18px 50px var(--shadow-color); }
+.ds-dropsign b { display: block; margin: 0 0 4px; font-size: 16px; color: var(--text-primary); }
 
 /* ---- the work area -------------------------------------------------------------- */
 .ds-main { display: flex; flex-direction: column; min-width: 0; height: 100%; overflow: hidden; margin-left: -8px; padding-left: 8px; }
@@ -333,6 +383,8 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
    button; otherwise they are the header's and the footer's own. The page's
    head sets the class before the first paint when it was left on. */
 :root.ds-full { --header-height: 0px; --footer-height: 0px; }
+:root.ds-typing { --footer-height: 0px; } /* a phone's keyboard is up (keys.js) */
+:root.ds-typing body > footer { display: none; }
 :root.ds-full body > header, :root.ds-full body > footer, :root.ds-full body > .nav-toggle, :root.ds-full body > #menu { display: none; }
 .ds-tabbar .ds-fullonly { display: none; }
 :root.ds-full .ds-tabbar .ds-fullonly { display: inline-flex; }
@@ -341,13 +393,16 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 /* a link's set, over one of the reader's own: to be opened or left */
 .ds-offer { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 16px; border-bottom: 1px solid var(--border-color); background: color-mix(in srgb, var(--color-kvot-bright) 18%, var(--bg-primary)); font-size: 12px; line-height: 1.45; }
 .ds-offer[hidden] { display: none; }
-.ds-offer > span { flex: 0 1 auto; }
+.ds-offer > span { flex: 0 1 auto; max-width: 78rem; }
+.ds-offer-buttons { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .ds-phoneonly { display: none; }
 .ds-preview[hidden] { display: none; }
-.ds-pane { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 10px 16px 28px; background: var(--bg-primary); }
+/* what the keyboard comes to is brought a line clear of the edge (keys.js), so that what is next to it shows too */
+.ds-pane { position: relative; flex: 1 1 auto; min-height: 0; overflow: auto; scroll-padding-block: 20px; padding: 10px 16px 28px; background: var(--bg-primary); }
 .ds-pane[hidden] { display: none; }
 .ds-toolbar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 0 0 10px; font-size: 12px; color: var(--text-secondary); }
 .ds-toolbar label { display: inline-flex; gap: 5px; align-items: center; max-width: 100%; }
+.ds-toolbar label > select { min-width: 0; } /* no wider than the row, however long the name in it */
 .ds-toolbar select, .ds-toolbar input[type="text"], .ds-toolbar input[type="number"] {
   padding: 2px 5px;
   border: 1px solid var(--input-border);
@@ -364,57 +419,93 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 .ds-toolbar.quiet { gap: 6px 12px; margin-top: -2px; color: var(--text-muted); font-size: 11.5px; }
 .ds-toolbar.quiet select, .ds-toolbar.quiet input[type="text"] { height: 23px; font-size: 11.5px; }
 .ds-toolbar.quiet input.num { width: 5.2em; }
-.ds-toolbar input.ds-xname { width: 11em; }
+.ds-toolbar.quiet :is(#dsPmin, #dsPmax) { width: 4.6em; }
+.ds-toolbar input.ds-xtitle { width: 9.5em; }
 .ds-pair { display: inline-flex; align-items: center; gap: 5px; }
+.ds-logs { gap: 9px; }
+.ds-pair[hidden], .ds-toolbar label[hidden] { display: none; }
 .ds-spacer { flex: 1 1 auto; }
+/* what is done with a row's things, at its right end also where it does not fit beside them and has a line of its own */
+.ds-end { display: inline-flex; flex: none; align-items: center; gap: inherit; max-width: 100%; margin-left: auto; }
 .ds-empty { margin: 0; padding: 24px 4px 40px; color: var(--text-muted); font-size: 12px; }
 .ds-empty[hidden] { display: none; }
 
 /* ---- charts ------------------------------------------------------------------------ */
-.ds-plot { width: 100%; height: 400px; margin: 0 0 6px; }
-.ds-plot.small { height: 280px; }
+.ds-plot { position: relative; width: 100%; height: 400px; margin: 0 0 6px; }
 .ds-plot[hidden] { display: none; }
+/* The charts share the height the rest of the tab leaves them, so that the numbers under them are in view and a large
+   window is used; in a low one they keep what they need, and the tab scrolls. */
+#pane-chart:not([hidden]) { display: flex; flex-direction: column; }
+#pane-chart > * { flex: none; }
+#pane-chart > .ds-plot { flex: 10 1 0; height: auto; min-height: 270px; }
+#pane-chart > .ds-plot.small { flex-grow: 7; min-height: 190px; }
+/* no chart yet, or none to be had */
+.ds-plot-wait { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; border: 1px dashed var(--border-color); border-radius: 8px; color: var(--text-muted); font-size: 12px; text-align: center; }
+.ds-plot-wait p { max-width: 30rem; margin: 0; line-height: 1.5; }
 .ds-chart-note { margin: 0 0 8px; font-size: 11.5px; line-height: 1.5; color: var(--text-muted); }
 .ds-chart-note:empty { display: none; }
 .ds-strip { margin: 6px 0 4px; }
-.ds-strip:empty { display: none; }
 /* the numbers under the chart: a row for each shown distribution, one for its draws below it */
 .ds-below th:first-child, .ds-below td:first-child { min-width: 12em; }
-.ds-table td .ds-key { margin-right: 6px; }
-.ds-below tr.active td { font-weight: 700; }
-.ds-below tr.ds-below-draws td { color: var(--text-secondary); }
-.ds-below tr.ds-below-draws td:first-child { padding-left: 18px; font-size: 11.5px; }
+.ds-table tbody .ds-key { margin-right: 6px; }
+.ds-below tr.active :is(td, th) { font-weight: 700; }
+.ds-below tr.ds-below-draws :is(td, th) { color: var(--text-secondary); }
+.ds-below tr.ds-below-draws th { padding-left: 18px; font-size: 11.5px; }
 .ds-key { display: inline-block; width: 16px; height: 0; border-top: 3px solid var(--ds-colour); border-radius: 2px; vertical-align: middle; }
 .ds-key.dashed { border-top-style: dashed; }
 .ds-key.dotted { border-top-style: dotted; }
 
 /* ---- tables -------------------------------------------------------------------------- */
 .ds-table-wrap { overflow: auto; max-width: 100%; }
+:is(.ds-table-wrap, .ds-fam dd):focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
 .ds-table { border-collapse: collapse; font-size: 12px; white-space: nowrap; }
 .ds-table th, .ds-table td { padding: 3px 12px 3px 6px; text-align: right; border-bottom: 1px solid var(--table-border); }
 .ds-table td { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-.ds-table th { background: var(--bg-secondary); color: var(--text-primary); font-weight: 600; position: sticky; top: 0; z-index: 1; }
+.ds-table thead th { background: var(--bg-secondary); color: var(--text-primary); font-weight: 600; vertical-align: bottom; position: sticky; top: 0; z-index: 1; }
+.ds-table tbody th { font-weight: 400; font-variant-numeric: tabular-nums; } /* what a row is of, a cell like the others to the eye */
 .ds-table th:first-child, .ds-table td:first-child { text-align: left; font-family: var(--font-sans); position: sticky; left: 0; z-index: 2; background: var(--bg-primary); }
-.ds-table th:first-child { background: var(--bg-secondary); z-index: 3; }
-.ds-table tbody tr:nth-child(even) td { background: var(--table-stripe); }
-.ds-table tbody tr:hover td { background: var(--bg-surface); }
+.ds-table thead th:first-child { background: var(--bg-secondary); z-index: 3; }
+.ds-table tbody tr:nth-child(even) :is(td, th) { background: var(--table-stripe); }
+.ds-table tbody tr:hover :is(td, th) { background: var(--bg-surface); }
 .ds-table td.text, .ds-table th.text { text-align: left; font-family: var(--font-sans); }
+/* what is no number stands over the numbers of its column */
+#dsStatsTable td.text { text-align: right; }
 .ds-table td.wrap { white-space: normal; min-width: 14em; }
 .ds-table td.dim, .ds-table th.dim { color: var(--text-muted); }
 .ds-table tr.group td { font-family: var(--font-sans); font-weight: 600; color: var(--text-secondary); background: var(--bg-surface); text-align: left; padding-top: 8px; }
-.ds-table tr.best td { font-weight: 700; }
-.ds-table tr.failed td { color: var(--text-muted); }
-.ds-table th .ds-key { margin-right: 5px; }
+.ds-table tr.best :is(td, th) { font-weight: 700; }
+.ds-table tr.failed :is(td, th) { color: var(--text-muted); }
+.ds-table thead .ds-key { margin-right: 5px; }
 .ds-table th .ds-th-note { font-weight: 400; color: var(--text-muted); }
+/* a long name takes several lines, so that the numbers beside it or under it stay in sight */
+.ds-named { display: inline-block; box-sizing: border-box; width: max-content; max-width: 26em; white-space: normal; overflow-wrap: anywhere; }
+thead .ds-named { max-width: 16em; }
+tbody .ds-named { padding-left: 22px; text-indent: -22px; } /* the lines after the first under the name, not under its key */
 .ds-table td .ds-btn { font-family: var(--font-sans); }
 .ds-table th.sortable { cursor: pointer; }
 .ds-table th.sortable:hover { text-decoration: underline dotted; }
 .ds-table th.sorted::after { content: ' ▴'; color: var(--text-muted); }
 /* on a card the rows are the page's paper, so that a table is one piece */
-.ds-card .ds-table tbody td { background: var(--bg-primary); }
-.ds-card .ds-table tbody tr:nth-child(even) td { background: var(--table-stripe); }
-.ds-card .ds-table tbody tr:hover td { background: var(--bg-secondary); }
+.ds-card .ds-table tbody :is(td, th) { background: var(--bg-primary); }
+.ds-card .ds-table tbody tr:nth-child(even) :is(td, th) { background: var(--table-stripe); }
+.ds-card .ds-table tbody tr:hover :is(td, th) { background: var(--bg-secondary); }
 .ds-table td.err { color: var(--accent-text); font-family: var(--font-sans); white-space: normal; text-align: left; }
+
+/* the fits: their parameters break between one and the next, and the name and Add stay in view however wide the rest is */
+.ds-table td.params { min-width: 15em; white-space: normal; }
+.ds-table td.params > span { white-space: nowrap; }
+.ds-fits td.wrap { min-width: 10em; }
+.ds-fits th:last-child, .ds-fits td:last-child:not(.wrap) { position: sticky; right: 0; z-index: 2; padding-left: 10px; background: var(--bg-primary); }
+.ds-fits tbody th { position: sticky; left: 0; z-index: 2; background: var(--bg-primary); }
+.ds-fits tbody td:first-child { position: static; }
+.ds-fits thead th:first-child { left: auto; z-index: 1; }
+.ds-fits thead th:nth-child(3) { left: 0; }
+.ds-fits thead :is(th:nth-child(3), th:last-child) { z-index: 3; background: var(--bg-secondary); }
+/* and what the keyboard comes to is brought clear of the two */
+.ds-table-wrap:has(> .ds-fits) { scroll-padding-inline: 200px 72px; }
+.ds-fits tbody tr:nth-child(even) :is(th, td:last-child) { background: var(--table-stripe); }
+.ds-fits tbody tr:hover :is(th, td:last-child) { background: var(--bg-surface); }
+.ds-more { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0 0; }
 
 /* one that a search or a sort can be asked of by the keyboard shows where it is */
 .ds-table th.sortable:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
@@ -434,7 +525,9 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 /* the pairs whose draws go together */
 .ds-corr { margin: 0 0 10px; padding: 6px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-surface); }
 .ds-corr > .kvot-info-slot { top: 6px; right: 10px; }
-.ds-corr > details > summary { display: flex; align-items: center; gap: 8px; list-style: none; font-size: 12px; color: var(--text-primary); cursor: pointer; }
+.ds-corr > details > summary { display: flex; align-items: center; gap: 8px; padding-right: 24px; list-style: none; font-size: 12px; color: var(--text-primary); cursor: pointer; } /* room for the (i) */
+.ds-corr > details > summary > span { min-width: 0; white-space: normal; }
+.ds-corr > details > summary > span:first-child { flex: none; }
 .ds-corr > details > summary::-webkit-details-marker { display: none; }
 .ds-corr > details > summary::before { content: '▸'; color: var(--text-muted); transition: transform 0.15s; }
 .ds-corr > details[open] > summary::before { transform: rotate(90deg); }
@@ -443,7 +536,6 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 .ds-corr-row select, .ds-corr-row input { box-sizing: border-box; height: 25px; padding: 2px 5px; border: 1px solid var(--input-border); border-radius: 4px; background: var(--input-bg); color: var(--input-text); font: 12px var(--font-sans); }
 .ds-corr-row select { max-width: 15em; }
 .ds-corr-row input { width: 6em; font-family: var(--font-mono); }
-.ds-corr-row input[aria-invalid="true"] { border-color: var(--accent-text); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-text) 15%, transparent); }
 .ds-corr-had { font-size: 11.5px; color: var(--text-muted); }
 .ds-corr-had.error { color: var(--accent-text); }
 .ds-corr .ds-msg { margin: 8px 0 2px; }
@@ -465,6 +557,13 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 .ds-fit-settings .ds-inline > span:first-child { min-width: 8.5em; color: var(--text-secondary); }
 .ds-card .ds-inline select, .ds-card .ds-inline input.num { box-sizing: border-box; height: 25px; padding: 2px 5px; border: 1px solid var(--input-border); border-radius: 4px; background: var(--input-bg); color: var(--input-text); font: 12px var(--font-sans); }
 .ds-card .ds-inline input.num { font-family: var(--font-mono); }
+/* under the data: a file to open and how it is read, and what there is to choose in it */
+.ds-data-row { margin: 6px 0 0; gap: 6px 10px; }
+.ds-data-row:not(:has(> :not([hidden]))) { display: none; }
+.ds-data-row label:not(.ds-check) { display: inline-flex; gap: 5px; align-items: center; max-width: 100%; }
+.ds-data-row label[hidden] { display: none; }
+.ds-data-row select { max-width: 16em; }
+.ds-data-row .kvot-info-slot { display: inline-flex; }
 /* from percentiles: a few short lines, no wider than they need */
 .ds-points { max-width: 34rem; }
 .ds-points .ds-drop textarea { min-height: 7em; }
@@ -472,7 +571,7 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 .ds-boot { margin: 14px 0 0; }
 .ds-boot[hidden] { display: none; }
 .ds-boot .ds-card-sub { max-width: 62rem; }
-.ds-boot .ds-inline label { display: inline-flex; gap: 5px; align-items: center; }
+.ds-boot .ds-inline label { display: inline-flex; gap: 5px; align-items: center; max-width: 100%; }
 .ds-boot .ds-inline select { max-width: 18em; }
 .ds-boot .ds-inline input.num { width: 5.6em; }
 .ds-boot .ds-inline .ds-hint { margin: 0; }
@@ -496,7 +595,10 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 .ds-calc { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 46rem), 1fr)); gap: 14px; align-items: start; }
 .ds-calc .ds-card { overflow: hidden; }
 .ds-calc .ds-table-wrap { margin-top: 6px; }
-.ds-calc .ds-inline { margin: 0 0 6px; }
+.ds-calc .ds-inline { gap: 6px 16px; margin: 0 0 6px; }
+/* a field stays by its words, also where the line has to break */
+.ds-calc .ds-inline label { display: inline-flex; gap: 7px; align-items: center; min-width: 0; max-width: 100%; }
+.ds-calc .ds-inline label.wide { flex: 1 1 100%; }
 .ds-calc .ds-inline input.num { width: 7.5em; }
 .ds-calc .ds-inline input.wide { width: 100%; flex: 1 1 14em; }
 .ds-calc .ds-inline select { max-width: 100%; }
@@ -509,7 +611,7 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 .ds-help-nav { position: sticky; top: 0; display: flex; flex-direction: column; max-height: calc(100cqh - 4px); font-size: 12px; line-height: 1.4; }
 .ds-help-nav .ds-search { flex: none; width: 100%; }
 .ds-help-nav .ds-hint { flex: none; margin: 6px 0 2px; }
-.ds-help .ds-help-toc, .ds-help .ds-help-hits { flex: 0 1 auto; min-height: 0; margin: 8px 0 0; padding: 0; overflow-y: auto; list-style: none; overscroll-behavior: contain; }
+.ds-help .ds-help-toc, .ds-help .ds-help-hits { flex: 0 1 auto; min-height: 0; margin: 8px 0 0; padding: 0; overflow-y: auto; scroll-padding-block: 20px; list-style: none; overscroll-behavior: contain; }
 .ds-help .ds-help-toc[hidden], .ds-help .ds-help-hits[hidden] { display: none; }
 .ds-help .ds-help-toc li, .ds-help .ds-help-hits li { margin: 0; }
 .ds-help-toc a, .ds-help-hits a { display: block; padding: 3px 8px; border-left: 2px solid var(--border-color); color: var(--text-secondary); text-decoration: none; }
@@ -532,15 +634,20 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 .ds-help code { padding: 1px 4px; border-radius: 3px; background: var(--code-bg); font-size: 0.92em; }
 .ds-help table.ds-ref { border-collapse: collapse; margin: 4px 0 14px; font-size: 12px; }
 .ds-help table.ds-ref td, .ds-help table.ds-ref th { padding: 4px 14px 4px 0; vertical-align: top; text-align: left; border-bottom: 1px solid var(--table-border); }
-.ds-help table.ds-ref th { font-weight: 600; }
+.ds-help table.ds-ref th { font-weight: 400; }
 .ds-help .ds-fam { margin: 0 0 6px; padding: 10px 14px 6px; border: 1px solid var(--border-color); border-radius: 9px; background: var(--bg-surface); scroll-margin-top: 8px; }
 .ds-help .ds-fam h4 { margin-top: 2px; }
-.ds-help .ds-fam dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 14px; margin: 6px 0 8px; font-size: 12.5px; }
+.ds-help .ds-fam dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0 14px; margin: 6px 0 5px; font-size: 12.5px; }
 .ds-help .ds-fam dt { color: var(--text-secondary); }
-.ds-help .ds-fam dd { margin: 0; padding: 2px 0; overflow-x: auto; overflow-y: hidden; }
+/* what is between two rows is in the upper one: there lies the bar of a formula that scrolls, over what is under it on a phone */
+.ds-help .ds-fam dd { margin: 0; padding: 2px 0 5px; overflow-x: auto; overflow-y: hidden; }
 .ds-help .ds-toc { columns: 3 13em; margin: 0 0 12px; font-size: 12px; }
 .ds-help .ds-toc a { color: var(--link-color); }
+/* a link among words is told by more than its colour */
+.ds-help :is(p, li, dd) a { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+.ds-help .ds-toc li a { text-decoration: none; }
 .ds-help mjx-container { max-width: 100%; }
+.ds-version { margin: 18px 0 0; color: var(--text-muted); font-size: 11.5px; }
 
 /* ---- narrow screens -------------------------------------------------------------------------- */
 @media (max-width: 860px) {
@@ -558,7 +665,8 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
    distributions with its editor is a tab of its own, the first, with the
    distributions drawn small above it. */
 @media (max-width: 760px) {
-  .content { overflow-x: hidden; overflow-y: auto; }
+  /* what is gone to, by a link of the Help or by the keyboard, comes under the tabs and not behind them, a line clear here too */
+  .content { overflow-x: hidden; overflow-y: auto; scroll-padding-block: 64px 20px; }
   .ds { display: flex; flex-direction: column; height: auto; min-height: 100%; overflow: visible; }
   .ds-side, .ds-main { display: contents; }
   .ds-resize { display: none; }
@@ -568,20 +676,21 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
   .ds-side-scroll { display: none; overflow: visible; padding: 10px 14px 24px; background: var(--bg-primary); }
   .ds.side-open .ds-side-scroll { display: block; }
   .ds-preview { height: 92px; margin: 0 0 4px; padding: 6px 8px 4px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-surface); }
-  /* the line that says what was done: at the foot of the screen, while it says something */
-  .ds-side-foot { order: 9; position: sticky; bottom: 0; z-index: 6; margin-top: auto; }
-  .ds-side-foot:has(.ds-status:empty) { display: none; }
+  /* what was done is said at the foot of the screen, over the site's footer */
+  .ds-toast { position: fixed; right: 10px; bottom: calc(var(--footer-height) + 10px + env(safe-area-inset-bottom)); left: 10px; max-width: none; }
+  .ds-toast > .ds-status { flex: 1 1 auto; }
   .ds-pane { flex: none; padding: 10px 12px 24px; overflow: visible; }
-  /* a place of the Help gone to comes under the tabs, not behind them */
-  .ds-help h3, .ds-help h4, .ds-help .ds-fam { scroll-margin-top: 52px; }
   .ds-plot { height: 330px; }
-  .ds-plot.small { height: 250px; }
   /* the chart first, then how it is drawn */
-  #pane-chart:not([hidden]) { display: flex; flex-direction: column; }
-  #pane-chart > * { flex: none; }
+  #pane-chart > .ds-plot { flex: none; height: 330px; min-height: 0; }
+  #pane-chart > .ds-plot.small { height: 250px; }
   #pane-chart > .ds-toolbar.quiet { order: 1; margin-top: 8px; }
   #pane-chart > .ds-strip { order: 2; }
   .ds-calc .ds-card { padding: 10px; }
+  tbody .ds-named { max-width: 42vw; }
+  .ds-fits tbody th { min-width: 7.5em; white-space: normal; }
+  .ds-table-wrap:has(> .ds-fits) { scroll-padding-inline: 112px 72px; }
+  thead .ds-named { max-width: 12em; }
   /* what a finger presses */
   .ds-swatch, .ds-remove { width: 30px; height: 30px; }
   .ds-iconbtn { width: 34px; height: 30px; }
@@ -595,7 +704,7 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
   .ds-row input[type="text"], .ds-row input[type="number"], .ds-row select, .ds-row textarea,
   .ds-field input, .ds-known-row select, .ds-known-row input, .ds-drop textarea,
   .ds-toolbar select, .ds-toolbar input[type="text"], .ds-toolbar input[type="search"], .ds-toolbar.quiet select, .ds-toolbar.quiet input[type="text"],
-  .ds-card .ds-inline input.num, .ds-card .ds-inline select, .ds-input,
+  .ds-card .ds-inline input.num, .ds-card .ds-inline select, .ds-input, textarea.ds-input,
   .ds-results-head select, .ds-results-head input[type="text"],
   .ds-corr-row select, .ds-corr-row input, .ds-pop input[type="text"], .ds-search,
   .ds-fit-top select, .ds-fit-top input[type="text"] { font-size: 16px; }
@@ -606,5 +715,79 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
   .ds-dialog-head { padding: 10px 8px 6px 14px; }
   .ds-dialog > .ds-toolbar, .ds-dialog > .ds-hint { padding-left: 14px; padding-right: 14px; }
   .ds-pick-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); padding: 2px 14px 18px; }
+  .ds-about { padding: 2px 14px 14px; }
+  .ds-about .ds-field input, .ds-about .ds-field textarea { font-size: 16px; }
+  /* the report under what is chosen for it: the window scrolls, and it has most of a screen */
+  .ds-report-cols { display: block; overflow-y: auto; }
+  .ds-report .ds-about { overflow: visible; }
+  .ds-report-view { height: 80dvh; border-left: 0; border-radius: 0; }
   .ds-code { margin: 0 14px 14px; }
 }
+
+/* ---- on paper ----------------------------------------------------------------------------------
+   For as long as printing takes the page has the class ds-paper (paper.js): the open tab, as wide as
+   the paper, without what is only there to be pressed. 690px is within A4 and Letter with these margins;
+   an iPhone counts its sheets for a narrower paper, and gets a width both have room for. What is measured
+   before the page is printed has to be as large on paper, where Chrome counts a wide window as a narrow
+   one, and where a length in vw is of the paper in some browsers and of the window in others: what the
+   rules for narrow windows change is said again here. Plotly measures its words in a box of its own
+   beside the page, which has to stay. */
+.ds-paper { --paper: 690px; }
+@supports (-webkit-touch-callout: none) { .ds-paper { --paper: 620px; } }
+@page { margin: 13mm 12mm; }
+.ds-paper body > :not(.content, #js-plotly-tester), .ds-paper .ds > :not(.ds-main), .ds-paper .ds-main > :not(.ds-pane, .ds-paper-head),
+.ds-paper :is(.ds-toolbar, .kvot-info-slot, .ds-btn, .ds-link, .ds-more, .ds-progress, .ds-corr, .ds-plot-wait, .ds-msg, #dsSampleState, .ds-fit-top, #dsFitPoints > .ds-card, #dsCalcMc, .ds-help-nav, .ds-boot > .ds-inline, #dsBoot:has(#dsBootOut[hidden]), .ds-results-head > :not(h3), .ds-results-head:has([data-method])) { display: none !important; }
+.ds-paper ::placeholder { color: transparent; }
+/* Safari prints at once: what is half way from the dark theme's colours would stay there */
+.ds-paper, .ds-paper * { transition: none !important; }
+/* two pixels wider than the page is: paper too narrow for it makes it smaller, and the right-hand edge is not to be cut */
+.ds-paper .content { position: static; width: auto; min-width: calc(var(--paper) + 2px); height: auto; min-height: 0; margin: 0; padding: 0 1px; overflow: visible; background: #fff; }
+.ds-paper .ds { display: block; width: var(--paper); height: auto; min-height: 0; overflow: visible; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.ds-paper .ds-main { display: block; height: auto; margin: 0; padding: 0; overflow: visible; }
+.ds-paper :is(.ds-pane, #pane-chart):not([hidden]) { display: block; height: auto; padding: 0; overflow: visible; }
+.ds-paper-head { margin: 0 0 10px; font-size: 12px; line-height: 1.45; }
+.ds-paper-head h1 { margin: 0; font: 700 20px/1.25 var(--font-sans); }
+.ds-paper-head p { margin: 2px 0 6px; color: var(--text-muted); }
+.ds-paper-head .ds-paper-words { color: var(--text-primary); }
+.ds-paper-head ul { margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+.ds-paper .ds-plot, .ds-paper #pane-chart > .ds-plot { flex: none; width: var(--paper); height: 350px; min-height: 0; break-inside: avoid; }
+.ds-paper #pane-chart > .ds-plot.small { height: 250px; }
+.ds-paper .ds-table-wrap { overflow: visible; }
+.ds-paper .ds-table { font-size: calc(12px * var(--fit, 1)); }
+.ds-paper .ds-table :is(th, td) { position: static; padding: .28em 1em .28em .45em; font-size: 1em; }
+.ds-paper .ds-table thead th { white-space: normal; }
+.ds-paper tbody .ds-named { max-width: 26em; }
+.ds-paper thead .ds-named { max-width: 16em; }
+.ds-paper .ds-fits tbody th { min-width: 0; white-space: nowrap; }
+.ds-paper .ds-table .ds-th-note { display: none; }
+.ds-paper .ds-table tr { break-inside: avoid; }
+.ds-paper .ds-table :is(.ds-exact, .ds-below-draws th) { font-size: .9em; }
+.ds-paper .ds-fits :is(th, td):last-child:not(.wrap) { display: none; }
+.ds-paper .ds-calc { display: block; }
+.ds-paper .ds-card { margin: 0 0 12px; padding: 0; border: 0; background: none; break-inside: avoid; }
+/* what is typed and chosen, as text (paper.js), which breaks where a field would cut it */
+.ds-paper .ds-card .ds-inline :is(input, select) { display: none; }
+.ds-paper .ds-calc .ds-inline label { gap: 5px; align-items: baseline; }
+.ds-paper-typed { min-width: 0; color: var(--text-primary); overflow-wrap: anywhere; }
+.ds-paper .ds-help { container-type: normal; font-size: 12px; }
+.ds-paper .ds-help :is(.ds-fam, table.ds-ref tr, li) { break-inside: avoid; }
+/* the names of the families run on: Safari has no columns on paper */
+.ds-paper .ds-help .ds-toc { columns: auto; padding: 0; }
+.ds-paper .ds-help .ds-toc li { display: inline; }
+.ds-paper .ds-help .ds-toc li a { white-space: nowrap; }
+.ds-paper .ds-help .ds-toc li:not(:last-child)::after { content: ' · '; }
+/* Nothing stands by itself at the foot of a sheet. A heading, the top of a table and the name of some rows hold a place
+   under themselves that is not to be cut, and what follows stands in it: with too little left of a sheet all of it goes
+   to the next. (break-after: avoid would say it shorter, but Safari does not know it.) */
+.ds-paper .ds-results-head { display: block; }
+.ds-paper :is(.ds-help :is(h2, h3, h4), .ds-results-head, .ds-sample-head) { --keep: 70px; }
+.ds-paper .ds-help h4:has(+ .ds-fam) { --keep: 360px; }
+.ds-paper .ds-results-head:has(+ .ds-plot) { --keep: 370px; }
+.ds-paper .ds-table-wrap { --keep: 50px; }
+.ds-paper .ds-table tr.group div { --keep: 40px; }
+.ds-paper :is(.ds-help :is(h2, h3, h4), .ds-results-head, .ds-sample-head, .ds-table tr.group div, .ds-table tbody:has(> .group)) { break-inside: avoid; }
+.ds-paper :is(.ds-help :is(h2, h3, h4), .ds-results-head, .ds-sample-head, .ds-table tr.group div)::after, .ds-paper .ds-table-wrap::before { content: ''; display: block; height: var(--keep); margin-bottom: calc(-1 * var(--keep)); }
+.ds-paper .ds-table-wrap::before { break-inside: avoid; }
+/* the report in its window, in the place of the page */
+.ds-paper-other body > :not(.ds-paper-report) { display: none !important; }
+.ds-paper-report { print-color-adjust: exact; -webkit-print-color-adjust: exact; }

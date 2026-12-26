@@ -12,19 +12,19 @@
 import { BOOT_MIN, BOOT_MAX, BOOT_DRAWS_MAX } from './bootstrap.js';
 import { familyById } from './families.js';
 import { symbolOf } from './kit.js';
-import { fmt, fmtTook, parseNum } from './format.js';
-import { el } from './dom.js';
+import { fmt, fmtTook, parseCount } from './format.js';
+import { el, rowHead } from './dom.js';
 
 /**
  * @param {Object} app
- * @param {{now: function(): ?Object, keyOf: function(Object): string, nameOf: function(Object): string, redraw: function()}} fits
- *   now: the fits as they stand, { sig, values, results, trials }, or null
+ * @param {{now: function(): ?Object, keyOf: function(Object): string, nameOf: function(Object): string, redraw: function(), show: function(string)}} fits
+ *   now: the fits as they stand, { sig, values, results, trials }, or null; show: draw them with this one among them
  */
 export function setupBoot(app, fits) {
   const $ = (id) => document.getElementById(id);
   const st = () => app.state.fit;
   const which = $('dsBootWhich');
-  let done = null;         // { sig, key, out }
+  let done = null;         // { sig, key, name, seed, out }
   let running = null;
 
   const idle = () => {
@@ -41,8 +41,8 @@ export function setupBoot(app, fits) {
   }
 
   function settings() {
-    const samples = parseNum(st().bootN);
-    const seed = parseNum(st().bootSeed);
+    const samples = parseCount(st().bootN);
+    const seed = parseCount(st().bootSeed);
     const okN = Number.isInteger(samples) && samples >= BOOT_MIN && samples <= BOOT_MAX;
     $('dsBootN').setAttribute('aria-invalid', String(!okN));
     $('dsBootSeed').setAttribute('aria-invalid', String(!Number.isInteger(seed)));
@@ -79,15 +79,17 @@ export function setupBoot(app, fits) {
       });
       if (running !== me) return;
       idle();
-      done = { sig: me.sig, key: fits.keyOf(r), name: r.label, out };
+      done = { sig: me.sig, key: fits.keyOf(r), name: r.label, seed, out };
       say(`${out.done.toLocaleString('en')} samples of ${out.n.toLocaleString('en')} values in ${fmtTook(performance.now() - t0)}${out.failed ? `; ${out.failed.toLocaleString('en')} more could not be fitted and are left out` : ''}.`);
     } catch (e) {
       if (running !== me) return;
       idle();
       say(e.message === 'stopped' ? 'Stopped.' : e.message, e.message !== 'stopped');
+      render();
+      return;
     }
     render();
-    fits.redraw();
+    fits.show(done.key);
   }
 
   /* The p-value in words. */
@@ -103,7 +105,20 @@ export function setupBoot(app, fits) {
 
   function table(id, head, rows) {
     const t = $(id);
-    t.replaceChildren(el('thead', {}, el('tr', {}, ...head.map((h, i) => el('th', { class: i ? '' : 'text', text: h })))), el('tbody', {}, ...rows.map((r) => el('tr', {}, ...r.map((c) => el('td', { text: c }))))));
+    t.replaceChildren(el('thead', {}, el('tr', {}, ...head.map((h, i) => el('th', { class: i ? '' : 'text', text: h })))), el('tbody', {}, ...rows.map((r) => el('tr', {}, ...r.map((c, i) => (i ? el('td', { text: c }) : rowHead(c)))))));
+  }
+
+  /* The two tables of a run: { head, rows } of the tests and of the intervals. */
+  function tablesOf({ out }) {
+    const tests = [['K–S D', out.fit.ks, out.fit.ksP, out.p.ks], ['A²', out.fit.ad, out.fit.adP, out.p.ad], ['W²', out.fit.cvm, NaN, out.p.cvm], ['χ²', out.fit.chi2, out.fit.chi2p, out.p.chi2]].filter((t) => Number.isFinite(t[3]));
+    const line = (label, q) => [label, fmt(q.estimate, 5), fmt(q.se, 3), `${fmt(q.lo, 4)} to ${fmt(q.hi, 4)}`];
+    return [
+      { head: ['Test', 'The data’s', 'p by the samples', 'p by the table'], rows: tests.map(([label, v, pt, pb]) => [label, fmt(v, 4), fmt(pb, 3), Number.isFinite(pt) ? fmt(pt, 3) : '—']) },
+      { head: ['', 'The fit’s', 'Standard error', '95 % interval'], rows: [
+        ...familyById(out.family).params.filter((p) => out.params[p.key]).map((p) => line(symbolOf(p), out.params[p.key])),
+        ...out.percentiles.map((q) => line(q.p === 50 ? 'Median' : `P${q.p}`, q)),
+      ] },
+    ];
   }
 
   function render() {
@@ -118,16 +133,18 @@ export function setupBoot(app, fits) {
     const shown = done && done.sig === now.sig && done.key === which.value ? done : null;
     $('dsBootOut').hidden = !shown;
     if (!shown) { if (!running && !$('dsBootState').classList.contains('error')) say(''); return; }
-    const { out } = shown;
-    const fam = familyById(out.family);
     $('dsBootWords').textContent = verdict(shown);
-    const tests = [['K–S D', out.fit.ks, out.fit.ksP, out.p.ks], ['A²', out.fit.ad, out.fit.adP, out.p.ad], ['W²', out.fit.cvm, NaN, out.p.cvm], ['χ²', out.fit.chi2, out.fit.chi2p, out.p.chi2]].filter((t) => Number.isFinite(t[3]));
-    table('dsBootTests', ['Test', 'The data’s', 'p by the samples', 'p by the table'], tests.map(([label, v, pt, pb]) => [label, fmt(v, 4), fmt(pb, 3), Number.isFinite(pt) ? fmt(pt, 3) : '—']));
-    const line = (label, q) => [label, fmt(q.estimate, 5), fmt(q.se, 3), `${fmt(q.lo, 4)} to ${fmt(q.hi, 4)}`];
-    table('dsBootRanges', ['', 'The fit’s', 'Standard error', '95 % interval'], [
-      ...fam.params.filter((p) => out.params[p.key]).map((p) => line(symbolOf(p), out.params[p.key])),
-      ...out.percentiles.map((q) => line(q.p === 50 ? 'Median' : `P${q.p}`, q)),
-    ]);
+    const [tests, ranges] = tablesOf(shown);
+    table('dsBootTests', tests.head, tests.rows);
+    table('dsBootRanges', ranges.head, ranges.rows);
+  }
+
+  /** What the samples told, for the report: { words, tables }; null where none are of the fits as they stand. */
+  function report() {
+    const now = fits.now();
+    if (!done || !now || done.sig !== now.sig) return null;
+    const { out, name, seed } = done;
+    return { words: `${out.done.toLocaleString('en')} samples of ${out.n.toLocaleString('en')} values, drawn from the fitted distribution (${name}, seed ${seed}) and fitted again. ${verdict(done)}`, tables: tablesOf(done) };
   }
 
   function restore() {
@@ -145,6 +162,7 @@ export function setupBoot(app, fits) {
 
   return {
     render,
+    report,
     /** The band of a fit's cumulative curve, while it is of the fits as they stand; or null. */
     band(key) { const now = fits.now(); return done && now && done.sig === now.sig && done.key === key ? done.out.band : null; },
     /** A new fit ends a run. */

@@ -26,14 +26,22 @@
 
    The method of moments matches the mean and variance of the values (and
    the skewness for three parameters), not of their logarithms.
+
+   Values known only as limits ("<0.5", see limits.js) count in the
+   likelihood with the probability of lying beyond them. A family is then
+   fitted by a search over its parameters from its fit to half the limits;
+   the K-S D is taken from the data's own curve as far as they tell it, and
+   A², W², the chi-square and every p-value are left out, as they are made
+   for complete data. So is the method of moments.
    ========================================================================== */
 
 import { FAMILIES, familyById } from './families.js';
-import { describeSample } from './kit.js';
+import { describeSample, symbolOf } from './kit.js';
 import { makeDistribution } from './dist.js';
 import { gammaInc } from './special.js';
 import { hessian, invertMatrix, nelderMead, newtonSystem } from './numeric.js';
 import { tally } from './discrete.js';
+import { limitsLogLik, withLimits, ksOfSteps } from './limits.js';
 
 export const FIT_MIN_SAMPLE = 5;
 
@@ -53,9 +61,11 @@ export const CRITERIA = [
 /** '' or why a family cannot be fitted to this sample. */
 export function whyNot(fam, s, opts = {}) {
   if (!fam.fit) return fam.notFitted ? `is not fitted: ${fam.notFitted}` : 'is not fitted';
-  if (s.n < FIT_MIN_SAMPLE) return `needs at least ${FIT_MIN_SAMPLE} values`;
+  if ((s.total ?? s.n) < FIT_MIN_SAMPLE) return `needs at least ${FIT_MIN_SAMPLE} values`;
   if (!s.distinct) return 'needs values that differ';
-  const reason = fam.fit.applicable ? fam.fit.applicable(s, opts) : '';
+  if (s.limits && fam.fit.regular === false) return 'ends at the least and the largest value, which limits do not tell';
+  if (s.limits && fam.id === 'binomial' && !opts.trials) return 'needs the number of trials n, given in the fit settings, when some values are limits';
+  const reason = fam.fit.applicable ? fam.fit.applicable(s.limits ? s.filled : s, opts) : '';
   return reason || '';
 }
 
@@ -144,6 +154,121 @@ function guessFromSample(fam, s) {
   return out;
 }
 
+/* The log-likelihood of a sample: the density of each value and, of a limit, the probability beyond it. */
+function logLik(fam, s, p) {
+  let ll = 0;
+  for (let i = 0; i < s.n; i++) ll += fam.logpdf(s.x[i], p);
+  ll *= s.each ?? 1;
+  if (s.limits) {
+    ll += limitsLogLik({
+      discrete: fam.kind === 'discrete',
+      logcdf: (x) => (fam.logcdf ? fam.logcdf(x, p) : Math.log(fam.cdf(x, p))),
+      logsf: (x) => (fam.logsf ? fam.logsf(x, p) : Math.log(fam.sf(x, p))),
+    }, s.limits);
+  }
+  return ll;
+}
+
+/* The parameters a fit estimates as numbers with no bounds, for a family that has no such list of its own. */
+function freeOf(fam) {
+  if (fam.free) return fam.free;
+  const isP = (key) => fam.params.find((d) => d.key === key).domain.startsWith('prob');
+  const { keys } = fam.fit;
+  return {
+    keys,
+    to: (p) => keys.map((k) => (isP(k) ? Math.log(p[k] / (1 - p[k])) : Math.log(p[k]))),
+    from: (z, p0) => ({ ...p0, ...Object.fromEntries(keys.map((k, i) => [k, isP(k) ? 1 / (1 + Math.exp(-z[i])) : Math.exp(z[i])])) }),
+  };
+}
+
+/* Shapes that run off to another family's when the data are not their own: past this they are said to be at their limit. */
+const RUNS_TO = { nu: 1e5, d1: 1e5, d2: 1e5, r: 1e6 };
+
+/* Some values of a large sample, evenly along their order. */
+const THIN_TO = 300;
+function thinned(x) {
+  const step = Math.ceil(x.length / THIN_TO);
+  const first = step >> 1;
+  return Float64Array.from({ length: Math.floor((x.length - first - 1) / step) + 1 }, (_, i) => x[first + i * step]);
+}
+
+/* The last steps to the least of f, whose place and scales are known nearly: Newton's, on differences a twentieth of a
+   parameter's own uncertainty apart. Null where f is not shaped like a bowl there. */
+function newtonMin(f, from, scales) {
+  const h = scales.map((v) => 0.05 * v);
+  let z = from;
+  let fz = f(z);
+  for (let round = 0; round < 12; round++) {
+    const g = z.map((v, i) => { const at = (d) => f(z.map((w, j) => (j === i ? w + d : w))); return (at(h[i]) - at(-h[i])) / (2 * h[i]); });
+    const C = invertMatrix(hessian(f, z, h));
+    if (!C || C.some((row, i) => !(row[i] > 0))) return null;
+    const step = C.map((row) => row.reduce((a, c, j) => a + c * g[j], 0));
+    if (!step.every(Number.isFinite)) return null;
+    let next = null;
+    for (let t = 1; t > 1e-4 && !next; t /= 2) {
+      const x = z.map((v, i) => v - t * step[i]);
+      const fx = f(x);
+      if (fx <= fz) next = { x, fx };
+    }
+    if (!next) return { x: z, f: fz };
+    z = next.x;
+    fz = next.fx;
+    if (step.every((d, i) => Math.abs(d) < 1e-6 * scales[i])) return { x: z, f: fz };
+  }
+  return { x: z, f: fz };
+}
+
+/* How far each parameter may be moved before f is a half above its least. */
+function scalesOf(f, x) {
+  const f0 = f(x);
+  return x.map((v, i) => {
+    const up = (d) => Math.max(f(x.map((w, j) => (j === i ? w + d : w))), f(x.map((w, j) => (j === i ? w - d : w)))) - f0;
+    let d = 1e-3 * Math.max(Math.abs(v), 1e-3);
+    for (let round = 0; round < 60; round++) {
+      const rise = up(d);
+      if (rise > 0.2 && rise < 1.2) break;
+      d *= rise > 0 && Number.isFinite(rise) ? Math.min(4, Math.max(0.25, Math.sqrt(0.5 / rise))) : rise > 0 ? 0.25 : 4;
+    }
+    return d;
+  });
+}
+
+/* Maximum likelihood with limits among the values: a search from the fit to
+   half the limits, and one from a plain member of the family, since the
+   first may have run off to where the likelihood is flat. For a large sample
+   both are made on some of its values, and the last steps on all of them. */
+function limitsMle(fam, s, opts) {
+  const free = freeOf(fam);
+  const large = s.n > 2 * THIN_TO;
+  const from = fitFamily(fam, large ? describeSample(thinned(s.filled.x)) : s.filled, 'mle', { ...opts, errors: false });
+  if (from.why) return { why: from.why };
+  const p0 = from.params;
+  const cost = (sample) => (z) => {
+    let p;
+    try { p = free.from(z, p0); } catch (e) { return Infinity; }
+    const ll = logLik(fam, sample, p);
+    return Number.isNaN(ll) ? Infinity : -ll;
+  };
+  let some = s;
+  if (large) { const x = thinned(s.x); some = { ...s, x, n: x.length, each: s.n / x.length }; }
+  const nll = cost(some);
+  let best = null;
+  for (const start of [p0, { ...p0, ...fam.defaults, ...guessFromSample(fam, s.filled), ...(opts.trials && 'n' in p0 ? { n: p0.n } : {}) }]) {
+    const z0 = free.to(start);
+    if (!z0.every(Number.isFinite) || !Number.isFinite(nll(z0))) continue;
+    const got = nelderMead(nll, z0, { restarts: 3 });
+    if (!best || got.f < best.f) best = got;
+  }
+  if (large && best && Number.isFinite(best.f)) {
+    const scales = scalesOf(nll, best.x);
+    best = newtonMin(cost(s), best.x, scales) || nelderMead(cost(s), best.x, { steps: scales, xtol: 1e-7 });
+  }
+  if (!best || !Number.isFinite(best.f)) return { why: 'could not be fitted to this sample' };
+  const params = free.from(best.x, p0);
+  const ran = free.keys.find((k) => params[k] > (RUNS_TO[k] ?? Infinity));
+  return { params, atLimit: !!ran, k: free.keys.length, note: [fam.kind === 'discrete' && 'n' in p0 ? `n = ${p0.n} given` : '', ran ? `${symbolOf(fam.params.find((d) => d.key === ran))} ran to its limit: the sample settles no value for it` : ''].filter(Boolean).join('; ') };
+}
+
 /* Maximum likelihood for a family without a method of its own: Nelder-Mead
    on the free parameters from the moment fit or the defaults. */
 function genericMle(fam, s) {
@@ -152,8 +277,7 @@ function genericMle(fam, s) {
   const nll = (z) => {
     let p;
     try { p = fam.free.from(z, p0); } catch (e) { return Infinity; }
-    let ll = 0;
-    for (let i = 0; i < s.n; i++) ll += fam.logpdf(s.x[i], p);
+    const ll = logLik(fam, s, p);
     return Number.isNaN(ll) ? Infinity : -ll;
   };
   const starts = [];
@@ -173,7 +297,7 @@ function genericMle(fam, s) {
  * One family fitted to a described sample by one method, and scored.
  *
  * @param {Object} fam
- * @param {Object} s       describeSample(values)
+ * @param {Object} s       describeSample(values), or withLimits of it
  * @param {'mle'|'mom'} method
  * @param {Object} opts    { trials } for the binomial and beta-binomial; { errors: false } leaves the standard errors out
  */
@@ -183,7 +307,8 @@ export function fitFamily(fam, s, method, opts = {}) {
   if (reason) return { ...base, why: reason };
   let out;
   try {
-    if (method === 'mom') out = normalise(fam.fit.mom ? fam.fit.mom(s, opts) : genericMom(fam, s));
+    if (s.limits) out = method === 'mom' ? { why: 'the method of moments needs every value, and some are only limits' } : limitsMle(fam, s, opts);
+    else if (method === 'mom') out = normalise(fam.fit.mom ? fam.fit.mom(s, opts) : genericMom(fam, s));
     else out = normalise(fam.fit.mle ? fam.fit.mle(s, opts) : genericMle(fam, s));
   } catch (e) {
     return { ...base, why: 'the fit failed: ' + e.message };
@@ -262,14 +387,15 @@ export function adPValue(a2) {
  * How well distribution D describes the sample s, with k fitted parameters.
  */
 export function scoreFit(D, s, k, { edges = false } = {}) {
-  const n = s.n;
+  const n = s.total ?? s.n;
   let logL = 0;
   let outside = 0;
-  for (let i = 0; i < n; i++) {
+  for (let i = 0; i < s.n; i++) {
     const lp = D.logpdf(s.x[i]);
     if (!(lp > -Infinity)) outside++;
     logL += lp;
   }
+  if (s.limits) logL += limitsLogLik({ discrete: D.kind === 'discrete', logcdf: D.logcdf, logsf: D.logsf }, s.limits);
   if (Number.isNaN(logL)) logL = -Infinity;
   const out = {
     logL, outside,
@@ -277,6 +403,7 @@ export function scoreFit(D, s, k, { edges = false } = {}) {
     aicc: n - k - 1 > 0 ? 2 * k - 2 * logL + 2 * k * (k + 1) / (n - k - 1) : Infinity,
     bic: k * Math.log(n) - 2 * logL,
   };
+  if (s.limits) return { ...out, tested: n, ks: ksOfSteps(D, s.steps), ksP: NaN, ad: NaN, adP: NaN, cvm: NaN, chi2: NaN, chi2df: NaN, chi2p: NaN };
   if (D.kind === 'discrete') return { ...out, ...discreteTests(D, s, k) };
   /* the tests, on the values strictly inside the support when the fit's ends are the sample's */
   const F = [];
@@ -361,8 +488,7 @@ function standardErrors(fam, s, params, out) {
   const nll = (t) => {
     const p = { ...params };
     keys.forEach((key, i) => { p[key] = t[i]; });
-    let ll = 0;
-    for (let i = 0; i < s.n; i++) ll += fam.logpdf(s.x[i], p);
+    const ll = logLik(fam, s, p);
     return Number.isFinite(ll) ? -ll : NaN;
   };
   /* Each step sized to the parameter's own uncertainty, not to its size: a
@@ -407,12 +533,12 @@ function standardErrors(fam, s, params, out) {
  * Every requested family fitted by every requested method.
  *
  * @param {number[]} values
- * @param {Object} opts { kind: 'continuous'|'discrete', methods: ['mle', 'mom'], families: ids|null, trials }
+ * @param {Object} opts { kind: 'continuous'|'discrete', methods: ['mle', 'mom'], families: ids|null, trials, limits: values known only as limits }
  * @param {function(number, number, string)} [progress]
  * @returns {{sample: Object, results: Object[]}}
  */
 export function fitAll(values, opts = {}, progress = null) {
-  const s = describeSample(values);
+  const s = withLimits(describeSample(values), opts.limits || null);
   const kind = opts.kind || (s.allInteger && s.nonneg ? 'discrete' : 'continuous');
   const methods = opts.methods && opts.methods.length ? opts.methods : ['mle'];
   const fams = (opts.families ? opts.families.map(familyById).filter(Boolean) : FAMILIES).filter((f) => f.kind === kind && f.fit);
