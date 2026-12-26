@@ -106,7 +106,7 @@ check('a link holds only what an address takes as it is', /^[A-Za-z0-9_-]+$/.tes
 check('and gives the pile back', O.decode(code), { name: pile.name, text: pile.text, n: 3 });
 check('cut short, changed or something else: no pile', [code.slice(0, -5), code.slice(0, 10), '', 'inte en länk!', btoa('{"n":"x"}'), btoa('[1]'), btoa('null'), btoa('{"n":"x","k":"hej"}'), O.encode({ name: 'x', text: 'x = 1\n'.repeat(2000) })].map(O.decode), Array(9).fill(null));
 check('nor what is not written as text is', O.decode(Buffer.concat([Buffer.from('{"n":"L'), Buffer.from([0xe4]), Buffer.from('xa","k":"7*8"}')]).toString('base64url')), null);
-check('a name is tidied, and never missing', [O.tidyName('  Min   läxa '), O.tidyName(''), O.tidyName(null), O.tidyName('x'.repeat(60)).length], ['Min läxa', 'Min hög', 'Min hög', 40]);
+check('a name is tidied, and never missing', [O.tidyName('  Min   läxa '), O.tidyName(''), O.tidyName(null), O.tidyName('x'.repeat(60)).length, O.tidyName(`${'x'.repeat(39)} y`).length], ['Min läxa', 'Min hög', 'Min hög', 40, 39]);
 
 console.log(`\n${count - failed} of ${count} checks passed`);
 process.exitCode = failed ? 1 : 0;

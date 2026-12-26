@@ -34,6 +34,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unicodedata
 import urllib.request
 
@@ -264,6 +265,15 @@ class Page:
             return 'EXCEPTION: ' + str(res['exceptionDetails'].get('exception', {}).get('description', ''))[:300]
         return res.get('result', {}).get('value')
 
+    async def until(self, expr, want=True, seconds=20):
+        """Ask until the answer is the wanted one, and give back the last answer."""
+        end = time.monotonic() + seconds
+        while True:
+            got = await self.ev(expr)
+            if got == want or time.monotonic() > end:
+                return got
+            await asyncio.sleep(0.03)
+
     async def click(self, selector):
         """A real click, with the mouse."""
         x, y = await self.ev(f"(e => {{ e.scrollIntoView({{ block: 'center' }}); const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})(document.querySelector({json.dumps(selector)}))")
@@ -339,15 +349,16 @@ DONE = "(() => { const c = document.getElementById('fc-photo-cancel'); return !d
 
 
 async def wait_reading(page, limit=90):
-    """Until the reading is over; every status the page showed on the way."""
+    """Until the reading is over; every status the page showed on the way, the last one with them."""
     seen = []
     for _ in range(int(limit / 0.05)):
-        st = await page.ev(STATUS)
+        st, done = await page.ev(f'[{STATUS}, {DONE}]')  # in one question: the reading may end between two
         if st and (not seen or seen[-1] != st):
             seen.append(st)
-        if await page.ev(DONE):
-            break
+        if done:
+            return seen
         await asyncio.sleep(0.05)
+    print(f'      a reading that was not over after {limit} s; it said: {seen}')
     return seen
 
 
@@ -360,6 +371,23 @@ async def choose_file(page, path):
 async def read_file(page, path):
     await choose_file(page, path)
     return await wait_reading(page)
+
+
+async def drag_over(page, path):
+    """A file held over the editor: where, and which. The system tells of it again and again for as long as it is
+    there; if the page moves under it, the first of these finds only that something else is there now."""
+    await page.ev('document.fonts.ready.then(() => true)')
+    # (scrolled at once, and not gently as the page does it when the editor opens: it is to stand still)
+    x, y = await page.ev("(e => { e.scrollIntoView({ block: 'start' }); const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + 40]; })(document.getElementById('fc-editor'))")
+    held = {'x': x, 'y': y, 'data': {'items': [], 'files': [path], 'dragOperationsMask': 1}}
+    for kind in ('dragEnter', 'dragOver', 'dragOver'):
+        await page.call('Input.dispatchDragEvent', {'type': kind, **held})
+    return held
+
+
+async def drop(page, held):
+    for kind in ('dragOver', 'dragOver', 'drop'):
+        await page.call('Input.dispatchDragEvent', {'type': kind, **held})
 
 
 async def open_editor(page, lang=None):
@@ -546,22 +574,16 @@ async def main():
         check('the pasted picture gives its words', score(await page.ev(BOX), SHEETS['två-listor'])[0] >= len(COLOURS_L + COLOURS_R) - 1, True)
         await page.ev("document.querySelector('[data-on-click=\"fc:closeEditor\"]').click()")
         await open_editor(page)
-        x, y = await page.ev("(r => [r.left + r.width / 2, r.top + 40])(document.getElementById('fc-editor').getBoundingClientRect())")
-        drag = {'items': [], 'files': [files['numrerad']], 'dragOperationsMask': 1}
-        for kind in ('dragEnter', 'dragOver'):
-            await page.call('Input.dispatchDragEvent', {'type': kind, 'x': x, 'y': y, 'data': drag})
-        check('a picture dragged over the editor marks it', await page.ev("document.getElementById('fc-editor').classList.contains('fc-drop')"), True)
-        await page.call('Input.dispatchDragEvent', {'type': 'drop', 'x': x, 'y': y, 'data': drag})
+        held = await drag_over(page, files['numrerad'])
+        check('a picture dragged over the editor marks it', await page.until("document.getElementById('fc-editor').classList.contains('fc-drop')"), True)
+        await drop(page, held)
         await wait_reading(page)
         check('a dropped picture is read', score(await page.ev(BOX), SHEETS['numrerad'])[0] >= len(EN_BODY) - 1, True)
         text = os.path.join(folder, 'glosor.txt')
         with open(text, 'w', encoding='utf-8') as f:
             f.write('hund = dog\n')
-        drag = {'items': [], 'files': [text], 'dragOperationsMask': 1}
-        for kind in ('dragEnter', 'dragOver', 'drop'):
-            await page.call('Input.dispatchDragEvent', {'type': kind, 'x': x, 'y': y, 'data': drag})
-        await asyncio.sleep(0.3)
-        check('a file that is no picture is not read', (await page.ev(STATUS)).startswith('Det där är ingen bild'), True)
+        await drop(page, await drag_over(page, text))
+        check('a file that is no picture is not read', await page.until(f"{STATUS}.startsWith('Det där är ingen bild')"), True)
         await page.ev("document.querySelector('[data-on-click=\"fc:closeEditor\"]').click()")
 
         # --- a phone ---------------------------------------------------------------------------------------

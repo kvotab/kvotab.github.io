@@ -429,8 +429,32 @@ async def people(page):
     page.check('the loudspeaker is as each has it', [*said, await page.js(SOUND)], [['false', 'false'], ['true', 'true']])
     await page.reload()
     page.check('who practises is remembered', await page.ev("document.getElementById('wk-who').selectedOptions[0].textContent"), 'Anna Lo')
+
+    # --- another name --------------------------------------------------------------------
+    await page.ev("document.getElementById('wk-settings').open = true")
+    chosen = "document.getElementById('wk-who').selectedOptions[0].textContent"
+    at = "[document.getElementById('wk-rename').hidden, document.getElementById('wk-rename-btn').hidden, document.activeElement.id]"
+    await page.click('#wk-rename-btn')
+    page.check('a name is changed where the button for it was, and is there to be written over',
+               await page.js("(i => [i.value, i.selectionStart, i.selectionEnd])(document.getElementById('wk-called'))") + await page.js(at), ['Anna Lo', 0, 7, False, True, 'wk-called'])
+    await page.type('Bo')
+    await page.key('Escape')
+    page.check('Escape leaves it as it was', [await page.js(at), await page.ev(chosen)], [[True, False, 'wk-rename-btn'], 'Anna Lo'])
+    await page.click('#wk-rename-btn')
+    await page.type(' ')
+    await page.key('Enter')
+    page.check('nobody is without a name', [await page.js(at), await page.ev(chosen)], [[False, True, 'wk-called'], 'Anna Lo'])
+    await page.type(' Anna  Li ')
+    await page.key('Enter')
+    page.check('the new one is in the list, on the buttons and in what is kept', [await page.js(at), await page.ev(chosen), await page.text('#wk-rename-btn'), await page.text('#wk-remove'), (await page.kept())['name']],
+               [[True, False, 'wk-rename-btn'], 'Anna Li', 'Byt namn på Anna Li', 'Ta bort Anna Li', 'Anna Li'])
+    await page.click('#wk-rename-btn')
+    await page.type('Bo')
+    await page.ev(who.format('p1'))
+    page.check('one that is being written is not given to whoever is chosen instead', [(await page.js(at))[:2], await page.js("Object.values(WK.inspect().store.profiles).map(p => p.name)")], [[True, False], ['Jag', 'Anna Li']])
+    await page.ev(who.format('p2'))
     await page.ev("document.getElementById('wk-remove').click()")
-    page.check('removing asks first', [await page.text('#wk-remove'), await page.ev("document.getElementById('wk-who').options.length")], ['Tryck igen för att ta bort Anna Lo', 2])
+    page.check('removing asks first', [await page.text('#wk-remove'), await page.ev("document.getElementById('wk-who').options.length")], ['Tryck igen för att ta bort Anna Li', 2])
     await page.ev("document.getElementById('wk-remove').click()")
     page.check('then removes', await page.ev("[document.getElementById('wk-who').options.length, document.getElementById('wk-remove').hidden]"), [1, True])
 
@@ -556,7 +580,7 @@ async def phone(page, width, height, name):
     still = await page.js(STILL)
     page.check(f'{name}: no tap can zoom the page (fields 16px, no double-tap zoom), and the page itself cannot move',
                [still['smallest'] >= 16, still['fields'], still['touch'], still['html'], still['body'], still['overscroll'], still['sideways']],
-               [True, 5, 'manipulation', 'hidden', 'fixed', ['none', 'contain'], 'hidden'])
+               [True, 6, 'manipulation', 'hidden', 'fixed', ['none', 'contain'], 'hidden'])
     page.check(f'{name}: no horizontal scroll on the home view',
                await page.ev("[document.documentElement.scrollWidth - document.documentElement.clientWidth, (s => s.scrollWidth - s.clientWidth)(document.getElementById('wk-scroll'))]"),
                [0, 0])

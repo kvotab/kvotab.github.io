@@ -223,7 +223,7 @@ class Safari(driver.Page):
         self.pending[self.n] = future = asyncio.get_running_loop().create_future()
         self.proc.stdin.write(f'EVAL {self.n} {base64.b64encode(body.encode()).decode()}\n'.encode())
         await self.proc.stdin.drain()
-        got = await asyncio.wait_for(future, max(60, driver.PATIENCE + 30))  # longer than what waits in the page itself
+        got = await asyncio.wait_for(future, driver.ANSWERS)
         if got.startswith('!'):
             raise RuntimeError(got[1:400])
         return got

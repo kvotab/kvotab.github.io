@@ -20,8 +20,9 @@
 
    Progress is kept per fact and per person in localStorage, under
    'winnetkakort.v1' (winnetkakort-keep.js says how it looks). That is the
-   only state that outlives the page, and it never leaves the browser other
-   than in the file somebody asks for.
+   only state that outlives the page. It leaves the browser in the file that
+   somebody asks for, and to the family's other devices when somebody has
+   chosen that (winnetkakort-family.js).
    ========================================================================== */
 
 const WK = (() => {
@@ -51,6 +52,8 @@ const WK = (() => {
     }
   }
 
+  const changed = () => { if (typeof KVOT_FAMILY !== 'undefined') KVOT_FAMILY.changed('winnetkakort'); };
+
   function save() {
     const text = JSON.stringify(store);
     try {
@@ -65,6 +68,7 @@ const WK = (() => {
         notifyUser('Framstegen kan inte sparas i den här webbläsaren. De finns kvar tills du stänger sidan.');
       }
     }
+    changed();
   }
 
   /*
@@ -89,6 +93,45 @@ const WK = (() => {
     }
     if (!$('wk-home').hidden && (stored || WK_HOME.drawnOn() !== today())) WK_HOME.render();
   }
+
+  /** The store as it is now, if another tab has written it a moment ago too: for whoever cannot wait to be told of that. */
+  const latest = () => { reread(); return store; };
+
+  /* The same button, tile or square, when the view has been drawn anew. */
+  function sameAs(at) {
+    if (!at || at.isConnected) return at;
+    const by = ['set', 'group', 'key'].find(name => at.dataset[name]);
+    if (!by) return at.id ? $(at.id) : null;
+    return [...document.querySelectorAll(`[data-${by}][data-on-click="${at.dataset.onClick}"]`)].find(e => e.dataset[by] === at.dataset[by]) || null;
+  }
+
+  /**
+   * Goes on with another store, which has come from the family's other
+   * devices: only when busy() is false. What is chosen stays chosen, and what
+   * is looked at stays where it is, though there may be more above it; the
+   * keyboard, too.
+   */
+  function take(next) {
+    const me = store.current, at = document.activeElement, scroll = $('wk-scroll');
+    const looked = scroll.scrollTop > 0 && [...document.querySelectorAll('#wk-settings[open] fieldset, .wk-tile, #wk-grid')].find(e => e.getBoundingClientRect().bottom > scroll.getBoundingClientRect().top + 40 && e.getClientRects().length);
+    const was = looked && looked.getBoundingClientRect().top;
+    store = next;
+    save();
+    applySettings();
+    if ($('wk-home').hidden) return;
+    if (store.current !== me) WK_PROGRESS.start();
+    WK_HOME.render();
+    const now = looked && sameAs(looked);
+    if (now) scroll.scrollTop += now.getBoundingClientRect().top - was;
+    if (at && !at.isConnected && sameAs(at)) sameAs(at).focus({ preventScroll: true });
+  }
+
+  /** To end a question about removing something: that it goes for the family's other devices too, when it does. */
+  const everywhere = () => (typeof KVOT_FAMILY !== 'undefined' && KVOT_FAMILY.on('winnetkakort') ? ' på familjens alla enheter' : '');
+
+  let held = 0; // when a finger, or the mouse's button, went down that has not come up again
+  /** Somebody is in the middle of something: a press, which is lost if what it presses is drawn anew, a round, a box, a name being typed, a button that asks whether it is meant. */
+  const busy = () => (held && Date.now() - held < 120000) || WK_ROUND.going() || !!document.querySelector('.wk-box[open], .wk-btn-armed') || !!(document.activeElement && document.activeElement.closest('.wk-newperson'));
 
   const profile = () => store.profiles[store.current];
   const settings = () => profile().settings;
@@ -362,6 +405,7 @@ const WK = (() => {
         if (!field || !/^(INPUT|SELECT|TEXTAREA)$/.test(field.tagName)) window.scrollTo(0, 0);
       }, 100));
       window.addEventListener('click', onlyMeant, true);
+      for (const what of ['pointerdown', 'pointerup', 'pointercancel']) document.addEventListener(what, () => { held = what === 'pointerdown' ? Date.now() : 0; }, { capture: true, passive: true });
       window.addEventListener('storage', e => { if (e.key === STORE_KEY || e.key === null) reread(); });
       window.addEventListener('pageshow', e => { if (e.persisted) reread(); });
       document.addEventListener('visibilitychange', () => { if (!document.hidden) reread(); });
@@ -390,7 +434,7 @@ const WK = (() => {
 
   return {
     HARD, REPEAT, DAY, UNKNOWN,
-    store: () => store, save, profile, settings, today, applySettings,
+    store: () => store, latest, save, take, busy, everywhere, profile, settings, today, applySettings,
     setOf, factOf, factsOf, sameCards, isReal, ownPiles, record, statusOf, practised, nextPile, dayRound, answered,
     shuffle, mmss, oneDecimal, padOn, armed, disarm, showView,
     init, inspect,

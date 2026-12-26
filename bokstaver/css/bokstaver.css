@@ -142,6 +142,7 @@ body.bk-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .bk-hello h2 { margin: 22px 0 6px; font-size: 1.7rem; font-weight: 600; line-height: 1.2; }
 .bk-hello > p { margin: 0 0 18px; color: var(--text-secondary); font-size: 1.05rem; line-height: 1.55; }
 .bk-hello > .bk-hello-tip { margin: 22px 0 0; font-size: .95rem; }
+.bk-hello .bk-writers { margin: 14px 0 26px !important; }
 .bk-form { display: flex; flex-direction: column; gap: 8px; }
 .bk-form label, .bk-form-label { font-weight: 600; }
 .bk-form .bk-row { margin-top: 12px; }

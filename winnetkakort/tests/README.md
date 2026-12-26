@@ -1,12 +1,13 @@
 # Tests for winnetkakort.html
 
-Five files in Node, for the rules that have no page in them, three in headless
-Chrome, for the page and its looks, and one that puts the page in Safari's
-engine. `driver.py` is what the last four share.
+Six files in Node, for the rules that have no page in them, four in headless
+Chrome, for the page, its looks and a family's devices, and one that puts the
+page in Safari's engine. `driver.py` is what these last share, but for the
+family's devices, which have a driver of their own.
 
 ## In Node
 
-    for t in sets plan own keep paper; do node winnetkakort/tests/test-$t.js; done
+    for t in sets plan own keep paper family; do node winnetkakort/tests/test-$t.js; done
 
 No page and no browser, a second or so each. Each exits 0 when all its checks
 pass.
@@ -43,7 +44,7 @@ pass.
 
 ### test-plan.js
 
-62 checks of the rules about days:
+63 checks of the rules about days:
 
 - A day is the day where the child is, and the weeks have the numbers of a
   Swedish calendar, over New Year and the change to summer time.
@@ -71,7 +72,7 @@ pass.
 
 ### test-keep.js
 
-37 checks of what is kept:
+40 checks of what is kept:
 
 - A store is right in every field whatever was read: nothing, rubbish, or what
   an older version of the page kept, whose people keep their records, looks and
@@ -79,6 +80,7 @@ pass.
 - The file with everybody's progress, read into a browser with none and into
   one with some: the same name is the same person, of two records the one
   answered last counts, and the same file twice changes nothing.
+- A name that is cut short is the same when it is read again.
 
 ### test-paper.js
 
@@ -86,6 +88,35 @@ pass.
 question when the sheet is turned over, a page of problems and its key agree,
 a diploma says no more than there is, a name is text whatever is in it, and the
 pictures of the hints have the dots they should.
+
+### test-family.js
+
+68 checks of what a family's devices share, with the family link's own way of
+bringing them in step (`family/js/family-sync.js`) and no page:
+
+- **What goes and what stays.** Progress, settings, looks and piles go; who is
+  practising, what is folded, the sounds and the key pad stay. Nor does somebody
+  go whom the page has made up itself and nobody has practised as.
+- **Two devices that meet:** the same name is the same person and the same pile
+  the same pile; everybody has the best of both. What somebody has chosen stands
+  where the other has only what the page began with. Nobody is stopped by what is
+  no person or no pile, and nobody goes, however many they are.
+- **A card answered on both** counts all the answers, also when it was new to
+  both, and stands where the last one put it. Days are added up; bests are the
+  best. What one device has from a file of the other's is not counted twice.
+- **A round that was left** is on the others too, also when its device has just
+  joined. Of two it is the later day's, and of one day the one that had come
+  further. That it is over is no loss: an earlier day does not bring it back.
+- **What is removed is removed everywhere,** and only what somebody has removed:
+  not what a file, an old copy or a new device lacks.
+- **An earlier day that is brought back** gives what has been taken away since,
+  and leaves what is here as it is; a line that has been put right does not come
+  back beside the right one.
+- **Whoever is called Jag** becomes the one who uses the device, once that is
+  known, and what they have done goes with them.
+- Three devices that do things at random, lose answers and are given rubbish end
+  with the same (`family/tests/adapter.js`): `test-family.js 150 7` runs 150
+  rounds from the seed 7.
 
 ## In Chrome
 
@@ -127,7 +158,7 @@ of a fact, and a copy of the store. It is read-only.
 
 ### test-ui.py
 
-223 checks in 13 parts: the page played the way a child plays it.
+228 checks in 13 parts: the page played the way a child plays it.
 
 - **rounds:** ten cards all right, the record kept, each fact stored, the tile
   and the tables updated. A wrong answer waits, with Nästa kort focused, shows
@@ -143,7 +174,9 @@ of a fact, and a copy of the store. It is read-only.
   has been used.
 - **pad:** the key pad, with `inputmode="none"` so no system keyboard covers
   it. Settings survive a reload.
-- **people:** add, switch, remove and start over, each after asking twice.
+- **people:** add, switch, call somebody something else, remove and start over,
+  the last two after asking twice. A name that is being written is not given to
+  whoever is chosen meanwhile.
   Printing: 21 cards give two sheets, each with a front and a mirrored back,
   and `Page.printToPDF` gives four A4 pages. No more come from an iPhone, which
   has papers of its own whatever a page asks for (497.5 × 705 points of an A4,
@@ -188,7 +221,7 @@ of a fact, and a copy of the store. It is read-only.
 
 ### test-ui-more.py
 
-542 checks in 31 parts, what the page does around the round itself:
+544 checks in 31 parts, what the page does around the round itself:
 
 - **today, goal, path:** the day's round and what it is made of, the seven
   days, the goal and the days in a row; the pile that is next, and the star of
@@ -306,6 +339,36 @@ that:
 A test chooses a look the way a child does, by clicking its tile. The pages put
 the person's own look back whenever they redraw, so a `data-look` set from the
 test would not last.
+
+### test-family-ui.py
+
+    python3 winnetkakort/tests/test-family-ui.py               # or some parts by name
+
+105 checks in 9 parts, with two or three devices each: browser contexts with a
+storage of their own, a page of its own and a server for the family that the
+test starts itself, as it does the rest (`family/tests/devices.py`).
+
+- **without:** where there is no server nothing of it is seen, and where there
+  is one, nobody is asked before somebody joins.
+- **together:** a parent writes a pile on a computer, a child practises it on a
+  tablet, and the parent sees how it went.
+- **round:** in the middle of a round nothing is changed; one that is left
+  halfway is offered on the other device, with the cards that were left.
+- **removing:** a pile, somebody's progress, a person: gone on both, and the
+  question says that it will be.
+- **called:** whoever practised before anybody gave a name, beside the one who
+  uses the device, is on that device alone until they are called something.
+  Nothing is changed while a name is written; a field that is left open holds
+  nothing up.
+- **file:** a file that is read in takes nothing away, and what is in it comes to
+  all.
+- **tabs:** two tabs of one device beside another device.
+- **by_itself:** what came while the page was out of sight is there when it is
+  looked at again; what was chosen, what has the keyboard and what is looked at
+  stay where they were, a button that asks whether it is meant goes on asking,
+  and nothing is drawn anew under a finger.
+- **readable:** the section in the settings and the family's dialog, every text
+  measured in all twenty looks as in test-looks.py, and in windows down to 320 px.
 
 ## In Safari's engine
 

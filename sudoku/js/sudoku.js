@@ -5,15 +5,16 @@
    a lesson with its practice, bringing a puzzle in from a picture or text,
    typing one in, statistics. Everything is kept in this browser
    (localStorage sudoku.v1): settings, the game in progress and the ones
-   left half done, what has been solved, the daily puzzles, the training.
+   left half done, what has been solved, the daily puzzles, the training. In
+   a family (family/) SU_FAMILY shares it with the family's other devices.
 
    The logic lives in the other sudoku-*.js files: SU_CORE (the grid and the
    exact solver), SU_LOGIC (solving as a person does), SU_TEXT (the words of
    the hints), SU_LESSONS, SU_WORDS (the page's own words and its Help),
-   SU_BOARD (drawing), SU_SCAN (reading a picture), SU_RECORD (the days, the
-   daily puzzles, the history of games solved, the links and the progress
-   file), SU_MOVES (what a move changes) and SU_PICKS (several cells at
-   once). The library is sudoku/data (see
+   SU_BOARD (drawing), SU_SCAN (reading a picture), SU_RECORD (what is kept:
+   the games, the days, the daily puzzles, the history of games solved, the
+   links and the progress file), SU_MOVES (what a move changes) and SU_PICKS
+   (several cells at once). The library is sudoku/data (see
    sudoku/scripts/gen-sudoku-library.mjs). sudoku-sw.js, beside sudoku.html,
    keeps the page and what it has fetched for playing without a connection.
 
@@ -102,69 +103,112 @@ const SU = (() => {
   // ── Storage ──────────────────────────────────────────────────────────────
 
   const KEY = 'sudoku.v1';
-  const DEFAULTS = {
-    lang: '', mistakes: 'clash', peers: true, same: true, autoNotes: true, counts: true, timer: true,
-    coords: false, celebrate: true, notesStart: 'empty', hintStyle: 'steps',
-    shade: false, awake: true, side: 'right', newFrom: 'order',
-  };
-  let store = blank();
+  const DEFAULTS = R.DEFAULTS;
   // daily: the days' puzzles solved on their own day (the streak counts
   // these), dailyLate: those solved on a later day; history: one entry for
   // each game solved (SU_RECORD.entryOf), the latest last; asked: how many
-  // hints each technique has been asked for; draft: the puzzle being typed in.
-  function blank() {
-    return {
-      settings: Object.assign({}, DEFAULTS), current: null, games: {}, solved: {}, times: {},
-      stats: {}, daily: {}, dailyLate: {}, training: {}, asked: {}, draft: '', history: [], savedAt: 0,
-    };
-  }
-  const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
-  function load() {
-    try {
-      const raw = localStorage.getItem(KEY);
-      if (!raw) return;
-      const o = JSON.parse(raw);
-      if (!o || typeof o !== 'object') return;
-      store = Object.assign(blank(), o);
-      store.settings = Object.assign({}, DEFAULTS, o.settings || {});
-      for (const k of ['games', 'solved', 'times', 'stats', 'daily', 'dailyLate', 'training', 'asked']) if (!isObj(store[k])) store[k] = {};
-      if (!Array.isArray(store.history)) store.history = [];
-    } catch (e) { /* unreadable: start afresh */ }
-  }
-  let saveTimer = 0;
-  let unsaved = false;    // something changed here is not written yet
-  function save(now) {
-    clearTimeout(saveTimer);
-    unsaved = true;
-    const write = () => {
-      unsaved = false;
-      try {
-        if (game && !game.done) store.games[game.id] = serialise(game);
-        store.savedAt = Date.now();
-        localStorage.setItem(KEY, JSON.stringify(store));
-      } catch (e) { /* full or blocked: kept for this visit */ }
-    };
-    if (now) write(); else saveTimer = setTimeout(write, 250);
-  }
+  // hints each technique has been asked for; draft: the puzzle being typed
+  // in; mark: whose store it is, and which one it has grown out of
+  // (SU_FAMILY).
+  let store = R.sound(null);
   const S = () => store.settings;
 
-  // Solved library puzzles: a bit per puzzle, per level, as base64.
-  function solvedBits(level) {
-    const s = store.solved[level] || '';
-    const n = 1250;
-    const bytes = new Uint8Array(n);
-    try { const bin = atob(s); for (let i = 0; i < Math.min(n, bin.length); i++) bytes[i] = bin.charCodeAt(i); } catch (e) { /* none */ }
-    return bytes;
+  // Another tab, or the family link in it, may have kept something since the
+  // store was read here. So the text that this tab last read or wrote is
+  // remembered, and what has come since is taken in before anything is
+  // changed. (Nothing there at all is a browser that has been emptied: then
+  // what is in the memory goes on.)
+  let known = null;
+  const stored = () => { try { return localStorage.getItem(KEY); } catch (e) { return known; } };
+  function read() {
+    known = stored();
+    try { return R.sound(JSON.parse(known)); } catch (e) { return R.sound(null); }
   }
-  function markSolvedLib(level, n) {
-    const b = solvedBits(level);
-    b[(n - 1) >> 3] |= 1 << ((n - 1) & 7);
-    let bin = '';
-    let last = b.length;
-    while (last > 0 && !b[last - 1]) last--;
-    for (let i = 0; i < last; i++) bin += String.fromCharCode(b[i]);
-    store.solved[level] = btoa(bin);
+  // False when somebody else plays here by now: what the one before was about
+  // to do is not done to what is the other one's.
+  function reread() {
+    const text = stored();
+    if (!text || text === known) return true;
+    const was = store;
+    store = read();
+    if (!strangers(was, store)) { settle(was); return true; }
+    turnOver();
+    toast(t('otherPlays'), 5000);
+    return false;
   }
+  // Whether two stores are two persons': a mark begins with whose it is. A tab
+  // that has not heard that there is a family has one without: the other is
+  // somebody else's then if nothing that was begun or solved here is in it.
+  function strangers(a, b) {
+    const [x, y] = [a, b].map((s) => String(s.mark || '').split('.')[0]);
+    if (x || !y) return !!y && x !== y;
+    const [mine, theirs] = [a, b].map((s) => [...Object.values(s.games).filter(R.begun), ...s.history].map((o) => R.attemptOf(o) || o.at));
+    return mine.length > 0 && !mine.some((k) => theirs.includes(k));
+  }
+  // `own`: only something of this device's own is another now. The family is
+  // not told of that: what is shared would have to wait for it.
+  function keep(own) {
+    if (JSON.stringify(store) === known) return;
+    store.savedAt = Date.now();
+    const text = JSON.stringify(store);
+    try { localStorage.setItem(KEY, text); known = text; } catch (e) { /* full or blocked: kept for this visit */ }
+    if (!own && typeof KVOT_FAMILY !== 'undefined') KVOT_FAMILY.changed('sudoku');
+  }
+
+  // The game on the board goes among the kept ones when something has been
+  // done in it, and its clock and its counts while it stands there as it does
+  // here: a game that has been put away, solved or gone on with elsewhere does
+  // not come back by lying open. One that has been gone on with there as well
+  // as here is two: the one here is kept beside the other, or goes on where
+  // its board has been put beside it already.
+  let basis = '';         // its board among the kept ones, as far as this tab knows
+  let loose = false;      // something has been done on the board since then
+  const playing = (g) => !!g && !g.done && !g.over;
+  const keptBoard = (id) => (store.games[id] ? R.boardOf(store.games[id]) : '');
+  const keptAs = (id, board) => Object.values(store.games).find((o) => R.sameName(o.id, id) && R.boardOf(o) === board);
+  function put() {
+    if (!playing(game)) { loose = false; return; }
+    const o = serialise(game), mine = R.boardOf(o), theirs = keptBoard(o.id);
+    if (theirs !== mine) {
+      if (!loose) return;
+      if (theirs && theirs !== basis) { o.id = (keptAs(o.id, basis) || { id: R.besideId(o) }).id; rename(o.id); }
+    }
+    R.keepGame(store, o, Date.now());
+    basis = mine;
+    loose = false;
+  }
+  function rename(id) {
+    if (store.current === game.id) store.current = id;
+    if (!going && here.su === 'game' && here.id === game.id) write('replaceState', Object.assign({}, here, { id }));
+    game.id = id;
+  }
+
+  // The board and its clock a moment later, so that quick moves are written
+  // together, or with `now` at once. Everything else that is kept is changed
+  // in change(), which tells whether it was.
+  let saveTimer = 0;
+  function save(now) {
+    clearTimeout(saveTimer);
+    if (!now) saveTimer = setTimeout(save, 250, true);
+    else if (reread()) keepAll();
+  }
+  function change(how) {
+    if (!reread()) return false;
+    how();
+    keepAll();
+    return true;
+  }
+  // What has been changed in the store is written before what is kept is
+  // looked at once more: another tab may write at any moment, and the change
+  // would go with the store that it was made in.
+  function keepAll(own) {
+    const news = loose;
+    put();
+    keep(own && !news);
+  }
+
+  // Solved library puzzles: a bit per puzzle, per level.
+  const solvedBits = (level) => R.unpackSolved(store.solved[level]);
   function solvedCount(level) {
     let n = 0;
     for (const x of solvedBits(level)) n += POP[x];
@@ -249,6 +293,7 @@ const SU = (() => {
       values: Int8Array.from(givens), notes: new Uint16Array(81), colours: new Uint8Array(81), marks: new Uint32Array(81),
       elapsed: 0, mistakes: 0, hints: 0, hinted: {}, checks: 0, revealed: false, done: false, started: Date.now(), beat: meta.beat || 0,
       undo: [], redo: [], save: null,
+      over: false,        // solved already, in another tab or on another device
     };
     if (S().notesStart === 'all') g.notes = C.candidates(g.values);
     return g;
@@ -276,7 +321,7 @@ const SU = (() => {
       notes: Uint16Array.from({ length: 81 }, (_, i) => parseInt(notes[i] || '0', 36) || 0),
       colours: Uint8Array.from({ length: 81 }, (_, i) => +((o.colours || '')[i] || 0)), marks: M.unpackMarks(o.marks), beat: o.beat || 0,
       elapsed: o.elapsed || 0, mistakes: o.mistakes || 0, hints: o.hints || 0, hinted: {}, checks: o.checks || 0,
-      revealed: !!o.revealed, done: !!o.done, started: o.started || Date.now(), undo: Array.isArray(o.undo) ? o.undo : [], redo: [], save: o.save || null,
+      revealed: !!o.revealed, done: !!o.done, over: false, started: o.started || Date.now(), undo: Array.isArray(o.undo) ? o.undo : [], redo: [], save: o.save || null,
     };
     for (let i = 0; i < 81; i++) if (g.givens[i]) g.values[i] = g.givens[i];
     return g;
@@ -320,37 +365,59 @@ const SU = (() => {
   // been done in it, and forgotten when it was only looked at. `how` is
   // how the browser's history hears of it (see show).
   function startGame(g, how) {
-    if (game && !game.done && game.id !== g.id) {
-      if (touched(game)) store.games[game.id] = serialise(game); else delete store.games[game.id];
+    if (!reread()) return;
+    if (playing(game) && game.id !== g.id) {
+      if (touched(game)) put(); else if (!R.touched(store.games[game.id])) delete store.games[game.id];
     }
     closeAnalysis();
     hideToast();
     stopWave(true);
-    game = g;
+    if (g !== game) seat(g);
     store.current = g.id;
-    sel = -1; lock = 0; mode = 'pen'; hint = null; card = null; preview = null; paused = false; picks = new Set();
-    flash = new Set(); reveal = new Set(); wrongShown = new Map(); refs = null; paint = 0; brush = null;
-    pruneGames();
-    save();
+    emptyHands();
+    keepAll();
     show('game', { how });
     setPaused(false);
     if (g.beat) toast(t('beatThis', { time: fmtTime(g.beat * 1000) }), 3500);
   }
+  function seat(g) {
+    game = g;
+    basis = keptBoard(g.id);
+    loose = basis !== R.boardOf(serialise(g));
+  }
+  // Nothing picked, held or told.
+  function emptyHands() {
+    sel = -1; lock = 0; mode = 'pen'; hint = null; card = null; preview = null; paused = false; picks = new Set();
+    flash = new Set(); reveal = new Set(); wrongShown = new Map(); refs = null; paint = 0; brush = null;
+  }
 
-  // The game kept of a puzzle, by its clues: the same puzzle may come by a
-  // link, be pasted, be typed in or be read off a picture.
-  function keptGame(p, id) {
-    const givens = C.format(p);
-    const fits = (o) => !!o && !o.done && o.givens === givens && R.touched(o);
-    if (game && !game.done && touched(game) && C.format(game.givens) === givens) return game;
-    const o = fits(store.games[id]) ? store.games[id] : Object.values(store.games).find(fits);
-    return o ? deserialise(o) : null;
+  // The game of that id as it is now: on the board, or kept.
+  function gameOf(id) {
+    if (playing(game) && game.id === id) return game;
+    const g = deserialise(store.games[id]);
+    return g && !g.done ? g : null;
+  }
+  // The game under way that fits: the one on the board, or else the one of
+  // those kept that was played last.
+  function underWay(fits) {
+    if (playing(game) && touched(game) && fits({ id: game.id, givens: C.format(game.givens) })) return game;
+    return deserialise(R.inProgress(store.games).find(fits));
+  }
+  // A game gone on with as it is by now: another tab may have played it since
+  // it was shown here. False when it is no more.
+  function goOn(id, how) {
+    const g = reread() && gameOf(id);
+    if (!g) return false;
+    if (g === game) show('game', { how }); else startGame(g, how);
+    return true;
   }
   // A puzzle opened by its clues: carried on where it was left when it is
   // in progress here, so that a link pressed twice or a puzzle pasted again
   // never takes the digits already placed in it.
+  const keptGame = (p) => underWay((o) => o.givens === C.format(p));
   function openPuzzle(p, meta, how) {
-    const kept = keptGame(p, meta.id);
+    if (!reread()) return;
+    const kept = keptGame(p);
     if (!kept) { startGame(newGameObject(p, meta), how); return; }
     if (meta.beat) kept.beat = meta.beat;
     startGame(kept, how);
@@ -400,59 +467,58 @@ const SU = (() => {
       if (ch.length) { M.apply(link, ch); link.undo.push(ch); }
       link.elapsed = pos.secs * 1000;
     }
-    const kept = keptGame(givens, meta.id);
+    if (!reread()) return;
+    const kept = keptGame(givens);
     if (!kept) { startGame(link, how); return; }
     if (C.format(kept.values) === C.format(link.values) && kept.notes.every((m, i) => m === link.notes[i])) {
       startGame(kept, how);
       toast(t('carriedOn'));
       return;
     }
+    if (R.sameName(link.id, kept.id)) link.id = kept.id;     // it takes the place of the one that is asked about
     ask(t('askOwn'), t('askOwnText', { here: percent(kept.values, givens), time: fmtTime(kept.elapsed), there: percent(link.values, givens), time2: fmtTime(link.elapsed) }), [
-      [t('keepMine'), () => startGame(kept, how)], [t('takeLink'), () => startGame(link, how), true],
+      [t('keepMine'), () => goOn(kept.id, how)], [t('takeLink'), () => startGame(link, how), true],
     ]);
   }
   // How much of a puzzle is filled in, in percent of what was to fill.
   const percent = (values, givens) => Math.round(100 * (C.filled(values) - C.filled(givens)) / Math.max(1, 81 - C.filled(givens)));
 
-  function pruneGames() {
-    const ids = Object.keys(store.games);
-    if (ids.length <= 30) return;
-    ids.sort((a, b) => (store.games[a].at || 0) - (store.games[b].at || 0));
-    for (const id of ids.slice(0, ids.length - 30)) if (id !== store.current) delete store.games[id];
-  }
-
   // A library puzzle, carried on where it was left. With `orMake`, a
   // library that cannot be reached (no connection, and the puzzle not kept)
   // gives a puzzle of the level made here instead.
   async function openLibrary(level, n, extra, orMake, how) {
+    if (!reread()) return;
     const id = `lib:${level}:${n}`;
     const x = extra || {};
-    const kept = game && !game.done && game.id === id ? game : store.games[id] ? deserialise(store.games[id]) : null;
-    if (kept && !kept.done && touched(kept)) {
+    const carriedOn = () => {
+      const kept = underWay((o) => R.sameName(o.id, id));
+      if (!kept) return false;
       if (x.kind) Object.assign(kept, { kind: x.kind, date: x.date, tier: x.tier, tech: x.tech || '' });
       if (x.beat) kept.beat = x.beat;
       startGame(kept, how);
-      return;
-    }
+      return true;
+    };
+    if (carriedOn()) return;
     const mine = ++opening;
     try {
       toast(t('loading'), 900);
       const { puzzle, score } = await libPuzzle(level, n);
-      if (mine !== opening) return;
+      if (mine !== opening || !reread() || carriedOn()) return;
       startGame(newGameObject(puzzle, Object.assign({ id, kind: 'lib', level, n, score }, x)), how);
     } catch (e) {
       if (mine !== opening) return;
-      if (kept && !kept.done) { startGame(kept, how); return; }
+      if (goOn(id, how)) return;
       if (orMake) makeNew(level, true); else toast(t('loadFailed'), 4000);
     }
   }
 
-  // Which of a level's library puzzles have been solved or begun here.
+  // Which of a level's library puzzles are under way, and which have been
+  // solved or begun.
+  const begunAt = (level) => new Set(R.inProgress(store.games).filter((o) => o.level === level && o.n).map((o) => o.n));
   function takenAt(level) {
     const bits = solvedBits(level);
-    const mine = new Set();
-    for (const o of Object.values(store.games)) if (o.level === level && o.n && R.touched(o)) mine.add(o.n);
-    if (game && !game.done && game.level === level && game.n && touched(game)) mine.add(game.n);
+    const mine = begunAt(level);
+    if (playing(game) && game.level === level && game.n && touched(game)) mine.add(game.n);
     return (n) => !!(bits[(n - 1) >> 3] & (1 << ((n - 1) & 7))) || mine.has(n);
   }
   // The next puzzle of a level neither solved nor begun, in the library's
@@ -477,12 +543,19 @@ const SU = (() => {
 
   // ── Moves (SU_MOVES) ─────────────────────────────────────────────────────
 
+  // Whether the board is still the one that something is about to be done to:
+  // another tab may have gone on with it a moment ago.
+  function still() {
+    const g = game;
+    return reread() && game === g;
+  }
   // A move made: its changes, and the notes' colours that go with them,
   // done on the board and kept for Undo.
   function act(changes, opts) {
-    if (!game || game.done || !changes.length) return false;
+    if (!game || game.done || !changes.length || !still()) return false;
     const ch = M.withMarks(game, changes);
     M.apply(game, ch);
+    loose = true;
     game.undo.push(ch);
     if (game.undo.length > 500) game.undo.shift();
     game.redo = [];
@@ -598,18 +671,20 @@ const SU = (() => {
   }
 
   function undo() {
-    if (!game || !game.undo.length || game.done) return;
+    if (!game || !game.undo.length || game.done || !still()) return;
     const ch = game.undo.pop();
     M.apply(game, ch, true);
+    loose = true;
     game.redo.push(ch);
     hint = null; card = null;
     renderAll();
     save();
   }
   function redo() {
-    if (!game || !game.redo.length || game.done) return;
+    if (!game || !game.redo.length || game.done || !still()) return;
     const ch = game.redo.pop();
     M.apply(game, ch);
+    loose = true;
     game.undo.push(ch);
     hint = null; card = null;
     renderAll();
@@ -639,38 +714,16 @@ const SU = (() => {
 
   function finish() {
     tick();
+    if (!still()) return;
     game.done = true;
-    const ms = game.elapsed;
-    game.judged = null;
-    if (!game.revealed) {
-      const st = store.stats[game.level] || (store.stats[game.level] = { played: 0, solved: 0, time: 0, best: 0, clean: 0 });
-      const before = st.best;
-      st.solved++;
-      st.time += ms;
-      if (!st.best || ms < st.best) st.best = ms;
-      if (!game.hints) st.clean++;
-      // what the time is beside the level's earlier ones, for the card
-      game.judged = { how: R.judgeTime(before, ms), before, best: st.best, avg: st.time / st.solved };
-      if ((game.kind === 'lib' || game.kind === 'daily') && game.n) markSolvedLib(game.level, game.n);
-      // whole seconds, at least one: a time of 0 would read as not solved
-      const secs = Math.max(1, Math.round(ms / 1000));
-      if (game.kind === 'lib' || game.kind === 'daily') store.times[`${game.level}:${game.n}`] = secs;
-      const keys = Object.keys(store.times);
-      if (keys.length > 400) for (const k of keys.slice(0, keys.length - 400)) delete store.times[k];
-      const now = Date.now();
-      // a day's puzzle counts for the streak when it is solved on its day
-      if (game.kind === 'daily' && R.isDay(game.date)) {
-        const field = R.onItsDay(game.date, now) ? 'daily' : 'dailyLate';
-        const d = store[field][game.date] || (store[field][game.date] = {});
-        d[game.tier] = secs;
-      }
-      store.history = R.addEntry(store.history, R.entryOf(Object.assign({}, game, { givensText: C.format(game.givens) }), secs, now));
-    }
-    delete store.games[game.id];
+    // what the time is beside the level's earlier ones, for the card
+    game.judged = game.revealed || game.over ? null : R.addSolved(store, serialise(game), Date.now());
+    // unless somebody has gone on with it, or begun it anew, elsewhere
+    if (keptBoard(game.id) === basis) delete store.games[game.id];
     store.current = null;
     lock = 0; brush = null;
     sleepOK();
-    save(true);
+    keepAll();
     noteDone();
     renderAll();
     // a wave across the board, then the card, if this game is still there
@@ -697,7 +750,7 @@ const SU = (() => {
     if (!game) return;
     const d = $('su-solved');
     $('su-solved-title').textContent = game.revealed ? t('showSolution') : t('solved');
-    $('su-solved-what').textContent = game.revealed ? t('revealedWhat') : t('solvedWhat', { name: gameTitle(game), time: fmtTime(game.elapsed) });
+    $('su-solved-what').textContent = game.revealed ? t('revealedWhat') : `${t('solvedWhat', { name: gameTitle(game), time: fmtTime(game.elapsed) })}${game.over ? ` ${t('solvedElsewhere')}` : ''}`;
     const stats = $('su-solved-stats');
     stats.textContent = '';
     for (const [k, v] of [['timeShort', fmtTime(game.elapsed)], ['mistakes', game.mistakes], ['hintsUsed', game.hints]]) {
@@ -1106,7 +1159,7 @@ const SU = (() => {
   function hintState() { return L.makeState(game.values, effectiveCands()); }
 
   function askHint() {
-    if (!game || game.done || preview) return;
+    if (!game || game.done || preview || !still()) return;
     if (paused) setPaused(false);
     if (hint) { moreHint(); return; }
     const step = computeHint();
@@ -1117,7 +1170,7 @@ const SU = (() => {
     const id = LS.OF_TECH[step.t];
     if (countHint(step.t + JSON.stringify(step.place) + JSON.stringify(step.elim)) && id) store.asked[id] = (store.asked[id] || 0) + 1;
     renderAll();
-    save();
+    keepAll();
   }
   // Help taken is counted once, however often it is looked at again.
   function countHint(key) {
@@ -1337,7 +1390,7 @@ const SU = (() => {
         break;
       }
       case 'restart':
-        ask(t('askRestart'), t('askRestartText'), [[t('no')], [t('yes'), restart, true]]);
+        ask(t('askRestart'), t('askRestartText') + also(), [[t('no')], [t('yes'), restart, true]]);
         break;
       case 'check': game.checks++; checkBoard(); save(); break;
       case 'reveal':
@@ -1369,6 +1422,7 @@ const SU = (() => {
       case 'analysis': openAnalysis(); break;
       case 'solve':
         ask(t('askSolve'), t('askSolveText'), [[t('no')], [t('yes'), () => {
+          if (!game || !still()) return;
           const next = M.copy(game);
           next.values.set(game.solution);
           next.notes.fill(0);
@@ -1377,6 +1431,8 @@ const SU = (() => {
         }, true]]);
         break;
       case 'save':
+        if (!still()) break;
+        loose = true;
         game.save = { values: C.format(game.values), notes: Array.from(game.notes).join(','), colours: Array.from(game.colours).join(''), marks: M.packMarks(game.marks) };
         toast(t('savedPoint'));
         save();
@@ -1399,15 +1455,19 @@ const SU = (() => {
       default:
     }
   }
-  // The puzzle from its start again.
+  // The puzzle from its start again, also one that has been solved.
   function restart() {
-    if (!game) return;
+    if (!game || !reread() || !game) return;
     const p = M.position(game.givens);
     if (S().notesStart === 'all') p.notes = C.candidates(p.values);
-    Object.assign(game, p, { undo: [], redo: [], elapsed: 0, mistakes: 0, hints: 0, hinted: {}, checks: 0, revealed: false, started: Date.now() });
+    Object.assign(game, p, { undo: [], redo: [], elapsed: 0, mistakes: 0, hints: 0, hinted: {}, checks: 0, revealed: false, done: false, over: false, started: Date.now() });
+    store.current = game.id;
+    loose = true;
     hint = null; card = null; wrongShown = new Map(); sel = -1; lock = 0; brush = null; picks = new Set();
     renderAll();
-    save();
+    note(Object.assign({ su: 'game' }, gameEntry(game)));
+    keepAwake();
+    keepAll();
   }
 
   // ── The solution path, and every step here ───────────────────────────────
@@ -1616,6 +1676,7 @@ const SU = (() => {
     view = v;
     for (const id of VIEWS) $('su-' + id).hidden = id !== v;
     $('su').dataset.view = v;
+    if (v !== 'game') follow();
     lastTick = performance.now();
     let drawn = null, entry = o.entry;
     if (v === 'home') { setTitle(t('sudoku')); renderHome(); }
@@ -1692,9 +1753,9 @@ const SU = (() => {
   function onPop(state) {
     if (going) { arrived(state); return; }
     // Back closes what is open over the view first, and the page stays;
-    // Forward does the same, and is gone back from. For a link put in the
-    // address, all of it makes way
-    if (!state && R.readLink(location.hash)) clearTop();
+    // Forward does the same, and is gone back from. For an address put over
+    // the page's own (a puzzle's link, the family's), all of it makes way
+    if (!state && location.hash) clearTop();
     else if (closeTop()) {
       if (trailOf(state).length > here.trail.length) goTo(-1, here); else write('pushState', here);
       return;
@@ -1729,8 +1790,7 @@ const SU = (() => {
   // The game of an entry: on the board, kept, or its puzzle opened anew.
   function restoreGame(e) {
     if (game && game.id === e.id) { show('game', { how: 'none' }); return true; }
-    const kept = store.games[e.id] ? deserialise(store.games[e.id]) : null;
-    if (kept && !kept.done) { startGame(kept, 'none'); return true; }
+    if (goOn(e.id, 'none')) return true;
     if (e.done || typeof e.id !== 'string') return false;
     const lib = /^lib:([1-7]):(\d{1,5})$/.exec(e.id);
     if (lib) { openLibrary(+lib[1], +lib[2], e.kind === 'daily' ? { kind: e.kind, date: e.date, tier: e.tier } : e.tech ? { tech: e.tech } : null, false, 'none'); return true; }
@@ -1765,13 +1825,14 @@ const SU = (() => {
 
   function renderHome() {
     const cont = $('su-continue');
-    const cur = game && !game.done ? game : (store.current && store.games[store.current] ? deserialise(store.games[store.current]) : null);
-    if (cur && !cur.done) {
+    const cur = playing(game) ? game : gameOf(store.current);
+    if (cur) {
       cont.hidden = false;
       cont.textContent = '';
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'su-continue';
+      btn.dataset.id = cur.id;
       const mini = document.createElement('span');
       mini.className = 'su-continue-mini';
       mini.innerHTML = B.svg(cur.values, { givens: cur.givens, size: 180, ink: getVar('--su-given'), user: getVar('--su-user'), noteInk: getVar('--su-note'), thick: 3, thin: 1 });
@@ -1783,10 +1844,10 @@ const SU = (() => {
       const go = document.createElement('span'); go.className = 'su-btn su-btn-go su-continue-go'; go.textContent = t('continueGo');
       text.append(b, s1, s2, go);
       btn.append(mini, text);
-      btn.addEventListener('click', () => { if (game && game.id === cur.id) show('game'); else startGame(cur); });
+      btn.addEventListener('click', () => goOn(cur.id));
       cont.appendChild(btn);
     } else cont.hidden = true;
-    renderGoing(cur && !cur.done ? cur.id : null);
+    renderGoing(cur ? cur.id : null);
     const box = $('su-levels');
     box.textContent = '';
     for (const lv of LEVEL_IDS) {
@@ -1808,9 +1869,9 @@ const SU = (() => {
       box.appendChild(b);
     }
     const streak = dailyStreak();
-    $('su-daily-sub').textContent = streak.current ? t('dailySubStreak', { n: streak.current }) : t('dailySub');
+    $('su-daily-sub').textContent = !streak.current ? t('dailySub') : streak.current === 1 ? t('dailySubStreakOne') : t('dailySubStreak', { n: streak.current });
     const total = Object.values(store.stats).reduce((n, s) => n + (s.solved || 0), 0);
-    $('su-stats-sub').textContent = total ? t('statsSub', { n: total }) : t('statsSubNone');
+    $('su-stats-sub').textContent = !total ? t('statsSubNone') : total === 1 ? t('statsSubOne') : t('statsSub', { n: total });
   }
   function getVar(name) {
     return getComputedStyle(document.body).getPropertyValue(name).trim() || '#161b22';
@@ -1847,16 +1908,16 @@ const SU = (() => {
       small.textContent = `${t('progress', { p: percent(values, givens) })} · ${fmtTime(o.elapsed || 0)}`;
       text.append(b, small);
       open.append(mini, text);
-      open.addEventListener('click', () => { const g = deserialise(store.games[o.id]); if (g) startGame(g); });
+      open.addEventListener('click', () => goOn(o.id));
       const away = document.createElement('button');
       away.type = 'button';
       away.className = 'su-iconbtn su-going-away';
+      away.dataset.away = o.id;     // two boards of one puzzle have the same name
       away.innerHTML = ICONS.close;
       away.setAttribute('aria-label', t('putAwayName', { name }));
-      away.addEventListener('click', () => ask(t('askPutAway'), t('askPutAwayText', { name }), [[t('no')], [t('putAway'), () => {
-        delete store.games[o.id];
-        if (store.current === o.id) store.current = null;
-        save(true);
+      away.addEventListener('click', () => ask(t('askPutAway'), t('askPutAwayText', { name }) + also(), [[t('no')], [t('putAway'), () => {
+        // gone on with in another tab while it was asked about, it stays
+        if (!change(() => { if (keptBoard(o.id) === R.boardOf(o)) { delete store.games[o.id]; if (store.current === o.id) store.current = null; } })) return;
         renderHome();
         const next = $('su-going-list').querySelector('.su-going-open') || $('su-levels').querySelector('button');
         if (next) next.focus({ preventScroll: true });
@@ -1922,7 +1983,7 @@ const SU = (() => {
     $('su-lib-pageinfo').textContent = t('pageInfo', { a: fmtN(a), b: fmtN(b), n: fmtN(count) });
     $('su-lib-prev').disabled = libPage <= 0;
     $('su-lib-nextpage').disabled = libPage >= pages - 1;
-    const bits = solvedBits(libLevel);
+    const bits = solvedBits(libLevel), going = begunAt(libLevel);
     grid.textContent = '';
     const frag = document.createDocumentFragment();
     for (let n = a; n <= b; n++) {
@@ -1933,7 +1994,7 @@ const SU = (() => {
       cell.dataset.n = String(n);
       cell.style.setProperty('--rank', `${Math.round(100 * n / count)}%`);
       const solved = !!(bits[(n - 1) >> 3] & (1 << ((n - 1) & 7)));
-      const started = !solved && R.touched(store.games[`lib:${libLevel}:${n}`]);
+      const started = !solved && going.has(n);
       if (solved) cell.classList.add('is-solved');
       if (started) cell.classList.add('is-started');
       cell.textContent = String(n);
@@ -1979,7 +2040,7 @@ const SU = (() => {
       const ref = dailyRef(key, tier);
       const done = state[tier] === 'day' ? store.daily[key][tier] : 0;
       const late = state[tier] === 'late' ? store.dailyLate[key][tier] : 0;
-      const going = !done && !late && R.touched(store.games[`lib:${ref.level}:${ref.n}`]);
+      const going = !done && !late && begunAt(ref.level).has(ref.n);
       const card = document.createElement('button');
       card.type = 'button';
       card.className = 'su-daily-card' + (done ? ' is-done' : late ? ' is-late' : '');
@@ -2148,10 +2209,11 @@ const SU = (() => {
 
   // ── Lessons and practice ─────────────────────────────────────────────────
 
-  const training = (id) => store.training[id] || (store.training[id] = { done: 0, clean: 0, next: 0 });
+  // What has been practised of a lesson, and that changed.
+  const training = (id) => store.training[id] || { done: 0, clean: 0, next: 0, play: 0 };
+  const train = (id, how) => change(() => how(store.training[id] = training(id)));
   function lessonStars(id) {
-    const tr = store.training[id] || {};
-    return Math.min(3, Math.floor((tr.clean || 0) / 3));
+    return Math.min(3, Math.floor(training(id).clean / 3));
   }
   // Mixed practice of a level: a position for one of its techniques, and
   // which one is not told. BUG+1 is left out: a board with two candidates in
@@ -2358,14 +2420,15 @@ const SU = (() => {
     if (def.mixed) return mixedPosition(def);
     const refs = lessonRefs(def);
     if (!refs.length) return null;
-    const tr = training(def.id);
-    let pos = null;
+    let pos = null, { next } = training(def.id);
     for (let k = 0; k < 6 && !pos; k++) {
-      const ref = refs[(tr.next + k * 7) % refs.length];
+      const ref = refs[(next + k * 7) % refs.length];
       const isSingle = L.TECH[def.techs[0]].level <= 2;
-      pos = await positionFor(def.techs, ref, isSingle ? 2 + ((tr.next * 5) % 20) : 0).catch(() => undefined);
-      tr.next = (tr.next + 1) % refs.length;
+      pos = await positionFor(def.techs, ref, isSingle ? 2 + ((next * 5) % 20) : 0).catch(() => undefined);
+      next = (next + 1) % refs.length;
     }
+    // unless the lesson has been left meanwhile
+    if (lesson && lesson.def === def) train(def.id, (tr) => { tr.next = next; });
     return pos;
   }
   // The lesson is drawn by lot first, then a puzzle for it, so that the
@@ -2400,7 +2463,6 @@ const SU = (() => {
     practiceButtons();
     note({ su: 'lesson', id: def.id, practice: 1 });
     drawPractice();
-    save();
   }
   // The task and what to press, and how many have been found so far.
   function sayTask() {
@@ -2410,7 +2472,7 @@ const SU = (() => {
     sayPractice(t(p.placing ? 'practicePlace' : 'practiceRemove'));
     sayFound();
   }
-  function sayFound() { $('su-lesson-now').textContent = t('practiceDone', { n: training(practice.def.id).clean || 0 }); }
+  function sayFound() { $('su-lesson-now').textContent = t('practiceDone', { n: training(practice.def.id).clean }); }
   function practiceButtons() {
     const done = practice.solved;
     for (const id of ['pad', 'check', 'show', 'hint']) $('su-practice-' + id).hidden = done;
@@ -2504,15 +2566,14 @@ const SU = (() => {
     p.solved = true;
     p.step = st;
     p.hintLevel = 4;
-    const tr = training(p.def.id);
-    tr.done++;
-    if (!p.helped && !p.usedHint) {
+    if (!train(p.def.id, (tr) => {
+      tr.done++;
+      if (p.helped || p.usedHint) return;
       tr.clean++;
       // one hint fewer to make up for
       const id = LS.OF_TECH[st.t];
       if (store.asked[id] > 1) store.asked[id]--; else delete store.asked[id];
-    }
-    save();
+    })) return;
     practiceButtons();
     sayPractice(`${t('practiceGood', { tech: techName(st.t, st) })} ${practiceWords()}`, 'is-good');
     sayFound();
@@ -2544,13 +2605,15 @@ const SU = (() => {
 
   async function playWithLesson() {
     if (!lesson) return;
+    const mine = lesson, { def } = lesson;
     try { await libIndex(); } catch (e) { toast(t('loadFailed')); return; }
-    const refs = lessonRefs(lesson.def);
+    if (lesson !== mine) return;
+    const refs = lessonRefs(def);
     if (!refs.length) { toast(t('practiceNone')); return; }
-    const tr = training(lesson.def.id);
-    const ref = refs[(tr.play = ((tr.play || 0) + 1)) % refs.length];
-    const [lv, n] = ref.split(':').map(Number);
-    openLibrary(lv, n, { tech: lesson.def.techs[0] });
+    let play = 0;
+    if (!train(def.id, (tr) => { play = ++tr.play; })) return;
+    const [lv, n] = refs[play % refs.length].split(':').map(Number);
+    openLibrary(lv, n, { tech: def.techs[0] });
   }
 
   // ── Typing a puzzle in ───────────────────────────────────────────────────
@@ -2575,11 +2638,13 @@ const SU = (() => {
     create.played = false;
     keepDraft();
   }
-  // Kept from digit to digit, so that a page left by mistake loses nothing.
+  // Kept from digit to digit, so that a page left by mistake loses nothing:
+  // on this device, whoever plays here.
   function keepDraft() {
     create.shown = null;
+    reread();
     store.draft = C.filled(create.values) ? C.format(create.values) : '';
-    save();
+    keepAll(true);
   }
   function changedCreate() {
     create.played = false;
@@ -2660,7 +2725,7 @@ const SU = (() => {
   // The puzzle opened for play, or with its solution path beside it.
   function createPlay(path) {
     const r = create.result;
-    if (!r || !r.level) return;
+    if (!r || !r.level || !reread()) return;
     const p = Int8Array.from(create.values);
     create.played = true;
     create.shown = null;
@@ -3328,8 +3393,23 @@ const SU = (() => {
 
   // ── Settings ─────────────────────────────────────────────────────────────
 
+  // A setting chosen. Those that go with the screen are this device's,
+  // whoever plays here by now.
+  function choose(key, value) {
+    if (!reread() && !R.SCREEN.includes(key)) return;
+    S()[key] = value;
+    keepAll(R.SCREEN.includes(key));
+    if (key === 'lang') setLang(value, false); else applySettings();
+  }
+  // The end of a question about something that goes: that it goes on the
+  // family's other devices, too.
+  const also = () => (typeof KVOT_FAMILY !== 'undefined' ? KVOT_FAMILY.also('sudoku') : '');
+  const shared = () => typeof KVOT_FAMILY !== 'undefined' && KVOT_FAMILY.on('sudoku');
+
+  let shownAs = '';       // the settings that the dialog shows
   function openSettings() {
     const body = $('su-settings-body');
+    shownAs = JSON.stringify(S());
     body.textContent = '';
     const seg = (title, help, key, options) => {
       const box = document.createElement('div'); box.className = 'su-set';
@@ -3349,7 +3429,7 @@ const SU = (() => {
         b.textContent = label;
         if (key === 'lang') b.lang = value;
         b.addEventListener('click', (e) => {
-          if (key === 'lang') setLang(value); else { S()[key] = value; save(); applySettings(); }
+          choose(key, value);
           openSettings();
           // the choices are drawn again: the keyboard stays where it was
           const same = e.detail ? null : body.querySelector(`[data-set="${key}"][data-value="${value}"]`);
@@ -3370,7 +3450,7 @@ const SU = (() => {
       if (key === 'awake' && !navigator.wakeLock) continue;
       const label = document.createElement('label'); label.className = 'su-check';
       const input = document.createElement('input'); input.type = 'checkbox'; input.checked = !!S()[key]; input.dataset.set = key;
-      input.addEventListener('change', () => { S()[key] = input.checked; save(); applySettings(); });
+      input.addEventListener('change', () => choose(key, input.checked));
       const span = document.createElement('span'); span.textContent = t(word);
       label.append(input, span);
       helpers.appendChild(label);
@@ -3380,6 +3460,12 @@ const SU = (() => {
     seg(t('setNotesStart'), '', 'notesStart', [['empty', t('notesEmpty')], ['all', t('notesAll')]]);
     seg(t('setHints'), '', 'hintStyle', [['steps', t('hintsSteps')], ['all', t('hintsAll')]]);
     seg(t('setSide'), t('setSideHelp'), 'side', [['right', t('sideRight')], ['left', t('sideLeft')]]);
+    // filled in, and shown where there is a server, by the family link
+    const family = document.createElement('div'); family.className = 'su-set'; family.dataset.familyIf = ''; family.hidden = true;
+    const fh = document.createElement('div'); fh.className = 'su-set-title'; fh.textContent = t('setFamily');
+    const fb = document.createElement('div'); Object.assign(fb.dataset, { family: '', text: 'su-set-help', row: 'su-set-row', button: 'su-btn' });
+    family.append(fh, fb);
+    body.appendChild(family);
     const data = document.createElement('div'); data.className = 'su-set';
     const dh = document.createElement('div'); dh.className = 'su-set-title'; dh.textContent = t('setData');
     const dp = document.createElement('div'); dp.className = 'su-set-help'; dp.textContent = t('fileHelp');
@@ -3390,10 +3476,13 @@ const SU = (() => {
     };
     const files = document.createElement('div'); files.className = 'su-set-row';
     files.append(button('su-save-file', 'saveFile', saveProgress), button('su-load-file', 'loadFile', () => $('su-progress-file').click()));
-    const reset = button('su-reset-all', 'resetAll', () => ask(t('askResetAll'), t('askResetAllText'), [[t('no')], [t('yes'), () => {
-      try { localStorage.removeItem(KEY); } catch (e) { /* none */ }
-      store = blank();
+    const reset = button('su-reset-all', 'resetAll', () => ask(t('askResetAll'), t(shared() ? 'askResetAllShared' : 'askResetAllText'), [[t('no')], [t('yes'), () => {
+      if (!reread()) return;
+      // before all else: nothing of this is to go on the family's other devices
+      if (typeof KVOT_FAMILY !== 'undefined') KVOT_FAMILY.stop('sudoku');
+      store = R.sound(null);
       game = null;
+      keepAll();
       setCreate(null);
       closeDialog($('su-settings'));
       applySettings();
@@ -3404,12 +3493,14 @@ const SU = (() => {
     data.append(dh, dp, files, resets);
     body.appendChild(data);
     body.appendChild(offlineSetting());
+    if (typeof KVOT_FAMILY !== 'undefined') KVOT_FAMILY.refresh();
     if (!$('su-settings').open) openDialog($('su-settings'));
   }
 
   // ── Progress as a file ───────────────────────────────────────────────────
 
   function saveProgress() {
+    if (!reread()) return;
     save(true);
     const name = `sudoku-progress-${todayKey()}.json`;
     const url = URL.createObjectURL(new Blob([R.packFile(store)], { type: 'application/json' }));
@@ -3434,21 +3525,19 @@ const SU = (() => {
     if (got.saved && !isNaN(d)) {
       try { when = d.toLocaleString(LOCALE(), { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch (e) { when = got.saved; }
     }
-    ask(t('askLoad'), t('askLoadText', { date: when || '?' }), [[t('cancel')], [t('load'), () => useProgress(got.store), true]]);
+    ask(t('askLoad'), t('askLoadText', { date: when || '?' }) + (shared() ? ` ${t('askLoadShared')}` : ''), [[t('cancel')], [t('load'), () => useProgress(got.store), true]]);
   }
-  // A store read from a file takes the place of this browser's.
+  // A store read from a file takes the place of this browser's. It has no
+  // mark, so what a family shares is not taken for removed by it.
   function useProgress(next) {
-    clearTimeout(saveTimer);
-    if (game && !game.done) tick();
+    if (!reread()) return;
     store = next;
     store.settings = Object.assign({}, DEFAULTS, next.settings);
     game = null;
-    if (store.current && store.games[store.current]) {
-      const g = deserialise(store.games[store.current]);
-      if (g && !g.done) game = g;
-    }
+    const g = gameOf(store.current);
+    if (g) seat(g);
     Object.assign(create, { values: new Int8Array(81), sel: 0, shown: null, played: false });
-    save(true);
+    keepAll();
     closeDialog($('su-settings'));
     setLang(S().lang || lang);
     applySettings();
@@ -3456,34 +3545,122 @@ const SU = (() => {
     toast(t('progressLoaded'));
   }
 
-  // ── Two tabs ─────────────────────────────────────────────────────────────
+  // ── From another tab, or another device ──────────────────────────────────
 
-  // Each tab with the page open has the progress in its memory, and the one
-  // that writes last would undo what the other has kept. So what another
-  // tab has kept is read at once, and when this one is come back to; but not
-  // over something just done here. A game that is the same there as here
-  // stays, with the hint or the path open over it and what can be done
-  // again; its clock and its counts are the higher of the two.
-  const sameBoard = (a, b) => ['values', 'notes', 'colours', 'marks', 'undo', 'started', 'beat'].every((k) => JSON.stringify(a[k] || 0) === JSON.stringify(b[k] || 0));
-  function catchUp() {
-    let at = 0;
-    try { at = (JSON.parse(localStorage.getItem(KEY) || 'null') || {}).savedAt || 0; } catch (e) { return; }
-    if (!(at > store.savedAt)) return;
-    clearTimeout(saveTimer);
-    unsaved = false;
-    load();
-    const kept = game && !game.done ? store.games[game.id] : null;
-    if (kept && sameBoard(kept, serialise(game))) {
-      for (const k of ['elapsed', 'mistakes', 'hints', 'checks']) game[k] = Math.max(game[k], kept[k] || 0);
-      game.revealed = game.revealed || !!kept.revealed;
-    } else if (kept) {
-      const newer = deserialise(kept);
-      if (newer && !newer.done) { closeAnalysis(); game = newer; hint = null; card = null; picks = new Set(); wrongShown = new Map(); lastTick = performance.now(); }
-    }
+  // Is somebody in the middle of something? Then nothing that is new from
+  // other devices comes in. A page that has not been touched for two minutes
+  // is in nobody's hands, whatever was begun on it; nor is what lies under
+  // the settings or the family's own dialog.
+  let handsAt = 0, held = false;
+  function busy() {
+    if (Math.abs(Date.now() - handsAt) > 120000) return false;
+    if (held || !$('su-menu').hidden || document.querySelector('.su-dialog[open]:not(#su-settings, #su-solved)')) return true;
+    if (document.querySelector('dialog[open]')) return false;
+    return (view === 'game' && !!game && !game.done && !!(lock || brush !== null || multi() || hint || card || pathOpen()))
+      || (view === 'lesson' && !!practice && !practice.solved)
+      || (view === 'create' && !create.played && C.filled(create.values) > 0)
+      || (view === 'import' && importAt !== 'start');
+  }
+
+  // The store is another than what the screen was drawn from, `was`: the same
+  // player has done something in another tab or on another device. If it was
+  // the puzzle on the board here that was gone on with there, too, there is one
+  // game of it more, and that is said: it may be the one that is looked for.
+  function settle(was) {
+    const boards = (s) => Object.values(s.games).filter((o) => R.sameName(o.id, game.id)).length;
+    const two = playing(game) && boards(was) > 0 && boards(store) > boards(was);
+    follow();
+    freshen();
+    if (two && view === 'game') toast(t('alsoPlayed'), 5000);
+  }
+  // Nothing is drawn anew under a finger, or what it presses would be gone.
+  let drawing = 0;
+  function freshen() {
+    clearTimeout(drawing);
+    if (held && busy()) { drawing = setTimeout(freshen, 100); return; }
+    wearSettings();
+    // a puzzle that is typed in or read off a picture is the page's own, and is not checked once more
+    if (!['game', 'lesson', 'create', 'import'].includes(view)) steady(redraw, $('su-' + view));
+  }
+  function wearSettings() {
     if (S().lang && S().lang !== lang) setLang(S().lang, false);
     applySettings();
-    if (view !== 'game' && view !== 'lesson') redraw();
+    if ($('su-settings').open && JSON.stringify(S()) !== shownAs) steady(openSettings, $('su-settings-body'));
   }
+  // What becomes of the game on the board. While its board is among the kept
+  // ones, whatever it is called there, it stays, with the hint or the path
+  // open over it and what can be done again. Gone on with elsewhere, it is as
+  // it was left there; but a board is not changed under somebody's hands.
+  // Solved elsewhere, or put away, it stays for as long as it is looked at.
+  let waiting = 0;
+  function follow() {
+    clearTimeout(waiting);
+    if (!playing(game)) return;
+    const o = serialise(game), mine = R.boardOf(o), there = store.games[o.id], kept = keptBoard(o.id) === mine ? there : keptAs(o.id, mine);
+    if (kept) {
+      if (kept.id !== o.id) rename(kept.id);
+      for (const k of ['kind', 'date', 'tier', 'tech', 'beat']) game[k] = kept[k];
+      for (const k of ['elapsed', 'mistakes', 'hints', 'checks']) game[k] = Math.max(game[k], kept[k]);
+      game.revealed = game.revealed || kept.revealed;
+      basis = mine;
+      loose = false;
+    } else if (there && !loose) {
+      if (view === 'game' && busy()) { waiting = setTimeout(follow, 1000); return; }
+      closeAnalysis();
+      seat(deserialise(there));
+      hint = null; card = null; picks = new Set(); wrongShown = new Map();
+      lastTick = performance.now();
+      if (view === 'game') { renderAll(); toast(t('carriedOn')); }
+    } else if (R.isSolved(store.history, o)) {
+      game.over = true;
+      if (store.current === o.id) store.current = null;
+      if (view === 'game') { noteDone(); toast(t('solvedElsewhere'), 5000); } else game = null;
+    } else if (!loose && view !== 'game') game = null;
+  }
+  // Lists drawn anew under somebody who looks at them: they stay where they
+  // are, and so does the keyboard.
+  async function steady(draw, box) {
+    const buttons = () => [...box.querySelectorAll('button, input')], top = (b) => b.getBoundingClientRect().top;
+    const which = (b) => (Object.keys(b.dataset).length ? JSON.stringify(b.dataset) : callOf(b));
+    const on = document.activeElement, first = box.scrollTop > 0 && buttons().find((b) => b.offsetParent && top(b) >= top(box)), was = first && top(first);
+    await draw();
+    const again = (b) => (b.isConnected ? b : buttons().find((x) => which(x) === which(b)));
+    if (first && again(first)) box.scrollTop += top(again(first)) - was;
+    if (on && !on.isConnected && again(on)) again(on).focus({ preventScroll: true });
+  }
+
+  // Somebody else plays here now. What the one before had on the board is
+  // among the games that are theirs, and nothing of it goes on here.
+  function turnOver() {
+    clearTimeout(saveTimer);
+    clearTimeout(waiting);
+    document.querySelectorAll('.su-dialog[open]:not(#su-settings)').forEach((d) => closeDialog(d));
+    closeMenu();
+    closeAnalysis();
+    hideToast();
+    stopWave(true);
+    game = lesson = practice = null;
+    loose = false;
+    emptyHands();
+    goingAll = false; gamesShown = 20; timesLevel = 0; chartAt = -1;
+    wearSettings();
+    show(ROOT);
+  }
+
+  // What SU_FAMILY asks of the page: the store with all that has been done
+  // up to now; the store marked; and another store to go on with, which has
+  // what the family's other devices have done in it, or is somebody else's.
+  const door = {
+    store() { reread(); if (loose) save(true); return store; },
+    stamp(mark) { if (reread()) { store.mark = mark; keep(); } },
+    take(next) {
+      const was = store, other = strangers(was, next);
+      store = next;
+      keep();
+      if (other) turnOver(); else settle(was);
+    },
+    busy,
+  };
 
   // ── Offline ──────────────────────────────────────────────────────────────
   //
@@ -3631,8 +3808,8 @@ const SU = (() => {
   // The view as it is, drawn again.
   function redraw() {
     if (view === 'home') renderHome();
-    else if (view === 'library') renderLibrary();
-    else if (view === 'daily') renderDaily();
+    else if (view === 'library') return renderLibrary();
+    else if (view === 'daily') return renderDaily();
     else if (view === 'train') renderLessons();
     else if (view === 'stats') renderStats();
     else if (view === 'create') { drawCreate(); checkCreate(); }
@@ -3670,8 +3847,11 @@ const SU = (() => {
       body.appendChild(h);
       for (const para of paras) {
         const p = document.createElement('p');
+        // about the family link, where there is one
+        const family = para.startsWith(SU_WORDS.FAMILY);
+        if (family) { p.dataset.familyIf = ''; p.hidden = true; }
         // only <kbd> is markup here, and the text is the page's own
-        const parts = para.split(/(<kbd>.*?<\/kbd>)/);
+        const parts = (family ? para.slice(SU_WORDS.FAMILY.length) : para).split(/(<kbd>.*?<\/kbd>)/);
         for (const part of parts) {
           const m = /^<kbd>(.*)<\/kbd>$/.exec(part);
           if (m) { const k = document.createElement('kbd'); k.textContent = m[1]; p.appendChild(k); } else if (part) p.appendChild(document.createTextNode(part));
@@ -3679,6 +3859,7 @@ const SU = (() => {
         body.appendChild(p);
       }
     }
+    if (typeof KVOT_FAMILY !== 'undefined') KVOT_FAMILY.refresh();
     openDialog($('su-help'));
   }
 
@@ -3838,7 +4019,10 @@ const SU = (() => {
   // ── Little UI pieces ─────────────────────────────────────────────────────
 
   let toastTimer = 0;
+  let unseen = null;      // said while the page was behind another tab: it waits until it can be read
   function toast(text, ms) {
+    unseen = document.hidden ? [text, ms] : null;
+    if (unseen) return;
     const el = $('su-toast');
     el.textContent = text;
     el.hidden = false;
@@ -3846,7 +4030,7 @@ const SU = (() => {
     clearTimeout(toastTimer);
     toastTimer = setTimeout(hideToast, ms || 2200);
   }
-  function hideToast() { $('su-toast').hidden = true; }
+  function hideToast() { $('su-toast').hidden = true; unseen = null; }
   // At the foot of the window; during a game with the keys beside the
   // board, at the foot of the keys' side, clear of the board and of the
   // keys, or over its head where the keys fill the height.
@@ -4204,9 +4388,8 @@ const SU = (() => {
     corners.addEventListener('keydown', cornerKey);
 
     // stats
-    $('su-stats-reset').addEventListener('click', () => ask(t('askReset'), t('askResetText'), [[t('no')], [t('yes'), () => {
-      store.stats = {}; store.solved = {}; store.times = {}; store.daily = {}; store.dailyLate = {}; store.history = [];
-      save(); renderStats();
+    $('su-stats-reset').addEventListener('click', () => ask(t('askReset'), t('askResetText') + also(), [[t('no')], [t('yes'), () => {
+      if (change(() => Object.assign(store, { stats: {}, solved: {}, times: {}, daily: {}, dailyLate: {}, history: [] }))) renderStats();
     }, true]]));
     $('su-games-more').addEventListener('click', () => {
       const from = gamesShown;
@@ -4267,13 +4450,17 @@ const SU = (() => {
     document.addEventListener('pointerdown', keepAwake, { passive: true });
     document.addEventListener('visibilitychange', () => {
       tick();
-      if (!document.hidden) { catchUp(); keepAwake(); return; }
+      if (!document.hidden) { reread(); keepAwake(); if (unseen) toast(...unseen); return; }
       save(true);
       // no camera behind another tab
       if (stream) { stopCamera(); importStage('start'); }
     });
     window.addEventListener('pagehide', () => { tick(); save(true); });
-    window.addEventListener('storage', (e) => { if (e.key === KEY && !(unsaved && document.hasFocus())) catchUp(); });
+    // what another tab has kept, also while the page lay in the browser's history
+    for (const what of ['storage', 'pageshow']) window.addEventListener(what, reread);
+    for (const [what, down] of [['pointerdown', true], ['pointerup', false], ['pointercancel', false], ['keydown'], ['input']]) {
+      document.addEventListener(what, () => { handsAt = Date.now(); if (down !== undefined) held = down; }, { capture: true, passive: true });
+    }
     window.addEventListener('popstate', (e) => onPop(e.state));
     // what is pressed last, a finger or the mouse, or a key: the focus is
     // ringed for the keys alone
@@ -4308,7 +4495,7 @@ const SU = (() => {
   }
 
   function init() {
-    load();
+    store = read();
     lang = S().lang || (/^sv\b/i.test(navigator.language || '') ? 'sv' : 'en');
     document.documentElement.lang = lang;
     icons();
@@ -4317,10 +4504,8 @@ const SU = (() => {
     translate();
     wire();
     applySettings();
-    if (store.current && store.games[store.current]) {
-      const g = deserialise(store.games[store.current]);
-      if (g && !g.done) game = g;
-    }
+    const g = gameOf(store.current);
+    if (g) seat(g);
     // A page loaded again shows what it showed; one opened anew, home; and
     // a link in the address its puzzle, with home behind it.
     const was = !R.readLink(location.hash) && history.state;
@@ -4346,7 +4531,7 @@ const SU = (() => {
       view, lang, sel, lock, mode, paused,
       game: game ? {
         id: game.id, kind: game.kind, level: game.level, n: game.n, date: game.date, tier: game.tier, givens: C.format(game.givens), values: C.format(game.values),
-        notes: Array.from(game.notes), colours: Array.from(game.colours).join(''), unique: game.unique, done: game.done, revealed: game.revealed,
+        notes: Array.from(game.notes), colours: Array.from(game.colours).join(''), unique: game.unique, done: game.done, revealed: game.revealed, over: game.over,
         elapsed: Math.round(game.elapsed), mistakes: game.mistakes, hints: game.hints, undo: game.undo.length, redo: game.redo.length,
         solution: game.solution ? C.format(game.solution) : null, save: !!game.save, beat: game.beat, marks: Array.from(game.marks),
       } : null,
@@ -4362,14 +4547,14 @@ const SU = (() => {
       create: { values: C.format(create.values), sel: create.sel, result: create.result ? { level: create.result.level } : null, shown: !!create.shown },
       libLevel, libPage, analysisSteps: analysisSteps.length,
       picks: [...picks].sort((a, b) => a - b), dailyDay: shownDay(), calMonth, timesLevel, chartAt, chartBars: chartList.length,
-      inProgress: R.inProgress(store.games, game && !game.done ? game.id : null).map((o) => o.id), history: store.history.length,
+      inProgress: R.inProgress(store.games, playing(game) ? game.id : null).map((o) => o.id), history: store.history.length, busy: busy(),
       offline: { ready: offlineReady(), words: offlineWords, keeping: !!keeping, controlled: !!(navigator.serviceWorker && navigator.serviceWorker.controller) },
     };
   }
   const test = {
     start(p, meta) { const v = C.parse(p); startGame(newGameObject(v, Object.assign({ id: 'test:' + p, kind: 'own', level: 0 }, meta || {}))); return true; },
     solveAll() { for (let i = 0; i < 81; i++) if (!game.values[i]) setDigit(i, game.solution[i]); return game.done; },
-    fillButOne() { let last = -1; for (let i = 0; i < 81; i++) if (!game.values[i]) last = i; for (let i = 0; i < 81; i++) if (!game.values[i] && i !== last) { game.values[i] = game.solution[i]; } renderAll(); return last; },
+    fillButOne() { let last = -1; for (let i = 0; i < 81; i++) if (!game.values[i]) last = i; for (let i = 0; i < 81; i++) if (!game.values[i] && i !== last) { game.values[i] = game.solution[i]; } loose = true; save(true); renderAll(); return last; },
     store() { return JSON.parse(JSON.stringify(store)); },
     lib: () => LIB.index,
     tick,
@@ -4384,7 +4569,7 @@ const SU = (() => {
     },
     tidy: (digits, conf) => { const r = C.tidyReading(C.parse(digits), Float32Array.from(conf)); return { digits: C.format(r.digits), removed: [...r.removed] }; },
     // an entry of the history (SU_RECORD.entryOf) put in as it is
-    record(e) { store.history = R.addEntry(store.history, e); save(true); return store.history.length; },
+    record(e) { change(() => { store.history = R.addEntry(store.history, e); }); return store.history.length; },
     pack: () => R.packFile(store),
     // the words the Swedish page lacks (it falls back on the English)
     wordsMissing: () => Object.keys(WORDS.en).filter((k) => !(k in WORDS.sv)),
@@ -4393,5 +4578,5 @@ const SU = (() => {
     warm: () => warmCache().then(() => true),
   };
 
-  return { init, inspect, test, t };
+  return Object.assign({ init, lang: () => lang, inspect, test, t }, door);
 })();

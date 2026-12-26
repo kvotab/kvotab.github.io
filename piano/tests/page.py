@@ -324,6 +324,15 @@ async def next_exercise(page, i):
     return await settle(page, f"(g => g.view !== 'lesson' || g.run.i !== {i})(PN.inspect())", True, tries=600)
 
 
+async def go_on(page, i):
+    """Past exercise i, which has been answered. The page goes on by itself
+    after a second, on a busy machine before a press arrives: so the button is
+    pressed from inside the page, and only while exercise i is there."""
+    if not await settle(page, f"""(g => g.view !== 'lesson' || g.run.i !== {i}
+      || (e => e.checkVisibility() && e.click())(document.getElementById('pn-go')))(PN.inspect())""", True, tries=600):
+        raise RuntimeError(f'exercise {i} does not end')
+
+
 async def solve(page, wrong=0):
     """Answer the exercise on screen right (after `wrong` wrong keys), and
     wait for the next one. Returns the exercise's type."""
@@ -337,12 +346,10 @@ async def solve(page, wrong=0):
         for _ in range(wrong):
             await page.ev(f"PN.test.hear({ex['note'] + 2})")
         await page.ev(f"PN.test.hear({ex['note']})")
-        await page.click('#pn-go')
     elif kind == 'name':
         for m in [c for c in ex['choices'] if c != ex['note']][:wrong]:
             await page.click(f'.pn-choice[data-midi="{m}"]')
         await page.click(f'.pn-choice[data-midi="{ex["note"]}"]')
-        await page.click('#pn-go')
     elif kind in ('echo', 'play'):
         if kind == 'echo':
             await settle(page, 'PN.inspect().alt', 'Lyssna igen', tries=600)
@@ -350,13 +357,12 @@ async def solve(page, wrong=0):
             if k < wrong:
                 await page.ev(f"PN.test.hear({m + 1})")
             await page.ev(f"PN.test.hear({m})")
-        await page.click('#pn-go')
     elif kind == 'tempo':
         await page.click('#pn-go')
         await play_in_time(page)
         await settle(page, "PN.inspect().tempo.state !== 'running'", True, tries=1200)
         await page.click('#pn-go')
-    await next_exercise(page, i)
+    await go_on(page, i)
     return kind
 
 

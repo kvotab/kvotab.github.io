@@ -83,7 +83,10 @@ own guide, tests and licence notice. The page
 
 What the tools share stays in [`resources/`](resources/): the site's frame
 (header, footer, theme and menu), the scripts several tools load, the page
-icons and the shared tests. [`vendors/`](vendors/) holds the libraries and
-fonts served from the site, and [`scripts/`](scripts/) the generators that
-belong to no single tool. [`rb-vscode/`](rb-vscode/) is the Data Browser as a
-VS Code extension, built from `rb/`.
+icons and the shared tests. [`family/`](family/) is what lets a family's
+devices share what is done in the learning games, locked so that only they can
+read it: the scripts the games load, and the small program that keeps the
+locked boxes. [`vendors/`](vendors/) holds the libraries and fonts served from
+the site, and [`scripts/`](scripts/) the generators that belong to no single
+tool. [`rb-vscode/`](rb-vscode/) is the Data Browser as a VS Code extension,
+built from `rb/`.

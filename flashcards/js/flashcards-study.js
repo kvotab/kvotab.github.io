@@ -16,6 +16,7 @@ const FC_STUDY = (() => {
 
   let P = null;
   let ids = [];
+  let title = '';
   let cards = [];
   let cover = '';           // the side that is covered: 'x', 'sv' or ''
   let shown = new Set();    // the rows that are uncovered all the same
@@ -93,7 +94,8 @@ const FC_STUDY = (() => {
     shown = new Set();
     picking = false;
     picked = new Set(cards.map((_, i) => i));
-    P.$('fc-study-title').textContent = `Titta på orden · ${P.roundTitle(ids)}`;
+    title = P.roundTitle(ids);
+    P.$('fc-study-title').textContent = `Titta på orden · ${title}`;
     draw();
     P.showView('study');
   }
@@ -163,7 +165,9 @@ const FC_STUDY = (() => {
   function start() {
     stop();
     const some = chosen();
-    if (some.length) P.startRound(ids, some.length < cards.length ? { pool: some } : {});
+    /* The list may have been taken away while it was looked at: the words are here all the same. */
+    const gone = !P.selectedCards(ids).length;
+    if (some.length) P.startRound(ids, { ...(gone || some.length < cards.length ? { pool: some } : {}), ...(gone ? { title } : {}) });
   }
 
   /* The words ticked, as they are written in the editor. */
@@ -205,5 +209,5 @@ const FC_STUDY = (() => {
     }, { root: P.$('fc-scroll') }).observe(P.$('fc-study-top'));
   }
 
-  return { init, actions, stop, inspect: () => ({ cover, shown: [...shown], picking, picked: picked.size, reading: !!reading }) };
+  return { init, actions, stop, reading: () => !!reading, inspect: () => ({ cover, shown: [...shown], picking, picked: picked.size, reading: !!reading }) };
 })();

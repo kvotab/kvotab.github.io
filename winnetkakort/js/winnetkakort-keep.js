@@ -9,7 +9,8 @@
      { v: 1, current: 'p1',
        profiles: { p1: { name, look, settings, facts, best, minute, days,
                          folded, last, round } },
-       own: [{ id: 'e1', name, text }] }
+       own: [{ id: 'e1', name, text }],
+       mark }
 
      facts    a record for each card (winnetkakort-plan.js)
      best     a pile's shortest time, all of it right at the first go
@@ -19,6 +20,8 @@
      last     which of the page's own piles was practised last
      round    a round left before its end, to go on with the same day
      own      the piles written by whoever uses the page, shared by all
+     mark     the family link's (winnetkakort-family.js), once the store has
+              been shared: by it the store is known again. Never in the file
 
    Everything read is checked field by field: it may be older than the page,
    edited by hand, or a file from somebody else. The maps have no prototype:
@@ -41,17 +44,19 @@ const WK_KEEP = (() => {
     mode: ['skriv', 'vand'], direkt: [true, false], limit: [3, 5, 8, 12, 0], count: [10, 20, 30, 0, MINUTE], goal: [10, 20, 40, 0],
     form: ['vanlig', 'saknat', 'blandat'], signs: ['punkt', 'kryss'], pad: ['auto', 'pa', 'av'], sound: [true, false],
   });
+  const LOOK = 'kvot';
   const NAME = 30;
   const FIRST_NAME = 'Jag'; // whoever is there before anybody has given a name
 
   const map = () => Object.create(null);
   const isObject = o => !!o && typeof o === 'object' && !Array.isArray(o);
   const entries = o => (isObject(o) ? Object.entries(o) : []);
-  const whole = (x, least = 0) => Math.max(least, Math.floor(Number(x) || 0));
-  const tidy = name => (typeof name === 'string' ? name.replace(/\s+/g, ' ').trim().slice(0, NAME) : '');
+  const number = x => { const n = typeof x === 'number' || typeof x === 'string' ? Number(x) : 0; return Number.isFinite(n) ? n : 0; }; // an object may have a valueOf that is none
+  const whole = (x, least = 0) => Math.max(least, Math.floor(number(x)));
+  const tidy = name => (typeof name === 'string' ? name.replace(/\s+/g, ' ').trim().slice(0, NAME).trim() : '');
 
   const newProfile = (name, settings = DEFAULTS) => ({
-    name, look: 'kvot', settings: { ...settings }, facts: map(), best: map(), minute: map(), days: map(), folded: [], last: '', round: null,
+    name, look: LOOK, settings: { ...settings }, facts: map(), best: map(), minute: map(), days: map(), folded: [], last: '', round: null,
   });
 
   /* ── Reading ─────────────────────────────────────────────────────────── */
@@ -64,7 +69,7 @@ const WK_KEEP = (() => {
 
   function cleanFact(st) {
     if (!isObject(st) || !Number.isFinite(st.n) || st.n < 1) return null;
-    const out = { n: whole(st.n), w: whole(st.w), s: whole(st.s), t: Math.max(0, Number(st.t) || 0), d: P.isDay(st.d) ? st.d : '', b: 0 };
+    const out = { n: whole(st.n), w: whole(st.w), s: whole(st.s), t: Math.max(0, number(st.t)), d: P.isDay(st.d) ? st.d : '', b: 0 };
     out.b = P.stepOf({ ...out, b: whole(st.b) });
     return out;
   }
@@ -105,7 +110,7 @@ const WK_KEEP = (() => {
   function cleanOwn(raw) {
     const out = [], seen = new Set();
     for (const o of Array.isArray(raw) ? raw : []) {
-      if (!isObject(o) || !/^e\d{1,6}$/.test(o.id) || seen.has(o.id) || typeof o.text !== 'string') continue;
+      if (!isObject(o) || typeof o.id !== 'string' || !/^e\d{1,6}$/.test(o.id) || seen.has(o.id) || typeof o.text !== 'string') continue;
       if (o.text.length > OWN.LIMITS.text || out.length >= OWN.LIMITS.piles) continue;
       seen.add(o.id);
       out.push({ id: o.id, name: OWN.tidyName(o.name), text: o.text });
@@ -122,6 +127,7 @@ const WK_KEEP = (() => {
   function clean(raw) {
     const out = { v: 1, current: null, profiles: map(), own: [] };
     if (isObject(raw)) {
+      if (typeof raw.mark === 'string' && raw.mark && raw.mark.length <= 80) out.mark = raw.mark;
       const shared = cleanSettings(raw.settings);
       for (const [id, p] of entries(raw.profiles)) if (/^p\d{1,6}$/.test(id) && isObject(p)) out.profiles[id] = cleanProfile(p, shared);
       out.own = cleanOwn(raw.own);
@@ -150,8 +156,18 @@ const WK_KEEP = (() => {
     return store.own.splice(at, 1)[0];
   }
 
-  /** The next free id with this letter: p3 after p1 and p2. */
-  const nextId = (letter, ids) => `${letter}${Math.max(0, ...ids.map(id => Number(id.slice(1)))) + 1}`;
+  /**
+   * The next free id with this letter: p3 after p1 and p2. In a store that is
+   * shared with other devices it is one that nobody has had: a number that has
+   * been let go of here is still somebody to the others.
+   */
+  function nextId(letter, ids, shared = false) {
+    if (!shared) return `${letter}${Math.max(0, ...ids.map(id => Number(id.slice(1)))) + 1}`;
+    for (;;) {
+      const id = `${letter}${100000 + Math.floor(Math.random() * 800000)}`;
+      if (!ids.includes(id)) return id;
+    }
+  }
 
   /* ── The file ────────────────────────────────────────────────────────── */
 
@@ -187,10 +203,15 @@ const WK_KEEP = (() => {
    * record the better. So the same file can be read twice, and two devices
    * can take turns, without anything being counted double or lost.
    *
+   * What comes of it has no mark. The file may be from another of the family's
+   * devices, and what the family knows already must not be counted once more:
+   * the two meet as if for the first time.
+   *
    * @returns {{added: string[], updated: string[], same: string[], own: number}}
    */
   function merge(store, file) {
     const out = { added: [], updated: [], same: [], own: 0 };
+    delete store.mark;
     /* A pile that is here already keeps its id; a new one may need another. */
     const ids = map();
     for (const o of file.own) {
@@ -227,7 +248,7 @@ const WK_KEEP = (() => {
     return out;
   }
 
-  return { DEFAULTS, CHOICES, MINUTE, NAME, FIRST_NAME, newProfile, clean, forgetBest, dropPile, nextId, toFile, fromFile, merge };
+  return { DEFAULTS, CHOICES, MINUTE, LOOK, NAME, FIRST_NAME, whole, tidy, newProfile, clean, forgetBest, dropPile, nextId, toFile, fromFile, merge };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = WK_KEEP;

@@ -62,6 +62,10 @@ check('three days running: three in a row', [s.streak.count, G.streakNow(s, '202
 check('a day missed: the count is over, as of the day after', G.streakNow(s, '2026-11-24'), 0);
 G.solved(s, '2026-11-25', { type: 'jmf', counts: true, first: true }, { units: UNITS });
 check('and starts again at one, the best kept', [s.streak.count, s.streak.best], [1, 3]);
+for (const [what, wrong] of [['two months ahead', '2027-01-20'], ['a day ahead', '2026-11-23'], ['years behind', '2020-01-01']]) {
+  const t = G.blank(), row = ['2026-11-20', '2026-11-21', wrong, '2026-11-22', '2026-11-22'].map(d => { G.solved(t, d); return G.streakNow(t, d); });
+  check(`a clock that was ${what} for a day does not end the row`, [row.filter((_, i) => i !== 2), G.streakNow(t, '2026-11-23'), G.solved(t, '2026-11-23').streak.after, t.streak.best], [[1, 2, 3, 3], what === 'a day ahead' ? 4 : 3, 4, 4]);
+}
 check('problems solved, by day', [s.solved, s.days['2026-11-20'], s.days['2026-11-25']], [5, 2, 1]);
 check('kinds: tried and right the first time', s.types, { jmf: { tries: 3, right: 2 }, brak: { tries: 2, right: 2 } });
 check('a problem drawn as help, or in a lesson that draws, is no try', (() => { const t = G.blank(); G.solved(t, '2026-11-25', { type: 'jmf', counts: false }); return t.types; })(), {});

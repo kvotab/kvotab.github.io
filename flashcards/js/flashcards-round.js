@@ -27,13 +27,14 @@ const FC_ROUND = (() => {
   let $ = null;
 
   /*
-    round = {ids, title, cards, pool, pile, asked, i, results, mode, card, phase}
+    round = {ids, title, cards, pool, pile, asked, i, results, mode, card, phase, further}
       pool     the cards it was chosen from, where that is not all of what is selected
       pile     the cards of the round one began with: "Hela högen igen"
       asked    the words asked since then, whichever way round
       results  per card answered {kan, typed}
       card     the card being asked and what has been done with it
       phase    answer, feedback, judge, moving or done
+      further  the same round as it was left on another device meanwhile
   */
   let round = null;
   let advanceTimer = 0;
@@ -88,14 +89,25 @@ const FC_ROUND = (() => {
     return true;
   }
 
+  const named = () => round.cards.map(c => [c.key, c.topic]);
+
   /* The round as it stands after the card just answered, to go on with later. */
   function keep() {
     const n = round.results.length;
     const at = kan => round.results.map((r, i) => (r.kan === kan ? i : -1)).filter(i => i >= 0);
-    P.keepOpen(n >= round.cards.length ? null : {
-      kind: 'round', ids: round.ids, title: round.title, cards: round.cards.map(c => [c.key, c.topic]),
+    P.keepOpen(round.further && round.further.i > n ? round.further : n >= round.cards.length ? null : {
+      kind: 'round', ids: round.ids, title: round.title, cards: named(),
       i: n, kan: at(true), ova: at(false).map(i => [i, round.results[i].typed]),
     });
+  }
+
+  /**
+   * What there is to go on with may be another now. If this round has come
+   * further on another device, while its card lay on the screen here, it does
+   * not go back for what is answered here.
+   */
+  function openChanged(open) {
+    if (round) round.further = open && open.kind === 'round' && JSON.stringify(open.cards) === JSON.stringify(named()) ? open : null;
   }
 
   function stopTimers() {
@@ -701,7 +713,9 @@ const FC_ROUND = (() => {
   function countRight() {
     const rc = round && round.card;
     if (!rc || round.phase !== 'feedback' || !rc.mayCount) return;
-    P.putStat(rc.c.key, W.nextStat(rc.before, true, P.today()));
+    /* As many times asked as it says by now: another device may have asked too, if one has been long about it. */
+    const { n, w } = P.statOf(rc.c.key) || { n: 1, w: 1 };
+    P.putStat(rc.c.key, W.nextStat({ ...(rc.before || { n: 0, w: 0, box: 0, d: '' }), n: n - 1, w: w - 1 }, true, P.today()));
     round.results[round.i] = { kan: true, typed: null };
     round.pending = 'kan';
     keep();
@@ -845,7 +859,15 @@ const FC_ROUND = (() => {
   }
 
   const goOn = r => ({ pile: r.pile, asked: r.asked, pool: r.pool });
-  const base = r => P.roundTitle(r.ids);
+  /* What the round is about; its list may have been taken away meanwhile. */
+  const MORE = 'Öva mer · ';
+  const base = r => P.roundTitle(r.ids) || r.title.replace(MORE, '');
+
+  function moreCards() {
+    const r = round, pool = rest(r);
+    if (pool.length) start(r.ids, { asked: r.asked, pool, title: base(r) });
+    else P.wordsGone();
+  }
 
   /* ── Keys ────────────────────────────────────────────────────────────── */
 
@@ -907,8 +929,8 @@ const FC_ROUND = (() => {
       'fc:next': () => advance(),
       'fc:countRight': () => countRight(),
       'fc:addAnswer': () => addAnswer(),
-      'fc:again': () => { const r = round; start(r.ids, { ...goOn(r), cards: inPile(false).map(o => o.c), title: `Öva mer · ${base(r)}` }); },
-      'fc:more-cards': () => { const r = round; start(r.ids, { asked: r.asked, pool: rest(r) }); },
+      'fc:again': () => { const r = round; start(r.ids, { ...goOn(r), cards: inPile(false).map(o => o.c), title: `${MORE}${base(r)}` }); },
+      'fc:more-cards': () => moreCards(),
       'fc:repeat': () => { const r = round; start(r.ids, { ...goOn(r), cards: r.pile, title: base(r) }); },
     };
   }
@@ -949,5 +971,5 @@ const FC_ROUND = (() => {
     }),
   };
 
-  return { init, actions, start, resume, leave, onKey, inspect };
+  return { init, actions, start, resume, leave, openChanged, onKey, inspect };
 })();

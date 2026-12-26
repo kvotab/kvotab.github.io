@@ -9,7 +9,9 @@
    press on a note there moves the place in the text, and "Lyssna" plays it.
 
    What was written stays when the dialog is closed without saving, until the
-   page is closed: the next time it goes on from there.
+   page is closed: the next time it goes on from there. A song that has been
+   changed on another device in the meantime is kept as well, beside what is
+   saved here; of one that has been taken away, what is written here is new.
 
    PN_OWN(kit) is made by piano.js; kit is what it hands out there.
    ========================================================================== */
@@ -43,6 +45,8 @@ const PN_OWN = kit => {
   const MOST = 64;
 
   let id = null;             // the song being changed; null: a new one
+  let from = null;           // and what it was when that was begun
+  let style = 'h';           // how the notes are typed there: with H, or with B
   let at = 0;                // the place in the text where the next note goes in
   let beats = 1;             // its length
   let low = 60;              // the lowest key shown
@@ -52,13 +56,13 @@ const PN_OWN = kit => {
   let piano = false;         // what is played on the piano is written down
   let last = { midi: null, t: 0 };
   let rec = null;            // playing in: { t0, beat, time, bpm, events, last, ids }
-  const drafts = new Map();  // song (or null) -> the fields as they were left
+  const drafts = new Map();  // song (or null) -> { fields, from, style } as they were left
 
   /* ── The text ─────────────────────────────────────────────────────────── */
 
   /* The notation as it is typed in the chosen style: H and B, or B and Bb. */
   function typed(text) {
-    if (kit.style() === 'b') return text;
+    if (style === 'b') return text;
     return text.split(/(\s+)/).map(t => (/^Bb/.test(t) ? `B${t.slice(2)}` : /^B/.test(t) ? `H${t.slice(1)}` : t)).join('');
   }
 
@@ -66,18 +70,18 @@ const PN_OWN = kit => {
   function setFields(v) { for (const f of FIELDS) $(f).value = v[f]; }
 
   function read() {
-    const from = S.fromUser($('text').value, kit.style());
+    const said = S.fromUser($('text').value, style);
     const time = Number($('time').value) === 3 ? 3 : 4;
     const pickup = Number($('pickup').value) || 0;
-    const parsed = S.parse(from.text, { time, pickup });
+    const parsed = S.parse(said.text, { time, pickup });
     return {
-      title: $('name').value.trim(), text: from.text, time, pickup, bpm: Number($('bpm').value) || 90, parsed,
-      problems: [...from.problems, ...parsed.problems],
+      title: $('name').value.trim(), text: said.text, time, pickup, bpm: Number($('bpm').value) || 90, parsed,
+      problems: [...said.problems, ...parsed.problems],
       outside: parsed.notes.filter(n => !n.rest && (n.midi < LOWEST || n.midi > HIGHEST)),
     };
   }
 
-  const notesIn = text => S.parse(S.fromUser(text, kit.style()).text, {}).notes.length;
+  const notesIn = text => S.parse(S.fromUser(text, style).text, {}).notes.length;
 
   /* Where in the text each note ends. */
   function ends(text) {
@@ -131,7 +135,7 @@ const PN_OWN = kit => {
 
   function write(note) {
     const r = read();
-    put(W.insert($('text').value, at, typed(W.token(note, beats)), { style: kit.style(), time: r.time, pickup: r.pickup }));
+    put(W.insert($('text').value, at, typed(W.token(note, beats)), { style, time: r.time, pickup: r.pickup }));
   }
 
   /* ── Buttons and keys ─────────────────────────────────────────────────── */
@@ -285,15 +289,31 @@ const PN_OWN = kit => {
     name: song.title, text: typed(song.text), time: String(song.time), pickup: String(song.pickup), bpm: String(TEMPOS.includes(song.bpm) ? song.bpm : 90),
   } : BLANK);
 
+  const isSame = (a, b) => ['title', 'text', 'time', 'pickup', 'bpm'].every(k => a[k] === b[k]);
+
+  /* What was left unsaved: of this song, or for a new one what was left of a
+     song that has gone. */
+  function draftOf(song) {
+    if (song) return drafts.get(song.id);
+    const gone = drafts.has(null) ? null : [...drafts.keys()].find(k => !kit.store.own.some(s => s.id === k));
+    if (gone) {
+      drafts.set(null, drafts.get(gone));
+      drafts.delete(gone);
+    }
+    return drafts.get(null);
+  }
+
   function open(which) {
     const song = which ? kit.store.own.find(s => s.id === which) : null;
     if (!song && kit.store.own.length >= G.MOST_OWN) {
       kit.toast(`Det finns redan ${G.MOST_OWN} egna låtar. Ta bort någon för att få plats med en ny.`);
       return;
     }
+    const draft = draftOf(song);
     id = song ? song.id : null;
-    const draft = drafts.get(id);
-    setFields(draft || asFields(song));
+    from = draft ? draft.from : song;
+    style = draft ? draft.style : kit.style();
+    setFields(draft ? draft.fields : asFields(song));
     at = $('text').value.length;
     $('delete').hidden = !song;
     $('text').setAttribute('placeholder', typed('E E E2 | E E E2 | E G C. D- | E4'));
@@ -303,42 +323,49 @@ const PN_OWN = kit => {
     drawLengths();
     drawKeys();
     preview();
-    if (draft) say('Här är det du inte hann spara.');
+    if (draft) say(`Här är det du inte hann spara.${song && !isSame(song, from) ? ' Någon har ändrat låten sedan dess. Sparar du finns båda kvar.' : ''}`);
   }
 
   function closed() {
     halt();
     const now = fields();
-    const was = asFields(kit.store.own.find(s => s.id === id));
-    if (FIELDS.some(f => now[f] !== was[f]) && now.text.trim()) drafts.set(id, now);
+    const was = asFields(from);
+    if (FIELDS.some(f => now[f] !== was[f]) && now.text.trim()) drafts.set(id, { fields: now, from, style });
     else drafts.delete(id);
   }
 
   function save() {
-    const { store } = kit;
     const r = preview();
     if ($('save').disabled) return;
-    const old = store.own.find(s => s.id === id);
-    const song = { id: old ? old.id : `own-${Date.now().toString(36)}`, title: r.title.slice(0, 60), text: r.text, time: r.time, pickup: r.pickup, bpm: r.bpm, own: true };
-    if (old) store.own[store.own.indexOf(old)] = song;
-    else store.own.push(song);
-    G.award(store, { xmas: kit.xmasCount(store) }, kit.today());
-    kit.save();
+    const newId = `own-${Date.now().toString(36)}`;
+    let theirs = null;       // what somebody else has made of the song meanwhile
+    const song = { title: r.title.slice(0, 60), text: r.text, time: r.time, pickup: r.pickup, bpm: r.bpm, own: true };
+    kit.change(s => {
+      const old = s.own.find(x => x.id === id);
+      song.id = old ? old.id : newId;
+      if (old) s.own[s.own.indexOf(old)] = song;
+      else s.own.push(song);
+      theirs = old && !isSame(old, from) ? Object.assign({}, old, { id: newId, title: G.second(old.title) }) : null;
+      if (theirs) s.own.push(theirs);
+      G.award(s, { xmas: kit.xmasCount(s) }, kit.today());
+    }, true);
     // The fields are the song's own now: closing leaves no draft.
+    drafts.delete(id);
     id = song.id;
+    from = song;
     setFields(asFields(song));
-    drafts.delete(null);
     $().close();
     kit.songPage.open(song.id);
+    if (theirs) kit.toast('Någon hade ändrat låten under tiden. Båda finns kvar.', 'good');
   }
 
   function remove() {
     if (!id) return;
-    kit.ask('Ta bort låten?', 'Den går inte att få tillbaka.', 'Ta bort', 'Behåll', () => {
-      const { store } = kit;
-      store.own = store.own.filter(s => s.id !== id);
-      delete store.songs[id];
-      kit.save();
+    kit.ask('Ta bort låten?', kit.everywhere().trim() || 'Den går inte att få tillbaka.', 'Ta bort', 'Behåll', () => {
+      kit.change(s => {
+        s.own = s.own.filter(x => x.id !== id);
+        delete s.songs[id];
+      }, true);
       setFields(BLANK);
       $().close();
       kit.goHome();

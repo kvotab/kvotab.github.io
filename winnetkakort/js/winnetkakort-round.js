@@ -754,5 +754,8 @@ const WK_ROUND = (() => {
     },
   });
 
-  return { init, start, unfinished, quit, inspect };
+  /** Whether a round is under way: not what is shown after one. */
+  const going = () => !!round && round.phase !== 'done';
+
+  return { init, start, unfinished, quit, going, inspect };
 })();

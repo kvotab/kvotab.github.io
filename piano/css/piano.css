@@ -939,6 +939,8 @@ body.pn-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .pn-copy-set { border-bottom: 1px solid var(--border-color); padding: 10px 0 0; }
 .pn-copy-set p { margin: 0; }
 .pn-copy-set small { display: block; margin-top: 2px; font-size: .86rem; color: var(--text-secondary); }
+/* What the family link says here, above its button. */
+.pn-family p { margin: 10px 0 0; }
 .pn-own-how { margin-top: 12px; }
 .pn-own-how summary { cursor: pointer; color: var(--text-secondary); }
 

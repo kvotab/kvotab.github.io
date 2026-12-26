@@ -116,6 +116,37 @@ for (const ch of Object.values(GL.SETS).flat()) {
   const both = S.merge(all, other);
   ok('put together: the one with more days, and both children', both.writers.length === 2 && both.writers[0].letters.o && both.now === w.id);
   ok('and the other way round nothing is lost', S.merge(other, all).writers[0].letters.o);
+  // The family link's mark says which store it is: one that is made anew from a file is another.
+  const marked = S.sound({ ...all, mark: 'abc.1' });
+  same('the mark goes with the store, and not with a file', [marked.mark, 'mark' in JSON.parse(S.toFile(marked)), S.fromFile(JSON.stringify({ kind: 'bokstaver-framsteg', ...marked })).all.mark, S.merge(marked, read.all).mark], ['abc.1', false, undefined, undefined]);
+  same('no mark but a short text', [7, '', 'x'.repeat(81), null].map(mark => 'mark' in S.sound({ ...all, mark })), [false, false, false, false]);
+}
+
+// ── A file from another device ──────────────────────────────────────────────
+{
+  const ink = n => [[{ x: n, y: 0, t: 0 }, { x: n, y: 50, t: 200 }]], x = q => q && q.ink[0][0];
+  const here = S.fresh(), kim = S.writer('Kim', { left: true }), there = S.fresh(), file = S.writer(' kim ');
+  here.writers.push(kim); here.now = kim.id; there.writers.push(file, S.writer('Lo')); there.now = there.writers[1].id;
+  Object.assign(kim, { size: 'stor', words: 40, own: ['hund', 'katt'], ink: 'gron', runs: [[5, 12], [6, 14], [6, 14]] });
+  Object.assign(file, { size: 'liten', words: 30, own: ['katt', 'bil'], slant: true, runs: [[5, 12], [6, 14], [7, 9]] });
+  for (const d of [1, 2, 4]) S.mark(kim, 'a', 3, 3, d);
+  S.checked(kim, { a: { ink: ink(3), way: 'right' }, i: { ink: ink(7), way: 'other' } }, 6); S.keepBest(kim, 'a', ink(1), 3, 4); S.mark(kim, 'o', 2, 3, 6);
+  for (const d of [3, 4, 5, 7]) S.mark(file, 'a', 1, 3, d);
+  S.checked(file, { a: { ink: ink(4), way: 'other' } }, 5); S.keepBest(file, 'a', ink(2), 1, 5); S.mark(file, 'c', 3, 3, 7);
+  const got = S.merge(here, there), [one, two] = got.writers;
+  same('whoever is called the same is the same child', [got.writers.map(w => w.who), one.id, got.now, two.id], [['kim', 'Lo'], kim.id, kim.id, there.writers[1].id]);
+  same('with the letters, the days and the words of both', [Object.keys(one.letters).sort(), one.days, one.own], [['a', 'c', 'i', 'o'], [1, 2, 3, 4, 5, 6, 7], ['hund', 'katt', 'bil']]);
+  same('a letter as well as it sits in either', [one.letters.a.level, one.letters.o.level, one.letters.c.level], [3, 1, 1]);
+  same('nothing that may be the same is counted twice', [one.words, one.letters.a.good, one.letters.a.bad, one.runs], [40, 9, 8, [[5, 12], [6, 14], [6, 14], [7, 9]]]);
+  same('the first look is the earliest, the finest is the last that was picked', [x(one.letters.a.before), x(one.letters.a.after), x(one.letters.a.best), one.checked], [4, 3, 2, 5]);
+  same('what was chosen is taken from where most has been done, but the rows are as large as they are here', [one.slant, one.size], [true, 'stor']);
+  same('the same file once more changes nothing', S.merge(got, there), got);
+  same('neither is changed', [kim.words, kim.days, file.days, here.writers.length], [40, [1, 2, 4, 6], [3, 4, 5, 7], 1]);
+  same('where nobody writes yet it is the first in the file', S.merge(S.fresh(), there).now, file.id);
+  same('the id says who it is before the name does', S.merge(here, S.sound({ writers: [{ id: 'x', who: 'Kim', words: 50 }, { id: kim.id, who: 'Kim', words: 60 }] })).writers.map(w => [w.id, w.words]), [[kim.id, 60], ['x', 50]]);
+  while (here.writers.length < 11) here.writers.push(S.writer(`Barn ${here.writers.length}`));
+  there.writers.push(S.writer('Mo'));
+  same('no more than there is room for, and nobody who is here goes', [S.merge(here, there).writers.length, S.merge(here, there).writers.slice(-1)[0].who, S.merge(here, there).writers[0].days.length], [12, 'Lo', 7]);
 }
 // What a file could hold that it should not.
 for (const bad of [null, 7, [], { writers: 'x' }, { writers: [null, 3, { who: { toString: null } }, { who: '<img>', letters: { a: null, ß: {}, b: { level: 1e99, due: 'x', best: { ink: [[1, 2]] } }, __proto__: { level: 3 } }, days: [1, 'x', -4, 1.5, 9, 9], ink: 'nope', size: 'giant', sets: ['big', 'evil'], runs: [[1, 2, 3], 'x', [4, -1], [5, 6]] }] }]) {
@@ -136,6 +167,23 @@ for (const row of [[1, 2, 3, 4, 5], ['a', 'b', 'c', 'd'], [1, 2, null, 4], [1, 2
   const w = S.sound({ writers: [{ who: 'A', letters: { a: { level: 1, best: { ink: [row], stars: 2 }, before: { ink: [row, [1, 2, 3, 4]], way: 'other' } } } }] }).writers[0];
   same('ink that is none is left out', [w.letters.a.best, w.letters.a.before.ink], [undefined, [[1, 2, 3, 4]]]);
 }
+{
+  const all = S.sound({ writers: [{ id: 'a', who: 'A', letters: { constructor: { level: 3 }, toString: { level: 3 }, a: { level: 2, before: { ink: [[1, 2, 3, 4]], way: 'other', kind: { toString: null } } } }, own: [...Array.from({ length: 300 }, (_, i) => `ord ${i >> 1}`), 7] }, { id: 'a', who: 'B' }] });
+  same('what every object has is no letter, and what a fault is called is a text', [Object.keys(all.writers[0].letters), all.writers[0].letters.a.before.kind], [['a'], '']);
+  same('a word once, and no more than there is room for', [all.writers[0].own.length, S.sound({ writers: [{ who: 'A', own: Array.from({ length: 300 }, (_, i) => `ord ${i}`) }] }).writers[0].own.length], [150, 200]);
+  ok('two with one id are two', all.writers[0].id !== all.writers[1].id);
+}
+{
+  // Who writes here: somebody, nobody as yet, somebody who has been taken away; an older copy of the page left nothing out.
+  const now = is => S.sound({ writers: [{ id: 'a', who: 'A' }, { id: 'b', who: 'B' }], now: is }).now;
+  same('nobody is put in the place of somebody who is gone', ['b', null, '', 'c', undefined].map(now), ['b', null, '', '', 'a']);
+  const all = S.fresh();
+  for (let i = 0; i < 13; i++) all.writers.push(S.writer(`Barn ${i}`));
+  all.now = all.writers[12].id;
+  same('whoever writes is not cut away at the next load, though there is no room for more', S.sound(JSON.parse(JSON.stringify(all))), all);
+  same('a name is as long as there is room for', [S.writer('  Anna Maria Kristina Louise Bernadotte').who, S.writer('Barnet som heter så här  och mer').who, S.writer('   ').who], ['Anna Maria Kristina Loui', 'Barnet som heter så här', 'Skrivare']);
+  ok('and the same as far as that', S.sameName(S.writer('Anna Maria Kristina Louise').who, ' anna maria kristina louise ') && !S.sameName('Åsa', 'Asa'));
+}
 for (const id of ['"><b>', 'a b', '', 'x'.repeat(21), 7, null]) ok('an id is made of letters and figures', /^[\w-]{1,20}$/.test(S.sound({ writers: [{ id, who: 'A' }] }).writers[0].id));
 
 // ── Inks ────────────────────────────────────────────────────────────────────
@@ -147,5 +195,21 @@ for (const id of ['"><b>', 'a b', '', 'x'.repeat(21), 7, null]) ok('an id is mad
   for (const ch of GL.SETS.small) { S.get(w, ch).level = 4; }
   ok('and all of them in the end', S.inks(w).every(i => i.open));
   ok('an ink that is not won yet says what it takes', S.inks(S.writer('n')).filter(i => !i.open).every(i => i.need));
+  const v = S.writer('V');
+  for (const ch of 'aocdg') for (const d of [1, 2, 4]) S.mark(v, ch, 3, 3, d);
+  for (const ch of 'aocdg') S.slip(v, ch, 5);
+  same('nothing that was won is lost when a letter falls', [S.learnedAll(v), S.inks(v).find(i => i.id === 'hav').open, S.inks(S.sound({ writers: [v] }).writers[0]).find(i => i.id === 'hav').open], [0, true, true]);
+}
+
+// ── A clock that was wrong, and much that was done ──────────────────────────
+{
+  const w = S.writer('T');
+  for (const [ch, day] of [['a', 10], ['a', 400], ['c', 11], ['o', 10]]) S.mark(w, ch, 6, 6, day);
+  same('the days are in order, once each', w.days, [10, 11, 400]);
+  same('a letter that was written later than today comes back today', S.plan(w, 11).review, ['o', 'a']);
+  S.ran(w, 30, 12);
+  let record = false;
+  for (let i = 0; i < 100; i++) record = S.ran(w, 20 + i % 5, 13 + i) || record;
+  same('the best minute is never forgotten', [record, w.runs.length, w.runs[0], w.runs[1], w.runs[59]], [false, 60, [12, 30], [54, 21], [112, 24]]);
 }
 console.log(`${checks} checks: nothing is forgotten`);

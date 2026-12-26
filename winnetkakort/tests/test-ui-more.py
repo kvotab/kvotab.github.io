@@ -293,6 +293,14 @@ async def tabs(page):
         await other.ev("document.getElementById('wk-remove').click(); document.getElementById('wk-remove').click()")
         page.check('somebody removed there: the round here is let go, and nothing is put on anybody else',
                    [await page.until(SEEN.format('#wk-home')), await page.js('WK.inspect().round'), await page.ev('WK.inspect().store.current'), await page.ev(FACTS.format('p2'))], [True, None, 'p2', 2])
+        await other.ev("document.getElementById('wk-newwho').value = 'Kim'; document.querySelector('[data-on-click=\"wk:addPerson\"]').click()")
+        await page.need("document.getElementById('wk-who').options.length", 2)
+        await person(page, await other.ev('WK.inspect().store.current'))
+        await page.ev("document.getElementById('wk-settings').open = true; document.getElementById('wk-rename-btn').click(); document.getElementById('wk-called').value = 'Kaj'")
+        await other.setting('limit', '8')
+        page.check('a name that is being written stays while something else is changed there', [await page.until("WK.inspect().store.profiles[WK.inspect().store.current].settings.limit", 8), await page.js("[document.getElementById('wk-rename').hidden, document.getElementById('wk-called').value]")], [8, [False, 'Kaj']])
+        await other.ev("document.getElementById('wk-remove').click(); document.getElementById('wk-remove').click()")
+        page.check('and when they are removed there it is nobody else who gets it', [await page.until("document.getElementById('wk-rename').hidden"), await page.js("Object.values(WK.inspect().store.profiles).map(p => p.name)")], [True, ['Otto']])
         page.check('no script errors in the other tab', other.errors, [])
     finally:
         await other.close()
@@ -1657,7 +1665,7 @@ async def keyboard(page):
     await page.load(390, 664, mobile=True)
     # What Safari goes by: it offers one's contacts above the keyboard, whatever autocomplete says.
     page.check('no field is called a name', await page.js("""(all => [all.length, all.filter(says => /name|namn/i.test(says))])([...document.querySelectorAll('input:not([type=radio], [type=checkbox], [type=file]), textarea')]
-      .map(e => [e.id, e.name, e.placeholder, e.getAttribute('aria-label'), ...[...e.labels].map(l => l.firstChild.textContent)].join(' ')))"""), [5, []])
+      .map(e => [e.id, e.name, e.placeholder, e.getAttribute('aria-label'), ...[...e.labels].map(l => l.firstChild.textContent)].join(' ')))"""), [6, []])
     for width, full, left in ((320, 568, 280), (375, 549, 303), (390, 664, 350), (360, 560, 270), (412, 780, 480)):
         await page.load(width, full, mobile=True, storage=store(settings={'pad': 'av'}))
         await page.start('t8')

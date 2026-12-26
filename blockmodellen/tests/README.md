@@ -1,10 +1,11 @@
 # Tests for blockmodellen.html (Blockmodellen)
 
-Four suites. Three run in Node and need nothing else:
+Six suites. Four run in Node and need nothing else:
 
     node blockmodellen/tests/test-problems.js   # the problems, the model checks, the lessons
     node blockmodellen/tests/test-game.js       # stars, days in a row, badges, what is kept
     node blockmodellen/tests/test-own.js        # the pupil's own models, and what is said of them
+    node blockmodellen/tests/test-family.js     # what a family's devices share, and how it is put together
 
 `test-problems.js` makes every template from 400 seeds, with and without the
 pupil's own name (`BM_SEEDS` sets how many), and checks each problem against
@@ -22,7 +23,22 @@ holds the kinds against each other: what each kind begins with looks as its
 problems do, and *Vilken modell passar?* never counts a kind as wrong that is
 drawn just as the problem is.
 
-The fourth drives the page in headless Chrome, with real presses and keys:
+`test-family.js` has the devices of a family without any page, brought in step by
+the family link's own code (`family/js/family-sync.js`). What has been done goes
+to all of them, a lesson under way too; the number keys and the voice stay. What
+two have done at the same time is all counted, and nothing twice: also at the
+first meeting, after the link to another device, after one of them has begun
+anew, and when an answer was lost on the way. A test that both have gone on with
+has the answers of both, and one with answers in it does not give way to a lesson
+or a practice. The days in a row are those of both, also where the clock of one
+has been wrong. A model that two have drawn on becomes two, one that is taken away
+is gone everywhere, and those that a shelf of thirty has no room for are the same
+on every device. A box from a later version of the page, or with something odd in
+it, stops nothing. At the end devices do things at random
+(`family/tests/adapter.js`) and must all end with the same:
+`test-family.js 200 7` tries 200 rounds from the seed 7.
+
+The fifth drives the page in headless Chrome, with real presses and keys:
 
     python3 resources/tests/serve.py 8863
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
@@ -74,6 +90,41 @@ all the same.
 After a change to `site.js`, run `resources/tests/site/test-chrome-nav-menu.py`
 too; the full window is in `resources/tests/site/test-chrome-full-window.py`
 (`FW_PAGES=blockmodellen`).
+
+## A family's devices
+
+The sixth has several devices at once: browser contexts with a storage of their
+own, in a Chrome without sound that it starts itself, with a server for the pages
+and one for the family (`family/tests/devices.py`), on free ports:
+
+    python3 blockmodellen/tests/test-family-ui.py                 # every part, about a minute
+    python3 blockmodellen/tests/test-family-ui.py models lesson   # these parts
+
+| Part | What it does |
+|---|---|
+| `without` | no server, or nobody who has asked for a family: nothing of it is in the way, and nothing is sent |
+| `together` | a child has practised on a tablet, a parent makes a family on a computer, and the child goes on there |
+| `same_time` | two devices without contact, on the same day |
+| `models` | the tab *Rita*: one model on two boards, two who draw on the same one, a blank one, one that is taken away |
+| `lesson` | in the middle of a problem nothing is changed; a lesson left halfway can be gone on with on the other device, and here again from where it has come there |
+| `two_screens` | a test on the screens of two devices, or of two tabs: no answer is lost, and it is handed in once |
+| `anew` | *Börja om från början* on one device, while another goes on |
+| `link` | the link to another device, where there is a family too |
+| `tabs` | two tabs of one device beside another device |
+| `unheard` | another tab that saves each time this one looks or is pressed: nothing of either goes, with a family or without |
+| `hands` | a finger on the page, a question, a menu, a word or a number half written: what is new waits, but not for what has been left for two minutes |
+| `by_itself` | nobody presses anything: what is new comes when the page is looked at again, and what is looked at and what has the keyboard stay where they were |
+| `person` | somebody else practises here, and then the first one again: neither goes on with a lesson of the other's, or can take back a drawing |
+| `turned` | the same, said in one tab while another is in the middle of something, awake or asleep: that ends, and none of it is with what the other has done |
+| `not_heard` | tabs that have been open since before there was a family |
+| `another` | a device that has been in another family; models that have lost their mark |
+| `address` | an invitation opened in the page, in the middle of a lesson too |
+| `readable` | the section in the settings and the family's dialog: every text measured, in light and dark, and windows down to 320 px |
+
+`FAM_SHOTS=<folder>` saves pictures. How the family's dialog itself behaves is
+tried in `family/tests/test-ui.py`, and
+[family/tests/README.md](../../family/tests/README.md) says how to run such a
+suite in Safari's engine.
 
 ## What the tests cannot say
 

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<!-- A page for the family link's own tests: a small game that shows its store
+     (toy-game.js), of the kinds that toy-page.js says. -->
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <title>Toy</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../../resources/css/kvot.css">
+  <link rel="stylesheet" href="../css/family.css">
+  <style>body { margin: 0; padding: 16px; } .help { color: var(--text-secondary); } pre { white-space: pre-wrap; }</style>
+</head>
+<body>
+  <main>
+    <h1>Toy</h1>
+    <pre id="shown"></pre>
+    <button type="button" id="under">under it</button>
+    <fieldset data-family-if hidden>
+      <legend>Familjen</legend>
+      <div data-family data-text="help" data-button="btn" data-row="row"></div>
+    </fieldset>
+  </main>
+  <script src="../../resources/js/kvot-errors.js"></script>
+  <script src="../../resources/js/kvot-safe.js"></script>
+  <script src="../../cyklar/js/cyklar-qr.js"></script>
+  <script src="../js/family-merge.js"></script>
+  <script src="../js/family-lock.js"></script>
+  <script src="../js/family-sync.js"></script>
+  <script src="../js/family-words.js"></script>
+  <script src="../js/family.js"></script>
+  <script src="toy-game.js"></script>
+  <script src="toy-page.js"></script>
+</body>
+</html>

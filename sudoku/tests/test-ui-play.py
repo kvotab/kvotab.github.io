@@ -753,6 +753,17 @@ async def part_share(page):
     await answer(page, 'The one in the link')
     await need(page, f'{VIEW} === "game"', 'the game')
     check('...the one in the link', await page.ev(f'{GAME}.values'), s['game']['values'])
+    # two boards of it are here, as when it was gone on with on two devices at the same time: the question is about the one played last
+    await written(page)
+    kept = await page.ev(KEPT)
+    last = {**kept['games']['lib:3:12'], 'id': 'lib:3:12~x', 'values': mine}
+    first = {**last, 'id': 'lib:3:12', 'values': f"{s['game']['givens'][:k]}{mine[k]}{s['game']['givens'][k + 1:]}"}
+    await seed(page, {**kept, 'games': {g['id']: g for g in (first, last)}, 'current': last['id']}, url=url)
+    await answer(page, 'The one in the link')
+    await need(page, f'{VIEW} === "game"', 'the game')
+    await written(page)
+    check('two games of it here: the one in the link takes the place of the one that was asked about, and of no other',
+          await page.ev(f'Object.values({KEPT}.games).map(g => g.values).sort()'), sorted([first['values'], s['game']['values']]))
     # any other puzzle by its cells
     await start(page, P1, level=2)
     await menu(page, 'share')
@@ -1532,11 +1543,16 @@ async def part_tabs(page):
         await page.ev('SU.test.solveAll()')
         await solved_card(page)
         go(one)
-        await until(page, 'SU.inspect().history === 1', limit=20)
+        solved = await page.ev("SU.t('solvedElsewhere')")
+        check('a game solved there is said to be here, and stays on the board', [await until(page, f'{GAME}.over', limit=20), await text_of(page, '#su-toast'), await page.ev(f'{GAME}.values[6]')], [True, solved, '9'])
         await put(page, 7, '1')
-        await frames(page, 3)
-        await until(page, f"({KEPT}.games[{GAME}.id] || {{}}).values === {GAME}.values", limit=20)
-        check('a game solved there stays in the statistics, whatever is done here after', await page.ev(f'[{KEPT}.history.length, {KEPT}.stats[2].solved]'), [1, 1])
+        await page.ev('SU.test.solveAll()')
+        await solved_card(page)
+        check('...and gone on with to its end here too it is not counted again, which the card says',
+              await page.ev(f"[{KEPT}.history.length, {KEPT}.stats[2].solved, document.getElementById('su-solved-what').textContent.endsWith({json.dumps(solved)})]"), [1, 1, True])
+        await press(page, '#su-solved-home')
+        await shows(page, 'home')
+        check('...nor offered to be gone on with', await page.ev(f"[document.getElementById('su-continue').hidden, document.getElementById('su-going').hidden, Object.keys({KEPT}.games)]"), [True, True, []])
     finally:
         go(two)
         await page.call('Target.closeTarget', {'targetId': page.tid})

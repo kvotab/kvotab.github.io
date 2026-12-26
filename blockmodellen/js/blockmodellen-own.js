@@ -98,7 +98,7 @@ const BM_OWN = (() => {
     if (!isObject(raw) || !Array.isArray(raw.rows) || !raw.rows.length) return null;
     const own = blank();
     own.title = words(raw.title, MAX.title);
-    own.rows = raw.rows.slice(0, MAX.rows).map(r => {
+    own.rows = Array.from(raw.rows.slice(0, MAX.rows), r => {
       const o = isObject(r) ? r : {};
       const x = whole(o.x, 0, MAX.x, 0);
       return newRow({
@@ -496,10 +496,13 @@ const BM_OWN = (() => {
   /* ── The models kept ──────────────────────────────────────────────────── */
 
   const KEEP = 30;
-  /* What the browser kept, made into { list: [{ id, day, own }], open: id }. */
+  /* What the browser kept, made into { list: [{ id, day, own }], open: id };
+     and mark, the family link's, by which a shelf that has been shared is
+     known again. */
   function cleanShelf(raw) {
     const out = { list: [], open: null };
     if (!isObject(raw) || !Array.isArray(raw.list)) return out;
+    if (typeof raw.mark === 'string' && raw.mark && raw.mark.length <= 80) out.mark = raw.mark;
     const seen = new Set();
     for (const e of raw.list.slice(0, KEEP)) {
       const own = isObject(e) ? clean(e.own) : null;
@@ -510,18 +513,27 @@ const BM_OWN = (() => {
     out.open = seen.has(raw.open) ? raw.open : out.list.length ? out.list[0].id : null;
     return out;
   }
+  /* The number of a new model. In a shelf that is shared it is one that nobody
+     has had: one let go of here can still be a model on another device. */
+  function nextId(ids, shared) {
+    if (!shared) return Math.max(0, ...ids) + 1;
+    for (;;) {
+      const id = 1000 + Math.floor(Math.random() * 1e9);
+      if (!ids.includes(id)) return id;
+    }
+  }
   /* A model put first in the list, and opened; the blank ones, and those
      past the thirtieth, go. */
   function shelve(shelf, own, day) {
-    const id = Math.max(0, ...shelf.list.map(e => e.id)) + 1;
+    const id = nextId(shelf.list.map(e => e.id), !!shelf.mark);
     const list = [{ id, day, own }, ...shelf.list.filter(e => !isBlank(e.own))].slice(0, KEEP);
-    return { list, open: id };
+    return Object.assign({}, shelf, { list, open: id });
   }
 
   return {
     KEYS, MAX, KEEP, blank, clean, copy, same, isBlank, nameOf, number, show, places, rowAt, restFits, slotOf, placeOf, noun, view,
     solve, check, against, setCount, setName, setPiece, setTitle, addRow, dropRow, setRest, write, setAnswer,
-    STARTS, start, encode, decode, cleanShelf, shelve,
+    STARTS, start, encode, decode, cleanShelf, nextId, shelve,
   };
 })();
 

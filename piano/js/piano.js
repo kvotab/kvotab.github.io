@@ -14,7 +14,8 @@
    their own, made from what this one hands them (kit): a song's own page
    (piano-songpage.js), the player's own songs (piano-own.js), the practice
    tab with its games (piano-practice.js), and what is sent to somebody else
-   or moved to another device (piano-share.js).
+   or moved to another device (piano-share.js). What has been done is kept in
+   this browser; piano-family.js says what of it a family's devices share.
 
      info    a card that explains, with the keys or the notes it is about
      find    "play C": one key
@@ -52,6 +53,9 @@ const PN = (() => {
   const AHEAD = 0.1;
   /* The tempo ladder's next time begins by itself after this long. */
   const NEXT_MS = 6000;
+  /* A press is over when its click has come, which on a touch screen may be a
+     while after the finger has lifted. */
+  const CLICK_MS = 500;
 
   let store = G.blank();
   let dom = {};
@@ -70,6 +74,11 @@ const PN = (() => {
   let clock = null;        // the tests' day
   let tempoScale = 1;      // the tests' hurry
   let midiAccess = null;
+  let seen = null;         // what was kept when this tab last read or saved it
+  let unsaved = false;     // the browser did not take what was to be saved
+  let another = false;     // the store is somebody else's now, and the screen does not know yet
+  let touched = 0;         // when the page was last pressed, typed in or played to
+  let held = false;        // a finger or the mouse's button is down
 
   const today = () => clock || G.dayKey(new Date());
   const style = () => store.settings.names;
@@ -97,7 +106,8 @@ const PN = (() => {
 
   function load() {
     try {
-      store = G.validate(JSON.parse(localStorage.getItem(KEY)));
+      seen = localStorage.getItem(KEY);
+      store = G.validate(JSON.parse(seen));
     } catch (e) {
       store = G.blank();
     }
@@ -105,12 +115,102 @@ const PN = (() => {
   }
 
   function save() {
+    const text = JSON.stringify(store);
     try {
-      localStorage.setItem(KEY, JSON.stringify(store));
+      localStorage.setItem(KEY, text);
+      seen = text;
+      unsaved = false;
     } catch (e) {
+      unsaved = true;
       ignoreFailure('piano: saving', e);
     }
+    if (typeof KVOT_FAMILY !== 'undefined') KVOT_FAMILY.changed('piano');
   }
+
+  /* The page may be open in another tab too: what that one has saved is read
+     before anything is changed here, or the one would undo the other. */
+  function reread() {
+    let next;
+    try {
+      const kept = localStorage.getItem(KEY);
+      if (!kept || kept === seen) return;
+      next = G.validate(JSON.parse(kept));
+      seen = kept;
+    } catch (e) {
+      return;                          // nothing that can be read: this one goes on
+    }
+    renew(unsaved && !strangers(store, next) ? G.merge(store, next) : next);
+  }
+
+  /* Everything that is done is written into the store by this. Where another
+     tab has said that somebody else plays here, what the one before has done is
+     not to stand with theirs: then nothing is written, and it gives back
+     nothing. What is the device's or the whole family's (anybodys) is written
+     whoever plays. */
+  function change(what, anybodys) {
+    reread();
+    if (another && !anybodys) return undefined;
+    const out = what(store);
+    save();
+    return out;
+  }
+
+  /* Whether two stores are two persons'. A mark begins with whose it is. */
+  function strangers(a, b) {
+    const [x, y] = [a, b].map(s => (s.mark || '').split('.')[0]);
+    return !!x && !!y && x !== y;
+  }
+
+  /* Another store from here on. */
+  function renew(next) {
+    another = another || strangers(store, next);
+    store = next;
+    PN_SOUND.setOn(store.settings.sound);
+    syncSettings();
+    fillHelp();
+    clearTimeout(follow.id);
+    follow.id = setTimeout(follow, 0);
+  }
+
+  /* The screen after the store, once that is in nobody's way. A lesson goes on
+     as it began, and what comes after it is drawn of what there is then - but
+     not if somebody else plays here now: then nothing of the one before goes on. */
+  function follow() {
+    if (another) {
+      another = false;
+      folded.clear();
+      closeDialog(null, document.getElementById('pn-ask'));
+      goHome();
+    } else if (view === 'home' || view === 'song') {
+      if (busy()) follow.id = setTimeout(follow, 1000);
+      else if (view === 'home') homeAgain();
+      else songPage.follow();
+    }
+  }
+
+  /* For the family link: goes on with what has come from the other devices. */
+  function take(next) {
+    renew(next);
+    save();
+  }
+
+  /* Somebody has something in their hands that is not to change there: a
+     lesson, a song that plays, one that is written, a question. What has been
+     left lying for a while holds nothing up. */
+  function busy() {
+    const still = Date.now() - touched;
+    return still < CLICK_MS || (still < IDLE_STOP_MS
+      && (held || view === 'lesson' || songPage.playing() || !!document.querySelector('#pn-own[open], #pn-ask[open]')));
+  }
+
+  function onTouch(e) {
+    held = e.type === 'pointerdown';
+    touched = Date.now();
+  }
+
+  /* To end a question about taking something away: that it goes for the
+     family's other devices too, where it does. */
+  const everywhere = () => (typeof KVOT_FAMILY !== 'undefined' ? KVOT_FAMILY.also('piano') : '');
 
   /* ── Sound, and the listener deaf while it lasts ──────────────────────── */
 
@@ -198,6 +298,7 @@ const PN = (() => {
 
   /* Any key from anywhere: to the exercise on screen, and lit on the picture. */
   function noteIn(ev) {
+    touched = Date.now();
     if (ev.source === 'mic' || ev.source === 'midi') {
       mic.heardAt = performance.now();
       if (run) run.real = true;
@@ -360,7 +461,7 @@ const PN = (() => {
     micConnect(ctx, source, stream, ctx === own);
     mic.tries++;
     if (track) track.addEventListener('ended', () => { if (mic.stream === stream) micStop('ended'); });
-    if (!store.settings.mic) { store.settings.mic = true; save(); }
+    if (!store.settings.mic) change(s => { s.settings.mic = true; }, true);
   }
 
   /* A context to listen in at the microphone's own rate, or null: where the
@@ -425,9 +526,11 @@ const PN = (() => {
       if (mic.ear) {
         // How the piano is tuned, and how loud it comes in through this
         // microphone: both followed while listening, kept for next time.
-        store.tune = Math.round(mic.ear.tune() * 10) / 10;
-        store.loudness = mic.ear.loudness();
-        save();
+        const { ear } = mic;
+        change(s => {
+          s.tune = Math.round(ear.tune() * 10) / 10;
+          s.loudness = ear.loudness();
+        }, true);
       }
       if (mic.stream) mic.stream.getTracks().forEach(t => t.stop());
       if (mic.player) { try { mic.player.stop(); } catch (e) { /* already ended */ } }
@@ -599,6 +702,7 @@ const PN = (() => {
       own.pause();
       hush();
     } else {
+      reread();
       // The browser lets the screen sleep again when a page is hidden.
       if (view !== 'home') wake();
       if (mic.resume) {
@@ -644,7 +748,7 @@ const PN = (() => {
       };
     }
     midiState(n ? `${n === 1 ? 'En klaviatur ansluten' : `${n} klaviaturer anslutna`}.` : 'Ingen klaviatur hittades. Koppla in den och tryck igen.');
-    if (n && !store.settings.midi) { store.settings.midi = true; save(); }
+    if (n && !store.settings.midi) change(s => { s.settings.midi = true; }, true);
   }
 
   /* Connected once, a keyboard is looked for on the next visit too - where
@@ -858,6 +962,24 @@ const PN = (() => {
     showTab(tab);
   }
 
+  /* Home with what has come from elsewhere: what is looked at stays where it
+     is, though there may be more above it - what has the keyboard, or else
+     what is nearest the top - and the keyboard stays there too. */
+  function homeAgain() {
+    const { scroller } = dom;
+    const things = () => [...dom[tab].querySelectorAll('button, .pn-badge')];
+    const called = e => JSON.stringify({ ...e.dataset, state: '' });    // what it is, however far one has come with it
+    const place = e => e.getBoundingClientRect().top;
+    const inSight = e => place(e) >= place(scroller) && place(e) < innerHeight;
+    const on = things().find(e => e === document.activeElement);
+    const looked = [on, ...things()].filter(e => e && inSight(e)).map(e => [called(e), place(e)]);
+    renderHome();
+    const now = new Map(things().map(e => [called(e), e]));
+    const same = looked.find(([name]) => now.has(name) && now.get(name).getClientRects().length);
+    if (same) scroller.scrollTop += place(now.get(same[0])) - same[1];
+    if (on && now.has(called(on))) now.get(called(on)).focus({ preventScroll: true });
+  }
+
   const TABS = ['path', 'practice', 'songs', 'badges'];
   const places = {};       // tab -> how far down it was left
 
@@ -924,11 +1046,16 @@ const PN = (() => {
   /* Away from home the page has an entry of its own in the browser's history.
      Back - on a phone a swipe from the edge, easily made by mistake at the
      piano - then does what the page's own way back does, and in the middle of
-     a lesson asks first, and does not leave the page. */
+     a lesson asks first, and does not leave the page.
+
+     A link opened in the page that is open already (piano-share.js, and an
+     invitation to a family) makes an entry too. That is no step back, and is
+     known by being the only one without a state. */
   const past = { mine: false, leaving: false };
 
   function pastEnter() {
     if (past.mine || past.leaving) return;
+    history.replaceState({}, '');
     history.pushState({ pn: true }, '');
     past.mine = true;
   }
@@ -946,8 +1073,9 @@ const PN = (() => {
       if (view !== 'home') pastEnter();
       return;
     }
-    past.mine = !!(history.state && history.state.pn);
-    if (past.mine || view === 'home') return;
+    if (!history.state) return;
+    past.mine = !!history.state.pn;
+    if (view === 'home') return;
     const d = document.querySelector('dialog[open]');
     if (d) d.close();
     else goBack();
@@ -965,7 +1093,7 @@ const PN = (() => {
 
   function startLesson(id) {
     const entry = S.lessonById(id);
-    if (!entry || !isOpen(entry)) return;
+    if (!entry || !isOpen(entry)) { goHome(); return; }
     const got = store.lessons[id];
     const ex = S.buildLesson(id, { seed: got ? got.times : 0, own: store.own });
     if (!ex.length) return;
@@ -1109,8 +1237,7 @@ const PN = (() => {
      known: what the day's repetition and the note hunt choose by. Saved at
      once: it has been read even if the lesson is left half way. */
   function readOne(ex, ok) {
-    T.answer(store.skill, T.keyOf(ex.note.midi, ex.clef), ok, today());
-    save();
+    change(s => T.answer(s.skill, T.keyOf(ex.note.midi, ex.clef), ok, today()));
   }
 
   /**
@@ -1469,10 +1596,14 @@ const PN = (() => {
         if (!best || well(res) > well(best)) best = res;
         showTake(how);
         if (ex.songId && res.hits) {
-          const song = S.songById(ex.songId, store.own);
           const at = idx.map(i => ex.notes[i].i);
-          G.markHard(store, song.id, at, at.filter((_, k) => how.notes[k] === 'missed'), S.hash(song.text));
-          save();
+          change(s => {
+            // One of the player's own may have been changed elsewhere while it was played, or taken away.
+            const song = S.songById(ex.songId, s.own);
+            const now = song ? S.songNotes(song).notes : [];
+            const same = at.every((i, k) => now[i] && now[i].midi === wanted[k].midi);
+            if (same) G.markHard(s, song.id, at, at.filter((_, k) => how.notes[k] === 'missed'), S.hash(song.text));
+          });
         }
         const n = G.stars(res.accuracy);
         let text = `${res.hits} av ${res.total} toner i takt.`;
@@ -1622,11 +1753,11 @@ const PN = (() => {
     const result = { accuracy, notes: was.notes, real: was.real };
     const day = today();
     const ctx = { xmas: xmasCount, concert: was.concert, left: was.left, part: was.part, share: was.share, ladder: was.ladder };
-    const out = was.kind === 'lesson' ? G.finishLesson(store, was.id, result, day, ctx)
-      : was.kind === 'review' ? G.finishReview(store, result, day, ctx)
-        : was.kind === 'game' ? G.finishGame(store, was.id, was.score, result, day, ctx)
-          : G.finishSong(store, was.id, result, day, ctx);
-    save();
+    const out = change(s => (was.kind === 'lesson' ? G.finishLesson(s, was.id, result, day, ctx)
+      : was.kind === 'review' ? G.finishReview(s, result, day, ctx)
+        : was.kind === 'game' ? G.finishGame(s, was.id, was.score, result, day, ctx)
+          : G.finishSong(s, was.id, result, day, ctx)));
+    if (!out) return;                  // somebody else plays here now, and the page goes home (follow)
     lastFinish = {
       id: was.id, kind: was.kind, stars: out.stars === undefined ? null : out.stars, xp: out.xp, accuracy, streak: out.streak.after,
       badges: out.badges.map(b => b.id), score: was.kind === 'game' ? out.score : null, record: !!out.record,
@@ -1731,18 +1862,38 @@ const PN = (() => {
     for (const k of ['keyNames', 'sound', 'tick', 'anyOctave', 'openAll']) d.querySelector(`input[name="${k}"]`).checked = !!t[k];
   }
 
-  function changeSetting(e, elem) {
-    const t = store.settings;
-    const k = elem.name;
-    if (k === 'names' && (elem.value === 'h' || elem.value === 'b')) t.names = elem.value;
-    else if (k === 'letters' && ['auto', 'always', 'never'].includes(elem.value)) { t.letters = elem.value; t.songLetters = null; }
-    else if (k === 'goal' && [20, 40, 60].includes(Number(elem.value))) t.goal = Number(elem.value);
-    else if (['keyNames', 'sound', 'tick', 'anyOctave', 'openAll'].includes(k)) t[k] = !!elem.checked;
-    else return;
-    PN_SOUND.setOn(t.sound);
-    save();
+  /* What the control says is read first: the controls follow the store when
+     that has to be read anew. */
+  function changeSetting(e, { name: k, value, checked }) {
+    change(({ settings: t }) => {
+      if (k === 'names' && (value === 'h' || value === 'b')) t.names = value;
+      else if (k === 'letters' && ['auto', 'always', 'never'].includes(value)) { t.letters = value; t.songLetters = null; }
+      else if (k === 'goal' && [20, 40, 60].includes(Number(value))) t.goal = Number(value);
+      else if (['keyNames', 'sound', 'tick', 'anyOctave', 'openAll'].includes(k)) t[k] = !!checked;
+    }, ['sound', 'tick', 'anyOctave'].includes(k));
+    PN_SOUND.setOn(store.settings.sound);
+    syncSettings();
     fillHelp();
     redraw();
+  }
+
+  /* Everything from the beginning. Where it is shared the songs are the whole
+     family's, and stay; the marks too, for by them the other devices see that
+     the rest has been taken away, and is not only missing here. Where it is
+     not, nothing is to be taken away for anybody else later on. */
+  function reset() {
+    const shared = everywhere();
+    const text = shared ? `De egna låtarna är hela familjens och blir kvar, men alla dina poäng, stjärnor och märken tas bort.${shared}`
+      : 'Alla poäng, stjärnor, märken och egna låtar tas bort. Det går inte att ångra.';
+    ask('Börja om från början?', text, 'Börja om', 'Behåll allt', () => {
+      change(({ settings, mark, ownMark, own: songs }) => {
+        store = G.validate(shared ? { mark, ownMark, own: songs } : null);
+        Object.assign(store.settings, settings, { mic: false, openAll: false });
+      });
+      folded.clear();
+      closeDialog(null, document.getElementById('pn-settings'));
+      goHome();
+    });
   }
 
   /* What is on screen, once more, with what has changed. */
@@ -1771,7 +1922,7 @@ const PN = (() => {
     set tab(name) { showTab(name); },
     get listening() { return mic.on || !!(midiAccess && midiAccess.inputs.size); },
     get hurry() { return tempoScale; },
-    today, style, nameOf, sayName, save, xmasCount, isDone, hardOf, hardPlaces, many, mascot, praise,
+    today, style, nameOf, sayName, change, everywhere, xmasCount, isDone, hardOf, hardPlaces, many, mascot, praise,
     sound, effect, hush, soundAt, later, playback, micStart,
     showStaff, hideStaff, showKeys, staff: () => staff, keys: () => keys,
     show, begin, finish, goHome, redraw, progress, score, setPrompt, setGo, setAlt, feedback, readOne,
@@ -1799,22 +1950,14 @@ const PN = (() => {
     'pn:go': () => { if (goFn) goFn(); },
     'pn:alt': () => { if (altFn) altFn(); },
     'pn:replay': (e, elem) => { if (ctl && ctl.replay) ctl.replay(elem); },
-    'pn:mic': () => (mic.on ? (store.settings.mic = false, save(), micStop('user')) : micStart()),
+    'pn:mic': () => (mic.on ? (change(s => { s.settings.mic = false; }, true), micStop('user')) : micStart()),
     'pn:midi': midiStart,
     'pn:mictest': () => micStart(),
     'pn:help': () => openDialog('pn-help'),
     'pn:settings': () => { syncSettings(); openDialog('pn-settings'); renderMicTest(); },
     'pn:close': closeDialog,
     'pn:setting': changeSetting,
-    'pn:reset': () => ask('Börja om från början?', 'Alla poäng, stjärnor, märken och egna låtar tas bort. Det går inte att ångra.', 'Börja om', 'Behåll allt', () => {
-      const settings = store.settings;
-      store = G.blank();
-      store.settings = Object.assign(store.settings, settings, { mic: false, openAll: false });
-      save();
-      folded.clear();
-      closeDialog(null, document.getElementById('pn-settings'));
-      goHome();
-    }),
+    'pn:reset': reset,
     'pn:askYes': (e, elem) => { const fn = askFn; askFn = null; closeDialog(e, elem); return fn ? fn() : undefined; },
     'pn:askNo': (e, elem) => { askFn = null; closeDialog(e, elem); },
   }, songPage.actions, own.actions, practice.actions, share.actions);
@@ -1859,6 +2002,8 @@ const PN = (() => {
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('popstate', onPop);
     window.addEventListener('hashchange', share.fromAddress);
+    for (const what of ['storage', 'pageshow']) window.addEventListener(what, reread);
+    for (const what of ['pointerdown', 'pointerup', 'pointercancel', 'keydown']) document.addEventListener(what, onTouch, { capture: true, passive: true });
     window.addEventListener('resize', () => { if (staff) staff.fit(); });
     window.addEventListener('pagehide', () => { if (mic.on) micStop('hidden'); });
     for (const d of document.querySelectorAll('.pn-dialog')) {
@@ -1946,5 +2091,9 @@ const PN = (() => {
     reload() { load(); folded.clear(); goHome(); },
   };
 
-  return { init, inspect, test };
+  return {
+    init, inspect, test,
+    /* For piano-family.js. */
+    store: () => { reread(); return store; }, take, save, busy,
+  };
 })();

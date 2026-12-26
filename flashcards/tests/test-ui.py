@@ -909,8 +909,26 @@ async def two_tabs(p, check):
         check('a tab that is told nothing', await p.ev(lists), ['Vecka 12', 'Från läraren'])
         await p.front()
         check('looks again when it is in front', [await p.until(lists, ['Vecka 12']), await p.shown('.wk-tile[data-set="l2"]')], [['Vecka 12'], False])
+        # A name is being written for somebody who is taken away in the other tab, or on another of the family's devices.
+        who = "Object.values(FC.inspect().store.profiles).map(p => p.name)"
+        await p.ev("document.getElementById('fc-settings').open = true")
+        for deaf, how in ((False, 'told of it'), (True, 'finding it out by the very press')):
+            await p.ev(f'window.__deaf = {json.dumps(deaf)}')
+            await p.press('#fc-newperson-btn')
+            await p.type('Alex')
+            await p.key('Enter')
+            await p.press('#fc-rename-btn')
+            await q.need('Alex in the other tab', who, ['Kim', 'Robin', 'Alex'])
+            await q.ev("(s => { delete s.profiles[Object.keys(s.profiles).find(id => s.profiles[id].name === 'Alex')]; FC.save(); })(FC.store())")
+            if not deaf:
+                await p.need('the field shut', "document.getElementById('fc-rename').hidden")
+            await p.key('Enter')
+            check(f'a name written for somebody who has been taken away is not given to the next one: {how}', [await p.ev(who), await p.shown('#fc-called'), await p.shown('#fc-rename-btn')], [['Kim', 'Robin'], False, True])
+        await p.ev("(s => { s.value = 'p1'; s.dispatchEvent(new Event('change', { bubbles: true })); })(document.getElementById('fc-who'))")
         await p.begin('l1')
+        await q.ev("(s => { s.lists.push({ id: 'l9', name: 'Nyss', lang: 'en', words: [['nyss', 'just now']] }); FC.save(); })(FC.store())")
         await p.answer()
+        check('and before anything is done in it', await p.ev(f'{saved}.lists.map(l => l.name)'), ['Vecka 12', 'Nyss'])
         await q.front()
         await q.ev("(s => { s.value = 'p1'; s.dispatchEvent(new Event('change', { bubbles: true })); })(document.getElementById('fc-who'))")
         await q.ev("document.getElementById('fc-settings').open = true")
@@ -1017,7 +1035,8 @@ async def quiz_left(p, check):
     of = await p.ev("['farger', 'husdjur', 'familj'].reduce((n, id) => n + FC_WORDS.topicsFor('en').flatMap(g => g.topics).find(t => t.id === id).words.length, 0)")
     check('at most forty at a time', [await p.text('#fc-quiz-meta'), await p.ev("document.querySelectorAll('.fc-quiz-in').length")], [f'40 av {of} ord', 40])
     await p.home()
-    check('a test nothing was written in is not kept', await p.shown('#fc-open'), False)
+    check('a test nothing was written in is not kept, and does not take the place of the one that was left', [await p.text('#fc-open-text'), (await p.ev(OPEN) or {}).get('typed')],
+          ['Du har ett förhör kvar, Vecka 12: 2 av 4 ord skrivna.', [first['answer'], 'dogg', '', '']])
     await p.press('.fc-lang [data-lang=es]')
     await p.choose('l2')
     await p.press('text=Förhör')
@@ -1866,7 +1885,8 @@ UNSEEN = """((ids, room) => {
     const e = document.getElementById(id), r = e.getBoundingClientRect();
     if (!r.width || !e.checkVisibility({ visibilityProperty: true })) { out.push(`${id} is not there`); continue; }
     if (!inside(r, { left: 0, top: 0, right: innerWidth, bottom: room })) { out.push(`${id} outside`); continue; }
-    const at = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    // The middle of what it says: beside a short word the box itself has more room for the loudspeaker than for the word.
+    const css = getComputedStyle(e), at = document.elementFromPoint((r.left + parseFloat(css.paddingLeft) + r.right - parseFloat(css.paddingRight)) / 2, (r.top + r.bottom) / 2);
     if (!at || !(e.contains(at) || at.contains(e))) out.push(`${id} under ${at && (at.id || at.className)}`);
   }
   const face = document.getElementById(card).querySelector('.fc-face'), box = face.getBoundingClientRect();

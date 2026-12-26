@@ -609,6 +609,7 @@ async def solve(t):
     t.check('no answer written: said, and not counted', s['feedback'], 'Skriv ett tal i svaret.')
     s = await answer(p, f'{pl["answer"]} kr')
     t.check('right the first time, whatever was drawn and asked', [s['run']['results'], s['store']['types']['brak'], s['run']['items']], [[{'n': 0, 'how': 'first', 'answer': pl['answer']}], {'tries': 1, 'right': 1}, [True]])
+    await p.when("!!document.querySelector('.bm-sketch .bm-pc')", 'the own drawing is there')     # it is drawn a frame later
     t.check('the model, the working and the check are shown, and the pupil\'s own drawing', [
         await p.js("[...document.querySelectorAll('.bm-caption')].filter(e => e.getClientRects().length).map(e => e.textContent)"), await p.count('.bm-right > .bm-stage .bm-pc') > 0,
         (await p.text('.bm-check')).startswith('Kolla'), await p.seen('.bm-sketch h3'), await p.text('.bm-sketch h3'), await p.count('.bm-sketch .bm-pc')],
@@ -776,6 +777,9 @@ async def exam(t):
     t.check('all right', [await p.text('.bm-finish h2'), [b['id'] for b in s['finish']['badges'] if b['id'] == 'allright'], await p.count('.bm-confetti')], ['Alla rätt!', ['allright'], 1])
     await p.click('[data-on-click="bm:home"]')
     t.check('Träna: the last test', 'Senast: 6 av 6 rätt.' in await p.text('.bm-mixcard[data-type="test"]'))
+    await p.keep({'tests': [{'day': '2026-12-21', 'right': 4, 'of': 6}, {'day': '2027-03-01', 'right': 1, 'of': 6}]})
+    await p.click('[data-tab="train"]')
+    t.check('not one with a later day than today, from a clock that was ahead', 'Senast: 4 av 6 rätt.' in await p.text('.bm-mixcard[data-type="test"]'))
 
 
 async def rita(t):
@@ -948,6 +952,9 @@ async def resume(t):
     s = await leave(p)
     t.check('left: where to go on, first of all', [await p.text('.bm-next-lead'), await p.text('.bm-next h2'), await p.text('.bm-next p:last-child')], ['Fortsätt där du var', 'Jämförelse: Rita själv', 'Uppgift 2 av 3'])
     t.check('and at the lesson itself', [await p.count('.bm-node.is-going'), await p.text('.bm-node.is-going .bm-node-at')], [1, 'Uppgift 2 av 3'])
+    await press(p, '.bm-node[data-id="delhel-1"]')
+    await leave(p)
+    t.check('another one that is only looked at does not take its place', [await p.text('.bm-next-lead'), await p.text('.bm-next h2')], ['Fortsätt där du var', 'Jämförelse: Rita själv'])
     s = await press(p, '[data-on-click="bm:resume"]')
     t.check('Fortsätt: the same problem, begun again; the first is counted, its half is not', [[s['play']['tid'], s['play']['seed']], s['play']['step'], [r['how'] for r in s['run']['results']], len(s['run']['items']) < steps, all(s['run']['items'])], [here, 'read', first, True, True])
     n = len(s['run']['items'])
@@ -972,6 +979,27 @@ async def resume(t):
     t.check('opened anew when the last problem had its answer: the end', [s['view'], s['finish']['id'], s['finish']['stars'], s['store']['open']], ['finish', 'delhel-2', 3, None])
     await p.click('[data-on-click="bm:home"]')
     t.check('done: nothing to go on with, and the next lesson after it', [await p.text('.bm-next-lead'), await p.text('.bm-next h2')], ['Nästa lektion', 'Del och helhet: Lös uppgifter'])
+    await press(p, '.bm-node[data-id="start-1"]')
+    await p.click('#bm-go')
+    s = await p.until(lambda s: s['run']['i'] == 1)
+    await leave(p)
+    t.check('a page on, where there is nothing to answer: Fortsätt', [await p.text('.bm-next-lead'), await p.text('.bm-next p:last-child')], ['Fortsätt där du var', f'Sida 2 av {len(s["run"]["screens"])}'])
+    await press(p, '[data-on-click="bm:resume"]')
+    await p.click('#bm-alt')
+    await p.until(lambda s: s['run']['i'] == 0)
+    await leave(p)
+    t.check('and back again: nothing to go on with', await p.text('.bm-next-lead'), 'Nästa lektion')
+    await press(p, '.bm-node[data-id="start-1"]')
+    await p.click('#bm-go')
+    await p.until(lambda s: s['run']['i'] == 1)
+    await leave(p)
+    seed = (await press(p, '.bm-node[data-id="brak-3"]'))['play']['seed']
+    await p.when("!!document.querySelector('.bm-sketch .bm-pc')", 'the board is there')     # it is drawn a frame later, and what is under it moves
+    await board_to(p, 'A', 'bits', 3)
+    await p.reload()
+    s = await p.state()
+    t.check('one is left, and in another there is only something drawn: that is there when the page is opened anew', [s['run']['id'], s['play']['seed'], own_in(s)['rows'][0]['bits']], ['brak-3', seed, 3])
+    await leave(p)
 
     # What was kept is no longer a run of the page's.
     await p.keep({'lessons': {'start-1': {'stars': 3, 'times': 1}}, 'last': 'start-1', 'open': {'kind': 'practice', 'type': 'mix', 'i': 1, 'screens': [{'k': 'problem', 'mode': 'solve', 'tid': 'borta', 'seed': 5}, {'k': 'problem', 'mode': 'solve', 'tid': 'jm-fler', 'seed': 5}]}})

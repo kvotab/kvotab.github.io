@@ -181,7 +181,8 @@
   /*
     Six, with less and less help, and the finest picked out. Gives { right,
     all, items }: how many of those that were written without a model went the
-    right way at the first try.
+    right way at the first try. That is put down in the store as soon as they
+    are written, and the finest as soon as it is pointed at.
   */
   async function row(s, ch, opt = {}) {
     const g = s.glyph(ch);
@@ -193,20 +194,17 @@
       how: 'teach', panel: true, model: true, memory: true, per: 6, label: `Sex rutor att skriva ${ch} i`,
       done: (q, k) => { if (opt.steps) opt.steps((k + 1) / 7); },
     });
-    const items = await s.until(run.result);
-    // The boxes stay: now they are looked at.
-    const fit = items.filter(q => q.right && q.n);
-    if (fit.length > 1) {
-      const chosen = await choose(s, run, fit, ch);
-      S.keepBest(s.me, ch, chosen.ink, chosen.n.stars, S.dayOf());
-    } else if (fit.length) S.keepBest(s.me, ch, fit[0].ink, fit[0].n.stars, S.dayOf());
     // The two over the faint letter are for warming up.
-    const own = items.slice(2);
-    return { right: own.filter(q => q.first).length, all: own.length, items };
+    const items = await s.until(run.result), own = items.slice(2), right = own.filter(q => q.first).length, all = own.length;
+    s.note(me => S.mark(me, ch, right, all, S.dayOf()));
+    // The boxes stay: now they are looked at.
+    const fit = items.filter(q => q.right && q.n), keep = q => s.note(me => S.keepBest(me, ch, q.ink, q.n.stars, S.dayOf()));
+    if (fit.length > 1) await choose(s, run, fit, ch, keep); else if (fit.length) keep(fit[0]);
+    return { right, all, items };
   }
 
   /** Which one came out best? The writer says it first, and the page only then. */
-  async function choose(s, run, fit, ch) {
+  async function choose(s, run, fit, ch, keep) {
     const pad = run.pad;
     s.say('Vilken blev finast?', 'Peka på den du är mest nöjd med.');
     s.buttons([]);
@@ -218,6 +216,7 @@
     s.tools(fit.map(q => ({ label: String(q.i + 1), aria: `Nummer ${q.i + 1}`, cls: 'bk-unseen', act: () => take(q) })));
     pad.draw();
     const q = await s.until(said);
+    keep(q);
     s.tools([]);
     q.star = true; pad.draw();
     const tip = SAY.tip(q.n, ch), first = tip ? tip.charAt(0).toLowerCase() + tip.slice(1) : '';
@@ -227,7 +226,6 @@
     else text = `Den sparas i Min handstil. Till nästa gång: ${first}`;
     s.say(q === best ? 'Den tycker sidan också är finast!' : 'Bra val!', text, 'good');
     await s.choose([{ label: 'Vidare', icon: 'go', after: true, go: true, value: true }]);
-    return q;
   }
   /** While they are looked at the boxes keep their marks, and the chosen one has a star. */
   function over(run, pad) {
@@ -261,7 +259,7 @@
     run = boxes(s, list.map(ch => ({ ch, help: 0, label: true })), { how: 'teach', panel: true, panelText: 'Här visas vägen\nom det behövs', per: 6, label: 'Rutor med en bokstav att skriva i var och en', done: (q, k) => { if (opt.steps) opt.steps((k + 1) / list.length); } });
     const items = await s.until(run.result), out = {}, day = S.dayOf();
     for (const q of items) { const o = out[q.ch] || (out[q.ch] = { right: 0, all: 0 }); o.all++; if (q.first) o.right++; }
-    for (const [ch, o] of Object.entries(out)) S.mark(s.me, ch, o.right, o.all, day);
+    s.note(me => { for (const [ch, o] of Object.entries(out)) S.mark(me, ch, o.right, o.all, day); });
     return out;
   }
 

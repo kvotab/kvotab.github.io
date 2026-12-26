@@ -17,17 +17,21 @@ sentences on lines, riddles, a minute against the clock where only letters
 that go the right way count, a page with one's own finest letters, and sheets
 and posters to print. Small letters with å, ä and ö, capitals and figures.
 
-What has been written is kept in the browser and sent nowhere. It can be saved
-to a file and read back, on another iPad for instance.
+What has been written is kept in the browser, and can be saved to a file and
+read back. A family can have it on all their devices
+([`family/`](../family/README.md)): what is practised on the iPad is seen on the
+computer, and the words a parent puts in there are on the iPad to be written.
+Nothing else is sent anywhere.
 
 **Page:** [`bokstaver.html`](../bokstaver.html) · **On the web:** <https://kvotab.se/bokstaver.html>
 
 ## Running it
 
 `bokstaver.html` stays at the top of the repository, so that its address on
-the site does not change. It loads its own files from this folder and the
-site's shared ones from `resources/` and `vendors/`. To run it from a copy of
-the repository, serve the repository's top folder:
+the site does not change. It loads its own files from this folder, the site's
+shared ones from `resources/` and `vendors/`, and for the family's devices
+those in `family/` and the drawing game's QR code (`cyklar/js/cyklar-qr.js`). To
+run it from a copy of the repository, serve the repository's top folder:
 
 ```sh
 python3 resources/tests/serve.py 8000
@@ -42,16 +46,16 @@ To fetch this tool without the rest of the repository:
 ```sh
 git clone --depth 1 --filter=blob:none --sparse https://github.com/kvotab/kvotab.github.io.git
 cd kvotab.github.io
-git sparse-checkout set bokstaver resources vendors
+git sparse-checkout set bokstaver family cyklar resources vendors
 ```
 
-That fetches this folder and the site's shared `resources/` and `vendors/`, with
-the pages at the top of the repository but not the history (drop `--depth 1` to
-have it). Serve it as above. The other pages come along, but each needs its own
-folder.
+That fetches this folder, the family link, the drawing game with its QR code and
+the site's shared `resources/` and `vendors/`, with the pages at the top of the
+repository but not the history (drop `--depth 1` to have it). Serve it as above.
+The other pages come along, but each needs its own folder.
 
-In Safari's engine and in Firefox `tests/test-ui.py` is run by programs of
-PyLAB's tests. For them, add that folder:
+In Safari's engine and in Firefox the page is tried by programs of PyLAB's
+tests. For them, add that folder:
 
 ```sh
 git sparse-checkout add pylab
@@ -66,7 +70,8 @@ git sparse-checkout add pylab
 | `js/bokstaver-say.js` | what was found, in Swedish: one thing at a time, and what to do about it |
 | `js/bokstaver-path.js` | along a letter from its beginning to its end: the pen that shows it, and the pen that follows it |
 | `js/bokstaver-line.js` | a word on a line: which stroke belongs to which letter, and how even the row is |
-| `js/bokstaver-store.js` | what is remembered of whoever writes here, when a letter comes back, the day's round, the file |
+| `js/bokstaver-store.js` | what is remembered of whoever writes here, when a letter comes back, the day's round, the file, and how a child who is in two places is made into one |
+| `js/bokstaver-family.js` | what a family's devices share of all this, and how what two of them have done is put together |
 | `js/bokstaver-words.js` | the words, the sentences and the riddles |
 | `js/bokstaver-draw.js` | letters, lines and ink on a canvas and as SVG |
 | `js/bokstaver-dom.js` | the small tools the other files share: elements, icons, rows of choices, boxes, and presses that were meant for another button |
@@ -115,7 +120,9 @@ node bokstaver/tests/test-say.js       # what is said about it
 node bokstaver/tests/test-line.js      # words on a line
 node bokstaver/tests/test-store.js     # what is remembered, and when a letter comes back
 node bokstaver/tests/test-words.js     # the words and the riddles
+node bokstaver/tests/test-family.js    # what a family's devices share, and how it is put together
 python3 bokstaver/tests/test-ui.py     # the page; needs a server and a headless Chrome
+python3 bokstaver/tests/test-family-ui.py # a family's devices; starts what it needs
 ```
 
 [tests/README.md](tests/README.md) says what each test checks, how to start the

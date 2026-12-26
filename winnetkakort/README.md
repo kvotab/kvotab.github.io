@@ -9,17 +9,19 @@ writes oneself. The page is in Swedish.
 A card that is known comes back after 2, 7, 21 and 60 days. Each day has a
 round put together from the cards that were missed, those on their way, those
 due and a few new ones. Progress stays in the browser and can be saved to a
-file. Cards to cut out, a page of problems with its key and a diploma can be
-printed.
+file; a family can have it, and the piles they write, on all their devices
+([`family/`](../family/README.md)). Cards to cut out, a page of problems with
+its key and a diploma can be printed.
 
 **Page:** [`winnetkakort.html`](../winnetkakort.html) · **On the web:** <https://kvotab.se/winnetkakort.html>
 
 ## Running it
 
 `winnetkakort.html` stays at the top of the repository, so that its address on
-the site does not change. It loads its own files from this folder and the
-site's shared ones from `resources/` and `vendors/`. To run it from a copy of
-the repository, serve the repository's top folder:
+the site does not change. It loads its own files from this folder, the site's
+shared ones from `resources/` and `vendors/`, and for the family's devices
+those in `family/` and the drawing game's QR code (`cyklar/js/cyklar-qr.js`). To
+run it from a copy of the repository, serve the repository's top folder:
 
 ```sh
 python3 resources/tests/serve.py 8000
@@ -34,20 +36,19 @@ To fetch this tool without the rest of the repository:
 ```sh
 git clone --depth 1 --filter=blob:none --sparse https://github.com/kvotab/kvotab.github.io.git
 cd kvotab.github.io
-git sparse-checkout set winnetkakort resources vendors
+git sparse-checkout set winnetkakort family cyklar resources vendors
 ```
 
-That fetches this folder and the site's shared `resources/` and `vendors/`, with
-the pages at the top of the repository but not the history (drop `--depth 1` to
-have it). Serve it as above. The other pages come along, but each needs its own
-folder.
+That fetches this folder, the family link, the drawing game with its QR code and
+the site's shared `resources/` and `vendors/`, with the pages at the top of the
+repository but not the history (drop `--depth 1` to have it). Serve it as above.
+The other pages come along, but each needs its own folder.
 
 `tests/test-looks.py` tries every look in Glosor (`flashcards.html`) too, which
-shares them, and `tests/test-webkit.py` is run by a program of the drawing
-game's tests. For them, add those folders:
+shares them. For it, add that folder:
 
 ```sh
-git sparse-checkout add flashcards cyklar
+git sparse-checkout add flashcards
 ```
 
 ## What is in this folder
@@ -65,6 +66,7 @@ git sparse-checkout add flashcards cyklar
 | `js/winnetkakort-round.js` | the practice itself, in rounds, and what is shown after one |
 | `js/winnetkakort-progress.js` | *Mina framsteg*: the tables and the calendar |
 | `js/winnetkakort-boxes.js` | the boxes: a pile of one's own, a shared pile, printing, the file |
+| `js/winnetkakort-family.js` | what a family's devices share of all this, and how two devices' progress is put together |
 | `js/winnetkakort-sound.js` | the sound effects, made with the Web Audio API |
 | `js/card-looks.js`, `css/card-looks.css` | the looks (*Utseenden*) a person can choose, and the picker |
 | `css/winnetkakort.css` | the cards, piles, tiles, page bar and phone layouts |
@@ -78,10 +80,11 @@ Glosor (`flashcards.html`) is built on the same cards: it loads
 ## Tests
 
 ```sh
-for t in sets plan own keep paper; do node winnetkakort/tests/test-$t.js; done
+for t in sets plan own keep paper family; do node winnetkakort/tests/test-$t.js; done
 python3 winnetkakort/tests/test-ui.py        # these three need a server and a headless Chrome
 python3 winnetkakort/tests/test-ui-more.py
 python3 winnetkakort/tests/test-looks.py     # the looks, on this page and Glosor
+python3 winnetkakort/tests/test-family-ui.py # a family's devices: starts what it needs
 python3 winnetkakort/tests/test-webkit.py    # Safari's engine: needs a Mac with swiftc
 ```
 

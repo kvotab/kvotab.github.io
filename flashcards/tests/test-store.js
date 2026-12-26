@@ -2,9 +2,10 @@
 /*
   What flashcards.html keeps in the browser, without a page: storage that has
   been edited, cut short or written before the days were counted comes in
-  whole or not at all, field by field; the days practised are counted; and
-  the copy in a file comes back as it was, and joins what another computer
-  has without losing anything there.
+  whole or not at all, field by field; the days practised are counted; the
+  copy in a file comes back as it was, and joins what another computer has
+  without losing anything there; and what the family link keeps in the store
+  stays there.
 
       node flashcards/tests/test-store.js
 
@@ -65,7 +66,7 @@ check('a word asked is kept, with a box there is and a day there was', Object.en
   [['some', 2, 1, 1, '2026-12-01', 0], ['good', 3, 1, 2, '2026-12-01', 0], ['box', 3, 1, 1, '2026-12-01', 0], ['day', 3, 1, 3, '', 0], ['half', 2, 0, 3, '2026-12-01', 0], ['long', 2, 0, 3, '2026-12-01', 1], ['early', 2, 0, 2, '2026-12-01', 0]]);
 
 // --- the days ------------------------------------------------------------------------------
-check('days are days, and counts are counts', { ...clean(stored({ p1: person('x', { days: { '2026-12-01': 5, '2026-12-02': '7', '2026-12-03': -1, '2026-12-04': 'x', '2026-12-05': 0, '2026-12-06': 2.7, igår: 3, '2026-02-31x': 2 } }) })).profiles.p1.days }, { '2026-12-01': 5, '2026-12-02': 7, '2026-12-06': 2 });
+check('days are days, and counts are counts', { ...clean(stored({ p1: person('x', { days: { '2026-12-01': 5, '2026-12-02': '7', '2026-12-03': -1, '2026-12-04': 'x', '2026-12-07': { valueOf: 1, toString: 1 }, '2026-12-05': 0, '2026-12-06': 2.7, igår: 3, '2026-02-31x': 2 } }) })).profiles.p1.days }, { '2026-12-01': 5, '2026-12-02': 7, '2026-12-06': 2 });
 const before = clean(stored({ p1: { name: 'x', settings: {}, facts: { a: fact(3, 0, 3, '2026-12-01'), b: fact(1, 0, 3, '2026-12-01'), c: fact(1, 0, 3, '2026-11-30'), d: fact(1, 0, 3, '') } } }));
 check('kept since before the days were counted, the words\' own days are counted', { ...before.profiles.p1.days }, { '2026-12-01': 2, '2026-11-30': 1 });
 const long = T.newProfile('x');
@@ -84,8 +85,8 @@ const round = { kind: 'round', lang: 'en', day: '2026-12-22', title: 'Djur', car
 const open = change => clean(stored({ p1: person('x', { open: { ...round, ...change } }) })).profiles.p1.open;
 check('a round is kept as it was', open({}), round);
 check('a round that does not add up is dropped: past its end, a card sorted twice, one not sorted, one not asked yet, a pair of one, no cards, no such day, no such language', [
-  { i: 3 }, { i: 1 }, { ova: [[0, null]] }, { ova: [] }, { kan: [2] }, { cards: [['a']] }, { cards: [] }, { day: 'i dag' }, { lang: 'fr' }, { kind: 'x' },
-].map(open), Array(10).fill(null));
+  { i: 3 }, { i: 1 }, { ova: [[0, null]] }, { ova: [] }, { kan: [2] }, { cards: [['a']] }, { cards: [] }, { day: 'i dag' }, { lang: 'fr' }, { lang: 'constructor' }, { kind: 'x' },
+].map(open), Array(11).fill(null));
 check('nor is one of the wrong kind of things: text for a list, a number for a word, half a card, an object for a pair', [
   { kan: 'x' }, { ova: 'x' }, { i: 1.5 }, { i: '2' }, { i: -1 }, { cards: 'abc' }, { cards: ['ab', 'cd', 'ef'] }, { cards: [['a', 5], ['b', 't1'], ['c', 't2']] }, { cards: [['', 't1'], ['b', 't1'], ['c', 't2']] },
   { cards: Array.from({ length: 1001 }, (_, i) => [`k${i}`, 't1']) }, { cards: [['a', 't1', 'x'], ['b', 't1'], ['c', 't2']] }, { ova: [{ 0: 1, 1: 'katt' }] }, { ova: [null] },
@@ -95,20 +96,35 @@ check('an answer that is no text is one turned without an answer', open({ ova: [
 const test = { kind: 'test', lang: 'es', day: '2026-12-22', title: 'Djur', cards: [['a', 't1'], ['b', 't1']], ids: ['t1'], typed: ['el perro', ''] };
 check('a test is kept with what was written', open({ ...test, i: undefined, kan: undefined, ova: undefined }), { kind: 'test', lang: 'es', day: '2026-12-22', title: 'Djur', cards: test.cards, ids: ['t1'], typed: ['el perro', ''] });
 check('and one with too little written has the rest empty', open({ ...test, typed: ['x'] }).typed, ['x', '']);
+check('and with when it was begun, if that is a time', [1766670000000, 'x', -1, 0.5, 1e15, null, [5]].map(begun => open({ ...test, begun }).begun), [1766670000000, ...Array(6).fill(undefined)]);
+const marked = (tests, more = {}) => clean(stored({ p1: person('x', { tests, ...more }) })).profiles.p1.tests;
+check('when the tests that were marked last were begun, and nothing where there is none', [marked([5, 'x', null, 7, -1, [9], { valueOf: 1 }]), marked([]), marked('57'), marked({ 0: 5 }), 'tests' in clean(null).profiles.p1], [[5, 7], undefined, undefined, undefined, false]);
+check('one that has been written in since is left, and not done', [marked([5, 7], { open: { ...test, begun: 7 } }), marked([7], { open: { ...test, begun: 7 } }), marked([5, 7], { open: { ...round, begun: 7 } })], [[5], undefined, [5, 7]]);
+check('of the tests the last ten', (() => {
+  const p = T.newProfile('x');
+  for (let i = 1; i <= 12; i++) T.countTest(p, i);
+  return [p.tests, marked(Array.from({ length: 12 }, (_, i) => i + 1))];
+})(), Array(2).fill([3, 4, 5, 6, 7, 8, 9, 10, 11, 12]));
 
 // --- a list not saved yet ---------------------------------------------------------------------------
 const draft = d => clean(stored({ p1: person('x') }, { draft: d })).draft;
 check('a list being written is kept', draft({ list: '', lang: 'en', name: ' Vecka 51 ', text: 'snö = snow\n' }), { list: '', lang: 'en', name: 'Vecka 51', text: 'snö = snow\n' });
-check('but not an empty one, nor one of no language', [draft({ lang: 'en', text: '  \n' }), draft({ lang: 'fr', text: 'x' }), draft('x')], [null, null, null]);
+check('but not an empty one, nor one of no language', [draft({ lang: 'en', text: '  \n' }), draft({ lang: 'fr', text: 'x' }), draft({ lang: 'constructor', text: 'x' }), draft('x')], Array(4).fill(null));
 check('a list it cannot belong to is a new one', draft({ list: '../x', lang: 'en', name: 'x', text: 'y' }).list, '');
 
 // --- lists -----------------------------------------------------------------------------------------------
 const lists = clean(stored({ p1: person('x') }, { lists: [
   { id: 'l1', name: '', lang: 'en', words: [['hund', 'dog'], ['x'], [1, 2], [' ', 'y']] }, { id: 'l1', name: 'igen', lang: 'en', words: [['a', 'b']] },
-  { id: 'l2', name: 'tom', lang: 'en', words: [] }, { id: 'x3', name: 'x', lang: 'en', words: [['a', 'b']] }, { id: 'l4', name: 'fr', lang: 'fr', words: [['a', 'b']] }, null,
+  { id: 'l2', name: 'tom', lang: 'en', words: [] }, { id: 'x3', name: 'x', lang: 'en', words: [['a', 'b']] }, { id: 'l4', name: 'fr', lang: 'fr', words: [['a', 'b']] }, { id: 'l5', name: 'x', lang: 'constructor', words: [['a', 'b']] }, null,
+  { id: ['l6'], name: 'x', lang: 'en', words: [['a', 'b']] }, { id: { toString: 1, valueOf: 1 }, name: 'x', lang: 'en', words: [['a', 'b']] },
 ] })).lists;
 check('a list has a number of its own, a language and words', lists, [{ id: 'l1', name: 'Min lista', lang: 'en', words: [['hund', 'dog']] }]);
 check('the next numbers', [T.nextProfileId(stored({ p1: 1, p7: 1 })), T.nextListId({ lists: [{ id: 'l3' }, { id: 'l12' }] }), T.nextListId({ lists: [] })], ['p8', 'l13', 'l1']);
+check('a new list comes last, with the day it is made, and no day before that of the last one: some clock may have been ahead then', (() => {
+  const store = { lists: [{ id: 'l1' }, { id: 'l2', day: '2026-12-14' }] };
+  for (const day of ['2026-12-20', '2027-12-25', '2026-12-26']) T.addList(store, { name: day, lang: 'en', words: [['a', 'b']] }, day);
+  return store.lists.slice(2).map(l => [l.id, l.name, l.day]);
+})(), [['l3', '2026-12-20', '2026-12-20'], ['l4', '2027-12-25', '2027-12-25'], ['l5', '2026-12-26', '2027-12-25']]);
 
 // --- the copy in a file --------------------------------------------------------------------------------------
 const here = clean(stored({
@@ -147,15 +163,47 @@ check('what is here is not touched, nor is the copy', [here.lists.length, here.p
 const sorted = x => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(key => [key, sorted(x[key])])) : x);
 const twice = T.merge(both.store, there);
 check('put together twice is as once', [twice.people, twice.lists, JSON.stringify(sorted(again(twice.store))) === JSON.stringify(sorted(again(both.store)))], [0, 0, true]);
-const full = clean(stored({ p1: person('x') }, { lists: Array.from({ length: 50 }, (_, i) => ({ id: `l${i + 1}`, name: `L${i}`, lang: 'en', words: [[`ord${i}`, 'x']] })) }));
+const many = n => clean(stored({ p1: person('x') }, { lists: Array.from({ length: n }, (_, i) => ({ id: `l${i + 1}`, name: `L${i}`, lang: 'en', words: [[`ord${i}`, 'x']] })) }));
+const full = many(200);
 const over = T.merge(full, there);
 const evenly = T.merge(clean(stored({ p1: person('Kim', { facts: { a: fact(4, 0, 3, '2026-12-05') } }) }, { lists: [{ id: 'l1', name: 'Vecka 47', lang: 'en', words: [['a', 'b']] }, { id: 'l2', name: 'Vecka 48', lang: 'en', words: [['c', 'd']] }] })),
   clean(stored({ p1: person('Kim', { facts: { a: fact(4, 2, 1, '2026-12-05') } }) }, { lists: [{ id: 'l1', name: 'vecka 47', lang: 'en', words: [['e', 'f']] }] })));
 check('a word asked as often and on the same day in both stays as it is here; a name taken by one of several lists is taken',
   [evenly.store.profiles.p1.facts.a.box, evenly.store.lists.map(l => l.name)], [3, ['Vecka 47', 'Vecka 48', 'vecka 47 (kopia)']]);
-check('no more than fifty lists, and how many had no room is said', [over.store.lists.length, over.lists, over.left], [50, 0, 3]);
+check('no more than two hundred lists, and how many had no room is said', [over.store.lists.length, over.lists, over.left], [200, 0, 3]);
+check('of more than that the ones written last are kept', (l => [l.length, l[0].id, l[199].id])(many(203).lists), [200, 'l4', 'l203']);
 const longName = T.merge(clean(stored({ p1: person('x') }, { lists: [{ id: 'l1', name: 'x'.repeat(40), lang: 'en', words: [['a', 'b']] }] })), clean(stored({ p1: person('x') }, { lists: [{ id: 'l1', name: 'x'.repeat(40), lang: 'en', words: [['c', 'd']] }] })));
 check('a long name still has room for (kopia)', [longName.store.lists[1].name.length, longName.store.lists[1].name.endsWith(' (kopia)')], [40, true]);
+
+// --- shared with the family's other devices --------------------------------------------------------------------
+const word = [['hund', 'dog']];
+const shared = stored({ p1: person('Kim') }, { mark: 'who.device.x', news: ['l1', 'l9', 7], lists: [{ id: 'l1', name: 'Vecka 51', lang: 'en', words: word, day: '2026-12-14' }, { id: 'l2', name: 'Vecka 52', lang: 'en', words: [['katt', 'cat']], day: 'i dag' }] });
+const link = clean(shared);
+check('a store that is shared keeps its mark, which of its lists are news, and the day each was made', [link.mark, link.news, link.lists.map(l => l.day || '')], ['who.device.x', ['l1'], ['2026-12-14', '']]);
+check('a store that is not has none of it', ['mark', 'news'].filter(k => k in fresh || k in clean({ ...shared, mark: undefined, news: [] })), []);
+check('a mark is a text, and not a long one', [7, '', {}, 'x'.repeat(81)].filter(mark => 'mark' in clean({ ...shared, mark })), []);
+check('a file has no mark and no news', ['mark', 'news'].filter(k => k in JSON.parse(T.backup(link, '2026-12-25')).store), []);
+check('nor are they taken from one', ['mark', 'news'].filter(k => k in T.readBackup(JSON.stringify({ glosor: 1, store: shared })).store), []);
+const put = T.merge(link, clean(stored({ p1: person('Kim'), p2: person('Robin') }, { lists: [{ id: 'l1', name: 'Vecka 50', lang: 'en', words: [['ko', 'cow']], day: '2026-12-07' }] }))).store;
+check('put together with a file it is not the store that was shared; what was here is not touched', ['mark' in put, link.mark], [false, 'who.device.x']);
+check('a list from a file keeps its day', put.lists.map(l => l.day || ''), ['2026-12-14', '', '2026-12-07']);
+check('somebody and something added to a store that is shared get numbers that nobody has had', [Object.keys(put.profiles)[1], put.lists[2].id, T.nextProfileId(link), T.nextListId(link)].map(id => /^[pl][1-9]\d{5}$/.test(id)), Array(4).fill(true));
+check('nor the number that somebody has here, whatever chance says', (() => {
+  const { random } = Math, drawn = [0.5, 0.5, 0.25];
+  Math.random = () => drawn.shift();
+  const one = T.nextListId(link), other = T.nextListId({ ...link, lists: [...link.lists, { id: one }] });
+  Math.random = random;
+  return [one, other];
+})(), ['l550000', 'l325000']);
+check('and no number has more than six figures', [T.nextListId({ lists: [{ id: 'l999998' }] }), T.nextListId({ lists: [{ id: 'l999999' }] }).length], ['l999999', 7]);
+
+const from = { name: 'Vecka 51', lang: 'en', words: word };
+check('a list that is being changed is kept as it was too', draft({ list: 'l1', lang: 'en', name: 'x', text: 'y', from: { ...from, id: 'l1' } }).from, from);
+check('but not with a new list, nor when it is no list', [draft({ list: '', lang: 'en', text: 'y', from }), draft({ list: 'l1', lang: 'en', text: 'y', from: { words: [] } })].filter(d => 'from' in d), []);
+
+const twiceSame = (text, n) => { const name = clean(stored({ p1: person(text) })).profiles.p1.name; return [name.length <= n, clean(stored({ p1: person(name) })).profiles.p1.name === name, name.trim() === name, /[\ud800-\udbff]$/.test(name)]; };
+check('a text that is cut at a space, or in the middle of an emoji, is whole and the same when it is looked at again', [`${'x'.repeat(29)} y`, `${'x'.repeat(29)}\u{1F600}`].map(s => twiceSame(s, 30)), Array(2).fill([true, true, true, false]));
+check('no word is missed more often than it is asked', clean(stored({ p1: person('x', { facts: { a: fact(2, 5, 1, '2026-12-01') } }) })).profiles.p1.facts.a.w, 2);
 
 console.log(`\n${checks - failures.length} of ${checks} checks passed.`);
 process.exitCode = failures.length ? 1 : 0;

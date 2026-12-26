@@ -50,7 +50,7 @@
   */
   function word(s, text, opt = {}) {
     let turn = 0, state = 'write', found = null, timer = 0, sheet = null, finish = null, ghost = !!opt.ghost, looking = false;
-    const end = new Promise(ok => { finish = ok; }), day = S.dayOf();
+    const end = new Promise(ok => { finish = ok; });
     s.words([]);
 
     const pad = s.paper({
@@ -116,10 +116,12 @@
       const m = sum(got.map(g => g.r.measures)), ink = got.flatMap(g => g.cell.strokes.map(r => r.pts)), pace = L.pace(ink, found.length);
       state = 'show'; pad.hidden = false;
       const result = { ok: true, letters: found, measures: m, pace, text };
-      s.me.words += found.length;
-      for (const l of found) if (!l.good && l.v.way === 'other' && S.peek(s.me, l.char).level > 1) S.slip(s.me, l.char, day);
-      S.practised(s.me, day);
-      if (opt.wrote) opt.wrote(result);
+      s.note(me => {
+        const day = S.dayOf();
+        me.words += found.length;
+        for (const l of found) if (!l.good && l.v.way === 'other' && S.peek(me, l.char).level > 1) S.slip(me, l.char, day);
+        S.practised(me, day);
+      });
       tell(result);
       pad.draw();
     }
@@ -201,19 +203,24 @@
   }
 
   /** Words from a theme, one after another, until the writer has had enough. */
-  async function words(s, theme, opt = {}) {
-    const was = [], day = S.dayOf();
+  async function words(s, theme) {
+    const was = [];
     for (;;) {
       const shaky = Object.entries(s.me.letters).filter(([, q]) => q.level > 0 && q.level < 3).map(e => e[0]);
-      const t = theme === 'egna' ? own(s.me, was) : W.pick(theme, shaky, was, Math.random, window.innerWidth < 500 ? (theme === 'mening' ? 99 : 9) : 99);
-      was.push(t); if (was.length > 10) was.shift();
-      await word(s, t, { wrote: r => { if (opt.wrote) opt.wrote(r, day); } });
+      const t = theme === 'egna' ? own(s.me, was) : W.pick(theme, shaky, was.slice(-10), Math.random, window.innerWidth < 500 ? (theme === 'mening' ? 99 : 9) : 99);
+      if (!t) return;
+      was.push(t);
+      await word(s, t);
     }
   }
-  /** The next of the writer's own; of that, what can be written and read here: letters and figures. */
+  /*
+    The next of the writer's own; of that, what can be written and read here:
+    letters and figures. One after another, and then round again: the one that
+    was written longest ago.
+  */
   function own(me, was) {
-    const list = me.own.map(t => [...t].map(GL.plain).filter(c => c === ' ' || GL.has(c)).join('').replace(/\s+/g, ' ').trim()).filter(Boolean), pool = list.filter(t => !was.includes(t));
-    return (pool.length ? pool : list)[0];
+    const list = [...new Set(me.own.map(t => [...t].map(GL.plain).filter(c => c === ' ' || GL.has(c)).join('').replace(/\s+/g, ' ').trim()).filter(Boolean))];
+    return list.sort((a, b) => was.lastIndexOf(a) - was.lastIndexOf(b))[0];
   }
 
   // ── A minute ─────────────────────────────────────────────────────────────
@@ -256,11 +263,13 @@
     buttons();
     run = boxes(s, [...r.answer].map(ch => ({ ch })), { how: 'guess', per: Math.max(n, 1), most: 0.62, label: `Rutor för svaret, ${n} bokstäver`, wrong: () => ask('Inte den bokstaven, eller så blev den svår att läsa. Prova igen.') });
     const items = await s.until(run.result), other = items.filter(q => !q.right);
-    for (const q of other) if (S.peek(s.me, q.ch).level > 1) S.slip(s.me, q.ch, S.dayOf());
-    S.practised(s.me, S.dayOf());
+    s.note(me => {
+      for (const q of other) if (S.peek(me, q.ch).level > 1) S.slip(me, q.ch, S.dayOf());
+      S.practised(me, S.dayOf());
+    });
     s.say(`Rätt! Svaret är ${r.answer}.`, other.length ? `${other.map(q => q.ch).filter((c, i, a) => a.indexOf(c) === i).join(', ')} gick en annan väg. ${SAY.explain(other[0].v).text}` : 'Och alla bokstäver gick rätt väg.', 'good');
     return { helped, other: other.map(q => q.ch) };
   }
 
-  root.BK_PLAY = { word, words, blitz, riddle, meters, rows, SIZE };
+  root.BK_PLAY = { word, words, own, blitz, riddle, meters, rows, SIZE };
 })(window);

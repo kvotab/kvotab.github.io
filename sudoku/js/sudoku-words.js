@@ -7,12 +7,14 @@
    other (sudoku/tests/test-words.js).
 
    A {name} in a text is put in by the page. In the Help only <kbd> is
-   markup.
+   markup; a paragraph that begins with FAMILY is shown where a family's
+   devices can share (family/).
    ========================================================================== */
 
 const SU_WORDS = (() => {
   'use strict';
 
+  const FAMILY = '{family}';
   const WORDS = {
     en: {
       sudoku: 'Sudoku', back: 'Back', pause: 'Pause', resumeTitle: 'Resume', menu: 'Game menu', help: 'Help', settings: 'Settings',
@@ -45,9 +47,9 @@ const SU_WORDS = (() => {
       continueTitle: 'Carry on', continueGo: 'Continue', progress: '{p} % done', libNo: '{level} #{n}', dailyNo: 'Daily · {date}',
       imported: 'From a picture', typedIn: 'Your puzzle', shared: 'Shared puzzle', generated: '{level} · new', practiceGame: '{level} #{n} · {tech}',
       libCount: '{n} puzzles · {s} solved', pageInfo: '{a}–{b} of {n}',
-      dailySub: 'Three new puzzles every day', dailySubStreak: 'A {n}-day streak', dailyLead: 'Three puzzles a day, the same for everyone who plays here: an easy, a hard and an expert one.',
+      dailySub: 'Three new puzzles every day', dailySubStreak: 'A {n}-day streak', dailySubStreakOne: 'A 1-day streak', dailyLead: 'Three puzzles a day, the same for everyone who plays here: an easy, a hard and an expert one.',
       dailyEasy: 'Easy', dailyHard: 'Hard', dailyExpert: 'Expert', dailyDone: 'Solved in {time}', dailyStart: 'Not started', dailyGoing: 'Started',
-      statsSub: '{n} solved', statsSubNone: 'Nothing solved yet',
+      statsSub: '{n} solved', statsSubOne: '1 solved', statsSubNone: 'Nothing solved yet',
       timeShort: 'Time', mistakes: 'Mistakes', hintsUsed: 'Hints', solvedWhat: '{name}, solved in {time}.', revealedWhat: 'The solution is filled in.',
       noHint: 'The board is complete.', loading: 'Loading…', loadFailed: 'The library could not be loaded. Check the connection and try again.',
       makeFailed: 'No puzzle came out in time; here is one from the library instead.', making: 'Making a new puzzle…',
@@ -60,6 +62,7 @@ const SU_WORDS = (() => {
       askSolve: 'Show the solution?', askSolveText: 'The puzzle is filled in and is not counted as solved.',
       askReset: 'Reset the statistics?', askResetText: 'Solved puzzles, times and streaks are forgotten. Games in progress stay.',
       askResetAll: 'Forget everything?', askResetAllText: 'Settings, games, statistics and training are removed from this browser.',
+      askResetAllShared: 'Settings, games, statistics and training are removed from this browser, and Sudoku is not shared from it any more. The family’s other devices keep what they have.',
       yes: 'Yes', no: 'No', ok: 'OK',
       pasteTitle: 'Paste a puzzle', pasteHelp: '81 cells in reading order: digits, and 0 or . for an empty cell. Spaces, line breaks and grid lines are fine.',
       pasteBad: 'That is not 81 cells. Found {n}.', open: 'Open',
@@ -88,7 +91,7 @@ const SU_WORDS = (() => {
       setHelpers: 'Helpers', setPeers: 'Light up the row, column and box', setSame: 'Light up the same digit', setAutoNotes: 'Remove notes when a digit is placed',
       setCounts: 'Show how many of each digit are left', setTimer: 'Show the timer', setCoords: 'Number the rows and columns', setCelebrate: 'Light up a finished row, column or box',
       setNotesStart: 'Notes at the start', notesEmpty: 'Empty', notesAll: 'All candidates', setHints: 'Hints', hintsSteps: 'Step by step', hintsAll: 'The whole step at once',
-      setData: 'Data', resetAll: 'Forget everything',
+      setFamily: 'Family', setData: 'Data', resetAll: 'Forget everything',
       wordsCell: 'Row {r}, column {c}', wordsEmpty: 'empty', wordsGiven: 'given', wordsNotes: 'notes {list}',
       printWhat: 'What', printThis: 'This puzzle', printLib: 'From the library', printLevel: 'Level', printPer: 'Puzzles a page', printPages: 'Pages',
       printSolutions: 'Add the solutions', printGo: 'Print', printFooter: 'kvotab.se/sudoku', solution: 'Solution',
@@ -108,11 +111,12 @@ const SU_WORDS = (() => {
       timesTitle: 'Your times', timesLead: 'The last {n} {level} puzzles solved, the latest on the right.', timesLeadOne: 'The one {level} puzzle solved so far.',
       timesNone: 'Solve a puzzle and its time shows here, by level.', chartAvg: 'Average {time}', chartLevels: 'Level of the chart',
       chartWords: '{level}: {n} times, fastest {best}, average {avg}.', chartKeys: 'Arrow keys go from game to game.',
-      gamesTitle: 'Your games', gamesLead: 'Every puzzle solved here, the latest first. Tap one to play it again.', gamesNone: 'No puzzle solved yet.',
+      gamesTitle: 'Your games', gamesLead: 'Every puzzle you have solved, the latest first. Tap one to play it again.', gamesNone: 'No puzzle solved yet.',
       moreGames: 'Show more', solvedLater: 'solved later', hintsN: '{n} hints', hintsOne: '1 hint', mistakesN: '{n} mistakes', mistakesOne: '1 mistake',
       saveFile: 'Save to a file', loadFile: 'Load from a file',
       fileHelp: 'Games, statistics, settings and training as one file: to keep, or to carry on in another browser or on another device.',
       askLoad: 'Load this progress?', askLoadText: 'Saved {date}. What this browser keeps of the page is replaced by the file’s.', load: 'Load',
+      askLoadShared: 'What the family has is not removed: the two are put together.',
       fileNotJson: 'That file is not a progress file of this page.', fileNotOurs: 'That file is not a progress file of this page.',
       fileNewer: 'That file comes from a later version of this page. Reload the page, then load it again.',
       progressLoaded: 'Progress loaded.', progressSaved: 'Saved as {name}.',
@@ -128,7 +132,9 @@ const SU_WORDS = (() => {
       wentBack: 'The board as it was {n} moves ago, before the first mistake. Undo brings the moves back.',
       wentBackOne: 'The board as it was one move ago, before the mistake. Undo brings the move back.',
       wrongTaken: 'The wrong digits are taken away: the moves kept do not reach back to the first of them.',
-      carriedOn: 'Carried on where you left it.',
+      carriedOn: 'Carried on where you left it.', otherPlays: 'Somebody else plays here now.',
+      solvedElsewhere: 'This game has already been solved on another device or in another tab. It is not counted again.',
+      alsoPlayed: 'This puzzle has also been played on another device or in another tab. That game is kept, among those in progress.',
       stepOf: '{n} of {total}', stepPrev: 'Previous step', stepNext: 'Next step', stepList: 'List', playFrom: 'Play from here', doStep: 'Do this step',
       playedFrom: 'The board as it is before step {n}. Undo takes you back.',
       pathLeftOut: '{n} wrong digits on the board are left out here.', pathLeftOutOne: 'One wrong digit on the board is left out here.',
@@ -182,9 +188,9 @@ const SU_WORDS = (() => {
       continueTitle: 'Fortsätt där du var', continueGo: 'Fortsätt', progress: '{p} % klart', libNo: '{level} nr {n}', dailyNo: 'Dagens · {date}',
       imported: 'Från en bild', typedIn: 'Ditt pussel', shared: 'Delat pussel', generated: '{level} · nytt', practiceGame: '{level} nr {n} · {tech}',
       libCount: '{n} pussel · {s} lösta', pageInfo: '{a}–{b} av {n}',
-      dailySub: 'Tre nya pussel varje dag', dailySubStreak: '{n} dagar i rad', dailyLead: 'Tre pussel om dagen, samma för alla som spelar här: ett lätt, ett svårt och ett för experter.',
+      dailySub: 'Tre nya pussel varje dag', dailySubStreak: '{n} dagar i rad', dailySubStreakOne: '1 dag i rad', dailyLead: 'Tre pussel om dagen, samma för alla som spelar här: ett lätt, ett svårt och ett för experter.',
       dailyEasy: 'Lätt', dailyHard: 'Svår', dailyExpert: 'Expert', dailyDone: 'Löst på {time}', dailyStart: 'Inte påbörjat', dailyGoing: 'Påbörjat',
-      statsSub: '{n} lösta', statsSubNone: 'Inget löst än',
+      statsSub: '{n} lösta', statsSubOne: '1 löst', statsSubNone: 'Inget löst än',
       timeShort: 'Tid', mistakes: 'Misstag', hintsUsed: 'Ledtrådar', solvedWhat: '{name}, löst på {time}.', revealedWhat: 'Lösningen är ifylld.',
       noHint: 'Brädet är fullt.', loading: 'Laddar…', loadFailed: 'Biblioteket kunde inte laddas. Kontrollera anslutningen och försök igen.',
       makeFailed: 'Inget pussel blev klart i tid; här är ett ur biblioteket i stället.', making: 'Gör ett nytt pussel…',
@@ -197,6 +203,7 @@ const SU_WORDS = (() => {
       askSolve: 'Visa lösningen?', askSolveText: 'Pusslet fylls i och räknas inte som löst.',
       askReset: 'Nollställ statistiken?', askResetText: 'Lösta pussel, tider och svit glöms. Påbörjade spel finns kvar.',
       askResetAll: 'Glöm allt?', askResetAllText: 'Inställningar, spel, statistik och träning tas bort ur den här webbläsaren.',
+      askResetAllShared: 'Inställningar, spel, statistik och träning tas bort ur den här webbläsaren, och Sudoku delas inte längre från den. Familjens andra enheter behåller det de har.',
       yes: 'Ja', no: 'Nej', ok: 'OK',
       pasteTitle: 'Klistra in ett pussel', pasteHelp: '81 rutor i läsordning: siffror, och 0 eller . för en tom ruta. Mellanslag, radbrytningar och rutnätslinjer går bra.',
       pasteBad: 'Det är inte 81 rutor. Hittade {n}.', open: 'Öppna',
@@ -225,7 +232,7 @@ const SU_WORDS = (() => {
       setHelpers: 'Hjälp på brädet', setPeers: 'Lys upp rad, kolumn och box', setSame: 'Lys upp samma siffra', setAutoNotes: 'Ta bort anteckningar när en siffra ställs ut',
       setCounts: 'Visa hur många av varje siffra som är kvar', setTimer: 'Visa tiden', setCoords: 'Numrera rader och kolumner', setCelebrate: 'Lys upp en fylld rad, kolumn eller box',
       setNotesStart: 'Anteckningar från start', notesEmpty: 'Tomma', notesAll: 'Alla kandidater', setHints: 'Ledtrådar', hintsSteps: 'Steg för steg', hintsAll: 'Hela steget direkt',
-      setData: 'Data', resetAll: 'Glöm allt',
+      setFamily: 'Familjen', setData: 'Data', resetAll: 'Glöm allt',
       wordsCell: 'Rad {r}, kolumn {c}', wordsEmpty: 'tom', wordsGiven: 'given', wordsNotes: 'anteckningar {list}',
       printWhat: 'Vad', printThis: 'Det här pusslet', printLib: 'Ur biblioteket', printLevel: 'Nivå', printPer: 'Pussel per sida', printPages: 'Sidor',
       printSolutions: 'Lägg till lösningarna', printGo: 'Skriv ut', printFooter: 'kvotab.se/sudoku', solution: 'Lösning',
@@ -245,11 +252,12 @@ const SU_WORDS = (() => {
       timesTitle: 'Dina tider', timesLead: 'De senaste {n} lösta pusslen på nivån {level}, det senaste till höger.', timesLeadOne: 'Det enda lösta pusslet på nivån {level} hittills.',
       timesNone: 'Lös ett pussel så syns tiden här, nivå för nivå.', chartAvg: 'Snitt {time}', chartLevels: 'Diagrammets nivå',
       chartWords: '{level}: {n} tider, snabbast {best}, snitt {avg}.', chartKeys: 'Piltangenterna går från spel till spel.',
-      gamesTitle: 'Dina spel', gamesLead: 'Varje pussel som lösts här, det senaste först. Tryck på ett för att spela det igen.', gamesNone: 'Inget pussel löst än.',
+      gamesTitle: 'Dina spel', gamesLead: 'Varje pussel du har löst, det senaste först. Tryck på ett för att spela det igen.', gamesNone: 'Inget pussel löst än.',
       moreGames: 'Visa fler', solvedLater: 'löst senare', hintsN: '{n} ledtrådar', hintsOne: '1 ledtråd', mistakesN: '{n} misstag', mistakesOne: '1 misstag',
       saveFile: 'Spara till en fil', loadFile: 'Läs in från en fil',
       fileHelp: 'Spel, statistik, inställningar och träning som en fil: att spara, eller för att fortsätta i en annan webbläsare eller på en annan enhet.',
       askLoad: 'Läsa in de här framstegen?', askLoadText: 'Sparade {date}. Det som den här webbläsaren har sparat av sidan ersätts av filens.', load: 'Läs in',
+      askLoadShared: 'Det som familjen har försvinner inte: de två läggs ihop.',
       fileNotJson: 'Filen är inte en framstegsfil från den här sidan.', fileNotOurs: 'Filen är inte en framstegsfil från den här sidan.',
       fileNewer: 'Filen kommer från en senare version av sidan. Ladda om sidan och läs sedan in den igen.',
       progressLoaded: 'Framstegen är inlästa.', progressSaved: 'Sparat som {name}.',
@@ -265,7 +273,9 @@ const SU_WORDS = (() => {
       wentBack: 'Brädet som det var för {n} drag sedan, före det första misstaget. Ångra ger dig dragen tillbaka.',
       wentBackOne: 'Brädet som det var för ett drag sedan, före misstaget. Ångra ger dig draget tillbaka.',
       wrongTaken: 'De felaktiga siffrorna är borttagna: de sparade dragen räcker inte tillbaka till den första av dem.',
-      carriedOn: 'Fortsätter där du var.',
+      carriedOn: 'Fortsätter där du var.', otherPlays: 'Nu spelar någon annan här.',
+      solvedElsewhere: 'Spelet är redan löst på en annan enhet eller i en annan flik. Det räknas inte en gång till.',
+      alsoPlayed: 'Pusslet har också spelats på en annan enhet eller i en annan flik. Det spelet finns kvar bland de påbörjade.',
       stepOf: '{n} av {total}', stepPrev: 'Föregående steg', stepNext: 'Nästa steg', stepList: 'Lista', playFrom: 'Spela härifrån', doStep: 'Gör det här steget',
       playedFrom: 'Brädet som det är före steg {n}. Ångra tar dig tillbaka.',
       pathLeftOut: '{n} felaktiga siffror på brädet är utelämnade här.', pathLeftOutOne: 'En felaktig siffra på brädet är utelämnad här.',
@@ -334,7 +344,8 @@ const SU_WORDS = (() => {
         '<kbd>1</kbd>–<kbd>9</kbd> a digit · <kbd>Shift</kbd>+digit a note · <kbd>arrows</kbd> move (with <kbd>Shift</kbd>: to the next empty cell) · <kbd>Backspace</kbd> erase · <kbd>N</kbd> or <kbd>Space</kbd> notes on/off · <kbd>C</kbd> colour · <kbd>F</kbd> fill in notes · <kbd>H</kbd> hint (again for more) · <kbd>Enter</kbd> carry out the hint · <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Z</kbd> undo, with <kbd>Shift</kbd> redo · <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+click pick several cells · <kbd>P</kbd> pause · <kbd>Esc</kbd> close or deselect. In colour mode <kbd>1</kbd>–<kbd>6</kbd> are the colours, and <kbd>Shift</kbd>+digit chooses the digit whose notes take them (again: the cells). In the game menu the arrow keys go from item to item, and in the solution path from step to step. Where you type a puzzle in, <kbd>0</kbd>, <kbd>.</kbd> or <kbd>Space</kbd> is an empty cell, and <kbd>Enter</kbd> plays the puzzle. When you adjust the corners in a picture, <kbd>Tab</kbd> goes to a corner, the arrow keys move it (with <kbd>Shift</kbd>: further) and <kbd>Enter</kbd> reads the grid.',
       ]],
       ['Your data', [
-        'Games, statistics, settings and training are kept in this browser only. Settings › Data saves them to a file and loads them from one, to carry on in another browser or on another device. Safari deletes what a site has kept once you have used Safari for seven days without visiting the site; a file keeps it.',
+        'Games, statistics, settings and training are kept in this browser. Settings › Data saves them to a file and loads them from one, to carry on in another browser or on another device. Safari deletes what a site has kept once you have used Safari for seven days without visiting the site; a file keeps it.',
+        `${FAMILY}Do you play on several devices? Under Settings › Family you invite the others. Then you can go from one to another in the middle of a game and carry on where you left it. What you have solved, your times, your streak and your training are on all of them, and so is how you like to play. When the same puzzle is played on two devices at the same time, both games are kept. Several people can play, each with games and statistics of their own: on each device you say who plays there. Everything is locked on the device before it is sent, so that only the family can read it.`,
         'The page keeps a copy of itself and of the puzzles opened here, so that it plays without a connection; Settings › Offline keeps the whole library (about 6 MB). With no connection, a new game at a level whose puzzles are not kept is made on the device.',
       ]],
     ],
@@ -379,13 +390,14 @@ const SU_WORDS = (() => {
         '<kbd>1</kbd>–<kbd>9</kbd> en siffra · <kbd>Shift</kbd>+siffra en anteckning · <kbd>pilar</kbd> flytta (med <kbd>Shift</kbd>: till nästa tomma ruta) · <kbd>Backsteg</kbd> sudda · <kbd>N</kbd> eller <kbd>mellanslag</kbd> anteckna av/på · <kbd>C</kbd> färg · <kbd>F</kbd> fyll i anteckningar · <kbd>H</kbd> ledtråd (igen för mer) · <kbd>Enter</kbd> utför ledtråden · <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Z</kbd> ångra, med <kbd>Shift</kbd> gör om · <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+klick välj flera rutor · <kbd>P</kbd> paus · <kbd>Esc</kbd> stäng eller avmarkera. I färgläget är <kbd>1</kbd>–<kbd>6</kbd> färgerna, och <kbd>Shift</kbd>+siffra väljer siffran vars anteckningar färgas (igen: rutorna). I spelmenyn går piltangenterna från rad till rad, och i lösningsvägen från steg till steg. När du skriver in ett pussel är <kbd>0</kbd>, <kbd>.</kbd> eller <kbd>mellanslag</kbd> en tom ruta, och <kbd>Enter</kbd> spelar pusslet. När du justerar hörnen i en bild går <kbd>Tab</kbd> till ett hörn, piltangenterna flyttar det (med <kbd>Shift</kbd>: längre) och <kbd>Enter</kbd> läser rutnätet.',
       ]],
       ['Dina uppgifter', [
-        'Spel, statistik, inställningar och träning sparas bara i den här webbläsaren. Inställningar › Data sparar dem till en fil och läser in dem från en, för att fortsätta i en annan webbläsare eller på en annan enhet. Safari raderar det en webbplats har sparat när du har använt Safari i sju dagar utan att besöka platsen; en fil bevarar det.',
+        'Spel, statistik, inställningar och träning sparas i den här webbläsaren. Inställningar › Data sparar dem till en fil och läser in dem från en, för att fortsätta i en annan webbläsare eller på en annan enhet. Safari raderar det en webbplats har sparat när du har använt Safari i sju dagar utan att besöka platsen; en fil bevarar det.',
+        `${FAMILY}Spelar du på flera enheter? Under Inställningar › Familjen bjuder du in de andra. Då kan du gå från en till en annan mitt i ett spel och fortsätta där du var. Det du har löst, dina tider, din svit och din träning finns på alla, och likaså hur du vill spela. Spelas samma pussel på två enheter samtidigt finns båda spelen kvar. Ni kan vara flera som spelar, var och en med egna spel och egen statistik: på varje enhet säger ni vem som spelar där. Allt låses på enheten innan det skickas, så att bara familjen kan läsa det.`,
         'Sidan sparar en kopia av sig själv och av pusslen som öppnats här, så att den går att spela utan anslutning; Inställningar › Utan anslutning sparar hela biblioteket (cirka 6 MB). Utan anslutning görs ett nytt spel på en nivå vars pussel inte är sparade på enheten.',
       ]],
     ],
   };
 
-  return { WORDS, HELP };
+  return { WORDS, HELP, FAMILY };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = SU_WORDS;

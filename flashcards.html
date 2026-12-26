@@ -35,8 +35,9 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261223a">
   <!-- the cards, the piles and the phone layouts are Winnetkakort's; flashcards.css adds what words need -->
   <link rel="stylesheet" href="./winnetkakort/css/winnetkakort.css?v=20261222">
-  <link rel="stylesheet" href="./flashcards/css/flashcards.css?v=20261222">
+  <link rel="stylesheet" href="./flashcards/css/flashcards.css?v=20261225">
   <link rel="stylesheet" href="./winnetkakort/css/card-looks.css?v=20261222">
+  <link rel="stylesheet" href="./family/css/family.css?v=20261225">
   <!-- The page's own mark, in the kvot mark's language (see
        flashcards-icon.svg): a pile of word cards. The 32 px PNG comes first,
        for a browser that will not take an SVG (Safari before version 26);
@@ -194,9 +195,15 @@
         <button type="button" class="wk-btn wk-btn-quiet" id="fc-reset" data-on-click="fc:resetPerson"></button>
         <button type="button" class="wk-btn wk-btn-quiet" id="fc-remove" data-on-click="fc:removePerson"></button>
       </div>
-      <!-- Everything is kept in this browser only: a file moves it, or keeps it safe. -->
+      <!-- For the lists that a parent writes on one device, for a child who practises on another. -->
+      <div class="fc-copy" role="group" aria-labelledby="fc-family-title" data-family-if hidden>
+        <p class="fc-copy-title" id="fc-family-title">Familjens enheter</p>
+        <p class="wk-help">Enheter i samma familj har samma listor och framsteg. En lista som skrivs på datorn finns på surfplattan nästa gång sidan är öppen där.</p>
+        <div data-family data-text="wk-help" data-button="wk-btn wk-btn-quiet" data-row="fc-row"></div>
+      </div>
+      <!-- Everything is kept in this browser: a file moves it, or keeps it safe. -->
       <div class="fc-copy">
-        <p class="wk-help">Framstegen och listorna finns bara i den här webbläsaren. I en fil kan du ha dem i säkert förvar, eller ta med dem till en annan dator, telefon eller surfplatta. Filen har allas framsteg och alla egna listor.</p>
+        <p class="wk-help">Framstegen och listorna finns i den här webbläsaren. I en fil kan du ha dem i säkert förvar, eller ta med dem till en annan dator, telefon eller surfplatta. Filen har allas framsteg och alla egna listor.</p>
         <div class="fc-row">
           <button type="button" class="wk-btn wk-btn-quiet" data-on-click="fc:saveCopy">Spara till en fil</button>
           <label class="wk-btn wk-btn-quiet fc-photo-pick">
@@ -387,10 +394,17 @@
         </p>
         <h3>Var framstegen finns</h3>
         <p>
-          Framstegen och listorna sparas bara i den här webbläsaren. Ingenting skickas någonstans. Men en webbläsare kan
-          rensa det som en sida har sparat. Safari gör det när man har använt Safari i sju dagar utan att besöka sidan.
-          Spara därför till en fil ibland, under <i>Inställningar</i>. Filen kan också läsas in på en annan dator eller
-          surfplatta.
+          Framstegen och listorna sparas i den här webbläsaren, och skickas ingenstans<span data-family-if hidden> om du inte
+          väljer det</span>. Men en webbläsare kan rensa det som en sida har sparat. Safari gör det när man har använt Safari
+          i sju dagar utan att besöka sidan. Spara därför till en fil ibland, under <i>Inställningar</i>. Filen kan också
+          läsas in på en annan dator eller surfplatta.
+        </p>
+        <p data-family-if hidden>
+          Vill du skriva in glosorna åt någon som övar på en annan enhet? Bjud in den enheten under <i>Familjens enheter</i>
+          i <i>Inställningar</i>. Sedan räcker det att du skriver eller fotar listan här och sparar den. Den ligger först i
+          <i>Mina glosor</i> på den andra enheten nästa gång sidan är öppen där, utan att du behöver skicka något. Allas
+          framsteg finns också på alla enheter, och en omgång eller ett förhör som någon har slutat mitt i kan fortsätta på en
+          annan enhet. Allt låses på enheten innan det skickas, så att bara familjen kan läsa det.
         </p>
         <p>
           Flera kan öva på samma dator: tryck på <i>+ Ny</i> överst. Var och en har sina egna framsteg och inställningar.
@@ -588,25 +602,32 @@
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261223"></script>
 <script src="./flashcards/js/flashcards-spell.js?v=20261222"></script>
-<script src="./flashcards/js/flashcards-words.js?v=20261222"></script>
+<script src="./flashcards/js/flashcards-words.js?v=20261225"></script>
 <script src="./flashcards/js/flashcards-voices.js?v=20261222"></script>
 <script src="./winnetkakort/js/winnetkakort-sound.js?v=20260930c"></script>
 <script src="./winnetkakort/js/card-looks.js?v=20260930"></script>
-<script src="./flashcards/js/flashcards-store.js?v=20261222"></script>
+<script src="./flashcards/js/flashcards-store.js?v=20261225"></script>
 <script src="./flashcards/js/flashcards-photo.js?v=20261017"></script>
 <script src="./cyklar/js/cyklar-qr.js?v=20261208"></script>
-<script src="./flashcards/js/flashcards-study.js?v=20261222"></script>
-<script src="./flashcards/js/flashcards-quiz.js?v=20261222"></script>
-<script src="./flashcards/js/flashcards-round.js?v=20261222"></script>
-<script src="./flashcards/js/flashcards-lists.js?v=20261222"></script>
+<script src="./flashcards/js/flashcards-study.js?v=20261225"></script>
+<script src="./flashcards/js/flashcards-quiz.js?v=20261225"></script>
+<script src="./flashcards/js/flashcards-round.js?v=20261225"></script>
+<script src="./flashcards/js/flashcards-lists.js?v=20261225"></script>
 <script src="./flashcards/js/flashcards-print.js?v=20261222"></script>
-<script src="./flashcards/js/flashcards.js?v=20261222"></script>
+<script src="./flashcards/js/flashcards.js?v=20261225"></script>
+<script src="./family/js/family-merge.js?v=20261225"></script>
+<script src="./family/js/family-lock.js?v=20261225"></script>
+<script src="./family/js/family-sync.js?v=20261225"></script>
+<script src="./family/js/family-words.js?v=20261225"></script>
+<script src="./family/js/family.js?v=20261225"></script>
+<script src="./flashcards/js/flashcards-family.js?v=20261225"></script>
 <script>
   KVOT.renderHeader('Glosor');
   KVOT.renderNav('flashcards.html');
   KVOT.renderFooter();
   KVOT.initMap('kvotmap');
   FC.init();
+  if (typeof FC_FAMILY !== 'undefined') FC_FAMILY.init();
 </script>
 </body>
 </html>

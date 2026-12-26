@@ -1,9 +1,10 @@
 /* ==========================================================================
    PIANO - WHAT IS SENT, AND WHAT IS MOVED
 
-   piano.html keeps everything in the browser it is opened in, and has no
-   server. What goes from one browser to another goes in an address, after
-   the # - a part of it that is never sent to the site - or in a file:
+   A family's devices can share what is done in piano.html (piano-family.js).
+   Without that it stays in the browser, and what is to go to another goes in
+   an address, after the # - a part of it that is never sent to the site - or
+   in a file:
 
      #lat=...      one of the player's own songs, sent to somebody;
      #kopia=...    all that has been done, for another device of one's own;
@@ -51,8 +52,12 @@ const PN_SHARE = kit => {
     show('Dela låten', `Den som öppnar länken får ”${s.title}” bland sina egna låtar. Hela låten ligger i länken.`, `${page()}#lat=${packed}`, s.title);
   }
 
+  /* All that has been done, as somebody else may have it: the marks are this
+     browser's own. */
+  const copy = () => Object.assign({}, kit.store, { mark: undefined, ownMark: undefined });
+
   async function copyLink() {
-    const packed = await W.pack(kit.store);
+    const packed = await W.pack(copy());
     show('Flytta till en annan skärm', 'Öppna länken på den andra enheten. Då förs det du har klarat ihop med det som finns där. Allt ligger i länken, så skicka den bara till dig själv.',
       `${page()}#kopia=${packed}`, 'Pianoskolan');
   }
@@ -116,9 +121,10 @@ const PN_SHARE = kit => {
     }
     kit.ask(`Lägga till ”${s.title}”?`, `Någon har delat en egen låt på ${n.length} toner med dig.`, 'Lägg till', 'Nej tack', () => {
       s.id = `own-${Date.now().toString(36)}`;
-      kit.store.own.push(s);
-      G.award(kit.store, { xmas: kit.xmasCount(kit.store) }, kit.today());
-      kit.save();
+      kit.change(all => {
+        all.own.push(s);
+        G.award(all, { xmas: kit.xmasCount(all) }, kit.today());
+      }, true);
       kit.songPage.open(s.id);
     });
   }
@@ -130,9 +136,12 @@ const PN_SHARE = kit => {
     kit.ask('Föra ihop med kopian?',
       `Kopian har ${kit.many(lessons, 'klar lektion', 'klara lektioner')}, ${other.xp} poäng och ${kit.many(other.own.length, 'egen låt', 'egna låtar')}. Det bästa från båda behålls, så inget här går förlorat.`,
       'För ihop', 'Nej tack', () => {
-        kit.store = G.merge(kit.store, other);
-        G.award(kit.store, { xmas: kit.xmasCount(kit.store) }, kit.today());
-        kit.save();
+        const done = kit.change(s => {
+          kit.store = G.merge(s, other);
+          G.award(kit.store, { xmas: kit.xmasCount(kit.store) }, kit.today());
+          return true;
+        });
+        if (!done) return;
         if ($('settings').open) $('settings').close();
         kit.goHome();
         kit.toast('Klart! Nu finns allt från kopian här.', 'good');
@@ -144,7 +153,7 @@ const PN_SHARE = kit => {
   const fileSay = text => { $('copy-state').textContent = text; };
 
   function saveFile() {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(kit.store)], { type: 'application/json' }));
+    const url = URL.createObjectURL(new Blob([JSON.stringify(copy())], { type: 'application/json' }));
     const file = `pianoskolan-${kit.today()}.json`;
     const a = h('a', { href: url, download: file });
     document.body.append(a);

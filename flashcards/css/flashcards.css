@@ -386,8 +386,13 @@
   border-radius: var(--wk-radius, 8px);
 }
 
+/* What the page says by itself, that a list has come, is not to lie over the language and who practises: somebody may be
+   about to press those. Where nothing has come (flashcards.js, tellNews) its messages are where the site has them. */
+.fc-body[style*="--fc-below"]:has(#fc-home:not([hidden])) .failure-banner { top: max(52px, var(--fc-below)); width: max-content; }
+
 .fc-copy { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-color); }
-.fc-copy > .wk-help { max-width: 80ch; margin-bottom: 8px; }
+.fc-copy-title { margin: 0 0 4px; font-size: .9rem; font-weight: bold; }
+.fc-copy .wk-help { max-width: 80ch; margin-bottom: 8px; }
 .fc-copy-found { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--accent-line); border-radius: var(--wk-radius, 8px); }
 .fc-copy-found[hidden] { display: none; }
 .fc-copy-found p { margin: 0 0 8px; font-size: .95rem; }

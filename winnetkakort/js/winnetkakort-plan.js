@@ -93,9 +93,11 @@ const WK_PLAN = (() => {
     return step && isDay(st.d) ? addDays(st.d, WAITS[step - 1]) : '';
   }
 
+  /* A card from a day still to come was asked when a clock was ahead: nobody
+     knows when it is due, so it is due now. */
   function isDue(st, today) {
     const day = dueOn(st);
-    return stepOf(st) > 0 && (!day || day <= today);
+    return stepOf(st) > 0 && (!day || day <= today || st.d > today);
   }
 
   /** The record after one more answer; the one given is left as it was. */

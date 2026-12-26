@@ -11,7 +11,15 @@
    are learned by coming back to them, a little and often.
 
    Everything is kept in one place in the browser's own storage, and can be
-   saved to a file, since a browser may clean up after itself.
+   saved to a file, since a browser may clean up after itself. The family's
+   other devices get it when somebody has chosen that (bokstaver-family.js).
+
+     { v: 1, mark, writers: [writer(), …], now }
+
+   now is the id of whoever writes here; null when nobody has been chosen on
+   this device, and '' when the one who wrote here has been taken away
+   somewhere else: then the page asks. mark is the family link's: a file has
+   none, and so has a store that a file has been put into.
 
    Pure but for load() and save(), which are given the storage to use.
    Node runs it in tests/test-store.js.
@@ -25,6 +33,7 @@
   const KEY = 'bokstaver.v1', KIND = 'bokstaver-framsteg';
   const WAIT = [0, 1, 2, 4, 8, 16, 32];       // days until a letter comes back, by how well it sits
   const SITS = 3;                             // from here on a letter counts as learned
+  const ROOM = { writers: 12, own: 200, days: 400, runs: 60 };
 
   /** Days since 1970 where the clock on the wall is: a day begins at midnight here, not in Greenwich. */
   const dayOf = (d = new Date()) => Math.floor((d.getTime() - d.getTimezoneOffset() * 60000) / 86400000);
@@ -80,21 +89,37 @@
   // ── A writer ─────────────────────────────────────────────────────────────
 
   const letter = () => ({ level: 0, due: 0, last: 0, good: 0, bad: 0 });
+  const newId = () => 'w' + Math.random().toString(36).slice(2, 9);
+  /** What somebody is called, as much of it as there is room for. */
+  const named = who => String(who || '').trim().slice(0, 24).trim();
+  /** Two who are called the same are the same child, on another device. */
+  const sameName = (a, b) => named(a).toLocaleLowerCase('sv') === named(b).toLocaleLowerCase('sv');
 
   function writer(who, opt = {}) {
     return {
-      id: opt.id || 'w' + Math.random().toString(36).slice(2, 9),
-      who: String(who || '').trim().slice(0, 24) || 'Skrivare',
+      id: opt.id || newId(),
+      who: named(who) || 'Skrivare',
       left: !!opt.left, slant: !!opt.slant, hook: !!opt.hook, size: 'mellan', sets: ['small'],
-      ink: 'bla', letters: {}, checked: 0, days: [], words: 0, runs: [], own: [],
+      ink: 'bla', won: [], letters: {}, checked: 0, days: [], words: 0, runs: [], own: [],
     };
   }
   const styleOf = w => ({ slant: w.slant ? 0.09 : 0, hook: !!w.hook });
   const get = (w, ch) => w.letters[ch] || (w.letters[ch] = letter());
   const peek = (w, ch) => w.letters[ch] || letter();
 
+  const lastDays = days => [...new Set(days)].sort((a, b) => a - b).slice(-ROOM.days);
+  /** The oldest minutes go when there are too many, but never the best one. */
+  function lastRuns(runs) {
+    if (runs.length <= ROOM.runs) return runs;
+    const best = runs.reduce((a, r) => (r[1] >= a[1] ? r : a)), last = runs.slice(-ROOM.runs);
+    return last.includes(best) ? last : [best, ...last.slice(1)];
+  }
+
   /** A day with the pen in hand. */
-  function practised(w, day) { if (w.days[w.days.length - 1] !== day) { w.days.push(day); if (w.days.length > 400) w.days.shift(); } }
+  function practised(w, day) {
+    if (!w.days.includes(day)) w.days = lastDays([...w.days, day]);
+    w.won = winnings(w);
+  }
 
   /*
     A round with a letter: `right` of `all` were written the right way, without
@@ -140,7 +165,7 @@
   /** A minute against the clock: how many went the right way. Says whether it is the best so far. */
   function ran(w, n, day) {
     const best = Math.max(0, ...w.runs.map(r => r[1]));
-    w.runs.push([day, n]); if (w.runs.length > 60) w.runs.shift();
+    w.runs = lastRuns([...w.runs, [day, n]]);
     practised(w, day);
     return n > best;
   }
@@ -163,10 +188,11 @@
     those that were written another way before the rest.
 
     With much to come back to there is less that is new; on a first day there
-    are two.
+    are two. A letter that was written later than today was written when the
+    clock was wrong: it is not known when it is due, so it is due now.
   */
   function plan(w, day, opt = {}) {
-    const all = taught(w), review = all.filter(ch => { const s = peek(w, ch); return s.level > 0 && s.due <= day; });
+    const all = taught(w), review = all.filter(ch => { const s = peek(w, ch); return s.level > 0 && (s.due <= day || s.last > day); });
     review.sort((a, b) => peek(w, a).due - peek(w, b).due || peek(w, a).level - peek(w, b).level || often(a) - often(b));
     const most = opt.review || 5, back = review.slice(0, most);
     const isNew = all.filter(ch => peek(w, ch).level === 0), wrong = isNew.filter(ch => { const b = peek(w, ch).before; return b && (b.way === 'other' || b.way === 'none'); });
@@ -208,8 +234,10 @@
     { id: 'mastare', name: 'Mästarbläck', day: ['#101418', '#8a6100', '#101418'], dark: ['#ffffff', '#f0c14b', '#ffffff'], learned: 29 },
   ];
   const learnedAll = w => Object.values(w.letters).filter(s => s.level >= SITS).length;
-  const won = (w, ink) => (!ink.days || w.days.length >= ink.days) && (!ink.learned || learnedAll(w) >= ink.learned);
-  const inks = w => INKS.map(i => ({ ...i, open: won(w, i), need: i.days ? `${i.days} dagar med pennan` : i.learned ? `${i.learned} bokstäver som sitter` : '' }));
+  const isOpen = (w, ink) => w.won.includes(ink.id) || ((!ink.days || w.days.length >= ink.days) && (!ink.learned || learnedAll(w) >= ink.learned));
+  /** Those that have been won, by their ids: a letter that does not sit any more takes nothing away. */
+  const winnings = w => INKS.filter(i => (i.days || i.learned) && isOpen(w, i)).map(i => i.id);
+  const inks = w => INKS.map(i => ({ ...i, open: isOpen(w, i), need: i.days ? `${i.days} dagar med pennan` : i.learned ? `${i.learned} bokstäver som sitter` : '' }));
 
   // ── Kept, saved, read ────────────────────────────────────────────────────
 
@@ -217,70 +245,147 @@
 
   const num = (v, lo, hi, or) => (Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : or);
   const rows = v => (Array.isArray(v) ? v.filter(r => Array.isArray(r) && r.length >= 4 && r.length % 4 === 0 && r.length < 4000 && r.every(Number.isFinite)).slice(0, 12) : []);
-  const inkOf = v => { if (!v || typeof v !== 'object') return undefined; const ink = rows(v.ink); return ink.length ? { ink, day: num(v.day, 0, 1e6, 0), ...(typeof v.way === 'string' ? { way: v.way.slice(0, 8), kind: String(v.kind || '').slice(0, 8) } : {}), ...(Number.isFinite(v.stars) ? { stars: num(v.stars, 1, 3, 1) } : {}) } : undefined; };
+  const inkOf = v => { if (!v || typeof v !== 'object') return undefined; const ink = rows(v.ink); return ink.length ? { ink, day: num(v.day, 0, 1e6, 0), ...(typeof v.way === 'string' ? { way: v.way.slice(0, 8), kind: typeof v.kind === 'string' ? v.kind.slice(0, 8) : '' } : {}), ...(Number.isFinite(v.stars) ? { stars: num(v.stars, 1, 3, 1) } : {}) } : undefined; };
+  const daysOf = v => (Array.isArray(v) ? lastDays(v.filter(d => Number.isInteger(d) && d > 0 && d < 1e6)) : []);
+  const runsOf = v => (Array.isArray(v) ? v.filter(q => Array.isArray(q) && q.length === 2 && q.every(n => Number.isInteger(n) && n >= 0 && n < 1e6)) : []);
 
   /** Whatever was kept or read from a file, made into something the page can trust. */
   function sound(raw) {
     const out = fresh();
     if (!raw || typeof raw !== 'object' || !Array.isArray(raw.writers)) return out;
-    for (const r of raw.writers.slice(0, 12)) {
+    if (typeof raw.mark === 'string' && raw.mark && raw.mark.length <= 80) out.mark = raw.mark;
+    // No more than ROOM.writers are ever let in, but one who is here all the same is not to be cut away.
+    for (const r of raw.writers.slice(0, 2 * ROOM.writers)) {
       if (!r || typeof r !== 'object') continue;
-      const w = writer(typeof r.who === 'string' ? r.who : '', { id: typeof r.id === 'string' && /^[\w-]{1,20}$/.test(r.id) ? r.id : undefined, left: r.left === true, slant: r.slant === true, hook: r.hook === true });
+      const own = typeof r.id === 'string' && /^[\w-]{1,20}$/.test(r.id) && !out.writers.some(w => w.id === r.id);
+      const w = writer(typeof r.who === 'string' ? r.who : '', { id: own ? r.id : undefined, left: r.left === true, slant: r.slant === true, hook: r.hook === true });
       if (['stor', 'mellan', 'liten'].includes(r.size)) w.size = r.size;
       const sets = Array.isArray(r.sets) ? ['small', 'big', 'figure'].filter(s => r.sets.includes(s)) : [];
       if (sets.length) w.sets = sets;
       if (INKS.some(i => i.id === r.ink)) w.ink = r.ink;
       w.checked = num(r.checked, 0, 1e6, 0);
       w.words = num(r.words, 0, 1e9, 0);
-      w.days = Array.isArray(r.days) ? [...new Set(r.days.filter(d => Number.isInteger(d) && d > 0 && d < 1e6))].sort((a, b) => a - b).slice(-400) : [];
-      w.own = Array.isArray(r.own) ? r.own.filter(t => typeof t === 'string').map(t => t.slice(0, 60)).slice(0, 40) : [];
-      w.runs = Array.isArray(r.runs) ? r.runs.filter(q => Array.isArray(q) && q.length === 2 && q.every(v => Number.isInteger(v) && v >= 0 && v < 1e6)).slice(-60) : [];
+      w.days = daysOf(r.days);
+      w.own = Array.isArray(r.own) ? [...new Set(r.own.filter(t => typeof t === 'string').map(t => t.slice(0, 60)))].slice(0, ROOM.own) : [];
+      w.runs = lastRuns(runsOf(r.runs));
       for (const [ch, s] of Object.entries(r.letters && typeof r.letters === 'object' ? r.letters : {})) {
-        if (!GL.has(ch) || !GL.setOf(ch) || !s || typeof s !== 'object') continue;
+        if (ch.length > 1 || !GL.has(ch) || !s || typeof s !== 'object') continue; // more than one: what every object has, such as its constructor
         const t = { level: Math.round(num(s.level, 0, WAIT.length - 1, 0)), due: num(s.due, 0, 1e6, 0), last: num(s.last, 0, 1e6, 0), good: num(s.good, 0, 1e9, 0), bad: num(s.bad, 0, 1e9, 0) };
         for (const k of ['before', 'after', 'best']) { const i = inkOf(s[k]); if (i) t[k] = i; }
         w.letters[ch] = t;
       }
+      w.won = Array.isArray(r.won) ? r.won : [];
+      w.won = winnings(w);
       out.writers.push(w);
     }
-    out.now = out.writers.some(w => w.id === raw.now) ? raw.now : out.writers.length ? out.writers[0].id : null;
+    if (out.writers.length) out.now = raw.now === undefined ? out.writers[0].id : raw.now === null || out.writers.some(w => w.id === raw.now) ? raw.now : '';
     return out;
   }
 
-  function load(storage) {
-    try { const t = storage.getItem(KEY); return t ? sound(JSON.parse(t)) : fresh(); } catch (e) { return fresh(); }
+  /** The store that a text holds, or null when it holds none. */
+  function read(text) {
+    try { const raw = JSON.parse(text); return raw && Array.isArray(raw.writers) ? sound(raw) : null; } catch (e) { return null; }
   }
-  /** False when the browser will not keep it: a private window, or no room. */
+  function load(storage) {
+    try { return read(storage.getItem(KEY)) || fresh(); } catch (e) { return fresh(); }
+  }
+  /** The text that was put down; false when the browser will not keep it: a private window, or no room. */
   function save(storage, all) {
-    try { storage.setItem(KEY, JSON.stringify(all)); return true; } catch (e) { return false; }
+    try { const text = JSON.stringify(all); storage.setItem(KEY, text); return text; } catch (e) { return false; }
   }
 
-  const toFile = all => JSON.stringify({ kind: KIND, ...all }, null, 0);
+  const toFile = all => JSON.stringify({ kind: KIND, ...all, mark: undefined });
   /** What a file holds, or an explanation of why it cannot be used. */
   function fromFile(text) {
     let raw;
     try { raw = JSON.parse(text); } catch (e) { return { error: 'Filen går inte att läsa. Välj en fil som du har sparat från den här sidan.' }; }
     if (!raw || raw.kind !== KIND) return { error: 'Det är ingen fil med framsteg från Bokstäver.' };
-    const got = sound(raw);
+    const got = sound({ ...raw, mark: undefined });
     return got.writers.length ? { all: got } : { error: 'Filen innehåller inga skrivare.' };
   }
+
+  // ── The same child in two places ─────────────────────────────────────────
+
   /*
-    What was read from a file, put together with what is here: a writer who is
-    in both places is taken from where most days have been practised.
+    A file, or another of the family's devices, has a child who is here too.
+    The two are put together so that nothing goes that either of them has. A
+    day later than today comes from a clock that was wrong, and says nothing
+    of what was done last.
+  */
+  const passed = day => (typeof day === 'number' && day <= dayOf() ? day : 0);
+  const textOf = q => JSON.stringify([q.day, q.way, q.kind, q.ink]);
+
+  const joinDays = (a, b) => lastDays([...daysOf(a), ...daysOf(b)]);
+
+  /*
+    The minutes against the clock are pairs without names. Two that are the
+    same are told apart by how many there are of them: many(here, there, pair)
+    says how many there should be. They stand day by day, and those of one day
+    as they stood.
+  */
+  const tally = runs => runsOf(runs).reduce((m, r) => m.set(String(r), (m.get(String(r)) || 0) + 1), new Map());
+  function joinRuns(a, b, many = (here, there) => Math.max(here, there)) {
+    const mine = tally(a), theirs = tally(b), had = new Map(), out = [];
+    for (const r of [...runsOf(b), ...runsOf(a)]) {
+      const k = String(r), n = had.get(k) || 0;
+      if (n < many(mine.get(k) || 0, theirs.get(k) || 0, k)) { had.set(k, n + 1); out.push(r); }
+    }
+    return lastRuns(out.sort((p, q) => passed(p[0]) - passed(q[0])));
+  }
+
+  /** The first look at how a letter was written is the earliest there is, and the later one the latest of the rest. */
+  function joinLooks(a, b) {
+    const all = [a.before, b.before, a.after, b.after].map(inkOf), when = q => passed(q.day) || Infinity;
+    const first = all.slice(0, 2).filter(Boolean).sort((p, q) => when(p) - when(q) || 0)[0]; // two that are not known: Infinity - Infinity
+    const last = all.filter(q => q && !(first && textOf(q) === textOf(first))).sort((p, q) => passed(q.day) - passed(p.day))[0];
+    return { ...(first ? { before: first } : {}), ...(last ? { after: last } : {}) };
+  }
+
+  /** Of two that were picked out as the finest: the one that was picked last. */
+  const laterBest = (a, b) => (!a ? b : !b ? a : passed(b.day) > passed(a.day) ? b : a);
+  /** Of two plans for a letter: the one that has it learned best. */
+  const betterPlan = (a, b) => ((b.level - a.level || passed(b.last) - passed(a.last) || a.due - b.due) > 0 ? b : a);
+
+  function joinLetter(a, b) {
+    const { level, due, last } = betterPlan(a, b), best = laterBest(a.best, b.best);
+    return { level, due, last, good: Math.max(a.good, b.good), bad: Math.max(a.bad, b.bad), ...joinLooks(a, b), ...(best ? { best } : {}) };
+  }
+  /** What a writer has chosen is taken from where most days have been practised. */
+  function joinWriter(here, there) {
+    const lead = there.days.length >= here.days.length ? there : here, w = { ...lead, id: here.id, size: here.size, letters: {} };
+    for (const ch of new Set([...Object.keys(here.letters), ...Object.keys(there.letters)])) w.letters[ch] = joinLetter(peek(here, ch), peek(there, ch));
+    w.checked = here.checked && there.checked ? Math.min(here.checked, there.checked) : here.checked || there.checked;
+    w.days = joinDays(here.days, there.days);
+    w.words = Math.max(here.words, there.words);
+    w.runs = joinRuns(here.runs, there.runs);
+    w.own = [...new Set([...here.own, ...there.own])].slice(0, ROOM.own);
+    w.won = [...here.won, ...there.won]; w.won = winnings(w);
+    return w;
+  }
+
+  /*
+    What was read from a file, put together with what is here. A writer in the
+    file is one who is here if the id is the same, or else the name: the file
+    may have been made on another device. Those there is no room for are left
+    out.
   */
   function merge(here, read) {
-    const out = sound(JSON.parse(JSON.stringify(here)));
-    for (const w of read.writers) {
-      const at = out.writers.findIndex(o => o.id === w.id);
-      if (at < 0) out.writers.push(w); else if (w.days.length >= out.writers[at].days.length) out.writers[at] = w;
+    const out = sound({ ...here, mark: undefined }), free = new Set(out.writers), who = new Map();
+    for (const is of [(w, o) => w.id === o.id, (w, o) => sameName(w.who, o.who)]) {
+      for (const w of read.writers) { const o = who.has(w) ? null : [...free].find(q => is(w, q)); if (o) { who.set(w, o); free.delete(o); } }
     }
-    if (!out.writers.some(w => w.id === out.now)) out.now = out.writers.length ? out.writers[0].id : null;
+    if (!out.writers.length) out.now = read.writers.length ? read.writers[0].id : null;
+    for (const w of read.writers) {
+      const o = who.get(w);
+      if (o) out.writers[out.writers.indexOf(o)] = joinWriter(o, w); else if (out.writers.length < ROOM.writers) out.writers.push(w);
+    }
     return out;
   }
 
   const api = {
-    KEY, WAIT, SITS, INKS, dayOf, dateOf, pack, unpack, thin, writer, styleOf, get, peek, practised, mark, slip, checked, ran, keepBest,
-    taught, plan, progress, known, inks, learnedAll, fresh, sound, load, save, toFile, fromFile, merge, often,
+    KEY, WAIT, SITS, ROOM, INKS, dayOf, dateOf, pack, unpack, thin, newId, writer, styleOf, get, peek, practised, mark, slip, checked, ran, keepBest,
+    taught, plan, progress, known, inks, learnedAll, fresh, sound, read, load, save, toFile, fromFile, merge, often,
+    inkOf, passed, sameName, joinDays, tally, joinRuns, joinLooks, laterBest, betterPlan,
   };
   if (node) module.exports = api;
   root.BK_STORE = api;

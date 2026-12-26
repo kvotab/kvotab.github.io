@@ -29,7 +29,8 @@
    the drawing, -game what is kept between visits, -own the pupil's own
    models, -dom the small tools, -sheet the cheat sheet, -results how it is
    going, -board the board a model is drawn on, -rita the tab for models of
-   one's own, -paper what is printed. This file is the page.
+   one's own, -paper what is printed, -family what a family's devices share.
+   This file is the page.
    ========================================================================== */
 
 const BM = (() => {
@@ -67,6 +68,10 @@ const BM = (() => {
   let goFn = null;          // what the footer's buttons do now
   let altFn = null;
   let hintFn = null;
+  let touched = 0;          // when somebody last did something here
+  let held = false;         // is something held down?
+  let waiting = 0;          // what is to be shown when nobody is in the middle of something
+  let another = false;      // the store is somebody else's now, and the screen does not know yet
 
   const today = () => clock || G.dayKey(new Date());
   const own = () => (store.settings.name ? { name: store.settings.name, pron: store.settings.pron } : null);
@@ -102,11 +107,44 @@ const BM = (() => {
 
   /* ── What is kept ─────────────────────────────────────────────────────── */
 
-  function load() {
-    try { store = G.validate(JSON.parse(localStorage.getItem(KEY))); } catch (e) { store = G.blank(); }
+  /* What the browser has under a key: the store here, and the models of the tab
+     Rita. news() is what another tab has put there since it was read or written
+     here, or null. */
+  function stored(key) {
+    let known = null;
+    const now = () => { try { return localStorage.getItem(key); } catch (e) { return known; } };
+    const read = () => { known = now(); try { return JSON.parse(known); } catch (e) { return null; } };
+    return {
+      read,
+      news: () => (now() === known ? null : read()),
+      write(x) {
+        const text = JSON.stringify(x);
+        try { localStorage.setItem(key, text); known = text; } catch (e) { /* private mode: kept for this visit */ }
+        if (typeof KVOT_FAMILY !== 'undefined') KVOT_FAMILY.changed('blockmodellen');
+      },
+    };
   }
-  function save() {
-    try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* private mode: kept for this visit */ }
+  const disk = stored(KEY);
+  function load() { store = G.validate(disk.read()); }
+  const save = () => disk.write(store);
+  /* Before anything is changed: two tabs must not undo each other's work. It
+     is false where another tab has said that somebody else practises here:
+     what the one before was about to write is not to stand with theirs. */
+  function reread() {
+    const raw = disk.news();
+    if (raw) {
+      const next = G.validate(raw), other = strangers(store, next);
+      store = next;
+      redrawSoon(other);
+    }
+    return !another;
+  }
+  /* Whether two stores are two persons': a mark begins with whose it is. This
+     tab's has none if it has not heard that there is a family: then the other
+     is the same person's if it has all the days that are in this one. */
+  function strangers(mine, now) {
+    const [x, y] = [mine, now].map(s => String(s.mark || '').split('.')[0]);
+    return !!y && (x ? x !== y : Object.keys(mine.days || {}).some(d => !(now.days[d] >= mine.days[d])));
   }
 
   function newSeed() {
@@ -262,7 +300,7 @@ const BM = (() => {
   /* Can the run that was left be gone on with, and has anything been done in it? */
   function openRun() {
     const o = store.open;
-    return o && (o.i > 0 || o.results.length || Object.keys(o.answers).length) && reviveRun(o) ? o : null;
+    return o && G.begun(o) && reviveRun(o) ? o : null;
   }
 
   function runTitle(r) {
@@ -349,7 +387,7 @@ const BM = (() => {
     const s = store.settings;
     const weak = G.weakTypes(store);
     const tricky = G.trickyList(store).filter(t => P.templateById[t]).length;
-    const last = store.tests[store.tests.length - 1];
+    const last = store.tests.filter(t => t.day <= today()).pop(); // not one from a clock that was ahead
     const open = openRun();
     const card = (type, icon, title, text, more) => h('button', Object.assign({ type: 'button', class: 'bm-mixcard', 'data-on-click': 'bm:practice', 'data-type': type }, more),
       h('span', { class: 'bm-mixcard-icon', icon }),
@@ -381,6 +419,81 @@ const BM = (() => {
         h('p', { text: 'Hellre på papper? Skriv ut ett arbetsblad med plats att rita, och facit om du vill.' }),
         h('button', { type: 'button', class: 'bm-btn bm-btn-quiet', 'data-on-click': 'bm:sheet' }, h('span', { icon: 'print' }), 'Arbetsblad …')));
   }
+
+  /* ── From another tab, or another device ──────────────────────────────── */
+
+  /* A name that is being typed in the settings. */
+  const halfTyped = () => document.activeElement === dom.setName && dom.setName.value !== dom.setName.defaultValue;
+  /* Is somebody in the middle of something? What is new from elsewhere is not
+     shown then. A page that has not been touched for two minutes is not in
+     anybody's hands, whatever was begun on it. */
+  function busy() {
+    return Date.now() - touched < 120000 && (held || view === 'lesson' || (view === 'home' && tab === 'own' && rita.busy())
+      || !!document.querySelector('.bm-dialog[open]:not(#bm-settings)') || halfTyped());
+  }
+
+  /* The lessons, or some other list of buttons, drawn anew under somebody who
+     looks at it: it stays where it is, and so does the keyboard. */
+  function steady(draw) {
+    const buttons = () => [...dom.home.querySelectorAll('.bm-panel button')], top = b => b.getBoundingClientRect().top;
+    const which = b => JSON.stringify(Object.assign({}, b.dataset, { state: '' })); // a lesson is the same one when it is done
+    const on = document.activeElement, first = dom.content.scrollTop > 0 && buttons().find(b => b.getClientRects().length && top(b) >= top(dom.content));
+    const was = first && top(first);
+    draw();
+    const again = b => (b.isConnected ? b : buttons().find(x => which(x) === which(b)));
+    if (first && again(first)) dom.content.scrollTop += top(again(first)) - was;
+    if (on && !on.isConnected && again(on)) again(on).focus({ preventScroll: true });
+  }
+  /* The store is another than the one that the screen was drawn from. */
+  function redraw() {
+    renderStats();
+    if (dom.settings.open) renderSettings();
+    if (dom.badges.open) renderProgress();
+    if (view === 'home' && tab === 'path') steady(renderPath);
+    if (view === 'home' && tab === 'train') steady(renderTrain);
+    if (view === 'lesson') follow();
+  }
+  /* The run on the screen may have been gone on with in another tab or on
+     another device. Then it goes on from there, and one that has been done
+     there is over. When it is another run that has been begun, this one stays. */
+  function follow() {
+    const [mine, now] = [kept(), store.open].map(open => G.validate({ open: Object.assign({}, open, { day: null }) }).open);
+    const which = r => r && JSON.stringify([r.kind, r.id, r.type, r.screens]);
+    if (now ? which(now) !== which(mine) || JSON.stringify(now) === JSON.stringify(mine) : !doneElsewhere()) return;
+    if (now && now.i < now.screens.length) resume(); else { closeDialogs(); goHome(); }
+  }
+  function redrawSoon(other) {
+    another = another || !!other;
+    clearTimeout(waiting);
+    waiting = setTimeout(() => {
+      if (another) turnOver(); else if (busy()) redrawSoon(); else { redraw(); rita.redraw(); }
+    }, !another && busy() ? 1000 : 0);
+  }
+  /* Somebody else practises here now. What the one before had begun is kept
+     with the rest that is theirs, and nothing of it goes on here. */
+  function turnOver() {
+    // The keyboard leaves its field before anything is kept again: what is half typed, or typed on, is not for the other one.
+    const on = document.activeElement;
+    if (on && on.matches('input')) on.blur();
+    // What has been done and the models are kept by themselves: the other of the two is theirs as well.
+    reread();
+    rita.reread();
+    clearTimeout(waiting);
+    another = false;
+    closeDialogs();
+    if (view !== 'home') goHome(); else redraw();
+    rita.redraw(true);
+  }
+  /* The page goes on with another store: what the family's other devices have
+     done is in it, or it is somebody else's, who practises here from now on. */
+  function take(next) {
+    const other = strangers(store, next);
+    store = next;
+    save();
+    if (other && view !== 'home') goHome(); else redraw();
+  }
+  /* The end of a question about something that goes: that it goes on the family's other devices, too. */
+  const also = () => (typeof KVOT_FAMILY !== 'undefined' ? KVOT_FAMILY.also('blockmodellen') : '');
 
   /* ── Lessons and practice ─────────────────────────────────────────────── */
 
@@ -424,18 +537,29 @@ const BM = (() => {
   }
   /* The run as far as it has come: a screen begun is begun again, one that
      is done is not. */
-  function keepRun() {
-    if (!run) return;
+  function kept() {
     const past = !!(play && play.answered && play.mode !== 'demo');
-    store.open = {
+    return {
       kind: run.kind, id: run.id, type: run.type, level: run.level, way: run.way, day: today(), screens: run.screens,
       i: run.kind === 'test' ? run.i : run.i + (past ? 1 : 0), items: past ? run.items : run.items.slice(0, run.itemsAt || 0), results: run.results, answers: run.answers, sketches: run.sketches,
     };
+  }
+  function keepRun() {
+    if (!run || !reread()) return;
+    const now = kept();
+    // One that is only looked at does not take the place of one that was left halfway, here or on another device.
+    run.stays = run.stays || G.begun(now) || Object.keys(now.sketches).length > 0 || !openRun();
+    if (run.stays) store.open = now;
+    run.before = outcome();
     save();
   }
-  const resume = () => { const r = store.open && reviveRun(store.open); return r ? begin(r) : false; };
+  /* What there is of the run when it is done: the tests handed in, or the
+     stars of the lesson. By that it is known when it has been done elsewhere. */
+  const outcome = () => JSON.stringify(run.kind === 'test' ? store.tests : store.lessons[run.id]);
+  const doneElsewhere = () => !store.open && outcome() !== run.before;
+  const resume = () => { const r = reread() && store.open && reviveRun(store.open); return r ? begin(r) : false; };
   /* The run left is the one asked for: it goes on. */
-  const goesOn = hash => !!store.open && runHash(store.open) === hash && resume();
+  const goesOn = hash => reread() && !!store.open && runHash(store.open) === hash && resume();
 
   function startLesson(id, fresh) {
     const L = P.lessonById[id];
@@ -1495,9 +1619,11 @@ const BM = (() => {
     play.answered = true;
     play.values[canonAsk()] = P.fmt(p.answer.v);
     run.results.push({ n: run.i, how, answer });
+    if (!reread()) return;
     const res = G.solved(store, today(), {
       type: p.type, tid: p.tid, counts: play.counts, first: play.counts && how === 'first', built: !!play.builtAlone && play.mode === 'guided',
     }, CTX);
+    save();
     run.badges = run.badges.concat(res.badges);
     renderStats();
     setProgress();
@@ -1699,7 +1825,8 @@ const BM = (() => {
     ask('Lämna in provet?', left ? `${left === 1 ? 'En uppgift har' : `${left} uppgifter har`} inget svar än. Du får veta hur det gick när du har lämnat in.` : 'Alla uppgifter har ett svar. Du får veta hur det gick när du har lämnat in.', 'Lämna in', 'Inte än', handIn);
   }
   function handIn() {
-    if (!run || run.kind !== 'test') return;
+    if (!run || run.kind !== 'test' || !reread()) return;
+    if (doneElsewhere()) { goHome(); return; }
     run.results = [];
     run.items = [];
     run.screens.forEach((sc, n) => {
@@ -1710,6 +1837,7 @@ const BM = (() => {
       run.results.push({ n, how: right ? 'first' : v === undefined ? 'none' : 'wrong', answer: v === undefined ? null : v });
       run.badges = run.badges.concat(G.solved(store, today(), { type: p.type, tid: p.tid, counts: true, first: right, wrong: !right }, CTX).badges);
     });
+    save();
     finishRun();
   }
 
@@ -1726,6 +1854,7 @@ const BM = (() => {
       kind: r.kind, id: r.id, type: r.type, level: r.level, way: r.way, title: runTitle(r), items: n, first: firstN, right,
       problems: r.results.length, missed, results: r.results, screens: r.screens, badges: r.badges.slice(),
     };
+    if (!reread()) return;
     store.open = null;
     let res = { badges: [] };
     if (r.kind === 'lesson') {
@@ -1829,7 +1958,8 @@ const BM = (() => {
 
   function renderSettings() {
     const s = store.settings;
-    dom.setName.value = s.name;
+    if (!halfTyped()) dom.setName.value = s.name;
+    dom.setName.defaultValue = s.name;
     for (const r of document.querySelectorAll('input[name="bm-pron"]')) r.checked = r.value === s.pron;
     for (const r of document.querySelectorAll('input[name="bm-pad"]')) r.checked = r.value === s.pad;
     dom.setSpeech.checked = s.speech;
@@ -1837,9 +1967,11 @@ const BM = (() => {
   }
 
   function setting(e, el) {
-    const s = store.settings;
     const name = el.getAttribute('name');
-    if (name === 'bm-name') s.name = G.cleanName(el.value);
+    // The number keys and the voice are the device's, whoever practises here.
+    if (!reread() && !['bm-pad', 'bm-speech'].includes(name)) return;
+    const s = store.settings;
+    if (name === 'bm-name') { s.name = G.cleanName(el.value); el.defaultValue = el.value; }
     else if (name === 'bm-pron') s.pron = el.value;
     else if (name === 'bm-pad') { s.pad = el.value; showKeys(); if (tab === 'own' && view === 'home') rita.board().refresh(); }
     else if (name === 'bm-speech') { s.speech = el.checked; if (!s.speech) stopSpeech(); renderSpeak(); }
@@ -1903,6 +2035,7 @@ const BM = (() => {
     if (!other) { ask('Länken gick inte att läsa', 'Den kan ha blivit avklippt på vägen. Gör en ny på den andra enheten, under Inställningar.', 'Stäng'); return; }
     const n = Object.keys(other.lessons).length, b = Object.keys(other.badges).length;
     ask('Hämta det du gjort på en annan enhet?', `I länken finns ${n} ${n === 1 ? 'klar lektion' : 'klara lektioner'}, ${other.solved} ${other.solved === 1 ? 'löst uppgift' : 'lösta uppgifter'} och ${b} ${b === 1 ? 'märke' : 'märken'}. Det läggs ihop med det som finns här, och inget försvinner.`, 'Hämta', 'Avbryt', () => {
+      if (!reread()) return;
       store = G.merge(store, other, today(), CTX);
       save();
       renderHome();
@@ -2013,9 +2146,9 @@ const BM = (() => {
     'bm:lesson': (e, el) => { closeDialogs(); startLesson(data(el, 'id')); },
     'bm:practice': (e, el) => { closeDialogs(); startPractice(data(el, 'type'), { resume: data(el, 'type') === 'test' }); },
     'bm:resume': () => resume(),
-    'bm:restart': () => { if (store.open) anew(store.open, true); },
-    'bm:level': (e, el) => { store.settings.level = Number(data(el, 'value')); setSeg('level', store.settings.level); save(); },
-    'bm:way': (e, el) => { store.settings.way = data(el, 'value') === 'draw' ? 'draw' : 'solve'; setSeg('way', store.settings.way); save(); },
+    'bm:restart': () => { const left = store.open; store.open = null; if (left && !anew(left, true)) store.open = left; },
+    'bm:level': (e, el) => { if (!reread()) return; store.settings.level = Number(data(el, 'value')); setSeg('level', store.settings.level); save(); },
+    'bm:way': (e, el) => { if (!reread()) return; store.settings.way = data(el, 'value') === 'draw' ? 'draw' : 'solve'; setSeg('way', store.settings.way); save(); },
     'bm:quit': () => goHome(),
     'bm:go': () => press(),
     'bm:alt': () => { if (altFn) altFn(); },
@@ -2041,10 +2174,9 @@ const BM = (() => {
     'bm:badges': () => { renderProgress(); openDialog(dom.badges); },
     'bm:close': () => closeDialogs(),
     'bm:setting': setting,
-    'bm:reset': () => ask('Börja om från början?', 'Alla stjärnor, märken och dagar i rad tas bort. Namnet, inställningarna och dina egna modeller finns kvar.', 'Börja om', 'Avbryt', () => {
-      const settings = store.settings;
-      store = G.blank();
-      store.settings = settings;
+    'bm:reset': () => ask('Börja om från början?', `Alla stjärnor, märken och dagar i rad tas bort. Namnet, inställningarna och dina egna modeller finns kvar.${also()}`, 'Börja om', 'Avbryt', () => {
+      if (!reread()) return;
+      store = G.validate({ settings: store.settings, mark: store.mark });
       save();
       closeDialogs();
       goHome();
@@ -2097,8 +2229,9 @@ const BM = (() => {
     };
     load();
     rita = BM_RITA.create({
-      host: dom.own, today, keys: wantsKeys, ask, link: showLink, paper: printNow,
+      host: dom.own, today, keys: wantsKeys, ask, link: showLink, paper: printNow, stored, busy, steady, strangers, reread, redrawSoon, also,
       right() {
+        if (!reread()) return [];
         store.flags.own = true;
         G.touch(store, today());
         const fresh = G.award(store, today(), CTX);
@@ -2142,6 +2275,11 @@ const BM = (() => {
       pickVoice();
       if (typeof api.addEventListener === 'function') api.addEventListener('voiceschanged', pickVoice);
     }
+    for (const [what, down] of [['pointerdown', true], ['pointerup', false], ['pointercancel', false], ['keydown'], ['input']]) {
+      document.addEventListener(what, () => { touched = Date.now(); if (down !== undefined) held = down; }, { capture: true, passive: true });
+    }
+    // What another tab has done; and what they did while the page lay in the browser's history.
+    for (const what of ['storage', 'pageshow']) window.addEventListener(what, () => { reread(); rita.reread(); });
     window.addEventListener('pagehide', stopSpeech);
     window.addEventListener('beforeprint', fillPaper);
     window.addEventListener('afterprint', () => { printing = 0; refit(); });
@@ -2176,7 +2314,7 @@ const BM = (() => {
       finish: lastFinish,
       store,
       next: (nextLesson() || {}).id || null,
-      shelf: rita.shelf(),
+      shelf: rita.door.store(),
       voice: voice ? voice.lang : null,
       speaking: !!speaking,
     }));
@@ -2193,5 +2331,6 @@ const BM = (() => {
     fillPaper,
   };
 
-  return { init, inspect, test };
+  /* store, save, take and busy are for blockmodellen-family.js, and shelf() has the same four for the models. */
+  return { init, store: () => { reread(); return store; }, save, take, busy, shelf: () => rita.door, inspect, test };
 })();

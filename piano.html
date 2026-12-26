@@ -27,7 +27,8 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261223a">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./piano/css/piano.css?v=20261222">
+  <link rel="stylesheet" href="./piano/css/piano.css?v=20261225">
+  <link rel="stylesheet" href="./family/css/family.css?v=20261225">
   <!-- The page's own mark, in the kvot mark's language (see piano-icon.svg):
        two eighth notes on one beam. The 32 px PNG comes first, for a browser
        that will not take an SVG (Safari before version 26); Chrome and Firefox
@@ -222,8 +223,12 @@
     <p>Ljudet analyseras bara här i webbläsaren. Inget spelas in och inget skickas någonstans. Mikrofonen stängs när du stänger av den, när du byter flik eller app,
       och efter fem minuter utan pianoljud.</p>
     <h3>Flera skärmar</h3>
-    <p>Det du har klarat sparas bara i den här webbläsaren. Under <i>För vuxna</i> i inställningarna finns en länk och en fil som tar med det till en annan skärm.
+    <p>Det du har klarat sparas i den här webbläsaren, och skickas ingenstans<span data-family-if hidden> om du inte väljer det</span>.
+      Under <i>För vuxna</i> i inställningarna finns en länk och en fil som tar med det till en annan skärm.
       Där förs det ihop med det som redan finns, och det bästa från båda behålls.</p>
+    <p data-family-if hidden>Spelar du på flera skärmar, eller är ni flera i familjen som spelar? Under <i>Familjen</i> i inställningarna bjuder du in de andra enheterna.
+      Då fortsätter du där du slutade, vilken skärm du än sätter dig vid, och en låt som någon har skrivit på en av dem finns på de andra också.
+      Allt låses på enheten innan det skickas, så att bara familjen kan läsa det.</p>
   </div>
 </dialog>
 
@@ -282,12 +287,16 @@
         <span class="pn-small" id="pn-midi-state"></span>
       </div>
     </fieldset>
+    <fieldset class="pn-set" data-family-if hidden>
+      <legend>Familjen</legend>
+      <div class="pn-family" data-family data-text="pn-small" data-button="pn-btn pn-btn-quiet" data-row="pn-setrow"></div>
+    </fieldset>
     <fieldset class="pn-set">
       <legend>För vuxna</legend>
       <label class="pn-check"><input type="checkbox" name="openAll" data-on-change="pn:setting"><span>Alla lektioner öppna<small>Annars öppnas en lektion när den före är klar.</small></span></label>
-      <!-- What has been done is kept in this browser only: a copy, or the way to another screen. -->
+      <!-- What has been done is kept in this browser: a copy, or the way to another screen. -->
       <div class="pn-copy-set">
-        <p>Flytta eller spara det som är klarat<small>Allt sparas bara i den här webbläsaren. En länk eller en fil tar med det till en annan skärm, där det bästa från båda behålls.</small></p>
+        <p>Flytta eller spara det som är klarat<small>Allt sparas i den här webbläsaren. En länk eller en fil tar med det till en annan skärm, där det bästa från båda behålls.</small></p>
         <div class="pn-setrow">
           <button type="button" class="pn-btn pn-btn-quiet" data-on-click="pn:copyLink">Länk till en annan skärm …</button>
           <button type="button" class="pn-btn pn-btn-quiet" data-on-click="pn:copySave">Spara som fil</button>
@@ -411,23 +420,31 @@
 <script src="./resources/js/site.js?v=20261223"></script>
 <script src="./gitarr/js/gitarr-pitch.js?v=20261222"></script>
 <script src="./piano/js/piano-songs.js?v=20261222"></script>
-<script src="./piano/js/piano-game.js?v=20261222"></script>
+<script src="./piano/js/piano-game.js?v=20261225"></script>
 <script src="./piano/js/piano-train.js?v=20261222"></script>
 <script src="./piano/js/piano-write.js?v=20261222"></script>
 <script src="./piano/js/piano-ear.js?v=20261222"></script>
 <script src="./piano/js/piano-sound.js?v=20261222"></script>
 <script src="./piano/js/piano-draw.js?v=20261222"></script>
-<script src="./piano/js/piano-songpage.js?v=20261222"></script>
-<script src="./piano/js/piano-own.js?v=20261222"></script>
+<script src="./piano/js/piano-songpage.js?v=20261225"></script>
+<script src="./piano/js/piano-own.js?v=20261225"></script>
 <script src="./piano/js/piano-practice.js?v=20261222"></script>
-<script src="./piano/js/piano-share.js?v=20261222"></script>
-<script src="./piano/js/piano.js?v=20261223"></script>
+<script src="./piano/js/piano-share.js?v=20261225"></script>
+<script src="./piano/js/piano.js?v=20261225"></script>
+<script src="./cyklar/js/cyklar-qr.js?v=20261208"></script>
+<script src="./family/js/family-merge.js?v=20261225"></script>
+<script src="./family/js/family-lock.js?v=20261225"></script>
+<script src="./family/js/family-sync.js?v=20261225"></script>
+<script src="./family/js/family-words.js?v=20261225"></script>
+<script src="./family/js/family.js?v=20261225"></script>
+<script src="./piano/js/piano-family.js?v=20261225"></script>
 <script>
   KVOT.renderHeader('Pianoskolan');
   KVOT.renderNav('piano.html');
   KVOT.renderFooter();
   KVOT.initMap('kvotmap');
   PN.init();
+  PN_FAMILY.init();
 </script>
 </body>
 </html>

@@ -7,11 +7,15 @@
 
    An exercise is a function that waits for what the writer does:
 
-     const s = Stage.begin({ title, steps, me })
+     const s = Stage.begin({ title, steps, me, note })
      s.say('Följ spåret', 'Börja vid den gröna pricken.')
      const pad = s.paper({ layout, paint, down, move, up })
      await s.until(new Promise(…))
+     s.note(me => S.mark(me, …))
      s.end()
+
+   What has been done is put down through note(), and is kept at once: me is
+   for reading.
 
    Leaving the stage in the middle makes every until() throw Stage.QUIT, so
    an exercise need not look out for it: what it had begun simply stops.
@@ -25,7 +29,7 @@
 
   class Stage {
     constructor(opt) {
-      this.opt = opt; this.me = opt.me; this.steps = opt.steps || 0; this.at = 0; this.pad = null; this.timers = new Set(); this.over = false;
+      this.opt = opt; this.me = opt.me; this.note = opt.note; this.steps = opt.steps || 0; this.at = 0; this.pad = null; this.timers = new Set(); this.over = false;
       this.style = S.styleOf(this.me); this.left = this.me.left;
       this.left$ = new Promise((ok, no) => { this.drop = no; });
       this.left$.catch(() => {});

@@ -19,7 +19,14 @@ const FC_QUIZ = (() => {
   const MOST = 40;
 
   let P = null;
-  let quiz = null; // {ids, title, of, cards, typed, results, warned}
+  /*
+    quiz = {ids, title, of, cards, typed, kept, other, begun, results, warned}
+      kept   what was written when the test was last kept
+      other  whether something else has been kept in its place since, on
+             another device or in another tab
+      begun  when it was begun, by which a test is told from others
+  */
+  let quiz = null;
   let field = 0;   // the field last written in, for the Spanish letters
 
   const input = i => document.getElementById(`fc-quiz-${i}`);
@@ -32,8 +39,8 @@ const FC_QUIZ = (() => {
 
   const count = (n, one, more) => (n === 1 ? one : `${n} ${more}`);
 
-  function begin(ids, title, cards, typed, of) {
-    quiz = { ids, title, of: of || cards.length, cards, typed: typed || cards.map(() => ''), results: null, warned: false };
+  function begin(ids, title, cards, { typed = cards.map(() => ''), of = cards.length, begun = Date.now() }) {
+    quiz = { ids, title, of, cards, typed, kept: typed.slice(), other: false, begun, results: null, warned: false };
     field = 0;
     draw();
     P.showView('quiz');
@@ -43,17 +50,23 @@ const FC_QUIZ = (() => {
   }
 
   /** A new test on these words, or on the ones that are chosen. */
-  function start(ids, words) {
+  function start(ids, words, title) {
     const all = words || P.selectedCards(ids);
     if (!all.length) return;
-    begin(ids, P.roundTitle(ids), P.shuffle(P.chooseCards(all, MOST)), null, all.length);
+    begin(ids, P.roundTitle(ids) || title, P.shuffle(P.chooseCards(all, MOST)), { of: all.length });
+  }
+
+  /* The same once more; when the list has been taken away meanwhile, with the words that are on the sheet. */
+  function again() {
+    const { ids, cards, title, of } = quiz, all = of === cards.length ? cards : P.selectedCards(ids);
+    start(ids, all.length ? all : cards, title);
   }
 
   /** One that was left: the cards it had that are still there, with what was written. False if none of them is. */
   function resume(open, find) {
     const kept = open.cards.map(([key, topic], i) => [find(key, topic), open.typed[i]]).filter(([c]) => c);
     if (!kept.length) return false;
-    begin(open.ids, open.title, kept.map(([c]) => c), kept.map(([, t]) => t));
+    begin(open.ids, open.title, kept.map(([c]) => c), { typed: kept.map(([, t]) => t), begun: open.begun });
     return true;
   }
 
@@ -106,14 +119,46 @@ const FC_QUIZ = (() => {
 
   /* ── Writing, and marking ────────────────────────────────────────────── */
 
-  /* The test as it stands, to go on with later. */
-  function keep() {
-    if (!quiz || quiz.results) return;
-    const any = quiz.typed.some(t => t.trim());
-    P.keepOpen(any ? { kind: 'test', ids: quiz.ids, title: quiz.title, cards: quiz.cards.map(c => [c.key, c.topic]), typed: quiz.typed } : null);
+  const named = () => quiz.cards.map(c => [c.key, c.topic]);
+  const unkept = i => quiz.typed[i].trim() !== quiz.kept[i];
+
+  const anyUnkept = () => quiz.cards.some((_, i) => unkept(i));
+
+  /* The test as it stands, to go on with later. One in which nothing has been written since it was last kept does not take
+     the place of what is kept: of what was left before it, or of the same test gone on with on another device. Only as it is
+     left does it take that of something else kept meanwhile, for what is written in it is nowhere else. */
+  function keep(leaving = false) {
+    if (!going()) return;
+    const typed = quiz.typed.map(t => t.trim()), empty = !typed.some(Boolean);
+    if (quiz.other ? empty || !(leaving || anyUnkept()) : !anyUnkept()) return;
+    Object.assign(quiz, { kept: typed, other: false });
+    P.keepOpen(empty ? null : { kind: 'test', ids: quiz.ids, title: quiz.title, cards: named(), typed: typed.slice(), begun: quiz.begun });
   }
 
+  /**
+   * What is left to go on with may be another now, and there may be more tests that are marked. What has been written in
+   * this one on another device, or in another tab, comes on this sheet too, but not over what has been written here and not
+   * kept yet. One that has been marked there is put away, and does not count once more.
+   */
+  function openChanged(open, tests) {
+    if (!going()) return;
+    quiz.other = !(open && open.kind === 'test' && (open.begun === quiz.begun || JSON.stringify(open.cards) === JSON.stringify(named())));
+    if (!quiz.other) {
+      /* Card by card: it has fewer there, if a word of the list has been put right in the meantime. */
+      const its = new Map(open.cards.map(([key], i) => [key, open.typed[i]]));
+      quiz.cards.forEach(({ key }, i) => {
+        const t = its.get(key);
+        if (t !== undefined && t !== quiz.kept[i] && !unkept(i)) quiz.typed[i] = quiz.kept[i] = input(i).value = t;
+      });
+    } else if (tests.includes(quiz.begun) && !anyUnkept()) {
+      quiz = null;
+      P.backHome('Förhöret är redan gjort.');
+    }
+  }
+
+  /* A press may be the one by which it is found that the test has been marked elsewhere: then there is none here any more. */
   function typed(el) {
+    if (!going()) return;
     quiz.typed[Number(el.dataset.i)] = el.value;
     if (!quiz.warned) return;
     quiz.warned = false;
@@ -133,7 +178,7 @@ const FC_QUIZ = (() => {
     }
     quiz.results = quiz.cards.map((c, i) => (quiz.typed[i].trim() ? P.judge(c, quiz.typed[i]) : { ok: false, verdict: 'empty', note: '' }));
     quiz.cards.forEach((c, i) => P.record(c.key, quiz.results[i].ok));
-    P.keepOpen(null);
+    P.testDone(quiz.begun, quiz.kept.some(Boolean) && !quiz.other);
     draw();
     P.scrollToTop();
     P.$('fc-quiz-score').focus({ preventScroll: true });
@@ -145,7 +190,7 @@ const FC_QUIZ = (() => {
   /* Enter and the arrows go from word to word; after the last one comes the button. */
   function onKey(e, el) {
     const step = { Enter: 1, ArrowDown: 1, ArrowUp: -1 }[e.key];
-    if (!step || e.isComposing || quiz.results) return;
+    if (!step || e.isComposing || !going()) return;
     e.preventDefault();
     if (e.repeat && e.key === 'Enter') return;
     const next = input(Number(el.dataset.i) + step);
@@ -169,7 +214,7 @@ const FC_QUIZ = (() => {
       'fc:quizKey': (e, el) => onKey(e, el),
       'fc:quizAccent': (e, el) => accent(el.dataset.char),
       'fc:quizMark': () => mark(),
-      'fc:quizAgain': () => start(quiz.ids, quiz.of === quiz.cards.length ? quiz.cards : null),
+      'fc:quizAgain': () => again(),
       'fc:quizPractise': () => P.startRound(quiz.ids, { cards: missedCards(), seen: quiz.cards, title: `Öva mer · ${quiz.title}` }),
     };
   }
@@ -183,12 +228,15 @@ const FC_QUIZ = (() => {
 
   /** The page is leaving the view: what is written is kept. */
   function leave() {
-    keep();
+    keep(true);
     quiz = null;
   }
 
+  /** Whether a test is being written: not one that is marked. */
+  const going = () => !!quiz && !quiz.results;
+
   return {
-    init, actions, start, resume, leave,
+    init, actions, start, resume, leave, going, openChanged,
     inspect: () => quiz && { title: quiz.title, of: quiz.of, cards: quiz.cards.map(c => ({ key: c.key, front: c.front.text, answer: c.answer, kind: c.kind })), typed: quiz.typed.slice(), results: quiz.results && quiz.results.map(r => r.ok) },
   };
 })();

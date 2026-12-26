@@ -216,7 +216,7 @@ const WK_OWN = (() => {
   };
   const fromBase64Url = text => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 
-  const tidyName = name => (typeof name === 'string' ? name.replace(/\s+/g, ' ').trim().slice(0, LIMITS.name) : '') || 'Min hög';
+  const tidyName = name => (typeof name === 'string' ? name.replace(/\s+/g, ' ').trim().slice(0, LIMITS.name).trim() : '') || 'Min hög';
 
   /** What goes after #hog= in a link: the pile's name and its lines. */
   const encode = own => toBase64Url(new TextEncoder().encode(JSON.stringify({ n: own.name, k: own.text })));

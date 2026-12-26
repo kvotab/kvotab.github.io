@@ -106,7 +106,8 @@ async def writer(p, who='Kim', letters=None, days=0, checked=True, **more):
 
 
 async def me(p):
-    return await p.js('BK.inspect().me')
+    """Whoever writes, as the browser has them: what is only in the page's memory is gone when the page is shut."""
+    return await p.js('BK_STORE.load(localStorage).writers.find(w => w.id === BK.inspect().me.id)')
 
 
 async def skip_film(p):
@@ -350,6 +351,7 @@ async def lesson(c):
     await press_box(p, 4)
     await p.when("/Den tycker sidan också|Bra val/.test(document.getElementById('bk-say-head').textContent)", 'the choice to be taken')
     c.has('it is kept', await p.say(), 'Min handstil')
+    c.ok('and that at once, with how it went', await p.js("(q => [q.level, q.good, !!q.best])(BK_STORE.load(localStorage).writers[0].letters.a)"), [1, 3, True])
     c.ok('a ring round the chosen one, and no other', await p.stage("p.cells.map(c => p.c.getImageData(Math.round((c.x + c.w / 2) * p.k), Math.round((c.y + 1.5) * p.k), 1, 1).data[3] > 200)"), [False] * 4 + [True, False])
     await p.press('Vidare')
     await p.when("!document.getElementById('bk-done').hidden")
@@ -590,6 +592,7 @@ async def word(c):
     await p.write_word('hund')
     await p.when("document.querySelectorAll('.bk-meter').length", 'the word to be read by itself')
     c.has('all went the right way', await p.say(), 'Alla gick rätt väg')
+    c.ok('the letters are kept at once', await p.js('BK_STORE.load(localStorage).writers[0].words'), 4)
     c.ok('the measures of a row', await p.js("[...document.querySelectorAll('.bk-meter > span')].map(e => e.textContent)"), lambda t: set(t) <= {'På linjen', 'Lika höga', 'Samma lutning', 'Jämna mellanrum', 'Fart'} and len(t) >= 3)
     c.ok('written as the model they are full', await p.js("[...document.querySelectorAll('.bk-meter[data-n]')].every(e => e.dataset.n === '3')"))
 
@@ -610,7 +613,8 @@ async def word(c):
     await p.stroke([(x, y), (x + 1, y)])
     await p.when("document.getElementById('bk-say-head').textContent.startsWith('Lilla h: rätt väg')", 'the h to be shown')
 
-    # The next, in invisible ink.
+    # The next, in invisible ink. One after another, and then round again.
+    c.ok('each of one\'s own words has its turn', await p.js("((me, was) => Array.from({ length: 7 }, () => { const t = BK_PLAY.own(me, was); was.push(t); return t; }))({ own: ['en ko', 'bil', '!?', 'Bil', 'hus', 'bil.'] }, [])"), ['en ko', 'bil', 'Bil', 'hus', 'en ko', 'bil', 'Bil'])
     await p.when('!BK.inspect().stage.pad.film')
     await p.press('Nästa')
     await p.when("BK.inspect().stage.pad.cells[0].text === 'katt'")
@@ -681,7 +685,7 @@ async def sentence(c):
 @part
 async def riddle(c):
     p = await c.page()
-    await writer(p, letters=known('abcdefghijklmnopqrstuvwxyzåäö', 3))
+    d = await writer(p, letters=known('abcdefghijklmnopqrstuvwxyzåäö', 3))
     await p.press('Skriv', '.bk-tabs button')
     await p.click('.bk-game', 1)
     await p.when("!!BK.inspect().stage")
@@ -696,10 +700,14 @@ async def riddle(c):
     await p.press('Ledtråd')
     c.has('a hint', await p.say(), r['hint'])
     await p.press('Hjälp med en bokstav')
+    second = r['answer'][1]
+    back = second in 'aouedgcnmhlbpqrtfkjvwxyzsåäö'
     for k, ch in enumerate(r['answer']):
-        await p.write(ch, k, 'back' if k == 1 and ch in 'aouedgcnmhlbpqrtfkjvwxyzsåäö' else 'right')
+        await p.write(ch, k, 'back' if k == 1 and back else 'right')
     await p.when("document.getElementById('bk-say-head').textContent.startsWith('Rätt!')", 'the answer')
     c.has('the answer is written out', await p.say(), f"Rätt! Svaret är {r['answer']}.")
+    w = await me(p)
+    c.ok('it was a day with the pen, and a letter that went another way does not sit as well', [w['days'], w['letters'][second]['level']], [[d], 2 if back else 3])
     await p.press('Nästa gåta')
     await p.when(f"document.getElementById('bk-say-head').textContent !== {json.dumps(r['ask'])} && !document.getElementById('bk-say-head').textContent.startsWith('Rätt!')", 'another riddle')
 
@@ -959,6 +967,15 @@ async def files(c):
     c.has('everything is there on the other tablet', await q.text('#bk-today'), 'Hej Kim!', '2 av 29', '4 dagar')
     await q.reload()
     c.has('and stays', await q.text('#bk-today'), 'Hej Kim!')
+
+    # From a device where Kim began anew, and one where thirteen write.
+    said = "(t => { const e = document.getElementById('bk-toast'), was = e.textContent; return !e.hidden && !was.includes(t) && was; })"
+    of = "BK_STORE.toFile({ v: 1, writers: %s.map(who => BK_STORE.writer(who)), now: null })"
+    await give(await q.ev(of % "['kim ']"))
+    c.ok('the same name is the same child', [await q.when(f"{said}('stay')"), await q.js('BK.inspect().all.writers.map(w => w.who)')], ['Inläst: kim.', ['Kim']])
+    await give(await q.ev(of % "Array.from({ length: 13 }, (_, i) => `B${i}`)"))
+    c.ok('it is said for whom there was no room', await q.when(f"{said}('kim')"), 'Inläst: B0, B1, B2, B3, B4, B5, B6, B7, B8, B9 och B10. B11 och B12 fick inte plats: det finns plats för 12 som skriver.')
+    c.ok('Kim is there still, with all that was done', await q.js('(w => [w.who, w.days.length, BK.inspect().all.writers.length])(BK.inspect().me)'), ['Kim', 4, 12])
     os.remove(os.path.join(folder, 'framsteg.json'))
     os.rmdir(folder)
 
@@ -973,7 +990,7 @@ async def settings(c):
     async def stored(what):
         return await p.js(f"BK_STORE.load(localStorage).writers[0].{what}")
     await p.press('Vänster', '#bk-settings button')
-    c.ok('the hand', ((await me(p))['left'], await stored('left')), (True, True))
+    c.ok('the hand', (await p.ev('BK.inspect().me.left'), await stored('left')), (True, True))
     await p.press('Lutar lite')
     c.ok('a slant is kept', await stored('slant'))
     await p.click('#bk-settings [aria-label="Krokar"] button', 1)
@@ -981,7 +998,7 @@ async def settings(c):
     c.ok('a slant and hooks', await p.js('BK_STORE.styleOf(BK.inspect().me)'), lambda s: s['slant'] > raw and s['hook'] is True)
     await p.click('#bk-settings .bk-checks input', 1)
     await p.click('#bk-settings .bk-checks input', 2)
-    c.ok('all three sets', ((await me(p))['sets'], await stored('sets')), (['small', 'big', 'figure'],) * 2)
+    c.ok('all three sets', (await p.js('BK.inspect().me.sets'), await stored('sets')), (['small', 'big', 'figure'],) * 2)
     for i in (0, 1, 2):
         await p.click('#bk-settings .bk-checks input', i)
     c.ok('one is always left', (await me(p))['sets'], ['figure'])

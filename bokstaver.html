@@ -27,7 +27,8 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261223a">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./bokstaver/css/bokstaver.css?v=20261225">
+  <link rel="stylesheet" href="./bokstaver/css/bokstaver.css?v=20261225a">
+  <link rel="stylesheet" href="./family/css/family.css?v=20261225">
   <!-- The page's own mark, in the kvot mark's language (see
        bokstaver-icon.svg). The 32 px PNG comes first, for a browser that
        will not take an SVG (Safari before version 26); the 180 px PNG is
@@ -73,10 +74,13 @@
   <!-- The first time: who writes, and with which hand. -->
   <section class="bk-hello" id="bk-hello" aria-label="Kom igång" hidden>
     <canvas class="bk-hello-film" id="bk-hello-film" role="img" aria-label="Pennan skriver början av alfabetet"></canvas>
-    <h2>Lär handen vägen</h2>
-    <p>Varje bokstav har en väg som är snabbast att skriva. När handen kan den utantill blir det snyggare, och det går fortare. Pennan visar, du följer, och sedan skriver du själv.</p>
+    <h2 id="bk-hello-title">Lär handen vägen</h2>
+    <p id="bk-hello-text">Varje bokstav har en väg som är snabbast att skriva. När handen kan den utantill blir det snyggare, och det går fortare. Pennan visar, du följer, och sedan skriver du själv.</p>
+    <!-- Those who write already, when nobody has been chosen on this device. -->
+    <p id="bk-hello-away" hidden></p>
+    <div id="bk-hello-who"></div>
     <form class="bk-form" onsubmit="return false">
-      <label for="bk-who-field">Vad heter du?</label>
+      <label for="bk-who-field" id="bk-who-label">Vad heter du?</label>
       <input type="text" id="bk-who-field" maxlength="24" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done">
       <span class="bk-form-label">Vilken hand skriver du med?</span>
       <div id="bk-hands"></div>
@@ -84,6 +88,7 @@
         <button type="button" class="bk-btn bk-btn-go" id="bk-hello-go">Kom igång</button>
         <button type="button" class="bk-btn bk-btn-quiet" id="bk-hello-back" hidden>Tillbaka</button>
         <button type="button" class="bk-btn bk-btn-quiet" id="bk-hello-file" data-on-click="bk:pick" hidden>Läs in en sparad fil</button>
+        <span data-family-if hidden><button type="button" class="bk-btn bk-btn-quiet" id="bk-hello-family" data-on-click="bk:family">Familjen …</button></span>
       </div>
     </form>
     <p class="bk-dim bk-hello-tip" id="bk-hello-tip" hidden>Lägg gärna sidan på hemskärmen först: tryck på Dela, sedan <i>Lägg till på hemskärmen</i> (ibland under <i>Visa mer</i>), och börja där. Då fyller den hela skärmen, och det som sparas ligger säkrare.</p>
@@ -148,7 +153,7 @@
   <div class="bk-dialog-body">
     <p class="bk-dim">Skriv det du vill öva på, ett ord eller en mening på varje rad. Glosor till exempel. Skiljetecken och accenter hoppar sidan över.</p>
     <textarea id="bk-own-field" rows="6" aria-label="Egna ord" autocapitalize="none" spellcheck="false"></textarea>
-    <div class="bk-dialog-foot"><button type="button" class="bk-btn bk-btn-go" id="bk-own-go">Börja skriva</button></div>
+    <div class="bk-dialog-foot"><span data-family-if hidden><button type="button" class="bk-btn bk-btn-quiet" id="bk-own-keep">Spara</button></span><button type="button" class="bk-btn bk-btn-go" id="bk-own-go">Börja skriva</button></div>
   </div>
 </dialog>
 
@@ -188,7 +193,8 @@
       <li>Luta plattan lite, eller lägg den platt och vrid den som ett papper: medurs för vänster hand, moturs för höger.</li>
     </ul>
     <h3>Det som sparas</h3>
-    <p>Bokstäver, dagar och inställningar sparas bara i den här webbläsaren. Inget skickas någonstans. Vill du flytta det till en annan enhet finns <i>Spara till fil</i> under Inställningar.</p>
+    <p>Bokstäver, dagar och inställningar sparas i den här webbläsaren, och skickas ingenstans<span data-family-if hidden> om du inte väljer det</span>. Vill du flytta det till en annan enhet finns <i>Spara till fil</i> under Inställningar.</p>
+    <p data-family-if hidden>Skriver ni på flera enheter? Under <i>Familjen</i> i Inställningar bjuder du in de andra. Då finns allas bokstäver, dagar, bläck och egna ord på varje enhet, och det som görs på den ena kommer till de andra. Du kan skriva in ord vid datorn som ditt barn sedan övar på med pennan. Allt låses på enheten innan det skickas, så att bara familjen kan läsa det.</p>
   </div>
 </dialog>
 
@@ -209,24 +215,32 @@
 <script src="./bokstaver/js/bokstaver-say.js?v=20261225"></script>
 <script src="./bokstaver/js/bokstaver-path.js?v=20261225"></script>
 <script src="./bokstaver/js/bokstaver-line.js?v=20261225"></script>
-<script src="./bokstaver/js/bokstaver-store.js?v=20261225"></script>
+<script src="./bokstaver/js/bokstaver-store.js?v=20261225a"></script>
 <script src="./bokstaver/js/bokstaver-words.js?v=20261225"></script>
 <script src="./bokstaver/js/bokstaver-draw.js?v=20261225"></script>
 <script src="./bokstaver/js/bokstaver-dom.js?v=20261225"></script>
 <script src="./bokstaver/js/bokstaver-pad.js?v=20261225"></script>
-<script src="./bokstaver/js/bokstaver-stage.js?v=20261225"></script>
+<script src="./bokstaver/js/bokstaver-stage.js?v=20261225a"></script>
 <script src="./bokstaver/js/bokstaver-boxes.js?v=20261225"></script>
-<script src="./bokstaver/js/bokstaver-lesson.js?v=20261225"></script>
-<script src="./bokstaver/js/bokstaver-play.js?v=20261225"></script>
+<script src="./bokstaver/js/bokstaver-lesson.js?v=20261225a"></script>
+<script src="./bokstaver/js/bokstaver-play.js?v=20261225a"></script>
 <script src="./bokstaver/js/bokstaver-paper.js?v=20261225"></script>
-<script src="./bokstaver/js/bokstaver-mine.js?v=20261225"></script>
-<script src="./bokstaver/js/bokstaver.js?v=20261225"></script>
+<script src="./bokstaver/js/bokstaver-mine.js?v=20261225a"></script>
+<script src="./bokstaver/js/bokstaver.js?v=20261225a"></script>
+<script src="./cyklar/js/cyklar-qr.js?v=20261208"></script>
+<script src="./family/js/family-merge.js?v=20261225"></script>
+<script src="./family/js/family-lock.js?v=20261225"></script>
+<script src="./family/js/family-sync.js?v=20261225"></script>
+<script src="./family/js/family-words.js?v=20261225"></script>
+<script src="./family/js/family.js?v=20261225"></script>
+<script src="./bokstaver/js/bokstaver-family.js?v=20261225"></script>
 <script>
   KVOT.renderHeader('Bokstäver');
   KVOT.renderNav('bokstaver.html');
   KVOT.renderFooter();
   KVOT.initMap('kvotmap');
   BK.init();
+  if (typeof BK_FAMILY !== 'undefined') BK_FAMILY.init();
 </script>
 </body>
 </html>

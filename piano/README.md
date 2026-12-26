@@ -11,16 +11,19 @@ to listen to, play in parts, in time or a step faster each time, and print; a
 few minutes' repetition for each day, made of what goes least well; two games,
 one of reading notes and one of playing by ear; and an editor for songs of
 one's own, typed, pressed on the keys or played in to the beat. What has been
-done stays in the browser, and can be moved to another by a link or a file.
-The page is in Swedish.
+done stays in the browser, and can be moved to another by a link or a file; a
+family can have it, and the songs they write, on all their devices
+([`family/`](../family/README.md)). The page is in Swedish.
 
 **Page:** [`piano.html`](../piano.html) · **On the web:** <https://kvotab.se/piano.html>
 
 ## Running it
 
 `piano.html` stays at the top of the repository, so that its address on the
-site does not change. It loads its own files from this folder and the site's
-shared ones from `resources/` and `vendors/`. To run it from a copy of the
+site does not change. It loads its own files from this folder, the guitar
+tuner's pitch detector from `gitarr/`, the site's shared files from `resources/`
+and `vendors/`, and for the family's devices those in `family/` and the drawing
+game's QR code (`cyklar/js/cyklar-qr.js`). To run it from a copy of the
 repository, serve the repository's top folder:
 
 ```sh
@@ -36,14 +39,14 @@ To fetch this tool without the rest of the repository:
 ```sh
 git clone --depth 1 --filter=blob:none --sparse https://github.com/kvotab/kvotab.github.io.git
 cd kvotab.github.io
-git sparse-checkout set piano gitarr resources vendors
+git sparse-checkout set piano gitarr family cyklar resources vendors
 ```
 
 That fetches this folder, `gitarr/` (the ear uses the guitar tuner's pitch
-detector, and the tests its synthesizer), and the site's shared `resources/` and
-`vendors/`, with the pages at the top of the repository but not the history
-(drop `--depth 1` to have it). Serve it as above. The other pages come along,
-but each needs its own folder.
+detector, and the tests its synthesizer), the family link, the drawing game with
+its QR code and the site's shared `resources/` and `vendors/`, with the pages at
+the top of the repository but not the history (drop `--depth 1` to have it).
+Serve it as above. The other pages come along, but each needs its own folder.
 
 ## What is in this folder
 
@@ -60,12 +63,14 @@ but each needs its own folder.
 | `js/piano-practice.js` | the practice tab: the repetition, the two games, your notes |
 | `js/piano-own.js` | the editor for songs of one's own |
 | `js/piano-share.js` | links and files: a song to somebody, everything to another screen |
+| `js/piano-family.js` | what a family's devices share of all this, and how two devices' progress is put together |
 | `js/piano.js` | the page: the path, the lessons, the microphone, the settings |
 | `css/piano.css` | the page's layout, and the paper's |
 | `tests/` | the tests |
 
-The files from `piano-songs.js` to `piano-ear.js` have no page in them and run in
-Node as they are; so does what `piano-draw.js` works out before it draws.
+The files from `piano-songs.js` to `piano-ear.js`, and `piano-family.js`, have no
+page in them and run in Node as they are; so does what `piano-draw.js` works out
+before it draws.
 
 The ear uses the guitar tuner's pitch detector, `../gitarr/js/gitarr-pitch.js`.
 
@@ -78,11 +83,15 @@ node piano/tests/test-train.js     # what to practise
 node piano/tests/test-write.js     # songs of one's own
 node piano/tests/test-draw.js      # how notes are set
 node piano/tests/test-ear.js       # what the microphone hears
+node piano/tests/test-family.js    # what a family's devices share
 
 # These need a server and a headless Chrome:
 python3 piano/tests/test-ui.py            # the path, the lessons, the microphone, the screens
 python3 piano/tests/test-ui-songs.py      # the songs
 python3 piano/tests/test-ui-practice.py   # the practice, and the ways back
+
+# This one a headless Chrome, and starts what it needs
+python3 piano/tests/test-family-ui.py     # a family's devices
 
 # This one a server and macOS: the same in the engine of an iPhone and an iPad
 python3 piano/tests/test-webkit.py

@@ -62,6 +62,8 @@ EARS = r"""(() => {
   addEventListener('error', (e) => { if (e.message) told.push(['exception', [`${e.message} ${e.filename || ''}:${e.lineno || ''}`]]); }, true);
   addEventListener('unhandledrejection', (e) => told.push(['exception', [`Unhandled: ${text(e.reason)}`]]));
 
+  // (the browser's own clock: a test may put another in its place, and stop it)
+  window.__webkitClock = { now: performance.now.bind(performance), later: window.setTimeout.bind(window) };
   const came = window.__webkitCame = {};
   for (const kind of ['pointermove', 'pointerdown', 'pointerup', 'keydown', 'keyup', 'wheel']) {
     came[kind] = 0;
@@ -90,10 +92,10 @@ return JSON.stringify({ told: told(), type, value: type === 'undefined' || type 
 
 # Until an event has come to the page, or it is clear that the page is not to have it (a scroll bar took it).
 CAME = r"""
-const n = window.__webkitCame;
+const n = window.__webkitCame, clock = window.__webkitClock;
 if (!n) return '';
-const t0 = performance.now();
-while (n[KIND] <= WAS && performance.now() - t0 < LONGEST) await new Promise((r) => setTimeout(r, 2));
+const t0 = clock.now();
+while (n[KIND] <= WAS && clock.now() - t0 < LONGEST) await new Promise((r) => clock.later(r, 2));
 return '';
 """
 
@@ -373,7 +375,7 @@ class Page:
             await self.event('keyup', 500, 'KEY', code, mods, text, 'up')
             return
         if p.get('commands'):
-            await self.quietly('window.__webkitTook = null; addEventListener("keydown", (e) => { setTimeout(() => { window.__webkitTook = e.defaultPrevented; }, 0); }, { once: true, capture: true }); return ""')
+            await self.quietly('window.__webkitTook = null; addEventListener("keydown", (e) => { window.__webkitClock.later(() => { window.__webkitTook = e.defaultPrevented; }, 0); }, { once: true, capture: true }); return ""')
         await self.event('keydown', 500, 'KEY', code, mods, text, 'again' if p.get('autoRepeat') else 'down')
         for what in p.get('commands') or []:   # (what the Edit menu does with the key when the page has not taken it)
             for _ in range(100):

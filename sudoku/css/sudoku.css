@@ -1301,6 +1301,7 @@ button.su-cal-day { width: 100%; padding: 0; border: 0; background: none; font: 
 .su-set .su-seg { margin-top: 2px; }
 @media (max-width: 374px) { .su-set .su-seg-btn { padding: 0 7px; } }
 .su-set-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.su-set [data-family] p { margin: 0 0 6px; }
 .su-offline-line:empty { display: none; }
 .su-help-body h3 { margin: 18px 0 6px; font-size: 16px; }
 .su-help-body p, .su-help-body li { font-size: 14.5px; line-height: 1.55; color: var(--text-secondary); }

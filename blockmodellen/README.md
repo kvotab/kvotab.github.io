@@ -9,18 +9,20 @@ sheets of problems to print, and a board for the problems in a school book,
 which says whether a model you have drawn is enough to work out the answer.
 The page is in Swedish, written for pupils of about twelve.
 
-What has been done is kept in the browser and sent nowhere. A link carries it
-to another device, and another kind of link carries a model you have drawn:
-both have all of it in the address, after the `#`.
+What has been done is kept in the browser. A link carries it to another device,
+and another kind of link carries a model you have drawn: both have all of it in
+the address, after the `#`. A family can have it, and the models, on all their
+devices ([`family/`](../family/README.md)); nothing else is sent anywhere.
 
 **Page:** [`blockmodellen.html`](../blockmodellen.html) · **On the web:** <https://kvotab.se/blockmodellen.html>
 
 ## Running it
 
 `blockmodellen.html` stays at the top of the repository, so that its address on
-the site does not change. It loads its own files from this folder and the
-site's shared ones from `resources/` and `vendors/`. To run it from a copy of
-the repository, serve the repository's top folder:
+the site does not change. It loads its own files from this folder, the site's
+shared ones from `resources/` and `vendors/`, and for the family's devices
+those in `family/` and the drawing game's QR code (`cyklar/js/cyklar-qr.js`). To
+run it from a copy of the repository, serve the repository's top folder:
 
 ```sh
 python3 resources/tests/serve.py 8000
@@ -35,13 +37,13 @@ To fetch this tool without the rest of the repository:
 ```sh
 git clone --depth 1 --filter=blob:none --sparse https://github.com/kvotab/kvotab.github.io.git
 cd kvotab.github.io
-git sparse-checkout set blockmodellen resources vendors
+git sparse-checkout set blockmodellen family cyklar resources vendors
 ```
 
-That fetches this folder and the site's shared `resources/` and `vendors/`, with
-the pages at the top of the repository but not the history (drop `--depth 1` to
-have it). Serve it as above. The other pages come along, but each needs its own
-folder.
+That fetches this folder, the family link, the drawing game with its QR code and
+the site's shared `resources/` and `vendors/`, with the pages at the top of the
+repository but not the history (drop `--depth 1` to have it). Serve it as above.
+The other pages come along, but each needs its own folder.
 
 ## What is in this folder
 
@@ -57,6 +59,7 @@ folder.
 | `js/blockmodellen-board.js` | the board a model is drawn on, and what the page says of a drawing |
 | `js/blockmodellen-rita.js` | the tab *Rita*, for models of one's own |
 | `js/blockmodellen-paper.js` | what is printed, and a model as a picture |
+| `js/blockmodellen-family.js` | what a family's devices share of all this, and how what two devices have is put together |
 | `js/blockmodellen.js` | the page: the lessons, the steps, practice, the test, the addresses |
 | `css/blockmodellen.css` | the layout, on a screen and on paper |
 | `tests/` | the tests |
@@ -84,7 +87,9 @@ the last.
 node blockmodellen/tests/test-problems.js    # every template from 400 seeds, checked against itself
 node blockmodellen/tests/test-game.js        # stars, days in a row, badges, what is kept
 node blockmodellen/tests/test-own.js         # the pupil's own models, and what is said of them
+node blockmodellen/tests/test-family.js      # what a family's devices share, and how it is put together
 python3 blockmodellen/tests/test-ui.py       # the page; needs a server and a headless Chrome
+python3 blockmodellen/tests/test-family-ui.py # a family's devices: starts what it needs
 ```
 
 [tests/README.md](tests/README.md) says what each test checks and against what,

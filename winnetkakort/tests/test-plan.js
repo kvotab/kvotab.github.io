@@ -74,6 +74,7 @@ check('five times the same afternoon is one step', run(Array(5).fill([true, '202
 }
 check('a record from before the steps were kept is on the first', [P.stepOf({ n: 3, w: 0, s: 3, t: 1, d: '2026-01-01' }), P.dueOn({ n: 3, w: 0, s: 3, t: 1, d: '2026-01-01' })], [1, '2026-01-03']);
 check('and one without a day is due at once', P.isDue({ n: 3, w: 0, s: 3, t: 1, d: '' }, '2026-01-01'), true);
+check('and so is one from a day still to come, when the clock was ahead', P.isDue({ n: 3, w: 0, s: 3, t: 1, d: '2027-03-01', b: 3 }, '2026-01-01'), true);
 check('a step that cannot be is put within the steps', [P.stepOf({ n: 9, w: 0, s: 9, d: '2026-01-01', b: 99 }), P.stepOf({ n: 9, w: 0, s: 9, d: '2026-01-01', b: -4 })], [4, 1]);
 
 /* ── Choosing ─────────────────────────────────────────────────────────── */

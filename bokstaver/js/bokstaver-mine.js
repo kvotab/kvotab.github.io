@@ -218,7 +218,7 @@
     if (me.runs && me.runs.length) parts.push(section('Blixten', `Bästa: ${Math.max(...me.runs.map(r => r[1]))} bokstäver på en minut.`, chart(me.runs)));
 
     // Inks.
-    parts.push(section('Bläck', 'Nya bläck får du av dagar med pennan och av bokstäver som sitter.', inks(me, () => { app.save(); app.refresh(); })));
+    parts.push(section('Bläck', 'Nya bläck får du av dagar med pennan och av bokstäver som sitter.', inks(me, id => { app.note(w => { w.ink = id; }); app.refresh(); })));
 
     host.replaceChildren(...parts);
     requestAnimationFrame(paint);
@@ -230,7 +230,7 @@
     return h('div', { class: 'bk-inks', role: 'radiogroup', 'aria-label': 'Bläck' }, S.inks(me).map(i => {
       const c = D.palette().dark ? i.dark : i.day, look2 = c.length > 1 ? `linear-gradient(100deg, ${c.join(', ')})` : c[0];
       const b = h('button', { type: 'button', role: 'radio', 'aria-checked': String(me.ink === i.id), class: 'bk-ink', disabled: !i.open }, h('span', { class: 'bk-ink-drop', style: `background:${look2}` }), h('span', { class: 'bk-ink-text' }, h('b', { text: i.name }), i.open ? null : h('small', { text: i.need })));
-      b.addEventListener('click', () => { me.ink = i.id; chose(); });
+      b.addEventListener('click', () => chose(i.id));
       return b;
     }));
   }

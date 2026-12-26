@@ -1112,7 +1112,7 @@ const FC_WORDS = (() => {
 
   /* ── The pupil's own lists ───────────────────────────────────────────── */
 
-  const LIMITS = Object.freeze({ words: 200, field: 80, name: 40, lists: 50 });
+  const LIMITS = Object.freeze({ words: 200, field: 80, name: 40, lists: 200 });
 
   /**
    * The two words of a line, or null: split at its first tab or =, or where
@@ -1322,13 +1322,13 @@ const FC_WORDS = (() => {
       const bin = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4));
       const json = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bin, c => c.charCodeAt(0)));
       const data = JSON.parse(json);
-      if (!data || typeof data !== 'object' || !LANGS[data.l] || typeof data.n !== 'string' || !Array.isArray(data.w)) return null;
+      if (!data || typeof data !== 'object' || !Object.keys(LANGS).includes(data.l) || typeof data.n !== 'string' || !Array.isArray(data.w)) return null;
       const words = data.w
         .filter(p => Array.isArray(p) && p.length === 2 && p.every(s => typeof s === 'string' && s.trim()))
         .slice(0, LIMITS.words)
-        .map(([sv, x]) => [sv.trim().slice(0, LIMITS.field), x.trim().slice(0, LIMITS.field)]);
+        .map(pair => pair.map(s => cut(s.trim(), LIMITS.field)));
       if (!words.length) return null;
-      return { name: data.n.trim().slice(0, LIMITS.name) || 'Delad lista', lang: data.l, words };
+      return { name: cut(data.n.trim(), LIMITS.name) || 'Delad lista', lang: data.l, words };
     } catch (e) {
       return null;
     }
@@ -1342,12 +1342,14 @@ const FC_WORDS = (() => {
      word that is still known when its week is over waits three weeks the next
      time, and then two months (st.s, the steps it has taken in box 3). Asked
      before it is due it is asked for practice: that is no proof that it lasts,
-     so the wait begins again and grows no longer. */
+     so the wait begins again and grows no longer. An answer from a day that has
+     not come was given while some clock was wrong: nobody knows when that word
+     is due, so it is due now, and that it is known proves nothing. */
   const WAIT = { 1: [0], 2: [2], 3: [7, 21, 60] };
 
   function nextStat(stat, right, today) {
     const st = stat ? { ...stat } : { n: 0, w: 0, box: 0, d: '' };
-    const lasted = st.box === 3 && isDue(stat, today);
+    const lasted = st.box === 3 && isDue(stat, today) && !(st.d > today);
     st.n += 1;
     if (right) {
       if (lasted) st.s = Math.min(WAIT[3].length - 1, (st.s || 0) + 1);
@@ -1366,7 +1368,7 @@ const FC_WORDS = (() => {
   /** Days until a word is due: 0 when it is, null when it was never practised. */
   function dueIn(stat, today) {
     if (!stat || !stat.box) return null;
-    if (stat.box === 1 || !stat.d) return 0;
+    if (stat.box === 1 || !stat.d || stat.d > today) return 0;
     const wait = WAIT[stat.box];
     return Math.max(0, wait[Math.min(wait.length - 1, stat.box === 3 ? stat.s || 0 : 0)] - (dayNumber(today) - dayNumber(stat.d)));
   }
@@ -1380,7 +1382,7 @@ const FC_WORDS = (() => {
     LANGS, GROUPS, IRREGULAR, CONJ, PERSONS, LIMITS,
     numberWord, alternatives, shown, normalize, stripAccents, levenshtein,
     check, checkForms, checkGenus, checkKonj, judge, compare, wordKey, wordbook, topicsFor, cardsFor, hint, letters, ended, build, options,
-    WEEK, weekName, pairOf, parseList, pastedList, dropNumbers, swapList, commaExample, commasToSlashes, listText,
+    WEEK, weekName, cut, pairOf, parseList, pastedList, dropNumbers, swapList, commaExample, commasToSlashes, listText,
     encodeShare, decodeShare, nextStat, dueIn, isDue, dayNumber, statusOf,
   };
 })();

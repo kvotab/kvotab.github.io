@@ -1,8 +1,9 @@
 # Tests for flashcards.html
 
-Four files of rules run in Node, without a page: the words and how an answer
-is judged, spelling and voices, what is kept in the browser, and a list read
-off a picture. Two tests use the page in headless Chrome, and one uses it in
+Five files of rules run in Node, without a page: the words and how an answer
+is judged, spelling and voices, what is kept in the browser, a list read off a
+picture, and what a family's devices share. Three tests use the page in
+headless Chrome, one of them on several devices at once, and one uses it in
 Safari's engine. The page is built on `winnetkakort.css`, so a change there
 should be run against `../../winnetkakort/tests/test-ui.py` as well. Its looks
 (*Utseenden*) are Winnetkakort's, and `../../winnetkakort/tests/test-looks.py`
@@ -12,7 +13,7 @@ tests them on both pages.
 
     node flashcards/tests/test-words.js
 
-No page and no browser; exits 0 when all 193 checks pass. It checks that:
+No page and no browser; exits 0 when all 194 checks pass. It checks that:
 
 - **The themes hold what they should.** There are five groups in each
   language, and the grammar belongs to its language: irregular verbs and
@@ -69,7 +70,8 @@ No page and no browser; exits 0 when all 193 checks pass. It checks that:
 - **Leitner's boxes.** A word right the first time is known (box 3), a
   wrong one goes back to box 1. Box 2 is due again after two days, box 3
   after a week, and then after three weeks and two months. Asked before it is
-  due, a word proves nothing and rests as long as before.
+  due, a word proves nothing and rests as long as before. One that was answered
+  on a day that has not come, by a clock that was wrong, is due at once.
 
 ## test-spell.js
 
@@ -96,16 +98,58 @@ Spelling and voices, without a page; exits 0 when all 57 checks pass:
 
     node flashcards/tests/test-store.js
 
-What is kept, without a page; exits 0 when all 45 checks pass:
+What is kept, without a page; exits 0 when all 65 checks pass:
 
 - **On its way in** everything is checked: settings, people, words, days,
   lists, a list being written, and a round or a test to go on with, which is
-  dropped when it does not add up. The maps have no prototype.
+  dropped when it does not add up. Of the tests that are marked it is known when
+  the last ten were begun. The maps have no prototype.
 - **The days**: the last seven, and how many in a row, across New Year and the
   change to summer time.
 - **The copy in a file** comes back as it was. Put together with what is there,
   people go by their names, each word by whoever asked it last, and a list that
   is there already is not doubled. Twice is as once.
+- **What the family link needs**: the mark by which a shared store is known is
+  kept, but is in no file and is taken from none; who or what is added to a
+  shared store gets a number that nobody has had; and a name that is cut to
+  its length is the same name when it is looked at again.
+
+## test-family.js
+
+    node flashcards/tests/test-family.js
+    node flashcards/tests/test-family.js 200 7     200 rounds at random, from the seed 7
+
+What a family's devices share, with the family link's own way of bringing them
+in step (`family/js/family-sync.js`) and no page; exits 0 when all 142 checks
+pass:
+
+- **What goes and what stays.** The lists go, and everybody's words, days and
+  settings, with a round or a test that was left. The language on the screen,
+  the sounds, the voices, who is practising and a list that is being written
+  stay. Nor does somebody go whom the page has made up itself and nobody has
+  practised as.
+- **Two devices that meet**: the same name is the same person, and the same
+  words in the same language the same list, whatever it is called. What was
+  known on either is known on both, and nothing is counted twice.
+- **A word asked on both** counts all the answers and stands where the last one
+  put it, down as well as up. The days are added up. An answer from a day that
+  has not come, given while a clock was wrong, is not the last one for ever.
+- **A list that two have changed** has what both have done to it. The one made
+  last is the first on the page, on every device, also when some clock has been
+  ahead, and of more than two hundred the latest are kept, the same on all.
+- **What was left before its end** goes along, by the lists as they are called
+  there; of two the later, and a test with words written before a round. The same
+  test gone on with on both has what is written on either, also when a word of its
+  list has been put right in between, and the same round has come as far as where
+  it has come furthest. A test that is marked on one is known for done on the
+  other.
+- **What is taken away is taken away everywhere**, but only what somebody has
+  taken away: not what a file, an old copy of the page or a new device lacks.
+- **An earlier day** brings back what has gone, and nothing that is there goes
+  for it; nor does a word come back beside the one it has been put right to, or a
+  round that is over.
+- Three devices that do things at random, lose answers and are given rubbish
+  end with the same (`family/tests/adapter.js`).
 
 ## test-ui.py
 
@@ -129,7 +173,7 @@ run at once: six, or `FC_AT_ONCE`. The test waits for what is to happen and
 never for a length of time; on a machine at work `FC_PATIENCE=90` lets a thing
 take 90 s instead of 30. Speech is a stand-in with the voices a part wants, so
 nothing is heard. With `FC_SHOTS=<folder>` pictures and the printed PDFs are
-saved there. It exits 0 when all 5,054 checks pass. Every part also checks that
+saved there. It exits 0 when all 5,057 checks pass. Every part also checks that
 there were no script errors, nothing on the console and no box of the
 browser's own.
 
@@ -147,8 +191,8 @@ browser's own.
 | `held` | a key held down answers once, and does not answer "Tryck igen" |
 | `twice` | a double click or a double tap is one press: it does not press what has come up under the finger; what was there already can be pressed as fast as one likes, a loudspeaker again or the letter beside the one just put down |
 | `left` | a round left by Back, by a reload or in the other language, and gone on with |
-| `two-tabs` | the page open twice, as after a link with a list: neither tab puts back what the other has changed |
-| `quiz`, `quiz-left` | a test: Enter and the arrows, a word without an answer, marking, practising what was missed; left and gone on with |
+| `two-tabs` | the page open twice, as after a link with a list: neither tab puts back what the other has changed, not even one that was asleep and has not been told of it, and a name written for somebody who has been taken away is not given to somebody else |
+| `quiz`, `quiz-left` | a test: Enter and the arrows, a word without an answer, marking, practising what was missed; left and gone on with, also after another one that was only looked at |
 | `study`, `read-aloud`, `study-bar` | looking at the words first: covering a side, all of it read out, choosing some, a list made of them, and the bar that stays |
 | `voices`, `no-voice` | which voice reads, choosing another; a browser that has none |
 | `lists`, `draft`, `paste` | writing, changing and removing a list; what is written kept while it is written, and thrown away by *Avbryt* alone; the example in an empty box in the language of the list; an assignment pasted in |
@@ -182,6 +226,42 @@ it.
 The page exposes `FC.inspect()` for this test: the view, the round, the test or
 the words looked at, a card's status and box, and a copy of the store. It is
 read-only.
+
+## test-family-ui.py
+
+    python3 flashcards/tests/test-family-ui.py                all of it, about two minutes
+    python3 flashcards/tests/test-family-ui.py editor tabs    these two parts
+
+Several devices at once: browser contexts with a storage of their own, in a
+Chrome without sound that the test starts itself, with a server for the pages
+and one for the family (`family/tests/devices.py`), on free ports. It exits 0
+when all 292 checks pass. At the end of each part nobody does anything more, and
+then nothing more is sent.
+
+| Part | What it does |
+|---|---|
+| `without` | no server, nobody who has asked for a family, or a file of the family link's that does not come: nothing of it is in the way, nobody else is asked anything, and what is said of where things are kept is true |
+| `together` | a parent writes a list on a computer, a child practises it on a tablet, and the parent sees how it went |
+| `languages` | thirty lists at once, on a phone, told where nothing is pressed; lists in the language that is not on the screen |
+| `in_a_round`, `in_a_test` | nothing is changed in the middle of one; one that is left goes on on the other device |
+| `one_test`, `one_round` | one test, or one round, gone on with on two devices while it lies on the screen of the other: what is written on either is on both, but not over a word that is being written, and what is done on one is not to be done again |
+| `put_right` | a word of a list is put right while a test of it lies on the other device |
+| `left_lying` | a round that nobody has touched for two minutes holds nothing up, and can be gone on with |
+| `gone` | whoever practises is taken away on another device |
+| `list_gone` | a list is taken away while its words are looked at, practised or written in a test |
+| `hands` | something held down, read aloud or waiting for an answer: what is new comes when it is over |
+| `editor` | what is being written stands, and the family is not asked for it; what two have done to one list is put together |
+| `starting_over` | somebody's progress erased, on all devices |
+| `file` | a file read in, and one put in the place of everything |
+| `tabs` | two tabs of one device beside another device, one of them asleep or out of sight; a test that lies in both and is marked in one |
+| `by_itself` | nobody presses anything: what is new comes when the page is looked at again; what is looked at, chosen, open or being written stays as it was |
+| `earlier` | *Hämta tillbaka*: a list that was taken away yesterday, and one that was written on one device and taken away on the other today |
+| `readable` | the section in the settings and the family's dialog: every text measured, in all twenty looks and in the dark, and windows down to 320 px |
+
+`FAM_SHOTS=<folder>` saves pictures. How the family's dialog itself behaves is
+tried in `family/tests/test-ui.py`, and
+[family/tests/README.md](../../family/tests/README.md) says how to run such a
+test in Safari's engine.
 
 ## test-webkit.py
 

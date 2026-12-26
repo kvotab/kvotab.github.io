@@ -13,7 +13,9 @@
                     a problem solved, a lesson or a test done: the counts,
                     the days in a row, the badges;
      carry, merge   what has been done, made short enough for a link, and
-                    put together with what another device has.
+                    put together with what another device has. The devices of
+                    a family do it by blockmodellen-family.js, with some of
+                    what is here.
 
    Nothing here is hard on the pupil: a lesson cannot be failed, a step can
    be tried again until it is right, and the days in a row only ever say
@@ -40,6 +42,7 @@ const BM_GAME = (() => {
   }
 
   const DAY = /^\d{4}-\d{2}-\d{2}$/;
+  const DAYS = 400, TESTS = 20;                // so many are kept, the last ones
   const KINDS = ['delhel', 'jmf', 'lika', 'ggr', 'sumdiff', 'brak', 'rest', 'fore', 'forh'];
 
   const SETTINGS = Object.freeze({
@@ -140,13 +143,19 @@ const BM_GAME = (() => {
     };
   }
 
-  /* Whatever was stored, made into a store the page can trust. */
+  /* Has anything been done in a run that was left? */
+  const begun = open => open.i > 0 || open.results.length > 0 || Object.keys(open.answers).length > 0;
+
+  /* Whatever was stored, made into a store the page can trust. mark is the
+     family link's, once the store has been shared: by it the store is known
+     again. It is never in a link. */
   function validate(raw) {
     const s = blank();
     if (!isObject(raw)) return s;
+    if (typeof raw.mark === 'string' && raw.mark && raw.mark.length <= 80) s.mark = raw.mark;
     s.solved = count(raw.solved, 1e7);
     if (isObject(raw.days)) {
-      for (const k of Object.keys(raw.days).filter(d => DAY.test(d)).sort().slice(-400)) s.days[k] = count(raw.days[k], 1e5);
+      for (const k of Object.keys(raw.days).filter(d => DAY.test(d)).sort().slice(-DAYS)) s.days[k] = count(raw.days[k], 1e5);
     }
     if (isObject(raw.streak)) {
       s.streak.last = typeof raw.streak.last === 'string' && DAY.test(raw.streak.last) ? raw.streak.last : null;
@@ -186,7 +195,7 @@ const BM_GAME = (() => {
     }
     if (Array.isArray(raw.tests)) {
       s.tests = raw.tests.filter(t => isObject(t) && typeof t.day === 'string' && DAY.test(t.day) && count(t.of, 100) > 0)
-        .map(t => ({ day: t.day, right: Math.min(count(t.right, 100), count(t.of, 100)), of: count(t.of, 100) })).slice(-20);
+        .map(t => ({ day: t.day, right: Math.min(count(t.right, 100), count(t.of, 100)), of: count(t.of, 100) })).slice(-TESTS);
     }
     s.open = cleanOpen(raw.open);
     if (isObject(raw.settings)) {
@@ -201,26 +210,29 @@ const BM_GAME = (() => {
     return s;
   }
 
+  /* The row that ends today, or before. A day after today is from a clock that
+     was ahead, and does not count. Where the days show a longer row than was
+     counted, the clock was wrong when it was counted. */
+  function rowOf(store, today) {
+    const shown = rows(store.days, today);
+    return store.streak.last > today || shown.count > store.streak.count ? shown : store.streak;
+  }
   /* The days in a row as of today: a count that ended before yesterday is over. */
   function streakNow(store, today) {
-    const last = store.streak.last;
+    const { last, count: n } = rowOf(store, today);
     if (!last) return 0;
-    return last === today || last === addDays(today, -1) ? store.streak.count : 0;
+    return last === today || last === addDays(today, -1) ? n : 0;
   }
 
   /* Something was done today: the day is noted, and the days in a row go on
      (or start again). */
   function touch(store, today) {
-    const before = streakNow(store, today);
+    const before = streakNow(store, today), after = rowOf(store, today).last === today ? before : before + 1;
     if (!store.days[today]) store.days[today] = 0;
     const days = Object.keys(store.days).sort();
-    for (const d of days.slice(0, Math.max(0, days.length - 400))) delete store.days[d];
-    if (store.streak.last !== today) {
-      store.streak.count = before + 1;
-      store.streak.last = today;
-      store.streak.best = Math.max(store.streak.best, store.streak.count);
-    }
-    return { before, after: store.streak.count, grew: store.streak.count > before };
+    for (const d of days.slice(0, Math.max(0, days.length - DAYS))) delete store.days[d];
+    store.streak = { count: after, last: today, best: Math.max(store.streak.best, after) };
+    return { before, after, grew: after > before };
   }
 
   function totalStars(store) {
@@ -326,7 +338,7 @@ const BM_GAME = (() => {
   /* A test handed in, its problems counted one by one with solved(). */
   function finishTest(store, right, of, today, ctx) {
     store.tests.push({ day: today, right, of });
-    store.tests = store.tests.slice(-20);
+    store.tests = store.tests.slice(-TESTS);
     if (of > 0 && right === of) store.flags.allright = true;
     const streak = touch(store, today);
     return { streak, badges: award(store, today, ctx) };
@@ -376,9 +388,10 @@ const BM_GAME = (() => {
     });
   }
 
-  /* The days in a row that end at `last`, and the longest there have been. */
-  function rows(days) {
-    const keys = Object.keys(days).sort();
+  /* The days in a row that end at `last`, and the longest there have been;
+     end: the days after that one do not count. */
+  function rows(days, end) {
+    const keys = Object.keys(days).filter(k => !(end && k > end)).sort();
     let now = 0, best = 0, prev = null;
     for (const k of keys) {
       now = prev && addDays(prev, 1) === k ? now + 1 : 1;
@@ -386,6 +399,26 @@ const BM_GAME = (() => {
       prev = k;
     }
     return { count: now, last: prev, best };
+  }
+  /* The days in a row of two devices: what the days of both show. A row that
+     is longer than the days that are kept goes on through those after it. */
+  function joinStreak(a, b, days) {
+    const all = Object.assign({}, days);
+    for (const s of [a, b]) if (s.last) all[s.last] = true;
+    const shown = rows(all);
+    const after = s => Object.keys(all).filter(k => k > s.last).length;
+    const on = s => (s.last && after(s) < shown.count ? s.count + after(s) : 0);
+    const n = Math.max(shown.count, on(a), on(b));
+    return { count: n, last: shown.last, best: Math.max(n, a.best, b.best, shown.best) };
+  }
+  /* The tests of two devices. Two of the same day with the same result are
+     two, so they are counted: many(mine, theirs, test) says how many there are
+     of one, of which the one device has so many and the other so many. */
+  function joinTests(mine, theirs, many) {
+    const has = (list, t) => list.filter(x => x.day === t.day && x.right === t.right && x.of === t.of).length;
+    const out = [];
+    for (const t of mine.concat(theirs)) if (has(out, t) < many(has(mine, t), has(theirs, t), t)) out.push(t);
+    return out.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0)).slice(-TESTS);
   }
 
   /* What two devices have, put together: of each thing the most, so that
@@ -400,18 +433,18 @@ const BM_GAME = (() => {
     for (const [k, e] of Object.entries(other.types)) if (!out.types[k] || e.tries > out.types[k].tries) out.types[k] = { tries: e.tries, right: e.right };
     const days = Object.assign({}, out.days);
     for (const [k, n] of Object.entries(other.days)) days[k] = Math.max(days[k] || 0, n);
-    out.days = Object.fromEntries(Object.entries(days).sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(-400));
+    out.days = Object.fromEntries(Object.entries(days).sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(-DAYS));
     out.solved = Math.max(out.solved, other.solved, Object.values(out.days).reduce((a, b) => a + b, 0));
-    const r = rows(out.days);
-    const both = [store.streak, other.streak].filter(s => s.last).sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : b.count - a.count))[0];
-    if (both) out.streak = both.last === r.last && r.count > both.count ? { count: r.count, last: r.last, best: 0 } : { count: both.count, last: both.last, best: 0 };
-    out.streak.best = Math.max(out.streak.count, store.streak.best, other.streak.best, r.best);
+    out.streak = joinStreak(out.streak, other.streak, out.days);
     out.run.best = Math.max(out.run.best, other.run.best);
     for (const [k, d] of Object.entries(other.badges)) if (!out.badges[k] || d < out.badges[k]) out.badges[k] = d;
     for (const k of FLAGS) if (other.flags[k]) out.flags[k] = true;
     for (const [k, d] of Object.entries(other.tricky)) if (!out.tricky[k] || d < out.tricky[k]) out.tricky[k] = d;
-    const seen = new Set(out.tests.map(t => JSON.stringify(t)));
-    out.tests = out.tests.concat(other.tests.filter(t => !seen.has(JSON.stringify(t)))).sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0)).slice(-20);
+    out.tests = joinTests(out.tests, other.tests, (a, b) => Math.max(a, b));
+    // What stood in the link may have come to the family already, and is not
+    // to be counted there once more. So this is not the store that they know:
+    // what is left of its mark only says whose it is.
+    if (out.mark) out.mark = `${out.mark.split('.')[0]}.`;
     award(out, today, ctx);
     return out;
   }
@@ -419,6 +452,7 @@ const BM_GAME = (() => {
   return {
     stars, dayKey, addDays, SETTINGS, WAYS, PADS, KINDS, FLAGS, blank, validate, cleanName, streakNow, touch, totalStars,
     weakTypes, trickyList, BADGES, award, solved, finishLesson, finishTest, carry, uncarry, merge,
+    begun, DAYS, rows, joinStreak, joinTests,
   };
 })();
 

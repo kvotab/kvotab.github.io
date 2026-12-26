@@ -21,9 +21,10 @@
    are the cards in "Dags att repetera".
 
    Progress, settings and the pupil's own lists are kept in localStorage
-   under 'flashcards.v1' (flashcards-store.js), and never leave the browser
-   unless the pupil shares a list, which puts the list - and only the list -
-   in a link, or saves everything to a file.
+   under 'flashcards.v1' (flashcards-store.js). They leave the browser when
+   the pupil shares a list, which puts the list - and only the list - in a
+   link, or saves everything to a file; and they go to the family's other
+   devices when somebody has chosen that (flashcards-family.js).
    ========================================================================== */
 
 const FC = (() => {
@@ -55,7 +56,9 @@ const FC = (() => {
     return STORE.clean(raw);
   }
 
-  function saveStore() {
+  /* `own`: only something of this device's own is another now, such as a list that is being written. The family is not told
+     of that: a list that is saved would have to wait then, up to half a minute, for what is sent twice a minute at the most. */
+  function saveStore(own = false) {
     const text = JSON.stringify(store);
     try {
       localStorage.setItem(STORE.KEY, text);
@@ -69,6 +72,7 @@ const FC = (() => {
         notifyUser('Framstegen kan inte sparas i den här webbläsaren. De finns kvar tills du stänger sidan.');
       }
     }
+    if (!own && typeof KVOT_FAMILY !== 'undefined') KVOT_FAMILY.changed('flashcards');
   }
 
   /* The page may be open in two tabs: a link with a list opens one more. What
@@ -77,19 +81,39 @@ const FC = (() => {
      and in the middle of a round nobody is taken away. */
   function readAgain() {
     if (unsaved) return;
-    let text = '';
+    let text = '', raw = null;
     try {
       text = localStorage.getItem(STORE.KEY) || '';
+      if (text && text !== kept) raw = JSON.parse(text);
     } catch (e) {
       ignoreFailure('flashcards: read progress again', e);
     }
-    if (!text || text === kept) return;
+    if (!raw) return; // nothing new, or nothing that can be read: what is known here is better
+    kept = text;
     const who = store.current, mine = profile();
-    store = loadStore();
+    store = STORE.clean(raw);
     if (view !== 'home' && !store.profiles[who]) store.profiles[who] = mine;
     if (store.profiles[who]) store.current = who;
-    if (view === 'home') { renderHome(); syncSound(); }
+    another(who);
+    tellNews();
   }
+
+  /* The store is another one from here on: those that hold a piece of it are told, and the first view is drawn anew. If
+     `who` has been taken away, a name that is being written for them is not to become that of whoever comes in their place. */
+  function another(who) {
+    if (store.current !== who) {
+      selected.clear();
+      showField('fc-rename', 'fc-rename-btn', false);
+    }
+    const { open, tests = [] } = profile();
+    FC_LISTS.storeChanged();
+    FC_QUIZ.openChanged(open, tests);
+    FC_ROUND.openChanged(open);
+    if (view === 'home') { redraw(); syncSound(); }
+  }
+
+  /** The store as it is now, if another tab has written it a moment ago too: for whoever cannot wait to be told of that. */
+  const latest = () => { readAgain(); return store; };
 
   const profile = () => store.profiles[store.current];
   const settings = () => profile().settings;
@@ -119,6 +143,12 @@ const FC = (() => {
   function keepOpen(open) {
     profile().open = open && { ...open, lang: lang(), day: today() };
     saveStore();
+  }
+
+  /** A test has been marked, and is not to be gone on with on another device either. `kept`: it is what was left to go on with. */
+  function testDone(begun, kept) {
+    STORE.countTest(profile(), begun);
+    if (kept) keepOpen(null); else saveStore();
   }
 
   /* ── Speech ──────────────────────────────────────────────────────────── */
@@ -223,12 +253,12 @@ const FC = (() => {
     return builtinTopics().get(id) || null;
   }
 
-  /* Cards of one theme one way round, made once per language and direction. */
+  /* Cards of one theme one way round, made once per language and direction;
+     of a list, once more when its words have changed. */
   function cardsOf(topic, dir) {
-    if (topic.list) return W.cardsFor(topic, lang(), dir);
-    const key = `${lang()}:${topic.id}:${topic.kind ? 'x' : dir}`;
-    if (!topicCache.has(key)) topicCache.set(key, W.cardsFor(topic, lang(), dir));
-    return topicCache.get(key);
+    const key = `${lang()}:${topic.id}:${topic.kind ? 'x' : dir}`, sign = topic.list ? JSON.stringify(topic.words) : '';
+    if (!topicCache.has(key) || topicCache.get(key).sign !== sign) topicCache.set(key, { sign, cards: W.cardsFor(topic, lang(), dir) });
+    return topicCache.get(key).cards;
   }
 
   /* Both ways round, or the one way that grammar has. */
@@ -330,9 +360,10 @@ const FC = (() => {
     return shuffle(ranked.slice(0, most));
   }
 
+  /** What a round is called; '' when nothing of what it was about is there any more. */
   function roundTitle(ids) {
     const names = ids.map(id => (topicById(id) || { title: '' }).title).filter(Boolean);
-    return names.length === 1 ? names[0] : names.length === 2 ? names.join(' och ') : `${names.length} teman`;
+    return names.length < 3 ? names.join(' och ') : `${names.length} teman`;
   }
 
   /* ── Small helpers ───────────────────────────────────────────────────── */
@@ -461,6 +492,7 @@ const FC = (() => {
     if (name !== 'home' && !inside()) history.pushState({ fc: 1 }, '');
     if (name === 'home' && inside()) history.back();
     if (name === 'home' && from) $('fc-home').focus({ preventScroll: true });
+    tellNews();
   }
 
   /* ── The first view: how it has gone ─────────────────────────────────── */
@@ -504,9 +536,16 @@ const FC = (() => {
     const started = open.kind === 'test' ? FC_QUIZ.resume(open, findCard) : FC_ROUND.resume(open);
     if (started) return;
     keepOpen(null);
-    renderHome();
-    notifyUser('Orden som var kvar finns inte längre.');
+    wordsGone();
   }
+
+  /** To the first view, saying why. News of a list, which is said only once, takes its place. */
+  function backHome(why) {
+    notifyUser(why);
+    if (view === 'home') renderHome(); else showView('home');
+  }
+
+  const wordsGone = () => backHome('Orden som var kvar finns inte längre.');
 
   /* ── The first view: what there is to choose ─────────────────────────── */
 
@@ -562,9 +601,12 @@ const FC = (() => {
       </section>`;
   }
 
+  let rowsOf = ''; // the lists that have a row, as they were when the rows were drawn; '' for none
+
   function renderListRows() {
-    const lists = ownLists();
-    $('fc-list-rows').innerHTML = lists.length ? FC_LISTS.rowsHtml(lists.filter(l => selected.has(l.id))) : '';
+    const lists = ownLists(), chosen = lists.filter(l => selected.has(l.id));
+    rowsOf = chosen.length ? JSON.stringify(chosen) : '';
+    $('fc-list-rows').innerHTML = lists.length ? FC_LISTS.rowsHtml(chosen) : '';
   }
 
   function renderOwn() {
@@ -695,9 +737,15 @@ const FC = (() => {
     document.documentElement.dataset.fcLang = lang();
   }
 
+  /* What there is to choose from in a box. The same as before is left alone: it may be open. */
+  const optionsIn = new Map();
+  function setOptions(select, html, value) {
+    if (optionsIn.get(select) !== html) { optionsIn.set(select, html); select.innerHTML = html; }
+    select.value = value;
+  }
+
   function renderWho() {
-    $('fc-who').innerHTML = Object.entries(store.profiles)
-      .map(([id, p]) => `<option value="${esc(id)}"${id === store.current ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
+    setOptions($('fc-who'), Object.entries(store.profiles).map(([id, p]) => `<option value="${esc(id)}">${esc(p.name)}</option>`).join(''), store.current);
     const name = profile().name;
     $('fc-rename-btn').textContent = `Byt namn på ${name}`;
     disarm($('fc-reset'), `Nollställ framstegen för ${name}`);
@@ -711,8 +759,8 @@ const FC = (() => {
     $('fc-voice-row').hidden = list.length < 2;
     const wanted = settings()[VOICE_SETTING[l]];
     const picked = list.some(v => v.id === wanted) ? wanted : '';
-    $('fc-voice').innerHTML = `<option value="">Den bästa: ${esc(list.length ? list[0].label : '')}</option>`
-      + list.map(v => `<option value="${esc(v.id)}"${v.id === picked ? ' selected' : ''}>${esc(v.label)}</option>`).join('');
+    setOptions($('fc-voice'), `<option value="">Den bästa: ${esc(list.length ? list[0].label : '')}</option>`
+      + list.map(v => `<option value="${esc(v.id)}">${esc(v.label)}</option>`).join(''), picked);
   }
 
   function renderSettings() {
@@ -795,7 +843,7 @@ const FC = (() => {
   const cancelRename = () => { showField('fc-rename', 'fc-rename-btn', false); $('fc-rename-btn').focus(); };
 
   function addPerson() {
-    const name = $('fc-newwho').value.trim().slice(0, 30);
+    const name = STORE.cleanName($('fc-newwho').value);
     if (!name) { $('fc-newwho').focus(); return; }
     const id = STORE.nextProfileId(store);
     store.profiles[id] = STORE.newProfile(name);
@@ -805,7 +853,8 @@ const FC = (() => {
   }
 
   function renamePerson() {
-    const name = $('fc-called').value.trim().slice(0, 30);
+    if ($('fc-rename').hidden) return; // the press by which it was found that they have been taken away
+    const name = STORE.cleanName($('fc-called').value);
     if (!name) { $('fc-called').focus(); return; }
     profile().name = name;
     saveStore();
@@ -818,7 +867,7 @@ const FC = (() => {
     Object.assign(p, { facts: Object.create(null), days: Object.create(null), open: null });
     saveStore();
     renderHome();
-    notifyUser(`Framstegen för ${p.name} är raderade.`, { tone: 'success' });
+    notifyUser(`Framstegen för ${p.name} är raderade${everywhere()}.`, { tone: 'success' });
   }
 
   function removePerson() {
@@ -826,7 +875,7 @@ const FC = (() => {
     if (Object.keys(store.profiles).length < 2) return;
     delete store.profiles[store.current];
     changePerson(Object.keys(store.profiles)[0]);
-    notifyUser(`${p.name} är borttagen.`, { tone: 'success' });
+    notifyUser(`${p.name} är borttagen${everywhere()}.`, { tone: 'success' });
   }
 
   function renderProgress() {
@@ -866,6 +915,99 @@ const FC = (() => {
      words are due, and nothing has been practised yet. */
   function newDay() {
     if (view === 'home' && drawnDay !== today()) renderHome();
+  }
+
+  /* ── When the family's other devices have done something ─────────────── */
+
+  /* The same tile or button, when the view has been drawn anew. */
+  function sameAs(el) {
+    if (el.isConnected) return el;
+    const says = x => JSON.stringify([x.className, { ...x.dataset }]);
+    return [...$('fc-home').querySelectorAll(el.tagName)].find(x => says(x) === says(el));
+  }
+
+  const LANDMARKS = '#fc-settings[open] fieldset, #fc-settings[open] .fc-copy, .wk-tile, .fc-lists .wk-btn, .fc-editor .fc-field, .fc-find, .fc-progress, .wk-about';
+
+  /* The first view drawn anew before the eyes of somebody who has not asked for
+     it. What is looked at stays where it is, though there may be more above it,
+     and so do the keyboard's place and a QR code that a phone is held up to. */
+  function redraw() {
+    const scroll = $('fc-scroll'), box = scroll.getBoundingClientRect(), focus = document.activeElement;
+    const inSight = (el) => { const r = el.getBoundingClientRect(); return el.getClientRects().length > 0 && r.bottom > box.top + 40 && r.top < box.bottom; };
+    const eye = scroll.scrollTop > 0 && [focus, ...$('fc-home').querySelectorAll(LANDMARKS)].find(el => el.matches('#fc-home *') && inSight(el));
+    const top = eye && eye.getBoundingClientRect().top;
+    const rows = $('fc-list-rows'), was = rowsOf;
+    renderHome();
+    if (rowsOf && rowsOf === was) $('fc-list-rows').replaceWith(rows);
+    const now = eye && sameAs(eye);
+    if (now) scroll.scrollTop += now.getBoundingClientRect().top - top;
+    const at = document.activeElement !== focus && sameAs(focus);
+    if (at) at.focus({ preventScroll: true });
+  }
+
+  /**
+   * Goes on with another store. In the middle of something only the store is
+   * another, and nothing on the screen.
+   *
+   * @param {Object} next
+   * @param {boolean} [back] - it is what was here on an earlier day, which somebody here has asked for
+   */
+  function take(next, back) {
+    /* Whoever is practising has been taken away: that is left while the store is still theirs. */
+    if (view !== 'home' && !next.profiles[store.current]) showView('home');
+    const who = store.current, had = new Set(store.lists.map(l => l.id));
+    const came = back ? [] : next.lists.map(l => l.id).filter(id => !had.has(id));
+    store = next;
+    if (came.length) store.news = [...(store.news || []), ...came];
+    if (!tellNews()) saveStore(); // told before it is kept, or another tab would tell it too
+    another(who);
+  }
+
+  const listed = names => (names.length < 2 ? names.join() : `${names.slice(0, -1).join(', ')} och ${names[names.length - 1]}`);
+
+  function newsText(lists) {
+    const n = lists.length, away = lists.filter(l => l.lang !== lang()), names = some => listed(some.map(l => l.name));
+    const text = W.ended(n > 3 ? `${n} nya listor från familjen` : `${n > 1 ? 'Nya listor' : 'Ny lista'} från familjen: ${names(lists)}`);
+    if (!away.length) return text;
+    const which = away.length === n ? (n > 1 ? 'De' : 'Den') : n > 3 ? (away.length > 1 ? `${away.length} av dem` : 'En av dem') : names(away);
+    return `${text} ${which} finns under ${W.LANGS[away[0].lang].Name}.`;
+  }
+
+  /* Lists that have come from another device are told of once, when somebody is there to see it. */
+  function tellNews() {
+    if (!store.news || view !== 'home' || document.hidden || document.querySelector('dialog[open]')) return false;
+    const lists = store.lists.filter(l => store.news.includes(l.id));
+    delete store.news;
+    saveStore();
+    if (lists.length) {
+      document.body.style.setProperty('--fc-below', `${$('fc-home').querySelector('.wk-top').getBoundingClientRect().bottom + 6}px`);
+      notifyUser(newsText(lists), { tone: 'success' });
+    }
+    return true;
+  }
+
+  /** To end a question about removing something: that it goes for the family's other devices too, when it does. */
+  const everywhere = () => (typeof KVOT_FAMILY !== 'undefined' && KVOT_FAMILY.on('flashcards') ? ' på familjens alla enheter' : '');
+
+  let touched = 0;  // when somebody last did something here
+  let held = false; // whether something is held down
+
+  function watchHands() {
+    for (const [what, down] of [['pointerdown', true], ['pointerup', false], ['pointercancel', false], ['keydown'], ['input'], ['scroll']]) {
+      document.addEventListener(what, () => { touched = Date.now(); if (down !== undefined) held = down; }, { capture: true, passive: true });
+    }
+  }
+
+  /**
+   * Whether somebody is in the middle of something that must not change, or be
+   * drawn anew, under their hands. A list that is being written is so only
+   * while it is written in: what was saved before it is not to wait for it, and
+   * nothing here touches it. What is left for two minutes holds nothing up.
+   */
+  function busy() {
+    const still = Math.abs(Date.now() - touched);
+    return still < 1200 || (still < 120000 && (held || view === 'practice' || FC_QUIZ.going() || FC_STUDY.reading() || FC_PHOTO.state().reading
+      || !!document.querySelector('.wk-btn-armed, #fc-printbox[open], #fc-copy-found:not([hidden]), #fc-newperson:not([hidden]), #fc-rename:not([hidden])')));
   }
 
   /* ── Everything in a file ────────────────────────────────────────────── */
@@ -908,7 +1050,7 @@ const FC = (() => {
     let text;
     if (all) {
       store = copy.store;
-      text = 'Allt är utbytt mot det som finns i filen.';
+      text = `Allt är utbytt mot det som finns i filen.${everywhere() ? ' Det som finns på familjens andra enheter läggs till igen.' : ''}`;
     } else {
       const out = STORE.merge(store, copy.store);
       store = out.store;
@@ -1059,11 +1201,11 @@ const FC = (() => {
 
   const page = {
     $, esc, LANGS: W.LANGS, reduceMotion, shuffle, lengthClass, picHtml, marksHtml, cardLine, accentBar, armed, disarm,
-    store: () => store, saveStore, settings, lang, langName, today, mode: effectiveMode,
-    statOf, putStat, record, keepOpen, judge, judgeOpts,
+    store: () => store, latest, saveStore, settings, lang, langName, today, mode: effectiveMode,
+    statOf, putStat, record, keepOpen, testDone, judge, judgeOpts,
     speak, say, sayPressed, hush, canSpeak, sound: (name, delay) => WK_SOUND.play(name, delay),
     topicById, cardsOf, allCards, findCard, selectedIds, selectedCards, chooseCards, roundTitle,
-    showView, scrollToTop, renderHome, showList,
+    showView, scrollToTop, renderHome, showList, backHome, wordsGone, everywhere,
     startRound: (ids, from) => FC_ROUND.start(ids, from),
     openEditor: (id, words) => FC_LISTS.open(id, words),
   };
@@ -1116,13 +1258,13 @@ const FC = (() => {
     'fc:saveName': () => renamePerson(),
     'fc:cancelRename': () => cancelRename(),
     'fc:renameKey': e => nameKey(e, renamePerson, cancelRename),
-    'fc:resetPerson': (e, el) => { if (armed(el, `Tryck igen för att radera allt för ${profile().name}`)) resetPerson(); },
-    'fc:removePerson': (e, el) => { if (armed(el, `Tryck igen för att ta bort ${profile().name}`)) removePerson(); },
+    'fc:resetPerson': (e, el) => { if (armed(el, `Tryck igen för att radera allt för ${profile().name}${everywhere()}`)) resetPerson(); },
+    'fc:removePerson': (e, el) => { if (armed(el, `Tryck igen för att ta bort ${profile().name}${everywhere()}`)) removePerson(); },
 
     'fc:saveCopy': () => saveCopy(),
     'fc:copyFile': (e, el) => { const file = el.files && el.files[0]; el.value = ''; return readCopy(file); },
     'fc:copyMerge': () => takeCopy(false),
-    'fc:copyReplace': (e, el) => { if (armed(el, 'Tryck igen: allt som finns här försvinner')) takeCopy(true); },
+    'fc:copyReplace': (e, el) => { if (armed(el, `Tryck igen: ${everywhere() ? 'det som bara finns här' : 'allt som finns här'} försvinner`)) takeCopy(true); },
     'fc:copyNo': () => closeCopy(),
   };
 
@@ -1145,6 +1287,7 @@ const FC = (() => {
       if (speech.supported) speechSynthesis.addEventListener('voiceschanged', () => { if (view === 'home') { renderSettings(); renderSelection(); } });
       watchKeyboard();
       watchMore();
+      watchHands();
       fullState();
       CARD_LOOKS.apply(settings().look);
       WK_SOUND.setOn(settings().sound, false);
@@ -1153,11 +1296,13 @@ const FC = (() => {
          starts it, if sounds are on, and later ones wake it after the browser
          has put it to sleep. */
       for (const type of ['pointerup', 'keydown']) document.addEventListener(type, () => WK_SOUND.unlock(), true);
-      window.addEventListener('popstate', () => { if (!inside() && view !== 'home') showView('home'); });
-      /* A tab that was asleep is told nothing, so it looks again when it is in front. */
+      /* A tab that was asleep is told nothing, so it looks again when it is in front, and before anything is done here. */
       window.addEventListener('storage', readAgain);
       window.addEventListener('pageshow', readAgain);
-      document.addEventListener('visibilitychange', () => { if (!document.hidden) { readAgain(); newDay(); } });
+      for (const type of ['visibilitychange', 'popstate', 'click', 'change', 'keydown']) window.addEventListener(type, readAgain, true);
+      window.addEventListener('popstate', () => { if (!inside() && view !== 'home') showView('home'); });
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) { newDay(); tellNews(); } });
+      document.addEventListener('close', tellNews, true);  // a dialog
       setInterval(newDay, 20000);
       showView('home');
       FC_LISTS.restoreDraft();
@@ -1178,5 +1323,5 @@ const FC = (() => {
     audio: WK_SOUND.state(),
   });
 
-  return { init, inspect };
+  return { init, inspect, store: () => store, latest, take, save: saveStore, busy, everywhere };
 })();

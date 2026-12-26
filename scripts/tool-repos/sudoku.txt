@@ -8,3 +8,7 @@ open: http://127.0.0.1:8000/sudoku.html
 
 sudoku.html
 sudoku/
+# tests/test-family-ui.py finds the family link's driver, and that the server
+# for tests, by names made when they run
+family/tests/devices.py
+family/tests/server-local.mjs

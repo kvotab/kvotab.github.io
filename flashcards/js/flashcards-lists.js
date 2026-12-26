@@ -24,6 +24,7 @@ const FC_LISTS = (() => {
   /* ── The editor ──────────────────────────────────────────────────────── */
 
   let editing = null; // the id of the list being edited, or 'new'
+  let from = null;    // that list as it was when it was opened
   let asSaved = '';   // what the editor holds of a list that is saved, or of an empty one
   let draftTimer = 0;
 
@@ -64,6 +65,7 @@ const FC_LISTS = (() => {
     const wanted = l ? l.id : 'new';
     if (!dirty()) {
       editing = wanted;
+      from = l ? FC_STORE.cleanList(l) : null;
       $('fc-editor-title').textContent = l ? `Ändra ${l.name}` : 'Ny lista';
       fill(l ? l.name : '', l ? l.lang : P.lang(), l ? W.listText(l.words) : '');
       asSaved = held();
@@ -87,7 +89,7 @@ const FC_LISTS = (() => {
   }
 
   function close() {
-    editing = null;
+    editing = from = null;
     $('fc-editor').hidden = true;
     resetPhoto();
     /* The reader holds a hundred megabytes or so; a phone wants them back. */
@@ -101,6 +103,7 @@ const FC_LISTS = (() => {
     if (!d) return;
     const l = find(d.list);
     editing = l ? l.id : 'new';
+    from = l ? d.from || FC_STORE.cleanList(l) : null;
     $('fc-editor-title').textContent = l ? `Ändra ${l.name} (inte sparad än)` : 'Ny lista (inte sparad än)';
     fill(l ? l.name : '', l ? l.lang : d.lang, l ? W.listText(l.words) : '');
     asSaved = held();
@@ -110,10 +113,11 @@ const FC_LISTS = (() => {
 
   function keepDraft() {
     clearTimeout(draftTimer);
-    const draft = dirty() ? { list: editing === 'new' ? '' : editing, lang: editorLang(), name: $('fc-list-title').value.trim(), text: $('fc-list-text').value } : null;
-    if (!draft && !P.store().draft) return;
-    P.store().draft = draft;
-    P.saveStore();
+    const draft = dirty() ? { list: editing === 'new' ? '' : editing, lang: editorLang(), name: $('fc-list-title').value.trim(), text: $('fc-list-text').value, ...(from ? { from } : {}) } : null;
+    const store = P.latest();
+    if (!draft && !store.draft) return;
+    store.draft = draft;
+    P.saveStore(true);
   }
 
   function onTyped() {
@@ -163,26 +167,29 @@ const FC_LISTS = (() => {
     return true;
   };
 
-  function add(l) {
-    const list = { id: FC_STORE.nextListId(P.store()), ...l };
-    lists().push(list);
-    return list;
+  /* The list may have become another since it was opened: an answer added in
+     a round, a word that somebody in the family has put in on another device.
+     What has been done to it here goes with that, and not over it. */
+  function together(l, { name, lang, words }) {
+    if (!from || typeof FAM_MERGE === 'undefined') return l;
+    const both = FAM_MERGE.three({ name: from.name, lang: from.lang, words: from.words }, l, { name, lang, words }, { words: 'list' });
+    return FC_STORE.cleanList(both) || l;
   }
 
   function save() {
     const parsed = W.parseList($('fc-list-text').value);
     if (!parsed.words.length) return;
-    const l = { name: $('fc-list-title').value.trim().slice(0, W.LIMITS.name) || 'Min lista', lang: editorLang(), words: parsed.words };
+    const l = { name: W.cut($('fc-list-title').value.trim(), W.LIMITS.name) || 'Min lista', lang: editorLang(), words: parsed.words };
     let list = editing !== 'new' && find(editing);
-    if (list) Object.assign(list, l);
+    if (list) Object.assign(list, together(l, list));
     else {
       if (tooMany()) return;
-      list = add(l);
+      list = FC_STORE.addList(P.store(), l, P.today());
     }
     P.saveStore();
     close();
     P.showList(list);
-    notifyUser(`Listan ${l.name} är sparad: ${wordCount(l.words.length)}.`, { tone: 'success' });
+    notifyUser(`Listan ${list.name} är sparad: ${wordCount(list.words.length)}.`, { tone: 'success' });
   }
 
   function remove(id) {
@@ -192,7 +199,7 @@ const FC_LISTS = (() => {
     P.saveStore();
     if (editing === id) close();
     P.renderHome();
-    notifyUser(`Listan ${l.name} är borttagen.`, { tone: 'success' });
+    notifyUser(`Listan ${l.name} är borttagen${P.everywhere()}.`, { tone: 'success' });
   }
 
   /* ── An answer the list did not have ─────────────────────────────────── */
@@ -260,8 +267,8 @@ const FC_LISTS = (() => {
     const l = find(id);
     if (!l) return;
     const link = shareLink(l);
-    const box = document.querySelector(`.fc-share[data-share="${CSS.escape(id)}"]`);
-    if (!box.hidden) { box.hidden = true; return; }
+    const there = () => document.querySelector(`.fc-share[data-share="${CSS.escape(id)}"]`);
+    if (!there().hidden) { there().hidden = true; return; }
     let copied = false;
     try {
       await navigator.clipboard.writeText(link);
@@ -269,6 +276,8 @@ const FC_LISTS = (() => {
     } catch (e) {
       ignoreFailure('flashcards: copy the link', e);
     }
+    const box = there(); // the page may have been drawn anew meanwhile
+    if (!box) return;
     box.innerHTML = `<p>${copied ? 'Länken är kopierad – klistra in den där du vill dela listan.' : 'Kopiera länken:'}</p>
       <div class="fc-row"><input type="text" readonly value="${P.esc(link)}" aria-label="Länk till listan ${P.esc(l.name)}">
       ${navigator.share ? `<button type="button" class="wk-btn wk-btn-quiet" data-list="${P.esc(id)}" data-on-click="fc:sendList">Skicka …</button>` : ''}</div>
@@ -308,13 +317,17 @@ const FC_LISTS = (() => {
     $('fc-import-text').textContent = `Någon har delat glosorna ”${offered.name}”: ${wordCount(offered.words.length)} på ${P.langName(offered.lang)}.`;
     $('fc-import-words').innerHTML = offered.words
       .map(([sv, x]) => `<li><span lang="sv">${P.esc(sv.replace(/\|/g, ' / '))}</span> – <b lang="${P.esc(offered.lang)}">${P.esc(x.replace(/\|/g, ' / '))}</b></li>`).join('');
-    /* A list of that name is here already: perhaps this is it, corrected. */
-    const mine = sameName();
+    storeChanged();
+    $('fc-import').hidden = false;
+    P.scrollToTop();
+  }
+
+  /** A list of the offered one's name may be here already: perhaps this is it, corrected. */
+  function storeChanged() {
+    const mine = offered && sameName();
     const replace = $('fc-import-replace');
     replace.hidden = !mine;
     if (mine) P.disarm(replace, `Byt ut min lista ${mine.name}`);
-    $('fc-import').hidden = false;
-    P.scrollToTop();
   }
 
   const sameWords = l => l.lang === offered.lang && JSON.stringify(l.words) === JSON.stringify(offered.words);
@@ -324,7 +337,7 @@ const FC_LISTS = (() => {
     if (!offered) return;
     const same = lists().find(l => l.name === offered.name && sameWords(l));
     if (!same && tooMany()) return;
-    const l = same || add(offered);
+    const l = same || FC_STORE.addList(P.store(), offered, P.today());
     P.saveStore();
     dismiss();
     P.showList(l);
@@ -339,7 +352,7 @@ const FC_LISTS = (() => {
     if (editing === mine.id) close();
     dismiss();
     P.showList(mine);
-    notifyUser(`Listan ${mine.name} är utbytt: ${wordCount(mine.words.length)}.`, { tone: 'success' });
+    notifyUser(`Listan ${mine.name} är utbytt${P.everywhere()}: ${wordCount(mine.words.length)}.`, { tone: 'success' });
   }
 
   function dismiss() {
@@ -636,7 +649,7 @@ const FC_LISTS = (() => {
       'fc:saveList': () => save(),
       'fc:shareList': (e, el) => share(el.dataset.list),
       'fc:sendList': (e, el) => send(el.dataset.list),
-      'fc:deleteList': (e, el) => { if (P.armed(el, 'Tryck igen för att ta bort')) remove(el.dataset.list); },
+      'fc:deleteList': (e, el) => { if (P.armed(el, `Tryck igen för att ta bort${P.everywhere()}`)) remove(el.dataset.list); },
       'fc:commas': () => {
         photo.added = photo.added ? W.commasToSlashes(photo.added) : '';
         setText(W.commasToSlashes($('fc-list-text').value));
@@ -681,7 +694,7 @@ const FC_LISTS = (() => {
         box.setSelectionRange(box.value.length, box.value.length);
       },
       'fc:importYes': () => importOffered(),
-      'fc:importReplace': (e, el) => { if (P.armed(el, `Tryck igen för att byta ut ${offered.name}`)) replaceMine(); },
+      'fc:importReplace': (e, el) => { if (P.armed(el, `Tryck igen för att byta ut ${offered.name}${P.everywhere()}`)) replaceMine(); },
       'fc:importNo': () => dismiss(),
     };
   }
@@ -698,7 +711,7 @@ const FC_LISTS = (() => {
   }
 
   return {
-    init, actions, open, close, dirty, langChanged, restoreDraft, readShared, rowsHtml, canAdd, addAnswer,
+    init, actions, open, close, dirty, langChanged, storeChanged, restoreDraft, readShared, rowsHtml, canAdd, addAnswer,
     inspect: () => ({ editing, dirty: dirty(), photo: { ...FC_PHOTO.state(), turn: photo.turn, added: photo.added } }),
   };
 })();

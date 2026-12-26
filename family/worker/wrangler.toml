@@ -1,0 +1,31 @@
+# The server of the family link, as a Cloudflare Worker. README.md says how it
+# is deployed.
+name = "kvot-family"
+main = "worker.js"
+compatibility_date = "2026-06-01"
+
+# One Durable Object for each family, and one for the door (the kind kept in
+# SQLite, which the free plan has).
+[[durable_objects.bindings]]
+name = "FAMILIES"
+class_name = "FamilyObject"
+
+[[durable_objects.bindings]]
+name = "DOORS"
+class_name = "DoorObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["FamilyObject", "DoorObject"]
+
+# Unless it is told not to, Cloudflare logs each request to a new Worker for
+# the account to read, with where a family lies in it.
+[observability]
+enabled = false
+
+[vars]
+# The pages that may use the server, with commas between.
+ORIGINS = "https://kvotab.se"
+# Where the families are kept: "eu" is the European Union. Empty on this
+# computer, where there is no such choice (see README.md).
+JURISDICTION = "eu"

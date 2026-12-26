@@ -7,9 +7,9 @@
    never says what the answer is.
 
    Every model is kept in this browser as it is drawn, the last thirty of
-   them. One can be printed, saved as a picture, or sent as a link: the
-   whole model stands in the link, and whoever opens it gets one of their
-   own.
+   them, and a family can have them on all its devices (blockmodellen-family.js).
+   One can be printed, saved as a picture, or sent as a link: the whole model
+   stands in the link, and whoever opens it gets one of their own.
    ========================================================================== */
 
 const BM_RITA = (() => {
@@ -28,29 +28,48 @@ const BM_RITA = (() => {
              ask       a question with two answers (title, text, yes, no, then)
              link      a link shown to be copied by hand (title, text, url)
              paper     prints what the function it is given puts on the paper
-             right()   an answer was right: returns the badges that gave }
+             right()   an answer was right: returns the badges that gave
+             stored(key)              what the browser has under a key
+             busy, steady, strangers, reread, redrawSoon, also   as they are in blockmodellen.js }
   */
   function create(page) {
     let shelf = O.cleanShelf(null);
+    let model = O.blank();            // what is on the board, as it was kept last
+    let keptAt = 0;
     let board = null;
     const el = {};
 
     /* ── What is kept ───────────────────────────────────────────────────── */
 
-    function load() {
-      try { shelf = O.cleanShelf(JSON.parse(localStorage.getItem(KEY))); } catch (e) { shelf = O.cleanShelf(null); }
-    }
-    function save() {
-      try { localStorage.setItem(KEY, JSON.stringify(shelf)); } catch (e) { /* private mode: kept for this visit */ }
+    const disk = page.stored(KEY);
+    const save = () => disk.write(shelf);
+    function load() { shelf = O.cleanShelf(disk.read()); model = entry() ? entry().own : O.blank(); }
+    /* What another tab has kept. Which model is on the board is this tab's own
+       matter. It is false when somebody else practises here now, until the page
+       shows it: what the one before does is not to be among their models. */
+    function reread() {
+      const raw = disk.news();
+      if (raw) {
+        const other = page.strangers(shelf, raw);
+        shelf = O.cleanShelf(Object.assign({}, raw, { open: shelf.open }));
+        page.redrawSoon(other);
+      }
+      return page.reread();
     }
     const entry = () => shelf.list.find(e => e.id === shelf.open) || null;
-    const own = () => entry().own;
+    /* Does the list have what is on the board, as it is there? */
+    const inStep = () => { const e = entry(); return !!e && (e.own === model || O.same(e.own, O.clean(model))); };
+    const own = () => model;
     const drawn = m => !O.isBlank(Object.assign(O.copy(m), { title: '', answer: null }));
     const kept = () => shelf.list.filter(e => !O.isBlank(e.own));
+    /* What is on the board now. Where another tab has drawn on the same model
+       meanwhile, or taken it away, this becomes a model of its own. */
     function keep(next) {
-      const e = entry();
-      e.own = next;
-      e.day = page.today();
+      if (!reread()) return;
+      if (inStep()) Object.assign(entry(), { own: next, day: page.today() });
+      else shelf = O.shelve(shelf, next, page.today());
+      model = next;
+      keptAt = Date.now();
       save();
     }
 
@@ -149,22 +168,37 @@ const BM_RITA = (() => {
     /* The open one's card alone; the list where it comes or goes. */
     function card() {
       const e = entry();
-      const b = el.list.querySelector(`.bm-own-card[data-id="${e.id}"]`);
+      const b = e && el.list.querySelector(`.bm-own-card[data-id="${e.id}"]`);
       if (!b || O.isBlank(e.own)) { list(); return; }
       b.replaceChildren(...inCard(e));
       b.nextElementSibling.setAttribute('aria-label', `Ta bort ${O.nameOf(e.own)}`);
     }
-    function open(id) {
-      shelf.open = id;
-      save();
-      board.set(own());
+    /* The model of this number on the board: the first one if it is gone, and a blank one if all are. */
+    function put(id) {
+      if (!shelf.list.length) shelf = O.shelve(shelf, O.blank(), page.today());
+      const e = shelf.list.find(x => x.id === id) || shelf.list[0];
+      shelf.open = e.id;
+      model = e.own;
+      board.set(model);
       fill();
     }
+    function open(id) { reread(); put(id); save(); }
     /* A model put in the list and opened; one that is there already is opened. */
     function add(m) {
+      reread();
       const there = shelf.list.find(e => O.same(e.own, m));
       if (!there) shelf = O.shelve(shelf, m, page.today());
-      open(there ? there.id : shelf.open);
+      put(there ? there.id : shelf.open);
+      save();
+    }
+    /* The list is another than the one that this was drawn from. A blank model
+       stays on the board: it has nothing to do with what is in the list. With
+       another who draws here (other) theirs is on it. */
+    function redraw(other) {
+      if (!board) return;
+      if (other || (!inStep() && !O.isBlank(model))) { page.steady(() => put(shelf.open)); return; }
+      if (!inStep()) shelf.open = null;
+      page.steady(list);
     }
 
     /* ── In a link, and as a picture ────────────────────────────────────── */
@@ -202,18 +236,24 @@ const BM_RITA = (() => {
 
     const doing = {
       'new': () => {
-        if (!O.isBlank(own())) { shelf = O.shelve(shelf, O.blank(), page.today()); open(shelf.open); }
+        if (!O.isBlank(own())) {
+          if (!reread()) return;
+          shelf = O.shelve(shelf, O.blank(), page.today());
+          put(shelf.open);
+          save();
+        }
         el.title.focus();
       },
       start: b => { board.redraw(O.start(b.getAttribute('data-type'))); },
       open: b => { open(Number(b.getAttribute('data-id'))); page.host.scrollIntoView({ block: 'start' }); },
       remove: b => {
         const id = Number(b.getAttribute('data-id')), e = shelf.list.find(x => x.id === id);
-        page.ask('Ta bort modellen?', `”${O.nameOf(e.own)}” tas bort härifrån. Det går inte att ångra.`, 'Ta bort', 'Avbryt', () => {
-          shelf.list = shelf.list.filter(x => x.id !== id);
-          if (shelf.open !== id) { save(); list(); return; }
-          if (!shelf.list.length) shelf = O.shelve(shelf, O.blank(), page.today());
-          open(shelf.list[0].id);
+        if (!e) return; // another tab has just done it
+        page.ask('Ta bort modellen?', `”${O.nameOf(e.own)}” tas bort${page.also() ? `.${page.also()}` : ' härifrån. Det går inte att ångra.'}`, 'Ta bort', 'Avbryt', () => {
+          if (!reread()) return;
+          shelf.list = shelf.list.filter(x => x.id !== id || !O.same(x.own, e.own)); // one that has been drawn on since stays
+          if (shelf.list.some(x => x.id === shelf.open)) list(); else put(null);
+          save();
         });
       },
       menu: () => menu(el.menu.hidden),
@@ -234,8 +274,8 @@ const BM_RITA = (() => {
     return {
       /* The tab is opened. */
       show() {
-        if (!entry()) shelf = O.shelve(shelf, O.blank(), page.today());
-        if (!board) build();
+        if (!shelf.list.length) shelf = O.shelve(shelf, O.blank(), page.today());
+        if (!board) { model = entry().own; build(); }
         fill();
         board.refresh();
       },
@@ -248,11 +288,27 @@ const BM_RITA = (() => {
         return true;
       },
       load,
+      reread,
+      redraw,
+      /* Is somebody drawing or writing here, or is there an answer that is not looked at yet? */
+      busy() {
+        const on = document.activeElement;
+        return !!board && (Date.now() - keptAt < 5000 || !!board.field() || !el.menu.hidden || (page.host.contains(on) && on.matches('input')) || O.number(el.answer.value) !== own().answer);
+      },
       own,
-      drawn: () => !!entry() && drawn(own()),
+      drawn: () => drawn(own()),
       linkTo,
-      shelf: () => shelf,
       board: () => board,
+      /* For blockmodellen-family.js. */
+      door: {
+        store: () => { reread(); return shelf; }, save, busy: page.busy,
+        take(next) {
+          const other = page.strangers(shelf, next);
+          shelf = next;
+          save();
+          redraw(other);
+        },
+      },
     };
   }
 

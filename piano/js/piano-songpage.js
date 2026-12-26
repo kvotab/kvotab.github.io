@@ -65,6 +65,31 @@ const PN_SONGPAGE = kit => {
     render();
   }
 
+  /* The song as it is now: one's own may have been changed on another device,
+     or taken away - then false. */
+  function current() {
+    const now = S.songById(song.id, kit.store.own);
+    if (!now || !S.sounding(notesOf(now)).length) return false;
+    song = now;
+    if (Number(part) >= S.songNotes(song).parts) part = 'all';
+    return true;
+  }
+
+  /* Something has come from elsewhere: the page follows, where it stands. */
+  function follow() {
+    if (!current()) {
+      kit.goHome();
+      kit.toast('Låten har tagits bort.');
+      return;
+    }
+    const { value } = document.activeElement;
+    const places = [el.page, el.sheet].map(e => [e, e.scrollTop]);
+    render();
+    for (const [e, top] of places) e.scrollTop = top;
+    const same = [...el.page.querySelectorAll('input[type=radio]')].find(r => r.value === value);
+    if (same) same.focus({ preventScroll: true });
+  }
+
   function chips(host, name, list, now) {
     host.textContent = '';
     for (const c of list) {
@@ -167,6 +192,7 @@ const PN_SONGPAGE = kit => {
   const way = id => ({ back: () => open(id), backTo: 'Till låten' });
 
   function play() {
+    if (!current()) { kit.goHome(); return; }
     if (part === 'hard') { drill(song.id); return; }
     const { id, title } = song;
     const got = kit.store.songs[id];
@@ -231,7 +257,7 @@ const PN_SONGPAGE = kit => {
   function init() {
     const id = x => document.getElementById(`pn-song-${x}`);
     el = {
-      title: id('title'), by: id('by'), stars: id('stars'), sheet: id('sheet'), parts: id('parts'), paces: id('paces'),
+      page: kit.dom.song, title: id('title'), by: id('by'), stars: id('stars'), sheet: id('sheet'), parts: id('parts'), paces: id('paces'),
       how: id('how'), letters: id('letters'), listen: id('listen'), edit: id('edit'), share: id('share'),
     };
     window.addEventListener('beforeprint', toPaper);
@@ -241,7 +267,7 @@ const PN_SONGPAGE = kit => {
     'pn:songBack': () => kit.goHome(),
     'pn:songPart': (e, elem) => choose(elem.value),
     'pn:songPace': (e, elem) => { pace = elem.value; dress(); },
-    'pn:songLetters': (e, elem) => { kit.store.settings.songLetters = elem.checked; kit.save(); halt(); draw(); },
+    'pn:songLetters': (e, elem) => { kit.change(s => { s.settings.songLetters = elem.checked; }); halt(); draw(); },
     'pn:songListen': listen,
     'pn:songPlay': play,
     'pn:songPrint': () => { toPaper(); window.print(); },
@@ -249,7 +275,8 @@ const PN_SONGPAGE = kit => {
   };
 
   return {
-    init, open, render, drill, halt, leave, actions,
+    init, open, render, follow, drill, halt, leave, actions,
+    playing: () => !!stop,
     /* For the tests. */
     inspect: () => (song ? { id: song.id, part, pace, playing: !!stop, notes: chosen().map(n => n.i), lines: sheet ? sheet.lines() : [], hard: kit.hardOf(song) } : null),
   };

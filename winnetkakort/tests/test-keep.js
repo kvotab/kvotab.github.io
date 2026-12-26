@@ -62,10 +62,18 @@ const OLD = {
 }
 check('the maps have no prototype to run into', ['facts', 'best', 'minute', 'days'].map(k => K.clean(JSON.parse('{"profiles":{"p1":{"facts":{"__proto__":{"n":1}}}}}')).profiles.p1[k]).map(m => Object.getPrototypeOf(m)), [null, null, null, null]);
 
+check('a name that is cut at a space is the same when it is looked at again', (n => [n, K.tidy(n)])(K.tidy(`${'x'.repeat(K.NAME - 1)} y`)), Array(2).fill('x'.repeat(K.NAME - 1)));
+
 const piles = (n, from = 1) => Array.from({ length: n }, (_, i) => ({ id: `e${i + from}`, name: `Hög ${i + from}`, text: '7·8' }));
 check('no more piles than there is room for', K.clean({ own: piles(45) }).own.length, O.LIMITS.piles);
 
 const ROUND = { d: '2026-12-22', kind: 'igen', ids: ['t7'], mode: 'skriv', news: 2, done: [['mul:7:8', 'c', 1, 2100, '', 0], ['mul:6:8', 'b', 0, 6100, '9', 1]], left: ['mul:3:8'] };
+{
+  const odd = { toString: 1, valueOf: 1 }; // what can be made neither a text nor a number of
+  const raw = JSON.stringify({ name: 'Eva', facts: { x: { n: 3, w: odd, s: [odd], t: odd, d: odd, b: odd } }, days: { '2026-12-22': { n: 5, k: odd, t: [odd] } }, round: { d: '2026-12-22', ids: [odd], news: odd, done: [['mul:7:8', 'c', 1, odd, odd, odd]], left: ['mul:3:8'] } });
+  const file = K.fromFile(JSON.stringify({ file: 'winnetkakort', people: [JSON.parse(raw)], own: [{ id: odd, name: odd, text: '1+1' }] })), p = plain(K.clean({ profiles: { p1: JSON.parse(raw) } }).profiles.p1);
+  check('something else where a number should be is none, and stops nobody', [plain(file.people[0].facts), file.own, p.facts, p.days, p.round.done, p.round.news], [{ x: { n: 3, w: 0, s: 0, t: 0, d: '', b: 0 } }, [], { x: { n: 3, w: 0, s: 0, t: 0, d: '', b: 0 } }, { '2026-12-22': { n: 5, k: 0, t: 0 } }, [['mul:7:8', 'c', 1, 0, '', 1]], 0]);
+}
 const roundOf = r => plain(K.clean({ profiles: { p1: { round: r } } }).profiles.p1.round);
 check('a round left before its end is kept', roundOf(ROUND), ROUND);
 check('and one that does not say how much was new has nothing new', roundOf({ ...ROUND, news: 'x' }).news, 0);
@@ -89,6 +97,7 @@ const store = (people, own = [], current = 'p1') => K.clean({ current, own, prof
   const p = there.profiles[there.current];
   check('and everything has come along', plain([p.look, p.settings.limit, p.facts, p.best, p.minute, p.days, p.last, there.own]), plain([s.profiles.p1.look, 8, s.profiles.p1.facts, s.profiles.p1.best, s.profiles.p1.minute, s.profiles.p1.days, 'e1', s.own]));
   const once = JSON.stringify(there);
+  check('and it is not the store that the family link knows', (s => { s.mark = 'm'; K.merge(s, file); return 'mark' in s; })(store([{ name: 'Bo' }])), false);
   check('read twice, nothing is new', [K.merge(there, K.fromFile(text)), JSON.stringify(there) === once], [{ added: [], updated: [], same: ['Anna'], own: 0 }, true]);
 }
 {

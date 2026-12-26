@@ -867,6 +867,7 @@ body.bm-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .bm-radios input { width: 18px; height: 18px; margin: 0; }
 .bm-setrow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 0; }
 .bm-setrow .bm-btn { min-height: 42px; font-size: .98rem; padding: 6px 16px; }
+.bm-set-say { margin: 4px 0 0; font-size: .92rem; color: var(--text-secondary); }
 .bm-select { font: inherit; font-size: 1rem; min-height: 42px; max-width: 100%; padding: 6px 10px; border: 1px solid var(--input-border); border-radius: 8px; background: var(--input-bg); color: var(--input-text); }
 .bm-select:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
 .bm-linkurl { box-sizing: border-box; width: 100%; min-height: 44px; padding: 6px 12px; border: 1px solid var(--input-border); border-radius: 9px; background: var(--input-bg); color: var(--input-text); font-family: var(--font-mono); font-size: 1rem; }

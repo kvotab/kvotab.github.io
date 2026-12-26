@@ -74,7 +74,7 @@ const WK_BOXES = (() => {
       if (!WK.sameCards(O.readCards(here.text).facts, O.readCards(text).facts)) K.forgetBest(WK.store(), id);
       Object.assign(here, { name, text });
     } else {
-      id = K.nextId('e', own.map(o => o.id));
+      id = K.nextId('e', own.map(o => o.id), !!WK.store().mark);
       own.push({ id, name, text });
     }
     WK.save();
@@ -111,7 +111,7 @@ const WK_BOXES = (() => {
     WK.save();
     WK_HOME.render();
     $('wk-newpile').focus();
-    notifyUser(`Högen ${gone.name} är borttagen. Det ni har lärt er finns kvar.`, { tone: 'success' });
+    notifyUser(`Högen ${gone.name} är borttagen${WK.everywhere()}. Det ni har lärt er finns kvar.`, { tone: 'success' });
   }
 
   /* ── A shared pile ───────────────────────────────────────────────────── */
@@ -181,7 +181,7 @@ const WK_BOXES = (() => {
       notifyUser(`Det får plats ${O.LIMITS.piles} egna högar. Ta bort någon och öppna länken igen.`);
       return;
     }
-    const id = K.nextId('e', own.map(o => o.id));
+    const id = K.nextId('e', own.map(o => o.id), !!WK.store().mark);
     own.push({ id, name: pile.name, text: pile.text });
     WK.save();
     WK_HOME.render();

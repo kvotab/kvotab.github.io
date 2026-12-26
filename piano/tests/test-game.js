@@ -106,6 +106,17 @@ check('how loud the piano came in is kept, and nonsense is not',
   check('stars in all', G.totalStars(s), 11);
 }
 {
+  // A clock that was ahead for a day, and then right again.
+  const s = G.blank(), play = day => G.finishLesson(s, 'u1-cde', { accuracy: 1, notes: 12 }, day).streak;
+  for (const day of ['2026-12-21', '2026-12-22', '2026-12-23', '2027-03-01']) play(day);
+  check('a day from a clock that was ahead does not end the row', [G.streakNow(s, '2026-12-23'), G.streakNow(s, '2026-12-24')], [3, 3]);
+  check('... which goes on the next day', [play('2026-12-24'), play('2026-12-24'), s.streak], [{ before: 3, after: 4, grew: true }, { before: 4, after: 4, grew: false }, { count: 4, last: '2026-12-24', best: 4 }]);
+  check('... and is over after a day without playing', [G.streakNow(s, '2026-12-26'), play('2026-12-26').after], [0, 1]);
+  // One that was behind: the days show what the count missed.
+  const b = G.validate({ xp: 90, days: { '2026-12-21': 30, '2026-12-22': 30, '2026-12-23': 30 }, streak: { count: 1, last: '2026-12-23', best: 3 } });
+  check('where the days show a longer row than was counted, the days are right', G.streakNow(b, '2026-12-23'), 3);
+}
+{
   const s = G.blank();
   const xmas = n => () => n;
   const a = G.finishLesson(s, 'u2-bj5', { accuracy: 0.95, notes: 49 }, '2026-12-01', { concert: true, xmas: xmas(1) });
@@ -185,7 +196,11 @@ check('26 badges, each with a name, a way to it and a picture', [G.BADGES.length
   check('a lesson has stars and times and no more; a mark that is none, a day that is none', (o => [o.lessons, o.songs, o.review])(G.validate({
     lessons: { 'u1-cde': { stars: 3, times: 1, top: 80, hard: [1], key: 2 } }, songs: { noak: { stars: 1, times: 1, hard: ['x'], key: 5 } }, review: { last: 'igår', times: 2 } })),
   [{ 'u1-cde': { stars: 3, times: 1 } }, { noak: { stars: 1, times: 1 } }, { last: null, times: 2 }]);
-  check('forty songs of one\'s own are kept', G.validate({ own: Array.from({ length: 50 }, (_, k) => ({ id: `own-${k}`, title: `Låt ${k}`, text: 'C D' })) }).own.length, 40);
+  check('two hundred songs of one\'s own are kept', G.validate({ own: Array.from({ length: 250 }, (_, k) => ({ id: `own-${k}`, title: `Låt ${k}`, text: 'C D' })) }).own.length, 200);
+  check('each song has an id of its own, whatever a file says', G.validate({ own: ['own-2', 'own-2', '<b>', 'own-a', undefined, 'own-a', 'own-3', ['own-b'], { toString: 1 }].map((id, k) => ({ id, title: `Låt ${k}`, text: 'C D' })) }).own.map(e => e.id),
+    ['own-2', 'own-3', 'own-4', 'own-a', 'own-5', 'own-6', 'own-7', 'own-8', 'own-9']);
+  check('the family link\'s marks are kept, but not what is none', [{ mark: 'elsa.x7', ownMark: '.q1' }, { mark: '', ownMark: 5 }, { mark: 'x'.repeat(81), ownMark: null }].map(x => (o => ['mark' in o, 'ownMark' in o, o.mark, o.ownMark])(G.validate(x))),
+    [[true, true, 'elsa.x7', '.q1'], [false, false, undefined, undefined], [false, false, undefined, undefined]]);
   check('and the marks of a song', s.songs, { noak: { stars: 2, times: 1, top: 80, hard: [2, 5], key: 77 }, blinka: { stars: 1, times: 1, top: 100 } });
   check('a store read back is itself', G.validate(JSON.parse(JSON.stringify(s))), s);
   check('a store from before these were kept is as good', (o => [o.skill, o.best, o.review, o.at, o.settings.songLetters])(G.validate({ xp: 5 })), [{}, {}, { last: null, times: 0 }, null, null]);
@@ -219,6 +234,8 @@ const sorted = v => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'objec
   const other = G.merge(pad, phone);
   check('either way round the same is kept', sorted([other.lessons, other.days, other.streak, other.xp, other.own.length]), sorted([both.lessons, both.days, both.streak, both.xp, 2]));
   check('what is merged can be stored and read back', sorted(G.validate(JSON.parse(JSON.stringify(both)))), sorted(both));
+  const marked = (s, mark) => Object.assign({}, s, mark ? { mark, ownMark: `.${mark}` } : {});
+  check('the family link\'s marks: this one\'s own, and never the copy\'s', [[marked(phone, 'a'), marked(pad, 'b')], [phone, marked(pad, 'b')]].map(([a, b]) => (m => [m.mark, m.ownMark])(G.merge(a, b))), [['a', '.a'], [undefined, undefined]]);
 }
 {
   /* Of each thing the better, now the one's and now the other's. */
@@ -253,7 +270,21 @@ const sorted = v => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'objec
   const old = Object.assign(G.blank(), { own: [Object.assign({}, mine.own[0], { text: 'C D E' })] });
   check('a song that has been changed on one of them stays as it is here', G.merge(mine, old).own.map(s => s.text), ['C D']);
   const many = (n, from) => Object.assign(G.blank(), { own: Array.from({ length: n }, (_, k) => ({ id: `own-${from + k}`, title: `Låt ${from + k}`, text: 'C D', time: 4, pickup: 0, bpm: 90, own: true })) });
-  check('and there is an end to how many songs are kept', G.merge(many(38, 0), many(9, 50)).own.length, 40);
+  check('of two devices that are both almost full no song is lost', G.merge(many(38, 0), many(39, 50)).own.length, 77);
+  check('and there is an end to how many songs are kept', G.merge(many(38, 0), many(199, 50)).own.length, 200);
+  check('the other of two versions is called so, however long the title is', ['Visan', 'x'.repeat(60)].map(title => G.validate({ own: [{ title: G.second(title), text: 'C D' }] }).own[0].title), ['Visan (2)', `${'x'.repeat(56)} (2)`]);
+}
+{
+  /* Days in a row: [how many, the last day in December]. */
+  const row = ([count, day], best = count) => ({ count, last: day ? `2026-12-${String(day).padStart(2, '0')}` : null, best });
+  const days = list => Object.fromEntries(list.map(d => [`2026-12-${String(d).padStart(2, '0')}`, 10]));
+  const joined = (a, b, list = []) => { const s = G.joinStreaks(row(a), row(b), days(list)); return [s.count, Number((s.last || '').slice(8)), s.best]; };
+  check('two rows of days: apart it is the later one, the longer is still the best', [joined([5, 9], [2, 20]), joined([2, 20], [5, 9])], [[2, 20, 5], [2, 20, 5]]);
+  check('... that touch or overlap they are one row', [joined([5, 9], [2, 11]), joined([5, 9], [4, 11]), joined([300, 9], [1, 10]), joined([1, 10], [300, 9])], [[7, 11, 7], [7, 11, 7], [301, 10, 301], [301, 10, 301]]);
+  check('... one within the other is the longer', [joined([9, 9], [2, 9]), joined([2, 7], [9, 9])], [[9, 9, 9], [9, 9, 9]]);
+  check('... and the days they were played on fill the gaps', [joined([1, 3], [1, 5], [1, 2, 3, 4, 5]), joined([1, 3], [1, 5], [3, 5]), joined([8, 3], [1, 5], [3, 4, 5])], [[5, 5, 5], [1, 5, 1], [10, 5, 10]]);
+  check('... a day from a clock that was ahead for a while ends no row', [joined([4, 9], [1, 10], [6, 7, 8, 9, 10, 28]), joined([5, 9], [0], [5, 6, 7, 8, 9, 28])], [[5, 10, 5], [5, 9, 5]]);
+  check('... with none there is none', [joined([0], [0]), joined([0], [3, 9]), joined([0], [0], [6, 7])], [[0, 0, 0], [3, 9, 3], [2, 7, 2]]);
 }
 
 done();

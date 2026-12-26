@@ -354,7 +354,7 @@ check('the link is safe in an address', /^[A-Za-z0-9_-]+$/.test(link), true);
 const odd = { name: 'Frågor ????????? >>>>>>>>>', lang: 'en', words: [['va ?????????', 'what >>>>>>>>>']] }, oddLink = W.encodeShare(odd);
 check('also with many of the characters an address has no room for', [oddLink.split('-').length > 4, oddLink.split('_').length > 4, /^[A-Za-z0-9_-]+$/.test(oddLink), W.decodeShare(oddLink)], [true, true, true, odd]);
 const enc = obj => W.encodeShare({ name: obj.n, lang: obj.l, words: obj.w });
-check('nonsense is not a list', ['', '!!!', 'aGVq', enc({ n: 'x', l: 'fr', w: [['a', 'b']] }), enc({ n: 'x', l: 'en', w: [] })].map(W.decodeShare), [null, null, null, null, null]);
+check('nonsense is not a list', ['', '!!!', 'aGVq', enc({ n: 'x', l: 'en', w: [] }), ...['fr', 'constructor', ['en']].map(l => enc({ n: 'x', l, w: [['a', 'b']] }))].map(W.decodeShare), Array(7).fill(null));
 check('nor are bytes that are no text', W.decodeShare(Buffer.from('{"n":"\xff","l":"en","w":[["a","b"]]}', 'latin1').toString('base64url')), null);
 const hostile = W.decodeShare(enc({ n: 'x'.repeat(500), l: 'en', w: [['<img src=x onerror=alert(1)>', 'y'.repeat(500)], [1, 2], ['ok', 'fine']] }));
 check('a hostile list is cut down to text of a sane size',
@@ -378,6 +378,8 @@ check('box 3 is the last one, and two months the longest wait', [after(false, tr
 check('what was given is left as it was', (() => { const s = { n: 1, w: 0, box: 3, d: '2026-01-01' }; W.nextStat(s, false, '2026-01-02'); return s; })(), { n: 1, w: 0, box: 3, d: '2026-01-01' });
 check('a word without a day is due', W.dueIn({ n: 2, w: 0, box: 3 }, '2026-01-01'), 0);
 check('and steps there are none of count as the last', W.dueIn({ n: 9, w: 0, box: 3, s: 9, d: '2026-01-01' }, '2026-01-02'), 59);
+const ahead = { n: 3, w: 0, box: 3, d: '2027-06-01', s: 1 };
+check('one answered on a day that has not come is due now, and to be right then proves nothing', [W.dueIn(ahead, '2026-12-25'), W.nextStat(ahead, true, '2026-12-25')], [0, { ...ahead, n: 4, d: '2026-12-25' }]);
 check('what the boxes are called', [undefined, { box: 1 }, { box: 2 }, { box: 3 }].map(W.statusOf), ['none', 'ova', 'nara', 'kan']);
 
 /* right or wrong on a day, and then how many days it rests */

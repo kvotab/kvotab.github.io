@@ -214,13 +214,18 @@ const PN_GAME = (() => {
       tune: 0,                        // how the piano is tuned, in cents from 440 Hz
       loudness: null,                 // how loud it comes in through this microphone: piano-ear.js's loudness()
       settings: Object.assign({}, SETTINGS),
+      // mark, ownMark: the family link's (piano-family.js), once the store has been shared. Never in a link or a file.
     };
   }
 
   /* The games of the practice tab that keep a record. */
   const GAMES = Object.freeze(['chase', 'chaseBass', 'copy', 'ear']);
-  /* The player's own songs: as many as this are kept. */
-  const MOST_OWN = 40;
+  /* The player's own songs: as many as this are kept. A family has them in
+     common, so that there is room for those of several. */
+  const MOST_OWN = 200;
+  /* The same song changed in two places: both are kept, and this is what the
+     one that has to give way is called. */
+  const second = title => `${title.slice(0, 56)} (2)`;
 
   const count = (v, max) => (Number.isFinite(v) && v >= 0 ? Math.min(max, Math.floor(v)) : 0);
   const isObject = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -229,6 +234,7 @@ const PN_GAME = (() => {
   function validate(raw) {
     const s = blank();
     if (!isObject(raw)) return s;
+    for (const k of ['mark', 'ownMark']) if (typeof raw[k] === 'string' && raw[k] && raw[k].length <= 80) s[k] = raw[k];
     s.xp = count(raw.xp, 1e7);
     s.notes = count(raw.notes, 1e8);
     if (isObject(raw.days)) {
@@ -276,8 +282,10 @@ const PN_GAME = (() => {
     if (Array.isArray(raw.own)) {
       for (const e of raw.own.slice(0, MOST_OWN)) {
         if (!isObject(e) || typeof e.text !== 'string' || typeof e.title !== 'string') continue;
+        let id = typeof e.id === 'string' && /^own-\w{1,20}$/.test(e.id) ? e.id : '';
+        for (let n = s.own.length + 1; !id || s.own.some(x => x.id === id); n++) id = `own-${n}`;
         s.own.push({
-          id: /^own-[\w]{1,20}$/.test(e.id) ? e.id : `own-${s.own.length + 1}`,
+          id,
           title: e.title.slice(0, 60),
           text: e.text.slice(0, 4000),
           time: e.time === 3 ? 3 : 4,
@@ -304,12 +312,13 @@ const PN_GAME = (() => {
     return s;
   }
 
-  /* The longest run of days with points, and the one the last day ends. */
-  function runs(days) {
+  /* The longest run of days with points, and the one the last day ends; end:
+     the days after this one do not count. */
+  function runs(days, end) {
     let best = 0;
     let n = 0;
     let last = null;
-    for (const d of Object.keys(days).filter(k => days[k] > 0).sort()) {
+    for (const d of Object.keys(days).filter(k => days[k] > 0 && !(end && k > end)).sort()) {
       n = last && addDays(last, 1) === d ? n + 1 : 1;
       last = d;
       best = Math.max(best, n);
@@ -317,11 +326,27 @@ const PN_GAME = (() => {
     return { last, count: n, best };
   }
 
+  /* The days in a row of two devices, as one: days has the points of both.
+     It ends where the later of them ends, and goes back from there as far as
+     the two rows and the joined days do without a gap. A day after that is one
+     from a clock that was ahead. */
+  function joinStreaks(a, b, days) {
+    const run = runs(days, [a.last, b.last].filter(Boolean).sort().pop());
+    const rows = [a, b, run].filter(x => x.last).sort((x, y) => (x.last < y.last ? 1 : x.last > y.last ? -1 : 0));
+    const last = rows.length ? rows[0].last : null;
+    let count = 0;
+    for (const x of rows) {
+      const before = Math.round((Date.parse(last) - Date.parse(x.last)) / 864e5);   // days from its end to the end
+      if (before <= count) count = Math.max(count, before + x.count);
+    }
+    return { count, last, best: Math.max(a.best, b.best, count, run.best) };
+  }
+
   /**
    * What two devices remember, as one: of each thing the better, so that
    * nothing is lost and doing it twice changes nothing. mine keeps its
-   * settings, and how the piano sounds in its microphone; both are validated
-   * stores and neither is changed.
+   * settings, its marks, and how the piano sounds in its microphone; both are
+   * validated stores and neither is changed.
    */
   function merge(mine, other) {
     const s = validate(JSON.parse(JSON.stringify(mine)));
@@ -330,14 +355,7 @@ const PN_GAME = (() => {
     // Points won on different days, on two devices, are all somebody's own.
     s.xp = Math.max(s.xp, o.xp, Object.values(s.days).reduce((a, b) => a + b, 0));
     s.notes = Math.max(s.notes, o.notes);
-    const run = runs(s.days);
-    const late = [s.streak, o.streak].filter(x => x.last).sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : b.count - a.count))[0];
-    s.streak = {
-      count: Math.max(late ? late.count : 0, !late || run.last === late.last ? run.count : 0),
-      last: late ? late.last : run.last,
-      best: 0,
-    };
-    s.streak.best = Math.max(mine.streak.best, o.streak.best, s.streak.count, run.best);
+    s.streak = joinStreaks(s.streak, o.streak, s.days);
     for (const k of Object.keys(o.lessons)) {
       const a = s.lessons[k];
       const b = o.lessons[k];
@@ -372,11 +390,18 @@ const PN_GAME = (() => {
     return s;
   }
 
+  /* The row that ends today, or before. A day after today is from a clock that
+     was ahead, and does not count. Where the days show a longer row than was
+     counted, the clock was wrong when it was counted. */
+  function rowOf(store, today) {
+    const shown = runs(store.days, today);
+    return store.streak.last > today || shown.count > store.streak.count ? shown : store.streak;
+  }
   /* The days in a row as of today: a count that ended before yesterday is over. */
   function streakNow(store, today) {
-    const last = store.streak.last;
+    const { last, count: n } = rowOf(store, today);
     if (!last) return 0;
-    return last === today || last === addDays(today, -1) ? store.streak.count : 0;
+    return last === today || last === addDays(today, -1) ? n : 0;
   }
 
   /* The last seven days, oldest first: { day, xp, met }. */
@@ -461,19 +486,16 @@ const PN_GAME = (() => {
 
   function addPoints(store, xp, today) {
     const beforeDay = store.days[today] || 0;
+    const before = streakNow(store, today);
+    const after = rowOf(store, today).last === today ? before : before + 1;
+    store.streak = { count: after, last: today, best: Math.max(store.streak.best, after) };
     store.xp += xp;
     store.days[today] = beforeDay + xp;
-    const before = streakNow(store, today);
-    if (store.streak.last !== today) {
-      store.streak.count = before + 1;
-      store.streak.last = today;
-      store.streak.best = Math.max(store.streak.best, store.streak.count);
-    }
     const days = Object.keys(store.days).sort();
     for (const d of days.slice(0, Math.max(0, days.length - 400))) delete store.days[d];
     return {
       xp,
-      streak: { before, after: store.streak.count, grew: store.streak.count > before },
+      streak: { before, after, grew: after > before },
       goal: { before: beforeDay, after: store.days[today], target: store.settings.goal, reached: beforeDay < store.settings.goal && store.days[today] >= store.settings.goal },
     };
   }
@@ -591,7 +613,7 @@ const PN_GAME = (() => {
 
   return {
     matches, createWait, createTempo, stars, WINDOW, RING_MS, HINT_AFTER,
-    dayKey, addDays, SETTINGS, GAMES, MOST_OWN, blank, validate, merge, streakNow, week, level, totalStars,
+    dayKey, addDays, SETTINGS, GAMES, MOST_OWN, second, blank, validate, joinStreaks, merge, streakNow, week, level, totalStars,
     BADGES, award, lessonXp, finishLesson, finishSong, finishReview, finishGame, markHard,
   };
 })();

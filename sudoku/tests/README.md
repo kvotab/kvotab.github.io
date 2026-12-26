@@ -1,6 +1,6 @@
 # Tests for sudoku.html (Sudoku)
 
-Ten suites. Six run in Node and need nothing else:
+Twelve suites. Seven run in Node and need nothing else:
 
     node sudoku/tests/test-engine.js     # the engine, about ten seconds
     node sudoku/tests/test-scan.js       # the picture reader, about a minute
@@ -8,6 +8,7 @@ Ten suites. Six run in Node and need nothing else:
     node sudoku/tests/test-picks.js      # several cells at once, at once
     node sudoku/tests/test-moves.js      # moves, at once
     node sudoku/tests/test-words.js      # the words, a few seconds
+    node sudoku/tests/test-family.js     # what a family's devices share, a few seconds
 
 `test-engine.js` checks the grid and the exact solver (a proper puzzle has
 one solution, an open one several, a broken one none; the node cap gives
@@ -80,12 +81,17 @@ puzzles' rule (the three puzzles of every day the same as the page has
 always given, each a number of the library, the archive from the page's
 first day), a puzzle solved on its own day or later (after midnight is
 later), the streak (it runs on to yesterday and today, a day missed ends it,
-only days solved on the day count, the best the longest run), which games
+only days solved on the day count, the best the longest run; a day that has
+not come, by a clock that was wrong, does nothing to it), which games
 are worth offering to carry on (a digit, a note or a colour of the
-player's; notes the page wrote at the start do not count), the next puzzle of
+player's; notes the page wrote at the start do not count), how a game is kept
+(it is as old as the last thing done on its board, however long it lies open;
+thirty at most, those played last), the next puzzle of
 a level (in order or any, one neither solved nor begun), the history (a
 library game kept by its number, any other by its cells, a day's puzzle solved
-later marked so, the newest 1,000 kept, a level's last times), whether a time
+later marked so, the newest 1,000 kept, a level's last times), what a game
+solved is counted as (once, however often and wherever the same attempt at the
+puzzle comes to its end), whether a time
 is a level's first, a new best or neither, the address that opens a puzzle
 again, with or without a time to beat, and what an address says. A game as it
 stands goes into an address whole (level, number, time, clues, digits, notes),
@@ -95,7 +101,8 @@ and read back with every field as it was; a file that is no JSON, of another
 kind or of a later version refused; and of any file only what has the right
 form kept, so that nothing in it reaches an object's prototype, a setting of
 the wrong type, a game with no puzzle or a move that is no move is left out,
-and a game to carry on that is not there is none.
+and a game to carry on that is not there is none. What the browser has kept is
+put right in the same way each time it is read.
 
 `test-picks.js` checks what happens to several cells at once: a digit
 noted in every empty one, taken out of all when every empty one has it, and
@@ -118,6 +125,29 @@ page before its script runs the English words; the Help paragraph for paragraph
 in both, with no markup but keys; and the names of cells, rows, columns and
 boxes that the page finds in the words of a hint, checked against the hint
 itself in every step of puzzles of all seven levels.
+
+`test-family.js` has a person's devices without any page, brought in step by the
+family link's own code (`family/js/family-sync.js`). A game goes to the others
+as it stands, and only its board says who has gone on with it: a page that lies
+open and lets its clock run takes nothing back. One that two have gone on with
+at the same time becomes two, unless all that has been done on the one is on the
+other, and stays two for as long as they both go on; and no board is ever put
+together of two. A game solved is gone from those in progress everywhere and is
+counted once, also when it is solved on both, when an answer was lost on the
+way, at a first meeting and after a file was read in. What two have solved, been
+shown and practised is added up; the statistics begun anew on one device are so
+on the other, but for what is solved after that. Where there is no room (thirty
+games, 1,000 games solved, 400 times) the same ones stay on every device, and
+nothing goes to and fro. An earlier day that is brought back brings what has
+gone since then, and changes nothing that has been done, chosen or practised
+after it. The server is told how much somebody has taken away, for it keeps the
+box from before that: a board put away or begun again, or the statistics begun
+anew, but not what leaves by itself when a board is solved, a note comes off it
+or a list is full. A clock that was wrong, a box from a later version of the
+page or with something odd in it, stops nothing. At the end devices do things at
+random (`family/tests/adapter.js`) and must all end with the same, and one puzzle
+is solved over and over on three of them, each attempt counted once:
+`test-family.js 200 7` tries 200 rounds from the seed 7.
 
 Three drive the page in headless Chrome, with real key presses, mouse clicks
 and touches:
@@ -290,7 +320,8 @@ when the page is opened anew.
     order or any of the level by the setting; and a number typed in the
     library.
   * tabs: the page open in two tabs, neither undoing what is done in the
-    other, nor closing the hint or the path that is open there.
+    other, nor closing the hint or the path that is open there; a game solved in
+    one of them said to be so in the other, and not counted there once more.
   * dialogs: the settings, longer than the window, by the mouse and by the
     keyboard, whose ring shows only where the keyboard is used; the card at the
     end of a game, the keyboard on its next puzzle; the keyboard keeping its
@@ -332,6 +363,40 @@ naming the question; `SU_SLOW=<n>` slows the page's thread n times and
 has a pace: two things in one place are never pressed within half a second,
 which the page would take for a double tap. No box of the browser's own may
 open, and no part may leave an error on the page or on its console.
+
+## A family's devices
+
+The last suite has several devices at once: browser contexts with a storage of
+their own, in a Chrome without sound that it starts itself, with a server for the
+pages and one for the family (`family/tests/devices.py`, which also says how to run
+it in Safari's engine), on free ports:
+
+    python3 sudoku/tests/test-family-ui.py               # every part, a few minutes
+    python3 sudoku/tests/test-family-ui.py boards tabs   # these parts
+
+| Part | What it does |
+|---|---|
+| `without` | no server, or nobody who has asked for a family: nothing of it is in the way, nothing is sent, and what is kept and asked is what it is without it |
+| `together` | somebody has played on a tablet, a parent makes a family on a computer, and the one who played goes on there in the middle of a game |
+| `boards` | two devices without contact: each goes on with the same puzzle, which is said on both when they meet, and each solves others; the keyboard's place in the lists that change meanwhile |
+| `elsewhere` | a game solved on one device while it is on the board of the other, and begun anew after that |
+| `away` | a game put away on one device |
+| `anew` | the statistics begun anew on one device, while a puzzle is solved on the other |
+| `file` | a file with progress: an old one of one's own, and somebody else's |
+| `forget` | everything forgotten in one browser: the family's other devices keep what they have |
+| `tabs` | two tabs of one device beside another device |
+| `unheard` | another tab that saves each time this one looks or is pressed: nothing of either goes, whatever is done |
+| `hands` | a finger on the page, the menu, a digit, a colour or several cells held, a hint, the solution path, a question, a practice, a puzzle half typed in, a picture read: what is new waits, but not for what has been left for two minutes |
+| `by_itself` | nobody presses anything: what is new comes when the page is looked at again, or at the first touch where it has lain in sight for long, and what is looked at and what has the keyboard stay where they were; and what is only one device's own is not told to the others |
+| `person` | somebody else plays here, and then the first one again: each has their own games and their own statistics |
+| `turned` | the same, said in one tab while another is in the middle of something, awake or asleep: that ends, and none of it is with what the other has done |
+| `unmarked` | tabs from before there was a family, asleep until somebody has gone on in another one |
+| `address` | the family's link, opened in the page in the middle of a game too |
+| `offline` | no connection, in a family: the page comes up from its own copy, a game is played to its end, and it goes to the others when there is one again (Chrome only) |
+| `earlier` | what was there the day before is brought back, and what has been done since stays |
+| `readable` | the section in the settings and the family's dialog, light and dark, and on small windows |
+
+`FAM_SHOTS=<folder>` keeps pictures.
 
 ## The library and the digit reader
 

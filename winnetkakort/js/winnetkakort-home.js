@@ -195,6 +195,8 @@ const WK_HOME = (() => {
     const { profiles, current } = WK.store();
     $('wk-who').innerHTML = Object.entries(profiles)
       .map(([id, p]) => `<option value="${esc(id)}"${id === current ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
+    if (renamed !== current) showRename(false);
+    $('wk-rename-btn').textContent = `Byt namn på ${WK.profile().name}`;
     for (const [id, text] of [['wk-reset', 'Nollställ framstegen för'], ['wk-remove', 'Ta bort']]) {
       WK.disarm($(id));
       $(id).textContent = `${text} ${WK.profile().name}`;
@@ -238,11 +240,10 @@ const WK_HOME = (() => {
   }
 
   function addPerson() {
-    const input = $('wk-newwho');
-    const name = input.value.replace(/\s+/g, ' ').trim().slice(0, K.NAME);
-    if (!name) { input.focus(); return; }
+    const name = K.tidy($('wk-newwho').value);
+    if (!name) { $('wk-newwho').focus(); return; }
     const store = WK.store();
-    const id = K.nextId('p', Object.keys(store.profiles));
+    const id = K.nextId('p', Object.keys(store.profiles), !!store.mark);
     store.profiles[id] = K.newProfile(name);
     choosePerson(id);
     showNewPerson(false);
@@ -258,10 +259,42 @@ const WK_HOME = (() => {
     render();
   }
 
-  function showNewPerson(on) {
-    $('wk-newperson').hidden = !on;
-    $('wk-newperson-btn').hidden = on;
-    if (on) { $('wk-newwho').value = ''; $('wk-newwho').focus(); }
+  /* A name is asked for where its button is: the field takes the button's place. */
+  function showField(box, button, on, value = '') {
+    $(box).hidden = !on;
+    $(button).hidden = on;
+    if (!on) return;
+    const input = $(box).querySelector('input');
+    input.value = value;
+    input.focus();
+    input.select();
+  }
+
+  const showNewPerson = on => showField('wk-newperson', 'wk-newperson-btn', on);
+  const cancelPerson = () => { showNewPerson(false); $('wk-newperson-btn').focus(); };
+
+  /* Whose name is being written. It is not to become that of whoever is in their place when another tab has taken them away. */
+  let renamed = '';
+  function showRename(on) {
+    renamed = on ? WK.store().current : '';
+    showField('wk-rename', 'wk-rename-btn', on, WK.profile().name);
+  }
+  const cancelRename = () => { showRename(false); $('wk-rename-btn').focus(); };
+
+  function renamePerson() {
+    if (renamed !== WK.store().current) return; // the press by which it was found that they have been taken away
+    const name = K.tidy($('wk-called').value);
+    if (!name) { $('wk-called').focus(); return; }
+    WK.profile().name = name;
+    WK.save();
+    cancelRename();
+    renderWho();
+  }
+
+  function nameKey(e, done, cancel) {
+    if (e.key !== 'Enter' && e.key !== 'Escape') return;
+    e.preventDefault();
+    if (e.key === 'Enter') done(); else cancel();
   }
 
   /* ── The view ────────────────────────────────────────────────────────── */
@@ -319,14 +352,15 @@ const WK_HOME = (() => {
       'wk:who': (e, el) => choosePerson(el.value),
       'wk:newPerson': () => showNewPerson(true),
       'wk:addPerson': () => addPerson(),
-      'wk:cancelPerson': () => { showNewPerson(false); $('wk-newperson-btn').focus(); },
-      'wk:newNameKey': e => {
-        if (e.key === 'Enter') { e.preventDefault(); addPerson(); }
-        else if (e.key === 'Escape') { e.preventDefault(); showNewPerson(false); $('wk-newperson-btn').focus(); }
-      },
+      'wk:cancelPerson': () => cancelPerson(),
+      'wk:newNameKey': e => nameKey(e, addPerson, cancelPerson),
+      'wk:renamePerson': () => showRename(true),
+      'wk:saveName': () => renamePerson(),
+      'wk:cancelRename': () => cancelRename(),
+      'wk:renameKey': e => nameKey(e, renamePerson, cancelRename),
       'wk:resetPerson': (e, el) => {
         const p = WK.profile();
-        if (!WK.armed(el, `Tryck igen för att radera allt för ${p.name}`)) return;
+        if (!WK.armed(el, `Tryck igen för att radera allt för ${p.name}${WK.everywhere()}`)) return;
         const { name, look, settings } = p;
         WK.store().profiles[WK.store().current] = { ...K.newProfile(name, settings), look };
         WK.save();
@@ -335,7 +369,7 @@ const WK_HOME = (() => {
       },
       'wk:removePerson': (e, el) => {
         const { profiles, current } = WK.store(), { name } = WK.profile();
-        if (Object.keys(profiles).length < 2 || !WK.armed(el, `Tryck igen för att ta bort ${name}`)) return;
+        if (Object.keys(profiles).length < 2 || !WK.armed(el, `Tryck igen för att ta bort ${name}${WK.everywhere()}`)) return;
         delete profiles[current];
         choosePerson(Object.keys(profiles)[0]);
         notifyUser(`${name} är borttagen.`, { tone: 'success' });

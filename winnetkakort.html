@@ -34,6 +34,7 @@
   <link rel="stylesheet" href="./winnetkakort/css/winnetkakort.css?v=20261222">
   <link rel="stylesheet" href="./winnetkakort/css/card-looks.css?v=20261222">
   <link rel="stylesheet" href="./winnetkakort/css/winnetkakort-page.css?v=20261222">
+  <link rel="stylesheet" href="./family/css/family.css?v=20261225">
   <!-- The page's own mark, in the kvot mark's language (see
        winnetkakort-icon.svg): a plus sign. The 32 px PNG comes first, for a
        browser that will not take an SVG (Safari before version 26); Chrome and
@@ -184,13 +185,17 @@
         </fieldset>
         <fieldset>
           <legend>Framstegen</legend>
-          <p class="wk-help">De finns bara i den här webbläsaren. I en fil kan du ha dem i säkert förvar, eller ta med dem till en annan
+          <p class="wk-help">De finns i den här webbläsaren. I en fil kan du ha dem i säkert förvar, eller ta med dem till en annan
             dator eller surfplatta. Filen har allas framsteg och de egna högarna.</p>
           <div class="wk-buttons">
             <button type="button" class="wk-btn wk-btn-quiet" data-on-click="wk:fileSave">Spara till en fil</button>
             <button type="button" class="wk-btn wk-btn-quiet" data-on-click="wk:filePick">Läs in en fil</button>
           </div>
           <input type="file" id="wk-file" accept=".json,application/json" data-on-change="wk:fileRead" hidden>
+        </fieldset>
+        <fieldset data-family-if hidden>
+          <legend>Familjen</legend>
+          <div data-family data-text="wk-help" data-button="wk-btn wk-btn-quiet" data-row="wk-buttons"></div>
         </fieldset>
         <!-- Last: twenty looks are a long way to scroll on a phone. -->
         <fieldset class="wk-looks-field">
@@ -200,6 +205,12 @@
         </fieldset>
       </div>
       <div class="wk-person-admin">
+        <button type="button" class="wk-btn wk-btn-quiet" id="wk-rename-btn" data-on-click="wk:renamePerson"></button>
+        <span class="wk-newperson" id="wk-rename" hidden>
+          <input id="wk-called" type="text" maxlength="30" autocomplete="off" aria-label="Vad ska det stå i stället?" data-on-keydown="wk:renameKey">
+          <button type="button" class="wk-btn" data-on-click="wk:saveName">Spara</button>
+          <button type="button" class="wk-btn wk-btn-quiet" data-on-click="wk:cancelRename">Avbryt</button>
+        </span>
         <button type="button" class="wk-btn wk-btn-quiet" id="wk-reset" data-on-click="wk:resetPerson"></button>
         <button type="button" class="wk-btn wk-btn-quiet" id="wk-remove" data-on-click="wk:removePerson"></button>
       </div>
@@ -302,10 +313,15 @@
         </ul>
         <h3>Var framstegen finns</h3>
         <p>
-          Framstegen sparas bara i den här webbläsaren. Ingenting skickas någonstans. Men en webbläsare kan rensa det
-          som en sida har sparat. Safari gör det när man har använt Safari i sju dagar utan att besöka sidan. Spara därför
-          framstegen till en fil ibland, under <i>Inställningar</i>. Filen kan också läsas in på en annan dator eller
-          surfplatta. Finns samma namn redan där läggs framstegen ihop.
+          Framstegen sparas i den här webbläsaren, och skickas ingenstans<span data-family-if hidden> om du inte väljer det</span>.
+          Men en webbläsare kan rensa det som en sida har sparat. Safari gör det när man har använt Safari i sju dagar utan
+          att besöka sidan. Spara därför framstegen till en fil ibland, under <i>Inställningar</i>. Filen kan också läsas in
+          på en annan dator eller surfplatta. Finns samma namn redan där läggs framstegen ihop.
+        </p>
+        <p data-family-if hidden>
+          Vill ni öva på flera enheter, eller skriva högar åt varandra? Under <i>Familjen</i> i <i>Inställningar</i> bjuder
+          du in de andra enheterna. Då finns allas framsteg och högar på alla, och det som görs på den ena kommer till de
+          andra. Allt låses på enheten innan det skickas, så att bara familjen kan läsa det.
         </p>
         <h3>Tangenter</h3>
         <ul class="wk-keys">
@@ -490,24 +506,32 @@
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261223"></script>
 <script src="./winnetkakort/js/winnetkakort-sets.js?v=20261222"></script>
-<script src="./winnetkakort/js/winnetkakort-plan.js?v=20261222"></script>
-<script src="./winnetkakort/js/winnetkakort-own.js?v=20261222"></script>
+<script src="./winnetkakort/js/winnetkakort-plan.js?v=20261225"></script>
+<script src="./winnetkakort/js/winnetkakort-own.js?v=20261226"></script>
 <script src="./winnetkakort/js/winnetkakort-sound.js?v=20260930c"></script>
 <script src="./winnetkakort/js/card-looks.js?v=20260930"></script>
-<script src="./winnetkakort/js/winnetkakort-keep.js?v=20261222"></script>
+<script src="./winnetkakort/js/winnetkakort-keep.js?v=20261225"></script>
 <script src="./winnetkakort/js/winnetkakort-draw.js?v=20261222"></script>
 <script src="./winnetkakort/js/winnetkakort-paper.js?v=20261222"></script>
-<script src="./winnetkakort/js/winnetkakort-home.js?v=20261222"></script>
+<script src="./winnetkakort/js/winnetkakort-home.js?v=20261225"></script>
 <script src="./winnetkakort/js/winnetkakort-progress.js?v=20261222"></script>
-<script src="./winnetkakort/js/winnetkakort-round.js?v=20261222"></script>
-<script src="./winnetkakort/js/winnetkakort-boxes.js?v=20261222"></script>
-<script src="./winnetkakort/js/winnetkakort.js?v=20261222"></script>
+<script src="./winnetkakort/js/winnetkakort-round.js?v=20261225"></script>
+<script src="./winnetkakort/js/winnetkakort-boxes.js?v=20261225"></script>
+<script src="./winnetkakort/js/winnetkakort.js?v=20261225"></script>
+<script src="./cyklar/js/cyklar-qr.js?v=20261208"></script>
+<script src="./family/js/family-merge.js?v=20261225"></script>
+<script src="./family/js/family-lock.js?v=20261225"></script>
+<script src="./family/js/family-sync.js?v=20261225"></script>
+<script src="./family/js/family-words.js?v=20261225"></script>
+<script src="./family/js/family.js?v=20261225"></script>
+<script src="./winnetkakort/js/winnetkakort-family.js?v=20261225"></script>
 <script>
   KVOT.renderHeader('Winnetkakort');
   KVOT.renderNav('winnetkakort.html');
   KVOT.renderFooter();
   KVOT.initMap('kvotmap');
   WK.init();
+  WK_FAMILY.init();
 </script>
 </body>
 </html>

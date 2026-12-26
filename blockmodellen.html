@@ -27,7 +27,8 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261223a">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./blockmodellen/css/blockmodellen.css?v=20261222">
+  <link rel="stylesheet" href="./blockmodellen/css/blockmodellen.css?v=20261225">
+  <link rel="stylesheet" href="./family/css/family.css?v=20261225">
   <!-- The page's own mark, in the kvot mark's language (see
        blockmodellen-icon.svg): a block model of a comparison, two bars and
        the bit that sticks out. The 32 px PNG comes first, for a browser
@@ -144,7 +145,8 @@
     <h3>För vuxna</h3>
     <p>Sidan följer den arbetsgång i åtta steg som många svenska skolor använder (se länkarna nedan). Hjälpen trappas ner: först ett exempel som sidan visar, sedan uppgifter där blocken redan är ritade, sedan uppgifter där eleven gör alla stegen själv, och sist uppgifter där eleven svarar först och ritar bara om det behövs. Uppgifterna är skrivna för sidan, och talen slumpas fram så att varje uppgift går jämnt ut.</p>
     <p>Under <b>Träna</b> finns arbetsblad att skriva ut, med plats att rita och ett facit med modeller. Webbläsarens egen utskrift ger det som visas: uppgiften med sin modell, den egna modellen eller fusklappen.</p>
-    <p>Stjärnor, märken, dagar i rad, egna modeller, namn och inställningar sparas bara i den här webbläsaren. Inget skickas någonstans. Vill du flytta det som är gjort till en annan enhet finns en länk under <b>Inställningar</b>. En länk till en egen modell innehåller hela modellen, och det som står i den är allt som följer med.</p>
+    <p>Stjärnor, märken, dagar i rad, egna modeller, namn och inställningar sparas i den här webbläsaren, och skickas ingenstans<span data-family-if hidden> om du inte väljer det</span>. Vill du flytta det som är gjort till en annan enhet finns en länk under <b>Inställningar</b>. En länk till en egen modell innehåller hela modellen, och det som står i den är allt som följer med.</p>
+    <p data-family-if hidden>Övar ni på flera enheter? Under <b>Familjen</b> i <b>Inställningar</b> bjuder du in de andra enheterna. Då finns stjärnor, märken, dagar, namn och egna modeller på alla, och det som görs på den ena kommer till de andra. En lektion som du har börjat på kan du fortsätta med på en annan enhet. Var och en har sitt eget: på varje enhet säger ni vem det är som övar där. Allt låses på enheten innan det skickas, så att bara familjen kan läsa det.</p>
     <h3>Läs mer</h3>
     <ul>
       <li><a href="https://ncm.gu.se/2023blockmodellen/arbetsgang" target="_blank" rel="noopener">Blockmodellen: arbetsgång</a>, NCM. Ur Cecilia Christiansen och Doris Lindberg, <i>En hel del textuppgifter – Singaporemetoden</i>.</li>
@@ -186,6 +188,11 @@
         <button type="button" class="bm-btn bm-btn-quiet" data-on-click="bm:move">Flytta till en annan enhet …</button>
         <button type="button" class="bm-btn bm-btn-quiet" data-on-click="bm:reset">Börja om från början …</button>
       </div>
+      <p class="bm-set-say" data-family-if hidden>När du flyttar får du en länk med det du har gjort hittills. Med Familjen här under kommer allt du gör till era andra enheter av sig självt, även namnet och dina egna modeller.</p>
+    </fieldset>
+    <fieldset class="bm-set" data-family-if hidden>
+      <legend>Familjen</legend>
+      <div data-family data-text="bm-set-say" data-button="bm-btn bm-btn-quiet" data-row="bm-setrow"></div>
     </fieldset>
     <div class="bm-dialog-foot">
       <button type="button" class="bm-btn bm-btn-go" data-on-click="bm:close">Klar</button>
@@ -261,21 +268,29 @@
 <script src="./resources/js/site.js?v=20261223"></script>
 <script src="./blockmodellen/js/blockmodellen-problems.js?v=20261222"></script>
 <script src="./blockmodellen/js/blockmodellen-draw.js?v=20261222"></script>
-<script src="./blockmodellen/js/blockmodellen-game.js?v=20261222"></script>
-<script src="./blockmodellen/js/blockmodellen-own.js?v=20261222"></script>
+<script src="./blockmodellen/js/blockmodellen-game.js?v=20261225a"></script>
+<script src="./blockmodellen/js/blockmodellen-own.js?v=20261225"></script>
 <script src="./blockmodellen/js/blockmodellen-dom.js?v=20261222"></script>
 <script src="./blockmodellen/js/blockmodellen-sheet.js?v=20261222"></script>
 <script src="./blockmodellen/js/blockmodellen-results.js?v=20261222"></script>
 <script src="./blockmodellen/js/blockmodellen-board.js?v=20261222"></script>
 <script src="./blockmodellen/js/blockmodellen-paper.js?v=20261222"></script>
-<script src="./blockmodellen/js/blockmodellen-rita.js?v=20261222"></script>
-<script src="./blockmodellen/js/blockmodellen.js?v=20261222"></script>
+<script src="./blockmodellen/js/blockmodellen-rita.js?v=20261225a"></script>
+<script src="./blockmodellen/js/blockmodellen.js?v=20261225a"></script>
+<script src="./cyklar/js/cyklar-qr.js?v=20261208"></script>
+<script src="./family/js/family-merge.js?v=20261225"></script>
+<script src="./family/js/family-lock.js?v=20261225"></script>
+<script src="./family/js/family-sync.js?v=20261225"></script>
+<script src="./family/js/family-words.js?v=20261225"></script>
+<script src="./family/js/family.js?v=20261225"></script>
+<script src="./blockmodellen/js/blockmodellen-family.js?v=20261225a"></script>
 <script>
   KVOT.renderHeader('Blockmodellen');
   KVOT.renderNav('blockmodellen.html');
   KVOT.renderFooter();
   KVOT.initMap('kvotmap');
   BM.init();
+  BM_FAMILY.init();
 </script>
 </body>
 </html>

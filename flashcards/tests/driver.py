@@ -35,6 +35,9 @@ URL = f'{ORIGIN}/flashcards.html'
 SHOTS = os.environ.get('FC_SHOTS')
 # How long a thing may take before it counts as not happening: longer on a machine at work.
 PATIENCE = float(os.environ.get('FC_PATIENCE', '30'))
+# And how long the page may take to answer at all: longer than what waits in the page itself, and than a look at every word
+# in a look of the cards on a computer with ten things to do for each it can do.
+ANSWERS = max(180, PATIENCE + 30)
 
 KEYS = {
     'Enter': ('Enter', 13, '\r'), ' ': ('Space', 32, ' '), 'Escape': ('Escape', 27, ''), 'Tab': ('Tab', 9, ''),
@@ -124,7 +127,7 @@ class Page:
         future = asyncio.get_event_loop().create_future()
         self.pending[i] = future
         await self.ws.send(json.dumps(msg))
-        reply = await asyncio.wait_for(future, max(60, PATIENCE + 30))  # longer than what waits in the page itself
+        reply = await asyncio.wait_for(future, ANSWERS)
         if 'error' in reply:
             raise RuntimeError(f"{method}: {reply['error'].get('message')}")
         return reply['result']
@@ -234,30 +237,39 @@ class Page:
         await self.once(await self.place(selector), True)
 
     async def twice(self, selector):
-        """A double click, or a double tap: both in the same place, whatever is there the second time."""
+        """A double click, or a double tap: both in the same place, whatever is there the second time. The browser is told of
+        both at once: on a computer with much to do half a second may go by before it has answered the first."""
         where = await self.place(selector)
-        await self.once(where, self.touch)
-        await self.once(where, self.touch, count=2)
+        await self.apart(where)
+        await asyncio.gather(*self.told(where, self.touch), *self.told(where, self.touch, count=2))
+        self.last = where, time.monotonic()
 
     async def beside(self, one, other):
         """Two things beside each other, in a row, pressed one right after the other close to where they meet."""
         a, b = [await self.ev(f"(r => [r.left, r.top, r.right, r.bottom])({FIND}({json.dumps(s)}).getBoundingClientRect())") for s in (one, other)]
-        await self.once((a[2] - 3, (a[1] + a[3]) / 2), self.touch)
-        await self.once((b[0] + 3, (b[1] + b[3]) / 2), self.touch, count=2)
+        one, other = (a[2] - 3, (a[1] + a[3]) / 2), (b[0] + 3, (b[1] + b[3]) / 2)
+        await self.apart(one)
+        await asyncio.gather(*self.told(one, self.touch), *self.told(other, self.touch, count=2))
+        self.last = other, time.monotonic()
 
-    async def once(self, where, finger, count=1):
-        # Two presses in one place are a double click to the page, unless there is half a second between them.
-        near = count == 1 and max(abs(a - b) for a, b in zip(where, self.last[0])) < 30
-        if near:
+    async def once(self, where, finger):
+        await self.apart(where)
+        for told in self.told(where, finger):
+            await told
+        self.last = where, time.monotonic()
+
+    async def apart(self, where):
+        """Two presses in one place are a double click to the page, unless there is half a second between them."""
+        if max(abs(a - b) for a, b in zip(where, self.last[0])) < 30:
             await asyncio.sleep(max(0, self.last[1] + 0.6 - time.monotonic()))
+
+    def told(self, where, finger, count=1):
+        """What the browser is told of one press, in two steps."""
         at = {'x': where[0], 'y': where[1]}
         if finger:
-            await self.call('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [at]})
-            await self.call('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
-        else:
-            for kind in ('mousePressed', 'mouseReleased'):
-                await self.call('Input.dispatchMouseEvent', {'type': kind, **at, 'button': 'left', 'clickCount': count})
-        self.last = where, time.monotonic()
+            return [self.call('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [at]}),
+                    self.call('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})]
+        return [self.call('Input.dispatchMouseEvent', {'type': kind, **at, 'button': 'left', 'clickCount': count}) for kind in ('mousePressed', 'mouseReleased')]
 
     async def write(self, selector, text):
         """A field emptied, and text typed in it."""

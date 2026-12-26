@@ -8,14 +8,20 @@ step, puzzles read from a photo or the camera, a puzzle or a game as it stands
 handed on by a link or a QR code, your times and games, and play without a
 connection.
 
+What has been done is kept in the browser. A file carries it to another one, and
+a link carries a puzzle, or a game as it stands, in the address after the `#`. A
+family can have the games, the times and the training of each of them on all
+their devices ([`family/`](../family/README.md)); nothing else is sent anywhere.
+
 **Page:** [`sudoku.html`](../sudoku.html) · **On the web:** <https://kvotab.se/sudoku.html>
 
 ## Running it
 
 `sudoku.html` stays at the top of the repository, so that its address on the
-site does not change. It loads its own files from this folder and the site's
-shared ones from `resources/` and `vendors/`. To run it from a copy of the
-repository, serve the repository's top folder:
+site does not change. It loads its own files from this folder, the site's shared
+ones from `resources/` and `vendors/`, and for the family's devices those in
+`family/`; its QR codes are made by the drawing game's `cyklar/js/cyklar-qr.js`. To
+run it from a copy of the repository, serve the repository's top folder:
 
 ```sh
 python3 resources/tests/serve.py 8000
@@ -34,12 +40,13 @@ To fetch this tool without the rest of the repository:
 ```sh
 git clone --depth 1 --filter=blob:none --sparse https://github.com/kvotab/kvotab.github.io.git
 cd kvotab.github.io
-git sparse-checkout set sudoku cyklar resources vendors
+git sparse-checkout set sudoku family cyklar resources vendors
 ```
 
-That fetches this folder, `cyklar/` (whose QR codes a shared puzzle uses), and
-the site's shared `resources/` and `vendors/`, with the pages at the top of the
-repository but not the history (drop `--depth 1` to have it). Serve it as above.
+That fetches this folder, the family link, `cyklar/` (whose QR codes a shared
+puzzle and an invitation to the family use), and the site's shared `resources/`
+and `vendors/`, with the pages at the top of the repository but not the history
+(drop `--depth 1` to have it). Serve it as above.
 The other pages come along, but each needs its own folder.
 
 ## What is in this folder
@@ -55,7 +62,8 @@ The other pages come along, but each needs its own folder.
 | `js/sudoku-board.js` | the board, for play, for the lessons, for a picture's reading and for printing |
 | `js/sudoku-moves.js` | moves: done and taken back, from one position to another, the colours of single notes, and the way back to before a game went wrong |
 | `js/sudoku-picks.js` | several cells at once: a digit, a colour or Erase on all of them, and the cells a drag passes over |
-| `js/sudoku-record.js` | the record of play: days and the daily puzzles' rule, the streak, the games in progress, the next puzzle of a level, the history of games solved, the addresses of puzzles and of games as they stand, and the progress file |
+| `js/sudoku-record.js` | the record of play: what is kept and how it is put right when it is read, days and the daily puzzles' rule, the streak, the games in progress, the next puzzle of a level, the history of games solved, the addresses of puzzles and of games as they stand, and the progress file |
+| `js/sudoku-family.js` | what a family's devices share of that, and how what two devices have is put together |
 | `js/sudoku-worker.js` | new puzzles and pictures, off the page |
 | `js/sudoku.js` | the page and its views |
 | `data/l<level>-<chunk>.txt`, `data/index.json` | the library: seven levels of 10,000 puzzles, each graded |
@@ -65,9 +73,9 @@ The other pages come along, but each needs its own folder.
 | `css/sudoku.css` | the page's layout |
 | `tests/` | the tests |
 
-The files for the engine, the words, the pictures, the moves and the record know
-nothing of the page, so Node runs them as they are for the tests. The QR code of
-a shared puzzle is made by `../cyklar/js/cyklar-qr.js`.
+The files for the engine, the words, the pictures, the moves, the record and what
+a family shares know nothing of the page, so Node runs them as they are for the
+tests.
 
 ## Tests
 
@@ -78,10 +86,12 @@ node sudoku/tests/test-record.js    # the record of play, the daily puzzles' rul
 node sudoku/tests/test-picks.js     # several cells at once
 node sudoku/tests/test-moves.js     # moves, done and taken back
 node sudoku/tests/test-words.js     # the words in both languages, and the Help
+node sudoku/tests/test-family.js    # what a family's devices share, and how it is put together
 python3 sudoku/tests/test-ui.py     # needs a server and a headless Chrome
 python3 sudoku/tests/test-ui-more.py  # the same, and a port of its own to play without a connection
 python3 sudoku/tests/test-ui-play.py  # likewise a server and a headless Chrome
 python3 sudoku/tests/test-webkit.py # Safari's engine: needs a Mac with swiftc, no server
+python3 sudoku/tests/test-family-ui.py # a family's devices: starts what it needs
 ```
 
 [tests/README.md](tests/README.md) says what each test checks and against what,

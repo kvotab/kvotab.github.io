@@ -348,6 +348,10 @@ async def notes_suite(page):
 
 # ── The browser's Back ───────────────────────────────────────────────────────
 
+# Whether the page has a place of its own in the browser's history.
+PLACE = '!!(history.state && history.state.pn)'
+
+
 async def back_suite(page):
     await page.load(store=OPEN)
     here = await page.ev('location.href')
@@ -360,7 +364,7 @@ async def back_suite(page):
     check('back: away from home the page has a place of its own in the browser', await page.js('history.state'), {'pn': True})
     await back()
     check('back: from a song to the list', [await settle(page, 'PN.inspect().view', 'home'), (await page.state())['tab'], await page.ev('location.href')], ['home', 'songs', here])
-    check('back: ... and nothing is left behind', await page.js('history.state'), None)
+    check('back: ... and nothing is left behind', await page.ev(PLACE), False)
 
     await page.click('.pn-song[data-song="noak"]')
     await page.click('#pn-song-play')
@@ -368,12 +372,12 @@ async def back_suite(page):
     await back()
     check('back: from what is played to its song', await settle(page, 'PN.inspect().view', 'song'), 'song')
     await page.click('[data-on-click="pn:songBack"]')
-    check('back: the page\'s own way home takes the place away', [await settle(page, 'history.state', None), (await page.state())['view']], [None, 'home'])
+    check('back: the page\'s own way home takes the place away', [await settle(page, PLACE, False), (await page.state())['view']], [False, 'home'])
     # Home and away again before the browser has taken its step back.
     await page.click('.pn-song[data-song="noak"]')
     await page.ev("document.querySelector('[data-on-click=\"pn:songBack\"]').click(); document.querySelector('.pn-song[data-song=\"noak\"]').click()")
-    await settle(page, '!!(history.state && history.state.pn)', False, tries=20)
-    check('back: home and away again at once, there is a place again', [await settle(page, '!!(history.state && history.state.pn)', True), (await page.state())['view']], [True, 'song'])
+    await settle(page, PLACE, False, tries=20)
+    check('back: home and away again at once, there is a place again', [await settle(page, PLACE, True), (await page.state())['view']], [True, 'song'])
     # The end of a song leads back to it, by any way.
     await page.click('#pn-song-play')
     await settle(page, 'PN.inspect().view', 'lesson')
@@ -381,7 +385,7 @@ async def back_suite(page):
     await page.key('Escape', 'Escape', 27)
     check('Escape: from the end of a song to its page', [(await page.state())['view'], (await page.state())['songPage']['id']], ['song', 'noak'])
     await page.click('[data-on-click="pn:songBack"]')
-    await settle(page, 'history.state', None)
+    await settle(page, PLACE, False)
 
     # In the middle of a lesson it asks, and staying stays.
     await page.click('#pn-tab-path')
@@ -397,13 +401,13 @@ async def back_suite(page):
     await back()
     await settle(page, "document.getElementById('pn-ask').open", True)
     await page.click('#pn-ask-yes')
-    check('back: yes, and it is home', [await settle(page, 'PN.inspect().view', 'home'), await settle(page, 'history.state', None)], ['home', None])
+    check('back: yes, and it is home', [await settle(page, 'PN.inspect().view', 'home'), await settle(page, PLACE, False)], ['home', False])
 
     # Escape, and a lesson that is over.
     await start(page, 'u1-cde')
     await page.key('Escape', 'Escape', 27)
     check('Escape: out of a lesson that is not begun', (await page.state())['view'], 'home')
-    await settle(page, 'history.state', None)
+    await settle(page, PLACE, False)
     await start(page, 'u1-cde')
     await solve(page)
     asks = "document.getElementById('pn-ask').open"
@@ -417,7 +421,7 @@ async def back_suite(page):
     await page.key('a', 'KeyA', 65)
     check('keys: letters are no piano while the question is open', [await page.ev(asks), (await page.state())['last']], [True, before])
     await page.click('#pn-ask-yes')
-    await settle(page, 'history.state', None)
+    await settle(page, PLACE, False)
     await start(page, 'u1-cde')
     await finish(page)
     await back()
@@ -427,7 +431,7 @@ async def back_suite(page):
     await start(page, 'u1-cde')
     await page.ev('window.__old = true; location.reload()')
     await settle(page, "typeof PN !== 'undefined' && !window.__old && document.readyState === 'complete' && document.querySelectorAll('.pn-node').length > 10", True)
-    check('back: the page opened again in a lesson is home, with no place left behind', [await settle(page, 'history.state', None), (await page.state())['view'], await page.ev('location.href')], [None, 'home', here])
+    check('back: the page opened again in a lesson is home, with no place left behind', [await settle(page, PLACE, False), (await page.state())['view'], await page.ev('location.href')], [False, 'home', here])
     await start(page, 'u1-cde')
     check('back: and the next lesson has its own', await page.js('history.state'), {'pn': True})
 
