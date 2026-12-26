@@ -1647,6 +1647,9 @@ async function collectRadionuclideGroup(path, enabledFiles, shared, { selectedIt
  */
 async function createRadionuclidesChart(path, savedAxisState) {
   const overtaken = chartBegins();
+  // One group, or several drawn a panel each. (Asked before the waits below:
+  // what is selected after them may be another, whose values are being read.)
+  const panels = radionuclidePanels(path);
   savedAxisState = axesToKeep(savedAxisState);
   // As createPlotlyChart: a toggle's redraw keeps the preset selected.
   if (!_axesLocked && !savedAxisState) resetPresetDropdown();
@@ -1668,9 +1671,6 @@ async function createRadionuclidesChart(path, savedAxisState) {
   setIterationSelectorVisible(false);
   populateBackgroundSelector([{ value: '__none__', label: 'No background' }], '__none__');
   
-  // One group, or several drawn a panel each: see radionuclidePanels.
-  const panels = radionuclidePanels(path);
-
   const selectedIterIdx = selectedIterationIndex();
 
   // Show "Show Ratio" checkbox only when exactly 2 files are enabled (thick + thin lines)

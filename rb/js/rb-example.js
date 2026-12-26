@@ -131,6 +131,7 @@ async function openMadeFile(name, context) {
  * @returns {Promise<void>}
  */
 async function openExample(names = EXAMPLE_FILES.map(({ name }) => name)) {
+  const before = selectionNow();
   setFileLoadProgress(null, 'Making the example…');
   try {
     for (const name of names) await openMadeFile(name, 'openExample');
@@ -140,6 +141,7 @@ async function openExample(names = EXAMPLE_FILES.map(({ name }) => name)) {
     reportFailure('openExample', err, { userMessage: 'The example could not be made.' });
     return;
   }
+  if (!nothingChosenSince(before)) return;
   putSelection({ mode: 'group', items: [{ path: '/dose/lake', fileKey: isIntersectMode() || isUnionMode() ? null : names[0] }] });
   await revealSelection();
 }

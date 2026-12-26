@@ -345,6 +345,12 @@ function restoreFileBoxFocus(list, focus) {
   if (target) target.focus({ preventScroll: true });
 }
 
+/** Whether the keyboard is where it was left when what had it went, or on a box: not where its reader has gone on to since. */
+function keyboardStayedByBoxes() {
+  const at = document.activeElement;
+  return !at || at === document.body || !!at.closest('#fileTabs, #rbUndo');
+}
+
 /**
  * Close a file from its box. With the keyboard on the box, it goes to the
  * next box (the one before, at the end), or to Open when none is left.
@@ -357,7 +363,7 @@ async function closeFileBox(fileName, keepFocus) {
   const at = fileOrder.indexOf(fileName);
   const next = at < 0 ? null : (fileOrder[at + 1] ?? fileOrder[at - 1] ?? null);
   await closeForNow([fileName]);
-  if (!keepFocus) return;
+  if (!keepFocus || !keyboardStayedByBoxes()) return;
   const list = document.getElementById('fileTabs');
   if (next && fileOrder.includes(next)) restoreFileBoxFocus(list, { file: next, close: false });
   else document.getElementById('rbOpen')?.focus({ preventScroll: true });

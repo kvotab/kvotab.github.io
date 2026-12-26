@@ -1546,6 +1546,11 @@
       overflow-y: auto;
       display: flex;
       flex-direction: column;
+      transition: opacity 0.15s;
+    }
+    /* What it shows is on its way out: what has been chosen since is being read (sayReading, rb-init.js) */
+    .right-panel-content[aria-busy="true"] {
+      opacity: 0.45;
     }
     /* Its bar (8px, section 17) stands in the panel's padding, 4px from what it
        scrolls and from the panel's edge, and its place is kept when there is
@@ -4949,6 +4954,8 @@
       margin: 0;
       padding: 0;
       overflow: visible;
+      opacity: 1;
+      transition: none;
     }
     .rb-paper-head {
       margin: 0 0 10px;

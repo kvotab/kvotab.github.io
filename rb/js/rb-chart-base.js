@@ -167,13 +167,14 @@ function showTimeChartControls(preview = false) {
 /** How many names the chart's heading has before it says how many more there are. */
 const CHART_NAMES_SHOWN = 3;
 
-/** What the chart is of: the paths selected, and the files they are drawn from. */
+/** What the chart on the page is of: the paths, datasets' or groups' (mode), and the files they are drawn from. */
 function drawnNow() {
-  const { items } = selectionNow();
+  const { mode, items, ticked } = selectionShown();
   return {
+    mode,
     paths: [...new Set(items.map(({ path }) => path))],
     files: [...new Set(items.flatMap(({ path, fileKey }) => (fileKey ? [fileKey]
-      : getEnabledFiles().filter(key => checkDatasetExistsInFile(loadedFiles[key], path)))))]
+      : ticked.filter(key => loadedFiles[key] && checkDatasetExistsInFile(loadedFiles[key], path)))))]
   };
 }
 
@@ -182,16 +183,16 @@ function drawnNow() {
  * names of its path, and the file that is in; several, by how many they are.
  *
  * @param {string} ending - '.png', or '_lines.csv' for one of two of a kind
- * @param {{paths: string[], files: string[]}} [of] - What is drawn
+ * @param {{mode: string, paths: string[], files: string[]}} [of] - What is drawn
  * @returns {string}
  */
-function chartFileName(ending, { paths, files } = drawnNow()) {
+function chartFileName(ending, { mode, paths, files } = drawnNow()) {
   const what = paths.length === 1 ? paths[0].split('/').filter(Boolean).slice(-2).join('_')
-    : paths.length ? `${paths.length}_${selectedGroups.length > 1 ? 'groups' : 'datasets'}` : 'chart';
+    : paths.length ? `${paths.length}_${mode === 'groups' ? 'groups' : 'datasets'}` : 'chart';
   return `${fileNameOf([what, files.length === 1 ? fileStem(files[0]) : ''])}${ending}`;
 }
 
-/** The chart's heading: what is selected by its name, and after that where it is, in the tree and in which files. */
+/** The chart's heading: what is drawn by its name, and after that where it is, in the tree and in which files. */
 function nameChart() {
   const heading = document.getElementById('chartTitle');
   const { paths, files } = drawnNow();
@@ -385,12 +386,14 @@ function axesToKeep(given) {
 
 /**
  * Draws the selection's chart again with the axes as they are now, once the
- * handler that asked for it has returned.
+ * handler that asked for it has returned. Not while what is selected is being
+ * read: it is drawn when it has come, by the switches as they then stand.
  *
  * @param {Function} draw - createRadionuclidesChart or createPlotlyChart
  * @returns {void}
  */
 function redrawKeepingAxes(draw) {
+  if (_selectionWaits) return;
   const savedAxis = captureAxisState();
   Promise.resolve().then(() => draw(selectedDatasetPath, savedAxis));
 }

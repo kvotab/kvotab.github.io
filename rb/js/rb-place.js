@@ -83,7 +83,8 @@ function settleSelection(was = selectionNow()) {
     updateStepButtons();   // (what there is to go back to may have changed)
     return;
   }
-  const axes = currentChartData && !currentPdfHistogram ? captureAxisState() : null;
+  // (the axes on the page are another chart's while this one's values are being read)
+  const axes = !_selectionWaits && currentChartData && !currentPdfHistogram ? captureAxisState() : null;
   putSelection(there, { axes, step: 'same' });
 }
 

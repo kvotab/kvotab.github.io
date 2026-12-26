@@ -52,7 +52,7 @@
     })();
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261223a">
-  <link rel="stylesheet" href="./rb/css/rb.css?v=20261226">
+  <link rel="stylesheet" href="./rb/css/rb.css?v=20261226b">
 </head>
 <body>
   <div id="dropOverlay">
@@ -519,7 +519,7 @@
         <li class="rb-site-only">A file that has <strong>changed on the disk</strong> since it was opened has a ↻ in its box: click it to read the file again, with what is open and selected in the tree kept. Safari and Firefox do not tell a page of the change: open the file again there.</li>
         <li class="rb-site-only">Drop a <strong>folder</strong> on the page to choose among the files in it. Two files of one name are open side by side, the second with a number or its folder after the name.</li>
         <li class="rb-site-only">A <strong>link</strong> to what is selected, in a file opened from a URL: right-click in the tree and choose <em>Copy a link to this</em>. It opens the page with the file and the selection.</li>
-        <li><strong>Large files</strong> open at once: from 256 MB a file is read from disk<span class="rb-drive-only"> or Google Drive</span> as you look at it, not loaded whole. Leave it as it is meanwhile: once it has been changed, moved or removed, no more of it can be read until it is opened again.</li>
+        <li><strong>Large files</strong> open at once: from 256 MB a file is read from disk<span class="rb-drive-only"> or Google Drive</span> as you look at it, not loaded whole. Leave it as it is meanwhile: once it has been changed, moved or removed, no more of it can be read until it is opened again. While something you have chosen in it is being read, the chart before it stays on the page, dimmed, and what you save is of that chart.</li>
         <li><strong>Damaged files</strong> are read as far as they can be. What cannot be read is marked in the tree, with the reason in the panel, and a chart says what it leaves out. A file whose program was stopped before it had closed it is read whole where all of it is there; its own row in the tree then has a mended copy to save, for other programs.</li>
         <li class="rb-site-only"><strong>Full window</strong>: the four corners at the bar’s right end hide the site’s header and footer. The kvot mark then goes to the home page, and the light/dark switch is beside the corners.</li>
       </ul>
@@ -827,7 +827,7 @@
     The VS Code extension builds its page from this one (rb-vscode/build.mjs)
     and takes every script listed here, so a new file needs nothing there.
   -->
-  <script src="./rb/js/rb-messages.js?v=20261226"></script>
+  <script src="./rb/js/rb-messages.js?v=20261226b"></script>
   <script src="./rb/js/pdf-sampler.js?v=20261226"></script>
   <script src="./rb/js/rb-state.js?v=20261226"></script>
   <script src="./rb/js/rb-utils.js?v=20261226"></script>
@@ -838,38 +838,38 @@
   <script src="./rb/js/rb-lazy.js?v=20261226"></script>
   <script src="./rb/js/rb-kinds.js?v=20261226"></script>
   <script src="./rb/js/rb-file.js?v=20261226"></script>
-  <script src="./rb/js/rb-source.js?v=20261226"></script>
+  <script src="./rb/js/rb-source.js?v=20261226b"></script>
   <script src="./rb/js/rb-recent.js?v=20261226"></script>
-  <script src="./rb/js/rb-session.js?v=20261226"></script>
-  <script src="./rb/js/rb-example.js?v=20261226"></script>
+  <script src="./rb/js/rb-session.js?v=20261226b"></script>
+  <script src="./rb/js/rb-example.js?v=20261226b"></script>
   <script src="./rb/js/rb-start.js?v=20261226"></script>
   <script src="./rb/js/rb-eas.js?v=20261226"></script>
   <script src="./resources/js/rb-mat.js?v=20261223"></script>
-  <script src="./rb/js/rb-fig.js?v=20261226"></script>
+  <script src="./rb/js/rb-fig.js?v=20261226b"></script>
   <script src="./rb/js/rb-json.js?v=20261226"></script>
   <script src="./rb/js/rb-xml.js?v=20261226"></script>
   <script src="./rb/js/rb-netcdf.js?v=20261226"></script>
   <script src="./rb/js/rb-numpy.js?v=20261226"></script>
   <script src="./rb/js/rb-table.js?v=20261226"></script>
   <script src="./rb/js/rb-packed.js?v=20261226"></script>
-  <script src="./rb/js/rb-tabs.js?v=20261226"></script>
-  <script src="./rb/js/rb-tree.js?v=20261226"></script>
-  <script src="./rb/js/rb-selection.js?v=20261226"></script>
-  <script src="./rb/js/rb-place.js?v=20261223"></script>
-  <script src="./rb/js/rb-chart-base.js?v=20261226"></script>
+  <script src="./rb/js/rb-tabs.js?v=20261226b"></script>
+  <script src="./rb/js/rb-tree.js?v=20261226b"></script>
+  <script src="./rb/js/rb-selection.js?v=20261226b"></script>
+  <script src="./rb/js/rb-place.js?v=20261226b"></script>
+  <script src="./rb/js/rb-chart-base.js?v=20261226b"></script>
   <script src="./resources/js/rb-chart-axes.js?v=20261223"></script>
-  <script src="./rb/js/rb-chart-presets.js?v=20261226"></script>
+  <script src="./rb/js/rb-chart-presets.js?v=20261226b"></script>
   <script src="./rb/js/rb-chart-export.js?v=20261226"></script>
-  <script src="./rb/js/rb-chart-excel.js?v=20261226"></script>
+  <script src="./rb/js/rb-chart-excel.js?v=20261226b"></script>
   <script src="./rb/js/rb-chart-python.js?v=20261226"></script>
   <script src="./rb/js/rb-chart-toggles.js?v=20261226"></script>
-  <script src="./rb/js/rb-chart.js?v=20261226"></script>
+  <script src="./rb/js/rb-chart.js?v=20261226b"></script>
   <script src="./rb/js/rb-chart-against.js?v=20261226"></script>
   <script src="./rb/js/rb-chart-preview.js?v=20261226"></script>
   <script src="./rb/js/rb-legend.js?v=20261223"></script>
   <script src="./rb/js/rb-reflines.js?v=20261223"></script>
   <script src="./rb/js/rb-lines.js?v=20261226"></script>
-  <script src="./rb/js/rb-compare.js?v=20261226"></script>
+  <script src="./rb/js/rb-compare.js?v=20261226b"></script>
   <script src="./rb/js/rb-cells.js?v=20261226"></script>
   <script src="./rb/js/rb-statistics.js?v=20261226"></script>
   <script src="./rb/js/rb-values.js?v=20261226"></script>
@@ -878,10 +878,10 @@
   <script src="./rb/js/rb-search-attributes.js?v=20261226"></script>
   <script src="./rb/js/rb-keys.js?v=20261223"></script>
   <script src="./rb/js/rb-dragdrop.js?v=20261223"></script>
-  <script src="./rb/js/rb-export.js?v=20261226"></script>
+  <script src="./rb/js/rb-export.js?v=20261226b"></script>
   <script src="./rb/js/rb-paper.js?v=20261226"></script>
   <script src="./rb/js/rb-help.js?v=20261226"></script>
-  <script src="./rb/js/rb-init.js?v=20261226"></script>
+  <script src="./rb/js/rb-init.js?v=20261226b"></script>
   <script src="./rb/js/rb-resize.js?v=20261222"></script>
   <script src="./resources/js/rb-handoff.js?v=20261226"></script>
   <script src="./rb/js/rb-smui.js?v=20261226"></script>

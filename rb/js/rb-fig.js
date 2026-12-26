@@ -3254,6 +3254,7 @@ async function figSavePng(model, fig, name) {
 async function figRevealInTree(fileKey, path) {
   const tree = document.getElementById('tree');
   if (!tree || !path) return;
+  const wanted = goingInTree();
   const parts = path.split('/').filter(Boolean);
   const open = async (p) => {
     const row = findTreeItem(p, { fileKey, extra: '.group', root: tree, allowMissingFile: true });
@@ -3275,7 +3276,7 @@ async function figRevealInTree(fileKey, path) {
     if (!(await open(p))) return;
   }
   const row = findTreeItem(path, { fileKey, extra: '.group', root: tree, allowMissingFile: true });
-  if (!row) return;
+  if (!row || !wanted()) return;
   row.scrollIntoView({ block: 'nearest' });
   toggleGroup({ stopPropagation() {}, target: row, ctrlKey: false, metaKey: false }, row);
 }

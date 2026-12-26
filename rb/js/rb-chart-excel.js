@@ -953,23 +953,15 @@ function xlPanelSeries(model, panel, layout) {
 /* ── what the chart is of ─────────────────────────────────────────────── */
 
 function xlChartSubject(model) {
-  let paths = [];
-  if (selectedGroups.length > 1) {
-    paths = selectedGroups.map(g => (g && g.path) || String(g));
-  } else if (multiSelectMode && selectedDatasets.length > 1) {
-    paths = selectedDatasets.map(d => (d && d.path) || String(d));
-  } else if (currentChartData && currentChartData.path) {
-    paths = [currentChartData.path];
-  } else if (selectedDatasetPath) {
-    paths = [selectedDatasetPath];
-  }
-  // The files the lines are drawn from; the page's files when no line says.
+  const { mode, items, ticked } = selectionShown();
+  const paths = items.length === 1 && currentChartData && currentChartData.path ? [currentChartData.path] : items.map(({ path }) => path);
+  // The files the lines are drawn from; those of what is shown when no line says.
   const drawn = [...new Set(model.panels.flatMap(p => p.lines.map(l => l.fileKey)).filter(Boolean))];
-  const files = drawn.length ? drawn : getEffectiveFiles();
+  const files = drawn.length ? drawn : items.every(({ fileKey }) => fileKey) ? [...new Set(items.map(({ fileKey }) => fileKey))] : ticked;
   const lines = [];
   if (files.length) {
-    const mode = files.length > 1 ? getTreeMode() : 'separated';
-    lines.push(`${files.length > 1 ? 'Files' : 'File'}: ${files.join(', ')}${mode !== 'separated' ? ` (${mode})` : ''}`);
+    const trees = files.length > 1 ? getTreeMode() : 'separated';
+    lines.push(`${files.length > 1 ? 'Files' : 'File'}: ${files.join(', ')}${trees !== 'separated' ? ` (${trees})` : ''}`);
   }
   lines.push(`Exported from the Data Browser (kvotab.se) on ${new Date().toLocaleString('sv-SE').slice(0, 16)}`);
   const exp = chartExponents();
@@ -1000,7 +992,7 @@ function xlChartSubject(model) {
   }
   const leftOut = leftOutText(leftOutOfChart(), currentChartData.traces);
   if (leftOut) lines.push(leftOut);
-  return { title: paths.join(', ') || 'Chart', lines, paths, files };
+  return { title: paths.join(', ') || 'Chart', lines, mode, paths, files };
 }
 
 /* ── the button ───────────────────────────────────────────────────────── */

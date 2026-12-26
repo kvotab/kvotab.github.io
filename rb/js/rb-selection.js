@@ -13,6 +13,11 @@
    A click on a row is taken by selectDataset and toggleGroup (rb-tree.js).
    What a selection shows is drawn by applySelection (rb-init.js), and what
    becomes of it when the files change is settled by rb-place.js.
+
+   In a file read as it is looked at, what is chosen may have to be fetched
+   first. Until it has come the page shows the selection before it: that is
+   selectionShown, by which everything goes that is made of the chart (its
+   name, a picture, a table, a script), and selectionWaits says that it is so.
    ========================================================================== */
 
 'use strict';   // see the script manifest in rb.html for why
@@ -251,10 +256,52 @@ let _stepAt = -1;
 /** The one whose chart is on the page: not yet the last while that is being read. */
 let _stepShown = null;
 
-/** A selection has been drawn (applySelection): what it was drawn from, and as which step. */
+/** The selection that the page shows, and the files that were ticked when it was drawn. @type {Selection & {ticked: string[]}} */
+let _shown = { mode: 'none', items: [], ticked: [] };
+
+/**
+ * What the page shows: the selection drawn last. Another may have been
+ * chosen since, whose values are being fetched (selectionNow).
+ *
+ * @returns {Selection & {ticked: string[]}} With the files that were ticked then
+ */
+function selectionShown() {
+  return _shown;
+}
+
+/** A selection is drawn (applySelection): what is shown from now on, what it is drawn from, and as which step. */
 function selectionIsDrawn(mode) {
-  _selectionDrawnFrom = mode === 'none' ? [] : selectionFiles(selectionNow().items);
+  _shown = { ...(mode === 'none' ? { mode, items: [] } : selectionNow()), ticked: getEnabledFiles().slice() };
+  _selectionDrawnFrom = selectionFiles(_shown.items);
   _stepShown = mode === 'none' ? null : _steps[_stepAt] || null;
+}
+
+/**
+ * Whether its reader has chosen nothing since: for what opens files, and
+ * selects something in them when they are there.
+ *
+ * @param {Selection} was - What was selected then (selectionNow)
+ * @returns {boolean} True too where nothing is selected
+ */
+function nothingChosenSince(was) {
+  const now = selectionNow();
+  return now.mode === 'none' || sameSelection(now, was);
+}
+
+/** How many times something in the tree has been gone to from elsewhere on the page. */
+let _goings = 0;
+
+/**
+ * Something in the tree is gone to, and rows may have to be fetched on the
+ * way: whether that is wanted still. It is not once something else has been
+ * chosen, or gone to, meanwhile.
+ *
+ * @returns {function(): boolean}
+ */
+function goingInTree() {
+  const was = selectionNow();
+  const going = ++_goings;
+  return () => going === _goings && sameSelection(selectionNow(), was);
 }
 
 /** How the chart's axes stand, and the preset they are of; null while they fit the data by themselves. */

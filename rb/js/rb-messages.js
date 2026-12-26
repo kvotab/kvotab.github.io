@@ -185,7 +185,7 @@ function notOpened(name, error, from = '') {
 function pageVersion() {
   const host = window.KVOT_VSCODE_BUILD;
   if (host) return String(host);
-  const days = [...document.scripts].map(script => (/[?&]v=(\d{8})\b/.exec(script.src) || [])[1]).filter(Boolean).sort();
+  const days = [...document.scripts].map(script => (/[?&]v=(\d{8})/.exec(script.src) || [])[1]).filter(Boolean).sort();
   const last = days[days.length - 1];
   return last ? `${last.slice(0, 4)}-${last.slice(4, 6)}-${last.slice(6)}` : 'unknown';
 }

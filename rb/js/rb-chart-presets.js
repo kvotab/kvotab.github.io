@@ -155,12 +155,14 @@ function applyPresetById(id) {
  * @returns {Promise}
  */
 async function _applyAxisSettings(settings) {
+  const overtaken = chartAsItIs();
   // A prefix first: it redraws the data, and the limits below are put in it.
   for (const axis of ['x', 'y']) {
     const s = settings[axis];
     if (!s || s.prefix === undefined || s.prefix === null) continue;
     setAxisPrefix(axis, s.prefix);
     await changeAxisPrefix(axis);
+    if (overtaken()) return;   // (a chart drawn since has axes of its own)
   }
   const exp = chartExponents();
   const plotDiv = document.getElementById('plotlyChart');
@@ -247,11 +249,12 @@ function _captureCurrentView() {
  */
 async function saveCurrentAsPreset() {
   if (!_timeChartOnScreen()) { notifyUser('Draw a chart first — there is no view to save yet.'); return; }
+  // (the view as it is now: by the time it has a name another chart may be on the page)
+  const view = _captureCurrentView();
+  const overtaken = chartAsItIs();
+  if (!view) return;
   const name = String(await rbAskText({ title: 'Save preset', label: 'Preset name', okLabel: 'Save' }) || '').trim();
   if (!name) return;
-
-  const view = _captureCurrentView();
-  if (!view) return;
 
   const presets = loadPresets();
   const same = presets.find(p => String(p.name).trim().toLowerCase() === name.toLowerCase());
@@ -275,6 +278,7 @@ async function saveCurrentAsPreset() {
   }
   savePresetsToStorage(presets);
   populatePresetDropdown();
+  if (overtaken()) return;
 
   // Select the preset saved: it is the view on screen.
   const sel = document.getElementById('presetSelect');
@@ -1056,7 +1060,9 @@ function _savePresetEdit(id) {
 async function _updatePresetFromView(id) {
   if (!_timeChartOnScreen()) { notifyUser('Draw a chart first — there is no view to save yet.'); return; }
   const target = loadPresets().find(x => x.id === id);
-  if (!target) return;
+  const view = _captureCurrentView();
+  const overtaken = chartAsItIs();
+  if (!target || !view) return;
   const asked = await rbAskConfirm({
     title: 'Update preset',
     message: `Replace the axes of “${target.name}” with the chart’s as they are now?`,
@@ -1065,11 +1071,11 @@ async function _updatePresetFromView(id) {
   if (!asked) return;
   const presets = loadPresets();
   const p = presets.find(x => x.id === id);
-  const view = _captureCurrentView();
-  if (!p || !view) return;
+  if (!p) return;
   Object.assign(p, view);
   savePresetsToStorage(presets);
   populatePresetDropdown();
+  if (overtaken()) return;
   // The view on screen is this preset's now.
   const sel = document.getElementById('presetSelect');
   if (sel) sel.value = id;

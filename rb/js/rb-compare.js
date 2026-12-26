@@ -1479,11 +1479,13 @@ async function goToCompared(rel, only = null) {
     const item = { path: comparePath(side, rel), fileKey: merged ? null : side.fileKey };
     if (!items.some(it => it.path === item.path && it.fileKey === item.fileKey)) items.push(item);
   }
+  const wanted = goingInTree();
   let isGroup = false;
   for (const side of there) {
     const node = await compareNode(side, comparePath(side, rel));
     isGroup = isGroup || !!node && node.type === 'Group';
   }
+  if (!wanted()) return;
   // Groups are drawn together where they draw a chart; of others the first is shown
   const mode = !isGroup ? 'multi' : items.every(groupDrawsChart) ? 'groups' : 'group';
   // (over the whole of a small window: out of the way of what was gone to)

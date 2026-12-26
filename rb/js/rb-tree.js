@@ -156,11 +156,12 @@ function closeGroupsBelow(groupItem) {
  * @param {string} path
  * @param {string|null} fileKey - The file whose tree it is in; a merged tree
  *   (intersect, union) is of every file
- * @returns {Promise<HTMLElement|null>} The row, or null where the tree has none for it
+ * @returns {Promise<HTMLElement|null>} The row, or null where the tree has none for it, or its reader has gone elsewhere meanwhile
  */
 async function goToTreeItem(path, fileKey) {
   const tree = document.getElementById('tree');
   if (!tree) return null;
+  const wanted = goingInTree();
   const key = (isIntersectMode() || isUnionMode()) ? null : fileKey;
   const find = (p, extra) => findTreeItem(p, { fileKey: key, allowMissingFile: true, extra, root: tree });
   const parts = String(path).split('/').filter(Boolean);
@@ -174,6 +175,7 @@ async function goToTreeItem(path, fileKey) {
     const childrenDiv = row.nextElementSibling;
     if (childrenDiv && childrenDiv.getAttribute('data-lazy') === 'true' && childrenDiv.getAttribute('data-loaded') !== 'true') {
       await loadGroupChildren(row, p);
+      if (!wanted()) return null;
     }
   }
   let target = find(path, '');
@@ -191,6 +193,7 @@ async function goToTreeItem(path, fileKey) {
     if (row && !groupRowsShown(row)) {
       const fetching = setGroupOpen(row, true);
       if (fetching) await fetching;
+      if (!wanted()) return null;
     }
   }
   target = find(path, '') || target;

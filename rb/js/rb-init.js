@@ -107,20 +107,62 @@ setupFilesBar();
   in rb-lazy.js). With nothing to fetch the selection is applied at once, as it
   always was. The newest selection wins: one overtaken while it waits is not
   drawn over the one that overtook it.
+
+  Until it has come, the page shows the selection before it (selectionShown,
+  rb-selection.js). Its row is marked at once; where it takes longer the ticker
+  says what is being read, and what is shown meanwhile is dimmed.
 */
 let _selectionSeq = 0;
+/** Whether what is selected is on its way: see above. */
+let _selectionWaits = false;
+/** How long that is nothing to speak of, in ms. */
+const SELECTION_WAIT_SAID = 400;
+/** What the ticker says is being read of what is selected; '' while it says nothing of it. */
+let _readingSaid = '';
+
 EventBus.on('selection:changed', (payload) => {
   const seq = ++_selectionSeq;
   let pending = null;
   try { pending = rbPrepareSelection(payload); } catch (e) { kvotWarn('rbPrepareSelection failed', e); }
+  _selectionWaits = !!pending;
   if (!pending) {
+    sayReading('');
     applySelection(payload);
     return;
   }
+  markTreeSelection();
+  const what = `Reading ${rbSelectionLabel({ ...payload, path: payload.path || payload.items[0].path })}…`;
+  // (one that overtakes another is on the sign that is there already)
+  const late = setTimeout(() => { if (seq === _selectionSeq) sayReading(what); }, _readingSaid ? 0 : SELECTION_WAIT_SAID);
   pending
     .catch((e) => kvotWarn('rbPrepareSelection failed', e))
-    .then(() => { if (seq === _selectionSeq) applySelection(payload); });
+    .then(() => {
+      clearTimeout(late);
+      if (seq !== _selectionSeq) return;
+      _selectionWaits = false;
+      sayReading('');
+      applySelection(payload);
+    });
 });
+
+/**
+ * Say that what is selected is being read, or, with '', that it has been. The
+ * ticker is borrowed for it, unless files are being opened or the tree drawn:
+ * then it has that to say.
+ *
+ * @param {string} text
+ */
+function sayReading(text) {
+  const panel = document.querySelector('.right-panel-content');
+  if (panel && !text) panel.removeAttribute('aria-busy');
+  else if (panel) panel.setAttribute('aria-busy', 'true');
+  const ticker = document.getElementById('fileLoadTicker');
+  const own = !!_readingSaid && !!ticker && !ticker.hidden && ticker.querySelector('.ticker-text').textContent === _readingSaid;
+  _readingSaid = text;
+  if (!ticker || (!ticker.hidden && !own)) return;
+  if (text) setFileLoadProgress(null, text);
+  else if (own) hideFileLoadTicker();
+}
 
 /**
  * Applies a selection: its marks in the tree, and the information panel and
@@ -684,12 +726,31 @@ function githubFetchPlan(parsed) {
   };
 }
 
+/**
+ * How many times the dialog has been opened or put away. A file asked for in
+ * one that has been put away since opens all the same, and has nothing to do
+ * with the next: it neither closes it nor writes in it.
+ */
+let _urlDialogTurn = 0;
+function urlDialogTurns() {
+  _urlDialogTurn++;
+  sayUrlLoading(false);
+}
+
+/** The dialog's button, while its file is being loaded and else. */
+function sayUrlLoading(on) {
+  const button = document.getElementById('urlLoadBtn');
+  button.disabled = on;
+  button.textContent = on ? 'Loading…' : 'Load';
+}
+
 /** Open the URL input dialog */
 function openUrlDialog() {
   const dialog = document.getElementById('urlDialog');
   const input = document.getElementById('urlInput');
   const error = document.getElementById('urlError');
   if (!dialog) return;
+  urlDialogTurns();
   error.style.display = 'none';
   error.textContent = '';
   input.value = '';
@@ -730,7 +791,9 @@ function explainUrlFailure(err, plan) {
 /** Close the URL input dialog */
 function closeUrlDialog() {
   const dialog = document.getElementById('urlDialog');
-  if (dialog) putDialogAway(dialog);
+  if (!dialog) return;
+  urlDialogTurns();
+  putDialogAway(dialog);
 }
 
 /**
@@ -740,7 +803,6 @@ function closeUrlDialog() {
 async function loadFromUrl() {
   const input = document.getElementById('urlInput');
   const errorEl = document.getElementById('urlError');
-  const loadBtn = document.getElementById('urlLoadBtn');
   const url = (input.value || '').trim();
 
   errorEl.style.display = 'none';
@@ -774,8 +836,8 @@ async function loadFromUrl() {
   const plan = githubFetchPlan(parsed);
   if (plan && !plan.authenticated) input.value = plan.url;
 
-  loadBtn.disabled = true;
-  loadBtn.textContent = 'Loading…';
+  const turn = _urlDialogTurn;
+  sayUrlLoading(true);
 
   try {
     showFileLoadTicker(0, 1, hdf5FileNameFromUrl(parsed));
@@ -789,10 +851,14 @@ async function loadFromUrl() {
     });
 
     await showOpenedFiles();
-    closeUrlDialog();
+    if (turn === _urlDialogTurn) closeUrlDialog();
     kvotTrace('[loadFromUrl] Loaded from', plan ? plan.url : url);
   } catch (err) {
     hideFileLoadTicker();
+    if (turn !== _urlDialogTurn) {
+      reportFailure('loadFromUrl', err, { told: notOpened(hdf5FileNameFromUrl(parsed), err) });
+      return;
+    }
     console.error('[loadFromUrl] Error loading from URL', plan ? plan.url : url, err);
     errorEl.textContent = `The file could not be opened. ${explainUrlFailure(err, plan)}`;
     errorEl.style.display = '';
@@ -802,12 +868,14 @@ async function loadFromUrl() {
       document.getElementById('urlAuth').open = true;
     }
   } finally {
-    loadBtn.disabled = false;
-    loadBtn.textContent = 'Load';
+    if (turn === _urlDialogTurn) sayUrlLoading(false);
   }
 }
 
 // ── Sample Data dialog ──────────────────────────────────────────────
+
+/** How many times the sample-data dialog has been opened or put away: see _urlDialogTurn. */
+let _sampleDialogTurn = 0;
 
 /** Open the sample-data dialog: the runs made up for it (rb-example.js), and the files published with the page, where there are any. */
 async function openSampleDataDialog() {
@@ -816,9 +884,11 @@ async function openSampleDataDialog() {
   const errorEl = document.getElementById('sampleDataError');
   if (!dialog) return;
 
+  const turn = ++_sampleDialogTurn;
   errorEl.style.display = 'none';
   errorEl.textContent = '';
   listEl.innerHTML = '';
+  document.getElementById('sampleDataLoadBtn').textContent = 'Load Selected';
   putDialogUp(dialog, closeSampleDataDialog);
 
   const list = (name, { detail = '', made = false } = {}) => {
@@ -861,10 +931,11 @@ async function openSampleDataDialog() {
     if (!resp || resp.status === 404) return;
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const files = await resp.json();
-    if (!Array.isArray(files)) return;
+    if (!Array.isArray(files) || turn !== _sampleDialogTurn) return;   // (opened again since, the list is filled for that)
     files.filter(name => !EXAMPLE_FILES.some(made => made.name === name)).forEach(name => list(name));
     setSampleDataLoadEnabled(!!listEl.querySelector('input:not(:disabled)'));
   } catch (err) {
+    if (turn !== _sampleDialogTurn) return;
     errorEl.textContent = 'Could not load sample file list: ' + err.message;
     errorEl.style.display = '';
   }
@@ -886,6 +957,7 @@ function setSampleDataLoadEnabled(on) {
 /** Close the sample-data dialog. */
 function closeSampleDataDialog() {
   const dialog = document.getElementById('sampleDataDialog');
+  _sampleDialogTurn++;
   if (dialog) putDialogAway(dialog);
 }
 
@@ -963,6 +1035,7 @@ async function loadSelectedSampleData() {
     return;
   }
 
+  const turn = _sampleDialogTurn;
   errorEl.style.display = 'none';
   loadBtn.disabled = true;
   loadBtn.textContent = 'Loading…';
@@ -970,7 +1043,7 @@ async function loadSelectedSampleData() {
   try {
     if (made.length === checked.length) {
       await openExample(made);
-      closeSampleDataDialog();
+      if (turn === _sampleDialogTurn) closeSampleDataDialog();
       return;
     }
     showFileLoadTicker(0, checked.length, 'Starting…');
@@ -992,15 +1065,21 @@ async function loadSelectedSampleData() {
     }
 
     await showOpenedFiles(checked.length);
-    closeSampleDataDialog();
+    if (turn === _sampleDialogTurn) closeSampleDataDialog();
   } catch (err) {
     hideFileLoadTicker();
+    if (turn !== _sampleDialogTurn) {
+      reportFailure('loadSelectedSampleData', err, { told: notOpened('The sample file', err) });
+      return;
+    }
     errorEl.textContent = `The file could not be opened. ${whyFailed(err)}`;
     errorEl.style.display = '';
   } finally {
     // Only back on if there is still something listed to load.
-    setSampleDataLoadEnabled(!!listEl.querySelector('input:not(:disabled)'));
-    loadBtn.textContent = 'Load Selected';
+    if (turn === _sampleDialogTurn) {
+      setSampleDataLoadEnabled(!!listEl.querySelector('input:not(:disabled)'));
+      loadBtn.textContent = 'Load Selected';
+    }
   }
 }
 

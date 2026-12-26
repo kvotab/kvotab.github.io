@@ -173,7 +173,7 @@ function chartExportItems() {
   if (currentChartData) {
     items.push(null);
     items.push({ text: 'Download the data as CSV', action: () => { downloadChartData(); } });
-    const [{ path, fileKey } = {}, ...others] = selectionNow().items;
+    const [{ path, fileKey } = {}, ...others] = selectionShown().items;
     if (excelDrawsChart()) items.push({ text: 'Download the data and the chart as Excel', action: () => { downloadChartDataAsExcel(); } });
     else if (fileKey && !others.length) items.push({ text: 'Download the values as Excel', action: () => { downloadDatasetAsExcel(path, fileKey); } });
   }

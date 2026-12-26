@@ -87,7 +87,7 @@ The copy is made over https only. On a server of your own nothing is kept, unles
 | `js/rb-libs.js` | the libraries from other servers, fetched while the page is used, and from a second server where the first has none |
 | `js/rb-offline.js`, `rb.webmanifest` | the copy of the page that opens it without a network, answered from by `rb-sw.js` beside the page, and the page as an app that opens data files at a double-click |
 | `js/rb-tree.js`, `js/tree-worker.js`, `js/rb-search.js`, `js/rb-search-attributes.js`, `js/rb-keys.js` | the tree of what the files hold, what they share, the search by names and by what attributes say, and the tree by keyboard |
-| `js/rb-place.js`, `js/rb-selection.js` | what is open, in view and selected, kept while the files and the way they are combined change; and the selection, back and forward through it |
+| `js/rb-place.js`, `js/rb-selection.js` | what is open, in view and selected, kept while the files and the way they are combined change; and the selection, back and forward through it, and what the page shows while the values of what was chosen last are being read |
 | `js/rb-compare.js` | what differs between two files, or two groups: a list beside the chart |
 | `js/rb-chart*.js`, `js/rb-series.js`, `js/rb-legend.js` | the charts: time series, statistics over realisations, previews, axis presets, and exports to CSV, Excel and Python |
 | `js/rb-reflines.js`, `js/rb-lines.js` | the charts' reference lines, a dose limit say, and the table of the lines under the chart |

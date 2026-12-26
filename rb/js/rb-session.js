@@ -91,7 +91,7 @@ async function openClosedAgain() {
     if (closed.axes) showPresetChosen(closed.axes.preset);
     await revealSelection(undefined, { all: true });
   }
-  if (byKeys) restoreFileBoxFocus(document.getElementById('fileTabs'), { file: closed.files[0].key, close: false });
+  if (byKeys && keyboardStayedByBoxes()) restoreFileBoxFocus(document.getElementById('fileTabs'), { file: closed.files[0].key, close: false });
 }
 
 /** The line that offers it, at the foot of the window. */
@@ -175,9 +175,9 @@ function treeModeChosen() {
   return (chosen && chosen.dataset.value) || 'separated';
 }
 
-/** How the chart's axes stand, with the preset chosen; null for no chart over time. */
+/** How the axes of the selection's chart stand, with the preset chosen; null for no chart over time, or while it is not drawn yet. */
 function chartAxesNow() {
-  return _timeChartOnScreen() ? { ...captureAxisState(), preset: document.getElementById('presetSelect')?.value || 'default' } : null;
+  return !_selectionWaits && _timeChartOnScreen() ? { ...captureAxisState(), preset: document.getElementById('presetSelect')?.value || 'default' } : null;
 }
 
 /** This visit as it is now; null while nothing is open that could be found again. @returns {Visit|null} */
@@ -304,6 +304,7 @@ async function continueVisit() {
   if (!visit.files.some(file => file.url || file.made || mayBeRead.get(file) || chosenFor(file, chosen))) return;
 
   const context = 'continueVisit';
+  const before = selectionNow();
   const count = visit.files.length;
   const left = [];
   showFileLoadTicker(0, count, 'Starting…');
@@ -327,6 +328,8 @@ async function continueVisit() {
     }
     if (left.length) notifyUser(`Left out: ${left.join(', ')}, which ${left.length === 1 ? 'was' : 'were'} not chosen, or the browser was not let read.`);
     if (!fileOrder.length) { hideFileLoadTicker(); return; }
+    // (its reader has gone on with something else meanwhile: the files are opened beside that, and nothing else is changed)
+    if (!nothingChosenSince(before)) { await showOpenedFiles(count); return; }
 
     fileOrder = [...visit.order.filter(key => fileOrder.includes(key)), ...fileOrder.filter(key => !visit.order.includes(key))];
     for (const key of visit.order) if (loadedFiles[key]) fileStates[key] = visit.ticked.includes(key);
@@ -335,7 +338,7 @@ async function continueVisit() {
     putControls(visit.controls);
     await showOpenedFiles(count);
     const selection = selectionAsItStands(visit.selection);
-    if (selection.mode === 'none') return;
+    if (selection.mode === 'none' || !nothingChosenSince(before)) return;
     putSelection(selection, { axes: visit.axes });
     if (visit.axes) showPresetChosen(visit.axes.preset);
     await revealSelection(undefined, { all: true });

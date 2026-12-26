@@ -77,9 +77,14 @@ function fileNameTaken(name) {
   return !!loadedFiles[name] || openRunsOf(name).length > 0;
 }
 
+/** The files on their way from an address, by it: what each is to be called here, and the names it is open as when it has come. @type {Map<string, {as: string, opened: Promise<string[]>}>} */
+const _filesComing = new Map();
+const nameComing = (name) => [..._filesComing.values()].some(({ as }) => as === name);
+
 /**
- * A name that no open file has: the file's own, or with the folder it is in,
- * where that is known, or else a number, before its ending.
+ * A name that no file has that is open or on its way: the file's own, or
+ * with the folder it is in, where that is known, or else a number, before its
+ * ending.
  *
  * @param {string} name
  * @param {string} [folder]
@@ -87,10 +92,11 @@ function fileNameTaken(name) {
  */
 function freeFileName(name, folder = '') {
   const tell = (by) => (RB_FILE_ENDING.test(name) ? name.replace(RB_FILE_ENDING, ending => ` (${by})${ending}`) : `${name} (${by})`);
-  if (!fileNameTaken(name)) return name;
-  if (folder && !fileNameTaken(tell(folder))) return tell(folder);
+  const taken = (as) => fileNameTaken(as) || nameComing(as);
+  if (!taken(name)) return name;
+  if (folder && !taken(tell(folder))) return tell(folder);
   let n = 2;
-  while (fileNameTaken(tell(n))) n++;
+  while (taken(tell(n))) n++;
   return tell(n);
 }
 
@@ -315,8 +321,9 @@ async function readFromDisk(source, file, { again = false, reopen = again ? open
 
 /**
  * Open the file at an address: one open from there already is read again,
- * and one of another address with the same name opens beside it. An address
- * on GitHub that shows a file is taken for the file (githubFetchPlan).
+ * one on its way from there is waited for, and one of another address with
+ * the same name opens beside it. An address on GitHub that shows a file is
+ * taken for the file (githubFetchPlan).
  *
  * @param {string} address
  * @param {Object} [how]
@@ -334,14 +341,24 @@ async function openAddress(address, { context = 'openAddress', onProgress = null
   const name = hdf5FileNameFromUrl(parsed);
   // (a blob: address is of this moment, and of no use later)
   const url = /^https?:$/.test(parsed.protocol) ? parsed.href : '';
+  const coming = _filesComing.get(url);
+  if (coming) return coming.opened;
   const known = url && _fileSources.find(source => source.url === url && [...source.opens.keys()].some(key => sourceOf(key) === source));
   const there = _fileSources.find(source => source.as === name && source.opens.size && [...source.opens.keys()].some(key => sourceOf(key) === source));
-  const source = known || { name, as: as || (url && there ? freeFileName(name) : name), url };
-  const names = await ingestHdf5FromUrl(plan ? plan.url : parsed.href, context,
-                                        onProgress && ((read, total) => onProgress(source.as, read, total)),
-                                        plan ? plan.headers : null, { as: source.as, reopen: again ? openRunsOf(source.as) : reopen });
-  if (url) fileCameFrom(source, names);
-  return names;
+  const source = known || { name, as: as || (url && (there || nameComing(name)) ? freeFileName(name) : name), url };
+  const opened = (async () => {
+    const names = await ingestHdf5FromUrl(plan ? plan.url : parsed.href, context,
+                                          onProgress && ((read, total) => onProgress(source.as, read, total)),
+                                          plan ? plan.headers : null, { as: source.as, reopen: again ? openRunsOf(source.as) : reopen });
+    if (url) fileCameFrom(source, names);
+    return names;
+  })();
+  if (url) _filesComing.set(url, { as: source.as, opened });
+  try {
+    return await opened;
+  } finally {
+    _filesComing.delete(url);
+  }
 }
 
 /**
@@ -379,7 +396,9 @@ function linkTo({ items }) {
 /**
  * Open what the page's own address names, if anything: `url`, once for each
  * file, and `path`, for what is to be selected in them (linkTo). After its #
- * or, as other pages send a file here (rb-handoff.js), in its query.
+ * or, as other pages send a file here (rb-handoff.js), in its query. Of a
+ * reader who has chosen something else by the time the files have come, that
+ * stays selected.
  *
  * @returns {Promise<void>}
  */
@@ -389,6 +408,7 @@ async function openFromPageAddress() {
   const urls = said.getAll('url').filter(Boolean);
   if (!urls.length) { if (/[#?&]url=/.test(hash + search)) expectFile(''); return; }
 
+  const before = selectionNow();
   let from = null;
   try { from = new URL(urls[0], window.location.href); } catch (e) { ignoreFailure('openFromPageAddress', e); }   // (told of below)
   expectFile(urls.length > 1 ? `Opening the ${urls.length} files that the link names…` : from ? `Opening ${hdf5FileNameFromUrl(from)} from ${from.host}…` : 'Opening the file that the link names…');
@@ -409,10 +429,14 @@ async function openFromPageAddress() {
   }
   if (!files.some(Boolean)) { hideFileLoadTicker(); expectFile(''); return; }
   const trees = said.get('trees');
-  if (files.length > 1 && (trees === 'union' || trees === 'intersect')) showTreeModeAs(trees);
+  if (files.length > 1 && (trees === 'union' || trees === 'intersect') && nothingChosenSince(before)) showTreeModeAs(trees);
   await showOpenedFiles();
   expectFile('');
-  await selectAsLinked(said.getAll('path'), files);
+  const paths = said.getAll('path');
+  if (nothingChosenSince(before)) await selectAsLinked(paths, files);
+  else if (paths.length) {
+    notifyUser(`What the link names is open, and not selected, as you had chosen something else by then: ${paths[0]}${paths.length > 1 ? ` and ${paths.length - 1} more` : ''} in ${files.filter(Boolean).join(', ')}.`);
+  }
 }
 
 /** Select what a link names: datasets, or groups; what is not in its file is told of. */

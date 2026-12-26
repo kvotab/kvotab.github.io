@@ -93,11 +93,11 @@ behind another or one that a page opens, to the browser's own dialog for files, 
 to fingers, and prints what it was asked for in vain. So these need Chrome:
 `test-drive.py`, `test-libs.py` and `test-offline.py`; in `test-smui.py` what is
 sent to a second tab; in `test-edge-cases.py` the page out of view and h5wasm held
-back; in `test-layout.py`, `narrow`, the finger on the bar; in `test-start.py`,
-`coming` and what is done on a phone; in `test-cells.py`, `touch`. In
-`test-source.py`, `recent`, and in `test-session.py` all but `closed` need a browser
-that can keep a file's handle, and Safari gives a page none. All the others pass in
-both.
+back; in `test-late.py` all but `waits` and `goes`; in `test-layout.py`, `narrow`, the
+finger on the bar; in `test-start.py`, `coming` and what is done on a phone; in
+`test-cells.py`, `touch`. In `test-source.py`, `recent`, and in `test-session.py` all
+but `closed` need a browser that can keep a file's handle, and Safari gives a page
+none. All the others pass in both.
 
 ### In Firefox
 
@@ -1135,6 +1135,23 @@ gives no handles the files are chosen again. Parts: `closed`, `visit`, `less`, `
 51 checks.
 
     python3 test-session.py
+
+`test-late.py` covers what comes late, when its reader has gone on to something else. In
+a file read as it is looked at, the values of a dataset are held back once it has been
+chosen: its row is marked at once, after a moment the page says what is being read and
+dims what it shows, and a picture, a table, a script or a sheet of paper made meanwhile is
+called after the chart that is on the page, not after the one that is to come; a switch
+does not empty that chart, and its axes and a preset saved from it are not given to the
+next. A file that a link names, the last visit and the example leave what has been chosen
+since, and the page as its reader has it: its trees apart or as one, its switches, their
+own files before those that come. An address asked for in a dialog that was put away
+neither shuts the next one nor writes in it; two files of one name on their way at once
+are both opened; and a row that has to be fetched does not take the choice, or a file
+being closed the keyboard, from who has gone elsewhere. The answers are held by the test,
+so that something is done between the question and the answer. Parts: `waits`, `link`,
+`visit`, `dialog`, `names`, `goes`. 48 checks.
+
+    python3 test-late.py
 
 `test-start.py` covers what is shown before anything is looked at, and what stands over a
 chart (`rb-start.js`, `rb-chart-base.js`, `rb-export.js`): the start screen, whose
