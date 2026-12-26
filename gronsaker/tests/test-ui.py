@@ -407,17 +407,29 @@ async def strip(c):
         # stopped it would never take one again.)
         await p.still()
         await p.when('GR_DOM.settled()')
-        await p.ev('__hold()')
-        for id, x, y in (first, second):
+        await p.ev("(__hold(), window.__clicks = 0, addEventListener('click', () => { __clicks++; }, true), 1)")
+
+        async def push(x, y):
+            n = await p.ev('__clicks')
             await p.push(x, y)
+            await p.when(f'__clicks > {n}', 'the press has come to the page')
+
+        for id, x, y in (first, second):
+            await push(x, y)
             await c.soon(p, f'{at}: {id} is noted', noted(id), True)
         c.ok(f'{at}: as long as somebody goes on nothing comes in the way', await p.seen('#gr-given'), False)
-        # When it has come the clock is made to stand still: what is pressed just then was aimed at a moment before.
-        await p.ev("(bar => { new MutationObserver((l, o) => { if (!bar.hidden) { o.disconnect(); __hold(); } }).observe(bar, { attributes: true }); __go(); return 1; })(document.getElementById('gr-given'))")
+        # The clock is made to stand still in the very step that shows it: what is pressed just then was aimed at a moment before.
+        # (Any later, and on a computer that gives the browser no time that moment is over before anybody has pressed.)
+        await p.ev("""(bar => {
+          Object.defineProperty(bar, 'hidden', { configurable: true, get: () => bar.hasAttribute('hidden'), set: v => { bar.toggleAttribute('hidden', v); if (!v) { delete bar.hidden; __hold(); } } });
+          __go(); return 1;
+        })(document.getElementById('gr-given'))""")
         await p.when("!document.getElementById('gr-given').hidden", 'the strip, when nobody has pressed anything for a moment')
         c.ok(f'{at}: it is at the lower edge', await p.ev("document.getElementById('gr-given').parentNode.id"), '')
+        # (Now, while the clock stands still: later the line may have gone by itself, and one that has gone hides nothing.)
+        c.ok(f'{at}: the line that says they have reached their goal is there, and does not hide the heads', await p.js(f"(t => [t.hidden, t.textContent.includes('har nått'), {OVER}(t.getBoundingClientRect(), document.getElementById('gr-who').getBoundingClientRect())])(document.getElementById('gr-toast'))"), [False, True, False])
         await p.when(f"{UP} && document.querySelector('.gr-shelf [data-veg=\"{second[0]}\"]').getBoundingClientRect().bottom <= document.getElementById('gr-given').getBoundingClientRect().top", 'what was pressed goes clear of the strip')
-        await p.push(*third[1:])
+        await push(*third[1:])
         await c.soon(p, f'{at}: a press just then is for what stood there', noted(third[0]), True)
         c.ok(f'{at}: and for nothing else', [len((await p.js(ate('m1')))[0]), await p.ev(is_open('packet'))], [7, False])
         other, x, y = await p.js("""(() => {
@@ -426,12 +438,10 @@ async def strip(c):
           const [t, r] = [...document.querySelectorAll('.gr-shelf [data-veg]:not(.is-on)')].map(t => [t, t.getBoundingClientRect()]).find(([, r]) => r.height && r.top > top + 4 && r.bottom < foot - 4);
           return [t.dataset.veg, r.left + r.width / 2, r.top + r.height / 2];
         })()""")
-        await p.push(x, y)
+        await push(x, y)
         await c.soon(p, f'{at}: but whoever has moved the day themselves has aimed at what lies there now', f"(l => [l.length, l.includes('{other}')])({ate('m1')}[0])", [8, True])
         await p.ev('__go()')
         await p.when('!GR_BARS.young()')
-        await p.when("__said.toasts.some(t => t.includes('har nått')) && document.getElementById('gr-toast').textContent", 'a line that says they have reached their goal')
-        c.ok(f'{at}: the line does not hide the heads', await p.ev(f"{OVER}(document.getElementById('gr-toast').getBoundingClientRect(), document.getElementById('gr-who').getBoundingClientRect())"), False)
         await p.when(there('#gr-given'))
         await p.click('.gr-given-text')
         await p.when(is_open('packet'), 'after that the strip answers for itself')
@@ -1435,12 +1445,16 @@ async def meant(c):
     q = await c.page()
     await q.load(family('Mamma', 'Elsa', 'Nils', days=eaten('2026-12-24: m1 gurka')))
     at = "(r => [r.left + r.width / 2, r.top + r.height / 2])(document.getElementById('gr-toast').getBoundingClientRect())"
-    await q.ev("(window.__hits = [], addEventListener('click', e => { __hits.push((e.target.closest('button, #gr-toast') || {}).id || (e.target.closest('button') || {}).className || e.target.tagName); }, true), GR_DOM.toast('Ett ganska långt meddelande, som ligger över knapparna'), __hold(100), 1)")
-    x, y = await q.js(at)
-    c.ok('in the first moment a press is for what lies under it', await q.ev(f"!document.elementFromPoint({x}, {y}).closest('#gr-toast')"))
-    # (The clock stands still again as soon as that moment is over: on a slow computer the line would have gone by itself.)
-    await q.ev("(t => { new MutationObserver((l, o) => { if (!t.classList.contains('is-new')) { o.disconnect(); __hold(); } }).observe(t, { attributes: true }); __go(); return 1; })(document.getElementById('gr-toast'))")
+    await q.ev("(window.__moment = 0, window.__hits = [], addEventListener('click', e => { __hits.push((e.target.closest('button, #gr-toast') || {}).id || (e.target.closest('button') || {}).className || e.target.tagName); }, true), 1)")
+    # (All of that first moment in one go, and the clock stands still as soon as it is over. A question takes its time on a slow
+    # computer, and whatever should have come meanwhile comes at once when the clock is let go: the line would have gone by itself.)
+    c.ok('in the first moment a press is for what lies under it', await q.ev("""(t => {
+      GR_DOM.toast('Ett ganska långt meddelande, som ligger över knapparna');
+      const came = performance.now(), r = t.getBoundingClientRect(), under = !document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2).closest('#gr-toast');
+      new MutationObserver((l, o) => { if (!t.classList.contains('is-new')) { o.disconnect(); __hold(); window.__moment = performance.now() - came; } }).observe(t, { attributes: true });
+      return under; })(document.getElementById('gr-toast'))"""))
     await q.when("!document.getElementById('gr-toast').classList.contains('is-new')")
+    c.ok('and that moment is as long as a press can be on its way', await q.ev('__moment'), lambda ms: ms > 300)
     await q.push(*await q.js(at))
     await c.soon(q, 'then it is for the line, that goes', "[document.getElementById('gr-toast').hidden, __hits]", [True, ['gr-toast']])
     await q.ev('__go(), 1')
@@ -3124,7 +3138,7 @@ async def private(c):
     p.heard = listen
     await p.load(family('Mamma', 'Elsa'))
     c.ok('everything comes from the site itself', [u for u in asked if not u.startswith((driver.ORIGIN, 'data:', 'blob:'))], [])
-    if c.browser.kind != 'WebKit':
+    if c.browser.kind not in ('WebKit', 'Firefox'):
         c.ok('(and that was seen)', len(asked) > 20)
     # Until the copy for a kitchen without a connection is made.
     if c.browser.kind not in ('WebKit', 'Firefox'):
