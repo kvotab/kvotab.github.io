@@ -489,6 +489,10 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-pl-vip { color: var(--text-secondary); font-size: 0.75em; }
 .cy-pl-x { width: 36px; height: 36px; border: 0; background: transparent; font-size: 16px; }
 .cy-empty { margin: 0; padding: 0.4em 0; color: var(--text-muted); }
+.cy-tryline { margin: 0; }
+/* (a way in from the device itself, where there is a finger to draw with) */
+.cy-hereline { display: none; }
+@media (any-pointer: coarse) { .cy-hereline { display: flex; } }
 /* the settings in a line of text, Change following its last word: a long one (the players' own words) wraps
    without Change taking a line of its own */
 .cy-setline { margin-top: 0.3em; color: var(--text-secondary); font-size: 0.92em; line-height: 1.5; }
@@ -604,11 +608,25 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-clock { font-size: 2.4em; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
 /* (a word in the clock's place, as high as its figures: the buttons under it stay where they are) */
 .cy-clock-text { font-size: 1.2em; line-height: 2; }
-.cy-order { display: flex; flex-wrap: wrap; gap: 0.35em; margin: 0.2em 0 0; padding: 0; list-style: none; }
-.cy-order li { display: grid; place-items: center; width: 1.5em; height: 1.5em; border-radius: 50%; }
-.cy-order li .cy-dot { width: 0.85em; height: 0.85em; }
-.cy-order li.cy-order-now { box-shadow: 0 0 0 2px var(--c); }
-.cy-order li.cy-order-now .cy-dot { width: 1.15em; height: 1.15em; }
+.cy-order { display: flex; flex-wrap: wrap; gap: 0.35em; margin: 0.1em 0 0; padding: 4px 0 0 4px; list-style: none; }
+.cy-order li { display: grid; place-items: center; width: 1.7em; height: 1.7em; border-radius: 50%; }
+.cy-order li.cy-order-now { box-shadow: 0 0 0 2px var(--bg-primary), 0 0 0 4px var(--c); }
+/* a player's initial on paper, in a ring of their colour */
+.cy-ini {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  box-sizing: border-box;
+  width: 2.35em;
+  height: 2.35em;
+  border: 0.24em solid var(--c);
+  border-radius: 50%;
+  background: #fffdf6;
+  color: #23201b;
+  font-size: 0.72em;
+  font-weight: 700;
+  line-height: 1;
+}
 .cy-chips { display: flex; flex-wrap: wrap; gap: 0.4em; margin: 0; padding: 0; list-style: none; }
 .cy-chip {
   display: inline-flex;
@@ -644,7 +662,7 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-bar-n { grid-area: n; font-weight: 700; font-variant-numeric: tabular-nums; }
 .cy-bar-voters { grid-area: voters; display: flex; flex-wrap: wrap; gap: 0.25em; }
 .cy-bar-voters:empty { display: none; }
-.cy-bar-voters .cy-dot { width: 0.6em; height: 0.6em; }
+.cy-bar-voters .cy-ini { width: 2.1em; height: 2.1em; font-size: 0.68em; }
 
 /* Over the picture: the round's result at its foot, the match's end over
    all of it. */
@@ -698,6 +716,8 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-place { width: 1.5em; color: var(--text-secondary); font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
 .cy-st-name { flex: 1; min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .cy-st-pts { color: var(--text-secondary); white-space: nowrap; }
+/* how many of the evening's games a player has won */
+.cy-wins { flex: none; color: var(--text-secondary); font-size: 0.85em; font-style: normal; white-space: nowrap; }
 .cy-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(8em, 1fr)); gap: 0.8em; }
 .cy-gallery:empty { display: none; }
 .cy-gallery figure { display: flex; flex-direction: column; gap: 0.3em; margin: 0; min-width: 0; max-width: 15em; }
@@ -759,6 +779,25 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-award-who > span { display: inline-flex; align-items: center; gap: 0.35em; min-width: 0; overflow-wrap: anywhere; }
 .cy-award-why { color: var(--text-secondary); font-size: 0.88em; }
 
+/* The game stands still, waiting for phones or for its server: a note over
+   the top of the picture, which nothing changes meanwhile. */
+.cy-stand {
+  position: absolute;
+  top: 0.4em;
+  left: 50%;
+  z-index: 4;
+  box-sizing: border-box;
+  width: min(33em, 96%);
+  padding: 0.85em 1.1em 1em;
+  text-align: center;
+  transform: translateX(-50%);
+}
+.cy-stand p { margin: 0; }
+.cy-stand-head { font-size: 1.3em; font-weight: 600; line-height: 1.2; }
+.cy-stand-text { padding-top: 0.25em; color: var(--text-secondary); font-size: 0.92em; line-height: 1.4; }
+.cy-stand-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.6em; padding-top: 0.75em; }
+.cy-stand-btns:not(:has(> :not([hidden]))) { display: none; }
+
 /* A phone coming back during the game: a panel in a corner. */
 .cy-rejoin {
   position: fixed;
@@ -817,6 +856,7 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   /* (so that who draws, the ink and the clock are in sight under it on a tablet held upright) */
   .cy-boardwrap { height: min(calc(100vw - 2em), 66vh); height: min(calc(100vw - 2em), 66dvh); }
   .cy-side, .cy-turn { overflow: visible; }
+  .cy-stand { font-size: 0.94em; }
 }
 
 /* ══ A PHONE ═════════════════════════════════════════════════════════════ */
@@ -862,6 +902,9 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
    phone that runs the game), they give way and the name stays whole */
 .cy-ph-info { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--text-secondary); font-size: 0.9em; text-overflow: ellipsis; white-space: nowrap; }
 .cy-ph-btns { display: inline-flex; flex: none; align-items: center; gap: 0.4em; margin-left: auto; }
+/* (the seconds left of a vote, a guess or a judging stand there instead of the points) */
+.cy-ph-info.cy-ph-count { color: var(--text-primary); font-size: 1.05em; font-weight: 700; font-variant-numeric: tabular-nums; }
+.cy-ph-info.cy-hurry { color: var(--cy-hurry); }
 /* round buttons in the top line: letting someone back in, and the game's own on the phone that runs it */
 .cy-ph-icon {
   display: inline-grid;
@@ -909,6 +952,8 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 }
 .cy-ph-screen > * { box-sizing: border-box; width: min(100%, 28em); flex: none; }
 .cy-ph-screen > .cy-linkbtn { width: auto; align-self: center; }
+/* (a heading that has the keyboard says where one is: nothing to press) */
+.cy-ph-screen [tabindex="-1"]:focus { outline: none; }
 
 /* What this player shows the others: a row of faces at the screen's foot. */
 .cy-ph-reacts { display: flex; justify-content: center; gap: 0.45em; }
@@ -966,10 +1011,12 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-ph-lead[data-kind="good"] { color: var(--cy-good); font-weight: 600; }
 .cy-ph-big { margin: 0; font-size: 2.6em; font-weight: 700; line-height: 1.1; text-align: center; }
 .cy-ph-big:empty { display: none; }
+#cy-ph-finplace { font-size: 1.5em; line-height: 1.2; }
 .cy-ph-sub { color: var(--text-secondary); font-size: 0.9em; }
 
 /* Opened plainly on a phone: a game on this phone, or the big screen. */
 .cy-ph-choice { display: flex; flex-direction: column; gap: 0.35em; text-align: center; }
+.cy-ph-choice .cy-ph-sub { margin: 0; line-height: 1.35; }
 .cy-ph-choice .cy-btn { min-height: 58px; font-size: 1.1em; }
 
 /* A game that is going, joined by its code typed. */
@@ -996,7 +1043,59 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 #cy-ph-code:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
 .cy-ph-coderow .cy-btn { flex: none; min-height: 58px; padding: 0 1.2em; font-size: 1.1em; }
 .cy-ph-codeform .cy-ph-note:empty { display: none; }
-.cy-ph-screen[data-screen="lost"] > .cy-btn { width: auto; min-height: 52px; padding: 0 1.6em; }
+.cy-ph-screen:is([data-screen="lost"], [data-screen="bad"]) > .cy-btn { width: auto; min-height: 52px; padding: 0 1.6em; }
+
+/* Practice: what each step is about, on a slip of yellow paper above it.
+   As high for a short text as for one of three lines, so that nothing
+   under it moves from one step to the next. */
+.cy-ph-coach {
+  flex: none;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-height: calc(3 * 1.32em + 0.9em);
+  margin: 0;
+  padding: 0.4em 0.9em 0.5em;
+  font-size: 0.92em;
+  line-height: 1.32;
+  text-align: center;
+  text-wrap: balance;
+}
+.cy-ph-coach[hidden] { display: none; }
+@media (orientation: portrait), (min-height: 541px) {
+  :root.cy-trying .cy-ph-screen > .cy-ph-card { width: min(100%, 20em, 29vh); width: min(100%, 20em, 29dvh); }
+  :root.cy-trying .cy-ph-screen > .cy-ph-card ~ .cy-ph-note:empty { min-height: 0; }
+}
+/* on a low screen a wide card: a narrow one gets so high with the text of
+   the one out cycling that its button is out of sight */
+@media (orientation: portrait) and (max-height: 700px) {
+  :root.cy-trying .cy-ph-screen > .cy-ph-card { width: min(100%, 20em); min-height: 40vh; min-height: 40dvh; }
+  :root.cy-trying .cy-ph-screen > .cy-ph-card::before { display: none; }
+}
+/* on a phone on its side it is in the top line, instead of the points */
+@media (orientation: landscape) and (max-height: 540px) {
+  :root.cy-trying .cy-ph:not(:has(> .cy-ph-coach[hidden])) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); }
+  .cy-ph-top:not([hidden]):has(+ .cy-ph-coach:not([hidden])) { display: contents; }
+  .cy-ph-top:has(+ .cy-ph-coach:not([hidden])) > .cy-ph-info { display: none; }
+  .cy-ph-top:has(+ .cy-ph-coach:not([hidden])) > .cy-ph-me { max-width: 7em; padding: 0 0.7em; }
+  .cy-ph-top:has(+ .cy-ph-coach:not([hidden])) > .cy-ph-btns { grid-row: 1; grid-column: 3; padding: 0 0.7em; }
+  .cy-ph-coach { grid-row: 1; grid-column: 2; min-height: 42px; padding: 0.2em 0.6em; font-size: 0.8em; line-height: 1.22; }
+  .cy-ph-coach:not([hidden]) + .cy-ph-body { grid-column: 1 / -1; border-top: 1px solid var(--cy-line); }
+}
+/* on a computer it is played in a frame of a phone's size, on the desk */
+@media (min-width: 700px) and (min-height: 600px) and (pointer: fine) {
+  :root.cy-trying .cy { background: #efe5cf; }
+  :root.cy-trying[data-theme="dark"] .cy { background: #14201b; }
+  :root.cy-trying .cy-ph {
+    width: 430px;
+    height: min(100% - 36px, 860px);
+    margin: auto;
+    overflow: hidden;
+    border: 2px solid var(--cy-line);
+    border-radius: 28px;
+    box-shadow: 5px 7px 0 var(--cy-line-soft);
+  }
+}
 
 /* The way to the game is being found again: said over whatever the phone
    shows, which takes no touch meanwhile. It comes into sight after a
@@ -1014,6 +1113,28 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 }
 .cy-ph-away p { max-width: 18em; margin: 0; font-size: 1.15em; font-weight: 600; }
 @keyframes cy-away-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* The game stands still, waiting for other phones: over the top of what is
+   shown, so that nothing under it moves. */
+.cy-ph-stand {
+  position: absolute;
+  top: calc(46px + env(safe-area-inset-top));
+  right: env(safe-area-inset-right);
+  left: env(safe-area-inset-left);
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5em 0.9em;
+  padding: 0.55em 0.9em 0.65em;
+  font-size: 0.95em;
+  line-height: 1.35;
+  text-align: center;
+}
+.cy-ph-stand p { flex: 0 1 auto; margin: 0; }
+.cy-ph-stand .cy-btn { min-height: 44px; }
+@media (orientation: landscape) and (max-height: 540px) { .cy-ph-stand { top: calc(40px + env(safe-area-inset-top)); } }
 
 /* The phone's code: big, dark on white. Under it the same as a link, for
    a big screen with no camera. */
@@ -1165,7 +1286,6 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   display: grid;
   width: min(100%, 20em, 40vh);
   width: min(100%, 20em, 40dvh);
-  aspect-ratio: 5 / 7;
   padding: 0;
   border: 0;
   border-radius: 18px;
@@ -1178,6 +1298,9 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   user-select: none;
   -webkit-touch-callout: none;
 }
+/* Five by seven, and higher where its text needs it: of a button with an
+   aspect-ratio Firefox lets the text stick out over what comes under it. */
+.cy-ph-card::before { content: ""; grid-area: 1 / 1; width: 0; padding-top: 140%; }
 .cy-ph-card:focus-visible { outline: 3px solid var(--accent-line); outline-offset: 3px; }
 .cy-ph-cardback, .cy-ph-cardface {
   grid-area: 1 / 1;
@@ -1366,7 +1489,26 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   /* the picture beside the votes, the guess and the result (the page says how wide it is) */
   .cy-ph-screen:has(> .cy-ph-thumbbox:not([hidden])) { padding-left: calc(var(--thumb, 0px) + 2.6em); }
   .cy-ph-screen > .cy-ph-thumbbox { position: absolute; top: 0.8em; left: 1.1em; }
-  .cy-ph-screen > .cy-ph-card { width: min(100%, 14em, 52vh); width: min(100%, 14em, 52dvh); aspect-ratio: 7 / 5; }
+  /* the card on its side too, beside the round and its button: all of them in sight at once */
+  .cy-ph-screen[data-screen="reveal"] {
+    display: grid;
+    grid-template: minmax(0, 1fr) auto auto minmax(0, 1fr) / auto minmax(0, 20em);
+    justify-content: center;
+    column-gap: 1.6em;
+  }
+  .cy-ph-screen[data-screen="reveal"] > * { width: 100%; }
+  .cy-ph-screen[data-screen="reveal"] > .cy-ph-h { grid-area: 1 / 2; align-self: end; }
+  .cy-ph-screen[data-screen="reveal"] > .cy-btn { grid-area: 2 / 2; }
+  .cy-ph-screen[data-screen="reveal"] > .cy-ph-note { grid-area: 3 / 2; }
+  .cy-ph-screen[data-screen="reveal"] > .cy-ph-card {
+    grid-area: 1 / 1 / -1 / 2;
+    align-self: center;
+    width: min(21em, 52vw, 140vh - 7.8em);
+    width: min(21em, 52vw, 140dvh - 7.8em);
+    min-height: min(15em, 100vh - 5.6em);
+    min-height: min(15em, 100dvh - 5.6em);
+  }
+  .cy-ph-screen[data-screen="reveal"] > .cy-ph-card::before { display: none; }
 }
 
 /* ══ DIALOGS ═════════════════════════════════════════════════════════════ */
@@ -1396,10 +1538,21 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-dialog-body p { margin: 6px 0; }
 .cy-dialog-body ul, .cy-dialog-body ol { margin: 6px 0; padding-left: 22px; }
 .cy-dialog-body li + li { margin-top: 4px; }
+/* the help's parts, listed at its top */
+.cy-dialog-body .cy-help-list { columns: 13em; column-gap: 1.2em; margin: 8px 0 14px; padding: 0 0 12px; border-bottom: 1px solid var(--border-color); list-style: none; }
+.cy-dialog-body .cy-help-list li { margin: 0; break-inside: avoid; }
+.cy-help-list .cy-linkbtn { min-height: 34px; padding-inline: 0; text-align: left; }
+.cy-dialog-body h3[tabindex]:focus { outline: none; }
 
-.cy-seg, .cy-cats { margin: 0; padding: 12px 0; border: 0; border-bottom: 1px solid var(--border-color); }
+/* The settings, in groups. */
+.cy-setgroup { padding: 4px 0 10px; }
+.cy-setgroup + .cy-setgroup { border-top: 1px solid var(--border-color); }
+.cy-dialog-body .cy-setgroup h3 { margin: 12px 0 2px; font-size: 1.12em; }
+.cy-dialog-body .cy-setabout { margin: 0 0 4px; font-weight: 600; }
+.cy-seg, .cy-cats { min-width: 0; margin: 0; padding: 12px 0 2px; border: 0; }
 .cy-seg legend, .cy-cats legend { padding: 0 0 6px; color: var(--text-secondary); font-size: 0.92em; }
 .cy-segopt { position: relative; display: inline-flex; margin: 0 6px 6px 0; }
+@media (max-width: 420px) { .cy-segopt { margin-right: 4px; } }
 .cy-segopt input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .cy-segopt span {
   display: inline-flex;
@@ -1421,7 +1574,9 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-dialog-body .cy-catall { grid-column: 1 / -1; display: flex; gap: 1.2em; margin: 0; }
 .cy-check { display: flex; align-items: center; gap: 10px; min-height: 40px; cursor: pointer; }
 .cy-check input { flex: none; width: 18px; height: 18px; margin: 0; }
-.cy-own { display: flex; flex-direction: column; gap: 6px; padding: 12px 0; border-bottom: 1px solid var(--border-color); color: var(--text-secondary); font-size: 0.92em; }
+.cy-easy { padding: 4px 0; }
+.cy-easy .cy-setnote { padding-left: 28px; }
+.cy-own { display: flex; flex-direction: column; gap: 6px; padding: 12px 0 4px; color: var(--text-secondary); font-size: 0.92em; }
 .cy-own textarea {
   box-sizing: border-box;
   min-height: 6em;
@@ -1436,6 +1591,7 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 }
 .cy-locked { margin: 8px 0 4px; padding: 8px 12px; border-radius: 8px; background: var(--bg-secondary); color: var(--text-secondary); font-size: 0.92em; }
 .cy-dialog-body .cy-setnote { margin: 2px 0 0; color: var(--text-secondary); font-size: 0.92em; }
+.cy-dialog-body .cy-setnote:empty { margin: 0; }
 
 /* Sheets on a phone: the code that lets another player in, with the
    camera that reads theirs; and what the phone that runs a game can do. */
@@ -1468,6 +1624,7 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-door-who { color: var(--text-secondary); font-size: 0.88em; overflow-wrap: anywhere; }
 .cy-door-who:empty { display: none; }
 .cy-host-body .cy-btn { width: 100%; }
+.cy-dialog-body .cy-host-h { margin: 0.5em 0 0; color: var(--text-secondary); font-size: 0.92em; font-weight: 400; }
 .cy-host-status { font-weight: 600; text-align: center; }
 .cy-host-keep { padding-top: 0.2em; color: var(--text-muted); font-size: 0.88em; text-align: center; }
 .cy-dialog-body .cy-host-players { display: grid; gap: 0.3em; margin: 0; padding: 0; list-style: none; }
@@ -1531,6 +1688,35 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .cy-pic .cy-dialog-body { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; }
   .cy-pic-side { padding-top: 0; }
 }
+
+/* Something went wrong: over whatever is shown (a dialog that is open has
+   to be closed first), on the big screen and on a phone. The site's own
+   banner says the same, in English and with the words of a program: this
+   page has its own. */
+.cy-oops {
+  position: fixed;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  left: 50%;
+  z-index: 9000;
+  box-sizing: border-box;
+  width: min(36em, calc(100vw - 24px));
+  padding: 14px 18px;
+  border: 2px solid #2b2620;
+  border-radius: 10px;
+  background: #fff3a6;
+  color: #23201b;
+  font: 16px/1.45 var(--font-sans, sans-serif);
+  text-align: center;
+  transform: translateX(-50%);
+}
+.cy-oops[hidden] { display: none; }
+.cy-oops p { margin: 0; }
+.cy-oops p + p { margin-top: 10px; }
+.cy-oops button { min-height: 44px; margin: 0 4px; padding: 0 16px; border: 1.5px solid #2b2620; border-radius: 8px; background: #fffdf6; color: inherit; font: inherit; cursor: pointer; }
+.cy-oops button:first-child { background: #b5381a; color: #fff; font-weight: 600; }
+.cy-oops button[hidden] { display: none; }
+.cy-oops button:focus-visible { outline: 3px solid #1b5596; outline-offset: 2px; }
+.cy-body .failure-banner { display: none; }
 
 .cy-noscript { position: fixed; inset: 40% 16px auto; font-family: var(--font-sans); text-align: center; }
 
@@ -1644,8 +1830,9 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 [data-theme="dark"][style*="#3b4048"] .cy-ph { --cy-me: #b4bcb6; }
 
 /* What is always on white paper carries the day's colours with it, on a
-   blackboard too: the note with a round's result. */
-.cy-result {
+   blackboard too: the note with a round's result, and the one that says
+   that the game stands still. */
+.cy-result, .cy-stand, .cy-ph-stand, .cy-ph-coach {
   --bg-primary: #fffdf6;
   --bg-secondary: #f4ecd9;
   --text-primary: #23201b;
@@ -1705,13 +1892,17 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   -webkit-mask: var(--cy-rider) center / contain no-repeat;
   mask: var(--cy-rider) center / contain no-repeat;
   pointer-events: none;
+  --cy-way: calc(100vw - 1.5em);
   animation: cy-ride 75s linear infinite;
 }
+/* The way is told to be a length, so that it is another one when the window
+   is: of 100vw in the keyframes alone Firefox keeps the window's old width. */
+@property --cy-way { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @keyframes cy-ride {
   0% { transform: translateX(0.4em); opacity: 0; }
   2% { opacity: 1; }
   97% { opacity: 1; }
-  100% { transform: translateX(calc(100vw - 1.5em)); opacity: 0; }
+  100% { transform: translateX(var(--cy-way)); opacity: 0; }
 }
 /* the bicycle in the name: now and then, a wheelie */
 .cy-title .cy-bike, .cy-ph-title .cy-bike { transform-origin: 20% 92%; animation: cy-wheelie 9s ease-in-out infinite; }
@@ -1884,6 +2075,19 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
   transform: rotate(-2deg);
   pointer-events: none;
+}
+
+/* The game stands still: the same yellow paper, a slip of it on a phone. */
+.cy-stand {
+  border-radius: 2px 3px 1.1em 2px / 3px 2px 0.7em 2px;
+  background: linear-gradient(175deg, #fff6b8 0%, #ffee8f 100%);
+  color: var(--text-primary);
+  box-shadow: inset 0 0 0 1px rgba(120, 95, 0, 0.35), 0.2em 0.5em 1em rgba(40, 30, 10, 0.3);
+}
+.cy-ph-stand, .cy-ph-coach {
+  background: #fff3a6;
+  color: var(--text-primary);
+  box-shadow: inset 0 -1px 0 rgba(120, 95, 0, 0.45), 0 4px 10px rgba(40, 30, 10, 0.22);
 }
 
 /* The pictures at the end: photographs pinned up, none quite straight. */

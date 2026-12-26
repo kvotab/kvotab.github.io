@@ -2,7 +2,7 @@
 """cyklar.html in Safari's engine, on macOS.
 
 A page in Safari's engine is a WKWebView (webkit-phone.swift, built here
-with swiftc). Seven sections:
+with swiftc). Nine sections:
 
 guest    The big screen and two phones are Chrome tabs, as in test-ui.py;
          the third phone is in Safari's engine and plays by itself
@@ -41,7 +41,8 @@ line     One line a turn: the big screen and two phones are Chrome tabs, a
 kept     The big screen in Safari's engine, with a room at the relay and
          three phones in Chrome. Enter starts the game; its page is loaded
          again in the middle of a turn, asks whether to go on, and the
-         phones come back by themselves. The picture is drawn once more
+         phones come back by themselves. A phone is lost, and the game
+         stands still until it is back. The picture is drawn once more
          before the votes, and a player's lines stand out. At the end: what
          stood out, the pictures, one of them large, and the arrow keys,
          with which one goes from one to the next. And the sounds, each as
@@ -52,6 +53,12 @@ first    A phone in Safari's engine is the first one in, at a big screen in
          big screen shows, has the picture drawn once more, sees the lines
          of whoever it chooses, changes its vote, and at the end has the
          pictures, large and to be saved.
+
+practice Practice in Safari's engine alone, played to its end, and the card
+         of a phone on its side.
+
+random   An evening at random (test-random.py), two of its phones in
+         Safari's engine.
 
 Nothing is heard. Safari's engine has no mute, and takes what a test runs in
 the page for a press: so every page is given, before its first press, a way
@@ -138,7 +145,7 @@ class Webkit:
 
     async def errors(self):
         """All the page's errors, those before it was loaded again too."""
-        return self.before + await self.js('window.__errors')
+        return self.before + await self.js('window.__errors || []')
 
     async def pump(self):
         while True:
@@ -633,6 +640,18 @@ async def kept():
             await T.everyone_sees(phones, "CY.inspect().connected && !CY.inspect().away && CY.inspect().screen === 'board' && CY.inspect().pic.length === 1", 12), await tv.js("CY.inspect().room")), (True, True, True, code))
         await T.press(one, '#cy-ph-done', touch)
         await tv.until("CY.inspect().cur.turn === 1", 4)
+
+        # a phone lost, with two left
+        gone = ph_of[ids[2]]
+        await br.close(gone)
+        over = """((e, b) => { const r = e.getBoundingClientRect(), q = b.getBoundingClientRect(), p = document.getElementById('cy-board').getBoundingClientRect();
+          return [r.left >= p.left - 1 && r.right <= p.right + 1 && r.top >= 0 && r.bottom < p.bottom, document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2) === b]; })(document.getElementById('cy-stand'), document.getElementById('cy-stand-go'))"""
+        check('a phone lost, with two left: the game stands still, and says so over the picture, its buttons within reach', (await tv.until(T.STAND_TV + " !== ''", 14), (await tv.js(T.STAND_TV))[0], await tv.js(over), await tv.js("CY.inspect().paused")), (True, f'Waiting for {gone.name}', [True, True], False))
+        await tv.shot()
+        back = await T.join_room(br, code, gone.name, again_of=gone, ready=False, touch=touch[gone.name])
+        check('... back, and the game goes on by itself', (await tv.until(T.STAND_TV + " === '' && !CY.inspect().awaited.length", 6), await tv.js("CY.inspect().cur.turn")), (True, 1))
+        phones = [back if p is gone else p for p in phones]
+        ph_of[ids[2]] = back
         await T.draw_rest(tv, phones, touch)
 
         # the picture once more, and a player's lines
@@ -718,7 +737,7 @@ async def first():
 
         # what the big screen's buttons do
         await w.click('#cy-ph-hostbtn')
-        check("its gear has what the big screen's buttons do", (await w.until("document.getElementById('cy-hostsheet').open", 3), await w.js(T.HOST_BUTTONS)), (True, ['Skip this turn', 'Pause', 'Deal new cards', 'Let a player in', 'How to play', 'End the game']))
+        check("its button at the top has what the big screen's buttons do", (await w.until("document.getElementById('cy-hostsheet').open", 3), await w.js(T.HOST_BUTTONS)), (True, ['Skip this turn', 'Pause', 'Deal new cards', 'Let a player in', 'How to play', 'End the game', 'Leave the game']))
         await w.shot()
         await w.click('#cy-host-pause')
         check('... Pause: the clock on the big screen stands', (await tv.until("CY.inspect().paused", 4), await tv.js("document.getElementById('cy-clock').textContent")), (True, 'Paused'))
@@ -794,8 +813,126 @@ async def first():
         relay.stop()
 
 
+# ── Practice, in Safari's engine alone ───────────────────────────────────────
+
+async def practice():
+    binary = build()
+    w = side = None
+    try:
+        w = await Webkit.open(binary, T.URL + '#try', os.path.join(shots_dir(), 'webkit-practice.png'), '390x664', 'Safari (practice)', store={'lang': 'sv'})
+        await w.js("(CY.test.pace = 0.05, 1)")
+        await w.run(FINGER)
+        check("practice in Safari's engine: a game with three made-up players, at its cards at once", (await w.until("CY.inspect().role === 'try' && CY.inspect().v && CY.inspect().v.phase === 'reveal'", 10), await w.js("CY.inspect().v.players.map(p => p.name)")), (True, ['Du', 'Kim', 'Robin', 'Alex']))
+        await w.js(T.COACHED)
+        phase = "CY.inspect().v.phase"
+        for n in (1, 2):
+            await w.until(f"{phase} === 'reveal' && CY.inspect().v.round === {n}", 8)
+            await w.run("__finger('#cy-ph-card', 'pointerdown', 0.5, 0.5); __finger('#cy-ph-card', 'pointerup', 0.5, 0.5);")
+            await w.until("!document.getElementById('cy-ph-seen').disabled", 3)
+            await w.click('#cy-ph-seen')
+            await w.until(f"{phase} === 'draw'", 8)
+            for _ in range(400):
+                if await w.js(phase) != 'draw':
+                    break
+                if await w.js("CY.inspect().v.who === CY.inspect().pid && !document.getElementById('cy-ph-tools').hidden"):
+                    await w.run("__finger('#cy-ph-board', 'pointerdown', 0.3, 0.7); for (const x of [0.4, 0.5, 0.6]) { await new Promise((r) => setTimeout(r, 20)); __finger('#cy-ph-board', 'pointermove', x, 0.72); } __finger('#cy-ph-board', 'pointerup', 0.6, 0.72);")
+                    await w.click('#cy-ph-done')
+                await asyncio.sleep(0.05)
+            for ballot in (1, 2):
+                await w.until(f"{phase} !== 'vote' || (CY.inspect().v.ballot === {ballot} && CY.inspect().screen === 'vote' && !CY.inspect().v.myVote)", 6)
+                if await w.js(phase) != 'vote':
+                    break
+                await w.click('#cy-vote-practice-3')
+                await w.click('#cy-ph-voteok')
+                await w.until(f"{phase} !== 'vote' || CY.inspect().v.ballot !== {ballot}", 10)
+            if n == 2:
+                await w.until(f"{phase} === 'guess'", 6)
+                await w.fill('#cy-ph-guessinput', 'en båt')
+                await w.click('#cy-ph-guessgo')
+            await w.until(f"!['vote', 'guess'].includes({phase})", 8)
+            if n == 1 and await w.js(phase) == 'judge':
+                await w.click('#cy-ph-no')
+            await w.until(f"{phase} === 'result' && CY.inspect().screen === 'result'", 8)
+            await w.click('#cy-ph-next')
+        check('... played to its end, with the pictures of both rounds', (await w.until("CY.inspect().screen === 'final'", 6), await w.until("document.querySelectorAll('#cy-ph-gallery canvas').length === 2", 5)), (True, True))
+        said = await w.js('__said')
+        check('... and a few words at every step', [k for k in ('reveal,1,0', 'draw,1,true', 'vote,1,1', 'guess,1,0', 'result,1,0', 'reveal,2,0', 'draw,2,true', 'vote,2,1', 'guess,2,0', 'result,2,0', 'final,2,0') if not said.get(k)], [])
+        await w.shot()
+        check('no errors, and no text asked for that does not exist', (await w.errors(), await w.js("CY.test.missed")), ([], []))
+
+        side = await Webkit.open(binary, T.URL + '#try', os.path.join(shots_dir(), 'webkit-practice-side.png'), '667x325', 'Safari (on its side)', store={'lang': 'en'})
+        await side.until("CY.inspect().v && CY.inspect().screen === 'reveal'", 10)
+        check('on its side: the round, the card and its button in sight at once', await side.js(T.IN_SIGHT + "('#cy-ph-coach', '#cy-ph-revh', '#cy-ph-card', '#cy-ph-seen')"), [True] * 4)
+        await side.shot()
+    finally:
+        for x in (w, side):
+            if x:
+                await x.quit()
+
+
+# ── An evening at random, with two phones in Safari's engine ─────────────────
+
+async def random():
+    spec = importlib.util.spec_from_file_location('cyrandom', os.path.join(HERE, 'test-random.py'))
+    R = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(R)
+    R.T, R.check = T, check   # (counted with the rest)
+    binary = build()
+
+    class Visited(Webkit):
+        """A page in Safari's engine with a visitor, who is there again when it has been loaded anew."""
+        visitor = ''
+
+        async def reload(self):
+            await super().reload()
+            await self.run(self.visitor)
+
+        async def go(self, url):
+            await self.run(f"window.__old = true; history.replaceState(null, '', {json.dumps(url)}); location.reload();")
+            await self.until("!window.__old && document.readyState === 'complete' && typeof CY === 'object'", 20)
+            await self.there()
+
+        async def there(self):
+            """(The page loads itself again too: at Try again, say.)"""
+            if await self.js("document.readyState === 'complete' && typeof CY === 'object' && !window.__v"):
+                await self.loaded()
+                await self.run(self.visitor)
+
+    class Mixed(R.Evening):
+        async def come(self, name, again_of=None):
+            if name not in ('Bo', 'Cecilia'):
+                await super().come(name, again_of)
+                return
+            if again_of:   # (its page was closed: another device, that knows nothing of the game)
+                await again_of.quit()
+            w = await Visited.open(binary, T.URL + '#r=' + self.code, os.path.join(shots_dir(), f'webkit-random-{name}.png'), '390x664', name, relay=T.RELAY)
+            w.visitor = self.pre(name)
+            await w.run(w.visitor)
+            self.pages[name] = w
+            await self.ask(w, f"(__v.code = {json.dumps(self.code)}, 1)")
+
+        async def shut(self, p):
+            await (p.quit() if isinstance(p, Webkit) else super().shut(p))
+
+        async def room(self):
+            for p in self.pages.values():
+                if isinstance(p, Webkit):
+                    try:
+                        await p.there()
+                    except RuntimeError:
+                        pass   # (just being loaded)
+            await super().room()
+
+        async def end(self):
+            for p in self.pages.values():
+                if isinstance(p, Webkit):
+                    await p.quit()
+
+    await R.evening(int(os.environ.get('CY_SEED', '2')), Mixed)
+
+
 async def main():
-    which = sys.argv[1:] or ['guest', 'pocket', 'screen', 'room', 'line', 'kept', 'first']
+    which = sys.argv[1:] or ['guest', 'pocket', 'screen', 'room', 'line', 'kept', 'first', 'practice', 'random']
     for name in which:
         print(f'\n== {name}')
         try:

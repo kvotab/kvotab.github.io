@@ -68,8 +68,11 @@ const CY_GAME = (() => {
   const PACK = 1;               // the form of a match written down (pack): one of another form is not read
   const PHASES = ['lobby', 'reveal', 'draw', 'vote', 'guess', 'judge', 'result', 'final'];
 
-  // source: 'game' for the game's words, 'players' for the players' own
-  const DEFAULTS = { rounds: 5, turns: 2, ink: 'some', timer: 45, cats: null, custom: '', source: 'game' };
+  // source: 'game' for the game's words, 'players' for the players' own;
+  // timer: the seconds of a turn, and think: those of a vote, of the
+  // cyclist's guess and of the judging, each (0: as long as it takes);
+  // cats, custom, easy: which of the game's words (cyklar-words.js)
+  const DEFAULTS = { rounds: 5, turns: 2, ink: 'some', timer: 45, think: 0, cats: null, custom: '', easy: false, source: 'game' };
 
   /* ── Random numbers (seeded, so a match can be replayed in a test) ─────── */
 
@@ -138,6 +141,7 @@ const CY_GAME = (() => {
       used: [],          // words this match has had (folded), not to come again
       own: [],           // the players' own words, waiting: {k, by, cat, word}
       ownSeq: 0,
+      wins: {},          // the matches each player has won here, one after another: {id: n}
       events: [],        // what happened, for the page to show and say
     };
   }
@@ -170,6 +174,7 @@ const CY_GAME = (() => {
     const old = player(m, info.id);
     if (old) {
       old.online = true;
+      old.out = false;
       note(m, 'back', { id: old.id });
       return { ok: true, player: old, back: true };
     }
@@ -181,6 +186,7 @@ const CY_GAME = (() => {
       avatar: null,
       score: 0,
       online: true,
+      out: false,
       ready: false,
       late: m.phase !== 'lobby',
     };
@@ -211,11 +217,14 @@ const CY_GAME = (() => {
   // A player leaves the waiting room, or is away during a game: their place
   // and points are kept for them to come back to. The others do not wait
   // for them: a turn being drawn goes by, as does a card, a vote or a guess.
+  // With `out` they have gone for good, by their own choice or the host's,
+  // and are not looked for; they may still come back.
   // (One who came during the game and has not played yet has nothing to
   // come back to: they are gone, and their seat is free.)
-  function leave(m, id, now) {
+  function leave(m, id, now, out) {
     const p = player(m, id);
     if (!p) return;
+    p.out = !!out;
     if (m.phase === 'lobby' || p.late) {
       m.players = m.players.filter((q) => q !== p);
       m.own = m.own.filter((e) => e.by !== id);
@@ -326,6 +335,19 @@ const CY_GAME = (() => {
       least: Math.min(cap, sum(n.slice(0, n.length - (OWN_WRITERS - 1)))),
       most: Math.min(cap, sum(n) - (OWN_WRITERS - 1)),
     };
+  }
+
+  // About how many minutes a match takes with n players: reckoned, not
+  // measured, from the seconds that its parts are likely to take. A card
+  // looked at; a turn, drawn until the ink is out or its time is up, and the
+  // next one begun; and the votes, the guess and the talk about it all.
+  const TAKES = { card: 15, turn: { little: 12, some: 18, lots: 28, line: 12 }, next: 3, votes: 80 };
+  function minutes(settings, n) {
+    const s = settings;
+    const turn = Math.min(s.timer || Infinity, TAKES.turn[s.ink] || TAKES.turn.some) + TAKES.next;
+    const all = (s.rounds * (TAKES.card + n * s.turns * turn + TAKES.votes)) / 60;
+    const to = all < 60 ? 5 : 10;
+    return Math.max(5, Math.round(all / to) * to);
   }
 
   /* ── Rounds ──────────────────────────────────────────────────────────── */
@@ -455,7 +477,7 @@ const CY_GAME = (() => {
       return true;
     }
     if ((m.phase === 'vote') && (force || voters(m).every((id) => id in c.votes || !online(m, id)))) {
-      count(m);
+      count(m, now);
       return true;
     }
     if (m.phase === 'judge' && (force || judgesNeeded(m).every((id) => id in c.judges || !online(m, id)))) {
@@ -463,7 +485,7 @@ const CY_GAME = (() => {
       return true;
     }
     if (m.phase === 'guess' && (force || !online(m, c.cyclist))) {
-      makeGuess(m, c.cyclist, '');
+      makeGuess(m, c.cyclist, '', now);
       return true;
     }
     if (m.phase === 'draw' && force) {
@@ -471,6 +493,26 @@ const CY_GAME = (() => {
       return true;
     }
     return false;
+  }
+
+  /* ── The clock ───────────────────────────────────────────────────────── */
+
+  // The time that the step now begun may take, where the host has set one:
+  // a turn, or a vote, a guess, a judging.
+  function setClock(m, now) {
+    const s = m.phase === 'draw' ? m.settings.timer : ['vote', 'guess', 'judge'].includes(m.phase) ? m.settings.think : 0;
+    m.cur.deadline = s > 0 ? (now != null ? now : Date.now()) + s * 1000 : null;
+  }
+
+  // The page's clock: a step whose time is up is over. A turn ends; the
+  // votes that are in are counted, a guess that has not come is none, and
+  // the judges who have answered decide.
+  function tick(m, now) {
+    const c = m.cur;
+    if (!c || c.deadline == null || now < c.deadline) return false;
+    if (m.phase === 'draw') endTurn(m, c.who, 'time', now);
+    else settle(m, true, now);
+    return true;
   }
 
   /* ── Drawing ─────────────────────────────────────────────────────────── */
@@ -486,16 +528,16 @@ const CY_GAME = (() => {
     }
     if (c.turn >= c.turns) {
       c.who = null;
-      c.deadline = null;
       m.phase = 'vote';
       c.ballot = 1;
       c.votes = {};
+      setClock(m, now);
       note(m, 'vote', {});
       return;
     }
     c.who = c.order[c.turn % c.order.length];
     c.ink = c.inkFull;
-    c.deadline = m.settings.timer > 0 ? (now != null ? now : Date.now()) + m.settings.timer * 1000 : null;
+    setClock(m, now);
     note(m, 'turn', { id: c.who, turn: c.turn });
   }
 
@@ -618,16 +660,6 @@ const CY_GAME = (() => {
     return true;
   }
 
-  // The page's clock: ends a turn whose time is up.
-  function tick(m, now) {
-    const c = m.cur;
-    if (m.phase === 'draw' && c && c.deadline != null && now >= c.deadline) {
-      endTurn(m, c.who, 'time', now);
-      return true;
-    }
-    return false;
-  }
-
   /* ── Voting ──────────────────────────────────────────────────────────── */
 
   function voters(m) {
@@ -641,16 +673,16 @@ const CY_GAME = (() => {
     return pool.filter((x) => x !== id);
   }
 
-  function vote(m, id, target) {
+  function vote(m, id, target, now) {
     const c = m.cur;
     if (m.phase !== 'vote' || !inRound(m, id)) return false;
     if (!candidates(m, id).includes(target)) return false;
     c.votes[id] = target;
-    settle(m);
+    settle(m, false, now);
     return true;
   }
 
-  function count(m) {
+  function count(m, now) {
     const c = m.cur;
     const tally = {};
     (c.among || c.ids).forEach((id) => { tally[id] = 0; });
@@ -666,18 +698,20 @@ const CY_GAME = (() => {
       c.among = c.ids.filter((id) => leaders.includes(id));
       c.firstTally = tally;
       c.votes = {};
+      setClock(m, now);
       return;
     }
     c.accused = leaders.length === 1 ? leaders[0] : null;
     c.caught = c.accused === c.cyclist;
     m.phase = 'guess';
+    setClock(m, now);
     note(m, 'counted', { accused: c.accused, caught: c.caught, tally });
-    if (!online(m, c.cyclist)) makeGuess(m, c.cyclist, '');
+    if (!online(m, c.cyclist)) makeGuess(m, c.cyclist, '', now);
   }
 
   /* ── The cyclist's guess, and the judging of it ─────────────────────── */
 
-  function makeGuess(m, id, text) {
+  function makeGuess(m, id, text, now) {
     const c = m.cur;
     if (m.phase !== 'guess' || id !== c.cyclist) return false;
     c.guess = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 40);
@@ -685,6 +719,7 @@ const CY_GAME = (() => {
     if (guessMatches(c.guess, c.word, c.alts)) { c.right = true; c.exact = true; finish(m); return true; }
     m.phase = 'judge';
     c.judges = {};
+    setClock(m, now);
     note(m, 'judge', { guess: c.guess });
     if (judgesNeeded(m).every((x) => !online(m, x))) judged(m);
     return true;
@@ -694,11 +729,11 @@ const CY_GAME = (() => {
     return m.cur ? m.cur.ids.filter((id) => id !== m.cur.cyclist) : [];
   }
 
-  function judge(m, id, yes) {
+  function judge(m, id, yes, now) {
     const c = m.cur;
     if (m.phase !== 'judge' || !judgesNeeded(m).includes(id)) return false;
     c.judges[id] = !!yes;
-    settle(m);
+    settle(m, false, now);
     return true;
   }
 
@@ -733,6 +768,7 @@ const CY_GAME = (() => {
       strokes: c.strokes.map((s) => ({ id: s.id, pts: s.pts.slice() })),
     });
     m.phase = 'result';
+    c.deadline = null;
     note(m, 'result', { caught: c.caught, right: c.right });
   }
 
@@ -747,21 +783,21 @@ const CY_GAME = (() => {
   // From a round's result: the next round, or the end of the match.
   function next(m, pick) {
     if (m.phase !== 'result') return { ok: false, why: 'phase' };
-    if (m.round >= m.settings.rounds) {
-      m.phase = 'final';
-      note(m, 'final', {});
-      return { ok: true, final: true };
-    }
+    if (m.round >= m.settings.rounds) return over(m);
     const r = nextRound(m, pick);
-    if (!r.ok) {
-      m.phase = 'final';
-      note(m, 'final', { why: r.why });
-      return { ok: true, final: true, why: r.why };
-    }
-    return r;
+    return r.ok ? r : over(m, r.why);
   }
 
-  // Back to the waiting room with the same players.
+  // The match is over: one more win to whoever has the most points, each of
+  // those who share them.
+  function over(m, why) {
+    m.phase = 'final';
+    for (const e of standings(m)) if (e.place === 1) m.wins[e.id] = (m.wins[e.id] || 0) + 1;
+    note(m, 'final', why ? { why } : {});
+    return why ? { ok: true, final: true, why } : { ok: true, final: true };
+  }
+
+  // Back to the waiting room with the same players, and the wins they have.
   function toLobby(m) {
     m.phase = 'lobby';
     m.cur = null;
@@ -774,7 +810,7 @@ const CY_GAME = (() => {
 
   // (without those who joined during the game and were never dealt in)
   function standings(m) {
-    const list = m.players.filter((p) => !p.late).map((p) => ({ id: p.id, name: p.name, color: p.color, score: p.score }));
+    const list = m.players.filter((p) => !p.late).map((p) => ({ id: p.id, name: p.name, color: p.color, score: p.score, wins: m.wins[p.id] || 0 }));
     list.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
     let place = 0;
     list.forEach((e, k) => {
@@ -845,6 +881,7 @@ const CY_GAME = (() => {
       used: m.used,
       own: m.own,
       ownSeq: m.ownSeq,
+      wins: m.wins,
     };
   }
 
@@ -853,6 +890,8 @@ const CY_GAME = (() => {
   // of the page, cut short, or not a match at all. `seed` starts its random
   // numbers. A stroke that was being drawn is done (and with one line a
   // turn taken back, as when a phone loses contact in the middle of it).
+  // What an earlier version did not write down (think, wins, out) may be
+  // missing.
   function unpack(o, seed, now) {
     try {
       const need = (ok) => { if (!ok) throw new Error('not a match'); };
@@ -867,13 +906,14 @@ const CY_GAME = (() => {
       const s = o.settings;
       need(isObj(s) && isInt(s.rounds, 1, 99) && isInt(s.turns, 1, 9) && (s.ink === 'line' || Object.keys(INK).includes(s.ink)));
       need(isInt(s.timer, 0, 3600) && ['game', 'players'].includes(s.source) && isText(s.custom, 6000));
+      need(s.think === undefined || isInt(s.think, 0, 3600));
       need(orNull(s.cats, (v) => Array.isArray(v) && v.every((x) => isText(x, 40))));
 
       need(Array.isArray(o.players) && o.players.length > 0 && o.players.length <= MAX_PLAYERS);
       const players = o.players.map((p) => {
         need(isObj(p) && isText(p.id, 24) && p.id && isText(p.name, 20) && COLOURS.includes(p.color));
-        need(isInt(p.score, 0, 9999) && isFlag(p.online) && isFlag(p.ready) && isFlag(p.late));
-        return { id: p.id, name: cleanName(p.name), color: p.color, avatar: cleanStrokes(p.avatar, 40, 1600), score: p.score, online: p.online, ready: p.ready, late: p.late };
+        need(isInt(p.score, 0, 9999) && isFlag(p.online) && isFlag(p.ready) && isFlag(p.late) && (p.out === undefined || isFlag(p.out)));
+        return { id: p.id, name: cleanName(p.name), color: p.color, avatar: cleanStrokes(p.avatar, 40, 1600), score: p.score, online: p.online, out: !!p.out && !p.online, ready: p.ready, late: p.late };
       });
       const all = players.map((p) => p.id);
       need(new Set(all).size === all.length && new Set(players.map((p) => p.color)).size === all.length);
@@ -933,9 +973,12 @@ const CY_GAME = (() => {
       need(Array.isArray(o.used) && o.used.every((x) => isText(x, 60)) && isInt(o.ownSeq, 0, 1e6));
       need(Array.isArray(o.own) && o.own.every((e) => isObj(e) && isInt(e.k, 1, 1e6) && oneOf(all)(e.by) && isText(e.cat, OWN_LEN) && isText(e.word, OWN_LEN)));
       need(isInt(o.round, 0, 99) && isInt(o.deals, 0, 1e6));
+      // (of those who have left the waiting room too: they may be back)
+      const wins = o.wins === undefined ? {} : o.wins;
+      need(isObj(wins) && Object.entries(wins).every(([id, n]) => isText(id, 24) && isInt(n, 0, 9999)));
 
       return Object.assign(createMatch({ seed, settings: s }), {
-        players, phase: o.phase, round: o.round, deals: o.deals, cur, history: o.history, used: o.used, own: o.own, ownSeq: o.ownSeq,
+        players, phase: o.phase, round: o.round, deals: o.deals, cur, history: o.history, used: o.used, own: o.own, ownSeq: o.ownSeq, wins,
       });
     } catch (e) {
       return null;
@@ -956,8 +999,8 @@ const CY_GAME = (() => {
       phase: m.phase,
       round: m.round,
       rounds: s.rounds,
-      settings: { rounds: s.rounds, turns: s.turns, ink: s.ink, timer: s.timer, source: s.source },
-      players: m.players.map((p) => ({ id: p.id, name: p.name, color: p.color, score: p.score, online: p.online, ready: p.ready, late: p.late, words: waiting[p.id] || 0 })),
+      settings: { rounds: s.rounds, turns: s.turns, ink: s.ink, timer: s.timer, think: s.think, source: s.source },
+      players: m.players.map((p) => ({ id: p.id, name: p.name, color: p.color, score: p.score, online: p.online, out: p.out, ready: p.ready, late: p.late, words: waiting[p.id] || 0, wins: m.wins[p.id] || 0 })),
     };
     if (!c || m.phase === 'lobby') return v;
     v.cat = c.cat;
@@ -1036,7 +1079,7 @@ const CY_GAME = (() => {
     SIDE, INK, DOT, LINE, TAP, MIN_PLAYERS, MAX_PLAYERS, COLOURS, DEFAULTS, MAX_OWN, OWN_LEN, OWN_WRITERS,
     rng, shuffle, fold, guessMatches,
     createMatch, player, join, profile, leave, canStart, start, nextRound, redeal, seen, settle, upNext,
-    addWord, takeWord, wordsOf, writers, ownRounds, more,
+    addWord, takeWord, wordsOf, writers, ownRounds, minutes, more,
     strokeBegin, strokeMore, strokeEnd, cutLine, undo, endTurn, tick, strokeInk,
     vote, candidates, makeGuess, judge, next, toLobby, standings, awards, pack, unpack,
     publicView, phoneView, strokesOf, cleanStrokes,

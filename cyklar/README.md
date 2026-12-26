@@ -9,7 +9,8 @@ Play with the game's words or your own. The phones join by QR code. They talk
 to each other directly over the Wi-Fi, with no server, or, where the site has
 its relay set up ([relay/](relay/README.md)), through it: by a room code of
 four letters, from any network, a phone that loses contact finding its way
-back by itself.
+back by itself. And whoever wants to see how it goes before the others come can
+practise alone, with three made-up players.
 
 **Page:** [`cyklar.html`](../cyklar.html) · **On the web:** <https://kvotab.se/cyklar.html>,
 or shorter, as a phone is told to type it, <https://kvotab.se/cyklar>
@@ -42,23 +43,45 @@ loaded again or thrown out by a tablet short of memory, the page asks on its
 return whether to go on, and the round, the word, the order, the picture, the
 votes and the points are as they were. Its room at the relay is opened again
 under the same letters, so the phones in it find their way back by themselves;
-those that came over the Wi-Fi scan a code again. The turn's clock stands
-still until they are back, for 20 seconds at most by the relay and 3 minutes
-over the Wi-Fi. A game is offered for twelve hours, one that is over for an
-hour, and not while another tab of the browser has it. It is in that
-browser's storage and nowhere else, and is thrown away when the game is ended
-or its players are back in the waiting room.
+those that came over the Wi-Fi scan a code again. The game stands still until
+they are back: for 20 seconds by the relay and 3 minutes over the Wi-Fi, and
+after that as for any phone out of contact. A game is offered for twelve hours,
+one that is over for an hour, and not while another tab of the browser has it.
+It is in that browser's storage and nowhere else, and is thrown away when the
+game is ended or its players are back in the waiting room.
+
+**A game waits for its phones.** A phone that loses its contact has its place
+held for eight seconds, its turn too, so that a second without it costs nobody
+anything. After that the game goes on without its player, who is shown as away
+and is back in the same place whenever the phone is. But where the game would
+be spoilt by that it stands still instead, clock and all, for as long as it
+takes: when fewer than three of a round's players are in contact, and when it
+is the game's own contact with the relay that is gone, so that every phone is
+away at once. The screens say for whom it waits and how a phone comes back, and
+whoever leads the game can choose to go on without them.
 
 **Players can come in during a game**, by the same codes, from the big screen
 or from a phone. They look on until the round is over and are dealt a card in
 the next. They are told nothing that would give the word away, and have no
 part in the votes or the points of a round that was not theirs.
 
+**And they can leave.** Every phone has a button at the top with the way out,
+beside the way in for others and the rules; whoever leads the game can take
+someone out, from the big screen or from their phone. The game does not wait
+for a player who has left. Their row stays with its points, marked so, and they
+can join again in the same place for as long as the game goes on.
+
 **Who leads the game.** The big screen has the buttons that move a waiting
 game on: a turn skipped, the votes counted without someone, the clock stopped,
 and new cards, which starts the round over with another word and draws the
-cyclist anew. The phone of whoever came in first has the same behind a gear,
-and so has the phone that runs a game with phones only.
+cyclist anew. The phone of whoever came in first has the same behind its button
+at the top, and so has the phone that runs a game with phones only. If that
+phone is away, the next one leads meanwhile.
+
+**Time to vote.** The turns have their clock, and so can the votes, the
+cyclist's guess and the judging of it have: half a minute to two minutes, or no
+end, which is how the game begins. When the time is up each phone sends what is
+chosen or written on it, and the game goes on with what it has got.
 
 **A press counts for the step it was meant for.** The game goes on by itself
 as often as by a press. So a button that ends something (a turn, the votes,
@@ -73,9 +96,27 @@ line, with the name of whoever drew each; until the next round it can be
 asked for again, and one player's lines can be made to stand out from the
 rest, on the big screen and on the phones. After the last round all of the
 pictures are there with their words, on every phone too, each to be seen
-large, drawn again and saved. What stood out in the game is told then: who
-saw through the cyclist most often, who got away, who was suspected while
-knowing the word, who drew the most.
+large, drawn again and saved, one of them or all on a sheet with the name of the
+game and the date. What stood out in the game is told then: who saw through the
+cyclist most often, who got away, who was suspected while knowing the word, who
+drew the most. From the second match in a row on, the lists tell how many each
+player has won.
+
+**Practice** (`#try` after the page's address, and a button in the waiting room
+and on a phone's start page) is two rounds with three made-up players. In the
+first the player knows the word and one of the others is out cycling; in the
+second the player is. A few words above the screen say what each step is about.
+It is the game itself, by the same rules and with a phone's own screens, run
+within the one page: nothing is sent anywhere, and nothing is kept.
+
+**When something goes wrong** the page says so. If one of its files did not come,
+it says that it is not whole and offers to load again, rather than standing
+there with buttons that do nothing. If a fault in its own scripts stops something
+in the middle of a game, a notice tells it once, and what is lost by loading the
+page anew: nothing, since the game is kept, and so is a player's place. A picture
+that could not be saved says so on its button. And each thing that ends the game
+for a phone (left, taken out, full, open in another tab, the game gone) has its
+own words and a button that goes on from there.
 
 **Sounds and keys** are the big screen's. A bicycle bell begins a round;
 soft notes tell of the next one's turn, the last seconds, the vote and the
@@ -141,14 +182,17 @@ folder.
 
 | Path | What it is |
 |---|---|
-| `js/cyklar-game.js` | the rules: the waiting room, the cards, the order of drawing, the ink or the one line of a turn, the votes, the guess, the points, players who come late, and what stood out at the end; and a game written down as plain data and read back |
-| `js/cyklar-words.js` | the categories and their words, in Swedish and English |
+| `js/cyklar-game.js` | the rules: the waiting room, the cards, the order of drawing, the ink or the one line of a turn, the votes, the guess, the points, the clocks, players who come late and who leave, what stood out at the end and who has won how many matches; about how long a game takes; and a game written down as plain data and read back |
+| `js/cyklar-words.js` | the categories and their words, in Swedish and English, each easy or harder, and reading a list of one's own |
+| `js/cyklar-practice.js` | practice: the made-up players, what they draw, say and vote for, and the two rounds they are made for |
 | `js/cyklar-net.js` | the connection: WebRTC data channels between the devices, opened by a handshake each side shows as a code; and the game's and a phone's ends of the relay |
 | `js/cyklar-qr.js` | making the QR codes |
 | `js/cyklar-board.js` | the picture: drawing strokes, drawing them again one after the other, making one player's stand out, and taking them from a finger or a mouse |
 | `js/cyklar-sound.js` | the big screen's sounds: a few notes each, made by the browser |
 | `js/cyklar.js` | the page, in each of its roles: the big screen, a phone, or a phone that runs the game |
 | `css/cyklar.css` | the page's two layouts, the big screen's and a phone's, and its look: a sketchbook by day, a blackboard by night |
+| `images/cyklar-share.png` | the picture that a link to the game is shown with where it is sent, 1200 x 630 |
+| `scripts/` | how that picture is made: `share-picture.html` draws it with the game's own colours and fonts, and `gen-share-picture.py` has headless Chrome take a picture of that page |
 | `index.html` | answers at `kvotab.se/cyklar/` and sends whoever opens it on to `cyklar.html`, with a room's or a phone's code if the address has one. The short address itself, `kvotab.se/cyklar` with no `/` after it, GitHub Pages answers with `cyklar.html` as it is; a server that does not do that sends it to this page |
 | `relay/` | the relay: a small server, a Cloudflare Worker, that passes messages between a game and its phones. Its [README](relay/README.md) says how it is set up |
 | `tests/` | the tests |
@@ -160,13 +204,16 @@ served from `../vendors/js/`.
 
 ```sh
 node cyklar/tests/test-game.js     # the rules and the words, a second or two
+node cyklar/tests/test-practice.js # practice, played with its made-up players
 node cyklar/tests/test-look.js     # the picture drawn again, and the sounds
 node cyklar/tests/test-net.js      # the codes and the handshakes
 node cyklar/tests/test-relay.mjs   # the relay, and the game's and the phones' ends of it
 python3 cyklar/tests/test-ui.py    # needs a server and a headless Chrome
+python3 cyklar/tests/test-random.py # the same: evenings where everyone presses at random
 ```
 
-`test-webkit.py` plays phones in Safari's engine as well.
+`test-webkit.py` plays phones in Safari's engine as well, and
+`test-firefox.py` runs evenings and most of the page's tests in Firefox.
 [tests/README.md](tests/README.md) says what each test checks and against what,
 and how to start the server and the headless Chrome that the browser tests
 drive.

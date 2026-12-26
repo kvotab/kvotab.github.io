@@ -9,7 +9,10 @@
    big screen, or a game run on that phone (#p), with no big screen at
    all. Then the phone is the referee and a player in one page: what the
    big screen would run, with nothing of it shown, and a phone beside it
-   talking to it over a link within the page (CY_NET.pair).
+   talking to it over a link within the page (CY_NET.pair). (That page can
+   be asked for on any device, #start: a tablet that is to be drawn on.)
+   And in practice (#try) a page plays the game alone, as such a phone
+   does, with made-up players (cyklar-practice.js) at the other links.
 
    Joining, in two scans (cyklar-net.js): the phone's camera reads the
    game's code, which opens this page with the game's half of the
@@ -28,9 +31,10 @@
    comes in by them (#r=XXXX in the address, scanned or typed) in one
    step. What they say then goes through the relay, and a phone or a game
    that loses its connection finds its way back by itself; the game holds
-   the phone's place meanwhile. The two scans over the Wi-Fi are then the
-   other way in, chosen under the code, and what the game falls back on
-   when the relay cannot be reached.
+   the phone's place meanwhile, and stands still where it can not go on
+   without it ("Phones out of contact"). The two scans over the Wi-Fi are
+   then the other way in, chosen under the code, and what the game falls
+   back on when the relay cannot be reached.
 
    A game under way is written down in the browser after every change
    ("A game kept"): a page that was closed or loaded again asks whether to
@@ -48,6 +52,7 @@ const CY = (() => {
   const B = CY_BOARD;
   const W = CY_WORDS;
   const S = CY_SOUND;
+  const P = CY_PRACTICE;
   const root = document.documentElement;
   const byId = (id) => document.getElementById(id);
   const STORE = 'cyklar.v1';
@@ -63,6 +68,9 @@ const CY = (() => {
   const KEPT_OVER_MS = 3600000;  // and one that was over (its pictures) for this long
   const BACK_ROOM_MS = 20000;    // a game taken up again waits this long for the phones in its room,
   const BACK_WIFI_MS = 180000;   // and this long where each has to scan its way back
+  const STAND_MS = 1500;         // the game has stood still this long before the screens say why
+  const SLEPT_MS = 4000;         // the page's clock this late: the computer was asleep, and no one's time went
+  const HIDDEN_MS = 65000;       // (that of a tab behind others may tick no more than once a minute)
   const TAB_MS = 300;            // another tab that has the game says so within this
   const INK_KEPT_MS = 1500;      // while lines are drawn the game is written down this often
   const REACTIONS = ['👏', '😂', '😮', '🤔', '❤️'];
@@ -71,8 +79,11 @@ const CY = (() => {
   const STEP_HOLDS_MS = 700;     // a step has been on the screen this long before a button in it can end something
   const PRESS_MS = 1000;         // a press holds up the drawing of the big screen no longer than this
   const INK_GRACE_MS = 1500;
+  const LAST_CALL_MS = 1200;    // so long before its time is up a phone sends what is chosen or written
+  const READER_AGAIN_MS = 5000; // a reader of codes that could not be fetched is asked for again no sooner than this
   const THUMB_LEAST = 110;      // the picture on a phone beside the votes: no smaller than this (px)
   const PIC_PTS = 8000;         // numbers of one line in one message of a picture (40 KB)
+  const OWN_TEXT = 6000;        // characters of the host's own list of words
   const SVGNS = 'http://www.w3.org/2000/svg';
 
   /* ── Words ───────────────────────────────────────────────────────────── */
@@ -88,6 +99,7 @@ const CY = (() => {
       camStarting: 'Starting the camera…',
       camNone: 'No camera found. The phones can join all the same: see “No camera?” below.',
       camDenied: 'The camera was not allowed. Allow it for this page in the browser (the sign in the address bar), then try again.',
+      camNoReader: 'What reads the codes could not be fetched: is there internet? The phones can join all the same: see “No camera?” below.',
       camReady: 'Hold a phone’s code up to the camera.',
       camGot: 'Got it: connecting…',
       camOld: 'That code is too old: scan the big screen’s code again.',
@@ -106,12 +118,17 @@ const CY = (() => {
       needMore: 'At least {n} players are needed.',
       change: 'Change',
       setSummary: '{rounds} rounds · {turns} · {ink} · {time}',
+      about: 'about {n} min',
       turnsEach: '{n} turns each', turnsEach1: '1 turn each',
       inkWord_little: 'a little ink', inkWord_some: 'some ink', inkWord_lots: 'lots of ink', inkWord_line: 'one line a turn',
       timeEach: '{s} s a turn', timeNone: 'no clock',
       choosing: 'choosing a name…',
       away: 'away',
-      remove: 'Remove {name}',
+      gone: 'has left',
+      remove: 'Take {name} out',
+      takeOut: 'Take a player out',
+      outConfirm: 'Take {name} out of the game?', outYes: 'Take out',
+      cancel: 'Cancel',
       vip: 'starts the game',
       round: 'Round {n} of {of}',
       categoryIs: 'Category: {cat}',
@@ -123,6 +140,7 @@ const CY = (() => {
       ink: 'Ink',
       oneLine: 'One line, until the finger lifts',
       timeLeft: '{s} s',
+      waitsShort: 'Waiting',
       skipTurn: 'Skip this turn',
       nextUp: 'Then: {name}',
       voteTitle: 'Who is out cycling?',
@@ -149,7 +167,7 @@ const CY = (() => {
       finalShared: '{names} share the win!',
       playAgain: 'Play again',
       newPlayers: 'Change players',
-      savePics: 'Save the pictures',
+      savePics: 'Save the pictures', saveFailed: 'Not saved',
       endGame: 'End the game',
       endConfirm: 'End the game now?',
       askNo: 'Keep playing',
@@ -161,6 +179,7 @@ const CY = (() => {
       rejoinText: 'Scan the code, then hold the phone up to the camera.',
       scores: 'Scores',
       pointsOne: '1 point', pointsMany: '{n} points',
+      winsOne: '1 win', winsMany: '{n} wins',
       wasCyclist: 'was out cycling',
       picOf: 'Round {n}: {word}',
       picBy: 'out cycling: {name}',
@@ -189,6 +208,12 @@ const CY = (() => {
       lateMark: 'next round',
       comesBack: 'on the way back',
       waitsBack: 'Waiting for the phones',
+      standFor: 'Waiting for {list}', standForN: 'Waiting for {n} players',
+      standRoom: 'The game stands still meanwhile. A phone that still has the game open comes back by itself.',
+      standScan: 'The game stands still meanwhile. The phone comes back by scanning the game’s code.',
+      standServerHead: 'No contact with the game’s server',
+      standServer: 'The game stands still, and goes on by itself as soon as the contact is back.',
+      standCode: 'Show the code',
       letinRoom: 'Scan the code with the phone’s camera, or go to {addr} on the phone and type {code}.',
       letinNew: 'A new player plays from the next round.',
       // a game that the browser kept
@@ -207,27 +232,48 @@ const CY = (() => {
       close: 'Close',
       done: 'Done',
       language: 'Language',
+      setLength: 'How long',
+      setQuick: 'Quick choice',
+      quick_short: 'Short', quick_usual: 'Usual', quick_long: 'Long',
+      aboutWith: 'About {n} minutes with {p} players.',
       setRounds: 'Rounds',
       setTurns: 'Turns each in a round',
-      setInk: 'Ink a turn',
       setTimer: 'Time a turn',
+      setThink: 'Time to vote, to guess and to judge a guess',
+      setDraw: 'The drawing',
+      setInk: 'Ink a turn',
+      setWords: 'The words',
+      setEasy: 'Easy words only',
+      easyNote: 'Without the words that are harder to know or to draw: good with younger children.',
       setCats: 'Categories',
       catsAll: 'All', catsNone: 'None',
-      setOwn: 'Your own words (one a line; they make a category of their own)',
+      setCount: '{n} words in the categories chosen.',
+      setNoCats: 'No category is chosen: the game takes words from all of them.',
+      setFew: 'There are words for {r} only.',
+      setOwn: 'Your own words, one a line: they make a category of their own. Other answers that count go after a slash: cat / kitty',
+      ownCount: '{n} words of your own.', ownCount1: '1 word of your own.',
+      ownCut: 'Words of more than {n} characters are cut.',
+      ownOver: 'Only the first {n} are used.',
       inkOpt_little: 'A little', inkOpt_some: 'Some', inkOpt_lots: 'Lots', inkOpt_line: 'One line',
       lineNote: 'No end of ink, but one line a turn: the turn ends when the finger lifts.',
       timerOff: 'None',
       needCat: 'Choose a category, or write some words of your own.',
       lockedInGame: 'The settings can be changed between games.',
       picture: 'The picture',
+      oops: 'Something went wrong in the page. If it does not go on, load it again.',
+      oopsKept: 'Something went wrong in the page. If the game does not go on, load the page again and choose “Go on”: the game is kept.',
+      oopsPhone: 'Something went wrong in the page. If it does not go on, load it again: you keep your place and your points.',
+      oopsGo: 'Load the page again',
       // the phone
       showCode: 'Hold this code up to the camera of the big screen.',
       connWait: 'Waiting for the big screen to read it.',
       connSlow: 'Not read yet? Hold the phone still, 20 to 40 cm from the camera, with the screen turned up bright.',
       connOld: 'This code has gone old. Scan the big screen’s code again.',
       connLink: 'Connected!',
-      refused_full: 'The game is full: ten players is the most.',
-      refused_removed: 'You were taken out of the game.',
+      fullTitle: 'The game is full', refused_full: 'Ten players is the most. Try again when someone has left.',
+      removedTitle: 'Out of the game', refused_removed: 'You were taken out of the game.',
+      leftTitle: 'You have left the game', leftText: 'Your place and your points are kept for as long as the game goes on.',
+      joinAgain: 'Join again',
       aboutYou: 'Who are you?',
       yourName: 'Your name',
       yourColour: 'Your colour',
@@ -279,6 +325,7 @@ const CY = (() => {
       doesItCount: 'Does it count?',
       plusPoints: '+{n} points',
       plusPoint1: '+1 point',
+      plusNone: 'No points',
       pointsAll: '{n} points in all',
       pointsAll1: '1 point in all',
       pointsShort: '{n} pts',
@@ -328,7 +375,7 @@ const CY = (() => {
       doorNoContact: 'Their phone could not be reached. Are the phones on the same Wi-Fi? Guest networks often keep devices apart.',
       doorJoin: 'That is a code to join by. The camera should see the code that their phone shows after scanning the one above.',
       doorCamDenied: 'The camera was not allowed. Allow it for this page in the browser, then try again.',
-      doorCamNone: 'This phone’s camera can not be used here. Another player who is in can let them in.',
+      doorCamNone: 'This phone’s camera cannot be used here. Another player who is in can let them in.',
       doorWho: 'In the game: {list}',
       // with phones only
       startLead: 'A drawing game for 3 to 10 players, each on a phone of their own.',
@@ -350,10 +397,14 @@ const CY = (() => {
       awayLost: 'No contact with the game. Trying again…',
       awayHost: 'The game is away. Waiting for it to come back…',
       lostTextRoom: 'This phone could not reach the game. Check that the phone has an internet connection, then try again: you keep your place and your points.',
-      goneEnded: 'The game is over, or its page was closed.',
-      goneReplaced: 'Another page took over your place in the game.',
+      goneTitle: 'The game is gone', goneEnded: 'The game is over, or its page was closed.',
+      replacedTitle: 'Open somewhere else', goneReplaced: 'Another page took over your place in the game.',
+      playHere: 'Play here instead',
       tryAgain: 'Try again',
-      codeLabel: 'Join a game: type the code on the big screen',
+      toStart: 'To the start page',
+      codeLabel: 'Join a game: scan its code with the camera, or type it here',
+      joinHere: 'Join a game from this device',
+      helpList: 'The parts of the help',
       codeField: 'The game’s code',
       codeGo: 'Join',
       codeBad: 'A code is four letters.',
@@ -365,13 +416,17 @@ const CY = (() => {
       hostKeep: 'This phone runs the game: keep it awake and on this page until the game is over.',
       hostFirst: 'You were the first one in, so your phone can do what the buttons on the big screen do.',
       hostLobby: 'The waiting room',
+      others: 'The other players',
+      leave: 'Leave the game',
+      leaveConfirm: 'Leave the game? You can come back to it, with your points.', leaveConfirm0: 'Leave the game?',
+      stay: 'Stay',
       votedSoFar: 'Voted: {n} of {of}.',
       // the players' own words
-      setSource: 'The words',
+      setSource: 'Whose words',
       sourceGame: 'The game’s',
       sourcePlayers: 'The players’ own',
       sourceNote: 'Each player writes categories and words on their phone in the waiting room. Whoever wrote a round’s word is never the one out cycling in it.',
-      sumOwn: 'the players’ own words',
+      sumOwn: 'the players’ own words', sumEasy: 'easy words',
       roundN: 'Round {n}',
       wordsTitle: 'Your words',
       wordsLead: 'Write a category and a word in it, for the others to draw. With a word of yours you are never the one out cycling. Keep it to yourself!',
@@ -382,7 +437,7 @@ const CY = (() => {
       wordsNone: 'no word yet', wordsOne: '1 word', wordsMany: '{n} words',
       needWords: 'Waiting for words from {list}.',
       needWordsN: 'Waiting for words from {n} players.',
-      needYourWord: 'Write at least one word: the game can not start without it.',
+      needYourWord: 'Write at least one word: the game cannot start without it.',
       ownEnough: 'The words are enough for {r}.',
       rounds1: '1 round', roundsN: '{n} rounds', roundsRange: '{a} to {b} rounds',
       ownNone: 'None of the words can be used: write new ones.',
@@ -394,6 +449,29 @@ const CY = (() => {
       word_started: 'The game has started.',
       wordBy: 'The word came from {name}.',
       wordByYou: 'The word was yours.',
+      // practice
+      tryLink: 'Practise on your own',
+      tryTv: 'Never played it? Practise on your own, in a new tab',
+      tryYou: 'You',
+      tryAgain2: 'Practise again',
+      tryDone: 'Done',
+      tryEnd: 'End the practice',
+      try_reveal1: 'This is practice, with three made-up players. Press and hold the card: you see the word, and one of the others does not.',
+      try_watch1: 'Everyone adds to the same picture, one at a time. Watch: does each of them seem to know the word?',
+      try_mine1: 'Show that you know the word, but not so plainly that the one who does not can guess it. The bar is your ink.',
+      try_vote1: 'Who did not know the word? Press a player to see their lines in the picture, then vote.',
+      try_tie: 'Two or more got the most votes: one more vote, between them.',
+      try_guess1: 'Caught or not, the one out cycling now guesses the word. Press a face meanwhile: the others see it.',
+      try_judge1: 'The guess is not the word itself, so you who knew it say whether it counts.',
+      try_result1: 'A point for voting right, and one more if they were caught and guessed wrong. In the next round you are the one out cycling.',
+      try_reveal2: 'Press and hold the card: this time you see only the category.',
+      try_watch2: 'Watch closely: what can it be? The others know it.',
+      try_mine2: 'Draw something that could fit almost anything in the category.',
+      try_vote2: 'Vote as if you knew the word: no one can see that you do not.',
+      try_guess2: 'Now guess the word: it gives you a point, caught or not.',
+      try_judge2: 'Your guess was not the word itself: the others say whether it counts.',
+      try_result2: 'Getting away gives two points, and the word one more. Go on, to see how a game ends.',
+      try_final: 'That was the whole game. Now play it with others!',
       // a phone's link opened in a browser
       passTitle: 'A phone’s link',
       passSending: 'Passing the link to the game in this browser…',
@@ -414,6 +492,7 @@ const CY = (() => {
       camStarting: 'Kameran startar…',
       camNone: 'Ingen kamera hittades. Telefonerna kan vara med ändå: se ”Ingen kamera?” nedan.',
       camDenied: 'Kameran fick inte användas. Tillåt den för sidan i webbläsaren (symbolen i adressfältet) och försök igen.',
+      camNoReader: 'Det som läser koderna gick inte att hämta: finns det internet? Telefonerna kan vara med ändå: se ”Ingen kamera?” nedan.',
       camReady: 'Håll upp en telefons kod mot kameran.',
       camGot: 'Uppfattat: ansluter…',
       camOld: 'Koden är för gammal: skanna storskärmens kod igen.',
@@ -432,12 +511,17 @@ const CY = (() => {
       needMore: 'Det behövs minst {n} spelare.',
       change: 'Ändra',
       setSummary: '{rounds} rundor · {turns} · {ink} · {time}',
+      about: 'ca {n} min',
       turnsEach: '{n} drag var', turnsEach1: '1 drag var',
       inkWord_little: 'lite bläck', inkWord_some: 'lagom med bläck', inkWord_lots: 'mycket bläck', inkWord_line: 'ett streck per drag',
       timeEach: '{s} s per drag', timeNone: 'ingen klocka',
       choosing: 'väljer namn…',
       away: 'borta',
-      remove: 'Ta bort {name}',
+      gone: 'har gått',
+      remove: 'Ta ut {name}',
+      takeOut: 'Ta ut en spelare',
+      outConfirm: 'Ta ut {name} ur spelet?', outYes: 'Ta ut',
+      cancel: 'Avbryt',
       vip: 'startar spelet',
       round: 'Runda {n} av {of}',
       categoryIs: 'Kategori: {cat}',
@@ -449,6 +533,7 @@ const CY = (() => {
       ink: 'Bläck',
       oneLine: 'Ett streck, tills fingret lyfts',
       timeLeft: '{s} s',
+      waitsShort: 'Väntar',
       skipTurn: 'Hoppa över draget',
       nextUp: 'Sedan: {name}',
       voteTitle: 'Vem är ute och cyklar?',
@@ -475,7 +560,7 @@ const CY = (() => {
       finalShared: '{names} delar på segern!',
       playAgain: 'Spela igen',
       newPlayers: 'Byt spelare',
-      savePics: 'Spara bilderna',
+      savePics: 'Spara bilderna', saveFailed: 'Det gick inte',
       endGame: 'Avsluta spelet',
       endConfirm: 'Avsluta spelet nu?',
       askNo: 'Fortsätt spela',
@@ -487,6 +572,7 @@ const CY = (() => {
       rejoinText: 'Skanna koden och håll sedan upp telefonen mot kameran.',
       scores: 'Poäng',
       pointsOne: '1 poäng', pointsMany: '{n} poäng',
+      winsOne: '1 vinst', winsMany: '{n} vinster',
       wasCyclist: 'var ute och cyklar',
       picOf: 'Runda {n}: {word}',
       picBy: 'ute och cyklar: {name}',
@@ -514,6 +600,12 @@ const CY = (() => {
       lateMark: 'nästa runda',
       comesBack: 'på väg tillbaka',
       waitsBack: 'Väntar på telefonerna',
+      standFor: 'Väntar på {list}', standForN: 'Väntar på {n} spelare',
+      standRoom: 'Spelet står still så länge. En telefon som har spelet öppet kommer tillbaka av sig själv.',
+      standScan: 'Spelet står still så länge. Telefonen kommer tillbaka genom att skanna spelets kod.',
+      standServerHead: 'Ingen kontakt med spelets server',
+      standServer: 'Spelet står still och fortsätter av sig självt så fort kontakten är tillbaka.',
+      standCode: 'Visa koden',
       letinRoom: 'Skanna koden med telefonens kamera, eller gå till {addr} på telefonen och skriv {code}.',
       letinNew: 'En ny spelare är med från nästa runda.',
       backTitle: 'Fortsätta med spelet?',
@@ -531,26 +623,47 @@ const CY = (() => {
       close: 'Stäng',
       done: 'Klar',
       language: 'Språk',
+      setLength: 'Speltid',
+      setQuick: 'Snabbval',
+      quick_short: 'Kort', quick_usual: 'Vanligt', quick_long: 'Långt',
+      aboutWith: 'Ungefär {n} minuter med {p} spelare.',
       setRounds: 'Rundor',
       setTurns: 'Drag var i en runda',
-      setInk: 'Bläck per drag',
       setTimer: 'Tid per drag',
+      setThink: 'Tid för att rösta, gissa och bedöma en gissning',
+      setDraw: 'Ritandet',
+      setInk: 'Bläck per drag',
+      setWords: 'Orden',
+      setEasy: 'Bara lätta ord',
+      easyNote: 'Utan de ord som är svårare att känna till eller att rita: bra med yngre barn.',
       setCats: 'Kategorier',
       catsAll: 'Alla', catsNone: 'Inga',
-      setOwn: 'Egna ord (ett per rad; de blir en egen kategori)',
+      setCount: '{n} ord i de valda kategorierna.',
+      setNoCats: 'Ingen kategori är vald: spelet tar ord ur alla.',
+      setFew: 'Orden räcker bara till {r}.',
+      setOwn: 'Egna ord, ett per rad: de blir en egen kategori. Andra svar som räknas skrivs efter ett snedstreck: katt / kisse',
+      ownCount: '{n} egna ord.', ownCount1: '1 eget ord.',
+      ownCut: 'Ord på mer än {n} tecken kortas.',
+      ownOver: 'Bara de första {n} används.',
       inkOpt_little: 'Lite', inkOpt_some: 'Lagom', inkOpt_lots: 'Mycket', inkOpt_line: 'Ett streck',
       lineNote: 'Bläcket tar aldrig slut, men det blir ett streck per drag: draget tar slut när fingret lyfts.',
       timerOff: 'Ingen',
       needCat: 'Välj en kategori, eller skriv några egna ord.',
       lockedInGame: 'Inställningarna kan ändras mellan spelen.',
       picture: 'Bilden',
+      oops: 'Något gick fel på sidan. Går den inte vidare: ladda om den.',
+      oopsKept: 'Något gick fel på sidan. Går spelet inte vidare: ladda om sidan och välj ”Fortsätt”. Spelet är sparat.',
+      oopsPhone: 'Något gick fel på sidan. Går den inte vidare: ladda om den. Du behåller din plats och dina poäng.',
+      oopsGo: 'Ladda om sidan',
       showCode: 'Håll upp koden mot storskärmens kamera.',
       connWait: 'Väntar på att storskärmen ska läsa den.',
       connSlow: 'Inte läst än? Håll telefonen stilla, 20 till 40 cm från kameran, med skärmen ljust inställd.',
       connOld: 'Koden har blivit för gammal. Skanna storskärmens kod igen.',
       connLink: 'Ansluten!',
-      refused_full: 'Spelet är fullt: tio spelare är max.',
-      refused_removed: 'Du togs bort ur spelet.',
+      fullTitle: 'Spelet är fullt', refused_full: 'Tio spelare är max. Försök igen när någon har gått.',
+      removedTitle: 'Ute ur spelet', refused_removed: 'Du togs ut ur spelet.',
+      leftTitle: 'Du har lämnat spelet', leftText: 'Din plats och dina poäng finns kvar så länge spelet pågår.',
+      joinAgain: 'Gå med igen',
       aboutYou: 'Vem är du?',
       yourName: 'Ditt namn',
       yourColour: 'Din färg',
@@ -602,6 +715,7 @@ const CY = (() => {
       doesItCount: 'Räknas det?',
       plusPoints: '+{n} poäng',
       plusPoint1: '+1 poäng',
+      plusNone: 'Inga poäng',
       pointsAll: '{n} poäng totalt',
       pointsAll1: '1 poäng totalt',
       pointsShort: '{n} p',
@@ -670,10 +784,14 @@ const CY = (() => {
       awayLost: 'Ingen kontakt med spelet. Försöker igen…',
       awayHost: 'Spelet är borta. Väntar på att det kommer tillbaka…',
       lostTextRoom: 'Telefonen nådde inte spelet. Kontrollera att telefonen har internet och försök igen: du behåller din plats och dina poäng.',
-      goneEnded: 'Spelet är slut, eller så har dess sida stängts.',
-      goneReplaced: 'En annan sida tog över din plats i spelet.',
+      goneTitle: 'Spelet finns inte kvar', goneEnded: 'Spelet är slut, eller så har dess sida stängts.',
+      replacedTitle: 'Öppet på ett annat ställe', goneReplaced: 'En annan sida tog över din plats i spelet.',
+      playHere: 'Spela här i stället',
       tryAgain: 'Försök igen',
-      codeLabel: 'Gå med i ett spel: skriv koden på storskärmen',
+      toStart: 'Till startsidan',
+      codeLabel: 'Gå med i ett spel: skanna koden med kameran, eller skriv den här',
+      joinHere: 'Gå med i ett spel från den här enheten',
+      helpList: 'Hjälpens delar',
       codeField: 'Spelets kod',
       codeGo: 'Gå med',
       codeBad: 'En kod är fyra bokstäver.',
@@ -685,12 +803,16 @@ const CY = (() => {
       hostKeep: 'Den här telefonen sköter spelet: håll den vaken och kvar på sidan tills spelet är slut.',
       hostFirst: 'Du kom med först, så din telefon kan göra det som knapparna på storskärmen gör.',
       hostLobby: 'Väntrummet',
+      others: 'De andra spelarna',
+      leave: 'Lämna spelet',
+      leaveConfirm: 'Lämna spelet? Du kan komma tillbaka, med dina poäng.', leaveConfirm0: 'Lämna spelet?',
+      stay: 'Stanna kvar',
       votedSoFar: 'Har röstat: {n} av {of}.',
-      setSource: 'Orden',
+      setSource: 'Vems ord',
       sourceGame: 'Spelets',
       sourcePlayers: 'Spelarnas egna',
       sourceNote: 'Varje spelare skriver kategorier och ord på sin telefon i väntrummet. Den som skrev rundans ord är aldrig den som är ute och cyklar i den.',
-      sumOwn: 'spelarnas egna ord',
+      sumOwn: 'spelarnas egna ord', sumEasy: 'lätta ord',
       roundN: 'Runda {n}',
       wordsTitle: 'Dina ord',
       wordsLead: 'Skriv en kategori och ett ord i den, som de andra ska rita. Med ett ord som är ditt är du aldrig den som är ute och cyklar. Håll det för dig själv!',
@@ -713,6 +835,28 @@ const CY = (() => {
       word_started: 'Spelet har börjat.',
       wordBy: 'Ordet kom från {name}.',
       wordByYou: 'Ordet var ditt.',
+      tryLink: 'Öva på egen hand',
+      tryTv: 'Aldrig spelat? Öva på egen hand, i en ny flik',
+      tryYou: 'Du',
+      tryAgain2: 'Öva igen',
+      tryDone: 'Klar',
+      tryEnd: 'Avsluta övningen',
+      try_reveal1: 'Det här är en övning med tre påhittade spelare. Håll kortet nertryckt: du ser ordet, men det gör inte en av de andra.',
+      try_watch1: 'Alla ritar på samma bild, en i taget. Titta noga: verkar alla kunna ordet?',
+      try_mine1: 'Visa att du kan ordet, men inte så tydligt att den som inte kan det listar ut det. Stapeln är ditt bläck.',
+      try_vote1: 'Vem kunde inte ordet? Tryck på en spelare för att se strecken i bilden, och rösta sedan.',
+      try_tie: 'Flera fick lika många röster: rösta en gång till, mellan dem.',
+      try_guess1: 'Fast eller inte: den som var ute och cyklar gissar nu ordet. Tryck på ett ansikte så ser de andra det.',
+      try_judge1: 'Gissningen är inte precis ordet, så ni som kunde det säger om den räknas.',
+      try_result1: 'Rätt röst ger en poäng, och en till om den som cyklade åkte fast och gissade fel. I nästa runda är det du som är ute och cyklar.',
+      try_reveal2: 'Håll kortet nertryckt: nu ser du bara kategorin.',
+      try_watch2: 'Titta noga: vad kan det vara? De andra vet.',
+      try_mine2: 'Rita något som kan höra till nästan vad som helst i kategorin.',
+      try_vote2: 'Rösta som om du kunde ordet: ingen ser att du inte gör det.',
+      try_guess2: 'Gissa ordet: rätt ger dig en poäng, fast eller inte.',
+      try_judge2: 'Din gissning var inte precis ordet: de andra säger om den räknas.',
+      try_result2: 'Den som kommer undan får två poäng, och rätt ord ger en till. Fortsätt, så ser du hur ett spel slutar.',
+      try_final: 'Det var hela spelet. Nu är det dags att spela det med andra!',
       passTitle: 'En telefons länk',
       passSending: 'Lämnar över länken till spelet i den här webbläsaren…',
       passTaking: 'Spelet har fått länken: ansluter…',
@@ -729,13 +873,16 @@ const CY = (() => {
       ['The game', `
         <p>A drawing game for 3 to 10 players. Each player draws on their own phone. A big screen (a computer, best on a TV) shows the picture and the scores, or you play with the phones only.</p>
         <p>Every round has a category and a word. Everyone sees the category; everyone but one sees the word. That one is <b>out cycling</b> (<i>ute och cyklar</i>, the Swedish for having no idea what is going on), and no one knows who it is.</p>`],
+      ['Practise on your own', `
+        <p>Never played it? Practice is two rounds with three made-up players, and a few words at each step about what to do. In the first round you know the word, in the second you are the one out cycling. Nothing of it is sent anywhere or kept.</p>
+        <p>On a phone, open this page ({addr}) and choose <i>Practise on your own</i>. On the big screen it is under <i>Players</i> while no one is in yet, and opens in a tab of its own.</p>`],
       ['Joining', `
         <p>Open this page on the computer that shows the game. Each player scans the big screen’s code with the phone’s camera, which opens the game on the phone. The phone then shows a code of its own: hold it up to the computer’s camera. That is all: the phone is in.</p>
         <p><b>Without a camera on the computer</b> the first phone gets in by a link: press <i>Copy as a link</i> (or <i>Send…</i>) under the phone’s code, get the link to the computer, and paste it under <i>No camera?</i>, or open it in the browser that shows the game. After that, anyone who is in can let the others in from their phone: <i>Let a player in</i> shows a code for the new player to scan, and reads the code that their phone then shows, with the phone’s own camera.</p>
         <p>The phones and the computer talk to each other directly over the Wi-Fi, so all must be on the same network. No server is used and nothing is sent anywhere else. Guest networks and some work or school networks keep devices apart; a home network works.</p>
         <p>The first player in starts the game from their phone, or anyone at the computer presses Start.</p>
         <p><b>During a game</b> a new player can come in too: <i>Let a player in</i>, under the players on the big screen, shows the code. They look on until the round is over, and play from the next.</p>`, `
-        <p>Open this page on the computer that shows the game. Each player scans the big screen’s code with the phone’s camera, which opens the game on the phone: the phone is in. Or go to {addr} on the phone and type the four letters shown beside the code.</p>
+        <p>Open this page on the computer that shows the game. Each player scans the big screen’s code with the phone’s camera, which opens the game on the phone: the phone is in. Or go to {addr} on the phone and type the four letters shown beside the code. (A tablet opens the page as a big screen: press <i>Join a game from this device</i> there first.)</p>
         <p>The phones and the computer then talk through a small server on the internet, which passes their messages on and keeps none of them. Every device needs the internet; they need not be on the same network.</p>
         <p><b>Without the internet</b>, choose <i>No internet? Join over the Wi-Fi instead</i> under the code (the game does so by itself when the server cannot be reached). The phones and the computer then talk directly over the Wi-Fi and must be on the same network: a home network works, while guest networks and some work or school networks keep devices apart. Joining takes two steps that way: the phone scans the big screen’s code and then shows a code of its own, which is held up to the computer’s camera. With no camera on the computer the first phone gets in by a link (<i>Copy as a link</i> or <i>Send…</i> under the phone’s code, pasted under <i>No camera?</i> or opened in the browser that shows the game), and anyone who is in can then let the others in from their phone: <i>Let a player in</i>.</p>
         <p>The first player in starts the game from their phone, or anyone at the computer presses Start.</p>
@@ -743,18 +890,19 @@ const CY = (() => {
         <p><b>To a player who is somewhere else</b>, send the link: <i>Copy the link</i> under the four letters copies it.</p>`],
       ['With phones only', `
         <p>Open this page on a phone and choose <i>Start a game on this phone</i>. That phone runs the game and plays in it; the others join through <i>Let a player in</i>, on that phone or on the phone of anyone who is in. Every phone shows the picture, the votes and the scores.</p>
-        <p>The phone that runs the game must stay awake and on this page until the game is over. Its button at the top (the gear) has the settings and what the big screen otherwise does: skipping a turn, a pause, new cards, letting a player in, ending the game.</p>`, `
+        <p>The phone that runs the game must stay awake and on this page until the game is over. Its button at the top with three lines has the settings and what the big screen otherwise does: skipping a turn, a pause, new cards, letting a player in or taking one out, ending the game.</p>`, `
         <p>Open this page on a phone and choose <i>Start a game on this phone</i>. That phone runs the game and plays in it; the others join through <i>Let a player in</i>, on that phone or on the phone of anyone who is in: it shows a code to scan, and the four letters to type at {addr}. Every phone shows the picture, the votes and the scores.</p>
-        <p>The phone that runs the game must stay awake and on this page until the game is over. Its button at the top (the gear) has the settings and what the big screen otherwise does: skipping a turn, a pause, new cards, letting a player in, ending the game.</p>`],
+        <p>The phone that runs the game must stay awake and on this page until the game is over. Its button at the top with three lines has the settings and what the big screen otherwise does: skipping a turn, a pause, new cards, letting a player in or taking one out, ending the game.</p>`],
       ['A round', `
         <ol>
           <li><b>Your card.</b> Hold your finger on the card on your phone to see the word, or that you are out cycling. Keep it to yourself.</li>
           <li><b>Drawing.</b> In turn, each player adds to the one picture with a little ink. Lift your finger and draw again while the ink lasts; Undo takes a line back. With <i>One line</i> chosen in the settings the ink has no end, but a turn is one line: it ends when you lift your finger, and nothing is taken back (a tap alone leaves no mark and costs no turn). Everyone has the same number of turns, in an order drawn at random: anyone may start, the one out cycling too.</li>
           <li><b>Voting.</b> Everyone votes on their phone for who they think is out cycling. You can change your vote until everyone has voted. If two or more get the most votes, there is one more vote between them; a second tie means no one is caught.</li>
           <li><b>The guess.</b> Caught or not, the one out cycling guesses the word. If the guess is not the word itself, the others say on their phones whether it counts.</li>
-        </ol>`],
+        </ol>
+        <p>The settings can give the vote, the guess and the judging a time each. The seconds left are then shown at the top of the phone, and when they are up a vote that is chosen, or a guess that is written, counts as given.</p>`],
       ['Who drew what', `
-        <p>When the vote begins, the big screen shows how the picture was drawn, line by line, with the name of whoever drew each. <i>Show how it was drawn</i> does so once more, until the next round. Press a player in the list on the big screen and their lines stand out from the rest; press again for all of them.</p>
+        <p>When the vote begins, the big screen shows how the picture was drawn, line by line, with the name of whoever drew each. <i>Show how it was drawn</i> does so once more, until the next round. Press a player in the list on the big screen and their lines stand out from the rest; press again for all of them. Where there is no room for names, in the order of the turns and in the count of the votes, a player is a dot with their initials.</p>
         <p>From the vote on the phones have the picture too: a tap makes it larger, and the button beside it shows how it was drawn. Whoever you choose in the vote has their lines stand out on your phone.</p>`],
       ['Points', `
         <ul>
@@ -765,26 +913,46 @@ const CY = (() => {
         <p>Most points after the last round wins.</p>`],
       ['At the end', `
         <p>When the last round is over, the big screen and the phones show the points, what stood out in the game (the sharpest eye, the slyest cyclist, the busiest pencil) and the pictures. Press a picture to see it large, how it was drawn and whose lines are whose.</p>
-        <p><i>Save the pictures</i> makes one image of them all, with their words; <i>Save</i> under a picture saves that one.</p>`],
+        <p><i>Save the pictures</i> makes one image of them all, with their words; <i>Save</i> under a picture saves that one.</p>
+        <p><i>Play again</i> starts another game with the same players, and <i>Change players</i> leads back to the waiting room. From the second game on, the list also says how many each player has won.</p>`],
       ['Your own words', `
-        <p>In the settings, <i>The words</i> can be <i>The players’ own</i>. Then everyone writes categories and words on their phone in the waiting room, at least one each and ${G.MAX_OWN} at the most, and the game can start when all have. In each round the one out cycling is drawn among all the players, whether they have words left or not, and the word then comes from one of the others, picked at random among those who have words left. So whoever wrote the word knows it, and is never the one out cycling; who it was is told when the round is over.</p>
+        <p>In the settings, <i>Whose words</i> can be <i>The players’ own</i>. Then everyone writes categories and words on their phone in the waiting room, at least one each and ${G.MAX_OWN} at the most, and the game can start when all have. In each round the one out cycling is drawn among all the players, whether they have words left or not, and the word then comes from one of the others, picked at random among those who have words left. So whoever wrote the word knows it, and is never the one out cycling; who it was is told when the round is over.</p>
         <p>A round is played while at least ${G.OWN_WRITERS} players have words left: with fewer, someone could work out whose word it is, and so who is not out cycling. The game ends when the rounds set have been played or the words run out, whichever comes first.</p>`],
       ['Hints', `
         <p>If you know the word, draw something that shows you know it, but not so much that the one out cycling can guess it.</p>
         <p>If you are out cycling, watch the others’ lines closely, and draw something that could belong to almost anything in the category.</p>`],
       ['Leading the game', `
         <p>The big screen has buttons beside the picture for when the game waits: <i>Skip this turn</i>, <i>Go on without them</i>, and <i>Deal new cards</i>, which starts the round over with a new word and draws anew who is out cycling (someone does not know the word, or has seen another’s card). The button at the top with two bars stops the clock.</p>
-        <p>The first player in can do the same from their phone: the gear at the top, during a game.</p>
+        <p>The first player in can do the same from their phone: the button at the top with three lines, during a game.</p>
+        <p><b>A player who has to go</b> chooses <i>Leave the game</i> behind the same button on their own phone. To take someone out, press the cross beside their name in the waiting room, or <i>Take a player out</i>, above <i>End the game</i>, during a game; the first player has the others listed behind the button with three lines. Whoever is out of a game keeps their points in the list, is not waited for, and may join again with the game’s code.</p>
         <p>Players who wait can press one of the faces on their phone: the others see it beside that player’s name for a moment.</p>`],
       ['If a phone loses contact', `
-        <p>A phone that is locked, or leaves the page, loses contact after a few seconds. To come back, scan the game’s code again: the big screen shows it when someone is away, and so does the phone of any player who is in (<i>Let a player back in</i>, at the top). You are back with your points. While someone is away the game goes on: their turn can be skipped, and the votes are counted without them.</p>`, `
+        <p>A phone that is locked, or leaves the page, loses contact after a few seconds. To come back, scan the game’s code again: the big screen shows it when someone is away, and so does the phone of any player who is in (<i>Let a player back in</i>, at the top). You are back with your points. While someone is away the game goes on: their turn can be skipped, and the votes are counted without them. With fewer than ${G.MIN_PLAYERS} players in contact it stands still instead, and its clock too: the screens say whom it waits for, and <i>Go on without them</i> goes on all the same.</p>`, `
         <p>A phone that is locked, or leaves the page, loses contact after a few seconds, and finds its way back by itself when the page is shown again: you are back with your points. If the page was closed, scan the game’s code again or type its letters: the big screen shows them when someone is away (<i>Let a phone back in</i>), and so does the phone of any player who is in (<i>Let a player back in</i>, at the top). While someone is away the game goes on: their turn can be skipped, and the votes are counted without them.</p>
+        <p>With fewer than ${G.MIN_PLAYERS} players in contact, or none because the game itself has lost its server, it stands still instead, and its clock too: the screens say what it waits for, and <i>Go on without them</i> goes on all the same.</p>
         <p>A phone that joined over the Wi-Fi does not come back by itself: it scans the game’s code again.</p>`],
       ['If the game’s page is closed', `
         <p>The game is kept in the browser that runs it, and nowhere else. If its page was closed by mistake or loaded again, open it anew and choose <i>Go on</i>: the round, the points and the pictures are as they were. The phones come back by scanning a code again; the clock waits for them.</p>
         <p>A game is kept for twelve hours, one that is over for an hour, and until the players are back in the waiting room.</p>`, `
         <p>The game is kept in the browser that runs it, and nowhere else. If its page was closed by mistake or loaded again, open it anew and choose <i>Go on</i>: the round, the points and the pictures are as they were. Phones that still have the game open come back by themselves within ten minutes, and the clock waits for them; those that joined over the Wi-Fi scan a code again.</p>
         <p>A game is kept for twelve hours, one that is over for an hour, and until the players are back in the waiting room.</p>`],
+      ['If something goes wrong', `
+        <ul>
+          <li><b>A phone does not get in:</b> it must be on the same Wi-Fi as the device that shows the game. Guest networks and some work or school networks keep devices apart. Scan the code once more: it changes now and then.</li>
+          <li><b>A phone’s screen goes dark:</b> the page asks for it to stay on, but a phone that saves its battery may turn it off all the same. End the battery saving, or touch the screen now and then.</li>
+          <li><b>Nothing is heard:</b> press a button on the big screen once, and see that the loudspeaker at the top is not crossed out.</li>
+          <li><b>The page says that something went wrong, or does not go on:</b> load it again. A game under way is kept on the device that runs it, and a phone gets its place back.</li>
+          <li><b>The page does not load completely:</b> check the internet connection. If that is not it, the browser may be too old: update it, or use another.</li>
+        </ul>`, `
+        <ul>
+          <li><b>The code cannot be scanned:</b> go to {addr} on the phone and type the four letters.</li>
+          <li><b>No game has the code:</b> check the letters on the screen that shows them, and that the game’s page is still open there. A page that is opened anew has a new code, except when it goes on with a game.</li>
+          <li><b>No contact with the game’s server:</b> check the internet connection of the device that runs the game. The game waits for it, and phones can join over the Wi-Fi meanwhile.</li>
+          <li><b>A phone’s screen goes dark:</b> the page asks for it to stay on, but a phone that saves its battery may turn it off all the same. End the battery saving, or touch the screen now and then.</li>
+          <li><b>Nothing is heard:</b> press a button on the big screen once, and see that the loudspeaker at the top is not crossed out.</li>
+          <li><b>The page says that something went wrong, or does not go on:</b> load it again. A game under way is kept on the device that runs it, and a phone gets its place back.</li>
+          <li><b>The page does not load completely:</b> check the internet connection. If that is not it, the browser may be too old: update it, or use another.</li>
+        </ul>`],
       ['Keys and sounds', `
         <p>On a computer that shows the game:</p>
         <ul>
@@ -793,19 +961,29 @@ const CY = (() => {
         </ul>
         <p>The big screen rings a bicycle bell when a round begins, and is heard when someone else is to draw, in the last seconds of a turn, at the vote and at the result. The button with a loudspeaker turns it off. A browser lets a page be heard only after the first press or key on it.</p>`],
       ['Settings', `
-        <p>The gear button sets the number of rounds, the turns each player gets in a round, the ink a turn (or one line a turn, with no end of ink), the time a turn, and where the words come from: the game’s categories, a list of your own written there, or words that the players write on their phones. The settings are kept on the device that runs the game.</p>`],
+        <p>They are behind the gear on the big screen, and behind <i>Change</i> in the waiting room of a phone that runs the game.</p>
+        <ul>
+          <li><b>How long:</b> a short, a usual or a long game at one press, or one by one the rounds, the turns each player gets in a round, the time a turn, and the time to vote, to guess and to judge a guess. The page reckons about how long a game then takes with the players who are in.</li>
+          <li><b>The drawing:</b> the ink a turn, or one line a turn with no end of ink.</li>
+          <li><b>The words:</b> the game’s, from the categories chosen, or words that the players write on their phones. <i>Easy words only</i> leaves out those that are harder to know or to draw: good with younger children. A list of your own, one word a line, makes a category of its own; other answers that count go after a slash.</li>
+          <li><b>The language</b> of the game, on all its screens.</li>
+        </ul>
+        <p>The settings are kept on the device that runs the game.</p>`],
     ],
     sv: [
       ['Spelet', `
         <p>Ett ritspel för 3 till 10 spelare. Var och en ritar på sin egen telefon. En storskärm (en dator, gärna kopplad till tv:n) visar bilden och poängen, eller så spelar ni med bara telefonerna.</p>
         <p>Varje runda har en kategori och ett ord. Alla ser kategorin; alla utom en ser ordet. Den som inte vet är <b>ute och cyklar</b>, och ingen vet vem det är.</p>`],
+      ['Öva på egen hand', `
+        <p>Aldrig spelat? Övningen är två rundor med tre påhittade spelare, och några ord i varje steg om vad man gör. I den första rundan kan du ordet, i den andra är det du som är ute och cyklar. Ingenting av det skickas någonstans eller sparas.</p>
+        <p>På en telefon: öppna sidan ({addr}) och välj <i>Öva på egen hand</i>. På storskärmen finns den under <i>Spelare</i> så länge ingen är med än, och öppnas i en egen flik.</p>`],
       ['Att vara med', `
         <p>Öppna sidan på datorn som visar spelet. Varje spelare skannar storskärmens kod med telefonens kamera, och spelet öppnas på telefonen. Telefonen visar då en egen kod: håll upp den mot datorns kamera. Klart: telefonen är med.</p>
         <p><b>Har datorn ingen kamera</b> kommer den första telefonen in med en länk: tryck på <i>Kopiera som länk</i> (eller <i>Skicka…</i>) under telefonens kod, få över länken till datorn och klistra in den under <i>Ingen kamera?</i>, eller öppna den i webbläsaren som visar spelet. Sedan kan alla som är med släppa in de andra från sin telefon: <i>Släpp in en spelare</i> visar en kod som den nya spelaren skannar, och läser sedan med telefonens egen kamera den kod som spelarens telefon visar.</p>
         <p>Telefonerna och datorn pratar med varandra direkt över wifi, så alla måste vara på samma nätverk. Ingen server används och inget skickas någon annanstans. Gästnätverk och en del jobb- och skolnätverk håller isär enheterna; ett hemnätverk fungerar.</p>
         <p>Den som kom med först startar spelet från sin telefon, eller så trycker någon vid datorn på Starta.</p>
         <p><b>Under ett spel</b> kan en ny spelare också komma in: <i>Släpp in en spelare</i>, under spelarna på storskärmen, visar koden. Den nya tittar på tills rundan är slut och är med från nästa.</p>`, `
-        <p>Öppna sidan på datorn som visar spelet. Varje spelare skannar storskärmens kod med telefonens kamera, och spelet öppnas på telefonen: telefonen är med. Eller gå till {addr} på telefonen och skriv de fyra bokstäverna som står bredvid koden.</p>
+        <p>Öppna sidan på datorn som visar spelet. Varje spelare skannar storskärmens kod med telefonens kamera, och spelet öppnas på telefonen: telefonen är med. Eller gå till {addr} på telefonen och skriv de fyra bokstäverna som står bredvid koden. (En surfplatta öppnar sidan som storskärm: tryck först på <i>Gå med i ett spel från den här enheten</i> där.)</p>
         <p>Telefonerna och datorn pratar sedan via en liten server på internet, som skickar deras meddelanden vidare och inte sparar något av dem. Alla enheter behöver internet; de behöver inte vara på samma nätverk.</p>
         <p><b>Utan internet</b>: välj <i>Inget internet? Gå med över wifi i stället</i> under koden (spelet gör det självt när servern inte går att nå). Då pratar telefonerna och datorn direkt över wifi och måste vara på samma nätverk: ett hemnätverk fungerar, medan gästnätverk och en del jobb- och skolnätverk håller isär enheterna. Att gå med tar då två steg: telefonen skannar storskärmens kod och visar sedan en egen kod, som hålls upp mot datorns kamera. Har datorn ingen kamera kommer den första telefonen in med en länk (<i>Kopiera som länk</i> eller <i>Skicka…</i> under telefonens kod, inklistrad under <i>Ingen kamera?</i> eller öppnad i webbläsaren som visar spelet), och sedan kan alla som är med släppa in de andra från sin telefon: <i>Släpp in en spelare</i>.</p>
         <p>Den som kom med först startar spelet från sin telefon, eller så trycker någon vid datorn på Starta.</p>
@@ -813,18 +991,19 @@ const CY = (() => {
         <p><b>Till en spelare som är någon annanstans</b> skickar ni länken: <i>Kopiera länken</i> under de fyra bokstäverna kopierar den.</p>`],
       ['Med bara telefoner', `
         <p>Öppna sidan på en telefon och välj <i>Starta ett spel på den här telefonen</i>. Den telefonen sköter spelet och är själv med; de andra går med via <i>Släpp in en spelare</i>, på den telefonen eller på telefonen hos någon som redan är med. Varje telefon visar bilden, rösterna och poängen.</p>
-        <p>Telefonen som sköter spelet måste vara vaken och kvar på sidan tills spelet är slut. Knappen högst upp på den (kugghjulet) har inställningarna och det som storskärmen annars gör: hoppa över ett drag, paus, nya kort, släppa in en spelare, avsluta spelet.</p>`, `
+        <p>Telefonen som sköter spelet måste vara vaken och kvar på sidan tills spelet är slut. Knappen högst upp på den med tre streck har inställningarna och det som storskärmen annars gör: hoppa över ett drag, paus, nya kort, släppa in en spelare eller ta ut en, avsluta spelet.</p>`, `
         <p>Öppna sidan på en telefon och välj <i>Starta ett spel på den här telefonen</i>. Den telefonen sköter spelet och är själv med; de andra går med via <i>Släpp in en spelare</i>, på den telefonen eller på telefonen hos någon som redan är med: där visas en kod att skanna, och de fyra bokstäverna att skriva på {addr}. Varje telefon visar bilden, rösterna och poängen.</p>
-        <p>Telefonen som sköter spelet måste vara vaken och kvar på sidan tills spelet är slut. Knappen högst upp på den (kugghjulet) har inställningarna och det som storskärmen annars gör: hoppa över ett drag, paus, nya kort, släppa in en spelare, avsluta spelet.</p>`],
+        <p>Telefonen som sköter spelet måste vara vaken och kvar på sidan tills spelet är slut. Knappen högst upp på den med tre streck har inställningarna och det som storskärmen annars gör: hoppa över ett drag, paus, nya kort, släppa in en spelare eller ta ut en, avsluta spelet.</p>`],
       ['En runda', `
         <ol>
           <li><b>Ditt kort.</b> Håll fingret på kortet i telefonen för att se ordet, eller att du är ute och cyklar. Visa det inte för någon.</li>
           <li><b>Ritandet.</b> I tur och ordning ritar var och en vidare på samma bild, med lite bläck. Lyft fingret och rita igen så länge bläcket räcker; Ångra tar tillbaka ett streck. Med <i>Ett streck</i> valt i inställningarna tar bläcket aldrig slut, men ett drag är ett enda streck: det tar slut när du lyfter fingret, och inget går att ångra (ett tryck utan streck lämnar inget märke och kostar inget drag). Alla får lika många drag, i en ordning som lottas: vem som helst kan börja, även den som är ute och cyklar.</li>
           <li><b>Rösterna.</b> Alla röstar på telefonen på den de tror är ute och cyklar. Du kan ändra din röst tills alla har röstat. Får flera flest röster röstar ni en gång till mellan dem; blir det lika igen åker ingen fast.</li>
           <li><b>Gissningen.</b> Fast eller inte, den som var ute och cyklar gissar ordet. Är gissningen inte precis ordet säger de andra på telefonerna om den räknas.</li>
-        </ol>`],
+        </ol>
+        <p>I inställningarna kan rösterna, gissningen och bedömningen få en tid var. Sekunderna som är kvar visas då högst upp på telefonen, och när de är slut räknas en röst som är vald, eller en gissning som är skriven, som lämnad.</p>`],
       ['Vem ritade vad?', `
-        <p>När röstningen börjar visar storskärmen hur bilden ritades, streck för streck, med namnet på den som ritade varje. <i>Visa hur den ritades</i> gör det en gång till, fram till nästa runda. Tryck på en spelare i listan på storskärmen så framträder den spelarens streck; tryck igen för att se alla.</p>
+        <p>När röstningen börjar visar storskärmen hur bilden ritades, streck för streck, med namnet på den som ritade varje. <i>Visa hur den ritades</i> gör det en gång till, fram till nästa runda. Tryck på en spelare i listan på storskärmen så framträder den spelarens streck; tryck igen för att se alla. Där namnen inte får plats, i turordningen och i rösträkningen, är en spelare en prick med initialer.</p>
         <p>Från och med röstningen har telefonerna också bilden: ett tryck gör den större, och knappen bredvid visar hur den ritades. Den du väljer i röstningen får sina streck framhävda på din telefon.</p>`],
       ['Poäng', `
         <ul>
@@ -835,26 +1014,46 @@ const CY = (() => {
         <p>Flest poäng efter sista rundan vinner.</p>`],
       ['När spelet är slut', `
         <p>När sista rundan är slut visar storskärmen och telefonerna poängen, det som stack ut i spelet (skarpaste ögat, slugaste cyklisten, flitigaste pennan) och bilderna. Tryck på en bild för att se den stor, hur den ritades och vems streck som är vems.</p>
-        <p><i>Spara bilderna</i> gör en bild av dem alla, med orden; <i>Spara</i> under en bild sparar just den.</p>`],
+        <p><i>Spara bilderna</i> gör en bild av dem alla, med orden; <i>Spara</i> under en bild sparar just den.</p>
+        <p><i>Spela igen</i> startar ett nytt spel med samma spelare, och <i>Byt spelare</i> leder tillbaka till väntrummet. Från och med det andra spelet står det i listan också hur många var och en har vunnit.</p>`],
       ['Egna ord', `
-        <p>I inställningarna kan <i>Orden</i> vara <i>Spelarnas egna</i>. Då skriver alla kategorier och ord på sin telefon i väntrummet, minst ett var och högst ${G.MAX_OWN}, och spelet kan starta när alla har gjort det. I varje runda lottas den som är ute och cyklar bland alla spelare, oavsett om de har ord kvar eller inte, och ordet tas sedan från en av de andra, slumpad bland dem som har ord kvar. Den som skrev ordet kan det alltså, och är aldrig den som är ute och cyklar; vem det var berättas när rundan är slut.</p>
+        <p>I inställningarna kan <i>Vems ord</i> vara <i>Spelarnas egna</i>. Då skriver alla kategorier och ord på sin telefon i väntrummet, minst ett var och högst ${G.MAX_OWN}, och spelet kan starta när alla har gjort det. I varje runda lottas den som är ute och cyklar bland alla spelare, oavsett om de har ord kvar eller inte, och ordet tas sedan från en av de andra, slumpad bland dem som har ord kvar. Den som skrev ordet kan det alltså, och är aldrig den som är ute och cyklar; vem det var berättas när rundan är slut.</p>
         <p>En runda spelas så länge minst ${G.OWN_WRITERS} spelare har ord kvar: med färre kunde någon räkna ut vems ordet är, och därmed vem som inte är ute och cyklar. Spelet tar slut när det inställda antalet rundor har spelats eller orden tar slut, vilket som kommer först.</p>`],
       ['Tips', `
         <p>Vet du ordet: rita något som visar att du vet, men inte så mycket att den som cyklar kan gissa det.</p>
         <p>Är du ute och cyklar: titta noga på de andras streck, och rita något som kan höra till nästan vad som helst i kategorin.</p>`],
       ['Att leda spelet', `
         <p>Storskärmen har knappar bredvid bilden för när spelet väntar: <i>Hoppa över draget</i>, <i>Fortsätt utan dem</i> och <i>Dela ut nya kort</i>, som börjar om rundan med ett nytt ord och lottar på nytt vem som är ute och cyklar (någon känner inte till ordet, eller har sett någon annans kort). Knappen högst upp med två streck stannar klockan.</p>
-        <p>Den som kom med först kan göra samma sak från sin telefon: kugghjulet högst upp, under spelet.</p>
+        <p>Den som kom med först kan göra samma sak från sin telefon: knappen högst upp med tre streck, under spelet.</p>
+        <p><b>Den som måste gå</b> väljer <i>Lämna spelet</i> bakom samma knapp på sin egen telefon. För att ta ut någon: tryck på krysset vid namnet i väntrummet, eller på <i>Ta ut en spelare</i>, ovanför <i>Avsluta spelet</i>, medan ett spel pågår; den som kom med först har de andra i en lista bakom knappen med tre streck. Den som är ute ur ett spel har kvar sina poäng i listan, inväntas inte, och kan gå med igen med spelets kod.</p>
         <p>Den som väntar kan trycka på ett av ansiktena på sin telefon: de andra ser det en stund vid den spelarens namn.</p>`],
       ['Om en telefon tappar kontakten', `
-        <p>En telefon som låses, eller lämnar sidan, tappar kontakten efter några sekunder. Skanna spelets kod igen för att komma tillbaka: storskärmen visar den när någon är borta, och det gör också telefonen hos varje spelare som är med (<i>Släpp in en spelare igen</i>, högst upp). Då är du tillbaka med dina poäng. Spelet fortsätter medan någon är borta: den spelarens drag kan hoppas över, och rösterna räknas ändå.</p>`, `
+        <p>En telefon som låses, eller lämnar sidan, tappar kontakten efter några sekunder. Skanna spelets kod igen för att komma tillbaka: storskärmen visar den när någon är borta, och det gör också telefonen hos varje spelare som är med (<i>Släpp in en spelare igen</i>, högst upp). Då är du tillbaka med dina poäng. Spelet fortsätter medan någon är borta: den spelarens drag kan hoppas över, och rösterna räknas ändå. Med färre än ${G.MIN_PLAYERS} spelare i kontakt står det i stället stilla, och klockan också: skärmarna säger vem det väntar på, och <i>Fortsätt utan dem</i> går vidare ändå.</p>`, `
         <p>En telefon som låses, eller lämnar sidan, tappar kontakten efter några sekunder och hittar tillbaka av sig själv när sidan visas igen: då är du tillbaka med dina poäng. Har sidan stängts: skanna spelets kod igen eller skriv dess bokstäver. Storskärmen visar dem när någon är borta (<i>Släpp in en telefon igen</i>), och det gör också telefonen hos varje spelare som är med (<i>Släpp in en spelare igen</i>, högst upp). Spelet fortsätter medan någon är borta: den spelarens drag kan hoppas över, och rösterna räknas ändå.</p>
+        <p>Med färre än ${G.MIN_PLAYERS} spelare i kontakt, eller ingen för att spelet självt har tappat sin server, står det i stället stilla, och klockan också: skärmarna säger vad det väntar på, och <i>Fortsätt utan dem</i> går vidare ändå.</p>
         <p>En telefon som gick med över wifi kommer inte tillbaka av sig själv: den skannar spelets kod igen.</p>`],
       ['Om spelets sida stängs', `
         <p>Spelet sparas i webbläsaren som sköter det, och ingen annanstans. Har sidan stängts av misstag eller laddats om: öppna den igen och välj <i>Fortsätt</i>, så är rundan, poängen och bilderna som de var. Telefonerna kommer tillbaka genom att skanna en kod igen; klockan väntar på dem.</p>
         <p>Ett spel sparas i tolv timmar, ett som är slut i en timme, och tills spelarna är tillbaka i väntrummet.</p>`, `
         <p>Spelet sparas i webbläsaren som sköter det, och ingen annanstans. Har sidan stängts av misstag eller laddats om: öppna den igen och välj <i>Fortsätt</i>, så är rundan, poängen och bilderna som de var. Telefoner som har spelet öppet kommer tillbaka av sig själva inom tio minuter, och klockan väntar på dem; de som gick med över wifi skannar en kod igen.</p>
         <p>Ett spel sparas i tolv timmar, ett som är slut i en timme, och tills spelarna är tillbaka i väntrummet.</p>`],
+      ['Om något krånglar', `
+        <ul>
+          <li><b>En telefon kommer inte med:</b> den måste vara på samma wifi som enheten som visar spelet. Gästnätverk och en del jobb- och skolnätverk håller isär enheterna. Skanna koden en gång till: den byts då och då.</li>
+          <li><b>En telefons skärm släcks:</b> sidan ber den att hålla sig tänd, men en telefon som sparar batteri kan släcka ändå. Stäng av batterisparandet, eller rör vid skärmen då och då.</li>
+          <li><b>Inget hörs:</b> tryck en gång på någon knapp på storskärmen, och se efter att högtalaren högst upp inte är överkorsad.</li>
+          <li><b>Sidan säger att något gick fel, eller går inte vidare:</b> ladda om den. Ett spel som pågår är sparat på enheten som sköter det, och en telefon får tillbaka sin plats.</li>
+          <li><b>Sidan laddas inte helt:</b> kontrollera internet. Är det inte det kan webbläsaren vara för gammal: uppdatera den, eller använd en annan.</li>
+        </ul>`, `
+        <ul>
+          <li><b>Koden går inte att skanna:</b> gå till {addr} på telefonen och skriv de fyra bokstäverna.</li>
+          <li><b>Inget spel har koden:</b> kontrollera bokstäverna på skärmen som visar dem, och att spelets sida fortfarande är öppen där. En sida som öppnas på nytt får en ny kod, utom när den fortsätter ett spel.</li>
+          <li><b>Ingen kontakt med spelets server:</b> kontrollera internet på enheten som sköter spelet. Spelet väntar på den, och under tiden kan telefoner gå med över wifi.</li>
+          <li><b>En telefons skärm släcks:</b> sidan ber den att hålla sig tänd, men en telefon som sparar batteri kan släcka ändå. Stäng av batterisparandet, eller rör vid skärmen då och då.</li>
+          <li><b>Inget hörs:</b> tryck en gång på någon knapp på storskärmen, och se efter att högtalaren högst upp inte är överkorsad.</li>
+          <li><b>Sidan säger att något gick fel, eller går inte vidare:</b> ladda om den. Ett spel som pågår är sparat på enheten som sköter det, och en telefon får tillbaka sin plats.</li>
+          <li><b>Sidan laddas inte helt:</b> kontrollera internet. Är det inte det kan webbläsaren vara för gammal: uppdatera den, eller använd en annan.</li>
+        </ul>`],
       ['Tangenter och ljud', `
         <p>På en dator som visar spelet:</p>
         <ul>
@@ -863,7 +1062,14 @@ const CY = (() => {
         </ul>
         <p>Storskärmen ringer i en cykelklocka när en runda börjar, och hörs när nästa ska rita, de sista sekunderna av ett drag, vid röstningen och vid resultatet. Knappen med en högtalare stänger av ljudet. En webbläsare låter en sida höras först efter ett första tryck eller en första tangent på den.</p>`],
       ['Inställningar', `
-        <p>Kugghjulet ställer in antalet rundor, hur många drag var och en får i en runda, bläcket per drag (eller ett streck per drag, utan slut på bläcket), tiden per drag, och varifrån orden kommer: spelets kategorier, en egen lista som skrivs där, eller ord som spelarna skriver på sina telefoner. Inställningarna sparas på enheten som sköter spelet.</p>`],
+        <p>De finns bakom kugghjulet på storskärmen, och bakom <i>Ändra</i> i väntrummet på en telefon som sköter spelet.</p>
+        <ul>
+          <li><b>Hur länge:</b> ett kort, ett vanligt eller ett långt spel med ett tryck, eller var för sig rundorna, dragen var och en får i en runda, tiden per drag, och tiden för att rösta, gissa och bedöma en gissning. Sidan räknar ut ungefär hur länge ett spel då tar med spelarna som är med.</li>
+          <li><b>Ritandet:</b> bläcket per drag, eller ett streck per drag utan slut på bläcket.</li>
+          <li><b>Orden:</b> spelets, ur de valda kategorierna, eller ord som spelarna skriver på sina telefoner. <i>Bara lätta ord</i> tar bort dem som är svårare att känna till eller att rita: bra med yngre barn. En egen lista, ett ord per rad, blir en egen kategori; andra svar som räknas skrivs efter ett snedstreck.</li>
+          <li><b>Språket</b> i spelet, på alla dess skärmar.</li>
+        </ul>
+        <p>Inställningarna sparas på enheten som sköter spelet.</p>`],
     ],
   };
 
@@ -989,6 +1195,12 @@ const CY = (() => {
     return () => { if (performance.now() - shown.at >= test.holds) fn(); };
   }
 
+  // The same for what comes and goes by itself in the middle of a step: there
+  // since `at()` (0: not there).
+  function meantSince(at, fn) {
+    return () => { if (at() && Date.now() - at() >= test.holds) fn(); };
+  }
+
   // Nor is a button of the big screen to go from under the finger that
   // presses it, as a vote comes in or a player is back: from the press to its
   // click the screen is not drawn anew. If the game goes on to its next step
@@ -1059,6 +1271,31 @@ const CY = (() => {
     return el('span', { class: 'cy-dot', style: `--c:${color}` });
   }
 
+  // The same with the player's initial in it, where there is no room for the
+  // name: the colour alone tells some people too little.
+  function initialed(p, inis) {
+    return el('span', { class: 'cy-ini', style: `--c:${p.color}`, text: inis.get(p.id) || '?' });
+  }
+
+  // Each player's initial, by id. Those who have it in common get another
+  // letter after it: the first of their name that sets it apart from the
+  // others', or if there is none (Kim and Kima) the first that is free.
+  function initialsOf(players) {
+    const out = new Map();
+    const letters = new Map(players.map((p) => [p.id, [...(p.name || '?').replace(/\s+/g, '')]]));
+    const first = (p) => letters.get(p.id)[0].toLocaleUpperCase();
+    for (const p of players) {
+      const like = players.filter((q) => q !== p && first(q) === first(p));
+      const mine = letters.get(p.id);
+      const at = mine.map((x, k) => k).slice(1);
+      const apart = at.filter((k) => like.every((q) => letters.get(q.id)[k] !== mine[k]));
+      const taken = [...out.values()];
+      const k = apart.concat(at).find((i) => !taken.includes(first(p) + mine[i]));
+      out.set(p.id, !like.length ? first(p) : first(p) + (k ? mine[k] : players.indexOf(p) + 1));
+    }
+    return out;
+  }
+
   /* ══ THE BIG SCREEN ═════════════════════════════════════════════════ */
 
   const tv = {
@@ -1081,8 +1318,13 @@ const CY = (() => {
     keepTimer: null,
     left: false,            // another tab has taken this one's game over
     kept: null,             // a game kept, while the page asks whether to go on with it
-    awaited: new Set(),     // of a game taken up again: the players whose phones are on their way back
-    backPause: false,       // and the clock waits for them
+    held: new Map(),        // player id -> the place held for one without contact (see "Phones out of contact")
+    awaited: new Set(),     // of those: the ones that the game stands still for
+    backPause: false,       // the clock stands still by itself, until they are back
+    standAt: 0,             // since when the screens say so (0: they do not),
+    standTimer: null,       // or when they will
+    roomBackAt: 0,          // when the room was last open again
+    tickAt: 0,              // when the page's clock last ticked
     camState: 'off',        // off | starting | on | denied | none
     camNote: '',
     camNoteKind: '',
@@ -1095,6 +1337,9 @@ const CY = (() => {
     paintQueued: false,
     recent: [],
     pocket: false,          // the game runs on a phone: nothing of the big screen is shown
+    practice: false,        // and it is practice: with made-up players, and nothing of it is kept
+    words: null,            // the words of a practice's rounds,
+    made: 0,                // and how many of its made-up players there are
     lobbyWhy: '',           // why the last Start did not start (a key of WORDS)
     bc: null,
     relay: null,            // the game's end of the relay, where the site has one
@@ -1103,7 +1348,6 @@ const CY = (() => {
     wantDirect: false,      // the Wi-Fi was chosen
     roomWait: false,        // the room is given a moment to open
     roomTimer: null,
-    held: new Map(),        // player id -> the timer of a place held
     offerUrl: '',
     offerNum: null,
   };
@@ -1113,18 +1357,30 @@ const CY = (() => {
     const d = G.DEFAULTS;
     const x = s.settings || {};
     const pickNum = (v, list, def) => (list.includes(v) ? v : def);
+    const custom = typeof x.custom === 'string' ? ownText(x.custom) : '';
+    const cats = Array.isArray(x.cats) ? x.cats.filter((id) => W.CATS.some((c) => c.id === id)) : [];
     return {
       rounds: pickNum(x.rounds, [3, 4, 5, 6, 8, 10], d.rounds),
       turns: pickNum(x.turns, [1, 2, 3], d.turns),
       ink: ['little', 'some', 'lots', 'line'].includes(x.ink) ? x.ink : d.ink,
       timer: pickNum(x.timer, [0, 20, 30, 45, 60, 90], d.timer),
-      cats: Array.isArray(x.cats) ? x.cats.filter((id) => W.CATS.some((c) => c.id === id)) : null,
-      custom: typeof x.custom === 'string' ? x.custom.slice(0, 6000) : '',
+      think: pickNum(x.think, [0, 30, 60, 90, 120], d.think),
+      // (none of them only with words of one's own to draw instead)
+      cats: cats.length || (Array.isArray(x.cats) && W.ownList(custom).length) ? cats : null,
+      custom,
+      easy: x.easy === true,
       source: x.source === 'players' ? 'players' : 'game',
     };
   }
 
+  // Of the host's own list of words, what is kept: whole words, and no more
+  // than a game kept may hold.
+  function ownText(text) {
+    return text.length <= OWN_TEXT ? text : text.slice(0, OWN_TEXT).replace(/[^\n,;]*$/, '');
+  }
+
   function saveTv() {
+    if (tv.practice) return;
     const s = loadStore(STORE);
     s.lang = lang;
     s.sound = S.on;
@@ -1164,7 +1420,9 @@ const CY = (() => {
         onRoom: (code) => { tv.room = code; applyWay(); keepGame(); },
         onState: (state) => {
           if (state === 'lost' && tv.way === 'room') waitForRoom();
+          if (state === 'open') tv.roomBackAt = Date.now();
           applyWay();
+          if (tv.awaited.size) changeSoon();
         },
       });
       tv.way = 'room';
@@ -1257,7 +1515,7 @@ const CY = (() => {
   function keepGame() {
     clearTimeout(tv.keepTimer);
     tv.keepTimer = null;
-    if (tv.left) return;
+    if (tv.left || tv.practice) return;
     if (!underWay()) { dropGame(); return; }
     if (!tv.gameId) tv.gameId = randomId();
     const match = G.pack(tv.m, Date.now());
@@ -1267,7 +1525,7 @@ const CY = (() => {
       at: Date.now(),
       pocket: tv.pocket,
       paused: tv.paused && !tv.backPause,
-      wifi: [...tv.links.values()].some((l) => !l.relay && !l.local),
+      wifi: [...tv.links.values()].some((l) => !l.relay && !l.local) || [...tv.held.values()].some((h) => !h.relay),
       room: tv.relay && tv.room ? { key: tv.relay.key, code: tv.relay.code } : null,
       match,
     };
@@ -1355,11 +1613,11 @@ const CY = (() => {
     const scan = byScan(kept);
     for (const p of m.players) {
       if (!p.online) continue;
+      hold(p.id, scan ? BACK_WIFI_MS : BACK_ROOM_MS, !scan);
       tv.awaited.add(p.id);
-      hold(p.id, scan ? BACK_WIFI_MS : BACK_ROOM_MS);
     }
-    // (what was left of the turn then: the time until the answer does not count)
-    if (m.phase === 'draw' && kept.left != null) {
+    // (what was left of the step's time then: the time until the answer does not count)
+    if (m.cur && kept.left != null) {
       tv.paused = true;
       tv.pausedLeft = kept.left;
       tv.backPause = !kept.paused;
@@ -1376,11 +1634,6 @@ const CY = (() => {
     tv.kept = null;
     byId('cy-back').close();
     openGame();
-  }
-
-  // The phones that were waited for are back, or the wait is over.
-  function allBack() {
-    if (tv.backPause && !tv.awaited.size) setPause(false);
   }
 
   // Whether another tab of this browser has the game open. One that is busy
@@ -1506,6 +1759,7 @@ const CY = (() => {
     orGoTo(byId('cy-roomtext'), 'roomOr');
     byId('cy-roomcode').textContent = code;
     byId('cy-copyrow').hidden = !on;
+    byId('cy-hereline').hidden = !tv.relay;   // (and shown only where there is a finger to draw with)
     // the other way
     byId('cy-wayline').hidden = !tv.relay;
     if (tv.relay) {
@@ -1536,14 +1790,14 @@ const CY = (() => {
 
   // Whether a phone is out: away, or on its way back to a game taken up again.
   function missing() {
-    return tv.awaited.size > 0 || tv.m.players.some((p) => !p.online);
+    return tv.awaited.size > 0 || tv.m.players.some((p) => !p.online && !p.out);
   }
 
   /* ── Reading codes with a camera ─────────────────────────────────────── */
 
   // The browser's own reader of codes where it has one, else jsQR, fetched
   // when a camera first needs it.
-  const scan = { detector: null, jsqr: null };
+  const scan = { detector: null, jsqr: null, failedAt: 0 };
 
   async function scanner() {
     if (scan.detector || scan.jsqr) return true;
@@ -1554,6 +1808,7 @@ const CY = (() => {
       } catch (e) { /* fall back */ }
     }
     if (typeof jsQR === 'undefined') {
+      if (Date.now() - scan.failedAt < READER_AGAIN_MS) return false;
       await new Promise((resolve) => {
         const s = document.createElement('script');
         s.src = './vendors/js/jsQR-1.4.0.js';
@@ -1563,6 +1818,7 @@ const CY = (() => {
       });
     }
     if (typeof jsQR !== 'undefined') { scan.jsqr = jsQR; return true; }
+    scan.failedAt = Date.now();
     return false;
   }
 
@@ -1670,6 +1926,10 @@ const CY = (() => {
     // with the camera allowed, the browser offers its real address on the
     // network rather than a .local name: a new offer, easier to reach
     tv.host.fresh();
+    if (!await scanner() && tv.camState === 'on') {
+      camNote(t('camNoReader'), 'bad');
+      byId('cy-nocam').open = true;
+    }
   }
 
   function camStop() {
@@ -1808,13 +2068,6 @@ const CY = (() => {
 
   /* ── Phones: messages in ─────────────────────────────────────────────── */
 
-  // A link through the relay that went by itself (its phone's connection,
-  // or the game's own): the phone finds its way back, and says who it is
-  // again on a new link. Its place is held meanwhile, so that a second
-  // without contact costs no one a turn. A phone that the game has not
-  // heard from for a while ('silent') has had its time already.
-  const HELD = new Set(['left', 'replaced', 'relay lost']);
-
   function wireLink(link) {
     link.pid = null;
     link.onmessage = (msg) => fromPhone(link, msg);
@@ -1826,8 +2079,13 @@ const CY = (() => {
       if (!pid || tv.links.get(pid) !== link) return;
       tv.links.delete(pid);
       lineCut(pid);
-      if (link.relay && HELD.has(why)) hold(pid, HOLD_MS);
-      else playerGone(pid);
+      // through the relay a phone finds its way back by itself, and says who
+      // it is again on a new link. (One that the game has not heard from for
+      // a while, 'silent', has had its time already.)
+      hold(pid, link.relay && ['left', 'replaced'].includes(why) ? HOLD_MS : 0, !!link.relay);
+      if (why === 'relay lost') waitFor(pid);
+      else if (why === 'left' || why === 'replaced') changeSoon();
+      else contactGone(pid);
     };
   }
 
@@ -1843,28 +2101,137 @@ const CY = (() => {
     keepSoon();
   }
 
-  function playerGone(pid) {
-    if (tv.links.has(pid)) return;
-    G.leave(tv.m, pid, Date.now());
-    if (!G.player(tv.m, pid)) delete tv.avatars[pid];
+  /* ── Phones out of contact ───────────────────────────────────────────── */
+
+  // A phone that loses its contact has its place held a moment, so that a
+  // second without it costs no one a turn; while it is that phone's turn the
+  // clock stands still. After that the game goes on without its player, who
+  // is shown as away and can come back.
+  //
+  // But not where the game would be spoilt: when it is the game's own
+  // contact with the relay that is gone, so that all phones are at once, or
+  // when fewer than three of a round's players are in contact. Then the
+  // game stands still, its clock too, and waits for as long as it takes. The
+  // screens say for whom, and whoever is there may choose to go on without
+  // them. (A player who left, or was taken out, is not waited for.)
+
+  // In the middle of a match.
+  function playing() {
+    return underWay() && tv.m.phase !== 'final';
+  }
+
+  // The place of a player without contact, held for `ms` (0: until someone
+  // says otherwise). relay: they came through it, and find their way back
+  // by themselves.
+  function hold(pid, ms, relay) {
+    const was = tv.held.get(pid);
+    if (was) clearTimeout(was.timer);
+    tv.held.set(pid, { relay, timer: ms ? setTimeout(() => contactGone(pid), ms) : null });
+  }
+
+  // Whether the place was held.
+  function unhold(pid) {
+    const h = tv.held.get(pid);
+    if (h) clearTimeout(h.timer);
+    tv.held.delete(pid);
+    tv.awaited.delete(pid);
+    return !!h;
+  }
+
+  function relayLost() {
+    return !!tv.relay && tv.relay.state !== 'open';
+  }
+
+  function tooFew() {
+    return playing() && tv.m.cur.ids.filter((id) => tv.links.has(id)).length < G.MIN_PLAYERS;
+  }
+
+  // Whether the game can not do without this player just now.
+  function needed(pid) {
+    return (tv.held.get(pid).relay && relayLost()) || tooFew();
+  }
+
+  // The time that a place was held is over.
+  function contactGone(pid) {
+    if (tv.links.has(pid) || !tv.held.has(pid)) return;
+    if (needed(pid)) waitFor(pid);
+    else letGo([pid]);
+  }
+
+  // The game stands still for this player.
+  function waitFor(pid) {
+    hold(pid, 0, tv.held.get(pid).relay);
+    tv.awaited.add(pid);
+    changeSoon();
+  }
+
+  // The game goes on without them: they are away.
+  function letGo(ids) {
+    for (const pid of ids) {
+      unhold(pid);
+      if (tv.links.has(pid)) continue;
+      G.leave(tv.m, pid, Date.now());
+      if (!G.player(tv.m, pid)) delete tv.avatars[pid];
+    }
     afterChange();
   }
 
-  function hold(pid, ms) {
-    clearTimeout(tv.held.get(pid));
-    tv.held.set(pid, setTimeout(() => {
-      unhold(pid);
-      playerGone(pid);
-      allBack();
-    }, ms));
+  // Chosen by someone who is there.
+  function goOnWithout() {
+    if (standing() && anyoneIn()) letGo([...tv.awaited]);
   }
 
-  function unhold(pid) {
-    const held = tv.held.has(pid);
-    clearTimeout(tv.held.get(pid));
-    tv.held.delete(pid);
-    tv.awaited.delete(pid);
-    return held;
+  function anyoneIn() {
+    return tv.m.players.some((p) => tv.links.has(p.id));
+  }
+
+  // The game stands still. (Its clock does too while the phone that draws is
+  // out of contact, though the game goes on for the others.)
+  function standing() {
+    return playing() && tv.awaited.size > 0;
+  }
+
+  // After any change: whether the game still has to wait for each of those
+  // it waits for, whether its clock goes, and whether the screens say so (a
+  // contact that is back at once is not worth a word).
+  function syncStand() {
+    const { m } = tv;
+    for (const [pid, h] of tv.held) {
+      const p = G.player(m, pid);
+      if (!p || !p.online) unhold(pid);
+      else if (tv.awaited.has(pid) && !h.timer && !needed(pid)) {
+        // enough of them are back, or the room is: the others have a little more time
+        hold(pid, Math.max(HOLD_MS, tv.roomBackAt + BACK_ROOM_MS - Date.now()), h.relay);
+      }
+    }
+    const still = standing() || (m.phase === 'draw' && tv.held.has(m.cur.who));
+    if (still && !tv.paused && m.cur.deadline != null) {
+      stopClock();
+      tv.backPause = true;
+    } else if (!still && tv.backPause) goClock();
+    if (!standing()) {
+      clearTimeout(tv.standTimer);
+      tv.standTimer = null;
+      tv.standAt = 0;
+    } else if (!tv.standAt && !tv.standTimer) {
+      tv.standTimer = setTimeout(() => {
+        tv.standTimer = null;
+        tv.standAt = Date.now();
+        sendViews();
+        renderTv();
+      }, test.stand);
+    }
+  }
+
+  // Several phones go at once: one change of it all.
+  let changeQueued = false;
+  function changeSoon() {
+    if (changeQueued) return;
+    changeQueued = true;
+    setTimeout(() => {
+      changeQueued = false;
+      afterChange();
+    });
   }
 
   function fromPhone(link, msg) {
@@ -1904,7 +2271,6 @@ const CY = (() => {
       // whoever was let in is in: the code is put away, unless another is still out
       if ((!held || waited) && !tv.pocket && !byId('cy-rejoin').hidden && !missing()) closeRejoin();
       afterChange();
-      allBack();
       return;
     }
     const pid = link.pid;
@@ -1934,7 +2300,7 @@ const CY = (() => {
       case 'host':
         // what the big screen's buttons do, asked for from a phone: only
         // while the step of the round it was asked for in lasts
-        if (mayLead(link) && (msg.at === undefined || msg.at === stepNow())) hostDo(msg.do);
+        if (mayLead(link) && (msg.at === undefined || msg.at === stepNow())) hostDo(msg.do, msg.id);
         break;
       case 'pics':
         if (m.phase === 'final') for (const part of galleryMessages()) link.send(part);
@@ -1979,13 +2345,13 @@ const CY = (() => {
         if (G.endTurn(m, pid, 'done', Date.now())) { clearTimeout(tv.inkTimer); changed = true; }
         break;
       case 'vote':
-        changed = G.vote(m, pid, msg.id);
+        changed = G.vote(m, pid, msg.id, Date.now());
         break;
       case 'guess':
-        changed = G.makeGuess(m, pid, msg.text);
+        changed = G.makeGuess(m, pid, msg.text, Date.now());
         break;
       case 'judge':
-        changed = G.judge(m, pid, msg.yes);
+        changed = G.judge(m, pid, msg.yes, Date.now());
         break;
       case 'word': {
         const r = typeof msg.cat === 'string' && typeof msg.word === 'string' ? G.addWord(m, pid, msg.cat, msg.word) : { ok: false, why: 'empty' };
@@ -2002,6 +2368,9 @@ const CY = (() => {
         break;
       case 'relay':
         relay(link, msg.text);
+        break;
+      case 'bye':
+        takeOut(pid);
         break;
       default:
         break;
@@ -2038,7 +2407,7 @@ const CY = (() => {
   }
 
   function isVip(pid) {
-    const first = tv.m.players.find((p) => p.online);
+    const first = tv.m.players.find((p) => p.online && !tv.awaited.has(p.id));
     return !!first && first.id === pid;
   }
 
@@ -2069,9 +2438,12 @@ const CY = (() => {
       const v = G.phoneView(tv.m, id, now);
       v.lang = lang;
       v.vip = isVip(id);
-      v.mayDeal = mayLead(link) && canDeal();
+      v.lead = mayLead(link);
+      v.mayDeal = v.lead && canDeal();
       v.paused = tv.paused;
-      v.waits = tv.awaited.size > 0;   // phones are on their way back: of a game taken up again
+      v.waits = tv.awaited.size ? [...tv.awaited] : null;   // whose phones are on their way back,
+      v.still = standing();                                 // whether the game stands still for them,
+      v.stand = tv.standAt ? { server: relayLost(), scan: scanBack(), go: v.lead } : null;   // and what to say of it
       if (tv.paused && tv.pausedLeft != null) v.left = tv.pausedLeft;
       v.pocket = tv.pocket;   // no big screen: the phones show the picture and the scores too
       v.room = tv.way === 'room' && roomOn() ? tv.room : '';   // the code a phone can let others in by
@@ -2088,12 +2460,13 @@ const CY = (() => {
     const has = (...types) => events.some((e) => types.includes(e.type));
     if (has('turnEnd', 'round')) clearTimeout(tv.inkTimer);
     if (has('result')) keepWord();
-    // a pause goes on over a turn that is skipped, with all of the next
-    // one's time, and is over when the drawing is
+    // a pause goes on over a step that is skipped, with all of the next
+    // one's time, and is over where there is no clock
     if (tv.paused) {
-      if (m.phase !== 'draw') { tv.paused = false; tv.pausedLeft = null; tv.backPause = false; }
-      else if (has('turn')) tv.pausedLeft = m.settings.timer * 1000;
+      if (!m.cur || m.cur.deadline == null) { tv.paused = false; tv.pausedLeft = null; tv.backPause = false; }
+      else if (has('turn', 'vote', 'tie', 'counted', 'judge')) tv.pausedLeft = Math.max(0, m.cur.deadline - Date.now());
     }
+    syncStand();
     if (has('turnEnd', 'round', 'vote')) for (const msg of picMessages()) broadcast(msg);
     sendViews();
     if (tv.view && has('round', 'final', 'lobby')) tv.view.reset();
@@ -2104,6 +2477,7 @@ const CY = (() => {
       if (events.some((e) => e.type === 'vote') && m.cur.strokes.length > 1 && !still()) tv.view.again();
     }
     keepGame();
+    if (tv.practice && m.phase === 'lobby') fillPractice();
     if (tv.links.size || underWay()) keepAwake();
     else releaseWake();
   }
@@ -2171,21 +2545,32 @@ const CY = (() => {
 
   function tvTick() {
     const m = tv.m;
-    if (m.phase === 'draw' && !tv.paused) {
-      const now = Date.now();
-      if (G.tick(m, now)) { afterChange(); return; }
-      const s = m.cur.deadline == null ? 0 : Math.ceil((m.cur.deadline - now) / 1000);
-      if (s !== tv.second && s > 0 && s <= 5 && !tv.pocket) S.play('tick');
-      tv.second = s;
-      turnSoon();
-    }
+    const now = Date.now();
+    const gap = tv.tickAt ? now - tv.tickAt : 0;
+    tv.tickAt = now;
+    if (tv.paused || !m.cur || m.cur.deadline == null) return;
+    if (gap > (document.hidden && !tv.pocket ? HIDDEN_MS : SLEPT_MS)) { m.cur.deadline += gap; sendSoon(); }
+    if (G.tick(m, now)) { afterChange(); return; }
+    const s = Math.ceil((m.cur.deadline - now) / 1000);
+    if (s !== tv.second && s > 0 && s <= 5 && !tv.pocket) S.play('tick');
+    tv.second = s;
+    turnSoon();
   }
 
   /* ── Host actions ────────────────────────────────────────────────────── */
 
   function picker() {
+    if (tv.practice) return tv.words;
     const s = tv.settings;
-    return W.picker(lang, s.cats, s.custom, tv.recent, G.fold);
+    return W.picker(lang, s.cats, s.custom, tv.recent, G.fold, s.easy);
+  }
+
+  // Whether a game can start: with players enough, and enough of them in
+  // contact.
+  function canStart() {
+    const c = G.canStart(tv.m);
+    const on = tv.m.players.filter((p) => p.online && !tv.awaited.has(p.id));
+    return c.ok && on.length < G.MIN_PLAYERS ? { ok: false, why: 'few', need: G.MIN_PLAYERS } : c;
   }
 
   // The waiting room says what is missing (too few players, a player
@@ -2195,7 +2580,7 @@ const CY = (() => {
     if (m.phase !== 'lobby') return false;
     m.settings = Object.assign({}, tv.settings, { lang });
     tv.lobbyWhy = '';
-    if (!G.canStart(m).ok) {
+    if (!canStart().ok) {
       renderTv();
       return false;
     }
@@ -2226,6 +2611,7 @@ const CY = (() => {
   function tvAgain() {
     const m = tv.m;
     if (m.phase !== 'final') return false;
+    if (tv.practice) { location.reload(); return false; }
     G.toLobby(m);
     for (const id of Object.keys(tv.avatars)) if (!G.player(m, id)) delete tv.avatars[id];
     if (!tvStart()) openLobby();
@@ -2233,6 +2619,7 @@ const CY = (() => {
   }
 
   function tvToLobby() {
+    if (tv.practice) { endPractice(); return; }
     G.toLobby(tv.m);
     openLobby();
   }
@@ -2273,17 +2660,28 @@ const CY = (() => {
 
   function setPause(on) {
     const c = tv.m.cur;
-    if (on === tv.paused || (on && (tv.m.phase !== 'draw' || c.deadline == null))) return;
-    tv.paused = on;
-    tv.backPause = false;
-    if (c && c.deadline != null) {
-      if (on) tv.pausedLeft = Math.max(0, c.deadline - Date.now());
-      else c.deadline = Date.now() + (tv.pausedLeft || 0);
-    }
-    if (!on) tv.pausedLeft = null;
+    if (on === tv.paused || !c || c.deadline == null) return;
+    if (on) stopClock();
+    else goClock();
+    syncStand();
     sendViews();
     renderTv();
     keepGame();
+  }
+
+  // The clock of the step that is on, stopped and let go again.
+  function stopClock() {
+    tv.paused = true;
+    tv.backPause = false;
+    tv.pausedLeft = Math.max(0, tv.m.cur.deadline - Date.now());
+  }
+
+  function goClock() {
+    const c = tv.m.cur;
+    if (c && c.deadline != null) c.deadline = Date.now() + (tv.pausedLeft || 0);
+    tv.paused = false;
+    tv.backPause = false;
+    tv.pausedLeft = null;
   }
 
   // The same, asked for from the first player's phone (hostDo there).
@@ -2292,12 +2690,14 @@ const CY = (() => {
     pause: () => setPause(true),
     play: () => setPause(false),
     deal: () => tvDeal(),
+    away: () => goOnWithout(),
+    out: (pid) => { if (typeof pid === 'string') takeOut(pid); },
     end: () => tvEnd(),
     lobby: () => { if (tv.m.phase === 'final') tvToLobby(); },
   };
 
-  function hostDo(what) {
-    if (Object.keys(HOST_DO).includes(what)) HOST_DO[what]();
+  function hostDo(what, pid) {
+    if (Object.keys(HOST_DO).includes(what)) HOST_DO[what](pid);
   }
 
   // Which step of which round it is: a skip asked for as the turn went by
@@ -2346,7 +2746,7 @@ const CY = (() => {
     byId('cy-game').hidden = !inGame;
     // (one of the last match's pictures, open as the next is begun from a phone)
     if (m.phase !== 'final' && byId('cy-pic').open) byId('cy-pic').close();
-    byId('cy-pausebtn').hidden = m.phase !== 'draw' || !m.settings.timer;
+    byId('cy-pausebtn').hidden = !m.cur || m.cur.deadline == null || standing();
     byId('cy-pausebtn').setAttribute('aria-pressed', tv.paused ? 'true' : 'false');
     byId('cy-soundbtn').setAttribute('aria-pressed', S.on ? 'true' : 'false');
     byId('cy-status').textContent = !inGame || m.phase === 'final' ? '' : roundText(m) + ' · ' + t('categoryIs', { cat: m.cur.cat });
@@ -2355,6 +2755,7 @@ const CY = (() => {
     const may = inGame && m.phase !== 'final' && (out || m.players.length < G.MAX_PLAYERS);
     byId('cy-letin').hidden = !may;
     byId('cy-letin').textContent = t(out ? 'letIn' : 'doorOpen');
+    renderOuts();
     if (!byId('cy-rejoin').hidden) {
       if (may) showWay();
       else closeRejoin();
@@ -2366,8 +2767,34 @@ const CY = (() => {
       paintSoon();
     } else renderLobby();
     renderCam();
+    renderStand();
     const line = byId('cy-status').textContent;
     if (line && line !== tv.lastSay) { tv.lastSay = line; say(line); }
+  }
+
+  // For whom the game stands still, over the top of the picture. (Written
+  // into the elements there are: its buttons stay under the finger.)
+  function renderStand() {
+    const on = tv.standAt > 0;
+    byId('cy-stand').hidden = !on;
+    if (!on) return;
+    const server = relayLost();
+    const put = (id, text) => { if (byId(id).textContent !== text) byId(id).textContent = text; };
+    put('cy-stand-head', standHead([...tv.awaited].map(nameOf), server));
+    put('cy-stand-text', t(server ? 'standServer' : scanBack() ? 'standScan' : 'standRoom'));
+    // (with the server gone the room's code lets no one in, until the Wi-Fi takes over)
+    byId('cy-stand-code').hidden = server && tv.way === 'room';
+    byId('cy-stand-go').hidden = !anyoneIn();
+  }
+
+  function standHead(names, server) {
+    if (server) return t('standServerHead');
+    return names.length > 4 ? t('standForN', { n: names.length }) : t('standFor', { list: listText(names) });
+  }
+
+  // Whether one of those has to scan the way back: they came over the Wi-Fi.
+  function scanBack() {
+    return [...tv.awaited].some((id) => !tv.held.get(id).relay);
   }
 
   function renderLobby() {
@@ -2380,24 +2807,29 @@ const CY = (() => {
       // handed in (never which), first as a narrow line cuts its end; and
       // who starts the game
       const sub = [];
+      const out = tv.awaited.has(p.id);
+      if (out) sub.push(t('comesBack'));
       if (own && p.name) sub.push(wordsText(G.wordsOf(m, p.id).length));
+      if (m.wins[p.id]) sub.push(winsText(m.wins[p.id]));
       if (k === 0) sub.push(t('vip'));
-      const li = el('li', { class: 'cy-pl' + (p.online ? '' : ' cy-off') },
+      const li = el('li', { class: 'cy-pl' + (out ? ' cy-off' : '') },
         face(p, tv.avatars, 44),
         el('span', { class: 'cy-pl-who' },
           el('span', { class: 'cy-pl-name', text: p.name || t('choosing') }),
           sub.length ? el('span', { class: 'cy-pl-vip', text: sub.join(' · ') }) : null),
         el('button', {
           type: 'button', class: 'cy-iconbtn cy-pl-x', 'aria-label': t('remove', { name: p.name || '?' }), title: t('remove', { name: p.name || '?' }),
-          onclick: () => removePlayer(p.id),
+          onclick: () => takeOut(p.id),
         }, '✕'));
       li.style.setProperty('--c', p.color);
       list.append(li);
     });
     byId('cy-empty').hidden = m.players.length > 0;
+    byId('cy-tryline').hidden = m.players.length > 0;
     byId('cy-count').textContent = m.players.length ? t('count', { n: m.players.length, max: G.MAX_PLAYERS }) : '';
     byId('cy-setsum').textContent = settingsLine();
-    const c = G.canStart(m);
+    byId('cy-setabout').textContent = aboutText();
+    const c = canStart();
     byId('cy-start').disabled = !c.ok;
     byId('cy-note').textContent = lobbyNote(c);
     fitHow();
@@ -2417,7 +2849,31 @@ const CY = (() => {
     const s = tv.settings;
     return t('setSummary', {
       rounds: s.rounds, turns: s.turns === 1 ? t('turnsEach1') : t('turnsEach', { n: s.turns }), ink: t('inkWord_' + s.ink), time: s.timer ? t('timeEach', { s: s.timer }) : t('timeNone'),
-    }) + (s.source === 'players' ? ' · ' + t('sumOwn') : '');
+    }) + (s.source === 'players' ? ' · ' + t('sumOwn') : s.easy ? ' · ' + t('sumEasy') : '');
+  }
+
+  // About how long a game takes as it is set, with the players who are in
+  // (or five, while they are too few to go by) and the words that they have
+  // handed in.
+  function aboutLong(s) {
+    const { m } = tv;
+    const p = m.players.length >= G.MIN_PLAYERS ? m.players.length : 5;
+    const own = s.source === 'players' ? G.ownRounds(m).most : 0;
+    return { p, n: G.minutes(own ? Object.assign({}, s, { rounds: Math.min(own, s.rounds) }) : s, p) };
+  }
+
+  function aboutText() {
+    return ' · ' + t('about', aboutLong(tv.settings));
+  }
+
+  function winsText(n) {
+    return n === 1 ? t('winsOne') : t('winsMany', { n });
+  }
+
+  // Whether the end of a match says who has won how many: not after the
+  // first one, which its heading tells of.
+  function tellWins(standings) {
+    return standings.reduce((a, e) => a + e.wins, 0) > standings.filter((e) => e.place === 1).length;
   }
 
   // Under Start: what the game waits for, or how far the words will go.
@@ -2425,20 +2881,56 @@ const CY = (() => {
     const m = tv.m;
     if (!c.ok) {
       if (c.why === 'words') return waitingFor(c.missing.map((id) => playerById(id).name || '…'));
-      return m.players.length ? t('needMore', { n: G.MIN_PLAYERS }) : '';
+      return tv.awaited.size && relayLost() ? t('roomLost') : t('needMore', { n: G.MIN_PLAYERS });
     }
     if (tv.lobbyWhy) return t(tv.lobbyWhy);
     return ownWords() ? t('ownEnough', { r: roundsText(G.ownRounds(m)) }) : '';
   }
 
-  function removePlayer(id) {
+  // A player is taken out, or has said goodbye. Out of the waiting room they
+  // are gone; out of a game their row stays, with its points, and the game
+  // does not wait for them.
+  function takeOut(id) {
+    if (!G.player(tv.m, id)) return;
     const link = tv.links.get(id);
-    if (link) { link.send({ t: 'no', why: 'removed' }); link.close('removed'); }
     tv.links.delete(id);
+    if (link) { link.send({ t: 'no', why: 'removed' }); link.close('removed'); }
     unhold(id);
-    G.leave(tv.m, id, Date.now());
-    delete tv.avatars[id];
+    G.leave(tv.m, id, Date.now(), true);
+    if (!G.player(tv.m, id)) delete tv.avatars[id];
     afterChange();
+  }
+
+  // During a game it is asked first.
+  function askOut(p, act) {
+    ask(t('outConfirm', { name: p.name || '?' }), t('outYes'), act, t('cancel'));
+  }
+
+  // The big screen's list of whom to take out, during a game.
+  function openOuts() {
+    byId('cy-outs').showModal();
+    renderOuts();
+  }
+
+  function renderOuts() {
+    const d = byId('cy-outs');
+    if (!d.open) return;
+    const list = tv.m.players.filter((p) => p.online);
+    if (!playing() || !list.length) { d.close(); return; }
+    const box = byId('cy-outs-body');
+    redraw(box, list.map((p) => [p.id, p.name, p.color]), () => box.append(outList(list, (p) => {
+      d.close();
+      askOut(p, () => takeOut(p.id));
+    })));
+  }
+
+  // Players in a sheet, each with a button that takes them out.
+  function outList(list, act) {
+    return el('ul', { class: 'cy-host-players' }, list.map((p) => {
+      const label = t('remove', { name: p.name || '?' });
+      return el('li', { style: `--c:${p.color}` }, dot(p.color), el('span', { text: p.name || t('choosing') }),
+        el('button', { type: 'button', class: 'cy-iconbtn cy-pl-x', id: 'cy-out-' + p.id, 'aria-label': label, title: label, onclick: () => act(p) }, '✕'));
+    }));
   }
 
   // From the votes on the picture is done, and can be looked at again: a
@@ -2454,15 +2946,15 @@ const CY = (() => {
       ol.textContent = '';
       for (const p of order) {
         const marks = [];
-        if (!p.online) marks.push(el('span', { class: 'cy-mark cy-mark-off', text: t('away') }));
-        else if (tv.awaited.has(p.id)) marks.push(el('span', { class: 'cy-mark cy-mark-off', text: t('comesBack') }));
+        const out = !p.online || tv.awaited.has(p.id);
+        if (out) marks.push(el('span', { class: 'cy-mark cy-mark-off', text: t(p.out ? 'gone' : 'away') }));
         else if (p.late) marks.push(el('span', { class: 'cy-mark cy-mark-off', text: t('lateMark') }));
         if (c && m.phase === 'reveal' && c.seen[p.id]) marks.push(el('span', { class: 'cy-mark', text: '✓' }));
         if (c && m.phase === 'vote' && c.votes[p.id]) marks.push(el('span', { class: 'cy-mark', text: '✓' }));
         if (c && m.phase === 'judge' && p.id in c.judges) marks.push(el('span', { class: 'cy-mark', text: '✓' }));
         if (c && (m.phase === 'result' || m.phase === 'final') && c.cyclist === p.id) marks.push(bikeIcon('cy-mark-bike'));
         const gain = c && m.phase === 'result' && c.points ? c.points[p.id] : null;
-        const li = el('li', { class: 'cy-sc' + (c && c.who === p.id && m.phase === 'draw' ? ' cy-now' : '') + (p.online ? '' : ' cy-off'), 'data-pid': p.id },
+        const li = el('li', { class: 'cy-sc' + (c && c.who === p.id && m.phase === 'draw' ? ' cy-now' : '') + (out ? ' cy-off' : ''), 'data-pid': p.id },
           LOOKED_AT.includes(m.phase) && c.strokes.some((s) => s.id === p.id) ? linesBtn(p, tv.view, syncLook) : null,
           face(p, tv.avatars, 40),
           el('span', { class: 'cy-sc-name', text: p.name || t('choosing') }),
@@ -2542,13 +3034,13 @@ const CY = (() => {
     requestAnimationFrame(() => { turnQueued = false; turnNow(); });
   }
 
-  // The ink and the clock while a turn is drawn, in the elements there are:
+  // The ink of a turn and the clock of any step, in the elements there are:
   // drawn anew with the rest of the column, five times a second, they took
   // its buttons from under the finger that pressed them.
   function turnNow() {
     const c = tv.m.cur;
     const box = byId('cy-turn');
-    if (!c || tv.m.phase !== 'draw') return;
+    if (!c) return;
     const bar = box.querySelector('.cy-ink');
     if (bar) {
       const pct = c.inkFull > 0 ? Math.max(0, Math.min(100, (c.ink / c.inkFull) * 100)) : 0;
@@ -2556,12 +3048,14 @@ const CY = (() => {
       bar.firstChild.style.width = pct + '%';
     }
     const clock = byId('cy-clock');
-    if (clock) {
+    if (clock && c.deadline != null) {
       const s = Math.ceil((tv.paused ? tv.pausedLeft : Math.max(0, c.deadline - Date.now())) / 1000);
-      const text = tv.paused ? t(tv.backPause ? 'waitsBack' : 'paused') : t('timeLeft', { s });
+      // (standing still by itself for a moment, it shows the second it stopped at)
+      const word = tv.paused && (!tv.backPause || tv.standAt > 0);
+      const text = word ? t(tv.backPause ? 'waitsBack' : 'paused') : t('timeLeft', { s });
       if (clock.textContent !== text) clock.textContent = text;
       clock.classList.toggle('cy-hurry', s <= 5 && !tv.paused);
-      clock.classList.toggle('cy-clock-text', tv.paused);
+      clock.classList.toggle('cy-clock-text', word);
     }
   }
 
@@ -2601,10 +3095,14 @@ const CY = (() => {
 
   function fillTurn(box, m, c) {
     const link = (id, text, act) => el('button', { type: 'button', class: 'cy-linkbtn', id, text, onclick: act });
+    // (while the game stands still the way on is the one over the picture)
+    const skip = (text) => (standing() ? null : link('cy-skip', text, meant(tvSkip)));
+    const clock = () => (c.deadline == null ? null : el('p', { class: 'cy-clock', id: 'cy-clock', role: 'timer' }));
+    const add = (...parts) => box.append(...parts.filter(Boolean));
     if (m.phase === 'reveal') {
       const missing = c.ids.filter((id) => !c.seen[id]);
       box.append(el('h2', { text: t('revealTitle') }), el('p', { text: t('revealText') }), chips(c.ids, Object.keys(c.seen)));
-      if (missing.length) box.append(link('cy-skip', t('goOn'), meant(tvSkip)));
+      if (missing.length) add(skip(t('goOn')));
     } else if (m.phase === 'draw') {
       const p = playerById(c.who);
       box.style.setProperty('--c', p.color);
@@ -2612,20 +3110,23 @@ const CY = (() => {
         el('p', { class: 'cy-sub', text: t('turnOf', { n: c.turn + 1, of: c.turns }) }));
       if (c.line) box.append(el('div', { class: 'cy-inkrow cy-linerow' }, el('span', { text: t('oneLine') })));
       else box.append(el('div', { class: 'cy-inkrow' }, el('span', { text: t('ink') }), inkBar()));
-      if (c.deadline != null) box.append(el('p', { class: 'cy-clock', id: 'cy-clock', role: 'timer' }));
+      add(clock());
       const nextId = G.upNext(m);
       if (nextId) box.append(el('p', { class: 'cy-sub', text: t('nextUp', { name: nameOf(nextId) }) }));
-      box.append(el('ol', { class: 'cy-order' }, c.order.map((id) => {
+      // (for the eye: who comes next is said above)
+      const inis = initialsOf(m.players);
+      box.append(el('ol', { class: 'cy-order', 'aria-hidden': 'true' }, c.order.map((id) => {
         const q = playerById(id);
-        return el('li', { class: id === c.who ? 'cy-order-now' : '', style: `--c:${q.color}`, title: q.name }, dot(q.color));
+        return el('li', { class: id === c.who ? 'cy-order-now' : '', style: `--c:${q.color}`, title: q.name }, initialed(q, inis));
       })));
-      box.append(link('cy-skip', t('skipTurn'), meant(tvSkip)));
+      add(skip(t('skipTurn')));
     } else if (m.phase === 'vote') {
       if (c.ballot === 2) box.append(el('h2', { text: t('tieTitle') }), el('p', { text: t('tieText', { list: listText(c.among.map(nameOf)) }) }));
       else box.append(el('h2', { text: t('voteTitle') }), el('p', { text: t('voteText') }));
       const voters = c.ids.filter((id) => playerById(id).online || id in c.votes);
+      add(clock());
       box.append(el('p', { class: 'cy-sub', text: t('votedCount', { n: Object.keys(c.votes).length, of: voters.length }) }), chips(c.ids, Object.keys(c.votes)));
-      if (Object.keys(c.votes).length < c.ids.length) box.append(link('cy-skip', t('goOn'), meant(tvSkip)));
+      if (Object.keys(c.votes).length < c.ids.length) add(skip(t('goOn')));
     } else if (m.phase === 'guess' || m.phase === 'judge') {
       box.append(tallyBox());
       if (m.phase === 'guess') box.append(el('p', { class: 'cy-big', text: t('guessing') }));
@@ -2635,7 +3136,7 @@ const CY = (() => {
           el('p', { class: 'cy-sub', text: t('judgeHow') }),
           chips(c.ids.filter((id) => id !== c.cyclist), Object.keys(c.judges)));
       }
-      box.append(link('cy-skip', t('goOn'), meant(tvSkip)));
+      add(clock(), skip(t('goOn')));
     } else if (m.phase === 'result') box.append(tallyBox());
     else if (m.phase === 'final') {
       box.append(...awardsBox(G.awards(m), m.players));
@@ -2649,7 +3150,7 @@ const CY = (() => {
     }
     const foot = el('div', { class: 'cy-turnfoot' });
     if (canDeal()) foot.append(link('cy-deal', t('deal'), askDeal));
-    foot.append(link('cy-end', t('endGame'), askEnd));
+    foot.append(link('cy-takeout', t('takeOut'), openOuts), link('cy-end', t('endGame'), askEnd));
     box.append(foot);
   }
 
@@ -2689,6 +3190,7 @@ const CY = (() => {
     const wrap = el('div', { class: 'cy-tally' });
     wrap.append(el('p', { class: 'cy-sub', text: c.accused ? t('votesFell', { name: nameOf(c.accused) }) : t('noOneOut') }));
     const ul = el('ul', { class: 'cy-bars' });
+    const inis = initialsOf(tv.m.players);
     for (const id of ids) {
       const p = playerById(id);
       const voters = Object.entries(c.votes).filter(([, v]) => v === id).map(([k]) => playerById(k));
@@ -2696,7 +3198,7 @@ const CY = (() => {
         el('span', { class: 'cy-bar-name', text: p.name }),
         el('span', { class: 'cy-barbox' }, el('span', { class: 'cy-barfill', style: `width:${(tally[id] / most) * 100}%` })),
         el('span', { class: 'cy-bar-n', text: String(tally[id]) }),
-        el('span', { class: 'cy-bar-voters' }, voters.map((q) => dot(q.color)))));
+        el('span', { class: 'cy-bar-voters', role: 'img', 'aria-label': listText(voters.map((q) => q.name)) }, voters.map((q) => initialed(q, inis)))));
     }
     wrap.append(ul);
     return wrap;
@@ -2757,15 +3259,17 @@ const CY = (() => {
   function finalCard(m) {
     const st = G.standings(m);
     const top = st.filter((e) => e.place === 1);
+    const wins = tellWins(st);
     return el('div', { class: 'cy-card cy-final' },
       el('h2', { text: top.length === 1 ? t('finalTitle', { name: top[0].name }) : t('finalShared', { names: listText(top.map((e) => e.name)) }) }),
       el('ol', { class: 'cy-standings' }, st.map((e) => el('li', { style: `--c:${e.color}` }, el('span', { class: 'cy-place', text: String(e.place) }), face(playerById(e.id), tv.avatars, 36),
-        el('span', { class: 'cy-st-name', text: e.name }), el('span', { class: 'cy-st-pts', text: pointsText(e.score) })))),
+        el('span', { class: 'cy-st-name', text: e.name }), wins && e.wins ? el('span', { class: 'cy-wins', text: winsText(e.wins) }) : null,
+        el('span', { class: 'cy-st-pts', text: pointsText(e.score) })))),
       galleryBox(tvPictures(), 390),
       el('div', { class: 'cy-final-btns' },
         el('button', { type: 'button', class: 'cy-btn cy-go', id: 'cy-again', text: t('playAgain'), onclick: meant(tvAgain) }),
         el('button', { type: 'button', class: 'cy-btn', id: 'cy-newplayers', text: t('newPlayers'), onclick: meant(tvToLobby) }),
-        el('button', { type: 'button', class: 'cy-btn', id: 'cy-savepics', text: t('savePics'), onclick: () => savePictures(tvPictures()) })));
+        el('button', { type: 'button', class: 'cy-btn', id: 'cy-savepics', text: t('savePics'), onclick: () => savePictures(tvPictures(), byId('cy-savepics')) })));
   }
 
   /* ── The match's pictures ────────────────────────────────────────────── */
@@ -2860,21 +3364,40 @@ const CY = (() => {
     pic.view.paint();
   }
 
-  // Pictures in one PNG, with their words and cyclists.
+  // Pictures in one PNG, with their words and cyclists; at the top the
+  // game's bicycle and name, and the day: it may be sent to someone who has
+  // not seen the game, and be looked at again long after.
   function sheetOf(list) {
     const cell = 420;
     const capH = 70;
+    const headH = 48;
     const cols = Math.min(3, list.length);
     const rows = Math.ceil(list.length / cols);
     const c = document.createElement('canvas');
     c.width = cols * cell + (cols + 1) * 20;
-    c.height = rows * (cell + capH) + (rows + 1) * 20;
+    c.height = headH + rows * (cell + capH) + (rows + 1) * 20;
     const ctx = c.getContext('2d');
     ctx.fillStyle = '#f3efe7';
     ctx.fillRect(0, 0, c.width, c.height);
+    ctx.save();
+    ctx.translate(20, 17);
+    ctx.strokeStyle = '#b5381a';
+    ctx.lineWidth = 2.8;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.stroke(new Path2D('M2 20a8 8 0 1 0 16 0a8 8 0 1 0-16 0M30 20a8 8 0 1 0 16 0a8 8 0 1 0-16 0M10 20l8-12h13l7 12M18 8l6 12h-14M31 8l-2-5h-5M24 20l7-12'));
+    ctx.restore();
+    ctx.fillStyle = '#161b22';
+    ctx.font = '600 26px "IBM Plex Sans", sans-serif';
+    ctx.fillText('Ute och cyklar', 82, 43);
+    const nameW = ctx.measureText('Ute och cyklar').width;
+    ctx.fillStyle = '#5d6773';
+    ctx.font = '20px "IBM Plex Sans", sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(new Intl.DateTimeFormat(lang === 'sv' ? 'sv-SE' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date()), c.width - 20, 43, c.width - 20 - 82 - nameW - 16);
+    ctx.textAlign = 'left';
     list.forEach((g, k) => {
       const x = 20 + (k % cols) * (cell + 20);
-      const y = 20 + Math.floor(k / cols) * (cell + capH + 20);
+      const y = headH + 20 + Math.floor(k / cols) * (cell + capH + 20);
       const one = document.createElement('canvas');
       one.width = one.height = cell;
       B.paint(one, g.strokes, g.colourOf);
@@ -2892,31 +3415,40 @@ const CY = (() => {
   }
 
   // Saved as a file, or handed to the phone's own sheet for sending and
-  // keeping pictures where it has one.
-  function savePictures(list) {
+  // keeping pictures where it has one. The button `btn` says so if it fails.
+  function savePictures(list, btn) {
     if (!list.length) return;
-    sheetOf(list).toBlob(async (blob) => {
-      if (!blob) return;
-      const name = list.length === 1 ? `ute-och-cyklar-${list[0].n}.png` : 'ute-och-cyklar.png';
-      if (role !== 'tv' && typeof File === 'function' && navigator.canShare) {
-        const files = [new File([blob], name, { type: 'image/png' })];
-        if (navigator.canShare({ files })) {
-          try {
-            await navigator.share({ files });
-            return;
-          } catch (e) {
-            if (e && e.name === 'AbortError') return;   // put away by the player
-          }
+    const failed = (e) => {
+      reportFailure('savePictures', e);
+      said(btn, 'saveFailed', list.length === 1 ? 'savePic' : 'savePics');
+    };
+    try {
+      sheetOf(list).toBlob((blob) => {
+        if (blob) handOut(blob, list.length === 1 ? `ute-och-cyklar-${list[0].n}.png` : 'ute-och-cyklar.png').catch(failed);
+        else failed(new Error('no image was made'));
+      }, 'image/png');
+    } catch (e) { failed(e); }
+  }
+
+  async function handOut(blob, name) {
+    if (role !== 'tv' && typeof File === 'function' && navigator.canShare) {
+      const files = [new File([blob], name, { type: 'image/png' })];
+      if (navigator.canShare({ files })) {
+        try {
+          await navigator.share({ files });
+          return;
+        } catch (e) {
+          if (e && e.name === 'AbortError') return;   // put away by the player
         }
       }
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = name;
-      document.body.append(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-    }, 'image/png');
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
   }
 
   function sizeBoard() {
@@ -2977,7 +3509,11 @@ const CY = (() => {
     byId('cy-pausebtn').addEventListener('click', () => setPause(!tv.paused));
     byId('cy-letin').addEventListener('click', () => openRejoin());
     byId('cy-rejoin-close').addEventListener('click', () => closeRejoin());
+    byId('cy-stand-code').addEventListener('click', () => openRejoin());
+    byId('cy-stand-go').addEventListener('click', meantSince(() => tv.standAt, goOnWithout));
     byId('cy-waybtn').addEventListener('click', () => otherWay());
+    byId('cy-herebtn').addEventListener('click', toStart);
+    byId('cy-trybtn').addEventListener('click', () => window.open(location.pathname + location.search + '#try', '_blank'));
     byId('cy-copyroom').addEventListener('click', () => copyLink(roomUrl(), byId('cy-roomlink'), (ok) => said(byId('cy-copyroom'), ok ? 'copiedRoom' : 'copyRoomHere', 'copyRoom')));
     wireFullscreen();
     byId('cy-tv').addEventListener('pointerdown', pressed, true);
@@ -3093,7 +3629,7 @@ const CY = (() => {
     });
     byId('cy-pic-prev').addEventListener('click', () => turnPic(pic.k - 1));
     byId('cy-pic-next').addEventListener('click', () => turnPic(pic.k + 1));
-    byId('cy-pic-save').addEventListener('click', () => savePictures([pic.list[pic.k]]));
+    byId('cy-pic-save').addEventListener('click', () => savePictures([pic.list[pic.k]], byId('cy-pic-save')));
     // (wherever the keyboard is: in Safari a button that is pressed does not get it)
     document.addEventListener('keydown', (e) => {
       if (!byId('cy-pic').open) return;
@@ -3108,12 +3644,13 @@ const CY = (() => {
   // answered, and Safari in full screen never showed it: the screen went
   // blank and stayed so.
   let asked = null;
-  function ask(question, yes, act) {
+  function ask(question, yes, act, no) {
     const d = byId('cy-ask');
     if (d.open) return;
     asked = act;
     byId('cy-ask-title').textContent = question;
     byId('cy-ask-yes').textContent = yes;
+    byId('cy-ask-no').textContent = no || t('askNo');
     d.showModal();
     byId('cy-ask-no').focus();
   }
@@ -3167,18 +3704,81 @@ const CY = (() => {
     }
   }
 
+  // The quick choices, and what each stands for.
+  const QUICK = {
+    short: { rounds: 3, turns: 1, timer: 30 },
+    usual: { rounds: G.DEFAULTS.rounds, turns: G.DEFAULTS.turns, timer: G.DEFAULTS.timer },
+    long: { rounds: 8, turns: 2, timer: 60 },
+  };
+
+  // The settings as they stand in the dialog.
+  function chosen() {
+    const d = byId('cy-settings');
+    const s = tv.settings;
+    const val = (name) => (d.querySelector(`input[name="${name}"]:checked`) || {}).value;
+    const num = (name) => (val('cy-' + name) == null ? s[name] : Number(val('cy-' + name)));
+    const custom = ownText(byId('cy-set-own').value);
+    const on = [...d.querySelectorAll('#cy-set-cats input:checked')].map((i) => i.value);
+    // (all of them are null, and so are none where there is nothing else to draw)
+    const all = on.length === W.CATS.length || (!on.length && !W.ownList(custom).length);
+    return {
+      rounds: num('rounds'), turns: num('turns'), timer: num('timer'), think: num('think'), ink: val('cy-ink') || s.ink,
+      source: val('cy-source') === 'players' ? 'players' : 'game', easy: byId('cy-set-easy').checked, cats: all ? null : on, custom,
+    };
+  }
+
+  // What the dialog says of what is chosen in it, as it is chosen.
+  function saySettings() {
+    const d = byId('cy-settings');
+    const s = chosen();
+    const say = (id, ...parts) => {
+      const text = parts.filter(Boolean).join(' ');
+      if (byId(id).textContent !== text) byId(id).textContent = text;
+    };
+    const quick = Object.keys(QUICK).find((k) => Object.entries(QUICK[k]).every(([name, n]) => s[name] === n));
+    d.querySelectorAll('input[name="cy-quick"]').forEach((i) => { i.checked = i.value === quick; });
+    say('cy-set-about', t('aboutWith', aboutLong(s)));
+    // a note under what needs one: there while that is chosen
+    const under = (box, on, key) => {
+      const p = box.querySelector('p');
+      if (on && !p) box.append(el('p', { class: 'cy-setnote', text: t(key) }));
+      else if (!on && p) p.remove();
+    };
+    // one line a turn is another way to draw, not an amount of ink
+    under(byId('cy-set-ink'), s.ink === 'line', 'lineNote');
+    // with the players' own words the game's categories and list are not asked for
+    const own = s.source === 'players';
+    under(byId('cy-set-source'), own, 'sourceNote');
+    for (const id of ['cy-set-easybox', 'cy-set-cats', 'cy-set-count', 'cy-set-ownbox', 'cy-set-ownnote']) byId(id).hidden = own;
+    const none = !d.querySelector('#cy-set-cats input:checked');
+    const mine = W.ownCount(s.custom);
+    const cut = mine.over > 0 || s.custom.length < byId('cy-set-own').value.length;
+    const n = W.CATS.filter((c) => !s.cats || s.cats.includes(c.id)).reduce((a, c) => a + c.words.filter((w) => !(s.easy && w[2])).length, 0);
+    const all = n + mine.list.length;
+    say('cy-set-count', !none ? t('setCount', { n }) : s.cats ? '' : t('setNoCats'), all < s.rounds ? t('setFew', { r: roundsText({ least: all, most: all }) }) : '');
+    say('cy-set-ownnote', mine.list.length === 1 ? t('ownCount1') : mine.list.length ? t('ownCount', { n: mine.list.length }) : '',
+      mine.cut ? t('ownCut', { n: W.OWN_LONG }) : '', cut ? t('ownOver', { n: mine.list.length }) : '');
+  }
+
   function openSettings() {
     const s = tv.settings;
     const locked = tv.m.phase !== 'lobby';
+    const seconds = (...list) => list.map((n) => [n, t('timeLeft', { s: n })]).concat([[0, t('timerOff')]]);
+    segment(byId('cy-set-quick'), 'cy-quick', Object.keys(QUICK).map((k) => [k, t('quick_' + k)]), '');
     segment(byId('cy-set-rounds'), 'cy-rounds', [3, 4, 5, 6, 8, 10].map((n) => [n, String(n)]), s.rounds);
     segment(byId('cy-set-turns'), 'cy-turns', [1, 2, 3].map((n) => [n, String(n)]), s.turns);
+    segment(byId('cy-set-timer'), 'cy-timer', seconds(20, 30, 45, 60, 90), s.timer);
+    segment(byId('cy-set-think'), 'cy-think', seconds(30, 60, 90, 120), s.think);
     segment(byId('cy-set-ink'), 'cy-ink', ['little', 'some', 'lots', 'line'].map((k) => [k, t('inkOpt_' + k)]), s.ink);
-    segment(byId('cy-set-timer'), 'cy-timer', [[20, '20 s'], [30, '30 s'], [45, '45 s'], [60, '60 s'], [90, '90 s'], [0, t('timerOff')]], s.timer);
     segment(byId('cy-set-lang'), 'cy-lang', [['sv', 'Svenska'], ['en', 'English']], lang);
     segment(byId('cy-set-source'), 'cy-source', [['game', t('sourceGame')], ['players', t('sourcePlayers')]], s.source);
+    byId('cy-set-easy').checked = s.easy;
     const cats = byId('cy-set-cats');
     cats.querySelectorAll('label, p').forEach((l) => l.remove());
-    const tick = (on) => cats.querySelectorAll('input').forEach((i) => { i.checked = on; });
+    const tick = (on) => {
+      cats.querySelectorAll('input').forEach((i) => { i.checked = on; });
+      saySettings();
+    };
     if (!locked) {
       cats.append(el('p', { class: 'cy-catall' },
         el('button', { type: 'button', class: 'cy-linkbtn', id: 'cy-cats-all', text: t('catsAll'), onclick: () => tick(true) }),
@@ -3197,46 +3797,24 @@ const CY = (() => {
     let note = body.querySelector('.cy-locked');
     if (locked && !note) body.prepend(el('p', { class: 'cy-locked', text: t('lockedInGame') }));
     if (!locked && note) note.remove();
-    // with the players' own words the game's categories and list are not asked for
-    const source = byId('cy-set-source');
-    const showSource = () => {
-      const own = (source.querySelector('input:checked') || {}).value === 'players';
-      byId('cy-set-cats').hidden = own;
-      byId('cy-set-ownbox').hidden = own;
-      source.querySelectorAll('p').forEach((p) => p.remove());
-      if (own) source.append(el('p', { class: 'cy-setnote', text: t('sourceNote') }));
+    body.oninput = (e) => {
+      // a quick choice sets the three that it stands for
+      const q = e.target.name === 'cy-quick' && QUICK[e.target.value];
+      if (q) for (const [name, n] of Object.entries(q)) body.querySelector(`input[name="cy-${name}"][value="${n}"]`).checked = true;
+      saySettings();
     };
-    source.onchange = showSource;
-    showSource();
-    // one line a turn is another way to draw, not an amount of ink: said under it
-    const ink = byId('cy-set-ink');
-    const showInk = () => {
-      ink.querySelectorAll('p').forEach((p) => p.remove());
-      if ((ink.querySelector('input:checked') || {}).value === 'line') ink.append(el('p', { class: 'cy-setnote', text: t('lineNote') }));
-    };
-    ink.onchange = showInk;
-    showInk();
+    // (the notes are written anew in the language of now)
+    for (const id of ['cy-set-ink', 'cy-set-source']) byId(id).querySelectorAll('p').forEach((p) => p.remove());
+    saySettings();
     byId('cy-settings').showModal();
   }
 
   function readSettings() {
-    const d = byId('cy-settings');
-    const val = (name) => { const r = d.querySelector(`input[name="${name}"]:checked`); return r ? r.value : null; };
-    const newLang = val('cy-lang');
+    const newLang = (byId('cy-settings').querySelector('input[name="cy-lang"]:checked') || {}).value;
     if (tv.m.phase === 'lobby') {
-      const s = tv.settings;
-      s.rounds = Number(val('cy-rounds')) || s.rounds;
-      s.turns = Number(val('cy-turns')) || s.turns;
-      s.ink = val('cy-ink') || s.ink;
-      const tm = val('cy-timer');
-      s.timer = tm == null ? s.timer : Number(tm);
-      const on = [...d.querySelectorAll('#cy-set-cats input:checked')].map((i) => i.value);
-      s.custom = byId('cy-set-own').value.slice(0, 6000);
-      s.cats = on.length === W.CATS.length ? null : on;
-      if (!on.length && !W.ownList(s.custom).length) s.cats = null; // nothing to draw: all of them
-      s.source = val('cy-source') === 'players' ? 'players' : 'game';
+      Object.assign(tv.settings, chosen());
       // the waiting room goes by them at once: the phones ask for words, or not
-      tv.m.settings = Object.assign({}, s, { lang });
+      tv.m.settings = Object.assign({}, tv.settings, { lang });
       tv.lobbyWhy = '';
     }
     if (newLang && newLang !== lang) {
@@ -3256,9 +3834,16 @@ const CY = (() => {
     // phones come in by a room's code)
     const room = !!N.relayAddress();
     const addr = joinShort().replace(/[&<>"]/g, '');
+    const list = el('ul', { class: 'cy-help-list' });
+    body.append(el('nav', { 'aria-label': t('helpList') }, list));
     for (const [head, plain, byRoom] of HELP[lang]) {
       const html = (room && byRoom ? byRoom : plain).replace(/\{addr\}/g, addr);
-      const sec = el('section', {}, el('h3', { text: head }));
+      const h = el('h3', { text: head, tabindex: '-1' });
+      const sec = el('section', {}, h);
+      list.append(el('li', {}, el('button', {
+        type: 'button', class: 'cy-linkbtn', text: head,
+        onclick: () => { h.scrollIntoView({ block: 'start' }); h.focus({ preventScroll: true }); },
+      })));
       const div = el('div');
       div.innerHTML = html; // our own text
       sec.append(div);
@@ -3311,6 +3896,10 @@ const CY = (() => {
     reactAt: 0,
     bubbleTimer: null,
     doorSoon: false,    // a game taken up again whose phones scan their way back: the code is shown
+    standAt: 0,         // since when it says that the game stands still (0: it does not)
+    head: '',           // the shown screen's heading, where it has to be said
+    headDue: false,     // a screen has come under an open dialog
+    said: '',           // what was last said to one who does not see the screen
   };
 
   // "Let a player in": this phone shows a code of its own from the game,
@@ -3340,6 +3929,7 @@ const CY = (() => {
   }
 
   function keepWords(v) {
+    if (tv.practice) return;
     const list = (v.mine || []).map((w) => ({ cat: w.cat, word: w.word }));
     const now = JSON.stringify([ph.room, list]);
     if (now === ph.wordsKept) return;
@@ -3431,8 +4021,7 @@ const CY = (() => {
       codeNote(t('codeNone', { code }));
       return;
     }
-    if (why === 'full') { refused('refused_full'); return; }
-    lostContact(why === 'no room' ? 'goneEnded' : why === 'removed' ? 'goneReplaced' : 'lostTextRoom');
+    stopped({ full: 'refused_full', 'no room': 'goneEnded', removed: 'goneReplaced' }[why] || 'lostTextRoom');
   }
 
   // While the way to the game is being found again nothing can be said to
@@ -3454,7 +4043,11 @@ const CY = (() => {
     ph.link = link;
     link.onmessage = (msg) => fromTv(msg);
     link.onclose = () => {
-      if (!link.relay) { lostContact(); return; }
+      if (!link.relay) {
+        // where the way back is: a game with no big screen has its codes on the phones
+        stopped((ph.v ? ph.v.pocket : ph.guest && ph.guest.door) ? 'lostTextDoor' : 'lostText');
+        return;
+      }
       if (ph.pad) ph.pad.cancel();
       closeDoor();
       renderAway();
@@ -3490,40 +4083,104 @@ const CY = (() => {
     if (p && p.catch) p.catch(() => {});
   }
 
-  function lostContact(why) {
+  // Another text for good in a part of the page (one that has data-t).
+  function put(id, key) {
+    byId(id).setAttribute('data-t', key);
+    byId(id).textContent = t(key);
+  }
+
+  // It is over for this phone, or it was not let in. What the text says ->
+  // its heading, and the words of the button that goes in again by the
+  // room's code. (Without one the way in is a code to scan; and from every
+  // one of them there is a way to the start page.)
+  const STOPPED = {
+    lostText: ['lostTitle'], lostTextDoor: ['lostTitle'], lostTextRoom: ['lostTitle', 'tryAgain'],
+    goneEnded: ['goneTitle', 'tryAgain'], goneReplaced: ['replacedTitle', 'playHere'],
+    refused_full: ['fullTitle', 'tryAgain'], refused_removed: ['removedTitle', 'joinAgain'], leftText: ['leftTitle', 'joinAgain'],
+  };
+
+  function stopped(key) {
     if (ph.lost) return;
     ph.lost = true;
     if (ph.pad) ph.pad.cancel();
     closeDoor();
-    // where the way back is: a game with no big screen has its codes on the phones
-    const key = why || ((ph.v ? ph.v.pocket : ph.guest && ph.guest.door) ? 'lostTextDoor' : 'lostText');
-    byId('cy-ph-losttext').setAttribute('data-t', key);
-    byId('cy-ph-losttext').textContent = t(key);
-    // by a room's code the way back is the same address: the page opened anew
-    byId('cy-ph-retry').hidden = !ph.code;
+    for (const id of ['cy-hostsheet', 'cy-ask']) if (byId(id).open) byId(id).close();
+    const [head, again] = STOPPED[key];
+    put('cy-ph-losth', head);
+    put('cy-ph-losttext', key);
+    if (again) put('cy-ph-retry', again);
+    byId('cy-ph-retry').hidden = !again || !ph.code;
+    byId('cy-ph-tostart').classList.toggle('cy-go', byId('cy-ph-retry').hidden);
     show('lost');
+    renderStrip();
     releaseWake();
   }
 
-  // The game will not have this phone, or not now.
-  function refused(key) {
-    closeDoor();
-    connNote(t(key));
-    show('connect');
-    byId('cy-ph-qr').textContent = '';
-    byId('cy-ph-connlead').hidden = true;
-    byId('cy-ph-linkrow').hidden = true;
-    ph.lost = true;
-    renderAway();
+  // This phone's player leaves, when they have said so: the others are told,
+  // and do not wait for them.
+  function leaveGame() {
+    const { link } = ph;
+    if (!link || ph.lost) return;
+    link.send({ t: 'bye' });
+    stopped('leftText');
+    // (the game closes the link; if it does not, this side does)
+    setTimeout(() => {
+      if (ph.relay) ph.relay.close();
+      else if (!link.closed) link.close('left');
+    }, 1500);
+  }
+
+  // The page opened anew where one chooses what it is to be: a game to join
+  // by its code, one to run on this phone, or a big screen.
+  function toStart() {
+    openAs('#start');
+  }
+
+  // The same page opened anew, for what the address then says.
+  function openAs(hash) {
+    try { history.replaceState(null, '', location.pathname + location.search + hash); } catch (e) { location.hash = hash; }
+    location.reload();
   }
 
   function show(name) {
+    const from = ph.screen;
     ph.screen = name;
     document.querySelectorAll('.cy-ph-screen').forEach((s) => { s.hidden = s.dataset.screen !== name; });
     byId('cy-ph-top').hidden = ['', 'connect', 'bad', 'lost', 'start', 'pass'].includes(name);
     root.dataset.screen = name;
     if (name === 'board') sizePhoneBoard();
     if (ph.relay) renderAway();
+    if (name !== from) ph.head = '';
+    if (from && name && name !== from) setTimeout(toHeading);   // (what it says is there by then)
+  }
+
+  // A new screen's heading gets the keyboard, and a screen reader with it,
+  // where the last screen took what had it away. At a button in the top line
+  // the keyboard stays, and the heading is said; under a dialog it waits
+  // until that is closed.
+  function toHeading() {
+    const now = shownScreen();
+    const h = now && now.querySelector('.cy-ph-title, .cy-ph-h, .cy-ph-turn');
+    if (!h) return;
+    ph.headDue = !!document.querySelector('dialog[open]');
+    if (ph.headDue) return;
+    const at = document.activeElement;
+    if (at && at !== document.body && at.getClientRects().length) {
+      if (!now.contains(at)) { ph.head = h.textContent; tellPhone(); }
+      return;
+    }
+    h.tabIndex = -1;
+    h.focus({ preventScroll: true });
+  }
+
+  // What changes on a screen that stays, and the heading of one that came
+  // while the keyboard was elsewhere: said to one who does not see them.
+  function tellPhone() {
+    const v = ph.v || {};
+    const text = v.paused && !v.still ? t('paused') : ph.screen === 'vote' && v.ballot === 2 ? byId('cy-ph-votelead').textContent : ph.head;
+    if (text === ph.said) return;
+    ph.said = text;
+    byId('cy-ph-say').textContent = text;
   }
 
   function fromTv(msg) {
@@ -3538,7 +4195,7 @@ const CY = (() => {
         if (ph.profileDone) keepAwake();
         break;
       case 'no':
-        refused(msg.why === 'removed' ? 'refused_removed' : 'refused_full');
+        stopped(msg.why === 'removed' ? 'refused_removed' : 'refused_full');
         break;
       case 'v':
         ph.v = msg.v;
@@ -3718,10 +4375,15 @@ const CY = (() => {
   // My points in the top line: in full where the line has room for that,
   // else in few letters (the buttons of a phone that runs the game, and the
   // one for letting someone back in, take room from them).
+  // While a vote, a guess or a judging has its time, that instead.
   function fitInfo() {
     const el = byId('cy-ph-info');
     const v = ph.v;
     const me = v && myPlayer();
+    const timed = !!me && v.phase !== 'draw' && v.left != null;
+    el.classList.toggle('cy-ph-count', timed);
+    if (timed) { tickClock(); return; }
+    el.classList.remove('cy-hurry');
     if (!me || v.phase === 'lobby') { el.textContent = ''; return; }
     const one = me.score === 1;
     el.textContent = one ? t('pointsAll1') : t('pointsAll', { n: me.score });
@@ -3754,8 +4416,9 @@ const CY = (() => {
     const going = v.phase !== 'lobby' && v.phase !== 'final';
     byId('cy-ph-doorbtn').hidden = !(going && isOut(v));
     if (ph.doorSoon && going) { ph.doorSoon = false; openDoor(); }
-    byId('cy-ph-hostbtn').hidden = !mayHost(v);
+    byId('cy-ph-hostbtn').hidden = !ph.profileDone;
     renderHost();
+    renderStrip();
     fitInfo();
     if (v.phase !== 'final') {
       ph.gallery = [];
@@ -3769,6 +4432,10 @@ const CY = (() => {
       else renderColours();
       return;
     }
+    if (role === 'try') {
+      if (v.phase === 'lobby') return;   // (its players are coming in)
+      renderCoach();
+    }
     if (v.phase === 'lobby') {
       ph.profileDone = true;
       renderWait();
@@ -3780,6 +4447,32 @@ const CY = (() => {
     else if (v.phase === 'result') renderResult();
     else if (v.phase === 'final') renderFinal();
     placeReacts();
+    tellPhone();
+  }
+
+  // The game stands still: for whom, over the top of what the phone shows,
+  // and for one who leads the game the button that goes on without them.
+  function renderStrip() {
+    const v = ph.v;
+    const s = v && !ph.lost ? v.stand : null;
+    byId('cy-ph-stand').hidden = !s;
+    if (!s) { ph.standAt = 0; return; }
+    if (!ph.standAt) ph.standAt = Date.now();
+    const names = (v.waits || []).map((id) => (v.players.find((p) => p.id === id) || {}).name || '?');
+    const text = [standHead(names, s.server) + '.', t(s.server ? 'standServer' : s.scan ? 'standScan' : 'standRoom')].join(' ');
+    if (byId('cy-ph-standtext').textContent !== text) byId('cy-ph-standtext').textContent = text;
+    byId('cy-ph-standgo').hidden = !s.go;
+  }
+
+  // In practice: what this step of the round is about, above what the phone
+  // shows in it.
+  function renderCoach() {
+    const v = ph.v;
+    const step = v.phase === 'draw' ? (myTurn(v) ? 'mine' : 'watch') : v.phase === 'vote' && v.ballot === 2 ? 'tie' : v.phase;
+    const text = t('try_' + step + (step === 'tie' || step === 'final' ? '' : v.round));
+    const p = byId('cy-ph-coach');
+    if (p.textContent !== text) p.textContent = text;
+    p.hidden = false;
   }
 
   function shownScreen() {
@@ -3792,13 +4485,7 @@ const CY = (() => {
 
   // Whether a phone is out: away, or on its way back.
   function isOut(v) {
-    return v.waits || v.players.some((p) => !p.online);
-  }
-
-  // The gear: on the phone that runs the game, and during a game on that of
-  // the first player, for what the big screen's buttons do.
-  function mayHost(v) {
-    return role === 'pocket' || (v.vip && v.phase !== 'lobby' && v.phase !== 'final');
+    return !!v.waits || v.players.some((p) => !p.online && !p.out);
   }
 
   // What this player shows the others: a row of faces to press, on every
@@ -3840,7 +4527,7 @@ const CY = (() => {
     const me = myPlayer();
     show('wait');
     const own = ownWordsOn(v);
-    const on = v.players.filter((p) => p.online);
+    const on = v.players.filter((p) => p.online && !(v.waits || []).includes(p.id));
     const enough = on.length >= G.MIN_PLAYERS;
     // with the players' own words: those who have handed in none yet
     const missing = own ? on.filter((p) => !p.words) : [];
@@ -3851,6 +4538,7 @@ const CY = (() => {
     for (const p of v.players) {
       ul.append(el('li', { style: `--c:${p.color}` }, face(p, Object.assign({}, ph.avatars, { [ph.me.pid]: ph.me.avatar }), 30),
         el('span', { class: 'cy-ph-pname', text: p.name || t('choosing') }),
+        p.wins ? el('span', { class: 'cy-wins', text: winsText(p.wins) }) : null,
         own && p.name ? el('span', { class: 'cy-ph-pwords' + (p.words ? '' : ' cy-none'), text: wordsText(p.words) }) : null));
     }
     byId('cy-ph-words').hidden = !own;
@@ -3869,7 +4557,10 @@ const CY = (() => {
     // the phone that runs the game has its settings here too
     const host = role === 'pocket';
     byId('cy-ph-setline').hidden = !host;
-    if (host) byId('cy-ph-setsum').textContent = settingsLine();
+    if (host) {
+      byId('cy-ph-setsum').textContent = settingsLine();
+      byId('cy-ph-setabout').textContent = aboutText();
+    }
   }
 
   // The player's own words that wait: the categories only, as the phone
@@ -3980,20 +4671,37 @@ const CY = (() => {
     const bar = byId('cy-ph-ink');
     bar.querySelector('.cy-ink-fill').style.width = pct + '%';
     bar.setAttribute('aria-valuenow', String(Math.round(pct)));
-    byId('cy-ph-undo').disabled = !ph.myStrokes.length;
+    // (while the game stands still nothing is drawn: neither button would do anything)
+    const stands = !!(v.paused || v.still);
+    byId('cy-ph-undo').disabled = stands || !ph.myStrokes.length;
+    byId('cy-ph-done').disabled = stands;
   }
 
+  // The time that is left: of my turn beside the ink, of a vote, a guess or a
+  // judging in the top line. As it runs out, what is chosen or written and
+  // not yet sent is sent.
   function tickClock() {
     clearTimeout(ph.clockTimer);
     const v = ph.v;
-    const box = byId('cy-ph-time');
-    if (!v || v.phase !== 'draw' || v.left == null) { box.textContent = ''; return; }
-    if (v.paused) { box.textContent = t('paused'); return; }
-    const left = Math.max(0, v.left - (performance.now() - ph.vAt));
+    byId('cy-ph-time').textContent = '';
+    if (!v || ph.lost || v.left == null) return;
+    const box = byId(v.phase === 'draw' ? 'cy-ph-time' : 'cy-ph-info');
+    box.classList.toggle('cy-hurry', !v.paused && v.left <= 5000);
+    // (standing still by itself for a moment, it shows the second it stopped at)
+    if (v.paused && (!v.still || v.stand)) { box.textContent = t(v.still ? 'waitsShort' : 'paused'); return; }
+    const left = Math.max(0, v.left - (v.paused ? 0 : performance.now() - ph.vAt));
     const s = Math.ceil(left / 1000);
     box.textContent = t('timeLeft', { s });
+    if (v.paused) return;
     box.classList.toggle('cy-hurry', s <= 5);
+    if (left <= LAST_CALL_MS) lastCall();
     if (left > 0) ph.clockTimer = setTimeout(tickClock, 250);
+  }
+
+  function lastCall() {
+    const v = ph.v;
+    if (v.phase === 'vote' && ph.screen === 'vote' && ph.chosen && (!v.myVote || ph.changing)) giveVote();
+    else if (v.phase === 'guess' && v.role === 'cyclist' && byId('cy-ph-guessinput').value.trim()) giveGuess();
   }
 
   function sizePhoneBoard() {
@@ -4088,7 +4796,7 @@ const CY = (() => {
 
   function canDraw() {
     const v = ph.v;
-    if (!v || ph.lost || !myTurn(v) || v.paused) return false;
+    if (!v || ph.lost || !myTurn(v) || v.paused || v.still) return false;
     return !(oneLine() && ph.myStrokes.length);   // one line a turn: it is drawn
   }
 
@@ -4131,16 +4839,26 @@ const CY = (() => {
       }
       const p = ph.chosen && by(ph.chosen);
       box.append(el('button', {
-        type: 'button', class: 'cy-btn cy-go cy-voteok', id: 'cy-ph-voteok', text: p ? t('voteFor', { name: p.name }) : t('voteNone'), disabled: !p,
-        onclick: () => {
-          if (!ph.link || !ph.link.send({ t: 'vote', id: ph.chosen })) return;
-          ph.v.myVote = ph.chosen;   // (the game's next view says so too)
-          ph.changing = false;
-          ph.view.light(null);
-          renderPhone();
-        },
+        type: 'button', class: 'cy-btn cy-go cy-voteok', id: 'cy-ph-voteok', text: p ? t('voteFor', { name: p.name }) : t('voteNone'), disabled: !p, onclick: giveVote,
       }));
     });
+  }
+
+  function giveVote() {
+    if (!ph.link || !ph.link.send({ t: 'vote', id: ph.chosen })) return;
+    ph.v.myVote = ph.chosen;   // (the game's next view says so too)
+    ph.changing = false;
+    ph.view.light(null);
+    renderPhone();
+  }
+
+  // What is written in the field, or with nothing there the field itself.
+  function giveGuess() {
+    const field = byId('cy-ph-guessinput');
+    const text = field.value.trim();
+    if (!text) { field.focus(); return; }
+    if (ph.link) ph.link.send({ t: 'guess', text });
+    field.blur();
   }
 
   function renderGuess() {
@@ -4203,7 +4921,7 @@ const CY = (() => {
     byId('cy-ph-resh').textContent = isMe ? t(v.caught ? 'youCaught' : 'youGotAway') : t(v.caught ? 'theyCaught' : 'theyGotAway', { name: cyclist ? cyclist.name : '?' });
     // (one who came during the round has no points of it)
     const pts = v.points ? v.points[me] : null;
-    byId('cy-ph-respoints').textContent = pts == null ? '' : t(pts === 1 ? 'plusPoint1' : 'plusPoints', { n: pts });
+    byId('cy-ph-respoints').textContent = pts == null ? '' : t(!pts ? 'plusNone' : pts === 1 ? 'plusPoint1' : 'plusPoints', { n: pts });
     const lines = [t('theWord', { word: v.word })];
     // a word of the players' own: whose it was is told now
     const writer = v.by ? v.players.find((p) => p.id === v.by) : null;
@@ -4239,7 +4957,8 @@ const CY = (() => {
     byId('cy-ph-finplace').textContent = mine ? t('placeIs', { n: mine.place, of: st.length, s: mine.score === 1 ? t('pointsOne') : t('pointsMany', { n: mine.score }) }) : '';
     const ol = byId('cy-ph-standings');
     ol.textContent = '';
-    for (const e of st) ol.append(el('li', { style: `--c:${e.color}` }, dot(e.color), el('span', { text: e.name }), el('b', { text: String(e.score) })));
+    const wins = tellWins(st);
+    for (const e of st) ol.append(el('li', { style: `--c:${e.color}` }, dot(e.color), el('span', { text: e.name }), wins && e.wins ? el('i', { class: 'cy-wins', text: winsText(e.wins) }) : null, el('b', { text: String(e.score) })));
     byId('cy-ph-again').hidden = !v.vip;
     byId('cy-ph-newplayers').hidden = !v.vip && role !== 'pocket';
     const awards = byId('cy-ph-awards');
@@ -4329,6 +5048,7 @@ const CY = (() => {
     if (s === 'off') return;
     door.cam = s;
     doorNote(s === 'denied' ? t('doorCamDenied') : s === 'none' ? t('doorCamNone') : '', 'bad');
+    if (s === 'on' && !await scanner() && door.open) doorNote(t('doorCamNone'), 'bad');
   }
 
   // A code the camera read: a phone's answer is passed on to the game; a
@@ -4376,10 +5096,12 @@ const CY = (() => {
     n.dataset.kind = door.note ? door.kind : '';
   }
 
-  /* ── What the big screen's buttons do, on a phone ────────────────────── */
+  /* ── The game's sheet, on a phone ────────────────────────────────────── */
 
-  // In a sheet behind the gear at the top: on the phone that runs a game
-  // with no big screen, and during a game with one on the first player's.
+  // Behind the button at the top of every phone: the way in for another
+  // player, the rules, and the way out. On the phone that runs a game with no
+  // big screen, and on the first player's where there is one, also what the
+  // big screen's buttons do.
   function openHost() {
     byId('cy-hostsheet').showModal();
     renderHost();
@@ -4394,25 +5116,32 @@ const CY = (() => {
     const d = byId('cy-hostsheet');
     const v = ph.v;
     if (!d.open || !v) return;
-    if (!mayHost(v)) { d.close(); return; }
     const pocket = role === 'pocket';
+    const lead = !!v.lead;
     const playing = v.phase !== 'lobby' && v.phase !== 'final';
     // (whose turn it is too: the sheet lies over the line that says so)
     const who = v.phase === 'draw' && !myTurn(v) && v.players.find((p) => p.id === v.who);
     const status = v.phase === 'final' ? '' : v.phase === 'lobby' ? t('hostLobby') : roundOf(v) + (who ? ' · ' + t('theirTurn', { name: who.name }) : '');
-    const room = playing && v.players.length < G.MAX_PLAYERS;
-    // with no big screen, in the waiting room: the others, to take one out
-    const others = pocket && v.phase === 'lobby' ? v.players.filter((p) => p.id !== ph.me.pid) : [];
+    const room = v.phase !== 'final' && (isOut(v) || v.players.length < G.MAX_PLAYERS);
+    const clock = v.left != null && !v.still;
+    // the others, for the one who leads to take one out
+    const others = lead && v.phase !== 'final' ? v.players.filter((p) => p.id !== ph.me.pid && p.online) : [];
     const body = byId('cy-host-body');
     // (anew at each step too: a skip pressed as the turn goes by is not for the next one)
-    redraw(body, [stepOf(v), status, !!v.settings.timer, v.paused, v.mayDeal, room, isOut(v), others.map((p) => [p.id, p.name, p.color])], () => {
+    redraw(body, [stepOf(v), status, lead, clock, v.paused, v.still, !!v.stand, v.mayDeal, room, isOut(v), others.map((p) => [p.id, p.name, p.color])], () => {
       const btn = (id, text, fn, ends) => {
         const go = () => { d.close(); fn(); };
         body.append(el('button', { type: 'button', class: 'cy-btn', id, text, onclick: ends ? meant(go) : go }));
       };
       if (status) body.append(el('p', { class: 'cy-host-status', id: 'cy-host-status', text: status }));
-      if (playing && v.phase !== 'result') btn('cy-host-skip', t(v.phase === 'draw' ? 'skipTurn' : 'goOn'), () => askHost('skip'), true);
-      if (v.phase === 'draw' && v.settings.timer) btn('cy-host-pause', t(v.paused ? 'resume' : 'pause'), () => askHost(v.paused ? 'play' : 'pause'));
+      if (role === 'try') {
+        btn('cy-host-help', t('help'), openHelp);
+        btn('cy-host-end', t('tryEnd'), endPractice);
+        return;
+      }
+      if (lead && v.stand) btn('cy-host-away', t('goOn'), () => askHost('away'), true);
+      else if (lead && playing && v.phase !== 'result' && !v.still) btn('cy-host-skip', t(v.phase === 'draw' ? 'skipTurn' : 'goOn'), () => askHost('skip'), true);
+      if (lead && playing && clock) btn('cy-host-pause', t(v.paused ? 'resume' : 'pause'), () => askHost(v.paused ? 'play' : 'pause'));
       if (v.mayDeal) {
         btn('cy-host-deal', t('deal'), () => {
           if (ph.pic.length) ask(t('dealConfirm'), t('deal'), () => askHost('deal'));
@@ -4420,18 +5149,20 @@ const CY = (() => {
         });
       }
       if (room) btn('cy-host-door', t(isOut(v) ? 'doorBack' : 'doorOpen'), openDoor);
-      if (v.phase === 'final') btn('cy-host-new', t('newPlayers'), () => askHost('lobby'));
-      if (others.length) {
-        body.append(el('ul', { class: 'cy-host-players' }, others.map((p) => {
-          const label = t('remove', { name: p.name || '?' });
-          return el('li', { style: `--c:${p.color}` }, dot(p.color), el('span', { text: p.name || t('choosing') }),
-            el('button', { type: 'button', class: 'cy-iconbtn cy-pl-x', id: 'cy-host-x-' + p.id, 'aria-label': label, title: label, onclick: () => removePlayer(p.id) }, '✕'));
-        })));
-      }
+      if (lead && v.phase === 'final') btn('cy-host-new', t('newPlayers'), () => askHost('lobby'));
       if (pocket) btn('cy-host-settings', t('settings'), openSettings);
       btn('cy-host-help', t('help'), openHelp);
-      if (playing) btn('cy-host-end', t('endGame'), () => ask(t('endConfirm'), t('endGame'), () => askHost('end')));
-      body.append(el('p', { class: 'cy-host-keep', text: t(pocket ? 'hostKeep' : 'hostFirst') }));
+      if (lead && playing) btn('cy-host-end', t('endGame'), () => ask(t('endConfirm'), t('endGame'), () => askHost('end')));
+      if (!pocket) btn('cy-host-leave', t('leave'), () => ask(t(playing ? 'leaveConfirm' : 'leaveConfirm0'), t('leave'), leaveGame, t('stay')));
+      if (others.length) {
+        body.append(el('h3', { class: 'cy-host-h', text: t('others') }), outList(others, (p) => {
+          const go = () => { if (ph.link) ph.link.send({ t: 'host', do: 'out', id: p.id }); };
+          if (!playing) { go(); return; }
+          d.close();
+          askOut(p, go);
+        }));
+      }
+      if (lead) body.append(el('p', { class: 'cy-host-keep', text: t(pocket ? 'hostKeep' : 'hostFirst') }));
     });
   }
 
@@ -4459,12 +5190,14 @@ const CY = (() => {
   function wirePhone() {
     if (phoneWired) return;
     phoneWired = true;
+    document.addEventListener('close', () => { if (ph.headDue) setTimeout(toHeading); }, true);   // (a dialog's)
     // the phone's code as a link, for a big screen with no camera
     byId('cy-ph-copy').addEventListener('click', () => copyLink(ph.answerLink, byId('cy-ph-linktext'), (ok) => {
       ph.copied = true;
       connNote(t(ok ? 'copied' : 'copyHere'));
     }));
     byId('cy-ph-send').addEventListener('click', sendLink);
+    // (by a room's code the way back is the same address: the page opened anew)
     byId('cy-ph-retry').addEventListener('click', () => location.reload());
     // letting others in
     byId('cy-ph-door').addEventListener('click', openDoor);
@@ -4520,8 +5253,9 @@ const CY = (() => {
     new ResizeObserver(() => sizeThumb()).observe(byId('cy-ph-body'));
     // the phone that runs the game
     byId('cy-ph-hostbtn').addEventListener('click', openHost);
+    byId('cy-ph-standgo').addEventListener('click', meantSince(() => ph.standAt, () => askHost('away')));
     byId('cy-ph-setbtn').addEventListener('click', () => openSettings());
-    byId('cy-ph-savepics').addEventListener('click', () => savePictures(phPictures()));
+    byId('cy-ph-savepics').addEventListener('click', () => savePictures(phPictures(), byId('cy-ph-savepics')));
     byId('cy-ph-newplayers').addEventListener('click', meant(() => askHost('lobby')));
     byId('cy-ph-ready').addEventListener('click', readyUp);
     byId('cy-ph-nameinput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); readyUp(); } });
@@ -4564,13 +5298,7 @@ const CY = (() => {
       if (ph.pad) ph.pad.cancel();
       if (ph.link) ph.link.send({ t: 'done' });
     }));
-    byId('cy-ph-guessform').addEventListener('submit', (e) => {
-      e.preventDefault();
-      const text = byId('cy-ph-guessinput').value.trim();
-      if (!text) { byId('cy-ph-guessinput').focus(); return; }
-      if (ph.link) ph.link.send({ t: 'guess', text });
-      byId('cy-ph-guessinput').blur();
-    });
+    byId('cy-ph-guessform').addEventListener('submit', (e) => { e.preventDefault(); giveGuess(); });
     byId('cy-ph-noidea').addEventListener('click', meant(() => { if (ph.link) ph.link.send({ t: 'guess', text: '' }); }));
     byId('cy-ph-yes').addEventListener('click', meant(() => { if (ph.link) ph.link.send({ t: 'judge', yes: true }); }));
     byId('cy-ph-no').addEventListener('click', meant(() => { if (ph.link) ph.link.send({ t: 'judge', yes: false }); }));
@@ -4637,6 +5365,51 @@ const CY = (() => {
     begin(kept);
   }
 
+  // Practice: two rounds, with three made-up players. The page runs them as
+  // a phone runs a game, by the same rules; but there is no room and no
+  // relay, no other tab is asked, and nothing is kept.
+  function startPractice() {
+    root.classList.add('cy-phone', 'cy-trying');
+    byId('cy-tv').hidden = true;
+    byId('cy-ph').hidden = false;
+    tv.pocket = true;
+    tv.practice = true;
+    tv.settings = Object.assign({}, G.DEFAULTS, P.SETTINGS);
+    tv.words = P.pick(lang);
+    tv.m = G.createMatch({ seed: P.seed(G, newSeed()), settings: tv.settings });
+    tv.host = new N.Host({});
+    ph.me = phoneMe();
+    ph.me.name = ph.me.name || t('tryYou');
+    ph.profileDone = true;
+    wireDialogs();
+    wirePhone();
+    put('cy-ph-again', 'tryAgain2');
+    put('cy-ph-newplayers', 'tryDone');
+    show('');
+    const [near, far] = N.pair();
+    wireLink(far);
+    linked(near);
+  }
+
+  // The made-up players come in one after another, in the order that the
+  // match's seed was chosen for, and with the last of them it starts.
+  function fillPractice() {
+    const n = tv.m.players.length;
+    if (n > P.WHO.length) tvStart();
+    else if (tv.made < n) {
+      const [near, far] = N.pair();
+      wireLink(far);
+      new P.Bot(tv.made++, near, { lang, pace: () => test.pace });
+    }
+  }
+
+  // Back to where it was opened from: the big screen's page, whose tab is
+  // then in front again, or the page as it opens plainly.
+  function endPractice() {
+    if (window.opener) window.close();
+    if (!window.closed) openAs('');
+  }
+
   // Opened plainly on a phone: a game on this phone, or the big screen.
   // Where the site has a relay, a game that is going is joined here too,
   // by its code typed.
@@ -4647,6 +5420,7 @@ const CY = (() => {
     wireDialogs();
     show('start');
     byId('cy-ph-codeform').hidden = !N.relayAddress();
+    byId('cy-ph-joinnote').hidden = !!N.relayAddress();
     codeNote('');
     if (choiceWired) return;
     choiceWired = true;
@@ -4676,6 +5450,7 @@ const CY = (() => {
       runsElsewhere(kept.id, () => offer(false)).then((yes) => offer(!yes));
     }
     byId('cy-ph-help0').addEventListener('click', () => openHelp());
+    byId('cy-ph-try').addEventListener('click', () => { location.hash = '#try'; });
     byId('cy-ph-codeform').addEventListener('submit', (e) => {
       e.preventDefault();
       const field = byId('cy-ph-code');
@@ -4750,24 +5525,51 @@ const CY = (() => {
     post();
   }
 
+  // Something went wrong in the game's own scripts that no one foresaw. The
+  // page may go on as if nothing had happened, or not: it says so, once, and
+  // what is lost by opening it anew (nothing). (What a browser's extensions
+  // do in the page is not the game's.)
+  const ours = (where) => /\/cyklar\/js\/cyklar/.test(String(where || ''));
+  let oopsed = false;
+
+  function oops() {
+    if (oopsed) return;
+    oopsed = true;
+    const kept = (role === 'tv' || role === 'pocket') && !!tv.m && underWay() && tv.written;
+    window.cyklarOops(t(kept ? 'oopsKept' : role === 'phone' ? 'oopsPhone' : 'oops'), true);
+  }
+
+  function watchFaults() {
+    window.addEventListener('error', (e) => { if (ours(e.filename)) oops(); });
+    window.addEventListener('unhandledrejection', (e) => { if (e.reason && ours(e.reason.stack)) oops(); });
+  }
+
+  // What the page is, by what follows the # of its address.
+  function roleAt(h, small) {
+    if (/^#[jr]=/.test(h)) return 'phone';
+    if (/^#a=/.test(h)) return 'pass';
+    return { '#p': 'pocket', '#tv': 'tv', '#try': 'try', '#start': 'choose' }[h] || (small ? 'choose' : 'tv');
+  }
+
   function init() {
+    watchFaults();
     applyWords();
-    const h = location.hash;
-    if (/^#[jr]=/.test(h)) role = 'phone';
-    else if (/^#a=/.test(h)) role = 'pass';
-    else if (h === '#p') role = 'pocket';
-    else if (h === '#tv') role = 'tv';
-    else role = root.classList.contains('cy-phone') ? 'choose' : 'tv';
+    const small = root.classList.contains('cy-phone');   // (as the page's head found, for an address that does not say)
+    role = roleAt(location.hash, small);
     root.classList.toggle('cy-phone', role !== 'tv');
+    document.querySelectorAll('[data-tostart]').forEach((b) => b.addEventListener('click', toStart));
     if (role === 'phone') startPhone();
     else if (role === 'pass') startPass();
     else if (role === 'pocket') startPocket();
     else if (role === 'choose') startChoice();
+    else if (role === 'try') startPractice();
     else startTv();
     // another code scanned into the same tab changes only what follows the
-    // # of the address: the page is opened anew for it, unless it runs a game
+    // # of the address, and so do the ways to practice and back: the page is
+    // opened anew for it, unless it runs a game
     window.addEventListener('hashchange', () => {
-      if (role !== 'tv' && role !== 'pocket' && /^#[jar]=/.test(location.hash)) location.reload();
+      const h = location.hash;
+      if (role !== 'tv' && role !== 'pocket' && (/^#[jar]=/.test(h) || roleAt(h, small) !== role)) location.reload();
     });
   }
 
@@ -4797,7 +5599,7 @@ const CY = (() => {
       gallery: ph.galleryAll ? ph.gallery.length : 0,
       lang,
     };
-    if (role === 'pocket') out.tv = inspectGame();
+    if (role === 'pocket' || role === 'try') out.tv = inspectGame();
     return out;
   }
 
@@ -4814,6 +5616,7 @@ const CY = (() => {
       room: tv.room,
       relay: tv.relay ? tv.relay.state : '',
       held: [...tv.held.keys()],
+      stand: tv.standAt > 0,
       offer: tv.host.current ? tv.host.current.packed : '',
       offers: tv.host.offers.size,
       cam: tv.camState,
@@ -4845,11 +5648,14 @@ const CY = (() => {
     noDetector: false,
     holds: STEP_HOLDS_MS,   // (longer for a test that presses at once,
     press: PRESS_MS,        // or keeps a button pressed while something happens)
+    stand: STAND_MS,
+    pace: 1,             // how long the pauses of practice's made-up players are
     read: (text) => readCode(text),
     paste: (text) => pasteCode(text),
     tv: () => tv,
     ph: () => ph,
     words: () => WORDS,
+    fault: () => setTimeout(() => { throw new Error('a fault made by a test'); }),
     missed: [],          // texts asked for that do not exist
   };
 
