@@ -5,7 +5,10 @@ Each Page is a tab in a browser context of its own, so that what one keeps in
 localStorage no other sees, and several can be at work at once. Whatever is
 waited for is asked for until it is so (when), and a tap waits for its target
 to be there, to stand still, and to be what the finger reaches. What is still
-not so after WAIT seconds is an error that says what was waited for.
+not so after WAIT seconds, and LOOKS looks, is an error that says what was waited
+for; where many files have to come first, the seconds are counted from the last
+one that came. A browser on a computer with too much to do can leave a question
+unanswered for a minute, and then answers it: PATIENCE is for that.
 
 The page's day is the one the test says: Christmas Day 2026 at a quarter past
 twelve, unless it asks for another. Its clock runs FAST times as fast as the
@@ -33,9 +36,12 @@ ORIGIN = f'http://127.0.0.1:{HTTP}'
 URL = f'{ORIGIN}/gronsaker.html'
 SHOTS = os.environ.get('GR_SHOTS')
 WAIT = float(os.environ.get('GR_WAIT', '30'))
+LOOKS = 40
+PATIENCE = 240
 FAST = float(os.environ.get('GR_FAST', '4'))
 SLOW = float(os.environ.get('GR_SLOW', '1'))        # a phone so many times slower; Chrome only
 NOW = '2026-12-25T12:15:00'
+FILES = "performance.getEntriesByType('resource').length"      # how many of a page's files have come
 
 STAND_INS = r"""
 (() => {
@@ -144,10 +150,13 @@ class Browser:
         self.pending[self.n] = f
         return f, self.ws.send(json.dumps(msg))
 
-    async def call(self, method, params=None, sid=None, timeout=90):
+    async def call(self, method, params=None, sid=None, timeout=PATIENCE):
         f, sent = self.send(method, params, sid)
         await sent
-        r = await asyncio.wait_for(f, timeout)
+        try:
+            r = await asyncio.wait_for(f, timeout)
+        except asyncio.TimeoutError:
+            raise TimeoutError(f'the browser never answered {method} {json.dumps(params or {})[:300]}') from None
         if 'error' in r:
             raise RuntimeError(f"{method}: {r['error'].get('message')}")
         return r.get('result', {})
@@ -195,7 +204,7 @@ class Page:
             self.boxes += 1
             asyncio.create_task(self.call('Page.handleJavaScriptDialog', {'accept': True}))
 
-    def call(self, method, params=None, timeout=90):
+    def call(self, method, params=None, timeout=PATIENCE):
         return self.browser.call(method, params, self.sid, timeout)
 
     async def close(self):
@@ -234,7 +243,10 @@ class Page:
         await self.ready()
 
     async def ready(self):
-        await self.when("typeof GR !== 'undefined' && document.readyState === 'complete' && (!document.getElementById('gr-hello').hidden || !document.getElementById('gr-home').hidden)")
+        # Chrome fetches the page's scripts, more than thirty, one after another: where a page has its Content-Security-Policy in
+        # a meta tag, Chrome does not look further down for what it can fetch beforehand. On a computer with too much to do all of
+        # them together can take longer than WAIT.
+        await self.when("typeof GR !== 'undefined' && document.readyState === 'complete' && (!document.getElementById('gr-hello').hidden || !document.getElementById('gr-home').hidden)", 'the page is ready', grows=FILES)
         await self.ev('document.fonts.ready.then(() => 1)')
 
     # ── asking ───────────────────────────────────────────────────────────
@@ -249,19 +261,25 @@ class Page:
         v = await self.ev(f'JSON.stringify({expr})')
         return None if v is None else json.loads(v)
 
-    async def when(self, expr, what=None):
-        """Until an expression in the page is true; what it came to."""
-        t = asyncio.get_event_loop().time() + WAIT
-        last = None
+    async def when(self, expr, what=None, grows=None):
+        """Until an expression in the page is true; what it came to. It is given up when WAIT seconds have gone and it has been
+        looked at LOOKS times as well: a page that the computer gave no time stood still meanwhile, and is asked some more when
+        it wakes up. grows: another expression, a number: each time that it is higher than ever before, both are counted anew.
+        (A page that begins again and again gets no higher, and is given up.)"""
+        clock = asyncio.get_event_loop().time
+        end, looks, most, last = clock() + WAIT, 0, 0, None
         while True:
+            looks += 1
             try:
                 last = await self.ev(expr)
                 if last:
                     return last
+                if grows and (n := await self.ev(grows)) > most:
+                    end, looks, most = clock() + WAIT, 0, n
             except RuntimeError as e:
                 last = e
-            if asyncio.get_event_loop().time() > t:
-                raise TimeoutError(f'never so: {what or expr} (last: {last!r}; it says {await self.say()})')
+            if clock() > end and looks > LOOKS:
+                raise TimeoutError(f'never so: {what or expr} (last: {last!r}; it says {await self.say()}' + (f'; no more than {most} from {grows})' if grows else ')'))
             await asyncio.sleep(0.03)
 
     async def text(self, sel):
@@ -269,7 +287,10 @@ class Page:
 
     async def say(self):
         """What the page says just now: the box that is open, or its tab and question."""
-        return await self.ev("typeof GR === 'undefined' ? 'nothing yet' : (d => d ? 'the box: ' + d.textContent.replace(/\\s+/g, ' ').trim().slice(0, 90) : GR.inspect().tab + ' | ' + (document.getElementById('gr-question') || { textContent: 'no question' }).textContent)(document.querySelector('dialog[open]'))")
+        try:
+            return await self.ev("typeof GR === 'undefined' ? 'nothing yet' : (d => d ? 'the box: ' + d.textContent.replace(/\\s+/g, ' ').trim().slice(0, 90) : GR.inspect().tab + ' | ' + (document.getElementById('gr-question') || { textContent: 'no question' }).textContent)(document.querySelector('dialog[open]'))")
+        except RuntimeError as e:
+            return str(e)[:300]
 
     async def count(self, sel):
         return await self.ev(f'document.querySelectorAll({json.dumps(sel)}).length')

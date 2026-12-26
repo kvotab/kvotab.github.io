@@ -128,11 +128,17 @@ opened no box of the browser's own.
 of time to happen in: a press waits for its target to be there, to stand still and
 to be what the finger reaches, and whatever is to come of it is asked for until it
 is so. What is not so after 30 seconds (`GR_WAIT`) stops the part, with what was
-waited for and what the page said. It is always Christmas Day 2026 at a quarter
-past twelve, unless a part asks for another day. The page's own clock goes four
-times as fast as the one on the wall (`GR_FAST`), and can be made to stand still;
-what it rings for only after five seconds or more, such as the strip at the bottom
-going away, comes when the test asks for it.
+waited for and what the page said; where it is what a press was to bring about, that
+check fails and the part goes on. Where many files have to come first, the seconds are
+counted from the last one that did: Chrome fetches the page's scripts one after another,
+the page puts the files of its copy for a kitchen without a connection aside one after
+another, and on a computer with too much to do all of them together can take longer.
+Such a computer can also leave the page without any time for a minute: when it wakes up
+it is asked some more times before it is given up. It is always Christmas Day 2026 at a
+quarter past twelve, unless a part asks for another day. The page's own clock goes four
+times as fast as the one on the wall (`GR_FAST`), and can be made to stand still; what
+it rings for only after five seconds or more, such as the strip at the bottom going
+away, comes when the test asks for it.
 `GR_SLOW=6` makes the browser six times slower, to see that no check depends on
 how fast the computer is.
 

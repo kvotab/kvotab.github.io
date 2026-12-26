@@ -2102,7 +2102,7 @@ async def windows(c):
     p = await c.page(1180, 760, touch=False)
     await p.load(family('Mamma', 'Elsa'))
     await p.ev("(f => { f.id = 'other'; f.src = location.href; f.style = 'position:fixed;left:0;top:0;width:360px;height:600px;z-index:99'; document.body.append(f); })(document.createElement('iframe')), 1")
-    await p.when("(w => w && w.document.readyState === 'complete' && typeof w.GR_STORE === 'object' && w.document.querySelectorAll('.gr-bed').length === 2)(document.getElementById('other').contentWindow)", 'the other window')
+    await p.when("(w => w && w.document.readyState === 'complete' && typeof w.GR_STORE === 'object' && w.document.querySelectorAll('.gr-bed').length === 2)(document.getElementById('other').contentWindow)", 'the other window', grows=f"document.getElementById('other').contentWindow.{driver.FILES}")
     await p.ev("document.getElementById('other').contentWindow.document.querySelector('.gr-usual [data-veg=gurka]').click(), 1")
     await c.soon(p, 'noted there, seen here', ate('m1', 'm2'), [['gurka']] * 2)
     c.ok('in the beds as well', await p.count('.gr-plant'), 2)
@@ -2948,6 +2948,10 @@ async def many(c):
 
 # ── Nothing leaves the page, and it needs nothing ────────────────────────────
 
+# How much of the copy for a kitchen without a connection is there: the page puts its files aside one after another.
+KEPT = "caches.open('gronsaker-v1').then(k => k.keys()).then(l => l.length)"
+
+
 @part
 async def private(c):
     p = await c.page()
@@ -2965,7 +2969,7 @@ async def private(c):
     # Until the copy for a kitchen without a connection is made.
     if c.browser.kind not in ('WebKit', 'Firefox'):
         await p.when("navigator.serviceWorker.getRegistrations().then(l => l.length === 1)")
-        await p.when("caches.open('gronsaker-v1').then(k => k.match('./gronsaker.html')).then(r => !!r)", 'the copy: the page itself is kept when all it is made of is there')
+        await p.when("caches.open('gronsaker-v1').then(k => k.match('./gronsaker.html')).then(r => !!r)", 'the copy: the page itself is kept when all it is made of is there', grows=KEPT)
     asked.clear()
     await p.type('#gr-find', 'Elsa åt morot och okra')
     await p.when(there('#gr-read-go'))
@@ -3091,7 +3095,7 @@ async def offline(c):
         await p.when("""(async () => {
           const have = new Set((await (await caches.open('gronsaker-v1')).keys()).map(r => r.url));
           return navigator.serviceWorker.controller !== null && [new URL('./gronsaker.html', location.href).href, ...performance.getEntriesByType('resource').map(e => e.name)].filter(u => u.startsWith(location.origin) && !u.endsWith('/gronsaker-sw.js')).every(u => have.has(u));
-        })()""", 'all that the page is made of is kept')
+        })()""", 'all that the page is made of is kept', grows=KEPT)
         c.ok('by a worker for the addresses that begin with /gronsaker', await p.ev('navigator.serviceWorker.getRegistrations().then(r => r.map(x => new URL(x.scope).pathname).join())'), '/gronsaker')
         site.gone = True
         for path in ('/gronsaker.html', '/gronsaker'):
