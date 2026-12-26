@@ -6,11 +6,15 @@
    (or the buttons, or + and -), arrow keys walk from cell to cell. The cells
    carry their name from about 24 px, the half-life from 44 px and the decay
    modes from 64 px. The selected nuclide's decay chain is drawn over the
-   chart when the page hands one in.
+   chart when the page hands one in. The whole chart, once it is on show,
+   stays whole when its room changes, until it is zoomed or moved.
 
    Canvas rather than SVG: 3400 cells redrawn on every frame of a pan is
    cheap on a canvas and heavy as DOM, and nothing in a cell needs to be an
    element of its own -- the hover card and the legend, which do, are HTML.
+   A canvas says nothing to a screen reader: the page says each nuclide that
+   the arrow keys come to (ensdf-ui-place.js), and this is told as a thing
+   that is worked by keys. For a file it is drawn once more, as SVG.
 
    One global: KVOT_ENSDF_CHART.
    ========================================================================== */
@@ -59,20 +63,25 @@
    * @param {Object} [hooks]
    * @param {function({z,a,k})} [hooks.onSelect]
    * @param {function(Object|null, number, number)} [hooks.onHover] - nuclide, client x, y
+   * @param {function()} [hooks.onEnter] - Enter, on the nuclide selected
+   * @param {function(string)} [hooks.onEdge] - an arrow key with no nuclide that way: 'left', 'right', 'up' or 'down'
    */
   function createChart(host, hooks = {}) {
     const canvas = document.createElement('canvas');
     canvas.className = 'nz-canvas';
     canvas.tabIndex = 0;
-    canvas.setAttribute('role', 'img');
-    canvas.setAttribute('aria-label', 'Chart of nuclides: neutron number across, proton number up. Arrow keys move between nuclides, Enter opens one, plus and minus zoom, 0 shows the whole chart.');
+    canvas.setAttribute('role', 'application');
+    canvas.setAttribute('aria-roledescription', 'chart');
+    canvas.setAttribute('aria-label', 'Chart of nuclides');
+    canvas.setAttribute('aria-describedby', 'nzChartKeys');
     host.insertBefore(canvas, host.firstChild);
-    const ctx = canvas.getContext('2d');
+    const screen = canvas.getContext('2d');
+    let ctx = screen;        // what is drawn on: the canvas, or for a file a board that writes it down as SVG
 
     const st = {
       idx: null, mode: 'halflife', domain: null, theme: 'light',
       fills: new Map(), classes: new Map(),
-      view: { s: 6, cx: 90, cy: 60 }, W: 0, H: 0, dpr: 1, fitted: false,
+      view: { s: 6, cx: 90, cy: 60 }, W: 0, H: 0, dpr: 1, whole: true,   // whole: the whole chart is on show, and stays so
       hover: null, sel: null, chain: null, highlight: null, marks: null,
       rowSpan: new Map(), colSpan: new Map(),
       ink: '#161b22', muted: '#5d6773', bg: '#ffffff', line: '#dbe0e6', select: '#b4533f',
@@ -108,11 +117,12 @@
       /* The middle of the data at the middle of what the gutters leave. */
       st.view.cx = st.idx.maxN / 2 - (GUTTER_LEFT / 2) / st.view.s;
       st.view.cy = st.idx.maxZ / 2 - (GUTTER_BOTTOM / 2) / st.view.s;
-      st.fitted = true;
+      st.whole = true;
       redraw();
     }
 
     function zoomAt(factor, x, y) {
+      st.whole = false;
       const n0 = worldN(x), z0 = worldZ(y);
       st.view.s *= factor;
       clampView();
@@ -124,6 +134,7 @@
 
     function centreOn(z, a, minCell) {
       const n = a - z;
+      st.whole = false;
       if (minCell && st.view.s < minCell) st.view.s = minCell;
       st.view.cx = n;
       st.view.cy = z;
@@ -139,6 +150,7 @@
       if (x > st.W - pad) st.view.cx += (x - (st.W - pad)) / s;
       if (y < pad) st.view.cy += (pad - y) / s;
       if (y > st.H - GUTTER_BOTTOM - pad) st.view.cy -= (y - (st.H - GUTTER_BOTTOM - pad)) / s;
+      if (x < GUTTER_LEFT + pad || x > st.W - pad || y < pad || y > st.H - GUTTER_BOTTOM - pad) st.whole = false;
       clampView();
     }
 
@@ -151,6 +163,15 @@
       st.bg = v('--nz-chart-bg', v('--bg-primary', '#ffffff'));
       st.line = v('--nz-magic', v('--border-color', '#dbe0e6'));
       st.select = v('--nz-select', v('--color-kvot-accent', '#b4533f'));
+    }
+
+    /* A cell that hardly stands out from the ground has an edge in a darker shade -- a lighter one in the dark theme -- of
+       its own colour, by 3 to 1. */
+    const edges = new Map();
+    function edgeOf(fill) {
+      const key = `${fill}${st.bg}`;
+      if (!edges.has(key)) edges.set(key, C.edgeOn(fill, st.bg));
+      return edges.get(key);
     }
 
     function recolour() {
@@ -227,8 +248,11 @@
         const dim = (hi && !hi(n, st.classes.get(id))) || (chainKeys && !chainKeys.has(id) && st.chain.dim);
         ctx.globalAlpha = dim ? 0.18 : 1;
         ctx.fillStyle = fill;
-        if (s >= 7) roundRect(x + gap / 2, y + gap / 2, s - gap, s - gap, Math.min(3, s * 0.08));
-        else ctx.fillRect(x + gap / 2, y + gap / 2, s - gap, s - gap);
+        if (s >= 7) {
+          roundRect(x + gap / 2, y + gap / 2, s - gap, s - gap, Math.min(3, s * 0.08));
+          const edge = edgeOf(fill);
+          if (edge) { ctx.strokeStyle = edge; ctx.lineWidth = 1; ctx.strokeRect(x + gap / 2 + 0.5, y + gap / 2 + 0.5, s - gap - 1, s - gap - 1); }
+        } else ctx.fillRect(x + gap / 2, y + gap / 2, s - gap, s - gap);
         if (n.s && n.s.length > 1 && s >= 12) {
           /* A nuclide with isomers carries a notch in its top-right corner. */
           const t = Math.max(3, s * 0.16);
@@ -287,10 +311,23 @@
       };
       if (st.hover !== null) outline(st.hover, st.ink, Math.max(1, Math.min(2, s * 0.08)));
       if (st.sel) {
-        const id = st.sel.z * 1000 + st.sel.a;
-        const w = Math.max(2, Math.min(4, s * 0.12));
-        outline(id, st.bg, w + 2);
-        outline(id, st.select, w);
+        const id = st.sel.z * 1000 + st.sel.a, n = st.idx.byId.get(id);
+        if (n && s < 16) {
+          /* Too small for an outline to be seen: a ring about it, larger than the rings of those marked, with the ground on
+             either side of it. */
+          const r = Math.max(10, s * 1.5);
+          for (const [colour, width] of [[st.bg, 6], [st.select, 3]]) {
+            ctx.strokeStyle = colour;
+            ctx.lineWidth = width;
+            ctx.beginPath();
+            ctx.arc(px(n.n), py(n.z), r, 0, 2 * Math.PI);
+            ctx.stroke();
+          }
+        } else if (n) {
+          const w = Math.max(2, Math.min(4, s * 0.1));
+          outline(id, st.bg, w + 2);
+          outline(id, st.select, w);
+        }
       }
       drawAxes();
     }
@@ -308,15 +345,24 @@
       ctx.fillStyle = C.inkOn(fill);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      const big = Math.min(22, s * 0.3);
+      const big = Math.min(22, Math.max(10, s * 0.3));
       const small = Math.min(15, s * 0.19);
       const lines = s >= 64 ? 3 : s >= 44 ? 2 : 1;
       const cy = y + s / 2 - (lines - 1) * small * 0.72;
-      /* Mass number set small and high before the symbol. */
+      /* Mass number set small and high before the symbol, never under 8 px: over the symbol where the cell is too narrow
+         for both. */
+      const mass = Math.max(8, big * 0.62);
       ctx.font = `600 ${big}px ${FONT}`;
       const symW = ctx.measureText(nm.sym).width;
-      ctx.font = `${big * 0.62}px ${FONT}`;
+      ctx.font = `${mass}px ${FONT}`;
       const massW = nm.mass ? ctx.measureText(nm.mass).width : 0;
+      if (nm.mass && symW + massW > s - 5) {
+        ctx.fillText(nm.mass, x + s / 2, cy - big * 0.5);
+        ctx.font = `600 ${big}px ${FONT}`;
+        ctx.fillText(nm.sym, x + s / 2, cy + mass * 0.5);
+        ctx.textAlign = 'left';
+        return;
+      }
       const x0 = x + s / 2 - (symW + massW) / 2;
       ctx.textAlign = 'left';
       if (nm.mass) ctx.fillText(nm.mass, x0, cy - big * 0.28);
@@ -380,7 +426,8 @@
         const dx = x1 - x0, dy = y1 - y0, L = Math.hypot(dx, dy);
         if (L < 1) continue;
         const ux = dx / L, uy = dy / L;
-        const trim = Math.min(L / 3, s * 0.32);
+        /* From near one cell's edge to near the other's: the names in them stay clear. */
+        const trim = Math.min(L / 3, s * 0.42);
         const ax = x0 + ux * trim, ay = y0 + uy * trim, bx = x1 - ux * trim, by = y1 - uy * trim;
         for (const [colour, width] of [[st.bg, w + 2.5], [st.ink, w]]) {
           ctx.strokeStyle = colour;
@@ -445,13 +492,12 @@
       const W = Math.max(1, Math.floor(r.width)), H = Math.max(1, Math.floor(r.height));
       const dpr = Math.min(3, window.devicePixelRatio || 1);
       if (W === st.W && H === st.H && dpr === st.dpr) return;
-      const first = !st.W;
       st.W = W; st.H = H; st.dpr = dpr;
       canvas.width = Math.round(W * dpr);
       canvas.height = Math.round(H * dpr);
       canvas.style.width = W + 'px';
       canvas.style.height = H + 'px';
-      if ((first || !st.fitted) && st.idx) fit();
+      if (st.whole && st.idx) fit();
       else redraw();
     }
     const ro = new ResizeObserver(() => resize());
@@ -493,6 +539,7 @@
         const dx = x - drag.x, dy = y - drag.y;
         if (!drag.moved && Math.hypot(dx, dy) > (drag.type === 'touch' ? 8 : 4)) drag.moved = true;
         if (drag.moved) {
+          st.whole = false;
           st.view.cx = drag.cx - dx / st.view.s;
           st.view.cy = drag.cy + dy / st.view.s;
           clampView();
@@ -525,15 +572,17 @@
       zoomAt(Math.exp(-dy * (ev.ctrlKey ? 0.01 : 0.0022)), x, y);
     }, { passive: false });
     canvas.addEventListener('dblclick', (ev) => { const [x, y] = local(ev); zoomAt(2, x, y); });
-    canvas.addEventListener('keydown', (ev) => {
-      if (!st.idx) return;
+    canvas.addEventListener('keydown', onKey);
+    /* A key of the chart's: also those that come to the page while nothing on it has the focus (ensdf-ui.js). */
+    function onKey(ev) {
+      if (!st.idx || ev.ctrlKey || ev.metaKey || ev.altKey) return;
       const k = ev.key;
       if (k === '+' || k === '=') { zoomAt(1.4, st.W / 2, st.H / 2); ev.preventDefault(); return; }
       if (k === '-' || k === '_') { zoomAt(1 / 1.4, st.W / 2, st.H / 2); ev.preventDefault(); return; }
       if (k === '0') { fit(); ev.preventDefault(); return; }
       const dir = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [1, 0], ArrowDown: [-1, 0] }[k];
       if (!dir) {
-        if (k === 'Enter' && st.sel && hooks.onSelect) hooks.onSelect({ z: st.sel.z, a: st.sel.a, k: 0, via: 'key' });
+        if (k === 'Enter' && st.sel && hooks.onEnter) { ev.preventDefault(); hooks.onEnter(); }
         return;
       }
       ev.preventDefault();
@@ -548,7 +597,8 @@
           return;
         }
       }
-    });
+      if (hooks.onEdge) hooks.onEdge(k.slice(5).toLowerCase());
+    }
 
     function setHover(n, ev) {
       const id = n ? n.z * 1000 + n.a : null;
@@ -567,7 +617,8 @@
         st.idx = idx;
         spans();
         recolour();
-        if (st.W) { if (!st.fitted) fit(); else redraw(); }
+        st.sel = null;
+        if (st.W) { if (st.whole) fit(); else redraw(); }
       },
       setMode(mode) { st.mode = mode; recolour(); redraw(); },
       get domain() { return st.domain; },
@@ -591,6 +642,11 @@
       fit,
       zoom(f) { zoomAt(f, st.W / 2, st.H / 2); },
       centreOn,
+      onKey,
+      focus() { canvas.focus({ preventScroll: true }); },
+      /** How large a cell is, px, and whether the whole chart is on show. */
+      get cell() { return st.view.s; },
+      get whole() { return st.whole; },
       /** Zoom so the given cells fill the view. */
       frame(ids, pad = 2) {
         if (!st.idx || !ids.length) return;
@@ -601,6 +657,7 @@
           n0 = Math.min(n0, n.n); n1 = Math.max(n1, n.n); z0 = Math.min(z0, n.z); z1 = Math.max(z1, n.z);
         }
         if (!Number.isFinite(n0)) return;
+        st.whole = false;
         const cols = n1 - n0 + 1 + 2 * pad, rows = z1 - z0 + 1 + 2 * pad;
         st.view.s = Math.min((st.W - GUTTER_LEFT) / cols, (st.H - GUTTER_BOTTOM) / rows, 90);
         st.view.cx = (n0 + n1) / 2 - (GUTTER_LEFT / 2) / st.view.s;
@@ -609,8 +666,17 @@
         redraw();
       },
       resize,
-      /** The chart as it is on screen, for saving. */
-      toBlob(cb) { canvas.toBlob(cb, 'image/png'); },
+      /** The part of the chart that is on show, drawn once more as SVG in the colours the page has now: null for nothing. */
+      picture() {
+        if (!st.idx || !st.W) return null;
+        const was = {};
+        for (const k of ['theme', 'ink', 'muted', 'bg', 'line', 'select', 'fills', 'classes', 'domain', 'hover']) was[k] = st[k];
+        const board = DOM.svgBoard(st.W, st.H);
+        Object.assign(st, { fills: new Map(), classes: new Map(), hover: null });
+        ctx = board;
+        try { readTheme(); recolour(); draw(); } finally { ctx = screen; Object.assign(st, was); }
+        return board.svg;
+      },
     };
   }
 

@@ -164,7 +164,7 @@ for (const opt of [{}, { life: '1y', minBranch: '1e-6' }]) {
         if (p.name === 'SF') continue;
         if (!recs.has(p.name)) { missingEnds++; continue; }
         const k = `${at.get(r.name)}>${at.get(p.name)}`;
-        got.set(k, (got.get(k) || 0) + p.br);
+        got.set(k, (got.get(k) || 0) + p.counts);
       }
     }
     for (const [k, f] of want) if (Math.abs((got.get(k) || 0) - f) > 1e-12) { shares++; if (examples.length < 5) examples.push(`${name} ${k} ${got.get(k)} ${f}`); }

@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /*
   ensdf.html: nuclides by half-life and decay, and by what differs from
-  another source.
+  another source; and a nuclide's levels by what is typed over them.
 
       node ensdf/tests/test-select.js
 
   Five parts, none of which needs a browser:
 
     1. ensdf-select.js on what a reader types: a half-life with its unit, a
-       list of elements.
+       list of elements, and what picks out some of a nuclide's levels.
     2. The same on a made-up database of a few nuclides, and another beside
        it: which states are found, how the states of the two are paired --
        a ground state that is an isomer in the other, an isomer whose level
@@ -60,11 +60,32 @@ check('... and what was read is said with the unit as the page writes it', ['5,3
 check('... nothing typed is no bound', ['', '  ', null, undefined].map(time), ['none', 'none', 'none', 'none']);
 check('... what is no time is not read', ['abc', '3 q', '-4 d', '1.2.3 d', '0 d', 'd', '1 d 2 h'].map(time), Array(7).fill('unread'));
 const els = (t) => { const r = S.elements(t); return [r.set && [...r.set], r.bad]; };
+check('elements: a nuclide is none, and no range from its element to the one its mass number is the atomic number of', [els('Co-60'), els('60-Co Cs'), els('Co-Ni'), els('27-28')], [[null, ['Co-60']], [[55], ['60-Co']], [[27, 28], []], [[27, 28], []]]);
+check('shareOf: a share that is only said to be more than nothing is not known', [S.shareOf({ br: [['B-N', 0, [], 0, '>']] }, 'bn'), S.shareOf({ br: [['B-N', 0.4, [], 0, '>']] }, 'bn'), S.shareOf({ br: [['B-', 100, []]] }, 'bn')], [NaN, 0.4, -1]);
 check('elements: symbols, names, atomic numbers, and one to another', ['Cs Ba', 'cs, ba', 'uranium', '92', '57-59', 'U-Pu', `U ${String.fromCharCode(0x2013)} Pu`].map((t) => els(t)[0]), [[55, 56], [55, 56], [92], [92], [57, 58, 59], [92, 93, 94], [92, 93, 94]]);
 check('... from the higher to the lower is the same', els('59-57')[0], [57, 58, 59]);
 check('... N is nitrogen, in either case, and not the neutron, which goes by its name or as 0', ['N', 'n', 'N-F', 'neutron', '0'].map((t) => els(t)[0]), [[7], [7], [7, 8, 9], [0], [0]]);
 check('... nothing typed is any element', els(' '), [null, []]);
 check('... what is none is said, and the rest still counts', [els('Zz'), els('Cs Zz Ba'), els('Cs-137')], [[null, ['Zz']], [[55, 56], ['Zz']], [null, ['Cs-137']]]);
+
+/* A nuclide's levels, [energy, its uncertainty, spin and parity, half-life], and its gamma rays, [the level each leaves, energy]. */
+const some = {
+  lv: [['0.0', '', '0+', 'STABLE'], ['1332.514', '4', '2+', '0.735 PS'], ['2158.632', '18', '(2,3)+', '0.59 PS'], ['2505.753', '4', '4(+)', '3.3 NS'], ['100+X', '', 'J+2', ''], ['2626.06', '5', '(9/2-,7/2)', '2.1 H'], ['3000', '', '(9/2,7/2)-', '']],
+  gm: [[1, '1332.508'], [2, '826.1'], [2, '2158.6'], [3, '1173.24'], [5, '120.3'], [9, '500']],
+};
+const lev = (t) => { const r = S.levels(some, t); return r && [[...r.levels].join(' '), [...r.gammas].join(' ')]; };
+check('levels: nothing typed is all of them', [lev(''), lev('  '), lev(null)], Array(3).fill(['0 1 2 3 4 5 6', '']));
+check('... an energy is that of a level or of a γ ray, to a keV, and the level the ray leaves is picked out with it', [lev('1332'), lev('826'), lev('1173 keV')], [['1', '0'], ['2', '1'], ['3', '3']]);
+check('... or to the last figure typed', [lev('1332.5'), lev('1332,5'), lev('1332.7'), lev('2505.75')], [['1', '0'], ['1', '0'], ['', ''], ['3', '']]);
+check('... between two, in either order', [lev('800-1400'), lev(`1400 ${String.fromCharCode(0x2013)} 800`)], Array(2).fill(['1 2 3', '0 1 3']));
+check('... in MeV', [lev('1.33 MeV'), lev('2.50-2.63 MeV')], [['1', '0'], ['3 5', '']]);
+check('... a γ ray whose level is not listed is picked out by itself', lev('500'), ['', '5']);
+check('... a spin with its parity, among several too, and with the parity after them all', [lev('2+'), lev('3+'), lev('4+'), lev('9/2-'), lev('7/2-')].map((v) => v[0]), ['1 2', '2', '3', '5 6', '6']);
+check('... the sign as a minus or a hyphen, and the spin in parentheses', [lev(`9/2${String.fromCharCode(0x2212)}`), lev('(9/2)-'), lev('9/2')].map((v) => v[0]), ['5 6', '5 6', '5 6']);
+check('... a whole number without a parity is an energy', lev('2'), ['', '']);
+check('... a half-life and longer, the stable one with them, and shorter', [lev('1 ns'), lev('< 1 ns'), lev(`${String.fromCharCode(0x2265)} 3.3 ns`), lev('<= 3.3 ns'), lev('> 1 h')].map((v) => v[0]), ['0 3 5', '1 2', '0 3 5', '1 2 3', '0 5']);
+check('... what is none of these is not read', ['abc', '2++', '1332 x y', '-5', '5 parsec'].map(lev), Array(5).fill(null));
+check('... and a nuclide with no levels has none of them', [S.levels({}, ''), S.levels({ lv: [] }, '2+')].map((r) => r.levels.size + r.gammas.size), [0, 0]);
 
 /* ---------------------------------------------------------------- 2 */
 /* a state: level, half-life as text and in seconds, branches, energy given off */
@@ -175,6 +196,7 @@ const byLife = S.compare(idx, icrp, { what: 'life', least: 5, asIcrp: true });
 check('... each of the 1,252 has its state in the release', [byLife.compared, byLife.alone.length], [1252, 0]);
 const diff = (z, a, k = 0, r = byLife) => { const x = r.rows.find((y) => y.z === z && y.a === a && y.k === k); return x ? Math.round(x.d * 10) / 10 : null; };
 check('... 60Fe, 79Se, 59Ni and 146Sm have other half-lives now, 137Cs and 14C have not', [diff(26, 60), diff(34, 79), diff(28, 59), diff(62, 146), diff(55, 137), diff(6, 14)], [74.7, 10.8, -24.8, -34, null, null]);
+check('... with any difference asked for, those that have none are not among them', [byLife.compared, S.compare(idx, icrp, { least: 0 }).rows.length], [1252, 501]);
 check('... nineteen in twenty agree to five per cent', byLife.rows.length / byLife.compared, (v) => v < 0.05);
 check('... the ground states of 134Pr and 178Ta are its isomers', [[59, 134], [73, 178]].map(([z, a]) => byLife.turned.some((r) => r.z === z && r.a === a && r.k === 0)), [true, true]);
 check('... and none of those named the other way round differs for that', byLife.rows.filter((r) => r.turned).length, 0);

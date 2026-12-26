@@ -4,8 +4,12 @@
    The page is the ensdf-ui files, loaded in this order (ensdf.html):
 
      ensdf-ui-core        the state and what is kept of it for the next visit,
-                          names and values as markup, the hover card, files
-                          saved
+                          names and values as markup, the hover card, and what
+                          every part does alike: a field that cannot be read,
+                          the keyboard's place when a part is drawn anew, an
+                          Undo, what is said to a screen reader
+     ensdf-ui-save        what is saved and copied: pictures, tables and
+                          workbooks, the Save menus, and the page on paper
      ensdf-ui-panel       the panel: its tabs, the nuclide selected, its
                           levels and its data sets
      ensdf-ui-radiation   the Radiation tab: the lines of the state selected,
@@ -14,31 +18,50 @@
                           it as it opens, zoomed and dragged
      ensdf-ui-chain       the decay-chain view: the drawing and its notes, the
                           settings it is built by, its table and its files
+     ensdf-ui-pairs       the table under a decay scheme: which of its gamma
+                          rays come in one decay, and how often
      ensdf-ui-scheme      the decay-scheme view: how the state selected decays,
                           level by level
-     ensdf-ui-inventory   the Inventory tab: the chain's inventory over time
+     ensdf-ui-inventory   the Inventory tab: what a chain, or a mixture of
+                          nuclides, comes to over time
      ensdf-ui-find        finding a nuclide: the search field and what it
                           offers while a name is typed, and the Find
                           nuclides view, first of all by the energy of a
                           line
-     ensdf-ui-lists       that view's lists by half-life and decay, and by
-                          what differs from another source
-     ensdf-ui             the page started: the databases, the selection and
-                          the way back, the chart, its legend and what is
-                          picked out on it, the views, the panel's width,
-                          the full window
+     ensdf-ui-peaks       that view's answer to a whole spectrum
+     ensdf-ui-lists       its lists by half-life and decay, and by what
+                          differs from another source
+     ensdf-ui-own         its list of the reader's own nuclides, side by side,
+                          and the library of their lines
+     ensdf-ui-help        the Help: its subjects, its search, and the (i)
+                          panels' texts that belong to no one view
+     ensdf-ui-start       what the panel has before a nuclide is chosen
+     ensdf-ui-chart       the chart of nuclides: its tools, its legend, what is
+                          picked out on it, its hover card and its files
+     ensdf-ui-place       the nuclide selected, the way back to the places
+                          before, and the page's addresses and links
+     ensdf-ui-db          the databases: loaded, opened, kept and forgotten
+     ensdf-ui             the page put together and started: the views, the
+                          panel's width, the full window, the keys
 
    The reading is ensdf-parse.js, the shared logic ensdf-core.js, the chart
    ensdf-chart.js, the chain drawing ensdf-chain.js, a decay's levels
-   ensdf-scheme.js and their drawing ensdf-scheme-svg.js, a nuclide's lines
-   as a chart ensdf-spectrum.js, and the inventory chart
+   ensdf-scheme.js, the gamma rays of one that come together
+   ensdf-coincidence.js and their drawing ensdf-scheme-svg.js, a nuclide's
+   lines as a chart ensdf-spectrum.js, and the inventory chart
    ensdf-inventory.js, with what those draw by alike in ensdf-dom.js; the
    databases come from ensdf-sources.js and their menu from ensdf-menu.js;
    what a name being typed may come to is ensdf-suggest.js, the lines of a
-   database and the nuclides that have them ensdf-lines.js, the nuclides by
-   half-life, decay and difference ensdf-select.js, and how an evaluation is
-   cited ensdf-cite.js. These files keep the state, load and switch
-   databases, and fill the panel and the views.
+   database and the nuclides that have them ensdf-lines.js, the nuclides
+   behind a whole spectrum ensdf-peaks.js, a list of nuclides side by side
+   and the library of their lines ensdf-library.js, the nuclides by
+   half-life, decay and difference ensdf-select.js, what follows from a
+   database's values ensdf-derive.js, and how an evaluation is cited
+   ensdf-cite.js. Amounts and dates as typed are ensdf-units.js, what
+   becomes of several nuclides together ensdf-amounts.js, and the settings,
+   what is kept of them and the page's addresses ensdf-settings.js. These
+   files keep the state, load and switch databases, and fill the panel and
+   the views.
 
    One global, EnsdfUI, which these files share and nothing else reads. Each
    file is one function, given EnsdfUI as `ui`:
@@ -61,145 +84,128 @@ const EnsdfUI = {};
   'use strict';
 
   const C = KVOT_ENSDF_CORE;
+  const SETTINGS = KVOT_ENSDF_SETTINGS;
   const $ = (id) => document.getElementById(id);
   const esc = (s) => kvotEscapeHtml(s);
-  const STORAGE_KEY = 'kvot-ensdf-v1';
+  const STORAGE_KEY = 'kvot-ensdf-v1', AMOUNTS_KEY = 'kvot-ensdf-amounts-v1';
   /* The panel's tabs, as the page has them, and the main area's views. */
-  const TABS = ['nuclide', 'levels', 'radiation', 'datasets', 'inventory', 'about'];
-  const VIEWS = ['chart', 'chain', 'scheme', 'lines'];
+  const { TABS, VIEWS } = SETTINGS;
 
   /* ---------------------------------------------------------------------
      State
      --------------------------------------------------------------------- */
+  /* The settings, each with what it is from the start and the values it may have, are in ensdf-settings.js; here is what
+     the page keeps besides them, for as long as it is open. */
   const state = {
+    ...SETTINGS.fresh(),
     releases: [],          // built-in, newest first
     stored: [],            // remembered opened databases: {key, label, names, size, opened}
-    transient: null,       // one opened in this visit that the browser would not keep: {key, label, src} (ensdf-menu.js)
-    archive: null,        // the NNDC archive: {page, base, releases: [{id, label, files, parts?, missing?}]}
+    transient: [],         // those opened in this visit that the browser would not keep: {key, label, src, rec} (ensdf-menu.js)
+    archive: null,         // the NNDC archive: {page, base, releases: [{id, label, files, parts?, missing?}]}
     source: null,          // {key, label, kind, summary, detail(a)}
     idx: null,
     details: new Map(),    // a -> detail, for the current source
-    sel: null,             // {z, a, k}
     root: null,            // start of the chain on show
     chain: null,
-    view: 'chart',
-    tab: 'nuclide',
-    colour: 'halflife',
-    chainOpt: { minBranch: 0, life: 'iso', overlay: true, dir: 'down', style: 'grid' },   // dir: 'down' to the daughters, 'up' to the parents; style: how the chain is drawn, 'grid' (Z across, A down) or 'series' (circles as rdc.html draws them)
-    inv: { from: 0, end: 0, unit: 'y', qty: 'Bq', sum: false, xLog: true, yLog: true, for: '', cursor: null, at: null },   // sum: an energy integrated over time; cursor: the drawn time the table shows; at: a time typed in its place, in the span's unit
-    inventories: {},       // chain start key ('up:' first for the parents) -> {member key: [value, unit]}
-    /* What the Find nuclides view looks for: 'lines' of gamma rays or alpha particles, half-'lives', or
-       'diffs', what differs from another source. Each has its own settings, and in all of them `by` is the
-       column its list is ordered by, and `rev` whether that order is turned round. */
-    finder: 'lines',
-    /* kind: g gamma rays or a alpha particles; text: the energies as typed; tol: how far off a line may be,
-       keV; minI: the least intensity, % of decays; life: the least half-life (an id of ensdf-ui-find.js's LIVES). */
-    lines: { kind: 'g', text: '', tol: 1, minI: 0, life: 'any', by: 'intensity', rev: false },
-    /* from, to: the bounds of the half-life, and elements, as typed; decay: one of ensdf-select.js's DECAYS;
-       share: the least share of the decays that go that way, %; states: 'all', 'ground' or 'isomers'. */
-    lives: { from: '1 y', to: '', decay: 'any', share: 0, elements: '', states: 'all', by: 'life', rev: false },
-    /* with: what to compare with, 'icrp' or the key of another database; what: 'life', 'energy' or 'only', the
-       nuclides one of the two alone has; least: the least difference, %; life: the least half-life, as above. */
-    diffs: { with: 'icrp', what: 'life', least: 5, life: 'any', by: 'diff', rev: false },
-    scheme: { min: null },   // the decay scheme's gamma rays: the least intensity drawn, %, or null for the strongest that have room
+    asked: null,           // the nuclide asked for that this database does not have: {text}, or {sel, text} for one it had before
+    amounts: new Map(),    // what was typed into inventories: chain key -> {t, e: {member key: [value, unit, energy of an isomer's level]}, d: the day they are of}
     pick: null,            // nuclides picked out on the chart, the rest drawn faint: {ids: Set of z * 1000 + a, text}
-    legend: { open: null, held: [] },   // open: the legend unfolded, or null for by the room there is; held: the classes kept picked out
     levelsAll: false,
-    /* The Radiation tab: g gamma rays or a alpha particles on its chart, the half-life under which daughters
-       are taken along (an id of ensdf-core.js's LIFE_OPTIONS, 'all' for every shorter-lived one, '' for none),
-       and whether its intensity axis is logarithmic. */
-    rad: { kind: 'g', with: '', log: true },
-    radSort: 'energy',
+    levels: { find: '' },  // what the Levels tab's list is narrowed by
     radAll: false,
-    panelWidth: null,
-    dbKey: '',
-    loading: false,
+    linked: false,         // whether the address that opened the page named a release: its settings are then for this visit
+    borrowed: new Map(),   // settings that an address brought: their place in the state -> their value as text
+    busy: null,            // what is being loaded or read: {text, stop?}, or null
   };
+  state.legend.held = [];                              // the classes held picked out
+  Object.assign(state.inv, { cursor: null, at: null, atText: '', on: '' });   // cursor: the drawn time the table shows; at: a time typed in its place, in the span's unit, and as it was typed; on: a day in place of that
+
+  /* ---------------------------------------------------------------------
+     What is kept for the next visit
+     --------------------------------------------------------------------- */
+  const kept = (key) => { try { return localStorage.getItem(key); } catch (e) { return null; } };
+  const keptSettings = () => { try { return JSON.parse(kept(STORAGE_KEY) || 'null'); } catch (e) { return null; } };
+  /* Each setting as this tab last knew it kept: two tabs of the page are two readers, and neither puts back what the
+     other has changed (ensdf-settings.js). */
+  let known = SETTINGS.known(state);
 
   function saveState() {
+    const before = { ...known };
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({
-        colour: state.colour, chainOpt: state.chainOpt, tab: state.tab, view: state.view, panelWidth: state.panelWidth,
-        dbKey: state.dbKey, sel: state.sel, radSort: state.radSort, rad: state.rad, finder: state.finder, lines: state.lines, lives: state.lives, diffs: state.diffs, scheme: { min: state.scheme.min }, legendOpen: state.legend.open,
-        inv: { from: state.inv.from, end: state.inv.end, unit: state.inv.unit, qty: state.inv.qty, sum: state.inv.sum, xLog: state.inv.xLog, yLog: state.inv.yLog, for: state.inv.for },
-        inventories: Object.fromEntries(Object.entries(state.inventories).slice(-20)),
-      }));
-    } catch (e) { /* storage unavailable */ }
+      const out = SETTINGS.changed(state, known, keptSettings);
+      if (!out) return;
+      /* What the reader changes is theirs from then on, whoever brought it, and so is what goes together with it. */
+      for (const path of [...state.borrowed.keys()]) if (SETTINGS.together(path).some((p) => known[p] !== before[p])) state.borrowed.delete(path);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(out));
+    } catch (e) { known = before; /* storage unavailable or full: for this visit only */ }
   }
 
   function loadState() {
+    const settings = keptSettings();
+    SETTINGS.take(state, settings);
+    known = SETTINGS.known(state);
+    let amounts = kept(AMOUNTS_KEY);
+    /* The amounts of an earlier form of the page, once. */
+    if (amounts === null && settings && settings.inventories) {
+      for (const [key, one] of SETTINGS.amountsBefore(settings)) amounts = SETTINGS.amountsOut(amounts, key, one);
+      try { if (amounts !== null) localStorage.setItem(AMOUNTS_KEY, amounts); } catch (e) { /* storage unavailable */ }
+    }
+    state.amounts = SETTINGS.amountsIn(amounts);
+    return settings;
+  }
+
+  /* What is kept of a setting, whatever an address has put in its place for this visit. */
+  function keptOf(path) {
+    const own = SETTINGS.fresh();
+    SETTINGS.take(own, keptSettings());
+    return SETTINGS.get(own, path);
+  }
+
+  /* A setting of the reader's own changed where it is kept, while an address has another in its place for this visit. */
+  function keepBehind(path, value) {
+    const own = SETTINGS.fresh();
+    SETTINGS.take(own, keptSettings());
+    const before = SETTINGS.known(own);
+    SETTINGS.put(own, path, value);
     try {
-      const s = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-      if (!s) return null;
-      if (C.COLOUR_MODES[s.colour]) state.colour = s.colour;
-      if (s.chainOpt && typeof s.chainOpt === 'object') {
-        if (Number.isFinite(s.chainOpt.minBranch)) state.chainOpt.minBranch = s.chainOpt.minBranch;
-        if (typeof s.chainOpt.life === 'string') state.chainOpt.life = s.chainOpt.life;
-        if (typeof s.chainOpt.overlay === 'boolean') state.chainOpt.overlay = s.chainOpt.overlay;
-        if (s.chainOpt.dir === 'up' || s.chainOpt.dir === 'down') state.chainOpt.dir = s.chainOpt.dir;
-        if (s.chainOpt.style === 'grid' || s.chainOpt.style === 'series') state.chainOpt.style = s.chainOpt.style;
-      }
-      if (TABS.includes(s.tab)) state.tab = s.tab;
-      if (s.inv && typeof s.inv === 'object') {
-        if (s.inv.end > 0) state.inv.end = s.inv.end;
-        if (s.inv.from > 0) state.inv.from = s.inv.from;
-        if (['s', 'min', 'h', 'd', 'y'].includes(s.inv.unit)) state.inv.unit = s.inv.unit;
-        if (typeof s.inv.qty === 'string') state.inv.qty = s.inv.qty;
-        if (typeof s.inv.sum === 'boolean') state.inv.sum = s.inv.sum;
-        if (typeof s.inv.xLog === 'boolean') state.inv.xLog = s.inv.xLog;
-        if (typeof s.inv.yLog === 'boolean') state.inv.yLog = s.inv.yLog;
-        if (typeof s.inv.for === 'string') state.inv.for = s.inv.for;
-      }
-      if (s.inventories && typeof s.inventories === 'object') {
-        for (const [k, v] of Object.entries(s.inventories)) {
-          if (!/^(up:)?\d+,\d+,\d+$/.test(k) || !v || typeof v !== 'object') continue;
-          const clean = {};
-          for (const [mk, e] of Object.entries(v)) if (/^\d+,\d+,\d+$/.test(mk) && Array.isArray(e) && Number.isFinite(+e[0]) && ['Bq', 'mol', 'g'].includes(e[1])) clean[mk] = [+e[0], e[1]];
-          state.inventories[k] = clean;
-        }
-      }
-      if (VIEWS.includes(s.view)) state.view = s.view;
-      if (s.lines && typeof s.lines === 'object') {
-        const L = state.lines;
-        if (s.lines.kind === 'a' || s.lines.kind === 'g') L.kind = s.lines.kind;
-        if (typeof s.lines.text === 'string') L.text = s.lines.text.slice(0, 200);
-        if (s.lines.tol >= 0 && Number.isFinite(s.lines.tol)) L.tol = s.lines.tol;
-        if (s.lines.minI >= 0 && Number.isFinite(s.lines.minI)) L.minI = s.lines.minI;
-        if (typeof s.lines.life === 'string') L.life = s.lines.life;
-        if (['intensity', 'energy', 'name', 'life'].includes(s.lines.by)) L.by = s.lines.by;
-        L.rev = s.lines.rev === true;
-      }
-      if (['lines', 'lives', 'diffs'].includes(s.finder)) state.finder = s.finder;
-      if (s.lives && typeof s.lives === 'object') {
-        const L = state.lives;
-        for (const f of ['from', 'to', 'elements']) if (typeof s.lives[f] === 'string') L[f] = s.lives[f].slice(0, 100);
-        if (typeof s.lives.decay === 'string') L.decay = s.lives.decay;
-        if (s.lives.share >= 0 && Number.isFinite(s.lives.share)) L.share = s.lives.share;
-        if (['all', 'ground', 'isomers'].includes(s.lives.states)) L.states = s.lives.states;
-        if (['life', 'name', 'share', 'energy', 'activity'].includes(s.lives.by)) L.by = s.lives.by;
-        L.rev = s.lives.rev === true;
-      }
-      if (s.diffs && typeof s.diffs === 'object') {
-        const D = state.diffs;
-        if (typeof s.diffs.with === 'string') D.with = s.diffs.with;
-        if (['life', 'energy', 'only'].includes(s.diffs.what)) D.what = s.diffs.what;
-        if (s.diffs.least >= 0 && Number.isFinite(s.diffs.least)) D.least = s.diffs.least;
-        if (typeof s.diffs.life === 'string') D.life = s.diffs.life;
-        if (['diff', 'name', 'life'].includes(s.diffs.by)) D.by = s.diffs.by;
-        D.rev = s.diffs.rev === true;
-      }
-      if (s.scheme && s.scheme.min >= 0 && Number.isFinite(s.scheme.min)) state.scheme.min = s.scheme.min;
-      if (typeof s.legendOpen === 'boolean') state.legend.open = s.legendOpen;
-      if (Number.isFinite(s.panelWidth)) state.panelWidth = s.panelWidth;
-      if (typeof s.dbKey === 'string') state.dbKey = s.dbKey;
-      if (s.radSort === 'intensity') state.radSort = 'intensity';
-      if (s.rad && typeof s.rad === 'object') {
-        if (s.rad.kind === 'a') state.rad.kind = 'a';
-        if (s.rad.with === 'all' || C.LIFE_OPTIONS.some((o) => o.id === s.rad.with && o.life > 0)) state.rad.with = s.rad.with;
-        if (typeof s.rad.log === 'boolean') state.rad.log = s.rad.log;
-      }
-      return s;
-    } catch (e) { return null; }
+      const out = SETTINGS.changed(own, before, keptSettings);
+      if (out) localStorage.setItem(STORAGE_KEY, JSON.stringify(out));
+    } catch (e) { /* storage unavailable or full */ }
+  }
+
+  /* Settings that an address brought: for this visit, and not kept until the reader changes them. */
+  function borrow(list) {
+    for (const [path, value] of list) {
+      SETTINGS.put(state, path, value);
+      const text = JSON.stringify(value === undefined ? null : value);
+      if (known[path] !== text) state.borrowed.set(path, text);
+      known[path] = text;
+    }
+  }
+
+  /* A setting that an address brought, made the reader's own as it stands. */
+  function keep(path) {
+    state.borrowed.delete(path);
+    delete known[path];
+    saveState();
+  }
+
+  /* The amounts of one chain, kept: beside those that another tab has kept meanwhile. */
+  function keepAmounts(key) {
+    const one = state.amounts.get(key);
+    if (one) one.t = Date.now();
+    try { localStorage.setItem(AMOUNTS_KEY, SETTINGS.amountsOut(kept(AMOUNTS_KEY), key, one || null)); } catch (e) { /* storage unavailable: for this visit only */ }
+  }
+  /* What another tab typed is here as well, but for the chain that is being typed into: `busy` says which. */
+  function followAmounts(busy, changed) {
+    window.addEventListener('storage', (ev) => {
+      if (ev.key !== AMOUNTS_KEY) return;
+      const now = SETTINGS.amountsIn(ev.newValue), mine = busy();
+      const own = state.amounts.get(mine);
+      state.amounts = now;
+      if (mine && own) now.set(mine, own);
+      changed();
+    });
   }
 
   /* ---------------------------------------------------------------------
@@ -207,14 +213,17 @@ const EnsdfUI = {};
      --------------------------------------------------------------------- */
   function nameHtml(z, a, k, nuc) {
     const n = C.name(z, a, k, nuc);
-    return n.mass ? `<sup>${esc(n.mass)}</sup>${esc(n.sym)}` : esc(n.sym);
+    return (n.mass ? `<sup>${esc(n.mass)}</sup>` : '') + esc(n.sym + n.tail);
   }
 
   function nucLink(z, a, k) {
     const nuc = state.idx.get(z, a);
-    if (!nuc) return `<span class="nz-missing" title="Not in this database">${nameHtml(z, a, 0, null)}</span>`;
+    if (!nuc) return `<span class="nz-missing">${nameHtml(z, a, 0, null)}<span class="nz-sr"> (not in this database)</span></span>`;
     return `<a href="#${esc(C.name(z, a, k, nuc).key)}" class="nz-nuc" data-on-click="nz:go" data-z="${z}" data-a="${a}" data-k="${k}">${nameHtml(z, a, k, nuc)}</a>`;
   }
+
+  /* A link pressed together with a key is the browser's to open, in another tab or window: what its press does here is not done. */
+  const otherTab = (ev, el) => el.tagName === 'A' && (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey);
 
   /*
     Superscript characters (β⁻, ×10⁻⁵, ¹⁴C) come from ensdf-core as Unicode
@@ -260,8 +269,11 @@ const EnsdfUI = {};
      The hover card
      --------------------------------------------------------------------- */
   const tip = () => $('nzTip');
+  let tipPut = '';         // the words of a card that Escape has put away: it stays away until there is another
   function showTip(content, x, y) {
     const t = tip();
+    if (tipPut && content.textContent === tipPut) return;
+    tipPut = '';
     t.replaceChildren(content);
     t.hidden = false;
     const r = t.getBoundingClientRect();
@@ -271,47 +283,252 @@ const EnsdfUI = {};
     t.style.left = `${Math.max(8, left)}px`;
     t.style.top = `${Math.max(8, top)}px`;
   }
-  function hideTip() { tip().hidden = true; }
+  function hideTip() { tip().hidden = true; tipPut = ''; }
+  /* Escape puts the card away, for whoever cannot take the pointer from under it: that, and nothing else that time. */
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape' || !tip() || tip().hidden) return;
+    tipPut = tip().textContent;
+    tip().hidden = true;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+  }, true);
 
   /* ---------------------------------------------------------------------
-     Files saved
+     Said to a screen reader
      --------------------------------------------------------------------- */
-  function download(name, blobOrText, type) {
-    const blob = blobOrText instanceof Blob ? blobOrText : new Blob([blobOrText], { type: `${type};charset=utf-8` });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  let sayTimer = 0;
+  /* Said a moment after the last of a run of steps, so that ten steps over the chart are one sentence. */
+  function say(text) {
+    clearTimeout(sayTimer);
+    sayTimer = setTimeout(() => {
+      const el = $('nzSay');
+      /* The same again is a change too: "no nuclide further right", twice. */
+      el.textContent = el.textContent === text ? `${text}\u00A0` : text;
+    }, 150);
   }
-  const cell = (v) => kvotCsvCell(v === undefined || v === null ? '' : String(v));
 
-  /*
-    An SVG drawing saved as a PNG at twice its size, drawn into a canvas
-    from its file: `name` is the file's, and `where` and `what` name it in
-    the report of a failure.
-  */
-  function savePng(svgText, w, h, name, where, what) {
-    const img = new Image();
-    const url = URL.createObjectURL(new Blob([svgText], { type: 'image/svg+xml' }));
-    img.onload = () => {
-      const c = document.createElement('canvas');
-      c.width = w * 2; c.height = h * 2;
-      const g = c.getContext('2d');
-      g.scale(2, 2);
-      g.drawImage(img, 0, 0);
-      URL.revokeObjectURL(url);
-      c.toBlob((b) => download(name, b), 'image/png');
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); reportFailure(where, new Error(`the ${what} could not be turned into an image`), { userMessage: 'The PNG could not be made.' }); };
-    img.src = url;
+  /* ---------------------------------------------------------------------
+     A field that cannot be read
+     --------------------------------------------------------------------- */
+  /**
+   * What a reader has typed cannot be read: the field says so, and a line
+   * beside it says why and what is used in its place. The text stays as it
+   * was typed.
+   *
+   * @param {HTMLElement} field
+   * @param {string} why - '' for a field that can be read
+   * @param {HTMLElement} [line] - where it is said; without one, only the field is marked
+   */
+  function badField(field, why, line) {
+    if (why) {
+      field.setAttribute('aria-invalid', 'true');
+      if (line && line.id) field.setAttribute('aria-describedby', line.id);
+    } else {
+      field.removeAttribute('aria-invalid');
+      if (line && line.id && field.getAttribute('aria-describedby') === line.id) field.removeAttribute('aria-describedby');
+    }
+    if (line) {
+      if (line.textContent !== why) line.textContent = why;
+      line.hidden = !why;
+    }
   }
+
+  /* ---------------------------------------------------------------------
+     A choice between two or three, all of them seen
+     --------------------------------------------------------------------- */
+  /**
+   * "Scale: log | linear", as buttons side by side with the one in use marked.
+   *
+   * @param {string} label - what is chosen, over a screen reader the group's name
+   * @param {string} action - what a press does; the button has the choice in data-value
+   * @param {Array<[string, string]>} options - each choice, and its text as markup
+   * @param {string} value - the one in use
+   */
+  const switchHtml = (label, action, options, value) => `<span class="nz-switch" role="group" aria-label="${esc(label)}"><span aria-hidden="true">${esc(label)}</span>${options.map(([id, text]) => `<button type="button" data-on-click="${action}" data-value="${esc(id)}" aria-pressed="${id === value}">${text}</button>`).join('')}</span>`;
+  /* The one in use marked, in a switch that is there already. */
+  function setSwitch(box, value) { for (const b of box.querySelectorAll('.nz-switch button')) b.setAttribute('aria-pressed', String(b.dataset.value === value)); }
+
+  /* ---------------------------------------------------------------------
+     The keyboard's place, kept when a part is drawn anew
+     --------------------------------------------------------------------- */
+  /* What tells a control from the others of its part: its id, or what it does and to what. */
+  function markOf(el) {
+    if (el.id) return `#${el.id}`;
+    return [el.tagName, ...[...el.attributes].filter((a) => a.name.startsWith('data-') || a.name === 'href' || a.name === 'name').map((a) => `${a.name}=${a.value}`).sort()].join('|');
+  }
+
+  /**
+   * A part of the page drawn anew, with the keyboard left where it was: on
+   * the control that does the same to the same, or, where there is none any
+   * longer, on what `or` says.
+   *
+   * @param {HTMLElement} box - what holds all that is drawn anew
+   * @param {function()} draw
+   * @param {function(): HTMLElement} [or]
+   */
+  function redraw(box, draw, or) {
+    const el = document.activeElement;
+    if (!el || el === box || !box.contains(el)) { draw(); return; }
+    const mark = markOf(el), alike = [...box.querySelectorAll(el.tagName)].filter((x) => markOf(x) === mark);
+    const nth = Math.max(0, alike.indexOf(el));
+    const at = typeof el.selectionStart === 'number' ? [el.selectionStart, el.selectionEnd] : null;
+    draw();
+    if (box.contains(el) && document.activeElement === el) return;
+    const now = [...box.querySelectorAll(el.tagName)].filter((x) => markOf(x) === mark && !x.disabled);
+    const to = now[Math.min(nth, now.length - 1)] || (or && or());
+    if (!to) return;
+    to.focus({ preventScroll: true });
+    if (at && to.tagName === el.tagName) try { to.setSelectionRange(at[0], at[1]); } catch (e) { /* a field without a caret */ }
+  }
+
+  /**
+   * The keyboard to where the reader has been taken, when what they pressed
+   * is gone, or has been put away with the part of the page it stood in. On
+   * something that is still seen it stays.
+   *
+   * @param {HTMLElement} to
+   */
+  function lead(to) {
+    const el = document.activeElement;
+    if (el && el !== document.body && el.getClientRects().length) return;
+    to.focus({ preventScroll: true });
+  }
+
+  /* ---------------------------------------------------------------------
+     Undo
+     --------------------------------------------------------------------- */
+  let undo = null, undoTimer = 0;
+  function closeUndo() {
+    clearTimeout(undoTimer);
+    undo = null;
+    const box = $('nzUndo'), dialog = box.closest('dialog');
+    const had = box.contains(document.activeElement);
+    box.hidden = true;
+    if (had) (dialog ? dialog.querySelector('button') : $('nzSearch')).focus();
+  }
+  /**
+   * What the reader has just taken away, with a way to have it back: a line
+   * at the foot of the page, for as long as it is read or pointed at.
+   *
+   * @param {string} text - what was done: "ENSDF 2025-06-01 is forgotten."
+   * @param {function()} back
+   */
+  function offerUndo(text, back) {
+    undo = back;
+    /* Outside an open dialog nothing can be pressed: the line is in it, for as long as the dialog is open. */
+    (document.querySelector('dialog[open]') || $('nz')).append($('nzUndo'));
+    $('nzUndoText').textContent = text;
+    $('nzUndo').hidden = false;
+    lateUndo();
+  }
+  document.addEventListener('close', (ev) => { if (ev.target.contains($('nzUndo'))) $('nz').append($('nzUndo')); }, true);
+  function lateUndo() {
+    clearTimeout(undoTimer);
+    undoTimer = setTimeout(() => {
+      const box = $('nzUndo');
+      if (box.matches(':hover') || box.contains(document.activeElement)) lateUndo(); else closeUndo();
+    }, 20000);
+  }
+
+  /* ---------------------------------------------------------------------
+     Menus that open under a button
+     --------------------------------------------------------------------- */
+  /*
+    A button with a menu or a box of settings under it. One is open at a time,
+    and it is shut by its button, by Escape, by a press anywhere else, a menu
+    by its choice and a box when the keyboard leaves it. The press is seen
+    before the page has it, since a drawing stops what is pressed on it.
+
+    While it is open it stands at the end of the page, in #nzPops: where it
+    was made, a part of the page that is measured by itself (container-type,
+    ensdf.css) would be what its place is reckoned from, and would cut it off.
+  */
+  let openPop = null;      // {button, box, menu, home: a mark where the box was}
+  const itemsOf = (box) => [...box.querySelectorAll('[role="menuitem"]')].filter((x) => !x.disabled && !x.hidden);
+  const fieldsOf = (box) => [...box.querySelectorAll('select, input, button, a[href], [tabindex="0"]')].filter((x) => !x.disabled && x.getClientRects().length);
+  function closePop(back) {
+    if (!openPop) return;
+    const { button, box, menu, home } = openPop;
+    const had = box.contains(document.activeElement);
+    openPop = null;
+    if (menu) box.hidden = true;
+    box.classList.remove('nz-pop-open');
+    for (const p of ['left', 'top', 'maxHeight']) box.style[p] = '';
+    /* Back to where it was; or away with it, where that has been drawn anew. */
+    if (home.isConnected) home.replaceWith(box); else box.remove();
+    if (!button.isConnected) return;
+    button.setAttribute('aria-expanded', 'false');
+    if (back || had) button.focus({ preventScroll: true });
+  }
+  function togglePop(button, box, { last = false } = {}) {
+    if (openPop && openPop.box === box) { closePop(true); return; }
+    closePop();
+    const menu = box.getAttribute('role') === 'menu', home = document.createComment('');
+    openPop = { button, box, menu, home };
+    box.replaceWith(home);
+    $('nzPops').append(box);
+    box.hidden = false;
+    box.classList.add('nz-pop-open');
+    button.setAttribute('aria-expanded', 'true');
+    placePop();
+    const all = menu ? itemsOf(box) : fieldsOf(box);
+    const first = all[last ? all.length - 1 : 0];
+    if (first) first.focus({ preventScroll: true });
+  }
+  /* Under its button, inside the window: to the left where there is no room to the right, and above where there is none below. */
+  function placePop() {
+    if (!openPop) return;
+    const { button, box } = openPop;
+    if (!button.isConnected || !button.getClientRects().length) { closePop(); return; }
+    box.style.maxHeight = '';
+    const b = button.getBoundingClientRect(), r = box.getBoundingClientRect(), gap = 4, edge = 8;
+    const below = window.innerHeight - b.bottom - gap - edge, above = b.top - gap - edge;
+    const up = r.height > below && above > below;
+    const h = Math.min(r.height, Math.max(120, up ? above : below));
+    box.style.maxHeight = `${Math.max(120, up ? above : below)}px`;
+    box.style.left = `${Math.max(edge, Math.min(b.left, window.innerWidth - r.width - edge))}px`;
+    box.style.top = `${Math.max(edge, up ? b.top - gap - h : b.bottom + gap)}px`;
+  }
+  const outside = (el) => !!openPop && !openPop.box.contains(el) && !openPop.button.contains(el);
+  document.addEventListener('pointerdown', (ev) => { if (outside(ev.target)) closePop(); }, true);
+  document.addEventListener('focusin', (ev) => { if (outside(ev.target)) closePop(); });
+  window.addEventListener('resize', placePop);
+  /* What a menu hangs by has moved: it goes with it, and is not shut, for a focus alone may scroll. */
+  window.addEventListener('scroll', (ev) => { if (openPop && !openPop.box.contains(ev.target)) placePop(); }, true);
+  document.addEventListener('keydown', (ev) => {
+    if (!openPop) {
+      const b = ev.key === 'ArrowDown' || ev.key === 'ArrowUp' ? ev.target.closest && ev.target.closest('[aria-haspopup="menu"][aria-controls]') : null;
+      if (b) { ev.preventDefault(); togglePop(b, $(b.getAttribute('aria-controls')), { last: ev.key === 'ArrowUp' }); }
+      return;
+    }
+    const { box, menu } = openPop;
+    if (ev.key === 'Escape') { ev.preventDefault(); ev.stopImmediatePropagation(); closePop(true); return; }
+    if (!box.contains(ev.target)) return;
+    if (!menu) {
+      /* The box stands at the end of the page: past its first or last field the keyboard is back at its button. */
+      const all = fieldsOf(box);
+      if (ev.key === 'Tab' && ev.target === all[ev.shiftKey ? 0 : all.length - 1]) { if (ev.shiftKey) ev.preventDefault(); closePop(true); }
+      return;
+    }
+    if (ev.key === 'Tab') { closePop(true); return; }
+    const items = itemsOf(box), at = items.indexOf(document.activeElement);
+    const to = { ArrowDown: (at + 1) % items.length, ArrowUp: (at - 1 + items.length) % items.length, Home: 0, End: items.length - 1 }[ev.key];
+    if (to === undefined) return;
+    ev.preventDefault();
+    items[to].focus();
+  }, true);
+
+  // The next lines are what this file's buttons do.
+  registerActions({
+    'nz:undo': () => { const back = undo; closeUndo(); if (back) back(); },
+    'nz:undoClose': () => closeUndo(),
+    'nz:pop': (ev, el) => togglePop(el, $(el.getAttribute('aria-controls'))),
+  });
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    $, esc, state, TABS, VIEWS, saveState, loadState, nameHtml, nucLink, supHtml, statedModes, ownBranches, assumedBranches, nameOf, fmtDate, lifeOption, chainRows, showTip, hideTip, download, cell, savePng,
+    $, esc, state, TABS, VIEWS, saveState, loadState, keptOf, keepBehind, borrow, keep, keepAmounts, followAmounts, nameHtml,
+    nucLink, otherTab, supHtml, statedModes, ownBranches, assumedBranches, nameOf, fmtDate, lifeOption, chainRows,
+    showTip, hideTip, say, badField, switchHtml, setSwitch, redraw, lead, offerUndo, closePop,
   });
 }(EnsdfUI));

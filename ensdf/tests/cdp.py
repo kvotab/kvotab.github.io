@@ -1,10 +1,12 @@
-"""A small driver of ensdf.html in headless Chrome, for test-ui-finding.py and
-test-ui-decay.py, over the Chrome DevTools Protocol.
+"""A small driver of ensdf.html in headless Chrome, for the test-ui*.py, over
+the Chrome DevTools Protocol.
 
     async with tab('dark') as page:      a tab of its own with a clean start
         await page.goto(BASE + '#60Co')
         await page.click('#nzLinesE')    a real mouse
         await page.type('661.7')         real keys
+        await page.need('an expression', 'what is waited for')
+        f = await page.save('chain', 'csv')      a choice of a Save menu, and its file
         check('what should hold', await page.js('an expression'), 'its value')
 
     run_parts(PARTS)                     a suite: {'name of a part': its function}
@@ -70,10 +72,18 @@ window.__saved = [];
     const name = this.download;
     fetch(this.href).then((r) => r.arrayBuffer()).then((b) => {
       const u = new Uint8Array(b);
-      window.__saved.push({ name, bom: u[0] === 0xEF && u[1] === 0xBB && u[2] === 0xBF, text: new TextDecoder().decode(u) });
+      const f = { name, size: u.length, bom: u[0] === 0xEF && u[1] === 0xBB && u[2] === 0xBF, text: new TextDecoder().decode(u) };
+      Object.defineProperty(f, 'bytes', { value: u });   /* for __base64, and left out of what is read as JSON */
+      window.__saved.push(f);
     });
   };
 })();
+window.__base64 = (u) => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s); };
+/* The colour that an element is seen on: the first behind it that is not see-through. */
+window.__ground = (e) => { for (; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor, a = (c.match(/[\d.]+/g) || []).map(Number); if (a.length < 4 || a[3] > 0.99) return c; } return null; };
+/* A nuclide as it is chosen, [z, a, k], without what the page keeps of its level; and the one the chain is of. */
+window.__key = (s) => (s ? [s.z, s.a, s.k].join(',') : null);
+window.__now = () => [window.__key(ENSDFPage.state.sel), window.__key(ENSDFPage.state.root), ENSDFPage.state.view, ENSDFPage.state.tab];
 window.__frames = (n = 3) => new Promise((ok) => { const step = () => (n-- > 0 ? requestAnimationFrame(step) : ok()); step(); });
 /* The colour at the middle of a nuclide's cell, the chart drawn with cells of 20 px about it: a cell that small has no label. */
 window.__cell = async (z, a) => {
@@ -105,7 +115,7 @@ window.__differ = (p, q) => { let n = 0; for (let i = 0; i < p.length; i += 4) i
 
 # Named by the key pressed; the rest are typed.
 KEYS = {'Enter': 13, 'Escape': 27, 'Tab': 9, 'ArrowDown': 40, 'ArrowUp': 38, 'ArrowLeft': 37, 'ArrowRight': 39, 'Backspace': 8, ' ': 32}
-MARKS = {'.': ('Period', 190), ',': ('Comma', 188), '-': ('Minus', 189), '/': ('Slash', 191), ' ': ('Space', 32), ';': ('Semicolon', 186)}
+MARKS = {'(': ('Digit8', 56), ')': ('Digit9', 57), '.': ('Period', 190), ',': ('Comma', 188), '-': ('Minus', 189), '+': ('Equal', 187), '/': ('Slash', 191), ' ': ('Space', 32), ';': ('Semicolon', 186)}
 
 
 class Tab:
@@ -116,6 +126,7 @@ class Tab:
         self.sid = None
         self.errors = []
         self.asked = []    # the address of every request, blocked ones too
+        self.held = []     # the requests kept without an answer, by hold()
 
     async def call(self, method, params=None, browser=False):
         self.n += 1
@@ -137,6 +148,8 @@ class Tab:
                 self.errors.append(str(d.get('exception', {}).get('description') or d.get('text', ''))[:300])
             if m == 'Network.requestWillBeSent':
                 self.asked.append(r['params']['request']['url'])
+            if m == 'Fetch.requestPaused':
+                self.held.append(r['params'])
             if m == 'Runtime.consoleAPICalled' and r['params']['type'] == 'error':
                 self.errors.append(' '.join(str(a.get('value', a.get('description', ''))) for a in r['params']['args'])[:300])
             if 'id' in r and r['id'] in self.pending and not self.pending[r['id']].done():
@@ -152,9 +165,9 @@ class Tab:
     async def js(self, expr):
         """An expression's value, by way of JSON: lists and objects as Python's."""
         got = await self.ev(f'(async () => JSON.stringify(await ({expr})))()')
-        if not isinstance(got, str) or got.startswith('EXCEPTION'):
-            return got
-        return json.loads(got)
+        if isinstance(got, str) and got.startswith('EXCEPTION'):
+            raise RuntimeError(f'{got} in: {" ".join(expr.split())[:160]}')
+        return json.loads(got) if isinstance(got, str) else got
 
     async def move(self, x, y):
         await self.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': x, 'y': y})
@@ -178,8 +191,21 @@ class Tab:
     async def hover(self, selector, nth=0):
         await self.move(*await self.at(selector, nth))
 
-    async def key(self, key):
-        prm = {'key': key, 'code': 'Space' if key == ' ' else key, 'windowsVirtualKeyCode': KEYS[key]}
+    async def drag(self, points, during=None):
+        """The left button pressed at the first point and held through the rest; `during` is read while it is held, before it is let go."""
+        async def send(typ, x, y, buttons):
+            await self.call('Input.dispatchMouseEvent', {'type': typ, 'x': x, 'y': y, 'button': 'left', 'buttons': buttons, 'clickCount': 1})
+        (x, y), last = points[0], points[-1]
+        await send('mouseMoved', x, y, 0)
+        await send('mousePressed', x, y, 1)
+        for px, py in points[1:]:
+            await send('mouseMoved', px, py, 1)
+        held = await self.js(during) if during else None
+        await send('mouseReleased', last[0], last[1], 0)
+        return held
+
+    async def key(self, key, shift=False):
+        prm = {'key': key, 'code': 'Space' if key == ' ' else key, 'windowsVirtualKeyCode': KEYS[key], 'modifiers': 8 if shift else 0}
         text = {'Enter': '\r', ' ': ' '}.get(key)
         await self.call('Input.dispatchKeyEvent', dict(prm, type='keyDown', **({'text': text} if text else {})))
         await self.call('Input.dispatchKeyEvent', dict(prm, type='keyUp'))
@@ -192,6 +218,10 @@ class Tab:
             await self.call('Input.dispatchKeyEvent', {'type': 'keyUp', 'key': ch, 'code': code, 'windowsVirtualKeyCode': vk})
             if pause:
                 await asyncio.sleep(pause)
+
+    async def press(self, ch):
+        """A key that writes a character, or that the page takes as a command: + − 0."""
+        await self.type(ch, 0)
 
     async def retype(self, selector, text, pause=0.03):
         """A field's text replaced by typing: clicked, all of it selected, typed over (or deleted, for no text)."""
@@ -207,10 +237,50 @@ class Tab:
         await self.ev("""(() => { const s = document.querySelector(%s); if (![...s.options].some((o) => o.value === %s)) throw new Error('no such row in the menu');
           s.value = %s; s.dispatchEvent(new Event('input', { bubbles: true })); s.dispatchEvent(new Event('change', { bubbles: true })); })()""" % (json.dumps(selector), json.dumps(value), json.dumps(value)))
 
+    async def pick(self, name):
+        """A nuclide chosen as a search does it, and the page drawn after it."""
+        await self.ev(f'ENSDFPage.select({json.dumps(name)}); 1')
+        await self.ev('window.__frames(2).then(() => 1)')
+
+    async def save(self, place, how, pressed=False):
+        """A choice of a part's Save menu, by a press on the menu and one on the choice: the file it makes, {name, size, bom, text}.
+        `pressed`: nothing is waited for, and nothing given."""
+        n = await self.ev('window.__saved.length')
+        await self.click(f'[data-save="{place}"] .nz-pop-btn')
+        await self.need(f'!!document.querySelector(\'#nzPops [data-place="{place}"][data-how="{how}"]\')', f'the Save menu of {place}, with {how}')
+        await self.click(f'#nzPops [data-place="{place}"][data-how="{how}"]')
+        if pressed:
+            return None
+        await self.need(f'window.__saved.length > {n}', f'the file: {place}, {how}')
+        return await self.js(f'window.__saved[{n}]')
+
+    async def saved_bytes(self, name):
+        """The bytes of a file saved, by its name: the last of that name."""
+        return base64.b64decode(await self.ev(f'window.__base64(window.__saved.filter((f) => f.name === {json.dumps(name)}).pop().bytes)'))
+
     async def size(self, width, height, mobile=None):
         phone = width < 600 if mobile is None else mobile
         await self.call('Emulation.setDeviceMetricsOverride', {'width': width, 'height': height, 'deviceScaleFactor': 1, 'mobile': phone})
         await self.call('Emulation.setTouchEmulationEnabled', {'enabled': phone})
+
+    async def holds(self):
+        """Whether hold() and block() do anything: in Chrome, and not in what can stand in its place (tests/README.md)."""
+        return await self.js("/Chrome\\//.test(navigator.userAgent)")
+
+    async def hold(self, *addresses):
+        """Requests for these, `*` for any characters, have no answer from now on, as when one is lost on its way; none given, no more are held."""
+        if addresses:
+            await self.call('Fetch.enable', {'patterns': [{'urlPattern': a} for a in addresses]})
+        else:
+            await self.call('Fetch.disable')
+
+    async def let(self, n):
+        """The answer to a request that was held, the n:th of page.held."""
+        await self.call('Fetch.continueRequest', {'requestId': self.held[n]['requestId']})
+
+    async def block(self, *addresses):
+        """Requests for these fail at once; none given, none do."""
+        await self.call('Network.setBlockedURLs', {'urls': list(addresses)})
 
     async def goto(self, url, width=1280, height=900):
         await self.size(width, height)
@@ -244,6 +314,7 @@ class Tab:
         return started is True
 
     async def until(self, expr, want=True, tries=60, pause=0.25):
+        """What an expression comes to, waited for: the value as it was last, when it does not come to what is wanted."""
         got = None
         for _ in range(tries):
             got = await self.ev(expr)
@@ -251,6 +322,12 @@ class Tab:
                 return got
             await asyncio.sleep(pause)
         return got
+
+    async def need(self, expr, what, want=True, tries=400, pause=0.05):
+        """The same for what the checks after it are about: where it does not come, none of them would be of what they say."""
+        got = await self.until(expr, want, tries, pause)
+        if got != want:
+            raise RuntimeError(f'did not come: {what} ({got!r})')
 
 
 @contextlib.asynccontextmanager
@@ -287,6 +364,30 @@ async def tab(theme='light'):
 def table(text):
     """A CSV file's rows, each a list of its cells."""
     return list(csv.reader(io.StringIO(text, newline='')))
+
+
+class Sheet:
+    """A CSV file of the page: what it says of itself, a line each before an empty one (`about`: {'Database': 'ENSDF 2026-09-01', …}
+    under its `title`), and then its table, the names of its columns in `head` and its `rows`. A file with several tables has a
+    line with its name over each, and they are `tables`: {name: (head, rows)}, of which head and rows are the first."""
+    def __init__(self, text):
+        blocks = [[]]
+        for r in table(text):
+            if any(r):
+                blocks[-1].append(r)
+            elif blocks[-1]:
+                blocks.append([])
+        blocks = [b for b in blocks if b]
+        bare = len(blocks) < 2
+        self.title = '' if bare else blocks[0][0][0]
+        self.about = {} if bare else {r[0]: r[1] for r in blocks[0][1:] if len(r) > 1}
+        rest = blocks if bare else blocks[1:]
+        self.tables = {b[0][0]: (b[1], b[2:]) for b in rest if len(b[0]) == 1} if len(rest) > 1 else {}
+        self.head, self.rows = next(iter(self.tables.values())) if self.tables else (rest[0][0], rest[0][1:])
+
+    def column(self, name):
+        i = self.head.index(name)
+        return [r[i] for r in self.rows]
 
 
 def near(p, q, by=3):

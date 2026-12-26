@@ -7,9 +7,9 @@
    (ensdf-lines.js). A data set that concerns the state and is not of it by
    itself -- two isomers measured together, a level that is not listed --
    is shown in place of the state's own, by a button over them. A line
-   picked in the chart is said in words under it, with a way on to the
-   other nuclides that have a line there. The tab is saved as CSV, its
-   chart as SVG or PNG. The map of the page's files is in ensdf-ui-core.js.
+   picked in the chart is said in words under it, with the lines that come
+   in one decay with it and a way on to the other nuclides that have a line
+   there. The map of the page's files is in ensdf-ui-core.js.
    ========================================================================== */
 (function (ui) {
   'use strict';
@@ -17,9 +17,11 @@
   // What this file uses of the files before it.
   const {
     // ensdf-ui-core.js
-    $, esc, state, saveState, nameHtml, nucLink, supHtml, showTip, hideTip, download, cell, savePng,
+    $, esc, state, saveState, nameHtml, nucLink, supHtml, showTip, hideTip, badField, switchHtml, setSwitch, redraw,
+    // ensdf-ui-save.js
+    saves, showSaves, releaseId,
     // ensdf-ui-panel.js
-    valUnc, tableValue, csvButton, welcomeHtml, noRadiation, detailFor, notLoadedHtml,
+    valUnc, tableValue, emptyHtml, noRadiation, leadOnHtml, detailFor, notLoadedHtml, figuresHtml,
   } = ui;
 
   const C = KVOT_ENSDF_CORE;
@@ -28,6 +30,7 @@
   const INV = KVOT_ENSDF_INVENTORY;
   const LINES = KVOT_ENSDF_LINES;
   const SCH = KVOT_ENSDF_SCHEME;
+  const UNITS = KVOT_ENSDF_UNITS;
 
   /* How many lines of one kind a table lists before it asks. */
   const LINE_PAGE = 80;
@@ -36,6 +39,8 @@
   /* The half-lives under which daughters can be taken along: those a chain can be asked for, from a minute up. */
   const UNDER = C.LIFE_OPTIONS.filter((o) => o.life >= 60);
   const PARTICLE = { N: 'n', P: 'p', A: 'α', D: 'd', T: 't' };
+  /* The width of the chart in a saved picture, whatever the panel's is. */
+  const PICTURE = 720;
 
   let job = 0;
   let chart = null;        // ensdf-spectrum's, in the pane on show
@@ -137,7 +142,7 @@
 
   function renderRadiation() {
     const pane = $('nzPaneRadiation');
-    if (!state.sel || !state.idx) { now = null; pane.innerHTML = welcomeHtml(); return; }
+    if (!state.sel || !state.idx) { now = null; pane.innerHTML = emptyHtml('radiation'); return; }
     const my = ++job;
     const sel = { ...state.sel }, src = state.source;
     const options = choicesOf(sel), opt = choiceOf(options);
@@ -149,9 +154,13 @@
       /* Of the same nuclide what is there stays until the rest has come. */
       if (!now || now.src !== src || keyOf(now.sel) !== keyOf(sel)) { now = null; pane.innerHTML = '<p class="nz-dim">Loading…</p>'; }
       /* Without a daughter's file the tab has less in it, and says so: what the state's own file gives is there. What that has may ask for one more. */
-      Promise.all(missing.map((a) => detailFor(a).catch((e) => { if (a === sel.a) throw e; lost.add(a); reportFailure('ensdf:radiation', e); }))).then(go).catch((e) => {
-        if (my === job) { now = null; pane.innerHTML = notLoadedHtml(); }
-        reportFailure('ensdf:detail', e);
+      Promise.all(missing.map((a) => detailFor(a).catch((e) => { if (a === sel.a) throw e; lost.add(a); ignoreFailure('ensdf:radiation', e); }))).then(go).catch((e) => {
+        /* Of one that is not on show any longer there is nothing to tell. */
+        if (my !== job || state.source !== src) { ignoreFailure('ensdf:detail', e); return; }
+        now = null;
+        pane.innerHTML = notLoadedHtml();
+        showSaves();
+        reportFailure('ensdf:detail', e, { userMessage: 'The detailed data could not be loaded.' });
       });
     };
     go();
@@ -162,7 +171,6 @@
   function show(sel, src, options, chosen, lost) {
     const pane = $('nzPaneRadiation');
     const again = !!now && now.src === src && keyOf(now.sel) === keyOf(sel) && !!$('nzRadTables');
-    const nuc = state.idx.get(sel.z, sel.a);
     const { own, others, other } = dataOf(sel, src, chosen);
     const opt = other ? options[0] : chosen, set = other ? other.rad : undefined;
     const sets = { g: LINES.spectrum(sel, opt.carried, detailOf, 'g', set), a: LINES.spectrum(sel, opt.carried, detailOf, 'a', set) };
@@ -174,26 +182,24 @@
     /* The frame is made once for a nuclide, so that the menus in it are not drawn again under the hand. */
     if (!again) {
       const empty = !own.length && !others.length && options.length === 1;
-      pane.innerHTML = `<div class="nz-pane-head"><h3>Radiation from ${nameHtml(sel.z, sel.a, sel.k, nuc)}</h3>
-        <span class="nz-pane-tools" id="nzRadSaves">${own.length || others.length ? csvButton('radiation', 'every line of every decay data set on show, or with the daughters taken along, every line of them all') : ''}<button type="button" class="nz-btn secondary small nz-rad-pic" data-on-click="nz:radSvg" aria-label="Save the chart as an SVG file">SVG</button><button type="button" class="nz-btn secondary small nz-rad-pic" data-on-click="nz:radPng" aria-label="Save the chart as a PNG image">PNG</button><span class="kvot-info-slot" data-info-key="radiation"></span></span></div>
-        ${empty ? `<p class="nz-dim">${noRadiation(sel, others)}</p>` : `
-        <p class="nz-dim" id="nzRadNone" hidden></p>
+      pane.innerHTML = empty ? `<h3 class="nz-sr">Radiation</h3><p>${noRadiation(sel, others)}</p>${leadOnHtml(sel)}` : `<h3 class="nz-sr">Radiation</h3>
+        <p id="nzRadNone" hidden></p>
         <div class="nz-decays nz-rad-sets" id="nzRadSets" role="group" aria-label="Whose radiation is shown" hidden></div>
         <p class="nz-rad-whose" id="nzRadWhose" role="status" hidden></p>
         <div class="nz-rad-bar">
           <select id="nzRadKind" data-on-change="nz:radKind" aria-label="Which radiation is drawn"><option value="g">γ rays</option><option value="a">α particles</option></select>
           <select id="nzRadWith" data-on-change="nz:radWith" aria-label="By itself, or with the daughters that follow it"></select>
-          <button type="button" class="nz-btn secondary small" id="nzRadLog" data-on-click="nz:radLog"></button>
+          <span id="nzRadScale">${switchHtml('Scale', 'nz:radLog', [['log', 'log'], ['linear', 'linear']], state.rad.log ? 'log' : 'linear')}</span>
         </div>
         <p class="nz-rad-lost" id="nzRadLost" role="status" hidden></p>
         <div class="nz-rad-chart" id="nzRadChart"></div>
         <div class="nz-rad-keys" id="nzRadKeys" role="group" aria-label="What the colours are"></div>
         <p class="nz-rad-line" id="nzRadLine" role="status" aria-live="polite"></p>
-        <div class="nz-rad-sort" id="nzRadSort"><span class="nz-sort">Sort <button type="button" data-on-click="nz:radSort" data-sort="energy">by energy</button><button type="button" data-on-click="nz:radSort" data-sort="intensity">by intensity</button></span></div>
-        <div id="nzRadTables"></div>`}`;
-      KvotInfo.mount(pane);
+        <div class="nz-rad-range" id="nzRadRange"><label>From <input type="text" id="nzRadFrom" inputmode="decimal" autocomplete="off" data-on-change="nz:radRange" data-on-keydown="nz:radRangeKey" /></label> <label>to <input type="text" id="nzRadTo" inputmode="decimal" autocomplete="off" data-on-change="nz:radRange" data-on-keydown="nz:radRangeKey" /></label> keV <button type="button" class="nz-link" id="nzRadWhole" data-on-click="nz:radWhole">All of them</button><span class="nz-bad" id="nzRadBad" role="alert" hidden></span></div>
+        <div class="nz-rad-sort" id="nzRadSort">${switchHtml('Sort by', 'nz:radSort', [['energy', 'energy'], ['intensity', 'intensity']], state.radSort)}</div>
+        <div id="nzRadTables"></div>`;
       chart = null;
-      if (empty) { drawTools(); return; }
+      if (empty) { showSaves(); return; }
       $('nzRadWith').innerHTML = options.map((o) => `<option value="${esc(o.id)}">${esc(o.text)}</option>`).join('');
       watchKeys();
     }
@@ -203,6 +209,7 @@
     drawLost();
     drawSpectrum();
     drawTables();
+    showSaves();
   }
 
   /* Whose radiation is on show, where there is a choice: a button for the state itself -- its data sets, or its
@@ -236,23 +243,16 @@
 
   /* The bar as the choices are: what there is only one of is not a choice. */
   function drawTools() {
-    const any = !!now.has.length;
-    for (const b of $('nzRadSaves').querySelectorAll('.nz-btn')) b.hidden = b.classList.contains('nz-rad-pic') ? !any : !now.list.length;
     if (!$('nzRadTables')) return;
-    const alone = now.options.length < 2 || !!now.other;
+    const any = !!now.has.length, alone = now.options.length < 2 || !!now.other;
     $('nzRadKind').hidden = now.has.length < 2;
     $('nzRadKind').value = now.kind;
     $('nzRadWith').hidden = alone;
     $('nzRadWith').value = now.opt.id;
-    const log = $('nzRadLog');
-    log.hidden = !any;
-    log.textContent = `scale: ${state.rad.log ? 'log' : 'linear'}`;
-    log.setAttribute('aria-pressed', String(state.rad.log));
-    log.closest('.nz-rad-bar').hidden = !any && alone;
-    for (const b of $('nzRadSort').querySelectorAll('button')) {
-      b.classList.toggle('active', b.dataset.sort === state.radSort);
-      b.setAttribute('aria-pressed', String(b.dataset.sort === state.radSort));
-    }
+    $('nzRadScale').hidden = !any;
+    setSwitch($('nzRadScale'), state.rad.log ? 'log' : 'linear');
+    $('nzRadScale').closest('.nz-rad-bar').hidden = !any && alone;
+    setSwitch($('nzRadSort'), state.radSort);
   }
 
   /* ---------------------------------------------------------------------
@@ -267,11 +267,12 @@
     {of(line): key, all: [{key, color, label}]}.
   */
   function seriesOf(sel, opt, lines) {
-    const theme = DOM.theme();
+    const theme = DOM.theme(), ground = DOM.cssVar('--bg-surface', '#f8f9fb');
     if (!opt.carried.length) {
       const modeHere = (l) => modeOf(l.rad, sel);
       const modes = [...new Set(lines.map(modeHere))];
-      const color = (m) => C.PALETTE[theme].mode[C.primaryMode({ br: [[m, 100]] })] || C.PALETTE[theme].mode.other;
+      /* A line is a stroke, and has to stand out from its ground more than a cell of the chart does. */
+      const color = (m) => { const c = C.PALETTE[theme].mode[C.primaryMode({ br: [[m, 100]] })] || C.PALETTE[theme].mode.other; return C.edgeOn(c, ground) || c; };
       return { of: modeHere, all: modes.map((m) => ({ key: m, color: color(m), label: `after ${C.modeText(m)}` })) };
     }
     const most = new Map();
@@ -281,7 +282,7 @@
     const top = Math.max(...most.values()), own = keyOf(sel);
     const strong = new Set([...most].filter(([, i]) => i > 1e-5 * top).sort((p, q) => (q[0] === own) - (p[0] === own) || q[1] - p[1]).slice(0, order.length <= HUES + 1 ? HUES + 1 : HUES).map(([k]) => k));
     const all = [];
-    for (const m of order) if (strong.has(keyOf(m))) all.push({ key: keyOf(m), color: INV.lineStyle(all.length, theme).color, label: nameOf(m) });
+    for (const m of order) if (strong.has(keyOf(m))) all.push({ key: keyOf(m), color: INV.lineStyle(all.length, theme, ground).color, label: nameOf(m) });
     const rest = order.length - all.length;
     if (rest) all.push({ key: 'rest', color: DOM.cssVar('--text-muted', '#5d6773'), label: plural(rest, 'other', 'others') });
     return { of: (l) => (strong.has(keyOf(l.from)) ? keyOf(l.from) : 'rest'), all };
@@ -294,11 +295,25 @@
   const chartOf = () => (now.who ? whoName() : `${nameOf(now.sel)} ${now.opt.text}`);
   const kindText = () => (now.kind === 'a' ? 'α particles' : 'γ rays');
 
+  /* What the chart is drawn of; with other colours, for a picture. */
+  function drawingOf(series) {
+    const set = now.sets[now.kind], n = set.lines.length;
+    const lines = set.lines.map((l) => ({ e: l.e, i: l.i, made: l.made, key: series.of(l), line: l }));
+    const top = lines.reduce((p, q) => (q.i > p.i ? q : p));
+    return {
+      lines, log: state.rad.log, close: now.kind === 'a', kinds: series.all.filter((s) => lines.some((l) => l.key === s.key)),
+      xTitle: `${now.kind === 'a' ? 'α' : 'γ'} energy (keV)`, yTitle: set.relative && !set.shares ? 'Relative intensity' : `Intensity, ${unitText()}`,
+      what: [now.src.key, keyOf(now.sel), picked.i, now.opt.id, now.kind].join('|'),
+      label: C.asciiText(`The ${kindText()} of ${chartOf()}: ${plural(n, 'line', 'lines')} from ${+set.lines[0].e.toPrecision(5)} to ${+set.lines[n - 1].e.toPrecision(5)} keV, the strongest at ${+top.e.toPrecision(6)} keV, ${strengthText(iText(top.i))}. The arrow keys go from line to line, and the tables below list them.`),
+    };
+  }
+
   function drawSpectrum() {
     const host = $('nzRadChart');
-    const set = now.sets[now.kind], n = set.lines.length;
+    const n = now.sets[now.kind].lines.length;
     host.hidden = !n;
     $('nzRadLine').hidden = !n;
+    $('nzRadRange').hidden = !n;
     if (!n) { chart = null; host.replaceChildren(); $('nzRadKeys').replaceChildren(); return; }
     if (!chart) {
       host.replaceChildren();
@@ -308,27 +323,19 @@
         onRange: () => { hideTip(); drawKeys(); drawLine(); },
       });
     }
-    const lines = set.lines.map((l) => ({ e: l.e, i: l.i, made: l.made, key: now.series.of(l), line: l }));
-    const top = lines.reduce((p, q) => (q.i > p.i ? q : p));
-    chart.render({
-      lines, log: state.rad.log, close: now.kind === 'a', kinds: now.series.all.filter((s) => lines.some((l) => l.key === s.key)),
-      xTitle: `${now.kind === 'a' ? 'α' : 'γ'} energy (keV)`, yTitle: set.relative && !set.shares ? 'Relative intensity' : `Intensity, ${unitText()}`,
-      what: [now.src.key, keyOf(now.sel), picked.i, now.opt.id, now.kind].join('|'),
-      label: C.asciiText(`The ${kindText()} of ${chartOf()}: ${plural(n, 'line', 'lines')} from ${+set.lines[0].e.toPrecision(5)} to ${+set.lines[n - 1].e.toPrecision(5)} keV, the strongest at ${+top.e.toPrecision(6)} keV, ${strengthText(iText(top.i))}. The tables below list them.`),
-    });
-    held = new Set([...held].filter((k) => lines.some((l) => l.key === k)));
+    const drawing = drawingOf(now.series);
+    chart.render(drawing);
+    held = new Set([...held].filter((k) => drawing.lines.some((l) => l.key === k)));
     drawKeys();
     drawLine();
   }
 
-  /* The colours there are to see, and those held: the weakest nuclides of a chain may have no line that shows. */
-  const kindsShown = () => now.series.all.filter((s) => held.has(s.key) || chart.kinds.includes(s.key));
-
   /* What the colours are, each a button: pointed at, its lines are picked out; pressed, they stay so. */
   function drawKeys() {
-    const kinds = kindsShown();
+    /* The colours there are to see, and those held: the weakest nuclides of a chain may have no line that shows. */
+    const kinds = now.series.all.filter((s) => held.has(s.key) || chart.kinds.includes(s.key));
     const swatch = (s) => `<span class="nz-spec-sw" style="background:${esc(s.color)}"></span>`;
-    $('nzRadKeys').innerHTML = kinds.length < 2 ? '' : kinds.map((s) => `<button type="button" class="nz-spec-key" data-on-click="nz:radHold" data-key="${esc(s.key)}" aria-pressed="${held.has(s.key)}">${swatch(s)}<span>${supHtml(s.label)}</span></button>`).join('');
+    redraw($('nzRadKeys'), () => { $('nzRadKeys').innerHTML = kinds.length < 2 ? '' : kinds.map((s) => `<button type="button" class="nz-spec-key" data-on-click="nz:radHold" data-key="${esc(s.key)}" aria-pressed="${held.has(s.key)}">${swatch(s)}<span>${supHtml(s.label)}</span></button>`).join(''); });
     chart.setOnly(held);
   }
 
@@ -359,7 +366,7 @@
   /* The intensity as the file has it where it is the state's own, and worked out where it is a daughter's at its share. */
   const strengthOf = (l) => (l.made || l.f !== 1 ? `${signOf(l)}${iText(l.i)}` : withUnc(l.row[2], l.row[3]));
   /* What an intensity worked out is, by what the file says of it and of the share: at least, about. */
-  const signOf = (l) => (l.more ? '≥ ' : l.made ? '' : (({ AP: '≈ ', CA: '≈ ', GT: '> ', GE: '≥ ' })[String(l.row[3] || '').toUpperCase()] || ''));
+  const signOf = (l) => { const s = LINES.signOf(l); return s && `${s} `; };
   const byText = (l) => (l.made ? `annihilation of the positrons of ${fromName(l)}` : `${fromName(l)}, ${C.modeText(modeOf(l.rad, l.from))} decay`);
 
   function lineTip(l) {
@@ -375,6 +382,18 @@
     return box;
   }
 
+  /* The gamma rays that come in one decay with one of a data set, the strongest first: none for one whose place among the
+     levels is not known, or that is not a gamma ray. */
+  const schemes = new WeakMap();   // data set -> its levels and rays (ensdf-scheme.js)
+  function withIt(l) {
+    if (now.kind !== 'g' || l.made || l.rad.mode === 'SF') return [];
+    if (!schemes.has(l.rad)) { const d = detailOf(l.rad.under[1]); schemes.set(l.rad, SCH.scheme(l.rad, d && d.nuc[l.rad.under[0]])); }
+    const s = schemes.get(l.rad), i = s.rays.findIndex((r) => r.row === l.row);
+    if (i < 0) return [];
+    const c = SCH.cascade(s, i);
+    return [...c.before, ...c.after].map((j) => s.rays[j]).sort((p, q) => (q.i || 0) - (p.i || 0));
+  }
+
   /* The line under the chart: the line picked, or the part shown, or what can be done. */
   function drawLine() {
     const box = $('nzRadLine');
@@ -382,15 +401,42 @@
     const out = [];
     const p = chart.picked && chart.picked.line;
     if (p) {
-      out.push(`<b>${supHtml(energyOf(p))} keV</b>, ${supHtml(strengthText(strengthOf(p)))}: ${supHtml(byText(p))}. <button type="button" class="nz-link" data-on-click="nz:radFind" data-e="${p.e}">Which nuclides have a line here?</button>`);
+      const rays = withIt(p);
+      out.push(`<b>${supHtml(energyOf(p))} keV</b>, ${supHtml(strengthText(strengthOf(p)))}: ${supHtml(byText(p))}.${rays.length ? ` In one decay with ${rays.slice(0, 5).map((r) => esc(DOM.energyText(r.row[0]))).join(', ')}${rays.length > 5 ? ` and ${rays.length - 5} more` : ''}.` : ''} <button type="button" class="nz-link" data-on-click="nz:radFind" data-e="${p.e}">Which nuclides have a line here?</button>`);
     }
     const { seen, drawn } = chart.counts;
-    if (chart.range) {
-      const [a, b] = chart.range;
-      out.push(`From ${Math.round(a).toLocaleString('en')} to ${Math.round(b).toLocaleString('en')} keV: ${plural(seen, 'line', 'lines')}. <button type="button" class="nz-link" data-on-click="nz:radWhole">All of them</button>`);
-    } else if (!p) out.push('<span class="nz-dim">Click a line to look it up. Drag across the chart to see a part of it.</span>');
+    if (chart.range) out.push(`${plural(seen, 'line', 'lines')} in the part shown.`);
+    else if (!p) out.push('<span class="nz-dim">Click a line to look it up. Drag across the chart to see a part of it.</span>');
     if (seen > drawn) out.push(`<span class="nz-dim">${plural(seen - drawn, 'line is', 'lines are')} too weak to show beside the strongest.</span>`);
-    box.innerHTML = out.join(' ');
+    redraw(box, () => { box.innerHTML = out.join(' '); }, () => chart.svg);
+    drawRange();
+  }
+
+  /* The part shown, in the fields under the chart: as typed, or as dragged. Not while one is typed in. */
+  function drawRange() {
+    const [from, to] = [$('nzRadFrom'), $('nzRadTo')];
+    $('nzRadWhole').hidden = !chart.range;
+    if (document.activeElement === from || document.activeElement === to) return;
+    const text = (v) => String(+v.toPrecision(5));
+    from.value = chart.range ? text(chart.range[0]) : '';
+    to.value = chart.range ? text(chart.range[1]) : '';
+    from.placeholder = '0';
+    to.placeholder = String(Math.ceil(now.sets[now.kind].lines[now.sets[now.kind].lines.length - 1].e));
+    for (const f of [from, to]) badField(f, '', $('nzRadBad'));
+  }
+  function takeRange() {
+    if (!chart) return;
+    const [from, to] = [$('nzRadFrom'), $('nzRadTo')], [a, b] = [from, to].map((f) => UNITS.number(f.value));
+    const all = now.sets[now.kind].lines, last = all[all.length - 1].e;
+    badField(from, '', $('nzRadBad'));
+    badField(to, '', $('nzRadBad'));
+    const bad = [[from, a], [to, b]].find(([, v]) => v !== null && !(v >= 0));
+    if (bad) { badField(bad[0], 'An energy is a number of keV.', $('nzRadBad')); return; }
+    if (a === null && b === null) { if (chart.range) chart.setRange(null); return; }
+    const part = [a ?? 0, b ?? Math.max(last * 1.04, (a ?? 0) + 1)];
+    if (!(part[1] > part[0])) { badField(to, 'The second energy is to be the higher.', $('nzRadBad')); return; }
+    if (!all.some((l) => l.e >= part[0] && l.e <= part[1])) { badField(to, 'There is no line between these.', $('nzRadBad')); return; }
+    if (!chart.range || chart.range[0] !== part[0] || chart.range[1] !== part[1]) chart.setRange(part);
   }
 
   /* ---------------------------------------------------------------------
@@ -408,27 +454,40 @@
     return by(level, true);
   }
 
+  /* head: the headings, [text, whether the column has text in it]. */
   function table(label, count, head, sorted, cellsOf) {
     const n = state.radAll ? sorted.length : Math.min(sorted.length, LINE_PAGE);
     const rest = sorted.length - n;
-    return `<div class="nz-table-wrap"><table class="nz-table"><caption>${label} <span class="nz-dim">(${count})</span></caption><thead><tr>${head}</tr></thead><tbody>${
+    return `<div class="nz-table-wrap"><table class="nz-table"><caption>${label} <span class="nz-dim">(${count})</span></caption><thead><tr>${head.map(([t, isText]) => `<th scope="col"${isText ? ' class="text"' : ''}>${t}</th>`).join('')}</tr></thead><tbody>${
       sorted.slice(0, n).map((x) => `<tr>${cellsOf(x)}</tr>`).join('')}</tbody></table></div>${
-      rest ? `<p class="nz-note">${rest.toLocaleString('en')} more — <button type="button" class="nz-link" data-on-click="nz:radAll">show all</button></p>` : ''}`;
+      rest ? `<p class="nz-note">${rest.toLocaleString('en')} more: <button type="button" class="nz-link" data-on-click="nz:radAll" data-rest="not listed.">show all</button></p>` : ''}`;
   }
 
   function drawTables() {
     const together = !!now.opt.carried.length;
     $('nzRadSort').hidden = !(together ? now.has.length : now.list.length);
-    $('nzRadTables').innerHTML = together || now.list.length ? (together ? togetherHtml() : ownHtml()) + `<ul class="nz-note nz-rad-notes">${notes().map((n) => `<li>${n}</li>`).join('')}</ul>` : '';
+    redraw($('nzRadTables'), () => {
+      $('nzRadTables').innerHTML = together || now.list.length ? (together ? togetherHtml() : ownHtml()) + figuresHtml(examples()) + `<ul class="nz-note nz-rad-notes">${notes().map((n) => `<li>${n}</li>`).join('')}</ul>` : '';
+    }, () => $('nzRadSort').querySelector('[aria-pressed="true"]'));
   }
 
-  /* An end point, keV: the file's, or where it gives none the energy there is less the level fed. */
-  function endPoint(r, x) {
-    if (x[0]) return { v: x[0], u: x[1], given: true };
-    const l = SCH.levelEnergy(x[5]);
-    const e = l && !l.off ? SCH.energyOf(r, now.sel.k, stateOf(now.sel)) - l.e : NaN;
-    return { v: e > 0 ? String(+e.toPrecision(6)) : '', u: '', given: false };
+  /* Values to tell the small figures by: the strongest line's energy, then those of any other. */
+  function examples() {
+    const strong = now.sets[now.kind].lines.filter((l) => !l.made).sort((p, q) => q.i - p.i).slice(0, 20).map((l) => [l.row[0], l.row[1], 'keV']);
+    return strong.concat(now.list.slice(0, 5).map((r) => [r.qp, r.dqp, 'keV']));
   }
+
+  /* What a decay to a level has left for its particles, keV: the energy there is less the level fed, and less another part. '' where nothing is known. */
+  function leftFor(r, level, less = 0) {
+    const l = SCH.levelEnergy(level);
+    const e = l && !l.off ? SCH.energyOf(r, now.sel.k, stateOf(now.sel)) - l.e - less : NaN;
+    return e > 0 ? String(+e.toPrecision(6)) : '';
+  }
+  /* An end point, keV: the file's, or where it gives none, what there is left. */
+  const endPoint = (r, x) => (x[0] ? { v: x[0], u: x[1], given: true } : { v: leftFor(r, x[5]), u: '', given: false });
+  /* That of positrons, which the file does not give: the energy of such a branch there is that of electron capture, and a pair of
+     electrons more. */
+  const PAIR = 1021.998;
 
   /* What is said of γ rays whose intensities are not per 100 decays; shares: they are relative only to the others from their level. */
   const relativeText = (shares) => (shares
@@ -448,22 +507,22 @@
     const lv = (text) => esc(DOM.energyText(text));
     for (const r of others.concat(sf)) {
       if (r === sf[0]) html.push(`<details class="nz-sf"><summary>Spontaneous fission: γ rays of ${plural(sf.length, 'fission fragment', 'fission fragments')}</summary>`);
-      const under = state.idx.get(r.under[0], r.under[1]);
-      html.push(`<section class="nz-rad"><h4>${supHtml(C.modeText(modeOf(r, sel)))} decay <span class="nz-dim">· data set “${esc(r.dsid)}”, under ${under ? nameHtml(r.under[0], r.under[1], 0, under) : esc(r.under.join(','))}${r.br ? ` · branching ${vu(r.br, r.dbr)}` : ''}${r.qp ? ` · Q = ${valUnc(r.qp, r.dqp, 'keV')}` : ''}</span></h4>`);
+      const under = nameHtml(r.under[0], r.under[1], 0, state.idx.get(r.under[0], r.under[1]));
+      html.push(`<section class="nz-rad"><h4>${r.mode === 'SF' ? `The fragment ${under}` : `${supHtml(C.modeText(modeOf(r, sel)))} decay to ${under}`}</h4><div class="nz-sub">data set <span class="nz-raw">${esc(r.dsid)}</span>${r.br ? ` · branching ${vu(r.br, r.dbr)}` : ''}${r.qp ? ` · Q = ${valUnc(r.qp, r.dqp, 'keV')}` : ''}</div>`);
       /* What it is of, where that is not plain: the one in place of the state's own has said so over the chart. */
       const w = now.other ? null : SCH.whose(r, sel, nucOf);
       if (w) html.push(`<p class="nz-note">${supHtml(w.text)}</p>`);
       const block = (label, head, rows, [iE, iI, iLevel], cellsOf) => { if (rows && rows.length) html.push(table(label, rows.length, head, ordered(rows, iE, iI, iLevel), cellsOf)); };
       const to = (r.g || []).length ? finalsOf(r) : [];
-      block('γ rays', `<th>E<sub>γ</sub> (keV)</th><th>I<sub>γ</sub> (${r.grel === 2 ? 'in its level' : r.grel ? 'relative' : '% per decay'})</th><th class="text">Mult.</th><th>From → to level (keV)</th>`, r.g, [0, 2, 5],
+      block('γ rays', [['E<sub>γ</sub> (keV)'], [`I<sub>γ</sub> (${r.grel === 2 ? 'in its level' : r.grel ? 'relative' : '% per decay'})`], ['Mult.', true], ['From → to level (keV)']], r.g, [0, 2, 5],
         (g) => `<td>${vu(DOM.energyText(g[0], g[1]), g[1])}</td><td>${vu(g[2], g[3])}</td><td class="text">${esc(g[4] || '')}</td><td>${lv(g[5])}${to.length && g[5] ? ` → ${lv(to[r.g.indexOf(g)]) || '?'}` : ''}</td>`);
-      block('α particles', '<th>E<sub>α</sub> (keV)</th><th>I<sub>α</sub> (% per decay)</th><th>To level (keV)</th><th>HF</th>', r.al, [0, 2, 4],
+      block('α particles', [['E<sub>α</sub> (keV)'], ['I<sub>α</sub> (% per decay)'], ['To level (keV)'], ['HF']], r.al, [0, 2, 4],
         (x) => `<td>${vu(x[0], x[1])}</td><td>${vu(x[2], x[3])}</td><td>${lv(x[4])}</td><td>${vu(x[5])}</td>`);
-      block('β⁻ branches', '<th>E<sub>max</sub> (keV)</th><th>E<sub>mean</sub> (keV)</th><th>I<sub>β</sub> (% per decay)</th><th>To level (keV)</th><th>log ft</th>', r.b, [null, 3, 5],
-        (x) => { const e = endPoint(r, x); return `<td>${vu(e.v, e.u)}</td><td>${vu(x[2])}</td><td>${vu(x[3], x[4])}</td><td>${lv(x[5])}</td><td>${vu(x[6])}</td>`; });
-      block('ε and β⁺ branches', '<th>I<sub>β⁺</sub> (%)</th><th>I<sub>ε</sub> (%)</th><th>E<sub>mean</sub>(β⁺) (keV)</th><th>To level (keV)</th><th>log ft</th>', r.ec, [null, 3, 6],
+      block('β<sup>−</sup> branches', [['E<sub>max</sub> (keV)'], ['E<sub>mean</sub> (keV)'], ['I<sub>β</sub> (% per decay)'], ['To level (keV)'], ['log ft']], r.b, [null, 3, 5],
+        (x) => { const e = endPoint(r, x); return `<td>${vu(e.v, e.u)}${e.v && !e.given ? '*' : ''}</td><td>${vu(x[2])}</td><td>${vu(x[3], x[4])}</td><td>${lv(x[5])}</td><td>${vu(x[6])}</td>`; });
+      block('ε and β<sup>+</sup> branches', [['I<sub>β+</sub> (%)'], ['I<sub>ε</sub> (%)'], ['E<sub>mean</sub>(β<sup>+</sup>) (keV)'], ['To level (keV)'], ['log ft']], r.ec, [null, 3, 6],
         (x) => `<td>${vu(x[1], x[2])}</td><td>${vu(x[3], x[4])}</td><td>${vu(x[5])}</td><td>${lv(x[6])}</td><td>${vu(x[7])}</td>`);
-      block('Particles', '<th class="text">Particle</th><th>E (keV)</th><th>I</th><th>To level (keV)</th>', r.p, [1, 3, 5],
+      block('Particles', [['Particle', true], ['E (keV)'], ['I'], ['To level (keV)']], r.p, [1, 3, 5],
         (x) => `<td class="text">${esc(PARTICLE[x[0]] || x[0])}</td><td>${vu(x[1], x[2])}</td><td>${vu(x[3], x[4])}</td><td>${lv(x[5])}</td>`);
       if (r.grel) html.push(`<p class="nz-note">${relativeText(r.grel === 2)}</p>`);
       html.push('</section>');
@@ -479,7 +538,7 @@
     const sorted = state.radSort === 'intensity' ? lines.slice().sort((p, q) => q.i - p.i) : lines;
     const s = now.kind === 'a' ? 'α' : 'γ';
     return table(`${now.kind === 'a' ? 'α particles' : 'γ rays'} per 100 decays of ${supHtml(nameOf(now.sel))}`, lines.length,
-      `<th>E<sub>${s}</sub> (keV)</th><th>I<sub>${s}</sub> (%)</th><th class="text">Given off by</th><th class="text">Decay</th>`, sorted,
+      [[`E<sub>${s}</sub> (keV)`], [`I<sub>${s}</sub> (%)`], ['Given off by', true], ['Decay', true]], sorted,
       (l) => `<td>${l.made ? '511.0' : tableValue(DOM.energyText(l.row[0], l.row[1]), l.row[1])}</td><td>${signOf(l)}${supHtml(iText(l.i))}</td><td class="text">${nucLink(l.from.z, l.from.a, l.from.k)}</td><td class="text">${l.made ? '<span class="nz-dim">annihilation</span>' : supHtml(C.modeText(modeOf(l.rad, l.from)))}</td>`);
   }
 
@@ -492,11 +551,16 @@
       out.push(`Taken along: ${parts.join(', ')}. Each line is at the share of the decays of ${who} that passes through the nuclide that gives it off: what is counted once the daughters decay as fast as they are made. The tables of each nuclide’s own data sets are on its own Radiation tab.`);
     }
     const made = sets.g.lines.filter((l) => l.made);
-    if (made.length && kind === 'g') out.push(`The annihilation line at 511.0 keV${opt.carried.length ? '' : `, ${supHtml(iText(made[0].i))} per 100 decays,`} is worked out here, two photons for each positron: ENSDF has no record of it.`);
+    if (made.length && kind === 'g') {
+      const { i, over } = made[0], alone = !opt.carried.length;
+      out.push(`The annihilation line at 511.0 keV${alone ? `, ${supHtml(iText(i))} per 100 decays,` : ''} is worked out here, two photons for each positron: ENSDF has no record of it.${alone && over ? ` The positrons in the data set add up to ${String(+over.toPrecision(4))} per 100 decays; one is counted for each decay.` : ''}`);
+    }
+    /* A decay that two data sets tell of (ensdf-lines.js once()). */
+    if (now.has.length) for (const t of sets[kind].twice) out.push(`The ${supHtml(C.modeText(modeOf(t.rad, t.from)))} decay of ${nameHtml(t.from.z, t.from.a, t.from.k, state.idx.get(t.from.z, t.from.a))} is in the database twice over. The chart has the lines of the data set <span class="nz-raw">${esc(t.by.dsid)}</span>${opt.carried.length ? '' : ', and the tables have those of both'}.`);
     const { limit, none, relative } = sets[kind].left;
     const less = [limit ? `${limit} given only as an upper limit` : '', none ? `${none} with no intensity in the file` : '', relative ? `${relative} of a data set with relative intensities only` : ''].filter(Boolean);
     if (now.has.length && less.length) out.push(`Not on the chart: ${less.join(', ')}.`);
-    if (!opt.carried.length && list.some((r) => (r.b || []).some((x) => !x[0] && endPoint(r, x).v))) out.push('An end point E<sub>max</sub> without an uncertainty is worked out from the Q-value and the level fed: ENSDF gives one only where it was measured.');
+    if (!opt.carried.length && list.some((r) => (r.b || []).some((x) => !x[0] && endPoint(r, x).v))) out.push('An end point E<sub>max</sub> with an asterisk is worked out, the Q-value less the level fed: ENSDF gives one only where it was measured.');
     out.push('X-rays and conversion electrons are not records in ENSDF and are not listed.');
     return out;
   }
@@ -504,65 +568,81 @@
   /* ---------------------------------------------------------------------
      The tab saved
      --------------------------------------------------------------------- */
-  const releaseTag = () => (state.source ? state.source.summary.release.id || 'ensdf' : 'ensdf');
   const asciiName = (z, a, k) => C.name(z, a, k, state.idx.get(z, a)).text;
-  const fileName = (what, ext) => `ensdf-${releaseTag()}-${C.name(now.sel.z, now.sel.a, now.sel.k, state.idx.get(now.sel.z, now.sel.a)).key}${now.who ? SCH.tagForFile(now.who) : ''}-${what}${now.opt.carried.length ? '-with-daughters' : ''}.${ext}`;
+  /* "ensdf-260901-60Co-radiation", a picture "ensdf-260901-60Co-gamma". */
+  const fileName = (how) => `ensdf-${releaseId()}-${C.name(now.sel.z, now.sel.a, now.sel.k, state.idx.get(now.sel.z, now.sel.a)).key}${now.who ? SCH.tagForFile(now.who) : ''}-${how === 'png' || how === 'svg' ? (now.kind === 'a' ? 'alpha' : 'gamma') : 'radiation'}${now.opt.carried.length ? '-with-daughters' : ''}`;
 
-  function radiationCsv() {
-    if (!now || !now.list.length) return;
-    const rows = now.opt.carried.length ? togetherRows() : ownRows();
-    download(fileName('radiation', 'csv'), String.fromCharCode(0xFEFF) + rows.map((r) => r.map(cell).join(',')).join('\r\n'), 'text/csv');
+  /* The chart drawn once more by itself, in the colours of the theme that is on just then, as wide as a page. */
+  function picture() {
+    if (!now || !chart) return null;
+    const series = seriesOf(now.sel, now.opt, now.sets[now.kind].lines);
+    const made = KVOT_ENSDF_SPECTRUM.createSpectrum(document.createElement('div'), { width: PICTURE });
+    const drawing = drawingOf(series);
+    made.render(drawing);
+    if (chart.range) made.setRange(chart.range);
+    made.setOnly(held);
+    const less = without().map(nameOf);
+    const shown = drawing.kinds.filter((k) => made.kinds.includes(k.key));
+    return {
+      title: `The ${kindText()} of ${chartOf()}`,
+      lines: less.length ? [`Without the lines of ${less.join(', ')}, whose data could not be loaded.`] : [],
+      drawing: made.svg,
+      keys: shown.length > 1 ? shown.map((k) => ({ text: k.label, colour: k.color, line: { width: 3 } })) : [],
+    };
   }
 
-  function ownRows() {
-    const head = ['decay', 'data set', 'filed under', 'radiation', 'energy (keV)', 'unc', 'intensity', 'unc', 'intensity is', 'mean energy (keV)',
-      'level (keV): a gamma ray leaves it, the others feed it', 'multipolarity', 'log ft', 'hindrance factor', 'final level (keV) of a gamma ray', 'energy is', 'the data set is of'];
-    const rows = [head];
+  saves('radiation', {
+    what: 'the radiation',
+    any: () => !!now && state.tab === 'radiation' && (now.list.length > 0 || now.has.length > 0),
+    title: () => (now.opt.carried.length ? `The lines of ${asciiName(now.sel.z, now.sel.a, now.sel.k)} with its daughters` : `The radiation of ${now.who ? C.asciiText(now.who.full) : asciiName(now.sel.z, now.sel.a, now.sel.k)}`),
+    name: fileName,
+    picture,
+    about: () => {
+      if (!now.opt.carried.length) return [];
+      return [['daughters', now.opt.id === 'all' ? `every one that lives shorter than ${asciiName(now.sel.z, now.sel.a, now.sel.k)}, down to the first that does not` : now.opt.text],
+        ...(without().length ? [['not in this file', `the lines of ${without().map((c) => asciiName(c.z, c.a, c.k)).join(', ')}, whose data could not be loaded`]] : [])];
+    },
+    tables: () => [now.opt.carried.length ? togetherTable() : ownTable()],
+  });
+  const T = (name, width) => ({ name, width, text: true });
+
+  function ownTable() {
+    const columns = [T('decay'), T('data set', 28), T('filed under'), T('radiation', 16), 'energy (keV)', T('unc'), 'intensity', T('unc'), T('intensity is', 16), 'mean energy (keV)',
+      { name: 'level (keV): a gamma ray leaves it, the others feed it', width: 18 }, T('multipolarity'), T('log ft'), T('hindrance factor'), 'final level (keV) of a gamma ray', T('energy is'), T('the data set is of')];
+    const rows = [];
     const particle = { N: 'neutron', P: 'proton', A: 'alpha', D: 'deuteron', T: 'triton' };
+    const WORKED = 'worked out from Q and the level';
     for (const r of now.list) {
       const lead = [r.mode, r.dsid, state.idx.get(r.under[0], r.under[1]) ? asciiName(r.under[0], r.under[1], 0) : r.under.join(',')];
       const w = SCH.whose(r, now.sel, nucOf), of = w ? C.asciiText(w.full) : asciiName(now.sel.z, now.sel.a, now.sel.k);
-      const put = (...cells) => { const row = [...lead, ...cells]; while (row.length < head.length - 1) row.push(''); rows.push([...row, of]); };
+      const put = (...cells) => { const row = [...lead, ...cells]; while (row.length < columns.length - 1) row.push(''); rows.push([...row, of]); };
       const pct = '% per decay';
       const to = finalsOf(r);
       (r.g || []).forEach((x, i) => put('gamma', x[0], x[1], x[2], x[3], r.grel === 2 ? 'relative to the others from the same level' : r.grel ? 'relative' : pct, '', x[5], x[4], '', '', to[i] || ''));
       for (const x of r.al || []) put('alpha', x[0], x[1], x[2], x[3], pct, '', x[4], '', '', x[5]);
       for (const x of r.b || []) {
         const e = endPoint(r, x);
-        put('beta-, end point', e.v, e.u, x[3], x[4], pct, x[2], x[5], '', x[6], '', '', e.v && !e.given ? 'worked out from Q and the level' : '');
+        put('beta-, end point', e.v, e.u, x[3], x[4], pct, x[2], x[5], '', x[6], '', '', e.v && !e.given ? WORKED : '');
       }
       for (const x of r.ec || []) {
-        if (x[1]) put('beta+, end point', x[0], '', x[1], x[2], pct, x[5], x[6], '', x[7]);
-        if (x[3]) put('electron capture', x[0], '', x[3], x[4], pct, '', x[6], '', x[7]);
+        const end = x[1] ? leftFor(r, x[6], PAIR) : '';
+        if (x[1]) put('beta+, end point', end, '', x[1], x[2], pct, x[5], x[6], '', x[7], '', '', end ? WORKED : '');
+        if (x[3] || x[0]) put('electron capture', x[0], '', x[3], x[4], x[3] ? pct : '', '', x[6], '', x[7]);
       }
       for (const x of r.p || []) put(particle[x[0]] || x[0], x[1], x[2], x[3], x[4], '', '', x[5]);
     }
-    return rows;
+    return { name: 'Radiation', columns, rows };
   }
 
-  function togetherRows() {
-    const { sel, opt, sets } = now;
-    const who = asciiName(sel.z, sel.a, sel.k);
-    const rows = [
-      [`ENSDF: the lines of ${who} with its daughters`],
-      ['release', state.source.label],
-      ['daughters', opt.id === 'all' ? `every one that lives shorter than ${who}, down to the first that does not` : opt.text],
-      ...(without().length ? [['not in this file', `the lines of ${without().map((c) => asciiName(c.z, c.a, c.k)).join(', ')}, whose data could not be loaded`]] : []),
-      [],
-      ['radiation', 'energy (keV)', 'unc', `intensity (% of the decays of ${who})`, 'intensity is', 'given off by', 'decay', `share of the decays of ${who} through it`, 'data set'],
-    ];
+  function togetherTable() {
+    const { sel, sets } = now;
+    const who = asciiName(sel.z, sel.a, sel.k), rows = [];
     for (const [k, word] of [['g', 'gamma'], ['a', 'alpha']]) {
       for (const l of sets[k].lines) {
         rows.push([l.made ? 'annihilation of positrons' : word, l.made ? '511.0' : l.row[0], l.made ? '' : l.row[1], +l.i.toPrecision(6), { '≥': 'at least', '>': 'more than', '≈': 'about' }[signOf(l).trim()] || '', asciiName(l.from.z, l.from.a, l.from.k), l.mode, +l.f.toPrecision(6), l.made ? '' : l.rad.dsid]);
       }
     }
-    return rows;
-  }
-
-  /* The chart's file says itself what is in it. */
-  function chartFile() {
-    const less = without().map(nameOf);
-    return chart.file([`The ${kindText()} of ${chartOf()}. ${state.source.label}.`, ...(less.length ? [`Without the lines of ${less.join(', ')}, whose data could not be loaded.`] : [])], $('nzRadKeys').children.length ? kindsShown() : []);
+    return { name: 'Radiation', columns: [T('radiation', 16), 'energy (keV)', T('unc'), { name: `intensity (% of the decays of ${who})`, width: 20 }, T('intensity is'), T('given off by'), T('decay'), { name: `share of the decays of ${who} through it`, width: 20 }, T('data set', 30)], rows };
   }
 
   /* Set up once as the page starts. The chart is drawn to the width of its pane, in the next frame, as the Inventory tab's is. */
@@ -590,8 +670,9 @@
     sections: [
       { heading: 'The chart', list: [
         'Point at a stick for what it is. A click picks it, and the line under the chart then has a way to the other nuclides with a line at that energy.',
-        'Drag across the chart to see a part of it by itself; **All of them** brings the rest back.',
-        '**Scale: log** gives weak lines room beside strong ones; a press makes the intensities linear.',
+        'Drag across the chart to see a part of it by itself, or type where it is to begin and end; **All of them** brings the rest back.',
+        'A **log** scale gives weak lines room beside strong ones; a **linear** one shows how much stronger the strong ones are.',
+        'On the keyboard the arrow keys go from line to line, and those up and down to the next stronger and weaker; + and − show a part, and 0 all of it.',
         'Where the lines have several colours, point at one of the names under the chart to pick its lines out, or press it to keep them so.',
         'Over the chart stands what the intensities are. Where a data set does not give them for 100 decays, they are relative to one another, and in a few only to the other γ rays from the same level: those from different levels cannot then be compared.',
       ] },
@@ -605,7 +686,7 @@
       ] },
       { heading: 'Worked out, not read', list: [
         'The annihilation line at 511 keV: two photons for each positron. ENSDF has no record of it. Its stick is dashed.',
-        'The end point of a β branch without an uncertainty: the Q-value less the level fed.',
+        'The end point of a β branch that has an asterisk: the Q-value less the level fed.',
         'The level a γ ray ends in: from its energy, or from the same γ ray in the daughter’s adopted data.',
       ] },
       { heading: 'Not there', list: [
@@ -628,8 +709,8 @@
     'nz:radWith': (ev, el) => { state.rad.with = el.value; renderRadiation(); saveState(); },
     /* A data set to show in place of the state's own; pressed again, those are back. */
     'nz:radSet': (ev, el) => { const i = +el.dataset.i; picked.i = i === picked.i ? -1 : i; state.radAll = false; renderRadiation(); },
-    'nz:radLog': () => { state.rad.log = !state.rad.log; drawTools(); drawSpectrum(); saveState(); },
-    'nz:radSort': (ev, el) => { state.radSort = el.dataset.sort === 'intensity' ? 'intensity' : 'energy'; drawTools(); drawTables(); saveState(); },
+    'nz:radLog': (ev, el) => { state.rad.log = el.dataset.value === 'log'; drawTools(); drawSpectrum(); saveState(); },
+    'nz:radSort': (ev, el) => { state.radSort = el.dataset.value; drawTools(); drawTables(); saveState(); },
     'nz:radAll': () => { state.radAll = true; drawTables(); },
     'nz:radHold': (ev, el) => {
       const k = el.dataset.key;
@@ -637,14 +718,14 @@
       el.setAttribute('aria-pressed', String(held.has(k)));
       if (chart) chart.setOnly(held);
     },
-    'nz:radWhole': () => { if (chart) chart.setRange(null); },
+    'nz:radWhole': () => { if (chart) { chart.setRange(null); chart.svg.focus(); } },
+    'nz:radRange': () => takeRange(),
+    'nz:radRangeKey': (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); takeRange(); } },
     'nz:radFind': (ev, el) => ui.lookUp(now.kind, +el.dataset.e),
-    'nz:radSvg': () => { if (chart) download(fileName(now.kind === 'a' ? 'alpha' : 'gamma', 'svg'), chartFile().text, 'image/svg+xml'); },
-    'nz:radPng': () => { if (chart) { const f = chartFile(); savePng(f.text, f.width, f.height, fileName(now.kind === 'a' ? 'alpha' : 'gamma', 'png'), 'ensdf:radPng', 'chart'); } },
   });
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    renderRadiation, radiationCsv, setupRadiation, relativeText,
+    renderRadiation, setupRadiation, relativeText,
   });
 }(EnsdfUI));

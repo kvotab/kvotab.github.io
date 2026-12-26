@@ -18,6 +18,11 @@
    that no label lies on an arrow: a ray's label leans up from the level it
    leaves, over the empty ends of the levels above.
 
+   For the keyboard the levels and the rays are one stop: up and down go from
+   level to level, left and right from ray to ray, and from a ray up and down
+   go to the level it leaves and the one it ends in. What has the keyboard is
+   picked out as what the pointer is on.
+
    SVG, as the chain is. One global: KVOT_ENSDF_SCHEME_SVG.
    ========================================================================== */
 /* global KVOT_ENSDF, KVOT_ENSDF_CORE, KVOT_ENSDF_DOM, KVOT_ENSDF_SCHEME */
@@ -187,15 +192,20 @@
    *   the energy there is for it (keV), the daughter, and what
    *   ensdf-scheme.js's scheme() and shown() make of it
    * @param {Object} [opt] - bg: the colour of what the drawing stands on, so that
-   *   it has no edge; caption: lines of text for the foot; onPick(state): a
-   *   nuclide's name was pressed; onPoint(what, ev): the pointer is on a
-   *   ray {block, ray} or a level {block, level}, or, with null, on neither;
-   *   onPress(what, ev): one of them, or with null none, was clicked
-   * @returns {{width: number, height: number, mark: function(Object|null)}} mark
-   *   picks out a ray with those that can come in one decay with it, or a
-   *   level with the rays at it; null lets go
+   *   it has no edge; caption: lines of text for the foot; still: a drawing
+   *   for a file, with nothing in it to press; label(what): a ray {block, ray}
+   *   or a level {block, level} in words; onPick(state): a nuclide's name was
+   *   pressed; onPoint(what, at): the pointer or the keyboard is on a ray or a
+   *   level, or, with null, on neither; at is where, {clientX, clientY};
+   *   onPress(what, at): one of them, or with null none, was pressed
+   * @returns {{width: number, height: number, mark: function(Object|null), hold: function(Object|null)}}
+   *   mark picks out a ray with those that can come in one decay with it, or a
+   *   level with the rays at it, and null lets go; hold says which is kept
+   *   picked out
    */
   function render(svg, parent, blocks, opt = {}) {
+    if (drawings.has(svg)) drawings.get(svg).abort();
+    drawings.set(svg, new AbortController());
     svg.replaceChildren();
     svg.classList.remove('picking');
     const col = colours(opt.bg);
@@ -245,12 +255,15 @@
     svg.setAttribute('font-family', DOM.FONT);
     svg.setAttribute('font-size', G.font);
     const ground = el('rect', { x: 0, y: 0, width, height, fill: col.bg }, svg);
-    ground.addEventListener('click', (ev) => { if (opt.onPress) opt.onPress(null, ev); });
+    if (!opt.still) ground.addEventListener('click', (ev) => { if (opt.onPress) opt.onPress(null, ev); });
     const put = (g, tx, ty, text, attrs) => richText(el('text', { x: f1(tx), y: f1(ty), fill: col.ink, ...attrs }, g), text, (attrs && attrs['font-size']) || G.font);
     /* A nuclide's name, to press. */
     const name = (g, tx, ty, text, size, state, anchor) => {
-      const n = el('g', { class: 'nz-node nz-scheme-name', tabindex: 0, role: 'button', 'aria-label': C.asciiText(text) }, g);
+      /* The ink on the group as well: a line under the name takes its colour from there. */
+      const n = el('g', { class: 'nz-node nz-scheme-name', fill: col.ink }, g);
       put(n, tx, ty, text, { 'font-size': size, 'font-weight': 700, 'text-anchor': anchor });
+      if (opt.still) return;
+      for (const [k, v] of [['tabindex', 0], ['role', 'button'], ['aria-label', C.name(state.z, state.a, state.k, state.nuc).long]]) n.setAttribute(k, v);
       const go = (ev) => { ev.stopPropagation(); if (opt.onPick) opt.onPick(state); };
       n.addEventListener('click', go);
       n.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(ev); } });
@@ -270,6 +283,7 @@
     }
 
     const parts = laid.map((p, bi) => ({ bi, ...block(svg, p, bi, { col, put, name, bus: p === left ? busL : busR, lineY, opt }) }));
+    if (!opt.still) setupKeys(svg, laid, parts, opt);
 
     caption.forEach((t, i) => put(svg, G.pad, foot + G.pad + i * 13 - 2, t, { 'font-size': 9.5, fill: col.muted }));
 
@@ -291,8 +305,69 @@
         for (const [i, g] of rows) g.classList.toggle('on', at.has(i));
       }
     }
-    return { width, height, mark };
+    const same = (p, q) => !!p && !!q && p.block === q.block && p.ray === q.ray && p.level === q.level;
+    function hold(what) {
+      for (const { bi, rays, rows } of parts) {
+        for (const [i, g] of rays) g.setAttribute('aria-pressed', String(same(what, { block: bi, ray: i })));
+        for (const [i, g] of rows) g.setAttribute('aria-pressed', String(same(what, { block: bi, level: i })));
+      }
+    }
+    if (!opt.still) hold(null);
+    return { width, height, mark, hold };
   }
+
+  /* The levels and the rays for the keyboard: which of them the Tab key comes to, and the ways between them. */
+  function setupKeys(svg, laid, parts, opt) {
+    const stops = [];        // {g, what, level: {bi, n} or ray: {bi, i, x}}
+    laid.forEach(({ L }, bi) => {
+      L.rows.forEach((r, n) => stops.push({ g: parts[bi].rows.get(r.i), what: { block: bi, level: r.i }, bi, n }));
+      L.rays.forEach((r) => stops.push({ g: parts[bi].rays.get(r.i), what: { block: bi, ray: r.i }, bi, ray: r }));
+    });
+    const only = (to) => { for (const s of stops) s.g.setAttribute('tabindex', s === to ? 0 : -1); };
+    const rays = stops.filter((s) => s.ray);
+    const level = (bi, i) => stops.find((s) => !s.ray && s.bi === bi && s.what.level === i);
+    const nth = (bi, n) => stops.find((s) => !s.ray && s.bi === bi && s.n === n);
+    only(nth(0, 0));
+    /* From a level, the rays that leave it; from one that none leaves, those that come to it. */
+    const beside = (s, way) => {
+      const l = laid[s.bi].b.scheme.levels[s.what.level];
+      const own = rays.filter((r) => r.bi === s.bi && l.out.includes(r.what.ray)), into = rays.filter((r) => r.bi === s.bi && l.in.includes(r.what.ray));
+      const of = own.length ? own : into;
+      return of[way > 0 ? 0 : of.length - 1];
+    };
+    const next = (s, key) => {
+      if (key === 'Home') return nth(0, 0);
+      if (key === 'End') return stops.filter((x) => !x.ray && x.bi === laid.length - 1).pop();
+      const way = key === 'ArrowRight' || key === 'ArrowDown' ? 1 : -1, across = key === 'ArrowRight' || key === 'ArrowLeft';
+      if (s.ray) {
+        if (across) return rays[rays.indexOf(s) + way];
+        const r = laid[s.bi].b.scheme.rays[s.what.ray];
+        return level(s.bi, way > 0 ? r.to : r.from);
+      }
+      return across ? beside(s, way) : nth(s.bi, s.n + way);
+    };
+    const place = (g) => { const r = g.getBoundingClientRect(); return { clientX: Math.min(r.right, window.innerWidth - 40), clientY: r.top + Math.min(r.height, 40) }; };
+    svg.addEventListener('focusin', (ev) => {
+      const s = stops.find((x) => x.g === ev.target);
+      if (!s) return;
+      only(s);
+      if (opt.onPoint && s.g.matches(':focus-visible')) opt.onPoint(s.what, place(s.g));
+    }, { signal: signalOf(svg) });
+    svg.addEventListener('focusout', (ev) => { if (opt.onPoint && stops.some((x) => x.g === ev.target)) opt.onPoint(null, { clientX: 0, clientY: 0 }); }, { signal: signalOf(svg) });
+    svg.addEventListener('keydown', (ev) => {
+      const s = stops.find((x) => x.g === ev.target);
+      if (!s || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (ev.key === 'Enter' || ev.key === ' ') { if (opt.onPress) opt.onPress(s.what, place(s.g)); }
+      else if (/^(Arrow(Up|Down|Left|Right)|Home|End)$/.test(ev.key)) {
+        const to = next(s, ev.key);
+        if (to) { to.g.focus({ preventScroll: true }); to.g.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+      } else return;
+      ev.preventDefault();
+    }, { signal: signalOf(svg) });
+  }
+  /* What was listened for in the drawing before this one is let go of with it. */
+  const drawings = new WeakMap();
+  const signalOf = (svg) => drawings.get(svg).signal;
 
   /* One daughter drawn at its place: its levels, what feeds them, its rays. */
   function block(svg, p, bi, o) {
@@ -302,6 +377,9 @@
     const guides = el('g', { stroke: col.grid, 'stroke-width': 1 }, g);
     const rowsG = el('g', {}, g), raysG = el('g', {}, g);
     const point = (e, what) => {
+      if (opt.still) return;
+      e.setAttribute('role', 'button');
+      if (opt.label) e.setAttribute('aria-label', opt.label(what));
       e.addEventListener('pointerenter', (ev) => { if (ev.pointerType !== 'touch' && opt.onPoint) opt.onPoint(what, ev); });
       e.addEventListener('pointerleave', (ev) => { if (ev.pointerType !== 'touch' && opt.onPoint) opt.onPoint(null, ev); });
       e.addEventListener('click', (ev) => { if (opt.onPress) opt.onPress(what, ev); });
@@ -320,13 +398,14 @@
       if (r.j) put(row, 2, r.y - 3, r.j);
       put(row, L.eX, r.y + 3.5, r.e);
       if (r.life) put(row, L.lifeX, r.y + 3.5, r.life, { fill: col.line });
-      if (r.name) o.name(row, L.lifeX + (r.life ? textWidth(r.life, G.font) + 6 : 0), r.y + 3.5, r.name, G.font, { z: b.z, a: b.a, k: r.l.k });
-      /* As tall as the text beside the line, to point at. */
-      el('path', { d: `M0,${f1(r.y)} H${f1(L.width)}`, stroke: 'transparent', 'stroke-width': 11, 'pointer-events': 'stroke' }, row);
+      /* As tall as the text beside the line, to point at; seen as a frame while the keyboard is on the level. */
+      el('rect', { class: 'nz-scheme-hit', x: -2, y: f1(r.y - 5.5), width: f1(L.width + 4), height: 11, rx: 3, fill: 'transparent', 'data-screen': 1 }, row);
       point(row, { block: bi, level: r.i });
+      /* A state of its own has a name to press, beside the level and not a part of what the level says. */
+      if (r.name) o.name(rowsG, L.lifeX + (r.life ? textWidth(r.life, G.font) + 6 : 0), r.y + 3.5, r.name, G.font, { z: b.z, a: b.a, k: r.l.k, nuc: b.nuc });
       rows.set(r.i, row);
     }
-    if (b.nuc || b.a) o.name(g, 2, lowest.y + 20, C.plainName(b.z, b.a, 0, b.nuc), G.name, { z: b.z, a: b.a, k: 0 });
+    if (b.nuc || b.a) o.name(g, 2, lowest.y + 20, C.plainName(b.z, b.a, 0, b.nuc), G.name, { z: b.z, a: b.a, k: 0, nuc: b.nuc });
 
     /* The line down from the parent in the colour the chart gives the decay mode, and an arrow from it into each level fed. */
     if (b.side !== 'own') {
@@ -371,7 +450,7 @@
         const v = el('tspan', { dx: 5, fill: col.line }, t);
         richText(v, r.v, G.font);
       }
-      el('path', { d: `M${f1(r.x)},${f1(r.y0)} V${f1(r.y1)}`, stroke: 'transparent', 'stroke-width': G.ray - 2, 'pointer-events': 'stroke' }, ray);
+      el('rect', { class: 'nz-scheme-hit', x: f1(r.x - G.ray / 2 + 1), y: f1(r.y0), width: G.ray - 2, height: f1(Math.max(1, r.y1 - r.y0)), rx: 3, fill: 'transparent', 'data-screen': 1 }, ray);
       point(ray, { block: bi, ray: r.i });
       rays.set(r.i, ray);
     }

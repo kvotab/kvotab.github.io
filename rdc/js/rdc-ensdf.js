@@ -140,7 +140,9 @@
     if (st.st) return 'Stable';
     if (!(st.ts > 0)) return '?';
     const p = C.halfLifeParts(st);
-    const q = p.q === '<' || p.q === '>' || p.q === '≈' || p.q === '≤' || p.q === '≥' ? p.q : '';
+    /* The wider a level the shorter it lives: a width of less than so much is a half-life of more. */
+    const said = st.w ? C.lifeSign(st) : p.q;
+    const q = said === '<' || said === '>' || said === '≈' || said === '≤' || said === '≥' ? said : '';
     const doubt = p.doubtful ? ' ?' : '';
     const m = /^[<>~]?\s*([0-9.]+(?:[Ee][+-]?\d+)?)\s*([A-Za-z]+)/.exec(String(st.t || '').trim());
     const unit = m && UNIT[m[2].toUpperCase()];
@@ -359,6 +361,8 @@
       const p = {
         name: fission ? 'SF' : nameOf(e.to.z, e.to.a, e.to.k, e.to.nuc),
         br: e.pct === null ? 0 : e.pct / 100,
+        /* What the inventory goes by: an upper limit counts as far as the other branches leave room. */
+        counts: (e.counts ?? e.pct ?? 0) / 100,
         mode: modeLabel(e.mode),
         known: e.pct !== null, more: !!e.more, limit: e.limit || '', inferred: !!e.inferred,
         via: (e.via || []).map((v) => nameOfKey(idx, v.key)),
@@ -370,6 +374,7 @@
       same.more = same.more || p.more || (same.known !== p.known);
       same.known = same.known || p.known;
       same.br += p.br;
+      same.counts += p.counts;
       same.limit = same.limit || p.limit;
       same.inferred = same.inferred || p.inferred;
       for (const v of p.via) if (!same.via.includes(v)) same.via.push(v);

@@ -12,7 +12,12 @@
                  on the site, and what the page makes of an opened database
      ready()     that list made ready to be searched
      energies()  what a reader typed, as energies in keV
+     typed()     whether a text that may be anything is energies, and in keV
      carriers()  the long-lived states and what each carries with it
+     once()      the data sets of a state that count, where several are of
+                 one decay
+     twiceTold() whether a nuclide's lines have this one by another data set
+                 as well
      find()      the nuclides with a line at each of the energies asked for
      spectrum()  the other way: every line of one state, by itself or with
                  the short-lived daughters that follow it
@@ -83,9 +88,38 @@
     return out;
   }
 
+  /*
+    A decay may be in a database twice over: measured by two groups, each with
+    a data set of its own (20Na, 46K), or filed once more under another
+    half-life (26F, 45mSc, 159Sm, 213mRa). The lines of both are the same
+    photons, and one of the data sets counts: the one with the most lines,
+    and of two with as many the later one, which has the adopted half-life in
+    its name in all of these. What tells such data sets from the two halves
+    of one -- 137I has one for its gamma rays and one for its neutrons -- is
+    that they have a line in common, to what two measurements differ by.
+  */
+  const COMMON = 2.5;
+  /**
+   * @param {Array<{decay: string, e: number[], n: number}>} sets - the data
+   *   sets of one state in the order of the file: which decay each is of,
+   *   the energies of its lines, and how many of them can be counted
+   * @returns {Array} for each of them itself where it counts, and the one that counts in its place where it does not
+   */
+  function once(sets) {
+    const counts = [], out = new Array(sets.length);
+    const order = sets.map((s, i) => i).sort((p, q) => (sets[q].n - sets[p].n) || (sets[q].e.length - sets[p].e.length) || (q - p));
+    for (const i of order) {
+      const s = sets[i];
+      const twin = sets.length > 1 && counts.find((c) => c.decay === s.decay && s.e.some((e) => c.e.some((f) => Math.abs(e - f) <= COMMON)));
+      if (!twin) counts.push(s);
+      out[i] = twin || s;
+    }
+    return out;
+  }
+
   /**
    * A list of lines made ready to search: each kind's lines in the order of
-   * their energy.
+   * their energy, each line of a state once.
    *
    * @param {Object} lines - collect()
    * @returns {{g: Object, a: Object}} for each kind {n, e, i, who, sets}: e
@@ -95,7 +129,7 @@
   function ready(lines) {
     const out = {};
     for (const kind of Object.keys(KINDS)) {
-      const src = (lines && lines[kind]) || [];
+      const src = singly((lines && lines[kind]) || []);
       let n = 0;
       for (const s of src) n += s[4].length / 2;
       const e0 = new Float64Array(n), i0 = new Float64Array(n), w0 = new Int32Array(n);
@@ -111,6 +145,32 @@
     return out;
   }
 
+  /* collect()'s data sets without what they have twice over: a decay told by two of them, and a line that two of one
+     state have figure for figure -- 677.0 keV of 80Br, after either of its two decays. */
+  function singly(src) {
+    const states = new Map();
+    for (const s of src) { const key = `${s[0]},${s[1]},${s[2]}`, l = states.get(key); if (l) l.push(s); else states.set(key, [s]); }
+    const less = new Map();
+    for (const list of states.values()) {
+      if (list.length < 2) continue;
+      const sets = list.map((s) => { const e = s[4].filter((x, j) => j % 2 === 0); return { decay: s[3], e, n: e.length, s }; });
+      const seen = new Map();
+      once(sets).forEach((c, i) => {
+        const s = list[i];
+        if (c.s !== s) { less.set(s, null); return; }
+        const flat = [];
+        for (let j = 0; j < s[4].length; j += 2) {
+          const line = `${s[4][j]}|${s[4][j + 1]}`;
+          if (seen.has(line) && seen.get(line) !== s) continue;
+          seen.set(line, s);
+          flat.push(s[4][j], s[4][j + 1]);
+        }
+        if (flat.length < s[4].length) less.set(s, [s[0], s[1], s[2], s[3], flat]);
+      });
+    }
+    return less.size ? src.map((s) => (less.has(s) ? less.get(s) : s)).filter(Boolean) : src;
+  }
+
   /* The first line at or above an energy. */
   function firstAt(e, x) {
     let lo = 0, hi = e.length;
@@ -118,29 +178,64 @@
     return lo;
   }
 
+  /* Numbers without their uncertainty, as it is written after them: 661.66(2), 661.66 (2), 661.66 ± 0.02, 661.66 +- 0.02. */
+  const bare = (text) => text.replace(/(\d[.,]?)[ \t]*(?:\(\d+\)|(?:\u00B1|\+\/?-)[ \t]*(?:\d+[.,]?\d*|[.,]\d+))/g, '$1');
+
   /**
    * What a reader typed, as energies: "661.7", "1173.2 1332.5", "1173,2;
    * 1332,5". Energies are set apart by blanks or semicolons, and a comma is
    * the decimal mark -- unless a point is, when a comma sets energies apart
-   * as well ("1173.2,1332.5").
+   * as well ("1173.2,1332.5"). They are in keV, or in what is written after
+   * them: "1.17 1.33 MeV" are two in MeV. The first letters of a unit at the
+   * end of the text are one on its way, and no fault. An uncertainty after an
+   * energy, "661.66(2)" or "661.66 ± 0.02", is left aside.
    *
-   * @returns {{list: number[], bad: string[]}} the energies, each once, in
-   *   the order typed, and what could not be read as one
+   * @param {string} text
+   * @param {number} [most] - how many are taken
+   * @returns {{list: number[], bad: string[], more: boolean}} the energies,
+   *   each once, in the order typed, what could not be read as one, and
+   *   whether there were more than are taken
    */
-  function energies(text) {
+  function energies(text, most = MAX_ENERGIES) {
     const list = [], bad = [];
-    for (let tok of String(text || '').replace(/kev/gi, ' ').split(/[\s;]+/)) {
-      tok = tok.replace(/^,+|,+$/g, '');
-      if (!tok) continue;
-      const parts = tok.includes('.') ? tok.split(',') : [tok.replace(',', '.')];
-      for (const p of parts) {
-        if (!p) continue;
-        const v = /^(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(p) ? +p : NaN;
-        if (!(v > 0) || !Number.isFinite(v)) bad.push(p);
-        else if (!list.includes(v)) list.push(v);
+    /* Text, the unit it is in, text, the unit it is in, and last text without one. */
+    const parts = bare(String(text || '')).replace(/(\d[.,]?\s*)[km]e?\s*$/i, '$1').split(/([km]ev)/i);
+    for (let i = 0; i < parts.length; i += 2) {
+      const times = /^m/i.test(parts[i + 1] || '') ? 1000 : 1;
+      for (let tok of parts[i].split(/[\s;]+/)) {
+        tok = tok.replace(/^,+|,+$/g, '');
+        if (!tok) continue;
+        for (const p of tok.includes('.') ? tok.split(',') : [tok.replace(',', '.')]) {
+          if (!p) continue;
+          const v = /^(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(p) ? (times === 1 ? +p : +(p * times).toPrecision(12)) : NaN;
+          if (!(v > 0) || !Number.isFinite(v)) bad.push(p);
+          else if (!list.includes(v)) list.push(v);
+        }
       }
     }
-    return { list: list.slice(0, MAX_ENERGIES), bad, more: list.length > MAX_ENERGIES };
+    return { list: list.slice(0, most), bad, more: list.length > most };
+  }
+
+  /* No nuclide has a mass number above this, so that a number that is higher is no name begun. */
+  const MOST_A = 300;
+  /**
+   * Whether a text from a field that takes names is of energies: numbers
+   * with keV or MeV after them, or with decimals, or higher than a mass
+   * number goes, or more numbers than one.
+   *
+   * @returns {{list: number[], kinds: string[]}|null} the energies in keV,
+   *   and the kinds of line they may be of, the likelier first: the alpha
+   *   particles of nuclides that live a while have from 4 to 9 MeV, where
+   *   few gamma rays are
+   */
+  function typed(text) {
+    const m = /^([\d.,;\s]*\d[\d.,;\s]*)([km]ev)?$/i.exec(String(text || '').trim());
+    if (!m) return null;
+    const { list, bad } = energies(m[1], Infinity);
+    if (bad.length || !list.length) return null;
+    if (!m[2] && list.length === 1 && !/\d[.,]\d/.test(m[1]) && list[0] <= MOST_A) return null;
+    const keV = /^m/i.test(m[2] || '') ? list.map((e) => +(e * 1000).toPrecision(12)) : list;
+    return { list: keV, kinds: keV.every((e) => e >= 3500 && e <= 12000) ? ['a', 'g'] : ['g', 'a'] };
   }
 
   /*
@@ -292,11 +387,14 @@
    *     more, row, rad}, i in % of the state's decays, row and rad the line's
    *     row and its data set; for the annihilation of positrons, which is
    *     worked out and not a row, `made` in place of row: two photons for
-   *     each, rad the data set that has them (the last of several)
+   *     each, rad the data set that has them, and over, per cent, what its
+   *     positrons add up to where that is more than one in every decay
    *   relative: the state gives only relative intensities, and i is one;
    *     shares: relative only to the others from the same level
    *   left: lines not among them: those given only as an upper limit, those
    *     with no intensity, and those of a data set with relative ones
+   *   twice: the data sets of a decay that another one tells of as well,
+   *     and counts in its place: {from: {z, a, k}, rad, by}
    */
   function spectrum(who, carried, detailOf, kind, set) {
     const spec = KINDS[kind === 'a' ? 'a' : 'g'];
@@ -306,33 +404,66 @@
     /* Relative intensities will do for a state by itself that has no others. */
     const own = setsOf(members[0]).filter((r) => rowsOf(r).length);
     const relative = kind !== 'a' && members.length === 1 && own.length > 0 && own.every((r) => r.grel);
-    const left = { limit: 0, none: 0, relative: 0 };
+    const left = { limit: 0, none: 0, relative: 0 }, twice = [];
     const lines = [];
+    /* What a row is: a line that counts, or why it does not. */
+    const what = (r, x) => {
+      const e = P.num(x[spec.e]), i = P.num(x[spec.i]);
+      if (!(e > 0) || !Number.isFinite(e)) return null;
+      const why = kind !== 'a' && r.grel && !relative ? 'relative' : UPPER.has(String(x[spec.di] || '').toUpperCase()) ? 'limit' : !(i > 0) || !Number.isFinite(i) ? 'none' : '';
+      return { x, e, i, why };
+    };
     for (const m of members) {
       if (!(m.f > 0)) continue;
       const from = { z: m.z, a: m.a, k: m.k };
-      let plus = 0, by = null;
-      for (const r of setsOf(m)) {
-        for (const x of rowsOf(r)) {
-          const e = P.num(x[spec.e]), i = P.num(x[spec.i]);
-          if (!(e > 0) || !Number.isFinite(e)) continue;
-          if (kind !== 'a' && r.grel && !relative) { left.relative += 1; continue; }
-          if (UPPER.has(String(x[spec.di] || '').toUpperCase())) { left.limit += 1; continue; }
-          if (!(i > 0) || !Number.isFinite(i)) { left.none += 1; continue; }
+      const sets = setsOf(m).map((r) => { const rows = rowsOf(r).map((x) => what(r, x)).filter(Boolean); return { rad: r, decay: r.mode, rows, e: rows.map((x) => x.e), n: rows.filter((x) => !x.why).length }; });
+      const seen = new Map();
+      once(sets).forEach((c, at) => {
+        const s = sets[at], r = s.rad;
+        if (c !== s) { twice.push({ from, rad: r, by: c.rad }); return; }
+        for (const { x, e, i, why } of s.rows) {
+          if (why) { left[why] += 1; continue; }
+          const line = `${x[spec.e]}|${x[spec.i]}|${x[spec.di]}`;
+          if (seen.has(line) && seen.get(line) !== r) continue;
+          seen.set(line, r);
           lines.push({ e, i: i * m.f, from, mode: r.mode, f: m.f, more: !!m.more, row: x, rad: r });
         }
-        for (const x of r.ec || []) {
-          const i = P.num(x[1] || '');
-          if (i > 0 && Number.isFinite(i) && !UPPER.has(String(x[2] || '').toUpperCase())) { plus += i; by = r; }
-        }
-      }
-      if (kind !== 'a' && !relative && plus > 0) lines.push({ e: ELECTRON, i: 2 * plus * m.f, from, mode: by.mode, f: m.f, more: !!m.more, made: true, rad: by });
+      });
+      if (kind !== 'a' && !relative) lines.push(...annihilation(sets.map((s) => s.rad)).map((l) => ({ ...l, i: l.i * m.f, from, f: m.f, more: !!m.more })));
     }
     const group = { ...who, lines };
     const kept = lines.filter((l) => !twiceTold(l, group));
     kept.sort((p, q) => (p.e - q.e) || (q.i - p.i));
-    return { lines: kept, relative, shares: relative && own.every((r) => r.grel === 2), left };
+    return { lines: kept, relative, shares: relative && own.every((r) => r.grel === 2), left, twice };
   }
+
+  /*
+    The photons that the positrons of a state end in, two for each, from its
+    data sets: of several of one decay the one that has the most, and no more
+    than a positron in every decay, whatever the file's feedings add up to
+    (56Cu's to 128 %). None is made where a data set has them as a gamma ray
+    of its own, "511" with neither an uncertainty nor a level that it leaves:
+    110Sb, 150Tb and 205At.
+  */
+  function annihilation(sets) {
+    const by = new Map();
+    for (const r of sets) {
+      if ((r.g || []).some((x) => /^511(\.0*)?$/.test(x[0]) && !x[1] && !x[5] && P.num(x[2]) > 0)) return [];
+      let sum = 0;
+      for (const x of r.ec || []) {
+        const i = P.num(x[1] || '');
+        if (i > 0 && Number.isFinite(i) && !UPPER.has(String(x[2] || '').toUpperCase())) sum += i;
+      }
+      if (sum > 0 && !(by.has(r.mode) && by.get(r.mode).sum >= sum)) by.set(r.mode, { rad: r, sum });
+    }
+    if (!by.size) return [];
+    const all = [...by.values()], sum = all.reduce((t, x) => t + x.sum, 0), { rad } = all.reduce((p, q) => (q.sum > p.sum ? q : p));
+    return [{ e: ELECTRON, i: 2 * Math.min(sum, 100), mode: rad.mode, made: true, rad, ...(sum > 100.05 ? { over: sum } : {}) }];
+  }
+
+  /** What the intensity of a line is said to be, as a sign before it: '≥', '>', '≈' or ''. At the share of a state that is known only as a lower limit, every line is at least so strong. */
+  const signOf = (l) => (l.more ? '≥' : l.made ? '' : SIGN[String(l.row[3] || '').trim().toUpperCase()] || '');
+  const SIGN = { __proto__: null, AP: '≈', CA: '≈', SY: '≈', GT: '>', GE: '≥' };
 
   /* The orders a list of nuclides found can be put in. Each ends in the
      nuclide itself, so that an order never depends on the one before. */
@@ -351,5 +482,5 @@
     return reverse ? out.reverse() : out;
   }
 
-  return { KINDS, MAX_ENERGIES, collect, ready, energies, carriers, find, spectrum, sorted, ORDERS };
+  return { KINDS, MAX_ENERGIES, collect, once, ready, bare, energies, typed, carriers, twiceTold, find, spectrum, signOf, sorted, ORDERS };
 });

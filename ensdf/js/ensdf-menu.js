@@ -10,7 +10,9 @@
 
      entries()      the menu's ENSDF entries, in three groups
      optgroups()    groups of entries as the menu's markup
+     openedOn()     the day and the hour a database was opened
      afterRead()    what the menu holds once files a visitor opened are read
+     unkept()       one of those the browser would not keep
      getDialog()    the dialog for a release to download from NNDC
      showGet()      that dialog shown in the page's <dialog>
      closeGet()     and closed
@@ -18,27 +20,38 @@
      dropFiles()    files dropped anywhere on the page opened
 
    One global, KVOT_ENSDF_MENU. Needs kvot-safe.js (kvotEscapeHtml,
-   kvotFileTooLarge) and kvot-errors.js (notifyUser), when it is called.
+   kvotFileTooLarge) and kvot-errors.js (notifyUser, reportFailure), when it
+   is called.
    ========================================================================== */
 (function () {
   'use strict';
 
   const esc = (s) => kvotEscapeHtml(s);
 
+  /* When a database was opened, by the reader's own clock: 2026-12-26, 14:05. */
+  const two = (n) => String(n).padStart(2, '0');
+  function openedOn(t) {
+    const d = new Date(t);
+    return [`${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`, `${two(d.getHours())}:${two(d.getMinutes())}`];
+  }
+
   /**
    * The menu's ENSDF entries: the releases on this site, those opened in
-   * this browser (the newest first, and one this browser would not keep,
+   * this browser (the newest first, and those this browser would not keep,
    * for this visit), and the rest of NNDC's archive, less what is to hand.
    * @param {Object} have - {releases, stored, transient, archive}, as
-   *   ensdf-sources.js gives them; archive null while it is not to be listed
+   *   ensdf-sources.js gives them, transient a list of {key, label, src};
+   *   archive null while it is not to be listed
    * @returns {{here: Array, opened: Array, nndc: Array}} lists of {value, text}
    */
   function entries(have) {
     const here = have.releases.map((r) => ({ value: `b:${r.id}`, text: `${r.label} (on this site)` }));
-    const opened = have.stored.slice().sort((p, q) => q.opened - p.opened)
-      .map((s) => ({ value: `s:${s.key}`, text: `${s.label} (opened ${new Date(s.opened).toISOString().slice(0, 10)})` }));
-    if (have.transient) opened.push({ value: have.transient.key, text: `${have.transient.label} (opened)` });
-    const labels = new Set(have.releases.concat(have.stored, have.transient ? [have.transient] : []).map((r) => r.label));
+    const kept = have.stored.slice().sort((p, q) => q.opened - p.opened);
+    const texts = kept.map((s) => `${s.label} (opened ${openedOn(s.opened)[0]})`);
+    /* Two of one name opened the same day are told apart by the hour. */
+    const opened = kept.map((s, i) => ({ value: `s:${s.key}`, text: texts.indexOf(texts[i]) !== texts.lastIndexOf(texts[i]) ? `${s.label} (opened ${openedOn(s.opened).join(' ')})` : texts[i] }));
+    for (const t of have.transient) opened.push({ value: t.key, text: `${t.label} (this visit only)` });
+    const labels = new Set(have.releases.concat(have.stored, have.transient).map((r) => r.label));
     /* No longer than "(on this site)": a menu is as wide as its widest entry. */
     const nndc = ((have.archive && have.archive.releases) || []).filter((r) => !labels.has(r.label)).map((r) => ({
       value: `n:${r.id}`,
@@ -66,10 +79,14 @@
    * @param {Object} res - what ensdf-sources.js read() gave for the files
    */
   function afterRead(have, res) {
+    have.transient = have.transient.filter((t) => t.key !== `o:${res.key}`);
     if (res.stored) { have.stored = res.stored; return; }
     have.stored = have.stored.filter((x) => x.key !== res.key);
-    have.transient = { key: res.src.key, label: res.src.label, src: res.src };
+    have.transient.push({ key: res.src.key, label: res.src.label, src: res.src, rec: res.rec });
   }
+
+  /** The database of a key among those the browser would not keep, or null. */
+  const unkept = (have, key) => have.transient.find((t) => t.key === key) || null;
 
   /**
    * A release in NNDC's archive that is not to hand: which file or files to
@@ -134,16 +151,20 @@
   /**
    * Of the files a visitor chose or dropped, those to read: the ones that
    * hold something, or null if none does or, together, they are more than
-   * the page reads (the visitor is told so). `before` runs once there is a
-   * file to read and before its size is judged: the pages close their NNDC
-   * dialog there.
+   * the page reads (the visitor is told so either way). `before` runs once
+   * there is a file to read and before its size is judged: the pages close
+   * their NNDC dialog there.
    * @param {FileList|Array<File>} files
    * @param {Function} before
    * @returns {Array<File>|null}
    */
   function filesToRead(files, before) {
-    const list = Array.from(files || []).filter((f) => f && f.size);
-    if (!list.length) return null;
+    const all = Array.from(files || []).filter(Boolean);
+    const list = all.filter((f) => f.size);
+    if (!list.length) {
+      if (all.length) notifyUser(all.length === 1 ? `“${all[0].name}” is empty: there is nothing in it to open.` : 'The files are empty: there is nothing in them to open.');
+      return null;
+    }
     before();
     const total = list.reduce((t, f) => t + f.size, 0);
     const limit = kvotFileTooLarge({ name: list.length === 1 ? list[0].name : 'The selection', size: total }, 1024 * 1024 * 1024);
@@ -154,13 +175,32 @@
   /**
    * Files dropped anywhere on the page are opened: `mark` carries the class
    * `cls` while files are held over the page, and `open` is given the files
-   * dropped.
+   * dropped and, where one folder was, its name.
    * @param {Element} mark
    * @param {string} cls
    * @param {Function} open
    */
   function dropFiles(mark, cls, open) {
     let depth = 0;
+    /* The files of a drop, those in a folder too: a release that was unpacked is one. What a computer hides in it is left. */
+    async function filesOf(dt) {
+      const entries = Array.from(dt.items || []).map((i) => (i.kind === 'file' && i.webkitGetAsEntry ? i.webkitGetAsEntry() : null));
+      const files = Array.from(dt.files);
+      if (!entries.some((e) => e && e.isDirectory)) return files;
+      const out = [];
+      const walk = async (e) => {
+        if (e.name.startsWith('.')) return;
+        if (e.isFile) { out.push(await new Promise((ok, no) => { e.file(ok, no); })); return; }
+        const reader = e.createReader();
+        for (;;) {
+          const some = await new Promise((ok, no) => { reader.readEntries(ok, no); });
+          if (!some.length) break;
+          for (const x of some) await walk(x);
+        }
+      };
+      for (const e of entries) if (e) await walk(e);
+      return Object.assign(out, { folder: entries.length === 1 ? entries[0].name : '' });
+    }
     const holdsFiles = (ev) => !!ev.dataTransfer && Array.from(ev.dataTransfer.types || []).includes('Files');
     const body = document.body;
     body.addEventListener('dragenter', (ev) => { if (!holdsFiles(ev)) return; depth++; mark.classList.add(cls); ev.preventDefault(); });
@@ -171,9 +211,11 @@
       mark.classList.remove(cls);
       if (!ev.dataTransfer || !ev.dataTransfer.files.length) return;
       ev.preventDefault();
-      open(ev.dataTransfer.files);
+      filesOf(ev.dataTransfer).then((files) => {
+        if (files.length) open(files, files.folder || ''); else notifyUser('The folder is empty: there is nothing in it to open.');
+      }, (e) => reportFailure('ensdf:drop', e, { userMessage: 'What was dropped could not be read.' }));
     });
   }
 
-  window.KVOT_ENSDF_MENU = { entries, optgroups, afterRead, getDialog, showGet, closeGet, filesToRead, dropFiles };
+  window.KVOT_ENSDF_MENU = { entries, optgroups, openedOn, afterRead, unkept, getDialog, showGet, closeGet, filesToRead, dropFiles };
 })();

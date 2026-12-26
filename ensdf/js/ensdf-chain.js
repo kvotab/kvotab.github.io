@@ -23,7 +23,9 @@
    labelled by the rules below; render() takes the one asked for.
 
    SVG, not canvas: the chain is a few dozen boxes, each is something to
-   click and hover, and the same markup saves as a file.
+   click and hover, and the same markup saves as a file. For the keyboard
+   the drawing is one stop: the arrow keys go from a box to the next one
+   that way, Home to the start, and Enter opens the box.
 
    One global: KVOT_ENSDF_CHAIN.
    ========================================================================== */
@@ -33,7 +35,7 @@
 
   const C = KVOT_ENSDF_CORE;
   const DOM = KVOT_ENSDF_DOM;
-  const { el, richText, textWidth, drawnSize } = DOM;
+  const { el, richText, textWidth } = DOM;
 
   /* The gap between two boxes in a row (cellW - boxW), between rows
      (rowPad) and between an isomer and the state below it (vGap) is where the
@@ -786,21 +788,26 @@
    * @param {Object} [opt]
    * @param {string} [opt.style] - 'series' for circles as rdc.html draws them;
    *   anything else for the grid, Z across and A down
-   * @param {string} [opt.bg] - the series: the colour of what the drawing
-   *   stands on, for its background, its circles and its labels, so that it
-   *   has no edge of its own. The grid keeps the chart's background.
+   * @param {string} [opt.bg] - the colour of what the drawing stands on, so
+   *   that it has no edge of its own; the series takes it for its circles
+   *   and its labels too. Without it, the chart's background.
    * @param {string} [opt.selected] - node key to ring as the one the panel shows
-   * @param {function(Object)} [opt.onPick] - a box was clicked
-   * @param {function(Object|null, MouseEvent)} [opt.onHover]
-   * @returns {{width: number, height: number, root: Object|null}} root is
-   *   the box of the start
+   * @param {boolean} [opt.still] - for a file: nothing in it is to be
+   *   pressed, and what a box or an arrow stands for is its <title>
+   * @param {function(Object)} [opt.onPick] - a box was pressed
+   * @param {function(Object|null, {clientX, clientY})} [opt.onHover] - the
+   *   box under the pointer, or with the keyboard on it; null for none
+   * @param {function(Object|null, {clientX, clientY})} [opt.onEdge] - the
+   *   arrow under the pointer; null for none
+   * @returns {{width: number, height: number, root: Object|null, boxOf: function(string): Object|null}}
+   *   root is the box of the start, boxOf(key) that of a member
    */
   function render(svg, chain, opt = {}) {
     while (svg.firstChild) svg.removeChild(svg.firstChild);
     const series = opt.style === 'series';
     const { L, routes, labels } = arrange(chain, series ? SERIES : GEOM);
     const col = themeColours();
-    if (series && opt.bg) col.bg = opt.bg;
+    if (opt.bg) col.bg = opt.bg;
     /* The series draws its arrows in ink, thin and all of one width, as
        rdc.html does; the grid's are thicker for the larger branches. */
     const lineCol = series ? col.ink : col.line;
@@ -846,6 +853,19 @@
     const boxLayer = el('g', {}, svg);
     const labelLayer = el('g', { 'font-size': series ? SERIES.font : 11 }, svg);
     const edgeEls = new Map();
+    /* An arrow or its label under the pointer. */
+    const tell = (target, e) => {
+      if (opt.still) { el('title', {}, target).textContent = C.asciiText(edgeAbout(e)); return; }
+      target.addEventListener('mouseenter', (ev) => { lightEdge(e, true); if (opt.onEdge) opt.onEdge(e, ev); });
+      target.addEventListener('mouseleave', (ev) => { lightEdge(e, false); if (opt.onEdge) opt.onEdge(null, ev); });
+    };
+    const lightEdge = (e, on) => {
+      const line = edgeEls.get(e.key);
+      if (!line) return;
+      line.setAttribute('stroke', on ? col.select : lineCol);
+      line.setAttribute('marker-end', `url(#${mid}${on ? 'Hi' : ''})`);
+      if (on) edgeLayer.appendChild(line);   // over those that cross it
+    };
     for (const e of chain.edges) {
       const rt = routes.get(e.key);
       if (!rt) continue;
@@ -855,11 +875,11 @@
       const d = bend ? `M${f1(P0[0])},${f1(P0[1])} Q${f1(Q[0])},${f1(Q[1])} ${f1(P1[0])},${f1(P1[1])}` : `M${f1(P0[0])},${f1(P0[1])} L${f1(P1[0])},${f1(P1[1])}`;
       const path = el('path', {
         d, stroke: lineCol, 'stroke-width': w, 'marker-end': `url(#${mid})`,
-        'stroke-dasharray': (e.inferred || p === null) ? '4 3' : null,
+        'stroke-dasharray': (e.inferred || p === null) ? '4 3' : null, 'pointer-events': opt.still ? null : 'none',
       }, edgeLayer);
-      const about = edgeAbout(e);
-      el('title', {}, path).textContent = C.asciiText(about);
       edgeEls.set(e.key, path);
+      /* An arrow is a hair's breadth to point at: a wider one that is not seen takes the pointer for it. */
+      tell(opt.still ? path : el('path', { d, stroke: 'transparent', 'stroke-width': 11, 'pointer-events': 'stroke', 'data-screen': 1 }, edgeLayer), e);
       const spot = labels.spots.get(e.key);
       if (!spot) continue;
       const g = el('g', { class: 'nz-edge-label' }, labelLayer);
@@ -871,41 +891,80 @@
         el('rect', { x: f1(spot.x), y: f1(spot.y), width: f1(spot.w), height: spot.h, rx: 7, fill: col.label, 'fill-opacity': 0.95, stroke: col.grid, 'stroke-width': 0.8 }, g);
         richText(el('text', { x: f1(spot.x + spot.w / 2), y: f1(spot.y + 12), 'text-anchor': 'middle', fill: col.ink }, g), spot.txt, 11);
       }
-      el('title', {}, g).textContent = C.asciiText(about);
+      tell(g, e);
     }
 
     let clips = 0;
+    const stops = [];        // the boxes that can be opened: {g, n, x, y}, the middle of each
     for (const n of chain.nodes) {
       const b = L.boxes.get(n.key);
       if (!b) continue;
-      /* A point of fission in the series is nothing to tab to. */
-      const g = series && n.kind === 'fission'
-        ? el('g', { class: 'nz-node', 'data-key': n.key }, boxLayer)
-        : el('g', { class: 'nz-node', tabindex: 0, 'data-key': n.key, role: 'button' }, boxLayer);
+      /* Where the chain ends in fission, or in what the database does not have, there is nothing to open: a picture with a
+         name, and no button. */
+      const opens = n.kind === 'state';
+      const g = el('g', { class: opens ? 'nz-node' : 'nz-node nz-node-end', 'data-key': n.key }, boxLayer);
       if (series) seriesNode(g, n, b, col, chain, opt, `${svg.id || 'nzChain'}Clip${clips++}`, defs);
       else gridNode(g, n, b, col, chain, opt);
-      const title = el('title', {}, g);
-      title.textContent = C.asciiText(nodeTitle(n, chain));
-      g.addEventListener('click', () => { if (opt.onPick) opt.onPick(n); });
-      g.addEventListener('keydown', (ev) => { if ((ev.key === 'Enter' || ev.key === ' ') && opt.onPick) { ev.preventDefault(); opt.onPick(n); } });
-      g.addEventListener('mouseenter', (ev) => {
-        for (const e of n.in.concat(n.out)) {
-          const line = edgeEls.get(e.key);
-          if (line) { line.setAttribute('stroke', col.select); line.setAttribute('marker-end', `url(#${mid}Hi)`); line.parentNode.appendChild(line); }
-        }
-        if (opt.onHover) opt.onHover(n, ev);
-      });
-      g.addEventListener('mouseleave', (ev) => {
-        for (const e of n.in.concat(n.out)) {
-          const line = edgeEls.get(e.key);
-          if (line) { line.setAttribute('stroke', lineCol); line.setAttribute('marker-end', `url(#${mid})`); }
-        }
-        if (opt.onHover) opt.onHover(null, ev);
-      });
+      if (opt.still) { el('title', {}, g).textContent = C.asciiText(nodeTitle(n, chain)); continue; }
+      g.setAttribute('role', opens ? 'button' : 'img');
+      g.setAttribute('aria-label', nodeSpoken(n, chain));
+      if (opens) {
+        if (n.key === opt.selected) g.setAttribute('aria-current', 'true');
+        stops.push({ g, n, x: b.x + b.w / 2, y: b.y + b.h / 2 });
+        g.addEventListener('click', () => { if (opt.onPick) opt.onPick(n); });
+      }
+      const point = (on, at) => {
+        for (const e of n.in.concat(n.out)) lightEdge(e, on);
+        if (opt.onHover) opt.onHover(on ? n : null, at);
+      };
+      g.addEventListener('mouseenter', (ev) => point(true, ev));
+      g.addEventListener('mouseleave', (ev) => point(false, ev));
+      /* The keyboard on a box shows what the pointer over it does, beside the box. */
+      g.addEventListener('focus', () => { if (g.matches(':focus-visible')) { const r = g.getBoundingClientRect(); point(true, { clientX: r.right, clientY: r.bottom - 14 }); } });
+      g.addEventListener('blur', () => point(false, { clientX: 0, clientY: 0 }));
     }
+    if (!opt.still) setupKeys(boxLayer, stops, chain, opt);
     const rb = L.boxes.get(chain.root.key);
-    return { width: L.width, height: L.height, root: rb ? { ...rb } : null };
+    return { width: L.width, height: L.height, root: rb ? { ...rb } : null, boxOf: (key) => L.boxes.get(key) || null };
   }
+
+  /*
+    The boxes for the keyboard: one of them is where the Tab key comes to --
+    the one the panel shows, or else the start -- and the arrow keys go from
+    it to the nearest one that way, one straight ahead before one to the side.
+  */
+  function setupKeys(layer, stops, chain, opt) {
+    const only = (to) => { for (const s of stops) s.g.setAttribute('tabindex', s === to ? 0 : -1); };
+    const at = (key) => stops.find((s) => s.n.key === key);
+    only(at(opt.selected) || at(chain.root.key) || stops[0]);
+    const go = (to) => {
+      if (!to) return;
+      to.g.focus({ preventScroll: true });
+      to.g.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    };
+    const WAYS = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] };
+    layer.addEventListener('focusin', (ev) => { const s = stops.find((x) => x.g === ev.target); if (s) only(s); });
+    layer.addEventListener('keydown', (ev) => {
+      const s = stops.find((x) => x.g === ev.target);
+      if (!s || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      const way = WAYS[ev.key];
+      if (ev.key === 'Enter' || ev.key === ' ') { if (opt.onPick) opt.onPick(s.n); }
+      else if (ev.key === 'Home') go(at(chain.root.key));
+      else if (way) {
+        let best = null, least = Infinity;
+        for (const x of stops) {
+          const ahead = (x.x - s.x) * way[0] + (x.y - s.y) * way[1];
+          const aside = Math.abs((x.x - s.x) * way[1]) + Math.abs((x.y - s.y) * way[0]);
+          if (ahead > 4 && ahead + 2 * aside < least) { least = ahead + 2 * aside; best = x; }
+        }
+        go(best);
+      } else return;
+      ev.preventDefault();
+    });
+  }
+
+  /* An isomer that goes by the energy of its level has a star here, 124Sn*, as an excited state is written; there is no room for the energy. */
+  const symbolOf = (nm) => nm.sym + (nm.tail ? '*' : '');
 
   /* A state in the grid: a box in its half-life's colour, the name over the half-life. */
   function gridNode(g, n, b, col, chain, opt) {
@@ -930,12 +989,12 @@
       t1.textContent = 'fission';
       t2.textContent = 'SF';
     } else {
-      const nm = C.name(n.z, n.a, n.k, n.nuc);
+      const nm = C.name(n.z, n.a, n.k, n.nuc), sym = symbolOf(nm);
       if (nm.mass) {
         el('tspan', { 'font-size': 10, dy: -5 }, t1).textContent = nm.mass;
-        el('tspan', { dy: 5 }, t1).textContent = nm.sym;
+        el('tspan', { dy: 5 }, t1).textContent = sym;
       } else {
-        t1.textContent = nm.sym;
+        t1.textContent = sym;
       }
       richText(t2, n.kind === 'missing' ? 'not in ENSDF' : C.halfLifeShort(n.st) || 'T½ unknown', 11);
     }
@@ -967,20 +1026,20 @@
     }
     /* The symbol as large as fits beside the mass number: 26 px, less for
        a long mass number and a wide symbol (²⁵⁴ᵐ²Md). */
-    const nm = C.name(n.z, n.a, n.k, n.nuc);
+    const nm = C.name(n.z, n.a, n.k, n.nuc), sym = symbolOf(nm);
     const room = 2 * r - 14;
     const side = nm.mass ? Math.max(textWidth(nm.mass, 10), textWidth(String(n.z), 10)) + 2 : 0;
     let size = 26;
-    const wide = textWidth(nm.sym, size, true);
+    const wide = textWidth(sym, size, true);
     if (side + wide > room) size = Math.max(12, Math.floor((size * (room - side)) / wide));
-    const x0 = cx - (side + textWidth(nm.sym, size, true)) / 2;
+    const x0 = cx - (side + textWidth(sym, size, true)) / 2;
     const base = cy + 1;
     if (nm.mass) {
       /* The mass number's top level with the symbol's, the atomic number on its line. */
       el('text', { x: f1(x0 + side - 2), y: f1(base - 0.73 * (size - 10)), 'text-anchor': 'end', fill: ink, 'font-size': 10 }, g).textContent = nm.mass;
       el('text', { x: f1(x0 + side - 2), y: f1(base), 'text-anchor': 'end', fill: ink, 'font-size': 10 }, g).textContent = String(n.z);
     }
-    el('text', { x: f1(x0 + side), y: f1(base), fill: ink, 'font-size': size, 'font-weight': 700 }, g).textContent = nm.sym;
+    el('text', { x: f1(x0 + side), y: f1(base), fill: ink, 'font-size': size, 'font-weight': 700 }, g).textContent = sym;
     const life = missing ? 'not in ENSDF' : C.halfLifeShort(n.st) || 'T½ unknown';
     let ls = 10;
     const lw = textWidth(life, ls);
@@ -1049,9 +1108,9 @@
     return n.cumUnknown && !n.cum ? '?' : `${C.pctText(n.cum * 100)}${n.cumUnknown ? ' or more' : ''}`;
   }
 
-  /* A box's tooltip. */
+  /* What a box is, in a file's <title>. */
   function nodeTitle(n, chain) {
-    if (n.kind === 'fission') return 'Spontaneous fission: the chain ends in fission fragments.';
+    if (n.kind === 'fission') return `Spontaneous fission of ${n.in.map((e) => nodeName(e.from)).join(' and ')}: the chain ends in fission fragments.`;
     const nm = C.plainName(n.z, n.a, n.k, n.nuc);
     if (n.kind === 'missing') return `${nm}: no adopted data for this nuclide in the database.`;
     const life = n.st.st ? 'stable' : `T½ ${C.halfLifeText(n.st, true)}`;
@@ -1062,6 +1121,18 @@
       return `${head}; ${known ? cumText(n) : 'a share not known'} of its decays reach ${nodeName(chain.root)}.`;
     }
     return `${head}; ${known ? `${cumText(n)} of the decays of the first nuclide pass through here` : 'share not known'}.`;
+  }
+
+  /* The same in words, for a screen reader: "uranium-238, half-life 4.468 times 10 to the 9 years, the start of the chain". */
+  function nodeSpoken(n, chain) {
+    const long = (x) => (x.kind === 'fission' ? 'fission' : C.name(x.z, x.a, x.k, x.nuc).long);
+    if (n.kind === 'fission') return `Spontaneous fission of ${n.in.map((e) => long(e.from)).join(' and ')}: the chain ends here`;
+    if (n.kind === 'missing') return `${long(n)}, not in this database: the chain ends here`;
+    const out = [long(n), n.st.st ? 'stable' : `T½ ${C.halfLifeText(n.st)}`];
+    if (n === chain.root) out.push(chain.up ? 'where the parents lead' : 'the start of the chain');
+    else out.push(chain.up ? `${n.cumUnknown && !n.cum ? 'an unknown share' : cumText(n)} of its decays reach ${long(chain.root)}` : `${n.cumUnknown && !n.cum ? 'an unknown share' : cumText(n)} of the decays pass through it`);
+    for (const e of n.out) out.push(`${C.modeText(e.mode)} ${shareText(e)} to ${long(e.to)}`);
+    return C.spoken(out.join(', '));
   }
 
   /**
@@ -1137,5 +1208,5 @@
     }));
   }
 
-  window.KVOT_ENSDF_CHAIN = { render, svgFile: DOM.drawingFile, drawnSize, setLevels, setHot, nodeName, viaText, edgeAbout, shareText, cumText };
+  window.KVOT_ENSDF_CHAIN = { render, setLevels, setHot, nodeName, viaText, edgeAbout, shareText, cumText };
 })();

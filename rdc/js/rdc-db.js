@@ -37,7 +37,7 @@ var CHAIN_STORES = { ensdf: 'kvot.rdc.chain', icrp: 'kvot.rdc.chain.icrp' };
 var DB = icrpDatabase();
 /* What the menu offers besides ICRP 107; ready once the releases on this
    site and those kept in this browser are known. */
-var DBS = { releases: [], stored: [], archive: null, transient: null, ready: false };
+var DBS = { releases: [], stored: [], archive: null, transient: [], ready: false };
 /* The place the page's address names as it opens, or null; until the first
    database is in use, one gone to since. */
 var bootPlace = RdcLink.parse(location.hash);
@@ -248,8 +248,8 @@ async function switchDatabase(key, how) {
             var rec = (await SRC.IDB.list()).find(function (r) { return r.key === key.slice(2); });
             if (!rec) throw new Error('that database is no longer kept in this browser');
             next = await readFiles(rec.files, rec);
-        } else if (key.indexOf('o:') === 0 && DBS.transient && DBS.transient.key === key) {
-            next = ensdfDatabase(DBS.transient.src);
+        } else if (key.indexOf('o:') === 0 && MENU.unkept(DBS, key)) {
+            next = ensdfDatabase(MENU.unkept(DBS, key).src);
         }
         if (next && asked === dbAsked) useDatabase(next, how);
     } catch (error) {

@@ -6,8 +6,9 @@
    logarithmic or linear axes. Pointing at the chart puts a cursor on the
    nearest time and picks out the nearest line; the page is told which, so
    it can pick out the same member in the chain drawing and fill each box to
-   its share at that time. A cursor can also be set -- by a click, or by the
-   page running through the times -- and stays until it is moved.
+   its share at that time. A cursor can also be set -- by a click, with the
+   arrow keys, or by the page running through the times -- and stays until it
+   is moved.
 
    SVG, drawn from the page's theme tokens when it is drawn, so that a saved
    copy carries plain colours.
@@ -35,10 +36,10 @@
   };
   const DASHES = ['', '6 3', '2 3', '9 3 2 3'];
 
-  /** The colour and dash of line i. */
-  function lineStyle(i, theme) {
-    const hues = HUES[theme] || HUES.light;
-    return { color: hues[i % hues.length], dash: DASHES[Math.floor(i / hues.length) % DASHES.length] };
+  /** The colour and dash of line i, which stands out from its ground by 3 to 1: a hue that does not is drawn darker, or lighter on a dark one. */
+  function lineStyle(i, theme, ground) {
+    const hues = HUES[theme] || HUES.light, hue = hues[i % hues.length];
+    return { color: (ground && C.edgeOn(hue, ground)) || hue, dash: DASHES[Math.floor(i / hues.length) % DASHES.length] };
   }
 
   /* A number for an axis or a tooltip: 3 significant digits, powers of ten outside 0.01 .. 10 000. */
@@ -76,32 +77,37 @@
   }
 
   /**
-   * @param {HTMLElement} host - an empty element; the chart fills its width
+   * @param {HTMLElement|null} host - an empty element, whose width the chart
+   *   fills; null for a picture of opt.width by itself
    * @param {Object} opt
+   * @param {number} [opt.width]
+   * @param {string} [opt.ground] - the colour it stands on
    * @param {function(number|null, number|null)} [opt.onHover] - the member
    *   index picked out and the time index under the pointer, or nulls when
    *   the pointer leaves
-   * @param {function(number)} [opt.onPick] - a click set the cursor at this time index
+   * @param {function(number)} [opt.onPick] - a click or an arrow key set the
+   *   cursor at this time index
+   * @param {function(number): string} [opt.saying] - a time index in words,
+   *   with what there is then, for whoever does not see the chart
    */
   function createInventoryChart(host, opt = {}) {
-    const svg = el('svg', { class: 'nz-inv-svg', role: 'img', 'aria-label': 'The inventory over time' });
-    host.appendChild(svg);
+    const svg = el('svg', { class: 'nz-inv-svg' });
     const tip = document.createElement('div');
     tip.className = 'nz-inv-tip';
     tip.hidden = true;
-    host.appendChild(tip);
+    if (host) host.append(svg, tip);
     let data = null;
     let geo = null;
     let hot = null;
     let cursor = null;     // time index of the set cursor
     let cursorTime = null; // the time it stands at, where that is not one of the times drawn
     let pointerAt = null;  // time index under the pointer
-    const els = { lines: [], total: null, cursor: null, cursorLabel: null, plot: null };
+    const els = { lines: [], total: null, cursor: null, cursorLabel: null, plot: null, hit: null };
 
     function colours() {
       const v = DOM.cssVar;
       return {
-        bg: v('--bg-surface', '#f8f9fb'), ink: v('--text-primary', '#161b22'), muted: v('--text-muted', '#5d6773'),
+        bg: opt.ground || v('--bg-surface', '#f8f9fb'), ink: v('--text-primary', '#161b22'), muted: v('--text-muted', '#5d6773'),
         grid: v('--border-color', '#dbe0e6'), axis: v('--text-secondary', '#454e59'), accent: v('--accent-line', '#b0682a'),
       };
     }
@@ -118,22 +124,24 @@
       pointerAt = null;
       if (cursor !== null && (!d || cursor >= d.times.length)) cursor = null;
       if (cursor === null) cursorTime = null;
+      const had = svg.contains(document.activeElement);
       while (svg.firstChild) svg.removeChild(svg.firstChild);
       tip.hidden = true;
       const col = colours();
-      const W = Math.max(260, Math.round(host.clientWidth || 400));
+      const W = Math.max(260, Math.round(opt.width || (host && host.clientWidth) || 400));
       const H = Math.max(220, Math.min(420, Math.round(W * 0.66)));
       svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
       svg.setAttribute('width', W);
       svg.setAttribute('height', H);
       svg.setAttribute('font-family', DOM.FONT);
       el('rect', { x: 0, y: 0, width: W, height: H, fill: col.bg }, svg);
-      if (!d || !d.series.length) {
-        const t = el('text', { x: W / 2, y: H / 2, 'text-anchor': 'middle', 'font-size': 12, fill: col.muted }, svg);
-        t.textContent = message || 'Nothing to draw.';
+      const nothing = (text) => {
+        richText(el('text', { x: W / 2, y: H / 2, 'text-anchor': 'middle', 'font-size': 12, fill: col.muted }, svg), text, 12);
+        svg.setAttribute('role', 'img');
+        svg.setAttribute('aria-label', C.spoken(text));
         geo = null;
-        return;
-      }
+      };
+      if (!d || !d.series.length) { nothing(message || 'Nothing to draw.'); return; }
       const m = { l: 62, r: 12, t: 22, b: 40 };
       const pw = W - m.l - m.r, ph = H - m.t - m.b;
       const tv = d.times.map((t) => t / d.tScale.factor);
@@ -145,12 +153,10 @@
       let ymax = 0, ymin = Infinity;
       const all = d.total ? d.series.concat([{ values: d.total }]) : d.series;
       for (const s of all) for (const v of s.values) { if (v > ymax) ymax = v; if (v > 0 && v < ymin) ymin = v; }
-      if (!(ymax > 0)) {
-        const t = el('text', { x: W / 2, y: H / 2, 'text-anchor': 'middle', 'font-size': 12, fill: col.muted }, svg);
-        t.textContent = message || 'Every value is zero.';
-        geo = null;
-        return;
-      }
+      if (!(ymax > 0)) { nothing(message || 'Every value is zero.'); return; }
+      /* The drawing is not a picture alone: the time under its cursor is set with the keys as with the pointer. */
+      svg.setAttribute('role', 'group');
+      svg.setAttribute('aria-label', C.spoken(`${d.yTitle} against time, ${d.series.length === 1 ? 'one line' : `${d.series.length} lines`}`));
       let y0, y1;
       if (d.yLog) {
         y1 = Math.pow(10, Math.ceil(Math.log10(ymax) + 0.02));
@@ -185,7 +191,7 @@
          where it is too long for that, and is squeezed only where it does
          not fit even there. */
       const yTitle = richText(el('text', { x: m.l, y: 13, 'font-size': 11, fill: col.axis }, svg), d.yTitle, 11);
-      const tl = yTitle.getComputedTextLength();
+      const tl = DOM.textWidth(d.yTitle, 11);
       if (m.l + tl > W - 6) {
         yTitle.setAttribute('x', 6);
         if (tl > W - 12) { yTitle.setAttribute('textLength', W - 12); yTitle.setAttribute('lengthAdjust', 'spacingAndGlyphs'); }
@@ -201,7 +207,8 @@
         let pen = false;
         for (let i = 0; i < tv.length; i++) {
           const t = tv[i], v = vals[i];
-          if ((d.xLog && !(t > 0)) || (d.yLog && !(v > 0))) { pen = false; continue; }
+          /* Nothing where there is no value, nor nought on a logarithmic axis. */
+          if ((d.xLog && !(t > 0)) || !(d.yLog ? v > 0 : v >= 0)) { pen = false; continue; }
           dd += `${pen ? 'L' : 'M'}${fx(t).toFixed(1)},${fy(v).toFixed(1)}`;
           pen = true;
         }
@@ -211,14 +218,39 @@
       els.total = d.total ? el('path', { d: pathOf(d.total), stroke: col.ink, 'stroke-width': 1.5, 'stroke-dasharray': '1.5 3', opacity: 0.8 }, plot) : null;
       els.cursor = el('line', { x1: 0, y1: m.t, x2: 0, y2: m.t + ph, stroke: col.accent, 'stroke-width': 1.5, visibility: 'hidden' }, svg);
       els.cursorLabel = el('text', { x: 0, y: m.t + 12, 'font-size': 10, fill: col.accent, 'text-anchor': 'middle', visibility: 'hidden', stroke: col.bg, 'stroke-width': 3, 'paint-order': 'stroke', 'stroke-linejoin': 'round' }, svg);
-      /* The whole plot takes the pointer. */
-      const hit = el('rect', { x: m.l, y: m.t, width: pw, height: ph, fill: 'transparent', style: 'cursor: crosshair' }, svg);
-      hit.addEventListener('pointermove', (ev) => pointer(ev));
-      hit.addEventListener('pointerdown', (ev) => pointer(ev));
-      hit.addEventListener('pointerleave', () => leave());
-      hit.addEventListener('click', () => { if (pointerAt !== null) { cursor = pointerAt; if (opt.onPick) opt.onPick(cursor); } });
+      /* The whole plot takes the pointer, and is the keyboard's one stop: a slider over the times drawn. */
+      if (host) {
+        const hit = el('rect', { class: 'nz-inv-hit', x: m.l, y: m.t, width: pw, height: ph, fill: 'transparent', tabindex: 0, role: 'slider', 'aria-label': 'Time', 'aria-valuemin': 0, 'aria-valuemax': tv.length - 1, 'data-screen': 1 }, svg);
+        hit.addEventListener('pointermove', (ev) => pointer(ev));
+        hit.addEventListener('pointerdown', (ev) => pointer(ev));
+        hit.addEventListener('pointerleave', () => leave());
+        hit.addEventListener('click', () => { if (pointerAt !== null) { cursor = pointerAt; if (opt.onPick) opt.onPick(cursor); } });
+        hit.addEventListener('keydown', keyed);
+        els.hit = hit;
+        if (had) hit.focus({ preventScroll: true });
+      } else els.hit = null;
       showCursor();
       paintHot();
+    }
+
+    /* The arrow keys take the cursor over the times drawn, a step or ten at a time; Home and End to the first and the last. */
+    function keyed(ev) {
+      if (!geo || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      const last = geo.tv.length - 1, least = data.xLog ? 1 : 0, at = cursor ?? (cursorTime === null ? least : indexAt(geo.fx(cursorTime)));
+      const step = ev.shiftKey ? 10 : 1;
+      const to = { ArrowRight: at + step, ArrowUp: at + step, ArrowLeft: at - step, ArrowDown: at - step, PageUp: at + 10, PageDown: at - 10, Home: least, End: last }[ev.key];
+      if (to === undefined) return;
+      ev.preventDefault();
+      cursor = Math.max(least, Math.min(last, to));
+      cursorTime = null;
+      showCursor();
+      if (opt.onPick) opt.onPick(cursor);
+    }
+    function sayCursor() {
+      if (!els.hit || !geo) return;
+      const i = cursor ?? 0;
+      els.hit.setAttribute('aria-valuenow', i);
+      els.hit.setAttribute('aria-valuetext', opt.saying ? opt.saying(i) : `${numText(geo.tv[i])} ${data.tScale.unit}`);
     }
 
     /* The time index nearest a screen x. */
@@ -274,6 +306,7 @@
 
     function showCursor(at) {
       const i = at ?? cursor;
+      if (at === undefined || at === null) sayCursor();
       const hide = () => { if (els.cursor) { els.cursor.setAttribute('visibility', 'hidden'); els.cursorLabel.setAttribute('visibility', 'hidden'); } };
       if (!geo || i === null || i === undefined) { hide(); return; }
       /* At rest the cursor may stand at a time of its own, between two of those drawn. */
@@ -353,11 +386,6 @@
       /** Put the cursor at time index i, or take it away. With `time`, in the axis's unit, the cursor stands at that time and i is the nearest of those drawn. */
       setCursor(i, time) { cursor = i === undefined ? null : i; cursorTime = cursor !== null && time !== undefined ? time : null; showCursor(); },
       get cursor() { return cursor; },
-      /** The drawing as a stand-alone SVG file. */
-      svgFile() {
-        /* Less the rectangle over the plot that takes the pointer. */
-        return DOM.svgFile(svg, (copy) => copy.querySelectorAll('rect[style]').forEach((r) => r.remove()));
-      },
       get svg() { return svg; },
     };
   }
