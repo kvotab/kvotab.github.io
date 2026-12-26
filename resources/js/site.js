@@ -216,6 +216,13 @@ const KVOT = (() => {
       words: 'handwriting penmanship alphabet print Apple Pencil handstil skriva för hand bokstav alfabetet textning siffror skola',
     },
     {
+      href: './gronsaker.html',
+      label: 'Grönsakslandet',
+      group: 'everyday',
+      desc: 'Note the greens, fruit and nuts your family eats, and a garden grows, in Swedish.',
+      words: 'food eating healthy habit tracker children kids vegetables greens berries seeds game grönsaker grönt frukt bär nötter frön mat äta nyttigt barn familj spel bingo',
+    },
+    {
       href: './gitarr.html',
       label: 'Gitarrstämmare',
       group: 'everyday',

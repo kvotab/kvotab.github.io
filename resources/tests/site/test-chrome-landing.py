@@ -161,12 +161,12 @@ async def search(t, chrome):
     await tab.search('spel')
     found = (await tab.js(SHOWN))['cards']
     walked = []
-    for key in ('ArrowDown', 'ArrowRight', 'ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'ArrowUp'):
+    for key in ('ArrowDown', 'ArrowRight', 'ArrowRight', 'ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', 'ArrowUp'):
         await tab.key(key)
         walked.append(await tab.js("const c = document.activeElement.closest('.project-card'); return c ? c.querySelector('.project-card-title').textContent : document.activeElement.className"))
-    t.check('four are games', len(found), 4)
+    t.check('five are games', len(found), 5)
     t.check('the arrows walk them, three to a row, and lead back to the field', walked,
-            [found[0], found[1], found[2], found[1], found[3], found[0], 'finder-field'])
+            [found[0], found[1], found[2], found[1], found[2], found[4], found[1], 'finder-field'])
     await tab.key('ArrowDown')
     await tab.key('Escape')
     t.check('Escape leads back to it too', (await tab.js(SHOWN))['focus'], 'field')
