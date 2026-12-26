@@ -14,7 +14,7 @@
 (function (root) {
   'use strict';
 
-  const { $, h, icon, button, open, shut, aim, ready, renew, thumb, idle, toast, stray, through, bared, swapped, slides, names, count, say, calm } = root.GR_DOM;
+  const { $, h, icon, button, open, shut, aim, ready, renew, thumb, idle, struck, toast, stray, through, bared, swapped, slides, names, count, say, calm } = root.GR_DOM;
   const P = root.GR_PICS, S = root.GR_STORE, G = root.GR_GAME, T = root.GR_TEXT, V = root.GR_VEG, F = root.GR_FACTS, Scene = root.GR_SCENE;
 
   let app, parts = {}, tiles = new Set();
@@ -28,8 +28,11 @@
   /** The same for a button, where more than a name or two have no room. */
   const forWhom = who => { const all = toWhom(who); return all.length > 22 ? `${count(who.length)} av er` : all; };
   const isOn = id => S.isOn(app.all, veg(id));
-  /** Dishes to press: the family's own, and of the page's those of the season with something in them that this family has in its game. */
-  const menu = () => [...app.all.dishes, ...V.DISHES.filter(d => (!d.month || d.month.includes(Number(app.day.slice(5, 7)))) && d.veg.filter(isOn).length > 1)];
+  /**
+   * Dishes to press: the family's own, and of the page's those of the season with something in them that this family has in
+   * its game. What is named first is what makes the dish: no nut mix where nuts are left out, whatever seeds it may have.
+   */
+  const menu = () => [...app.all.dishes, ...V.DISHES.filter(d => (!d.month || d.month.includes(Number(app.day.slice(5, 7)))) && d.veg.filter(isOn).length > 1 && d.veg.slice(0, Math.max(2, d.sure)).some(isOn))];
   const allDishes = () => [...app.all.dishes, ...V.DISHES];
 
   // ── A tile ───────────────────────────────────────────────────────────────
@@ -121,7 +124,7 @@
     A phone's keyboard lies over the lower half of the page. The field goes up,
     so that there is room under it for what is found, and when all is noted the
     garden comes back. (Not when the field merely loses the focus to something
-    that is being pressed: that must not move.)
+    that is being pressed: that must not move, away().)
   */
   let raised = null, gone = false;
   function raise() {
@@ -137,6 +140,7 @@
     raised = null; firstTip();
     if (back) c.scrollTop = from;
   }
+  const away = () => { if (!parts.field.value && !struck() && idle() > 400) lower(); };
   /** What to do, for whoever has not pressed an animal yet. While something is written on a phone it makes room for what is found. */
   function firstTip() { parts.hint.hidden = gone || !!raised || alone() || app.all.seen.includes('valj') || app.day !== app.today(); }
   /** Something is noted and there is more to do: what is told of it has its place over the question, so that has to be in sight. */
@@ -552,7 +556,7 @@
 
   function build(a) {
     app = a;
-    const field = h('input', { type: 'text', id: 'gr-find', 'aria-label': 'Sök en sort, eller skriv en hel mening', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'done', on: { input: typed, keydown: enter, focus: () => { if (spent) clean(); raise(); }, blur: () => { if (!field.value && idle() > 400) lower(); } } });
+    const field = h('input', { type: 'text', id: 'gr-find', 'aria-label': 'Sök en sort, eller skriv en hel mening', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'done', on: { input: typed, keydown: enter, focus: () => { if (spent) clean(); raise(); }, blur: away } });
     parts = {
       field, ask: h('h2', { class: 'gr-question', id: 'gr-question' }),
       hint: h('p', { class: 'gr-dim gr-firsttip', hidden: true }), clear: h('button', { type: 'button', class: 'gr-clear', 'aria-label': 'Töm fältet', hidden: true, on: { click: () => { const done = spent; clean(); if (done) aim(field); else field.focus(); } } }, icon('cross')),

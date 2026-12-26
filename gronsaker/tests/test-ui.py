@@ -886,6 +886,15 @@ async def under_a_thumb(c, at):
     await p.when(f'{at}.top < 140')
     await p.push(*json.loads(await p.spot('.gr-usual [data-veg="tomat"]')), until='GR_DOM.idle() > 600')
     await c.soon(p, 'a vegetable that is pressed instead, by a slow finger, is the one that was under it', ate('m1'), [['gurka', 'tomat']])
+    # A phone that is busy just as the finger leaves deals with the press late, and with what the press does to the field first; and it is no quicker afterwards.
+    q = await c.page()
+    await q.load(family('Mamma', 'Elsa', days=eaten(f'{TODAY}: m1 gurka'), seen=[]))
+    await q.click('#gr-find')
+    await q.when(f'{at}.top < 140')
+    await q.ev("(['pointerup', 'click'].forEach(kind => addEventListener(kind, () => { const from = performance.now(); while (performance.now() - from < 900); }, { once: true })), 1)")
+    await q.click('.gr-usual [data-veg="tomat"]')
+    await c.soon(q, 'a busy phone does not lose it either', ate('m1'), [['gurka', 'tomat']])
+    c.ok('and nothing has moved under the finger, nor does it when that is done', await q.ev(f'new Promise(go => setTimeout(() => go({at}.top < 140)))'))
 
 
 async def over_the_keys(c):
@@ -1276,6 +1285,8 @@ async def allergy(c):
     c.ok('each kind but the first can be left out, and nuts and seeds each by themselves', await p.js("[...document.querySelectorAll('#gr-settings [data-part=off] ~ * [role=switch], #gr-settings [data-part=off] ~ [role=switch]')].slice(0, 4).map(b => [b.getAttribute('aria-label'), b.getAttribute('aria-checked')])"), [[k, 'true'] for k in ('Nötter', 'Frön', 'Frukt', 'Bär')])
     await p.click('[role="switch"][aria-label="Nötter"]')
     await c.soon(p, 'nuts are left out', 'GR.inspect().all.off', ['gnotter'])
+    chips = texts('.gr-chips[aria-label="Rätter"] .gr-chip')
+    c.ok('and with them the dish that is named after them, whatever seeds it may have', await p.js(chips), lambda got: 'Nötblandning' not in got and 'Müsli' in got)
     await p.click('[role="switch"][aria-label="Frön"]')
     await c.soon(p, 'and seeds', 'GR.inspect().all.off', ['gnotter', 'gfron'])
     await shut(p, 'settings')
@@ -1320,7 +1331,10 @@ async def allergy(c):
     await c.soon(p, 'all of it can be taken in again', 'GR.inspect().all.off', [])
     await shut(p, 'settings')
     c.ok('and there are four drawers', await p.js(CHEST), [[k, False] for k in KINDS])
+    c.ok('and that dish', await p.js(chips), lambda got: 'Nötblandning' in got and 'Fil med bär' in got)
     q = await c.page()
+    await q.load(family('Mamma', off=['bar']))
+    c.ok('no berries, and none with yoghurt', await q.js(chips), lambda got: 'Fil med bär' not in got and 'Smoothie' in got and 'Nötblandning' in got)
     # With two kinds left there is no clover to be had, and none is spoken of.
     await q.load(family('Mamma', off=['frukt', 'notter'], days=eaten(f'{TODAY}: m1 gurka hallon')))
     c.ok('no clover where there is none to be had', [await q.count('.gr-cloverrow'), await q.js(CHEST)], [0, [['gront', False], ['bar', False]]])

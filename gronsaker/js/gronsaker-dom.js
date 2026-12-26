@@ -21,6 +21,7 @@
                   on its way to something that has been opened
      idle, held   for how long nobody has pressed anything, and whether a
                   finger is down
+     struck       is a press being dealt with at this very moment?
      names        "Elsa, Nils och Mamma"
      calm         does whoever looks want things to stand still?
 
@@ -117,6 +118,14 @@
   /** How long ago somebody last did something. A slow finger may rest where it presses: it counts from when it was lifted. */
   const idle = () => performance.now() - Math.max(began, lifted, pressed, typed);
   const held = () => down;
+  /*
+    A field that loses the focus is not told why. If it is by a press, the browser is dealing with that press just then, and
+    has not come to what was pressed: that must not be moved. On a phone that is busy it is long since the finger left, so
+    the time says nothing of it. The browser does: it begins with this, and goes on to the end before any timer has its turn.
+  */
+  let hit = false;
+  document.addEventListener('mousedown', () => { hit = true; setTimeout(() => { hit = false; }); }, true);
+  const struck = () => hit;
   /** A press counts from when the finger came down; one by the keyboard is always meant. */
   const stray = e => e.detail > 0 && Math.max(began, performance.now() - 400) - changed < (e.detail > 1 ? Math.max(guard, 500) : guard);
 
@@ -279,5 +288,5 @@
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const calm = () => still.matches;
 
-  root.GR_DOM = { $, h, icon, ICON, button, seg, ask, open, shut, aim, ready, thumb, lost, renew, say, toast, keepFile, shareText, swapped, settled, stray, bared, slides, through, idle, held, names, count, calm };
+  root.GR_DOM = { $, h, icon, ICON, button, seg, ask, open, shut, aim, ready, thumb, lost, renew, say, toast, keepFile, shareText, swapped, settled, stray, bared, slides, through, idle, held, struck, names, count, calm };
 })(window);
