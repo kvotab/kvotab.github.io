@@ -42,11 +42,12 @@ the pages at the top of the repository but not the history (drop `--depth 1` to
 have it). Serve it as above. The other pages come along, but each needs its own
 folder.
 
-One of the tests has Kompartment read the lines the page writes for it. For that,
-add the folder its reader is in:
+One of the tests has Kompartment read the lines the page writes for it, and two
+programs of PyLAB's tests drive Safari's engine and Firefox for these. Add the
+folders they are in for that:
 
 ```sh
-git sparse-checkout add kompartment/src
+git sparse-checkout add kompartment/src pylab/tests
 ```
 
 ## What is in this folder

@@ -8,3 +8,7 @@ open: http://127.0.0.1:8000/distributions.html
 
 distributions.html
 distributions/
+# the programs that drive Safari's engine and Firefox for its tests, which only
+# tests/README.md names
+pylab/tests/webkit.py
+pylab/tests/firefox.py

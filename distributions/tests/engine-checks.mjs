@@ -17,6 +17,9 @@ export async function run({ check, close, imp, ref }) {
 
   const show = (v) => (typeof v === 'number' ? v.toPrecision(10) : String(v));
 
+  /* how long the processor has worked since process.cpuUsage() gave `since`, in ms: on a busy computer the clock goes on without it */
+  const worked = (since) => { const t = process.cpuUsage(since); return (t.user + t.system) / 1000; };
+
   /* ---- 2. maximum likelihood against SciPy's ------------------------------------------- */
   /* Ours must reach SciPy's log-likelihood (to a millionth of a unit; a
      fit that is better is better), and where both have found the same
@@ -496,11 +499,11 @@ export async function run({ check, close, imp, ref }) {
     check('review: a Poisson mean of 10^16 is refused', throwsLike(() => dist('poisson', { lambda: 1e16 }), /too large/));
     check('review: 10^16 binomial trials are refused', throwsLike(() => dist('binomial', { n: 1e16, p: 0.5 }), /too large/));
     {
-      const t0 = performance.now();
+      const begun = process.cpuUsage();
       const B = dist('binomial', { n: 1e15, p: 0.5 });
       const med = B.quantile(0.5);
       const atoms = B.atoms();
-      const ms = performance.now() - t0;
+      const ms = worked(begun);
       check('review: Binomial(10^15, 0.5): a median, no atom list, quickly', close(med, 5e14, 1e-12) && atoms === null && ms < 2000, `${show(med)}, ${ms.toFixed(0)} ms`);
     }
 
@@ -568,9 +571,9 @@ export async function run({ check, close, imp, ref }) {
        search goes there) are quick: all ten million of its terms took a fifth
        of a second, and a beta's statistics there minutes */
     {
-      const t0 = performance.now();
+      const begun = process.cpuUsage();
       for (const x of [1e-100, 1e-50, 1e-10, 0.01, 0.1, 0.3, 0.5, 0.7, 0.9, 0.99]) betaInc(2.7e-29, 1.4e181, x);
-      const ms = performance.now() - t0;
+      const ms = worked(begun);
       check('review: the incomplete beta at overflowing parameters is quick', ms < 500, `${ms.toFixed(0)} ms for ten`);
     }
     /* No loop of the incomplete beta's or gamma's runs long enough to look
@@ -729,9 +732,9 @@ export async function run({ check, close, imp, ref }) {
       check('review: Beta(0.5, 1e13) median (mpmath)', close(Be.quantile(0.5), 2.274682115597894755871838e-14, 1e-13), show(Be.quantile(0.5)));
       const Ft = makeDistribution({ family: 'f', params: { d1: 3.015090736372537e-8, d2: 3.3595988206214285e+59 } });
       check('review: an F with d1 = 3e-8, d2 = 3e59: isf(1e-6) (mpmath)', close(Ft.isf(1e-6), 5.794016857782145300742006e-22, 1e-12), show(Ft.isf(1e-6)));
-      const t0 = performance.now();
+      const begun = process.cpuUsage();
       const st = Ft.stats();
-      const took = performance.now() - t0;
+      const took = worked(begun);
       check('review: and its statistics are quick', took < 2000 && st.mean === 1, `${took.toFixed(0)} ms, mean ${show(st.mean)}`);
     }
 
@@ -771,11 +774,11 @@ export async function run({ check, close, imp, ref }) {
       check('review: beta-binomial F and 1 − F are the sums of its probabilities', worst < 1e-12, show(worst));
       check('review: beta-binomial F + (1 − F) = 1', [0, 10, 300, 999].every((k) => B.cdf(k) + B.sf(k) === 1));
       const H = dist('hypergeometric', { N: 1e6, K: 4e5, n: 2e5 });
-      const t0 = performance.now();
+      const begun = process.cpuUsage();
       const [xs] = H.atoms();
       let sum = 0;
       for (const x of xs) sum += H.cdf(x) + H.sf(x);
-      const ms = performance.now() - t0;
+      const ms = worked(begun);
       check('review: every CDF of a hypergeometric with N = 10^6 in under 3 s', ms < 3000 && close(sum, xs.length, 1e-12), `${xs.length} values, ${ms.toFixed(0)} ms`);
     }
 

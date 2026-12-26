@@ -1385,11 +1385,11 @@ async def helps(p):
     await p.press('#dsHelpToc a[href="#help-corr"]')
     p.check('one pressed: there, marked, and in the address', [await p.ev(at_top.format('help-corr')), await p.ev(here), await p.ev('location.hash')], [True, 'Rank correlations', '#help-corr'])
     p.check('  the list stays in view beside it', await p.ev("(() => { const r = document.querySelector('.ds-help-nav').getBoundingClientRect(), p = document.getElementById('pane-help').getBoundingClientRect(); return r.top >= p.top - 1 && r.bottom <= p.bottom + 1; })()"))
-    await p.ev("document.getElementById('pane-help').scrollTop = document.getElementById('pane-help').scrollHeight")
-    p.check('scrolled to the end, the last is marked', await p.until(f"{here} === 'References'"))
+    # by the wheel, as the place of a link pressed is held until the formulas are drawn, unless the reader goes on from it; and again, as they may come late
+    marked = lambda to, name: p.until(f"(() => {{ const b = document.getElementById('pane-help'); b.dispatchEvent(new WheelEvent('wheel', {{ bubbles: true, deltaY: 900 }})); b.scrollTop = {to}; return {here} === '{name}'; }})()")
+    p.check('scrolled to the end, the last is marked', await marked('b.scrollHeight', 'References'))
     await p.size(1440, 2400)
-    await p.ev("document.getElementById('pane-help').scrollTop = document.getElementById('pane-help').scrollHeight")
-    p.check('  in a window so high that it never comes to the top as well', [await p.until(f"{here} === 'References'"), await p.ev(at_top.format('help-refs'))], [True, False])
+    p.check('  in a window so high that it never comes to the top as well', [await marked('0', 'Where to begin'), await marked('b.scrollHeight', 'References'), await p.ev(at_top.format('help-refs'))], [True, True, False])
     await p.size(1440, 900)
 
     # the search
