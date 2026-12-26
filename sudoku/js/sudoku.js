@@ -1835,7 +1835,7 @@ const SU = (() => {
       btn.dataset.id = cur.id;
       const mini = document.createElement('span');
       mini.className = 'su-continue-mini';
-      mini.innerHTML = B.svg(cur.values, { givens: cur.givens, size: 180, ink: getVar('--su-given'), user: getVar('--su-user'), noteInk: getVar('--su-note'), thick: 3, thin: 1 });
+      mini.innerHTML = smallBoard(cur.values, { givens: cur.givens, size: 180 });
       const text = document.createElement('span');
       text.className = 'su-continue-text';
       const b = document.createElement('b'); b.textContent = t('continueTitle');
@@ -1873,8 +1873,11 @@ const SU = (() => {
     const total = Object.values(store.stats).reduce((n, s) => n + (s.solved || 0), 0);
     $('su-stats-sub').textContent = !total ? t('statsSubNone') : total === 1 ? t('statsSubOne') : t('statsSub', { n: total });
   }
-  function getVar(name) {
-    return getComputedStyle(document.body).getPropertyValue(name).trim() || '#161b22';
+  // A small picture of a board. Its colours are the theme's by name, and not
+  // as they are when it is drawn, so that it changes with the theme: it would
+  // else be dark on dark once the theme is changed where it is shown.
+  function smallBoard(values, o) {
+    return B.svg(values, { ink: 'var(--su-given)', user: 'var(--su-user)', thick: 3, thin: 1, ...o });
   }
 
   // The other games left half done, the one played last first: four, and
@@ -1900,7 +1903,7 @@ const SU = (() => {
       open.dataset.id = o.id;
       const mini = document.createElement('span');
       mini.className = 'su-going-mini';
-      mini.innerHTML = B.svg(values, { givens, size: 180, ink: getVar('--su-given'), user: getVar('--su-user'), thick: 3, thin: 1 });
+      mini.innerHTML = smallBoard(values, { givens, size: 180 });
       const text = document.createElement('span');
       text.className = 'su-going-text';
       const b = document.createElement('b'); b.textContent = name;
@@ -2054,7 +2057,7 @@ const SU = (() => {
       small.textContent = done ? t('dailyDone', { time: fmtTime(done * 1000) }) : late ? t('dailyLate', { time: fmtTime(late * 1000) }) : going ? t('dailyGoing') : t('dailyStart');
       card.append(head, mini, small);
       libPuzzle(ref.level, ref.n).then(({ puzzle }) => {
-        mini.innerHTML = B.svg(puzzle, { size: 270, ink: getVar('--su-given'), thick: 3, thin: 1 });
+        mini.innerHTML = smallBoard(puzzle, { size: 270 });
       }).catch(() => {});
       card.addEventListener('click', () => openLibrary(ref.level, ref.n, { kind: 'daily', date: key, tier }));
       box.appendChild(card);

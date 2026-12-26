@@ -228,11 +228,13 @@ when the page is opened anew.
     no further (the keyboard on the other arrow there); a puzzle of yesterday
     solved today kept as solved later, with a ring, a card that says so, the
     key to the marks and no streak; today's with a dot and a streak of one,
-    on the home page's tile too.
+    on the home page's tile too; and the day's three boards seen in the dark
+    theme and in the light one, when it is changed while they are shown.
   * going: the games in progress on the home page: the four played last
     under the one to carry on, the rest at a press, a card opening its game
-    where it was left, a game put away after a question (No keeps it), and a
-    game only looked at neither offered nor kept.
+    where it was left, a game put away after a question (No keeps it), a
+    game only looked at neither offered nor kept, and the small boards of all
+    of them seen in both themes, as on the daily puzzles' cards.
   * stats: a time chart of a level's last games: columns as tall as their
     times and no wider than 24 px, the average line where the average is,
     the fastest named, a column's words to a pointer and to the keys (Tab,

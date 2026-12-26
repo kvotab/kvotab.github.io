@@ -47,6 +47,34 @@ from driver import (ASK, ASKED, CTRL, LIMIT, META, P1, READY, ROOT, S1, SHIFT, U
 
 OFFLINE = int(os.environ.get('SU_OFFLINE_PORT', '8868'))
 
+# The small pictures of boards that are shown: the theme, how many there are, and
+# the colours of their lines and digits that do not stand out (a contrast under 4.5)
+# from the card they lie on; nothing yet while the theme's colours are on their way.
+SMALL_BOARDS = r"""(() => {
+  if (document.getAnimations().some((a) => a instanceof CSSTransition)) return null;
+  const rgb = (s) => (s.match(/[\d.]+/g) || []).map(Number);
+  const light = (c) => { const [r, g, b] = c.map((v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const under = (e) => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c.length === 3 || c[3] === 1) return c.slice(0, 3); } return [255, 255, 255]; };
+  const boards = [...document.querySelectorAll(%s)].filter((s) => s.getClientRects().length);
+  const faint = new Set();
+  for (const board of boards) {
+    const card = light(under(board.parentElement));
+    for (const e of board.querySelectorAll('line, text')) {
+      const c = getComputedStyle(e)[e.tagName === 'line' ? 'stroke' : 'fill'], l = light(rgb(c).slice(0, 3));
+      if (!((Math.max(l, card) + 0.05) / (Math.min(l, card) + 0.05) >= 4.5)) faint.add(c);
+    }
+  }
+  return [document.documentElement.getAttribute('data-theme'), boards.length, [...faint]];
+})()"""
+
+
+async def seen_in_both_themes(page, sel, n, what):
+    """The theme changed while small boards are shown, and changed back: they are seen in both."""
+    for theme in ('dark', 'light'):
+        await press(page, 'footer .theme-toggle')
+        got = await settle(page, SMALL_BOARDS % json.dumps(sel), [theme, n, []])
+        check(f'the {theme} theme chosen while {what} are shown: their lines and digits stand out in it', got, [theme, n, []])
+
 
 # ── Parts ───────────────────────────────────────────────────────────────────
 
@@ -383,6 +411,7 @@ async def part_daily(page):
     got = await page.ev("[document.getElementById('su-daily-today').hidden, document.querySelector('.su-cal-step[data-step=\"1\"]').disabled,"
                         f" document.querySelector('.su-cal-day[data-day=\"{today}\"]').getAttribute('aria-current')]")
     check('the daily view opens on today: no way back to it, no later month, today marked', got, [True, True, 'date'])
+    await seen_in_both_themes(page, '.su-daily-card svg', 3, 'the day\'s three boards')
     nxt = await page.ev(f"SU_RECORD.addDays('{today}', 1)")
     if nxt[:7] == today[:7]:
         check('a day to come is no button', await page.ev(f"document.querySelector('.su-cal-day[data-day=\"{nxt}\"]').tagName"), 'SPAN')
@@ -504,6 +533,7 @@ async def part_going(page):
     check('a card names its game and how far it is done', bool(re.fullmatch(r'Your puzzle\d+ % done · \d+:\d\d', label)), True)
     label = await page.ev(f"document.querySelector('.su-going-open[data-id=\"{ids[2]}\"] + .su-going-away').getAttribute('aria-label')")
     check('...and its × says what it puts away', label, 'Put away Your puzzle')
+    await seen_in_both_themes(page, '.su-continue-mini svg, .su-going-mini svg', 6, 'the boards of the six games')
     # put away: No, then the button
     await press(page, f'.su-going-open[data-id="{ids[2]}"] + .su-going-away')
     await answer(page, 'No')
