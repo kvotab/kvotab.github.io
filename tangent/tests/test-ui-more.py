@@ -46,7 +46,9 @@ GOON = "[...document.querySelectorAll('#tg-goon .tg-quick-one')].map(e => e.text
 WAY = "TG.inspect().sim.ships[0].mode === 'orbit' ? (TG.inspect().sim.ships[0].spin > 0 ? 'cw' : 'ccw') : 'fly'"
 FRAMED = False                   # test-webkit.py: the page is a frame of another
 STILL = False                    # there and in test-firefox.py: the page's sound stands still
-TODAY = re.search(r'tangent\.js\?v=(\w+)', open(os.path.join(ROOT, 'tangent.html'), encoding='utf-8').read()).group(1)
+# (each of the page's own files has in its address the day it was last changed; the page's version is the latest of them)
+STAMPS = dict(re.findall(r'\./(tangent/[\w./-]+)\?v=(\w+)', open(os.path.join(ROOT, 'tangent.html'), encoding='utf-8').read()))
+TODAY = max(STAMPS.values())
 
 
 # ── The first steps ─────────────────────────────────────────────────────────
@@ -655,7 +657,22 @@ async def back():
 # ── The pause card ──────────────────────────────────────────────────────────
 
 AWAY = "[...document.querySelectorAll('.tg-away')].map(b => [b.getAttribute('aria-label'), b.getAttribute('aria-pressed')])"
+# (each row of the card's buttons: how many, and whether they share its whole width alike)
+ROWS = """(() => {
+  const box = document.querySelector('.tg-pause-more').getBoundingClientRect(), rows = new Map();
+  for (const b of document.querySelectorAll('.tg-pause-more .tg-btn')) {
+    const r = b.getBoundingClientRect(), at = Math.round(r.top);
+    if (r.width) rows.set(at, [...(rows.get(at) || []), r]);
+  }
+  return [...rows.values()].map(q => [q.length, q[0].left - box.left < 1 && box.right - q[q.length - 1].right < 1 && Math.max(...q.map(r => r.width)) - Math.min(...q.map(r => r.width)) < 1]);
+})()"""
 STANDS = "[...document.querySelectorAll('#tg-pause-list li')].map(e => ['.tg-st-name', '.tg-st-did', '.tg-st-score'].map(q => (e.querySelector(q) || { textContent: '' }).textContent))"
+
+
+def full_screen(there):
+    """The browser has a full screen to offer, or none: an iPhone has none, nor has the installed app or the frame of test-webkit.py."""
+    return ("(['fullscreenEnabled', 'webkitFullscreenEnabled'].forEach(k => Object.defineProperty(document, k, { configurable: true, get: () => "
+            + json.dumps(there) + " })), document.dispatchEvent(new Event('fullscreenchange')), 1)")
 
 
 async def pause_card():
@@ -780,6 +797,21 @@ async def pause_card():
         await p.shot('p2-phone')
         await p.tap_on('.tg-away')
         check('... and the switch by a finger', [q['away'] for q in (await p.state())['players']], [True, False])
+        # its other buttons, with a full screen to offer and with none
+        await p.js(full_screen(True))
+        fits = f"[...document.querySelectorAll('.tg-pause-more .tg-btn')].filter(b => !b.hidden).every({FITS})"
+        two = await p.js(ROWS)
+        await p.device(750, 340, touch=True, angle=90)
+        await p.until('innerWidth === 750', 5)
+        four = [await p.js(ROWS), await p.js(fits)]
+        await p.js(full_screen(False))
+        three = [await p.js(hidden('tg-pause-fs')), await p.js(ROWS), await p.js(fits)]
+        await p.shot('p2-phone-low')
+        await p.device(390, 664, touch=True, angle=0)
+        await p.until('innerWidth === 390', 5)
+        check('its other buttons share their rows, two to a row, and four on a phone on its side', [two, four], [[[2, True], [2, True]], [[[4, True]], True]])
+        check('... with no full screen to offer: the last has a row to itself, and three on its side', [three, await p.js(ROWS)], [[True, [[3, True]], True], [[2, True], [1, True]]])
+        await p.shot('p2-phone-no-full-screen')
         check('... no errors', p.errors, [])
     finally:
         await T.close_page(p)
@@ -1358,7 +1390,7 @@ class Site:
         with open(at, 'rb') as f:
             body = f.read()
         if self.other and name == 'tangent.html':
-            body = body.replace(('?v=' + TODAY).encode(), b'?v=29991231')
+            body = re.sub(rb'(\./tangent/[\w./-]+\?v=)\w+', rb'\g<1>29991231', body)
         return body, 'application/manifest+json' if at.endswith('.webmanifest') else mimetypes.guess_type(at)[0] or 'application/octet-stream'
 
     async def answer(self, reader, writer):
@@ -1384,6 +1416,7 @@ class Site:
 
 
 FILES = "caches.open(TG_OFFLINE.CACHE).then(c => c.keys()).then(k => k.map(r => new URL(r.url)).map(u => u.pathname + u.search))"
+BEFORE = STAMPS['tangent/js/tangent.js']
 OPEN_AS = "[...document.querySelectorAll('script[src*=\"/tangent/js/tangent.js\"]')].map(e => e.getAttribute('src').split('?v=')[1]).join()"
 
 
@@ -1398,7 +1431,7 @@ async def offline():
         whole = await p.until("TG.inspect().offline === 'offlineYes'", 20)
         check('the first visit: the page is kept on the device, and the settings say so', [whole, await p.js(text('tg-offline'))], [True, 'The game is kept on this device and works without a connection.'])
         kept_files = await p.js(FILES)
-        need = ['/tangent.html', '/resources/css/kvot.css', '/resources/images/tangent-icon.svg'] + [f'/tangent/{q}?v={TODAY}' for q in ('css/tangent.css', 'tangent.webmanifest', 'js/tangent.js', 'js/tangent-game.js', 'js/tangent-steps.js', 'js/tangent-words.js', 'js/tangent-sound.js', 'js/tangent-book.js', 'js/tangent-offline.js')]
+        need = ['/tangent.html', '/resources/css/kvot.css', '/resources/images/tangent-icon.svg'] + [f"/tangent/{q}?v={STAMPS['tangent/' + q]}" for q in ('css/tangent.css', 'tangent.webmanifest', 'js/tangent.js', 'js/tangent-game.js', 'js/tangent-steps.js', 'js/tangent-words.js', 'js/tangent-sound.js', 'js/tangent-book.js', 'js/tangent-offline.js')]
         check('... all of it, once', [[q for q in need if not any(k == q or k.split('?')[0] == q for k in kept_files)], len(kept_files) == len({k.split('?')[0] for k in kept_files})], [[], True])
         check('... with its letters', len([k for k in kept_files if '.woff2' in k]) > 0, True)
 
@@ -1452,14 +1485,14 @@ async def offline():
         check('a new version that has not all of its files: the page says so', str(await p.js(BAR)).startswith('The page did not load completely.'), True)
         await site.shut()
         await p.go(url=url)
-        check('... and without a connection it is the version before, whole', [await p.js(OPEN_AS), (await p.state())['mode'], await p.js(BAR)], [TODAY, 'lobby', None])
+        check('... and without a connection it is the version before, whole', [await p.js(OPEN_AS), (await p.state())['mode'], await p.js(BAR)], [BEFORE, 'lobby', None])
         await site.up()
         site.lost = {'tangent/tangent.webmanifest'}
         await p.go(url=url)
         new = [await p.js(OPEN_AS), await p.js('TG_OFFLINE.warm()'), (await p.state())['offline']]
         await site.shut()
         await p.go(url=url)
-        check('... nor does one that starts, but lacks a file, take its place', [new, await p.js(OPEN_AS)], [['29991231', False, 'offlineSoon'], TODAY])
+        check('... nor does one that starts, but lacks a file, take its place', [new, await p.js(OPEN_AS)], [['29991231', False, 'offlineSoon'], BEFORE])
         await site.up()
         site.lost = set()
         p.errors.clear()                 # (the console has been told what was missing)
@@ -1495,7 +1528,7 @@ async def offline():
         check('... closed by its ✕; loaded by its button', [closed, await p.js(OPEN_AS), await p.js(hidden('tg-newer'))], [True, '29991231', True])
         await p.until("TG.inspect().offline === 'offlineYes'", 20)
         left = await p.js(FILES)
-        check('the new version kept whole, and nothing of the one before', [[k for k in left if TODAY in k], sum('29991231' in k for k in left) >= 9, [k for k in left if k.startswith('/tangent.html')]], [[], True, ['/tangent.html']])
+        check('the new version kept whole, and nothing of the one before', [[k for k in left if k in [f'/{q}?v={v}' for q, v in STAMPS.items()]], sum('29991231' in k for k in left) >= 9, [k for k in left if k.startswith('/tangent.html')]], [[], True, ['/tangent.html']])
         await site.shut()
         await p.go(url=url)
         check('... which is the one without a connection from then on', [await p.js(OPEN_AS), (await p.state())['mode'], p.errors], ['29991231', 'lobby', []])

@@ -496,9 +496,10 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .tg-pause .tg-st-score { padding-right: 6px; }
 .tg-pause .tg-card-foot { padding: 10px 18px 14px; }
 #tg-resume { width: 100%; min-height: 50px; font-size: 1.08rem; }
-/* what can be done about the match itself, two to a row */
-.tg-pause-more { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
-.tg-pause-more .tg-btn { padding: 0 8px; }
+/* what can be done about the match itself, two to a row; the last has a row to
+   itself where there is no full screen to offer (an iPhone, the installed app) */
+.tg-pause-more { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.tg-pause-more .tg-btn { flex: 1 1 calc(50% - 5px); min-width: 0; padding: 0 8px; }
 .tg-btn.tg-sure { border-color: var(--tg-warn); color: var(--tg-warn); font-weight: 600; }
 /* a computer plays for whoever has to go: a switch by each name */
 .tg-away {
@@ -1014,8 +1015,7 @@ p.tg-set-why, .tg-set-how { margin: 4px 0; }
   .tg-pause-head .tg-pic { width: 32px; height: 32px; }
   .tg-pause .tg-card-foot { padding: 7px 18px 9px; }
   .tg-pause-rule, .tg-pause-rule.tg-pause-stand { display: none; }
-  .tg-pause-more { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .tg-pause-more .tg-btn { font-size: 0.88rem; line-height: 1.2; }
+  .tg-pause-more .tg-btn { flex-basis: 0; font-size: 0.88rem; line-height: 1.2; }
   #tg-resume { min-height: 42px; }
   .tg-learn { min-height: 66px; padding: 6px 14px; }
   .tg-learn-text { font-size: 1rem; line-height: 1.3; }

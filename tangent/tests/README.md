@@ -351,7 +351,8 @@ With the same server and Chrome, in fourteen parts:
 - `pause_card`: which game, how far, how it stands and its rule; the switch that lets
   a computer play for someone who has to go; the volume; How to play; Start over,
   which asks once more; a match that nobody has pressed a button in for a round,
-  which waits; and the same card on a phone.
+  which waits; and the same card on a phone, held upright and on its side, with a
+  full screen to offer and with none: its buttons fill their rows.
 - `options`: the volume, calm effects, the games of the mix, Help and its pictures,
   the facts to put into a letter (no names among them), and what is forgotten.
 - `gamepads`: headless Chrome has none, so the page is told of some by a script in the
@@ -435,7 +436,7 @@ catches 78, and the one left changes nothing (the seconds already called are
 forgotten twice between two rounds). Of the others none gets through: 58 in what
 is kept about the players (`test-book.js`), 4 in the page's files
 (`test-files.js`), 206 in the page, its sounds and its styles (`test-ui.py`), and
-186 in the first steps, the waiting room, the match that is kept, the pause card,
+190 in the first steps, the waiting room, the match that is kept, the pause card,
 Help, the errors that are told and the copy for playing without a connection
 (`test-ui-more.py`).
 
@@ -464,9 +465,13 @@ too.
   says neither of the two but for upright again. `turning` has an iPad of both
   kinds. One turned right round in full screen, from one side to the other, shows
   nothing at all to the page: the seats are at the wrong sides until full screen
-  is left. How quickly a real screen answers, and the system's own gestures (four and
-  five fingers on an iPad, the home bar on an iPhone), are not tried; Help says how
-  to turn the iPad's gestures off.
+  is left. The page as an app from the home screen has been tried there too, on an
+  iPad and an iPhone: added by Safari's Share, turned each way in a match, begun
+  with the site cut off, and with a new version of it on the site. Taps count down
+  to the edge of the glass, over the home bar as well. How quickly a real screen
+  answers, and the system's own gestures (four and five fingers on an iPad, a swipe
+  up from the home bar), are not tried; Help says how to turn the iPad's gestures
+  off.
 - **How football feels with people.** The ball's drag, the goals' width and the
   computers' play were tuned by computer-only matches (a match of two normal
   computers to five goals takes about four and a half minutes); how it plays
