@@ -92,12 +92,17 @@ OTHER = """(() => {
   Storage.prototype.getItem = function (key) { if (key === KEY && other.on) other.save(); return get.call(this, key); };
   for (const what of ['pointerdown', 'click', 'keydown', 'change', 'popstate']) addEventListener(what, () => { if (other.on) other.save(); }, true);
 })();"""
-# A tab that hears nothing of what the others do from sleep() on, until somebody presses something in it.
+# A tab that hears nothing of what the others do from sleep() on, until somebody presses something in it. Its clocks
+# stand still as well, as those of a tab that sleeps do: what they were to do is done once it has heard the press.
 SLEEP = """(() => {
-  const { getItem: get } = Storage.prototype;
+  const { getItem: get } = Storage.prototype, { setTimeout: later, setInterval: every, clearTimeout: never } = window, due = new Map();
   let was = null;
   window.sleep = () => { was = { ...localStorage }; };
-  window.wake = () => { was = null; };
+  window.wake = () => { if (was) later(() => { for (const [id, f] of due) { due.delete(id); f(); } }); was = null; };
+  const clock = set => (f, ms, ...a) => { const id = set(() => { if (was) due.set(id, () => f(...a)); else f(...a); }, ms); return id; };
+  window.setTimeout = clock(later);
+  window.setInterval = clock(every);
+  window.clearTimeout = window.clearInterval = id => { due.delete(id); never(id); };
   Storage.prototype.getItem = function (k) { return !was ? get.call(this, k) : k in was ? was[k] : null; };
   addEventListener('storage', e => { if (was) e.stopImmediatePropagation(); }, true);
   for (const what of ['pointerdown', 'keydown']) addEventListener(what, wake, true);

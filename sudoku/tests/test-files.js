@@ -95,6 +95,9 @@ check('...and told in words', meta('og:image:alt').length > 20);
 const door = read('sudoku/index.html'), tagsOf = (text) => [...text.matchAll(/<meta (?:property|name)="((?:og|twitter):[^"]+)" content="([^"]*)">/g)].map((m) => m[1] + '=' + m[2]).join('\n');
 check('a link to the folder leads to the page, with what follows it', /location\.replace\('\.\.\/sudoku\.html' \+ location\.search \+ location\.hash\)/.test(door) && /<a href="\.\.\/sudoku\.html">/.test(door));
 check('...and is shown with the same picture and words', tagsOf(door) === tagsOf(page) && tagsOf(page).split('\n').length > 8, tagsOf(door));
+// The first paragraph of the README is all that its repository on GitHub is introduced by (scripts/tool-repos/build.py).
+const lead = read('sudoku/README.md').split(/\n\s*\n/)[1];
+check('the README begins with a paragraph that says by itself what this is', /^[A-Z][^#]{120,}\.$/.test(lead), lead);
 
 section('the settings');
 const offered = new Set([...scripts['sudoku.js'].matchAll(/\bseg\(\w+, [^\n]*?, '(\w+)', \[\[/g)].map((m) => m[1]).concat([...scripts['sudoku.js'].matchAll(/checks\(\w+, t\('\w+'\), (\[\[.*?\]\])\)/g)].flatMap((m) => [...m[1].matchAll(/\['(\w+)', '\w+'\]/g)].map((x) => x[1]))));

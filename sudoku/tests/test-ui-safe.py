@@ -194,7 +194,8 @@ async def part_copies(page):
     check('opened on another day: how it stands is among the copies', got, [['day', 3, 1], ['day', 1, 1]])
     # (the copies are listed in what is shut, and the other lines that come later have their room; also where the
     # browser's question whether to keep it all is left unanswered)
-    ident = await on_new_document(page, 'if (window.StorageManager) StorageManager.prototype.persist = () => new Promise(() => {});')
+    ident = await on_new_document(page, 'if (window.StorageManager) StorageManager.prototype.persist = () => new Promise(() => {});'
+                                  ' { const { put } = IDBObjectStore.prototype; window.__puts = 0; IDBObjectStore.prototype.put = function (...a) { window.__puts++; return put.apply(this, a); }; }')
     await load(page)
     await drop_script(page, ident)
     await page.ev('navigator.storage.persisted()')
@@ -203,6 +204,9 @@ async def part_copies(page):
     await need(page, "document.getElementById('su-offline-line').textContent !== '' && !document.getElementById('su-kept-lasts').hidden && document.querySelector('.su-copies-list').childNodes.length > 0", 'all of it filled in')
     check('the settings: what is about to be pressed stays where it is when the last lines come', await page.ev(f'Math.abs({at} - window.__was) <= 1'), True)
     await press(page, '#su-settings [data-close]')
+    # (the copy that a page makes three seconds after it has come: made after the going back below, it would take the
+    # place of the day's own)
+    await need(page, 'window.__puts > 0', 'the copy made at the start')
     await start(page, P1)
     await page.ev('SU.test.solveAll()')
     got = await settle(page, COPIES, [['day', 4, 1], ['day', 1, 1]])
@@ -355,7 +359,8 @@ async def part_undone(page):
     check('...and all of it back at a press', got, [3, 1])
 
     # a message goes by itself, but not under a pointer (whose way there may take longer than its time: that is not counted
-    # here, but the end of it kept, until the page takes it away)
+    # here, but the end of it kept, until the page takes it away; and it is not to lie there when the message comes)
+    await page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 5, 'y': 300}, session=page.sid)
     await page.ev("""(() => { const { setTimeout: later, clearTimeout: never } = window; window.__clock = () => { Object.assign(window, { setTimeout: later, clearTimeout: never }); return true; };
       window.setTimeout = (f, ms, ...a) => (ms === 700 ? (window.__end = f, -700) : later(f, ms, ...a)); window.clearTimeout = (id) => { if (id === -700) window.__end = null; else never(id); }; return true; })()""")
     await page.ev("SU.test.say('A word', 700, ['Undo', () => { window.__undone = 1; }])")

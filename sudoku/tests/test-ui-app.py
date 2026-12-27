@@ -33,6 +33,9 @@ SEEN = "((s) => { const e = document.querySelector(s); return !!e && !!e.getClie
 TEXT = "((s) => { const e = document.querySelector(s); return e && e.getClientRects().length ? e.textContent.trim() : null; })(%s)"
 FOCUS = "(document.activeElement && document.activeElement !== document.body ? document.activeElement.id || document.activeElement.className || document.activeElement.tagName : '')"
 SAID = "document.getElementById('su-say').textContent"
+# all that the page's voice for screen readers says from here on: each thing stands there for six seconds
+VOICE = """(() => { const el = document.getElementById('su-say'); window.__voice = [];
+  new MutationObserver(() => { if (el.textContent) __voice.push(el.textContent); }).observe(el, { childList: true, characterData: true, subtree: true }); return true; })()"""
 KEYS.update({'?': (191, 'Slash', '?'), 'h': (72, 'KeyH', 'h')})
 
 
@@ -461,12 +464,14 @@ async def part_idle(page):
     await open_tab(page, store=blank_store(seen={'welcome': NOW}))
     await start(page, P1, level=2)
     await press(page, cell(2))
+    await page.ev(VOICE)
     await page.ev('(SU.test.idle(1500), true)')
     t0 = (await state(page))['game']['elapsed']
     await need(page, 'SU.inspect().paused', 'the pause by itself')
     s = await state(page)
     check('nothing touched for long: paused, and the time as it was at the last touch', [s['game']['elapsed'] - t0 < 700, s['idle'] >= 700], [True, True])
-    check('...told in words, on the board and to a screen reader', [await page.ev(text('#su-idled')), await settle(page, SAID, 'Nothing has been touched for ten minutes, and they are not counted.')], ['Nothing has been touched for ten minutes, and they are not counted.'] * 2)
+    check('...told in words, on the board and to a screen reader', [await page.ev(text('#su-idled')), await settle(page, '__voice', ['Nothing has been touched for ten minutes, and they are not counted.'])],
+          ['Nothing has been touched for ten minutes, and they are not counted.', ['Nothing has been touched for ten minutes, and they are not counted.']])
     await page.ev('(SU.test.idle(600000), true)')
     await press(page, '#su-resume')
     after = (await state(page))['game']['elapsed']
@@ -659,13 +664,14 @@ async def part_help(page):
     hint = await page.ev("['2', '3', '4'].map((n) => { const b = document.querySelector('#help-hint' + n + '-c0').closest('.su-board'); return ['h-unit', 'h-cell'].map((c) => b.querySelectorAll('.' + c).length).concat(b.querySelectorAll('.n-elim').length); })")
     check('...the hint\'s three steps as the words say: the row, the two cells, and what goes from the rest of the row', hint, [[9, 0, 0], [9, 2, 0], [9, 2, 4]])
     # the search
+    await page.ev(VOICE)
     await press(page, '#su-help-find')
     await page.call('Input.insertText', {'text': 'streak'}, session=page.sid)
     found = await settle(page, SHOWN, ['daily', 'data'], limit=5)
     marks = await page.ev("[...document.querySelectorAll('#su-help-body mark')].filter((m) => m.getClientRects().length).map((m) => m.textContent.toLowerCase())")
     check('a word looked for: the sections that have it, with it marked', ['daily' in found, len(found) < 5, set(marks)], [True, True, {'streak'}])
     check('...the names beside them are those of what is found', await page.ev("[...document.querySelectorAll('#su-help-nav [data-go]')].filter((b) => b.getClientRects().length).map((b) => b.dataset.go)"), found)
-    check('...and how many, to a screen reader', await until(page, f"/^(?:\\d+ sections|One section)$/.test({SAID})"), True)
+    check('...and how many, to a screen reader', await until(page, "__voice.some((t) => /^(?:\\d+ sections|One section)$/.test(t))"), True)
     await key(page, 'Escape')
     check('Esc clears the search, and the Help stays', [await settle(page, "document.getElementById('su-help-find').value", ''), await page.ev(HELP_OPEN), len(await page.ev(SHOWN)), await page.ev("document.querySelectorAll('#su-help-body mark').length")], ['', True, 16, 0])
     await page.call('Input.insertText', {'text': 'undo redo'}, session=page.sid)
@@ -807,8 +813,10 @@ async def part_keys(page):
         await key(page, 'Escape')
         await need(page, f"!document.getElementById('{dialog}').open", 'it closed')
     check('every group, button and box of the page has a name', {k: v for k, v in nameless.items() if v}, {})
+    await settle(page, SAID, '')
+    await page.ev(VOICE)
     await page.ev("(SU.test.say('Something was done.', 0), true)")
-    check('a message is said once, by the page\'s one voice', [await settle(page, SAID, 'Something was done.'), await page.ev("[...document.querySelectorAll('#su-toast[role], #su-toast[aria-live]')].length")], ['Something was done.', 0])
+    check('a message is said once, by the page\'s one voice', [await settle(page, '__voice', ['Something was done.']), await page.ev("[...document.querySelectorAll('#su-toast[role], #su-toast[aria-live]')].length")], [['Something was done.'], 0])
     check('...which is empty again after a while, so that the next is heard', await settle(page, SAID, '', limit=12), '')
 
 

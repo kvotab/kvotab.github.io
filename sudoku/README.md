@@ -1,6 +1,11 @@
 # Sudoku
 
-Sudoku for computer, iPad and iPhone, in English and Swedish:
+Sudoku for computer, iPad and iPhone, in English and Swedish: 70,000 puzzles in
+seven levels, hints that teach the technique behind each move, lessons, a solver
+that explains every step, and puzzles read from a photo. It can be played
+without a connection.
+
+What there is:
 
 - 70,000 puzzles in seven levels from beginner to extreme, and new ones made on
   the spot; the home page marks the level that suits you;
