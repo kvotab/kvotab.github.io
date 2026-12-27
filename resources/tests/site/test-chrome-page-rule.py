@@ -9,8 +9,8 @@ waits for a script: it asks for each one only when the one before it has come an
 has run. So the first script of these pages puts the tag in. Chrome does not see
 the tag when it looks ahead, and the rule holds from there on.
 
-  written     each page of PAGES has that script, before anything is fetched; a
-              plain tag stands only where fewer than MANY scripts are waited for
+  written     each page of PAGES has that script, before anything is fetched; and
+              no other page in the site's top folder has such a rule
   <page>      each of them in Chrome: no script after the head is answered until
               all of them have been asked for (those in the head are let through:
               until they have come Chrome may ask for only two of the others, with
@@ -22,18 +22,16 @@ Needs the server and Chrome, on the ports SITE_HTTP_PORT and SITE_CDP_PORT:
     python3 resources/tests/site/test-chrome-page-rule.py
     python3 resources/tests/site/test-chrome-page-rule.py written rb    # only these
 """
-import asyncio, json, os, re, sys, time
+import asyncio, json, os, re, subprocess, sys, time
 from urllib.parse import urljoin
 
 from landing_driver import SITE, Tab, run
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
-PAGES = '''FARF31 SimpleFunctions blockmodellen bokstaver canister_inventory cyklar dose_coefficients ensdf erosion_corrosion facsimile flashcards gitarr
-           gronsaker karaoke piano premiar rb rtm sudoku svensk_text tangent vectorize winnetkakort zoterify'''.split()
+PAGES = '''FARF31 SimpleFunctions blockmodellen bokstaver canister_inventory cyklar distributions dose_coefficients ensdf erosion_corrosion facsimile flashcards
+           gitarr gronsaker karaoke kompartment piano premiar pylab rb rtm smui sudoku svensk_text tangent vectorize winnetkakort zoterify'''.split()
 LINE = re.compile(re.escape("<script>document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: ")
                   + '"[^"]+"' + re.escape(' }));</script>'))      # (what the rule says is not looked at here: the page's own part tries it)
-TAG = re.compile(r'<meta http-equiv="Content-Security-Policy" content="[^"]+">')
-MANY = 8
 
 # What a file might bring, put into the head and into the body; and what became of it.
 HOSTILE = """(async () => {
@@ -59,16 +57,14 @@ def waited_for(html):
 
 
 async def written(t, chrome):
-    for name in sorted(n for n in os.listdir(ROOT) if n.endswith('.html')):
-        html, page = source(name), name[:-5]
-        named = html.lower().count('content-security-policy')
-        if page in PAGES:
-            line = LINE.search(html)
-            t.check(f'{name}: a script puts the rule in, once', (bool(line), named), (True, 1))
-            t.check(f'{name}: and does it before anything is fetched', re.search(r'<script|<link|<style|<img', html).start(), line and line.start())
-        elif named:
-            t.check(f'{name}: it is in PAGES, or its rule is a plain tag in the head and fewer than {MANY} scripts are waited for',
-                    (bool(TAG.search(html.split('<body', 1)[0])), len(waited_for(html)) < MANY), (True, True))
+    for page in PAGES:
+        html = source(f'{page}.html')
+        line = LINE.search(html)
+        t.check(f'{page}: a script puts the rule in, once', (bool(line), html.lower().count('content-security-policy')), (True, 1))
+        t.check(f'{page}: and does it before anything is fetched', re.search(r'<script|<link|<style|<img', html).start(), line and line.start())
+    known = subprocess.run(['git', 'ls-files', '*.html'], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split('\n')      # (a page kept out of the repository is not on the site)
+    others = [name for name in known if name and '/' not in name and name[:-5] not in PAGES]
+    t.check('no other page has such a rule: one that has belongs in PAGES', (bool(others), [name for name in others if 'content-security-policy' in source(name).lower()]), (True, []))
 
 
 class Held(Tab):

@@ -8,7 +8,8 @@
     policy; this page only frames it. base-uri stops anything injected here
     from repointing the relative URLs, object-src closes a sink nothing uses.
   -->
-  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <!-- The security rule. A script puts it in: as a plain tag it would make Chrome fetch the page's scripts one at a time. -->
+  <script>document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "base-uri 'self'; object-src 'none'" }));</script>
   <script>
     // Set the theme before first paint so dark-mode visitors get no white flash.
     (function () {

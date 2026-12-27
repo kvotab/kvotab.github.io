@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
-  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <!-- The security rule. A script puts it in: as a plain tag it would make Chrome fetch the page's scripts one at a time. -->
+  <script>document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "base-uri 'self'; object-src 'none'" }));</script>
   <title>Probability Distributions — kvot ab</title>
   <meta name="description" content="Define, draw and compare probability distributions in the browser: 38 parametric families in several parameterisations each, empirical distributions from data, mixtures, truncation, summary statistics, fits to data (from text, CSV or Excel, detection limits included) or to percentiles, ranked by AIC, BIC and goodness-of-fit tests with bootstrap intervals, correlated samples, Monte Carlo expressions, a report to print, and the same distributions as Python code.">
   <link rel="canonical" href="https://kvotab.se/distributions.html">

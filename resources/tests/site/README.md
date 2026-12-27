@@ -1478,7 +1478,7 @@ are 154 checks.
 
 ## test-chrome-page-rule.py
 
-    python3 resources/tests/site/test-chrome-page-rule.py    # expect 148/148
+    python3 resources/tests/site/test-chrome-page-rule.py    # expect 169/169
     python3 resources/tests/site/test-chrome-page-rule.py written rb    # only these
 
 The pages in `PAGES` have a security rule, a Content-Security-Policy: HTML that
@@ -1491,10 +1491,9 @@ visit. So the first script of these pages puts the tag in: the rule holds from
 there on, and the scripts are fetched together.
 
 **A new page with the rule takes the same comment and script**, and its name
-goes into `PAGES`; its rule may say more than theirs. `written` lets a plain tag
-stand where the page waits for fewer than eight scripts (`defer`, `async` and
-modules not counted), as on distributions, kompartment, pylab and smui. A page
-in the folder that is not in the repository, with such a tag, adds a check.
+goes into `PAGES`; its rule may say more than theirs. `written` names the pages
+in the site's top folder that have a rule and are not in `PAGES`. It asks git
+which pages there are, so one kept out of the repository is left alone.
 
 In Chrome no script after a page's head is answered until all of them have been
 asked for. Then a `<base>` and an `<object>` are put into the page, as a file
