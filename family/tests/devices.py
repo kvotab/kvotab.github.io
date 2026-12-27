@@ -9,7 +9,10 @@ House starts what is needed on free ports and stops it again: the repository's
 own test server, the family link's server for tests (server-local.mjs) and a
 Chrome without sound. Each device is a browser context with storage of its own;
 beside() gives another tab of the same one. All pages are told of the server by
-window.__kvotFamily; device(server=None) gives one that is not.
+window.__kvotFamily; device(server=None) gives one that is not. When a part
+(Checks.parts) is over its devices are closed, and when the house is left, or
+the run is told to stop, whatever is still open: in a browser that was running
+already the pages would otherwise go on working.
 
 Nothing is given a length of time to happen in: when() asks until it is so, and
 a press waits for what is to be pressed to be there, to stand still with its
@@ -29,11 +32,14 @@ a question unanswered for a minute, and then answers it: PATIENCE is for that.
 """
 import asyncio
 import base64
+import contextlib
+import contextvars
 import functools
 import importlib.util
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -53,6 +59,7 @@ SLOW = float(os.environ.get('FAM_SLOW', '1'))
 SHOTS = os.environ.get('FAM_SHOTS')
 RUNNING = os.environ.get('FAM_CDP_PORT')
 SERVER = os.environ.get('FAM_SERVER')
+OPENED = contextvars.ContextVar('opened')   # what the running part has opened: each part is a task of its own, and sees only its own list
 
 KEYS = {'Enter': ('Enter', 13, '\r'), 'Escape': ('Escape', 27, None), 'Tab': ('Tab', 9, None), ' ': ('Space', 32, ' '), 'Backspace': ('Backspace', 8, None)}
 
@@ -81,8 +88,11 @@ class House:
     """What the devices need, and the way to them."""
 
     async def __aenter__(self):
-        self.n, self.pending, self.tabs, self.procs, self.folder = 0, {}, {}, [], tempfile.mkdtemp(prefix='kvot-family-')
+        self.n, self.pending, self.tabs, self.devices, self.procs, self.folder = 0, {}, {}, set(), [], tempfile.mkdtemp(prefix='kvot-family-')
         self.pages, self.ws, self.pump_task = page_server(), None, None
+        for sign in (signal.SIGTERM, signal.SIGHUP):   # (either would otherwise end the run at once, and leave its pages open)
+            if signal.getsignal(sign) == signal.SIG_DFL:
+                asyncio.get_running_loop().add_signal_handler(sign, asyncio.current_task().cancel)
         try:
             await self.begin()
         except BaseException:
@@ -108,19 +118,23 @@ class House:
         await self.until(lambda: urllib.request.urlopen(SERVER, timeout=10).read() if SERVER else self.test(), 'the family server')
 
     async def __aexit__(self, *_):
-        if self.pump_task:
-            self.pump_task.cancel()
-        if self.ws:
-            await self.ws.close()
-        for p in self.procs:
-            p.terminate()
-        for p in self.procs:
-            try:
-                p.wait(10)
-            except subprocess.TimeoutExpired:
-                p.kill()
-        self.pages.shutdown()
-        shutil.rmtree(self.folder, ignore_errors=True)
+        try:
+            if RUNNING:   # (a Chrome that was started here is ended below, with all its pages)
+                await self.away(self.devices)
+            if self.pump_task:
+                self.pump_task.cancel()
+            if self.ws:
+                await self.ws.close()
+        finally:   # (also when the run is told to stop once more meanwhile: nobody else ends these)
+            for p in self.procs:
+                p.terminate()
+            for p in self.procs:
+                try:
+                    p.wait(10)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+            self.pages.shutdown()
+            shutil.rmtree(self.folder, ignore_errors=True)
 
     def start_family(self):
         self.server = subprocess.Popen(['node', '--no-warnings', os.path.join(ROOT, 'family', 'tests', 'server-local.mjs'), str(self.port)], stdout=subprocess.DEVNULL)
@@ -147,19 +161,27 @@ class House:
     # ── the browser ──────────────────────────────────────────────────────
 
     async def pump(self):
-        async for raw in self.ws:
-            r = json.loads(raw)
-            if 'id' in r:
-                f = self.pending.pop(r['id'], None)
-                if f and not f.done():
-                    f.set_result(r)
-            elif r.get('sessionId') in self.tabs:
-                self.tabs[r['sessionId']].heard(r)
+        try:
+            async for raw in self.ws:
+                r = json.loads(raw)
+                if 'id' in r:
+                    f = self.pending.pop(r['id'], None)
+                    if f and not f.done():
+                        f.set_result(r)
+                elif r.get('sessionId') in self.tabs:
+                    self.tabs[r['sessionId']].heard(r)
+        finally:   # (nobody answers any more: whoever waits for an answer is told so at once)
+            for f in self.pending.values():
+                if not f.done():
+                    f.set_exception(ConnectionError('the browser has gone'))
+                    f.exception()   # (looked at: not every question is waited for)
 
     async def call(self, method, params=None, sid=None, timeout=PATIENCE):
         self.n += 1
         f = self.pending[self.n] = asyncio.get_running_loop().create_future()
         await self.ws.send(json.dumps({'id': self.n, 'method': method, 'params': params or {}, **({'sessionId': sid} if sid else {})}))
+        if self.pump_task.done():   # (nobody hears the answers any more; what was asked is done all the same, as when a page is to be closed)
+            raise ConnectionError('the browser has gone')
         try:
             r = await asyncio.wait_for(f, timeout)
         except asyncio.TimeoutError:
@@ -171,8 +193,19 @@ class House:
     async def device(self, page, at='', w=900, h=760, touch=False, server=True, before='', ua=None, calm=0):
         """A device with this page open. `before` is run before the page's own scripts, each time it is loaded; `calm` is how
         many seconds must be between two presses, for a game that takes the second of two quick ones for a slip."""
-        ctx = (await self.call('Target.createBrowserContext'))['browserContextId']
+        ctx = (await self.call('Target.createBrowserContext', {'disposeOnDetach': True}))['browserContextId']   # (so that Chrome closes it by itself when the run is killed)
+        self.devices.add(ctx)
+        OPENED.get([]).append((self, ctx))
         return await self.tab(ctx, page, at, dict(w=w, h=h, touch=touch, server=server, before=before, ua=ua, calm=calm))
+
+    async def away(self, devices):
+        """Closes these devices, with their tabs and all they have kept. One that the browser has not closed after WAIT seconds is tried again when the house is left."""
+        async def one(ctx):
+            await asyncio.gather(*(t.close() for t in list(self.tabs.values()) if t.ctx == ctx))   # (the stand-in for Safari's engine keeps them open otherwise)
+            await self.call('Target.disposeBrowserContext', {'browserContextId': ctx})
+            self.devices.discard(ctx)
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(asyncio.gather(*(one(ctx) for ctx in self.devices & set(devices)), return_exceptions=True), WAIT)
 
     async def tab(self, ctx, page, at, how):
         tid = (await self.call('Target.createTarget', {'url': 'about:blank', 'browserContextId': ctx}))['targetId']
@@ -434,12 +467,20 @@ class Checks:
 
         async def run(name):
             async with turn:
+                OPENED.set(opened := [])
                 try:
                     await parts[name]()
-                except Exception as e:
+                except (Exception, asyncio.CancelledError) as e:
+                    if isinstance(e, asyncio.CancelledError) and asyncio.current_task().cancelling():   # (the run is told to stop)
+                        raise
                     at = [str(f.lineno) for f in traceback.extract_tb(e.__traceback__) if os.path.basename(f.filename) == os.path.basename(sys.argv[0])]
                     self.ok(f'{name} was broken off', False, f'{type(e).__name__}: {e} [line {", ".join(at)}]')
-        await asyncio.gather(*(run(n) for n in names))
+                finally:
+                    for house in {h for h, _ in opened}:
+                        await house.away({ctx for h, ctx in opened if h is house})
+        async with asyncio.TaskGroup() as group:   # (when the run is told to stop this waits until each of them has closed what it opened)
+            for name in names:
+                group.create_task(run(name))
 
     def end(self):
         print(f'{self.good} of {self.good + len(self.bad)} checks passed')

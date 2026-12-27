@@ -11,8 +11,6 @@ own dialog behaves is tried in family/tests/test-ui.py. Exit status is 0 when
 every check passes.
 """
 import asyncio
-import contextlib
-import contextvars
 import datetime
 import functools
 import importlib.util
@@ -29,19 +27,6 @@ from driver import family  # noqa: E402
 PAGE, GAME = 'gronsaker.html', 'gronsaker'
 c = Checks()
 ok, same = c.ok, c.same
-
-
-class Home(House):
-    """A house that shuts its phones behind it: the gardens in them go on moving, and in a browser that was running before the test nobody else shuts them."""
-
-    async def shut(self, contexts=None):
-        for t in [t for t in self.tabs.values() if contexts is None or t.ctx in contexts]:
-            await t.close()
-
-    async def __aexit__(self, *how):
-        with contextlib.suppress(Exception):    # a browser that has gone has none to shut
-            await self.shut()
-        await super().__aexit__(*how)
 
 
 def day(n=0):
@@ -248,25 +233,16 @@ async def clean(*tabs):
 
 
 async def main():
-    async with Home() as house:
-        parts, opened = {}, contextvars.ContextVar('opened')
+    async with House() as house:
+        parts = {}
 
         def part(f):
-            async def run():
-                """The part, and then its phones are shut: those that come after would be slower and slower beside them."""
-                opened.set([])
-                try:
-                    await f()
-                finally:
-                    await house.shut(opened.get())
-            parts[f.__name__] = run
+            parts[f.__name__] = f
             return f
 
         async def phone(before='', at='', **more):
             # (The page takes two presses on the same vegetable, one right after the other, for a slip.)
-            t = await house.device(PAGE, at, before=STAYS + before, calm=.4, **{**PHONE, **more})
-            opened.get().append(t.ctx)
-            return t
+            return await house.device(PAGE, at, before=STAYS + before, calm=.4, **{**PHONE, **more})
 
         async def two(kept, who='Pappa', mostly='Alla'):
             """Two phones with one garden: the one it was made on, and one that has come in."""
@@ -751,7 +727,7 @@ async def main():
         async def emptied():
             """The garden is emptied on one phone, and so on all of them, on the very day that they began to share it. Then there are no settings to look in: the first page says how to get it back."""
             whole = WHOLE
-            async with Home() as h:
+            async with House() as h:
                 async def one(kept=''):
                     return await h.device(PAGE, before=STAYS + kept, calm=.4, **PHONE)
                 a = await one(has(family('Mamma', 'Pappa', days={d: {k: [*x[k], 'eklotus01'] for k in ('m1', 'm2')} for d, x in [*WEEKS.items()][:2]}, own=[OWN], dishes=[{'id': 'rkwok0001', 'name': 'Fredagswok', 'veg': ['gurka', 'eklotus01']}])))
@@ -1177,7 +1153,7 @@ async def main():
             """No connection: the page of a family starts from its copy, and what is noted goes when there is one again."""
             if not house.chrome:
                 return ok('(asked of Chrome alone)', True)
-            async with Home() as alone:     # its pages will not be answered
+            async with House() as alone:     # its pages will not be answered
                 a = await alone.device(PAGE, before=STAYS + has(family('Mamma', 'Elsa', days=WEEKS)), calm=.4, **PHONE)
                 link = await make(a)
                 b = await alone.device(PAGE, before=STAYS, calm=.4, **PHONE)

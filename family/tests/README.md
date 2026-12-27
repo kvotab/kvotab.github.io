@@ -118,8 +118,10 @@ that makes no trouble at it, as `test-games.py`:
     FAM_SERVER=http://127.0.0.1:8788 python3 family/tests/test-games.py
 
 `devices.py` is the driver. It waits a good while for a browser that does not
-answer, which happens on a machine at work. The games' own tests of the family
-link use it too:
+answer, which happens on a machine at work. When a part is over its devices are
+closed, and when the run ends or is told to stop, whatever is still open: in a
+browser that was running already the pages would otherwise go on working. The
+games' own tests of the family link use the driver too:
 
 ```python
 from devices import Checks, House
