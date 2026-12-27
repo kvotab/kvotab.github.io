@@ -728,6 +728,21 @@ The page used to make some of these checks itself, on every load, writing
 what it found to the console, with more behind `?selftest=1` and
 `?validate=verbose`. They are here now, and the page makes none.
 
+## test-ensdf-releases.js
+
+    node resources/tests/site/test-ensdf-releases.js    # expect 24/24; needs bash and jq
+
+The monthly check for new ENSDF releases, `.github/workflows/ensdf-releases.yml`,
+which says in an issue what NNDC's archive has that the site has not. It must
+tell each thing once, and must not say that all is well when it could not find
+out. The comparison (`ensdf/scripts/gen-ensdf-archive.mjs --check`) is given
+indexes made from the site's own list: the same, a release more, a part come, a
+release gone, and four that are no index. The workflow's shell is taken out of
+the file and run by bash as GitHub runs it, with stand-ins for NNDC and for
+`gh`: a month with nothing new, a new release, the same a month later, one more
+after that, NNDC silent twice and three times, and GitHub silent. Nothing is
+asked of either.
+
 ## test-rdc-rules.js
 
 rdc.html's rules with no page in them, in Node.

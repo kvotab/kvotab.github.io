@@ -1,0 +1,55 @@
+# Has NNDC a release of ENSDF that the site has not? Once a month its archive is
+# compared with the site's list of it, and an issue is opened with what is other.
+# Nothing on the site is changed: ensdf/README.md says how a release is put in.
+name: ENSDF releases at NNDC
+
+on:
+  schedule:
+    - cron: '23 6 12 * *'   # the 12th: since 2022 each release has been of the 1st to the 10th
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency: ensdf-releases
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /ensdf/scripts/gen-ensdf-archive.mjs
+            /ensdf/data/nndc.js
+            /ensdf/data/releases.js
+
+      - name: Compare NNDC's archive with the site's list
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          HOW: ${{ github.server_url }}/${{ github.repository }}/blob/main/ensdf/README.md#a-new-release
+          PAUSE: 60
+        run: |
+          for try in 1 2 3; do
+            code=0
+            node ensdf/scripts/gen-ensdf-archive.mjs --check > report.md || code=$?
+            if [ "$code" = 0 ] || [ "$code" = 3 ]; then break; fi
+            if [ "$try" = 3 ]; then echo "::error::NNDC's archive could not be read or understood"; exit 1; fi
+            sleep "$PAUSE"
+          done
+          cat report.md | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$code" = 0 ]; then exit 0; fi
+
+          # the same difference is told once: the issue has a mark made of what it says
+          mark="ensdf-check:$(sha256sum report.md | cut -c1-16)"
+          told=$(gh issue list --app github-actions --state all --limit 500 --json number,body \
+            --jq "map(select(.body | contains(\"$mark\")))[0].number // empty")
+          if [ -n "$told" ]; then echo "Told already, in issue $told"; exit 0; fi
+          printf '\n[How a release is put in](%s)\n\n<!-- %s -->\n' "$HOW" "$mark" >> report.md
+          gh issue create --title "ENSDF: NNDC's archive has something new" --assignee "$OWNER" --body-file report.md

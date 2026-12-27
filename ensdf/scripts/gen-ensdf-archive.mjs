@@ -4,6 +4,7 @@
 
       node ensdf/scripts/gen-ensdf-archive.mjs              # fetch the index from NNDC
       node ensdf/scripts/gen-ensdf-archive.mjs files.json   # or read a saved copy
+      node ensdf/scripts/gen-ensdf-archive.mjs --check      # write nothing: what does NNDC have that the site has not?
 
   NNDC keeps every release since 2004 at https://www.nndc.bnl.gov/ensdfarchivals/,
   indexed by distributions/files.json. The page cannot read that index, or the
@@ -11,6 +12,12 @@
   copy of the list, and the page offers each release with a link to download
   it and a way to open the download. Run it again, as gen-ensdf.mjs is run,
   when a new release comes out.
+
+  With --check it compares NNDC's index with data/nndc.js and with the newest
+  release in data/releases.js, and says in Markdown what is other. The exit
+  status is 0 when the site has it all, 3 when something is other, and 1 when
+  that could not be found out. .github/workflows/ensdf-releases.yml runs it
+  once a month and opens an issue with what it says.
 
   Writes ensdf/data/nndc.js, one call:
 
@@ -38,9 +45,11 @@ const OUT = path.join(ROOT, 'ensdf/data/nndc.js');
 const PAGE = 'https://www.nndc.bnl.gov/ensdfarchivals/';
 const INDEX = `${PAGE}distributions/files.json`;
 
-const index = process.argv[2]
-  ? JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
-  : await fetch(INDEX).then((r) => {
+const CHECK = process.argv.includes('--check');
+const saved = process.argv.slice(2).find((a) => a !== '--check');
+const index = saved
+  ? JSON.parse(fs.readFileSync(saved, 'utf8'))
+  : await fetch(INDEX, { signal: AbortSignal.timeout(60000) }).then((r) => {
     if (!r.ok) throw new Error(`${INDEX}: HTTP ${r.status}`);
     return r.json();
   });
@@ -95,6 +104,31 @@ for (const g of groups.values()) {
 /* Newest first; a YYMM release sorts as the first of its month. */
 const key = (r) => (r.id.length === 6 ? r.id : `${r.id}01`);
 releases.sort((p, q) => key(q).localeCompare(key(p)));
+if (!releases.length) throw new Error('no release in the index: has NNDC changed how it is written?');
+
+if (CHECK) {
+  const data = (name) => {
+    let got;
+    new Function('KVOT_ENSDF_DATA', fs.readFileSync(path.join(ROOT, `ensdf/data/${name}.js`), 'utf8'))((db, kind, value) => { got = value; });
+    return got;
+  };
+  const listed = data('nndc').releases;
+  const newest = data('releases')[0];
+  const there = new Map(releases.map((r) => [r.id, r]));
+  const here = new Map(listed.map((r) => [r.id, r]));
+  const links = (r) => r.files.map((f) => `[${path.basename(f)}](${PAGE}distributions/${f})`).join(', ');
+  const added = releases.filter((r) => !here.has(r.id));
+  const other = releases.filter((r) => here.has(r.id) && JSON.stringify(here.get(r.id)) !== JSON.stringify(r));
+  const gone = listed.filter((r) => !there.has(r.id));
+  const behind = key(releases[0]) > key(newest);
+  const say = [];
+  if (behind) say.push(`The newest release at NNDC is ${releases[0].label}; the newest on the site is ${newest.label}.`);
+  if (added.length) say.push(`At NNDC and not in the site's list of the archive:\n\n${added.map((r) => `- ${r.label}: ${links(r)}`).join('\n')}`);
+  if (other.length) say.push(`In the list with other files than NNDC has now:\n\n${other.map((r) => `- ${r.label}: ${links(r)}`).join('\n')}`);
+  if (gone.length) say.push(`In the list and no longer at NNDC:\n\n${gone.map((r) => `- ${r.label}`).join('\n')}`);
+  console.log(say.length ? say.join('\n\n') : `The site has what NNDC has: ${releases.length} releases, the newest ${releases[0].label}.`);
+  process.exit(say.length ? 3 : 0);
+}
 
 /* One release a line: small to load, and a new release is a one-line diff. */
 const head = JSON.stringify({ fetched: new Date().toISOString().slice(0, 10), page: PAGE, base: `${PAGE}distributions/` }).slice(0, -1);

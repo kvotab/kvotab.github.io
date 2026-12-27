@@ -71,7 +71,7 @@ folder.
 | `data/261207/`, `data/260901/` | the 2026-12-07 release of ENSDF, which the page opens, and the 2026-09-01 one, each as the page reads it: a summary, a file for each mass number, and `lines.js`, their γ rays and α particles with an intensity per 100 decays (1.2 MB, read when nuclides are first looked for by energy) |
 | `data/releases.js`, `data/nndc.js` | the releases on the site, and the list of NNDC's archive (file names and links only) |
 | `scripts/gen-ensdf.mjs` | builds `data/<release>/` from a release zip as NNDC publishes it; `--lines <release>` writes `lines.js` again from the files of each mass number. After a new release, `tests/test-select.js` says which names in `js/ensdf-select.js` it changes |
-| `scripts/gen-ensdf-archive.mjs` | writes `data/nndc.js` from NNDC's archive index |
+| `scripts/gen-ensdf-archive.mjs` | writes `data/nndc.js` from NNDC's archive index; with `--check` it writes nothing and says what NNDC has that the site has not |
 | `css/ensdf.css` | the page's layout |
 | `tests/` | the tests |
 
@@ -151,6 +151,26 @@ Radionuclide Decay Chains (`rdc.html`), Canister Inventory and Dose
 Coefficients read ENSDF through the scripts in `js/` as well. The data of ICRP
 Publication 107 that Find nuclides compares with are the site's own copy,
 `resources/js/rndecaydata.js`.
+
+## A new release
+
+NNDC lets no other site's page read its archive, so the list of it is a copy,
+and nothing comes by itself. On the 12th of each month
+`.github/workflows/ensdf-releases.yml` in kvotab/kvotab.github.io compares the
+two on GitHub and opens an issue there, once, when NNDC has something that the
+site has not. With the release's zip from
+<https://www.nndc.bnl.gov/ensdfarchivals/>:
+
+```sh
+node ensdf/scripts/gen-ensdf-archive.mjs                 # the list of the archive
+node ensdf/scripts/gen-ensdf.mjs ensdf_YYMMDD.zip        # the release, which the pages open from then on
+node dose_coefficients/scripts/gen-dose-ensdf.mjs ensdf_YYMMDD.zip dose_coefficients/data/ensdf/YYMMDD --page
+```
+
+The older releases stay in the menus, so that links that name them go on
+working. The tests name counts and nuclides of the release:
+[tests/README.md](tests/README.md) says which, and `ensdf.html` names it by its
+date.
 
 ## Tests
 
