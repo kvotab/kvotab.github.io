@@ -545,19 +545,15 @@ void Builder::events() {
                 try {
                     ast = parse_equation(std::string_view(text));
                 } catch (const EquationParseError&) {
-                    throw BuildError("'" + text + "' is not the name of a discrete event.", rec->name);
+                    throw BuildError("'" + text + "' is not the name of a trigger.", rec->name);
                 }
-                std::string spaced = field;
-                std::replace(spaced.begin(), spaced.end(), '_', ' ');
                 if (ast->kind != ENode::Kind::Ref)
-                    throw BuildError("'" + spaced + "' must name a discrete event, not an expression; '" + text + "' is one.", rec->name);
+                    throw BuildError("Only a trigger can " + event_does(field) + ", and '" + text + "' is an expression.", rec->name);
                 const ERef& ref = as_ref(*ast);
                 Located at = locate(rec->entry, "", rec->dims, nullptr, &tup, ref);
                 const EntryPtr& owner = at.target->recorder;
-                if (!owner || owner->kind != "trigger") {
-                    std::string what = field == "trigger" ? "take a snapshot" : spaced;
-                    throw BuildError("'" + ref.name + "' is not a discrete event, so it cannot " + what + ".", rec->name);
-                }
+                if (!owner || owner->kind != "trigger")
+                    throw BuildError("'" + ref.name + "' is not a trigger, so it cannot " + event_does(field) + ".", rec->name);
                 int which = owner->event_base + (at.index - at.target->base);
                 event_handlers[which].push_back({rec, off, event_action(field)});
             }

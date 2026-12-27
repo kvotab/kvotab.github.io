@@ -28,8 +28,9 @@ import { blockIcon, sampleMark } from './icons.js';
 import { symbolNodes, symbolText } from './symbol.js';
 import { hasSymbol } from '../domain/symbol.js';
 import { summarise } from './summary.js';
-import { el, svg, treeRow, openInAnswer } from './parts.js';
+import { el, svg, treeRow, openInAnswer, isRunKey } from './parts.js';
 import { paintSwatch } from './chart.js';
+import { standsFor, toItsPlace } from './keyboard.js';
 
 /** The last block the tree scrolled to, so it only chases a *new* selection. */
 let lastRevealed = null;
@@ -190,6 +191,7 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 		const focused = host.contains(document.activeElement)
 			? document.activeElement.dataset?.key
 			: null;
+		const before = focused ? drawnTrees.get(host)?.rows ?? [] : [];
 		// Where the list was scrolled to. The whole tree is rebuilt on every
 		// selection, and a new element starts at the top -- so clicking a row
 		// far down the list threw the list back to its head, and the row just
@@ -570,7 +572,7 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 			});
 			if (selected) r.setAttribute('aria-selected', 'true');
 			if (b.name === sel.selection?.name) r.classList.add('is-primary');
-			r.title = `${b.name} — ${(ed.roleLabel(project, b.block) ?? b.kind).replace(/_/g, ' ').toLowerCase()}`
+			r.title = `${b.name} — ${(ed.roleLabel(project, b.block) ?? ed.kindName(b.kind)).toLowerCase()}`
 				+ (hasSymbol(b.block) ? `, shown as ${symbolText(b.block.symbol)}` : '')
 				+ (held ? `\n${SAMPLE_TITLE[held]}` : '');
 			if (open) addIndexRows(b, depth + 1, key, all, 0, [], all.items);
@@ -658,7 +660,7 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 			if (selected) r.setAttribute('aria-selected', 'true');
 			if (g.id === sel.selection?.name) r.classList.add('is-primary');
 			r.title = `Group ${g.name}${g.system ? ` in ${g.system}` : ''} — ${g.deep} block`
-				+ `${g.deep === 1 ? '' : 's'}, which keep their names. Double-click to show it on the diagram.`;
+				+ `${g.deep === 1 ? ', which keeps its name' : 's, which keep their names'}. Double-click to show it on the diagram.`;
 			if (!open) return;
 			for (const s of g.systems) addSystem(s, depth + 1);
 			for (const inner of g.groups) addGroup(inner, depth + 1);
@@ -882,19 +884,22 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 				`${hidden.toLocaleString()} more ${hidden === 1 ? 'match is' : 'matches are'} `
 				+ 'not shown. Narrow the search to see them.'));
 		}
-		wireKeys(tree, rows, draw, hooks);
+		wireKeys(tree, rows, draw, hooks, sel);
 
 		// Exactly one row is in the tab order, and it is the one the eye is
 		// already on: the selected block, or failing that the first row.
 		const home = rows.find((r) => r.el.classList.contains('is-selected')) ?? rows[0];
 		if (home) home.el.tabIndex = 0;
 		if (focused) {
-			const back = rows.find((r) => r.el.dataset.key === focused);
+			// A row that has gone, as one deleted with a key has, leaves the
+			// keyboard to the one that stands in its place.
+			const back = rows.find((r) => r.el.dataset.key === focused)
+				?? standsFor(before, before.findIndex((r) => r.key === focused), rows) ?? home;
 			if (back) {
 				for (const r of rows) r.el.tabIndex = -1;
 				back.el.tabIndex = 0;
 				back.el.focus({ preventScroll: true });
-			}
+			} else toItsPlace(host);
 		} else if (chasing && home?.el.classList.contains('is-selected')) {
 			home.el.scrollIntoView({ block: 'nearest' });
 		}
@@ -1465,7 +1470,7 @@ function endpointsToggle(state, redraw) {
  * ARIA tree pattern, and with a few hundred rows in front of you it beats the
  * mouse comfortably.
  */
-function wireKeys(tree, rows, draw, hooks) {
+function wireKeys(tree, rows, draw, hooks, sel) {
 	const move = (from, to, extend = false) => {
 		if (!rows[to]) return;
 		rows[from].el.tabIndex = -1;
@@ -1480,7 +1485,7 @@ function wireKeys(tree, rows, draw, hooks) {
 	};
 	tree.addEventListener('keydown', (e) => {
 		const i = rows.findIndex((r) => r.el === document.activeElement);
-		if (i < 0) return;
+		if (i < 0 || isRunKey(e)) return;
 		const r = rows[i];
 		switch (e.key) {
 			case 'ArrowDown': move(i, i + 1, e.shiftKey); break;
@@ -1517,6 +1522,9 @@ function wireKeys(tree, rows, draw, hooks) {
 				hooks.onDelete?.();
 				break;
 			case 'Escape':
+				// Taken where it does something, as on the diagram: with nothing
+				// selected it is for what is open beside the tree.
+				if (!sel.set.size && !sel.selection) return;
 				hooks.onSelect?.(null, []);
 				break;
 			case '*': {

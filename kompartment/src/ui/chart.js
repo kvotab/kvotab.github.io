@@ -461,6 +461,10 @@ export const POINT_MARKS = ['circle', 'square', 'diamond', 'triangle'];
 const POINT_R = 4;
 const POINT_NEAR = 7;
 
+/** Half the size of the dot at a value a line was worked out at, and the least room between two of them. */
+const DOT_R = 2.75;
+const DOT_GAP = 8;
+
 /** A limit's line, and how much of the height the lines keep when an axis is run out to one. */
 export const LIMIT_DASH = [7, 4];
 const LEAST_SHARE = 0.1;
@@ -469,6 +473,9 @@ const NO_REFS = { limits: [], data: [] };
 
 /** The mark of the `k`th set of points of a chart, or the one it says it has. */
 const markOf = (d, k) => POINT_MARKS[(d.mark ?? k) % POINT_MARKS.length];
+
+/** What a set of points takes its colour from: the line it is of, or a look of its own (`line`). */
+const lineOf = (d, series) => d.line ?? series[d.si];
 
 /** A limit as it is said beside its line: `1e-4`, where a value read off is `1.000e-4`. */
 export const limitValue = (v) => fmtValue(v).replace(/(\.\d*?)0+(?=e)/, '$1').replace(/\.(?=e)/, '');
@@ -738,9 +745,16 @@ export class TimeChart {
 		 * level line in the ink of the text with its name on it; and `data`,
 		 * each `{ name, points, si, mark? }`, points in the colour of the
 		 * series at `si`, `mark` being which of `POINT_MARKS` they have. See
-		 * ../domain/references.js for what a point is.
+		 * ../domain/references.js for what a point is. Points that are of no
+		 * line say how they look themselves: `line`, a series in shape.
 		 */
 		this.refs = NO_REFS;
+		/**
+		 * The lines the legend of a picture names, by position, where that is
+		 * not all of them: a row of lines on one ramp is read off its ends and
+		 * a few between, not off two hundred names.
+		 */
+		this.inLegend = null;
 		/** Whether a legend under the chart names its lines too, as the page's does two and more. */
 		this.hasLegend = false;
 		/** Whether the lines had their names at their ends when it was last drawn; `onNamed` is told when that changes. */
@@ -844,12 +858,16 @@ export class TimeChart {
 
 	/**
 	 * @param {Float64Array} t
-	 * @param {Array<{label: string, values: Float64Array, unit?: string}>} series
+	 * @param {Array<{label: string, values: Float64Array, unit?: string, dots?: boolean}>} series
+	 *   `dots` marks each value of a line that was worked out one by one, so
+	 *   that what is between two of them is seen to be only drawn
 	 * @param {object} [how]
 	 * @param {{limits: Array, data: Array}} [how.refs]  what they are set
 	 *   against; none where it is not said
+	 * @param {number[]|null} [how.legend]  the lines a picture's legend names;
+	 *   all of them where it is not said
 	 */
-	setData(t, series, { xLabel, yLabel, title, axisX, refs } = {}) {
+	setData(t, series, { xLabel, yLabel, title, axisX, refs, legend = null } = {}) {
 		// Lines placed by position can be told apart up to `MAX_SERIES`; a line
 		// with a style of its own says what it is by that, up to `MOST_LINES`.
 		const placed = series.filter((s) => !s?.style).length;
@@ -866,6 +884,7 @@ export class TimeChart {
 		this.hover = null;
 		this.near = [];
 		this.refs = refs ?? NO_REFS;
+		this.inLegend = legend ? new Set(legend) : null;
 		// Positions in a list that is no longer the one drawn.
 		this.emphasis = null;
 		this.draw();
@@ -1102,7 +1121,10 @@ export class TimeChart {
 		if (!Number.isFinite(yMin)) { yMin = this.yLog ? 1e-3 : 0; yMax = 1; }
 		if (xMin === xMax) { xMax = this.xLog ? xMin * 10 : xMin + 1; }
 		if (yMin === yMax) {
-			if (this.yLog) { yMin /= 10; yMax *= 10; } else { yMin -= 1; yMax += 1; }
+			// Room by the size of the number: one either side of 3e12 is an axis
+			// whose marks differ in their thirteenth figure.
+			const room = Math.abs(yMin) * 0.1 || 1;
+			if (this.yLog) { yMin /= 10; yMax *= 10; } else { yMin -= room; yMax += room; }
 		}
 
 		if (this.yLog) {
@@ -1619,6 +1641,7 @@ export class TimeChart {
 		ctx.setLineDash([]);
 		ctx.lineCap = 'round';
 		ctx.lineWidth = 2;
+		if (series.some((s) => s.dots) && plot.w >= DOT_GAP * (t.length - 1)) this._drawDots(ctx, c, plot, sx, sy, faint);
 
 		// --- what was measured, over the lines, and the limits' names ------
 		this._drawPoints(ctx, c, plot, ext, sx, sy, faint);
@@ -1763,6 +1786,30 @@ export class TimeChart {
 		ctx.restore();
 	}
 
+	/** A dot at each value of the lines that ask for one: see `setData`. */
+	_drawDots(ctx, c, plot, sx, sy, faint) {
+		const { t, series } = this.data;
+		ctx.save();
+		ctx.lineWidth = 1.25;
+		ctx.strokeStyle = c.surface;
+		series.forEach((s, si) => {
+			if (!s.dots) return;
+			ctx.globalAlpha = faint(si) ? FAINT_LINE : 1;
+			ctx.fillStyle = lineLook(s, si, c).stroke;
+			for (let i = 0; i < t.length; i++) {
+				const y = s.values[i];
+				if (!Number.isFinite(y) || (this.yLog && !(y > 0)) || (this.xLog && !(t[i] > 0))) continue;
+				const at = { x: sx(t[i]), y: sy(y) };
+				if (!inPlot(at, plot)) continue;
+				ctx.beginPath();
+				ctx.arc(at.x, at.y, DOT_R, 0, Math.PI * 2);
+				ctx.fill();
+				ctx.stroke();
+			}
+		});
+		ctx.restore();
+	}
+
 	/** The measured points: hollow, with a bar where one says how far it reaches. */
 	_drawPoints(ctx, c, plot, ext, sx, sy, faint) {
 		const { data } = this.refs;
@@ -1773,7 +1820,7 @@ export class TimeChart {
 		const at = (y) => (this.yLog && !(y > 0) ? Infinity : sy(y));
 		const held = (y) => Math.min(plot.y + plot.h, Math.max(plot.y, y));
 		data.forEach((d, k) => {
-			const { stroke } = lineLook(this.data.series[d.si], d.si, c);
+			const { stroke } = lineLook(lineOf(d, this.data.series), d.si, c);
 			ctx.globalAlpha = faint(d.si) ? FAINT_LINE : 1;
 			ctx.strokeStyle = stroke;
 			d.points.forEach((p, i) => {
@@ -1830,7 +1877,7 @@ export class TimeChart {
 		const { limits, data } = this.refs;
 		return [
 			...limits.map((l) => ({ label: `${l.name}  ${limitValue(shiftDecimal(l.value, -(this.yExp || 0)))}`, limit: true })),
-			...data.map((d, k) => ({ label: d.name, series: this.data.series[d.si], si: d.si, mark: markOf(d, k) })),
+			...data.map((d, k) => ({ label: d.name, series: lineOf(d, this.data.series), si: d.si, mark: markOf(d, k) })),
 		];
 	}
 
@@ -1842,7 +1889,8 @@ export class TimeChart {
 	_legendEntries(w) {
 		const { series } = this.data;
 		return [
-			...(this._namesLines(w) ? [] : series.map((s, si) => ({ label: s.label, series: s, si }))),
+			...(this._namesLines(w) ? [] : series.map((s, si) => ({ label: s.label, series: s, si })))
+				.filter((e) => !this.inLegend || this.inLegend.has(e.si)),
 			...this.refEntries().filter((e) => e.mark),
 		];
 	}
@@ -2398,7 +2446,7 @@ export class TimeChart {
 			const d = this.refs.data[k];
 			const p = d?.points[j];
 			if (!p) return null;
-			const look = lineLook(series[d.si], d.si, c);
+			const look = lineLook(lineOf(d, series), d.si, c);
 			return el('div', { className: 'tt-row tt-point' },
 				pointSwatch(markOf(d, k), look.stroke),
 				el('span', { className: 'tt-name' }, `${d.name}, at ${fmtValue(shiftDecimal(p.t, -(this.xExp || 0)))}`),
@@ -2407,7 +2455,7 @@ export class TimeChart {
 		this.tooltip.replaceChildren(
 			el('div', { className: 'tt-head' }, `${this.xLabel} = ${fmtValue(shiftDecimal(t[i], -(this.xExp || 0)))}`),
 			...rows,
-			...(hidden ? [el('div', { className: 'tt-more' }, `${hidden} more, smaller at this time`)] : []),
+			...(hidden ? [el('div', { className: 'tt-more' }, `${hidden} more, smaller here`)] : []),
 			...points,
 		);
 		this.tooltip.hidden = false;
@@ -2537,7 +2585,7 @@ function trimNum(v, digits = 6) {
 }
 
 export function fmtValue(v) {
-	if (v == null || Number.isNaN(v)) return '--';
+	if (v == null || Number.isNaN(v)) return '—';
 	if (v === 0) return '0';
 	if (!Number.isFinite(v)) return v > 0 ? '∞' : '-∞';
 	const a = Math.abs(v);

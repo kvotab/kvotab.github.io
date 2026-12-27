@@ -32,6 +32,9 @@ EVENT_FIELDS = {
     'trigger': (),
 }
 EVENT_ACTION = {'reset_trigger': 'reset', 'start_trigger': 'start', 'stop_trigger': 'stop', 'trigger': 'snapshot'}
+#: The same in words, for what cannot be done.
+EVENT_DOES = {'reset_trigger': 'reset the recording', 'start_trigger': 'start the recording',
+              'stop_trigger': 'stop the recording', 'trigger': 'take the snapshot'}
 EQUATION_FIELDS = {
     'min_max': ('target',),
     'running_mean': ('target',),

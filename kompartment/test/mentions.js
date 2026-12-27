@@ -161,11 +161,14 @@ test('odd shapes in a file are left as they are', () => {
 test('labels a page keeps beside the model follow with the rest', () => {
 	const m = model();
 	const now = new Map();
-	followBeside(m, () => ['Near.Dose [Tc-99]', 'Lake [I-129]'], now);
+	// Of several things, each with names of its own: a run's series, and the blocks its warnings are about.
+	const blocks = new Map();
+	followBeside(m, { labels: () => ['Near.Dose [Tc-99]', 'Lake [I-129]'], now }, { labels: () => ['Near.Dose'], now: blocks });
 	ed.renameBlock(m, 'Near.Dose', 'Total');
 	ed.renameIndex(m, 'Radionuclides', 'Tc-99', 'Tc99');
 	ed.renameSystem(m, 'Near', 'Field');
 	same([...now], [['Near.Dose [Tc-99]', 'Field.Total [Tc99]'], ['Lake [I-129]', 'Lake [I-129]']], 'each by the name it had first');
+	same([...blocks], [['Near.Dose', 'Field.Total']], 'and in every one of them');
 });
 
 test('an index is renamed in every list that holds it', () => {

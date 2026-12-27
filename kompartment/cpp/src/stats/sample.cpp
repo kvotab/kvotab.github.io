@@ -180,11 +180,10 @@ double value_at_probability(const Json& spec, double u, long long at) {
     ProbabilityCuts cuts = probability_cuts(spec);
     double q = pd_jmin(1 - 1e-12, pd_jmax(1e-12, cuts.lo + u * (cuts.hi - cuts.lo)));
     double v = pdf_quantile(spec, q);
-    if (cuts.reversed) return v;
-    const Json* trmin = pd_prop(spec, "trmin");
-    const Json* trmax = pd_prop(spec, "trmax");
-    if (!pd_nullish(trmin) && v < pd_to_number(trmin)) return pd_to_number(trmin);
-    if (!pd_nullish(trmax) && v > pd_to_number(trmax)) return pd_to_number(trmax);
+    if (cuts.empty) return v;
+    const auto [low, high] = cut_ends(pd_prop(spec, "trmin"), pd_prop(spec, "trmax"));
+    if (!pd_nullish(low) && v < pd_to_number(low)) return pd_to_number(low);
+    if (!pd_nullish(high) && v > pd_to_number(high)) return pd_to_number(high);
     return v;
 }
 
@@ -199,13 +198,11 @@ ValueDrawer::ValueDrawer(const Json& spec_) : spec(spec_) {
         return;
     }
     ProbabilityCuts cuts = probability_cuts(spec);
-    auto bound = [&](const char* key) {
-        const Json* v = pd_prop(spec, key);
-        return pd_nullish(v) ? NaN : pd_to_number(v);
-    };
+    const auto [least, most] = cut_ends(pd_prop(spec, "trmin"), pd_prop(spec, "trmax"));
+    auto bound = [](const Json* v) { return pd_nullish(v) ? NaN : pd_to_number(v); };
     const Json* p = pd_prop(spec, "params");
-    static const Json empty = Json::object();
-    if (pd_nullish(p)) p = &empty;
+    static const Json none = Json::object();
+    if (pd_nullish(p)) p = &none;
     kind = Kind::Other;
     if (k == "unif") {
         kind = Kind::Unif;
@@ -245,9 +242,9 @@ ValueDrawer::ValueDrawer(const Json& spec_) : spec(spec_) {
     }
     lo = cuts.lo;
     span = cuts.hi - cuts.lo;
-    reversed = cuts.reversed;
-    trmin = bound("trmin");
-    trmax = bound("trmax");
+    empty = cuts.empty;
+    low = bound(least);
+    high = bound(most);
 }
 
 double draw_value(const ValueDrawer& dr, double u, long long at) {
@@ -279,9 +276,9 @@ double draw_value(const ValueDrawer& dr, double u, long long at) {
         }
         default: v = NaN; break;
     }
-    if (dr.reversed) return v;
-    if (!std::isnan(dr.trmin) && v < dr.trmin) return dr.trmin;
-    if (!std::isnan(dr.trmax) && v > dr.trmax) return dr.trmax;
+    if (dr.empty) return v;
+    if (!std::isnan(dr.low) && v < dr.low) return dr.low;
+    if (!std::isnan(dr.high) && v > dr.high) return dr.high;
     return v;
 }
 
@@ -295,8 +292,8 @@ std::vector<PlanEntry> distributed_slots(const System& sys) {
     const Builder& b = *sys.builder;
     std::vector<PlanEntry> out;
     for (const auto& pt : b.point_layout) {
-        const Json& spec = pt->spec;
-        if (!(pd_truthy(&spec) && pdf_complete(spec))) continue;
+        const Json spec = pdf_spec(pt->spec);
+        if (!pdf_complete(spec)) continue;
         out.push_back(PlanEntry{pt->slot, pd_js_str(Json(pt->name)) + "@" + pd_js_number_str(pt->at), pt->index, spec});
     }
     const IndexSpace& space = *b.space;
@@ -315,8 +312,8 @@ std::vector<PlanEntry> distributed_slots(const System& sys) {
                     break;
                 }
         if (own_only) {
-            const Json& spec = entry->block.get("pdf");
-            if (!(pd_truthy(&spec) && pdf_complete(spec))) continue;
+            const Json spec = pdf_spec(entry->block.get("pdf"));
+            if (!pdf_complete(spec)) continue;
             for (int off = 0; off < entry->width; off++)
                 out.push_back(PlanEntry{entry->base + off, entry->name, dims.empty() ? Tup() : tuple_by_list(space, dims, off), spec});
             continue;
@@ -327,8 +324,8 @@ std::vector<PlanEntry> distributed_slots(const System& sys) {
             // parameter given a distribution per scenario draws from the one of the scenario
             // that runs. Named without it, as the slot is.
             Tup at = space.pin_scenario(strings_of(entry->block.get("index_lists")), tup);
-            Json spec = value_at(entry->block, "pdf", at);
-            if (!(pd_truthy(&spec) && pdf_complete(spec))) continue;
+            const Json spec = pdf_spec(value_at(entry->block, "pdf", at));
+            if (!pdf_complete(spec)) continue;
             out.push_back(PlanEntry{entry->base + off, entry->name, tup, spec});
         }
     }

@@ -12,7 +12,7 @@
  */
 
 import { openModal } from './modal.js';
-import { el } from './parts.js';
+import { asRead, choiceList, el, rowNames } from './parts.js';
 import { dialogInfo } from './dialoginfo.js';
 import { readNumber } from './readnum.js';
 import { renderPicker, pickerState } from './pick.js';
@@ -34,8 +34,11 @@ const CHARTED = 'charted';
  * @param {Array<{label, kind, unit, count?}>} outputs
  * @param {object} opts
  * @param {string} [opts.topic]  what its (i) is about, by its key in ./dialoginfo.js
+ * @param {string} [opts.noun]   what one of them is, for its counts
  */
-export function chooseSeries(outputs, { title, one = false, chosen = [], onDone, topic = 'peaks-series' }) {
+export function chooseSeries(outputs, {
+	title, one = false, chosen = [], onDone, topic = 'peaks-series', noun = 'series',
+}) {
 	const picked = new Set(chosen);
 	const ui = pickerState();
 	const items = outputs.map((o) => ({ key: o.label, name: o.label, kind: o.kind, unit: o.unit, count: o.count }));
@@ -43,6 +46,7 @@ export function chooseSeries(outputs, { title, one = false, chosen = [], onDone,
 		info: dialogInfo(topic),
 		title,
 		wide: true,
+		form: true,
 		build(body) {
 			const box = el('div', {});
 			const go = el('button', { type: 'button', className: 'primary' });
@@ -52,7 +56,7 @@ export function chooseSeries(outputs, { title, one = false, chosen = [], onDone,
 				chosen: picked,
 				ui,
 				one,
-				noun: 'series',
+				noun,
 				onChange: () => modal.refresh(),
 				onTick: (n, key) => {
 					if (one) { modal.close(); onDone([key]); } else say(n);
@@ -67,6 +71,8 @@ export function chooseSeries(outputs, { title, one = false, chosen = [], onDone,
 				el('span', { className: 'pdf-note' }, one ? 'The one you press is taken.' : ''), cancel, one ? null : go));
 		},
 	});
+	// The one chosen already, wherever in a long list it is.
+	if (one) modal.body.querySelector('.pick-row input:checked')?.closest('.pick-row').scrollIntoView({ block: 'center' });
 }
 
 /**
@@ -101,7 +107,7 @@ export function openPeaksDialog(hooks) {
 		try {
 			fn();
 		} catch (e) {
-			hooks.onStatus?.(e.message, 'warn');
+			hooks.onStatus?.(e, 'warn');
 			modal.refresh();
 			return;
 		}
@@ -109,13 +115,16 @@ export function openPeaksDialog(hooks) {
 		modal.refresh();
 	};
 
+	/** What a control is called: by its row, `The largest dose: what to read off it`; one of the row that adds is of none. */
+	const called = (row, what) => (row ? `${row}: ${what}` : what[0].toUpperCase() + what.slice(1));
+
 	/** The box a kind's time or period is typed in, with its unit. */
-	const needsBox = (d, onSet) => {
+	const needsBox = (d, onSet, of = '') => {
 		const key = peakNeeds(d.kind);
 		if (!key) return null;
 		const input = el('input', {
 			type: 'text', className: 'mono peak-num', value: fmtTime(Number(d[key])), spellcheck: false,
-			'aria-label': key === 'at' ? 'The time it is read at' : 'How long a period is',
+			'aria-label': called(of, key === 'at' ? 'the time it is read at' : 'how long a period is'),
 		});
 		input.addEventListener('change', () => {
 			const v = readNumber(input.value);
@@ -125,9 +134,8 @@ export function openPeaksDialog(hooks) {
 			el('span', { className: 'unit' }, project().simulation?.time_unit ?? 'year'));
 	};
 
-	const kindBox = (kind, onSet) => {
-		const sel = el('select', { className: 'peak-kind', 'aria-label': 'What to read off it' },
-			...Object.entries(PEAK_LABEL).map(([k, label]) => el('option', { value: k, selected: k === kind }, label)));
+	const kindBox = (kind, onSet, of = '') => {
+		const sel = el('select', { className: 'peak-kind', 'aria-label': called(of, 'what to read off it') }, choiceList(Object.entries(PEAK_LABEL), kind));
 		sel.addEventListener('change', () => onSet(sel.value));
 		return sel;
 	};
@@ -145,11 +153,12 @@ export function openPeaksDialog(hooks) {
 	};
 
 	/** A row: its name, what it comes to, and under them what it is of. */
-	const row = (d, i, { got, why, waiting }) => {
-		const name = el('input', { type: 'text', className: 'peak-name', value: String(d.name ?? ''), spellcheck: false, 'aria-label': 'What it is called' });
+	const row = (d, i, { label, got, why, waiting }) => {
+		const name = el('input', { type: 'text', className: 'peak-name', value: String(d.name ?? ''), spellcheck: false, 'aria-label': called(label, 'what it is called') });
 		name.addEventListener('change', () => edit('Rename a peak or total', () => updatePeak(project(), i, { name: name.value })));
-		const of = el('button', { type: 'button', className: 'ghost peak-of', 'aria-haspopup': 'dialog' },
-			el('span', { className: 'peak-of-name' }, String(d.of ?? '') || 'Choose a series…'), el('span', { 'aria-hidden': 'true' }, '▾'));
+		const ofNow = String(d.of ?? '') || 'Choose a series…';
+		const of = el('button', { type: 'button', className: 'ghost peak-of', 'aria-haspopup': 'dialog', 'aria-label': called(label, `of ${ofNow}`) },
+			el('span', { className: 'peak-of-name' }, ofNow), el('span', { 'aria-hidden': 'true' }, '▾'));
 		of.addEventListener('click', () => {
 			const outputs = series(d);
 			if (!outputs) { hooks.onStatus?.('The series to choose from come from the model, and this one does not build.', 'warn'); return; }
@@ -157,18 +166,18 @@ export function openPeaksDialog(hooks) {
 				title: `${PEAK_LABEL[d.kind] ?? 'Read off'} of`,
 				one: true,
 				chosen: [String(d.of ?? '')],
-				onDone: ([label]) => edit('Change a peak or total', () => updatePeak(project(), i, { of: label })),
+				onDone: ([one]) => edit('Change a peak or total', () => updatePeak(project(), i, { of: one })),
 			});
 		});
-		const x = el('button', { type: 'button', className: 'ghost icon', 'aria-label': `Remove ${d.name ?? 'this one'}` }, '×');
+		const x = el('button', { type: 'button', className: 'ghost icon', 'aria-label': `Remove ${label}` }, '×');
 		x.addEventListener('click', () => edit('Remove a peak or total', () => removePeak(project(), i)));
 		const says = reading(d, got);
 		return el('div', { className: `peak-row${why ? ' is-wrong' : ''}` },
 			name,
 			el('div', { className: 'peak-what' },
-				kindBox(d.kind, (kind) => edit('Change a peak or total', () => updatePeak(project(), i, { kind }))),
+				kindBox(d.kind, (kind) => edit('Change a peak or total', () => updatePeak(project(), i, { kind })), label),
 				el('span', { className: 'peak-word' }, 'of'), of,
-				needsBox(d, (key, v) => edit('Change a peak or total', () => updatePeak(project(), i, { [key]: v })))),
+				needsBox(d, (key, v) => edit('Change a peak or total', () => updatePeak(project(), i, { [key]: v })), label)),
 			el('output', { className: 'peak-value mono' }, says ?? (waiting && !why ? '…' : '')),
 			x,
 			why ? el('p', { className: 'peak-why' }, why) : null);
@@ -198,7 +207,7 @@ export function openPeaksDialog(hooks) {
 			const list = peaksOf(raw);
 			const run = hooks.run();
 			const wrong = new Map();
-			for (const p of derivedProblems(raw, hooks.problemWith, hooks.taken)) if (!wrong.has(p.i)) wrong.set(p.i, p.message);
+			for (const p of derivedProblems(raw, hooks.problemWith, hooks.taken)) if (!wrong.has(p.i)) wrong.set(p.i, asRead(p.message));
 			// Read off the run on screen, asking for what is not here yet.
 			let waiting = false;
 			const units = new Map((run ? hooks.outputs() ?? [] : []).map((o) => [o.label, o.unit]));
@@ -211,10 +220,11 @@ export function openPeaksDialog(hooks) {
 			if (list.length) {
 				const box = el('div', { className: 'peak-list' });
 				let at = null;
+				const names = rowNames(list.map((d) => d?.name));
 				list.forEach((d, i) => {
 					if (!d || typeof d !== 'object') return;
 					const why = wrong.get(i) ?? null;
-					const one = row(d, i, { got: why ? null : got.get(String(d.name).trim()), why, waiting });
+					const one = row(d, i, { label: names[i], got: why ? null : got.get(String(d.name).trim()), why, waiting });
 					if (show !== null && String(d.name) === show && (!at || why)) at = one;
 					box.append(one);
 				});

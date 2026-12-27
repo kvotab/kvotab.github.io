@@ -23,11 +23,17 @@
  * contents were -- see ./helpsearch.js for the rules. A place gone to is
  * scrolled to, in whichever document it is, with the words marked where they
  * stand.
+ *
+ * **A section named in the text is a link to it**, and what was being read is a
+ * press away again: a reference is followed to look something up, and in
+ * documents this long it ends up a hundred pages off. Every section has an
+ * address, which is what those links and the contents are.
  */
 
-import { renderMarkdown, outline } from './markdown.js';
-import { el } from './parts.js';
+import { renderMarkdown, outline, inlineRuns } from './markdown.js';
+import { el, isRunKey } from './parts.js';
 import { storedText, storeText } from './browserstore.js';
+import { nobodyHasIt } from './keyboard.js';
 import { infoButton } from './infopanel.js';
 import { panelTopic } from './panelinfo.js';
 import {
@@ -93,7 +99,7 @@ async function load(doc) {
 	return text;
 }
 
-/** Which document is showing, how wide, and where in it, across visits. */
+/** Which document is showing, how wide, and the place in each of them (`placeNow`), across visits. */
 const state = { doc: DOCS[0].id, at: new Map(), width: null };
 
 /**
@@ -105,6 +111,15 @@ const state = { doc: DOCS[0].id, at: new Map(), width: null };
  * that is no longer asked for.
  */
 const search = { query: '', terms: [], groups: [], hits: [], at: -1, ticket: 0 };
+
+/**
+ * Where the reader has been, and what they went back from: places to go to, the
+ * latest last (see `placeNow`). `by` is what the last step was taken by.
+ */
+const been = { back: [], ahead: [], by: '' };
+
+/** How many places are kept to go back to. */
+const MOST_BEEN = 50;
 
 /** Each document's places, made the first time something is looked for. */
 const indexes = new Map();
@@ -130,9 +145,9 @@ export function renderHelp(host) {
 	// Drawn again only when the document changes: coming back to the tab should
 	// find the page where it was left, not at the top again. The panel is
 	// hidden with `display: none` between visits, which loses the scroll
-	// offset, so it is put back from what the last scroll recorded.
+	// offset, so the place is put back from what the last scroll recorded.
 	if (host.dataset.doc === doc.id) {
-		if (!frame.loading && state.at.has(doc.id)) frame.body.scrollTop = state.at.get(doc.id);
+		if (!frame.loading && state.at.has(doc.id)) putPlace(frame, state.at.get(doc.id));
 		return frame.shown;
 	}
 	return showDoc(host, frame, doc);
@@ -146,9 +161,24 @@ function build(host) {
 	for (const d of DOCS) {
 		const b = el('button', { className: 'search-chip', type: 'button', title: d.blurb }, d.title);
 		b.dataset.doc = d.id;
-		b.addEventListener('click', () => { state.doc = d.id; renderHelp(host); });
+		b.addEventListener('click', () => visit(host, d.id));
 		picker.append(b);
 	}
+
+	// The contents where they have no column of their own, which is in a narrow
+	// window and at Full: opened over the text, and away once one is chosen.
+	const list = el('button', { className: 'search-chip help-list', type: 'button', 'aria-expanded': 'false' }, 'Contents');
+	list.addEventListener('click', () => listContents(host, !host.classList.contains('is-listing')));
+
+	// Back and forward, as the Information view has them.
+	const arrow = (sign, name, from, to) => {
+		const b = el('button', { className: 'ghost info-arrow', type: 'button', disabled: true, 'aria-label': name }, sign);
+		b.addEventListener('click', () => retrace(host, from, to));
+		return b;
+	};
+	const back = arrow('←', 'Back to where you were in the Help', 'back', 'ahead');
+	const ahead = arrow('→', 'Forward again in the Help', 'ahead', 'back');
+	const steps = el('div', { className: 'help-steps' }, back, ahead);
 
 	// What is said in either document, looked for. `search` for the browser's
 	// own cross to empty it with.
@@ -168,6 +198,7 @@ function build(host) {
 		waiting = setTimeout(() => look(host), 140);
 	});
 	box.addEventListener('keydown', (ev) => {
+		if (isRunKey(ev)) return;
 		if (ev.key === 'Enter') {
 			ev.preventDefault();
 			// What has just been typed is looked for first, then gone to.
@@ -200,6 +231,7 @@ function build(host) {
 			state.width = w;
 			storeText(WIDTH_KEY, w.id);
 			applyWidth(host, w);
+			listContents(host, false);
 			for (const other of widths.children) {
 				const on = other === b;
 				other.classList.toggle('is-on', on);
@@ -214,21 +246,28 @@ function build(host) {
 	// Where the contents are, while something is looked for: the places found.
 	const results = el('nav', { className: 'help-results', 'aria-label': 'Places found' });
 	const body = el('article', { className: 'help-doc' });
-	host.append(el('div', { className: 'help-head' }, picker, box, about, blurb,
-		el('span', { className: 'help-spacer' }),
-		el('span', { className: 'hint help-width-label' }, 'Width'), widths));
+	host.append(el('div', { className: 'help-head' }, picker, list, steps,
+		el('div', { className: 'help-find' }, box, about), blurb,
+		el('div', { className: 'help-measure' }, el('span', { className: 'hint' }, 'Width'), widths)));
 	host.append(el('div', { className: 'help-split' }, toc, results, body));
 	if (stamp) {
 		host.append(el('div', { className: 'help-foot' },
 			el('span', { className: 'build-stamp' }, `Build ${stamp}`),
 			el('span', { className: 'hint' }, 'The date this copy was made. Older than you expected? '
-				+ 'Reload ignoring the cache: \u2318\u21e7R on a Mac, Ctrl\u21e7R elsewhere.')));
+				+ 'Reload ignoring the cache: \u2318\u21e7R on a Mac, Ctrl\u21e7R elsewhere.'),
+			...beside.map(([label, run]) => {
+				const b = el('button', { type: 'button', className: 'link-btn' }, label);
+				b.addEventListener('click', run);
+				return b;
+			})));
 	}
 
 	const frame = {
-		picker, box, blurb, toc, results, body,
+		picker, list, back, ahead, box, blurb, toc, results, body,
 		heads: [],          // the contents' links and the headings they go to
 		loading: false,     // while a document is being read
+		wide: 0,            // the text's width when its place was last seen to
+		put: null,          // how far down it was scrolled by `putPlace`
 		shown: Promise.resolve(),
 		marks: [],          // the words marked in the text, to take the marks off
 		found: null,        // the place gone to
@@ -246,10 +285,36 @@ function build(host) {
 			if (heading && heading.getBoundingClientRect().top - top <= 12) current = link;
 		}
 		for (const { link } of frame.heads) link.classList.toggle('is-here', link === current);
-		state.at.set(host.dataset.doc, body.scrollTop);
+		// Not while the text has a width that it has not been put right for, nor
+		// where it was put: that is the place it had, and measured again it would
+		// creep, a rounding at a time, as the edge of a window is drawn along.
+		if ((frame.wide && body.clientWidth !== frame.wide) || body.scrollTop === frame.put) return;
+		frame.put = null;
+		const at = placeNow(host, frame);
+		if (at) state.at.set(at.doc, at);
 	};
 	frame.mark = mark;
+	// Another width is another number of lines above the place that is being
+	// read: by the Width control, the window's edge, the panel beside the tab.
+	if (typeof ResizeObserver !== 'undefined') {
+		new ResizeObserver(() => {
+			const wide = body.clientWidth;
+			if (!wide || wide === frame.wide) return;
+			frame.wide = wide;
+			if (!frame.loading && state.at.has(host.dataset.doc)) putPlace(frame, state.at.get(host.dataset.doc));
+		}).observe(body);
+	}
 	body.addEventListener('scroll', mark, { passive: true });
+	// The contents laid over the text give way to it: pressed, come to by Tab, or
+	// with the keyboard at the section that was chosen.
+	for (const kind of ['pointerdown', 'focusin']) body.addEventListener(kind, () => listContents(host, false));
+	host.addEventListener('keydown', (ev) => {
+		if (ev.key !== 'Escape' || !host.classList.contains('is-listing')) return;
+		ev.preventDefault();
+		ev.stopPropagation();
+		listContents(host, false);
+		list.focus();
+	});
 
 	// `/` goes to the box, as it does on most pages with one, while this tab
 	// is the one in front and nothing is being typed anywhere.
@@ -269,6 +334,16 @@ function build(host) {
 	return frame;
 }
 
+/** The contents over the text, where they have no column of their own, or away again. */
+function listContents(host, on) {
+	const { list, toc } = frames.get(host);
+	host.classList.toggle('is-listing', on);
+	list.classList.toggle('is-on', on);
+	list.setAttribute('aria-expanded', String(on));
+	// At the section being read, which is also what scrolls the list to it.
+	if (on) (toc.querySelector('.is-here') ?? toc.firstElementChild)?.focus();
+}
+
 /** One document put on show: its contents down the side and its text. */
 function showDoc(host, frame, doc) {
 	const { toc, body } = frame;
@@ -286,35 +361,181 @@ function showDoc(host, frame, doc) {
 
 	frame.shown = load(doc).then((text) => {
 		if (host.dataset.doc !== doc.id) return; // switched away while it loaded
-		body.replaceChildren(renderMarkdown(text));
+		const contents = outline(text);
+		const named = new Map(contents.map((entry) => [plainOf(entry.text), entry.id]));
+		body.replaceChildren(renderMarkdown(text, (run) => {
+			const to = leadsTo(run, doc.id, named);
+			return to && linkTo(host, to);
+		}));
 
 		// The heading elements are found once. Looking each of two dozen up by
 		// id on every scroll event is a query storm for an answer that cannot
 		// change while the document is on screen.
-		for (const entry of outline(text)) {
+		for (const entry of contents) {
 			const heading = body.querySelector(`#${CSS.escape(entry.id)}`);
-			const link = el('button', {
-				className: `help-link help-level-${entry.level}`, type: 'button',
-			}, entry.text);
-			// Instant, not smooth: gliding through a thousand lines to reach a
-			// heading is slower than arriving at it.
-			link.addEventListener('click', () => heading?.scrollIntoView({ block: 'start' }));
+			const link = linkTo(host, { doc: doc.id, id: entry.id }, { className: `help-link help-level-${entry.level}` });
+			link.append(plainOf(entry.text));
 			frame.heads.push({ link, heading });
 			toc.append(link);
 		}
 		frame.loading = false;
-		body.scrollTop = state.at.get(doc.id) ?? 0;
+		if (state.at.has(doc.id)) putPlace(frame, state.at.get(doc.id));
+		else body.scrollTop = 0;
 		frame.mark();
 	}).catch((e) => {
 		if (host.dataset.doc !== doc.id) return;
 		frame.loading = false;
+		// Not the one on show: asked for once more, it is read again.
+		delete host.dataset.doc;
+		const again = el('button', { type: 'button', className: 'ghost' }, 'Try again');
+		again.addEventListener('click', async () => {
+			await visit(host, doc.id);
+			if (nobodyHasIt()) (body.querySelector('button') ?? frame.picker.querySelector('.is-on'))?.focus();
+		});
 		body.replaceChildren(el('p', { className: 'hint' },
-			`${doc.file} could not be read (${e.message}). `
-			+ 'It is read from the folder this page is served from, so a page '
-			+ 'opened straight off the disk cannot fetch it — serve the folder '
-			+ 'instead: python3 serve.py'));
+			`${doc.title} could not be read (${e.message}). It is fetched when it is opened, from where this page `
+			+ 'came from: the connection may be gone, or the server on this machine stopped.'),
+		el('p', {}, again));
 	});
 	return frame.shown;
+}
+
+/**
+ * Where a run of a document's text leads: an address in one of the two, or the
+ * name of a section of the same one in italics, which is how *How it works*
+ * refers to its own. Null for anything else.
+ *
+ * @param {{text: string, href?: string, em?: boolean}} run
+ * @param {string} doc  the document it is in
+ * @param {Map<string, string>} named  its sections, each by what it is called
+ * @returns {{doc: string, id: string}|null}
+ */
+export function leadsTo(run, doc, named) {
+	if (run.href) {
+		const [file, id = ''] = run.href.split('#');
+		const to = file ? DOCS.find((d) => d.file === file)?.id : doc;
+		return to ? { doc: to, id } : null;
+	}
+	return run.em && named.has(run.text) ? { doc, id: named.get(run.text) } : null;
+}
+
+/** The address that opens the tool on this tab at a section, read in ./app.js as the page starts. */
+export const addressOf = ({ doc, id }) => `?tab=help${doc === DOCS[0].id ? '' : `&doc=${doc}`}${id ? `#${id}` : ''}`;
+
+/**
+ * A link to a section. Pressed, it goes there on this page. With a key held, or
+ * from the browser's own menu, it is its address: opened beside this page, or
+ * copied for somebody else.
+ */
+function linkTo(host, to, attrs = {}) {
+	const a = el('a', { ...attrs, href: addressOf(to) });
+	a.addEventListener('click', (ev) => {
+		if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+		ev.preventDefault();
+		visit(host, to.doc, to.id);
+	});
+	return a;
+}
+
+/**
+ * The place being read: the first block in view, how far its top is from the
+ * view's, and how much of it has gone past, as a share of its height. Not how
+ * far the text is scrolled, which is another place once the text has another
+ * width. Null while there is no text.
+ */
+function placeNow(host, frame) {
+	const { body } = frame;
+	if (frame.loading || !host.dataset.doc || body.offsetParent === null) return null;
+	const top = body.getBoundingClientRect().top;
+	const at = (k) => body.children[k].getBoundingClientRect();
+	let lo = 0;
+	let hi = body.children.length - 1;
+	while (lo < hi) {
+		const mid = (lo + hi) >> 1;
+		if (at(mid).bottom > top + 1) hi = mid;
+		else lo = mid + 1;
+	}
+	const first = at(lo);
+	const by = first.top - top;
+	return { doc: host.dataset.doc, block: lo, by, past: by < 0 ? -by / first.height : 0 };
+}
+
+/** Puts a place where it was, at whatever width the text has: see `placeNow`. */
+function putPlace(frame, place) {
+	const { body } = frame;
+	const block = body.children[place.block]?.getBoundingClientRect();
+	if (!block) return;
+	const by = place.past ? -place.past * block.height : place.by;
+	body.scrollTop += block.top - body.getBoundingClientRect().top - by;
+	frame.put = body.scrollTop;
+	state.at.set(place.doc, place);
+}
+
+const samePlace = (a, b) => a?.doc === b?.doc && a?.block === b?.block && Math.abs(a.by - b.by) < 2;
+
+/**
+ * Keeps the place that was left, once another has been come to. The places of
+ * one search gone through are one step, however many they were: *Back* is out
+ * of the search.
+ */
+function keepPlace(host, frame, from, by) {
+	if (!from || samePlace(from, placeNow(host, frame))) return;
+	if (by !== 'search' || been.by !== 'search') been.back.push(from);
+	if (been.back.length > MOST_BEEN) been.back.shift();
+	been.by = by;
+	been.ahead = [];
+	markSteps(frame);
+}
+
+/** Which of the two arrows has somewhere to go. */
+function markSteps({ back, ahead }) {
+	const on = document.activeElement;
+	back.disabled = !been.back.length;
+	ahead.disabled = !been.ahead.length;
+	// The one pressed has come to its end, and the other has the keyboard.
+	if (on === back && back.disabled) ahead.focus();
+	else if (on === ahead && ahead.disabled) back.focus();
+}
+
+/**
+ * Goes to a section of either document, or to a document as it was left, and
+ * keeps the place that was being read.
+ *
+ * @returns {Promise<boolean>} whether there is such a section
+ */
+async function visit(host, doc, id = '') {
+	const from = frames.has(host) ? placeNow(host, frames.get(host)) : null;
+	state.doc = doc;
+	await renderHelp(host);
+	const frame = frames.get(host);
+	// Gone on to the other one while this one was read, or it cannot be read.
+	if (host.dataset.doc !== doc || !frame.heads.length) return true;
+	const at = id ? frame.body.querySelector(`#${CSS.escape(id)}`) : null;
+	if (at) {
+		// Instant, not smooth: gliding through a thousand lines to reach a
+		// heading is slower than arriving at it.
+		at.scrollIntoView({ block: 'start' });
+		// With the keyboard on it: Tab, and the keys that scroll, go on from here.
+		at.tabIndex = -1;
+		at.focus({ preventScroll: true });
+	}
+	keepPlace(host, frame, from, 'link');
+	return !id || !!at;
+}
+
+/** Back to the last place that was being read, or forward again to the one gone back from. */
+async function retrace(host, from, to) {
+	const frame = frames.get(host);
+	const left = placeNow(host, frame);
+	const place = been[from].pop();
+	if (!place) return;
+	if (left) been[to].push(left);
+	been.by = '';
+	markSteps(frame);
+	listContents(host, false);
+	state.doc = place.doc;
+	await renderHelp(host);
+	if (host.dataset.doc === place.doc && !frame.loading) putPlace(frame, place);
 }
 
 /**
@@ -326,6 +547,7 @@ async function look(host) {
 	if (!frame) return;
 	const ticket = ++search.ticket;
 	search.query = frame.box.value;
+	been.by = '';
 	const terms = queryTerms(search.query);
 	if (!terms.length) {
 		Object.assign(search, { terms: [], groups: [], hits: [], at: -1 });
@@ -333,6 +555,7 @@ async function look(host) {
 		listPlaces(host, frame);
 		return;
 	}
+	listContents(host, false);
 	// Both documents, whichever is on show: each read once, and its places
 	// listed once. One that cannot be read is said, and the other answers.
 	const read = await Promise.allSettled(DOCS.map(load));
@@ -420,6 +643,7 @@ async function go(host, n) {
 	const frame = frames.get(host);
 	const hit = search.hits[n];
 	if (!frame || !hit) return;
+	const from = placeNow(host, frame);
 	search.at = n;
 	frame.buttons.forEach((b, k) => b.classList.toggle('is-here', k === n));
 	frame.buttons[n]?.scrollIntoView({ block: 'nearest' });
@@ -435,6 +659,7 @@ async function go(host, n) {
 	// In the middle, with what is said before it in view, rather than at the
 	// very top as a heading from the contents is.
 	at.scrollIntoView({ block: 'center' });
+	keepPlace(host, frame, from, 'search');
 }
 
 /**
@@ -495,25 +720,52 @@ function unmark(frame) {
  */
 let stamp = null;
 
-export function setBuildStamp(build) {
+/** What there is to do beside it, `[label, run]` each: the windows that say more of this copy (./app.js). */
+let beside = [];
+
+export function setBuildStamp(build, more = []) {
 	stamp = build;
+	beside = more;
 }
 
-/** Opens the tab at a particular heading, for a link from elsewhere. */
-export function goToHelp(host, docId, headingId) {
-	state.doc = DOCS.some((d) => d.id === docId) ? docId : DOCS[0].id;
-	// A different document is drawn; the same one is already there.
-	if (host.dataset.doc !== state.doc) renderHelp(host);
-	if (!headingId) return;
-	const find = () => host.querySelector(`.help-doc #${CSS.escape(headingId)}`);
-	// The document may still be loading: the Guide is a large file, read on
-	// the first visit to the tab. Asked again every tenth of a second for as
-	// long as a slow connection could reasonably take, then given up.
-	let tries = 0;
-	const jump = () => {
-		const at = find();
-		if (at) { at.scrollIntoView({ block: 'start' }); return; }
-		if (++tries < 50) setTimeout(jump, 100);
-	};
-	jump();
+/**
+ * The sections of the documents, for whatever lists places by name: each with
+ * the document it is in and the headings it is under. A document that cannot
+ * be read has none.
+ *
+ * @returns {Promise<Array<{doc: string, title: string, id: string, text: string, under: string}>>}
+ */
+export async function helpSections() {
+	const read = await Promise.allSettled(DOCS.map(load));
+	return DOCS.flatMap((doc, k) => {
+		if (read[k].status !== 'fulfilled') return [];
+		let under = '';
+		return outline(read[k].value).map(({ level, text, id }) => {
+			if (level === 2) under = text;
+			return { doc: doc.id, title: doc.title, id, text: plainOf(text), under: level > 2 ? plainOf(under) : '' };
+		});
+	});
+}
+
+/** A heading as it reads, without the marks it is written with. */
+const plainOf = (text) => inlineRuns(text).map((run) => run.text).join('');
+
+/** Opens the tab with something looked for, for a search begun elsewhere. */
+export async function searchHelp(host, query) {
+	const shown = renderHelp(host);
+	const frame = frames.get(host);
+	frame.box.value = query;
+	await shown;
+	await look(host);
+	frame.box.focus();
+}
+
+/**
+ * Opens the tab at a section, for a link from elsewhere; or, with none named, a
+ * document as it was left.
+ *
+ * @returns {Promise<boolean>} whether there is such a section
+ */
+export function goToHelp(host, docId, id) {
+	return visit(host, DOCS.some((d) => d.id === docId) ? docId : DOCS[0].id, id);
 }

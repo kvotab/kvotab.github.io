@@ -45,8 +45,8 @@ import {
 } from './xml.js';
 import { ecoSecondsPerYear } from '../domain/nuclides.js';
 import { interpolationFromEco } from '../domain/lookup.js';
-import { parsePDF } from '../domain/pdf.js';
-import { operationFromEco } from '../domain/reduce.js';
+import { parsePDF, fromPercent } from '../domain/pdf.js';
+import { joinedTargets, operationFromEco } from '../domain/reduce.js';
 import {
 	KIND_FROM_ECO,
 	EQUATION_FIELDS,
@@ -1910,7 +1910,7 @@ function readIndexLists(dataModel, project, names, report, materials) {
 		if (added.length && !have.size) {
 			report.warn(
 				`'${nuclides.name}' is empty in this file; its ${added.length} `
-				+ `radionuclide${added.length === 1 ? '' : 's'} were read from the `
+				+ `radionuclide${added.length === 1 ? ' was' : 's were'} read from the `
 				+ `material model, which is what Ecolego decays them from.`,
 			);
 		}
@@ -2344,9 +2344,9 @@ function readBlocks(dataModel, project, names, indexIds, report, hierarchy = nul
 			} else {
 				project.block_reductions.push(trimEmpty({
 					...common,
-					targets: splitTargets(spec),
+					targets: joinedTargets(spec),
 					entries: keepIndexed(entries, ['equation'])
-						.map((e) => ({ index: e.index, targets: splitTargets(e.equation) })),
+						.map((e) => ({ index: e.index, targets: joinedTargets(e.equation) })),
 				}));
 			}
 		} else if (KIND_FROM_ECO[type]) {
@@ -2744,7 +2744,9 @@ function readEntries(el, dimLists, report, blockLabel) {
 				const spec = classic === false ? null
 					: classic ? parsePDF(classic.expr, classic.fn)
 						: parsePDF(text, pdfEl.attrs?.function ?? '');
-				if (spec) rec.pdf = spec;
+				// The shares of a log-normal through two percentiles are in
+				// percent in the file, and probabilities here.
+				if (spec) rec.pdf = fromPercent(spec);
 				else rec.pdfUnread = text;
 			}
 		} else if (type === 'min-max' || type === 'running-mean') {
@@ -2900,11 +2902,6 @@ function classicPDF(text) {
 	if (pieces[n]) named.push(`trmin=${pieces[n]}`);
 	if (pieces[n + 1]) named.push(`trmax=${pieces[n + 1]}`);
 	return { expr: `${cls.expr}(${named.join(',')})`, fn: cls.kind };
-}
-
-/** An aggregate's targets, as the format joins them. */
-function splitTargets(text) {
-	return String(text ?? '').split('+').map((t) => t.trim()).filter(Boolean);
 }
 
 /** The text of a `<property name="...">`, which is where the odd one hides. */

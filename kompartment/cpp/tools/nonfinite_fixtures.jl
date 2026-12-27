@@ -14,7 +14,8 @@
 # refused (a parameter cannot be one) -- each run on the NDF, the Rosenbrock
 # 2-3 and the Dormand-Prince 4-5 (the longest on the NDF alone): the error's
 # kind, its message, the block it names, the solver's own message and the
-# hint, kept whole, or that the run went. Beside each, the warnings at the
+# hint, kept whole, or that the run went; settings that may be infinite, and
+# ones that a run starts in spite of. Beside each, the warnings at the
 # start of a run (`start_warnings`). Then equations written back as text
 # (`equation_text`).
 
@@ -205,6 +206,38 @@ wp = K.parse_json(read(joinpath(@__DIR__, "..", "..", "examples", "waste-package
 wp["waste_packages"][1]["degradation_rate"] = "matrix_rate*0/0"
 wp["simulation"]["end_time"] = 2000
 add!("a waste package's degradation", wp; solvers=("ndf",))
+
+# Settings without an end, and what a run starts in spite of: plug flow in a rock with no bottom, packages that never
+# stop failing, an event with no last time; then a rate and a time that are no numbers, the time of a jump that is none,
+# and an inflow that is none beside what is meant to be infinite.
+rn = ["Radionuclides"]
+function endless(; packages=(), event=(), inflow=(), sim=J())
+    m = M("without an end"; nuclides=["I-129"], sim=merge(J("end_time" => 20), sim),
+        index_lists=[J("name" => "Radionuclides", "for_contaminants" => true, "indices" => [J("name" => "I-129")])],
+        compartments=[C("Sea"; index_lists=rn)], expressions=[E("Endless", "1/0"; index_lists=[])],
+        farfields=[J("name" => "Rock", "index_lists" => rn, "method" => "semi-analytical", "surface" => "f", "tw" => "10", "f" => "1e4",
+                     "pe" => "1/0", "pen_dep" => "Endless", "kd_f" => "0", "kd_m" => "1e-3", "de_m" => "1e-6", "eps_m" => "0.0018", "rho_m" => "2700")],
+        waste_packages=[merge(J("name" => "Cans", "index_lists" => rn, "inventory" => "1", "irf" => "0.1", "degradation_rate" => "0.01",
+                                "failure" => "exponential", "fail_start" => "-1/0", "fail_rate" => "0.01"), J(packages...))],
+        events=[merge(J("name" => "Quake", "timing" => "poisson", "rate" => "0.01", "from" => "5", "until" => "1/0",
+                        "actions" => [J("kind" => "move", "from" => "Sea", "to" => nothing, "fraction" => "0.5")]), J(event...))],
+        inflows=[merge(I("In", "Rock", "1"; index_lists=rn), J(inflow...))],
+        transfers=[T("Release", "Rock", "Sea", "Rock"; index_lists=rn), T("Leak", "Cans", "Sea", "Cans"; index_lists=rn)])
+    return m
+end
+add!("settings without an end", endless(); solvers=("ndf",))
+add!("an inflow that is not a number beside them", endless(; inflow=("rate" => "0/0",)); solvers=("ndf",))
+add!("packages' rate before they fail", endless(; packages=("fail_start" => "5", "fail_rate" => "0/0")); solvers=("ndf",))
+add!("packages that begin to fail at no time", endless(; packages=("fail_start" => "0/0",)); solvers=("ndf",))
+add!("an event until no time", endless(; event=("until" => "0/0",)); solvers=("ndf",))
+add!("packages that all fail at no time", endless(; packages=("failure" => "at", "fail_at" => "0/0")); solvers=("ndf",))
+add!("an event at no time", endless(; event=("timing" => "at", "at" => "1/0")); solvers=("ndf",))
+
+# Where a run goes on after a trigger: the first instant of the solve after it.
+add!("after a trigger", M("after a trigger"; compartments=[C("A", "1"), C("B")],
+    triggers=[J("name" => "T", "first" => "time()", "second" => "3", "direction" => "rising")],
+    snapshots=[J("name" => "Then", "target" => "1/(A - A)", "initial" => "1", "event" => "T")],
+    transfers=[J("name" => "Out", "from" => "A", "to" => "B", "rate" => "0.01*Then")]))
 
 function outcome(m, solver)
     m = K.jcopy(m)

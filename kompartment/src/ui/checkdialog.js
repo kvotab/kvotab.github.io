@@ -11,7 +11,7 @@
  * ../sim/checkrun.js for what is compared and why.
  */
 
-import { el } from './parts.js';
+import { asRead, el } from './parts.js';
 import { openModal } from './modal.js';
 import { dialogInfo } from './dialoginfo.js';
 import { HOLDS, NEARLY, CAREFUL } from '../sim/checkrun.js';
@@ -30,10 +30,19 @@ const pct = (share) => {
 	return `${p >= 10 ? p.toFixed(1) : p >= 0.01 ? p.toPrecision(2) : p.toExponential(1)} %`;
 };
 
+/** What the check is doing, and how far it has come with it. */
+function soFar({ stage, fraction = 0, engine = null }) {
+	const on = engine ? ` on ${engine}` : '';
+	if (stage === 'solving') return `Solving it again a hundred times more carefully${on}… ${Math.round(fraction * 100)} %`;
+	if (stage === 'sending') return `Handing the check to ${engine ?? 'the engine'}…`;
+	if (stage === 'fetching') return `Fetching the run from ${engine ?? 'the engine'}…`;
+	return `Building the model for the careful run${on}…`;
+}
+
 /**
  * @param {object} opts
  * @param {string} opts.timeUnit
- * @param {() => void} opts.onStop
+ * @param {() => void} opts.onStop      also where the window is closed over a check that goes
  * @param {() => void} opts.onCareful   write the careful tolerances in and run
  * @param {() => boolean} [opts.isAboutShownRun]  whether the report is still
  *   about the run on show
@@ -41,7 +50,14 @@ const pct = (share) => {
 export function openCheckRunDialog({ timeUnit = '', onStop, onCareful, isAboutShownRun = () => true }) {
 	const state = { running: { stage: 'building', fraction: 0 }, report: null, error: null };
 	let handle = null;
-	const redraw = () => handle?.refresh();
+	const redraw = () => { if (handle?.dialog.isConnected) handle.refresh(); };
+	/** The line that says how far it has come, and what fills the bar under it. */
+	let line = null;
+	let filled = null;
+	const show = () => {
+		line.textContent = soFar(state.running);
+		filled.style.width = `${Math.round(Math.min(1, state.running.fraction) * 100)}%`;
+	};
 
 	handle = openModal({
 		info: dialogInfo('check-run'),
@@ -49,24 +65,17 @@ export function openCheckRunDialog({ timeUnit = '', onStop, onCareful, isAboutSh
 		subtitle: `Solved again with both tolerances ${CAREFUL} times tighter, and set against itself`,
 		wide: true,
 		className: 'check-run-modal',
+		onClose: () => { if (state.running) onStop?.(); },
 		build(body) {
 			body.replaceChildren();
 			if (state.running) {
-				const p = state.running;
-				const on = p.engine ? ` on ${p.engine}` : '';
-				const word = p.stage === 'solving'
-					? `Solving it again a hundred times more carefully${on}… ${Math.round((p.fraction ?? 0) * 100)} %`
-					: p.stage === 'sending' ? `Handing the check to ${p.engine ?? 'the engine'}…`
-						: p.stage === 'fetching' ? `Fetching the run from ${p.engine ?? 'the engine'}…`
-							: `Building the model for the careful run${on}…`;
-				body.append(el('p', { className: 'check-run-busy' }, word));
-				const bar = el('div', { className: 'jac-bar' }, el('div', { className: 'jac-bar-fill' }));
-				bar.firstChild.style.width = `${Math.round(Math.min(1, p.fraction ?? 0) * 100)}%`;
-				body.append(bar);
-				body.append(el('p', { className: 'hint' },
+				line = el('p', { className: 'check-run-busy' });
+				filled = el('div', { className: 'jac-bar-fill' });
+				show();
+				body.append(line, el('div', { className: 'jac-bar' }, filled), el('p', { className: 'hint' },
 					'A careful run takes more steps than the run itself, usually a few times as many.'));
 			}
-			if (state.error) body.append(el('p', { className: 'prob-warn' }, state.error));
+			if (state.error) body.append(el('p', { className: 'prob-warn' }, asRead(state.error)));
 			if (state.report) body.append(reportBox(state.report, timeUnit, !isAboutShownRun()));
 
 			const foot = el('div', { className: 'pdf-foot' });
@@ -94,9 +103,20 @@ export function openCheckRunDialog({ timeUnit = '', onStop, onCareful, isAboutSh
 		},
 	});
 
+	// Not on Stop, which is all there is to press until there is an answer.
+	handle.body.focus({ preventScroll: true });
+
 	return {
 		handle,
-		progress(p) { state.running = { stage: p.stage, fraction: p.fraction ?? 0, engine: p.engine ?? null }; redraw(); },
+		/**
+		 * Says how far it has come, in the line that says so and nowhere else:
+		 * a Stop drawn anew between a press of it and its release is never pressed.
+		 */
+		progress(p) {
+			if (!state.running) return;
+			state.running = { stage: p.stage, fraction: p.fraction ?? 0, engine: p.engine ?? null };
+			show();
+		},
 		finished(report) { state.running = null; state.report = report; state.error = null; redraw(); },
 		failed(message) { state.running = null; state.error = message; redraw(); },
 		/** Whether the window is still open, for a reply that arrives after it was closed. */

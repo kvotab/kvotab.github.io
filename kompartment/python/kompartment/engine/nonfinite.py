@@ -51,15 +51,51 @@ _ASSEMBLY_PREFIX = re.compile(r'^(waste_package|event|farfield):')
 _NON_NUMBERS = re.compile(r'not a number|non-finite|not-a-number|infinite|\bNaN\b', re.IGNORECASE | re.ASCII)
 
 
+#: The settings a block takes without an end: a path with no dispersion, a matrix with no
+#: bottom, a time that never comes or lies before every other. Written ``1/0``, and nothing
+#: is wrong where one is infinite. One that is no number at all is another matter.
+_ENDLESS = frozenset(('farfield:pe', 'farfield:pen_dep', 'farfield:pen_dep_0', 'farfield:aperture',
+                      'waste_package:fail_from', 'waste_package:fail_to', 'waste_package:fail_start',
+                      'event:from', 'event:until'))
+
+
+def _is_meant(a: Any, v: float) -> bool:
+    return a.kind in _ENDLESS and not math.isnan(v)
+
+
+def _is_jump_time(a: Any) -> bool:
+    """The time of a jump in the state, which a run asks for before it takes a step (``jumps_of`` in runner.py)."""
+    return a.kind in ('waste_package:fail_at', 'event:at')
+
+
 def _finite(v: Any) -> bool:
     return v is not None and math.isfinite(v)
 
 
 def _read_by_assembly(a: Any) -> bool:
-    """The algebraic slots the assembly of the derivative reads (``readByDerivative``)."""
+    """The algebraic slots the assembly of the derivative reads: every transfer and source rate, a compartment's
+    dy/dt term, a running mean's target (its integral's rate), and the settings and releases of waste packages,
+    disruptive events and far-field paths."""
     kind = a.kind
     return (kind in ('transfer', 'inflow', 'compartment:dydt', 'waste_package', 'farfield', 'running_mean:target')
             or bool(_ASSEMBLY_PREFIX.match(kind)))
+
+
+def read_by_derivative(system: Any) -> List[Any]:
+    """The algebraic blocks the derivative reads (``readByDerivative``): those, and what they are worked out from, by
+    ``reads_alg`` -- the dependency list the builder orders and classifies the slots by, so it is complete, or the
+    model would not run."""
+    algebraic = system.layout.algebraic
+    by_name = {a.name: a for a in algebraic}
+    reached = set()
+    stack = [a.name for a in algebraic if _read_by_assembly(a)]
+    while stack:
+        name = stack.pop()
+        if name in reached:
+            continue
+        reached.add(name)
+        stack.extend(by_name[name].reads_alg if name in by_name else [])
+    return [a for a in algebraic if a.name in reached]
 
 
 def _block_of(name: str) -> str:
@@ -286,9 +322,13 @@ def _operands(node: Any, value: Callable[[Any], Optional[float]]) -> List[Dict[s
 
 def _from_assembly(at: _At) -> Dict[str, Any]:
     """The blocks behind the values that are not numbers which the assembly of
-    the derivative reads, the flows that carry them, and which flows each reach."""
+    the derivative reads, the flows that carry them, and which flows each reach;
+    the blocks that make the time of a jump, ``asked`` for before the first step,
+    and the ones that make a setting infinite that may be, which are ``meant``."""
     flows_seen: Dict[str, Dict[str, Any]] = {}
     flows_of: Dict[int, List[str]] = {}
+    asked: set = set()
+    meant: set = set()
     roots: List[Dict[str, Any]] = []
     followed = 0
     X = at.X
@@ -306,15 +346,21 @@ def _from_assembly(at: _At) -> Dict[str, Any]:
             if followed > MOST_FOLLOWED:
                 continue
             r = at.root_of(k, off)
+            if _is_meant(a, X[a.base + off]):
+                meant.add(r['k'])
+                continue
             roots.append(r)
+            if _is_jump_time(a):
+                asked.add(r['k'])
             if flow is not None and a.kind == 'transfer':
                 via = flows_of.setdefault(r['k'], [])
                 if flow not in via:
                     via.append(flow)
-    return {'flows': list(flows_seen.values()), 'blocks': _by_root_block(roots), 'flows_of': flows_of}
+    return {'flows': list(flows_seen.values()), 'blocks': _by_root_block(roots), 'flows_of': flows_of,
+            'asked': asked, 'meant': meant}
 
 
-def _from_the_rest(at: _At, stopping: set) -> List[Dict[str, Any]]:
+def _from_the_rest(at: _At, said: set) -> List[Dict[str, Any]]:
     """The blocks behind the values that are not numbers which only results read."""
     roots: List[Dict[str, Any]] = []
     followed = 0
@@ -333,7 +379,7 @@ def _from_the_rest(at: _At, stopping: set) -> List[Dict[str, Any]]:
                 stop = True
                 break
             r = at.root_of(k, off)
-            if r['k'] not in stopping:
+            if r['k'] not in said:
                 roots.append(r)
         if stop:
             break
@@ -471,9 +517,12 @@ def start_warnings(system: Any, t0: float, y0: Any) -> List[Dict[str, Any]]:
     """What a run would trip over, said before one is run (``startWarnings``):
     every block whose value at the start is not a number of its own making,
     ``{'block', 'message', 'stops'}`` each, in the order the equations are
-    worked out. The ones the run reads stop it at its first step; the ones only
-    a result reads let it go on; a compartment whose initial value is not a
-    number stops it before that."""
+    worked out. The ones the run reads stop it at its first step, unless the
+    derivative there is a number in spite of them, as where a condition or a
+    ``min()`` keeps one out of the flow it is read by: the run starts then, and
+    what comes out of it is nothing to go by. The ones only a result reads let
+    it go on; a compartment whose initial value is not a number stops it before
+    that."""
     L = getattr(system, 'layout', None)
     if L is None:
         return []
@@ -491,20 +540,28 @@ def start_warnings(system: Any, t0: float, y0: Any) -> List[Dict[str, Any]]:
     if at is None:
         return out
     found = _from_assembly(at)
-    stopping = {b['first']['k'] for b in found['blocks']}
+    said = {b['first']['k'] for b in found['blocks']} | found['meant']
+    halts = not bool(np.isfinite(at.d).all())
+    anyway = 'starts all the same, and may stop on it later: what depends on it is not to be relied on.'
     for b in found['blocks']:
         r = _describe_root(b, at)
         via = found['flows_of'].get(b['first']['k'], [])
-        through = f", through {'the transfer' if len(via) == 1 else 'the transfers'} {_list(via)}," if via else ''
-        out.append({'block': r['name'], 'stops': True,
-                    'message': f'{_root_sentence(r, True)} The run reads it{through} so it will stop at its first '
-                               'step.'})
-    for b in _from_the_rest(at, stopping):
+        stops = halts or b['first']['k'] in found['asked']
+        through = (f", through {'the transfer' if len(via) == 1 else 'the transfers'} {_list(via)}," if via
+                   else '' if stops else ',')
+        what = 'so it will stop at its first step.' if stops else anyway
+        out.append({'block': r['name'], 'stops': stops,
+                    'message': f'{_root_sentence(r, True)} The run reads it{through} {what}'})
+    rest = _from_the_rest(at, said)
+    read = {a.name for a in read_by_derivative(system)} if rest else set()
+    for b in rest:
         r = _describe_root(b, at)
-        what = 'these values' if r['count'] > 1 else 'this value'
-        out.append({'block': r['name'], 'stops': False,
-                    'message': f'{_root_sentence(r, True)} Only results read it, so a run goes on, with {what} at '
-                               'its first point.'})
+        if at.algebraic[b['first']['k']].name in read:
+            what = f'The run reads it, {anyway}'
+        else:
+            what = (f"Only results read it, so a run goes on, with {'these values' if r['count'] > 1 else 'this value'}"
+                    ' at its first point.')
+        out.append({'block': r['name'], 'stops': False, 'message': f'{_root_sentence(r, True)} {what}'})
     return out
 
 
@@ -804,4 +861,5 @@ def explain_non_finite(e: Any, system: Any, start: Optional[Tuple[float, Any]] =
     return False
 
 
-__all__ = ['non_finite_at', 'start_warnings', 'non_finite_message', 'explain_non_finite', 'equation_text', 'number']
+__all__ = ['non_finite_at', 'read_by_derivative', 'start_warnings', 'non_finite_message', 'explain_non_finite',
+           'equation_text', 'number']

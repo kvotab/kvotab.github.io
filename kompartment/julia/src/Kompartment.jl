@@ -105,6 +105,7 @@ include("api.jl")
 include("model/edit_base.jl")
 include("model/distributions.jl")
 include("model/blocks.jl")
+include("model/references.jl")
 include("model/edit.jl")
 include("model/edit_views.jl")
 include("model/check.jl")
@@ -169,7 +170,7 @@ export EditError, DistributionError, Block, Compartment, Transfer, Inflow, Param
        add_transport_operation!, unique_name, default_dimensions,
        rename_block!, move_block!, move_blocks!, delete_block!, delete_blocks!, set_connection_end!, set_release!,
        set_dimensions!, set_reduction_target!, set_aggregate_targets!, set_function_parameters!, references_to,
-       references_graph,
+       references_graph, meant_by, read_from, reference_to,
        add_index_list!, index_list, all_index_lists, add_index!, add_indices!, remove_index!, rename_index!,
        set_index_enabled!, move_index!, rename_index_list!, delete_index_list!, map_index!, set_list_role!,
        index_list_users,

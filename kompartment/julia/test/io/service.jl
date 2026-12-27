@@ -68,6 +68,32 @@ end
     @test any(e -> haskey(e, "part") && 0 <= e["part"] <= Threads.nthreads() && e["total"] == 6, said)
 end
 
+@testset "a solver that is not here is the page's to solve with, said before anything runs" begin
+    model = K.parse_json(read(joinpath(EXAMPLES, "biosphere.json"), String))
+    dir = mktempdir()
+    options = Dict("run" => Dict(), "probabilistic" => Dict("iterations" => 4), "replay" => Dict("index" => 1, "iterations" => 4),
+                   "calibrate" => Dict("targets" => [Dict("output" => "Dose", "when" => "peak", "value" => 1e-6)],
+                                       "variables" => [Dict("key" => "geoTransit", "lower" => 100, "upper" => 1000)]))
+    job(id, kind, solver) = begin
+        model["simulation"]["solver"] = solver
+        K.json_text(Dict("op" => "job", "id" => id, "kind" => kind, "model" => K.json_text(model; indent=0), "options" => options[kind],
+                         "out" => joinpath(dir, "$id.zip")); indent=0)
+    end
+    asked = [("$kind $solver", kind, solver) for kind in ("run", "probabilistic", "replay", "calibrate") for solver in ("auto", "scipy_bdf")]
+    out = IOBuffer()
+    K.serve_stdio(; input=IOBuffer(join([job(a...) for a in asked], "\n") * "\n"), output=out)
+    events = [K.parse_json(l) for l in split(String(take!(out)), '\n') if !isempty(l)]
+    for (id, kind, solver) in asked
+        its = [e for e in events if get(e, "id", "") == id]
+        # `auto` is here where the tests' Julia has loaded DifferentialEquations.jl.
+        haskey(K.SOLVERS, solver) && continue
+        @test (id, last(its)["event"], get(last(its), "name", nothing)) == (id, "error", "NotOnThisEngine")
+        @test startswith(last(its)["message"], "'$solver' is not one of the Julia engine's solvers. Run it with one of its own: ")
+        @test !any(e -> e["event"] in ("stage", "progress"), its)
+    end
+    @test isempty(readdir(dir))
+end
+
 @testset "a kept run: sent without its states, asked about, let go of" begin
     four = read(joinpath(EXAMPLES, "four-compartment.json"), String)
     made = K.run(K.from_json(four))

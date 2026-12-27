@@ -47,6 +47,7 @@
  */
 
 import { el, svg, visibleBox } from './parts.js';
+import { keepKeyboard, nobodyHasIt } from './keyboard.js';
 
 /** What each key shows, as last handed over: the latest drawing of an (i) wins. */
 const topics = new Map();
@@ -108,7 +109,7 @@ export function infoButton(key, topic) {
 export function openInfo(key, from = null) {
 	if (!topics.has(key)) return;
 	installClosers();
-	shown = { key };
+	shown = { key, from };
 	// The panel belongs where the (i) is: inside the dialog that holds it, or
 	// over the page. One left behind by a dialog that has closed is gone.
 	const host = from?.closest?.('dialog[open]') ?? document.body;
@@ -123,16 +124,36 @@ export function openInfo(key, from = null) {
 	panel.querySelector('.info-panel-body')?.focus({ preventScroll: true });
 }
 
-/** Closes the panel, and puts the keyboard back on the (i) that opened it. */
+/**
+ * Opens the panel on a topic that has no (i) of its own to be asked for with:
+ * the last item of a menu, a command chosen by name.
+ *
+ * @param {string} key
+ * @param {object|(() => object)} topic
+ */
+export function showInfo(key, topic) {
+	topics.set(key, topic);
+	openInfo(key);
+}
+
+/**
+ * Closes the panel, and puts the keyboard back on the (i) that opened it --
+ * where the panel had it. It stays open while the reader works, and what they
+ * are working in by then keeps it.
+ */
 export function closeInfo() {
 	if (!shown) return;
-	const key = shown.key;
+	const { key, from } = shown;
+	const elsewhere = !nobodyHasIt() && !panel?.contains(document.activeElement);
 	shown = null;
 	panel?.remove();
 	panel = null;
 	markButtons();
-	const back = [...document.querySelectorAll('[data-info]')].find((b) => b.dataset.info === key);
-	back?.focus({ preventScroll: true });
+	if (elsewhere) return;
+	// Drawn anew since, it is another button about the same; and one topic may have two, of which
+	// one is on a tab that is not on show.
+	const on = [...document.querySelectorAll('[data-info]')].filter((b) => b.dataset.info === key && b.getClientRects().length);
+	(on.includes(from) ? from : on[0])?.focus({ preventScroll: true });
 }
 
 /**
@@ -222,6 +243,7 @@ function paint(host = document.body) {
 	const body = panel.querySelector('.info-panel-body');
 	const top = body.scrollTop;
 	const same = body.dataset.key === shown.key;
+	keepKeyboard(panel);
 	body.replaceChildren(...contents(topic));
 	body.dataset.key = shown.key;
 	// Kept where it was when the same topic is drawn again after an edit;
@@ -327,18 +349,18 @@ let installed = false;
 function installClosers() {
 	if (installed) return;
 	installed = true;
-	document.addEventListener('keydown', (ev) => {
+	// Wherever the keyboard is, and last of all on the page: what has a use for
+	// the key where it is -- the tree a selection to let go of, a cell a value
+	// to put back, a list that is open -- has taken it by the time it is here.
+	window.addEventListener('keydown', (ev) => {
 		if (ev.key !== 'Escape' || !shown || ev.defaultPrevented) return;
 		// A modal dialog on top has the key: Escape closes the thing in
 		// front. (A floating window is not on top of the page in that sense;
 		// it takes Escape itself when the keyboard is in it.)
 		if (document.querySelector('dialog:modal')) return;
-		// Only from the panel, its (i), or nowhere in particular: Escape in a
-		// text box puts its value back and in the tree clears the selection,
-		// and taking the key from them would close a panel nobody was
-		// looking at.
-		const at = document.activeElement;
-		if (at && at !== document.body && !panel?.contains(at) && !at.closest?.('[data-info]')) return;
+		// In a search box with something in it the key is the browser's, which
+		// empties the box and says nothing of it.
+		if (ev.target.type === 'search' && ev.target.value) return;
 		ev.preventDefault();
 		closeInfo();
 	});

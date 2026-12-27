@@ -15,6 +15,8 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 import numpy as np
 
+from ..jsonio import js_key, js_text, js_text_of
+
 
 class IndexError_(ValueError):
     """An index-list problem: a list that does not exist, a sub-set holding what
@@ -48,8 +50,9 @@ class IndexList:
         self.for_contaminants = bool(raw.get('for_contaminants'))
         self.for_nuclides = bool(raw.get('for_nuclides'))
         self.for_scenarios = bool(raw.get('for_scenarios'))
-        self.sub_set_of = raw.get('sub_set_of') or None
-        self.mapping = raw.get('mapping') or None
+        # An empty list or object is something to JavaScript, and names no list.
+        self.sub_set_of, self.mapping = (None if v in (None, False, 0, '') else v
+                                         for v in (raw.get('sub_set_of'), raw.get('mapping')))
         self.comment = raw.get('comment') or ''
         self.auto = raw.get('auto')
         self.derived = bool(raw.get('derived'))
@@ -78,11 +81,11 @@ class IndexSpace:
         for raw in raw_lists:
             if not raw or not raw.get('name'):
                 raise IndexError_('An index list needs a name')
-            if raw['name'] in self.lists:
-                raise IndexError_(f"Duplicate index list '{raw['name']}'")
+            if js_key(raw['name']) in self.lists:
+                raise IndexError_(f"Duplicate index list '{js_text(raw['name'])}'")
             lst = IndexList(raw)
-            self.lists[lst.name] = lst
-            self.order.append(lst.name)
+            self.lists[js_key(lst.name)] = lst
+            self.order.append(js_key(lst.name))
         self._stride_cache: Dict[tuple, List[int]] = {}
         self._resolve()
 
@@ -155,31 +158,32 @@ class IndexSpace:
         for lst in self.lists.values():
             lst.enabled = [i for i in lst.indices if i['enabled']]
             lst.size = len(lst.enabled)
-            lst.position_of = {i['name']: k for k, i in enumerate(lst.enabled)}
-            lst.names = {i['name'] for i in lst.indices}
+            lst.position_of = {js_key(i['name']): k for k, i in enumerate(lst.enabled)}
+            lst.names = {js_key(i['name']) for i in lst.indices}
         for lst in self.lists.values():
-            if lst.sub_set_of:
-                root = self.lists.get(lst.sub_set_of)
+            named = js_text(lst.name)
+            if lst.sub_set_of is not None:
+                root = self.lists.get(js_key(lst.sub_set_of))
                 if root is None:
-                    raise IndexError_(f"Index list '{lst.name}' is a sub-set of '{lst.sub_set_of}', which does "
+                    raise IndexError_(f"Index list '{named}' is a sub-set of '{js_text(lst.sub_set_of)}', which does "
                                       'not exist', lst.name)
-                if root.sub_set_of:
-                    raise IndexError_(f"'{lst.name}' is a sub-set of '{root.name}', which is itself a sub-set. "
+                if root.sub_set_of is not None:
+                    raise IndexError_(f"'{named}' is a sub-set of '{js_text(root.name)}', which is itself a sub-set. "
                                       'Sub-sets must be taken from a root list.', lst.name)
                 for idx in lst.enabled:
-                    if idx['name'] not in root.names:
-                        raise IndexError_(f"'{idx['name']}' is in the sub-set '{lst.name}' but not in its root "
-                                          f"list '{root.name}'", lst.name)
-                off = [i for i in lst.enabled if i['name'] not in root.position_of]
+                    if js_key(idx['name']) not in root.names:
+                        raise IndexError_(f"'{js_text(idx['name'])}' is in the sub-set '{named}' but not in its root "
+                                          f"list '{js_text(root.name)}'", lst.name)
+                off = [i for i in lst.enabled if js_key(i['name']) not in root.position_of]
                 if off:
-                    lst.enabled = [i for i in lst.enabled if i['name'] in root.position_of]
+                    lst.enabled = [i for i in lst.enabled if js_key(i['name']) in root.position_of]
                     lst.size = len(lst.enabled)
-                    lst.position_of = {i['name']: k for k, i in enumerate(lst.enabled)}
-            if lst.mapping:
-                target = self.lists.get(lst.mapping.get('to'))
-                if target is None:
-                    raise IndexError_(f"Index list '{lst.name}' maps to '{lst.mapping.get('to')}', which does not "
-                                      'exist', lst.name)
+                    lst.position_of = {js_key(i['name']): k for k, i in enumerate(lst.enabled)}
+            if lst.mapping is not None:
+                to = lst.mapping.get('to') if isinstance(lst.mapping, dict) else None
+                if self.lists.get(js_key(to)) is None:
+                    raise IndexError_(f"Index list '{named}' maps to '{js_text_of(lst.mapping, 'to')}', which does "
+                                      'not exist', lst.name)
         for lst in self.lists.values():
             self._place(lst)
         self._place_scenarios()
@@ -189,7 +193,7 @@ class IndexSpace:
             return lst
         seen = set() if seen is None else seen
         if lst.name in seen:
-            raise IndexError_(f"Index list '{lst.name}' is defined in terms of itself", lst.name)
+            raise IndexError_(f"Index list '{js_text(lst.name)}' is defined in terms of itself", lst.name)
         seen.add(lst.name)
         parent_name = lst.sub_set_of or ((lst.mapping or {}).get('to') if lst.mapping else None)
         if not parent_name:
@@ -209,7 +213,7 @@ class IndexSpace:
     def _by_name(a: IndexList, b: IndexList) -> np.ndarray:
         table = np.full(a.size, -1, dtype=np.int64)
         for k, idx in enumerate(a.enabled):
-            pos = b.position_of.get(idx['name'])
+            pos = b.position_of.get(js_key(idx['name']))
             table[k] = -1 if pos is None else pos
         return table
 
@@ -217,8 +221,8 @@ class IndexSpace:
     def _mapped_up(lst: IndexList, parent: IndexList) -> np.ndarray:
         table = np.full(lst.size, -1, dtype=np.int64)
         for pair in (lst.mapping or {}).get('pairs') or []:
-            k = lst.position_of.get(pair.get('from'))
-            pos = parent.position_of.get(pair.get('to'))
+            k = lst.position_of.get(js_key(pair.get('from')))
+            pos = parent.position_of.get(js_key(pair.get('to')))
             if k is None or pos is None or table[k] >= 0:
                 continue
             table[k] = pos
@@ -228,8 +232,8 @@ class IndexSpace:
     def _mapped_down(lst: IndexList, parent: IndexList) -> np.ndarray:
         table = np.full(parent.size, -1, dtype=np.int64)
         for pair in (lst.mapping or {}).get('pairs') or []:
-            k = parent.position_of.get(pair.get('to'))
-            pos = lst.position_of.get(pair.get('from'))
+            k = parent.position_of.get(js_key(pair.get('to')))
+            pos = lst.position_of.get(js_key(pair.get('from')))
             if k is None or pos is None:
                 continue
             table[k] = pos
@@ -246,12 +250,12 @@ class IndexSpace:
     # --- queries ---------------------------------------------------------------
 
     def has(self, name: Optional[str]) -> bool:
-        return name in self.lists
+        return js_key(name) in self.lists
 
     def get(self, name: Optional[str]) -> IndexList:
-        lst = self.lists.get(name)  # type: ignore[arg-type]
+        lst = self.lists.get(js_key(name))
         if lst is None:
-            raise IndexError_(f"No index list named '{name}'")
+            raise IndexError_(f"No index list named '{js_text(name)}'")
         return lst
 
     def names(self) -> List[str]:
@@ -397,8 +401,8 @@ class IndexSpace:
         seen = set()
         out = []
         for d in dims or []:
-            if d in seen:
-                raise IndexError_(f"Index list '{d}' is used twice on the same block")
-            seen.add(d)
+            if js_key(d) in seen:
+                raise IndexError_(f"Index list '{js_text(d)}' is used twice on the same block")
+            seen.add(js_key(d))
             out.append(d)
         return out

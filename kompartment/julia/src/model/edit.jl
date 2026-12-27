@@ -22,18 +22,6 @@
 
 const _ED_HOLDS_INVENTORY = ("compartment", "farfield", "waste_package")
 const _ED_RELEASING = ("farfield", "waste_package")
-"""The equations each block that remembers writes, and the triggers it names."""
-const _ED_RECORDER_KINDS = ("min_max", "running_mean", "snapshot", "delay", "trigger")
-const _ED_RECORDER_EQUATIONS = Dict(
-    "min_max" => ("target",), "running_mean" => ("target",), "snapshot" => ("target", "initial"),
-    "delay" => ("target", "delay"), "trigger" => ("first", "second"))
-const _ED_RECORDER_TRIGGERS = Dict(
-    "min_max" => ("reset_trigger", "start_trigger", "stop_trigger"),
-    "running_mean" => ("reset_trigger", "start_trigger", "stop_trigger"),
-    "snapshot" => ("trigger",), "delay" => (), "trigger" => ())
-const _ED_RECORDER_COLLECTION = Dict(
-    "min_max" => "min_maxes", "running_mean" => "running_means", "snapshot" => "snapshots", "delay" => "delays",
-    "trigger" => "triggers")
 """The name each kind is given when none is."""
 const _ED_DEFAULT_NAME = Dict(
     "compartment" => "C", "expression" => "E", "parameter" => "p", "lookup" => "L", "index_reduction" => "Total",
@@ -249,11 +237,16 @@ end
 function _ed_transfer_unit(m::Model, raw::AbstractDict)
     t = _norm_time_unit(_N(m))
     get(raw, "multiply_by_donor", nothing) !== false && return "1/$t"
-    paths = Any[f for f in _py_iter(get(m.raw, "farfields", nothing)) if f isa AbstractDict]
+    # What leaves a far-field path or a set of waste packages is that block's own value, an inventory per unit time
+    # already: in its unit as it stands, or in the one a run gives it where it states none.
+    releases = Any[f for key in ("farfields", "waste_packages") for f in _py_iter(get(m.raw, key, nothing)) if f isa AbstractDict]
     fr = get(raw, "from", nothing)
-    path = findfirst_value(f -> qualified_name(f) == fr, paths)
-    path === nothing && (path = findfirst_value(f -> get(f, "name", nothing) == fr, paths))
-    path !== nothing && return String(js_trim(_js_string(get(path, "unit", nothing))))
+    release = findfirst_value(f -> qualified_name(f) == fr, releases)
+    release === nothing && (release = findfirst_value(f -> get(f, "name", nothing) == fr, releases))
+    if release !== nothing
+        stated = get(release, "unit", nothing)
+        return stated === nothing ? "$(_decay_unit(_N(m)))/$t" : String(js_trim(_js_string(stated)))
+    end
     u = _ed_unit_of_compartment(m, fr !== nothing ? fr : get(raw, "to", nothing))
     return isempty(u) ? "" : _per(u, t)
 end
@@ -264,7 +257,6 @@ function _ed_inflow_unit(m::Model, raw::AbstractDict)
 end
 
 _ed_sync_derived_units!(m::Model) = _sync_derived_units!(_N(m))
-_ed_sync_transfer_dimensions!(m::Model) = _sync_transfer_dimensions!(_N(m))
 
 # --- index lists ----------------------------------------------------------------------------------------
 
@@ -369,6 +361,7 @@ function set_list_role!(m::Model, name, role, target=nothing)
         throw(EditError("'$(_py_str(name))' is built in, so it cannot be defined from another list"))
     end
     if role == "plain"
+        _ed_refuse_widened(m, lst)
         delete!(lst, "sub_set_of")
         delete!(lst, "mapping")
         return nothing
@@ -380,13 +373,27 @@ function set_list_role!(m::Model, name, role, target=nothing)
         throw(EditError("'$(_py_str(parent["name"]))' is itself defined from another list. A sub-set or a mapping " *
                         "has to be taken from a root list."))
     end
+    by = findfirst_value(l -> get(l, "sub_set_of", nothing) == name || jget(get(l, "mapping", nothing), "to") == name,
+                         _ed_lists(m))
+    by === nothing || throw(EditError("'$(_py_str(by["name"]))' is defined from '$(_py_str(name))', so '$(_py_str(name))' " *
+                                      "cannot itself be defined from another list."))
     if role == "sub_set"
+        get(lst, "sub_set_of", nothing) == parent["name"] || _ed_refuse_widened(m, lst)
         delete!(lst, "mapping")
         lst["sub_set_of"] = parent["name"]
+        # A sub-set holds only the names its parent has: the others go, and with them what a block has a value for
+        # there.
         have = Set{Any}(_ed_index_names(parent))
         lst["indices"] = Any[i for i in lst["indices"] if i["name"] in have]
+        for b in _ed_all_raw(m)
+            entries = get(b, "entries", nothing)
+            entries isa AbstractVector || continue
+            b["entries"] = Any[e for e in entries
+                               if (at = jget(jget(e, "index"), name); at === nothing || at in have)]
+        end
         return nothing
     elseif role == "mapping"
+        _ed_refuse_widened(m, lst)
         delete!(lst, "sub_set_of")
         mp = get(lst, "mapping", nothing)
         keep = (mp isa AbstractDict && get(mp, "to", nothing) == parent["name"]) ? _list_of(get(mp, "pairs", nothing)) : Any[]
@@ -394,6 +401,55 @@ function set_list_role!(m::Model, name, role, target=nothing)
         return nothing
     end
     throw(EditError("'$(_py_str(role))' is not a way to define an index list (plain, sub_set, mapping)"))
+end
+
+"""
+Refuses to let a sub-set become another thing where a flux, or a transport, is
+kept to a part of what its ends are over, and it is the sub-set that is that
+part or that is what the ends are over: with nothing left to say that the one
+is a part of the other, the flux would come to act on all of it
+(`refuseWidened`).
+"""
+function _ed_refuse_widened(m::Model, lst)
+    py_truthy(get(lst, "sub_set_of", nothing)) || return
+    lists = _ed_lists(m)
+    kin = ListKin(lists)
+    N = _N(m)
+    kept = Tuple{String,Any,Any}[]
+    # What the ends are over of the scenarios: no axis of a flux, and one kept to a part of those is kept to a part all
+    # the same.
+    function turns(ends)
+        hits = Any[_ed_find(m, end_) for end_ in ends if end_ !== nothing]
+        return Any[d for hit in hits if hit !== nothing for d in _effective_dims(N, hit[2]) if _kin_scenarios(kin, d)]
+    end
+    # The part a block is kept to and the list it is a part of, where the list in hand is one of the two.
+    function look(blk, dims, gives)
+        for part in dims
+            part in gives && continue
+            whole = findfirst_value(g -> _kin_family(kin, g) == _kin_family(kin, part), gives)
+            (whole !== nothing && lst["name"] in (part, whole)) || continue
+            push!(kept, (qualified_name(blk), part, whole))
+            return
+        end
+    end
+    for b in _connections_at(N)
+        shared = _transfer_dims(N, b, lists)
+        given = shared === nothing ? Any[] : shared.dims
+        look(b, _lists_of(b), Any[given..., turns((get(b, "from", nothing), get(b, "to", nothing)))...])
+    end
+    for path in _norm_transports(N)
+        begin_ = _norm_transport_parts(N, path).begin_
+        given = begin_ === nothing ? nothing : _transport_dims(N, path, lists)
+        given === nothing && continue
+        frm, to = _transport_ends(N, path)
+        look(begin_, _effective_dims(N, begin_), Any[given.dims..., turns(Any[frm..., to...])...])
+    end
+    isempty(kept) && return
+    name, part, whole = kept[1]
+    more = count(k -> k[2] == part && k[3] == whole, kept) - 1
+    throw(EditError("'$name'" * (more > 0 ? " and $more more are" : " is") * " kept to '$(_py_str(part))' as a part of " *
+                    "'$(_py_str(whole))', and would come to act on all of it. Change $(more > 0 ? "their" : "its") index " *
+                    "lists first.", [k[1] for k in kept]))
 end
 
 """In a mapped list: which of its indices `parent_index` belongs to (`nothing` unassigns it)."""
@@ -435,7 +491,7 @@ end
 
 """The scenarios, when the model has a scenario list; the ones switched off do not run."""
 function scenarios(m::Model)
-    lst = findfirst_value(l -> py_truthy(get(l, "for_scenarios", nothing)), _ed_stored_lists(m))
+    lst = scenario_list(_ed_stored_lists(m))
     return lst === nothing ? Any[] : _ed_enabled_names(lst)
 end
 
@@ -562,7 +618,8 @@ end
     add_index!(m, list_name, index)
 
 Adds an index to a list. A radionuclide goes into the catalogue too, and one
-ICRP 107 has no half-life for is made stable.
+ICRP 107 has no half-life for is made stable. Any other sub-set takes what
+the list it is of has: the index is added there first.
 """
 function add_index!(m::Model, list_name, index)
     lst = _ed_editable(m, list_name)
@@ -577,6 +634,12 @@ function add_index!(m::Model, list_name, index)
             index in Any[i["name"] for i in root["indices"]] ||
                 push!(root["indices"], JDict("name" => index, "enabled" => true))
         end
+    elseif py_truthy(get(lst, "sub_set_of", nothing))
+        # A model whose sub-set has an index of its own does not build.
+        root = _ed_list_any(m, lst["sub_set_of"])
+        (root === nothing || index in _ed_index_names(root)) ||
+            throw(EditError("'$(_py_str(index))' is not in '$(_py_str(root["name"]))', which '$(_py_str(list_name))' is a " *
+                            "sub-set of. Add it there first."))
     end
     push!(lst["indices"], JDict("name" => index, "enabled" => true))
     if py_truthy(get(lst, "for_nuclides", nothing)) || py_truthy(get(lst, "for_contaminants", nothing))
@@ -605,6 +668,11 @@ function remove_index!(m::Model, list_name, index)
         end
     end
     deleteat!(lst["indices"], findfirst(==(index), names))
+    # What a grouping had under it is under none of its indices.
+    own = get(lst, "mapping", nothing)
+    if own isa AbstractDict
+        own["pairs"] = Any[p for p in _py_iter(get(own, "pairs", nothing)) if get(p, "from", nothing) != index]
+    end
     # A sub-set cannot keep an index its root has lost, nor a sub-set of that one, nor a block a value for it there.
     lost = Any[list_name]
     for at in lost
@@ -1009,10 +1077,9 @@ The half-life the model gives a nuclide, in years: its own override or ICRP
 107's; `Inf` when stable, `nothing` when nothing knows it.
 """
 function half_life(m::Model, nuclide)
-    hl = get(m.raw, "half_lives", nothing)
-    own = py_truthy(hl) ? get(hl, nuclide, nothing) : nothing
+    own = jget(get(m.raw, "half_lives", nothing), js_text(nuclide))
     own !== nothing && return means_stable(own) ? Inf : _model_js_number(own)
-    return half_life(nuclide)
+    return half_life(js_text(nuclide))
 end
 
 """Overrides a half-life, in years; `"stable"` (or `Inf`) for a nuclide that does not decay; `nothing` drops the override."""
@@ -1177,9 +1244,15 @@ end
 """
     set_dimensions!(m, block, dims) -> Vector
 
-Sets which index lists a block is indexed by, dropping the per-index values
-keyed by a list it no longer has. Returns the names of the connections,
-transport parts and reductions whose dimensions followed.
+Sets which index lists a block is indexed by. Returns the names of the
+connections, transport parts and reductions whose dimensions followed.
+
+The values set per index follow their index where a list gives way to a
+sub-set of it, or to the whole; those of a list the block no longer has are
+dropped. Refused for a transfer, an inflow or a part of a transport, whose
+lists follow from other blocks, where they could not be these: a sub-set of
+what the ends share can take its place, and a flux with `sum_extra_indices`
+may have lists of its own.
 """
 function set_dimensions!(m::Model, blk, dims)
     b = blk isa Block ? blk : block(m, blk)
@@ -1190,18 +1263,100 @@ function set_dimensions!(m::Model, blk, dims)
     end
     dims = _ed_check_dims(m, k, collect(Any, dims))
     raw = b.raw
+    name = qualified_name(raw)
+    N = _N(m)
+    lists = _all_lists(N)
+    kin = ListKin(lists)
+    why = _why_not_indexed(N, raw, dims, lists, kin)
+    why === nothing || throw(EditError(why))
+    # What the blocks that hang on this one are given by it now. Without it a
+    # list that came from an end cannot be told from one the modeller chose.
+    connections = _connections_given(N, name, lists, kin)
+    chains = _chains_given(N, lists, name)
+    aggregates = IdDict{Any,Any}(g => _ed_targets_give(m, targets, kin)
+                                 for (g, targets) in _ed_aggregates(m) if name in targets)
     raw["index_lists"] = copy(dims)
-    _prune_entries!(raw, dims)
+    _fit_entries!(raw, kin)
     followed = Any[]
-    k == "compartment" && append!(followed, _sync_connection_dims!(_N(m), qualified_name(raw)))
-    append!(followed, _sync_transport_dims!(_N(m), raw, dims))
-    append!(followed, _ed_sync_reduction_dims!(m, qualified_name(raw)))
+    k in ("compartment", "farfield", "waste_package") && append!(followed, _sync_connection_dims!(N, name, connections))
+    append!(followed, _sync_transport_dims!(N, raw, dims))
+    append!(followed, _sync_transport_inheritance!(N, lists, chains))
+    append!(followed, _ed_sync_reduction_dims!(m, name, aggregates))
     return followed
 end
 
-function _ed_reduced_of(own, dims)
-    have = Set{Any}(own)
-    missing_ = [d for d in dims if !(d in have)]
+"""What a block's lists follow from, where they are not its own to choose -- `(from, dims, of)` -- or
+`nothing` where they are (`givenDims`)."""
+function _given_dims(N::_ModelNorm, raw, lists)
+    if haskey(raw, "from") || haskey(raw, "to")
+        shared = _transfer_dims(N, raw, lists)
+        shared === nothing && return nothing
+        ends = Any[get(raw, "from", nothing), get(raw, "to", nothing)]
+        return (from="ends", dims=shared.dims, of=Any[n for n in ends if n !== nothing])
+    end
+    path = _norm_transport_of(N, raw)
+    path === nothing && return nothing
+    role = raw["transport"]
+    if role in ("begin", "end")
+        given = _transport_dims(N, path, lists)
+        return given === nothing ? nothing : (from="transport", dims=given.dims, of=given.of)
+    end
+    role == "operation" || return (from=role, dims=Any[], of=Any[path])
+    first_ = _norm_transport_parts(N, path).begin_
+    return (from="chain", dims=first_ === nothing ? Any[] : _effective_dims(N, first_), of=Any[path])
+end
+
+function _quoted(names)
+    each_ = String["'$n'" for n in names]
+    isempty(each_) && return "nothing"
+    return length(each_) == 1 ? each_[1] : "$(join(each_[1:end-1], ", ")) and $(each_[end])"
+end
+
+"""Why a block cannot be indexed by these lists, where they follow from other blocks, or `nothing` where it
+can (`whyNotIndexed`)."""
+function _why_not_indexed(N::_ModelNorm, raw, dims, lists, kin::ListKin)
+    given = _given_dims(N, raw, lists)
+    given === nothing && return nothing
+    name, of = qualified_name(raw), given.of
+    if given.from == "chain"
+        sort(collect(Any, dims)) == sort(collect(Any, given.dims)) && return nothing
+        return "An operation over a transport is indexed as the transport is, and '$(of[1])' is indexed by " *
+               "$(_quoted(given.dims))."
+    elseif given.from == "number"
+        issubset(dims, scenario_dims(lists)) && return nothing
+        return "'$name' is how many compartments '$(of[1])' has, which is one number for the whole of it: " *
+               "only the scenarios can index it."
+    elseif given.from == "counter"
+        isempty(dims) && return nothing
+        return "'$name' tells which compartment of '$(of[1])' an equation is worked out for, and is indexed by nothing."
+    end
+    flux = given.from == "ends"
+    own = flux ? _own_of_connection(raw, kin) : (d -> false)
+    _following_dims(dims, given.dims, kin, nothing, own) === nothing && return nothing
+    several = length(of) > 1
+    odd = findfirst_value(d -> !own(d) && !any(g -> _kin_within(kin, d, g), given.dims), dims)
+    if odd !== nothing
+        whole = findfirst_value(g -> _kin_family(kin, g) == _kin_family(kin, odd), given.dims)
+        whole === nothing || return "'$odd' has indices that '$whole' has not, and '$name' has what $(_quoted(of)) " *
+                                    "$(several ? "share" : "has")."
+        if flux
+            ends = join(("'$n'" for n in of), " nor ")
+            return "$(several ? "Neither $ends is" : "$ends is not") indexed by '$odd', so '$name' cannot be."
+        end
+        return "'$name' is indexed by what its transport is connected to, and $(_quoted(of)) " *
+               "$(several ? "do not share" : "is not indexed by") '$odd'."
+    end
+    left = Any[g for g in given.dims if !any(d -> _kin_within(kin, d, g), dims)]
+    part = findfirst_value(l -> any(g -> l["name"] != g && _kin_within(kin, l["name"], g), left), lists)
+    return "'$name' is indexed by $(_quoted(left)) because $(_quoted(of)) $(several ? "are" : "is")." *
+           (part === nothing ? "" : " Only a sub-set of it can take its place, such as '$(part["name"])'.")
+end
+
+"""Which of its target's lists a reduction is over: the one the target has and it has not. A list and a part
+of it are one, whichever of them each of the two has."""
+function _ed_reduced_of(own, dims, kin::ListKin)
+    have = Set{Any}(_kin_family(kin, d) for d in own)
+    missing_ = [d for d in dims if !(_kin_family(kin, d) in have)]
     return length(missing_) == 1 ? missing_[1] : nothing
 end
 
@@ -1211,11 +1366,27 @@ function _reduced_list(m::Model, b::Block)
     q = resolve_reference(_py_str(target), b.system, _ed_known(m))
     hit = _ed_find(m, q)
     hit === nothing && return nothing
-    return _ed_reduced_of(_py_iter(get(b.raw, "index_lists", nothing)), _effective_dims(_N(m), hit[2]))
+    return _ed_reduced_of(_lists_of(b.raw), _effective_dims(_N(m), hit[2]), ListKin(_ed_lists(m)))
 end
 
-function _ed_sync_reduction_dims!(m::Model, name=nothing)
+"""Every aggregate, with the full names of the blocks it combines."""
+function _ed_aggregates(m::Model)
     known = _ed_known(m)
+    names(g) = Any[q for q in (resolve_reference(_js_string(ref), system_of(g), known)
+                               for ref in _py_iter(get(g, "targets", nothing))) if q !== nothing]
+    return Pair{Any,Any}[g => names(g) for g in _py_iter(get(m.raw, "block_reductions", nothing))]
+end
+
+"""What an aggregate of these blocks is indexed by: it combines them element by element, so it has to be wide
+enough to reach every one of them."""
+function _ed_targets_give(m::Model, targets, kin::ListKin)
+    hits = Any[_ed_find(m, q) for q in targets]
+    return united_dims(Any[_effective_dims(_N(m), hit[2]) for hit in hits if hit !== nothing], kin)
+end
+
+function _ed_sync_reduction_dims!(m::Model, name=nothing, was=IdDict{Any,Any}())
+    known = _ed_known(m)
+    kin = ListKin(_ed_lists(m))
     touched = Any[]
     for o in _py_iter(get(m.raw, "index_reductions", nothing))
         py_truthy(get(o, "target", nothing)) || continue
@@ -1224,29 +1395,21 @@ function _ed_sync_reduction_dims!(m::Model, name=nothing)
         hit = _ed_find(m, q)
         hit === nothing && continue
         dims = _effective_dims(_N(m), hit[2])
-        keep = _ed_reduced_of(_py_iter(get(o, "index_lists", nothing)), dims)
+        keep = _ed_reduced_of(_lists_of(o), dims, kin)
         reduced = keep in dims ? keep : (isempty(dims) ? nothing : dims[1])
         nxt = Any[d for d in dims if d != reduced]
-        _list_of(get(o, "index_lists", nothing)) == nxt && continue
+        _lists_of(o) == nxt && continue
         o["index_lists"] = nxt
-        _prune_entries!(o, nxt)
+        _fit_entries!(o, kin)
         push!(touched, get(o, "name", nothing))
     end
-    for g in _py_iter(get(m.raw, "block_reductions", nothing))
-        reads_ = name === nothing
-        union_ = Any[]
-        for ref in _py_iter(get(g, "targets", nothing))
-            q = resolve_reference(_js_string(ref), system_of(g), known)
-            q === nothing && continue
-            q == name && (reads_ = true)
-            hit = _ed_find(m, q)
-            for d in (hit === nothing ? Any[] : _effective_dims(_N(m), hit[2]))
-                d in union_ || push!(union_, d)
-            end
-        end
-        (!reads_ || _list_of(get(g, "index_lists", nothing)) == union_) && continue
-        g["index_lists"] = union_
-        _prune_entries!(g, union_)
+    for (g, targets) in _ed_aggregates(m)
+        (name === nothing || name in targets) || continue
+        before = get(was, g, nothing)
+        nxt = _following_dims(_lists_of(g), _ed_targets_give(m, targets, kin), kin, before, d -> before !== nothing)
+        (nxt === nothing || nxt == _lists_of(g)) && continue
+        g["index_lists"] = nxt
+        _fit_entries!(g, kin)
         push!(touched, get(g, "name", nothing))
     end
     return touched
@@ -1254,30 +1417,29 @@ end
 
 # --- adding blocks -------------------------------------------------------------------------------------------
 
-function _ed_name_problem(name)
-    is_name(name) || return "'$(_py_str(name))' is not a valid name: use letters, digits and underscore, and do not start with a digit."
-    name in RESERVED && return "'$name' is a reserved name."
-    return nothing
-end
-
 function _ed_check_new_name(m::Model, name, system, allow=nothing)
-    problem = _ed_name_problem(name)
+    problem = name_problem(name)
     problem === nothing || throw(EditError(problem))
     target = qualify(system, name)
     if target != allow && _ed_find(m, target) !== nothing
         throw(EditError("'$name' is already used by another block" * (py_truthy(system) ? " in '$system'." : ".")))
     end
     (target != allow && target in _ed_system_set(m)) && throw(EditError("'$name' is already used by a sub-system."))
+    reader = target == allow ? nothing : read_past(m.raw, system, _ed_known(m))(name)
+    reader === nothing || throw(EditError(takes_its_place(reader, name, system) * " Choose another name."))
     return
 end
 
 _ed_id_taken(m::Model, qname) = _ed_find(m, qname) !== nothing || qname in _ed_system_set(m)
 
-"""`base`, or `base1`, `base2`, ... -- the first name free in `system` (among its blocks and sub-systems)."""
+"""`base`, or `base1`, `base2`, ... -- the first name free in `system`: neither a block's nor a sub-system's, nor one by
+which an equation there reads a block of the top level."""
 function unique_name(m::Model, base, system="")
-    _ed_id_taken(m, qualify(system, base)) || return String(base)
+    read_by = read_past(m.raw, system, _ed_known(m))
+    free(local_) = !_ed_id_taken(m, qualify(system, local_)) && read_by(local_) === nothing
+    free(base) && return String(base)
     for i in 1:99999
-        _ed_id_taken(m, qualify(system, "$base$i")) || return "$base$i"
+        free("$base$i") && return "$base$i"
     end
     throw(EditError("Could not find a free name based on '$base'"))
 end
@@ -1455,17 +1617,8 @@ function add_transfer!(m::Model, source, target, rate_="0"; rate=rate_, name=not
     if index_lists !== nothing
         dims = _ed_check_dims(m, "transfer", collect(Any, index_lists))
     else
-        shared = _transfer_dims(_N(m), JDict("from" => src, "to" => tgt))
-        dims = shared !== nothing ? collect(Any, shared.dims) : Any[]
-        if shared === nothing
-            for e in (src, tgt)
-                e === nothing && continue
-                hit = _ed_find(m, e)
-                for d in (hit === nothing ? Any[] : _effective_dims(_N(m), hit[2]))
-                    d in dims || push!(dims, d)
-                end
-            end
-        end
+        lists = _ed_lists(m)
+        dims = _ends_give(_N(m), JDict("from" => src, "to" => tgt), lists, ListKin(lists))
     end
     raw = JDict("name" => n, "from" => src, "to" => tgt)
     raw["rate"] = release ? src : equation_text(rate)
@@ -1588,17 +1741,17 @@ function set_reduction_target!(m::Model, name, target; over=nothing)
     end
     b.raw["index_lists"] = _ed_reduction_dims(m, b.system, target, over, _list_of(get(b.raw, "index_lists", nothing)))
     b.raw["target"] = target
+    _fit_entries!(b.raw, ListKin(_ed_lists(m)))
     delete!(b.raw, "per_nuclide")
     return nothing
 end
 
 function _ed_reduction_dims(m::Model, system, target, over, own)
-    q = resolve_reference(target, system, _ed_known(m))
-    hit = _ed_find(m, q)
+    hit = _ed_find(m, meant_by(m, target, system))
     hit === nothing && throw(EditError("No block named '$(_py_str(target))'"))
     dims = _effective_dims(_N(m), hit[2])
     (over !== nothing && !(over in dims)) && throw(EditError("'$(qualified_name(hit[2]))' is not indexed by '$(_py_str(over))'"))
-    keep = over !== nothing ? over : _ed_reduced_of(own, dims)
+    keep = over !== nothing ? over : _ed_reduced_of(own, dims, ListKin(_ed_lists(m)))
     reduced = keep in dims ? keep : (isempty(dims) ? nothing : dims[1])
     return Any[d for d in dims if d != reduced]
 end
@@ -1632,21 +1785,18 @@ function set_aggregate_targets!(m::Model, name, targets)
     tlist = collect(Any, targets)
     b.raw["index_lists"] = _ed_aggregate_dims(m, b.system, tlist)
     b.raw["targets"] = tlist
+    _fit_entries!(b.raw, ListKin(_ed_lists(m)))
     return nothing
 end
 
 function _ed_aggregate_dims(m::Model, system, targets)
-    known = _ed_known(m)
-    union_ = Any[]
+    names = Any[]
     for ref in targets
-        q = resolve_reference(ref, system, known)
-        hit = _ed_find(m, q)
-        hit === nothing && throw(EditError("No block named '$(_py_str(ref))'"))
-        for d in _effective_dims(_N(m), hit[2])
-            d in union_ || push!(union_, d)
-        end
+        q = meant_by(m, ref, system)
+        _ed_find(m, q) === nothing && throw(EditError("No block named '$(_py_str(ref))'"))
+        push!(names, q)
     end
-    return union_
+    return _ed_targets_give(m, names, ListKin(_ed_lists(m)))
 end
 
 """
@@ -1874,8 +2024,10 @@ function set_connection_end!(m::Model, name, end_, target)
     if k == "inflow"
         end_ == "from" && throw(EditError("A source always comes from outside the model"))
         target === nothing && throw(EditError("A source needs a target compartment"))
-        b.raw["to"] = _ed_endpoint(m, target, "to")
-        _ed_sync_transfer_dimensions!(m)
+        to = _ed_endpoint(m, target, "to")
+        settle! = _ed_before_moving(m, b.raw)
+        b.raw["to"] = to
+        settle!()
         return _ed_rehome!(m, b)
     end
     k == "transfer" || throw(EditError("'$(_py_str(_name_arg(name)))' is not a connection"))
@@ -1887,14 +2039,30 @@ function set_connection_end!(m::Model, name, end_, target)
         taken = _ed_release_taken(m, new, _bk_qualified_name(b))
         isempty(taken) || throw(EditError(taken))
     end
+    settle! = _ed_before_moving(m, b.raw)
     b.raw[end_] = new
+    settle!()
     get(b.raw, "from", nothing) === nothing && (b.raw["multiply_by_donor"] = false)
     if get(b.raw, "from", nothing) !== nothing && _ed_kind_of(m, b.raw["from"]) in _ED_RELEASING
         b.raw["rate"] = b.raw["from"]
         b.raw["multiply_by_donor"] = false
     end
-    _ed_sync_transfer_dimensions!(m)
     return _ed_rehome!(m, b)
+end
+
+"""Ready to settle what a connection's ends decide, once one of them has been moved: its own lists, and those
+of a transport it feeds or is fed by. Asked for before the move, for what it was given then."""
+function _ed_before_moving(m::Model, conn)
+    N = _N(m)
+    lists = _all_lists(N)
+    kin = ListKin(lists)
+    was = _ends_give(N, conn, lists, kin)
+    chains = _chains_given(N, lists)
+    return function ()
+        _sync_transport_inheritance!(N, lists, chains)
+        _settle_connection!(conn, _ends_give(N, conn, lists, kin), kin, was)
+        return nothing
+    end
 end
 
 function _ed_rehome!(m::Model, b::Block)
@@ -1935,106 +2103,8 @@ end
 
 # --- the equations of the model, walked --------------------------------------------------------------------
 
-"""
-Calls `fn(text, system, block, locals)` on every equation in the model; text
-returned replaces the equation. Per-index equations are visited as their
-block's, and so are a transfer's availability operands and an event's
-action shares (`_each_equation`).
-"""
-function _each_equation(fn, m::Model)
-    raw = m.raw
-    function visit(holder, key, system, blk, locals_=nothing)
-        holder isa AbstractDict || return
-        v = get(holder, key, nothing)
-        if v isa AbstractString
-            nxt = fn(v, system, blk, locals_)
-            nxt === nothing || (holder[key] = nxt)
-        end
-        return
-    end
-    function both(blk, key, locals_=nothing)
-        blk isa AbstractDict || return
-        system = system_of(blk)
-        visit(blk, key, system, blk, locals_)
-        for e in _py_iter(get(blk, "entries", nothing))
-            visit(e, key, system, blk, locals_)
-        end
-        return
-    end
-    for t in _py_iter(get(raw, "transfers", nothing))
-        both(t, "rate")
-        a = t isa AbstractDict ? get(t, "availability", nothing) : nothing
-        if a isa AbstractDict
-            for key in ("limit", "top", "bottom")
-                visit(a, key, system_of(t), t)
-            end
-        end
-    end
-    for s in _py_iter(get(raw, "inflows", nothing))
-        both(s, "rate")
-    end
-    for e in _py_iter(get(raw, "expressions", nothing))
-        both(e, "equation")
-    end
-    for kind in _ED_RECORDER_KINDS
-        for b in _py_iter(get(raw, _ED_RECORDER_COLLECTION[kind], nothing))
-            for key in (_ED_RECORDER_EQUATIONS[kind]..., _ED_RECORDER_TRIGGERS[kind]...)
-                both(b, key)
-            end
-        end
-    end
-    for f in _py_iter(get(raw, "functions", nothing))
-        f isa AbstractDict || continue
-        both(f, "equation", Set{String}(_py_str(p) for p in _py_iter(get(f, "parameters", nothing))))
-    end
-    for c in _py_iter(get(raw, "compartments", nothing))
-        both(c, "initial")
-        both(c, "dydt")
-    end
-    for f in _py_iter(get(raw, "farfields", nothing))
-        for key in FARF_EQUATION_KEYS
-            both(f, key)
-        end
-    end
-    for w in _py_iter(get(raw, "waste_packages", nothing))
-        for key in WASTE_EQUATION_KEYS
-            both(w, key)
-        end
-    end
-    for d in _py_iter(get(raw, "events", nothing))
-        for key in DIS_EQUATION_KEYS
-            both(d, key)
-        end
-        d isa AbstractDict || continue
-        for a in _py_iter(get(d, "actions", nothing))
-            visit(a, "fraction", system_of(d), d)
-        end
-    end
-    return
-end
-
-"""Calls `fn(name, system, block)` on every block name a reduction reduces; what it returns replaces the name (`_each_target`)."""
-function _each_target(fn, m::Model)
-    for o in _py_iter(get(m.raw, "index_reductions", nothing))
-        system = system_of(o)
-        t = get(o, "target", nothing)
-        (t isa AbstractString && !isempty(t)) && (o["target"] = fn(t, system, o))
-        for e in _py_iter(get(o, "entries", nothing))
-            et = get(e, "target", nothing)
-            (et isa AbstractString && !isempty(et)) && (e["target"] = fn(et, system, o))
-        end
-    end
-    for g in _py_iter(get(m.raw, "block_reductions", nothing))
-        system = system_of(g)
-        ts = get(g, "targets", nothing)
-        ts isa AbstractVector && (g["targets"] = Any[fn(t, system, g) for t in ts])
-        for e in _py_iter(get(g, "entries", nothing))
-            ets = get(e, "targets", nothing)
-            ets isa AbstractVector && (e["targets"] = Any[fn(t, system, g) for t in ets])
-        end
-    end
-    return
-end
+_each_equation(fn, m::Model; among=nothing) = _each_equation(fn, m.raw; among)
+_each_target(fn, m::Model; among=nothing) = _each_target(fn, m.raw; among)
 
 """
     references_graph(m) -> OrderedDict
@@ -2080,6 +2150,38 @@ function references_graph(m::Model)
     return reads_
 end
 
+"""
+    meant_by(m, reference, system="") -> String
+
+The full name of the block a reference written in `system` means; the text
+itself where it means none.
+"""
+function meant_by(m::Model, reference, system="")
+    written = String(js_trim(_js_string(reference)))
+    return something(resolve_reference(written, system, _ed_known(m)), written)
+end
+
+"""Those of some blocks, given by their full names, that can be read from inside `system` (`reference_to`)."""
+read_from(m::Model, names, system="") = String[n for n in names if meant_by(m, n, system) == n]
+
+"""
+    reference_to(m, name, system="") -> String
+
+The reference that reads a block, given by its full name, from inside
+`system`: what to write in an equation there, or as a target.
+
+A block of the top level has none in a sub-system with a block of the same
+name: the name means the one there, and nothing else spells the other, so it
+is refused.
+"""
+function reference_to(m::Model, name, system="")
+    name = _name_arg(name)
+    means = meant_by(m, name, system)
+    means == name || throw(EditError("'$name' of the top level cannot be read from inside '$system': there that name means " *
+                                     "'$means'. Rename or move one of the two first."))
+    return means
+end
+
 """The blocks `name` reads: in its equations, as its targets, at its ends."""
 function reads(m::Model, name)
     name = _name_arg(name)
@@ -2096,73 +2198,97 @@ end
 
 # --- renaming, moving, deleting -----------------------------------------------------------------------------
 
-function _ed_refuse_shadowed(m::Model, known, retarget)
-    shadowed = Tuple{String,String,String,String}[]
+"""What a block will be called, by what an edit says of it: `nothing` leaves it as it is."""
+_ed_new_name(new_name_of, name) = (r = new_name_of(name); _truthy_text(r) ? r : name)
+
+"""
+Refuses an edit that would leave a reference meaning another block, before
+anything is written.
+
+A block of the top level is written by its bare name, and from inside a
+sub-system with a block of the same name that name means the one there:
+nothing else spells the other. `before` is what a reference is read by, its
+text being as it was; `after` what it will be read by, once every block has
+the name and the sub-system the edit gives it (`refuseMisread`).
+"""
+function _ed_refuse_misread(m::Model, before, after, new_name_of, new_system_of)
+    misread = Any[]
+    function look(q, system, blk, locals_=nothing)
+        means = _ed_new_name(new_name_of, q)
+        where_ = new_system_of(system, blk)
+        # One the edit does not touch stays as it is written: by its path, which finds it from anywhere, or by the bare
+        # name it is asked by.
+        kept = means == q && where_ == system
+        reference = kept ? q : written_from(means, where_, after, locals_)
+        own = !kept && locals_ !== nothing && reference in locals_
+        (own || resolve_reference(reference, where_, after) != means) &&
+            push!(misread, (blk=qualified_name(blk), reference=reference, means=means, where_=where_, kept=kept, own=own))
+        return
+    end
     _each_equation(m) do text, system, blk, locals_
-        replace_ = function (q, _system)
-            r = retarget(q, system, blk)
-            r === nothing && return nothing
-            to, where_ = r
-            spelled = reference_from(to, where_, known)
-            found = resolve_reference(spelled, where_, known)
-            (found !== nothing && !isempty(found) && found != to) &&
-                push!(shadowed, (qualified_name(blk), spelled, to, where_))
-            return nothing
+        for q in references_in(text, system, before; skip=locals_)
+            look(q, system, blk, locals_)
         end
-        rewrite_references(text, system, known, replace_, locals_)
         return nothing
     end
-    if !isempty(shadowed)
-        blk, spelled, to, where_ = shadowed[1]
-        more = length(shadowed) > 1 ? " (and $(length(shadowed) - 1) more)" : ""
-        throw(EditError("'$blk' reads '$to', which from inside '$(isempty(where_) ? "the top level" : where_)' would " *
-                        "have to be written '$spelled' -- and there that name means a different block. Rename or " *
-                        "move one of the two first.$more", [s[1] for s in shadowed]))
+    _each_target(m) do ref, system, blk
+        q = resolve_reference(ref, system, before)
+        q === nothing || look(q, system, blk)
+        return ref
     end
-    return
+    isempty(misread) && return
+    s = misread[1]
+    more = length(misread) > 1 ? " (and $(length(misread) - 1) more)" : ""
+    users = [x.blk for x in misread]
+    s.kept && throw(EditError(takes_its_place(s.blk, s.means, s.where_) * " Choose another name.$more", users))
+    throw(EditError("'$(s.blk)' reads '$(s.means)', which from inside '$(isempty(s.where_) ? "the top level" : s.where_)' " *
+                    "would have to be written '$(s.reference)' -- and there that name " *
+                    (s.own ? "is a parameter of its own. Rename one of the two first." :
+                             "means a different block. Rename or move one of the two first.") * more, users))
 end
 
-function _ed_retarget_all!(m::Model, new_name_of, new_system_of, also_known=())
-    known = _ed_known(m, also_known)
-    function moved(q, system, blk)
-        r = new_name_of(q)
-        to = _truthy_text(r) ? r : q
-        where_ = new_system_of(system, blk)
-        return (to == q && where_ == system) ? nothing : (to, where_)
-    end
-    _ed_refuse_shadowed(m, known, moved)
+"""
+Writes every reference in the model anew for the names and the sub-systems an
+edit gives its blocks: `new_name_of` says what a block will be called
+(`nothing`: as it is), `new_system_of` where what is written in a sub-system
+will be. Run before the blocks themselves are moved, and refused, with the
+model as it was, where a reference cannot be written so that it goes on
+meaning its block (`retargetAll`).
+"""
+function _ed_retarget_all!(m::Model, new_name_of, new_system_of)
+    before = _ed_known(m)
+    names_after = Set{String}(_ed_new_name(new_name_of, n) for n in _ed_idx_order(m))
+    after = in(names_after)
+    _ed_refuse_misread(m, before, after, new_name_of, new_system_of)
     for conn in Iterators.flatten((_py_iter(get(m.raw, "transfers", nothing)), _py_iter(get(m.raw, "inflows", nothing))))
         for end_ in ("from", "to")
             v = get(conn, end_, nothing)
-            if v !== nothing
-                r = new_name_of(v)
-                conn[end_] = _truthy_text(r) ? r : v
-            end
+            v === nothing || (conn[end_] = _ed_new_name(new_name_of, v))
         end
     end
     for d in _py_iter(get(m.raw, "events", nothing))
         for a in _py_iter(get(d, "actions", nothing))
             for end_ in ("block", "from", "to")
                 v = get(a, end_, nothing)
-                if v isa AbstractString && !isempty(v)
-                    r = new_name_of(v)
-                    a[end_] = _truthy_text(r) ? r : v
-                end
+                (v isa AbstractString && !isempty(v)) && (a[end_] = _ed_new_name(new_name_of, v))
             end
         end
     end
     _each_equation(m) do text, system, blk, locals_
         replace_ = function (q, _system)
-            r = moved(q, system, blk)
-            return r === nothing ? nothing : reference_from(r[1], r[2], known)
+            to = _ed_new_name(new_name_of, q)
+            where_ = new_system_of(system, blk)
+            # Nothing moved on either side: the text stays exactly as it was written.
+            return to == q && where_ == system ? nothing : written_from(to, where_, after, locals_)
         end
-        return rewrite_references(text, system, known, replace_, locals_)
+        return rewrite_references(text, system, before, replace_, locals_)
     end
     _each_target(m) do ref, system, blk
-        q = resolve_reference(ref, system, known)
+        q = resolve_reference(ref, system, before)
         q === nothing && return ref
-        r = moved(q, system, blk)
-        return r === nothing ? ref : reference_from(r[1], r[2], known)
+        to = _ed_new_name(new_name_of, q)
+        where_ = new_system_of(system, blk)
+        return to == q && where_ == system ? ref : reference_from(to, where_, after)
     end
     # An app built on the model names blocks by their qualified names too;
     # and a shape of a scene may name a sub-system by its path, standing for
@@ -2282,7 +2408,7 @@ function rename_block!(m::Model, name, new_name)
     target = qualify(b.system, new_name)
     target == name && return name
     _ed_check_new_name(m, new_name, b.system, name)
-    _ed_retarget_all!(m, q -> q == name ? target : nothing, (s, blk) -> s, (target,))
+    _ed_retarget_all!(m, q -> q == name ? target : nothing, (s, blk) -> s)
     b.raw["name"] = new_name
     lay = get(m.raw, "layout", nothing)
     if lay isa AbstractDict && !isempty(lay)
@@ -2307,51 +2433,27 @@ end
 """
     move_block!(m, name, system="") -> String
 
-Moves a block into another sub-system (`""`: the top level), numbering its
-name if it is taken there, and rewrites every reference. A compartment takes
-its outgoing transfers and its inflows with it. Returns the new qualified
-name.
+Moves a block into another sub-system (`""`: the top level) as `move_blocks!`
+does: a compartment, a far-field path or a set of waste packages with its
+outgoing transfers and its inflows. Returns the new qualified name.
 """
-function move_block!(m::Model, name, system="")
-    name = _name_arg(name)
-    b = block(m, name)
-    _ed_check_system(m, system)
-    b.system == system && return name
-    role = get(b.raw, "transport", nothing)
-    home = _norm_transport_of(_N(m), b.raw)
-    home === nothing || throw(EditError("'$(_bk_local_name(b))' is the transport $(_py_str(role)) of '$home' and stays in it."))
-    py_truthy(role) && delete!(b.raw, "transport")
-    local_ = b.name
-    k = 1
-    while _ed_find(m, qualify(system, local_)) !== nothing
-        local_ = "$(b.name)$k"
-        k += 1
-    end
-    target = qualify(system, local_)
-    raw = b.raw
-    _ed_retarget_all!(m, q -> q == name ? target : nothing, (s, blk) -> blk === raw ? system : s, (target,))
-    _ed_retarget_layout!(m, q -> q == name ? target : nothing)
-    raw["name"] = local_
-    py_truthy(system) ? (raw["system"] = system) : delete!(raw, "system")
-    # A group is a set of one sub-system's blocks, so a block that leaves the sub-system leaves
-    # its group.
-    delete!(raw, "group")
-    _ed_invalidate!(m)
-    if _kind_name(b) == "compartment"
-        attached = Any[t for t in _py_iter(get(m.raw, "transfers", nothing)) if get(t, "from", nothing) == target]
-        append!(attached, (s for s in _py_iter(get(m.raw, "inflows", nothing)) if get(s, "to", nothing) == target))
-        for conn in attached
-            system_of(conn) != system && move_block!(m, qualified_name(conn), system)
-        end
-    end
-    return target
-end
+move_block!(m::Model, name, system="") = move_blocks!(m, (name,), system)[_name_arg(name)]
 
 """
     move_blocks!(m, names, system="") -> OrderedDict
 
-Moves several blocks into one sub-system as one edit: all of them or none.
-Returns `old name => new name`.
+Moves several blocks into one sub-system (`""`: the top level) as one edit:
+all of them at once, or none.
+
+Every name they will have is settled first, and then every reference in the
+model is written once, for where its block and the one it reads will both be:
+a block goes on reading another of the set, whichever of them is named first.
+A compartment, a far-field path or a set of waste packages takes its outgoing
+transfers and its inflows with it. A name taken there is numbered, and so is one
+by which an equation there, or one that arrives, reads a block of the top level.
+
+Returns `old name => new name` in the order they are named, a block's
+connections after it; a block that is there already has the name it had.
 """
 function move_blocks!(m::Model, names, system="")
     wanted = _unique_in_order(_name_arg(n) for n in names)
@@ -2359,23 +2461,59 @@ function move_blocks!(m::Model, names, system="")
     for n in wanted
         block(m, n)
     end
-    before = jcopy(m.raw)
     moved = OrderedDict{String,String}()
-    try
-        for n in wanted
-            haskey(moved, n) && continue
-            moved[n] = move_block!(m, n, system)
+    going = Tuple{Any,String}[]
+    goes = IdDict{Any,Nothing}()
+    function take(name)
+        haskey(moved, name) && return
+        moved[name] = name
+        b = block(m, name)
+        b.system == system && return
+        # A part of a transport stays in it: the chain is those blocks.
+        home = _norm_transport_of(_N(m), b.raw)
+        home === nothing || throw(EditError("'$(_bk_local_name(b))' is the transport $(_py_str(b.raw["transport"])) of " *
+                                            "'$home' and stays in it."))
+        push!(going, (b.raw, name))
+        goes[b.raw] = nothing
+        _kind_name(b) in _ED_HOLDS_INVENTORY || return
+        attached = Any[t for t in _py_iter(get(m.raw, "transfers", nothing)) if get(t, "from", nothing) == name]
+        append!(attached, (s for s in _py_iter(get(m.raw, "inflows", nothing)) if get(s, "to", nothing) == name))
+        for conn in attached
+            system_of(conn) != system && take(qualified_name(conn))
         end
-    catch e
-        if e isa EditError
-            empty!(m.raw)
-            for (k, v) in before
-                m.raw[k] = v
-            end
-            _ed_invalidate!(m)
-        end
-        rethrow()
+        return
     end
+    foreach(take, wanted)
+    isempty(going) && return moved
+    taken = union(_ed_names(m), _ed_system_set(m))
+    read_there = py_truthy(system) ?
+                 top_level_reads(m.raw, (s, blk) -> s == system || haskey(goes, blk), _ed_known(m)) :
+                 Dict{String,String}()
+    leaving = Set{String}(name for (_, name) in going)
+    for (raw, name) in going
+        base = _py_str(get(raw, "name", ""))
+        local_ = base
+        k = 1
+        # One of the top level that is read by its name leaves it, if it goes too.
+        while qualify(system, local_) in taken || (haskey(read_there, local_) && !(local_ in leaving))
+            local_ = "$base$k"
+            k += 1
+        end
+        push!(taken, qualify(system, local_))
+        moved[name] = qualify(system, local_)
+    end
+    new_name_of(q) = q in leaving ? moved[q] : nothing
+    _ed_retarget_all!(m, new_name_of, (s, blk) -> haskey(goes, blk) ? system : s)
+    _ed_retarget_layout!(m, new_name_of)
+    for (raw, name) in going
+        raw["name"] = base_name(moved[name])
+        py_truthy(system) ? (raw["system"] = system) : delete!(raw, "system")
+        # A group is a set of one sub-system's blocks, so a block that leaves the sub-system leaves its group; and a
+        # part without its transport is a plain block.
+        delete!(raw, "group")
+        py_truthy(get(raw, "transport", nothing)) && delete!(raw, "transport")
+    end
+    _ed_invalidate!(m)
     return moved
 end
 
@@ -2503,7 +2641,7 @@ function add_system!(m::Model, name=nothing, parent="")
         throw(EditError("'$parent' is a transport, which is a chain of compartments and holds no sub-system of its own."))
     end
     if name !== nothing
-        problem = _ed_name_problem(name)
+        problem = name_problem(name)
         problem === nothing || throw(EditError(problem))
         _ed_find(m, qualify(parent, name)) !== nothing &&
             throw(EditError("'$name' is already used by a block in $(py_truthy(parent) ? _py_repr(parent) : "this model"). " *
@@ -3247,7 +3385,7 @@ function _ed_relocate_system!(m::Model, path, target)
         is_within(system_of(b), path) &&
             (moved[qualified_name(b)] = qualify(_ed_reparent(system_of(b), path, target), get(b, "name", "")))
     end
-    _ed_retarget_all!(m, q -> get(moved, q, nothing), (s, blk) -> _ed_reparent(s, path, target), collect(values(moved)))
+    _ed_retarget_all!(m, q -> get(moved, q, nothing), (s, blk) -> _ed_reparent(s, path, target))
     # The sub-systems inside it go along as well: each has a layout entry of its own,
     # keyed by its path (its node on the diagram, its place on the transfer grid).
     inside = Set(p for p in systems(m) if p != path && is_within(p, path))
@@ -3320,7 +3458,11 @@ function delete_system!(m::Model, path, contents="move")
                             "place blocks are kept: its parts cannot be let out as ordinary blocks. Delete it, with " *
                             "everything in it (contents=\"delete\")."))
         end
-        taken_systems = Set{String}(p for p in systems_before if !is_within(p, path))
+        # Blocks and sub-systems share one namespace, so what comes out is numbered past either. What is inside has left
+        # its own names.
+        outside = String[p for p in systems_before if !is_within(p, path)]
+        append!(outside, (qualified_name(b) for b in _ed_all_raw(m) if !is_within(system_of(b), path)))
+        taken_systems = Set{String}(outside)
         nested = sort([p for p in systems_before if is_within(p, path) && p != path]; by=p -> length(path_parts(p)))
         for p in nested
             frm = parent_of(p)
@@ -3359,23 +3501,26 @@ function delete_system!(m::Model, path, contents="move")
         top_blocks = Any[(b, out_group(_ed_group_of_block(b, group_idx))) for b in _ed_all_raw(m) if system_of(b) == path]
         top_systems = Any[(p, out_group(_ed_group_of_system(m.raw, p, group_idx))) for p in nested if parent_of(p) == path]
         groups_out = Any[g for g in values(group_idx) if is_within(g["system"], path)]
+        # Names that would collide once the wrapper is gone are numbered, and so are those an equation there reads a
+        # block of the top level by.
         moved = OrderedDict{String,String}()
-        taken = _ed_names(m)
+        taken = union(Set{String}(outside), values(systems_out))
+        read_there = py_truthy(parent) ? top_level_reads(m.raw, (s, blk) -> home_of(s) == parent, _ed_known(m)) :
+                     Dict{String,String}()
         for b in _ed_all_raw(m)
             is_within(system_of(b), path) || continue
             to_sys = home_of(system_of(b))
             nm = _py_str(get(b, "name", ""))
             local_ = nm
             k = 1
-            while qualify(to_sys, local_) in taken
+            while qualify(to_sys, local_) in taken || (to_sys == parent && haskey(read_there, local_))
                 local_ = "$nm$k"
                 k += 1
             end
             push!(taken, qualify(to_sys, local_))
             moved[qualified_name(b)] = qualify(to_sys, local_)
         end
-        _ed_retarget_all!(m, q -> get(moved, q, nothing), (s, blk) -> is_within(s, path) ? home_of(s) : s,
-                          collect(values(moved)))
+        _ed_retarget_all!(m, q -> get(moved, q, nothing), (s, blk) -> home_of(s))
         _ed_retarget_layout!(m, q -> get(moved, q, nothing))
         for b in _ed_all_raw(m)
             was = qualified_name(b)
@@ -3689,21 +3834,71 @@ function _stringify_allowed(value, allow)
 end
 
 """
+`JSON.stringify` with the keys of every object in order, as the application's
+`canonical` puts them: by their letters, those that are whole numbers first and
+by their size.
+"""
+function _stringify_sorted(value)
+    if value isa AbstractDict
+        function place(k)
+            whole = occursin(r"^(0|[1-9][0-9]{0,9})\z", k) && parse(Int, k) < 2^32 - 1
+            return whole ? (0, parse(Int, k), UInt16[]) : (1, 0, transcode(UInt16, String(k)))
+        end
+        ks = sort!(collect(keys(value)); by=k -> place(string(k)))
+        return "{" * join((json_text(k; indent=0) * ":" * _stringify_sorted(value[k]) for k in ks), ",") * "}"
+    end
+    (value isa AbstractVector || value isa Tuple) && return "[" * join((_stringify_sorted(v) for v in value), ",") * "]"
+    return _stringify_allowed(value, ())
+end
+
+"""A block with what a review is about left in it."""
+function _reviewed(raw)
+    keep = JDict(k => v for (k, v) in raw if !(k in _ED_NOT_REVIEWED))
+    if get(raw, "entries", nothing) isa AbstractVector
+        keep["entries"] = Any[e isa AbstractDict ? JDict(k => v for (k, v) in e if !(k in _ED_NOT_REVIEWED)) : JDict()
+                              for e in raw["entries"]]
+    end
+    return keep
+end
+
+"""
     review_stamp(block) -> String
 
 What a review of a block covers, as the application stamps it: everything
-but where and how it is drawn, its comment and the record itself.
+but where and how it is drawn, its comment and the record itself, however far
+in it lies -- the parameters of a distribution, the index an entry is for.
 """
-function review_stamp(blk)
-    raw = blk isa Block ? blk.raw : blk
-    keep = JDict(k => v for (k, v) in raw if !(k in _ED_NOT_REVIEWED))
-    if get(raw, "entries", nothing) isa AbstractVector
-        keep["entries"] = Any[e isa AbstractDict ? JDict(k => v for (k, v) in e if !(k in _ED_NOT_REVIEWED)) : e
-                              for e in raw["entries"]]
-    end
-    return _stringify_allowed(keep, sort!(collect(keys(keep))))
-end
+review_stamp(blk) = _stringify_sorted(_reviewed(blk isa Block ? blk.raw : blk))
 review_stamp(::Model, blk) = review_stamp(blk)
+
+"""The stamp as files up to December 2026 have it: the names of a block's own keys say which are written at every
+depth, so what lies inside a distribution or an index is left out."""
+_shallow_stamp(blk) = (keep = _reviewed(blk); _stringify_allowed(keep, sort!(collect(keys(keep)))))
+
+"""
+Gives the approvals of an older file the stamp they would have been given now,
+where they still hold as that file could tell: its stamps say nothing of what
+lies inside a distribution or an index. And a function has no index lists, but
+the stamp of one approved in a file that gave it some has them in it: none, or
+one of the model's. The same as the application does when it opens one
+(`renewStamps`).
+"""
+function _renew_stamps!(raw::AbstractDict)
+    lists = get(raw, "index_lists", nothing)
+    written = Any[Any[], (Any[jget(l, "name")] for l in (lists isa AbstractVector ? lists : ()))...]
+    for collection in COLLECTIONS
+        for blk in _py_iter(get(raw, collection, nothing))
+            qa = blk isa AbstractDict ? get(blk, "qa", nothing) : nothing
+            (qa isa AbstractDict && get(qa, "stamp", nothing) isa AbstractString) || continue
+            now = review_stamp(blk)
+            qa["stamp"] == now && continue
+            was = Any[blk]
+            collection == "functions" && append!(was, (_copy_with(blk, "index_lists" => dims) for dims in written))
+            any(b -> qa["stamp"] in (review_stamp(b), _shallow_stamp(b)), was) && (qa["stamp"] = now)
+        end
+    end
+    return raw
+end
 
 """
     record_review!(m, name, status="approved"; by="", reviewer="", comment="", locked=false, at=nothing)

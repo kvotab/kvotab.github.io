@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import copy
 import math
+import os
+import random
 import unittest
 from typing import Any, Dict, List
 
@@ -29,7 +31,8 @@ import numpy as np
 from helpers import audit_model, example, needs_app
 from test_engine_lang import engine, number
 
-from kompartment.engine.builder import build_system
+from kompartment.engine.builder import BuildError, build_system
+from kompartment.engine.probabilistic import design_for
 from kompartment.engine.project import BLOCK_COLLECTIONS, Project, ValidationError
 from kompartment.engine.runner import run
 
@@ -651,6 +654,7 @@ class RunParity(unittest.TestCase):
                                     (res.stats['nsteps'], js['stats']['nsteps']))
                 outs = res.outputs()
                 self.assertEqual([o['label'] for o in outs], js['labels'])
+                self.assertEqual([o['unit'] or '' for o in outs], js['units'])
                 cols = res.series_many(outs)
                 tj = numbers(js['t'])
                 rtol = float(model['simulation'].get('rtol', 1e-3))
@@ -668,6 +672,78 @@ class RunParity(unittest.TestCase):
                     diff = diff[np.isfinite(diff)]
                     worst = diff.max() / scale if diff.size and scale > 0 else 0.0
                     self.assertLess(worst, 10 * rtol, label)
+
+    def in_units(self, model: Dict[str, Any]) -> Dict[str, str]:
+        """What each series of a run is in, the same here and in the application."""
+        js, outs = engine('run', model=model), run(Project(copy.deepcopy(model))).outputs()
+        self.assertEqual([(o['label'], o['unit'] or '') for o in outs], list(zip(js['labels'], js['units'])))
+        return {o['label']: o['unit'] or '' for o in outs}
+
+    def test_a_block_without_a_unit_is_in_its_material_s_where_it_holds_an_inventory_or_hands_one_on(self) -> None:
+        both, nuclide = ['Contaminants'], ['Radionuclides']
+        units = self.in_units({
+            'simulation': {'start_time': 0, 'end_time': 4, 'output_points': 5, 'spacing': 'linear', 'solver': 'dp45', 'time_unit': 'year'},
+            'index_lists': [
+                {'name': 'Contaminants', 'for_contaminants': True, 'indices': [{'name': 'C-14'}, {'name': 'Carbon', 'unit': 'kgC'}]},
+                {'name': 'Radionuclides', 'for_nuclides': True, 'sub_set_of': 'Contaminants', 'indices': [{'name': 'C-14'}]},
+                {'name': 'Site', 'indices': [{'name': 'x'}, {'name': 'y'}]}],
+            'compartments': [{'name': 'A', 'initial': '4', 'index_lists': both}, {'name': 'B', 'initial': '2', 'index_lists': both},
+                             {'name': 'Pools', 'initial': '1', 'index_lists': ['Site', *both]},
+                             {'name': 'Told', 'initial': '1', 'index_lists': both, 'unit': 'Bq/m^3'},
+                             {'name': 'C', 'system': 'Inner', 'initial': '1', 'index_lists': both}],
+            'parameters': [{'name': 'share', 'value': 0.5, 'index_lists': nuclide},
+                           {'name': 'rate', 'value': 0.5, 'index_lists': nuclide, 'unit': '1/year'}],
+            'lookups': [{'name': 'Table', 'index_lists': nuclide,
+                         'points': [[0, 1], [4, 2, {'kind': 'unif', 'params': {'min': 1, 'max': 3}}]]}],
+            'expressions': [{'name': 'Same', 'equation': ' A ', 'index_lists': both}, {'name': 'Half', 'equation': 'A * 0.5', 'index_lists': both},
+                            {'name': 'Mixed', 'equation': 'A', 'index_lists': both,
+                             'entries': [{'index': {'Contaminants': 'C-14'}, 'equation': 'A * 2'}]},
+                            {'name': 'Lent', 'equation': 'share', 'index_lists': nuclide},
+                            {'name': 'Here', 'system': 'Inner', 'equation': 'C', 'index_lists': both}],
+            'index_reductions': [{'name': 'Over', 'target': 'Pools', 'operation': 'sum', 'index_lists': both},
+                                 {'name': 'Times', 'target': 'Pools', 'operation': 'product', 'index_lists': both}],
+            'block_reductions': [{'name': 'Both', 'targets': ['A', 'B'], 'operation': 'sum', 'index_lists': both},
+                                 {'name': 'Odd', 'targets': ['A', 'Half'], 'operation': 'sum', 'index_lists': both}],
+            'min_maxes': [{'name': 'Peak', 'target': 'Same', 'operation': 'max', 'index_lists': both}],
+            'running_means': [{'name': 'Mean', 'target': 'Peak', 'index_lists': both}]})
+        for name in ('A', 'B', 'Inner.C', 'Same', 'Inner.Here', 'Over', 'Both', 'Peak', 'Mean'):
+            self.assertEqual((units[f'{name} [C-14]'], units[f'{name} [Carbon]']), ('Bq', 'kgC'), name)
+        for name in ('Half', 'Mixed', 'Times', 'Odd'):
+            self.assertEqual((units[f'{name} [C-14]'], units[f'{name} [Carbon]']), ('', ''), name)
+        self.assertEqual({units['share [C-14]'], units['Lent [C-14]']} | {u for label, u in units.items() if label.startswith('Table')}, {''})
+        self.assertEqual((units['rate [C-14]'], units['Told [C-14]']), ('1/year', 'Bq/m^3'))
+
+    def test_what_leaves_a_path_or_packages_is_in_the_unit_of_the_block_it_leaves(self) -> None:
+        releases = {'Rock': 'farfields', 'Clay': 'farfields', 'Drums': 'waste_packages', 'Tins': 'waste_packages'}
+        stated = {'Clay': 'kg/day', 'Tins': 'Bq/s'}
+        model: Dict[str, Any] = {
+            'simulation': {'start_time': 0, 'end_time': 1, 'output_points': 3, 'spacing': 'linear', 'time_unit': 'day'},
+            'nuclides': ['Cs-137'], 'decay_unit': 'mol', 'compartments': [{'name': 'A', 'initial': '1'}],
+            'farfields': [], 'waste_packages': [],
+            'transfers': [{'name': f'From{name}', 'from': name, 'to': 'A', 'rate': name, 'multiply_by_donor': False} for name in releases]}
+        for name, kind in releases.items():
+            more = {} if kind == 'farfields' else {'packages': 10, 'inventory': '1', 'failure': 'never'}
+            model[kind].append({'name': name, **more, **({'unit': stated[name]} if name in stated else {})})
+        units = self.in_units(model)
+        for name in releases:
+            self.assertEqual(units[f'From{name} [Cs-137]'], stated.get(name, 'mol/day'), name)
+
+    def test_a_flux_kept_to_a_part_of_the_scenarios_runs_in_that_part(self) -> None:
+        cases = [('Case', 'a b c', {'for_scenarios': True}), ('Wet', 'a b', {'sub_set_of': 'Case'}),
+                 ('Class', 'x y', {'mapping': {'to': 'Case', 'pairs': [{'from': o, 'to': i} for o, i in ('xa', 'yb', 'yc')]}})]
+        lists = [{**more, 'name': name, 'indices': [{'name': i} for i in indices.split()]} for name, indices, more in cases]
+        for over, at, left in (('Wet', 'b', {'a': 1, 'b': np.exp(-2), 'c': 1}), ('Class', 'y', {'a': 1, 'b': np.exp(-2), 'c': np.exp(-2)})):
+            for scenario, share in left.items():
+                model = {'simulation': {'start_time': 0, 'end_time': 10, 'output_points': 3, 'spacing': 'linear', 'solver': 'ndf',
+                                        'rtol': 1e-8, 'abstol': 1e-10, 'time_unit': 'year'},
+                         'scenario': scenario, 'index_lists': lists, 'compartments': [{'name': 'A', 'index_lists': ['Case'], 'initial': '100'}],
+                         'transfers': [{'name': 'Loss', 'from': 'A', 'to': None, 'rate': '0', 'multiply_by_donor': True, 'index_lists': [over],
+                                        'entries': [{'index': {over: at}, 'rate': '0.2'}]}]}
+                with self.subTest(over=over, scenario=scenario):
+                    self.in_units(model)
+                    res = run(Project(model))
+                    end = next(c for o, c in zip(res.outputs(), res.series_many(res.outputs())) if o['label'] == 'A')[-1]
+                    self.assertAlmostEqual(end, 100 * share, 3)
 
     def test_two_transports_each_read_their_own_counter(self) -> None:
         # A block reads its chain's counter by its bare name, and every counter
@@ -744,6 +820,163 @@ class RunParity(unittest.TestCase):
 
 
 @needs_app
+class DesignParity(unittest.TestCase):
+    """What each input is given in every run of a design. A tornado, a sensitivity design and an input that moves with
+    another read a list of values by the size of them, whatever order it is written in; one drawn at random on its own
+    is read by its places, and one read in order by the number of the realisation, so that nothing moves with it."""
+
+    #: Every method, as small as it goes.
+    METHODS = (('morris', {'trajectories': 3}), ('sobol', {'samples': 5}), ('efast', {'samples': 65}), ('rbdfast', {'samples': 25, 'harmonics': 3}),
+               ('ff', {}), ('dgsm', {'samples': 4}), ('radial', {'samples': 3}), ('shapley', {'nVar': 9, 'nOuter': 2, 'nInner': 2}))
+
+    @staticmethod
+    def drawn(rng: random.Random) -> tuple:
+        """A model whose inputs are lists of values, with gaps in them, and curves, in groups and in correlations with one
+        another; and what is asked of it: ``(model, options)``."""
+        def distribution() -> Dict[str, Any]:
+            if rng.random() < 0.7:
+                v = [None if rng.random() < 0.08 else rng.choice([rng.randrange(-3, 9), rng.random(), 1e-9, 2.5e6])
+                     for _ in range(rng.choice([1, 2, 3, 5, 8, 20]))]
+                d = {'kind': 'pg', 'values': v, 'params': {}, **rng.choice([{}, {'inorder': True}, {'inorder': False}, {'inorder': False}])}
+                if rng.random() < 0.3:
+                    d['pos'] = rng.randrange(4)
+            else:
+                d = {'kind': 'unif', 'params': {'min': rng.randrange(3), 'max': rng.randrange(3, 9)}}
+            if rng.random() < 0.4:
+                d['group'] = rng.choice(['G', 'G', ' G ', 'H'])
+            return d
+
+        names = 'abcdef'[:rng.randrange(2, 7)]
+        parameters = []
+        for name in names:
+            p = {'name': name, 'value': 1, 'index_lists': []}
+            if rng.random() < 0.9:
+                p['pdf'] = distribution()
+            if rng.random() < 0.3:
+                p.update(index_lists=['L'], entries=[{'index': {'L': i}, 'value': 2, 'pdf': distribution()} for i in 'ij'])
+            parameters.append(p)
+        slots = [f"{p['name']}[{i}]" if p['index_lists'] else p['name'] for p in parameters for i in ('ij' if p['index_lists'] else 'i')]
+        pairs = [{'a': rng.choice(slots), 'b': rng.choice(slots), 'r': rng.choice([0.9, 0.5, -0.7, 1, -1])} for _ in range(rng.randrange(4))]
+        pairs += [{'group': rng.choice(names), 'r': 0.8}] if rng.random() < 0.3 else []
+        model = {'name': 'Lists', 'simulation': {'start_time': 0, 'end_time': 1, 'output_points': 2, 'correlations': pairs},
+                 'index_lists': [{'name': 'L', 'indices': ['i', 'j']}], 'parameters': parameters,
+                 'compartments': [{'name': 'Box', 'initial': '1', 'index_lists': []}]}
+
+        def asked(**more: Any) -> Dict[str, Any]:
+            return {'seed': rng.randrange(1, 99), **({'varied': rng.sample(slots, rng.randrange(1, len(slots) + 1))}
+                                                     if rng.random() < 0.3 else {}), **more}
+        return model, [asked(iterations=rng.choice([1, 2, 7, 12]), latin=rng.random() < 0.6), asked(iterations=20, latin=True),
+                       asked(tornado=rng.choice([True, {'low': 0, 'high': 1}, {'low': 0.25, 'high': 0.5}, {'low': 0.1}])),
+                       *(asked(gsa={'method': m, 'options': options}) for m, options in rng.sample(DesignParity.METHODS, 2))]
+
+    @staticmethod
+    def design(model: Dict[str, Any], options: Dict[str, Any]) -> Dict[str, Any]:
+        """The package's own, in the shape the application's comes in."""
+        project = Project(copy.deepcopy(model))
+        try:
+            d = design_for(project, build_system(project), **options)
+        except ValueError as e:
+            return {'error': str(e)}
+        kind = 'tornado' if d.stats.get('tornado') else f"gsa {d.stats['gsa']['method']}" if d.stats.get('gsa') else 'sample'
+        return {'kind': kind, 'iterations': d.iterations, 'names': d.names, 'stats': d.stats,
+                'values': [[d.value_for(k, i) for i in range(d.iterations)] for k in range(len(d.plan))]}
+
+    @staticmethod
+    def unlike(mine: Dict[str, Any], theirs: Dict[str, Any]) -> List[str]:
+        """Where the two differ, past the last bits of a point of a design that is drawn through a sine."""
+        def same(a: Any, b: Any) -> bool:
+            if isinstance(a, dict) and isinstance(b, dict):
+                return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
+            if isinstance(a, list) and isinstance(b, list):
+                return len(a) == len(b) and all(map(same, a, b))
+            return a == b or (isinstance(a, float) and isinstance(b, (int, float)) and math.isclose(a, b, rel_tol=1e-11))
+        a, b = fix(mine), fix(theirs)
+        return [f'{key}: {str(a.get(key))[:300]} for {str(b.get(key))[:300]}' for key in {**a, **b} if not same(a.get(key), b.get(key))]
+
+    def test_designs_drawn_at_random(self) -> None:
+        # KOMPARTMENT_DESIGN_FUZZ: over how many models, five designs of each.
+        rng = random.Random(20261227)
+        cases = [self.drawn(rng) for _ in range(int(os.environ.get('KOMPARTMENT_DESIGN_FUZZ', '80')))]
+        kinds, said = set(), ''
+        for (model, asked), theirs in zip(cases, engine('designs', cases=[{'model': m, 'opts': o} for m, o in cases])['cases']):
+            for options, want in zip(asked, theirs):
+                kinds.add(want.get('kind') or want['error'])
+                said += ' '.join((want.get('stats') or {}).get('correlationProblems') or [])
+                self.assertEqual(self.unlike(self.design(model, options), want), [], (options, model))
+        self.assertLessEqual({'sample', 'tornado', *(f'gsa {m}' for m, _ in self.METHODS)}, kinds)
+        for words in ('and the rest of the group G: ', 'is a list of values read in order', 'is in a correlation group'):
+            self.assertIn(words, said)
+
+
+class ListsReadBySize(unittest.TestCase):
+    """What a list of values gives a design, by hand."""
+
+    @staticmethod
+    def design(pdfs: Dict[str, Dict[str, Any]], correlations: Any = (), **options: Any) -> Any:
+        project = Project({'name': 'Lists', 'index_lists': [], 'compartments': [{'name': 'Box', 'initial': '1'}],
+                           'simulation': {'start_time': 0, 'end_time': 1, 'correlations': list(correlations)},
+                           'parameters': [{'name': n, 'value': 5, 'pdf': {'kind': 'pg', 'params': {}, **pdf}} for n, pdf in pdfs.items()]})
+        d = design_for(project, build_system(project), **options)
+        return [[d.value_for(k, i) for i in range(d.iterations)] for k in range(len(d.plan))], d.stats.get('correlationProblems')
+
+    def test_a_tornado_swings_between_values_by_their_size(self) -> None:
+        # Whichever order they are written in, a gap being none of them; the first run is the model's own.
+        for order in ({'inorder': True, 'pos': 2}, {'inorder': False}, {}):
+            pdf = {'values': [40, 10, None, 30, 20], **order}
+            for low, high, ends in ((0.05, 0.95, [10, 40]), (0.25, 0.75, [10, 30]), (0.26, 0.76, [20, 40]), (0, 1, [10, 40])):
+                (got,), _ = self.design({'K': pdf}, tornado={'low': low, 'high': high})
+                self.assertEqual(got, [5, *ends], (order, low, high))
+
+    def test_what_moves_together_goes_by_size_and_what_does_not_by_place(self) -> None:
+        up, down = {'values': [1, 2, 3, 4], 'inorder': False}, {'values': [40, 30, 20, 10], 'inorder': False}
+        (a, b), _ = self.design({'a': up, 'b': down}, seed=3, iterations=4)
+        self.assertEqual((sorted(a), sorted(b)), ([1, 2, 3, 4], [10, 20, 30, 40]))  # each once: one in each quarter
+        (a, b), said = self.design({'a': {**up, 'group': 'G'}, 'b': {**down, 'group': 'G'}}, seed=3, iterations=4)
+        self.assertEqual(([10 * v for v in a], said), (b, []))
+        (a, b), said = self.design({'a': up, 'b': down}, [{'a': 'a', 'b': 'b', 'r': 1}], seed=3, iterations=4)
+        self.assertEqual(([10 * v for v in a], said), (b, []))
+
+    def test_nothing_is_made_to_move_with_a_list_read_in_order(self) -> None:
+        listed, free = {'values': [3, 1, 2]}, {'values': [40, 30, 20, 10], 'inorder': False}
+        for correlations, group, words in (
+                ([{'a': 'free', 'b': 'K', 'r': 0.9}], {}, ['K and free: K is a list of values read in order, which already fixes its '
+                                                           'sample. The correlation was ignored.']),
+                ([], {'group': 'G'}, ['K and the rest of the group G: K is a list of values read in order, which already fixes its '
+                                      'sample. The correlation was ignored.'])):
+            (k, other), said = self.design({'K': {**listed, **group}, 'free': {**free, **group}}, correlations, seed=3, iterations=5)
+            self.assertEqual((k, said), ([3, 1, 2, 3, 1], words))
+            self.assertLessEqual(set(other), {10, 20, 30, 40})
+        # A group of nothing but such lists goes together as it is.
+        both, said = self.design({'K': {**listed, 'group': 'G'}, 'L': {'values': [6, 4, 5], 'group': 'G'}}, iterations=3)
+        self.assertEqual((both, said), ([[3, 1, 2], [6, 4, 5]], []))
+
+    @needs_app
+    def test_a_model_with_nothing_to_vary_is_told_where_to_give_it_something(self) -> None:
+        # With an event that draws its occurrences there is something for a sample, and nothing for a tornado or a
+        # sensitivity design. The words are the application's own.
+        options = [{'iterations': 5}, {'tornado': {'low': 0.05, 'high': 0.95}}, {'gsa': {'method': 'morris'}}]
+        drawn = {'name': 'Quake', 'timing': 'poisson', 'rate': '0.1', 'sampled': True,
+                 'actions': [{'kind': 'move', 'from': 'Box', 'to': None, 'fraction': '1'}]}
+        cases = [{'model': {'name': 'Still', 'index_lists': [], 'compartments': [{'name': 'Box', 'initial': '1'}], 'events': events,
+                            'simulation': {'start_time': 0, 'end_time': 1}, 'parameters': [{'name': 'k', 'value': 5}]},
+                  'opts': options} for events in ([], [drawn])]
+        said = []
+        for case, theirs in zip(cases, engine('designs', cases=cases)['cases']):
+            for o, js in zip(options, theirs):
+                project = Project(copy.deepcopy(case['model']))
+                try:
+                    design_for(project, build_system(project), **o)
+                    said.append(None)
+                except ValueError as e:
+                    said.append(str(e))
+                self.assertEqual(said[-1], js.get('error'), o)
+        self.assertEqual(said[:4], ['No parameter in this model has a distribution, so every realisation would be the same run. Give a '
+                                    'parameter one first, in its settings or on the Inputs tab — or add a disruptive event that draws '
+                                    'its occurrences.'] * 3 + [None])
+        self.assertTrue(all('they need a probabilistic run' in words for words in said[4:]), said[4:])
+
+
+@needs_app
 class NumbersWrittenAsText(unittest.TestCase):
     """A block's value written as text is read as the application reads it -- by JavaScript's
     ``Number()`` -- by every reader the engine has for one, and not as Python's ``float()``
@@ -786,7 +1019,149 @@ class NumbersWrittenAsText(unittest.TestCase):
                     build_system(Project(column(value, 'p + 1')))
 
 
+#: A model with something of every kind in it, for `spoilt` to put odd values into.
+WHOLE: Dict[str, Any] = {
+    'name': 'Whole', 'nuclides': ['Cs-137', 'Ra-226', 'Rn-222'], 'half_lives': {'Ra-226': 1600, 'Rn-222': 0.01},
+    'chains': [['Ra-226', 'Rn-222', 1]], 'decay_unit': 'Bq', 'scenario': 'cold', 'systems': ['Empty', 'Sub'],
+    'disabled_systems': [], 'transports': [],
+    'simulation': {'start_time': 0, 'end_time': 10, 'output_points': 5, 'spacing': 'linear', 'rtol': 1e-3, 'abstol': 1e-6,
+                   'time_unit': 'year', 'solver': 'ndf',
+                   'output_times': [{'kind': 'linear', 'points': 4, 'from': 0, 'to': 5}, {'times': [1, 2]}]},
+    'index_lists': [
+        {'name': 'Site', 'indices': ['x', 'y', {'name': 'z', 'enabled': True}]},
+        {'name': 'Part', 'sub_set_of': 'Site', 'indices': [{'name': 'x', 'enabled': True}]},
+        {'name': 'Region', 'mapping': {'to': 'Site', 'pairs': [{'from': 'n', 'to': 'x'}, {'from': 's', 'to': 'y'},
+                                                               {'from': 'n', 'to': 'z'}]},
+         'indices': [{'name': 'n', 'enabled': True}, {'name': 's', 'enabled': True}]},
+        {'name': 'Climate', 'for_scenarios': True, 'indices': [{'name': 'warm', 'enabled': True},
+                                                               {'name': 'cold', 'enabled': True}]}],
+    'parameters': [{'name': 'k', 'value': 1, 'index_lists': ['Site'], 'entries': [{'index': {'Site': 'x'}, 'value': 2}]},
+                   {'name': 'p', 'value': 2, 'index_lists': []},
+                   {'name': 'v', 'value': 2, 'values_by_nuclide': {'Cs-137': 3}}],
+    'compartments': [{'name': 'A', 'initial': '1', 'entries': [{'index': 'Cs-137', 'initial': '2', 'abstol': 1e-4}]},
+                     {'name': 'B', 'initial': {'Cs-137': '1'}, 'system': 'Sub'},
+                     {'name': 'S', 'initial': '1', 'index_lists': ['Site'], 'dydt': '0',
+                      'entries': [{'index': ['x'], 'initial': '3'}]}],
+    'expressions': [{'name': 'E', 'equation': 'p * 2', 'index_lists': []}],
+    'transfers': [{'name': 'T', 'from': 'A', 'to': 'Sub.B', 'rate': '1'}, {'name': 'Out', 'from': 'Sub.B', 'rate': '2'},
+                  {'name': 'Rel', 'from': 'Path', 'to': 'A', 'multiply_by_donor': False, 'rate': 'Path'}],
+    'inflows': [{'name': 'In', 'to': 'A', 'rate': '1'}],
+    'lookups': [{'name': 'L', 'points': [[0, 1], [1, 2]], 'interpolation': 'linear', 'index_lists': [], 'argument': 'a'}],
+    'index_reductions': [{'name': 'R', 'target': 'S', 'operation': 'percentile', 'percentile': 50, 'index_lists': []}],
+    'block_reductions': [{'name': 'Sum', 'targets': ['p', 'E'], 'operation': 'sum', 'index_lists': []}],
+    'functions': [{'name': 'f', 'parameters': ['a', 'b'], 'equation': 'a + b'}],
+    'min_maxes': [{'name': 'M', 'target': 'p', 'operation': 'max', 'index_lists': []}],
+    'running_means': [{'name': 'Mean', 'target': 'p', 'index_lists': []}],
+    'snapshots': [{'name': 'Snap', 'target': 'p', 'trigger': 'Tr', 'index_lists': []}],
+    'delays': [{'name': 'D', 'target': 'p', 'delay': '1', 'index_lists': []}],
+    'triggers': [{'name': 'Tr', 'first': 'time', 'second': '5', 'direction': 'rising', 'index_lists': [], 'entries': []}],
+    'farfields': [{'name': 'Path', 'n_f': 3, 'n_m': 3, 'entries': [{'index': 'Cs-137', 'kd_f': '1'}]}],
+    'waste_packages': [{'name': 'W', 'failure': 'uniform', 'fail_from': '1', 'fail_to': '2', 'packages': 3,
+                        'inventory': '5', 'entries': [{'index': {'Radionuclides': 'Cs-137'}, 'irf': '0.1'}]}],
+    'events': [{'name': 'Ev', 'timing': 'at', 'at': '3', 'actions': [
+        {'kind': 'move', 'from': 'A', 'to': 'Sub.B', 'fraction': '0.5'}, {'kind': 'fail', 'block': 'W'}]}],
+}
+#: What a file may hold where something else belongs.
+ODD = [None, False, True, 0, 1, 7, -2.5, 1e21, 1e-7, '', ' ', 'x', 'a b', 'null', '1bad', 'A.B', '.x', 'x..y', '__proto__',
+       'time', 'é', 'q\n<r>', [], ['x'], [None], [1, 'a'], {}, {'a': 1}, {'name': None}, {'name': 5}, {'name': 'Zed'}]
+
+
+def spoilt(rng: random.Random) -> Dict[str, Any]:
+    """The model of every kind with something else in one place of it, or in two, or with nothing there."""
+    def places(v: Any, path: tuple = ()) -> List[tuple]:
+        inside = v.items() if isinstance(v, dict) else enumerate(v) if isinstance(v, list) else ()
+        return [path] * bool(path) + [p for k, x in inside for p in places(x, (*path, k))]
+
+    model = copy.deepcopy(WHOLE)
+    if rng.random() < 0.5:  # what is said of paths, packages and events comes before what is said of others
+        for key in ('farfields', 'waste_packages', 'events'):
+            del model[key]
+        del model['transfers'][-1]
+    for _ in range(rng.choice((1, 1, 1, 2))):
+        path = rng.choice(places(model))
+        at = model
+        for k in path[:-1]:
+            at = at[k]
+        value = rng.choice([*ODD, ...])
+        if value is ...:
+            del at[path[-1]]
+        else:
+            at[path[-1]] = copy.deepcopy(value)
+    return model
+
+
+@needs_app
 class RefusalParity(unittest.TestCase):
+    def said(self, model: Dict[str, Any]) -> Any:
+        """What is said of a model as it is read or as its system is built; None where nothing is."""
+        try:
+            build_system(Project(copy.deepcopy(model)), jacobian=False)
+        except (ValidationError, BuildError) as e:
+            return str(e)
+        return None
+
+    def test_a_malformed_file_is_refused_in_the_application_s_words(self) -> None:
+        # KOMPARTMENT_MALFORMED_FUZZ: how many of them. Names that are numbers, lists or nothing at all, words that are
+        # none of those there are, a list where a text belongs: what is wrong is told by the application's sentence,
+        # with what the file holds written as JavaScript writes it. Where the application itself breaks off on a file,
+        # there is no sentence to hold this one to.
+        rng = random.Random(20261227)
+        models = [spoilt(rng) for _ in range(int(os.environ.get('KOMPARTMENT_MALFORMED_FUZZ', '500')))]
+        # An unknown half-life is told by the nuclide's name, which may be a number or none.
+        for name in (7, None, False, ['x'], 'Zz-9'):
+            models.append({**copy.deepcopy(WHOLE), 'nuclides': ['Cs-137', name]})
+        compared = 0
+        for model, js in zip(models, engine('projects', models=models)['projects']):
+            if js.get('kind', 'ValidationError') != 'ValidationError':
+                continue
+            compared += 1
+            where = {k: v for k, v in model.items() if v != WHOLE.get(k)}
+            with self.subTest(in_place_of_the_whole_one_s=where, without=sorted(set(WHOLE) - set(model))):
+                self.assertEqual(self.said(model), js.get('error', js.get('built')))
+        self.assertGreater(compared, 0.8 * len(models))
+
+    def test_what_an_equation_cannot_read_is_told_in_the_application_s_words(self) -> None:
+        def model(*expressions: Dict[str, Any], **more: Any) -> Dict[str, Any]:
+            return {'name': 'Read', 'simulation': WHOLE['simulation'], 'index_lists': WHOLE['index_lists'],
+                    'compartments': [{'name': 'A', 'initial': '1', 'index_lists': []}],
+                    'expressions': [{'name': 'q', 'equation': '1', 'index_lists': ['Site'], 'enabled': False},
+                                    *({'name': 'E', 'index_lists': [], **e} for e in expressions)], **more}
+
+        off = ("'q' is disabled, so it has no value for this equation to read. Enable 'q', or disable this block as well.")
+        cases = [
+            (model({'equation': 'q[Site=x]'}), f'E: {off}'),
+            (model(index_reductions=[{'name': 'R', 'target': 'q', 'operation': 'sum', 'index_lists': []}]), f'R: {off}'),
+            (model(block_reductions=[{'name': 'Sum', 'targets': ['A', 'q'], 'operation': 'sum', 'index_lists': ['Site']}]),
+             f'Sum: {off}'),
+            (model(min_maxes=[{'name': 'M', 'target': 'q', 'operation': 'max', 'index_lists': ['Site']}]), None),
+            (model({'equation': 'nosuch(1)'}), None), (model({'equation': 'A(1)'}), None),
+            (model({'equation': '1', 'index_lists': ['Site', 'Region']}), None),
+            (model({'equation': '1', 'index_lists': ['Site', 'Part']}), None),
+        ]
+        # An amount to begin with, and what an event acts on: off is another thing than nowhere.
+        dark = {'name': 'Dark', 'initial': '1', 'index_lists': [], 'enabled': False}
+        tins = {'name': 'Tins', 'index_lists': [], 'packages': 10, 'inventory': '1', 'failure': 'never', 'enabled': False}
+        lit = {'name': 'A', 'initial': '1', 'index_lists': []}
+        for q, why in (('q', off), ('nowhere', None), ('A', None)):
+            cases.append((model(compartments=[lit, {'name': 'B', 'initial': q, 'index_lists': ['Site']}]), why and f'B: {why}'))
+        for action, why in (({'kind': 'move', 'from': 'A', 'to': 'Dark'}, 'nothing can be moved into it'),
+                            ({'kind': 'move', 'from': 'Dark', 'to': 'A'}, 'there is nothing to move out of it'),
+                            ({'kind': 'fail', 'block': 'Tins'}, 'it has no packages to fail'),
+                            ({'kind': 'move', 'from': 'A', 'to': 'Nowhere'}, None), ({'kind': 'fail', 'block': 'A'}, None)):
+            name = 'Tins' if action['kind'] == 'fail' else 'Dark'
+            cases.append((model(compartments=[lit, dark], waste_packages=[tins],
+                                events=[{'name': 'V', 'timing': 'at', 'at': '2', 'actions': [{**action, 'fraction': '1'}]}]),
+                          why and f"V: '{name}' is disabled, so {why}. Enable '{name}', or disable this block as well."))
+        for (raw, words), js in zip(cases, engine('projects', models=[raw for raw, _ in cases])['projects']):
+            with self.subTest(js.get('error', js.get('built'))):
+                self.assertIsNotNone(js.get('error', js.get('built')))
+                self.assertEqual(self.said(raw), js.get('error', js.get('built')))
+                if words:
+                    self.assertEqual(self.said(raw), words)
+        # A function that is none of those there are is named, and not where to look for it.
+        self.assertNotIn('Functions', self.said(cases[4][0]))
+        self.assertIn('at two different granularities. Pick one.', self.said(cases[6][0]))
+
     def test_what_cannot_be_is_refused_as_the_application_refuses_it(self) -> None:
         # As the model is loaded: an order that is not a whole number, and a
         # sorption on the fracture coating written as a number below zero --
@@ -806,6 +1181,22 @@ class RefusalParity(unittest.TestCase):
         raw = copy.deepcopy(path)
         raw['farfields'][0]['entries'] = [{'index': {'Radionuclides': 'U-238'}, 'kd_f': -2}]
         cases.append(('kd_f at an index', raw))
+        # A point of a table with one of its numbers missing, however that is written.
+        for point in ([5], [5, None], [5, ''], [None, 2], [' ', 2], None, {'x': 5}, [5, 'x']):
+            raw = copy.deepcopy(bio)
+            raw.setdefault('lookups', []).append({'name': 'Gap', 'index_lists': [], 'points': [[0, 1], point]})
+            cases.append((f'point {point}', raw))
+        # What is one of a list, and nothing at all or a word that is none of them; and a source that goes nowhere.
+        for key in ('time_unit', 'spacing', 'error_norm', 'matrix'):
+            for value in ('nosuch', None):
+                raw = copy.deepcopy(bio)
+                raw['simulation'][key] = value
+                if value is not None or key in ('time_unit', 'spacing'):
+                    cases.append((f'{key} {value}', raw))
+        for to in ('Nowhere', None):
+            raw = copy.deepcopy(bio)
+            raw.setdefault('inflows', []).append({'name': 'In', 'index_lists': [], 'to': to, 'rate': '1'})
+            cases.append((f'source into {to}', raw))
         for label, raw in cases:
             with self.subTest(label):
                 theirs = engine('project', model=raw)

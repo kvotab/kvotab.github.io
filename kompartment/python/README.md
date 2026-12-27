@@ -62,8 +62,9 @@ made. An `.eco` is an export and is not stamped.
 Reading a file brings it into the shape Kompartment works on, as the application
 does when it opens one: older key spellings renamed, the two built-in material
 lists present, every block's dimensions written down, transfer ends written as
-qualified names, and the units that follow from the model filled in. A file the
-application saved comes back byte for byte. `normalise=False` leaves a
+qualified names, the units that follow from the model filled in, and a category
+of realisations that names an output point by its number given the time of it. A
+file the application saved comes back byte for byte. `normalise=False` leaves a
 dictionary exactly as it is.
 
 A `Model` holds the project exactly as the file does, as `m.raw`. Every block,
@@ -148,7 +149,13 @@ m['Kd'].set_distribution('pg', at='Cs-135', values={'h5': '/samples/Kd', 'row': 
 
 The kinds are Kompartment's: `unif`, `triang`, `dtriang`, `norm`, `logu`,
 `logt`, `logdt`, `Logn4`, `logn`, `logn5` and `pg` (a list of values), each
-with truncation by value or by percentile and an optional correlation group.
+with an optional correlation group. All but `pg` take a truncation, by value
+or by percentile: a run draws every value of a list, so one that is not wanted
+is taken out of it.
+A share is a number between 0 and 1, for a cut by percentile (`pmin`, `pmax`) and
+for the two points of a `logn5`: `p1=0.05, x1=0.1, p2=0.95, x2=10` has a twentieth
+of its values below 0.1 and as many above 10. A `logn5` with a share above 1 has
+both of them in percent, `p1=5` and `p2=95`.
 
 ## Edits that reach across the model
 
@@ -172,14 +179,41 @@ it is. They refuse what it refuses, and the error says why:
 
 - a delete while something still reads the block (a compartment's transfers
   and inflows go with it);
-- a rename or move whose new spelling would mean a different block from where
-  an equation is written;
-- a name that is taken, reserved, or not a name.
+- a name by which an equation reads another block: a block called `Kd` in a
+  sub-system where `Kd` reads the one of the top level, or a rename, a move or a
+  sub-system taken away after which a name in an equation would mean a different
+  block from where it is written;
+- a name that is taken, reserved, or not a name;
+- index lists that a transfer, an inflow or a part of a transport cannot have,
+  since they follow from what it is connected to.
 
-A move takes a compartment's outgoing transfers and inflows with it, since a
-transfer lives in its donor's sub-system. Changing a compartment's dimensions
+A name in an equation means the block of that name in the sub-system it is
+written in, and where there is none, the top level's; with a dot in it, it is a
+block's full name. So a block of the top level cannot be read from inside a
+sub-system that has one of the same name:
+
+```python
+m.meant_by('Kd', 'NearField')                 # 'NearField.Kd' if there is one, else 'Kd'
+m.reference_to('Kd', 'NearField')             # what to write there to read 'Kd'; EditError where nothing does
+m.read_from(['Kd', 'Q'], 'NearField')         # those of some blocks that can be read from there
+```
+
+`move_blocks` moves several blocks at once, whichever order they are named in, and
+they go on reading each other. A move takes the outgoing transfers and the inflows of a
+compartment, a far-field path or a set of waste packages with it, since a transfer lives
+in its donor's sub-system. A name chosen
+here -- a moved block's where its own is taken, a new block's when none is given --
+is numbered past those in use, and past those by which an equation there reads the
+top level. Changing a compartment's dimensions
 brings its transfers, the transport it is part of and the reductions that read
-it along.
+it along. The values set per index go along where a list gives way to a sub-set
+of it, or to the whole again; those of an index the block no longer has go.
+
+A transfer is indexed by what its two ends share. It can be kept to a sub-set of
+that, `m.set_dimensions('Soil_Well', ['Radionuclides', 'Wetland'])`, and stays
+kept to it while its ends and the lists are edited, or have a value for each
+scenario; and with `sum_extra_indices` it can have a list that neither end has,
+and is added up over it.
 
 ## Index lists, materials and decay
 
@@ -213,6 +247,11 @@ Adding a radionuclide adds the material; removing one removes it, and moving
 one moves the material to the same place among the radionuclides. `Elements`,
 `Compartments` and `Transfers` are worked out from the model and are never
 stored.
+
+A sub-set has no index but those of the list it is a sub-set of: `add_index`
+refuses one that is not in that list yet, except for a radionuclide, whose
+material is added with it. An index removed from a list goes out of its sub-sets
+and of the pairs of the mappings to it and from it.
 
 ## Sub-systems and transports
 
@@ -482,6 +521,14 @@ m.run_probabilistic(tornado={'low': 0.05, 'high': 0.95})
 m.run_probabilistic(gsa={'method': 'sobol', 'options': {'samples': 512}})
 m.run_probabilistic(100, keep=['Vault', 'Dose'])  # a sub-system: what it holds, added up
 ```
+
+A tornado, a sensitivity design and an input that moves with others -- by a
+correlation or in a group -- read a list of values (`pg`) by the size of its
+values, whatever order it is written in: the 5th percentile of a thousand is the
+fiftieth from below. A list drawn at random on its own is read by its places, and
+one read in order by the number of the realisation, so nothing can be made to move
+with that one: `p.stats['correlationProblems']` says which correlation or group it
+was left out of.
 
 `keep` names the blocks or series kept, every endpoint by default. A
 sub-system's path among them keeps what it holds -- its compartments, waste

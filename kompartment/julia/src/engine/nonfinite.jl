@@ -39,9 +39,45 @@ function _nf_says_no_number(message::AbstractString)
     return false
 end
 
+"""The algebraic slots the assembly of the derivative reads: every transfer and source rate, a compartment's dy/dt
+term, a running mean's target (its integral's rate), and the settings and releases of waste packages, disruptive
+events and far-field paths."""
 _nf_read_by_assembly(a::Entry) =
     a.kind in ("transfer", "inflow", "compartment:dydt", "waste_package", "farfield", "running_mean:target") ||
     occursin(_NF_ASSEMBLY_PREFIX, a.kind)
+
+"""
+    read_by_derivative(sys) -> Vector{Entry}
+
+The algebraic blocks the derivative reads (`readByDerivative`): those, and
+what they are worked out from, by `reads_alg` -- the dependency list the
+builder orders and classifies the slots by, so it is complete, or the model
+would not run.
+"""
+function read_by_derivative(sys::System)
+    algebraic = sys.builder.algebraic
+    by_name = Dict(a.name => a for a in algebraic)
+    reached = Set{String}()
+    stack = String[a.name for a in algebraic if _nf_read_by_assembly(a)]
+    while !isempty(stack)
+        name = pop!(stack)
+        name in reached && continue
+        push!(reached, name)
+        haskey(by_name, name) && append!(stack, by_name[name].reads_alg)
+    end
+    return [a for a in algebraic if a.name in reached]
+end
+
+# The settings a block takes without an end: a path with no dispersion, a matrix with no
+# bottom, a time that never comes or lies before every other. Written `1/0`, and nothing is
+# wrong where one is infinite. One that is no number at all is another matter.
+const _NF_ENDLESS = Set(["farfield:pe", "farfield:pen_dep", "farfield:pen_dep_0", "farfield:aperture",
+                         "waste_package:fail_from", "waste_package:fail_to", "waste_package:fail_start",
+                         "event:from", "event:until"])
+_nf_is_meant(a::Entry, v::Float64) = a.kind in _NF_ENDLESS && !isnan(v)
+
+"""The time of a jump in the state, which a run asks for before it takes a step (`jumps_of` in runner.jl)."""
+_nf_is_jump_time(a::Entry) = a.kind in ("waste_package:fail_at", "event:at")
 
 """A slot of a block's own -- `T#limit`, `M#target` -- answers as the block."""
 _nf_block_of(name) = String(split(String(name), '#'; limit=2)[1])
@@ -262,10 +298,14 @@ function _nf_operands(node::ENode, value)
 end
 
 """The blocks behind the values that are not numbers which the assembly of the
-derivative reads, the flows that carry them, and which flows each reach."""
+derivative reads, the flows that carry them, and which flows each reach; the
+blocks that make the time of a jump, `asked` for before the first step, and the
+ones that make a setting infinite that may be, which are `meant`."""
 function _nf_from_assembly(at::_NFAt)
     flows_seen = OrderedDict{String,Dict{String,Any}}()
     flows_of = Dict{Int,Vector{String}}()
+    asked = Set{Int}()
+    meant = Set{Int}()
     roots = Any[]
     followed = 0
     for (k, a) in enumerate(at.sys.builder.algebraic)
@@ -280,18 +320,23 @@ function _nf_from_assembly(at::_NFAt)
             followed += 1
             followed > _NF_MOST_FOLLOWED && continue
             r = _nf_root_of(at, k, off)
+            if _nf_is_meant(a, at.X[a.base+off+1])
+                push!(meant, r[:k])
+                continue
+            end
             push!(roots, r)
+            _nf_is_jump_time(a) && push!(asked, r[:k])
             if flow !== nothing && a.kind == "transfer"
                 via = get!(() -> String[], flows_of, r[:k])
                 flow in via || push!(via, flow)
             end
         end
     end
-    return (flows=collect(values(flows_seen)), blocks=_nf_by_root_block(roots), flows_of=flows_of)
+    return (flows=collect(values(flows_seen)), blocks=_nf_by_root_block(roots), flows_of=flows_of, asked=asked, meant=meant)
 end
 
 """The blocks behind the values that are not numbers which only results read."""
-function _nf_from_the_rest(at::_NFAt, stopping::Set{Int})
+function _nf_from_the_rest(at::_NFAt, said::Set{Int})
     roots = Any[]
     followed = 0
     for (k, a) in enumerate(at.sys.builder.algebraic)
@@ -303,7 +348,7 @@ function _nf_from_the_rest(at::_NFAt, stopping::Set{Int})
             followed += 1
             followed > _NF_MOST_FOLLOWED && return _nf_by_root_block(roots)
             r = _nf_root_of(at, k, off)
-            r[:k] in stopping || push!(roots, r)
+            r[:k] in said || push!(roots, r)
         end
     end
     return _nf_by_root_block(roots)
@@ -436,7 +481,11 @@ end
 What a run would trip over, said before one is run (`startWarnings`): every
 block whose value at the start is not a number of its own making,
 `Dict("block", "message", "stops")` each, in the order the equations are worked
-out.
+out. The ones the run reads stop it at its first step, unless the derivative
+there is a number in spite of them, as where a condition or a `min()` keeps one
+out of the flow it is read by: the run starts then, and what comes out of it is
+nothing to go by. The ones only a result reads let it go on; a compartment
+whose initial value is not a number stops it before that.
 """
 start_warnings(sys::System, t0::Real, y0::AbstractVector) = lock(() -> _nf_start_warnings(sys, t0, y0), _NF_LOCK)
 
@@ -452,21 +501,28 @@ function _nf_start_warnings(sys::System, t0::Real, y0::AbstractVector)
     at = _nf_evaluated(sys, Float64(t0), y0)
     at === nothing && return out
     found = _nf_from_assembly(at)
-    stopping = Set{Int}(b[:first][:k] for b in found.blocks)
+    said = union(Set{Int}(b[:first][:k] for b in found.blocks), found.meant)
+    halts = !all(isfinite, at.d)
+    anyway = "starts all the same, and may stop on it later: what depends on it is not to be relied on."
     for b in found.blocks
         r = _nf_describe_root(b, at)
         via = get(found.flows_of, b[:first][:k], String[])
-        through = isempty(via) ? "" : ", through $(length(via) == 1 ? "the transfer" : "the transfers") $(_nf_list(via)),"
-        push!(out, Dict{String,Any}("block" => r["name"], "stops" => true,
-                                    "message" => "$(_nf_root_sentence(r, true)) The run reads it$through so it will " *
-                                                 "stop at its first step."))
+        stops = halts || b[:first][:k] in found.asked
+        through = isempty(via) ? (stops ? "" : ",") :
+                  ", through $(length(via) == 1 ? "the transfer" : "the transfers") $(_nf_list(via)),"
+        what = stops ? "so it will stop at its first step." : anyway
+        push!(out, Dict{String,Any}("block" => r["name"], "stops" => stops,
+                                    "message" => "$(_nf_root_sentence(r, true)) The run reads it$through $what"))
     end
-    for b in _nf_from_the_rest(at, stopping)
+    rest = _nf_from_the_rest(at, said)
+    read_ = isempty(rest) ? Set{String}() : Set{String}(a.name for a in read_by_derivative(sys))
+    for b in rest
         r = _nf_describe_root(b, at)
-        what = r["count"] > 1 ? "these values" : "this value"
+        what = sys.builder.algebraic[b[:first][:k]].name in read_ ? "The run reads it, $anyway" :
+               "Only results read it, so a run goes on, with $(r["count"] > 1 ? "these values" : "this value") at its " *
+               "first point."
         push!(out, Dict{String,Any}("block" => r["name"], "stops" => false,
-                                    "message" => "$(_nf_root_sentence(r, true)) Only results read it, so a run goes " *
-                                                 "on, with $what at its first point."))
+                                    "message" => "$(_nf_root_sentence(r, true)) $what"))
     end
     return out
 end

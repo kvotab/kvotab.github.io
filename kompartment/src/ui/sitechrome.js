@@ -34,7 +34,8 @@ const root = () => document.documentElement;
 /** Whether this is the site page's frame. */
 export const framed = () => root().getAttribute('data-chrome') === 'kvotab';
 
-const isFull = () => root().hasAttribute('data-chrome-full');
+/** Whether the page shows this tool alone, without its header and footer. */
+export const isFull = () => root().hasAttribute('data-chrome-full');
 const isDark = () => root().getAttribute('data-theme') === 'dark';
 
 // A message to the page, if there is one to take it.
@@ -95,14 +96,20 @@ export function homeLink() {
 	}, el('img', { src: '../resources/images/kvot-logotype.svg', alt: 'kvot ab', width: 22, height: 22 }));
 }
 
+/** Asks the page for its other theme: light where it is dark, and dark where it is light. */
+export const otherTheme = () => ask({ type: 'kvot:toggle-theme' });
+
+/** Asks the page for the full window, or for its header and footer back. */
+export const otherWindow = () => ask({ type: 'kvot:full', full: !isFull() });
+
 /** The light/dark switch and the full-window button, for the end of a bar;
     none outside the site page. */
 export function endButtons() {
 	if (!framed()) return [];
 	const theme = el('button', { type: 'button', className: 'ghost kvot-theme' });
-	theme.addEventListener('click', () => ask({ type: 'kvot:toggle-theme' }));
+	theme.addEventListener('click', otherTheme);
 	const full = el('button', { type: 'button', className: 'ghost kvot-full', 'aria-label': 'Full window' });
-	full.addEventListener('click', () => ask({ type: 'kvot:full', full: !isFull() }));
+	full.addEventListener('click', otherWindow);
 	queueMicrotask(paint);
 	return [theme, full];
 }

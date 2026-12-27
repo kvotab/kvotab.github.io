@@ -9,9 +9,15 @@ Julia ports of the sensitivity designs (``kompartment/stats/gsa.py`` and
 - ``designs/<case>.json``: a sensitivity design over a variant of the
   biosphere example -- every method, settings given as text, correlation
   groups, correlated pairs (Shapley's copula, weakened where they are not
-  consistent), lists read by probability, a varied subset -- with each
-  factor's probability at every run, every value drawn and the statistics the
-  page reads;
+  consistent), lists read by the size of their values, a varied subset -- with
+  each factor's probability at every run, every value drawn and the statistics
+  the page reads;
+- ``drawn.json``: samples, tornados and designs of small models drawn at random
+  (KOMPARTMENT_DESIGN_FUZZ of them, 80) by the generator of the Python
+  package's own tests: lists of values with gaps in them, read in order and
+  not, and curves, in groups and in correlations with one another;
+- ``ranks.json``: how inputs correlate with an output that some realisations
+  have no number of, at a time and over time;
 - ``checkruns/<case>.json``: Check the run of a bundled example (the states'
   names and the report) and the comparison of runs made up to reach every rule;
 - ``calibrations/<case>.json``: a calibration of a bundled example by each
@@ -39,6 +45,8 @@ from __future__ import annotations
 import copy
 import json
 import math
+import os
+import random
 import sys
 from pathlib import Path
 
@@ -106,6 +114,14 @@ def variant(name):
                                          'trmin': None, 'trmax': None, 'inorder': False, 'pos': 0}
         params['intake']['pdf'] = {'kind': 'logu', 'params': {'min': 0.5, 'max': 2}, 'values': None,
                                    'trmin': None, 'trmax': None, 'inorder': True, 'pos': 0}
+    elif name == 'lists':
+        # Lists of seven values and of a thousand, one of seven in a group with a longer one, gaps in some.
+        def listed(values, **more):
+            return {'kind': 'pg', 'params': {}, 'values': values, 'inorder': False, 'pos': 0, **more}
+        params['geoTransit']['pdf'] = listed([300, 250, None, 400, 270, 330, 290, 350])
+        params['soilLeach']['pdf'] = listed([1e-3 + 9e-6 * ((37 * i) % 1000) for i in range(1000)])
+        params['wellVolume']['pdf'] = listed([1e5, 2e5, 4e5, 3e5, 2.5e5, 1.5e5, 3.5e5], group='W')
+        params['wellTurnover']['pdf'] = listed([0.5 + 0.03 * ((7 * i) % 50) for i in range(50)], group='W', inorder=True)
     return raw
 
 
@@ -130,7 +146,7 @@ EVERY_METHOD = [
 
 def design_cases():
     out = []
-    for v in ('base', 'grouped', 'kinds'):
+    for v in ('base', 'grouped', 'kinds', 'lists'):
         for tag, method, options in EVERY_METHOD:
             out.append((f'{v}-{tag}', v, None, {'method': method, 'options': options}))
     for v in ('corr', 'clash', 'grouped'):
@@ -162,6 +178,48 @@ def write_designs(root):
             'values': [hexes(row) for row in values], 'stats': plain(d.stats['gsa']),
         }))
         print('design', case, d.iterations)
+
+
+def write_drawn(root):
+    from test_engine_parity import DesignParity
+    rng = random.Random(20261227)
+    out = []
+    for _ in range(int(os.environ.get('KOMPARTMENT_DESIGN_FUZZ', '80'))):
+        model, asked = DesignParity.drawn(rng)
+        made = [DesignParity.design(model, options) for options in asked]
+        out.append({'model': model, 'designs': [
+            {'options': options, 'error': d['error']} if 'error' in d else
+            {'options': options, 'iterations': d['iterations'], 'names': d['names'], 'stats': plain(d['stats']),
+             'values': [hexes(row) for row in d['values']]} for options, d in zip(asked, made)]})
+    (root / 'drawn.json').write_text(json.dumps(out))
+    print('designs drawn at random', sum(len(c['designs']) for c in out))
+
+
+def write_ranks(root):
+    from kompartment.stats import sensitivity as S
+    r = np.random.default_rng(31)
+    out = []
+    for case in range(60):
+        n, times = int(r.integers(3, 40)), int(r.integers(1, 5))
+        cols = [r.normal(size=n), np.round(r.uniform(0, 4, n)), np.exp(r.normal(size=n)), np.full(n, 2.0)]
+        cols[2][r.uniform(size=n) < 0.2] = np.nan
+        values = np.outer(cols[0] + cols[1], np.ones(times)) + r.normal(size=(n, times))
+        if case % 3:
+            values = np.round(values)
+        # The same realisations have failed at every time, or others at each.
+        failed = r.uniform(size=(n, 1)) if case % 2 else r.uniform(size=(n, times))
+        values[failed * np.ones(times) < r.choice([0, 0.2, 0.8])] = r.choice([np.nan, np.inf])
+        mask = None if case % 4 else r.uniform(size=n) > 0.4
+        flat = values.ravel()
+        at = [S.at_time(cols, flat, times, n, j, None, mask) for j in range(times)]
+        ranked = S.ranked(cols, flat, times, n, times - 1, mask=mask)
+        out.append({'cols': [hexes(c) for c in cols], 'values': [hexes(row) for row in values],
+                    'mask': None if mask is None else [bool(m) for m in mask],
+                    'at': [[hexes(a['pearson']), hexes(a['spearman'])] for a in at],
+                    'ranked': [[row['k'], *hexes([row['pearson'], row['spearman']])] for row in ranked],
+                    'over': [hexes(S.over_time(c, flat, times, n, mask=mask)) for c in cols]})
+    (root / 'ranks.json').write_text(json.dumps(out))
+    print('rank correlations', len(out))
 
 
 # --- calibrations ------------------------------------------------------------------------------
@@ -456,7 +514,10 @@ def main():
         raise SystemExit(__doc__)
     root = Path(sys.argv[1])
     root.mkdir(parents=True, exist_ok=True)
+    sys.path.insert(0, str(HERE.parent.parent / 'python' / 'tests'))
     write_designs(root)
+    write_drawn(root)
+    write_ranks(root)
     write_calibrations(root)
     write_checkruns(root)
     write_sensitivities(root)

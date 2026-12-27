@@ -2,8 +2,10 @@
 # (src/sim/functions.js). A function block is a name, a list of parameters
 # and one equation; a call of it is replaced by its body with the arguments
 # put in for the parameters, so nothing downstream has to know functions
-# exist. A reference in the body that is not a parameter means what it means
-# where the function is written, and carries that scope with it.
+# exist. A name in the body that is not a parameter's, of a block or of what
+# is called, means what it means where the function is written, and carries that
+# scope with it: whoever looks a name up -- to order the blocks, to find the slot,
+# to tell what follows the clock, to convert a number with a unit -- does it there.
 
 const MAX_FUNCTION_DEPTH = 32
 
@@ -13,6 +15,7 @@ struct FunctionError <: Exception
 end
 Base.showerror(io::IO, e::FunctionError) = print(io, e.message)
 
+"""The body, with every reference that is not a parameter stamped with the scope it was written in."""
 function _scoped(ast::ENode, params::Set{String}, system::String)
     if ast isa ERef
         return ast.name in params ? ast : ERef(ast.name, ast.indices, system)
@@ -29,6 +32,20 @@ function _scoped(ast::ENode, params::Set{String}, system::String)
     return ast
 end
 
+"""The tree with numbers of its own, where any of them has a unit; one without any as it is."""
+_own_numbers(ast::ENode) = _has_unit_literal(ast) ? _with_own_numbers(ast) : ast
+
+function _with_own_numbers(ast::ENode)
+    ast isa ENum && return ENum(ast.value, ast.unit, ast.dim)
+    ast isa EUnary && return EUnary(ast.op, _with_own_numbers(ast.operand))
+    ast isa EBinary && return EBinary(ast.op, _with_own_numbers(ast.left), _with_own_numbers(ast.right))
+    ast isa ECond && return ECond(_with_own_numbers(ast.test), _with_own_numbers(ast.then), _with_own_numbers(ast.otherwise))
+    ast isa ECall && return ECall(ast.name, ENode[_with_own_numbers(a) for a in ast.args], ast.scope)
+    return ast
+end
+
+"""The body, with each parameter replaced by the expression passed for it. Each place that goes to has its own, and so
+has each call its own body: a number with a unit is converted to that of what it stands against there."""
 function _substitute(ast::ENode, bound::Dict{String,ENode}, fn_name::String)
     if ast isa ERef
         arg = get(bound, ast.name, nothing)
@@ -38,7 +55,9 @@ function _substitute(ast::ENode, bound::Dict{String,ENode}, fn_name::String)
                                 "single value, already worked out where the function is called: put the index there " *
                                 "instead.", fn_name))
         end
-        return arg
+        return _own_numbers(arg)
+    elseif ast isa ENum
+        return _own_numbers(ast)
     elseif ast isa EUnary
         return EUnary(ast.op, _substitute(ast.operand, bound, fn_name))
     elseif ast isa EBinary
@@ -59,14 +78,17 @@ struct FunctionDef
     ast::ENode
 end
 
-"""The functions of one model, parsed once, ready to be inlined."""
+"""The functions of one model, parsed once, ready to be inlined. `named(name)` says whether a block of the model has this
+name in full: a function shares its names with all the others, and one of them can hide it."""
 mutable struct UserFunctions
     defs::Dict{String,FunctionDef}
     declared::Set{String}
+    named::Any
 end
 
-function UserFunctions(functions::Vector{JDict}, callable_=nothing)
-    uf = UserFunctions(Dict{String,FunctionDef}(), Set{String}(qualified_name(f) for f in functions if js_truthy(get(f, "name", nothing))))
+function UserFunctions(functions::Vector{JDict}, callable_=nothing, named=Returns(false))
+    uf = UserFunctions(Dict{String,FunctionDef}(), Set{String}(qualified_name(f) for f in functions if js_truthy(get(f, "name", nothing))),
+                       named)
     for f in functions
         js_truthy(get(f, "name", nothing)) || continue
         name = qualified_name(f)
@@ -94,7 +116,7 @@ end
 Base.length(uf::UserFunctions) = length(uf.defs)
 
 function resolve_function(uf::UserFunctions, written, system)
-    q = resolve_reference(written, something(system, ""), n -> n in uf.declared)
+    q = resolve_reference(written, something(system, ""), n -> n in uf.declared || uf.named(n))
     return (q !== nothing && q in uf.declared) ? q : nothing
 end
 
@@ -116,7 +138,9 @@ function _expand(uf::UserFunctions, ast::ENode, owner, system::String, stack::Ve
         scope = ast.scope !== nothing ? ast.scope : system
         q = resolve_function(uf, ast.name, scope)
         fn = q === nothing ? nothing : get(uf.defs, q, nothing)
-        fn === nothing && return ECall(ast.name, args, ast.scope)
+        # A built-in, or a lookup table read at an argument. With where it was written, since it may be an argument on its
+        # way into a body of another sub-system.
+        fn === nothing && return ECall(ast.name, args, scope)
         if fn.name in stack
             chain = join([stack; fn.name], " → ")
             throw(FunctionError("'$(fn.name)' calls itself ($chain). A function is worked out where it is called, so " *

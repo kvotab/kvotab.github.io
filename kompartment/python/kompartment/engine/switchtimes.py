@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, List, Optional, Set
 
 import numpy as np
 
-from ..indexlists import parent_list_name
+from ..indexlists import scenario_dims, scenario_root
 from ..io.csv import JS_WHITESPACE, js_to_number
 from ..names import qualified_name, resolve_reference
 from . import codegen
@@ -112,27 +112,10 @@ def _find_by_name(project: Any, name: str) -> Optional[tuple]:
     return None
 
 
-def _scenario_dims(project: Any) -> List[str]:
-    lists = _get(project, 'index_lists') or []
-    root = next((l['name'] for l in lists if l.get('for_scenarios')), None)
-    if not root:
-        return []
-    by_name = {l['name']: l for l in lists}
-    out = []
-    for l in lists:
-        at = l['name']
-        i = 0
-        while at and i <= len(by_name):
-            if at == root:
-                out.append(l['name'])
-                break
-            at = parent_list_name(by_name.get(at))
-            i += 1
-    return out
-
-
 def _active_scenario(project: Any) -> Optional[str]:
-    lst = next((l for l in _get(project, 'index_lists') or [] if l.get('for_scenarios')), None)
+    lists = _get(project, 'index_lists') or []
+    root = scenario_root(lists)
+    lst = next((l for l in lists if l.get('name') == root), None) if root is not None else None
     names = []
     for i in (lst or {}).get('indices') or []:
         item = {'name': i, 'enabled': True} if isinstance(i, str) else i
@@ -147,7 +130,7 @@ def _active_scenario(project: Any) -> Optional[str]:
 def _constant_entry(project: Any, block: Dict[str, Any], key: str, dims: List[str]) -> Any:
     if not dims:
         return block.get(key)
-    scen = set(_scenario_dims(project))
+    scen = set(scenario_dims(_get(project, 'index_lists') or []))
     if not all(d in scen for d in dims):
         return None
     active = _active_scenario(project)

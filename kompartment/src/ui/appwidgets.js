@@ -18,7 +18,8 @@
  * knows nothing about runs, workers or the editor's state.
  */
 
-import { el, svg, enterLeaves } from './parts.js';
+import { el, svg } from './parts.js';
+import { enterTakes } from './keyboard.js';
 import { TimeChart, MAX_SERIES, styleOf } from './chart.js';
 import { renderMarkdown } from './markdown.js';
 import { SceneView } from './sceneview.js';
@@ -242,7 +243,9 @@ function frame(c, ctx, heading, ...body) {
 	const node = el('div', { className: `app-part app-${c.type}` });
 	node.dataset.type = c.type;
 	if (heading) node.append(el('div', { className: 'app-part-head' }, heading));
-	node.append(...body);
+	// What a part has none of -- a caption, say -- is null, which the DOM's own
+	// `append` would write as the word.
+	node.append(...body.filter((n) => n != null));
 	showProblem(node, c, ctx);
 	return node;
 }
@@ -324,7 +327,7 @@ function slider(c, ctx) {
 		ctx.set(c.target, v, true, c.id);
 		show();
 	});
-	box.addEventListener('keydown', (ev) => enterLeaves(ev, box));
+	box.addEventListener('keydown', (ev) => enterTakes(ev, box));
 	show();
 	return { node, update: show };
 }
@@ -356,7 +359,7 @@ function numberField(c, ctx) {
 		ctx.set(c.target, v, true, c.id);
 		show();
 	});
-	box.addEventListener('keydown', (ev) => enterLeaves(ev, box));
+	box.addEventListener('keydown', (ev) => enterTakes(ev, box));
 	show();
 	return { node, update: show };
 }

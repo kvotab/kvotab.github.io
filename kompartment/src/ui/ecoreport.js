@@ -8,7 +8,7 @@
  * `ExportReport` in ../io/ecoexport.js), in the tense of the moment.
  */
 
-import { el } from './parts.js';
+import { asRead, el, plural } from './parts.js';
 
 /**
  * @param {object} report  an `ExportReport`
@@ -23,11 +23,11 @@ import { el } from './parts.js';
 export function exportReportNodes(report, { when = 'after', limit = Infinity, reveal = null } = {}) {
 	const before = when === 'before';
 	const out = [];
-	const counts = report.summary().split('\n')[0];
+	const counts = asRead(report.summary().split('\n')[0]);
 	out.push(el('p', { className: 'ir-counts' }, before ? counts.replace(/^Exported /, 'The project would hold ') : counts));
 
 	const name = (n) => {
-		if (!reveal?.has(n)) return el('b', {}, n);
+		if (!reveal?.has(n)) return el('b', {}, asRead(n));
 		const link = el('button', { type: 'button', className: 'ir-link', title: `Go to ${n}` }, n);
 		link.addEventListener('click', () => reveal.go(n));
 		return link;
@@ -45,7 +45,7 @@ export function exportReportNodes(report, { when = 'after', limit = Infinity, re
 			const li = el('li', {}, el('b', {}, `${items.length} ${type}`), ': ');
 			shown.forEach((s, i) => {
 				if (i) li.append('; ');
-				li.append(name(s.name), ` (${s.why})`);
+				li.append(name(s.name), ` (${asRead(s.why)})`);
 			});
 			if (items.length > shown.length) li.append(`; and ${items.length - shown.length} more`);
 			list.append(li);
@@ -64,10 +64,10 @@ export function exportReportNodes(report, { when = 'after', limit = Infinity, re
 	if (report.rewritten.length) {
 		out.push(el('details', { className: 'ir-details', open: before && report.rewritten.length <= 4 },
 			el('summary', {}, before
-				? `${report.rewritten.length} thing(s) would be written in an equivalent form`
-				: `${report.rewritten.length} thing(s) written in an equivalent form`),
+				? `${plural(report.rewritten.length, 'thing')} would be written in an equivalent form`
+				: `${plural(report.rewritten.length, 'thing')} written in an equivalent form`),
 			el('ul', { className: 'ir-list' }, ...report.rewritten.map((r) => el('li', {},
-				el('b', {}, `${r.type} `), name(r.name), `: ${r.how}`)))));
+				el('b', {}, `${r.type} `), name(r.name), `: ${asRead(r.how)}`)))));
 	}
 
 	if (report.renamed.length) {
@@ -76,6 +76,6 @@ export function exportReportNodes(report, { when = 'after', limit = Infinity, re
 			el('p', { className: 'ir-hint' }, report.renamed.map((r) => `${r.from} → ${r.to}`).join(', '))));
 	}
 
-	for (const w of report.warnings) out.push(el('p', { className: 'ir-warn' }, w));
+	for (const w of report.warnings) out.push(el('p', { className: 'ir-warn' }, asRead(w)));
 	return out;
 }

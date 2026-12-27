@@ -466,16 +466,25 @@ def rank(v: ArrayLike, n: Optional[int] = None, into: Optional[np.ndarray] = Non
     return into
 
 
+def _in_pairs(v: np.ndarray, other: np.ndarray) -> np.ndarray:
+    """What ``v`` holds where ``other`` has a number, and NaN elsewhere: a rank is a place among those that are
+    compared, so one with no partner has none."""
+    return np.where(np.isfinite(other), v, math.nan)
+
+
 def spearman(x: ArrayLike, y: ArrayLike, n: Optional[int] = None,
              scratch: Optional[Mapping[str, np.ndarray]] = None) -> float:
-    """Spearman's coefficient: Pearson's, on the ranks.
+    """Spearman's coefficient: Pearson's, on the ranks among the pairs there are.
 
-    Each sample is ranked over its own finite values; a pair with either side
-    not finite is then left out of the correlation.
+    A pair with either side not finite is left out, and neither side's ranks
+    count it.
     """
     count = len(_f64(x)) if n is None else n
-    rx = rank(x, count, None if scratch is None else scratch.get('rx'))
-    ry = rank(y, count, None if scratch is None else scratch.get('ry'))
+    size = max(0, int(count))
+    xs = _col(x, size)
+    ys = _col(y, size)
+    rx = rank(_in_pairs(xs, ys), size, None if scratch is None else scratch.get('rx'))
+    ry = rank(_in_pairs(ys, xs), size, None if scratch is None else scratch.get('ry'))
     return pearson(rx, ry, count)
 
 
@@ -522,9 +531,13 @@ def at_time(samples: Sequence[ArrayLike], values: ArrayLike, times: int, iterati
     r = np.zeros(K)
     # The output's ranks are the same for every input, so they are worked out once.
     ry = rank(y, iterations, s.get('ry'))
+    # Where some of the realisations have no output, or are left out, an input
+    # is ranked among the others, as the output is.
+    every = bool(np.isfinite(y).all())
     for k in range(K):
         p[k] = pearson(samples[k], y, iterations)
-        r[k] = pearson(rank(samples[k], iterations, s.get('rx')), ry, iterations)
+        x = samples[k] if every else _in_pairs(_col(samples[k], iterations), y)
+        r[k] = pearson(rank(x, iterations, s.get('rx')), ry, iterations)
     return {'pearson': p, 'spearman': r}
 
 
@@ -560,6 +573,9 @@ def over_time(sample: ArrayLike, values: ArrayLike, times: int, iterations: int,
     out = np.zeros(times)
     keep = _keep(mask, iterations)
     rx = rank(sample, iterations) if rank_based else _f64(sample)
+    # Which realisations the input is ranked among: those the output has a
+    # number in, which are mostly the same at every time.
+    among = np.ones(iterations, dtype=bool)
     v = _f64(values)
     idx = np.arange(iterations, dtype=np.int64) * int(times)
     for j in range(times):
@@ -567,7 +583,14 @@ def over_time(sample: ArrayLike, values: ArrayLike, times: int, iterations: int,
         at = idx + j
         ok = (at < len(v)) & keep
         y[ok] = v[at[ok]]
-        out[j] = pearson(rx, rank(y, iterations), iterations) if rank_based else pearson(sample, y, iterations)
+        if not rank_based:
+            out[j] = pearson(sample, y, iterations)
+            continue
+        has = np.isfinite(y)
+        if not np.array_equal(has, among):
+            among = has
+            rx = rank(_in_pairs(_col(sample, iterations), y), iterations)
+        out[j] = pearson(rx, rank(y, iterations), iterations)
     return out
 
 

@@ -104,6 +104,38 @@ class Building(unittest.TestCase):
         with self.assertRaises(kp.EditError):
             m.set_dimensions('Kd', ['Radionuclides', 'Contaminants'])  # a sub-set and its root
 
+    def test_a_transfer_kept_to_a_part_of_what_its_ends_share(self):
+        m = kp.Model.new('Objects')
+        m.add_index_list('Object', ['Lake', 'Mire', 'Forest'])
+        m.add_index_list('Wetland', ['Lake', 'Mire'], subset_of='Object')
+        for name in ('A', 'B'):
+            m.add_compartment(name, initial='1', index_lists=['Object'])
+        t = m.add_transfer('A', 'B', '1', name='T')
+        for at in ('Mire', 'Forest'):
+            t.set_value('0.5', at=at)
+        m.set_dimensions('T', ['Wetland'])
+        self.assertEqual((t.index_lists, t.overrides()), (['Wetland'], [({'Wetland': 'Mire'}, '0.5')]))
+        m.settle()
+        self.assertEqual(t.index_lists, ['Wetland'])
+        for dims in ([], ['Object', 'Radionuclides']):
+            with self.assertRaises(kp.EditError):
+                m.set_dimensions('T', dims)
+        t.index_lists = ['Object']
+        self.assertEqual(t.overrides(), [({'Object': 'Mire'}, '0.5')])
+        m.set_dimensions('B', ['Wetland'])
+        self.assertEqual((t.index_lists, m.check()), (['Wetland'], []))
+
+    def test_a_list_an_inflow_is_added_up_over_stays_when_the_model_is_opened(self):
+        raw = {'name': 'Rain', 'index_lists': [{'name': 'Site', 'indices': ['North', 'South']}],
+               'compartments': [{'name': 'Lake', 'initial': '0', 'index_lists': []}],
+               'inflows': [{'name': 'Rain', 'to': 'Lake', 'rate': '1', 'index_lists': ['Site'], 'sum_extra_indices': True,
+                            'entries': [{'index': {'Site': 'South'}, 'rate': '5'}]}],
+               'simulation': {'start_time': 0, 'end_time': 4, 'output_points': 3, 'spacing': 'linear', 'solver': 'dp45'}}
+        m = kp.Model.from_dict(raw)
+        self.assertEqual(m['Rain'].overrides(), [({'Site': 'South'}, '5')])
+        self.assertAlmostEqual(m.run()['Lake'][-1], 24, places=6)
+        self.assertEqual(kp.Model.from_json(m.to_json())['Rain'].index_lists, ['Site'])
+
     def test_distributions(self):
         m = two_boxes()
         p = m['k']
@@ -401,6 +433,31 @@ class Building(unittest.TestCase):
         self.assertEqual(status['Soil_Well'], 'review')  # it reads Soil and Well, never reviewed
         m['k'].value = 0.06
         self.assertEqual(m.review_status()['k'], 'stale')
+
+    def test_a_review_is_of_what_lies_inside_too(self):
+        m = two_boxes()
+        m.review_tracking = True
+        m['k'].raw['pdf'] = {'type': 'lognormal', 'params': {'gm': 0.05, 'gsd': 2}}
+        m.record_review('k', at='2026-01-01T00:00:00.000Z')
+        now = m['k'].raw['qa']['stamp']
+        self.assertIn('"pdf":{"params":{"gm":0.05,"gsd":2},"type":"lognormal"}', now)
+        m['k'].raw['pdf']['params']['gsd'] = 10
+        self.assertEqual(m.review_status()['k'], 'stale')
+        m['k'].raw['pdf'] = {'params': {'gsd': 2, 'gm': 0.05}, 'type': 'lognormal'}
+        self.assertEqual(m.review_status()['k'], 'approved')  # the order of the keys is nobody's review
+
+        # A stamp of an older file says nothing of it. An approval that holds as far as that file could tell gets the
+        # stamp it would have been given now when the model is opened; one that had lapsed does not.
+        older = now.replace('{"params":{"gm":0.05,"gsd":2},"type":"lognormal"}', '{}')
+        self.assertNotEqual(older, now)
+        for value, want in ((m['k'].raw['value'], 'approved'), (0.5, 'stale')):
+            raw = m.to_dict()
+            k = next(b for b in raw['parameters'] if b['name'] == 'k')
+            k['qa']['stamp'], k['value'] = older, value
+            opened = kp.Model(raw)
+            self.assertEqual(opened.review_status()['k'], want)
+            opened['k'].raw['pdf']['params']['gsd'] = 3
+            self.assertEqual(opened.review_status()['k'], 'stale')
 
     def test_view_shapes_derived(self):
         m = two_boxes()

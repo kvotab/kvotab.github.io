@@ -1,6 +1,7 @@
 #include "engine/runner.hpp"
 
 #include <algorithm>
+#include <functional>
 #include <chrono>
 #include <cmath>
 #include <set>
@@ -226,9 +227,10 @@ RunSolution solve_across_breaks(const std::function<RunSolution(const Vec&, cons
     return out;
 }
 
-// Integrates a model with discrete events, restarting at each crossing.
+// Integrates a model with discrete events, restarting at each crossing. `began` is told
+// where each solve starts, for what is said of one that fails there.
 RunSolution solve_with_events(System& sys, const RhsFunction& f, SolverFunction solver, const Vec& grid, const Vec& y0,
-                              const SolverOptions& opts) {
+                              const SolverOptions& opts, const std::function<void(double, const Vec&)>& began) {
     double last = grid.back();
     RunSolution out;
     Json& stats = out.stats;
@@ -239,14 +241,15 @@ RunSolution solve_with_events(System& sys, const RhsFunction& f, SolverFunction 
     int guard = 0;
     for (;;) {
         if (guard > MAX_EVENTS)
-            throw std::runtime_error("The simulation hit " + std::to_string(MAX_EVENTS) + " discrete events without reaching t=" + js_number(last) +
-                                     ". An event whose two expressions stay equal fires again the moment the solver restarts; check the "
-                                     "crossing direction.");
+            throw std::runtime_error("Triggers fired " + std::to_string(MAX_EVENTS) + " times before the run reached t=" + js_number(last) +
+                                     ". One whose two expressions stay equal fires again the moment the solver restarts; check which way "
+                                     "it fires.");
         guard++;
         while (nxt < grid.size() && grid[nxt] <= t) nxt++;
         if (nxt >= grid.size()) break;
         Vec span = {t};
         span.insert(span.end(), grid.begin() + static_cast<std::ptrdiff_t>(nxt), grid.end());
+        began(t, y);
         Solution seg = solver(f, span, y, opts);
         for (std::size_t i = 0; i < seg.t.size(); i++) {
             if (i == 0 && !out.t.empty() && seg.t[i] == out.t.back()) continue;
@@ -490,7 +493,9 @@ Results run_project(std::shared_ptr<const Project> project, std::shared_ptr<Syst
     for (const auto& [j, at] : jumps) {
         if (!j->slot) continue;
         if (!std::isfinite(at) || sys.builder->slot_class[static_cast<std::size_t>(*j->slot)] != 0)
-            throw BuildError("The time every package fails has to come to a number before the run; '" + j->name + "' says '" + j->text + "'.", j->name);
+            throw BuildError(std::string(j->index >= 0 ? "The time an event happens" : "The time every package fails") +
+                                 " has to come to a number before the run; '" + j->name + "' says '" + j->text + "'.",
+                             j->name);
     }
     // What this run has a parameter at: the number in its slot, which a realisation, a
     // tornado's point or an optimiser has moved from the model's. Nothing for one that holds a
@@ -533,7 +538,8 @@ Results run_project(std::shared_ptr<const Project> project, std::shared_ptr<Syst
         sys.use_clock_interpolation(min_change, grid2.front());
         if (equations && equations->on_segment) equations->on_segment(grid2.front(), min_change);
         sys.start_segment(grid2.front(), start.data());
-        if (sys.has_events()) return solve_with_events(sys, f, solve_fn, grid2, start, opts);
+        if (sys.has_events())
+            return solve_with_events(sys, f, solve_fn, grid2, start, opts, [&](double t, const Vec& y) { stretch.emplace(t, y); });
         return as_run(solve_fn(f, grid2, start, opts));
     };
     RunSolution solution;

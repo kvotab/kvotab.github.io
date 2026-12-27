@@ -53,7 +53,8 @@ to_json(m)
 Reading a file brings it into the shape Kompartment works on, as the
 application does when it opens one: older key spellings renamed, the material
 lists present, every block's dimensions written down, the units that follow
-from the model filled in.
+from the model filled in, and a category of realisations that names an output
+point by its number given the time of it.
 
 A model that keeps its lists of values in a data file beside it (`data_file`;
 see the Guide's *A sample kept in a data file beside the model*), or a table's
@@ -117,10 +118,46 @@ sub-systems and transports, groups
 (`add_group!`, `set_group!`, `rename_group!`, `dissolve_group!`,
 `delete_group!`, `shift_group!`; a group is named by its id,
 `"group:Near.Wells"`, and `m.groups` lists them), derived outputs, review
-records and `check_model`. A value the application would
-refuse throws an `EditError` in its words. The edits are checked against the
-Python package's, the model's file after each one byte for byte
-(`tools/edit_fixtures.py`, `test/model/edit.jl`).
+records and `check_model`. The lists of a transfer, an inflow or a part of a
+transport follow from the blocks it is connected to: `set_dimensions!` keeps one
+to a sub-set of what those give it, where it stays while its ends and the lists
+are edited, and refuses a list they do not have. The
+values set per index go along to a list of the same family, and what no index is
+left for is taken away. A sub-set has no index but those of the list it is a
+sub-set of: `add_index!` refuses one that is not in that list yet, except for a
+radionuclide, whose material is added with it. An index removed from a list goes
+out of its sub-sets and of the pairs of the mappings to it and from it.
+
+Every distribution but `pg`, a list of values, takes a truncation, by value or
+by percentile: a run draws every value of a list, so one that is not wanted is
+taken out of it. A `logn5` with a share above 1 has both of them in percent,
+`p1=5` and `p2=95`.
+
+A value the application would refuse throws an `EditError` in its words. The
+edits are checked against the Python package's, the model's file after each one
+byte for byte (`tools/edit_fixtures.py`, `test/model/edit.jl`).
+
+A name in an equation means the block of that name in the sub-system it is
+written in, and where there is none, the top level's; with a dot in it, it is a
+block's full name. So a block of the top level cannot be read from inside a
+sub-system that has one of the same name:
+
+```julia
+meant_by(m, "Kd", "NearField")                # "NearField.Kd" if there is one, else "Kd"
+reference_to(m, "Kd", "NearField")            # what to write there to read "Kd"; an EditError where nothing does
+read_from(m, ["Kd", "Q"], "NearField")        # those of some blocks that can be read from there
+```
+
+A name in the body of a function means what it means where the function is written,
+wherever it is called from.
+
+A name by which an equation reads another block is refused: a block called `Kd`
+in a sub-system where `Kd` reads the one of the top level, or a rename, a move or
+a sub-system taken away after which a name in an equation would mean a different
+block. A name chosen here -- a moved block's where its own is taken, a new
+block's when none is given -- is numbered past those. `move_blocks!` moves
+several blocks at once, whichever order they are named in, and they go on reading
+each other.
 
 An app laid out on the model and the scenes drawn of it are kept in the file
 as they are, and a block, an index or a list renamed follows into what they
@@ -339,6 +376,14 @@ and `on_part=(done, total, part) -> ...`, while they are solved: how far along
 the ones being solved are between them, in realisations. A realisation that
 fails is recorded (its row NaN, `prob.ran` 0) and the run goes on.
 
+A tornado, a sensitivity design and an input that moves with others -- by a
+correlation or in a group -- read a list of values (`pg`) by the size of its
+values, whatever order it is written in: the 5th percentile of a thousand is the
+fiftieth from below. A list drawn at random on its own is read by its places, and
+one read in order by the number of the realisation, so nothing can be made to move
+with that one: `prob.stats["correlationProblems"]` says which correlation or group
+it was left out of.
+
 The realisations are kept at the output times, which every one of them was
 reported at. `own_times=true` keeps each on its own times as well: the
 solver's steps and the output times, as a run of the model reports them with
@@ -505,21 +550,27 @@ The engine is checked against the Python package's, with fixtures the
 
 | Check | Tool, then test |
 |---|---|
-| Layout, invariant values, initial state, derivative at five states | `tools/engine_fixtures.py DIR`, `KOMPARTMENT_ENGINE_FIXTURES=DIR julia --project=. test/engine/parity.jl` |
-| Whole runs: steps, times, every series, the CSV | `tools/run_fixtures.py DIR`, `KOMPARTMENT_RUN_FIXTURES=DIR julia --project=. test/engine/runs.jl` |
+| Layout, invariant values, initial state, derivative at five states; what is said of files with something odd in them, and of what is no number at the start | `tools/engine_fixtures.py DIR`, `KOMPARTMENT_ENGINE_FIXTURES=DIR julia --project=. test/engine/parity.jl` |
+| Whole runs: steps, times, every series and its unit, the CSV | `tools/run_fixtures.py DIR`, `KOMPARTMENT_RUN_FIXTURES=DIR julia --project=. test/engine/runs.jl` |
 | The solvers, step by step | `test/solvers/runtests.jl` (fixtures included) |
 | The application's sparse LUs: every choice, formation and solve | `tools/sparse_fixtures.py DIR`, `KOMPARTMENT_SPARSE_FIXTURES=DIR julia --project=. test/solvers/sparselu.jl` |
 | The far-field pathway | `tools/farfield_fixtures.py DIR`, `KOMPARTMENT_FARFIELD_FIXTURES=DIR julia --project=. test/engine/farfield.jl` |
-| A model opened and written: normalisation, units, stamps | `tools/model_fixtures.py DIR`, `KOMPARTMENT_MODEL_FIXTURES=DIR/text julia --project=. test/model/normalise.jl` |
+| A model opened and written: normalisation, units, stamps, files written by hand | `tools/model_fixtures.py DIR`, `KOMPARTMENT_MODEL_FIXTURES=DIR/text julia --project=. test/model/normalise.jl` |
 | Transports and unit literals: expansion, derivative, runs | `tools/model_fixtures.py DIR` (and `engine_fixtures.py`, `run_fixtures.py` on its models), `KOMPARTMENT_TRANSPORT_FIXTURES=DIR julia --project=. test/engine/transport.jl` |
 | Editing: the model's file after every edit, and every refusal | `tools/edit_fixtures.py DIR`, `KOMPARTMENT_EDIT_FIXTURES=DIR julia --project=. test/model/edit.jl` |
 | Solving in parts: the partition, every plan and refusal, split runs to the bit | `tools/split_fixtures.py DIR`, `KOMPARTMENT_SPLIT_FIXTURES=DIR julia --project=. --threads=4 test/engine/split.jl` |
-| Probabilistic runs: every draw, every realisation, the analysis, the result files | `tools/prob_fixtures.py DIR`, `KOMPARTMENT_PROB_FIXTURES=DIR julia --project=. --threads=auto test/engine/probabilistic.jl` |
+| Probabilistic runs: distributions as a file may write them, every draw, every realisation, the analysis, the result files | `tools/prob_fixtures.py DIR`, `KOMPARTMENT_PROB_FIXTURES=DIR julia --project=. --threads=auto test/engine/probabilistic.jl` |
 | Sensitivity designs, every step of a calibration, Check the run, dy/dp and the refusals | `tools/analysis_fixtures.py DIR`, `KOMPARTMENT_ANALYSIS_FIXTURES=DIR julia --project=. test/engine/analyses.jl` |
 | The Ecolego importer | `tools/eco_fixtures.py DIR`, `KOMPARTMENT_ECO_FIXTURES=DIR julia --project=. test/importers/test_eco.jl` |
 | The HDF5 files, byte for byte | `tools/hdf5_fixtures.py DIR`, `KOMPARTMENT_H5_FIXTURES=DIR julia --project=. test/io/test_hdf5.jl` |
 
-Each tool runs on the Python package (`PYTHONPATH=../python`). `julia
+Each tool runs on the Python package (`PYTHONPATH=../python`), and some of them
+take cases drawn at random with the generators of that package's own tests; how
+many, a variable of the environment says: `KOMPARTMENT_EDIT_FUZZ`,
+`KOMPARTMENT_LISTS_FUZZ` and `KOMPARTMENT_NAMES_FUZZ` for the edits,
+`KOMPARTMENT_OPENING_FUZZ` for the files opened, `KOMPARTMENT_MALFORMED_FUZZ` and
+`KOMPARTMENT_START_FUZZ` for what an engine says, `KOMPARTMENT_DISTRIBUTIONS_FUZZ`
+and `KOMPARTMENT_DESIGN_FUZZ` for the distributions and the designs. `julia
 --project=. test/runtests.jl` runs every test file, each parity test where its
 variable is set and the rest of it regardless. These tests switch parity on.
 
@@ -533,6 +584,13 @@ own states and what it read from them, and every number read here from those
 states is the browser's to the bit. A kept run's outputs sent a block at a time
 (`test/io/service.jl`) are the application's, list for list:
 `../test/fixtures/byblock.json`, which `node test/byblock-fixtures.mjs` writes.
+
+What a name in an equation means, and the order the values of a block are worked
+out in where it reads itself at another index, are held to the equations
+themselves (`test/engine/scopes.jl`): 200 models made by chance, or
+`KOMPARTMENT_SCOPES_FUZZ` of them, the ones the application's own test makes from
+the same seeds, in which every value, every derivative and every entry of the
+Jacobian is worked out a second time by the test's own reading of the rules.
 
 With parity on, every bundled example runs to the same bits as the Python
 package, sparse ones too: both factorise with the application's own LUs. A

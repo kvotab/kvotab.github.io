@@ -7,7 +7,7 @@
  *   node test/run.js
  */
 
-import { parse, ParseError, collectReferences } from '../src/parser/parser.js';
+import { parse, ParseError, referenceNodes } from '../src/parser/parser.js';
 import { percentile as percentileOf, operatedList } from '../src/domain/reduce.js';
 import { emit, buildFunction, FUNCTION_TABLE } from '../src/parser/compile.js';
 import { erf, erfc, FUNCTIONS } from '../src/parser/functions.js';
@@ -1450,7 +1450,7 @@ test('a dialog opened over another comes back to it', async () => {
 	// nothing underneath to come back to and closing the editor left the
 	// diagram. They stack now, which is what `<dialog>` does natively -- the
 	// one underneath goes inert and comes back when the top closes.
-	const { readFileSync } = await import('node:fs');
+	const { readdirSync, readFileSync } = await import('node:fs');
 	const modal = readFileSync(new URL('../src/ui/modal.js', import.meta.url), 'utf8');
 
 	assert(/const stack = \[\]/.test(modal), 'the modal stack is gone');
@@ -1470,12 +1470,23 @@ test('a dialog opened over another comes back to it', async () => {
 	assert(/const top = stack\[stack\.length - 1\];\n\tif \(!top\) return;\n\tif \(!top\.floating\) \{ top\.refresh\(\); return; \}\n\tfor \(const h of stack\) if \(h\.floating\) h\.refresh\(\);/.test(modal),
 		'a refresh no longer goes to the dialog on top');
 
+	// Each through its own handle. One that looked itself up in the page found
+	// the first window there was, and drew itself in a block's settings where
+	// those were open beside.
+	const ui = new URL('../src/ui/', import.meta.url);
+	for (const f of readdirSync(ui).filter((n) => n.endsWith('.js'))) {
+		assert(!/document\s*\.querySelector(?:All)?\(\s*['"`][^'"`]*\.modal-body/.test(readFileSync(new URL(f, ui), 'utf8')),
+			`${f} looks a window's contents up in the page`);
+	}
+
 	// One Escape, one dialog. Chrome sends the close request to every open
 	// dialog rather than only the topmost, so the press is claimed once.
 	assert(/function claimEscape\(\)/.test(modal), 'the Escape guard is gone');
 	assert(/addEventListener\('cancel'/.test(modal), 'Escape is not intercepted');
-	assert(/setTimeout\(\(\) => \{ escapeTaken = false; \}, 0\)/.test(modal),
+	assert(/const newPress = \(\) => \{ escapeTaken = false; \};/.test(modal) && /setTimeout\(newPress, 0\)/.test(modal),
 		'the claim is released on a timer rather than on the next task');
+	// And by the next key: a browser hands over one that waits before it runs a timer.
+	assert(/document\.addEventListener\('keydown', newPress, true\)/.test(modal), 'a second press is taken for the first');
 
 	// Loading a model closes all of them, however deep: a form over the model
 	// just closed has nothing to say about the one arriving.
@@ -1581,8 +1592,8 @@ test('drawing from a distribution reproduces the distribution', async () => {
 	close(P.cdfAt(P.parsePDF('logn(gm=1,gsd=2.718281828459045)', 'Logn4'), Math.exp(-5)),
 		2.8665157187919344e-07, 1e-12);
 
-	// And Ecolego's way of spelling "no truncation" -- the two the wrong way
-	// round -- draws from the whole curve rather than from nothing.
+	// Two ends the wrong way round are the range between them: here the whole
+	// curve. See ./distributions.js.
 	const inside = P.parsePDF('unif(min=0,max=6.5,trmin=6.5,trmax=0)', 'unif');
 	const v0 = S.valueAtProbability(inside, 0.5, 0);
 	close(v0, 3.25, 1e-9);
@@ -3242,7 +3253,10 @@ test('a band belongs to the model it was a run of, and to no other', async () =>
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
 	const sens = readFileSync(new URL('../src/ui/sensdialog.js', import.meta.url), 'utf8');
 	assert(/if \(probStale\(prob\)\) \{ flash\(REPLAY_STALE, 'warn'\); return; \}/.test(app)
-		&& /disabled: !has \|\| probStale\(\),/.test(app), 'a realisation of an older sample is run again from today’s distributions');
+		&& /\n\t\toldSample: probStale\(\),/.test(app), 'a realisation of an older sample is run again from today’s distributions');
+	const { analysesNow } = await import('../src/ui/analyses.js');
+	const replay = (oldSample) => analysesNow({ sample: true, oldSample }).flatMap((g) => g.items).find((it) => it.id === 'replay').why;
+	assert(replay(true) && !replay(false), 'the menu offers a realisation of an older sample');
 	assert(/stale: probStale\(prob\),/.test(app)
 		&& /\(view\.stale \? ' — of the model as it was before the latest edits' : ''\)/.test(sens),
 		'What drove it… does not say whose sample it answers for');
@@ -3675,7 +3689,7 @@ test('an availability is set in the transfer\u2019s own settings', async () => {
 
 	// Offered only where it means something -- the two conditions
 	// `availabilityProblems` refuses on, asked as *not showing the control*.
-	assert(/if \(!brief && byDonor && block\.from\) more\(availabilityFields\(\)\);/.test(insp),
+	assert(/if \(byDonor && block\.from\) host\.append\(availabilityFields\(\)\);/.test(insp),
 		'the control is offered on a transfer that cannot carry one');
 
 	// What it costs, where it is chosen rather than found out from a slow run.
@@ -4655,15 +4669,17 @@ test('a sensitivity design runs through the model, the pool and the worker', asy
 	// arrive under the design's own id, and forgets it with the model.
 	const { readFileSync } = await import('node:fs');
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
-	assert(/label: 'Global sensitivity\\u2026'/.test(app) && /onPick: \(\) => openGsa\(\)/.test(app), 'the menu does not offer it');
+	const { analysesNow } = await import('../src/ui/analyses.js');
+	const offered = (designed) => analysesNow({ builds: true, spread: true, designed }).flatMap((g) => g.items).filter((it) => it.id.startsWith('gsa'));
+	assert(offered(false)[0]?.label === 'Global sensitivity\u2026' && !offered(false)[0].why && /\tgsa: \(\) => openGsa\(\),/.test(app), 'the menu does not offer it');
 	assert(/'tornado', 'tornado-table', 'gsa', 'gsa-table',/.test(app), 'its replies are dropped once another run starts');
 	// And a result window that has been closed opens again from the runs
 	// already made, the way it opened the first time.
-	assert(/label: 'Global sensitivity result\\u2026', disabled: !state\.gsa,/.test(app)
-		&& /onPick: \(\) => showGsa\(\) \}/.test(app), 'a closed result cannot be opened again');
-	assert((app.match(/showGsa\(\);/g) ?? []).length === 1 && /function showGsa\(\) \{/.test(app),
+	assert(offered(false)[1].why && !offered(true)[1].why && /designed: !!state\.gsa,/.test(app)
+		&& /'gsa-result': \(\) => showGsa\(\),/.test(app), 'a closed result cannot be opened again');
+	assert((app.match(/openGsaResult\(/g) ?? []).length === 1 && /showAnswer\(`Sensitivity: [^;]*, showGsa\);/.test(app) && /function showGsa\(\) \{/.test(app),
 		'the first opening and a reopening are not the same code');
-	assert(/state\.gsa = null;\n\tstate\.gsaRunning = false;/.test(app), 'a new model keeps the old design');
+	assert(/\n\tstate\.gsa = null;\n/.test(app), 'a new model keeps the old design');
 });
 
 test('*What drove it* can read the whole distribution, not only a line through it', async () => {
@@ -4990,6 +5006,46 @@ test('the reader can say how many cores, and the run says how many it is on', as
 	}
 });
 
+test('the charts over time in the sensitivity windows are on the Chart’s own time axis, and say their times', async () => {
+	const { timeScale, timeTicks } = await import('../src/ui/canvasparts.js');
+	const near = (a, b) => Math.abs(a - b) < 1e-9 * Math.max(1, Math.abs(b));
+	// A run reported by decades starts at nought: the axis begins at the first time after it.
+	const decades = [0, 1, 10, 100, 1e3, 1e4, 1e5, 1e6];
+	const log = timeScale(decades, 30, 600);
+	assert(log.log && log.t0 === 1 && log.tN === 1e6 && near(log.at(1), 30) && near(log.at(1e6), 630) && near(log.at(1e3), 330), JSON.stringify(log));
+	const even = timeScale(decades, 30, 600, false);
+	assert(!even.log && even.t0 === 0 && near(even.at(0), 30) && near(even.at(5e5), 330), JSON.stringify(even));
+	// With one time after nought or none there are no decades to draw, and nothing is divided by nought.
+	for (const t of [[0, 5], [0, 0], [3], [-4, -2]]) {
+		const s = timeScale(t, 30, 600);
+		assert(!s.log && s.t0 === t[0] && [...t].every((x) => Number.isFinite(s.at(x))), `${t}: ${JSON.stringify(s)}`);
+	}
+	const ticks = (t0, tN, isLog) => timeTicks({ log: isLog, t0, tN }).join(' ');
+	assert(ticks(1, 1e6, true) === '1 10 100 1000 10000 100000 1000000', ticks(1, 1e6, true));
+	assert(ticks(1.04, 1e6, true) === '10 100 1000 10000 100000 1000000', ticks(1.04, 1e6, true));
+	assert(ticks(1e-3, 1e9, true) === '0.001 0.1 10 1000 100000 10000000 1000000000', ticks(1e-3, 1e9, true));
+	assert(ticks(30, 800, true) === '50 100 200 500', ticks(30, 800, true));
+	assert(ticks(0, 1e6, false) === '0 200000 400000 600000 800000 1000000' && ticks(0, 0.3, false) === '0 0.1 0.2 0.3', ticks(0, 0.3, false));
+	assert(ticks(3, 3, false) === '3', ticks(3, 3, false));
+	// The page says which of the two the Chart has, to each of the three.
+	const { readFileSync } = await import('node:fs');
+	const src = (f) => readFileSync(new URL(`../src/ui/${f}.js`, import.meta.url), 'utf8');
+	assert((src('app').match(/\n\t+logTime: ed\.chartScales\(state\.raw\)\.xLog,\n/g) ?? []).length === 3, 'a window is not told which axis the Chart has');
+	for (const f of ['sensdialog', 'localsensdialog']) assert(/letterTimes\(ctx, times, pad\.l, pw, pad\.t \+ ph \+ \d, ink\);/.test(src(f)), `${f} does not say its times`);
+	assert(/paintCurves\([\s\S]{0,240}\{ logTime, mark \}\)/.test(src('gsadialog')) && /paintCurves\([\s\S]{0,240}\{ logTime, mark \}\)/.test(src('sensdialog')), 'a chart is not told');
+});
+
+test('a tornado is at the model’s two percentiles, or the usual ones where it states none', async () => {
+	const { tornadoEnds } = await import('../src/ui/tornadodialog.js');
+	const said = (s) => { const { low, high } = tornadoEnds(s); return `${low} ${high}`; };
+	assert(said(undefined) === '0.05 0.95' && said({}) === '0.05 0.95' && said({ tornado_low: 0.1 }) === '0.1 0.95'
+		&& said({ tornado_low: '0.25', tornado_high: 0.75 }) === '0.25 0.75', 'the ends of a tornado');
+	// Run at the ones it has, the model is not written in: that would be an edit, a step to undo and a mark for unsaved.
+	const { readFileSync } = await import('node:fs');
+	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	assert(/const ends = tornadoEnds\(sim\);\n\t+if \(ends\.low !== choice\.low \|\| ends\.high !== choice\.high\) \{\n\t+sim\.tornado_low = choice\.low;/.test(app), 'a tornado at the model’s own percentiles writes them in it');
+});
+
 test('*What drove it* is about the series you pick, not only the one charted', async () => {
 	const { sensitivityTarget } = await import('../src/ui/app.js');
 
@@ -5237,18 +5293,6 @@ test('the tab keeps a draft of the model, and knows when it cannot', async () =>
 	assert(autosave.draft(store) === null, 'a draft with no model in it was accepted');
 
 	assert(/ago$/.test(autosave.howLongAgo(Date.now() - 3 * 60000)), autosave.howLongAgo(Date.now()));
-
-	// And the question the boot-time offer asks: is this draft what is already
-	// on screen? Wrong in the direction of offering -- a needless offer is one
-	// click, a missed one is the work.
-	assert(autosave.sameModel(raw, structuredClone(raw)), 'the same model was called different');
-	assert(!autosave.sameModel(raw, { ...raw, name: 'other' }), 'a renamed model was called the same');
-	assert(!autosave.sameModel(raw, { ...raw, compartments: [] }),
-		'a model with its compartments gone was called the same');
-	assert(!autosave.sameModel(raw, {
-		...raw, compartments: [{ name: 'A', initial: '2' }],
-	}), 'an edited equation was called the same');
-	assert(!autosave.sameModel(raw, null) && !autosave.sameModel(null, raw), 'null was compared');
 });
 
 test('a model replaced by another is put aside first, and the last five are kept between visits', async () => {
@@ -5260,6 +5304,8 @@ test('a model replaced by another is put aside first, and the last five are kept
 	// the example list or New as they come -- those are one choice away.
 	assert(A.worthPuttingAside({ edited: true, source: { example: 'x.json' } }), 'an edited example');
 	assert(!A.worthPuttingAside({ edited: false, source: { example: 'x.json' } }), 'an example as it comes');
+	assert(!A.worthPuttingAside({ edited: false, source: { label: 'Decay', problem: 'decay' } }), 'a problem of the verification as it comes');
+	assert(A.worthPuttingAside({ edited: true, source: { label: 'Decay', problem: 'decay' } }), 'an edited one');
 	assert(!A.worthPuttingAside({ edited: false, source: { label: 'New model', blank: true } }), 'New as it comes');
 	assert(A.worthPuttingAside({ edited: false, source: { label: 'site.eco' } }), 'a file');
 	assert(A.worthPuttingAside({ edited: false, source: { label: 'Model from a link', link: true } }), 'a link');
@@ -5286,6 +5332,15 @@ test('a model replaced by another is put aside first, and the last five are kept
 	assert(tab.take('nothing') === null, 'a stale id brought something back');
 	tab.remove(tab.list()[0].id);
 	assert(tab.list().map((e) => e.title).join() === 'D,C,A', 'removed');
+	// What was typed on the JSON tab and not applied goes with its model, also
+	// where the same model is put aside again with nothing typed since.
+	const edit = { filed: true, moved: false, of: 12, p: 9, s: 2, mid: 'Z' };
+	tab.put({ text: '{"name":"T"}', title: 'T', typed: edit });
+	tab.put({ text: '{"name":"U"}', title: 'U' });
+	tab.put({ text: '{"name":"T"}', title: 'T' });
+	const typed = tab.take(tab.list()[0].id);
+	assert(typed.title === 'T' && JSON.stringify(typed.typed) === JSON.stringify(edit), `the edit is ${JSON.stringify(typed.typed)}`);
+	assert(tab.take(tab.list()[0].id).typed === null, 'an edit where nothing was typed');
 
 	// Between visits, through a database that outlives the store: a stand-in
 	// for the browser's, as far as the store asks of it.
@@ -5325,10 +5380,19 @@ test('a model replaced by another is put aside first, and the last five are kept
 	assert(listed.map((e) => e.title).join() === 'M6,M5,M4,M3,M2', listed.map((e) => e.title).join());
 	assert(listed[0].label === 'm6.json', JSON.stringify(listed[0]));
 	const again = visit2.take(listed[0].id);
-	assert(again.text === '{"n":6}', JSON.stringify(again));
+	assert(again.text === '{"n":6}' && visit2.list().length === 4, JSON.stringify(again));
+	await tick();
+	// Until it is kept as what it was brought back to be: a page loaded again before that finds it in the list.
+	assert(idb.data.size === 5 && (await A.asideStore({ idb }).load())[0].title === 'M6', 'what was brought back is nowhere');
+	visit2.remove(again.id);
 	await tick();
 	assert(idb.data.size === 4 && ![...idb.data.values()].some((e) => e.text === '{"n":6}'),
 		'what was brought back stayed in the database');
+	// Put aside again before it was let go of, it is there twice, and listed once.
+	idb.data.set('older', { ...[...idb.data.values()].find((e) => e.text === '{"n":5}'), id: 'older', at: 1 });
+	assert((await A.asideStore({ idb }).load()).map((e) => e.title).join() === 'M5,M4,M3,M2', 'the same model twice');
+	await tick();
+	assert(idb.data.size === 4 && !idb.data.has('older'), 'the older of the two stays');
 	// A model put aside before the database answered is joined to what it holds.
 	const visit3 = A.asideStore({ idb });
 	visit3.put({ text: '{"n":"early"}', title: 'early' });
@@ -5340,22 +5404,32 @@ test('a model replaced by another is put aside first, and the last five are kept
 	// come through setModel; an edit puts the offer away; the list at the top
 	// brings one back; an unanswered draft is kept until it is answered.
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
-	assert(/function setModel\(raw, source\) \{\n(\t\/\/.*\n)+\tconst leaving = leavingModel\(\);/.test(app),
+	// First of all but the new model being made ready, which touches nothing of
+	// the one that is open: a file that cannot be got that far leaves it alone.
+	assert(/function setModel\(raw, source\) \{\n\tnextOpening\(\);\n(\t\/\/.*\n)+\traw = ed\.migrateKeys\(raw\);\n\ted\.materialiseShorthand\(raw\);\n\tsayTimes\(raw, [^\n]*\);\n\ted\.syncDerivedUnits\(raw\);\n\tqa\.renewStamps\(raw\);\n\ted\.autoLayout\(raw\);\n(\t\/\/.*\n)+\ttakeTyped\(document\.body\);\n\tconst leaving = leavingModel\(\);/.test(app),
 		'setModel does not take the model leaving first');
-	assert(/\tif \(leaving\) \{\n\t\tconst entry = asideStore\.put\(leaving\);\n\t\tasideOffer = \{ id: entry\.id, title: entry\.title, by: sourceWords\(source\) \};/.test(app),
+	assert(/\tif \(leaving\) \{\n\t\tconst entry = asideStore\.put\(leaving\);\n\t\tconst became = \{ id: entry\.id, again: null \};\n\t\tasideIds\.set\(leaving\.opened, became\);\n[^\n]*\n\t\toffer = \{ id: entry\.id, title: entry\.title, by: sourceWords\(source\) \};/.test(app),
 		'the model leaving is not put aside');
-	assert(/aside\.worthPuttingAside\(\{ edited: undoStack\.canUndo, source: modelSource \}\)/.test(app),
+	// And before anything of the next is drawn: one that cannot be drawn takes nothing with it.
+	const opening = /\nfunction setModel\(raw, source\) \{[\s\S]*?\n\}/.exec(app)[0];
+	const placeOf = (what) => { const at = opening.indexOf(what); assert(at > 0, `setModel without ${what}`); return at; };
+	assert(placeOf('asideStore.put(leaving)') < placeOf('state.fileHandle = ') && placeOf('state.fileHandle = ') < placeOf('undoStack.reset(')
+		&& placeOf('undoStack.reset(') < placeOf('state.rev += 1;') && placeOf('state.rev += 1;') < placeOf('renderEditorViews();')
+		&& placeOf('renderUndoButtons();') < placeOf('renderEditorViews();') && placeOf('asideOffer = offer;') < placeOf('renderEditorViews();'),
+	'something of the next model is drawn before the last is kept and the next is said to be what it is');
+	assert(/aside\.worthPuttingAside\(\{ edited: undoStack\.canUndo \|\| !!typed, source: modelSource \}\)/.test(app),
 		'whether it was edited is not read off the undo history');
 	assert(/\$\('#new'\)\.addEventListener\('click', \(\) => setModel\(blankModel\(\), \{ label: 'New model', blank: true \}\)\);/.test(app),
 		'New does not come through setModel');
 	assert(/function modelChanged\(opts = \{\}\) \{\n\tmodelEdits \+= 1;\n(\t\/\/.*\n)+\tif \(asideOffer\) \{ asideOffer = null; renderAsideOffer\(\); \}/.test(app),
 		'an edit does not put the offer away');
-	assert(/if \(sel\.value\.startsWith\('aside:'\)\) \{[\s\S]*?bringBack\(id\);/.test(app), 'the list does not bring one back');
-	assert(/kept = asideStore\.put\(\{\n\t\t\t\ttext: JSON\.stringify\(held\.raw\),/.test(app)
-		&& /const worth = !\('edited' in m\) \|\| aside\.worthPuttingAside\(\{/.test(app)
-		&& /if \(kept\) asideStore\.take\(kept\.id\);/.test(app)
-		&& /if \(kept\) \{ asideStore\.remove\(kept\.id\); renderAsidePicker\(\); \}/.test(app),
-		'an unanswered draft is not kept until it is answered');
+	assert(/if \(\/\^\(aside\|draft\):\/\.test\(sel\.value\)\) \{[\s\S]*?bringBackKept\(value\);/.test(app), 'the list does not bring one back');
+	assert(/\.\.\.asideStore\.list\(\)\.map\(/.test(app) && /\.\.\.draftsLeft\.map\(/.test(app)
+		&& /draftsLeft = own && !own\.open \? \[own, \.\.\.left\] : \[\.\.\.left\];/.test(app),
+	'an unanswered draft is not in the list until it is answered');
+	// What it knows of its file goes aside with it, and comes back with it.
+	assert(/unsaved: isUnsaved\(\), handle: state\.fileHandle, stamp: state\.fileStamp, typed,/.test(app)
+		&& /broughtBack: true, unsaved: entry\.unsaved, typed: entry\.typed,\n\t\tfile: entry\.handle \?/.test(app), 'a model brought back has lost its file, or its mark on Save');
 	const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 	assert(/<div class="draft-offer" id="aside-offer" role="status" hidden><\/div>/.test(html), 'no line for the offer');
 });
@@ -5687,10 +5761,10 @@ test('a distribution reads, draws and writes back as Ecolego spells it', async (
 	says('unif(min=9,max=1)', 'unif', /maximum has to be above/);
 	says('norm(mean=1,sd=-2)', 'norm', /more than zero/);
 	says('logn(gm=1,gsd=0.5)', 'Logn4', /more than 1/);
-	says('logn(p1=1.5,x1=1,p2=0.9,x2=9)', 'logn5', /between 0 and 1/);
-	// Ecolego's own way of spelling "no truncation": the two the wrong way
-	// round. Said rather than treated as an error -- real files contain it.
-	says('unif(min=0,max=6.5,trmin=6.5,trmax=0)', 'unif', /inside out/);
+	says('logn(p1=0,x1=1,p2=0.9,x2=9)', 'logn5', /between 0 and 1/);
+	// Two ends the wrong way round. Said rather than treated as an error --
+	// real files contain it.
+	says('unif(min=0,max=6.5,trmin=6.5,trmax=0)', 'unif', /wrong way round/);
 	// A half-written one is never a problem: it is what a kind looks like
 	// before its numbers, and complaining would make it untypable.
 	assert(P.pdfProblems(P.parsePDF('logn(gm,gsd)', 'Logn4')).length === 0,
@@ -7530,10 +7604,23 @@ test('the help panel reads the Markdown these documents are written in', async (
 
 	// Headings become ids a table of contents can jump to, and two headings
 	// with one name do not become one id.
-	assert(md.slug('The project format') === 'the-project-format');
-	assert(md.slug('  ...  ') === 'section', 'never empty');
+	assert(md.headingId('The project format') === 'the-project-format');
+	assert(md.headingId('  ...  ') === 'section', 'never empty');
+	// As GitHub has them, where the documents are read too.
+	assert(md.headingId('The solver’s own settings') === 'the-solvers-own-settings', md.headingId('The solver’s own settings'));
+	assert(md.headingId('An explicit `dy/dt` term') === 'an-explicit-dydt-term', md.headingId('An explicit `dy/dt` term'));
+	assert(md.headingId('Kompartment — guide') === 'kompartment--guide', md.headingId('Kompartment — guide'));
 	const twice = md.parseMarkdown('## Units\n\n## Units');
-	assert(twice[0].id === 'units' && twice[1].id === 'units-2', JSON.stringify(twice));
+	assert(twice[0].id === 'units' && twice[1].id === 'units-1', JSON.stringify(twice));
+
+	// An example under an item of a list comes after the list, less the item's
+	// own indent.
+	const under = md.parseMarkdown('- one:\n\n  ```json\n  { "a": 1,\n    "b": 2 }\n  ```\n\nand on');
+	assert(JSON.stringify(under) === JSON.stringify([
+		{ type: 'list', ordered: false, items: ['one:'] },
+		{ type: 'code', text: '{ "a": 1,\n  "b": 2 }', language: 'json' },
+		{ type: 'paragraph', text: 'and on' },
+	]), JSON.stringify(under));
 
 	// And the documents themselves parse into something worth showing.
 	const { readFileSync } = await import('node:fs');
@@ -7549,6 +7636,17 @@ test('the help panel reads the Markdown these documents are written in', async (
 		for (const entry of md.outline(text)) {
 			assert(ids.has(entry.id), `${file}: nothing to jump to for ${entry.text}`);
 		}
+		// Nothing of the notation is left standing in the prose: a row of a
+		// table broken off from it, or an example that was not taken for one.
+		let fenced = false;
+		const rows = text.split('\n').filter((l) => {
+			if (/^\s*```/.test(l)) { fenced = !fenced; return false; }
+			return !fenced && /^\s*\|/.test(l);
+		}).length;
+		const inTables = blocks.filter((b) => b.type === 'table').reduce((n, b) => n + 2 + b.rows.length, 0);
+		assert(rows === inTables, `${file}: ${rows} lines of tables, and ${inTables} of them in a table`);
+		const loose = blocks.filter((b) => b.type !== 'code').flatMap((b) => b.items ?? [b.text ?? '']).filter((s) => s.includes('```'));
+		assert(!loose.length, `${file}: an example read as prose: ${loose[0]?.slice(0, 90)}`);
 		// No block is empty: an empty paragraph is a bug in the splitter.
 		for (const b of blocks) {
 			if (b.type === 'paragraph') assert(b.text.trim(), `${file}: blank paragraph`);
@@ -7571,9 +7669,10 @@ test('a canvas is told when the theme changes, by either route', async () => {
 	assert(/chart\?\.draw\(\)/.test(fn), 'the chart is not repainted');
 	assert(/renderJacobian\(\)/.test(fn), 'the Jacobian is not repainted');
 
-	// 1. the button.
+	// 1. the button, and the command box: both by the one way to set it.
 	const button = /\$\('#theme'\)\.addEventListener\('click'[\s\S]*?\n\t\}\);/.exec(app)?.[0];
-	assert(button && /themeChanged\(\)/.test(button),
+	const set = /function setTheme\(theme\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
+	assert(button && /setTheme\(/.test(button) && set && /themeChanged\(\)/.test(set),
 		'the theme button does not go through themeChanged');
 	assert(!/chart\?\.draw\(\);\n\t\}\);/.test(button),
 		'the button still repaints one canvas by hand, which is how the other was forgotten');
@@ -7614,8 +7713,14 @@ test('the Jacobian view is offered, and is wired to the worker', async () => {
 		'an answer is never accepted');
 	// Opening the view draws without being asked; only the check waits for a
 	// button.
-	assert(/if \(!generated\.pattern && !generated\.busy\) askJacobian\('pattern'\)/.test(app),
-		'the view does not draw itself');
+	assert(/if \(!generated\.pattern && !generated\.busy && !generated\.failed && !state\.running\) \{\n\t\taskJacobian\('pattern'\);/.test(app),
+		'the view does not draw itself, or asks during a run or again for what has failed');
+	assert(/if \(jacobianUp\(\) && !generated\.pattern\) renderJacobian\(\);/.test(/\nfunction setRunning\([\s\S]*?\n\}/.exec(app)[0]),
+		'opened during a run, the view is never drawn');
+	// By a counter of its own: a run made meanwhile moves the run's id on, and an
+	// answer that carried that one was dropped, with the view building for good.
+	assert(/id: generated\.asked,/.test(app) && /if \(m\.id !== generated\.asked \|\| !generated\.busy\) return false;/.test(app),
+		'its questions are numbered as runs');
 
 	// Both are thrown away by an edit, since the matrix is generated from the
 	// model: a stale "agrees" is worse than no answer at all.
@@ -7625,7 +7730,8 @@ test('the Jacobian view is offered, and is wired to the worker', async () => {
 	// hand and leave the revision counter alone, so every cache keyed on it --
 	// including the built system the worker keeps -- went on answering for the
 	// model that had just been closed.
-	assert(/state\.raw = raw;[\s\S]{0,600}?state\.rev \+= 1;/.test(app),
+	const put = /function setModel\(raw, source\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	assert(/\n\tstate\.raw = raw;[\s\S]*?\n\tstate\.rev \+= 1;/.test(put) && put.indexOf('state.rev += 1;') < put.indexOf('renderEditorViews();'),
 		'opening a model does not move the revision');
 
 	// The worker keeps the built system against that same counter, because
@@ -10002,12 +10108,13 @@ test('the run that is saved is the run of the model that is saved', async () => 
 	const app = readFileSync(new URL('src/ui/app.js', root), 'utf8');
 	const worker = readFileSync(new URL('src/worker/sim-worker.js', root), 'utf8');
 
-	const save = /async function saveFile\(as = 'json'(?:, \{ prepared = null(?:, sample = false)? \} = \{\})?\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	const save = /async function saveFile\(as = 'json'(?:, \{ [^}]* \} = \{\})?\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
 	// The layout signature cannot catch a changed rate -- it moves nothing --
 	// so a model edited since its run would pair with results that are not
 	// its own. Refused on the page, where the same test already draws the dot
-	// on Run.
-	assert(/if \(state\.dirty\) \{/.test(save), 'a changed model saves somebody else’s run');
+	// on Run -- and so for a run at another value, which is of the open model
+	// too, and for one realisation.
+	assert(/const why = notItsOwnRun\(\);\n\t\tif \(why\) \{/.test(save), 'a changed model saves somebody else’s run');
 	assert(/would not be the results of the model in it/.test(save),
 		'the refusal does not say what is wrong');
 	// And asked for before the folder is chosen: finding out afterwards is a
@@ -10264,12 +10371,14 @@ test('one realisation can be run again in full, and a tornado is a design of the
 	assert(/type: 'done', id,\n\t\t\t\treplayed: \{/.test(worker), 'a replay does not arrive as an ordinary run');
 	assert(/state\.results = \{\n\t\t\.\.\.payload, rev: state\.runRev \?\? state\.rev, runId: state\.runId, replayed, storedLog,/.test(app),
 		'the page forgets that a run is a replay');
-	// And a replay is no run at anybody's values: not a preview, not an app's.
-	assert(/preview: replayed == null \? state\.runPreview \?\? null : null,/.test(app), 'a replay is taken for a preview');
+	// And a replay is a run at values of somebody's own only where its sample was:
+	// an app's, at the controls it was drawn at.
+	assert(/function replayRealisation\(\{ drawn, preview = null, app = false, \.\.\.settings \}, index, of = null\) \{/.test(app)
+		&& /\n\tstate\.runPreview = preview;/.test(app) && /preview: state\.runPreview \?\? null,/.test(app), 'a replay is taken for a preview');
 	assert(/className: 'stat stat-replay'/.test(app), 'the status line does not name the realisation');
 	// A replay is not the model at its values: its states must never be reused
 	// for a later edit as though they were.
-	const rep = /function replayRealisation\(settings, index\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	const rep = /function replayRealisation\([^\n]*\) \{\n([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
 	assert(/state\.runKey = null;/.test(rep), 'a replay offers its states for reuse');
 });
 
@@ -10286,7 +10395,8 @@ test('a replay and dy/dp count the bar from the first output time; a page waitin
 		&& /state\.gridAt = 0;/.test(body('countAgainst')), 'countAgainst does not count from the first output time');
 	const rep = body('replayRealisation');
 	assert(/countAgainst\(raw\);\n\tsetRunning\(true\);/.test(rep), 'a replay counts against the last run’s times');
-	assert(/project: structuredClone\(raw\),/.test(rep), 'a replay sends another model than the one it counts against');
+	assert(/const raw = engineRaw\(\);/.test(rep) && /const project = asDrawn\(app \? [^\n]*\(raw, [^\n]*\) : raw, drawn\);/.test(rep)
+		&& /type: 'replay', id: state\.runId, project,/.test(rep), 'a replay sends another model than the one it counts against');
 	const sens = /onRun: \(parameters\) => \{([\s\S]*?)\n\t\t\},/.exec(app)?.[1] ?? '';
 	assert(/countAgainst\(raw\);\n\t\t\tsetRunning\(true\);/.test(sens) && /type: 'local-sensitivity'/.test(sens)
 		&& /project: structuredClone\(raw\),/.test(sens), 'dy/dp counts against the last run’s times');
@@ -10298,10 +10408,8 @@ test('a replay and dy/dp count the bar from the first output time; a page waitin
 	assert(/setInterval\(sayAlive, ALIVE_EVERY\);/.test(body('findEngines')), 'the page never says it is there');
 	assert(/\/engine\/clients\/\$\{encodeURIComponent\(engines\.client\)\}\/alive/.test(body('sayAlive'))
 		&& /!waitingOnEngine\(\)/.test(body('sayAlive')), 'the page says it is there to nobody, or all the time');
-	assert(/state\.running \|\| scenariosBusy\(\) \|\| !!state\.optOpen\?\.searching/.test(body('waitingOnEngine')),
-		'a run, a scenario beside it or a calibration is not waited on');
-	assert(/get searching\(\) \{ return state\.running != null; \}/
-		.test(readFileSync(new URL('../src/ui/optdialog.js', import.meta.url), 'utf8')), 'a calibration does not say it is searching');
+	assert(/state\.running \|\| scenariosBusy\(\) \|\| !!searchWorker \|\| !!verifyWorker/.test(body('waitingOnEngine')),
+		'a run, a scenario beside it, a calibration or a verification is not waited on');
 	// A job the server stopped on its own is said as the server's, not as a Stop.
 	assert(/if \(!cancelled && s\.why === 'unwatched'\) \{/.test(worker) && /serve\.py stopped the run on/.test(worker),
 		'a job serve.py stopped is said as the reader’s own Stop');
@@ -10395,22 +10503,22 @@ test('a run an engine holds is saved straight from it: serve.py puts the file to
 	assert(Array.from(bytes.subarray(4 + n)).join() === '1,2,3');
 	// Asked of the engine first, a sample's entries with it; a server from before this, and a run here, written here.
 	const save = body('saveFile');
-	assert(/const there = !!\(state\.results\?\.engineRun && engines\.token\);/.test(save)
-		&& /onEngine = there \? await saveOnEngine\(base, name, sampleParts, sampleHeld\) : null;\s+if \(!onEngine\) \{\s+if \(sampleHeld\) \(\{ parts: sampleParts \} = await requestSampleEntries\(prob\)\);\s+extra = \[\.\.\.await requestDataset\(`\$\{base\}\.json`\), \.\.\.sampleParts\];/.test(save),
+	assert(/const there = !!\(what\.results\?\.engineRun && engines\.token\);/.test(save)
+		&& /onEngine = there \? await saveOnEngine\(base, name, what, sampleParts, sampleHeld\) : null;\s+if \(!onEngine\) \{\s+if \(sampleHeld\) \(\{ parts: sampleParts \} = await requestSampleEntries\(prob\)\);\s+extra = \[\.\.\.await requestDataset\(`\$\{base\}\.json`, what\), \.\.\.sampleParts\];/.test(save),
 		'a run an engine holds is brought over to be saved');
 	assert(/if \(onEngine\) \{\s+await writeSavedOnEngine\(onEngine, handle\);/.test(save) && /if \(onEngine\) \{\s+downloadSavedOnEngine\(onEngine, name\);/.test(save),
 		'the file put together is not the one written');
 	assert(/if \(res\.status === 404 && said\.error === 'there is no such job'\) return null;/.test(body('saveOnEngine')), 'an older server fails the save');
-	assert(/model: `\$\{base\}\.json`, name: state\.raw\.name \?\? '', stamp: new Date\(\)\.toISOString\(\),\s+timing: r\.timing \?\? null, log: runLogFor\(\)\.split\('\\n'\),/.test(body('saveOnEngine')),
+	assert(/model: `\$\{base\}\.json`, name: what\.raw\.name \?\? '', stamp: new Date\(\)\.toISOString\(\),\s+timing: r\.timing \?\? null, log: what\.log\.split\('\\n'\),/.test(body('saveOnEngine')),
 		'the page’s account of the run is not the one the page writes');
 	// Written as it comes, none of it held here; or downloaded from where it waits.
 	assert(/await res\.body\.pipeTo\(await handle\.createWritable\(\)\);/.test(body('writeSavedOnEngine')));
 	assert(/el\('a', \{ href: `\/engine\/saves\/\$\{ticket\}`, download: name \}\)/.test(body('downloadSavedOnEngine')));
 	// The model and its data file, as a ZIP of the model holds them, for the file put together there and here alike;
 	// under the name the dialog and a download suggest, since a download takes the server's name for it over its own.
-	assert(/const bytes = await zip\(\[\.\.\.modelEntries\(model\), \.\.\.\(extra \?\? \[\]\)\]\);/.test(app)
-		&& /async function saveOnEngine\(base, name, after = \[\], sample = null\) \{\s+const r = state\.results;\s+const written = modelToWrite\(name\);/.test(app)
-		&& /body: frameSave\(\{ file: name, meta, sample \}, modelEntries\(written\), after\),/.test(app));
+	assert(/const bytes = await zip\(\[\.\.\.modelEntries\(model, dataFile\), \.\.\.\(extra \?\? \[\]\)\]\);/.test(app)
+		&& /async function saveOnEngine\(base, name, what, after = \[\], sample = null\) \{\s+const r = what\.results;\s+const written = modelToWrite\(name, what\.raw\);/.test(app)
+		&& /body: frameSave\(\{ file: name, meta, sample \}, modelEntries\(written, what\.dataFile\), after\),/.test(app));
 });
 
 test('a sample an engine holds is saved with the run from there: serve.py takes its series from the engine, the page gives the rest', async () => {
@@ -10449,12 +10557,12 @@ test('a sample an engine holds is saved with the run from there: serve.py takes 
 	const save = body('saveFile');
 	assert(/\(\{ parts: sampleParts, engine: sampleHeld \} = await requestSampleEntries\(prob,\s+\{ series: !\(there && engines\.info\?\.saves\?\.includes\('sample'\)\) \}\)\);/.test(save),
 		'a sample is taken from the engine by a server that does not say it can');
-	assert(/worker\.postMessage\(\{ type: 'sample-entries', id: prob\.runId, stamp: new Date\(\)\.toISOString\(\), series \}\);/.test(body('requestSampleEntries'))
+	assert(/worker\.postMessage\(\{ type: 'sample-entries', id: prob\.runId, stamp: new Date\(\)\.toISOString\(\), series, drawn: prob\.drawn \}\);/.test(body('requestSampleEntries'))
 		&& /if \(m\.ok\) resolve\(\{ parts: m\.parts, engine: m\.engine \?\? null \}\);/.test(body('requestSampleEntries')));
 	// The worker leaves the series out only where an engine holds the sample, and says under which id.
 	assert(/const there = msg\.series === false && held\.sample\.onEngine;/.test(worker)
 		&& /type: 'sample-entries', id: msg\.id, ok: true, parts, engine: there \? held\.sample\.handle\.job : null,\s+\}, parts\.filter\(\(e\) => e\.bytes\)\.map\(\(e\) => e\.bytes\.buffer\)\);/.test(worker));
-	assert(/async entries\(\{ stamp = null, series = true \} = \{\}\) \{\s+if \(!series\) return sampleEntries\(this\.result, \{ stamp, series: false \}\);/.test(engineSample),
+	assert(/async entries\(\{ stamp = null, series = true, drawn = null \} = \{\}\) \{\s+if \(!series\) return sampleEntries\(this\.result, \{ stamp, series: false, drawn \}\);/.test(engineSample),
 		'the sample’s realisations are fetched to be left out');
 	// The server says so, and only one that does is asked.
 	assert(/"saves": \["run", "sample"\]/.test(serve));
@@ -10528,7 +10636,7 @@ test('a results file an engine opens: only its model and what says what the run 
 		&& /return directory\?\.has\(DATASET_META\) \? directory : null;/.test(body('engineDirectory')));
 	const open = body('openModelFile');
 	assert(/const directory = read \? null : await engineDirectory\(file\)\.catch\(\(\) => null\);/.test(open)
-		&& /readModelFile\(file, \{ onStage: \(stage\) => showOpening\(stage, file\.name\), directory \}\)/.test(open));
+		&& /readModelFile\(file, \{ onStage: show, directory \}\)/.test(open));
 	// Asked first only of what is read here: the run goes to the engine.
 	assert(/\(readHere\(name\) \? e\.uncompressedSize : 0\)/.test(open) && /if \(here > LARGE_FILE\) \{/.test(open));
 	assert(/\? await unzipFile\(file, directory, \{ want: readHere, large \}\)/.test(app)
@@ -10539,7 +10647,7 @@ test('a results file an engine opens: only its model and what says what the run 
 	// or let go of.
 	assert(/let handing = directory \|\| read\?\.dataset\?\.file \? handOver\(file\) : null;/.test(open)
 		&& open.indexOf('handOver(file)') < open.indexOf('await readModelFile(')
-		&& /const handed = handing && dataset\.file \? await handing : null;\s+if \(handed\) handing = null;\s+openDataset\(dataset, file\.name, handed\);/.test(open)
+		&& /const handed = handing && dataset\.file \? await handing : null;\s+if \(!still\(\)\) return;\s+if \(handed\) handing = null;\s+openDataset\(dataset, file\.name, handed\);/.test(open)
 		&& /\} finally \{\s+\/\/ Handed over, and not passed on to be opened: let go of\.\s+letGoOfHanded\(handing\);/.test(open));
 	assert(/const handed = \{ file: msg\.handed \?\? null \};\s+if \(!handed\.file\) \{/.test(worker), 'a file the page handed over is handed over again');
 	// The worker hands it over and has the engine open the run, then the sample; reads it itself where it cannot.
@@ -10548,7 +10656,7 @@ test('a results file an engine opens: only its model and what says what the run 
 	assert(/await engineArchive\(msg, 'open', \{ file: handed\.file, part: 'run', \.\.\.KEPT, \.\.\.besideOf\(msg\) \}\)/.test(worker)
 		&& /await engineArchive\(msg, 'open', \{ file, part: 'sample', keep: true, \.\.\.besideOf\(msg\) \}\)/.test(worker)
 		&& /if \(\[404, 405, 413, 507\]\.includes\(res\.status\)\) return false;/.test(worker)
-		&& /fetch\(`\/engine\/files\/\$\{handed\.file\}\/forget`/.test(worker));
+		&& /engineFetch\(`\/engine\/files\/\$\{handed\.file\}\/forget`/.test(worker));
 	assert(/'engine-handing': 'Handing the file to \{engine\}…',/.test(app) && /'engine-opening': 'Opening the run on \{engine\}…',/.test(app));
 	// The server says it opens them, and only one that does is handed a file.
 	assert(/"opens": \["run", "sample", "beside"\]/.test(serve));
@@ -10625,12 +10733,11 @@ test('a run kept beside the next ones stays on the engine that holds it, read by
 		return { ok: a.status === 200, status: a.status, json: async () => a.body };
 	};
 	try {
-		const held = { handle: { engine: { name: 'cpp', token: 't', client: 'c' }, job: 'j1' }, headers: { 'X-Kompartment-Token': 't' } };
-		const keepBeside = EngineResults.prototype.keepBeside;
-		assert(await keepBeside.call(held) === 'k9' && said[0][0] === '/engine/runs/j1/keep' && said[0][1] === 'POST', JSON.stringify(said));
-		assert(await keepBeside.call(held) === null, 'a server from before this is taken for a refusal');
+		const held = Object.assign(Object.create(EngineResults.prototype), { handle: { engine: { name: 'cpp', token: 't', client: 'c' }, job: 'j1' } });
+		assert(await held.keepBeside() === 'k9' && said[0][0] === '/engine/runs/j1/keep' && said[0][1] === 'POST', JSON.stringify(said));
+		assert(await held.keepBeside() === null, 'a server from before this is taken for a refusal');
 		let refused = '';
-		try { await keepBeside.call(held); } catch (e) { refused = e.message; }
+		try { await held.keepBeside(); } catch (e) { refused = e.message; }
 		assert(/^No engine holds that run any more/.test(refused), refused);
 	} finally {
 		globalThis.fetch = real;
@@ -10719,10 +10826,10 @@ test('a kept run’s outputs a block at a time: what the engines send reads back
 		&& same(Array.from({ length: held.length }, (_, k) => held.at(k)), cases[0].outputs));
 	assert(holding({ outputs: cases[0].outputs }).outputs() === cases[0].outputs);
 	// Asked of the engine for every run it keeps -- a run, a file's run opened, an edit worked out, a realisation
-	// replayed -- and not of a sample, which sends no outputs of the run.
+	// replayed, a problem of the verification -- and not of a sample, which sends no outputs of the run.
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
 	assert(/engineArchive\(msg, 'replay', \{\s+\.\.\.KEPT, index: msg\.index,/.test(worker)
-		&& (worker.match(/\bKEPT\b/g) ?? []).length === 5, 'a kept run is not asked for its outputs a block at a time');
+		&& (worker.match(/\bKEPT\b/g) ?? []).length === 6, 'a kept run is not asked for its outputs a block at a time');
 });
 
 test('a finished run crosses to the page with its outputs a block at a time, and the page lists them again as it takes it: the list a run here has, key for key', async () => {
@@ -11476,7 +11583,7 @@ test('a shared solubility can be shared by atoms rather than by activity', async
 
 	// The dialog offers the basis on a shared scheme.
 	const insp = readFileSync(new URL('../src/ui/inspector.js', import.meta.url), 'utf8');
-	assert(/selectField\('Summed as', avail\.basisOf\(a\)/.test(insp), 'no way to choose the basis');
+	assert(/selectField\('Summed as', a\.basis \|\| avail\.basisOf\(a\)/.test(insp), 'no way to choose the basis');
 	assert(/into\(\)\.basis = 'moles'; else delete into\(\)\.basis/.test(insp), 'the basis is not written, or not cleared');
 });
 
@@ -11508,6 +11615,11 @@ test('a run keeps a log of what it was, and a saved result carries it', async ()
 	const replayText = L.runLogText(L.runLogLines({ project: raw, payload,
 		replayed: { index: 733, iterations: 1000, seed: 7, values: [{ name: 'Kd[I-129]', value: 0.02, held: false }] } }));
 	assert(/realisation 734 of 1000, seed 7/.test(replayText) && /Kd\[I-129\] = 0\.02/.test(replayText), replayText);
+	// And so does a run at other values than the model's, which its settings do not tell.
+	const at = L.runLogLines({ project: raw, payload, values: [{ key: 'geoTransit', value: 0.01 }, { key: 'Scenario', value: 'Wet' }] });
+	const from = at.indexOf('this run was made at other values than the model’s');
+	assert(from > 0 && at.slice(from + 1, from + 4).join('|') === '  geoTransit = 0.01|  Scenario = Wet|', at.join('\n'));
+	assert(!/other values/.test(text), 'a run of the model’s own is said to be at others');
 	// A probabilistic run appends its own account.
 	const probLines = L.probabilisticLogLines({ iterations: 60, plan: [], stats: {
 		seed: 1, latin: true, sampled: 15, correlated: 6, correlationAdjusted: 0, correlationProblems: ['x is not a sampled input'],
@@ -11532,7 +11644,7 @@ test('a run keeps a log of what it was, and a saved result carries it', async ()
 	const app = readFileSync(new URL('src/ui/app.js', root), 'utf8');
 	const worker = readFileSync(new URL('src/worker/sim-worker.js', root), 'utf8');
 	assert(/className: 'ghost stat-log'/.test(app) && /function openRunLog\(\)/.test(app), 'no run log on the page');
-	assert(/log: runLogFor\(\)\.split\('\\n'\),/.test(app), 'the save does not carry the log');
+	assert(/log: state\.results \? runLogFor\(\) : '',/.test(app) && /log: log\.split\('\\n'\),/.test(app), 'the save does not carry the log');
 	assert(/storedLog\?\.length/.test(app) && /as saved with the results/.test(app), 'an opened result forgets its log');
 	assert(/log: Array\.isArray\(data\.meta\.log\) \? data\.meta\.log : null,/.test(worker), 'the worker drops the stored log');
 
@@ -11543,7 +11655,7 @@ test('a run keeps a log of what it was, and a saved result carries it', async ()
 	const saveDialog = readFileSync(new URL('src/ui/savedialog.js', root), 'utf8');
 	const fn = (name) => new RegExp(`\\n(?:async )?function ${name}\\([^)]*\\) \\{([\\s\\S]*?)\\n\\}`).exec(app)?.[1] ?? '';
 	const saveText = fn('saveText');
-	assert(/window\.showSaveFilePicker\(\{/.test(saveText) && /suggestedName: name,/.test(saveText),
+	assert(/await showSavePicker\(\{/.test(saveText) && /suggestedName: name,/.test(saveText),
 		'Save as text does not ask where');
 	assert(/e\?\.name === 'AbortError'\) return false;/.test(saveText), 'cancelling the save dialog saves anyway');
 	assert(/handle\.createWritable\(\)/.test(saveText) && /flash\(`Saved \$\{handle\.name\}\.`/.test(saveText),
@@ -11552,10 +11664,10 @@ test('a run keeps a log of what it was, and a saved result carries it', async ()
 		'where there is no save dialog, the download does not say where the file went');
 	const copyText = fn('copyText');
 	assert(/navigator\.clipboard\.writeText\(text\)/.test(copyText), 'Copy does not copy the text itself');
-	assert(/\(document\.querySelector\('dialog:modal'\) \?\? document\.body\)\.append\(area\)/.test(copyText)
+	assert(/\(frontWindow\(\) \?\? document\.body\)\.append\(area\)/.test(copyText)
 		&& /document\.execCommand\('copy'\)/.test(copyText),
 		'Copy has no way round a browser that refuses the Clipboard API');
-	assert(/all \$\{lines\} lines/.test(copyText), 'Copy does not say how much it copied');
+	assert(/const lines = many === 1 \? '\.' : ` — all \$\{many\.toLocaleString\(\)\} lines\.`;/.test(copyText), 'Copy does not say how much it copied');
 	const logWindow = fn('openRunLog');
 	assert(/logPre\(text\)/.test(logWindow) && /copyText\(text, 'the run log'\)/.test(logWindow)
 		&& /saveText\(`\$\{slug\(state\.raw\.name\)\}-run-log\.txt`, text, 'Run log'\)/.test(logWindow)
@@ -11606,11 +11718,11 @@ test('auto-run starts off', async () => {
 	// And nothing runs behind the switch's back when a model is opened -- only
 	// a Run pressed while it was on its way, which is a run asked for.
 	const set = /function setModel\(([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
-	assert(/const asked = runOnArrival;\n\trunOnArrival = false;\n\tif \(state\.autoRun \|\| asked\) runSimulation\(asked \? \{ manual: true \} : \{\}\);/.test(set),
+	assert(/const asked = runOnArrival;\n\trunOnArrival = false;\n\tif \(\(state\.autoRun && !withRun\) \|\| asked\) runSimulation\(asked \? \{ manual: true \} : \{\}\);/.test(set),
 		'opening a model runs it whatever the switch says');
 	// That owed run is only ever set by a Run asked for by hand with no model yet.
 	const runFn = /function runSimulation\(opts = \{\}\) \{([\s\S]*?)\n\tlet project;/.exec(app)?.[1] ?? '';
-	assert(/if \(!state\.raw\) \{\n\t\tif \(opts\.manual\) runOnArrival = true;\n\t\treturn;\n\t\}/.test(runFn),
+	assert(/if \(!state\.raw\) \{\n\t\tif \(opts\.manual\) runOnArrival = true;\n\t\treturn 'waits';\n\t\}/.test(runFn),
 		'a run asked for before the model arrived is lost or crashes');
 	assert((app.match(/runOnArrival = true/g) ?? []).length === 1, 'something else owes a run on arrival');
 	// The error the page shows before its first model must not itself throw.
@@ -11635,12 +11747,20 @@ test('Stop switches auto-run off', async () => {
 	// a page nobody sees, and the worker is ended at once -- a hidden page runs
 	// no timers, and Stop's moment for the worker would wait out the whole
 	// time the page is away, the worker frozen with everything it holds.
+	const left = /\n\tif \(leaving\) \{([\s\S]*?)\n\t\}/.exec(cancel)?.[1] ?? '';
 	assert(/const wasAuto = state\.autoRun && !keepAutoRun && !leaving;/.test(cancel)
-		&& /if \(!leaving\) flash\(wasAuto/.test(cancel),
+		&& /setRunning\(false\);\n\t\treturn;/.test(left) && !/flash\(/.test(left) && cancel.indexOf('if (leaving) {') < cancel.indexOf('flash(wasAuto'),
 		'leaving the page while a run goes switches auto-run off, or says Stopped');
-	assert(/if \(leaving\) kill\(\);\n\t\telse setTimeout\(kill, STOP_GRACE\);/.test(cancel)
-		&& /detachResults\(leaving \? LEFT : true\);/.test(cancel),
+	assert(/dropWorker\(LEFT\);/.test(left) && !/setTimeout|\.then/.test(left),
 		'a run going as the page is left is not ended at once, or its results not said to be let go');
+	// The worker that holds the run and the sample from before is kept where it
+	// hears that it is to stop, and ended where it does not.
+	const end = /\nfunction endWork\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	assert(/setTimeout\(end, STOP_GRACE\);\n\t\tgoing\.postMessage\(\{ type: 'cancel' \}\);/.test(end) && /m\?\.type === 'cancelled'/.test(end)
+		&& /m\?\.type === 'settled'/.test(end) && /if \(worker === going\) dropWorker\(STOPPED\);/.test(end),
+	'a Stop ends the worker that heard it, or waits for ever for one that does not');
+	// Nor is what the run had still to say taken in after it.
+	assert(cancel.indexOf('state.runId += 1;') > 0 && cancel.indexOf('state.runId += 1;') < cancel.indexOf('endWork()'), 'a run that ends as it is stopped is shown');
 	// The switch is one the person set, so the control has to show what
 	// happened to it rather than the state changing behind it.
 	assert(/#autorun/.test(cancel) && /checked = false/.test(cancel),
@@ -11651,8 +11771,9 @@ test('Stop switches auto-run off', async () => {
 	// And the two things that made Stop mean stop are still there beside it:
 	// the queued run dropped, and the timer of an edit whose 350 ms have not
 	// elapsed cleared.
-	assert(/runWanted = false/.test(cancel), 'a queued run survives Stop again');
-	assert(/clearTimeout\(autoRunTimer\)/.test(cancel), 'a pending auto-run survives Stop');
+	const owed = /function oweNothing\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	assert(/\n\toweNothing\(\);\n/.test(cancel) && /runWanted = null/.test(owed), 'a queued run survives Stop again');
+	assert(/clearTimeout\(autoRunTimer\)/.test(owed), 'a pending auto-run survives Stop');
 
 	// Not the slow-solve hold, which is a different thing and must stay
 	// invisible: nobody asked for that one, so it does not touch the switch.
@@ -11693,7 +11814,7 @@ test('a problem stays until it is fixed, and stale results are shown under what 
 	assert(publish && /rescanProblems\(\{ rail: false \}\)/.test(publish),
 		'the edit path renders the rail twice again');
 	const scan = /function rescanProblems\(\{ rail = true \} = \{\}\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
-	assert(scan && /if \(rail\) renderRail\(\)/.test(scan),
+	assert(scan && /if \(rail\) \{\s*renderRail\(\);/.test(scan),
 		'the scan no longer offers to skip the rail');
 	// The two callers that scan *after* they render still get it, since a
 	// model can arrive from a file with something already wrong in it.
@@ -11739,12 +11860,13 @@ test('what has changed since a run is listed in the model’s terms, each saying
 			{ name: 'Sea', initial: '0', unit: 'Bq', comment: 'deep' },
 			{ name: 'Soil', initial: '0', index_lists: ['RN'], entries: [{ index: { RN: 'A' }, initial: '1', comment: 'x' }] },
 			{ name: 'Well', initial: '0' },
-			{ name: 'Pond', initial: '0' },
+			{ name: 'Pond', initial: '0', dydt: '-0.1 * Pond' },
 			{ name: 'Gone', initial: '0' },
+			{ name: 'Mire', initial: '2', dydt: '-0.3 * Mire' },
 		],
 		parameters: [{ name: 'k', value: 0.1, enabled: true }, { name: 'q', value: 1 }],
 		transfers: [{ name: 'T', from: 'Lake', to: 'Sea', rate: 'k' }],
-		layout: { Lake: { x: 0, y: 0 }, Well: { x: 5, y: 7 } },
+		layout: { Lake: { x: 0, y: 0 }, Well: { x: 5, y: 7 }, Mire: { x: 8, y: 7 } },
 		view: { show_grid: true },
 	};
 	const frozen = JSON.stringify(before);
@@ -11763,6 +11885,10 @@ test('what has changed since a run is listed in the model’s terms, each saying
 	after.layout.Bore = after.layout.Well;
 	delete after.layout.Well;
 	after.compartments[4].system = 'NF';
+	// One that reads itself reads it by its new name.
+	Object.assign(after.compartments[6], { name: 'Fen', dydt: '-0.3 * Fen' });
+	after.layout.Fen = after.layout.Mire;
+	delete after.layout.Mire;
 	after.compartments.splice(5, 1);
 	after.compartments.push({ name: 'Fresh', initial: '0' });
 	after.parameters[0] = { enabled: true, value: 0.1, name: 'k' };
@@ -11799,6 +11925,8 @@ test('what has changed since a run is listed in the model’s terms, each saying
 	assert(bore.change === 'renamed' && bore.to === 'Bore', JSON.stringify(bore));
 	const pond = one((c) => c.block === 'Pond', 'the move');
 	assert(pond.change === 'moved' && pond.to === 'NF.Pond', JSON.stringify(pond));
+	const mire = one((c) => c.block === 'Mire', 'the rename of a block that reads itself');
+	assert(mire.change === 'renamed' && mire.to === 'Fen', JSON.stringify(mire));
 	// Gone deleted and Fresh made are alike in everything but the name, and
 	// are still not one block renamed.
 	assert(one((c) => c.block === 'Gone', 'the deletion').change === 'removed');
@@ -11863,8 +11991,10 @@ test('the results on screen keep a copy of the model they were run from, and the
 		=== (app.match(/state\.results = null;/g) ?? []).length, 'a copy outlives its results');
 	// Read once a run, compared once a revision.
 	const changes = /function resultChanges\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
-	assert(/if \(changesFor\.text !== text\)/.test(changes) && /if \(changesFor\.rev !== state\.rev\)/.test(changes)
-		&& /modelChanges\(changesFor\.model, state\.raw\)/.test(changes), 'the copy is read or compared too often');
+	const ran = /function ranModel\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	assert(/if \(ranFor\.text !== text\) \{/.test(ran) && /JSON\.parse\(text\)/.test(ran)
+		&& /if \(changesFor\.model !== model \|\| changesFor\.rev !== state\.rev\) \{/.test(changes)
+		&& /modelChanges\(model, state\.raw\)/.test(changes), 'the copy is read or compared too often');
 	// The notice: the changes, a few at a time, quiet where none moves a number.
 	const notice = /function staleNotice\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
 	assert(/const all = \[\.\.\.moving, \.\.\.changes\.filter\(\(c\) => !c\.numeric\)\];/.test(notice), 'what moves a number is not first');
@@ -12151,18 +12281,21 @@ test('auto-run keeps up with a slow solver instead of giving up on it', async ()
 	// used to leave the model dirty with no run coming and only the Run button
 	// to get out of it.
 	const run = /function runSimulation\(opts = \{\}\) \{([\s\S]*?)\n\tlet project;/.exec(app)?.[1];
-	assert(run && /if \(state\.running\) \{\s*\n\s*runWanted = true;/.test(run),
+	assert(run && /if \(state\.running\) \{\s*\n\s*runWanted = \{ \.\.\.opts, manual: !!opts\.manual \|\| !!runWanted\?\.manual \};\s*\n\s*return 'waits';/.test(run),
 		'a run refused because one is going is still dropped');
 	const running = /function setRunning\(on(?:, \{ keepStatus = false \} = \{\})?\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
 	// Both ways of asking are honoured: the timer's when auto-run is on, and
 	// a Run pressed during the run when it is off -- which used to be
 	// forgotten the moment the run ended.
 	assert(running && /if \(!runWanted\) return;/.test(running)
-		&& /runWanted = false;/.test(running)
+		&& /runWanted = null;/.test(running)
 		&& /if \(!state\.dirty\) return;/.test(running)
 		&& /if \(state\.autoRun\) scheduleAutoRun\(\);/.test(running)
-		&& /else if \(manual\) runSimulation\(\{ manual: true \}\);/.test(running),
+		&& /else if \(wanted\.manual\) runSimulation\(\{ manual: true \}\);/.test(running),
 		'nothing launches the run that was waiting');
+	// A run at other values than the model's is owed though the model is as it was run.
+	assert(/if \(wanted\.substitute\) \{ runSimulation\(wanted\); return; \}/.test(running) && running.indexOf('wanted.substitute') < running.indexOf('if (!state.dirty) return;'),
+		'a value that was asked for during a run is never run at');
 	// In `setRunning` rather than in `acceptResults`, so a run that failed or
 	// was stopped still lets the edits made during it have their turn.
 	assert(/state\.running = on;/.test(running), 'setRunning is not where it happens');
@@ -12171,8 +12304,9 @@ test('auto-run keeps up with a slow solver instead of giving up on it', async ()
 	// would otherwise queue one an instant after the Stop and compute the
 	// very thing that was just stopped.
 	const cancel = /function cancelSimulation\(\{ keepAutoRun = false, leaving = false \} = \{\}\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
-	assert(cancel && /runWanted = false;/.test(cancel)
-		&& /clearTimeout\(autoRunTimer\);/.test(cancel) && /autoRunTimer = null;/.test(cancel),
+	const owed = /function oweNothing\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	assert(cancel && /\n\toweNothing\(\);\n/.test(cancel) && /runWanted = null;/.test(owed)
+		&& /clearTimeout\(autoRunTimer\);/.test(owed) && /autoRunTimer = null;/.test(owed),
 		'stopping a run lets another start anyway');
 
 	// The brake on a slow model is scoped to the solver that was slow. SciPy's
@@ -13263,13 +13397,12 @@ test('an empty model is a state the interface has something to say about', async
 	assert(!/r\.columns\[i\]\.|r\.columns\[j\]\[/.test(app),
 		'something still reads a column without going through `column`');
 
-	// A parameter is never what the chart opens on unless it is all there is.
-	const def = /function pickDefaultSeries\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
-	assert(def && /kind !== 'parameter'/.test(def),
-		'a chart of a real model opens on its constants');
+	// A parameter is never what the chart opens on unless it is all there is
+	// (`outputsFirst`, in test/charting.js).
+	assert(/state\.selected = outputsFirst\(outs,/.test(app), 'the chart opens on something else than `outputsFirst` says');
 
 	// The JSON tab replaces the model, so results from the old one are stale.
-	const apply = /function applyModelEditor\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
+	const apply = /function applyModelEditor\([^)]*\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
 	assert(apply && /state\.rev \+= 1/.test(apply),
 		'applying JSON leaves the last model\u2019s curves on the chart');
 
@@ -13330,7 +13463,7 @@ test('the diagram says nothing about a block on hover unless asked to', async ()
 	// outflow, an inflow (either icon), a pipe, and every influence arrow.
 	for (const [what, re] of [
 		['a sub-system', /this\._tip\(g, \(n\.transport\n/],
-		['a lookup table', /this\._tip\(g, `\$\{n\.name\} -- \$\{summariseTable\(n\.block\)\}/],
+		['a lookup table', /this\._tip\(g, `\$\{n\.name\} — \$\{summariseTable\(n\.block\)\}/],
 		['a symbol', /this\._tip\(g, `\$\{n\.name\} — shown as \$\{plain\}`\);/],
 		['an outflow', /this\._tip\(g, `\$\{conn\.name\}: leaves the model/],
 		['a pipe', /this\._tip\(g, `\$\{conn\.name\} \$\{inward \? 'comes from' : 'goes to'\}/],
@@ -13377,14 +13510,14 @@ test('a distribution that has never been set opens on the normal curve', async (
 	// normal curve is the shape somebody reaches for with a value and an
 	// uncertainty and nothing more, and its two fields are the ones that can be
 	// filled in without first deciding what kind of spread this is.
-	const draft = /let draft = spec(?: && kindInfo\(spec\.kind\))?\n\t\t\? JSON[\s\S]*?\n\t\t: \{\n\t\t\tkind: '([^']+)'/.exec(ed2)?.[1];
+	const draft = /let draft = readable\n\t\t\? JSON[\s\S]*?\n\t\t: \{\n\t\t\tkind: '([^']+)'/.exec(ed2)?.[1];
 	assert(draft === 'norm', `opens on '${draft}'`);
 	// And it is a real kind with the two fields the comment claims.
 	assert(PDF_KINDS.norm, 'norm is not a shape the editor knows');
 	assert(PDF_KINDS.norm.params.map((p) => p.key).join() === 'mean,sd',
 		PDF_KINDS.norm.params.map((p) => p.key).join());
 	// An existing distribution is untouched by this: it opens on its own shape.
-	assert(/let draft = spec(?: && kindInfo\(spec\.kind\))?\n\t\t\? JSON\.parse\(JSON\.stringify\(spec\)\)/.test(ed2),
+	assert(/const given = writtenSpec\(spec\);\n\tconst readable = given && kindInfo\(given\.kind\);/.test(ed2) && /let draft = readable\n\t\t\? JSON\.parse\(JSON\.stringify\(given\)\)/.test(ed2),
 		'a distribution that exists is not opened on its own shape');
 });
 
@@ -13452,7 +13585,7 @@ test('the distribution editor draws a log axis in ln x, with minor ticks, and ma
 		'a distribution not filled in marks a value');
 	// The chart and the note read the same number.
 	const src = readFileSync(new URL('../src/ui/pdfeditor.js', import.meta.url), 'utf8');
-	assert(/paint\(canvas, draft, fixed\)/.test(src), 'the chart is not given the value');
+	assert(/paint\(canvas, read\(\), fixed\)/.test(src), 'the chart is not given the value');
 	assert(/if \(fixed != null && span && \(fixed < span\[0\] \|\| fixed > span\[1\]\)\)/.test(src),
 		'the note reads a different value from the chart');
 	// The block's settings hand the value over as it is. Number() of it made a
@@ -13650,7 +13783,7 @@ test('the three blocks a model is mostly made of are one click away', async () =
 		'the sub-system is captured too early, or is not the one on screen');
 	assert(/state\.selection = \{ kind: spec\.kind, name: qname \};/.test(add),
 		'what was added is not selected');
-	assert(/modelChanged\(\);/.test(add), 'the model is not told');
+	assert(/if \(!modelChanged\(\)\) return;/.test(add), 'the model is not told, or what it took back is said to be there');
 	// Where it went, when that is not the top level: the tree lists every
 	// sub-system's blocks together, so one added inside a sub-system you are
 	// not looking at is otherwise added in silence.
@@ -14820,12 +14953,16 @@ test('the block search matches names the way a search box should', () => {
 		delays: [{ name: 'Soil_before', target: 'Soil', delay: '10' }],
 		triggers: [{ name: 'Dry', first: 'Water', second: '0' }],
 		functions: [{ name: 'Soil_f', parameters: ['x'], equation: 'x*2' }],
+		inflows: [{ name: 'Rain', to: 'Water' }],
+		farfields: [{ name: 'Rock' }],
+		waste_packages: [{ name: 'Casks' }],
+		events: [{ name: 'Quake' }],
 	};
 	const names = (f) => ed.searchBlocks(project, f).map((b) => b.name).sort().join(',');
 
 	// No filter means the whole model, not none of it.
 	const all = ed.allBlocks(project).length;
-	assert(all === 16, `${all} blocks in the fixture`);
+	assert(all === 20, `${all} blocks in the fixture`);
 	assert(ed.searchBlocks(project, {}).length === all);
 	assert(ed.searchBlocks(project, { query: '', kinds: [] }).length === all);
 
@@ -14875,11 +15012,12 @@ test('the block search matches names the way a search box should', () => {
 	// Every kind the interface offers has to be a kind blocks actually carry,
 	// or a filter would silently match nothing.
 	const kinds = new Set(ed.allBlocks(project).map((b) => b.kind));
-	for (const k of ed.SEARCH_KINDS) {
-		if (k === 'inflow') continue; // this fixture has none
-		assert(kinds.has(k), `no block has kind '${k}'`);
-	}
-	assert(ed.SEARCH_KINDS.length === 14, ed.SEARCH_KINDS.join(','));
+	for (const k of ed.SEARCH_KINDS) assert(kinds.has(k), `no block has kind '${k}'`);
+	// And every kind there is can be asked for: a pathway, a waste package and an
+	// event could not.
+	const every = Object.values(ed.SINGULAR);
+	assert(every.length === 17 && every.every((k) => ed.SEARCH_KINDS.includes(k)) && ed.SEARCH_KINDS.length === every.length,
+		`${every.filter((k) => !ed.SEARCH_KINDS.includes(k)).join(', ') || ed.SEARCH_KINDS.join(', ')}`);
 });
 
 test('the block tree is the model in the shape its sub-systems put it in', () => {
@@ -16309,6 +16447,18 @@ test('an explicit reference to a disabled index says so', () => {
 		})),
 		/'Mire' is disabled in 'Object'/, 'disabled index reference',
 	);
+	// Off in the list is off in what is some of it, and the word is of the list where it can be switched on.
+	const some = (mire, equation) => () => buildSystem(new Project({
+		index_lists: [
+			{ name: 'Object', indices: ['Lake', { name: 'Mire', enabled: mire }, { name: 'Sea', enabled: false }] },
+			{ name: 'Wet', sub_set_of: 'Object', indices: ['Lake', 'Mire'] },
+		],
+		compartments: [{ name: 'C', index_lists: ['Wet'], initial: '0' }],
+		expressions: [{ name: 'E', index_lists: [], equation }],
+	}));
+	some(true, 'C[Mire]')();
+	expectError(some(false, 'C[Mire]'), /E: 'Mire' is disabled in 'Object', so 'C\[Mire\]' has no value\./, 'an index of a sub-set');
+	expectError(some(false, 'C[Sea]'), /E: 'Sea' is not an index of any list that 'C' is indexed by \(Wet\)/, 'one that the sub-set has not');
 });
 
 test('setBlockDimensions changes the state count and drops stale entries', () => {
@@ -16841,6 +16991,59 @@ test('a material that is not a radionuclide carries its own unit', () => {
 	assert(units.join() === 'Bq/m3,Bq/m3', units.join());
 });
 
+test('a block that states no unit is in its material’s where it holds an inventory or hands one on, and in none anybody has named otherwise', () => {
+	const nuclides = ['Radionuclides'];
+	const all = ['Contaminants'];
+	const r = run({
+		simulation: { start_time: 0, end_time: 4, output_points: 5, spacing: 'linear', solver: 'dp45', rtol: 1e-6, abstol: 1e-9, time_unit: 'year' },
+		index_lists: [
+			{ name: 'Contaminants', for_contaminants: true, indices: [{ name: 'C-14' }, { name: 'Carbon', unit: 'kgC' }] },
+			{ name: 'Radionuclides', for_nuclides: true, sub_set_of: 'Contaminants', indices: [{ name: 'C-14' }] },
+			{ name: 'Obj', indices: [{ name: 'a' }, { name: 'b' }] },
+		],
+		compartments: [
+			{ name: 'A', initial: '4', index_lists: all }, { name: 'B', initial: '2', index_lists: all },
+			{ name: 'Pools', initial: '1', index_lists: ['Obj', 'Contaminants'] },
+			{ name: 'Told', initial: '1', index_lists: all, unit: 'Bq/m^3' },
+			{ name: 'Inner.C', initial: '1', index_lists: all },
+		].map((c) => (c.name === 'Inner.C' ? { ...c, name: 'C', system: 'Inner' } : c)),
+		parameters: [
+			{ name: 'fraction', value: 0.5, index_lists: nuclides },
+			{ name: 'rate', value: 0.5, index_lists: nuclides, unit: '1/year' },
+		],
+		lookups: [{ name: 'Table', index_lists: nuclides, points: [[0, 1], [4, 2, { kind: 'unif', params: { min: 1, max: 3 } }]] }],
+		expressions: [
+			{ name: 'Same', equation: ' A ', index_lists: all },
+			{ name: 'Half', equation: 'A * 0.5', index_lists: all },
+			{ name: 'Mixed', equation: 'A', index_lists: all, entries: [{ index: { Contaminants: 'C-14' }, equation: 'A * 2' }] },
+			{ name: 'Lent', equation: 'fraction', index_lists: nuclides },
+			{ name: 'Here', equation: 'C', index_lists: all, system: 'Inner' },
+			{ name: 'Said', equation: 'A * 0.5', index_lists: all, unit: 'kg' },
+		],
+		index_reductions: [
+			{ name: 'Over', target: 'Pools', operation: 'sum', index_lists: all },
+			{ name: 'Times', target: 'Pools', operation: 'product', index_lists: all },
+		],
+		block_reductions: [
+			{ name: 'Both', targets: ['A', 'B'], operation: 'sum', index_lists: all },
+			{ name: 'Odd', targets: ['A', 'Half'], operation: 'sum', index_lists: all },
+		],
+		min_maxes: [
+			{ name: 'Peak', target: 'Same', operation: 'max', index_lists: all },
+			{ name: 'PeakHalf', target: 'Half', operation: 'max', index_lists: all },
+		],
+		running_means: [{ name: 'Mean', target: 'Peak', index_lists: all }],
+	});
+	const outputs = r.outputs();
+	const of = (block, kind = null) => outputs.filter((o) => o.block === block && (kind == null || o.kind === kind)).map((o) => o.unit || '-').join();
+	for (const name of ['A', 'B', 'Inner.C', 'Same', 'Inner.Here', 'Over', 'Both', 'Peak', 'Mean']) assert(of(name) === 'Bq,kgC', `${name} is in ${of(name)}`);
+	assert(of('Pools') === 'Bq,kgC,Bq,kgC', of('Pools'));
+	for (const name of ['Half', 'Mixed', 'Times', 'Odd', 'PeakHalf']) assert(of(name) === '-,-', `${name} is in ${of(name)}`);
+	for (const name of ['fraction', 'Lent']) assert(of(name) === '-', `${name} is in ${of(name)}`);
+	assert(/^-(,-)*$/.test(of('Table')), `Table and its points are in ${of('Table')}`);
+	assert(of('rate') === '1/year' && of('Told') === 'Bq/m^3,Bq/m^3' && of('Said') === 'kg,kg', 'a block is not in the unit it states');
+});
+
 test('deleting a large sub-system reads the model once, not once per block', () => {
 	// `referencesTo` answers honestly, which means tokenising every equation in
 	// the model: whether a bare `Water` means this sub-system's or the top
@@ -17150,7 +17353,7 @@ test('what the interface says a flux inherited', async () => {
 		{ name: 'Wet', sub_set_of: 'Object', indices: ['Lake'] },
 	];
 	const say = (from, to, dims, ends) =>
-		describeSharedDims(ed.sharedDims(lists, from, to), dims, ends);
+		describeSharedDims(ed.sharedDims(lists, from, to), dims, { ...ends, lists });
 
 	// The two ends agree: there is nothing to explain beyond where it came from.
 	assert(say(['Object'], ['Object'], ['Object'], { from: 'A', to: 'B' })
@@ -17164,9 +17367,15 @@ test('what the interface says a flux inherited', async () => {
 	assert(say(['Object'], null, ['Object'], { from: 'A' }) === 'Inherited from A: Object.',
 		say(['Object'], null, ['Object'], { from: 'A' }));
 	// A narrowing is flagged, so a dimension that is not what the ends share
-	// does not read as though it were.
-	assert(/narrower dimension of its own/.test(
-		say(['Object'], ['Object'], ['Wet'], { from: 'A', to: 'B' })), 'a narrowing went unsaid');
+	// does not read as though it were. So is a list neither of them has, and
+	// what it is there for.
+	assert(say(['Object'], ['Object'], ['Wet'], { from: 'A', to: 'B' })
+		=== 'Inherited from A and B: Object. Kept to Wet, a sub-set of Object.', 'a narrowing went unsaid');
+	const turns = { name: 'Climate', for_scenarios: true, indices: ['Warm', 'Cold'] };
+	lists.push({ name: 'Site', indices: ['N', 'S'] }, turns);
+	assert(say(['Object'], ['Object'], ['Object', 'Climate', 'Site'], { from: 'A', to: 'B' })
+		=== 'Inherited from A and B: Object. Also indexed by Climate, the scenarios. '
+			+ 'Also indexed by Site, which it is added up over.', 'a list of its own went unsaid');
 	// Ends that do not correspond have no rule behind them, so nothing is said.
 	assert(say(['Object'], ['Wet', 'Object'], ['Object'], { from: 'A', to: 'B' }) === '',
 		'it explained a rule it did not apply');
@@ -17853,7 +18062,7 @@ test('a distribution Ecolego 4 or 5 wrote with its numbers in order is read in E
 	for (const [text, fn, want] of [
 		// Every family by another of its names, with a truncation below only.
 		['lognorm4(2.0,1.5,0.5,8.0)', 'Logn4', 'Logn4(gm=2,gsd=1.5)[0.5,8]'],
-		['logn5(0.05,1.0E-3,0.95,1.0E-1)', 'logn5', 'logn5(p1=0.05,x1=0.001,p2=0.95,x2=0.1)[null,null]'],
+		['logn5(5,1.0E-3,95,1.0E-1)', 'logn5', 'logn5(p1=0.05,x1=0.001,p2=0.95,x2=0.1)[null,null]'],
 		['logunif(1,100,2)', 'logu', 'logu(min=1,max=100)[2,null]'],
 		['triangular(0,10,4,1)', 'triang', 'triang(min=0,max=10,mode=4)[1,null]'],
 		['pg(4;5,True,1,3.5,4.5)', 'pg', 'pg()[3.5,4.5]{4;5,true,1}'],
@@ -19422,7 +19631,7 @@ test('every bundled example gets a Jacobian that matches', async () => {
 		// nonlinear test problem, and the oscillators, whose terms read each
 		// other. Worked out here from the file, not asked of the builder.
 		const reads = (text) => (String(text ?? '').trim()
-			? collectReferences(parse(String(text))) : new Set());
+			? referenceNodes(parse(String(text))).map((node) => node.name) : []);
 		const follows = new Set((model.compartments ?? []).map((c) => c.name));
 		for (let grew = true; grew;) {
 			grew = false;
@@ -21813,6 +22022,79 @@ function scenarioModel(scenario) {
 	};
 }
 
+test('a flux kept to a sub-set or a grouping of the scenarios is over the scenarios, as every other block there is', async () => {
+	const { sharedDims, summedDims, listKin, scenarioLists } = await import('../src/domain/indexlists.js');
+	const lists = [
+		{ name: 'Case', for_scenarios: true, indices: [{ name: 'a' }, { name: 'b' }, { name: 'c' }] },
+		{ name: 'Wet', sub_set_of: 'Case', indices: [{ name: 'a' }, { name: 'b' }] },
+		{ name: 'Class', mapping: { to: 'Case', pairs: [{ from: 'x', to: 'a' }, { from: 'y', to: 'b' }, { from: 'y', to: 'c' }] }, indices: [{ name: 'x' }, { name: 'y' }] },
+		{ name: 'Obj', indices: [{ name: 'p' }, { name: 'q' }] },
+	];
+	const turns = scenarioLists(lists);
+	assert(['Case', 'Wet', 'Class'].every(turns) && !turns('Obj') && !turns('nowhere') && !scenarioLists([])('Case'), 'which lists take turns');
+	// The flag on a sub-set makes its root the scenarios, and all that is of it.
+	const flagged = scenarioLists(lists.map((l) => ({ ...l, for_scenarios: l.name === 'Wet' })));
+	assert(['Case', 'Wet', 'Class'].every(flagged) && !flagged('Obj'), 'the flag on a sub-set');
+	// Of two that say so, a list of its own goes before a part of another, as it does to a run.
+	const two = lists.map((l) => ({ ...l, for_scenarios: ['Wet', 'Obj'].includes(l.name) }));
+	assert(scenarioLists(two)('Obj') && !scenarioLists(two)('Wet') && new IndexSpace(two).scenarioRoot === 'Obj', 'two lists that say so');
+	assert(sharedDims(lists, ['Wet', 'Obj'], ['Obj', 'Class']).dims.join() === 'Obj', 'the ends share a list that takes turns');
+	assert(summedDims(lists, ['Wet', 'Class'], []).length === 0 && summedDims(lists, ['Obj'], ['Wet']).join() === 'Obj', 'a list that takes turns is added up over');
+	assert(listKin(lists).scenarios('Class') && !listKin(lists).scenarios('Obj'));
+
+	const spelt = (m) => { ed.materialiseShorthand(m); return m; };
+	const model = (scenario) => spelt({
+		simulation: { start_time: 0, end_time: 10, output_points: 3, spacing: 'linear', solver: 'ndf', rtol: 1e-8, abstol: 1e-10, time_unit: 'year' },
+		scenario, index_lists: structuredClone(lists),
+		compartments: [{ name: 'A', index_lists: ['Case'], initial: '100' }],
+		transfers: [{ name: 'Loss', from: 'A', to: null, rate: '0', multiply_by_donor: true, index_lists: ['Wet'], entries: [{ index: { Wet: 'b' }, rate: '0.2' }] }],
+	});
+	for (const [scenario, left] of [['a', 100], ['b', 100 * Math.exp(-2)], ['c', 100]]) {
+		const m = model(scenario);
+		ed.syncDerivedUnits(m);
+		assert(m.transfers[0].index_lists.join() === 'Wet' && m.transfers[0].entries.length === 1, `${scenario}: the flux is over ${m.transfers[0].index_lists}`);
+		const r = run(m);
+		const end = r.series(r.outputs().find((o) => o.block === 'A')).at(-1);
+		assert(Math.abs(end - left) < 1e-3, `${scenario}: ${end} is left of ${left}`);
+	}
+	// And a list made the scenarios, and unmade, leaves a flux on the part it is kept to.
+	const m = model('a');
+	ed.setScenarioList(m, 'Case', false); ed.syncDerivedUnits(m);
+	ed.setScenarioList(m, 'Case', true); ed.syncDerivedUnits(m);
+	assert(m.transfers[0].index_lists.join() === 'Wet' && m.transfers[0].entries[0].rate === '0.2', JSON.stringify(m.transfers[0]));
+});
+
+test('a flux kept to a part of its ends’ list is not widened by another role for either list', () => {
+	const spelt = (m) => { ed.materialiseShorthand(m); return m; };
+	const model = () => spelt({
+		simulation: { start_time: 0, end_time: 1, output_points: 2, spacing: 'linear' },
+		index_lists: [
+			{ name: 'Obj', indices: ['a', 'b', 'c'] }, { name: 'Wet', sub_set_of: 'Obj', indices: ['a', 'b'] },
+			{ name: 'Shore', sub_set_of: 'Obj', indices: ['a'] }, { name: 'Site', indices: ['a', 'b', 'x'] },
+		],
+		compartments: [{ name: 'Lake', index_lists: ['Wet'], initial: '1' }, { name: 'Hill', index_lists: ['Obj'], initial: '1' }],
+		transfers: [
+			{ name: 'Loss', from: 'Lake', to: null, rate: '0.1', index_lists: ['Shore'] },
+			{ name: 'Drip', from: 'Lake', to: null, rate: '0.1', index_lists: ['Shore'] },
+			{ name: 'Run', from: 'Hill', to: null, rate: '0.1', index_lists: ['Wet'] },
+			{ name: 'Whole', from: 'Lake', to: null, rate: '0.1', index_lists: ['Wet'] },
+		],
+	});
+	for (const [name, role, to] of [['Wet', 'plain'], ['Wet', 'sub_set', 'Site'], ['Wet', 'mapping', 'Site'], ['Shore', 'plain'], ['Shore', 'mapping', 'Obj']]) {
+		const m = model();
+		const before = JSON.stringify(m);
+		let said = '';
+		try { ed.setListRole(m, name, role, to); } catch (e) { said = e.message; }
+		assert(said === "'Loss' and 1 more are kept to 'Shore' as a part of 'Wet', and would come to act on all of it. Change their index lists first."
+			&& JSON.stringify(m) === before, `${name} made ${role} ${to ?? ''}: ${said || 'done'}`);
+	}
+	// With nothing kept to a part, the role is the modeller's to choose.
+	const free = model();
+	free.transfers = free.transfers.filter((t) => t.name === 'Whole');
+	ed.setListRole(free, 'Wet', 'plain'); ed.syncDerivedUnits(free);
+	assert(!ed.findIndexList(free, 'Wet').sub_set_of && free.transfers[0].index_lists.join() === 'Wet');
+});
+
 test('one scenario is live, and every block indexed by it is read at that one', () => {
 	const wet = run(new Project(scenarioModel('Wet')));
 	const dry = run(new Project(scenarioModel('Dry')));
@@ -22101,9 +22383,14 @@ test('the chart draws its axes the way the model says, and saves a change with i
 		&& /modelChanged\(\{ layoutOnly: true, label: 'Change the chart’s scales' \}\)/.test(menu),
 	'the scale menu does not write to the model');
 	const travel = /function timeTravel\(back\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
-	assert(/const drawnFrom = \(\) => JSON\.stringify\(\[ed\.chartScales\(state\.raw\), referencesOf\(state\.raw\)\]\);/.test(travel)
-		&& /if \(drawnFrom\(\) !== drawnWere\) \{/.test(travel) && /renderChart\(\);/.test(travel),
-	'undoing a change of scale, or of a limit, leaves the chart as it was');
+	const drawn = /const drawnFrom = \(\) => JSON\.stringify\(\[([\s\S]*?)\]\);/.exec(travel)?.[1] ?? '';
+	for (const part of ['chartScales', 'chartPrefixes', 'chartPresets', 'chartViews', 'referencesOf']) {
+		assert(drawn.includes(`${part}(state.raw)`), `undoing a change of what ${part} reads leaves the chart as it was`);
+	}
+	assert(/if \(drawnFrom\(\) !== drawnWere\) \{/.test(travel) && /renderChart\(\);/.test(travel),
+		'undoing a change of scale, or of a limit, leaves the chart as it was');
+	assert(/const summedWere = summedBy\(state\.raw\);/.test(travel) && /sumUpAgain\(summedWere\);/.test(travel),
+		'undoing a change of the bands or the categories leaves the sample summed up as it was');
 
 	// And no example with a state that may go negative opens on a log value
 	// axis, which cannot draw it.
@@ -23576,7 +23863,15 @@ test('a flux unit is derived, not typed', () => {
 			{ name: 'In', from: null, to: 'A', multiply_by_donor: false },
 			// A donor with no unit cannot imply one.
 			{ name: 'Unknown', from: 'C', to: 'A', multiply_by_donor: false, unit: 'stale' },
+			// What leaves a far-field path or a set of waste packages is that
+			// block's own value, a release: in the unit it has, as it stands, or
+			// in the one a run gives such a block where it states none.
+			{ name: 'Path', from: 'Rock', to: 'A', multiply_by_donor: false },
+			{ name: 'Leak', from: 'Store.Canisters', to: 'A', multiply_by_donor: false },
+			{ name: 'Bare', from: 'Drums', to: 'A', multiply_by_donor: false, unit: 'stale' },
 		],
+		farfields: [{ name: 'Rock', unit: 'mol/year' }],
+		waste_packages: [{ name: 'Canisters', system: 'Store', unit: 'Bq/year' }, { name: 'Drums' }],
 		inflows: [{ name: 'S', to: 'B' }],
 	};
 	// An absent flag means donor multiplication is on, as the engine's
@@ -23594,7 +23889,8 @@ test('a flux unit is derived, not typed', () => {
 	assert(unit('In') === 'Bq/day', unit('In'));
 	assert(!('unit' in p.transfers[3]), 'an unknowable unit should be absent, not invented');
 	assert(unit('S') === '(Bq/m3)/day', unit('S'));
-	assert(changed.length === 5, `changed ${changed.join(', ')}`);
+	assert(unit('Path') === 'mol/year' && unit('Leak') === 'Bq/year' && unit('Bare') === 'Bq/day', `${unit('Path')} ${unit('Leak')} ${unit('Bare')}`);
+	assert(changed.length === 8, `changed ${changed.join(', ')}`);
 
 	// Idempotent: a second pass has nothing to do. Anything else would mark
 	// the model dirty on every render.
@@ -23641,6 +23937,19 @@ test('Project derives a missing flux unit rather than assuming years', () => {
 	assert(unit('Abs') === 'mol/day', unit('Abs'));
 	assert(unit('Rate') === '1/day', unit('Rate'));
 	assert(unit('Told') === 'per fortnight', unit('Told'));
+
+	// What leaves a far-field path or waste packages is their own value, in the unit they have.
+	const releases = new Project({
+		simulation: { start_time: 0, end_time: 1, output_points: 3, spacing: 'linear', time_unit: 'day' },
+		nuclides: ['Cs-137'], decay_unit: 'mol',
+		compartments: [{ name: 'A', initial: '1' }],
+		farfields: [{ name: 'Rock' }, { name: 'Clay', unit: 'kg/day' }],
+		waste_packages: [{ name: 'Drums', packages: 10, inventory: '1', failure: 'never' }, { name: 'Tins', packages: 10, inventory: '1', failure: 'never', unit: 'Bq/s' }],
+		transfers: ['Rock', 'Clay', 'Drums', 'Tins'].map((from) => ({ name: `From${from}`, from, to: 'A', rate: from, multiply_by_donor: false })),
+	});
+	const own = new Map([...releases.farfields, ...releases.waste_packages].map((b) => [b.name, b.unit]));
+	assert(releases.transfers.map((t) => t.unit).join() === 'mol/day,kg/day,mol/day,Bq/s' && releases.transfers.every((t) => t.unit === own.get(t.from)),
+		releases.transfers.map((t) => `${t.name} ${t.unit}`).join());
 });
 
 test('the per-nuclide shorthands become entries, with no change of meaning', () => {
@@ -25375,8 +25684,9 @@ test('a lookup table called at an argument is a usable equation, not an unknown 
 	assert(validateEquation(m, 'Q_gw(time)', 'Lake') === null,
 		validateEquation(m, 'Q_gw(time)', 'Lake'));
 	assert(validateEquation(m, 'Q_gw(2)', 'Lake') === null);
-	// Something that is not a table still is not callable.
-	assert(/Unknown function/.test(validateEquation(m, 'Lake(1)', 'Q_gw') ?? ''));
+	// Something that is not a table still is not callable, and is not said to be nobody's either.
+	assert(/^'Lake' has a value and is not a function/.test(validateEquation(m, 'Lake(1)', 'Q_gw') ?? ''));
+	assert(/^Unknown function 'Lagoon'/.test(validateEquation(m, 'Lagoon(1)', 'Q_gw') ?? ''));
 	// And inside a sub-system it is found the way any other name is.
 	const n = {
 		lookups: [{ name: 'Q', system: 'Sub', points: [[0, 1]], argument: 'X' }],
@@ -25507,13 +25817,13 @@ test('every equation in a block’s settings is typed in an equation box', async
 	assert(/equationBox\(\{\s*value: get\(\),\s*placeholder,/.test(field), 'the block’s own equation is in an <input>');
 	const extra = /const extraBox = [\s\S]*?\n\t\};/.exec(insp)?.[0] ?? '';
 	assert(/if \(x\.equation\) \{[\s\S]{0,200}?= equationBox\(\{/.test(extra), 'a per-index equation column is in an <input>');
-	const row = /const valueRow = [\s\S]*?\n\t\};/.exec(insp)?.[0] ?? '';
-	assert(/const eq = numeric \? null : equationBox\(/.test(row) && /rowEl\.append\(eq\?\.box \?\? input\)/.test(row),
+	const cell = /const valueBox = [\s\S]*?\n\t\};/.exec(insp)?.[0] ?? '';
+	assert(/const eq = numeric \? null : equationBox\(/.test(cell) && /return eq\?\.box \?\? input;/.test(cell),
 		'a per-index equation is in an <input>');
 	// The window is rebuilt by every edit made in it, and gives the field that
 	// had the keyboard its caret back -- a textarea's too.
-	const modal = readFileSync(new URL('../src/ui/modal.js', import.meta.url), 'utf8');
-	assert(/\/\^\(text\|search\|number\|textarea\|\)\$\/\.test\(active\.type/.test(modal),
+	const keyboard = readFileSync(new URL('../src/ui/keyboard.js', import.meta.url), 'utf8');
+	assert(/\/\^\(text\|search\|number\|textarea\|\)\$\/\.test\(active\.type/.test(keyboard),
 		'the caret is not given back to an equation box');
 });
 
@@ -27572,7 +27882,7 @@ await (async () => {
 		assert(pdfOf('Kd', 'Y-90') === 'logn logn(mean=0.3,sd=0.1)', pdfOf('Kd', 'Y-90'));
 		assert(pdfOf('rho') === 'triang triang(min=1200.0,max=1800.0,mode=1500.0)', pdfOf('rho'));
 		assert(pdfOf('porosity') === 'logu logu(min=0.1,max=0.5)', pdfOf('porosity'));
-		assert(pdfOf('uptake') === 'logn5 logn(p1=0.05,x1=1.0E-6,p2=0.95,x2=5.0E-6)', pdfOf('uptake'));
+		assert(pdfOf('uptake') === 'logn5 logn(p1=5.0,x1=1.0E-6,p2=95.0,x2=5.0E-6)', pdfOf('uptake'));
 		assert(pdfOf('sampled') === 'pg pg(values=1.0;2.0;3.0;4.5,inorder=false,pos=2)', pdfOf('sampled'));
 		assert(pdfOf('half_filled') === 'logt logt(min,max,mode)', pdfOf('half_filled'));
 		assert(childText(child(byId(root, 'rho'), 'entry'), 'value') === '1500.0', 'a value');
@@ -28394,13 +28704,13 @@ test('what the Information view says about an index that differs', async () => {
 	// index with a tolerance of its own, or one allowed to go negative when
 	// the rest are not, is an index that differs -- and "none set" about it
 	// would be answering a narrower question than the one being asked.
-	assert(/const set = ed\.setIndexes\(block, kind\);/.test(info),
+	assert(/const set = ed\.setIndexes\(block, kind, ed\.entryKeysOf\(project, block, kind\)\);/.test(info),
 		'the count still looks at one key');
 	assert(/if \(set\.length\) host\.append\(overrideList\(/.test(info),
 		'nothing says which indices differ');
 	const list = /function overrideList\(project, block, kind, dims, more\) \{([\s\S]*?)\n\}/.exec(info)?.[1];
 	assert(list, 'overrideList is gone');
-	assert(/ed\.entryKeys\(kind\)/.test(list), 'it reads one key rather than all of them');
+	assert(/ed\.entryKeysOf\(project, block, kind\)/.test(list), 'it reads one key rather than all of them');
 	assert(/extras\.find\(\(e\) => e\.key === key\)/.test(list),
 		'a flag is shown as true/false rather than in its own words');
 
@@ -28521,7 +28831,7 @@ test('a value set for an index that is switched off is listed, marked and counte
 	assert(/el\('span', \{ className: 'info-ref-off', title: ed\.switchedOffText\(off\) \}, 'off'\)/.test(info),
 		'the Information view does not mark a dormant value');
 	const css = readFileSync(new URL('../css/app.css', import.meta.url), 'utf8');
-	assert(/\.insp-entry\.is-off \{ background: var\(--surface-sunken\); \}/.test(css)
+	assert(/\.insp-entry\.is-off \{ background: var\(--surface-sunken\); box-shadow: none; \}/.test(css)
 		&& css.indexOf('.insp-entry.is-off {') > css.indexOf('.insp-entry.is-set {'),
 		'a dormant row is highlighted as a set one is');
 });
@@ -29839,7 +30149,7 @@ test('the scenario dimension is recognised however a block reaches it', () => {
 		index_lists: [
 			{ name: 'Cases', for_scenarios: true, indices: ['base', 'wet'] },
 			{ name: 'Some', sub_set_of: 'Cases', indices: ['base'] },
-			{ name: 'Named', mapping: 'Some', indices: ['first'] },
+			{ name: 'Named', mapping: { to: 'Some', pairs: [{ from: 'first', to: 'base' }] }, indices: ['first'] },
 			{ name: 'Radionuclides', indices: ['I-129'] },
 		],
 	};
@@ -30142,9 +30452,11 @@ test('nothing is said about a block the run leaves out, however it came to be le
 		&& /if \(p\.name \? state\.leftOut\.has\(p\.name\) : !ed\.isSystemEnabled\(state\.raw, p\.path\)\) continue;/.test(scan),
 		'an availability or a transport left out is still reported');
 	// The last run's warnings, and what the start of one found, as shown.
-	assert(!/state\.runWarnings\.map\(/.test(app) && (app.match(/runWarningsShown\(\)/g) ?? []).length >= 3,
-		'a list reads the run’s warnings past the filter');
-	assert(/\(w\) => !state\.leftOut\.has\(w\.block\)\n\t\t\t&& !state\.runWarnings\.some/.test(app), 'start-of-run warnings are not filtered');
+	// (Read past it in one other place: the names an edit that renames a block follows.)
+	const past = app.match(/state\.runWarnings\.(?:map|filter|find|some|forEach)\(|of state\.runWarnings\b|\.\.\.state\.runWarnings\b/g) ?? [];
+	assert(past.length === 2 && /labels: \(\) => state\.runWarnings\.map\(\(w\) => w\.block\), now: state\.warnNames/.test(app)
+		&& (app.match(/runWarningsShown\(\)/g) ?? []).length >= 4, `a list reads the run’s warnings past the filter: ${past.length}`);
+	assert(/const ran = runWarningsShown\(\);\n\treturn state\.startWarnings\.filter\(\n\t\t\(w\) => !state\.leftOut\.has\(w\.block\)\n\t\t\t&& !ran\.some/.test(app), 'start-of-run warnings are not filtered');
 	assert(/\]\.filter\(\(p\) => p\.where === name && !state\.leftOut\.has\(name\)\);/.test(app), 'the settings list a left-out block’s faults');
 	// The Information view and the settings dialog stop checking it, and say so.
 	assert(/const quiet = facts\.leftOut\(\)\.has\(qname\);/.test(info)
@@ -31169,7 +31481,7 @@ test('the blocks an equation uses are listed with their units', async () => {
 test('a hyphenated property reaches the element as an attribute', async () => {
 	const { readFileSync } = await import('node:fs');
 	const parts = readFileSync(new URL('../src/ui/parts.js', import.meta.url), 'utf8');
-	// `Object.assign` writes `aria-label` as a plain field, which reaches
+	// `aria-label` written as a property is a plain field, which reaches
 	// neither the accessibility tree nor a stylesheet. Every panel builds its
 	// controls through `el`, so this is the one place to get it right.
 	assert(/if \(k\.includes\('-'\)\) attrs\[k\] = props\[k\]/.test(parts),
@@ -31178,7 +31490,7 @@ test('a hyphenated property reaches the element as an attribute', async () => {
 	// one learned the rule -- so every accessible name in the left panel, the
 	// panel this fix was for, was still a plain field on the element.
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
-	assert(/import \{ section as part, el(, \w+)* \} from '\.\/parts\.js';/.test(app),
+	assert(/import \{ section as part(, \w+)*, el(, \w+)* \} from '\.\/parts\.js';/.test(app),
 		'the shell does not take el from parts.js');
 	assert(!/^const el = /m.test(app), 'the shell still has a copy of el');
 	assert(/n\.setAttribute\(k, v === true \? '' : String\(v\)\)/.test(parts),
@@ -31200,8 +31512,10 @@ test('a hyphenated property reaches the element as an attribute', async () => {
 		createTextNode: (t) => ({ nodeType: 3, t }),
 	};
 	let node;
+	let bare;
 	try {
 		node = makeEl('input', { type: 'text', 'aria-label': 'Water initial', 'aria-hidden': true });
+		bare = makeEl('input', { type: 'text', value: undefined, title: undefined, placeholder: null, className: null, tabIndex: undefined, hidden: null, max: null, 'aria-label': undefined });
 	} finally {
 		if (previous === undefined) delete globalThis.document;
 		else globalThis.document = previous;
@@ -31210,6 +31524,10 @@ test('a hyphenated property reaches the element as an attribute', async () => {
 	assert(made.some(([k, v]) => k === 'aria-label' && v === 'Water initial'), JSON.stringify(made));
 	assert(made.some(([k, v]) => k === 'aria-hidden' && v === ''), JSON.stringify(made));
 	assert(!('aria-label' in node), 'the property was left behind as well');
+	// What is not there is no property at all: the browser would show the word
+	// `undefined`, in a box and as a tooltip. A null that means something stands.
+	assert(['value', 'title', 'placeholder', 'className', 'tabIndex'].every((k) => !(k in bare)), JSON.stringify(Object.keys(bare)));
+	assert(bare.type === 'text' && bare.hidden === null && bare.max === null, JSON.stringify(Object.keys(bare)));
 });
 
 test('warnings are listed where problems are, once nothing is broken', async () => {
@@ -31428,7 +31746,7 @@ test('opening a model honours the auto-run switch, and says so where the results
 	// Opening a file, an example or New used to start a solve whatever the
 	// switch said. On a model of ten thousand states that is half a minute of
 	// a page doing something nobody asked for.
-	assert(/rescanProblems\(\);\n\t\/\/[\s\S]{0,400}?if \(state\.autoRun\) runSimulation\(\);\n\telse renderStaleness\(\);/.test(app),
+	assert(/rescanProblems\(\);\n\t\/\/[\s\S]{0,800}?if \(\(state\.autoRun && !withRun\) \|\| asked\) runSimulation\(asked \? \{ manual: true \} : \{\}\);\n\telse renderStaleness\(\);/.test(app),
 		'opening a model still runs it unconditionally');
 	// The JSON tab's Apply follows the switch as well, once the text is the
 	// model. It was "Apply & run" and ran either way, which made editing the
@@ -31436,8 +31754,8 @@ test('opening a model honours the auto-run switch, and says so where the results
 	const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 	assert(/<button id="apply" class="primary" type="button" disabled>Apply<\/button>/.test(html) && !/Apply &amp; run/.test(html),
 		'the button is not a plain Apply, offered only once there is something to apply');
-	const apply = /function applyModelEditor\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
-	assert(/\n\tif \(state\.autoRun\) runSimulation\(\);\n\telse renderStaleness\(\);$/.test(apply), 'Apply does not follow the auto-run switch');
+	const apply = /function applyModelEditor\(\{ run = state\.autoRun, otherwise = '' \} = \{\}\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	assert(/\n\tif \(run\) runSimulation\(\);\n\telse renderStaleness\(\);\n\treturn true;$/.test(apply), 'Apply does not follow the auto-run switch');
 	assert(!/runSimulation\(\{ manual: true \}\)/.test(apply), 'Apply still runs whatever the switch says');
 	// And with the switch off, the place where results would be says why
 	// there are none and offers the one way to get them.
@@ -31979,7 +32297,7 @@ test('Save asks where the file goes, and says nothing when the answer is no', as
 	assert(/<button id="save"[\s\S]*?>Save…<\/button>/.test(html), 'the button does not say Save…');
 
 	const app = readFileSync(new URL('src/ui/app.js', root), 'utf8');
-	const save = /async function saveFile\(as = 'json'(?:, \{ prepared = null(?:, sample = false)? \} = \{\})?\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
+	const save = /async function saveFile\(as = 'json', \{[^\n]*\} = \{\}\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
 	assert(save, 'saveFile is gone');
 	assert(/typeof window\.showSaveFilePicker === 'function'/.test(save),
 		'nothing opens the operating system’s save dialog');
@@ -31998,7 +32316,7 @@ test('Save asks where the file goes, and says nothing when the answer is no', as
 	// offered: the dialog lets it be changed, and typing `.zip` should give a
 	// ZIP whichever entry was highlighted. What each name produces is the next
 	// test along, which reads the bytes rather than the source.
-	assert(/const written = modelToWrite\(handle\.name\);\n\t+const file = await modelFileFor\(handle\.name, written, \{ extra, prepared \}\)/.test(save),
+	assert(/const written = modelToWrite\(handle\.name, what\.raw\);\n\t+const file = await modelFileFor\(handle\.name, written, \{ extra, prepared, dataFile: what\.dataFile \}\)/.test(save),
 		'the format is decided before the name is settled');
 });
 
@@ -32009,7 +32327,9 @@ test('every file Save… writes asks where it goes, even one slower than the cli
 	// go through `saveExport` now, which opens the operating system's dialog.
 	const { readFileSync } = await import('node:fs');
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
-	const fn = (name) => new RegExp(`\\n(?:async )?function ${name}\\([^)]*\\) \\{([\\s\\S]*?)\\n\\}`).exec(app)?.[1] ?? '';
+	// A stand-in: the page's own holds one dialog at a time, and the test of it runs beside this one.
+	const oneFileDialog = async (open) => open();
+	const fn = (name) => new RegExp(`\\n(?:async )?function ${name}\\([^\\n]*\\) \\{\\n([\\s\\S]*?)\\n\\}`).exec(app)?.[1] ?? '';
 	for (const name of ['exportData', 'downloadCSV', 'deliver', 'downloadHDF5', 'downloadRealisations']) {
 		assert(fn(name), `${name} is gone`);
 		assert(!/\bdownload\(/.test(fn(name)), `${name} still downloads without asking where`);
@@ -32046,6 +32366,7 @@ test('every file Save… writes asks where it goes, even one slower than the cli
 	const code = [
 		grab(/\nconst EXPORT_TYPES = \{[\s\S]*?\n\};/),
 		grab(/\nfunction showSavePicker\(options\) \{[\s\S]*?\n\}/),
+		grab(/\nfunction savePicker\(options\) \{[\s\S]*?\n\}/),
 		grab(/\nasync function saveExport\(name, body, kind\) \{[\s\S]*?\n\}/),
 	];
 	assert(code.every(Boolean), 'the pieces are not where they were');
@@ -32082,8 +32403,8 @@ test('every file Save… writes asks where it goes, even one slower than the cli
 		const showError = (e) => w.errors.push(e);
 		// eslint-disable-next-line no-new-func
 		const dialogInfo = (id) => ({ key: `dialog:${id}` });
-		w.saveExport = new Function('window', 'navigator', 'el', 'openModal', 'download', 'showError', 'dialogInfo',
-			`${code.join('\n')}\nreturn saveExport;`)(window, navigator, el, openModal, download, showError, dialogInfo);
+		w.saveExport = new Function('window', 'navigator', 'el', 'openModal', 'download', 'showError', 'dialogInfo', 'oneFileDialog',
+			`${code.join('\n')}\nreturn saveExport;`)(window, navigator, el, openModal, download, showError, dialogInfo, oneFileDialog);
 		w.button = (text) => w.made.find((n) => n.tag === 'button' && n.kids.includes(text));
 		return w;
 	};
@@ -32184,8 +32505,13 @@ test('a run can be solved on an engine on this machine, and comes back as a run 
 	assert(/if \(msg\.engine && !msg\.tornado && !msg\.gsa\) \{\n\t\t\t\ttry \{\n\t\t\t\t\tawait probabilisticOnEngine\(msg\);/.test(worker),
 		'a probabilistic run never reaches an engine');
 	const ask = fn(worker, 'engineArchive');
-	assert(/fetch\('\/engine\/jobs', \{/.test(ask) && /'X-Kompartment-Token': engine\.token/.test(ask)
-		&& /fetch\(`\/engine\/jobs\/\$\{asked\.id\}\/archive`, \{ headers \}\)/.test(ask), 'the job is not asked for, or its archive not fetched');
+	assert(/engineFetch\('\/engine\/jobs', engine\.token, \{/.test(ask)
+		&& /engineFetch\(`\/engine\/jobs\/\$\{asked\.id\}\/archive`, engine\.token\)/.test(ask), 'the job is not asked for, or its archive not fetched');
+	// Every request goes the one way that has the token on it and finds the new one of a server started again.
+	const plain = [app, worker, readFileSync(new URL('../src/worker/engine-results.js', import.meta.url), 'utf8'),
+		readFileSync(new URL('../src/worker/engine-sample.js', import.meta.url), 'utf8'),
+		readFileSync(new URL('../src/sim/enginecheck.js', import.meta.url), 'utf8')].flatMap((s) => s.match(/(?<!\w)fetch\([`'"]\/engine[^\n]*/g) ?? []);
+	assert(!plain.length, `asked past it: ${plain[0]}`);
 	assert(/if \(cancelled\) stopRemote\(\);/.test(ask) && /stopRemote\(\);\n/.test(worker.slice(worker.indexOf("if (msg.type === 'cancel') {"))),
 		'Stop does not reach the engine');
 	// Read as an opened archive is read: checked against this worker's own build
@@ -32208,7 +32534,7 @@ test('a run can be solved on an engine on this machine, and comes back as a run 
 	// The page: the choice beside Run, shown only when the server says it has engines.
 	assert(/<select id="engine" class="engine-choice" aria-label="Where runs are solved" hidden>/.test(html), 'no choice beside Run');
 	const find = fn(app, 'findEngines');
-	assert(/meta\[name="kompartment-engines"\]/.test(find) && /fetch\('\/engine\/info'/.test(find), 'the page never asks for engines');
+	assert(/meta\[name="kompartment-engines"\]/.test(find) && /engineFetch\('\/engine\/info', token\)/.test(find), 'the page never asks for engines');
 	// An explicit --engine wins over what was chosen here last time.
 	assert(/const wanted = info\.explicit \? info\.default : stored;/.test(find), 'the server’s --engine does not say how a session starts');
 	// A run, a sample, and (the next tests) the analyses an engine runs: a
@@ -32369,7 +32695,7 @@ test('a run an engine holds answers for its series as they are asked for', async
 		&& /engineRun: got\.job/.test(onEngine), 'the engine’s answer to an edit is not read as the page’s');
 	assert(/self\.keep = asked and \(kind in \("run", "replay", "re-evaluate", "open"\)/.test(serve), 'the server does not hold an edited run in place of the old one');
 	// The page: a series the engine could not send leaves the run as it was.
-	assert(/if \(m\.type === 'columns-failed'\) \{ acceptColumnsFailed\(m\); return; \}/.test(app)
+	assert(/if \(m\.type === 'columns-failed'\) \{ if \(columnsFailed\(state\.results, m\)\) showError\(m\); return; \}/.test(app)
 		&& /m\.type === 'columns' \|\| m\.type === 'columns-failed'/.test(app), 'a refused series is not heard');
 	// The server: one held run a page and one held sample, let go of after two
 	// hours unasked about.
@@ -32471,6 +32797,8 @@ test('a sample an engine holds is asked for what each question needs, and answer
 	const was = globalThis.fetch;
 	const mine = async (url, opts = {}) => {
 		const path = String(url);
+		// Asked before anything large is sent.
+		if (path === '/engine/info') return { ok: true, status: 200, json: async () => ({}) };
 		if (path !== '/engine/jobs' && !/^\/engine\/(jobs|runs)\/cd34(\/|$)/.test(path)) return was(url, opts);
 		const body = typeof opts.body === 'string' ? JSON.parse(opts.body) : null;
 		asked.push({ path, method: opts.method ?? 'GET', body, token: opts.headers?.['X-Kompartment-Token'] });
@@ -32592,8 +32920,8 @@ test('a sample an engine holds is asked for what each question needs, and answer
 	const serve = readFileSync(new URL('../serve.py', import.meta.url), 'utf8');
 	const letGo = /function letRunsGo\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
 	assert(/window\.addEventListener\('pagehide', \(ev\) => \{\n\t\tif \(!ev\.persisted\) forgetEngineClient\(\);\n\t\telse letGoOnLeaving = letRunsGo\(\);\n\t\}\);/.test(app)
-		&& /\tif \(!held && !going && !scenarios && !beside && !checking\) return null;[\s\S]*\n\tforgetEngineClient\(\);\n\treturn \{ beside \};$/.test(letGo)
-		&& /fetch\(`\/engine\/clients\/\$\{encodeURIComponent\(engines\.client\)\}\/forget`/.test(app)
+		&& /\tconst any = held \|\| going \|\| scenarios \|\| beside \|\| checking;\n\tif \(any \|\| asking\) forgetEngineClient\(\);\n\treturn any \? \{ beside \} : null;$/.test(letGo)
+		&& /engineFetch\(`\/engine\/clients\/\$\{encodeURIComponent\(engines\.client\)\}\/forget`, engines\.token, \{ method: 'POST', keepalive: true \}\)/.test(app)
 		&& /r"\/engine\/clients\/\(\[0-9A-Za-z_-\]\+\)\/\(forget\|alive\)"/.test(serve),
 	'a page that goes leaves its runs and its sample on the engine');
 	// Questions about the sample are answered in the order asked.
@@ -32637,7 +32965,7 @@ test('the analyses go to the engine that has them, and come back as the page’s
 		'the inputs an engine set are not each compared with the design’s');
 	// A replay, a calibration, dy/dp.
 	assert(/await replayOnEngine\(msg\);/.test(handler('replay')) && /engineArchive\(msg, 'replay', \{/.test(fn(worker, 'replayOnEngine'))
-		&& /replayed: \{ index, iterations, seed: msg\.seed, tornado: !!msg\.tornado, values \}/.test(fn(worker, 'replayOnEngine')),
+		&& /replayed: \{ index, iterations, seed: msg\.seed, tornado: !!msg\.tornado, of: msg\.of \?\? null, values \}/.test(fn(worker, 'replayOnEngine')),
 	'a replay never reaches an engine');
 	assert(/await calibrateOnEngine\(msg\)/.test(handler('optimise')) && /e\.name !== 'NotOnThisEngine'/.test(handler('optimise'))
 		&& /type: 'optimise-progress'/.test(fn(worker, 'calibrateOnEngine')), 'a calibration never reaches an engine, or says nothing on the way');
@@ -32683,8 +33011,8 @@ test('an expression or a parameter added is worked out over the states the run h
 	const [ran, re, refused, cols] = await harness.alone(async (ask) => {
 		const replies = [
 			await ask({ type: 'run', id: 92001, project: model() }),
-			await ask({ type: 're-evaluate', id: 92002, project: added }),
-			await ask({ type: 're-evaluate', id: 92003, project: moved }),
+			await ask({ type: 're-evaluate', id: 92002, of: 92001, project: added }),
+			await ask({ type: 're-evaluate', id: 92003, of: 92002, project: moved }),
 		];
 		const labels = replies[1].find((m) => m.type === 'done')?.payload.outputs.map((o) => o.label) ?? [];
 		return [...replies, await ask({ type: 'columns', id: 92002, indices: [labels.indexOf('Twice'), labels.indexOf('B')] })];
@@ -32744,11 +33072,13 @@ test('a list put in another order, or a block given its dimensions the other way
 	swapped.compartments[0].index_lists = ['Layer', 'Object'];
 	const edited = model();
 	edited.expressions[0].equation = '3*B';
-	const [ran, a, b, c] = await harness.alone(async (ask) => [
+	const [ran, a, b, other, c] = await harness.alone(async (ask) => [
 		await ask({ type: 'run', id: 92101, project: model() }),
-		await ask({ type: 're-evaluate', id: 92102, project: turned }),
-		await ask({ type: 're-evaluate', id: 92103, project: swapped }),
-		await ask({ type: 're-evaluate', id: 92104, project: edited }),
+		await ask({ type: 're-evaluate', id: 92102, of: 92101, project: turned }),
+		await ask({ type: 're-evaluate', id: 92103, of: 92101, project: swapped }),
+		// Of a run that is not the one held, however like it is: not of these states.
+		await ask({ type: 're-evaluate', id: 92105, of: 92100, project: edited }),
+		await ask({ type: 're-evaluate', id: 92104, of: 92101, project: edited }),
 	]);
 	assert(ran.some((m) => m.type === 'done'), JSON.stringify(ran.filter((m) => m.type === 'error')));
 	for (const [what, got] of [['a list in another order', a], ['a block’s dimensions the other way round', b]]) {
@@ -32756,6 +33086,8 @@ test('a list put in another order, or a block given its dimensions the other way
 		assert(no && no.ok === false && no.why === 'the states moved', `${what}: ${JSON.stringify(got.map((m) => m.type))}`);
 	}
 	assert(c.find((m) => m.type === 'done')?.reused === true, 'an edit that moves no state was not worked out over the states');
+	const lost = other.find((m) => m.type === 'reused');
+	assert(lost && lost.ok === false && lost.why === 'nothing kept' && !other.some((m) => m.type === 'done'), `over another run: ${JSON.stringify(other.map((m) => m.type))}`);
 
 	// The signature itself: the layout's without its counts, then the lists each
 	// block is indexed by and the order of each list's enabled indices.
@@ -32873,7 +33205,7 @@ test('the scenarios beside the selected one run on the engine, each held as a ru
 	const drop = fn(app, 'dropScenario');
 	assert(/w\.postMessage\(\{ type: 'cancel' \}\)/.test(drop) && /setTimeout\(\(\) => \{ try \{ w\.terminate\(\); \}/.test(drop)
 		&& /forgetEngineRun\(e\.r\);/.test(drop), 'a dropped scenario leaves its job running, or its run held');
-	assert(/fetch\(`\/engine\/runs\/\$\{r\.engineRun\}\/forget`/.test(fn(app, 'forgetEngineRun')), 'the engine is never told');
+	assert(/engineFetch\(`\/engine\/runs\/\$\{r\.engineRun\}\/forget`/.test(fn(app, 'forgetEngineRun')), 'the engine is never told');
 	assert(/\.\.\.\(results\.onEngine \? \{ engineRun: job \} : \{\}\)/.test(fn(worker, 'runOnEngine')),
 		'the page never learns which job holds a run');
 });
@@ -35208,15 +35540,14 @@ test('a far-field path’s settings are written as the symbols they are', async 
 
 	// The grid is as wide as the number of columns it has. It was fixed at
 	// one extra, so a path's five columns wrapped and each nuclide took two
-	// rows instead of one.
-	assert(/repeat\(var\(--entry-extras, 1\), minmax\(0, 0\.72fr\)\)/.test(css),
+	// rows instead of one. No column is so narrow that a number in it is cut.
+	assert(/repeat\(var\(--entry-extras, 1\), minmax\(calc\(88 \* var\(--least\)\), 0\.72fr\)\)/.test(css),
 		'the grid template does not follow the column count');
 	assert(/setProperty\('--entry-extras', String\(extras\.length\)\)/.test(insp),
 		'the column count never reaches the CSS');
 	// And the first column is named by what is actually in it.
-	assert(/const PRIMARY_LABEL = \{ farfield: FARF_LABEL\[ed\.ENTRY_KEY\.farfield\] \}/
-		.test(insp), 'the first column is named independently of what it holds');
-	assert(ed.ENTRY_KEY.farfield === 'kd_f', ed.ENTRY_KEY.farfield);
+	assert(/colHead\(ed\.ENTRY_LABEL\[kind\] \?\? 'value'/.test(insp), 'the first column is not named by what it holds');
+	assert(ed.ENTRY_KEY.farfield === 'kd_f' && ed.ENTRY_LABEL.farfield === ed.FARF_LABEL.kd_f, `${ed.ENTRY_KEY.farfield} is called ${ed.ENTRY_LABEL.farfield}`);
 });
 
 test('a far-field path may be indexed as a compartment may, along one decay chain', () => {
@@ -36023,6 +36354,15 @@ test('a sample solved a realisation at a time in its parts is the sample solved 
 	assert(twWhole.stats.tornado && twParts.stats.tornado && twParts.iterations === twWhole.iterations, 'not the same tornado');
 	worst = worstOf(twWhole, twParts);
 	assert(worst < 1e-4, `the tornado in parts differs by ${worst.toExponential(2)} of a peak`);
+	// And a sweep's, of a parameter that has a distribution and of one that has none.
+	const over = (name, every, values) => ({ key: every ? `every ${name}` : name, name, every, values });
+	const none = wp.parameters.find((p) => !p.pdf && !p.index_lists?.length && !p.entries?.length && Number(p.value) > 0);
+	const row = { sweep: { axes: [over('quake_rate', false, [2e-6, 5e-5]), over(none.name, false, [0.5, 1.5].map((f) => f * Number(none.value)))] } };
+	const swWhole = runProbabilistic(structuredClone(wp), row);
+	const swParts = (await inParts(wp, row)).result;
+	assert(swWhole.iterations === 5 && swParts.stats.sweep && swParts.iterations === 5, 'not the same sweep');
+	worst = worstOf(swWhole, swParts);
+	assert(worst < 1e-4, `the sweep of quake_rate and ${none.name} in parts differs by ${worst.toExponential(2)} of a peak`);
 
 	// A table read whole per realisation, beside an input per nuclide.
 	const curves = {
@@ -36131,7 +36471,7 @@ test('a sample solved a realisation at a time in its parts is the sample solved 
 		&& /why: 'split',/.test(worker), 'the worker does not split a sample');
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
 	// With every run of many, and with a replayed realisation, which is split as a run of the model is.
-	assert((app.match(/^\t+splitTimes: splitTimes\(\),$/gm) ?? []).length === 5, 'a run of many goes without the split times');
+	assert((app.match(/^\t+splitTimes: splitTimes\(\),$/gm) ?? []).length === 6, 'a run of many goes without the split times');
 	const { poolNote, coresText } = await import('../src/ui/cores.js');
 	const note = poolNote({ workers: 4, asked: null, why: 'split', each: 3e9, pool: 2 });
 	assert(note.text === '4 cores' && note.title === 'The runs are done one after another, each split over 4 cores, in its '
@@ -38019,6 +38359,92 @@ test('the warnings at the start say which values are not numbers, and which of t
 		+ 'so a run cannot start.', JSON.stringify(said));
 });
 
+/** Settings without an end: plug flow in a rock with no bottom, which an equation says, and packages that never stop failing. */
+function endlessModel() {
+	const index_lists = ['Radionuclides'];
+	return {
+		name: 'without an end', nuclides: ['I-129'],
+		simulation: { ...DEFAULT_SIMULATION, end_time: 20, output_points: 3, spacing: 'linear', solver: 'ndf', rtol: 1e-6, abstol: 1e-9 },
+		index_lists: [{ name: 'Radionuclides', for_contaminants: true, indices: [{ name: 'I-129' }] }],
+		compartments: [{ name: 'Sea', initial: '0', index_lists }],
+		expressions: [{ name: 'Endless', equation: '1/0', index_lists: [] }],
+		farfields: [{
+			name: 'Rock', index_lists, method: 'semi-analytical', surface: 'f', tw: '10', f: '1e4', pe: '1/0', pen_dep: 'Endless',
+			kd_f: '0', kd_m: '1e-3', de_m: '1e-6', eps_m: '0.0018', rho_m: '2700',
+		}],
+		waste_packages: [{
+			name: 'Cans', index_lists, inventory: '1', irf: '0.1', degradation_rate: '0.01', failure: 'exponential', fail_start: '-1/0', fail_rate: '0.01',
+		}],
+		events: [{ name: 'Quake', timing: 'poisson', rate: '0.01', from: '5', until: '1/0', actions: [{ kind: 'move', from: 'Sea', to: null, fraction: '0.5' }] }],
+		inflows: [{ name: 'In', to: 'Rock', rate: '1', index_lists }],
+		transfers: [
+			{ name: 'Release', from: 'Rock', to: 'Sea', rate: 'Rock', multiply_by_donor: false, index_lists },
+			{ name: 'Leak', from: 'Cans', to: 'Sea', rate: 'Cans', multiply_by_donor: false, index_lists },
+		],
+		parameters: [],
+	};
+}
+
+test('a setting that is infinite where it may be is not warned about, and nothing a failed run starts in', () => {
+	const model = endlessModel();
+	const warned = (m) => valuesAtStart(new Project(m)).warnings;
+	assert(warned(model).length === 0, JSON.stringify(warned(model)));
+	assert(run(model).t.at(-1) === 20, 'the run did not go');
+	// What is wrong beside them is all that is said.
+	model.inflows[0].rate = '0/0';
+	const said = warned(model);
+	assert(said.length === 1 && said[0].block === 'In' && said[0].stops, JSON.stringify(said));
+	let caught = null;
+	try { run(model); } catch (e) { caught = e; }
+	assert(/ It starts in In \[Radionuclides=I-129\]: 0\/0 comes to 0\/0\. /.test(caught?.message) && caught.blockName === 'In', `the run said: ${caught?.message}`);
+	assert(!/starts? one of (its|their) own/.test(caught.message), caught.message);
+});
+
+test('a setting that is no number and that a run starts in spite of is said to be so, and the time of a jump stops it', () => {
+	const model = endlessModel();
+	const one = (m) => { const w = valuesAtStart(new Project(m)).warnings; assert(w.length === 1, JSON.stringify(w)); return w[0]; };
+	// Read before the packages begin to fail, and not at all: a rate, and when they begin.
+	const goes = (block) => ({ block, stops: false, message: 'Comes to NaN at the start: 0/0 comes to 0/0. The run reads it, starts all the same, and may '
+		+ 'stop on it later: what depends on it is not to be relied on.' });
+	const same = (got, want, what) => assert(JSON.stringify(got) === JSON.stringify(want), `${what}: ${JSON.stringify(got)}`);
+	Object.assign(model.waste_packages[0], { fail_start: '5', fail_rate: '0/0' });
+	same(one(model), goes('Cans'), 'a rate');
+	let caught = null;
+	try { run(model); } catch (e) { caught = e; }
+	assert(caught?.blockName === 'Cans' && Math.abs(caught.t - 5) < 1e-9, `it stopped at ${caught?.t}: ${caught?.message}`);
+	Object.assign(model.waste_packages[0], { fail_start: '0/0', fail_rate: '0.01' });
+	same(one(model), goes('Cans'), 'when they begin');
+	assert(run(model).t.at(-1) === 20, 'it did not go on');
+	// The time everything fails at has to be there before the first step, and so has an event's.
+	const refused = (m) => { try { run(m); return 'nothing'; } catch (e) { return e.message; } };
+	Object.assign(model.waste_packages[0], { failure: 'at', fail_at: '0/0' });
+	assert(one(model).stops && one(model).message === 'Comes to NaN at the start: 0/0 comes to 0/0. The run reads it so it will stop at its first step.', JSON.stringify(one(model)));
+	assert(refused(model).endsWith("The time every package fails has to come to a number before the run; 'Cans' says '0/0'."), refused(model));
+	model.waste_packages[0].fail_at = '5';
+	Object.assign(model.events[0], { timing: 'at', at: '1/0' });
+	assert(one(model).stops && one(model).block === 'Quake', JSON.stringify(one(model)));
+	assert(refused(model).endsWith("The time an event happens has to come to a number before the run; 'Quake' says '1/0'."), refused(model));
+});
+
+test('a run that fails where it goes on after a trigger says where the value starts, by every solver', () => {
+	const model = (solver) => ({
+		name: 'after a trigger', simulation: { ...DEFAULT_SIMULATION, end_time: 10, output_points: 3, spacing: 'linear', solver, rtol: 1e-6, abstol: 1e-9 },
+		compartments: [{ name: 'A', initial: '1' }, { name: 'B', initial: '0' }], parameters: [], inflows: [], expressions: [],
+		triggers: [{ name: 'T', first: 'time()', second: '3', direction: 'rising' }],
+		snapshots: [{ name: 'Then', target: '1/(A - A)', initial: '1', event: 'T' }],
+		transfers: [{ name: 'Out', from: 'A', to: 'B', rate: '0.01*Then' }],
+	});
+	for (const solver of ['ndf', 'ros23', 'dp45', 'tsit5']) {
+		let caught = null;
+		try { run(model(solver)); } catch (e) { caught = e; }
+		assert(caught?.name === 'SolverError', `${solver} ran`);
+		const m = /^The simulation produced a value that is not a number at t=([\d.]+)\. It starts in Then: 1\/\(A - A\) comes to 1\/0, with A = 0\.97\d*\. It reaches 2 compartments, 2 states in all: A and B, through the transfer Out\.$/.exec(caught.message);
+		assert(m, `${solver}: ${caught.message}`);
+		close(Number(m[1]), 3, 1e-9, `${solver} placed it`);
+		assert(caught.blockName === 'Then', `${solver} named ${caught.blockName}`);
+	}
+});
+
 test('a peak read through a delay starts at its target, not at NaN it kept for the whole run', () => {
 	// The seeds of the blocks that remember were worked out in one pass, before
 	// any of them had a history: a delayed volume read 0, the dose divided by it,
@@ -38717,6 +39143,40 @@ test('what a step brings back is what it was about: a sub-system for all that is
 	is(step((m) => { m.compartments[0].initial = '3'; }), ' | ');
 });
 
+test('a block is found again under the name it has now, after an edit and after a step over one', () => {
+	const model = () => ({
+		name: 'M', systems: ['Near', 'Near.Inner'],
+		compartments: [{ name: 'Lake' }, { name: 'Rock', system: 'Near' }, { name: 'Clay', system: 'Near.Inner' }],
+		transfers: [{ name: 'Down', system: 'Near', from: 'Near.Rock', to: 'Lake', rate: '1' }],
+	});
+	/** What a block is called after an edit: in the model edited, and in copies of it from before and after, both ways. */
+	const is = (name, change, want) => {
+		const now = model();
+		const was = model();
+		const of = (m, by) => ed.findBlock(m, by).block;
+		const block = of(now, name);
+		change(now);
+		const copy = structuredClone(now);
+		const got = [ed.nameNow(now, now, block), ed.nameNow(was, copy, of(was, name))];
+		if (want) got.push(ed.nameNow(copy, was, of(copy, want)));
+		const wanted = want ? [want, want, name] : [null, null];
+		assert(JSON.stringify(got) === JSON.stringify(wanted), `${name}: ${got}, not ${wanted}`);
+	};
+	is('Near.Rock', (m) => ed.renameBlock(m, 'Near.Rock', 'Stone'), 'Near.Stone');
+	is('Near.Rock', (m) => ed.moveBlock(m, 'Near.Rock', ''), 'Rock');
+	is('Near.Down', (m) => ed.moveBlock(m, 'Near.Rock', ''), 'Down');
+	is('Near.Inner.Clay', (m) => ed.renameSystem(m, 'Near', 'Close'), 'Close.Inner.Clay');
+	is('Near.Inner.Clay', (m) => ed.deleteSystem(m, 'Near.Inner', { contents: 'move' }), 'Near.Clay');
+	// One it was not about, and one that the edit moved up in its list.
+	is('Lake', (m) => ed.renameBlock(m, 'Near.Rock', 'Stone'), 'Lake');
+	is('Near.Inner.Clay', (m) => ed.deleteSelection(m, ['Lake']), 'Near.Inner.Clay');
+	// Taken away; and with another put there, which stands last, so that the next one has come to its place.
+	is('Near.Rock', (m) => ed.deleteSelection(m, ['Near.Rock']), null);
+	is('Lake', (m) => { m.compartments.splice(0, 1); m.compartments.push({ name: 'Pond' }); }, null);
+	// And with two, the first of which stands where it did: they are others, not it by another name.
+	is('Near.Inner.Clay', (m) => { m.compartments.splice(2, 1, { name: 'Pond' }, { name: 'Sea' }); }, null);
+});
+
 test('recording clears what was undone', () => {
 	const raw = { name: 'a', compartments: [] };
 	const stack = new UndoStack();
@@ -38830,7 +39290,7 @@ test('the editor is wired to the undo stack', async () => {
 	assert(set.indexOf('ed.autoLayout') < set.indexOf('undoStack.reset'),
 		'undoing the first edit would also take back the tidying that opening it did');
 	// The JSON tab replaces the model wholesale, and that is one step too.
-	const applied = /function applyModelEditor\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
+	const applied = /function applyModelEditor\([^)]*\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
 	assert(applied && /undoStack\.record\(/.test(applied), 'Apply cannot be undone');
 
 	// A gesture writes to the model as the pointer moves; one still in hand
@@ -39345,8 +39805,8 @@ test('the dialog asks whether the result would build, and says so', async () => 
 	assert(/ui\.baseOk/.test(check), 'a model that was already broken is blamed on the import');
 	// Once the clicking stops, not on every tick, and not at all once it has
 	// been shown to be too slow on this model.
-	const sched = /function scheduleCheck\(\) \{([\s\S]*?)\n\}/.exec(dialog)?.[1];
-	assert(sched && /setTimeout\(runCheck, \d+\)/.test(sched), 'the check is not debounced');
+	const sched = /function scheduleCheck\([^\n]*\) \{([\s\S]*?)\n\}/.exec(dialog)?.[1];
+	assert(sched && /setTimeout\(runCheck, now \? \d+ : \d+\)/.test(sched), 'the check is not debounced');
 	assert(/ui\.checkCost > CHECK_BUDGET/.test(sched), 'a slow check keeps running');
 	assert(/scheduleCheck\(\);\n\tredraw\(\);/.test(dialog),
 		'the draw after a change shows the answer to the question before it');
@@ -39406,7 +39866,7 @@ test('the whole row is the control, not the checkbox', async () => {
 	// hyphenated key lands an expando on the element and nothing in the DOM.
 	// The dialog builds with the panels' `el`, which sets one as an attribute
 	// (see *a hyphenated property reaches the element as an attribute*).
-	assert(/import \{ el(?:, \w+)* \} from '\.\/parts\.js';/.test(dialog) && !/^const el = /m.test(dialog),
+	assert(/import \{(?: \w+,)* el(?:, \w+)* \} from '\.\/parts\.js';/.test(dialog) && !/^const el = /m.test(dialog),
 		'aria-label is assigned as a property, so it never reaches the DOM');
 });
 
@@ -39497,7 +39957,7 @@ test('the editor is wired to the importer', async () => {
 	const read = /async function readModelFile\(file(?:, \{ onStage = null(?:, directory = null)? \} = \{\})?\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
 	assert(read && /importEcoFile/.test(read) && /importModelXML/.test(read),
 		'the file reader does not read the Ecolego forms');
-	const open = /async function openModelFile\(file(?:, \{ read = null(?:, dataGiven = null)? \} = \{\})?\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
+	const open = /async function openModelFile\(file(?:, \{ read = null(?:, dataGiven = null)?(?:, handle = null)?(?:, opening = beginOpening\(\))? \} = \{\})?\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
 	assert(open && /readModelFile\(file, \{ onStage: /.test(open),
 		'Open… and Import… read a file two different ways');
 
@@ -39508,7 +39968,7 @@ test('the editor is wired to the importer', async () => {
 		'a file whose nuclides are shorthand offers no radionuclide dimension');
 	assert(/ed\.migrateKeys\(project\)/.test(from), 'an older file is not migrated on the way in');
 	// One edit, through the one funnel: re-rendered, re-run, and one Cmd+Z.
-	assert(/onImport: \(done\) => \{[\s\S]*?modelChanged\(\);/.test(from),
+	assert(/onImport: \(done\) => \{[\s\S]*?if \(!modelChanged\(\)\) return;/.test(from),
 		'an import does not go through modelChanged');
 	assert(/showBlockImportReport\(done, file\.name, report\)/.test(from),
 		'an import says nothing about what it did');
@@ -39842,16 +40302,15 @@ test('the settings dialog offers the term, and the grid takes it as an equation'
 	const compartment = /if \(kind === 'compartment'\) \{[\s\S]*?\n\tif \(kind === 'transfer'\)/.exec(inspector)?.[0] ?? '';
 	assert(/field: 'dydt',\s*self: true/.test(compartment), 'no dy/dt field beside the inventory');
 	assert(/defaults\.append\(equationField\(\s*`dy\/dt term/.test(compartment), 'the term is not in the defaults cell');
-	assert(/if \(!brief \|\| hasDydt\(block\)\)/.test(compartment), 'the rail shows the box before anything is typed');
 	// The per-index column: an equation, checked as one, allowed to name its block.
 	const grid = /const extraBox = [\s\S]*?\n\t\};/.exec(inspector)?.[0] ?? '';
 	assert(/if \(x\.equation\) \{/.test(grid), 'the grid has no equation column');
-	assert(/validateEquation\(project, text, qname, \{ self: true \}\)/.test(grid), 'the column refuses a self-reference');
+	assert(/validateEquation\(project, text, qname, \{ self: !!x\.self \}\)/.test(grid), 'the column does not ask whether its term may name its block');
 	assert(/attachCompletion\(input, equationLook\(/.test(grid), 'the column has no completion');
-	assert(/extras\.filter\(\(x\) => !x\.flag\)\.length <= 2/.test(inspector),
+	assert(/extras\.filter\(\(x\) => !ofAList\(x\)\)\.length <= 2/.test(inspector),
 		'the compartment grid lost its answer column to the third extra');
 	const extra = ed.ENTRY_EXTRA.compartment.find((x) => x.key === 'dydt');
-	assert(extra?.equation === true && extra.label === 'dy/dt', JSON.stringify(extra));
+	assert(extra?.equation === true && extra.self === true && extra.label === 'dy/dt', JSON.stringify(extra));
 	// And the Information view says what it is.
 	const info = readFileSync(new URL('../src/ui/info.js', import.meta.url), 'utf8');
 	assert(/kind === 'compartment' && hasDydt\(block\)/.test(info) && /'dy\/dt term'/.test(info),
@@ -40192,8 +40651,9 @@ test('a function is drawn on the canvas, and can be made there', async () => {
 
 	const { readFileSync } = await import('node:fs');
 	const graph = readFileSync(new URL('../src/ui/graph.js', import.meta.url), 'utf8');
-	assert(/if \(v\.show_functions\) for \(const f of p\.functions \?\? \[\]\) push\(f, 'function'\)/.test(graph),
-		'the diagram does not draw them');
+	assert(ed.DRAWN_KINDS.some((k) => k.join() === 'functions,function,show_functions'), 'the diagram does not draw them');
+	assert(/for \(const \[many, kind, flag\] of ed\.DRAWN_KINDS\) \{\n\t+if \(!flag \|\| v\[flag\]\) for \(const b of p\[many\] \?\? \[\]\) push\(b, kind\);/.test(graph),
+		'the diagram does not go by the kinds that are drawn');
 	assert(/toggle\('show_functions', 'functions'\)/.test(graph), 'Show has no entry for them');
 	assert(/const HAS_PORT = new Set\(\['compartment', 'farfield', 'waste_package'\]\)/.test(graph),
 		'a function grew a connect handle');
@@ -40230,15 +40690,16 @@ test('a function is drawn on the canvas, and can be made there', async () => {
 test('the settings dialog and the Information view know what a function is', async () => {
 	const { readFileSync } = await import('node:fs');
 	const inspector = readFileSync(new URL('../src/ui/inspector.js', import.meta.url), 'utf8');
-	const panel = /if \(kind === 'function'\) \{[\s\S]*?\n\t\}/.exec(inspector)?.[0] ?? '';
+	const panel = /\n\tif \(kind === 'function'\) \{[\s\S]*?\n\t\}/.exec(inspector)?.[0] ?? '';
 	assert(/ed\.setFunctionParameters\(/.test(panel), 'the parameters box does not go through the domain');
 	assert(/locals: new Set\(params\(\)\)/.test(panel), 'the body is not checked in its own scope');
 	assert(/complete: equationLook\(/.test(panel), 'the body has no completion of its own');
 	// No Enabled switch and no dimensions: a function has no value to leave
-	// out of a run, and the index it is worked out at is the caller's.
-	assert(/if \(kind !== 'function'\) host\.append\(enabledRow\(\)\)/.test(inspector),
-		'a function is offered an Enabled switch');
-	assert(/if \(offered\.length && kind !== 'function' && kind !== 'event'\)/.test(inspector),
+	// out of a run, and the index it is worked out at is the caller's. But for
+	// one a file has switched off, which is switched on again there.
+	assert(/if \(kind !== 'function' \|\| !ed\.isEnabled\(block\)\) host\.append\(enabledRow\(\)\)/.test(inspector),
+		'a function is offered an Enabled switch, or one that is off cannot be switched on');
+	assert(/if \(allLists\.length && \(offered\.length \|\| inherited\) && kind !== 'function' && kind !== 'event'\)/.test(inspector),
 		'a function is offered index lists');
 	const info = readFileSync(new URL('../src/ui/info.js', import.meta.url), 'utf8');
 	assert(/'Called as'/.test(info), 'the Information view does not show the signature');
@@ -40409,9 +40870,10 @@ test('a version report says what changed between two models, block by block', as
 	// Soil only moved on the canvas, so it is not among the changed.
 	assert(names(diff.blocks.changed) === 'parameters:Depth parameters:Kd transfers:Leach', names(diff.blocks.changed));
 	const kd = diff.blocks.changed.find((c) => c.name === 'Kd');
-	assert(kd.fields.map((f) => f.field).join(' ') === 'entries[Cs-137].value entries[Ra-226]',
+	assert(kd.fields.map((f) => f.field).join(' ') === 'entries[Cs-137].value entries[Ra-226].value',
 		kd.fields.map((f) => f.field).join(' '));
 	assert(kd.fields[0].before === 100 && kd.fields[0].after === 200);
+	assert(kd.fields[1].before === undefined && kd.fields[1].after === 500);
 	const leach = diff.blocks.changed.find((c) => c.name === 'Leach');
 	assert(leach.fields.map((f) => `${f.field}:${f.before}>${f.after}`).join(' ')
 		=== 'description:undefined>leaching rate:k_old>k');
@@ -40430,7 +40892,7 @@ test('a version report says what changed between two models, block by block', as
 	assert(/^Blocks: 6 before, 6 after — 1 added, 1 removed, 3 changed, 1 renamed, 3 in the lists and nuclides, 2 settings, the name, description or author$/m.test(text), lines[1]);
 	assert(/^\+ compartment Lake$/m.test(text) && /^- compartment Well$/m.test(text));
 	assert(/^↔ parameter k_old → k \(renamed\)$/m.test(text));
-	assert(/^~ parameter Kd\n    entries\[Cs-137\]\.value: 100 → 200\n    entries\[Ra-226\]: \(absent\) → \{"index":"Ra-226","value":500\}$/m.test(text), text);
+	assert(/^~ parameter Kd\n    entries\[Cs-137\]\.value: 100 → 200\n    entries\[Ra-226\]\.value: \(absent\) → 500$/m.test(text), text);
 	assert(/^~ parameter Depth\n    comment: measured → assumed$/m.test(text));
 	assert(/^Index lists\n~ RN: \+ Ra-226$/m.test(text));
 	assert(/^Nuclides\n\+ Ra-226\n~ Cs-137\n    half_life: 30.17 → 30.05$/m.test(text));
@@ -40456,7 +40918,7 @@ test('the sidebar offers a version report against the file as opened or another 
 	// The model as opened is kept as one string beside the undo stack, and it
 	// is taken after the tidying that opening does, so that tidying is not a
 	// difference.
-	assert(/undoStack\.reset\(state\.raw, viewNow\(\)\);\n(?:\s*\/\/.*\n)*\s*state\.opened = \{\n\s*text: typeof undoStack\.cur === 'string' \? undoStack\.cur : JSON\.stringify\(state\.raw\),\n\s*label: modelSource\?\.example \? `the example \$\{modelSource\.example\}` : \(modelSource\?\.label \?\? UNTITLED\),/.test(app),
+	assert(/undoStack\.reset\(state\.raw, viewNow\(\)\);\n(?:\s*\/\/.*\n)*\s*state\.savedText = [^\n]*\n(?:\s*\/\/.*\n)*\s*state\.opened = \{\n\s*text: typeof undoStack\.cur === 'string' \? undoStack\.cur : JSON\.stringify\(state\.raw\),\n\s*label: modelSource\?\.example \? `the example \$\{modelSource\.example\}` : \(modelSource\?\.label \?\? UNTITLED\),/.test(app),
 		'the model as opened is not remembered at setModel');
 	assert(/className: 'ghost sb-action sb-compare'/.test(app), 'no Compare with button');
 	assert(/label: 'The model as it was opened'/.test(app) && /label: 'Another file(?:…|\\u2026)'/.test(app));
@@ -41149,7 +41611,7 @@ test('waste packages are drawn, edited and described like the block they are, an
 	const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
 	const graph = read('../src/ui/graph.js');
 	assert(/HAS_PORT = new Set\(\['compartment', 'farfield', 'waste_package'\]\)/.test(graph), 'no port to draw the release from');
-	assert(/for \(const w of p\.waste_packages \?\? \[\]\) push\(w, 'waste_package'\);/.test(graph), 'not drawn');
+	assert(ed.DRAWN_KINDS.some(([many, kind, flag]) => many === 'waste_packages' && kind === 'waste_package' && !flag), 'not drawn');
 	assert(/label: 'Waste packages',[\s\S]*?onPick: \(\) => this\._addNodeAt\('waste_package', at\)/.test(graph), 'not in the canvas menu');
 	assert(/waste_package: \(\) => ed\.addWastePackage\(this\.project, \{ at, system \}\)/.test(graph));
 	assert(/ed\.RELEASING\.has\(ed\.findBlock\(this\.project, from\)\?\.kind\)/.test(graph), 'the one-release rule is not shared');
@@ -41240,6 +41702,43 @@ test('disruptive events: the vocabulary, the problems, and a reproducible draw',
 	assert(/actions\[0\]: Moving Soil into itself/.test(problems({ timing: 'at', at: '1', actions: [{ kind: 'move', from: 'Soil', to: 'Soil', fraction: '0.1' }] })[0]));
 	assert(/actions\[1\]: A share is between 0 and 1; 1.5 is not/.test(problems({ timing: 'at', at: '1', actions: [{ kind: 'move', from: 'Soil', to: 'Lake', fraction: '0.5' }, { kind: 'fail', block: 'Canisters', fraction: '1.5' }] })[0]));
 	assert(/actions\[0\]: 'burn' is not something an event can do/.test(problems({ timing: 'at', at: '1', actions: [{ kind: 'burn' }] })[0]));
+});
+
+test('an event that acts on what is switched off, and an initial condition that reads it, say so before a run and at it', async () => {
+	const { modelWarnings, materialiseShorthand } = await import('../src/domain/edit.js');
+	const model = (more) => {
+		const raw = {
+			name: 'Off', simulation: { start_time: 0, end_time: 10 }, systems: ['Out'], disabled_systems: ['Out'],
+			compartments: [{ name: 'C', initial: '1' }, { name: 'Dark', initial: '1', enabled: false }, { name: 'Far', system: 'Out', initial: '1' }],
+			waste_packages: [{ name: 'Drums', enabled: false }], parameters: [{ name: 'q', value: 2, enabled: false }], ...more,
+		};
+		materialiseShorthand(raw);
+		return raw;
+	};
+	const event = (action, more) => model({ events: [{ name: 'V', at: '2', actions: [{ fraction: '1', ...action }], ...more }] });
+	const before = (raw) => modelWarnings(raw).filter((w) => w.name === 'V').map((w) => w.message);
+	const refused = (raw) => { try { buildSystem(new Project(structuredClone(raw))); } catch (e) { return e.message; } return null; };
+	const on = (name) => `Enable '${name}', or disable this block as well.`;
+	for (const [action, words] of [
+		[{ kind: 'move', from: 'C', to: 'Dark' }, `'Dark' is disabled, so nothing can be moved into it. ${on('Dark')}`],
+		[{ kind: 'move', from: 'Dark', to: 'C' }, `'Dark' is disabled, so there is nothing to move out of it. ${on('Dark')}`],
+		[{ kind: 'move', from: 'Out.Far', to: 'C' }, `'Out.Far' is disabled, so there is nothing to move out of it. ${on('Out.Far')}`],
+		[{ kind: 'fail', block: 'Drums' }, `'Drums' is disabled, so it has no packages to fail. ${on('Drums')}`],
+		[{ kind: 'move', from: 'Nobody', to: 'C' }, "'Nobody' is not a compartment, so there is nothing to move out of it."],
+		[{ kind: 'move', from: 'C', to: 'Drum' }, "'Drum' is not a compartment, so nothing can be moved into it."],
+	]) {
+		assert(refused(event(action)) === `V: ${words}`, refused(event(action)));
+		assert(JSON.stringify(before(event(action))) === JSON.stringify([words]), JSON.stringify(before(event(action))));
+		// An event that is itself switched off acts on nothing.
+		assert(!before(event(action, { enabled: false })).length && refused(event(action, { enabled: false })) === null, 'an event that is off');
+	}
+	const starts = (initial, more = {}) => refused(model({ compartments: [{ name: 'C', initial }, { name: 'D', initial: '1' }], systems: [], disabled_systems: [], ...more }));
+	assert(starts('q') === `C: 'q' is disabled, so it has no value for this equation to read. ${on('q')}`, starts('q'));
+	assert(/^C: Initial condition may only use parameters.*'nobody' is not one of those/.test(starts('nobody')), starts('nobody'));
+	assert(/^C: Initial condition cannot read 'D': it is a compartment/.test(starts('D')), starts('D'));
+	// A name that is a block's of the sub-system is not the one of the top level that is switched off.
+	const own = starts('q', { systems: ['A'], compartments: [{ name: 'C', system: 'A', initial: 'q' }, { name: 'q', system: 'A', initial: '1' }] });
+	assert(/^A\.C: Initial condition cannot read 'q': it is a compartment/.test(own), own);
 });
 
 test('disruptive events are a block kind: normalised, edited, renamed with their targets, and corners for the solver', async () => {
@@ -41500,7 +41999,7 @@ test('disruptive events are drawn, edited and described like the block they are'
 	const { readFileSync } = await import('node:fs');
 	const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
 	const graph = read('../src/ui/graph.js');
-	assert(/for \(const d of p\.events \?\? \[\]\) push\(d, 'event'\);/.test(graph));
+	assert(ed.DRAWN_KINDS.some(([many, kind, flag]) => many === 'events' && kind === 'event' && !flag), 'not drawn');
 	assert(/label: 'Event',[\s\S]*?onPick: \(\) => this\._addNodeAt\('event', at\)/.test(graph));
 	assert(/event: \(\) => ed\.addDisruption\(this\.project, \{ at, system \}\)/.test(graph));
 	assert(/if \(n\.kind === 'event'\) return ed\.describeDisruption\(n\.block\);/.test(graph));
@@ -42468,13 +42967,14 @@ test('a switch shows the setting it controls, whichever way the setting defaults
 	assert(solverFloatsAbsTol('ndf') && solverFloatsAbsTol('rodas5p') && solverFloatsAbsTol('fbdf'));
 	assert(!solverFloatsAbsTol('ros23') && !solverFloatsAbsTol('dp45') && !solverFloatsAbsTol('scipy_bdf'));
 	// The switch is not drawn at all for a solver that cannot do it -- the
-	// panel builds its rows from `solverOptions(id)` -- and the line under
-	// them names what was left out, so it is missing rather than silently dead.
+	// panel builds its rows from `solverOptions(id)`, and from what is wrong
+	// in the model whoever reads it -- and the line under them names what was
+	// left out, so it is missing rather than silently dead.
 	const { solverOptions, solverIgnores, SOLVER_OPTION_INFO } = await import('../src/ode/solvers.js');
 	assert(solverOptions('ndf').includes('auto_abstol'));
 	assert(!solverOptions('ros23').includes('auto_abstol'));
 	assert(solverIgnores('ros23').includes('letting the absolute tolerance follow the solution'));
-	assert(/const keys = solverOptions\(id\);/.test(app), 'the panel no longer asks which settings apply');
+	assert(/const keys = Object\.keys\(SOLVER_OPTION_INFO\)\.filter\(\(k\) => solverOptions\(id\)\.includes\(k\) \|\| simProblem\.has\(k\)\);/.test(app), 'the panel no longer asks which settings apply');
 	assert(/does not read \$\{list\}/.test(app), 'the dropped settings are not named');
 	// Named inside Advanced settings, under the ones shown, as facsimile.html
 	// and rtm.html have it; and the fold is drawn for a solver that reads none,
@@ -43375,27 +43875,55 @@ test('Save means save: the file is remembered, and the button says whether there
 	// to the file this model came from with nothing in between: pressing a key
 	// called Save should save, and the dialog is for choosing, not for
 	// repeating yesterday's choice.
-	assert(/\$\('#save'\)\.addEventListener\('click', \(\) => openSave\(\)\)/.test(app),
+	assert(/\$\('#save'\)\.addEventListener\('click', \(\) => saveNow\(openSave\)\)/.test(app),
 		'the Save button does not open the dialog');
-	assert(/if \(e\.shiftKey\) saveFile\('json'\);\n\t\t\telse saveToFile\(\);/.test(app),
+	assert(/saveNow\(e\.shiftKey \? \(\) => saveFile\('json'\) : saveToFile\);/.test(app),
 		'⌘S no longer writes straight to the file');
 	const saveTo = /async function saveToFile\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
 	assert(saveTo, 'there is no write-to-the-file-we-have path');
 	assert(/createWritable\(\)/.test(saveTo), 'it does not write');
-	assert(/await saveFile\('json'\)/.test(saveTo),
-		'with no file, and after a failed write, it has to fall back to asking');
+	assert((saveTo.match(/await saveFile\('json', \{ what \}\);/g) ?? []).length === 2,
+		'with no file, and after a failed write, it has to fall back to asking -- where to put the model that was to be saved');
 
 	// Saving with the results is a different file *about* the model, not the
 	// model, so it must not become the file Save writes to.
-	assert(/if \(as !== 'data'\) noteSaved\(handle\)/.test(app),
-		'a results archive would become the model’s file');
+	assert(/wasSaved\(what, written, as === 'data' \? null : \{ handle, name: handle\.name \}\);/.test(app)
+		&& /wasSaved\(what, written, as === 'data' \? null : \{ handle: null, name: file\.name \}\);/.test(app)
+		&& /if \(file\) noteSaved\(file\.handle, what\.text, file\.name\);/.test(app),
+	'a results archive would become the model’s file');
+	// What is in the file is the model as it was when Save was pressed: an
+	// edit made while it was being written is still to be saved. The waits
+	// themselves are tried in resources/tests/site/test-chrome-kompartment-waits.py.
+	const taken = /function takeForSaving\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	assert(/\n\t\tstill: whileOpen\(\),\n\t\traw: structuredClone\(state\.raw\),/.test(taken) && /\n\t\ttext: undoStack\.cur,/.test(taken),
+		'an edit made during a save is taken to be in the file');
+	const saving = ['saveFile', 'saveToFile', 'saveOnEngine', 'wasSaved', 'modelFileFor', 'modelToWrite']
+		.map((name) => new RegExp(`function ${name}\\([^\\n]*\\) \\{\\n([\\s\\S]*?)\\n\\}`).exec(app)?.[1] ?? '').join('\n');
+	assert((saving.match(/modelToWrite\([^,()]+, what\.raw\)/g) ?? []).length === 4 && !/state\.(raw|results|dataFile)\b/.test(saving),
+		'a save goes by the model that is open when it gets there');
+	// And the Save window's button does what it says with a file in hand.
+	assert(/if \(format === 'json' && state\.fileHandle\) await saveToFile\(\);\n\t\telse await saveFile\(format, \{ prepared \}\);/.test(app),
+		'*Save to site.json* asks where to put it');
+	// Not over what somebody else has written there since, unasked, and only
+	// where the browser lets it.
+	assert(/const read = state\.fileStamp;/.test(saveTo)
+		&& /await mayWrite\(handle\);[\s\S]{0,400}const there = await stampNow\(handle\);\n\t+if \(movedOn\(what\.still\(\) \? state\.fileStamp : read, there\)\) \{\n[^\n]*\n\t+if \(askingToReplace \|\| asked !== askedToReplace\) return;\n\t+askingToReplace = true;\n[^\n]*\n[^\n]*\n\t+const go = await askYes\(/.test(saveTo),
+		'a file that has moved on is written over without a question');
+	// Asked once: the key pressed again while the question stands asks nothing,
+	// nor does a save asked for before the question that comes to it afterwards.
+	assert(/^\n\tif \(askingToReplace\) return;\n\tconst asked = askedToReplace;/.test(saveTo)
+		&& /\n\t\t\taskingToReplace = true;\n\t\t\taskedToReplace \+= 1;/.test(saveTo)
+		&& /\}\)\.finally\(\(\) => \{ askingToReplace = false; \}\);/.test(saveTo),
+		'saving again while the question stands lays a second one over it');
 
 	// Two questions the button now answers: will it ask, and is there anything
 	// to write. Neither was answerable before -- the label never changed and
 	// nothing showed unsaved work at all.
 	const render = /function renderSaveButton\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
 	assert(render, 'the button is never redrawn');
-	assert(/state\.savedRev !== state\.rev/.test(render), 'unsaved work is not detected');
+	assert(/const unsaved = isUnsaved\(\);/.test(render)
+		&& /function isUnsaved\(\) \{\n\treturn state\.savedText !== undoStack\.cur;\n\}/.test(app),
+	'unsaved work is not detected');
 	assert(/named \? 'Save' : 'Save/.test(render),
 		'the ellipsis does not follow whether it will ask');
 	assert(/is-unsaved/.test(render) && /#save\.is-unsaved::after/.test(css),
@@ -43406,16 +43934,18 @@ test('Save means save: the file is remembered, and the button says whether there
 
 	// Opening a model is not the file the last one was in, and is not unsaved
 	// work either: it is the model in the file it came from.
-	assert(/state\.fileHandle = null;[\s\S]{0,400}?state\.savedRev = state\.rev;/.test(app),
-		'opening a model leaves the old file, or claims unsaved work on arrival');
+	const opens = app.slice(app.indexOf('function setModel(raw, source) {'), app.indexOf('function leavingModel() {'));
+	assert(/state\.fileHandle = from\?\.handle \?\? null;\n\tstate\.fileStamp = from\?\.stamp \?\? \(from\?\.handle \? NOT_KNOWN : null\);/.test(opens)
+		&& /undoStack\.reset\(state\.raw, viewNow\(\)\);\n(?:\t\/\/.*\n)+\tstate\.savedText = unsaved \? null : undoStack\.cur;/.test(opens),
+	'opening a model leaves the old file, or claims unsaved work on arrival');
 
 	// The shortcut every editor has, and the modifier that means "somewhere
 	// else". Taken before the general modifier gate, which lets shift through.
 	const keys = /if \(\(e\.metaKey \|\| e\.ctrlKey\) && !e\.altKey && \(e\.key === 's'[\s\S]{0,260}?\n\t\t\}/.exec(app)?.[0];
 	assert(keys, 'there is no save shortcut');
 	assert(/e\.preventDefault\(\)/.test(keys), 'the browser’s own Save page would still open');
-	assert(/e\.shiftKey\) saveFile\('json'\)/.test(keys), '⇧⌘S does not ask where');
-	assert(/else saveToFile\(\)/.test(keys), '⌘S does not write');
+	assert(/e\.shiftKey \? \(\) => saveFile\('json'\)/.test(keys), '⇧⌘S does not ask where');
+	assert(/ : saveToFile\);/.test(keys), '⌘S does not write');
 
 	// The button's markup is the state before any of it has happened.
 	assert(/id="save"[^>]*>Save…<\/button>/.test(html.replace(/\s+/g, ' ')),
@@ -43452,8 +43982,8 @@ test('what is wrong now, and what was wrong when it last ran, are different ques
 	}
 	// The three that sample ask for their plan in the one place that says so:
 	// the tornado and the global sensitivity analysis did not, and were silent.
-	for (const fn of ['openProbabilistic', 'openTornado', 'openGsa']) {
-		assert(/^[^\n]+\n\tconst plan = planFor\('A [a-z ]+'\);\n\tif \(!plan\) return;\n/.test(bodyOf(`function ${fn}() {`)), `${fn} makes its plan itself`);
+	for (const [fn, plan] of [['openProbabilistic', 'plan'], ['openTornado', 'all'], ['openGsa', 'plan']]) {
+		assert(new RegExp(`^[^\\n]+\\n\\tconst ${plan} = planFor\\('A [a-z ]+'\\);\\n\\tif \\(!${plan}\\) return;\\n`).test(bodyOf(`function ${fn}() {`)), `${fn} makes its plan itself`);
 	}
 	assert(app.split('samplingPlan(new Project(').length === 2, 'a sampling plan is made in a second place, with its own refusal');
 });
@@ -43474,7 +44004,7 @@ test('the sensitivity table says what it was fitted to, and can be asked at the 
 	}
 	assert(!/Use ranks/.test(dialog), 'the tick box is still there');
 	// And the choice reaches the worker, which takes only what it knows.
-	assert(/onAsk\?\.\(\{ index: view\.index, at: question\(\), translate/.test(dialog),
+	assert(/asked\.ask\(\{ index: of, at: question\(\), when, chosen, translate, family, inputs \}\)/.test(dialog),
 		'the dialog does not send the translation');
 	assert(/TRANSLATIONS\.has\(msg\.translate\) \? msg\.translate : 'none'/.test(worker),
 		'the worker takes any translation it is handed');
@@ -43536,9 +44066,10 @@ test('the Chart and the Table say what produced them, and the Chart has a second
 	// desk. Both views say which, in the same words.
 	const kind = /function renderRunKind\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
 	assert(kind, 'nothing says what produced the view');
-	for (const phrase of ['One deterministic run', 'realisations', 'Realisation ']) {
+	for (const phrase of ['One deterministic run', 'realisations', "runName().replace(/^r/, 'R')"]) {
 		assert(kind.includes(phrase), `the run kind never says ${phrase}`);
 	}
+	assert(/return again\.tornado \? `run \$\{n\} of the tornado` : `realisation \$\{n\}`;/.test(app), 'a realisation run again has no name');
 	// The fourth state is deliberately silent here. pendingResults() fills the
 	// body of both views with it, with the reason and the button; this line
 	// repeating the bare fact put it above the only thing that could act on it.
@@ -43609,16 +44140,19 @@ test('the Chart and the Table say what produced them, and the Chart has a second
 	assert(/const outs = shownRun\(\)\?\.outputs \?\? \[\];/.test(app),
 		'pickDefaultSeries still assumes there are results');
 	// One deterministic run is started when there is none *or* when the one on
-	// screen is of an older model — a band belongs under its own line or under
-	// none, so a sample landing on a stale run would otherwise finish and show
-	// nothing at all. Which is what an import does: it moves the revision.
-	assert(/if \(!state\.running && \(!state\.results \|\| state\.results\.rev !== state\.rev\)\) \{[\s\S]{0,400}?runSimulation\(\{ manual: true \}\);/
+	// screen is of an older model than the sample — a band belongs under its own
+	// line or under none, so a sample landing on a stale run would otherwise
+	// finish and show nothing at all. Which is what an import does: it moves the
+	// revision. Not where it is the sample that is of an older model, edited
+	// while it was drawn: a run would put it away.
+	assert(/const older = !!state\.results && state\.results\.rev !== state\.prob\.rev && state\.prob\.rev === state\.rev;\n\tif \(!state\.running && \(!state\.results \|\| older\)\) \{\n\t\trunSimulation\(\{ manual: true, under: true \}\);/
 		.test(accept), 'a probabilistic run with nothing current behind it draws nothing');
 
 	// The answer is keyed on what it answers, so switching back to a picture
 	// already drawn costs nothing and a stale one is never shown.
 	const ask = /function askHistograms\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
-	assert(/const key = `\$\{prob\.runId\}\|\$\{at\}\|/.test(ask), `no key on the answer: ${ask}`);
+	// By the sample and what it was last sorted into, which `keptNow` says.
+	assert(/const key = `\$\{keptNow\(prob\)\}\|\$\{at\}\|/.test(ask) && /const keptNow = \(prob\) => `\$\{prob\.runId\}/.test(app), `no key on the answer: ${ask}`);
 	assert(/if \(state\.hist\?\.key === key\) return;/.test(ask), 'it asks again for what it has');
 	assert(/type: 'prob-hist'/.test(worker), 'the worker cannot be asked');
 
@@ -43864,12 +44398,18 @@ test('the reader chooses what the band’s line is, and the table can list the r
 	// sample is kept rather than thrown away: a thousand integrations is not a
 	// thing to discard because somebody wanted to see one.
 	const run = /function runSimulation\(opts = \{\}\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
-	assert(/if \(opts\.manual && showingSample\(\)\) \{[\s\S]{0,200}?state\.chartMode = 'time';/.test(run),
-		'Run once leaves one of the sample’s pictures up');
+	const taken = /function acceptResults\(payload[^)]*\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	const owe = /function oweThisRun\(asked\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	assert(/setRunning\(true\);[\s\S]*?oweThisRun\(!!opts\.manual && !opts\.under\);/.test(run) && /state\.curvesOwed = asked && !!currentProb\(\);\n\tstate\.rowsOwed = state\.curvesOwed;/.test(owe)
+		&& /if \(state\.curvesOwed\) \{\s+state\.chartMode = 'time';/.test(taken) && taken.indexOf('state.curvesOwed') < taken.indexOf('renderResults();')
+		&& /if \(state\.rowsOwed\) \{\s+state\.tableMode = 'time';\s+state\.tableSeries = 'run';/.test(taken),
+	'Run once leaves one of the sample’s pictures up');
 	// Turned on, not switched to: the lines can be up together, and clearing
 	// the reader's other two to show this one answers a question nobody asked.
-	assert(/state\.chartLines = \{ \.\.\.state\.chartLines, single: true \};/.test(run),
+	assert(/state\.chartLines = \{ \.\.\.state\.chartLines, single: true \};/.test(taken),
 		'Run once does not draw its own run');
+	// And not where there is none to draw: one that was stopped, or failed.
+	assert(/state\.curvesOwed = false;/.test(/function setRunning\([\s\S]*?\n\}/.exec(app)?.[0] ?? ''), 'a run that was stopped is owed its curves still');
 	assert(!/state\.prob = null/.test(run), 'Run once throws the sample away');
 
 	// --- coming back to the curves ------------------------------------------
@@ -43886,14 +44426,18 @@ test('the reader chooses what the band’s line is, and the table can list the r
 		'the table has no second reading');
 	const sample = /function drawSampleTable\(wrap, outs\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
 	assert(sample, 'there is no table of the realisations');
-	assert(/stat\('mean'/.test(sample) && /stat\('median'/.test(sample)
-		&& /stat\('5%'/.test(sample) && /stat\('95%'/.test(sample),
+	assert(/const shares = \[\['median', 0\.5\], \['5%', 0\.05\], \['95%', 0\.95\]\];/.test(sample)
+		&& /const stats = \['mean', \.\.\.shares\.map\(\(\[name\]\) => name\)\]/.test(sample)
+		&& /for \(const \[name, \.\.\.values\] of stats\) \{\s*body\.append\(el\('tr', \{ className: 'table-stat' \}/.test(sample),
 	'the summary above the rows is missing');
-	// It rides on the same unsorted, paired columns the scatter asks for --
-	// there is one question and one answer, not two of each.
+	// It asks what the scatter asks, for unsorted columns paired by realisation,
+	// and has an answer of its own: in one between them each would throw away
+	// what the other had been given, and ask again for as long as both are there.
 	assert(/askSampleColumns\(\);/.test(sample), 'it fetches nothing');
-	assert(/type: 'prob-points'/.test(/function askSampleColumns\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? ''),
-		'the table asks a question of its own');
+	const [asks, scatter] = ['askSampleColumns', 'askPoints'].map((name) => new RegExp(`function ${name}\\(\\) \\{([\\s\\S]*?)\\n\\}`).exec(app)?.[1] ?? '');
+	assert(/type: 'prob-points'/.test(asks) && /type: 'prob-points'/.test(scatter), 'the table asks another question than the scatter');
+	assert(/state\.tablePoints = /.test(asks) && !/state\.points\b/.test(asks + sample) && /state\.points = /.test(scatter) && !/tablePoints/.test(scatter),
+		'the table and the scatter share an answer');
 });
 
 test('a model that has never run is a model owing a run', async () => {
@@ -43934,8 +44478,8 @@ test('the median’s spread is read off the realisations, not borrowed from the 
 	// The distribution-free interval for a median: ranks (n-1)/2 ∓ z√n/2, which
 	// here is 49.5 ∓ 9.7998, rounded *outwards* so the coverage is at least the
 	// 95% asked for rather than a shade under it.
-	assert(m.errLo[0] === 40, 'the lower rank is not ceil((n-1)/2 - z√n/2)');
-	assert(m.errHi[0] === 59, 'the upper rank is not floor((n-1)/2 + z√n/2)');
+	assert(m.errLo[0] === 39, `the lower rank is not floor((n-1)/2 - z√n/2): ${m.errLo[0]}`);
+	assert(m.errHi[0] === 60, `the upper rank is not ceil((n-1)/2 + z√n/2): ${m.errHi[0]}`);
 	// And the body: the ranks at 15.87% and 84.13%, the median ± one standard
 	// deviation if the sample were normal.
 	assert(m.bodyLo[0] === 16, 'the 16% rank moved');
@@ -44013,10 +44557,13 @@ test('a sample can be thrown away without touching the model', async () => {
 	assert(drop, 'there is no way to discard a sample');
 	// Everything derived from it goes with it: a histogram of nothing is not a
 	// picture of anything, and a sensitivity is of the realisations it read.
-	for (const gone of ['state.prob = null;', 'state.hist = null;', 'state.points = null;',
-		'state.sensFor = null;', 'state.tornado = null;']) {
+	for (const gone of ['state.prob = null;', 'state.hist = null;', 'state.points = null;', 'state.tablePoints = null;',
+		'state.sensFor = null;', 'state.distFor = null;']) {
 		assert(drop.includes(gone), `discarding a sample leaves ${gone.split(' ')[0]} behind`);
 	}
+	// A tornado, a design and a sweep are runs of their own, which the worker
+	// holds apart, and are had again from Analyse.
+	assert(!/state\.(tornado|gsa|sweep|dydp) = null;/.test(drop), 'discarding a sample takes the analyses that are not of it too');
 	// Including the two pictures that exist only for a sample.
 	assert(/state\.chartMode !== 'time'\) state\.chartMode = 'time';/.test(drop),
 		'a histogram of a discarded sample stays up');
@@ -44286,7 +44833,7 @@ test('a truncation can be written as a pair of percentiles', async () => {
 	assert(P.pdfProblems(silly).some((m) => /between 0 and 1/.test(m)),
 		'a percentile of 5 was accepted as a probability');
 	const backwards = P.parsePDF('logn(gm=20,gsd=7,pmin=0.9,pmax=0.1)', 'Logn4');
-	assert(P.pdfProblems(backwards).some((m) => /inside out/.test(m)),
+	assert(P.pdfProblems(backwards).some((m) => /wrong way round/.test(m)),
 		'an inverted pair of percentiles was accepted');
 });
 
@@ -45388,9 +45935,15 @@ test('a page holding a model’s data file hands every run the lists read in, an
 	for (const job of ['probabilistic', 'replay', 'tornado', 'gsa', 'local-sensitivity']) {
 		const at = app.indexOf(`type: '${job}'`);
 		// Or the copy read once, where the job's bar also counts against the model's times (`countAgainst`).
-		const handed = /project: structuredClone\(engineRaw\(\)\)/.test(app.slice(at, at + 200))
-			|| (/project: structuredClone\(raw\)/.test(app.slice(at, at + 200))
-				&& /const raw = engineRaw\(\);/.test(app.slice(Math.max(0, at - 1500), at)));
+		const sent = app.slice(at, app.indexOf('\n\t});', at));
+		const before = app.slice(Math.max(0, at - 6000), at);
+		// Of the function it stands in, and no other.
+		const within = before.slice(before.lastIndexOf('\nfunction ') + 1);
+		const handed = /project: structuredClone\(engineRaw\(\)\)/.test(sent)
+			|| (/project: structuredClone\(raw\)/.test(sent) && /const raw = engineRaw\(\);/.test(within))
+			// A copy of it with what varied when the sample was drawn, at an app's controls or the model's own values.
+			|| (/\bproject,/.test(sent) && /const raw = engineRaw\(\);/.test(within) && /const project = asDrawn\([^\n]*\braw\b[^\n]*\);/.test(within)
+				&& /function asDrawn\(raw, [^\n]*\n\tconst project = structuredClone\(raw\);/.test(app));
 		assert(at > 0 && handed, `the ${job} job is not handed the lists`);
 	}
 	assert(!/new Project\(structuredClone\(state\.raw\)\)/.test(app), 'a Project is built from the model with its links in it');
@@ -45716,7 +46269,7 @@ test('everything this tool writes is in one room, and everything a file holds is
 		assert(k.picks, `${k.key} cannot be narrowed`);
 	}
 	assert(!/id="save-as"/.test(html), 'the old caret menu is still in the markup');
-	assert(/\$\('#save'\)\.addEventListener\('click', \(\) => openSave\(\)\)/.test(app),
+	assert(/\$\('#save'\)\.addEventListener\('click', \(\) => saveNow\(openSave\)\)/.test(app),
 		'the Save button does not open the dialog');
 	// A sample can be written three ways, and Realisations asks which: every
 	// run, their mean, or one of them -- what the endpoints picker asks, less
@@ -45729,6 +46282,17 @@ test('everything this tool writes is in one room, and everything a file holds is
 	assert(/holds,\n\t\t\t\t\twhich,\n(?:\t\t\t\t\t.*\n)*\t\t\t\t\}\);/.test(dialog), 'the choice does not leave the dialog');
 	assert(/await downloadRealisations\(idx, null, holds === 'one' \? which : holds, handoff\);/.test(app),
 		'the export is not told which of the sample to write');
+	// The model with its results, and the results in a report, only where they are its own: not those of a model edited
+	// since, of one realisation, or of a run at a value of a sweep, an answer of Optimise or an app's controls.
+	const { refusal } = await import('../src/ui/savedialog.js');
+	const archive = KINDS.find((k) => k.key === 'archive');
+	assert(refusal(archive, { results: true, noResults: null }) === null, 'refused as it should be');
+	const why = 'what is on screen was run at other values than the model’s: press Run first';
+	assert(refusal(archive, { results: true, noResults: why }) === 'What is on screen was run at other values than the model’s: press Run first.', refusal(archive, { results: true, noResults: why }));
+	const own = /function notItsOwnRun\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	assert(/state\.dirty/.test(own) && /r\?\.replayed != null/.test(own) && /r\?\.preview != null/.test(own), 'not all three are looked at');
+	assert(/if \(as === 'data'\) \{\n(?:\t\t\/\/.*\n)+\t\tconst why = notItsOwnRun\(\);\n\t\tif \(why\) \{/.test(app), 'an archive is written of any run');
+	assert(/noResults: whyNoResults\(\),/.test(app) && /: notItsOwnRun\(\);/.test(/function whyNoResults\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? ''), 'the Save window does not ask');
 
 	// --- the picker --------------------------------------------------------
 	//
@@ -45744,6 +46308,10 @@ test('everything this tool writes is in one room, and everything a file holds is
 		'the search does not match a name');
 	assert(matching(items, { ...ui, query: 'sv/year' }).map((i) => i.key).join() === 'a',
 		'the search does not match a unit');
+	// Every word, wherever in the row it is and in whatever order.
+	assert(matching(items, { ...ui, query: ' bq  lake' }).map((i) => i.key).join() === 'b'
+		&& matching(items, { ...ui, query: 'comp bq' }).length === 2 && !matching(items, { ...ui, query: 'lake sv' }).length,
+	'two words are not looked for one by one');
 	assert(matching(items, { ...ui, kind: 'compartment' }).map((i) => i.key).join() === 'b,c',
 		'the kind filter does not filter');
 	assert(matching(items, { ...ui, system: 'Near' }).map((i) => i.key).join() === 'c',
@@ -45763,7 +46331,8 @@ test('everything this tool writes is in one room, and everything a file holds is
 	// has no .xlsx or .h5, so the survey's Data row was out of reach: the file
 	// was greyed out in the operating system's dialog.
 	const accepts = (name) => {
-		const open = /const OPEN_ACCEPT = '([^']*)';/.exec(app)?.[1] ?? '';
+		const ends = (/const OPEN_ENDS = \[([^\]]*)\];/.exec(app)?.[1] ?? '').replace(/[' ]/g, '');
+		const open = /const OPEN_ACCEPT = `([^`]*)`;/.exec(app)?.[1]?.replace('${OPEN_ENDS.join()}', ends) ?? '';
 		const text = /const IMPORT_ACCEPT = `([^`]*)`;/.exec(app)?.[1]?.replace('${OPEN_ACCEPT}', open) ?? '';
 		return (name === 'open' ? open : text).split(',');
 	};
@@ -45776,7 +46345,7 @@ test('everything this tool writes is in one room, and everything a file holds is
 		'Pick another file… goes back to the narrower list');
 	assert(/function pickFile\(then, accept = OPEN_ACCEPT\) \{/.test(app), 'the picker cannot be given a list');
 	// A data file dropped on the window goes to the survey, not to Open….
-	assert(/const data = DATA_FILE\.test\(files\[0\]\.name\);\n\t\tif \(data\) chooseImport\(files\[0\]\);\n\t\telse openModelFile\(files\[0\]\);/.test(app),
+	assert(/const data = DATA_FILE\.test\(files\[0\]\.name\);\n\t\tif \(data\) chooseImport\(files\[0\]\);\n\t\telse open\(files\[0\]\);/.test(app),
 		'a dropped data file is opened as a model');
 	assert(/if \(DATA_FILE\.test\(lower\)\) \{/.test(app), 'the survey and the drop disagree about what a data file is');
 	assert(!/function importData\(/.test(app), 'a second data picker, reached from nowhere, is back');
@@ -45808,7 +46377,7 @@ test('the block importer reads only fields it is actually given', async () => {
 	// fails here instead of in front of somebody.
 	const literal = /\n\tui = \{([\s\S]*?)\n\t\};/.exec(src)?.[1] ?? '';
 	assert(literal, 'the ui literal moved');
-	const set = new Set([...literal.matchAll(/^\t\t(\w+):/gm)].map((m) => m[1]));
+	const set = new Set([...literal.matchAll(/^\t\t(\w+)(?::|,$)/gm)].map((m) => m[1]));
 	// `...opts` is what the caller fills in; the doc comment is the contract.
 	assert(/\.\.\.opts,/.test(literal), 'the options are no longer spread in');
 	for (const m of src.matchAll(/@param \{[^}]*\} \[?opts\.(\w+)/g)) set.add(m[1]);
@@ -46286,25 +46855,26 @@ test('an optimised answer can be tried without being taken', async () => {
 	// Two buttons because they are two things. *Run at these values* runs
 	// against a copy and edits nothing; *Update the parameters* is the edit,
 	// written as one step so one undo takes the whole answer back.
-	const fn = /function runAtValues\(values, \{ keep \}\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	const fn = /function runAtValues\(values, \{ keep, label = 'Take the optimised values' \}\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
 	assert(fn, 'there is no way to use an answer');
-	assert(/runSimulation\(\{ manual: true, substitute: state\.preview \}\)/.test(fn),
+	assert(/const how = runSimulation\(\{ manual: true, substitute: named\.map\(\(v\) => \(\{ key: v\.key, value: v\.value \}\)\) \}\);\n\t\tif \(how === 'refused'\) return false;/.test(fn),
 		'a preview does not run against a substitute');
-	assert(/putValues\(state\.raw, named\)[\s\S]*?modelChanged\(/.test(fn),
+	assert(/how === 'waits' \? `Run at \$\{valuesSaid\(named\)\} when the run that is going is over\./.test(fn), 'one that waits is said to be under way');
+	assert(/ed\.takeValues\(state\.raw, named\)[\s\S]*?modelChanged\(/.test(fn),
 		'taking the values is not one edit of the model');
 	// The preview must not touch the model at all.
-	const preview = fn.slice(0, fn.indexOf('state.preview = null'));
-	assert(!/putValues\(state\.raw/.test(preview), 'the preview edits the model');
+	const preview = fn.slice(0, fn.indexOf('let n;'));
+	assert(/substitute/.test(preview) && !/state\.raw/.test(preview), 'the preview edits the model');
 
 	// And the run built from a substitute is built from a *copy*.
-	assert(/const copy = structuredClone\(engineRaw\(\)\);\n\t+if \(opts\.substitute\) putValues\(copy, opts\.substitute\);/.test(app),
+	assert(/const copy = structuredClone\(engineRaw\(\)\);\n\t+if \(opts\.substitute\) ed\.writeValues\(copy, opts\.substitute\);/.test(app),
 		'a substituted run is not made against a copy');
 	// So is a run of an app, at its controls' values: see ../src/domain/appinputs.js.
 	assert(/if \(opts\.app\) appIn\.applyInputs\(copy, opts\.app\);/.test(app) && !/applyInputs\(state\.raw/.test(app),
 		'an app\u2019s run is not made against a copy');
 	// A preview that read as an ordinary run would be the worst of both, so
 	// the corner of the Chart says which it is.
-	assert(/at \$\{at\.length\} optimised value/.test(app) && /const at = r\?\.preview \?\? null;/.test(app),
+	assert(/at \$\{valuesSaid\(at\)\} — the model still holds its own/.test(app) && /const at = r\?\.preview \?\? null;/.test(app),
 		'the chart does not say a preview is one');
 	// And an app's run says it is one, from what the results were run at.
 	assert(/at the app’s controls, \$\{n\} away from the model’s value/.test(app), 'the chart does not say an app\u2019s run is one');
@@ -46313,8 +46883,16 @@ test('an optimised answer can be tried without being taken', async () => {
 
 	// The replies carry their own counter, not the run's — the trap that
 	// leaves a dialog waiting for ever.
-	assert(/const OWN_ID_REPLIES = new Set\(\['optimise', 'optimise-progress', 'variables', 'calibration-precision'\]\)/.test(app),
-		'the optimiser’s replies are dropped by messageIsCurrent');
+	assert(/const OWN_ID_REPLIES = new Set\(\['variables', 'jacobian-pattern', 'jacobian-check', 'jacobian-progress', 'question-failed'\]\)/.test(app),
+		'what the optimiser asks first is dropped by messageIsCurrent');
+	// The search itself is made in a worker of its own, which Stop, closing the
+	// window and leaving the page end: one long call hears nothing, and the
+	// page's worker holds the run on show.
+	const search = /\nfunction askSearch\(dialog, message, done\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	assert(/const w = new Worker\(/.test(search) && !/ensureWorker/.test(search) && /if \(searchWorker !== w\) return;/.test(search), 'the search is made where the run is held');
+	assert(/onStop: \(\) => \{ endSearch\(\); dialog\.stopped\(\); \},/.test(app), 'Stop in the window does not stop it');
+	assert(/onClose: \(\) => \{ endSearch\(\); state\.optOpen = null; \},/.test(app), 'a search goes on with its window closed');
+	assert(/try \{ project = projectNow\(\); \} catch \(e\) \{ done\(\{ ok: false,/.test(search), 'a model a run refuses leaves the window running');
 
 	// **The model it optimises is the model that is open**, built now.
 	// `state.project` is set by `runSimulation` and is null until something
@@ -47151,10 +47729,13 @@ test('a varied parameter’s density is the one it was drawn from, cut where the
 		// Nothing where a truncation has cut.
 		if (sp.trmax != null) assert(densityAt(sp, sp.trmax * 1.01) === 0, `${sp.kind}: density past the cut`);
 	}
-	// A cut the wrong way round is no cut, for the curve as for the draws.
-	const rev = { ...base, kind: 'unif', params: { min: 0, max: 10 }, trmin: 6.5, trmax: 0 };
-	assert(probabilityCuts(rev).reversed && densityAt(rev, 8) === 0.1 && valueAtProbability(rev, 0.8) === 8,
-		'a reversed cut cut something');
+	// A cut the wrong way round is the range between its ends, for the curve as
+	// for the draws; one that leaves nothing is no cut.
+	const rev = { ...base, kind: 'unif', params: { min: 0, max: 10 }, trmin: 5, trmax: 0 };
+	assert(densityAt(rev, 8) === 0 && densityAt(rev, 4) === 0.2 && valueAtProbability(rev, 0.8) === 4, 'a reversed cut');
+	const none = { ...rev, trmin: 20, trmax: 30 };
+	assert(probabilityCuts(none).empty && densityAt(none, 8) === 0.1 && valueAtProbability(none, 0.8) === 8,
+		'a cut that leaves nothing cut something');
 	// A list of values has no density.
 	assert(Number.isNaN(densityAt({ ...base, kind: 'pg', params: {}, values: [1, 2, 3] }, 2)), 'a list has a density');
 });
@@ -47390,7 +47971,7 @@ test('the page runs the chosen scenarios in workers of their own and draws them 
 	// Each in a simulation worker of its own, asked what the selected one is asked.
 	assert(/const w = new Worker\(new URL\('\.\.\/worker\/sim-worker\.js', import\.meta\.url\), \{ type: 'module' \}\);\n\tw\.onmessage = \(ev\) => acceptScenarioMessage\(entry, ev\.data\);/.test(app),
 		'a scenario has no worker of its own');
-	assert(/type: entry\.reuse \? 're-evaluate' : 'run', id: entry\.runId, project: entry\.project,/.test(app),
+	assert(/type: entry\.reuse \? 're-evaluate' : 'run', id: entry\.runId, of: entry\.reuse \? entry\.r\.runId : null, project: entry\.project,/.test(app),
 		'a scenario is not re-evaluated when its states are still right');
 	// Its columns are asked of the worker that holds them.
 	assert(/\(ask\.r\.worker \?\? ensureWorker\(\)\)\.postMessage\(\{ type: 'columns', id: ask\.r\.runId, indices: ask\.indices \}\);/.test(app),
@@ -47398,16 +47979,19 @@ test('the page runs the chosen scenarios in workers of their own and draws them 
 	// The run is not over until the last is in, and Stop stops them all.
 	assert(/state\.primaryBusy = false;\n\tpumpScenarios\(\);\n\tfinishIfDone\(\);/.test(app),
 		'the selected scenario ends the run while the others are still going');
-	assert(/stopScenarios\(\);\n\tif \(worker\) \{\n\t\tconst going = worker;/.test(app), 'Stop leaves the scenarios running');
+	assert(/\n\tstopScenarios\(\);\n/.test(/\nfunction cancelSimulation\([\s\S]*?\n\}/.exec(app)[0]), 'Stop leaves the scenarios running');
 	// Drawn only beside results of the same model revision, and not through a
 	// sample's median.
 	assert(/if \(!e\?\.r \|\| e\.r\.rev !== r\.rev\) continue;/.test(app), 'a scenario of another revision is drawn');
 	assert(/if \(!\(keys\.length === 1 && keys\[0\] === 'single'\)\) return \[\];/.test(app),
 		'a deterministic scenario is drawn beside a median');
 	// And the files carry every scenario, the legend's hidden ones too.
-	assert(/const spec = beside\.length \? scenarioColumns\(cols, \{ hidden: false \}\) : null;/.test(app)
-		&& (app.match(/const \{ r, cols, beside, spec \} = made;/g) ?? []).length === 2,
+	assert(/async function exportColumns\(idx, count, \{ hidden = false \} = \{\}\) \{/.test(app)
+		&& /const spec = beside\.length \? scenarioColumns\(cols, \{ hidden \}\) : null;/.test(app)
+		&& (app.match(/const \{ r, cols,(?: beside,)? spec \} = made;/g) ?? []).length === 2,
 		'an export leaves the scenarios out');
+	// But the table's own, which is the table as it stands.
+	assert(/onPick: \(\) => \(is \? downloadTableCSV\(is\) : downloadCSV\(state\.selected\.slice\(\), '', \{ hidden: true \}\)\),/.test(app), 'the table is exported with what it does not show');
 });
 
 test('a model splits into jobs by material, each builds on its own, and the parts add up to the whole', async () => {
@@ -47605,8 +48189,8 @@ test('a run’s outputs are listed and packed while its parts solve, giving way 
 		const { listMeanwhile, gave } = make(0);
 		const listing = listMeanwhile(project, system);
 		assert(gave() === 1, `${file}: did not give way after its first block (${gave()})`);
-		await settled();
-		await settled();
+		// Until it has given way three times, however many turns that is on a busy computer.
+		for (let turn = 0; turn < 1000 && gave() < 3; turn++) await settled();
 		const given = gave();
 		assert(given >= 3, `${file}: gave way ${given} times`);
 		const listed = await listing.done();
@@ -47618,8 +48202,8 @@ test('a run’s outputs are listed and packed while its parts solve, giving way 
 		assert(told.byBlock === listed.byBlock && !('outputs' in told) && byblock.packPayload(told) === told
 			&& JSON.stringify(byblock.unpackPayload(told).outputs) === JSON.stringify(byblock.unpackPayload(byblock.packPayload(runner.donePayload(results, outputs))).outputs),
 		`${file}: the payload packs its list again, or another`);
-		// Ten milliseconds at a time: a small model's list at once.
-		const quick = make(10);
+		// With time enough, a small model's list at once: a minute, since ten milliseconds may pass on a busy computer.
+		const quick = make(60_000);
 		const whole = await quick.listMeanwhile(project, system).done();
 		assert(quick.gave() === 0 && JSON.stringify(whole.byBlock) === JSON.stringify(packed), `${file}: gave way ${quick.gave()} times`);
 		// Given up, for a split that failed: nothing.
@@ -48343,8 +48927,8 @@ test('a split is weighed against a whole solve that was timed, and a model only 
 	assert((app.match(/\.\.\.splitKnowledge\(\),/g) ?? []).length === 4, 'a run is started without what has been timed');
 	assert(/return \{ splitTimes: splitTimes\(\), divisions: divisions\(\), hidden \};/.test(app)
 		&& /if \(!hiddenInRun\) keepSplitTimes\(timed\.key, timed\.record\);/.test(app)
-		&& /document\.addEventListener\('visibilitychange', \(\) => \{\n\t+if \(document\.visibilityState !== 'visible'\) hiddenInRun = true;/.test(app)
-		&& /hiddenInRun = false;\n\t+ensureWorker\(\)\.postMessage\(\{\n\t+type: reuse \? 're-evaluate' : 'run',/.test(app), 'a run in the background is kept');
+		&& /document\.addEventListener\('visibilitychange', \(\) => \{\n\t+if \(document\.visibilityState === 'visible'\) \{ lookAtItsFile\(\); return; \}\n\t+hiddenInRun = true;/.test(app)
+		&& /hiddenInRun = false;\n\t+ensureWorker\(\)\.postMessage\(\{\n\t+type: reuse \? 're-evaluate' : 'run',\n\t+id: state\.runId,\n[^\n]*\n\t+of: reuse \? state\.results\.runId : null,/.test(app), 'a run in the background is kept');
 	assert((app.match(/const payload = unpackPayload\(m\.payload\);\s+keepTimed\(payload\);/g) ?? []).length === 2,
 		'a finished run’s timings are not kept');
 	assert(/comparing: 'Solving whole this once, to compare with solving in parts…',/.test(app), 'the comparison is not said while it runs');
@@ -48493,8 +49077,10 @@ test('opening a file says how far it has got: the import is taken a step at a ti
 	// Between the two, a model that keeps its lists of values in a data file
 	// has the file found or asked for (`dataFileForOpen`), which reads in steps
 	// of its own.
-	assert(/\?\? await readModelFile\(file, \{ onStage: \(stage\) => showOpening\(stage, file\.name\), directory \}\);\n(?:\t+(?:\/\/.*|const dataFile = await dataFileForOpen\(.*\);|if \(dataFile === undefined\) .*)\n)*\t+await showOpening\('setup', file\.name\);\n\t+setModel\(project, \{ label: file\.name(?:, dataFile)? \}\);/.test(app), 'no steps on the way in');
-	assert(/\} finally \{\n(?:\t\t\/\/.*\n\t\tletGoOfHanded\(handing\);\n)?\t\tendOpening\(\);\n\t\}/.test(app) && /function endOpening\(\) \{[\s\S]*?if \(state\.running\) return;/.test(app), 'the bar is left up, or a run’s is taken down');
+	assert(/\?\? await readModelFile\(file, \{ onStage: show, directory \}\);\n(?:\t+(?:\/\/.*|const dataFile = await dataFileForOpen\(.*\);|if \(dataFile === undefined\) .*|if \(overtaken\(\)\) return;)\n)*\t+await show\('setup'\);\n\t+if \(overtaken\(\)\) return;\n(?:\t+\/\/.*\n)*\t+setting = true;\n\t+setModel\(project, \{\n\t+label: file\.name, dataFile, withRun: !!dataset && workerAvailable\(\),\n\t+file: handle && writesBack\(file\.name, bare\) \? \{ handle, stamp: stampOf\(file\) \} : null,\n\t+\}\);/.test(app)
+		&& /const show = \(stage\) => opening\.show\(stage, file\.name\);/.test(app)
+		&& /show: \(stage, name\) => \(overtaken\(\) \? null : showOpening\(stage, name\)\),/.test(app), 'no steps on the way in');
+	assert(/\} finally \{\n(?:\t\t\/\/.*\n\t\tletGoOfHanded\(handing\);\n)?\t\topening\.end\(\);\n\t\}/.test(app) && /function endOpening\(\) \{[\s\S]*?if \(state\.running\) return;/.test(app), 'the bar is left up, or a run’s is taken down');
 	assert(/requestAnimationFrame\(\(\) => setTimeout\(\(\) => \{ clearTimeout\(t\); resolve\(\); \}, 0\)\);/.test(app), 'no paint between the steps');
 	// Import… reads the file once: opening it from there is what was read.
 	assert((app.match(/run: \(\) => openModelFile\(file, \{ read \}\),/g) ?? []).length === 2, 'Import… reads the file again to open it');
@@ -48576,6 +49162,14 @@ test('a part that reads another material by name builds with that one switched o
 		const b = parted.series(parted.outputs().find((x) => x.label === o.label));
 		for (let i = 0; i < a.length; i++) close(b[i], a[i], 1e-6, `${o.label} at ${t[i]}`);
 	}
+	// So where the block is over a list of some of the materials, which a part has them off in by the list of them all.
+	const some = structuredClone(json);
+	some.index_lists = [...some.index_lists, { name: 'Sorbing', sub_set_of: some.index_lists.find((l) => l.for_contaminants).name, indices: ['Cs-137'] }];
+	some.parameters[0] = { ...some.parameters[0], index_lists: ['Sorbing'], entries: [{ index: { Sorbing: 'Cs-137' }, value: 0.05 }] };
+	for (const job of plan.jobs) {
+		const built = split.buildPart(split.partModel(some, job.materials), { Project, buildSystem });
+		assert(built.pinned.join() === (job.materials.includes('Sr-90') ? 'Cs-137' : ''), `${job.materials}: pinned ${built.pinned.join() || 'nothing'}`);
+	}
 	// A pin to something that is not a material is not second-guessed.
 	let threw = null;
 	try { split.buildPart({ ...json, transfers: [{ ...json.transfers[0], rate: 'Coef[Nowhere]' }] }, { Project, buildSystem }); } catch (e) { threw = e.message; }
@@ -48596,7 +49190,7 @@ test('a run clears the last one’s numbers and says when it started and for how
 	// model's; and kept for a scenario added beside results that are current.
 	assert(/if \(!keepStatus\) \{\n\t\t\tclearStatus\(\);\n\t\t\tstatusOwed = true;\n\t\t\}\n\t\tstartRunClock\(\);/.test(app),
 		'a run does not clear the last one’s numbers');
-	assert(/stopRunClock\(\);\n\t\/\/[\s\S]{0,400}if \(statusOwed\) \{\n\t\tstatusOwed = false;\n\t\tif \(state\.results && state\.results\.rev === state\.rev && !state\.results\.detached\) setStatus\(state\.results\);/.test(app),
+	assert(/stopRunClock\(\);\n\t\/\/[\s\S]{0,450}if \(statusOwed\) \{\n\t\tstatusOwed = false;\n\t\tif \(state\.results && state\.results\.rev === state\.rev\) setStatus\(state\.results\);/.test(app),
 		'the line is not put back after a run that brought no results');
 	assert(/setRunning\(true, \{ keepStatus: true \}\);/.test(app), 'a scenario added beside results clears their line');
 	assert(/<span id="run-clock" class="mono"><\/span>/.test(html) && /id="run-progress" class="foot-progress">[\s\S]{0,200}run-clock/.test(html),
@@ -48640,7 +49234,7 @@ test('a sampled run says how long it has left, from how far along it is since it
 	assert(/if \(!e \|\| e\.run !== state\.runId\) \{\n\t\trunClock\.eta = \{ run: state\.runId, t0: now, p0: p, tLast: now, p, done, of \};/.test(app),
 		'the pace is not measured from the first report of this run');
 	assert(/runClock\.started = 0;\n\trunClock\.eta = null;/.test(app), 'an estimate outlives its run');
-	assert(/\+ \(left == null \? '' : finishing \? ' \\u00b7 all in, finishing' : ` \\u00b7 \$\{fmtLeft\(left\)\} left`\);/.test(app),
+	assert(/\+ \(left == null \? '' : finishing \? ' \\u00b7 all in, finishing' : ` \\u00b7 \$\{fmtLeft\(left\)\} left`\),\n\t\);/.test(app),
 		'the clock does not say the time left, or that the realisations are in and being put together');
 });
 
@@ -48748,11 +49342,11 @@ test('every (i) outside the Simulation section has something to say, and its lin
 	const { panelTopic } = await import('../src/ui/panelinfo.js');
 	const { blockTopic } = await import('../src/ui/blockinfo.js');
 	const { dialogInfo, DIALOG_TOPICS } = await import('../src/ui/dialoginfo.js');
-	const { parseMarkdown, slug } = await import('../src/ui/markdown.js');
+	const { parseMarkdown, headingId } = await import('../src/ui/markdown.js');
 	const { KIND_ICON } = await import('../src/ui/icons.js');
 	const { readFileSync } = await import('node:fs');
 	// The ids the Help tab gives the Guide's headings. A topic's "Read more"
-	// is followed to `slug(more)`, so a heading renamed in the Guide strands
+	// is followed to `headingId(more)`, so a heading renamed in the Guide strands
 	// every topic that names it -- the link would open the tab at the top.
 	const guide = readFileSync(new URL('../GUIDE.md', import.meta.url), 'utf8');
 	const ids = new Set(parseMarkdown(guide).filter((b) => b.type === 'heading').map((b) => b.id));
@@ -48761,7 +49355,7 @@ test('every (i) outside the Simulation section has something to say, and its lin
 		.filter((x) => typeof x === 'string');
 	const check = (where, t) => {
 		assert(t && t.title && t.lead, `${where} has nothing to say`);
-		assert(t.more && ids.has(slug(t.more)), `${where}: “Read more” names ${JSON.stringify(t.more)}, which is no heading in the Guide`);
+		assert(t.more && ids.has(headingId(t.more)), `${where}: “Read more” names ${JSON.stringify(t.more)}, which is no heading in the Guide`);
 		// Markup that does not pair shows its stars and backticks to the reader.
 		for (const x of strings(t)) {
 			assert((x.match(/\*\*/g) ?? []).length % 2 === 0, `${where}: an unpaired ** in ${x}`);
@@ -48772,7 +49366,7 @@ test('every (i) outside the Simulation section has something to say, and its lin
 			assert(!/\*[^*\s][^*]*\*/.test(prose), `${where}: italics the panel cannot show, in ${x}`);
 		}
 	};
-	for (const key of ['model', 'simulation', 'tree', 'information', 'indexlists', 'json', 'canvasbar', 'holdings', 'help',
+	for (const key of ['model', 'simulation', 'tree', 'information', 'indexlists', 'inputs', 'json', 'canvasbar', 'holdings', 'help',
 		'distribution', 'scatter']) {
 		for (const ctx of [{}, { systems: true, sample: true, picking: true }]) check(`panel:${key}`, panelTopic(key, ctx));
 	}
@@ -49033,8 +49627,36 @@ test('what the browser keeps is reached in one place, which never throws', async
 			+ 'const b = localStorage.getItem(a);\nconst c = sessionStorage;\nconst d = \'' + String.fromCharCode(0) + '\';\n');
 		const found = lint([file]).map((f) => `${f.line} ${f.rule}`);
 		assert(JSON.stringify(found) === '["3 no-bare-storage","4 no-bare-storage","5 no-control-characters"]', JSON.stringify(found));
+		// And what no test imports is read all the same: two functions of one name leave a page that opens blank.
+		writeFileSync(file, `export const a = 1;\nfunction same() {}${'\n'.repeat(40)}function same() {}\n`);
+		assert(JSON.stringify(lint([file]).map((f) => [f.line, f.rule, f.message])) === '[[42,"no-unreadable-file","SyntaxError: Identifier \'same\' has already been declared."]]', JSON.stringify(lint([file])));
+		// A button with a sign on it and no name, however the sign is written; and not one that has a name, a word, or neither yet.
+		writeFileSync(file, "const a = el('button', { type: 'button', title: 'Remove' }, '\u00d7');\nconst b = el('button', { title: `(${n}` }, '\\u25B2',\n);\n"
+			+ "const c = el('button', { 'aria-label': 'Remove' }, '\u00d7');\nconst d = el('button', {}, 'A \u00d7');\nconst e = el('button', {});\n"
+			+ "const f = el('button', {}, sign);\n// el('button', {}, '\u00d7')\nconst g = el('span', {}, '\u00d7');\n");
+		assert(lint([file]).map((f) => `${f.line} ${f.rule} ${f.message[0]}`).join() === '1 no-nameless-sign \u00d7,2 no-nameless-sign \u25b2', lint([file]).map((f) => `${f.line} ${f.rule} ${f.message}`).join('; '));
+		// A function of another file's that is called and not imported, which is found out when the line is run; and not
+		// what is imported, a parameter, a name of the file's own, a method, one in a text, or one of an object's.
+		const other = join(dir, 'other.js');
+		writeFileSync(other, 'export function taken(box) { return box; }\nexport const given = () => 1;\nexport const PLAIN = 1;\n');
+		const calls = (text) => { writeFileSync(file, text); return lint([file, other]).map((f) => `${f.line} ${f.rule} ${f.message.split(' ')[0]}`).join(); };
+		assert(calls("const quote = /['`]/;\nconst a = (box) => box.addEventListener('keydown', (ev) => taken(ev, box));\nif (quote) a(given());\n")
+			=== '2 no-name-not-imported taken,3 no-name-not-imported given', calls('taken();\n'));
+		for (const text of [`import { taken } ${'from'} './other.js';\ntaken(1);\n`, 'const a = (taken) => taken(1);\na();\n', 'function taken() {}\ntaken();\n', 'const { taken } = globalThis;\ntaken();\n',
+			'class A { taken(box) { return box; } }\nnew A().taken(1);\n', "// taken()\nconst a = 'taken()';\na.taken();\n"]) {
+			assert(calls(text) === '', `${text}: ${calls(text)}`);
+		}
 		const fine = join(dir, 'ui');
 		(await import('node:fs')).mkdirSync(fine);
+		// Words written as a program writes them, in a text of the page's own: beside what is worked out inside a template,
+		// in one template within another, and on the line they are on. Not in a comment, a style's name, a call or a shader's
+		// comment, and not where the engines' own words are.
+		const said = "const a = `${n} block(s) renamed`; // 2 block(s) -- said\nconst b = 'a list -- of blocks';\nconst c = `a ${on ? `${n} part(s)` : ''}\n -- b`;\n"
+			+ "const d = '--accent'; /* 3 block(s) */\nconst e = `${String(s)} blocks (s)`;\nconst f = (s) => /' -- /.test(s);\nconst g = `\n\t// round a shape(s) -- as it is\n`;\nlet h = 1;\nh --;\n";
+		const words = (at) => { writeFileSync(at, said); return lint([at]).map((f) => `${f.line} ${f.rule} ${f.message.split(' \u2014 ')[0]}`); };
+		assert(JSON.stringify(words(join(fine, 'panel.js'))) === JSON.stringify(['1 no-program-words block(s)', '2 no-program-words a list --',
+			'3 no-program-words part(s)', '4 no-program-words --']), words(join(fine, 'panel.js')).join('; '));
+		assert(words(file).length === 0, 'the engines may not say it');
 		writeFileSync(join(fine, 'browserstore.js'), 'export const s = () => localStorage;\n');
 		assert(lint([join(fine, 'browserstore.js')]).length === 0, 'the one module that may name it is refused');
 	} finally {
@@ -49364,7 +49986,8 @@ test('below 25% the lines keep the weight they have at 25%, and their arrowheads
 	const words = Number(graph.match(/const WORDS_ZOOM = ([\d.]+);/)[1]);
 	const SHAPES = /\.(?:gnode-body|gedge-line|ggroup-body)(?![\w-])/;
 	const PROPS = ['stroke-width', 'stroke-dasharray'];
-	const sets = (r) => PROPS.some((p) => p in r.decls);
+	// Not the small pictures of the start window, which are drawn at one size.
+	const sets = (r) => PROPS.some((p) => p in r.decls) && !r.sel.startsWith('.model-pic ');
 	const farOut = (sel) => /(?:^|, )\.is-far /.test(sel) || sel.startsWith('.graph-svg.is-far');
 	const nearTo = rules.filter((r) => SHAPES.test(r.sel) && sets(r) && !farOut(r.sel));
 	const twins = rules.filter((r) => SHAPES.test(r.sel) && sets(r) && farOut(r.sel));
@@ -49833,13 +50456,14 @@ test('the left panel’s sections, the tree, the Information view and every row 
 		&& /el\('div', \{ className: 'modal-heading' \}, heading, sub\), about, close\);/.test(modal), 'a dialog has no (i) in its title bar');
 	// Escape in a dialog closes the panel inside it first, and the dialog on
 	// the next press, wherever in the dialog the keyboard is.
-	assert(/if \(dialog\.querySelector\(':scope > \.info-panel'\)\) \{\n\t\t\tev\.preventDefault\(\);\n\t\t\tcloseInfo\(\);\n\t\t\treturn;\n\t\t\}\n\t\tdrop\(\);/.test(modal),
+	assert(/if \(dialog\.querySelector\(':scope > \.info-panel'\)\) \{\n\t\t\tev\.preventDefault\(\);\n\t\t\tcloseInfo\(\);\n\t\t\treturn;\n\t\t\}\n\t\tleave\(\);/.test(modal),
 		'Escape closes the dialog under an open panel');
 	// "Read more in Help" goes to the heading, past any dialog, and waits for a
 	// Guide that is still loading.
 	assert(/setInfoLinks\(\(heading\) => \{\n\t\tcloseAllModals\(\);\n\t\tselectTab\('help'\);\n\t\tgoToHelp\(\$\('#panel-help'\), 'guide', headingId\(heading\)\);\n\t\}\);/.test(app),
 		'the links go nowhere');
-	assert(/if \(\+\+tries < 50\) setTimeout\(jump, 100\);/.test(help), 'a link followed before the Guide has loaded is lost');
+	assert(/async function visit\(host, doc, id = ''\) \{[^}]*?\n\tawait renderHelp\(host\);\n/.test(help)
+		&& /export function goToHelp\(host, docId, id\) \{\n\treturn visit\(/.test(help), 'a link followed before the Guide has loaded is lost');
 	assert(!/className: 'ghost info-more'/.test(read('../src/ui/infopanel.js')), 'the panel’s link borrows the Information view’s class');
 });
 
@@ -50207,10 +50831,13 @@ test('several block settings windows can be open at once, each about its own blo
 	// The block's settings are one, keyed by the block, and asked again for
 	// an open one it comes to the front.
 	assert(/floating: true,/.test(app) && /const settingsWindows = new Map\(\);/.test(app), 'the settings are not a window');
-	assert(/const open = settingsWindows\.get\(name\);\n\tif \(open\) \{\n\t\topen\.handle\.focus\(\);/.test(app), 'a second copy of an open window');
-	assert(!/state\.settingsFor = sel\.name;/.test(app) && /win\.name = sel\.name;/.test(app), 'a rename in one window moves them all');
+	assert(/const open = settingsWindows\.get\(name\);\n\tif \(open\) \{\n\t\tif \(unread\) [^\n]*\n\t\topen\.handle\.focus\(\);/.test(app), 'a second copy of an open window');
+	assert(/const now = win\.block \? ed\.nameNow\(win\.model, state\.raw, win\.block\) : null;/.test(app)
+		&& /\t\t\twin\.name = now;\n\t\t\tsettingsWindows\.set\(now, win\);/.test(app), 'a window does not go with its own block to another name');
 	// The notice and the copy fallback go into a modal dialog only.
-	assert(/document\.querySelector\('dialog:modal'\) \?\? footer/.test(app), 'the notice moves into a window');
+	assert(/const home = frontWindow\(\) \?\? footer;/.test(app)
+		&& /export const frontWindow = \(\) => \[\.\.\.document\.querySelectorAll\('dialog:modal'\)\]\.at\(-1\) \?\? null;/
+			.test(readFileSync(new URL('../src/ui/parts.js', import.meta.url), 'utf8')), 'the notice moves into a window that covers nothing, or into one that is covered');
 });
 
 test('Information pops out into a window of its own and back, and its arrows sit beside its (i)', async () => {
@@ -50284,7 +50911,7 @@ test('Information pops out into a window of its own and back, and its arrows sit
 	// The window: floating, kept across a newly opened model, its own class,
 	// and the rail given to the tree while it is out.
 	assert(/function popInfo\(\) \{/.test(app) && /floating: true,\n\t\tkeep: true,\n\t\tclassName: 'is-info-window',/.test(app), 'the window is not a kept floating one');
-	assert(/renderInfo\(win \? win\.body : \$\('#info'\), state\.raw, shown, \{/.test(app) && /bar: win \? win\.bar : null,/.test(app), 'the card is not drawn into the window');
+	assert(/const host = win \? win\.body : \$\('#info'\);/.test(app) && /renderInfo\(host, state\.raw, shown, \{/.test(app) && /bar: win \? win\.bar : null,/.test(app), 'the card is not drawn into the window');
 	assert(/\$\('#sidebar'\)\?\.classList\.add\('is-info-out'\);/.test(app) && /\$\('#sidebar'\)\?\.classList\.remove\('is-info-out'\);/.test(app));
 	assert(/#sidebar\.is-info-out > #info,\n#sidebar\.is-info-out > #rail-split \{ display: none; \}/.test(css), 'the rail keeps an empty card while it is out');
 	assert(/\.modal\.is-info-window \.modal-body \{ display: block; padding: 0; \}/.test(css), 'the window lays the view out in two columns');
@@ -50386,7 +51013,10 @@ test('the JSON tab offers Apply only for an edit, says what is wrong as it is ty
 	assert(/<input type="checkbox" id="json-syntax" checked> Colour the syntax/.test(html) && /<textarea id="json" spellcheck="false" autocapitalize="none" autocorrect="off" wrap="off"/.test(html));
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
 	// `checkableRaw`: with the lists of a model's data file read in, or stood in for where it is not open.
-	assert(/jsonEd = wireJsonEditor\(\{/.test(app) && /validate: \(parsed\) => \{ new Project\(checkableRaw\(ed\.migrateKeys\(unnestBlocks\(parsed\)\)\)\); \},/.test(app),
+	// Both by the one that refuses a text the open model's own rules would let be built, and this would not.
+	const refuse = /function refuseUnbuilt\(parsed\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	assert(/jsonEd = wireJsonEditor\(\{/.test(app) && /validate: \(parsed\) => refuseUnbuilt\(ed\.migrateKeys\(checkShape\(unnestBlocks\(parsed\)\)\)\),/.test(app)
+		&& /new Project\(checkableRaw\(structuredClone\(parsed\)\)\)/.test(refuse) && /refuseUnbuilt\(parsed\);/.test(/function applyModelEditor\([^\n]*\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? ''),
 		'the check is not what Apply refuses');
 	assert((app.match(/jsonEd\?\.reset\(\);/g) ?? []).length >= 2, 'rewriting the text from the model does not reset the check');
 	assert(/\$\('#json-tools'\)\.append\(infoButton\('panel:json', \(\) => panelTopic\('json'\)\)\);/.test(app), 'the tab has no (i)');
@@ -50569,13 +51199,13 @@ test('the JSON tab files the blocks by sub-system and reads them back into the l
 	assert(/const JSON_FILED_KEY = 'kompartment\.jsonFiled';/.test(app)
 		&& /let jsonFiled = storedChoice\(JSON_FILED_KEY, false\);/.test(app)
 		&& /jsonFiled = on;\n\tstoreChoice\(JSON_FILED_KEY, on\);/.test(app), 'the choice is on unless said off, or is not kept');
-	assert(/return JSON\.stringify\(jsonFiled \? nestBlocks\(raw\) : raw, null, 2\);/.test(app) && /const text = modelText\(state\.raw\);/.test(app),
+	assert(/function modelText\(raw, filed = jsonFiled\) \{\n\treturn JSON\.stringify\(filed \? nestBlocks\(raw\) : raw, null, 2\);/.test(app) && /const text = modelText\(state\.raw\);/.test(app),
 		'the tab\u2019s text is not written through the arrangement');
 	assert(/const twice = jsonTextScan\(text, parsed\);\n\t\tif \(twice\) throw new Error\(/.test(app)
-		&& /parsed = ed\.migrateKeys\(unnestBlocks\(parsed, state\.raw\)\);/.test(app), 'Apply does not read the text back against the model');
+		&& /parsed = ed\.migrateKeys\(checkShape\(unnestBlocks\(parsed, state\.raw\)\)\);/.test(app), 'Apply does not read the text back against the model');
 	assert(/scan: jsonTextScan,/.test(app) && /return isArranged\(parsed\) \? duplicateBlockKeys\(text\) : null;/.test(app), 'the check does not look for a block twice');
 	assert(/carried = JSON\.stringify\(on \? nestBlocks\(lists\) : lists, null, 2\);/.test(app)
-		&& /\$\('#json-filed'\)\.checked = jsonFiled;\n\t\t\tflash\(/.test(app) && /ta\.value = carried;\n\t\tjsonEd\.edited\(\);/.test(app),
+		&& /\$\('#json-filed'\)\.checked = jsonFiled;\n\t\t\tflash\(/.test(app) && /modelEditor\.text = null;\n\tmodelEditor\.carried = carried;\n\trenderModelEditor\(\);/.test(app),
 		'an edit not applied is not carried into the other arrangement');
 	// Nothing but the tab's text: a file, a draft, a run's own copy are the model's.
 	assert((app.match(/\bnestBlocks\(/g) ?? []).length === 2, 'the arrangement is made somewhere other than the tab\u2019s text');
@@ -51592,7 +52222,7 @@ test('a sample too large for double is held as float32, and past a gigabyte runs
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
 	assert(/const needsYes = !tooBig && size\.bytes > limits\.most;/.test(dialog) && /const tooBig = size\.bytes > limits\.asked;/.test(dialog)
-		&& /disabled: tooBig \|\| \(needsYes && !large\),/.test(dialog)
+		&& /disabled: nothing \|\| tooBig \|\| \(needsYes && !large\),/.test(dialog)
 		&& /large: needsYes && large,/.test(dialog), 'the dialog does not ask');
 	assert(/large: choice\.large === true,/.test(app), 'the answer does not leave the page');
 	// Held by an engine on this machine, the limits are the machine's: an eighth
@@ -51669,6 +52299,26 @@ test('influences reach the blocks that read the model through settings, and show
 	assert(/\.graph-svg\.shows-chosen-influences \.gedge-influence:not\(\.is-chosen\) \{ display: none; \}/.test(css), 'the others are not hidden');
 });
 
+test('the Guide and the (i) panels say how the tool is, and nothing of how it was', async () => {
+	// What it did in another year is of no use to whoever reads how to use it;
+	// the reasons for a change are in its commit.
+	const { readFileSync } = await import('node:fs');
+	const told = new RegExp(['used to', 'until now', 'always (been|did|gave|was|were)', 'earlier version of this tool', 'now rather than',
+		'before this (tool|change|version)', 'has been fixed', 'did not \\w+ before', 'what this did', '(did|saved|to go) before',
+		'silent no-op'].map((words) => `\\b${words}\\b`).join('|') + '|, as before\\b', 'i');
+	const stray = [];
+	for (const f of ['GUIDE.md', 'src/ui/siminfo.js', 'src/ui/panelinfo.js', 'src/ui/blockinfo.js', 'src/ui/dialoginfo.js']) {
+		// Over the ends of the lines, where a phrase may be cut in two.
+		const lines = readFileSync(new URL(`../${f}`, import.meta.url), 'utf8').split('\n');
+		lines.forEach((line, i) => {
+			const said = `${line} ${(lines[i + 1] ?? '').trimStart()}`;
+			const m = told.exec(said);
+			if (m && m.index < line.length) stray.push(`${f}:${i + 1}: ${said.slice(Math.max(0, m.index - 40), m.index + 60)}`);
+		});
+	}
+	assert(!stray.length, `the tool's own history:\n  ${stray.join('\n  ')}`);
+});
+
 test('Ecolego is compared with only where importing its files is described', async () => {
 	// What Ecolego calls a thing, what it defaults to, what it does
 	// differently: said once, in the Guide's section on importing its
@@ -51717,6 +52367,21 @@ test('the Help cites no source file of its own and reads none of Ecolego’s', a
 	}
 });
 
+test('the README counts the solvers and the examples there are, and names every notice', async () => {
+	const { readFileSync, readdirSync } = await import('node:fs');
+	const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
+	const readme = read('../README.md');
+	const { SOLVER_INFO } = await import('../src/ode/solvers.js');
+	const words = { 10: 'Ten', 11: 'Eleven', 12: 'Twelve', 13: 'Thirteen', 14: 'Fourteen', 15: 'Fifteen', 16: 'Sixteen', 17: 'Seventeen', 18: 'Eighteen', 19: 'Nineteen', 20: 'Twenty' };
+	const solvers = Object.keys(SOLVER_INFO).length;
+	assert(readme.includes(`**${words[solvers]} solvers.**`), `there are ${solvers} solvers`);
+	const [worked, problems] = read('../src/ui/app.js').match(/const EXAMPLES = \[([\s\S]*?)\n\];/)[1].split('...[').map((part) => part.match(/'[\w-]+\.json'/g).length);
+	const files = readdirSync(new URL('../examples/', import.meta.url)).filter((f) => f.endsWith('.json')).length;
+	assert(worked + problems === files, `${files} examples in the folder and ${worked} and ${problems} in the list at the top`);
+	assert(readme.replace(/\s+/g, ' ').includes(`${words[worked]} worked examples ship with it, and ${words[problems].toLowerCase()} test problems`), `there are ${worked} examples and ${problems} test problems`);
+	for (const notice of ['src/ode/julia/LICENSE', 'src/domain/gsa.LICENSE', 'src/domain/salib.LICENSE']) assert(readme.includes(`\`${notice}\``), `the README does not name ${notice}`);
+});
+
 test('every function the shell hands out as a hook is one it defines', async () => {
 	// A hook named but not defined is a ReferenceError at boot, which nothing
 	// here runs: the editor simply did not start. It happened once -- a block
@@ -51733,7 +52398,7 @@ test('every function the shell hands out as a hook is one it defines', async () 
 test('the page opens on a new model unless the address names an example', async () => {
 	const { readFileSync } = await import('node:fs');
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
-	assert(/const start = EXAMPLES\.some\(\(e\) => e\.file === wanted\) \? wanted : null;\n\tif \(!start\) \{\n\t\tsetModel\(blankModel\(\), \{ label: 'New model' \}\);/.test(app),
+	assert(/const start = EXAMPLES\.some\(\(e\) => e\.file === wanted\) \? wanted : null;\n\tif \(!start\) \{\n\t\tsetModel\(blankModel\(\), \{ label: 'New model', blank: true \}\);/.test(app),
 		'the page opens on an example');
 	assert(!/EXAMPLES\[0\]\.file/.test(app), 'the first example is still the default');
 });
@@ -51745,8 +52410,8 @@ test('the build stamp is at the foot of the Help tab, and the footer is the run�
 	const help = read('../src/ui/help.js');
 	const css = read('../css/app.css');
 	assert(!/buildStamp/.test(app), 'the footer still draws the stamp');
-	assert(/function clearStatus\(\) \{\n\t\$\('#status'\)\?\.replaceChildren\(\);\n\}/.test(app), 'the footer is not left empty between runs');
-	assert(/setBuildStamp\(BUILD\);/.test(app), 'the Help tab is not told the build');
+	assert(/function clearStatus\(\) \{\n\tconst host = \$\('#status'\);\n[^}]*\thost\.replaceChildren\(\);\n\}/.test(app), 'the footer is not left empty between runs');
+	assert(/setBuildStamp\(BUILD, \[\['About Kompartment…', \(\) => openAbout\(\)\], \['Verify the installation…', \(\) => openVerify\(\)\]\]\);/.test(app), 'the Help tab is not told the build, or what there is beside it');
 	assert(/host\.append\(el\('div', \{ className: 'help-foot' \},\n\t+el\('span', \{ className: 'build-stamp' \}, `Build \$\{stamp\}`\)/.test(help),
 		'the Help tab has no stamp');
 	assert(/#panel-help \{\n\tgrid-template-rows: auto minmax\(0, 1fr\) auto;/.test(css), 'the Help tab has no row for it');
@@ -51811,9 +52476,9 @@ test('the Model panel edits the author and shows the dates, and Save stamps what
 		'no author field, or it marks a run owing');
 	assert(/modelDatesLine\(raw\),/.test(app), 'the dates are not shown');
 	// Every write of the model file writes a stamped copy, and the stamps are taken once it is written.
-	const writes = app.match(/const written = modelToWrite\([^)]*\);\n\t+const file = await modelFileFor\([^,]+, written/g) ?? [];
+	const writes = app.match(/const written = modelToWrite\([^)]*, what\.raw\);\n\t+const file = await modelFileFor\([^,]+, written/g) ?? [];
 	assert(writes.length === 3, `${writes.length} writes stamp the model`);
-	assert(/function modelToWrite\(name\) \{\n\treturn \/\\\.eco\$\/i\.test\(name\) \? state\.raw : ed\.stampSaved\(\{ \.\.\.state\.raw \}, new Date\(\)\);/.test(app),
+	assert(/function modelToWrite\(name, raw\) \{\n\treturn \/\\\.eco\$\/i\.test\(name\) \? raw : ed\.stampSaved\(\{ \.\.\.raw \}, new Date\(\)\);/.test(app),
 		'an export is stamped, or a save is not');
 	assert(/state\.raw = ed\.keepStamps\(step\.raw, state\.raw\);/.test(app), 'an undo takes the stamps back');
 	assert(/function blankModel\(\) \{\n\treturn ed\.stampCreated\(structuredClone\(BLANK\)\);/.test(app) && !/setModel\(structuredClone\(BLANK\)/.test(app),
@@ -51981,9 +52646,103 @@ for (const [name, fn] of (await import('./references.js')).TESTS) test(name, fn)
 section('presses');
 for (const [name, fn] of (await import('./presses.js')).TESTS) test(name, fn);
 
+// Where the keyboard is when what has it is drawn again, read or gone, and a
+// text that two have changed -- in ./keyboard.js. What it comes to, all of it in
+// sight, and whether somebody's hands are busy, in ./insight.js.
+section('the keyboard');
+for (const [name, fn] of (await import('./keyboard.js')).TESTS) test(name, fn);
+for (const [name, fn] of (await import('./insight.js')).TESTS) test(name, fn);
+
 // What the page asks before it goes on, in windows of its own -- in ./asking.js.
 section('questions');
 for (const [name, fn] of (await import('./asking.js')).TESTS) test(name, fn);
+
+// Work that is in no file yet: the draft every window keeps, the browser's
+// database it is in, and the file Save writes back to -- in ./drafts.js.
+section('drafts and files');
+for (const [name, fn] of (await import('./drafts.js')).TESTS) test(name, fn);
+
+// What goes wrong and is not in the model -- a mistake of the tool's own, and a
+// file that has not the form of a model -- in ./faults.js.
+section('faults of the tool, and files that are no model');
+for (const [name, fn] of (await import('./faults.js')).TESTS) test(name, fn);
+for (const [name, fn] of (await import('./distributions.js')).TESTS) test(name, fn);
+
+// The list of the analyses, and what the command box finds by name, in
+// ./commands.js.
+section('the analyses and the commands, by name');
+for (const [name, fn] of (await import('./commands.js')).TESTS) test(name, fn);
+
+// The pictures of the models, the files opened lately and the first model step
+// by step, in ./start.js.
+section('where a piece of work begins');
+for (const [name, fn] of (await import('./start.js')).TESTS) test(name, fn);
+
+// Every number of a model as the rows of one table, what is typed in it and
+// what a spreadsheet's cells do to it, in ./inputs.js.
+section('the inputs in one table');
+for (const [name, fn] of (await import('./inputs.js')).TESTS) test(name, fn);
+
+// What one index of a block may have of its own, in ./perindex.js.
+section('values per index');
+for (const [name, fn] of (await import('./perindex.js')).TESTS) test(name, fn);
+// The index lists a block has from others, and what its values per index do
+// when those change, in ./givendims.js.
+for (const [name, fn] of (await import('./givendims.js')).TESTS) test(name, fn);
+
+// What a name in an equation means, held through models and edits made by
+// chance, in ./names.js.
+section('names, and what they mean');
+for (const [name, fn] of (await import('./names.js')).TESTS) test(name, fn);
+// And what the engine reads for one: in a function, in an initial condition, in
+// a block that reads itself -- held to a reading of its own, in ./scopes.js.
+for (const [name, fn] of (await import('./scopes.js')).TESTS) test(name, fn);
+
+// What an approval is of, when it lapses, and what a locked block holds
+// against, in ./locks.js.
+section('a review and its lock');
+for (const [name, fn] of (await import('./locks.js')).TESTS) test(name, fn);
+
+// What an edit does beyond the block it is made in, and what is taken from the
+// hands that make it, in ./edits.js.
+section('what an edit reaches');
+for (const [name, fn] of (await import('./edits.js')).TESTS) test(name, fn);
+
+// Blocks out of another model's file, the lists matched by chance, in ./imports.js.
+section('blocks from another model');
+for (const [name, fn] of (await import('./imports.js')).TESTS) test(name, fn);
+
+// Every change between two models, and nothing of two that say the same, in
+// ./versions.js.
+section('what differs between two models');
+for (const [name, fn] of (await import('./versions.js')).TESTS) test(name, fn);
+
+// Models, drafts and files told apart whatever fails and whatever comes in
+// between, in ./kept.js.
+section('what the browser keeps of a model');
+for (const [name, fn] of (await import('./kept.js')).TESTS) test(name, fn);
+
+// What a sample is drawn from and what is read off it, in ./samples.js; and what
+// is said of a run and written of it, in ./saidofruns.js.
+section('samples, and what is said of a run');
+for (const [name, fn] of (await import('./samples.js')).TESTS) test(name, fn);
+for (const [name, fn] of (await import('./saidofruns.js')).TESTS) test(name, fn);
+
+// The Guide and the (i) panels against the lists the code has, in ./saidinhelp.js.
+section('the Help says what is so');
+for (const [name, fn] of (await import('./saidinhelp.js')).TESTS) test(name, fn);
+
+// A model at each of a row of values: the row, the words, the runs, what the
+// worker reads off them and what is written of them, in ./sweep.js.
+section('a parameter sweep');
+for (const [name, fn] of (await import('./sweep.js')).withWorker(simWorker)) test(name, fn);
+for (const [name, fn] of (await import('./verification.js')).withWorker(simWorker)) test(name, fn);
+
+// A Stop, and what comes back without an answer: what the worker holds after
+// one, a question that failed or whose sample is gone, and an engine's server
+// that has been started again, in ./interrupted.js.
+section('what is broken off, and what does not answer');
+for (const [name, fn] of (await import('./interrupted.js')).withWorker(simWorker)) test(name, fn);
 
 // The pictures of a sample at one time, the axes they are drawn on, what the
 // pointer reads off them, and a picture put on the clipboard -- in ./pictures.js.

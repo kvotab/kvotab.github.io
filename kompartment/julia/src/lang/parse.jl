@@ -26,7 +26,8 @@ ENum(v::Real, unit) = ENum(Float64(v), unit, nothing)
 
 """A reference to a block: one entry per bracket (`nothing` for `[]`), or a
 dictionary naming a list outright (the reducing blocks build those). `scope`
-is the sub-system a reference moved in by the function inliner was written in."""
+is the sub-system a reference moved in by the function inliner was written in,
+as it is of a call."""
 struct ERef <: ENode
     name::String
     indices::Union{Vector{Union{Nothing,String}},Dict{String,String}}
@@ -274,49 +275,34 @@ function parse_equation(src; calls=nothing)
     return ast
 end
 
-"""The names of every block a tree refers to."""
-function collect_references!(out::Set{String}, ast::ENode)
-    stack = ENode[ast]
+"""
+    reference_nodes(ast) -> Vector{ERef}
+
+Every reference of a tree, in the order they are written: the nodes themselves,
+with their indices, and, where the body of a function brought one, with the
+`scope` its name is looked up in.
+"""
+function reference_nodes(ast::ENode)
+    out = ERef[]
+    stack = ENode[ast]         # what comes last goes in first
     while !isempty(stack)
         node = pop!(stack)
         if node isa ERef
-            push!(out, node.name)
+            push!(out, node)
         elseif node isa ECall
-            append!(stack, node.args)
+            append!(stack, Iterators.reverse(node.args))
         elseif node isa EUnary
             push!(stack, node.operand)
         elseif node isa EBinary
-            push!(stack, node.left)
             push!(stack, node.right)
+            push!(stack, node.left)
         elseif node isa ECond
-            push!(stack, node.test)
-            push!(stack, node.then)
             push!(stack, node.otherwise)
+            push!(stack, node.then)
+            push!(stack, node.test)
         end
     end
     return out
-end
-collect_references(ast::ENode) = collect_references!(Set{String}(), ast)
-
-"""The references of a tree in the order `collectReferences` meets them: depth first, left to right."""
-function collect_in_order!(order::OrderedDict{String,Int}, ast::ENode)
-    if ast isa ERef
-        haskey(order, ast.name) || (order[ast.name] = length(order))
-    elseif ast isa ECall
-        for a in ast.args
-            collect_in_order!(order, a)
-        end
-    elseif ast isa EUnary
-        collect_in_order!(order, ast.operand)
-    elseif ast isa EBinary
-        collect_in_order!(order, ast.left)
-        collect_in_order!(order, ast.right)
-    elseif ast isa ECond
-        collect_in_order!(order, ast.test)
-        collect_in_order!(order, ast.then)
-        collect_in_order!(order, ast.otherwise)
-    end
-    return order
 end
 
 """Whether a tree calls `time`, anywhere."""

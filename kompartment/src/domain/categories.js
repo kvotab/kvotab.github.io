@@ -25,6 +25,8 @@
  * keep the series a category reads leaves that category empty and says so.
  */
 
+import { fmtTime } from './timeseries.js';
+
 /** Which number of a series a condition reads. */
 export const STATS = ['final', 'max', 'min', 'at'];
 
@@ -41,8 +43,12 @@ export const OPS = ['>', '>=', '<', '<=', 'between'];
 /**
  * Reads the categories off the model, dropping what cannot be read.
  *
+ * One that reads a value at a time says which: `time`, in the model's time
+ * unit. An older model says it as the time's number among the output times
+ * (`at`), which is another time as soon as they are changed: see `sayTimes`.
+ *
  * @returns {Array<{label: string, output: string, stat: string, at: number,
- *   op: string, value: number, value2: number}>}
+ *   time: number|null, op: string, value: number, value2: number}>}
  */
 export function categoriesOf(project) {
 	const raw = project?.simulation?.categories;
@@ -52,12 +58,46 @@ export function categoriesOf(project) {
 		output: String(c?.output ?? ''),
 		stat: STATS.includes(c?.stat) ? c.stat : 'max',
 		at: Number.isInteger(c?.at) ? c.at : 0,
+		time: Number.isFinite(c?.time) ? c.time : null,
 		op: OPS.includes(c?.op) ? c.op : '>',
 		value: Number(c?.value),
 		value2: Number(c?.value2),
 		// Screened out of every display when false. Absent means included.
 		include: c?.include !== false,
 	}));
+}
+
+/**
+ * The categories of an older model given the time each reads its series at,
+ * in place of its number among the model's output times.
+ *
+ * @param {object} raw  the model, changed in place
+ * @param {() => ArrayLike<number>} outputTimes  asked for only where one needs it
+ */
+export function sayTimes(raw, outputTimes) {
+	const all = raw?.simulation?.categories;
+	const old = Array.isArray(all) ? all.filter((c) => c?.stat === 'at' && c.time == null && Number.isInteger(c.at)) : [];
+	if (!old.length) return;
+	let t = null;
+	try {
+		t = outputTimes();
+	} catch {
+		return;
+	}
+	for (const c of old) {
+		const time = t[Math.min(t.length - 1, Math.max(0, c.at))];
+		if (!Number.isFinite(time)) continue;
+		c.time = time;
+		delete c.at;
+	}
+}
+
+/** Which of the output times `t` a category reads its series at: the one nearest its own. */
+export function placeOf(c, t) {
+	if (c.time == null || !t?.length) return c.at;
+	let best = 0;
+	for (let j = 1; j < t.length; j++) if (Math.abs(t[j] - c.time) < Math.abs(t[best] - c.time)) best = j;
+	return best;
 }
 
 /** What is wrong with a category, before it is used. */
@@ -140,16 +180,49 @@ export function classify(categories, run) {
 	// A varied parameter is one value per realisation rather than a curve
 	// (`flat`), so its peak, its end and its value at any time are that value.
 	const stride = (k) => (run.flat?.[k] ? 1 : times);
+	const place = categories.map((c) => placeOf(c, run.t));
 	for (let i = 0; i < iterations; i++) {
 		for (let c = 0; c < categories.length; c++) {
 			const k = column[c];
 			if (k < 0) continue;
-			const v = statisticOf(values[k], stride(k), i, categories[c].stat, categories[c].at);
+			const v = statisticOf(values[k], stride(k), i, categories[c].stat, place[c]);
 			if (meets(v, categories[c])) { member[i] = c; break; }
 		}
 		counts[member[i]]++;
 	}
 	return { member, counts, missing: [...new Set(missing)] };
+}
+
+/**
+ * What a category sorts by, as one text: neither what it is called nor whether
+ * it is shown moves a realisation.
+ */
+export const sortsBy = (c) => JSON.stringify([c.output, c.stat, c.stat === 'at' ? c.time ?? `#${c.at}` : null,
+	c.op, c.value, c.op === 'between' ? c.value2 : null]);
+
+/**
+ * How many realisations each category takes, as far as the last sorting says:
+ * the counts come back a moment after the categories were changed, and until
+ * then are of the ones there were. A realisation goes to the first category it
+ * meets, so a row's count stands while it and every row above it sort as they
+ * did, and that of Other while all of them do.
+ *
+ * @param {Array} categories  as they are now
+ * @param {{counts: number[], of?: string[]}|null} screen  the last sorting, `of` what
+ *   its categories sorted by (`sortsBy`); without it the counts are taken for
+ *   those of as many categories
+ * @returns {Array<number|null>} one for each category and one for Other, null
+ *   where it is not known yet
+ */
+export function countsNow(categories, screen) {
+	const { counts, of } = screen ?? {};
+	let known = !!counts && (!!of || counts.length === categories.length + 1);
+	const out = categories.map((c, i) => {
+		known &&= !of || of[i] === sortsBy(c);
+		return known ? counts[i] : null;
+	});
+	out.push(known && counts.length === categories.length + 1 ? counts[categories.length] : null);
+	return out;
 }
 
 /**
@@ -170,9 +243,10 @@ export function includeMask(categories, member) {
 	return mask;
 }
 
-/** One line saying what a category is, for a list. */
-export function describeCategory(c) {
-	const how = c.stat === 'at' ? `value at time #${c.at + 1}` : STAT_LABEL[c.stat] ?? c.stat;
+/** One line saying what a category is, for a list, its time in the model's `unit`. */
+export function describeCategory(c, unit = '') {
+	const when = () => (c.time == null ? `time #${c.at + 1}` : `${fmtTime(c.time)}${unit ? ` ${unit}` : ''}`);
+	const how = c.stat === 'at' ? `value at ${when()}` : STAT_LABEL[c.stat] ?? c.stat;
 	const cmp = c.op === 'between'
 		? `between ${c.value} and ${c.value2}`
 		: `${c.op} ${c.value}`;

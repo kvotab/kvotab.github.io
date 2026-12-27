@@ -55,6 +55,11 @@ exercise `domain/` and `sim/` directly, which is why they can be plain Node.
 | `src/domain/systems.js` | Sub-systems and qualified names |
 | `src/domain/groups.js` | Groups: a sorting of one sub-system's blocks that changes no id. See *Groups* |
 | `src/domain/nested.js` | The blocks filed under their sub-systems and names: an arrangement of the JSON tab's text, made from the file's lists and read back into them. See *The JSON tab's blocks by sub-system* |
+| `src/domain/inputs.js` | Every number a model is given, as rows: which have one, what a filter leaves, and what typing and pasting write. See *The numbers in one table* |
+| `src/domain/modelshape.js` | Whether a file has the form of a model, before anything is made of it, and the keys in it that nothing reads. See *A file that is no model* |
+| `src/domain/outputs.js` | Which of a run's outputs are shown before anybody has picked one: what a chart opens on, and what an analysis is answered for first |
+| `src/domain/sweep.js`, `src/ui/sweepdialog.js` | A sweep: an input's values in a row, how the runs at them lie along an axis and in a table, and its two windows. See *A parameter sweep* |
+| `src/domain/shows.js` | What a model has in it that somebody may be looking for an example of: decay, scenarios, waste packages and so on, read off the model |
 | `src/domain/nuclides.js`, `src/domain/decaydb.js` | Half-lives, decay chains and chain collapsing |
 | `src/domain/icrp107.js` | The ICRP 107 radionuclide tables, extracted from kvotab.se/rdc.html |
 | `src/domain/lookup.js` | A value that changes with time, and the five ways of reading between points |
@@ -76,7 +81,7 @@ exercise `domain/` and `sim/` directly, which is why they can be plain Node.
 | `src/domain/corners.js` | The times the equations switch at, found in them, and which of those nobody has declared. See *Switch times* |
 | `src/domain/mentions.js` | What names a block, a series or an index outside the blocks and the app, followed through a rename. See *What a rename reaches* |
 | `src/domain/queries.js`, `src/ui/querydialog.js` | Searching the model's parameters |
-| `src/domain/qa.js` | Parameter approvals, computed from the dependency graph |
+| `src/domain/qa.js` | Reviews: what an approval covers and when it lapses, worked out from the dependency graph, and what a lock puts back. See *A review and its lock* |
 | `src/domain/correlate.js` | Correlated sampling, by Iman and Conover's permutation |
 | `src/domain/gsa.js`, `src/domain/salib.js`, `src/domain/fft.js`, `src/ui/gsadialog.js` | Global sensitivity analysis, ported from GlobalSensitivity.jl and SALib, and the FFT its spectral methods read |
 | `src/domain/categories.js` | Classifying and screening realisations |
@@ -88,6 +93,8 @@ exercise `domain/` and `sim/` directly, which is why they can be plain Node.
 | `src/domain/precision.js` | How well a calibration's values are known: standard errors, ranges and correlations from the residuals' derivatives; Student's t |
 | `src/sim/checkrun.js`, `src/ui/checkdialog.js` | Check the run: the run on show solved again with its tolerances a hundred times tighter, in a worker of its own, and set against itself |
 | `src/sim/enginecheck.js` | Check the run of a run an engine holds, made there: the `check-run` job sent, followed and fetched |
+| `src/domain/verification.js`, `src/sim/verify.js` | Models whose answers are known without the tool: each problem with its closed form, and what solves them and sets what comes out against it. See *Verifying the installation* |
+| `src/domain/verificationreport.js`, `src/ui/verifydialog.js` | What came of them: in words, kept in the browser, and as a record for the writers of a report; and the window |
 | `src/sim/flows.js`, `src/ui/flowsdialog.js` | Where it goes: one nuclide's account over a run -- each route's rate by the derivative's own arithmetic, added up by the trapezium rule, and read a level up by sub-system (`groupAccount`) -- and its flow diagram, stacked chart and table. Also what each block holds and each line carries at every output time (`heldAndCarried`) |
 | `src/ui/holdings.js`, `src/ui/holdingsbar.js` | A run on the diagram and the grid: how a view reads those series -- its scale, the tint and the weight a value is drawn in -- and the strip the time, the nuclide and the scale are chosen from. See *A run on the diagram and the grid* |
 | `src/domain/runlog.js` | What a run was, written into its results archive |
@@ -101,6 +108,17 @@ exercise `domain/` and `sim/` directly, which is why they can be plain Node.
 | `src/ui/app.js` | The shell: tabs, toolbar, settings, notices |
 | `src/ui/scenarios.js` | Which scenarios run beside the selected one, and how their lines share a chart |
 | `src/ui/aside.js` | The models put aside when New, an example, a file or a restored draft replaced them; the last five kept in IndexedDB |
+| `src/ui/autosave.js` | A draft for every open window, kept a moment after each change and offered back when the window that wrote it is gone. See *A draft for every window* |
+| `src/ui/filehandles.js` | The file Save writes back to: handles from the browser's own dialogs and from a drop, and whether somebody else has written to the file |
+| `src/ui/faults.js`, `src/ui/faultstrip.js` | A mistake in the tool itself: which reports of the browser's are one, what is said of it, and its report. See *A mistake in the tool* |
+| `src/ui/aboutdialog.js`, `src/ui/thismachine.js` | About Kompartment: the build, whose work is in it, how it is cited; and what the browser and the machine are called |
+| `src/ui/browserstore.js`, `src/ui/browserdb.js` | What the browser keeps for the tool: `localStorage` and `sessionStorage`, and IndexedDB, each reached in one place that never throws; `test/lint.js` refuses the first two names anywhere else |
+| `src/ui/recent.js` | The files opened and saved lately, by the browser's handles to them. See *The start window* |
+| `src/ui/startdialog.js`, `src/ui/modelpicture.js` | The start window, and a model as a small picture |
+| `src/ui/firststeps.js` | The first model step by step: which step is next, and the line that says it |
+| `src/ui/analyses.js` | The analyses in one list, with what each has to wait for, for the three places that offer them. See *One list of the analyses* |
+| `src/ui/commands.js`, `src/ui/commandbox.js` | Everything that can be done or gone to, by name: the names and the matching, and the box they are typed in. See *Everything by name* |
+| `src/ui/pick.js`, `src/ui/oneof.js` | A long list to search and tick in; and one of a list, a drop-down or a button that opens the other. See *Where the keyboard is in a window* |
 | `src/ui/infopanel.js` | The (i) beside a setting and the panel it opens: what a setting is, on demand |
 | `src/ui/siminfo.js` | What each simulation setting is, for that panel |
 | `src/ui/panelinfo.js`, `src/ui/blockinfo.js`, `src/ui/dialoginfo.js` | The same for the left panel's parts and the Index lists and JSON tabs, each kind of block's settings window, and every dialog |
@@ -116,10 +134,11 @@ exercise `domain/` and `sim/` directly, which is why they can be plain Node.
 | `src/ui/tableviews.js`, `src/ui/readnum.js` | The Table's peaks and pivot, their rows in a column's order; and numbers typed and pasted with a point or a comma: one, a list, a table's pair, ranges |
 | `src/ui/prefix.js` | A prefix for an axis's unit — kBq, µSv/year, kyear — by the Data Browser's rule |
 | `src/ui/tree.js`, `src/ui/icons.js` | The block tree, and the glyph beside each name |
-| `src/ui/inspector.js` | The settings panel for whatever is selected |
+| `src/ui/inspector.js` | A block's settings, as the window of them shows them |
 | `src/ui/equationbox.js` | The box an equation is typed in: one line at rest, the whole equation while it is typed in. See *The box an equation is typed in* |
 | `src/ui/mathview.js` | Equations on the page as MathML, wrapped and fitted to their panel, copied, and read back under the box they are typed in. See *Equations set as mathematics* |
 | `src/ui/indexlists.js` | Index lists, contaminants and decay data, in one panel |
+| `src/ui/inputstable.js` | The Inputs tab: the table of `src/domain/inputs.js` drawn, its keys and its clipboard. See *The numbers in one table* |
 | `src/ui/jsoneditor.js` | The JSON tab's box: the coloured copy of the lines in view under the textarea, the check as you type (`jsonErrorAt` says where text stops being JSON, in words and the same in every browser), and whether Apply is offered |
 | `src/ui/endpoints.js` | Which blocks a probabilistic run keeps |
 | `src/ui/savedialog.js`, `src/ui/dualtree.js` | Everything that can be written, in one dialog, and the two trees its lists are chosen in |
@@ -134,11 +153,12 @@ exercise `domain/` and `sim/` directly, which is why they can be plain Node.
 | `src/ui/plotview.js`, `src/ui/plotaxes.js` | What those two are drawn in -- canvases painted again as their size changes, read by pointing, saved as one picture -- and their axes, grid and limits |
 | `src/ui/picture.js` | The diagram as a picture that carries its own styles, and how any picture is handed over: a file, or the clipboard. See *A picture on the clipboard* |
 | `src/ui/compact.js`, `src/ui/touch.js` | The layout of a small window, and what a finger has in place of a right button and a wheel. See *A small window, and a finger* |
-| `src/ui/canvasparts.js` | What every small picture on a canvas starts with: the canvas sized and cleared, and the stylesheet's colours read for it |
+| `src/ui/canvasparts.js` | What every small picture on a canvas starts with: the canvas sized and cleared, the stylesheet's colours read for it, and the time axis the sensitivity windows share, which is the Chart's: by decades or even (`timeScale`, `letterTimes`) |
 | `src/ui/clipboard.js` | The block clipboard, shared between tabs of one browser |
-| `src/ui/browserstore.js` | What the browser keeps for the tool (`localStorage`), reached in one place that never throws; `test/lint.js` refuses the name anywhere else |
-| `src/ui/parts.js` | `el` and `svg`, the two builders every element is made with, and the collapsible section both side panels share |
-| `src/ui/presses.js` | A press landed though what it was on was drawn again under it. See *A press after typing* |
+| `src/ui/parts.js` | `el` and `svg`, the two builders every element is made with, and the section that folds, which the left panel and a block's settings are made of |
+| `src/ui/presses.js` | A press, and a Tab, landed though what it was on was drawn again under it; and where the keyboard goes from a button that goes away with its own press. See *A press after typing* |
+| `src/ui/keyboard.js` | What has the keyboard, found again when it has been drawn again, and brought into sight; a box read before the model is run or saved; and whether somebody is typing or dragging. See *Where the keyboard is on the page* |
+| `src/ui/notices.js` | Which notices stay on show when another comes, and for how long. See *Notices* |
 | `src/ui/ask.js` | What the page asks before it goes on: a name, a few lines, yes or no. See *What the page asks* |
 | `src/ui/carry.js` | Carrying something with the pointer: the one gesture behind a tile moved along the transfer grid's diagonal and a chip moved in its index list |
 | `src/io/eco.js` | The importer for `.eco` projects and `.eas` assessments |
@@ -218,7 +238,7 @@ L, with their sizes given where they matter.
 
 ## Verification
 
-`test/run.js` — 789 tests. The numerical ones check against closed-form
+`test/run.js` — over 2,000 tests. The numerical ones check against closed-form
 solutions or published benchmarks, never against a previous run of this code:
 
 - exponential decay against `exp(-lambda t)`
@@ -240,6 +260,14 @@ Robertson problem. That comparison is run by hand rather than in
 `test/run.js`, because it needs a browser and a 22 MB download; the suite
 instead asserts that the SciPy solvers are dispatchable and that they refuse,
 with a reason, when their runtime is absent.
+
+`test/lint.js` holds the source to the rules of the house, listed at its top. One
+of them is that every file can be read: `app.js` and the workers are started by a
+page and imported by no test, so a name declared twice in one of them would be an
+empty page and nothing else. Another is that a function of another file's is
+imported where it is called: that is a mistake at one press, and nowhere before it.
+A third is that the page's own words are typeset: `4 blocks`, and a dash, where a
+program says `4 block(s)` and has two hyphens.
 
 Bugs caught this way and fixed, none of which showed up by hand:
 
@@ -605,7 +633,14 @@ labelling rule and nothing more:
 - a block that states a unit means it at every index -- that is Ecolego's unit
   auto-management switched off, and a concentration in `Bq/m3` must not be
   relabelled `kgC` at one column;
-- a block that states none takes each index from its material;
+- an inventory that states none takes each index from its material: a state, and
+  what hands the values of one on (`holdsInventory` in `src/sim/runner.js`) -- an
+  operation over it other than a product, a recorder that watches it, an
+  expression that is its name and no more;
+- any other block that states none is left unlabelled. A parameter, a table and
+  an equation that works something out may be anything, and a fraction or a
+  travel time that reads `Bq` in the legend and in the CSV is a statement that
+  nobody has made;
 - a compartment with no unit is filled in from its material dimension only when
   that dimension has one unit to give. On the radionuclides it always does; on
   a catalogue holding both kinds it does not, and the block is left unlabelled
@@ -627,6 +662,11 @@ Jacobian, the dependency ordering and the per-index values without a line of
 new codegen — a `max` over four objects differentiates to the derivative of
 whichever object is currently largest.
 
+What an aggregate is over may be written as a list or, as an .eco file has it, as one text,
+`A + B`. A run reads either, and so does opening a model, which writes the list
+(`joinedTargets`): the editor, a rename and the search for what reads a block all go by
+the list, and would find nobody in the text.
+
 The one thing built directly rather than through the parser is the reference
 node: a reduction pins the dimension *by the list's name* rather than by an
 index name, because a target indexed by a list and a copy of it carries the
@@ -642,6 +682,135 @@ Not carried over from the index machinery:
 - Scenarios as separate runs. A scenario list is read and marked, and left out
   of a reduction's dimension count as the reference does, but this tool solves every
   scenario at once as an ordinary dimension.
+
+### The lists a block has from other blocks
+
+A flux is over what its two ends share, a transport over what it is connected to, an
+operation over the transport it belongs to. `givenDims` (`src/domain/edit.js`) says
+what a block is given that way and by which blocks, and is null where the lists are
+the block's own to choose: one that stands by itself, a flux whose ends do not
+correspond, a transport connected to nothing.
+
+**One rule says what a block keeps of its own** (`followingDims`), whoever asks: the
+settling after an edit, the settling of a model as it is opened, and a box under
+*Indexed by* before it is pressed (`dimensionsWith`, `whyNotIndexed`). It is over each
+list it is given, or over a part of that list in its place. Beside those a flux may
+have the scenarios, one of which is live at a time, and a list that it is added up
+over where it says so (`sum_extra_indices`). What else it has follows from nothing any
+more, and goes. The scenarios are the list that says it is them -- or, where that is
+itself defined from another, the one it comes from (`scenarioRoot`) -- and every list
+that comes from it, by sub-set or by grouping (`scenarioLists`, both in
+`src/domain/indexlists.js`). A run, an edit, the page's choice of scenario and what is
+worked out before a run all go by those two. To a run they are one dimension, so a flux
+kept to a few of the scenarios is over the scenarios, and neither end has to have them.
+
+**Whose word a list is can only be told before the edit.** A flux on `Wetland` between
+two ends on `Wetland` has it from them; between two on `Object` somebody has chosen
+it. With the ends changed the two look the same. So what the blocks that hang on this
+one are given is taken first (`givenBefore`, `connectionsGiven`, `beforeMoving`), and a list
+that was among it goes as the ends do.
+
+**A part that somebody has chosen stays, whatever becomes of it.** Whether one list is a
+part of another is told by its indices, and those can be edited: a sub-set is given an
+index its list has not, or loses the last it has. A flux kept to it would then be taken
+for one whose list follows from nothing, and be given the whole list in its place: it
+would act on all it was kept from, and nothing would say so. Where the ends have not
+moved, `followingDims` is therefore told that the lists stand as they were stated
+(`stated`), and the build says what is wrong with the one that no longer is a part.
+And what a list is made from can be chosen anew: with the part, or the list its ends
+are over, made a list of its own, nothing is left to say that the one is a part of
+the other. That edit is refused, with the flux and the two lists by name
+(`refuseWidened`).
+
+**A value goes with its index and not with the list it was written under**
+(`fitEntries`). A list and its sub-sets are a **family** (`listKin`,
+`src/domain/indexlists.js`), and an index is the same thing in all of them, so where
+one gives way to another the values go over to that one. Only those of an index it has
+not got go, and those of a list that is gone altogether. They are counted
+(`takeValuesGone`): which blocks lose something follows from how they hang together, and
+no single edit knows, so `modelChanged` asks once the model is settled and says it in
+one notice.
+
+`within` goes by the indices as well as by `sub_set_of`. The radionuclides are a
+sub-set themselves, of the materials, and so is a model's own selection of them: by the
+name alone neither is a part of the other, and a flux for the mobile ones would be
+widened to all.
+
+**A model that is opened has to be the model the engines run.** They run the file as it
+stands. The application settles it first, and so do the Python and Julia packages, so
+what the settling takes away it takes away of a file that nobody has edited, and nothing
+is refused or said by any engine. The rule may take away nothing that a run reads.
+
+`test/givendims.js` holds all of this, with files run before and after they are opened.
+The two packages settle and edit by the same rules (`python/kompartment/model.py`,
+`julia/src/model/normalise.jl` and `edit.jl`), in the same words where one refuses. That is
+checked on models and edits drawn at random (`drawn_over_lists` in
+`python/tests/helpers.py`): `test_app_parity.py` makes each edit in the application and in
+the Python package and compares the model, or the refusal, after every one, and the
+Julia edit fixtures replay the Python package's. `KOMPARTMENT_LISTS_FUZZ` is over how many
+models, 24 unless it is given.
+
+### What an index may have of its own
+
+An entry of a block is what one index has instead of the block's own value.
+Three tables say which keys it may have, each beside the code that asks:
+
+| Table | What it says |
+|---|---|
+| `VALUE_KEYS`, `src/domain/project.js` | what a run reads of an entry; each engine has the same table |
+| `ENTRY_KEY` and `ENTRY_EXTRA`, `src/domain/edit.js` | the columns of *Values per index*, the block's own value first; the (i) panel, the report and the count of what is set go by them too |
+| `entry` in `BLOCKS`, `src/domain/modelshape.js` | what a file may have there without a warning |
+
+**A key that the second has not got does its harm in silence.** A kind of block
+without an `ENTRY_KEY` has a grid all the same, and what is typed in it is kept
+under the word `undefined`, which no run reads and nothing complains of; and
+what a file has set for an index is run by and shown to nobody. So
+`test/perindex.js` holds the three together for every kind, with the few keys
+that are given elsewhere named one by one in the test. For the blocks that
+remember it also sets each key at one index and runs the model: what comes out
+has to change there, and nowhere else.
+
+**A blank box is the block's own.** That leaves no room for a value that is
+itself nothing, and *no trigger* is one: an index may be the only one that
+nothing resets. The lists of triggers and of directions therefore have a first
+choice that is the block's own, and an index's own choices carry a `=` in the
+list (`=Passed`, and `=` alone for *never*), which is taken off before anything
+is written.
+
+**What no run reads has no box.** `entryKeys` is what a kind may have at an index,
+and `entryKeysOf` what a run reads of it in this very block, which is less for four:
+the last compartment of a transport starts as the first one does, an operation over a
+transport and its counter are worked out from the chain, and a release is what the
+path it leaves has let go. The grid, the picker of indices and the count of what is
+set go by the second. `startsAs` is the compartment whose `initial` a compartment
+starts with, for the Information view, the mathematics and what an app's box may be
+tied to.
+
+**The grid has columns of a least width** (`--least` in `css/app.css`), so that a
+narrow window makes it scroll sideways and not its boxes too small to read. Each row
+is a grid of its own with the same template: a cell with nothing to show keeps its
+place, or every box after it stands under the heading before its own. The names stay
+at the left edge, over the boxes that go in under them, and the list is a stacking
+context of its own, so that what is over its rows is not over an equation box that is
+open above it. The one row under the picker is not scrolled, since its equation box
+opens over what lies below the list, and has every column in the width there is.
+
+**A box with a line for each thing in it** -- the points of a table, the blocks of an
+aggregate, the values of a distribution -- is as high as the lines it opens with and
+one more, between the fewest and the most its form has room for (`rowsFor` in
+`src/ui/lookup-editor.js`). It says so by `rows`, which a `min-height` in the
+stylesheet would overrule: there is none for every `textarea`, and one that needs a
+height of its own has it from its class.
+
+**What is wrong at an index is refused as it is on the block.** `DIRECTIONS`
+are the ways a trigger may fire, and an unknown word for one is an error at an
+index as well. Read as `both`, which is what no sign comes to, it would fire
+where the file says nothing of the kind.
+
+**A kind of block is called by a name** (`kindName` and, with its article,
+`aKind`, in `src/domain/blocks.js`), wherever one is spoken of in a sentence.
+The keys are words for a file: `min_max`, `waste_package`, `block_reduction`.
+`KIND_LABEL` has the same names in the plural, for headings.
 
 ## Importing .eco projects
 
@@ -837,7 +1006,8 @@ corpus and covered by a test:
   the model states — the same dimensions, some of them taken to a sub-set — is
   left alone. Dropping a dimension is not a narrowing but a reduction, and
   neither is an empty one: reading `[]` as "a narrowing of everything" left
-  every scalar flux scalar whatever happened at its ends.
+  every scalar flux scalar whatever happened at its ends. The rule in full is
+  under *The lists a block has from other blocks*.
 
   The two are not kept on the same terms, and the difference took a second
   pass to get right. A narrowing is unambiguous: every cell of the flux still
@@ -956,8 +1126,8 @@ Four rules, all taken from the source material rather than invented:
    has only its receiver to follow.
 
    This is an invariant and not just a default for new connections, so a
-   compartment that moves takes its outgoing transfers and its source terms
-   with it, and re-attaching a transfer's donor end moves the transfer.
+   compartment, a far-field path or a set of waste packages that moves takes
+   its outgoing transfers and its source terms with it, and re-attaching a transfer's donor end moves the transfer.
 
 The format has one genuine ambiguity, which Ecolego shares: with a `Volume`
 inside `A` and another at the root, both are written `Volume`. The nearer one
@@ -2347,7 +2517,7 @@ built on them.
 Two details worth keeping:
 
 - **`time` is a call, not an identifier.** It parses as `{type: 'call', name:
-  'time', args: []}` and `collectReferences` does not report it, so the check
+  'time', args: []}` and `referenceNodes` does not report it, so the check
   for it is a separate walk — and one over plain values rather than by node
   type, since `time` can appear anywhere an expression can, an index included.
   A walk that knew the shapes would have to be right about all of them; missing
@@ -2358,6 +2528,11 @@ Two details worth keeping:
   algebraic blocks, so a compartment can never be in it — but the states have
   to be in the resolver all the same, or a bare `Pool` would resolve to nothing
   and be read as "a parameter, which is a number".
+- **What a name means is asked first, and whether it may be read afterwards.**
+  `isBlock` finds it among all the blocks, and only then is it held against the
+  parameters and `invariant`. Looked for among those alone, `Water` in `NF` is the
+  top level's parameter where `NF` has a `Water` that moves: another block than the
+  rest of `NF` reads, and no word of it.
 
 Only the blocks an initial condition actually reads are evaluated, and they are
 emitted ahead of it in the order the algebraic pass settled. A model whose
@@ -2463,10 +2638,27 @@ argumented expression into it. Four decisions:
   does: `TR_adv` reads `C_adv`, `vel_wind_height_ref_ter` and `area_obj_ter`.
   A version that could not would make every caller pass those in.
 - **A name in the body is resolved where the body was written.** The inliner
-  stamps every non-parameter reference with the function's own sub-system and
-  `makeLocator` reads the stamp, so `Water` in a body written at the top level
-  does not become `NF.Water` when it is called from inside `NF`. This is the
-  one place in this tool where an AST node carries scope.
+  stamps every non-parameter reference with the function's own sub-system, and
+  every call that is not a function's with that of whoever wrote it, so `Water` in
+  a body written at the top level does not become `NF.Water` when it is called from
+  inside `NF`. This is the one place in this tool where an AST node carries scope,
+  and **whoever looks a name up has to read it**: `node.scope ?? a.system`. Not the
+  locator alone. The order of the blocks, the bare self-reference, what stands
+  still over the run, what an initial condition reads, the unit a literal is
+  converted to, the table a call is of, and whether the Jacobian follows the clock
+  each ask it for themselves, and one that asks in the caller's sub-system gives a
+  number that is wrong without a word: a block worked out before the one it reads
+  is nought, or what the evaluation before left, and one taken for a constant is
+  held at its first value.
+- **A name is one block's, whichever kind it is.** `isBlock` has the functions
+  too, and `userFunctions` is told of the others (`named`), so that a call and a
+  reference find the same block that every edit of the model finds
+  (`resolveReference` over all names, in `src/domain/edit.js`). What is found and
+  cannot be used so is said: a function that is read, a value that is called.
+- **Literals are converted after the inlining**, by `scaleLiterals` on the tree as
+  it will be compiled, since `1000[mm]` in a body stands beside its argument there
+  and nowhere else. It writes in the nodes, so every place an argument or a body goes
+  to has its own copy of such a number (`ownNumbers`).
 - **A parameter may shadow a block** -- `ADV(position, kd)` is exactly that,
   in a model full of Kd values -- so every walk over equations asks
   `functionLocals` and leaves the parameters alone. Without it, renaming `kd`
@@ -2477,6 +2669,11 @@ argumented expression into it. Four decisions:
 these expressions (`RegoLow_eq` says Radionuclides) but the generated method
 takes the *caller's* indices, so the declaration says only what the values it
 reads are per. Inlining gives the same answer and there is nothing to declare.
+A file may declare one all the same, or say nothing, which on another block means
+the list of materials: `effectiveDims` gives a function none whatever is stored,
+as the build does, and `makeDimensionsExplicit` takes the lists out of the model as
+it is opened. (An approval of one that was stored with a list is renewed with it:
+see *A review and its lock*.)
 Nor is it disable-able: it has no value to leave out of a run.
 
 Measured: four models in the corpus carry argumented expressions -- `ADV`,
@@ -2495,9 +2692,9 @@ these can be:
 |---|---|
 | min/max | the extreme its target has taken |
 | running mean | the mean of its target over the recorded time |
-| snapshot | its target when an event last fired |
+| snapshot | its target when a trigger last fired |
 | delay | its target as it was a given time ago |
-| discrete event | the instant one expression crosses another |
+| trigger | the instant one expression crosses another |
 
 Each keeps a history as the solver accepts steps and reads it back afterwards
 (`src/sim/history.js`), which is the usual arrangement: each block stores
@@ -2579,8 +2776,8 @@ cells out again: see *The matched layers*.
 Jacobian rather than falling back to differences: a min/max is `max(so far,
 target)`, whose derivative is the target's wherever one exists; a running mean's
 is its integral's over the same elapsed time; a snapshot and a delay report the
-past, which no present state can move; a discrete event is an ordinary
-difference of two expressions. What does change is that the Jacobian is no
+past, which no present state can move; a trigger is an ordinary difference of
+two expressions. What does change is that the Jacobian is no
 longer treated as constant whenever a model has one -- a mean divides by a time
 that grows -- so the iteration matrix is refreshed rather than factorised once.
 
@@ -2829,18 +3026,35 @@ the tidying opening does (`migrateKeys`, `materialiseShorthand`,
 `syncDerivedUnits`, `autoLayout`) so that the tidying is not a difference — or
 another file read through `readModelFile` and given the same tidying.
 
-Blocks are matched by qualified name within each of `COLLECTIONS`; fields by
-key, on a canonical (key-sorted) JSON of each value, with the layout keys
-(`x y w h shape colour collapsed label`) left out and `comment` kept in. Indexed
-`entries` are matched by `index`/`indices` rather than position. A block
-removed under one name and added under another whose body (everything but name
-and layout) is byte-identical is reported as a rename — a deliberate reading:
-two blocks that merely look alike will be paired too, and the report says
-"(renamed)" so the reader can disagree. Index lists compare by member name and
-per-member fields, nuclides by name and fields, `simulation` key by key, and any
-other top-level key whole. The text puts a `+ - ↔ ~` in front of each line and
-cuts long values to 72 characters in the text only; the structured result keeps
-them whole.
+Blocks are matched by qualified name within each of `COLLECTIONS`, and fields by
+key, with the layout keys (`x y w h shape colour collapsed label`) left out and
+`comment` kept in. Inside a field the comparison goes as far in as the
+difference does (`valueChanges`): a distribution by the names of its numbers, an
+event's actions by their places, a table by the x of its points, index lists and
+nuclides by the names of their members. Each place that differs is a row of its
+own, `pdf.params.gm` or `points[x = 10].value`. Values per index go by the index
+they stand at, however the file writes that (`entriesByPlace`), and not by where
+they stand in it.
+
+**What cannot be told apart is told as a difference.** The report is read above
+all where it says that there is none, and has to be true there. So a key this
+code has never heard of is compared whole, and only what is known to mean the
+same is left out: where a thing is drawn, when the file was saved, the order of
+the values per index and of a table's points, a number written as text, a switch
+that is on where nothing is said of it, an empty comment. The order of an index
+list is a difference, since a run's outputs come in it (`orderChange`).
+
+A block removed under one name and added under another whose body (everything but
+name, sub-system, group, review and layout) says the same is reported as a
+rename, or as a move where the name is the same and the sub-system another — a
+deliberate reading: two blocks that merely look alike will be paired too, and the
+report says "(renamed)" so the reader can disagree.
+
+The text puts a `+ - ↔ ~` in front of each line. An equation is printed whole. A
+list or an object is cut to 72 characters, and both sides of a row from a little
+before the first place where they differ (`shownBeside`), or two cuts that look
+the same would stand beside one another; a table that differs at more than
+twelve points is one row. The structured result keeps everything whole.
 
 ## Unit checking
 
@@ -3747,23 +3961,48 @@ touching either model, and `applyImport` carries the answers out and then hands
 the ordinary paste the job it is already good at. The dialog is one row per thing
 that has to be matched, with the target choosable on each.
 
-Three things are worth recording about how it works.
+Several things are worth recording about how it works.
 
-*The rename is the editor's own.* A dimension that is going to become one of the
-receiving model's is renamed in a scratch copy of the source with
-`renameIndexList`, which already follows a list name through every block's
-`index_lists`, every entry key, and every list defined from it. A second rewrite
-written here would be a second chance to get it slightly differently wrong. The
-one guard lifted is the refusal to rename the radionuclide dimension -- that
-guard is about a model being edited, and this is a copy whose only purpose is to
-be read from.
+*Every name is exchanged at once.* A dimension that is going to become one of the
+receiving model's gets its name there in a copy of what was chosen (`asCalledHere`
+in `src/domain/import.js`): in every block's `index_lists`, every entry's key, and
+every list defined from it. The names are exchanged together, as one substitution
+and not one rename after the other, since a file's `A` may be this model's `B` while
+its `B` is this model's `A`. The receiving model is put back as it was where anything
+is refused on the way, so an import is made whole or not at all.
 
 *The defaults are conservative about the receiving model, not about the blocks
 arriving.* A dimension the receiving model does not have is added; one it does
 have is used as it stands. Widening an existing list is not a change to the
 blocks arriving -- it is a change to every block already indexed by it and to
 the size of the state vector -- so it is offered, counted (*11 values will be
-dropped*) and never taken silently.
+dropped*) and never taken silently. None of that holds of a list that no block
+of the receiving model is over, nor over another that holds the same indices
+(`idle` in the survey), as in a new model: such a one is given the whole of the
+one that comes, since the values that come are all there is to hang on it.
+
+*What a list needs is asked of three.* The values that come are keyed by its
+indices, the equations that come name some of them in brackets (`writtenIn`:
+without `Lake`, one that reads `K[Lake]` reads nothing), and the lists defined
+from it stand for some of them. The last is why what one choice costs hangs on
+the others, and why `costOf` is given them all. A sub-set may hold no index that
+the list it is a sub-set of has not, or the model does not load; so one that is
+added beside a list of the receiving model's comes with those of its indices
+that are there (`indicesHere`), what that loses is counted on its own row, and
+the row of the list it is defined from offers to be given the rest. The window
+and `applyImport` ask the same functions, or the one would say what the other
+does not do.
+
+*The materials and the scenarios are known by what they are.* A model has one
+list of each, whatever it is called, so the file's is offered this model's when
+the names differ, and one that is added has the role only where nothing here has
+it. *A connection by itself is no copy*: where what the blocks need is brought
+along, the two it joins are among that. *Units are said and never converted*
+(`unitsApart`): a rate per year is another rate in a model that counts in days,
+and which of the two is meant is not in the file. And the stamps of the file's
+approvals are renewed as they are when it is opened, before anything is compared
+or copied, so that an approval and the lock that goes by it come along where
+they hold.
 
 *The dialog answers the question by doing it.* Whether the result would build
 is asked once the clicking stops, by carrying the import out on a copy of the
@@ -3780,8 +4019,8 @@ with it, under the names they arrived under; one left holding nothing is not
 added at all; and the coverage that cannot be repaired automatically is named
 on the row before the import rather than found in a build error after it.
 
-*Two rules the paste has to keep*, both about the derived block dimensions and
-both silent when broken. An index of `Compartments` **is** a compartment's
+*Two rules the paste has to keep* are about the derived block dimensions, and
+both are silent when broken. An index of `Compartments` **is** a compartment's
 qualified name, and a name is exactly what a paste changes -- so a
 per-compartment value has to be re-keyed, or it means a different compartment in
 the receiving model. And the check that drops values keyed by unknown indices
@@ -3789,6 +4028,18 @@ has to run against the model as it will be *after* the paste, or a value keyed
 by a compartment arriving in the same paste is dropped for naming something the
 model does not have yet. Both live in the paste, so the in-model clone gets
 them too.
+
+*And one about names.* What a bare name in an equation means is settled by the
+names there are, in the sub-system it is written in and at the top level, and a
+copy may arrive where the names are others: a second model with a sub-system
+called the same, or its own model after an edit. So `copySelection` writes down
+the blocks that the copy reads and has not with it (`reads`), and `pasteBlocks`
+reads the copy's text by those and its own and spells it by the names there are
+where it lands. What cannot be spelled there is left as it is written, and told
+(`shadowed`) by the text that is left: a block of the top level hidden there by
+one of its name, and one that did not come and whose name is somebody else's
+here. A copy that carries no `reads`, from another version of the tool, is read
+by the names of the model it is put into.
 
 ## A clipboard two tabs share
 
@@ -3817,7 +4068,7 @@ they both see.
   exactly "somebody else copied" and needs no filtering. It is what turns a
   greyed-out Paste live without a reload.
 - **It can decline.** The quota is a few megabytes over the whole origin and the
-  autosave draft is sharing it, so `MOST` is 1 MB and a copy past it is kept in
+  copy a page makes of its draft as it goes shares it, so `MOST` is 1 MB and a copy past it is kept in
   the tab that took it and not shared -- said in the message, because a copy
   that is silently not shared shows up later as a paste that produced the wrong
   blocks. A refusal also clears what was shared before, so a stale copy is never
@@ -3834,9 +4085,32 @@ is held: an equation by `retargetReferences` and `retargetAll` in
 `src/domain/edit.js`, a value's index by `retargetBlockIndexes`, an app's parts
 and a scene's shapes by `src/domain/apps.js` (*Renames follow*, under *Apps on a
 model*), and the lists of names by `src/domain/mentions.js`: the endpoints, the
-switch times, what a sample varies and what it draws together, the categories,
+switch times, what a sample varies and what it draws together, the inputs of the last sweep, the categories,
 what a derived output, a limit and measured data are of, and the saved views of
 the chart.
+
+**A reference is read by the names there were and written by the names there
+will be.** Which block a bare name means hangs on what other blocks there are:
+the one of the equation's own sub-system, or else the top level's. So an edit
+that gives blocks new names, or new places, can change the meaning of equations
+that name none of them, and the model goes on building with another number in it.
+`namesThrough` holds the names on either side of the edit; a reference is found
+by the one and spelled by the other, from where its block will stand
+(`writtenFrom`). A block of the top level that is hidden by a nearer one of its
+name cannot be spelled at all, there being no absolute path to the top level,
+and then the whole edit is refused before anything is written, with the name of
+the reader (`refuseMisread`). Several blocks move as one edit for the same
+reason (`moveBlocks`): every name is settled first and every reference written
+once, so that one that reads another of the set finds it, whichever was named
+first. A name that somebody types is held to the same rule (`readPast`), and one
+the tool chooses is numbered past it (`uniqueName`, `pasteNames`). A block picked
+from a list is picked by its full name and written by `referenceTo`, which
+refuses one that cannot be read from there; the lists leave such blocks out
+(`readFrom`).
+
+What an event acts on and the two ends of a connection are written as full names
+and are no references: `retargetActions` puts those in place, and an event's own
+`from`, which is an equation, must not be taken for one of them.
 
 **The last were not followed until 2026-12-23, and a name lost from one of
 them says nothing.** An equation with a name nobody has is an error. A switch
@@ -3863,12 +4137,17 @@ it is a sub-set of, and that one's other sub-sets, and `renameIndex` and
 model that will not load, since a sub-set may hold nothing its list does not.
 
 **A page keeps names beside the model, too.** The lines on the chart are picked
-by the labels of the last run, and the next run has the new ones. `followBeside`
-hands a rename those labels as if they were written in the model, in a map from
-what the run called each to what it is called now, which `renderResults` reads
-when the next run lands. A label is dropped from it once a run has the new name,
-or no longer has the old one, so that a run that was on its way when the block
-was renamed, or a rename taken back, finds the line all the same.
+by the labels of the last run, and the next run has the new ones; an answer of
+*Ask the model…* is pinned to the tree as a list of blocks; an optimisation that
+has been set up names its targets and its variables; and a warning of the last
+run names its block. `followBeside` hands a rename all of them as if they were
+written in the model, each in a map from what it was called to what it is called
+now. That of the chart's lines is read by `renderResults` when the next run
+lands, and a label is dropped from it once a run has the new name, or no longer
+has the old one, so that a run that was on its way when the block was renamed, or
+a rename taken back, finds the line all the same. What is kept of a model this
+way goes with it: the next one has not those blocks, or has others of the same
+names.
 
 The Python and Julia packages make the same walks
 (`python/kompartment/mentions.py`, `julia/src/model/edit_base.jl`), held to
@@ -3909,6 +4188,15 @@ comparing two summaries: a block that appeared is an *Add*, one that vanished a
 *Delete*, one whose name changed a *Rename*, one whose sub-system changed a
 *Move*. Where nothing structural changed, the step is named after whatever the
 editor was pointed at -- *Edit Buffer*.
+
+What is on show is made of the model too, so a step has to look at more than the
+blocks. The chart's scales, prefixes, named axes and views, the limits and the
+measurements on it are compared before and after it and drawn anew where they
+differ; and what a sample is summed up by -- its percentiles, its mean, the
+categories -- is asked of the worker again (`summedBy`, `sumUpAgain`), as the
+windows that set those ask it. The locks are those of the model stepped to: held
+against the ones before the step, the next edit of anything would put a value
+back that had just been taken back.
 
 After a step what it brought back is selected (`broughtBack`): what is in the
 model now and was not before it. A sub-system stands for all that is in it, and a
@@ -4007,7 +4295,8 @@ hold the same strings.
   -- one copy of the state per step, spared the NDF. Then at the instant the
   solver failed with that state, which catches what the clock alone changes, a
   table reaching zero. A failure with neither, at the instant a stretch of the
-  run began, is looked at there: that is where a model dividing nothing by
+  run began -- the start, a corner, the solve after a trigger (`began` in the
+  runner) -- is looked at there: that is where a model dividing nothing by
   nothing fails, on every solver. The Python engine's compiled loop keeps no
   state of its own, so there only that last case is explained.
 - **Followed by value, not by name.** From the slots the derivative's assembly
@@ -4037,11 +4326,17 @@ hold the same strings.
   a number at the start the same way, from the values the editor works out
   anyway (`valuesAtStart`'s `warnings`, beside the far-field layers' warning).
   Those the run reads stop it at its first step and are a warning each, marked
-  on the block. Those only results read are harmless and common -- 54 of 220
-  imported projects that build have them, up to 30 each, concentrations of
-  objects not there yet -- so the strip gathers them into one row, unmarked, and
-  each block's settings carry its own sentence. A start warning a failed run has
-  explained is not said twice.
+  on the block -- unless the derivative there is a number in spite of them, as
+  with a rate that is not used yet: then the warning says that the run starts.
+  The time of a jump stops it whatever the derivative is, since the runner asks
+  for it before the first step (`jumpsOf`). A setting that a block takes without
+  an end, a Peclet number or a time that never comes (`ENDLESS`), is not followed
+  where it is infinite, before a run or after one has failed, and what makes it
+  so is not said to be a result's. Those only results read are harmless and
+  common -- 54 of 220 imported projects that build have them, up to 30 each,
+  concentrations of objects not there yet -- so the strip gathers them into one
+  row, unmarked, and each block's settings carry its own sentence. A start
+  warning a failed run has explained is not said twice.
 
 Two things found with it. The one-step methods worked out their first step from
 y' at the start, and a NaN there made a NaN step that `Math.max` kept: dp45 went
@@ -4288,6 +4583,15 @@ for on its own takes 988 ms and all 49,125 of them asked for together take
 on the main thread -- which is what the SciPy solvers are -- so exporting that
 model from one of them was an afternoon's work for the page rather than a
 second. It batches now.
+
+**The times it is kept at are worked out in one place**, `outputGrid` in
+`src/domain/project.js`, from the settings and the list of series. It asks
+nothing of the blocks, so it has an answer for a model that will not run: the
+window *Saved time points* shows by it what a model that keeps no list saves, and
+`listSavedTimes` makes those times the first of a list, in the same edit as the
+first change to them, as `setSpacing` does where the list is chosen in the panel. A
+rule of the window's own would promise times that no run
+saves, a run's shorthand beginning where it does and not at a round number.
 
 ## Saving what a run kept
 
@@ -4552,8 +4856,9 @@ reader set; `_home` is the data's extent with those ends put in, and is where a
 double-click goes back to. A zoom may fix one axis and leave the other (`NaN` fields), which is what a
 window from another panel is.
 
-**What the chart opens on** is the first `DEFAULT_ENDPOINTS` (3) blocks of the
-endpoint list: an assessment's list can name hundreds over fifty nuclides. A
+**What the chart opens on** is the first `ENDPOINT_BLOCKS` (3) blocks of the
+endpoint list (`outputsFirst` in `src/domain/outputs.js`): an assessment's list can
+name hundreds over fifty nuclides. A
 selection carried to the next run (`renderResults`) keeps the order it was
 picked in, since that is the order of the panels.
 
@@ -4620,11 +4925,28 @@ any, and a `view` left empty by deleting the last is removed, so a model that
 never had one saves without them. They are not in `DEFAULT_VIEW`; the Python
 package keeps view keys it does not know, so a model edited there keeps them.
 
-**The Table.** Each layout sets `tableSheet`, a function giving every row and
-every column of what it drew; *Copy* asks the run for any column not yet worked
-out (`ensureColumns`), draws again and writes that sheet as tab-separated text.
+**The Table.** Each kind of table sets `tableSheet`: every row and every column
+of what it drew, and how many cells that is. *Copy* and *Export table to CSV…*
+both ask for it through `wholeTable`, which has whatever the table is of work out
+the columns it has not (`ensureColumns`), draws again and takes the rows, so the
+two hold what is on the screen whichever table that is. A table may be of several
+runs, this one, the scenarios' and one beside it, each with a worker of its own,
+and what it shows may be changed while their columns come; so it is drawn until a
+drawing has met nothing that is still on its way (`tableHere`), and not once more
+when the first answer is in. `drawTable` lets go of the sheet
+before it draws: a table still waiting for its realisations has none, and is
+said to have none, where the rows of the table before it would be copied without
+a word. More than five million cells (`MOST_CELLS`) are not put together as one
+text. `tableIs` has the words for what is on the screen, for the menu and the
+notice — empty for the run itself with a row per output time, which is the one
+case written another way: `downloadCSV`, the file *Save… → Results* writes, with
+`time` at its head and names without units, as scripts read it. HDF5 and the
+Data Browser hold series over time, and theirs are this model's own run's.
 A pivot cell adds its series' columns before taking the number, since the peak
-of a sum is what a reader of the cell means. Times are read by `readNumberList`:
+of a sum is what a reader of the cell means. What a cell added up is said under
+the table, the blocks among it (`together` from `pivotCells`), and a cell whose
+series are in two units has no number (`mixed`): becquerels and becquerels a year
+have no sum. Times are read by `readNumberList`:
 semicolons, spaces or a comma and a space separate, and one comma between two
 digits is a decimal point, as the axes' boxes read it (`readNumber`).
 
@@ -5421,11 +5743,10 @@ of seconds a realisation.
 **Stopping.** Terminating the coordinator would leave its children holding a
 core and a matrix each with nothing able to talk to them. A `cancel` message
 *does* reach the coordinator during a pool run — it is awaiting messages, not
-solving, which is the one time a message gets through — so it kills the pool and
-answers `cancelled`, and the page waits 250 ms for that before terminating it.
-A deterministic run never answers, because it is one long synchronous call,
-which is why terminating exists at all. A slice that fails fails the run, and
-`runDesign` lets the others go on its way out (`closePool`): left alone they
+solving, which is the one time a message gets through — so it kills the pool,
+answers `cancelled` and goes on holding what it held: see [What is held, and what
+is broken off](#what-is-held-and-what-is-broken-off). A slice that fails fails the
+run, and `runDesign` lets the others go on its way out (`closePool`): left alone they
 would integrate their realisations for nobody, each with a core and its share
 of the tab's memory, until the page was closed.
 
@@ -5465,6 +5786,86 @@ whose parts are processes and are given the inputs as data, `inputs_of`).
 Its progress and Stop are a run's (`run_realisation` in each engine takes
 the run's progress callback). Each engine's tests replay the four cases the
 browser's does, split and whole, to the tolerance.
+
+## What is held, and what is broken off
+
+The page has the bands and the columns it has fetched. Everything else it shows of a
+run or a sample -- a line not drawn before, the realisations at one time, what
+drove them, the points of a tornado, a file -- is a question to the worker that
+holds it, or through that worker to an engine. So the page is told when something
+is held no more, and when a question has no answer, which are two things.
+
+**Stop asks first** (`endWork` in `src/ui/app.js`). A worker that solves a run whole
+hears nothing until it is done, and is ended when 250 ms have passed without a word
+(`STOP_GRACE`). One that is waiting -- for a pool, for the parts of a split run, for an
+engine, for the Python runtime -- answers `cancelled` at once and, when every message
+under way has come to its end (`under`), `settled` with the ids of the run and the
+sample it holds. The page lets go of whichever of its own is neither, and is out of
+its run then and not before. A worker that heard and is not at rest in two seconds
+(`STOP_SETTLE`) is ended as well. What the run itself had still to say, done as Stop was
+pressed, is dropped by its id (`state.runId`). The page's own view of things changes
+as late: a **Run once** with a picture of the sample up goes back to the curves when the
+run is taken in and not when it is asked for (`curvesOwed`).
+
+**Held no more.** Such a run or sample is marked with why (`detached`: `STOPPED`,
+`LEFT`, `ENGINE_GONE`, `REPLACED`, `FAILED` where it made way for a run that then
+failed, `CLOSED` where another model has been opened), and `whyGone` has the sentence
+for each, which a picture, a window, a save and a notice then all give. The first
+reason stands. `letGoOf` marks a run and tells
+whatever waited for a series of it; `letSampleGo` does it for the sample; `workerGone`
+does both when their worker has ended, and tells every window and view that waited
+for anything. What has been drawn stays. Something new is not asked for: it is said to
+be gone where it would have stood, by `noSample` in the chart's or the table's place, with
+the button that makes another sample, or in the foot of a window.
+
+**A question without an answer.** The run is held and something about it could not be
+had: an engine that does not answer, a fault. The worker says `question-failed`, with
+the type of the question, its id and its key, and not `error`, which is a run's, takes the
+page out of the run that is going and is dropped once another has been made.
+`questionFailed` hands the reason to whatever asked: the picture or the table, which
+gives it with **Try again**; a window, whose foot says it and whose lists go back to
+what is drawn (`questions` in `src/ui/sensdialog.js`); the promise a file waits on. The key
+tells questions of one kind apart, so that two realisations asked for together can be
+answered in either order. A reply about the sample carries the sample's id and one
+about the model a counter of its own (`PROB_REPLIES`, `OWN_ID_REPLIES`), and neither is
+dropped for a run made in the meantime.
+
+**An answer says what it is of**, and is taken only for that. The sample's id is half of
+it: the categories sort its realisations anew while questions are on their way, so the
+key of a picture or a table begins with which of them are kept by now (`keptNow`), and
+what was read over the ones before is let go. The scatter and the Table have a slot
+each for the realisations at one time (`state.points`, `state.tablePoints`): with one
+between them each took the other's answer for the wrong one and asked again, for ever.
+A picture's answer comes with how many realisations it was counted over (`of`), and a
+window whose question was asked of a sample that another has replaced hears so
+(`sampleGone`). While a run goes no such window is opened (`sampleToAsk`), as a worker in
+the middle of a solve hears nothing until that is over, and the run may put the sample
+away.
+
+**What the Chart and the Table show follows what was asked for.** A run that somebody
+asks for with a sample up is owed to both (`oweThisRun`: `curvesOwed`, `rowsOwed`), and is
+what they show when it lands; one that a sample needs only to have something to be drawn
+over (`under`) changes neither.
+
+**A search has a worker of its own** (`askSearch`), as a check of the run and a
+verification have. It is one long call too, so Stop is the end of its worker, which
+must then not be the one that holds the run on show. What it had found is in the last
+`optimise-progress` and is what the window shows (`stopped` in
+`src/ui/optdialog.js`). Where an engine does the work the worker is asked first, for
+the server to hear of it, and ended after `LAST_WORD` at the latest (`endWorker`). How far
+it has got is written into one line of the window: drawn anew at every report, the
+window took the Stop button away between a press and its release.
+
+**The Jacobian's view** asks in the same way and shows which of four it is in: the
+matrix, that it is being built, that it could not be and why, or that it waits for the
+run that is going (`renderJacobian`). An answer is taken only if it is to the last
+question and of the model as it is (`answersJacobian`).
+
+`test/interrupted.js` holds the worker's side, the windows' questions and the requests
+of the server; resources/tests/site/test-chrome-kompartment-stopping.py what the page
+makes of them, with presses as long as a person's, a stand-in for `Worker` that can be
+deaf, fail a question or hold an answer back, and a serve.py that is stopped and
+started again.
 
 ## Global sensitivity, from GlobalSensitivity.jl
 
@@ -5507,7 +5908,11 @@ streams instead of Julia's RNG and Sobol sequences; Morris's levels at the
 middles of the probability slices and no candidate trajectories (all spreads
 are equal in probability space); eFAST's points per curve raised to where the
 harmonics fit (Julia indexes past its spectrum for, e.g., 65 or 1001); DGSM by
-finite differences in probability; a one-input factorial; RSA's dummy spread
+finite differences in probability, whose step along a list of values is a whole
+number of them, the fewest that the step asked for does not pass (`overList`; the
+shortest list of a correlation group counts): a list goes from one value to the
+next at once, and a step a tenth of the way between two finds the whole of that a
+tenth of the times, which squared is ten times too steep; a one-input factorial; RSA's dummy spread
 over all dummies; and δ's density of a tied class at the whole output's
 bandwidth. Two things GlobalSensitivity.jl does not guard against are handled
 by the caller rather than the port: *What drove it* reads δ on the output's
@@ -5522,7 +5927,80 @@ coordinator builds the model once, as for a tornado, to learn the plan, sizes
 the pool from the design's run count, and keeps the design for the analysis;
 each slice draws the same design from the same seed. `gsa-table` reads the
 runs for another output or reading. The page asks with `wantLabel` so the
-answer arrives for the line on the chart.
+answer arrives for the line on the chart, or for what a chart would open on where
+there is none (`openedOn`, for a tornado and a sweep as well).
+
+## A parameter sweep
+
+`src/domain/sweep.js` says what a sweep is before anything is run -- which
+values, of what, in which order -- and after it how the runs lie along an axis
+and in a table. `src/ui/sweepdialog.js` is its two windows. The runs are a design
+as a tornado's are: `sweepDesignFor` in `src/sim/probabilistic.js` lays the points
+out, the pool that runs any design runs them (`runDesign`), and `sweepAnswer` in
+the worker reads them. Such a design is no sample (`isSample`), so no event rolls
+its dice and a table read whole per realisation is held at the model's own curve.
+
+**Run 0 is the model itself**, and what every other run is set against. Where the
+model's value lies between two of the row it is a point of the line and a row of
+the table, and where it is one of them it is not put beside it (`layOut`).
+
+**Any parameter can be swept**, with a distribution or without, so the plan is
+the sweep's own and not `samplingPlan`'s. What there is comes from `variablesOf`,
+which the optimiser asks as well, and `sweepInputs` puts *every index at once*
+before the values of a parameter with several: a factor on each, since they have
+no one value to be moved to.
+
+**A value is written where a run reads it.** A run is of one scenario, and a
+parameter's name leaves the scenario out (`slotLabel`), so a value given back
+under that name has to have it put in again: `parameterNamed` in
+`src/domain/edit.js` finds the parameter and the index a name stands for, with
+`pinScenario`, and `takeValues` writes through it -- all of the values, or none
+where one of the parameters is locked. The optimiser's **Update the parameters**
+goes the same way.
+
+**Which output the answer opens on.** The one `openedOn` names, if the input moves
+it by a hundredth of its largest or more, or else another that it does
+(`opensOn`): an endpoint, then what stands last in the list, and a flow only where
+nothing else moves. How far an output goes is of its whole curves (`curvesApart`)
+and not of a number read off them, since what a curve has sunk to below the
+tolerances is anything at all.
+
+**Level, and as good as level.** The solver chooses its steps for all of the
+state together, so two runs that differ in an input an output has nothing to do
+with still agree on it only as far as the tolerance. Over the examples such runs
+were up to ten times the relative tolerance apart, which at a new model's 10⁻³ is
+one part in a hundred (`unsureOf`), and drawn on an axis of its own that is a range
+of mountains. A line that is one number to five figures (`LEVEL`) is said to be the
+same at every value; one within `unsureOf` is drawn level, and said to move no more
+than the solver's own steps can account for.
+
+**The runs stay in the worker**, as a sample's do (`lastSweep`), and another
+output or reading is a question to it, `sweep-table`. `questions` in
+`src/ui/sensdialog.js` asks one at a time and, of several asked meanwhile, only the
+last -- for the tornado, the sensitivity, *What drove it* and the distribution
+too. No list is switched off while an answer is on its way: one that was, as its
+choice was made, took the keyboard's place with it. Where the worker that had the
+runs has ended, the answer is `gone`, and the window keeps what it has and says so
+(`letGo`).
+
+**What is drawn is planned first and painted last** (`planResponse`, `planCurves`):
+a chart that is given its data before it stands on the page has no size to draw it
+in. The curves over time are of one hue, from faint to strong as the value rises, beginning
+where a line can be told from the surface in the theme at hand (`shades`). The
+lines of a list's indices are looked up instead, by what each index has on the
+Chart (`identityStyle`).
+
+**No engine is asked.** None of the three has such a design, so the page sends
+`engine: null` and the browser's own pool makes the runs, whichever engine is
+chosen beside Run.
+
+**What is kept with the model** is `simulation.sweep`: of each input its row as it
+was typed, not the values it comes to. `setupFrom` begins the next one with it,
+or with a parameter that is selected.
+
+`test/sweep.js` holds the arithmetic, the runs against the model run with each
+value written into it, and the worker's answers;
+`resources/tests/site/test-chrome-kompartment-sweep.py` the windows.
 
 ## An empty dimension
 
@@ -5696,7 +6174,8 @@ both halves -- the four that are in, and five that must stay out.
 
 What makes the skip safe rather than merely fast is that a simulation problem
 is never about a block: `simulationProblems` returns `{key, message}` and
-`marksByName` only marks what has a `where`. So a solver setting cannot change
+`marksByName` only marks what has a `where`. (Its row in the strip is a link all
+the same: `goto: 'setting'` with the key, which `goToSetting` finds in the panel.) So a solver setting cannot change
 a mark that the skipped views are the ones showing, and the test checks that
 against the domain rather than asserting it.
 
@@ -5705,6 +6184,34 @@ holds its 240 rows and the diagram its 120 nodes, and after adding a
 compartment both follow it -- 241 and 121, with the new block found in the
 tree.
 
+
+## A block that reads itself
+
+`Head[top] * 2` at `mid` in the equations of `Head` itself is allowed, and the order
+of the blocks says nothing of it: `orderAlgebraic` leaves a block out of its own
+dependencies, and refuses it only where it reads itself by its bare name. What is
+left is the order of its own values. The loops go through the lists as they stand,
+and a value that is read before it is written is what the evaluation before left in
+`X`: a number that hangs on how often the solver has called, or nought in the pass
+that runs once.
+
+`ownTurn` settles it when the layout is complete. The reads of each value are found
+by the locator that the code will be written with. Where each is of a value earlier
+in the block, there is nothing to do and the code is the same loops; the lists the
+equation does not vary along are looped innermost there (`emitGroups`), which moves
+no value before one it reads, since the equation at the index that is read is the
+same one. Otherwise `a.turn` is an order with each value after those it reads, and
+`emitByEquation` writes them one by one in it, for the values, for the Jacobian and
+for `df/dp`, which share it. A ring is refused, by value: `Head[a] -> Head[b] ->
+Head[a]`.
+
+A condition is not looked into. `if(time > 5, Head[b], 3)` at `a` and `if(time > 5,
+4, Head[a])` at `b` have no order that holds for a whole run, and are refused like
+two blocks that read each other so.
+
+`test/scopes.js` holds this and what a name means, on models made by chance: each
+value, each derivative and each entry of the Jacobian against one worked out from the
+equations by a reading of its own.
 
 ## Three passes, not one
 
@@ -6405,8 +6912,8 @@ save the page's worker was writing out and a search it was making; the engines
 are told to let go of the page's runs (`forgetEngineClient`), as when the page
 closes, since the page no longer holds a worker to ask them about those runs;
 and on `pageshow` the page says what went. The page itself stays in the cache,
-with its model and everything drawn: a model larger than the draft holds (6 MB)
-comes back only so. The worker of the values at the start is kept: it holds the
+with its model and everything drawn, its undo history included, which a draft
+does not have. The worker of the values at the start is kept: it holds the
 model built and no run, and ended, the lines it fills under a large model's
 boxes would go blank, its cost being over their budget. A run or a sample still
 going is stopped, where before it went on once the page came back. Measured so,
@@ -6751,10 +7258,10 @@ its constant value.
 ```
 
 Thirty-one to forty-seven of those per assessment model, and the information was in
-the file all along. They are now read, kept per index, shown, edited against a
-chart and written back as Ecolego spells them. Nothing samples them: a run here
-is still deterministic and still uses the value beside the distribution. What
-has changed is that a model no longer loses them by passing through.
+the file all along. They are read, kept per index, shown, edited against a
+chart and written back as Ecolego spells them. A deterministic run uses the
+value beside the distribution, and a probabilistic one draws from it: see
+*Sampling a model*.
 
 **The file says it twice, and only one of them is enough.** A parameter's
 distribution is written as an expression,
@@ -6766,13 +7273,33 @@ beside it, `logt`. The expression names the *family* and the kind names the
 |---|---|---|
 | `Logn4` | `logn(gm=, gsd=)` | geometric mean and geometric SD |
 | `logn` | `logn(mean=, sd=)` | arithmetic mean and SD |
-| `logn5` | `logn(p1=, x1=, p2=, x2=)` | two quantiles to fit through |
+| `logn5` | `logn(p1=, x1=, p2=, x2=)` | two quantiles to fit through, their shares in percent |
 
 Read off the expression alone a `Logn4` is taken for a `logn` and drawn with
 the wrong shape, so the kind named beside it decides and the argument names
 are the fallback for a file that has none. Over the corpus the two agree in all 17,746
 distributions -- but they agree because the kind is right, not because the
 expression is sufficient.
+
+**The shares of a `logn5` are in percent in a project file, and probabilities in
+a model.** `logn(p1=5,x1=0.1,p2=95,x2=10)` has 5% of it below 0.1. Taken for
+probabilities, 5 and 95 have no place on the normal curve, so nothing is drawn
+and the parameter keeps its value in every realisation, with no error anywhere:
+42 distributions in three projects here were such. So the importer divides them
+by a hundred (`fromPercent`) and the exporter multiplies (`toPercent`), and
+`PERCENT_IN_FILES` is the one list of what is in percent. Everywhere else
+`shareUnit` decides: a share of more than 1 can be no probability, so where either
+is, both are percent. That is what is typed for "5% below this", and what is in
+every model saved from such a file as it stood.
+
+**A truncation is a range, whichever way round its two ends are written.** Files
+have `unif(min=0,max=4,trmin=4,trmax=0)`, and what reads them draws between the
+two; `cutEnds` puts them in order wherever a cut is read. Cuts that leave nothing
+of the curve are none (`empty` from `probabilityCuts`), and `nothingLeft` says so
+in the editor and in the list of problems. A curve is read no nearer to its ends than
+a probability of `NEAREST`, which on a normal one is some seven deviations out, so of
+a cut further out than that the draws are one number: `tooFarOut` says so in the same
+places, where a tenth of them would be.
 
 **Every density matches what a file means by it.** `Logt` is the one worth spelling out, since
 "log-triangular" could mean two things and this is which:
@@ -6819,18 +7346,52 @@ they came. Nor are they reported as problems while one is being edited: a
 distribution passes through every half-finished state on the way to a finished
 one, and a field that complains at each of them cannot be typed into.
 
+**A parameter nothing can be drawn for keeps its value, and that is said.** The
+plan of a run (`distributedSlots`) leaves out what is not filled in or has no
+kind this reads, and a draw that is no number is held at the value before it
+(`valueSet`), so a wrong distribution costs the spread it was there for and
+nothing else shows it. `undrawable` in `sample.js` is the one answer to whether a
+number comes out, and why not; `distributionFaults` in `edit.js` asks it over the
+model, at the indices a run reads. The list of problems has what is wrong
+(`distributionWarnings`), and the probabilistic window counts what is not filled
+in as well: three projects here have hundreds of those, which are nobody's
+mistake.
+
+Some have a value for a part of the draws and none for the rest: a list with gaps in
+it, and a double-triangular with a word for one of its ends, whose two sides are drawn
+each by itself. Those are drawn as far as they go, so they are not held, and
+`drawnInPart` says of them what the rest of the realisations get. It and `undrawable`
+read a curve at the same three places (`PLACES`): low down, in the middle and high up.
+
 **Checked against all of it.** 17,746 distributions across 25 archives: every
 one parses, every one returns from `formatPDF` byte-identical to what the file
 held, and every drawable curve integrates to 1. On model B that is
 29 on parameters and 615 per index, in five kinds, surviving a save and a
 re-read.
 
-**Where it stops.** `pg` -- a list of pre-sampled values, and 14,306 of the
-17,746 -- is stored and drawn as a histogram, and the position cursor Ecolego
-keeps with it (`inorder`, `pos`) is round-tripped and otherwise unused. What
-would use all of this is probabilistic simulation, which is item 4 on the order
-of work and is not built. This is the half of it that a deterministic run can
-honestly do: the model keeps what it was given.
+**A list is not a curve.** `pg` -- values sampled somewhere else, and 14,306 of
+the 17,746 -- is drawn as a histogram and handed out rather than drawn from: one
+value per realisation, in order from `pos`, or a place at random where `inorder`
+is false.
+
+**Asked for a probability, a list answers by size.** A tornado wants an input's 5th
+and 95th percentiles, a design of a sensitivity analysis its points in the unit
+cube, a sweep the two ends it begins with, and a sample in which an input goes
+together with another the value at a rank. The place of a value in the list says
+nothing of any of these. So for them a list stands for the distribution of its own
+values (`asDistribution` in `src/domain/sample.js`): put in order, and read as the
+least of them that a share `u` of them does not pass. Drawn on its own it keeps its
+places, and one read in order (`readInOrder`) can go together with nothing, since
+its values come from where they stand. A gap in it is no value of it. It is cut by
+no truncation, being values and no curve; the editor offers none and says of one in
+a file that it is not used.
+
+**One reader takes a distribution out of a model.** `specOf` reads the text a
+project file has, the object a model has, and one written by hand with its numbers
+as text or a blank where a number is not given, so that the editor, the sampler,
+the report and the list of problems speak of the same curve. What is no number is NaN
+to it, which JSON has no way to write: a model that is opened keeps the text that was
+there (`openedSpec`), and so does the window it is put right in (`writtenSpec`).
 
 
 ## Sampling a model
@@ -6871,6 +7432,19 @@ genuinely scalar parameters `per_nuclide: false` took the model from 40
 parameter slots to 19 and the sample from 36 draws to 15, with the deterministic
 checksum unchanged to the last digit, since all four slots had held the same
 number anyway. The test asserts the widths, because nothing else would notice.
+
+**What a sample was drawn by goes with it.** Which inputs vary (`simulation.partial`)
+and which go together are settings that the model remembers and the next sample sets
+anew, and they are no change to the model: nothing it computes is another for them,
+so a sample of before stays on show. A realisation of it is run again, though, by
+drawing the whole sample once more and taking the one asked for. So a sample keeps
+its own of both (`drawnBy`, in the file of a run saved with it as `drawn`), with its
+count, its seed and its way of sampling, and at an app's controls the values they
+stood at (`preview`), and `replayRealisation` puts them into the model it sends
+(`asDrawn`, `sampleModel`). A tornado keeps the same, for its runs are made again
+from its window. What is shown afterwards is called by what it is (`runName`:
+*realisation 7*) wherever a run that is the model's own is called that, and nothing
+may take its states for the model's.
 
 **One run id, two meanings.** The page keeps a single `state.runId`, bumped by
 every run it starts, and the worker's replies were matched against it with one
@@ -7102,6 +7676,15 @@ the memory array. They can disagree: an edit that changes no equation the
 integration reads can still change how many states there are, through an index
 list a sub-system turns on. The worker's answer decides, and a refusal costs one
 build, thrown away, and then the run that was going to happen anyway.
+
+**And the states have to be that run's.** What the worker holds is the last run it
+finished, which need not be the one on show: a run that was going as an analysis was
+started from a window over it goes on behind that window, and its answer is one the
+page no longer waits for. So the page says which run's states it means (`of`), and
+the worker refuses where it holds another's. The page in its turn lets go of a run
+the worker has let go of: every `done` puts one in the place of the last, and an
+`error` says which run is held still (`holds`), since a solve that needs the memory
+has the one before it go first (`letLastGo`).
 
 ## Warnings under a problem
 
@@ -7411,9 +7994,9 @@ sizes and check sum checked against the archive's; a series not the size the
 page has for them is another sample, and refused. A server from before this
 would take a frame naming a sample for one without it and write the file
 without the series, so the page asks only a server that says it takes them
-(`saves` in `/engine/info`: `["run", "sample"]`) -- a server's token is new
-each time it starts, so what a page was told is what the server it talks to
-does. A sample held in the page, a run solved in the page, and a server from
+(`saves` in `/engine/info`: `["run", "sample"]`), as said when the page was
+opened: a server started in its place meanwhile does what that one did, unless it
+is an older one. A sample held in the page, a run solved in the page, and a server from
 before this have the sample's entries made in the page, every realisation
 fetched where an engine holds them. The check: test_service.py's
 `SavedStraight` -- the series copied, stored past the allowance, damaged, not
@@ -7846,6 +8429,32 @@ own: its ticket, random, unguessable and good for one fetch, is the secret. A
 model is code to an engine: without these, any page open in the same browser
 could post one.
 
+**It answers to its own name only** (`_its_name` in `serve.py`): 127.0.0.1 or localhost,
+whatever the port, since a tunnel to this machine has one of its own. That is asked of a
+file as well as of an engine. A page elsewhere that has pointed its own name here reads
+what is answered as if it were its own, and one of the files, the page itself, has the
+token in it.
+
+**A server started again.** The token is new at each start, so a page left open over
+one would be refused everything, with the engines right there. A refusal for the
+token says so in a header (`X-Kompartment-Refused: token`), and `engineFetch`
+(`src/sim/engineserver.js`), which every request of the page and of its workers goes
+through, then reads the page's own address once more for the token there is now and
+asks again with that. It opens nothing to a page of another site, which cannot read
+this one: that is why the token stands in it. A request that sends a model or a file
+asks for `/engine/info` first (`large`), so that the lot is sent once.
+
+**What is refused is read all the same** (`_turn_away`). A connection that closes under
+a browser that is still sending is, to the browser, a server that cannot be reached, and
+what the server said is lost: that it has no room for a results file (507), say, on which
+the worker opens the file itself. What little is sent, up to `MOST_UNHEARD`, is read
+before the answer, and the connection goes on being used. Of more the answer goes first,
+for one who listens while sending and stops; what still comes is read for nobody, and the
+connection is closed and said to be, since what was left on it would be taken for the next
+request. One who sends nothing for `UNHEARD_FOR` seconds is not waited for. A page that
+goes while it sends or is being answered is not told of in the terminal
+(`Server.handle_error`).
+
 **The analyses on an engine.** The page sends the engine with `tornado`, `gsa`,
 `replay`, `optimise` and `local-sensitivity` too, and the worker hands each to
 the engine as a job of its own kind:
@@ -8073,6 +8682,528 @@ export into a download; the three in `EXPORT_TYPES` pass. Headless Chrome answer
 a real call with an `AbortError` at once, so the browser check stubs
 `window.showSaveFilePicker` and records whether the click still counted when it
 was called.
+
+## The file Save writes back to
+
+`src/ui/filehandles.js`. `state.fileHandle` is the file, `state.fileStamp` which
+writing of it this page last read or wrote (its size and time), and
+`state.savedText` the model's text as it is in the file. *Is there anything to
+save?* is `state.savedText !== undoStack.cur` (`isUnsaved`), the undo stack's
+own snapshot: it holds everything a file holds, the places of the blocks
+included, and undoing back to what was saved is back to nothing to save.
+
+**The text as it was written, not as it is.** Writing a large model takes a
+moment and the editor stays open meanwhile, so `saveFile` and `saveToFile` take
+the snapshot before they write and record that one. An edit made during the
+write is then still unsaved after it.
+
+**A file opened is a file written back to**, when `writesBack` says that it holds
+a model alone: its name ends as one does (`.json`, `.json.gz`) and it was read as
+one, since an archive may be called anything. An archive holds results
+beside its model and an Ecolego project is not this format, and Save would put
+the bare model in the place of either. The handle comes from
+`showOpenFilePicker`, which *Open…* uses where there is one, or from
+`getAsFileSystemHandle` on what is dropped -- asked for while the drop is being
+handled, since the list is emptied after it.
+
+**Somebody else's writing is not written over unasked.** `saveToFile` reads the
+file's stamp before it writes and compares it with its own (`movedOn`), which is
+what makes it safe to hold on to a handle for as long as a draft lives. A file
+that has been moved or removed has no stamp and is written again where the
+browser allows. One whose stamp the page never came to know, having gone before it
+could look at what it had written, has `NOT_KNOWN`, which is no writing of it at
+all, and Save asks. The file is looked at as the window comes to the front too
+(`lookAtItsFile`), and what another has written there is said, once for each time:
+the model on screen is then in no file, whatever the button said.
+
+**One question for all the saves that wait for it.** A file on a slow drive takes a while
+to be looked at, and ⌘S can be pressed again meanwhile. Each save takes down how many
+such questions there have been (`askedToReplace`), and one that finds the file moved on
+after another has asked leaves it at what that one was answered. One pressed while the
+question stands (`askingToReplace`) is no answer to it and does nothing.
+
+**One of the browser's dialogs at a time** (`oneFileDialog`). A page that asks for a
+second is refused with the error of a page that may not ask at all, which is what
+sends a file to the downloads folder; so a second is not asked for, and is answered
+as a dialog that was closed.
+
+## What takes a while, and what it was asked of
+
+A file is written, another is read, a run ends and its answer is on its way. Each takes
+as long as it takes, and the page can be used all the while: by the end of it another
+model may be open, the same one may have been changed or run again, and somebody may be
+typing. So whatever waits takes down what it was asked of, and looks when it comes
+back.
+
+| Whether it is the same… | goes by |
+|---|---|
+| model | `state.opened`, an object of its own for each model that is opened. `whileOpen()` takes it down and gives a function that says whether it is that one still. An edit, an undo and Apply leave it as it is |
+| model as it was | `state.rev`, which moves with every edit that can change a number |
+| run | `state.results` for the one on show, and `state.runId` for the one that is going |
+| opening | `openings`, which counts every model asked for |
+
+**A file is written of what was there when Save was pressed** (`takeForSaving` in
+`src/ui/app.js`): a copy of the model, its text, its data file, its run and that run's
+log. Everything after that -- the run fetched from its worker, the browser's dialog, the
+writing -- reads the copy and never `state`. `wasSaved` makes the file the one that the next
+Save writes to only where the model is open still. Where it is not, the file goes among
+those opened lately, and the notice says which model it holds (`savedNote`). The model
+itself has been put aside by then, or has been brought back since: `becameOf` follows it
+from the one to the other, however often, and `savedPutAside` says there what `wasSaved`
+says of one that is open, that it is in that file. One that was changed between the save
+and its being put aside is unsaved still. The two are compared without the times they
+were saved (`editedText`), since of two saves on their way the first one's are in it.
+
+**Of the models asked for, the last one is opened**, whichever is there first. Each way of
+opening one that has to wait -- a file, an example, a draft -- starts with `beginOpening`
+and asks after every wait whether another has been asked for since (`overtaken`).
+`setModel` counts as one more itself, for *New* and whatever else has nothing to wait
+for; an opening that goes on after it, as a file does that brings its run, says that
+the model on screen is its own (`landed`). A file counts from when it was chosen or
+dropped and not from when it could be read, which on a drive that has gone to sleep
+is seconds later. The bar at the foot belongs to the last:
+an opening that begins takes away that of the one before. A file that was overtaken is said
+not to have been opened, since somebody chose it. An example gone past in the list with
+the arrow keys is not worth a word, and a draft stays in the list it was taken from.
+
+**What is replaced is kept before what replaces it is drawn.** A file may be a model by
+every rule there is and still have something in it that a view cannot draw; that is a
+mistake in the tool, and by then the page must not have lost anything. So `setModel` goes
+in this order. The new model is made ready, its keys, its units, its layout: what fails
+here leaves the open one as it was. Then the open one is put aside, with what is being
+typed in it. Then all that says what the new one is, its file, its history, what it was
+opened as, or ⌘S would write the one into the other's file. And then it is drawn. The
+hint that a refused file has left the open model alone is given only where it has.
+
+**A run does not outlive its model.** `setModel` ends whatever is going, of any kind, and
+says so (`endRunOfLeftModel`). It does not wait for the worker as Stop does, since nothing
+that one holds is on show any more. What waited for the run that was left, as an export
+does for its series, is told that it has gone (`letGoOf` and `letSampleGo`, with
+`CLOSED`): the answer will not come, and a promise that nobody settles holds up its
+file for as long as the page lives.
+
+**An answer does not open its window over somebody.** A window takes the keyboard as it
+opens, and the rest of the word being typed would go into it. `showAnswer` opens it by
+itself only where nobody types or drags (`handsAreBusy` in `src/ui/keyboard.js`: a box
+typed in less than two seconds ago, or not read yet, or a button of the mouse held
+down) and there is neither a window in front nor a menu. Otherwise the notice has the
+button **Show it**. `whenHandsAreFree` is for what is there in a moment and is said only
+where it has to wait; the window it was asked for in is not in its way (`cameInFront`). A window
+that was closed while its answer was on its way stays closed. The last answer of each
+kind is kept until the next, or until the model goes, and *Analyse* has a line for it.
+
+**A window that lists what is in the model asks again if the model has moved.** *Optimise* and
+the sweep have the worker name the parameters first. Where `state.rev` is another by
+the time they come, they are asked for once more.
+
+`resources/tests/site/test-chrome-kompartment-waits.py` has a gate for each kind of wait --
+a file read or written, an answer of the server, of the browser's database or of a
+worker -- shuts one, does something else meanwhile, and lets through what stands there.
+
+## A draft for every window
+
+`src/ui/autosave.js`. A draft is what a page writes down of its model a moment
+after each change (`autosaver`), and what the next page to open is offered
+(`offerDraft`).
+
+**One for each page that opens**, under an id of its own (`draftStore`). Two
+windows never write over one another's, and a page that has just opened writes
+over nothing: what the window was working on before is another page's draft, and
+stands until it is answered. Which one that was is in `sessionStorage`, the
+window's own, which lasts a reload. A window duplicated by the browser has a
+copy of it, so `look` says of each draft whether its page is still open.
+
+**Which pages are open is asked of the browser's locks.** Every page holds
+`kompartment.page.<id>` for as long as it lives, and the browser lets a lock go
+with its page however the page went: closed, crashed or killed. No timer, no
+*last seen* time that a sleeping machine makes old, and nothing to clean up. The
+lock is let go on `pagehide` and taken again on `pageshow`, because a page
+holding one does not go into the back/forward cache.
+
+**Where.** The database `kompartment.drafts`, in two stores: `about`, a few
+hundred bytes for each draft, and `models`, the text. A page starting up reads
+the first and never the models it does not open. Writing a 35 MB model takes
+time, so how long the writer waits for the typing to stop follows what the last
+writing cost (`SETTLE_SHARE`), from one second up to six. No edit waits longer than
+ten (`AT_LATEST`), however many come after it: whoever types a number every other
+second into a large model is never done typing.
+
+**A page on its way out hears no more answers.** What has changed since the last
+write goes two ways at once (`hurry`): into `localStorage`, which is written
+before the call returns and holds 3 MB (`MOST`), and into the database with an
+explicit `commit()`, which in Chrome gets up to about 800 kB through and in
+Safari nothing. The next page to open moves what is in `localStorage` into the
+database (`moveIn`); that is also how a draft from before there were ids comes
+in. A handle to a file cannot go into `localStorage`, which holds text. The draft
+says there which of the page's files it was in, by a number (`fileId`), and takes the
+handle that the database has only where that is of the same one: what the page wrote
+there before may be another model, in another file, and Save would write the one
+over the other.
+
+**What is under way as the page goes is taken back.** A browser keeps a page that
+is left for another, to come back to, and Safari keeps with it a transaction it was
+in the middle of: whatever another page asks of the same stores is then not
+answered for as long as that one is kept. Closing the connection does not help;
+aborting the transaction does. So `browserdb.js` aborts on `pagehide` what it has
+no answer to yet, the opening of the database among it, and asks nothing while the
+page is away -- a page hears that it is hidden after it has heard that it goes, and
+writes its draft when it is hidden. Shown again (`pageshow`), it asks all of it once
+more, and who asked notices only that it took its time. `hurry` alone begins
+anything on the way out, and what it tells to `commit()` leaves nothing standing. That
+is so of what begins there only. A write that was under way already keeps the next page
+waiting in Safari whether it is told to `commit()` or not, so it is taken back there
+too, and what must not be lost with it is written elsewhere first.
+
+**A question begins at once** where the connection stands: in the same turn, not in the
+next, since what is drawn meanwhile may take seconds and a write that has not begun is
+none that a closed window leaves behind. It never begins before one that was asked for
+earlier and waits still (`behind`), or a model that is let go of and then kept would be
+kept first and let go of after.
+
+**A database may open and then answer nothing**, for another page kept so or a
+browser at fault, and the tool has to start all the same. A question is given up
+after five seconds (`PATIENCE`), a model after ten and one more for every four
+million characters (`patienceFor`), counted one at a time so that those a computer
+sleeps through are none of them; and nothing more is asked for half a minute, or
+twice as long as the last time. The draft is in `localStorage` then, where
+`?model=draft` finds it, and a model too large for that is refused with a word of
+what is wrong (`NOT_ANSWERED`).
+
+**A model in a file as it stands** has a draft too, marked `unsaved: false`: it
+is offered with *Open it again* to the window that had it, for a day, and to no
+other. **What is not worth a draft** has none (`draftNow`): an example or a new
+model as it comes, and a link's model until it is edited.
+
+**What is put aside** (`src/ui/aside.js`) is not a draft: the last five models that
+another took the place of, kept for the next visit in a database of their own. One
+that the database will not take is written into `localStorage` where it is small
+(`MOST_BESIDE`) and taken into the database when it can be; one that fits in neither is
+in this window only (`only`), and that is said (`onRefused`), since its draft goes as it
+leaves the window. Of one that is in both places the one in `localStorage` is the later,
+and is what the next page reads. One that is brought back stays in the database until the
+page has written it as its own draft, so that there is no moment when it is nowhere.
+
+**One that is on its way there as the page goes** goes into `localStorage` as a draft does
+(`hurry`, up to `MOST_GOING`): a window loaded again right after *New* has the model that
+was replaced in its list. The handle of its file stays behind, and `filed` says that the
+database may have one to ask for. Where there is no room for it, there is one copy left,
+the draft this page has of it still, and the draft of the model that took its place is
+not written over it but as another page's (`apart`); the next page is offered both. A
+page that is shown again takes that one away once it has written its own.
+
+**A draft that is restored** goes on under this page's id with its handle, and
+the one it came from is removed in the same transaction that writes the new one
+(`takeOver`), so there is always one of them and never two. Where the page goes
+before that, `localStorage` says which drafts its own takes the place of (`over`),
+and `moveIn` removes them.
+
+`resources/tests/site/test-chrome-kompartment-drafts.py` goes through this section
+in a browser; the locked database is Safari's alone, and there the test finds it by
+what does not come, in the others by what a page leaves standing.
+
+`browserdb.js` opens the database and answers `{ ok: false, why }` for anything
+that goes wrong; nothing throws. Safari's private windows have a database that
+refuses some things and Firefox can have none: `write` falls back to
+`localStorage`, and a model that fits in neither is refused with its size, once.
+
+## The start window
+
+`src/ui/startdialog.js` holds what a piece of work can begin from. The page itself
+still opens on an empty diagram and puts no window in front of anybody: the note on that
+diagram (`_renderBlank` in `src/ui/graph.js`) has a button for the window, as the list at
+the top and the command box have.
+
+Nothing is written beside an example for it. Its picture is drawn off its own model by
+`pictureOf` (`src/ui/modelpicture.js`), which lays out a copy, takes the kinds of block
+the model's view shows and draws a line once between two boxes however many transfers
+there are; what it says is the beginning of its description (`opening`), and the words
+that narrow the list are asked of it (`SHOWS` in `src/domain/shows.js`). A picture takes from
+a tenth of a millisecond to five. The examples are read when the window is first
+opened, all at once, and held while the page is.
+
+**Which kinds are drawn** is one list for the diagram and the pictures, `DRAWN_KINDS`
+in `src/domain/edit.js`: the collection, what one of it is called, and the switch of the
+view it goes by. The last part of a block's class is that name (`.gnode-trigger`), and
+its colour is a rule of the stylesheet for that class. A kind without a rule is drawn
+in the colour of the background and nothing says so, so `test/start.js` holds each kind,
+each mark and each rule to one another, both ways.
+
+**Files opened lately** (`src/ui/recent.js`) are kept as the browser's own handles, with
+the file's name and the model's, in an IndexedDB of their own, `kompartment.recent`.
+Two handles are to one file when the browser says so (`isSameEntry`), not when the names
+agree. Several windows write to the list, so it is read again before anything is
+added, and one change waits for another. Opening one asks for leave to read it
+(`mayRead` in `src/ui/filehandles.js`) before anything else is waited for, since a
+browser asks its user only in answer to a press.
+
+**The first model** (`src/ui/firststeps.js`) keeps no place of its own. The next step
+is the first of `FIRST_STEPS` that the model and the run do not show as done, asked
+again on every edit, run and tab (`renderFirstSteps`, from `renderStaleness`), so an
+undo brings a step back and nobody is led through what they have done. The id of the
+step is on the page's root as `data-first-step`, and the stylesheet puts the ring on what
+the step is about: most of those things are drawn again at every edit, and a class of
+their own would go with them. The page keeps two things (`state.steps`): that the chart
+has been looked at, and that all of it has been done, after which no edit begins it again.
+
+## One list of the analyses
+
+*Analyse* beside Run, the one in the Simulation section and the command box offer the same
+analyses. `src/ui/analyses.js` is the one list of them: what each is called, what it
+answers in half a sentence, other words for it, and what it has to wait for as things
+stand (`wait`). `analysesStand` in `src/ui/app.js` works out how things stand -- whether the
+model builds, whether a run is on show and of what, whether anything has a distribution
+-- and `ANALYSIS_OPENS` says what each opens. One that has to wait is listed with the
+reason in words under it rather than left out or grey without a word, and the window
+looks again before it opens, since a run can begin between the menu and the press.
+
+## Everything by name
+
+⌘K opens a line to type in (`src/ui/commandbox.js`). What it offers is worked out as it
+opens (`commandsNow` in `src/ui/app.js`): the commands with a button or a key, named in
+`COMMANDS` (`src/ui/commands.js`); the diagram's own menus, read as they stand (`fromMenu`),
+so that an entry added there is found here; the settings of a run with what each is set
+to; the blocks, the examples, the files opened lately, what is put aside, and the
+sections of the Help. What has no button of its own is offered only once something is
+typed (`found`).
+
+Every word typed has to fit a command, wherever each does (`fits`): the name begins with
+it, a word of the name does, it is somewhere in the name, it is the first letters of the
+name's words, or it begins one of the command's other words or its heading, in that
+order of worth; a word typed in the plural fits what its singular does. Between two that
+fit alike the shorter name comes first, and one that is one of many after one that is not.
+One that has to wait comes after what can be done, unless what was typed begins its own
+name, since Enter on it does nothing. The letters are folded and marked by the search of
+the Help (`fold` and `matchRanges` in `src/ui/helpsearch.js`). With nothing typed, the four
+used last stand first.
+
+**What does something comes before what is written about it.** The sections of the Help
+and the examples (`ELSEWHERE`) stand after every command, setting and block that has one
+of the words typed as a word of its own, in its name or among the others it goes by.
+Ranked by their names alone they would be first where it matters most: the Guide's heading
+is *Sweeping a parameter* and the command *Parameter sweep*, and the sections come into the
+list a moment after it is opened, under a hand that is about to press Enter.
+
+**A sentence, and a slip of the finger.** Small words (`SMALL`) rule nothing out, and a word
+may be one of what is said of a command where another is the command's own, which counts for
+little (`SAID`). Where nothing has every word, `nearest` takes what has the most of them: a
+word weighs the more the fewer commands have it, and one that nothing has is tried as a slip
+(`slipped`: of four letters or more, with one too many, one too few, one that is another, or
+two that have changed places). The answer is then said to be `near`. Where the first of it
+has something for each word, as a word with a letter wrong has, it stands first and Enter
+does it; where it has only a part of them (`part`), the search of the Help stands before it,
+so that Enter does nothing that was not asked for.
+
+**What only comes near is not marked for Enter where it would act at once** (`actsAtOnce`):
+add a block, open another model, cut, undo, or turn a switch over. A near answer to a
+word that nothing has is a guess, and most commands open a window, which costs an Escape.
+These would change the model for it. The arrow keys and the pointer reach the row as ever.
+
+**What a command turns on or off** says which it is in a box of its own beside the name
+(`.cmd-state`) and not in the name: a screen reader is given the row's words one after the
+other, and *Dark colours off* is another thing to be told than *Dark colours*. An entry of a
+menu that has no explanation there has one here (`MENU_WHAT`), by its way through the menu.
+
+`test/commands.js` holds every named command to something the page does, every key to the
+Guide's list, and some fifty words that people type to what they are to find among all of
+the sections; `resources/tests/site/test-chrome-kompartment-commands.py` tries the box with
+real keys.
+
+## A mistake in the tool
+
+`src/ui/faults.js` has what can be decided without a page, `src/ui/faultstrip.js`
+the line above the tabs and the window with the report, and `wireFaults` in
+`app.js` puts the two on the page before anything else in `boot`.
+
+**The name of an error says whose it is.** Everything raised about a model has a
+class of its own (`BuildError`, `ParseError`, `ValidationError`, `SolverError`,
+`EditError`), or is a plain `Error` whose words are meant to be read. A name of
+the language's, `TypeError` or `RangeError`, is a mistake in the program
+(`isProgramFault`). A test reads `domain/`, `sim/`, `parser/`, `io/` and
+`worker/` for a `throw` that would break this; the one there is, in the transport
+operation, is known by its words.
+
+**Every way out leads to the one line.** What nobody caught comes by the window's
+`error` and `unhandledrejection`. An edit is made inside a `try` that shows why
+it was refused, which was also where a mistake in the program went, as a notice
+of a few seconds in words about the program. So the error itself is handed to the
+notice, and not its message: `flash` tells the two apart, and a mistake goes to
+`faultLine.note`. A run's is among the problems instead, where a failed run is
+looked for (`showError`, `saidOfRun`), with the report behind **Details…**. What
+fails beside the run says it in its own place (`whyOf`). The worker sends the
+stack with every error it posts (`postError`).
+
+**An edit cut short is seen by the undo history.** `modelChanged` writes every
+finished edit down as text, so a model that differs from the last of them has
+been changed and not finished (`editUnfinished`), and **Take the edit back** puts
+that text in its place, as does Undo while there is such an edit (`takeBack`):
+the step before it is not what was done last. Once the history has the model as
+it stands, by a finished edit or another model, there is nothing left to take
+back by itself, and the line follows (`settled`).
+
+Two things change the model and are no edit, and `ed.editedText` leaves them out:
+the dates a save writes into it, and the `enabled` that `findIndexList` fills in
+on an index. Anything else that changes the model outside `modelChanged` would
+show as a false *not finished*: it was looked for by pressing about at random
+with the comparison made after every press, which found one such thing, a place
+on the diagram given to a new block after the step was written down.
+
+**The report** holds no name of the model's: its size, the controls pressed by
+their tag, id and class (`pressName`), and the address without what follows `#`,
+where a link keeps a whole model. The same mistake again is counted (`faultLog`),
+since one in what draws the page comes with every movement of the pointer. It is
+said again only where it has cut another edit short, which is looked for a quarter
+of a second later and once for all that came meanwhile, as the look writes the
+whole model down as text. An edit left half done by whoever put the line away is
+theirs to leave: the line keeps the text of the model as it was put away with
+(`letBe`), and only another text brings it back.
+
+## A file that is no model
+
+`src/domain/modelshape.js` looks at a file before anything is made of it.
+Everything that reads a model takes for granted that a list is a list, and a file
+with `"transfers": 5` got as far as the first thing that walked the list, with
+the open model half replaced behind it.
+
+**Only the containers are looked at**: whether a value is a list, an object or
+neither. Whether a plain value is a number or a text is left to what reads it.
+Nothing is refused that could be opened without the check, which is why `null` is
+as good as left out and a list of one name may be written as the name. The form
+is a table beside the code that reads it (`BLOCKS`, `SIMULATION`, `MODEL`), and
+three tests hold it to the rest: every model in the repository passes, a block of
+every kind that the editor makes does, and so does every setting of the solvers'.
+
+`checkShape` throws with the first four places, named by the innermost thing that
+has a name. Files, links and the JSON tab all go through it, and `setModel` makes
+the new model ready before it lets go of anything of the open one.
+
+**A key the format has not got is not read**, and is a warning (`unknownKeys`,
+called by `modelWarnings`), with the nearest key by `nameDistance`. It runs with
+every scan: 3 ms on 12,500 blocks, and the check of the form, run once for a file,
+takes 26 ms there.
+
+Found by opening damaged copies of the examples, each with one value taken out
+or replaced: of the first 300, about 30 were answered in the program's own words.
+
+**A gap is not a nought.** `Number('')`, `Number(null)` and an empty equation are
+all 0, and `null` is how JSON writes a value that is not a number. A point of a
+table is therefore refused when one of its numbers is missing
+(`normalisePoints`, in each engine, in the same words). What a block lacks is
+warned of and not refused (`blankValueWarnings`), since models are saved half
+done and an equation may be empty on purpose. It has to know which blocks have
+none to write: a transport's counter and its operations carry no equation, and
+real projects have them by the dozen.
+
+**A setting of the run that a file leaves out is written down as it is opened**
+(`RUN_SETTINGS`, in `materialiseShorthand`), with the value the engines take for
+it. The panel, the app and the checks on an edit read `simulation` and would each
+have to know those values. Only what is not there is written: `null` and a wrong
+value stay as they are and are said.
+
+**What is not there may not become a word.** A browser that is given `undefined`
+for a tooltip or for the text of a box writes *undefined* in it. So `el()` leaves
+such a property out, and `null` too where the property is a text (`WORDS` in
+`src/ui/parts.js`). `resources/tests/site/test-chrome-kompartment-faults.py`
+opens a model with a block of every kind and nothing in them but their names, and
+the same with `null` everywhere, and looks for the program's own words on every
+card, in all settings and on all tabs.
+
+**A list shows what the file says** (`choiceList` in `src/ui/parts.js`). A
+`<select>` in which nothing is chosen shows its first option as though the file
+had said that, and choosing it is then no change: with an unknown solver the panel
+said *stiff, NDF*, and nothing that was done there could make it so. So a value
+that is none of the choices becomes one, first in the list and as it is written.
+Every list over something a run reads is made with it; the lists over how a
+shape or an app looks show what is drawn where the file has a word that is none
+of theirs.
+
+**A setting no run takes is said by its key before the run**
+(`simulationProblems`). The solver's own settings are held in two tables beside
+what refuses them, `SOLVER_NUMBERS` and `SOLVER_WORDS` in `src/domain/project.js`,
+and both the `Project` and the scan read those: a test puts every one of them to
+both and asks for one answer. The panel is drawn before the scan when a model is
+opened, so it is drawn again where the marks have changed (`settingMarks`), which
+also takes off the last model's.
+
+**What stands beside a problem is words** (`aboutOf` in `src/ui/faults.js`): the
+block, or what was asked for, or the file, and never the class of the error.
+`errorParts(e, about)` makes an error ready for `showError`, and `about` also says
+that it is no run's: `runProblem.kind` is `'asked'` then, the strip offers to
+dismiss it, and neither the heading nor the notice over the results speaks of a
+run (`runFailure`).
+
+**An engine's words are shown by one function** (`asRead` in `src/ui/parts.js`).
+The engines and the importers say one sentence for any number, `3 block(s)`, and
+write a dash as two hyphens. Each says it in its own language, and the tests
+compare the four word for word, so the sentences stay as they are. Wherever the
+page shows one -- the notice, the strip, a mark, a card, a field's own line, a
+window, the report of an import -- `asRead` gives the word the number's form and
+puts in the dash. It leaves what stands in double quotes, which is the model's: an
+equation with two minuses has two. What the page says in words of its own counts
+with `plural`, and `test/lint.js` refuses the other spelling in `src/ui`.
+
+## Verifying the installation
+
+`src/domain/verification.js` has the problems, `src/sim/verify.js` puts them to
+whatever solves models, `src/domain/verificationreport.js` says what came of it,
+and `src/ui/verifydialog.js` is the window. The suite solves the same problems,
+so what a copy is verified with cannot fall behind the program.
+
+**The exact value may not come from the tool.** A problem is a model as a project
+file has it and, beside it, a function of time written out in the same file, with
+the half-lives as numbers. Were it to ask the tool for a half-life, for the
+regularised gamma function or for an earlier answer, a mistake there would stand
+on both sides and be missed. A test holds the file to two imports, one that sets
+an equation in print and one that reads how a distribution is written.
+
+**The problem goes the way a run goes**: `Project`, `buildSystem`, the solver,
+and the series asked for by its label. `verifyProblem` is handed what solves it
+(`how`), so an engine gets the same problems by the jobs it always gets, one after
+another, under a client name of its own: under the page's it would throw out the
+run that is on show. An engine's error about a problem means that it has not
+held. `NotOnThisEngine` means that the page does this itself while that engine is
+chosen, so it is left out, and said to be. A server that has gone ends the whole
+verification, since nothing is then known of any problem.
+
+**How much is let differ is fixed beforehand**, by what a run leaves at a relative
+tolerance of 1e-9: some tens of times that, and what is let differ is ten to a
+hundred times more again. The suite asks that no problem uses more than a fifth
+of it, or another machine's last digits would come to decide. Two are theories'
+and not the solvers': a Latin hypercube of a thousand draws can lie no more than
+a thousandth from its distribution, and the shares of a variance are estimates
+from a sample. The functions of an equation are let differ by 4e-15, since every
+browser has its own library of them, and a file by nothing.
+
+**A value near nothing is measured against the line's largest** (`FLOOR`, a
+thousandth): the last digits of an inventory that has decayed away are below what
+the absolute tolerance resolves, and nobody reads them.
+
+**No digest of the numbers is made.** The equations and the solvers use the
+browser's `Math`, whose last bit is its own (`src/domain/fdlibm.js`), so two sound
+copies differ there. An outcome is therefore about differences and never about
+equality, and it is out of date when the build or the version of the browser has
+changed (`outOfDate`).
+
+**The outcome is kept by who solved** (`kompartment.verified.browser`, `.cpp`,
+`.julia`, `.python` in `localStorage`), as the lines that were compared and not as
+words, so the window and the record are written from it anew. `Infinity` and `NaN`
+are written as `{number}`, since JSON makes them null, and a problem that a later
+build has not got is passed over.
+
+It runs in a worker of its own, so **Stop** ends the worker and a run of the
+model's is not touched.
+
+**Faults put in** say what the problems see, in `test/verification.js`: a
+tolerance of 1e-3 in place of 1e-9, no decay, every series late by one output,
+every value 2e-3 too large, a sample drawn two hundredths too large, the outputs
+of a design handed to other runs, dy/dp a thousandth too large, one solver run
+loosely and one that gives up, and one function out in its thirteenth digit. None
+of them can be seen on a chart, and each is told.
+
+*About Kompartment* names whose work is in the tool, and a test finds every notice
+under `src/` and every file that says on its own that it is under other terms, so
+one that comes with a new part has to be named. The terms open the notice's text
+in the window: a file called `LICENSE` has no type a server knows, and a link to
+it would save it instead of showing it.
 
 ## Handing the file over
 
@@ -8524,11 +9655,22 @@ inventory, where by activity it would have been read as half.
 
 A status line is replaced by the next run and is the wrong place to keep an
 account of one. The run log is that account -- version, date, settings,
-warnings -- and `runlog.js` assembles it from what the worker already reports, so the log and the footer cannot disagree; the page shows it
+warnings, and the values it was run at where they are not the model's -- and `runlog.js` assembles it from what the worker already reports, so the log and the footer cannot disagree; the page shows it
 from a `log` button in the footer, and Save → Model with results writes it into
 `results/meta.json` as lines, where a reopened archive shows it first under
 "as saved with the results" -- the run's own account, from the page that made
 it, ahead of anything the opening page can say.
+
+**What is said of a run is said by the model it was made of.** The model on the page
+goes on being edited under the results, and moves no number of a run that is made. So
+a run keeps the text of the model it was asked for with (`resultsModel`, read back by
+`ranModel`), the unit it counted time in and when it was made (`timeUnit`, `madeAt`),
+and the log, the HDF5 file, the axis of the Chart and the head of the Table go by
+those (`shownTimeUnit`), as does what the notice over an older run says has changed. A
+sample, a tornado, a sweep, a design and dy/dp keep the same of their own, and the
+report has the count, the seed and the way of sampling from the sample it shows.
+Units are never converted here either: a run beside whose unit is another is not
+drawn on this one's axis, and is said to be in it.
 
 Two browser rules decide how the text leaves the page. `showSaveFilePicker` is
 only allowed inside a user gesture, so *Save as text…* and Save → Run log call
@@ -8631,6 +9773,22 @@ the common case pays nothing. Other is always included. First-true-wins in
 list order, so the order is part of the definition and the editor lets it be
 changed.
 
+A category that reads a value at a time holds the time, in the model's unit, and
+the run finds the nearest of its own output times (`placeOf`). Its number among the
+output times, which older files have, is another time as soon as those are edited, so
+a file is given the time when it is opened (`sayTimes`). The counts in the editor
+come a moment after the edit that asked for them. A realisation goes to the first
+category it meets, so what the last sorting says of a row holds while that row and
+every one above it sort as they did; `sortsBy` is what a category sorts by, the
+sorting comes with those it was made by (`of`), and `countsNow` leaves the others
+blank.
+
+**A pair is a pair of numbers.** A realisation that gave no number in one of two
+series is in neither when they are set against each other (`inPairs`), or the ranks
+of the one would be counted over others than those of the other. The spread of the
+median is read off the sorted column at two ranks that are rounded outwards
+(`medianSpread`), so that it covers what it says or more.
+
 **The distribution summary is the sorted column.** One output at one time,
 sorted once in the worker and sent as a `Float64Array`, so the calculator on
 the page answers value↔probability by binary search and never asks again. The
@@ -8678,7 +9836,10 @@ runs them exactly as it runs realisations, so slicing, stitching, progress and
 Stop come for nothing and the result is a matrix a table is read out of. The
 central point is bit-identical to the deterministic run, which is the test.
 The price is one extra build in the coordinator to learn how many points there
-are before the pool can be sized.
+are before the pool can be sized. The inputs that *Vary only some* holds are held
+here too. The rows are drawn in the order of what they move, so a row's place says
+nothing of its input's: each has the two design points of its ends with it
+(`points`), and those are what its window runs again.
 
 **A replay needs no matrix.** Because every input's draws are a function of the
 seed and its name, realisation 734 is rebuilt from the settings alone, set into
@@ -10265,6 +11426,48 @@ calls. A first measurement had made the dispatcher's cost ten times that, but
 it was taken under cProfile, which inflates numba's typing (Python code), and
 with the test suite running beside it.
 
+## From section to section in the Help
+
+The documents name their own sections: the Guide by an address (`[Groups](#groups)`),
+this one mostly by the name in italics. `renderMarkdown` asks its caller for the link a
+run of the text is (`lead`), and sets the words of an address that is no URL as code
+where nobody answers. An app's Text part is drawn without an answer: what it says comes
+out of a model file, which has no place in the page to name. The Help tab answers for
+its two documents (`leadsTo` in `src/ui/help.js`), and `test/helpsearch.js` holds every
+name in them against the sections there are.
+
+**Each link is an address**, `?tab=help#the-keys`, with `&doc=internals` for this
+document (`addressOf`, read by `boot`), so that the browser can open it beside the page
+or copy it. A section's own part of it is made by GitHub's rule (`headingId` in
+`src/ui/markdown.js`), because the two files are read there as well: what one of them
+says after a `#` is the same section in both. Pressed, a link goes there in place
+(`visit`), as the contents, the (i)s and the command box do, and the heading come to
+has the keyboard: Tab and the keys that scroll go on from it.
+
+**A document that could not be read is not the one on show.** Which one is stands on the
+panel (`dataset.doc`), and one asked for that is there already is not fetched again. A
+reading that fails therefore takes the mark away, and whatever asks next, the button
+*Try again*, a link, the picker or the command box, has it read.
+
+**The place being read** is the first block in view, with how far its top is below the
+view's or how much of it has gone past, as a share of its height (`placeNow`). It is not
+how far the text is scrolled, which is somewhere else once the text has another width:
+at *Full* the Guide is little more than half as high as at *Narrow*. The place is what is
+put back (`putPlace`) when the tab is come back to, and when the text's width changes, by
+the Width control, the window's edge or the panel beside it. It is not measured again
+where it was put. Each measurement is rounded to a pixel, and an edge drawn along would
+move the text line by line.
+
+**The way back** is a list of such places. Every way of leaving one is a step, and the
+places of one search gone through with Enter are one step together, so that *Back* is
+out of the search and not one place up its list.
+
+**The contents have a column** beside the text where there is room for one. In a narrow
+window and at *Full* the same list is laid over the text by a button (`listContents`),
+in the text's own cell of the grid and not in place of it: a text that is not laid out
+has no first block in view, and the way back would lose the place the list was opened
+from.
+
 ## Finding a word in the Help
 
 The two documents are some twenty-three thousand lines, and the contents down
@@ -10325,6 +11528,12 @@ and the name then narrows by itself. A flex row breaks before it shrinks,
 which is what makes the order of giving way the wanted one: first the
 description, then the name, and only then the controls to a second row.
 
+For the same reason the room beside the controls is shared by growing and not by
+shrinking. The name and its description ask for little and grow to the width of
+their text, the list of models grows to that of its longest name, and the spacer
+takes what neither has a use for, in shares of 800, 100 and 1. The shares are
+whole numbers since a sum of them under one takes only that much of the room.
+
 ## A table in a column's order
 
 In the Table's *peaks* and *pivot* layouts a column's heading is a button
@@ -10359,6 +11568,13 @@ every line at full strength. New data lets go of the set, whose positions
 were another list's; the page puts a held entry back after the legend is
 drawn again, by the entry's key -- its label and look -- for as long as there
 is still such a line.
+
+The names stand in the order of how high their lines go, and with *In view* on those
+with nothing in the window are put away and counted. While the numbers of a new run are
+on their way neither can be told of a line, so while any of them waits for its own
+(`waits`) the names keep the order they had, and one that waits is not put away.
+Without that the names would move and move back at every run, and be gone from under
+the pointer, or the keyboard, that was on one.
 
 A band is its line's colour at a sixth, by the canvas's `globalAlpha`.
 `SvgCanvas` has that member too and writes it as each element's `opacity` --
@@ -10402,7 +11618,7 @@ whose handlers each place's are. Every key a place lists has to be tested for
 in one of its files, and every key a file tests for has to be listed at one of
 its places; a file that listens for keys and is read as testing for none
 fails unless it is named as leaving the test to another file's function
-(`enterLeaves`, `keyedLook`). So a key added to a handler fails the suite
+(`enterTakes`, `keyedLook`). So a key added to a handler fails the suite
 until it is in the list, a row of the list whose key the code has let go of
 fails too, and a new file with a handler has to be given its place. What is
 held with a key is not compared: a place lists ⌘D and its file tests for the
@@ -10485,10 +11701,13 @@ beside the table of who reads what -- the numbers the solvers' own code uses,
 which a test holds them to.
 
 One panel at a time: another (i) replaces it, the same one closes it, as do the
-× and Escape. Escape only from the panel, an (i) or nowhere in particular --
-it puts a text box's value back and clears the tree's selection, and taking it
-from those would close a panel nobody was looking at -- and never past an open
-dialog. It sits between the header and the footer, read off them rather than
+× and Escape. Escape from wherever the keyboard is, since the panel is read
+while something else is worked in, but last: the listener is on the window, and
+what has a use for the key where it is -- the tree a selection to let go of, a
+cell of the Inputs table a value to put back -- has taken it by then, with
+`preventDefault`. A use, and not a habit: with nothing selected the tree lets the
+key by. And never past an open dialog. The keyboard goes back to the (i) only
+where the panel had it. It sits between the header and the footer, read off them rather than
 written into the stylesheet, since the header wraps on a narrow window.
 
 **Where the (i)s are.** A row's is after its control, in a third grid column
@@ -10580,9 +11799,14 @@ textarea, the info panel's document-level Escape.
 
 `openBlockSettings` keeps `settingsWindows`, block name to window: asked for a
 block whose window is open, it calls the handle's `focus()` instead of
-opening another. Each window holds its own block name, moved on by a rename
-made in it; `state.settingsFor` is only the window last used, for the undo
-history's labels. Each window's (i) is keyed by the window
+opening another. Each window holds its own block, and finds it again under
+another name whenever it is drawn (`about`): one typed in its Name box, a move
+or a new name for a sub-system on the page beside it, a step back over any of
+them. An edit is made in the model itself, where the block is the same object
+through all of these. A step back puts a copy of the model there, and in that it
+is the block with its name, or else the one in its place where that one's name is
+new (`nameNow` in `src/domain/blocks.js`). `state.settingsFor` is only the window
+last used, for the undo history's labels. Each window's (i) is keyed by the window
 (`dialog:block:<id>`), since two windows can be about two kinds of block.
 
 The Information view uses the same machinery for a window of its own (`popInfo`
@@ -10610,6 +11834,25 @@ answer come back. `growInView` in `src/ui/modal.js` watches the size and moves t
 window up by what it grew past the foot of the screen, and by no more, so one that
 somebody has put half off the screen is left where it is.
 
+**And when there is less screen**, as on a phone that is turned or in a window of the
+browser's that is pulled in, every open one is moved back into it (`keepInView`), or its
+buttons would be where neither a finger nor the keyboard can bring them up. One that
+somebody has put partly off the edge stays off it by as much and no more (`outside`), and
+one pulled out by its corner to more than there is now is cut to that first. It is asked
+for by `roomChanged`, once a frame, and after the layout of a small window has been put
+on or taken off: a change of a media query is told after the `resize` it comes with. A
+strip of 60 px of each stays within reach whatever is dragged where (`within`).
+
+**It steps aside for the keyboard.** The page behind a floating window is in use, and Tab
+goes on to it from the last control in the window. Where the browser's window is low or
+narrow, all of the page is under it, and Enter would press what nobody sees. So once
+what the keyboard has come to has been scrolled into sight, `makeWay` moves the window
+over it to the side where most of the window stays on the screen, with 8 px between them.
+What takes up more than half of the view both ways, as the diagram does, may be covered
+to two thirds. The window goes back when the keyboard comes into it again or it is asked
+for again (`stepBack`), and forgets where that was once somebody has dragged it or pulled
+its corner. Nothing moves for a pointer.
+
 ## A press after typing
 
 Type in a field and press a button. The field is committed first: its `change`
@@ -10628,9 +11871,266 @@ more of its like than there were, or fewer, nothing is clicked: the × of the wr
 row would be worse than none. Only a press that leaves a field is watched, only
 where what was pressed is gone, and a press that moved is a drag.
 
-`test/presses.js` holds the finding, and
+**A Tab after typing** is the same matter. The browser chooses where the Tab goes,
+takes the keyboard from the field, tells it of its change -- on which the form is
+drawn again -- and only then gives the keyboard to what it chose, which is no longer
+there. Nothing had the keyboard after any changed field, and the next Tab began at
+the top of the form. `landTabs`, in the same file, notes at the key what comes after
+the field (`nextStop`) and what the window held; when the browser is done and nothing
+has the keyboard, it goes to the control that stands where that one stood, and
+what is in a field reached so is marked, as after any Tab. Safari's Tab passes what
+is only pressed unless the Mac is set otherwise, which shows the first time it stops
+at such a control; Firefox gives the keyboard back to the field that was left, which
+counts as having lost it. Where nothing comes after the field in its window, as after
+the last box of a block's settings in Safari, the contents of the window have it: a
+window that floats beside the page hears Escape only while the keyboard is in it.
+
+`test/presses.js` holds the finding, and the ways of the three browsers;
 `resources/tests/site/test-chrome-kompartment-presses.py` real presses, by mouse
-and by finger.
+and by finger, and `test-chrome-kompartment-tabs.py` real keys.
+
+## Where the keyboard is on the page
+
+The forms, the lists and the rows of buttons are drawn again from the model rather
+than patched, and what had the keyboard goes with them. A browser gives it to nothing
+then: the next key does nothing, and somebody who works without a mouse begins again
+from the top. So **what draws a part of the page again says `keepKeyboard(host)`
+first** (`src/ui/keyboard.js`), where `host` holds the part and is not drawn again
+itself. In a microtask, once whoever draws is done, the control has the keyboard again.
+It is known by the id it was given, by its name to a screen reader, by its name in the
+form and by what it says, in that order, and by which it is of those called the same
+(`focusKey`, `refocus`). An id that `tieLabels` made up is another at every drawing,
+and is not counted (`ownId`). Where nothing is called so any more, what stands nearest
+to where it stood has it, and only for somebody who is there by keys: some browsers
+leave the keyboard on what a mouse pressed, and a neighbour given it would answer to
+the next Enter. An edit is not all that draws: the decay chains on *Index lists* are
+laid out again for another width (`fitGraph`), and say it as well.
+
+**What has gone leaves the keyboard to what is in its place.** A row of the tree that is
+deleted, a part of an app, a box of the *Inputs* table under a filter that it no longer
+fits: `standsFor` picks the one that stands where it stood, or the last. A step back or
+forward replaces the whole model under whatever has the keyboard, and lends from that
+first (`timeTravel`). A tab gone to by its name in the command box hides the panel the
+keyboard was in, and has it itself then (`selectTab`); a block gone to has it on the
+diagram, where Enter opens its settings and the arrow keys go on from it.
+
+**A button that goes away with its own press**, as what dismisses a line above the tabs
+does, leaves the keyboard to what stood nearest to it (`landAnswers` in
+`src/ui/presses.js`, once for the whole page). *Run* waits while a run goes, and has it
+again when the run is over, where *Run* or *Stop* had it (`runHadIt`). A button that is
+hidden, as *Stop* is then, has not got the keyboard whatever the browser says
+(`nobodyHasIt`): Safari leaves it there until the page is drawn, and gives it to nothing
+then.
+
+**⌘Enter and ⌘S take in what is being typed.** A box is read when it is left, which a
+key pressed in it does not do: the run and the file would have the value from before,
+under a box that shows the new one. `runNow` and `saveNow` in `src/ui/app.js` go
+through `takeIn`, which has the box read (`takeTyped`: it is left, whatever hangs on it
+is drawn, and it has the keyboard back) and applies the text of the JSON tab where that
+is in front. Where the box then holds another number than the one typed, one out of
+bounds having been put back or cut to size, it is selected and nothing is run. A save
+is made all the same: what it writes is what the box shows.
+
+**Enter in a box of one line has it read and leaves the keyboard in it**, for what is
+typed next. A box whose `change` does that by itself needs nothing for it. One that is
+read when it is left, or takes a key for something of its own, has `enterTakes` for its
+`keydown`, which reads it by the same `takeTyped`. Under a finger the box is left
+instead, since that is what puts the phone's own keyboard away.
+
+**The run key is no control's own.** What answers to Enter -- a row of a tree, a name in
+an equation, a suggestion, a tick box -- lets it pass with ⌘ or Ctrl held (`isRunKey`
+in `src/ui/parts.js`), so that it runs the model on the page, or presses the main button
+of a window, and does nothing else on the way. `test/keys.js` finds every handler of
+Enter in the source and refuses one that does not ask, but for the few it lists with
+their reasons.
+
+**A drag selects no text where it begins on none** (`landDrags`). Safari begins to
+select at the first text such a drag comes over, so that the diagram moved past its
+edge would mark the whole panel beside it.
+
+**What the keyboard comes to is in sight, all of it** (`keepInSight`). A browser brings
+into view what does not show at all and leaves what shows in part: Chrome and Safari
+scroll nothing sideways to a box of which 32 pixels show, and Firefox nothing at all to
+one of which any do. Nor does a browser know what stays put over the rest: the headings of a
+table, the names down its side, the buttons at the foot of a window. So once a key has
+moved the keyboard, `bringInSight` goes through the boxes that scroll round the control,
+from the inside out, and scrolls each no further than it takes. What lies over the
+control is found by looking, at places of it no further apart than such a row is high
+(`whatStaysOver`), and not from a list of what is sticky: a head that is let go of where its
+table ends, or stays put only in a wide window, needs no rule of its own. What is larger
+than the room there is, as a chart is in a low window, fills it. A pointer or
+a finger moves nothing, since another thing would be under it by the time it is let go
+of. In a small window the drawer goes first, where it lies over what the keyboard has
+come to.
+
+**A list that opens under the pointer is not pointed at.** The rows of the command box and
+of the suggestions under an equation mark themselves under the pointer, and Enter takes
+the marked one. A browser says that the pointer has come over a row when the row has come
+under the pointer too, as it does where the list opens or is scrolled there. So a row asks
+whether the pointer has been moved (`pointerMoved`), by where it was before.
+
+`test/keyboard.js` holds the finding and the reading, on a page that stands in for a
+browser's, and `test/insight.js` how far each box is scrolled;
+`resources/tests/site/test-chrome-kompartment-keyboard.py` real keys: what a
+run and a save take in, from boxes, rows, links, lists and windows, and what has the
+keyboard after them. `test-chrome-kompartment-sight.py` goes with Tab to every control
+of the tabs and the windows, in windows of four sizes.
+
+## Where the keyboard is in a window
+
+A modal window opens with the keyboard on the first thing there is to use in it
+(`begin` in `src/ui/modal.js`): the search box of a list, the first of its
+choices, the text of a log -- and where the buttons in the foot are all there is,
+on the main one of them. Left to itself a browser gives it to the first button it
+comes to, which is the (i) in the title bar, and Enter then opens a text about the
+window.
+
+The contents themselves have it, `.modal-body`, which Tab does not stop at, where
+there is nothing to use; under a finger, where the first thing is a box that would
+bring the phone's keyboard up over half of the window; and in a window that floats
+beside the page, since what is typed next may be meant for the page, and in a box
+⌘Z is the box's own. From there Tab goes to the first control, and the arrow
+keys scroll. *Check the run* puts it there as well: while the check goes, all there
+is to press is Stop.
+
+What has nothing to use in it to begin with begins when that has come: the window of a
+link while the link is made, and one with nothing but its foot while a worker counts,
+as *Where it goes*. There the keyboard is on the button that shuts it until then, and
+stays on it once anything has been pressed in the window.
+
+⌘Enter runs the model on the page. In a modal window it presses the main button
+in the foot (`mainButton`: the `.primary` of a row in `FOOT`), and does nothing
+where there is none to press: the model is behind what is being asked
+(`enterGoesOn`).
+
+Escape closes the window in front, one for each press (`claimEscape`): Chrome sends
+its request to every dialog that is open. The next press is known by its `keydown`,
+not by a timer alone, since a browser hands over a key that waits before it runs one.
+In a search box Safari takes the key for itself, to empty it, and asks nothing of the
+window even where there is nothing to empty. A window that begins in a search box
+could not be left with it, so an empty one lets go of the key and the window is asked
+as a browser asks it.
+
+**What is being typed when a window goes is taken in**, whichever way it goes: Escape,
+the ×, a press beside it, a button of its own (`leave`). A box that goes with its window
+is left, and so read, only in Chrome. Safari and Firefox read it where the keyboard
+goes back to what the window was opened from, and the first value typed in a block's
+settings draws the row they were opened from anew. So the box is read first
+(`takeTyped`), as it is before another model takes the place of the one on the page
+(`setModel`): a file may be dropped there with half a line typed, which belongs to the
+model that is left and is put aside with it.
+
+What cannot be read is not taken in, and most boxes then show the value they had again.
+The points of a table are too much to type twice: a text with a line that is no pair of
+numbers stays in its box, and in the window's `unread` while the window is drawn again,
+those of the block and those of each index by themselves. As the window closes,
+`sayUnread` says that it is not in the model and offers the way back: the same settings,
+with the same text in the box and the keyboard in it.
+
+**What is folded out stays so.** A part of a window that folds has a `data-fold` of its
+own -- the points at one index, what a sample will draw, a truncation -- and is found by
+it when the window has been drawn again (`foldedOut` in `src/ui/parts.js`). It is opened
+before the keyboard goes back, since nothing in what is folded in can have it.
+
+What opens in front of the page has the keyboard on loan (`lendKeyboard`), a menu as well
+as a window. When it goes it gives it back to what it was opened from, found by the same
+names where that has been drawn again. What it was opened from may be drawn again by the
+very press that opens it, and has not got the keyboard back then: `keyboardBack` sees to
+that before it is asked who has it. A button in a row of a tree that Tab passes, as the
+star is, shows only while the pointer or the keyboard is on the row, and cannot have it
+back: what is opened from one is lent it from the row. Where it was a block on the diagram that is not there
+by that name any more, as one that has just been put in a group, the diagram itself has it,
+and the arrow keys move the group.
+
+Safari gives a button no keyboard when it is pressed with the mouse, and then nothing on
+the page has it to lend. What was pressed (`pressedLast`, which `watchHands` keeps) is lent
+it from all the same, and has it once the window has gone, if a key was used in it:
+whoever goes on with keys goes on from there. Whoever only used the mouse gets no line
+round a button. A menu that goes as one of its items is pressed leaves what opened the
+menu to the window that opens then. In a menu the arrow keys, Home and End go between its
+items, and Tab shuts it and goes on from what opened it, as from a menu of the browser's.
+
+`openModal({ form: true })` is a window that is filled in and left by that button,
+as the setup of a run is. It opens in its first box, with what stands there
+selected, and Enter by itself, in a box of one line, presses the button too.
+
+The box is left first, so that its `change` is read and whatever is drawn again on
+it is drawn. Where it then holds another number than the one typed, one out of
+bounds having been cut to what can be run, the keyboard stays there and nothing
+is run: that is to be seen first. The optimiser's window is not one of these. It
+has rows of numbers, and Enter there is how one goes from one to the next.
+
+**A window is drawn again where it stood.** What is ticked in one decides what else
+there is to show, so nearly every tick and every value builds its contents anew
+(`refresh`). They stay scrolled where they were, and so does each list in them
+that has a scroll bar of its own (`scrolledIn`): the values of forty nuclides are
+typed far down in one, and every value draws it again. A list is found again by
+its class and by which it is of those with that class. It is read from its first
+row when a search box in the window holds something else than when it was last
+drawn, or when it says that it shows something else, in `data-shows`: the isotopes
+of another element, other kinds of block. It is drawn again through the handle
+`openModal` gives, never looked up in the page: the first `.modal-body` there may
+be a block's settings, open beside.
+`resources/tests/site/test-chrome-kompartment-windows.py` goes through this
+section with real presses.
+
+**Every control has a name.** A `label` that stands beside a field is no name of
+it to the browser, which wants the two tied: `tieLabels` in `src/ui/parts.js` ties
+each label to the field that comes after it, wherever a form has been drawn, and
+what has no label has an `aria-label`. A screen reader says it, and a press on the
+word goes to its field. The keyboard's place is found again by the same names when
+a window is drawn anew (`focusKey`, `refocus`), so two controls of one window must
+not share one: a box of the grid per index is called by its row and its column,
+`I-129: value`, and rows that are alike have their number as well, `Dose (row 2)`
+(`rowNames`). Where two do share one, the keyboard goes back to the one of them it
+was in. Neither a sign nor a title is a name. `×` is read as "times", and a
+title comes after the name, as an explanation of it; `test/lint.js` refuses a button
+made with a sign for all its words and no `aria-label`. A window is named by its
+title, and the line under the title describes it.
+`resources/tests/site/test-chrome-kompartment-names.py` asks the browser what a
+screen reader would be told, over the tabs, the settings of every kind of block and
+the windows, and lists what has no name or shares one.
+
+**One of a long list.** Past `MOST_LISTED` (300) a drop-down is neither quick to
+open nor possible to find anything in, and `oneOf` gives a button instead that opens
+the list of `src/ui/pick.js`. Every word typed there has to be in a row's name, kind
+or unit, wherever and in whatever order. A row is taken by a press, so the one that
+is chosen already can be taken as well; and the arrow keys are the list's own,
+since the browser's take the neighbour in a set of radio buttons, and one taken
+shuts the window.
+
+**What has to be seen over such a window is put inside it.** It lies in the
+browser's top layer: a menu or a notice elsewhere in the page is behind it, and
+cannot be pressed. `frontWindow` in `src/ui/parts.js` is the window in front, and
+where `openMenu` and the notices go.
+
+## Notices
+
+What the page has to say of what was just done lies over the foot of the window, outside
+the layout, so that nothing moves under the hand that did it (`flash` in
+`src/ui/app.js`). It goes by itself: news after 4.2 seconds, a warning after 7.5, and
+what has a button after 15 (`lifeOf` in `src/ui/notices.js`), though not from under
+the pointer or the keyboard. A press on it puts it away.
+
+**One press can bring two of them.** ⌘S reads the box that is being typed in, which may
+refuse what is in it, and then saves; a model that is opened ends the run of the one
+before it, and has a word to say of its own. Were each to take the place of the last,
+the first of the two would be there for some hundredths of a second. So each is a line of
+its own, one above the other, and `stillUnread` says which of those on show stay when
+the next comes. What was there when somebody last pressed a key or anything on the page has
+been seen (`lastAct` in `src/ui/keyboard.js`) and goes; what has come since stays. One with a
+button stays its time whatever is done, being said most often because somebody was busy.
+What says that something is under way, and ends in "…", gives place to what comes of it, and so
+does one whose words the next begins with. There are three at the most, and they go
+together when the last has had its time.
+
+A line that stays is not put into the document again, which would have it come in anew and
+let go of the keyboard. Where the keyboard was on a line that goes, by Tab, it goes back to
+where it came from (`keyboardOutOf`).
+
+`test/insight.js` holds which stay, and
+`resources/tests/site/test-chrome-kompartment-waits.py` the lines themselves
+(`said_at_once`).
 
 ## What the page asks
 
@@ -10844,7 +12344,9 @@ The choice between *as mathematics* and *as typed* is one for the browser
   paragraphs, equations, tables, figures, lists -- numbered once, so that the
   three files number alike. A reference is a run `{to, k, n}`; what can only be
   said once everything has its number is a function until the end. It is given a
-  copy of the model, since reading the index lists makes them whole.
+  copy of the model, since reading the index lists makes them whole. What it says of a
+  sample it has from the sample (`results.sample`: how many, the seed, and `drawn`, what
+  varied and what went together), since the model may say another thing by now.
   `seriesRead` says which series the results will read, so the page can fetch
   those columns first and `reportOf` need not wait for anything.
   **src/domain/reportcontents.js** is the parts it can have, alone, because the
@@ -10863,7 +12365,9 @@ The choice between *as mathematics* and *as typed* is one for the browser
   and `savePicture` takes a `give`, which is handed the picture in place of the
   file dialog. A web page holds the diagrams as SVG, Word and LaTeX as PNG.
 * `saveReport` in ./app.js puts the results beside it, and says why it cannot
-  (`whyNoResults`) when the run is not of the model as it stands. A new tab is
+  (`whyNoResults`): the model has changed since the run, or the run was at other
+  values than the model's, is one realisation of a sample, or is held no more; a
+  report says none of that of the numbers in it. A new tab is
   opened before anything is waited for, or the browser takes it for a pop-up.
 
 A page opened from a blob keeps the tool's content policy, so the web page has a
@@ -10874,6 +12378,48 @@ numbers to the run's, and the three files to being well formed;
 `test-chrome-kompartment-report.py` saves them from the page. The Word file was
 held to the ISO schemas, and the LaTeX compiled with all three programs, by hand
 when it was made: neither is in the tests.
+
+## An edit on the JSON tab that is not applied
+
+The tab's text is the model written out, and is written again when the model has
+changed. What somebody has typed there and not applied is in no other place, so it is
+never written over. What the box is to show (`typedOver` in `src/ui/app.js`) comes of
+three texts: the one the tab wrote last (`modelEditor.text`), the one that is typed, and
+the model as it is now. The second and the third are each taken as the first with one
+stretch replaced, which is what `diff` in `src/ui/undo.js` finds for the history, and
+`merge` puts both in where the two stretches do not touch. Where they do, the text stays
+as it is typed and is `moved`: applying it takes the other change back. The line under
+the toolbar says so, and `takeIn` makes no run and no save that is asked for in the text
+until *Apply* or *Drop the edit* has been pressed.
+
+One stretch is a coarse measure: two edits far apart make one of all there is between
+them. It errs to the side of saying so, never to that of a change lost without a word,
+and costs two walks along the text whatever the size of the model.
+
+**It goes where its model goes.** The draft and the list of what is put aside keep that
+one stretch (`typedNow`), a few characters for most edits of what may be megabytes, and
+nothing past `MOST_TYPED`. It is put into the model's text again when the model is back
+(`typedText`), where that text has the length it had, and waits in `modelEditor.carried`
+for the tab to be looked at.
+
+**A text is built before it is the model** (`refuseUnbuilt`), and one that does not build
+is refused in the words of the build. That holds where the open model builds. A file with
+gaps in it opens with what is wrong listed, and a block switched off may be one that
+another needs: such a model does not build either, and this tab is one of the places to
+put it right in, a part at a time. The error then says so of itself (`asBefore`) and
+stands in nobody's way. Whether the open model builds is worked out once for each state of
+it (`modelBuilds`).
+
+**What the text is keyed on** is `modelEdits`, which counts every change to the model,
+and not `state.rev`, which passes those that move no number: a block dragged, the app
+designed. A save counts as one (`adoptStamps`). It writes its dates into the model, the
+text has them as well, and an edit applied to a text without them would take them out
+again.
+
+`test/keyboard.js` holds `merge` against four hundred pairs of edits,
+`test/drafts.js` what a draft keeps, and the steps of
+`resources/tests/site/test-chrome-kompartment-keyboard.py` whose names begin with
+`text_` all of it in the browser.
 
 ## The JSON tab's blocks by sub-system
 
@@ -10961,6 +12507,100 @@ read the arrangement stays as it is, with a notice, since the alternative
 is to lose the edit. The choice is `kompartment.jsonFiled` in this browser's
 storage, off unless it says on.
 
+## The numbers in one table
+
+`src/domain/inputs.js` says which numbers of a model have a row, and writes to
+them; `src/ui/inputstable.js` draws the rows and carries the keys and the
+clipboard. Nothing in the first knows of the page, so what a paste does to a
+model is tested without one (`test/inputs.js`).
+
+**A list of items, and rows as they are asked for.** An item is one setting of
+one block. A parameter over two lists of forty is sixteen hundred rows and a
+model may have hundreds of such, so `inputList` counts by arithmetic and hands
+the rows out of a generator, which the panel stops when its page of 300 is full.
+The table is drawn after every edit, and what that costs is a page, not a model.
+
+**A row that is still there keeps its elements**, by an id made of the setting
+and the index. That is what leaves the keyboard, the caret and the scroll where
+they were while the table is drawn over and over under somebody typing in it.
+Only what says something else is written: a class name or `hidden` set again to
+what it was is a mutation all the same, and three hundred of those were the
+price of one number before each was compared first. The box being typed in is
+never drawn over (`typing`).
+
+**`setInput` refuses with a sentence** (`EditError`) and `fillInputs` and
+`placeInputs` gather the refusals and go on, so a paste is never half a
+decision: what could be written is, in one step to undo, and the line above the
+table names the rest. That line belongs to the model it was said of. An undo
+replaces the model's object, and the line goes with it.
+
+**The way back is by name.** Copied, the table is headed by `INPUT_HEAD`, and a
+paste whose first line has `Block` and one of the columns in it is that table
+coming back (`isWholeTable`): `placeInputs` looks each line up by block, input
+and index, whatever order they are in. Any other paste goes by where the caret
+is and the rows as they are shown. The cells are read by `readCells`, which
+undoes the quotation marks a spreadsheet puts round a cell with a line break in
+it. A unit is one for its block and stands in the first of its rows, but a
+column filled down has it in all of them: the cells that stand where the block
+has them are written first (`writeAll`), and the others then say what is there,
+in whatever order the rows have come.
+
+The unit of a far-field setting and of a waste package's is worked out in one
+place each (`farfSetting`, `wasteUnit`), which the report asks as well.
+
+## A review and its lock
+
+`src/domain/qa.js`. An approval is a **stamp**: the block as it stood, as JSON with
+the keys of every object in order, without what no review is about
+(`NOT_REVIEWED`). Whether it still holds is never written down, only worked out:
+the stamp is the block's, and everything the block reads is approved too.
+
+**A stamp holds what lies inside.** `JSON.stringify(value, keys)` writes only
+those keys *at every depth*, so a stamp made with the block's own keys as that
+list says `"pdf":{}` whatever the distribution, and leaves out the index an entry
+is for: an approval with such a stamp outlives a change of either. `canonical` (`fingerprint.js`) sorts
+the keys and leaves none out. Files hold stamps of the other kind, and
+`renewStamps` gives each that still matches in its own form the one it would be
+given, when the file is opened. The Python and Julia packages make the same stamp to the
+letter and renew the same ones (`review_stamp`); `test_app_parity.py` compares
+them on blocks made up at random, and the editing fixtures compare Julia's.
+
+**A lock is held in two ways**, since there are two sorts of edit.
+
+- *An edit of values* can leave one block out. Every edit comes through
+  `modelChanged`, which holds the model against the copies of the locked blocks
+  (`state.locked`, from `lockedCopies`) and puts back what a review is about
+  (`restoreLocked`). The rest of the edit stands.
+- *An edit written into several blocks* cannot. A new name goes into every
+  equation that reads the block; a deleted compartment takes its transfers along.
+  With only the locked block put back there would be two blocks where there was
+  one, a compartment without its transfers, or an equation reading a name that is
+  gone. So each function of `edit.js` that makes such an edit tries it on a copy
+  first (`refuseLocked`), looks whether a locked block came out changed, and
+  refuses before anything is. Nothing has to know what each of those edits
+  reaches, and nothing is copied in a model with no locks.
+
+**What follows from an edit reaches further than the edit.** A flux has its unit and its
+lists from its donor, and the first compartment of a transport its lists from what the
+last one gives to, so an arrow drawn, a list edited or a unit changed elsewhere can come to
+a locked block that nobody touched. The copy is therefore settled (`syncDerivedUnits`)
+before it is looked at. An edit of values is not tried on a copy, so `modelChanged` settles
+the model and asks then (`heldBack`): where a locked block has come out changed, the model
+goes back whole to its last step, with the same words. A block that the last step's model,
+settled again, would have changed as well is no doing of this edit and is not counted.
+
+**`state.locked` is of the model on the page**, so it is taken anew wherever that
+becomes another: opened, edited, stepped back in, applied from the JSON tab. Held
+against the copies of the model before, the first edit after an undo would put
+back the value that was just taken back. `test/locks.js` asks this of every
+place in `app.js` that assigns `state.raw`.
+
+**A text applied in the JSON tab** may be another model altogether, so a block that it
+does not have, or has without its lock, is what the text makes it. One that is locked in
+the model and in the text keeps its values, as in any edit, and where what follows from
+the rest of the text would change it the text is refused (`heldByText`), which is found
+on a copy.
+
 ## The bar over the diagram
 
 `CanvasBar` (src/ui/canvasbar.js) is made by `GraphEditor`'s constructor and
@@ -11019,8 +12659,8 @@ model files and the Python package's view defaults do not grow a key.
 along it, and ↓ opening a menu button's menu.
 
 The bar is as wide as its buttons, 1,043 px, and the canvas is narrower than
-that in a window narrower than some 1,440 px with the side panels at their
-default widths. It then takes more rows, and what goes to the next row is a set of
+that in a window narrower than some 1,440 px with the left panel at its
+default width. It then takes more rows, and what goes to the next row is a set of
 buttons whole. `build` puts the buttons in five groups (`.canvas-bar-set`:
 Add, Arrange, Show, Zoom, Canvas) inside one box (`.canvas-bar-sets`) and the
 (i) and the × in a part of their own after it (`.canvas-bar-end`); the order
@@ -11084,6 +12724,16 @@ made that small has the same layout, which is also how it is tested.
   has a legend that says nothing more (`legendRepeats`), and a low chart puts the
   title of its value axis beside its numbers (`_titleBeside` in
   src/ui/chart.js).
+- *A run has the foot to itself.* While one goes, when it began and whose the tool is
+  are left out (`.run-began`), and the bar gives way before the numbers do: a foot
+  that needs more than the window's width would make the whole page wider than the
+  screen.
+
+**A window too low for a chart and its legend scrolls the tab**, on a desk as well. The
+chart has a least height, and kept it where there was no room for it would lie over its
+own legend. So the Chart tab is what scrolls, and what stands in the chart's place says
+nothing of a height of its own (`contain: size`): however many panels or histograms there
+are, they scroll in their own list and do not make the tab higher.
 
 **The width that can be seen is measured** (`tellSeen`), and given to the
 stylesheet as `--seen` on the panel of the Table and of the Matrix. A bar over a
@@ -11668,9 +13318,8 @@ the tiles and the squares are written bare while the keys say *mixed units*.
 *Where it goes* takes the unit of the places it shows, or of all the family's
 where it shows none, and says *mixed units* over its chart and its table. A
 far-field path's cells are counted in what goes into it, and are not asked.
-Until this rule a nuclide's family was counted in the model's decay unit and
-the family that is not one in its first block's unit: a model whose blocks
-state mol said Bq, and stable carbon said Bq too.
+Counted in the model's decay unit instead, a model whose blocks state mol would
+say Bq, and so would stable carbon.
 
 **Where it is worked out.** In the worker that holds the run: `holdings`,
 `{id, seq, family}`, answered `{ok, holdings}` with every series' buffer handed
@@ -11971,11 +13620,15 @@ and read back by `io/inflate.js`, which bounds what it expands to (64 MB). The
 part after `#` never goes to a server, so a link works from the static pages
 and needs nothing stored. Boot opens a link before anything else, as `?app`
 says. A link's model is not written as the tab's draft until it is edited
-(`source.link` in `setModel`): somebody opening a link as an app cannot see the
-offer of the draft it would replace. The first edit writes the draft and takes
+(`source.link` in `setModel`), since the address holds it. The first edit
+writes the draft and takes
 `#m=` out of the address (`leaveLinkAddress`), so the address and the draft
-never disagree about which model is the tab's. kompartment.html hands its `#`
-to the frame, and *Share* inside the frame names the site page. (The site
+never disagree about which model is the tab's, and any other model that takes
+its place does the same (`clearLinkAddress`), in the address of the site's page
+too. kompartment.html hands its `#` to the frame, and *Share* inside the frame
+names the site page. Where only what follows the `#` is another a browser loads
+nothing, so a link pasted into the address of a page that is open is listened for
+(`hashchange`): the site's page hands it on, and the tool opens it in place. (The site
 page's full window puts its header and footer away around the frame, in place,
 so no model has to leave the frame for it: see `ui/sitechrome.js`.)
 
@@ -12425,9 +14078,9 @@ more than 300 shapes while it is dragged.
 
 **Keys.** The canvas takes focus (`tabIndex`), and a key it acts on it also
 takes: `preventDefault`, and for Esc `stopPropagation`, whatever Esc then
-does. A box that is read when it is left ends on Enter through `enterLeaves`
-(parts.js), which leaves the box *and takes the key*; the designer's text
-boxes and the running app's number boxes do the same. A key the page acts on
+does. A box that is read when it is left is read on Enter through `enterTakes`
+(keyboard.js), which *takes the key* and leaves the keyboard in the box; so are
+the designer's text boxes and the running app's number boxes. A key the page acts on
 and does not take is the browser's as well: headless Chrome answers such an
 Enter or Esc with a page of its own, the test's tab is then hidden, a hidden
 tab is given no animation frames, and a canvas painted on a frame stays

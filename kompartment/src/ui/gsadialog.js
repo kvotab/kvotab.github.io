@@ -15,7 +15,7 @@ import { el } from './parts.js';
 import { openModal } from './modal.js';
 import { GSA_METHODS, GSA_METHOD_IDS, gsaOptions, gsaRuns, gsaRefusal } from '../domain/gsa.js';
 import { howLong } from './probdialog.js';
-import { inputName, paintCurves, readingRows, runsFoot, endpointsRow, setupFoot } from './sensdialog.js';
+import { inputName, paintCurves, questions, readingRows, runsFoot, endpointsRow, setupFoot } from './sensdialog.js';
 import { coresRow } from './cores.js';
 import { dialogInfo } from './dialoginfo.js';
 import { typedNumber } from './readnum.js';
@@ -50,6 +50,7 @@ export function openGsaSetup({
 		wide: true,
 		title: 'Global sensitivity',
 		subtitle: 'An experiment over the distributions, designed for one question',
+		form: true,
 		build: (body) => {
 			const info = GSA_METHODS[method];
 			const o = settings[method];
@@ -81,7 +82,7 @@ export function openGsaSetup({
 				} else {
 					input = el('input', { type: 'text', className: 'mono', value: String(o[key]), spellcheck: false });
 					input.addEventListener('change', () => {
-						const v = typedNumber(input.value);
+						const v = typedNumber(input.value, NaN);
 						if (Number.isFinite(v)) o[key] = kind === 'int' ? Math.round(v) : v;
 						modal.refresh();
 					});
@@ -91,7 +92,7 @@ export function openGsaSetup({
 
 			const seedBox = el('input', { type: 'text', className: 'mono', value: String(seed), spellcheck: false });
 			seedBox.addEventListener('change', () => {
-				const v = Math.round(typedNumber(seedBox.value));
+				const v = Math.round(typedNumber(seedBox.value, NaN));
 				if (Number.isFinite(v)) seed = v;
 				modal.refresh();
 			});
@@ -181,20 +182,17 @@ function scaleFor(columns, rank, curves) {
  * @param {number} opts.points    runs the design took
  * @param {object} opts.stats     the run's statistics, `gsa` among them
  * @param {string} opts.timeUnit
+ * @param {boolean} [opts.logTime]  whether the Chart's time axis is a log one, as this one's is then
  * @param {boolean} [opts.stale]  the model has changed since the runs were made
  * @param {(ask: {index: number, stat: string, at: number}) => void} opts.onAsk
  */
 export function openGsaResult({
-	outputs = [], t, answer, points, stats, timeUnit = 'year', stale = false, onAsk, onClose,
+	outputs = [], t, answer, points, stats, timeUnit = 'year', logTime = true, stale = false, onAsk, onClose,
 }) {
 	let view = { outputs, t, answer, points, stats };
-	let asking = false;
-	const ask = (next) => {
-		if (asking) return;
-		asking = true;
-		modal.refresh();
-		onAsk?.({ index: view.answer.index, stat: view.answer.stat, at: view.answer.at, ...next });
-	};
+	let now = { index: answer.index, stat: answer.stat, at: answer.at };
+	const asked = questions(onAsk);
+	const ask = (next) => { now = { ...now, ...next }; asked.ask(now); };
 	const modal = openModal({
 		info: dialogInfo('gsa-result'),
 		wide: true,
@@ -204,7 +202,7 @@ export function openGsaResult({
 		onClose,
 		build: (body) => {
 			const a = view.answer;
-			body.append(...readingRows(view, a, { asking, timeUnit, ask }));
+			body.append(...readingRows(view, now, { timeUnit, ask }));
 
 			if (a.curves?.length) {
 				const canvas = el('canvas', { className: 'sens-canvas' });
@@ -216,9 +214,11 @@ export function openGsaResult({
 				});
 				body.append(key);
 				const rankLabel = a.columns.find(([k]) => k === a.rank)?.[1] ?? '';
-				body.append(el('p', { className: 'hint' }, `${rankLabel} of the value at each output time, for the inputs that lead the table.`));
+				const mark = a.stat === 'at' ? { at: view.t[a.at] } : null;
+				body.append(el('p', { className: 'hint' }, `${rankLabel} of the value at each output time, for the inputs that lead the table.`
+					+ (mark ? ' The dashed line is the time the table is for.' : '')));
 				requestAnimationFrame(() => paintCurves(canvas, view.t, a.curves,
-					a.curves.map((c) => inputName(a.rows.find((r) => r.k === c.k))), scaleFor(a.columns, a.rank, a.curves)));
+					a.curves.map((c) => inputName(a.rows.find((r) => r.k === c.k))), scaleFor(a.columns, a.rank, a.curves), { logTime, mark }));
 			}
 
 			if (a.flat) {
@@ -248,7 +248,7 @@ export function openGsaResult({
 						r.members ? `${r.name} (group)` : inputName(r)),
 					...a.columns.map(([key, , kind]) => (kind === 'index'
 						? share(r.values[key])
-						: el('span', { className: 'sens-coef mono', title: String(r.values[key]) },
+						: el('span', { className: 'sens-coef mono', title: r.values[key] == null ? null : String(r.values[key]) },
 							kind === 'count' ? String(r.values[key] ?? '') : num(r.values[key]))))));
 			}
 			if (a.rows.length > 60) box.append(el('div', { className: 'prob-more' }, `and ${a.rows.length - 60} more, all smaller`));
@@ -281,11 +281,22 @@ export function openGsaResult({
 				+ 'each other whatever their units.');
 			body.append(el('p', { className: 'sens-note' }, notes.join(' ')));
 
-			body.append(runsFoot(asking, () => modal.close()));
+			body.append(runsFoot(asked.note, () => modal.close()));
 		},
 	});
+	/** Draws what there is, with the lists saying what that is. */
+	const draw = () => {
+		now = { index: view.answer.index, stat: view.answer.stat, at: view.answer.at };
+		modal.refresh();
+	};
 	return {
 		close: () => modal.close(),
-		update(next) { view = { ...view, ...next }; asking = false; modal.refresh(); },
+		update(next) {
+			if (!asked.answered()) return;
+			view = { ...view, ...next };
+			draw();
+		},
+		/** No answer: the table stays, the lists go back to what it is of, and the foot says why. */
+		failed(why) { if (asked.failed(why)) draw(); },
 	};
 }

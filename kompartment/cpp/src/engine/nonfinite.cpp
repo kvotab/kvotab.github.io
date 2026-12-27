@@ -44,6 +44,19 @@ bool read_by_assembly(const Entry& a) {
            starts_with(k, "waste_package:") || starts_with(k, "event:") || starts_with(k, "farfield:");
 }
 
+/// Whether a setting is infinite where a block takes it without an end: a path with no
+/// dispersion, a matrix with no bottom, a time that never comes or lies before every other.
+/// Written `1/0`, and nothing is wrong there. One that is no number at all is another matter.
+bool is_meant(const Entry& a, double v) {
+    static const std::set<std::string> endless = {"farfield:pe",  "farfield:pen_dep", "farfield:pen_dep_0", "farfield:aperture",
+                                                  "waste_package:fail_from", "waste_package:fail_to", "waste_package:fail_start",
+                                                  "event:from", "event:until"};
+    return !std::isnan(v) && endless.count(a.kind) > 0;
+}
+
+/// The time of a jump in the state, which a run asks for before it takes a step (runner.cpp).
+bool is_jump_time(const Entry& a) { return a.kind == "waste_package:fail_at" || a.kind == "event:at"; }
+
 /// A slot of a block's own -- `T#limit`, `M#target` -- answers as the block.
 std::string block_of(const std::string& name) { return name.substr(0, name.find('#')); }
 
@@ -389,6 +402,8 @@ struct FromAssembly {
     std::vector<Flow> flows;
     std::vector<RootBlock> blocks;
     std::map<int, std::vector<std::string>> flows_of;
+    std::set<int> asked;   // the blocks that make the time of a jump, asked for before the first step
+    std::set<int> meant;   // and the ones that make a setting infinite that may be
 };
 
 /// The blocks behind the values that are not numbers which the assembly of the derivative
@@ -418,7 +433,12 @@ FromAssembly from_assembly(At& at) {
             followed += 1;
             if (followed > MOST_FOLLOWED) continue;
             RootPtr r = root_of(at, k, off);
+            if (is_meant(a, element(at.sys->X, static_cast<long>(a.base) + off))) {
+                out.meant.insert(r->k);
+                continue;
+            }
             roots.push_back(r);
+            if (is_jump_time(a)) out.asked.insert(r->k);
             if (is_flow && a.kind == "transfer") {
                 auto& via = out.flows_of[r->k];
                 if (std::find(via.begin(), via.end(), flow) == via.end()) via.push_back(flow);
@@ -430,7 +450,7 @@ FromAssembly from_assembly(At& at) {
 }
 
 /// The blocks behind the values that are not numbers which only results read.
-std::vector<RootBlock> from_the_rest(At& at, const std::set<int>& stopping) {
+std::vector<RootBlock> from_the_rest(At& at, const std::set<int>& said) {
     std::vector<RootPtr> roots;
     int followed = 0;
     int k = 0;
@@ -445,7 +465,7 @@ std::vector<RootBlock> from_the_rest(At& at, const std::set<int>& stopping) {
             followed += 1;
             if (followed > MOST_FOLLOWED) return by_root_block(roots);
             RootPtr r = root_of(at, k, off);
-            if (!stopping.count(r->k)) roots.push_back(r);
+            if (!said.count(r->k)) roots.push_back(r);
         }
     }
     return by_root_block(roots);
@@ -941,19 +961,25 @@ std::vector<Json> start_warnings(System& sys, double t0, const Vec& y0) {
     std::unique_ptr<At> at = evaluated(sys, t0, y0);
     if (!at) return out;
     FromAssembly found = from_assembly(*at);
-    std::set<int> stopping;
-    for (const RootBlock& b : found.blocks) stopping.insert(b.first->k);
+    std::set<int> said = found.meant;
+    for (const RootBlock& b : found.blocks) said.insert(b.first->k);
+    // One the run reads stops it at its first step, unless the derivative there is a number
+    // in spite of it.
+    const bool halts = !std::all_of(at->d.begin(), at->d.end(), [](double v) { return std::isfinite(v); });
     for (const RootBlock& b : found.blocks) {
         RootInfo r = describe_root(b, *at);
         auto via = found.flows_of.find(b.first->k);
-        std::string through;
+        const bool stops = halts || found.asked.count(b.first->k) > 0;
+        std::string through = stops ? "" : ",";
         if (via != found.flows_of.end() && !via->second.empty())
             through = ", through " + std::string(via->second.size() == 1 ? "the transfer" : "the transfers") + " " + list_text(via->second) + ",";
+        const std::string what = stops ? "so it will stop at its first step."
+                                       : "starts all the same, and may stop on it later: what depends on it is not to be relied on.";
         out.push_back(Json::object({{"block", Json(r.name)},
-                                    {"message", Json(root_sentence(r, true) + " The run reads it" + through + " so it will stop at its first step.")},
-                                    {"stops", Json(true)}}));
+                                    {"message", Json(root_sentence(r, true) + " The run reads it" + through + " " + what)},
+                                    {"stops", Json(stops)}}));
     }
-    for (const RootBlock& b : from_the_rest(*at, stopping)) {
+    for (const RootBlock& b : from_the_rest(*at, said)) {
         RootInfo r = describe_root(b, *at);
         const std::string what = r.count > 1 ? "these values" : "this value";
         out.push_back(Json::object({{"block", Json(r.name)},

@@ -188,12 +188,13 @@ export function summedValues(sum, times, volume = null) {
  * @param {(i: number) => ArrayLike<number>} column
  * @param {number} times
  * @param {'amount'|'volume'} per
- * @param {((groups: number[][]) => {values: ArrayLike<number>[]|null, waiting: boolean})|null} [sums]
+ * @param {((groups: number[][]) => {values: ArrayLike<number>[]|null, waiting: boolean, gone?: string})|null} [sums]
  *   the run's series added up where it is, a group a shape, where the run can
  *   do that: then no series of it is read here (`column` is not called)
- * @returns {{values: Map<string, Float64Array>, top: number, waiting: boolean}}
+ * @returns {{values: Map<string, Float64Array>, top: number, waiting: boolean, gone?: string}}
  *   `waiting` where a value is not a number at the run's first time, which is
- *   a series still on its way more often than one that is not a number
+ *   a series still on its way more often than one that is not a number; `gone`
+ *   why the sums are not to come, where they are not
  */
 export function sceneValues(shapes, picks, column, times, per = 'amount', sums = null) {
 	const values = new Map();
@@ -211,7 +212,7 @@ export function sceneValues(shapes, picks, column, times, per = 'amount', sums =
 			if (a > top && a !== Infinity) top = a;
 		}
 	});
-	return { values, top, waiting };
+	return got?.gone ? { values, top, waiting: false, gone: got.gone } : { values, top, waiting };
 }
 
 /**

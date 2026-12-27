@@ -153,7 +153,7 @@ export const SOLVER_INFO = Object.assign(Object.create(null), {
 	// they do not work offline. Nothing loads it unless one of these is chosen.
 	scipy_bdf: {
 		label: 'SciPy BDF, stiff',
-		blurb: 'scipy.integrate.solve_ivp(method="BDF") -- variable-order backward '
+		blurb: 'scipy.integrate.solve_ivp(method="BDF") — variable-order backward '
 			+ 'differentiation formulas, the same family as ndf and written '
 			+ 'independently of it. Slower, and the reason to reach for it is to '
 			+ 'check a result rather than to get one.',
@@ -161,14 +161,14 @@ export const SOLVER_INFO = Object.assign(Object.create(null), {
 	},
 	scipy_radau: {
 		label: 'SciPy Radau IIA, stiff',
-		blurb: 'solve_ivp(method="Radau") -- implicit Runge-Kutta of order 5, a '
+		blurb: 'solve_ivp(method="Radau") — implicit Runge-Kutta of order 5, a '
 			+ 'different family altogether from the BDF solvers, so it agrees with '
 			+ 'them for different reasons. The strongest check of the three.',
 		remote: true,
 	},
 	scipy_lsoda: {
 		label: 'SciPy LSODA, auto-switching',
-		blurb: 'solve_ivp(method="LSODA") -- the ODEPACK routine that detects '
+		blurb: 'solve_ivp(method="LSODA") — the ODEPACK routine that detects '
 			+ 'stiffness and switches between Adams and BDF on its own, so it needs '
 			+ 'no choice from you. Often the quickest of the three here.',
 		remote: true,

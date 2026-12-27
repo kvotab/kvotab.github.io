@@ -8,7 +8,7 @@
 # sub-system first, then at the top level -- never in between.
 
 """What a block, an index list or a sub-system component may be called."""
-const NAME_RE = r"^[A-Za-z_][A-Za-z0-9_]*$"
+const NAME_RE = r"^[A-Za-z_][A-Za-z0-9_]*\z"
 
 const SEPARATOR = '.'
 
@@ -22,7 +22,8 @@ is_name(name) = name isa AbstractString && occursin(NAME_RE, name)
 
 """What is wrong with `name` as a block's local name, or `nothing`."""
 function name_problem(name)
-    is_name(name) || return "'$(name)' is not a valid name: use letters, digits and underscore, and do not start with a digit."
+    is_name(name) || return "'$(js_text(name))' is not a valid name: use letters, digits and underscore, and do not " *
+                            "start with a digit."
     name in RESERVED && return "'$(name)' is a reserved name."
     return nothing
 end
@@ -63,11 +64,17 @@ function is_valid_path(path)
     return all(c -> occursin(NAME_RE, c), split(string(path), SEPARATOR))
 end
 
-"""The sub-system a raw block lives in."""
-system_of(block) = (s = jget(block, "system"); s === nothing || s == false ? "" : string(s))
+"""What a file has in the place of a name, as the text JavaScript makes of it where it is none: a number, a list."""
+_named(v) = v isa AbstractString ? String(v) : v === nothing ? "" : js_text(v)
 
-"""A raw block's qualified name."""
-qualified_name(block) = qualify(system_of(block), (n = jget(block, "name"); n === nothing ? "" : string(n)))
+"""The sub-system a raw block lives in."""
+system_of(block) = (s = jget(block, "system"); s == false ? "" : _named(s))
+
+"""A raw block's qualified name: a text, whatever the file has for its name and its sub-system."""
+function qualified_name(block)
+    system, name = jget(block, "system"), _named(jget(block, "name"))
+    return js_truthy(system) ? string(_named(system), SEPARATOR, name) : name
+end
 
 """
     resolve_reference(reference, system, known) -> Union{String,Nothing}

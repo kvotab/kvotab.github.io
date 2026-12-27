@@ -44,7 +44,7 @@ import numbers
 import re
 from array import array
 from functools import cmp_to_key
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Union
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Union
 
 from .errors import EditError, KompartmentError
 from .indexlists import derive_block_lists, derive_elements
@@ -52,7 +52,8 @@ from .io.csv import JS_WHITESPACE, is_js_boolean, js_string, js_to_number
 from .io.datafile import DEFAULT_SEGMENT, usable
 from .keys import COLLECTIONS
 from .names import NAME_RE, RESERVED, is_valid_path, system_paths
-from .stats.pdf import PDF_KINDS, parse_pdf
+from .references import read_past, takes_its_place
+from .stats.pdf import PDF_KINDS, spec_of
 
 __all__ = ['DataTableError', 'DataReport', 'CARRIES', 'id_for', 'collect', 'legal_name', 'resolve', 'apply',
            'describe']
@@ -274,10 +275,16 @@ def _index_lists(project: Mapping[str, Any]) -> List[Dict[str, Any]]:
     return derive_block_lists(derive_elements(lists if isinstance(lists, list) else []), project)
 
 
+def _read_past(project: Mapping[str, Any], system: str) -> Callable[[str], Optional[str]]:
+    """Which block of a sub-system reads a block of the top level by a name (:mod:`.references`)."""
+    return read_past(project, system, set(_block_names(project)).__contains__)
+
+
 def _validate_name(project: Mapping[str, Any], name: Any, system: str = '') -> Optional[str]:
     """``validateName``: what is wrong with a block's name in its sub-system, or
-    ``None``: not an identifier, a reserved word, or a name already given to a
-    block or a sub-system."""
+    ``None``: not an identifier, a reserved word, a name already given to a
+    block or a sub-system, or one by which an equation there reads a block of
+    the top level, which the new block would be read in the place of."""
     if not isinstance(name, str) or NAME_RE.fullmatch(name) is None:
         return 'Use letters, digits and underscore; do not start with a digit.'
     if name in RESERVED:
@@ -288,7 +295,8 @@ def _validate_name(project: Mapping[str, Any], name: Any, system: str = '') -> O
                 else f"'{name}' is already used by another block.")
     if target in _systems(project):
         return f"'{name}' is already used by a sub-system."
-    return None
+    reader = _read_past(project, system)(name)
+    return None if reader is None else f'{takes_its_place(reader, name, system)} Choose another name.'
 
 
 def _effective_value(block: Mapping[str, Any], key: str, index: Mapping[str, Any]) -> Any:
@@ -398,10 +406,14 @@ def _id_taken(project: Mapping[str, Any], name: str) -> bool:
 
 
 def _unique_name(project: Mapping[str, Any], base: str, system: str = '') -> str:
-    if not _id_taken(project, _qualify(system, base)):
+    read = _read_past(project, system)
+
+    def free(local: str) -> bool:
+        return not _id_taken(project, _qualify(system, local)) and read(local) is None
+    if free(base):
         return base
     for i in range(1, 10000):
-        if not _id_taken(project, _qualify(system, f'{base}{i}')):
+        if free(f'{base}{i}'):
             return f'{base}{i}'
     raise EditError(f"Could not find a free name based on '{base}'")
 
@@ -461,13 +473,6 @@ def _count_sample(spec: Any, out: 'DataReport') -> None:
         out.sample_values += n
 
 
-def _spec_of(raw: Any) -> Any:
-    """A spec, where a model file may hold Ecolego's text for one."""
-    if not _truthy(raw):
-        return None
-    return parse_pdf(raw) if isinstance(raw, str) else raw
-
-
 def id_for(block: Mapping[str, Any], index: Optional[Mapping[str, Any]] = None) -> str:
     """The dotted id of a block at an index combination (``idFor``): its
     qualified name, then the index in the block's own list order."""
@@ -517,15 +522,6 @@ def _combinations_of(project: Mapping[str, Any], block: Mapping[str, Any]) -> Li
     return out
 
 
-def _pdf_at(block: Mapping[str, Any], index: Mapping[str, Any]) -> Any:
-    raw = _effective_value(block, 'pdf', index)
-    if not _truthy(raw):
-        return None
-    if isinstance(raw, str):
-        return parse_pdf(raw)
-    return raw
-
-
 def _at(p: Any, k: int) -> Any:
     """``p?.[k]``."""
     if isinstance(p, (list, tuple, str)) and k < len(p):
@@ -562,14 +558,14 @@ def collect(project: Mapping[str, Any]) -> List[Dict[str, Any]]:
                     for p in points:
                         out.append({
                             'id': rid, 'unit': unit, 'time': _num(_at(p, 0)), 'value': _num(_at(p, 1)),
-                            'pdf': _spec_of(_nz(_at(p, 2), None)),
+                            'pdf': spec_of(_at(p, 2)),
                             'note': note, 'block': block, 'index': index, 'kind': 'lookup',
                         })
                     continue
                 out.append({
                     'id': rid, 'unit': unit, 'time': None,
                     'value': _value(_effective_value(block, 'value', index)),
-                    'pdf': _pdf_at(block, index),
+                    'pdf': spec_of(_effective_value(block, 'pdf', index)),
                     'note': note, 'block': block, 'index': index, 'kind': 'parameter',
                 })
     return out

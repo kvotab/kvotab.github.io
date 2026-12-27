@@ -38,9 +38,10 @@
  * A name in the body means what it meant *there*: a function sits in a
  * sub-system like any other block, and its body reads that sub-system's names
  * however deep the call site is. The inliner stamps each reference with that
- * scope and the builder's locator reads the stamp, which is what keeps
- * `Water` in a body written at the top level from becoming `NF.Water` when it
- * is called from inside `NF`.
+ * scope, and whoever looks a name up -- to order the blocks, to find the slot,
+ * to tell what follows the clock, to convert a number with a unit -- looks it up
+ * there, which is what keeps `Water` in a body written at the top level from
+ * becoming `NF.Water` when it is called from inside `NF`.
  *
  * A parameter may shadow a block -- Ecolego's `ADV(position, kd)` has a `kd`
  * of its own -- so the stamp goes on everything that is *not* a parameter,
@@ -76,6 +77,10 @@ const MAX_DEPTH = 32;
  * The functions a project declares, parsed and ready to inline.
  *
  * @param {object} project a `Project` or a raw model
+ * @param {object} [opts]
+ * @param {(name: string, system: string) => boolean} [opts.callable] what else a body may call
+ * @param {(qname: string) => boolean} [opts.named] whether a block of the model has this name in full: a
+ *   function shares its names with all the others, and one of them can hide it
  * @returns {{
  *   size: number,
  *   has: (name: string) => boolean,
@@ -83,14 +88,14 @@ const MAX_DEPTH = 32;
  *   inline: (ast: object, owner?: string) => object,
  * }}
  */
-export function userFunctions(project, { callable = null } = {}) {
+export function userFunctions(project, { callable = null, named = null } = {}) {
 	const defs = new Map();
 	const declared = new Set(
 		(project?.functions ?? []).filter((f) => f?.name).map((f) => qualifiedName(f)),
 	);
 	/** The function a call names, seen from `system`: the ordinary rule. */
 	const resolve = (written, system) => {
-		const q = resolveReference(written, system ?? '', (n) => declared.has(n));
+		const q = resolveReference(written, system ?? '', (n) => declared.has(n) || !!named?.(n));
 		return q && declared.has(q) ? q : null;
 	};
 
@@ -226,8 +231,10 @@ function expand(ast, table, owner, system, stack, depth) {
 			const q = table.resolve(ast.name, ast.scope ?? system);
 			const fn = q ? table.defs.get(q) : null;
 			// A built-in, a lookup table read at an argument, a transport
-			// operation: not ours, and already checked by whoever owns it.
-			if (!fn) return { ...ast, args };
+			// operation: not ours, and already checked by whoever owns it. With
+			// where it was written, since it may be an argument on its way into
+			// a body of another sub-system.
+			if (!fn) return { ...ast, args, scope: ast.scope ?? system };
 			if (stack.includes(fn.name)) {
 				throw new FunctionError(
 					`'${fn.name}' calls itself (${[...stack, fn.name].join(' \u2192 ')}). `
@@ -257,6 +264,22 @@ function expand(ast, table, owner, system, stack, depth) {
 	}
 }
 
+/** The tree with a copy of every number in it that has a unit, and of what they stand in; one without any as it is. */
+function ownNumbers(ast) {
+	if (!ast || typeof ast !== 'object') return ast;
+	if (ast.type === 'num') return ast.unit != null ? { ...ast } : ast;
+	let copy = ast;
+	for (const key of ['left', 'right', 'operand', 'test', 'then', 'otherwise', 'args']) {
+		const was = ast[key];
+		if (!was) continue;
+		const now = Array.isArray(was) ? was.map(ownNumbers) : ownNumbers(was);
+		if (Array.isArray(was) ? now.every((n, i) => n === was[i]) : now === was) continue;
+		if (copy === ast) copy = { ...ast };
+		copy[key] = now;
+	}
+	return copy;
+}
+
 /** The body, with each parameter replaced by the expression passed for it. */
 function substitute(ast, bound, fnName) {
 	if (!ast || typeof ast !== 'object') return ast;
@@ -274,8 +297,12 @@ function substitute(ast, bound, fnName) {
 					+ 'function is called: put the index there instead.', fnName,
 				);
 			}
-			return arg;
+			// Each place it goes to has its own: a number with a unit is
+			// converted to that of what it stands against there.
+			return ownNumbers(arg);
 		}
+		case 'num':
+			return ownNumbers(ast);
 		case 'unary':
 			return { ...ast, operand: substitute(ast.operand, bound, fnName) };
 		case 'binary':

@@ -8,25 +8,30 @@
  * The Guide section that says the rest is linked at the foot.
  */
 
-/** What every block's window has, whatever its kind. */
-const COMMON = [
-	'**Name** — what equations call it; renaming it renames every reference. A block may also '
-	+ 'have a display name for the diagram, with sub- and superscripts.',
-	'**Sub-system** — where it lives.',
-	'**Unit** — what its value is measured in. Checked against the units of whatever it reads, '
-	+ 'and said in the problems strip when they do not work out.',
-	'**Indexed by** — the index lists it has a value per combination of, such as the '
-	+ 'radionuclides. What the lists hold is edited on the Index lists tab.',
-	'**Values per index** — a value of its own for particular indices, where the one above is '
-	+ 'only the default. A value held for an index that is switched off is listed greyed and '
-	+ 'marked off: it is kept, and no run reads it.',
-	'**Appearance** — its colour and shape on the diagram. **Comment** — notes that travel '
-	+ 'with the model. **Review** — approvals, when the model tracks them.',
-	'**Enabled** — switched off, a block stays in the model and takes no part in the run.',
-];
+/** What the windows of the blocks have in common, by what it is called there. */
+const COMMON = {
+	Name: 'what equations call it; renaming it renames every reference. A block may also '
+		+ 'have a display name for the diagram, with sub- and superscripts, under **Appearance**.',
+	'Sub-system': 'where it lives, in a model that has any.',
+	Unit: 'what its value is measured in. Checked against the units of whatever it reads, '
+		+ 'and said in the problems strip when they do not work out.',
+	'Indexed by': 'the index lists it has a value per combination of, such as the '
+		+ 'radionuclides. A list ticked takes the place of one it is a sub-set of, and the values '
+		+ 'set per index go along. What the lists hold is edited on the Index lists tab.',
+	'Values per index': 'a value of its own for particular indices, where the one above is '
+		+ 'only the default. A value held for an index that is switched off is listed greyed and '
+		+ 'marked off: it is kept, and no run reads it.',
+	Enabled: 'switched off, a block stays in the model and takes no part in the run.',
+	Appearance: 'its colour and shape on the diagram. **Comment** — notes that travel '
+		+ 'with the model. **Review** — approvals, when the model tracks them.',
+};
 
-/** A topic from a kind's own parts. */
-const topic = (title, lead, own, { diagram, file, more, note } = {}) => ({
+/**
+ * A topic from a kind's own parts. `without` is what its window has not of the
+ * rest: a function is worked out at the index of what calls it, an event acts on
+ * whole blocks, and what is packed has the unit of what it is released into.
+ */
+const topic = (title, lead, own, { diagram, file, more, note, without = [] } = {}) => ({
 	kicker: 'Settings window',
 	title,
 	lead,
@@ -34,7 +39,8 @@ const topic = (title, lead, own, { diagram, file, more, note } = {}) => ({
 	sections: [
 		{ heading: 'Its own settings', list: own },
 		...(note ? [{ text: note }] : []),
-		{ heading: 'Every block has', list: COMMON },
+		{ heading: 'As other blocks have', list: Object.entries(COMMON).filter(([name]) => !without.includes(name))
+			.map(([name, what]) => `**${name}** — ${what}`) },
 	],
 	more,
 });
@@ -54,11 +60,11 @@ export function blockTopic(kind) {
 				+ 'The status line counts every compartment it had to hold.',
 				'**Absolute tolerance** — its own, for amounts on another scale from the rest of the '
 				+ 'model. Empty is the model’s.',
-				'**Availability** — when only part of the inventory can move: a limit such as a '
-				+ 'solubility, shared over the isotopes of an element and summed in moles or in the '
-				+ 'inventory’s own unit, with what is held back kept or carried on.',
+				'**dy/dt term** — an equation of your own added to its rate of change, beside what the '
+				+ 'transfers and the decay make it. It may read anything, the compartment itself '
+				+ 'included. Empty is none.',
 			],
-			{ diagram: 'a rounded box', file: '`compartments`', more: 'When only part of an inventory can move' });
+			{ diagram: 'a rounded box', file: '`compartments`', more: 'An explicit dy/dt term' });
 		case 'transfer': return topic('Transfer',
 			'A flow from one compartment to another, or out of the model: the arrow between two boxes.',
 			[
@@ -67,14 +73,18 @@ export function blockTopic(kind) {
 				+ 'in the source, or a flux, an amount per unit time as it stands.',
 				'**Rate coefficient** or **Flux** — the equation, per index. Its unit is worked out '
 				+ 'from its ends and said beside it.',
+				'**Availability** — of a rate coefficient, when only part of what is in the source can '
+				+ 'move: up to a limit such as a solubility, or by a sorption; its own, or shared over the '
+				+ 'isotopes of an element. In the Guide under **When only part of an inventory can move**.',
 			],
 			{
 				diagram: 'an arrow from one box to another',
 				file: '`transfers`',
 				more: 'A transfer does not choose its dimensions',
 				note: 'A transfer does not choose its dimensions: it is indexed by what its two ends have in '
-					+ 'common, which the window says. A release out of a waste package or a far-field path '
-					+ 'is worked out by that block and has no equation to set here.',
+					+ 'common, which the window says, or by a sub-set of that. A release out of a waste '
+					+ 'package or a far-field path is worked out by that block and has no equation to set '
+					+ 'here.',
 			});
 		case 'inflow': return topic('Inflow',
 			'A source term: an amount per unit time added straight into a compartment from outside the '
@@ -88,8 +98,8 @@ export function blockTopic(kind) {
 			],
 			{ diagram: 'an arrow in from outside: a cloud at its start, or the radiation sign for radionuclides', file: '`inflows`', more: 'Your first model' });
 		case 'parameter': return topic('Parameter',
-			'A number, or an equation of numbers: an input the model reads. The one kind that can carry a '
-			+ 'distribution for a probabilistic run.',
+			'A number, or an equation of numbers: an input the model reads. It can carry a distribution, '
+			+ 'which a probabilistic run draws its value from.',
 			[
 				'**Value** — the number, per index where it is indexed; the default applies wherever no '
 				+ 'index has a value of its own.',
@@ -119,7 +129,9 @@ export function blockTopic(kind) {
 			[
 				'**Points** — the table itself, per index where it is indexed.',
 				'**Read at** — the clock, or an argument: `Q_gw(x)` reads the table at `x`.',
-				'**Interpolation** — how it goes between points: a straight line, or a step.',
+				'**Interpolation** — how it goes between points, and beyond the first and the last: '
+				+ 'in straight lines, held flat at the ends or continued past them, or in steps, at the '
+				+ 'value of the point below, of the one above, or of the nearest.',
 				'**Repeat the table** — read it again from the start when the argument runs past its end.',
 			],
 			{ diagram: 'a box marked with a curve', file: '`lookups`', more: 'Lookup tables' });
@@ -147,13 +159,16 @@ export function blockTopic(kind) {
 				'**Parameters** — the names of its arguments.',
 				'**Body** — the equation, in terms of them. It may read other blocks too.',
 			],
-			{ diagram: 'not drawn: it is called by name, not connected', file: '`functions`', more: 'Functions' });
+			{
+				diagram: 'a box with a long dash, with its arguments beside its name', file: '`functions`', more: 'Functions',
+				without: ['Indexed by', 'Values per index', 'Enabled'],
+			});
 		case 'min_max': return topic('Min/max',
 			'The largest or smallest value something has reached so far in the run — the peak dose.',
 			[
 				'**Watching** — what it records the extreme of.',
 				'**Keep the** — the largest value, or the smallest.',
-				'**Reset at**, **Start at**, **Stop at** — discrete events that start the extreme again, '
+				'**Reset at**, **Start at**, **Stop at** — triggers that start the extreme again, '
 				+ 'start recording, and stop it. Left at never, it records the whole run.',
 			],
 			{ diagram: 'a box marked with a peak', file: '`min_maxes`', more: 'Blocks that remember' });
@@ -161,16 +176,16 @@ export function blockTopic(kind) {
 			'The average of something over the run so far, integrated as the solver goes.',
 			[
 				'**Watching** — what it averages.',
-				'**Reset at**, **Start at**, **Stop at** — discrete events that start the mean again, '
+				'**Reset at**, **Start at**, **Stop at** — triggers that start the mean again, '
 				+ 'start it, and stop it.',
 			],
 			{ diagram: 'a box marked with a mean', file: '`running_means`', more: 'Blocks that remember' });
 		case 'snapshot': return topic('Snapshot',
-			'What something was at the moment an event fired, held from then on.',
+			'What something was at the moment a trigger fired, held from then on.',
 			[
 				'**Watching** — what it takes the value of.',
-				'**Taken at** — the discrete event that takes it.',
-				'**Before then** — what it reads until the event first fires.',
+				'**Taken at** — the trigger that takes it.',
+				'**Before then** — what it reads until the trigger first fires.',
 			],
 			{ diagram: 'a box marked with a sample', file: '`snapshots`', more: 'Blocks that remember' });
 		case 'delay': return topic('Delay',
@@ -181,8 +196,8 @@ export function blockTopic(kind) {
 			],
 			{ diagram: 'a cylinder', file: '`delays`', more: 'Blocks that remember' });
 		case 'trigger': return topic('Trigger',
-			'A discrete event: the instant one equation crosses another. The solver stops there and starts '
-			+ 'again from it, so what the event drives happens when it happens.',
+			'The instant one equation crosses another. The solver stops there and starts again from it, so '
+			+ 'what the trigger drives happens when it happens.',
 			[
 				'**First** and **Second** — the two equations; it fires where their difference changes '
 				+ 'sign.',
@@ -203,7 +218,10 @@ export function blockTopic(kind) {
 				'**Draw the occurrences in a probabilistic run** — each realisation draws its own times; '
 				+ 'a deterministic run takes the expected-value form.',
 			],
-			{ diagram: 'a diamond marked with a bolt', file: '`events`', more: 'Events' });
+			{
+				diagram: 'a diamond marked with a bolt', file: '`events`', more: 'Events',
+				without: ['Unit', 'Indexed by', 'Values per index'],
+			});
 		case 'waste_package': return topic('Waste packages',
 			'The source term with its barriers: an inventory inside intact packages, released as they fail '
 			+ 'and as the waste form degrades.',
@@ -216,7 +234,10 @@ export function blockTopic(kind) {
 				+ 'per nuclide, or per waste type when the block is indexed by one.',
 				'**Handle decay and ingrowth** — whether the inventories decay inside the packages.',
 			],
-			{ diagram: 'a box marked with a canister', file: '`waste_packages`', more: 'Waste packages: the source term with its barriers' });
+			{
+				diagram: 'a box marked with a canister', file: '`waste_packages`', more: 'Waste packages: the source term with its barriers',
+				without: ['Unit'],
+			});
 		case 'farfield': return topic('Far-field pathway',
 			'A transport path through fractured rock (FARFCOMP): advection along fractures, diffusion into '
 			+ 'the rock matrix beside them, sorption and decay — worked out on cells with the rest of the '

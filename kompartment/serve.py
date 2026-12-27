@@ -100,7 +100,10 @@ The engines answer only the page this server served. Every request under
 fetch of a file put together to save, which a download makes without a header
 of its own: its ticket, good for one fetch, is the secret -- and must come from
 this machine under this server's own name: a model is code to an engine, and
-any other web page open in the same browser could otherwise send it one.
+any other web page open in the same browser could otherwise send it one. The
+token is a new one each time the server is started. A page that was open then is
+told that its token is the reason it is refused, and reads the new one out of
+the page served now (src/sim/engineserver.js).
 """
 
 import collections
@@ -144,6 +147,18 @@ MOST_BODY = 512 * 1024 * 1024
 #: a sample saved with the run, which the page caps at a gigabyte (`MOST_SAMPLE_BYTES` in
 #: src/io/dataset.js).
 MOST_SAVE_BODY = MOST_BODY + 1024 * 1024 * 1024
+
+#: How much of what a request sends is read before it is turned away: of more, the answer goes first
+#: (`_turn_away`).
+MOST_UNHEARD = 1024 * 1024
+
+#: How long somebody who is being turned away may send nothing before the rest is not waited for.
+UNHEARD_FOR = 10.0
+
+#: What a request is turned away with that carries another token than this server's, or none.
+NO_TOKEN = "the request does not carry this server's token"
+#: And one made under a name that is not this machine's own.
+NOT_ITS_NAME = "this server answers only to its own name"
 
 #: A job nobody has asked about for this long, from a page that has not said it is
 #: still there either (`Engines.alive`), is one whose page went without a word: it
@@ -869,6 +884,19 @@ TOKEN = None
 PORT = None
 
 
+class Sent:
+    """What a request sends, read as it comes: `left` is how much of it has not been."""
+
+    def __init__(self, source, length):
+        self.source = source
+        self.left = length
+
+    def read(self, size):
+        chunk = self.source.read(min(size, self.left))
+        self.left -= len(chunk)
+        return chunk
+
+
 class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
     extensions_map = {
         **http.server.SimpleHTTPRequestHandler.extensions_map,
@@ -910,7 +938,28 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
 
     # --- the page, with the engines' token in it ---------------------------
 
+    def _its_name(self):
+        """What to say to a request made under another name than this machine's own, or None.
+
+        A page elsewhere can point a name of its own at 127.0.0.1 and then read what is
+        answered as if it were this one, so the name is looked at before anything is: a file
+        as well as an engine. Its port is not: a tunnel to this machine has one of its own.
+        """
+        name = re.sub(r":\d+$", "", (self.headers.get("Host") or "").strip().lower())
+        return None if name in ("127.0.0.1", "localhost") else NOT_ITS_NAME
+
+    def do_HEAD(self):
+        why = self._its_name()
+        if why:
+            self.send_error(403, why)
+            return
+        super().do_HEAD()
+
     def do_GET(self):
+        why = self._its_name()
+        if why:
+            self._refuse(why)
+            return
         path = self.path.split("?", 1)[0]
         if path.startswith("/engine/"):
             self._engine_get(path)
@@ -941,11 +990,15 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
 
     # --- the engines ---------------------------------------------------------
 
-    def _json(self, code, body):
+    def _json(self, code, body, headers=None):
         data = json.dumps(body).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(data)
 
@@ -959,16 +1012,54 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
         """
         names = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
         if self.headers.get("Host") not in names:
-            return "this server answers only to its own name"
+            return NOT_ITS_NAME
         origin = self.headers.get("Origin")
         if origin is not None and origin not in {f"http://{n}" for n in names}:
             return "the request came from another page"
         if token and (not TOKEN or not secrets.compare_digest(self.headers.get("X-Kompartment-Token", ""), TOKEN)):
-            return "the request does not carry this server's token"
+            return NO_TOKEN
         return None
 
+    def _turn_away(self, code, why, left=None, headers=None):
+        """Answers a request with why it is not done, where its body -- or `left` bytes of it -- has not
+        been read.
+
+        What it sends is read all the same, and thrown away: a browser looks for the answer once it has
+        sent what it had to, and to one that is still sending, a connection that closes is a server that
+        cannot be reached. A little is read first, and the connection goes on being used. Of more the
+        answer goes first, for one who listens while sending and can stop, and the connection is not
+        used again.
+        """
+        if left is None:
+            left = int(self.headers.get("Content-Length") or 0)
+        if left > MOST_UNHEARD:
+            self.close_connection = True
+            self._json(code, {"error": why}, headers)
+            self._unheard(left)
+        else:
+            self._unheard(left)
+            self._json(code, {"error": why}, headers)
+
+    def _unheard(self, left):
+        """Reads the `left` bytes a request still sends, for nobody. One who goes, or sends nothing for
+        `UNHEARD_FOR` seconds, is left, and the connection is not used again."""
+        self.connection.settimeout(UNHEARD_FOR)
+        try:
+            while left > 0:
+                got = len(self.rfile.read1(min(left, 1 << 20)))
+                if not got:
+                    self.close_connection = True
+                    return
+                left -= got
+        except OSError:
+            self.close_connection = True
+        finally:
+            self.connection.settimeout(None)
+
     def _refuse(self, why):
-        self._json(403, {"error": why})
+        """Turns a request away, and says in a header where its token is the reason: it may come from a
+        page that a server before this one served."""
+        self._turn_away(403, why, headers={"X-Kompartment-Refused": "token"} if why == NO_TOKEN else None)
 
     def _engine_get(self, path):
         m = re.fullmatch(r"/engine/saves/([0-9a-f]{32})", path)
@@ -1050,8 +1141,8 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
             return
         saving = re.fullmatch(r"/engine/runs/[0-9a-f]+/save", path) is not None
         if length > (MOST_SAVE_BODY if saving else MOST_BODY):
-            self._json(413, {"error": "the file to save is larger than this server takes" if saving
-                             else "the model is larger than this server takes"})
+            self._turn_away(413, "the file to save is larger than this server takes" if saving
+                            else "the model is larger than this server takes")
             return
         body = self.rfile.read(length) if length else b""
         if path == "/engine/jobs":
@@ -1142,8 +1233,8 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
 
     def _put_file(self, length):
         """A results file the page hands over for an engine to open (`?client=` the page), written to
-        disk as it arrives: the id it is kept under. A file refused is not read, and the connection
-        is not used again, since what is left of it is the file."""
+        disk as it arrives: the id it is kept under. Of one that is refused the page hears why, which
+        may be that it is to open the file itself (`_turn_away`)."""
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         client = (query.get("client") or [""])[0]
         why = None
@@ -1154,18 +1245,16 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
         elif length > MOST_FILE_BODY:
             code, why = 413, "the file is larger than this server takes: an archive past 4 GB is not one the page writes"
         if why:
-            self.close_connection = True
-            self._json(code, {"error": why})
+            self._turn_away(code, why)
             return
+        sent = Sent(self.rfile, length)
         try:
-            fid = ENGINES.put_file(client, self.rfile, length)
+            fid = ENGINES.put_file(client, sent, length)
         except ValueError as e:
-            self.close_connection = True
-            self._json(400, {"error": str(e)})
+            self._turn_away(400, str(e), sent.left)
             return
         except OSError as e:
-            self.close_connection = True
-            self._json(507, {"error": f"this machine could not keep the file for the engine: {e}"})
+            self._turn_away(507, f"this machine could not keep the file for the engine: {e}", sent.left)
             return
         self._json(200, {"file": fid, "size": length})
 
@@ -1559,6 +1648,11 @@ class Server(socketserver.ThreadingTCPServer):
     # browser opening a page's modules in parallel, and on macOS a connection
     # past the backlog is dropped without a word and times out.
     request_queue_size = 128
+
+    def handle_error(self, request, client_address):
+        """A page that goes while it is sending or being answered is nothing to tell of; the rest is."""
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
 
 
 def python_engine(python, why):

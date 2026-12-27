@@ -13,14 +13,14 @@ stands. A run that did not keep the series a category reads leaves that
 category empty and says so.
 
 The categories come back as dictionaries with the application's keys
-(``label``, ``output``, ``stat``, ``at``, ``op``, ``value``, ``value2``,
-``include``), so they can be written back into a model as they are.
+(``label``, ``output``, ``stat``, ``at``, ``time``, ``op``, ``value``,
+``value2``, ``include``), so they can be written back into a model as they are.
 """
 
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
 import numpy as np
 
@@ -29,8 +29,8 @@ from .sensitivity import (
 )
 
 __all__ = [
-    'STATS', 'STAT_LABEL', 'OPS', 'categories_of', 'category_problems', 'statistic_of', 'classify',
-    'include_mask', 'describe_category',
+    'STATS', 'STAT_LABEL', 'OPS', 'categories_of', 'say_times', 'place_of', 'category_problems', 'statistic_of',
+    'classify', 'include_mask', 'describe_category',
 ]
 
 #: Which number of a series a condition reads.
@@ -58,8 +58,13 @@ def categories_of(project: Any) -> List[Dict[str, Any]]:
 
     ``project`` is the model's dictionary (or a :class:`kompartment.Model`). A
     statistic or comparison the application does not know becomes ``max`` or
-    ``>``; a time index that is not an integer becomes 0; a value is read as
-    JavaScript's ``Number()`` reads it, so a missing one is NaN.
+    ``>``; a value is read as JavaScript's ``Number()`` reads it, so a missing
+    one is NaN.
+
+    One that reads a value at a time says which: ``time``, in the model's time
+    unit, None where it is no number. An older model says it as the time's
+    number among the output times (``at``, 0 where it is no whole one), which
+    is another time as soon as they are changed: see :func:`say_times`.
     """
     raw = _raw_of(project)
     sim = raw.get('simulation') if raw is not None else None
@@ -74,11 +79,13 @@ def categories_of(project: Any) -> List[Dict[str, Any]]:
         stat = d.get('stat')
         op = d.get('op')
         at = d.get('at')
+        time = d.get('time')
         out.append({
             'label': _js_string(label) if label is not None else f'Category {i + 1}',
             'output': _js_string(output) if output is not None else '',
             'stat': stat if isinstance(stat, str) and stat in STATS else 'max',
             'at': int(at) if _is_js_integer(at) else 0,
+            'time': time if _is_js_finite(time) else None,
             'op': op if isinstance(op, str) and op in OPS else '>',
             'value': _js_number(d['value']) if 'value' in d else math.nan,
             'value2': _js_number(d['value2']) if 'value2' in d else math.nan,
@@ -86,6 +93,41 @@ def categories_of(project: Any) -> List[Dict[str, Any]]:
             'include': d.get('include') is not False,
         })
     return out
+
+
+def say_times(project: Any, output_times: Callable[[], Sequence[float]]) -> None:
+    """Gives the categories of an older model the time each reads its series at, in place of its number among the
+    model's output times.
+
+    The model is changed in place. ``output_times`` is asked for only where one needs it, and where it cannot be
+    answered they stay as they are.
+    """
+    raw = _raw_of(project)
+    sim = raw.get('simulation') if raw is not None else None
+    cats = sim.get('categories') if isinstance(sim, Mapping) else None
+    old = [c for c in cats if isinstance(c, dict) and c.get('stat') == 'at' and c.get('time') is None
+           and _is_js_integer(c.get('at'))] if isinstance(cats, list) else []
+    if not old:
+        return
+    try:
+        t = output_times()
+    except Exception:  # pylint: disable=broad-exception-caught
+        return
+    for c in old:
+        time = t[min(len(t) - 1, max(0, int(c['at'])))] if len(t) else None
+        if not _is_js_finite(time):
+            continue
+        c['time'] = float(time)
+        del c['at']
+
+
+def place_of(c: Mapping[str, Any], t: Any) -> Any:
+    """Which of the output times ``t`` a category reads its series at: the one nearest its own, the first of two that
+    are as near; its ``at`` where it has no time."""
+    time = c.get('time')
+    if time is None or t is None or not len(t):
+        return c.get('at')
+    return min(range(len(t)), key=lambda j: abs(t[j] - time))
 
 
 def category_problems(categories: Sequence[Mapping[str, Any]],
@@ -240,6 +282,7 @@ def classify(categories: Sequence[Mapping[str, Any]], run: Mapping[str, Any]) ->
             missing.append(want)
         column.append(k)
     flat = _get(run, 'flat')
+    place = [place_of(c, _get(run, 't')) for c in categories]
 
     def stride(k: int) -> int:
         if flat is not None and 0 <= k < len(flat) and _js_truthy(flat[k]):
@@ -255,7 +298,7 @@ def classify(categories: Sequence[Mapping[str, Any]], run: Mapping[str, Any]) ->
         if k < 0:
             continue
         cat = categories[c]
-        hit = _meets_all(_statistic_all(_f64(values[k]), stride(k), iterations, cat.get('stat'), cat.get('at')), cat)
+        hit = _meets_all(_statistic_all(_f64(values[k]), stride(k), iterations, cat.get('stat'), place[c]), cat)
         hit &= ~placed
         member[hit] = c % 65536
         placed |= hit
@@ -293,11 +336,14 @@ def _plus_one(at: Any) -> str:
     return _js_string(_js_number(at) + 1)
 
 
-def describe_category(c: Mapping[str, Any]) -> str:
-    """One line saying what a category is, for a list: ``Dose: peak > 4``."""
+def describe_category(c: Mapping[str, Any], unit: str = '') -> str:
+    """One line saying what a category is, for a list, its time in the model's ``unit``: ``Dose: peak > 4``."""
+    from ..mentions import _fmt_time  # pylint: disable=import-outside-toplevel
     stat = c.get('stat')
     if stat == 'at':
-        how = f"value at time #{_plus_one(c.get('at'))}"
+        time = c.get('time')
+        when = f"time #{_plus_one(c.get('at'))}" if time is None else f"{_fmt_time(time)}{f' {unit}' if unit else ''}"
+        how = f'value at {when}'
     else:
         how = STAT_LABEL.get(stat) if isinstance(stat, str) and stat in STAT_LABEL else _js_string(stat)
     if c.get('op') == 'between':

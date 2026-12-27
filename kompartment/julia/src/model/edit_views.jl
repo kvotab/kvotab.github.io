@@ -383,11 +383,15 @@ function _sim_property_set!(s::SimulationView, p::Symbol, value)
     elseif p === :spacing
         value in SPACINGS || throw(EditError("'$(_py_str(value))' is not a way of choosing output times ($(join(SPACINGS, ", ")))"))
         if value in ("series", "both") && !py_truthy(get(raw, "output_times", nothing))
-            # Seeded from the grid that was in force, as the application does: the default one for a
-            # count no grid could be spread over.
-            raw["output_times"] = Any[JDict("kind" => get(raw, "spacing", nothing) == "linear" ? "linear" : "log",
+            # Seeded from the grid that was in force, as the application does: the default one for a count no grid
+            # could be spread over. That of a run from 0 begins at a millionth of its end, where a logarithmic
+            # series that is told no start begins at 1.
+            even = get(raw, "spacing", nothing) == "linear"
+            stop = js_number_of(get(raw, "end_time", nothing))
+            begins = even || js_number_of(get(raw, "start_time", nothing)) > 0 ? nothing : max(isnan(stop) ? 0.0 : stop, 1.0) * 1e-6
+            raw["output_times"] = Any[JDict("kind" => even ? "linear" : "log",
                                             "points" => shorthand_points(get(raw, "output_points", nothing)),
-                                            "from" => nothing, "to" => nothing)]
+                                            "from" => begins, "to" => nothing)]
         end
         raw["spacing"] = value
     elseif p === :solver

@@ -128,8 +128,8 @@ function _an_median_spread(M::AbstractMatrix, z::Float64, mask)
         end
         at(k) = s[min(n - 1, max(0, k))+1]
         half = (z * sqrt(n)) / 2
-        err_lo[j] = at(Int(ceil((n - 1) / 2 - half)))
-        err_hi[j] = at(Int(floor((n - 1) / 2 + half)))
+        err_lo[j] = at(Int(floor((n - 1) / 2 - half)))
+        err_hi[j] = at(Int(ceil((n - 1) / 2 + half)))
         body_lo[j] = at(Int(floor(0.158655 * (n - 1) + 0.5)))
         body_hi[j] = at(Int(floor(0.841345 * (n - 1) + 0.5)))
     end
@@ -468,15 +468,27 @@ function sn_rank(v::AbstractVector, n::Int=length(v))
     return out
 end
 
-"""Each input's Pearson and Spearman coefficient with one output column `y` (NaN where screened)."""
+"""
+What `v` holds where `other` has a number, and NaN elsewhere: a rank is a place among those that are
+compared, so one with no partner has none.
+"""
+_sn_in_pairs(v::AbstractVector, other::Vector{Float64}, n::Int=length(other)) =
+    (col = _sn_col(v, n); Float64[isfinite(other[i]) ? col[i] : NaN for i in 1:n])
+
+"""
+Each input's Pearson and Spearman coefficient with one output column `y` (NaN where screened, or where a
+realisation has no output: an input is then ranked among the others, as the output is).
+"""
 function _sn_at_time(samples, y::Vector{Float64}, iterations::Int)
     K = length(samples)
     p = zeros(K)
     r = zeros(K)
     ry = sn_rank(y, iterations)
+    every = all(isfinite, y)
     for k in 1:K
         p[k] = sn_pearson(samples[k], y, iterations)
-        r[k] = sn_pearson(sn_rank(samples[k], iterations), ry, iterations)
+        x = every ? samples[k] : _sn_in_pairs(samples[k], y, iterations)
+        r[k] = sn_pearson(sn_rank(x, iterations), ry, iterations)
     end
     return p, r
 end
@@ -510,10 +522,18 @@ function sn_over_time(sample::AbstractVector{Float64}, M::AbstractMatrix, iterat
     times = size(M, 2)
     out = zeros(times)
     rx = sn_rank(sample, iterations)
+    # Which realisations the input is ranked among: those the output has a number in, which are mostly the
+    # same at every time.
+    among = trues(iterations)
     y = Vector{Float64}(undef, iterations)
     for j in 1:times
         for i in 1:iterations
             y[i] = (i <= size(M, 1) && _an_keep(mask, i)) ? Float64(M[i, j]) : NaN
+        end
+        has = isfinite.(y)
+        if has != among
+            among = has
+            rx = sn_rank(_sn_in_pairs(sample, y, iterations), iterations)
         end
         out[j] = sn_pearson(rx, sn_rank(y, iterations), iterations)
     end

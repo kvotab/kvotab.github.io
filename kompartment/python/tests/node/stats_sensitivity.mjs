@@ -24,8 +24,9 @@
 // '-Infinity' | '-0' } for a number, { $undefined: true }. An argument can also
 // be a function: { $stream: [seed, name] } is streamFor(seed, name), { $lcg:
 // seed } the test suite's little congruential generator, { $fnList: [a, b, ...] }
-// the function k => list[k], and { $drawAB: { A, B, n } } a Sobol draw
-// (k, which, block) => the block's slice of A[k] or B[k].
+// the function k => list[k], { $gives: value } the function that gives it, and
+// { $drawAB: { A, B, n } } a Sobol draw (k, which, block) => the block's slice of
+// A[k] or B[k].
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -67,6 +68,10 @@ function dec(v) {
 	if ('$fnList' in v) {
 		const items = v.$fnList.map(dec);
 		return (k) => items[k];
+	}
+	if ('$gives' in v) {
+		const given = dec(v.$gives);
+		return () => given;
 	}
 	if ('$drawAB' in v) {
 		const A = v.$drawAB.A.map(dec);

@@ -276,14 +276,14 @@ export function mathOf(project, index = blockIndex(project)) {
 		const me = ownerOf(q);
 		if (!me) return [];
 		const { block, kind } = me;
-		const typed = (key, left = self(me)) => {
-			const right = equation(block[key], me);
+		const typed = (key, left = self(me), says = block) => {
+			const right = equation(says[key], me);
 			return right ? [{ key, left, right }] : [];
 		};
 		switch (kind) {
 			case 'expression': return typed('equation');
 			case 'transfer': case 'inflow': return typed('rate');
-			case 'compartment': return typed('initial', call(self(me), [numberOf(start())]));
+			case 'compartment': return typed('initial', call(self(me), [numberOf(start())]), ed.startsAs(project, block));
 			case 'function': {
 				const names = (block.parameters ?? []).map(String);
 				const right = equation(block.equation, me, names);

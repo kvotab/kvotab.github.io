@@ -595,16 +595,27 @@ end
 # --- DGSM: Sobol and Kucherenko's derivative-based measures -----------------------------------
 
 """
+The step along an input that is a list of `n` values, in probability: a whole
+number of them, the fewest that `step` does not pass. A list goes from one value
+to the next at once, and a step that is a tenth of the way between two finds the
+whole of that a tenth of the times, ten times too steep.
+"""
+over_list(step::Float64, n::Integer) = ceil(step * n) / n
+
+"""
 The DGSM design: each base point, then one step along each input (and each
 pair with `crossed`); `base` holds one column of `N` probabilities per input.
 The step is in probability, forward except where that would leave (0, 1).
-`K + 1` runs a point, `K (K - 1) / 2` more with `crossed`.
+`K + 1` runs a point, `K (K - 1) / 2` more with `crossed`. `listed` says of each
+input how many values are in the list it is given as, `nothing` for a curve
+([`over_list`](@ref)).
 """
-function dgsm_design(K::Int, base::AbstractVector; step::Float64=1e-3, crossed::Bool=false)
+function dgsm_design(K::Int, base::AbstractVector; step::Float64=1e-3, crossed::Bool=false, listed::AbstractVector=Int[])
     N = isempty(base) ? 0 : length(base[1])
     per = 1 + K + (crossed ? (K * (K - 1)) ÷ 2 : 0)
+    along = Float64[(n = get(listed, k, nothing)) === nothing || n == 0 ? step : over_list(step, n) for k in 1:K]
     # h[i * K + k]: the step input k takes at point i
-    h = Float64[base[k][i] + step < 1 ? step : -step for k in 1:K, i in 1:N]
+    h = Float64[base[k][i] + along[k] < 1 ? along[k] : -along[k] for k in 1:K, i in 1:N]
     u = zeros(K, N * per)
     for k in 1:K, i in 0:N-1, r in 0:per-1
         u[k, i*per+r+1] = base[k][i+1]
@@ -804,7 +815,7 @@ end
 # --- a design from a run's seed ---------------------------------------------------------------
 
 """
-    build_design(method, keys, options=nothing; seed=1, corr=nothing) -> OrderedDict
+    build_design(method, keys, options=nothing; seed=1, corr=nothing, listed=[]) -> OrderedDict
 
 A method's design, drawn from a run's seed, with its settings (`"options"`) and
 `"seed"` recorded. `keys` names each input, for its streams: every column a
@@ -812,10 +823,11 @@ method samples freely comes from a stream named after the input it belongs to,
 Latin hypercube, as a probabilistic run draws, so the same seed gives an input
 the same numbers whichever other inputs are in the model. The walks, the
 orders and the conditional draws have one stream each (`#gsa#morris`,
-`#gsa#shapley`). `corr` reaches Shapley only. Throws the reason when the
-design cannot be made as asked.
+`#gsa#shapley`). `corr` reaches Shapley only, and `listed` -- of each input given
+as a list of values, how many -- DGSM ([`dgsm_design`](@ref)). Throws the reason
+when the design cannot be made as asked.
 """
-function build_design(method, keys::AbstractVector, options=nothing; seed=1, corr=nothing)
+function build_design(method, keys::AbstractVector, options=nothing; seed=1, corr=nothing, listed::AbstractVector=Int[])
     K = length(keys)
     o = gsa_options(method, K, options)
     refused = gsa_refusal(method, K, o)
@@ -844,7 +856,8 @@ function build_design(method, keys::AbstractVector, options=nothing; seed=1, cor
     elseif method == "ff"
         ff_design(K; low=Float64(o["low"]), high=Float64(o["high"]))
     elseif method == "dgsm"
-        dgsm_design(K, [col("$k#dgsm", o["samples"]) for k in names]; step=Float64(o["step"]), crossed=o["crossed"])
+        dgsm_design(K, [col("$k#dgsm", o["samples"]) for k in names]; step=Float64(o["step"]), crossed=o["crossed"],
+                    listed)
     else    # shapley: gsa_refusal has turned away any other name
         shapley_design(K; perms=o["perms"] > 0 ? o["perms"] : -1, n_var=o["nVar"], n_outer=o["nOuter"],
                        n_inner=o["nInner"], corr, next=stream_for(seed, "#gsa#shapley"))

@@ -30,8 +30,10 @@
  *   Mean, Std the normal curve's two
  *   GM, GSD   the log-normal's two
  *   Pmin,Pmax truncation as percentiles of this curve rather than as values
- *   PDF       the whole distribution as Ecolego writes it, `logn(mean=1,sd=2)`,
- *             for one the columns above cannot hold: a kind with no word of
+ *   PDF       the whole distribution as a model file may write it out,
+ *             `logn(mean=1,sd=2)`, which is Ecolego's way but for the shares of
+ *             a log-normal through two quantiles, probabilities here and
+ *             percent there; for one the columns above cannot hold: a kind with no word of
  *             its own (a log-normal by its mean, one through two quantiles, a
  *             list of values) or a truncation of a curve whose Min and Max are
  *             its ends. Read where `Type` is empty. A list of values too long
@@ -63,7 +65,7 @@ import {
 } from './xlsx.js';
 import { writeHDF5, group, dataset, put, F64, STR } from './hdf5.js';
 import { readHDF5 } from './hdf5read.js';
-import { parsePDF, formatPDF, complete, PDF_KINDS } from '../domain/pdf.js';
+import { parsePDF, specOf, formatPDF, complete, PDF_KINDS } from '../domain/pdf.js';
 
 /** The segment that means "the block's own value, at no index". */
 export const DEFAULT_SEGMENT = '_';
@@ -328,7 +330,7 @@ export function pdfToJSON(spec) {
  * held as Ecolego's text is read first.
  */
 export function pdfAttribute(spec) {
-	const s = typeof spec === 'string' ? parsePDF(spec) : spec;
+	const s = specOf(spec);
 	if (!s) return null;
 	return pdfToJSON(s) ?? (expressionOf(s) || null);
 }
@@ -341,7 +343,7 @@ const expressionOf = (s) => (Object.hasOwn(PDF_KINDS, s?.kind ?? '') ? formatPDF
  * of it, and the PDF column otherwise.
  */
 function sheetColumns(spec) {
-	const s = typeof spec === 'string' ? parsePDF(spec) : spec;
+	const s = specOf(spec);
 	if (!s) return {};
 	if (fitsColumns(s)) return columnsFromPDF(s);
 	const expr = expressionOf(s);
@@ -471,7 +473,7 @@ export function toSheet(rows, { lists = null } = {}) {
 		for (const [k, v] of Object.entries(sheetColumns(r.pdf))) set(k, v);
 		const pdf = cells[COLUMNS.indexOf('PDF')];
 		if (lists && typeof pdf === 'string' && pdf.length > CELL_LIMIT) {
-			const spec = typeof r.pdf === 'string' ? parsePDF(r.pdf) : r.pdf;
+			const spec = specOf(r.pdf);
 			if (spec?.kind === 'pg') set('PDF', listed(r, spec, lists));
 		}
 		if (r.note) set('Reference', r.note);

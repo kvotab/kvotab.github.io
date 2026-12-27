@@ -1903,7 +1903,7 @@ function _eco_read_index_lists(data_model::EcoXMLNode, project::JDict, names::_E
         if !isempty(added) && isempty(have)
             _eco_warn!(report,
                 "'$(nuclides.name)' is empty in this file; its $(length(added)) " *
-                "radionuclide$(length(added) == 1 ? "" : "s") were read from the " *
+                "radionuclide$(length(added) == 1 ? " was" : "s were") read from the " *
                 "material model, which is what Ecolego decays them from.")
         end
     end
@@ -2646,8 +2646,9 @@ function _eco_read_entries(el::EcoXMLNode, dim_lists::Vector{_EcoList}, report::
                 spec = classic === false ? nothing :
                        classic !== nothing ? _eco_parse_pdf(classic[1], classic[2]) :
                        _eco_parse_pdf(text, _eco_or(_eco_attr(pdf_el, "function"), ""))
+                # Its shares, where it has any, are written in percent there.
                 if spec !== nothing && !isempty(spec)
-                    rec["pdf"] = spec
+                    rec["pdf"] = _eco_from_percent!(spec)
                 else
                     rec["pdf_unread"] = text
                 end

@@ -37,9 +37,10 @@
  * thing that bites, and it bites on editing rather than on running.
  */
 
-import { qualifiedName } from './systems.js';
-import { allBlocks, blockIndex } from './blocks.js';
+import { qualifiedName, COLLECTIONS } from './systems.js';
+import { allBlocks, blockIndex, findBlock } from './blocks.js';
 import { referenceGraph } from './queries.js';
+import { canonical } from './fingerprint.js';
 
 /** What each is called where somebody reads it. */
 export const QA_LABEL = {
@@ -67,15 +68,8 @@ const NOT_REVIEWED = new Set([
 	'group',
 ]);
 
-/**
- * A stamp of the block as it stands: everything a review was about.
- *
- * A string rather than a hash, because it is written into the model file and a
- * reader should be able to see what changed. On a parameter with four hundred
- * indexed entries that is a long string, which is the price of being able to
- * say *what* lapsed rather than only that something did.
- */
-export function stamp(block) {
+/** A block with what a review is about left in it. */
+function reviewed(block) {
 	const keep = {};
 	for (const [k, v] of Object.entries(block ?? {})) {
 		if (NOT_REVIEWED.has(k)) continue;
@@ -88,7 +82,57 @@ export function stamp(block) {
 			return out;
 		});
 	}
+	return keep;
+}
+
+/**
+ * A stamp of the block as it stands: everything a review was about, however far
+ * in -- the parameters of a distribution, the index an entry is for.
+ *
+ * A string rather than a hash, because it is written into the model file and a
+ * reader should be able to see what changed. On a parameter with four hundred
+ * indexed entries that is a long string, which is the price of being able to
+ * say *what* lapsed rather than only that something did.
+ *
+ * `review_stamp` of the Python module is the same to the letter.
+ */
+export function stamp(block) {
+	return JSON.stringify(reviewed(block), canonical);
+}
+
+/**
+ * The stamp as files up to December 2026 have it.
+ *
+ * A list as the second argument of `JSON.stringify` says which keys to write at
+ * *every* depth, not only the first, so what lay inside a distribution or an
+ * index was left out: `"pdf":{}`, whatever the distribution. An approval with
+ * such a stamp outlived a change of either.
+ */
+function shallowStamp(block) {
+	const keep = reviewed(block);
 	return JSON.stringify(keep, Object.keys(keep).sort());
+}
+
+/**
+ * Gives the approvals of an older file the stamp they would have been given
+ * now, where they still hold as that file could tell. From then on a change of
+ * a distribution ends them, as any other change does.
+ *
+ * A function has no index lists, and the stamp of one approved in a file that
+ * gave it some has them in it: none, or one of the model's.
+ */
+export function renewStamps(project) {
+	const written = [[], ...(project.index_lists ?? []).map((l) => [l?.name])];
+	for (const collection of COLLECTIONS) {
+		for (const block of project[collection] ?? []) {
+			if (typeof block?.qa?.stamp !== 'string') continue;
+			const now = stamp(block);
+			const was = collection === 'functions' ? [block, ...written.map((index_lists) => ({ ...block, index_lists }))] : [block];
+			if (block.qa.stamp !== now
+				&& was.some((b) => block.qa.stamp === stamp(b) || block.qa.stamp === shallowStamp(b))) block.qa.stamp = now;
+		}
+	}
+	return project;
 }
 
 /** Whether the QA features are switched on for this model. */
@@ -201,11 +245,75 @@ export function summary(project, graph = null) {
 	return counts;
 }
 
-/** The blocks a lock is currently holding. */
-export function lockedNames(project) {
-	return allBlocks(project)
-		.filter((b) => b.qa?.locked)
-		.map((b) => qualifiedName(b));
+/**
+ * A copy of every locked block, for the next edit to be held against.
+ *
+ * None where the review is switched off: a lock is a part of it, and one that
+ * bit in a model whose settings show nothing of it could not be taken off.
+ *
+ * @returns {Map<string, {block: object, collection: string, stamp: string}>}
+ */
+export function lockedCopies(project) {
+	const out = new Map();
+	if (!enabled(project)) return out;
+	for (const collection of COLLECTIONS) {
+		for (const block of project[collection] ?? []) {
+			if (!block?.qa?.locked) continue;
+			out.set(qualifiedName(block), { block: structuredClone(block), collection, stamp: stamp(block) });
+		}
+	}
+	return out;
+}
+
+/** Which of those are not as they were: changed, or not there under their name. */
+export function touchedLocks(project, copies) {
+	return [...copies].filter(([name, copy]) => {
+		const found = findBlock(project, name);
+		return !found || stamp(found.block) !== copy.stamp;
+	}).map(([name]) => name);
+}
+
+/**
+ * Puts back what an edit has changed of the locked blocks, and says which.
+ *
+ * Compared by what a review was *about* -- see `stamp` -- so moving a locked
+ * block on the diagram, or commenting on it, is not an edit a lock has anything
+ * to say about.
+ *
+ * This is for an edit of values, where the locked block can be left out and the
+ * rest of the edit stands. One that is written into several blocks at once, a
+ * new name or a deletion, has no such parts: ./edit.js tries it on a copy and
+ * refuses the whole of it (`refuseLocked` there).
+ *
+ * @param {object} project
+ * @param {Map} copies  from `lockedCopies`, of the model before the edit
+ * @param {object} [o]
+ * @param {boolean} [o.asWritten]  the model is a text somebody has applied, and
+ *   may be another model altogether: a block it does not have, or has without
+ *   its lock, is what the text makes it
+ * @returns {string[]} the blocks that were put back
+ */
+export function restoreLocked(project, copies, { asWritten = false } = {}) {
+	const back = [];
+	if (asWritten && !enabled(project)) return back;
+	for (const name of touchedLocks(project, copies)) {
+		const { block, collection } = copies.get(name);
+		const found = findBlock(project, name);
+		if (asWritten && !found?.block.qa?.locked) continue;
+		back.push(name);
+		if (!found) {
+			// Deleted, which is the most complete way of editing something.
+			(project[collection] ??= []).push(structuredClone(block));
+			continue;
+		}
+		// Only the fields a review was about: a move or a comment stands.
+		const put = structuredClone(block);
+		for (const key of Object.keys(found.block)) {
+			if (!(key in put) && !NOT_REVIEWED.has(key)) delete found.block[key];
+		}
+		for (const key of Object.keys(put)) if (!NOT_REVIEWED.has(key)) found.block[key] = put[key];
+	}
+	return back;
 }
 
 /** Sets or clears a lock, which only an approved block may carry. */

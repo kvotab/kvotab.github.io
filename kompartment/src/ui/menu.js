@@ -13,7 +13,8 @@
  * know: a submenu's width depends on the longest block name in the model.
  */
 
-import { el, visibleBox } from './parts.js';
+import { el, frontWindow, visibleBox } from './parts.js';
+import { lendKeyboard } from './keyboard.js';
 
 /** The menu currently open, if any. Only ever one. */
 let current = null;
@@ -46,7 +47,7 @@ function scheduleSubClose(panel) {
 export function closeMenu() {
 	cancelSubClose();
 	if (!current) return;
-	const { root, cleanup, opener, onClose } = current;
+	const { root, cleanup, giveBack, onClose } = current;
 	current = null;
 	cleanup();
 	onClose?.();
@@ -54,10 +55,7 @@ export function closeMenu() {
 	// other control has already put it where the user wanted it.
 	const inMenu = root.contains(document.activeElement) || document.activeElement === document.body;
 	root.remove();
-	if (inMenu && opener && opener !== document.body && opener.isConnected
-		&& typeof opener.focus === 'function') {
-		opener.focus({ preventScroll: true });
-	}
+	if (inMenu) giveBack({ preventScroll: true });
 }
 
 export function menuIsOpen() {
@@ -73,6 +71,8 @@ export function menuIsOpen() {
  *   once the menu has gone -- a colour picker
  * @property {string} [heading]  a label over the items that follow, rather than
  *   an item of its own: not focusable, and the arrow keys walk past it
+ * @property {string} [note]       words on a line of their own under the label:
+ *   why it cannot be chosen now, or, on a heading, why nothing under it can
  * @property {MenuItem[]} [items]  a submenu, opened by hover, click or ArrowRight
  * @property {boolean} [disabled]  shown, but not choosable, and it says why
  * @property {string} [hint]       trailing text: the reason, or a shortcut
@@ -87,17 +87,20 @@ export function menuIsOpen() {
  *   stays up, because you rarely change only one
  * @property {string} [title]      tooltip
  *
- * @param {{x: number, y: number, items: MenuItem[], title?: string,
+ * @param {{x: number, y: number, items: MenuItem[], title?: string, tall?: boolean,
  *   onClose?: () => void}} opts `onClose` is told when the menu goes, however
- *   it goes -- for a button that opened it and says whether it is open
+ *   it goes -- for a button that opened it and says whether it is open; `tall`
+ *   is for a menu that is a list to be read through, which takes the height it
+ *   needs of the window before it scrolls
  */
-export function openMenu({ x, y, items, title = '', onClose = null }) {
+export function openMenu({ x, y, items, title = '', tall = false, onClose = null }) {
 	closeMenu();
 
 	const root = el('div', { className: 'menu-layer' });
 	const panel = buildPanel(items, title);
+	panel.classList.toggle('is-tall', tall);
 	root.append(panel);
-	document.body.append(root);
+	(frontWindow() ?? document.body).append(root);
 	place(panel, x, y);
 
 	/**
@@ -117,7 +120,11 @@ export function openMenu({ x, y, items, title = '', onClose = null }) {
 	// Dismissal. `pointerdown` rather than `click`, so the menu is gone before
 	// whatever is underneath begins a drag.
 	const onDown = (ev) => {
-		if (!inside(ev)) closeMenu();
+		if (inside(ev)) return;
+		// A press beside the window a menu is open in puts the menu away, and
+		// leaves the window, which such a press closes (./modal.js).
+		if (ev.target === frontWindow()) ev.stopPropagation();
+		closeMenu();
 	};
 	// Taken, and said to be taken: a key the page does not cancel is the
 	// browser's too, which runs whatever it has for it -- and Chrome on a Mac,
@@ -125,6 +132,9 @@ export function openMenu({ x, y, items, title = '', onClose = null }) {
 	// its About page.
 	const onKey = (ev) => {
 		if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeMenu(); }
+		// And Tab, which goes on from what the menu was opened from: left to go on from
+		// an item, it would leave the menu standing over the page.
+		if (ev.key === 'Tab') closeMenu();
 	};
 	const onBlur = () => closeMenu();
 	// Scrolling *the page* moves the diagram out from under the menu, so it
@@ -160,7 +170,7 @@ export function openMenu({ x, y, items, title = '', onClose = null }) {
 		// when the menu closes: `closeMenu` removes the element that holds
 		// the focus, which otherwise falls to the body, and the next Tab
 		// starts again from the top of the page.
-		opener: document.activeElement,
+		giveBack: lendKeyboard(),
 		cleanup() {
 			window.removeEventListener('pointerdown', onDown, true);
 			window.removeEventListener('keydown', onKey, true);
@@ -173,6 +183,38 @@ export function openMenu({ x, y, items, title = '', onClose = null }) {
 
 	panel.querySelector('.menu-item:not([disabled])')?.focus();
 	return root;
+}
+
+/**
+ * Has a button open a menu under it, and a second press on it close the menu
+ * again. The menu closes itself on any press outside it, a press on its own
+ * button included, so that press is noted before its click would open the menu
+ * a second time.
+ *
+ * @param {HTMLButtonElement} button
+ * @param {() => object} menu  what `openMenu` is given, but for its place; asked
+ *   for as the button is pressed, so that the menu says how things stand then
+ */
+export function menuButton(button, menu) {
+	let open = false;
+	let closing = false;
+	button.setAttribute('aria-haspopup', 'menu');
+	button.setAttribute('aria-expanded', 'false');
+	button.addEventListener('pointerdown', () => { closing = open; });
+	button.addEventListener('click', () => {
+		if (closing) { closing = false; return; }
+		const r = button.getBoundingClientRect();
+		openMenu({
+			x: r.left, y: r.bottom + 4, ...menu(),
+			onClose: () => {
+				button.setAttribute('aria-expanded', 'false');
+				// After the press that closed it has reached the button.
+				setTimeout(() => { open = false; });
+			},
+		});
+		open = true;
+		button.setAttribute('aria-expanded', 'true');
+	});
 }
 
 function buildPanel(items, title, { isSub = false } = {}) {
@@ -191,6 +233,7 @@ function buildPanel(items, title, { isSub = false } = {}) {
 		// is why it is a div and the items are buttons.
 		if (item.heading) {
 			panel.append(el('div', { className: 'menu-heading' }, item.heading));
+			if (item.note) panel.append(el('div', { className: 'menu-note' }, item.note));
 			continue;
 		}
 		panel.append(buildItem(item, panel, isSub));
@@ -206,7 +249,7 @@ function buildItem(item, panel, isSub = false) {
 	const hasSub = !!item.items?.length;
 	const btn = el('button', {
 		className: `menu-item${item.danger ? ' is-danger' : ''}`
-			+ `${hasSub ? ' has-sub' : ''}`,
+			+ `${hasSub ? ' has-sub' : ''}${item.note ? ' has-note' : ''}`,
 		type: 'button',
 		role: 'menuitem',
 		disabled: !!item.disabled,
@@ -226,7 +269,8 @@ function buildItem(item, panel, isSub = false) {
 	item.icon ? el('span', { className: 'menu-icon', 'aria-hidden': 'true' }, item.icon) : null,
 	el('span', { className: 'menu-label' }, item.label),
 	item.hint ? el('span', { className: 'menu-hint' }, item.hint) : null,
-	hasSub ? el('span', { className: 'menu-arrow' }, '›') : null);
+	hasSub ? el('span', { className: 'menu-arrow' }, '›') : null,
+	item.note ? el('span', { className: 'menu-note' }, item.note) : null);
 
 	btn._menuItem = item;
 
@@ -342,6 +386,11 @@ function onPanelKey(ev, panel) {
 		ev.preventDefault();
 		const step = ev.key === 'ArrowDown' ? 1 : -1;
 		items[(at + step + items.length) % items.length]?.focus();
+		return;
+	}
+	if (ev.key === 'Home' || ev.key === 'End') {
+		ev.preventDefault();
+		items.at(ev.key === 'Home' ? 0 : -1)?.focus();
 		return;
 	}
 	if (ev.key === 'ArrowRight' && items[at]?.classList.contains('has-sub')) {

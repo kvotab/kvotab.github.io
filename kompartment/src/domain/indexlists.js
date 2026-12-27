@@ -1157,6 +1157,30 @@ export function lineage(lists, name) {
 }
 
 /**
+ * The list whose indices are a model's scenarios, by name: the one that says
+ * so, or -- where that is itself a sub-set or a grouping of another -- the
+ * one it comes from (`IndexSpace._placeScenarios`). Null where none says so.
+ */
+export function scenarioRoot(lists) {
+	const flagged = (lists ?? []).filter((l) => l?.for_scenarios);
+	if (!flagged.length) return null;
+	const rootOf = (name) => lineage(lists, name).root;
+	return rootOf((flagged.find((l) => rootOf(l.name) === l.name) ?? flagged[0]).name);
+}
+
+/**
+ * Which of a model's lists are its scenarios: that one and every list that
+ * comes from it, by sub-set or by grouping, which are one dimension to a run
+ * (`IndexSpace.isScenarioDim`).
+ *
+ * @returns {(name: string) => boolean}
+ */
+export function scenarioLists(lists) {
+	const root = scenarioRoot(lists);
+	return (name) => root != null && lineage(lists, name).root === root;
+}
+
+/**
  * The first pair of dimensions that are one dimension twice, or null.
  *
  * Ecolego's rule, from the rule for which lists are allowed: *"No object can
@@ -1260,10 +1284,8 @@ export function clashingDimensionsWhy(clash) {
  */
 export function sharedDims(lists, from, to) {
 	const all = lists ?? [];
-	const plain = (dims) => (dims ?? []).filter((d) => {
-		const list = all.find((l) => l.name === d);
-		return !list?.for_scenarios;
-	});
+	const takesTurns = scenarioLists(all);
+	const plain = (dims) => (dims ?? []).filter((d) => !takesTurns(d));
 	if (from == null && to == null) return null;
 	if (from == null || to == null) {
 		return { dims: plain(from ?? to), shared: [] };
@@ -1306,6 +1328,79 @@ export function sharedDims(lists, from, to) {
 }
 
 /**
+ * How a model's lists stand to each other, for a caller that asks it of many
+ * blocks: each question is worked out once.
+ *
+ * A sub-set's indices are those of the list it is taken from, so an index is
+ * the same thing whichever of a **family** of lists it is looked at in: a list
+ * and every sub-set of it. A grouping of a list is not of its family -- its
+ * indices stand for several of the list's.
+ *
+ * `within` goes by the indices and not only by what a list is said to be a
+ * sub-set of: the radionuclides are themselves a sub-set, of the materials, and
+ * so is a model's own selection of radionuclides, which is no less a part of
+ * them for that.
+ */
+export function listKin(lists) {
+	const byName = new Map((lists ?? []).map((l) => [l.name, l]));
+	const nameOf = (i) => (typeof i === 'string' ? i : i?.name);
+	const held = new Map();
+	const holds = (d) => {
+		if (!held.has(d)) held.set(d, new Set((byName.get(d)?.indices ?? []).map(nameOf)));
+		return held.get(d);
+	};
+	const family = (d) => byName.get(d)?.sub_set_of || d;
+	const roots = new Map();
+	const asked = new Map();
+	let takesTurns = null;
+	return {
+		family,
+		/** The list it all comes from, through groupings too: two of one root are one dimension. */
+		root(d) {
+			if (!roots.has(d)) roots.set(d, lineage(lists, d).root);
+			return roots.get(d);
+		},
+		/** Whether a list has an index of that name. */
+		has: (d, index) => holds(d).has(index),
+		/** Whether a list is one that takes turns: one of its indices is live at a time. */
+		scenarios: (d) => (takesTurns ??= scenarioLists(lists))(d),
+		/** Whether a list was made as a part of another, whatever it holds by now. */
+		partOf: (d, whole) => byName.get(d)?.sub_set_of === whole,
+		/** Whether a list is another, or a part of it. */
+		within(d, whole) {
+			if (d === whole || byName.get(d)?.sub_set_of === whole) return true;
+			if (family(d) !== family(whole) || !byName.get(d)?.sub_set_of) return false;
+			const key = `${d}\n${whole}`;
+			if (!asked.has(key)) {
+				const own = [...holds(d)];
+				asked.set(key, own.length > 0 && own.every((i) => holds(whole).has(i)));
+			}
+			return asked.get(key);
+		},
+	};
+}
+
+/**
+ * Every dimension any of several blocks has, each of them once: where one has a
+ * list and another a part of it, the part, whose indices both have.
+ *
+ * What it takes to reach all of them: a connection whose ends do not correspond
+ * is indexed by this, and so is an aggregate of blocks of different shapes. Two
+ * lists that merely overlap are both given, which no block may have; the model
+ * says so, and which of them is meant is the modeller's to say.
+ */
+export function unitedDims(lists, each, kin = listKin(lists)) {
+	const out = [];
+	for (const d of each.flat()) {
+		if (out.some((o) => kin.within(o, d))) continue;
+		const at = out.findIndex((o) => kin.within(d, o));
+		if (at < 0) out.push(d);
+		else out[at] = d;
+	}
+	return out;
+}
+
+/**
  * The dimensions a flux would have to add up over to reach one of its ends.
  *
  * A transfer is indexed by what its two ends have in common, and the engine
@@ -1335,9 +1430,8 @@ export function sharedDims(lists, from, to) {
  */
 export function summedDims(lists, fluxDims, endDims) {
 	const all = lists ?? [];
-	const plain = (dims) => (dims ?? []).filter(
-		(d) => !all.find((l) => l.name === d)?.for_scenarios,
-	);
+	const takesTurns = scenarioLists(all);
+	const plain = (dims) => (dims ?? []).filter((d) => !takesTurns(d));
 	const rootOf = (name) => lineage(all, name).root;
 	const roots = new Set(plain(endDims).map(rootOf));
 	return plain(fluxDims).filter((d) => !roots.has(rootOf(d)));

@@ -21,7 +21,7 @@ import { equationPieces, isShaped, relation } from '../domain/formula.js';
 import { latex, mathml, mathmlText } from '../domain/mathtext.js';
 import { storeChoice, storedChoice } from './browserstore.js';
 import { openMenu } from './menu.js';
-import { el } from './parts.js';
+import { el, isRunKey } from './parts.js';
 
 const NS = 'http://www.w3.org/1998/Math/MathML';
 
@@ -60,6 +60,29 @@ export function mathNode(layout, link = null) {
 	const out = document.createElementNS(NS, 'math');
 	out.setAttribute('displaystyle', 'true');
 	out.append(elements(mathml(layout), link));
+	return out;
+}
+
+/**
+ * A list of runs, as a report's text is made of (../domain/report.js), on the
+ * page: plain text, and the strong, the slanted, the typed, the raised and
+ * the mathematics in it.
+ *
+ * @returns {(string|Node)[]}
+ */
+export const runNodes = (runs) => runs.map((r) => {
+	if (typeof r === 'string') return r;
+	if (r.b) return el('b', {}, ...runNodes(r.b));
+	if (r.i) return el('i', {}, ...runNodes(r.i));
+	if (r.up !== undefined) return el('sup', {}, r.up);
+	if (r.math) return canSet() ? inLine(r.math) : el('code', {}, latex(r.math));
+	return el('code', {}, r.code ?? '');
+});
+
+/** One in the middle of a sentence, which it is not to be taller than. */
+function inLine(layout) {
+	const out = mathNode(layout);
+	out.removeAttribute('displaystyle');
 	return out;
 }
 
@@ -182,7 +205,7 @@ export function mathLink(node, { label, go, menu = null }) {
 	node.setAttribute('aria-label', label);
 	node.addEventListener('click', (ev) => { ev.stopPropagation(); go(); });
 	node.addEventListener('keydown', (ev) => {
-		if (ev.key !== 'Enter' && ev.key !== ' ') return;
+		if ((ev.key !== 'Enter' && ev.key !== ' ') || isRunKey(ev)) return;
 		ev.preventDefault();
 		go();
 	});

@@ -29,6 +29,7 @@ from .equations import EquationSyntaxError, _reference_tokens, tokenize
 from .errors import ValidationError
 from .indexlists import clashing_dimensions, clashing_dimensions_why, find_list, index_name, list_applies
 from .io.csv import JS_WHITESPACE
+from .jsonio import dumps, js_key, js_text
 from .keys import COLLECTIONS
 from .names import RESERVED, name_problem, qualified_name, resolve_reference, system_of
 from .simulation import SOLVERS, SPACINGS, TIME_UNITS
@@ -81,6 +82,11 @@ def _equation_problem(text: Any, system: str, known: Any, locals_: Optional[Set[
     return None
 
 
+def _indices_of(lst: Dict[str, Any]) -> List[Any]:
+    """The names of a list's indices, each a key whatever the file has for it."""
+    return [js_key(index_name(i)) for i in lst.get('indices') or []]
+
+
 def check_model(model: 'Model') -> List[str]:
     """Every fault :mod:`kompartment` can see in a model, in words."""
     raw = model.raw
@@ -100,7 +106,7 @@ def check_model(model: 'Model') -> List[str]:
         kind = SINGULAR[collection]
         for b in items:
             if not isinstance(b, dict):
-                out.append(f"'{collection}' holds something that is not a block: {b!r}")
+                out.append(f"'{collection}' holds something that is not a block: {dumps(b, 0)}")
                 continue
             q = qualified_name(b)
             problem = name_problem(b.get('name'))
@@ -120,7 +126,7 @@ def check_model(model: 'Model') -> List[str]:
                 for d in dims:
                     lst = find_list(lists, d)
                     if lst is None:
-                        out.append(f"{q} is indexed by '{d}', which is not an index list of the model")
+                        out.append(f"{q} is indexed by '{js_text(d)}', which is not an index list of the model")
                     elif not list_applies(lst, kind):
                         out.append(f"{q} is a {kind.replace('_', ' ')} and cannot be indexed by '{d}'")
                 clash = clashing_dimensions(lists, [d for d in dims if find_list(lists, d)])
@@ -136,11 +142,12 @@ def check_model(model: 'Model') -> List[str]:
                             out.append(f"{q}: a per-index value is keyed by '{lst_name}', which the block is not indexed by")
                             continue
                         lst = find_list(lists, lst_name)
-                        if lst is not None and idx not in [index_name(i) for i in lst.get('indices') or []]:
-                            out.append(f"{q}: a per-index value is keyed by '{idx}', which is not an index of '{lst_name}'")
+                        if lst is not None and js_key(idx) not in _indices_of(lst):
+                            out.append(f"{q}: a per-index value is keyed by '{js_text(idx)}', which is not an index of "
+                                       f"'{lst_name}'")
 
             system = where
-            locals_ = set(map(str, b.get('parameters') or [])) if kind == 'function' else None
+            locals_ = set(map(js_text, b.get('parameters') or [])) if kind == 'function' else None
             for field in EQUATION_FIELDS.get(kind, ()):
                 if kind == 'expression' and b.get('transport') in ('counter', 'operation'):
                     continue
@@ -158,7 +165,7 @@ def check_model(model: 'Model') -> List[str]:
                         continue
                     k = model._kind_of(v)
                     if k is None:
-                        out.append(f"{q}: its {'source' if end == 'from' else 'target'} '{v}' is not a block")
+                        out.append(f"{q}: its {'source' if end == 'from' else 'target'} '{js_text(v)}' is not a block")
                     elif k not in ('compartment', 'farfield', 'waste_package') or (k == 'waste_package' and end == 'to'):
                         out.append(f"{q}: its {'source' if end == 'from' else 'target'} '{v}' is a "
                                    f"{k.replace('_', ' ')}, which a flux cannot {'leave' if end == 'from' else 'enter'}")
@@ -172,7 +179,7 @@ def check_model(model: 'Model') -> List[str]:
                                 if isinstance(e, dict) and 'multiply_by_donor' in e
                                 and (e['multiply_by_donor'] is not False) != own), None)
                     if odd is not None:
-                        where = ', '.join(str(v) for v in (odd.get('index') or {}).values()) or 'one of its entries'
+                        where = ', '.join(map(js_text, (odd.get('index') or {}).values())) or 'one of its entries'
                         out.append(f"{q}: {where} says otherwise about multiplying by the donor, which is one setting "
                                    'for the whole transfer; make it two transfers, one by the donor and one an '
                                    'absolute flux')
@@ -186,23 +193,23 @@ def check_model(model: 'Model') -> List[str]:
                 a = b.get('availability')
                 if isinstance(a, dict):
                     if a.get('scheme') not in AVAILABILITY_SCHEMES:
-                        out.append(f"{q}: '{a.get('scheme')}' is not an availability scheme")
+                        out.append(f"{q}: '{js_text(a.get('scheme'))}' is not an availability scheme")
                     for key in ('limit', 'top', 'bottom'):
                         problem = _equation_problem(a.get(key), system, known)
                         if problem:
                             out.append(f'{q}: its availability {key} {problem}')
             if kind == 'index_reduction':
-                if b.get('target') and resolve_reference(str(b['target']), system, known) is None:
-                    out.append(f"{q} reduces '{b['target']}', which is not a block")
+                if b.get('target') and resolve_reference(js_text(b['target']), system, known) is None:
+                    out.append(f"{q} reduces '{js_text(b['target'])}', which is not a block")
                 if b.get('operation', 'sum') not in OPERATIONS:
-                    out.append(f"{q}: '{b.get('operation')}' is not a reduction")
+                    out.append(f"{q}: '{js_text(b.get('operation'))}' is not a reduction")
             if kind == 'block_reduction':
-                for t in b.get('targets') or []:
-                    if resolve_reference(str(t), system, known) is None:
+                for t in map(js_text, b.get('targets') or []):
+                    if resolve_reference(t, system, known) is None:
                         out.append(f"{q} combines '{t}', which is not a block")
             if kind == 'lookup':
                 if b.get('interpolation', 'linear') not in INTERPOLATIONS:
-                    out.append(f"{q}: '{b.get('interpolation')}' is not an interpolation rule")
+                    out.append(f"{q}: '{js_text(b.get('interpolation'))}' is not an interpolation rule")
                 pts = b.get('points') or []
                 xs = []
                 for p in pts:
@@ -210,7 +217,7 @@ def check_model(model: 'Model') -> List[str]:
                         xs.append(float(p[0]))
                         float(p[1])
                     except (TypeError, ValueError, IndexError, KeyError):
-                        out.append(f'{q}: a point {p!r} is not two numbers')
+                        out.append(f'{q}: a point {dumps(p, 0)} is not two numbers')
                         break
                 if any(b2 < a2 for a2, b2 in zip(xs, xs[1:])):
                     out.append(f'{q}: its points are not in order of x')
@@ -218,20 +225,20 @@ def check_model(model: 'Model') -> List[str]:
                 for field in TRIGGER_FIELDS[kind]:
                     v = b.get(field)
                     if v:
-                        t = resolve_reference(str(v).strip(JS_WHITESPACE), system, known)
+                        t = resolve_reference(js_text(v).strip(JS_WHITESPACE), system, known)
                         if t is None or model._kind_of(t) != 'trigger':
-                            out.append(f"{q}: its {field.replace('_', ' ')} '{v}' is not a trigger")
+                            out.append(f"{q}: its {field.replace('_', ' ')} '{js_text(v)}' is not a trigger")
             if kind == 'min_max' and b.get('operation', 'max') not in EXTREMES:
-                out.append(f"{q}: '{b.get('operation')}' is not max or min")
+                out.append(f"{q}: '{js_text(b.get('operation'))}' is not max or min")
             if kind == 'trigger' and b.get('direction', 'rising') not in DIRECTIONS:
-                out.append(f"{q}: '{b.get('direction')}' is not a crossing direction")
+                out.append(f"{q}: '{js_text(b.get('direction'))}' is not a crossing direction")
             if kind == 'waste_package' and b.get('failure', 'never') not in FAILURES:
-                out.append(f"{q}: '{b.get('failure')}' is not a way of failing")
+                out.append(f"{q}: '{js_text(b.get('failure'))}' is not a way of failing")
             if kind == 'event':
                 if b.get('timing', 'at') not in TIMINGS:
-                    out.append(f"{q}: '{b.get('timing')}' is not a timing")
+                    out.append(f"{q}: '{js_text(b.get('timing'))}' is not a timing")
                 # What sets it off is a trigger, named whole or at one index.
-                trigger = str(b.get('trigger') or '').strip(JS_WHITESPACE)
+                trigger = js_text(b.get('trigger') or '').strip(JS_WHITESPACE)
                 if b.get('timing') == 'trigger' and trigger:
                     t = resolve_reference(trigger.split('[', 1)[0].strip(JS_WHITESPACE), system, known)
                     if t is None or model._kind_of(t) != 'trigger':
@@ -245,46 +252,49 @@ def check_model(model: 'Model') -> List[str]:
                     if problem:
                         out.append(f'{q}: an action\'s share {problem}')
 
-    seen_lists: Set[str] = set()
+    seen_lists: Set[Any] = set()
     for lst in raw.get('index_lists') or []:
         if not isinstance(lst, dict):
-            out.append(f'An index list is not a list: {lst!r}')
+            out.append(f'An index list is not a list: {dumps(lst, 0)}')
             continue
-        n = lst.get('name')
+        n = js_text(lst.get('name'))
         if n in seen_lists:
             out.append(f"Two index lists are called '{n}'")
         seen_lists.add(n)
-        idx = [index_name(i) for i in lst.get('indices') or []]
+        idx = _indices_of(lst)
         if len(set(idx)) != len(idx):
             out.append(f"Index list '{n}' has an index twice")
-        if any(not str(i or '').strip(JS_WHITESPACE) for i in idx):
+        if any(i is None or (isinstance(i, str) and not i.strip(JS_WHITESPACE)) for i in idx):
             out.append(f"Index list '{n}' has an index with no name")
         if lst.get('sub_set_of'):
             parent = find_list(lists, lst['sub_set_of'])
             if parent is None:
-                out.append(f"'{n}' is a sub-set of '{lst['sub_set_of']}', which is not an index list")
+                out.append(f"'{n}' is a sub-set of '{js_text(lst['sub_set_of'])}', which is not an index list")
             else:
-                have = {index_name(i) for i in parent.get('indices') or []}
-                stray = [i for i in idx if i not in have]
+                have = set(_indices_of(parent))
+                stray = [js_text(i) for i in map(index_name, lst.get('indices') or []) if js_key(i) not in have]
                 if stray:
                     out.append(f"'{n}' is a sub-set of '{parent['name']}' but holds {', '.join(stray)}, which it has not")
         m = lst.get('mapping')
         if isinstance(m, dict):
             parent = find_list(lists, m.get('to'))
             if parent is None:
-                out.append(f"'{n}' maps onto '{m.get('to')}', which is not an index list")
+                out.append(f"'{n}' maps onto '{js_text(m.get('to'))}', which is not an index list")
             else:
-                have = {index_name(i) for i in parent.get('indices') or []}
-                for p in m.get('pairs') or []:
-                    if p.get('to') not in have or p.get('from') not in idx:
-                        out.append(f"'{n}' maps '{p.get('to')}' to '{p.get('from')}', and one of them is not an index")
+                have = set(_indices_of(parent))
+                for p in m['pairs'] if isinstance(m.get('pairs'), list) else []:
+                    frm, to = (p.get('from'), p.get('to')) if isinstance(p, dict) else (None, None)
+                    if js_key(to) not in have or js_key(frm) not in idx:
+                        out.append(f"'{n}' maps '{js_text(to)}' to '{js_text(frm)}', and one of them is not an index")
                         break
     for nuc in model.nuclides:
         if model.half_life(nuc) is None:
-            out.append(f"{nuc} has no half-life: ICRP 107 does not know it and the model gives none")
-    for pair in raw.get('chains') or []:
+            out.append(f"{js_text(nuc)} has no half-life: ICRP 107 does not know it and the model gives none")
+    if raw.get('chains') and not isinstance(raw['chains'], list):
+        out.append("'chains' is not a list of decay pairs")
+    for pair in raw['chains'] if isinstance(raw.get('chains'), list) else []:
         if not isinstance(pair, (list, tuple)) or len(pair) < 2:
-            out.append(f'A decay pair is not [parent, daughter, branching]: {pair!r}')
+            out.append(f'A decay pair is not [parent, daughter, branching]: {dumps(pair, 0)}')
 
     sim = raw.get('simulation') or {}
     try:
@@ -302,12 +312,12 @@ def check_model(model: 'Model') -> List[str]:
                     out.append(f'{key} has to be a number greater than zero')
             except (TypeError, ValueError):
                 out.append(f'{key} has to be a number greater than zero')
-    if sim.get('solver', 'ndf') not in SOLVERS:
-        out.append(f"'{sim.get('solver')}' is not a solver")
-    if sim.get('spacing', 'log') not in SPACINGS:
-        out.append(f"'{sim.get('spacing')}' is not a way of choosing output times")
-    if sim.get('time_unit', 'year') not in TIME_UNITS:
-        out.append(f"'{sim.get('time_unit')}' is not a time unit")
+    if js_key(sim.get('solver', 'ndf')) not in SOLVERS:
+        out.append(f"'{js_text(sim.get('solver'))}' is not a solver")
+    if js_key(sim.get('spacing', 'log')) not in SPACINGS:
+        out.append(f"'{js_text(sim.get('spacing'))}' is not a way of choosing output times")
+    if js_key(sim.get('time_unit', 'year')) not in TIME_UNITS:
+        out.append(f"'{js_text(sim.get('time_unit'))}' is not a time unit")
     return out
 
 

@@ -24,7 +24,7 @@ import {
 	summariseIndexList,
 	summariseTable,
 	fmtTime,
-	describeSharedDims,
+	describeGiven,
 } from './summary.js';
 import { DEFAULT_SIMULATION, hasDydt } from '../domain/project.js';
 import { SOLVER_INFO, solverLabel } from '../ode/solvers.js';
@@ -32,7 +32,8 @@ import { symbolNodes } from './symbol.js';
 import { hasSymbol, symbolText } from '../domain/symbol.js';
 import { section as part, frameOf, toolsOf, roomOf } from './parts.js';
 import { startValueLine, markStartValue, refreshStartValue } from './startvalue.js';
-import { el } from './parts.js';
+import { keepKeyboard } from './keyboard.js';
+import { asRead, el } from './parts.js';
 import { mathOf } from '../domain/mathmodel.js';
 import {
 	asMathematics, canSet, copyMenu, equationNode, fitEquations, legendNode, mathLink, setAsMathematics,
@@ -174,6 +175,7 @@ export function renderInfo(host, project, selection, hooks = {}) {
 			pane: pane.scrollTop,
 			body: pane.querySelector(':scope > .info-body')?.scrollTop ?? 0,
 		};
+		keepKeyboard(pane);
 		renderInfo(pane, project, selection, hooks);
 		pane.scrollTop = at.pane;
 		const next = pane.querySelector(':scope > .info-body');
@@ -200,7 +202,7 @@ export function renderInfo(host, project, selection, hooks = {}) {
 			// Rendered again rather than just hidden, so that opening a card that
 			// was closed when the view was built fills it: it used to come back
 			// empty, since the body is only written when the card is open.
-			onToggle: (on) => { open = on; renderInfo(pane, project, selection, hooks); },
+			onToggle: (on) => { open = on; keepKeyboard(pane); renderInfo(pane, project, selection, hooks); },
 			// Its buttons go in a bar beside the title bar's <summary>, drawn
 			// over the room it keeps for them, not in it: see `framed` in
 			// ./parts.js.
@@ -218,7 +220,7 @@ export function renderInfo(host, project, selection, hooks = {}) {
 	const nav = el('div', { className: 'info-nav' });
 	const arrow = (label, title, on, go) => {
 		const b = el('button', {
-			className: 'ghost info-arrow', type: 'button', disabled: !on, title,
+			className: 'ghost info-arrow', type: 'button', disabled: !on, title, 'aria-label': title,
 		}, label);
 		// A summary swallows clicks to open and close itself.
 		b.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); go?.(); });
@@ -372,9 +374,9 @@ export function renderInfo(host, project, selection, hooks = {}) {
 		const b = el('button', {
 			className: 'info-link', type: 'button',
 			title: hasSymbol(target.block)
-				? `${name} — ${target.kind.replace(/_/g, ' ')}, shown as `
+				? `${name} — ${ed.kindName(target.kind)}, shown as `
 					+ `${symbolText(target.block.symbol)}`
-				: `${name} — ${target.kind.replace(/_/g, ' ')}`,
+				: `${name} — ${ed.kindName(target.kind)}`,
 		});
 		if (icon) b.append(blockIcon(target.kind));
 		b.append(el('span', {}, hasSymbol(target.block)
@@ -400,7 +402,7 @@ export function renderInfo(host, project, selection, hooks = {}) {
 	const head = el('div', { className: 'info-head' },
 		blockIcon(kind), shown,
 		el('span', { className: 'info-kind' },
-			roleKey ? ed.TRANSPORT_ROLE_LABEL[roleKey].toLowerCase() : kind.replace(/_/g, ' ')));
+			roleKey ? ed.TRANSPORT_ROLE_LABEL[roleKey].toLowerCase() : ed.kindName(kind)));
 	// Double-clicking a block opens its settings on the diagram and in the
 	// tree, so it does the same here. The name is the block, so the line that
 	// carries it is the thing to double-click; the qualified name is still on
@@ -483,7 +485,7 @@ export function renderInfo(host, project, selection, hooks = {}) {
 		host.append(el('p', { className: 'info-error' },
 			el('b', {}, `${p.field}${p.index
 				? ` at ${Object.values(p.index).join(' \u00b7 ')}` : ''}: `),
-			p.message));
+			asRead(p.message)));
 	}
 	// A fault that is not an equation's -- a transport with no End, a flux
 	// the loader refuses, a setting the file gate will not take -- reaches
@@ -526,9 +528,12 @@ export function renderInfo(host, project, selection, hooks = {}) {
 			host.append(line('Read at', el('code', {}, block.argument)));
 		}
 	} else if (kind === 'parameter') {
-		host.append(line('Value', el('code', {}, String(block.value ?? 0))));
+		host.append(line('Value', ed.isBlank(block.value) ? el('span', { className: 'info-dim' }, 'no value') : el('code', {}, String(block.value))));
 	} else if (key) {
-		host.append(equations.row(label, block[key], { key }));
+		const says = kind === 'compartment' ? ed.startsAs(project, block) : block;
+		host.append(equations.row(label, says[key], {
+			key, note: says === block ? null : `As ${says.name} says: every compartment of the chain starts so.`,
+		}));
 		for (const w of quiet ? [] : ed.unitProblems(project, block, kind, { known: facts.known(), index: facts.index() })) {
 			// The field by the name the dialog gives it, where that differs
 			// from the key: `dydt` is the "dy/dt term" box.
@@ -570,8 +575,8 @@ export function renderInfo(host, project, selection, hooks = {}) {
 	if (kind === 'index_reduction' || kind === 'block_reduction') {
 		host.append(line('Reduces',
 			kind === 'block_reduction'
-				? joinLinks((block.targets ?? []), link)
-				: (block.target ? link(block.target) : '—'),
+				? joinLinks((block.targets ?? []).map((t) => ed.meantBy(project, t, systemOf(block))), link)
+				: (block.target ? link(ed.meantBy(project, block.target, systemOf(block))) : '—'),
 			el('span', { className: 'info-dim' }, ` by ${block.operation ?? 'sum'}`)));
 		host.append(...equations.defined('Equation'));
 	}
@@ -582,14 +587,15 @@ export function renderInfo(host, project, selection, hooks = {}) {
 		// then how finely it was divided.
 		const states = ed.farfieldStates(project, block);
 		const extra = ed.extraCells(block);
+		const cells = ed.effectiveStructure(block);
 		// Worked out exactly there are no cells to describe: the path is its
 		// transfer function, and what it holds is all it keeps.
 		const exact = ed.isSemiAnalytic(block);
 		host.append(line('Path', el('span', {}, exact
 			? `worked out semi-analytically from its transfer function, ${states.states} `
 				+ `state${states.states === 1 ? '' : 's'} for what it holds`
-			: `${block.n_f} fracture cells${extra && Number(block.o_b) === ed.CONTINUES
-				? ` and ${extra} past the release point` : ''}, ${block.n_m} matrix layers `
+			: `${cells.n_f} fracture cells${extra && Number(block.o_b) === ed.CONTINUES
+				? ` and ${extra} past the release point` : ''}, ${cells.n_m} matrix layers `
 			+ `(${block.grid === 'matched' ? 'matched to diffusion' : 'as in the reference implementation'}), `
 			+ `${states.states} states`)));
 		// Only the settings the path is worked out from: of F, the wetted
@@ -782,7 +788,7 @@ export function renderInfo(host, project, selection, hooks = {}) {
 		// rest are not, is an index that differs -- and a count that said
 		// "none set" about it would be answering a narrower question than the
 		// one being asked.
-		const set = ed.setIndexes(block, kind);
+		const set = ed.setIndexes(block, kind, ed.entryKeysOf(project, block, kind));
 		// Those held for an index that is switched off are counted apart: they
 		// are not combinations of the run, and no run reads them. See
 		// `ed.switchedOff`, and the same count in the block's settings.
@@ -796,11 +802,9 @@ export function renderInfo(host, project, selection, hooks = {}) {
 				+ `${off ? `, ${off} set for ${off === 1 ? 'an index' : 'indices'} switched off` : ''}`)));
 		// A flux does not choose its dimensions -- they are the indices its two
 		// ends have in common -- so where they came from is worth a line, and
-		// an intersection between two different lists is worth naming.
-		const inherited = ['transfer', 'inflow'].includes(kind)
-			? describeSharedDims(ed.transferDims(project, block), dims,
-				{ from: block.from, to: block.to })
-			: '';
+		// an intersection between two different lists is worth naming. So of
+		// what a transport has from its neighbours.
+		const inherited = describeGiven(project, block);
 		if (inherited) host.append(el('p', { className: 'info-note' }, inherited));
 		if (set.length) host.append(overrideList(project, block, kind, dims, more));
 	}
@@ -1420,7 +1424,7 @@ function equationRows(project, { qname, system, facts, link, hooks, again }) {
 		const target = ed.findBlock(project, name, facts.index());
 		if (!target || name === qname) return;
 		mathLink(node, {
-			label: `${name}, ${target.kind.replace(/_/g, ' ')}`,
+			label: `${name}, ${ed.kindName(target.kind)}`,
 			go: () => hooks.onSelect?.({ kind: target.kind, name }),
 			menu: hooks.onContextMenu && ((ev) => hooks.onContextMenu(name, ev, { kind: target.kind })),
 		});
@@ -1633,19 +1637,20 @@ function startValueList(qname, values, more) {
 
 function overrideList(project, block, kind, dims, more) {
 	const extras = ed.ENTRY_EXTRA[kind] ?? [];
-	const label = (key) => symbolText(
-		extras.find((x) => x.key === key)?.label ?? String(key).replace(/_/g, ' '),
-	);
+	const label = (key) => symbolText(extras.find((x) => x.key === key)?.label
+		?? (key === ed.ENTRY_KEY[kind] ? ed.ENTRY_LABEL[kind] : null) ?? String(key).replace(/_/g, ' '));
 	const show = (key, v) => {
 		const x = extras.find((e) => e.key === key);
 		if (typeof v === 'boolean') return v ? (x?.on ?? 'yes') : (x?.off ?? 'no');
+		// No trigger at all is a choice of its own: this index is never reset.
+		if (x?.trigger && !String(v ?? '').trim()) return 'never';
 		// A column that is neither a number nor a flag says how it reads: a
 		// distribution is an object, and `String(spec)` is `[object Object]`.
 		const text = x?.describe ? x.describe(v)
 			: (Array.isArray(v) ? v.join(' + ') : String(v));
 		return text.length > 34 ? `${text.slice(0, 33)}\u2026` : text;
 	};
-	const keys = ed.entryKeys(kind);
+	const keys = ed.entryKeysOf(project, block, kind);
 	const offOf = ed.switchedOff(project, dims);
 	const box = el('div', { className: 'info-refs' },
 		el('div', { className: 'info-label' }, 'Set per index'));

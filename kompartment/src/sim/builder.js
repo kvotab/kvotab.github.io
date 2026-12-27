@@ -22,7 +22,7 @@
  * which is where sub-set and mapped index lists earn their keep.
  */
 
-import { parse, collectReferences, ParseError } from '../parser/parser.js';
+import { parse, referenceNodes, ParseError } from '../parser/parser.js';
 import { emit, buildFunction } from '../parser/compile.js';
 import { FUNCTIONS } from '../parser/functions.js';
 import { valueReader, holderReader, hasDydt } from '../domain/project.js';
@@ -39,7 +39,7 @@ import {
 } from '../domain/wastepackage.js';
 import { TIMING_KEYS, timingOf, normaliseActions, DIS_LABEL } from '../domain/disruption.js';
 import {
-	REMEMBERING_KINDS, RECORDER_KINDS, EVENT_FIELDS, EVENT_ACTION,
+	REMEMBERING_KINDS, RECORDER_KINDS, EVENT_FIELDS, EVENT_ACTION, EVENT_DOES,
 	DIRECTION_SIGN, RECORDER_COLLECTION, EQUATION_FIELDS,
 } from '../domain/recorders.js';
 import { Recorder } from './history.js';
@@ -996,15 +996,22 @@ export function buildSystem(project, { jacobian: wantJacobian = true, rowsApart 
 	// and the interface says there is nothing else yet.
 
 	/**
+	 * Whether a name is that of a block, whichever kind it is. What a bare name
+	 * means is settled among all of them, functions too, as every edit of a model
+	 * reads it (../domain/edit.js): looked for among one kind alone, `Water` in `NF`
+	 * is the top level's expression where `NF` has a compartment of that name.
+	 */
+	const functionBlocks = new Map(project.functions.map((f) => [f.qname ?? f.name, f]));
+	const isBlock = (n) => stateByName.has(n) || paramByName.has(n) || algByName.has(n) || tableByName.has(n)
+		|| functionBlocks.has(n);
+
+	/**
 	 * The lookup table a call names, seen from `system`, or null. Used both to
 	 * let the parser accept the call and, later, to emit it.
 	 */
 	const callTarget = (name, system) => {
 		if (!tableByName.size) return null;
-		const q = resolveReference(name, system ?? '', (n) => (
-			stateByName.has(n) || paramByName.has(n) || algByName.has(n)
-			|| tableByName.has(n)
-		));
+		const q = resolveReference(name, system ?? '', isBlock);
 		return q && tableByName.has(q) ? tableByName.get(q) : null;
 	};
 
@@ -1012,16 +1019,16 @@ export function buildSystem(project, { jacobian: wantJacobian = true, rowsApart 
 	// its body where it is written, so nothing downstream has to know they
 	// exist -- see ./functions.js.
 	//
-	// A function is global and a block is not, so a block of the same name in
-	// the caller's own sub-system wins: `TR_adv(x)` inside `NF` means
-	// `NF.TR_adv` if there is one, which is then not callable and is reported
-	// as such. That is the ordinary resolution rule, applied to a call.
+	// `TR_adv(x)` inside `NF` means `NF.TR_adv` if there is one, whatever kind of
+	// block that is: one that is not callable is reported as such. That is the
+	// ordinary resolution rule, applied to a call.
 	let functions;
 	try {
-		// A body is written at the top level and may call what any equation
-		// there may call: another function, or a table read at an argument.
+		// A body may call what any equation of its own sub-system may call:
+		// another function, or a table read at an argument.
 		functions = userFunctions(project, {
 			callable: (n, system) => !!callTarget(n, system ?? ''),
+			named: isBlock,
 		});
 	} catch (e) {
 		if (e instanceof FunctionError) throw new BuildError(e.message, e.blockName);
@@ -1044,8 +1051,8 @@ export function buildSystem(project, { jacobian: wantJacobian = true, rowsApart 
 	// without deriving them a second time.
 	const unitBlocks = new Map(allBlocks(project).map((b) => [b.qname ?? b.name, b]));
 	const timeDim = parseUnit(project.simulation.time_unit ?? 'year');
-	const unitOfIn = (system) => (written) => {
-		const q = resolveReference(String(written), system ?? '', (n) => unitBlocks.has(n));
+	const unitOfIn = (system) => (written, node) => {
+		const q = resolveReference(String(written), node?.scope ?? system ?? '', isBlock);
 		const text = q ? unitBlocks.get(q)?.unit : null;
 		return text ? parseUnit(text) : null;
 	};
@@ -1054,22 +1061,23 @@ export function buildSystem(project, { jacobian: wantJacobian = true, rowsApart 
 		let ast;
 		try {
 			ast = parse(text, { calls: (n) => callable(n, system) });
-			// `p1 + 1000[mm]` with `p1` in metres is `p1 + 1`: a literal is
-			// scaled to the unit of what it is written against, wherever the
-			// two have to agree. Here rather than in the emitter because the
-			// tangent generator compiles the same tree, so it converts too.
-			// See ../domain/unitcheck.js.
-			scaleLiterals(ast, unitOfIn(system), timeDim);
 		} catch (e) {
 			// A name called like a function that nobody defines. The parser
 			// can only say it is not one of its own; what the reader needs is
 			// the other half -- that a model may define its own, and how.
 			const unknown = e instanceof ParseError
 				&& /^Unknown function '([^']+)'/.exec(e.message);
+			if (unknown && resolveReference(unknown[1], system ?? '', isBlock)) {
+				throw new BuildError(
+					`'${unknown[1]}' has a value and is not a function, so it is not called as in "${text}". `
+					+ `To multiply it by what is in the brackets, write ${unknown[1]} * (…).`, owner,
+				);
+			}
 			if (unknown) {
+				refuseOff(unknown[1], system, owner);
 				throw new BuildError(
 					`${e.message} in "${text}". If '${unknown[1]}' is meant to be one of `
-					+ 'this model’s own, add a function of that name under Functions '
+					+ 'this model’s own, add a function of that name '
 					+ 'and write what it works out to; Ecolego keeps some functions in a '
 					+ 'library beside the project, and those do not travel with the file.',
 					owner,
@@ -1078,22 +1086,37 @@ export function buildSystem(project, { jacobian: wantJacobian = true, rowsApart 
 			throw e;
 		}
 		try {
-			return functions.size ? functions.inline(ast, owner, system ?? '') : ast;
+			if (functions.size) ast = functions.inline(ast, owner, system ?? '');
 		} catch (e) {
 			if (e instanceof FunctionError) throw new BuildError(e.message, e.blockName ?? owner);
 			throw e;
 		}
+		// `p1 + 1000[mm]` with `p1` in metres is `p1 + 1`: a literal is scaled to
+		// the unit of what it is written against, wherever the two have to agree --
+		// also where one of them comes out of a function and the other goes into
+		// it. Here rather than in the emitter because the tangent generator
+		// compiles the same tree, so it converts too. See ../domain/unitcheck.js.
+		scaleLiterals(ast, unitOfIn(system), timeDim);
+		return ast;
 	};
 
 	/** The layout entry a name refers to, seen from `system`, or null. */
 	const targetEntry = (name, system) => {
-		const q = resolveReference(name, system ?? '', (n) => (
-			stateByName.has(n) || paramByName.has(n) || algByName.has(n)
-			|| tableByName.has(n)
-		));
+		const q = resolveReference(name, system ?? '', isBlock);
 		if (!q) return null;
 		return stateByName.get(q) ?? paramByName.get(q) ?? algByName.get(q)
 			?? tableByName.get(q) ?? null;
+	};
+
+	/** Refuses a name that is a block's, but of one that is switched off: another mistake than a name that is nobody's. */
+	const refuseOff = (name, system, owner) => {
+		const off = resolveReference(name, system ?? '', (n) => project.disabled?.has(n));
+		if (off) {
+			throw new BuildError(
+				`'${name}' is disabled, so it has no value for this equation to `
+				+ `read. Enable '${off}', or disable this block as well.`, owner,
+			);
+		}
 	};
 
 	/**
@@ -1114,6 +1137,7 @@ export function buildSystem(project, { jacobian: wantJacobian = true, rowsApart 
 	const indexOperationAst = (a, target) => {
 		const entry = targetEntry(target, a.system);
 		if (!entry) {
+			refuseOff(target, a.system, a.name);
 			throw new BuildError(
 				`'${target}' is not a block in this model`
 				+ (a.system ? ` or in '${a.system}'` : '') + '.', a.name,
@@ -1171,6 +1195,7 @@ export function buildSystem(project, { jacobian: wantJacobian = true, rowsApart 
 		for (const t of targets) {
 			const entry = targetEntry(t, a.system);
 			if (!entry) {
+				refuseOff(t, a.system, a.name);
 				throw new BuildError(
 					`'${t}' is not a block in this model`
 					+ (a.system ? ` or in '${a.system}'` : '') + '.', a.name,
@@ -1284,7 +1309,7 @@ export function buildSystem(project, { jacobian: wantJacobian = true, rowsApart 
 	}
 
 	try {
-		orderAlgebraic(algebraic, algByName);
+		orderAlgebraic(algebraic, algByName, isBlock);
 	} catch (e) {
 		// A loop through a semi-analytical path's release has no state in it:
 		// the path's inflow at this instant reads the release, which reads the
@@ -1325,25 +1350,22 @@ export function buildSystem(project, { jacobian: wantJacobian = true, rowsApart 
 		const ownerSystem = node?.scope != null
 			? node.scope
 			: (typeof owner === 'string' ? '' : owner?.system ?? '');
-		const qname = resolveReference(name, ownerSystem, (n) => (
-			stateByName.has(n) || paramByName.has(n) || algByName.has(n)
-			|| tableByName.has(n)
-		));
+		const qname = resolveReference(name, ownerSystem, isBlock);
 		const target = qname
 			? (stateByName.get(qname) ?? paramByName.get(qname) ?? algByName.get(qname)
 				?? tableByName.get(qname))
 			: null;
 		if (!target) {
-			// A block that exists and is switched off is a different mistake
-			// from a name that is nobody's, and the fix is different too.
-			const off = resolveReference(name, ownerSystem, (n) => project.disabled?.has(n));
-			if (off) {
+			const fn = functionBlocks.get(qname);
+			if (fn) {
 				throw new BuildError(
-					`'${name}' is disabled, so it has no value for this equation to `
-					+ `read. Enable '${off}', or disable this block as well.`,
-					ownerName,
+					`'${name}' is a function, so it has no value of its own: call it, as `
+					+ `${name}(${(fn.parameters ?? []).join(', ')}).`, ownerName,
 				);
 			}
+			// A block that exists and is switched off is a different mistake
+			// from a name that is nobody's, and the fix is different too.
+			refuseOff(name, ownerSystem, ownerName);
 			throw new BuildError(
 				`Unknown name '${name}'. It is not a parameter, compartment, expression `
 				+ `or transfer ${ownerSystem
@@ -1526,21 +1548,26 @@ export function buildSystem(project, { jacobian: wantJacobian = true, rowsApart 
 		const locate = makeLocator(owner, sourceDims, loopVars, fixedTuple);
 		const ownerName = typeof owner === 'string' ? owner : owner?.name;
 		const ownerSystem = typeof owner === 'string' ? '' : owner?.system ?? '';
-		return (name, args) => {
-			if (!callTarget(name, ownerSystem)) return null;
+		return (name, args, node) => {
+			if (!callTarget(name, node?.scope ?? ownerSystem)) return null;
 			if (args.length !== 1) {
 				throw new BuildError(
 					`'${name}' is a lookup table and takes exactly one argument; `
 					+ `${args.length} were given.`, ownerName,
 				);
 			}
-			const { offset } = locate(name, []);
+			const { offset } = locate(name, [], node);
 			return {
 				value: `TAB[${offset}].at(${args[0]})`,
 				slope: `TAB[${offset}].slopeAt(${args[0]})`,
 			};
 		};
 	};
+
+	for (const a of algebraic) {
+		a.turn = ownTurn(a, space, (off) => makeLocator(a, a.dims, null, tupleByList(space, a.dims, off)),
+			(node) => resolveReference(node.name, node.scope ?? a.system ?? '', isBlock) === a.name);
+	}
 
 	// --- discrete events ---------------------------------------------------
 	// One slot per event block per index tuple, in the order the solver sees
@@ -1585,22 +1612,19 @@ export function buildSystem(project, { jacobian: wantJacobian = true, rowsApart 
 					ast = parse(text);
 				} catch (err) {
 					throw new BuildError(
-						`'${text}' is not the name of a discrete event.`, rec.name,
+						`'${text}' is not the name of a trigger.`, rec.name,
 					);
 				}
 				if (ast.type !== 'ref') {
 					throw new BuildError(
-						`'${field.replace(/_/g, ' ')}' must name a discrete event, `
-						+ `not an expression; '${text}' is one.`, rec.name,
+						`Only a trigger can ${EVENT_DOES[field]}, and '${text}' is an expression.`, rec.name,
 					);
 				}
 				const found = makeLocator(rec.entry, rec.dims, null, tuple)(ast.name, ast.indices);
 				const owner = found.target?.recorder;
 				if (!owner || owner.kind !== 'trigger') {
 					throw new BuildError(
-						`'${ast.name}' is not a discrete event, so it cannot `
-						+ `${field === 'trigger' ? 'take a snapshot' : field.replace(/_/g, ' ')}.`,
-						rec.name,
+						`'${ast.name}' is not a trigger, so it cannot ${EVENT_DOES[field]}.`, rec.name,
 					);
 				}
 				const which = owner.eventBase + (Number(found.offset) - found.target.base);
@@ -1640,9 +1664,7 @@ export function buildSystem(project, { jacobian: wantJacobian = true, rowsApart 
 		);
 		// A block that is there and is not a trigger is said to be one first;
 		// a name that is nobody's, or is switched off, the locator says.
-		const qname = resolveReference(ast.name, systemOf(D.block), (n) => (
-			stateByName.has(n) || paramByName.has(n) || algByName.has(n) || tableByName.has(n)
-		));
+		const qname = resolveReference(ast.name, systemOf(D.block), isBlock);
 		const whole = qname ? algByName.get(qname) : null;
 		if (qname && whole?.recorder?.kind !== 'trigger') throw notTrigger();
 		const slots = [];
@@ -2337,7 +2359,7 @@ export function buildSystem(project, { jacobian: wantJacobian = true, rowsApart 
 		});
 		const apply = jumpFunction(lines.join('\n'));
 		if (D.timing === 'at') {
-			jumps.push({ name: D.q, slot: D.setting.at.base, text: String(D.block.at ?? ''), apply });
+			jumps.push({ name: D.q, slot: D.setting.at.base, text: String(D.block.at ?? ''), event: true, apply });
 		} else if (D.timing === 'trigger') {
 			// Not a corner known before the run: applied where its trigger
 			// fires, by `events.fire` below.
@@ -2891,7 +2913,7 @@ export function buildSystem(project, { jacobian: wantJacobian = true, rowsApart 
 		project, space, stateLayout, paramByName, nstate, P, ctx,
 		{
 			algebraic, algByName, stateByName, algLineRanges, algLines,
-			X, MAPS, TAB, MEM, FARF, DEC, parseEquation,
+			X, MAPS, TAB, MEM, FARF, DEC, parseEquation, refuseOff, isBlock, makeCall,
 		},
 	);
 
@@ -2946,6 +2968,8 @@ export function buildSystem(project, { jacobian: wantJacobian = true, rowsApart 
 		// What an availability's amount is made of, so that its tangent and
 		// its columns come from the same list as its value.
 		availabilityTerms, availabilitySum,
+		// What a name in an equation means is asked among all the blocks.
+		isBlock,
 		// Where the run starts, for the probe that decides whether the
 		// matrix is made of numbers there. See refuseNonFinite.
 		initialState,
@@ -3359,8 +3383,7 @@ function pinIndices(space, target, indices, name, ownerName, context = null) {
 		// Distinguish "no such index" from "disabled", which looks identical
 		// from here but means something quite different -- and say it before
 		// anything else, because it is the one with an obvious fix.
-		const disabledIn = target.dims.filter((d) => space.get(d).indices
-			.some((i) => i.name === given[k] && i.enabled === false));
+		const disabledIn = target.dims.map((d) => disabledFrom(space.get(d), given[k], space)).filter(Boolean);
 		if (disabledIn.length) {
 			throw new BuildError(
 				`'${given[k]}' is disabled in '${disabledIn[0]}', so '${asWritten()}' `
@@ -3383,6 +3406,18 @@ function pinIndices(space, target, indices, name, ownerName, context = null) {
 		);
 	}
 	return fixed;
+}
+
+/**
+ * The list in which one of a list's indices is switched off: that one, or the
+ * one it is a sub-set of, whose indices are off in every sub-set. Null for an
+ * index that is on, or that the list has not.
+ */
+function disabledFrom(list, name, space) {
+	const index = list.indices.find((i) => i.name === name);
+	if (!index) return null;
+	if (index.enabled === false) return list.name;
+	return list.sub_set_of ? disabledFrom(space.get(list.sub_set_of), name, space) : null;
 }
 
 /**
@@ -3450,7 +3485,8 @@ export function decayTables(model, size) {
  */
 function emitByEquation(lines, space, entry, baseIndent, body) {
 	const dims = entry.dims ?? [];
-	const flat = flatDimensions(space, entry);
+	// Where the block reads itself in another order than that of its lists.
+	const flat = entry.turn ? [] : flatDimensions(space, entry);
 	if (flat.length) {
 		// Straight into `lines`, and wound back to here if it does not work
 		// out. The loop headers and the bodies are the same stream -- the
@@ -3473,7 +3509,8 @@ function emitByEquation(lines, space, entry, baseIndent, body) {
 			lines.length = mark;
 		}
 	}
-	for (let off = 0; off < entry.width; off++) {
+	for (let k = 0; k < entry.width; k++) {
+		const off = entry.turn ? entry.turn[k] : k;
 		const tuple = tupleByList(space, dims, off);
 		body({
 			ast: entry.asts[off], vars: null, tuple,
@@ -3508,6 +3545,95 @@ function flatDimensions(space, entry) {
 		if (flat) out.push(dims[i]);
 	}
 	return out;
+}
+
+/**
+ * The order the values of a block are worked out in, where it reads itself at
+ * another index and the order of its lists would have one of them read another
+ * that is yet to be worked out: `Flow[Lake_1]` in the equation of a lake that
+ * stands before Lake_1. What it would read there is what the evaluation before
+ * left. Null where the order of the lists will do, as it nearly always does --
+ * and with it that of `emitGroups`, which has the lists it loops along innermost:
+ * the equation is one along those.
+ *
+ * No order will do for one that reads itself by its own index, or for two that
+ * read each other, and that is refused, as it is of two blocks -- also where one
+ * of the reads is on a side of a condition: which of them comes first would then
+ * be another at another time. So one equation for every index has no other order:
+ * it is the equation of the index it reads, too.
+ *
+ * @param {object} a
+ * @param {object} space
+ * @param {(off: number) => Function} locatorAt  finds a reference from the equation of one value
+ * @param {(node: object) => boolean} isOwn  whether a reference is to the block itself
+ * @returns {number[]|null}
+ */
+function ownTurn(a, space, locatorAt, isOwn) {
+	if (!a.dims.length || !a.asts.length) return null;
+	const own = new Map();
+	for (const ast of new Set(a.asts)) {
+		// One without an index has been refused already: see `selfRefs`.
+		const nodes = referenceNodes(ast).filter((node) => node.indices?.length && isOwn(node));
+		if (nodes.length) own.set(ast, nodes);
+	}
+	if (!own.size) return null;
+
+	/** What each value reads of the others. */
+	const reads = [];
+	try {
+		for (let off = 0; off < a.width; off++) {
+			const nodes = own.get(a.asts[off]);
+			const locate = nodes && locatorAt(off);
+			reads.push(new Set((nodes ?? []).map((node) => Number(locate(node.name, node.indices, node).offset) - a.base)));
+		}
+	} catch (e) {
+		// A reference that cannot be found is refused where it is written out.
+		if (e instanceof BuildError) return null;
+		throw e;
+	}
+
+	if (reads.every((some, off) => [...some].every((r) => r < off))) return null;
+
+	const block = a.local ?? a.name;
+	const named = (off) => Object.values(tupleByList(space, a.dims, off));
+	/** The values read one out of the other, back to where they began. */
+	const goesRound = (round) => {
+		if (round.length === 2) {
+			throw new BuildError(
+				`'${block}' refers to itself at ${named(round[0]).join(', ')}. An equation cannot read its own `
+				+ 'value: there is nothing to read until it has been worked out. Give that index an equation of its own.',
+				a.name,
+			);
+		}
+		throw new BuildError(
+			`Circular reference: ${round.map((off) => `${block}[${named(off).join('][')}]`).join(' -> ')}. `
+			+ 'Expressions and transfer rates may not depend on themselves, directly or indirectly.', a.name,
+		);
+	};
+	// Each after what it reads, and otherwise as they stand. What is under way is
+	// kept in a list and not on the stack: a chain is as long as its list.
+	const at = new Uint8Array(a.width);
+	const order = [];
+	for (let first = 0; first < a.width; first++) {
+		if (at[first]) continue;
+		const under = [{ off: first, left: [...reads[first]] }];
+		at[first] = 1;
+		while (under.length) {
+			const top = under[under.length - 1];
+			const next = top.left.shift();
+			if (next === undefined) {
+				at[top.off] = 2;
+				order.push(top.off);
+				under.pop();
+			} else if (at[next] === 1) {
+				goesRound([...under.map((u) => u.off).slice(under.findIndex((u) => u.off === next)), next]);
+			} else if (!at[next]) {
+				at[next] = 1;
+				under.push({ off: next, left: [...reads[next]] });
+			}
+		}
+	}
+	return order;
 }
 
 /** One group per tuple of the varying dimensions, each looping the flat ones. */
@@ -3783,56 +3909,32 @@ export const describeTuple = (tuple) => Object.entries(tuple)
 /**
  * Bare references to the block's own name, if any -- the ones with no index.
  *
- * Walked as AST nodes rather than through `collectReferences`, which reports
- * names and loses the brackets that make the difference between a cycle and a
- * neighbour relation.
+ * The nodes rather than the names, which lose the brackets that make the
+ * difference between a cycle and a neighbour relation.
  */
-function selfRefs(ast, a, algByName, out = []) {
-	if (!ast || typeof ast !== 'object') return out;
-	if (ast.type === 'ref') {
-		if (!(ast.indices ?? []).length) {
-			const q = resolveReference(ast.name, a.system ?? '', (n) => algByName.has(n));
-			if (q === a.name) out.push(ast);
-		}
-		return out;
-	}
-	if (ast.type === 'unary') return selfRefs(ast.operand, a, algByName, out);
-	if (ast.type === 'binary') {
-		selfRefs(ast.left, a, algByName, out);
-		return selfRefs(ast.right, a, algByName, out);
-	}
-	if (ast.type === 'cond') {
-		selfRefs(ast.test, a, algByName, out);
-		selfRefs(ast.then, a, algByName, out);
-		return selfRefs(ast.otherwise, a, algByName, out);
-	}
-	if (ast.type === 'call') {
-		for (const arg of ast.args ?? []) selfRefs(arg, a, algByName, out);
-	}
-	return out;
-}
+const selfRefs = (nodes, a, isBlock) => nodes.filter((node) => !(node.indices ?? []).length
+	&& resolveReference(node.name, node.scope ?? a.system ?? '', isBlock) === a.name);
 
-function orderAlgebraic(algebraic, algByName) {
+function orderAlgebraic(algebraic, algByName, isBlock) {
 	const deps = new Map();
 	for (const a of algebraic) {
-		const refs = new Set();
-		for (const ast of a.asts) collectReferences(ast, refs);
 		const resolved = new Set();
-		for (const r of refs) {
-			const q = resolveReference(r, a.system ?? '', (n) => algByName.has(n));
-			if (q && q !== a.name) resolved.add(q);
-		}
-		// A block may read itself *at another index* -- `E[Cs-137]` inside E is
-		// how a chain or a neighbour relation is written, and the fixed-point
-		// pass in ../sim/jacobian.js exists for it. A **bare** self-reference
-		// is a different thing: it reads its own slot, which has not been
-		// written yet in this pass, so the value is whatever the previous
-		// evaluation left there. `E = E + 1` built happily and counted the
-		// solver's calls -- 14, 15, 16 -- a number that is not a function of
-		// the state at all. It is the cycle the message below describes, one
-		// step long.
-		for (const ast of a.asts) {
-			for (const r of selfRefs(ast, a, algByName)) {
+		for (const ast of new Set(a.asts)) {
+			const nodes = referenceNodes(ast);
+			for (const node of nodes) {
+				const q = resolveReference(node.name, node.scope ?? a.system ?? '', isBlock);
+				if (q && q !== a.name && algByName.has(q)) resolved.add(q);
+			}
+			// A block may read itself *at another index* -- `E[Cs-137]` inside E is
+			// how a chain or a neighbour relation is written, and its values are
+			// then worked out in an order that has them after what they read: see
+			// `ownTurn`. A **bare** self-reference is a different thing: it reads
+			// its own slot, which has not been written yet in this pass, so the
+			// value is whatever the previous evaluation left there. `E = E + 1`
+			// built happily and counted the solver's calls -- 14, 15, 16 -- a
+			// number that is not a function of the state at all. It is the cycle
+			// the message below describes, one step long.
+			if (selfRefs(nodes, a, isBlock).length) {
 				throw new BuildError(
 					`'${a.local ?? a.name}' refers to itself. An equation cannot read `
 					+ `its own value: there is nothing to read until it has been worked `
@@ -3909,7 +4011,7 @@ function orderAlgebraic(algebraic, algByName) {
  * forward pass settles it: everything a block depends on has been decided
  * before the block is reached.
  */
-export function timeInvariantAlgebraic(algebraic, algByName, stateByName) {
+export function timeInvariantAlgebraic(algebraic, algByName, stateByName, isBlock = (n) => algByName.has(n) || stateByName.has(n)) {
 	// A reduction of invariant blocks is invariant; the rest are not, and
 	// `kind` is the whole of that question.
 	const CAN = new Set(['expression', 'index_reduction', 'block_reduction']);
@@ -3929,22 +4031,21 @@ export function timeInvariantAlgebraic(algebraic, algByName, stateByName) {
 	for (const a of algebraic) {
 		if (!CAN.has(a.kind)) continue;
 		if ((a.asts ?? []).some(readsClock)) continue;
-		const refs = new Set();
-		for (const ast of a.asts ?? []) collectReferences(ast, refs);
+		const refs = [];
+		for (const ast of new Set(a.asts ?? [])) refs.push(...referenceNodes(ast));
 		// Anything a block that remembers watches is a dependency too, and
 		// those blocks are never invariant -- but a reduction's target reaches
 		// it the same way, so the same list is walked.
-		for (const n of a.needs ?? []) refs.add(n);
+		for (const name of a.needs ?? []) refs.push({ name });
 		// The states are in here so that a reference to a compartment resolves
 		// to the compartment. Without them a bare `Pool` would resolve to
 		// nothing, and nothing is read below as "a parameter, which is a
 		// number" -- so a block reading the state would be called invariant.
-		const known = (n) => algByName.has(n) || stateByName.has(n);
 		let ok = true;
 		for (const r of refs) {
-			const q = resolveReference(r, a.system ?? '', known);
+			const q = resolveReference(r.name, r.scope ?? a.system ?? '', isBlock);
 			// A name that resolves to neither is a parameter, which is a number.
-			if (q == null) continue;
+			if (q == null || !(algByName.has(q) || stateByName.has(q))) continue;
 			// Everything else has to be invariant itself -- and a compartment
 			// never is, since only algebraic blocks are ever put in the set.
 			// That is what keeps the state out, one step further back.
@@ -3968,12 +4069,15 @@ function buildInitialState(
 		// may call a lookup table and a user-defined function exactly as every
 		// other equation may. Built without it, `TR_adv(3)` in an initial
 		// inventory was an unknown function in a model that ran.
-		parseEquation = null } = {},
+		parseEquation = null,
+		// And what is said of a name that is a block's, switched off; which names
+		// are blocks' at all; and how a table read at an argument is written.
+		refuseOff = () => {}, isBlock = undefined, makeCall = null } = {},
 ) {
 	// Which blocks an initial condition may read besides the parameters, and
 	// which of them it actually did: only those are worked out here, so a model
 	// that uses none generates exactly the code it generated before.
-	const invariant = timeInvariantAlgebraic(algebraic, algByName, stateByName);
+	const invariant = timeInvariantAlgebraic(algebraic, algByName, stateByName, isBlock);
 	const used = new Set();
 	// One entry per state slot, in slot order: `{ at, code }`. Collected
 	// rather than written out, so that the runs of identical code -- which is
@@ -4005,15 +4109,18 @@ function buildInitialState(
 			);
 			const eq = String(initialAt(tuple) ?? '0');
 
-			const resolve = (name, indices) => {
+			const resolve = (name, indices, node) => {
 				// Resolved in the compartment's own sub-system, like any other
-				// reference. A parameter first, then a block whose value cannot
-				// change over the run -- see `timeInvariantAlgebraic`.
-				const reachable = (n) => paramByName.has(n) || invariant.has(n);
-				const q = resolveReference(name, s.system ?? '', reachable);
-				const pr = q ? paramByName.get(q) ?? algByName.get(q) : null;
+				// reference, and then it has to be a parameter, or a block whose
+				// value cannot change over the run -- see `timeInvariantAlgebraic`.
+				// Looked for among those alone, it would be another block of the
+				// name, at the top level, that is read here and nowhere else.
+				const from = node?.scope ?? s.system ?? '';
+				const q = resolveReference(name, from, isBlock ?? ((n) => paramByName.has(n) || algByName.has(n) || stateByName.has(n)));
+				const pr = q && (paramByName.get(q) ?? (invariant.has(q) ? algByName.get(q) : null));
 				if (!pr) {
-					throw new BuildError(whyNotInitial(name, s, algByName, stateByName), s.name);
+					if (!q) refuseOff(name, from, s.name);
+					throw new BuildError(whyNotInitial(name, q, from, algByName, stateByName), s.name);
 				}
 				// Read out of the algebraic slots, which the lines above have
 				// filled by the time this runs.
@@ -4056,7 +4163,7 @@ function buildInitialState(
 			try {
 				code = emit(
 					parseEquation ? parseEquation(eq, systemOf(s.block), s.name) : parse(eq),
-					resolve,
+					resolve, makeCall?.(s, s.dims, null, tuple),
 				);
 			} catch (e) {
 				if (e instanceof ParseError) {
@@ -4141,10 +4248,8 @@ function buildInitialState(
  * reader needs is which of the reasons it is -- a state has no value yet, a
  * lookup is read at the clock -- because the way out differs.
  */
-function whyNotInitial(name, s, algByName, stateByName) {
-	const where = s.system ? ` in '${s.system}' or at the top level` : '';
-	const q = resolveReference(name, s.system ?? '',
-		(n) => algByName.has(n) || stateByName.has(n));
+function whyNotInitial(name, q, system, algByName, stateByName) {
+	const where = system ? ` in '${system}' or at the top level` : '';
 	if (q && stateByName.has(q)) {
 		return `Initial condition cannot read '${name}': it is a compartment, and no `
 			+ `compartment has a value until every initial condition has been worked `

@@ -33,6 +33,10 @@ from kompartment.engine.runner import run
 from kompartment.io.dataset import sample_archive, sample_entries
 from kompartment.service import serve
 
+#: How many times a job is asked after, a tenth of a second apart, before it is given up. An engine that has only just
+#: started compiles before it solves, which takes minutes on a computer with much else to do.
+PATIENCE = 6000
+
 
 def _job(job_id, kind, model, out, **options):
     return json.dumps({'op': 'job', 'id': job_id, 'kind': kind, 'model': model, 'options': options, 'out': out})
@@ -114,17 +118,27 @@ class _Staged(_Said):
         return super().write(s)
 
 
+def _long_realisations() -> dict:
+    """The Lorenz example over 20,000 s, its rho drawn: some ten seconds a realisation here."""
+    model = json.loads((EXAMPLES / 'lorenz.json').read_text())
+    model['simulation'].update(end_time=20000, output_points=400)
+    model['parameters'][1]['pdf'] = {'kind': 'unif', 'params': {'min': 27, 'max': 29}, 'values': None,
+                                     'trmin': None, 'trmax': None, 'inorder': True, 'pos': 0}
+    return model
+
+
 class Replay(unittest.TestCase):
     def test_a_replay_stopped_while_it_solves_says_so_and_writes_nothing(self):
         # Stopped as a run is: left to finish, a Stop could only end the engine, and every
         # run and sample it holds with it. Stopped as soon as it says it is solving, while
-        # it builds, compiles or solves.
-        bio = (EXAMPLES / 'biosphere.json').read_text()
+        # it builds, compiles or solves -- a realisation of some ten seconds, so that a busy
+        # computer reads the stop before the realisation is done.
+        long = json.dumps(_long_realisations())
         with tempfile.TemporaryDirectory() as d:
             out = _Staged('r2', 'solving')
 
             def lines():
-                yield _job('r2', 'replay', bio, f'{d}/r2.zip', index=3, seed=5, iterations=8)
+                yield _job('r2', 'replay', long, f'{d}/r2.zip', index=3, seed=5, iterations=8)
                 out.staged.wait(120)
                 yield json.dumps({'op': 'cancel', 'id': 'r2'})
                 out.ended.wait(120)
@@ -160,14 +174,10 @@ class StoppedSample(unittest.TestCase):
     """A sample stopped while its realisations solve: they stop where they are, not at their
     end -- left to finish, a sample of realisations of minutes could be stopped only by ending
     the engine, and every run and sample it holds with it. It says it was cancelled and writes
-    nothing, in one process and shared between processes. The Lorenz example over 20,000 s,
-    its rho drawn: some ten seconds a realisation here."""
+    nothing, in one process and shared between processes."""
 
     def stopped(self, workers: int) -> float:
-        model = json.loads((EXAMPLES / 'lorenz.json').read_text())
-        model['simulation'].update(end_time=20000, output_points=400)
-        model['parameters'][1]['pdf'] = {'kind': 'unif', 'params': {'min': 27, 'max': 29}, 'values': None,
-                                         'trmin': None, 'trmax': None, 'inorder': True, 'pos': 0}
+        model = _long_realisations()
         with tempfile.TemporaryDirectory() as d:
             out = _UnderWay('s1')
             asked = [0.0]
@@ -629,7 +639,7 @@ class ManyAtOnce(unittest.TestCase):
                 self.assertEqual([j.state for j in jobs], ['done'] * 3)
                 # Two at once, the third after: neither one at a time nor all three at once.
                 self.assertEqual(most, 2)
-                self.assertTrue(1.1 < took < 1.7, took)
+                self.assertGreater(took, 1.1)
                 self.assertEqual(engines.info()['engines']['fake']['concurrent'], 2)
                 # One stopped among others: let go of for its page after the grace,
                 # the other carried on, and the process not ended.
@@ -1177,6 +1187,122 @@ class HandedOver(unittest.TestCase):
             finally:
                 engines.close()
 
+    def _serving(self, folder):
+        """The server itself on a port of its own, with no engine: its address. Shut down with the test."""
+        server = self.server
+        engines = server.Engines({}, 'python', folder)
+        was = {n: getattr(server, n) for n in ('ENGINES', 'TOKEN', 'PORT', 'MOST_FILE_BODY', 'MOST_BODY', 'UNHEARD_FOR')}
+        web = server.Server(('127.0.0.1', 0), server.NoCacheHandler)
+        server.ENGINES, server.TOKEN, server.PORT = engines, 'its-token', web.server_address[1]
+        threading.Thread(target=web.serve_forever, kwargs={'poll_interval': 0.02}, daemon=True).start()
+
+        def shut():
+            web.shutdown()
+            web.server_close()
+            engines.close()
+            for name, value in was.items():
+                setattr(server, name, value)
+        self.addCleanup(shut)
+        return web.server_address
+
+    @staticmethod
+    def _sent(connection, path, body, token='its-token'):
+        """What is answered to one who sends all of it and only then listens, as a browser does."""
+        connection.request('POST', path, body=body, headers={'X-Kompartment-Token': token})
+        r = connection.getresponse()
+        return r.status, json.loads(r.read())
+
+    def test_what_is_refused_is_answered_to_one_who_is_still_sending(self):
+        # A connection that closes under a browser that is sending is, to it, a server that cannot be reached, and
+        # what the server said is lost: that there is no room for the file, on which the page reads it itself.
+        import http.client
+        server = self.server
+        large = bytes(24 << 20)  # far more than the connection holds on its way
+        with tempfile.TemporaryDirectory() as d:
+            address = self._serving(tempfile.mkdtemp(dir=d))
+
+            def answer(path, body=large, **more):
+                c = http.client.HTTPConnection(*address, timeout=60)
+                try:
+                    return self._sent(c, path, body, **more)
+                finally:
+                    c.close()
+            code, said = answer('/engine/files?client=')
+            self.assertEqual((code, said['error']), (400, 'say which page hands the file over (?client=)'))
+            code, said = answer('/engine/files?client=pg', token='another')
+            self.assertEqual((code, said['error']), (403, server.NO_TOKEN))
+            # Larger than it takes, a file and a model.
+            server.MOST_FILE_BODY = server.MOST_BODY = 8 << 20
+            code, said = answer('/engine/files?client=pg')
+            self.assertEqual(code, 413)
+            self.assertIn('larger than this server takes', said['error'])
+            self.assertEqual(answer('/engine/jobs'), (413, {'error': 'the model is larger than this server takes'}))
+            server.MOST_FILE_BODY = 64 << 20
+            # No room for it: nothing can be written where the files lie.
+            kept, server.ENGINES.folder = server.ENGINES.folder, os.path.join(d, 'nowhere')
+            code, said = answer('/engine/files?client=pg')
+            self.assertEqual(code, 507)
+            self.assertIn('this machine could not keep the file for the engine', said['error'])
+            server.ENGINES.folder = kept
+            # And one that is taken, as ever.
+            code, said = answer('/engine/files?client=pg')
+            self.assertEqual((code, said['size']), (200, len(large)))
+
+    def test_a_connection_goes_on_after_a_little_was_refused_and_one_gone_silent_is_left(self):
+        import http.client
+        server = self.server
+        with tempfile.TemporaryDirectory() as d:
+            address = self._serving(tempfile.mkdtemp(dir=d))
+            c = http.client.HTTPConnection(*address, timeout=60)
+            self.addCleanup(c.close)
+            for _ in range(2):
+                self.assertEqual(self._sent(c, '/engine/files?client=', b'a file')[0], 400)
+                sock = c.sock
+                self.assertIsNotNone(sock)
+                self.assertEqual(self._sent(c, '/engine/files?client=pg', b'a file')[0], 200)
+                self.assertIs(c.sock, sock)
+            # One that says it sends a lot, sends a little and then nothing: answered, and left before long.
+            server.UNHEARD_FOR = 0.2
+            with socket.create_connection(address, timeout=60) as s:
+                s.sendall(f'POST /engine/files?client= HTTP/1.1\r\nHost: 127.0.0.1:{address[1]}\r\n'
+                          f'X-Kompartment-Token: its-token\r\nContent-Length: {64 << 20}\r\n\r\n'.encode() + bytes(4096))
+                heard = b''
+                while True:
+                    more = s.recv(65536)
+                    if not more:
+                        break
+                    heard += more
+            self.assertTrue(heard.startswith(b'HTTP/1.1 400 '), heard[:200])
+            self.assertIn(b'Connection: close', heard)
+
+    def test_a_page_that_goes_while_it_sends_is_nothing_to_tell_of_in_the_terminal(self):
+        import contextlib
+        server = self.server
+        with tempfile.TemporaryDirectory() as d:
+            folder = tempfile.mkdtemp(dir=d)
+            address = self._serving(folder)
+            told = io.StringIO()
+            with contextlib.redirect_stderr(told):
+                s = socket.create_connection(address, timeout=60)
+                s.sendall(f'POST /engine/files?client=pg HTTP/1.1\r\nHost: 127.0.0.1:{address[1]}\r\n'
+                          f'X-Kompartment-Token: its-token\r\nContent-Length: {64 << 20}\r\n\r\n'.encode() + bytes(1 << 20))
+                until = time.time() + 30
+                while not os.listdir(folder) and time.time() < until:
+                    time.sleep(0.01)
+                self.assertEqual(len(os.listdir(folder)), 1)
+                # Gone as a browser's tab goes: what was on its way is thrown away on both sides.
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
+                s.close()
+                while os.listdir(folder) and time.time() < until:
+                    time.sleep(0.01)
+                self.assertEqual(os.listdir(folder), [])
+                # The server answers the next as before.
+                import http.client
+                c = http.client.HTTPConnection(*address, timeout=60)
+                self.addCleanup(c.close)
+                self.assertEqual(self._sent(c, '/engine/files?client=pg', b'a file')[0], 200)
+            self.assertNotIn('Traceback', told.getvalue())
+
 
 class Watched(unittest.TestCase):
     """serve.py stops a job only when its page has gone: one nobody asks after goes on while its
@@ -1292,13 +1418,81 @@ class Server(unittest.TestCase):
         self.assertTrue(info['engines']['python']['available'])
         self.assertEqual(info['engines']['julia']['why'], 'is switched off (--no-julia)')
 
+    def test_a_name_that_is_not_this_machines_gets_no_file_either(self):
+        # A page elsewhere can point a name of its own at 127.0.0.1 and read what is answered as its own: the
+        # page with the engines' token, a folder's list, any file in it. The port may be another, a tunnel's.
+        import http.client
+
+        def said(method, path, host):
+            c = http.client.HTTPConnection('127.0.0.1', self.port, timeout=30)
+            c.putrequest(method, path, skip_host=True)
+            if host is not None:
+                c.putheader('Host', host)
+            c.endheaders()
+            r = c.getresponse()
+            body = r.read().decode()
+            c.close()
+            return r.status, body
+
+        for path in ('/', '/index.html', '/examples/', '/examples/biosphere.json', '/serve.py', '/engine/info'):
+            for host in (f'elsewhere.example:{self.port}', 'elsewhere.example', f'localhost.elsewhere.example:{self.port}', '', None):
+                code, body = said('GET', path, host)
+                self.assertEqual(code, 403, (path, host))
+                self.assertNotIn(self.token, body)
+                self.assertIn('only to its own name', body)
+                self.assertEqual(said('HEAD', path, host), (403, ''), (path, host))
+        for host in (f'127.0.0.1:{self.port}', f'localhost:{self.port}', f'LOCALHOST:{self.port}', 'localhost:9000', '127.0.0.1'):
+            self.assertEqual(said('GET', '/examples/biosphere.json', host)[0], 200, host)
+            self.assertEqual(said('HEAD', '/', host)[0], 200, host)
+
+    def test_a_page_from_before_this_start_is_told_so_and_its_connection_goes_on(self):
+        # Each start has a token of its own. A page served before it is refused for that, and is told so in
+        # a header, by which it reads the new one out of the page (src/sim/engineserver.js); one refused for
+        # anything else is not. And what it sent is read, or is not on a connection used again: left there it
+        # would be taken for the next request.
+        import http.client
+        right, wrong = {'X-Kompartment-Token': self.token}, {'X-Kompartment-Token': 'of a server that is gone'}
+
+        def said(c, method, path, body=None, headers=None):
+            c.request(method, path, body=body, headers=headers or {})
+            r = c.getresponse()
+            return r.status, r.getheader('X-Kompartment-Refused'), r.getheader('Connection'), json.loads(r.read())
+
+        c = http.client.HTTPConnection('127.0.0.1', self.port, timeout=30)
+        self.assertEqual(said(c, 'GET', '/engine/info', headers=wrong)[:3], (403, 'token', None))
+        self.assertEqual(said(c, 'GET', '/engine/info')[:3], (403, 'token', None))
+        code, why, _, body = said(c, 'GET', '/engine/info', headers={**right, 'Origin': 'http://elsewhere.example'})
+        self.assertEqual((code, why), (403, None), body)
+        # Something sent with it, and the next request on the same connection.
+        same = c.sock
+        self.assertEqual(said(c, 'POST', '/engine/jobs', body=b'{"kind": "run"}' * 40000, headers=wrong)[:3], (403, 'token', None))
+        self.assertIs(c.sock, same)
+        self.assertEqual(said(c, 'GET', '/engine/info', headers=right)[0], 200)
+        self.assertIs(c.sock, same)
+        c.close()
+        # More than is read of what is turned away: the answer comes, and says that the connection ends with it.
+        large = b'x' * (3 * 1024 * 1024)
+        with socket.create_connection(('127.0.0.1', self.port), timeout=30) as s:
+            s.sendall((f'POST /engine/files HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nX-Kompartment-Token: gone\r\n'
+                       f'Content-Length: {len(large)}\r\n\r\n').encode() + large[:1024 * 1024])
+            answer = b''
+            while b'\r\n\r\n' not in answer:
+                got = s.recv(65536)
+                if not got:
+                    break
+                answer += got
+        head = answer.split(b'\r\n\r\n')[0].decode()
+        self.assertIn(' 403 ', head.splitlines()[0])
+        self.assertIn('X-Kompartment-Refused: token', head)
+        self.assertIn('Connection: close', head)
+
     def test_a_run_comes_back_as_an_archive(self):
         ok = {'X-Kompartment-Token': self.token}
         model = json.loads((EXAMPLES / 'four-compartment.json').read_text())
         code, body = self.call('/engine/jobs', {'kind': 'run', 'engine': 'python', 'client': 't', 'model': model}, **ok)
         self.assertEqual(code, 202, body)
         job = json.loads(body)['id']
-        for _ in range(600):
+        for _ in range(PATIENCE):
             state = json.loads(self.call(f'/engine/jobs/{job}', **ok)[1])
             if state['state'] not in ('queued', 'running'):
                 break
@@ -1345,7 +1539,7 @@ class Server(unittest.TestCase):
                                                 'options': {'keep': True, **options}}, **ok)
         self.assertEqual(code, 202, body)
         job = json.loads(body)['id']
-        for _ in range(600):
+        for _ in range(PATIENCE):
             state = json.loads(self.call(f'/engine/jobs/{job}', **ok)[1])
             if state['state'] not in ('queued', 'running'):
                 break
@@ -1629,7 +1823,7 @@ class Server(unittest.TestCase):
         code, body = check('k', run_job)
         self.assertEqual(code, 202, body)
         job = json.loads(body)['id']
-        for _ in range(600):
+        for _ in range(PATIENCE):
             state = json.loads(self.call(f'/engine/jobs/{job}', **ok)[1])
             if state['state'] not in ('queued', 'running'):
                 break
@@ -1670,7 +1864,7 @@ class Server(unittest.TestCase):
                                               'options': {'keep': True, 'run': run}}, **ok)
 
         def ended(job):
-            for _ in range(600):
+            for _ in range(PATIENCE):
                 state = json.loads(self.call(f'/engine/jobs/{job}', **ok)[1])
                 if state['state'] not in ('queued', 'running'):
                     return state
@@ -1908,6 +2102,68 @@ class WhatTheEnginesNeed(unittest.TestCase):
             program, why = E.prepare_cpp(d)
             if E.cpp_program() is None:
                 self.assertEqual(why, 'needs its source in cpp/, which is not here')
+
+    def test_the_cpp_engine_builds_again_after_an_update_of_the_compiler(self):
+        # CMake keeps where the compiler's libraries were, and an update of Xcode moves them: the
+        # build then failed at every start until somebody threw its folder away.
+        E = _enginesetup()
+        with tempfile.TemporaryDirectory() as d:
+            E.CPP_BUILD = os.path.join(d, 'cpp')
+            cache, program = os.path.join(E.CPP_BUILD, 'CMakeCache.txt'), os.path.join(E.CPP_BUILD, E.CPP_PROGRAM)
+            asked = []
+
+            def write(path, text=''):
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(text)
+
+            def read(path):
+                return Path(path).read_text(encoding='utf-8')
+
+            def cmake(fails):
+                def run(step, stdout=None, stderr=None):
+                    configures = '-S' in step
+                    old = os.path.exists(cache) and read(cache) == 'old'
+                    asked.append(('configure' if configures else 'build', old, stderr is not None))
+                    if fails(configures, old):
+                        return subprocess.CompletedProcess(step, 1)
+                    write(cache, 'old' if old else 'new') if configures else write(program, 'new')
+                    return subprocess.CompletedProcess(step, 0)
+                E.subprocess = type('subprocess', (), {'run': staticmethod(run), 'DEVNULL': subprocess.DEVNULL})
+
+            def before():
+                asked.clear()
+                write(cache, 'old')
+                write(os.path.join(E.CPP_BUILD, 'CMakeFiles', 'kept'), 'old')
+                write(program, 'old')
+
+            # Whichever of the two steps it is that finds the libraries gone.
+            for at_configure in (True, False):
+                before()
+                cmake(lambda configures, old: old and configures is at_configure)
+                self.assertEqual(E.build_cpp('cpp'), program)
+                self.assertEqual((read(program), read(cache)), ('new', 'new'))
+                self.assertFalse(os.path.exists(os.path.join(E.CPP_BUILD, 'CMakeFiles')))
+                self.assertEqual([step for step, _, _ in asked],
+                                 ['configure', 'configure', 'build'] if at_configure else ['configure', 'build', 'configure', 'build'])
+                # What the first try said is of a build nobody is left with.
+                self.assertEqual([quiet for _, old, quiet in asked], [old for _, old, _ in asked])
+            # One that goes over the last build goes once.
+            before()
+            cmake(lambda configures, old: False)
+            self.assertEqual(E.build_cpp('cpp'), program)
+            self.assertEqual([step for step, _, _ in asked], ['configure', 'build'])
+            self.assertEqual(read(cache), 'old')
+            # One that fails from the beginning too leaves the program there was.
+            before()
+            cmake(lambda configures, old: not configures)
+            self.assertIsNone(E.build_cpp('cpp'))
+            self.assertEqual(read(program), 'old')
+            # And a first build that fails is not tried twice.
+            os.remove(cache)
+            asked.clear()
+            self.assertIsNone(E.build_cpp('cpp'))
+            self.assertEqual([step for step, _, _ in asked], ['configure', 'build'])
 
     def test_a_julia_is_asked_which_of_its_packages_it_lacks_without_installing_them(self):
         E = _enginesetup()

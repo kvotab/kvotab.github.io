@@ -22,6 +22,12 @@ double pdf_number(std::string_view s);
 /// by `;`: `pg(values=1;2;3,inorder=true,pos=0)`.
 std::optional<Json> parse_pdf(std::string_view expr, std::string_view function_name);
 
+/// `spec` with the numbers that Ecolego writes in percent and a model here keeps as probabilities
+/// turned into those: the shares below the two points of a `logn5` (`fromPercent` in
+/// src/domain/pdf.js). To the digits that are there: 0.9 percent is 0.009, and not
+/// 0.009000000000000001.
+Json from_percent(const Json& spec);
+
 /// A distribution as Ecolego 4 and 5 wrote it, its numbers in order and none named --
 /// `Logn4(1.2,2.4,0.39,9.2)` -- written out as Ecolego 6 writes the same one:
 /// `logn(gm=1.2,gsd=2.4,trmin=0.39,trmax=9.2)`, of the class `Logn4`. `classicPDF` in

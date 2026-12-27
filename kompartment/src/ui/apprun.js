@@ -284,6 +284,7 @@ export function renderAppRun(host, h) {
 	const title = app.title || String(hooks.raw()?.name ?? '') || 'App';
 	const run = el('button', { type: 'button', className: 'primary app-run-go', title: 'Run the model at the values the controls hold (⌘↵)' }, 'Run');
 	run.addEventListener('click', () => hooks.run());
+	if (app.run === 'button') run.dataset.always = 'yes';
 	run.hidden = app.run !== 'button';
 	// The spread, where anything on the app reads it and it is sampled when
 	// asked: the one button that says so, whatever page is showing.
@@ -389,10 +390,10 @@ export function redrawAppRun() {
 /**
  * What the app is doing, in the title bar, and what stops it, under it.
  *
- * A run in flight is a word and a bar; a change still to be run, in an app
- * that runs when asked, says so beside the button that runs it; a model that
- * cannot run says why, since somebody using the app has no other place to
- * find out.
+ * A run in flight is a word and a bar; a change still to be run -- in an app
+ * that runs when asked, or whose run was stopped -- says so beside the button
+ * that runs it; a model that cannot run says why, since somebody using the
+ * app has no other place to find out.
  */
 export function paintAppRunStatus() {
 	if (!root || !hooks) return;
@@ -412,7 +413,14 @@ export function paintAppRunStatus() {
 		bar.value = Math.max(0, Math.min(1, s.fraction ?? 0));
 	}
 	const stop = root.querySelector('.app-run-stop');
+	const go = root.querySelector('.app-run-go');
+	// One that goes with the keyboard on it hands it to what is there instead.
+	const had = [stop, go].find((b) => b && b === document.activeElement);
 	if (stop) stop.hidden = !s.running;
+	// An app that runs at every change has its Run where a run is owed all the
+	// same: one stopped before it was over, or that failed.
+	if (go) go.hidden = !go.dataset.always && !s.owed;
+	if (had?.hidden) ([go, stop].find((b) => b && !b.hidden) ?? root.querySelector('.app-run-body'))?.focus({ preventScroll: true });
 	root.querySelector('.app-run-body')?.classList.toggle('is-running', !!s.running);
 	if (banner) {
 		banner.hidden = !s.problem;

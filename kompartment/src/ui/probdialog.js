@@ -17,11 +17,12 @@
 
 import { el } from './parts.js';
 import { openModal } from './modal.js';
-import { describePDF } from '../domain/pdf.js';
+import { describePDF, kindInfo } from '../domain/pdf.js';
 import { estimate, MOST_BYTES, MOST_BYTES_ASKED, holdPrecision, slotName } from '../sim/probabilistic.js';
 import { describeCorrelation } from '../domain/correlate.js';
 import { coresRow } from './cores.js';
 import { dialogInfo } from './dialoginfo.js';
+import { oneOf } from './oneof.js';
 import { readRanges, typedNumber } from './readnum.js';
 import { percentOf } from '../domain/distribution.js';
 
@@ -39,6 +40,15 @@ export function howLong(ms) {
 	const m = s / 60;
 	if (m < 90) return plural(Math.round(m), 'minute');
 	return `${(m / 60).toFixed(1)} hours`;
+}
+
+/** What so many runs will take over so many cores, from what one took: null where none has been made. */
+export function costLine(lastSolveMs, runs, cores) {
+	if (!lastSolveMs) return el('p', { className: 'hint' }, 'Run the model once first and this will say how long it is likely to take.');
+	const on = Math.max(1, Math.min(cores, runs));
+	const total = (lastSolveMs * runs) / on;
+	return el('p', {}, 'One integration took ', el('b', {}, howLong(lastSolveMs)), ', so this is about ',
+		el('b', { className: total > 30 * 60 * 1000 ? 'is-bad' : '' }, howLong(total)), on > 1 ? ` over ${on} cores.` : '.');
 }
 
 /**
@@ -65,6 +75,9 @@ export function howLong(ms) {
  *   their occurrences, the lookup tables read whole per realisation, and the
  *   failure laws of waste packages, which do not -- see `implicitInputs` in
  *   ../domain/uncertainty.js
+ * @param {Array<{name: string, at: string[], open: boolean}>} [opts.undrawn]  the
+ *   inputs with a distribution nothing can be drawn from, which keep the
+ *   model's value: `distributionFaults` in ../domain/edit.js
  * @param {{most: number, asked: number, engine: string|null, memory: number|null}} [opts.limits]
  *   what the sample may come to: a tab's (`MOST_BYTES`, `MOST_BYTES_ASKED`),
  *   or, where an engine on this machine will hold it, the machine's
@@ -73,7 +86,7 @@ export function howLong(ms) {
 export function openProbabilisticDialog({
 	plan, simulation, series, times, lastSolveMs = null, endpoints = [],
 	endpointSeries = null, workers = 1, cores = null, onChooseEndpoints = null, onDiscard = null, onRun,
-	implicit = [], limits = { most: MOST_BYTES, asked: MOST_BYTES_ASKED, engine: null, memory: null },
+	implicit = [], undrawn = [], limits = { most: MOST_BYTES, asked: MOST_BYTES_ASKED, engine: null, memory: null },
 }) {
 	let chosenCores = cores;
 	// A local copy of the list and of what it comes to in series, because the
@@ -129,6 +142,7 @@ export function openProbabilisticDialog({
 		wide: true,
 		title: 'Probabilistic run',
 		subtitle: 'The model integrated once per realisation, over its distributions',
+		form: true,
 		build: (body) => {
 			// An endpoint is a *block*, and a block on the radionuclide list is
 			// one series per nuclide -- so counting the endpoints counted
@@ -196,12 +210,18 @@ export function openProbabilisticDialog({
 			// A table with fewer curves than the run has realisations, from where
 			// it starts: the first come round again after the last.
 			const round = curves.filter((x) => x.rows != null && (x.pos ?? 0) + iterations > x.rows);
+			// With a distribution and all the same at the model's value, in every
+			// realisation: not filled in, or one nothing can be drawn from, which
+			// the list of problems names.
+			const open = undrawn.filter((f) => f.open).reduce((n, f) => n + f.at.length, 0);
+			const broken = undrawn.filter((f) => !f.open);
+			const nothing = !varying.length && !curves.length && !drawnEvents;
 			const summary = el('div', { className: 'prob-summary' },
 				plan.length
 					? el('p', {},
 						el('b', {}, `${plan.length.toLocaleString()} value${plan.length === 1 ? '' : 's'}`),
 						` drawn per realisation, from `,
-						[...kinds].map(([k, v]) => `${v} ${k}`).join(', '),
+						[...kinds].map(([k, v]) => `${v} ${(kindInfo(k)?.label ?? k).toLowerCase()}`).join(', '),
 						drawnEvents
 							? `, and the occurrences of ${counted(drawnEvents, 'disruptive event', 'disruptive events')}.`
 							: '.')
@@ -211,6 +231,13 @@ export function openProbabilisticDialog({
 						? 'No value is drawn from a distribution: each realisation draws the '
 							+ `occurrences of ${counted(drawnEvents, 'disruptive event', 'disruptive events')}.`
 						: 'No value is drawn from a distribution.'),
+				open || broken.length
+					? el('p', { className: 'prob-undrawn' }, [
+						open ? `${counted(open, 'value has a distribution that is', 'values have a distribution that is')} not filled in` : null,
+						broken.length ? `${open ? 'nothing' : 'Nothing'} can be drawn for ${broken.slice(0, 3).map((f) => f.name).join(', ')}`
+							+ `${broken.length > 3 ? ` and ${(broken.length - 3).toLocaleString()} more` : ''}, as the list of problems says` : null,
+					].filter(Boolean).join(', and ') + `: ${open + broken.length === 1 ? 'it keeps' : 'they keep'} the model’s value in every realisation.`)
+					: null,
 				curves.length
 					? el('p', {},
 						el('b', {}, counted(curves.length, 'lookup table', 'lookup tables')),
@@ -292,7 +319,10 @@ export function openProbabilisticDialog({
 			);
 			body.append(summary);
 
-			if (tooBig) {
+			if (nothing) {
+				body.append(el('p', { className: 'prob-warn' },
+					'Nothing varies, so every realisation would be the same run.'));
+			} else if (tooBig) {
 				body.append(el('p', { className: 'prob-warn' },
 					(held
 						? `That is more than half of this machine's memory${memoryText ? ` (${memoryText})` : ''}, even `
@@ -338,7 +368,7 @@ export function openProbabilisticDialog({
 					type: 'text', className: 'mono', value: String(get()), spellcheck: false,
 				});
 				input.addEventListener('change', () => {
-					const v = typedNumber(input.value);
+					const v = typedNumber(input.value, NaN);
 					if (Number.isFinite(v)) { set(v); modal.refresh(); } else input.value = String(get());
 				});
 				return el('div', { className: 'pdf-row' },
@@ -452,34 +482,29 @@ export function openProbabilisticDialog({
 						+ 'the usual case.' }, 'Correlate inputs'), box));
 				if (showCorrelations) {
 					const list = el('div', { className: 'prob-list' });
-					const rInput = (c) => {
-						const r = el('input', { type: 'text', className: 'mono corr-r', value: String(c.r ?? 0.8) });
+					const rInput = (c, i) => {
+						const r = el('input', { type: 'text', className: 'mono corr-r', value: String(c.r ?? 0.8), 'aria-label': `Correlation of row ${i + 1}` });
 						r.addEventListener('change', () => {
-							const v = typedNumber(r.value);
+							const v = typedNumber(r.value, NaN);
 							if (Number.isFinite(v) && v >= -1 && v <= 1) c.r = v; else r.value = String(c.r);
 						});
 						return r;
 					};
-					const pick = (value, options, onPick) => {
-						const sel = el('select', { className: 'corr-pick' });
-						if (!options.includes(value)) sel.append(el('option', { value, selected: true }, value || '—'));
-						for (const o of options.slice(0, 400)) sel.append(el('option', { value: o, selected: o === value }, o));
-						sel.addEventListener('change', () => onPick(sel.value));
-						return sel;
-					};
+					const pick = (value, options, onPick, label) => oneOf(value, options, (o) => { onPick(o); modal.refresh(); },
+						{ label, className: 'corr-pick', title: 'Which input', noun: 'input' });
 					correlations.forEach((c, i) => {
-						const del = el('button', { type: 'button', className: 'ghost icon', title: 'Remove' }, '×');
+						const del = el('button', { type: 'button', className: 'ghost icon', title: 'Remove', 'aria-label': `Remove row ${i + 1}` }, '×');
 						del.addEventListener('click', () => { correlations.splice(i, 1); modal.refresh(); });
 						const row = el('div', { className: 'prob-item corr-row', title: describeCorrelation(c) });
 						if (c.group != null) {
 							row.append(el('span', { className: 'corr-kind' }, 'every index of'),
-								pick(c.group, groupable, (v) => { c.group = v; }),
-								el('span', { className: 'corr-kind' }, 'at r ='), rInput(c), del);
+								pick(c.group, groupable, (v) => { c.group = v; }, `Parameter of row ${i + 1}`),
+								el('span', { className: 'corr-kind' }, 'at r ='), rInput(c, i), del);
 						} else {
-							row.append(pick(c.a ?? '', everything, (v) => { c.a = v; }),
+							row.append(pick(c.a ?? '', everything, (v) => { c.a = v; }, `First input of row ${i + 1}`),
 								el('span', { className: 'corr-kind' }, 'with'),
-								pick(c.b ?? '', everything, (v) => { c.b = v; }),
-								el('span', { className: 'corr-kind' }, 'at r ='), rInput(c), del);
+								pick(c.b ?? '', everything, (v) => { c.b = v; }, `Second input of row ${i + 1}`),
+								el('span', { className: 'corr-kind' }, 'at r ='), rInput(c, i), del);
 						}
 						list.append(row);
 					});
@@ -518,7 +543,7 @@ export function openProbabilisticDialog({
 							+ 'series of every realisation is what makes a probabilistic '
 							+ 'run expensive.'
 						: 'This model has no endpoint list yet, so every series of every '
-							+ 'realisation would be kept. Choose… picks the blocks.' },
+							+ 'realisation would be kept. Choose blocks… picks them.' },
 					kept.length
 						? `Keep only the ${kept.length} endpoint${kept.length === 1 ? '' : 's'}`
 						: 'Keep only the endpoints'),
@@ -528,7 +553,7 @@ export function openProbabilisticDialog({
 						type: 'button', className: 'ghost prob-endpoints',
 						title: 'Pick which blocks the run keeps. A block brings every index '
 							+ 'of it, and the choice is saved with the model.',
-					}, kept.length ? 'Choose\u2026' : 'Choose blocks\u2026');
+					}, 'Choose blocks\u2026');
 					pick.addEventListener('click', () => onChooseEndpoints((names, count = null) => {
 						kept = [...(names ?? [])];
 						keptSeries = count;
@@ -569,12 +594,12 @@ export function openProbabilisticDialog({
 								: `${x.what} — not drawn: every realisation follows the expected failure `
 									+ 'curve. A spread on its scale or shape is a parameter that is.')));
 				}
-				body.append(el('details', { className: 'prob-plan' },
+				body.append(el('details', { className: 'prob-plan', 'data-fold': 'plan' },
 					el('summary', {}, 'What will be sampled'), list));
 			}
 
 			const go = el('button', {
-				type: 'button', className: 'primary', disabled: tooBig || (needsYes && !large),
+				type: 'button', className: 'primary', disabled: nothing || tooBig || (needsYes && !large),
 			}, 'Run');
 			go.addEventListener('click', () => {
 				modal.close();
@@ -594,7 +619,7 @@ export function openProbabilisticDialog({
 			// where "I am done with the last lot" is worth offering.
 			const foot = el('div', { className: 'pdf-foot' },
 				el('span', { className: 'pdf-note' },
-					'Stop is available while it runs, and keeps what has finished.'));
+					'Stop is available while it runs, and leaves the results from before.'));
 			if (onDiscard) {
 				const drop = el('button', { type: 'button', className: 'ghost' }, 'Discard sample');
 				drop.title = 'Throw away the realisations already held, without running. '
@@ -623,6 +648,7 @@ export function openReplayDialog({ iterations, seed, suggested = 1, onRun }) {
 		title: 'Replay a realisation',
 		subtitle: `One of the ${iterations.toLocaleString()} realisations of seed ${seed}, `
 			+ 'run again as an ordinary run — every series of it, not only the ones the band kept',
+		form: true,
 		build: (body) => {
 			const input = el('input', { type: 'text', className: 'mono', value: String(which) });
 			input.addEventListener('change', () => {
@@ -706,6 +732,7 @@ export function openBandsDialog({ percentiles, showMean = false, onApply }) {
 		info: dialogInfo('bands'),
 		title: 'Bands',
 		subtitle: 'Which percentiles the probabilistic bands are drawn at',
+		form: true,
 		build: (body) => {
 			const input = el('input', { type: 'text', className: 'mono', value: text, placeholder: '5–95, 25–75' });
 			const said = el('p', { className: 'hint', role: 'status' }, describeBands(text));

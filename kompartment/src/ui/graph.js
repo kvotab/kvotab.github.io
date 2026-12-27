@@ -570,6 +570,12 @@ export class GraphEditor {
 		this._applySelection();
 	}
 
+	/** The keyboard to a block on the diagram, or to the diagram where it is not drawn as a box. */
+	takeKeyboard(name) {
+		const node = this._els('node').find((el) => el.dataset.name === name);
+		(node ?? this.root).focus({ preventScroll: true });
+	}
+
 	/**
 	 * A block has just been made and is nowhere to be seen.
 	 *
@@ -636,12 +642,8 @@ export class GraphEditor {
 	get view() { return ed.view(this.project); }
 
 	/**
-	 * Nodes currently drawn. Compartments are always shown; expressions and
-	 * parameters are toggles, since a large model has far more of them than
-	 * compartments and they clutter the flow.
-	 */
-	/**
-	 * The nodes of the sub-system being shown: its own blocks, plus one node
+	 * The nodes of the sub-system being shown: its own blocks, of the kinds the
+	 * view shows (`DRAWN_KINDS` in ../domain/edit.js), plus one node
 	 * per sub-system inside it. A real model has hundreds of blocks in a dozen
 	 * sub-systems, and drawing them all at once is a wall of boxes; this is the
 	 * drill-down the desktop application has.
@@ -670,35 +672,9 @@ export class GraphEditor {
 			});
 		};
 
-		for (const c of p.compartments ?? []) push(c, 'compartment');
-		// A path is always drawn: it holds inventory and takes connections, so
-		// hiding it would hide part of the flow rather than part of the
-		// annotation.
-		for (const f of p.farfields ?? []) push(f, 'farfield');
-		// So is a set of waste packages: it holds the inventory the model
-		// starts from, and its release is a line drawn out of it.
-		for (const w of p.waste_packages ?? []) push(w, 'waste_package');
-		// And a disruptive event: it moves mass, so it is part of the flow.
-		for (const d of p.events ?? []) push(d, 'event');
-		if (v.show_expressions) for (const e of p.expressions ?? []) push(e, 'expression');
-		if (v.show_parameters) for (const q of p.parameters ?? []) push(q, 'parameter');
-		if (v.show_lookups) for (const l of p.lookups ?? []) push(l, 'lookup');
-		if (v.show_recorders) {
-			for (const b of p.min_maxes ?? []) push(b, 'min_max');
-			for (const b of p.running_means ?? []) push(b, 'running_mean');
-			for (const b of p.snapshots ?? []) push(b, 'snapshot');
-			for (const b of p.delays ?? []) push(b, 'delay');
-			for (const b of p.triggers ?? []) push(b, 'trigger');
+		for (const [many, kind, flag] of ed.DRAWN_KINDS) {
+			if (!flag || v[flag]) for (const b of p[many] ?? []) push(b, kind);
 		}
-		if (v.show_reductions) {
-			for (const o of p.index_reductions ?? []) push(o, 'index_reduction');
-			for (const g of p.block_reductions ?? []) push(g, 'block_reduction');
-		}
-		// A function is drawn where it lives. It carries no inventory and
-		// takes no connection -- what joins it to the rest of the model is the
-		// influence arrows: in from what its body reads, out to every equation
-		// that calls it.
-		if (v.show_functions) for (const f of p.functions ?? []) push(f, 'function');
 
 		const counts = ed.blockCounts(p, here);
 		for (const child of ed.childSystems(p, here)) {
@@ -976,7 +952,7 @@ export class GraphEditor {
 			c.textContent = counted;
 			g.append(c);
 		}
-		this._tip(g, `Group ${f.name} -- ${counted}. Its blocks keep their names; `
+		this._tip(g, `Group ${f.name} — ${counted}. Its blocks keep their names; `
 			+ 'drag its band to move it with everything in it, or a block in or out of it.');
 		return g;
 	}
@@ -1252,11 +1228,17 @@ export class GraphEditor {
 			textContent: detail,
 		}));
 		if (!mine.length) {
-			const add = document.createElement('button');
-			add.type = 'button';
-			add.className = 'primary';
-			add.textContent = 'Add a compartment';
-			add.addEventListener('click', () => {
+			const button = (words, className, does) => {
+				const b = document.createElement('button');
+				b.type = 'button';
+				b.className = className;
+				b.textContent = words;
+				b.addEventListener('click', does);
+				return b;
+			};
+			const acts = document.createElement('div');
+			acts.className = 'graph-blank-acts';
+			acts.append(button('Add a compartment', 'primary', () => {
 				// The middle of what is on screen, in the model's own
 				// coordinates, so the first block lands where the eye already
 				// is rather than at an origin that may be off-screen.
@@ -1265,10 +1247,28 @@ export class GraphEditor {
 					x: (r.width / 2 - this.camera.x) / this.camera.k,
 					y: (r.height / 2 - this.camera.y) / this.camera.k,
 				});
-			});
-			this.blank.append(add);
+			}));
+			this.blank.append(acts);
+			// An empty model is where work starts, and most of it starts from
+			// something: an example, a file, or somebody showing how.
+			if (!all.length && this.hooks.onStart) {
+				acts.append(button('Examples and files…', 'ghost', () => this.hooks.onStart()),
+					button('Show me how', 'ghost is-steps', () => this.hooks.onFirstSteps?.()));
+				const files = this.hooks.recentFiles?.() ?? [];
+				if (files.length) {
+					const again = document.createElement('div');
+					again.className = 'graph-blank-files';
+					again.append('Opened lately:', ...files.map(({ id, name }) => button(name, '', () => this.hooks.onRecent(id))));
+					this.blank.append(again);
+				}
+			}
 		}
 		this.blank.hidden = false;
+	}
+
+	/** What the note on an empty model offers has changed: the files opened lately have been read. */
+	offersChanged() {
+		if (!this.blank.hidden) this._renderBlank(this._nodes().length);
 	}
 
 	/** Every shape on this canvas, in the order they are drawn. */
@@ -2300,8 +2300,8 @@ export class GraphEditor {
 			// And the name kept clear of it, from both sides so that it stays
 			// centred, as it is kept clear of a kind's glyph.
 			corner = { right: FOLD_AT.x + FOLD_SIZE + 4, bottom: FOLD_AT.y + FOLD_SIZE };
-			this._tip(g, `Group ${n.label} -- folded up, holding ${n.count} block`
-				+ `${n.count === 1 ? '' : 's'}, which keep their names. Its button, or a double-click, opens it out.`);
+			this._tip(g, `Group ${n.label} — folded up, holding ${n.count} block`
+				+ `${n.count === 1 ? ', which keeps its name' : 's, which keep their names'}. Its button, or a double-click, opens it out.`);
 		}
 
 		// A sub-system is drawn as a folder-ish tab so it reads as a container
@@ -2317,11 +2317,11 @@ export class GraphEditor {
 			if (n.block.color) tab.style.setProperty('fill', String(n.block.color));
 			g.append(tab);
 			this._tip(g, (n.transport
-				? `Transport ${n.name} -- runs as a chain of ${this._chainLength(n.name)} `
+				? `Transport ${n.name} — runs as a chain of ${this._chainLength(n.name)} `
 					+ `compartments from its Begin to its End; ${n.count} block`
 					+ `${n.count === 1 ? '' : 's'} inside. Double-click to open it. Drag the `
 					+ 'handle to connect from its End; drop a connection on it to feed its Begin.'
-				: `Sub-system ${n.name} -- ${n.count} block`
+				: `Sub-system ${n.name} — ${n.count} block`
 					+ `${n.count === 1 ? '' : 's'} inside. Double-click to open it.`)
 				+ (ed.isSystemEnabled(this.project, n.name)
 					? '' : ' Disabled: nothing in it takes part in the run.'));
@@ -2338,7 +2338,7 @@ export class GraphEditor {
 			const d = sparkPath(tablePoints(n.block), 10, 24, n.w - 20, n.h - 32,
 				n.block.interpolation ?? 'linear');
 			if (d) g.append(svg('path', { class: 'gnode-spark', d }));
-			this._tip(g, `${n.name} -- ${summariseTable(n.block)}; `
+			this._tip(g, `${n.name} — ${summariseTable(n.block)}; `
 				+ `${INTERPOLATION_BLURB[n.block.interpolation ?? 'linear']}`
 				+ `${n.block.argument ? `, read at its argument ${n.block.argument}` : ''}`);
 		}
@@ -2492,7 +2492,7 @@ export class GraphEditor {
 		// A parameter is its value, with the unit where there is room for both.
 		if (n.kind === 'parameter') {
 			return fitValue(summarise('parameters', n.block),
-				n.block.entries?.length ? '' : n.block.unit, room);
+				n.block.entries?.length || ed.isBlank(n.block.value) ? '' : n.block.unit, room);
 		}
 		return fitText(this._says(n), room, 'sub');
 	}
@@ -2842,7 +2842,7 @@ export class GraphEditor {
 		if (this.view.show_tooltips) {
 			const summary = found ? summarise(found.collection, found.block) : '';
 			this._tip(g, `${conn.name} ${inward ? 'comes from' : 'goes to'} ${away}`
-				+ (found ? ` — ${found.kind.replace(/_/g, ' ')}` : ' — not in the model')
+				+ (found ? ` — ${ed.kindName(found.kind)}` : ' — not in the model')
 				+ (summary ? `, ${summary}` : '')
 				+ '. Double-click to go there; drag to move this pipe.');
 		}
@@ -4376,7 +4376,7 @@ export class GraphEditor {
 					'info',
 				);
 			} catch (e) {
-				this.hooks.onStatus?.(e.message, 'warn');
+				this.hooks.onStatus?.(e, 'warn');
 				this.render();
 			}
 			return;
@@ -4609,7 +4609,7 @@ export class GraphEditor {
 				'info',
 			);
 		} catch (e) {
-			this.hooks.onStatus?.(e.message, 'warn');
+			this.hooks.onStatus?.(e, 'warn');
 			this.render();
 		}
 	}
@@ -4699,7 +4699,7 @@ export class GraphEditor {
 			this._select(qualifiedName(t));
 			if (note) this.hooks.onStatus?.(note, 'info');
 		} catch (e) {
-			this.hooks.onStatus?.(e.message, 'warn');
+			this.hooks.onStatus?.(e, 'warn');
 			this.render();
 		}
 	}
@@ -5204,7 +5204,7 @@ export class GraphEditor {
 				{ separator: true },
 				...this._menuFor(found.block, found.kind, { elsewhere, adds }),
 			],
-			title: `${found.kind} ${name}`,
+			title: `${ed.kindName(found.kind)} ${name}`,
 		};
 	}
 
@@ -5282,16 +5282,16 @@ export class GraphEditor {
 	 */
 	_copyItems(names) {
 		const systems = ed.selectionParts(this.project, names).systems.length;
-		// A transfer is the arrow between two compartments and is nothing
-		// without them: copied on its own it would paste as a connection
-		// pointing at blocks that are not in the copy, which is not a copy of
-		// anything. `connectionsWith` already strands such a connection rather
-		// than carrying it; declining here says so before the paste produces
-		// nothing, and a selection holding the compartments as well is fine --
-		// then the arrow travels with them.
+		// A transfer is the arrow between two blocks and is nothing without
+		// them: copied on its own it would paste as a connection pointing at
+		// blocks that are not in the copy, which is not a copy of anything.
+		// `connectionsWith` already strands such a connection rather than
+		// carrying it; declining here says so before the paste produces
+		// nothing, and a selection holding its ends as well is fine -- then
+		// the arrow travels with them.
 		const can = ed.canTravel(this.project, names);
-		const why = 'A connection is the arrow between two compartments and cannot '
-			+ 'be taken on its own. Select the compartments at its ends as well and '
+		const why = 'A connection is the arrow between two blocks and cannot '
+			+ 'be taken on its own. Select the blocks at its ends as well and '
 			+ 'it comes along with them.';
 		return [
 			{
@@ -5409,7 +5409,7 @@ export class GraphEditor {
 				target.set(color);
 				// `grid`: the transfer grid paints the tile in it.
 				this._changed({ layoutOnly: true, grid: true });
-			} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+			} catch (e) { this.hooks.onStatus?.(e, 'warn'); }
 		};
 		const used = ed.colorsInUse(this.project);
 		const shown = used.slice(0, COLOURS_OFFERED);
@@ -5484,7 +5484,7 @@ export class GraphEditor {
 				try {
 					target.set(well.value);
 					this._changed({ layoutOnly: true, grid: true, coalesce: `colour:${key}` });
-				} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+				} catch (e) { this.hooks.onStatus?.(e, 'warn'); }
 			};
 			well.addEventListener('input', throttled(apply, 120));
 			// And `change` the same: where the picker is a panel that stays
@@ -5663,7 +5663,7 @@ export class GraphEditor {
 				return;
 			}
 			this._changed({ layoutOnly: true, geometry: true });
-		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+		} catch (e) { this.hooks.onStatus?.(e, 'warn'); }
 	}
 
 	/** The same, for the drawing layer. */
@@ -5675,7 +5675,7 @@ export class GraphEditor {
 				return;
 			}
 			this._changed({ layoutOnly: true, geometry: true });
-		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+		} catch (e) { this.hooks.onStatus?.(e, 'warn'); }
 	}
 
 	/**
@@ -5713,7 +5713,7 @@ export class GraphEditor {
 			try {
 				for (const id of ids) ed.updateShape(this.project, id, patch);
 				this._changed({ layoutOnly: true });
-			} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+			} catch (e) { this.hooks.onStatus?.(e, 'warn'); }
 		};
 		return [
 			{
@@ -5805,7 +5805,7 @@ export class GraphEditor {
 	 */
 	_moveItem(names, here, label = 'Move into') {
 		// A connection cannot go anywhere on its own, for the reason it cannot
-		// be copied on its own: a transfer between two compartments in
+		// be copied on its own: a transfer between two blocks in
 		// `NearField` does not belong in `Biosphere`, whatever is done to the
 		// arrow -- it belongs where its ends are, and moving those is what
 		// moves it. See `canTravel`.
@@ -5817,8 +5817,8 @@ export class GraphEditor {
 			items,
 			disabled: nowhere,
 			title: !can
-				? 'A connection goes where its compartments go. Move those and it '
-					+ 'follows; there is nowhere it can go without them.'
+				? 'A connection goes where the block it starts from goes. Move that '
+					+ 'and it follows; there is nowhere it can go without it.'
 				: nowhere
 					? `Already in ${here || 'the top level'}; every other sub-system is `
 						+ 'in the selection or inside it'
@@ -5913,7 +5913,7 @@ export class GraphEditor {
 			try {
 				for (const id of ids) ed.updateShape(this.project, id, patch);
 				this._changed({ layoutOnly: true });
-			} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+			} catch (e) { this.hooks.onStatus?.(e, 'warn'); }
 		};
 		// A swatch beside the name: ten colours are quicker to tell apart by
 		// eye than by word, and the words are only there for the ones who
@@ -6083,7 +6083,7 @@ export class GraphEditor {
 				'Added a shape. Drag it to move it, its grips to resize it, '
 				+ `and ${menuPressed()} it for its colours and label.`, 'info',
 			);
-		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+		} catch (e) { this.hooks.onStatus?.(e, 'warn'); }
 	}
 
 	/**
@@ -6129,13 +6129,16 @@ export class GraphEditor {
 	 */
 	_otherBlockItems(at) {
 		const inTransport = ed.isTransport(this.project, this.system ?? '');
+		// Those that a block made here can read: one of the top level cannot
+		// be, from inside a sub-system with a block of the same name.
+		const here = (names) => ed.readFrom(this.project, names, this.system ?? '');
 		// A block with no dimension has no index to reduce over.
-		const reducible = ed.reducibleBlocks(this.project, { indexed: true });
-		const aggregable = ed.reducibleBlocks(this.project);
-		// Anything with a value of its own can be watched, and only a discrete
-		// event can drive a snapshot.
-		const watchable = ed.watchableBlocks(this.project);
-		const events = ed.discreteEvents(this.project);
+		const reducible = here(ed.reducibleBlocks(this.project, { indexed: true }));
+		const aggregable = here(ed.reducibleBlocks(this.project));
+		// Anything with a value of its own can be watched, and only a trigger
+		// can drive a snapshot.
+		const watchable = here(ed.watchableBlocks(this.project));
+		const events = here(ed.discreteEvents(this.project));
 		// A path is one path per nuclide by construction, so it cannot exist
 		// in a model with no radionuclides.
 		const hasNuclides = !!ed.nuclideList(this.project);
@@ -6237,8 +6240,8 @@ export class GraphEditor {
 					{
 						label: 'Snapshot',
 						title: events.length
-							? 'Its target as it was when an event last fired'
-							: 'Needs a discrete event to take the snapshot',
+							? 'Its target as it was when a trigger last fired'
+							: 'Needs a trigger to take the snapshot',
 						disabled: !events.length,
 						onPick: () => this._addRecorderAt('snapshot', at, watchable, events[0]),
 					},
@@ -6624,7 +6627,7 @@ export class GraphEditor {
 			// click that did not take.
 			this.sayIfNotDrawn(name);
 		} catch (e) {
-			this.hooks.onStatus?.(e.message, 'warn');
+			this.hooks.onStatus?.(e, 'warn');
 		}
 	}
 
@@ -6647,7 +6650,7 @@ export class GraphEditor {
 			this._changed();
 			this.hooks.onSelect?.({ kind, name });
 		} catch (e) {
-			this.hooks.onStatus?.(e.message, 'warn');
+			this.hooks.onStatus?.(e, 'warn');
 		}
 	}
 
@@ -6656,7 +6659,7 @@ export class GraphEditor {
 	 * bargain as a new reduction. It takes its target's dimensions with it, so
 	 * a peak of a per-nuclide dose is per nuclide without being asked.
 	 */
-	_addRecorderAt(kind, at, candidates, event = null) {
+	_addRecorderAt(kind, at, candidates, trigger = null) {
 		try {
 			const system = this.system ?? '';
 			const first = candidates[0];
@@ -6665,7 +6668,7 @@ export class GraphEditor {
 				...(kind === 'trigger'
 					? { first, second: '0' }
 					: { target: first }),
-				...(event ? { event } : {}),
+				...(trigger ? { trigger } : {}),
 			});
 			const name = qualifiedName(block);
 			ed.setPosition(this.project, name, at);
@@ -6673,7 +6676,7 @@ export class GraphEditor {
 			this._changed();
 			this.hooks.onSelect?.({ kind, name });
 		} catch (e) {
-			this.hooks.onStatus?.(e.message, 'warn');
+			this.hooks.onStatus?.(e, 'warn');
 		}
 	}
 
@@ -6792,16 +6795,17 @@ export class GraphEditor {
 		};
 		// Ecolego's own switch. Off, the block stays -- equations, values,
 		// place on the diagram -- and is left out of the run, which is how a
-		// model with a broken block in it still runs.
+		// model with a broken block in it still runs. A function has none, as in
+		// its settings: it can be put back where a file has it off.
 		const on = ed.isEnabled(block);
-		const toggle = {
+		const toggle = kind === 'function' && on ? [] : [{
 			label: on ? 'Disable' : 'Enable',
 			title: on
 				? 'Leaves it out of the run. It keeps everything it has, and '
 					+ 'anything still enabled that reads it will say so.'
 				: 'Puts it back into the run.',
 			onPick: () => this._setEnabled(name, !on),
-		};
+		}];
 		const here = systemOf(block);
 		const moveTo = this._moveItem([name], here);
 
@@ -6812,7 +6816,7 @@ export class GraphEditor {
 		// so the item reads the same there as the canvas menu's own.
 		//
 		// Not on a connection, which is neither a container nor a place: a
-		// transfer is the arrow between two compartments, and "paste into the
+		// transfer is the arrow between two blocks, and "paste into the
 		// arrow" is not a thing anybody means. Its own Cut and Copy decline for
 		// the matching reason -- see `_copyItems`.
 		const isLink = kind === 'transfer' || kind === 'inflow';
@@ -6877,7 +6881,7 @@ export class GraphEditor {
 				{ separator: true },
 				moveTo,
 				this._groupItem([name]),
-				toggle,
+				...toggle,
 				del,
 			];
 		}
@@ -6924,7 +6928,7 @@ export class GraphEditor {
 				{ separator: true },
 				moveTo,
 				this._groupItem([name]),
-				toggle,
+				...toggle,
 				del,
 			];
 		}
@@ -6951,7 +6955,7 @@ export class GraphEditor {
 				{ separator: true },
 				moveTo,
 				this._groupItem([name]),
-				toggle,
+				...toggle,
 				del,
 			];
 		}
@@ -6971,7 +6975,7 @@ export class GraphEditor {
 			{ separator: true },
 			moveTo,
 			this._groupItem([name]),
-			toggle,
+			...toggle,
 			del,
 		];
 	}
@@ -6985,7 +6989,7 @@ export class GraphEditor {
 				? `${name} is enabled again.`
 				: `${name} is disabled: it stays in the model and takes no part in the run.`,
 			'info');
-		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+		} catch (e) { this.hooks.onStatus?.(e, 'warn'); }
 	}
 
 	_setSystemEnabled(path, on) {
@@ -6996,9 +7000,9 @@ export class GraphEditor {
 			this.hooks.onStatus?.(on
 				? `${path} is enabled again, with the ${inside} block${inside === 1 ? '' : 's'} in it.`
 				: `${path} is disabled: its ${inside} block${inside === 1 ? '' : 's'} stay${inside === 1 ? 's' : ''} `
-					+ 'in the model and take no part in the run.',
+					+ `in the model and take${inside === 1 ? 's' : ''} no part in the run.`,
 			'info');
-		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+		} catch (e) { this.hooks.onStatus?.(e, 'warn'); }
 	}
 
 	// --- sub-system actions --------------------------------------------------
@@ -7012,7 +7016,7 @@ export class GraphEditor {
 			this.hooks.onStatus?.(
 				`Added ${path}. ${menuPress()} it to open, rename or dissolve it.`, 'info',
 			);
-		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+		} catch (e) { this.hooks.onStatus?.(e, 'warn'); }
 	}
 
 	_addTransportHere(at) {
@@ -7024,7 +7028,7 @@ export class GraphEditor {
 				+ 'the transfers between Begin and End, connect the outside to them, and set N.',
 				'info',
 			);
-		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+		} catch (e) { this.hooks.onStatus?.(e, 'warn'); }
 	}
 
 	_addOperationTo(path, at = null) {
@@ -7039,7 +7043,7 @@ export class GraphEditor {
 				+ 'and whether it is read by name or called with a position.', 'info',
 			);
 			this.hooks.onOpenSettings?.(name);
-		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+		} catch (e) { this.hooks.onStatus?.(e, 'warn'); }
 	}
 
 	/** What is refused is said in the window the name was typed in, here as in the three below. */
@@ -7064,7 +7068,7 @@ export class GraphEditor {
 				`Dissolved ${baseName(path)}; its ${inside} block${inside === 1 ? '' : 's'} `
 				+ `moved out.`, 'info',
 			);
-		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+		} catch (e) { this.hooks.onStatus?.(e, 'warn'); }
 	}
 
 	// --- group actions ------------------------------------------------------
@@ -7098,7 +7102,7 @@ export class GraphEditor {
 				: `${what} ${one ? 'is' : 'are'} out of ${was ? `group ${ed.groupName(was)}` : 'its group'}.`,
 			'info');
 		} catch (e) {
-			this.hooks.onStatus?.(e.message, 'warn');
+			this.hooks.onStatus?.(e, 'warn');
 			this.render();
 		}
 	}
@@ -7125,10 +7129,10 @@ export class GraphEditor {
 			this._changed({ layoutOnly: true });
 			const count = this._groupCountOf(id);
 			this.hooks.onStatus?.(folded
-				? `${ed.groupName(id)} is folded up: its ${count} block${count === 1 ? '' : 's'} `
-					+ 'are drawn as one node. Its button, or a double-click, opens it out.'
+				? `${ed.groupName(id)} is folded up: its ${count} block${count === 1 ? ' is' : 's are'} `
+					+ 'drawn as one node. Its button, or a double-click, opens it out.'
 				: `${ed.groupName(id)} is open.`, 'info');
-		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+		} catch (e) { this.hooks.onStatus?.(e, 'warn'); }
 	}
 
 	/** Makes a group of what is selected, asking for its name first. */
@@ -7166,7 +7170,7 @@ export class GraphEditor {
 			this._changed({ layoutOnly: true });
 			this.hooks.onStatus?.(`Added group ${ed.groupName(id)}. Drag blocks into it, `
 				+ `or ${menuPressed()} a block for Put in group.`, 'info');
-		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+		} catch (e) { this.hooks.onStatus?.(e, 'warn'); }
 	}
 
 	_renameGroup(id) {
@@ -7192,7 +7196,7 @@ export class GraphEditor {
 			this.hooks.onStatus?.(live.length === 1
 				? `Ungrouped ${ed.groupName(live[0])}: what was in it stays where it is.`
 				: `Ungrouped ${live.length} groups: what was in them stays where it is.`, 'info');
-		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+		} catch (e) { this.hooks.onStatus?.(e, 'warn'); }
 	}
 
 	/** Goes on with `then` where the user says so, and at once where there is nobody to ask. */
@@ -7220,7 +7224,7 @@ export class GraphEditor {
 			this.hooks.onStatus?.(`Deleted group ${ed.groupName(id)}`
 				+ (r.removed.length ? `, with the ${r.removed.length} block${r.removed.length === 1 ? '' : 's'} in it.` : '.'),
 			'info');
-		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+		} catch (e) { this.hooks.onStatus?.(e, 'warn'); }
 	}
 
 	/** Selects what a group holds, opening it out first if it is folded. */
@@ -7387,7 +7391,7 @@ export class GraphEditor {
 				'info',
 			);
 		} catch (e) {
-			this.hooks.onStatus?.(e.message, 'warn');
+			this.hooks.onStatus?.(e, 'warn');
 		}
 	}
 
@@ -7403,7 +7407,7 @@ export class GraphEditor {
 			this.hooks.onSelect?.({ kind: 'inflow', name: added });
 			this.hooks.onStatus?.(`Added ${s.name}, flowing into ${name}.`, 'info');
 		} catch (e) {
-			this.hooks.onStatus?.(e.message, 'warn');
+			this.hooks.onStatus?.(e, 'warn');
 		}
 	}
 
@@ -7422,7 +7426,7 @@ export class GraphEditor {
 				'info',
 			);
 		} catch (e) {
-			this.hooks.onStatus?.(e.message, 'warn');
+			this.hooks.onStatus?.(e, 'warn');
 		}
 	}
 
@@ -7543,7 +7547,7 @@ export class GraphEditor {
 				try {
 					for (const each of ids) ed.updateShape(this.project, each, patch);
 					this._changed({ layoutOnly: true });
-				} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+				} catch (e) { this.hooks.onStatus?.(e, 'warn'); }
 			},
 		});
 	}
@@ -7797,7 +7801,7 @@ export class GraphEditor {
 				'info',
 			);
 		} catch (e) {
-			this.hooks.onStatus?.(e.message, 'warn');
+			this.hooks.onStatus?.(e, 'warn');
 		}
 	}
 

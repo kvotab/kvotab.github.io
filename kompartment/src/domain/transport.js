@@ -41,7 +41,7 @@ import { parse, ParseError, tokenize } from '../parser/parser.js';
 import { emit, buildFunction } from '../parser/compile.js';
 import { FUNCTIONS } from '../parser/functions.js';
 import { qualifiedName, systemOf, resolveReference } from './systems.js';
-import { parentListName } from './indexlists.js';
+import { scenarioLists, scenarioRoot } from './indexlists.js';
 
 /** What a transport operation works out over the chain. */
 export const OPERATIONS = ['sum', 'mean'];
@@ -331,22 +331,13 @@ function constantEntry(project, block, key, dims) {
 /** The scenario list and every sub-set or mapping of it, by name. */
 export function scenarioDims(project) {
 	const lists = project?.index_lists ?? [];
-	const root = lists.find((l) => l.for_scenarios)?.name ?? null;
-	if (!root) return [];
-	const byName = new Map(lists.map((l) => [l.name, l]));
-	return lists.filter((l) => {
-		let at = l.name;
-		for (let i = 0; at && i <= byName.size; i++) {
-			if (at === root) return true;
-			const list = byName.get(at);
-			at = parentListName(list);
-		}
-		return false;
-	}).map((l) => l.name);
+	const takesTurns = scenarioLists(lists);
+	return lists.map((l) => l.name).filter(takesTurns);
 }
 
 function activeScenarioName(project) {
-	const list = (project?.index_lists ?? []).find((l) => l.for_scenarios);
+	const root = scenarioRoot(project?.index_lists);
+	const list = root == null ? null : project.index_lists.find((l) => l.name === root);
 	const names = (list?.indices ?? [])
 		.map((i) => (typeof i === 'string' ? { name: i, enabled: true } : i))
 		.filter((i) => i?.name && i.enabled !== false)

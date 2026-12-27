@@ -80,3 +80,38 @@ end
         end
     end
 end
+
+"""A case of what is said (tools/engine_fixtures.py, OUT_DIR/words), `nothing` where it was not written."""
+function words(name)
+    path = joinpath(FIXTURES, "words", name * ".json")
+    return isempty(FIXTURES) || !isfile(path) ? nothing : K.parse_json(read(path, String))
+end
+
+"""What is said of a file as it is read, or as its system is built, with the kind of refusal it is; `nothing` of one that is run."""
+function said_of(model)
+    try
+        K.build_system(K.Project(model); jacobian=false)
+    catch e
+        return "$(nameof(typeof(e))): $(sprint(showerror, e))"
+    end
+    return nothing
+end
+
+@testset "a file with something odd in it is refused in the same words" begin
+    cases = words("refusals")
+    cases === nothing && return
+    mine = [said_of(c["model"]) for c in cases]
+    differ = [(python=c["said"], julia=said) for (c, said) in zip(cases, mine) if said != c["said"]]
+    isempty(differ) || @info "refused otherwise" length(differ) first(differ, 5)
+    @test isempty(differ) && count(c -> c["said"] !== nothing, cases) > length(cases) ÷ 3
+end
+
+@testset "what is no number before a run is said in the same words" begin
+    cases = words("starts")
+    cases === nothing && return
+    warnings(list) = [(w["block"], w["stops"], w["message"]) for w in list]
+    mine = [warnings(K.values_at_start(K.Model(c["model"])).warnings) for c in cases]
+    differ = [(python=warnings(c["warnings"]), julia=w) for (c, w) in zip(cases, mine) if w != warnings(c["warnings"])]
+    isempty(differ) || @info "warned otherwise" length(differ) first(differ, 5)
+    @test isempty(differ) && count(c -> !isempty(c["warnings"]), cases) > length(cases) ÷ 3
+end

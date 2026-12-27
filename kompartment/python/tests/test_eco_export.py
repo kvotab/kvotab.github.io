@@ -98,6 +98,48 @@ class TheSameBytes(unittest.TestCase):
                 self.assertEqual(json_text(out.report.to_dict()), json_text(answer['report']))
                 self.assertEqual(out.bytes, base64.b64decode(answer['base64']))
 
+    def test_every_distribution_goes_out_as_the_application_writes_it(self):
+        # Every kind, its shares as probabilities and in percent, its truncations either way round, by value, by
+        # percentile and both, ones that leave nothing, ones not filled in, of no kind, and as text.
+        from test_stats_sampling import EVERY, TEXTS, spec
+        every: List[Any] = EVERY + [text for text, _ in TEXTS] + [None, 5, [1], {'kind': 'pg', 'values': {'h5': '/a'}}]
+        for over in ({'pmin': 0.9, 'pmax': 0.2}, {'trmin': 100, 'trmax': 1, 'pmin': 0.05, 'pmax': 0.01},
+                     {'trmin': 500, 'trmax': 900, 'pmin': 0, 'pmax': 0.1}, {'trmin': '7', 'trmax': '', 'pmax': '0.5'},
+                     {'trmin': 10, 'pmin': 0.05, 'pmax': 0.01}):
+            every.append({**spec('Logn4', gm=390, gsd=7), **over})
+        for p1, p2 in ((5, 95), (0.05, 0.95), (0.009, 0.991), (0.07, 0.29), ('5', '95'), (None, 95), ('', 0.5), ('much', 95)):
+            every.append(spec('logn5', p1=p1, x1=1, p2=p2, x2=2))
+        every.append({'kind': 'unif', 'params': {'min': 1, 'max': '1,5'}, 'trmin': 'x'})
+        # No JSON has infinity, and a model file has no such number.
+        every = json.loads(json.dumps(every).replace('-Infinity', 'null').replace('Infinity', 'null').replace('NaN', 'null'))
+        model = {
+            'name': 'Spread', 'simulation': {'start_time': 0, 'end_time': 10}, 'index_lists': [],
+            'compartments': [{'name': 'A', 'index_lists': [], 'initial': '1'}],
+            'transfers': [{'name': 'T', 'index_lists': [], 'from': 'A', 'to': None, 'rate': '0.1'}],
+            'parameters': [{'name': f'k{i}', 'index_lists': [], 'value': 1, 'pdf': s} for i, s in enumerate(every)],
+        }
+        answer = js([{'task': 'export', 'model': model}])[0]
+        self.assertNotIn('error', answer)
+        out = export_eco(model)
+        self.assertGreater(out.xml.count('<pdf '), 200)
+        self.assertIn('logn(p1=5.0,x1=1.0,p2=95.0,x2=2.0)', out.xml)
+        self.assertIn('unif(min=1.0,max)', out.xml)
+        self.assertNotIn('NaN', out.xml)
+        self.assertEqual(out.xml, answer['xml'])
+        self.assertEqual(json_text(out.report.to_dict()), json_text(answer['report']))
+
+    def test_every_setting_a_project_has_no_field_for_is_named_as_the_application_names_it(self):
+        base = models()['SCENARIO_ONLY']
+        given = {'max_step': 1, 'initial_step': 0.1, 'max_order': 4, 'mass_balance': True, 'switch_times': [1], 'percentiles': [5, 95],
+                 'partial': ['k'], 'gsa': {'method': 'morris'}, 'tornado_low': 0.1, 'sweep': {'axes': [{'of': 'k', 'steps': 5}]},
+                 'categories': [{'label': 'High', 'output': 'A', 'stat': 'max', 'op': '>', 'value': 1}]}
+        cases = [{**base, 'simulation': {**base['simulation'], **some}} for some in [given, *({k: v} for k, v in given.items())]]
+        for model, answer in zip(cases, js([{'task': 'export', 'model': m} for m in cases])):
+            with self.subTest(settings=[k for k in given if k in model['simulation']]):
+                self.assertNotIn('error', answer)
+                self.assertEqual(json_text(export_eco(model).report.to_dict()), json_text(answer['report']))
+        self.assertIn('sweep', json_text(export_eco(cases[0]).report.to_dict()))
+
     def test_a_count_left_from_a_shorthand_goes_out_as_the_application_writes_it(self):
         # Under the solver's own points a count that could not be one is not reported lost, and 'both'
         # with no series goes out as the grid it runs on: the default one, for such a count.

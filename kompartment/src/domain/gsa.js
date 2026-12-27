@@ -672,17 +672,28 @@ export function ffIndices(y, { K, rows, signs }) {
  * ---------------------------------------------------------------------- */
 
 /**
- * @param {Float64Array[]} base  one column of `samples` uniforms per input
- * @param {{step?: number, crossed?: boolean}} o  the step, in probability
+ * The step along an input that is a list of `n` values, in probability: a whole
+ * number of them, the fewest that `step` does not pass. A list goes from one
+ * value to the next at once, and a step that is a tenth of the way between two
+ * finds the whole of that a tenth of the times, ten times too steep.
  */
-export function dgsmDesign(K, base, { step = 1e-3, crossed = false } = {}) {
+export const overList = (step, n) => Math.ceil(step * n) / n;
+
+/**
+ * @param {Float64Array[]} base  one column of `samples` uniforms per input
+ * @param {{step?: number, crossed?: boolean, listed?: Array<number|null>}} o
+ *   the step, in probability, and of each input how many values are in the list
+ *   it is given as, nothing for a curve
+ */
+export function dgsmDesign(K, base, { step = 1e-3, crossed = false, listed = [] } = {}) {
 	const N = base[0]?.length ?? 0;
 	const per = 1 + K + (crossed ? (K * (K - 1)) / 2 : 0);
 	const u = columns(K, N * per);
 	// Forward, except where that would leave (0, 1): then back.
 	const h = new Float64Array(N * K);
+	const along = Array.from({ length: K }, (_, k) => (listed[k] ? overList(step, listed[k]) : step));
 	for (let i = 0; i < N; i++) {
-		for (let k = 0; k < K; k++) h[i * K + k] = base[k][i] + step < 1 ? step : -step;
+		for (let k = 0; k < K; k++) h[i * K + k] = base[k][i] + along[k] < 1 ? along[k] : -along[k];
 		const at = i * per;
 		for (let p = 0; p < per; p++) for (let k = 0; k < K; k++) u[k][at + p] = base[k][i];
 		for (let k = 0; k < K; k++) u[k][at + 1 + k] += h[i * K + k];
@@ -1631,9 +1642,10 @@ export function gsaRefusal(method, K, options = {}) {
  * @param {string} method
  * @param {string[]} keys   one name per input, for its streams
  * @param {object} options
- * @param {{seed?: number, corr?: Float64Array|null, streamFor: Function, uniforms: Function}} ctx
+ * @param {{seed?: number, corr?: Float64Array|null, listed?: Array<number|null>, streamFor: Function,
+ *   uniforms: Function}} ctx  `listed`: of each input given as a list of values, how many (`dgsmDesign`)
  */
-export function buildDesign(method, keys, options, { seed = 1, corr = null, streamFor, uniforms }) {
+export function buildDesign(method, keys, options, { seed = 1, corr = null, listed = [], streamFor, uniforms }) {
 	const K = keys.length;
 	const o = gsaOptions(method, K, options);
 	const refused = gsaRefusal(method, K, o);
@@ -1671,7 +1683,7 @@ export function buildDesign(method, keys, options, { seed = 1, corr = null, stre
 			d = ffDesign(K, o);
 			break;
 		case 'dgsm':
-			d = dgsmDesign(K, keys.map((key) => col(`${key}#dgsm`, o.samples)), o);
+			d = dgsmDesign(K, keys.map((key) => col(`${key}#dgsm`, o.samples)), { ...o, listed });
 			break;
 		case 'shapley':
 			d = shapleyDesign(K, {

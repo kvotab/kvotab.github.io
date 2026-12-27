@@ -335,6 +335,21 @@ export const FARF_HELP = {
 };
 
 /**
+ * A setting in words, and the unit it is in: its line of help up to the first
+ * stop, `The water travel time along the path, in [time]`, taken apart. For a
+ * list that has a column for each, where the symbol alone would say too little.
+ *
+ * @param {string} key
+ * @param {string} timeUnit  what the model counts time in
+ * @returns {{what: string, unit: string}}
+ */
+export function farfSetting(key, timeUnit) {
+	const [, what, unit = ''] = /^([^,:;]+)(?:, in ([^,:;]+))?/.exec(
+		(FARF_HELP[key] ?? key).replaceAll('[time]', timeUnit));
+	return { what: what.replace(/^The (.)/, (_, c) => c.toUpperCase()), unit };
+}
+
+/**
  * What a new path starts with: the reference implementation's own numbers for
  * everything that has one -- 20 fracture cells, Pe 10, a penetration depth of
  * 12.5 m, granite porosity and density -- and this tool's numerics for the
@@ -1082,7 +1097,7 @@ const isEmpty = (v) => v == null || (typeof v === 'string' && v.trim() === '');
 export function extraCells(block) {
 	const nb = block?.n_b;
 	if (isEmpty(nb)) {
-		return Number(block?.o_b) === CONTINUES ? autoExtraCells(block?.n_f, block?.pe) : 0;
+		return Number(block?.o_b) === CONTINUES ? autoExtraCells(block?.n_f ?? FARF_DEFAULTS.n_f, block?.pe) : 0;
 	}
 	return Number(nb);
 }
@@ -1103,8 +1118,9 @@ export function extraCells(block) {
  */
 export function effectiveStructure(block) {
 	const ob = Number(block?.o_b);
-	const nf = Number(block?.n_f);
-	const nm = Number(block?.n_m);
+	// A path in a file may leave the number of cells out; a run takes the default for it.
+	const nf = Number(block?.n_f ?? FARF_DEFAULTS.n_f);
+	const nm = Number(block?.n_m ?? FARF_DEFAULTS.n_m);
 	const nb = extraCells(block);
 	if (ob === CONTINUES) return { n_f: nf, n_m: nm, o_b: 2, n_b: nb, downstream: true };
 	return { n_f: nf, n_m: nm, o_b: ob, n_b: nb, downstream: !!block?.downstream };

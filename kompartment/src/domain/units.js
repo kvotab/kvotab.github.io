@@ -64,12 +64,13 @@ export function derivedUnit(project, block, kind = 'transfer') {
 	}
 	// A rate coefficient is per unit time whatever it moves.
 	if (block.multiply_by_donor !== false) return `1/${t}`;
-	// A release out of a far-field path is that path's own value, and a path's
-	// value is already an inventory per unit time -- so it is used as it
-	// stands rather than divided by the time again.
-	const path = (project.farfields ?? []).find((f) => qualifiedName(f) === block.from)
-		?? (project.farfields ?? []).find((f) => f.name === block.from);
-	if (path) return String(path.unit ?? '').trim();
+	// A release out of a far-field path, or out of a set of waste packages, is
+	// that block's own value, which is already an inventory per unit time -- so
+	// its unit is used as it stands rather than divided by the time again, and
+	// is that block's own where it states none (`Project._block`).
+	const releases = [project.farfields, project.waste_packages].flatMap((list) => (Array.isArray(list) ? list : []));
+	const release = releases.find((f) => qualifiedName(f) === block.from) ?? releases.find((f) => f.name === block.from);
+	if (release) return String(release.unit ?? `${inventoryUnit(project)}/${t}`).trim();
 	const u = unitOfCompartment(project, block.from ?? block.to);
 	return u ? per(u, t) : '';
 }

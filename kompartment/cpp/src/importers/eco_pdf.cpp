@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "importers/eco_maps.hpp"
+#include "util/jsnum.hpp"
 
 namespace kompartment::eco {
 
@@ -193,6 +194,17 @@ std::optional<Json> parse_pdf(std::string_view expr, std::string_view function_n
         spec.set("values", Json::array(values));
     }
     return spec;
+}
+
+Json from_percent(const Json& spec) {
+    if (!(spec.get("kind") == "logn5")) return spec;
+    Json out = spec.copy();
+    Json params = out.get("params");
+    for (const char* key : {"p1", "p2"}) {
+        const Json& v = params.get(key);
+        if (v.is_number()) params.set(key, Json(pdf_number(js_to_precision(v.as_double() / 100, 15))));
+    }
+    return out;
 }
 
 namespace {

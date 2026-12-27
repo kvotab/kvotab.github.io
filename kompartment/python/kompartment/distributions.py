@@ -33,9 +33,14 @@ kind          what                         params
 ``pg``        List of values               none; the sample is in ``values``
 ============  ===========================  =======================================
 
-Any of them may be truncated, by value (``trmin``, ``trmax``) or by percentile
-of its own curve (``pmin``, ``pmax``, as probabilities: 0.05, not 5), and may
-name a correlation ``group``.
+The shares ``p1`` and ``p2`` of a log-normal through two quantiles are
+probabilities, 0.05 and 0.95; where either is more than 1, both are read as
+percent, 5 and 95. A share of 1 is the whole of the curve, and no share.
+
+Any curve of them may be truncated, by value (``trmin``, ``trmax``) or by
+percentile of its own (``pmin``, ``pmax``, as probabilities: 0.05, not 5). A
+list of values is not: a run draws every value in it. Any of them may name a
+correlation ``group``.
 
 A list's ``values`` may be a link to the list in the model's data file instead
 of the numbers -- ``{'h5': '/parameters/Kd/values', 'row': 3}``, with ``start``
@@ -231,23 +236,28 @@ def lognormal_geometric(gm: float, gsd: float, **truncation: Any) -> Dict[str, A
 
 
 def lognormal_quantiles(p1: float, x1: float, p2: float, x2: float, **truncation: Any) -> Dict[str, Any]:
-    """Log-normal through two quantiles: a fraction ``p1`` below ``x1``, ``p2`` below ``x2``."""
+    """Log-normal through two quantiles: a fraction ``p1`` below ``x1``, ``p2`` below ``x2``. The shares are
+    0.05 and 0.95, or 5 and 95."""
     return make_pdf('logn5', p1=p1, x1=x1, p2=p2, x2=x2, **truncation)
 
 
 def value_list(values: ListValues, in_order: bool = True, pos: int = 0,
-               **truncation: Any) -> Dict[str, Any]:
+               **group: Any) -> Dict[str, Any]:
     """A sample drawn somewhere else, taken one value per realisation: the values, or a link to them in the
-    model's data file (``{'h5': '/parameters/Kd/values', 'row': 3}``)."""
-    return make_pdf('pg', values=values, inorder=in_order, pos=pos, **truncation)
+    model's data file (``{'h5': '/parameters/Kd/values', 'row': 3}``). It may name a correlation ``group``; it is
+    not truncated, so what is not wanted is left out of the values."""
+    return make_pdf('pg', values=values, inorder=in_order, pos=pos, **group)
 
 
 def pdf_problems(spec: Optional[Dict[str, Any]]) -> List[str]:
     """What is wrong with a distribution, in words; empty when nothing is.
 
     The application's own checks (``pdfProblems`` in ``src/domain/pdf.js``),
-    except the last, which needs its quantile arithmetic: whether the numbers
-    describe a curve that can be drawn at all. And, for a list linked to the
+    except those that need its quantile arithmetic: whether the numbers
+    describe a curve that can be drawn at all, and whether a truncation leaves
+    anything of it. A truncation with its ends the wrong way round is read as
+    the range between them, in every engine; written here it is most likely a
+    slip, so it is one of the problems. And, for a list linked to the
     model's data file, what the link says (:data:`LINK_KEYS`) -- not whether the
     file holds it, which is the file's to say when it is read.
     """
@@ -269,7 +279,11 @@ def pdf_problems(spec: Optional[Dict[str, Any]]) -> List[str]:
                        '0 and 1 -- 0.05 for the 5th percentile, not 5.')
             break
     if spec.get('pmin') is not None and spec.get('pmax') is not None and not spec['pmax'] > spec['pmin']:
-        out.append('The percentile truncation is inside out -- nothing is left between them.')
+        out.append('The percentile truncation is the wrong way round, or leaves nothing -- '
+                   'pmax has to be above pmin.')
+    if spec['kind'] == 'pg' and any(spec.get(key) is not None for key in ('trmin', 'trmax', 'pmin', 'pmax')):
+        out.append('A list of values is not truncated: a run draws every value in it. Take those that are not wanted '
+                   'out of the list instead.')
     if positive:
         for key in ('trmin', 'trmax'):
             if spec.get(key) is not None and spec[key] < 0:
@@ -289,15 +303,14 @@ def pdf_problems(spec: Optional[Dict[str, Any]]) -> List[str]:
         out.append('A geometric standard deviation of 1 or less is a single value, not a '
                    'spread -- it has to be more than 1.')
     if kind == 'logn5':
-        for key in ('p1', 'p2'):
-            v = p.get(key)
-            if v is not None and not (0 < v < 1):
-                out.append('A quantile is a probability, so it has to be between 0 and 1.')
-                break
+        shares = [p[key] for key in ('p1', 'p2') if p.get(key) is not None]
+        most = 100 if any(v > 1 for v in shares) else 1
+        if any(not 0 < v < most for v in shares):
+            out.append('A quantile is a probability, so it has to be between 0 and 1, or between 0 and 100 in percent.')
         if p.get('p1') is not None and p.get('p2') is not None and p['p1'] == p['p2']:
             out.append('The two quantiles have to be different.')
     if spec.get('trmin') is not None and spec.get('trmax') is not None and not spec['trmax'] > spec['trmin']:
-        out.append('The truncation is inside out -- nothing is left.')
+        out.append('The truncation is the wrong way round, or leaves nothing -- trmax has to be above trmin.')
     if kind == 'pg' and isinstance(spec.get('values'), Mapping):
         out.extend(_link_problems(spec['values']))
     elif kind == 'pg' and not spec.get('values'):

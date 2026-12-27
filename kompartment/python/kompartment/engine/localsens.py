@@ -66,6 +66,7 @@ from ..io.csv import JS_WHITESPACE
 from ..stats.pdf import _MISSING, _js_str, _jmax, _to_number, _to_precision
 from .builder import build_system, tuple_by_list
 from .jacobian import SQRT_EPS, Pattern
+from .nonfinite import read_by_derivative
 from .paramtangent import param_tangent
 from .project import Project, value_at
 from .recorders import EVENT_FIELDS
@@ -205,28 +206,6 @@ def state_series(system: Any) -> List[Dict[str, Any]]:
 _PATH_KINDS = ('min_max', 'snapshot', 'delay')
 
 
-def _read_by_derivative(system: Any) -> List[Any]:
-    """The algebraic blocks the derivative reads, directly or through others
-    (``readByDerivative``)."""
-    algebraic = system.builder.algebraic
-    by_name = {a.name: a for a in algebraic}
-
-    def direct(a: Any) -> bool:
-        k = a.kind
-        return (k in ('transfer', 'inflow', 'compartment:dydt', 'waste_package', 'farfield', 'running_mean:target')
-                or re.match(r'(waste_package|event|farfield):', k) is not None)
-
-    reached = set()
-    stack = [a.name for a in algebraic if direct(a)]
-    while stack:
-        name = stack.pop()
-        if name in reached:
-            continue
-        reached.add(name)
-        stack.extend(by_name[name].reads_alg if name in by_name else [])
-    return [a for a in algebraic if a.name in reached]
-
-
 def _switched_by_event(system: Any, rec: Any) -> bool:
     space = system.layout.index_space
     for off in range(rec.width):
@@ -295,7 +274,7 @@ def uncarried(project: Project, system: Any, wanted: Sequence[Mapping[str, Any]]
                 'what flowed into it during the run, and dy/dp through a history is not carried by the sensitivity '
                 'equations, which see only the present. Work the path out on cells to run a local sensitivity '
                 'analysis.')
-    for a in _read_by_derivative(system):
+    for a in read_by_derivative(system):
         rec = a.get('recorder')
         if rec is None:
             continue

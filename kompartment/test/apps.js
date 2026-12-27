@@ -834,10 +834,12 @@ test('a link opens its model before anything else, keeps the draft it would repl
 	const linked = boot.indexOf('const linked = modelInHash(location.hash);');
 	assert(linked > 0 && linked < boot.indexOf("if (wanted === 'draft') {") && linked < boot.indexOf('loadExample(start)'),
 		'a link in the address is not what opens');
-	assert(/setModel\(model, \{ label: [^}]*, link: true \}\);\n\t\t\topenApp\(\);\n\t\t\tofferDraft\(held\);/.test(boot), 'a link’s model does not open as its app, or hides the draft');
+	assert(/const openLinked = \(linked\) => \{\n\t\tconst model = checkShape\(decodeModel\(linked\), 'The link’s model'\);\n\t\tsetModel\(model, \{ label: [^}]*, link: true \}\);\n\t\topenApp\(\);\n\t\};/.test(boot)
+		&& /if \(linked != null\) \{\n\t\ttry \{\n\t\t\topenLinked\(linked\);\n\t\t\} catch \(e\) \{[\s\S]*?\n\t\t\}\n\t\tofferDraft\(held\);\n\t\treturn;/.test(boot),
+		'a link’s model does not open as its app, or hides the draft');
 	// Not written over the draft until it is edited; an edit takes it out of the address.
-	assert(/if \(!source\?\.link\) draftKeeper\.note\(state\.raw, draftMeta\(\)\);/.test(app), 'a link’s model is kept as the draft');
-	assert(/draftKeeper\.note\(state\.raw, draftMeta\(\)\);\n\tleaveLinkAddress\(\);/.test(app), 'an edit leaves the model in the address');
+	assert(/if \(!edited && modelSource\?\.link\) return null;/.test(app), 'a link’s model is kept as the draft');
+	assert((app.match(/draftKeeper\.note\(\);\n\tleaveLinkAddress\(\);/g) ?? []).length === 2, 'an edit leaves the model in the address');
 	// The dialog has its (i), and a Guide heading behind it.
 	assert(/info: dialogInfo\('app-link'\),/.test(app), 'the share dialog has no (i)');
 	const html = readFileSync(new URL('../../kompartment.html', import.meta.url), 'utf8');
@@ -1154,13 +1156,13 @@ test('the running app\u2019s runs: owed rather than dropped, its own Stop, and a
 
 test('every (i) of the App designer has something to say, and its link lands on a Guide heading', async () => {
 	const { appTopic, APP_TOPICS } = await import('../src/ui/appinfo.js');
-	const { parseMarkdown, slug } = await import('../src/ui/markdown.js');
+	const { parseMarkdown, headingId } = await import('../src/ui/markdown.js');
 	const guide = readFileSync(new URL('../GUIDE.md', import.meta.url), 'utf8');
 	const ids = new Set(parseMarkdown(guide).filter((b) => b.type === 'heading').map((b) => b.id));
 	for (const key of APP_TOPICS) {
 		const t = appTopic(key);
 		assert(t && t.title && t.lead, `${key} has nothing to say`);
-		assert(t.more && ids.has(slug(t.more)), `${key}: “Read more” names ${json(t.more)}, which is no heading in the Guide`);
+		assert(t.more && ids.has(headingId(t.more)), `${key}: “Read more” names ${json(t.more)}, which is no heading in the Guide`);
 		const strings = [t.title, ...[t.lead].flat(), ...(t.sections ?? []).flatMap((s) => [s.heading, ...[s.text].flat(), ...(s.list ?? []), ...(s.choices ?? []).flat()])]
 			.filter((x) => typeof x === 'string');
 		for (const x of strings) {
@@ -1189,25 +1191,12 @@ test('every (i) of the App designer has something to say, and its link lands on 
 	}
 });
 
-test('Enter in a box that is read when it is left is the page’s: the box is left, and the key is taken', async () => {
-	const { enterLeaves } = await import('../src/ui/parts.js');
-	const made = [];
-	const box = { blur: () => made.push('left') };
-	const key = (k, more = {}) => ({ key: k, isComposing: false, preventDefault: () => made.push('taken'), ...more });
-	assert(enterLeaves(key('Enter'), box) === true && json(made) === '["taken","left"]', json(made));
-	made.length = 0;
-	// Another key is the box's own, and Enter while a word is being composed is the input method's.
-	assert(enterLeaves(key('a'), box) === false && enterLeaves(key('Escape'), box) === false
-		&& enterLeaves(key('Enter', { isComposing: true }), box) === false && made.length === 0, json(made));
-
-	// A key the page acts on and does not cancel is the browser's as well: every
-	// box of a running app, of the designer and of a scene being drawn that
-	// Enter leaves takes it.
+test('Enter in a box of a running app, of the designer and of a scene has it read, and the key is the page’s', () => {
+	// By the one function that does (see test/keyboard.js): a key the page acts
+	// on and does not cancel is the browser's as well.
 	const src = (file) => readFileSync(new URL(`../src/ui/${file}`, import.meta.url), 'utf8');
-	assert((src('appwidgets.js').match(/addEventListener\('keydown', \(ev\) => enterLeaves\(ev, box\)\)/g) ?? []).length === 2, 'a control’s number box');
-	const designer = src('appdesigner.js');
-	const at = designer.indexOf("if (ev.key !== 'Enter' || ev.isComposing) return;");
-	assert(at > 0 && /ev\.preventDefault\(\);\s+refocus = prop;\s+input\.blur\(\);/.test(designer.slice(at, at + 400)), 'a box of the settings form');
+	assert((src('appwidgets.js').match(/addEventListener\('keydown', \(ev\) => enterTakes\(ev, box\)\)/g) ?? []).length === 2, 'a control’s number box');
+	assert(/if \(!area\) input\.addEventListener\('keydown', \(ev\) => enterTakes\(ev, input\)\);/.test(src('appdesigner.js')), 'a box of the settings form');
 	for (const file of ['appwidgets.js', 'appdesigner.js', 'apprun.js', 'sceneeditor.js', 'sceneview.js']) {
 		assert(!/key === 'Enter'\) \w+\.blur\(\)/.test(src(file)), `${file} leaves a box on Enter and leaves the key to the browser`);
 	}
@@ -1275,6 +1264,52 @@ function partsDocument() {
 	};
 }
 
+/** What a part of an app is handed, with nothing run beside it. */
+const partContext = (tag) => ({
+	live: true, raw: { name: tag }, results: { t: new Float64Array(3), held: new Float64Array(1 << 16) },
+	beside: [], sample: null, timeUnit: 'year', scenarios: [], clock: null,
+	valueOf: () => 1, set() {}, act() {}, viewOf: () => ({}), problemOf: () => null,
+});
+const ONE_OPTION = [{ label: 'one', value: 1 }];
+/** One of each kind of part that needs no picture drawn. */
+const SMALL_PARTS = [
+	{ type: 'button', action: 'run', label: '' },
+	{ type: 'text', text: 'Words.', style: 'body', align: 'left' },
+	{ type: 'slider', target: null, min: 0, max: 1, scale: 'linear', step: null, label: 'Slider' },
+	{ type: 'number', target: null, min: null, max: null, label: 'Number' },
+	{ type: 'dropdown', target: null, options: ONE_OPTION, label: 'Drop-down' },
+	{ type: 'radio', target: null, options: ONE_OPTION, label: 'Options' },
+	{ type: 'switch', target: null, on: 1, off: 0, label: 'Switch' },
+	{ type: 'time', label: 'Time', at: null },
+];
+
+test('what a part of the app has none of is left out, and is not the word for nothing', async () => {
+	// The DOM's own `append` writes null as "null", and a picture without a
+	// caption had that under it.
+	const W = await import('../src/ui/appwidgets.js');
+	const picture = { type: 'image', src: '', alt: '' };
+	const parts = [...SMALL_PARTS, ...SMALL_PARTS.map((c) => ({ ...c, label: '' })), picture, { ...picture, caption: '' }, { ...picture, caption: 'The lake' }];
+	const previous = globalThis.document;
+	globalThis.document = partsDocument();
+	try {
+		for (const c of parts) {
+			const { node } = W.buildComponent({ id: 'p', x: 0, y: 0, w: 2, h: 2, ...c }, partContext('m'));
+			assert(!node.classList.contains('has-problem'), `a ${c.type} part could not be drawn: ${node.children[0]?.children?.[0]?.text}`);
+			const words = [];
+			(function look(at) {
+				for (const kid of at.children ?? []) {
+					assert(kid != null, `a ${c.type} part${c.label === '' ? ' without a label' : ''} writes ${kid} in .${at.className}`);
+					if (typeof kid === 'string' || kid.nodeType === 3) words.push(kid.text ?? kid);
+					look(kid);
+				}
+			}(node));
+			if (c.type === 'image') assert(words.includes('The lake') === !!c.caption, `the caption ${c.caption} is written ${json(words)}`);
+		}
+	} finally {
+		globalThis.document = previous;
+	}
+});
+
 test('a part of the app lets go of what it was drawn with once it is handed what it is drawn with now', async () => {
 	// What a part is handed holds the run on show, the runs beside it and the
 	// app's sample of the spread -- on an assessment a run's series the page has
@@ -1287,26 +1322,10 @@ test('a part of the app lets go of what it was drawn with once it is handed what
 	const gc = (await import('node:vm')).runInNewContext('gc');
 	const settle = () => new Promise((done) => setTimeout(done, 0));
 	const W = await import('../src/ui/appwidgets.js');
-	const context = (tag) => ({
-		live: true, raw: { name: tag }, results: { t: new Float64Array(3), held: new Float64Array(1 << 16) },
-		beside: [], sample: null, timeUnit: 'year', scenarios: [], clock: null,
-		valueOf: () => 1, set() {}, act() {}, viewOf: () => ({}), problemOf: () => null,
-	});
-	const option = [{ label: 'one', value: 1 }];
-	const kinds = [
-		{ type: 'button', action: 'run', label: '' },
-		{ type: 'text', text: 'Words.', style: 'body', align: 'left' },
-		{ type: 'slider', target: null, min: 0, max: 1, scale: 'linear', step: null, label: 'Slider' },
-		{ type: 'number', target: null, min: null, max: null, label: 'Number' },
-		{ type: 'dropdown', target: null, options: option, label: 'Drop-down' },
-		{ type: 'radio', target: null, options: option, label: 'Options' },
-		{ type: 'switch', target: null, on: 1, off: 0, label: 'Switch' },
-		{ type: 'time', label: 'Time', at: null },
-	];
 	// Drawn in a function of its own, so that nothing here but the WeakRef
 	// still knows the first context once it returns.
 	const drawn = (c) => {
-		const first = context('first');
+		const first = partContext('first');
 		return { widget: W.buildComponent({ id: `p-${c.type}`, x: 0, y: 0, w: 2, h: 2, ...c }, first), first: new WeakRef(first) };
 	};
 	// Drawn and handed another while the stand-in document is up, and nothing
@@ -1316,9 +1335,9 @@ test('a part of the app lets go of what it was drawn with once it is handed what
 	globalThis.document = partsDocument();
 	let parts;
 	try {
-		parts = kinds.map((c) => {
+		parts = SMALL_PARTS.map((c) => {
 			const made = drawn(c);
-			made.widget.update(context('now'));
+			made.widget.update(partContext('now'));
 			return made;
 		});
 	} finally {
@@ -1328,7 +1347,7 @@ test('a part of the app lets go of what it was drawn with once it is handed what
 	gc();
 	await settle();
 	gc();
-	for (const [k, c] of kinds.entries()) {
+	for (const [k, c] of SMALL_PARTS.entries()) {
 		assert(parts[k].first.deref() === undefined, `a ${c.type} part keeps the context it was first drawn with, and the run in it`);
 	}
 	// The parts themselves still drawn until here.

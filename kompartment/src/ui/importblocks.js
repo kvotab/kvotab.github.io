@@ -25,7 +25,7 @@ import { openModal, closeModal } from './modal.js';
 import { blockIcon } from './icons.js';
 import { parentOf, isWithin } from '../domain/systems.js';
 import { dialogInfo } from './dialoginfo.js';
-import { el, openInAnswer } from './parts.js';
+import { asRead, el, openInAnswer, isRunKey } from './parts.js';
 
 /** How many rows a search draws before it says how many more there are. */
 const ROWS = 400;
@@ -68,7 +68,8 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
  * Opens the importer.
  *
  * @param {object} opts
- * @param {object} opts.target the model being imported into
+ * @param {() => object} opts.target the model being imported into, as it is: a step
+ *   of undo behind the window puts another in its place
  * @param {object} opts.source the model read from the file
  * @param {string} opts.fileName what to call it
  * @param {(report: object) => void} opts.onImport given the applied report
@@ -76,7 +77,7 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
  * @param {() => void} [opts.onPickAnother]
  */
 export function openImportDialog(opts) {
-	const { source } = opts;
+	const { source, target: targetNow } = opts;
 	ui = {
 		// `source` is the *model being read from* -- not an inflow, and not a
 		// source term. A sweep that renamed the block kind took this field's
@@ -84,6 +85,8 @@ export function openImportDialog(opts) {
 		// block import threw before the dialog could draw. The fields here
 		// come from `...opts`, which is why no test caught it; one does now.
 		...opts,
+		targetNow,
+		target: targetNow(),
 		// Names of blocks, and paths of whole sub-systems.
 		picked: new Set(),
 		filter: { query: '', kinds: new Set() },
@@ -93,7 +96,10 @@ export function openImportDialog(opts) {
 		// filters, so that a search starts with everything it finds open.
 		searchShut: null,
 		bringNeeded: true,
+		// What becomes of each list: as it was chosen (`given`), else as it is
+		// proposed for this model and what is ticked.
 		choices: {},
+		given: {},
 		// null is "wherever they were" -- the sub-systems they came from, made
 		// in this model if it has none of that name.
 		into: null,
@@ -106,7 +112,7 @@ export function openImportDialog(opts) {
 	const all = ed.allBlocks(source).map((b) => ed.qualifiedName(b));
 	if (all.length && all.length <= 12) for (const n of all) ui.picked.add(n);
 
-	openModal({
+	ui.modal = openModal({
 		info: dialogInfo('import-blocks'),
 		wide: true,
 		title: () => 'Import blocks',
@@ -123,24 +129,34 @@ export function openImportDialog(opts) {
 function restate() {
 	const names = [...ui.picked];
 	ui.error = null;
+	// A step of undo behind the window may have taken it away.
+	if (ui.into && !ed.systems(ui.target).includes(ui.into)) ui.into = null;
 	try {
 		ui.survey = names.length
-			? imp.surveyImport(ui.target, ui.source, names, { bringNeeded: ui.bringNeeded })
+			? imp.surveyImport(ui.target, ui.source, names, { bringNeeded: ui.bringNeeded, into: ui.into })
 			: null;
 	} catch (e) {
 		ui.survey = null;
 		ui.error = e.message;
 	}
-	// Answers are kept across a change of selection where they still apply: a
-	// list that is still involved keeps what was said about it, and one that
-	// is no longer is forgotten rather than quietly applied later.
+	// Answers that were given are kept across a change of selection where they
+	// still apply: a list that is still involved keeps what was said about it,
+	// and one that is no longer is forgotten rather than quietly applied later.
 	const fresh = ui.survey ? imp.defaultChoices(ui.survey) : {};
-	const kept = {};
-	for (const [name, def] of Object.entries(fresh)) {
-		const was = ui.choices[name];
-		kept[name] = was && validChoice(ui.survey, name, was) ? was : def;
+	const given = {};
+	for (const name of Object.keys(fresh)) {
+		const was = ui.given[name];
+		if (was && validChoice(ui.survey, name, was)) given[name] = was;
 	}
-	ui.choices = kept;
+	ui.given = given;
+	ui.choices = { ...fresh, ...given };
+	changed();
+}
+
+/** Takes what was chosen for a list. */
+function choose(name, choice) {
+	ui.given[name] = choice;
+	ui.choices[name] = choice;
 	changed();
 }
 
@@ -160,14 +176,19 @@ function changed() {
  * asked once the clicking stops rather than on every tick -- and it is asked
  * by actually doing the import on a copy and building it, because a rule
  * written here to predict the answer would be a second implementation of the
- * builder's dimension algebra, and the wrong one.
+ * builder's dimension algebra, and the wrong one. Where that takes longer than
+ * anybody waits for at a tick, it is asked when it is asked for.
  */
-function scheduleCheck() {
+function scheduleCheck({ now = false } = {}) {
 	clearTimeout(checkTimer);
 	if (!ui) return;
-	if (ui.checkCost > CHECK_BUDGET) return;
-	ui.check = ui.survey?.count ? { pending: true } : null;
-	checkTimer = setTimeout(runCheck, 400);
+	const count = ui.survey?.count;
+	if (count && !now && ui.checkCost > CHECK_BUDGET) {
+		ui.check = { slow: true };
+		return;
+	}
+	ui.check = count ? { pending: true } : null;
+	checkTimer = setTimeout(runCheck, now ? 30 : 400);
 }
 
 function runCheck() {
@@ -206,16 +227,24 @@ function validChoice(survey, name, choice) {
 	return row.candidates.some((c) => c.name === choice.into);
 }
 
+/** Has the window built again, from `ui`: with its lists and the keyboard where they are. */
 function redraw() {
-	// The modal rebuilds its body from `build`, which reads `ui`.
-	const body = document.querySelector('.modal-body');
-	if (!body) return;
-	body.replaceChildren();
-	build(body);
+	ui?.modal?.refresh();
+}
+
+/** Takes the model as it is now, where a step of undo has put another in place of the one looked at. Whether it had. */
+function targetMoved() {
+	const now = ui.targetNow();
+	if (now === ui.target) return false;
+	ui.target = now;
+	ui.baseOk = undefined;
+	return true;
 }
 
 function build(body) {
 	if (!ui) return;
+	// Worked out again for it, which has the window built again.
+	if (targetMoved()) queueMicrotask(() => { if (ui) restate(); });
 	body.append(el('div', { className: 'imp' },
 		el('div', { className: 'imp-panes' }, pickPane(), planPane()),
 		footer()));
@@ -224,24 +253,17 @@ function build(body) {
 // --- the left pane: what the file holds -------------------------------------
 
 function pickPane() {
-	const pane = el('section', { className: 'imp-pane imp-pick' });
+	const pane = el('section', { className: 'imp-pane imp-pick', 'data-shows': [...ui.filter.kinds].sort().join(' ') });
 
 	const search = el('input', {
 		type: 'search', className: 'search-input', value: ui.filter.query,
 		placeholder: 'Find a block — try Kd, or *_out',
+		'aria-label': 'Find a block in the file',
 		spellcheck: false,
 		title: 'Matches anywhere in the name. With * or ? it is a pattern over '
 			+ 'the whole name.',
 	});
-	search.addEventListener('input', () => {
-		ui.filter.query = search.value;
-		redraw();
-		// Redrawing takes the caret with it, and this is the one field typed
-		// into continuously.
-		const again = document.querySelector('.imp-pick .search-input');
-		again?.focus();
-		again?.setSelectionRange(again.value.length, again.value.length);
-	});
+	search.addEventListener('input', () => { ui.filter.query = search.value; redraw(); });
 
 	const kinds = el('div', { className: 'imp-kinds' });
 	const present = new Map();
@@ -253,8 +275,8 @@ function pickPane() {
 		const chip = el('button', {
 			type: 'button',
 			className: `chip${on ? ' is-on' : ''}`,
-			title: `${plural(n, kind.replace(/_/g, ' '))} in the file`,
-		}, `${kind.replace(/_/g, ' ')} ${n}`);
+			title: `${plural(n, ed.kindName(kind), (ed.KIND_LABEL[kind] ?? `${kind}s`).toLowerCase())} in the file`,
+		}, `${ed.kindName(kind)} ${n}`);
 		chip.addEventListener('click', () => {
 			if (on) ui.filter.kinds.delete(kind); else ui.filter.kinds.add(kind);
 			redraw();
@@ -441,7 +463,7 @@ function rowGesture(row, box, inert, name, apply) {
 	// Space and Enter on the focused box: the click it produces is handled
 	// above, so nothing else is needed -- but a plain Enter inside the dialog
 	// must not reach the form and count as Import.
-	box.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ev.preventDefault(); });
+	box.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !isRunKey(ev)) ev.preventDefault(); });
 }
 
 /**
@@ -500,7 +522,7 @@ function systemRow(node, depth, open) {
 	// rather than the tree's own.
 	const twisty = el('button', {
 		type: 'button', className: 'imp-twisty',
-		'aria-label': open ? 'Collapse' : 'Expand',
+		'aria-label': `The blocks in ${node.path}`,
 		'aria-expanded': open ? 'true' : 'false',
 	}, open ? '▾' : '▸');
 	twisty.addEventListener('click', (ev) => {
@@ -570,7 +592,7 @@ function blockRow(b, depth) {
 function planPane() {
 	const pane = el('section', { className: 'imp-pane imp-plan' });
 	if (ui.error) {
-		pane.append(el('p', { className: 'imp-problem' }, ui.error));
+		pane.append(el('p', { className: 'imp-problem' }, asRead(ui.error)));
 		return pane;
 	}
 	const s = ui.survey;
@@ -633,15 +655,26 @@ function planPane() {
 		]));
 	}
 
+	const apart = imp.unitsApart(ui.target, ui.source, s);
+	if (apart.length) {
+		pane.append(group('Units', apart.map(({ what, theirs, ours }) => el('p', { className: 'imp-warn' },
+			what === 'time' ? `The file counts time in ${theirs}s and this model in ${ours}s. `
+				: `The file measures its radionuclides in ${theirs} and this model in ${ours}. `,
+			'The numbers arrive as they are written.'))));
+	}
+
 	// The answer everything above is a reason for.
 	if (ui.check) {
 		pane.append(group('Afterwards', [
 			ui.check.pending ? el('p', { className: 'hint' }, 'Checking whether it builds…')
 				: ui.check.skipped ? el('p', { className: 'hint' },
 					`Not checked: ${ui.check.skipped}.`)
+					: ui.check.slow ? el('p', { className: 'hint' },
+						'Not checked: whether a model of this size builds takes more than a second to find out. ',
+						checkNow())
 					: ui.check.ok ? el('p', { className: 'imp-ok' }, 'The model still builds.')
 						: el('p', { className: 'imp-warn' },
-							'The model will not build: ', el('b', {}, ui.check.message)),
+							'The model will not build: ', el('b', {}, asRead(ui.check.message))),
 			ui.check.ok === false ? el('p', { className: 'hint' },
 				'It can still be imported — the strip under the tabs will say the same '
 				+ 'thing, and Cmd+Z takes the whole import back.') : null,
@@ -651,8 +684,8 @@ function planPane() {
 	if (s.clashes.length) {
 		pane.append(group('Names already used', [
 			el('p', { className: 'hint' },
-				'A name that is taken where the block lands gets a number, the way a '
-				+ 'paste does.'),
+				'A name gets a number, the way a paste gives it one, where it is taken '
+				+ 'or where an equation that comes would read another block by it.'),
 			el('ul', { className: 'imp-renames' },
 				...s.clashes.slice(0, NAMED).map(([from, to]) => el('li', {},
 					el('code', {}, from), ' → ', el('code', {}, to)))),
@@ -662,6 +695,13 @@ function planPane() {
 		]));
 	}
 	return pane;
+}
+
+/** Asks whether it builds, where the window does not by itself. */
+function checkNow() {
+	const button = el('button', { type: 'button', className: 'ghost' }, 'Check now');
+	button.addEventListener('click', () => { scheduleCheck({ now: true }); redraw(); });
+	return button;
 }
 
 function group(title, kids) {
@@ -675,11 +715,12 @@ function toggle(label, on, title, onChange) {
 	return el('label', { className: 'imp-toggle', title }, box, label);
 }
 
+/** The first of some names, and how many more there are. */
+const some = (list) => list.slice(0, NAMED).join(', ') + (list.length > NAMED ? ` and ${list.length - NAMED} more` : '');
+
 function names(label, list) {
 	return el('p', { className: 'imp-line' },
-		el('span', { className: 'imp-label' }, `${label}: `),
-		list.slice(0, NAMED).join(', '),
-		list.length > NAMED ? ` and ${list.length - NAMED} more` : '');
+		el('span', { className: 'imp-label' }, `${label}: `), some(list));
 }
 
 /**
@@ -702,40 +743,55 @@ function listRow(row) {
 	for (const c of row.candidates) {
 		add(`use:${c.name}`,
 			(c.name === row.name ? `Use ${c.name}` : `Use ${c.name} instead`)
-			+ (c.material ? ' — the radionuclides' : ''),
+			+ (c.nuclides ? ' — the radionuclides' : c.material ? ' — the materials' : c.scenarios ? ' — the scenarios' : ''),
 			choice.mode === 'use' && choice.into === c.name);
 	}
 	add('drop', 'Drop the dimension', choice.mode === 'drop');
 	sel.addEventListener('change', () => {
 		const v = sel.value;
-		ui.choices[row.name] = v === 'add' ? { mode: 'add', into: null, widen: false }
+		choose(row.name, v === 'add' ? { mode: 'add', into: null, widen: false }
 			: v === 'drop' ? { mode: 'drop', into: null, widen: false }
-				: { mode: 'use', into: v.slice(4), widen: false };
-		changed();
+				: { mode: 'use', into: v.slice(4), widen: !!row.candidates.find((c) => c.name === v.slice(4))?.idle });
 	});
 
-	const cost = imp.costOf(row, choice);
+	const cost = imp.costOf(row, choice, ui.survey, ui.choices);
 	const kids = [
 		el('div', { className: 'imp-list-head' },
 			el('span', { className: 'imp-list-name' }, row.name),
 			sel),
 	];
-	if (choice.mode === 'use' && (cost.missing?.length || cost.adding?.length)) {
-		const missing = cost.missing?.length ? cost.missing : cost.adding;
+	if (choice.mode === 'use') {
 		const c = row.candidates.find((x) => x.name === choice.into);
-		kids.push(toggle(
-			`Add ${plural(missing.length, 'index', 'indices')} to ${choice.into}`,
-			!!choice.widen,
-			`${c?.users ?? 0} block${c?.users === 1 ? '' : 's'} in this model are `
-			+ `indexed by ${choice.into}, and every one of them gains a column. `
-			+ 'Leave it off to keep this model as it is.',
-			(on) => { ui.choices[row.name].widen = on; changed(); },
-		));
-		kids.push(el('p', { className: choice.widen ? 'hint' : 'imp-warn' },
-			choice.widen
-				? `${missing.join(', ')} — added.`
-				: `${missing.join(', ')} — not in ${choice.into}`
-					+ (cost.lost ? `, so ${plural(cost.lost, 'value')} will be dropped.` : '.')));
+		// What it could be given, ticked or not.
+		const { adding, above } = choice.widen ? cost : imp.costOf(row, { ...choice, widen: true }, ui.survey, ui.choices);
+		const lists = [choice.into, ...above ?? []];
+		const users = row.candidates.reduce((n, x) => n + (lists.includes(x.name) ? x.users : 0), 0);
+		if (adding.length) {
+			kids.push(toggle(
+				`Add ${plural(adding.length, 'index', 'indices')} to ${lists.join(' and ')}`,
+				!!choice.widen,
+				c?.idle ? `No block of this model is indexed by ${choice.into}, so nothing in it changes.`
+					: `${plural(users, 'block')} in this model ${users === 1 ? 'is' : 'are'} `
+					+ `indexed by ${lists.join(' or ')}, and ${users === 1 ? 'it' : 'every one of them'} gains a column. `
+					+ 'Leave it off to keep this model as it is.',
+				(on) => choose(row.name, { ...choice, widen: on }),
+			));
+			if (choice.widen) kids.push(el('p', { className: 'hint' }, `${some(adding)} — added.`));
+		}
+		if (cost.missing.length) {
+			// What a list that is worked out from the model has not, none defined from it can be given.
+			const root = cost.missing.some((i) => !adding.includes(i)) ? ui.survey.ours.get(choice.into)?.of : null;
+			kids.push(el('p', { className: 'imp-warn' },
+				`${some(cost.missing)} — not in ${root ?? choice.into}`
+				+ (root ? `, which ${choice.into} is a sub-set of` : '')
+				+ (cost.lost ? `, so ${plural(cost.lost, 'value')} will be dropped.` : '.')));
+		}
+		if (cost.also.length) {
+			kids.push(el('p', { className: 'imp-warn' },
+				`${some(cost.also)} — in ${choice.into} here, and not in the file. An equation that comes picks `
+				+ `${cost.also.length === 1 ? 'it' : 'them'} in brackets from another list of the same block, and will pick `
+				+ `${cost.also.length === 1 ? 'it' : 'them'} from both.`));
+		}
 	}
 	if (choice.mode === 'drop') {
 		kids.push(el('p', { className: 'imp-warn' },
@@ -743,10 +799,27 @@ function listRow(row) {
 			+ (row.values ? `, and ${plural(row.values, 'value')} under it go.` : '.')));
 	}
 	if (choice.mode === 'add' && row.incoming) {
-		kids.push(el('p', { className: 'hint' },
-			`${plural((row.incoming.indices ?? []).length, 'index', 'indices')}`
-			+ `${row.incoming.for_contaminants ? ', as this model’s radionuclides' : ''}`
-			+ `${row.incoming.sub_set_of ? `, a sub-set of ${row.incoming.sub_set_of}` : ''}.`));
+		const all = (row.incoming.indices ?? []).length;
+		const left = all - cost.missing.length;
+		if (left || !all) {
+			kids.push(el('p', { className: 'hint' },
+				`${plural(left, 'index', 'indices')}`
+				+ `${row.incoming.for_nuclides ? ', as this model’s radionuclides' : row.incoming.for_contaminants ? ', as this model’s materials' : ''}`
+				+ `${row.incoming.sub_set_of ? `, a sub-set of ${cost.of ?? row.incoming.sub_set_of}` : ''}.`));
+		}
+		if (cost.missing.length) {
+			// The tick that adds them is on the row of the list it is defined from.
+			kids.push(el('p', { className: 'imp-warn' },
+				(left ? `${some(cost.missing)} — not in ${cost.of}, so left out of ${row.name}`
+					: `None of its indices is in ${cost.of}, so the blocks arrive with no ${row.name} dimension`)
+				+ (cost.lost ? `, and ${plural(cost.lost, 'value')} will be dropped.` : '.')));
+		}
+		if (cost.ungrouped?.length) {
+			kids.push(el('p', { className: 'imp-warn' },
+				`${some(cost.ungrouped)} — in ${cost.of} here, and in no group of ${row.name}. What reads ${row.name} `
+				+ `for every index of ${cost.of} will not build until ${cost.ungrouped.length === 1 ? 'it is' : 'they are'} `
+				+ 'put in one, on the Index lists tab.'));
+		}
 		// A list of blocks, arriving in a model that has blocks of its own.
 		if (row.uncovered) {
 			kids.push(el('p', { className: 'imp-warn' },
@@ -755,6 +828,11 @@ function listRow(row) {
 				+ 'the two will not build until it does — which is a modelling '
 				+ 'decision, so it is left to you on the Index lists tab.'));
 		}
+	}
+	for (const [list, indices] of cost.off ?? []) {
+		kids.push(el('p', { className: 'imp-warn' },
+			`${some(indices)} — switched off in ${list}, and named by an equation that comes, which has no `
+			+ `value there until ${indices.length === 1 ? 'it is' : 'they are'} switched on.`));
 	}
 	return el('div', { className: 'imp-list' }, ...kids);
 }
@@ -772,7 +850,8 @@ function footer() {
 	}
 	where.addEventListener('change', () => {
 		ui.into = where.value === '\u0000keep' ? null : where.value;
-		redraw();
+		// Which names are free is by where they land.
+		restate();
 	});
 
 	const go = el('button', {
@@ -787,7 +866,8 @@ function footer() {
 	const another = el('button', {
 		className: 'ghost', type: 'button', title: 'Read a different file',
 	}, 'Another file…');
-	another.addEventListener('click', () => { closeModal(); ui?.onPickAnother?.(); });
+	// Closing the window lets go of `ui`.
+	another.addEventListener('click', () => { const { onPickAnother } = ui; closeModal(); onPickAnother(); });
 
 	return el('div', { className: 'imp-foot' },
 		el('label', { className: 'imp-into' }, 'Into', where),
@@ -797,6 +877,7 @@ function footer() {
 }
 
 function doImport() {
+	if (targetMoved()) { restate(); if (!ui.survey?.count) return; }
 	const { target, source, survey, choices, into } = ui;
 	try {
 		const report = imp.applyImport(target, source, survey, choices, { into });
@@ -806,6 +887,6 @@ function doImport() {
 	} catch (e) {
 		ui.error = e.message;
 		redraw();
-		ui.onStatus?.(e.message, 'warn');
+		ui.onStatus?.(e, 'warn');
 	}
 }

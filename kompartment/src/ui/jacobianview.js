@@ -145,24 +145,26 @@ const num = (v) => v.toLocaleString();
  * @param {object|null} opts.check    from `checkJacobian`, or null if not asked
  * @param {object|null} opts.stats    the last run's statistics
  * @param {string|null} opts.busy     'pattern' | 'check' | null
+ * @param {string|null} opts.failed   why the last question had no answer, in words
  * @param {number} opts.progress      0..1 while checking
  * @param {() => void} opts.onCheck
  * @param {() => void} opts.onDraw
  */
 export function renderJacobianView(host, opts = {}) {
-	const { pattern: drawn, check, stats, busy, progress = 0, onCheck, onDraw } = opts;
+	const { pattern: drawn, check, stats, busy, failed = null, progress = 0, onCheck, onDraw } = opts;
 	host.replaceChildren();
 
+	// Asked for as the view is opened, and not while a run is going, which the
+	// worker that would answer is making.
 	if (!drawn) {
-		host.append(el('p', { className: 'hint' },
-			busy === 'pattern'
-				? 'Building the model…'
-				: 'The matrix df/dy the stiff solvers are handed, drawn as its sparsity pattern.'));
-		if (busy !== 'pattern') {
-			const b = el('button', { className: 'primary', type: 'button' }, 'Draw it');
+		if (failed) {
+			const b = el('button', { type: 'button' }, 'Try again');
 			b.addEventListener('click', () => onDraw?.());
-			host.append(el('p', {}, b));
+			host.append(el('p', { className: 'prob-warn', role: 'status' }, `The matrix could not be drawn. ${failed}`), el('p', {}, b));
+			return;
 		}
+		host.append(el('p', { className: 'hint' }, busy === 'pattern' ? 'Building the model…'
+			: 'The matrix df/dy the stiff solvers are handed is drawn when the run that is going is over.'));
 		return;
 	}
 
@@ -246,7 +248,7 @@ export function renderJacobianView(host, opts = {}) {
 	host.append(el('div', { className: 'jac-split' }, figure, info));
 
 	// --- the check -----------------------------------------------------------
-	host.append(renderCheck({ drawn, check, busy, progress, onCheck }));
+	host.append(renderCheck({ drawn, check, busy, failed, progress, onCheck }));
 
 	// --- painting and the hover ---------------------------------------------
 	const draw = () => {
@@ -293,19 +295,24 @@ export function renderJacobianView(host, opts = {}) {
 	}
 }
 
+/** How far the comparison has come, in the bar that says so: 0 to 1. */
+export function showCheckProgress(host, progress) {
+	const bar = host.querySelector('.jac-bar-fill');
+	if (bar) bar.style.width = `${Math.round(Math.min(1, progress) * 100)}%`;
+}
+
 /** The comparison, which is asked for separately because it is the slow half. */
-function renderCheck({ drawn, check, busy, progress, onCheck }) {
+function renderCheck({ drawn, check, busy, failed, progress, onCheck }) {
 	const checks = el('div', { className: 'jac-checks' });
 	checks.append(el('h3', {}, 'Against finite differences'));
 
 	if (busy === 'check') {
 		checks.append(el('p', {}, 'Comparing the generated matrix with finite differences…'));
-		const bar = el('div', { className: 'jac-bar' },
-			el('div', { className: 'jac-bar-fill' }));
-		bar.firstChild.style.width = `${Math.round(Math.min(1, progress) * 100)}%`;
-		checks.append(bar);
+		checks.append(el('div', { className: 'jac-bar' }, el('div', { className: 'jac-bar-fill' })));
+		showCheckProgress(checks, progress);
 		return checks;
 	}
+	if (failed) checks.append(el('p', { className: 'prob-warn', role: 'status' }, `The values could not be checked. ${failed}`));
 
 	if (!check) {
 		checks.append(el('p', {},

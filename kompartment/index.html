@@ -109,10 +109,19 @@
 		     offering it; see renderHistoryButtons in app.js. -->
 		<span class="tool-pair tool-history">
 			<button id="undo" class="ghost icon" type="button" disabled
-				aria-label="Undo" title="Nothing to undo (Cmd/Ctrl+Z)">↶</button>
+				aria-label="Undo" title="Nothing to undo (Cmd/Ctrl+Z)"><svg viewBox="0 0 16 16"
+				width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"
+				stroke-linejoin="round" aria-hidden="true" focusable="false"><path
+				d="M5.5 2.5 2 6l3.5 3.5M2 6h8a4 4 0 0 1 0 8H6.5"/></svg></button>
 			<button id="redo" class="ghost icon" type="button" disabled
-				aria-label="Redo" title="Nothing to redo (Cmd/Ctrl+Shift+Z)">↷</button>
+				aria-label="Redo" title="Nothing to redo (Cmd/Ctrl+Shift+Z)"><svg viewBox="0 0 16 16"
+				width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"
+				stroke-linejoin="round" aria-hidden="true" focusable="false"><path
+				d="M10.5 2.5 14 6l-3.5 3.5M14 6H6a4 4 0 0 0 0 8h3.5"/></svg></button>
 		</span>
+		<!-- Everything the tool does and everywhere it goes, by name. Its picture
+		     and its keys are put in by app.js, which knows whose keyboard it is. -->
+		<button id="find" class="ghost" type="button" aria-label="Commands" aria-keyshortcuts="Meta+K Control+K"></button>
 		<!-- Only when the model has warnings and their list has been put away:
 		     the marks stay on the diagram and in the tree, but the summary is
 		     gone, and this is the way back to it. See renderWarningButton in
@@ -126,6 +135,11 @@
 		<button id="run" class="primary" type="button" title="Run the simulation (Cmd/Ctrl+Enter)">
 			Run<span id="dirty" class="dot-dirty" aria-hidden="true"></span>
 		</button>
+		<!-- What can be asked of the model beyond running it, whatever the model
+		     has and whatever has been run: an analysis that has to wait is there,
+		     and says what for. See openAnalyses in app.js. -->
+		<button id="analyse" class="ghost" type="button">Analyse<span
+			class="menu-caret" aria-hidden="true">▾</span></button>
 		<!-- Where a run is solved: in the browser, or -- served by serve.py --
 		     on the Python or the Julia engine on this machine. Shown only when
 		     the server says it has engines; see findEngines in app.js. -->
@@ -135,7 +149,7 @@
 			<option value="julia">on Julia</option>
 			<option value="cpp">on C++</option>
 		</select>
-		<button id="theme" class="ghost" type="button" title="Cycle light / dark / system">◐</button>
+		<button id="theme" class="ghost" type="button" title="Cycle light / dark / system" aria-label="Theme">◐</button>
 	</header>
 
 	<main>
@@ -174,7 +188,7 @@
 				title="Drag to resize the left panel; double-click for its usual width"></div>
 			<button class="pane-toggle" type="button" data-pane="left"
 				aria-controls="sidebar" aria-expanded="true"
-				title="Hide the left panel">&lsaquo;</button>
+				title="Hide the left panel" aria-label="Hide the left panel">&lsaquo;</button>
 		</div>
 
 		<section id="workspace">
@@ -183,6 +197,7 @@
 				<button class="tab" role="tab" data-tab="matrix" aria-selected="false">Matrix</button>
 				<button class="tab" role="tab" data-tab="indexlists" aria-selected="false"
 					title="The model’s dimensions: indices, sub-sets, mappings, and the half-lives and decay chains of the radionuclide list">Index lists</button>
+				<button class="tab" role="tab" data-tab="inputs" aria-selected="false">Inputs</button>
 				<button class="tab" role="tab" data-tab="chart" aria-selected="false">Chart</button>
 				<button class="tab" role="tab" data-tab="table" aria-selected="false">Table</button>
 				<!-- A page of controls and results over the model, for somebody
@@ -206,6 +221,12 @@
 			     there unrunnable with nothing on screen saying why. -->
 			<div class="error" id="error" hidden></div>
 
+			<!-- That the tool itself went wrong, which is not a problem of the
+			     model's and does not go when the model is mended: on a line of
+			     its own, with the report there is to send. See
+			     ./src/ui/faultstrip.js. -->
+			<div class="draft-offer fault-line" id="fault-line" role="alert" hidden></div>
+
 			<!-- What this tab was working on when it was last open, offered
 			     back. Above the tabs for the same reason the error strip is:
 			     it is about the whole window, and it has to be seen before
@@ -220,6 +241,10 @@
 			     aside.js; it goes when it is answered or the new model is edited,
 			     and the model stays in the list at the top under Put aside. -->
 			<div class="draft-offer" id="aside-offer" role="status" hidden></div>
+
+			<!-- The first model, step by step: what to do next, for whoever has
+			     asked to be shown. See ./src/ui/firststeps.js. -->
+			<div class="draft-offer first-steps" id="first-steps" role="status" hidden></div>
 
 			<div class="work-body">
 				<div class="panels">
@@ -247,6 +272,9 @@
 					<div class="panel" id="panel-matrix" role="tabpanel"></div>
 
 					<div class="panel" id="panel-indexlists" role="tabpanel"></div>
+
+					<!-- Every number of the model in one table: ./src/ui/inputstable.js. -->
+					<div class="panel" id="panel-inputs" role="tabpanel"></div>
 
 					<div class="panel" id="panel-chart" role="tabpanel">
 						<div class="panel-bars">

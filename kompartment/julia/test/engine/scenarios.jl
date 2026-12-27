@@ -26,4 +26,39 @@ const K = Kompartment
     @test startswith(String(write_scenarios_hdf5(one)), "\x89HDF")
 end
 
+@testset "a flux kept to a part of the scenarios runs in that part" begin
+    # 100 of a thing, and a loss of 0.2 a year for ten years written for `b` of a sub-set of the scenarios, or for the
+    # group `y` of them: exp(-2) of it left in the scenarios that is, and the whole of it in the others.
+    lists = """{"name": "Case", "for_scenarios": true, "indices": ["a", "b", "c"]},
+        {"name": "Wet", "sub_set_of": "Case", "indices": ["a", "b"]},
+        {"name": "Class", "indices": ["x", "y"], "mapping": {"to": "Case", "pairs": [{"from": "x", "to": "a"},
+            {"from": "y", "to": "b"}, {"from": "y", "to": "c"}]}}"""
+    for (over, at, lost) in (("Wet", "b", ["b"]), ("Class", "y", ["b", "c"]))
+        m = K.from_json("""{"name": "Part", "index_lists": [$lists], "compartments": [{"name": "A", "index_lists": ["Case"], "initial": "100"}],
+            "simulation": {"start_time": 0, "end_time": 10, "output_points": 3, "spacing": "linear", "rtol": 1e-8, "abstol": 1e-10},
+            "transfers": [{"name": "Loss", "from": "A", "to": null, "rate": "0", "index_lists": ["$over"],
+                           "entries": [{"index": {"$over": "$at"}, "rate": "0.2"}]}]}""")
+        for (scenario, r) in run_scenarios(m)
+            @test isapprox(r["A"][end], scenario in lost ? 100 * exp(-2) : 100; rtol=1e-6)
+        end
+    end
+end
+
+@testset "a constant with a value per scenario, and the list a file of results calls them by" begin
+    # Also where it is a sub-set of the scenarios that says so, and the constant has values over that.
+    m = K.from_json("""{"name": "Turns", "index_lists": [{"name": "Case", "indices": ["a", "b", "c"]},
+            {"name": "Wet", "sub_set_of": "Case", "for_scenarios": true, "indices": ["a", "b"]}],
+        "parameters": [{"name": "t_on", "value": 1, "index_lists": ["Case"],
+                        "entries": [{"index": {"Case": "b"}, "value": 5}, {"index": {"Case": "c"}, "value": 7}]},
+                       {"name": "u_on", "value": 2, "index_lists": ["Wet"], "entries": [{"index": {"Wet": "b"}, "value": 6}]}],
+        "compartments": [{"name": "A", "initial": "1"}], "expressions": [{"name": "E", "equation": "t_on + u_on"}],
+        "simulation": {"start_time": 0, "end_time": 10, "output_points": 3, "spacing": "linear", "switch_times": ["t_on", "u_on"]}}""")
+    runs = run_scenarios(m)
+    for (scenario, times) in ("a" => [1, 2], "b" => [5, 6], "c" => [2, 7])
+        m.scenario = scenario
+        @test K.switch_times(K.project(m)) == times && all(==(sum(times)), runs[scenario]["E"])
+    end
+    @test K.scenarios_tree(runs).children["A"].attrs["IndexLists"] == ["Case"]
+end
+
 end # module

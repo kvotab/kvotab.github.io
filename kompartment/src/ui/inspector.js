@@ -19,7 +19,6 @@ import {
 } from '../domain/systems.js';
 import { shapeNames, shapeLabel } from './shapes.js';
 import { section as part } from './parts.js';
-import { menuPress } from './touch.js';
 import { INTERPOLATIONS, INTERPOLATION_BLURB } from '../domain/lookup.js';
 import {
 	FARF_HELP,
@@ -40,8 +39,9 @@ import {
 	isSemiAnalytic,
 	surfaceOf,
 } from '../domain/farfield.js';
-import { pointsBox, sparkPath } from './lookup-editor.js';
+import { pointsBox, rowsFor } from './lookup-editor.js';
 import * as qa from '../domain/qa.js';
+import { nowAt, placeOf } from './presses.js';
 import { symbolNodes } from './symbol.js';
 import { attachCompletion, equationLook } from './complete.js';
 import { equationBox } from './equationbox.js';
@@ -53,7 +53,7 @@ import {
 	OPERATION_BLURB,
 	operatedList,
 } from '../domain/reduce.js';
-import { summariseTable, describeSharedDims } from './summary.js';
+import { summariseTable, describeGiven } from './summary.js';
 import { openPDFEditor } from './pdfeditor.js';
 import { describePDF } from '../domain/pdf.js';
 import {
@@ -68,16 +68,20 @@ import {
 	DIRECTION_BLURB,
 } from '../domain/recorders.js';
 
-/**
- * What the first column of a per-index grid is called, where "value" would be
- * wrong. Only the far-field block: everything else has one value, and that is
- * what "value" means.
- */
-// Read off `ENTRY_KEY`, not written out again: the first column *is* whatever
-// that says, and naming it separately is how it came to be headed T_w over a
-// column of K_d,f values.
-const PRIMARY_LABEL = { farfield: FARF_LABEL[ed.ENTRY_KEY.farfield] };
+/** What the first column of a per-index grid says of itself, where its heading needs it: see `ed.ENTRY_LABEL`. */
 const PRIMARY_TITLE = { farfield: FARF_HELP[ed.ENTRY_KEY.farfield] };
+
+/**
+ * A trigger as the lists of them have it. One written from its own sub-system
+ * -- which is how an imported project has it -- is shown as the trigger it
+ * names; a name that is nobody's, and one with an index written out, as it is
+ * written.
+ */
+function triggerNamed(project, written, system) {
+	const name = String(written ?? '').trim();
+	const known = new Set(ed.discreteEvents(project));
+	return name ? resolveReference(name, system, (n) => known.has(n)) ?? name : '';
+}
 
 /**
  * Which of the rail's sections start open.
@@ -113,9 +117,9 @@ function railSection(id, title, badge = '', badgeTitle = '', fallbackOpen = null
 // halfway through being built and never opened.
 import { validateEquation } from '../domain/edit.js';
 import { fixFor, fixedEquation } from '../domain/suggest.js';
-import { hasDydt } from '../domain/project.js';
+import { DEFAULT_SIMULATION } from '../domain/project.js';
 import { startValueLine, markStartValue, refreshStartValue } from './startvalue.js';
-import { asTyped, el, svg, throttled } from './parts.js';
+import { asRead, asTyped, choiceList, el, plural, throttled, tieLabels } from './parts.js';
 import { askFor } from './ask.js';
 import { commaNote, typedNumber } from './readnum.js';
 
@@ -148,43 +152,22 @@ export { validateEquation };
 /** Who gave the last review, offered for the next: they come many together. */
 let lastReviewer = '';
 
+/** The combination last picked in a grid too big to list, and of which block. */
+let lastPicked = { name: null, at: {} };
+
 /**
+ * The settings of a block: everything one can carry, in its window (see
+ * ./modal.js). To be read, a block is in the Information view (./info.js), and
+ * so is a sub-system, which has no settings.
+ *
  * @param {HTMLElement} host
  * @param {object} project
- * @param {{kind: string, name: string}|null} selection
+ * @param {{kind: string, name: string}} selection
  * @param {{onChange, onSelect, onStatus}} hooks
- */
-/**
- * The block editor, in two sizes.
- *
- * `brief` is the right-hand rail: the block's name, the one or two fields that
- * say what it *is*, and a way through to the rest. Everything a block can
- * carry -- its unit, its dimensions, a value per index, colour, shape, size, a
- * comment -- came to twenty-odd controls in a 300-pixel column, which is a lot
- * to scroll past when all you wanted was to read an equation.
- *
- * The full form is the same function with `brief` off, rendered into a dialog
- * (see ./modal.js), so there is one description of every field rather than two
- * that drift.
+ * @param {{unread?: Map}} opts  what was typed in a box of points and could not be read
  */
 export function renderInspector(host, project, selection, hooks = {}, opts = {}) {
-	const { brief = true } = opts;
 	host.replaceChildren();
-
-	if (!selection) {
-		host.append(el('p', { className: 'hint' },
-			`Select a block to edit it. ${menuPress()} the canvas to add a compartment, `
-			+ 'or drag from the dot on a compartment’s right edge to connect it to another.'));
-		return;
-	}
-
-	// A sub-system is a block in Ecolego's sense, and selecting one on the
-	// diagram used to say it no longer existed. It has a name to change and
-	// two things you can do to it; what is inside is in the Information view.
-	if (selection.kind === 'system') {
-		renderSystemPanel(host, project, selection.name, hooks);
-		return;
-	}
 
 	const found = ed.findBlock(project, selection.name);
 	if (!found) {
@@ -193,12 +176,6 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 	}
 	const { block, kind } = found;
 
-	/**
-	 * A control that belongs to the detailed form.
-	 *
-	 * In the rail it is simply not built: `brief` is about what is on screen,
-	 * not about hiding things behind a disclosure that still takes up a line.
-	 */
 	// Left out of the run -- by its own switch, a sub-system's, or a
 	// compartment's -- nothing about the block is checked: no red box, no
 	// amber one, no word when something is typed. Its Enabled row says so.
@@ -209,31 +186,32 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 	// reading of the model for every box in the form.
 	const colourer = ed.equationColourer(project);
 
-	const more = (node) => { if (!brief) host.append(node); };
-	/** The same, for a field whose per-index grid goes with it. */
-	const moreEntries = (node) => { if (!brief) withEntries(node); };
-
+	/** Makes an edit and reports it. False where it was refused, and the panel shows the block as it is. */
 	const commit = (fn) => {
 		try {
 			fn();
 			hooks.onChange?.();
+			return true;
 		} catch (e) {
-			hooks.onStatus?.(e.message, 'warn');
-			// `opts`, not nothing: the fifth argument defaults to the short
-			// rail form, so a refused edit inside the settings dialog redrew
-			// the dialog as the rail -- half its fields gone, and the per-index
-			// grid with them -- and the only way back was to close and reopen
-			// it. The refusal is the ordinary case here: every field that
-			// validates goes through this.
+			hooks.onStatus?.(e, 'warn');
+			// The refusal is the ordinary case here: every field that validates
+			// goes through this. The box that was typed in keeps the keyboard:
+			// what was wrong with it is what will be typed next.
+			const on = host.ownerDocument?.activeElement;
+			const place = on && on !== host && host.contains(on) ? placeOf(on, host) : null;
 			renderInspector(host, project, selection, hooks, opts);
+			tieLabels(host);
+			if (place) nowAt(place)?.focus({ preventScroll: true });
+			return false;
 		}
 	};
 
 	// --- a labelled row with inline validation --------------------------
+	// An error with something to press after it comes as a list, worded already.
 	const row = (label, control, { hint, error, warning } = {}) => el('div', { className: 'insp-row' },
 		el('label', { className: 'insp-label' }, label),
 		control,
-		error ? el('p', { className: 'insp-error' }, error) : null,
+		error ? el('p', { className: 'insp-error' }, ...(Array.isArray(error) ? error : [asRead(error)])) : null,
 		!error && warning ? el('p', { className: 'insp-warn' }, warning) : null,
 		hint && !error && !warning ? el('p', { className: 'insp-hint' }, hint) : null);
 
@@ -292,9 +270,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		}
 		return row('Unit', box, {
 			warning: clash ? `Units: ${clash.detail}.` : null,
-			// Not in the rail: one line of explanation is worth more than the
-			// column it costs only where there is room for it.
-			hint: !brief && !clash && suggestion
+			hint: !clash && suggestion
 				? `${suggestion.field === 'equation' ? 'The equation' : `Its ${suggestion.field}`}`
 					+ ` works out as ${offer}.`
 				: undefined,
@@ -323,19 +299,12 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 			input.value = block.name;
 			return;
 		}
-		commit(() => ed.renameBlock(project, qname, v.trim()));
-		hooks.onSelect?.({ kind, name: system ? `${system}.${v.trim()}` : v.trim() });
+		// Followed to its new name only where it has got it.
+		if (commit(() => ed.renameBlock(project, qname, v.trim()))) {
+			hooks.onSelect?.({ kind, name: system ? `${system}.${v.trim()}` : v.trim() });
+		}
 	});
 
-	if (brief) {
-		// A part of a transport is called by its part: `transport begin`
-		// says more about the box than `compartment` does.
-		const role = ed.roleLabel(project, block);
-		host.append(el('div', { className: 'insp-head' },
-			el('span', {
-				className: `insp-kind insp-kind-${kind}${role ? ' insp-kind-transport' : ''}`,
-			}, role ? role.toLowerCase() : kind)));
-	}
 	const nameRow = row('Name', nameInput);
 	host.append(nameRow);
 
@@ -360,6 +329,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		else delete block.symbol;
 		hooks.onChange?.();
 	});
+	symbolInput.setAttribute('aria-label', 'Shown as');
 	const preview = el('span', { className: 'insp-symbol-preview' });
 	if (ed.hasSymbol(block)) preview.append(...symbolNodes(block.symbol));
 	/**
@@ -370,6 +340,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		const clear = el('button', {
 			className: 'insp-appearance-reset', type: 'button',
 			title: ed.hasSymbol(block) ? 'Show it under its name again' : 'Shown under its name',
+			'aria-label': 'Show it under its name',
 			disabled: !ed.hasSymbol(block),
 		}, '×');
 		clear.addEventListener('click', () => {
@@ -398,7 +369,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		// change it is the honest control -- the choice belongs to the
 		// compartment it flows out of.
 		const anchor = block.from ?? block.to ?? null;
-		more(row('Sub-system', el('div', { className: 'insp-static' },
+		host.append(row('Sub-system', el('div', { className: 'insp-static' },
 			system || 'the top level'), {
 			hint: block.from
 				? `A transfer lives where its donor lives. Move ${block.from} and this `
@@ -416,11 +387,11 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 				hooks.onChange?.();
 				hooks.onSelect?.({ kind, name: to });
 			} catch (e) {
-				hooks.onStatus?.(e.message, 'warn');
+				hooks.onStatus?.(e, 'warn');
 				sel.value = system;
 			}
 		});
-		more(row('Sub-system', sel, {
+		host.append(row('Sub-system', sel, {
 			hint: 'Names are unique inside a sub-system, not across the model.',
 		}));
 	}
@@ -619,7 +590,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 			return b;
 		}) : [];
 		const built = withStartLine(row(label, control, {
-			error: fixes.length ? [error, ' ', ...fixes] : error,
+			error: fixes.length ? [asRead(error), ' ', ...fixes] : error,
 			warning: clash ? `Units: ${clash.detail}.` : null,
 			hint: spreadHint ? [spreadHint, hint ? ' ' : null, hint] : hint,
 		}), field ?? undefined);
@@ -674,11 +645,13 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 	// description of the choice instead. On the control rather than the label,
 	// so it is there for the asking and nowhere in the way.
 	const numberField = (label, get, set, { hint, unit, title } = {}) => {
-		const input = textField(String(get()), (v, node) => {
-			const n = typedNumber(v);
+		// A value nobody has written is an empty box, as it is one in a table.
+		const shown = () => (get() == null ? '' : String(get()));
+		const input = textField(shown(), (v, node) => {
+			const n = typedNumber(v, NaN);
 			if (!Number.isFinite(n) && v.trim() !== 'Infinity') {
-				hooks.onStatus?.(`'${v}' is not a number`, 'warn');
-				node.value = String(get());
+				hooks.onStatus?.(v.trim() ? `'${v}' is not a number` : `${label} has to be a number; write 0 if that is what is meant`, 'warn');
+				node.value = shown();
 				return;
 			}
 			set(v.trim() === 'Infinity' ? Infinity : n);
@@ -696,33 +669,13 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 	 * which line it was.
 	 */
 	const pointsField = (label, get, set, { hint } = {}) => {
-		// In the rail a table is its own shape and a count: the box that holds
-		// one point per line is the right editor and the wrong size for a
-		// 300-millimetre column, and the .eco files here have tables of 4,000
-		// points.
-		if (brief) {
-			const pts = get();
-			const line = el('div', { className: 'insp-spark' });
-			// With the block's own rule, so the shape in the rail is the shape
-			// the model reads -- a step table drawn as a sloping line is a
-			// picture of a different table.
-			const d = sparkPath(pts, 1, 3, 114, 24, block.interpolation ?? 'linear');
-			if (d) {
-				const pic = svg('svg', { viewBox: '0 0 116 30', class: 'insp-spark-line' });
-				pic.append(svg('path', { d }));
-				line.append(pic);
-			}
-			const open = el('button', { className: 'insp-link', type: 'button' },
-				summariseTable({ points: pts }));
-			open.addEventListener('click', () => hooks.onOpenSettings?.(qname));
-			line.append(open);
-			return row(label, line, { hint: 'Edit the points under All settings.' });
-		}
 		const box = pointsBox({
 			points: get(),
 			onCommit: (pts) => { set(pts); hooks.onChange?.(); },
 			onStatus: hooks.onStatus,
 			interpolation: block.interpolation ?? 'linear',
+			unread: opts.unread,
+			key: label,
 		});
 		return row(label, box, { hint });
 	};
@@ -736,21 +689,9 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 	 * typed, so a name that resolves to nothing is visible before the run.
 	 */
 	const targetsField = (label, get, set, { hint } = {}) => {
-		// In the rail, what it reduces rather than a box to retype it in: the
-		// largest aggregate in the .eco files here names 40 blocks.
-		if (brief) {
-			const list = get() ?? [];
-			const open = el('button', { className: 'insp-link', type: 'button' },
-				`${list.length} block${list.length === 1 ? '' : 's'}`);
-			open.addEventListener('click', () => hooks.onOpenSettings?.(qname));
-			return row(label, el('div', { className: 'insp-spark' },
-				el('span', { className: 'insp-targets mono' },
-					list.join(', ') || 'none yet'),
-				open));
-		}
 		const known = new Set(ed.blockNames(project));
 		const area = asTyped(el('textarea', {
-			className: 'lk-text mono', rows: 6, spellcheck: false,
+			className: 'lk-text mono', rows: rowsFor((get() ?? []).length, 4, 12), spellcheck: false,
 			value: (get() ?? []).join('\n'),
 			placeholder: 'One block name per line',
 		}));
@@ -758,10 +699,8 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		const lines = () => area.value.split(/\r?\n/).map((t) => t.trim()).filter(Boolean);
 		const describe = () => {
 			const list = lines();
-			const bad = list.filter(
-				(t) => !resolveReference(t, system, (n) => known.has(n)) && t !== qname,
-			);
-			const self = list.filter((t) => t === qname);
+			const bad = list.filter((t) => !resolveReference(t, system, (n) => known.has(n)));
+			const self = list.filter((t) => resolveReference(t, system, (n) => known.has(n)) === qname);
 			status.classList.toggle('is-error', !!bad.length || !!self.length);
 			status.textContent = self.length
 				? `'${qname}' cannot reduce itself`
@@ -900,10 +839,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 	};
 
 	const selectField = (label, value, options, onCommit, { hint, title } = {}) => {
-		const sel = el('select', {});
-		for (const [v, t] of options) {
-			sel.append(el('option', { value: v ?? '', selected: (value ?? '') === (v ?? '') }, t));
-		}
+		const sel = el('select', {}, choiceList(options, value));
 		sel.addEventListener('change', () => onCommit(sel.value === '' ? null : sel.value));
 		if (title) sel.title = title;
 		return row(label, sel, { hint });
@@ -928,7 +864,6 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 	// out as a line, and nothing is delivered into them.
 	const wasteNames = (project.waste_packages ?? []).map((w) => qualifiedName(w));
 	const fromNames = [...endpointNames, ...wasteNames];
-	const hasNuclides = (project.nuclides ?? []).length > 0;
 	const dims = block.index_lists ?? [];
 
 	// Dimensions: which index lists this block is indexed by. Changing them
@@ -942,30 +877,42 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 	// where it can be seen: the line under these boxes counts the states, and
 	// adding a dimension multiplies several hundred of them by its width.
 	const allLists = ed.indexLists(project);
-	// Only the lists this kind of block can carry at all. A compartment is one
-	// of the compartments, so a value per compartment is not a dimension it can
-	// have -- and a box for it, greyed with the reason, was a line of the panel
+	// A flux does not choose its dimensions: it is indexed by the indices its
+	// two ends have in common, which is what Ecolego's the dimension rule keeps
+	// in step and offers no picker for. Nor does a part of a transport: the
+	// chain takes them from what feeds it and what it delivers to, as a
+	// transfer does from its two ends, and Begin, End and the operations are
+	// the chain's. What is given is said above the boxes, so there is nothing
+	// to work out; what is left to choose is what the boxes are for.
+	const given = kind === 'function' || kind === 'event' ? null : ed.givenDims(project, block, allLists);
+	// Only the lists this block can carry at all. A compartment is one of the
+	// compartments, so a value per compartment is not a dimension it can have
+	// -- and a box for it, greyed with the reason, was a line of the panel
 	// spent on something that could never be ticked. Ecolego does not offer
-	// them either (the rule for which lists are on offer). What *can* be
-	// ticked but not now -- the same dimension as one already ticked -- stays,
-	// greyed, with the reason on it: that one changes as the ticks do.
-	const offered = allLists.filter((list) => ed.listApplies(list, kind) || dims.includes(list.name));
+	// them either (the rule for which lists are on offer). A flux is offered
+	// what it was given and the parts of that, for the same reason. What the
+	// block has and cannot be without stays, greyed, with the reason on it.
+	const kin = ed.listKin(allLists);
+	const offered = allLists.map((list) => {
+		const on = dims.includes(list.name);
+		return { list, on, ...ed.dimensionsWith(project, block, kind, list.name, !on, { lists: allLists, kin, given }) };
+	}).filter((o) => o.on || o.dims || (!given && ed.listApplies(o.list, kind)));
+	const inherited = given ? describeGiven(project, block, allLists, given) : '';
+	// Whether a run reads anything of one index of this block. A release out
+	// of a far-field path is per nuclide, but every one of its values is the
+	// path's own release, and an operation over a transport comes out of the
+	// chain: a grid of boxes that change nothing is an invitation to fill them.
+	const perIndex = ed.entryKeysOf(project, block, kind).length > 0;
 	// A function is never indexed: it is called, and the index it is worked
 	// out at is the caller's. See ../sim/functions.js. Nor is a disruptive
 	// event: it acts on whole blocks.
-	if (offered.length && kind !== 'function' && kind !== 'event') {
+	if (allLists.length && (offered.length || inherited) && kind !== 'function' && kind !== 'event') {
 		const box = el('div', { className: 'insp-dims' });
-		for (const list of offered) {
-			const on = dims.includes(list.name);
-			const clash = on ? null : ed.dimensionsClash(project, [...dims, list.name]);
-			const why = ed.listAppliesWhy(list, kind) || ed.dimensionsClashWhy(clash);
+		for (const { list, on, dims: next, why = null } of offered) {
 			const cb = el('input', {
 				type: 'checkbox', checked: on, disabled: !!why, title: why,
 			});
 			cb.addEventListener('change', () => {
-				const next = cb.checked
-					? [...dims, list.name]
-					: dims.filter((d) => d !== list.name);
 				try {
 					// Attached connections follow their endpoints, and a
 					// reduction follows what it reduces; say so rather than
@@ -983,7 +930,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 						);
 					}
 				} catch (e) {
-					hooks.onStatus?.(e.message, 'warn');
+					hooks.onStatus?.(e, 'warn');
 					cb.checked = on;
 				}
 			});
@@ -996,83 +943,66 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 			el('span', { className: 'insp-dim-size' }, `${size}`)));
 		}
 		const total = dims.reduce((n, d) => {
-			const l = offered.find((x) => x.name === d);
+			const l = allLists.find((x) => x.name === d);
 			return n * (l ? l.indices.filter((i) => i.enabled !== false).length : 1);
 		}, 1);
-		// A flux does not choose its dimensions: it is indexed by the indices
-		// its two ends have in common, which is what Ecolego's
-		// the dimension rule keeps in step and offers no picker for.
-		// So the boxes stay -- this tool can narrow a flux onto a sub-set of
-		// what its ends share, which Ecolego cannot -- but what it inherits is
-		// said above them, so there is nothing to work out and nothing to tick.
-		// A part of a transport inherits too: the chain takes its dimensions
-		// from what feeds it and what it delivers to, as a transfer does from
-		// its two ends, and Begin, End and the operations are the chain's.
-		const chain = ed.transportOf(project, block);
-		const chainEnds = chain ? ed.transportEnds(project, chain) : null;
-		const inherited = ['transfer', 'inflow'].includes(kind)
-			? describeSharedDims(ed.transferDims(project, block), dims,
-				{ from: block.from, to: block.to })
-			: chain && ed.transportDims(project, chain)
-				? describeSharedDims(ed.transportDims(project, chain), dims, {
-					from: chainEnds.from.join(', ') || null,
-					to: chainEnds.to.join(', ') || null,
-				})
-				: '';
-		more(el('div', { className: 'insp-row' },
+		host.append(el('div', { className: 'insp-row' },
 			el('label', { className: 'insp-label' }, 'Indexed by'),
-			box,
+			...(offered.length ? [box] : []),
 			...(inherited ? [el('p', { className: 'insp-hint insp-inherited' }, inherited)] : []),
 			el('p', { className: 'insp-hint' },
-				// A release out of a far-field path is per nuclide and has no
-				// grid: every one of its values is the path's own release, so
-				// there is nothing to set individually. A path itself has both
-				// kinds -- the chemistry per nuclide, the path once -- so it
-				// says which is which rather than counting.
-				kind === 'transfer' && ed.isReleaseTransfer(project, block)
-					? `One per combination, each of them ${block.from}'s own release. `
+				// A path itself has both kinds -- the chemistry per nuclide,
+				// the path once -- so it says which is which rather than
+				// counting.
+				dims.length && !perIndex
+					? `One per combination, each of them ${kind === 'transfer' ? `${block.from}'s own release` : 'worked out from the chain'}. `
 						+ `There is nothing to set.`
 					: kind === 'farfield'
-						? `${total} value(s) for the chemistry -- sorption, diffusion, `
-							+ `porosity -- set individually under "Values per index" `
+						? `${plural(total, 'value')} for the chemistry — sorption, diffusion, `
+							+ `porosity — set individually under "Values per index" `
 							+ `below. The path's own settings hold one value each.`
 						: kind === 'waste_package'
-							? `${total} inventor${total === 1 ? 'y' : 'ies'} and instant-release `
-								+ `fraction(s), one per index, set under "Values per index" below. `
+							? `${plural(total, 'inventory', 'inventories')} and instant-release `
+								+ `${total === 1 ? 'fraction' : 'fractions'}, one per index, set under "Values per index" below. `
 								+ `How the packages fail and how the waste form degrades hold one `
 								+ `value each.`
 						: dims.length
-							? `${total} value(s): one per combination. Set them `
-								+ `individually under "Values per index" below.`
+							? `${plural(total, 'value')}: one per combination. Set ${total === 1 ? 'it' : 'them individually'} `
+								+ `under "Values per index" below.`
 							: 'A single value, shared across every index.'),
 			// What the lists *are* is edited on their own tab; here you only
 			// choose which of them this block is indexed by.
 			openLists('Edit the lists themselves')));
-	} else if (kind === 'event') {
-		// An event acts on whole blocks: there is no dimension to offer, and
-		// nothing to say about the lists.
+	} else if (kind === 'event' || (given && allLists.length)) {
+		// An event acts on whole blocks, and a transport's counter and the
+		// number of its compartments are one number each: there is no dimension
+		// to offer, and nothing to say about the lists.
+	} else if (kind === 'function') {
+		host.append(el('p', { className: 'insp-hint insp-noindex' },
+			'A function has no indices of its own: each call of it is worked out at the '
+			+ 'indices of the block that calls it.'));
 	} else if (kind === 'farfield') {
 		// Nothing to offer: a path may be indexed by any list a compartment
 		// may -- the radionuclides, chemical species, objects -- or by
 		// nothing, and this model has no list it can carry.
-		more(el('p', { className: 'insp-hint insp-noindex' },
+		host.append(el('p', { className: 'insp-hint insp-noindex' },
 			'A far-field path may be indexed by any of the model\u2019s index lists '
-			+ '-- the radionuclides, chemical species, landscape objects -- or by nothing, '
+			+ '— the radionuclides, chemical species, landscape objects — or by nothing, '
 			+ 'which is one quantity that does not decay. This model has none to offer. ',
 			openLists('Add one on the Index lists tab'),
 			' to give the path a dimension.'));
 	} else if (allLists.length) {
 		// The model has lists, and none of them is one this kind can carry:
 		// a compartment in a model whose only lists are made of its blocks.
-		more(el('p', { className: 'insp-hint insp-noindex' },
-			`None of this model's index lists can index a ${String(kind).replace(/_/g, ' ')}, `
+		host.append(el('p', { className: 'insp-hint insp-noindex' },
+			`None of this model's index lists can index ${ed.aKind(kind)}, `
 			+ 'so it holds a single value. ',
 			openLists('Add one on the Index lists tab'),
 			' to give it a nuclide or landscape-object dimension.'));
 	} else {
 		// No index lists in the model at all. Say so, or the per-index editor
 		// looks like it is missing rather than inapplicable.
-		more(el('p', { className: 'insp-hint insp-noindex' },
+		host.append(el('p', { className: 'insp-hint insp-noindex' },
 			'This model has no index lists, so every block holds a single value. ',
 			openLists('Add one on the Index lists tab'),
 			' to give blocks a nuclide or landscape-object dimension.'));
@@ -1089,7 +1019,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 	let entriesPlaced = false;
 	const withEntries = (valueRow) => {
 		host.append(valueRow);
-		if (!dims.length || entriesPlaced) return;
+		if (!dims.length || entriesPlaced || !perIndex) return;
 		entriesPlaced = true;
 		// The values a run reads, counted apart from those held for an index
 		// that is switched off: those are not combinations of the run, and
@@ -1101,19 +1031,6 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 			? `${off} more ${off === 1 ? 'is' : 'are'} set for `
 				+ `${off === 1 ? 'an index' : 'indices'} switched off, which no run reads`
 			: '';
-		if (brief) {
-			// A grid of 53 nuclides does not belong in a 300-pixel column. The
-			// rail says how much of it has been filled in and opens it.
-			// One combination with nothing set is the default itself, and
-			// saying so is a row that tells you nothing.
-			if (total <= 1 && !set && !off) return;
-			const open = el('button', { className: 'insp-link', type: 'button', title: dormantTitle },
-				`${set ? `${set} of ${total} set` : `${total}, all default`}${dormant}`);
-			open.addEventListener('click', () => hooks.onOpenSettings?.(qname));
-			host.append(el('div', { className: 'insp-row' },
-				el('label', { className: 'insp-label' }, 'Values per index'), open));
-			return;
-		}
 		const box = railSection('entries', 'Values per index',
 			`${set ? `${set}/${total} set` : `${total}`}${dormant}`,
 			(set
@@ -1121,7 +1038,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 				: `${total} combinations, all using the default above`)
 			+ (off ? `. ${dormantTitle}, greyed below` : ''));
 		box.append(renderEntryEditor(project, block, kind, dims, hooks,
-			{ heading: false }));
+			{ heading: false, unread: opts.unread }));
 		host.append(box);
 	};
 
@@ -1180,46 +1097,42 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		// 1e12 Bq is being controlled to twenty-one figures it does not have,
 		// while a trace daughter really at 1e-8 Bq needs that tolerance to be
 		// integrated at all.
-		if (!brief) {
-			defaults.append(optionalNumberField('Absolute tolerance'
-				+ (dims.length ? ' (default)' : ''),
-				() => block.abstol ?? null,
-				(v) => { if (v == null) delete block.abstol; else block.abstol = v; },
-				{
-					placeholder: project.simulation?.abstol,
-					refuse: (v) => `'${v}' is not a tolerance: a number greater than zero`,
-					hint: `Blank uses the simulation’s ${project.simulation?.abstol}. This `
-						+ `is the error the solver is allowed on this compartment`
-						+ (dims.length ? ', and each index can have its own below.' : '.'),
-				}));
-		}
+		const theirs = project.simulation?.abstol ?? DEFAULT_SIMULATION.abstol;
+		defaults.append(optionalNumberField('Absolute tolerance'
+			+ (dims.length ? ' (default)' : ''),
+			() => block.abstol ?? null,
+			(v) => { if (v == null) delete block.abstol; else block.abstol = v; },
+			{
+				placeholder: theirs,
+				refuse: (v) => `'${v}' is not a tolerance: a number greater than zero`,
+				hint: `Blank uses the simulation’s ${theirs}. This `
+					+ `is the error the solver is allowed on this compartment`
+					+ (dims.length ? ', and each index can have its own below.' : '.'),
+			}));
 		// The compartment's own "dy/dt": a
 		// term of the modeller's own, added to the rate of change beside what
 		// the transfers and the decay give, and the one field of a
-		// compartment that may read the compartment itself. Rare enough that
-		// the rail shows it only once it is set; the dialog always offers it.
-		if (!brief || hasDydt(block)) {
-			const per = project.simulation?.time_unit ?? 'year';
-			defaults.append(equationField(
-				`dy/dt term${dims.length ? ' (default)' : ''}`,
-				() => block.dydt ?? '',
-				(v) => {
-					const text = String(v ?? '').trim();
-					if (text) block.dydt = text;
-					else delete block.dydt;
-				},
-				{
-					field: 'dydt',
-					self: true,
-					hint: `Added to this compartment’s rate of change beside its transfers `
-						+ `and decay, in ${block.unit || 'its unit'}/${per}. Blank means none. `
-						+ `May read anything, ${block.name} itself included`
-						+ (role === 'begin'
-							? '; every slice of the chain gets it except End, which has its own.'
-							: role === 'end' ? '; End’s own, not Begin’s.' : '.'),
-				},
-			));
-		}
+		// compartment that may read the compartment itself.
+		const per = project.simulation?.time_unit ?? 'year';
+		defaults.append(equationField(
+			`dy/dt term${dims.length ? ' (default)' : ''}`,
+			() => block.dydt ?? '',
+			(v) => {
+				const text = String(v ?? '').trim();
+				if (text) block.dydt = text;
+				else delete block.dydt;
+			},
+			{
+				field: 'dydt',
+				self: true,
+				hint: `Added to this compartment’s rate of change beside its transfers `
+					+ `and decay, in ${block.unit || 'its unit'}/${per}. Blank means none. `
+					+ `May read anything, ${block.name} itself included`
+					+ (role === 'begin'
+						? '; every slice of the chain gets it except End, which has its own.'
+						: role === 'end' ? '; End’s own, not Begin’s.' : '.'),
+			},
+		));
 		// The pair goes in together, and the per-index grid follows it -- for
 		// an End, which has no default of its own to set, the grid is placed
 		// by the fallback further down.
@@ -1227,7 +1140,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		else withEntries(defaults);
 		unitNode = unitRow();
 		if (role) {
-			more(derivedField('Part of', home, ed.TRANSPORT_ROLE_BLURB[role]));
+			host.append(derivedField('Part of', home, ed.TRANSPORT_ROLE_BLURB[role]));
 		}
 		// Only where it does something. Decay and ingrowth couple a
 		// compartment's states along the radionuclide dimension, so a
@@ -1236,7 +1149,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		// something that would not happen is a promise the model does not keep.
 		const decaysAlong = ed.decayDimensionOf(project, block);
 		if (decaysAlong) {
-			more(checkField('Handle decay and ingrowth',
+			host.append(checkField('Handle decay and ingrowth',
 				() => block.handle_decay !== false,
 				(v) => { block.handle_decay = v; },
 				`Adds −λC and ingrowth from parents in the chain, along `
@@ -1247,7 +1160,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		// worth being able to turn off because a compartment held at zero by
 		// the constraint looks like a result and is usually a modelling error
 		// being hidden.
-		more(checkField('Cannot go negative',
+		host.append(checkField('Cannot go negative',
 			() => block.non_negative !== false,
 			(v) => { block.non_negative = v; },
 			'Stops the solver carrying this compartment below zero. Turn it '
@@ -1277,7 +1190,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		// chose, saved into the model file and read back as a problem.
 		const into = () => (block.availability ??= {});
 
-		box.append(selectField('Availability', scheme,
+		box.append(selectField('Availability', block.availability?.scheme,
 			[
 				['', 'All of it \u2014 the flux is rate \u00d7 inventory (default)'],
 				...avail.SCHEMES.map((v) => [v, avail.SCHEME_LABEL[v]]),
@@ -1339,7 +1252,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 			// What is summed. An elemental solubility is about atoms, and in
 			// becquerels the isotopes are not counted in atoms.
 			const inMol = (project.decay_unit ?? 'Bq') === 'mol';
-			box.append(selectField('Summed as', avail.basisOf(a),
+			box.append(selectField('Summed as', a.basis || avail.basisOf(a),
 				avail.BASES.map((b) => [b, avail.BASIS_LABEL[b]]),
 				(v) => {
 					if (v === 'moles') into().basis = 'moles'; else delete into().basis;
@@ -1474,18 +1387,16 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 			// the same two conditions `availabilityProblems` refuses on, asked
 			// here as *not showing the control* rather than as an error after
 			// the fact. See ../domain/availability.js for the four schemes.
-			if (!brief && byDonor && block.from) more(availabilityFields());
+			if (byDonor && block.from) host.append(availabilityFields());
 		}
-		if (!brief) {
-			unitNode = derivedField('Unit', ed.derivedUnit(project, block, 'transfer'),
-				byDonor
-					? `A rate coefficient, so 1/${ed.timeUnit(project)}.`
-					: release
-						? `The path's own value is already an inventory per unit time, so `
-							+ `this is ${block.from}'s unit unchanged.`
-						: `An absolute flux, so ${block.from ?? block.to ?? 'the compartment'}'s `
-							+ `unit over ${ed.timeUnit(project)}. Change it on that compartment.`);
-		}
+		unitNode = derivedField('Unit', ed.derivedUnit(project, block, 'transfer'),
+			byDonor
+				? `A rate coefficient, so 1/${ed.timeUnit(project)}.`
+				: release
+					? `The path's own value is already an inventory per unit time, so `
+						+ `this is ${block.from}'s unit unchanged.`
+					: `An absolute flux, so ${block.from ?? block.to ?? 'the compartment'}'s `
+						+ `unit over ${ed.timeUnit(project)}. Change it on that compartment.`);
 	}
 
 	if (kind === 'expression') {
@@ -1532,13 +1443,8 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 			withEntries(equationField(dims.length ? 'Equation (default)' : 'Equation',
 				() => block.equation, (v) => { block.equation = v; }, { field: 'equation' }));
 			unitNode = unitRow();
-			if (hasNuclides) {
-				more(checkField('One value per nuclide',
-					() => block.per_nuclide !== false,
-					(v) => { block.per_nuclide = v; }));
-			}
 		}
-		if (role) more(derivedField('Part of', home, ed.TRANSPORT_ROLE_BLURB[role]));
+		if (role) host.append(derivedField('Part of', home, ed.TRANSPORT_ROLE_BLURB[role]));
 	}
 
 	if (kind === 'parameter') {
@@ -1576,7 +1482,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 					},
 				});
 			});
-			more(row(dims.length ? 'Distribution (default)' : 'Distribution', button, {
+			host.append(row(dims.length ? 'Distribution (default)' : 'Distribution', button, {
 				hint: dims.length
 					? 'Applies wherever no index has one of its own. A run here is '
 						+ 'deterministic and uses the value above; this is what a '
@@ -1589,12 +1495,12 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 	}
 
 	if (kind === 'lookup') {
-		more(selectField('Interpolation', block.interpolation ?? 'linear',
+		host.append(selectField('Interpolation', block.interpolation ?? 'linear',
 			INTERPOLATIONS.map((v) => [v, `${v} \u2014 ${INTERPOLATION_BLURB[v]}`]),
 			(v) => { block.interpolation = v ?? 'linear'; hooks.onChange?.(); },
 			{ hint: 'How the table is read between and beyond its points.' }));
 
-		more(checkField('Repeat the table',
+		host.append(checkField('Repeat the table',
 			() => !!block.cyclic,
 			(v) => { block.cyclic = v; },
 			'Wraps the lookup point back into the table\u2019s own span, so a year '
@@ -1603,7 +1509,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		// Time or an argument. Ecolego's LookupTable.OptionArgument: with an
 		// argument the block is no longer a value at all, it is a function
 		// other equations call, so the two are one choice rather than two.
-		more(selectField('Read at', block.argument ? 'argument' : 'time',
+		host.append(selectField('Read at', block.argument ? 'argument' : 'time',
 			[['time', 'the simulation clock'], ['argument', 'an argument passed to it']],
 			(v) => {
 				block.argument = v === 'argument' ? (block.argument || 'X') : null;
@@ -1644,36 +1550,36 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 	}
 
 	if (kind === 'index_reduction') {
-		// Every block that holds values, since any of them can be reduced.
+		// Every block that holds values, since any of them can be reduced:
+		// by their full names, and the one it reads as the block it means.
 		const targets = ed.reducibleBlocks(project, { indexed: true })
 			.filter((n) => n !== qname);
-		host.append(selectField('Reduce', block.target,
+		const target = block.target ? ed.meantBy(project, block.target, system) : '';
+		host.append(selectField('Reduce', target,
 			[['', 'nothing yet'], ...targets.map((n) => [n, n])],
 			// The dimensions follow the target, as they do in Ecolego: an
 			// index operation is its target with one dimension collapsed, and
 			// a mismatch is a block that cannot be built.
-			(v) => commit(() => ed.setReductionTarget(project, qname, v)),
+			(v) => commit(() => ed.setReductionTarget(project, qname, v && ed.referenceTo(project, v, system))),
 			{ hint: 'The block whose values are combined. Its dimensions set this block\u2019s.' }));
 
 		// Which of the target's index lists is reduced away follows from the
 		// dimensions, so it is shown rather than chosen -- the same rule the
 		// engine uses, and the fastest way to see a mismatch.
-		const found = block.target ? ed.findBlock(project, block.target) : null;
+		const found = target ? ed.findBlock(project, target) : null;
 		const targetDims = found ? ed.effectiveDims(project, found.block) : [];
-		const scenarioList = (d) => !!ed.indexLists(project).find(
-			(l) => l.name === d)?.for_scenarios;
-		const over = operatedList(dims, targetDims, scenarioList);
-		more(derivedField('Reduced over', over ?? '—',
-			!block.target
+		const over = operatedList(dims, targetDims, ed.scenarioLists(ed.indexLists(project)));
+		host.append(derivedField('Reduced over', over ?? '—',
+			!target
 				? 'Choose a block above.'
 				: over
-					? `'${block.target}' is indexed by ${targetDims.join(' \u00d7 ')}; `
+					? `'${target}' is indexed by ${targetDims.join(' \u00d7 ')}; `
 						+ `this block keeps ${dims.join(' \u00d7 ') || 'none of them'} and `
 						+ `combines over '${over}'.`
 					: targetDims.length
-						? `This block is indexed by everything '${block.target}' is, so `
+						? `This block is indexed by everything '${target}' is, so `
 							+ `there is nothing left to combine over. Untick one above.`
-						: `'${block.target}' holds a single value, so there is nothing `
+						: `'${target}' holds a single value, so there is nothing `
 							+ `to combine.`));
 	}
 
@@ -1691,10 +1597,8 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 
 	// --- a user-defined function ------------------------------------------
 	// Two boxes: what it is called with, and what it works out to. The body
-	// is an equation in the parameters alone -- a function is handed its
-	// arguments and no model, as a compiled function of loose arguments is --
-	// so the completion offers those names and the functions, and nothing
-	// from the model that the checker would then refuse.
+	// is an equation as any other, where the parameters are names as well: it
+	// is worked out where it is called (../sim/functions.js).
 	if (kind === 'function') {
 		const params = () => (block.parameters ?? []).map(String);
 		const paramInput = textField(params().join(', '), (v, input) => {
@@ -1702,7 +1606,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 				ed.setFunctionParameters(project, qname, String(v).split(','));
 				hooks.onChange?.();
 			} catch (e) {
-				hooks.onStatus?.(e.message, 'warn');
+				hooks.onStatus?.(e, 'warn');
 				input.value = params().join(', ');
 			}
 		}, { mono: true, placeholder: 'none' });
@@ -1722,11 +1626,8 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 			complete: equationLook(project, qname, '', { locals: new Set(params()) }),
 			colour: (text) => colourer(text, qname, { locals: new Set(params()), quiet }),
 			hint: `What ${called} works out to. It may use `
-				+ (params().length
-					? `${params().join(', ')}, the built-in functions and the model’s other `
-						+ 'functions'
-					: 'numbers, the built-in functions and the model’s other functions')
-				+ ' — not the model’s blocks: pass what it needs in as an argument.',
+				+ (params().length ? `${params().join(', ')} and ` : '')
+				+ 'whatever an equation may: the model’s blocks, its other functions and the built-in ones.',
 		});
 		host.append(body);
 		unitNode = unitRow();
@@ -1735,27 +1636,28 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 	// --- the blocks that remember -----------------------------------------
 	if (RECORDER_KINDS.includes(kind)) {
 		const events = ed.discreteEvents(project).filter((n) => n !== qname);
-		const eventField = (label, key, hint, always = false) => (always ? host.append.bind(host) : more)(selectField(
-			label, block[key] ?? '',
+		const own = (label) => (dims.length ? `${label} (default)` : label);
+		const eventField = (label, key, hint) => host.append(selectField(
+			own(label), triggerNamed(project, block[key], system),
 			[['', 'never'], ...events.map((n) => [n, n])],
-			(v) => commit(() => { block[key] = v || null; }),
-			{ hint: events.length ? hint : 'Add a discrete event first.' },
+			(v) => commit(() => { block[key] = v ? ed.referenceTo(project, v, system) : null; }),
+			{ hint: events.length ? hint : 'Add a trigger first.' },
 		));
 
 		if (kind === 'trigger') {
-			withEntries(equationField(dims.length ? 'First (default)' : 'First',
+			withEntries(equationField(own('First'),
 				() => block.first, (v) => { block.first = v; }, { field: 'first' }));
-			withEntries(equationField(dims.length ? 'Second (default)' : 'Second',
+			withEntries(equationField(own('Second'),
 				() => block.second, (v) => { block.second = v; }, { field: 'second' }));
-			host.append(selectField('Fires', block.direction ?? 'rising',
+			host.append(selectField(own('Fires'), block.direction ?? 'rising',
 				DIRECTIONS.map((d) => [d, `${d} \u2014 ${DIRECTION_BLURB[d]}`]),
 				(v) => { block.direction = v ?? 'rising'; hooks.onChange?.(); },
 				{
 					hint: 'The solver stops at the crossing and starts again from it, '
-						+ 'so whatever the event drives happens when it happens.',
+						+ 'so whatever the trigger drives happens when it happens.',
 				}));
 		} else {
-			withEntries(equationField(dims.length ? 'Watching (default)' : 'Watching',
+			withEntries(equationField(own('Watching'),
 				() => block.target, (v) => { block.target = v; },
 				{ field: 'target', hint: RECORDER_BLURB[kind] }));
 		}
@@ -1766,7 +1668,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 				(v) => { block.operation = v ?? 'max'; hooks.onChange?.(); }));
 		}
 		if (kind === 'delay') {
-			withEntries(equationField(dims.length ? 'Delayed by (default)' : 'Delayed by',
+			withEntries(equationField(own('Delayed by'),
 				() => block.delay, (v) => { block.delay = v; },
 				{
 					field: 'delay',
@@ -1775,10 +1677,10 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 				}));
 		}
 		if (kind === 'snapshot') {
-			eventField('Taken at', 'trigger', 'The event that takes the snapshot.', true);
-			moreEntries(equationField(dims.length ? 'Before then (default)' : 'Before then',
+			eventField('Taken at', 'trigger', 'The trigger that takes the snapshot.', true);
+			withEntries(equationField(own('Before then'),
 				() => block.initial, (v) => { block.initial = v; },
-				{ field: 'initial', hint: 'What it reads until the event first fires.' }));
+				{ field: 'initial', hint: 'What it reads until the trigger first fires.' }));
 		}
 		if (kind === 'min_max' || kind === 'running_mean') {
 			eventField('Reset at', 'reset_trigger',
@@ -1804,22 +1706,16 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 				: 'The block’s own value: the expected number of occurrences in a deterministic '
 					+ 'run, the number a realisation drew in a probabilistic one. It is charted under '
 					+ 'the block’s name.'));
-		host.append(selectField('Happens', timing,
+		host.append(selectField('Happens', block.timing || timing,
 			ed.TIMINGS.map((t) => [t, ed.TIMING_LABEL[t]]),
 			(v) => commit(() => { block.timing = v; }),
 			{ hint: ed.TIMING_BLURB[timing] }));
-		// What sets it off, picked from the model's triggers. A name written
-		// from the event's own sub-system -- which is how an imported one is
-		// written -- is shown as the trigger it names, and one the list cannot
-		// show, an index named or a trigger that is gone, as it is written.
+		// What sets it off, picked from the model's triggers.
 		if (timing === 'trigger') {
 			const triggers = ed.discreteEvents(project);
-			const known = new Set(triggers);
-			const written = String(block.trigger ?? '').trim();
-			const shown = written ? resolveReference(written, system, (n) => known.has(n)) ?? written : '';
-			host.append(selectField(ed.DIS_LABEL.trigger, shown,
-				[['', 'none'], ...(shown && !known.has(shown) ? [[shown, shown]] : []), ...triggers.map((n) => [n, n])],
-				(v) => commit(() => { block.trigger = v ?? ''; }),
+			host.append(selectField(ed.DIS_LABEL.trigger, triggerNamed(project, block.trigger, system),
+				[['', 'none'], ...triggers.map((n) => [n, n])],
+				(v) => commit(() => { block.trigger = v ? ed.referenceTo(project, v, system) : ''; }),
 				{ hint: triggers.length ? ed.DIS_HELP.trigger : 'Add a trigger first: it is what sets the event off.' }));
 		}
 		// The settings the timing reads may each carry a spread. The timing
@@ -1847,8 +1743,8 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		const write = (rows) => commit(() => { block.actions = rows; });
 		actions.forEach((a, k) => {
 			const rowEl = el('div', { className: 'dis-action' });
-			const kindSel = el('select', { className: 'dis-kind' });
-			for (const kd of ed.ACTIONS) kindSel.append(el('option', { value: kd, selected: kd === a.kind }, ed.ACTION_LABEL[kd]));
+			const kindSel = el('select', { className: 'dis-kind', 'aria-label': 'What the event does' },
+				choiceList(ed.ACTIONS.map((kd) => [kd, ed.ACTION_LABEL[kd]]), a.kind));
 			kindSel.addEventListener('change', () => {
 				const next = actions.map((x, i) => (i === k
 					? (kindSel.value === 'fail' ? { kind: 'fail', block: wastes[0] ?? null, fraction: x.fraction }
@@ -1858,25 +1754,23 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 			});
 			rowEl.append(kindSel);
 			if (a.kind === 'fail') {
-				const target = el('select', { className: 'dis-target' });
-				for (const w of wastes) target.append(el('option', { value: w, selected: w === a.block }, w));
-				if (!wastes.length) target.append(el('option', { value: '', selected: true }, 'no waste packages in the model'));
+				const target = el('select', { className: 'dis-target', 'aria-label': 'Whose packages fail' },
+					choiceList(wastes.length ? wastes.map((w) => [w, w]) : [['', 'no waste packages in the model']], a.block));
 				target.addEventListener('change', () => write(actions.map((x, i) => (i === k ? { ...x, block: target.value || null } : x))));
 				rowEl.append(target);
 			} else {
-				const from = el('select', { className: 'dis-target' });
-				for (const c of compartmentNames) from.append(el('option', { value: c, selected: c === a.from }, c));
+				const places = compartmentNames.map((c) => [c, c]);
+				const from = el('select', { className: 'dis-target', 'aria-label': 'Moved from' }, choiceList(places, a.from));
 				from.addEventListener('change', () => write(actions.map((x, i) => (i === k ? { ...x, from: from.value } : x))));
-				const to = el('select', { className: 'dis-target' });
-				to.append(el('option', { value: '', selected: !a.to }, 'out of the model'));
-				for (const c of compartmentNames) to.append(el('option', { value: c, selected: c === a.to }, c));
+				const to = el('select', { className: 'dis-target', 'aria-label': 'Moved to' },
+					choiceList([['', 'out of the model'], ...places], a.to));
 				to.addEventListener('change', () => write(actions.map((x, i) => (i === k ? { ...x, to: to.value || null } : x))));
 				rowEl.append(from, el('span', { className: 'dis-arrow' }, '\u2192'), to);
 			}
-			const share = el('input', { type: 'text', className: 'dis-share', value: a.fraction, title: ed.ACTION_BLURB[a.kind] });
+			const share = el('input', { type: 'text', className: 'dis-share', value: a.fraction, title: ed.ACTION_BLURB[a.kind], 'aria-label': 'Share' });
 			share.addEventListener('change', () => write(actions.map((x, i) => (i === k ? { ...x, fraction: share.value } : x))));
 			rowEl.append(el('span', { className: 'dis-label' }, 'share'), share);
-			const remove = el('button', { type: 'button', className: 'ghost dis-remove', title: 'Remove this action' }, '\u00d7');
+			const remove = el('button', { type: 'button', className: 'ghost dis-remove', title: 'Remove this action', 'aria-label': `Remove action ${k + 1}` }, '\u00d7');
 			remove.addEventListener('click', () => write(actions.filter((x, i) => i !== k)));
 			rowEl.append(remove);
 			list.append(rowEl);
@@ -1900,8 +1794,8 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		const states = ed.wasteStates(project, block);
 		host.append(derivedField('States',
 			`${states.states} (intact and exposed, ${states.width} per index)`,
-			'Two inventories per index -- what is still inside intact packages, and '
-			+ 'what the failed ones have exposed -- solved with the rest of the model.'));
+			'Two inventories per index — what is still inside intact packages, and '
+			+ 'what the failed ones have exposed — solved with the rest of the model.'));
 
 		// Where the release goes: a line drawn out of the block, the same edit
 		// said in a field, as for a far-field path.
@@ -1938,7 +1832,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 
 		// How they fail: the way, then only the settings that way reads.
 		const failure = ed.failureOf(block);
-		host.append(selectField('Packages fail', failure,
+		host.append(selectField('Packages fail', block.failure || failure,
 			ed.FAILURES.map((f) => [f, ed.FAILURE_LABEL[f]]),
 			(v) => commit(() => { block.failure = v; }),
 			{ hint: ed.FAILURE_BLURB[failure] }));
@@ -2000,7 +1894,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 					+ 'the state vector. A finer grid costs more of them.'));
 		// How: on cells with everything else, or exactly. Beside the states,
 		// which are what the choice changes.
-		host.append(selectField(FARF_TERM.method, exact ? 'semi-analytical' : 'discretized',
+		host.append(selectField(FARF_TERM.method, block.method || 'discretized',
 			FARF_METHODS.map((m) => [m, METHOD_LABEL[m]]),
 			(v) => commit(() => { block.method = v; }),
 			{
@@ -2040,7 +1934,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		// numbers mean together. Switching keeps the path the same where the
 		// numbers allow it: the new setting starts at what the old one said.
 		const surface = surfaceOf(block);
-		const surfaceRow = selectField(FARF_TERM.surface, surface,
+		const surfaceRow = selectField(FARF_TERM.surface, block.surface || surface,
 			SURFACES.map((k) => [k, SURFACE_LABEL[k]]),
 			(v) => commit(() => {
 				const key = SURFACE_KEY[v];
@@ -2127,8 +2021,9 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		}
 
 		// The discretisation, which is numerics rather than physics.
+		const cells = ed.effectiveStructure(block);
 		const grid = exact ? null : railSection('farf-grid', 'Discretisation',
-			`${block.n_f} × ${block.n_m}`,
+			`${cells.n_f} × ${cells.n_m}`,
 			'How finely the path is divided. Numerics rather than physics: a '
 			+ 'finer grid is a better answer and a slower one.');
 		const intoGrid = (node) => grid?.append(node);
@@ -2145,7 +2040,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 			// How the layers are laid out: matched to diffusion into the rock, or
 			// the reference implementation's own, kept for the models built on it.
 			const layout = block.grid === 'matched' ? 'matched' : 'reference';
-			intoGrid(selectField(FARF_TERM.grid, layout,
+			intoGrid(selectField(FARF_TERM.grid, block.grid || layout,
 				GRIDS.map((g) => [g, GRID_LABEL[g]]),
 				(v) => commit(() => { block.grid = v; }),
 				{
@@ -2171,7 +2066,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 			}
 			for (const key of ['n_f', 'n_m']) {
 				intoGrid(numberField(FARF_TERM[key],
-					() => block[key], (v) => commit(() => { block[key] = Math.round(Number(v)); }),
+					() => block[key] ?? ed.FARF_DEFAULTS[key], (v) => commit(() => { block[key] = Math.round(Number(v)); }),
 					asks(key)));
 			}
 			// The numbers are what the model stores and what a report cites; they
@@ -2192,7 +2087,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 			// push back upstream needs, and otherwise none.
 			{
 				const continues = Number(block.o_b) === CONTINUES;
-				const auto = continues ? autoExtraCells(block.n_f, block.pe) : 0;
+				const auto = continues ? autoExtraCells(cells.n_f, block.pe) : 0;
 				const peNumber = Number.isFinite(Number(block.pe)) && Number(block.pe) > 0;
 				const shown = () => (block.n_b === '' || block.n_b == null ? '' : String(block.n_b));
 				const input = textField(shown(), (v, node) => {
@@ -2222,19 +2117,19 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 				(v) => { block.report_cells = v; },
 				`${FARF_HELP.report_cells} — ${states.states} more series for this block, `
 				+ 'so it is off until it is wanted. The total it holds is always reported.'));
-			more(grid);
+			host.append(grid);
 		}
 
 		// Decay runs in every cell of the path, as it does in a compartment,
 		// and can be turned off for the same reason.
-		more(checkField('Handle decay and ingrowth',
+		host.append(checkField('Handle decay and ingrowth',
 			() => block.handle_decay !== false,
 			(v) => { block.handle_decay = v; },
 			FARF_HELP.handle_decay));
 
 		const problem = quiet ? null
 			: ed.structureProblem(block) ?? ed.geometryProblem(block) ?? ed.rockProblem(block);
-		if (problem) host.append(el('p', { className: 'insp-error' }, `${problem}.`));
+		if (problem) host.append(el('p', { className: 'insp-error' }, `${asRead(problem)}.`));
 		if (!problem && !quiet) {
 			// Two independent things can be worth saying: where the release
 			// goes, and whether the grid disperses more than the Peclet number
@@ -2250,10 +2145,8 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 			}
 		}
 
-		if (!brief) {
-			unitNode = derivedField('Unit', block.unit,
-				'The release is an inventory per unit time, like a source term.');
-		}
+		unitNode = derivedField('Unit', block.unit,
+			'The release is an inventory per unit time, like a source term.');
 	}
 
 	if (kind === 'inflow') {
@@ -2269,11 +2162,9 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		withEntries(equationField(dims.length ? 'Input rate (default)' : 'Input rate',
 			() => block.rate, (v) => { block.rate = v; },
 			{ field: 'rate', hint: 'Added directly to the target compartment.' }));
-		if (!brief) {
-			unitNode = derivedField('Unit', ed.derivedUnit(project, block, 'inflow'),
-				`An absolute flux, so ${block.to ?? 'the target'}'s unit over `
-				+ `${ed.timeUnit(project)}. Change it on that compartment.`);
-		}
+		unitNode = derivedField('Unit', ed.derivedUnit(project, block, 'inflow'),
+			`An absolute flux, so ${block.to ?? 'the target'}'s unit over `
+			+ `${ed.timeUnit(project)}. Change it on that compartment.`);
 	}
 
 	// Whether this flux may reach an end of fewer dimensions than it has, by
@@ -2291,30 +2182,25 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 					? `the flux is added up over ${dims.length > 1 ? 'them' : 'it'} and `
 						+ `delivered into the one '${name}' cell`
 					: `the one '${name}' cell has the flux taken out of it once per index`);
-			more(checkField('Sum extra indices',
+			host.append(checkField('Sum extra indices',
 				() => !!block.sum_extra_indices,
 				(v) => {
 					if (v) block.sum_extra_indices = true;
 					else delete block.sum_extra_indices;
 				},
 				summed.length
-					? `${summed.map(say).join('; ')}. Off, the model is refused: a flux `
-						+ `whose ends do not correspond is more often a slip than a `
-						+ `decision.`
+					? `${summed.map(say).join('; ')}. ${given
+						? `Off, it keeps only the lists it has from ${given.of.map((n) => `'${n}'`).join(' and ')}.`
+						: 'Off, the model is refused: a flux whose ends do not correspond is '
+							+ 'more often a slip than a decision.'}`
 					: 'Nothing to add up: both ends carry every dimension this '
 						+ `${kind} has. Untick it and nothing changes.`));
 		}
 	}
 
 	// A block with a dimension but no grid yet -- nothing above claimed it --
-	// still needs one. Except a release out of a far-field path: it is per
-	// nuclide, but every one of its values is the path's own release, and a
-	// grid of boxes that must all hold the same thing is an invitation to
-	// break it.
-	if (dims.length && !entriesPlaced
-		&& !(kind === 'transfer' && ed.isReleaseTransfer(project, block))) {
-		withEntries(el('span', { hidden: true }));
-	}
+	// still needs one, if there is anything of an index to set: see `perIndex`.
+	if (dims.length && !entriesPlaced && perIndex) withEntries(el('span', { hidden: true }));
 
 	// --- what the block itself comes to at the start ----------------------
 	// Only for the kinds with no equation box of their own: where there is
@@ -2346,8 +2232,8 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 	// Not for a function: it has no value to leave out of the run, and every
 	// equation that calls one would stop meaning anything. Deleting it is the
 	// honest way to get rid of one, and the editor refuses that while an
-	// equation still calls it.
-	if (kind !== 'function') host.append(enabledRow());
+	// equation still calls it. But for one that a file has switched off.
+	if (kind !== 'function' || !ed.isEnabled(block)) host.append(enabledRow());
 
 	// --- review ------------------------------------------------------------
 	// Only where the model has asked for it. A review is a process somebody
@@ -2373,7 +2259,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		const look = renderAppearance(project, block, kind, hooks);
 		look.prepend(...symbolRows());
 		box.append(look);
-		more(box);
+		host.append(box);
 	} else if (kind === 'transfer' || kind === 'inflow') {
 		const look = ed.connectionLook(block);
 		const box = railSection('appearance', 'Appearance',
@@ -2382,39 +2268,25 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		const drawn = renderLineAppearance(project, block, hooks);
 		drawn.prepend(...symbolRows());
 		box.append(drawn);
-		more(box);
+		host.append(box);
 	}
 
 	// --- comment and delete -----------------------------------------------
 	const comment = el('textarea', {
 		className: 'insp-comment', rows: 3, value: block.comment ?? '',
-		placeholder: 'Notes about this block', spellcheck: true,
+		placeholder: 'Notes about this block', 'aria-label': 'Comment', spellcheck: true,
 	});
 	comment.addEventListener('change', () => { block.comment = comment.value; hooks.onChange?.(); });
 	// Open when there is something to read, closed when it is an empty box.
 	const commentBox = railSection('comment', 'Comment',
 		block.comment ? 'written' : '', '', !!block.comment);
 	commentBox.append(comment);
-	more(commentBox);
+	host.append(commentBox);
 
 	const refs = ed.referencesTo(project, qname);
 	if (refs.length) {
-		more(el('p', { className: 'insp-hint' },
+		host.append(el('p', { className: 'insp-hint' },
 			`Referenced by ${refs.join(', ')}.`));
-	}
-
-	// The way through to everything the rail left out.
-	if (brief) {
-		const open = el('button', {
-			className: 'insp-settings', type: 'button',
-			title: 'Unit, dimensions, per-index values, appearance and comment. '
-				+ 'Double-clicking the block on the diagram opens the same thing.',
-		}, 'All settings…');
-		open.addEventListener('click', () => hooks.onOpenSettings?.(qname));
-		host.append(open);
-		if (block.comment) {
-			host.append(el('p', { className: 'insp-hint insp-note' }, block.comment));
-		}
 	}
 
 	const del = el('button', { className: 'insp-delete', type: 'button' }, 'Delete block');
@@ -2425,22 +2297,15 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 			hooks.onChange?.();
 			hooks.onStatus?.(
 				removed.length > 1
-					? `Deleted ${removed[0]} and ${removed.length - 1} attached connection(s).`
+					? `Deleted ${removed[0]} and ${plural(removed.length - 1, 'attached connection')}.`
 					: `Deleted ${removed[0]}.`, 'info');
 		} catch (e) {
-			hooks.onStatus?.(e.message, 'warn');
+			hooks.onStatus?.(e, 'warn');
 		}
 	});
 	host.append(del);
 }
 
-/**
- * The sub-system panel: its name, and the two things that can happen to it.
- *
- * Deliberately small. A sub-system has no value, no unit and no dimensions --
- * it is a place, not a quantity -- so what is left is what it is called, and
- * whether it should go on being one.
- */
 /**
  * The wetted surface per volume of water a path's settings come to, when they
  * are numbers: F/T_w, a_w itself, or 2/δ. Null when any of them is an
@@ -2490,89 +2355,6 @@ function sameSurface(block, how) {
 	return tw > 0 ? shortNumber(aw * tw, 12) : null;
 }
 
-function renderSystemPanel(host, project, path, hooks) {
-	const transport = ed.isTransport(project, path);
-	host.append(el('div', { className: 'insp-head' },
-		el('span', {
-			className: `insp-kind insp-kind-system${transport ? ' insp-kind-transport' : ''}`,
-		}, transport ? 'transport' : 'sub-system')));
-
-	const row = (label, control, hint) => el('div', { className: 'insp-row' },
-		el('label', { className: 'insp-label' }, label),
-		control,
-		hint ? el('p', { className: 'insp-hint' }, hint) : null);
-
-	const name = el('input', {
-		type: 'text', value: ed.baseName(path), className: 'insp-input', spellcheck: false,
-	});
-	name.addEventListener('change', () => {
-		try {
-			const to = ed.renameSystem(project, path, name.value.trim());
-			hooks.onChange?.();
-			hooks.onSelect?.({ kind: 'system', name: to });
-		} catch (e) {
-			hooks.onStatus?.(e.message, 'warn');
-			name.value = ed.baseName(path);
-		}
-	});
-	host.append(row('Name', name,
-		'Every block inside keeps its own name; the path they are reached by changes.'));
-
-	const inside = ed.blocksIn(project, path, { deep: true }).length;
-	host.append(row('Holds', el('div', { className: 'insp-static' },
-		`${inside} block${inside === 1 ? '' : 's'}`)));
-
-	// A transport says how long its chain is, and offers the one block only
-	// it can hold.
-	if (transport) {
-		const parts = ed.transportParts(project, path);
-		const { n, why } = ed.transportNumber(project, parts);
-		host.append(row('Chain', el('div', { className: 'insp-static' },
-			why ? 'length not yet known'
-				: `${n} compartment${n === 1 ? '' : 's'}, from ${parts.begin?.name ?? 'Begin'} `
-					+ `to ${parts.end?.name ?? 'End'}`),
-		why ?? `Set by ${parts.number?.name ?? 'N'} inside. Every transfer drawn between `
-			+ `${parts.begin?.name ?? 'Begin'} and ${parts.end?.name ?? 'End'} joins each `
-			+ 'compartment of the chain to the next.'));
-		const add = el('button', { className: 'insp-settings', type: 'button' },
-			'Add operation over the chain');
-		add.addEventListener('click', () => {
-			try {
-				const block = ed.addTransportOperation(project, {
-					system: path, at: ed.freeSpotIn(project, path),
-				});
-				hooks.onChange?.();
-				hooks.onSelect?.({ kind: 'expression', name: qualifiedName(block) });
-			} catch (e) { hooks.onStatus?.(e.message, 'warn'); }
-		});
-		host.append(add);
-	}
-
-	const open = el('button', { className: 'insp-settings', type: 'button' },
-		'Show on the diagram');
-	open.addEventListener('click', () => hooks.onOpenSystem?.(path));
-	host.append(open);
-
-	const dissolve = el('button', {
-		className: 'insp-delete', type: 'button',
-		title: transport
-			? 'Removes the transport; Begin and End become ordinary compartments, and its '
-				+ 'blocks move out into the one around it'
-			: 'Removes the sub-system; its blocks move out into the one around it',
-	}, 'Dissolve');
-	dissolve.addEventListener('click', () => {
-		try {
-			ed.deleteSystem(project, path, { contents: 'move' });
-			hooks.onSelect?.(null);
-			hooks.onChange?.();
-			hooks.onStatus?.(
-				`Dissolved ${ed.baseName(path)}; its ${inside} block`
-				+ `${inside === 1 ? '' : 's'} moved out.`, 'info');
-		} catch (e) { hooks.onStatus?.(e.message, 'warn'); }
-	});
-	host.append(dissolve);
-}
-
 /**
  * Colour, shape and size.
  *
@@ -2603,7 +2385,7 @@ function renderLineAppearance(project, block, hooks) {
 			// because the transfer grid paints the line's cell in its colour:
 			// without it a grid on screen kept the old one.
 			hooks.onChange?.({ ...opts, grid: true, layoutOnly: true });
-		} catch (e) { hooks.onStatus?.(e.message, 'warn'); }
+		} catch (e) { hooks.onStatus?.(e, 'warn'); }
 	};
 	const row = (label, control, reset) => section.append(
 		el('div', { className: 'insp-appearance-row' },
@@ -2613,6 +2395,7 @@ function renderLineAppearance(project, block, hooks) {
 		const b = el('button', {
 			className: 'insp-appearance-reset', type: 'button',
 			title: on ? `Use the default ${what}` : 'Default',
+			'aria-label': `Use the default ${what}`,
 			disabled: !on,
 		}, '\u00d7');
 		b.addEventListener('click', () => set(patch));
@@ -2622,7 +2405,7 @@ function renderLineAppearance(project, block, hooks) {
 	// --- colour ---
 	// The theme's own edge colour as the starting point, so opening the picker
 	// on a line that has never been coloured does not suggest it is red.
-	const swatch = el('input', { type: 'color', value: look.color ?? '#8a8880' });
+	const swatch = el('input', { type: 'color', value: look.color ?? '#8a8880', 'aria-label': 'Colour' });
 	const clearColour = clear('colour', { color: null }, !!look.color);
 	// A colour picker reports every colour the pointer passes over on its way
 	// to the one that is chosen. `coalesce` makes the whole sweep one step to
@@ -2641,22 +2424,13 @@ function renderLineAppearance(project, block, hooks) {
 	row('colour', swatch, clearColour);
 
 	// --- weight ---
-	const width = el('select', {});
-	for (const w of ed.EDGE_WIDTHS) {
-		width.append(el('option', {
-			value: String(w), selected: (look.width ?? 1.8) === w,
-		}, w === 1 ? 'hairline' : w === 1.8 ? 'normal' : w === 2.6 ? 'thick' : 'heavy'));
-	}
+	const width = el('select', { 'aria-label': 'Weight' }, choiceList(ed.EDGE_WIDTHS.map((w) => [w,
+		w === 1 ? 'hairline' : w === 1.8 ? 'normal' : w === 2.6 ? 'thick' : 'heavy']), look.width ?? 1.8));
 	width.addEventListener('change', () => set({ line_width: Number(width.value) }));
 	row('weight', width, clear('weight', { line_width: null }, !!look.width));
 
 	// --- dash ---
-	const dash = el('select', {});
-	for (const d of ed.SHAPE_DASHES) {
-		dash.append(el('option', {
-			value: d, selected: (look.dash ?? 'solid') === d,
-		}, d));
-	}
+	const dash = el('select', { 'aria-label': 'Style' }, choiceList(ed.SHAPE_DASHES.map((d) => [d, d]), look.dash ?? 'solid'));
 	dash.addEventListener('change', () => set({ dash: dash.value }));
 	row('style', dash, clear('style', { dash: null }, !!look.dash));
 
@@ -2688,12 +2462,13 @@ function renderAppearance(project, block, kind, hooks) {
 
 	// --- colour ---
 	const swatch = el('input', {
-		type: 'color',
+		type: 'color', 'aria-label': 'Colour',
 		value: block.color ?? DEFAULT_COLOR[kind] ?? '#dff0e0',
 	});
 	const clearColour = el('button', {
 		className: 'insp-appearance-reset', type: 'button',
 		title: block.color ? 'Use the default colour for this kind of block' : 'Default',
+		'aria-label': 'Use the default colour',
 		disabled: !block.color,
 	}, '×');
 	const paint = () => {
@@ -2706,7 +2481,7 @@ function renderAppearance(project, block, kind, hooks) {
 			// `grid`: the transfer grid paints the block's tile in it.
 			hooks.onChange?.({ layoutOnly: true, grid: true, coalesce: `colour:${qname}`, keepModal: true });
 			pickedColour(swatch, clearColour, 'Use the default colour for this kind of block');
-		} catch (e) { hooks.onStatus?.(e.message, 'warn'); }
+		} catch (e) { hooks.onStatus?.(e, 'warn'); }
 	};
 	swatch.addEventListener('input', throttled(paint, 120));
 	// Where the picker is a panel that stays open, Chrome may send `change`
@@ -2723,20 +2498,16 @@ function renderAppearance(project, block, kind, hooks) {
 	// --- shape ---
 	// The current value is the shape actually drawn, which for a block with no
 	// override is its kind's default -- not a blanket 'rounded'.
-	const shapeSel = el('select', {});
 	const defaultShape = ed.defaultShapeFor(kind);
 	const current = block.shape ?? defaultShape;
-	for (const name of shapeNames()) {
-		shapeSel.append(el('option', {
-			value: name, selected: name === current,
-		}, name === defaultShape ? `${shapeLabel(name)} (default)` : shapeLabel(name)));
-	}
+	const shapeSel = el('select', { 'aria-label': 'Shape' }, choiceList(shapeNames().map((name) => [name,
+		name === defaultShape ? `${shapeLabel(name)} (default)` : shapeLabel(name)]), current));
 	shapeSel.addEventListener('change', () => {
 		try {
 			ed.setBlockShape(project, qname, shapeSel.value);
 			hooks.onChange?.({ layoutOnly: true });
 		} catch (e) {
-			hooks.onStatus?.(e.message, 'warn');
+			hooks.onStatus?.(e, 'warn');
 			shapeSel.value = current;
 		}
 	});
@@ -2747,15 +2518,15 @@ function renderAppearance(project, block, kind, hooks) {
 	const size = ed.blockSize(project, qname, kind);
 	const dim = (axis, value) => {
 		const input = el('input', {
-			type: 'text', className: 'mono', value: String(value), spellcheck: false,
+			type: 'text', className: 'mono', value: String(value), spellcheck: false, 'aria-label': axis === 'w' ? 'Width' : 'Height',
 		});
 		input.addEventListener('change', () => {
-			const v = typedNumber(input.value);
+			const v = typedNumber(input.value, NaN);
 			if (!Number.isFinite(v)) { input.value = String(value); return; }
 			try {
 				ed.setBlockSize(project, qname, { [axis]: v });
 				hooks.onChange?.({ layoutOnly: true });
-			} catch (e) { hooks.onStatus?.(e.message, 'warn'); }
+			} catch (e) { hooks.onStatus?.(e, 'warn'); }
 		});
 		return input;
 	};
@@ -2764,10 +2535,11 @@ function renderAppearance(project, block, kind, hooks) {
 	const clearSize = el('button', {
 		className: 'insp-appearance-reset', type: 'button',
 		title: explicit ? 'Return to the default size' : 'Default size',
+		'aria-label': 'Use the default size',
 		disabled: !explicit,
 	}, '×');
 	clearSize.addEventListener('click', () => {
-		ed.clearBlockSize(project, block.name);
+		ed.clearBlockSize(project, qname);
 		hooks.onChange?.({ layoutOnly: true });
 	});
 	section.append(el('div', { className: 'insp-appearance-row insp-size' },
@@ -2807,11 +2579,17 @@ const DEFAULT_COLOR = {
  */
 export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) {
 	const key = ed.ENTRY_KEY[kind];
+	// What a run reads of an index of this block. All a kind has, but for the
+	// last compartment of a transport, which starts as the first one does: its
+	// grid is of what is its own, with no column for the value and none for
+	// what that comes to.
+	const read = ed.entryKeysOf(project, block, kind);
+	const valued = read.includes(key);
 	// Per-index properties beside the block's value: a compartment's own
 	// absolute tolerance is one, and it gets a column of its own rather than
 	// a second grid, because it is read against the initial inventory sitting
 	// next to it. See ENTRY_EXTRA.
-	let extras = ed.ENTRY_EXTRA[kind] ?? [];
+	let extras = (ed.ENTRY_EXTRA[kind] ?? []).filter((x) => read.includes(x.key));
 	// A path indexed by something other than the nuclides is that many paths
 	// side by side, and what differs between them is the geometry: the travel
 	// time through this object, the flow-wetted surface of that one. Those
@@ -2839,7 +2617,14 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 				}))];
 		}
 	}
-	const keys = [...new Set([...ed.entryKeys(kind), ...extras.map((x) => x.key)])];
+	const keys = [...new Set([...read, ...extras.map((x) => x.key)])];
+	// Which trigger drives a recording is a column where there is one to
+	// choose: a model with none would have three that say never. What is set
+	// stays in sight whether or not there is a trigger of that name.
+	const triggers = ed.discreteEvents(project);
+	if (!triggers.length) {
+		extras = extras.filter((x) => !x.trigger || (block.entries ?? []).some((e) => e?.[x.key]));
+	}
 	const numeric = kind === 'parameter';
 	const total = ed.combinationCount(project, dims);
 	const GRID_LIMIT = 240;
@@ -2852,7 +2637,7 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 	// for an index that is switched off is listed too, greyed, since its
 	// equation is still one the arrows draw from. See `ed.switchedOff`.
 	const offOf = ed.switchedOff(project, dims);
-	const overrides = ed.setIndexes(block, kind).map((index) => ({ index, off: offOf(index) }));
+	const overrides = ed.setIndexes(block, kind, read).map((index) => ({ index, off: offOf(index) }));
 	const dormant = overrides.filter((o) => o.off).length;
 
 	if (heading) {
@@ -2896,8 +2681,10 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 	 */
 	// The floor is a narrow three-way picker rather than a column of boxes,
 	// so it is not counted: a compartment's grid keeps its answer column with
-	// the dy/dt term, the tolerance and the floor beside the inventory.
-	const showStart = !!hooks.atStart && extras.filter((x) => !x.flag).length <= 2
+	// the dy/dt term, the tolerance and the floor beside the inventory. Nor is
+	// a trigger to choose, or the way one fires.
+	const ofAList = (x) => x.flag || x.trigger || x.choices;
+	const showStart = !!hooks.atStart && valued && extras.filter((x) => !ofAList(x)).length <= 2
 		&& !dims.some((d) => ed.isScenarioDim(project, d));
 	// A table's rows are not rows of the grid -- each is a disclosure holding
 	// a whole list of points -- so there is no column to put anything in, and
@@ -2933,30 +2720,37 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 			ed.setEntryValue(project, qname, index, key, value);
 			hooks.onChange?.();
 		} catch (e) {
-			hooks.onStatus?.(e.message, 'warn');
+			hooks.onStatus?.(e, 'warn');
 		}
 	};
 
-	const clear = (index) => {
+	const clear = (index, these = keys) => {
 		try {
-			for (const k of keys) ed.clearEntryValue(project, qname, index, k);
+			for (const k of these) ed.clearEntryValue(project, qname, index, k);
 			hooks.onChange?.();
 		} catch (e) {
-			hooks.onStatus?.(e.message, 'warn');
+			hooks.onStatus?.(e, 'warn');
 		}
 	};
+
+	/** A row's index names, of the dimensions a column of it is held over. */
+	const namesOf = (index) => dims.filter((d) => d in index).map((d) => index[d]).join(' \u00b7 ');
+
+	/**
+	 * What a box of the grid is called: the index of its row and the head of
+	 * its column, which are what the eye reads it by.
+	 */
+	const cellName = (index, label) => `${namesOf(index)}: ${ed.symbolText(label)}`;
 
 	/**
 	 * A row's index names -- and, on a row the run does not read, the word
-	 * saying so, with the reason as its title. In a narrow column the names
-	 * give way to the word, not the other way about.
+	 * saying so, with the reason as its title.
 	 */
 	const indexLabel = (index, off) => {
-		const names = dims.map((d) => index[d]).join(' \u00b7 ');
+		const names = el('span', { className: 'insp-entry-name' }, namesOf(index));
 		if (!off) return el('span', { className: 'insp-entry-idx' }, names);
 		return el('span', { className: 'insp-entry-idx', title: ed.switchedOffText(off) },
-			el('span', { className: 'insp-entry-name' }, names),
-			el('span', { className: 'insp-entry-off' }, 'off'));
+			names, el('span', { className: 'insp-entry-off' }, 'off'));
 	};
 
 	/** The start column of a row the run does not read, which has no start. */
@@ -2971,7 +2765,9 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 	const tableRow = (index, { showLabels = true, off = null } = {}) => {
 		const set = ed.isOverridden(block, key, index);
 		const pts = ed.effectiveValue(block, key, index) ?? [];
+		const at = JSON.stringify(index);
 		const det = el('details', {
+			'data-fold': at,
 			className: `insp-entry insp-entry-table${set ? ' is-set' : ''}${off ? ' is-off' : ''}`
 				+ `${showStart ? ' has-start' : ''}`,
 		});
@@ -2996,11 +2792,17 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 			// Per index, but the rule belongs to the block: a table is read one
 			// way whichever of its indexed sets of points is being looked at.
 			interpolation: block.interpolation ?? 'linear',
+			label: cellName(index, 'points'),
+			unread: opts.unread,
+			key: at,
 		}));
+		// What is wrong with what was typed is in here.
+		det.open = !!opts.unread?.has(at);
 		const reset = el('button', {
 			className: 'insp-entry-reset',
 			type: 'button',
 			title: set ? 'Clear, and use the block default again' : 'Not set here',
+			'aria-label': `Use the default for ${namesOf(index)}`,
 			disabled: !set,
 		}, 'Use the default');
 		reset.addEventListener('click', () => clear(index));
@@ -3049,10 +2851,12 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 					? `${describePDF(value)}${own ? '' : " \u2014 the parameter's own"}`
 						+ '\n\nClick to edit or remove it.'
 					: ed.symbolText(x.title),
+				'aria-label': `${cellName(index, x.label)}, ${has ? describePDF(value) : 'none'}`,
 			}, has ? describePDF(value) : '—');
 			button.addEventListener('click', () => {
 				openPDFEditor({
 					spec: has ? value : null,
+					under: block.pdf && Object.keys(index).length ? { own: own && has } : null,
 					title: `${block.name}${Object.keys(index).length
 						? ` [${Object.values(index).join(' \u00b7 ')}]` : ''}`,
 					unit: block.unit ?? '',
@@ -3064,7 +2868,7 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 							if (next) ed.setEntryValue(project, qname, index, x.key, next);
 							else ed.clearEntryValue(project, qname, index, x.key);
 							hooks.onChange?.();
-						} catch (e) { hooks.onStatus?.(e.message, 'warn'); }
+						} catch (e) { hooks.onStatus?.(e, 'warn'); }
 					},
 				});
 			});
@@ -3074,6 +2878,7 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 			const sel = el('select', {
 				className: `insp-entry-extra insp-entry-flag${own ? ' is-own' : ''}`,
 				title: ed.symbolText(x.title),
+				'aria-label': cellName(index, x.label),
 			});
 			const asBlock = block[x.key] !== false ? x.on : x.off;
 			for (const [v, text] of [
@@ -3088,13 +2893,44 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 					if (!sel.value) ed.clearEntryValue(project, qname, index, x.key);
 					else ed.setEntryValue(project, qname, index, x.key, sel.value === 'yes');
 					hooks.onChange?.();
-				} catch (e) { hooks.onStatus?.(e.message, 'warn'); }
+				} catch (e) { hooks.onStatus?.(e, 'warn'); }
+			});
+			return sel;
+		}
+		// One of a few: which trigger, or which way one fires. The first choice
+		// is the block's own and says which that is; the others, with a `=`
+		// before them in the list, are this index's, and no trigger at all is
+		// one of them: an index may be the one that nothing starts or stops. A
+		// value the list has not got stands in it as it is written.
+		if (x.trigger || x.choices) {
+			const listed = (v) => (x.trigger ? triggerNamed(project, v, parentOf(qname)) : String(v ?? ''));
+			const says = (v) => v || (x.trigger ? 'never' : '\u2014');
+			const offered = x.trigger ? ['', ...triggers.filter((n) => n !== qname)] : [...x.choices];
+			const mine = own ? listed(value) : null;
+			if (own && !offered.includes(mine)) offered.push(mine);
+			const sel = el('select', {
+				className: `insp-entry-extra insp-entry-flag${own ? ' is-own' : ''}`,
+				title: x.title,
+				'aria-label': cellName(index, x.label),
+			}, el('option', { value: '', selected: !own }, `\u2014 ${says(listed(block[x.key]))}`),
+			...offered.map((v) => el('option', { value: `=${v}`, selected: v === mine }, says(v))));
+			sel.addEventListener('change', () => {
+				try {
+					const chosen = sel.value.slice(1);
+					if (!sel.value) ed.clearEntryValue(project, qname, index, x.key);
+					else ed.setEntryValue(project, qname, index, x.key, x.trigger && chosen ? ed.referenceTo(project, chosen, parentOf(qname)) : chosen);
+					hooks.onChange?.();
+				} catch (e) {
+					hooks.onStatus?.(e, 'warn');
+					sel.value = own ? `=${mine}` : '';
+				}
 			});
 			return sel;
 		}
 		// An equation rather than a number: checked as one, completed as
-		// one, and allowed to name the block it belongs to, as a dy/dt term
-		// does. Blank is the compartment's own, shown greyed as the placeholder.
+		// one, and allowed to name the block it belongs to where the term is of
+		// how that block changes, as a dy/dt term is. Blank is the block's own,
+		// shown greyed as the placeholder.
 		if (x.equation) {
 			const shownEq = own ? String(value ?? '') : '';
 			const { box, field: input } = equationBox({
@@ -3102,7 +2938,8 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 				value: shownEq,
 				placeholder: value != null ? String(value) : '',
 				title: ed.symbolText(x.title),
-				colour: (text) => colourer(text, qname, { self: true, quiet }),
+				label: cellName(index, x.label),
+				colour: (text) => colourer(text, qname, { self: !!x.self, quiet }),
 			});
 			attachCompletion(input, equationLook(project, qname, parentOf(qname)));
 			input.addEventListener('change', () => {
@@ -3111,13 +2948,13 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 					if (!text) {
 						ed.clearEntryValue(project, qname, index, x.key);
 					} else {
-						const problem = quiet ? null : validateEquation(project, text, qname, { self: true });
+						const problem = quiet ? null : validateEquation(project, text, qname, { self: !!x.self });
 						if (problem) hooks.onStatus?.(`${block.name}: ${problem}`, 'warn');
 						ed.setEntryValue(project, qname, index, x.key, text);
 					}
 					hooks.onChange?.();
 				} catch (e) {
-					hooks.onStatus?.(e.message, 'warn');
+					hooks.onStatus?.(e, 'warn');
 				}
 			});
 			return box;
@@ -3134,6 +2971,7 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 			// Plain text: a title attribute is text, and a label may be
 			// written in symbol markup.
 			title: ed.symbolText(x.title),
+			'aria-label': cellName(index, x.label),
 		});
 		input.addEventListener('change', () => {
 			const text = input.value.trim();
@@ -3155,7 +2993,7 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 				}
 				hooks.onChange?.();
 			} catch (e) {
-				hooks.onStatus?.(e.message, 'warn');
+				hooks.onStatus?.(e, 'warn');
 			}
 		});
 		return input;
@@ -3177,36 +3015,10 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 		const value = ed.effectiveValue(block, key, index);
 		const rowEl = el('div', {
 			className: `insp-entry${set ? ' is-set' : ''}${off ? ' is-off' : ''}`
-				+ `${extras.length ? ' has-extra' : ''}${startColumn ? ' has-start' : ''}`,
+				+ `${extras.length ? ' has-extra' : ''}${startColumn ? ' has-start' : ''}${valued ? '' : ' no-value'}`,
 		});
 		if (showLabels) rowEl.append(indexLabel(index, off));
-		const shown = value == null ? ''
-			: Array.isArray(value) ? value.join(' + ') : String(value);
-		const title = off ? ed.switchedOffText(off)
-			: set ? 'Set for this index' : 'Inherited from the block default';
-		// A parameter's value is a number, in a box like any other. Anything
-		// else is an equation, or an aggregate's list of names, and gets the
-		// box that opens to show all of it: this column is a fraction of the
-		// window's width.
-		const eq = numeric ? null : equationBox({
-			value: shown,
-			title,
-			colour: (text) => colourer(text, qname, { quiet }),
-			muted: !set || !!off,
-		});
-		const input = eq?.field ?? el('input', {
-			type: 'text', className: 'mono', value: shown, spellcheck: false, title,
-		});
-		input.addEventListener('change', () => commitValue(index, input.value, input, value));
-		// The same completion the block-level field has: a per-index override
-		// is an equation like any other. An aggregate's row is a list of block
-		// names joined with `+` rather than an expression, so the function
-		// library stays out of it.
-		if (!numeric) {
-			attachCompletion(input, equationLook(project, qname, parentOf(qname),
-				{ functions: kind !== 'block_reduction' }));
-		}
-		rowEl.append(eq?.box ?? input);
+		if (valued) rowEl.append(valueBox(index, value, set, off));
 		// What that equation comes to at the start, beside it rather than
 		// under it: in a grid the answer belongs in the row it is about.
 		// Marked so that it fills itself in when the values arrive, and filled
@@ -3227,6 +3039,7 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 			className: 'insp-entry-reset',
 			type: 'button',
 			title: set ? 'Clear, and use the block default again' : 'Not set here',
+			'aria-label': `Use the default for ${namesOf(index)}`,
 			disabled: !set,
 		}, '\u00d7');
 		// The row, not the first column: with two boxes on it, a button that
@@ -3235,6 +3048,46 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 		reset.addEventListener('click', () => clear(index));
 		rowEl.append(reset);
 		return rowEl;
+	};
+
+	/** The box of the block's own value at one index. */
+	const valueBox = (index, value, set, off) => {
+		const shown = value == null ? ''
+			: Array.isArray(value) ? value.join(' + ') : String(value);
+		const title = off ? ed.switchedOffText(off)
+			: set ? 'Set for this index' : 'Inherited from the block default';
+		const label = cellName(index, ed.ENTRY_LABEL[kind] ?? 'value');
+		// A parameter's value is a number, in a box like any other. Anything
+		// else is an equation, or an aggregate's list of names, and gets the
+		// box that opens to show all of it: this column is a fraction of the
+		// window's width.
+		const eq = numeric ? null : equationBox({
+			value: shown,
+			title,
+			label,
+			colour: (text) => colourer(text, qname, { quiet }),
+			muted: !set || !!off,
+		});
+		const input = eq?.field ?? el('input', {
+			type: 'text', className: 'mono', value: shown, spellcheck: false, title, 'aria-label': label,
+		});
+		input.addEventListener('change', () => {
+			if (input.value.trim()) commitValue(index, input.value, input, value);
+			// Emptied: nothing is set at this index any more, and it has the
+			// default, as the boxes beside this one do. The rest of the row stays.
+			else if (ed.isOverridden(block, key, index)) clear(index, [key]);
+			else if (eq) eq.show(shown);
+			else input.value = shown;
+		});
+		// The same completion the block-level field has: a per-index override
+		// is an equation like any other. An aggregate's row is a list of block
+		// names joined with `+` rather than an expression, so the function
+		// library stays out of it.
+		if (!numeric) {
+			attachCompletion(input, equationLook(project, qname, parentOf(qname),
+				{ functions: kind !== 'block_reduction' }));
+		}
+		return eq?.box ?? input;
 	};
 
 	/**
@@ -3254,16 +3107,16 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 		}, ...symbolNodes(label));
 	};
 
-	const head = () => el('div', {
+	const head = ({ showLabels = true } = {}) => el('div', {
 		className: `insp-entry-head${extras.length ? ' has-extra' : ''}`
-			+ `${startColumn ? ' has-start' : ''}`,
+			+ `${startColumn ? ' has-start' : ''}${valued ? '' : ' no-value'}`,
 	},
-	el('span', {}, dims.join(' \u00b7 ')),
+	showLabels ? el('span', { className: 'insp-entry-over' }, dims.join(' \u00b7 ')) : null,
 	// "value" for a block that has one. A far-field path has ten settings and
 	// no single value, so the first column is named like the rest of them --
 	// a column headed "value" beside nine headed by what they are says the
 	// wrong thing about which one matters.
-	colHead(PRIMARY_LABEL[kind] ?? 'value', PRIMARY_TITLE[kind]),
+	...(valued ? [colHead(ed.ENTRY_LABEL[kind] ?? 'value', PRIMARY_TITLE[kind])] : []),
 	...(startColumn ? [colHead('at the start',
 		'What this index works out to at the first instant of the run')] : []),
 	...extras.map((x) => colHead(x.label, x.title)),
@@ -3292,7 +3145,7 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 		}
 		section.append(list);
 		section.append(el('p', { className: 'insp-hint' },
-			'A highlighted row is set for that index; the rest inherit the default '
+			'A row with a bar at its edge is set for that index; the rest inherit the default '
 			+ 'above. \u00d7 clears the row back to the default.'
 			+ (dormant ? ' A greyed row marked off is set for an index that is switched off '
 				+ 'on the Index lists tab: it is kept, and no run reads it.' : '')));
@@ -3314,12 +3167,15 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 	const picker = el('div', { className: 'insp-picker' });
 	const chosen = {};
 	const per = ed.dimensionIndices(project, dims);
+	// The one that was picked, where the panel is drawn again of the same
+	// block: every value set does that, and the next is a step from it.
+	const last = lastPicked.name === qname ? lastPicked.at : {};
 	dims.forEach((d, i) => {
-		const sel = el('select', {});
-		for (const name of per[i]) sel.append(el('option', { value: name }, name));
-		chosen[d] = per[i][0];
+		chosen[d] = per[i].includes(last[d]) ? last[d] : per[i][0];
+		const sel = el('select', {}, ...per[i].map((name) => el('option', { value: name, selected: name === chosen[d] }, name)));
 		sel.addEventListener('change', () => {
 			chosen[d] = sel.value;
+			lastPicked = { name: qname, at: { ...chosen } };
 			refreshPicked();
 		});
 		picker.append(el('label', { className: 'insp-picker-dim' },
@@ -3328,7 +3184,14 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 
 	const picked = el('div', { className: 'insp-picker-value' });
 	const refreshPicked = () => {
-		picked.replaceChildren(valueRow({ ...chosen }, { showLabels: false }));
+		const list = newList();
+		if (kind !== 'lookup') list.append(head({ showLabels: false }));
+		const row = valueRow({ ...chosen }, { showLabels: false });
+		// The same values stand in the list above once one is set, and a name
+		// is what the keyboard is found again by when the panel is drawn anew.
+		for (const n of row.querySelectorAll('[aria-label]')) n.setAttribute('aria-label', `${n.getAttribute('aria-label')} (picked)`);
+		list.append(row);
+		picked.replaceChildren(list);
 	};
 	refreshPicked();
 

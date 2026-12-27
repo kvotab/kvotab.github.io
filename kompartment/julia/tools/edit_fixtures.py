@@ -32,7 +32,11 @@ texts byte for byte, the refusals by class and message, and the results:
     KOMPARTMENT_EDIT_FIXTURES=OUTDIR julia --project=. test/model/edit.jl
 
 The last cases are edits drawn at random (seeded, so the same every time):
-KOMPARTMENT_EDIT_FUZZ sets how many sequences of them there are (40).
+KOMPARTMENT_EDIT_FUZZ sets how many sequences of them there are (40),
+KOMPARTMENT_LISTS_FUZZ over how many models of blocks that have their index
+lists from others (24), and KOMPARTMENT_NAMES_FUZZ over how many of small
+sub-systems with few names between them (40) -- both the ones the Python
+package's own tests are held to the application's by.
 """
 
 from __future__ import annotations
@@ -48,7 +52,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve()
 KOMPARTMENT = HERE.parents[2]
-sys.path.insert(0, str(KOMPARTMENT / 'python'))
+sys.path[:0] = [str(KOMPARTMENT / 'python'), str(KOMPARTMENT / 'python' / 'tests')]
 
 import kompartment as kp  # noqa: E402
 from kompartment import distributions as dist  # noqa: E402
@@ -56,8 +60,9 @@ from kompartment.groups import split_group_id  # noqa: E402
 from kompartment.jsonio import dumps  # noqa: E402
 from kompartment.mentions import peak_name  # noqa: E402
 from kompartment.names import parent_of  # noqa: E402
-from kompartment.model import IndexList, Shape, View  # noqa: E402
+from kompartment.model import IndexList, Shape, View, _stringify_allowed  # noqa: E402
 from kompartment.simulation import OutputSeries, Simulation  # noqa: E402
+from helpers import LISTS, an_edit_of_names, drawn_over_lists, indexed, named_alike  # noqa: E402 -- the package's own tests'
 
 EXAMPLES = KOMPARTMENT / 'examples'
 STAMP = '2026-01-02T03:04:05.678Z'
@@ -576,6 +581,8 @@ def case_distributions():
     c.d('log_double_triangular', 1, 10, 3).d('lognormal', 2, 1, trmin=-1).d('lognormal_geometric', 10, 1)
     c.d('lognormal_geometric', 10, 2.5).d('lognormal_quantiles', 0.05, 1, 0.95, 10)
     c.d('lognormal_quantiles', 0.5, 1, 0.5, 10).d('lognormal_quantiles', 0, 1, 0.95, 10)
+    c.d('lognormal_quantiles', 5, 1, 95, 10).d('lognormal_quantiles', 0.5, 1, 95.5, 10).d('lognormal_quantiles', 5, 1, 100, 10)
+    c.d('uniform', 1, 4, trmin=3, trmax=2).d('uniform', 1, 4, trmin=2, trmax=2).d('uniform', 1, 4, trmin=3, trmax=2, check=False)
     c.d('value_list', [1, 2, '3.5']).d('value_list', [3, 1], False, 2).d('make_pdf', 'gamma')
     c.d('make_pdf', 'unif', min=0, max=1, mode=0.5).d('make_pdf', 'pg', mode=1).d('make_pdf', 'unif', min='x')
     c.d('make_pdf', 'unif', min=INF).d('make_pdf', 'unif', min='', max=None).d('make_pdf', 'unif', min=1, max=0, check=False)
@@ -990,6 +997,165 @@ def case_shadowing():
     return c
 
 
+def site(name):
+    """Two sub-systems that read a ``Kd`` each: ``B`` its own, ``A`` the top level's."""
+    return Case(name, data={
+        'name': 'Site', 'simulation': {'start_time': 0, 'end_time': 1}, 'index_lists': [], 'systems': ['A', 'B'],
+        'parameters': [{'name': 'Kd', 'value': 1}, {'name': 'q', 'system': 'A', 'value': 2},
+                       {'name': 'Kd', 'system': 'B', 'value': 3}, {'name': 'start', 'value': 0}],
+        'compartments': [{'name': 'Box', 'system': 'A'}, {'name': 'Out'}],
+        'transfers': [{'name': 'Leak', 'system': 'A', 'from': 'A.Box', 'to': 'Out', 'rate': 'q * Kd'}],
+        'expressions': [{'name': 'E', 'system': 'A', 'equation': 'Kd * 2'}, {'name': 'X', 'equation': 'Kd + A.q'}],
+        'functions': [{'name': 'f', 'system': 'A', 'parameters': ['p'], 'equation': 'p * Kd'}],
+        'events': [{'name': 'Empty', 'system': 'A', 'at': 'start', 'from': 'start',
+                    'actions': [{'kind': 'move', 'from': 'A.Box', 'to': 'Out', 'fraction': 'q'}]}],
+        'layout': {},
+    })
+
+
+def case_names_that_are_read():
+    # A name typed for a block is refused where an equation reads that name of
+    # the top level, one chosen for it is numbered past it, and what is moved,
+    # let out or renamed is followed by whatever reads it.
+    refused = site('names-read')
+    refused.m('add_parameter', 'Kd', system='A').m('add_parameter', 'start', system='A').m('rename_block', 'A.q', 'Kd')
+    refused.m('add_parameter', 'Kd1', system='A').m('rename_block', 'A.Kd1', 'Kd').m('move_block', 'X', 'B')
+    refused.m('add_system', 'Kd', 'A').m('unique_name', 'Kd', 'A').m('unique_name', 'q', 'B').m('unique_name', 'E', 'A')
+    refused.m('move_blocks', ['B.Kd'], 'A').m('names').m('check')
+    out = [refused]
+    for k, together in enumerate((['A.Box', 'A.q'], ['A.q', 'A.Box'])):
+        out.append(site(f'names-moved-{k}').m('move_blocks', together, '').m('check'))
+    out.append(site('names-let-out').m('delete_system', 'A').m('delete_system', 'B').m('check'))
+    # Picked by its whole name: the block that is meant, or none.
+    some = ['Kd', 'B.Kd', 'A.q', 'Out']
+    c = site('names-meant')
+    for ref, system in (('Kd', 'A'), (' Kd ', 'B'), ('B.Kd', 'A'), ('gone', 'A'), ('', 'A'), (None, ''), ('q', 'A'), ('q', '')):
+        c.m('meant_by', ref, system)
+    c.m('read_from', some, 'B').m('read_from', some, 'A').m('read_from', [], 'A').m('read_from', some, '')
+    for name, system in (('Kd', 'A'), ('B.Kd', 'B'), ('Kd', 'B'), ('A.q', ''), ('Kd', '')):
+        c.m('reference_to', name, system)
+    out.append(c)
+    # A target is written as an equation of the block would write it: in B, Box is B's own.
+    c = Case('names-of-targets', data={
+        'name': 'Meant', 'index_lists': LISTS, 'systems': ['B'],
+        'compartments': [indexed('Box', 'Object', 'Site'), indexed('Box', 'Site', 'Climate', system='B')]})
+    c.m('add_index_reduction', 'Total', 'Box', system='B').m('add_index_reduction', 'Total', 'Box')
+    c.m('add_block_reduction', 'Both', ['Box'], system='B').m('add_block_reduction', 'Both', ['Box', 'B.Box'])
+    c.m('set_reduction_target', 'Total', 'B.Box').m('set_reduction_target', 'B.Total', 'B.Box')
+    c.m('set_aggregate_targets', 'B.Both', ['Box', 'B.Box']).m('settle').m('check')
+    out.append(c)
+    # A function's own parameters are read before any block, and are never rewritten.
+    for k, op in enumerate((('delete_system', 'A'), ('move_block', 'A.K', ''), ('move_block', 'A.K', 'B'), ('rename_block', 'A.K', 'u'),
+                            ('move_block', 'f', 'A'), ('rename_system', 'A', 'C'))):
+        c = Case(f'names-of-a-function-{k}', data={
+            'name': 'Own', 'systems': ['A', 'B'], 'parameters': [{'name': 'K', 'system': 'A', 'value': 1}],
+            'functions': [{'name': 'f', 'parameters': ['K', 'u'], 'equation': 'A.K * K'}]})
+        out.append(c.m(*op).m('check'))
+    return out
+
+
+def case_moved_with_its_fluxes():
+    # A transfer lives in the sub-system of what it starts from and an inflow in
+    # that of what it goes to, whatever holds the inventory. What flows into a
+    # block stays with what that comes from.
+    out = []
+    for kind, held in (('compartments', {'initial': '1'}), ('farfields', {'tw': '10'}),
+                       ('waste_packages', {'packages': 10, 'inventory': '1', 'failure': 'never'})):
+        raw = {'name': 'Moved', 'systems': ['Geo', 'Sub'], 'farfields': [], 'waste_packages': [],
+               'compartments': [{'name': 'Before', 'initial': '1'}, {'name': 'Sea', 'initial': '0'}],
+               'parameters': [{'name': 'Release', 'system': 'Geo', 'value': 1}],
+               'transfers': [{'name': 'Release', 'from': 'Rock', 'to': 'Sea', 'rate': '1'}], 'inflows': []}
+        raw[kind].append({'name': 'Rock', **held})
+        if kind != 'waste_packages':  # Only ever a donor.
+            raw['transfers'].append({'name': 'In', 'from': 'Before', 'to': 'Rock', 'rate': '1'})
+            raw['inflows'].append({'name': 'Leak', 'to': 'Rock', 'rate': '1'})
+        c = Case(f'moved-with-its-fluxes-{kind}', data=raw)
+        c.m('move_block', 'Rock', 'Geo').m('move_blocks', ['Geo.Release1', 'Geo.Rock', 'Sea'], 'Sub')
+        c.m('move_blocks', ['Sea', 'Sub.Rock'], 'Geo').m('move_block', 'Before', 'Sub').m('move_block', 'Geo.Rock')
+        out.append(c.m('references_graph').m('check'))
+    return out
+
+
+def case_kept_to_a_part():
+    # A flux, or a transport, that is kept to a part of what its ends share
+    # stays there: the list that part is cannot be made one that is not. The
+    # scenarios are no axis of a flux, and a part of them is a part all the same.
+    others = [('plain',), ('sub_set', 'Site'), ('mapping', 'Object')]
+    roles = [('set_list_role', name, *other) for name in ('Wet', 'Shore') for other in others]
+    part = Case('kept-to-a-part', data={
+        'name': 'Part of a part', 'index_lists': LISTS, 'compartments': [indexed('Lake', 'Wet')],
+        'transfers': [indexed('Loss', 'Shore', rate='0.1', **{'from': 'Lake', 'to': None})]})
+    for more in ((), (('set_scenario_list', 'Object'),), (('set_scenario_list', 'Shore'),), (('set_scenario_list', 'Shore', False),)):
+        for op in (*more, *roles):
+            part.m(*op)
+    part.m('set_dimensions', 'Loss', ['Wet'])
+    for op in roles:
+        part.m(*op)
+    slope = Case('transport-kept-to-a-part', data={
+        'name': 'Slope', 'index_lists': LISTS, 'transports': ['Soil'],
+        'compartments': [indexed('Up', 'Object'), indexed('Out', 'Object'),
+                         *(indexed(name, 'Wet', system='Soil', transport=name.lower()) for name in ('Begin', 'End'))],
+        'expressions': [{'name': 'N', 'system': 'Soil', 'transport': 'number', 'equation': '3', 'index_lists': []},
+                        {'name': 'i', 'system': 'Soil', 'transport': 'counter', 'equation': '', 'index_lists': []}],
+        'transfers': [indexed(name, 'Wet', rate='1', **{'from': a, 'to': b}) for name, a, b in (
+            ('In', 'Up', 'Soil.Begin'), ('Down', 'Soil.Begin', 'Soil.End'), ('Fl', 'Soil.End', 'Out'))]})
+    for other in others:
+        slope.m('set_list_role', 'Wet', *other)
+    # A list that others come from cannot come from another itself.
+    slope.m('set_list_role', 'Object', 'sub_set', 'Site').m('set_list_role', 'Object', 'mapping', 'Site').m('check')
+    return [part, slope]
+
+
+def case_indices_of_a_part():
+    # An index of a sub-set is one of what it is a sub-set of, and a grouping
+    # groups by its own: an index taken out of it takes its pairs.
+    c = Case('indices-of-a-part', data={
+        'name': 'Kept', 'nuclides': ['Cs-137'], 'index_lists': [*LISTS, {'name': 'Bare', 'sub_set_of': 'Object'}],
+        'parameters': [indexed('k', 'Region', value=1, system='Near', entries=[{'index': {'Region': 'n'}, 'value': 2}])],
+        'compartments': [indexed('A', 'Region', system='Near'), indexed('A', 'Object')]})
+    c.m('add_index', 'Wet', 'z').m('add_index', 'Bare', 'a').m('add_index', 'Bare', 'z').lget('Bare', 'indices')
+    c.m('add_index', 'Object', 'z').m('add_index', 'Wet', 'z').lget('Wet', 'indices')
+    c.m('remove_index', 'Region', 'n').lget('Region', 'mapping').m('remove_index', 'Object', 'c').lget('Region', 'mapping')
+    c.m('add_index', 'Radionuclides', 'Sr-90').m('add_index', 'Contaminants', 'Water').lget('Contaminants', 'indices')
+    for name in ('Object', 'Region', 'Wet', 'Site', 'Climate', 'Bare'):
+        c.l(name, 'users').m('delete_index_list', name)
+    return c.m('check')
+
+
+def case_releases():
+    # What leaves a far-field path or waste packages is in that block's unit,
+    # and in the one a run gives them where they state none.
+    releases = [('farfields', 'Rock', None), ('farfields', 'Clay', 'kg/day'), ('waste_packages', 'Drums', None), ('waste_packages', 'Tins', ' Bq/s ')]
+    raw = {'name': 'Releases', 'nuclides': ['Cs-137'], 'decay_unit': 'mol', 'simulation': {'time_unit': 'day'},
+           'compartments': [{'name': 'A', 'initial': '1'}], 'farfields': [], 'waste_packages': [],
+           'transfers': [{'name': f'From{name}', 'from': name, 'to': 'A', 'rate': name, 'multiply_by_donor': False} for _, name, _ in releases]}
+    for kind, name, unit in releases:
+        raw[kind].append({'name': name, **({} if unit is None else {'unit': unit}),
+                          **({} if kind == 'farfields' else {'packages': 10, 'inventory': '1', 'failure': 'never'})})
+    c = Case('releases', data=raw)
+    for _, name, _ in releases:
+        c.m('derived_unit', f'From{name}')
+    c.m('add_farfield', 'Path').m('add_transfer', 'Path', 'A').m('derived_unit', 'Path_A').bset('Rock', 'unit', 'g/year')
+    c.m('settle').m('derived_unit', 'FromRock').mset('decay_unit', 'Bq').m('settle').m('derived_unit', 'FromDrums')
+    return c.sset('time_unit', 'year').m('settle').m('derived_unit', 'FromDrums').m('check')
+
+
+def case_scenarios_from_one_list():
+    # The scenarios are the indices of the list that says so, or, where that one
+    # comes from another, of the one it comes from: an edit reads them as a run does.
+    out = []
+    for flagged in (['Object'], ['Wet'], ['Region'], ['Site'], ['Wet', 'Climate'], ['Region', 'Wet'], ['Shore', 'Site']):
+        lists = [{**{k: v for k, v in l.items() if k != 'for_scenarios'}, **({'for_scenarios': True} if l['name'] in flagged else {})} for l in LISTS]
+        c = Case(f"scenarios-of-{'-and-'.join(flagged).lower()}", data={
+            'name': 'Turns', 'index_lists': lists, 'compartments': [indexed('Lake', 'Object')],
+            'parameters': [indexed('k', 'Object', value=1, entries=[{'index': {'Object': i}, 'value': v} for i, v in (('b', 7), ('c', 8))])],
+            'transfers': [indexed('Loss', 'Object', rate='k', **{'from': 'Lake', 'to': None})]})
+        c.mget('scenarios').mget('scenario').mset('scenario', 'b').mget('scenario').m('set_dimensions', 'Loss', ['Wet'])
+        c.m('set_index_enabled', 'Object', 'a', False).mget('scenarios').mget('scenario').m('settle').m('check')
+        out.append(c)
+    return out
+
+
 def case_connections():
     c = two_boxes('connections')
     c.m('add_compartment', 'Lake').m('add_compartment', 'Sea')
@@ -1142,6 +1308,26 @@ def case_review():
     return c
 
 
+def case_review_inside():
+    """What lies inside a distribution or an index is reviewed too, and the stamps of an older file say nothing of it:
+    they are renewed as the model is opened, where they still hold."""
+    raw = kp.Model({
+        'name': 'Reviewed before', 'simulation': {'qa': True}, 'index_lists': [{'name': 'Rock', 'indices': ['granite', 'gneiss']}],
+        'compartments': [{'name': 'Soil', 'initial': '1e10'}],
+        'parameters': [
+            {'name': 'k', 'value': 0.05, 'pdf': {'type': 'lognormal', 'params': {
+                'gsd': 2, 'gm': 0.05, '10': 1, '9': 1, '4294967295': 1, '\uff5e': 1, '\U0001d400': 1}}},
+            {'name': 'Kd', 'value': 1, 'index_lists': ['Rock'], 'entries': [{'index': {'Rock': 'gneiss'}, 'value': 2}, None]},
+        ]}).to_dict()
+    for collection, had in (('parameters', {}), ('compartments', {'initial': '7'})):
+        for b in raw[collection]:
+            keep = {**kp.Model._reviewed(b), **had}  # a compartment approved with another inventory: it had lapsed
+            b['qa'] = {'status': 'approved', 'locked': True, 'history': [], 'stamp': _stringify_allowed(keep, sorted(keep))}
+    c = Case('review-inside', data=raw)
+    c.m('review_status').m('review_stamp', Ref('k')).m('review_stamp', Ref('Kd')).m('review_stamp', Ref('Soil'))
+    return c
+
+
 def case_view_shapes_derived():
     c = two_boxes('view-shapes-derived')
     c.vset('show_parameters', True).vget('show_parameters').vset('connection_label', 'bold')
@@ -1286,6 +1472,9 @@ def case_apps():
         {'id': 'p1', 'type': 'panel', 'components': [
             {'id': 't1', 'type': 'tabs', 'tabs': [{'name': 'One', 'components': [
                 {'id': 'c5', 'type': 'chart', 'series': [{'block': 'Water', 'index': {'Object': 'Lake'}}]}]}]}]},
+        # What starts on one nuclide names it alone, without a list.
+        {'id': 'c6', 'type': 'profile', 'nuclide': 'Tc-99', 'series': [{'block': 'Water', 'index': {'Radionuclides': 'Tc-99'}}]},
+        {'id': 'c7', 'type': 'scene', 'scene': 'Odd', 'nuclide': 'I-129'}, {'id': 'c8', 'type': 'scene', 'nuclide': ['Tc-99']},
         deep, 7, None,
     ]}, 'not a page']}
     # The scenes drawn of the model name it as the app does, and follow the same
@@ -1327,6 +1516,9 @@ def case_mentions():
     raw['simulation'].update({
         'endpoints': ['Water', 'Regolith held', 'Gone', 7, None, ''], 'switch_times': ['discharge', 100],
         'varied': ['Kd[Tc-99]', 'Kx[Lake][Clay, dry]', 'Kx[Lake][Till [north]]', 'Kx[Lake][Sand]', 'Kx[Lake]', 'Kx[Mire][Lera é]'],
+        'partial': ['Kd[Tc-99]', 'Kx[Lake][Clay, dry]', 'discharge', 7, None],
+        'sweep': {'axes': [{'of': 'every Kx', 'values': [1, 2]}, {'of': 'Kd[Tc-99]'}, {'of': 'Kx[Lake][Clay, dry]'}, {'of': 'every discharge'},
+                           {'of': 'every '}, {'of': 'every Kx[Mire][Clay]'}, {'of': 5}, {}, None], 'against': 'every Kx'},
         'correlations': [{'a': 'Kx[Mire][Clay]', 'b': 'Kx[Lake][Clay, dry]', 'r': 0.5}, {'group': 'Kd', 'r': 0.9}, 5, {'a': 3}],
         'categories': [{'label': 'High', 'output': 'Water [I-129, Lake]', 'stat': 'max', 'op': '>', 'value': 1}, None]})
     raw['derived'] = [{'name': 'Water peak', 'kind': 'max', 'of': 'Water [Tc-99, Lake]'},
@@ -1461,8 +1653,8 @@ def case_no_chains():
 MADE_UP = [case_building, case_names_refused, case_per_index, case_two_dimensions, case_distributions,
            case_lookups, case_every_kind, case_farfield, case_waste_and_events, case_decay, case_scenarios,
            case_index_lists, case_systems, case_shadowing, case_connections, case_availability, case_reductions,
-           case_functions, case_raw_access, case_review, case_view_shapes_derived, case_simulation, case_check,
-           case_apps, case_mentions, case_named_after, case_sub_sets, case_put_values, case_model_from_dict, case_no_chains]
+           case_functions, case_raw_access, case_review, case_review_inside, case_view_shapes_derived, case_simulation,
+           case_check, case_apps, case_mentions, case_named_after, case_sub_sets, case_put_values, case_model_from_dict, case_no_chains]
 
 
 def case_elements():
@@ -1742,7 +1934,8 @@ def case_distribution_links():
 
 MADE_UP += [case_elements, case_raw_edits, case_layout_edges, case_numbering, case_reduction_entries,
             case_more_connections, case_check_shapes, case_nested_layout, case_groups, case_group_edits,
-            case_distribution_links]
+            case_distribution_links, case_names_that_are_read, case_moved_with_its_fluxes, case_kept_to_a_part,
+            case_indices_of_a_part, case_releases, case_scenarios_from_one_list]
 
 
 # --- the bundled examples ------------------------------------------------------------------------------------------
@@ -2176,6 +2369,60 @@ def fuzz_cases():
     return out
 
 
+def list_cases():
+    """The lists a block has from others, and what becomes of its values per index as they change."""
+    out = []
+    for raw, edits in drawn_over_lists(int(os.environ.get('KOMPARTMENT_LISTS_FUZZ', '24'))):
+        c = Case(raw['name'].lower().replace(' ', '-'), data=raw)
+        c.m('settle')
+        for what, *args in edits:
+            if what == 'sums':
+                c.bset(args[0], 'sum_extra_indices', True)
+            elif what == 'add_transfer':
+                c.m(what, args[0], args[1], name=args[2])
+            else:
+                c.m(what, *args)
+            c.m('settle')
+        out.append(c.m('check'))
+    chain = Case('lists-of-a-chain', data={
+        'name': 'Chain', 'index_lists': LISTS, 'transports': ['Soil'],
+        'compartments': [indexed('Up', 'Object'), indexed('Out', 'Object'), indexed('Spring', 'Wet'),
+                         indexed('Begin', 'Object', system='Soil', transport='begin', entries=[{'index': {'Object': 'c'}, 'initial': '4'}]),
+                         indexed('End', 'Object', system='Soil', transport='end')],
+        'expressions': [{'name': 'N', 'system': 'Soil', 'transport': 'number', 'equation': '3', 'index_lists': []},
+                        {'name': 'i', 'system': 'Soil', 'transport': 'counter', 'equation': '', 'index_lists': []},
+                        {'name': 'Depth', 'system': 'Soil', 'transport': 'operation', 'equation': '', 'index_lists': ['Object'],
+                         'entries': [{'index': {'Object': 'c'}, 'equation': '5'}]}],
+        'transfers': [indexed('In', 'Object', rate='1', **{'from': 'Up', 'to': 'Soil.Begin'}),
+                      indexed('Down', 'Object', rate='1', **{'from': 'Soil.Begin', 'to': 'Soil.End'}),
+                      indexed('Fl', 'Object', rate='1', **{'from': 'Soil.End', 'to': 'Out'})]})
+    for name, dims in (('Soil.Begin', []), ('Soil.Begin', ['Object', 'Site']), ('Soil.Depth', []), ('Soil.Depth', ['Object']),
+                       ('Soil.N', ['Object']), ('Soil.N', ['Climate']), ('Soil.i', ['Object']), ('Up', ['Wet']), ('Up', ['Object'])):
+        chain.m('set_dimensions', name, dims)
+    chain.m('set_connection_end', 'In', 'from', 'Spring').m('set_connection_end', 'In', 'from', 'Up').m('check')
+    return [*out, chain]
+
+
+def names_cases():
+    """What a bare name means, in models whose names meet: each edit is drawn for the model as it stands."""
+    rng = random.Random(20261227)
+    out = []
+    for k in range(int(os.environ.get('KOMPARTMENT_NAMES_FUZZ', '40'))):
+        c = Case(f'named-alike-{k:02d}', data=named_alike(rng))
+        m = start_model(c)
+        for _ in range(8):
+            what, *args = an_edit_of_names(rng, m)
+            op = ('m', what, tuple(args[:1]), {'system': args[1]}) if what == 'add_parameter' else ('m', what, tuple(args), {})
+            for each in (op, ('m', 'settle', (), {})):
+                try:
+                    apply(m, each)[1]()
+                except kp.EditError:
+                    pass
+                c.ops.append(each)
+        out.append(c.m('references_graph').m('check'))
+    return out
+
+
 def all_cases():
     cases = []
     for make in MADE_UP:
@@ -2184,6 +2431,8 @@ def all_cases():
     for path in sorted(EXAMPLES.glob('*.json')):
         cases.extend(example_cases(path))
     cases.extend(fuzz_cases())
+    cases.extend(list_cases())
+    cases.extend(names_cases())
     return cases
 
 

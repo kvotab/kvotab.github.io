@@ -22,7 +22,7 @@
  * between the two would blink at every step of a slider.
  */
 
-import { el } from './parts.js';
+import { asRead, el } from './parts.js';
 import { openMenu } from './menu.js';
 import { freshCanvas, pointerIn } from './canvasparts.js';
 import { pointed } from './touch.js';
@@ -325,7 +325,7 @@ export class ProfileView {
 				text = `${placeName(reading, place)}: ${amountText(v, this.unitText())}${this.whatWords()}${past}`;
 			}
 		} else if (!cfg?.results) text = 'Results appear here once the model has run.';
-		else if (this.error) text = this.error;
+		else if (this.error) text = asRead(this.error);
 		else if (this.waiting) text = 'Reading the chain…';
 		else if (!reading) text = '';
 		else if (this.told) text = this.told;

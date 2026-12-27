@@ -18,7 +18,7 @@
  * asks and almost never answers.
  */
 
-import { el, sizeText } from './parts.js';
+import { asRead, el, sizeText } from './parts.js';
 import { openModal } from './modal.js';
 import { renderDualTree, dualTreeState } from './dualtree.js';
 import { canBeEndpoint } from '../domain/edit.js';
@@ -138,25 +138,26 @@ const HOLDS = [
 ];
 
 /** Why a kind cannot be written, in a sentence, or null when it can. */
-function refusal(kind, can) {
-	if (kind.needs === 'results' && !can.results) return 'Nothing has run yet.';
+export function refusal(kind, can) {
+	if (kind.needs === 'results' && !can.results) return can.gone ?? 'Nothing has run yet.';
 	if (kind.needs === 'sample' && !can.sample) {
-		return 'This needs a probabilistic run — Uncertainty → Probabilistic…';
+		return 'This needs a probabilistic run — Analyse ▾ → Probabilistic…';
 	}
-	if (kind.needs === 'fresh') {
-		if (!can.results) return 'Nothing has run yet.';
-		if (can.stale) return 'The model has changed since this run — press Run first.';
-	}
+	// The run in it is to be that of the model in it, as in a report.
+	if (kind.needs === 'fresh' && can.noResults) return `${can.noResults[0].toUpperCase()}${can.noResults.slice(1)}.`;
 	if (kind.picks === 'data' && !can.data) return 'This model has no parameters or lookup tables.';
 	return null;
 }
 
 /**
  * @param {object} opts
- * @param {object} opts.can        `{results, sample, iterations, stale, data, fileName, sampleSave, noResults}`;
+ * @param {object} opts.can        `{results, gone, changed, sample, iterations, data, fileName, sampleSave, noResults}`;
+ *   `gone` is why a run there was is held no more, `changed` what is said where the
+ *   model has gone on from the run, or null;
  *   `sampleSave` is whether Model with results can carry the probabilistic run --
  *   `{ok, why, bytes, iterations, kept}`, or null with none -- and `noResults`
- *   why a report cannot have the results in it, or null
+ *   why neither a report nor the model with its results can have the run on
+ *   screen in it, or null
  * @param {Array} opts.series      pickable result blocks
  * @param {Array} opts.data        pickable parameters and lookup tables
  * @param {string[]} opts.endpoints the model's endpoint list, under Endpoints to start with
@@ -267,6 +268,10 @@ export function openSaveDialog({
 			// --- how, and which --------------------------------------------
 			const right = el('div', { className: 'save-how' });
 			right.append(el('p', { className: 'hint' }, what.blurb));
+			// Of the run as it was made, which the model on screen is no longer.
+			if (can.changed && (what.needs === 'results' || what.needs === 'sample')) {
+				right.append(el('p', { className: 'prob-warn' }, `${can.changed} The file is of the run as it was.`));
+			}
 
 			if (what.formats.length > 1) {
 				const row = el('div', { className: 'field' }, el('label', {}, 'Format'));
@@ -289,7 +294,7 @@ export function openSaveDialog({
 				const show = () => {
 					if (ecoDone?.error) {
 						box.replaceChildren(el('p', { className: 'ir-warn' },
-							`It cannot be exported as it stands: ${ecoDone.error.message}`));
+							`It cannot be exported as it stands: ${asRead(ecoDone.error.message)}`));
 						return;
 					}
 					box.replaceChildren(...exportReportNodes(ecoDone.report, { when: 'before', reveal: eco.reveal }));

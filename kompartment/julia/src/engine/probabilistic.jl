@@ -199,8 +199,8 @@ function design_for(project::Project, sys::System; seed=1, iterations=nothing, l
         what = tornado !== nothing ? "tornado swings" : "sensitivity design varies"
         tail = dice ? ", and a $what parameters; the disruptive events are what varies here, and they need " *
                       "a probabilistic run." :
-               ", so every realisation would be the same run. Give a parameter one first — the curve at the end of " *
-               "its row in the left panel — or add a disruptive event that draws its occurrences."
+               ", so every realisation would be the same run. Give a parameter one first, in its settings or on the " *
+               "Inputs tab — or add a disruptive event that draws its occurrences."
         throw(ArgumentError("No parameter in this model has a distribution" * tail))
     end
     names = String[sample_slot_name(e) for e in plan]
@@ -219,7 +219,8 @@ function design_for(project::Project, sys::System; seed=1, iterations=nothing, l
             if i == 0 || swung[(i-1)÷2+1] != k
                 values[k, i+1] = best[k]
             else
-                values[k, i+1] = value_at_probability(plan[k]["spec"], (i - 1) % 2 == 0 ? low : high, i)
+                # By size, where it is a list of values: twice an input, so put in order as it is asked for.
+                values[k, i+1] = value_at_probability(as_distribution(plan[k]["spec"]), (i - 1) % 2 == 0 ? low : high, i)
             end
         end
         stats = OrderedDict{String,Any}("seed" => seed, "latin" => false, "sampled" => length(plan),
@@ -235,18 +236,40 @@ function design_for(project::Project, sys::System; seed=1, iterations=nothing, l
     cp = correlation_pairs(project, names)
     problems = copy(cp.problems)
     grouped = Set{Int}(k for (k, e) in enumerate(plan) if sample_group(e) !== nothing)
+    # A list of values read in order takes them by the realisation's number, whatever uniform it is given, so
+    # nothing can be made to move with it.
+    in_order = Set{Int}(k for (k, e) in enumerate(plan) if read_in_order(e["spec"]))
+    fixes = " which already fixes its sample. The correlation was ignored."
     for pr in cp.pairs
-        (pr.a in grouped || pr.b in grouped) || continue
-        who = pr.a in grouped ? names[pr.a] : names[pr.b]
-        push!(problems, "$(names[pr.a]) and $(names[pr.b]): $who is in a correlation group, which already fixes its " *
-                        "sample. The correlation was ignored.")
+        for (of, how) in ((grouped, "in a correlation group"), (in_order, "a list of values read in order"))
+            (pr.a in of || pr.b in of) || continue
+            push!(problems, "$(names[pr.a]) and $(names[pr.b]): $(names[pr.a in of ? pr.a : pr.b]) is $how," * fixes)
+            break
+        end
     end
-    usable = [pr for pr in cp.pairs if varies[pr.a] && varies[pr.b] && !(pr.a in grouped) && !(pr.b in grouped)]
+    # Such lists in a group of nothing else go together as it is, each at the same place in its own. In one with
+    # others in it they do not.
+    together = OrderedDict{String,Vector{Int}}()
+    for (k, e) in enumerate(plan)
+        k in grouped && varies[k] && push!(get!(together, sample_group(e), Int[]), k)
+    end
+    for (g, ks) in together
+        all(in(in_order), ks) && continue
+        for k in ks
+            k in in_order && push!(problems, "$(names[k]) and the rest of the group $g: $(names[k]) is a list of " *
+                                             "values read in order," * fixes)
+        end
+    end
+    alone(k) = !(k in grouped) && !(k in in_order)
+    usable = [pr for pr in cp.pairs if varies[pr.a] && varies[pr.b] && alone(pr.a) && alone(pr.b)]
     corr = iman_conover(draws, usable, names, seed)
+    # What moves with another input is read by rank, a list of values too.
+    moved = setdiff(union(grouped, (pr.a for pr in usable), (pr.b for pr in usable)), in_order)
     values = Matrix{Float64}(undef, length(plan), n)
     for k in eachindex(plan)
         if varies[k]
-            _pb_draw!(values, k, ValueDrawer(plan[k]["spec"]), draws[k])
+            spec = plan[k]["spec"]
+            _pb_draw!(values, k, ValueDrawer(k in moved ? as_distribution(spec) : spec), draws[k])
         else
             values[k, :] .= best[k]
         end
@@ -287,9 +310,10 @@ per correlation group (its members move together), a design of the method over
 the factors, and each point's probabilities read through the inputs'
 distributions. Shapley honours the correlations between factors through a
 Gaussian copula, weakened towards none until they are consistent; the other
-methods sample the factors independently, which the statistics say. A list
-read in order hands out its values by realisation number, which a design point
-is not; here it is read by probability, as an unordered list is.
+methods sample the factors independently, which the statistics say. A list of
+values hands them out by realisation number or by their places in it, and a
+design point has neither: here it is read by probability, as the distribution
+it stands for (`as_distribution`).
 """
 function _pb_gsa_design(project::Project, plan::Vector{JDict}, names::Vector{String}, best::Vector{Float64},
                         varies::Vector{Bool}, seed, gsa)
@@ -343,7 +367,14 @@ function _pb_gsa_design(project::Project, plan::Vector{JDict}, names::Vector{Str
             lam += 0.05
         end
     end
-    design = build_design(method, keys_, options; seed, corr)
+    drawn = Any[factor_of[k] > 0 ? as_distribution(e["spec"]) : e["spec"] for (k, e) in enumerate(plan)]
+    # Of lists that go together the shortest, which has the longest way from one value to the next.
+    listed = map(members) do ks
+        lists = (_pd_prop(drawn[k], "values") for k in ks if _pd_prop(drawn[k], "kind") == "pg")
+        lengths = Int[length(v) for v in lists if v isa AbstractVector && !isempty(v)]
+        isempty(lengths) ? nothing : minimum(lengths)
+    end
+    design = build_design(method, keys_, options; seed, corr, listed)
     u = design["u"]::Matrix{Float64}
     n = Int(design["runs"])
     values = Matrix{Float64}(undef, length(plan), n)
@@ -353,11 +384,7 @@ function _pb_gsa_design(project::Project, plan::Vector{JDict}, names::Vector{Str
             values[k, :] .= best[k]
             continue
         end
-        spec = e["spec"]
-        if spec isa AbstractDict && get(spec, "kind", nothing) == "pg" && get(spec, "inorder", nothing) !== false
-            spec = merge(spec, Dict{String,Any}("inorder" => false))
-        end
-        drawer = ValueDrawer(spec)
+        drawer = ValueDrawer(drawn[k])
         @inbounds for i in 1:n
             values[k, i] = draw_value(drawer, u[f, i], i - 1)
         end

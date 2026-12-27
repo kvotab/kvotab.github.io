@@ -24,6 +24,7 @@ const AUTO_DIM_KINDS = Set(["expression", "parameter", "lookup", "block_reductio
 const SOURCE_INDEX = "_source_"
 const TARGET_INDEX = "_target_"
 
+"""An index's name, whether it is written as a text or an object; `nothing` for what is neither."""
 index_name(index) = index isa AbstractString ? String(index) : jget(index, "name")
 
 find_list(lists, name) = (lists === nothing ? nothing :
@@ -37,21 +38,12 @@ function findfirst_value(pred, xs)
     return nothing
 end
 
-function parent_list_name(lst)
-    lst === nothing && return nothing
-    s = jget(lst, "sub_set_of")
-    js_truthy(s) && return s
-    m = jget(lst, "mapping")
-    js_truthy(m) || return nothing
-    return m isa AbstractString ? m : jget(m, "to")
-end
-
 """How a list reaches its root: `(root, mapped, above)`; `above` is the chain
 of lists above it, nearest first, each `(name, mapped)`."""
 function lineage(lists, name)
     at = name
     mapped = false
-    above = Tuple{String,Bool}[]
+    above = Tuple{Any,Bool}[]
     seen = Set{Any}()
     while js_truthy(at) && !(at in seen)
         push!(seen, at)
@@ -61,13 +53,38 @@ function lineage(lists, name)
         nxt = js_truthy(mto) ? mto : jget(lst, "sub_set_of")
         js_truthy(nxt) || break
         js_truthy(mto) && (mapped = true)
-        push!(above, (String(nxt), js_truthy(mto)))
+        push!(above, (nxt, js_truthy(mto)))
         at = nxt
     end
     return (root=js_truthy(at) ? at : name, mapped=mapped, above=above)
 end
 
 root_of(lists, name) = lineage(lists, name).root
+
+"""
+The list whose indices are a model's scenarios, by name: the one that says so, or, where that is itself a sub-set
+or a grouping of another, the one it comes from (`scenarioRoot`). `nothing` where none says so.
+"""
+function scenario_root(lists)
+    flagged = Any[jget(l, "name") for l in something(lists, ()) if js_truthy(jget(l, "for_scenarios"))]
+    isempty(flagged) && return nothing
+    return root_of(lists, flagged[something(findfirst(n -> root_of(lists, n) == n, flagged), 1)])
+end
+
+"""The list a run takes its scenarios from (`scenarioList`), `nothing` where the model has none."""
+function scenario_list(lists)
+    root = scenario_root(lists)
+    return root === nothing ? nothing : find_list(lists, root)
+end
+
+"""
+Which of a model's lists are its scenarios, as a function of a list's name: that one and every list that comes
+from it, by sub-set or by grouping, which are one dimension to a run (`scenarioLists`).
+"""
+function scenario_lists(lists)
+    root = scenario_root(lists)
+    return name -> root !== nothing && root_of(lists, name) == root
+end
 
 """Whether a block of `kind` may be indexed by `lst`."""
 function list_applies(lst, kind)
@@ -114,25 +131,21 @@ function clashing_dimensions_why(clash)
     clash === nothing && return ""
     a, b, root, how = clash.a, clash.b, clash.root, clash.how
     how == "blocks" && return "'$a' has one index per compartment and '$b' one per transfer, and a block cannot " *
-                              "be indexed by both. Pick one."
+                              "be indexed by both: a value per compartment per transfer is not a quantity the " *
+                              "model has. Pick one."
     how == "siblings" && return "'$a' and '$b' are both taken from '$root', so a block indexed by both would be " *
                                 "indexed by the same dimension twice. Pick one."
     below, above = clash.below, clash.above
     how == "grouping" && return "'$below' is a grouping of '$above', so a block indexed by both would be indexed " *
-                                "by the same dimension twice. Pick one."
+                                "by the same dimension twice, at two different granularities. Pick one."
     return "'$below' is a sub-set of '$above', so a block indexed by both would be indexed by the same dimension " *
-           "twice. Pick one."
+           "twice -- once over all of it and once over part of it. Pick one: the longer list, or the shorter."
 end
 
-"""The dimensions a flux varies along: the scenario list is not one."""
+"""The dimensions a flux varies along: the scenarios are not one."""
 function _plain(lists, dims)
-    out = String[]
-    for d in something(dims, String[])
-        lst = find_list(lists, d)
-        lst !== nothing && js_truthy(get(lst, "for_scenarios", nothing)) && continue
-        push!(out, d)
-    end
-    return out
+    takes_turns = scenario_lists(lists)
+    return Any[d for d in something(dims, ()) if !takes_turns(d)]
 end
 
 """
@@ -149,14 +162,14 @@ function shared_dims(lists, source, target)
     end
     a, b = _plain(lists, source), _plain(lists, target)
     length(a) == length(b) || return nothing
-    isempty(a) && return (dims=String[], shared=Any[])
+    isempty(a) && return (dims=Any[], shared=Any[])
     rest = copy(b)
-    matched = Union{Nothing,String}[]
+    matched = Any[]
     for s in a
         k = findfirst(t -> root_of(lists, t) == root_of(lists, s), rest)
         push!(matched, k === nothing ? nothing : popat!(rest, k))
     end
-    dims = String[]
+    dims = Any[]
     shared = Any[]
     for (s, t) in zip(a, matched)
         t === nothing && return nothing
@@ -172,6 +185,92 @@ function shared_dims(lists, source, target)
     end
     return (dims=dims, shared=shared)
 end
+
+"""
+    ListKin(lists)
+
+How a model's lists stand to each other, for a caller that asks it of many
+blocks: each question is worked out once (`listKin`).
+
+A sub-set's indices are those of the list it is taken from, so an index is
+the same thing whichever of a *family* of lists it is looked at in: a list
+and every sub-set of it. A grouping of a list is not of its family -- its
+indices stand for several of the list's.
+"""
+struct ListKin
+    lists::Any
+    by_name::Dict{Any,Any}
+    indices::Dict{Any,Set{Any}}
+    roots::Dict{Any,Any}
+    asked::Dict{Tuple{Any,Any},Bool}
+    takes_turns::Any
+end
+
+function ListKin(lists)
+    by_name = Dict{Any,Any}(l["name"] => l for l in something(lists, ()) if l isa AbstractDict && haskey(l, "name"))
+    return ListKin(lists, by_name, Dict{Any,Set{Any}}(), Dict{Any,Any}(), Dict{Tuple{Any,Any},Bool}(),
+                   scenario_lists(lists))
+end
+
+_kin_holds(kin::ListKin, name) = get!(kin.indices, name) do
+    Set{Any}(index_name(i) for i in something(jget(get(kin.by_name, name, nothing), "indices"), ()))
+end
+
+function _kin_taken_from(kin::ListKin, name)
+    whole = jget(get(kin.by_name, name, nothing), "sub_set_of")
+    return js_truthy(whole) ? whole : nothing
+end
+
+"""The list that a list and all its sub-sets are of."""
+_kin_family(kin::ListKin, name) = something(_kin_taken_from(kin, name), name)
+
+"""The list it all comes from, through groupings too: two of one root are one dimension."""
+_kin_root(kin::ListKin, name) = get!(() -> root_of(kin.lists, name), kin.roots, name)
+
+"""Whether a list has an index of that name."""
+_kin_has(kin::ListKin, name, index) = index in _kin_holds(kin, name)
+
+"""Whether a list is one that takes turns: one of its indices is live at a time."""
+_kin_scenarios(kin::ListKin, name) = kin.takes_turns(name)
+
+"""Whether a list was made as a part of another, whatever it holds by now."""
+_kin_part_of(kin::ListKin, name, whole) = _kin_taken_from(kin, name) == whole
+
+"""
+Whether a list is another, or a part of it.
+
+By the indices, and not only by what a list is said to be a sub-set of: the
+radionuclides are themselves a sub-set, of the materials, and so is a model's
+own selection of radionuclides, which is no less a part of them for that.
+"""
+function _kin_within(kin::ListKin, name, whole)
+    taken_from = _kin_taken_from(kin, name)
+    (name == whole || taken_from == whole) && return true
+    (taken_from === nothing || _kin_family(kin, name) != _kin_family(kin, whole)) && return false
+    return get!(kin.asked, (name, whole)) do
+        own = _kin_holds(kin, name)
+        !isempty(own) && issubset(own, _kin_holds(kin, whole))
+    end
+end
+
+"""
+Every dimension any of several blocks has, each of them once: where one has a
+list and another a part of it, the part, whose indices both have (`unitedDims`).
+What a connection whose ends do not correspond is indexed by, and an aggregate
+of blocks of different shapes: what it takes to reach all of them.
+"""
+function united_dims(each, kin::ListKin)
+    out = Any[]
+    for dims in each, d in dims
+        any(o -> _kin_within(kin, o, d), out) && continue
+        at = findfirst(o -> _kin_within(kin, d, o), out)
+        at === nothing ? push!(out, d) : (out[at] = d)
+    end
+    return out
+end
+
+"""The scenario list and every sub-set or mapping of it, by name."""
+scenario_dims(lists) = filter!(scenario_lists(lists), Any[l["name"] for l in something(lists, ())])
 
 """The flux's dimensions one of its ends cannot follow."""
 function summed_dims(lists, flux_dims, end_dims)
@@ -227,7 +326,8 @@ function rename_built_in_lists(raw)
                 push!(new_lists, l)
                 continue
             end
-            n = _copy_with(l, "name" => to(get(l, "name", nothing)))
+            n = JDict(l)
+            haskey(l, "name") && (n["name"] = to(l["name"]))
             js_truthy(get(l, "sub_set_of", nothing)) && (n["sub_set_of"] = to(l["sub_set_of"]))
             if get(l, "mapping", nothing) isa AbstractDict && js_truthy(get(l["mapping"], "to", nothing))
                 n["mapping"] = _copy_with(l["mapping"], "to" => to(l["mapping"]["to"]))
@@ -296,14 +396,14 @@ function split_material_roles(raw)
     parent = js_truthy(get(flagged, "sub_set_of", nothing)) ? find_list(lists, flagged["sub_set_of"]) : nothing
     local root, nxt
     if parent !== nothing
-        root = parent["name"]
+        root = get(parent, "name", nothing)
         nxt = Any[l === flagged ? as_nuclides(l) : (l === parent ? _copy_with(l, "for_contaminants" => true) : l)
                   for l in lists]
     else
         sub = findfirst_value(l -> l isa AbstractDict && get(l, "sub_set_of", nothing) == get(flagged, "name", nothing) &&
                                    get(l, "name", nothing) in (NUCLIDE_LIST, WAS[NUCLIDE_LIST]), lists)
         if sub !== nothing
-            root = flagged["name"]
+            root = get(flagged, "name", nothing)
             nxt = Any[l === sub ? _copy_with(l, "for_nuclides" => true) : l for l in lists]
         else
             get(flagged, "name", nothing) == MATERIAL_LIST && return raw
@@ -311,8 +411,9 @@ function split_material_roles(raw)
             catalogue = JDict(
                 "name" => root,
                 "for_contaminants" => true,
-                "comment" => "Every material the model knows. The radionuclides among them are in $(get(flagged, "name", nothing)).",
-                "indices" => Any[i isa AbstractString ? JDict("name" => i, "enabled" => true) : JDict(i)
+                "comment" => "Every material the model knows. The radionuclides among them are in $(js_text_of(flagged, "name")).",
+                "indices" => Any[i isa AbstractString ? JDict("name" => i, "enabled" => true) :
+                                 i isa AbstractDict ? JDict(i) : JDict()
                                  for i in something(get(flagged, "indices", nothing), Any[])],
             )
             nxt = Any[]
@@ -329,7 +430,7 @@ function split_material_roles(raw)
     nuclides = nothing
     for l in nxt
         if l isa AbstractDict && js_truthy(get(l, "for_nuclides", nothing))
-            nuclides = l["name"]
+            nuclides = get(l, "name", nothing)
             break
         end
     end
@@ -372,17 +473,17 @@ end
 
 """The lists with the derived element list added, when the model has none."""
 function derive_elements(lists)
-    material = findfirst_value(l -> js_truthy(get(l, "for_contaminants", nothing)), lists)
+    material = findfirst_value(l -> js_truthy(jget(l, "for_contaminants")), lists)
     material === nothing && return collect(Any, lists)
-    if any(l -> js_truthy(get(l, "for_elements", nothing)) || get(l, "name", nothing) in (ELEMENT_LIST, WAS[ELEMENT_LIST]), lists)
+    if any(l -> js_truthy(jget(l, "for_elements")) || jget(l, "name") in (ELEMENT_LIST, WAS[ELEMENT_LIST]), lists)
         return collect(Any, lists)
     end
-    names = String[]
-    dormant = String[]
+    names = Any[]
+    dormant = Any[]
     pairs = Any[]
-    for raw in something(get(material, "indices", nothing), Any[])
+    for raw in _py_iter(get(material, "indices", nothing))
         nuclide = index_name(raw)
-        el = element_of(something(nuclide, ""))
+        el = element_of(nuclide)
         el = el === nothing ? nuclide : el
         js_truthy(el) || continue
         if raw isa AbstractDict && get(raw, "enabled", nothing) === false
@@ -396,8 +497,8 @@ function derive_elements(lists)
     isempty(names) && isempty(off) && return collect(Any, lists)
     return Any[lists...,
         JDict("name" => ELEMENT_LIST, "for_elements" => true, "derived" => true,
-              "comment" => "One index per element of $(material["name"]), kept in step with it.",
-              "mapping" => JDict("to" => material["name"], "pairs" => pairs),
+              "comment" => "One index per element of $(js_text_of(material, "name")), kept in step with it.",
+              "mapping" => JDict("to" => get(material, "name", nothing), "pairs" => pairs),
               "indices" => Any[[JDict("name" => n, "enabled" => true) for n in names];
                                [JDict("name" => n, "enabled" => false) for n in off]])]
 end
@@ -407,12 +508,12 @@ function derive_block_lists(lists, model)
     out = collect(Any, lists)
     for (name, collection, what) in ((COMPARTMENT_LIST, "compartments", "compartment"),
                                      (TRANSFER_LIST, "transfers", "transfer"))
-        any(l -> get(l, "name", nothing) == name, out) && continue
+        any(l -> jget(l, "name") == name, out) && continue
         names = String[]
         for b in something(get(model, collection, nothing), Any[])
             (b isa AbstractDict && !js_truthy(get(b, "hidden", nothing))) || continue
             sys = get(b, "system", nothing)
-            n = js_truthy(sys) ? "$(sys).$(get(b, "name", nothing))" : get(b, "name", nothing)
+            n = js_truthy(sys) ? "$(js_text(sys)).$(js_text_of(b, "name"))" : get(b, "name", nothing)
             (n isa AbstractString && !isempty(n)) && push!(names, n)
         end
         isempty(names) && continue

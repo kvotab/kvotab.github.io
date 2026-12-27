@@ -513,11 +513,15 @@ const plainOnly = (key, v) => (typeof v === 'function' || ArrayBuffer.isView(v) 
  * archive of it (`fromSample`, see ../ui/app.js `frameSave`): a sample's
  * realisations are not brought here to be sent back.
  *
+ * `drawn` is what the sample was drawn by besides the model, `{varied,
+ * correlations}`: the model it is saved with remembers those of the last one
+ * asked for, which may have been stopped.
+ *
  * @param {object} result
- * @param {{stamp?: string, series?: boolean}} [opts]
+ * @param {{stamp?: string, series?: boolean, drawn?: object|null}} [opts]
  * @returns {Array<{name: string, bytes: Uint8Array|null, size?: number}>}
  */
-export function sampleEntries(result, { stamp = null, series: withSeries = true } = {}) {
+export function sampleEntries(result, { stamp = null, series: withSeries = true, drawn = null } = {}) {
 	const n = result.iterations;
 	const times = result.t.length;
 	const each = n * times;
@@ -547,6 +551,7 @@ export function sampleEntries(result, { stamp = null, series: withSeries = true 
 		drawnFrom: Array.from(result.drawnFrom ?? new Array(flat.length).fill(-1)),
 		plan: result.plan,
 		stats: result.stats ?? {},
+		...(drawn ? { drawn } : {}),
 	};
 	return [
 		{ name: SAMPLE_META, bytes: new TextEncoder().encode(JSON.stringify(meta, plainOnly, 1)) },
@@ -743,6 +748,7 @@ export function sampleResult(sample) {
 		stats: meta.stats ?? {},
 		flat,
 		drawnFrom,
+		...(meta.drawn && typeof meta.drawn === 'object' ? { drawn: meta.drawn } : {}),
 	};
 }
 

@@ -46,8 +46,38 @@ const now = (sim, key, unit = '') => {
 	return `${typeof v === 'number' ? fmtSetting(v) : v}${unit ? ` ${unit}` : ''}`;
 };
 
+/** Where the Guide says the rest, row by row: the heading of its section. */
+const MORE = {
+	scenario: 'Scenarios',
+	run_together: 'Running several scenarios together',
+	start_time: 'When results are saved',
+	end_time: 'When results are saved',
+	output_points: 'When results are saved',
+	spacing: 'When results are saved',
+	saved_times: 'A list of series',
+	peaks: 'Numbers read off a finished curve',
+	time_unit: 'Units',
+	switch_times: 'Telling the solver where the model changes',
+	min_change_time: 'Working the rates out less often',
+	solver: 'Solvers',
+	rtol: 'Is the run resolved?',
+	abstol: 'A tolerance for one compartment',
+	non_negative: 'Keeping a compartment non-negative',
+	mass_balance: 'The mass-balance audit',
+	split: 'Solving a model in parts',
+	advanced: 'The solver\'s own settings',
+	auto_abstol: 'Letting the tolerance follow the solution',
+	dydp: 'Sensitivity to one parameter',
+	check_run: 'Is the run resolved?',
+	flows: 'Where the inventory goes',
+	calibration: 'Solving for the inputs',
+	uncertainty: 'A probabilistic run',
+	analyse: 'The analyses',
+	what_drove: 'What drove the spread',
+};
+
 /**
- * The topic for one row.
+ * The topic for one row, with the section of the Guide that says more of it.
  *
  * @param {string} key  the setting's key in `simulation`, or the name of a row
  *   that is not one (`scenario`, `run_together`, `advanced`, `dydp`, ...)
@@ -60,6 +90,11 @@ const now = (sim, key, unit = '') => {
  * @returns {object|null} the topic, or null for a key with none
  */
 export function simTopic(key, ctx) {
+	const topic = topicOf(key, ctx);
+	return topic && { ...topic, more: MORE[key] ?? MORE.advanced };
+}
+
+function topicOf(key, ctx) {
 	const sim = ctx.sim ?? {};
 	const unit = sim.time_unit ?? DEFAULT_SIMULATION.time_unit;
 	const span = Number(sim.end_time ?? DEFAULT_SIMULATION.end_time) - Number(sim.start_time ?? DEFAULT_SIMULATION.start_time);
@@ -220,7 +255,6 @@ export function simTopic(key, ctx) {
 					+ 'curves it has. Beside the **Chart** and the **Table** they have a section of their own '
 					+ 'in the tree, where each is ticked like any other line.',
 			}],
-			more: 'Numbers read off a finished curve',
 		};
 		case 'time_unit': return {
 			kicker: KICKER,
@@ -267,7 +301,6 @@ export function simTopic(key, ctx) {
 				text: 'A lookup table read at the time, an event at a time, and the times waste packages '
 					+ 'start and finish failing: the solver knows those from the blocks themselves.',
 			}],
-			more: 'Telling the solver where the model changes',
 		};
 		case 'min_change_time': return {
 			kicker: KICKER,
@@ -286,7 +319,6 @@ export function simTopic(key, ctx) {
 					+ 'really change over, it smooths a change that mattered. It never reaches across a '
 					+ 'switch time.',
 			}],
-			more: 'Working the rates out less often',
 		};
 		case 'solver': return solverTopic(ctx, label);
 		case 'rtol': return {
@@ -321,9 +353,9 @@ export function simTopic(key, ctx) {
 			],
 			sections: [{
 				text: [
-					'A step is accepted when every quantity’s error is within rtol × its size + '
-					+ 'abstol: the relative tolerance governs quantities well above abstol, this one those '
-					+ 'near zero.',
+					'The error allowed on a quantity is rtol × its size, or abstol where that is larger: the '
+					+ 'relative tolerance governs what there is much of, this one what is near zero. (The '
+					+ 'solvers from DifferentialEquations.jl and SciPy allow the sum of the two.)',
 					'A compartment can carry its own absolute tolerance, in its settings, for one whose '
 					+ 'amounts are on another scale from the rest.',
 				],
@@ -439,16 +471,11 @@ export function simTopic(key, ctx) {
 		case 'analyse': return {
 			kicker: 'Analysis',
 			title: 'Analyse',
-			lead: 'What a sample can be asked once it stands, and the runs that need no sample.',
+			lead: 'The menu beside Run, here as well: what can be asked of the run on show, of the inputs at '
+				+ 'their values and over their distributions, and of the realisations already run.',
 			sections: [{
-				list: [
-					'**Distribution summary** — one output at one time as a distribution, with fits.',
-					'**Categories** — classify the realisations and show only some.',
-					'**Bands** — which percentiles the chart draws.',
-					'**Tornado** — each input swung to two percentiles, one at a time.',
-					'**Global sensitivity** — designed methods over the inputs’ distributions.',
-					'**Replay a realisation** — one realisation of the sample, run again in full.',
-				],
+				text: 'One that has to wait is grey, and says what it is waiting for: a run, a probabilistic run, '
+					+ 'a distribution on something. Its last item says what each of them answers.',
 			}],
 		};
 		case 'what_drove': return {
@@ -546,7 +573,7 @@ function splitTopic(sim) {
 				+ 'takes the steps its own states need rather than the steps the stiffest state anywhere '
 				+ 'needs, which is the point.',
 				'A model is solved whole whatever this says when it carries a delay, a snapshot or a '
-				+ 'discrete event; when it reports the solver’s own steps; with a SciPy solver; or when '
+				+ 'trigger; when it reports the solver’s own steps; with a SciPy solver; or when '
 				+ 'it is one part. The status line says when a run was split, and the run log why or why not.',
 				'A probabilistic run, a tornado or a sensitivity design solves its runs side by side, each '
 				+ 'whole, as many at once as the memory has room for. Where that is fewer than the cores, '
@@ -567,13 +594,14 @@ function advancedTopic(ctx, { unit, span, label }) {
 	return {
 		kicker: KICKER,
 		title: 'Advanced settings',
-		lead: 'Three switches on how any solver behaves, then the settings the chosen solver reads '
+		lead: 'Four settings of a run by any solver, then those the chosen solver reads '
 			+ 'beyond the tolerances. An empty box, or a choice left on auto, is the solver’s own '
 			+ 'choice — which is what these numbers are, for this solver and this run.',
 		facts: [
 			['Cannot go negative enabled', sim.non_negative === false ? 'off' : 'on'],
 			['Mass balance', sim.mass_balance === true ? 'on' : 'off'],
 			['Split into parts', SPLIT_MODES.find(([k]) => k === split)?.[1] ?? split],
+			['Rates every', Number(sim.min_change_time) > 0 ? `${fmtSetting(Number(sim.min_change_time))} ${unit}` : 'at every step'],
 			['Solver', label(id)], ...keys.map((k) => {
 			const info = SOLVER_OPTION_INFO[k];
 			const d = solverDefault(k, id, { span });

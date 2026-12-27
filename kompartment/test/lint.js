@@ -16,6 +16,15 @@
  *                                   ui/browserstore.js, which never throws.
  *   7. No raw control characters.   Written as escapes, so the file is text.
  *   8. No boxes of the browser's.   The page asks with ui/ask.js.
+ *   9. No file that cannot be read. app.js and the workers are started and
+ *                                   not imported, so the suite never reads one.
+ *  10. No button known by a sign.   One that shows `×` says in `aria-label`
+ *                                   what it does.
+ *  11. Nothing called that is not   A function of another file's that is called
+ *      imported.                    and not imported.
+ *  12. No words as a program       `3 block(s)`, and two hyphens for a dash: the
+ *      writes them.                 page counts with `plural()`, and shows what
+ *                                   an engine says by `asRead()`.
  *
  * Rule 4 is the one with a scar. `state.prob` was created by assignment and
  * never appeared in the literal, so the reset list in `setModel` -- which was
@@ -31,6 +40,7 @@
  * and `test/run.js` runs the text rules too, so they cannot rot.
  */
 
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, relative } from 'node:path';
@@ -55,8 +65,24 @@ function lineAt(text, at) {
 	return line;
 }
 
+/** Where a regular expression that begins at `at` ends, past its closing slash, or -1 for what is a division. */
+function pastRegex(text, at) {
+	let k = at - 1;
+	while (k >= 0 && /[ \t]/.test(text[k])) k--;
+	const before = text.slice(Math.max(0, k - 10), k + 1);
+	if (k >= 0 && !/[(,=:[!&|?{};+\n]$|=>$|\b(?:return|typeof|case|of|in)$/.test(before)) return -1;
+	let inClass = false;
+	for (let i = at + 1; i < text.length && text[i] !== '\n'; i++) {
+		if (text[i] === '\\') i++;
+		else if (text[i] === '[') inClass = true;
+		else if (text[i] === ']') inClass = false;
+		else if (text[i] === '/' && !inClass) return i + 1;
+	}
+	return -1;
+}
+
 /**
- * Comments and string literals, blanked out.
+ * Comments, string literals and regular expressions, blanked out.
  *
  * Every rule here is about *code*, and this file is written by people who
  * explain themselves at length -- so `innerHTML` in a comment saying why there
@@ -84,6 +110,13 @@ export function code(text) {
 			i = end < 0 ? text.length : end + 2;
 			continue;
 		}
+		// A quote in one begins no string.
+		const past = c === '/' ? pastRegex(text, i) : -1;
+		if (past > 0) {
+			blank(i + 1, past - 1);
+			i = past;
+			continue;
+		}
 		if (c === '"' || c === "'" || c === '`') {
 			let k = i + 1;
 			while (k < text.length) {
@@ -98,6 +131,39 @@ export function code(text) {
 		i++;
 	}
 	return out.join('');
+}
+
+/** The text of every string and template, without what is worked out inside one: `[{ text, at }]`. */
+export function literals(src) {
+	const out = [];
+	// What each open brace is: one of the code's, or the way back into a template.
+	const open = [];
+	let i = 0;
+	const until = (ends) => {
+		const at = i;
+		while (i < src.length && !ends()) i += src[i] === '\\' ? 2 : 1;
+		out.push({ text: src.slice(at, i), at });
+	};
+	const template = () => {
+		until(() => src[i] === '`' || src.startsWith('${', i));
+		if (src[i] === '$') open.push('template');
+		i += src[i] === '$' ? 2 : 1;
+	};
+	while (i < src.length) {
+		const c = src[i];
+		const past = c === '/' ? pastRegex(src, i) : -1;
+		if (src.startsWith('//', i)) while (i < src.length && src[i] !== '\n') i += 1;
+		else if (src.startsWith('/*', i)) i = (src.indexOf('*/', i + 2) + 1 || src.length) + 1;
+		else if (past > 0) i = past;
+		else {
+			i += 1;
+			if (c === '"' || c === "'") { until(() => src[i] === c); i += 1; }
+			else if (c === '`') template();
+			else if (c === '{') open.push('code');
+			else if (c === '}' && open.pop() === 'template') template();
+		}
+	}
+	return out;
 }
 
 const RULES = [
@@ -243,9 +309,122 @@ export function unusedImports(text) {
 	return out;
 }
 
+/**
+ * Rule 9: a file that is no JavaScript, such as one with two functions of one name.
+ *
+ * What a test imports has to be read for the suite to start at all. What only
+ * the page starts is text to every other check here, and a mistake of that
+ * kind in it is a page that opens blank. Each file is read as the module it
+ * is, and not run: all of them in one process of its own, since that takes a
+ * flag, and one that cannot be read once more by `--check`, which says where.
+ */
+export function unreadable(files) {
+	const read = `const { SourceTextModule } = require('node:vm');
+		const { readFileSync } = require('node:fs');
+		const said = {};
+		for (const file of process.argv.slice(1)) {
+			try { new SourceTextModule(readFileSync(file, 'utf8')); } catch (e) { said[file] = String(e); }
+		}
+		process.stdout.write(JSON.stringify(said));`;
+	const said = JSON.parse(execFileSync(process.execPath, ['--experimental-vm-modules', '--no-warnings', '-e', read, ...files], { encoding: 'utf8' }));
+	return Object.entries(said).map(([file, message]) => ({
+		file, message, line: Number(/:(\d+)\n/.exec(spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' }).stderr)?.[1] ?? 1),
+	}));
+}
+
+/** Where the bracket that opens at `at` closes, in text with its strings blanked out. */
+function closes(src, at) {
+	let depth = 0;
+	for (let i = at; i < src.length; i++) {
+		if ('([{'.includes(src[i])) depth += 1;
+		else if (')]}'.includes(src[i])) {
+			depth -= 1;
+			if (depth === 0) return i;
+		}
+	}
+	return src.length;
+}
+
+/**
+ * Rule 10: a button made with a sign for all its words, and no `aria-label`.
+ *
+ * To a screen reader `×` is "times" and an arrow is "right arrow". A title
+ * does not mend it: it is read after the name, as an explanation of it, and the
+ * name of a button is what stands on it.
+ */
+export function signsUnnamed(text) {
+	const src = code(text);
+	const out = [];
+	for (const m of text.matchAll(/\bel\('button',\s*\{/g)) {
+		// Not one in a comment.
+		if (!src.startsWith('el(', m.index)) continue;
+		const from = m.index + m[0].length - 1;
+		const to = closes(src, from);
+		if (/'aria-label'/.test(text.slice(from, to))) continue;
+		const words = text.slice(to + 1, closes(src, m.index + 2));
+		if (!/^(\s*,\s*'(\\.|[^'\\])*')+\s*,?\s*$/.test(words)) continue;
+		const says = [...words.matchAll(/'((?:\\.|[^'\\])*)'/g)].map(([, w]) => w).join('')
+			.replace(/\\u([\da-f]{4})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+		if (says && !/[\p{L}\p{N}]/u.test(says)) out.push({ says, at: m.index });
+	}
+	return out;
+}
+
+/** Every name the files export that can be called: a function's, or a constant's that may be one. */
+export function exported(texts) {
+	const names = new Set();
+	for (const text of texts) {
+		for (const m of code(text).matchAll(/^export\s+(?:async\s+)?(?:function\*?|const|let|class)\s+([A-Za-z_$][\w$]*)/gm)) names.add(m[1]);
+	}
+	return names;
+}
+
+/**
+ * Rule 11: a function of another file's called by its name and not imported.
+ *
+ * It is a mistake only when the line is run, which in what answers to a key may
+ * be on somebody else's page, long after: the file can be read, and the page
+ * starts. Called, and neither imported nor named anywhere else in the file -- a
+ * parameter, a constant or a part taken out of an object of that name is what
+ * is called then -- and not the head of a method of that name. As in rule 5 a
+ * name only a comment or a string has is not looked at, nor a call inside a
+ * template's `${}`: that is a finding not made.
+ */
+export function notImported(text, names) {
+	const src = code(text);
+	const out = [];
+	for (const m of src.matchAll(/(?<![\w$.#])([A-Za-z_$][\w$]*)\s*\(/g)) {
+		const name = m[1];
+		if (!names.has(name)) continue;
+		if (new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}(?![\\w$]|\\s*\\()`).test(src)) continue;
+		if (new RegExp(`\\bfunction\\*?\\s+${name.replace(/\$/g, '\\$')}\\b`).test(src)) continue;
+		const open = m.index + m[0].length - 1;
+		if (/^\)\s*\{/.test(src.slice(closes(src, open)))) continue;
+		out.push({ name, at: m.index });
+	}
+	return out;
+}
+
+/**
+ * Rule 12: what the page says in words of its own, written as a program writes.
+ *
+ * The engines and the importers say one sentence for any number and keep to the
+ * letters every terminal has, `3 block(s) -- check them`, and the same in each
+ * language they are written in. The page is typeset, and knows the number. A
+ * comment in a shader's text is not read by anybody.
+ */
+export function programWords(text) {
+	return literals(text).flatMap(({ text: said, at }) => (
+		[...said.replace(/(^|\s)\/\/.*$/gm, (m) => ' '.repeat(m.length)).matchAll(/[a-z]\(s\)|(?<![^\s])--(?![^\s])/g)]
+			.map((m) => ({ says: said.slice(Math.max(0, m.index - 24), m.index + m[0].length).trim(), at: at + m.index }))));
+}
+
 /** Runs the text rules over `src/`. @returns {Array<{file,line,rule,message}>} */
 export function lint(files = sources()) {
-	const found = [];
+	const found = unreadable(files).map((u) => ({
+		file: relative(ROOT, u.file), line: u.line, rule: 'no-unreadable-file', message: `${u.message}.`,
+	}));
+	const callable = exported(files.map((file) => readFileSync(file, 'utf8')));
 	for (const file of files) {
 		const text = readFileSync(file, 'utf8');
 		const src = code(text);
@@ -268,6 +447,30 @@ export function lint(files = sources()) {
 				line: lineAt(text, u.at),
 				rule: 'no-unused-import',
 				message: `${u.name} is imported and never used.`,
+			});
+		}
+		for (const b of signsUnnamed(text)) {
+			found.push({
+				file: where,
+				line: lineAt(text, b.at),
+				rule: 'no-nameless-sign',
+				message: `${b.says} — A button that shows a sign says in \`aria-label\` what it does: a screen reader says the sign.`,
+			});
+		}
+		for (const c of notImported(text, callable)) {
+			found.push({
+				file: where,
+				line: lineAt(text, c.at),
+				rule: 'no-name-not-imported',
+				message: `${c.name} is another file's and is called here, and not imported.`,
+			});
+		}
+		for (const w of /(^|\/)ui\//.test(where) ? programWords(text) : []) {
+			found.push({
+				file: where,
+				line: lineAt(text, w.at),
+				rule: 'no-program-words',
+				message: `${w.says} \u2014 Say the number with \`plural()\` and write a dash; what an engine says is shown by \`asRead()\`.`,
 			});
 		}
 		if (where.endsWith('ui/app.js')) {
@@ -296,6 +499,6 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop()
 	const files = sources().length;
 	process.stdout.write(found.length
 		? `\n${found.length} problem${found.length === 1 ? '' : 's'} in ${files} files\n`
-		: `\nclean — ${files} files, ${RULES.length + 2} rules\n`);
-	process.exit(found.length ? 1 : 0);
+		: `\nclean — ${files} files, ${RULES.length + 6} rules\n`);
+	process.exitCode = found.length ? 1 : 0;
 }

@@ -21,6 +21,7 @@
  */
 
 import { reduce, valueAt, integral } from '../domain/derived.js';
+import { csvCell } from '../io/csv.js';
 
 /**
  * A curve read at the times asked for: interpolated between output points and
@@ -105,9 +106,11 @@ export function pivotChoices(outputs, selected) {
  * rather than put somewhere it does not belong.
  *
  * @returns {{rowKeys: string[], colKeys: string[], cells: Map<string, number[]>,
- *   summed: string[], left: number, units: Map<string, string>}}
+ *   summed: string[], together: string[], mixed: Map<string, string[]>, left: number, units: Map<string, string>}}
  *   `cells` is keyed `row \u0001 column`; `summed` names the lists a cell adds
- *   over; `units` is each column's unit, or '' where its series disagree
+ *   over, and `together` the blocks that share a cell with another; `mixed` has
+ *   the units of each cell whose series are in more than one, which are not to
+ *   be added; `units` is each column's unit, or '' where its series disagree
  */
 export function pivotCells(outputs, selected, { rows, cols }) {
 	const rowKeys = [];
@@ -115,6 +118,8 @@ export function pivotCells(outputs, selected, { rows, cols }) {
 	const cells = new Map();
 	const summed = new Set();
 	const units = new Map();
+	/** What each cell has of blocks and of units; a series that does not say its unit is in no other. */
+	const has = new Map();
 	let left = 0;
 	for (const i of selected) {
 		const o = outputs[i];
@@ -129,13 +134,17 @@ export function pivotCells(outputs, selected, { rows, cols }) {
 		if (!colKeys.includes(ck)) colKeys.push(ck);
 		dims.forEach((d, k) => { if (k !== r && k !== c) summed.add(d); });
 		const key = `${rk}\u0001${ck}`;
-		if (!cells.has(key)) cells.set(key, []);
+		if (!cells.has(key)) { cells.set(key, []); has.set(key, { blocks: new Set(), units: new Set() }); }
 		cells.get(key).push(i);
 		const unit = o.unit ?? '';
+		has.get(key).blocks.add(o.block ?? o.label);
+		if (unit) has.get(key).units.add(unit);
 		if (!units.has(ck)) units.set(ck, unit);
 		else if (units.get(ck) !== unit) units.set(ck, '');
 	}
-	return { rowKeys, colKeys, cells, summed: [...summed], left, units };
+	const together = new Set([...has.values()].flatMap(({ blocks }) => (blocks.size > 1 ? [...blocks] : [])));
+	const mixed = new Map([...has].flatMap(([key, { units: of }]) => (of.size > 1 ? [[key, [...of]]] : [])));
+	return { rowKeys, colKeys, cells, summed: [...summed], together: [...together], mixed, left, units };
 }
 
 /**
@@ -150,6 +159,14 @@ export function toTSV(rows) {
 		if (typeof cell === 'number') return Number.isFinite(cell) ? String(cell) : '';
 		return String(cell ?? '').replace(/[\t\r\n]+/g, ' ');
 	}).join('\t')).join('\n');
+}
+
+/** The same rows as a CSV file has them: a number with every digit, and nothing where there is none. */
+export function rowsAsCSV(rows) {
+	return rows.map((row) => row.map((cell) => {
+		if (typeof cell === 'number') return Number.isFinite(cell) ? String(cell) : '';
+		return csvCell(cell);
+	}).join(',')).join('\n');
 }
 
 /** Names side by side as a reader orders them: `I-129` before `I-131`, `C2` before `C10`. */

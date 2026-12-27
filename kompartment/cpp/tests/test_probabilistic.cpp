@@ -103,8 +103,8 @@ std::vector<PlanEntry> slots_one_by_one(const System& sys) {
     const Builder& b = *sys.builder;
     std::vector<PlanEntry> out;
     for (const auto& pt : b.point_layout) {
-        const Json& spec = pt->spec;
-        if (!(pd_truthy(&spec) && pdf_complete(spec))) continue;
+        const Json spec = pdf_spec(pt->spec);
+        if (!pdf_complete(spec)) continue;
         out.push_back(PlanEntry{pt->slot, pd_js_str(Json(pt->name)) + "@" + pd_js_number_str(pt->at), pt->index, spec});
     }
     const IndexSpace& space = *b.space;
@@ -113,8 +113,8 @@ std::vector<PlanEntry> slots_one_by_one(const System& sys) {
         for (int off = 0; off < entry->width; off++) {
             Tup tup = dims.empty() ? Tup() : tuple_by_list(space, dims, off);
             Tup at = space.pin_scenario(strings_of(entry->block.get("index_lists")), tup);
-            Json spec = value_at(entry->block, "pdf", at);
-            if (!(pd_truthy(&spec) && pdf_complete(spec))) continue;
+            const Json spec = pdf_spec(value_at(entry->block, "pdf", at));
+            if (!pdf_complete(spec)) continue;
             out.push_back(PlanEntry{entry->base + off, entry->name, tup, spec});
         }
     }
@@ -489,6 +489,11 @@ int main() {
             for (Json& e : p["entries"].arr()) e.erase("pdf");
             p.set("pdf", parse_json(R"({"kind": "unif", "params": {"min": 0.1}})"));
         });
+        kd_made("Kd's own as text", [](Json& p) {
+            for (Json& e : p["entries"].arr()) e.erase("pdf");
+            p.set("pdf", Json("unif(min=0.1,max=1)"));
+        });
+        kd_made("one of Kd's entries as text", [](Json& p) { p["entries"].arr()[1].set("pdf", Json("unif(min=0.1,max=1)")); });
         kd_made("Kd's entries' alone", [](Json& p) { p.erase("pdf"); });
         kd_made("Kd's none", [](Json& p) {
             for (Json& e : p["entries"].arr()) e.erase("pdf");

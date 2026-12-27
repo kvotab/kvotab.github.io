@@ -1,6 +1,6 @@
 # Whole runs against the Python package's (tools/run_fixtures.py): the
-# solver's counts, the output times, every series by label and the CSV,
-# to the bit.
+# solver's counts, the output times, every series by label with its unit and
+# the CSV, to the bit.
 #
 #     PYTHONPATH=../python python3 tools/run_fixtures.py <scratch>/runs
 #     KOMPARTMENT_RUN_FIXTURES=<scratch>/runs julia --project=. test/engine/runs.jl
@@ -48,6 +48,7 @@ end
             res = K.run_project(K.Project(raw))
             labels = String[o["label"] for o in fx["outputs"]]
             @test K.labels(res) == labels
+            @test [o["unit"] for o in K.outputs(res)] == [o["unit"] for o in fx["outputs"]]
             lapack = get(res.stats, "sparse", false) !== true && res.system.nstate > 200
             t = unhex(fx["t"])
             if !lapack

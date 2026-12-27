@@ -323,8 +323,8 @@ function run_project(project::Project; system::Union{Nothing,System}=nothing, on
     for (j, at) in jumps
         j.slot === nothing && continue
         if !isfinite(at) || sys.slot_class[j.slot+1] != 0
-            throw(BuildError("The time every package fails has to come to a number before the run; '$(j.name)' says " *
-                             "'$(j.text)'.", j.name))
+            what = j.index >= 0 ? "The time an event happens" : "The time every package fails"
+            throw(BuildError("$what has to come to a number before the run; '$(j.name)' says '$(j.text)'.", j.name))
         end
     end
     inside(t) = span[1] < t < span[end]
@@ -354,7 +354,7 @@ function run_project(project::Project; system::Union{Nothing,System}=nothing, on
         on_segment === nothing || on_segment(grid2[1], min_change)
         start_segment!(sys, grid2[1], start)
         if has_events(sys)
-            return solve_with_events(sys, f, solve_fn, grid2, start, opts)
+            return solve_with_events(sys, f, solve_fn, grid2, start, opts; began=(t, y) -> (stretch[] = (t, y)))
         end
         return solve_fn(f, grid2, start, opts)
     end
@@ -535,8 +535,9 @@ function solve_across_breaks(solve, grid::Vector{Float64}, y0::Vector{Float64}, 
     return RunSolution(times, rows, stats)
 end
 
-"""Integrates a model with discrete events, restarting at each crossing."""
-function solve_with_events(sys::System, f, solver, grid::Vector{Float64}, y0::Vector{Float64}, opts)
+"""Integrates a model with discrete events, restarting at each crossing. `began` is
+told where each solve starts, for what is said of one that fails there."""
+function solve_with_events(sys::System, f, solver, grid::Vector{Float64}, y0::Vector{Float64}, opts; began=(t, y) -> nothing)
     last = grid[end]
     times = Float64[]
     rows = Vector{Float64}[]
@@ -547,8 +548,8 @@ function solve_with_events(sys::System, f, solver, grid::Vector{Float64}, y0::Ve
     guard = 0
     while true
         if guard > MAX_EVENTS
-            error("The simulation hit $MAX_EVENTS discrete events without reaching t=$(js_number(last)). An event whose " *
-                  "two expressions stay equal fires again the moment the solver restarts; check the crossing direction.")
+            error("Triggers fired $MAX_EVENTS times before the run reached t=$(js_number(last)). One whose two " *
+                  "expressions stay equal fires again the moment the solver restarts; check which way it fires.")
         end
         guard += 1
         while nxt <= length(grid) && grid[nxt] <= t
@@ -556,6 +557,7 @@ function solve_with_events(sys::System, f, solver, grid::Vector{Float64}, y0::Ve
         end
         nxt > length(grid) && break
         span = [t; grid[nxt:end]]
+        began(t, y)
         seg = solver(f, span, y, opts)
         for (i, tt) in enumerate(seg.t)
             (i == 1 && !isempty(times) && tt == times[end]) && continue
@@ -638,8 +640,56 @@ function _descriptor(kind, block, nuclide, index, dims, label, unit, source, off
     return d
 end
 
-"""The series one layout entry stands for: one per index tuple, or one."""
-function describe_entry(sys::System, entry::Entry, kind, source, units)
+"""Where a kind of block names those whose values it may hand on."""
+const _HANDED_ON = Dict("expression" => "equation", "index_reduction" => "target", "block_reduction" => "targets",
+                        "min_max" => "target", "running_mean" => "target", "snapshot" => "target",
+                        "delay" => "target")
+
+"""The blocks a block hands the values of on, as it writes them: none where it makes something else of them, or not
+one thing at every index."""
+function _handed_on(kind, block)
+    key = get(_HANDED_ON, kind, nothing)
+    (key === nothing || get(block, "operation", nothing) == "product" ||
+     any(e -> jget(e, key) !== nothing, something(jget(block, "entries"), ()))) && return Any[]
+    value = get(block, key, nothing)
+    return value isa AbstractVector ? value : Any[value]
+end
+
+"""
+    holds_inventory(sys, entry, source, held=IdDict{Any,Bool}()) -> Bool
+
+Whether what an entry comes to is an inventory, which is in the unit of the
+material it is of where its block states none.
+
+A compartment's is, and so is what hands the values of one on: an operation
+over an index or over several of them, all but a product; a recorder that
+watches one; an expression that is its name and no more. A parameter, a
+table, a rate and every other equation may be anything, and are what they say
+they are. `held` keeps the answers, block by block, for one who asks of many.
+"""
+function holds_inventory(sys::System, entry::Entry, source, held=IdDict{Any,Bool}())
+    source == "X" || return source == "y"
+    states, algebraic = sys.builder.state_by_name, sys.builder.alg_by_name
+    known(n) = haskey(algebraic, n) || haskey(states, n)
+    function holds(e::Entry)
+        e.kind in ("compartment", "compartment:dydt") && return true
+        block = e.block === nothing ? JDict() : e.block
+        haskey(held, block) && return held[block]
+        # While its own are looked at, one that comes back to itself is none.
+        held[block] = false
+        of = _handed_on(split(e.kind, ':')[1], block)
+        held[block] = !isempty(of) && all(of) do written
+            name = resolve_reference(js_trim(_js_string(written)), system_of(block), known)
+            name !== nothing && holds(haskey(algebraic, name) ? algebraic[name] : states[name])
+        end
+        return held[block]
+    end
+    return holds(entry)
+end
+
+"""The series one layout entry stands for: one per index tuple, or one. `held` is what `holds_inventory` keeps, for one
+who describes many."""
+function describe_entry(sys::System, entry::Entry, kind, source, units, held=IdDict{Any,Bool}())
     space = sys.builder.space
     dims = entry.dims
     block = entry.block === nothing ? JDict() : entry.block
@@ -655,6 +705,9 @@ function describe_entry(sys::System, entry::Entry, kind, source, units)
     end
     md = _material_dim(sys, dims)
     mpos = md === nothing ? 0 : findfirst(==(md), dims)
+    # A block that states a unit means it at every index; an inventory that states none takes each index from the
+    # material there. What any other block is in only the block can say.
+    holds = isempty(unit) && md !== nothing && holds_inventory(sys, entry, source, held)
     out = JDict[]
     sizehint!(out, entry.width)
     # Each offset's index names, as `tuple_at` gives them, without looking
@@ -672,7 +725,7 @@ function describe_entry(sys::System, entry::Entry, kind, source, units)
             names[i] = members[i][k+1].name
         end
         material = md === nothing ? nothing : names[mpos]
-        u = !isempty(unit) ? unit : ((material !== nothing && kind != "trigger") ? get(units, material, "") : "")
+        u = holds ? get(units, material, "") : unit
         print(io, entry.name, " [")
         for i in 1:nd
             i > 1 && print(io, ", ")
@@ -685,7 +738,7 @@ function describe_entry(sys::System, entry::Entry, kind, source, units)
     return out
 end
 
-function lookup_point_outputs(sys::System, units)
+function lookup_point_outputs(sys::System)
     out = JDict[]
     for pt in sys.builder.point_layout
         # A table read whole per realisation: its curve is the realisation's, not an input with a series.
@@ -696,7 +749,6 @@ function lookup_point_outputs(sys::System, units)
         material = md === nothing ? nothing : pt[:index][md]
         at = "@$(js_number(pt[:at]))"
         unit = something(get(pt.block, "unit", nothing), "")
-        isempty(unit) && material !== nothing && (unit = get(units, material, ""))
         push!(out, JDict("kind" => "lookup", "block" => pt.name, "nuclide" => material, "index" => Any[names...; at],
                          "dims" => Any[dims...; POINT_LIST], "label" => "$(pt.name) [$(join([names; at], ", "))]",
                          "unit" => unit, "source" => "P", "offset" => pt[:slot], "timeDependent" => false))
@@ -707,6 +759,7 @@ end
 """Every series a run of this system can report."""
 function outputs_of(sys::System, project::Project)
     units = material_units(sys)
+    held = IdDict{Any,Bool}()
     out = JDict[]
     for s in sys.builder.states
         if s.kind == "compartment"
@@ -719,12 +772,12 @@ function outputs_of(sys::System, project::Project)
     end
     for a in sys.builder.algebraic
         (a.kind == "inflow" || a.hidden) && continue
-        append!(out, describe_entry(sys, a, a.kind, "X", units))
+        append!(out, describe_entry(sys, a, a.kind, "X", units, held))
     end
     for p in sys.builder.param_layout
         append!(out, describe_entry(sys, p, "parameter", "P", units))
     end
-    append!(out, lookup_point_outputs(sys, units))
+    append!(out, lookup_point_outputs(sys))
     append!(out, derived_outputs(project, out))
     return out
 end

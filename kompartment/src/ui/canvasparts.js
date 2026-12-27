@@ -10,6 +10,8 @@
  * size, and where a pointer is over it in them (`cssZoom`, `pointerIn`).
  */
 
+import { fmtTime } from '../domain/timeseries.js';
+
 /**
  * How many of the window's pixels each of an element's own CSS pixels takes:
  * more than one on a page drawn larger by CSS `zoom` -- the running app at a
@@ -74,19 +76,64 @@ export function tokensOf(node) {
 /**
  * Where a time falls across a picture `width` wide from `left`.
  *
- * On a log axis where the run is logarithmic -- it starts after zero and
- * spans more than two decades -- which is how these models are reported: the
- * first century of a hundred-thousand-year run is where half the story is.
+ * On a log axis where `asked` for one, which is where the Chart's own time axis
+ * is: the first century of a hundred-thousand-year run is where half the story
+ * is, and a curve there is to be read beside the Chart's. A logarithm has no
+ * nought, so such an axis begins at the first time after it, and a run with one
+ * time after nought or none has an even one.
  *
  * @param {ArrayLike<number>} t  the run's times, in order
  * @returns {{at: (time: number) => number, log: boolean, t0: number, tN: number}}
  */
-export function timeScale(t, left, width) {
-	const t0 = t[0];
+export function timeScale(t, left, width, asked = true) {
 	const tN = t[t.length - 1];
-	const log = t0 > 0 && tN / t0 > 100;
-	const at = (x) => left + (log
-		? (Math.log(x) - Math.log(t0)) / (Math.log(tN) - Math.log(t0))
-		: (x - t0) / (tN - t0)) * width;
+	let first = 0;
+	while (first < t.length - 1 && !(t[first] > 0)) first++;
+	const log = asked && t[first] > 0 && t[first] < tN;
+	const t0 = log ? t[first] : t[0];
+	const span = log ? Math.log(tN / t0) : tN - t0;
+	const at = (x) => left + (span > 0 ? (log ? Math.log(x / t0) : x - t0) / span : 0) * width;
 	return { at, log, t0, tN };
+}
+
+/**
+ * The times such a scale is lettered at: the decades of a log one -- every
+ * second or third of many, 2 and 5 between them where they are few -- and round
+ * steps on an even one.
+ */
+export function timeTicks({ log, t0, tN }) {
+	if (!(tN > t0)) return [t0];
+	if (log) {
+		const within = (steps) => {
+			const out = [];
+			for (let e = Math.floor(Math.log10(t0)); e <= Math.ceil(Math.log10(tN)); e++) {
+				for (const m of steps) {
+					const v = Number(`${m}e${e}`);
+					if (v >= t0 * (1 - 1e-9) && v <= tN * (1 + 1e-9)) out.push(v);
+				}
+			}
+			return out;
+		};
+		const decades = within([1]);
+		if (decades.length < 3) return within([1, 2, 5]);
+		const every = Math.ceil(decades.length / 7);
+		return decades.filter((_, i) => (decades.length - 1 - i) % every === 0);
+	}
+	const raw = (tN - t0) / 5;
+	const mag = 10 ** Math.floor(Math.log10(raw));
+	const step = [1, 2, 5, 10].map((m) => m * mag).find((d) => d >= raw * (1 - 1e-9));
+	const at = [];
+	for (let k = Math.ceil(t0 / step - 1e-9); k * step <= tN + step * 1e-9; k++) at.push(Number((k * step).toPrecision(12)));
+	return at;
+}
+
+/** The time axis under such a picture, its letters from `y` down: without it a reader sees that something came and went, and not when. */
+export function letterTimes(ctx, scale, left, width, y, ink) {
+	ctx.fillStyle = ink;
+	ctx.font = '9px system-ui, sans-serif';
+	ctx.textAlign = 'center';
+	ctx.textBaseline = 'top';
+	for (const v of timeTicks(scale)) {
+		ctx.fillText(fmtTime(v), Math.min(left + width - 10, Math.max(left + 10, scale.at(v))), y);
+	}
 }

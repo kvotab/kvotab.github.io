@@ -53,7 +53,7 @@ from functools import cmp_to_key
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Union
 
 from ..jsonio import dumps
-from ..stats.pdf import PDF_KINDS, complete, format_pdf, parse_pdf
+from ..stats.pdf import PDF_KINDS, complete, format_pdf, parse_pdf, spec_of
 from .csv import JS_WHITESPACE, is_js_boolean, js_string, js_to_number
 from .hdf5 import F64, STR, Group, dataset, group, put, write_hdf5
 from .hdf5read import read_hdf5
@@ -431,8 +431,8 @@ def pdf_attribute(spec: Any) -> Any:
     object where its shape has a word, and Ecolego's expression otherwise --
     a log-normal by its mean, one through two quantiles, a list of values.
     ``None`` for what is not a distribution; a spec held as text is read first."""
-    s = parse_pdf(spec) if isinstance(spec, str) else spec
-    if not _truthy(s):
+    s = spec_of(spec)
+    if s is None:
         return None
     return pdf_to_json(s) or (_expression_of(s) or None)
 
@@ -440,8 +440,8 @@ def pdf_attribute(spec: Any) -> Any:
 def _sheet_columns(spec: Any) -> Dict[str, Any]:
     """The columns a spec fills in on a sheet: the shape's own where they hold
     all of it, the PDF column otherwise."""
-    s = parse_pdf(spec) if isinstance(spec, str) else spec
-    if not _truthy(s):
+    s = spec_of(spec)
+    if s is None:
         return {}
     if _fits_columns(s):
         return columns_from_pdf(s)
@@ -577,9 +577,8 @@ def to_sheet(rows: Sequence[Mapping[str, Any]], lists: Optional[Dict[str, Any]] 
             put_cell(k, v)
         pdf = cells[COLUMNS.index('PDF')]
         if lists is not None and isinstance(pdf, str) and _js_length(pdf) > CELL_LIMIT:
-            given = _get(r, 'pdf')
-            spec = parse_pdf(given) if isinstance(given, str) else given
-            if _get(spec, 'kind') == 'pg':
+            spec = spec_of(_get(r, 'pdf'))
+            if spec is not None and _get(spec, 'kind') == 'pg':
                 put_cell('PDF', _listed(r, spec, lists))
         if _truthy(_get(r, 'note')):
             put_cell('Reference', r['note'])

@@ -25,14 +25,20 @@ import { asTyped, el } from './parts.js';
 import { openModal } from './modal.js';
 import {
 	PDF_KINDS, PDF_KIND_IDS, TRUNCATION, PERCENTILE_TRUNCATION, formatPDF, complete, kindInfo,
-	curveOf, describePDF, pdfProblems, supportOf,
+	curveOf, describePDF, pdfProblems, supportOf, writtenSpec,
 } from '../domain/pdf.js';
+import { undrawable } from '../domain/sample.js';
 import { dialogInfo } from './dialoginfo.js';
 import { readNumberList, typedNumber } from './readnum.js';
 import { freshCanvas, tokensOf } from './canvasparts.js';
+import { tickTexts } from './chart.js';
 import {
 	isLink, linkTo, normPath, sameLink, sourceOf,
 } from '../domain/datalinks.js';
+import { rowsFor } from './lookup-editor.js';
+
+/** What a number may look like while it is being typed: `-`, `1e`, `2,5e-`. */
+const HALF_TYPED = /^[-+]?(\d+[.,]?\d*|[.,]\d*)?([eE][-+]?)?$/;
 
 /**
  * The data file a list of values can be kept in, as the page holds it: see
@@ -126,16 +132,6 @@ function linearTicks(lo, hi) {
 	return out;
 }
 
-const tickText = (v) => {
-	const a = Math.abs(v);
-	if (v === 0) return '0';
-	if (a >= 1e5 || a < 1e-3) {
-		const e = Math.round(Math.log10(a));
-		return 10 ** e === a ? `1e${e}` : v.toExponential(0);
-	}
-	return String(Number(v.toPrecision(3)));
-};
-
 /** The deterministic value as its label on the chart says it. */
 const valueText = (v) => {
 	const a = Math.abs(v);
@@ -188,7 +184,7 @@ export function drawnHeights(curve) {
  * Read from the stylesheet rather than written in, so the picture follows the
  * theme the way every other drawing here does.
  */
-function paint(canvas, spec, value = null) {
+export function paint(canvas, spec, value = null) {
 	const made = freshCanvas(canvas, 420, 150);
 	if (!made) return;
 	const { ctx, w, h } = made;
@@ -259,7 +255,9 @@ function paint(canvas, spec, value = null) {
 	ctx.textBaseline = 'top';
 	const ticks = (log ? logTicks(lo, hi) : linearTicks(lo, hi))
 		.filter((t) => t >= lo && t <= hi);
-	for (const t of ticks) {
+	const texts = tickTexts(ticks, log);
+	let clear = -Infinity;
+	ticks.forEach((t, k) => {
 		const px = sx(t);
 		ctx.strokeStyle = faint;
 		ctx.beginPath();
@@ -271,8 +269,14 @@ function paint(canvas, spec, value = null) {
 		ctx.globalAlpha = 0.8;
 		mark(t, 4);
 		ctx.globalAlpha = 1;
-		ctx.fillText(tickText(t), px, axisY + 5.5);
-	}
+		// The number of a tick at either end stands inside the picture, and one
+		// that would run into the number before it is left to its mark.
+		const half = ctx.measureText(texts[k]).width / 2;
+		const at = Math.min(Math.max(px, half + 2), w - half - 2);
+		if (at - half < clear) return;
+		ctx.fillText(texts[k], at, axisY + 5.5);
+		clear = at + half + 5;
+	});
 	if (log) {
 		ctx.strokeStyle = ink;
 		ctx.globalAlpha = 0.55;
@@ -355,10 +359,13 @@ function paint(canvas, spec, value = null) {
  *                                   marked on the chart where it is a number
  * @param {string} [opts.where]      the list as a data file names its rows --
  *                                   `Kd [Cs-135]` -- for the row that holds it
+ * @param {{own: boolean}|null} [opts.under]  for one index of a parameter that has
+ *                                   a distribution of its own, which the index goes
+ *                                   by where it has none: whether this one has
  * @param {(spec: object|null) => void} opts.onSave
  */
 export function openPDFEditor({
-	spec = null, title, subtitle = '', unit = '', value = null, where = '', onSave,
+	spec = null, title, subtitle = '', unit = '', value = null, where = '', under = null, onSave,
 }) {
 	// Edited on a copy: closing with Escape has to leave the model as it was,
 	// and the live chart means every keystroke would otherwise be an edit.
@@ -371,14 +378,52 @@ export function openPDFEditor({
 	// all of them refused unless positive.
 	// A spec of a kind this tool does not have -- one a file named, even
 	// `constructor` -- opens as a new draft rather than a dialog with no
-	// fields to draw.
-	let draft = spec && kindInfo(spec.kind)
-		? JSON.parse(JSON.stringify(spec))
+	// fields to draw, and what is there is said, since Done replaces it.
+	const given = writtenSpec(spec);
+	const readable = given && kindInfo(given.kind);
+	const unknown = spec && !readable ? undrawable(spec)?.why ?? null : null;
+	let draft = readable
+		? JSON.parse(JSON.stringify(given))
 		: {
 			kind: 'norm', params: {}, values: null,
 			trmin: null, trmax: null, pmin: null, pmax: null,
 			inorder: true, pos: 0,
 		};
+	// What the model has as text where a number goes. One that the boxes here
+	// can read, `1,5`, is shown as the number they read it as, which no run
+	// does, and that is said; a word stands in its box, to be put right.
+	const cuts = [...TRUNCATION, ...PERCENTILE_TRUNCATION];
+	const respelt = [];
+	const boxed = (v, say) => {
+		const n = typeof v === 'string' ? typedNumber(v, null) : NaN;
+		if (Number.isNaN(n)) return v;
+		say(v);
+		return n;
+	};
+	if (draft.kind !== 'pg') draft.params ??= {};
+	for (const [holder, rows] of [[draft.params, kindInfo(draft.kind).params], [draft, cuts]]) {
+		for (const { key, label } of rows) {
+			if (holder[key] == null) continue;
+			holder[key] = boxed(holder[key], (text) => respelt.push(
+				`${label} is written ‘${text}’ in the model, which no run can read. Done writes the number in its box.`));
+		}
+	}
+	if (Array.isArray(draft.values)) {
+		const texts = [];
+		draft.values = draft.values.map((v) => boxed(v, (text) => texts.push(text)));
+		if (texts.length) {
+			respelt.push(`${texts.length.toLocaleString('en-US')} of the values in its list ${texts.length === 1
+				? `is written ‘${texts[0]}’` : `are written as ‘${texts[0]}’ is`}, which no run can read. Done writes the numbers in the box.`);
+		}
+	}
+	// The draft with nothing where a word stands: the word is said at its box.
+	const read = () => {
+		const bare = (v) => (typeof v === 'string' ? null : v);
+		const spec = { ...draft, params: Object.fromEntries(Object.entries(draft.params ?? {}).map(([key, v]) => [key, bare(v)])) };
+		for (const { key } of cuts) spec[key] = bare(spec[key]);
+		if (Array.isArray(spec.values)) spec.values = spec.values.map(bare);
+		return spec;
+	};
 	// A list of values is kept in the model, written out, or in the model's
 	// data file, which the model then names instead of holding the numbers
 	// (../domain/datalinks.js): `keptIn`. From the file, `pick` is the link --
@@ -435,8 +480,10 @@ export function openPDFEditor({
 	};
 
 	let canvas = null;
+	// The boxes whose text is no number, and what is said of each.
+	const misread = new Map();
 	const fixed = deterministicValue(value);
-	const redraw = () => { if (canvas) paint(canvas, draft, fixed); };
+	const redraw = () => { if (canvas) paint(canvas, read(), fixed); };
 
 	/**
 	 * A whole number of at least 0 typed into a box, handed on as it is typed
@@ -545,7 +592,7 @@ export function openPDFEditor({
 		// head of a column that carries one, or a run of them.
 		const width = source.dims.length === 2 ? source.dims[1] : source.dims[0];
 		const some = !!pick.start || pick.count != null;
-		const part = el('details', { className: 'pdf-trunc pdf-part' });
+		const part = el('details', { className: 'pdf-trunc pdf-part', 'data-fold': 'part' });
 		part.open = some;
 		part.append(el('summary', {}, some ? 'Part of it' : 'Only part of it…'));
 		const setPart = (key, n, none) => {
@@ -624,6 +671,7 @@ export function openPDFEditor({
 					if (from.includes(p.key)) kept[p.key] = draft.params[p.key];
 				}
 				draft = { ...draft, kind: kindSel.value, params: kept };
+				respelt.length = 0;
 				modal.refresh();
 			});
 			body.append(el('div', { className: 'pdf-row pdf-row-wide' },
@@ -635,15 +683,32 @@ export function openPDFEditor({
 			body.append(el('div', { className: 'pdf-chart' }, canvas));
 
 			// --- its numbers.
+			misread.clear();
+			const isNone = (label, text) => `${label}: ‘${text}’ is not a number.`;
 			const numberRow = (key, label, get, set, { placeholder = '' } = {}) => {
 				const input = el('input', {
 					type: 'text', className: 'mono', spellcheck: false,
 					value: fmt(get()), placeholder,
 				});
 				input.dataset.pdf = key;
-				const commit = () => {
+				if (typeof get() === 'string') {
+					input.setAttribute('aria-invalid', 'true');
+					misread.set(key, isNone(label, get()));
+				}
+				// What is no number is marked and holds Done back: the last text
+				// that could be read, `1` of `1/2`, is not what was typed. Said
+				// once the box is left, for one that may yet become a number.
+				const commit = (ev) => {
 					const n = typedNumber(input.value, null);
-					if (Number.isNaN(n)) return;
+					if (Number.isNaN(n)) {
+						input.setAttribute('aria-invalid', 'true');
+						misread.set(key, ev.type === 'input' && HALF_TYPED.test(input.value.trim())
+							? '' : isNone(label, input.value.trim()));
+						notes();
+						return;
+					}
+					input.removeAttribute('aria-invalid');
+					misread.delete(key);
 					set(n);
 					// Only the chart and the notes: rebuilding the body would
 					// take the caret out of the field being typed into.
@@ -704,7 +769,7 @@ export function openPDFEditor({
 				keptNote = el('p', { className: 'hint pdf-linked' });
 				body.append(keptNote);
 				area = asTyped(el('textarea', {
-					className: 'mono pdf-values', rows: 5, spellcheck: false,
+					className: 'mono pdf-values', rows: rowsFor(draft.values?.length ?? 0, 5, 12), spellcheck: false,
 					placeholder: keptIn === 'file' ? '' : 'One value per line, or separated by ; or spaces',
 				}));
 				area.value = (draft.values ?? []).join('\n');
@@ -728,13 +793,14 @@ export function openPDFEditor({
 				}
 			}
 
-			// --- truncation, which any of them may carry, in either of the two
+			// --- truncation, which any curve may carry, in either of the two
 			// ways it can be written: as the values it cuts at, or as the
 			// percentiles of this curve's own shape. Both are offered together
 			// because they answer the same question and a data set uses
 			// whichever it quotes -- and both may be set, which means the part
-			// inside all four.
-			const cut = el('details', { className: 'pdf-trunc' });
+			// inside all four. A list of values has none, and is not offered
+			// one: what it carries all the same is there to be taken away.
+			const cut = el('details', { className: 'pdf-trunc', 'data-fold': 'cut' });
 			const anyCut = draft.trmin != null || draft.trmax != null
 				|| draft.pmin != null || draft.pmax != null;
 			if (anyCut) cut.open = true;
@@ -755,7 +821,7 @@ export function openPDFEditor({
 					(v) => { draft[t.key] = v; },
 					{ placeholder: 'none', step: 'any' }));
 			}
-			body.append(cut);
+			if (draft.kind !== 'pg' || anyCut) body.append(cut);
 
 			// --- what is wrong with it, and what it comes to.
 			const noteBox = el('div', { className: 'pdf-notes' });
@@ -765,6 +831,10 @@ export function openPDFEditor({
 
 			function notes() {
 				noteBox.replaceChildren();
+				if (unknown) {
+					noteBox.append(el('p', { className: 'pdf-warn' },
+						`What the model has here cannot be drawn from: ${unknown}. Done puts the one above in its place.`));
+				}
 				// Why a list cannot be taken from the file as picked -- or the
 				// file not at all -- first: until it can, Done waits.
 				if (draft.kind === 'pg' && keptIn === 'file') {
@@ -775,21 +845,23 @@ export function openPDFEditor({
 					keptNote.hidden = !keptNote.textContent;
 				}
 				if (done) {
-					done.disabled = draft.kind === 'pg' && keptIn === 'file' && !made && !(link && !file);
+					done.disabled = misread.size > 0 || (draft.kind === 'pg' && keptIn === 'file' && !made && !(link && !file));
 				}
+				for (const m of [...respelt, ...misread.values()]) if (m) noteBox.append(el('p', { className: 'pdf-warn' }, m));
 				if (draft.kind === 'pg' && unread.length) {
 					const some = unread.slice(0, 5).map((w) => `'${w}'`).join(', ');
 					noteBox.append(el('p', { className: 'pdf-warn' }, unread.length === 1
 						? `${some} is not a number, and is left out.`
 						: `${unread.length} of these are not numbers, and are left out: ${some}${unread.length > 5 ? ' …' : ''}`));
 				}
-				for (const m of pdfProblems(draft)) {
+				const now = read();
+				for (const m of pdfProblems(now)) {
 					noteBox.append(el('p', { className: 'pdf-warn' }, m));
 				}
 				// Where the deterministic value sits in the shape, which is the
 				// other question this dialog can answer: a value outside its own
 				// distribution is a real mistake and an invisible one.
-				const span = supportOf(draft);
+				const span = supportOf(now);
 				if (fixed != null && span && (fixed < span[0] || fixed > span[1])) {
 					noteBox.append(el('p', { className: 'pdf-warn' },
 						`The parameter's value, ${fixed}, is outside this distribution. `
@@ -799,12 +871,17 @@ export function openPDFEditor({
 				// Kept in the data file, the list is where it is, not its numbers.
 				summary.textContent = draft.kind === 'pg' && keptIn === 'file'
 					? describePDF(finished(draft))
-					: (complete(draft) ? formatPDF(draft) : describePDF(draft));
+					: (complete(now) ? formatPDF(now) : describePDF(now));
 			}
 
 			// --- out.
-			const clear = el('button', { type: 'button', className: 'ghost' }, 'No distribution');
-			clear.title = 'Removes it from this index. The parameter keeps its value.';
+			// What it goes back to, by its name: with none of its own an index of
+			// a parameter that has one is not without a distribution.
+			const clear = el('button', { type: 'button', className: 'ghost', disabled: !!under && !under.own },
+				under ? 'Use the parameter’s own' : 'No distribution');
+			clear.title = !under ? 'Takes it away. The value stays.'
+				: under.own ? 'Takes away the one of this index, which then goes by the parameter’s own.'
+					: 'This index goes by the parameter’s own already.';
 			clear.addEventListener('click', () => { modal.close(); onSave(null); });
 			done = el('button', { type: 'button', className: 'primary' }, 'Done');
 			done.addEventListener('click', () => {

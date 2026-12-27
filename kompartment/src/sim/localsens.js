@@ -70,6 +70,7 @@ import { EVENT_FIELDS } from '../domain/recorders.js';
 import {
 	absoluteTolerance, describeEntry, jumpsOf, run,
 } from './runner.js';
+import { readByDerivative } from './nonfinite.js';
 import { SolverError } from '../ode/one-step.js';
 import { iterationMatrix } from '../ode/core/sparse.js';
 
@@ -154,32 +155,6 @@ export function stateSeries(system) {
 
 /** The blocks that remember a path rather than a state: see `uncarried`. */
 const PATH_KINDS = new Set(['min_max', 'snapshot', 'delay']);
-
-/**
- * The algebraic blocks the derivative reads, directly or through others.
- *
- * Directly: every transfer and source rate, a compartment's dy/dt term, a
- * running mean's target (its integral's rate), and the settings and releases of
- * waste packages, disruptive events and far-field paths. Through others: by
- * `readsAlg`, which is the dependency list the builder orders and classifies
- * the slots by -- so it is complete, or the model would not run.
- */
-function readByDerivative(system) {
-	const algebraic = system.layout.algebraic ?? [];
-	const byName = new Map(algebraic.map((a) => [a.name, a]));
-	const direct = (a) => a.kind === 'transfer' || a.kind === 'inflow' || a.kind === 'compartment:dydt'
-		|| a.kind === 'waste_package' || a.kind === 'farfield' || a.kind === 'running_mean:target'
-		|| /^(waste_package|event|farfield):/.test(a.kind);
-	const reached = new Set();
-	const stack = algebraic.filter(direct).map((a) => a.name);
-	while (stack.length) {
-		const name = stack.pop();
-		if (reached.has(name)) continue;
-		reached.add(name);
-		for (const d of byName.get(name)?.readsAlg ?? []) stack.push(d);
-	}
-	return algebraic.filter((a) => reached.has(a.name));
-}
 
 /** Whether a recording block is started, stopped or reset by a discrete event. */
 function switchedByEvent(system, rec) {

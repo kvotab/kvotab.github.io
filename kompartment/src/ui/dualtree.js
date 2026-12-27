@@ -24,7 +24,8 @@
  * a move, through `onChange`, and redraws what depends on the choice.
  */
 
-import { el, treeRow, openInAnswer } from './parts.js';
+import { el, treeRow, openInAnswer, isRunKey } from './parts.js';
+import { standsFor } from './keyboard.js';
 import { blockIcon } from './icons.js';
 import { openMenu } from './menu.js';
 import { nameMatcher, KIND_LABEL } from '../domain/edit.js';
@@ -155,10 +156,10 @@ export function renderDualTree(host, {
 		b.addEventListener('click', act);
 		return b;
 	};
-	const toRight = button('›', `Move what is selected on the left to ${titles[1]}`, () => moveSelected(0));
-	const allRight = button('»', `Move everything shown on the left to ${titles[1]}`, () => moveShown(0));
-	const toLeft = button('‹', `Move what is selected on the right back to ${titles[0]}`, () => moveSelected(1));
-	const allLeft = button('«', `Move everything shown on the right back to ${titles[0]}`, () => moveShown(1));
+	const toRight = button('›', `Move what is selected on the left to ${titles[1]}`, () => byButton(0, moveSelected));
+	const allRight = button('»', `Move everything shown on the left to ${titles[1]}`, () => byButton(0, moveShown));
+	const toLeft = button('‹', `Move what is selected on the right back to ${titles[0]}`, () => byButton(1, moveSelected));
+	const allLeft = button('«', `Move everything shown on the right back to ${titles[0]}`, () => byButton(1, moveShown));
 	moves.append(toRight, allRight, toLeft, allLeft);
 
 	function sideFrame(s) {
@@ -197,7 +198,7 @@ export function renderDualTree(host, {
 			el('div', { className: 'dual-head' }, el('span', { className: 'dual-title' }, titles[s]), count),
 			el('div', { className: 'dual-tools' }, search, kind),
 			tree);
-		return { root, tree, count };
+		return { root, tree, count, search };
 	}
 
 	/** Every item key a side's selection stands for, in the tree as it is shown. */
@@ -211,8 +212,11 @@ export function renderDualTree(host, {
 		const u = ui.sides[s];
 		const b = build(on(s), u, ui.group);
 		built[s] = b;
-		const { tree, count } = sides[s];
-		const focused = tree.contains(document.activeElement) ? document.activeElement.dataset?.node : null;
+		const { tree, count, search } = sides[s];
+		// What has the keyboard, or what Tab comes to where it is elsewhere.
+		const was = rows[s];
+		const hadKeys = tree.contains(document.activeElement);
+		const stood = was.findIndex((r) => (hadKeys ? r.el === document.activeElement : r.el.tabIndex === 0));
 		const scrolled = tree.scrollTop;
 		tree.replaceChildren();
 		rows[s] = [];
@@ -321,11 +325,10 @@ export function renderDualTree(host, {
 		}
 		tree.scrollTop = scrolled;
 		markSelection(s);
-		if (focused) {
-			const back = rows[s].find((r) => r.key === focused);
-			if (back) { back.el.tabIndex = 0; back.el.focus({ preventScroll: true }); }
-		}
-		if (!rows[s].some((r) => r.el.tabIndex === 0) && rows[s][0]) rows[s][0].el.tabIndex = 0;
+		const now = standsFor(was, stood, rows[s]) ?? rows[s][0];
+		for (const r of rows[s]) r.el.tabIndex = r === now ? 0 : -1;
+		// With nothing left in it, the search that says what is in it.
+		if (hadKeys) (now?.el ?? search).focus({ preventScroll: true });
 
 		const all = on(s);
 		const series = all.reduce((n, it) => n + (it.count ?? 1), 0);
@@ -354,6 +357,18 @@ export function renderDualTree(host, {
 		toLeft.disabled = !covered(1).size;
 		allRight.disabled = !built[0]?.root.deep.length;
 		allLeft.disabled = !built[1]?.root.deep.length;
+	}
+
+	/**
+	 * The buttons' own moves. One pressed by a key goes grey with what it moved,
+	 * and a grey button has no keys: the tree it moved it from has them, at the row
+	 * that stands there now, where the next to move is.
+	 */
+	function byButton(s, move) {
+		const pressed = document.activeElement;
+		move(s);
+		if (!pressed?.disabled || !moves.contains(pressed)) return;
+		(rows[s].find((r) => r.el.tabIndex === 0)?.el ?? sides[s].search).focus();
 	}
 
 	/** Opens or shuts a fold of what side `s` shows: its own, or its answer's. */
@@ -527,7 +542,7 @@ export function renderDualTree(host, {
 				updateButtons();
 				return;
 			}
-			if (i < 0) return;
+			if (i < 0 || isRunKey(e)) return;
 			const r = list[i];
 			const go = (j, extend) => {
 				if (!list[j]) return;

@@ -18,7 +18,7 @@
  * which is what makes "tick every far-field path" one gesture.
  */
 
-import { el } from './parts.js';
+import { el, isRunKey } from './parts.js';
 
 /** Rows drawn at once. The search is how the rest are reached. */
 export const MOST_ROWS = 300;
@@ -44,14 +44,14 @@ function optionsOf(items, field) {
 	return out.sort();
 }
 
-/** Which items the search and the filters leave. */
+/** Which items the filters leave that have every word searched for, in their name, kind or unit. */
 export function matching(items, ui) {
-	const q = String(ui.query ?? '').trim().toLowerCase();
+	const words = String(ui.query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
 	return items.filter((it) => {
 		if (ui.kind && it.kind !== ui.kind) return false;
 		if (ui.system && (it.system ?? '') !== ui.system) return false;
-		if (!q) return true;
-		return `${it.name} ${it.kind ?? ''} ${it.unit ?? ''}`.toLowerCase().includes(q);
+		const said = `${it.name} ${it.kind ?? ''} ${it.unit ?? ''}`.toLowerCase();
+		return words.every((w) => said.includes(w));
 	});
 }
 
@@ -119,10 +119,16 @@ export function renderPicker(host, {
 	host.append(head);
 
 	const list = el('div', { className: 'pick-list' });
-	for (const it of shown.slice(0, MOST_ROWS)) {
+	const rows = shown.slice(0, MOST_ROWS);
+	// The one that is chosen is there to be seen, however far down it would be.
+	const own = one ? shown.findIndex((it) => chosen.has(it.key)) : -1;
+	if (own >= MOST_ROWS) { rows.unshift(shown[own]); rows.pop(); }
+	for (const it of rows) {
 		const box = el('input', { type: one ? 'radio' : 'checkbox', checked: chosen.has(it.key) });
 		if (one) box.name = 'pick-one';
-		box.addEventListener('change', () => {
+		// A press and not a change, where one is taken by it: the one chosen
+		// already is taken too, by whoever has looked and finds it right.
+		box.addEventListener(one ? 'click' : 'change', () => {
 			if (one) chosen.clear();
 			if (box.checked) chosen.add(it.key); else chosen.delete(it.key);
 			// Not a full rebuild: a tick changes one box and the counts, and
@@ -147,6 +153,25 @@ export function renderPicker(host, {
 			items.length ? 'Nothing matches that.' : `There are no ${plural(noun)} to choose from.`));
 	}
 	host.append(list);
+
+	// With the keyboard: down out of the search into the rows, and there up and
+	// down without taking any, which all four arrows do in a set of radio buttons
+	// of the browser's. Enter takes the row, or the only one the search has left.
+	const boxes = [...list.children].map((row) => row.querySelector('input')).filter(Boolean);
+	const press = (ev, box) => { if (!box || ev.isComposing) return; ev.preventDefault(); box.click(); };
+	const go = (ev, to) => { if (!to) return; ev.preventDefault(); to.focus(); };
+	search.addEventListener('keydown', (ev) => {
+		if (ev.key === 'ArrowDown') go(ev, boxes.find((b) => b.checked) ?? boxes[0]);
+		if (ev.key === 'Enter' && !isRunKey(ev) && one && boxes.length === 1) press(ev, boxes[0]);
+	});
+	list.addEventListener('keydown', (ev) => {
+		const at = boxes.indexOf(ev.target);
+		if (at < 0) return;
+		if (ev.key === 'ArrowDown') go(ev, boxes[at + 1] ?? boxes[at]);
+		if (ev.key === 'ArrowUp') go(ev, boxes[at - 1] ?? search);
+		if (one && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) ev.preventDefault();
+		if (ev.key === 'Enter' && !isRunKey(ev)) press(ev, boxes[at]);
+	});
 
 	const countText = () => {
 		const picked = items.filter((it) => chosen.has(it.key));

@@ -111,6 +111,20 @@ export function seriesTimes(spec, t0, t1) {
 	return out;
 }
 
+/**
+ * What a series that saves nothing lacks, or null for one that has times and
+ * has them all outside the run.
+ */
+export function seriesHasNone(spec, t0, t1) {
+	const kind = seriesKind(spec);
+	if (kind === 'times') return (spec.times ?? []).some((v) => Number.isFinite(Number(v))) ? null : 'has no times';
+	if (!(Math.round(Number(spec.points ?? 0)) >= 2)) return 'has fewer than two points';
+	const from = Number(spec.from ?? t0);
+	const to = Number(spec.to ?? t1);
+	if (kind === 'log' && from <= 0) return to > 1 ? null : 'ends before 1, where a logarithmic series that starts at 0 begins';
+	return to > from ? null : 'ends before it begins';
+}
+
 /** Which sort of series a spec is, however it was written. */
 export function seriesKind(spec) {
 	if (Array.isArray(spec?.times)) return 'times';

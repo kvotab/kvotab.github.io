@@ -22,6 +22,8 @@ import re
 from importlib import resources
 from typing import Callable, Iterable, List, Optional
 
+from .jsonio import js_text
+
 #: What a block, index list or sub-system component may be called: letters,
 #: digits and underscore, not starting with a digit.
 NAME_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
@@ -43,7 +45,7 @@ def is_name(name: object) -> bool:
 def name_problem(name: object) -> Optional[str]:
     """What is wrong with ``name`` as a block's local name, or ``None``."""
     if not is_name(name):
-        return (f"'{name}' is not a valid name: use letters, digits and underscore, "
+        return (f"'{js_text(name)}' is not a valid name: use letters, digits and underscore, "
                 'and do not start with a digit.')
     if name in RESERVED:
         return f"'{name}' is a reserved name."
@@ -104,14 +106,23 @@ def is_valid_path(path: Optional[str]) -> bool:
     return all(NAME_RE.fullmatch(c) is not None for c in str(path).split(SEPARATOR))
 
 
+def _named(v: object) -> str:
+    """What a malformed file has in the place of a name, as the text JavaScript makes of it: a number, a list."""
+    return '' if v is None else js_text(v)
+
+
 def system_of(block: dict) -> str:
     """The sub-system a raw block lives in."""
-    return block.get('system') or ''
+    system = block.get('system')
+    if isinstance(system, str):
+        return system
+    return '' if system in (None, False, 0) else _named(system)
 
 
 def qualified_name(block: dict) -> str:
-    """A raw block's qualified name."""
-    return qualify(system_of(block), block.get('name') or '')
+    """A raw block's qualified name: a text, whatever the file has for its name."""
+    name = block.get('name')
+    return qualify(system_of(block), name if isinstance(name, str) else _named(name))
 
 
 def resolve_reference(reference: str, system: str,

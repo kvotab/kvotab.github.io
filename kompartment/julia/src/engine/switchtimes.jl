@@ -70,29 +70,8 @@ function _find_by_name(project::Project, name)
     return nothing
 end
 
-function _scenario_dims(project::Project)
-    lists = project.index_lists
-    root = findfirst_value(l -> js_truthy(get(l, "for_scenarios", nothing)), lists)
-    root === nothing && return String[]
-    by_name = Dict(l["name"] => l for l in lists)
-    out = String[]
-    for l in lists
-        at = l["name"]
-        i = 0
-        while js_truthy(at) && i <= length(by_name)
-            if at == root["name"]
-                push!(out, l["name"])
-                break
-            end
-            at = parent_list_name(get(by_name, at, nothing))
-            i += 1
-        end
-    end
-    return out
-end
-
 function _active_scenario(project::Project)
-    lst = findfirst_value(l -> js_truthy(get(l, "for_scenarios", nothing)), project.index_lists)
+    lst = scenario_list(project.index_lists)
     names = String[]
     for i in something(lst === nothing ? nothing : get(lst, "indices", nothing), Any[])
         item = i isa AbstractString ? JDict("name" => i, "enabled" => true) : i
@@ -104,7 +83,7 @@ end
 
 function _constant_entry(project::Project, block, key, dims)
     isempty(dims) && return get(block, key, nothing)
-    scen = Set(_scenario_dims(project))
+    scen = Set(scenario_dims(project.index_lists))
     all(d -> d in scen, dims) || return nothing
     active = _active_scenario(project)
     for e in something(get(block, "entries", nothing), Any[])

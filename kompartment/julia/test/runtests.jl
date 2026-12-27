@@ -23,6 +23,7 @@ const FILES = [
     "engine/probabilistic.jl",
     "engine/analyses.jl",
     "engine/scenarios.jl",
+    "engine/scopes.jl",
     "engine/split.jl",
     "engine/fast.jl",
     "engine/speed.jl",

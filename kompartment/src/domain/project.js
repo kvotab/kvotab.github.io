@@ -50,7 +50,7 @@ import {
 	isValidPath,
 	isWithin,
 } from './systems.js';
-import { INTERPOLATIONS, interpolationFromEco } from './lookup.js';
+import { INTERPOLATIONS, interpolationFromEco, pointNumber, pointPairs } from './lookup.js';
 import {
 	FARF_DEFAULTS,
 	FARF_EQUATION_KEYS,
@@ -69,7 +69,7 @@ import {
 import {
 	DIS_EQUATION_KEYS, DIS_DEFAULTS, normaliseActions, disruptionProblems,
 } from './disruption.js';
-import { OPERATIONS, AGGREGATE_OPERATIONS, operationFromEco } from './reduce.js';
+import { OPERATIONS, AGGREGATE_OPERATIONS, joinedTargets, operationFromEco } from './reduce.js';
 import {
 	EXTREMES,
 	extremeFromEco,
@@ -136,6 +136,20 @@ export const DEFAULT_SIMULATION = {
 	sampling: 'latin',
 };
 
+/** The solver's own settings that are numbers: the least and the most each may be, and whether it counts something. */
+export const SOLVER_NUMBERS = [
+	['max_step', 0, Infinity], ['initial_step', 0, Infinity],
+	['max_steps', 1, Infinity, true], ['max_order', 1, 5, true], ['min_order', 1, 5, true],
+	['newton_kappa', 0, 1], ['max_jac_age', 1, Infinity, true], ['below_tol_run', 0, Infinity, true],
+	['stagnation_tol', 0, 1],
+];
+
+/** The solver's own settings that are one of a few words. */
+export const SOLVER_WORDS = [
+	['error_norm', ['rms', 'max']], ['matrix', ['auto', 'refactor', 'sparse', 'dense']],
+	['jacobian', ['analytic', 'numeric']],
+];
+
 /**
  * How many points the shorthand grid is spread over.
  *
@@ -153,11 +167,45 @@ export function shorthandPoints(count) {
 		? Math.round(count) : DEFAULT_SIMULATION.output_points;
 }
 
+/**
+ * The output times `simulation` asks for, `series` its list of them: what
+ * `Project.timeGrid` gives, for a model that need not be one that can be run.
+ *
+ * @returns {Float64Array}
+ */
+export function outputGrid({
+	start_time: startTime, end_time: endTime, output_points: outputPoints, spacing,
+}, series) {
+	// `both` keeps its series as well as the steps; without any it falls
+	// back to the shorthand, which is a grid all the same.
+	if (spacing === 'series' || (spacing === 'both' && series.length)) {
+		return combineSeries(series, startTime, endTime);
+	}
+	const n = shorthandPoints(outputPoints);
+	const t = new Float64Array(n);
+	if (spacing === 'log' || spacing === 'solver' || spacing === 'both') {
+		const lo = startTime > 0 ? startTime : Math.max(endTime, 1) * 1e-6;
+		const a = fdlibm.log(lo), b = fdlibm.log(endTime);
+		t[0] = startTime;
+		for (let i = 1; i < n; i++) t[i] = fdlibm.exp(a + ((b - a) * i) / (n - 1));
+		t[n - 1] = endTime;
+	} else {
+		for (let i = 0; i < n; i++) {
+			t[i] = startTime + ((endTime - startTime) * i) / (n - 1);
+		}
+	}
+	return t;
+}
+
 // The two rules a name has to pass, shared with the editor and the importer
 // so that the gates cannot drift apart. See ./names.js.
 
-/** Which value keys each kind of block carries, block-level and per entry. */
-const VALUE_KEYS = {
+/**
+ * Which value keys each kind of block carries, block-level and per entry. A
+ * run reads these of an entry and nothing else, so whoever offers a value per
+ * index offers these: `ENTRY_KEY` in ./edit.js, `BLOCKS` in ./modelshape.js.
+ */
+export const VALUE_KEYS = {
 	// `initial` first: it is the block's value, the one the per-index grid
 	// edits and the one an older file's `default` becomes. `abstol` rides
 	// along with it, so a tolerance can be set for one nuclide of one
@@ -268,12 +316,7 @@ export class Project {
 		// 2.5: an order is which formula the step takes, and there is none
 		// between the second and the third -- and a budget of 1000.5 steps, a
 		// Jacobian kept for 2.5 steps: what is counted is a whole number.
-		for (const [key, least, most, whole] of [
-			['max_step', 0, Infinity], ['initial_step', 0, Infinity],
-			['max_steps', 1, Infinity, true], ['max_order', 1, 5, true], ['min_order', 1, 5, true],
-			['newton_kappa', 0, 1], ['max_jac_age', 1, Infinity, true], ['below_tol_run', 0, Infinity, true],
-			['stagnation_tol', 0, 1],
-		]) {
+		for (const [key, least, most, whole] of SOLVER_NUMBERS) {
 			const v = this.simulation[key];
 			if (v == null || v === '') { delete this.simulation[key]; continue; }
 			const n = Number(v);
@@ -291,10 +334,7 @@ export class Project {
 				+ `(${this.simulation.max_order ?? 5})`,
 			);
 		}
-		for (const [key, allowed] of [
-			['error_norm', ['rms', 'max']], ['matrix', ['auto', 'refactor', 'sparse', 'dense']],
-			['jacobian', ['analytic', 'numeric']],
-		]) {
+		for (const [key, allowed] of SOLVER_WORDS) {
 			const v = this.simulation[key];
 			if (v == null || v === '') { delete this.simulation[key]; continue; }
 			if (!allowed.includes(v)) {
@@ -507,6 +547,10 @@ export class Project {
 		this.expressions = (raw.expressions ?? []).map(
 			(e) => this._block(e, 'expression'),
 		);
+		// As the file has them, for the unit of what leaves one (`derivedUnit`):
+		// each is made ready below, once the blocks they read are.
+		this.farfields = raw.farfields ?? [];
+		this.waste_packages = raw.waste_packages ?? [];
 		this.transfers = (raw.transfers ?? []).map(
 			(t) => this._block(t, 'transfer'),
 		);
@@ -1327,7 +1371,8 @@ export class Project {
 		}
 		for (const s of this.inflows) {
 			if (!compartments.has(s.to) && !paths.has(s.to)) {
-				throw new ValidationError(`Unknown target compartment '${s.to}'`, s.name);
+				throw new ValidationError(s.to == null ? 'A source needs a compartment to go into'
+					: `Unknown target compartment '${s.to}'`, s.name);
 			}
 		}
 
@@ -1365,7 +1410,7 @@ export class Project {
 		// The same one-chain rule holds for waste packages, whose two inventories
 		// decay along the model's chain exactly as a path's cells do.
 		for (const p of wasteProblems(this)) throw new ValidationError(p.message, p.name);
-		for (const p of disruptionProblems(this)) throw new ValidationError(p.message, p.name);
+		for (const p of disruptionProblems(this, this.disabled)) throw new ValidationError(p.message, p.name);
 		for (const f of [...this.farfields, ...this.waste_packages]) {
 			const problem = f.kind === 'farfield'
 				? structureProblem(f) ?? geometryProblem(f) ?? rockProblem(f)
@@ -1482,9 +1527,12 @@ export class Project {
 			}
 		}
 		for (const e of this.triggers) {
-			if (!DIRECTIONS.includes(e.direction)) {
+			// The block's own, and that of each index with one of its own: an
+			// unknown word there was run as if it said both.
+			for (const { direction } of [e, ...e.entries.filter((x) => x.direction !== undefined)]) {
+				if (DIRECTIONS.includes(direction)) continue;
 				throw new ValidationError(
-					`'${e.direction}' is not a crossing direction `
+					`'${direction}' is not a crossing direction `
 					+ `(${DIRECTIONS.join(', ')})`, e.qname,
 				);
 			}
@@ -1631,29 +1679,7 @@ export class Project {
 	 *                      `solverPoints`, and `shorthandPoints` for its count.
 	 */
 	timeGrid() {
-		const {
-			start_time: startTime, end_time: endTime,
-			output_points: outputPoints, spacing,
-		} = this.simulation;
-		// `both` keeps its series as well as the steps; without any it falls
-		// back to the shorthand, which is a grid all the same.
-		if (spacing === 'series' || (spacing === 'both' && this.outputTimes.length)) {
-			return combineSeries(this.outputTimes, startTime, endTime);
-		}
-		const n = shorthandPoints(outputPoints);
-		const t = new Float64Array(n);
-		if (spacing === 'log' || spacing === 'solver' || spacing === 'both') {
-			const lo = startTime > 0 ? startTime : Math.max(endTime, 1) * 1e-6;
-			const a = fdlibm.log(lo), b = fdlibm.log(endTime);
-			t[0] = startTime;
-			for (let i = 1; i < n; i++) t[i] = fdlibm.exp(a + ((b - a) * i) / (n - 1));
-			t[n - 1] = endTime;
-		} else {
-			for (let i = 0; i < n; i++) {
-				t[i] = startTime + ((endTime - startTime) * i) / (n - 1);
-			}
-		}
-		return t;
+		return outputGrid(this.simulation, this.outputTimes);
 	}
 
 	toJSON() {
@@ -1995,6 +2021,12 @@ function normaliseEntries(raw, kind, materialListName, dims) {
 			values.non_negative = values.non_negative !== false
 				&& values.non_negative !== 'false' && values.non_negative !== 0;
 		}
+		// Which way a trigger fires, in the words the block's own is read in.
+		// One left empty is the block's.
+		if (kind === 'trigger' && 'direction' in values) {
+			if (values.direction == null || values.direction === '') delete values.direction;
+			else values.direction = directionFromEco(values.direction) ?? values.direction;
+		}
 		if (kind === 'farfield' && materialListName
 			&& index[materialListName] !== undefined) {
 			for (const k of Object.keys(values)) {
@@ -2039,31 +2071,23 @@ function normaliseEntries(raw, kind, materialListName, dims) {
  *
  * The pair form is what the project file writes. The parallel form -- [xs, ys]
  * -- is what the .eco file stores and what a hand-written file is likely to
- * copy from it, so it is accepted here rather than only in the importer. The
- * points are left in the order given; ../domain/lookup.js sorts them, which is
- * the one place that has to know they are sorted.
+ * copy from it, so it is accepted here rather than only in the importer
+ * (`pointPairs`). The points are left in the order given; ./lookup.js sorts
+ * them, which is the one place that has to know they are sorted.
  */
 function normalisePoints(points, blockName) {
 	if (points == null) return [];
 	if (!Array.isArray(points)) {
 		throw new ValidationError('Lookup points must be a list of [x, y] pairs', blockName);
 	}
-	let pairs = points;
-	// [xs, ys]: two equally long lists of numbers. Ambiguous only against a
-	// two-point table, which is why a pair of *numbers* is never read this way.
-	if (points.length === 2 && Array.isArray(points[0]) && Array.isArray(points[1])
-		&& points[0].length === points[1].length
-		&& points[0].every((v) => typeof v === 'number' || typeof v === 'string')
-		&& points[0].length !== 2) {
-		pairs = points[0].map((x, i) => [x, points[1][i]]);
-	}
-	return pairs.map((pt, i) => {
-		const [x, y, pdf] = Array.isArray(pt) ? pt : [pt?.x, pt?.y, pt?.pdf];
-		const nx = Number(x);
-		const ny = Number(y);
+	const said = (v) => (v == null || (typeof v === 'string' && v.trim() === '') ? 'nothing' : v);
+	return pointPairs(points).map((pt, i) => {
+		const [x, y, pdf] = Array.isArray(pt) ? pt : [];
+		const nx = pointNumber(x);
+		const ny = pointNumber(y);
 		if (!Number.isFinite(nx) || !Number.isFinite(ny)) {
 			throw new ValidationError(
-				`Lookup point ${i + 1} is (${x}, ${y}); both parts must be numbers`,
+				`Lookup point ${i + 1} is (${said(x)}, ${said(y)}); both parts must be numbers`,
 				blockName,
 			);
 		}
@@ -2082,15 +2106,13 @@ function normalisePoints(points, blockName) {
  */
 function normaliseTargets(targets, blockName) {
 	if (targets == null) return [];
-	const list = typeof targets === 'string'
-		? targets.split('+')
-		: Array.isArray(targets) ? targets : null;
-	if (!list) {
+	if (typeof targets === 'string') return joinedTargets(targets);
+	if (!Array.isArray(targets)) {
 		throw new ValidationError(
 			'Aggregate targets must be a list of block names', blockName,
 		);
 	}
-	return list.map((t) => String(t).trim()).filter((t) => t !== '');
+	return targets.map((t) => String(t).trim()).filter((t) => t !== '');
 }
 
 /**

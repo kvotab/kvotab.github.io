@@ -74,12 +74,13 @@ class Jump:
     """A jump in the state at a time: packages failing at once, an event."""
 
     def __init__(self, name: str, apply: Callable[[np.ndarray], None], slot: Optional[int] = None,
-                 text: str = '', times: Optional[Callable[[], List[float]]] = None) -> None:
+                 text: str = '', times: Optional[Callable[[], List[float]]] = None, event: bool = False) -> None:
         self.name = name
         self.apply = apply
         self.slot = slot
         self.text = text
         self.times = times
+        self.event = event
 
 
 class System:
@@ -258,7 +259,8 @@ class System:
             if spec.get('fired_by') is not None:
                 self.trigger_jumps.append(({int(s) for s in spec['fired_by']}, apply))
             elif spec.get('slot') is not None:
-                out.append(Jump(spec['name'], apply, slot=spec['slot'], text=spec.get('text', '')))
+                out.append(Jump(spec['name'], apply, slot=spec['slot'], text=spec.get('text', ''),
+                                event='index' in spec))
             else:
                 D = b.disruption_layout[spec['index']]
                 out.append(Jump(spec['name'], apply, times=lambda D=D: D.sampled_times))

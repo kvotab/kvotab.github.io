@@ -1,7 +1,7 @@
-"""Kompartment: finding things -- a word in the Help, the highest row of a table, one line of a chart -- and a header
-that stays on one row.
+"""Kompartment: finding things -- a word in the Help, the section it names, the highest row of a table, one line of a
+chart -- and a header that stays on one row.
 
-Four parts, each with real presses and keys on the bundled landscape example, which has a description for the header
+Six parts, each with real presses and keys on the bundled landscape example, which has a description for the header
 and four nuclides for the chart:
   - the header: from 1,100 px of window up, the model's name, its description and the controls are one row; the
     description is either there with room to be read or not there at all, never a few letters and an ellipsis; and
@@ -12,6 +12,14 @@ and four nuclides for the chart:
     the one before; a place of the other document shows that document; a row of a table is gone to by words in
     quotes; a search with nothing found says so; Esc empties the box, takes the marks off and gives the contents back;
     `/` puts the keyboard in the box; and the (i) beside the box says the rules and reads on at a heading of the Guide;
+  - the Help's links: a section named in the text, of either document, is gone to by a press and by Enter, its heading
+    at the top with the keyboard on it; ← is back where the reader was, to the pixel, and → forward again, out of a
+    search in one step; another width of the text, by its own control or by the window's edge, keeps the place that
+    is being read, and so does another tab; with ⌘ held a link is the browser's; and the address of a section opens
+    the tool there, on its own page and in the site's, or says that there is no such section;
+  - the Help's contents where they have no column, on a phone and at Full: a button lays them over the text at the
+    section being read, one is chosen or Escape puts them away; and the tab's own row keeps the box with its (i) and
+    the widths with their name, in one row on a desk and two on a phone;
   - the Table (sortHead in kompartment/src/ui/app.js): in the peaks layout a press on the Peak heading puts the largest
     first, a second the smallest, a third the rows as picked; the heading pressed keeps the keyboard; the names go
     from A to Z; Copy takes the rows as they stand; As picked gives the order up; and a pivot's rows go by a column;
@@ -125,8 +133,9 @@ class Page:
         raise AssertionError('waited in vain for ' + what)
 
     async def centre(self, expression):
+        # A link set over two lines has its first one pressed: the middle of the two is beside both.
         xy = await self.ev("""(() => { const e = %s; if (!e) return null; e.scrollIntoView({block: 'nearest', behavior: 'instant'});
-          const b = e.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()""" % expression)
+          const b = [...e.getClientRects()].find((r) => r.width && r.height) ?? e.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()""" % expression)
         if not xy:
             raise AssertionError('nothing there: ' + expression)
         return xy
@@ -193,8 +202,8 @@ async def header(p):
       const brand = document.querySelector('.brand').getBoundingClientRect();
       const about = document.querySelector('.brand-about').getBoundingClientRect();
       const title = document.querySelector('#title'); const sub = document.querySelector('#subtitle');
-      const tops = [...document.querySelectorAll('#app > header > *')].filter((e) => e.offsetParent !== null && e.getBoundingClientRect().width > 0)
-        .map((e) => Math.round(e.getBoundingClientRect().top));
+      const tops = [...document.querySelectorAll('#app > header > *')].map((e) => e.getBoundingClientRect())
+        .filter((b) => b.width > 0 && b.height > 0).map((b) => Math.round(b.top));
       return { height: Math.round(head.height), rows: new Set(tops.map((t) => Math.round(t / 12))).size,
         shown: about.top < brand.bottom - 2, width: Math.round(about.width), words: sub.textContent.length,
         whole: title.scrollWidth <= title.clientWidth + 1, name: title.textContent }; })()"""
@@ -316,7 +325,7 @@ async def help_search(p):
     await p.click("%s.querySelector('.help-head .info-btn')" % HELP)
     await p.wait("!!document.querySelector('#info-panel .info-panel-title')", 'the information panel')
     title = await p.ev("document.querySelector('#info-panel .info-panel-title').textContent")
-    p.check(title == 'Searching the Help', 'the (i) opens %r' % title)
+    p.check(title == 'Finding your way in the Help', 'the (i) opens %r' % title)
     p.check(await p.ev("%s.title" % BOX) == '', 'the box has a tooltip as well')
     await p.click("document.querySelector('#info-panel .info-panel-more')")
     await asyncio.sleep(0.8)
@@ -324,6 +333,209 @@ async def help_search(p):
       if (!at) return null; const b = at.getBoundingClientRect(); const body = h.querySelector('.help-doc').getBoundingClientRect();
       return [h.dataset.doc, b.top >= body.top - 4 && b.top < body.bottom]; })()""")
     p.check(landed == ['guide', True], 'the (i) reads on at %r' % landed)
+
+
+async def help_links(p):
+    at_top = """(() => { const h = document.querySelector('#panel-help'); const body = h.querySelector('.help-doc'); const top = body.getBoundingClientRect().top;
+      const b = [...body.children].find((n) => n.getBoundingClientRect().bottom > top + 1);
+      return { doc: h.dataset.doc, text: b.textContent.slice(0, 60), by: Math.round(b.getBoundingClientRect().top - top), high: b.getBoundingClientRect().height,
+        keys: document.activeElement === b, back: !h.querySelector('.help-steps button').disabled, ahead: !h.querySelector('.help-steps button + button').disabled }; })()"""
+    link = "[...document.querySelectorAll('#panel-help .help-doc a')].find((a) => a.textContent === %r && a.closest(%r))"
+    contents = "[...document.querySelectorAll('#panel-help .help-toc a')].find((a) => a.textContent === %r)"
+    step = "document.querySelectorAll('#panel-help .help-steps button')[%d]"
+
+    async def there(text, what, doc='guide', by=8):
+        await p.wait("(() => { const a = %s; return a.doc === %s && a.text.startsWith(%s) && Math.abs(a.by) <= %d; })()"
+                     % (at_top, json.dumps(doc), json.dumps(text), by), what)
+        return await p.ev(at_top)
+
+    def same(a, b):
+        # A block that is part of the way out of view has the same share of it out, however high it is.
+        share = lambda s: s['by'] / s['high'] if s['by'] < 0 else 0
+        return a['doc'] == b['doc'] and a['text'] == b['text'] and abs(share(a) - share(b)) * a['high'] <= 2 and (b['by'] < 0 or abs(a['by'] - b['by']) <= 2)
+
+    async def press(what):
+        await p.ev("(() => { const n = %s; n.scrollIntoView({ block: 'center' }); return true; })()" % what)
+        was = await p.ev(at_top)
+        await p.click(what)
+        return was
+
+    await p.open(PAGE)
+    await p.tab('help')
+    await p.wait("document.querySelectorAll('#panel-help .help-toc a').length > 100", 'the contents')
+    now = await p.ev(at_top)
+    p.check(not now['back'] and not now['ahead'], 'an arrow is offered before anything has been left: %r' % now)
+    # The contents, then a name in the text; the heading has the keyboard, and its place the top.
+    await press(contents % 'The keys')
+    now = await there('The keys', 'the section chosen in the contents')
+    p.check(now['keys'] and now['back'] and not now['ahead'], 'after the contents: %r' % now)
+    left = await press(link % ('the command box', 'table'))
+    now = await there('The command box', 'the section named in the text')
+    p.check(now['keys'] and now['back'], 'after a link: %r' % now)
+    # Back to the pixel, forward, and back again with the text at another width.
+    await p.click(step % 0)
+    now = await there(left['text'], 'back where the link was', by=2000)
+    p.check(abs(now['by'] - left['by']) <= 2 and now['ahead'], 'back at %r, and was at %r' % (now, left))
+    # By key, as a press gives a button the keyboard in some browsers only.
+    await p.ev('(%s).focus()' % (step % 1))
+    await p.enter()
+    now = await there('The command box', 'forward again')
+    p.check(not now['ahead'] and await p.ev("document.activeElement === %s" % (step % 0)), 'at the end of the way the other arrow has not the keyboard')
+    await p.click("[...document.querySelectorAll('#panel-help .help-widths button')].find((b) => b.textContent === 'Wide')")
+    await p.click(step % 0)
+    now = await there(left['text'], 'back at another width', by=2000)
+    p.check(same(now, left), 'at another width back at %r, and was at %r' % (now, left))
+    # By key, and what is pressed with a key held is the browser's.
+    a = link % ('the command box', 'table')
+    await p.ev("(() => { window.__left = null; addEventListener('click', (ev) => { if (ev.metaKey) { window.__left = !ev.defaultPrevented; ev.preventDefault(); } }); "
+               "%s.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true })); return true; })()" % a)
+    p.check(await p.ev('window.__left') is True, 'a link pressed with ⌘ is not left to the browser')
+    p.check((await p.ev(at_top))['text'] == left['text'], 'a link pressed with ⌘ is followed here as well')
+    await p.ev("%s.focus()" % a)
+    await p.enter()
+    await there('The command box', 'a link followed by Enter')
+    # The other document, a name in italics in it, and the way back to the first.
+    left = await press(link % ('INTERNALS.md', 'p'))
+    await p.wait("document.querySelector('#panel-help').dataset.doc === 'internals' && document.querySelectorAll('#panel-help .help-toc a').length > 100", 'the other document')
+    await press(link % ('The start window', 'em'))
+    now = await there('The start window', 'the section named in italics', doc='internals')
+    p.check(now['keys'], 'after a name in italics: %r' % now)
+    await p.click(step % 0)
+    await p.wait("(%s).text !== 'The start window'" % at_top, 'back in How it works')
+    await p.click(step % 0)
+    now = await there(left['text'], 'back in the Guide', by=2000)
+    p.check(abs(now['by'] - left['by']) <= 2, 'back in the Guide at %r, and was at %r' % (now, left))
+    # Three places of a search are one step.
+    await p.look_for('tornado')
+    for k in range(3):
+        await p.enter()
+        await p.wait('(%s).here === %d' % (LISTED, k), 'place %d of the search' % (k + 1))
+    await p.click(step % 0)
+    now = await there(left['text'], 'out of the search', by=2000)
+    p.check(abs(now['by'] - left['by']) <= 2, 'out of the search at %r, and was at %r' % (now, left))
+
+    # Another width is the same place: by the Width control, by the window's edge, there and back, and from another tab.
+    # In the midst of a paragraph, which is more lines or fewer then.
+    await p.ev("(() => { const body = document.querySelector('#panel-help .help-doc'), all = [...body.children]; "
+               "const b = all.find((n, k) => k > all.length / 2 && n.tagName === 'P' && n.offsetHeight > 150); "
+               "body.scrollTop += b.getBoundingClientRect().top - body.getBoundingClientRect().top + 0.6 * b.offsetHeight; return true; })()")
+    await asyncio.sleep(0.3)
+    left = await p.ev(at_top)
+
+    async def still(what):
+        try:
+            await p.wait('(() => { const a = %s; return a.doc === %s && a.text === %s; })()' % (at_top, json.dumps(left['doc']), json.dumps(left['text'])), what)
+        except AssertionError:
+            pass
+        now = await p.ev(at_top)
+        p.check(same(now, left), '%s: at %r, and was at %r' % (what, now, left))
+
+    for width in ('Full', 'Narrow', 'Normal'):
+        await p.click("[...document.querySelectorAll('#panel-help .help-widths button')].find((b) => b.textContent === '%s')" % width)
+        await asyncio.sleep(0.3)
+        await still('at the width %s' % width)
+    for wide in (1100, 860, 700, 1360):
+        await p.size(wide)
+    await still('after the window was made narrow and wide again')
+    # As an edge that is drawn along does it, a little at a time: nothing adds up.
+    await p.ev("""(async () => { const body = document.querySelector('#panel-help .help-doc');
+      const widths = []; for (let w = 640; w > 440; w -= 1) widths.push(w); widths.push(...widths.slice().reverse());
+      for (const w of widths) { body.style.maxWidth = w + 'px'; await new Promise((r) => { requestAnimationFrame(r); setTimeout(r, 60); }); }
+      body.style.maxWidth = ''; return true; })()""")
+    await still('after an edge was drawn in and out')
+    await p.tab('build')
+    await p.tab('help')
+    await still('back from another tab')
+    await p.tab('build')
+    await p.size(900)
+    await p.tab('help')
+    await still('back from another tab, in a narrower window')
+    await p.size(1360)
+    await still('and in the wider one again')
+
+    # The address of a section, on the tool's own page and in the site's.
+    await p.open(BASE + '/kompartment/index.html?tab=help#the-keys')
+    await there('The keys', 'the section in the address')
+    await p.open(BASE + '/kompartment/index.html?tab=help&doc=internals#finding-a-word-in-the-help')
+    await there('Finding a word in the Help', 'the section of How it works in the address', doc='internals')
+    await p.open(BASE + '/kompartment/index.html?tab=help#no-such-section')
+    await p.wait("/no section with the name/.test(document.querySelector('#flash').textContent)", 'that there is no such section')
+    await p.cmd('Page.navigate', {'url': BASE + '/kompartment.html?tab=help#the-keys'})
+    await p.wait("(() => { const d = document.querySelector('#komp-frame')?.contentDocument; const h = d?.querySelector('#panel-help .help-doc #the-keys'); if (!h) return false; "
+                 "const by = h.getBoundingClientRect().top - h.parentElement.getBoundingClientRect().top; return d.querySelector('#panel-help').dataset.doc === 'guide' && by >= 0 && by <= 8; })()",
+                 'the section in the address of the site’s page')
+
+
+async def help_contents(p):
+    button = "document.querySelector('#panel-help .help-list')"
+    state = """(() => { const h = document.querySelector('#panel-help'); const shown = (s) => { const n = h.querySelector(s); return !!n && n.offsetParent !== null; };
+      const mid = (n) => { const b = n.getBoundingClientRect(); return b.top + b.height / 2; };
+      const parts = [...h.querySelector('.help-head').children].filter((n) => n.offsetParent !== null);
+      const rows = []; for (const y of parts.map(mid).sort((a, b) => a - b)) if (!rows.length || y - rows.at(-1) > 12) rows.push(y);
+      const toc = h.querySelector('.help-toc'), body = h.querySelector('.help-doc'), on = document.activeElement;
+      const t = toc.getBoundingClientRect(), b = body.getBoundingClientRect();
+      return { button: shown('.help-list'), contents: shown('.help-toc'), text: shown('.help-doc'), rows: rows.length, over: shown('.help-toc') && t.right > b.left + 20,
+        seen: shown('.help-toc') && toc.contains(document.elementFromPoint(t.left + t.width / 2, t.top + 40)), says: h.querySelector('.help-list').getAttribute('aria-expanded'),
+        at: toc.contains(on) ? on.textContent : on === h.querySelector('.help-list') ? 'the button' : on.tagName + ' ' + on.textContent.slice(0, 40),
+        with_i: Math.abs(mid(h.querySelector('.help-search')) - mid(h.querySelector('.help-head .info-btn'))) < 3, measure: shown('.help-measure'), wide: h.scrollWidth <= h.clientWidth }; })()"""
+
+    async def becomes(want, what):
+        await p.wait('(() => { const s = %s, w = %s; return Object.keys(w).every((k) => s[k] === w[k]); })()' % (state, json.dumps(want)), what)
+
+    for width in (360, 390):
+        await p.size(width, 780)
+        await p.open(BASE + '/kompartment/index.html?tab=help#the-keys')
+        await becomes({'button': True, 'contents': False, 'at': 'H2 The keys'}, 'the Help on a phone')
+        now = await p.ev(state)
+        p.check(now['rows'] == 2 and now['with_i'] and not now['measure'] and now['wide'], 'the top of the Help at %d pixels: %r' % (width, now))
+    await p.click(button)
+    await becomes({'contents': True, 'seen': True, 'says': 'true', 'at': 'The keys'}, 'the contents over the text, at the section being read')
+    await p.key('Escape', vk=27)
+    await becomes({'contents': False, 'says': 'false', 'at': 'the button'}, 'the contents away by Escape')
+    await p.click(button)
+    await p.click("[...document.querySelectorAll('#panel-help .help-toc a')].find((a) => a.textContent === 'Notices')")
+    await becomes({'contents': False, 'says': 'false', 'at': 'H3 Notices'}, 'the section chosen, and the contents away')
+    await p.click("document.querySelector('#panel-help .help-steps button')")
+    await p.wait("(() => { const h = document.querySelector('#the-keys'), by = h.getBoundingClientRect().top - h.parentElement.getBoundingClientRect().top; return by >= 0 && by <= 8; })()", 'back where the contents were opened')
+    # Back with the contents open is to the text as well.
+    await p.click(button)
+    await becomes({'contents': True}, 'the contents again')
+    await p.click("document.querySelector('#panel-help .help-steps button + button')")
+    await becomes({'contents': False, 'says': 'false'}, 'the contents away by an arrow')
+    await p.click(button)
+    await p.look_for('tornado')
+    await becomes({'button': False, 'contents': False}, 'neither the contents nor their button beside the places of a search')
+    await p.key('Escape', vk=27)
+    await becomes({'button': True, 'contents': False}, 'the button back without a search')
+
+    # At a desk they have a column, and the row of the tab is one, for either document; at Full the button is there.
+    await p.size(1280)
+    await p.open(BASE + '/kompartment/index.html?tab=help')
+    await becomes({'button': False, 'contents': True, 'over': False}, 'the contents in their column')
+    for doc in ('guide', 'internals'):
+        await p.click("document.querySelector('#panel-help .help-picker [data-doc=%s]')" % doc)
+        await p.wait("document.querySelector('#panel-help').dataset.doc === '%s'" % doc, 'the other document')
+        now = await p.ev(state)
+        p.check(now['rows'] == 1 and now['with_i'] and now['measure'], 'the top of the Help at 1280 pixels, %s: %r' % (doc, now))
+    width = "[...document.querySelectorAll('#panel-help .help-widths button')].find((b) => b.textContent === '%s')"
+    await p.click(width % 'Full')
+    await becomes({'button': True, 'contents': False}, 'no contents at Full')
+    await p.click(button)
+    await becomes({'contents': True, 'seen': True, 'over': True, 'text': True}, 'the contents over the text at Full')
+    await p.click("document.querySelector('#panel-help .help-doc')")
+    await becomes({'contents': False}, 'the contents away by a press on the text')
+    await p.click(button)
+    await p.ev("(() => { [...document.querySelectorAll('#panel-help .help-toc a')].at(-1).focus(); return true; })()")
+    await p.key('Tab', vk=9)
+    now = await p.ev(state)
+    # At its first link, or at the text itself where the browser stops at what scrolls.
+    p.check(not now['contents'] and now['at'].split(' ')[0] in ('A', 'ARTICLE'), 'after a Tab out of the contents over the text: %r' % now)
+    await p.click(button)
+    await p.click(width % 'Normal')
+    await becomes({'button': False, 'contents': True, 'over': False}, 'the column back')
+    await p.click(width % 'Full')
+    await becomes({'button': True, 'contents': False}, 'at Full again the contents are not left open')
+    await p.click(width % 'Normal')
 
 
 async def table_order(p):
@@ -456,7 +668,7 @@ async def main():
         p = Page(ws)
         only = sys.argv[1:]
         try:
-            for step in (header, help_search, table_order, legend):
+            for step in (header, help_search, help_links, help_contents, table_order, legend):
                 if only and step.__name__ not in only:
                     continue
                 # A tab of its own for each part: nothing of the one before in it.

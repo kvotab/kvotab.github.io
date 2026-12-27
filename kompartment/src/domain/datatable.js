@@ -35,7 +35,7 @@
 import { DEFAULT_SEGMENT, usable, cellNumber } from '../io/datafile.js';
 import { findBlock } from './blocks.js';
 import { qualifiedName } from './systems.js';
-import { parsePDF, PDF_KINDS } from './pdf.js';
+import { specOf, PDF_KINDS } from './pdf.js';
 import * as ed from './edit.js';
 
 export class DataTableError extends Error {
@@ -74,9 +74,6 @@ function countSample(spec, out) {
 		out.sampleValues += spec.values.length;
 	}
 }
-
-/** A spec is a string of Ecolego's where a model file holds it as one. */
-const specOf = (raw) => (!raw ? null : typeof raw === 'string' ? parsePDF(raw) : raw);
 
 /** A number where it is one, the text otherwise -- see `value` in io/datafile.js. */
 const value = (v) => {
@@ -143,10 +140,7 @@ function combinationsOf(project, block) {
 
 /** The pdf at one index, as a spec, or null. */
 function pdfAt(block, index) {
-	const raw = ed.effectiveValue(block, 'pdf', index);
-	if (!raw) return null;
-	if (typeof raw === 'string') return parsePDF(raw);
-	return raw;
+	return specOf(ed.effectiveValue(block, 'pdf', index));
 }
 
 /**

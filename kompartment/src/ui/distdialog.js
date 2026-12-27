@@ -35,6 +35,7 @@ import {
 } from '../domain/fit.js';
 import { dialogInfo } from './dialoginfo.js';
 import { typedNumber } from './readnum.js';
+import { FROM_SAMPLE, outputRow, questions, runsFoot } from './sensdialog.js';
 import { freshCanvas, tokensOf } from './canvasparts.js';
 
 /**
@@ -390,7 +391,6 @@ export function openDistributionDialog({
 	// updated the one name the drawing did not read -- the statistics and the
 	// cumulative curve followed a change of series and the density did not.
 	let view = { output, outputs, index, t, at, peaks, summary, column, of, spec, screened, unit };
-	let asking = false;
 	// Which of the three questions (WHEN), and the chosen time: the last to
 	// start with, kept while the others are asked.
 	let when = 'time';
@@ -440,11 +440,15 @@ export function openDistributionDialog({
 		}, 20);
 	};
 
+	// The output asked about, which is on screen when its answer is.
+	let which = index;
+	const asked = questions(onAsk, FROM_SAMPLE);
+	// Which question the answer on screen is of, which the lists go back to
+	// where another has none.
+	let shownAs = { when, chosen };
 	const ask = (next) => {
-		if (asking) return;
-		asking = true;
-		modal.refresh();
-		onAsk?.({ index: view.index, at: question(), ...next });
+		if (next.index != null) which = next.index;
+		asked.ask({ index: which, at: question(), when, chosen });
 	};
 
 	const modal = openModal({
@@ -459,17 +463,10 @@ export function openDistributionDialog({
 		build: (body) => {
 			const { summary: s, column: col } = view;
 
-			if (view.outputs.length > 1) {
-				const ofSel = el('select', { className: 'sens-of', disabled: asking });
-				view.outputs.slice(0, 300).forEach((label, k) => {
-					ofSel.append(el('option', { value: String(k), selected: k === view.index }, label));
-				});
-				ofSel.addEventListener('change', () => ask({ index: Number(ofSel.value) }));
-				body.append(el('div', { className: 'pdf-row pdf-row-wide' }, el('label', {}, 'Of'), ofSel));
-			}
+			if (view.outputs.length > 1) body.append(outputRow(view, view.index, { ask }));
 			// *At*, as in What drove it: which question, and for a chosen time,
 			// which time, on one line.
-			const how = el('select', { className: 'sens-when', disabled: asking });
+			const how = el('select', { className: 'sens-when', 'aria-label': 'At' });
 			for (const [value, label, why] of WHEN) {
 				const text = value === 'mean' && when === 'mean' && Number.isInteger(view.at)
 					? `${label} — ${fmtTime(view.t[view.at])} ${timeUnit}` : label;
@@ -478,7 +475,7 @@ export function openDistributionDialog({
 			how.addEventListener('change', () => { when = how.value; ask({}); });
 			const atRow = el('span', { className: 'sens-at' }, how);
 			if (when === 'time') {
-				const pick = el('select', { className: 'sens-time', disabled: asking, 'aria-label': 'Time' });
+				const pick = el('select', { className: 'sens-time', 'aria-label': 'Time' });
 				for (let j = 0; j < view.t.length; j++) {
 					pick.append(el('option', { value: String(j), selected: j === chosen },
 						`${fmtTime(view.t[j])} ${timeUnit}`));
@@ -571,7 +568,7 @@ export function openDistributionDialog({
 					method.append(el('option', { value, selected: value === fitMethod, title: why }, label));
 				}
 				method.addEventListener('change', () => { fitMethod = method.value; modal.refresh(); });
-				const test = el('select', { className: 'fit-test', disabled: !canFit });
+				const test = el('select', { className: 'fit-test', disabled: !canFit, 'aria-label': 'Ranked by' });
 				for (const [value, label, why] of FIT_TESTS) {
 					test.append(el('option', { value, selected: value === fitTest, title: why }, label));
 				}
@@ -684,19 +681,24 @@ export function openDistributionDialog({
 				+ `is closer than ±${(s.dkw * 100).toFixed(1)}% to the truth. The mean’s `
 				+ 'bounds are the usual normal ones and are honest only when N is large.'));
 
-			const done = el('button', { type: 'button', className: 'primary' }, 'Close');
-			done.addEventListener('click', () => modal.close());
-			body.append(el('div', { className: 'pdf-foot' },
-				el('span', { className: 'pdf-note' },
-					asking ? 'Working it out…' : 'From the sample already drawn — no further runs.'),
-				done));
+			body.append(runsFoot(asked.note, () => modal.close()));
 		},
 	});
 	return {
 		close: () => modal.close(),
 		update(next) {
+			const to = asked.answered();
+			if (!to) return;
 			view = { ...view, ...next };
-			asking = false;
+			if (to.when) shownAs = { when: to.when, chosen: to.chosen };
+			which = view.index;
+			modal.refresh();
+		},
+		/** No answer: what is shown stays, the lists go back to it, and the foot says why. */
+		failed(why) {
+			if (!asked.failed(why)) return;
+			({ when, chosen } = shownAs);
+			which = view.index;
 			modal.refresh();
 		},
 	};

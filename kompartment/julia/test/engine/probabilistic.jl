@@ -33,7 +33,7 @@ _first_diff(a, b) = (i = findfirst(i -> !_same(Float64(a[i]), Float64(b[i])), ea
 
 """
 A value as tools/prob_fixtures.py writes it: hex text, null for none (NaN), {"\$b": x} for a
-Boolean -- NaN here, since a Boolean a list hands out is no number to set into a run.
+Boolean or a text -- NaN here, since neither, handed out by a list, is a number to set into a run.
 """
 function _drawn(v)
     v === nothing && return NaN
@@ -250,6 +250,113 @@ const PROB_EXAMPLES = joinpath(@__DIR__, "..", "..", "..", "examples")
         variable = only(filter(e -> e["key"] == "Runoff", K.variables_of(K.from_json(K.json_text(raw)))))
         @test variable["value"] == values[scenario]
     end
+end
+
+@testset "what a distribution means to a run, where a file can say it in more than one way" begin
+    spec(text) = K.pdf_spec(text)
+    us = [0.001, 0.05, 0.25, 0.5, 0.6, 0.75, 0.95, 0.999]
+    draws(text) = [K.value_at_probability(spec(text), u) for u in us]
+    drawer(text) = [K.draw_value(K.ValueDrawer(spec(text)), u) for u in us]
+    # 5% below 0.1 and 95% below 10: a median of 1, with the shares as probabilities and in percent.
+    @test draws("logn(p1=5,x1=0.1,p2=95,x2=10)") == draws("logn(p1=0.05,x1=0.1,p2=0.95,x2=10)")
+    @test K.value_at_probability(spec("logn(p1=5,x1=0.1,p2=95,x2=10)"), 0.5) ≈ 1 atol = 1e-8
+    @test K.value_at_probability(spec("logn(p1=0.5,x1=0.1,p2=95,x2=10)"), 0.005) ≈ 0.1 rtol = 1e-7
+    @test isnan(K.value_at_probability(spec("logn(p1=5,x1=0.1,p2=100,x2=10)"), 0.5))
+    # The two ends of a truncation are a range, whichever of them is the larger. 400,000 draws of the program that
+    # writes these files, asked for logn(gm=390,gsd=7,trmin=100,trmax=1): their 0.1, 5, 25, 50, 60, 75, 95 and 99.9%.
+    theirs = [1.1271542962850436, 5.166639527828221, 19.349504141394426, 40.26310160977779, 50.06294284450273,
+              66.60946037526587, 92.66606706611573, 99.84954631284923]
+    @test all(isapprox.(draws("logn(gm=390,gsd=7,trmin=100,trmax=1)"), theirs; rtol=3e-3))
+    for (back, right) in (("trmin=100,trmax=1", "trmin=1,trmax=100"), ("pmin=0.9,pmax=0.2", "pmin=0.2,pmax=0.9"),
+                          ("trmin=100,trmax=1,pmin=0.05,pmax=0.01", "trmin=1,trmax=100,pmin=0.01,pmax=0.05"))
+        @test draws("logn(gm=390,gsd=7,$back)") == draws("logn(gm=390,gsd=7,$right)") == drawer("logn(gm=390,gsd=7,$back)")
+    end
+    # One that leaves nothing of the curve is none.
+    for cut in ("trmin=10,trmax=20", "trmin=2,trmax=2", "pmin=0.5,pmax=0.5", "trmin=1,trmax=2,pmin=0.6,pmax=0.9")
+        @test draws("unif(min=1,max=4,$cut)") == draws("unif(min=1,max=4)") == drawer("unif(min=1,max=4,$cut)")
+        @test K.probability_cuts(spec("unif(min=1,max=4,$cut)")).empty
+    end
+    # What a semicolon leaves empty in a list is no value of it.
+    @test [spec("pg(values=$v)")["values"] for v in ("1;2;", "1;;3", " ; ", "")] == [[1, 2], [1, 3], [], []]
+    # Written as text in the model, for a parameter, an index of one and a point of a table: straight from the file.
+    raw = K.parse_json("""{"name": "Text", "simulation": {"start_time": 0, "end_time": 10, "output_points": 5, "spacing": "linear"},
+        "index_lists": [{"name": "L", "indices": ["a", "b"]}],
+        "parameters": [{"name": "k", "value": 0.1, "index_lists": [], "pdf": "unif(min=0.1,max=0.3)"},
+            {"name": "q", "value": 1, "index_lists": ["L"], "pdf": "norm(mean=1,sd=0.1)",
+             "entries": [{"index": {"L": "b"}, "pdf": "logn(gm=1,gsd=2)"}]},
+            {"name": "odd", "value": 1, "index_lists": [], "pdf": "about 3"}],
+        "lookups": [{"name": "G", "index_lists": [], "points": [[0, 1], [10, 2, "unif(min=1,max=3)"]]}],
+        "compartments": [{"name": "A", "index_lists": [], "initial": "1"}],
+        "transfers": [{"name": "T", "index_lists": [], "from": "A", "to": null, "rate": "k"}]}""")
+    for m in (K.Project(raw), K.Model(deepcopy(raw)))
+        r = K.run_probabilistic(m, 40; seed=3)
+        @test [(e["name"], join(values(e["index"])), e["spec"]["kind"]) for e in r.plan] ==
+              [("G@10", "", "unif"), ("k", "", "unif"), ("q", "a", "norm"), ("q", "b", "Logn4")]
+        k = findfirst(==("k"), r.names)
+        @test k !== nothing && all(v -> 0.1 <= v <= 0.3, r.samples[k, :]) && allunique(r.samples[k, :])
+    end
+    # And what is asked of one that is made: 5 and 95 are taken, ends the wrong way round are not.
+    D = K.distributions
+    @test isempty(D.pdf_problems(D.lognormal_quantiles(5, 0.1, 95, 10)))
+    @test_throws "between 0 and 1, or between 0 and 100 in percent" D.lognormal_quantiles(5, 0.1, 120, 10)
+    @test_throws "wrong way round, or leaves nothing -- trmax has to be above trmin" D.uniform(1, 4; trmin=3, trmax=2)
+    @test_throws "wrong way round, or leaves nothing -- pmax has to be above pmin" D.uniform(1, 4; pmin=0.5, pmax=0.5)
+end
+
+@testset "a list of values goes by the size of them where a probability is asked of it, and else by their places" begin
+    function design(pdfs...; correlations=(), options...)
+        whole(pdf) = merge(K.JDict("kind" => "pg", "params" => K.JDict()), K.parse_json(pdf))
+        p = K.Project(K.JDict("name" => "Lists", "compartments" => Any[K.JDict("name" => "Box", "initial" => "1")],
+                              "simulation" => K.JDict("start_time" => 0, "end_time" => 1, "correlations" => Any[correlations...]),
+                              "parameters" => Any[K.JDict("name" => n, "value" => 5, "pdf" => whole(pdf)) for (n, pdf) in pdfs]))
+        d = K.design_for(p, K.build_system(p); options...)
+        return [d.values[k, :] for k in axes(d.values, 1)], get(d.stats, "correlationProblems", nothing)
+    end
+    # A tornado swings between values by their size, whichever order they are written in, a gap being none of them;
+    # the first run is the model's own.
+    for order in ("", ", \"inorder\": true, \"pos\": 2", ", \"inorder\": false")
+        for (low, high, ends) in ((0.05, 0.95, [10, 40]), (0.25, 0.75, [10, 30]), (0.26, 0.76, [20, 40]), (0, 1, [10, 40]))
+            (got,), _ = design("K" => "{\"values\": [40, 10, null, 30, 20]$order}"; tornado=Dict("low" => low, "high" => high))
+            @test got == [5; ends]
+        end
+    end
+    # What moves together goes by size, the smallest with the smallest, whether a group or a correlation has it so.
+    listed(values, group="") = "{\"values\": [$values], \"inorder\": false$group}"
+    up, down, in_group = "1, 2, 3, 4", "40, 30, 20, 10", ", \"group\": \"G\""
+    (a, b), said = design("a" => listed(up), "b" => listed(down); seed=3, iterations=4)
+    @test sort(a) == [1, 2, 3, 4] && sort(b) == [10, 20, 30, 40] && isempty(said)      # one in each quarter
+    (a, b), said = design("a" => listed(up, in_group), "b" => listed(down, in_group); seed=3, iterations=4)
+    @test 10 .* a == b && isempty(said)
+    pair(a, b, r) = K.JDict("a" => a, "b" => b, "r" => r)
+    (a, b), said = design("a" => listed(up), "b" => listed(down); correlations=[pair("a", "b", 1)], seed=3, iterations=4)
+    @test 10 .* a == b && isempty(said)
+    # A list read in order takes its values by the realisation's number, so nothing can move with it, and that is said.
+    fixed(more) = "$more: K is a list of values read in order, which already fixes its sample. The correlation was ignored."
+    for (correlations, group, words) in (([pair("free", "K", 0.9)], "", fixed("K and free")),
+                                         ((), in_group, fixed("K and the rest of the group G")))
+        (k, free), said = design("K" => "{\"values\": [3, 1, 2]$group}", "free" => listed(down, group); correlations, seed=3, iterations=5)
+        @test k == [3, 1, 2, 3, 1] && said == [words] && issubset(free, [10, 20, 30, 40])
+    end
+    # A group of nothing but such lists goes together as it is.
+    both, said = design("K" => "{\"values\": [3, 1, 2]$in_group}", "L" => "{\"values\": [6, 4, 5]$in_group}"; iterations=3)
+    @test both == [[3, 1, 2], [6, 4, 5]] && isempty(said)
+end
+
+@testset "a model with nothing to vary is told where to give it something" begin
+    # With an event that draws its occurrences there is something for a sample, and nothing for a tornado or a design.
+    quake = """{"name": "Quake", "timing": "poisson", "rate": "0.1", "sampled": true,
+                "actions": [{"kind": "move", "from": "Box", "to": null, "fraction": "1"}]}"""
+    function said(events; options...)
+        p = K.Project(K.parse_json("""{"name": "Still", "compartments": [{"name": "Box", "initial": "1"}], "events": [$events],
+            "simulation": {"start_time": 0, "end_time": 1}, "parameters": [{"name": "k", "value": 5}]}"""))
+        return try K.design_for(p, K.build_system(p); options...); nothing catch e; e.msg end
+    end
+    swung, screened = (tornado=Dict("low" => 0.05, "high" => 0.95),), (gsa=Dict("method" => "morris"),)
+    @test all(said(""; how...) == "No parameter in this model has a distribution, so every realisation would be the same " *
+              "run. Give a parameter one first, in its settings or on the Inputs tab — or add a disruptive event that draws " *
+              "its occurrences." for how in ((iterations=5,), swung, screened))
+    @test said(quake; iterations=5) === nothing
+    @test all(occursin("they need a probabilistic run", said(quake; how...)) for how in (swung, screened))
 end
 
 # The year a source opens is drawn, and the switch times name it: 100 a year for five years, and nothing leaves. The
@@ -613,12 +720,35 @@ end
             ok = _same(got, want)
             ok || @info "value_at_probability differs" spec _first_diff(got, want)
             @test ok
+            sized = K.as_distribution(spec)
+            @test _same([K.value_at_probability(sized, u, (k - 1) % 11) for (k, u) in enumerate(us)],
+                        Float64[_drawn(v) for v in d["by_size"]])
             haskey(d, "error") && continue
             @test _same([K.pdf_quantile(spec, u) for u in us], _unhex(d["quantile"]))
             xs = _unhex(d["x"])
             @test _same([K.pdf_cdf(spec, x) for x in xs], _unhex(d["cdf"]))
             c = K.probability_cuts(spec)
-            @test (c.lo, c.hi, c.cut, c.reversed) == (_unhex(d["cuts"][1]), _unhex(d["cuts"][2]), d["cuts"][3], d["cuts"][4])
+            @test (c.lo, c.hi, c.cut, c.empty) == (_unhex(d["cuts"][1]), _unhex(d["cuts"][2]), d["cuts"][3], d["cuts"][4])
+        end
+    end
+
+    @testset "a distribution as a file writes it" begin
+        us = _unhex(units["us"])
+        for w in units["written"]
+            spec = K.pdf_spec(w["spec"])
+            # As a run reads it, as it was written, and as a model that is opened keeps it.
+            for (key, read_) in (("read", spec), ("as_written", K.written_spec(w["spec"])), ("opened", K.opened_spec(w["spec"])))
+                text = K.json_text(read_; indent=0)
+                text == w[key] || @info "$key otherwise" w["spec"] text w[key]
+                @test text == w[key]
+            end
+            @test _same([K.value_at_probability(spec, u, (k - 1) % 11) for (k, u) in enumerate(us)], Float64[_drawn(v) for v in w["value"]])
+            @test _same([K.value_at_probability(K.as_distribution(spec), u) for u in us], Float64[_drawn(v) for v in w["by_size"]])
+        end
+        for (text, func, want) in units["expressions"]
+            got = K.json_text(K._eco_parse_pdf(text, func); indent=0)
+            got == want || @info "read otherwise" text func got want
+            @test got == want
         end
     end
 

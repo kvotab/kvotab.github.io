@@ -922,7 +922,7 @@ function arrange(host, view, id, before) {
 	try {
 		if (!ed.moveOnMatrix(project, id, before)) return false;
 	} catch (e) {
-		hooks.onStatus?.(e.message, 'warn');
+		hooks.onStatus?.(e, 'warn');
 		return false;
 	}
 	arranged(host, view, `Move ${baseName(id)} on the grid`);
@@ -1086,7 +1086,7 @@ function addFlux(view, kind, a, b) {
 		hooks.onChange?.();
 		hooks.onSelect?.({ kind, name: qualifiedName(block) });
 	} catch (e) {
-		hooks.onStatus?.(e.message, 'warn');
+		hooks.onStatus?.(e, 'warn');
 	}
 }
 
@@ -1332,7 +1332,7 @@ function addBlock(host, view, what, system, group = null) {
 		hooks.onSelect?.({ kind: what, name: made });
 		reveal(host, made);
 	} catch (e) {
-		hooks.onStatus?.(e.message, 'warn');
+		hooks.onStatus?.(e, 'warn');
 	}
 }
 
@@ -2022,7 +2022,7 @@ function cellStack(here, { selection, hooks, down, from, to }) {
 			className: `matrix-cell matrix-flow${
 				selection?.name === qualifiedName(t) ? ' is-selected' : ''}`,
 			type: 'button',
-			title: `${qualifiedName(t)}: ${t.rate}\n${from} \u2192 ${to}\n`
+			title: `${qualifiedName(t)}: ${ed.isBlank(t.rate) ? 'no rate' : t.rate}\n${from} \u2192 ${to}\n`
 				+ 'Click to select it, double-click to open its settings, right-click for its menu.',
 		},
 		// The elbow first: it is the one part of the cell that says which of

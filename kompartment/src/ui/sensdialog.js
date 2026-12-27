@@ -18,13 +18,14 @@
  * of them the reader happened to ask about.
  */
 
-import { el } from './parts.js';
+import { asRead, el } from './parts.js';
 import { openModal } from './modal.js';
+import { oneOf } from './oneof.js';
 import { renderDualTree, dualTreeState } from './dualtree.js';
 import { fmtTime } from '../domain/timeseries.js';
 import { STATS, STAT_LABEL } from '../domain/categories.js';
 import { dialogInfo } from './dialoginfo.js';
-import { freshCanvas, tokensOf, timeScale } from './canvasparts.js';
+import { freshCanvas, tokensOf, timeScale, letterTimes } from './canvasparts.js';
 
 /**
  * The row of a designed experiment's setup, a tornado's or a global
@@ -38,6 +39,9 @@ export function endpointsRow(endpoints, on, onChange) {
 			`Keep only the ${endpoints.length} endpoints`), box);
 }
 
+/** What the foot of a window over a sample says: it is read, not run. */
+export const FROM_SAMPLE = 'From the sample already drawn — no further runs.';
+
 /** The foot of such a setup: Cancel, and `go`, the button that starts the runs. */
 export function setupFoot(go, close) {
 	const cancel = el('button', { type: 'button', className: 'ghost' }, 'Cancel');
@@ -47,45 +51,144 @@ export function setupFoot(go, close) {
 }
 
 /**
- * The two rows by which the results of a designed experiment are read, a
- * tornado's and a global sensitivity's: which output, and which reading of
- * it -- a statistic over the run, or its value at one time. Changing either
- * asks the worker again, and nothing can be changed while it works that out.
+ * What a window asks of the worker that holds the runs it reads, one question
+ * at a time. One asked while an answer is on its way waits for it, and of
+ * several only the last is asked: the window is about one thing, and that is
+ * what was chosen last.
  *
- * @param {{outputs: string[], t: ArrayLike<number>}} view  as the dialog holds them
- * @param {{index: number, stat: string, at: number}} now   what is shown
+ * Nothing is drawn again until there is something else to draw, and no control
+ * is switched off meanwhile. A list that was, as its choice was made, took the
+ * keyboard's place in the window with it.
+ *
+ * A question can come back without an answer, and then the foot says why until
+ * the next one. The window puts its lists back to what it shows: left at what
+ * was asked for, they would say that this is what is drawn.
+ *
+ * @param {(what: object) => void} send
+ * @param {string} [read]  what the foot says when nothing is waited for
+ */
+export function questions(send, read = 'Read from the runs already made.') {
+	let sent = null;
+	let next = null;
+	const note = el('span', { className: 'pdf-note', role: 'status' }, read);
+	const say = (text, bad = false) => {
+		note.textContent = text;
+		note.classList.toggle('is-bad', bad);
+	};
+	const ask = (what) => {
+		if (sent) { next = what; return; }
+		sent = what;
+		say('Working it out…');
+		send?.(what);
+	};
+	/** The one that was sent has been answered, or will not be: the one asked for after it goes now, if there is one. */
+	const goesOn = () => {
+		sent = null;
+		if (!next) return false;
+		const what = next;
+		next = null;
+		ask(what);
+		return true;
+	};
+	return {
+		/** For the window's foot: what is going on. */
+		note,
+		ask,
+		/**
+		 * An answer is here.
+		 *
+		 * @returns {object|null}  the question it is the answer to -- an empty one
+		 *   where nobody had asked -- or null where another was asked after it,
+		 *   and this is not what is to be drawn
+		 */
+		answered() {
+			const to = sent ?? {};
+			if (goesOn()) return null;
+			say(read);
+			return to;
+		},
+		/**
+		 * There is no answer to the one that was sent, and the foot says why.
+		 *
+		 * @param {string} why
+		 * @returns {boolean}  whether the window is to go back to what it shows:
+		 *   not where nothing was waited for, nor where another was asked after
+		 *   it, which goes now
+		 */
+		failed(why) {
+			if (!sent || goesOn()) return false;
+			say(asRead(why), true);
+			return true;
+		},
+		/** Nothing more can be asked: neither is there an answer to wait for. */
+		drop() {
+			sent = null;
+			next = null;
+			say(read);
+		},
+	};
+}
+
+/**
+ * The row that says which output a window is about, and changes it.
+ *
+ * @param {{outputs: string[], series?: object[]}} view  `series` says the kind
+ *   and unit of each output, for the search among many
+ */
+export function outputRow(view, index, { off = false, ask }) {
+	return el('div', { className: 'pdf-row pdf-row-wide' },
+		el('label', {}, 'Of'),
+		oneOf(view.outputs[index] ?? '', view.outputs, (label) => ask({ index: view.outputs.indexOf(label) }), {
+			label: 'Output', className: 'sens-of', disabled: off, title: 'Which output', about: view.series ?? null,
+		}));
+}
+
+/**
+ * The two rows by which the results of a designed experiment are read, a
+ * tornado's, a global sensitivity's and a sweep's: which output, and which
+ * reading of it -- a statistic over the run, or its value at one time. Changing
+ * either asks the worker again.
+ *
+ * @param {{outputs: string[], t: ArrayLike<number>, series?: object[]}} view  as
+ *   the dialog holds them; `series` says the kind and unit of each output, for
+ *   the search among many
+ * @param {{index: number, stat: string, at: number}} now   what is asked for
  * @param {object} how
- * @param {boolean} how.asking   whether an answer is being waited for
+ * @param {boolean} [how.off]    there is nothing left to ask
  * @param {string} how.timeUnit
  * @param {(next: object) => void} how.ask
+ * @param {string[]} [how.stats]  the readings there are, and what each is called
+ * @param {Record<string, string>} [how.labels]
  * @returns {HTMLElement[]}
  */
-export function readingRows(view, now, { asking, timeUnit, ask }) {
-	const ofSel = el('select', { className: 'sens-of', disabled: asking });
-	view.outputs.slice(0, 300).forEach((label, k) => {
-		ofSel.append(el('option', { value: String(k), selected: k === now.index }, label));
+export function readingRows(view, now, {
+	off = false, timeUnit, ask, stats = STATS, labels = STAT_LABEL,
+}) {
+	const statSel = el('select', { disabled: off, 'aria-label': 'Reading' });
+	for (const s of stats) statSel.append(el('option', { value: s, selected: s === now.stat }, labels[s]));
+	// At a time is at the last one until another has been chosen: at the first
+	// nothing has happened yet, in any of the runs.
+	statSel.addEventListener('change', () => ask({
+		stat: statSel.value, ...(statSel.value === 'at' && !now.at ? { at: view.t.length - 1 } : {}),
+	}));
+	const atSel = el('select', {
+		className: 'sens-time', disabled: off, hidden: now.stat !== 'at', 'aria-label': 'Time',
 	});
-	ofSel.addEventListener('change', () => ask({ index: Number(ofSel.value) }));
-	const statSel = el('select', { disabled: asking });
-	for (const s of STATS) statSel.append(el('option', { value: s, selected: s === now.stat }, STAT_LABEL[s]));
-	statSel.addEventListener('change', () => ask({ stat: statSel.value }));
-	const atSel = el('select', { className: 'sens-time', disabled: asking, hidden: now.stat !== 'at' });
 	for (let j = 0; j < view.t.length; j++) {
 		atSel.append(el('option', { value: String(j), selected: j === now.at }, `${fmtTime(view.t[j])} ${timeUnit}`));
 	}
 	atSel.addEventListener('change', () => ask({ at: Number(atSel.value) }));
 	return [
-		el('div', { className: 'pdf-row pdf-row-wide' }, el('label', {}, 'Of'), ofSel),
+		outputRow(view, now.index, { off, ask }),
 		el('div', { className: 'pdf-row pdf-row-wide is-line' }, el('label', {}, 'Reading'), statSel, atSel),
 	];
 }
 
-/** The foot of such a dialog: whether the answer is on its way or read from the runs made, and Close. */
-export function runsFoot(asking, close) {
+/** The foot of such a dialog: the `note` of its `questions`, and Close. */
+export function runsFoot(note, close) {
 	const done = el('button', { type: 'button', className: 'primary' }, 'Close');
 	done.addEventListener('click', close);
-	return el('div', { className: 'pdf-foot' },
-		el('span', { className: 'pdf-note' }, asking ? 'Working it out…' : 'Read from the runs already made.'), done);
+	return el('div', { className: 'pdf-foot' }, note, done);
 }
 
 /**
@@ -215,11 +318,11 @@ function bar(v) {
  *
  * @param {{lo: number, hi: number, ticks: number[], label?: (v: number) => string}} [scale]
  * @param {object} [extra]
- * @param {(v: number) => string} [extra.time]  labels the time axis, when given
+ * @param {boolean} [extra.logTime]  whether the Chart's time axis is a log one
  * @param {{at?: number, low?: number, high?: number}} [extra.mark]  the time the
  *   table under the chart is for, as a line; with `low` and `high`, a band
  */
-export function paintCurves(canvas, t, curves, names, scale = null, { time = null, mark = null } = {}) {
+export function paintCurves(canvas, t, curves, names, scale = null, { logTime = true, mark = null } = {}) {
 	const made = freshCanvas(canvas, 420, 150);
 	if (!made) return;
 	const { ctx, w, h } = made;
@@ -237,7 +340,8 @@ export function paintCurves(canvas, t, curves, names, scale = null, { time = nul
 	const pw = w - pad.l - pad.r;
 	const ph = h - pad.t - pad.b;
 
-	const { at: sx, log: useLog, t0, tN } = timeScale(t, pad.l, pw);
+	const times = timeScale(t, pad.l, pw, logTime);
+	const { at: sx, log: useLog, t0, tN } = times;
 	// Always the whole range: a coefficient lives in [-1, 1] and rescaling it
 	// would make a weak correlation look like a strong one.
 	const sy = (v) => pad.t + ((hi - v) / (hi - lo)) * ph;
@@ -259,26 +363,7 @@ export function paintCurves(canvas, t, curves, names, scale = null, { time = nul
 		ctx.fillText(label(v), pad.l - 4, y);
 	}
 
-	// The time axis, labelled: without it the reader could see that an input
-	// mattered and then stopped, but not when. Decades on a log axis, round
-	// steps on a linear one.
-	if (time) {
-		const at = [];
-		if (useLog) {
-			for (let e = Math.ceil(Math.log10(t0)); e <= Math.floor(Math.log10(tN)); e++) at.push(10 ** e);
-			while (at.length > 7) for (let i = at.length - 2; i > 0; i -= 2) at.splice(i, 1);
-		} else {
-			const raw = (tN - t0) / 5;
-			const mag = 10 ** Math.floor(Math.log10(raw));
-			const step = [1, 2, 5, 10].map((m) => m * mag).find((d) => d >= raw) ?? raw;
-			for (let v = Math.ceil(t0 / step) * step; v <= tN + step * 1e-9; v += step) at.push(v);
-		}
-		ctx.fillStyle = ink;
-		ctx.font = '9px system-ui, sans-serif';
-		ctx.textAlign = 'center';
-		ctx.textBaseline = 'top';
-		for (const v of at) ctx.fillText(time(v), Math.min(pad.l + pw - 10, Math.max(pad.l + 10, sx(v))), pad.t + ph + 3);
-	}
+	letterTimes(ctx, times, pad.l, pw, pad.t + ph + 3, ink);
 	// Where the table is read: a line at its time, or for each realisation's
 	// own peak a band over where those peaks fall, with a line at the median.
 	if (mark) {
@@ -328,17 +413,6 @@ export function paintCurves(canvas, t, curves, names, scale = null, { time = nul
 }
 
 /**
- * How many series the *Of* list offers before it stops.
- *
- * A probabilistic run keeps whatever it was asked to keep, and on a landscape
- * model that can be tens of thousands of series -- a `<select>` with an option
- * apiece is a browser that stops answering. The chart's own picker caps its
- * chips for the same reason; past this the older route still works, which is
- * to chart the line and reopen.
- */
-const MOST_OUTPUTS = 300;
-
-/**
  * What drove one output, with the two choices that decide which answer this is.
  *
  * **One dialog, refreshed.** Both pickers ask the worker again -- the sample is
@@ -361,13 +435,15 @@ const MOST_OUTPUTS = 300;
  * @param {Array} opts.curves    the few that matter, over time
  * @param {number} opts.iterations
  * @param {string} opts.timeUnit
+ * @param {boolean} [opts.logTime]  whether the Chart's time axis is a log one, as this one's is then
  * @param {(ask: {index: number, at: number|'peak'|'max'}) => void} opts.onAsk  ask again
  * @param {() => void} [opts.onClose]
  * @returns {{update: (next: object) => void, reask: () => void, close: () => void}}
  */
 export function openSensitivityDialog({
 	output, outputs = [], index = 0, t, at, rows, curves, iterations, measures = null,
-	distribution = null, kept = null, peaks = null, sampled = [], using = null, stale = false, timeUnit = 'year', onAsk, onClose,
+	distribution = null, kept = null, peaks = null, sampled = [], using = null, stale = false, timeUnit = 'year', logTime = true,
+	onAsk, onClose,
 }) {
 	// What is on screen. Replaced wholesale when an answer arrives, so the
 	// dialog is built from one object and there is no half-updated state.
@@ -403,19 +479,15 @@ export function openSensitivityDialog({
 	// about the sample, not about one series.
 	let inputs = null;
 	const pickerUi = dualTreeState();
-	// What the question in flight was asked with, for `update` to file the
-	// answer under.
-	let asked = { family: 'regression', translate: 'none' };
-	// Set while the worker is being waited on, so the pickers cannot be used to
-	// queue up three questions whose answers arrive in any order.
-	let asking = false;
-
+	// The output asked about, which is on screen when its answer is.
+	let of = index;
+	const asked = questions(onAsk, FROM_SAMPLE);
+	// How the answer on screen was asked for, which the lists go back to where
+	// another question has none.
+	let shownAs = { when, chosen, translate, family, inputs };
 	const ask = (next) => {
-		if (asking) return;
-		asking = true;
-		asked = { family, translate };
-		modal.refresh();
-		onAsk?.({ index: view.index, at: question(), translate, family, inputs, ...next });
+		if (next.index != null) of = next.index;
+		asked.ask({ index: of, at: question(), when, chosen, translate, family, inputs });
 	};
 
 	// The inputs, chosen in the two trees Save… uses: a sample can vary
@@ -485,25 +557,7 @@ export function openSensitivityDialog({
 			// of them -- so the question "and this other one?" is the commonest
 			// thing to want next, and it used to mean closing this, changing
 			// the chart and opening it again.
-			if (view.outputs.length > 1) {
-				const shown = view.outputs.slice(0, MOST_OUTPUTS);
-				// Always offer the one being shown, even past the cap.
-				if (view.index >= MOST_OUTPUTS) shown.unshift(view.outputs[view.index]);
-				const of = el('select', { className: 'sens-of', disabled: asking });
-				for (const label of shown) {
-					const k = view.outputs.indexOf(label);
-					of.append(el('option', { value: String(k), selected: k === view.index }, label));
-				}
-				of.addEventListener('change', () => ask({ index: Number(of.value) }));
-				const row = el('div', { className: 'pdf-row pdf-row-wide' },
-					el('label', {}, 'Of'), of);
-				body.append(row);
-				if (view.outputs.length > shown.length) {
-					body.append(el('p', { className: 'hint' },
-						`${shown.length} of ${view.outputs.length.toLocaleString()} series the `
-						+ 'run kept. For one that is not listed, chart it and open this again.'));
-				}
-			}
+			if (view.outputs.length > 1) body.append(outputRow(view, view.index, { ask }));
 
 			// --- over time first: which input matters is not one answer.
 			if (lines.length) {
@@ -530,11 +584,11 @@ export function openSensitivityDialog({
 				body.append(key);
 				requestAnimationFrame(() => paintCurves(canvas, time, lines,
 					lines.map((c) => inputName(table.find((r) => r.k === c.k))), null,
-					{ time: (v) => fmtTime(v), mark }));
+					{ logTime, mark }));
 			}
 
 			// --- and the table: at which time, or at whose peak.
-			const how = el('select', { className: 'sens-when', disabled: asking });
+			const how = el('select', { className: 'sens-when', 'aria-label': 'At' });
 			for (const [value, label, why] of WHEN) {
 				// Which time the average peaks at comes back with the answer,
 				// so the entry says it once it is known.
@@ -545,7 +599,7 @@ export function openSensitivityDialog({
 			how.addEventListener('change', () => { when = how.value; ask({}); });
 			const at = el('span', { className: 'sens-at' }, how);
 			if (when === 'time') {
-				const pick = el('select', { className: 'sens-time', disabled: asking, 'aria-label': 'Time' });
+				const pick = el('select', { className: 'sens-time', 'aria-label': 'Time' });
 				for (let j = 0; j < time.length; j++) {
 					// Through the same formatter the chart and the table use: a
 					// log grid gives times like 5746.434968715976, and four
@@ -576,7 +630,7 @@ export function openSensitivityDialog({
 			if (view.sampled.length > 1) {
 				const total = view.sampled.length;
 				const using = inputs ? inputs.length : total;
-				const choose = el('button', { type: 'button', className: 'ghost sens-inputs', disabled: asking,
+				const choose = el('button', { type: 'button', className: 'ghost sens-inputs',
 					title: 'Choose which of the sampled inputs the table ranks, the regression is fitted to and '
 						+ 'the distribution measures are worked out for.' },
 				using === total ? `all ${total.toLocaleString()} sampled inputs`
@@ -585,7 +639,7 @@ export function openSensitivityDialog({
 				body.append(el('div', { className: 'pdf-row' }, el('label', {}, 'Inputs'), choose));
 			}
 
-			const fam = el('select', { className: 'sens-family', disabled: asking });
+			const fam = el('select', { className: 'sens-family', 'aria-label': 'Measures' });
 			for (const [value, label, why] of FAMILIES) {
 				fam.append(el('option', { value, selected: value === family, title: why }, label));
 			}
@@ -597,7 +651,7 @@ export function openSensitivityDialog({
 			// offered where it changes something: every regression measure, and
 			// of the distribution measures EASI and where RSA splits.
 			if (family === 'distribution' || view.measures) {
-				const how = el('select', { className: 'sens-translate', disabled: asking });
+				const how = el('select', { className: 'sens-translate', 'aria-label': 'Translate' });
 				for (const [value, label, why] of TRANSLATIONS) {
 					how.append(el('option', { value, selected: value === translate, title: why }, label));
 				}
@@ -747,14 +801,7 @@ export function openSensitivityDialog({
 						+ 'middle of an input’s range and correlates with nothing.'
 					: '')));
 
-			const done = el('button', { type: 'button', className: 'primary' }, 'Close');
-			done.addEventListener('click', () => modal.close());
-			body.append(el('div', { className: 'pdf-foot' },
-				el('span', { className: 'pdf-note' },
-					asking
-						? 'Working it out…'
-						: 'From the sample already drawn — no further runs.'),
-				done));
+			body.append(runsFoot(asked.note, () => modal.close()));
 		},
 	});
 
@@ -763,8 +810,19 @@ export function openSensitivityDialog({
 		close: () => modal.close(),
 		/** An answer arrived: show it here rather than in a dialog on top. */
 		update(next) {
-			view = { ...view, ...next, family: asked.family, translate: asked.translate };
-			asking = false;
+			const to = asked.answered();
+			if (!to) return;
+			// Filed under what it was asked with, which is what the table is drawn from.
+			view = { ...view, ...next, ...(to.family ? { family: to.family, translate: to.translate } : {}) };
+			if (to.family) shownAs = { when: to.when, chosen: to.chosen, translate: to.translate, family: to.family, inputs: to.inputs };
+			of = view.index;
+			modal.refresh();
+		},
+		/** No answer: what is shown stays, the lists go back to it, and the foot says why. */
+		failed(why) {
+			if (!asked.failed(why)) return;
+			({ when, chosen, translate, family, inputs } = shownAs);
+			of = view.index;
 			modal.refresh();
 		},
 		/**
@@ -773,9 +831,6 @@ export function openSensitivityDialog({
 		 * does. Asked from outside with no time, it came back for the last
 		 * time whatever *At* said.
 		 */
-		reask() {
-			asking = false;
-			ask({});
-		},
+		reask() { ask({}); },
 	};
 }

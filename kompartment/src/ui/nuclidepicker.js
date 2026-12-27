@@ -73,7 +73,7 @@ export function openNuclidePicker(project, hooks = {}) {
 		query: '',
 		inModel,
 	};
-	const modal = openModal({
+	ui.modal = openModal({
 		info: dialogInfo('nuclides'),
 		title: () => 'Radionuclides from ICRP 107',
 		subtitle: () => `${db.allUnstable().length} radionuclides, `
@@ -85,7 +85,8 @@ export function openNuclidePicker(project, hooks = {}) {
 		build: render,
 		onClose: () => { ui = null; },
 	});
-	return modal;
+	sightElement();
+	return ui.modal;
 }
 
 /** The nuclides the current selection implies, and what it collapses out. */
@@ -116,9 +117,9 @@ function renderTools() {
 	const search = el('input', {
 		type: 'search', className: 'np-search', value: ui.query,
 		placeholder: 'Find a nuclide — Cs-137, or Cs, or caesium',
+		'aria-label': 'Find a nuclide',
 		spellcheck: false,
 	});
-	// Rebuilt on every keystroke, so the caret has to be put back.
 	search.addEventListener('input', () => {
 		// A `<dialog>` fires its `close` event asynchronously, so the dialog is
 		// gone and `ui` with it before the last event off this field arrives:
@@ -126,10 +127,7 @@ function renderTools() {
 		// "Cannot set properties of null" out of here every time.
 		if (!ui) return;
 		ui.query = search.value;
-		const at = search.selectionStart;
 		redraw();
-		const again = document.querySelector('.np-search');
-		if (again) { again.focus(); again.setSelectionRange(at, at); }
 	});
 
 	const sel = el('select', { className: 'np-threshold' });
@@ -198,6 +196,7 @@ function renderElements() {
 		el('b', { className: 'np-el-sym' }, e.symbol),
 		el('span', { className: 'np-el-name' }, e.name),
 		el('span', { className: 'np-el-count' }, String(e.unstable)));
+		if (e.symbol === ui.element) row.setAttribute('aria-current', 'true');
 		row.addEventListener('click', () => { ui.element = e.symbol; ui.query = ''; redraw(); });
 		box.append(row);
 	}
@@ -253,7 +252,7 @@ function shown(name, members) {
 
 /** The nuclides on offer: one element's, or whatever the search matches. */
 function renderIsotopes(members) {
-	const box = el('div', { className: 'np-main' });
+	const box = el('div', { className: 'np-main', 'data-shows': ui.element });
 	const q = ui.query.trim().toLowerCase();
 
 	if (q) {
@@ -330,11 +329,15 @@ function renderChain(members, pairs, through) {
 		const to = el('button', {
 			className: 'np-pair-from', type: 'button',
 			title: `Show the ${db.element(db.elementOf(name))?.name ?? db.elementOf(name)} isotopes`,
+			// By name, so that the keyboard is found on it again: the list
+			// above has another number of rows for another element.
+			'aria-label': `${name}: show the isotopes of ${db.element(db.elementOf(name))?.name ?? db.elementOf(name)}`,
 		}, name);
 		to.addEventListener('click', () => {
 			ui.element = db.elementOf(name);
 			ui.query = '';
 			redraw();
+			sightElement();
 		});
 		const row = el('div', { className: 'np-pair' },
 			to,
@@ -473,7 +476,7 @@ function renderActions(members) {
 						+ `${flat.length === 1 ? 'it' : 'them'} per-nuclide.`
 					: ''), 'info');
 		} catch (e) {
-			state.hooks.onStatus?.(e.message, 'warn');
+			state.hooks.onStatus?.(e, 'warn');
 		}
 	});
 
@@ -498,12 +501,20 @@ function renderActions(members) {
 	return box;
 }
 
-/** Rebuilds the dialog's body in place. */
+/** Has the window built again, from `ui`: with its lists and the keyboard where they are. */
 function redraw() {
-	const body = document.querySelector('.modal-body');
-	if (!body) return;
-	const top = body.scrollTop;
-	body.replaceChildren();
-	render(body);
-	body.scrollTop = top;
+	ui?.modal?.refresh();
+}
+
+/**
+ * Has the element whose isotopes are shown in sight among the others: a column
+ * of a hundred rows shows some twenty, and uranium is near its foot. For where
+ * the element is chosen by something else than a press on its row.
+ */
+function sightElement() {
+	const side = ui?.modal?.body.querySelector('.np-side');
+	const row = side?.querySelector('.np-el.is-current');
+	if (!row) return;
+	const [list, at] = [side.getBoundingClientRect(), row.getBoundingClientRect()];
+	if (at.top < list.top || at.bottom > list.bottom) side.scrollTop += at.top - list.top - (list.height - at.height) / 2;
 }

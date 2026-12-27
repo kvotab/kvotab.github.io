@@ -11,9 +11,10 @@
  * still refers to it.
  */
 
-import { tokenize, parse, collectReferences, ParseError } from '../parser/parser.js';
+import { tokenize, parse, referenceNodes, ParseError } from '../parser/parser.js';
 import { lookupFunction } from '../parser/functions.js';
-import { describePDF } from './pdf.js';
+import { describePDF, modeOutside, nothingLeft, openedSpec, specOf, tooFarOut } from './pdf.js';
+import { drawnInPart, undrawable } from './sample.js';
 import { NAME_RE, RESERVED } from './names.js';
 import {
 	NUCLIDE_LIST,
@@ -28,12 +29,16 @@ import {
 	summedDims,
 	summedDimsWhy,
 	lineage,
+	listKin,
+	scenarioLists,
+	scenarioRoot,
+	unitedDims,
 	clashingDimensions,
 	clashingDimensionsWhy,
 	listApplies,
 	listAppliesWhy,
 	isDecayDim,
-	parentListName,
+	IndexSpace,
 } from './indexlists.js';
 import {
 	RECORDER_KINDS,
@@ -47,6 +52,7 @@ import {
 	HALF_LIVES as BUILT_IN_HALF_LIVES,
 	defaultChains,
 	DECAY_UNITS,
+	TIME_UNITS,
 	elementOf,
 } from './nuclides.js';
 import {
@@ -82,6 +88,7 @@ import {
 	referenceFrom,
 	scopeChain,
 } from './systems.js';
+import { unknownKeys } from './modelshape.js';
 import { layoutFlow, hangRows, onGrid, alignBoxes, ARRANGEMENTS } from './layout.js';
 // The two layers underneath this one, lifted out of it. Re-exported below, so
 // that the ninety-odd places importing `edit` for `findBlock` or
@@ -110,13 +117,19 @@ import {
 	SERIES_KINDS,
 	combineSeries,
 	seriesTimes,
+	seriesHasNone,
 	seriesKind,
 	describeSeries,
 	droppedTimes,
 	clippedEnds,
 	fmtTime,
 } from './timeseries.js';
-import { shorthandPoints } from './project.js';
+import {
+	DEFAULT_SIMULATION, MAX_OUTPUT_POINTS, SOLVER_NUMBERS, SOLVER_WORDS, outputGrid, shorthandPoints, valueReader,
+} from './project.js';
+import { SOLVER_IDS, SOLVER_OPTION_INFO } from '../ode/solvers.js';
+import { pointPairs } from './lookup.js';
+import { joinedTargets } from './reduce.js';
 import {
 	FARF_DEFAULTS,
 	FARF_EQUATION_KEYS,
@@ -152,10 +165,11 @@ import {
 // And so does everything else that names one outside the blocks: the endpoints,
 // the switch times, what a sample varies, the peaks. See ./mentions.js.
 import { retargetMentions, retargetMentionIndexes, renameMentionList, parted, indicesIn } from './mentions.js';
+import { lockedCopies, stamp, touchedLocks } from './qa.js';
 
 export {
 	KINDS, SINGULAR, PLURAL, allBlocks, blockIndex, findBlock, blockNames,
-	nameTaken, knownNames,
+	nameTaken, knownNames, nameNow, kindName, aKind,
 } from './blocks.js';
 export { integratingBlocks, integrationFingerprint } from './fingerprint.js';
 
@@ -167,8 +181,48 @@ export class EditError extends Error {
 	}
 }
 
+/** Copies an edit is being tried on: see `refuseLocked`. */
+const trials = new WeakSet();
 
+/**
+ * Refuses an edit that would change a locked block, before anything is changed.
+ *
+ * A new name is written into every equation that reads the block, a deleted
+ * compartment takes its transfers along, an index taken out of a list goes out
+ * of every block over it. No part of such an edit can be left out -- an
+ * equation put back as it was reads a name that is no longer there -- so it is
+ * made whole or not at all. An edit of values is another matter: there the
+ * locked block is put back and the others keep theirs (`restoreLocked` in
+ * ./qa.js).
+ *
+ * The edit is made on a copy first and the copy looked at, with all that follows
+ * from it: a flux takes its unit and its lists from its donor, and the first
+ * compartment of a transport its lists from what the last one gives to. What each
+ * of these edits reaches is its own to know, and a list of that kept here would be
+ * one more thing to keep in step. Nothing is copied where nothing is locked.
+ */
+function refuseLocked(project, edit) {
+	if (trials.has(project)) return;
+	const locked = lockedCopies(project);
+	if (!locked.size) return;
+	const copy = structuredClone(project);
+	trials.add(copy);
+	// Refused for a reason of its own: the edit says it itself, on the model.
+	try { edit(copy); syncDerivedUnits(copy); } catch { return; }
+	const held = touchedLocks(copy, locked);
+	if (held.length) throw heldByLock(held);
+}
 
+/** Why an edit that would change these locked blocks is not made. */
+export function heldByLock(names) {
+	const held = names.map((name) => `'${name}'`);
+	if (held.length === 1) {
+		return new EditError(`${held[0]} is locked, and this would change it. Unlock it in its settings first.`, held);
+	}
+	const last = held.length > 3 ? `${held.length - 2} more` : held[held.length - 1];
+	return new EditError(`${held.slice(0, held.length > 3 ? 2 : -1).join(', ')} and ${last} are locked, and this would `
+		+ 'change them. Unlock them in their settings first.', held);
+}
 
 /**
  * What each kind of block is called in the interface, in the plural.
@@ -228,11 +282,13 @@ function layoutOf(project) {
 }
 
 /**
- * `C1`, `C2`, ... skipping whatever is already used *in that sub-system*.
+ * `C1`, `C2`, ... skipping whatever is already used *in that sub-system*, and
+ * what its equations read of the top level by that name -- see `readPast`.
  * `base` is a local name, and so is the result.
  */
 export function uniqueName(project, base, system = '') {
-	const free = (local) => !idTaken(project, qualify(system, local));
+	const read = readPast(project, system);
+	const free = (local) => !idTaken(project, qualify(system, local)) && !read(local);
 	if (free(base)) return base;
 	for (let i = 1; i < 10000; i++) {
 		if (free(`${base}${i}`)) return `${base}${i}`;
@@ -264,7 +320,52 @@ export function validateName(project, name, { allow, system = '' } = {}) {
 	if (target !== allow && systems(project).includes(target)) {
 		return `'${name}' is already used by a sub-system.`;
 	}
+	const reader = target === allow ? null : readPast(project, system)(name);
+	if (reader) return `${takesItsPlace(reader, name, system)} Choose another name.`;
 	return null;
+}
+
+/**
+ * Asks, of one sub-system, which of its blocks reads a block of the top level
+ * by a name: the reader's own name, or null where none does. A block given that
+ * name in the sub-system would be read in its place, since the nearer of two is
+ * the one an equation means -- and the model would go on building, with another
+ * number in it.
+ */
+function readPast(project, system) {
+	if (!system) return () => null;
+	let read = null;
+	return (local) => {
+		if (!nameTaken(project, local)) return null;
+		read ??= topLevelReads(project, (from) => from === system);
+		return read.get(local) ?? null;
+	};
+}
+
+const takesItsPlace = (reader, name, system) => `'${reader}' reads '${name}' of the top level, and a block called `
+	+ `that in '${system}' would be read in its place.`;
+
+/**
+ * The blocks of the top level that are read by their bare names, each with the
+ * first block that does: by the equations and the targets `among` picks out,
+ * by the sub-system they are written in and the block they are of. `known`
+ * says which names there are, where they are not the project's own.
+ */
+function topLevelReads(project, among, known = knownNames(project)) {
+	const read = new Map();
+	const note = (q, block) => {
+		if (q != null && !parentOf(q) && !read.has(q)) read.set(q, qualifiedName(block));
+		return null;
+	};
+	forEachEquation(project, (text, system, block, locals) => {
+		if (among(system, block)) rewriteEquation(text, system, known, (q) => note(q, block), locals);
+		return undefined;
+	});
+	forEachTarget(project, (ref, system, block) => {
+		if (among(system, block)) note(resolveReference(ref, system, known), block);
+		return ref;
+	});
+	return read;
 }
 
 /**
@@ -353,7 +454,7 @@ export function addLookup(project, { name, points, system = '' } = {}) {
  */
 export function addIndexOperation(project, { name, target, operation, over, system = '' } = {}) {
 	const n = name ?? uniqueName(project, 'Total', system);
-	const found = target ? findBlock(project, target) : null;
+	const found = target ? findBlock(project, meantBy(project, target, system)) : null;
 	const dims = effectiveDims(project, found?.block ?? {});
 	// Reduce over the named list, or the first one, keeping the rest.
 	const reduced = over && dims.includes(over) ? over : dims[0];
@@ -374,6 +475,9 @@ export function addIndexOperation(project, { name, target, operation, over, syst
  * block that cannot be built. Ecolego keeps them in step the same way --
  * the dimension rule listens for the target's dimensions
  * changing and resets its own.
+ *
+ * @param {string|null} target  a reference, as an equation of the block would
+ *   write it: a block picked by its full name goes through `referenceTo` first
  */
 export function setReductionTarget(project, name, target, { over = null } = {}) {
 	const found = findBlock(project, name);
@@ -383,15 +487,16 @@ export function setReductionTarget(project, name, target, { over = null } = {}) 
 	const block = found.block;
 	block.target = target || null;
 	if (!target) return block;
-	const t = findBlock(project, target);
+	const t = findBlock(project, meantBy(project, target, systemOf(block)));
 	if (!t) throw new EditError(`No block named '${target}'`);
 	const dims = effectiveDims(project, t.block);
 	// Keep whichever list it already reduced, when the new target has it.
 	// `block._over` used to stand here and was never written by anything, so
 	// re-pointing a reduction always fell back to the first dimension.
-	const keep = over ?? reducedList(block, dims);
+	const keep = over ?? reducedList(block, dims, listKin(indexLists(project)));
 	const reduced = keep && dims.includes(keep) ? keep : dims[0];
 	block.index_lists = dims.filter((d) => d !== reduced);
+	fitEntries(project, block);
 	delete block.per_nuclide;
 	return block;
 }
@@ -404,9 +509,11 @@ export function setReductionTarget(project, name, target, { over = null } = {}) 
  * does not single one out -- a target that has just gained two dimensions, or
  * one whose dimensions the reduction has drifted away from entirely.
  */
-function reducedList(op, dims) {
-	const own = new Set(op.index_lists ?? []);
-	const missing = dims.filter((d) => !own.has(d));
+function reducedList(op, dims, kin) {
+	// A list and a part of it are one dimension: a target taken from the
+	// objects to the wetlands among them is still reduced over the other one.
+	const own = new Set((op.index_lists ?? []).map(kin.family));
+	const missing = dims.filter((d) => !own.has(kin.family(d)));
 	return missing.length === 1 ? missing[0] : null;
 }
 
@@ -422,11 +529,19 @@ function reducedList(op, dims) {
  * Ecolego keeps them in step the same way, through
  * the dimension rule.
  *
+ * An aggregate may be over a list of its own besides, to combine other blocks
+ * at one index than at another, or over a part of one its blocks have: those
+ * stay, where it is known what its blocks gave it before.
+ *
  * @param blockName re-derive only the reductions reading this block, or every
  *   reduction when null.
+ * @param {Map} [was]  what the aggregates were given by their blocks before the
+ *   edit, from `givenBefore`
  */
-export function syncReductionDims(project, blockName = null) {
+export function syncReductionDims(project, blockName = null, was = null) {
 	const known = knownNames(project);
+	const lists = indexLists(project);
+	const kin = listKin(lists);
 	const dimsOf = (ref, system) => {
 		const q = resolveReference(String(ref ?? ''), system, known);
 		if (!q) return null;
@@ -440,44 +555,74 @@ export function syncReductionDims(project, blockName = null) {
 		if (!o.target) continue;
 		const dims = dimsOf(o.target, systemOf(o));
 		if (!dims) continue;
-		const keep = reducedList(o, dims);
+		const keep = reducedList(o, dims, kin);
 		const reduced = keep && dims.includes(keep) ? keep : dims[0];
 		const next = dims.filter((d) => d !== reduced);
 		if (sameList(o.index_lists ?? [], next)) continue;
 		o.index_lists = next;
-		pruneEntriesToDims(o, next);
+		fitEntries(project, o, kin);
 		touched.push(o.name);
 	}
 
 	for (const g of project.block_reductions ?? []) {
-		const system = systemOf(g);
-		// An aggregate reduces several blocks element-wise, so it has to be
-		// wide enough to reach all of them: the union, which is what
-		// `addAggregate` builds.
-		let reads = blockName == null;
-		const union = [];
-		for (const ref of g.targets ?? []) {
-			const q = resolveReference(String(ref ?? ''), system, known);
-			if (!q) continue;
-			if (q === blockName) reads = true;
-			const found = findBlock(project, q);
-			for (const d of found ? effectiveDims(project, found.block) : []) {
-				if (!union.includes(d)) union.push(d);
-			}
-		}
-		if (!reads || sameList(g.index_lists ?? [], union)) continue;
-		g.index_lists = union;
-		pruneEntriesToDims(g, union);
+		const targets = aggregated(g, known);
+		if (blockName != null && !targets.includes(blockName)) continue;
+		const had = was?.get(g) ?? null;
+		const next = followingDims(g.index_lists ?? [], targetsGive(project, targets, lists, kin), kin, had, () => !!had);
+		if (sameList(g.index_lists ?? [], next)) continue;
+		g.index_lists = [...next];
+		fitEntries(project, g, kin);
 		touched.push(g.name);
 	}
 
 	return touched;
 }
 
-/** Every block a reduction could sensibly be pointed at. */
+/** The blocks an aggregate combines, by their full names. */
+const aggregated = (g, known) => (g.targets ?? [])
+	.map((ref) => resolveReference(String(ref ?? ''), systemOf(g), known)).filter(Boolean);
+
+/**
+ * What an aggregate of these blocks is indexed by. It combines them element by
+ * element, so it has to be wide enough to reach every one of them.
+ */
+function targetsGive(project, targets, lists = indexLists(project), kin = listKin(lists)) {
+	return unitedDims(lists, targets.map((t) => {
+		const found = findBlock(project, t);
+		return found ? effectiveDims(project, found.block) : [];
+	}), kin);
+}
+
+/** The block a reference written in a sub-system means, by its full name; as it is written where it means none. */
+export function meantBy(project, reference, system = '', known = knownNames(project)) {
+	const written = String(reference ?? '').trim();
+	return resolveReference(written, system, known) ?? written;
+}
+
+/** Those of some blocks, by their full names, that can be read from a sub-system: see `referenceTo`. */
+export function readFrom(project, names, system = '') {
+	const known = knownNames(project);
+	return names.filter((n) => meantBy(project, n, system, known) === n);
+}
+
+/**
+ * The reference that reads a block, picked by its full name, from a sub-system.
+ *
+ * A block of the top level has none from inside a sub-system with a block of
+ * the same name: the name means that one there, and nothing else spells the
+ * other. Refused, then, rather than another block read than the one picked.
+ */
+export function referenceTo(project, name, system = '') {
+	const means = meantBy(project, name, system);
+	if (means === name) return name;
+	throw new EditError(`'${name}' of the top level cannot be read from inside '${system}': there that name means `
+		+ `'${means}'. Rename or move one of the two first.`);
+}
+
+/** Every block a reduction could sensibly be pointed at: a function has no value of its own. */
 export function reducibleBlocks(project, { indexed = false } = {}) {
 	return allBlocks(project)
-		.filter((b) => b.kind !== 'transfer' && b.kind !== 'inflow')
+		.filter((b) => b.kind !== 'transfer' && b.kind !== 'inflow' && b.kind !== 'function' && b.kind !== 'event')
 		.filter((b) => !indexed || effectiveDims(project, b).length > 0)
 		.map((b) => qualifiedName(b));
 }
@@ -486,17 +631,10 @@ export function reducibleBlocks(project, { indexed = false } = {}) {
 export function addAggregate(project, { name, targets, operation, system = '' } = {}) {
 	const n = name ?? uniqueName(project, 'Sum', system);
 	const list = targets ?? [];
-	// Wide enough to reach every target: the union of what they are indexed by.
-	const dims = [];
-	for (const t of list) {
-		const found = findBlock(project, t);
-		for (const d of effectiveDims(project, found?.block ?? {})) {
-			if (!dims.includes(d)) dims.push(d);
-		}
-	}
+	const known = knownNames(project);
 	const block = placed({
 		name: n, targets: [...list], operation: operation ?? 'sum', unit: '',
-		index_lists: dims,
+		index_lists: targetsGive(project, list.map((t) => meantBy(project, t, system, known))),
 	}, system);
 	ensure(project, 'block_reductions').push(block);
 	return block;
@@ -642,8 +780,8 @@ export function addRecorder(project, kind, { name, target, system = '', ...rest 
 export function watchableBlocks(project) {
 	return allBlocks(project)
 		.filter((b) => b.kind !== 'transfer' && b.kind !== 'inflow'
-			&& b.kind !== 'trigger')
-		.map((b) => qualifiedName(b.block));
+			&& b.kind !== 'trigger' && b.kind !== 'function')
+		.map((b) => qualifiedName(b));
 }
 
 /** The discrete events in the model, which is what an event field may name. */
@@ -825,10 +963,9 @@ export function connectionHome(from, to) {
  * Whether a name may be one end of a connection, and what to say when it may
  * not.
  *
- * A compartment may be either end. A far-field path may be the *receiving*
- * end -- a flux delivered into it lands in its first fracture cell -- but
- * never the donor: what leaves a path is its own release, read off the block,
- * and a transfer taking from a cell would take the same mass twice.
+ * A compartment may be either end, and so may a far-field path: a flux
+ * delivered into it lands in its first fracture cell, and what is drawn out of
+ * it carries its release. A set of waste packages is only ever a donor.
  *
  * One function because the four ways to make a connection -- drawing one,
  * dragging an end onto something else, the matrix grid, a hand-written file --
@@ -916,6 +1053,7 @@ export function releaseTaken(project, pathName, { allow = null } = {}) {
  * @returns the transfer, or null when the release was switched off
  */
 export function setRelease(project, pathName, to) {
+	refuseLocked(project, (p) => setRelease(p, pathName, to));
 	const found = findBlock(project, pathName);
 	if (!RELEASING.has(found?.kind)) {
 		throw new EditError(`'${pathName}' has no release to send anywhere`);
@@ -946,6 +1084,7 @@ export function setRelease(project, pathName, to) {
 }
 
 export function addTransfer(project, from, to, { name, rate, system } = {}) {
+	refuseLocked(project, (p) => addTransfer(p, from, to, { name, rate, system }));
 	// A transport named as an end means its End as a donor and its Begin as a
 	// receiver -- see `transportEndpoint`.
 	from = transportEndpoint(project, from, 'from');
@@ -982,17 +1121,7 @@ export function addTransfer(project, from, to, { name, rate, system } = {}) {
 	// ends at all, and the flux then needs `sum_extra_indices` before it will
 	// build. Drawing the connection is not the same as meaning the total, so
 	// the tick is left to the modeller and the problem strip asks for it.
-	const shared = transferDims(project, { from: from ?? null, to: to ?? null });
-	const endpointDims = shared ? [...shared.dims] : [];
-	if (!shared) {
-		for (const end of [from, to]) {
-			if (end == null) continue;
-			const f = findBlock(project, end);
-			for (const d of effectiveDims(project, f.block)) {
-				if (!endpointDims.includes(d)) endpointDims.push(d);
-			}
-		}
-	}
+	const endpointDims = endsGive(project, { from: from ?? null, to: to ?? null });
 	// A release out of a path: the rate is the path itself, and there is no
 	// donor inventory to multiply by -- the mass has already left the path,
 	// taken off its last cell by the outflow condition.
@@ -1020,6 +1149,8 @@ export function transfersBetween(project, from, to) {
 // --- mutation -------------------------------------------------------------
 
 export function updateBlock(project, name, patch) {
+	// A flux is in the unit of its donor.
+	if (patch && Object.hasOwn(patch, 'unit')) refuseLocked(project, (p) => updateBlock(p, name, patch));
 	const found = findBlock(project, name);
 	if (!found) throw new EditError(`No block named '${name}'`);
 	// The two fields that are the block's identity go through the edits that
@@ -1161,12 +1292,26 @@ function rewriteEquation(equation, system, known, replace, skip = null) {
 		if (skip?.has(tok.value)) continue;
 		const q = resolveReference(tok.value, system, known);
 		if (q == null) continue;
-		const to = replace(q, system);
+		const to = replace(q, system, tok.value);
 		if (to == null || to === tok.value) continue;
 		out += src.slice(cursor, tok.pos) + to;
 		cursor = tok.pos + tok.text.length;
 	}
 	return out + src.slice(cursor);
+}
+
+/**
+ * A block as it would be under any name: where an equation of its own reads the
+ * block itself, that name is a sign no equation has. Two versions of one block,
+ * renamed between them, are then the same, also where it reads itself.
+ */
+export function underAnyName(kind, block) {
+	const own = qualifiedName(block);
+	const copy = structuredClone(block);
+	forEachEquation({ [kind]: [copy] }, (text, system, _block, locals) => rewriteEquation(
+		text, system, (name) => name === own, () => '<itself>', locals,
+	));
+	return copy;
 }
 
 /**
@@ -1347,6 +1492,44 @@ function rewriteWrittenIndices(equation, mapping) {
 	return out + src.slice(cursor);
 }
 
+/**
+ * The indices a model's equations name in brackets, `K[Lake]`, by the block
+ * that each is in: once for each list of the block that is read, with its name
+ * and whether that list has it. It is picked in every one that has, which is
+ * what a block cannot do without besides the indices its values are keyed on.
+ *
+ * @returns {Map<string, Array<[string, string, boolean]>>}
+ */
+export function indicesWritten(project) {
+	const known = knownNames(project);
+	const members = new Map(indexLists(project).map((l) => [l.name, new Set((l.indices ?? []).map((i) => i?.name ?? i))]));
+	const dims = new Map();
+	const dimsOf = (name) => {
+		if (!dims.has(name)) dims.set(name, name ? effectiveDims(project, findBlock(project, name).block) : []);
+		return dims.get(name);
+	};
+	const out = new Map();
+	const read = (text, system, block, locals) => {
+		if (!String(text).includes('[')) return;
+		let tokens;
+		try { tokens = tokenize(text); } catch { return; }
+		let of = null;
+		for (const tok of tokens) {
+			if (tok.type === 'ident') of = locals?.has(tok.value) ? null : resolveReference(tok.value, system, known);
+			if (tok.type !== 'index') continue;
+			const index = tok.value.trim();
+			const lists = dimsOf(of);
+			if (!lists.some((list) => members.get(list)?.has(index))) continue;
+			const name = qualifiedName(block);
+			if (!out.has(name)) out.set(name, []);
+			for (const list of lists) out.get(name).push([list, index, !!members.get(list)?.has(index)]);
+		}
+	};
+	forEachEquation(project, (text, system, block, locals) => { read(text, system, block, locals); });
+	forEachTarget(project, (ref, system, block) => { read(ref, system, block); return ref; });
+	return out;
+}
+
 /** Drops what was keyed by an index that has gone with its block. */
 function dropBlockIndex(project, name, listName) {
 	for (const block of allBlocksLive(project)) {
@@ -1404,13 +1587,33 @@ export function equationSegments(project, equation, system = '') {
 }
 
 /**
- * Points every reference to `oldName` at `newName` instead: connection
- * endpoints, and every equation, each written the way that scope should write
- * it -- local when the target is in the referrer's own sub-system or at the
- * root, qualified otherwise.
+ * The model's names on either side of an edit that gives blocks new ones.
+ *
+ * `before` is what a reference is read by, its text being as it was. `after` is
+ * what it will be read by, and so what it is spelled against: a name the edit
+ * leaves behind finds nothing any more, and one it gives finds the block that
+ * got it.
  */
+function namesThrough(project, newNameOf) {
+	const names = blockNames(project);
+	const before = new Set(names);
+	const after = new Set(names.map((n) => newNameOf(n) ?? n));
+	return { before: (n) => before.has(n), after: (n) => after.has(n) };
+}
+
 /**
- * Refuses an edit that cannot be spelled, before anything is written.
+ * How a block is written from a sub-system, by the names there will be: by its
+ * path where its bare name is one the equation has of its own, a function's
+ * parameter.
+ */
+function writtenFrom(target, system, names, locals = null) {
+	const text = referenceFrom(target, system, names.after);
+	return locals?.has(text) ? target : text;
+}
+
+/**
+ * Refuses an edit that would leave a reference meaning another block, before
+ * anything is written.
  *
  * A root block is written by its bare name, and from inside a sub-system that
  * has a block of the same name the bare name means the other one -- there is
@@ -1418,48 +1621,73 @@ export function equationSegments(project, equation, system = '') {
  * `Water` to `Lake` while `A` holds a `Lake` of its own would turn
  * `A.X = Water * 2` into `A.X = Lake * 2`, which reads `A.Lake`: the same
  * block name, a different block, and the model would go on building and
- * running with a different number in it. `pasteBlocks` detects exactly this
- * and reports it; an edit to the model in place has to stop instead, since
- * there is nothing left to report to afterwards.
+ * running with a different number in it. And renaming `A.Lake` to `Water`
+ * leaves `A.X = Water * 2` as it is written, which then reads `A.Water`.
+ * `pasteBlocks` detects the first of these and reports it; an edit to the
+ * model in place has to stop instead, since there is nothing left to report
+ * to afterwards.
  *
- * @param retarget (q, system, block) -> { to, where } for a reference that
- *   the edit changes, or null for one it leaves alone
+ * `newNameOf` and `newSystemOf` are `retargetAll`'s, and `names` what
+ * `namesThrough` says of them.
  */
-function refuseShadowed(project, known, retarget) {
-	const shadowed = [];
+function refuseMisread(project, names, newNameOf, newSystemOf) {
+	const misread = [];
+	const look = (q, system, block, locals = null) => {
+		const means = newNameOf(q) ?? q;
+		const where = newSystemOf(system, block);
+		// One the edit does not touch stays as it is written: by its path,
+		// which finds it from anywhere, or by the bare name it is asked by.
+		const kept = means === q && where === system;
+		const reference = kept ? q : writtenFrom(means, where, names, locals);
+		const own = !kept && !!locals?.has(reference);
+		if (own || resolveReference(reference, where, names.after) !== means) {
+			misread.push({ block: qualifiedName(block), reference, means, where, kept, own });
+		}
+		return null;
+	};
 	forEachEquation(project, (text, system, block, locals) => {
-		rewriteEquation(text, system, known, (q) => {
-			const r = retarget(q, system, block);
-			if (!r) return null;
-			const spelled = referenceFrom(r.to, r.where, known);
-			// A name the edit is about to create resolves to nothing yet, and
-			// that is not a clash: only a spelling that already finds *another*
-			// block is.
-			const found = resolveReference(spelled, r.where, known);
-			if (found && found !== r.to) {
-				shadowed.push({ block: qualifiedName(block), reference: spelled, means: r.to, where: r.where });
-			}
-			return null;
-		}, locals);
+		rewriteEquation(text, system, names.before, (q) => look(q, system, block, locals), locals);
 		return undefined;
 	});
-	if (!shadowed.length) return;
-	const s = shadowed[0];
-	const more = shadowed.length > 1 ? ` (and ${shadowed.length - 1} more)` : '';
+	forEachTarget(project, (ref, system, block) => {
+		const q = resolveReference(ref, system, names.before);
+		if (q != null) look(q, system, block);
+		return ref;
+	});
+	if (!misread.length) return;
+	const s = misread[0];
+	const more = misread.length > 1 ? ` (and ${misread.length - 1} more)` : '';
 	throw new EditError(
-		`'${s.block}' reads '${s.means}', which from inside '${s.where || 'the top level'}' `
-		+ `would have to be written '${s.reference}' -- and there that name means a `
-		+ `different block. Rename or move one of the two first.${more}`,
-		shadowed.map((x) => x.block),
+		s.kept ? `${takesItsPlace(s.block, s.means, s.where)} Choose another name.${more}`
+			: `'${s.block}' reads '${s.means}', which from inside '${s.where || 'the top level'}' `
+				+ `would have to be written '${s.reference}' -- and there that name `
+				+ (s.own ? `is a parameter of its own. Rename one of the two first.${more}`
+					: `means a different block. Rename or move one of the two first.${more}`),
+		misread.map((x) => x.block),
 	);
 }
 
+/** Points what an event acts on, which it names by qualified names, at where the edit puts it. */
+function retargetActions(project, newNameOf) {
+	for (const d of project.events ?? []) {
+		for (const a of d.actions ?? []) {
+			for (const end of ['block', 'from', 'to']) {
+				if (typeof a[end] === 'string' && a[end]) a[end] = newNameOf(a[end]) ?? a[end];
+			}
+		}
+	}
+}
+
+/**
+ * Points every reference to `oldName` at `newName` instead: connection
+ * endpoints, and every equation, each written the way that scope should write
+ * it -- local when the target is in the referrer's own sub-system or at the
+ * root, qualified otherwise.
+ */
 function retargetReferences(project, oldName, newName) {
-	// The old name still has to resolve while the rewrite runs, so the set of
-	// known names is taken to include it.
-	const set = new Set([...blockNames(project), oldName, newName]);
-	const known = (n) => set.has(n);
-	refuseShadowed(project, known, (q, system) => (q === oldName ? { to: newName, where: system } : null));
+	const newNameOf = (n) => (n === oldName ? newName : null);
+	const names = namesThrough(project, newNameOf);
+	refuseMisread(project, names, newNameOf, (system) => system);
 	for (const t of project.transfers ?? []) {
 		if (t.from === oldName) t.from = newName;
 		if (t.to === oldName) t.to = newName;
@@ -1467,29 +1695,25 @@ function retargetReferences(project, oldName, newName) {
 	for (const s of project.inflows ?? []) {
 		if (s.to === oldName) s.to = newName;
 	}
-	for (const d of project.events ?? []) {
-		for (const a of d.actions ?? []) {
-			for (const end of ['block', 'from', 'to']) if (a[end] === oldName) a[end] = newName;
-		}
-	}
+	retargetActions(project, newNameOf);
 	forEachEquation(project, (text, system, block, locals) => rewriteEquation(
-		text, system, known,
-		(q, from) => (q === oldName ? referenceFrom(newName, from, known) : null),
+		text, system, names.before,
+		(q, from) => (q === oldName ? writtenFrom(newName, from, names, locals) : null),
 		locals,
 	));
 	// A reduction names the blocks it reduces instead of writing an equation,
 	// so those names are references too and have to follow the rename.
 	forEachTarget(project, (ref, system) => (
-		resolveReference(ref, system, known) === oldName
-			? referenceFrom(newName, system, known)
+		resolveReference(ref, system, names.before) === oldName
+			? referenceFrom(newName, system, names.after)
 			: ref
 	));
 	// And so does an app built on the model: its sliders and its charts name
 	// blocks by their qualified names. And so do the lists of names the model
 	// keeps outside its blocks: a switch time that went on naming the old one
 	// was a source stepped over, and a sampled input one that no longer varied.
-	retargetAppNames(project, (n) => (n === oldName ? newName : null));
-	retargetMentions(project, (n) => (n === oldName ? newName : null));
+	retargetAppNames(project, newNameOf);
+	retargetMentions(project, newNameOf);
 }
 
 /**
@@ -1546,6 +1770,7 @@ function retargetLayout(project, oldName, newName) {
  * sub-systems. That is `moveBlock`.
  */
 export function renameBlock(project, oldName, newName) {
+	refuseLocked(project, (p) => renameBlock(p, oldName, newName));
 	const found = findBlock(project, oldName);
 	if (!found) throw new EditError(`No block named '${oldName}'`);
 	const system = systemOf(found.block);
@@ -1666,7 +1891,7 @@ export function constancy(project, name, graph = null, context = null) {
 
 	// What it reads of the whole model, which does not depend on the block
 	// asked about: see `constancyContext`.
-	const { reads, kindOf, clockOf } = context ?? constancyContext(project, null, graph);
+	const { reads, kindOf, clockOf, overChain } = context ?? constancyContext(project, null, graph);
 
 	const seen = new Map();
 	const walk = (at, trail) => {
@@ -1679,6 +1904,8 @@ export function constancy(project, name, graph = null, context = null) {
 		let answer;
 		if (kind && VARYING_KINDS.has(kind)) {
 			answer = { constant: false, why: VARYING_WHY[kind], because: null };
+		} else if (overChain.has(at)) {
+			answer = { constant: false, why: 'it is worked out from what the chain holds, which the solver integrates', because: null };
 		} else if (clockOf.get(at)) {
 			answer = { constant: false, why: 'it reads the clock', because: null };
 		} else {
@@ -1693,7 +1920,8 @@ export function constancy(project, name, graph = null, context = null) {
 				// things it reads is the one that moves.
 				const how = VARYING_KINDS.has(kindOf.get(dep))
 					? DEPENDENCY_WHY[kindOf.get(dep)]
-					: clockOf.get(dep) ? 'which reads the clock' : 'which varies';
+					: overChain.has(dep) ? 'which is worked out from what a chain holds'
+						: clockOf.get(dep) ? 'which reads the clock' : 'which varies';
 				// `{}` stands for the block named in `because`, so that a
 				// reader that can draw a link -- the Information view -- can
 				// put one there without hunting for the name in the sentence.
@@ -1719,10 +1947,11 @@ export function constancy(project, name, graph = null, context = null) {
 
 /**
  * What `constancy` reads of the whole model, whichever block it is asked
- * about: who reads whom, what kind each block is, and which of them read the
- * clock. Worked out once by a caller asking about many blocks of one state of
- * the model -- see `modelFacts` -- since it is nearly all of what an answer
- * costs, and handed in.
+ * about: who reads whom, what kind each block is, which of them read the
+ * clock, and which are an operation over a transport -- those have no equation
+ * to say that they read the state. Worked out once by a caller asking about
+ * many blocks of one state of the model -- see `modelFacts` -- since it is
+ * nearly all of what an answer costs, and handed in.
  *
  * @param {Array|null} [links] `influences(project)`, when the caller has it
  * @param {Map|null} [graph] who reads whom, when the caller has that instead
@@ -1734,12 +1963,14 @@ export function constancyContext(project, links = null, graph = null) {
 	// `allBlocks` tags each one with the collection it came from, which is the
 	// kind: the raw model has no field for it.
 	const kindOf = new Map(allBlocks(project).map((b) => [qualifiedName(b), b.kind]));
+	const overChain = new Set((project.expressions ?? [])
+		.filter((b) => tr.roleOf(b) === 'operation' && tr.transportOf(project, b)).map(qualifiedName));
 	const clockOf = new Map();
 	forEachEquation(project, (text, system, block) => {
 		if (readsClock(text)) clockOf.set(qualifiedName(block), true);
 		return undefined;
 	});
-	return { reads, kindOf, clockOf };
+	return { reads, kindOf, clockOf, overChain };
 }
 
 /**
@@ -2267,10 +2498,17 @@ export function modelWarnings(project, { unitProblems = null } = {}) {
 	// Waste packages that cannot fail the way they say: the run refuses them,
 	// and the strip says why before it is tried.
 	for (const p of wasteProblems(project)) out.push({ name: p.name, field: p.field, message: p.message });
-	for (const p of disruptionProblems(project)) out.push({ name: p.name, field: p.field, message: p.message });
+	const off = leftOutOfRun(project);
+	for (const p of disruptionProblems(project, off)) out.push({ name: p.name, field: p.field, message: p.message });
 	out.push(...emptyDimensionWarnings(project));
+	out.push(...blankValueWarnings(project));
+	out.push(...distributionWarnings(project));
+	out.push(...scenarioWarnings(project));
 	out.push(...savedTimeWarnings(project));
 	out.push(...leakingTransferWarnings(project));
+	// A key this format has not got is not read, so one that is misspelt is a
+	// setting left at what it starts as: see ./modelshape.js.
+	for (const p of unknownKeys(project)) out.push({ name: p.name, field: p.key, message: p.message });
 	// A switch time that cannot be resolved, or one outside the run: the model
 	// runs, one corner less accurately than it could. See ./switchtimes.js.
 	for (const p of switchTimeProblems(project)) {
@@ -2279,7 +2517,6 @@ export function modelWarnings(project, { unitProblems = null } = {}) {
 	// None about a block the run leaves out, whatever said it: see
 	// `leftOutOfRun`. What belongs to no block -- a saved time outside the
 	// run -- stays.
-	const off = leftOutOfRun(project);
 	const said = out.filter((w) => w.name == null || !off.has(w.name));
 	// A derived output of a series no run produces, or one that cannot be told
 	// from another: a run leaves it out, and says nothing.
@@ -2377,6 +2614,151 @@ export function emptyDimensionWarnings(project) {
 	return out;
 }
 
+/** What a run reads of a block of these kinds, and takes as 0 where nothing is written. */
+const BLANK_IS_NOUGHT = { parameters: 'value', expressions: 'equation', transfers: 'rate', inflows: 'rate' };
+
+/** Whether nothing is written: a run takes it as 0, and it is shown and warned of as what it is. */
+export const isBlank = (v) => v == null || (typeof v === 'string' && v.trim() === '');
+
+/**
+ * Values, equations and rates that were never written, which a run takes as 0.
+ *
+ * `Number('')` is 0 and so is an empty equation, so a model with one builds and
+ * runs, and a sorption coefficient nobody filled in gives the results of one
+ * that was set to nought. No number box of the editor's can be left empty: this
+ * is a model written by hand or by another program, the JSON tab, or an
+ * equation whose text was taken out.
+ *
+ * Only what a run reads. A default is nobody's where every index has a value
+ * of its own, and an index that is switched off is not in the run. A
+ * transport's counter and its operations have no equation to write (see
+ * ./transport.js). What a compartment starts with and its dy/dt are not here:
+ * leaving them empty is how nought is written there.
+ */
+export function blankValueWarnings(project) {
+	const out = [];
+	for (const [collection, key] of Object.entries(BLANK_IS_NOUGHT)) {
+		for (const block of project?.[collection] ?? []) {
+			if (!block || block.values_by_nuclide || block.transport === 'counter' || block.transport === 'operation') continue;
+			const own = block[key] ?? block.default;
+			const entries = (block.entries ?? []).filter((e) => e?.index && typeof e.index === 'object');
+			if (!isBlank(own) && !entries.some((e) => Object.hasOwn(e, key) && isBlank(e[key]))) continue;
+			const dims = effectiveDims(project, block);
+			const at = valueReader({ [key]: own, entries }, key);
+			const blank = (dims.length ? indexCombinations(project, dims) : [{}]).filter((index) => isBlank(at(index)));
+			if (!blank.length) continue;
+			// Where every one of them is, the block is what has none.
+			const some = dims.length && blank.length < combinationCount(project, dims);
+			const named = blank.slice(0, 3).map((index) => Object.values(index).join('/')).join(', ');
+			const more = blank.length > 3 ? ` and ${(blank.length - 3).toLocaleString('en-US')} more of its indices` : '';
+			out.push({
+				name: qualifiedName(block),
+				field: key,
+				message: `Has no ${key}${some ? ` for ${named}${more}` : ''}, so a run takes it as 0. `
+					+ 'Write one, or 0 if that is what is meant.',
+			});
+		}
+	}
+	return out;
+}
+
+/**
+ * What a probabilistic run does otherwise than the model's distributions say:
+ * an input nothing can be drawn for, which keeps the model's value in every
+ * realisation (`held`), and one that is drawn, and not as it is written. One
+ * for each block and reason, with where in the block it is.
+ *
+ * `open` are held because their kind is chosen and their numbers are not. A
+ * project file may hold hundreds: they are nobody's mistake, so the list of
+ * problems leaves them out, and the window a run is started from counts them.
+ *
+ * As a run reads them: at the indices that are on, and at the points of a table
+ * that is not read whole.
+ *
+ * @returns {Array<{name: string, at: string[], all: boolean, held: boolean, open: boolean, why: string}>}
+ *   `at` names the indices and points, one for each input it is about; `all`
+ *   where there is nothing to tell apart
+ */
+export function distributionFaults(project) {
+	const out = [];
+	// Answered once for each distribution, however many indices share it.
+	const known = new Map();
+	const faultOf = (raw) => {
+		if (!raw) return null;
+		if (!known.has(raw)) {
+			const not = undrawable(raw);
+			const spec = not ? null : specOf(raw);
+			const outside = modeOutside(spec);
+			const why = not?.why ?? drawnInPart(spec) ?? (outside ? `${outside} A probabilistic run then draws values outside the range.` : null)
+				?? nothingLeft(spec) ?? tooFarOut(spec);
+			known.set(raw, why ? { held: !!not, open: !!not?.open, why } : null);
+		}
+		return known.get(raw);
+	};
+	const labelOf = (index) => Object.values(index).join('/');
+	const look = (block, key, specsAt) => {
+		const entries = (block.entries ?? []).filter((e) => e?.index && typeof e.index === 'object');
+		const parts = [block, ...entries];
+		if (!parts.some((h) => specsAt(h[key], {}, h).some(([raw]) => faultOf(raw)))) return;
+		const dims = effectiveDims(project, block);
+		const at = valueReader({ [key]: block[key], entries }, key);
+		const whole = valueReader({ realisations: block.realisations, entries }, 'realisations');
+		const found = new Map();
+		let inputs = 0;
+		for (const index of dims.length ? indexCombinations(project, dims) : [{}]) {
+			for (const [raw, label] of specsAt(at(index), index, { realisations: whole(index) })) {
+				inputs += 1;
+				const fault = faultOf(raw);
+				if (!fault) continue;
+				if (!found.has(fault.why)) found.set(fault.why, { ...fault, at: [] });
+				found.get(fault.why).at.push(label);
+			}
+		}
+		for (const f of found.values()) out.push({ name: qualifiedName(block), all: f.at.length === inputs, ...f });
+	};
+	for (const block of project?.parameters ?? []) {
+		if (block) look(block, 'pdf', (raw, index) => [[raw, labelOf(index)]]);
+	}
+	for (const table of project?.lookups ?? []) {
+		if (!table) continue;
+		look(table, 'points', (points, index, holder) => (holder.realisations != null || !Array.isArray(points) ? []
+			: points.filter((p) => Array.isArray(p) && p[2])
+				.map((p) => [p[2], `the point at ${p[0]}${Object.keys(index).length ? ` of ${labelOf(index)}` : ''}`])));
+	}
+	return out;
+}
+
+/** The same for the list of problems, without the ones that are only not filled in. */
+export function distributionWarnings(project) {
+	return distributionFaults(project).filter((f) => !f.open).map((f) => {
+		const more = f.at.length > 3 ? ` and ${(f.at.length - 3).toLocaleString('en-US')} more` : '';
+		const where = f.all ? '' : `${f.at.slice(0, 3).join(', ')}${more}`;
+		return {
+			name: f.name,
+			field: 'distribution',
+			message: f.held
+				? `Is not sampled${where ? ` for ${where}` : ''}: a probabilistic run keeps the model's value, because ${lowerFirst(f.why)}`
+				: `${where ? `For ${where}: ` : ''}${f.why}`,
+		};
+	});
+}
+
+/** A sentence as the end of another, with the stop it ends in. */
+const lowerFirst = (text) => `${text[0].toLowerCase()}${text.slice(1)}${/\.$/.test(text) ? '' : '.'}`;
+
+/** A chosen scenario the model has not got, or has switched off: a run takes the first, and says nothing. */
+export function scenarioWarnings(project) {
+	const names = scenarioNames(project);
+	const chosen = project?.scenario;
+	if (!names.length || isBlank(chosen) || names.includes(chosen)) return [];
+	const off = (scenarioList(project).indices ?? []).some((i) => i?.name === chosen);
+	return [{
+		name: null, field: 'scenario', goto: 'setting', key: 'scenario',
+		message: `${off ? `'${chosen}' is switched off` : `The model has no scenario called '${chosen}'`}, `
+			+ `so a run uses the first it has, '${names[0]}'.`,
+	}];
+}
+
 /**
  * What is wrong with the output grid without being wrong enough to refuse.
  *
@@ -2419,6 +2801,8 @@ export function savedTimeWarnings(project) {
 		// Nothing at all: the one case that was already said, now said where
 		// the rest of the model's warnings are said.
 		if (!seriesTimes(spec, t0, t1).length) {
+			const none = seriesHasNone(spec, t0, t1);
+			if (none) { say(`Series ${i + 1} ${none}, so it saves nothing.`); return; }
 			say(`${which} is entirely outside ${run}, so it saves nothing. `
 				+ 'Change its ends, or the run’s, or remove it.');
 			return;
@@ -2766,6 +3150,7 @@ export function modelFacts(project) {
  * refers to the block blocks the delete, and is named in the error.
  */
 export function deleteBlock(project, name) {
+	refuseLocked(project, (p) => deleteBlock(p, name));
 	const found = findBlock(project, name);
 	if (!found) throw new EditError(`No block named '${name}'`);
 
@@ -3644,14 +4029,13 @@ export function outsideSeries(project) {
 // --- scenarios --------------------------------------------------------------
 
 /**
- * The scenario index list, if the model has one.
- *
- * Ecolego marks exactly one list with `predefined-type = SCENARIOS`, and it is
- * a root: a sub-set or a mapping of it is the same dimension but not the
- * declaration of it. So the first flagged list is the one.
+ * The scenario index list, if the model has one: the list a run takes its
+ * scenarios from. A sub-set or a mapping that is marked as the scenarios is the
+ * same dimension but not the declaration of it, which is the list it comes from.
  */
 export function scenarioList(project) {
-	return (project?.index_lists ?? []).find((l) => l.for_scenarios) ?? null;
+	const root = scenarioRoot(project?.index_lists);
+	return root == null ? null : project.index_lists.find((l) => l.name === root) ?? null;
 }
 
 /**
@@ -3665,18 +4049,7 @@ export function scenarioList(project) {
  * names, or a sub-set of the scenarios looks like an ordinary dimension.
  */
 export function isScenarioDim(project, name) {
-	const root = scenarioList(project)?.name ?? null;
-	if (!root) return false;
-	const byName = new Map((project?.index_lists ?? []).map((l) => [l.name, l]));
-	let at = name;
-	// Bounded by the number of lists: a cycle in `sub_set_of` is a broken file
-	// rather than a reason to hang.
-	for (let i = 0; at && i <= byName.size; i++) {
-		if (at === root) return true;
-		const list = byName.get(at);
-		at = parentListName(list);
-	}
-	return false;
+	return scenarioLists(project?.index_lists)(name);
 }
 
 /** The scenarios a model offers, by name; the disabled ones do not run. */
@@ -3837,6 +4210,7 @@ export function addIndexList(project, { name, base, indices } = {}) {
  * unassigned, because a half-written mapping is a model that will not build.
  */
 export function setListRole(project, name, role, target = null) {
+	refuseLocked(project, (p) => setListRole(p, name, role, target));
 	assertEditable(project, name);
 	const list = findIndexList(project, name);
 	if (!list) throw new EditError(`No index list named '${name}'`);
@@ -3845,6 +4219,7 @@ export function setListRole(project, name, role, target = null) {
 	}
 
 	if (role === 'plain') {
+		refuseWidened(project, list);
 		delete list.sub_set_of;
 		delete list.mapping;
 		return list;
@@ -3859,19 +4234,31 @@ export function setListRole(project, name, role, target = null) {
 			+ 'mapping has to be taken from a root list.',
 		);
 	}
+	const from = indexLists(project).find((l) => l.sub_set_of === name || l.mapping?.to === name);
+	if (from) {
+		throw new EditError(`'${from.name}' is defined from '${name}', so '${name}' cannot itself be defined from another list.`);
+	}
 
 	if (role === 'sub_set') {
+		if (list.sub_set_of !== parent.name) refuseWidened(project, list);
 		delete list.mapping;
 		list.sub_set_of = parent.name;
 		// A sub-set holds only names its parent has. Anything else would fail
 		// to resolve, so it is dropped here where it can be seen rather than
-		// at the next run.
+		// at the next run -- and with it what a block has a value for there.
 		const have = new Set((parent.indices ?? []).map((i) => i.name));
 		list.indices = (list.indices ?? []).filter((i) => have.has(i.name));
+		for (const kind of KINDS) {
+			for (const block of project[kind] ?? []) {
+				if (!block.entries) continue;
+				block.entries = block.entries.filter((e) => e.index?.[name] == null || have.has(e.index[name]));
+			}
+		}
 		return list;
 	}
 
 	if (role === 'mapping') {
+		refuseWidened(project, list);
 		delete list.sub_set_of;
 		// Kept if it was already mapped to the same list: re-picking the same
 		// target should not throw the pairs away.
@@ -3881,6 +4268,50 @@ export function setListRole(project, name, role, target = null) {
 	}
 
 	throw new EditError(`'${role}' is not a way to define an index list`);
+}
+
+/**
+ * Refuses to let a sub-set become another thing where a flux, or a transport, is
+ * kept to a part of what its ends are over, and it is the sub-set that is that
+ * part or that is what the ends are over: with nothing left to say that the one
+ * is a part of the other, the flux would come to act on all of it.
+ */
+function refuseWidened(project, list) {
+	if (!list.sub_set_of) return;
+	const lists = indexLists(project);
+	const kin = listKin(lists);
+	const index = blockIndex(project);
+	const kept = [];
+	// What the ends are over of the scenarios is no axis of a flux (`sharedDims`),
+	// and a flux kept to a part of those is kept to a part all the same.
+	const turns = (...ends) => ends.flatMap((end) => {
+		const found = end == null ? null : findBlock(project, end, index);
+		return found ? effectiveDims(project, found.block).filter(kin.scenarios) : [];
+	});
+	// The part a block is kept to and the list it is a part of, where the list
+	// in hand is one of the two.
+	const look = (block, dims, gives) => {
+		for (const part of dims) {
+			if (gives.includes(part)) continue;
+			const whole = gives.find((g) => kin.family(g) === kin.family(part));
+			if (whole == null || (part !== list.name && whole !== list.name)) continue;
+			kept.push({ name: `'${qualifiedName(block)}'`, part, whole });
+			return;
+		}
+	};
+	for (const b of connectionsAt(project)) {
+		look(b, b.index_lists ?? [], [...(transferDims(project, b, lists, index)?.dims ?? []), ...turns(b.from, b.to)]);
+	}
+	for (const path of tr.transportPaths(project)) {
+		const { begin } = tr.transportParts(project, path);
+		const given = begin ? transportDims(project, path, lists) : null;
+		if (given) look(begin, effectiveDims(project, begin), [...given.dims, ...turns(...given.from, ...given.to)]);
+	}
+	if (!kept.length) return;
+	const [{ name, part, whole }] = kept;
+	const more = kept.filter((k) => k.part === part && k.whole === whole).length - 1;
+	throw new EditError(`${name}${more ? ` and ${more} more are` : ' is'} kept to '${part}' as a part of `
+		+ `'${whole}', and would come to act on all of it. Change ${more ? 'their' : 'its'} index lists first.`, kept.map((k) => k.name));
 }
 
 /**
@@ -3918,6 +4349,7 @@ export function setMappedIndex(project, name, parentIndex, ownIndex) {
  * follows, so the first is demoted.
  */
 export function setScenarioList(project, name, on = true) {
+	refuseLocked(project, (p) => setScenarioList(p, name, on));
 	const list = findIndexList(project, name);
 	if (!list) throw new EditError(`No index list named '${name}'`);
 	if (on && (list.for_contaminants || list.for_nuclides || list.derived)) {
@@ -3951,6 +4383,7 @@ function uniqueIndexListName(project, base) {
  * sub-set reference and mapping target.
  */
 export function renameIndexList(project, oldName, newName) {
+	refuseLocked(project, (p) => renameIndexList(p, oldName, newName));
 	assertEditable(project, oldName);
 	if (oldName === newName) return;
 	if (!NAME_RE.test(newName)) {
@@ -4008,7 +4441,7 @@ export function indexListUsers(project, name) {
 	}
 	for (const kind of KINDS) {
 		for (const block of project[kind] ?? []) {
-			if ((block.index_lists ?? []).includes(name)) users.push(block.name);
+			if ((block.index_lists ?? []).includes(name)) users.push(qualifiedName(block));
 		}
 	}
 	return [...new Set(users)];
@@ -4053,6 +4486,13 @@ export function addIndex(project, listName, indexName) {
 		const root = materialList(project);
 		if (root && root !== list && !root.indices.some((i) => i.name === indexName)) {
 			root.indices.push({ name: indexName, enabled: true });
+		}
+	} else if (list.sub_set_of) {
+		// Any other sub-set takes what its root has, and a model whose sub-set
+		// has an index of its own does not build.
+		const root = findIndexList(project, list.sub_set_of);
+		if (root && !(root.indices ?? []).some((i) => (i?.name ?? i) === indexName)) {
+			throw new EditError(`'${indexName}' is not in '${root.name}', which '${listName}' is a sub-set of. Add it there first.`);
 		}
 	}
 	const index = { name: indexName, enabled: true };
@@ -4122,6 +4562,7 @@ function addElementFor(project, materialName) {
  * it is a material like stable carbon or water.
  */
 export function removeIndex(project, listName, indexName) {
+	refuseLocked(project, (p) => removeIndex(p, listName, indexName));
 	assertEditable(project, listName);
 	const list = findIndexList(project, listName);
 	if (!list) throw new EditError(`No index list named '${listName}'`);
@@ -4136,6 +4577,8 @@ export function removeIndex(project, listName, indexName) {
 		}
 	}
 	list.indices.splice(at, 1);
+	// What a grouping had under it is under none of its indices.
+	if (list.mapping) list.mapping.pairs = (list.mapping.pairs ?? []).filter((p) => p.from !== indexName);
 
 	// A sub-set cannot keep an index its root has lost, nor a sub-set of that
 	// one, nor a block a value for it there.
@@ -4206,7 +4649,7 @@ function dropEmptyElement(project, materialName) {
  * made in the sub-set, it left the list the sub-set is of without the index.
  * Neither model would load.
  */
-function sharingIndices(project, list) {
+export function sharingIndices(project, list) {
 	const lists = indexLists(project).filter((l) => !l.derived);
 	const kin = new Set([list]);
 	const role = (l) => !!(l.for_contaminants || l.for_nuclides);
@@ -4233,6 +4676,7 @@ function sharingIndices(project, list) {
  * takes every value keyed on it with it -- and adding it back.
  */
 export function renameIndex(project, listName, oldName, newName) {
+	refuseLocked(project, (p) => renameIndex(p, listName, oldName, newName));
 	assertEditable(project, listName);
 	const list = findIndexList(project, listName);
 	if (!list) throw new EditError(`No index list named '${listName}'`);
@@ -4413,11 +4857,17 @@ function syncNuclides(project) {
 /**
  * Sets which index lists a block is indexed by.
  *
+ * Refused for a connection, or a part of a transport, whose lists follow from
+ * other blocks and could not be these (`whyNotIndexed`): put back by the next
+ * settling, the lists returned and the values that had been keyed by them did
+ * not.
+ *
  * @param followed  an array to collect the names of the connections and
  *   reductions whose own dimensions had to follow, for a caller that wants to
  *   say so.
  */
 export function setBlockDimensions(project, blockName, dims, { followed = null } = {}) {
+	refuseLocked(project, (p) => setBlockDimensions(p, blockName, dims));
 	const found = findBlock(project, blockName);
 	if (!found) throw new EditError(`No block named '${blockName}'`);
 	for (const d of dims) {
@@ -4450,27 +4900,26 @@ export function setBlockDimensions(project, blockName, dims, { followed = null }
 			);
 		}
 	}
+	const whyNot = whyNotIndexed(project, found.block, dims);
+	if (whyNot) throw new EditError(whyNot);
+	const before = givenBefore(project, blockName);
 	found.block.index_lists = [...dims];
-	// Entries keyed by a dimension the block no longer has would be rejected
-	// by validation, so drop them here rather than fail later.
-	if (found.block.entries) {
-		found.block.entries = found.block.entries.filter(
-			(e) => Object.keys(e.index ?? {}).every((k) => dims.includes(k)),
-		);
-	}
+	fitEntries(project, found.block);
 	// A connection has to be able to reach both of its endpoints, so changing
-	// a compartment's dimensions changes theirs too.
-	const moved = found.kind === 'compartment'
-		? syncConnectionDims(project, blockName)
+	// what a compartment or a path is indexed by changes theirs too.
+	const moved = HOLDS_INVENTORY.has(found.kind)
+		? syncConnectionDims(project, blockName, before.connections)
 		: [];
 	// The two ends of a transport chain are one compartment repeated, and an
 	// operation over the chain has a value wherever the chain has one, so
 	// all of them follow whichever end was changed.
 	// `TransportBegin.setIndexLists` does the same to End and the operations.
 	moved.push(...syncTransportDims(project, found.block, dims));
+	// So does a transport this block feeds, or is fed by.
+	if (before.chains.size) moved.push(...syncTransportInheritance(project, indexLists(project), before.chains));
 	// And a reduction is its target's shape with one dimension gone, so it
 	// follows the target's dimensions the same way.
-	moved.push(...syncReductionDims(project, blockName));
+	moved.push(...syncReductionDims(project, blockName, before.aggregates));
 	// Collected for the caller rather than returned, because the block is what
 	// this returns and always has been. A caller that runs the syncs again to
 	// find out gets nothing back: they have already been done here, which is
@@ -4494,15 +4943,13 @@ function syncTransportDims(project, block, dims) {
 		if (!other || other === block) continue;
 		const had = [...(other.index_lists ?? [])].sort().join(' ');
 		if (had === [...dims].sort().join(' ')) continue;
-		other.index_lists = [...dims];
-		if (other.entries) {
-			other.entries = other.entries.filter(
-				(e) => Object.keys(e.index ?? {}).every((k) => dims.includes(k)),
-			);
-		}
 		const name = qualifiedName(other);
+		const end = tr.roleOf(other) !== 'operation';
+		const before = end ? connectionsGiven(project, name) : null;
+		other.index_lists = [...dims];
+		fitEntries(project, other);
 		followed.push(name);
-		if (tr.roleOf(other) !== 'operation') followed.push(...syncConnectionDims(project, name));
+		if (end) followed.push(...syncConnectionDims(project, name, before));
 	}
 	return followed;
 }
@@ -4517,66 +4964,172 @@ function syncTransportDims(project, block, dims) {
  *
  * Where the ends do not correspond at all, which Ecolego refuses outright,
  * there is no intersection to take and the flux falls back to the **union** of
- * the two: fewer than that and it cannot say which cell of the endpoint it
- * moves. The union reaches both ends by adding its cells up at whichever end
- * is the narrower, which is a real thing to want and is the one shape this
- * tool allows where the desktop tool refuses -- but only where the flux says
- * `sum_extra_indices`. See `summedFluxDims`.
+ * the two (`endsGive`), which reaches both ends by adding its cells up at
+ * whichever is the narrower. That is a real thing to want and is the one shape
+ * this tool allows where the desktop tool refuses -- but only where the flux
+ * says `sum_extra_indices`. See `summedFluxDims`.
+ *
+ * @param {Map} [was]  what each connection was given by its ends before the
+ *   edit, from `connectionsGiven`
  */
-export function syncConnectionDims(project, compartmentName = null) {
-	const dimsOf = (name) => {
-		if (name == null) return [];
-		const f = findBlock(project, name);
-		return f ? effectiveDims(project, f.block) : [];
+export function syncConnectionDims(project, compartmentName = null, was = null) {
+	const lists = indexLists(project);
+	const kin = listKin(lists);
+	return connectionsAt(project, compartmentName)
+		.filter((b) => settleConnection(project, b, endsGive(project, b, lists, kin), kin, was?.get(b) ?? null))
+		.map((b) => b.name);
+}
+
+/** The transfers and inflows with an end at a block, or all there are. */
+function connectionsAt(project, name = null) {
+	return [
+		...(project.transfers ?? []).filter((t) => name == null || t.from === name || t.to === name),
+		...(project.inflows ?? []).filter((s) => name == null || s.to === name),
+	];
+}
+
+/**
+ * What the ends of a connection give it to be indexed by: what they share --
+ * see `transferDims` -- or, where they do not correspond, all that either of
+ * them has. With less than that the flux could not say which cell of an end it
+ * moves.
+ */
+function endsGive(project, block, lists = indexLists(project), kin = listKin(lists)) {
+	const shared = transferDims(project, block, lists);
+	if (shared) return [...shared.dims];
+	return unitedDims(lists, [block.from, block.to].map((name) => {
+		const found = name == null ? null : findBlock(project, name);
+		return found ? effectiveDims(project, found.block) : [];
+	}), kin);
+}
+
+/** What the ends of each connection at a block give it, as the model stands. */
+function connectionsGiven(project, name) {
+	const lists = indexLists(project);
+	const kin = listKin(lists);
+	return new Map(connectionsAt(project, name).map((b) => [b, endsGive(project, b, lists, kin)]));
+}
+
+/**
+ * What the blocks that hang on this one are given by the blocks they hang on,
+ * taken before an edit of its lists: the connections at it, the transports it
+ * feeds or is fed by, and the aggregates that read it.
+ *
+ * Without it a list that came from an end cannot be told from one the modeller
+ * chose. A flux was on the wetlands because both its ends were; its ends were
+ * given every object, and it stayed on the wetlands, which nobody had said.
+ */
+function givenBefore(project, name) {
+	const lists = indexLists(project);
+	const kin = listKin(lists);
+	const known = knownNames(project);
+	return {
+		connections: connectionsGiven(project, name),
+		chains: new Map(tr.transportPaths(project)
+			.filter((path) => { const e = transportEnds(project, path); return e.from.includes(name) || e.to.includes(name); })
+			.map((path) => [path, transportDims(project, path, lists)?.dims ?? null])),
+		aggregates: new Map((project.block_reductions ?? [])
+			.map((g) => [g, aggregated(g, known)]).filter(([, targets]) => targets.includes(name))
+			.map(([g, targets]) => [g, targetsGive(project, targets, lists, kin)])),
 	};
-	const wanted = (block) => {
-		const shared = transferDims(project, block);
-		if (shared) return shared.dims;
-		const union = [];
-		for (const d of [...dimsOf(block.from), ...dimsOf(block.to)]) {
-			if (!union.includes(d)) union.push(d);
-		}
-		return union;
-	};
+}
 
-	const touched = [];
-
-	for (const t of project.transfers ?? []) {
-		if (compartmentName != null
-			&& t.from !== compartmentName && t.to !== compartmentName) continue;
-		// A narrower dimension the model states is the modeller's, not a stale
-		// one: a flux over some of what its ends share stays as written. Same
-		// rule as `syncTransferDimensions`, which does this after every edit.
-		const want = wanted(t);
-		if (narrows(project, t.index_lists ?? [], want)) continue;
-		if (!sameList(t.index_lists ?? [], want)) {
-			t.index_lists = want;
-			pruneEntriesToDims(t, want);
-			touched.push(t.name);
-		}
+/**
+ * The lists of a block that hangs on others, given what those give it.
+ *
+ * Each list they give, or in its place a part of it that the block is on by the
+ * modeller's word; and, where `extra` lets it, a list of the block's own that
+ * they have nothing to do with. What else it had no longer follows from
+ * anything, which is what a list left behind by an edit is.
+ *
+ * @param {string[]|null} was  what they gave it before, where that is known: a
+ *   list among those came from them and goes as they do
+ * @param {{stated?: boolean}} [how]  `stated`: its lists stand as they are where
+ *   the ends have not moved. A part of theirs that has come to have an index they
+ *   have not, or none at all, is still the part that was meant: the build says
+ *   what is wrong with it, where the whole list in its place would have the flux
+ *   act on what it was kept from
+ * @returns {string[]} `dims` itself where the block may stay as it is
+ */
+function followingDims(dims, gives, kin, was, extra, { stated = false } = {}) {
+	const own = (d) => !was?.includes(d);
+	const asStated = (g) => (stated && !dims.includes(g) ? dims.find((d) => !gives.includes(d) && kin.partOf(d, kin.family(g))) : null);
+	const next = gives.map((g) => dims.find((d) => d !== g && own(d) && kin.within(d, g)) ?? asStated(g) ?? g);
+	for (const d of dims) {
+		if (own(d) && !gives.some((g) => kin.root(g) === kin.root(d)) && extra(d)) next.push(d);
 	}
+	return next.length === dims.length && next.every((d) => dims.includes(d)) ? dims : next;
+}
 
-	for (const src of project.inflows ?? []) {
-		if (compartmentName != null && src.to !== compartmentName) continue;
-		const want = wanted(src);
-		if (narrows(project, src.index_lists ?? [], want)) continue;
-		if (!sameList(src.index_lists ?? [], want)) {
-			src.index_lists = want;
-			pruneEntriesToDims(src, want);
-			touched.push(src.name);
-		}
-	}
+/**
+ * The lists a connection has of its own: one the flux is added up over, where
+ * it says so, and the scenarios, one of which is live at a time -- a rate for
+ * each of them adds nothing up.
+ */
+const ownOfConnection = (block, kin) => (d) => block.sum_extra_indices === true
+	|| block.sum_extra_indices === 'true' || kin.scenarios(d);
 
-	return touched;
+/** Gives a connection the lists that follow from its ends. Says whether they changed. */
+function settleConnection(project, block, gives, kin, was = null, how = {}) {
+	const had = block.index_lists ?? [];
+	const dims = followingDims(had, gives, kin, was, ownOfConnection(block, kin), how);
+	if (dims === had) return false;
+	block.index_lists = [...dims];
+	fitEntries(project, block, kin);
+	return true;
 }
 
 const sameList = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 
-function pruneEntriesToDims(block, dims) {
-	if (!block.entries) return;
-	block.entries = block.entries.filter(
-		(e) => Object.keys(e.index ?? {}).every((k) => dims.includes(k)),
-	);
+/**
+ * What edits have taken out of a model of values set per index, since that was
+ * last asked for.
+ *
+ * Kept here and not returned by each edit. Which blocks lose something follows
+ * from how they hang together -- the lists of a compartment set those of every
+ * connection at it, of the transport it feeds and what that delivers to -- and
+ * the settling after any edit at all can be what does it. Whoever shows the
+ * model asks once the edit is done (`takeValuesGone`), and says so.
+ */
+const valuesGone = new WeakMap();
+
+/** What has gone since this was last asked: `[{ name, values }]`, a block at a time. */
+export function takeValuesGone(project) {
+	const gone = valuesGone.get(project);
+	valuesGone.delete(project);
+	return [...(gone ?? [])].map(([block, values]) => ({ name: qualifiedName(block), values }));
+}
+
+/**
+ * Keeps a block's values per index to the lists it is indexed by.
+ *
+ * A value belongs to its index, whichever list the index is looked at in: where
+ * a list has given way to another of its family (`listKin`) -- to a part of it,
+ * or to the whole -- the values go over to that one, all but those of an index
+ * it has not got. What was keyed by a list that is simply gone has nothing left
+ * to be a value for, and a model that held it still would not load.
+ */
+function fitEntries(project, block, kin = listKin(indexLists(project))) {
+	const had = block.entries;
+	if (!Array.isArray(had) || !had.length) return;
+	const dims = block.index_lists ?? [];
+	const kept = had.filter((e) => {
+		const index = e?.index ?? {};
+		if (Object.keys(index).every((d) => dims.includes(d))) return true;
+		const now = {};
+		for (const [d, at] of Object.entries(index)) {
+			const to = dims.includes(d) ? d : dims.find((x) => kin.family(x) === kin.family(d));
+			if (to == null || Object.hasOwn(now, to) || (to !== d && !kin.has(to, at))) return false;
+			now[to] = at;
+		}
+		e.index = now;
+		return true;
+	});
+	if (kept.length === had.length) return;
+	block.entries = kept;
+	const gone = valuesGone.get(project) ?? new Map();
+	gone.set(block, (gone.get(block) ?? 0) + had.length - kept.length);
+	valuesGone.set(project, gone);
 }
 
 // --- per-index entries ------------------------------------------------------
@@ -4606,7 +5159,35 @@ export const ENTRY_KEY = {
 	// A disruptive event has no value per index; its time is the field the
 	// panel edits first.
 	event: 'at',
+	// The blocks that remember, and the trigger that drives them: what one is
+	// of comes first, and what else it goes by stands beside it.
+	min_max: 'target',
+	running_mean: 'target',
+	snapshot: 'target',
+	delay: 'target',
+	trigger: 'first',
 };
+
+/**
+ * What the value itself is called where "value" would not say it: the first
+ * column of the grid, and the Information view's list of what is set. In the
+ * words of the block's own form.
+ */
+export const ENTRY_LABEL = {
+	farfield: FARF_LABEL.kd_f,
+	min_max: 'watching',
+	running_mean: 'watching',
+	snapshot: 'watching',
+	delay: 'watching',
+	trigger: 'first',
+};
+
+/** The triggers that drive a recording, each of which an index may have its own of. */
+const RECORDING = [
+	['reset_trigger', 'reset at', 'The trigger that begins the recording again at this index.'],
+	['start_trigger', 'start at', 'The trigger that begins the recording at this index: nothing is recorded before it fires.'],
+	['stop_trigger', 'stop at', 'The trigger that ends the recording at this index.'],
+].map(([key, label, title]) => ({ key, label, title: `${title} The first choice is the block’s own.`, trigger: true }));
 
 /**
  * Per-index properties that are not the block's value.
@@ -4645,6 +5226,7 @@ export const ENTRY_EXTRA = {
 		// box takes one and checks it as one -- see `equation` in the panel.
 		key: 'dydt',
 		equation: true,
+		self: true,
 		label: 'dy/dt',
 		title: 'An extra term in the rate of change of this index, added to what its '
 			+ 'transfers and decay give. Blank uses the compartment’s own; may read '
@@ -4687,12 +5269,56 @@ export const ENTRY_EXTRA = {
 		label: WASTE_LABEL[key],
 		title: WASTE_HELP[key],
 	})),
+	min_max: RECORDING,
+	running_mean: RECORDING,
+	snapshot: [{
+		key: 'trigger',
+		trigger: true,
+		label: 'taken at',
+		title: 'The trigger that takes the snapshot at this index. The first choice is the block’s own.',
+	}, {
+		key: 'initial',
+		equation: true,
+		label: 'before then',
+		title: 'What this index reads until the trigger first fires. Blank uses the block’s own.',
+	}],
+	delay: [{
+		key: 'delay',
+		equation: true,
+		label: 'delayed by',
+		title: 'How long ago it reports, at this index. Blank uses the block’s own.',
+	}],
+	trigger: [{
+		key: 'second',
+		equation: true,
+		label: 'second',
+		title: 'What the first is compared with at this index. Blank uses the block’s own.',
+	}, {
+		key: 'direction',
+		choices: DIRECTIONS,
+		label: 'fires',
+		title: 'Which way the first must be going past the second at this index. The first choice is the block’s own.',
+	}],
 };
 
 /** The value keys a kind's per-index grid edits, the block's value first. */
 export function entryKeys(kind) {
 	return [ENTRY_KEY[kind], ...(ENTRY_EXTRA[kind] ?? []).map((x) => x.key)]
 		.filter(Boolean);
+}
+
+/**
+ * Those of them that a run reads of this block, which is all of them but for
+ * the few whose value is another block's to say: the last compartment of a
+ * transport starts as the first one does, an operation over a transport and
+ * its counter are worked out from the chain, and a release is what the path it
+ * leaves has let go.
+ */
+export function entryKeysOf(project, block, kind) {
+	const role = tr.transportOf(project, block) ? tr.roleOf(block) : null;
+	if (role === 'operation' || role === 'counter') return [];
+	if (kind === 'transfer' && isReleaseTransfer(project, block)) return [];
+	return entryKeys(kind).filter((key) => role !== 'end' || key !== 'initial');
 }
 
 /**
@@ -4703,8 +5329,7 @@ export function entryKeys(kind) {
  * there has one combination set, and a count that said none would be wrong in
  * the badge, in the grid and in the list of what to show.
  */
-export function setIndexes(block, kind) {
-	const keys = entryKeys(kind);
+export function setIndexes(block, kind, keys = entryKeys(kind)) {
 	return (block?.entries ?? [])
 		.filter((e) => keys.some((k) => Object.prototype.hasOwnProperty.call(e, k)))
 		.map((e) => e.index ?? {});
@@ -4799,7 +5424,7 @@ export function switchedOffText(off) {
  */
 export function entryCounts(project, block, kind, dims) {
 	const offOf = switchedOff(project, dims);
-	const set = setIndexes(block, kind);
+	const set = setIndexes(block, kind, entryKeysOf(project, block, kind));
 	const off = set.filter((index) => offOf(index)).length;
 	return { total: combinationCount(project, dims), set: set.length - off, off };
 }
@@ -4815,7 +5440,7 @@ export function entryCounts(project, block, kind, dims) {
 export function entryRows(project, block, kind, dims) {
 	const rows = indexCombinations(project, dims).map((index) => ({ index, off: null }));
 	const offOf = switchedOff(project, dims);
-	const dormant = setIndexes(block, kind)
+	const dormant = setIndexes(block, kind, entryKeysOf(project, block, kind))
 		.map((index) => ({ index, off: offOf(index) }))
 		.filter((row) => row.off);
 	if (!dormant.length) return rows;
@@ -4966,12 +5591,69 @@ export function clearEntryValue(project, blockName, index, key) {
 }
 
 /**
+ * The place of a parameter's value, by the name a sample, a sweep and the
+ * optimiser have for it: `Kd[granite][I-129]`, an index for each list the
+ * parameter is over (`slotLabel` in ../sim/localsens.js).
+ *
+ * But for the scenarios. A run is of one of them, so the name says nothing of
+ * it, and a parameter over the scenarios is read at the one that runs -- which
+ * is then where its value is written.
+ *
+ * @returns {{name: string, block: object, index: object}|null} null where the
+ *   model has no such parameter
+ */
+export function parameterNamed(project, key) {
+	const m = /^([^[]+)((?:\[[^\]]*\])*)$/.exec(String(key ?? ''));
+	const found = m ? findBlock(project, m[1]) : null;
+	if (found?.kind !== 'parameter') return null;
+	const names = [...m[2].matchAll(/\[([^\]]*)\]/g)].map((x) => x[1]);
+	const dims = effectiveDims(project, found.block);
+	const own = dims.filter((d) => !isScenarioDim(project, d));
+	if (own.length !== names.length) return null;
+	const index = Object.fromEntries(own.map((d, k) => [d, names[k]]));
+	if (own.length === dims.length) return { name: m[1], block: found.block, index };
+	// By the run's own rule: a sub-set of the scenarios has the one of the same
+	// name, a grouping of them the one it is in, and either may have none.
+	const space = new IndexSpace(indexLists(project));
+	space.setScenario(activeScenario(project));
+	return { name: m[1], block: found.block, index: space.pinScenario(dims, index) };
+}
+
+/**
+ * Writes values into a model where a run reads them: `{key, value}` each, `key`
+ * as `parameterNamed` takes it.
+ *
+ * @returns {number} how many of them the model has a place for
+ */
+export function writeValues(project, values) {
+	let n = 0;
+	for (const { key, value } of values) {
+		const at = parameterNamed(project, key);
+		if (!at) continue;
+		if (Object.keys(at.index).length) setEntryValue(project, at.name, at.index, 'value', value);
+		else at.block.value = value;
+		n += 1;
+	}
+	return n;
+}
+
+/**
+ * The same as an edit of the model: an answer worked out over several
+ * parameters is taken whole, so where one of them is locked none is changed.
+ */
+export function takeValues(project, values) {
+	refuseLocked(project, (p) => writeValues(p, values));
+	return writeValues(project, values);
+}
+
+/**
  * Re-attaches one end of a connection.
  *
  * @param end     'from' or 'to'
  * @param target  a compartment name, or null for outside the model
  */
 export function setConnectionEnd(project, name, end, target) {
+	refuseLocked(project, (p) => setConnectionEnd(p, name, end, target));
 	const found = findBlock(project, name);
 	if (!found) throw new EditError(`No connection named '${name}'`);
 	const conn = found.block;
@@ -4984,7 +5666,9 @@ export function setConnectionEnd(project, name, end, target) {
 		if (target == null) throw new EditError('A source needs a target compartment');
 		const problem = endpointProblem(project, target, 'to');
 		if (problem) throw new EditError(problem);
+		const settle = beforeMoving(project, conn);
 		conn.to = target;
+		settle();
 		rehome(project, conn);
 		return conn;
 	}
@@ -5014,7 +5698,9 @@ export function setConnectionEnd(project, name, end, target) {
 		if (taken) throw new EditError(taken);
 	}
 
+	const settle = beforeMoving(project, conn);
 	conn[end] = target;
+	settle();
 	// An absolute flux has no donor to multiply by.
 	if (conn.from == null) conn.multiply_by_donor = false;
 	// Moving the donor end onto a path makes it a release: the rate becomes
@@ -5030,6 +5716,27 @@ export function setConnectionEnd(project, name, end, target) {
 	// whichever sub-system it now flows out of.
 	rehome(project, conn);
 	return conn;
+}
+
+/**
+ * Ready to settle what a connection's ends decide, once one of them has been
+ * moved: its own lists, and those of a transport it feeds or is fed by. Asked
+ * for before the move, for what it was given then -- see `givenBefore`.
+ *
+ * Where its ends do not correspond it is given what one drawn between them
+ * would be. Left on the lists of the block it came from, it named a dimension
+ * neither end has, and the model would not build.
+ */
+function beforeMoving(project, conn) {
+	const lists = indexLists(project);
+	const kin = listKin(lists);
+	const was = endsGive(project, conn, lists, kin);
+	const chains = new Map(tr.transportPaths(project)
+		.map((path) => [path, transportDims(project, path, lists)?.dims ?? null]));
+	return () => {
+		if (chains.size) syncTransportInheritance(project, lists, chains);
+		settleConnection(project, conn, endsGive(project, conn, lists, kin), kin, was);
+	};
 }
 
 /** Moves a connection to the sub-system its endpoints now put it in. */
@@ -5254,7 +5961,7 @@ export function setGroup(project, names, target = null) {
 		changed.push(name);
 		if (kind !== 'block') continue;
 		const found = findBlock(project, name);
-		if (!['compartment', 'farfield', 'waste_package'].includes(found.kind)) continue;
+		if (!HOLDS_INVENTORY.has(found.kind)) continue;
 		const attached = [
 			...(project.transfers ?? []).filter((t) => t.from === name),
 			...(project.inflows ?? []).filter((s) => s.to === name),
@@ -5527,6 +6234,16 @@ export const transportOf = tr.transportOf;
 export const transportRole = tr.roleOf;
 export const transportNumber = tr.transportNumber;
 export const transportProblems = tr.transportProblems;
+
+/**
+ * The compartment whose initial inventory a compartment starts with: its own,
+ * but for the last of a transport. Every compartment of the chain starts as the
+ * first one says, and what is written in the last is read by no run.
+ */
+export function startsAs(project, block) {
+	const path = tr.roleOf(block) === 'end' ? tr.transportOf(project, block) : null;
+	return (path && tr.transportParts(project, path).begin) || block;
+}
 
 /**
  * What a block is called in a panel: its part in a transport, when it is one
@@ -6134,20 +6851,13 @@ export function clearDiagramLayout(project) {
  * `NearField.Water`, and moving that expression to the top level without
  * touching its text leaves it reading a different block of the same name --
  * the wrong answer, with nothing to say so.
+ *
+ * Refused, with the model as it was, where a reference cannot be written so
+ * that it goes on meaning its block: see `refuseMisread`.
  */
-function retargetAll(project, newNameOf, newSystemOf, alsoKnown = null) {
-	// `alsoKnown` are names that will exist when this edit is done but do not
-	// yet -- the new spellings of blocks that are moving. Without them
-	// `referenceFrom` cannot tell that a local reference still finds its
-	// block, and writes the full path instead of leaving the text alone.
-	const here = knownNames(project);
-	const known = alsoKnown ? (n) => here(n) || alsoKnown.has(n) : here;
-
-	refuseShadowed(project, known, (q, system, block) => {
-		const to = newNameOf(q) ?? q;
-		const where = newSystemOf(system, block);
-		return to === q && where === system ? null : { to, where };
-	});
+function retargetAll(project, newNameOf, newSystemOf) {
+	const names = namesThrough(project, newNameOf);
+	refuseMisread(project, names, newNameOf, newSystemOf);
 
 	for (const conn of [...(project.transfers ?? []), ...(project.inflows ?? [])]) {
 		for (const end of ['from', 'to']) {
@@ -6155,8 +6865,9 @@ function retargetAll(project, newNameOf, newSystemOf, alsoKnown = null) {
 			conn[end] = newNameOf(conn[end]) ?? conn[end];
 		}
 	}
-	forEachEquation(project, (text, system, block) => rewriteEquation(
-		text, system, known,
+	retargetActions(project, newNameOf);
+	forEachEquation(project, (text, system, block, locals) => rewriteEquation(
+		text, system, names.before,
 		(q) => {
 			const to = newNameOf(q) ?? q;
 			const where = newSystemOf(system, block);
@@ -6164,8 +6875,9 @@ function retargetAll(project, newNameOf, newSystemOf, alsoKnown = null) {
 			// user wrote it. Re-emitting every reference in the model on every
 			// rename would reformat equations nobody touched.
 			if (to === q && where === system) return null;
-			return referenceFrom(to, where, known);
+			return writtenFrom(to, where, names, locals);
 		},
+		locals,
 	));
 	// A reduction names the blocks it reduces instead of writing an equation,
 	// so those names are references too -- and this walker is the reason they
@@ -6176,12 +6888,12 @@ function retargetAll(project, newNameOf, newSystemOf, alsoKnown = null) {
 	// that name, and the model went on building and running with a different
 	// number in it.
 	forEachTarget(project, (ref, system, block) => {
-		const q = resolveReference(ref, system, known);
+		const q = resolveReference(ref, system, names.before);
 		if (!q) return ref;
 		const to = newNameOf(q) ?? q;
 		const where = newSystemOf(system, block);
 		if (to === q && where === system) return ref;
-		return referenceFrom(to, where, known);
+		return referenceFrom(to, where, names.after);
 	});
 	// An app names blocks by their qualified names, which is exactly what a
 	// move or a sub-system rename changes; and a shape of a scene may name a
@@ -6312,6 +7024,7 @@ export function addSystem(project, { name, parent = '', allow = null } = {}) {
 
 /** Renames a sub-system, and every name inside it, following the references. */
 export function renameSystem(project, path, newName) {
+	refuseLocked(project, (p) => renameSystem(p, path, newName));
 	if (!path) throw new EditError('The model itself has no name to change');
 	if (!systems(project).includes(path)) {
 		throw new EditError(`No sub-system named '${path}'`);
@@ -6363,6 +7076,7 @@ export function renameSystem(project, path, newName) {
  * @returns {string} the path it now has.
  */
 export function moveSystem(project, path, parent = '') {
+	refuseLocked(project, (p) => moveSystem(p, path, parent));
 	if (!path) throw new EditError('The model itself cannot be moved');
 	if (!systems(project).includes(path)) {
 		throw new EditError(`No sub-system named '${path}'`);
@@ -6414,15 +7128,7 @@ function relocateSystem(project, path, target) {
 		if (!isWithin(systemOf(b), path)) continue;
 		moved.set(qualifiedName(b), qualify(reparent(systemOf(b), path, target), b.name));
 	}
-	// The rewriter is told the names these blocks are about to wear as well as
-	// the ones they wear now. A reference *inside* the sub-system was written
-	// local, and has to stay local: knowing only the old names,
-	// `referenceFrom` could not find the block it was spelling and fell back
-	// to the full path, so renaming a sub-system quietly rewrote every
-	// equation in it into a form nobody had typed.
-	retargetAll(project, (n) => moved.get(n) ?? null,
-		(system) => reparent(system, path, target),
-		new Set(moved.values()));
+	retargetAll(project, (n) => moved.get(n) ?? null, (system) => reparent(system, path, target));
 	// The sub-systems inside it go along as well: each has a layout entry of
 	// its own, keyed by its path -- its node on the canvas it is drawn on, its
 	// place on the transfer grid. Followed for the blocks alone, those were
@@ -6473,6 +7179,7 @@ function relocateSystem(project, path, target) {
  * mis-click is not a thing an editor should make easy.
  */
 export function deleteSystem(project, path, { contents = 'move' } = {}) {
+	refuseLocked(project, (p) => deleteSystem(p, path, { contents }));
 	if (!path) throw new EditError('The model itself cannot be removed');
 	if (!systems(project).includes(path)) {
 		throw new EditError(`No sub-system named '${path}'`);
@@ -6519,7 +7226,13 @@ export function deleteSystem(project, path, { contents = 'move' } = {}) {
 		// Shallowest first, so a deeper one can be hung off whatever its
 		// parent has just become rather than working the path out twice.
 		systemsOut = new Map();
-		const takenSystems = new Set(systems(project).filter((p) => !isWithin(p, path)));
+		// Blocks and sub-systems share one namespace, so what comes out is
+		// numbered past either. What is inside has left its own names.
+		const outside = [
+			...systems(project).filter((p) => !isWithin(p, path)),
+			...allBlocks(project).filter((b) => !isWithin(systemOf(b), path)).map((b) => qualifiedName(b)),
+		];
+		const takenSystems = new Set(outside);
 		const nested = systems(project)
 			.filter((p) => isWithin(p, path) && p !== path)
 			.sort((a, b) => parts(a).length - parts(b).length);
@@ -6561,21 +7274,21 @@ export function deleteSystem(project, path, { contents = 'move' } = {}) {
 			.map((p) => [p, outGroup(gr.groupOfSystem(project, p, groupIdx))]));
 		const groupsOut = [...groupIdx.values()].filter((g) => isWithin(g.system, path));
 
-		// Names that would collide once the wrapper is gone are numbered.
+		// Names that would collide once the wrapper is gone are numbered, and
+		// so are those an equation there reads a block of the top level by.
 		const moved = new Map();
-		const taken = new Set(blockNames(project));
+		const taken = new Set([...outside, ...systemsOut.values()]);
+		const read = parent ? topLevelReads(project, (system) => homeOf(system) === parent) : null;
 		for (const b of allBlocks(project)) {
 			if (!isWithin(systemOf(b), path)) continue;
 			const to = homeOf(systemOf(b));
+			const taking = (local) => taken.has(qualify(to, local)) || (to === parent && !!read?.has(local));
 			let local = b.name;
-			for (let i = 1; taken.has(qualify(to, local)); i++) local = `${b.name}${i}`;
+			for (let i = 1; taking(local); i++) local = `${b.name}${i}`;
 			taken.add(qualify(to, local));
 			moved.set(qualifiedName(b), qualify(to, local));
 		}
-		// With the names the blocks are about to wear, as `relocateSystem`
-		// does: without them a local reference inside a dissolved nested
-		// sub-system was rewritten to its full path.
-		retargetAll(project, (n) => moved.get(n) ?? null, homeOf, new Set(moved.values()));
+		retargetAll(project, (n) => moved.get(n) ?? null, homeOf);
 		retargetLayoutAll(project, (n) => moved.get(n) ?? null);
 		for (const b of allBlocksLive(project)) {
 			const was = qualifiedName(b);
@@ -6659,101 +7372,32 @@ export function deleteSystem(project, path, { contents = 'move' } = {}) {
 }
 
 /**
- * Re-homes the connections that belong with a compartment.
- *
- * A transfer lives in its donor's sub-system, so a compartment that moves
- * takes its outgoing transfers with it -- and its source terms, which have no
- * donor and follow their receiver. What flows *into* it stays where it is,
- * with the donors it comes from.
- */
-function rehomeConnections(project, name, record = null) {
-	const home = parentOf(name);
-	const attached = [
-		...(project.transfers ?? []).filter((t) => t.from === name),
-		...(project.inflows ?? []).filter((s) => s.to === name),
-	];
-	for (const conn of attached) {
-		if (systemOf(conn) === home) continue;
-		const was = qualifiedName(conn);
-		moveBlock(project, was, home, record);
-	}
-}
-
-/**
  * Moves one block into another sub-system, renaming it if the name is taken.
  *
- * `record`, when given, collects every move this makes -- the block's own and
- * any connection carried along with it -- keyed by the name each had before.
+ * @returns {string} what it is called now.
  */
-export function moveBlock(project, name, system = '', record = null) {
-	const found = findBlock(project, name);
-	if (!found) throw new EditError(`No block named '${name}'`);
-	if (system && !systems(project).includes(system)) {
-		throw new EditError(`No sub-system named '${system}'`);
-	}
-	const block = found.block;
-	// Already there. Still recorded: the map answers "where is each of the
-	// blocks I named now", and the answer for this one is "where it was".
-	if (systemOf(block) === system) { record?.set(name, name); return name; }
-	// A part of a transport stays in it: the chain is those blocks, and moving
-	// one out would leave a transport with no Begin. the rule for what may be moved where
-	// refuses the same move for Begin, End, N and the counter; an operation is
-	// held too, since it is a sum or a mean over this chain and means nothing
-	// beside another. There is no way to make one an ordinary block: a
-	// transport is deleted whole or kept whole.
-	const home = tr.transportOf(project, block);
-	if (home) {
-		throw new EditError(
-			`'${block.name}' is the ${tr.ROLE_LABEL[tr.roleOf(block)].toLowerCase()} of `
-			+ `'${home}' and stays in it.`,
-		);
-	}
-	// A part that has somehow lost its transport -- a copy pasted loose, a
-	// block edited by hand -- is a plain block wherever it lands.
-	if (tr.roleOf(block)) delete block.transport;
-
-	let local = block.name;
-	for (let i = 1; nameTaken(project, qualify(system, local)); i++) local = `${block.name}${i}`;
-	const target = qualify(system, local);
-
-	// The moved block's own equations are re-read from where it lands; every
-	// other block's stay where they were written. The name it is about to
-	// wear is passed as known, so a neighbour in the sub-system it lands in
-	// goes on reading it by its bare name rather than its full path.
-	retargetAll(project,
-		(n) => (n === name ? target : null),
-		(s, b) => (b === block ? system : s),
-		new Set([target]));
-	retargetLayoutAll(project, (n) => (n === name ? target : null));
-	block.name = local;
-	if (system) block.system = system;
-	else delete block.system;
-	// A group is a set of one sub-system's blocks, so a block that leaves the
-	// sub-system leaves its group. See ./groups.js.
-	delete block.group;
-	record?.set(name, target);
-	// The connections that belong with it go too, or a transfer would be left
-	// in a sub-system its donor has left.
-	if (found.kind === 'compartment') rehomeConnections(project, target, record);
-	return target;
+export function moveBlock(project, name, system = '') {
+	return moveBlocks(project, [name], system).get(name);
 }
 
 /**
  * Moves several blocks into the same sub-system, as one edit.
  *
- * Not a loop the caller can write for itself: a name that is free when the
- * first block lands may be taken by the time the third does, and each move
- * rewrites the references of the ones still to come. Doing it here means the
- * whole set either arrives or nothing does -- a half-moved selection is a
- * model with references pointing at both worlds.
+ * All of them at once, and not one after another: every name they will have is
+ * settled first, and then every reference in the model is written anew, once,
+ * for where its block and the one it reads will both be. So a block that reads
+ * another of the set finds it, whichever was named first, and the whole set
+ * arrives or nothing does -- a half-moved selection is a model with references
+ * pointing at both worlds.
  *
  * A block already in `system` is left alone rather than being refused, so
  * dropping a selection that partly overlaps its target does the obvious thing.
  *
  * @returns {Map<string, string>} old qualified name -> new one, in the order
- *   they were moved.
+ *   they were named: a block's connections after it.
  */
-export function moveBlocks(project, names, system = '', { snapshot = true } = {}) {
+export function moveBlocks(project, names, system = '') {
+	refuseLocked(project, (p) => moveBlocks(p, names, system));
 	const wanted = [...new Set(names)];
 	if (system && !systems(project).includes(system)) {
 		throw new EditError(`No sub-system named '${system}'`);
@@ -6762,25 +7406,74 @@ export function moveBlocks(project, names, system = '', { snapshot = true } = {}
 		if (!findBlock(project, name)) throw new EditError(`No block named '${name}'`);
 	}
 
-	// Checked, then done: a set that cannot all move must not half-move.
-	// `snapshot: false` is for a caller that has already taken one --
-	// `moveSelection` -- so a drag does not clone a 4,000-block model twice.
-	const before = snapshot ? structuredClone(project) : null;
+	// What goes, and what is there already -- which is still answered for: the
+	// map says where each of the blocks named is now.
 	const moved = new Map();
-	try {
-		for (const name of wanted) {
-			// Already there: a compartment moved earlier in this batch took
-			// its outgoing connections with it, and one of them may be a
-			// member of the batch too.
-			if (moved.has(name)) continue;
-			moveBlock(project, name, system, moved);
+	const going = new Map();
+	const take = (name) => {
+		if (moved.has(name)) return;
+		moved.set(name, name);
+		const { block, kind } = findBlock(project, name);
+		if (systemOf(block) === system) return;
+		// A part of a transport stays in it: the chain is those blocks, and moving
+		// one out would leave a transport with no Begin. the rule for what may be moved where
+		// refuses the same move for Begin, End, N and the counter; an operation is
+		// held too, since it is a sum or a mean over this chain and means nothing
+		// beside another. There is no way to make one an ordinary block: a
+		// transport is deleted whole or kept whole.
+		const home = tr.transportOf(project, block);
+		if (home) {
+			throw new EditError(
+				`'${block.name}' is the ${tr.ROLE_LABEL[tr.roleOf(block)].toLowerCase()} of `
+				+ `'${home}' and stays in it.`,
+			);
 		}
-	} catch (e) {
-		if (before) {
-			for (const key of Object.keys(project)) delete project[key];
-			Object.assign(project, before);
+		going.set(block, name);
+		if (!HOLDS_INVENTORY.has(kind)) return;
+		// A transfer lives in its donor's sub-system, so what holds an inventory
+		// and moves takes its outgoing transfers with it -- and its source terms,
+		// which have no donor and follow their receiver. What flows *into* it
+		// stays where it is, with the donors it comes from.
+		for (const conn of [
+			...(project.transfers ?? []).filter((t) => t.from === name),
+			...(project.inflows ?? []).filter((s) => s.to === name),
+		]) {
+			if (systemOf(conn) !== system) take(qualifiedName(conn));
 		}
-		throw e;
+	};
+	for (const name of wanted) take(name);
+	if (!going.size) return moved;
+
+	// A name already used there is numbered -- a block's or a sub-system's --
+	// and so is one an equation there, or one arriving with it, reads a block of
+	// the top level by: that block's own reader would read this one instead.
+	// Unless that block is going too, and its readers with it.
+	const taken = new Set([...blockNames(project), ...systems(project)]);
+	const read = system ? topLevelReads(project, (from, block) => from === system || going.has(block)) : new Map();
+	const leaving = new Set(going.values());
+	for (const [block, name] of going) {
+		const taking = (local) => taken.has(qualify(system, local)) || (read.has(local) && !leaving.has(local));
+		let local = block.name;
+		for (let i = 1; taking(local); i++) local = `${block.name}${i}`;
+		taken.add(qualify(system, local));
+		moved.set(name, qualify(system, local));
+	}
+
+	// Refused in here where a reference cannot be written for where it lands,
+	// before anything has changed.
+	const newNameOf = (n) => (leaving.has(n) ? moved.get(n) : null);
+	retargetAll(project, newNameOf, (from, block) => (going.has(block) ? system : from));
+	retargetLayoutAll(project, newNameOf);
+	for (const [block, name] of going) {
+		block.name = baseName(moved.get(name));
+		if (system) block.system = system;
+		else delete block.system;
+		// A group is a set of one sub-system's blocks, so a block that leaves the
+		// sub-system leaves its group. See ./groups.js.
+		delete block.group;
+		// A part that has somehow lost its transport -- a copy pasted loose, a
+		// block edited by hand -- is a plain block wherever it lands.
+		if (tr.roleOf(block)) delete block.transport;
 	}
 	return moved;
 }
@@ -6796,6 +7489,7 @@ export function moveBlocks(project, names, system = '', { snapshot = true } = {}
  *   each block and each sub-system is called now, keyed by what it was called.
  */
 export function moveSelection(project, names, system = '') {
+	refuseLocked(project, (p) => moveSelection(p, names, system));
 	const { systems: chosen, blocks } = selectionParts(project, names);
 	if (system && !systems(project).includes(system)) {
 		throw new EditError(`No sub-system named '${system}'`);
@@ -6813,7 +7507,7 @@ export function moveSelection(project, names, system = '') {
 			if (path === system) { systemsMoved.set(path, path); continue; }
 			systemsMoved.set(path, moveSystem(project, path, system));
 		}
-		return { moved: moveBlocks(project, blocks, system, { snapshot: false }), systems: systemsMoved };
+		return { moved: moveBlocks(project, blocks, system), systems: systemsMoved };
 	} catch (e) {
 		for (const key of Object.keys(project)) delete project[key];
 		Object.assign(project, snapshot);
@@ -6830,35 +7524,32 @@ const CLONE_NUDGE = 28;
  * Which connections come along with a set of blocks, and which cannot.
  *
  * A transfer is not really a thing you copy on its own: it is the arrow
- * between two compartments, and it means nothing without both of them. So the
- * rule is the one the request asked for, generalised to the ends a connection
- * can actually have: **a connection comes along when every compartment it
- * touches is coming along too**. Both ends selected, and the transfer follows.
- * One end selected, and it does not -- copying it would produce a transfer
- * pointing at a compartment somewhere else in the model, which is a different
- * model, not a copy of this one.
+ * between two blocks, and it means nothing without both of them. So the rule
+ * is **a connection comes along when every block it runs between is coming
+ * along too**: compartments, far-field paths and waste packages alike. Both
+ * ends selected, and the transfer follows. One end selected, and it does not --
+ * copying it would produce a transfer pointing at a block somewhere else in the
+ * model, which is a different model, not a copy of this one.
  *
  * The same rule covers the ends that are already outside: an outflow's only
- * compartment is its donor, and a source's is its receiver, so either comes
- * along with that one block.
+ * block is its donor, and a source's is its receiver, so either comes along
+ * with that one block.
  *
  * @returns {{carried: string[], stranded: string[]}} the connections that
  *   follow, and the ones that were asked for but cannot.
  */
 function connectionsWith(project, chosen) {
-	const compartments = new Set([...chosen].filter(
-		(n) => findBlock(project, n)?.kind === 'compartment',
-	));
+	const holding = new Set([...chosen].filter((n) => HOLDS_INVENTORY.has(findBlock(project, n)?.kind)));
 	const ends = (conn) => [conn.from, conn.to].filter((e) => e != null);
-	const whole = (conn) => ends(conn).every((e) => compartments.has(e));
-	const touches = (conn) => ends(conn).some((e) => compartments.has(e));
+	const whole = (conn) => ends(conn).every((e) => holding.has(e));
+	const touches = (conn) => ends(conn).some((e) => holding.has(e));
 
 	const carried = [];
 	const stranded = [];
 	for (const conn of [...(project.transfers ?? []), ...(project.inflows ?? [])]) {
 		const q = qualifiedName(conn);
 		if (chosen.has(q)) {
-			// Asked for by name. It still needs its compartments.
+			// Asked for by name. It still needs its ends.
 			if (!whole(conn)) stranded.push(q);
 			continue;
 		}
@@ -6870,16 +7561,16 @@ function connectionsWith(project, chosen) {
 /**
  * Whether a selection holds anything that can be taken somewhere on its own.
  *
- * A transfer is the arrow between two compartments and is nothing without
- * them. Copied alone it would paste as a connection pointing at blocks that
- * are not in the copy, which is not a copy of anything; moved alone it would
+ * A transfer is the arrow between two blocks and is nothing without them.
+ * Copied alone it would paste as a connection pointing at blocks that are not
+ * in the copy, which is not a copy of anything; moved alone it would
  * sit in a sub-system its own two ends are not in, which is not a model.
  * `connectionsWith` already strands such a connection rather than carrying it
  * -- this is the same rule asked one step earlier, so that a menu can decline
  * instead of the act producing nothing or something broken.
  *
  * True as soon as one thing would travel: a sub-system, any block that is not
- * a connection, or a connection whose compartments are in the selection too.
+ * a connection, or a connection whose ends are in the selection too.
  * It answers Cut, Copy and Move, which are three ways of asking it.
  */
 export function canTravel(project, names) {
@@ -6888,15 +7579,13 @@ export function canTravel(project, names) {
 	const paths = systems(project);
 	// A sub-system carries everything inside it, so it is always something.
 	if (chosen.some((n) => paths.includes(n))) return true;
-	const compartments = new Set(chosen.filter(
-		(n) => findBlock(project, n)?.kind === 'compartment',
-	));
+	const holding = new Set(chosen.filter((n) => HOLDS_INVENTORY.has(findBlock(project, n)?.kind)));
 	return chosen.some((n) => {
 		const found = findBlock(project, n);
 		if (!found) return false;
 		if (found.kind !== 'transfer' && found.kind !== 'inflow') return true;
 		const ends = [found.block.from, found.block.to].filter((e) => e != null);
-		return ends.every((e) => compartments.has(e));
+		return ends.every((e) => holding.has(e));
 	});
 }
 
@@ -7000,20 +7689,21 @@ export function freeSpotIn(project, system) {
  * that survives the copy landing somewhere else under another name.
  *
  * The rule about connections is one rule for the whole copy, which is what
- * makes it worth having only one: **a connection comes along when every
- * compartment it touches is coming along too**. So the arrows inside a copied
+ * makes it worth having only one: **a connection comes along when every block
+ * it runs between is coming along too**. So the arrows inside a copied
  * sub-system follow it; an arrow that leaves it does not, since copying that
  * would wire the copy into the original's neighbours, which is a change to the
  * model rather than a copy of part of it; and an arrow between a block on the
- * canvas and a compartment inside a copied sub-system comes along when both
+ * canvas and one inside a copied sub-system comes along when both
  * were selected, which is the same rule read across the two.
  *
  * @returns {{kind: string, parts: Array<object>, blocks: Array<object>,
- *            system: string|null, stranded: string[]}}
+ *            system: string|null, stranded: string[], reads: string[]}}
  *   `parts` is one entry per sub-system copied, and every block says which of
  *   them it belongs to -- or -1 for the ones chosen in their own right.
  *   `system` is the canvas it all came from, or null when it came from more
- *   than one, which the tree allows and the diagram does not.
+ *   than one, which the tree allows and the diagram does not. `reads` is what
+ *   it reads and has not with it: see `readBeside`.
  */
 export function copySelection(project, names) {
 	const { systems: chosen, blocks: loose } = selectionParts(project, names);
@@ -7084,8 +7774,8 @@ export function copySelection(project, names) {
 		// terms of what to do about it, since "nothing to copy" about a thing
 		// that is plainly selected reads as a fault in the program.
 		throw new EditError(stranded.length
-			? `'${stranded[0]}' is the arrow between two compartments, so it cannot `
-				+ 'be copied on its own. Select the compartments at both ends of it too.'
+			? `'${stranded[0]}' is the arrow between two blocks, so it cannot `
+				+ 'be copied on its own. Select the blocks at both ends of it too.'
 			: 'Nothing to copy');
 	}
 
@@ -7120,7 +7810,35 @@ export function copySelection(project, names) {
 		blocks,
 		system: homes.size === 1 ? [...homes][0] : null,
 		stranded,
+		reads: readBeside(project, blocks),
 	};
+}
+
+/**
+ * The blocks that a copy reads and leaves behind, by their paths. With the
+ * copy's own they are what its names mean where they were written, which the
+ * model it is put into cannot say: that may be another, with a block of one of
+ * those names in a sub-system called the same, or may have lost them since.
+ */
+function readBeside(project, items) {
+	const coming = new Set(items.map((b) => b.name));
+	const known = knownNames(project);
+	const copied = {};
+	for (const b of items) (copied[b.collection] ??= []).push(b.block);
+	const left = new Set();
+	const note = (q) => {
+		if (q != null && !coming.has(q)) left.add(q);
+		return null;
+	};
+	forEachEquation(copied, (text, system, block, locals) => {
+		rewriteEquation(text, system, known, note, locals);
+		return undefined;
+	});
+	forEachTarget(copied, (ref, system) => {
+		note(resolveReference(ref, system, known));
+		return ref;
+	});
+	return [...left];
 }
 
 /** Everything a copy of one whole sub-system has to carry. */
@@ -7156,16 +7874,18 @@ export function copySystem(project, path) {
  * @param {object} payload from `copySelection`
  * @param {{system?: string|null, at?: {x: number, y: number}|null}} [opts]
  *   `system` is where they all go; null means each keeps its own, which is
- *   what cloning in place means. `at` is where the group's top-left corner
- *   goes on the diagram.
+ *   what cloning in place means -- and is made in a model that has none of that
+ *   path. `at` is where the group's top-left corner goes on the diagram.
  * @returns {{added: string[], renamed: Array<[string, string]>,
+ *            renamedSystems: Array<[string, string]>,
  *            dropped: string[], lostEntries: number,
  *            shadowed: Array<{block: string, reference: string, where: string}>}}
  *   `dropped` names the index lists the receiving model does not have, and
  *   `lostEntries` counts the per-index values that went with them -- both only
  *   possible when the copy came from another model. `shadowed` lists the
  *   references that could not be re-spelled for where the copy landed, and
- *   therefore now mean a different block.
+ *   therefore now mean a different block: also one to a block that is not here,
+ *   where another is called that.
  */
 export function pasteBlocks(project, payload, { system = null, at = null } = {}) {
 	const parts = payload?.parts ?? [];
@@ -7178,48 +7898,13 @@ export function pasteBlocks(project, payload, { system = null, at = null } = {})
 		}
 	}
 
-	// Each sub-system in the copy lands as a new sub-system of the target,
-	// under a name free among its siblings, and everything it carries hangs
-	// off that at the depth it was copied from. Nothing inside it can collide
-	// with anything, since what it lands in is a sub-system that did not exist
-	// a moment ago: the copy keeps every name it had, which is the point of
-	// copying it.
-	const roots = [];
-	const newSystems = [];
+	const { roots, homes, newSystems, map, renamed, renamedSystems } = pasteNames(project, payload, system);
 	const newTransports = [];
 	const newDisabled = [];
-	const takenSystems = new Set(systems(project));
-	for (const part of parts) {
-		const parent = system == null ? (part.from ?? '') : system;
-		if (parent && !systems(project).includes(parent)) {
-			throw new EditError(`No sub-system named '${parent}'`);
-		}
-		// Not `nextSystemName`, which asks the project: the project does not
-		// yet know the names this same paste has already claimed, and two
-		// copies of one sub-system must not both be offered `NearField1`.
-		let local = part.name;
-		for (let i = 1; takenSystems.has(qualify(parent, local)); i++) {
-			local = `${part.name}${i}`;
-		}
-		const root = qualify(parent, local);
-		roots.push(root);
-		takenSystems.add(root);
-		// `qualify` puts a separator in unconditionally, so the root's own
-		// relative path -- the empty string -- has to be recognised rather
-		// than passed through it: `qualify('NF1', '')` is `NF1.`, and every
-		// name under it came out with two dots in the middle.
-		for (const rel of part.subs ?? ['']) {
-			const path = under(root, rel);
-			newSystems.push(path);
-			takenSystems.add(path);
-		}
-		for (const rel of part.transports ?? []) newTransports.push(under(root, rel));
-		for (const rel of part.disabled ?? []) newDisabled.push(under(root, rel));
-	}
-	const homeOf = (item) => {
-		if (item.part >= 0) return under(roots[item.part], item.rel ?? '');
-		return system == null ? (item.block.system ?? '') : system;
-	};
+	parts.forEach((part, i) => {
+		for (const rel of part.transports ?? []) newTransports.push(under(roots[i], rel));
+		for (const rel of part.disabled ?? []) newDisabled.push(under(roots[i], rel));
+	});
 
 	// Landing on a canvas the copy did not come from, with nobody saying
 	// where: its own coordinates are meaningless there, so a clear spot is
@@ -7228,27 +7913,6 @@ export function pasteBlocks(project, payload, { system = null, at = null } = {})
 	const canvas = system ?? (payload.system ?? '');
 	const foreign = system != null && system !== payload.system;
 	const spot = at ?? (foreign ? freeSpotIn(project, canvas) : null);
-
-	// Every name settled before anything is inserted: two copies of the same
-	// block in one paste must not both be offered `Water1`.
-	const taken = new Set(blockNames(project));
-	const map = new Map();
-	const renamed = [];
-	for (const item of payload.blocks) {
-		const home = homeOf(item);
-		let local = item.block.name;
-		if (taken.has(qualify(home, local))) {
-			// Not `uniqueName`, which asks the project: the project does not
-			// yet know about the names this same paste has already claimed.
-			for (let i = 1; taken.has(qualify(home, local)); i++) {
-				local = `${item.block.name}${i}`;
-			}
-			renamed.push([item.name, qualify(home, local)]);
-		}
-		const now = qualify(home, local);
-		taken.add(now);
-		map.set(item.name, now);
-	}
 
 	// The copies, still wearing the names and sub-systems they were taken
 	// from: the rewrite below has to read their equations from where they were
@@ -7287,8 +7951,9 @@ export function pasteBlocks(project, payload, { system = null, at = null } = {})
 		const keep = c.block.index_lists.filter((d) => lists.has(d));
 		if (keep.length === c.block.index_lists.length) continue;
 		for (const d of c.block.index_lists) if (!lists.has(d)) dropped.push(d);
-		if (keep.length) c.block.index_lists = keep;
-		else delete c.block.index_lists;
+		// An empty list where none is left: a block that says nothing of its lists
+		// is over the materials.
+		c.block.index_lists = keep;
 	}
 	// And an entry keyed by an index the receiving model does not have is
 	// worse than a dimension it does not have: `Project` refuses the whole
@@ -7330,11 +7995,17 @@ export function pasteBlocks(project, payload, { system = null, at = null } = {})
 		else delete c.block.entries;
 	}
 
-	// Both spellings resolve while the rewrite runs: the old names are what
-	// the equations say, and the new ones are what they are becoming.
-	const namesKnown = new Set([...blockNames(project), ...map.values()]);
-	const known = (n) => namesKnown.has(n);
+	// What the equations say is read by the names there were where the copy was
+	// taken, and what they are becoming by those there are where it arrives.
+	const known = copiedNames(project, payload, map);
+	const there = new Set(blockNames(project));
+	const arrived = new Set([...there, ...map.values()]);
+	const names = { after: (n) => arrived.has(n) };
+	const isHere = (q) => map.has(q) || there.has(q);
 	for (const c of clones) {
+		// An event names what it acts on by qualified names, as a connection its
+		// ends -- and has a setting of its own called `from`, which is an equation.
+		if (c.item.collection !== 'transfers' && c.item.collection !== 'inflows') continue;
 		for (const end of ['from', 'to']) {
 			if (c.block[end] == null) continue;
 			c.block[end] = map.get(c.block[end]) ?? c.block[end];
@@ -7353,36 +8024,40 @@ export function pasteBlocks(project, payload, { system = null, at = null } = {})
 	// the least wrong of the things it could say, and the caller is told: a
 	// reference that quietly means a different block is the one outcome of a
 	// paste that must not pass without a word.
+	//
+	// So is one to a block that is not here, copied without it out of another
+	// model: its name is left as it is written, to be said by the model to mean
+	// nothing -- and here where something else is called that.
 	const shadowed = [];
-	const spell = (to, where, from, block) => {
-		const text = referenceFrom(to, where, known);
-		if (resolveReference(text, where, known) === to) return text;
+	const tell = (block, reference, where) => {
 		shadowed.push({
-			block: block ? baseName(landingName(clones, block)) : '?',
-			reference: text,
-			where: where || 'the top level',
+			block: block ? baseName(landingName(clones, block)) : '?', reference, where: where || 'the top level',
 		});
 		return null;
 	};
-	forEachEquation(staging, (text, from, block) => rewriteEquation(
-		text, from, known,
-		(q) => {
-			const to = map.get(q) ?? q;
-			const where = landing(block);
-			if (to === q && where === from) return null;
-			return spell(to, where, from, block);
-		},
+	const spell = (q, from, block, written, locals = null) => {
+		const where = landing(block);
+		const to = map.get(q) ?? q;
+		if (!isHere(q)) return resolveReference(written, where, names.after) == null ? null : tell(block, written, where);
+		if (to === q && where === from && resolveReference(q, where, names.after) === q) return null;
+		const text = writtenFrom(to, where, names, locals);
+		return !locals?.has(text) && resolveReference(text, where, names.after) === to ? text : tell(block, written, where);
+	};
+	for (const d of staging.events ?? []) {
+		for (const a of d.actions ?? []) {
+			for (const end of ['block', 'from', 'to']) if (a[end] && !isHere(a[end]) && arrived.has(a[end])) tell(d, a[end], '');
+		}
+	}
+	retargetActions(staging, (n) => map.get(n) ?? null);
+	forEachEquation(staging, (text, from, block, locals) => rewriteEquation(
+		text, from, known, (q, _from, written) => spell(q, from, block, written, locals), locals,
 	));
 	// A reduction names what it reduces instead of writing an equation, and
 	// those names are references like any other. `forEachTarget` walks the
 	// staged copies only, so nothing outside the paste is touched.
 	forEachTarget(staging, (ref, from, block) => {
 		const q = resolveReference(ref, from, known);
-		if (q == null) return ref;
-		const to = map.get(q) ?? q;
-		const where = block ? landing(block) : from;
-		if (to === q && where === from) return ref;
-		return spell(to, where, from, block) ?? ref;
+		return q == null ? ref : spell(q, from, block, ref) ?? ref;
 	});
 
 	// Now they can wear their new names.
@@ -7404,6 +8079,9 @@ export function pasteBlocks(project, payload, { system = null, at = null } = {})
 				delete c.block.argument;
 			}
 		}
+		// A lock holds what was approved, and a copy under a name of its own has
+		// not been: it is a block to edit like any new one.
+		if (c.block.qa?.locked && c.block.qa.stamp !== stamp(c.block)) c.block.qa.locked = false;
 		ensure(project, c.item.collection).push(c.block);
 	}
 
@@ -7481,8 +8159,8 @@ export function pasteBlocks(project, payload, { system = null, at = null } = {})
 	// derives what it can from the blocks, so only the empty ones would
 	// otherwise be lost -- and an empty sub-system is where the next block
 	// goes, which is worth carrying.
-	if (newSystems.length) {
-		project.systems = [...new Set([...systems(project), ...newSystems])];
+	if (newSystems.length || homes.length) {
+		project.systems = [...new Set([...systems(project), ...homes, ...newSystems])];
 	}
 	if (newTransports.length) {
 		project.transports = [...new Set([...tr.transportPaths(project), ...newTransports])];
@@ -7552,11 +8230,149 @@ export function pasteBlocks(project, payload, { system = null, at = null } = {})
 			: null,
 		systems: roots,
 		renamed,
+		renamedSystems,
 		dropped: [...new Set(dropped)],
 		lostEntries,
 		shadowed,
 		shapes: pastedShapes,
 	};
+}
+
+/**
+ * Whether a name is one that a copy's equations were written by: of a block of
+ * its own, or of one it read and has not with it. A copy that does not say
+ * which those are is read by the names of the model it is put into.
+ */
+function copiedNames(project, payload, map) {
+	const known = new Set([...map.keys(), ...(Array.isArray(payload.reads) ? payload.reads : blockNames(project))]);
+	return (n) => known.has(n);
+}
+
+/**
+ * What a copy will be called where it is put, all of it settled before anything
+ * is: two copies of one block in one paste must not both be offered `Water1`.
+ *
+ * Each sub-system in the copy lands as a new sub-system of the target, under a
+ * name free among its siblings, and everything it carries hangs off that at the
+ * depth it was copied from. Nothing inside it can collide with anything, since
+ * what it lands in is a sub-system that did not exist a moment ago: the copy
+ * keeps every name it had, which is the point of copying it. A block chosen in
+ * its own right is numbered where its name is used, and where an equation
+ * beside it reads a block of the top level by that name: see `readPast`. So is
+ * a block of the top level that an equation of the copy reads out of a
+ * sub-system with a block of that name.
+ *
+ * With no `system` each goes back where it was: in the sub-system of that path,
+ * which is made where this model has none -- numbered, where a block has its name.
+ *
+ * @returns {{roots: string[], homes: string[], newSystems: string[], map: Map<string, string>,
+ *            renamed: Array<[string, string]>, renamedSystems: Array<[string, string]>}}
+ *   the sub-systems made: one for each part, those made to put things back in,
+ *   and the parts' with all inside them; what each block is called now by what
+ *   it was; and those of the blocks and of the sub-systems that got another
+ *   name than they had.
+ */
+export function pasteNames(project, payload, system = null) {
+	const roots = [];
+	const homes = [];
+	const newSystems = [];
+	const renamedSystems = [];
+	// Blocks and sub-systems share one namespace.
+	const there = new Set(systems(project));
+	const taken = new Set([...blockNames(project), ...there]);
+	const numbered = (parent, name, taking = () => false) => {
+		let local = name;
+		for (let i = 1; taken.has(qualify(parent, local)) || taking(local); i++) local = `${name}${i}`;
+		taken.add(qualify(parent, local));
+		return qualify(parent, local);
+	};
+	const made = (parent, path) => {
+		const now = numbered(parent, baseName(path));
+		if (baseName(now) !== baseName(path)) renamedSystems.push([path, now]);
+		return now;
+	};
+	const back = new Map([['', '']]);
+	const homeAt = (path) => {
+		if (system != null) return system;
+		if (!back.has(path)) {
+			const parent = homeAt(parentOf(path));
+			const own = qualify(parent, baseName(path));
+			if (!there.has(own)) homes.push(made(parent, path));
+			back.set(path, there.has(own) ? own : homes.at(-1));
+		}
+		return back.get(path);
+	};
+	for (const part of payload.parts ?? []) {
+		const from = part.from ?? '';
+		const root = made(homeAt(from), qualify(from, part.name));
+		roots.push(root);
+		// `qualify` puts a separator in unconditionally, so the root's own
+		// relative path -- the empty string -- has to be recognised rather
+		// than passed through it: `qualify('NF1', '')` is `NF1.`, and every
+		// name under it came out with two dots in the middle.
+		for (const rel of part.subs ?? ['']) {
+			newSystems.push(under(root, rel));
+			taken.add(under(root, rel));
+		}
+	}
+	const homeOf = (item) => (item.part >= 0 ? under(roots[item.part], item.rel ?? '') : homeAt(item.block.system ?? ''));
+	const map = new Map(payload.blocks.map((item) => [item.name, null]));
+	// What a sub-system's equations read of the top level, its own and those of
+	// the copy that land there: but for what is copied with them, which they follow.
+	const known = copiedNames(project, payload, map);
+	const staging = {};
+	const landing = new Map();
+	for (const item of payload.blocks) {
+		(staging[item.collection] ??= []).push(item.block);
+		landing.set(item.block, homeOf(item));
+	}
+	const reads = new Map();
+	const readAt = (home) => {
+		if (!reads.has(home)) {
+			const read = new Set(topLevelReads(project, (from) => from === home).keys());
+			for (const q of topLevelReads(staging, (from, block) => landing.get(block) === home, known).keys()) {
+				if (!map.has(q)) read.add(q);
+			}
+			reads.set(home, read);
+		}
+		return reads.get(home);
+	};
+	for (const item of payload.blocks) {
+		const home = landing.get(item.block);
+		if (home) {
+			map.set(item.name, numbered(home, item.block.name,
+				(local) => item.part < 0 && nameTaken(project, local) && readAt(home).has(local)));
+		}
+	}
+	// And the top level's after those, whose names may be nearer to a reader of it.
+	const nearer = new Set([...taken].filter((q) => parentOf(q)).map(baseName));
+	let readers = null;
+	const readFrom = (name) => {
+		if (!readers) {
+			readers = new Map();
+			const note = (q, block) => {
+				if (map.has(q)) readers.set(q, (readers.get(q) ?? new Set()).add(landing.get(block)));
+				return null;
+			};
+			forEachEquation(staging, (text, from, block, locals) => {
+				rewriteEquation(text, from, known, (q) => note(q, block), locals);
+				return undefined;
+			});
+			forEachTarget(staging, (ref, from, block) => {
+				note(resolveReference(ref, from, known), block);
+				return ref;
+			});
+		}
+		return [...readers.get(name) ?? []];
+	};
+	for (const item of payload.blocks) {
+		if (landing.get(item.block)) continue;
+		map.set(item.name, numbered('', item.block.name,
+			(local) => nearer.has(local) && readFrom(item.name).some((home) => home && taken.has(qualify(home, local)))));
+	}
+	const renamed = payload.blocks.filter((item) => baseName(map.get(item.name)) !== item.block.name)
+		.map((item) => [item.name, map.get(item.name)]);
+	return { roots, homes, newSystems, map, renamed, renamedSystems };
 }
 
 /** The name a staged copy is about to be given, for a message about it. */
@@ -7601,6 +8417,7 @@ export function cloneSystem(project, path) {
  *   sub-systems that went with them.
  */
 export function deleteSelection(project, names) {
+	refuseLocked(project, (p) => deleteSelection(p, names));
 	const { systems: chosen, blocks } = selectionParts(project, names);
 	const inside = chosen.flatMap(
 		(p) => blocksIn(project, p, { deep: true }).map((b) => qualifiedName(b)),
@@ -7652,6 +8469,7 @@ export function deleteSelection(project, names) {
  *   could not outlive an endpoint.
  */
 export function deleteBlocks(project, names) {
+	refuseLocked(project, (p) => deleteBlocks(p, names));
 	const wanted = [...new Set(names)];
 	for (const name of wanted) {
 		if (!findBlock(project, name)) throw new EditError(`No block named '${name}'`);
@@ -7741,6 +8559,7 @@ export function deleteBlocks(project, names) {
  *   new.
  */
 export function moveIntoNewSystem(project, names, systemName = null) {
+	refuseLocked(project, (p) => moveIntoNewSystem(p, names, systemName));
 	const wanted = (Array.isArray(names) ? names : [names]).filter(Boolean);
 	if (!wanted.length) throw new EditError('Nothing to move');
 	for (const n of wanted) {
@@ -7767,6 +8586,7 @@ export function moveIntoNewSystem(project, names, systemName = null) {
 	}
 
 	const created = !systems(project).includes(path);
+	const declared = Array.isArray(project.systems) ? [...project.systems] : null;
 	// `allow`: the name may be a block's, when that block is one of the ones
 	// moving in -- the check just above is what settles that.
 	if (created) addSystem(project, { name: local, parent, allow: path });
@@ -7774,7 +8594,17 @@ export function moveIntoNewSystem(project, names, systemName = null) {
 	// The container takes the place of what went into it, so the eye finds it
 	// where the blocks were: the top-left corner of the group.
 	const at = wanted.map((n) => getPosition(project, n)).filter(Boolean);
-	const moved = moveBlocks(project, wanted, path);
+	let moved;
+	try {
+		moved = moveBlocks(project, wanted, path);
+	} catch (e) {
+		// Both or neither: no empty sub-system is left where they could not go in.
+		if (created) {
+			if (declared) project.systems = declared;
+			else delete project.systems;
+		}
+		throw e;
+	}
 	if (created && at.length) {
 		setPosition(project, path, {
 			x: Math.min(...at.map((p) => p.x)),
@@ -7975,6 +8805,7 @@ export function ensureNuclideList(project) {
  * here is refused with the setting that does move it.
  */
 export function setMaterialUnit(project, name, unit) {
+	refuseLocked(project, (p) => setMaterialUnit(p, name, unit));
 	const root = materialList(project);
 	if (!root) throw new EditError('This model has no materials');
 	const index = (root.indices ?? []).find((i) => i.name === name);
@@ -8059,6 +8890,7 @@ export function decayUnit(project) {
  * @returns {{unit: string, was: string, relabelled: string[], left: string[]}}
  */
 export function setDecayUnit(project, unit) {
+	refuseLocked(project, (p) => setDecayUnit(p, unit));
 	const want = String(unit ?? '').trim();
 	if (!DECAY_UNITS.includes(want)) {
 		throw new EditError(
@@ -8372,25 +9204,29 @@ function nameReader(project) {
 	const counters = new Set((project?.expressions ?? [])
 		.filter((b) => tr.roleOf(b) === 'counter' && tr.transportOf(project, b))
 		.map((b) => qualifiedName(b)));
-	// The user-defined functions, by name and by how many arguments each
-	// takes. A function is global -- the file keeps one flat
-	// list on the model -- so a bare name is the whole of it.
+	// The user-defined functions, by what each takes.
 	const functions = new Map((project?.functions ?? [])
 		.filter((f) => f?.name)
-		.map((f) => [f.name, (f.parameters ?? []).map(String)]));
+		.map((f) => [qualifiedName(f), (f.parameters ?? []).map(String)]));
 	const calledHow = (q) => {
 		const b = (project?.expressions ?? []).find((x) => qualifiedName(x) === q);
 		return b?.argument === 'range' ? '(0, 0.5)' : '(0.5)';
 	};
 	const resolve = (n, system) => resolveReference(n, system, (x) => known.has(x));
+	/** The function that `n(...)` calls: a function's name is a block's like any other, and one of those can hide it. */
+	const functionOf = (n, system) => {
+		const q = resolve(n, system);
+		return functions.has(q) ? q : null;
+	};
 
 	return {
 		functions,
+		functionOf,
 		resolve,
 		/** Whether `n(...)` is a call the model makes: a table, an operation, a function of its own. */
 		calls(n, system) {
 			const q = resolve(n, system) ?? '';
-			return tables.has(q) || called.has(q) || functions.has(n);
+			return tables.has(q) || called.has(q) || functionOf(n, system) != null;
 		},
 		/**
 		 * Why `ref`, resolved to `q` (null for nothing), may not be read in
@@ -8401,7 +9237,10 @@ function nameReader(project) {
 			// A block may not read its own value -- there is nothing to read
 			// until it has been worked out -- except in the one field that
 			// is *about* its own value changing: a compartment's dy/dt term,
-			// where `-k*C` inside C is the whole point. `self` says so.
+			// where `-k*C` inside C is the whole point. `self` says so, and is
+			// also what a name with an index behind it is asked with: one value
+			// of a block may read another, `Head[top]`, and whether the two go
+			// round is for the build to say, which knows which value it is in.
 			if (q === ownerName && !self) return `'${ref}' refers to itself`;
 			if (!q) {
 				return `'${ref}' is not a block in this model`
@@ -8410,6 +9249,10 @@ function nameReader(project) {
 			if (off.has(q) && !off.has(ownerName)) {
 				return `'${ref}' is disabled, so it has no value here. Enable it, `
 					+ `or disable this block as well`;
+			}
+			if (functions.has(q)) {
+				return `'${ref}' is a function, so it has no value of its own: call it, as `
+					+ `${ref}(${functions.get(q).join(', ')})`;
 			}
 			if (called.has(q)) {
 				return `'${ref}' is a transport operation read at a position along the `
@@ -8445,9 +9288,10 @@ export function equationChecker(project) {
 		const calls = (n) => names.calls(n, system);
 		const arity = (ast) => {
 			if (!ast || typeof ast !== 'object') return null;
-			if (ast.type === 'call' && functions.has(ast.name)) {
-				const want = functions.get(ast.name);
-				if (ast.name === ownerName) {
+			const q = ast.type === 'call' ? names.functionOf(ast.name, system) : null;
+			if (q != null) {
+				const want = functions.get(q);
+				if (q === ownerName) {
 					return `'${ast.name}' calls itself. A function is worked out where it `
 						+ 'is called, so there would be nothing to stop at';
 				}
@@ -8471,18 +9315,23 @@ export function equationChecker(project) {
 			ast = parse(String(equation ?? ''), { calls });
 		} catch (e) {
 			if (e instanceof ParseError) {
+				const unknown = /^Unknown function '([^']+)'/.exec(e.message)?.[1];
+				if (unknown && names.resolve(unknown, system)) {
+					return `'${unknown}' has a value and is not a function, so it is not called. To multiply `
+						+ `it by what is in the brackets, write ${unknown} * (…) (at character ${e.position + 1})`;
+				}
 				return `${e.message} (at character ${e.position + 1})`;
 			}
 			throw e;
 		}
 		const wrongArity = arity(ast);
 		if (wrongArity) return wrongArity;
-		for (const ref of collectReferences(ast)) {
+		for (const { name: ref, indices } of referenceNodes(ast)) {
 			// A function's parameters are names in its body and nowhere else.
-			// Everything else in a body is a block, read at the top level:
-			// see ../sim/functions.js.
+			// Everything else in a body is a block, read from the function's
+			// own sub-system: see ../sim/functions.js.
 			if (locals?.has(ref)) continue;
-			const problem = names.refused(ref, names.resolve(ref, system), ownerName, self);
+			const problem = names.refused(ref, names.resolve(ref, system), ownerName, self || indices.length > 0);
 			if (problem) return problem;
 		}
 		return null;
@@ -8542,7 +9391,7 @@ export function equationColourer(project) {
 			if (locals?.has(n)) return put(tok, 'local');
 			const fn = lookupFunction(n);
 			if (tokens[i + 1]?.type === 'lparen') {
-				if (fn || names.functions.has(n)) return put(tok, 'fn');
+				if (fn || names.functionOf(n, system) != null) return put(tok, 'fn');
 				// A table read at an argument, or a transport operation at a
 				// position: a block, called.
 				const q = names.calls(n, system) ? names.resolve(n, system) : null;
@@ -8551,7 +9400,7 @@ export function equationColourer(project) {
 			}
 			if (fn?.arity === 0) return put(tok, 'fn');
 			const q = names.resolve(n, system);
-			if (!quiet && names.refused(n, q, ownerName, self)) return put(tok, 'bad');
+			if (!quiet && names.refused(n, q, ownerName, self || tokens[i + 1]?.type === 'lbracket')) return put(tok, 'bad');
 			return q ? put(tok, 'ref', kindOf(q)) : put(tok, null);
 		};
 		for (let i = 0; i < tokens.length; i++) {
@@ -8706,7 +9555,9 @@ export function allEquationProblems(project, { only = null } = {}) {
  * @returns {Array<{key: string, message: string}>}
  */
 export function simulationProblems(project) {
-	const sim = project?.simulation ?? {};
+	// What a run takes for a setting the file leaves out, as `Project` does:
+	// a file with a start, an end and no tolerances is one that runs.
+	const sim = { ...DEFAULT_SIMULATION, ...project?.simulation };
 	const out = [];
 	const say = (key, message) => out.push({ key, message });
 	const num = (key) => {
@@ -8719,9 +9570,9 @@ export function simulationProblems(project) {
 	if (start === null) say('start_time', 'Start time must be a number');
 	if (end === null) say('end_time', 'End time must be a number');
 	if (start !== null && end !== null && !(end > start)) {
-		say('end_time', `End time must be greater than the start time (${sim.start_time})`);
+		say('end_time', `End time must be greater than the start time (${start})`);
 	}
-	if ((sim.spacing ?? 'log') === 'log' && start !== null && start < 0) {
+	if (sim.spacing === 'log' && start !== null && start < 0) {
 		say('start_time', 'Logarithmic output needs a start time of zero or more');
 	}
 
@@ -8731,9 +9582,9 @@ export function simulationProblems(project) {
 	// the two shorthands are spread from `output_points`, and only they show
 	// the field -- a problem said about it under any other spacing would mark
 	// a field nobody can see.
-	const spacing = sim.spacing ?? 'log';
+	const { spacing } = sim;
 	if (!SPACINGS.includes(spacing)) {
-		say('spacing', `'${spacing}' is not a way of choosing output times`);
+		say('spacing', isBlank(spacing) ? 'No way of choosing output times is given' : `'${spacing}' is not a way of choosing output times`);
 	} else if (spacing === 'series') {
 		const list = Array.isArray(sim.output_times) ? sim.output_times : [];
 		if (!list.length) {
@@ -8749,6 +9600,9 @@ export function simulationProblems(project) {
 		const points = num('output_points');
 		if (points === null || !(points >= 2)) {
 			say('output_points', 'At least 2 output points are needed');
+		} else if (points > MAX_OUTPUT_POINTS) {
+			say('output_points', `At most ${MAX_OUTPUT_POINTS.toLocaleString('en-US')} output points can be reported. For detail `
+				+ 'somewhere particular, choose a list of series or the solver\u2019s own points');
 		}
 	}
 
@@ -8762,6 +9616,32 @@ export function simulationProblems(project) {
 		else if (key === 'rtol' && v >= 1) {
 			say(key, 'A relative tolerance of 1 or more asks for no accuracy at all');
 		}
+	}
+
+	// What is one of a list may be any word at all in a file: the name of a
+	// solver a later version has, a unit in another language. A run would say
+	// so of the solver only once it was started, and of the rest without
+	// saying which setting it was.
+	if (!Object.hasOwn(TIME_UNITS, sim.time_unit)) {
+		say('time_unit', isBlank(sim.time_unit) ? 'No time unit is given'
+			: `'${sim.time_unit}' is not a time unit (${Object.keys(TIME_UNITS).join(', ')})`);
+	}
+	if (!SOLVER_IDS.includes(sim.solver)) {
+		say('solver', isBlank(sim.solver) ? 'No solver is given' : `'${sim.solver}' is not a solver this version has: choose another`);
+	}
+	// The solver's own settings, whichever solver it is: a run reads them all.
+	const label = (key) => SOLVER_OPTION_INFO[key].label;
+	const given = (key) => sim[key] != null && sim[key] !== '';
+	for (const [key, least, most, whole] of SOLVER_NUMBERS) {
+		const v = Number(sim[key]);
+		if (!given(key) || (v >= least && v <= most && Number.isFinite(v) && (!whole || Number.isInteger(v)))) continue;
+		say(key, `${label(key)} must be a ${whole ? 'whole ' : ''}number ${most === Infinity ? `of at least ${least}` : `from ${least} to ${most}`}`);
+	}
+	for (const [key, words] of SOLVER_WORDS) {
+		if (given(key) && !words.includes(sim[key])) say(key, `'${sim[key]}' is not one of its choices (${words.join(', ')})`);
+	}
+	if (Number(sim.min_order) > Number(sim.max_order ?? 5) && !out.some((p) => /_order$/.test(p.key))) {
+		say('min_order', `The lowest order (${sim.min_order}) is above the highest (${sim.max_order ?? 5})`);
 	}
 	return out;
 }
@@ -8781,6 +9661,10 @@ export function simulationProblems(project) {
  * makeDimensionsExplicit below.
  */
 export function effectiveDims(project, block) {
+	// A function is indexed by nothing, whatever a file says of it: it is
+	// called, and worked out at the indices of the block that calls it. Told
+	// by its shape, as an event is below.
+	if (Array.isArray(block?.parameters)) return [];
 	if (Array.isArray(block.index_lists)) return [...block.index_lists];
 	// A disruptive event acts on whole blocks and is indexed by nothing,
 	// however the file spells it -- told by its shape, since a raw block
@@ -8993,7 +9877,8 @@ export function transportDims(project, path, lists = indexLists(project)) {
  */
 function commonDims(lists, a, b) {
 	const all = lists ?? [];
-	const plain = (dims) => (dims ?? []).filter((d) => !all.find((l) => l.name === d)?.for_scenarios);
+	const takesTurns = scenarioLists(all);
+	const plain = (dims) => (dims ?? []).filter((d) => !takesTurns(d));
 	const rootOf = (name) => lineage(all, name).root;
 	const dims = [];
 	const shared = [];
@@ -9019,22 +9904,28 @@ function commonDims(lists, a, b) {
  * `TransportBegin.setIndexLists` does. A narrowing the model states is kept,
  * on the same rule `syncTransferDimensions` keeps it for a flux.
  *
+ * @param {Map} [was]  what each transport was given before the edit: the ones
+ *   to look at, and what is known of where their lists came from
  * @returns the names of the blocks it changed
  */
-export function syncTransportInheritance(project, lists = indexLists(project)) {
+export function syncTransportInheritance(project, lists = indexLists(project), was = null) {
 	const changed = [];
-	for (const path of tr.transportPaths(project)) {
+	const kin = listKin(lists);
+	for (const path of was ? was.keys() : tr.transportPaths(project)) {
 		const parts = tr.transportParts(project, path);
 		if (!parts.begin) continue;
 		const inherited = transportDims(project, path, lists);
 		if (!inherited) continue;
 		const have = effectiveDims(project, parts.begin);
-		if (sameList(have, inherited.dims)) continue;
-		if (narrows(project, have, inherited.dims, lists)) continue;
-		parts.begin.index_lists = [...inherited.dims];
-		pruneEntriesToDims(parts.begin, inherited.dims);
-		changed.push(qualifiedName(parts.begin));
-		changed.push(...syncTransportDims(project, parts.begin, inherited.dims));
+		const next = followingDims(have, inherited.dims, kin, was?.get(path) ?? null, () => false, { stated: !was });
+		if (next === have) continue;
+		const name = qualifiedName(parts.begin);
+		const before = connectionsGiven(project, name);
+		parts.begin.index_lists = [...next];
+		fitEntries(project, parts.begin, kin);
+		changed.push(name);
+		changed.push(...syncTransportDims(project, parts.begin, next));
+		changed.push(...syncConnectionDims(project, name, before));
 	}
 	return changed;
 }
@@ -9048,13 +9939,18 @@ export function syncTransportInheritance(project, lists = indexLists(project)) {
  * reason the units have one: it covers every way an edit can reach a model,
  * including the matrix editor and the JSON tab.
  *
- * **A narrower dimension that the model states is kept.** A transfer may be
- * written over a sub-set of what its ends share -- a loss that only applies to
- * the wetland objects, say -- and that is a real thing to want and a thing
- * this tool can express where Ecolego cannot. What is replaced is a dimension
- * that no longer follows from the ends at all, which is what a stale one is:
- * an endpoint was changed, or moved onto another list, and the flux was left
- * pointing at a dimension neither end has.
+ * **What the model states of its own is kept** (`followingDims`): a transfer
+ * over a part of what its ends share -- a loss that only applies to the wetland
+ * objects, say -- which is a real thing to want and a thing this tool can
+ * express where Ecolego cannot; a rate for each of the scenarios; and a list a
+ * flux is added up over, where it says that it is. What is replaced is a
+ * dimension that no longer follows from the ends at all, which is what a stale
+ * one is: an endpoint was changed, or moved onto another list, and the flux was
+ * left pointing at a dimension neither end has.
+ *
+ * A model is settled as it is opened too, so what is thrown away here is thrown
+ * away of a file nobody has edited: the engines run such a file as it stands,
+ * and the application has to be showing the model they run.
  *
  * @returns the names of the fluxes it re-derived
  */
@@ -9065,6 +9961,7 @@ export function syncTransferDimensions(project) {
 	// 4,600 times over a 4,600-transfer model was a quarter of a second after
 	// every keystroke.
 	const lists = indexLists(project);
+	const kin = listKin(lists);
 	// The chains first: a transport takes its dimensions from what it is
 	// connected to, and the transfers to and from it then take theirs from
 	// the chain, so the order is the order of the dependency.
@@ -9083,28 +9980,116 @@ export function syncTransferDimensions(project) {
 			// no rule to apply, so what the model says stands.
 			if (!shared) continue;
 			if (!Array.isArray(block.index_lists)) continue;
-			if (narrows(project, block.index_lists, shared.dims, lists)) continue;
-			block.index_lists = [...shared.dims];
-			changed.push(block.name);
+			if (settleConnection(project, block, shared.dims, kin, null, { stated: true })) changed.push(block.name);
 		}
 	}
 	return changed;
 }
 
 /**
- * Whether `dims` is `derived` itself, or the same dimensions narrowed.
+ * The blocks a block's lists follow from, where they are not its own to choose:
+ * the two ends of a connection, what a transport is connected to, the transport
+ * a part of one belongs to.
  *
- * A narrowing keeps every dimension and takes a sub-set of some of them --
- * `[Radionuclides, Wetland]` where the ends share `[Radionuclides, Object]`.
- * *Dropping* one is not a narrowing but a reduction, and a flux with no
- * dimensions at all is not a deliberate anything: reading an empty list as a
- * narrowing of everything left every scalar flux scalar, whatever happened to
- * the compartments at its ends.
+ * @returns {{ from: 'ends'|'transport'|'chain'|'number'|'counter', dims: string[], of: string[] }|null}
+ *   what they give it and which they are, or null where the choice is free: a
+ *   block that stands on its own, a connection whose ends do not correspond, a
+ *   transport connected to nothing
  */
-function narrows(project, dims, derived, lists = indexLists(project)) {
-	if (dims.length !== derived.length) return false;
-	return dims.every((d) => derived.some((w) => d === w
-		|| lists.find((l) => l.name === d)?.sub_set_of === w));
+export function givenDims(project, block, lists = indexLists(project)) {
+	if (hasEnds(block)) {
+		const shared = transferDims(project, block, lists);
+		return shared && { from: 'ends', dims: [...shared.dims], of: [block.from, block.to].filter((n) => n != null) };
+	}
+	const path = tr.transportOf(project, block);
+	if (!path) return null;
+	const role = tr.roleOf(block);
+	if (role === 'begin' || role === 'end') {
+		const given = transportDims(project, path, lists);
+		return given && { from: 'transport', dims: given.dims, of: [...given.from, ...given.to] };
+	}
+	if (role !== 'operation') return { from: role, dims: [], of: [path] };
+	const { begin } = tr.transportParts(project, path);
+	return { from: 'chain', dims: begin ? effectiveDims(project, begin) : [], of: [path] };
+}
+
+const quoted = (names) => {
+	const all = names.map((n) => `'${n}'`);
+	return all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all[all.length - 1]}` : all[0] ?? 'nothing';
+};
+
+/**
+ * Why a block cannot be indexed by these lists, where they follow from other
+ * blocks -- see `givenDims` -- or null where it can.
+ */
+function whyNotIndexed(project, block, dims, lists = indexLists(project), kin = listKin(lists), given = givenDims(project, block, lists)) {
+	if (!given) return null;
+	const name = qualifiedName(block);
+	const [of] = given.of;
+	switch (given.from) {
+		case 'chain':
+			return sameList([...dims].sort(), [...given.dims].sort()) ? null
+				: `An operation over a transport is indexed as the transport is, and '${of}' is indexed by ${quoted(given.dims)}.`;
+		case 'number': {
+			const turns = new Set(tr.scenarioDims(project));
+			return dims.every((d) => turns.has(d)) ? null
+				: `'${name}' is how many compartments '${of}' has, which is one number for the whole of it: `
+					+ 'only the scenarios can index it.';
+		}
+		case 'counter':
+			return !dims.length ? null
+				: `'${name}' tells which compartment of '${of}' an equation is worked out for, and is indexed by nothing.`;
+		default:
+	}
+	const flux = given.from === 'ends';
+	const own = flux ? ownOfConnection(block, kin) : () => false;
+	if (followingDims(dims, given.dims, kin, null, own) === dims) return null;
+	const several = given.of.length > 1;
+	const odd = dims.find((d) => !own(d) && !given.dims.some((g) => kin.within(d, g)));
+	if (odd != null) {
+		const whole = given.dims.find((g) => kin.family(g) === kin.family(odd));
+		if (whole != null) return `'${odd}' has indices that '${whole}' has not, and '${name}' has what ${quoted(given.of)} ${several ? 'share' : 'has'}.`;
+		return flux
+			? `${several ? `Neither ${given.of.map((n) => `'${n}'`).join(' nor ')} is` : `'${of}' is not`} indexed by '${odd}', so '${name}' cannot be.`
+			: `'${name}' is indexed by what its transport is connected to, and ${several ? `${quoted(given.of)} do not share` : `'${of}' is not indexed by`} '${odd}'.`;
+	}
+	const left = given.dims.filter((g) => !dims.some((d) => kin.within(d, g)));
+	const part = lists.find((l) => left.some((g) => l.name !== g && kin.within(l.name, g)));
+	return `'${name}' is indexed by ${quoted(left)} because ${quoted(given.of)} ${several ? 'are' : 'is'}.`
+		+ (part ? ` Only a sub-set of it can take its place, such as '${part.name}'.` : '');
+}
+
+/**
+ * What a press on the box of one list would make a block's lists, or why it is
+ * not to be pressed.
+ *
+ * A list and a part of it are one dimension, and a block has a dimension once:
+ * the list pressed takes the place of the one that is there, and the values set
+ * for the indices both have go along (`fitEntries`). Where the lists follow from
+ * other blocks, that same press is what takes a flux to a part of what its ends
+ * share, and what takes it back to the whole.
+ *
+ * @param {boolean} on  whether the box is being ticked
+ * @returns {{ dims: string[] }|{ why: string }}
+ */
+export function dimensionsWith(project, block, kind, name, on, {
+	lists = indexLists(project), kin = listKin(lists), given = givenDims(project, block, lists),
+} = {}) {
+	const dims = effectiveDims(project, block);
+	let next;
+	if (on) {
+		const whyNot = listAppliesWhy(lists.find((l) => l.name === name), kind);
+		if (whyNot) return { why: whyNot };
+		const there = dims.find((d) => kin.root(d) === kin.root(name));
+		next = there == null ? [...dims, name] : dims.map((d) => (d === there ? name : d));
+		const clash = clashingDimensions(lists, next);
+		if (clash) return { why: clashingDimensionsWhy(clash) };
+	} else {
+		const whole = given?.dims.find((g) => g !== name && kin.within(name, g));
+		next = whole == null ? dims.filter((d) => d !== name) : dims.map((d) => (d === name ? whole : d));
+	}
+	const why = whyNotIndexed(project, block, next, lists, kin, given);
+	return why ? { why } : { dims: next };
 }
 
 /**
@@ -9158,6 +10143,9 @@ export function materialDimensionName(project, lists = indexLists(project)) {
 	return null;
 }
 
+/** The settings of a run that every run has, and a file may leave out. */
+const RUN_SETTINGS = ['start_time', 'end_time', 'output_points', 'spacing', 'solver', 'rtol', 'abstol', 'time_unit'];
+
 /**
  * `nuclides: [...]` is sugar for an index list, and Project desugars it on
  * load -- but the editor works on the raw object, so a shorthand model would
@@ -9192,12 +10180,58 @@ export function materialiseShorthand(raw) {
 		];
 	}
 
+	// An index written as its name alone, or without saying whether it is on, as
+	// every other one is: what adds, copies or compares lists reads the name of
+	// each, and reading a list is not to write in the model. A list that says
+	// nothing of its indices has none, as a run reads it.
+	for (const list of raw.index_lists ?? []) {
+		if (Array.isArray(list?.indices)) {
+			list.indices = list.indices.map((i) => (typeof i === 'string' ? { name: i, enabled: true }
+				: i && typeof i === 'object' && i.enabled === undefined ? { ...i, enabled: true } : i));
+		} else if (list && typeof list === 'object') list.indices ??= [];
+	}
+
 	// Per-nuclide value maps and the older `default` key become entries and
 	// plain values, so the editor and the engine read the same thing. Without
 	// this, a model's real per-index values are invisible in the interface --
 	// examples/biosphere.json is written that way.
 	materialiseLegacyEntries(raw);
 	dropDonorCopies(raw);
+
+	// A table's points as pairs: a run reads the other two ways of writing them
+	// as well, and the editor, the pictures and the report read pairs.
+	for (const table of raw.lookups ?? []) {
+		for (const holder of [table, ...(Array.isArray(table?.entries) ? table.entries : [])]) {
+			if (holder?.points) holder.points = pointPairs(holder.points);
+		}
+	}
+
+	// What an operation over blocks is over as a list, where the file has the
+	// names in one text, `A + B`: a run reads both, and the editor the list.
+	for (const operation of raw.block_reductions ?? []) {
+		for (const holder of [operation, ...(Array.isArray(operation?.entries) ? operation.entries : [])]) {
+			if (typeof holder?.targets === 'string') holder.targets = joinedTargets(holder.targets);
+		}
+	}
+
+	// A distribution written as text, `unif(min=1,max=3)`, as the object every
+	// part of the editor reads, and the numbers in one as numbers. Text that is
+	// none stays, and is said: the text of a number as well.
+	for (const [blocks, read] of [
+		[raw.parameters, (h) => { if (h.pdf) h.pdf = openedSpec(h.pdf); }],
+		[raw.lookups, (h) => { for (const p of Array.isArray(h.points) ? h.points : []) if (Array.isArray(p) && p[2]) p[2] = openedSpec(p[2]); }],
+	]) {
+		for (const block of blocks ?? []) {
+			for (const holder of [block, ...(Array.isArray(block?.entries) ? block.entries : [])]) if (holder) read(holder);
+		}
+	}
+
+	// What a run takes for a setting of its own that the file leaves out: the
+	// panel, the app and the checks read them here, and would each have to know.
+	raw.simulation ??= {};
+	for (const key of RUN_SETTINGS) {
+		if (raw.simulation[key] === undefined) raw.simulation[key] = DEFAULT_SIMULATION[key];
+	}
 
 	// The two material dimensions are built in: every model has them, so make
 	// sure they are there before anything reads the model's shape.
@@ -9258,7 +10292,10 @@ export function dropDonorCopies(project) {
 export function makeDimensionsExplicit(project) {
 	for (const kind of KINDS) {
 		for (const block of project[kind] ?? []) {
-			block.index_lists = effectiveDims(project, block);
+			// A function has none to write down, and one that a file gives it
+			// would count it among the blocks that use the list.
+			if (kind === 'functions') delete block.index_lists;
+			else block.index_lists = effectiveDims(project, block);
 			delete block.per_nuclide;
 		}
 	}
@@ -10000,7 +11037,22 @@ export function outputSeries(project) {
 	return Array.isArray(list) ? list : [];
 }
 
-/** The times those series come to, combined: what a run will actually save. */
+/** Whether the model's output times are its list of series: with a count, or the solver's steps alone, no run reads it. */
+export const savesByList = (project) => ['series', 'both'].includes(project?.simulation?.spacing);
+
+/**
+ * The times a run of the model saves at, however it says them: a list of
+ * series, or how many and no more. The solver's own steps, where it asks for
+ * those, are known once it has run.
+ */
+export function savedTimes(project) {
+	const sim = { ...DEFAULT_SIMULATION, ...project?.simulation };
+	return outputGrid({
+		start_time: Number(sim.start_time), end_time: Number(sim.end_time), output_points: Number(sim.output_points), spacing: sim.spacing,
+	}, outputSeries(project));
+}
+
+/** The times those series come to, combined: what a run that goes by them saves. */
 export function outputTimes(project) {
 	const sim = project?.simulation ?? {};
 	return combineSeries(outputSeries(project), Number(sim.start_time ?? 0),
@@ -10013,7 +11065,10 @@ export function outputTimes(project) {
  * Moving to `series` seeds the list from the shorthand that was in force, so
  * the first thing shown is the grid the model already had rather than an empty
  * editor -- and the second series, the one for the first year, is then an
- * addition to something recognisable. A count no grid could be spread over --
+ * addition to something recognisable. A logarithmic series that is told no
+ * start begins at 1, and the grid of a run from 0 at a millionth of its end
+ * (`outputGrid` in ./project.js), so that is the start it is given: the first
+ * times a run saves stay saved. A count no grid could be spread over --
  * a 0 typed into the field before the spacing changed -- seeds the default
  * instead: a series of two points, the run's two ends, is not a grid the
  * model had.
@@ -10028,10 +11083,11 @@ export function setSpacing(project, spacing) {
 	if (!project.simulation) project.simulation = {};
 	const sim = project.simulation;
 	if ((spacing === 'series' || spacing === 'both') && !outputSeries(project).length) {
+		const even = sim.spacing === 'linear';
 		sim.output_times = [{
-			kind: sim.spacing === 'linear' ? 'linear' : 'log',
+			kind: even ? 'linear' : 'log',
 			points: shorthandPoints(Number(sim.output_points ?? 250)),
-			from: null,
+			from: even || Number(sim.start_time ?? 0) > 0 ? null : Math.max(Number(sim.end_time) || 0, 1) * 1e-6,
 			to: null,
 		}];
 	}
@@ -10066,24 +11122,28 @@ export function addOutputSeries(project, kind = 'log', patch = {}) {
 }
 
 /**
- * Has a run save results at these times as well as at those it saves now: in
- * the written-out series there is, or one that is added for them. A model that
- * says how many times and no more keeps those, as the first series of a list.
+ * What a run of the model saves now, as a list of series that more can be
+ * added to: a model that says how many times and no more keeps those as the
+ * first of the list, and one that saves the solver's steps goes on saving them
+ * beside it.
  */
-export function saveAtTimesToo(project, times) {
+export function listSavedTimes(project) {
+	if (savesByList(project)) return;
 	const sim = project.simulation ?? (project.simulation = {});
 	const now = SPACINGS.includes(sim.spacing) ? sim.spacing : 'log';
-	if (now === 'solver') { sim.output_times = []; sim.spacing = 'both'; }
-	else if (now === 'log' || now === 'linear') {
-		// The list a model had before it was given a count says nothing of
-		// what a run of it saves.
-		sim.output_times = [];
-		setSpacing(project, 'series');
-		// A logarithmic series that is told no start begins at 1; the grid of
-		// a run that starts at 0 begins at a millionth of its end (`timeGrid`
-		// in ./project.js), and those first times stay saved.
-		if (now === 'log' && !(Number(sim.start_time ?? 0) > 0)) sim.output_times[0].from = Math.max(Number(sim.end_time) || 0, 1) * 1e-6;
-	}
+	// The list a model had before it was given a count says nothing of what a
+	// run of it saves.
+	sim.output_times = [];
+	if (now === 'solver') sim.spacing = 'both';
+	else setSpacing(project, 'series');
+}
+
+/**
+ * Has a run save results at these times as well as at those it saves now: in
+ * the written-out series there is, or one that is added for them.
+ */
+export function saveAtTimesToo(project, times) {
+	listSavedTimes(project);
 	const written = outputSeries(project).find((s) => seriesKind(s) === 'times')
 		?? addOutputSeries(project, 'times');
 	written.times = [...new Set([...(written.times ?? []), ...times].map(Number).filter(Number.isFinite))].sort((a, b) => a - b);
@@ -10661,6 +11721,33 @@ const DEFAULT_VIEW = {
 	chart_value_scale: 'log',
 };
 
+/**
+ * What the diagram draws as a box: a collection of blocks, what one of them is
+ * called, and the switch of the view above it goes by. The four without one
+ * are always drawn: they hold inventory, take connections or move mass, so
+ * hiding them would hide part of the flow rather than part of the annotation.
+ */
+export const DRAWN_KINDS = [
+	['compartments', 'compartment', null],
+	['farfields', 'farfield', null],
+	['waste_packages', 'waste_package', null],
+	['events', 'event', null],
+	['expressions', 'expression', 'show_expressions'],
+	['parameters', 'parameter', 'show_parameters'],
+	['lookups', 'lookup', 'show_lookups'],
+	['min_maxes', 'min_max', 'show_recorders'],
+	['running_means', 'running_mean', 'show_recorders'],
+	['snapshots', 'snapshot', 'show_recorders'],
+	['delays', 'delay', 'show_recorders'],
+	['triggers', 'trigger', 'show_recorders'],
+	['index_reductions', 'index_reduction', 'show_reductions'],
+	['block_reductions', 'block_reduction', 'show_reductions'],
+	// A function is drawn where it lives. It carries no inventory and takes no
+	// connection -- what joins it to the rest of the model is the influence
+	// arrows: in from what its body reads, out to every equation that calls it.
+	['functions', 'function', 'show_functions'],
+];
+
 /** The two ways the chart can draw an axis. */
 export const CHART_SCALES = ['log', 'linear'];
 
@@ -11045,6 +12132,18 @@ export function keepStamps(to, from) {
 	return headerFirst(to);
 }
 
+/**
+ * A model as text, without what no edit put there: the two stamps, which a save
+ * writes into it, and the `enabled` of an index, which is filled in where a
+ * list is first looked at (`findIndexList`). Two models that give the same text
+ * differ by no edit.
+ */
+export function editedText(project) {
+	const copy = keepStamps(structuredClone(project), {});
+	for (const list of copy.index_lists ?? []) normaliseListIndices(list);
+	return JSON.stringify(copy);
+}
+
 // --- units that follow from the model ---------------------------------------
 
 // The derivations themselves live in ./units.js, so that Project can use them
@@ -11094,8 +12193,9 @@ export {
 export {
 	AUTO_DIM_KINDS, listApplies, listAppliesWhy,
 	clashingDimensionsWhy as dimensionsClashWhy,
-	// The rule a flux's dimensions follow, reached through here like the rest.
-	sharedDims,
+	// The rule a flux's dimensions follow, reached through here like the rest,
+	// and how the lists stand to each other.
+	sharedDims, listKin, scenarioLists,
 } from './indexlists.js';
 
 /**
@@ -11265,6 +12365,7 @@ export const SEARCH_KINDS = [
 	'compartment', 'transfer', 'inflow', 'expression', 'parameter', 'lookup',
 	'index_reduction', 'block_reduction', 'function',
 	'min_max', 'running_mean', 'snapshot', 'delay', 'trigger',
+	'farfield', 'waste_package', 'event',
 ];
 
 /**
@@ -11451,7 +12552,7 @@ export function blockTree(project, filter = {}, opts = {}) {
 // one module for the model. See ./farfield.js.
 export {
 	FARF_DEFAULTS, FARF_EQUATION_KEYS, FARF_NUCLIDE_KEYS, FARF_SINGLE_KEYS,
-	FARF_STRUCTURE_KEYS, FARF_HELP, FARF_LABEL, OUTFLOW_LABEL, CONTINUES, cellCount, structureProblem, geometryProblem, rockProblem, dispersionWarning, gridPeclet, extraCells,
+	FARF_STRUCTURE_KEYS, FARF_HELP, FARF_LABEL, OUTFLOW_LABEL, CONTINUES, cellCount, structureProblem, geometryProblem, rockProblem, dispersionWarning, gridPeclet, extraCells, effectiveStructure,
 	activeEquationKeys, isSemiAnalytic,
 } from './farfield.js';
 

@@ -43,16 +43,17 @@ import math
 import numbers
 import re
 from decimal import ROUND_HALF_UP, Decimal, localcontext
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from ..jsonio import js_number
 from ._normal import erf, erfc, normal_quantile, phi, probit
 
 __all__ = [
-    'PDF_KINDS', 'PDF_KIND_IDS', 'TRUNCATION', 'PERCENTILE_TRUNCATION',
-    'parse_pdf', 'complete', 'format_pdf', 'phi', 'cdf_at', 'quantile', 'probability_cuts',
-    'density_at', 'cumulative_at', 'probit', 'normal_quantile', 'value_cuts', 'support_of',
-    'curve_of', 'describe_pdf', 'pdf_problems', 'erf', 'erfc',
+    'PDF_KINDS', 'PDF_KIND_IDS', 'PERCENT_IN_FILES', 'from_percent', 'to_percent', 'TRUNCATION',
+    'PERCENTILE_TRUNCATION', 'parse_pdf', 'spec_of', 'written_spec', 'opened_spec', 'complete', 'format_pdf', 'phi',
+    'cdf_at', 'quantile', 'cut_ends', 'probability_cuts', 'density_at', 'cumulative_at', 'probit', 'normal_quantile', 'value_cuts',
+    'support_of', 'curve_of', 'describe_pdf', 'nothing_left', 'too_far_out', 'gaps_said', 'mode_outside',
+    'pdf_problems', 'NEAREST', 'erf', 'erfc',
 ]
 
 Spec = Dict[str, Any]
@@ -494,7 +495,7 @@ PDF_KINDS: Dict[str, Dict[str, Any]] = {
         'positive': True,
         'log': True,
         'blurb': ('A log-normal fitted through two points you know: "5% below x1, 95% '
-                  'below x2".'),
+                  'below x2". The shares are 0.05 and 0.95, or 5 and 95.'),
         'params': [
             {'key': 'p1', 'label': 'First quantile'},
             {'key': 'x1', 'label': 'is at', 'positive': True},
@@ -518,8 +519,15 @@ PDF_KIND_IDS: List[str] = [
     'unif', 'triang', 'dtriang', 'norm', 'logu', 'logt', 'logdt', 'Logn4', 'logn', 'logn5', 'pg',
 ]
 
-#: Truncation by value, which any kind may carry: cut the curve at ``trmin``
-#: and ``trmax``.
+#: The numbers of a kind that Ecolego writes in percent and a model here keeps
+#: as probabilities: the shares below the two points of a ``logn5``.
+#: ``logn(p1=5,x1=0.1,p2=95,x2=10)`` has 5% of it below 0.1 there. They are
+#: turned round where a project file is read and where one is written
+#: (:func:`from_percent`, :func:`to_percent`), and nowhere else.
+PERCENT_IN_FILES: Dict[str, Tuple[str, ...]] = {'logn5': ('p1', 'p2')}
+
+#: Truncation by value, which any curve may carry: cut it at ``trmin`` and
+#: ``trmax``. A list of values has none: it is handed out as it stands.
 TRUNCATION: List[Dict[str, str]] = [
     {'key': 'trmin', 'label': 'Truncate below'},
     {'key': 'trmax', 'label': 'Truncate above'},
@@ -540,6 +548,51 @@ def _meta(kind: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(kind, str):
         return None
     return PDF_KINDS.get(kind)
+
+
+def _each_share(spec: Any, of: Callable[[float], float]) -> Any:
+    """``spec`` with each of its shares (:data:`PERCENT_IN_FILES`) through ``of``; as it is where it has none."""
+    kind = _prop(spec, 'kind')
+    keys = PERCENT_IN_FILES.get(kind) if isinstance(kind, str) else None
+    params = _prop(spec, 'params')
+    if not keys or not isinstance(params, Mapping):
+        return spec
+    params = dict(params)
+    for k in keys:
+        v = _prop(params, k)
+        if not _nullish(v) and v != '':
+            params[k] = of(_to_number(v))
+    return {**spec, 'params': params}
+
+
+def _tidy(v: float) -> float:
+    """To the digits that are there: 0.9 percent is 0.009, and not 0.009000000000000001."""
+    return _string_to_number(_to_precision(v, 15))
+
+
+def from_percent(spec: Any) -> Any:
+    """A distribution as an Ecolego project file has it, with its shares as probabilities."""
+    return _each_share(spec, lambda v: _tidy(v / 100))
+
+
+def to_percent(spec: Any) -> Any:
+    """The same as such a file has it: in percent."""
+    by = _share_unit(_prop(spec, 'params'))
+    return _each_share(spec, lambda v: v if by == 100 else _tidy(v * 100))
+
+
+def _share_unit(params: Any) -> float:
+    """What the shares of a ``logn5`` are parts of: 1, or 100 where either is more than 1. Such a one can be no
+    probability, and 5 and 95 are what is written for "5% below this, 95% below that". A share of 1 is the whole of
+    the curve, which no point has below it, and is said to be no share rather than read as one per cent: beside 0.05
+    it is a slip, or the 100 % of a project file."""
+    return 100.0 if _param(params, 'p1') > 1 or _param(params, 'p2') > 1 else 1.0
+
+
+def _share_points(params: Any) -> List[Optional[float]]:
+    """The two points of the standard normal a ``logn5`` goes through; ``None`` for a share that is none."""
+    by = _share_unit(params)
+    return [probit(_param(params, k) / by) for k in ('p1', 'p2')]
 
 
 def _num(v: Any) -> Optional[float]:
@@ -573,6 +626,13 @@ def parse_pdf(expr: Any, function_name: Any = '') -> Optional[Spec]:
     parameters ``None``; :func:`complete` says whether every number is there.
     A list's values are separated by ``;``: ``pg(values=1;2;3,inorder=true,pos=0)``.
     """
+    return _read_expression(expr, function_name, _num,
+                            lambda values: [v for v in map(_string_to_number, values) if math.isfinite(v)])
+
+
+def _read_expression(expr: Any, function_name: Any, read: Callable[[Any], Any],
+                     read_list: Callable[[List[str]], List[Any]]) -> Optional[Spec]:
+    """:func:`parse_pdf`, with what reads a number, and what reads the texts of a list of them."""
     text = _js_trim(_js_str('' if _nullish(expr) else expr))
     if not text:
         return None
@@ -616,10 +676,10 @@ def parse_pdf(expr: Any, function_name: Any = '') -> Optional[Spec]:
         'kind': kind,
         'params': {},
         'values': None,
-        'trmin': _num(args.get('trmin', _MISSING)),
-        'trmax': _num(args.get('trmax', _MISSING)),
-        'pmin': _num(args.get('pmin', _MISSING)),
-        'pmax': _num(args.get('pmax', _MISSING)),
+        'trmin': read(args.get('trmin', _MISSING)),
+        'trmax': read(args.get('trmax', _MISSING)),
+        'pmin': read(args.get('pmin', _MISSING)),
+        'pmax': read(args.get('pmax', _MISSING)),
         'group': _token(args.get('group', _MISSING)),
         'inorder': args.get('inorder') != 'false',
         'pos': pos if pos is not None else 0,
@@ -627,15 +687,83 @@ def parse_pdf(expr: Any, function_name: Any = '') -> Optional[Spec]:
     meta = _meta(kind)
     assert meta is not None
     for p in meta['params']:
-        spec['params'][p['key']] = _num(args.get(p['key'], _MISSING))
+        spec['params'][p['key']] = read(args.get(p['key'], _MISSING))
     if kind == 'pg':
-        raw = args.get('values')
-        if raw:
-            values = [_string_to_number(v) for v in raw.split(';')]
-            spec['values'] = [v for v in values if math.isfinite(v)]
-        else:
-            spec['values'] = []
+        # What a `;` at the end leaves, or two together, is no value: read as a number it would be nought.
+        spec['values'] = read_list([v for v in map(_js_trim, args.get('values', '').split(';')) if v])
     return spec
+
+
+def spec_of(raw: Any) -> Any:
+    """A distribution as a model has it: the dictionary, or the text of one, ``unif(min=1,max=3)``, as a file
+    written by hand may hold it. ``None`` for what is neither.
+
+    A number written as text, ``"0.5"``, is that number, in a list of values as well, and an empty text is one that has
+    not been filled in, as it is everywhere else in a model: arithmetic on it would make it nought.
+    """
+    return parse_pdf(raw) if isinstance(raw, str) else _with_numbers(raw, _as_number)
+
+
+def _with_numbers(raw: Any, read: Callable[[Any], Any]) -> Any:
+    """The dictionary of a distribution with every text in it that stands for a number read by ``read``."""
+    if not isinstance(raw, Mapping):
+        return None
+    params = _prop(raw, 'params')
+    if isinstance(params, (list, tuple)):
+        params = {str(k): v for k, v in enumerate(params)}
+    elif not isinstance(params, Mapping):
+        params = {}
+    values = _prop(raw, 'values')
+    in_list = isinstance(values, (list, tuple)) and any(isinstance(v, str) for v in values)
+    if not in_list and not any(isinstance(v, str) for v in (*params.values(), *(_prop(raw, key) for key in _CUTS))):
+        return raw
+    spec = {**raw}
+    if _truthy(_prop(raw, 'params')):
+        spec['params'] = {key: read(v) for key, v in params.items()}
+    for key in _CUTS:
+        if isinstance(_prop(raw, key), str):
+            spec[key] = read(raw[key])
+    if in_list:
+        spec['values'] = [read(v) for v in values]
+    return spec
+
+
+def written_spec(raw: Any) -> Any:
+    """A distribution as it was written: as :func:`spec_of` reads it, and a text that is no number, ``"1,5"`` or
+    ``"much"``, left as the text it is where that has NaN, or nothing."""
+    if isinstance(raw, str):
+        return _read_expression(raw, '', _as_written, lambda values: [_as_written(v) for v in values])
+    return _with_numbers(raw, _as_written)
+
+
+def opened_spec(raw: Any) -> Any:
+    """A distribution as a model that is opened keeps it: the dictionary, with the numbers in it numbers.
+
+    What is no number stays as the file has it -- as NaN it would be saved as nothing, and what was meant lost -- and so
+    does a whole text with something in it that cannot be read.
+    """
+    spec = written_spec(raw)
+    if not isinstance(raw, str) or spec is None:
+        return raw if spec is None else spec
+    found = [*spec['params'].values(), *(spec[key] for key in _CUTS), *(spec['values'] or [])]
+    return raw if any(isinstance(v, str) for v in found) else spec
+
+
+#: Where a curve is cut, at values and at percentiles.
+_CUTS = ('trmin', 'trmax', 'pmin', 'pmax')
+
+
+def _as_number(v: Any) -> Any:
+    """What a text stands for where a number does: ``None`` where it is empty, NaN where it is no number."""
+    if not isinstance(v, str):
+        return v
+    return None if _js_trim(v) == '' else _string_to_number(v)
+
+
+def _as_written(v: Any) -> Any:
+    """The same, and what is no number as the text it is."""
+    n = _as_number(None if _nullish(v) else v)
+    return _js_trim(v) if isinstance(v, str) and n is not None and not math.isfinite(n) else n
 
 
 def complete(spec: Any) -> bool:
@@ -729,8 +857,7 @@ def _log_space(spec: Any) -> Optional[Tuple[float, float]]:
     if kind == 'logn':
         return _logn_log_space(_param(p, 'mean'), _param(p, 'sd'))
     if kind == 'logn5':
-        z1 = probit(_arg_raw(p, 'p1'))
-        z2 = probit(_arg_raw(p, 'p2'))
+        z1, z2 = _share_points(p)
         if z1 is None or z2 is None or z1 == z2:
             return None
         sigma = _div(_log(_param(p, 'x2')) - _log(_param(p, 'x1')), z2 - z1)
@@ -738,12 +865,6 @@ def _log_space(spec: Any) -> Optional[Tuple[float, float]]:
             return None
         return _log(_param(p, 'x1')) - sigma * z1, sigma
     return None
-
-
-def _arg_raw(p: Any, key: str) -> Any:
-    """A parameter as handed to ``probit``, which reads it with ``Number``."""
-    v = _prop(p, key)
-    return math.nan if v is _MISSING else v
 
 
 def _sqrt(x: float) -> float:
@@ -1017,33 +1138,44 @@ def _bare_density(spec: Spec, x: float) -> float:
     return 0.0
 
 
+def cut_ends(a: Any, b: Any) -> Tuple[Any, Any]:
+    """The two ends of a truncation, the lower one first.
+
+    Real files have them the other way round -- ``unif(min=0,max=4,trmin=4,trmax=0)``
+    -- and Ecolego draws between the two all the same, so they name a range
+    whichever way round.
+    """
+    if not _nullish(a) and not _nullish(b) and _to_number(b) < _to_number(a):
+        return b, a
+    return a, b
+
+
 def probability_cuts(spec: Spec) -> Dict[str, Any]:
     """The two probabilities a truncated curve is read between, as the sampler reads it.
 
     ``trmin``/``trmax`` through the CDF, ``pmin``/``pmax`` as they are, the
-    tighter on each side. A cut the wrong way round -- Ecolego's
-    ``trmin=6.5,trmax=0.0`` -- is no cut at all: ``cut`` is false then, as for a
-    curve with no truncation, and ``reversed`` says which of the two it was.
+    tighter on each side, either pair whichever way round (:func:`cut_ends`).
+    Where they leave nothing of the curve they are no cut at all: ``cut`` is
+    false then, as for a curve with no truncation, and ``empty`` says which of
+    the two it was.
 
-    Returns ``{'lo', 'hi', 'cut', 'reversed'}``.
+    Returns ``{'lo', 'hi', 'cut', 'empty'}``.
     """
     lo = 0.0
     hi = 1.0
-    trmin = _prop(spec, 'trmin')
-    trmax = _prop(spec, 'trmax')
-    pmin = _prop(spec, 'pmin')
-    pmax = _prop(spec, 'pmax')
-    if not _nullish(trmin):
-        lo = _jmax(lo, cdf_at(spec, trmin))
-    if not _nullish(trmax):
-        hi = _jmin(hi, cdf_at(spec, trmax))
-    if not _nullish(pmin):
-        lo = _jmax(lo, _to_number(pmin))
-    if not _nullish(pmax):
-        hi = _jmin(hi, _to_number(pmax))
+    low, high = cut_ends(_prop(spec, 'trmin'), _prop(spec, 'trmax'))
+    start, end = cut_ends(_prop(spec, 'pmin'), _prop(spec, 'pmax'))
+    if not _nullish(low):
+        lo = _jmax(lo, cdf_at(spec, low))
+    if not _nullish(high):
+        hi = _jmin(hi, cdf_at(spec, high))
+    if not _nullish(start):
+        lo = _jmax(lo, _to_number(start))
+    if not _nullish(end):
+        hi = _jmin(hi, _to_number(end))
     if not hi > lo:
-        return {'lo': 0.0, 'hi': 1.0, 'cut': False, 'reversed': True}
-    return {'lo': lo, 'hi': hi, 'cut': lo > 0 or hi < 1, 'reversed': False}
+        return {'lo': 0.0, 'hi': 1.0, 'cut': False, 'empty': True}
+    return {'lo': lo, 'hi': hi, 'cut': lo > 0 or hi < 1, 'empty': False}
 
 
 def _drawable(spec: Any) -> bool:
@@ -1087,8 +1219,7 @@ def _quantile_fit(p: Any) -> Optional[Tuple[float, float]]:
     x2 = _param(p, 'x2')
     if not (x1 > 0 and x2 > 0):
         return None
-    z1 = probit(_arg_raw(p, 'p1'))
-    z2 = probit(_arg_raw(p, 'p2'))
+    z1, z2 = _share_points(p)
     if z1 is None or z2 is None or z1 == z2:
         return None
     sigma = (_log(x2) - _log(x1)) / (z2 - z1)
@@ -1098,7 +1229,7 @@ def _quantile_fit(p: Any) -> Optional[Tuple[float, float]]:
 
 
 def value_cuts(spec: Any, lo: float = -math.inf, hi: float = math.inf) -> Dict[str, Any]:
-    """Both truncations as the values they cut at: ``{'lo', 'hi'}``, ``None`` for no cut.
+    """Both truncations as the values they cut at, the lower one first: ``{'lo', 'hi'}``, ``None`` for no cut.
 
     ``trmin``/``trmax`` are values already. A percentile becomes one through
     :func:`quantile`, which only a filled-in distribution can answer, so an
@@ -1106,10 +1237,10 @@ def value_cuts(spec: Any, lo: float = -math.inf, hi: float = math.inf) -> Dict[s
     untruncated support, which a percentile of 0 or 1 falls back to rather
     than reaching for an infinite tail.
     """
-    trmin = _prop(spec, 'trmin')
-    trmax = _prop(spec, 'trmax')
-    out: Dict[str, Any] = {'lo': None if _nullish(trmin) else trmin,
-                           'hi': None if _nullish(trmax) else trmax}
+    low, high = cut_ends(_prop(spec, 'trmin'), _prop(spec, 'trmax'))
+    start, end = cut_ends(_prop(spec, 'pmin'), _prop(spec, 'pmax'))
+    out: Dict[str, Any] = {'lo': None if _nullish(low) else low,
+                           'hi': None if _nullish(high) else high}
     can = _truthy(spec) and _meta(_prop(spec, 'kind')) is not None and _prop(spec, 'kind') != 'pg' \
         and complete(spec)
 
@@ -1121,8 +1252,8 @@ def value_cuts(spec: Any, lo: float = -math.inf, hi: float = math.inf) -> Dict[s
         v = quantile(spec, p)
         return v if _is_finite_num(v) else None
 
-    pl = at(_prop(spec, 'pmin'), lo)
-    ph = at(_prop(spec, 'pmax'), hi)
+    pl = at(start, lo)
+    ph = at(end, hi)
     if pl is not None and _is_finite_num(pl):
         out['lo'] = pl if out['lo'] is None else _jmax(_to_number(out['lo']), pl)
     if ph is not None and _is_finite_num(ph):
@@ -1130,12 +1261,63 @@ def value_cuts(spec: Any, lo: float = -math.inf, hi: float = math.inf) -> Dict[s
     return out
 
 
+#: The nearest a run comes to a probability of nought or one when it reads a curve (``value_at_probability`` in
+#: :mod:`kompartment.stats.sample`): the quantile of either is infinite for a curve with unbounded tails, and one
+#: infinite parameter ruins a whole run.
+NEAREST = 1e-12
+
+#: The kinds whose curves have no end, and are drawn to four deviations either side of the middle.
+_UNBOUNDED = ('norm', 'Logn4', 'logn', 'logn5')
+
+#: What a normal curve has beyond four deviations, on one side.
+_BEYOND = 3.167124183312e-5
+
+
+def _reaching(spec: Spec, lo: float, hi: float) -> Tuple[float, float]:
+    """Those four deviations, or further out where a truncation leaves that.
+
+    A curve cut in its own tail has much of what is left of it, or all, beyond them. To the cut's own end, or to where
+    a ten-thousandth of it is left.
+    """
+    cuts = probability_cuts(spec)
+    if not cuts['cut']:
+        return lo, hi
+    start, end = cuts['lo'], cuts['hi']
+    left = end - start
+
+    def at(p: float) -> float:
+        return quantile(spec, _jmin(1 - NEAREST, _jmax(NEAREST, p)))
+
+    low, high = at(start + 1e-4 * left), at(end - 1e-4 * left)
+    ends = value_cuts(spec)
+    meta = _meta(_prop(spec, 'kind'))
+    axis = _log if meta is not None and meta.get('log') else float
+
+    def near(a: float, b: float) -> bool:
+        return axis(b) - axis(a) <= 0.05 * (axis(high) - axis(low))
+
+    if _jmin(end, _BEYOND) - start > 0.01 * left:
+        cut = None if ends['lo'] is None else _to_number(ends['lo'])
+        lo = cut if cut is not None and near(cut, low) else low
+    if end - _jmax(start, 1 - _BEYOND) > 0.01 * left:
+        cut = None if ends['hi'] is None else _to_number(ends['hi'])
+        hi = cut if cut is not None and near(high, cut) else high
+    return lo, hi
+
+
+def _listed(spec: Any) -> List[float]:
+    """The values of a list that are numbers, in their places: a gap, or a word, is no value of it."""
+    values = _prop(spec, 'values')
+    return [float(v) for v in (x.item() if hasattr(x, 'item') else x for x in (() if _nullish(values) else values))
+            if _is_finite_num(v)]
+
+
 def support_of(spec: Any) -> Optional[List[float]]:
     """``[lo, hi]``: where the curve is worth drawing, truncation applied; ``None`` if nowhere.
 
     The ends for the bounded kinds, four standard deviations either side (in
-    ``ln x`` for the log-normals) for the rest, the smallest and largest value
-    of a list.
+    ``ln x`` for the log-normals) for the rest -- further out for one that is
+    cut in its own tail -- and the smallest and largest value of a list.
     """
     if not complete(spec):
         return None
@@ -1166,19 +1348,26 @@ def support_of(spec: Any) -> Optional[List[float]]:
         lo = _exp(fit[0] - 4 * fit[1])
         hi = _exp(fit[0] + 4 * fit[1])
     elif kind == 'pg':
-        v = [_to_number(x.item() if hasattr(x, 'item') else x) for x in _prop(spec, 'values')]
+        v = _listed(spec)
         if not v:
             return None
-        lo = math.nan if any(x != x for x in v) else min(v)
-        hi = math.nan if any(x != x for x in v) else max(v)
+        lo = min(v)
+        hi = max(v)
         if lo == hi:
             lo -= abs(lo) * 0.1 + 1
             hi += abs(hi) * 0.1 + 1
     else:
         return None
     # Truncation cuts the drawing as well as the density; a percentile cut is
-    # resolved to the value it falls at and applied beside the other.
-    cut = value_cuts(spec, lo, hi)
+    # resolved to the value it falls at and applied beside the other. Cuts that
+    # leave nothing are none, for the picture as for the draws, and a list of
+    # values is not cut.
+    if kind in _UNBOUNDED:
+        lo, hi = _reaching(spec, lo, hi)
+    if kind == 'pg' or probability_cuts(spec)['empty']:
+        cut: Dict[str, Any] = {'lo': None, 'hi': None}
+    else:
+        cut = value_cuts(spec, lo, hi)
     if cut['lo'] is not None and _to_number(cut['lo']) > lo:
         lo = _to_number(cut['lo'])
     if cut['hi'] is not None and _to_number(cut['hi']) < hi:
@@ -1208,7 +1397,7 @@ def curve_of(spec: Any, points: int = 240, bins: int = 32) -> Optional[Dict[str,
     if kind == 'pg':
         if bins < 0:
             raise ValueError('Invalid array length: a histogram cannot have fewer than no bins')
-        v = [_to_number(x.item() if hasattr(x, 'item') else x) for x in _prop(spec, 'values')]
+        v = _listed(spec)
         width = _div(hi - lo, bins)
         xs = [lo + width * (i + 0.5) for i in range(bins)]
         ys = [0] * bins
@@ -1242,18 +1431,29 @@ def curve_of(spec: Any, points: int = 240, bins: int = 32) -> Optional[Dict[str,
     return {'xs': xs, 'ys': ys, 'log': use_log, 'bars': False, 'area': 1 if truncated else area}
 
 
-def describe_pdf(spec: Any) -> str:
+def describe_pdf(raw: Any) -> str:
     """One line saying what a distribution is: ``Log-triangular: min 0.7, max 20, mode 3``."""
-    if not _truthy(spec):
+    if not _truthy(raw):
         return ''
+    spec = spec_of(raw)
+    if spec is None:
+        return 'Cannot be read'
     meta = _meta(_prop(spec, 'kind'))
     if meta is None:
-        return ''
+        given = _prop(spec, 'kind')
+        return f"Unknown kind '{_js_str(given)}'" if _truthy(given) else 'No kind given'
+    # A list kept in the model's data file is filled in; what it holds is in
+    # the file, not here. See ../io/datalinks.py.
+    if _prop(spec, 'kind') == 'pg' and isinstance(_prop(_prop(spec, 'values'), 'h5'), str):
+        named = _prop(spec, 'group')
+        return f"{meta['label']}: kept in the data file{f', group {_js_str(named)}' if _truthy(named) else ''}"
     if not complete(spec):
         return f"{meta['label']} — not filled in"
 
     def fmt(v: Any) -> str:
         x = _to_number(v)
+        if x != x:
+            return 'not a number'
         if abs(x) >= 1e4 or (x != 0 and abs(x) < 1e-3):
             return _to_exponential(x, 2)
         return _js_str(v)
@@ -1267,20 +1467,26 @@ def describe_pdf(spec: Any) -> str:
         body = ', '.join(f"{p['key']} {fmt(params[p['key']])}" for p in meta['params'])
     group = _prop(spec, 'group')
     tail = f', group {_js_str(group)}' if _truthy(group) else ''
+    # A list is not cut, whatever it carries (``nothing_left``).
+    if kind == 'pg':
+        return f"{meta['label']}: {body}{tail}"
+    # The two ends in the order a run reads them (``cut_ends``).
+    low, high = cut_ends(_prop(spec, 'trmin'), _prop(spec, 'trmax'))
+    start, end = cut_ends(_prop(spec, 'pmin'), _prop(spec, 'pmax'))
     cut: List[str] = []
-    if not _nullish(_prop(spec, 'trmin')):
-        cut.append(f"≥ {fmt(spec['trmin'])}")
-    if not _nullish(_prop(spec, 'trmax')):
-        cut.append(f"≤ {fmt(spec['trmax'])}")
+    if not _nullish(low):
+        cut.append(f'≥ {fmt(low)}')
+    if not _nullish(high):
+        cut.append(f'≤ {fmt(high)}')
     # A percentile cut is written as the percentile, not the value it lands on.
 
     def pc(v: Any) -> str:
         return 'p' + _four_figures(_to_number(v) * 100)
 
-    if not _nullish(_prop(spec, 'pmin')):
-        cut.append(f"≥ {pc(spec['pmin'])}")
-    if not _nullish(_prop(spec, 'pmax')):
-        cut.append(f"≤ {pc(spec['pmax'])}")
+    if not _nullish(start):
+        cut.append(f'≥ {pc(start)}')
+    if not _nullish(end):
+        cut.append(f'≤ {pc(end)}')
     truncated = f", truncated {' and '.join(cut)}" if cut else ''
     return f"{meta['label']}: {body}{truncated}{tail}"
 
@@ -1288,6 +1494,72 @@ def describe_pdf(spec: Any) -> str:
 def _n(v: Any) -> float:
     """A value compared as JavaScript compares it with a number."""
     return _to_number(v)
+
+
+def nothing_left(spec: Any) -> Optional[str]:
+    """What to say of a truncation that a run draws without, or ``None`` where it draws with it: one that leaves
+    nothing of the curve -- where there is a curve to leave any of: a range from a number to the same number is that
+    number, cut or not -- and one on a list of values, which are handed out as they stand."""
+
+    def given(*keys: str) -> bool:
+        return any(not _nullish(_prop(spec, k)) for k in keys)
+
+    if _prop(spec, 'kind') == 'pg' and given(*_CUTS):
+        return ('A list of values is not truncated: a run draws every value in it. Take those that are not wanted '
+                'out of the list instead.')
+    if not _truthy(spec) or _prop(spec, 'kind') == 'pg' or not complete(spec) or not probability_cuts(spec)['empty']:
+        return None
+    if not support_of({**spec, 'trmin': None, 'trmax': None, 'pmin': None, 'pmax': None}):
+        return None
+
+    if given('trmin', 'trmax') and given('pmin', 'pmax'):
+        return ('The value truncation and the percentile truncation do not overlap: nothing is left between them, '
+                'so a run draws from the whole curve.')
+    return 'The truncation leaves nothing of the curve, so a run draws from the whole of it.'
+
+
+def too_far_out(spec: Any) -> Optional[str]:
+    """What to say of a truncation so far out in the tail of its curve that a run cannot tell the values left there
+    apart: it comes no nearer to the end of a curve than :data:`NEAREST`, and every draw beyond that is one number.
+    ``None`` where that is less than a tenth of them."""
+    if not _truthy(spec) or _prop(spec, 'kind') == 'pg' or not complete(spec):
+        return None
+    cuts = probability_cuts(spec)
+    lo, hi = _to_number(cuts['lo']), _to_number(cuts['hi'])
+    beyond = _jmax(0, NEAREST - lo) + _jmax(0, hi - (1 - NEAREST))
+    if not cuts['cut'] or not beyond > 0.1 * (hi - lo):
+        return None
+    return ('What the truncation leaves is so far out in the tail of the curve that a run cannot tell its values '
+            'apart: many of the draws, or all, are one number.')
+
+
+def gaps_said(spec: Any) -> Optional[str]:
+    """What to say of a list with entries that are not numbers, or ``None`` where all of them are."""
+    values = _prop(spec, 'values')
+    if _prop(spec, 'kind') != 'pg' or _nullish(values) or isinstance(values, Mapping):
+        return None
+    n = len(values)
+    gaps = n - len(_listed(spec))
+    if not gaps:
+        return None
+    if gaps == n:
+        return 'None of the values in its list is a number.'
+    return (f"{gaps:,} of the {n:,} values in its list "
+            f"{'is not a number, and gives' if gaps == 1 else 'are not numbers, and each gives'} "
+            'its realisation the value of the one before it.')
+
+
+def mode_outside(spec: Any) -> Optional[str]:
+    """What to say of a most likely value that is outside its own range, or ``None`` where it is inside."""
+    p = _prop(spec, 'params')
+    mode, lo, hi = _prop(p, 'mode'), _prop(p, 'min'), _prop(p, 'max')
+    if _prop(spec, 'kind') not in ('triang', 'dtriang', 'logt', 'logdt') or _nullish(mode):
+        return None
+    if not _nullish(hi) and _n(mode) > _n(hi):
+        return 'The most likely value is above the maximum.'
+    if not _nullish(lo) and _n(mode) < _n(lo):
+        return 'The most likely value is below the minimum.'
+    return None
 
 
 def pdf_problems(spec: Any) -> List[str]:
@@ -1314,9 +1586,14 @@ def pdf_problems(spec: Any) -> List[str]:
         v = get(d['key'])
         if _nullish(v):
             continue
-        if d.get('positive') and not _n(v) > 0:
+        if isinstance(v, float) and v != v:
+            out.append(f"{d['label']} is not a number.")
+        elif d.get('positive') and not _n(v) > 0:
             out.append(f"{d['label']} has to be more than zero.")
-    # A percentile is a probability, and one at either end asks for the tail itself.
+    gaps = gaps_said(spec)
+    if gaps:
+        out.append(gaps)
+    # A percentile is a probability, and one at either end asks for the tail itself, which has none (``NEAREST``).
     for key in ('pmin', 'pmax'):
         v = _prop(spec, key)
         if _nullish(v):
@@ -1329,16 +1606,16 @@ def pdf_problems(spec: Any) -> List[str]:
     pmax = _prop(spec, 'pmax')
     trmin = _prop(spec, 'trmin')
     trmax = _prop(spec, 'trmax')
-    if not _nullish(pmin) and not _nullish(pmax) and not _n(pmax) > _n(pmin):
-        out.append('The percentile truncation is inside out — nothing is left between them.')
+    if not _nullish(pmin) and not _nullish(pmax) and _n(pmax) < _n(pmin):
+        out.append('The percentile truncation is the wrong way round. It is read as the range between the two.')
+    if not _nullish(trmin) and not _nullish(trmax) and _n(trmax) < _n(trmin):
+        out.append('The truncation is the wrong way round. It is read as the range between the two.')
     # Both forms at once is allowed and means the intersection, but a pair that
-    # leaves nothing is worth saying out loud.
-    cut = value_cuts(spec)
-    if cut['lo'] is not None and cut['hi'] is not None and not _n(cut['hi']) > _n(cut['lo']):
-        both = (not _nullish(trmin) or not _nullish(trmax)) and (not _nullish(pmin) or not _nullish(pmax))
-        if both:
-            out.append('The value truncation and the percentile truncation do not overlap — '
-                       'between them nothing is left to draw from.')
+    # leaves nothing is worth saying out loud. So is a cut outside the curve, or
+    # one with no width.
+    nothing = nothing_left(spec)
+    if nothing:
+        out.append(nothing)
     if meta.get('positive'):
         for key in ('trmin', 'trmax'):
             v = _prop(spec, key)
@@ -1348,17 +1625,15 @@ def pdf_problems(spec: Any) -> List[str]:
                 break
 
     def pair(a: str, b: str, what: str) -> None:
-        if not _nullish(get(a)) and not _nullish(get(b)) and not _n(get(b)) > _n(get(a)):
+        if not _nullish(get(a)) and not _nullish(get(b)) and _n(get(b)) <= _n(get(a)):
             out.append(f'{what} — the maximum has to be above the minimum.')
 
     if kind in ('unif', 'triang', 'dtriang', 'logu', 'logt', 'logdt'):
         pair('min', 'max', 'The range is empty')
+    outside = mode_outside(spec)
+    if outside:
+        out.append(outside)
     mode, lo, hi = get('mode'), get('min'), get('max')
-    if kind in ('triang', 'dtriang', 'logt', 'logdt') and not _nullish(mode):
-        if not _nullish(lo) and _n(mode) < _n(lo):
-            out.append('The most likely value is below the minimum.')
-        if not _nullish(hi) and _n(mode) > _n(hi):
-            out.append('The most likely value is above the maximum.')
     # Each side of a double triangular holds half the probability however narrow it is.
     if kind in ('dtriang', 'logdt') and not _nullish(mode) and not _nullish(lo) and not _nullish(hi) \
             and _n(hi) > _n(lo) and (_n(mode) == _n(lo) or _n(mode) == _n(hi)):
@@ -1371,20 +1646,14 @@ def pdf_problems(spec: Any) -> List[str]:
         out.append('A geometric standard deviation of 1 or less is a single value, not a '
                    'spread — it has to be more than 1.')
     if kind == 'logn5':
-        for key in ('p1', 'p2'):
-            v = get(key)
-            if not _nullish(v) and not (_n(v) > 0 and _n(v) < 1):
-                out.append('A quantile is a probability, so it has to be between 0 and 1.')
-                break
+        most = _share_unit(p)
+        if any(not _nullish(get(key)) and not (_n(get(key)) > 0 and _n(get(key)) < most) for key in ('p1', 'p2')):
+            out.append('A quantile is a probability, so it has to be between 0 and 1, or between 0 and 100 in percent.')
         if not _nullish(get('p1')) and not _nullish(get('p2')) and _n(get('p1')) == _n(get('p2')):
             out.append('The two quantiles have to be different.')
-    if not _nullish(trmin) and not _nullish(trmax) and not _n(trmax) > _n(trmin):
-        # Ecolego writes `unif(min=0.0,max=6.5,trmin=6.5,trmax=0.0)` -- the two the
-        # wrong way round, which is how it spells "no truncation".
-        out.append('The truncation is inside out — nothing is left. Ecolego writes this '
-                   'when a truncation has been cleared; clear both fields to say the same '
-                   'thing.')
-    span = support_of(spec)
-    if complete(spec) and not span:
+    far = too_far_out(spec)
+    if far:
+        out.append(far)
+    elif complete(spec) and kind != 'pg' and not support_of(spec):
         out.append('These numbers do not describe a distribution that can be drawn.')
     return out

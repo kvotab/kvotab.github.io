@@ -23,7 +23,7 @@
  */
 
 import * as db from '../domain/decaydb.js';
-import { svg } from './parts.js';
+import { svg, isRunKey } from './parts.js';
 
 /** A node's box, and the room between boxes. All in user units. */
 const NODE_W = 96;
@@ -436,6 +436,7 @@ export function chainGraph(names, pairs, opts = {}) {
 			g.setAttribute('role', 'button');
 			g.addEventListener('click', () => opts.onPick(n.name));
 			g.addEventListener('keydown', (ev) => {
+				if (isRunKey(ev)) return;
 				if (ev.key === 'Enter' || ev.key === ' ') {
 					ev.preventDefault();
 					opts.onPick(n.name);

@@ -31,8 +31,8 @@
  * is always the one needed next, and one undo is one splice.
  */
 
-import { allBlocks, systems, KINDS, SINGULAR } from '../domain/edit.js';
-import { qualifiedName, systemOf, baseName, isWithin, parentOf } from '../domain/systems.js';
+import { allBlocks, systems, KINDS, SINGULAR, kindName } from '../domain/edit.js';
+import { qualifiedName, baseName, isWithin, parentOf } from '../domain/systems.js';
 
 /**
  * How much text to compare at a time while looking for the common ends.
@@ -88,6 +88,18 @@ export function apply(base, d) {
 }
 
 /**
+ * A text that two have changed, each in a place of its own: `base` with what
+ * made `mine` of it and what made `theirs`. Null where the two places touch.
+ */
+export function merge(base, mine, theirs) {
+	if (mine === base || mine === theirs) return theirs;
+	if (theirs === base) return mine;
+	const [first, last] = [diff(base, mine), diff(base, theirs)].sort((a, b) => a.p - b.p);
+	const [end, from] = [base.length - first.s, last.p];
+	return end < from ? base.slice(0, first.p) + first.mid + base.slice(end, from) + last.mid + base.slice(base.length - last.s) : null;
+}
+
+/**
  * The parts of a model whose change has a name.
  *
  * A full diff of two snapshots would say exactly what changed, but it would
@@ -99,13 +111,8 @@ export function apply(base, d) {
 export function shapeOf(raw) {
 	if (!raw) return null;
 	const blocks = [];
-	const systems = new Set();
 	for (const kind of KINDS) {
-		for (const b of raw[kind] ?? []) {
-			blocks.push(`${kind} ${qualifiedName(b)}`);
-			const sys = systemOf(b);
-			if (sys) systems.add(sys);
-		}
+		for (const b of raw[kind] ?? []) blocks.push(`${kind} ${qualifiedName(b)}`);
 	}
 	const layout = [];
 	for (const [k, v] of Object.entries(raw.layout ?? {})) {
@@ -113,10 +120,11 @@ export function shapeOf(raw) {
 	}
 	return {
 		blocks,
-		// Sorted, both of them: which order two sub-systems were first
+		// The empty ones among them: making one is an edit like another. And
+		// sorted, both of them: which order two sub-systems were first
 		// mentioned in is not an edit, and neither is which order two blocks
 		// were laid out in.
-		systems: [...systems].sort(),
+		systems: systems(raw).sort(),
 		layout: layout.sort(),
 		lists: JSON.stringify(raw.index_lists ?? null),
 		simulation: JSON.stringify(raw.simulation ?? null),
@@ -141,7 +149,7 @@ const partsOf = (entry) => {
 	return {
 		kind,
 		qname,
-		what: (SINGULAR[kind] ?? 'block').replace(/_/g, ' '),
+		what: kindName(SINGULAR[kind] ?? 'block'),
 		name: baseName(qname),
 	};
 };

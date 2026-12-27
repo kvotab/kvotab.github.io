@@ -94,6 +94,34 @@ model("every kind", """{"name": "every kind", "simulation": $SIM,
                  {"name": "EK", "equation": "Kd * 2 + k_dtri", "index_lists": ["Zone"]}],
  "inflows": []}""")
 
+# Written by hand: the text of a distribution in every place one can stand, shares in percent, and
+# truncations whose ends are the wrong way round or leave nothing.
+model("as they are written", """{"name": "written", "simulation": $SIM,
+ "index_lists": [{"name": "Zone", "indices": [{"name": "a"}, {"name": "b"}, {"name": "c"}]}],
+ "parameters": [
+   {"name": "t_unif", "value": 2, "pdf": "unif(min=1,max=3)"},
+   {"name": "t_logn5", "value": 3, "pdf": " logn(p1=5, x1=1, p2=95, x2=10, trmin=8, trmax=2) "},
+   {"name": "t_list", "value": 3, "pdf": "pg(values=3;4;5,inorder=false)"},
+   {"name": "t_part", "value": 3, "pdf": "unif(min=1)"},
+   {"name": "t_word", "value": 3, "pdf": "about 3"},
+   {"name": "t_other", "value": 3, "pdf": "weibull(a=1,b=2)"},
+   {"name": "t_number", "value": 3, "pdf": 5},
+   {"name": "p_percent", "value": 3, "pdf": {"kind": "logn5", "params": {"p1": 5, "x1": 1, "p2": 95, "x2": 10}}},
+   {"name": "p_one", "value": 3, "pdf": {"kind": "logn5", "params": {"p1": 0.5, "x1": 1, "p2": 99.5, "x2": 10}}},
+   {"name": "p_beyond", "value": 3, "pdf": {"kind": "logn5", "params": {"p1": 5, "x1": 1, "p2": 950, "x2": 10}}},
+   {"name": "c_turned", "value": 2, "pdf": {"kind": "Logn4", "params": {"gm": 390, "gsd": 7}, "trmin": 7.1, "trmax": 0.0096}},
+   {"name": "c_shares", "value": 2, "pdf": {"kind": "unif", "params": {"min": 0, "max": 4}, "pmin": 0.75, "pmax": 0.25}},
+   {"name": "c_outside", "value": 2, "pdf": {"kind": "unif", "params": {"min": 0, "max": 4}, "trmin": 9, "trmax": 7}},
+   {"name": "Kt", "value": 0.5, "index_lists": ["Zone"], "pdf": "logu(min=0.1,max=1)",
+    "entries": [{"index": {"Zone": "a"}, "value": 0.2, "pdf": "logt(min=0.01,max=1,mode=0.1)"},
+                {"index": {"Zone": "c"}, "value": 0.7, "pdf": "none"}]},
+   {"name": "Kw", "value": 0.5, "index_lists": ["Zone"], "pdf": "triang(min=0,max=1,mode=0.2)"}],
+ "lookups": [{"name": "Q", "points": [[0, 1], [5, 2, "unif(min=1.5,max=2.5)"], [10, 3, "no such"], [20, 1, {"kind": "unif", "params": {"min": 0, "max": 4}, "trmin": 3, "trmax": 2}]]}],
+ "compartments": [{"name": "A", "initial": "1", "index_lists": ["Zone"]}, {"name": "B", "initial": "0", "index_lists": ["Zone"]}],
+ "transfers": [{"name": "AB", "from": "A", "to": "B", "rate": "Kt * Kw", "index_lists": ["Zone"]}],
+ "expressions": [{"name": "E", "equation": "t_unif + t_logn5 * p_percent + c_turned"}],
+ "inflows": []}""")
+
 model("groups and correlations", """{"name": "groups", "simulation": {"start_time": 0, "end_time": 10, "output_points": 5,
   "spacing": "linear", "solver": "ndf", "time_unit": "year", "correlations": [
     {"a": "p1", "b": "p2", "r": 0.8}, {"a": "p2", "b": "p3", "r": 0.7}, {"a": "p1", "b": "p3", "r": -0.6},

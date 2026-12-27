@@ -30,7 +30,7 @@
  * |---|---|---|
  * | `Logn4` | `logn(gm=, gsd=)` | geometric mean and geometric sd |
  * | `logn` | `logn(mean=, sd=)` | arithmetic mean and sd |
- * | `logn5` | `logn(p1=, x1=, p2=, x2=)` | two quantiles to fit through |
+ * | `logn5` | `logn(p1=, x1=, p2=, x2=)` | two quantiles to fit through, their shares in **percent** (`PERCENT_IN_FILES`) |
  *
  * Read off the expression alone, a `Logn4` would be taken for a `logn` and
  * drawn with the wrong shape. So the attribute is the kind, and the argument
@@ -196,7 +196,7 @@ export const PDF_KINDS = {
 		positive: true,
 		log: true,
 		blurb: 'A log-normal fitted through two points you know: "5% below x1, 95% '
-			+ 'below x2".',
+			+ 'below x2". The shares are 0.05 and 0.95, or 5 and 95.',
 		params: [
 			{ key: 'p1', label: 'First quantile' },
 			{ key: 'x1', label: 'is at', positive: true },
@@ -221,8 +221,55 @@ export const PDF_KIND_IDS = [
 ];
 
 /**
- * Truncation, which any of them may carry, in either of the two ways it can
- * be written.
+ * The numbers of a kind that Ecolego writes in percent and a model here keeps
+ * as probabilities: the shares below the two points of a `logn5`. Asked of
+ * Ecolego itself: `logn(p1=5,x1=0.1,p2=95,x2=10)` has 5% of it below 0.1, and
+ * with 0.05 and 0.95 for the shares it is another distribution altogether, its
+ * median a billion times higher. So they are turned round where a project file
+ * is read and where one is written, and nowhere else.
+ */
+export const PERCENT_IN_FILES = { logn5: ['p1', 'p2'] };
+
+const eachShare = (spec, of) => {
+	const keys = kindInfo(spec?.kind) && PERCENT_IN_FILES[spec.kind];
+	if (!keys || !spec.params) return spec;
+	const params = { ...spec.params };
+	for (const k of keys) if (params[k] != null && params[k] !== '') params[k] = of(Number(params[k]));
+	return { ...spec, params };
+};
+
+/** To the digits that are there: 0.9 percent is 0.009, and not 0.009000000000000001. */
+const tidy = (v) => Number(v.toPrecision(15));
+
+/** A distribution as an Ecolego project file has it, with its shares as probabilities. */
+export const fromPercent = (spec) => eachShare(spec, (v) => tidy(v / 100));
+
+/** The same as such a file has it: in percent. */
+export const toPercent = (spec) => {
+	const by = shareUnit(spec?.params);
+	return eachShare(spec, (v) => (by === 100 ? v : tidy(v * 100)));
+};
+
+/**
+ * What the shares of a `logn5` are parts of: 1, or 100 where either is more
+ * than 1. Such a one can be no probability, and 5 and 95 are what is written
+ * for "5% below this, 95% below that" -- by hand, and in every model that was
+ * read from a project file before its shares were turned round. A share of 1
+ * is the whole of the curve, which no point has below it, and is said to be no
+ * share rather than read as one per cent: beside 0.05 it is a slip, or the
+ * 100 % of a project file.
+ */
+export const shareUnit = (params) => (Number(params?.p1) > 1 || Number(params?.p2) > 1 ? 100 : 1);
+
+/** The two points of the standard normal a `logn5` goes through; null for a share that is none. */
+const sharePoints = (params) => {
+	const by = shareUnit(params);
+	return ['p1', 'p2'].map((k) => probit(Number(params?.[k]) / by));
+};
+
+/**
+ * Truncation, which any curve of them may carry, in either of the two ways it
+ * can be written. A list of values has none: it is handed out as it stands.
  *
  * `trmin`/`trmax` are **values**: cut the curve at 0.005 and at 0.03.
  * `pmin`/`pmax` are **probabilities**: cut it at its own 5th and 95th
@@ -274,6 +321,11 @@ const token = (v) => {
  *   pmax: number|null, group: string|null, inorder: boolean, pos: number}|null}
  */
 export function parsePDF(expr, functionName = '') {
+	return readExpression(expr, functionName, num, (values) => values.map(Number).filter((v) => Number.isFinite(v)));
+}
+
+/** `parsePDF`, with what reads a number, and what reads the texts of a list of them. */
+function readExpression(expr, functionName, read, readList) {
 	const text = String(expr ?? '').trim();
 	if (!text) return null;
 	const m = /^([A-Za-z_][A-Za-z0-9_]*)\s*\(([\s\S]*)\)\s*$/.exec(text);
@@ -315,23 +367,84 @@ export function parsePDF(expr, functionName = '') {
 		kind,
 		params: {},
 		values: null,
-		trmin: num(args.get('trmin')),
-		trmax: num(args.get('trmax')),
-		pmin: num(args.get('pmin')),
-		pmax: num(args.get('pmax')),
+		trmin: read(args.get('trmin')),
+		trmax: read(args.get('trmax')),
+		pmin: read(args.get('pmin')),
+		pmax: read(args.get('pmax')),
 		group: token(args.get('group')),
 		inorder: args.get('inorder') !== 'false',
 		pos: num(args.get('pos')) ?? 0,
 	};
-	for (const p of kindInfo(kind).params) spec.params[p.key] = num(args.get(p.key));
+	for (const p of kindInfo(kind).params) spec.params[p.key] = read(args.get(p.key));
 	if (kind === 'pg') {
-		const raw = args.get('values');
-		spec.values = raw
-			? raw.split(';').map((v) => Number(v.trim())).filter((v) => Number.isFinite(v))
-			: [];
+		// What a `;` at the end leaves, or two together, is no value: read as a
+		// number it would be nought.
+		spec.values = readList((args.get('values') ?? '').split(';').map((v) => v.trim()).filter(Boolean));
 	}
 	return spec;
 }
+
+/**
+ * A distribution as a model has it: the object, or the text of one,
+ * `unif(min=1,max=3)`, as a file written by hand may hold it. Null for what is
+ * neither.
+ *
+ * A number written as text, `"0.5"`, is that number, in a list of values as
+ * well, and an empty text is one that has not been filled in, as it is
+ * everywhere else in a model: arithmetic on it would make it nought.
+ */
+export function specOf(raw) {
+	return typeof raw === 'string' ? parsePDF(raw) : withNumbers(raw, asNumber);
+}
+
+/** The object of a distribution with every text in it that stands for a number read by `read`. */
+function withNumbers(raw, read) {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+	const params = raw.params && typeof raw.params === 'object' ? raw.params : {};
+	const isText = (v) => typeof v === 'string';
+	const inList = Array.isArray(raw.values) && raw.values.some(isText);
+	if (!inList && !Object.values(params).some(isText) && !CUTS.some((key) => isText(raw[key]))) return raw;
+	const spec = { ...raw };
+	if (raw.params) spec.params = Object.fromEntries(Object.entries(params).map(([key, v]) => [key, read(v)]));
+	for (const key of CUTS) if (isText(raw[key])) spec[key] = read(raw[key]);
+	if (inList) spec.values = raw.values.map(read);
+	return spec;
+}
+
+/**
+ * A distribution as it was written, for the window it is put right in: as
+ * `specOf` reads it, and a text that is no number, `"1,5"` or `"much"`, left as
+ * the text it is where that has NaN, or nothing.
+ */
+export function writtenSpec(raw) {
+	return typeof raw === 'string'
+		? readExpression(raw, '', asWritten, (values) => values.map(asWritten)) : withNumbers(raw, asWritten);
+}
+
+/**
+ * A distribution as a model that is opened keeps it: the object, with the
+ * numbers in it numbers. What is no number stays as the file has it -- as NaN it
+ * would be saved as nothing, and what was meant lost -- and so does a whole text
+ * with something in it that cannot be read.
+ */
+export function openedSpec(raw) {
+	const spec = writtenSpec(raw);
+	if (typeof raw !== 'string' || !spec) return spec ?? raw;
+	const numbers = [...Object.values(spec.params), ...CUTS.map((key) => spec[key]), ...(spec.values ?? [])];
+	return numbers.some((v) => typeof v === 'string') ? raw : spec;
+}
+
+/** Where a curve is cut, at values and at percentiles. */
+const CUTS = ['trmin', 'trmax', 'pmin', 'pmax'];
+
+/** What a text stands for where a number does: nothing where it is empty, NaN where it is no number. */
+const asNumber = (v) => (typeof v !== 'string' ? v : v.trim() === '' ? null : Number(v));
+
+/** The same, and what is no number as the text it is. */
+const asWritten = (v) => {
+	const n = asNumber(v ?? null);
+	return typeof v === 'string' && n !== null && !Number.isFinite(n) ? v.trim() : n;
+};
 
 /** Whether every number this kind needs has been filled in. */
 export function complete(spec) {
@@ -412,8 +525,7 @@ function logSpace(spec) {
 		};
 	}
 	if (spec.kind === 'logn5') {
-		const z1 = probit(p.p1);
-		const z2 = probit(p.p2);
+		const [z1, z2] = sharePoints(p);
 		if (z1 == null || z2 == null || z1 === z2) return null;
 		const sigma = (fdlibm.log(p.x2) - fdlibm.log(p.x1)) / (z2 - z1);
 		if (!(sigma > 0)) return null;
@@ -637,24 +749,35 @@ function bareDensity(spec, x) {
 }
 
 /**
+ * The two ends of a truncation, the lower one first.
+ *
+ * Real files have them the other way round -- `unif(min=0,max=4,trmin=4,trmax=0)`
+ * -- and Ecolego draws between the two all the same: asked for
+ * `logn(gm=390,gsd=7,trmin=7.1,trmax=0.0096)`, which is one of them, it answers
+ * with numbers from 0.0096 to 7.1. So they name a range whichever way round.
+ */
+export const cutEnds = (a, b) => (a != null && b != null && Number(b) < Number(a) ? [b, a] : [a, b]);
+
+/**
  * The two probabilities a truncated curve is read between, as the sampler
  * reads it (`valueAtProbability` in ./sample.js asks this): `trmin`/`trmax`
- * through the CDF, `pmin`/`pmax` as they are, the tighter on each side. A cut
- * the wrong way round -- Ecolego's `trmin=6.5,trmax=0.0` -- is no cut at all:
- * `cut` is false then as it is for a curve with no truncation, and `reversed`
- * says which of the two it was.
+ * through the CDF, `pmin`/`pmax` as they are, the tighter on each side. Where
+ * they leave nothing of the curve they are no cut at all: `cut` is false then
+ * as it is for a curve with no truncation, and `empty` says which it was.
  *
- * @returns {{lo: number, hi: number, cut: boolean, reversed: boolean}}
+ * @returns {{lo: number, hi: number, cut: boolean, empty: boolean}}
  */
 export function probabilityCuts(spec) {
 	let lo = 0;
 	let hi = 1;
-	if (spec.trmin != null) lo = Math.max(lo, cdfAt(spec, spec.trmin));
-	if (spec.trmax != null) hi = Math.min(hi, cdfAt(spec, spec.trmax));
-	if (spec.pmin != null) lo = Math.max(lo, spec.pmin);
-	if (spec.pmax != null) hi = Math.min(hi, spec.pmax);
-	if (!(hi > lo)) return { lo: 0, hi: 1, cut: false, reversed: true };
-	return { lo, hi, cut: lo > 0 || hi < 1, reversed: false };
+	const [low, high] = cutEnds(spec.trmin, spec.trmax);
+	const [from, to] = cutEnds(spec.pmin, spec.pmax);
+	if (low != null) lo = Math.max(lo, cdfAt(spec, low));
+	if (high != null) hi = Math.min(hi, cdfAt(spec, high));
+	if (from != null) lo = Math.max(lo, from);
+	if (to != null) hi = Math.min(hi, to);
+	if (!(hi > lo)) return { lo: 0, hi: 1, cut: false, empty: true };
+	return { lo, hi, cut: lo > 0 || hi < 1, empty: false };
 }
 
 /**
@@ -688,7 +811,7 @@ export function cumulativeAt(spec, x) {
 /** Two quantiles to a log-normal: solve for mu and sigma through both points. */
 function quantileFit({ p1, x1, p2, x2 }) {
 	if (!(x1 > 0 && x2 > 0)) return null;
-	const z1 = probit(p1); const z2 = probit(p2);
+	const [z1, z2] = sharePoints({ p1, p2 });
 	if (z1 == null || z2 == null || z1 === z2) return null;
 	const sigma = (fdlibm.log(x2) - fdlibm.log(x1)) / (z2 - z1);
 	if (!(sigma > 0)) return null;
@@ -751,7 +874,6 @@ export function normalQuantile(p) {
 	return x;
 }
 
-/** Where the curve is worth drawing between. */
 /**
  * Both truncations as the values they cut at, for a kind that can say.
  *
@@ -764,20 +886,59 @@ export function normalQuantile(p) {
  * from reaching for the infinite tail of a curve that has one.
  */
 export function valueCuts(spec, lo = -Infinity, hi = Infinity) {
-	const out = { lo: spec?.trmin ?? null, hi: spec?.trmax ?? null };
+	const [low, high] = cutEnds(spec?.trmin, spec?.trmax);
+	const [from, to] = cutEnds(spec?.pmin, spec?.pmax);
+	const out = { lo: low ?? null, hi: high ?? null };
 	const can = spec && kindInfo(spec.kind) && spec.kind !== 'pg' && complete(spec);
 	const at = (p, fallback) => {
 		if (!can || !(p > 0) || !(p < 1)) return p === 0 ? fallback : (p === 1 ? fallback : null);
 		const v = quantile(spec, p);
 		return Number.isFinite(v) ? v : null;
 	};
-	const pl = at(spec?.pmin, lo);
-	const ph = at(spec?.pmax, hi);
+	const pl = at(from, lo);
+	const ph = at(to, hi);
 	if (pl != null && Number.isFinite(pl)) out.lo = out.lo == null ? pl : Math.max(out.lo, pl);
 	if (ph != null && Number.isFinite(ph)) out.hi = out.hi == null ? ph : Math.min(out.hi, ph);
 	return out;
 }
 
+/** The kinds whose curves have no end, and are drawn to four deviations either side of the middle. */
+const UNBOUNDED = new Set(['norm', 'Logn4', 'logn', 'logn5']);
+
+/** What a normal curve has beyond four deviations, on one side. */
+const BEYOND = 3.167124183312e-5;
+
+/**
+ * Those four deviations, or further out where a truncation leaves that: a
+ * curve cut in its own tail has much of what is left of it, or all, beyond
+ * them. To the cut's own end, or to where a ten-thousandth of it is left.
+ */
+function reaching(spec, lo, hi) {
+	const { lo: from, hi: to, cut } = probabilityCuts(spec);
+	if (!cut) return [lo, hi];
+	const left = to - from;
+	const at = (p) => quantile(spec, Math.min(1 - NEAREST, Math.max(NEAREST, p)));
+	const [low, high] = [at(from + 1e-4 * left), at(to - 1e-4 * left)];
+	const ends = valueCuts(spec);
+	const axis = kindInfo(spec.kind).log ? fdlibm.log : (v) => v;
+	const near = (a, b) => axis(b) - axis(a) <= 0.05 * (axis(high) - axis(low));
+	if (Math.min(to, BEYOND) - from > 0.01 * left) lo = ends.lo != null && near(ends.lo, low) ? ends.lo : low;
+	if (to - Math.max(from, 1 - BEYOND) > 0.01 * left) hi = ends.hi != null && near(high, ends.hi) ? ends.hi : high;
+	return [lo, hi];
+}
+
+/**
+ * The nearest a run comes to a probability of nought or one when it reads a
+ * curve (`valueAtProbability` in ./sample.js): the quantile of either is
+ * infinite for a curve with unbounded tails, and one infinite parameter ruins
+ * a whole run.
+ */
+export const NEAREST = 1e-12;
+
+/** The values of a list that are numbers, in their places: a gap, or a word, is no value of it. */
+const listed = (spec) => Array.from(spec.values ?? []).filter((v) => Number.isFinite(v));
+
+/** Where the curve is worth drawing between. */
 export function supportOf(spec) {
 	if (!complete(spec)) return null;
 	const p = spec.params ?? {};
@@ -804,7 +965,7 @@ export function supportOf(spec) {
 			break;
 		}
 		case 'pg': {
-			const v = spec.values ?? [];
+			const v = listed(spec);
 			if (!v.length) return null;
 			// By a loop: a value a realisation, spread into one call, ran past
 			// the stack at some 125,000.
@@ -819,7 +980,9 @@ export function supportOf(spec) {
 	// ground it has been truncated off is a curve of a different distribution.
 	// A percentile cut is the same cut said the other way round, so it is
 	// resolved to the value it falls at and applied beside the other.
-	const cut = valueCuts(spec, lo, hi);
+	// Cuts that leave nothing are none, for the picture as for the draws.
+	if (UNBOUNDED.has(spec.kind)) [lo, hi] = reaching(spec, lo, hi);
+	const cut = spec.kind === 'pg' || probabilityCuts(spec).empty ? {} : valueCuts(spec, lo, hi);
 	if (cut.lo != null && cut.lo > lo) lo = cut.lo;
 	if (cut.hi != null && cut.hi < hi) hi = cut.hi;
 	if (!(Number.isFinite(lo) && Number.isFinite(hi) && hi > lo)) return null;
@@ -847,7 +1010,7 @@ export function curveOf(spec, { points = 240, bins = 32 } = {}) {
 	const meta = kindInfo(spec.kind);
 
 	if (spec.kind === 'pg') {
-		const v = spec.values ?? [];
+		const v = listed(spec);
 		const width = (hi - lo) / bins;
 		const xs = []; const ys = new Array(bins).fill(0);
 		for (let i = 0; i < bins; i++) xs.push(lo + width * (i + 0.5));
@@ -884,16 +1047,19 @@ export function curveOf(spec, { points = 240, bins = 32 } = {}) {
 }
 
 /** One line saying what this is, for a row that has no room for a chart. */
-export function describePDF(spec) {
-	if (!spec || !kindInfo(spec.kind)) return '';
+export function describePDF(raw) {
+	if (!raw) return '';
+	const spec = specOf(raw);
+	if (!spec) return 'Cannot be read';
 	const meta = kindInfo(spec.kind);
+	if (!meta) return spec.kind ? `Unknown kind '${spec.kind}'` : 'No kind given';
 	// A list kept in the model's data file is filled in; what it holds is in
 	// the file, not here. See ./datalinks.js.
 	if (spec.kind === 'pg' && isLink(spec.values)) {
 		return `${meta.label}: kept in the data file${spec.group ? `, group ${spec.group}` : ''}`;
 	}
 	if (!complete(spec)) return `${meta.label} — not filled in`;
-	const fmt = (v) => (Math.abs(v) >= 1e4 || (v !== 0 && Math.abs(v) < 1e-3)
+	const fmt = (v) => (Number.isNaN(v) ? 'not a number' : Math.abs(v) >= 1e4 || (v !== 0 && Math.abs(v) < 1e-3)
 		? v.toExponential(2) : String(v));
 	let body;
 	if (spec.kind === 'pg') {
@@ -903,17 +1069,79 @@ export function describePDF(spec) {
 		body = meta.params.map((p) => `${p.key} ${fmt(spec.params[p.key])}`).join(', ');
 	}
 	const tail = spec.group ? `, group ${spec.group}` : '';
+	// A list is not cut, whatever it carries: see `nothingLeft`.
+	if (spec.kind === 'pg') return `${meta.label}: ${body}${tail}`;
+	// The two ends in the order a run reads them: see `cutEnds`.
+	const [low, high] = cutEnds(spec.trmin, spec.trmax);
+	const [from, to] = cutEnds(spec.pmin, spec.pmax);
 	const cut = [];
-	if (spec.trmin != null) cut.push(`≥ ${fmt(spec.trmin)}`);
-	if (spec.trmax != null) cut.push(`≤ ${fmt(spec.trmax)}`);
+	if (low != null) cut.push(`≥ ${fmt(low)}`);
+	if (high != null) cut.push(`≤ ${fmt(high)}`);
 	// A percentile cut is written as the percentile, not as the value it lands
 	// on: the value is a consequence of the numbers above it and moves when
 	// they do, and `p5` is what the data set this came from actually says.
 	const pc = (v) => `p${String(Number((v * 100).toPrecision(4)))}`;
-	if (spec.pmin != null) cut.push(`≥ ${pc(spec.pmin)}`);
-	if (spec.pmax != null) cut.push(`≤ ${pc(spec.pmax)}`);
+	if (from != null) cut.push(`≥ ${pc(from)}`);
+	if (to != null) cut.push(`≤ ${pc(to)}`);
 	return `${meta.label}: ${body}${cut.length ? `, truncated ${cut.join(' and ')}` : ''}${tail}`;
 }
+
+/**
+ * What to say of a truncation that a run draws without, or null where it draws
+ * with it: one that leaves nothing of the curve -- where there is a curve to
+ * leave any of: a range from a number to the same number is that number, cut
+ * or not -- and one on a list of values, which are handed out as they stand.
+ */
+export function nothingLeft(spec) {
+	if (spec?.kind === 'pg' && [spec.trmin, spec.trmax, spec.pmin, spec.pmax].some((v) => v != null)) {
+		return 'A list of values is not truncated: a run draws every value in it. Take those that are not wanted out of the list instead.';
+	}
+	if (!spec || spec.kind === 'pg' || !complete(spec) || !probabilityCuts(spec).empty) return null;
+	if (!supportOf({ ...spec, trmin: null, trmax: null, pmin: null, pmax: null })) return null;
+	const both = (spec.trmin != null || spec.trmax != null) && (spec.pmin != null || spec.pmax != null);
+	return both
+		? 'The value truncation and the percentile truncation do not overlap: nothing is left between them, so a run draws from the whole curve.'
+		: 'The truncation leaves nothing of the curve, so a run draws from the whole of it.';
+}
+
+/**
+ * What to say of a truncation so far out in the tail of its curve that a run
+ * cannot tell the values left there apart: it comes no nearer to the end of a
+ * curve than `NEAREST`, and every draw beyond that is one number. Null where that
+ * is less than a tenth of them.
+ */
+export function tooFarOut(spec) {
+	if (!spec || spec.kind === 'pg' || !complete(spec)) return null;
+	const { lo, hi, cut } = probabilityCuts(spec);
+	const beyond = Math.max(0, NEAREST - lo) + Math.max(0, hi - (1 - NEAREST));
+	return cut && beyond > 0.1 * (hi - lo)
+		? 'What the truncation leaves is so far out in the tail of the curve that a run cannot tell its values apart: many of the draws, or all, are one number.'
+		: null;
+}
+
+/** What to say of a list with entries that are not numbers, or null where all of them are. */
+export function gapsSaid(spec) {
+	if (spec?.kind !== 'pg' || isLink(spec.values)) return null;
+	const all = spec.values?.length ?? 0;
+	let gaps = 0;
+	for (let i = 0; i < all; i++) if (!Number.isFinite(spec.values[i])) gaps += 1;
+	if (!gaps) return null;
+	if (gaps === all) return 'None of the values in its list is a number.';
+	return `${gaps.toLocaleString('en-US')} of the ${all.toLocaleString('en-US')} values in its list ${gaps === 1 ? 'is not a number, and gives' : 'are not numbers, and each gives'} `
+		+ 'its realisation the value of the one before it.';
+}
+
+/** What to say of a most likely value that is outside its own range, or null where it is inside. */
+export function modeOutside(spec) {
+	const { min, max, mode } = spec?.params ?? {};
+	if (!['triang', 'dtriang', 'logt', 'logdt'].includes(spec?.kind) || mode == null) return null;
+	if (max != null && mode > max) return 'The most likely value is above the maximum.';
+	if (min != null && mode < min) return 'The most likely value is below the minimum.';
+	return null;
+}
+
+/** Said of numbers that make no curve, where nothing nearer to the fault is. */
+export const NOT_DRAWN = 'These numbers do not describe a distribution that can be drawn.';
 
 /**
  * What is wrong with it, said the way the rest of the model says things.
@@ -932,11 +1160,12 @@ export function pdfProblems(spec) {
 	for (const d of meta.params) {
 		const v = p[d.key];
 		if (v == null) continue;
-		if (d.positive && !(v > 0)) out.push(`${d.label} has to be more than zero.`);
+		if (Number.isNaN(v)) out.push(`${d.label} is not a number.`);
+		else if (d.positive && !(v > 0)) out.push(`${d.label} has to be more than zero.`);
 	}
+	if (gapsSaid(spec)) out.push(gapsSaid(spec));
 	// A percentile is a probability, and one at either end asks for the tail
-	// itself: the quantile of 0 or 1 is infinite for a curve with unbounded
-	// tails, and one infinite parameter ruins a whole run.
+	// itself, which has none (`NEAREST`).
 	for (const key of ['pmin', 'pmax']) {
 		const v = spec[key];
 		if (v == null) continue;
@@ -946,23 +1175,16 @@ export function pdfProblems(spec) {
 			break;
 		}
 	}
-	if (spec.pmin != null && spec.pmax != null && !(spec.pmax > spec.pmin)) {
-		out.push('The percentile truncation is inside out — nothing is left between them.');
+	if (spec.pmin != null && spec.pmax != null && spec.pmax < spec.pmin) {
+		out.push('The percentile truncation is the wrong way round. It is read as the range between the two.');
+	}
+	if (spec.trmin != null && spec.trmax != null && spec.trmax < spec.trmin) {
+		out.push('The truncation is the wrong way round. It is read as the range between the two.');
 	}
 	// Both forms at once is allowed and means the intersection, but a pair that
 	// leaves nothing is worth saying out loud rather than silently drawing from
-	// the whole curve.
-	{
-		const cut = valueCuts(spec);
-		if (cut.lo != null && cut.hi != null && !(cut.hi > cut.lo)) {
-			const both = (spec.trmin != null || spec.trmax != null)
-				&& (spec.pmin != null || spec.pmax != null);
-			if (both) {
-				out.push('The value truncation and the percentile truncation do not overlap — '
-					+ 'between them nothing is left to draw from.');
-			}
-		}
-	}
+	// the whole curve. So is a cut outside the curve, or one with no width.
+	if (nothingLeft(spec)) out.push(nothingLeft(spec));
 	if (meta.positive) {
 		for (const key of ['trmin', 'trmax']) {
 			if (spec[key] != null && spec[key] < 0) {
@@ -973,17 +1195,13 @@ export function pdfProblems(spec) {
 		}
 	}
 	const pair = (a, b, what) => {
-		if (p[a] != null && p[b] != null && !(p[b] > p[a])) {
+		if (p[a] != null && p[b] != null && p[b] <= p[a]) {
 			out.push(`${what} — the maximum has to be above the minimum.`);
 		}
 	};
 	const ranged = ['unif', 'triang', 'dtriang', 'logu', 'logt', 'logdt'];
 	if (ranged.includes(spec.kind)) pair('min', 'max', 'The range is empty');
-	const moded = ['triang', 'dtriang', 'logt', 'logdt'];
-	if (moded.includes(spec.kind) && p.mode != null) {
-		if (p.min != null && p.mode < p.min) out.push('The most likely value is below the minimum.');
-		if (p.max != null && p.mode > p.max) out.push('The most likely value is above the maximum.');
-	}
+	if (modeOutside(spec)) out.push(modeOutside(spec));
 	// Each side of a double triangular holds half the probability however
 	// narrow it is, so a side of no width is half of every sample at one number.
 	// skbrnt allows it; it is still rarely what was meant.
@@ -999,29 +1217,16 @@ export function pdfProblems(spec) {
 			+ 'spread — it has to be more than 1.');
 	}
 	if (spec.kind === 'logn5') {
-		for (const key of ['p1', 'p2']) {
-			const v = p[key];
-			if (v != null && !(v > 0 && v < 1)) {
-				out.push('A quantile is a probability, so it has to be between 0 and 1.');
-				break;
-			}
+		const most = shareUnit(p);
+		if (['p1', 'p2'].some((key) => p[key] != null && !(p[key] > 0 && p[key] < most))) {
+			out.push('A quantile is a probability, so it has to be between 0 and 1, or between 0 and 100 in percent.');
 		}
 		if (p.p1 != null && p.p2 != null && p.p1 === p.p2) {
 			out.push('The two quantiles have to be different.');
 		}
 	}
-	if (spec.trmin != null && spec.trmax != null && !(spec.trmax > spec.trmin)) {
-		// Ecolego writes `unif(min=0.0,max=6.5,trmin=6.5,trmax=0.0)` -- the two
-		// the wrong way round, which is how it spells "no truncation". Said
-		// rather than treated as an error, because the file really does contain
-		// it and the model really does run.
-		out.push('The truncation is inside out — nothing is left. Ecolego writes this '
-			+ 'when a truncation has been cleared; clear both fields to say the same '
-			+ 'thing.');
-	}
-	const span = supportOf(spec);
-	if (complete(spec) && !span) {
-		out.push('These numbers do not describe a distribution that can be drawn.');
-	}
+	const far = tooFarOut(spec);
+	if (far) out.push(far);
+	else if (complete(spec) && !supportOf(spec) && spec.kind !== 'pg') out.push(NOT_DRAWN);
 	return out;
 }

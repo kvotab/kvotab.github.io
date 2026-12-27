@@ -13,8 +13,9 @@
  * it under its title.
  */
 
+import { isProgramFault } from './faults.js';
 import { openModal, refreshModal } from './modal.js';
-import { el } from './parts.js';
+import { asRead, el } from './parts.js';
 
 /** The two buttons, and what is said beside them. */
 const foot = (note, cancel, go) => el('div', { className: 'pdf-foot' }, el('span', { className: 'pdf-note' }, note), cancel, go);
@@ -50,7 +51,7 @@ export function askFor({ title, subtitle = null, says = [], fields, ok, hint = (
 			const note = el('p', { className: 'ask-hint', role: 'status' });
 			const say = () => {
 				go.disabled = lacks();
-				told.textContent = why;
+				told.textContent = asRead(why);
 				told.hidden = !why;
 				note.textContent = why ? '' : hint(typed);
 				note.hidden = !note.textContent;
@@ -60,6 +61,8 @@ export function askFor({ title, subtitle = null, says = [], fields, ok, hint = (
 				try {
 					take({ ...typed });
 				} catch (e) {
+					// Not an answer that was refused: a mistake in the program.
+					if (isProgramFault(e)) throw e;
 					why = e.message ?? String(e);
 					say();
 					first?.focus();

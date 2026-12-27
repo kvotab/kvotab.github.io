@@ -43,7 +43,7 @@ import numpy as np
 from helpers import EXAMPLES as EXAMPLES_DIR, PACKAGE, example, needs_app
 from test_engine_lang import engine
 
-from kompartment.engine.builder import build_system
+from kompartment.engine.builder import BuildError, build_system
 from kompartment.engine.partition import partition_of, state_partition
 from kompartment.engine.project import Project
 from kompartment.engine.runner import run
@@ -159,6 +159,17 @@ PINNED = {
     'compartments': [{'name': 'A', 'initial': '1'}, {'name': 'B', 'initial': '0'}],
     'transfers': [{'name': 'AB', 'from': 'A', 'to': 'B', 'rate': 'Coef[Cs-137]'}],
 }
+#: The same with Coef over a list of some of the materials: a part has them
+#: off in the list of them all, and so in that one.
+PINNED_IN_SOME = {
+    **{k: v for k, v in PINNED.items() if k != 'nuclides'}, 'name': 'pinned in some',
+    'index_lists': [
+        {'name': 'Contaminants', 'for_contaminants': True, 'indices': ['Cs-137', 'Sr-90']},
+        {'name': 'Radionuclides', 'for_nuclides': True, 'sub_set_of': 'Contaminants', 'indices': ['Cs-137', 'Sr-90']},
+        {'name': 'Sorbing', 'sub_set_of': 'Contaminants', 'indices': ['Cs-137']}],
+    'parameters': [{'name': 'Coef', 'index_lists': ['Sorbing'], 'value': 0.01,
+                    'entries': [{'index': {'Sorbing': 'Cs-137'}, 'value': 0.05}]}],
+}
 
 
 # --- comparing ------------------------------------------------------------------------------
@@ -273,7 +284,7 @@ class PartitionParity(unittest.TestCase):
 
     def test_made_up_models(self) -> None:
         models = {'chains': chains(3, 4, 3), 'two': two(), 'recording': RECORDING, 'across': ACROSS,
-                  'pinned': PINNED, **REFUSED}
+                  'pinned': PINNED, 'pinned in some': PINNED_IN_SOME, **REFUSED}
         for name, model in models.items():
             with self.subTest(name):
                 self.check(name, model)
@@ -349,7 +360,7 @@ class PlanParity(unittest.TestCase):
 
     def test_made_up_models(self) -> None:
         models = {'chains': chains(5, 3, 4), 'big chains': chains(12, 4, 45), 'many chains': chains(34, 2, 3),
-                  'two': two(), 'recording': RECORDING, 'pinned': PINNED, **REFUSED}
+                  'two': two(), 'recording': RECORDING, 'pinned': PINNED, 'pinned in some': PINNED_IN_SOME, **REFUSED}
         for name, model in models.items():
             with self.subTest(name):
                 self.check(name, model)
@@ -908,10 +919,27 @@ class SplitRuns(unittest.TestCase):
         self.assertTrue(np.array_equal(r['PeakTotal'], whole['PeakTotal']))
 
     def test_a_part_switches_on_what_it_names(self) -> None:
-        whole = run(with_split(PINNED, 'off'))
-        parted = run(with_split(PINNED, 'on'), workers=2)
-        self.assertTrue(parted.stats['split']['used'], parted.stats['split']['why'])
-        self.assertLess(worst(whole, parted), 1e-6)
+        for model in (PINNED, PINNED_IN_SOME):
+            with self.subTest(model['name']):
+                whole = run(with_split(model, 'off'))
+                parted = run(with_split(model, 'on'), workers=2)
+                self.assertTrue(parted.stats['split']['used'], parted.stats['split']['why'])
+                self.assertLess(worst(whole, parted), 1e-6)
+
+    def test_an_index_off_in_a_list_is_off_in_what_is_some_of_it(self) -> None:
+        """Said of the list where it can be switched on; one that the sub-set has not is no index of it."""
+        def why(equation: str) -> str:
+            model = {'name': 'off', 'simulation': dict(SIM), 'compartments': [{'name': 'C', 'index_lists': ['Wet'], 'initial': '0'}],
+                     'index_lists': [{'name': 'Object', 'indices': ['Lake', {'name': 'Mire', 'enabled': False},
+                                                                    {'name': 'Sea', 'enabled': False}]},
+                                     {'name': 'Wet', 'sub_set_of': 'Object', 'indices': ['Lake', 'Mire']}],
+                     'expressions': [{'name': 'E', 'index_lists': [], 'equation': equation}]}
+            with self.assertRaises(BuildError) as said:
+                build_system(Project(model))
+            return str(said.exception)
+        self.assertEqual(why('C[Mire]'), "E: 'Mire' is disabled in 'Object', so 'C[Mire]' has no value. Re-enable it, or "
+                                         'change this equation.')
+        self.assertEqual(why('C[Sea]'), "E: 'Sea' is not an index of any list that 'C' is indexed by (Wet)")
 
     def test_the_compiled_setting_reaches_the_parts(self) -> None:
         model = example('biosphere')

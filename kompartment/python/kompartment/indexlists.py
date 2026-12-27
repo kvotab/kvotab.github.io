@@ -20,9 +20,10 @@ indices is live at a time.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple
 
 from .decay import element_of
+from .jsonio import js_key, js_text_of
 
 MATERIAL_LIST = 'Contaminants'
 NUCLIDE_LIST = 'Radionuclides'
@@ -47,8 +48,9 @@ RawList = Dict[str, Any]
 
 
 def index_name(index: Any) -> Optional[str]:
-    """An index's name, whether it is written as a string or an object."""
-    return index if isinstance(index, str) else (index or {}).get('name')
+    """An index's name, whether it is written as a string or an object;
+    ``None`` for what is neither."""
+    return index if isinstance(index, str) else index.get('name') if isinstance(index, dict) else None
 
 
 def normalise_indices(indices: Iterable[Any]) -> List[Dict[str, Any]]:
@@ -91,8 +93,8 @@ def lineage(lists: Sequence[RawList], name: str) -> Dict[str, Any]:
     mapped = False
     above: List[Dict[str, Any]] = []
     seen = set()
-    while at and at not in seen:
-        seen.add(at)
+    while at and js_key(at) not in seen:
+        seen.add(js_key(at))
         lst = find_list(lists, at)
         m = (lst or {}).get('mapping')
         mto = (m.get('to') if isinstance(m, dict) else m) if m else None
@@ -108,6 +110,24 @@ def lineage(lists: Sequence[RawList], name: str) -> Dict[str, Any]:
 
 def root_of(lists: Sequence[RawList], name: str) -> str:
     return lineage(lists, name)['root']
+
+
+def scenario_root(lists: Optional[Sequence[RawList]]) -> Optional[str]:
+    """The list whose indices are a model's scenarios, by name: the one that says
+    so, or -- where that is itself a sub-set or a grouping of another -- the one it
+    comes from. ``None`` where none says so. Ports ``scenarioRoot``."""
+    flagged = [l['name'] for l in lists or [] if isinstance(l, dict) and l.get('for_scenarios')]
+    if not flagged:
+        return None
+    return root_of(lists or [], next((n for n in flagged if root_of(lists or [], n) == n), flagged[0]))
+
+
+def scenario_lists(lists: Sequence[RawList]) -> Callable[[str], bool]:
+    """Which of a model's lists are its scenarios: that one and every list that
+    comes from it, by sub-set or by grouping, which are one dimension to a run.
+    Ports ``scenarioLists``."""
+    root = scenario_root(lists)
+    return lambda name: root is not None and root_of(lists, name) == root
 
 
 def list_applies(lst: Optional[RawList], kind: str) -> bool:
@@ -173,27 +193,25 @@ def clashing_dimensions_why(clash: Optional[Dict[str, Any]]) -> str:
     a, b, root, how = clash['a'], clash['b'], clash['root'], clash['how']
     if how == 'blocks':
         return (f"'{a}' has one index per compartment and '{b}' one per transfer, and a "
-                'block cannot be indexed by both. Pick one.')
+                'block cannot be indexed by both: a value per compartment per transfer '
+                'is not a quantity the model has. Pick one.')
     if how == 'siblings':
         return (f"'{a}' and '{b}' are both taken from '{root}', so a block indexed by "
                 'both would be indexed by the same dimension twice. Pick one.')
     below, above = clash['below'], clash['above']
     if how == 'grouping':
         return (f"'{below}' is a grouping of '{above}', so a block indexed by both would "
-                'be indexed by the same dimension twice. Pick one.')
+                'be indexed by the same dimension twice, at two different granularities. '
+                'Pick one.')
     return (f"'{below}' is a sub-set of '{above}', so a block indexed by both would be "
-            'indexed by the same dimension twice. Pick one.')
+            'indexed by the same dimension twice -- once over all of it and once over '
+            'part of it. Pick one: the longer list, or the shorter.')
 
 
 def _plain(lists: Sequence[RawList], dims: Optional[Sequence[str]]) -> List[str]:
-    """The dimensions a flux varies along: the scenario list is not one."""
-    out = []
-    for d in dims or []:
-        lst = find_list(lists, d)
-        if lst and lst.get('for_scenarios'):
-            continue
-        out.append(d)
-    return out
+    """The dimensions a flux varies along: the scenarios are not one."""
+    takes_turns = scenario_lists(lists)
+    return [d for d in dims or [] if not takes_turns(d)]
 
 
 def shared_dims(lists: Sequence[RawList], source: Optional[Sequence[str]],
@@ -235,6 +253,102 @@ def shared_dims(lists: Sequence[RawList], source: Optional[Sequence[str]],
     return {'dims': dims, 'shared': shared}
 
 
+class ListKin:
+    """How a model's lists stand to each other, for a caller that asks it of
+    many blocks: each question is worked out once. Ports ``listKin``.
+
+    A sub-set's indices are those of the list it is taken from, so an index is
+    the same thing whichever of a **family** of lists it is looked at in: a list
+    and every sub-set of it. A grouping of a list is not of its family -- its
+    indices stand for several of the list's.
+    """
+
+    def __init__(self, lists: Sequence[RawList]) -> None:
+        self._lists = lists
+        self._by_name = {l['name']: l for l in lists or [] if isinstance(l, dict) and 'name' in l}
+        self._indices: Dict[str, FrozenSet[Any]] = {}
+        self._roots: Dict[str, str] = {}
+        self._within: Dict[Tuple[str, str], bool] = {}
+        self._takes_turns: Optional[Callable[[str], bool]] = None
+
+    def _holds(self, name: str) -> FrozenSet[Any]:
+        if name not in self._indices:
+            self._indices[name] = frozenset(index_name(i) for i in (self._by_name.get(name) or {}).get('indices') or [])
+        return self._indices[name]
+
+    def _taken_from(self, name: str) -> Optional[str]:
+        return (self._by_name.get(name) or {}).get('sub_set_of') or None
+
+    def family(self, name: str) -> str:
+        """The list that a list and all its sub-sets are of."""
+        return self._taken_from(name) or name
+
+    def root(self, name: str) -> str:
+        """The list it all comes from, through groupings too: two of one root
+        are one dimension."""
+        if name not in self._roots:
+            self._roots[name] = root_of(self._lists, name)
+        return self._roots[name]
+
+    def has(self, name: str, index: Any) -> bool:
+        """Whether a list has an index of that name."""
+        return index in self._holds(name)
+
+    def scenarios(self, name: str) -> bool:
+        """Whether a list is one that takes turns: one of its indices is live at a time."""
+        if self._takes_turns is None:
+            self._takes_turns = scenario_lists(self._lists)
+        return self._takes_turns(name)
+
+    def part_of(self, name: str, whole: str) -> bool:
+        """Whether a list was made as a part of another, whatever it holds by now."""
+        return self._taken_from(name) == whole
+
+    def within(self, name: str, whole: str) -> bool:
+        """Whether a list is another, or a part of it.
+
+        By the indices, and not only by what a list is said to be a sub-set of:
+        the radionuclides are themselves a sub-set, of the materials, and so is
+        a model's own selection of radionuclides, which is no less a part of
+        them for that.
+        """
+        if name == whole or self._taken_from(name) == whole:
+            return True
+        if self._taken_from(name) is None or self.family(name) != self.family(whole):
+            return False
+        if (name, whole) not in self._within:
+            own = self._holds(name)
+            self._within[name, whole] = bool(own) and own <= self._holds(whole)
+        return self._within[name, whole]
+
+
+def united_dims(each: Iterable[Sequence[str]], kin: ListKin) -> List[str]:
+    """Every dimension any of several blocks has, each of them once: where one
+    has a list and another a part of it, the part, whose indices both have.
+    Ports ``unitedDims``.
+
+    What a connection whose ends do not correspond is indexed by, and an
+    aggregate of blocks of different shapes: what it takes to reach all of them.
+    """
+    out: List[str] = []
+    for dims in each:
+        for d in dims:
+            if any(kin.within(o, d) for o in out):
+                continue
+            at = next((k for k, o in enumerate(out) if kin.within(d, o)), -1)
+            if at < 0:
+                out.append(d)
+            else:
+                out[at] = d
+    return out
+
+
+def scenario_dims(lists: Sequence[RawList]) -> List[str]:
+    """The scenario list and every sub-set or mapping of it, by name."""
+    takes_turns = scenario_lists(lists)
+    return [l['name'] for l in lists or [] if takes_turns(l['name'])]
+
+
 def summed_dims(lists: Sequence[RawList], flux_dims: Sequence[str],
                 end_dims: Sequence[str]) -> List[str]:
     """The flux's dimensions one of its ends cannot follow -- the ones it would
@@ -261,7 +375,7 @@ def rename_built_in_lists(raw: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(raw, dict):
         return raw
     lists = raw.get('index_lists') if isinstance(raw.get('index_lists'), list) else []
-    taken = {l.get('name') for l in lists if isinstance(l, dict)}
+    taken = {js_key(l.get('name')) for l in lists if isinstance(l, dict)}
 
     def flagged(l: Any) -> bool:
         if not isinstance(l, dict):
@@ -280,7 +394,7 @@ def rename_built_in_lists(raw: Dict[str, Any]) -> Dict[str, Any]:
             return
         mapping[was] = to
 
-    if (material['name'] == WAS[NUCLIDE_LIST]) if material else bool(raw.get('nuclides')):
+    if (material.get('name') == WAS[NUCLIDE_LIST]) if material else bool(raw.get('nuclides')):
         rename(NUCLIDE_LIST)
     element = next((l for l in lists if isinstance(l, dict) and l.get('name') == WAS[ELEMENT_LIST]
                     and (l.get('for_elements') or (
@@ -303,7 +417,9 @@ def rename_built_in_lists(raw: Dict[str, Any]) -> Dict[str, Any]:
             if not isinstance(l, dict):
                 new_lists.append(l)
                 continue
-            n = dict(l, name=to(l.get('name')))
+            n = dict(l)
+            if 'name' in l:
+                n['name'] = to(l['name'])
             if l.get('sub_set_of'):
                 n['sub_set_of'] = to(l['sub_set_of'])
             if isinstance(l.get('mapping'), dict) and l['mapping'].get('to'):
@@ -320,7 +436,7 @@ def rename_built_in_lists(raw: Dict[str, Any]) -> Dict[str, Any]:
                 blocks.append(b)
                 continue
             dims = b.get('index_lists') if isinstance(b.get('index_lists'), list) else None
-            needs_dims = bool(dims) and any(d in mapping for d in dims)
+            needs_dims = bool(dims) and any(isinstance(d, str) and d in mapping for d in dims)
             entries = b.get('entries') if isinstance(b.get('entries'), list) else None
             needs_entries = bool(entries) and any(
                 isinstance(e, dict) and isinstance(e.get('index'), dict)
@@ -344,7 +460,7 @@ def rename_built_in_lists(raw: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _free_name(taken: Iterable[Any], want: str) -> str:
-    used = set(taken)
+    used = set(map(js_key, taken))
     name = want
     n = 2
     while name in used:
@@ -378,7 +494,7 @@ def split_material_roles(raw: Dict[str, Any]) -> Dict[str, Any]:
         sub = next((l for l in lists if isinstance(l, dict) and l.get('sub_set_of') == flagged.get('name')
                     and l.get('name') in (NUCLIDE_LIST, WAS[NUCLIDE_LIST])), None)
         if sub is not None:
-            root = flagged['name']
+            root = flagged.get('name')
             nxt = [dict(l, for_nuclides=True) if l is sub else l for l in lists]
         else:
             if flagged.get('name') == MATERIAL_LIST:
@@ -388,9 +504,9 @@ def split_material_roles(raw: Dict[str, Any]) -> Dict[str, Any]:
                 'name': root,
                 'for_contaminants': True,
                 'comment': (f"Every material the model knows. The radionuclides among "
-                            f"them are in {flagged.get('name')}."),
-                'indices': [{'name': i, 'enabled': True} if isinstance(i, str) else dict(i)
-                            for i in flagged.get('indices') or []],
+                            f"them are in {js_text_of(flagged, 'name')}."),
+                'indices': [{'name': i, 'enabled': True} if isinstance(i, str) else dict(i) if isinstance(i, dict)
+                            else {} for i in flagged.get('indices') or []],
             }
             nxt = []
             for l in lists:
@@ -417,9 +533,9 @@ def split_material_roles(raw: Dict[str, Any]) -> Dict[str, Any]:
 
 def desugar_nuclides(raw: Dict[str, Any]) -> List[RawList]:
     """The ``nuclides: [...]`` shorthand as the two lists it stands for."""
-    nuclides = raw.get('nuclides') or []
+    nuclides = raw.get('nuclides')
     existing = raw.get('index_lists') or []
-    if not nuclides:
+    if not nuclides or not isinstance(nuclides, (list, str)):
         return existing
     if any(isinstance(l, dict) and (l.get('name') in (NUCLIDE_LIST, WAS[NUCLIDE_LIST])
                                     or l.get('for_contaminants') or l.get('for_nuclides'))
@@ -436,10 +552,11 @@ def desugar_nuclides(raw: Dict[str, Any]) -> List[RawList]:
 
 def derive_elements(lists: Sequence[RawList]) -> List[RawList]:
     """The lists with the derived element list added, when the model has none."""
-    material = next((l for l in lists if l.get('for_contaminants')), None)
+    known = [l for l in lists if isinstance(l, dict)]
+    material = next((l for l in known if l.get('for_contaminants')), None)
     if material is None:
         return list(lists)
-    if any(l.get('for_elements') or l.get('name') in (ELEMENT_LIST, WAS[ELEMENT_LIST]) for l in lists):
+    if any(l.get('for_elements') or l.get('name') in (ELEMENT_LIST, WAS[ELEMENT_LIST]) for l in known):
         return list(lists)
     names: List[str] = []
     dormant: List[str] = []
@@ -463,8 +580,8 @@ def derive_elements(lists: Sequence[RawList]) -> List[RawList]:
         'name': ELEMENT_LIST,
         'for_elements': True,
         'derived': True,
-        'comment': f"One index per element of {material['name']}, kept in step with it.",
-        'mapping': {'to': material['name'], 'pairs': pairs},
+        'comment': f"One index per element of {js_text_of(material, 'name')}, kept in step with it.",
+        'mapping': {'to': material.get('name'), 'pairs': pairs},
         'indices': ([{'name': n, 'enabled': True} for n in names]
                     + [{'name': n, 'enabled': False} for n in off]),
     }]
@@ -475,7 +592,7 @@ def derive_block_lists(lists: Sequence[RawList], model: Dict[str, Any]) -> List[
     out = list(lists)
     for name, collection, what in ((COMPARTMENT_LIST, 'compartments', 'compartment'),
                                    (TRANSFER_LIST, 'transfers', 'transfer')):
-        if any(l.get('name') == name for l in out):
+        if any(isinstance(l, dict) and l.get('name') == name for l in out):
             continue
         names = []
         for b in model.get(collection) or []:

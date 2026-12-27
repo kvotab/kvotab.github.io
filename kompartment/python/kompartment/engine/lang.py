@@ -16,7 +16,7 @@ shapes one for one.
 
 from __future__ import annotations
 
-from typing import Callable, Dict, List, Optional, Set, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from ..equations import EquationSyntaxError, Token, tokenize
 from ..io.csv import JS_WHITESPACE
@@ -297,27 +297,32 @@ def parse(src: object, calls: Optional[Callable[[str], bool]] = None) -> Node:
     return ast
 
 
-def collect_references(ast: Node, out: Optional[Set[str]] = None) -> Set[str]:
-    """The names of every block a tree refers to."""
-    out = set() if out is None else out
-    stack = [ast]
+def reference_nodes(ast: Node) -> List[Ref]:
+    """Every reference in a tree, in the order they are written: the nodes themselves, with their indices, and, where
+    the body of a function brought one (:mod:`.userfunctions`), with the ``scope`` its name is looked up in."""
+    out: List[Ref] = []
+    stack: List[Node] = [ast]
     while stack:
         node = stack.pop()
         t = node.type
         if t == 'ref':
-            out.add(node.name)  # type: ignore[attr-defined]
+            out.append(node)  # type: ignore[arg-type]
         elif t == 'call':
-            stack.extend(node.args)  # type: ignore[attr-defined]
+            stack.extend(reversed(node.args))  # type: ignore[attr-defined]
         elif t == 'unary':
             stack.append(node.operand)  # type: ignore[attr-defined]
         elif t == 'binary':
-            stack.append(node.left)  # type: ignore[attr-defined]
-            stack.append(node.right)  # type: ignore[attr-defined]
+            stack.extend((node.right, node.left))  # type: ignore[attr-defined]
         elif t == 'cond':
-            stack.append(node.test)  # type: ignore[attr-defined]
-            stack.append(node.then)  # type: ignore[attr-defined]
-            stack.append(node.otherwise)  # type: ignore[attr-defined]
+            stack.extend((node.otherwise, node.then, node.test))  # type: ignore[attr-defined]
     return out
+
+
+def written_in(node: Any, system: Optional[str]) -> str:
+    """The sub-system a name is looked up from: where it was written, which for one that came out of the body of a
+    function is the function's, and otherwise ``system``, that of the block whose equation it is in."""
+    scope = getattr(node, 'scope', None)
+    return scope if scope is not None else system or ''
 
 
 def reads_clock(ast: Node) -> bool:
@@ -343,4 +348,4 @@ def reads_clock(ast: Node) -> bool:
 
 
 __all__ = ['ParseError', 'Node', 'Num', 'Ref', 'Call', 'Unary', 'Binary', 'Cond', 'parse',
-           'collect_references', 'reads_clock', 'Token']
+           'reference_nodes', 'written_in', 'reads_clock', 'Token']

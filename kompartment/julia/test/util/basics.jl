@@ -94,8 +94,8 @@ end
     ball(trigger) = (m = K.read_model_file(joinpath(examples, "bouncing-ball.json"));
                      m["snapshots"][1]["trigger"] = trigger; K.build_system(K.Project(m)))
     @test ball("\ufeffBounce") isa K.System && ball("Bounce\u2028") isa K.System
-    @test_throws "is not the name of a discrete event" ball("\x1cBounce")
-    @test_throws "is not the name of a discrete event" ball("Bounce\u0085")
+    @test_throws "is not the name of a trigger" ball("\x1cBounce")
+    @test_throws "is not the name of a trigger" ball("Bounce\u0085")
     peak(op) = (m = K.read_model_file(joinpath(examples, "scenarios.json")); m["min_maxes"][1]["operation"] = op; K.Project(m))
     @test peak("max\ufeff") isa K.Project
     @test_throws "is not a min/max operation" peak("max\u0085")

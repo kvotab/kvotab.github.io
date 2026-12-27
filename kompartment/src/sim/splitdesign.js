@@ -31,7 +31,7 @@
 
 import { assembleParts, buildPart, partOutcome, stateKeys } from './split.js';
 import {
-	inputsOf, namedInputs, setInputs, drawDisruptions, gridShare, FIRST_TRIES,
+	inputsOf, isSample, namedInputs, setInputs, drawDisruptions, gridShare, FIRST_TRIES,
 } from './probabilistic.js';
 import { run, Results } from './runner.js';
 import { buildSystem } from './builder.js';
@@ -99,7 +99,7 @@ export async function runSplitRealisations(frame, {
 	} = frame;
 	// A tornado's points and a sensitivity design's are not realisations of
 	// anything, and draw no events (`applyPoint`).
-	const sample = !design.stats?.tornado && !design.stats?.gsa;
+	const sample = isSample(design);
 	let solved = 0;
 	let early = 0;
 	for (let i = from; i < to; i++) {
@@ -132,8 +132,10 @@ export async function runSplitRealisations(frame, {
 			// The first ones failing, as many as a slice tries, is the model
 			// that will not solve, not a draw -- or the last of the run with
 			// none solved; a realisation that fails after one has run is
-			// counted and the run goes on, as one solved whole is.
-			if (!solved && (++early >= FIRST_TRIES || i + 1 >= to)) throw e;
+			// counted and the run goes on, as one solved whole is. A sweep's
+			// first is the model at its own values: that one failing is the
+			// model, or the parts, and any other is only that value.
+			if (!solved && (design.stats.sweep ? i === 0 : ++early >= FIRST_TRIES || i + 1 >= to)) throw e;
 			fail(i, e);
 		}
 		onProgress?.(i - from + 1, span, 0);

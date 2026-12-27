@@ -7,6 +7,7 @@
  */
 
 import { Project } from '../domain/project.js';
+import { resolveReference, systemOf } from '../domain/systems.js';
 import { switchTimes } from '../domain/switchtimes.js';
 import { withTimes } from '../domain/timeseries.js';
 import {
@@ -574,8 +575,8 @@ export function run(input, opts = {}) {
 		// is a time the packages can fail at.
 		if (!Number.isFinite(j.at) || system.layout.slotClass?.[j.slot] !== 0) {
 			throw new BuildError(
-				`The time every package fails has to come to a number before the run; `
-				+ `'${j.name}' says '${j.text}'.`, j.name,
+				`${j.event ? 'The time an event happens' : 'The time every package fails'} has to come `
+				+ `to a number before the run; '${j.name}' says '${j.text}'.`, j.name,
 			);
 		}
 	}
@@ -612,7 +613,7 @@ export function run(input, opts = {}) {
 		// an amount into it at once. See ../sim/farfield-laplace.js.
 		system.startSegment?.(grid2[0], start);
 		return system.events
-			? solveWithEvents(system, f, solver, grid2, start, solverOpts)
+			? solveWithEvents(system, f, solver, grid2, start, solverOpts, (t, y) => { stretch = { t, y }; })
 			: solver(f, grid2, start, solverOpts);
 	};
 
@@ -909,9 +910,10 @@ const MAX_EVENTS = 10000;
  *
  * Restarting is not a cost worth avoiding: an event is a discontinuity, and a
  * solver that carried its step size and its difference table across one would
- * be extrapolating through a model that has changed.
+ * be extrapolating through a model that has changed. `began` is told where each
+ * of them starts, for what is said of one that fails there.
  */
-function solveWithEvents(system, f, solver, grid, y0, opts) {
+function solveWithEvents(system, f, solver, grid, y0, opts, began = () => {}) {
 	const events = system.events;
 	const last = grid[grid.length - 1];
 	const times = [];
@@ -925,9 +927,9 @@ function solveWithEvents(system, f, solver, grid, y0, opts) {
 	for (let guard = 0; ; guard++) {
 		if (guard > MAX_EVENTS) {
 			throw new Error(
-				`The simulation hit ${MAX_EVENTS} discrete events without reaching `
-				+ `t=${last}. An event whose two expressions stay equal fires again `
-				+ `the moment the solver restarts; check the crossing direction.`,
+				`Triggers fired ${MAX_EVENTS} times before the run reached t=${last}. `
+				+ 'One whose two expressions stay equal fires again the moment the solver '
+				+ 'restarts; check which way it fires.',
 			);
 		}
 		while (next < grid.length && grid[next] <= t) next++;
@@ -942,6 +944,7 @@ function solveWithEvents(system, f, solver, grid, y0, opts) {
 			console.log(`  segment ${guard} at t=${t.toFixed(3)}  heap `
 				+ `${Math.round(m.heapUsed / 1048576)} MB  rows ${rows.length}`);
 		}
+		began(t, y);
 		const seg = solver(f, span, y, opts);
 
 		for (let i = 0; i < seg.t.length; i++) {
@@ -1027,6 +1030,7 @@ export function describeEntry(layout, entry, kind, source) {
 		}];
 	}
 	const md = materialDim(layout, dims);
+	const holds = !unit && md && holdsInventory(layout, entry, source);
 	const out = [];
 	for (let off = 0; off < entry.width; off++) {
 		const names = indexSpace.tupleAt(dims, off);
@@ -1035,19 +1039,15 @@ export function describeEntry(layout, entry, kind, source) {
 			kind, block: entry.name, nuclide: material,
 			index: names, dims,
 			label: `${entry.name} [${names.join(', ')}]`,
-			// A block that states a unit means it at every index; one that
-			// states none takes each index from the material there, which is
-			// Ecolego's auto-managed unit -- `Compartment.getUnit(indices)`
-			// reads the material at the index and returns its unit. So a
-			// compartment on the catalogue of a model that carries stable
-			// carbon reads kgC at that index and Bq at its radionuclides
-			// (`unitAt`). An event is the exception: its value is the
-			// crossing function, `first - second`, a difference between two
-			// expressions whose quantity nothing here knows. Falling back for
-			// it labelled a dose-minus-a-limit as becquerels, in the legend,
-			// the table and the CSV -- and, once the editor started showing
-			// what a block comes to at the start, under the boxes as well.
-			unit: kind === 'trigger' ? unit : unitAt(layout, entry, material),
+			// A block that states a unit means it at every index; an
+			// inventory that states none takes each index from the material
+			// there, which is Ecolego's auto-managed unit --
+			// `Compartment.getUnit(indices)` reads the material at the index
+			// and returns its unit. So a compartment on the catalogue of a
+			// model that carries stable carbon reads kgC at that index and Bq
+			// at its radionuclides (`unitAt`). What any other block is in only
+			// the block can say (`holdsInventory`).
+			unit: holds ? unitAt(layout, entry, material) : unit,
 			source, offset: entry.base + off, ...still(entry.base + off),
 		});
 	}
@@ -1096,16 +1096,70 @@ export function materialDim(layout, dims) {
 }
 
 /**
- * What a state, a slot or a parameter is counted in at an index whose
- * material is `material` (null at an index on none): what its block states,
- * at every index, and where it states none the unit of the material there --
- * so in mol where a block states mol, though the model's decay unit is Bq,
- * and stable carbon in kgC beside C-14 in Bq on a catalogue that carries
- * both. A waste package's inventories say their own (`entry.unit`), since the
- * block's unit is its release's. The rule `describeEntry` labels every series
- * of a run by, for what reads a run's states without its series: the
- * diagram's holdings and Where it goes (./flows.js), a profile
- * (./profiles.js) and a scene's arrows (./sceneflows.js).
+ * Whether what an entry comes to is an inventory, which is in the unit of the
+ * material it is of where its block states none.
+ *
+ * A compartment's is, and so is what hands the values of one on: an operation
+ * over an index or over several of them, all but a product; a recorder that
+ * watches one; an expression that is its name and no more. A parameter, a table,
+ * a rate and every other equation may be anything, and are what they say they
+ * are. Taken for the material's as well, a fraction, a travel time and a
+ * dose less its limit read as becquerels, in the legend, the table and the CSV.
+ *
+ * @param {'y'|'X'|'P'} source  which row array holds the entry
+ */
+export function holdsInventory(layout, entry, source) {
+	if (source !== 'X') return source === 'y';
+	let known = INVENTORIES.get(layout);
+	if (!known) {
+		const byName = new Map();
+		for (const s of layout.states) if (s.kind === 'compartment') byName.set(s.name, s);
+		for (const a of layout.algebraic) byName.set(a.name, a);
+		INVENTORIES.set(layout, known = { byName, held: new Map() });
+	}
+	const { byName, held } = known;
+	const holds = ({ kind, block }) => {
+		if (kind === 'compartment' || kind === 'compartment:dydt') return true;
+		if (held.has(block)) return held.get(block);
+		// While its own are looked at, one that comes back to itself is none.
+		held.set(block, false);
+		const of = handedOn(kind.split(':')[0], block);
+		const answer = of.length > 0 && of.every((written) => {
+			const name = resolveReference(String(written ?? '').trim(), systemOf(block), (n) => byName.has(n));
+			return name != null && holds(byName.get(name));
+		});
+		held.set(block, answer);
+		return answer;
+	};
+	return holds(entry);
+}
+
+/** What `holdsInventory` has found, for each layout asked about. */
+const INVENTORIES = new WeakMap();
+
+/** Where a kind of block names those whose values it may hand on. */
+const HANDED_ON = {
+	expression: 'equation', index_reduction: 'target', block_reduction: 'targets',
+	min_max: 'target', running_mean: 'target', snapshot: 'target', delay: 'target',
+};
+
+/** The blocks a block hands the values of on, as it writes them: none where it makes something else of them, or not one thing at every index. */
+function handedOn(kind, block) {
+	const key = HANDED_ON[kind];
+	if (!key || block.operation === 'product' || (block.entries ?? []).some((e) => e?.[key] != null)) return [];
+	return [block[key]].flat();
+}
+
+/**
+ * What a state is counted in at an index whose material is `material` (null at
+ * an index on none): what its block states, at every index, and where it states
+ * none the unit of the material there -- so in mol where a block states mol,
+ * though the model's decay unit is Bq, and stable carbon in kgC beside C-14 in Bq
+ * on a catalogue that carries both. A waste package's inventories say their own
+ * (`entry.unit`), since the block's unit is its release's. The rule
+ * `describeEntry` labels every series of an inventory by, for what reads a run's
+ * states without its series: the diagram's holdings and Where it goes
+ * (./flows.js), a profile (./profiles.js) and a scene's arrows (./sceneflows.js).
  */
 export function unitAt(layout, entry, material) {
 	return (entry.unit ?? entry.block?.unit ?? '') || (material ? layout.materialUnits?.get(material) ?? '' : '');
@@ -1130,7 +1184,6 @@ export const POINT_LIST = 'Time point';
  * point without a distribution is the table and nothing more, and has none.
  */
 export function lookupPointOutputs(layout) {
-	const { materialUnits } = layout;
 	const out = [];
 	for (const pt of layout.lookupPoints ?? []) {
 		// A table read whole per realisation is not a sampled input: its
@@ -1145,7 +1198,7 @@ export function lookupPointOutputs(layout) {
 			kind: 'lookup', block: pt.name, nuclide: material,
 			index: [...names, at], dims: [...dims, POINT_LIST],
 			label: `${pt.name} [${[...names, at].join(', ')}]`,
-			unit: pt.unit || (material ? materialUnits?.get(material) ?? '' : ''),
+			unit: pt.unit ?? '',
 			source: 'P', offset: pt.slot, timeDependent: false,
 		});
 	}

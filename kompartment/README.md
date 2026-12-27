@@ -64,7 +64,8 @@ discrete events and a far-field pathway. It reads the project files those
 assessments are usually written in (`.eco` and `.eas`), so an existing model
 can be opened, run and compared rather than retyped.
 
-Ten worked examples ship with it — open one from the Help tab or with
+Ten worked examples ship with it, and thirteen test problems from the numerical
+literature — open one from the start window, from the list at the top, or with
 `?model=biosphere.json` in the URL.
 
 ## What is in the box
@@ -74,16 +75,21 @@ Ten worked examples ship with it — open one from the Help tab or with
 - **N-dimensional models.** Index lists turn one drawn block into a block per
   combination of indices; decay chains, landscape objects and scenarios are
   all just dimensions.
-- **Thirteen solvers.** Numerical differentiation formulas as the default,
-  plain BDF, a Rosenbrock (2,3) pair and Dormand-Prince (4,5) written here;
-  six stiff methods ported from DifferentialEquations.jl; and three of
-  SciPy's through Pyodide, as an independent check.
+- **Eighteen solvers.** Numerical differentiation formulas as the default, a
+  Rosenbrock (2,3) pair and Dormand-Prince (4,5) written here; twelve by way of
+  DifferentialEquations.jl, stiff and non-stiff, two of which switch between the
+  two as they run; and three of SciPy's through Pyodide, as an independent
+  check.
 - **An analytic Jacobian**, differentiated from the model's own equations, with
   the sparsity pattern the model implies. It is what makes tens of thousands
   of states practical.
 - **Probabilistic runs** over every core: Latin hypercube sampling, rank
   correlation, tornado plots, R²/SRC/PCC/S₁, and a replay of any single
   realisation.
+- **A parameter sweep**: the model at each of a row of values of one input, or of
+  two, drawn as a curve or as a curve for each value.
+- **Every input in one table**, filtered, typed in, and pasted into out of a
+  spreadsheet.
 - **Unit checking** on every equation, with SI prefixes and unit literals.
 - **Results** as CSV, as HDF5 in the shape the assessment tools read, or as a
   project archive with the run beside it.
@@ -101,6 +107,17 @@ Ten worked examples ship with it — open one from the Help tab or with
   browser with the same equations and solvers: deterministic, scenario,
   probabilistic and sensitivity runs, calibration, and the same result files.
   See [python/README.md](python/README.md).
+
+- **A place to begin.** A start window with a picture of every example and the
+  files opened lately, the first model step by step, and ⌘K for everything the
+  tool does, by name.
+- **Work that is not lost.** Every window keeps a draft of its model in the
+  browser, a model replaced by another is put aside, and a reviewed block can be
+  locked against changes.
+- **Verify the installation.** Twenty-two problems whose answers are known without
+  the tool, solved where it runs — in the browser, or on an engine on the same
+  machine — and set against the exact values, with a record of it as a Word
+  document, a web page or LaTeX.
 
 ## Documentation
 
@@ -123,7 +140,10 @@ cd python/tests && python3 -m unittest
 
 The numerical tests check against closed-form solutions and published
 benchmarks — exponential decay, the Bateman equations, the Robertson problem,
-harmonic-oscillator energy — never against a previous run of this code.
+harmonic-oscillator energy — never against a previous run of this code. Those of
+*Verify the installation*, on the Help tab, are among them, and can be solved by
+anybody in their own browser. The tests of the page itself are in
+`resources/tests/site/`.
 
 ## Licence and provenance
 
@@ -134,13 +154,16 @@ descriptions and cited where they are implemented: Shampine & Reichelt (1997)
 for the numerical differentiation formulas and the Rosenbrock pair, Dormand &
 Prince (1980) for the explicit pair, Hairer & Wanner (1996) for the step-size
 and order strategies, Gilbert–Peierls for the sparse LU. `src/ode/julia/` is a
-port of six stiff solvers from [OrdinaryDiffEq.jl][sciml], which is MIT
-licensed; its notice is in `src/ode/julia/LICENSE`. `src/domain/gsa.js` is a
-port of the methods of [GlobalSensitivity.jl][gsa], with the parts of
-KernelDensity.jl, Interpolations.jl and ComplexityMeasures.jl they use, all MIT
-licensed; the notices are in `src/domain/gsa.LICENSE`. The far-field pathway
-follows the formulation in *SKB TR-19-06* Appendix B, with Chapter 3 of
-*TR-90-01* behind it.
+port of solvers from [OrdinaryDiffEq.jl][sciml], which is MIT licensed, with the
+GMRES of Krylov.jl in one file, which is under the Mozilla Public License 2.0; the
+notices are in `src/ode/julia/LICENSE`. `src/domain/gsa.js` is a port of the
+methods of [GlobalSensitivity.jl][gsa], with the parts of KernelDensity.jl,
+Interpolations.jl and ComplexityMeasures.jl they use, all MIT licensed; the
+notices are in `src/domain/gsa.LICENSE`. `src/domain/salib.js` is a port of
+methods of SALib, MIT licensed too; its notice is in `src/domain/salib.LICENSE`.
+The far-field pathway follows the formulation in *SKB TR-19-06* Appendix B, with
+Chapter 3 of *TR-90-01* behind it. *About Kompartment*, on the Help tab, lists all
+of it with the licences.
 
 The radionuclide data is ICRP Publication 107.
 

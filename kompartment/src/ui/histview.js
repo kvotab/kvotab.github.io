@@ -318,6 +318,9 @@ export function headChoice(word, key, now, options, onPick) {
 	return el('label', { className: 'hist-choice' }, word, pick);
 }
 
+/** How many realisations a picture of a sample is of, where the categories may leave some of them out. */
+export const realisationsSaid = (of, kept = of) => `${kept < of ? `${kept.toLocaleString()} of ` : ''}${of.toLocaleString()} realisations`;
+
 /**
  * Draws the panels into `host`.
  *
@@ -329,13 +332,14 @@ export function headChoice(word, key, now, options, onPick) {
  * @param {object|null} opts.together  the items in the same bins (`histogramTogether`)
  * @param {string} opts.when   what the time is, already in words
  * @param {number} opts.of     how many realisations the run drew
+ * @param {number} [opts.kept] how many of them the categories leave
  * @param {number} [opts.more] series selected past what is drawn
  * @param {{arrange: 'one'|'each', as: 'bars'|'under'|'over', height: 'count'|'share', tall: 'linear'|'log'}} opts.how
  * @param {(patch: object) => void} [opts.onHow]
  * @returns {PlotView|null}
  */
 export function renderHistograms(host, {
-	items, together = null, when, of, more = 0, how, onHow = null, scale = 'auto',
+	items, together = null, when, of, kept = of, more = 0, how, onHow = null, scale = 'auto',
 }) {
 	host.replaceChildren();
 	if (!items.length) {
@@ -356,7 +360,7 @@ export function renderHistograms(host, {
 			infoButton('panel:distribution', () => panelTopic('distribution'))));
 	}
 	const view = new PlotView(host);
-	const run = `${of.toLocaleString()} realisations, at ${when}.`;
+	const run = `${realisationsSaid(of, kept)}, at ${when}.`;
 	const left = more ? ` ${more.toLocaleString()} more series are selected than fit here — narrow the picker above.` : '';
 	const past = bars ? '' : how.as === 'over' ? ' Each curve is the share of the realisations over the value under it.'
 		: ' Each curve is the share of the realisations at or below the value under it.';

@@ -1195,8 +1195,7 @@ function _is_constant(an::Analytic; clock::Bool=true)
         get(something(a.block, JDict()), "multiply_by_donor", nothing) !== false && return false
         for ast in a.asts
             (ast isa ERef && isempty(ast.indices)) || return false
-            q = resolve_reference(ast.name, a.system, n -> n in paths)
-            (q === nothing || !(q in paths)) && return false
+            resolve_reference(ast.name, something(ast.scope, a.system), n -> _known(b, n)) in paths || return false
         end
         return true
     end

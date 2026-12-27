@@ -22,7 +22,10 @@
  * (`SamplingMethod`), and for the same reason.
  */
 
-import { kindInfo, complete, quantile, probabilityCuts } from './pdf.js';
+import {
+	NEAREST, NOT_DRAWN, kindInfo, complete, quantile, probabilityCuts, cutEnds, gapsSaid, specOf, pdfProblems,
+} from './pdf.js';
+import { isLink } from './datalinks.js';
 
 /**
  * A small, fast, seeded generator.
@@ -101,12 +104,44 @@ export function rng(seed = 1) {
 
 
 /**
+ * A list of values as the distribution it stands for: its numbers by size,
+ * each as likely as the next.
+ *
+ * What a probability means of a list, and so what is read by everything that
+ * asks one for a probability: a tornado's two ends, a sensitivity design's
+ * points, the percentiles a sweep begins with -- and a sample in which the
+ * list moves together with another input, since a correlation and a group are
+ * said of ranks, and a value's place in the list is not its rank. Drawn at
+ * random on its own a list is read by its places (`valueAtProbability`), which
+ * is the same distribution with nothing to put in order.
+ *
+ * A gap in it is no value of it. Any other distribution, and a list that is
+ * still in the model's data file, comes back as it is.
+ *
+ * @param {object} spec  from ../domain/pdf.js
+ */
+export function asDistribution(spec) {
+	const v = spec?.kind === 'pg' ? spec.values : null;
+	if (!Array.isArray(v) && !ArrayBuffer.isView(v)) return spec;
+	const values = Array.from(v).filter((x) => Number.isFinite(x)).sort((a, b) => a - b);
+	return { ...spec, values, inorder: false, bySize: true };
+}
+
+/**
+ * Whether an input's values come from their places in a list and not from a
+ * uniform -- a list read in order. Nothing can be made to move with one.
+ */
+export const readInOrder = (spec) => spec?.kind === 'pg' && spec.inorder !== false;
+
+/**
  * One value from `spec` for the uniform `u`.
  *
  * A list is not a distribution and is not drawn from one: `pg(inorder=true)`
  * hands out its values in the order they were written, one per realisation,
  * which is how a model reproduces somebody else's run exactly. `at` is the
- * realisation's number, and only a list uses it.
+ * realisation's number, and only a list uses it. One put in order of size
+ * (`asDistribution`) has a percentile: the least of its values that a share
+ * `u` of them does not pass.
  *
  * @param {object} spec  from ../domain/pdf.js
  * @param {number} u     a uniform in (0, 1)
@@ -118,6 +153,9 @@ export function valueAtProbability(spec, u, at = 0) {
 	if (spec.kind === 'pg') {
 		const v = spec.values ?? [];
 		if (!v.length) return NaN;
+		// A hair off the product, which rounding can carry past the whole
+		// number it is.
+		if (spec.bySize) return v[Math.min(v.length - 1, Math.max(0, Math.ceil(u * v.length - 1e-9) - 1))];
 		return spec.inorder === false
 			? v[Math.min(v.length - 1, Math.floor(u * v.length))]
 			: v[((spec.pos ?? 0) + at) % v.length];
@@ -130,24 +168,70 @@ export function valueAtProbability(spec, u, at = 0) {
 	// A truncation written as a pair of percentiles needs no CDF at all: the
 	// percentile *is* the probability this reads between, which is the whole
 	// reason a data set quotes it that way. Both forms apply where both are
-	// given, and the tighter one wins on each side. Ecolego writes
-	// `trmin=6.5,trmax=0.0` to mean "no truncation": the two the wrong way
-	// round. Taken as written it leaves nothing to draw from, so it is read as
-	// what it means. `pdfProblems` says so in the editor. All of that is
+	// given, and the tighter one wins on each side. Two ends the wrong way
+	// round are the range between them, and a truncation that leaves nothing of
+	// the curve is none; `pdfProblems` says so in the editor. All of that is
 	// `probabilityCuts`, which the density the Distribution summary draws
 	// asks too, so the curve and the draws are cut in the same place.
-	const { lo, hi, reversed } = probabilityCuts(spec);
-	// Never exactly 0 or 1: the quantile of either is infinite for a curve
-	// with unbounded tails, and one infinite parameter ruins a whole run.
-	const q = Math.min(1 - 1e-12, Math.max(1e-12, lo + u * (hi - lo)));
+	const { lo, hi, empty } = probabilityCuts(spec);
+	// Never exactly 0 or 1: see `NEAREST`.
+	const q = Math.min(1 - NEAREST, Math.max(NEAREST, lo + u * (hi - lo)));
 	const v = quantile(spec, q);
 	// The trip through the CDF and back is good to a billionth, not exactly
 	// (see `probit`), and a truncation is a bound: a draw a billionth outside
 	// it is outside it.
-	if (reversed) return v;
-	if (spec.trmin != null && v < spec.trmin) return spec.trmin;
-	if (spec.trmax != null && v > spec.trmax) return spec.trmax;
+	if (empty) return v;
+	const [low, high] = cutEnds(spec.trmin, spec.trmax);
+	if (low != null && v < low) return low;
+	if (high != null && v > high) return high;
 	return v;
+}
+
+/**
+ * Why nothing can be drawn from a distribution, which leaves the input it is
+ * on at the model's value in every realisation; null where something can, and
+ * where there is no distribution.
+ *
+ * `open` is one whose kind is chosen and whose numbers are not, as a project
+ * file may hold hundreds of: nothing is wrong with it, it is not finished.
+ *
+ * @param {object|string|null} raw  a distribution as a model has it
+ * @returns {{open: boolean, why: string}|null}
+ */
+export function undrawable(raw) {
+	if (!raw) return null;
+	const spec = specOf(raw);
+	if (!spec) return { open: false, why: `${typeof raw === 'string' ? `'${raw}'` : 'what is written there'} is not a distribution` };
+	if (!kindInfo(spec.kind)) {
+		return { open: false, why: spec.kind ? `'${spec.kind}' is not a kind of distribution` : 'it does not say which kind it is' };
+	}
+	// A list is handed out rather than drawn from, and one kept in the model's
+	// data file is read from there as the run starts.
+	if (spec.kind === 'pg' && isLink(spec.values)) return null;
+	if (!complete(spec)) return { open: true, why: 'it is not filled in' };
+	if (spec.kind === 'pg' ? !Array.isArray(spec.values) || spec.values.some((v) => Number.isFinite(v)) : placesDrawn(spec)) return null;
+	return { open: false, why: nearestTo(spec) };
+}
+
+/** Low down, in the middle and high up in a curve: where one that has a value for some draws only has it, or not. */
+const PLACES = [0.01, 0.5, 0.99];
+const placesDrawn = (spec) => PLACES.filter((u) => Number.isFinite(valueAtProbability(spec, u))).length;
+
+/** What is wrong with a distribution, the nearest to its fault that is known. */
+const nearestTo = (spec) => pdfProblems(spec).find((m) => m !== NOT_DRAWN) ?? NOT_DRAWN;
+
+/**
+ * What to say of a distribution that has a value for some of the draws and none
+ * for the rest -- a list with gaps in it, a double-triangular whose maximum is
+ * no number -- which are then run with the value drawn before them (`valueSet`
+ * in ../sim/probabilistic.js). Null where every draw has one, and where none
+ * has (`undrawable`).
+ */
+export function drawnInPart(spec) {
+	if (!spec || !kindInfo(spec.kind) || !complete(spec)) return null;
+	if (spec.kind === 'pg') return gapsSaid(spec);
+	if (placesDrawn(spec) === PLACES.length) return null;
+	return `${nearestTo(spec)} A realisation it has no value for is given the value of the one before it.`;
 }
 
 /**
@@ -197,14 +281,15 @@ export function distributedSlots(layout, effective, tupleAt) {
 	// writes it. What is different is only where it ends up -- the builder
 	// puts it back into the table's own array; see `refreshTables`.
 	for (const pt of layout.lookupPoints ?? []) {
-		if (!pt.spec || !complete(pt.spec)) continue;
+		const spec = specOf(pt.spec);
+		if (!complete(spec)) continue;
 		out.push({
 			slot: pt.slot,
 			// The time is part of the name, since a table has one per point
 			// and `Table` on its own would name several inputs at once.
 			name: `${pt.name}@${pt.at}`,
 			index: pt.index ?? {},
-			spec: pt.spec,
+			spec,
 		});
 	}
 	const space = layout.indexSpace;
@@ -217,8 +302,8 @@ export function distributedSlots(layout, effective, tupleAt) {
 			// from the one of the scenario that runs. Named without it, as the
 			// slot is.
 			const at = space?.pinScenario ? space.pinScenario(block.index_lists, tuple) : tuple;
-			const spec = effective(block, 'pdf', at);
-			if (!spec || !complete(spec)) continue;
+			const spec = specOf(effective(block, 'pdf', at));
+			if (!complete(spec)) continue;
 			out.push({ slot: base + off, name: entry.name, index: tuple, spec });
 		}
 	}

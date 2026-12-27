@@ -272,13 +272,8 @@ function _ed_register!(m::Model, collection::String, raw::AbstractDict)
     return
 end
 
-"""Whether a qualified name is a block, with `extra` names counted too (`_known`)."""
-function _ed_known(m::Model, extra=())
-    idx = _ed_idx(m)
-    more = Set{String}(string(x) for x in extra)
-    isempty(more) && return n -> haskey(idx, n)
-    return n -> haskey(idx, n) || n in more
-end
+"""Whether a block of a qualified name exists, as the model stands (`_known`)."""
+_ed_known(m::Model) = (idx = _ed_idx(m); n -> haskey(idx, n))
 
 _ed_names(m::Model) = Set{String}(keys(_ed_idx(m)))
 
@@ -513,14 +508,7 @@ function _app_walk(fn, components, depth::Int)
     (components isa AbstractVector && depth <= _APP_WALK_DEPTH) || return
     for c in components
         c isa AbstractDict || continue
-        get(c, "target", nothing) isa AbstractDict && fn(c["target"])
-        # The chain a Profile part reads, named as a series names its block.
-        get(c, "chain", nothing) isa AbstractDict && fn(c["chain"])
-        if get(c, "series", nothing) isa AbstractVector
-            for s in c["series"]
-                s isa AbstractDict && fn(s)
-            end
-        end
+        fn(c)
         _app_walk(fn, get(c, "components", nothing), depth + 1)
         if get(c, "tabs", nothing) isa AbstractVector
             for t in c["tabs"]
@@ -531,12 +519,27 @@ function _app_walk(fn, components, depth::Int)
     return
 end
 
+"""Every part of an app as a file holds it, wherever the part is: a container before what it holds."""
+function _app_each_part(fn, raw::AbstractDict)
+    for page in _app_pages(raw)
+        page isa AbstractDict && _app_walk(fn, get(page, "components", nothing), 0)
+    end
+    return
+end
+
 # Every reference to the model that is drawn from it: an app's targets, its
 # series and the chain a Profile reads, and the series the shapes of the model's scenes show
 # (src/domain/scenes.js), which name the model the same way.
 function _app_each_reference(fn, raw::AbstractDict)
-    for page in _app_pages(raw)
-        page isa AbstractDict && _app_walk(fn, get(page, "components", nothing), 0)
+    _app_each_part(raw) do c
+        get(c, "target", nothing) isa AbstractDict && fn(c["target"])
+        # The chain a Profile part reads, named as a series names its block.
+        get(c, "chain", nothing) isa AbstractDict && fn(c["chain"])
+        if get(c, "series", nothing) isa AbstractVector
+            for s in c["series"]
+                s isa AbstractDict && fn(s)
+            end
+        end
     end
     scenes = get(raw, "scenes", nothing)
     scenes isa AbstractVector || return
@@ -603,8 +606,25 @@ function rename_app_name!(raw::AbstractDict, old, new)
     return
 end
 
-"""Follows several index renames at once: list name => (old index => new)."""
+"""
+Follows several index renames at once: list name => (old index => new).
+
+A scene or a profile that starts on one nuclide names it alone, without a
+list: it is one of the materials, and follows as one.
+"""
 function retarget_app_indexes!(raw::AbstractDict, moves)
+    lists = get(raw, "index_lists", nothing)
+    materials = nothing
+    for l in (lists isa AbstractVector ? lists : ()), (list_name, mv) in moves
+        (py_truthy(jget(l, "for_contaminants")) || py_truthy(jget(l, "for_nuclides"))) || continue
+        list_name == jget(l, "name") || continue
+        materials = mv
+        break
+    end
+    materials === nothing || _app_each_part(raw) do c
+        on = get(c, "nuclide", nothing)
+        (on isa AbstractString && haskey(materials, on)) && (c["nuclide"] = materials[on])
+    end
     _app_each_reference(raw) do ref
         index = get(ref, "index", nothing)
         index isa AbstractDict || return
@@ -637,11 +657,16 @@ end
 #
 # The equations, the reductions and an app follow a rename where they are. What is left is lists of names,
 # each read by something that takes a name it does not find for one that is not there: the endpoints, the
-# switch times, the inputs a sample varies, the pairs drawn together, the categories, the series a derived
-# output is read off, what a limit or measured data are of, and the saved views of the chart. The same walks
-# as the application's src/domain/mentions.js and the Python package's mentions.py.
+# switch times, the inputs a sample varies (`varied`, as an imported project says it, and `partial`, as the
+# application's *Vary only some* does), the inputs of the last parameter sweep, the pairs drawn together, the
+# categories, the series a derived output is read off, what a limit or measured data are of, and the saved
+# views of the chart. The same walks as the application's src/domain/mentions.js and the Python package's
+# mentions.py.
 
 const _SPLIT_WAYS = ("panel", "sum")
+
+"""What stands before a parameter's name in a sweep that moves all its values at once."""
+const _EVERY = "every "
 
 function _mention_texts!(items, fn)
     items isa AbstractVector || return
@@ -682,9 +707,11 @@ end
 function _each_mention!(raw::AbstractDict, fn)
     sim = get(raw, "simulation", nothing)
     if sim isa AbstractDict
-        for key in ("endpoints", "switch_times", "varied")
+        for key in ("endpoints", "switch_times", "varied", "partial")
             _mention_texts!(get(sim, key, nothing), fn)
         end
+        _mention_fields!(jget(get(sim, "sweep", nothing), "axes"), ("of",),
+                         key -> startswith(key, _EVERY) ? _EVERY * fn(chopprefix(key, _EVERY)) : fn(key))
         _mention_fields!(get(sim, "correlations", nothing), ("a", "b", "group"), fn)
         _mention_fields!(get(sim, "categories", nothing), ("output",), fn)
     end

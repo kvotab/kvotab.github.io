@@ -200,8 +200,8 @@ end
     resolve_tree(ast, ref, call=nothing) -> TNode
 
 The expression tree of a parsed equation, every reference resolved: `ref(name,
-indices, node)` gives the leaf a reference reads; `call(name, args)` the tree
-of a call the model defines (a table read at an argument), or `nothing`.
+indices, node)` gives the leaf a reference reads; `call(name, args, node)` the
+tree of a call the model defines (a table read at an argument), or `nothing`.
 """
 function resolve_tree(ast::ENode, ref, call=nothing)
     function walk(node::ENode, depth::Int)
@@ -218,7 +218,7 @@ function resolve_tree(ast::ENode, ref, call=nothing)
         elseif node isa ECall
             name = get(FUNCTION_ALIASES, node.name, node.name)
             args = TNode[walk(a, depth + 1) for a in node.args]
-            own = call === nothing ? nothing : call(node.name, args)
+            own = call === nothing ? nothing : call(node.name, args, node)
             own !== nothing && return own
             haskey(FUNCTION_ARITIES, name) || throw(ArgumentError("Unknown function '$name'"))
             name == "time" && return TLeaf(:T)

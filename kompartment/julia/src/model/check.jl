@@ -44,8 +44,8 @@ function _equation_problem(text, system, known, locals_=nothing)
     return nothing
 end
 
-"""The text of a value written in a message as Python writes it: `{p!r}`."""
-_check_repr(v) = _py_repr(v)
+"""The text of a value written in a message: its JSON on one line."""
+_check_text(v) = json_text(v; indent=0)
 
 """
     check_model(m) -> Vector{String}
@@ -69,17 +69,17 @@ function check_model(m::Model)
         kind = _BK_SINGULAR[collection]
         for b in items
             if !(b isa AbstractDict)
-                push!(out, "'$collection' holds something that is not a block: $(_check_repr(b))")
+                push!(out, "'$collection' holds something that is not a block: $(_check_text(b))")
                 continue
             end
             q = qualified_name(b)
-            problem = _ed_name_problem(get(b, "name", nothing))
+            problem = name_problem(get(b, "name", nothing))
             problem === nothing || push!(out, "$(isempty(q) ? "(unnamed)" : q): $problem")
             haskey(names, q) && push!(out, "'$q' is the name of two blocks ($(names[q]) and $kind)")
             haskey(names, q) || (names[q] = kind)
             q in systems_ && push!(out, "'$q' is the name of a block and of a sub-system")
             where_ = system_of(b)
-            if !isempty(where_) && any(p -> _ed_name_problem(p) !== nothing, split(where_, '.'))
+            if !isempty(where_) && any(p -> name_problem(p) !== nothing, split(where_, '.'))
                 push!(out, "$q: '$where_' is not a valid sub-system path")
             end
 
@@ -88,9 +88,9 @@ function check_model(m::Model)
                 for d in dims
                     lst = find_list(lists, d)
                     if lst === nothing
-                        push!(out, "$q is indexed by '$(_py_str(d))', which is not an index list of the model")
+                        push!(out, "$q is indexed by '$(js_text(d))', which is not an index list of the model")
                     elseif !list_applies(lst, kind)
-                        push!(out, "$q is a $(_spaced(kind)) and cannot be indexed by '$(_py_str(d))'")
+                        push!(out, "$q is a $(_spaced(kind)) and cannot be indexed by '$(js_text(d))'")
                     end
                 end
                 clash = clashing_dimensions(lists, [d for d in dims if find_list(lists, d) !== nothing])
@@ -108,14 +108,14 @@ function check_model(m::Model)
                         end
                         lst = find_list(lists, lst_name)
                         if lst !== nothing && !(idx in _ed_index_names(lst))
-                            push!(out, "$q: a per-index value is keyed by '$(_py_str(idx))', which is not an index of '$lst_name'")
+                            push!(out, "$q: a per-index value is keyed by '$(js_text(idx))', which is not an index of '$lst_name'")
                         end
                     end
                 end
             end
 
             system = where_
-            locals_ = kind == "function" ? Set{String}(_py_str(p) for p in _py_iter(get(b, "parameters", nothing))) : nothing
+            locals_ = kind == "function" ? Set{String}(js_text(p) for p in _py_iter(get(b, "parameters", nothing))) : nothing
             for field in get(_CHECK_EQUATION_FIELDS, kind, ())
                 (kind == "expression" && get(b, "transport", nothing) in ("counter", "operation")) && continue
                 for holder in Any[b, (e for e in _py_iter(get(b, "entries", nothing)) if e isa AbstractDict)...]
@@ -132,9 +132,9 @@ function check_model(m::Model)
                     k = _ed_kind_of(m, v)
                     what = end_ == "from" ? "source" : "target"
                     if k === nothing
-                        push!(out, "$q: its $what '$(_py_str(v))' is not a block")
+                        push!(out, "$q: its $what '$(js_text(v))' is not a block")
                     elseif !(k in ("compartment", "farfield", "waste_package")) || (k == "waste_package" && end_ == "to")
-                        push!(out, "$q: its $what '$(_py_str(v))' is a $(_spaced(k)), which a flux cannot " *
+                        push!(out, "$q: its $what '$(js_text(v))' is a $(_spaced(k)), which a flux cannot " *
                                    "$(end_ == "from" ? "leave" : "enter")")
                     end
                 end
@@ -146,7 +146,7 @@ function check_model(m::Model)
                                                (e["multiply_by_donor"] !== false) != own, _py_iter(get(b, "entries", nothing)))
                     if odd !== nothing
                         ix = _py_or_dict(get(odd, "index", nothing))
-                        at = isempty(ix) ? "one of its entries" : join((_py_str(v) for v in values(ix)), ", ")
+                        at = isempty(ix) ? "one of its entries" : join((js_text(v) for v in values(ix)), ", ")
                         push!(out, "$q: $at says otherwise about multiplying by the donor, which is one setting for the " *
                                    "whole transfer; make it two transfers, one by the donor and one an absolute flux")
                     end
@@ -159,7 +159,7 @@ function check_model(m::Model)
                 a = get(b, "availability", nothing)
                 if a isa AbstractDict
                     get(a, "scheme", nothing) in _BK_AVAILABILITY_SCHEMES ||
-                        push!(out, "$q: '$(_py_str(get(a, "scheme", nothing)))' is not an availability scheme")
+                        push!(out, "$q: '$(js_text(get(a, "scheme", nothing)))' is not an availability scheme")
                     for key in ("limit", "top", "bottom")
                         problem = _equation_problem(get(a, key, nothing), system, known)
                         problem === nothing || push!(out, "$q: its availability $key $problem")
@@ -168,19 +168,19 @@ function check_model(m::Model)
             end
             if kind == "index_reduction"
                 t = get(b, "target", nothing)
-                (py_truthy(t) && resolve_reference(_py_str(t), system, known) === nothing) &&
-                    push!(out, "$q reduces '$(_py_str(t))', which is not a block")
+                (py_truthy(t) && resolve_reference(js_text(t), system, known) === nothing) &&
+                    push!(out, "$q reduces '$(js_text(t))', which is not a block")
                 get(b, "operation", "sum") in OPERATIONS ||
-                    push!(out, "$q: '$(_py_str(get(b, "operation", nothing)))' is not a reduction")
+                    push!(out, "$q: '$(js_text(get(b, "operation", nothing)))' is not a reduction")
             end
             if kind == "block_reduction"
                 for t in _py_iter(get(b, "targets", nothing))
-                    resolve_reference(_py_str(t), system, known) === nothing && push!(out, "$q combines '$(_py_str(t))', which is not a block")
+                    resolve_reference(js_text(t), system, known) === nothing && push!(out, "$q combines '$(js_text(t))', which is not a block")
                 end
             end
             if kind == "lookup"
                 get(b, "interpolation", "linear") in INTERPOLATIONS ||
-                    push!(out, "$q: '$(_py_str(get(b, "interpolation", nothing)))' is not an interpolation rule")
+                    push!(out, "$q: '$(js_text(get(b, "interpolation", nothing)))' is not an interpolation rule")
                 xs = Float64[]
                 for p in _py_iter(get(b, "points", nothing))
                     seq = p isa AbstractString ? Any[string(c) for c in p] :
@@ -189,7 +189,7 @@ function check_model(m::Model)
                     x === nothing || push!(xs, x)
                     y = length(seq) >= 2 ? _ed_pyfloat(seq[2]) : nothing
                     if x === nothing || y === nothing
-                        push!(out, "$q: a point $(_check_repr(p)) is not two numbers")
+                        push!(out, "$q: a point $(_check_text(p)) is not two numbers")
                         break
                     end
                 end
@@ -199,21 +199,21 @@ function check_model(m::Model)
                 for field in _CHECK_TRIGGER_FIELDS[kind]
                     v = get(b, field, nothing)
                     py_truthy(v) || continue
-                    t = resolve_reference(String(js_trim(_py_str(v))), system, known)
+                    t = resolve_reference(String(js_trim(js_text(v))), system, known)
                     (t === nothing || _ed_kind_of(m, t) != "trigger") &&
-                        push!(out, "$q: its $(_spaced(field)) '$(_py_str(v))' is not a trigger")
+                        push!(out, "$q: its $(_spaced(field)) '$(js_text(v))' is not a trigger")
                 end
             end
             (kind == "min_max" && !(get(b, "operation", "max") in EXTREMES)) &&
-                push!(out, "$q: '$(_py_str(get(b, "operation", nothing)))' is not max or min")
+                push!(out, "$q: '$(js_text(get(b, "operation", nothing)))' is not max or min")
             (kind == "trigger" && !(get(b, "direction", "rising") in DIRECTIONS)) &&
-                push!(out, "$q: '$(_py_str(get(b, "direction", nothing)))' is not a crossing direction")
+                push!(out, "$q: '$(js_text(get(b, "direction", nothing)))' is not a crossing direction")
             (kind == "waste_package" && !(get(b, "failure", "never") in FAILURES)) &&
-                push!(out, "$q: '$(_py_str(get(b, "failure", nothing)))' is not a way of failing")
+                push!(out, "$q: '$(js_text(get(b, "failure", nothing)))' is not a way of failing")
             if kind == "event"
-                get(b, "timing", "at") in TIMINGS || push!(out, "$q: '$(_py_str(get(b, "timing", nothing)))' is not a timing")
+                get(b, "timing", "at") in TIMINGS || push!(out, "$q: '$(js_text(get(b, "timing", nothing)))' is not a timing")
                 # What sets it off is a trigger, named whole or at one index.
-                trig = String(js_trim(_py_str(something(get(b, "trigger", nothing), ""))))
+                trig = String(js_trim(js_text(_py_or(get(b, "trigger", nothing), ""))))
                 if get(b, "timing", nothing) == "trigger" && !isempty(trig)
                     t = resolve_reference(String(js_trim(split(trig, '['; limit=2)[1])), system, known)
                     (t === nothing || _ed_kind_of(m, t) != "trigger") &&
@@ -235,37 +235,39 @@ function check_model(m::Model)
     seen_lists = Set{Any}()
     for lst in _py_iter(get(raw, "index_lists", nothing))
         if !(lst isa AbstractDict)
-            push!(out, "An index list is not a list: $(_check_repr(lst))")
+            push!(out, "An index list is not a list: $(_check_text(lst))")
             continue
         end
-        n = get(lst, "name", nothing)
-        n in seen_lists && push!(out, "Two index lists are called '$(_py_str(n))'")
+        n = js_text(get(lst, "name", nothing))
+        n in seen_lists && push!(out, "Two index lists are called '$n'")
         push!(seen_lists, n)
         idx = _ed_index_names(lst)
-        length(Set(idx)) != length(idx) && push!(out, "Index list '$(_py_str(n))' has an index twice")
-        any(i -> isempty(js_trim(_py_or_text(i))), idx) && push!(out, "Index list '$(_py_str(n))' has an index with no name")
+        length(Set(idx)) != length(idx) && push!(out, "Index list '$n' has an index twice")
+        any(i -> i === nothing || (i isa AbstractString && isempty(js_trim(i))), idx) &&
+            push!(out, "Index list '$n' has an index with no name")
         if py_truthy(get(lst, "sub_set_of", nothing))
             parent = find_list(lists, lst["sub_set_of"])
             if parent === nothing
-                push!(out, "'$(_py_str(n))' is a sub-set of '$(_py_str(lst["sub_set_of"]))', which is not an index list")
+                push!(out, "'$n' is a sub-set of '$(js_text(lst["sub_set_of"]))', which is not an index list")
             else
                 have = Set{Any}(_ed_index_names(parent))
                 stray = [i for i in idx if !(i in have)]
-                isempty(stray) || push!(out, "'$(_py_str(n))' is a sub-set of '$(_py_str(parent["name"]))' but holds " *
-                                             "$(join((_py_str(s) for s in stray), ", ")), which it has not")
+                isempty(stray) || push!(out, "'$n' is a sub-set of '$(js_text(parent["name"]))' but holds " *
+                                             "$(join((js_text(s) for s in stray), ", ")), which it has not")
             end
         end
         mp = get(lst, "mapping", nothing)
         if mp isa AbstractDict
             parent = find_list(lists, get(mp, "to", nothing))
             if parent === nothing
-                push!(out, "'$(_py_str(n))' maps onto '$(_py_str(get(mp, "to", nothing)))', which is not an index list")
+                push!(out, "'$n' maps onto '$(js_text(get(mp, "to", nothing)))', which is not an index list")
             else
                 have = Set{Any}(_ed_index_names(parent))
-                for p in _py_iter(get(mp, "pairs", nothing))
-                    if !(get(p, "to", nothing) in have) || !(get(p, "from", nothing) in idx)
-                        push!(out, "'$(_py_str(n))' maps '$(_py_str(get(p, "to", nothing)))' to " *
-                                   "'$(_py_str(get(p, "from", nothing)))', and one of them is not an index")
+                pairs_ = get(mp, "pairs", nothing)
+                for p in (pairs_ isa AbstractVector ? pairs_ : ())
+                    frm, to = jget(p, "from"), jget(p, "to")
+                    if !(to in have) || !(frm in idx)
+                        push!(out, "'$n' maps '$(js_text(to))' to '$(js_text(frm))', and one of them is not an index")
                         break
                     end
                 end
@@ -274,11 +276,13 @@ function check_model(m::Model)
     end
     for nuc in nuclides(m)
         half_life(m, nuc) === nothing &&
-            push!(out, "$(_py_str(nuc)) has no half-life: ICRP 107 does not know it and the model gives none")
+            push!(out, "$(js_text(nuc)) has no half-life: ICRP 107 does not know it and the model gives none")
     end
-    for pair in _py_iter(get(raw, "chains", nothing))
+    chains = get(raw, "chains", nothing)
+    (py_truthy(chains) && !(chains isa AbstractVector)) && push!(out, "'chains' is not a list of decay pairs")
+    for pair in (chains isa AbstractVector ? chains : ())
         ((pair isa AbstractVector || pair isa Tuple) && length(pair) >= 2) ||
-            push!(out, "A decay pair is not [parent, daughter, branching]: $(_check_repr(pair))")
+            push!(out, "A decay pair is not [parent, daughter, branching]: $(_check_text(pair))")
     end
 
     sim = get(raw, "simulation", nothing)
@@ -296,11 +300,11 @@ function check_model(m::Model)
         f = _ed_pyfloat(v)
         (f === nothing || !(f > 0) || isinf(f)) && push!(out, "$key has to be a number greater than zero")
     end
-    get(sim, "solver", "ndf") in SOLVER_IDS || push!(out, "'$(_py_str(get(sim, "solver", nothing)))' is not a solver")
+    get(sim, "solver", "ndf") in SOLVER_IDS || push!(out, "'$(js_text(get(sim, "solver", nothing)))' is not a solver")
     get(sim, "spacing", "log") in SPACINGS ||
-        push!(out, "'$(_py_str(get(sim, "spacing", nothing)))' is not a way of choosing output times")
+        push!(out, "'$(js_text(get(sim, "spacing", nothing)))' is not a way of choosing output times")
     get(sim, "time_unit", "year") in _SIM_TIME_UNITS ||
-        push!(out, "'$(_py_str(get(sim, "time_unit", nothing)))' is not a time unit")
+        push!(out, "'$(js_text(get(sim, "time_unit", nothing)))' is not a time unit")
     return out
 end
 

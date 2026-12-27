@@ -17,12 +17,10 @@
 
 import { resolve } from './datatable.js';
 import * as ed from './edit.js';
-import { parsePDF, formatPDF } from './pdf.js';
+import { specOf, formatPDF } from './pdf.js';
 
 /** What `apply` writes into a block, in the order a change is told. */
 const FIELDS = ['value', 'distribution', 'unit', 'points'];
-
-const specOf = (raw) => (!raw ? null : typeof raw === 'string' ? parsePDF(raw) : raw);
 
 /** A block as `apply` leaves it, at the index an id names. */
 function stateOf({ block, index }) {

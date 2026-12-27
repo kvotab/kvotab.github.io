@@ -457,7 +457,7 @@ export function equationUnit(ast, unitOf, timeDim) {
 				if (node.unit == null) return Dim.one();
 				return parseUnit(node.unit);
 			case 'ref':
-				return unitOf(node.name);
+				return unitOf(node.name, node);
 			case 'unary':
 				return node.op === '!' ? Dim.one() : walk(node.operand);
 			case 'binary': {
@@ -622,7 +622,7 @@ function hasUnitLiteral(node) {
  * The AST is rewritten in place: every caller parses its own.
  *
  * @param {object} ast  from `parse`
- * @param {(name: string) => Dim|null} unitOf  a referenced block's unit
+ * @param {(name: string, node: object) => Dim|null} unitOf  a referenced block's unit
  * @param {Dim|null} timeDim  the simulation's time unit
  * @returns {{converted: Array<{value: number, from: string, to: string, now: number}>,
  *   unconverted: Array<{value: number, unit: string}>}} what was scaled, and

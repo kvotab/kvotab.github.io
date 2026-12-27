@@ -1181,7 +1181,8 @@ class DataTables(unittest.TestCase):
             'systems': ['Near'],
             'transports': ['Tube'],
             'compartments': [{'name': 'Clash', 'system': 'Near', 'initial': '0'}],
-            'parameters': [{'name': 'k', 'value': '1', 'system': 'Near'}],
+            'parameters': [{'name': 'k', 'value': '1', 'system': 'Near'}, {'name': 'Kd', 'value': 1}],
+            'expressions': [{'name': 'Reads', 'system': 'Near', 'equation': 'Kd * 2'}],
         }
         rows = [
             {'id': 'Near.fresh', 'value': 1},
@@ -1193,10 +1194,14 @@ class DataTables(unittest.TestCase):
             {'id': 'p', 'value': 9},
             {'id': '..', 'value': 8},
             {'id': 'Near.Clash', 'value': 7},
+            # One that would be read in the place of the top level's, and one that nothing there reads.
+            {'id': 'Near.Kd', 'value': 6},
+            {'id': 'Far.Kd', 'value': 5},
         ]
         got = js({'task': 'apply', 'model': model, 'opened': True, 'rows': rows, 'create': True})[0]
         mine = copy.deepcopy(model)
         rep = dtab.apply(mine, copy.deepcopy(rows), create=True)
+        self.assertEqual([p['name'] for p in mine['parameters'] if p['name'] == 'Kd' and p.get('system')], ['Kd'])
         self.assertEqual(canon(rep.as_dict()), canon(dec(got['report'])))
         self.assertEqual(dumps(mine, 2), got['modelText'])
         self.assertEqual(dtab.describe(rep), got['describe'])

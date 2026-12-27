@@ -165,23 +165,6 @@ end
 
 const _LS_PATH_KINDS = ("min_max", "snapshot", "delay")
 
-"""The algebraic blocks the derivative reads, directly or through others (`readByDerivative`)."""
-function _ls_read_by_derivative(sys::System)
-    algebraic = sys.builder.algebraic
-    by_name = Dict(a.name => a for a in algebraic)
-    direct(a) = a.kind in ("transfer", "inflow", "compartment:dydt", "waste_package", "farfield",
-                           "running_mean:target") || occursin(r"^(waste_package|event|farfield):", a.kind)
-    reached = Set{String}()
-    stack = String[a.name for a in algebraic if direct(a)]
-    while !isempty(stack)
-        name = pop!(stack)
-        name in reached && continue
-        push!(reached, name)
-        haskey(by_name, name) && append!(stack, by_name[name].reads_alg)
-    end
-    return [a for a in algebraic if a.name in reached]
-end
-
 """Something given: not null, and not text that is all white space (JavaScript's)."""
 _ls_said(v) = v !== nothing && v !== _PD_MISSING && !(v isa AbstractString && isempty(js_trim(v)))
 
@@ -253,7 +236,7 @@ function uncarried(proj::Project, sys::System, wanted)
                "sensitivity equations, which see only the present. Work the path out on cells to run a local " *
                "sensitivity analysis."
     end
-    for a in _ls_read_by_derivative(sys)
+    for a in read_by_derivative(sys)
         rec = get(a, :recorder, nothing)
         rec === nothing && continue
         if rec.kind in _LS_PATH_KINDS || (rec.kind == "running_mean" && _ls_switched_by_event(sys, rec))

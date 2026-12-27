@@ -45,6 +45,25 @@ export const SINGULAR = {
 	inflows: 'inflow',
 };
 
+/**
+ * What one block of each kind is called in a sentence. Here, once: a kind's own
+ * name is a key of the file, and `min_max` or `farfield` is no word to put in
+ * front of anybody. `KIND_LABEL` in ./edit.js is what several are called.
+ */
+const KIND_NAME = {
+	lookup: 'lookup table', index_reduction: 'index operation', block_reduction: 'aggregate', min_max: 'min/max',
+	farfield: 'far-field pathway', waste_package: 'waste packages',
+};
+
+/** The name of a kind, a result's too: `expression`, `running mean`, `flux`. */
+export const kindName = (kind) => (Object.hasOwn(KIND_NAME, kind) ? KIND_NAME[kind] : String(kind ?? '').replace(/_/g, ' '));
+
+/** The same with its article: `an expression`, `a set of waste packages`. */
+export function aKind(kind) {
+	const name = kind === 'waste_package' ? 'set of waste packages' : kindName(kind);
+	return `${/^[aeio]/.test(name) ? 'an' : 'a'} ${name}`;
+}
+
 /** The collection each singular kind lives in. */
 export const PLURAL = Object.fromEntries(
 	Object.entries(SINGULAR).map(([plural, singular]) => [singular, plural]),
@@ -125,6 +144,27 @@ export function blockNames(project) {
 /** Whether a name is already a block's. */
 export function nameTaken(project, name) {
 	return KINDS.some((k) => (project[k] ?? []).some((b) => qualifiedName(b) === name));
+}
+
+/**
+ * What a block is called in the model as it stands: `block` is one that was
+ * found in `was`. An edit is made in the model itself, where the block is the
+ * same one through a new name and into another sub-system. A step back or
+ * forward puts a copy of the model there instead. In that it is the one with
+ * its name, or else the one in its place, where that one's name is new.
+ *
+ * @returns {string|null} null where it has been taken away
+ */
+export function nameNow(was, now, block) {
+	for (const kind of KINDS) {
+		const at = (was[kind] ?? []).indexOf(block);
+		if (at < 0) continue;
+		const name = qualifiedName(block);
+		if (was === now || nameTaken(now, name)) return name;
+		const there = now[kind]?.length === was[kind].length ? qualifiedName(now[kind][at]) : name;
+		return nameTaken(was, there) ? null : there;
+	}
+	return null;
 }
 
 /**

@@ -225,10 +225,15 @@ export function describeDisruption(block) {
  * What is wrong with the model's disruptive events, before the run.
  *
  * @param {object} project
+ * @param {{has: (name: string) => boolean}} [off]  the blocks that are switched
+ *   off, which is another mistake than a name that is nobody's
  * @returns {Array<{name: string, field: string|null, message: string}>}
  */
-export function disruptionProblems(project) {
+export function disruptionProblems(project, off = new Set()) {
 	const out = [];
+	const missing = (among, name, what, so) => (off.has(name)
+		? `'${name}' is disabled, so ${so}. Enable '${name}', or disable this block as well.`
+		: among.has(name) ? null : `'${name}' is not ${what}, so ${so}.`);
 	const wastes = new Set((project?.waste_packages ?? []).map((w) => qualifiedName(w)));
 	const compartments = new Set((project?.compartments ?? []).map((c) => qualifiedName(c)));
 	for (const b of project?.events ?? []) {
@@ -269,18 +274,15 @@ export function disruptionProblems(project) {
 				return;
 			}
 			if (a.kind === 'fail') {
-				if (!a.block) out.push({ name, field, message: 'Which packages fail? Name a waste-package block.' });
-				else if (!wastes.has(a.block)) {
-					out.push({ name, field, message: `'${a.block}' is not a set of waste packages, so it has no packages to fail.` });
-				}
+				const why = a.block ? missing(wastes, a.block, 'a set of waste packages', 'it has no packages to fail')
+					: 'Which packages fail? Name a waste-package block.';
+				if (why) out.push({ name, field, message: why });
 			} else {
-				if (!a.from) out.push({ name, field, message: 'Move what? Name a compartment.' });
-				else if (!compartments.has(a.from)) {
-					out.push({ name, field, message: `'${a.from}' is not a compartment, so there is nothing to move out of it.` });
-				}
-				if (a.to != null && !compartments.has(a.to)) {
-					out.push({ name, field, message: `'${a.to}' is not a compartment, so nothing can be moved into it.` });
-				}
+				const why = a.from ? missing(compartments, a.from, 'a compartment', 'there is nothing to move out of it')
+					: 'Move what? Name a compartment.';
+				if (why) out.push({ name, field, message: why });
+				const into = a.to == null ? null : missing(compartments, a.to, 'a compartment', 'nothing can be moved into it');
+				if (into) out.push({ name, field, message: into });
 				if (a.to != null && a.to === a.from) {
 					out.push({ name, field, message: `Moving ${a.from} into itself changes nothing.` });
 				}

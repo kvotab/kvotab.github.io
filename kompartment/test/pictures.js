@@ -17,6 +17,7 @@ import {
 import { renderHistograms, shareText } from '../src/ui/histview.js';
 import { equationOf, renderScatter, MOST_POINTS } from '../src/ui/scatterview.js';
 import { logTicks, tickTexts } from '../src/ui/chart.js';
+import { paint as paintDistribution } from '../src/ui/pdfeditor.js';
 import { COPY, copyItem, handOver, pictureSpec } from '../src/ui/picture.js';
 import { SvgCanvas } from '../src/ui/svgcanvas.js';
 import { Part, onPage } from './asking.js';
@@ -285,6 +286,42 @@ const dist = (items, how = {}, more = {}) => (host) => renderHistograms(host, {
 	when: '200 year', of: 400, how: { ...DEFAULT_DIST, ...how }, onHow: () => {}, ...more,
 });
 
+test('the numbers under a distribution’s curve tell its ticks apart, and none is cut off or runs into the next', () => {
+	/** What is written under the curve, each number with where it begins and ends. */
+	const numbers = (spec, width) => {
+		let written;
+		onPage(() => {
+			const canvas = Object.assign(new Drawn('canvas'), { clientWidth: width, clientHeight: 150 });
+			// The bars of a list, which no saved picture has a use for.
+			const surface = canvas.getContext('2d');
+			surface.fillRect = () => {};
+			canvas.getContext = () => surface;
+			try { paintDistribution(canvas, spec); } finally { SvgCanvas._scratch = null; }
+			written = canvas.svg;
+		}, { make: (t) => new Drawn(t), more: { window: { devicePixelRatio: 1 }, getComputedStyle: () => style } });
+		return [...written.matchAll(/<text([^>]*)>([^<]*)<\/text>/g)].map(([, attrs, text]) => {
+			const [x, size] = ['x', 'font-size'].map((k) => parseFloat(new RegExp(` ${k}="([^"]*)"`).exec(attrs)[1]));
+			const half = (text.length * size * 0.55) / 2;
+			return { text, from: x - half, to: x + half };
+		});
+	};
+	const norm = (mean, sd) => ({ kind: 'norm', params: { mean, sd } });
+	const rnd = draws(3);
+	const specs = [norm(1e-4, 1e-6), norm(100, 0.01), norm(-5e7, 1e4), { kind: 'unif', params: { min: 1500, max: 1501 } }, { kind: 'logu', params: { min: 1e-9, max: 1e3 } },
+		{ kind: 'logu', params: { min: 1.2, max: 8.7 } }, { kind: 'pg', params: {}, values: [1e-5, 2e-5, 7e-4] },
+		...Array.from({ length: 60 }, () => { const mean = (rnd() - 0.5) * 10 ** (14 * rnd() - 7); return norm(mean, Math.max(10 ** (12 * rnd() - 9), 1e-7 * Math.abs(mean))); })];
+	for (const spec of specs) {
+		for (const width of [230, 420, 700]) {
+			const row = numbers(spec, width);
+			const what = `${JSON.stringify(spec)} on ${width}: ${JSON.stringify(row.map((r) => r.text))}`;
+			assert(row.length >= 1 && new Set(row.map((r) => r.text)).size === row.length, what);
+			assert(row.every((r) => r.from >= 0 && r.to <= width), `${what}, from ${row[0].from} to ${row.at(-1).to}`);
+			assert(row.every((r, i) => !i || r.from > row[i - 1].to), `${what}, and two that touch`);
+		}
+	}
+	same(numbers(norm(1e-4, 1e-6), 420).map((r) => r.text), ['9.6e-5', '9.8e-5', '1.00e-4', '1.02e-4', '1.04e-4'], 'a narrow curve');
+});
+
 test('a histogram: a bar to each bin as high as it counts, the strip over it, and a limit with how much is over it', () => {
 	const rnd = draws();
 	const one = item('Dose', 0, Array.from({ length: 400 }, () => rnd() + rnd()), { unit: 'Sv/year', limits: [['Permit', 1.5], ['Far', 1000]] });
@@ -414,6 +451,29 @@ function lineIn(plot, colour) {
 	const [line] = pathsOf(plot.canvas.svg, [`stroke="${inkier(colour, COLOURS)}"`, 'stroke-width="1.75"']);
 	return line?.map(([px, py]) => [laid.axes.x.from((px - laid.x) / laid.w), laid.axes.y.from(1 - (py - laid.y) / laid.h)]);
 }
+
+test('the line under a picture of a sample says how many realisations it is of, and of how many where the categories leave some out', () => {
+	const rnd = draws();
+	const one = item('Dose', 0, Array.from({ length: 37 }, rnd));
+	const xs = Array.from({ length: 37 }, rnd);
+	const foot = (host) => said(host, 'hist-foot')[0];
+	onView(dist([one]), (view, host) => {
+		assert(foot(host).startsWith('400 realisations, at 200 year.'), foot(host));
+	});
+	onView(dist([one], {}, { kept: 37 }), (view, host) => {
+		assert(foot(host).startsWith('37 of 400 realisations, at 200 year.'), foot(host));
+	});
+	onView(dist([one], {}, { of: 12000, kept: 12000 }), (view, host) => {
+		assert(foot(host).startsWith(`${(12000).toLocaleString()} realisations, at 200 year.`), foot(host));
+	});
+	const under = (host) => host.all('hist-foot').map((p) => p.textContent).join('|');
+	onView(scatter(column('In', xs), [column('Out', xs)]), (view, host) => {
+		assert(under(host).includes('37 realisations at 200 year, against In'), under(host));
+	});
+	onView(scatter(column('In', xs), [column('Out', xs)], {}, { of: 400, kept: 37 }), (view, host) => {
+		assert(under(host).includes('37 of 400 realisations at 200 year, against In'), under(host));
+	});
+});
 
 test('a scatter has a point for each realisation, and its line goes through them on whichever axes it is drawn', () => {
 	const xs = Array.from({ length: 80 }, (_, i) => 10 ** (i / 20));

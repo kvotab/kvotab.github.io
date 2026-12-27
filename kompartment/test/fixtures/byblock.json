@@ -21,11 +21,13 @@
       "for_contaminants": true,
       "indices": [
        {
-        "name": "C-14"
+        "name": "C-14",
+        "enabled": true
        },
        {
         "name": "Carbon_12",
-        "unit": "kgC"
+        "unit": "kgC",
+        "enabled": true
        }
       ]
      },
@@ -35,7 +37,8 @@
       "sub_set_of": "Contaminants",
       "indices": [
        {
-        "name": "C-14"
+        "name": "C-14",
+        "enabled": true
        }
       ]
      },
@@ -43,10 +46,12 @@
       "name": "Objects",
       "indices": [
        {
-        "name": "A"
+        "name": "A",
+        "enabled": true
        },
        {
-        "name": "B"
+        "name": "B",
+        "enabled": true
        }
       ]
      }
@@ -166,6 +171,7 @@
      "Bq",
      "kgC",
      "kg",
+     "",
      "kg/year",
      "1/year",
      "kg year"
@@ -247,7 +253,7 @@
       1,
       3,
       0,
-      0,
+      3,
       0,
       0
      ],
@@ -257,7 +263,7 @@
       1,
       2,
       -1,
-      3,
+      4,
       1,
       0
      ],
@@ -267,7 +273,7 @@
       2,
       2,
       -1,
-      4,
+      5,
       0,
       1
      ],
@@ -277,7 +283,7 @@
       2,
       3,
       0,
-      0,
+      3,
       0,
       1
      ],
@@ -297,7 +303,7 @@
       3,
       4,
       -1,
-      5,
+      6,
       1,
       0
      ]
@@ -1514,16 +1520,20 @@
       "for_contaminants": true,
       "indices": [
        {
-        "name": "Cs-137"
+        "name": "Cs-137",
+        "enabled": true
        },
        {
-        "name": "Ni-59"
+        "name": "Ni-59",
+        "enabled": true
        },
        {
-        "name": "Cl-36"
+        "name": "Cl-36",
+        "enabled": true
        },
        {
-        "name": "Se-79"
+        "name": "Se-79",
+        "enabled": true
        }
       ]
      },
@@ -1531,16 +1541,20 @@
       "name": "Radionuclides",
       "indices": [
        {
-        "name": "Cs-137"
+        "name": "Cs-137",
+        "enabled": true
        },
        {
-        "name": "Ni-59"
+        "name": "Ni-59",
+        "enabled": true
        },
        {
-        "name": "Cl-36"
+        "name": "Cl-36",
+        "enabled": true
        },
        {
-        "name": "Se-79"
+        "name": "Se-79",
+        "enabled": true
        }
       ],
       "for_nuclides": true,
@@ -1664,6 +1678,7 @@
       "to": "NearField",
       "rate": "Canisters",
       "multiply_by_donor": false,
+      "unit": "Bq/year",
       "index_lists": [
        "Radionuclides"
       ]
@@ -1911,7 +1926,7 @@
       4,
       0,
       0,
-      0,
+      2,
       1,
       0
      ],

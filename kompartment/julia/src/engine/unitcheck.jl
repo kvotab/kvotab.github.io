@@ -144,7 +144,7 @@ A unit's text as a `Dim`, or `nothing` when it cannot be read: `kg/m3`,
 `m^2/year`, `mol per kg`, `1/(m*s)`, `[Bq]`.
 """
 function parse_unit(text)
-    src = String(js_trim(text === nothing ? "" : _norm_str(text)))
+    src = String(js_trim(_js_string(text)))
     lowercase(src) in _UNIT_NONE && return Dim()
     if length(src) >= 2 && first(src) == '[' && last(src) == ']'
         src = String(js_trim(src[nextind(src, 1):prevind(src, lastindex(src))]))
@@ -335,7 +335,8 @@ const _UNIT_COMPARE = Set(["==", "!=", "<", ">", "<=", ">=", "~=", "&&", "||"])
 
 The unit an equation comes out in (`nothing` when it cannot be known), or the
 clash that stops it having one. `unit_of(name)` is the `Dim` of a block as
-written in the equation, or `nothing`.
+written in the equation, or `nothing`; `unit_of(name, scope)` of one that came
+out of a function's body, written in the sub-system `scope`.
 """
 function equation_unit(ast::ENode, unit_of, time_dim)
     function walk(node)
@@ -345,7 +346,7 @@ function equation_unit(ast::ENode, unit_of, time_dim)
             node.unit === nothing && return Dim()
             return parse_unit(node.unit)
         elseif node isa ERef
-            return unit_of(node.name)
+            return node.scope === nothing ? unit_of(node.name) : unit_of(node.name, node.scope)
         elseif node isa EUnary
             return node.op == "!" ? Dim() : walk(node.operand)
         elseif node isa EBinary
@@ -532,15 +533,16 @@ function scale_literals(ast::ENode, unit_of, time_dim)
     return (converted=converted, unconverted=unconverted)
 end
 
-"""Scales a literal written with a unit to the unit it is added to (the builder's `_scale_literals`)."""
-function _scale_literals!(ast::ENode, b, system)
+"""Scales a literal written with a unit to the unit it is added to (the builder's `_scale_literals`). `known(name)`: is
+it a block, for what a bare name means."""
+function _scale_literals!(ast::ENode, b, system, known=n -> haskey(b.unit_blocks, n))
     _has_unit_literal(ast) || return
     tu = get(b.project.simulation, "time_unit", nothing)
     time_dim = parse_unit(py_truthy(tu) ? tu : "year")
     sys = py_truthy(system) ? string(system) : ""
-    function unit_of(written)
-        q = resolve_reference(_norm_str(written), sys, n -> haskey(b.unit_blocks, n))
-        text = py_truthy(q) ? get(b.unit_blocks[q], "unit", nothing) : nothing
+    function unit_of(written, scope=sys)
+        q = resolve_reference(js_text(written), scope, known)
+        text = py_truthy(q) ? jget(get(b.unit_blocks, q, nothing), "unit") : nothing
         return py_truthy(text) ? parse_unit(text) : nothing
     end
     scale_literals(ast, unit_of, time_dim)

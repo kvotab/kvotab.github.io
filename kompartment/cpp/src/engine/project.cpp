@@ -213,6 +213,15 @@ Json normalise_entries(const Json& raw, const std::string& kind, const std::opti
         if (kind == "lookup" && values.has("points")) values.set("points", normalise_points(values.get("points"), name_or_empty));
         if (kind == "block_reduction" && values.has("targets")) values.set("targets", normalise_targets(values.get("targets"), name_or_empty));
         if (values.has("non_negative")) values.set("non_negative", Json(unless_off(values.get("non_negative"))));
+        if (kind == "trigger" && values.has("direction")) {
+            // In the words the block's own is read in; one left empty is the block's.
+            const Json d = values.get("direction");
+            if (d.is_null() || d == "") {
+                values.erase("direction");
+            } else if (auto known = from_eco(DIRECTION_FROM_ECO, uppercase(trimmed(d)))) {
+                values.set("direction", Json(*known));
+            }
+        }
         if ((kind == "farfield" || kind == "waste_package") && material && index.has(*material_list_name)) {
             const std::vector<std::string>& per_nuclide = kind == "farfield" ? farf_nuclide_keys() : waste_nuclide_keys();
             Json kept = Json::object();
@@ -645,10 +654,13 @@ Json normalise_points(const Json& points, const Json& block_name) {
             y = pt.get("y");
             pdf = pt.get("pdf");
         }
-        double nx = x.is_null() ? NaN : js_number_of(x);
-        double ny = y.is_null() ? NaN : js_number_of(y);
+        // What is not there is no number: nothing, or text with nothing in it.
+        auto gone = [](const Json& v) { return v.is_null() || (v.is_string() && blank(v.as_string())); };
+        auto said = [&](const Json& v) { return gone(v) ? std::string("nothing") : js_text(v); };
+        double nx = gone(x) ? NaN : js_number_of(x);
+        double ny = gone(y) ? NaN : js_number_of(y);
         if (!std::isfinite(nx) || !std::isfinite(ny))
-            throw ValidationError("Lookup point " + std::to_string(i) + " is (" + js_text(x) + ", " + js_text(y) + "); both parts must be numbers", owner);
+            throw ValidationError("Lookup point " + std::to_string(i) + " is (" + said(x) + ", " + said(y) + "); both parts must be numbers", owner);
         out.push(js_truthy(pdf) ? Json::array({Json(nx), Json(ny), pdf}) : Json::array({Json(nx), Json(ny)}));
     }
     return out;
@@ -1421,7 +1433,9 @@ void Project::validate() {
     }
     for (const Json& s : blocks_of("inflows")) {
         const Json& to = s.get("to");
-        if (!(in(compartments, to) || in(paths, to))) throw ValidationError("Unknown target compartment '" + js_text(to) + "'", js_str(s.get("name")));
+        if (!(in(compartments, to) || in(paths, to)))
+            throw ValidationError(to.is_null() ? std::string("A source needs a compartment to go into")
+                                               : "Unknown target compartment '" + js_text(to) + "'", js_str(s.get("name")));
     }
     std::unordered_map<std::string, Json> holds;
     for (const char* c : {"compartments", "farfields", "waste_packages"})
@@ -1500,9 +1514,15 @@ void Project::validate() {
     for (const Json& m : blocks_of("min_maxes"))
         if (!among(EXTREMES, m.get("operation")))
             throw ValidationError("'" + js_text(m.get("operation")) + "' is not a min/max operation (" + join(EXTREMES, ", ") + ")", m.get("qname").as_string());
-    for (const Json& e : blocks_of("triggers"))
-        if (!among(DIRECTIONS, e.get("direction")))
-            throw ValidationError("'" + js_text(e.get("direction")) + "' is not a crossing direction (" + join(DIRECTIONS, ", ") + ")", e.get("qname").as_string());
+    for (const Json& e : blocks_of("triggers")) {
+        const auto known = [&](const Json& direction) {
+            if (!among(DIRECTIONS, direction))
+                throw ValidationError("'" + js_text(direction) + "' is not a crossing direction (" + join(DIRECTIONS, ", ") + ")", e.get("qname").as_string());
+        };
+        known(e.get("direction"));
+        for (const Json& x : e.get("entries").arr())
+            if (x.has("direction")) known(x.get("direction"));
+    }
     for (const Json& a : blocks_of("block_reductions")) {
         const std::string& q = a.get("qname").as_string();
         if (!among(AGGREGATE_OPERATIONS, a.get("operation")))

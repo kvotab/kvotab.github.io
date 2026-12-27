@@ -45,7 +45,8 @@ addEventListener('error', (e) => window.__errors.push(String(e.message)));
 addEventListener('unhandledrejection', (e) => window.__errors.push('rejected: ' + e.reason));"""
 
 IDLE = "document.querySelector('#run').disabled === false && !document.querySelector('#run-progress.is-on')"
-NOTICE = "(() => { const n = document.querySelector('#flash'); return n && !n.hidden ? n.textContent : ''; })()"
+# The last of what is said: a notice that nobody can have read yet stays over the next.
+NOTICE = "(() => { const n = document.querySelector('#flash'); return n && !n.hidden ? n.lastElementChild?.textContent ?? '' : ''; })()"
 LEGEND = "[...document.querySelectorAll('#legend .legend-item')].map((e) => e.textContent)"
 STATUS = "document.querySelector('#status')?.textContent ?? ''"
 # The run's steps, as the status line gives them.

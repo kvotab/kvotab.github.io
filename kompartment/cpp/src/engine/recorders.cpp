@@ -34,6 +34,12 @@ RecorderAction event_action(std::string_view field) {
     if (field == "stop_trigger") return RecorderAction::Stop;
     return RecorderAction::Snapshot;
 }
+std::string event_does(std::string_view field) {
+    if (field == "reset_trigger") return "reset the recording";
+    if (field == "start_trigger") return "start the recording";
+    if (field == "stop_trigger") return "stop the recording";
+    return "take the snapshot";
+}
 
 void History::add(double time, double value) {
     std::size_t n = t.size();

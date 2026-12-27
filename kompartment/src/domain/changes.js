@@ -20,6 +20,7 @@
 import { COLLECTIONS, qualifiedName, baseName } from './systems.js';
 import { SINGULAR } from './blocks.js';
 import { NOT_NUMERIC, canonical } from './fingerprint.js';
+import { underAnyName } from './edit.js';
 
 /** Fields of a block that change how it is drawn or described, and no number. */
 const BLOCK_LOOKS = new Set([...NOT_NUMERIC, 'line_width', 'dash', 'symbol', 'qa']);
@@ -42,12 +43,12 @@ const DIAGRAM = new Set(['layout', 'view', 'shapes', 'groups']);
 
 /**
  * Simulation settings that change no number in a deterministic run: the ones a
- * probabilistic run, a screening or a sensitivity analysis reads, and the QA
- * switch.
+ * probabilistic run, a screening, a sensitivity analysis or a parameter sweep
+ * reads, and the QA switch.
  */
 const SETTING_LOOKS = new Set([
 	'iterations', 'seed', 'sampling', 'partial', 'varied', 'percentiles', 'correlations',
-	'show_mean', 'tornado_low', 'tornado_high', 'gsa', 'categories', 'endpoints', 'qa',
+	'show_mean', 'tornado_low', 'tornado_high', 'gsa', 'sweep', 'categories', 'endpoints', 'qa',
 ]);
 
 /** A value as text in which the order of an object's keys is no difference. */
@@ -114,9 +115,9 @@ function withoutLooks(entries) {
  * it looks like: what is the same block, renamed or moved, when a colour was
  * changed on the way.
  */
-function body(b) {
+function body(kind, b) {
 	const out = {};
-	for (const [k, v] of Object.entries(b)) {
+	for (const [k, v] of Object.entries(underAnyName(kind, b))) {
 		if (k !== 'name' && k !== 'system' && !BLOCK_LOOKS.has(k)) out[k] = k === 'entries' ? withoutLooks(v) : v;
 	}
 	return text(out);
@@ -202,13 +203,13 @@ export function modelChanges(before, after) {
 		// otherwise: moved into another sub-system, or renamed.
 		const byBody = new Map();
 		for (const name of gone) {
-			const key = body(old.get(name).block);
+			const key = body(kind, old.get(name).block);
 			if (!byBody.has(key)) byBody.set(key, []);
 			byBody.get(key).push(name);
 		}
 		const paired = new Set();
 		for (const name of added) {
-			const like = (byBody.get(body(cur.get(name).block)) ?? []).filter((n) => !paired.has(n));
+			const like = (byBody.get(body(kind, cur.get(name).block)) ?? []).filter((n) => !paired.has(n));
 			// Moved: the same block by the same name, in another sub-system.
 			let from = like.find((n) => baseName(n) === baseName(name));
 			// Renamed: known by its place on the diagram, which a rename takes

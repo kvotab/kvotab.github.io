@@ -1409,9 +1409,15 @@ export function renameAppIndex(raw, lists, from, to) {
  * move can make of the indices of the compartment dimension -- swap here too,
  * rather than the second rename undoing the first.
  *
+ * A scene or a profile that starts on one nuclide names it alone, without a
+ * list: it is one of the materials, and follows as one.
+ *
  * @param {Map<string, Map<string, string>>} moves
  */
 export function retargetAppIndexes(raw, moves) {
+	const material = (raw?.index_lists ?? []).find((l) => (l?.for_contaminants || l?.for_nuclides) && moves.has(l.name));
+	const now = material && moves.get(material.name);
+	if (now) eachPart(raw, (c) => { if (typeof c.nuclide === 'string' && now.has(c.nuclide)) c.nuclide = now.get(c.nuclide); });
 	eachReference(raw, (ref) => {
 		if (!isObject(ref.index)) return;
 		for (const [list, m] of moves) {

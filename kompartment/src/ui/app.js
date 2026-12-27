@@ -6,6 +6,7 @@
  *   Build            graphical editor -- drag compartments, draw transfers
  *   Matrix           the from/to transfer grid
  *   Index lists      the model's dimensions, and what the radionuclides decay into
+ *   Inputs           every number the model is given, in one table
  *   Chart            results over time
  *   Table            the same numbers, for reading and copying
  *   App designer     a page of controls and results laid out on the model
@@ -39,6 +40,8 @@ import {
 import { readNumber, readNumberList, readNamesOrNumbers } from './readnum.js';
 import { undeclaredCorners, switchTimesText, setSwitchTimes } from '../domain/corners.js';
 import { followBeside } from '../domain/mentions.js';
+import { sameUnit } from '../domain/unitcheck.js';
+import { outputsFirst } from '../domain/outputs.js';
 import { peaksOf, peakRoots } from '../domain/peaks.js';
 import { readReferences, referencesOf, seriesOf } from '../domain/references.js';
 import { declaredSwitchTimes } from '../domain/switchtimes.js';
@@ -46,43 +49,53 @@ import {
 	AXIS_PREFIXES, prefixExponent, shiftDecimal, unitWithPrefix, unitsWithPrefix,
 } from './prefix.js';
 import {
-	valuesAt, peakRow, cellValue, pivotChoices, pivotCells, toTSV, sortedRows, nextSort,
+	valuesAt, peakRow, cellValue, pivotChoices, pivotCells, toTSV, rowsAsCSV, sortedRows, nextSort,
 } from './tableviews.js';
-import { COPY, PICTURE_KINDS, copyItem } from './picture.js';
+import { COPY, PICTURE_KINDS, copyItem, fileName } from './picture.js';
 // The one rule CSV has, from the module both writers share. Statically, and
 // four lines: the runner it used to live in is loaded on demand -- only the
 // SciPy solvers need it here -- so reaching for it at export time found
 // nothing, and every CSV export threw at the header line.
 import { csvCell } from '../io/csv.js';
+import { setupFrom, sweepInputs } from '../domain/sweep.js';
 import { GraphEditor } from './graph.js';
 import {
 	renderInspector,
 } from './inspector.js';
 import { setDataFileAccess } from './pdfeditor.js';
-import { section as part, el, svg, frameOf, framed, toolsRoom, visibleBox, sizeText } from './parts.js';
+import { section as part, asRead, choiceList, el, plural, svg, frameOf, framed, frontWindow, tieLabels, toolsRoom, visibleBox, sizeText } from './parts.js';
 import { blockIcon, sampleMark, popIcon } from './icons.js';
-import { openMenu, closeMenu, menuIsOpen } from './menu.js';
-import { openModal, refreshModal, closeAllModals, modalIsOpen } from './modal.js';
+import { openMenu, closeMenu, menuIsOpen, menuButton } from './menu.js';
+import { openModal, refreshModal, closeAllModals, makeWay, modalIsOpen, pageIsHeld } from './modal.js';
 import { askFor, askName, askYes } from './ask.js';
 import { openProbabilisticDialog, openReplayDialog, openBandsDialog, bandPairs } from './probdialog.js';
 import { openSensitivityDialog } from './sensdialog.js';
 import { openDistributionDialog } from './distdialog.js';
 import { openCategoriesDialog } from './catdialog.js';
-import { openTornadoSetup, openTornadoResult } from './tornadodialog.js';
+import { openTornadoSetup, openTornadoResult, tornadoEnds } from './tornadodialog.js';
 import { openGsaSetup, openGsaResult } from './gsadialog.js';
-import { categoriesOf } from '../domain/categories.js';
+import { openSweepSetup, openSweepResult } from './sweepdialog.js';
+import { categoriesOf, sayTimes } from '../domain/categories.js';
 import { implicitInputs } from '../domain/uncertainty.js';
+import { undrawable } from '../domain/sample.js';
 import { runLogLines, probabilisticLogLines, runLogText, scenarioLogLines, inSeconds } from '../domain/runlog.js';
 import { compareModels, reportLines, summary as versionSummary } from '../domain/versions.js';
 import { describeAudit } from '../domain/massbalance.js';
 import { fixFor, applyNameFix, equationAt } from '../domain/suggest.js';
 import { openLocalSensitivityPicker, openLocalSensitivityResult } from './localsensdialog.js';
 import { openShapeSettings } from './shapedialog.js';
-import { renderJacobianView } from './jacobianview.js';
+import { renderJacobianView, showCheckProgress } from './jacobianview.js';
 import { openHandoff, handoffName } from './handoff.js';
 import * as autosave from './autosave.js';
 import * as aside from './aside.js';
 import * as shared from './clipboard.js';
+import {
+	writesBack, stampOf, stampNow, movedOn, NOT_KNOWN, mayRead, mayWrite, chooseFile, oneFileDialog, droppedFolders,
+	droppedHandles,
+} from './filehandles.js';
+import { aboutOf, faultOf, isProgramFault, saidOfRun, sizeOf } from './faults.js';
+import { checkShape, ModelShapeError, namelessBlocks } from '../domain/modelshape.js';
+import { faultStrip } from './faultstrip.js';
 import { workersFor } from '../worker/prob-pool.js';
 import { SPLIT_MODES } from '../sim/split.js';
 import {
@@ -100,8 +113,10 @@ import { exportReportNodes } from './ecoreport.js';
 import { openImportChooser } from './importchooser.js';
 import { openOptimiseDialog } from './optdialog.js';
 import { openCheckRunDialog } from './checkdialog.js';
+import { thisMachine } from './thismachine.js';
 import { openFlowsDialog } from './flowsdialog.js';
 import { flowAccount, heldAndCarried } from '../sim/flows.js';
+import { meanOf, quantiles } from '../sim/spread.js';
 import { chainProfile } from '../sim/profiles.js';
 import { sceneFlows } from '../sim/sceneflows.js';
 import { HoldingsBar } from './holdingsbar.js';
@@ -109,7 +124,7 @@ import { readHoldings, rampOf, scaleKind } from './holdings.js';
 import { tokensOf } from './canvasparts.js';
 import { tightenTolerances } from '../sim/checkrun.js';
 import { checkOnEngine } from '../sim/enginecheck.js';
-import { findBlock } from '../domain/blocks.js';
+import { engineFetch, tokenNow } from '../sim/engineserver.js';
 import {
 	describeDataset, describeSampleMeta, sampleBytes, datasetBuffers, failedText, MOST_SAMPLE_BYTES, readDataset,
 	readHere, META as DATASET_META,
@@ -134,7 +149,7 @@ import {
 	samplingPlan, slotName, groupOf, engineLimits, MOST_BYTES, MOST_BYTES_ASKED,
 } from '../sim/probabilistic.js';
 import { renderMatrix, markSelection, paintHoldings } from './matrix.js';
-import { UndoStack, broughtBack } from './undo.js';
+import { UndoStack, broughtBack, apply as applyDiff, diff as diffText, merge as mergeText } from './undo.js';
 import { renderBlockTree, markTreeSelection, markTreeSystem, treeTools, resetFolds, draggedNames, peakKey } from './tree.js';
 // An app on the model: the page of controls and results the App designer
 // lays out, and the same page running on its own. See ../domain/apps.js.
@@ -149,26 +164,39 @@ import {
 import {
 	encodeModel, decodeModel, linkFor, linkAdvice, modelInHash,
 } from '../io/applink.js';
-import { infoButton, refreshInfo, setInfoLinks, closeInfo } from './infopanel.js';
-import { landPresses } from './presses.js';
+import { infoButton, refreshInfo, setInfoLinks, closeInfo, showInfo } from './infopanel.js';
+import { analysesNow, analysesMenu } from './analyses.js';
+import { named, fromMenu, inOrder, usedNow, onMac, keysAs, TABS, SETTING_WORDS, BLOCK_WORDS } from './commands.js';
+import { openCommandBox, glass } from './commandbox.js';
+import { openStart } from './startdialog.js';
+import { recentFiles } from './recent.js';
+import { renderSteps, stepNow } from './firststeps.js';
+import {
+	enterTakes, focusKey, handsAreBusy, isShown, keepInSight, keepKeyboard, keyboardBack, lastAct, lendKeyboard, nobodyHasIt, partOf,
+	refocus, takeTyped, toItsPlace, watchHands,
+} from './keyboard.js';
+import { lifeOf, stillUnread } from './notices.js';
+import { landAnswers, landDrags, landPresses, landTabs } from './presses.js';
 import { watchCompact, isCompact, drawerCovers, keepScale, aboveKeyboard, slide, slideTo } from './compact.js';
 import { longPresses, menuPress, menuPressed } from './touch.js';
 import { simTopic, fmtSetting } from './siminfo.js';
 import { panelTopic } from './panelinfo.js';
-import { wireJsonEditor, lineColumn } from './jsoneditor.js';
+import { wireJsonEditor, jsonErrorAt, lineColumn } from './jsoneditor.js';
+import { parsePointsText } from './lookup-editor.js';
 import { storedText, storeText, storedChoice, storeChoice } from './browserstore.js';
 import { nestBlocks, unnestBlocks, isArranged, duplicateBlockKeys } from '../domain/nested.js';
 import { blockTopic } from './blockinfo.js';
-import { slug as headingId } from './markdown.js';
+import { headingId } from './markdown.js';
 import { renderInfo } from './info.js';
-import { renderHelp, goToHelp, setBuildStamp } from './help.js';
+import { renderHelp, goToHelp, helpSections, searchHelp, setBuildStamp } from './help.js';
 import { renderHistograms, MOST_PANELS } from './histview.js';
 import { renderScatter } from './scatterview.js';
 // A block's title carries its symbol, which is elements rather than text.
 import { symbolNodes } from './symbol.js';
 import { attachCompletion, searchLook, completionIsOpen } from './complete.js';
 import { renderIndexLists, selectIndexList } from './indexlists.js';
-import { fmtTime } from './summary.js';
+import { forgetInputs, renderInputs } from './inputstable.js';
+import { fmtTime, describeValuesGone } from './summary.js';
 import { modelChanges } from '../domain/changes.js';
 import { fillStartValues } from './startvalue.js';
 import { baseName, parentOf, isWithin } from '../domain/systems.js';
@@ -196,7 +224,7 @@ import * as sitechrome from './sitechrome.js';
  * caused more than one "the code says otherwise" puzzle. Serve with serve.py,
  * which disables caching.
  */
-const BUILD = '2026-12-24';
+const BUILD = '2026-12-27';
 
 const EXAMPLES = [
 	{ file: 'four-compartment.json', title: 'Four-compartment test model' },
@@ -351,6 +379,7 @@ const GOTO = {
 	peaks: (name) => openPeaks(name),
 	references: (name) => openReferences(name),
 	'half-lives': () => openIndexLists(ed.nuclideList(state.raw)?.name ?? null),
+	setting: (key) => goToSetting(key),
 	'switch-times': () => {
 		revealPane('left');
 		openSection('simulation');
@@ -380,6 +409,10 @@ const state = {
 	dataFileAside: null,
 	project: null,
 	results: null,
+	// The first model, step by step, while somebody is being shown: whether the
+	// chart of a run has been looked at, and whether it was done to the end. See
+	// `renderFirstSteps`.
+	steps: null,
 	// The runs beside this one -- an assessment's, kept from the screen, or
 	// opened from a file -- and which of them is shown: `{ runs, shown, drawn }`,
 	// or null, `drawn` saying whether the views hold it on its own. See
@@ -424,12 +457,22 @@ const state = {
 	autoRun: false,
 	// The last tornado, under its own run id like the probabilistic result.
 	tornado: null,
-	tornadoRunning: false,
 	tornadoRev: null,
+	// What it was drawn by: see `drawnBy`.
+	tornadoDrawn: null,
 	// And the last global sensitivity design, the same way.
 	gsa: null,
-	gsaRunning: false,
 	gsaRev: null,
+	// And the last parameter sweep, the same way: what was asked for in its
+	// window, for the next time it opens; and the parameters' values as the
+	// model had them then, which a factor is a factor of.
+	sweep: null,
+	sweepRev: null,
+	// The last sensitivities, dy/dp, and the revision they were worked out for.
+	dydp: null,
+	dydpRev: null,
+	sweepSetup: null,
+	sweepVariables: null,
 	distFor: null,
 	// The output times of the run in progress, and how many of them it has
 	// reached: what the progress bar counts. See `setProgress`.
@@ -463,7 +506,9 @@ const state = {
 	// is what to call it on screen, since a set of names is not self-describing.
 	// `sample` is the Probabilistic chip: only what the sample on screen holds,
 	// on top of the rest, and nothing at all while there is no sample.
-	search: { query: '', kinds: new Set(), only: null, onlyLabel: '', sample: false },
+	// `names` is what the blocks of the answer are called by now, where they
+	// have been renamed since: see `followPicks`.
+	search: { query: '', kinds: new Set(), only: null, onlyLabel: '', names: new Map(), sample: false },
 	// Where the Information view has been, so following a reference can be
 	// undone. Every selection is recorded, wherever it came from, which is
 	// what a navigation history does.
@@ -529,17 +574,19 @@ const state = {
 	// How each output on the chart is drawn, for the swatches beside it -- in
 	// the tree and on the chips -- that have to show the same line.
 	looks: new Map(),
-	// The file this model was last written to, and the revision it was written
-	// at. Together they are what makes Save mean *save* rather than *save a
-	// copy somewhere*: with a file in hand the button writes to it and says
-	// nothing, and the reader can see whether there is anything to write.
+	// The file this model was opened from or last written to, which writing of
+	// it that was, and the model's text as it is in it. Together they are what
+	// makes Save mean *save* rather than *save a copy somewhere*: with a file
+	// in hand the button writes to it and says nothing, and the reader can see
+	// whether there is anything to write.
 	//
-	// Not kept across a reload. A handle can be stored in IndexedDB and asked
-	// to prove its permission again on the way back, and a Save that silently
-	// overwrote a file chosen in a previous session -- possibly in a previous
-	// week -- is not what anybody means by pressing a button once.
+	// Kept with the draft, so a model restored goes on being saved where it
+	// was. Not silently, over a file that has moved on since -- in another
+	// window, another program, another week: `saveToFile` asks first, and the
+	// browser asks for leave to write to a file it was not given this visit.
 	fileHandle: null,
-	savedRev: null,
+	fileStamp: null,
+	savedText: null,
 	// Which probabilistic run the picture below was chosen for, so it is chosen
 	// once per run and not on every redraw.
 	probModeFor: null,
@@ -598,9 +645,11 @@ const state = {
 	// the model: it is a question somebody is asking *of* the model, and a
 	// half-written question is not a change to the file.
 	optSetup: null,
+	// What its endpoints and parameters are called by now, where they have been
+	// renamed since: see `optSetupNow`.
+	optNames: new Map(),
 	// The dialog while it is open, so the worker's progress can reach it.
 	optOpen: null,
-	optId: 0,
 	// What the Save dialog was last set to, so a reader saving the same thing
 	// twice does not have to say it twice. Not kept across a reload: a choice
 	// made last week is not one anybody remembers making.
@@ -619,6 +668,8 @@ const state = {
 	scatterX: null,
 	// The answer, with what it was an answer to. See `askPoints`.
 	points: null,
+	// The same for the Table's realisations at one time. See `askSampleColumns`.
+	tablePoints: null,
 	// How the two pictures of a sample are drawn, as the row over each says:
 	// every series over one pair of axes or a panel each -- all in one by
 	// default, since the series a reader ticks together are usually the same
@@ -635,6 +686,11 @@ const state = {
 	// quantity that does not vary over time, where a band is a flat line and
 	// the shape is the whole of what there is to see.
 	chartMode: 'time',
+	// Whether the run that is going was asked for with one of the sample's
+	// pictures up, whose place its curves take: see `runSimulation`.
+	curvesOwed: false,
+	// The same for the Table: its rows of that one run, over time.
+	rowsOwed: false,
 	// Which time the distribution is of. Null is the last, which is where a
 	// band ends and the number an assessment usually quotes.
 	chartAt: null,
@@ -701,6 +757,9 @@ const state = {
 	// coarse at depth (`stats.layers`). Warnings, not faults -- the run went
 	// on -- and replaced by the next run's.
 	runWarnings: [],
+	// And the names their blocks have now, where one has been renamed since:
+	// see `followPicks`.
+	warnNames: new Map(),
 	// The same about the matched layers, before a run: what the build behind
 	// the values at the start lays out (see `layers` in ../sim/atstart.js).
 	// Replaced by every such build, as `buildProblem` is.
@@ -711,7 +770,9 @@ const state = {
 	buildProblem: null,
 
 	/**
-	 * A copy of every locked block, as it stood when the lock was last honoured.
+	 * A copy of every locked block, as it stood when the lock was last honoured:
+	 * `lockedCopies` in ../domain/qa.js. Taken anew whenever the model is
+	 * another: opened, edited, stepped back in, or written in the JSON tab.
 	 *
 	 * A lock has to bite on *editing*, and editing happens in about fifty
 	 * functions. Guarding each of them is a lock that one unusual path walks
@@ -749,8 +810,11 @@ const state = {
 	opened: null,
 	probRunning: false,
 	// The revision the probabilistic run was launched from, stamped onto
-	// `prob` when it lands -- the same trick `runRev` plays for `results`.
+	// `prob` when it lands -- the same trick `runRev` plays for `results` --
+	// and what it was drawn by and is summed up by: see `drawnBy` and `summedBy`.
 	probRev: 0,
+	probDrawn: null,
+	probSummed: null,
 	// Which output *What drove it* was asked about, for naming the answer.
 	sensFor: null,
 
@@ -770,6 +834,10 @@ const state = {
 	// changed since by comparing the model with this.
 	runModel: null,
 	resultsModel: null,
+	// And the unit it counts time in, stamped onto whatever a run brings back:
+	// the times of an answer are in the unit they were asked for in, whatever
+	// the model's is when they are read. See `shownTimeUnit`.
+	runUnit: null,
 	// Whether the run in flight asked the worker to re-evaluate rather than
 	// solve. Only for what the footer says about it.
 	reusing: false,
@@ -849,26 +917,42 @@ let autoRunTimer = null;
  */
 const undoStack = new UndoStack();
 /**
- * The draft this tab keeps, so a refresh is not the end of an hour's work.
+ * The drafts of the open windows, this one's among them, so a refresh or a
+ * window closed too soon is not the end of an hour's work.
  *
- * Written after the typing stops rather than on every edit, and only when the
- * model fits in what a browser will hold -- see ./autosave.js, which has the
- * reasoning and the ceiling. Everything it can fail at, it fails at quietly
- * except one: a model too large to keep is said once, because a draft nobody
- * knows is not being written is worse than no draft.
+ * Written after the typing stops rather than on every edit -- see
+ * ./autosave.js, which has the reasoning. Everything it can fail at, it fails
+ * at quietly except one: a model that cannot be kept is said once, because a
+ * draft nobody knows is not being written is worse than no draft.
  */
+const drafts = autosave.draftStore();
 const draftKeeper = autosave.autosaver({
+	drafts,
+	take: draftNow,
 	onRefused: (r) => flash(
 		`This model is not being kept for next time: ${r.why}`
-		+ (r.bytes ? ` (${Math.round(r.bytes / 1048576)} MB).` : '.')
+		+ (r.bytes ? ` (${sizeText(r.bytes)}).` : '.')
 		+ ' Save it to a file to be sure of it.', 'warn'),
 });
+/**
+ * The drafts of windows that are gone, newest first, as `look` in ./autosave.js
+ * gives them: in the list at the top under *Put aside*, until each is brought
+ * back or let go.
+ */
+let draftsLeft = [];
 
 /**
  * The models put aside when another took their place -- New, an example, a
  * file, a draft restored -- the last five kept between visits. See ./aside.js.
  */
-const asideStore = aside.asideStore();
+const asideStore = aside.asideStore({ onRefused: asideOnlyHere });
+/**
+ * What became of a model of this page, by the `state.opened` it had: the entry of it it
+ * is, and what it was opened as when it was brought back, `{ id, again }`; and the same
+ * by the entry, for as long as it is one.
+ */
+const asideIds = new WeakMap();
+const asideNow = new Map();
 /**
  * The line above the tabs that names the model just put aside and brings it
  * back: `{ id, title, by }` while it stands, null once it is answered or the
@@ -876,17 +960,69 @@ const asideStore = aside.asideStore();
  */
 let asideOffer = null;
 
+/**
+ * One of them that the browser will not keep, which goes with this window: said
+ * in the line that names it, or in a notice where that line has gone.
+ */
+function asideOnlyHere(entry, why) {
+	if (asideOffer?.id === entry.id) { asideOffer.only = why; renderAsideOffer(); return; }
+	flash(`${entry.title} was put aside in this window only: ${why}. To keep it, bring it back from the list at the top and save it to a file.`, 'warn');
+}
+/** The draft that the line under it offers, by its id, while the draft is in the list. */
+let draftOffered = null;
+
+/**
+ * Whether the model is not as it was last written to a file, or opened.
+ *
+ * The whole text of it, as the undo history has it: an edit that moves a block
+ * is as unsaved as one that moves a number, and an undo back to what was saved
+ * is saved again.
+ */
+function isUnsaved() {
+	return state.savedText !== undoStack.cur;
+}
+
+/** What this window's draft is of, written down when it is: null for a model that needs none. */
+function draftNow() {
+	if (!state.raw) return null;
+	const typed = typedNow();
+	const edited = undoStack.canUndo || !!typed;
+	// New, and an example, as they come are one choice away, and an unedited
+	// model from a link is in the address: a refresh opens it again.
+	if (!edited && modelSource?.link) return null;
+	if (!edited && !isUnsaved() && !aside.worthPuttingAside({ edited, source: modelSource })) return null;
+	// A model that cannot be written out is a mistake in the tool, and is said as one. The draft from before it stays: null would take it away.
+	const text = JSON.stringify(state.raw);
+	const meta = draftMeta();
+	return { text, meta: typed ? { ...meta, edited, typed } : meta, handle: state.fileHandle, of: state.opened };
+}
+
 /** What the draft is filed under, so the offer can name it. */
 function draftMeta() {
 	return {
+		title: modelTitle(state.raw, modelSource),
 		label: modelSource?.label ?? state.raw?.name ?? UNTITLED,
-		name: state.raw?.name ?? '',
-		// Whether it is worth keeping beside the models put aside, when the
-		// next visit opens on another: see `offerDraft` and ./aside.js.
 		edited: undoStack.canUndo,
+		unsaved: isUnsaved(),
 		example: modelSource?.example ?? null,
 		blank: !!modelSource?.blank,
+		file: state.fileHandle?.name ?? null,
+		fileId: fileIdOf(state.fileHandle),
+		stamp: state.fileStamp,
 	};
+}
+
+/**
+ * A number for each file this page has had a model in, or null for none. Two
+ * files may have one name, and what a draft in `localStorage` can say of its
+ * file is only this: see `moveIn` in ./autosave.js.
+ */
+const fileIds = new WeakMap();
+let filesSeen = 0;
+function fileIdOf(handle) {
+	if (!handle) return null;
+	if (!fileIds.has(handle)) fileIds.set(handle, (filesSeen += 1));
+	return fileIds.get(handle);
 }
 /**
  * A run that was wanted while one was already going.
@@ -897,16 +1033,27 @@ function draftMeta() {
  * seconds downloading a Python runtime, and anything edited in that window --
  * including changing the solver again -- left the model dirty with nothing
  * coming, and only the Run button to get out of it.
+ *
+ * What is held is how the last of them was asked for, as `runSimulation` takes
+ * it: at which other values, and whether one of them was asked for by hand (Run,
+ * ⌘Enter), which is honoured when it comes round even with auto-run switched off.
  */
-let runWanted = false;
-// ... and whether that remembered run was asked for by hand (Run, Cmd-Enter),
-// which is honoured when it comes round even with auto-run switched off.
-let runWantedManual = false;
+let runWanted = null;
 // Run pressed before there was a model to run: the example an address names is
 // fetched while the page is already up, and a quick hand found the button in
 // that time -- `new Project(null)` threw, and so did the error it reported.
 // Owed, and paid by `setModel` when the model lands.
 let runOnArrival = false;
+/** What is said of the rest that needs the model, until it lands. */
+const STILL_COMING = 'The model is still on its way. Press again when it is here.';
+
+/** Whether there is no model yet to do anything with, which is said. */
+function notHereYet() {
+	if (state.raw) return false;
+	flash(STILL_COMING, 'info');
+	return true;
+}
+
 /**
  * The same for the app: a control moved while a run was going, so a run at
  * the controls' values is owed when that one ends. See `runApp`.
@@ -992,10 +1139,15 @@ function workerAvailable() {
  * done yet -- see README, *A probabilistic run*.
  */
 function exportCaveat() {
-	return currentProb()
-		? ' These are the deterministic values, not the realisations.'
-		: '';
+	const since = resultsAreStale() ? ` ${CHANGED_SINCE}` : '';
+	if (currentProb()) return ` These are the deterministic values, not the realisations.${since}`;
+	const at = state.results?.preview;
+	if (at == null) return since;
+	return ` They are of a run at ${at.from === 'app' ? 'the app’s controls' : valuesSaid(at)}, not at the model’s own value${at.length === 1 ? '' : 's'}.${since}`;
 }
+
+/** Of a run on show that the model has gone on from: the numbers are the model's as it was then. */
+const CHANGED_SINCE = 'The model has been changed since this run was made.';
 
 /**
  * The probabilistic run, if it is still a run of the model on screen.
@@ -1028,6 +1180,19 @@ const CHART_LINES = [
 	{ key: 'mean', name: 'mean', set: 1 },
 	{ key: 'single', name: 'own run', set: 2 },
 ];
+
+/**
+ * What the one run on show is called among a sample's lines: the model's own,
+ * or which of the sample's realisations, or of a tornado's runs, it is.
+ */
+function runName(own = 'own run') {
+	const again = state.results?.replayed;
+	if (again == null) return own;
+	const n = (Number(again.index ?? again) + 1).toLocaleString();
+	return again.tornado ? `run ${n} of the tornado` : `realisation ${n}`;
+}
+
+const lineName = (line) => (line.key === 'single' ? runName() : line.name);
 
 /** Which of them are on, in that order. Never empty. */
 function linesOn() {
@@ -1063,6 +1228,19 @@ function besideStatistic() {
 	return !state.chartLines.median && state.chartLines.mean ? 'mean' : 'median';
 }
 
+/** The unit the model counts time in, as it stands. */
+const modelTimeUnit = () => String(state.raw?.simulation?.time_unit ?? 'year');
+
+/**
+ * The unit the times on the Chart and in the Table are in, and in every window
+ * and file made of them: that of the run on show. The model's may have been
+ * changed since, which moves no number of a run already made. Before a run, the
+ * model's.
+ */
+function shownTimeUnit() {
+	return state.results?.timeUnit ?? currentProb()?.timeUnit ?? modelTimeUnit();
+}
+
 function currentProb() {
 	if (!probIsCurrent(state.prob, state.results, state.rev, state.probRunning)) return null;
 	// And under a run at the same values: a sample of the model drawn under a
@@ -1070,6 +1248,376 @@ function currentProb() {
 	// one chart, with nothing about it looking wrong.
 	if (state.results && previewKey(state.prob.preview) !== previewKey(state.results.preview)) return null;
 	return state.prob;
+}
+
+/** Names one after another, the last with an "and": `a, b and c`. */
+const listed = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+
+/** How things stand, as far as the analyses ask: see `Standing` in ./analyses.js. */
+function analysesStand() {
+	const r = state.results;
+	return {
+		going: state.running,
+		builds: !state.problems.length,
+		run: !!r,
+		stale: resultsAreStale(),
+		of: r?.replayed ? 'replay' : r?.preview != null ? 'preview' : 'own',
+		held: !!r && (!!r.local || (!!worker && !r.detached)),
+		parameters: !!state.raw?.parameters?.length,
+		spread: ed.hasDistributions(state.raw),
+		sample: !!currentProb(),
+		kept: !!currentProb() && !currentProb().detached,
+		oldSample: probStale(),
+		designed: !!state.gsa,
+		swept: !!state.sweep,
+		swung: !!state.tornado,
+		derived: !!state.dydp,
+	};
+}
+
+/** What each analysis opens, by its name in ./analyses.js. */
+const ANALYSIS_OPENS = {
+	check: () => openCheckRun(),
+	flows: () => openFlows(),
+	peaks: () => openPeaks(),
+	log: () => openRunLog(),
+	sweep: () => openSweep(),
+	'sweep-result': () => showSweep(),
+	dydp: () => openLocalSensitivity(),
+	'dydp-result': () => showLocalSensitivity(),
+	optimise: () => openOptimise(),
+	sample: () => openProbabilistic(),
+	tornado: () => openTornado(),
+	'tornado-result': () => showTornado(),
+	gsa: () => openGsa(),
+	'gsa-result': () => showGsa(),
+	drove: () => openSensitivity(),
+	summary: () => openDistribution(),
+	replay: () => openReplay(),
+	categories: () => openCategories(),
+	bands: () => openBands(),
+};
+
+/** The Analyse menu, of the button beside Run and of the one in the Simulation section. */
+function analysesMenuNow() {
+	return {
+		tall: true,
+		items: [
+			...analysesMenu(analysesNow(analysesStand()), (id) => ANALYSIS_OPENS[id]()),
+			{ separator: true },
+			{ label: 'What each of these answers', onPick: () => showInfo('panel:analyses', () => panelTopic('analyses')) },
+		],
+	};
+}
+
+// --- everything by name -------------------------------------------------------
+
+/** What of the command box was used last, by the commands' names: this browser's. */
+const USED_KEY = 'kompartment.commands.used';
+
+function usedCommands() {
+	try {
+		const kept = JSON.parse(storedText(USED_KEY) ?? '[]');
+		return Array.isArray(kept) ? kept.filter((id) => typeof id === 'string') : [];
+	} catch {
+		return []; // not ours, or not whole: nothing was used
+	}
+}
+
+/** The command box, over whatever is on the page: see ./commandbox.js. */
+function openCommands() {
+	if (notHereYet()) return;
+	closeMenu();
+	openCommandBox({
+		commands: commandsNow(),
+		used: usedCommands(),
+		later: helpSections().then((all) => all.map(({ doc, title, id, text, under }) => ({
+			id: `help:${doc}:${id}`, label: text, group: title, what: under ? `under ${under}` : '', found: true,
+			run: () => { selectTab('help'); goToHelp($('#panel-help'), doc, id); },
+		}))),
+		last: (query) => ({
+			id: 'help-search', label: `Search the Help for \u201c${query}\u201d`, group: 'Help',
+			run: () => { selectTab('help'); searchHelp($('#panel-help'), query); },
+		}),
+		onRun: ({ id }) => {
+			if (id !== 'help-search') storeText(USED_KEY, JSON.stringify(usedNow(usedCommands(), id)));
+		},
+	});
+}
+
+/** What can be done and gone to by name, as things stand: see ./commands.js. */
+function commandsNow() {
+	const root = document.documentElement;
+	const framed = sitechrome.framed();
+	const theme = root.getAttribute('data-theme');
+	const there = (run) => () => { if (state.tab !== 'build') selectTab('build'); run(); };
+	const onDiagram = (menu, as) => fromMenu(menu, as).map((c) => ({ ...c, run: there(c.run) }));
+	const picked = [...(state.picked ?? [])];
+	const nothingPicked = picked.length ? '' : 'Nothing is selected on the diagram.';
+	const noCopy = nothingPicked || (ed.canTravel(state.raw, picked) ? '' : 'A connection goes only with the blocks at its ends: select them too.');
+	return inOrder([
+		...named({
+			start: () => openStartWindow(),
+			new: () => $('#new').click(),
+			open: () => openFile(),
+			import: () => $('#import').click(),
+			save: () => saveNow(saveToFile),
+			'save-as': () => saveNow(() => saveFile('json')),
+			export: () => saveNow(openSave),
+			share: () => openShareDialog(),
+			changes: () => compareWithOpened(),
+			compare: () => compareWithFile(),
+			undo: () => timeTravel(true),
+			redo: () => timeTravel(false),
+			cut: there(() => cutSelection(picked)),
+			copy: there(() => copySelection(picked)),
+			paste: there(() => pasteClipboard({ system: graph.currentSystem ?? '', at: graph.viewSpot() })),
+			delete: there(() => graph.deleteSelected()),
+			name: () => $('#title').click(),
+			references: () => openReferences(),
+			times: () => openSavedTimes(),
+			endpoints: () => openEndpoints(),
+			run: () => runNow(),
+			stop: () => cancelSimulation(),
+			auto: () => $('#autorun').click(),
+			app: () => enterAppRun({ fromDesigner: true }),
+			panel: () => showPane('left', !paneShown('left')),
+			ask: () => openQuery(),
+			light: () => setTheme('light'),
+			dark: () => setTheme('dark'),
+			...(framed ? { full: () => sitechrome.otherWindow() } : { system: () => setTheme(null) }),
+			guide: () => { selectTab('help'); goToHelp($('#panel-help'), 'guide'); },
+			steps: () => startFirstSteps(),
+			keys: () => { selectTab('help'); goToHelp($('#panel-help'), 'guide', headingId('The keys')); },
+			internals: () => { selectTab('help'); goToHelp($('#panel-help'), 'internals'); },
+			verify: () => openVerify(),
+			about: () => openAbout(),
+		}, {
+			undo: undoStack.canUndo ? '' : 'Nothing to undo.',
+			redo: undoStack.canRedo ? '' : 'Nothing to redo.',
+			cut: noCopy, copy: noCopy, delete: nothingPicked,
+			paste: state.pendingCut || clipboardInfo() ? '' : 'Nothing has been cut or copied yet.',
+			run: state.running ? 'A run is under way.' : '',
+			stop: state.running ? '' : 'No run is under way.',
+			app: apps.hasApp(state.raw) ? '' : 'The model has no app yet.',
+			changes: state.opened?.text ? '' : 'Nothing has been opened yet.',
+		}, {
+			auto: !!state.autoRun, panel: paneShown('left'),
+			light: theme === 'light', dark: theme === 'dark', system: !theme, full: framed && sitechrome.isFull(),
+		}),
+		...[...document.querySelectorAll('.tabs .tab')].filter((t) => !t.hidden).map((t) => ({
+			id: `tab:${t.dataset.tab}`, label: t.textContent.trim(), group: 'Go to', what: TABS[t.dataset.tab]?.what ?? '',
+			words: `tab ${TABS[t.dataset.tab]?.words ?? ''}`,
+			// With the keyboard on it, as when it is gone to with the arrows.
+			run: () => { selectTab(t.dataset.tab); t.focus({ preventScroll: true }); },
+		})),
+		...analysesNow(analysesStand()).flatMap(({ items }) => items.map(({ id, label, what, words, why }) => ({
+			id: `analyse:${id}`, label, what, words, why, group: 'Analyse', run: () => ANALYSIS_OPENS[id](),
+		}))),
+		// The diagram's own menus: what can be put on it, what it draws, and how.
+		...[['compartment', 'Compartment'], ['expression', 'Expression'], ['parameter', 'Parameter'], ['system', 'Sub-system']].map(([kind, name]) => ({
+			id: `add:${kind}`, label: `Add: ${name}`, group: 'Add', kind, words: BLOCK_WORDS[kind],
+			run: () => { if (state.tab !== 'build') selectTab('build'); graph.addFromBar(kind); },
+		})),
+		...onDiagram(() => graph._otherBlockItems(graph.viewSpot()), { id: 'add', group: 'Add', name: (path) => `Add: ${path}`, found: true }),
+		...onDiagram(() => graph._inflowItems(), { id: 'inflow', group: 'Add', name: (path) => `Add: Inflow ${path}`, words: 'source input', found: true }),
+		...onDiagram(() => graph._showItems(), { id: 'show', group: 'Show', name: (path) => `On the diagram: ${path}`, words: 'show hide', found: true }),
+		...onDiagram(() => graph._canvasItems(), { id: 'canvas', group: 'Show', words: 'canvas diagram', found: true }),
+		...onDiagram(() => graph._pictureItems(), { id: 'picture', group: 'File', name: (path) => `Save the diagram as a picture: ${path}`, words: 'image export', found: true }),
+		...settingsNow(),
+		...ed.systems(state.raw).map((name) => ({
+			id: `block:${name}`, label: name, group: 'Blocks', kind: 'system', what: 'a sub-system', found: true, run: () => goToSystem(name),
+		})),
+		...ed.KINDS.flatMap((many) => (state.raw[many] ?? []).map((b) => {
+			const name = ed.qualifiedName(b);
+			return {
+				id: `block:${name}`, label: name, group: 'Blocks', kind: ed.SINGULAR[many], found: true,
+				what: ed.kindName(ed.SINGULAR[many]), run: () => goToBlock(name),
+			};
+		})),
+		...recent.list().map(({ id, name, title, at }) => ({
+			id: `file:${id}`, label: name, group: 'Opened lately', what: `${title && title !== name ? `${title}, ` : ''}${autosave.howLongAgo(at)}`,
+			words: title.toLowerCase(), found: true, run: () => openRecent(id),
+		})),
+		...EXAMPLES.map(({ file, title }) => ({
+			id: `example:${file}`, label: title, group: 'Examples', what: 'a bundled example', found: true, run: () => openExample(file),
+		})),
+		...keptModels().map(({ value, title, at }) => ({
+			id: `kept:${value}`, label: title, group: 'Kept in this browser', what: `put aside ${autosave.howLongAgo(at)}`, found: true,
+			run: () => bringBackKept(value),
+		})),
+	]);
+}
+
+// --- the start ------------------------------------------------------------------
+
+/** The files opened and saved lately, where the browser gives the page a way back to one. */
+const recent = recentFiles();
+
+/** A file the model on screen is in, put at the head of that list. */
+function noteRecent(handle, name = handle.name) {
+	recent.note({ handle, name, title: modelTitle(state.raw, modelSource) });
+}
+
+/**
+ * One of them opened again: the file as it is now. The browser asks first
+ * whether the page may read one kept from another visit, which it does only
+ * from a press, so nothing else is waited for before it.
+ */
+async function openRecent(id) {
+	const handle = recent.handle(id);
+	if (!handle) { flash('That file is no longer on the list.', 'warn'); return; }
+	if (!await mayRead(handle)) {
+		flash(`${handle.name} was not opened: the browser has not been given leave to read it.`, 'warn');
+		return;
+	}
+	// Asked for now, however long its drive takes to answer.
+	const opening = beginOpening();
+	let file;
+	try {
+		file = await handle.getFile();
+	} catch (e) {
+		if (e?.name !== 'NotFoundError') { flash(e, 'warn'); return; }
+		await recent.drop(id);
+		graph?.offersChanged();
+		flash(`${handle.name} is not where it was: it has been moved, renamed or deleted, and is off the list. `
+			+ 'Open… finds it in its new place.', 'warn');
+		return;
+	}
+	openModelFile(file, { handle, opening });
+}
+
+/** One of the models under *Put aside*, let go for good once that has been asked about. */
+async function dropKept(value) {
+	const e = keptModels().find((k) => k.value === value);
+	if (!e) return;
+	const go = await askYes({
+		title: `Delete ${e.title}?`,
+		says: `It was put aside ${autosave.howLongAgo(e.at)}. This browser has the only copy of it as it was then, unless you saved it to a file.`,
+		ok: 'Delete it',
+	});
+	if (!go) return;
+	const id = value.slice(value.indexOf(':') + 1);
+	if (value.startsWith('aside:')) {
+		asideStore.remove(id);
+	} else {
+		const d = draftsLeft.find((x) => x.id === id);
+		draftsLeft = draftsLeft.filter((x) => x.id !== id);
+		// Not from under a window that is still working on it.
+		if (d && !d.open) drafts.remove(id);
+	}
+	renderAsidePicker();
+}
+
+/** The start window: see ./startdialog.js. */
+function openStartWindow() {
+	closeMenu();
+	const { dialog } = openStart({
+		examples: EXAMPLES,
+		load: readExample,
+		recent: () => recent.list().map((f) => ({ ...f, when: autosave.howLongAgo(f.at) })),
+		kept: () => keptModels().map((k) => ({ value: k.value, title: k.title, when: autosave.howLongAgo(k.at) })),
+		does: {
+			new: () => $('#new').click(),
+			open: () => openFile(),
+			steps: () => startFirstSteps(),
+			example: (file) => openExample(file),
+			file: (id) => openRecent(id),
+			keep: (value) => bringBackKept(value),
+			dropFile: (id) => recent.drop(id).then(() => graph?.offersChanged()),
+			clearFiles: () => recent.clear().then(() => graph?.offersChanged()),
+			dropKept,
+		},
+	});
+	// Other windows add to the list too.
+	const was = JSON.stringify(recent.list());
+	recent.load().then(() => { if (dialog.isConnected && JSON.stringify(recent.list()) !== was) refreshModal(); });
+}
+
+/**
+ * The first model, step by step: from where the model on screen has got to,
+ * where it was begun with New, and with a new one otherwise.
+ */
+function startFirstSteps() {
+	if (!modelSource?.blank && modelSource?.label !== 'New model') setModel(blankModel(), { label: 'New model', blank: true });
+	state.steps = { looked: false, done: false };
+	if (state.tab !== 'build') selectTab('build');
+	renderFirstSteps();
+}
+
+/** The line that says what to do next, brought in line with the model and its run. */
+function renderFirstSteps() {
+	const bar = $('#first-steps');
+	if (!bar) return;
+	const stop = () => { state.steps = null; renderFirstSteps(); };
+	let step;
+	if (state.steps) {
+		const run = !!state.results && !state.running && !resultsAreStale();
+		if (run && state.tab === 'chart') state.steps.looked = true;
+		const finger = globalThis.matchMedia?.('(pointer: coarse)').matches;
+		step = state.steps.done ? null : stepNow({
+			compartments: (state.raw.compartments ?? []).map((c) => ({ ...c, name: ed.qualifiedName(c) })),
+			transfers: state.raw.transfers ?? [],
+			unit: state.raw.simulation?.time_unit ?? 'year',
+			run,
+			looked: state.steps.looked,
+			press: menuPress(),
+			twice: finger ? 'Tap twice on' : 'Double-click',
+		});
+		// Done is done: what is made of the model from here on is not the steps'.
+		state.steps.done ||= step === null;
+	}
+	renderSteps(bar, step, {
+		stop,
+		guide: () => { stop(); selectTab('help'); goToHelp($('#panel-help'), 'guide', headingId('Your first model')); },
+		more: () => { stop(); openStartWindow(); },
+	});
+}
+
+/**
+ * The settings of a run by name, as the Simulation section has them now --
+ * which of the solver's own there are depends on the solver -- each with what
+ * it is set to.
+ */
+function settingsNow() {
+	const now = (field) => (field.type === 'checkbox' ? (field.checked ? 'on' : 'off')
+		: field.tagName === 'SELECT' ? field.selectedOptions[0]?.textContent.trim() ?? ''
+			: field.value.trim() || (field.placeholder ? `${field.placeholder}, as nothing is written` : 'nothing written'));
+	return [...document.querySelectorAll('#sb-top [data-sim]')].map((field) => ({
+		id: `set:${field.dataset.sim}`, label: SIM_LABELS[field.dataset.sim] ?? field.dataset.sim, group: 'Settings',
+		what: `set to ${now(field)}`, words: `simulation setting ${field.dataset.sim} ${field.dataset.sim.replace(/_/g, ' ')} ${SETTING_WORDS[field.dataset.sim] ?? ''}`,
+		found: true, run: () => goToSetting(field.dataset.sim),
+	}));
+}
+
+/** The left panel at one setting of the run, with the keyboard in it. */
+function goToSetting(key) {
+	revealPane('left');
+	state.sbSections.simulation = true;
+	const find = () => [...document.querySelectorAll('#sb-top [data-sim]')].find((field) => field.dataset.sim === key);
+	if (find()?.closest('.sim-opts')) state.sbSections['solver-opts'] = true;
+	renderSidebar();
+	const field = find();
+	if (!field) return;
+	field.scrollIntoView({ block: 'center' });
+	field.focus({ preventScroll: true });
+	if (field.type === 'text') field.select();
+}
+
+/** The diagram at one block, which is selected, or at what stands for it there. */
+function goToBlock(name) {
+	if (state.tab !== 'build') selectTab('build');
+	revealBlock(name);
+	graph?.sayIfNotDrawn(name);
+	// A frame after the tab is in front: see `_centreItem` in ./graph.js. The
+	// keyboard goes there too, so that Enter opens the block's settings.
+	requestAnimationFrame(() => { graph?.centreOn([name]); graph?.takeKeyboard(name); });
+}
+
+/** The diagram of one sub-system. */
+function goToSystem(name) {
+	if (state.tab !== 'build') selectTab('build');
+	requestAnimationFrame(() => { graph?.setSystem(name); graph?.takeKeyboard(null); });
 }
 
 /** What a run or a sample was at, as one string: '' for the model's own values. */
@@ -1162,8 +1710,13 @@ function sampleHolds() {
  * there and asks for nothing.
  */
 function treeFilter() {
-	const f = state.search;
-	const held = f.sample ? sampleHolds() : null;
+	const held = state.search.sample ? sampleHolds() : null;
+	const f = { ...state.search };
+	if (f.only) {
+		const known = ed.knownNames(state.raw);
+		const now = (n) => { const name = f.names.get(n) ?? n; return known(name) ? name : n; };
+		f.only = f.only.map(now);
+	}
 	if (!held) return f;
 	return { ...f, only: f.only ? f.only.filter((n) => held.blocks.has(n)) : [...held.blocks.keys()] };
 }
@@ -1290,27 +1843,30 @@ export function messageIsCurrent(m, runId) {
 /**
  * Replies that carry an id of their *own* counter rather than a run's.
  *
- * The same trap as `PROB_REPLIES` and a different counter: an optimisation
- * numbers its own questions, so `m.id` is never `state.runId` and the line
- * above would drop every answer with nothing said -- a dialog that runs for a
- * minute and then waits for ever.
+ * The same trap as `PROB_REPLIES` and a different counter: a question about the
+ * model numbers itself, so `m.id` is never `state.runId` and the line above
+ * would drop every answer with nothing said -- a view that waits for ever. And
+ * `question-failed`, which is of whichever question it names and carries that
+ * one's id: see `questionFailed`.
  */
-const OWN_ID_REPLIES = new Set(['optimise', 'optimise-progress', 'variables', 'calibration-precision']);
+const OWN_ID_REPLIES = new Set(['variables', 'jacobian-pattern', 'jacobian-check', 'jacobian-progress', 'question-failed']);
 
 const PROB_REPLIES = new Set([
 	'prob-matrix', 'prob-bands', 'prob-categories', 'prob-summary', 'prob-hist',
 	'prob-points', 'sensitivity', 'tornado', 'tornado-table', 'gsa', 'gsa-table',
+	'sweep', 'sweep-table',
 	'sample-entries', 'scene-spread',
 ]);
 
 function ensureWorker() {
 	if (worker) return worker;
-	worker = new Worker(
+	const started = new Worker(
 		new URL('../worker/sim-worker.js', import.meta.url), { type: 'module' },
 	);
+	worker = started;
 	worker.onmessage = (ev) => {
 		const m = ev.data;
-		if (!messageIsCurrent(m, state.runId)) return;
+		if (!messageIsCurrent(m, state.runId)) { overtakenRunEnded(m); return; }
 		if (m.type === 'loading') { setLoadingStage(m.stage, m.detail); return; }
 		// The run on show brought over from the engine that held it, which has
 		// let it go: nothing more is asked of the engine about it.
@@ -1320,14 +1876,6 @@ function ensureWorker() {
 		}
 		if (m.type === 'pool') { acceptPool(m); return; }
 		if (m.type === 'progress') {
-			// The Jacobian check reports its progress too, and it is not a run:
-			// it has no chart to fill and no footer statistics, so it draws its
-			// own bar rather than moving the run's.
-			if (generated.busy === 'check') {
-				generated.progress = m.fraction;
-				if (state.tab === 'code' && generated.view === 'jacobian') renderJacobian();
-				return;
-			}
 			// A sampled run says how many of how many realisations are in,
 			// and how far it is along with the ones it is solving -- which is
 			// what the time it has left is worked out from.
@@ -1349,6 +1897,8 @@ function ensureWorker() {
 		if (m.type === 'tornado-table') { acceptTornadoTable(m); return; }
 		if (m.type === 'gsa') { acceptGsa(m); return; }
 		if (m.type === 'gsa-table') { acceptGsaTable(m); return; }
+		if (m.type === 'sweep') { acceptSweep(m); return; }
+		if (m.type === 'sweep-table') { acceptSweepTable(m); return; }
 		if (m.type === 'probabilistic-done') { acceptProbabilistic(m.payload, m.id, { opened: !!m.opened }); return; }
 		if (m.type === 'sample-refused') {
 			flash(`The probabilistic run saved with this file could not be read back: ${m.message} `
@@ -1357,18 +1907,9 @@ function ensureWorker() {
 		}
 		if (m.type === 'prob-matrix') { acceptProbMatrix(m); return; }
 		if (m.type === 'variables') { acceptVariables(m); return; }
-		if (m.type === 'optimise-progress') { state.optOpen?.progress(m); return; }
-		if (m.type === 'optimise') {
-			if (m.ok) state.optOpen?.finished(m.result);
-			else state.optOpen?.failed(m.message ?? 'It could not be solved.');
-			return;
-		}
-		if (m.type === 'calibration-precision') {
-			if (m.id === state.optId) state.optOpen?.precision(m);
-			return;
-		}
 		if (m.type === 'flows') {
 			if (m.seq === flowsSeq) {
+				flowsAsked = false;
 				if (m.ok) flowsOpen?.show(m.account);
 				else flowsOpen?.failed(m.message ?? 'The account could not be worked out.');
 			}
@@ -1383,9 +1924,11 @@ function ensureWorker() {
 		if (m.type === 'sensitivity') { acceptSensitivity(m); return; }
 		if (m.type === 'jacobian-pattern') { acceptJacobianPattern(m); return; }
 		if (m.type === 'jacobian-check') { acceptJacobianCheck(m); return; }
+		if (m.type === 'jacobian-progress') { acceptJacobianProgress(m); return; }
+		if (m.type === 'question-failed') { questionFailed(m); return; }
 		if (m.type === 'local-sensitivity') { acceptLocalSensitivity(m); return; }
 		if (m.type === 'columns') { acceptColumns(m); return; }
-		if (m.type === 'columns-failed') { acceptColumnsFailed(m); return; }
+		if (m.type === 'columns-failed') { if (columnsFailed(state.results, m)) showError(m); return; }
 		if (m.type === 'sums') { if (takeSums(state.results, m)) renderAppResults(); return; }
 		if (m.type === 'sums-failed') { if (sumsFailed(state.results, m)) showError(m); return; }
 		if (m.type === 'dataset') { datasetWaiting?.(m); return; }
@@ -1394,25 +1937,31 @@ function ensureWorker() {
 		// The selected scenario failing is the model failing: the scenarios
 		// beside it are the same model, and are stopped rather than left to
 		// fail one by one.
-		if (m.type === 'error') { stopScenarios(); setRunning(false); showError(m); }
+		if (m.type === 'error') {
+			stopScenarios();
+			letGoAsItFailed(state.results, m);
+			setRunning(false);
+			showError(m);
+		}
 	};
 	worker.onerror = (e) => {
 		stopScenarios();
+		// A worker that has failed is not one to post the next run to: left
+		// installed, every Run after a module that would not link went into
+		// the void and the interface sat lit with nothing coming. Replaced on
+		// the next `ensureWorker`, as after a Stop -- and gone before the
+		// interface is let out of the run, which may start the one owed.
+		if (worker === started) dropWorker(STOPPED); else started.terminate();
 		setRunning(false);
 		// No message is what a worker that could not load says: one of its
 		// files did not arrive. The next Run starts a new one (see below).
-		showError({
+		// One with a message is a mistake in the program, met where nothing
+		// was there to catch it: `Uncaught TypeError: …`.
+		showError(faultOf(e) ?? {
 			name: 'WorkerError',
-			message: e.message ?? 'The simulation worker could not start: a file it needs did not '
+			message: 'The simulation worker could not start: a file it needs did not '
 				+ 'load. Press Run to try again.',
 		});
-		// A worker that has failed is not one to post the next run to: left
-		// installed, every Run after a module that would not link went into
-		// the void and the interface sat lit with nothing coming. Replaced
-		// on the next `ensureWorker`, exactly as Stop does it.
-		detachResults();
-		worker.terminate();
-		worker = null;
 	};
 	return worker;
 }
@@ -1445,11 +1994,7 @@ let keepWaiting = null;
  * no engine keeps it, and the run is to be written out instead.
  */
 function requestKeepOnEngine(runId) {
-	if (!worker || state.results?.detached) {
-		return Promise.reject(new Error(state.results?.detached === LEFT
-			? 'The run was let go when the page was left: run it again.'
-			: 'The run’s worker was stopped, so the run is no longer held: run it again.'));
-	}
+	if (!worker || state.results?.detached) return Promise.reject(new Error(`${whyGone(state.results)} Run it again.`));
 	if (keepWaiting) return Promise.reject(new Error('A run is being kept already.'));
 	return new Promise((resolve, reject) => {
 		const timer = setTimeout(() => {
@@ -1465,25 +2010,21 @@ function requestKeepOnEngine(runId) {
 	});
 }
 
-function requestDataset(inner) {
-	if (state.results?.local) {
+function requestDataset(inner, { raw, results: r, log } = { raw: state.raw, results: state.results, log: runLogFor() }) {
+	if (r?.local) {
 		// No worker in this run: the results are right here, so the file can be
 		// written without asking anybody. `?mainthread`, or a browser with no
 		// Worker.
 		return import('../io/dataset.js').then(({ datasetEntries }) => datasetEntries({
-			project: state.raw,
-			results: state.results.local.results,
+			project: raw,
+			results: r.local.results,
 			inner,
 			stamp: new Date().toISOString(),
-			log: runLogFor().split('\n'),
+			log: log.split('\n'),
 		}));
 	}
-	if (!worker || state.results?.detached) {
-		return Promise.reject(new Error(state.results?.detached === LEFT
-			? 'The run that produced these results was let go when the page was left. '
-				+ 'Run it again and save from that.'
-			: 'The run that produced these results is no longer being held — the worker '
-				+ 'was stopped or replaced. Run it again and save from that.'));
+	if (!worker || r?.detached) {
+		return Promise.reject(new Error(`${whyGone(r)} Run it again and save from that.`));
 	}
 	if (datasetWaiting) {
 		return Promise.reject(new Error('A save is already in progress.'));
@@ -1497,17 +2038,18 @@ function requestDataset(inner) {
 			clearTimeout(timer);
 			datasetWaiting = null;
 			if (m.ok) resolve(m.parts);
+			else if (m.gone) reject(new Error(`${whyGone({ detached: REPLACED })} Run it again and save from that.`));
 			else reject(new Error(m.why ?? 'The run could not be written out.'));
 		};
 		worker.postMessage({
 			type: 'dataset',
-			id: state.results.runId,
-			project: state.raw,
+			id: r.runId,
+			project: raw,
 			inner,
 			stamp: new Date().toISOString(),
 			// The run's own account, so an archive says what it is without
 			// this page: which solver, which tolerances, what was held.
-			log: runLogFor().split('\n'),
+			log: log.split('\n'),
 		});
 	});
 }
@@ -1532,10 +2074,7 @@ let sampleWaiting = null;
  */
 function requestSampleEntries(prob, { series = true } = {}) {
 	if (!worker || !prob || prob.detached) {
-		return Promise.reject(new Error(prob?.detached === LEFT
-			? 'The probabilistic run was let go when the page was left. Run it again and save from that.'
-			: 'The probabilistic run is no longer held — the worker was stopped or replaced. '
-				+ 'Run it again and save from that.'));
+		return Promise.reject(new Error(`${whyGone(prob, 'probabilistic run')} Run it again and save from that.`));
 	}
 	if (sampleWaiting) return Promise.reject(new Error('A save is already in progress.'));
 	return new Promise((resolve, reject) => {
@@ -1544,14 +2083,15 @@ function requestSampleEntries(prob, { series = true } = {}) {
 			reject(new Error('The worker did not answer in time.'));
 		}, DATASET_WAIT);
 		sampleWaiting = (m) => {
-			// An answer about some other sample is not this one's.
-			if (m.id !== prob.runId) return;
+			// An answer about some other sample is not this one's; one that names
+			// none is about whichever was waited for (`workerGone`).
+			if (m.id != null && m.id !== prob.runId) return;
 			clearTimeout(timer);
 			sampleWaiting = null;
 			if (m.ok) resolve({ parts: m.parts, engine: m.engine ?? null });
 			else reject(new Error(m.why ?? 'The probabilistic run could not be written out.'));
 		};
-		worker.postMessage({ type: 'sample-entries', id: prob.runId, stamp: new Date().toISOString(), series });
+		worker.postMessage({ type: 'sample-entries', id: prob.runId, stamp: new Date().toISOString(), series, drawn: prob.drawn });
 	});
 }
 
@@ -1574,6 +2114,7 @@ function sampleSaveFacts(prob = currentProb()) {
 		precision: prob.precision,
 	});
 	const facts = { ok: true, why: null, bytes, iterations: prob.iterations ?? 0, kept };
+	if (prob.detached) return { ...facts, ok: false, why: whyGone(prob, 'probabilistic run') };
 	if (prob.app || prob.preview != null) {
 		return { ...facts, ok: false, why: 'It is a run at an app’s controls, not at the model’s own values.' };
 	}
@@ -1588,18 +2129,136 @@ function sampleSaveFacts(prob = currentProb()) {
 }
 
 /**
- * Notes that the worker holding the results' states is gone, so no more
- * columns can be asked of it. The results stay on screen -- they are right
- * -- but a series not yet fetched has nowhere to come from now. `why` is
- * `LEFT` where the page let its runs go as it was left (`letRunsGo`), which
- * is what the refusals then say, and not that the run was stopped.
+ * Why results are held no more, as `detached` says it of a run -- the one on
+ * show, a scenario's, one beside it -- and of the sample: the worker that had
+ * them was ended, by a Stop or by a fault of its own; the page let go of them as
+ * it was left (`letRunsGo`); the engine that held them has let them go; a later
+ * run took their place, or made the worker let go of them and then failed; or the
+ * model they are of is not the one here any more.
+ * What is drawn of them stays, which is right, but a series not fetched before has
+ * nowhere to come from.
  */
-function detachResults(why = true) {
-	if (state.results && !state.results.local) state.results.detached = why;
+const STOPPED = 'stopped';
+const LEFT = 'left';
+const ENGINE_GONE = 'engine';
+const REPLACED = 'replaced';
+const FAILED = 'failed';
+const CLOSED = 'closed';
+
+/** The same in a sentence, of `what`: the run, or the probabilistic run. */
+function whyGone(r, what = 'run') {
+	if (r?.detached === LEFT) return `The ${what} was let go when the page was left.`;
+	if (r?.detached === ENGINE_GONE) return `${ENGINE_NAMES[r.engine] ?? 'The engine'} no longer holds the ${what}.`;
+	if (r?.detached === REPLACED) return `The ${what} has been replaced by a later one.`;
+	if (r?.detached === FAILED) return `The ${what} made way for a later one, which failed.`;
+	if (r?.detached === CLOSED) return `The ${what} is of a model that is no longer open.`;
+	return `The worker that held the ${what} has ended.`;
 }
 
-/** What `detached` holds on a run the page let go of as it was left (`letRunsGo`). */
-const LEFT = 'left';
+/**
+ * Results nothing can be asked of from now on: marked with why -- the first
+ * reason stands -- and whatever waited on a series of them, a sum or a reading
+ * told, since nobody will answer it. Results in this thread (`local`) have no
+ * worker to lose.
+ */
+function letGoOf(r, why) {
+	if (!r || r.local) return;
+	r.detached ??= why;
+	r.worker = null;
+	r.asked?.clear();
+	r.sumsAsked?.clear();
+	r.sumsOnce?.clear();
+	const gone = new Error(whyGone(r));
+	const waiting = [...(r.onColumns ?? []), ...[...(r.onSums?.values() ?? [])].flat()];
+	r.onColumns = [];
+	r.onSums?.clear();
+	for (const done of waiting) done(gone);
+	endReadings(r);
+}
+
+/**
+ * A run failed, as `m` says. Its worker lets go of the run before where it needs
+ * the room, so that `r`, still on show, may have nobody to answer for it: what is
+ * drawn stays, and what waited for more of it hears why none comes.
+ */
+function letGoAsItFailed(r, m) {
+	if (!r || r.local || r.detached || m.holds === r.runId) return;
+	letGoOf(r, FAILED);
+	drawAgain();
+}
+
+/**
+ * A run ended that another was begun over -- one behind a window, as an analysis
+ * was started from it. Nobody waits for its answer, but the worker holds it in
+ * place of the run on show, or holds neither where it failed.
+ */
+function overtakenRunEnded(m) {
+	if (m.type === 'error') { letGoAsItFailed(state.results, m); return; }
+	const r = state.results;
+	if (m.type !== 'done' || !r || r.local || r.detached || r.runId === m.id) return;
+	letGoOf(r, REPLACED);
+	drawAgain();
+}
+
+/**
+ * The sample held no more, in the same way. What its realisations have given
+ * already stays: its bands, and the pictures and tables made of them. One still
+ * waited for says why there is none (`noSample`).
+ */
+function letSampleGo(why) {
+	const { prob } = state;
+	if (!prob) return;
+	prob.detached ??= why;
+	endReadings(prob);
+	if (state.hist?.asking) state.hist = null;
+	for (const slot of POINTS) if (state[slot]?.asking) state[slot] = null;
+	for (const wait of probMatrixWaits.values()) wait.resolve(null);
+	probMatrixWaits.clear();
+}
+
+/**
+ * The page's worker is gone, and what it held and was asked with it: the run on
+ * show and the sample are marked, and whoever waits for an answer is told, since
+ * nothing else will answer.
+ */
+function workerGone(why) {
+	letGoOf(state.results, why);
+	letSampleGo(why);
+	const run = whyGone({ detached: why });
+	const sample = `${whyGone({ detached: why }, 'probabilistic run')} Run it again for that.`;
+	datasetWaiting?.({ ok: false, why: `${run} Run it again and save from that.` });
+	sampleWaiting?.({ ok: false, why: sample });
+	keepWaiting?.({ ok: false, message: `${run} Run it again.` });
+	if (variablesWaiting) acceptVariables({ id: variablesWaiting.id, ok: false, message: 'The worker was stopped before it had answered.' });
+	if (flowsAsked) { flowsAsked = false; flowsOpen?.failed(`${run} Run it again, then look.`); }
+	if (holdings.pending) { askHoldings(); renderHoldings(); }
+	if (generated.busy) jacobianFailed(why === LEFT ? 'It was stopped when the page was left.' : 'It was stopped.');
+	distModal?.failed(sample);
+	sensModal?.failed(sample);
+	torModal?.failed(RUNS_GONE);
+	gsaModal?.failed(RUNS_GONE);
+	sweepModal?.letGo();
+	// The pictures and the tables may have waited on it too. On a page being left
+	// they are drawn again when it is back.
+	if (why !== LEFT) drawAgain();
+}
+
+/** The chart, the table and the app's results once more, where something they waited for is not coming. */
+function drawAgain() {
+	if (!state.results) return;
+	renderChart();
+	renderTable();
+	renderAppResults();
+}
+
+/** Ends the page's worker, if there is one, and all that was asked of it. */
+function dropWorker(why) {
+	const going = worker;
+	if (!going) return;
+	worker = null;
+	going.terminate();
+	workerGone(why);
+}
 
 /**
  * Said once of results whose worker is gone, when a series not yet worked
@@ -1609,7 +2268,11 @@ function sayDetached(r) {
 	if (r.saidDetached) return;
 	r.saidDetached = true;
 	let said = 'Some series were not worked out before the run was stopped. Run again to see them.';
-	if (r.detached === LEFT) {
+	if (r.detached === ENGINE_GONE) {
+		said = `Some series were not fetched before, and ${whyGone(r).replace(/^The/, 'the')} Run again to see them.`;
+	} else if (r.detached === FAILED) {
+		said = 'Some series were not worked out before this run made way for the next one, which failed. Run again to see them.';
+	} else if (r.detached === LEFT) {
 		said = 'Some series were not worked out before the page was left, which let its runs go: '
 			+ 'run the model again to see them.';
 		// A run beside comes back by being kept or opened again, not by a run.
@@ -1621,38 +2284,63 @@ function sayDetached(r) {
 }
 
 /**
- * @param {{manual?: boolean}} [opts] `manual` for a press of Run or Cmd-Enter,
- *   as against the auto-run timer -- the difference being whether a refusal is
- *   worth saying out loud.
+ * What is typed and not in the model yet, put into it before the model is run or
+ * saved: the box with the caret, which is read when it is left, and the text of
+ * the JSON tab, which is the model once it is applied. A press on a button has
+ * the box read by itself; a key does not.
+ *
+ * @param {string} otherwise  what is not done where the text cannot be applied
+ * @param {boolean} [run]     whether a run follows of itself, as after any edit
+ * @returns {boolean} whether it could be taken as it was typed
+ */
+function takeIn(otherwise, run = state.autoRun) {
+	const on = document.activeElement;
+	const taken = takeTyped(partOf(on));
+	if (state.tab !== 'model' || !jsonEd?.dirty()) return taken;
+	// Not over what has been changed in the same place since: that is taken
+	// back by a press on Apply, where the line over the text says so.
+	if (modelEditor.moved) {
+		if (on !== $('#json')) return taken;
+		flash(`The same place in the model has been changed since this text was edited. ${otherwise} `
+			+ 'Apply takes that change back; Drop the edit keeps it.', 'warn');
+		return false;
+	}
+	return applyModelEditor({ run, otherwise }) && taken;
+}
+
+/** Runs the model with what is typed in it, as pressing Run does: from a key, and from the JSON tab. */
+function runNow() {
+	if (takeIn('Nothing was run.', false)) runSimulation({ manual: true });
+}
+
+/** Saves it with what is typed in it. A box that has another number of its own is saved as it says. */
+function saveNow(save) {
+	if (notHereYet()) return;
+	const text = document.activeElement === $('#json');
+	if (takeIn('Nothing was saved.') || !(state.tab === 'model' && jsonEd?.dirty()) || (modelEditor.moved && !text)) save();
+}
+
+/**
+ * @param {{manual?: boolean, substitute?: Array<{key: string, value: number}>, app?: Array, preview?: object}} [opts]
+ *   `manual` for a press of Run or ⌘Enter, as against the auto-run timer -- the
+ *   difference being whether a refusal is worth saying out loud; `substitute`
+ *   for other values than the model's, and `app` for those of the app's controls
+ * @returns {'begun'|'waits'|'refused'} whether it is going, is to be when the
+ *   run that is going is over, or cannot be made, which has been said
  */
 function runSimulation(opts = {}) {
-	// Remembered, and whether it was asked for by hand: Cmd-Enter during a
+	// Remembered, and whether it was asked for by hand: ⌘Enter during a
 	// long run with auto-run off used to be forgotten the moment the run
 	// ended, since only the timer's wish was honoured.
 	if (state.running) {
-		runWanted = true;
-		if (opts.manual) runWantedManual = true;
-		return;
+		runWanted = { ...opts, manual: !!opts.manual || !!runWanted?.manual };
+		return 'waits';
 	}
 	// No model yet: the one the address names is still on its way. A run asked
 	// for by hand is owed; the auto-run timer's has nothing to wait for.
 	if (!state.raw) {
 		if (opts.manual) runOnArrival = true;
-		return;
-	}
-	// Asked for by hand, with one of the sample's pictures up: the reader has
-	// pressed *Run once* and is waiting to see what one run gives, so the tab
-	// goes back to the curves and draws that run rather than the thousand
-	// behind it. The sample is kept -- it is still a sample of this model, and
-	// throwing away a thousand integrations because somebody wanted to see one
-	// is not a trade anybody would choose -- and one turn of the control
-	// brings it back.
-	if (opts.manual && showingSample()) {
-		state.chartMode = 'time';
-		// Turned on, not switched to: the three lines can be up together, and
-		// silently clearing the reader's other two to show this one would be
-		// answering a question they did not ask.
-		state.chartLines = { ...state.chartLines, single: true };
+		return 'waits';
 	}
 	// A model the scan has already objected to is not handed to the solver.
 	// It would fail in the same way and say so a second time in slightly
@@ -1669,7 +2357,7 @@ function runSimulation(opts = {}) {
 				: `The model has ${state.problems.length} problems that have to be `
 					+ 'fixed before it can run.', 'warn');
 		}
-		return;
+		return 'refused';
 	}
 	// A preview runs against a *copy* with other values in it, which is how
 	// "show me what these give" can be answered without editing anything. Any
@@ -1683,7 +2371,7 @@ function runSimulation(opts = {}) {
 		const raw = opts.substitute || opts.app
 			? (() => {
 				const copy = structuredClone(engineRaw());
-				if (opts.substitute) putValues(copy, opts.substitute);
+				if (opts.substitute) ed.writeValues(copy, opts.substitute);
 				if (opts.app) appIn.applyInputs(copy, opts.app);
 				return copy;
 			})()
@@ -1700,15 +2388,25 @@ function runSimulation(opts = {}) {
 	} catch (e) {
 		clearTimeout(autoRunTimer);
 		autoRunTimer = null;
-		showError({ name: e.name, message: e.message, blockName: e.blockName });
-		return;
+		showError(errorParts(e));
+		return 'refused';
 	}
 	clearError();
-	// What an app's run is at, set only now that it is going: a run refused
-	// above -- a model with a problem, a copy that would not load -- must not
-	// leave the results on screen described as a run at the app's controls.
+	// What the run is at, set only now that it is going: a run refused above --
+	// a model with a problem, a copy that would not load -- must not leave the
+	// results on screen described as a run at other values than they are of.
 	if (opts.app) state.preview = opts.preview ?? null;
+	else if (opts.substitute) state.preview = opts.substitute;
 	setRunning(true);
+	// Asked for by hand, with a sample up: the reader has pressed *Run once*
+	// and is waiting to see what one run gives, so when it is here the Chart
+	// goes back to the curves and draws that run beside those of the thousand
+	// behind it, and the Table has its rows (`acceptResults`). Not before: one
+	// that is stopped or fails leaves both as they were. The sample is kept --
+	// it is still a sample of this model, and throwing away a thousand
+	// integrations because somebody wanted to see one is not a trade anybody
+	// would choose -- and one turn of the control brings it back.
+	oweThisRun(!!opts.manual && !opts.under);
 	state.primaryBusy = true;
 	state.runId += 1;
 	// Which model this run is of. Stamped onto the results when they arrive.
@@ -1737,6 +2435,8 @@ function runSimulation(opts = {}) {
 		ensureWorker().postMessage({
 			type: reuse ? 're-evaluate' : 'run',
 			id: state.runId,
+			// Over whose states.
+			of: reuse ? state.results.runId : null,
 			project: project.toJSON(),
 			// The cores this run may split its model over, if it does: see
 			// `splitShare`. And what its solves have been timed to take.
@@ -1763,6 +2463,7 @@ function runSimulation(opts = {}) {
 		}
 		runOnMainThread(project, state.runId);
 	}
+	return 'begun';
 }
 
 // --- scenarios run together ------------------------------------------------------
@@ -1827,9 +2528,9 @@ function scenarioWorker(entry) {
 	w.onmessage = (ev) => acceptScenarioMessage(entry, ev.data);
 	w.onerror = (e) => {
 		if (entry.worker === w) entry.worker = null;
-		if (entry.r) entry.r.detached = true;
+		letGoOf(entry.r, STOPPED);
 		try { w.terminate(); } catch { /* it has failed; this is tidying */ }
-		failScenario(entry, e.message ?? 'its worker failed');
+		failScenario(entry, whyOf(faultOf(e) ?? e, 'its worker failed'));
 	};
 	return w;
 }
@@ -1839,7 +2540,12 @@ function acceptScenarioMessage(entry, m) {
 	if (state.scenarioRuns.get(entry.name) !== entry) return;
 	if (m.type === 'columns') { acceptScenarioColumns(entry, m); return; }
 	if (m.type === 'sums') { if (takeSums(entry.r, m)) renderAppResults(); return; }
-	if (m.type === 'sums-failed') { sumsFailed(entry.r, m); return; }
+	if (m.type === 'columns-failed' || m.type === 'sums-failed') {
+		if ((m.type === 'sums-failed' ? sumsFailed : columnsFailed)(entry.r, m)) {
+			flash(`The scenario \u2018${entry.name}\u2019 is not all here: ${whyOf(m, 'a series of it could not be had')}`, 'warn');
+		}
+		return;
+	}
 	if (m.id !== entry.runId) return;
 	if (m.type === 'loading') { entry.stage = m.stage; paintProgress(); return; }
 	if (m.type === 'progress') {
@@ -1866,7 +2572,10 @@ function acceptScenarioMessage(entry, m) {
 		});
 		return;
 	}
-	if (m.type === 'error') failScenario(entry, m.message ?? 'it failed');
+	if (m.type === 'error') {
+		letGoAsItFailed(entry.r, m);
+		failScenario(entry, whyOf(m, 'it failed'));
+	}
 }
 
 /**
@@ -1899,7 +2608,7 @@ function queueScenario(name) {
 	if (entry.running && entry.worker) {
 		try { entry.worker.terminate(); } catch { /* gone already */ }
 		entry.worker = null;
-		if (entry.r) entry.r.detached = true;
+		letGoOf(entry.r, STOPPED);
 	}
 	let project;
 	try {
@@ -1945,13 +2654,13 @@ function pumpScenarios() {
 		try {
 			entry.worker ??= scenarioWorker(entry);
 		} catch (e) {
-			failScenario(entry, e.message ?? String(e));
+			failScenario(entry, whyOf(e, String(e)));
 			continue;
 		}
 		// On the engine chosen beside Run, where there is one: it takes the
 		// scenarios one after another.
 		entry.worker.postMessage({
-			type: entry.reuse ? 're-evaluate' : 'run', id: entry.runId, project: entry.project,
+			type: entry.reuse ? 're-evaluate' : 'run', id: entry.runId, of: entry.reuse ? entry.r.runId : null, project: entry.project,
 			cores: splitShare(), workers: workerLimit(), engine: scenarioEngine(entry.name),
 			...splitKnowledge(),
 		});
@@ -2050,6 +2759,7 @@ function dropScenario(name) {
 		try { w?.terminate(); } catch { /* gone already */ }
 	}
 	forgetEngineRun(e.r);
+	letGoOf(e.r, STOPPED);
 }
 
 /**
@@ -2074,6 +2784,36 @@ function finishIfDone() {
 }
 
 /**
+ * The scenarios chosen that the results on screen are without, run beside them
+ * -- where those are of the model as it stands: at once, or as an analysis or a
+ * sample that is going ends (`setRunning`).
+ *
+ * @returns {boolean} whether there was one to run
+ */
+function runLackingScenarios() {
+	const r = state.results;
+	if (!r || r.rev !== state.rev || r.detached || r.replayed != null || state.preview || !workerAvailable()) return false;
+	const lacking = otherScenarios(state.raw, state.scenarioChoice).filter((name) => !state.scenarioRuns.has(name));
+	if (!lacking.length) return false;
+	if (state.running) { scenariosWanted = true; return false; }
+	// Runs of their own, beside the results already on screen and under their
+	// id, so that they are drawn with them -- which leaves the status line
+	// about them standing.
+	setRunning(true, { keepStatus: true });
+	for (const name of lacking) {
+		queueScenario(name);
+		const entry = state.scenarioRuns.get(name);
+		if (entry) { entry.runId = r.runId; entry.rev = r.rev; }
+	}
+	pumpScenarios();
+	finishIfDone();
+	return true;
+}
+
+/** A scenario was ticked while an analysis or a sample was going. */
+let scenariosWanted = false;
+
+/**
  * The reader has ticked or unticked a scenario to run beside the selected one.
  *
  * Unticked, its run goes. Ticked, it is run now if the results on screen are
@@ -2095,17 +2835,8 @@ function chooseScenario(name, on) {
 			// started, so this scenario is of the same model as the rest.
 			queueScenario(name);
 			pumpScenarios();
-		} else if (!state.running && state.results && state.results.rev === state.rev
-			&& !state.results.detached && state.results.replayed == null) {
-			// A run of its own, beside the results already on screen and
-			// under their id, so that it is drawn with them -- which leaves
-			// the status line about them standing.
-			setRunning(true, { keepStatus: true });
-			queueScenario(name);
-			const entry = state.scenarioRuns.get(name);
-			if (entry) { entry.runId = state.results.runId; entry.rev = state.results.rev; }
-			pumpScenarios();
-			finishIfDone();
+		} else {
+			runLackingScenarios();
 		}
 		// Otherwise the run that is owed -- the model has changed since the
 		// results on screen -- takes it with the rest.
@@ -2175,10 +2906,7 @@ async function runOnMainThread(project, id) {
 		// moment it is asked for.
 		acceptResults({ ...donePayload(results, outputs), local: { results, outputs } });
 	} catch (e) {
-		showError({
-			name: e.name ?? 'Error', message: e.message ?? String(e),
-			blockName: e.blockName ?? null, hint: e.hint ?? null,
-		});
+		showError(errorParts(e));
 		setRunning(false);
 	}
 }
@@ -2194,16 +2922,22 @@ function acceptResults(payload, replayed = null, storedLog = null) {
 	// `replayed` says these are one realisation of a probabilistic run, run
 	// again in full -- which the status line says, since a curve that is the
 	// 734th draw and not the model's values is a different thing to read.
+	// The worker answers for these now, and for the ones before them no more: a
+	// file being written of those is told.
+	letGoOf(state.results, REPLACED);
 	state.resultsModel = state.runModel;
 	state.results = {
 		...payload, rev: state.runRev ?? state.rev, runId: state.runId, replayed, storedLog,
+		// Its unit of time and its hour, for what is said of it later.
+		timeUnit: state.runUnit ?? modelTimeUnit(), madeAt: new Date(),
 		// What these are a run *at*: the model's own values, a preview of
-		// other values, or an app's controls. A replayed realisation is none
-		// of them.
-		preview: replayed == null ? state.runPreview ?? null : null,
+		// other values, or an app's controls. A replayed realisation is at the
+		// values it drew, and the rest at what its sample was taken at.
+		preview: state.runPreview ?? null,
 	};
 	// What this run warns about, in place of the last run's: see `runWarnings`.
 	const hadWarnings = state.runWarnings.length > 0;
+	state.warnNames.clear();
 	state.runWarnings = [
 		...(Array.isArray(payload.stats?.farfield) ? payload.stats.farfield : []),
 		...(Array.isArray(payload.stats?.layers) ? payload.stats.layers : []),
@@ -2216,8 +2950,20 @@ function acceptResults(payload, replayed = null, storedLog = null) {
 	state.lastSolveSolver = state.runSolver ?? null;
 	state.dirty = state.results.rev !== state.rev;
 	reconcileSelection();
+	if (state.curvesOwed) {
+		state.chartMode = 'time';
+		// Turned on, not switched to: the three lines can be up together, and
+		// silently clearing the reader's other two to show this one would be
+		// answering a question they did not ask.
+		state.chartLines = { ...state.chartLines, single: true };
+	}
+	if (state.rowsOwed) {
+		state.tableMode = 'time';
+		state.tableSeries = 'run';
+	}
 	renderResults();
 	renderAppResults();
+	if (!state.results.preview || replayed != null) markNews(true);
 	followAppRun();
 	setStatus(payload);
 	clearError();
@@ -2312,8 +3058,8 @@ function planFor(what) {
 	try {
 		return samplingPlan(new Project(structuredClone(engineRaw())));
 	} catch (e) {
-		showError({ name: e.name ?? 'Error', message: e.message, blockName: e.blockName ?? null });
-		flash(`${what} needs a model that builds. ${e.message}`, 'warn');
+		showError(errorParts(e));
+		flash(`${what} needs a model that builds. ${whyOf(e, String(e))}`, 'warn');
 		return null;
 	}
 }
@@ -2327,8 +3073,12 @@ function openProbabilistic() {
 		flash('No parameter in this model has a distribution to sample.', 'warn');
 		return;
 	}
+	const leftOut = ed.leftOutOfRun(state.raw);
 	openProbabilisticDialog({
-		plan,
+		// What can be drawn; and beside it what has a distribution and keeps
+		// the model's value all the same.
+		plan: plan.filter((e) => !undrawable(e.spec)),
+		undrawn: ed.distributionFaults(state.raw).filter((f) => f.held && !leftOut.has(f.name)),
 		// Only where there is one to throw away.
 		onDiscard: currentProb() ? () => discardProb() : null,
 		simulation: state.raw.simulation ?? {},
@@ -2438,7 +3188,18 @@ function startProbabilistic(choice) {
 		if (corr.length) sim.correlations = corr; else delete sim.correlations;
 		moved = true;
 	}
+	// And how many, how they are drawn and from which seed: the same run again
+	// with one input held is of the same draws only where the next one starts
+	// from the same.
+	const how = { iterations: choice.iterations, seed: choice.seed, sampling: choice.latin ? 'latin' : 'random' };
+	for (const [key, value] of Object.entries(how)) {
+		if ((sim[key] ?? DEFAULT_SIMULATION[key]) === value) continue;
+		sim[key] = value;
+		moved = true;
+	}
 	if (moved) modelChanged({ layoutOnly: true });
+	state.probDrawn = drawnBy();
+	state.probSummed = summedBy(state.raw);
 	chooseCores(choice.cores ?? null);
 	state.probRunning = true;
 	setRunning(true);
@@ -2504,6 +3265,17 @@ function acceptReuseRefused(m) {
 	});
 }
 
+/** What became of the correlations that were asked for, where the sample has others; or ''. */
+function correlationNote(stats) {
+	const left = stats?.correlationProblems ?? [];
+	if (left.length) {
+		return ` A correlation was left out: ${left[0]}${left.length > 1 ? ` The run log has them all, ${left.length}.` : ''}`;
+	}
+	if (!(stats?.correlationAdjusted > 0.005)) return '';
+	return ' The correlations asked for cannot all hold at once: the nearest that can were used, '
+		+ `the largest change ${stats.correlationAdjusted.toFixed(2)}.`;
+}
+
 /** The bands are in -- of a run just made, or of one a file brought (`opened`). */
 function acceptProbabilistic(payload, runId, { opened = false } = {}) {
 	state.probRunning = false;
@@ -2513,11 +3285,17 @@ function acceptProbabilistic(payload, runId, { opened = false } = {}) {
 	// what `currentProb` asks before letting any of this on screen.
 	state.prob = {
 		...payload, runId, rev: state.probRev ?? state.rev, preview: state.probPreview ?? null, app: !!state.probApp,
+		timeUnit: state.runUnit ?? modelTimeUnit(),
+		// One from a file says it itself, or is the one of the model in the file.
+		drawn: (opened ? payload.drawn : state.probDrawn) ?? drawnBy(),
 	};
+	// The one realisation the Table was at is one of these.
+	state.tableReal = Math.max(0, Math.min(state.tableReal, payload.iterations - 1));
 	// The answer is about other realisations now, so the last one's histograms
 	// are not an answer to anything.
 	state.hist = null;
 	state.points = null;
+	state.tablePoints = null;
 	state.tableCols = null;
 	state.tableRaw = null;
 	state.tableRawCols = null;
@@ -2536,18 +3314,16 @@ function acceptProbabilistic(payload, runId, { opened = false } = {}) {
 			iterations: payload.iterations, kept, stats,
 		})}, as it was saved.`, 'info');
 	} else {
-		if (stats?.correlationProblems?.length) {
-			flash(`Correlations ignored: ${stats.correlationProblems[0]}`, 'warn');
-		} else if (stats?.correlationAdjusted > 0.005) {
-			flash(`The correlations asked for are not all achievable together; the nearest set `
-				+ `that is was used (largest change ${stats.correlationAdjusted.toFixed(2)}).`, 'warn');
-		}
+		// In one notice: of two, one after the other, only the second is ever read.
+		const moved = correlationNote(stats);
 		flash(`${payload.iterations.toLocaleString()} realisations in `
 			+ `${(stats.ms / 1000).toFixed(1)} s`
 			+ coresText(stats)
-			+ `${failedText(stats)}.`, stats.failed ? 'warn' : 'info');
+			+ `${failedText(stats)}.${moved}`, stats.failed || moved ? 'warn' : 'info');
 	}
+	if (!state.prob.app) markNews(true);
 	renderResults();
+	if (!opened && state.probSummed) sumUpAgain(state.probSummed);
 	// The panel too: *What drove it* appears only once there is a sample to
 	// read, and the panel is not otherwise rebuilt by a run. And the tree,
 	// which marks what the sample holds and has a filter for it.
@@ -2570,6 +3346,9 @@ function acceptProbabilistic(payload, runId, { opened = false } = {}) {
 	// a stale run is not drawn at all. That is right, but it leaves a reader
 	// who has just imported a file with a finished sample and nothing to show
 	// for it.
+	// Not where the model has been changed since the sample was begun: a run
+	// of it as it is now has no more to do with the sample than the one on
+	// screen, which may well be the run the sample belongs under.
 	// A sample of an app's controls is drawn over the app's own run, and that
 	// is the run owed where there is none: at the controls, not the model.
 	if (state.prob.app) {
@@ -2577,8 +3356,9 @@ function acceptProbabilistic(payload, runId, { opened = false } = {}) {
 		renderAppResults();
 		return;
 	}
-	if (!state.running && (!state.results || state.results.rev !== state.rev)) {
-		runSimulation({ manual: true });
+	const older = !!state.results && state.results.rev !== state.prob.rev && state.prob.rev === state.rev;
+	if (!state.running && (!state.results || older)) {
+		runSimulation({ manual: true, under: true });
 		// Said only where it takes a while: a notice still up when that run is
 		// long done lies over the foot of the picture for nothing.
 		const once = state.runId;
@@ -2608,12 +3388,13 @@ function discardProb() {
 	state.prob = null;
 	state.hist = null;
 	state.points = null;
+	state.tablePoints = null;
 	state.tableCols = null;
 	state.tableRaw = null;
 	state.tableRawCols = null;
 	state.probModeFor = null;
 	state.sensFor = null;
-	state.tornado = null;
+	state.distFor = null;
 	// The chart has two pictures that exist only for a sample.
 	if (state.chartMode !== 'time') state.chartMode = 'time';
 	// And the lines, back to this model's own default. Only the deterministic
@@ -2632,14 +3413,144 @@ function discardProb() {
 	renderStaleness();
 }
 
+/** The way on from a sample held no more. */
+const DRAW_AGAIN = 'Run it again to read its realisations.';
+
+/**
+ * The sample a window of its answers is about to ask something of, or null where
+ * there is none to ask, once that is said: in the window, or in a notice where it
+ * is not open yet. It is not opened while a run goes: a worker in the middle of a
+ * solve hears nothing until that is over, and a run of the model as it has been
+ * changed puts the sample away.
+ */
+function sampleToAsk(window_) {
+	const prob = currentProb();
+	const why = state.running && !window_ ? 'A run is under way: stop it first, or wait for it.'
+		: prob ? '' : state.prob ? `The model has been changed and run since it was run probabilistically. ${DRAW_AGAIN}`
+			: 'Run the model probabilistically first.';
+	if (!why) return prob;
+	// After the press that asked, whose list the window draws again.
+	queueMicrotask(() => tellWindow(window_, why));
+	return null;
+}
+
+/**
+ * Asks the worker something about the sample on screen.
+ *
+ * @returns {string|null} why it was not asked: the sample is held no more
+ */
+function askSample(message) {
+	const prob = currentProb();
+	if (prob.detached) return `${whyGone(prob, 'probabilistic run')} ${DRAW_AGAIN}`;
+	ensureWorker().postMessage({ ...message, id: prob.runId });
+	return null;
+}
+
+/**
+ * The worker answers that it holds the sample no more: the engine that did has
+ * let it go, or been started again since. From then on it is asked nothing, and
+ * a window that waited for the answer goes back to what it shows, saying why
+ * there is no other.
+ */
+function sampleGone(prob, window_ = null) {
+	const why = prob.engine ? ENGINE_GONE : STOPPED;
+	// Asked of one that another has taken the place of since: that other stands.
+	if (prob === state.prob) letSampleGo(why);
+	else prob.detached ??= why;
+	tellWindow(window_, `${whyGone(prob, 'probabilistic run')} ${DRAW_AGAIN}`);
+}
+
+/** Says why a question has no answer: in the window that asked it, or where there is none in the notice. */
+function tellWindow(window_, why) {
+	if (window_) window_.failed(why);
+	else flash(why, 'warn');
+}
+
+/**
+ * A question -- about the realisations, about the runs of a tornado, a design or
+ * a sweep, or about the model -- that the worker could not answer (`question`,
+ * the type of the message it came in): said where its answer would have stood,
+ * with a way to ask again there. It is no fault of a run's, and a run that is
+ * going goes on.
+ */
+function questionFailed(m) {
+	const why = [whyOf(m, 'It could not be worked out.'), m.hint].filter(Boolean).join(' ');
+	if (m.question === 'jacobian-pattern' || m.question === 'jacobian-check') {
+		if (m.id === generated.asked) jacobianFailed(why);
+		return;
+	}
+	if (m.question === 'prob-matrix') {
+		const wait = probMatrixWaits.get(m.key);
+		probMatrixWaits.delete(m.key);
+		wait?.reject(new Error(why));
+		return;
+	}
+	const of = { 'tornado-table': state.tornado, 'gsa-table': state.gsa, 'sweep-table': state.sweep }[m.question] ?? state.prob;
+	if (!of || m.id !== of.runId) return;
+	if (m.question === 'prob-hist' || m.question === 'prob-points') {
+		const at = (m.question === 'prob-hist' ? ['hist'] : POINTS).find((slot) => state[slot]?.key === m.key);
+		if (!at) return;
+		state[at] = { ...state[at], asking: false, failed: why };
+		renderChart();
+		if (state.tab === 'table') drawTable();
+		return;
+	}
+	if (m.question === 'prob-bands' || m.question === 'prob-categories') {
+		flash(`The bands are as they were: ${why}`, 'warn');
+		return;
+	}
+	tellWindow({
+		'tornado-table': torModal, 'gsa-table': gsaModal, 'sweep-table': sweepModal, 'prob-summary': distModal, sensitivity: sensModal,
+	}[m.question], why);
+}
+
+/**
+ * What a sample is summed up by, as the model has it: the percentiles of its bands, whether its
+ * mean is a line of its own, and the categories its realisations are sorted into.
+ */
+function summedBy(raw) {
+	const sim = raw?.simulation ?? {};
+	return {
+		bands: JSON.stringify(sim.percentiles ?? null),
+		mean: !!sim.show_mean,
+		categories: JSON.stringify(sim.categories ?? null),
+	};
+}
+
+/**
+ * Has the sample on show summed up as the model says now, where that has changed under it by
+ * another way than the settings' own windows: a step back or forward, or a change made while it
+ * was being drawn. `was` is what it is summed up by, as `summedBy` has it.
+ */
+async function sumUpAgain(was) {
+	const now = summedBy(state.raw);
+	const sim = state.raw.simulation ?? {};
+	const bands = now.bands !== was.bands;
+	const categories = now.categories !== was.categories;
+	if (now.mean !== was.mean) state.chartLines = { ...state.chartLines, mean: now.mean };
+	else if (!bands && !categories) return;
+	// An assessment's stored sample is summed up in the page: see `openBands`.
+	const beside = shownBeside();
+	if (bands && beside?.probabilistic) {
+		const still = whileOpen();
+		await prepareStored(beside);
+		if (!still()) return;
+	}
+	let why = null;
+	if (currentProb()) {
+		if (bands) why = askSample({ type: 'prob-bands', percentiles: sim.percentiles ?? null });
+		if (categories) why = askSample({ type: 'prob-categories', categories: sim.categories ?? [] }) ?? why;
+	}
+	if (why) flash(why, 'warn');
+	// The chart's lines are drawn at once; new bands and categories as they come.
+	renderResults();
+}
+
 /** New bands for the run on screen: other percentiles, or other categories. */
 function acceptProbBands(m) {
 	const prob = currentProb();
 	if (!prob || m.id !== prob.runId) return;
-	if (m.gone) {
-		flash('The realisations are no longer held — run the model probabilistically again.', 'warn');
-		return;
-	}
+	if (m.gone) { sampleGone(prob); return; }
 	prob.quantiles = m.quantiles;
 	prob.bands = m.bands;
 	if (m.screen !== undefined) prob.screen = m.screen;
@@ -2650,16 +3561,19 @@ function acceptProbBands(m) {
 function acceptCategories(m) {
 	const prob = currentProb();
 	if (!prob || m.id !== prob.runId) return;
-	if (m.gone) {
-		flash('The realisations are no longer held — run the model probabilistically again.', 'warn');
-		return;
-	}
+	if (m.gone) { sampleGone(prob); return; }
 	prob.screen = m.screen;
 	prob.quantiles = m.quantiles;
 	prob.bands = m.bands;
-	// What a scene read of the sample is of the realisations kept before: let
-	// go, so that it is asked again over these (`readingOf`).
+	// What a scene, the distribution, the scatter and the Table read of the
+	// sample is of the realisations kept before: let go, so that each is asked
+	// again over these, and what is still on its way for those is not taken for
+	// an answer (`readingOf`, `keptNow`).
 	prob.readings = null;
+	prob.keptAnew = (prob.keptAnew ?? 0) + 1;
+	state.hist = null;
+	state.points = null;
+	state.tablePoints = null;
 	catModal?.update({ screen: m.screen, iterations: prob.iterations });
 	renderResults();
 	// What drove it, if it is up, is now about a different set of realisations:
@@ -2684,7 +3598,7 @@ function openCategories() {
 		categories: categoriesOf(state.raw),
 		outputs,
 		t: prob?.t ?? state.results?.t ?? [],
-		timeUnit: state.raw.simulation?.time_unit ?? 'year',
+		timeUnit: shownTimeUnit(),
 		screen: prob?.screen ?? null,
 		iterations: prob?.iterations ?? 0,
 		onChange: (cats) => {
@@ -2694,16 +3608,14 @@ function openCategories() {
 			// as a category with a problem, which is what it is.
 			sim.categories = cats.map((c) => {
 				const out = { label: c.label, output: c.output, stat: c.stat, op: c.op, include: c.include !== false };
-				if (c.stat === 'at') out.at = c.at;
+				if (c.stat === 'at') Object.assign(out, c.time == null ? { at: c.at } : { time: c.time });
 				if (Number.isFinite(c.value)) out.value = c.value;
 				if (c.op === 'between' && Number.isFinite(c.value2)) out.value2 = c.value2;
 				return out;
 			});
 			modelChanged({ layoutOnly: true });
-			const p = currentProb();
-			if (p) {
-				ensureWorker().postMessage({ type: 'prob-categories', id: p.runId, categories: sim.categories });
-			}
+			const why = currentProb() ? askSample({ type: 'prob-categories', categories: sim.categories }) : null;
+			if (why) flash(why, 'warn');
 		},
 		onClose: () => { catModal = null; },
 	});
@@ -2716,6 +3628,7 @@ function openBands() {
 		percentiles: prob?.quantiles ?? state.raw.simulation?.percentiles ?? [0.05, 0.25, 0.5, 0.75, 0.95],
 		showMean: !!state.raw.simulation?.show_mean,
 		onApply: async ({ percentiles, showMean }) => {
+			const still = whileOpen();
 			const sim = state.raw.simulation ?? (state.raw.simulation = {});
 			sim.percentiles = percentiles;
 			if (showMean) sim.show_mean = true; else delete sim.show_mean;
@@ -2728,10 +3641,11 @@ function openBands() {
 			// anything draws it (see `prepareStored`).
 			const beside = shownBeside();
 			if (beside?.probabilistic) await prepareStored(beside);
+			if (!still()) return;
 			modelChanged({ layoutOnly: true });
-			const p = currentProb();
-			if (p) ensureWorker().postMessage({ type: 'prob-bands', id: p.runId, percentiles });
-			else renderResults();
+			if (!currentProb()) { renderResults(); return; }
+			const why = askSample({ type: 'prob-bands', percentiles });
+			if (why) flash(why, 'warn');
 		},
 	});
 }
@@ -2739,28 +3653,47 @@ function openBands() {
 let distModal = null;
 
 /**
+ * What a sample, or a tornado, is drawn by besides the model: which of its inputs
+ * vary, and which go together. Both are settings the model remembers and the next
+ * sample sets anew without its being another model (`state.rev`), so what was
+ * drawn keeps its own.
+ */
+const drawnBy = () => structuredClone({
+	varied: state.raw.simulation?.partial ?? null, correlations: state.raw.simulation?.correlations ?? null,
+});
+
+/** The model as a run that is made again was drawn of it. */
+function asDrawn(raw, { varied, correlations }) {
+	const project = structuredClone(raw);
+	const sim = project.simulation ?? (project.simulation = {});
+	if (Array.isArray(varied)) sim.partial = varied; else delete sim.partial;
+	if (Array.isArray(correlations) && correlations.length) sim.correlations = correlations; else delete sim.correlations;
+	return project;
+}
+
+/**
  * One output as a distribution: at a time, where it peaks on average (`at:
  * 'peak'`), or at each realisation's own peak (`at: 'max'`).
  */
 function openDistribution(at = null, index = null) {
-	const prob = currentProb();
-	if (!prob) { flash('Run the model probabilistically first.', 'warn'); return; }
+	const prob = sampleToAsk(distModal);
+	if (!prob) return;
 	const target = sensitivityTarget(prob, state.results, state.selected, index, true);
 	if (!target) { flash('The probabilistic run kept no series to summarise.', 'warn'); return; }
-	state.distFor = { index: target.index };
-	ensureWorker().postMessage({
-		type: 'prob-summary', id: prob.runId, index: target.index, at: at ?? undefined,
-	});
+	state.distFor = { prob, index: target.index, from: frontWindow() };
+	const why = askSample({ type: 'prob-summary', index: target.index, at: at ?? undefined });
+	// After the press that asked, whose list the window draws again.
+	if (why) queueMicrotask(() => tellWindow(distModal, why));
 }
 
 function acceptSummary(m) {
-	const prob = currentProb();
-	if (!prob || m.id !== prob.runId) return;
-	if (m.gone) {
-		distModal?.close();
-		flash('The realisations are no longer held — run the model probabilistically again.', 'warn');
-		return;
-	}
+	// Asked for by a window that has been closed since, and by nobody after it.
+	if (!state.distFor) return;
+	// Of the sample it was asked of: a run of the model as it has been changed
+	// may have taken that one's place since.
+	const { prob } = state.distFor;
+	if (m.id !== prob.runId) return;
+	if (m.gone) { sampleGone(prob, distModal); return; }
 	const answer = {
 		output: prob.outputs[m.index]?.label ?? '',
 		unit: prob.outputs[m.index]?.unit ?? '',
@@ -2769,18 +3702,24 @@ function acceptSummary(m) {
 		spec: m.spec ?? null, screened: !!m.screened,
 	};
 	if (distModal) { distModal.update(answer); return; }
-	distModal = openDistributionDialog({
-		...answer,
-		outputs: prob.outputs.map((o) => o.label),
-		timeUnit: state.raw.simulation?.time_unit ?? 'year',
-		onAsk: ({ index, at }) => openDistribution(at, index),
-		onClose: () => { distModal = null; },
+	whenHandsAreFree('The distribution summary is worked out.', state.distFor.from, () => {
+		distModal = openDistributionDialog({
+			...answer,
+			outputs: prob.outputs.map((o) => o.label),
+			timeUnit: prob.timeUnit,
+			onAsk: ({ index, at }) => openDistribution(at, index),
+			onClose: () => { distModal = null; state.distFor = null; },
+		});
 	});
 }
 
 /** Why a realisation of a sample of an older model is not run again. */
 const REPLAY_STALE = 'The model has changed since this sample was drawn, so a realisation run again '
 	+ 'would not come out as it did. Run it probabilistically again first.';
+
+/** And one of a tornado. */
+const TORNADO_STALE = 'The model has changed since this tornado was made, so a run of it made again would not come out '
+	+ 'as it did. Make the tornado again first.';
 
 /**
  * One realisation again, in full. The settings are the run's own -- seed,
@@ -2797,18 +3736,35 @@ function openReplay(suggested = 1) {
 		iterations: prob.iterations, seed: prob.stats.seed, suggested,
 		onRun: (index) => replayRealisation({
 			seed: prob.stats.seed, iterations: prob.iterations, latin: prob.stats.latin !== false,
-			varied: state.raw.simulation?.partial ?? null,
+			drawn: prob.drawn, preview: prob.preview ?? null, app: prob.app,
 		}, index),
 	});
 }
 
-function replayRealisation(settings, index) {
+/** Whether the Chart and the Table are to show the run now beginning, beside the sample that is up. */
+function oweThisRun(asked) {
+	state.curvesOwed = asked && !!currentProb();
+	state.rowsOwed = state.curvesOwed;
+}
+
+/**
+ * @param {object} what  what the runs were drawn by (`drawnBy`), and with it `preview`:
+ *   the values the sample was taken at where they are not the model's own, an app's
+ */
+function replayRealisation({ drawn, preview = null, app = false, ...settings }, index, of = null) {
+	// The window it is asked for in may have been opened over a run that is going,
+	// which it would take the place of without a word.
+	if (state.running) { flash('A run is already going. Stop it first.', 'warn'); return false; }
 	const w = ensureWorker();
 	const raw = engineRaw();
+	// The model as it was drawn of: with what varied then, and at an app's
+	// controls where they are what it was drawn at.
+	const project = asDrawn(app ? appIn.sampleModel(raw, preview?.changes ?? []) : raw, drawn);
 	state.runId += 1;
 	state.runRev = state.rev;
 	state.runModel = JSON.stringify(state.raw);
 	state.runSolver = state.raw.simulation?.solver ?? DEFAULT_SOLVER;
+	state.runPreview = preview;
 	// A replay is not the model at its values, so nothing later may reuse
 	// its states as if it were.
 	state.runKey = null;
@@ -2816,28 +3772,81 @@ function replayRealisation(settings, index) {
 	// The model's output times, which its clock is counted against: see `countAgainst`.
 	countAgainst(raw);
 	setRunning(true);
+	oweThisRun(true);
 	setLoadingStage('building');
 	clearError();
 	w.postMessage({
-		type: 'replay', id: state.runId, project: structuredClone(raw),
-		index, ...settings,
+		type: 'replay', id: state.runId, project,
+		index, ...settings, varied: drawn.varied, of,
 		// On the engine chosen beside Run, where there is one.
 		engine: engineFor(),
 		// What this browser has timed the model's solves to take, whole and in
 		// parts: a replay is split as a run of the model is.
 		splitTimes: splitTimes(),
 	});
+	return true;
+}
+
+/** What a run made again is one of, for a sentence. */
+const oneOfMany = (replayed) => (replayed.tornado ? 'one run of the tornado' : 'one realisation of the probabilistic run');
+
+/**
+ * An answer that has been waited for: said, and its window opened.
+ *
+ * A window takes the keyboard as it opens. Opened over somebody typing, the rest of
+ * the word went into its first list and had it show something else; and over a window
+ * that is being filled in, or a menu, or in the middle of something being dragged, it
+ * comes between. There the notice has a button that opens it instead -- and Analyse ▾
+ * has it from then on.
+ */
+function showAnswer(said, tone, open) {
+	if (handsAreBusy() || frontWindow() || menuIsOpen()) flash(said, tone, { label: 'Show it', run: open });
+	else { flash(said, tone); open(); }
+}
+
+/**
+ * The same of an answer that is here in a moment most often, and is said only where
+ * its window has to wait. `from` is the window it was asked for in, over which it may open.
+ */
+function whenHandsAreFree(said, from, open) {
+	if (handsAreBusy() || menuIsOpen() || cameInFront(from)) flash(said, 'info', { label: 'Show it', run: open });
+	else open();
+}
+
+/** Whether a window is in front that was not when something was asked for, `from` being what was then: a window or none. */
+function cameInFront(from) {
+	const front = frontWindow();
+	return !!front && front !== from;
 }
 
 let torModal = null;
 
+/** What a window over the runs of a tornado or a design says of a question they are not there to answer. */
+const RUNS_GONE = 'The runs are no longer held, so what is here is what there is: make them again to ask more.';
+
+/**
+ * The chart's first line, which the answer of a tornado, a sensitivity design
+ * or a sweep opens on: an analysis is asked for about what is being looked at.
+ * Null where nothing is, and the worker then takes what a chart of this model
+ * would open on (`outputsFirst`).
+ */
+const chartedFirst = () => (state.selected.length ? state.results?.outputs[state.selected[0]]?.label : null) ?? null;
+
 /** A tornado: price it, then run it through the pool. */
 function openTornado() {
-	const plan = planFor('A tornado');
-	if (!plan) return;
-	if (!plan.length) { flash('No parameter in this model has a distribution to swing.', 'warn'); return; }
+	const all = planFor('A tornado');
+	if (!all) return;
+	if (!all.length) { flash('No parameter in this model has a distribution to swing.', 'warn'); return; }
+	// Less the ones the probabilistic run holds, by *Vary only some*: they are
+	// held here as well.
+	const partial = state.raw.simulation?.partial;
+	const plan = Array.isArray(partial) ? all.filter((e) => partial.includes(slotName(e))) : all;
+	if (!plan.length) {
+		flash('Every input with a distribution is held, by Vary only some in the window of the probabilistic run: tick one there first.', 'warn');
+		return;
+	}
 	openTornadoSetup({
-		plan,
+		plan, held: all.length - plan.length,
 		lastSolveMs: state.lastSolveMs || null,
 		workers: workersFor({ iterations: 2 * plan.length + 1, cores: navigator.hardwareConcurrency || 1 }),
 		cores: chosenCores(),
@@ -2846,7 +3855,9 @@ function openTornado() {
 		onRun: (choice) => {
 			chooseCores(choice.cores ?? null);
 			const sim = state.raw.simulation ?? (state.raw.simulation = {});
-			if (sim.tornado_low !== choice.low || sim.tornado_high !== choice.high) {
+			// Kept with the model where it is another choice than the model's, and else nothing is written.
+			const ends = tornadoEnds(sim);
+			if (ends.low !== choice.low || ends.high !== choice.high) {
 				sim.tornado_low = choice.low;
 				sim.tornado_high = choice.high;
 				modelChanged({ layoutOnly: true });
@@ -2854,13 +3865,10 @@ function openTornado() {
 			const w = ensureWorker();
 			state.runId += 1;
 			state.tornadoRev = state.rev;
-			state.tornadoRunning = true;
+			state.tornadoDrawn = drawnBy();
 			setRunning(true);
 			setLoadingStage('building');
 			clearError();
-			// The output the table opens on: the chart's first line, as What
-			// drove it does.
-			const first = state.selected.length ? state.results?.outputs[state.selected[0]]?.label : null;
 			w.postMessage({
 				type: 'tornado', id: state.runId, project: structuredClone(engineRaw()),
 				tornado: { low: choice.low, high: choice.high },
@@ -2871,7 +3879,7 @@ function openTornado() {
 				engine: engineFor(),
 				blocks: choice.blocks,
 				varied: state.raw.simulation?.partial ?? null,
-				index: 0, stat: 'max', at: 0, wantLabel: first,
+				stat: 'max', at: 0, wantLabel: chartedFirst(),
 				workers: workerLimit(),
 				cores: chosenCores(),
 			});
@@ -2880,37 +3888,45 @@ function openTornado() {
 }
 
 function acceptTornado(m) {
-	state.tornadoRunning = false;
-	setRunning(false);
+	// Of a run stopped since, or made again: not this one's to end.
 	if (m.id !== state.runId) return;
-	// Opened on the line the chart shows, when the tornado kept it.
-	const first = state.selected.length ? state.results?.outputs[state.selected[0]]?.label : null;
-	const k = first ? m.outputs.findIndex((o) => o.label === first) : -1;
-	state.tornado = { ...m, runId: m.id, rev: state.tornadoRev ?? state.rev };
-	flash(`Tornado: ${m.points.toLocaleString()} runs in ${(m.stats.ms / 1000).toFixed(1)} s`
-		+ coresText(m.stats) + '.', 'info');
-	if (k >= 0 && k !== m.table.index) {
-		ensureWorker().postMessage({ type: 'tornado-table', id: m.id, index: k, stat: m.table.stat, at: m.table.at });
-	}
+	setRunning(false);
+	state.tornado = {
+		...m, runId: m.id, rev: state.tornadoRev ?? state.rev, drawn: state.tornadoDrawn ?? drawnBy(),
+		timeUnit: state.runUnit ?? modelTimeUnit(),
+	};
+	showAnswer(`Tornado: ${m.points.toLocaleString()} runs in ${(m.stats.ms / 1000).toFixed(1)} s`
+		+ coresText(m.stats) + '.', 'info', showTornado);
+}
+
+/** The last tornado, in its window: when the runs come in, and from Analyse ▾ → Tornado result… after that has been closed. */
+function showTornado() {
+	const m = state.tornado;
+	if (!m) return;
 	const swing = { low: m.stats.tornado?.low ?? 0.05, high: m.stats.tornado?.high ?? 0.95 };
-	if (torModal) torModal.close();
+	torModal?.close();
 	torModal = openTornadoResult({
 		outputs: m.outputs.map((o) => o.label), t: m.t, table: m.table, points: m.points,
-		timeUnit: state.raw.simulation?.time_unit ?? 'year', swing,
+		timeUnit: m.timeUnit, swing,
+		stale: m.rev !== state.rev,
 		onAsk: ({ index, stat, at }) => ensureWorker().postMessage({
-			type: 'tornado-table', id: m.id, index, stat, at,
+			type: 'tornado-table', id: m.runId, index, stat, at,
 		}),
-		onReplay: (point) => replayRealisation({
-			tornado: swing, varied: state.raw.simulation?.partial ?? null,
-			seed: 0, iterations: m.points,
-		}, point),
+		onReplay: (point, of) => {
+			// Made again from the model as it is now, it would be another point.
+			if (m.rev !== state.rev) { flash(TORNADO_STALE, 'warn'); return false; }
+			return replayRealisation({
+				tornado: swing, drawn: m.drawn,
+				seed: 0, iterations: m.points,
+			}, point, of);
+		},
 		onClose: () => { torModal = null; },
 	});
 }
 
 function acceptTornadoTable(m) {
 	if (!state.tornado || m.id !== state.tornado.runId) return;
-	if (m.gone) { torModal?.close(); flash('The tornado runs are no longer held.', 'warn'); return; }
+	if (m.gone) { torModal?.failed(RUNS_GONE); return; }
 	state.tornado.table = m.table;
 	torModal?.update({ table: m.table });
 }
@@ -2969,13 +3985,9 @@ function openGsa() {
 			const w = ensureWorker();
 			state.runId += 1;
 			state.gsaRev = state.rev;
-			state.gsaRunning = true;
 			setRunning(true);
 			setLoadingStage('building');
 			clearError();
-			// The output the table opens on: the chart's first line, as the
-			// tornado does.
-			const first = state.selected.length ? state.results?.outputs[state.selected[0]]?.label : null;
 			w.postMessage({
 				type: 'gsa', id: state.runId, project: structuredClone(engineRaw()),
 				gsa: { method: choice.method, options: choice.options },
@@ -2987,7 +3999,7 @@ function openGsa() {
 				seed: choice.seed,
 				blocks: choice.blocks,
 				varied: state.raw.simulation?.partial ?? null,
-				index: 0, stat: 'max', at: 0, wantLabel: first,
+				stat: 'max', at: 0, wantLabel: chartedFirst(),
 				workers: workerLimit(),
 				cores: chosenCores(),
 			});
@@ -2996,20 +4008,13 @@ function openGsa() {
 }
 
 function acceptGsa(m) {
-	state.gsaRunning = false;
-	setRunning(false);
+	// Of a run stopped since, or made again: not this one's to end.
 	if (m.id !== state.runId) return;
-	const first = state.selected.length ? state.results?.outputs[state.selected[0]]?.label : null;
-	const k = first ? m.outputs.findIndex((o) => o.label === first) : -1;
-	state.gsa = { ...m, runId: m.id, rev: state.gsaRev ?? state.rev };
+	setRunning(false);
+	state.gsa = { ...m, runId: m.id, rev: state.gsaRev ?? state.rev, timeUnit: state.runUnit ?? modelTimeUnit() };
 	const failed = failedText(m.stats);
-	flash(`Sensitivity: ${m.points.toLocaleString()} runs in ${(m.stats.ms / 1000).toFixed(1)} s`
-		+ coresText(m.stats) + `${failed}.`,
-	m.stats.failed ? 'warn' : 'info');
-	if (k >= 0 && k !== m.answer.index) {
-		ensureWorker().postMessage({ type: 'gsa-table', id: m.id, index: k, stat: m.answer.stat, at: m.answer.at });
-	}
-	showGsa();
+	showAnswer(`Sensitivity: ${m.points.toLocaleString()} runs in ${(m.stats.ms / 1000).toFixed(1)} s`
+		+ coresText(m.stats) + `${failed}.`, m.stats.failed ? 'warn' : 'info', showGsa);
 }
 
 /**
@@ -3027,7 +4032,8 @@ function showGsa() {
 	if (gsaModal) gsaModal.close();
 	gsaModal = openGsaResult({
 		outputs: g.outputs.map((o) => o.label), t: g.t, answer: g.answer, points: g.points, stats: g.stats,
-		timeUnit: state.raw.simulation?.time_unit ?? 'year',
+		timeUnit: g.timeUnit,
+		logTime: ed.chartScales(state.raw).xLog,
 		// Said rather than refused: the runs are still an answer about the
 		// model they were made of, and the reader may want exactly that.
 		stale: g.rev !== state.rev,
@@ -3040,9 +4046,127 @@ function showGsa() {
 
 function acceptGsaTable(m) {
 	if (!state.gsa || m.id !== state.gsa.runId) return;
-	if (m.gone) { gsaModal?.close(); flash('The sensitivity runs are no longer held.', 'warn'); return; }
+	if (m.gone) { gsaModal?.failed(RUNS_GONE); return; }
 	state.gsa.answer = m.answer;
 	gsaModal?.update({ answer: m.answer });
+}
+
+let sweepModal = null;
+
+/**
+ * A parameter sweep: which inputs, over which values, and what the outputs make
+ * of them. See ../domain/sweep.js for the runs and ./sweepdialog.js for the two
+ * windows.
+ *
+ * What there is to sweep is the parameters as a run reads them, which only a
+ * model that has been built can say, so the worker is asked first.
+ */
+async function openSweep() {
+	if (state.running) { flash('A run is already going. Stop it first.', 'warn'); return; }
+	const { rev } = state;
+	const still = whileOpen();
+	const from = frontWindow();
+	const slow = setTimeout(() => flash('Reading the model’s parameters…', 'info'), 400);
+	let variables = null;
+	let refused = null;
+	try {
+		variables = await askVariables();
+	} catch (e) {
+		refused = e;
+	} finally {
+		clearTimeout(slow);
+	}
+	// Another model, a run or another window, by the time they are here.
+	if (!still() || state.running || cameInFront(from)) return;
+	// Edited while they were on their way: asked of the model as it is.
+	if (state.rev !== rev) { openSweep(); return; }
+	if (refused) { flash(`A parameter sweep needs a model that builds. ${whyOf(refused, String(refused))}`, 'warn'); return; }
+	const inputs = sweepInputs(variables);
+	if (!inputs.length) { flash('This model has no parameters to vary.', 'warn'); return; }
+	const chosen = state.selection?.kind === 'parameter' ? state.selection.name : null;
+	state.sweepSetup = setupFrom(inputs, {
+		last: state.sweepSetup, record: state.raw.simulation?.sweep ?? null, prefer: chosen,
+	});
+	openSweepSetup({
+		inputs, setup: state.sweepSetup,
+		lastSolveMs: state.lastSolveMs || null,
+		workers: (runs) => workersFor({ iterations: runs, cores: navigator.hardwareConcurrency || 1 }),
+		cores: chosenCores(),
+		endpoints: ed.endpoints(state.raw),
+		onRun: (choice) => {
+			chooseCores(choice.cores ?? null);
+			// Kept with the model, as a tornado's percentiles are, so that it can
+			// be had again. It changes no number in the model.
+			const sim = state.raw.simulation ?? (state.raw.simulation = {});
+			if (JSON.stringify(sim.sweep ?? null) !== JSON.stringify(choice.record)) {
+				sim.sweep = choice.record;
+				modelChanged({ layoutOnly: true, label: 'Change what is swept' });
+			}
+			const w = ensureWorker();
+			state.runId += 1;
+			state.sweepRev = state.rev;
+			state.sweepVariables = variables;
+			setRunning(true);
+			setLoadingStage('building');
+			clearError();
+			w.postMessage({
+				type: 'sweep', id: state.runId, project: structuredClone(engineRaw()),
+				sweep: { axes: choice.axes },
+				splitTimes: splitTimes(),
+				// No engine runs a sweep, whichever is chosen beside Run.
+				limits: null, engine: null,
+				blocks: choice.blocks,
+				stat: 'max', at: 0, wantLabel: chartedFirst(),
+				workers: workerLimit(),
+				cores: chosenCores(),
+			});
+		},
+	});
+}
+
+function acceptSweep(m) {
+	// Of a run stopped since, or made again: not this one's to end.
+	if (m.id !== state.runId) return;
+	setRunning(false);
+	state.sweep = {
+		...m, runId: m.id, rev: state.sweepRev ?? state.rev, variables: state.sweepVariables ?? [], look: {},
+		timeUnit: state.runUnit ?? modelTimeUnit(),
+	};
+	const { failed } = m.stats;
+	showAnswer(`Sweep: ${m.points.toLocaleString()} runs in ${(m.stats.ms / 1000).toFixed(1)} s${coresText(m.stats)}${
+		failed ? `, and ${failed.toLocaleString()} did not finish` : ''}.`, failed ? 'warn' : 'info', showSweep);
+}
+
+/**
+ * The last sweep's answer, in its window: when the runs come in, and from
+ * Analyse ▾ → Parameter sweep result… after it has been closed, as it was left.
+ */
+function showSweep() {
+	const s = state.sweep;
+	if (!s) return;
+	sweepModal?.close();
+	sweepModal = openSweepResult({
+		outputs: s.outputs, variables: s.variables, t: s.t, points: s.points, stats: s.stats, answer: s.answer, look: s.look,
+		timeUnit: s.timeUnit, logs: ed.chartScales(state.raw), name: ed.modelName(state.raw),
+		stale: s.rev !== state.rev,
+		onAsk: (ask) => ensureWorker().postMessage({ type: 'sweep-table', id: s.runId, ...ask }),
+		onTry: (values) => runAtValues(values, { keep: false }),
+		onTake: (values, label) => runAtValues(values, { keep: true, label }),
+		onPicture: (of, kind, name) => savePictureOf(of, kind, { name }),
+		onSave: async (name, text) => {
+			const where = await saveExport(fileName([name], 'csv'), text, 'csv');
+			if (where != null) flash(`Saved ${text.split('\n').length - 1} rows${where}.`, 'info');
+		},
+		onCopy: copyText,
+		onClose: () => { sweepModal = null; },
+	});
+}
+
+function acceptSweepTable(m) {
+	if (!state.sweep || m.id !== state.sweep.runId) return;
+	if (m.gone) { sweepModal?.letGo(); return; }
+	state.sweep.answer = m.answer;
+	sweepModal?.update(m.answer);
 }
 
 /**
@@ -3055,8 +4179,8 @@ function acceptGsaTable(m) {
  * not sent to the page.
  */
 function openSensitivity(at = null, index = null, translate = 'none', family = 'regression', inputs = null) {
-	const prob = currentProb();
-	if (!prob) { flash('Run the model probabilistically first.', 'warn'); return; }
+	const prob = sampleToAsk(sensModal);
+	if (!prob) return;
 	const target = sensitivityTarget(prob, state.results, state.selected, index);
 	if (!target) {
 		flash('The probabilistic run kept no series to ask about.', 'warn');
@@ -3067,17 +4191,12 @@ function openSensitivity(at = null, index = null, translate = 'none', family = '
 		flash(`That line was not part of the probabilistic run — showing `
 			+ `${prob.outputs[which].label} instead. Pick another under “Of”.`, 'warn');
 	}
-	state.sensFor = { index: which, label: prob.outputs[which]?.label ?? '' };
-	ensureWorker().postMessage({
+	state.sensFor = { prob, index: which, from: frontWindow() };
+	// Under the *probabilistic* run's id (`askSample`), not the current one: the
+	// worker keeps one sample, under the id of the run that drew it, and answers
+	// only questions that name it.
+	const why = askSample({
 		type: 'sensitivity',
-		// The *probabilistic* run's id, not the current one. The worker keeps
-		// one sample, under the id of the run that drew it, and answers only
-		// questions that name it -- so asked under `state.runId`, this went
-		// unanswered the moment anything else had been run since, and the
-		// worker's refusal was a silent `return`. The button did nothing at
-		// all: no dialog, no notice, nothing in the strip. `askProbMatrices`
-		// below has always got this right; this is the same rule.
-		id: prob.runId,
 		index: which,
 		// A number, the string `peak` -- "wherever this output is largest on
 		// average" -- or `max`, each realisation's own peak. Only the worker
@@ -3095,6 +4214,7 @@ function openSensitivity(at = null, index = null, translate = 'none', family = '
 		// them when absent.
 		inputs: Array.isArray(inputs) ? inputs : undefined,
 	});
+	if (why) queueMicrotask(() => tellWindow(sensModal, why));
 }
 
 /**
@@ -3109,19 +4229,16 @@ function openSensitivity(at = null, index = null, translate = 'none', family = '
 let sensModal = null;
 
 function acceptSensitivity(m) {
-	// The worker no longer holds that sample -- it keeps one, and a later
-	// probabilistic run has replaced it. Said rather than dropped: the reader
-	// pressed a button and is owed an answer, even when the answer is no.
-	if (m.gone) {
-		state.sensFor = null;
-		sensModal?.close();
-		flash('The realisations that answer this are no longer held — '
-			+ 'run the model probabilistically again.', 'warn');
-		return;
-	}
-	const prob = currentProb();
+	// Asked for by a window that has been closed since, and by nobody after it.
+	if (!state.sensFor) return;
+	// Of the sample it was asked of, as in `acceptSummary`.
+	const { prob } = state.sensFor;
+	if (m.id !== prob.runId) return;
+	// Held no more. Said rather than dropped: the reader pressed a button and is
+	// owed an answer, even when the answer is no.
+	if (m.gone) { sampleGone(prob, sensModal); return; }
 	const answer = {
-		output: prob?.outputs[m.index]?.label ?? state.sensFor?.label ?? '',
+		output: prob.outputs[m.index]?.label ?? '',
 		index: m.index,
 		t: m.t,
 		at: m.at,
@@ -3133,21 +4250,24 @@ function acceptSensitivity(m) {
 		kept: m.kept ?? null,
 		sampled: m.sampled ?? [],
 		using: m.using ?? null,
-		iterations: prob?.iterations ?? 0,
+		iterations: prob.iterations,
 		// The sample is of the model before an edit: the answer is about that
 		// model, and the dialog says so, as the global analysis's does.
 		stale: probStale(prob),
 	};
 	if (sensModal) { sensModal.update(answer); return; }
-	sensModal = openSensitivityDialog({
-		...answer,
-		// Only what the run kept: those are the series it can answer for, and
-		// the picker should not offer one it would refuse. Not the varied
-		// parameters, which are what it answers *with*.
-		outputs: (prob?.outputs ?? []).filter((o) => !o.varied).map((o) => o.label),
-		timeUnit: state.raw.simulation?.time_unit ?? 'year',
-		onAsk: ({ index, at, translate, family, inputs }) => openSensitivity(at, index, translate, family, inputs),
-		onClose: () => { sensModal = null; },
+	whenHandsAreFree('What drove it is worked out.', state.sensFor.from, () => {
+		sensModal = openSensitivityDialog({
+			...answer,
+			// Only what the run kept: those are the series it can answer for, and
+			// the picker should not offer one it would refuse. Not the varied
+			// parameters, which are what it answers *with*.
+			outputs: prob.outputs.filter((o) => !o.varied).map((o) => o.label),
+			timeUnit: prob.timeUnit,
+			logTime: ed.chartScales(state.raw).xLog,
+			onAsk: ({ index, at, translate, family, inputs }) => openSensitivity(at, index, translate, family, inputs),
+			onClose: () => { sensModal = null; state.sensFor = null; },
+		});
 	});
 }
 
@@ -3174,8 +4294,8 @@ function openLocalSensitivity() {
 			&& !(sys.layout.wastes ?? []).length
 			&& !(sys.layout.events ?? []).length;
 	} catch (e) {
-		showError({ name: e.name ?? 'Error', message: e.message, blockName: e.blockName ?? null });
-		flash(`Sensitivity needs a model that builds. ${e.message}`, 'warn');
+		showError(errorParts(e));
+		flash(`Sensitivity needs a model that builds. ${whyOf(e, String(e))}`, 'warn');
 		return;
 	}
 	if (!slots.length) { flash('This model has no parameters to differentiate against.', 'warn'); return; }
@@ -3187,6 +4307,7 @@ function openLocalSensitivity() {
 			const w = ensureWorker();
 			const raw = engineRaw();
 			state.runId = (state.runId ?? 0) + 1;
+			state.dydpRev = state.rev;
 			// Its clock counted against the model's output times, as a run's is.
 			countAgainst(raw);
 			setRunning(true);
@@ -3206,119 +4327,153 @@ function openLocalSensitivity() {
 
 /** The sensitivities are in. */
 function acceptLocalSensitivity(m) {
+	// Of a run stopped since, or made again: not this one's to end.
+	if (m.id !== state.runId) return;
 	setRunning(false);
-	openLocalSensitivityResult({
+	state.dydp = { ...m, rev: state.dydpRev ?? state.rev, timeUnit: state.runUnit ?? modelTimeUnit() };
+	showAnswer(`dy/dp: ${plural(m.chosen.length, 'parameter')} in ${(m.stats.ms / 1000).toFixed(1)} s.`, 'info', showLocalSensitivity);
+}
+
+let dydpModal = null;
+
+/** The last of them, in their window: when they come in, and from Analyse ▾ → Sensitivity, dy/dp result… after that has been closed. */
+function showLocalSensitivity() {
+	const m = state.dydp;
+	if (!m) return;
+	dydpModal?.close();
+	dydpModal = openLocalSensitivityResult({
 		t: m.t,
 		chosen: m.chosen,
 		states: m.states,
-		timeUnit: state.raw.simulation?.time_unit ?? 'year',
+		timeUnit: m.timeUnit,
+		logTime: ed.chartScales(state.raw).xLog,
 		stats: m.stats,
+		stale: m.rev !== state.rev,
+		// Opened again as it was left.
+		which: m.which,
+		onWhich: (which) => { m.which = which; },
+		onClose: () => { dydpModal = null; },
 	});
 }
 
 /**
  * The realisation matrices for a few series, from the worker that holds them.
  *
- * One request outstanding at a time, which is all an export needs and is why
- * this is a variable rather than a table. Matched against the probabilistic
- * run's own id: `state.runId` has moved on if anything has been run since, and
- * a reply for a run whose result has been replaced is not an answer to this.
+ * Several can be on their way at once -- a table of one realisation, another
+ * number typed over it, an export -- and each question has a key of its own
+ * that its answer brings back, so none is given another's. Asked under the
+ * probabilistic run's own id: `state.runId` has moved on if anything has been
+ * run since.
  */
-let probMatrixWait = null;
+const probMatrixWaits = new Map();
+let probMatrixKeys = 0;
 
 function acceptProbMatrix(m) {
-	const wait = probMatrixWait;
-	if (!wait || m.id !== wait.id) return;
-	probMatrixWait = null;
-	wait.resolve(m.gone ? null : m);
+	const wait = probMatrixWaits.get(m.key);
+	probMatrixWaits.delete(m.key);
+	wait?.resolve(m.gone ? null : m);
+	if (m.gone && m.id === state.prob?.runId) letSampleGo(state.prob.engine ? ENGINE_GONE : STOPPED);
 }
 
+/** Resolves with them, or with null where the sample is held no more; rejects, saying why, where they could not be had. */
 function askProbMatrices(indices, want = 'all', { compact = false } = {}) {
-	const id = currentProb()?.runId;
-	if (id == null) return Promise.resolve(null);
-	return new Promise((resolve) => {
-		probMatrixWait = { id, resolve };
+	const prob = currentProb();
+	if (!prob || prob.detached) return Promise.resolve(null);
+	return new Promise((resolve, reject) => {
+		const key = ++probMatrixKeys;
+		probMatrixWaits.set(key, { resolve, reject });
 		// `compact`: a series that cannot change over the run comes back as one
 		// row, the value in each realisation, rather than that row at every
 		// time -- which is what a file wants of it (../io/resultfile.js).
-		ensureWorker().postMessage({ type: 'prob-matrix', id, indices, want, compact });
+		ensureWorker().postMessage({ type: 'prob-matrix', id: prob.runId, key, indices, want, compact });
 	});
 }
 
 /**
- * How long Stop waits for the worker to say it has closed its own workers.
+ * How long Stop waits for the worker to say that it has heard, and then for what
+ * was going to come to its end.
  *
- * Long enough for a message to cross twice on a busy machine, short enough
- * that nobody sees it. If it passes, the worker is terminated anyway -- which
- * is the deterministic case, where nothing was ever going to answer.
+ * The first is long enough for a message to cross twice on a busy machine and
+ * short enough that nobody sees it: a solve, one long synchronous call, hears
+ * nothing, and its worker is ended when this has passed. The second is for one
+ * that did hear, and has only to leave what it was waiting for.
  */
 const STOP_GRACE = 250;
+const STOP_SETTLE = 2000;
+
+/** Whether a Stop is waiting for the worker to come to rest: until it has, the run is still going. */
+let stopping = false;
+
+/**
+ * Nothing is to run once the run that is going is over.
+ *
+ * Stop means stop: an edit made while this run was going does not get to start
+ * another one the moment this one dies. Both halves of that -- the run already queued
+ * behind this one, and the timer of an edit whose 350 milliseconds have not elapsed
+ * yet, which would otherwise queue one an instant after the Stop. Nor does a control
+ * of the app that moved during it, nor its spread.
+ */
+function oweNothing() {
+	runWanted = null;
+	clearTimeout(autoRunTimer);
+	autoRunTimer = null;
+	appRunWanted = false;
+	appSampleWanted = false;
+	clearTimeout(appRunTimer);
+	appRunTimer = null;
+}
+
+/**
+ * Ends the run that is going -- of any kind: a sample, a sweep, a saved run being read
+ * -- as another model takes the place of the one it is of.
+ *
+ * Left to go on, it ended over the other model: its curves on that one's chart, on its
+ * clock and in its unit of time, under a line that they were out of date by every
+ * difference there is between the two; or its window, over a model without the blocks it
+ * names. And the other model waited for it before it could be run.
+ *
+ * Its worker is not waited for, as Stop waits: nothing it holds is on show any more, and
+ * the next run has one of its own. But it is told, and has a moment before it is ended,
+ * for the workers that it shares a sample over, which it alone can end, and for a job
+ * that an engine does for it.
+ */
+function endRunOfLeftModel(title, results) {
+	oweNothing();
+	if (!state.running) return;
+	state.runId += 1;
+	const left = worker;
+	if (left) {
+		worker = null;
+		left.onmessage = null;
+		endWorker(left, { shared: true, wait: STOP_GRACE });
+		workerGone(REPLACED);
+		forgetEngineRun(results);
+	}
+	setRunning(false);
+	flash(`The run of “${title}” was stopped: another model has been opened.`, 'info');
+}
 
 /**
  * Stop.
  *
  * `leaving` for the page left while the run goes, its runs let go of
- * (`letRunsGo`): the worker is terminated at once rather than given a moment
- * -- once the page is hidden it does nothing more, its timers included,
- * until it is shown again -- auto-run is left as it was, and nothing is said
- * on a page nobody sees.
+ * (`letRunsGo`): the worker is ended at once rather than given a moment --
+ * once the page is hidden it does nothing more, its timers included, until it
+ * is shown again -- auto-run is left as it was, and nothing is said on a page
+ * nobody sees.
  *
  * @param {{keepAutoRun?: boolean, leaving?: boolean}} [opts]
  */
 function cancelSimulation({ keepAutoRun = false, leaving = false } = {}) {
-	if (!state.running) return;
-	// Stop means stop: an edit made while this run was going does not get to
-	// start another one the moment this one dies. Both halves of that -- the
-	// run already queued behind this one, and the timer of an edit whose 350
-	// milliseconds have not elapsed yet, which would otherwise queue one an
-	// instant after the Stop.
-	runWanted = false;
-	clearTimeout(autoRunTimer);
-	autoRunTimer = null;
-	// Nor does a control of the app that moved during it, nor its spread.
-	appRunWanted = false;
-	appSampleWanted = false;
-	clearTimeout(appRunTimer);
-	appRunTimer = null;
-
-	// Terminated, not asked. A message to a worker is only delivered between
-	// turns of its event loop, and a solve is one long synchronous call -- so
-	// `postMessage({type:'cancel'})` sat in the queue until the run it was
-	// meant to stop had already finished. The flag the solvers poll
-	// (`signal.aborted`, runner.js) could never change while it mattered, and
-	// Stop did nothing but stay lit while a core kept burning.
-	//
-	// Two things the message *can* reach, and both get a moment to hear it.
-	// The Pyodide download is awaited and therefore yields. And a probabilistic
-	// run shared over the cores leaves this worker idle -- it is waiting on the
-	// workers it started, not solving -- so `cancel` is delivered, and it is
-	// the only chance anything has to kill those children: terminating their
-	// parent leaves them holding a core each and a matrix each with nothing
-	// able to talk to them.
-	//
-	// So: ask, wait a moment for the worker to say the children are gone, and
-	// terminate whether it answered or not. A deterministic run never answers,
-	// because it is one long synchronous call -- which is why terminating
-	// exists at all -- and the wait is short enough to be invisible.
-	// The scenarios running beside it go the same way, and at once: each is
-	// one long synchronous solve in a worker of its own, which nothing but
-	// terminating reaches.
+	if (!state.running || (stopping && !leaving)) return;
+	oweNothing();
+	// And what the run itself has still to say, done as Stop was pressed, is
+	// nobody's: the results on screen are the ones that were there.
+	state.runId += 1;
+	// The scenarios beside it are ended at once: each is one long synchronous
+	// solve in a worker of its own, which nothing but that reaches.
 	stopScenarios();
-	if (worker) {
-		const going = worker;
-		worker = null;
-		detachResults(leaving ? LEFT : true);
-		let done = false;
-		const kill = () => {
-			if (done) return;
-			done = true;
-			going.terminate();
-		};
-		going.addEventListener('message', (ev) => { if (ev.data?.type === 'cancelled') kill(); });
-		going.postMessage({ type: 'cancel' });
-		if (leaving) kill();
-		else setTimeout(kill, STOP_GRACE);
-	}
+
 	// Stop is a statement about auto-run as much as about this run. Left on, the
 	// next edit -- or the one already typed, 350 ms ago -- starts the very run
 	// that was just stopped, and the only way out is to keep pressing Stop
@@ -3337,12 +4492,67 @@ function cancelSimulation({ keepAutoRun = false, leaving = false } = {}) {
 		if (box) box.checked = false;
 	}
 
-	// The run this was stopping will never report, so nothing else will take
-	// the interface out of its running state.
-	setRunning(false);
-	// A result already on screen is the *previous* model's; `renderStaleness`
-	// is what says so, and it is called from `setRunning`.
-	if (!leaving) flash(wasAuto ? 'Stopped, and auto-run switched off.' : 'Stopped.', 'info');
+	if (leaving) {
+		worker?.postMessage({ type: 'cancel' });
+		dropWorker(LEFT);
+		setRunning(false);
+		return;
+	}
+	stopping = true;
+	setLoadingStage('stopping');
+	endWork().then(() => {
+		// Ended otherwise in the meantime: the page left, or the worker failed.
+		if (!stopping) return;
+		flash(wasAuto ? 'Stopped, and auto-run switched off.' : 'Stopped.', 'info');
+		// The run will never report, so nothing else takes the interface out of
+		// its running state -- and what is drawn is brought back from it, which
+		// has a word of its own where a line of it can be had no more.
+		setRunning(false);
+	});
+}
+
+/**
+ * Has the page's worker stop what it is at, and resolves when it is at rest.
+ *
+ * Asked first, since a message can reach it and can not. It is delivered only
+ * between turns of the worker's event loop, and a solve is one long synchronous
+ * call: with no answer in `STOP_GRACE` the worker is ended, and what it held goes
+ * with it. But a worker that is waiting hears it -- for the Python runtime to
+ * come down, for an engine, or for the workers it shares a probabilistic run
+ * over, which it alone can end: its own end would leave each of them a core and
+ * a matrix with nothing able to talk to them. Such a worker says that it has
+ * heard (`cancelled`), and when what was going has ended says what it holds still
+ * (`settled`): the run on show and its sample, for which it goes on answering.
+ * So stopping a probabilistic run takes nothing away that was there before it.
+ */
+function endWork() {
+	const going = worker;
+	if (!going) return Promise.resolve();
+	return new Promise((resolve) => {
+		let timer = 0;
+		const rest = () => {
+			clearTimeout(timer);
+			going.removeEventListener('message', hear);
+			resolve();
+		};
+		const end = () => {
+			if (worker === going) dropWorker(STOPPED);
+			rest();
+		};
+		const hear = ({ data: m }) => {
+			if (m?.type === 'cancelled') {
+				clearTimeout(timer);
+				timer = setTimeout(end, STOP_SETTLE);
+			} else if (m?.type === 'settled') {
+				if (worker === going && state.results && m.run !== state.results.runId) letGoOf(state.results, STOPPED);
+				if (worker === going && state.prob && m.sample !== state.prob.runId) letSampleGo(STOPPED);
+				rest();
+			}
+		};
+		going.addEventListener('message', hear);
+		timer = setTimeout(end, STOP_GRACE);
+		going.postMessage({ type: 'cancel' });
+	});
 }
 
 /**
@@ -3369,56 +4579,41 @@ function letRunsGo() {
 	const held = !!worker;
 	const going = state.running;
 	if (going) cancelSimulation({ leaving: true });
-	if (worker) {
-		worker.terminate();
-		worker = null;
-		detachResults(LEFT);
-	}
+	dropWorker(LEFT);
 	let beside = 0;
 	let scenarios = 0;
 	for (const e of state.scenarioRuns.values()) {
 		if (!e.worker) continue;
 		try { e.worker.terminate(); } catch { /* gone already */ }
 		e.worker = null;
-		if (e.r) letGoOf(e.r);
+		letGoOf(e.r, LEFT);
 		scenarios += 1;
 	}
 	for (const run of state.stored?.runs ?? []) {
 		if (!run.worker) continue;
 		try { run.worker.terminate(); } catch { /* gone already */ }
 		run.worker = null;
-		if (run.r) letGoOf(run.r);
+		letGoOf(run.r, LEFT);
 		beside += 1;
 	}
 	// The careful run of *Check the run*, which holds a copy of the run's states.
 	const checking = !!checkWorker;
 	if (checking) stopCheck?.();
-	if (!held && !going && !scenarios && !beside && !checking) return null;
-	if (held) {
-		if (state.results?.detached === LEFT) letGoOf(state.results);
-		if (state.prob) state.prob.detached = LEFT;
-		// A search the worker was making, and a save it was writing out, which
-		// went with it.
-		if (state.optOpen?.searching) state.optOpen.failed('The search stopped when the page was left: run it again.');
-		datasetWaiting?.({ ok: false, why: 'The run was let go when the page was left.' });
+	// And what holds no run, and says in its own window that it stopped: a
+	// verification, and a search.
+	const asking = !!verifyWorker || !!searchWorker;
+	if (verifyWorker) stopVerify('Stopped when the page was left.', { now: true });
+	if (searchWorker) {
+		endSearch({ now: true });
+		state.optOpen?.failed('The search stopped when the page was left: run it again.');
 	}
-	forgetEngineClient();
-	return { beside };
+	const any = held || going || scenarios || beside || checking;
+	if (any || asking) forgetEngineClient();
+	return any ? { beside } : null;
 }
 
-/**
- * Results whose worker the page let go of as it was left: marked so, and
- * whatever waited on their series told now, as by a worker that could not
- * send them -- nothing else will answer it.
- */
-function letGoOf(r) {
-	r.detached = LEFT;
-	r.worker = null;
-	r.asked?.clear();
-	const failed = new Error('The run was let go when the page was left.');
-	for (const done of r.onColumns ?? []) done(failed);
-	r.onColumns = [];
-}
+/** Whether the run was begun, or stopped, with the keyboard on its button. */
+let runHadIt = false;
 
 /**
  * @param {boolean} on
@@ -3428,11 +4623,33 @@ function letGoOf(r) {
  */
 function setRunning(on, { keepStatus = false } = {}) {
 	state.running = on;
-	if (!on) state.primaryBusy = false;
+	if (on) state.runUnit = modelTimeUnit();
+	// A probabilistic run over with no sample of its own -- stopped, or failed --
+	// leaves the one before it, which was put away while it went.
+	const sampleBack = !on && state.probRunning;
+	if (!on) {
+		state.primaryBusy = false;
+		state.probRunning = false;
+		state.curvesOwed = false;
+		state.rowsOwed = false;
+		stopping = false;
+	}
 	// A pool is one run's: the next says what it is on for itself.
 	state.pool = null;
-	$('#run').disabled = on;
-	$('#cancel').hidden = !on;
+	const stop = $('#cancel');
+	const go = $('#run');
+	// The button pressed waits for the run, or goes away with it, and has the
+	// keyboard again when the run is over -- Run, for both: a second press of
+	// the one key would stop what the first started. A button that waits is
+	// left, or some browsers give it the keys all the same.
+	runHadIt = on ? runHadIt || document.activeElement === go : runHadIt || document.activeElement === stop;
+	if (on && document.activeElement === go) go.blur();
+	go.disabled = on;
+	stop.hidden = !on;
+	if (!on) {
+		if (runHadIt && nobodyHasIt()) go.focus({ preventScroll: true });
+		runHadIt = false;
+	}
 	// The progress slot in the footer keeps its space and only appears, so the
 	// status line beside it never shifts when a run starts.
 	$('#run-progress').classList.toggle('is-on', on);
@@ -3455,13 +4672,19 @@ function setRunning(on, { keepStatus = false } = {}) {
 	stopRunClock();
 	// A run that brought no results of its own -- a sample, a tornado, a Stop
 	// -- leaves the line blank; the results on screen are still the ones it
-	// described, so it is put back. Not when the model has moved since: those
-	// results are stale, and the line would describe a model no longer here.
+	// described, whether a worker holds them or not, so it is put back. Not when
+	// the model has moved since: those results are stale, and the line would
+	// describe a model no longer here.
 	if (statusOwed) {
 		statusOwed = false;
-		if (state.results && state.results.rev === state.rev && !state.results.detached) setStatus(state.results);
+		if (state.results && state.results.rev === state.rev) setStatus(state.results);
+		// An edit made while it went: nothing was said of it then.
+		else renderStaleness();
 	}
 	paintAppStatus();
+	if (sampleBack) showSampleAgain();
+	// The matrix, where its view was opened while the run went.
+	if (jacobianUp() && !generated.pattern) renderJacobian();
 	// A control of the app that moved while this run was going: its run is
 	// the one owed now, at wherever the controls stand -- which is also every
 	// move made in between, since a run is made at the controls' values and
@@ -3478,17 +4701,33 @@ function setRunning(on, { keepStatus = false } = {}) {
 		runAppSample();
 		return;
 	}
+	// A scenario ticked while an analysis or a sample went, which a run that is
+	// owed takes with it.
+	const lacking = scenariosWanted;
+	scenariosWanted = false;
+	if (lacking && !runWanted) { runLackingScenarios(); return; }
 	// Here rather than in `acceptResults`, so that a run which failed or was
 	// stopped still lets the edits made during it have their turn. Only if
 	// they left the model dirty: what the run that just finished computed may
 	// already be this model's.
 	if (!runWanted) return;
-	runWanted = false;
-	const manual = runWantedManual;
-	runWantedManual = false;
+	const wanted = runWanted;
+	runWanted = null;
+	// One at other values than the model's is owed whatever the model is.
+	if (wanted.substitute) { runSimulation(wanted); return; }
 	if (!state.dirty) return;
 	if (state.autoRun) scheduleAutoRun();
-	else if (manual) runSimulation({ manual: true });
+	else if (wanted.manual) runSimulation({ manual: true });
+}
+
+/** The sample there was before a probabilistic run that came to nothing, drawn again wherever a sample is. */
+function showSampleAgain() {
+	if (!state.prob) return;
+	renderResults();
+	renderSidebar();
+	renderRail();
+	renderStaleness();
+	renderAppResults();
 }
 
 /**
@@ -3569,7 +4808,7 @@ function paintProgress() {
 		bar.removeAttribute('data-loading');
 	}
 	bar.value = f;
-	const unit = state.raw?.simulation?.time_unit ?? '';
+	const unit = state.runUnit ?? modelTimeUnit();
 	const pool = poolNote(state.pool);
 	// A sampled run's count as well: of eight thousand realisations one per
 	// cent is eighty, and the count is what the time left is worked out from.
@@ -3663,7 +4902,7 @@ async function findEngines() {
 	engines.token = token;
 	let info = null;
 	try {
-		const res = await fetch('/engine/info', { headers: { 'X-Kompartment-Token': token } });
+		const res = await engineFetch('/engine/info', token);
 		if (res.ok) info = await res.json();
 	} catch { /* no server, no engines */ }
 	if (!info?.engines) return;
@@ -3696,7 +4935,7 @@ function renderEngineChoice() {
 function engineFor() {
 	if (!engines.token || engines.chosen === 'browser') return null;
 	if (!engines.info?.engines[engines.chosen]?.available) return null;
-	return { name: engines.chosen, token: engines.token, client: engines.client };
+	return { name: engines.chosen, token: tokenNow(engines.token), client: engines.client };
 }
 
 /**
@@ -3717,9 +4956,7 @@ function scenarioEngine(name) {
  */
 function forgetEngineClient() {
 	if (!engines.token) return;
-	fetch(`/engine/clients/${encodeURIComponent(engines.client)}/forget`, {
-		method: 'POST', headers: { 'X-Kompartment-Token': engines.token }, keepalive: true,
-	}).catch(() => {});
+	engineFetch(`/engine/clients/${encodeURIComponent(engines.client)}/forget`, engines.token, { method: 'POST', keepalive: true }).catch(() => {});
 }
 
 /**
@@ -3731,9 +4968,9 @@ function forgetEngineClient() {
  */
 const ALIVE_EVERY = 10_000;
 
-/** Whether something this page asked of an engine may be going: a run of any kind, a scenario beside it, a calibration. */
+/** Whether something this page asked of an engine may be going: a run of any kind, a scenario beside it, a calibration, a verification. */
 function waitingOnEngine() {
-	return state.running || scenariosBusy() || !!state.optOpen?.searching;
+	return state.running || scenariosBusy() || !!searchWorker || !!verifyWorker;
 }
 
 /**
@@ -3750,17 +4987,13 @@ function sayAlive() {
 	const keeping = (state.stored?.runs ?? []).some((run) => run.engineRun);
 	if (!waitingOnEngine() && !(keeping && Date.now() - keptAliveAt >= KEPT_ALIVE_EVERY)) return;
 	if (keeping) keptAliveAt = Date.now();
-	fetch(`/engine/clients/${encodeURIComponent(engines.client)}/alive`, {
-		method: 'POST', headers: { 'X-Kompartment-Token': engines.token },
-	}).catch(() => {});
+	engineFetch(`/engine/clients/${encodeURIComponent(engines.client)}/alive`, engines.token, { method: 'POST' }).catch(() => {});
 }
 
 /** Tells the engine holding a run that the page has let go of it. Kept alive: the page may be going. */
 function forgetEngineRun(r) {
 	if (!r?.engineRun || !engines.token) return;
-	fetch(`/engine/runs/${r.engineRun}/forget`, {
-		method: 'POST', headers: { 'X-Kompartment-Token': engines.token }, keepalive: true,
-	}).catch(() => {});
+	engineFetch(`/engine/runs/${r.engineRun}/forget`, engines.token, { method: 'POST', keepalive: true }).catch(() => {});
 }
 
 const LOADING_STAGE = {
@@ -3778,6 +5011,8 @@ const LOADING_STAGE = {
 	// A whole solve of a model so far only solved in parts, to find out which
 	// is the quicker here: see `splitKnowledge`.
 	comparing: 'Solving whole this once, to compare with solving in parts…',
+	// Asked to stop, and not yet at rest: see `endWork`.
+	stopping: 'Stopping…',
 	// On an engine on this machine (see `engineFor`): `{engine}` is its name.
 	'engine-sending': 'Sending the model to {engine}…',
 	'engine-starting': 'Starting {engine}…',
@@ -3793,6 +5028,9 @@ const LOADING_STAGE = {
 	'engine-opening': 'Opening the run on {engine}…',
 };
 
+/** A stage in words, `detail` being the engine it is about where it is about one. */
+const stageSaid = (stage, detail) => (LOADING_STAGE[stage] ?? String(stage)).replace('{engine}', ENGINE_NAMES[detail] ?? 'the engine');
+
 function setLoadingStage(stage, detail) {
 	const bar = $('#progress');
 	const text = $('#progress-pct');
@@ -3807,14 +5045,16 @@ function setLoadingStage(stage, detail) {
 	bar.setAttribute('data-loading', stage);
 	const pool = poolNote(state.pool);
 	const engine = String(stage).startsWith('engine-');
-	const words = (LOADING_STAGE[stage] ?? String(stage)).replace('{engine}', ENGINE_NAMES[detail] ?? 'the engine');
-	text.textContent = words + (pool.text ? ` · ${pool.text}` : '');
+	text.textContent = stageSaid(stage, detail) + (pool.text ? ` · ${pool.text}` : '');
 	text.title = engine ? pool.title : (detail || pool.title);
 }
 
 /**
  * Called after any edit. Re-renders the views and re-runs, unless the last
  * solve was slow enough that doing so on every keystroke would be annoying.
+ *
+ * @returns {boolean} false where it was taken back, as it would have changed a
+ *   locked block (`heldBack`): the model is then the one from before it
  */
 function modelChanged(opts = {}) {
 	modelEdits += 1;
@@ -3831,14 +5071,28 @@ function modelChanged(opts = {}) {
 	// edit arrives through this one function, so this is the one place a lock
 	// cannot be walked round. What it does is put the block back, not refuse
 	// the whole edit -- an edit that touched one locked block and four others
-	// should keep the four.
-	const held = restoreLocked();
-	state.dirty = true;
+	// should keep the four. The edits that cannot be taken apart so, a new name
+	// or a deletion, are refused before they are made: `refuseLocked` in
+	// ../domain/edit.js.
+	const held = qa.restoreLocked(state.raw, state.locked);
 	ed.pruneLayout(state.raw);
+	// A block made away from the diagram gets its place on it here, as the
+	// diagram would give it when it next draws: that was after the step was
+	// recorded, and doing the edit again laid it out anew.
+	ed.autoLayout(state.raw);
 	// A flux unit follows from its donor, that donor's unit and the model's
 	// time unit -- any of which this edit may have been. Re-deriving once here
 	// covers every path, including the matrix editor and the JSON tab.
 	ed.syncDerivedUnits(state.raw);
+	const reached = heldBack(state.raw);
+	if (reached) {
+		backToLastStep();
+		// Every view, whatever the edit would have asked for: the model is another object.
+		republish({ soft: true });
+		flash(reached, 'warn');
+		return false;
+	}
+	state.dirty = true;
 	// After both of those, so that a step back lands on a model that is
 	// already settled rather than on one the next edit would have tidied.
 	undoStack.record(state.raw, viewNow(), {
@@ -3851,6 +5105,7 @@ function modelChanged(opts = {}) {
 		// changed a value rather than the shape of anything.
 		hint: state.settingsFor ?? state.selection?.name ?? null,
 	});
+	faultLine?.settled({ asStep: true });
 	if (!opts.layoutOnly) {
 		state.rev += 1;
 		// The last run's failure was about the model as it was. Editing it --
@@ -3864,60 +5119,69 @@ function modelChanged(opts = {}) {
 		// And the build's, which is looked for again straight away.
 		recheckBuild();
 	}
+	// Before the model is shown: a view asks this which blocks can be typed in.
+	state.locked = qa.lockedCopies(state.raw);
 	republish(opts);
-	if (held.length) {
-		flash(`${held.join(', ')} ${held.length === 1 ? 'is' : 'are'} locked — `
-			+ `${held.length === 1 ? 'that change was' : 'those changes were'} put back. `
-			+ 'Unlock it under All settings to edit it.', 'warn');
-	}
-	rememberLocked();
+	sayHeld(held);
+	sayValuesGone();
+	return true;
 }
 
 /**
- * Puts back anything a lock is holding, and says which.
+ * Why an edit cannot stand, where what follows from it reaches a locked block:
+ * a flux has its unit and its lists from its donor, and the first compartment
+ * of a transport its lists from what the last one gives to, so an arrow drawn
+ * or a list changed elsewhere can come to one. That is no part of the edit that
+ * can be left out, as a value typed in the block itself is (`restoreLocked`).
+ * Null where nothing locked is reached -- nor where the model as its last step
+ * left it would have come to the same, which is no doing of this edit.
  *
- * Compared by what a review was *about* — see `stamp` in ../domain/qa.js — so
- * moving a locked block on the diagram, or commenting on it, is not an edit a
- * lock has anything to say about.
+ * @param {object} raw  the model with the edit in it, settled
+ * @param {(name: string) => boolean} [counts]  which of the locked ones it is asked of
+ * @returns {EditError|null}
  */
-function restoreLocked() {
-	if (!state.locked.size) return [];
-	const broken = [];
-	for (const [name, copy] of state.locked) {
-		const found = ed.findBlock(state.raw, name);
-		if (!found) {
-			// Deleted, which is the most complete way of editing something.
-			// Put back where it was, in the collection it came from.
-			const list = state.raw[copy.collection] ?? (state.raw[copy.collection] = []);
-			list.push(structuredClone(copy.block));
-			broken.push(name);
-			continue;
-		}
-		if (qa.stamp(found.block) === copy.stamp) continue;
-		// Only the fields a review was about: a move or a comment stands.
-		const put = structuredClone(copy.block);
-		for (const key of Object.keys(found.block)) {
-			if (!(key in put) && qa.stamp({ [key]: found.block[key] }) !== '{}') delete found.block[key];
-		}
-		Object.assign(found.block, put);
-		broken.push(name);
-	}
-	return broken;
+function heldBack(raw, counts = () => true) {
+	const reached = qa.touchedLocks(raw, state.locked).filter(counts);
+	if (!reached.length || typeof undoStack.cur !== 'string') return null;
+	const was = JSON.parse(undoStack.cur);
+	ed.syncDerivedUnits(was);
+	const anyway = new Set(qa.touchedLocks(was, state.locked));
+	const names = reached.filter((name) => !anyway.has(name));
+	return names.length ? ed.heldByLock(names) : null;
 }
 
-/** What the locked blocks are now, for the next edit to be compared against. */
-function rememberLocked() {
-	state.locked.clear();
-	if (!qa.enabled(state.raw)) return;
-	for (const name of qa.lockedNames(state.raw)) {
-		const found = ed.findBlock(state.raw, name);
-		if (!found) continue;
-		state.locked.set(name, {
-			block: structuredClone(found.block),
-			collection: found.collection,
-			stamp: qa.stamp(found.block),
-		});
-	}
+/** The model as its last step left it, in place of the one an edit was begun on. */
+function backToLastStep() {
+	graph?.cancelGesture();
+	clearPendingCut();
+	state.raw = ed.keepStamps(JSON.parse(undoStack.cur), state.raw);
+	state.locked = qa.lockedCopies(state.raw);
+	followPicks();
+	const there = (name) => !!ed.findBlock(state.raw, name) || ed.systems(state.raw).includes(name);
+	if (state.selection && !there(state.selection.name)) state.selection = null;
+	state.picked = (state.picked ?? []).filter(there);
+	const system = graph?.currentSystem ?? '';
+	graph?.setSystem(system && ed.systems(state.raw).includes(system) ? system : '');
+}
+
+/**
+ * That values set per index have gone with the lists they were for, where the
+ * edit just made has taken some: see `takeValuesGone` in ../domain/edit.js.
+ *
+ * Once whoever made the edit has said what it did, since this is the part that
+ * was not asked for.
+ */
+function sayValuesGone(after) {
+	const said = describeValuesGone(ed.takeValuesGone(state.raw), after);
+	if (said) queueMicrotask(() => flash(said, 'warn'));
+}
+
+/** What a lock has just refused, in words. */
+function sayHeld(held) {
+	if (!held.length) return;
+	flash(`${held.join(', ')} ${held.length === 1 ? 'is' : 'are'} locked — `
+		+ `${held.length === 1 ? 'that change was' : 'those changes were'} put back. `
+		+ `Unlock ${held.length === 1 ? 'it in its' : 'them in their'} settings to edit ${held.length === 1 ? 'it' : 'them'}.`, 'warn');
 }
 
 /**
@@ -3950,7 +5214,7 @@ function republish(opts = {}) {
 	// Kept for next time, after the typing stops. Here rather than in
 	// `modelChanged` so that undo and redo are kept too: what the draft is
 	// for is the model on screen, however it got there.
-	draftKeeper.note(state.raw, draftMeta());
+	draftKeeper.note();
 	leaveLinkAddress();
 	renderEditorViews(opts);
 	// The JSON tab is rewritten when it is looked at (`selectTab`), not on
@@ -4004,6 +5268,9 @@ function viewNow() {
  * a hundred edits. See undo.js.
  */
 function timeTravel(back) {
+	// An edit that a fault of the tool's cut short is no step of its own, and
+	// is what there is to take back first.
+	if (back && faultLine?.takeBack()) return;
 	const step = back ? undoStack.undo() : undoStack.redo();
 	if (!step) {
 		flash(back ? 'Nothing left to undo.' : 'Nothing to redo.', 'info');
@@ -4016,15 +5283,24 @@ function timeTravel(back) {
 	// And a cut marked against the model being stepped away from means
 	// nothing against the one arriving.
 	clearPendingCut();
+	// What has the keyboard may be drawn again by the step, or go with it.
+	const giveBack = lendKeyboard();
 	const was = state.raw;
-	// The chart's scales are the model's, and so are the limits and the
-	// measurements on it, so a step can be a change to them -- one that
-	// changes no number and so redraws nothing unless asked.
-	const drawnFrom = () => JSON.stringify([ed.chartScales(state.raw), referencesOf(state.raw)]);
+	// The chart's scales and prefixes are the model's, and so are its axes and
+	// views saved by name and the limits and the measurements on it, so a step
+	// can be a change to them -- one that changes no number and so redraws
+	// nothing unless asked. So is what a sample is summed up by.
+	const drawnFrom = () => JSON.stringify([ed.chartScales(state.raw), ed.chartPrefixes(state.raw),
+		ed.chartPresets(state.raw), ed.chartViews(state.raw), referencesOf(state.raw)]);
 	const drawnWere = drawnFrom();
+	const summedWere = summedBy(state.raw);
 	// When the file was made and last saved are facts about the file, not
 	// edits: stepping back through the model leaves them as they are.
 	state.raw = ed.keepStamps(step.raw, state.raw);
+	// The locks are the ones of the model stepped to. Held against those of the
+	// model stepped away from, the next edit, of anything, put back a value that
+	// had just been taken back, with the lock that came after it.
+	state.locked = qa.lockedCopies(state.raw);
 	followPicks();
 	// A step back over the model being given another data file names the one
 	// it had: the page holds that one aside, and takes it up again.
@@ -4071,10 +5347,19 @@ function timeTravel(back) {
 	}
 	republish({ layoutOnly: step.layoutOnly });
 	if (drawnFrom() !== drawnWere) {
-		renderChartSettings();
+		// A name the step took away is not what the chart is at any more.
+		const opts = state.chartOpts;
+		if (opts.preset && !ed.chartPresets(state.raw).some((p) => p.name === opts.preset)) opts.preset = null;
+		for (const k of ['view', 'lastView']) {
+			if (opts[k] && !ed.chartViews(state.raw).some((v) => v.name === opts[k])) opts[k] = null;
+		}
+		renderPickBars();
 		if (shownRun()) renderChart();
 		refsWindow?.refresh();
 	}
+	sumUpAgain(summedWere);
+	keyboardBack();
+	if (nobodyHasIt()) giveBack({ preventScroll: true });
 	flash(`${back ? 'Undid' : 'Redid'}: ${step.label}`);
 }
 
@@ -4096,11 +5381,17 @@ function isTyping(node) {
 
 /** The two buttons, saying what they would take back or put back. */
 function renderUndoButtons() {
+	// Drawn again wherever the history has the model anew: see ./faultstrip.js.
+	faultLine?.settled();
 	const undo = $('#undo');
 	const redo = $('#redo');
 	if (!undo || !redo) return;
+	// The last step back pressed with a key leaves the keyboard with the way
+	// forward again, which there is now; and the other way about.
+	const on = [undo, redo].find((b) => b === document.activeElement && b.matches(':focus-visible'));
 	undo.disabled = !undoStack.canUndo;
 	redo.disabled = !undoStack.canRedo;
+	if (on?.disabled) (on === undo ? redo : undo).focus();
 	undo.title = undoStack.canUndo
 		? `Undo ${undoStack.undoLabel} (Cmd/Ctrl+Z)`
 		: 'Nothing to undo (Cmd/Ctrl+Z)';
@@ -4373,6 +5664,16 @@ function startValueFor(name, key = null) {
 }
 
 /**
+ * What a problem says, as it is read, where its block is named beside it: a
+ * refusal of the loader's begins with the block's name, for a place that names
+ * none.
+ */
+function faultWords({ where, message }) {
+	const said = String(message ?? '');
+	return asRead(where && said.startsWith(`${where}: `) ? said.slice(where.length + 2) : said);
+}
+
+/**
  * The problems that belong to a named block, one message each.
  *
  * The diagram marks a block rather than listing its faults, so a block with
@@ -4383,7 +5684,7 @@ function startValueFor(name, key = null) {
 function marksByName() {
 	const entries = state.problems
 		.filter((p) => p.where)
-		.map((p) => ({ where: p.where, level: 'error', message: `${p.what}: ${p.message}` }));
+		.map((p) => ({ where: p.where, level: 'error', message: `${p.what}: ${faultWords(p)}` }));
 	// The warnings too, in amber: a unit that disagrees with its equation, a
 	// far-field release delivered where it is counted twice. The model runs
 	// with them, which is why they are a different colour, and not why they
@@ -4393,17 +5694,17 @@ function marksByName() {
 	// a decision about a panel across the top of the window; a glyph beside a
 	// name costs nothing and is how a warning is found once the list is gone.
 	for (const w of state.warnings) {
-		entries.push({ where: w.name, level: 'warning', message: w.message });
+		entries.push({ where: w.name, level: 'warning', message: asRead(w.message) });
 	}
 	for (const w of runWarningsShown()) {
-		entries.push({ where: w.block, level: 'warning', message: `After the last run: ${w.message}` });
+		entries.push({ where: w.block, level: 'warning', message: `After the last run: ${asRead(w.message)}` });
 	}
 	// Not the values only results read, though: a landscape model has a
 	// concentration per object not there yet, thirty of them, and a mark on
 	// each would hide the ones that stop a run. Their own settings say it.
 	for (const w of startWarningsShown()) {
 		if (w.stops === false) continue;
-		entries.push({ where: w.block, level: 'warning', message: `At the start of a run: ${w.message}` });
+		entries.push({ where: w.block, level: 'warning', message: `At the start of a run: ${asRead(w.message)}` });
 	}
 	// And a fault found by building the model -- by the last run, or by the
 	// build behind the values at the start -- when it names a block. Those
@@ -4411,7 +5712,7 @@ function marksByName() {
 	// would not compile looked like every other block on the diagram, in the
 	// tree and in its own settings, however long the strip said otherwise.
 	for (const p of [state.runProblem, state.buildProblem]) {
-		if (p?.where && !state.leftOut.has(p.where)) entries.push({ where: p.where, level: 'error', message: `${p.what}: ${p.message}` });
+		if (p?.where && !state.leftOut.has(p.where)) entries.push({ where: p.where, level: 'error', message: `${p.what}: ${faultWords(p)}` });
 	}
 	// Carried up to every sub-system on the way down to the block, so a
 	// fault in `foo.bar.Expr` is a mark on `foo` at the top level, on
@@ -4475,12 +5776,15 @@ function buildFailure() {
 		} catch (e) {
 			// A nuclide without a half-life has a table to give it one in.
 			const halfLife = /^No half-life for /.test(e.message);
+			const own = saidOfRun(e, 'Reading the model');
+			if (own) noteQuietly(e);
 			factsHeld.build = {
 				kind: 'model',
 				where: e.blockName ?? null,
-				what: halfLife ? 'half-lives' : e.name === 'ValidationError' ? 'the model' : e.name,
-				message: e.message,
+				what: own?.what ?? (halfLife ? 'half-lives' : aboutOf(e, 'the model')),
+				message: own?.message ?? e.message,
 				goto: halfLife ? 'half-lives' : null,
+				own: !!own,
 			};
 		}
 	}
@@ -4511,6 +5815,7 @@ function rescanProblems({ rail = true } = {}) {
 			// has to be marked.
 			what: SIM_LABELS[p.key] ?? p.key,
 			key: p.key,
+			goto: 'setting',
 			message: p.message,
 		});
 	}
@@ -4537,6 +5842,7 @@ function rescanProblems({ rail = true } = {}) {
 			message: p.message,
 		});
 	}
+	for (const message of namelessBlocks(state.raw)) found.push({ kind: 'model', where: null, what: 'a block', message });
 	// Only worth asking once the rest is sound: a model with `0q` in it, or a
 	// zero tolerance, fails to build for that reason too, and saying so twice
 	// is noise.
@@ -4562,9 +5868,19 @@ function rescanProblems({ rail = true } = {}) {
 	// scanned, and a diagram that only took its marks with the render kept
 	// the empty set the scan had not yet replaced.
 	graph?.setProblems(state.marks);
-	if (rail) renderRail();
+	if (rail) {
+		renderRail();
+		// Nor had the settings of a run their marks, or they were those of the
+		// model that was open before.
+		if (settingMarks() !== marksShown) renderSidebar();
+	}
 	return found;
 }
+
+/** What the scan objects to among the settings of a run, by setting, as text. */
+const settingMarks = () => JSON.stringify(state.problems.filter((p) => p.kind === 'simulation').map((p) => [p.key, p.message]));
+/** Those the panel was last drawn with. */
+let marksShown = '[]';
 
 function updateDirtyBadge() {
 	// The dot keeps its space whether or not it is shown, so the button never
@@ -4580,8 +5896,7 @@ function updateDirtyBadge() {
 	// just done a probabilistic one and wants it again, and was worth a
 	// sentence rather than a guess.
 	const what = 'Integrate the model once, at the values it holds '
-		+ '(Cmd/Ctrl+Enter). A probabilistic run is its own button, under '
-		+ 'Uncertainty in the left panel.';
+		+ '(Cmd/Ctrl+Enter). A probabilistic run is under Analyse, beside it.';
 	$('#run').title = blocked
 		? `${what} — ${state.problems.length === 1
 			? 'the model has a problem' : `the model has ${state.problems.length} problems`}`
@@ -4605,7 +5920,15 @@ function updateDirtyBadge() {
  * banner there is nowhere for an error to hide, and no need to move you off
  * the tab you are working on.
  */
-function showError({ name, message, blockName, hint }) {
+function showError({ name, message, blockName, hint, stack = '', doing, about }) {
+	// The program's own mistake, or the browser's memory, met by a run: said as
+	// that, with what there is to send, and not in the words of the program as
+	// though they were about the model.
+	const own = saidOfRun({ name, message }, doing);
+	if (own) {
+		noteQuietly({ name, message, stack });
+		({ message } = own);
+	}
 	// Not if the scan already has it. A model that will not build fails the
 	// same way in both places -- `rescanProblems` builds a `Project` too --
 	// and "2 problems" for one mistake is worse than one, because it makes the
@@ -4613,10 +5936,14 @@ function showError({ name, message, blockName, hint }) {
 	const already = state.problems.some((p) => p.message === message);
 	const before = state.runProblem?.where ?? null;
 	state.runProblem = already ? null : {
-		kind: 'run',
+		// Of a run, or of something else that was asked for and could not be
+		// done: a file that is no model, a save with nowhere to go. That one
+		// says nothing of the model, and can be put away.
+		kind: !about && /Error$/.test(name ?? 'Error') ? 'run' : 'asked',
 		where: blockName ?? null,
-		what: name ?? 'Error',
+		what: own?.what ?? aboutOf({ name, blockName }, about),
 		message: hint ? `${message} — ${hint}` : message,
+		own: !!own,
 	};
 	// The marks only when a block is involved, coming or going: `remark`
 	// rebuilds the tree, and this runs on every failed run.
@@ -4626,6 +5953,27 @@ function showError({ name, message, blockName, hint }) {
 	// Somebody using the app has no strip above the tabs to read it in.
 	paintAppStatus();
 }
+
+/** An error as `showError` takes it, `about` being what was done, or with what: see `aboutOf` in ./faults.js. */
+const errorParts = (e, about = null) => ({
+	name: e?.name ?? 'Error', message: e?.message ?? String(e), blockName: e?.blockName ?? null, hint: e?.hint ?? null, stack: e?.stack ?? '', about,
+});
+
+/** A fault that is said where it was met: kept for the report, without the line above the tabs. */
+function noteQuietly({ name, message, stack }) {
+	faultLine?.note({ name: name ?? 'Error', message: message ?? '', stack: stack ?? '', at: Date.now() }, { quiet: true });
+}
+
+/** Why something beside the page's own run failed, in words: `otherwise` where it does not say. */
+function whyOf(e, otherwise, doing = 'It') {
+	const own = saidOfRun(e, doing);
+	if (!own) return e?.message ?? otherwise;
+	noteQuietly(e);
+	return own.message;
+}
+
+/** What stopped the last run, or null: not what else could not be done. */
+const runFailure = () => (state.runProblem?.kind === 'run' ? state.runProblem : null);
 
 function clearError() {
 	// Called as every run starts, so the tree is rebuilt only when there was
@@ -4707,9 +6055,10 @@ function noteStartWarnings(list) {
  * number names the block it starts in, at greater length.
  */
 function startWarningsShown() {
+	const ran = runWarningsShown();
 	return state.startWarnings.filter(
 		(w) => !state.leftOut.has(w.block)
-			&& !state.runWarnings.some((r) => r.block === w.block && r.message === w.message)
+			&& !ran.some((r) => r.block === w.block && r.message === w.message)
 			&& !(w.stops && state.runProblem?.where === w.block),
 	);
 }
@@ -4746,11 +6095,13 @@ function startWarningRows() {
 }
 
 /**
- * The last run's warnings, but none about a block the run would now leave
- * out: one switched off since is not owed a word about how it ran.
+ * The last run's warnings, each by the name its block has now, but none about
+ * a block the run would now leave out, or that the model has not got: one
+ * switched off since, or deleted, is not owed a word about how it ran.
  */
 function runWarningsShown() {
-	return state.runWarnings.filter((w) => !state.leftOut.has(w.block));
+	return state.runWarnings.map((w) => ({ ...w, block: state.warnNames.get(w.block) ?? w.block }))
+		.filter((w) => !state.leftOut.has(w.block) && ed.findBlock(state.raw, w.block));
 }
 
 /**
@@ -4775,6 +6126,7 @@ function recheckBuild() {
 function forgetFindings() {
 	state.runProblem = null;
 	state.runWarnings = [];
+	state.warnNames.clear();
 	state.buildProblem = null;
 	state.startWarnings = [];
 }
@@ -4798,7 +6150,7 @@ function fillSettingsProblems() {
 		box.replaceChildren(...mine.map((p) => el('p', { className: 'settings-problem' },
 			el('b', {}, p.kind === 'run' ? 'The last run failed here. ' : p.kind === 'build' ? 'This will not build. ' : `${p.what}: `),
 			// The block's name is the dialog's title already.
-			String(p.message ?? '').startsWith(`${name}: `) ? p.message.slice(name.length + 2) : p.message)));
+			faultWords(p))));
 		box.hidden = !mine.length;
 	}
 }
@@ -4852,17 +6204,20 @@ function renderProblems() {
 			where: w.name,
 			// An equation written for one index says which: two entries of a
 			// block warned in the same words were two rows that read as one
-			// warning said twice.
-			what: w.field ? `${w.field}${w.index ? ` [${Object.values(w.index).join(', ')}]` : ''}` : 'units',
+			// warning said twice. A setting is called what the panel calls it.
+			what: SIM_LABELS[w.key]
+				?? (w.field ? `${w.field}${w.index ? ` [${Object.values(w.index).join(', ')}]` : ''}` : 'units'),
 			message: w.message,
 			// Not every warning is about a block. One about the output grid
 			// has no name to link to and an editor instead; `goto` says which.
 			goto: w.goto ?? null,
+			key: w.key ?? null,
 			warning: true,
 		})), ...runWarningsShown().map((w) => ({
 			where: w.block, what: 'last run', message: w.message, warning: true,
 		})), ...startWarningRows()];
 	const rows = [...all, ...warnings];
+	keepKeyboard(box);
 	box.replaceChildren();
 	box.hidden = !rows.length;
 	box.classList.toggle('is-warning', !all.length && warnings.length > 0);
@@ -4875,7 +6230,8 @@ function renderProblems() {
 			el('span', { className: 'problems-what' },
 				state.problems.length
 					? 'the model will not run until this is fixed'
-					: state.runProblem ? 'from the last run' : 'the model will not build as it stands'),
+					: runFailure() ? 'from the last run'
+						: buildProblemShown() ? 'the model will not build as it stands' : ''),
 			// What else is in the list, when there is something else. The
 			// count above is of problems and says so, and a reader looking at
 			// nine rows under a heading that says three is owed the other six.
@@ -4956,9 +6312,9 @@ function renderProblems() {
 			// column -- the one a block's name would have been in.
 			const go = el('button', {
 				className: 'problem-where', type: 'button',
-				title: `Open ${p.what}`,
+				title: `${p.key ? 'Show' : 'Open'} ${p.what}`,
 			}, p.what);
-			go.addEventListener('click', () => GOTO[p.goto]());
+			go.addEventListener('click', () => GOTO[p.goto](p.key));
 			row.append(go);
 		}
 		// The middle column is what the fault is about -- a field name, or
@@ -4973,7 +6329,8 @@ function renderProblems() {
 		const fix = p.kind === 'equation' ? problemFix(p) : null;
 		row.append(
 			el('span', { className: 'problem-what' }, linked ? '' : p.what),
-			el('span', { className: 'problem-msg' }, p.message, fix ? fixButtons(p, fix) : null),
+			el('span', { className: 'problem-msg' }, faultWords(p), fix ? fixButtons(p, fix) : null,
+				p.own ? faultButton() : null, p.kind === 'asked' ? awayButton() : null),
 		);
 		box.append(row);
 	}
@@ -5020,7 +6377,7 @@ function fixMistypedName(p, fix, to) {
 		flash(`${p.where} no longer has ${fix.written} in its ${p.what}.`, 'info');
 		return;
 	}
-	modelChanged({ label: `${fix.written} \u2192 ${to} in ${p.where}` });
+	if (!modelChanged({ label: `${fix.written} \u2192 ${to} in ${p.where}` })) return;
 	flash(`${fix.written} changed to ${to} in ${p.where}. One undo takes it back.`, 'info');
 }
 
@@ -5069,9 +6426,9 @@ function renderWarningButton() {
 }
 
 let statusTimer = null;
-/** How long a notice stays. A warning is worth reading; news is not. */
-const NOTICE_LIFE = { info: 4200, warn: 7500 };
 const NOTICE_FADE = 180;
+/** What is said at the moment, the newest last: its words, its tone, what it offers, when it came, until when it stays, and its line. */
+let notices = [];
 
 /**
  * Says what just happened, over the bottom of the window.
@@ -5079,26 +6436,81 @@ const NOTICE_FADE = 180;
  * A notice is out of the layout (see `#flash` in the stylesheet): it arrives
  * because of something that was just clicked, and a message that pushes the
  * panels down a line as it appears makes the interface jump under the hand
- * that caused it.
+ * that caused it. One that nobody can have read yet stays over the next: see
+ * ./notices.js.
  */
-function flash(message, tone = 'info') {
+function flash(message, tone = 'info', act = null) {
+	// An edit refused is the error it was refused with, and its words are for
+	// the reader. Stopped by a mistake of the tool's own it has none, and may
+	// have changed the model already: that is said above the tabs.
+	if (message instanceof Error) {
+		if (isProgramFault(message)) { faultLine?.note(faultOf({ error: message })); return; }
+		({ message } = message);
+	}
+	const now = performance.now();
+	const next = { text: asRead(message), tone, act, at: now, until: now + lifeOf(tone, act) };
+	next.line = noticeLine(next);
+	const held = ({ line }) => line.matches(':hover, :focus-within');
+	showNotices([...stillUnread(notices, next, { now, done: lastAct(), held }), next]);
+}
+
+/** One of them as it is drawn: its words, and a button for what it offers. Dismissed by clicking it: a notice you have read is in the way. */
+function noticeLine(one) {
+	const line = el('span', { className: 'flash-line', title: 'Click to dismiss' }, one.text);
+	line.dataset.tone = one.tone;
+	const away = () => showNotices(notices.filter((n) => n !== one));
+	line.addEventListener('click', away);
+	if (one.act) {
+		const go = el('button', { type: 'button', className: 'flash-act' }, one.act.label);
+		// The keyboard stays where it is, and is there again when what opens is closed.
+		go.addEventListener('mousedown', (ev) => ev.preventDefault());
+		go.addEventListener('click', (ev) => {
+			// Not a press on the notice, which only puts it away.
+			ev.stopPropagation();
+			away();
+			one.act.run();
+		});
+		line.append(' ', go);
+	}
+	return line;
+}
+
+/** These and no others are said, until the last of them has had its time. */
+function showNotices(list) {
 	const n = notice();
-	n.textContent = message;
-	n.dataset.tone = tone;
-	n.title = 'Click to dismiss';
-	n.classList.remove('is-going');
-	// Re-triggered so a second notice arrives as visibly as the first, rather
-	// than the text changing under a panel that is already there.
-	if (!n.hidden) { n.hidden = true; void n.offsetHeight; }
-	n.hidden = false;
 	clearTimeout(statusTimer);
-	statusTimer = setTimeout(() => {
+	notices = list;
+	if (!list.length) { hideNotices(); return; }
+	for (const line of [...n.children]) {
+		if (list.some((one) => one.line === line)) continue;
+		keyboardOutOf(line);
+		line.remove();
+	}
+	// A line that stays is left where it is: put in again it would come in anew, and let go of the keyboard.
+	n.append(...list.map((one) => one.line).filter((line) => line.parentNode !== n));
+	n.classList.remove('is-going');
+	n.hidden = false;
+	const go = () => {
+		// Something to press does not go from under the pointer, or the keyboard.
+		if (notices.some((one) => one.act) && n.matches(':hover, :focus-within')) { statusTimer = setTimeout(go, lifeOf('info')); return; }
 		n.classList.add('is-going');
-		statusTimer = setTimeout(() => {
-			n.hidden = true;
-			n.classList.remove('is-going');
-		}, NOTICE_FADE);
-	}, NOTICE_LIFE[tone] ?? NOTICE_LIFE.info);
+		statusTimer = setTimeout(hideNotices, NOTICE_FADE);
+	};
+	statusTimer = setTimeout(go, Math.max(...list.map((one) => one.until)) - performance.now());
+}
+
+/** All of them gone, at once. */
+function hideNotices() {
+	const n = notice();
+	notices = [];
+	keyboardOutOf(n);
+	n.hidden = true;
+	n.classList.remove('is-going');
+}
+
+/** The keyboard, where Tab brought it to a notice that goes, back to where it came from. */
+function keyboardOutOf(node) {
+	if (node.contains(document.activeElement)) noticeFrom?.focus({ preventScroll: true });
 }
 
 /**
@@ -5115,12 +6527,13 @@ function flash(message, tone = 'info') {
  * `isConnected` check is the belt to that braces.
  */
 let noticeEl = null;
+let noticeFrom = null;
 function notice() {
 	noticeEl ??= $('#flash');
 	const footer = $('#app > footer');
 	if (!noticeEl.isConnected) footer.append(noticeEl);
 	// A modal one: a floating window has no backdrop over the footer.
-	const home = document.querySelector('dialog:modal') ?? footer;
+	const home = frontWindow() ?? footer;
 	if (noticeEl.parentNode !== home) {
 		home.append(noticeEl);
 		// Registered after the dialog's own close handler, which is what
@@ -5133,14 +6546,9 @@ function notice() {
 	return noticeEl;
 }
 
-/** Dismissed by clicking it: a notice you have read is in the way. */
 function wireFlash() {
 	const n = notice();
-	n.addEventListener('click', () => {
-		clearTimeout(statusTimer);
-		n.hidden = true;
-		n.classList.remove('is-going');
-	});
+	n.addEventListener('focusin', ({ relatedTarget }) => { if (relatedTarget && !n.contains(relatedTarget)) noticeFrom = relatedTarget; });
 }
 
 /**
@@ -5231,7 +6639,7 @@ function heldSummary(held) {
 
 /** The audit as a tooltip: the verdict, then a line per family. */
 function balanceDetail(a) {
-	const lines = describeAudit(a, { timeUnit: state.raw?.simulation?.time_unit ?? '' });
+	const lines = describeAudit(a, { timeUnit: shownTimeUnit() }).map(asRead);
 	return 'The mass-balance audit: at every output time, what each family of compartments '
 		+ 'holds against what came in, went out, decayed, grew in, or was moved by an explicit '
 		+ 'term. Relative to the largest amount the family held or moved. The solver integrates '
@@ -5245,7 +6653,7 @@ function heldDetail(held) {
 	const lines = held.map((h) => `${h.label}: ${h.steps} of the solver's steps`);
 	return '"Cannot go negative" held these compartments at zero while their equations '
 		+ 'pushed them below it by more than the tolerance. What is charted for them is the '
-		+ 'constrained system, not what the model computes -- usually a rate with the wrong '
+		+ 'constrained system, not what the model computes — usually a rate with the wrong '
 		+ 'sign, or a transfer draining what was never filled. Turn the setting off on the '
 		+ `compartment to see what the model really does.\n${lines.join('\n')}`;
 }
@@ -5259,21 +6667,31 @@ function heldDetail(held) {
 function runLogFor() {
 	const r = state.results;
 	if (!r) return '';
+	// By the model as it was run: what has been edited since is no part of it.
+	const project = ranModel() ?? state.raw;
 	const parts = [];
 	if (r.storedLog?.length) {
 		parts.push(r.engine
 			? `--- as ${ENGINE_NAMES[r.engine] ?? r.engine} made the run ---`
 			: '--- as saved with the results ---', ...r.storedLog, '', r.engine ? '--- as this page reads it ---' : '--- on opening ---');
 	}
-	parts.push(...runLogLines({ project: state.raw, payload: r, replayed: r.replayed ?? null, build: BUILD }));
-	parts.push(...scenarioLogLines(ed.activeScenario(state.raw), scenarioRunsNow()));
+	parts.push(...runLogLines({
+		project, payload: r, replayed: r.replayed ?? null, build: BUILD, at: r.madeAt,
+		values: r.preview?.from === 'app'
+			? r.preview.changes.map(({ target, value }) => ({ key: appIn.describeTarget(target), value })) : r.preview ?? null,
+	}));
+	// The scenarios beside it, which a run at other values has none of.
+	const beside = r.replayed != null || r.preview ? [] : otherScenarios(project, state.scenarioChoice).map((name) => {
+		const e = state.scenarioRuns.get(name);
+		return e && (e.rev === r.rev || e.r?.rev === r.rev) ? e : { name, r: null };
+	});
+	parts.push(...scenarioLogLines(ed.activeScenario(project), beside));
 	const prob = currentProb();
 	if (prob?.engine) parts.push(`The probabilistic run below was made on ${ENGINE_NAMES[prob.engine] ?? prob.engine}.`);
 	parts.push(...probabilisticLogLines(prob));
-	if (state.tornado && state.tornado.rev === state.rev) {
-		parts.push(...probabilisticLogLines({
-			iterations: state.tornado.points, stats: state.tornado.stats, plan: null, screen: null,
-		}));
+	for (const design of [state.tornado, state.sweep]) {
+		if (design?.rev !== r.rev) continue;
+		parts.push(...probabilisticLogLines({ iterations: design.points, stats: design.stats, plan: null, screen: null }));
 	}
 	return runLogText(parts);
 }
@@ -5301,6 +6719,7 @@ function compareWithFile() {
 		other = ed.migrateKeys(other);
 		ed.materialiseShorthand(other);
 		ed.syncDerivedUnits(other);
+		qa.renewStamps(other);
 		const diff = compareModels(other, state.raw);
 		openVersionReport(diff, { before: file.name, after: 'this model' });
 	});
@@ -5318,9 +6737,17 @@ function compareWithFile() {
  * dialog to open out of. Closing the window is a cancel, as cancelling the
  * dialog is.
  *
+ * Asked for again while the dialog is up -- ⌘S pressed twice, or held -- it is a
+ * cancel too: the browser refuses a second one, and the file was then written to
+ * the downloads folder behind the first.
+ *
  * Takes and returns what `window.showSaveFilePicker` does.
  */
 function showSavePicker(options) {
+	return oneFileDialog(() => savePicker(options));
+}
+
+function savePicker(options) {
 	if (navigator.userActivation?.isActive !== false) return window.showSaveFilePicker(options);
 	return new Promise((resolve, reject) => {
 		let asked = false;
@@ -5366,7 +6793,7 @@ async function saveText(name, text, what = 'Text') {
 	if (typeof window.showSaveFilePicker === 'function') {
 		let handle = null;
 		try {
-			handle = await window.showSaveFilePicker({
+			handle = await showSavePicker({
 				suggestedName: name,
 				types: [{ description: what, accept: { 'text/plain': ['.txt'] } }],
 			});
@@ -5409,20 +6836,21 @@ async function saveText(name, text, what = 'Text') {
  * swallowed, and the reader then copied what was in view by hand.
  */
 async function copyText(text, what) {
-	const lines = text.split('\n').length.toLocaleString();
+	const many = text.split('\n').length;
+	const lines = many === 1 ? '.' : ` — all ${many.toLocaleString()} lines.`;
 	try {
 		await navigator.clipboard.writeText(text);
-		flash(`Copied ${what} — all ${lines} lines.`, 'info');
+		flash(`Copied ${what}${lines}`, 'info');
 		return true;
 	} catch { /* refused; the older route below */ }
 	const area = el('textarea', { value: text, readOnly: true, 'aria-hidden': 'true' });
 	Object.assign(area.style, { position: 'fixed', left: '-9999px', top: '0', opacity: '0' });
-	(document.querySelector('dialog:modal') ?? document.body).append(area);
+	(frontWindow() ?? document.body).append(area);
 	area.select();
 	let ok = false;
 	try { ok = document.execCommand('copy'); } catch { ok = false; }
 	area.remove();
-	if (ok) flash(`Copied ${what} — all ${lines} lines.`, 'info');
+	if (ok) flash(`Copied ${what}${lines}`, 'info');
 	else flash('This browser would not copy it. Click in the text, press ⌘A (Ctrl+A) to select '
 		+ 'all of it, and copy that.', 'warn');
 	return ok;
@@ -5490,6 +6918,98 @@ function expandButton() {
 	return b;
 }
 
+/**
+ * The line above the tabs that says the tool itself went wrong, and the window
+ * with what there is to send: see ./faultstrip.js. Made in `boot`.
+ */
+let faultLine = null;
+
+function wireFaults() {
+	faultLine = faultStrip({
+		box: $('#fault-line'),
+		about: aboutPage,
+		during: () => (state.running ? 'a run was going' : null),
+		cutShort: editUnfinished,
+		putBack: putBackUnfinished,
+		save: () => openSave(),
+		say: flash,
+		covered: () => state.appSession.mode === 'run',
+		textBox: logPre,
+		copy: copyText,
+		saveText,
+	});
+}
+
+/** The button beside a failure of the tool's own in the list of problems. */
+function faultButton() {
+	const b = el('button', { type: 'button', className: 'problem-details' }, 'Details…');
+	b.addEventListener('click', () => faultLine?.open());
+	return b;
+}
+
+/**
+ * The button beside what was asked for and could not be done. It is read and
+ * done with: nothing in the model has to be put right for it to go.
+ */
+function awayButton() {
+	const b = el('button', { type: 'button', className: 'problem-away' }, 'Dismiss');
+	b.addEventListener('click', () => {
+		clearError();
+		// The keyboard goes to what stands next to the strip, and is always there.
+		document.querySelector(`.tab[data-tab="${state.tab}"]`)?.focus({ preventScroll: true });
+	});
+	return b;
+}
+
+/** What the page runs on and is doing, for a report of a fault: nothing of what the model says. */
+function aboutPage() {
+	const { memory } = performance;
+	const engine = engineFor()?.name ?? null;
+	return {
+		Build: BUILD,
+		// Without what follows `#`, where a link holds a whole model.
+		Address: `${location.origin}${location.pathname}${location.search}`,
+		'Open for': fmtElapsed(performance.now() / 1000),
+		Browser: navigator.userAgent,
+		Window: `${window.innerWidth} × ${window.innerHeight} at ${window.devicePixelRatio}×`,
+		Machine: `${machineCores()} cores${navigator.deviceMemory ? `, ${navigator.deviceMemory} GB or more` : ''}`
+			+ `${memory ? `; the page holds ${sizeText(memory.usedJSHeapSize)}` : ''}`,
+		Tab: state.appSession.mode === 'run' ? 'the app, running' : state.tab,
+		Solved: `${engine ? `on the ${engine} engine` : 'in the browser'} with ${state.raw?.simulation?.solver ?? 'the usual solver'}`
+			+ `${state.running ? '; a run is going' : ''}`,
+		Model: sizeOf(state.raw, ed.KINDS, undoStack.cur?.length ?? null),
+	};
+}
+
+/**
+ * The model as text where an edit has changed it and was never finished, and
+ * null where it was: the undo history has every one that was, as text.
+ */
+function editUnfinished() {
+	const { cur } = undoStack;
+	if (!state.raw || typeof cur !== 'string' || JSON.stringify(state.raw) === cur) return null;
+	const text = ed.editedText(state.raw);
+	return text === ed.editedText(JSON.parse(cur)) ? null : text;
+}
+
+/**
+ * The model as the undo history last had it, in place of one an edit was
+ * changing when a fault stopped it: half an edit is no step to take back.
+ */
+function putBackUnfinished() {
+	if (typeof undoStack.cur !== 'string') return;
+	modelEdits += 1;
+	backToLastStep();
+	state.selection = null;
+	state.picked = [];
+	state.dirty = true;
+	state.rev += 1;
+	state.runProblem = null;
+	recheckBuild();
+	republish();
+	flash('The edit that was not finished is taken back.');
+}
+
 /** The version report, as a dialog with the text in it. */
 function openVersionReport(diff, labels) {
 	const text = reportLines(diff, labels).join('\n');
@@ -5521,7 +7041,8 @@ function openRunLog() {
 		info: dialogInfo('run-log'),
 		title: 'Run log',
 		wide: true,
-		subtitle: 'What this run was, in words that survive it — kept with a saved result',
+		subtitle: resultsAreStale() ? 'What this run was. The model has been changed since it was made.'
+			: 'What this run was, in words that survive it — kept with a saved result',
 		build: (body) => {
 			body.append(logPre(text));
 			const copy = el('button', { type: 'button', className: 'ghost' }, 'Copy');
@@ -5549,8 +7070,14 @@ function openRunLog() {
  * them still opened that run's log, which is worse than the numbers.
  */
 function clearStatus() {
-	$('#status')?.replaceChildren();
+	const host = $('#status');
+	if (!host) return;
+	logHadIt ||= host.contains(document.activeElement);
+	host.replaceChildren();
 }
+
+/** The log button went with the line while it had the keyboard, which the next one gets where nothing has it. */
+let logHadIt = false;
 
 /**
  * The status line was cleared for a run and nothing has written it since.
@@ -5597,8 +7124,12 @@ function paintRunClock() {
 	// together, which on a large sample is seconds in its own right, and "a
 	// few seconds left" through all of it would be a clock that had stopped.
 	const finishing = left === 0 && e && e.done >= e.of;
-	node.textContent = `started ${clockOf(new Date(runClock.started))} \u00b7 ${fmtElapsed((now - runClock.started) / 1000)}`
-		+ (left == null ? '' : finishing ? ' \u00b7 all in, finishing' : ` \u00b7 ${fmtLeft(left)} left`);
+	node.replaceChildren(
+		// The first to go where a small window has not the room for all of it.
+		el('span', { className: 'run-began' }, `started ${clockOf(new Date(runClock.started))} \u00b7 `),
+		fmtElapsed((now - runClock.started) / 1000)
+			+ (left == null ? '' : finishing ? ' \u00b7 all in, finishing' : ` \u00b7 ${fmtLeft(left)} left`),
+	);
 	node.title = left == null ? ''
 		: finishing ? `All ${e.of.toLocaleString('en-US')} are in, and are being put together.`
 			: `Expected to finish at about ${clockOf(new Date(now + left))}: ${e.done.toLocaleString('en-US')} `
@@ -5799,15 +7330,15 @@ function setStatus(p) {
 			: `open by ${p.massBalance.worst.toExponential(1)}`]);
 	}
 	const host = $('#status');
-	host.replaceChildren();
+	clearStatus();
 	const replay = state.results?.replayed;
 	if (replay) {
 		// First, because it changes what every other number is about.
-		const span = el('span', { className: 'stat stat-replay' }, 'realisation ',
+		const span = el('span', { className: 'stat stat-replay' }, replay.tornado ? 'tornado ' : 'realisation ',
 			el('b', {}, replay.tornado
-				? `tornado point ${replay.index + 1} of ${replay.iterations}`
+				? replay.of ?? `run ${replay.index + 1} of ${replay.iterations}`
 				: `${(replay.index + 1).toLocaleString()} of ${replay.iterations.toLocaleString()}, seed ${replay.seed}`));
-		span.title = 'This is one realisation of the probabilistic run, integrated again in '
+		span.title = `This is ${oneOfMany(replay)}, integrated again in `
 			+ 'full — not the model at its own values. The inputs it used:\n'
 			+ (replay.values ?? []).map((v) => `${v.name} = ${Number.isFinite(v.value) ? v.value : '—'}${v.held ? ' (held)' : ''}`).join('\n');
 		host.append(span);
@@ -5855,6 +7386,8 @@ function setStatus(p) {
 		+ 'written into a results archive too.' }, 'log');
 	log.addEventListener('click', openRunLog);
 	host.append(log);
+	if (logHadIt && nobodyHasIt()) log.focus({ preventScroll: true });
+	logHadIt = false;
 }
 
 // --- selection ---------------------------------------------------------------
@@ -6022,6 +7555,7 @@ function renderEditorViews(opts = {}) {
 	// panel rebuilt its half-life table and decay drawing per keystroke, and
 	// left a ResizeObserver behind each time.
 	if (state.tab === 'indexlists') renderIndexListsView();
+	if (state.tab === 'inputs') renderInputsView();
 	// And the app, which names blocks: a rename or a deletion shows on it.
 	if (state.tab === 'app') renderAppDesignerView();
 	renderSidebar();
@@ -6044,6 +7578,7 @@ function renderBreadcrumb() {
 		return;
 	}
 	host.hidden = false;
+	keepKeyboard(host);
 	host.replaceChildren();
 
 	const steps = [['', state.raw?.name || ed.UNTITLED]];
@@ -6407,9 +7942,11 @@ function wirePaneSplits() {
 		toggle?.addEventListener('click', () => showPane(side, !paneShown(side)));
 	}
 	// A small window, now or later -- a phone turned on its side -- and the rows
-	// that slide there.
+	// that slide there, the row of tabs with the one that is in front in sight.
 	for (const n of document.querySelectorAll('#head-strip, .tabs, #status, #breadcrumb, .panel-bars, '
-		+ '.panel-bars > .toolbar, .pick-bar, .chart-settings, #panel-table > .toolbar')) slide(n);
+		+ '.panel-bars > .toolbar, .pick-bar, .chart-settings, #panel-table > .toolbar')) {
+		slide(n, () => n.querySelector(':scope > [aria-selected="true"]'));
+	}
 	keepScale();
 	aboveKeyboard();
 	watchCompact((small, first) => {
@@ -6467,9 +8004,17 @@ function renderInfoCard() {
 	// thing -- a window read halfway down a block's equations should not jump
 	// to the top at every keystroke.
 	const win = infoWin?.body ? infoWin : null;
+	const host = win ? win.body : $('#info');
 	const key = shown ? `${shown.kind}:${shown.name}` : '';
 	const top = win && win.shown === key ? win.body.scrollTop : 0;
-	renderInfo(win ? win.body : $('#info'), state.raw, shown, {
+	// What has the keyboard in it has it still, unless what it showed is
+	// another thing now, as it is when a name in it is pressed: then the view
+	// has it, to be scrolled and gone on from with Tab.
+	const page = () => host.querySelector(':scope > .info-body');
+	const left = infoShows !== key && page()?.contains(document.activeElement);
+	if (!left) keepKeyboard(win?.handle?.dialog ?? host);
+	infoShows = key;
+	renderInfo(host, state.raw, shown, {
 		atStart: startValueFor,
 		marks: state.marks,
 		// What reads what, what the run leaves out and the rest, kept while the
@@ -6507,7 +8052,14 @@ function renderInfoCard() {
 		win.body.scrollTop = top;
 		win.shown = key;
 	}
+	if (left && nobodyHasIt() && page()) {
+		page().tabIndex = -1;
+		page().focus({ preventScroll: true });
+	}
 }
+
+/** What the view showed when it was drawn last. */
+let infoShows = '';
 
 /**
  * The Information view in a window of its own, for as long as it is out.
@@ -6558,6 +8110,9 @@ function popInfo() {
 			if (infoWin === win) infoWin = null;
 			$('#sidebar')?.classList.remove('is-info-out');
 			renderInfoCard();
+			// Back in the rail, and the keyboard with it, on the button that
+			// opens the window again.
+			if (nobodyHasIt()) $('#info .info-pop')?.focus({ preventScroll: true });
 		},
 	});
 	win.handle = handle;
@@ -6793,7 +8348,7 @@ function quickAdd(spec) {
 		const qname = ed.qualifiedName(made);
 		state.selection = { kind: spec.kind, name: qname };
 		state.picked = [qname];
-		modelChanged();
+		if (!modelChanged()) return;
 		// Where it went is worth saying when it is not the top level: the panel
 		// lists every sub-system's blocks together, and a new one in a
 		// sub-system you are not looking at is otherwise added silently.
@@ -6804,7 +8359,7 @@ function quickAdd(spec) {
 		// said from any other tab: it is about a diagram nobody is looking at.
 		if (state.tab === 'build') graph?.sayIfNotDrawn(qname);
 	} catch (e) {
-		flash(e.message, 'warn');
+		flash(e, 'warn');
 	}
 }
 
@@ -6865,10 +8420,13 @@ function openQuery() {
 		onPin: (found, label) => {
 			state.search.only = found;
 			state.search.onlyLabel = label;
+			state.search.names.clear();
 			// A pinned answer with the old name filter still in the box shows
 			// nothing and looks broken, so the box is cleared: the question is
 			// the filter now.
 			state.search.query = '';
+			// Asked by name, the panel that shows it may be folded away.
+			revealPane('left');
 			renderRail();
 			renderSearch();
 			flash(`${found.length.toLocaleString()} block${found.length === 1 ? '' : 's'}: `
@@ -6877,11 +8435,25 @@ function openQuery() {
 	});
 }
 
-function clearQuery() {
+/** The answer pinned over the tree let go of, with what its blocks have been called since. */
+function forgetQuery() {
 	state.search.only = null;
 	state.search.onlyLabel = '';
+	state.search.names.clear();
+}
+
+function clearQuery() {
+	forgetQuery();
 	renderRail();
 	renderSearch();
+}
+
+/** All that narrows the tree, taken off: by Clear, and by Escape in the box above it. */
+function clearSearch() {
+	state.search.query = '';
+	state.search.kinds.clear();
+	state.search.sample = false;
+	clearQuery();
 }
 
 function renderSearch() {
@@ -6896,12 +8468,14 @@ function renderSearch() {
 	// down to the four you were looking for.
 	const focused = !keepInput && active && host.contains(active) ? chipKey(active) : null;
 
+	keepKeyboard(host);
 	host.replaceChildren();
 
 	const input = el('input', {
 		type: 'search', id: 'search-name', className: 'search-input',
 		value: state.search.query, spellcheck: false,
 		placeholder: 'Find a block — try C*_out',
+		'aria-label': 'Find a block',
 		title: 'Matches anywhere in the name. With * or ? it is a pattern over '
 			+ 'the whole name: * any run of characters, ? exactly one.',
 	});
@@ -6912,11 +8486,10 @@ function renderSearch() {
 		renderRail();
 	});
 	input.addEventListener('keydown', (e) => {
-		if (e.key === 'Escape') {
-			state.search.query = '';
-			state.search.kinds.clear();
-			renderRail();
-		}
+		// Taken where there is something to take off, as in the tree itself.
+		if (e.key !== 'Escape' || !filtering) return;
+		e.preventDefault();
+		clearSearch();
 	});
 	// The tree's (i), to the right of the search box as every other (i) is to
 	// the right of its field: what the search, the filters, the Add tabs and
@@ -6970,6 +8543,7 @@ function renderSearch() {
 		title: 'Ask the model a question: what reads this block, what it needs, '
 			+ 'what nothing reads, which blocks are only data. The answer is '
 			+ 'shown in this panel.',
+		'aria-label': 'Ask the model a question',
 	}, '?');
 	ask.dataset.chip = 'ask';
 	ask.addEventListener('click', () => openQuery());
@@ -7019,15 +8593,7 @@ function renderSearch() {
 			className: 'ghost search-clear', type: 'button',
 			title: 'Escape in the box above does this too',
 		}, 'Clear');
-		clear.addEventListener('click', () => {
-			state.search.query = '';
-			state.search.kinds.clear();
-			state.search.only = null;
-			state.search.onlyLabel = '';
-			state.search.sample = false;
-			renderRail();
-			renderSearch();
-		});
+		clear.addEventListener('click', clearSearch);
 		line.append(clear);
 	}
 
@@ -7039,7 +8605,7 @@ function renderSearch() {
 			(() => {
 				const off = el('button', {
 					className: 'ghost search-pin-off', type: 'button',
-					title: 'Stop showing only these',
+					title: 'Stop showing only these', 'aria-label': 'Stop showing only these',
 				}, '×');
 				off.addEventListener('click', clearQuery);
 				return off;
@@ -7156,7 +8722,7 @@ function copySelection(names) {
 			'info',
 		);
 	} catch (e) {
-		flash(e.message, 'warn');
+		flash(e, 'warn');
 	}
 }
 /**
@@ -7229,7 +8795,7 @@ function pasteClipboard({ system = null, at = null } = {}) {
 			flash(`Pasted from ${what.from}, copied in another tab.`, 'info');
 		}
 	} catch (e) {
-		flash(e.message, 'warn');
+		flash(e, 'warn');
 	}
 }
 
@@ -7263,7 +8829,7 @@ function landed(r) {
 }
 
 function arrived(verb, r) {
-	modelChanged();
+	if (!modelChanged()) return;
 	// A sub-system is selected as itself rather than by its contents: it is
 	// not a block, so nothing in it is the thing that arrived. That brings up
 	// the canvas it landed *on*, with the new node on it, which is what you
@@ -7311,6 +8877,7 @@ function pasteReport(verb, r) {
 			? `. Dropped the index list${r.dropped.length === 1 ? '' : 's'} `
 				+ `${r.dropped.join(', ')}, which this model does not have`
 			: '')
+		+ (r.narrowed ?? []).map((n) => `. ${n.list} came with ${n.kept} of its ${n.was} indices`).join('')
 		+ (r.shadowed?.length
 			? `. ${r.shadowed[0].block} reads '${r.shadowed[0].reference}', which in `
 				+ `${r.shadowed[0].where} means a different block`
@@ -7454,22 +9021,41 @@ function chartBlocks(names, mode) {
  * defines it. Its unit, its dimensions, a value per index, its colour and
  * shape and comment are all real and all editable, and all of them at once in
  * a narrow column is why this exists.
+ *
+ * `unread` is what was typed in an earlier window about the block and is no table
+ * yet, to be there again: see `sayUnread`.
  */
-function openBlockSettings(name) {
+function openBlockSettings(name, unread = null) {
 	if (!name || !ed.findBlock(state.raw, name)) return;
 	// One window per block: asked again for a block whose window is open, it
 	// comes to the front instead of opening a second copy of itself.
 	const open = settingsWindows.get(name);
 	if (open) {
+		if (unread) { for (const [key, typed] of unread) open.unread.set(key, typed); open.handle.refresh(); }
 		open.handle.focus();
 		state.settingsFor = name;
 		return;
 	}
-	// Which block this window is about. Its own, since several can be open:
-	// a rename from inside it moves it on, and nothing else does.
-	const win = { name, handle: null, id: ++settingsWindowCount };
+	// Which block this window is about. Its own, since several can be open.
+	const win = { name, handle: null, id: ++settingsWindowCount, unread: new Map(unread ?? []) };
+	const still = whileOpen();
 	settingsWindows.set(name, win);
 	state.settingsFor = name;
+	// And the block itself, by which it is found again under another name:
+	// what gives it one may be the Name box in here, a move or a new name for
+	// its sub-system on the page beside, or a step back over any of them.
+	const about = () => {
+		const now = win.block ? ed.nameNow(win.model, state.raw, win.block) : null;
+		if (now && now !== win.name) {
+			if (settingsWindows.get(win.name) === win) settingsWindows.delete(win.name);
+			if (state.settingsFor === win.name) state.settingsFor = now;
+			win.name = now;
+			settingsWindows.set(now, win);
+		}
+		const found = ed.findBlock(state.raw, win.name);
+		Object.assign(win, { model: state.raw, block: found?.block, kind: found?.kind ?? win.kind });
+		return found;
+	};
 	win.handle = openModal({
 		// What this kind of block is and what its window holds: see
 		// ./blockinfo.js. Read when the (i) is pressed, from whichever block
@@ -7477,7 +9063,7 @@ function openBlockSettings(name) {
 		// can be about two kinds of block.
 		info: {
 			key: `dialog:block:${win.id}`,
-			topic: () => blockTopic(ed.findBlock(state.raw, win.name)?.kind),
+			topic: () => blockTopic(about()?.kind ?? win.kind),
 		},
 		// A window, not a dialog: the page stays usable behind it, so a
 		// second block's settings can be opened beside the first -- which is
@@ -7489,19 +9075,19 @@ function openBlockSettings(name) {
 		// `H₂O` is what the diagram says, and a dialog titled only with the
 		// second would be a dialog you could not find the block from.
 		title: () => {
-			const found = ed.findBlock(state.raw, win.name);
+			const found = about();
 			if (!found || !ed.hasSymbol(found.block)) return win.name;
 			return [win.name, ' (', ...symbolNodes(found.block.symbol), ')'];
 		},
 		subtitle: () => {
-			const found = ed.findBlock(state.raw, win.name);
+			const found = about();
 			if (!found) return '';
 			const dims = ed.effectiveDims(state.raw, found.block);
-			return `${found.kind.replace(/_/g, ' ')}`
+			return ed.kindName(found.kind)
 				+ (dims.length ? ` \u00b7 indexed by ${dims.join(' \u00d7 ')}` : '');
 		},
 		build: (body) => {
-			const found = ed.findBlock(state.raw, win.name);
+			const found = about();
 			if (!found) {
 				body.append(el('p', { className: 'hint' }, 'That block no longer exists.'));
 				return;
@@ -7510,24 +9096,17 @@ function openBlockSettings(name) {
 				atStart: startValueFor,
 				onChange: (opts) => { state.settingsFor = win.name; modelChanged(opts); },
 				onSelect: (sel) => {
-					// Renaming from inside the window changes what it is
-					// about; deleting from inside it closes it.
+					// Deleting it from inside the window closes that.
 					if (!sel?.name) { win.handle?.close(); setSelection(null); return; }
-					if (sel.name !== win.name) {
-						settingsWindows.delete(win.name);
-						win.name = sel.name;
-						settingsWindows.set(win.name, win);
-					}
-					state.settingsFor = win.name;
+					state.settingsFor = sel.name;
 					setSelection(sel);
-					refreshModal();
 				},
 				onStatus: flash,
 				// Which lists a block is indexed by is a property of the block;
 				// what the lists are is not, so that edit happens on its own
 				// tab, and the window gets out of the way.
 				onOpenIndexList: (list) => { win.handle?.close(); openIndexLists(list); },
-			}, { brief: false });
+			}, { unread: win.unread });
 			// What is wrong with it, first: see fillSettingsProblems. Put in
 			// after the inspector, which clears the body it is given.
 			const faults = el('div', { className: 'settings-problems', role: 'alert' });
@@ -7536,13 +9115,33 @@ function openBlockSettings(name) {
 			fillSettingsProblems();
 		},
 		onClose: () => {
-			settingsWindows.delete(win.name);
+			if (settingsWindows.get(win.name) === win) settingsWindows.delete(win.name);
 			if (state.settingsFor === win.name) state.settingsFor = [...settingsWindows.keys()].pop() ?? null;
+			if (still()) sayUnread(win);
 		},
 	});
 	// The window with the keyboard in it is the one an edit is named after in
 	// the undo history: see `modelChanged`.
 	win.handle.dialog.addEventListener('focusin', () => { state.settingsFor = win.name; });
+}
+
+/**
+ * Points typed so that they are no table are in the window's box and nowhere else, and go
+ * with it: that is said as it closes, after what is wrong with them, with a way back to
+ * them. Not of a box that has gone before the window, nor of a block that has.
+ */
+function sayUnread(win) {
+	const name = () => (win.block ? ed.nameNow(win.model, state.raw, win.block) : null);
+	const boxes = [...win.handle.dialog.querySelectorAll('textarea.lk-text')];
+	const [key, left] = [...win.unread].find(([, { text }]) => boxes.some((box) => box.value === text)) ?? [];
+	if (!left || !name()) return;
+	const at = key.startsWith('{') ? ` at ${Object.values(JSON.parse(key)).join(' \u00b7 ')}` : '';
+	flash(`${parsePointsText(left.text).error} What was typed for the points of '${name()}'${at} is not in the model.`, 'warn',
+		{ label: 'Back to it', run: () => {
+			openBlockSettings(name(), win.unread);
+			const { dialog } = settingsWindows.get(name())?.handle ?? {};
+			[...(dialog?.querySelectorAll('textarea.lk-text') ?? [])].find((box) => box.value === left.text)?.focus();
+		} });
 }
 
 /**
@@ -7577,7 +9176,7 @@ function pasteFormat(names) {
 	try {
 		changed = ed.applyFormat(state.raw, names, format);
 	} catch (e) {
-		flash(e.message, 'warn');
+		flash(e, 'warn');
 		return;
 	}
 	if (!changed.length) { flash(`They already look like ${ed.baseName(format.from)}.`, 'info'); return; }
@@ -7619,9 +9218,24 @@ function renderIndexListsView() {
 				const { openNuclidePicker } = await import('./nuclidepicker.js');
 				openNuclidePicker(state.raw, { onChange: modelChanged, onStatus: flash });
 			} catch (e) {
-				flash(`Could not load the nuclide database: ${e.message}`, 'warn');
+				flash(`Could not load the nuclide database: ${whyOf(e, String(e))}`, 'warn');
 			}
 		},
+	});
+}
+
+/** The table of every number in the model: see ./inputstable.js. */
+function renderInputsView() {
+	renderInputs($('#panel-inputs'), state.raw, {
+		onChange: (label) => modelChanged({ label }),
+		onStatus: flash,
+		onOpenSettings: openBlockSettings,
+		onCopy: copyText,
+		// A locked block is put back after an edit (`restoreLocked`). A box that
+		// takes what is typed and then says something else is worse than one
+		// that does not take it.
+		held: (name) => (state.locked.has(name) ? 'The block is locked. Unlock it in its settings to edit it' : null),
+		info: () => infoButton('panel:inputs', () => panelTopic('inputs')),
 	});
 }
 
@@ -7668,6 +9282,7 @@ function drawMatrix() {
 	if (!state.raw) return;
 	matrixStale = false;
 	matrixBuilt = { model: state.raw, rev: state.rev, grid: gridEdits };
+	keepKeyboard($('#panel-matrix'));
 	renderMatrix($('#panel-matrix'), state.raw, state.selection, {
 		onChange: modelChanged,
 		onSelect: setSelection,
@@ -7837,7 +9452,7 @@ function renderModelGroup(raw) {
 		// the model as needing a re-run.
 		modelChanged({ layoutOnly: true });
 	});
-	name.addEventListener('keydown', (e) => { if (e.key === 'Enter') name.blur(); });
+	name.addEventListener('keydown', (ev) => enterTakes(ev, name));
 
 	const desc = el('textarea', {
 		id: 'model-description', className: 'stack-input model-desc',
@@ -7858,7 +9473,7 @@ function renderModelGroup(raw) {
 		ed.setModelAuthor(raw, author.value);
 		modelChanged({ layoutOnly: true });
 	});
-	author.addEventListener('keydown', (e) => { if (e.key === 'Enter') author.blur(); });
+	author.addEventListener('keydown', (ev) => enterTakes(ev, author));
 
 	group.append(
 		el('div', { className: 'field-stack' },
@@ -7906,6 +9521,7 @@ function renderModelGroup(raw) {
 				const found = Q.runQuery(raw, 'notApproved', { qa: qa.statuses(raw) });
 				state.search.only = found;
 				state.search.onlyLabel = 'That are not approved';
+				state.search.names.clear();
 				state.search.query = '';
 				renderRail();
 				renderSearch();
@@ -7948,51 +9564,6 @@ function renderModelGroup(raw) {
 }
 
 /**
- * Where the caret is in the panel, so that a commit does not throw it out.
- *
- * Every commit rebuilds this whole panel, and the field being typed in is one
- * of the elements `replaceChildren` destroys -- so pressing Enter in a value
- * used to commit it and drop focus on `<body>`. At 62px rows that was a thing
- * you noticed once; at 24px the panel is a list you walk with Tab and Enter,
- * and being thrown out of it on every value is the difference between a panel
- * you can work down and one you have to keep clicking back into.
- *
- * Keyed by what survives the rebuild: the row's block name, an id, or the
- * simulation setting the field edits. Nothing is restored unless the caret was
- * in this panel to begin with, so this can never take focus from anywhere
- * else -- including the `+` button's own flow, which focuses the row it made
- * once the rebuild is over.
- */
-function sbCaret() {
-	const sb = $('#sidebar');
-	const node = document.activeElement;
-	if (!sb || !node || !sb.contains(node)) return null;
-	if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(node.tagName)) return null;
-	const key = node.id ? { id: node.id }
-		: node.dataset.sim ? { sim: node.dataset.sim }
-			: node.closest('[data-block]') ? { block: node.closest('[data-block]').dataset.block }
-				: null;
-	if (!key) return null;
-	return { ...key, at: [node.selectionStart, node.selectionEnd] };
-}
-
-function sbRestore(was) {
-	if (!was) return;
-	const field = was.id
-		? document.querySelector(`#sidebar #${was.id}`)
-		: was.sim
-			? document.querySelector(`#sidebar [data-sim="${was.sim}"]`)
-			// Scanned rather than selected: a qualified name carries dots, and
-			// an attribute selector would need them escaped.
-			: [...document.querySelectorAll('#sidebar [data-block]')]
-				.find((n) => n.dataset.block === was.block)?.querySelector('input');
-	if (!field) return;
-	field.focus();
-	// Only a text-ish control has a selection to put back.
-	try { field.setSelectionRange(was.at[0], was.at[1]); } catch { /* not one */ }
-}
-
-/**
  * What an empty box of a solver setting shows, greyed: `auto: 1e6`, `auto:
  * none`, `auto: estimated`. The number where there is one; a word where the
  * solver works it out during the run.
@@ -8009,7 +9580,9 @@ function renderSidebar() {
 	// `#sb-top`, not `#sidebar`: the tree and the Information card are the
 	// sidebar's other children, and an edit does not rebuild them.
 	const sb = $('#sb-top');
-	const caret = sbCaret();
+	// Every control in it is made anew by an edit, and one of them has just made
+	// it: it has the keyboard again when they are, and the caret where it was.
+	const had = focusKey(sb, document.activeElement);
 	sb.replaceChildren();
 
 	sb.append(frameOf(renderModelGroup(raw)));
@@ -8025,9 +9598,8 @@ function renderSidebar() {
 	// Which settings the scan is currently objecting to, so the field that is
 	// wrong is the field that is marked -- the same signal a broken equation
 	// gets in the panel below.
-	const simProblem = new Map(
-		state.problems.filter((p) => p.kind === 'simulation').map((p) => [p.key, p.message]),
-	);
+	marksShown = settingMarks();
+	const simProblem = new Map(JSON.parse(marksShown));
 
 	// The (i) beside each row, and what it opens: see ./infopanel.js and
 	// ./siminfo.js. Instead of the tooltips these rows had -- the panel says
@@ -8063,8 +9635,7 @@ function renderSidebar() {
 			...(wrong ? { title: wrong } : {}),
 		});
 		if (wrong) input.classList.add('is-invalid');
-		// What sbRestore finds it by after the rebuild this field's own commit
-		// causes: these rows have no block name and no id.
+		// Which setting it is, to the search box and to who marks a setting that is wrong.
 		input.dataset.sim = key;
 		input.addEventListener('change', () => {
 			// A decimal comma is a decimal point here too, and an emptied box
@@ -8121,25 +9692,25 @@ function renderSidebar() {
 		return infoRow('field is-wide', el('label', {}, label), box, key);
 	};
 
-	// `describe` gives each option a tooltip; `wide` gives the control the room
-	// instead of the label, for a choice whose names are longer than a number.
-	const selField = (key, options, { wide = false } = {}) => {
-		const label = SIM_LABELS[key] ?? key;
-		const sel = el('select', {});
+	// The list itself: what the model says, whatever that is, and marked where
+	// a run would refuse it. What the file leaves out is the first of the
+	// list, which in each of them is what a run takes for it.
+	const simSelect = (key, options) => {
+		const sel = el('select', {}, choiceList(options, sim[key] === undefined ? options[0][0] : sim[key]));
 		const wrong = simProblem.get(key);
 		if (wrong) { sel.classList.add('is-invalid'); sel.title = wrong; }
-		// Found by sbRestore after the rebuild this select's own commit
-		// causes: arrowing through a closed select commits on every key, so
-		// without it the second arrow key goes to the page instead.
+		// As for a box (`numField`).
 		sel.dataset.sim = key;
-		for (const [v, t] of options) {
-			sel.append(el('option', { value: v, selected: (sim[key] ?? '') === v }, t));
-		}
+		return sel;
+	};
+
+	const selField = (key, options) => {
+		const sel = simSelect(key, options);
 		sel.addEventListener('change', () => {
 			raw.simulation = { ...raw.simulation, [key]: sel.value };
 			modelChanged({ solveOnly: SOLVE_ONLY_SETTINGS.has(key) });
 		});
-		return infoRow(wide ? 'field is-wide' : 'field', el('label', {}, label), sel, key);
+		return infoRow('field', el('label', {}, SIM_LABELS[key] ?? key), sel, key);
 	};
 
 	/**
@@ -8152,27 +9723,11 @@ function renderSidebar() {
 	 * to `series` starts from the grid the model already had.
 	 */
 	const spacingField = () => {
-		const sel = el('select', {});
-		sel.dataset.sim = 'spacing';
-		const options = [
-			['log', 'Logarithmic', 'Equal ratios, from the first point the scale can '
-				+ 'hold to the end. What a result spanning decades is read in — and '
-				+ 'nothing between the start and that first point is saved.'],
-			['linear', 'Linear', 'Equal steps from start to end.'],
-			['series', 'Several series…', 'A list of series combined into one set of '
-				+ 'times: a logarithmic one for the run and an even one for its first '
-				+ 'year, say, plus any times written out by hand.'],
-			['solver', 'The solver’s own points', 'No grid: the result is reported at '
-				+ 'every step the solver takes. It already takes small steps where the '
-				+ 'answer is moving and large ones where it is not, which is the '
-				+ 'distribution a result wants — and nothing has to be chosen in '
-				+ 'advance.'],
-			['both', 'Series and the solver’s points', 'Both of the above, merged: the '
-				+ 'times you asked for, and every step the solver took between them.'],
-		];
-		for (const [v, label] of options) {
-			sel.append(el('option', { value: v, selected: sim.spacing === v }, label));
-		}
+		// What each of them is for is behind the (i): see ./siminfo.js.
+		const sel = simSelect('spacing', [
+			['log', 'Logarithmic'], ['linear', 'Linear'], ['series', 'Several series…'],
+			['solver', 'The solver’s own points'], ['both', 'Series and the solver’s points'],
+		]);
 		sel.addEventListener('change', () => {
 			try {
 				ed.setSpacing(raw, sel.value);
@@ -8180,7 +9735,7 @@ function renderSidebar() {
 				// Straight into the editor: choosing a list of series is
 				// asking to edit them, and the seeded one is not the answer.
 				if (sel.value === 'series' || sel.value === 'both') openSavedTimes();
-			} catch (e) { flash(e.message, 'warn'); }
+			} catch (e) { flash(e, 'warn'); }
 		});
 		return infoRow('field', el('label', {}, SIM_LABELS.spacing), sel, 'spacing');
 	};
@@ -8244,7 +9799,7 @@ function renderSidebar() {
 		const add = el('button', { type: 'button', className: 'link-btn' }, missing.length === 1 ? 'Add it' : 'Add them');
 		add.addEventListener('click', () => {
 			setSwitchTimes(raw, [...declaredSwitchTimes(raw), ...missing.map((c) => c.entry)]);
-			modelChanged();
+			if (!modelChanged()) return;
 			flash(`${missing.length === 1 ? 'One switch time' : `${missing.length} switch times`} added: the solver `
 				+ `restarts at ${missing.length === 1 ? 'it' : 'each of them'}.`, 'info');
 		});
@@ -8260,12 +9815,12 @@ function renderSidebar() {
 	// not, and a control for a choice of one is noise.
 	const scenarios = ed.scenarioNames(raw);
 	if (scenarios.length) {
-		const sel = el('select', {});
-		sel.dataset.sim = 'scenario';
 		const active = ed.activeScenario(raw);
-		for (const name of scenarios) {
-			sel.append(el('option', { value: name, selected: name === active }, name));
-		}
+		// A model may name one it has not got, or has switched off: it stands
+		// there as the file has it, and a run takes the first.
+		const sel = el('select', {}, choiceList(scenarios.map((name) => [name, name]),
+			ed.isBlank(raw.scenario) ? active : raw.scenario));
+		sel.dataset.sim = 'scenario';
 		sel.addEventListener('change', () => {
 			ed.setScenario(raw, sel.value);
 			modelChanged();
@@ -8301,7 +9856,7 @@ function renderSidebar() {
 				const status = isActive
 					? 'the selected scenario, which always runs; choose another under Scenario'
 					: !on ? 'not run \u2014 click to run it beside the selected one'
-						: entry?.error ? `did not run: ${entry.error}`
+						: entry?.error ? `did not run: ${asRead(entry.error)}`
 							: entry?.running ? 'running'
 								: entry?.queued ? 'waiting for a core'
 									: entry?.r ? 'run \u2014 click to stop running it'
@@ -8421,56 +9976,11 @@ function renderSidebar() {
 			group.append(infoRow('field', el('label', {}, ''), why, 'what_drove'));
 		}
 		// The rest of what a sample can be asked, and the runs that need no
-		// sample. A menu rather than five more buttons: the panel is 306
-		// pixels and each of these is asked for once a run stands, where
-		// Probabilistic… and What drove it… are the two that are pressed.
-		const more = el('button', {
-			type: 'button', className: 'ghost sb-action sb-more', 'aria-haspopup': 'menu',
-		}, 'Analyse \u25be');
-		more.addEventListener('click', (ev) => {
-			const has = !!currentProb();
-			const at = ev.currentTarget.getBoundingClientRect();
-			openMenu({
-				x: at.left, y: at.bottom, title: 'analyse',
-				items: [
-					{ label: 'Distribution summary\u2026', disabled: !has,
-						title: has ? 'One output at one time as a distribution: mean and its bounds, '
-							+ 'percentiles, skewness, and a calculator between value and probability.'
-							: 'Needs a probabilistic run.',
-						onPick: () => openDistribution() },
-					{ label: 'Categories of realisation\u2026',
-						title: 'Sort the realisations by what they did — peak above a limit, failure '
-							+ 'before a year — and show only the ones you mean. Saved with the model.',
-						onPick: () => openCategories() },
-					{ label: 'Bands\u2026',
-						title: 'Which percentiles the bands are drawn at, and whether the mean is '
-							+ 'drawn beside the median.',
-						onPick: () => openBands() },
-					{ separator: true },
-					{ label: 'Tornado\u2026',
-						title: 'Every sampled input swung on its own to a low and a high percentile '
-							+ 'with the rest held: which inputs move this output at all. Needs no sample.',
-						onPick: () => openTornado() },
-					{ label: 'Global sensitivity\u2026',
-						title: 'Morris, Sobol, eFAST, RBD-FAST, a fractional factorial, DGSM, the radial '
-							+ 'design or Shapley effects: an experiment of its own over the distributions, '
-							+ 'priced before it runs. Needs no sample.',
-						onPick: () => openGsa() },
-					{ label: 'Global sensitivity result\u2026', disabled: !state.gsa,
-						title: state.gsa
-							? 'The last design’s table again, from the runs already made — any output, '
-								+ 'any reading, nothing run again.'
-							: 'Needs a global sensitivity run.',
-						onPick: () => showGsa() },
-					{ label: 'Replay a realisation\u2026', disabled: !has || probStale(),
-						title: !has ? 'Needs a probabilistic run.'
-							: probStale() ? REPLAY_STALE
-								: 'Run one realisation of the probabilistic run again as an '
-									+ 'ordinary run, every series of it.',
-						onPick: () => openReplay() },
-				],
-			});
-		});
+		// sample: the menu beside Run, here as well. A menu rather than five
+		// more buttons: the panel is 306 pixels, and Probabilistic… and What
+		// drove it… are the two that are pressed.
+		const more = el('button', { type: 'button', className: 'ghost sb-action sb-more' }, 'Analyse \u25be');
+		menuButton(more, analysesMenuNow);
 		group.append(infoRow('field', el('label', {}, ''), more, 'analyse'));
 	}
 	// --- the solver's own settings ------------------------------------------
@@ -8483,8 +9993,10 @@ function renderSidebar() {
 	// honest.
 	{
 		const id = sim.solver ?? DEFAULT_SOLVER;
-		const keys = solverOptions(id);
-		const dropped = solverIgnores(id);
+		// ...and one it does not read where the model says what no run takes,
+		// which has to be put right whoever reads it.
+		const keys = Object.keys(SOLVER_OPTION_INFO).filter((k) => solverOptions(id).includes(k) || simProblem.has(k));
+		const dropped = SOLVER_IDS.includes(id) ? solverIgnores(id) : [];
 		{
 			// First the three every solver honours: how the solve is allowed to
 			// behave rather than what the model says, each set once and left --
@@ -8564,7 +10076,8 @@ function renderSidebar() {
 	// this now -- see `#sb-top` in index.html -- and a value is edited where the
 	// block is opened, which is the settings dialog.
 
-	sbRestore(caret);
+	tieLabels(sb);
+	if (had && nobodyHasIt()) refocus(sb, had);
 	// The information panel, if it is open on one of these rows, says what
 	// the row says now.
 	refreshInfo();
@@ -8623,8 +10136,12 @@ function column(r, i) {
 		return r.columns[i];
 	}
 	requestColumn(r, i);
+	notHere?.push({ r, i });
 	return pendingColumn(r);
 }
+
+/** What a drawing read and did not have, noted for as long as somebody asks (`tableHere`). */
+let notHere = null;
 
 /** One NaN column per result set, shared by everything still on its way. */
 function pendingColumn(r) {
@@ -8701,8 +10218,14 @@ function acceptScenarioColumns(entry, m) {
 	m.indices.forEach((i, k) => { r.columns[i] = m.columns[k]; });
 	renderChart();
 	renderTable();
-	for (const done of r.onColumns ?? []) done();
+	columnsCame(r);
+}
+
+/** Whoever waits for series of `r` looks again: those of its own may all be here now. */
+function columnsCame(r) {
+	const waiting = r.onColumns ?? [];
 	r.onColumns = [];
+	for (const done of waiting) done();
 }
 
 /** The worker's answer: filed, and whatever was waiting on it drawn again. */
@@ -8713,24 +10236,32 @@ function acceptColumns(m) {
 	renderChart();
 	renderTable();
 	renderAppResults();
-	for (const done of r.onColumns ?? []) done();
-	r.onColumns = [];
+	columnsCame(r);
 }
 
 /**
- * Series the engine holding the run could not send -- it has been restarted
- * since, or let the run go: said as the run's problem, the results kept, and
- * asked for again the next time they are drawn. What was waiting on them is
- * told why.
+ * Series of `r` that could not be had: whatever waited on them is told why, the
+ * results are kept, and the caller says it. They are asked for again the next
+ * time they are drawn -- where there is anybody to ask: an engine that has let
+ * the run go (`gone`), stopped or started again since, is asked no more.
+ *
+ * @returns {boolean} whether they were of `r`
  */
-function acceptColumnsFailed(m) {
-	const r = state.results;
-	if (!r || m.id !== r.runId) return;
+function columnsFailed(r, m) {
+	if (!r || m.id !== r.runId) return false;
 	for (const i of m.indices ?? []) r.asked?.delete(i);
-	showError(m);
 	const failed = new Error(m.message ?? 'the series could not be had');
-	for (const done of r.onColumns ?? []) done(failed);
+	const waiting = r.onColumns ?? [];
 	r.onColumns = [];
+	for (const done of waiting) done(failed);
+	if (m.gone) engineLetGo(r);
+	return true;
+}
+
+/** The engine that held `r` has let it go, which whoever calls has said or says. */
+function engineLetGo(r) {
+	r.saidDetached = true;
+	letGoOf(r, ENGINE_GONE);
 }
 
 /**
@@ -8758,12 +10289,17 @@ function ensureColumns(r, indices) {
 	}
 	for (const i of missing) column(r, i);
 	if (!missing.some((i) => !r.columns[i])) return Promise.resolve();
+	// Nobody answers for it any more, which `letGoOf` has told those who waited then.
+	if (r.detached) return Promise.reject(new Error(`${whyGone(r)} Run it again.`));
 	return new Promise((resolve, reject) => {
-		(r.onColumns ??= []).push((failed) => {
+		// They come as they were asked for, some of them by something else: at
+		// each answer it looks whether the last of its own is here.
+		const wait = () => (r.onColumns ??= []).push((failed) => {
 			if (failed) reject(failed);
 			else if (indices.every((i) => r.columns[i])) resolve();
-			else (r.onColumns ??= []).push((again) => (again ? reject(again) : resolve()));
+			else wait();
 		});
+		wait();
 	});
 }
 
@@ -8780,7 +10316,7 @@ function ensureColumns(r, indices) {
  *
  * @param {object} r  a run on the page
  * @param {number[][]} groups  each a list of the run's outputs, by number
- * @returns {{values: Float64Array[]|null, waiting: boolean}}
+ * @returns {{values: Float64Array[]|null, waiting: boolean, gone?: string}}  `gone` why they are not to come
  */
 function groupSums(r, groups) {
 	const key = sumsKey(groups);
@@ -8794,7 +10330,7 @@ function groupSums(r, groups) {
 	// Drawn, so kept when they come, though a file asked for them first.
 	r.sumsOnce?.delete(key);
 	requestSums(r, key, groups);
-	return { values: null, waiting: true };
+	return r.detached ? { values: null, waiting: false, gone: RUN_NOT_HELD } : { values: null, waiting: true };
 }
 
 /** What a set of groups is known by: every number of every group, in order. */
@@ -8872,6 +10408,7 @@ function sumsFailed(r, m) {
 	const waiting = r.onSums?.get(m.key) ?? [];
 	r.onSums?.delete(m.key);
 	for (const done of waiting) done(failed);
+	if (m.gone) engineLetGo(r);
 	return true;
 }
 
@@ -8917,7 +10454,7 @@ function storedView() {
 	try {
 		data = run.load({ percentiles });
 	} catch (e) {
-		flash(`${besideName(run, { start: true })} in ${run.file} could not be read: ${e.message}`, 'warn');
+		flash(`${besideName(run, { start: true })} in ${run.file} could not be read: ${whyOf(e, String(e))}`, 'warn');
 		state.stored.shown = -1;
 		return null;
 	}
@@ -8985,21 +10522,22 @@ function shownRun() {
 }
 
 /**
- * Whether the run beside counts time in the unit this model runs in. The
- * Chart's axis and the Table's first column are labelled with the model's, so
- * a run made in another -- the unit changed since -- is neither shown on its
- * own nor put beside.
+ * Whether the run beside counts time in the unit of what it would be put
+ * beside, or, where there is no run here, in the model's. The Chart's axis and
+ * the Table's first column have one unit, so a run made in another -- the unit
+ * changed since -- is neither shown on its own nor put beside.
  */
 function storedTimeFits(view) {
 	const then = view.stored.timeUnit;
-	return !then || then === (state.raw.simulation?.time_unit ?? 'year');
+	return !then || then === shownTimeUnit();
 }
 
 /** Why the run beside is not shown, where `storedTimeFits` says it cannot be. */
 function storedTimeNote(view, what) {
 	const word = (u) => (['second', 'minute', 'hour', 'day', 'year'].includes(u) ? `${u}s` : `‘${u}’`);
-	return `${besideName(shownBeside(), { start: true })} is in ${word(view.stored.timeUnit)} and this `
-		+ `model runs in ${word(state.raw.simulation?.time_unit ?? 'year')}, so it is not ${what}.`;
+	const unit = shownTimeUnit();
+	return `${besideName(shownBeside(), { start: true })} is in ${word(view.stored.timeUnit)} and `
+		+ `${unit === modelTimeUnit() ? 'this model runs' : 'the run on show is'} in ${word(unit)}, so it is not ${what}.`;
 }
 
 /**
@@ -9110,61 +10648,10 @@ function besideSample(payload) {
  */
 const MOST_CHARTED = 2000;
 
-/**
- * How many of the model's endpoints the chart opens on: the first few blocks
- * of the list, which for most assessments is the whole of it.
- */
-const DEFAULT_ENDPOINTS = 3;
-
+/** What the chart opens on: see `outputsFirst` in ../domain/outputs.js. */
 function pickDefaultSeries() {
 	const outs = shownRun()?.outputs ?? [];
-	if (!outs.length) return;
-	// The model's endpoints first, where it names any: the results it was set
-	// up to keep are what its chart is about. An assessment of forty thousand
-	// series that opened on its last compartment opened on nothing in
-	// particular, and the two blocks the assessment reports were somewhere in
-	// a list of all of them.
-	//
-	// The first few of them, though, and not every one: an assessment's list
-	// can name three hundred blocks over fifty nuclides, and a chart that
-	// opens on all of them opens on a dozen panels nobody asked for. The rest
-	// are a tick away at the top of the tree.
-	const eps = ed.endpoints(state.raw);
-	if (eps.length) {
-		const rank = new Map(eps.map((n, k) => [n, k]));
-		const mine = [];
-		outs.forEach((o, i) => {
-			const k = rank.get(o.block ?? o.label ?? '');
-			if (k !== undefined) mine.push({ i, k });
-		});
-		if (mine.length) {
-			mine.sort((a, b) => a.k - b.k || a.i - b.i);
-			const first = [...new Set(mine.map((m) => m.k))].slice(0, DEFAULT_ENDPOINTS);
-			state.selected = mine.filter((m) => first.includes(m.k)).slice(0, MOST_LINES).map((m) => m.i);
-			return;
-		}
-	}
-	const compartments = outs.map((o, i) => ({ o, i }))
-		.filter(({ o }) => o.kind === 'compartment');
-	let chosen;
-	if (compartments.length && compartments.length <= DEFAULT_SERIES) {
-		chosen = compartments.map(({ i }) => i);
-	} else if (compartments.length) {
-		const lastBlock = compartments[compartments.length - 1].o.block;
-		chosen = compartments.filter(({ o }) => o.block === lastBlock).map(({ i }) => i);
-	} else {
-		// A parameter is a flat line: worth being able to put on a chart,
-		// never worth being what the chart opens on -- unless it is all this
-		// model has, which is the case of a model still being built.
-		const computed = outs.map((o, i) => ({ o, i }))
-			.filter(({ o }) => o.kind !== 'parameter');
-		chosen = (computed.length ? computed : outs.map((o, i) => ({ o, i })))
-			.map(({ i }) => i);
-	}
-	// One colour set, so a model that opens with a chart opens with eight
-	// solid lines rather than thirty-two in four styles. The rest of the
-	// capacity is there to be asked for.
-	state.selected = chosen.slice(0, DEFAULT_SERIES);
+	if (outs.length) state.selected = outputsFirst(outs, ed.endpoints(state.raw), { few: DEFAULT_SERIES, most: MOST_LINES });
 }
 
 /**
@@ -9203,6 +10690,7 @@ function resultsShowable() {
  */
 function renderStaleness() {
 	restateHoldings();
+	renderFirstSteps();
 	const show = resultsShowable();
 	const shown = shownRun();
 	// A model that computes nothing has results that are perfectly current and
@@ -9224,7 +10712,7 @@ function renderStaleness() {
 	for (const n of document.querySelectorAll('#panel-chart .stale, #panel-table .stale')) n.remove();
 	// Current results need no list of changes, and the copy of the model it
 	// was read from is let go: on the largest models it is megabytes.
-	if (!resultsAreStale()) changesFor = { text: null, model: null, rev: -1, list: null };
+	if (!resultsAreStale()) changesFor = { model: null, rev: -1, list: null };
 	if (!resultsAreStale() || state.running || autoRunTimer !== null) return;
 	// Above the chart rather than in its frame, which is a grid of the chart
 	// and its legend; and above the table rather than after it, where a long
@@ -9258,41 +10746,40 @@ const STALE_MOST = 6;
 let staleOpen = null;
 
 /**
- * What has changed in the model since the results on screen were computed,
- * from the copy of it their run kept (`resultsModel`); null where there is no
- * copy to compare with.
- *
- * The copy is read once per run and compared once per revision: a few
- * milliseconds on a model of thousands of blocks. See ../domain/changes.js.
+ * The model the results on screen are of, as it was when they were asked for:
+ * the copy of it their run kept (`resultsModel`), read once per run. Null where
+ * there is none. What is said of a run -- its log, a file of it, what has
+ * changed since -- is said by this one, for the model on the page goes on being
+ * edited under the results.
  */
-let changesFor = { text: null, model: null, rev: -1, list: null };
-function resultChanges() {
+let ranFor = { text: null, model: null };
+function ranModel() {
 	const text = state.results ? state.resultsModel : null;
 	if (!text) return null;
-	if (changesFor.text !== text) {
-		let model;
-		try {
-			model = JSON.parse(text);
-		} catch {
-			return null;
-		}
-		changesFor = { text, model, rev: -1, list: null };
+	if (ranFor.text !== text) {
+		let model = null;
+		try { model = JSON.parse(text); } catch { /* no copy to go by */ }
+		ranFor = { text, model };
 	}
-	if (changesFor.rev !== state.rev) {
-		changesFor.list = modelChanges(changesFor.model, state.raw);
-		changesFor.rev = state.rev;
+	return ranFor.model;
+}
+
+/**
+ * What has changed in the model since the results on screen were computed;
+ * null where there is no copy of theirs to compare with.
+ *
+ * Compared once per revision: a few milliseconds on a model of thousands of
+ * blocks. See ../domain/changes.js.
+ */
+let changesFor = { model: null, rev: -1, list: null };
+function resultChanges() {
+	const model = ranModel();
+	if (!model) return null;
+	if (changesFor.model !== model || changesFor.rev !== state.rev) {
+		changesFor = { model, rev: state.rev, list: modelChanges(model, state.raw) };
 	}
 	return changesFor.list;
 }
-
-/** What each kind of block is called in a sentence. */
-const BLOCK_WORDS = {
-	compartment: 'compartment', expression: 'expression', parameter: 'parameter',
-	lookup: 'lookup table', index_reduction: 'index operation', block_reduction: 'aggregate',
-	function: 'function', min_max: 'min/max', running_mean: 'running mean',
-	snapshot: 'snapshot', delay: 'delay', trigger: 'trigger', farfield: 'far-field pathway',
-	waste_package: 'waste packages', event: 'event', transfer: 'transfer', inflow: 'inflow',
-};
 
 /** The fields of a block that have a name of their own in its settings. */
 const FIELD_WORDS = {
@@ -9362,7 +10849,7 @@ export function changeText(c) {
 		const [a, b] = sayPair(c.from, c.to);
 		return a != null ? `${label}: ${a} → ${b}` : `${label} changed`;
 	}
-	const what = BLOCK_WORDS[c.kind] ?? c.kind.replace(/_/g, ' ');
+	const what = ed.kindName(c.kind);
 	if (c.change === 'added') return `Added ${what} ${c.block}`;
 	if (c.change === 'removed') return `Deleted ${what} ${c.block}`;
 	if (c.change === 'renamed') return `Renamed ${c.block} to ${c.to}`;
@@ -9386,7 +10873,7 @@ function staleNotice() {
 	// box still ticked reads as a program that has stopped working -- which
 	// is what a first SciPy run, at two to twenty times the wall-clock of
 	// the ones here, used to make it look like.
-	const held = !blocked && !state.runProblem && state.autoRun && autoRunHeld();
+	const held = !blocked && !runFailure() && state.autoRun && autoRunHeld();
 	const changes = resultChanges();
 	const moving = changes?.filter((c) => c.numeric) ?? [];
 	// Edited, and nothing that can move a number: a comment, a colour, a
@@ -9432,7 +10919,7 @@ function staleNotice() {
 	// Why the run is not simply going again, where it is not.
 	const why = blocked
 		? 'Something in the model has to be fixed before it can run again — see the strip at the top.'
-		: state.runProblem
+		: runFailure()
 			? 'The last run failed — see the strip at the top.'
 			: held
 				? `Auto-run is waiting: the last solve took ${(state.lastSolveMs / 1000).toFixed(1)} s `
@@ -9505,9 +10992,9 @@ function describeLines(sample = null) {
 	const on = sample ? sampleLines(sample) : linesOn();
 	const keys = on.map((l) => l.key);
 	if (keys.length === 1 && keys[0] === 'single') {
-		return 'held — the line is this model’s own single run';
+		return `held — the line is ${runName('this model’s own single run')}`;
 	}
-	const names = on.map((l) => (l.key === 'single' ? 'this model’s own run' : `the ${l.name}`));
+	const names = on.map((l) => (l.key === 'single' ? runName('this model’s own run') : `the ${l.name}`));
 	const list = names.length === 1 ? names[0]
 		: `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 	return `as ${list}${spreadBehind(keys)}`;
@@ -9538,6 +11025,20 @@ function chartSays() {
 	return says.join(', ');
 }
 
+/** What the Chart and the Table each show of the realisations, which they have a choice of their own for. */
+const sampleShown = () => ({
+	'#chart-what': state.chartMode === 'dist' ? 'as a distribution at one time'
+		: state.chartMode === 'scatter' ? 'one against another, a point per realisation'
+			: describeLines(),
+	'#table-what': state.tableMode === 'at' ? 'a row for each, at one time' : {
+		median: 'as their median over time',
+		mean: 'as their mean over time',
+		realisation: `number ${(state.tableReal + 1).toLocaleString()} of them over time`,
+		run: 'but this table is of the model’s own run',
+		raw: 'a column for each, over time',
+	}[tableSeriesNow()],
+});
+
 /**
  * What produced what is on screen, on the Chart and the Table.
  *
@@ -9555,6 +11056,9 @@ function renderRunKind() {
 	const r = state.results;
 	const prob = currentProb();
 	const words = [];
+	// What is shown of the realisations, which the chart and the table each have
+	// a choice of their own for.
+	let shown = null;
 	/*
 	  No result yet: this line says nothing at all. pendingResults() fills the
 	  body of both views with that fact, and says why it is so and offers the
@@ -9583,13 +11087,23 @@ function renderRunKind() {
 			words.push(storedTimeNote(view, 'shown'));
 		}
 	} else if (r.replayed != null) {
-		words.push(`Realisation ${(Number(r.replayed.index ?? r.replayed) + 1).toLocaleString()}`,
-			'of the probabilistic run, integrated again on its own values');
+		words.push(...(r.replayed.tornado
+			? [r.replayed.of ?? `Run ${r.replayed.index + 1} of the tornado`,
+				'one run of the tornado, integrated again with the rest at the model’s own values']
+			: [runName().replace(/^r/, 'R'), 'of the probabilistic run, integrated again on its own values']));
+		// The sample is there still, and what is drawn through it or listed may
+		// be of that and not of this one.
+		if (prob) {
+			const all = `${prob.iterations.toLocaleString()} realisations`;
+			shown = sampleShown();
+			shown['#chart-what'] = `with the ${all} ${shown['#chart-what']}`;
+			shown['#table-what'] = state.tableMode === 'time' && tableSeriesNow() === 'run' ? ''
+				: `but this table is of the ${all}, ${shown['#table-what']}`;
+			words.push(shown);
+		}
 	} else if (prob) {
-		const drawn = state.chartMode === 'dist' ? 'as a distribution at one time'
-			: state.chartMode === 'scatter' ? 'one against another, a point per realisation'
-				: describeLines();
-		words.push(`${prob.iterations.toLocaleString()} realisations`, drawn);
+		shown = sampleShown();
+		words.push(`${prob.iterations.toLocaleString()} realisations`, shown);
 		if (prob.screen) words.push('over the categories kept');
 		// An app's own: of the series its parts show, at the percentiles they read.
 		if (prob.app) words.push('sampled by the app, over the series it shows');
@@ -9629,8 +11143,7 @@ function renderRunKind() {
 		words.push(`at the app’s controls, ${n} away from the model’s value`
 			+ `${n === 1 ? '' : 's'} — the model still holds its own`);
 	} else if (at) {
-		words.push(`at ${at.length} optimised value`
-			+ `${at.length === 1 ? '' : 's'} — the model still holds its own`);
+		words.push(`at ${valuesSaid(at)} — the model still holds its own`);
 	}
 	// A sample held and not drawn: of a model before the run on screen, so
 	// its bands would be under a line they do not belong to. Said rather than
@@ -9639,16 +11152,15 @@ function renderRunKind() {
 	const notDrawn = r && !prob && state.prob && !state.probRunning && state.prob.rev !== r.rev;
 	if (notDrawn) {
 		words.push('the probabilistic run is of an earlier model and is not drawn — '
-			+ 'Uncertainty → Probabilistic… runs it again');
+			+ 'Analyse ▾ → Probabilistic… runs it again');
 	} else if (r && !prob && ed.hasDistributions(state.raw)) {
 		// What else could be here, where something could. A probabilistic run
 		// is the thing a reader does not know is possible until it is offered.
-		words.push('this model has distributions — Uncertainty → Probabilistic… draws the spread');
+		words.push('this model has distributions — Analyse ▾ → Probabilistic… draws the spread');
 	}
-	const text = words.join(' · ');
 	for (const id of ['#chart-what', '#table-what']) {
 		const node = $(id);
-		if (node) node.textContent = text;
+		if (node) node.textContent = words.map((w) => (w === shown ? shown[id] : w)).filter(Boolean).join(' · ');
 	}
 	// And the way to be rid of it, which belongs beside the line that says it
 	// is there.
@@ -9679,6 +11191,7 @@ function pendingResults() {
 }
 
 function clearResultsViews() {
+	markNews(false);
 	$('#pick-filter')?.replaceChildren();
 	$('#picker')?.replaceChildren();
 	// And the bars over the two views: what is picked, and how it is drawn,
@@ -9798,7 +11311,10 @@ function renderResults() {
  * another object.
  */
 function followPicks() {
-	followBeside(state.raw, () => state.prevLabels ?? [], state.pickNames);
+	followBeside(state.raw, { labels: () => state.prevLabels ?? [], now: state.pickNames },
+		{ labels: () => state.search.only ?? [], now: state.search.names },
+		{ labels: () => optNamesOf(state.optSetup), now: state.optNames },
+		{ labels: () => state.runWarnings.map((w) => w.block), now: state.warnNames });
 }
 
 /**
@@ -10028,6 +11544,7 @@ function pickSearchBox() {
 		type: 'search', id: 'pick-search', className: 'search-input',
 		value: '', spellcheck: false,
 		placeholder: 'Find a line — try Soil, or *I-129*',
+		'aria-label': 'Find a line',
 		title: 'Matches anywhere in the label. With * or ? it is a pattern over '
 			+ 'the whole label: * any run of characters, ? exactly one. As you type '
 			+ 'it lists the blocks and indices there are to find; Ctrl-Space or ↓ '
@@ -10040,8 +11557,11 @@ function pickSearchBox() {
 		renderPicker();
 	});
 	input.addEventListener('keydown', (e) => {
-		// With the list open, Escape is the list's to close.
-		if (e.key === 'Escape' && !completionIsOpen(input)) clearPickFilter();
+		// With the list open, Escape is the list's to close; and here it is
+		// taken where there is something to take off.
+		if (e.key !== 'Escape' || completionIsOpen(input) || !pickFiltering()) return;
+		e.preventDefault();
+		clearPickFilter();
 	});
 	attachCompletion(input, searchLook(() => shownRun()?.outputs ?? []));
 	pickSearch = input;
@@ -10073,7 +11593,7 @@ function pickPopover(group, lists, values, allowed) {
 	});
 	const none = el('button', { className: 'ghost', type: 'button', title: 'Choose none: no constraint on this list' }, 'None');
 	none.addEventListener('click', () => { allowed.clear(); renderPicker(); });
-	const close = el('button', { className: 'ghost pick-pop-close', type: 'button', title: 'Close (Esc)' }, '×');
+	const close = el('button', { className: 'ghost pick-pop-close', type: 'button', title: 'Close (Esc)', 'aria-label': 'Close' }, '×');
 	close.addEventListener('click', () => { state.pickOpen = null; renderPickFilter(); });
 	head.append(el('span', { className: 'spacer' }), all, none, close);
 	pop.append(head);
@@ -10084,6 +11604,7 @@ function pickPopover(group, lists, values, allowed) {
 		const search = el('input', {
 			type: 'search', className: 'search-input pick-pop-search', value: q,
 			placeholder: `Find among ${values.length}`, spellcheck: false, id: 'pick-pop-search',
+			'aria-label': `Find in ${group}`,
 		});
 		search.addEventListener('input', () => {
 			state.pickPopQuery = search.value;
@@ -10148,7 +11669,11 @@ function installPickPopoverClosers() {
 const MAX_PICK_CHIPS = 300;
 
 function renderPicker() {
+	// A scenario run beside the selected one may be in first: there is
+	// nothing to pick from until that is.
+	if (!shownRun()) return;
 	const box = $('#picker');
+	keepKeyboard(box);
 	const outs = shownRun().outputs;
 	// Folded away, the chips are not drawn: they are a filter over every series
 	// in the run, a third of a million on an assessment, and every tick in the
@@ -10468,6 +11993,7 @@ function renderPickBars() {
  */
 function renderPickBar(host, where) {
 	if (!host) return;
+	keepKeyboard(host);
 	host.replaceChildren();
 	const r = shownRun();
 	host.hidden = !r;
@@ -10782,6 +12308,7 @@ function renderChartSettings() {
 		renderAxesBoxes();
 		return;
 	}
+	keepKeyboard(host);
 	host.replaceChildren();
 	const scales = ed.chartScales(state.raw);
 	const scale = (axis, word, log) => {
@@ -10825,7 +12352,7 @@ function renderChartSettings() {
 			else next[k] = shiftDecimal(v, e);
 			setFixedAxes(next);
 		});
-		input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') input.blur(); });
+		input.addEventListener('keydown', (ev) => enterTakes(ev, input));
 		// Once it is left, the box shows the number as it was read.
 		input.addEventListener('blur', () => requestAnimationFrame(renderAxesBoxes));
 		return input;
@@ -11235,43 +12762,58 @@ function askPoints() {
 		.filter((k) => k !== undefined)
 		.slice(0, MOST_PANELS);
 	const at = chartAtIndex();
-	const key = `${prob.runId}|${at}|${xk}|${ys.join(',')}`;
+	const key = `${keptNow(prob)}|${at}|${xk}|${ys.join(',')}`;
 	if (state.points?.key === key) return;
 	if (xk === undefined || !ys.length) {
 		state.points = { key, x: null, ys: [], at, asking: false };
 		return;
 	}
+	if (prob.detached) { state.points = { key, at, gone: true }; return; }
 	state.points = { key, x: null, ys: null, at, asking: true };
-	ensureWorker().postMessage({ type: 'prob-points', id: prob.runId, x: xk, ys, at });
+	ensureWorker().postMessage({ type: 'prob-points', id: prob.runId, key, x: xk, ys, at });
 }
 
-function acceptPoints(m) {
+/** What a picture or a table of the sample asked for is not coming: nothing has asked for anything else meanwhile, or it has. */
+const answers = (held, m) => {
 	const prob = currentProb();
-	if (!prob || m.id !== prob.runId) return;
-	if (m.gone) {
-		state.points = null;
-		flash('The realisations are no longer held — run the model probabilistically again.', 'warn');
-		renderChart();
-		return;
-	}
-	if (!state.points) return;
+	return !!prob && m.id === prob.runId && !!held?.asking && held.key === m.key;
+};
+
+/** The sample is gone, where a picture or a table of it was asked for: they say so in its place. */
+function pictureGone() {
+	letSampleGo(state.prob.engine ? ENGINE_GONE : STOPPED);
+	renderChart();
+	if (state.tab === 'table') drawTable();
+}
+
+/**
+ * Who asks for the realisations of some series at one time: the Chart's scatter,
+ * and the Table. Each has an answer of its own, found by the key it was asked
+ * under. In one between them each would throw away what the other had just been
+ * given, and ask again.
+ */
+const POINTS = ['points', 'tablePoints'];
+
+function acceptPoints(m) {
+	const slot = POINTS.find((it) => answers(state[it], m));
+	if (!slot) return;
+	if (m.gone) { pictureGone(); return; }
+	const prob = currentProb();
 	const named = (k, values) => ({
 		label: prob.outputs[k]?.label ?? '',
 		unit: prob.outputs[k]?.unit ?? '',
 		values,
 	});
-	state.points = {
-		...state.points,
+	state[slot] = {
+		...state[slot],
 		asking: false,
 		of: m.of,
 		realisations: m.realisations,
 		x: named(m.x.index, m.x.values),
 		ys: m.ys.map((y) => named(y.index, y.values)),
 	};
-	renderChart();
-	// The Table asks the same question for its own sake, so it is redrawn
-	// here too rather than waiting for the next thing to touch it.
-	if (state.tab === 'table') drawTable();
+	if (slot === 'points') renderChart();
+	else if (state.tab === 'table') drawTable();
 }
 
 /** Which time the distribution is of, as an index into the output grid. */
@@ -11307,16 +12849,17 @@ function chartAtIndex() {
  */
 function listSampleTimes(at) {
 	const t = sampleTimes();
-	if (at.dataset.len !== String(t.length)) {
-		at.replaceChildren();
-		for (let j = 0; j < t.length; j++) {
-			at.append(el('option', { value: String(j) },
-				`${fmtTime(t[j])} ${state.raw.simulation?.time_unit ?? 'year'}`));
-		}
-		at.dataset.len = String(t.length);
+	const unit = shownTimeUnit();
+	const has = timesListed.get(at);
+	if (!has || has.unit !== unit || !sameTimes(has.t, t)) {
+		at.replaceChildren(...Array.from(t, (v, j) => el('option', { value: String(j) }, `${fmtTime(v)} ${unit}`)));
+		timesListed.set(at, { t, unit });
 	}
 	at.value = String(chartAtIndex());
 }
+
+/** Which times each of the lists has, and in which unit. */
+const timesListed = new WeakMap();
 
 /** Whether two time axes are the same times, so nothing has to be moved. */
 function sameTimes(a, b) {
@@ -11367,6 +12910,9 @@ function ontoAxis(from, to) {
 	};
 }
 
+/** Which realisations a question is asked over: the sample, and which of its categories are kept by now. */
+const keptNow = (prob) => `${prob.runId}.${prob.keptAnew ?? 0}`;
+
 /**
  * Asks the worker for the histograms the distribution mode draws.
  *
@@ -11393,13 +12939,14 @@ function askHistograms() {
 	// The bins are part of what this is an answer to: changing either of them
 	// is a different histogram of the same column, and a key that left them
 	// out would hand back the last one.
-	const key = `${prob.runId}|${at}|${state.histBins ?? 'auto'}|${state.histScale}`
+	const key = `${keptNow(prob)}|${at}|${state.histBins ?? 'auto'}|${state.histScale}`
 		+ `|${wanted.map((x) => x.k).join(',')}|${JSON.stringify(limits)}`;
 	if (state.hist?.key === key) return;
 	if (!wanted.length) { state.hist = { key, items: [], at, asking: false }; return; }
+	if (prob.detached) { state.hist = { key, at, gone: true }; return; }
 	state.hist = { key, items: null, at, asking: true };
 	ensureWorker().postMessage({
-		type: 'prob-hist', id: prob.runId, indices: wanted.map((x) => x.k), at, limits,
+		type: 'prob-hist', id: prob.runId, key, indices: wanted.map((x) => x.k), at, limits,
 		bins: state.histBins, scale: state.histScale,
 	});
 }
@@ -11411,15 +12958,9 @@ function limitsOn(output) {
 }
 
 function acceptHistograms(m) {
+	if (!answers(state.hist, m)) return;
+	if (m.gone) { pictureGone(); return; }
 	const prob = currentProb();
-	if (!prob || m.id !== prob.runId) return;
-	if (m.gone) {
-		state.hist = null;
-		flash('The realisations are no longer held — run the model probabilistically again.', 'warn');
-		renderChart();
-		return;
-	}
-	if (!state.hist) return;
 	state.hist = {
 		...state.hist,
 		asking: false,
@@ -11454,7 +12995,8 @@ const TABLE_SERIES = [
 
 function tableSeriesOn() {
 	const one = state.selected.length === 1;
-	return TABLE_SERIES.filter(([k]) => (k === 'raw' ? one : true));
+	return TABLE_SERIES.filter(([k]) => (k === 'raw' ? one : true))
+		.map(([k, says]) => [k, k === 'run' ? runName(says) : says]);
 }
 
 /** Which of them is in force, given what this model and this selection allow. */
@@ -11512,6 +13054,7 @@ function renderChartMode() {
 		lines.hidden = state.chartMode !== 'time';
 		for (const box of lines.querySelectorAll('input[data-line]')) {
 			box.checked = on.includes(box.dataset.line);
+			if (box.dataset.line === 'single') box.nextSibling.data = ` ${runName()}`;
 			// The last one on cannot be turned off. A box that says so by
 			// being fixed is better than a click that silently comes back.
 			box.disabled = box.checked && on.length === 1;
@@ -11604,6 +13147,24 @@ function renderChartMode() {
 	listSampleTimes(at);
 }
 
+/**
+ * In the place of a picture or a table that is read off the realisations, where
+ * there is none: why, and the way on -- another probabilistic run where the
+ * sample is held no more (`gone`), and the question once more (`again`) where it
+ * is and could not be read (`failed`, in words). Null where there is one, or one
+ * is on its way.
+ */
+function noSample(held, again) {
+	if (!held?.gone && !held?.failed) return null;
+	const go = el('button', { type: 'button', className: held.gone ? 'primary' : 'ghost' }, held.gone ? 'Probabilistic…' : 'Try again');
+	go.addEventListener('click', () => (held.gone ? openProbabilistic() : again()));
+	return el('div', { className: 'empty-model no-sample' },
+		el('b', {}, held.gone ? 'The realisations are no longer held.' : 'The realisations could not be read.'),
+		el('span', {}, held.gone
+			? `${whyGone(currentProb(), 'probabilistic run')} What it came to over time is still here. ${DRAW_AGAIN}` : held.failed),
+		go);
+}
+
 /** The picture of the sample in the chart's place, as it was last drawn: a `PlotView`, or null. */
 let sampleView = null;
 
@@ -11616,7 +13177,7 @@ let chartWaits = false;
 /** Resolves once what is on the Chart tab has all its numbers, or when it has been waited for long enough. */
 async function chartDrawn(most = 20000) {
 	const end = performance.now() + most;
-	const waits = () => (showingSample() ? !$('.chart-shell > .hist-view:not(.is-waiting)[data-kind]') : chartWaits);
+	const waits = () => (showingSample() ? !$('.chart-shell > .hist-view:not(.is-waiting)[data-kind], .chart-shell > .no-sample') : chartWaits);
 	while (waits() && performance.now() < end) {
 		await new Promise((resolve) => { setTimeout(resolve, 40); });
 	}
@@ -11651,6 +13212,14 @@ function drawSample(shell, r, was) {
 	if (scatter) askPoints(); else askHistograms();
 	const held = scatter ? state.points : state.hist;
 	sampleAgain = null;
+	const none = noSample(held, () => { state[scatter ? 'points' : 'hist'] = null; renderChart(); });
+	if (none) {
+		sampleView?.destroy();
+		sampleView = null;
+		was?.remove();
+		shell.append(none);
+		return;
+	}
 	if (!held || held.asking || !(scatter ? held.ys : held.items)) {
 		if (was?.dataset.kind === kind && sampleView) {
 			was.classList.add('is-waiting');
@@ -11675,8 +13244,9 @@ function drawSample(shell, r, was) {
 		return { ...it, ...(looks.get(i) ?? { si: 0 }), limits: limitsOn(r.outputs[i]).map((l, j) => ({ name: l.name, value: l.value, over: it.over?.[j] })) };
 	};
 	const shared = {
-		when: `${fmtTime(sampleTimes()?.[held.at])} ${state.raw.simulation?.time_unit ?? 'year'}`,
+		when: `${fmtTime(sampleTimes()?.[held.at])} ${shownTimeUnit()}`,
 		of: held.of ?? currentProb().iterations,
+		kept: currentProb().screen?.kept,
 		how: state.sampleHow,
 		onHow: (patch) => {
 			state.sampleHow = { ...state.sampleHow, ...patch };
@@ -11711,6 +13281,7 @@ function drawSample(shell, r, was) {
 function renderChart() {
 	const r = shownRun();
 	const shell = $('.chart-shell');
+	keepKeyboard(shell);
 	shell.querySelector('.empty-model')?.remove();
 	shell.querySelector('.results-pending')?.remove();
 	// Whether the chart element is on screen is `renderStaleness`'s decision
@@ -11856,7 +13427,7 @@ function renderChart() {
 			const first = line.key !== 'single' && drawn++ === 0;
 			return {
 				...own,
-				label: many ? `${label} (${line.name})` : label,
+				label: many ? `${label} (${lineName(line)})` : label,
 				set: many ? line.set : undefined,
 				values: line.key === 'single' ? own.values
 					: line.key === 'mean' ? mean
@@ -11891,7 +13462,7 @@ function renderChart() {
 		return sum;
 	};
 	const sumSeries = (idx, style, label) => lines.map((line) => ({
-		label: many ? `${label} (${line.name})` : label,
+		label: many ? `${label} (${lineName(line)})` : label,
 		values: addedUp(idx, line.key),
 		unit: r.outputs[idx[0]]?.unit,
 		style,
@@ -11939,6 +13510,7 @@ function renderChart() {
 	// one, the run beside is what `r` is.
 	const stored = storedBeside(r);
 	const besidePending = new Set();
+	const otherUnits = new Map();
 	if (stored?.note) notes.push(stored.note);
 	let dropped = 0;
 	let leftBeside = 0;
@@ -12001,6 +13573,8 @@ function renderChart() {
 				const own = column(stored.view, k);
 				const line = besideLine(stored, r.outputs[i].label, own);
 				if (own === stored.view.pending && !line.stat) besidePending.add(line.values);
+				const units = [stored.view.outputs[k].unit, r.outputs[i].unit].map((u) => String(u ?? '').trim());
+				if (units[0] !== units[1] && !sameUnit(...units)) otherUnits.set(units.join('\n'), [r.outputs[i].label, ...units]);
 				extra.push({
 					label: `${b.line.label} (${stored.tag}${line.stat ? `, ${line.stat}` : ''})`,
 					values: line.values,
@@ -12016,6 +13590,10 @@ function renderChart() {
 		panels.push({
 			key: panel.key, title: panel.title, units: panel.units, series, refs: panelRefs(refs, panel, series, r.outputs),
 		});
+	}
+	for (const [label, then, now] of otherUnits.values()) {
+		notes.push(`${label} is in ${then || 'no unit'} in ${besideName()} and in ${now || 'no unit'} here, `
+			+ 'on one axis — the two lines are not comparable.');
 	}
 	const pendingCols = new Set([r.pending, ...beside.map((e) => e.r.pending), ...besidePending]);
 	chartWaits = panels.some((p) => p.series.some((s) => pendingCols.has(s.values)));
@@ -12063,7 +13641,7 @@ function renderChart() {
 	chart.setPrefixes({ x: ex, y: ey });
 	for (const p of panels) p.yLabel = unitsWithPrefix(p.units, ey);
 	chart.setPanels(r.t, panels, {
-		xLabel: `Time (${unitWithPrefix(state.raw.simulation?.time_unit ?? 'year', ex)})`,
+		xLabel: `Time (${unitWithPrefix(shownTimeUnit(), ex)})`,
 	});
 	// Coming back from one of the other two pictures, the chart's container
 	// was `display: none` and had no size at all -- so the canvas was last
@@ -12084,7 +13662,7 @@ function renderChart() {
 			});
 		}
 	}
-	renderLegend(panels, { prob, left: leftSmall });
+	renderLegend(panels, { prob, left: leftSmall, pending: pendingCols });
 	renderAxesBoxes();
 	refreshPickTicks();
 }
@@ -12128,8 +13706,13 @@ function pickOutLines() {
  * and the rest in order of how high they go, which is the order a reader of a
  * chart of fifty nuclides asks about them in. *Peaks* puts each line's highest
  * value beside it.
+ *
+ * The numbers of a run come a moment after it is done (`pending`: what stands
+ * for them until then). Nothing is known of how high those lines go, or of
+ * whether they are in the window, so the names stay, all of them in the order
+ * they had.
  */
-function renderLegend(panels, { prob = null, left = 0 } = {}) {
+function renderLegend(panels, { prob = null, left = 0, pending = new Set() } = {}) {
 	const lg = $('#legend');
 	lg.replaceChildren();
 	const colours = chart.colours();
@@ -12143,16 +13726,20 @@ function renderLegend(panels, { prob = null, left = 0 } = {}) {
 			if (!e) {
 				e = {
 					key, label: s.label, series: s, si, look, peak: -Infinity, where: [],
-					total: s.style?.kind === 'total',
+					total: s.style?.kind === 'total', waits: false,
 				};
 				byKey.set(key, e);
 			}
+			e.waits ||= pending.has(s.values);
 			e.peak = Math.max(e.peak, peakOf(s.values, yLog));
 			e.where.push([p.key, si]);
 		});
 	}
-	const entries = [...byKey.values()]
-		.sort((a, b) => (Number(b.total) - Number(a.total)) || (b.peak - a.peak));
+	const had = new Map(legendEntries.map((e, k) => [e.key, k]));
+	const place = (e) => had.get(e.key) ?? had.size;
+	const waiting = [...byKey.values()].some((e) => e.waits);
+	const entries = [...byKey.values()].sort((a, b) => (Number(b.total) - Number(a.total))
+		|| (waiting ? place(a) - place(b) : b.peak - a.peak));
 	legendEntries = entries;
 	// The entries are new ones: nothing is under the pointer until it moves,
 	// and an entry held stays held only while its line is still drawn.
@@ -12178,7 +13765,7 @@ function renderLegend(panels, { prob = null, left = 0 } = {}) {
 		// ambiguous: the pattern is what tells the sets apart.
 		if (e.look) paintSwatch(swatch, e.look);
 		const item = pickable
-			? el('button', { type: 'button', className: `legend-item legend-line${e.total ? ' is-total' : ''}` }, swatch, e.label)
+			? el('button', { type: 'button', name: e.label, className: `legend-item legend-line${e.total ? ' is-total' : ''}` }, swatch, e.label)
 			: el('span', { className: `legend-item${e.total ? ' is-total' : ''}` }, swatch, e.label);
 		if (pickable) {
 			// A finger has no "over": what it leaves behind is the press.
@@ -12265,7 +13852,7 @@ function filterLegend() {
 	const seen = state.chartOpts.inView ? chart?.visibleSeries() : null;
 	let away = 0;
 	for (const e of legendEntries) {
-		const shown = !seen || e.where.some(([k, si]) => seen.get(k)?.has(si));
+		const shown = !seen || e.waits || e.where.some(([k, si]) => seen.get(k)?.has(si));
 		e.shown = shown;
 		if (e.node) e.node.hidden = !shown;
 		if (!shown) away += 1;
@@ -12408,14 +13995,14 @@ function sampleRows() {
 	const key = `${prob.runId}|${state.tableReal}|${want.join(',')}`;
 	if (state.tableCols?.key === key) return state.tableCols.asking ? null : state.tableCols;
 	state.tableCols = { key, cols: new Map(), asking: true };
-	askProbMatrices(want, String(state.tableReal)).then((m) => {
+	askProbMatrices(want, String(state.tableReal)).then(
+		(m) => (m ? { cols: new Map(m.indices.map((k, j) => [k, m.matrices[j]])) } : { gone: true }),
+		(e) => ({ failed: e.message }),
+	).then((got) => {
 		// Another question has been asked since; this answer is about a
 		// selection nobody is looking at.
 		if (state.tableCols?.key !== key) return;
-		const cols = new Map();
-		if (m) m.indices.forEach((k, j) => cols.set(k, m.matrices[j]));
-		else flash('The realisations are no longer held — run the model probabilistically again.', 'warn');
-		state.tableCols = { key, cols, asking: false };
+		state.tableCols = { key, asking: false, ...got };
 		tableDirty = true;
 		drawTable();
 	});
@@ -12445,17 +14032,13 @@ function drawRawTable(wrap, out) {
 	}
 	const key = `${prob.runId}|raw|${k}`;
 	if (state.tableRaw?.key !== key) {
-		state.tableRaw = { key, asking: true, values: null, iterations: 0 };
-		askProbMatrices([k], 'all').then((m) => {
+		state.tableRaw = { key, asking: true };
+		askProbMatrices([k], 'all').then(
+			(m) => (m ? { values: m.matrices[0], iterations: m.iterations } : { gone: true }),
+			(e) => ({ failed: e.message }),
+		).then((got) => {
 			if (state.tableRaw?.key !== key) return;
-			if (!m) {
-				state.tableRaw = { key, asking: false, values: null, iterations: 0 };
-				flash('The realisations are no longer held — run the model probabilistically again.', 'warn');
-			} else {
-				state.tableRaw = {
-					key, asking: false, values: m.matrices[0], iterations: m.iterations,
-				};
-			}
+			state.tableRaw = { key, asking: false, ...got };
 			tableDirty = true;
 			drawTable();
 		});
@@ -12465,17 +14048,15 @@ function drawRawTable(wrap, out) {
 		wrap.append(el('p', { className: 'hint' }, 'Reading every realisation…'));
 		return;
 	}
-	if (!held.values) {
-		wrap.append(el('p', { className: 'hint' }, 'Those realisations are no longer held.'));
-		return;
-	}
+	const none = noSample(held, () => { state.tableRaw = null; drawTable(); });
+	if (none) { wrap.append(none); return; }
 	const times = prob.t;
 	const iterations = held.iterations;
 	const rows = Math.min(times.length, state.tableRows ?? TABLE_ROWS);
 	const cols = Math.min(iterations, state.tableRawCols ?? TABLE_COLS);
 	const table = el('table');
 	table.append(el('thead', {}, el('tr', {},
-		el('th', {}, `Time (${state.raw.simulation?.time_unit ?? 'year'})`),
+		el('th', {}, `Time (${shownTimeUnit()})`),
 		...Array.from({ length: cols }, (_, i) => el('th', {}, `#${(i + 1).toLocaleString()}`)))));
 	const body = el('tbody');
 	for (let j = 0; j < rows; j++) {
@@ -12486,6 +14067,13 @@ function drawRawTable(wrap, out) {
 	}
 	table.append(body);
 	wrap.append(table);
+	tableSheet = {
+		cells: (times.length + 1) * (iterations + 1),
+		rows: () => [
+			[`Time (${shownTimeUnit()})`, ...Array.from({ length: iterations }, (_, i) => `#${i + 1}`)],
+			...Array.from(times, (t, j) => [t, ...held.values.subarray(j * iterations, (j + 1) * iterations)]),
+		],
+	};
 	const note = el('p', { className: 'hint table-hint' },
 		`${out.label}${out.unit ? ` (${out.unit})` : ''}: `
 		+ `${iterations.toLocaleString()} realisations over ${times.length.toLocaleString()} times. `
@@ -12517,10 +14105,14 @@ function drawRawTable(wrap, out) {
 }
 
 function drawSampleTable(wrap, outs) {
-	const held = state.points;
-	// It rides on the scatter's own question, which fetches exactly this: the
-	// columns unsorted and paired by realisation.
+	// The question the scatter asks fetches exactly this: the columns unsorted
+	// and paired by realisation. What there was stays until the answer is here.
+	const before = state.tablePoints;
 	askSampleColumns();
+	const now = state.tablePoints;
+	const held = now?.asking && before?.ys ? before : now;
+	const none = noSample(now, () => { state.tablePoints = null; drawTable(); });
+	if (none) { wrap.append(none); return; }
 	if (!held || held.asking || !held.ys) {
 		wrap.append(el('p', { className: 'hint' }, 'Working out the realisations…'));
 		return;
@@ -12531,8 +14123,7 @@ function drawSampleTable(wrap, outs) {
 			'None of the selected series was kept by the probabilistic run.'));
 		return;
 	}
-	const when = `${fmtTime(sampleTimes()?.[held.at])} `
-		+ `${state.raw.simulation?.time_unit ?? 'year'}`;
+	const when = `${fmtTime(sampleTimes()?.[held.at])} ${shownTimeUnit()}`;
 	wrap.append(el('p', { className: 'hint' },
 		`One row per realisation, at ${when}. `
 		+ `${(held.of ?? cols[0].values.length).toLocaleString()} were run`
@@ -12544,38 +14135,68 @@ function drawSampleTable(wrap, outs) {
 	table.append(el('thead', {}, el('tr', {},
 		el('th', {}, 'Realisation'),
 		...cols.map((c) => el('th', {}, c.unit ? `${c.label} (${c.unit})` : c.label)))));
-	// The summary above the rows, from the sorted copy of each column: a
-	// thousand numbers are not read, they are looked up.
-	const sorted = cols.map((c) => Float64Array.from(c.values).sort());
-	const pctl = (v, p) => {
-		if (!v.length) return NaN;
-		const k = (v.length - 1) * p;
-		const lo = Math.floor(k);
-		const hi = Math.ceil(k);
-		return lo === hi ? v[lo] : v[lo] + (v[hi] - v[lo]) * (k - lo);
-	};
-	const stat = (name, fn) => el('tr', { className: 'table-stat' },
-		el('td', {}, name), ...sorted.map((v) => el('td', {}, fmtValue(fn(v)))));
+	// The summary above the rows: a thousand numbers are not read, they are
+	// looked up. Of the realisations that gave one, by the statistics the
+	// chart's bands and the table over time are drawn with.
+	const shares = [['median', 0.5], ['5%', 0.05], ['95%', 0.95]];
+	const summaries = cols.map(({ values }) => {
+		const v = Float64Array.from(values);
+		return [meanOf(v, 1, v.length)[0], ...quantiles(v, 1, v.length, shares.map(([, q]) => q)).map(({ y }) => y[0])];
+	});
+	const stats = ['mean', ...shares.map(([name]) => name)].map((name, k) => [name, ...summaries.map((s) => s[k])]);
+	const without = cols.map(({ label, values }) => ({ label, n: values.reduce((n, v) => n + (Number.isFinite(v) ? 0 : 1), 0) }))
+		.filter(({ n }) => n);
+	if (without.length) {
+		const alike = without.length === cols.length && without.every(({ n }) => n === without[0].n);
+		const many = alike ? without[0].n.toLocaleString() + (cols.length > 1 ? ' of each' : '')
+			: listed([...without.slice(0, 3).map(({ label, n }) => `${n.toLocaleString()} of ${label}`),
+				...(without.length > 3 ? [`some of ${(without.length - 3).toLocaleString()} more`] : [])]);
+		wrap.append(el('p', { className: 'hint' },
+			`${many} gave no number, and the mean, the median and the percentiles are of the rest.`));
+	}
 	const body = el('tbody');
-	body.append(stat('mean', (v) => v.reduce((a, b) => a + b, 0) / (v.length || 1)));
-	body.append(stat('median', (v) => pctl(v, 0.5)));
-	body.append(stat('5%', (v) => pctl(v, 0.05)));
-	body.append(stat('95%', (v) => pctl(v, 0.95)));
-	const rows = Math.min(cols[0].values.length, state.tableRows ?? TABLE_ROWS);
+	for (const [name, ...values] of stats) {
+		body.append(el('tr', { className: 'table-stat' },
+			el('td', {}, name), ...values.map((v) => el('td', {}, fmtValue(v)))));
+	}
+	const all = cols[0].values.length;
+	const rows = Math.min(all, state.tableRows ?? TABLE_ROWS);
+	// Its own number, which a category that leaves some out does not change.
+	const number = (i) => (held.realisations?.[i] ?? i) + 1;
 	for (let i = 0; i < rows; i++) {
 		body.append(el('tr', {},
-			// Its own number, which a category that leaves some out does not change.
-			el('td', {}, String((held.realisations?.[i] ?? i) + 1)),
+			el('td', {}, String(number(i))),
 			...cols.map((c) => el('td', {}, fmtValue(c.values[i])))));
 	}
 	table.append(body);
 	wrap.append(table);
-	if (rows < cols[0].values.length) {
-		const left = cols[0].values.length - rows;
-		const more = el('button', { className: 'ghost', type: 'button' },
-			`Show ${Math.min(left, TABLE_ROWS).toLocaleString()} more`);
-		more.addEventListener('click', () => { state.tableRows = rows + TABLE_ROWS; drawTable(); });
-		wrap.append(more);
+	tableSheet = {
+		cells: (all + stats.length + 1) * (cols.length + 1),
+		rows: () => [
+			['Realisation', ...cols.map((c) => (c.unit ? `${c.label} (${c.unit})` : c.label))],
+			...stats,
+			...Array.from({ length: all }, (_, i) => [number(i), ...cols.map((c) => c.values[i])]),
+		],
+	};
+	// Which of the series picked have no column here, and why.
+	const kept = new Set(currentProb().outputs.map((o) => o.label));
+	const notKept = outs.filter((o) => !kept.has(o.label)).map((o) => o.label);
+	const more = outs.length - notKept.length - cols.length;
+	if (more > 0) {
+		wrap.append(el('p', { className: 'hint table-hint' },
+			`The first ${cols.length.toLocaleString()} columns of ${(cols.length + more).toLocaleString()}: pick fewer to see the rest here.`));
+	}
+	if (notKept.length) {
+		const said = notKept.length > 4 ? [...notKept.slice(0, 3), `${(notKept.length - 3).toLocaleString()} more`] : notKept;
+		wrap.append(el('p', { className: 'hint table-hint' },
+			`No realisations were kept of ${listed(said)}, so `
+			+ `${said.length > 1 ? 'they have' : 'it has'} no column — see Choose blocks… in the Probabilistic dialog.`));
+	}
+	if (rows < all) {
+		const further = el('button', { className: 'ghost', type: 'button' },
+			`Show ${Math.min(all - rows, TABLE_ROWS).toLocaleString()} more`);
+		further.addEventListener('click', () => { state.tableRows = rows + TABLE_ROWS; drawTable(); });
+		wrap.append(further);
 	}
 }
 
@@ -12583,7 +14204,8 @@ function drawSampleTable(wrap, outs) {
  * The same question the scatter asks, asked for the table's own sake.
  *
  * Every selected series against itself, so the table lists all of them rather
- * than all but the one the scatter is using as its x axis.
+ * than all but the one the scatter is using as its x axis -- and as many as a
+ * table has columns for, where the scatter stops at a dozen panels.
  */
 function askSampleColumns() {
 	const prob = currentProb();
@@ -12593,14 +14215,15 @@ function askSampleColumns() {
 	const ks = state.selected
 		.map((i) => labels.get(r.outputs[i]?.label))
 		.filter((k) => k !== undefined)
-		.slice(0, MOST_PANELS);
-	if (!ks.length) return;
+		.slice(0, TABLE_COLUMNS);
 	const at = chartAtIndex();
-	const key = `${prob.runId}|${at}|${ks[0]}|${ks.slice(1).join(',')}`;
-	if (state.points?.key === key) return;
-	state.points = { key, x: null, ys: null, at, asking: true };
+	const key = `table|${keptNow(prob)}|${at}|${ks.join(',')}`;
+	if (state.tablePoints?.key === key) return;
+	if (!ks.length) { state.tablePoints = { key, x: null, ys: [], at, asking: false }; return; }
+	if (prob.detached) { state.tablePoints = { key, at, gone: true }; return; }
+	state.tablePoints = { key, x: null, ys: null, at, asking: true };
 	ensureWorker().postMessage({
-		type: 'prob-points', id: prob.runId, x: ks[0], ys: ks.slice(1), at,
+		type: 'prob-points', id: prob.runId, key, x: ks[0], ys: ks.slice(1), at,
 	});
 }
 
@@ -12621,7 +14244,7 @@ function renderTableMode() {
 		which.hidden = state.tableMode !== 'time';
 		if (!which.hidden) {
 			const offer = tableSeriesOn();
-			const key = offer.map(([k]) => k).join(',');
+			const key = offer.map(([k, says]) => (k === 'run' ? says : k)).join(',');
 			if (which.dataset.keys !== key) {
 				which.replaceChildren();
 				for (const [value, label] of offer) which.append(el('option', { value }, label));
@@ -12659,12 +14282,16 @@ function renderTable() {
 
 function drawTable() {
 	tableDirty = false;
+	tableSheet = null;
 	renderTableMode();
+	renderTableSettings();
+	renderRunKind();
 	const r = shownRun();
 	// The panel's own body, not the panel: the line above it says what kind of
 	// run this is a table of, and that is written once rather than rebuilt with
 	// every cell.
 	const wrap = $('#table-body');
+	keepKeyboard(wrap);
 	wrap.replaceChildren();
 	// Switching to the tab before anything has run: the same line the chart
 	// shows, rather than a stack trace from reading `outputs` of nothing.
@@ -12704,6 +14331,8 @@ function drawTable() {
 		wrap.append(el('p', { className: 'hint' }, 'Reading that realisation…'));
 		return;
 	}
+	const none = noSample(fetched, () => { state.tableCols = null; drawTable(); });
+	if (none) { wrap.append(none); return; }
 	const probAt = prob ? new Map(prob.outputs.map((o, k) => [o.label, k])) : null;
 	const fromSample = (i, k) => {
 		if (k === undefined) return null;
@@ -12778,10 +14407,9 @@ function drawTable() {
 		meta.length = TABLE_COLUMNS;
 		shown = shown.slice(0, TABLE_COLUMNS);
 	}
-	const timeUnit = state.raw.simulation?.time_unit ?? 'year';
+	const timeUnit = shownTimeUnit();
 	const layout = state.tableMode === 'time' || !prob ? state.tableLayout : 'time';
 	const chosen = readNumberList(state.tableTimes).values;
-	renderTableSettings();
 	if (layout === 'peaks') {
 		drawPeaksTable(wrap, allMeta, allShown, times, chosen, timeUnit);
 		return;
@@ -12819,12 +14447,15 @@ function drawTable() {
 	table.append(body);
 	wrap.append(table);
 	// Every column, not only the ones drawn, and every row.
-	tableSheet = () => {
-		const when = at ?? times;
-		const cells = at ? allShown.map((c) => (c.length ? valuesAt(times, c, at) : [])) : allShown;
-		const out = [[`Time (${timeUnit})`, ...allMeta.map((m) => m.text)]];
-		for (let i = 0; i < when.length; i++) out.push([when[i], ...cells.map((c) => (i < c.length ? c[i] : ''))]);
-		return out;
+	const when = at ?? times;
+	tableSheet = {
+		cells: (when.length + 1) * (allShown.length + 1),
+		rows: () => {
+			const cells = at ? allShown.map((c) => (c.length ? valuesAt(times, c, at) : [])) : allShown;
+			const out = [[`Time (${timeUnit})`, ...allMeta.map((m) => m.text)]];
+			for (let i = 0; i < when.length; i++) out.push([when[i], ...cells.map((c) => (i < c.length ? c[i] : ''))]);
+			return out;
+		},
 	};
 	if (wide) {
 		wrap.append(el('p', { className: 'hint table-hint' },
@@ -12841,11 +14472,11 @@ function drawTable() {
 	if (besideStored && !stored.sameTimes) {
 		wrap.append(el('p', { className: 'hint table-hint' },
 			`${besideName(shownBeside(), { start: true })} has times of its own, so its columns are read onto these along `
-			+ 'a straight line between its points, and say -- outside them.'));
+			+ 'a straight line between its points, with a dash outside them.'));
 	}
 	if (cols.some((c) => !c.length)) {
 		wrap.append(el('p', { className: 'hint table-hint' },
-			'A dash is a series the run did not keep realisations of — see '
+			'A column of dashes is a series the run did not keep realisations of — see '
 			+ 'Choose blocks… in the Probabilistic dialog.'));
 	}
 	if (at) {
@@ -12874,11 +14505,19 @@ function drawTable() {
 const TABLE_COLUMNS = 400;
 
 /**
- * What Copy writes, for the table on screen: rows of cells, the head first,
- * every row of it -- not only the ones drawn. Set by whichever layout drew
- * the table last; null where there is no table.
+ * What Copy and the export as CSV write, for the table on screen: rows of
+ * cells, the head first, every row of it -- not only the ones drawn -- and how
+ * many cells that is, for what is too large to be one text. Set by whichever
+ * layout drew the table last; null where there is no table.
+ *
+ * @type {{cells: number, rows: () => Array<Array<string|number>>}|null}
  */
 let tableSheet = null;
+
+const sheetOf = (rows) => ({ cells: rows.length * (rows[0]?.length ?? 0), rows: () => rows });
+
+/** The most cells written as one text: a hundred megabytes, about. */
+const MOST_CELLS = 5e6;
 
 /**
  * The peaks: a row per series, with its highest value, when it got there,
@@ -12930,7 +14569,7 @@ function drawPeaksTable(wrap, meta, shown, times, chosen, timeUnit) {
 	}
 	table.append(body);
 	wrap.append(table);
-	tableSheet = () => sheet;
+	tableSheet = sheetOf(sheet);
 	if (sort) wrap.append(sortNote('peaks', headText[sort.col], sort, sort.col < 2 ? 'text' : 'number'));
 	if (rising.length) {
 		const one = rising.length === 1;
@@ -13016,7 +14655,8 @@ const PIVOT_VALUES = [
 /**
  * The pivot: one index list down the side and another -- or the blocks --
  * across the top, each cell one number of the series there. Series that
- * differ in neither are added before the number is taken.
+ * differ in neither are added before the number is taken -- but not a
+ * becquerel to a becquerel a year: a cell with series of two units is empty.
  */
 function drawPivotTable(wrap, r, cols, times, timeUnit) {
 	const { lists, blocks } = pivotChoices(r.outputs, state.selected);
@@ -13025,17 +14665,16 @@ function drawPivotTable(wrap, r, cols, times, timeUnit) {
 		wrap.append(el('div', { className: 'empty' },
 			'A pivot puts an index list down the side, and none of the series picked is indexed by one. '
 			+ 'Pick a block over the nuclides, say.'));
-		tableSheet = null;
 		return;
 	}
 	const valuesOf = new Map(state.selected.map((i, k) => [i, cols[k]]));
-	const { rowKeys, colKeys, cells, summed, left, units } = pivotCells(r.outputs, state.selected, { rows, cols: across });
+	const { rowKeys, colKeys, cells, summed, together, mixed, left, units } = pivotCells(r.outputs, state.selected, { rows, cols: across });
 	const kind = state.pivot.value;
 	const at = kind === 'at' ? (readNumber(state.pivot.at) ?? times[times.length - 1]) : NaN;
 	const n = times.length;
 	const valueOfCell = (key) => {
 		const idx = cells.get(key);
-		if (!idx?.length) return NaN;
+		if (!idx?.length || mixed.has(key)) return NaN;
 		const sum = new Float64Array(n);
 		for (const i of idx) {
 			const v = valuesOf.get(i);
@@ -13069,10 +14708,19 @@ function drawPivotTable(wrap, r, cols, times, timeUnit) {
 	}
 	table.append(body);
 	wrap.append(table);
-	tableSheet = () => sheet;
+	tableSheet = sheetOf(sheet);
 	if (sort) wrap.append(sortNote('pivot', headText[sort.col], sort, sort.col ? 'number' : 'text'));
 	const notes = [`Each cell is ${word}${kind === 'at' ? ` at ${fmtValue(at)} ${timeUnit}` : ''} of the series there.`];
 	if (summed.length) notes.push(`Series that differ only in ${summed.join(' and ')} are added up first.`);
+	if (together.length) {
+		const few = together.length > 6 ? `${together.length.toLocaleString()} blocks` : listed(together);
+		notes.push(`${few} are added up${summed.length ? ' too' : ' first'}, where a cell has more than one of them: `
+			+ 'the blocks across the top keep them apart.');
+	}
+	if (mixed.size) {
+		notes.push(`Not where their units differ: ${mixed.size === 1 ? 'a cell' : `${mixed.size.toLocaleString()} cells`} with `
+			+ `${listed([...new Set([...mixed.values()].flat())])} in ${mixed.size === 1 ? 'it is' : 'them are'} left empty.`);
+	}
 	if (left) {
 		notes.push(`${left === 1 ? 'One series picked is' : `${left.toLocaleString()} series picked are`} not indexed by `
 			+ `${rows}${across === 'block' ? '' : ` and ${across}`}, and ${left === 1 ? 'is' : 'are'} left out.`);
@@ -13084,15 +14732,26 @@ function drawPivotTable(wrap, r, cols, times, timeUnit) {
  * The Table's own settings, beside what produced it: how it is laid out, the
  * times it is read at, and for a pivot its two sides and what a cell is --
  * then Copy. A box being typed in is left as it is.
+ *
+ * The realisations themselves, at one time or all of them, are laid out in one
+ * way, so Copy is all there is for those.
  */
 function renderTableSettings() {
 	const host = $('#table-settings');
 	if (!host) return;
 	const r = shownRun();
-	host.hidden = !r || (state.tableMode !== 'time' && !!currentProb());
+	host.hidden = !r;
 	if (host.hidden) return;
-	if (host.contains(document.activeElement) && document.activeElement.matches('input')) return;
+	const copy = el('button', {
+		type: 'button', className: 'ghost',
+		title: 'The whole table, every row of it, as text a spreadsheet takes from the clipboard',
+	}, 'Copy');
+	copy.addEventListener('click', copyTable);
+	const realisations = !!currentProb() && (state.tableMode === 'at' || tableSeriesNow() === 'raw');
+	if (!realisations && host.contains(document.activeElement) && document.activeElement.matches('input')) return;
+	keepKeyboard(host);
 	host.replaceChildren();
+	if (realisations) { host.append(copy); return; }
 	const redraw = () => { renderTable(); renderTableSettings(); };
 	const layout = el('select', { 'aria-label': 'How the table is laid out' },
 		...[['time', 'over time'], ['peaks', 'peaks'], ['pivot', 'pivot']]
@@ -13116,7 +14775,7 @@ function renderTableSettings() {
 			} else times.removeAttribute('aria-invalid');
 			renderTable();
 		});
-		times.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') times.blur(); });
+		times.addEventListener('keydown', (ev) => enterTakes(ev, times));
 		host.append(el('label', { className: 'cs-tick' }, 'At times', times));
 	} else {
 		const { lists, blocks } = pivotChoices(r.outputs, state.selected);
@@ -13153,16 +14812,90 @@ function renderTableSettings() {
 				state.pivot.at = v;
 				renderTable();
 			});
-			atBox.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') atBox.blur(); });
+			atBox.addEventListener('keydown', (ev) => enterTakes(ev, atBox));
 			host.append(el('label', { className: 'cs-tick' }, 'at', atBox));
 		}
 	}
-	const copy = el('button', {
-		type: 'button', className: 'ghost',
-		title: 'The whole table, every row of it, as text a spreadsheet takes from the clipboard',
-	}, 'Copy');
-	copy.addEventListener('click', copyTable);
 	host.append(copy);
+}
+
+/**
+ * The table drawn with every series in it here: of this run, of the scenarios and of the
+ * run beside it, each of which comes when its own worker has worked it out. What it
+ * shows may be changed while they come, so it is drawn until there is nothing to wait for.
+ */
+async function tableHere(r) {
+	while (r === shownRun()) {
+		const lacks = new Map();
+		notHere = [];
+		try {
+			drawTable();
+			for (const { r: of, i } of notHere) lacks.set(of, [...(lacks.get(of) ?? []), i]);
+		} finally {
+			notHere = null;
+		}
+		if (!lacks.size) return;
+		await Promise.all([...lacks].map(([of, indices]) => ensureColumns(of, indices)));
+	}
+}
+
+/**
+ * The table on screen as rows of cells, the whole of it: what Copy and the
+ * export as CSV write. Null where there is none, or more than one text can be,
+ * each said as it is found; `done` is the word for what was asked.
+ */
+async function wholeTable(done) {
+	const r = shownRun();
+	if (!r) return null;
+	try {
+		await tableHere(r);
+	} catch (e) {
+		flash(`Not ${done}: ${whyOf(e, String(e))}`, 'warn');
+		return null;
+	}
+	if (r !== shownRun()) { flash(`Not ${done}: another run has taken the place of the one in the table.`, 'warn'); return null; }
+	if (!tableSheet) { flash(`Not ${done}: there is no table yet.`, 'warn'); return null; }
+	if (tableSheet.cells > MOST_CELLS) {
+		flash(`Not ${done}: the whole table is ${tableSheet.cells.toLocaleString()} cells, and at most `
+			+ `${MOST_CELLS.toLocaleString()} can be. Pick fewer series, or have it as HDF5 from Save….`, 'warn');
+		return null;
+	}
+	return tableSheet.rows();
+}
+
+/**
+ * What the table on screen is, where it is something else than this model's own
+ * run with a row per output time: for what is said of a file of it. Empty
+ * where it is that.
+ */
+function tableIs() {
+	const prob = currentProb();
+	if (prob && state.tableMode === 'at') {
+		return `the realisations at ${fmtTime(sampleTimes()?.[chartAtIndex()])} ${shownTimeUnit()}`;
+	}
+	const which = prob ? tableSeriesNow() : 'run';
+	if (which === 'raw') return 'every realisation';
+	const beside = shownBeside() && storedView() ? besideName() : '';
+	const of = {
+		median: 'the median of the realisations',
+		mean: 'the mean of the realisations',
+		realisation: `realisation ${(state.tableReal + 1).toLocaleString()}`,
+		run: state.results?.replayed != null ? runName() : null,
+	}[which] ?? (state.results ? '' : beside);
+	const how = { peaks: 'the peaks', pivot: 'the pivot' }[state.tableLayout];
+	if (how) return of ? `${how} of ${of}` : how;
+	if (readNumberList(state.tableTimes).values.length) return of ? `${of}, at the times asked for` : 'the values at the times asked for';
+	return of || (beside && which === 'run' ? `this run and ${beside}` : '');
+}
+
+/** That table as CSV, as it stands: the rows and columns Copy takes. */
+async function downloadTableCSV(what) {
+	const rows = await wholeTable('exported');
+	if (!rows) return;
+	const kind = currentProb() && state.tableMode === 'at' ? 'realisations' : state.tableLayout === 'time' ? 'table' : state.tableLayout;
+	const where = await saveExport(`${slug(state.raw.name)}-${kind}.csv`, rowsAsCSV(rows), 'csv');
+	if (where == null) return;
+	flash(`Exported ${what}, ${(rows.length - 1).toLocaleString()} row${rows.length === 2 ? '' : 's'}${where}.`, 'info');
 }
 
 /**
@@ -13171,14 +14904,8 @@ function renderTableSettings() {
  * has not worked out yet.
  */
 async function copyTable() {
-	const r = shownRun();
-	if (!r) return;
-	try {
-		if (r === state.results) await ensureColumns(r, state.selected);
-	} catch { /* what is in hand is copied */ }
-	if (state.tab === 'table') drawTable();
-	const rows = tableSheet?.();
-	if (!rows?.length) { flash('There is no table to copy.', 'warn'); return; }
+	const rows = await wholeTable('copied');
+	if (!rows) return;
 	const text = toTSV(rows);
 	let done = false;
 	try {
@@ -13218,7 +14945,16 @@ const generated = {
 	model: null,
 	busy: null,        // 'pattern' | 'check' | null
 	progress: 0,
+	// Which of its questions is the latest, counted here: a run made
+	// meanwhile moves `state.runId` on, and the answer was dropped for it.
+	asked: 0,
+	// Why the last one had no answer, in words, until the model is another or
+	// the reader tries again.
+	failed: null,
 };
+
+/** Whether the matrix is what is on the page. */
+const jacobianUp = () => state.tab === 'code' && generated.view === 'jacobian';
 
 /** The Derivative code / Jacobian switch. */
 function showGeneratedView(which) {
@@ -13245,34 +14981,58 @@ function askJacobian(what) {
 	if (state.running) { flash('A run is already going. Stop it first.', 'warn'); return; }
 	generated.busy = what;
 	generated.progress = 0;
+	generated.failed = null;
+	generated.asked += 1;
 	renderJacobian();
-	const w = ensureWorker();
-	state.runId = (state.runId ?? 0) + 1;
-	w.postMessage({
-		type: what === 'check' ? 'jacobian-check' : 'jacobian-pattern',
-		id: state.runId,
-		rev: state.rev,
-		project: structuredClone(engineRaw()),
-	});
+	try {
+		ensureWorker().postMessage({
+			type: what === 'check' ? 'jacobian-check' : 'jacobian-pattern',
+			id: generated.asked,
+			rev: state.rev,
+			project: structuredClone(engineRaw()),
+		});
+	} catch (e) {
+		// The model as a run takes it can be refused: a data file the page does not hold.
+		jacobianFailed(whyOf(e, String(e)));
+	}
+}
+
+/** There is no matrix, or no check of it, and why: said in the view, with a way to try again. */
+function jacobianFailed(why) {
+	generated.busy = null;
+	generated.failed = why;
+	if (jacobianUp()) renderJacobian();
+}
+
+function acceptJacobianProgress(m) {
+	if (m.id !== generated.asked || generated.busy !== 'check') return;
+	generated.progress = m.fraction;
+	if (jacobianUp()) showCheckProgress($('#jacview'), m.fraction);
+}
+
+/** Whether an answer is to the question that is out, of the model as it is: `generated.busy` ends with it. */
+function answersJacobian(m) {
+	if (m.id !== generated.asked || !generated.busy) return false;
+	generated.busy = null;
+	if (generated.rev === state.rev && generated.model === state.raw) return true;
+	// Of the model before an edit: the view asks again, of this one.
+	if (jacobianUp()) renderJacobian();
+	return false;
 }
 
 function acceptJacobianPattern(m) {
-	generated.busy = null;
+	if (!answersJacobian(m)) return;
 	generated.pattern = m.report;
 	generated.check = null;
-	generated.rev = state.rev;
-	generated.model = state.raw;
-	if (state.tab === 'code' && generated.view === 'jacobian') renderJacobian();
+	if (jacobianUp()) renderJacobian();
 	if (!m.report.available) flash('This model has no analytic Jacobian.', 'warn');
 }
 
 function acceptJacobianCheck(m) {
-	generated.busy = null;
+	if (!answersJacobian(m)) return;
 	generated.check = m.report;
 	if (m.report.available) generated.pattern = m.report;
-	generated.rev = state.rev;
-	generated.model = state.raw;
-	if (state.tab === 'code' && generated.view === 'jacobian') renderJacobian();
+	if (jacobianUp()) renderJacobian();
 	const r = m.report;
 	if (!r.available) { flash('This model has no analytic Jacobian.', 'warn'); return; }
 	const said = {
@@ -13284,6 +15044,21 @@ function acceptJacobianCheck(m) {
 		colouring: 'Jacobian check: the colouring is not a colouring.',
 	}[r.verdict];
 	flash(said, r.verdict === 'agrees' ? 'ok' : 'warn');
+}
+
+/**
+ * Light or dark, or as the system has it for null. Framed in the site's page
+ * the switch is the page's, which has two ways and sends the choice back in.
+ */
+function setTheme(theme) {
+	const root = document.documentElement;
+	if (sitechrome.framed()) {
+		if (theme !== root.getAttribute('data-theme')) sitechrome.otherTheme();
+		return;
+	}
+	if (theme) root.setAttribute('data-theme', theme);
+	else root.removeAttribute('data-theme');
+	themeChanged();
 }
 
 /**
@@ -13305,7 +15080,7 @@ function themeChanged() {
 	// A chart on the app is a canvas too, and reads the palette when drawn.
 	if (state.appSession.mode === 'run') redrawAppRun();
 	else if (state.tab === 'app') renderAppDesignerView();
-	if (state.tab === 'code' && generated.view === 'jacobian') renderJacobian();
+	if (jacobianUp()) renderJacobian();
 	// The run on the model is tinted in the theme's own steps of its hue.
 	holdings.ramp = null;
 	if (holdings.on) renderHoldings();
@@ -13318,19 +15093,25 @@ function renderJacobian() {
 	// question, and the cheaper one catches a file that arrives without
 	// touching the counter.
 	if (generated.rev !== state.rev || generated.model !== state.raw) {
-		generated.pattern = null;
-		generated.check = null;
+		Object.assign(generated, {
+			pattern: null, check: null, busy: null, failed: null, rev: state.rev, model: state.raw,
+		});
 	}
 	// Opening the view draws the picture without being asked. It is the cheap
 	// half -- structural, no differencing -- and a view that showed a button
 	// where a drawing could be is a view that makes you ask for what you came
-	// to look at.
-	if (!generated.pattern && !generated.busy) askJacobian('pattern');
+	// to look at. Not while a run is going, which it waits for (`setRunning`),
+	// nor again after one that failed: the same model would fail again.
+	if (!generated.pattern && !generated.busy && !generated.failed && !state.running) {
+		askJacobian('pattern');
+		return;
+	}
 	renderJacobianView($('#jacview'), {
 		pattern: generated.pattern,
 		check: generated.check,
 		stats: state.results?.stats ?? null,
 		busy: generated.busy,
+		failed: generated.failed,
 		progress: generated.progress,
 		onCheck: () => askJacobian('check'),
 		onDraw: () => askJacobian('pattern'),
@@ -13480,6 +15261,7 @@ function copyGeneratedCode() {
  * with the project file. Choosing only: writing any of it to a file is Save….
  */
 async function openEndpoints(onSaved = null) {
+	const still = whileOpen();
 	const r = state.results;
 	// Without a run there is still a list: what a run *would* report is a
 	// function of the layout, and the layout exists as soon as the model
@@ -13488,13 +15270,19 @@ async function openEndpoints(onSaved = null) {
 	// everything, and a model whose full result is 2.8 GB is exactly the model
 	// nobody wants to run twice to find that out.
 	const outputs = outputsNow();
-	if (!outputs?.length) {
+	if (!outputs) {
 		flash('The blocks to choose from come from the model, and this one will not '
 			+ 'build — the strip above says what is wrong.', 'warn');
 		return;
 	}
+	if (!outputs.some((o) => ed.canBeEndpoint(o.kind))) {
+		flash('There is nothing to choose from yet: the endpoints are blocks a run gives results of, '
+			+ 'and this model has none.', 'warn');
+		return;
+	}
 	try {
 		const { openEndpointPicker } = await import('./endpoints.js');
+		if (!still()) return;
 		openEndpointPicker({
 			// Never a parameter: a probabilistic run keeps the ones it varies
 			// whatever this says, and the rest are one number in every
@@ -13518,7 +15306,7 @@ async function openEndpoints(onSaved = null) {
 				if (!same && ed.setEndpoints(state.raw, names)) {
 					// Saved with the model and undoable, but not a reason to
 					// re-run: which series are written changes no number.
-					modelChanged({ layoutOnly: true });
+					modelChanged({ layoutOnly: true, label: 'Choose the endpoints' });
 				}
 				// Told to whatever opened this, so a dialog underneath can
 				// show the new count rather than the one it opened with.
@@ -13526,7 +15314,7 @@ async function openEndpoints(onSaved = null) {
 			},
 		});
 	} catch (e) {
-		flash(`Could not open the endpoint picker: ${e.message}`, 'warn');
+		flash(`Could not open the endpoint picker: ${whyOf(e, String(e))}`, 'warn');
 	}
 }
 
@@ -13677,7 +15465,7 @@ async function exportData(as, keys = null, handoff = null) {
 		rows = dt.collect(engineRaw()).filter((row) => !want || want.has(nameOf(row)));
 	} catch (e) {
 		handoff?.cancel();
-		showError({ name: 'Save data', message: e.message });
+		showError(errorParts(e, 'Save data'));
 		return;
 	}
 	if (!rows.length) {
@@ -13697,8 +15485,8 @@ async function exportData(as, keys = null, handoff = null) {
 		}
 	} catch (e) {
 		handoff?.cancel();
-		showError({ name: e.name ?? 'Error', message: e.message, blockName: null });
-		flash(`The data could not be written: ${e.message}`, 'warn');
+		showError(errorParts(e, 'Save data'));
+		flash(`The data could not be written: ${whyOf(e, String(e))}`, 'warn');
 		return;
 	}
 	// Not saved: the dialog was cancelled, or the write failed and has said so.
@@ -13716,6 +15504,37 @@ async function exportData(as, keys = null, handoff = null) {
  * come from the worker, which is the only thing that can enumerate the
  * parameter slots of a built system.
  */
+const optNamesOf = (setup) => [...(setup?.targets ?? []).map((t) => t.output), ...(setup?.variables ?? []).map((v) => v.key)];
+
+/**
+ * The set-up of the last search as it is of the model now: its endpoints and
+ * parameters by the names they have, and those the model has no longer left
+ * out, which is said.
+ */
+function optSetupNow(outputs, vars) {
+	const setup = state.optSetup;
+	if (!setup) return null;
+	const gone = [];
+	const within = (list) => {
+		const has = new Set(list.map((x) => x.key));
+		return (name) => [state.optNames.get(name), name].find((n) => has.has(n)) ?? (gone.push(name), null);
+	};
+	const [output, input] = [within(outputs), within(vars)];
+	const now = {
+		...setup,
+		targets: setup.targets.map((t) => ({ ...t, output: output(t.output) })).filter((t) => t.output !== null),
+		variables: setup.variables.map((v) => ({ ...v, key: input(v.key) })).filter((v) => v.key !== null),
+	};
+	state.optNames.clear();
+	state.optSetup = now;
+	if (gone.length) {
+		const names = [...new Set(gone)];
+		flash(`${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''} of the last set-up `
+			+ `${names.length === 1 ? 'is' : 'are'} no longer in the model, and ${names.length === 1 ? 'is' : 'are'} left out of it.`, 'info');
+	}
+	return now;
+}
+
 async function openOptimise({ fit = null } = {}) {
 	if (state.problems.length) {
 		showError({
@@ -13728,13 +15547,24 @@ async function openOptimise({ fit = null } = {}) {
 	}
 	const outs = outputsNow() ?? [];
 	if (!outs.length) { flash('This model reports nothing to aim at.', 'warn'); return; }
-	let variables;
+	const { rev } = state;
+	const still = whileOpen();
+	// It may have been asked for in one: the measured data have a button for it.
+	const from = frontWindow();
+	let variables = null;
+	let refused = null;
 	try {
 		variables = await askVariables();
 	} catch (e) {
+		refused = e;
+	}
+	// Another model or another window, by the time they are here.
+	if (!still() || cameInFront(from)) return;
+	// Edited while they were on their way: `outs` are not of the model as it is.
+	if (state.rev !== rev) { openOptimise({ fit }); return; }
+	if (refused) {
 		showError({
-			name: 'Optimise',
-			message: e.message,
+			...errorParts(refused, 'Optimise'),
 			hint: 'An optimisation needs a model that builds, since every evaluation of '
 				+ 'one is a run of it.',
 		});
@@ -13758,26 +15588,19 @@ async function openOptimise({ fit = null } = {}) {
 	const units = new Map(outputs.map((o) => [o.key, o.unit]));
 	const measured = readReferences(state.raw).filter((r) => r.kind === 'data' && units.has(r.of));
 	const sim = state.raw.simulation ?? {};
-	state.optOpen = openOptimiseDialog({
+	const dialog = openOptimiseDialog({
 		outputs,
 		variables: vars,
 		span: [Number(sim.start_time ?? 0), Number(sim.end_time)],
 		timeUnit: String(sim.time_unit ?? 'year'),
 		measured: measured.map((r) => ({ name: r.name, of: r.of, points: r.points, unit: units.get(r.of) })),
 		fit: fit === null ? null : measured.findIndex((r) => r.i === fit),
-		setup: state.optSetup,
+		setup: optSetupNow(outputs, vars),
 		onChange: (setup) => { state.optSetup = setup; },
 		onRun: (setup) => {
 			state.optSetup = setup;
-			state.optId += 1;
-			// The model as a run takes it, which can be refused -- a data file
-			// the page does not hold -- and is said rather than lost.
-			let project;
-			try { project = projectNow(); } catch (e) { showError({ name: 'Optimise', message: e.message }); return; }
-			ensureWorker().postMessage({
+			askSearch(dialog, {
 				type: 'optimise',
-				id: state.optId,
-				project,
 				// On the engine chosen beside Run, where there is one.
 				engine: engineFor(),
 				targets: setup.targets,
@@ -13785,27 +15608,94 @@ async function openOptimise({ fit = null } = {}) {
 				method: setup.method,
 				maxEvals: setup.maxEvals,
 				seed: 1,
-			});
+			}, (m) => (m.ok ? dialog.finished(m.result) : dialog.failed(m.message ?? 'It could not be solved.')));
 		},
-		onStop: () => cancelSimulation(),
+		onStop: () => { endSearch(); dialog.stopped(); },
 		onTry: (values) => runAtValues(values, { keep: false }),
 		onApply: (values) => runAtValues(values, { keep: true }),
 		// An answer an engine found comes without how well it is known: that
 		// is worked out here, at the values it found.
-		onPrecision: (setup, result) => {
-			state.optId += 1;
-			let project;
-			try { project = projectNow(); } catch (e) { showError({ name: 'Optimise', message: e.message }); return; }
-			ensureWorker().postMessage({
-				type: 'calibration-precision',
-				id: state.optId,
-				project,
-				targets: setup.targets,
-				variables: setup.variables,
-				values: result.values,
-			});
-		},
+		onPrecision: (setup, result) => askSearch(dialog, {
+			type: 'calibration-precision',
+			targets: setup.targets,
+			variables: setup.variables,
+			values: result.values,
+		}, (m) => dialog.precision(m)),
+		// What it searched for has nobody left to tell.
+		onClose: () => { endSearch(); state.optOpen = null; },
 	});
+	state.optOpen = dialog;
+}
+
+/**
+ * The worker an optimisation is made in, while it goes: one of its own, as a
+ * check of the run has. A search is one long call that hears nothing until it is
+ * done, so Stop is the end of its worker -- which must not be the one that holds
+ * the run on show and the realisations, nor keep that one from answering for
+ * them meanwhile. And the engine it is made on, or null for here.
+ */
+let searchWorker = null;
+let searchOn = null;
+
+/**
+ * Has a search made, or how well its answer is known worked out, for the window
+ * that asks, which is told how it goes and, by `done`, what came of it.
+ */
+function askSearch(dialog, message, done) {
+	endSearch();
+	// The model as a run takes it, which can be refused: a data file the page
+	// does not hold. Said in the window, which is what stands before the reader.
+	let project;
+	try { project = projectNow(); } catch (e) { done({ ok: false, message: whyOf(e, String(e)) }); return; }
+	const w = new Worker(new URL('../worker/sim-worker.js', import.meta.url), { type: 'module' });
+	searchWorker = w;
+	searchOn = message.engine ?? null;
+	const over = (m) => {
+		if (searchWorker !== w) return;
+		searchWorker = null;
+		endWorker(w);
+		done(m);
+	};
+	w.onmessage = ({ data: m }) => {
+		if (searchWorker !== w) return;
+		if (m.type === 'loading') dialog.stage(stageSaid(m.stage, m.detail));
+		else if (m.type === 'optimise-progress') dialog.progress(m);
+		else if (m.type === message.type) over(m);
+	};
+	w.onerror = (e) => over({ ok: false, message: whyOf(faultOf(e) ?? e, 'The worker for it did not start: press the button again.') });
+	w.postMessage({ ...message, id: 0, project });
+}
+
+/** Ends the search, if one is going. `now` where the page is being left. */
+function endSearch({ now = false } = {}) {
+	const w = searchWorker;
+	if (!w) return;
+	searchWorker = null;
+	endWorker(w, { engine: searchOn, now });
+}
+
+/** How long a worker that is to end is given to have the server stop what an engine does for it. */
+const LAST_WORD = 1500;
+
+/**
+ * Ends a worker of its own: a search's, a verification's; or the page's, whose model
+ * is left. Where an engine does the work, the worker is told first, and tells the
+ * server, which stops the engine's job; or, where it may have others share it
+ * (`shared`), ends those. And it is ended when it says that it has, or has had the
+ * time. Not where the page is being left (`now`), whose timers stop with it: the
+ * server is told by the page itself then (`forgetEngineClient`).
+ */
+function endWorker(w, { engine = null, shared = false, now = false, wait = LAST_WORD } = {}) {
+	// Chrome sends the errors of one that is ended too.
+	w.onerror = (e) => e.preventDefault?.();
+	if (!(engine || shared) || now) { w.terminate(); return; }
+	const timer = setTimeout(() => w.terminate(), wait);
+	w.onmessage = ({ data }) => {
+		if (data.type !== 'cancelled') return;
+		clearTimeout(timer);
+		w.terminate();
+	};
+	w.postMessage({ type: 'cancel' });
 }
 
 /**
@@ -13829,8 +15719,8 @@ async function openCheckRun() {
 	const r = state.results;
 	if (!r) { flash('There is no run to check yet: run the model, then check it.', 'warn'); return; }
 	if (r.replayed) {
-		flash('A replayed realisation is checked as the run it came from: run the model at its own '
-			+ 'values, then check that.', 'warn');
+		flash(`What is on screen is ${oneOfMany(r.replayed)}, not the model at its own values, which is what the check `
+			+ 'would solve again. Run the model, then check that.', 'warn');
 		return;
 	}
 	// A run at other values -- an optimised answer tried, or an app's controls
@@ -13853,7 +15743,7 @@ async function openCheckRun() {
 	// the editor may move on while the run is being written out.
 	const project = structuredClone(engineRaw());
 	const dialog = openCheckRunDialog({
-		timeUnit: state.raw?.simulation?.time_unit ?? 'year',
+		timeUnit: shownTimeUnit(),
 		onStop: () => {
 			// Also before the worker exists: the run is still being written
 			// out, and the answer to that must not start one after the Stop.
@@ -13887,7 +15777,7 @@ async function openCheckRun() {
 				isWanted: () => id === checkId,
 			});
 		} catch (e) {
-			if (id === checkId) dialog.failed(`${where} could not check the run: ${e.message}`);
+			if (id === checkId) dialog.failed(`${where} could not check the run: ${whyOf(e, String(e))}`);
 			return;
 		}
 		if (id !== checkId || got.stopped) return;
@@ -13897,13 +15787,17 @@ async function openCheckRun() {
 		}
 		// Not held there any more, or not a job that engine knows: checked here.
 	}
+	if (state.results !== r) {
+		dialog.failed('Another run has taken the place of the one that was to be checked. Check that one instead.');
+		return;
+	}
 	// A run still on the engine comes over first, every state of it.
 	if (r.engineRun) dialog.progress({ stage: 'fetching', engine: where });
 	let entries;
 	try {
 		entries = await requestDataset('model.json');
 	} catch (e) {
-		dialog.failed(e.message);
+		dialog.failed(whyOf(e, String(e)));
 		return;
 	}
 	if (id !== checkId) return;
@@ -13911,7 +15805,7 @@ async function openCheckRun() {
 	try {
 		data = readDataset(new Map(entries.map((e) => [e.name, e.bytes])));
 	} catch (e) {
-		dialog.failed(e.message);
+		dialog.failed(whyOf(e, String(e)));
 		return;
 	}
 	if (!data?.flat) {
@@ -13939,9 +15833,164 @@ async function openCheckRun() {
 	w.postMessage({ type: 'check-run', id, project, data }, [data.flat.buffer]);
 }
 
+/** Where the last verification by each thing that solves is kept, from one visit to the next: `kompartment.verified.browser`, `….cpp`. */
+const VERIFIED_KEY = 'kompartment.verified';
+
+/** The worker the installation is verified in, one of its own as a check's is, and what stops it. */
+let verifyWorker = null;
+let verifyId = 0;
+let stopVerify = null;
+
+/**
+ * What solves a model, in words, with the version an engine tells once it has
+ * started: `the Julia engine 0.1.0 (Julia 1.12.3)`.
+ */
+async function solversInWords(all) {
+	let known = {};
+	if (engines.token) {
+		try {
+			const res = await engineFetch('/engine/info', engines.token);
+			if (res.ok) known = (await res.json()).engines ?? {};
+		} catch { /* the server has gone since: the engines are still what they were */ }
+	}
+	return all.map((by) => {
+		if (by === 'browser') return 'the browser';
+		const name = ENGINE_NAMES[by] ?? by;
+		const detail = known[by]?.detail;
+		return `the ${name} engine${detail?.version ? ` ${detail.version}` : ''}${detail?.[by] ? ` (${name} ${detail[by]})` : ''}`;
+	});
+}
+
+/**
+ * Verify the installation: problems whose answers are known without the tool,
+ * solved in this browser or by an engine on this machine, and set against the
+ * exact values. See ./verifydialog.js for the window, ../domain/verification.js
+ * for the problems and ../domain/verificationreport.js for the record of it.
+ */
+async function openVerify() {
+	let window_;
+	let record;
+	try {
+		[window_, record] = await Promise.all([import('./verifydialog.js'), import('../domain/verificationreport.js')]);
+	} catch (e) {
+		flash(`Could not open the verification: ${whyOf(e, String(e))}`, 'warn');
+		return;
+	}
+	const { browser } = thisMachine();
+	const solvers = ['browser', ...enginesHere()].map((by) => ({ value: by, label: by === 'browser' ? 'this browser' : `the ${ENGINE_NAMES[by]} engine` }));
+	let dialog = null;
+	const verify = (by) => {
+		const id = ++verifyId;
+		const engine = by === 'browser' ? null : { name: by, token: tokenNow(engines.token), client: engines.client };
+		const began = performance.now();
+		const problems = [];
+		const w = new Worker(new URL('../worker/sim-worker.js', import.meta.url), { type: 'module' });
+		verifyWorker = w;
+		const gone = () => { w.terminate(); if (verifyWorker === w) verifyWorker = null; };
+		stopVerify = (why, { now = false } = {}) => {
+			if (id !== verifyId || verifyWorker !== w) return;
+			verifyId += 1;
+			verifyWorker = null;
+			endWorker(w, { engine, now });
+			dialog.failed(why);
+		};
+		w.onmessage = async ({ data: m }) => {
+			if (m.id !== id || id !== verifyId) return;
+			if (m.type === 'loading') {
+				// What an engine is doing before it solves: starting, first of all.
+				if (m.stage === 'engine-starting' || m.stage === 'engine-waiting') dialog.stage(stageSaid(m.stage, by));
+			} else if (m.type === 'verify-progress') {
+				if (m.begun) dialog.begun(m.k, m.n, m.begun);
+				else { problems.push(m.done); dialog.problem(m.done); }
+			} else if (m.type === 'verify') {
+				const ms = performance.now() - began;
+				gone();
+				if (!m.ok) { dialog.failed(`The problems could not be solved ${ENGINE_CHOICES[by]}: ${m.message}${m.hint ? ` ${m.hint}` : ''}`); return; }
+				const outcome = { when: Date.now(), build: BUILD, by, with: (await solversInWords([by]))[0], machine: thisMachine(), ms, problems };
+				storeText(`${VERIFIED_KEY}.${by}`, record.packOutcome(outcome));
+				if (id === verifyId) dialog.finished(outcome);
+			}
+		};
+		w.onerror = (ev) => {
+			gone();
+			if (id === verifyId) dialog.failed(`The problems could not be solved: ${ev.message || 'the worker for them did not start'}.`);
+		};
+		w.postMessage({ type: 'verify', id, engine, cores: chosenCores() });
+	};
+	dialog = window_.openVerifyDialog({
+		solvers,
+		chosen: engineFor()?.name ?? 'browser',
+		keptOf: (by) => record.unpackOutcome(storedText(`${VERIFIED_KEY}.${by}`)),
+		oldFor: (outcome) => record.outOfDate(outcome, { build: BUILD, browser }),
+		onVerify: (by) => verify(by),
+		onStop: () => stopVerify?.('Stopped.'),
+		onOpen: (problem) => openProblem(problem),
+		onSave: (outcome, format) => saveVerification(record.verificationReport(outcome), format),
+	});
+}
+
+/** The engines this page can solve on beside the browser. */
+const enginesHere = () => Object.keys(ENGINE_NAMES).filter((by) => by !== 'browser' && engines.info?.engines[by]?.available);
+
+/** About Kompartment: which copy this is, what it runs on, what it is built on and how it is cited (./aboutdialog.js). */
+async function openAbout() {
+	let about;
+	let record;
+	try {
+		[about, record] = await Promise.all([import('./aboutdialog.js'), import('../domain/verificationreport.js')]);
+	} catch (e) {
+		flash(`Could not open it: ${whyOf(e, String(e))}`, 'warn');
+		return;
+	}
+	const machine = thisMachine();
+	const outcomes = Object.keys(ENGINE_NAMES).map((by) => record.unpackOutcome(storedText(`${VERIFIED_KEY}.${by}`))).filter(Boolean).sort((a, b) => b.when - a.when);
+	const counted = (n, one, many) => (n ? [`${n} ${n === 1 ? one : many}`] : []);
+	about.openAboutDialog({
+		build: BUILD, machine, outcomes,
+		engines: await solversInWords(enginesHere()),
+		solving: engineFor() ? `${ENGINE_CHOICES[engineFor().name].replace(/^./, (c) => c.toUpperCase())}, as chosen beside Run` : 'In this browser',
+		keeps: [
+			...counted(keptModels().length, 'model put aside', 'models put aside'), ...counted(recent.list().length, 'file opened lately, by name', 'files opened lately, by name'),
+			...(outcomes.length ? ['the last verification'] : []),
+		],
+		oldFor: (outcome) => record.outOfDate(outcome, { build: BUILD, browser: machine.browser }),
+		details: aboutPage,
+		onVerify: () => openVerify(),
+		copy: copyText,
+	});
+}
+
+/** One of the problems opened as a model, with the exact values as points for the chart. */
+async function openProblem(problem) {
+	const opening = beginOpening();
+	try {
+		const { modelToOpen } = await import('../domain/verification.js');
+		if (opening.overtaken()) return;
+		const raw = modelToOpen(problem, new Project(problem.model()).timeGrid());
+		setModel(raw, { label: problem.title, problem: problem.id });
+		flash(`${problem.title} is open as a model.${raw.references ? ' Run it: the points on the chart are the exact values.' : ''}`, 'info');
+	} catch (e) {
+		flash(`The model could not be opened: ${whyOf(e, String(e))}`, 'warn');
+	}
+}
+
+/** The record of a verification as a file, in one of the forms a model's report has. */
+async function saveVerification(report, format) {
+	try {
+		const { writeReport } = await import('./reportfile.js');
+		const made = await writeReport(report, { format, name: 'kompartment-verification' });
+		const where = await saveExport(made.name, made.body, made.kind);
+		if (where != null) flash(`The record is written${where}.`, 'info');
+	} catch (e) {
+		flash(`The record could not be written: ${whyOf(e, String(e))}`, 'warn');
+	}
+}
+
 /** The window of *Where it goes*, and which of its questions is the latest. */
 let flowsOpen = null;
 let flowsSeq = 0;
+/** Whether the page's worker has a question of it to answer still. */
+let flowsAsked = false;
 
 /**
  * Where it goes: one nuclide's account over the run on show, worked out by the
@@ -13956,7 +16005,7 @@ function openFlows() {
 	}
 	const runId = r.runId;
 	flowsOpen = openFlowsDialog({
-		timeUnit: state.raw?.simulation?.time_unit ?? 'year',
+		timeUnit: shownTimeUnit(),
 		stale: resultsAreStale(),
 		onFamily: (family) => askFlows(runId, family),
 		// The engine that holds the run works the account out there, over its states.
@@ -13973,10 +16022,11 @@ function askFlows(runId, family) {
 		try {
 			flowsOpen?.show(flowAccount(state.results.local.results, { family }));
 		} catch (e) {
-			flowsOpen?.failed(e.message);
+			flowsOpen?.failed(whyOf(e, String(e)));
 		}
 		return;
 	}
+	flowsAsked = true;
 	ensureWorker().postMessage({ type: 'flows', id: runId, seq, family });
 }
 
@@ -14067,7 +16117,7 @@ function holdingsShown() {
 		holdings: h,
 		k: h ? Math.min(last, Math.max(0, holdings.k ?? last)) : 0,
 		t: h?.t ?? [],
-		timeUnit: state.raw?.simulation?.time_unit ?? 'year',
+		timeUnit: shownTimeUnit(),
 		scale: holdings.scale,
 		ramp: holdingsRamp(),
 		playing: holdings.playing,
@@ -14092,7 +16142,7 @@ function holdingsNote(h) {
 			text: engine ? `Working out what each block holds on ${engine}…` : 'Working out what each block holds…',
 		};
 	}
-	if (holdings.error) return { tone: 'warn', text: holdings.error };
+	if (holdings.error) return { tone: 'warn', text: asRead(holdings.error) };
 	if (h && !h.held.size) return { tone: 'info', text: 'This run has no compartment to show.' };
 	if (!resultsAreStale()) return null;
 	// Out of date, as the chart says over its curves: with what has changed,
@@ -14259,7 +16309,7 @@ function projectNow() {
 /** The parameter slots a built system has, which only the worker knows. */
 function askVariables() {
 	return new Promise((resolve, reject) => {
-		const id = ++state.optId;
+		const id = ++variablesAsked;
 		variablesWaiting = { id, resolve, reject };
 		ensureWorker().postMessage({ type: 'variables', id, project: projectNow() });
 		setTimeout(() => {
@@ -14272,6 +16322,7 @@ function askVariables() {
 }
 
 let variablesWaiting = null;
+let variablesAsked = 0;
 
 function acceptVariables(m) {
 	const wait = variablesWaiting;
@@ -14281,45 +16332,15 @@ function acceptVariables(m) {
 	else wait.reject(new Error(m.message ?? 'The variables could not be worked out.'));
 }
 
-/**
- * `name[i][j]` back into the block and index it names.
- *
- * The spelling the sampler, the sensitivity and the optimiser all use for one
- * parameter slot. Null where this model has no such block.
- */
-function slotOf(raw, key) {
-	const m = /^([^[]+)((?:\[[^\]]*\])*)$/.exec(String(key ?? ''));
-	if (!m) return null;
-	const name = m[1];
-	const found = findBlock(raw, name);
-	if (!found) return null;
-	const lists = found.block.index_lists ?? [];
-	const index = {};
-	[...m[2].matchAll(/\[([^\]]*)\]/g)].map((x) => x[1])
-		.forEach((value, i) => { if (lists[i]) index[lists[i]] = value; });
-	return { name, block: found.block, index };
-}
-
-/** Writes a set of `{key, value}` into a model, in place. */
-function putValues(raw, values) {
-	let n = 0;
-	for (const v of values) {
-		const at = slotOf(raw, v.key);
-		if (!at) continue;
-		try {
-			if (Object.keys(at.index).length) {
-				ed.setEntryValue(raw, at.name, at.index, 'value', String(v.value));
-			} else {
-				at.block.value = String(v.value);
-			}
-			n += 1;
-		} catch { /* a parameter that will not take it is reported by the run */ }
-	}
-	return n;
+/** Values as they are said: the one, or how many there are. */
+function valuesSaid(values) {
+	return values.length === 1 ? `${values[0].key} = ${Number(values[0].value.toPrecision(6))}`
+		: `${values.length} other values`;
 }
 
 /**
- * The model at a set of optimised values.
+ * The model at values it does not hold: those an optimisation came to, or one
+ * of a sweep's.
  *
  * The two buttons are genuinely different things, which is why there are two.
  *
@@ -14330,23 +16351,33 @@ function putValues(raw, values) {
  * both.
  *
  * **Update the parameters** is the edit, written as one step so one undo takes
- * the whole answer back rather than a parameter at a time.
+ * the whole answer back rather than a parameter at a time -- and made whole or
+ * not at all, where one of the parameters is locked.
+ *
+ * @param {Array<{key: string, value: number}>} values
+ * @param {{keep: boolean, label?: string}} how  `label` is what the edit is
+ *   called in the history
+ * @returns {boolean} whether it was done
  */
-function runAtValues(values, { keep }) {
+function runAtValues(values, { keep, label = 'Take the optimised values' }) {
 	const named = (values ?? []).filter((v) => Number.isFinite(v.value));
-	if (!named.length) return;
+	if (!named.length) return false;
 	if (!keep) {
-		state.preview = named.map((v) => ({ key: v.key, value: v.value }));
-		runSimulation({ manual: true, substitute: state.preview });
-		flash('Run at the optimised values. The model itself is untouched — press Run '
-			+ 'to go back to it.', 'info');
-		return;
+		const how = runSimulation({ manual: true, substitute: named.map((v) => ({ key: v.key, value: v.value })) });
+		if (how === 'refused') return false;
+		flash(how === 'waits' ? `Run at ${valuesSaid(named)} when the run that is going is over. The model itself is untouched.`
+			: `Run at ${valuesSaid(named)}. The model itself is untouched — press Run to go back to it.`, 'info');
+		return true;
 	}
+	let n;
+	try { n = ed.takeValues(state.raw, named); } catch (e) { flash(e, 'warn'); return false; }
+	if (!n) { flash('The model has no such parameter any more.', 'warn'); return false; }
 	state.preview = null;
-	const n = putValues(state.raw, named);
-	modelChanged({ hint: 'optimised values' });
+	if (!modelChanged({ label })) return false;
 	runSimulation({ manual: true });
-	flash(`${n} parameter${n === 1 ? '' : 's'} updated. One undo takes it back.`, 'info');
+	flash(`${n === 1 && named.length === 1 ? `${valuesSaid(named)} is in the model.`
+		: `${n} parameter${n === 1 ? '' : 's'} updated.`} One undo takes it back.`, 'info');
+	return true;
 }
 
 /** The times a run would report, for a model that has not run yet. */
@@ -14389,12 +16420,15 @@ function openSave() {
 	openSaveDialog({
 		can: {
 			results: !!r && !r.detached,
+			// Of a run that is held no more, why, and what the files of one are
+			// of where the model has gone on from it.
+			gone: r?.detached ? `${whyGone(r)} Run it again.` : null,
+			changed: resultsAreStale() ? CHANGED_SINCE : null,
 			sample: !!prob,
 			iterations: prob?.iterations ?? 0,
 			// Whether Model with results can carry the sample too, and what it
 			// would come to.
 			sampleSave: sampleSaveFacts(prob),
-			stale: !!r && state.dirty,
 			data: data.length > 0,
 			fileName: state.fileHandle?.name ?? null,
 			noResults: whyNoResults(),
@@ -14437,10 +16471,20 @@ function openSave() {
  */
 function whyNoResults() {
 	const r = state.results;
-	if (!r?.t?.length || r.detached) return 'nothing has run yet';
-	if (state.dirty) return 'the model has changed since this run: press Run first';
-	if (r.replayed != null) return 'what is on screen is one realisation, and not the model’s own run';
-	if (r.preview != null) return 'what is on screen was run at other values than the model’s';
+	if (!r?.t?.length) return 'nothing has run yet';
+	const why = r.detached ? whyGone(r).replace(/^The/, 'the').replace(/\.$/, '') : notItsOwnRun();
+	return why && `${why}: press Run first`;
+}
+
+/**
+ * Why the run on screen is not the model's as the model stands, or null: numbers
+ * put beside it in a file would be taken for its own.
+ */
+function notItsOwnRun() {
+	const r = state.results;
+	if (state.dirty) return 'the model has changed since this run';
+	if (r?.replayed != null) return `what is on screen is ${oneOfMany(r.replayed)}, and not the model’s own run`;
+	if (r?.preview != null) return 'what is on screen was run at other values than the model’s';
 	return null;
 }
 
@@ -14455,16 +16499,26 @@ async function saveReport({ format, parts, open }) {
 		flash('A new tab could not be opened — allow pop-ups for this page and try again.', 'warn');
 		return;
 	}
+	const still = whileOpen();
+	const title = modelTitle(state.raw, modelSource);
 	try {
 		if (tab) tab.document.title = 'Writing the report…';
 		flash('Writing the report…', 'info');
-		const { reportFile } = await import('./reportfile.js');
+		// The model, its name and its run as they are now: writing it takes a while.
 		const project = structuredClone(engineRaw());
-		const run = parts.includes('results') && !whyNoResults() ? await reportResults(project) : {};
+		const name = `${slug(state.raw.name)}-report`;
+		const r = parts.includes('results') && !whyNoResults() ? state.results : null;
+		// Its curves and its picture are taken off the page as they are needed.
+		const standing = () => {
+			if (r && state.results !== r) throw new Error('Another run has taken the place of the one it was to tell of. Write it again.');
+		};
+		const { reportFile } = await import('./reportfile.js');
+		const run = r ? await reportResults(project, r, standing) : {};
 		const made = await reportFile({
-			project, format, parts, ...run, name: `${slug(state.raw.name)}-report`,
+			project, format, parts, ...run, name,
 			made: `Kompartment, build ${BUILD}`, tell: (says) => flash(says, 'info'),
 		});
+		standing();
 		const holds = [[made.equations, 'equation'], [made.figures, 'figure']].filter(([n]) => n)
 			.map(([n, one]) => `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`).join(' and ');
 		if (tab) {
@@ -14478,8 +16532,10 @@ async function saveReport({ format, parts, open }) {
 		if (where != null) flash(`The report${holds ? `, with ${holds},` : ''} is written${where}.`, 'info');
 	} catch (e) {
 		tab?.close();
-		showError({ name: e.name === 'Error' ? 'Report' : e.name ?? 'Report', message: e.message });
-		flash(`The report could not be written: ${e.message}`, 'warn');
+		// Not a problem of the model that has been opened since.
+		if (still()) showError(errorParts(e, 'Report'));
+		flash(still() ? `The report could not be written: ${whyOf(e, String(e))}`
+			: `The report on “${title}” was not written: another model has been opened.`, 'warn');
 	}
 }
 
@@ -14487,13 +16543,14 @@ async function saveReport({ format, parts, open }) {
  * The run as a report takes it, with every series it reads fetched, and the
  * chart as it is drawn: again, in the box it is given.
  */
-async function reportResults(project) {
+async function reportResults(project, r, standing) {
 	const { seriesRead } = await import('../domain/report.js');
-	const r = state.results;
+	standing();
 	const { t, outputs } = r;
 	const shown = state.selected.map((i) => outputs[i]?.label).filter(Boolean);
 	await ensureColumns(r, seriesRead(project, { t, outputs, shown }));
 	await chartDrawn();
+	standing();
 	const at = labelIndex(outputs);
 	const valuesOf = (label) => (at.has(label) ? r.columns[at.get(label)] ?? null : null);
 	const prob = currentProb();
@@ -14504,6 +16561,8 @@ async function reportResults(project) {
 			t, outputs, valuesOf, shown, says: chartSays(),
 			sample: prob && {
 				t: prob.t, iterations: prob.iterations, quantiles: prob.quantiles,
+				kept: prob.screen?.kept ?? prob.iterations, seed: prob.stats?.seed, latin: prob.stats?.latin !== false,
+				drawn: prob.drawn ?? null,
 				of: (label) => (kept.has(label) ? bandOf(prob, kept.get(label)) : null),
 			},
 		},
@@ -14533,7 +16592,12 @@ async function runSave({
 	const idx = keys ? indicesFor(outs, keys) : null;
 	const everything = idx && idx.length === outs.length;
 	const suffix = everything ? '-all' : '';
-	if (kind === 'model') { await saveFile(format, { prepared }); return; }
+	if (kind === 'model') {
+		// *Save to site.json*, which is what the button says with a file in hand.
+		if (format === 'json' && state.fileHandle) await saveToFile();
+		else await saveFile(format, { prepared });
+		return;
+	}
 	if (kind === 'archive') {
 		// Choosing here *is* choosing the endpoints: the list is a property of
 		// the model, so it is written back before the file is, and a re-run
@@ -14546,7 +16610,7 @@ async function runSave({
 			: null;
 		if (next && next.join('\u0000') !== was) {
 			ed.setEndpoints(state.raw, next);
-			modelChanged({ layoutOnly: true, hint: 'endpoints' });
+			modelChanged({ layoutOnly: true, label: 'Choose the endpoints' });
 		}
 		await saveFile('data', { sample });
 		return;
@@ -14603,7 +16667,7 @@ async function chooseImport(file) {
 					key: 'datafile',
 					label: 'The model\u2019s data file',
 					detail: `${links.toLocaleString('en-US')} list${links === 1 ? '' : 's'} of values of the open `
-						+ `model are kept in ${want}`,
+						+ `model ${links === 1 ? 'is' : 'are'} kept in ${want}`,
 					why: null,
 					actions: [{
 						label: 'Use it', primary: true,
@@ -14613,7 +16677,7 @@ async function chooseImport(file) {
 							try {
 								await attachDataFile(bytes, name);
 							} catch (e) {
-								showError({ name: 'Data file', message: e.message });
+								showError(errorParts(e, 'Data file'));
 							}
 						},
 					}],
@@ -14637,7 +16701,7 @@ async function chooseImport(file) {
 							const want = keys ? new Set(keys) : null;
 							const take = want ? rows.filter((r) => want.has(r.id)) : rows;
 							const rep = dt.apply(state.raw, take, { create });
-							modelChanged({ hint: `import ${name}` });
+							if (!modelChanged({ label: `Import ${name}` })) return;
 							flash(dt.describe(rep),
 								rep.unmatched.length || rep.problems.length ? 'warn' : 'info');
 						},
@@ -14701,8 +16765,8 @@ async function chooseImport(file) {
 			void report;
 		}
 	} catch (e) {
-		showError({ name: e.name ?? 'Error', message: e.message, blockName: null });
-		flash(`${name} could not be read: ${e.message}`, 'warn');
+		showError({ ...errorParts(e, name), blockName: null });
+		flash(`${name} could not be read: ${whyOf(e, String(e))}`, 'warn');
 		return;
 	}
 	openImportChooser({ name, holds, onPickAnother: () => pickFile(chooseImport, IMPORT_ACCEPT) });
@@ -14729,10 +16793,12 @@ const slug = (s) => (String(s ?? '').replace(/\W+/g, '-').toLowerCase()
  *
  * @param idx    which outputs, by index; the tabulated selection by default
  * @param count  what `n` of them are called while they are worked out
+ * @param opts   `hidden` for the table's own export, which leaves out the
+ *   scenarios switched off in the legend, as the table does
  * @returns {Promise<{r, cols: number[], beside: object[], spec: object[]|null}|null>}
  *   `spec` is a column per output per scenario, or null with one run alone
  */
-async function exportColumns(idx, count) {
+async function exportColumns(idx, count, { hidden = false } = {}) {
 	const r = state.results;
 	if (!r) { flash('Run the model first.', 'warn'); return null; }
 	const cols = idx ?? (state.selected.length
@@ -14741,8 +16807,8 @@ async function exportColumns(idx, count) {
 	if (!cols.length) { flash('Nothing to export.', 'warn'); return null; }
 	// Every scenario run beside the selected one goes too, a column per
 	// output per scenario -- whether or not the legend is showing it: a file
-	// is not a view.
-	const beside = shownScenarioRuns({ hidden: false });
+	// is not a view, but for one of the table as it stands.
+	const beside = shownScenarioRuns({ hidden });
 	if (!await confirmHugeExport(cols.length * (beside.length + 1), r.t.length)) return null;
 	// The series live in the worker until asked for; an export of every
 	// output asks for all of them at once, which is one pass over the rows
@@ -14750,17 +16816,20 @@ async function exportColumns(idx, count) {
 	if (cols.some((i) => !r.columns[i] && r.outputs[i].constant == null && !r.local)) {
 		flash(`Working out ${count(cols.length)}…`, 'info');
 	}
-	const spec = beside.length ? scenarioColumns(cols, { hidden: false }) : null;
+	const spec = beside.length ? scenarioColumns(cols, { hidden }) : null;
 	try {
 		await Promise.all([ensureColumns(r, cols), ...beside.map((e) => ensureColumns(e.r,
 			spec.filter((c) => c.r === e.r).map((c) => c.i)))]);
 	} catch (e) {
-		flash(`Not exported: ${e.message ?? e}`, 'warn');
+		flash(`Not exported: ${whyOf(e, String(e))}`, 'warn');
 		return null;
 	}
-	if (state.results !== r) return null;
+	if (state.results !== r) { flash(`Not exported: ${RUN_REPLACED}`, 'warn'); return null; }
 	return { r, cols, beside, spec };
 }
+
+/** Why a file of a run did not come, where another run was made or opened while its series were worked out. */
+const RUN_REPLACED = 'another run has taken the place of the one it was to hold.';
 
 /**
  * The results as CSV.
@@ -14769,10 +16838,11 @@ async function exportColumns(idx, count) {
  * @param suffix appended to the file name, so a full export and a table
  *               export do not overwrite each other in a downloads folder
  */
-async function downloadCSV(idx = null, suffix = '') {
-	const made = await exportColumns(idx, (n) => `${n} column${n === 1 ? '' : 's'}`);
+async function downloadCSV(idx = null, suffix = '', { hidden = false } = {}) {
+	const made = await exportColumns(idx, (n) => `${n} column${n === 1 ? '' : 's'}`, { hidden });
 	if (!made) return;
-	const { r, cols, beside, spec } = made;
+	const { r, cols, spec } = made;
+	const scenarios = new Set(spec?.map((c) => c.scenario)).size;
 	const heads = spec ? spec.map((c) => csvCell(c.label)) : cols.map((i) => csvCell(r.outputs[i].label));
 	const vals = spec ? spec.map((c) => c.values()) : cols.map((j) => column(r, j));
 	const lines = [['time', ...heads].join(',')];
@@ -14782,17 +16852,16 @@ async function downloadCSV(idx = null, suffix = '') {
 	const where = await saveExport(`${slug(state.raw.name)}${suffix}.csv`, lines.join('\n'), 'csv');
 	if (where == null) return;
 	flash(`Exported ${vals.length} column${vals.length === 1 ? '' : 's'}`
-		+ (spec ? ` (${beside.length + 1} scenarios)` : '')
+		+ (spec ? ` (${scenarios} scenario${scenarios === 1 ? '' : 's'})` : '')
 		+ ` and ${r.t.length} row${r.t.length === 1 ? '' : 's'}${where}.${exportCaveat()}`, 'info');
 }
 
 /** The numbers of the picture of the sample on screen: its bins, the steps of its curves, or its points. */
 async function downloadSampleCSV(what) {
 	const rows = sampleView.table();
-	const where = await saveExport(`${slug(state.raw.name)}-${what}.csv`,
-		rows.map((row) => row.map((v) => (typeof v === 'string' ? csvCell(v) : v)).join(',')).join('\n'), 'csv');
+	const where = await saveExport(`${slug(state.raw.name)}-${what}.csv`, rowsAsCSV(rows), 'csv');
 	if (where == null) return;
-	flash(`Exported ${(rows.length - 1).toLocaleString()} rows${where}.${exportCaveat()}`, 'info');
+	flash(`Exported ${(rows.length - 1).toLocaleString()} rows${where}.`, 'info');
 }
 
 /**
@@ -14851,8 +16920,9 @@ function openResultBrowser() {
  * @param suffix appended to the file name, as for CSV
  */
 async function downloadHDF5(idx = null, suffix = '', handoff = null) {
+	const { raw } = state;
 	const made = await exportColumns(idx, (n) => `${n} series`);
-	if (!made) return;
+	if (!made) { handoff?.cancel(); return; }
 	const { r, cols, beside, spec } = made;
 	// Scenarios beside the selected one: each series once per scenario, with
 	// the scenario list as one more index of it, so the file holds a group per
@@ -14861,8 +16931,10 @@ async function downloadHDF5(idx = null, suffix = '', handoff = null) {
 	let outputs = r.outputs;
 	let which = cols;
 	let columnOf = (i) => column(r, i);
+	// Its settings and its lists are those of the run, not of the model since.
+	const project = ranModel() ?? raw;
 	if (spec) {
-		const list = ed.scenarioList(state.raw)?.name ?? 'Scenarios';
+		const list = ed.scenarioList(project)?.name ?? 'Scenarios';
 		outputs = spec.map((c) => ({
 			...c.output,
 			dims: [...(c.output.dims ?? []), list],
@@ -14882,10 +16954,10 @@ async function downloadHDF5(idx = null, suffix = '', handoff = null) {
 			outputs,
 			column: columnOf,
 			which,
-			project: state.raw,
-			indexLists: ed.indexLists(state.raw),
+			project,
+			indexLists: ed.indexLists(project),
 		}));
-		const sent = await deliver(bytes, handoffName(slug(state.raw.name), suffix), handoff);
+		const sent = await deliver(bytes, handoffName(slug(raw.name), suffix), handoff);
 		if (!sent) return;
 		const { size, where } = sent;
 		flash(`Exported ${which.length} series`
@@ -14893,7 +16965,7 @@ async function downloadHDF5(idx = null, suffix = '', handoff = null) {
 			+ ` and ${r.t.length} times, ${size}${where}.${exportCaveat()}`, 'info');
 	} catch (e) {
 		handoff?.cancel();
-		flash(`Could not write the HDF5 file: ${e.message}`, 'warn');
+		flash(`Could not write the HDF5 file: ${whyOf(e, String(e))}`, 'warn');
 	}
 }
 
@@ -14917,10 +16989,11 @@ async function downloadHDF5(idx = null, suffix = '', handoff = null) {
  *               or a realisation number (from 1) for a single one of them
  */
 async function downloadRealisations(idx = null, suffix = null, want = 'all', handoff = null) {
-	const r = state.results;
+	const { raw, results: r } = state;
 	const prob = currentProb();
-	if (!r) { flash('Run the model first.', 'warn'); return; }
+	if (!r) { handoff?.cancel(); flash('Run the model first.', 'warn'); return; }
 	if (!prob) {
+		handoff?.cancel();
 		flash('Run the model probabilistically first.', 'warn');
 		return;
 	}
@@ -14935,6 +17008,7 @@ async function downloadRealisations(idx = null, suffix = null, want = 'all', han
 		.map((i) => ({ i, k: at.get(r.outputs[i]?.label) }))
 		.filter((p) => p.k !== undefined);
 	if (!pairs.length) {
+		handoff?.cancel();
 		flash('None of these series were part of the probabilistic run.', 'warn');
 		return;
 	}
@@ -14975,7 +17049,7 @@ async function downloadRealisations(idx = null, suffix = null, want = 'all', han
 			],
 			ok: 'Export it',
 		});
-		if (!go) { flash('Did not export.', 'info'); return; }
+		if (!go) { handoff?.cancel(); flash('Did not export.', 'info'); return; }
 	}
 
 	flash(all
@@ -14986,16 +17060,20 @@ async function downloadRealisations(idx = null, suffix = null, want = 'all', han
 	try {
 		reply = await askProbMatrices(pairs.map((p) => p.k), all ? 'all' : mean ? 'mean' : one, { compact: true });
 	} catch (e) {
-		flash(`Could not read the realisations: ${e.message}`, 'warn');
+		handoff?.cancel();
+		flash(`Could not read the realisations: ${whyOf(e, String(e))}`, 'warn');
 		return;
 	}
 	if (!reply) {
 		handoff?.cancel();
-		flash('The realisations are no longer held — run the model probabilistically again.',
-			'warn');
+		flash(`${whyGone(prob, 'probabilistic run')} ${DRAW_AGAIN}`, 'warn');
 		return;
 	}
-	if (currentProb() !== prob || state.results !== r) { handoff?.cancel(); return; }
+	if (currentProb() !== prob || state.results !== r) {
+		handoff?.cancel();
+		flash(`Not exported: ${RUN_REPLACED}`, 'warn');
+		return;
+	}
 
 	const got = new Map();
 	reply.indices.forEach((k, n) => got.set(k, reply.matrices[n]));
@@ -15014,13 +17092,13 @@ async function downloadRealisations(idx = null, suffix = null, want = 'all', han
 			// run's times and is never the one to fall back on.
 			column: (i) => forOutput(i) ?? new Float64Array(times.length).fill(NaN),
 			which: pairs.map((p) => p.i),
-			project: state.raw,
-			indexLists: ed.indexLists(state.raw),
+			project: ranModel() ?? raw,
+			indexLists: ed.indexLists(ranModel() ?? raw),
 			...(all
 				? { realisations: { iterations: reply.iterations, matrixFor: forOutput } }
 				: { sample: { iterations: reply.iterations, of: mean ? 'mean' : one + 1 } }),
 		}));
-		const sent = await deliver(bytesOut, handoffName(slug(state.raw.name), fileSuffix), handoff);
+		const sent = await deliver(bytesOut, handoffName(slug(raw.name), fileSuffix), handoff);
 		if (!sent) return;
 		const { size, where } = sent;
 		flash(`Exported ${pairs.length} series over ${times.length} times — `
@@ -15030,10 +17108,11 @@ async function downloadRealisations(idx = null, suffix = null, want = 'all', han
 					? `the mean of ${reply.iterations.toLocaleString()} realisations`
 					: `realisation ${one + 1} of ${reply.iterations.toLocaleString()}`)
 			+ `, ${size}${where}.`
-			+ (left ? ` ${left} not in the run were left out.` : ''), 'info');
+			+ (left ? ` ${left} not in the run were left out.` : '')
+			+ (resultsAreStale() ? ` ${CHANGED_SINCE}` : ''), 'info');
 	} catch (e) {
 		handoff?.cancel();
-		flash(`Could not write the HDF5 file: ${e.message}`, 'warn');
+		flash(`Could not write the HDF5 file: ${whyOf(e, String(e))}`, 'warn');
 	}
 }
 
@@ -15379,12 +17458,9 @@ function keepRefusal({ app = false } = {}) {
 	if (!r) return 'Run the model first: what is kept is the run on screen.';
 	if (state.running) return 'Wait for the run to finish.';
 	if (resultsAreStale()) return 'The model has changed since this run: run it again, and keep that.';
-	if (r.replayed != null) return 'This is one realisation of the probabilistic run, not the model at its own values.';
+	if (r.replayed != null) return `This is ${oneOfMany(r.replayed)}, not the model at its own values.`;
 	if (r.preview && !(app && r.preview.from === 'app')) return 'This is a run at other values than the model holds.';
-	if (!r.local && r.detached) {
-		return r.detached === LEFT ? 'The run was let go when the page was left: run it again.'
-			: 'The run’s worker was stopped, so the run is no longer held: run it again.';
-	}
+	if (!r.local && r.detached) return `${whyGone(r)} Run it again.`;
 	if (heldBeside() >= MOST_HELD && !(app && oldestAppKept())) {
 		return `${MOST_HELD} runs are held beside this one already, each with its states in memory: `
 			+ 'forget one first.';
@@ -15428,7 +17504,7 @@ async function keepRun({ app = false } = {}) {
 	const prob = currentProb();
 	const run = {
 		source: 'kept', name: keptName(when), date: when, app,
-		timeUnit: state.raw.simulation?.time_unit ?? 'year', r: null, worker: null, runId: 0,
+		timeUnit: shownTimeUnit(), r: null, worker: null, runId: 0,
 		sample: prob && !prob.app && prob.preview == null ? besideSample(prob) : null,
 	};
 	if (r.local) {
@@ -15455,7 +17531,7 @@ async function keepRun({ app = false } = {}) {
 		try {
 			got = await requestKeepOnEngine(r.runId);
 		} catch (e) {
-			failBeside(run, e.message ?? String(e));
+			failBeside(run, whyOf(e, String(e)));
 			return;
 		}
 		if (!state.stored?.runs.includes(run)) {
@@ -15468,7 +17544,11 @@ async function keepRun({ app = false } = {}) {
 			return;
 		}
 		if (!got.here) {
-			failBeside(run, got.message ?? 'its engine did not keep it');
+			failBeside(run, whyOf(got, 'its engine did not keep it'));
+			return;
+		}
+		if (state.results !== r) {
+			failBeside(run, 'another run took its place before it had been kept');
 			return;
 		}
 	}
@@ -15478,7 +17558,7 @@ async function keepRun({ app = false } = {}) {
 		const { readDataset } = await import('../io/dataset.js');
 		data = readDataset(new Map(parts.map((part) => [part.name, part.bytes])));
 	} catch (e) {
-		failBeside(run, e.message ?? String(e));
+		failBeside(run, whyOf(e, String(e)));
 		return;
 	}
 	// Forgotten while it was being written out.
@@ -15513,7 +17593,7 @@ async function openRunBesideRead(file, directory, handing) {
 	try {
 		read = await readModelFile(file, { directory });
 	} catch (e) {
-		flash(`${file.name} could not be read: ${e.message ?? e}`, 'warn');
+		flash(`${file.name} could not be read: ${whyOf(e, String(e))}`, 'warn');
 		return handing;
 	}
 	if (read.stored?.runs.length) {
@@ -15576,13 +17656,13 @@ function startBeside(run, project, data) {
 	try {
 		w = new Worker(new URL('../worker/sim-worker.js', import.meta.url), { type: 'module' });
 	} catch (e) {
-		failBeside(run, e.message ?? String(e));
+		failBeside(run, whyOf(e, String(e)));
 		return;
 	}
 	run.worker = w;
 	run.runId = ++besideIds;
 	w.onmessage = (ev) => acceptBesideMessage(run, ev.data);
-	w.onerror = (e) => failBeside(run, e.message ?? 'its worker failed');
+	w.onerror = (e) => failBeside(run, whyOf(faultOf(e) ?? e, 'its worker failed'));
 	// A probabilistic run in the file comes as its bands and nothing more
 	// (`keep: false`): a run beside is drawn, not asked about. Its states
 	// are handed over, not copied: an assessment's are a gigabyte, more than
@@ -15593,7 +17673,7 @@ function startBeside(run, project, data) {
 		w.postMessage({ type: 'open-dataset', id: run.runId, project, data, keep: false },
 			datasetBuffers(data));
 	} catch (e) {
-		failBeside(run, e.message ?? String(e));
+		failBeside(run, whyOf(e, String(e)));
 	}
 }
 
@@ -15607,13 +17687,13 @@ function startBesideOnEngine(run, project, { handle, data }) {
 	try {
 		w = new Worker(new URL('../worker/sim-worker.js', import.meta.url), { type: 'module' });
 	} catch (e) {
-		failBeside(run, e.message ?? String(e));
+		failBeside(run, whyOf(e, String(e)));
 		return;
 	}
 	run.worker = w;
 	run.runId = ++besideIds;
 	w.onmessage = (ev) => acceptBesideMessage(run, ev.data);
-	w.onerror = (e) => failBeside(run, e.message ?? 'its worker failed');
+	w.onerror = (e) => failBeside(run, whyOf(faultOf(e) ?? e, 'its worker failed'));
 	w.postMessage({ type: 'open-engine-run', id: run.runId, project, data, handle });
 }
 
@@ -15636,13 +17716,13 @@ async function startBesideFromFile(run, project, data, handing) {
 		w = new Worker(new URL('../worker/sim-worker.js', import.meta.url), { type: 'module' });
 	} catch (e) {
 		if (engine) letGoOfHanded(Promise.resolve(handed));
-		failBeside(run, e.message ?? String(e));
+		failBeside(run, whyOf(e, String(e)));
 		return;
 	}
 	run.worker = w;
 	run.runId = ++besideIds;
 	w.onmessage = (ev) => acceptBesideMessage(run, ev.data);
-	w.onerror = (e) => failBeside(run, e.message ?? 'its worker failed');
+	w.onerror = (e) => failBeside(run, whyOf(faultOf(e) ?? e, 'its worker failed'));
 	// The probabilistic run in the file comes as its bands and nothing more
 	// (`keep: false`), as one read here does: a run beside is drawn, not asked about.
 	w.postMessage({
@@ -15661,8 +17741,7 @@ function acceptBesideMessage(run, m) {
 		if (shownBeside() === run) { renderChart(); renderTable(); }
 		// A part of the app set against it, and whatever waits for them to save one.
 		renderAppResults();
-		for (const done of r.onColumns ?? []) done();
-		r.onColumns = [];
+		columnsCame(r);
 		return;
 	}
 	if (m.type === 'sums') {
@@ -15678,11 +17757,7 @@ function acceptBesideMessage(run, m) {
 	// A run its engine no longer keeps -- restarted, or let go of with its page
 	// unheard from for two hours: said, and let go of here too.
 	if (m.type === 'columns-failed') {
-		const r = run.r;
-		if (!r || m.id !== r.runId) return;
-		const failed = new Error(m.message ?? 'the series could not be had');
-		for (const done of r.onColumns ?? []) done(failed);
-		r.onColumns = [];
+		if (!columnsFailed(run.r, m)) return;
 		forgetBeside(run);
 		flash(`“${run.name}” is no longer kept: ${m.message ?? 'its engine no longer holds it'}`, 'warn');
 		return;
@@ -15713,7 +17788,7 @@ function acceptBesideMessage(run, m) {
 		flash(`The probabilistic run in ${run.file} could not be read back: ${m.message}`, 'warn');
 		return;
 	}
-	if (m.type === 'error') failBeside(run, m.message ?? 'it could not be opened');
+	if (m.type === 'error') failBeside(run, whyOf(m, 'it could not be opened'));
 }
 
 /** A run beside is in: said, and drawn if it is the one shown. */
@@ -15746,17 +17821,22 @@ const legendOnPicture = () => [...legendEntries.filter((e) => e.shown !== false)
 async function saveChartPicture(kind) {
 	const of = showingSample() ? sampleView : chart;
 	if (!of) return;
+	await savePictureOf(of, kind, {
+		name: ed.modelName(state.raw),
+		// What the file of a picture of the sample is called after.
+		what: state.chartMode === 'dist' ? 'distribution' : 'scatter',
+		legend: legendOnPicture(),
+	});
+}
+
+/** A chart's own picture of itself, saved or copied, and said to be. */
+async function savePictureOf(of, kind, how) {
 	try {
-		const { file, width, height } = await of.savePicture(kind, {
-			name: ed.modelName(state.raw),
-			// What the file of a picture of the sample is called after.
-			what: state.chartMode === 'dist' ? 'distribution' : 'scatter',
-			legend: legendOnPicture(),
-		});
+		const { file, width, height } = await of.savePicture(kind, how);
 		flash(`${kind === COPY ? 'Copied the chart,' : `Saved ${file} —`} ${Math.round(width)}×${Math.round(height)}`
 			+ (kind === 'svg' ? '.' : ' at 2× for print.'), 'info');
 	} catch (e) {
-		flash(`The picture could not be ${kind === COPY ? 'copied' : 'saved'}: ${e.message}`, 'warn');
+		flash(`The picture could not be ${kind === COPY ? 'copied' : 'saved'}: ${whyOf(e, String(e))}`, 'warn');
 	}
 }
 
@@ -15768,7 +17848,7 @@ async function openSavedTimes() {
 		const { openOutputTimes } = await import('./outputtimes.js');
 		openOutputTimes(state.raw, { onChange: modelChanged, onStatus: flash });
 	} catch (e) {
-		flash(`Could not open the saved-times editor: ${e.message}`, 'warn');
+		flash(`Could not open the saved-times editor: ${whyOf(e, String(e))}`, 'warn');
 	}
 }
 
@@ -15785,7 +17865,7 @@ async function openPeaks(show = null) {
 	try {
 		mod = await import('./peaksdialog.js');
 	} catch (e) {
-		flash(`Could not open the peaks and totals: ${e.message}`, 'warn');
+		flash(`Could not open the peaks and totals: ${whyOf(e, String(e))}`, 'warn');
 		return;
 	}
 	// What the model has, looked up once a drawing rather than once a name.
@@ -15849,7 +17929,7 @@ async function openReferences(show = null) {
 	try {
 		mod = await import('./refsdialog.js');
 	} catch (e) {
-		flash(`Could not open the limits and data: ${e.message}`, 'warn');
+		flash(`Could not open the limits and data: ${whyOf(e, String(e))}`, 'warn');
 		return;
 	}
 	let known = { edits: -1 };
@@ -15900,7 +17980,7 @@ async function openReferences(show = null) {
 		stale: () => resultsAreStale() && (resultChanges() ?? [{ numeric: true }]).some((c) => c.numeric),
 		saveTimes: (times) => {
 			ed.saveAtTimesToo(state.raw, times);
-			modelChanged({ label: 'Save results at the measured times' });
+			if (!modelChanged({ label: 'Save results at the measured times' })) return;
 			flash(`${times.length === 1 ? 'One more time is' : `${times.length.toLocaleString()} more times are`} saved by the next run.`, 'info');
 		},
 		onChange: (label) => {
@@ -15922,9 +18002,12 @@ async function openReferences(show = null) {
  */
 function tableMenu(ev) {
 	ev.preventDefault();
-	const r = state.results;
-	if (!r) return;
+	if (!shownRun()) return;
 	const shown = state.selected.length;
+	// As CSV it is the table as it stands, whichever that is; the other two hold
+	// series over time, which are this model's own run's.
+	const is = tableIs();
+	const series = `${shown} series${is ? ' over time' : ''}`;
 	// What the table holds, three ways, and nothing else: every other file --
 	// every output, the realisations, the endpoints -- is in Save…, which says
 	// what each one is.
@@ -15935,14 +18018,14 @@ function tableMenu(ev) {
 		items: [
 			{
 				label: 'Export table to CSV…',
-				hint: `${shown} column${shown === 1 ? '' : 's'}`,
+				hint: is || `${shown} column${shown === 1 ? '' : 's'}`,
 				disabled: !shown,
-				onPick: () => downloadCSV(state.selected.slice(), ''),
+				onPick: () => (is ? downloadTableCSV(is) : downloadCSV(state.selected.slice(), '', { hidden: true })),
 			},
 			{
 				label: 'Export table to HDF5…',
-				hint: `${shown} series`,
-				disabled: !shown,
+				hint: series,
+				disabled: !shown || !state.results,
 				title: 'A .h5 file: the times in /time, '
 					+ 'the index lists in /IndexLists, and one dataset per series '
 					+ 'under its block. The Data Browser at kvotab.se reads it.',
@@ -15950,8 +18033,8 @@ function tableMenu(ev) {
 			},
 			{
 				label: 'Open in the Data Browser',
-				hint: `${shown} series`,
-				disabled: !shown,
+				hint: series,
+				disabled: !shown || !state.results,
 				title: 'Opens the Data Browser at kvotab.se and hands it these series '
 					+ 'directly, without saving a file first.',
 				onPick: () => {
@@ -16011,8 +18094,8 @@ function tableMenu(ev) {
  * model names it, so that the archive opens as it is wherever it goes (see
  * ../domain/datalinks.js). Save -> Model with results writes the run after these.
  */
-function modelEntries(model) {
-	const carried = linksOf(model).length && dataFileFits(state.dataFile, model) ? state.dataFile : null;
+function modelEntries(model, dataFile = state.dataFile) {
+	const carried = linksOf(model).length && dataFileFits(dataFile, model) ? dataFile : null;
 	const zipped = JSON.stringify(carried ? { ...model, data_file: { ...model.data_file, path: carried.name } } : model, null, 2);
 	return [
 		{ name: `${slug(model?.name)}.json`, bytes: new TextEncoder().encode(zipped) },
@@ -16020,7 +18103,7 @@ function modelEntries(model) {
 	];
 }
 
-export async function modelFileFor(name, model = state.raw, { extra = null, prepared = null } = {}) {
+export async function modelFileFor(name, model = state.raw, { extra = null, prepared = null, dataFile = state.dataFile } = {}) {
 	const text = JSON.stringify(model, null, 2);
 	const lower = name.toLowerCase();
 
@@ -16033,13 +18116,13 @@ export async function modelFileFor(name, model = state.raw, { extra = null, prep
 		// The export the Save dialog showed the report of, where there is one:
 		// the same model, so the same file, and not worked out twice.
 		const { exportEco } = await import('../io/ecoexport.js');
-		const { bytes, report } = await (prepared ?? exportEco(engineRaw(model)));
+		const { bytes, report } = await (prepared ?? exportEco(engineRaw(model, dataFile)));
 		return { name, body: bytes, type: 'application/zip', report };
 	}
 
 	if (lower.endsWith('.zip')) {
 		const { zip } = await import('../io/zip.js');
-		const bytes = await zip([...modelEntries(model), ...(extra ?? [])]);
+		const bytes = await zip([...modelEntries(model, dataFile), ...(extra ?? [])]);
 		return { name, body: bytes, type: 'application/zip' };
 	}
 	// Only a ZIP can hold two things. Asked for a run inside a `.json` or a
@@ -16084,14 +18167,41 @@ function savedSize(body, text, extra = null, sample = null) {
 	return ` — ${kB} kB, ${smaller.toFixed(0)}% smaller than the JSON`;
 }
 
-async function saveFile(as = 'json', { prepared = null, sample = false } = {}) {
-	const base = slug(state.raw.name);
+/**
+ * What a save writes: the model as it is when the save is asked for, with its data
+ * file and its run.
+ *
+ * Fetching the run, asking where the file is to go and writing it take a while, and by
+ * then the model may have been edited or run again, or another have been opened in its
+ * place: a file that took long to read, that is, or one dropped on the page. What goes
+ * into the file is what was asked to be saved, and the model on screen is said to be in
+ * that file only where it is still that one (`still`). Taken as it was at the end, the
+ * file of one model had another written over it, and was the other's file from then on.
+ */
+function takeForSaving() {
+	return {
+		still: whileOpen(),
+		raw: structuredClone(state.raw),
+		// Its text as of the last edit, which is what *unsaved* is told by: an edit
+		// made while the file is written is still to be saved.
+		text: undoStack.cur,
+		dataFile: state.dataFile,
+		results: state.results,
+		log: state.results ? runLogFor() : '',
+		title: modelTitle(state.raw, modelSource),
+		unapplied: typedNote(),
+		opened: state.opened,
+	};
+}
+
+async function saveFile(as = 'json', { prepared = null, sample = false, what = takeForSaving() } = {}) {
+	const base = slug(what.raw.name);
 	const name = as === 'zip' ? `${base}.zip`
 		: as === 'gz' ? `${base}.json.gz`
 			: as === 'data' ? `${base}-results.zip`
 				: as === 'eco' ? `${base}.eco`
 					: `${base}.json`;
-	const text = JSON.stringify(state.raw, null, 2);
+	const text = JSON.stringify(what.raw, null, 2);
 
 	// The run itself, fetched before the dialog opens: it is a round trip to
 	// the worker and it can be refused -- no run, a stopped worker -- and
@@ -16106,13 +18216,13 @@ async function saveFile(as = 'json', { prepared = null, sample = false } = {}) {
 		// or the file is a pair of things that do not go together -- a chart of
 		// one model's numbers under another's labels, which is the failure
 		// ../io/dataset.js exists to prevent and which the layout signature
-		// cannot catch when only a rate has changed. This is the same test the
-		// dot on Run already shows, so the refusal is in words somebody has
-		// already seen.
-		if (state.dirty) {
+		// cannot catch when only a rate has changed. That goes for a run at
+		// another value, and for one realisation, as for a model edited since.
+		const why = notItsOwnRun();
+		if (why) {
 			showError({
 				name: 'Save with results',
-				message: 'The model has changed since this run, so the results in the '
+				message: `${why[0].toUpperCase()}${why.slice(1)}, so the results in the `
 					+ 'file would not be the results of the model in it.',
 				hint: 'Press Run and save again, or use Save… for the model on its own.',
 			});
@@ -16129,7 +18239,7 @@ async function saveFile(as = 'json', { prepared = null, sample = false } = {}) {
 			// A run an engine holds is put together where it is held, and a sample an
 			// engine holds with it by a server that says it takes one (`saves`): one
 			// from before would take a save naming a sample for one without it.
-			const there = !!(state.results?.engineRun && engines.token);
+			const there = !!(what.results?.engineRun && engines.token);
 			if (sample) {
 				const facts = sampleSaveFacts(prob);
 				if (!facts?.ok) {
@@ -16141,15 +18251,16 @@ async function saveFile(as = 'json', { prepared = null, sample = false } = {}) {
 			}
 			// A server from before this, and a run here, are written here -- the
 			// sample's series with it, fetched now where serve.py was to take them.
-			onEngine = there ? await saveOnEngine(base, name, sampleParts, sampleHeld) : null;
+			onEngine = there ? await saveOnEngine(base, name, what, sampleParts, sampleHeld) : null;
 			if (!onEngine) {
 				if (sampleHeld) ({ parts: sampleParts } = await requestSampleEntries(prob));
-				extra = [...await requestDataset(`${base}.json`), ...sampleParts];
+				extra = [...await requestDataset(`${base}.json`, what), ...sampleParts];
 			}
 		} catch (e) {
 			showError({
-				name: 'Save with results', message: e.message,
-				hint: 'Save… still writes the model on its own.',
+				...errorParts(e, 'Save with results'),
+				hint: what.still() ? 'Save… still writes the model on its own.'
+					: `It was to hold “${what.title}”, which was open when it was saved: that is under Put aside in the list at the top.`,
 			});
 			return;
 		}
@@ -16180,19 +18291,18 @@ async function saveFile(as = 'json', { prepared = null, sample = false } = {}) {
 			try {
 				if (onEngine) {
 					await writeSavedOnEngine(onEngine, handle);
-					adoptStamps(onEngine.written);
-					flash(`Saved ${handle.name}${savedOnEngineSize(onEngine, withSample)}.${dataFileNote(handle.name)}`, 'info');
+					wasSaved(what, onEngine.written);
+					flash(`Saved ${handle.name}${savedOnEngineSize(onEngine, withSample)}.${savedNote(handle.name, what)}`, 'info');
 					return;
 				}
 				// By the name it ended up with, not the one that was offered:
 				// the dialog lets the format be changed, and typing `.zip`
 				// should produce a ZIP whichever entry was highlighted.
-				const written = modelToWrite(handle.name);
-				const file = await modelFileFor(handle.name, written, { extra, prepared });
+				const written = modelToWrite(handle.name, what.raw);
+				const file = await modelFileFor(handle.name, written, { extra, prepared, dataFile: what.dataFile });
 				const to = await handle.createWritable();
 				await to.write(file.body);
 				await to.close();
-				adoptStamps(written);
 				// An export is somebody else's file about this model, and what
 				// it could not hold is the first thing worth reading about it.
 				if (file.report) {
@@ -16202,13 +18312,14 @@ async function saveFile(as = 'json', { prepared = null, sample = false } = {}) {
 				// The file this model is now in. Saving with the results is a
 				// different file about the same model -- an archive, not the
 				// model -- so it is not the one Save writes to next time.
-				if (as !== 'data') noteSaved(handle);
-				flash(`Saved ${handle.name}${savedSize(file.body, text, extra, withSample)}.${dataFileNote(handle.name)}`, 'info');
+				wasSaved(what, written, as === 'data' ? null : { handle, name: handle.name });
+				flash(`Saved ${handle.name}${savedSize(file.body, text, extra, withSample)}.${savedNote(handle.name, what)}`, 'info');
 			} catch (e) {
 				showError({
-					name: 'Save', message: `Could not write the file: ${e.message}`,
-					hint: 'The folder may be read-only, or permission may have been '
-						+ 'withdrawn. Try Save… again and pick another place.',
+					name: 'Save', message: `Could not write ${handle.name}: ${e.message}`,
+					hint: what.still() || becameOf(what.opened)?.open ? 'The folder may be read-only, or permission may have been '
+						+ 'withdrawn. Try Save… again and pick another place.'
+						: `It was to hold “${what.title}”, which was open when it was saved: that is under Put aside in the list at the top.`,
 				});
 			}
 			return;
@@ -16216,15 +18327,14 @@ async function saveFile(as = 'json', { prepared = null, sample = false } = {}) {
 	}
 	if (onEngine) {
 		downloadSavedOnEngine(onEngine, name);
-		adoptStamps(onEngine.written);
+		wasSaved(what, onEngine.written);
 		flash(`Saved ${name}${savedOnEngineSize(onEngine, withSample)} to wherever this browser puts downloads — it has `
-			+ `no "save as" dialog for a page to open.${dataFileNote(name)}`, 'info');
+			+ `no "save as" dialog for a page to open.${savedNote(name, what)}`, 'info');
 		return;
 	}
-	const written = modelToWrite(name);
-	const file = await modelFileFor(name, written, { extra, prepared });
+	const written = modelToWrite(name, what.raw);
+	const file = await modelFileFor(name, written, { extra, prepared, dataFile: what.dataFile });
 	download(file.name, file.body, file.type);
-	adoptStamps(written);
 	if (file.report) {
 		exportedFile(file, file.name);
 		return;
@@ -16232,10 +18342,65 @@ async function saveFile(as = 'json', { prepared = null, sample = false } = {}) {
 	// Downloaded rather than written: there is no file to write to again, but
 	// the model *has* been written out, and saying otherwise would leave the
 	// button claiming unsaved work on a browser that simply has no picker.
-	if (as !== 'data') noteSaved(null);
+	wasSaved(what, written, as === 'data' ? null : { handle: null, name: file.name });
 	flash(`Saved ${file.name}${savedSize(file.body, text, extra, withSample)} to wherever this `
-		+ `browser puts downloads — it has no "save as" dialog for a page to open.${dataFileNote(file.name)}`,
+		+ `browser puts downloads — it has no "save as" dialog for a page to open.${savedNote(file.name, what)}`,
 	'info');
+}
+
+/**
+ * A save has been written: the time it was saved is the model's now, and -- unless the
+ * file is only about the model, as one with its results is -- `file` is the one it is in
+ * (`noteSaved`). Neither where another model has been opened since: that one is in
+ * another file, or in none, and what was saved is a file to come back to.
+ */
+function wasSaved(what, written, file = null) {
+	if (what.still()) {
+		adoptStamps(written);
+		if (file) noteSaved(file.handle, what.text, file.name);
+		return;
+	}
+	if (file?.handle) recent.note({ handle: file.handle, name: file.name, title: what.title });
+	savedPutAside(what, written, file);
+}
+
+/**
+ * What has become of a model of this page that was opened as `opened` and has been
+ * replaced since: the entry under *Put aside* it is, `{ id, open: false }`, or, `open`,
+ * the model on screen again. Null where it was not worth putting aside.
+ */
+function becameOf(opened) {
+	let became = asideIds.get(opened);
+	while (became?.again && became.again !== state.opened) became = asideIds.get(became.again);
+	return became ? { id: became.id, open: !!became.again } : null;
+}
+
+/**
+ * The same of a model that was put aside while its file was being written: it
+ * comes back as what it is, a model that is in that file -- unless something was
+ * changed between the save and its being put aside. Or it is back already, as the
+ * one on screen.
+ */
+async function savedPutAside(what, written, file) {
+	// The times it was saved are no change of it: of two saves the first one's are in it.
+	const was = ed.editedText(what.raw);
+	const saidOnScreen = () => {
+		if (!becameOf(what.opened)?.open) return false;
+		const same = ed.editedText(state.raw) === was;
+		adoptStamps(written);
+		if (file) noteSaved(file.handle, same ? undoStack.cur : what.text, file.name);
+		return true;
+	};
+	if (saidOnScreen()) return;
+	const stamp = file?.handle ? await stampNow(file.handle) ?? NOT_KNOWN : null;
+	if (saidOnScreen()) return;
+	asideStore.change(becameOf(what.opened)?.id, (entry) => {
+		const same = ed.editedText(JSON.parse(entry.text)) === was;
+		return {
+			text: JSON.stringify(ed.keepStamps(JSON.parse(entry.text), written)),
+			...(file ? { unsaved: !same, label: file.name ?? entry.label, handle: file.handle, stamp } : {}),
+		};
+	});
 }
 
 /**
@@ -16253,17 +18418,18 @@ async function saveFile(as = 'json', { prepared = null, sample = false } = {}) {
  * it over its own. `{ticket, bytes, raw, written}`, or null from a server from
  * before this, and the run is brought over and written here.
  */
-async function saveOnEngine(base, name, after = [], sample = null) {
-	const r = state.results;
-	const written = modelToWrite(name);
+async function saveOnEngine(base, name, what, after = [], sample = null) {
+	const r = what.results;
+	const written = modelToWrite(name, what.raw);
 	const meta = {
-		model: `${base}.json`, name: state.raw.name ?? '', stamp: new Date().toISOString(),
-		timing: r.timing ?? null, log: runLogFor().split('\n'),
+		model: `${base}.json`, name: what.raw.name ?? '', stamp: new Date().toISOString(),
+		timing: r.timing ?? null, log: what.log.split('\n'),
 	};
-	const res = await fetch(`/engine/runs/${r.engineRun}/save`, {
+	const res = await engineFetch(`/engine/runs/${r.engineRun}/save`, engines.token, {
 		method: 'POST',
-		headers: { 'X-Kompartment-Token': engines.token, 'Content-Type': 'application/octet-stream' },
-		body: frameSave({ file: name, meta, sample }, modelEntries(written), after),
+		headers: { 'Content-Type': 'application/octet-stream' },
+		large: true,
+		body: frameSave({ file: name, meta, sample }, modelEntries(written, what.dataFile), after),
 	});
 	const said = await res.json().catch(() => ({}));
 	if (!res.ok) {
@@ -16302,7 +18468,7 @@ async function writeSavedOnEngine({ ticket }, handle) {
 		dropSavedOnEngine({ ticket });
 		throw new Error(`A run can only be saved inside a .zip, and '${handle.name}' is not one.`);
 	}
-	const res = await fetch(`/engine/saves/${ticket}`, { headers: { 'X-Kompartment-Token': engines.token } });
+	const res = await engineFetch(`/engine/saves/${ticket}`, engines.token);
 	if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `The server answered ${res.status}.`);
 	await res.body.pipeTo(await handle.createWritable());
 }
@@ -16317,9 +18483,7 @@ function downloadSavedOnEngine({ ticket }, name) {
 
 /** The file serve.py put together and nobody wants after all: let go of there. */
 function dropSavedOnEngine({ ticket }) {
-	fetch(`/engine/saves/${ticket}/forget`, {
-		method: 'POST', headers: { 'X-Kompartment-Token': engines.token }, keepalive: true,
-	}).catch(() => {});
+	engineFetch(`/engine/saves/${ticket}/forget`, engines.token, { method: 'POST', keepalive: true }).catch(() => {});
 }
 
 /** How large the file serve.py put together is, and what of, as `savedSize` says it of one written here. */
@@ -16348,37 +18512,75 @@ function savedOnEngineSize({ bytes, raw }, sample = null) {
  * where the lists went, since only a ZIP can carry the file. Empty for a model
  * that keeps none.
  */
-function dataFileNote(name) {
-	if (!linksOf(state.raw).length) return '';
+function dataFileNote(name, { raw, dataFile }) {
+	if (!linksOf(raw).length) return '';
 	let named = 'its data file';
-	try { named = dataFileName(dataFileOf(state.raw)?.path ?? '') || named; } catch { /* as above */ }
+	try { named = dataFileName(dataFileOf(raw)?.path ?? '') || named; } catch { /* as above */ }
 	if (/\.eco$/i.test(name)) return '';
 	if (/\.zip$/i.test(name)) {
-		return dataFileFits(state.dataFile, state.raw)
-			? ` Its data file, ${state.dataFile.name}, is in the archive.`
+		return dataFileFits(dataFile, raw)
+			? ` Its data file, ${dataFile.name}, is in the archive.`
 			: ` Its lists of values are in ${named}, which is not open here, so the archive is without it.`;
 	}
 	return ` Its lists of values stay in ${named}: keep that file beside it.`;
 }
 
+/** What a save says beside the file's name: what of the model is not in it, and which model it was where that is not to be seen. */
+const savedNote = (name, what) => (what.still() ? '' : ` It holds “${what.title}”, which was open when it was saved.`)
+	+ dataFileNote(name, what) + what.unapplied;
+
+/** Whether it is being asked if a file is to be replaced, and how many times it has been. ⌘S again is no answer to that, and no second question. */
+let askingToReplace = false;
+let askedToReplace = 0;
+
 async function saveToFile() {
+	if (askingToReplace) return;
+	const asked = askedToReplace;
 	const handle = state.fileHandle;
-	if (!handle) { await saveFile('json'); return; }
+	const what = takeForSaving();
+	if (!handle) { await saveFile('json', { what }); return; }
+	const read = state.fileStamp;
 	try {
-		const written = modelToWrite(handle.name);
-		const file = await modelFileFor(handle.name, written, {});
+		await mayWrite(handle);
+		// Not over what another window or program has written there meanwhile,
+		// unasked: nothing here could bring that back. What this window wrote last
+		// may have been written since this save was asked for.
+		const there = await stampNow(handle);
+		if (movedOn(what.still() ? state.fileStamp : read, there)) {
+			// Asked meanwhile, for a save before this one: what was answered then is about this one too.
+			if (askingToReplace || asked !== askedToReplace) return;
+			askingToReplace = true;
+			askedToReplace += 1;
+			const known = Number.isFinite((what.still() ? state.fileStamp : read)?.size);
+			const go = await askYes({
+				title: known ? `${handle.name} has changed since this model was last read from it or saved there`
+					: `What is in ${handle.name} may not be this model`,
+				says: [known ? 'Something else has been written there: by another window or program, or as another model '
+					+ 'from this one. Saving now puts the model on screen in its place, and what was written there is gone.'
+					: 'It is not known whether another window or program has written to it since the model was last '
+					+ 'saved there. Saving now puts the model on screen in its place, whatever it holds.',
+				'To keep both, cancel this and save under another name: \u21e7\u2318S.'],
+				ok: 'Replace it',
+			}).finally(() => { askingToReplace = false; });
+			if (!go) { flash(`${handle.name} was left as it is.`, 'info'); return; }
+		}
+		const written = modelToWrite(handle.name, what.raw);
+		const file = await modelFileFor(handle.name, written, { dataFile: what.dataFile });
 		const to = await handle.createWritable();
 		await to.write(file.body);
 		await to.close();
-		adoptStamps(written);
-		noteSaved(handle);
-		flash(`Saved ${handle.name}.${dataFileNote(handle.name)}`, 'info');
+		wasSaved(what, written, { handle, name: handle.name });
+		flash(`Saved ${handle.name}.${savedNote(handle.name, what)}`, 'info');
 	} catch (e) {
 		if (e?.name === 'AbortError') return;
-		state.fileHandle = null;
+		if (what.still()) {
+			state.fileHandle = null;
+			state.fileStamp = null;
+			renderSaveButton();
+		}
 		flash(`${handle.name} could not be written to (${e.name ?? 'error'}) — `
 			+ 'choose where to put it.', 'warn');
-		await saveFile('json');
+		await saveFile('json', { what });
 	}
 }
 
@@ -16387,8 +18589,8 @@ async function saveToFile() {
  * saved (see `stampSaved`), or, for an export, the model as it is -- an
  * Ecolego project is another tool's file about this model, not a save of it.
  */
-function modelToWrite(name) {
-	return /\.eco$/i.test(name) ? state.raw : ed.stampSaved({ ...state.raw }, new Date());
+function modelToWrite(name, raw) {
+	return /\.eco$/i.test(name) ? raw : ed.stampSaved({ ...raw }, new Date());
 }
 
 /**
@@ -16396,16 +18598,37 @@ function modelToWrite(name) {
  * actually been written, so a save that failed half-way does not claim one.
  */
 function adoptStamps(written) {
-	if (written === state.raw) return;
 	ed.keepStamps(state.raw, written);
 	$('.model-dates')?.replaceWith(modelDatesLine(state.raw));
+	// The JSON tab's text has them too, and at once where it is in front: an
+	// edit applied to a text without them would take them from the model again.
+	modelEdits += 1;
+	if (state.tab === 'model') renderModelEditor();
 }
 
-/** Records that the model as it stands is in a file, and redraws the button. */
-function noteSaved(handle) {
+/**
+ * Records that the model is in a file, and redraws the button.
+ *
+ * `was` is the model's text as it went into the file, which an edit made while
+ * the file was being written is not in. `name` is the file's where there is no
+ * handle to it: a download.
+ */
+function noteSaved(handle, was, name = handle?.name) {
 	state.fileHandle = handle;
-	state.savedRev = state.rev;
+	state.fileStamp = null;
+	state.savedText = was;
+	// The model is that file's from here on, whatever it was opened as. One
+	// from a link is in the address too, until it is edited (`leaveLinkAddress`).
+	if (name) noteModelSource({ label: name, ...(modelSource?.link ? { link: true } : {}) });
 	renderSaveButton();
+	draftKeeper.note();
+	if (!handle) return;
+	noteRecent(handle);
+	stampNow(handle).then((stamp) => {
+		if (state.fileHandle !== handle) return;
+		state.fileStamp = stamp;
+		draftKeeper.note();
+	});
 }
 
 /**
@@ -16421,14 +18644,14 @@ function renderSaveButton() {
 	const b = $('#save');
 	if (!b) return;
 	const named = !!state.fileHandle;
-	const unsaved = state.savedRev !== state.rev;
+	const unsaved = isUnsaved();
 	b.textContent = named ? 'Save' : 'Save\u2026';
 	b.classList.toggle('is-unsaved', unsaved);
 	b.title = named
 		? (unsaved
 			? `Write this model back to ${state.fileHandle.name} (\u2318S). `
 				+ 'It has changed since it was last written.'
-			: `Saved to ${state.fileHandle.name}. Nothing has changed since.`)
+			: `Nothing has changed here since ${state.fileHandle.name} was last read or written.`)
 		: 'Save this model as JSON — asks where to put it (\u2318S)';
 }
 
@@ -16463,7 +18686,8 @@ function saveTypes(as) {
 // results of a run in it -- model.xml, views.xml and simulation.xml at the
 // root, plus a `simulation/` folder of `.dta` result files this tool has no
 // use for. The model in it reads exactly the same way.
-const OPEN_ACCEPT = '.json,.zip,.gz,.eco,.eas,.xml,application/json,application/zip';
+const OPEN_ENDS = ['.json', '.zip', '.gz', '.eco', '.eas', '.xml'];
+const OPEN_ACCEPT = `${OPEN_ENDS.join()},application/json,application/zip`;
 
 /** A data file: the parameters and lookup tables Save → Data writes, as Excel or HDF5. */
 const DATA_FILE = /\.(xlsx|h5|hdf5|he5)$/i;
@@ -16478,8 +18702,11 @@ const HDF5_FILE = /\.(h5|hdf5|he5)$/i;
  */
 const IMPORT_ACCEPT = `${OPEN_ACCEPT},.xlsx,.h5,.hdf5,.he5`;
 
-function openFile() {
-	pickFile((f) => openModelFile(f));
+async function openFile() {
+	let opening;
+	const chosen = await chooseFile({ what: 'Models', ends: OPEN_ENDS, onChosen: () => { opening = beginOpening(); } });
+	if (chosen) openModelFile(chosen.file, { handle: chosen.handle, opening });
+	else if (chosen === undefined) pickFile((f) => openModelFile(f));
 }
 
 /**
@@ -16519,6 +18746,23 @@ function pickFile(then, accept = OPEN_ACCEPT) {
  */
 /** Where a saved run lives inside a model archive. See ../io/dataset.js. */
 const DATASET_DIR = 'results/';
+
+/**
+ * A model out of a file's text. One that is not JSON, or is not a model, is
+ * refused with where in it the trouble is, before anything is made of it: see
+ * ../domain/modelshape.js.
+ */
+function modelFromText(text, name) {
+	let parsed;
+	try {
+		parsed = JSON.parse(text);
+	} catch (e) {
+		const where = jsonErrorAt(text);
+		throw new ModelShapeError(`${name} is not JSON a browser can read: `
+			+ `${where ? `line ${lineColumn(text, where.at).line}, ${where.reason}` : e.message}.`);
+	}
+	return checkShape(parsed, name);
+}
 
 /**
  * The data file an archive carries for the model in it: the entry of the name
@@ -16562,8 +18806,8 @@ async function engineDirectory(file, { beside = false } = {}) {
 function handOver(file) {
 	const engine = engineFor();
 	if (!engine) return Promise.resolve(null);
-	return fetch(`/engine/files?client=${encodeURIComponent(engine.client)}`, {
-		method: 'POST', headers: { 'X-Kompartment-Token': engine.token, 'Content-Type': 'application/zip' }, body: file,
+	return engineFetch(`/engine/files?client=${encodeURIComponent(engine.client)}`, engine.token, {
+		method: 'POST', headers: { 'Content-Type': 'application/zip' }, large: true, body: file,
 	}).then(async (res) => (res.ok ? (await res.json()).file ?? null : null)).catch(() => null);
 }
 
@@ -16571,8 +18815,7 @@ function handOver(file) {
 function letGoOfHanded(handing) {
 	handing?.then((id) => {
 		if (!id || !engines.token) return;
-		fetch(`/engine/files/${id}/forget`, { method: 'POST', headers: { 'X-Kompartment-Token': engines.token } })
-			.catch(() => {});
+		engineFetch(`/engine/files/${id}/forget`, engines.token, { method: 'POST' }).catch(() => {});
 	});
 }
 
@@ -16628,7 +18871,7 @@ export async function readModelFile(file, { onStage = null, directory = null } =
 					.slice(0, 4).join(', ')}.`);
 		}
 		if (onStage) await onStage('json');
-		const project = JSON.parse(entryText(entries.get(jsonName)));
+		const project = modelFromText(entryText(entries.get(jsonName)), jsonName);
 		// The model's data file, where it keeps its lists in one and the archive
 		// carries it, as Save writes one.
 		const dataEntry = dataEntryOf(project, entries);
@@ -16657,7 +18900,7 @@ export async function readModelFile(file, { onStage = null, directory = null } =
 			return importModelXMLStepwise(text, { fileName: file.name }, onStage);
 		}
 		if (onStage) await onStage('json');
-		return { project: JSON.parse(text), report: null };
+		return { project: modelFromText(text, file.name), report: null, bare: true };
 	}
 
 	if (lower.endsWith('.xml')) {
@@ -16667,7 +18910,7 @@ export async function readModelFile(file, { onStage = null, directory = null } =
 	if (lower.endsWith('.json') || file.type === 'application/json') {
 		const text = await file.text();
 		if (onStage) await onStage('json');
-		return { project: JSON.parse(text), report: null };
+		return { project: modelFromText(text, file.name), report: null, bare: true };
 	}
 	// Named rather than guessed: reading an unknown file as JSON gives a parse
 	// error that says nothing about what went wrong.
@@ -16703,10 +18946,13 @@ async function importFromFile(file) {
 		}
 		const source = ed.migrateKeys(project);
 		ed.materialiseShorthand(source);
+		// An approval and its lock come along where they hold, as they do when the file is opened.
+		qa.renewStamps(source);
 		clearError();
 		const { openImportDialog } = await import('./importblocks.js');
 		openImportDialog({
-			target: state.raw,
+			// The model there is, which a step of undo puts another in place of.
+			target: () => state.raw,
 			source,
 			fileName: file.name,
 			onStatus: flash,
@@ -16715,7 +18961,7 @@ async function importFromFile(file) {
 				// One edit, through the one funnel: the model is re-rendered,
 				// re-run and -- because every edit goes into the undo stack --
 				// the whole import is a single Cmd+Z.
-				modelChanged();
+				if (!modelChanged()) return;
 				if (done.added.length) {
 					setSelection(
 						{ kind: ed.findBlock(state.raw, done.added[0])?.kind, name: done.added[0] },
@@ -16726,7 +18972,7 @@ async function importFromFile(file) {
 			},
 		});
 	} catch (e) {
-		showError({ name: e.name ?? 'Import', message: e.message });
+		showError(errorParts(e, file.name));
 	}
 }
 
@@ -16771,27 +19017,27 @@ function showBlockImportReport(done, fileName, fileReport) {
 			+ 'those blocks now hold one value where they held a grid.'));
 	}
 	if (done.lostEntries) {
+		const one = done.lostEntries === 1;
 		box.append(el('p', { className: 'ir-warn' },
-			`${done.lostEntries} per-index value${done.lostEntries === 1 ? '' : 's'} `
+			`${done.lostEntries} value${one ? '' : 's'} per index `
 			+ (done.dimensionsDropped.length
-				? 'went with the dimensions they were keyed by. '
-				: 'are keyed by an index this model does not have, and could not be '
-					+ 'kept. ')
-			+ 'The block’s own value is what those cells now read.'));
+				? `went with the dimensions ${one ? 'it was' : 'they were'} given for. `
+				: `${one ? 'is' : 'are'} given for an index this model does not have, and could not be kept. `)
+			+ `The block’s own value is what is read there now.`));
 	}
 	if (done.shadowed.length) {
 		box.append(el('p', { className: 'ir-warn' },
-			`${done.shadowed.length} reference${done.shadowed.length === 1 ? '' : 's'} `
-			+ 'now mean a different block, because the name is taken where they landed: '
+			`${done.shadowed.length} reference${done.shadowed.length === 1 ? ' now means' : 's now mean'} `
+			+ `a different block, because the name is taken where ${done.shadowed.length === 1 ? 'it' : 'they'} landed: `
 			+ `${done.shadowed.slice(0, 4).map((s) => `${s.block} reads ${s.reference}`).join(', ')}.`));
 	}
 	// A file that could not be read in full is worth saying twice: what was
 	// left out of the file is left out of what was imported from it.
-	for (const w of fileReport?.warnings ?? []) box.append(el('p', { className: 'ir-warn' }, w));
+	for (const w of fileReport?.warnings ?? []) box.append(el('p', { className: 'ir-warn' }, asRead(w)));
 	if (fileReport?.skipped?.length) {
 		box.append(el('p', { className: 'ir-warn' },
-			`${fileReport.skipped.length} block${fileReport.skipped.length === 1 ? '' : 's'} `
-			+ 'in that file have no equivalent in this tool and were not offered.'));
+			`${fileReport.skipped.length} block${fileReport.skipped.length === 1 ? '' : 's'} in that file `
+			+ `${fileReport.skipped.length === 1 ? 'has' : 'have'} no equivalent in this tool and ${fileReport.skipped.length === 1 ? 'was' : 'were'} not offered.`));
 	}
 
 	box.hidden = false;
@@ -16828,12 +19074,22 @@ const HUGE_EXPORT = 512 * 1024 * 1024;
  * @param {File} file
  * @param {{read?: object}} [opts]  `read` is what `readModelFile` already made of
  *   the file -- the Import… chooser reads it to say what it holds -- so that
- *   opening it does not read it all again
+ *   opening it does not read it all again; `handle` the browser's to the file,
+ *   where it gave one, for Save to write back through (./filehandles.js);
+ *   `opening` the one begun where the file had to be waited for (`beginOpening`)
  */
-async function openModelFile(file, { read = null, dataGiven = null } = {}) {
+async function openModelFile(file, { read = null, dataGiven = null, handle = null, opening = beginOpening() } = {}) {
+	/** Whether another model has been asked for while this one was read, which is said: a file may take long. */
+	const overtaken = () => {
+		if (!opening.overtaken()) return false;
+		flash(`${file.name} was not opened: another model was asked for after it.`, 'info');
+		return true;
+	};
+	const show = (stage) => opening.show(stage, file.name);
 	// A results file whose run goes to the engine chosen beside Run: what is
 	// read here is its model, and only that may be too large for the tab.
 	const directory = read ? null : await engineDirectory(file).catch(() => null);
+	if (overtaken()) return;
 	const here = read?.dataset?.file ? 0 : directory
 		? [...directory].reduce((n, [name, e]) => n + (readHere(name) ? e.uncompressedSize : 0), 0)
 		: file.size;
@@ -16845,38 +19101,69 @@ async function openModelFile(file, { read = null, dataGiven = null } = {}) {
 				+ 'and may run this tab out of memory.',
 			ok: 'Open it',
 		});
+		if (overtaken()) return;
 		if (!go) { flash(`Did not open ${file.name}.`, 'info'); return; }
 	}
 	// Its run handed to that engine now, to travel while the model is read.
 	let handing = directory || read?.dataset?.file ? handOver(file) : null;
+	let setting = false;
+	const openBefore = state.raw;
 	try {
-		if (!read) await showOpening('read', file.name);
-		const { project, report, dataset, datasetProblem, stored, dataEntry } = read
-			?? await readModelFile(file, { onStage: (stage) => showOpening(stage, file.name), directory });
+		if (!read) await show('read');
+		const { project, report, dataset, datasetProblem, stored, dataEntry, bare = false } = read
+			?? await readModelFile(file, { onStage: show, directory });
+		if (overtaken()) return;
 		// Its lists of values, where it keeps them in a data file: given beside
 		// it, in the same archive, already held, or asked for.
 		const dataFile = await dataFileForOpen(project, file.name, { given: dataGiven, entry: dataEntry });
+		if (overtaken()) return;
 		if (dataFile === undefined) { flash(`Did not open ${file.name}.`, 'info'); return; }
-		await showOpening('setup', file.name);
-		setModel(project, { label: file.name, dataFile });
+		await show('setup');
+		if (overtaken()) return;
+		// What goes wrong from here on is of the model asked for last, which
+		// `setModel` counts as one more.
+		setting = true;
+		setModel(project, {
+			label: file.name, dataFile, withRun: !!dataset && workerAvailable(),
+			file: handle && writesBack(file.name, bare) ? { handle, stamp: stampOf(file) } : null,
+		});
+		opening.landed();
+		// What comes after is of this model, which may have given way to another by then.
+		const still = whileOpen();
+		if (handle) noteRecent(handle, file.name);
 		if (linksOf(project).length && !state.dataFile) flash(missingDataFile(project), 'warn');
 		openAsAppIfAsked();
 		if (report) showImportReport(report, file.name);
 		if (stored) await acceptStoredRuns(stored, file.name);
 		if (datasetProblem) {
-			flash(`${file.name} carries a saved run that could not be read: `
-				+ `${datasetProblem} The model opened without it.`, 'warn');
+			if (still()) {
+				flash(`${file.name} carries a saved run that could not be read: `
+					+ `${datasetProblem} The model opened without it.`, 'warn');
+			}
 		} else if (dataset) {
 			const handed = handing && dataset.file ? await handing : null;
+			if (!still()) return;
 			if (handed) handing = null;
 			openDataset(dataset, file.name, handed);
 		}
 	} catch (e) {
-		showError({ name: e.name ?? 'Open', message: e.message });
+		// Of a file that nobody waits for any more.
+		if (!setting && opening.overtaken()) return;
+		// Moved or written over between being chosen and being read: the
+		// browser's words for it are about permissions.
+		const gone = /^(NotReadable|NotFound)Error$/.test(e.name);
+		showError(gone ? {
+			name: 'Open', message: `${file.name} could not be read: it has been moved or changed since it was chosen. Choose it again.`,
+		} : {
+			// A block it names is one of the file's, and not of the open model.
+			...errorParts(e, file.name), doing: 'Opening the file', blockName: null,
+			// True only of one refused before it took the place of the other.
+			hint: state.raw !== openBefore || isProgramFault(e) ? null : 'It was not opened, and the model that was open is as it was.',
+		});
 	} finally {
 		// Handed over, and not passed on to be opened: let go of.
 		letGoOfHanded(handing);
-		endOpening();
+		opening.end();
 	}
 }
 
@@ -17000,7 +19287,7 @@ function openDataset(data, fileName, handed = null) {
 		}, data.file ? [] : datasetBuffers(data));
 	} catch (e) {
 		setRunning(false);
-		flash(`${fileName} carries a saved run that could not be opened: ${e.message ?? e} `
+		flash(`${fileName} carries a saved run that could not be opened: ${whyOf(e, String(e))} `
 			+ 'The model opened without it.', 'warn');
 	}
 }
@@ -17061,15 +19348,27 @@ function setUpFileDrop() {
 		if (!hasFiles(ev)) return;
 		ev.preventDefault();
 		show(false);
-		const files = [...(ev.dataTransfer?.files ?? [])];
-		if (!files.length) return;
+		const all = [...(ev.dataTransfer?.files ?? [])];
+		const folders = droppedFolders(ev.dataTransfer);
+		const files = all.filter((f, i) => !folders[i]);
+		if (!files.length) {
+			if (all.length) flash(`${all[0].name} is a folder. Drop the model’s own file.`, 'warn');
+			return;
+		}
+		// A file dropped is one to save back to, as one opened is: asked for now,
+		// since the drop answers no more once this is over.
+		const handles = droppedHandles(ev.dataTransfer);
+		const open = async (f, more = {}) => {
+			const opening = beginOpening();
+			openModelFile(f, { ...more, handle: (await handles)[all.indexOf(f)] ?? null, opening });
+		};
 		// A model and its data file dropped together: the model, opened with
 		// its lists of values (../domain/datalinks.js).
 		if (files.length === 2) {
 			const h5 = files.filter((f) => HDF5_FILE.test(f.name));
 			const models = files.filter((f) => !DATA_FILE.test(f.name));
 			if (h5.length === 1 && models.length === 1) {
-				openModelFile(models[0], { dataGiven: h5[0] });
+				open(models[0], { dataGiven: h5[0] });
 				return;
 			}
 		}
@@ -17077,7 +19376,7 @@ function setUpFileDrop() {
 		// one, to be written into the model that is open.
 		const data = DATA_FILE.test(files[0].name);
 		if (data) chooseImport(files[0]);
-		else openModelFile(files[0]);
+		else open(files[0]);
 		if (files.length > 1) {
 			flash(`${data ? 'Read' : 'Opened'} ${files[0].name}; a drop takes one file at a time.`, 'warn');
 		}
@@ -17099,7 +19398,7 @@ function showImportReport(report, fileName) {
 	heading.append(close);
 	box.append(heading);
 
-	box.append(el('p', { className: 'ir-counts' }, report.summary().split('\n')[0]));
+	box.append(el('p', { className: 'ir-counts' }, asRead(report.summary().split('\n')[0])));
 
 	if (report.skipped.length) {
 		const byType = new Map();
@@ -17123,7 +19422,7 @@ function showImportReport(report, fileName) {
 
 	if (report.renamed.length) {
 		box.append(el('details', { className: 'ir-details' },
-			el('summary', {}, `${report.renamed.length} block(s) renamed`),
+			el('summary', {}, `${plural(report.renamed.length, 'block')} renamed`),
 			el('p', { className: 'ir-hint' },
 				report.renamed.map((r) => `${r.from} → ${r.to}`).join(', '))));
 	}
@@ -17135,7 +19434,7 @@ function showImportReport(report, fileName) {
 	if (report.disabled.length) {
 		box.append(el('details', { className: 'ir-details' },
 			el('summary', {},
-				`${report.disabled.length} block(s) disabled, as in Ecolego`),
+				`${plural(report.disabled.length, 'block')} disabled, as in Ecolego`),
 			el('p', { className: 'ir-hint' },
 				`Kept in the model and left out of the run. ${menuPress()} one to `
 				+ 'enable it'
@@ -17148,7 +19447,7 @@ function showImportReport(report, fileName) {
 	}
 
 	for (const w of report.warnings) {
-		box.append(el('p', { className: 'ir-warn' }, w));
+		box.append(el('p', { className: 'ir-warn' }, asRead(w)));
 	}
 
 	box.hidden = false;
@@ -17174,8 +19473,10 @@ async function acceptStoredRuns(stored, fileName) {
 	// Read now rather than when the chart first asks, so the report can say
 	// what is in it -- and so a file that will not read says so here.
 	if (stored.shown >= 0) {
+		const still = whileOpen();
 		await showOpening('stored', fileName);
 		await prepareStored(s.runs[from + stored.shown]);
+		if (!still()) return;
 	}
 	const view = stored.shown >= 0 ? storedView() : null;
 	const n = stored.runs.length;
@@ -17282,8 +19583,14 @@ const revealByName = {
  */
 const HUGE_JSON = 4e6;
 
-/** What the textarea holds, so coming back to the tab does not lay it out again. */
-const modelEditor = { rev: -1, edits: -1, text: null, opened: false };
+/**
+ * What the textarea holds, so coming back to the tab does not lay it out again:
+ * `text`, the model's as it was written there last. And of a text that somebody
+ * has edited there and not applied: whether the model has changed since in the
+ * place that was edited (`moved`, see `typedOver`), and one brought back with
+ * its model, to be put there when the tab is looked at (`carried`).
+ */
+const modelEditor = { rev: -1, edits: -1, text: null, opened: false, moved: false, carried: null };
 /**
  * Every change to the model, counted -- the ones that move no number too.
  *
@@ -17308,8 +19615,8 @@ const JSON_FILED_KEY = 'kompartment.jsonFiled';
 let jsonFiled = storedChoice(JSON_FILED_KEY, false);
 
 /** A model as the tab's text: the file's own, or with the blocks filed. */
-function modelText(raw) {
-	return JSON.stringify(jsonFiled ? nestBlocks(raw) : raw, null, 2);
+function modelText(raw, filed = jsonFiled) {
+	return JSON.stringify(filed ? nestBlocks(raw) : raw, null, 2);
 }
 
 /**
@@ -17347,42 +19654,133 @@ function setJsonFiled(on) {
 	jsonFiled = on;
 	storeChoice(JSON_FILED_KEY, on);
 	modelEditor.text = null;
+	modelEditor.carried = carried;
 	renderModelEditor();
-	if (ta.hidden) return;
-	ta.scrollTop = 0;
-	ta.scrollLeft = 0;
-	if (carried !== null && carried !== modelEditor.text) {
-		ta.value = carried;
-		jsonEd.edited();
-	}
 }
 
-function renderModelEditor({ force = false } = {}) {
+/** The most of an edit to the text that is kept with its model, in characters. */
+const MOST_TYPED = 1e6;
+
+/**
+ * What is typed on the JSON tab and not applied, over the model's text as it is
+ * now: with what has changed in the model since, where that is another place in
+ * the text. Where it is the same one the text is left as it was typed, and has
+ * `moved`: to apply it takes that change back. Null where nothing is typed, or
+ * the two have come to the same.
+ *
+ * @param {string} own  the model's text as it is now
+ * @returns {{text: string, moved: boolean}|null}
+ */
+function typedOver(own) {
+	const typed = modelEditor.carried ?? (jsonEd?.dirty() ? $('#json').value : null);
+	if (typed === null || typed === own) return null;
+	const was = modelEditor.text;
+	if (was === null || was === own) return { text: typed, moved: modelEditor.moved };
+	const both = mergeText(was, typed, own);
+	return both === own ? null : { text: both ?? typed, moved: modelEditor.moved || both === null };
+}
+
+/**
+ * The same, kept with the model it was typed for -- in the draft, and with a
+ * model put aside -- as what it has instead of the model's own text: a few
+ * characters, for most edits, of what may be megabytes.
+ */
+function typedNow() {
+	if (modelEditor.carried === null && !jsonEd?.dirty()) return null;
+	const own = modelText(state.raw);
+	const typed = typedOver(own);
+	const d = typed && diffText(own, typed.text);
+	return !d || d.mid.length > MOST_TYPED ? null : { filed: jsonFiled, moved: typed.moved, of: own.length, ...d };
+}
+
+/** The text again, for the model it was typed for; null where that is not the one it was. */
+function typedText(raw, typed) {
+	if (!typed || typeof typed.mid !== 'string') return null;
+	const own = modelText(raw, !!typed.filed);
+	return own.length === typed.of ? applyDiff(own, typed) : null;
+}
+
+/** Whether the JSON tab has a text that is not the model yet, said on the tab while another is in front. */
+function markTyped() {
+	const tab = document.querySelector('.tab[data-tab="model"]');
+	const waits = state.tab !== 'model' && (modelEditor.carried !== null || !!jsonEd?.dirty());
+	tab?.classList.toggle('has-news', waits);
+	if (waits) tab?.setAttribute('aria-label', 'JSON, with an edit that is not applied');
+	else tab?.removeAttribute('aria-label');
+}
+
+/** The same, of a file that has been saved without it. */
+const typedNote = () => (modelEditor.carried !== null || jsonEd?.dirty()
+	? ' The edit on the JSON tab is not applied, so it is not in the file.' : '');
+
+/** The model's own text again, in the place of what was typed over it. */
+function dropTyped() {
+	const ta = $('#json');
+	modelEditor.carried = null;
+	writeInPlace(ta, modelEditor.text);
+	modelEditor.moved = false;
+	jsonEd.reset();
+	draftKeeper.note();
+	ta.focus({ preventScroll: true });
+}
+
+/**
+ * Writes the text, with the caret and the view where they were in it: most of
+ * it is what was there, and what is not is where the edit was.
+ */
+function writeInPlace(ta, text) {
+	const was = ta.value;
+	if (was === text) return;
+	const d = diffText(was, text);
+	const to = (at) => (at <= d.p ? at : at >= was.length - d.s ? at + text.length - was.length : Math.min(at, text.length - d.s));
+	const caret = [to(ta.selectionStart), to(ta.selectionEnd)];
+	const { scrollTop, scrollLeft } = ta;
+	ta.value = text;
+	// Not where it has no keyboard: on an iPhone a caret set there brings it up.
+	if (document.activeElement === ta) ta.setSelectionRange(...caret);
+	ta.scrollTop = scrollTop;
+	ta.scrollLeft = scrollLeft;
+}
+
+/**
+ * The box of the JSON tab, brought up to the model.
+ *
+ * @param {object} [o]
+ * @param {boolean} [o.force]    written though it shows this revision, or is too large to be without being asked for
+ * @param {boolean} [o.applied]  what is in the box has just been made the model
+ */
+function renderModelEditor({ force = false, applied = false } = {}) {
 	const ta = $('#json');
 	const notice = $('#json-huge');
-	// Do not fight the typist -- except on Apply, where rewriting the text is
-	// the point: what the model does with an edit is not always what was
-	// typed. Derived units are re-derived and shorthands are materialised, and
-	// leaving the old text on screen hides that.
-	if (!force && document.activeElement === ta) return;
 	// Already showing this revision. Every visit to the tab used to re-serialise
 	// and re-lay-out the same text, which on a large model is seconds for a
 	// document that has not changed.
 	if (!force && modelEditor.rev === state.rev && modelEditor.edits === modelEdits && modelEditor.text !== null) return;
 
 	const text = modelText(state.raw);
+	const was = modelEditor.text;
+	// What somebody has edited there and not applied stays, whatever becomes of
+	// the model meanwhile. Applied, the text is written again: what the model
+	// does with an edit is not always what was typed, as units that are worked
+	// out and shorthands show.
+	const typed = applied ? null : typedOver(text);
 	modelEditor.rev = state.rev;
 	modelEditor.edits = modelEdits;
 	modelEditor.text = text;
-	if (force) modelEditor.opened = true;
+	modelEditor.carried = null;
+	modelEditor.moved = !!typed?.moved;
+	if (force || typed) modelEditor.opened = true;
 
 	if (text.length <= HUGE_JSON || modelEditor.opened) {
 		if (notice) notice.hidden = true;
 		ta.hidden = false;
 		$('#json-box').hidden = false;
-		ta.value = text;
+		writeInPlace(ta, typed?.text ?? text);
+		// Another document, or the other arrangement of it, is read from its top.
+		if (was === null) { ta.scrollTop = 0; ta.scrollLeft = 0; }
+		if (typed) jsonEd.edited();
 		// The text is the model again: nothing edited, nothing to apply.
-		jsonEd?.reset();
+		else jsonEd?.reset();
 		return;
 	}
 
@@ -17415,15 +19813,70 @@ function renderModelEditor({ force = false } = {}) {
 	notice.append(show, ' ', save);
 }
 
-function applyModelEditor() {
+/**
+ * Refuses a text that is no model, in the words of a build of it.
+ *
+ * Where the model that is open does not build either -- a file opens with what
+ * is wrong in it listed, and a block switched off may be one another needs --
+ * the error says so of itself (`asBefore`) and stands in nobody's way: the text
+ * is one of the places to put it right in, a part at a time.
+ */
+function refuseUnbuilt(parsed) {
+	try {
+		new Project(checkableRaw(structuredClone(parsed)));
+	} catch (e) {
+		if (!modelBuilds()) e.asBefore = true;
+		throw e;
+	}
+}
+
+/** Whether the model that is open builds: worked out once for each state of it. */
+function modelBuilds() {
+	if (builtAs.raw !== state.raw || builtAs.edits !== modelEdits) {
+		let builds = true;
+		try { new Project(checkableRaw(structuredClone(state.raw))); } catch { builds = false; }
+		builtAs = { raw: state.raw, edits: modelEdits, builds };
+	}
+	return builtAs.builds;
+}
+let builtAs = { raw: null, edits: -1, builds: true };
+
+/**
+ * Why a text cannot be applied, where what follows from it reaches a block that
+ * is locked in the model and in the text: as of an edit (`heldBack`), and found
+ * on a copy, the block itself put back there as Apply puts it back.
+ */
+function heldByText(parsed) {
+	if (!state.locked.size) return null;
+	const copy = structuredClone(parsed);
+	ed.materialiseShorthand(copy);
+	qa.restoreLocked(copy, state.locked, { asWritten: true });
+	ed.syncDerivedUnits(copy);
+	return heldBack(copy, (name) => !!ed.findBlock(copy, name)?.block.qa?.locked);
+}
+
+/**
+ * The text of the JSON tab, made the model.
+ *
+ * @param {object} [o]
+ * @param {boolean} [o.run]       whether it is run when it is
+ * @param {string} [o.otherwise]  what is not done where it cannot be, for the
+ *   run or the save that asked for it
+ * @returns {boolean} whether it is
+ */
+function applyModelEditor({ run = state.autoRun, otherwise = '' } = {}) {
 	// The box is empty because the document was too large to lay out and has
 	// not been asked for. Parsing it would report a JSON error about text the
 	// user never saw.
 	if ($('#json').hidden) {
 		flash('The project file is not shown, so there is nothing here to apply. '
 			+ 'Press “Show it anyway” first.', 'warn');
-		return;
+		return false;
 	}
+	const refused = (parts) => {
+		showError(otherwise ? { ...parts, hint: [parts.hint, otherwise].filter(Boolean).join(' ') } : parts);
+		return false;
+	};
 	const text = $('#json').value;
 	let parsed;
 	try {
@@ -17434,17 +19887,19 @@ function applyModelEditor() {
 		// the text is asked: Apply can be pressed before the check has run.
 		const twice = jsonTextScan(text, parsed);
 		if (twice) throw new Error(`line ${lineColumn(text, twice.at).line}: ${twice.reason}`);
-		parsed = ed.migrateKeys(unnestBlocks(parsed, state.raw));
+		parsed = ed.migrateKeys(checkShape(unnestBlocks(parsed, state.raw)));
 	} catch (e) {
-		showError({ name: 'JSON', message: e.message });
-		return;
+		// Not in the browser's words for it, which name no line in every browser.
+		const at = e instanceof SyntaxError ? jsonErrorAt(text) : null;
+		return refused(at ? { name: 'JSON', message: `line ${lineColumn(text, at.at).line}: ${at.reason}` } : errorParts(e, 'JSON'));
 	}
 	try {
-		new Project(checkableRaw(structuredClone(parsed)));
+		refuseUnbuilt(parsed);
 	} catch (e) {
-		showError({ name: e.name, message: e.message, blockName: e.blockName });
-		return;
+		if (!e.asBefore) return refused(errorParts(e, 'JSON'));
 	}
+	const reached = heldByText(parsed);
+	if (reached) return refused(errorParts(reached, 'JSON'));
 	clearError();
 	state.raw = parsed;
 	followPicks();
@@ -17459,30 +19914,47 @@ function applyModelEditor() {
 	// there until the new run finished, with the old curves shown again the
 	// moment the new run started. The lines that were charted are remembered
 	// by name (`prevLabels`) and come back where the names still exist.
+	letGoOf(state.results, CLOSED);
 	state.results = null;
 	state.resultsModel = null;
 	state.pickOpen = null;
 	clearResultsViews();
 	ed.materialiseShorthand(state.raw);
+	// A lock holds here too, for a block the text has and says is locked. One
+	// that it unlocks or does not have is what the text makes it: it may be
+	// another model altogether.
+	const held = qa.restoreLocked(state.raw, state.locked, { asWritten: true });
 	// A pasted model can carry blocks with no position and view flags of its
 	// own; without these, new blocks pile up at the origin and the diagram
 	// toggles describe the model that was replaced.
 	ed.syncDerivedUnits(state.raw);
+	qa.renewStamps(state.raw);
 	ed.autoLayout(state.raw);
+	state.locked = qa.lockedCopies(state.raw);
 	// One step, whatever was typed into it: the text is not the model until
 	// Apply, and this is that moment. Named rather than described, because a
 	// hand-edited model can differ from the one before it in every way at
 	// once and "Add 4 blocks" would be a third of the truth.
 	undoStack.record(state.raw, viewNow(), { label: 'Apply the edited JSON' });
-	// An edit like any other, here as in `modelChanged`: the offer to bring
-	// back the model this one replaced is put away, and the list keeps it.
+	// An edit like any other, here as in `modelChanged`: it is counted, it is
+	// owed a run, it is something to save and to keep a draft of, a model from a
+	// link is no longer the one in the address, and the offer to bring back the
+	// model this one replaced is put away, and the list keeps it.
+	modelEdits += 1;
+	state.dirty = true;
 	if (asideOffer) { asideOffer = null; renderAsideOffer(); }
+	renderSaveButton();
+	draftKeeper.note();
+	leaveLinkAddress();
 	renderEditorViews();
-	renderModelEditor({ force: true });
+	renderModelEditor({ force: true, applied: true });
+	markTyped();
 	renderUndoButtons();
 	// Built once, as a model that is opened is: it may be another altogether.
 	forgetFindings();
 	recheckBuild();
+	sayHeld(held);
+	sayValuesGone();
 	// Scanned before it is run: a file may arrive with a broken equation in
 	// it, and the strip has to say so rather than the run failing twice.
 	rescanProblems();
@@ -17491,17 +19963,42 @@ function applyModelEditor() {
 	// and ran whatever the switch said, which made the one way to edit the
 	// whole model at once the one edit that could not be made without paying
 	// for a solve.
-	if (state.autoRun) runSimulation();
+	if (run) runSimulation();
 	else renderStaleness();
+	return true;
 }
 
 // --- loading ---------------------------------------------------------------
 
-async function loadExample(file) {
+/** A bundled example, as its file has it. */
+async function readExample(file) {
 	const res = await fetch(new URL(`../../examples/${file}`, import.meta.url));
 	if (!res.ok) throw new Error(`Could not load ${file} (${res.status})`);
-	setModel(await res.json(), { example: file });
+	return res.json();
+}
+
+async function loadExample(file) {
+	const opening = beginOpening();
+	let raw;
+	try {
+		raw = await readExample(file);
+	} catch (e) {
+		if (opening.overtaken()) return;
+		throw e;
+	}
+	if (opening.overtaken()) return;
+	setModel(raw, { example: file });
 	openAsAppIfAsked();
+}
+
+/** A bundled example asked for by whoever is at the page. */
+function openExample(file) {
+	loadExample(file).catch((e) => {
+		// Nothing was replaced, so the picker goes back to naming what is
+		// still loaded instead of the example that never arrived.
+		noteModelSource(modelSource);
+		showError(errorParts(e, 'Load'));
+	});
 }
 
 /**
@@ -17637,9 +20134,8 @@ function missingDataFile(raw, n = linksOf(raw).length) {
  * file to choose, where the page holds none that fits.
  */
 let engineHeld = { raw: null, rev: -1, file: null, model: null };
-function engineRaw(raw = state.raw) {
+function engineRaw(raw = state.raw, held = state.dataFile) {
 	if (!linksOf(raw).length) return raw;
-	const held = state.dataFile;
 	const own = raw === state.raw;
 	if (own && engineHeld.raw === raw && engineHeld.rev === state.rev && engineHeld.file === held) {
 		return engineHeld.model;
@@ -17755,7 +20251,9 @@ async function dataFileForOpen(project, fileName, { given = null, entry = null }
 
 /** A data file given for the model that is open, which names it. */
 async function attachDataFile(bytes, name) {
-	holdModelDataFile(await readModelDataFile(state.raw, bytes, name));
+	const still = whileOpen();
+	const held = await readModelDataFile(state.raw, bytes, name);
+	if (still()) holdModelDataFile(held);
 }
 
 /** The data file of the open model, read and checked, held from now on. */
@@ -17768,9 +20266,9 @@ function holdModelDataFile(held) {
 	clearError();
 	rescanProblems({ rail: false });
 	renderEditorViews();
-	renderModelEditor({ force: true });
+	if (state.tab === 'model') renderModelEditor();
 	const n = linksOf(state.raw).length;
-	flash(`${held.name}: the model's ${n.toLocaleString('en-US')} list${n === 1 ? '' : 's'} of values are read from it.`, 'info');
+	flash(`${held.name}: the model's ${listsOfValues(n)} ${n === 1 ? 'is' : 'are'} read from it.`, 'info');
 }
 
 /** A data file asked for with the page's own picker: never settles if the chooser is closed without one. */
@@ -17839,12 +20337,15 @@ function dataFileBadge(raw, n = linksOf(raw).length, held = n > 0 && namesFile(r
  * instead once it is asked.
  */
 async function chooseModelDataFile() {
+	const still = whileOpen();
 	const picked = await pickDataFile();
+	if (!still()) return;
 	flash(`Reading ${picked.name}…`, 'info');
 	try {
 		const bytes = new Uint8Array(await picked.arrayBuffer());
 		const io = await import('../io/datalinks.js');
 		const file = await io.readDataFile(bytes, { name: picked.name });
+		if (!still()) return;
 		let df = null;
 		try { df = dataFileOf(state.raw); } catch { df = null; }
 		if (df && (!df.sha256 || df.sha256 === file.sha256)) {
@@ -17860,10 +20361,10 @@ async function chooseModelDataFile() {
 		raw.data_file = next;
 		state.dataFileAside = state.dataFile;
 		state.dataFile = { name: picked.name, named: picked.name, sha256: file.sha256, file, bytes, io };
-		modelChanged({ label: `Take the lists from ${picked.name}` });
-		flash(`${picked.name} is the model's data file now: its ${listsOfValues(n)} are read from it.`, 'info');
+		if (!modelChanged({ label: `Take the lists from ${picked.name}` })) return;
+		flash(`${picked.name} is the model's data file now: its ${listsOfValues(n)} ${n === 1 ? 'is' : 'are'} read from it.`, 'info');
 	} catch (e) {
-		showError({ name: 'Data file', message: e.message });
+		showError(errorParts(e, 'Data file'));
 	}
 }
 
@@ -17912,7 +20413,7 @@ async function writeListsIntoModel() {
 	try {
 		held.io.resolveFrom(next, held.file);
 	} catch (e) {
-		showError({ name: 'Data file', message: e.message });
+		showError(errorParts(e, 'Data file'));
 		return;
 	}
 	delete next.data_file;
@@ -18032,12 +20533,75 @@ function adoptLinkFile(file) {
 	state.dataFile = held;
 }
 
+/**
+ * Whether the model that is open as this is called is open still: for what takes a
+ * while -- a file read or written, a question asked, a library fetched -- and then does
+ * something to the model, or ties something to it. Edits, undo and Apply on the JSON tab
+ * leave it the model it was; opening another does not.
+ *
+ * @returns {() => boolean}
+ */
+function whileOpen() {
+	const { opened } = state;
+	return () => state.opened === opened;
+}
+
+/**
+ * How many times a model has been asked for, by any of the ways there are.
+ *
+ * Reading a file, fetching an example or a draft, and asking for a data file take a
+ * while, and another model may be asked for meanwhile. The last one asked for is the one
+ * that is opened, whichever is there first: one that took longer does not take the place
+ * of what was asked for after it.
+ */
+let openings = 0;
+
+/** One more: the one that was on its way is overtaken, and the bar that said how far it had come goes. */
+function nextOpening() {
+	endOpening();
+	return ++openings;
+}
+
+/**
+ * Begins an opening that waits for something.
+ *
+ * @returns {{overtaken: () => boolean, landed: () => void, show: (stage: string, name?: string) => Promise<void>|null, end: () => void}}
+ *   whether another has been asked for since; what says that this one is on screen, which
+ *   `setModel` counts as one more; and its bar, which it has for as long as it is the last
+ */
+function beginOpening() {
+	let mine = nextOpening();
+	const overtaken = () => openings !== mine;
+	return {
+		overtaken,
+		landed: () => { mine = openings; },
+		show: (stage, name) => (overtaken() ? null : showOpening(stage, name)),
+		end: () => { if (!overtaken()) endOpening(); },
+	};
+}
+
 function setModel(raw, source) {
+	nextOpening();
+	// Made ready before anything of the model that is open is let go of: one
+	// that cannot be got this far leaves it as it was.
+	//
+	// An older file spells its keys in camelCase. Rename them here, on the way
+	// in, so the editor -- and the JSON tab -- only ever show one spelling.
+	raw = ed.migrateKeys(raw);
+	ed.materialiseShorthand(raw);
+	sayTimes(raw, () => new Project(structuredClone(raw)).timeGrid());
+	ed.syncDerivedUnits(raw);
+	qa.renewStamps(raw);
+	ed.autoLayout(raw);
 	// The model about to be replaced, put aside first where it is worth
 	// keeping -- edited since it was opened, or from anywhere but the example
 	// list or New as they come. Worked out before anything below forgets it:
-	// the undo history is what says whether it was edited.
+	// the undo history is what says whether it was edited. With what is being
+	// typed in it: a file dropped on the page leaves the keyboard in its box.
+	takeTyped(document.body);
 	const leaving = leavingModel();
+	const leftTitle = state.raw ? modelTitle(state.raw, modelSource) : '';
+	const leftResults = state.results;
 	// The data file a model keeps its lists of values in: the one it was
 	// opened with, or the one the page already holds where it is the file this
 	// model names -- and none for a model that keeps none, so that a file of
@@ -18045,22 +20609,84 @@ function setModel(raw, source) {
 	// Without one, the model opens and every run says which file to choose.
 	// See ../domain/datalinks.js.
 	const givenData = source?.dataFile ?? null;
-	if (source && 'dataFile' in source) {
+	// The file it came from, where Save can write back to it, and whether it
+	// holds changes that file does not: a draft restored, a model brought back.
+	const { file: from = null, unsaved = false, typed = null, withRun = false } = source ?? {};
+	if (source) {
 		source = { ...source };
 		delete source.dataFile;
+		delete source.file;
+		delete source.unsaved;
+		delete source.typed;
+		delete source.withRun;
 	}
 	state.dataFile = givenData ?? (dataFileFits(state.dataFile, raw) ? state.dataFile : null);
 	state.dataFileAside = null;
 	const box = $('#import-report');
 	if (box) box.hidden = true;
+	// What a notice offers to open is the last model's, and this one is no
+	// longer on its way.
+	const over = (one) => one.act || one.text === STILL_COMING;
+	if (notices.some(over)) showNotices(notices.filter((one) => !over(one)));
 	noteModelSource(source);
+	if (!modelSource.link) clearLinkAddress();
 	// A new model opens at its top level, whatever the last one was showing.
 	graph?.setSystem('');
-	// An older file spells its keys in camelCase. Rename them here, on the way
-	// in, so the editor -- and the JSON tab -- only ever show one spelling.
-	raw = ed.migrateKeys(raw);
-	ed.materialiseShorthand(raw);
 	state.raw = raw;
+	followPicks();
+	// The model it replaces, kept: before anything of the new one is drawn, for
+	// one that a view of the page cannot draw took the other with it otherwise,
+	// unsaved and without a word.
+	let offer = null;
+	if (leaving) {
+		const entry = asideStore.put(leaving);
+		const became = { id: entry.id, again: null };
+		asideIds.set(leaving.opened, became);
+		asideNow.set(entry.id, became);
+		offer = { id: entry.id, title: entry.title, by: sourceWords(source) };
+	}
+	// What this one is, before it is drawn as well: its file, its history and what
+	// it was opened as. Said after the views, one that could not be drawn stood
+	// over the steps of the other, which Undo offered and could not take back.
+	//
+	// A different model is not the file the last one was in: it is the file it
+	// came with, or none, and then the first Save asks where.
+	state.fileHandle = from?.handle ?? null;
+	state.fileStamp = from?.stamp ?? (from?.handle ? NOT_KNOWN : null);
+	state.selection = null;
+	// The multiple selection too. It is reconciled against the new model by
+	// name, so blocks that happened to share a name with the last model's
+	// arrived already selected -- and Del acted on them. Nor are they what was
+	// cut out of the last one, which a Paste would move.
+	state.picked = [];
+	clearPendingCut();
+	// The model as it is actually shown, its units worked out and its blocks
+	// laid out: undoing the first edit made to a file must not also take back
+	// the tidying that opening it did.
+	undoStack.reset(state.raw, viewNow());
+	// Nothing to write yet: a model that has just been opened is the model in
+	// the file it came from, and a "you have unsaved changes" dot over work
+	// nobody has touched is a dot that means nothing. The first edit moves the
+	// text past this and the mark appears.
+	state.savedText = unsaved ? null : undoStack.cur;
+	// The model as opened, for the version report: one string, kept until
+	// the next file replaces it. The undo stack holds the same information
+	// as a chain of diffs, but walking two hundred of them back over a
+	// megabyte of model to answer "what have I changed since I opened this"
+	// is the wrong price for a question a reviewer asks once a session.
+	//
+	// The undo stack's own text: it was written a line above from the same
+	// model, and a second stringify was 60 ms and another copy of the model
+	// in memory on the largest imported assessment.
+	state.opened = {
+		text: typeof undoStack.cur === 'string' ? undoStack.cur : JSON.stringify(state.raw),
+		label: modelSource?.example ? `the example ${modelSource.example}` : (modelSource?.label ?? UNTITLED),
+	};
+	state.locked = qa.lockedCopies(state.raw);
+	renderUndoButtons();
+	asideOffer = offer;
+	renderAsideOffer();
+	renderAsidePicker();
 	// A new document is a new revision. Everything that caches anything about
 	// the model is keyed on this counter -- the generated Jacobian and its
 	// check on the page, the built system the worker keeps for them -- and
@@ -18076,21 +20702,23 @@ function setModel(raw, source) {
 	// Which lines the chart draws through a sample, back to this model's own
 	// default: the median always, and the mean where the file asks for it.
 	state.chartLines = { median: true, mean: !!state.raw?.simulation?.show_mean, single: false };
-	// A different model is not the file the last one was in. Opening one *from*
-	// a file does not hand the page a writable handle either -- a drop and an
-	// `<input type=file>` both give a File and nothing to write back through --
-	// so the first Save after opening asks once, and every one after that
-	// writes.
-	state.fileHandle = null;
-	// Nothing to write yet: a model that has just been opened is the model in
-	// the file it came from, and a "you have unsaved changes" dot over work
-	// nobody has touched is a dot that means nothing. The first edit moves the
-	// revision past this and the mark appears.
-	state.savedRev = state.rev;
 	// A different model is a different document: having asked to lay out one
 	// large one is not asking for the next.
 	modelEditor.opened = false;
 	modelEditor.text = null;
+	modelEditor.moved = false;
+	// A text edited and not applied when this model was left, in the
+	// arrangement it was typed in.
+	modelEditor.carried = typedText(raw, typed);
+	if (modelEditor.carried !== null) {
+		modelEditor.moved = !!typed.moved;
+		jsonFiled = !!typed.filed;
+		$('#json-filed').checked = jsonFiled;
+	}
+	// An export or a report waiting for a series of its run, or for its
+	// realisations, hears that none will come: the page takes no more of them.
+	letGoOf(state.results, CLOSED);
+	letSampleGo(CLOSED);
 	state.results = null;
 	state.resultsModel = null;
 	// The runs an assessment stored belong to the file they came in with, and
@@ -18108,9 +20736,14 @@ function setModel(raw, source) {
 	state.probPreview = null;
 	state.probApp = false;
 	resetDesigner();
+	forgetInputs();
+	// The steps to a first model go on with a new one, and not with any other.
+	state.steps = state.steps && source?.blank ? { looked: false, done: false } : null;
 	state.selected = [];
 	state.prevLabels = null;
 	state.pickNames.clear();
+	// Nor is the answer of a question about the last one, over the tree of this.
+	forgetQuery();
 	// How the last model's blocks were drawn, and the window its axes were
 	// set to, are about blocks and numbers this one may not have. How the
 	// chart is laid out and what the legend says are the reader's, and stay.
@@ -18124,7 +20757,6 @@ function setModel(raw, source) {
 	state.pivot.cols = null;
 	// Another model's rows, in the order they are picked.
 	state.tableSort = { peaks: null, pivot: null };
-	state.selection = null;
 	// The scenarios run beside the last model's, and their workers: a
 	// different model has its own scenarios, if any, and runs none of them
 	// until asked.
@@ -18140,19 +20772,22 @@ function setModel(raw, source) {
 	state.prob = null;
 	state.probRunning = false;
 	state.sensFor = null;
+	state.distFor = null;
 	state.tornado = null;
-	state.tornadoRunning = false;
 	state.gsa = null;
-	state.gsaRunning = false;
+	state.sweep = null;
+	state.sweepSetup = null;
+	state.sweepVariables = null;
+	state.optSetup = null;
+	state.optNames.clear();
+	state.dydp = null;
 	// The fingerprint of the last run's model: a different file is never a
 	// re-evaluation of this one, whatever the two happen to hash to.
 	state.integrationKey = null;
 	state.runKey = null;
-	// The multiple selection too. It is reconciled against the new model by
-	// name, so blocks that happened to share a name with the last model's
-	// arrived already selected -- and Del acted on them.
-	state.picked = [];
 	state.lastSolveMs = 0;
+	// Once nothing of it is on show any more, which its end would draw again.
+	endRunOfLeftModel(leftTitle, leftResults);
 	// The chart's filter is about the model that has just been closed. Its
 	// kind and index chips are ticked by *name*, and a name that means
 	// something in one model usually means nothing in the next -- so a filter
@@ -18181,32 +20816,15 @@ function setModel(raw, source) {
 	// The tree opens at the top level again: which sub-systems were open is a
 	// fact about the model that has just been closed.
 	resetFolds(state.tree);
-	ed.syncDerivedUnits(state.raw);
-	ed.autoLayout(state.raw);
-	// After both, so that the first thing on the stack is the model as it is
-	// actually shown: undoing the first edit made to a file must not also take
-	// back the tidying that opening it did.
-	undoStack.reset(state.raw, viewNow());
-	// The model as opened, for the version report: one string, kept until
-	// the next file replaces it. The undo stack holds the same information
-	// as a chain of diffs, but walking two hundred of them back over a
-	// megabyte of model to answer "what have I changed since I opened this"
-	// is the wrong price for a question a reviewer asks once a session.
-	//
-	// The undo stack's own text: it was written a line above from the same
-	// model, and a second stringify was 60 ms and another copy of the model
-	// in memory on the largest imported assessment.
-	state.opened = {
-		text: typeof undoStack.cur === 'string' ? undoStack.cur : JSON.stringify(state.raw),
-		label: modelSource?.example ? `the example ${modelSource.example}` : (modelSource?.label ?? UNTITLED),
-	};
-	rememberLocked();
+	// This is what the tab is working on now. Written without waiting for an
+	// edit: a file opened and then refreshed away is offered back too.
+	draftKeeper.note();
 	renderEditorViews();
 	// The JSON tab's text only for the JSON tab: laid out indented it is twice
 	// the model, and selecting the tab writes it. Opening a large model wrote
 	// it for nobody -- 90 ms and 46 MB on that assessment.
 	if (state.tab === 'model') renderModelEditor();
-	renderUndoButtons();
+	markTyped();
 	renderSaveButton();
 	// The pane may not have its final size yet on first paint.
 	requestAnimationFrame(() => graph?.fit());
@@ -18224,9 +20842,10 @@ function setModel(raw, source) {
 	// nobody asked it for. With the switch off the chart says there are no
 	// results yet and offers the button -- unless it was pressed while this
 	// model was on its way, which is a run asked for.
+	// Nor where the file brings a run of it, which is what is to be shown.
 	const asked = runOnArrival;
 	runOnArrival = false;
-	if (state.autoRun || asked) runSimulation(asked ? { manual: true } : {});
+	if ((state.autoRun && !withRun) || asked) runSimulation(asked ? { manual: true } : {});
 	else renderStaleness();
 	// A model opened while an app was running on its own -- a file dropped on
 	// it -- is the app to show now, if it has one; if not, the editor is back,
@@ -18241,25 +20860,13 @@ function setModel(raw, source) {
 			flash('The model just opened has no app, so here is the editor.', 'info');
 		}
 	}
-	// The model just opened is what this tab is working on now. Written
-	// without waiting for an edit: a file opened and then refreshed away
-	// would otherwise be offered back as the model before it.
-	//
-	// Not a model from a link, which the address still holds -- a refresh
-	// opens it again. Somebody sent a link opens it as an app, where the offer
-	// of the draft it would overwrite is not on screen, and that draft is
-	// their own work; the first edit is soon enough to replace it.
-	if (!source?.link) draftKeeper.note(state.raw, draftMeta());
-	// And the model it replaced, kept and offered back on the line above the
-	// tabs -- last, so nothing above takes the offer down as it renders.
-	if (leaving) {
-		const entry = asideStore.put(leaving);
-		asideOffer = { id: entry.id, title: entry.title, by: sourceWords(source) };
-	} else {
-		asideOffer = null;
-	}
-	renderAsideOffer();
+	// The line that offers the model it replaced: last, so that nothing above
+	// has taken it down as it rendered.
+	if (offer && asideOffer !== offer) { asideOffer = offer; renderAsideOffer(); }
 	renderAsidePicker();
+	// An arrow in a file may be over a list neither of its ends has, and is
+	// given the ones they share; there is no undo of an opening.
+	sayValuesGone('What it was opened from still has them.');
 }
 
 /**
@@ -18268,10 +20875,14 @@ function setModel(raw, source) {
  */
 function leavingModel() {
 	if (!state.raw) return null;
-	if (!aside.worthPuttingAside({ edited: undoStack.canUndo, source: modelSource })) return null;
+	const typed = typedNow();
+	if (!aside.worthPuttingAside({ edited: undoStack.canUndo || !!typed, source: modelSource })) return null;
 	let text;
 	try { text = JSON.stringify(state.raw); } catch { return null; }
-	return { text, title: modelTitle(state.raw, modelSource), label: modelSource?.label ?? '' };
+	return {
+		text, title: modelTitle(state.raw, modelSource), label: modelSource?.label ?? '',
+		unsaved: isUnsaved(), handle: state.fileHandle, stamp: state.fileStamp, typed, opened: state.opened,
+	};
 }
 
 /** What a model is called in the list and on the line: its name, or where it came from. */
@@ -18312,24 +20923,29 @@ function renderAsideOffer() {
 	bar.replaceChildren(
 		el('span', { className: 'draft-what' },
 			el('b', {}, shortName(o.title)),
-			` was put aside when ${o.by} took its place \u2014 it is under Put aside in the list at the top.`),
+			o.only ? ` was put aside when ${o.by} took its place, but in this window only: ${o.only}. To keep it, bring it back and save it to a file.`
+				: ` was put aside when ${o.by} took its place \u2014 it is under Put aside in the list at the top.`),
 		back, away);
 	bar.hidden = false;
 }
 
 /**
- * The list at the top, under its own heading: the models put aside, newest
- * first, each with how long ago. Choosing one brings it back.
+ * The list at the top, under its own heading: the models put aside, and those
+ * windows that are gone were working on, newest first, each with how long ago.
+ * Choosing one brings it back.
  */
 function renderAsidePicker() {
+	// What has gone from the list, brought back or deleted, is offered no more.
+	if (asideOffer && !asideStore.list().some((e) => e.id === asideOffer.id)) { asideOffer = null; renderAsideOffer(); }
+	if (draftOffered && !draftsLeft.some((d) => d.id === draftOffered)) endDraftOffer();
 	const sel = $('#example');
 	if (!sel) return;
 	$('#aside-group')?.remove();
-	const kept = asideStore.list();
+	const kept = keptModels();
 	if (!kept.length) return;
 	const group = el('optgroup', { id: 'aside-group', label: 'Put aside' });
 	for (const e of kept) {
-		group.append(el('option', { value: `aside:${e.id}`, title: e.title },
+		group.append(el('option', { value: e.value, title: e.title },
 			`${shortName(e.title, 26)} \u00b7 ${autosave.howLongAgo(e.at)}`));
 	}
 	sel.append(group);
@@ -18337,9 +20953,30 @@ function renderAsidePicker() {
 	noteModelSource(modelSource);
 }
 
+/** What is under *Put aside*, newest first: `{ value, title, at }`, the value as the list has it. */
+function keptModels() {
+	return [
+		...asideStore.list().map((e) => ({ value: `aside:${e.id}`, title: e.title, at: e.at })),
+		...draftsLeft.map((d) => ({ value: `draft:${d.id}`, title: draftTitle(d), at: d.at })),
+	].sort((a, b) => b.at - a.at);
+}
+
+/** What a draft is called; one from before drafts had titles has the name of where it came from. */
+const draftTitle = (d) => String(d.meta.title || d.meta.label || UNTITLED);
+
+/** One of the list's under *Put aside*, brought back, by its value there. */
+function bringBackKept(value) {
+	const [kind, id] = [value.slice(0, value.indexOf(':')), value.slice(value.indexOf(':') + 1)];
+	if (kind === 'aside') { bringBack(id); return; }
+	const d = draftsLeft.find((x) => x.id === id);
+	if (d) bringBackDraft(d);
+}
+
 /**
  * A model put aside, brought back: taken out of the list and opened as it
- * was, which puts the model it replaces aside in its turn.
+ * was, which puts the model it replaces aside in its turn. The browser goes on
+ * keeping it there until it is kept as this page's draft, which of a large one
+ * takes some seconds: a page loaded again meanwhile finds it in the list.
  */
 function bringBack(id) {
 	const entry = asideStore.take(id);
@@ -18356,11 +20993,109 @@ function bringBack(id) {
 		renderAsidePicker();
 		return;
 	}
-	setModel(raw, { label: entry.label || entry.title, broughtBack: true });
-	flash(asideOffer
+	setModel(raw, {
+		label: entry.label || entry.title, broughtBack: true, unsaved: entry.unsaved, typed: entry.typed,
+		file: entry.handle ? { handle: entry.handle, stamp: entry.stamp } : null,
+	});
+	const became = asideNow.get(id);
+	if (became) became.again = state.opened;
+	asideNow.delete(id);
+	draftKeeper.keep().then((kept) => { if (kept) asideStore.remove(id); });
+	flash((asideOffer
 		? `${entry.title} is back, and ${asideOffer.title} was put aside in its place.`
-		: `${entry.title} is back.`, 'info');
+		: `${entry.title} is back.`) + typedBack(), 'info');
+	lookAtItsFile();
 }
+
+/**
+ * A draft brought back into this window, whose own it is from then on.
+ *
+ * @returns {Promise<boolean>} whether it could be
+ */
+async function bringBackDraft(d) {
+	const opening = beginOpening();
+	const title = draftTitle(d);
+	let raw = null;
+	try {
+		await opening.show('read', title);
+		const text = await drafts.read(d.id);
+		raw = text ? JSON.parse(text) : null;
+		await opening.show('setup', title);
+	} catch {
+		raw = null;
+	}
+	// It stays in the list, where another model was asked for after it.
+	if (opening.overtaken()) return true;
+	draftsLeft = draftsLeft.filter((x) => x.id !== d.id);
+	if (!raw) {
+		endOpening();
+		flash(`${title} is no longer kept.`, 'warn');
+		renderAsidePicker();
+		return false;
+	}
+	// The window it came from may still be open, where this one is a copy of it.
+	if (!d.open) drafts.takeOver(d.id);
+	const unsaved = d.meta.unsaved !== false;
+	try {
+		setModel(raw, {
+			label: d.meta.label || title, restored: true, unsaved, typed: d.meta.typed ?? null,
+			file: d.handle ? { handle: d.handle, stamp: d.meta.stamp ?? null } : null,
+		});
+	} finally {
+		endOpening();
+	}
+	flash((!unsaved ? `${title} is open again.`
+		: d.handle ? `Restored ${title}. Its last changes are not in ${d.handle.name} yet: Save writes them there.`
+			: `Restored ${title}. It has changes that are in no file — use Save… for that.`) + typedBack(), 'info');
+	lookAtItsFile();
+	return true;
+}
+
+/**
+ * Whether the file the model is in has been written to by somebody else -- a
+ * script, a colleague on the same drive, another window of the tool -- since this
+ * page last read or wrote it. Looked at as a model is brought back, which may have
+ * been away for a day, and as the window comes to the front: what is on screen is
+ * then in no file, and is said to be so, once for each writing, with the way to what
+ * the file has now. Saving asks first in any case (`saveToFile`).
+ *
+ * Nothing is said where the browser has not been given leave to look, which it is
+ * not asked for here.
+ */
+async function lookAtItsFile() {
+	const { fileHandle: handle, fileStamp: was } = state;
+	if (!handle || !was || was === fileToldOf) return;
+	const still = whileOpen();
+	const now = await stampNow(handle);
+	// Read or written meanwhile by this page.
+	if (!still() || state.fileHandle !== handle || state.fileStamp !== was || was === fileToldOf || !movedOn(was, now)) return;
+	fileToldOf = was;
+	const changed = isUnsaved();
+	state.savedText = null;
+	renderSaveButton();
+	draftKeeper.note();
+	flash(Number.isFinite(was.size)
+		? `${handle.name} has been written to since, and no longer holds the model on screen${
+			changed ? ', nor what it was before it was changed here' : ''}.`
+		: `${handle.name} may hold something else than the model on screen: it is not known whether another window or `
+			+ 'program has written to it.', 'warn', {
+		label: `Open ${handle.name}`,
+		run: async () => {
+			const opening = beginOpening();
+			try {
+				openModelFile(await handle.getFile(), { handle, opening });
+			} catch (e) {
+				flash(e, 'warn');
+			}
+		},
+	});
+}
+
+/** The stamp whose passing has been told of. */
+let fileToldOf = null;
+
+/** Said of a model that is back with a text on the JSON tab that was not applied. */
+const typedBack = () => (modelEditor.carried !== null || jsonEd?.dirty() ? ' The edit on the JSON tab is there too, not applied yet.' : '');
 
 
 // --- the app ------------------------------------------------------------------------
@@ -18416,6 +21151,9 @@ function appResults() {
 	};
 }
 
+/** What a part of the app says where the run it draws of has been let go of. */
+const RUN_NOT_HELD = 'The run on show is no longer held: run the model again to see it here.';
+
 /**
  * What a part of the app reads out of a run that no series of it holds, by
  * its kind: how it is worked out where the run is held, what the worker's
@@ -18440,14 +21178,14 @@ const READINGS = {
 		// from now on, and should find what it has.
 		also: (question, data) => ({ chain: question.chain, nuclide: data.nuclide ?? null }),
 		failed: 'The chain could not be read.',
-		gone: 'The run on show is no longer held: run the model again to see it here.',
+		gone: RUN_NOT_HELD,
 	},
 	'scene-flows': {
 		work: sceneFlows,
 		field: 'flows',
 		also: null,
 		failed: 'What moves between the shapes could not be worked out.',
-		gone: 'The run on show is no longer held: run the model again to see it here.',
+		gone: RUN_NOT_HELD,
 	},
 	'scene-spread': {
 		work: null,
@@ -18484,7 +21222,7 @@ function readingOf(r, kind, question, user) {
 	if (!entry) {
 		let settle;
 		entry = {
-			data: null, error: null, pending: true, users: new Set(), keys: [key], question,
+			kind, data: null, error: null, pending: true, users: new Set(), keys: [key], question,
 			done: new Promise((kept) => { settle = kept; }),
 		};
 		entry.settle = settle;
@@ -18494,6 +21232,16 @@ function readingOf(r, kind, question, user) {
 	entry.users.add(user);
 	store.ofUser.set(user, entry);
 	return entry;
+}
+
+/** The readings of `r` still on their way when it was let go of: each says so, as one asked for after that does. */
+function endReadings(r) {
+	for (const entry of new Set(r.readings?.byKey.values() ?? [])) {
+		if (!entry.pending) continue;
+		entry.pending = false;
+		entry.error = READINGS[entry.kind].gone;
+		entry.settle();
+	}
 }
 
 /** Asks for one reading: of the worker that holds the run, or of the results where they are here. */
@@ -18577,7 +21325,7 @@ function appContext(live) {
 		sample: appSampleView(live),
 		results: appResults(),
 		beside: appBeside(),
-		timeUnit: String(state.raw?.simulation?.time_unit ?? 'year'),
+		timeUnit: shownTimeUnit(),
 		scenarios: ed.scenarioNames(state.raw),
 		problemOf: (c) => appIn.componentProblem(state.raw, c, outputs),
 		viewOf: appViewOf,
@@ -18743,9 +21491,10 @@ function sampleApp(agreed) {
 	const changes = appChanges();
 	let project;
 	try {
-		project = appIn.sampleModel(state.raw, changes);
+		// With the lists its data file keeps, as a run of the app has them.
+		project = appIn.sampleModel(engineRaw(), changes);
 	} catch (e) {
-		showError({ name: e.name ?? 'Error', message: e.message ?? String(e) });
+		showError(errorParts(e, 'the app'));
 		return;
 	}
 	const w = ensureWorker();
@@ -18753,6 +21502,8 @@ function sampleApp(agreed) {
 	state.probRev = state.rev;
 	state.probPreview = changes.length ? { from: 'app', signature: appIn.signature(changes), changes } : null;
 	state.probApp = true;
+	state.probDrawn = { ...drawnBy(), varied: null };
+	state.probSummed = summedBy(state.raw);
 	state.probRunning = true;
 	setRunning(true);
 	setLoadingStage('building');
@@ -18843,6 +21594,7 @@ function runApp() {
 function setAppValue(target, value, final, from = null) {
 	const key = appIn.targetKey(target);
 	if (!key) return;
+	appMoving = !final;
 	state.appSession.values.set(key, value);
 	// Every other control over the same thing follows; the one that moved
 	// already shows where it is.
@@ -18854,6 +21606,9 @@ function setAppValue(target, value, final, from = null) {
 	clearTimeout(appRunTimer);
 	appRunTimer = setTimeout(runApp, 60);
 }
+
+/** A control of the app is being moved, and has not come to rest: its run is made then. */
+let appMoving = false;
 
 /** How quick a solve has to be for a slider to run the model while it is dragged. */
 const APP_LIVE_MS = 400;
@@ -18872,14 +21627,18 @@ function resetAppValues() {
 function appStatus() {
 	const problem = state.problems.length
 		? `The model has ${state.problems.length === 1 ? 'a problem' : `${state.problems.length} problems`} `
-			+ `that ${state.problems.length === 1 ? 'has' : 'have'} to be fixed before it can run: ${state.problems[0].message}`
-		: state.runProblem ? `The run stopped: ${state.runProblem.message}` : null;
+			+ `that ${state.problems.length === 1 ? 'has' : 'have'} to be fixed before it can run: ${asRead(state.problems[0].message)}`
+		: state.runProblem ? `${runFailure() ? 'The run stopped: ' : ''}${asRead(state.runProblem.message)}` : null;
 	const app = apps.readApp(state.raw);
 	return {
 		running: state.running,
 		sampling: state.running && state.probRunning,
 		fraction: state.primaryFraction,
-		owed: !state.running && app?.run === 'button' && !appResultsFit(),
+		// The numbers are not of the controls as they stand. An app that runs
+		// at every change comes to that where its run was stopped or refused:
+		// not while a control is moved, nor with its run about to begin.
+		owed: !state.running && !!app && !appResultsFit() && (app.run === 'button'
+			|| (!appMoving && !appRunWanted && appRunTimer == null && !state.problems.length)),
 		// A spread that is there but of other controls: said, where the app
 		// reads one, until it is sampled again.
 		spreadOwed: !state.running && !!app && appIn.usesSpread(app) && !!appSampleHeld() && !appSampleFits(),
@@ -18975,11 +21734,21 @@ async function openShareDialog() {
 function leaveLinkAddress() {
 	if (!modelSource?.link || modelInHash(location.hash) == null) return;
 	modelSource = { ...modelSource, link: false };
-	try {
-		history.replaceState(history.state, '', `${location.pathname}${location.search}`);
-	} catch {
-		// An address that will not change says what it did: the draft is the
-		// model all the same.
+	clearLinkAddress();
+}
+
+/** Takes the model of a link out of the address, once the one on the screen is another. */
+function clearLinkAddress() {
+	// Framed in the site's page, the address a reader has in front of them, and
+	// loads again, is that page's.
+	for (const page of new Set([window, window.parent])) {
+		try {
+			if (page.location.origin !== location.origin || modelInHash(page.location.hash) == null) continue;
+			page.history.replaceState(page.history.state, '', `${page.location.pathname}${page.location.search}`);
+		} catch {
+			// An address that will not change says what it did, and another origin's
+			// is not ours: the draft is the model all the same.
+		}
 	}
 }
 
@@ -19035,6 +21804,7 @@ function renderAppDesignerView() {
 		share: () => openShareDialog(),
 		treeNames: () => draggedNames(),
 		flash,
+		whileOpen,
 	});
 }
 
@@ -19097,8 +21867,16 @@ function leaveAppRun() {
 	closeAppRun();
 	$('#app-run').hidden = true;
 	$('#app')?.classList.remove('is-app-run');
-	selectTab(state.appSession.fromDesigner ? 'app' : state.tab);
+	const { fromDesigner } = state.appSession;
+	selectTab(fromDesigner ? 'app' : state.tab);
 	state.appSession.fromDesigner = false;
+	// What had the keyboard went with the app: the button that ran it has it,
+	// or else the tab in front.
+	const ran = fromDesigner ? $('#panel-app .appd-run:not(:disabled)') : null;
+	if (nobodyHasIt()) {
+		if (ran) ran.focus({ preventScroll: true });
+		else toItsPlace(document.body);
+	}
 	// The results are what the app last ran, and the Chart says so: see
 	// `renderRunKind`.
 	renderRunKind();
@@ -19121,7 +21899,22 @@ let appOpenRefused = false;
 
 // --- tabs ---------------------------------------------------------------------------
 
+/**
+ * A dot on the Chart tab while a run has come in that nobody has looked at.
+ * Run pressed on the Build tab changes nothing else but the numbers in the
+ * footer. It goes when the Chart or the Table is in front, and with the
+ * results; an app's own runs, at its controls' values, are not told of.
+ */
+function markNews(on) {
+	const tab = document.querySelector('.tab[data-tab="chart"]');
+	const news = on && state.tab !== 'chart' && state.tab !== 'table';
+	tab?.classList.toggle('has-news', news);
+	if (news) tab?.setAttribute('aria-label', 'Chart, with results not looked at yet');
+	else tab?.removeAttribute('aria-label');
+}
+
 function selectTab(name) {
+	const had = document.activeElement;
 	state.tab = name;
 	for (const t of document.querySelectorAll('.tab')) {
 		t.setAttribute('aria-selected', String(t.dataset.tab === name));
@@ -19130,6 +21923,7 @@ function selectTab(name) {
 		p.dataset.active = String(p.id === `panel-${name}`);
 	}
 	if (name === 'indexlists') renderIndexListsView();
+	if (name === 'inputs') renderInputsView();
 	// Whether the rail is there is `applyPanes`'s to decide -- it depends on
 	// this tab *and* on whether the reader has folded it away, and something
 	// that set `hidden` here would be undone by the next window resize. And a
@@ -19144,7 +21938,10 @@ function selectTab(name) {
 		// The staleness notice lives inside the panel the line above rebuilt.
 		renderStaleness();
 	}
+	if (name === 'chart' || name === 'table') markNews(false);
+	markTyped();
 	if (name === 'chart' && shownRun()) chart?.draw();
+	renderFirstSteps();
 	// The tree is the chart's picker beside the Chart and the Table, and a
 	// tree elsewhere: drawn again whenever that changes. The drawer of chips
 	// goes with whichever of the two is in front.
@@ -19161,19 +21958,32 @@ function selectTab(name) {
 	if (name === 'model') renderModelEditor();
 	if (name === 'help') renderHelp($('#panel-help'));
 	if (name === 'app') renderAppDesignerView();
+	// What had the keyboard on the tab that was left is out of sight, and would
+	// leave it to nothing.
+	if (had && had !== document.body && had === document.activeElement && !isShown(had)) toItsPlace(document.body);
 }
 
 // --- boot -----------------------------------------------------------------------------
 
 export function boot() {
+	// Before anything that can go wrong.
+	wireFaults();
 	clearStatus();
 	// A press that leaves a field somebody typed in lands on what was pressed,
-	// though the field's change has had it drawn again meanwhile.
+	// though the field's change has had it drawn again meanwhile; and a Tab
+	// out of one goes on to the next.
 	landPresses();
+	landTabs();
+	landAnswers();
+	landDrags();
+	// What the keyboard comes to is seen; and where that is behind the panel of
+	// a small window, the panel goes; a block's settings step aside.
+	watchHands();
+	keepInSight(document, (on) => { if (on.closest('#workspace') && !on.closest('.tabs')) uncover(); }, makeWay);
 	// And a finger held still is a right-click, which is where most things are.
 	longPresses();
 	// Which build this is, at the foot of the Help tab.
-	setBuildStamp(BUILD);
+	setBuildStamp(BUILD, [['About Kompartment…', () => openAbout()], ['Verify the installation…', () => openVerify()]]);
 	// A topic's "Read more in Help" goes to its section of the Guide: any
 	// dialog over the page first, since the Help tab is under it.
 	setInfoLinks((heading) => {
@@ -19204,6 +22014,11 @@ export function boot() {
 	tellSeen($('#panel-matrix'));
 	graph = new GraphEditor($('#graph'), {
 		onChange: modelChanged,
+		// What the note on an empty model offers.
+		onStart: () => openStartWindow(),
+		onFirstSteps: () => startFirstSteps(),
+		recentFiles: () => recent.list().slice(0, 3),
+		onRecent: (id) => openRecent(id),
 		// The diagram may select several blocks at once, so it says which as
 		// well as which one to inspect. `setSelection` is not used here: it
 		// would echo the selection straight back to the diagram that just
@@ -19309,29 +22124,33 @@ export function boot() {
 	const groups = new Map();
 	for (const ex of EXAMPLES) {
 		const label = ex.group ?? 'Examples';
-		if (!groups.has(label)) groups.set(label, el('optgroup', { label }));
+		if (!groups.has(label)) {
+			groups.set(label, el('optgroup', { label }));
+			// The first of them is all of them, where they can be seen.
+			if (groups.size === 1) groups.get(label).append(el('option', { value: 'start' }, 'All of them, with pictures…'));
+		}
 		groups.get(label).append(el('option', { value: ex.file }, ex.title));
 	}
 	sel.append(...groups.values());
 	sel.addEventListener('change', () => {
 		// A model put aside, from its own group at the foot of the list.
-		if (sel.value.startsWith('aside:')) {
-			const id = sel.value.slice('aside:'.length);
+		if (/^(aside|draft):/.test(sel.value)) {
+			const { value } = sel;
 			noteModelSource(modelSource);
-			bringBack(id);
+			bringBackKept(value);
 			return;
 		}
-		loadExample(sel.value).catch((e) => {
-			// Nothing was replaced, so the picker goes back to naming what is
-			// still loaded instead of the example that never arrived.
+		if (sel.value === 'start') {
 			noteModelSource(modelSource);
-			showError({ name: 'Load', message: e.message });
-		});
+			openStartWindow();
+			return;
+		}
+		openExample(sel.value);
 	});
 	// How long ago each was put aside, as of when the list is opened: the
 	// words alone, in place, so the list being opened is not rebuilt under it.
 	sel.addEventListener('focus', () => {
-		const at = new Map(asideStore.list().map((e) => [`aside:${e.id}`, e]));
+		const at = new Map(keptModels().map((e) => [e.value, e]));
 		for (const opt of $('#aside-group')?.children ?? []) {
 			const e = at.get(opt.value);
 			if (e) opt.textContent = `${shortName(e.title, 26)} \u00b7 ${autosave.howLongAgo(e.at)}`;
@@ -19339,9 +22158,16 @@ export function boot() {
 	});
 	// What earlier visits put aside, once the database has answered.
 	asideStore.load().then(() => renderAsidePicker()).catch(() => {});
+	recent.load().then(() => graph?.offersChanged());
 
-	$('#run').addEventListener('click', () => runSimulation({ manual: true }));
+	$('#run').addEventListener('click', runNow);
 	$('#cancel').addEventListener('click', cancelSimulation);
+	menuButton($('#analyse'), analysesMenuNow);
+	// Everything by name. The keys that open it are on the button, where they
+	// can be learned; a phone, which has none, gets the picture alone.
+	const find = $('#find');
+	find.replaceChildren(glass(), el('span', { className: 'find-keys', 'aria-hidden': 'true' }, keysAs('⌘K', onMac())));
+	find.addEventListener('click', openCommands);
 	$('#open').addEventListener('click', openFile);
 	// One door in: the file is read, then what it holds is offered — a model
 	// to open or to take blocks from, a run saved beside it, or data. Which of
@@ -19353,16 +22179,18 @@ export function boot() {
 	// straight to the file this model came from -- pressing a key called Save
 	// should save, and a dialog between the key and the file would be one more
 	// thing between a reader and the thing they asked for.
-	$('#save').addEventListener('click', () => openSave());
+	$('#save').addEventListener('click', () => saveNow(openSave));
 
 	// Right-clicking it does the same: that is where a hand goes looking for
 	// "the other way to do this", and now there is only the one way.
-	$('#save').addEventListener('contextmenu', (ev) => { ev.preventDefault(); openSave(); });
+	$('#save').addEventListener('contextmenu', (ev) => { ev.preventDefault(); saveNow(openSave); });
 	$('#new').addEventListener('click', () => setModel(blankModel(), { label: 'New model', blank: true }));
 	// The table's own menu carries the export; there is no toolbar button.
 	$('#panel-table').addEventListener('contextmenu', tableMenu);
 	$('#table-mode').addEventListener('change', (ev) => {
 		state.tableMode = ev.currentTarget.value === 'at' ? 'at' : 'time';
+		// The later wish, as for the Chart's below.
+		state.rowsOwed = false;
 		state.tableRows = TABLE_ROWS;
 		tableDirty = true;
 		drawTable();
@@ -19370,6 +22198,7 @@ export function boot() {
 	});
 	$('#table-series').addEventListener('change', (ev) => {
 		state.tableSeries = ev.currentTarget.value;
+		state.rowsOwed = false;
 		tableDirty = true;
 		drawTable();
 	});
@@ -19392,6 +22221,8 @@ export function boot() {
 	$('#chart-mode').addEventListener('change', (ev) => {
 		const want = ev.currentTarget.value;
 		state.chartMode = want === 'dist' || want === 'scatter' ? want : 'time';
+		// The later wish, where a run that is going would have shown its curves.
+		state.curvesOwed = false;
 		renderChart();
 		renderRunKind();
 		renderStaleness();
@@ -19437,7 +22268,7 @@ export function boot() {
 		renderChart();
 		renderRunKind();
 	});
-	$('#apply').addEventListener('click', applyModelEditor);
+	$('#apply').addEventListener('click', () => applyModelEditor());
 	// The model's data file as the distribution editor takes a list from it,
 	// and a file given to it there: see ./pdfeditor.js.
 	setDataFileAccess({ current: linkableDataFile, choose: chooseLinkFile, adopt: adoptLinkFile });
@@ -19452,9 +22283,13 @@ export function boot() {
 		// What Apply would refuse, and nothing more: a model with a broken
 		// equation in it is still a model, and the strip says what is wrong
 		// with it once it is applied. See applyModelEditor.
-		validate: (parsed) => { new Project(checkableRaw(ed.migrateKeys(unnestBlocks(parsed)))); },
+		validate: (parsed) => refuseUnbuilt(ed.migrateKeys(checkShape(unnestBlocks(parsed)))),
 		scan: jsonTextScan,
+		moved: () => modelEditor.moved,
+		drop: dropTyped,
 	});
+	// Typed, it is in the draft as an edit to the model is.
+	$('#json').addEventListener('input', () => draftKeeper.note());
 	$('#json-filed').checked = jsonFiled;
 	$('#json-filed').addEventListener('change', (ev) => setJsonFiled(ev.currentTarget.checked));
 	$('#json-tools').append(infoButton('panel:json', () => panelTopic('json')));
@@ -19469,6 +22304,7 @@ export function boot() {
 		['#subtitle', '#model-description']]) {
 		const n = $(sel);
 		n.addEventListener('click', () => {
+			if (notHereYet()) return;
 			// The field has to be there to take the caret: the panel may be
 			// folded away, and the Model section starts closed -- a field
 			// inside a closed <details> cannot take focus either.
@@ -19558,10 +22394,7 @@ export function boot() {
 
 	$('#theme').addEventListener('click', () => {
 		const cur = document.documentElement.getAttribute('data-theme');
-		const next = cur === 'dark' ? 'light' : cur === 'light' ? null : 'dark';
-		if (next) document.documentElement.setAttribute('data-theme', next);
-		else document.documentElement.removeAttribute('data-theme');
-		themeChanged();
+		setTheme(cur === 'dark' ? 'light' : cur === 'light' ? null : 'dark');
 	});
 
 	// The third state of that button is *system*, which is not a snapshot: the
@@ -19598,7 +22431,14 @@ export function boot() {
 		// editor's: Undo and Save are about a model its user is not editing.
 		if (state.appSession.mode === 'run') {
 			const mod = e.metaKey || e.ctrlKey;
-			if (mod && e.key === 'Enter') { e.preventDefault(); runApp(); return; }
+			if (mod && e.key === 'Enter') {
+				e.preventDefault();
+				if (pageIsHeld()) return;
+				// A box that is read has it run by itself, unless one was going.
+				const going = state.running;
+				if (takeTyped(document.body) && (going || !state.running)) runApp();
+				return;
+			}
 			if (e.key === 'Escape' && state.appSession.fromDesigner && !menuIsOpen() && !modalIsOpen()) {
 				e.preventDefault();
 				leaveAppRun();
@@ -19616,7 +22456,9 @@ export function boot() {
 		}
 		if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
 			e.preventDefault();
-			runSimulation({ manual: true });
+			// Behind a window that is to be answered first nothing is run: the
+			// key is that window's (see ./modal.js).
+			if (!pageIsHeld()) runNow();
 			return;
 		}
 		// Save, as everywhere: ⌘S writes it, ⇧⌘S asks where. Taken before the
@@ -19624,8 +22466,15 @@ export function boot() {
 		// shortcuts but not past this one.
 		if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === 's' || e.key === 'S')) {
 			e.preventDefault();
-			if (e.shiftKey) saveFile('json');
-			else saveToFile();
+			saveNow(e.shiftKey ? () => saveFile('json') : saveToFile);
+			return;
+		}
+		// The command box, from a field being typed in as well. Not over a
+		// window that is to be answered or closed first; and a Mac's Ctrl+K is
+		// the text field's own, which cuts to the end of the line.
+		if ((onMac() ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+			e.preventDefault();
+			if (!pageIsHeld()) openCommands();
 			return;
 		}
 		if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
@@ -19636,6 +22485,9 @@ export function boot() {
 		// not heard about the half-typed one yet.
 		if (isTyping(e.target)) return;
 		e.preventDefault();
+		// Nor behind a window that is to be answered first: it is about the
+		// model as it stands, and writes into the blocks it was opened on.
+		if (pageIsHeld()) return;
 		timeTravel(key === 'z' && !e.shiftKey);
 	});
 
@@ -19645,7 +22497,22 @@ export function boot() {
 	// `beforeunload`: it is the one that fires when a tab is discarded or the
 	// page goes into the back/forward cache, which are the cases this is for,
 	// and it does not ask the browser for permission to run.
-	window.addEventListener('pagehide', () => draftKeeper.flush());
+	// With what is in the box that is being typed in, which is no edit before the
+	// box is left. Its lock goes with the page, and a page kept to come back to
+	// lets go of it itself: what it was working on is there to offer meanwhile.
+	// And a model put aside a moment ago, which may be on its way to the
+	// browser's database still: it goes first, since it may be in no file, and
+	// where there is no room for it the draft it had stays as it is.
+	window.addEventListener('pagehide', () => {
+		takeTyped(document.body);
+		draftKeeper.flush({ apart: !asideStore.hurry() });
+		drafts.release();
+	});
+	window.addEventListener('pageshow', (ev) => {
+		if (!ev.persisted) return;
+		drafts.hold();
+		draftKeeper.note();
+	});
 	// And what the engines hold for it, which can be every realisation of a
 	// sample: let go of when the page goes. Kept by the browser to come back
 	// to (its back/forward cache), the page lets go of the runs its workers
@@ -19660,6 +22527,9 @@ export function boot() {
 		if (!ev.persisted || !letGoOnLeaving) return;
 		const { beside } = letGoOnLeaving;
 		letGoOnLeaving = null;
+		// Drawn first: what the drawing finds missing has a notice of its own,
+		// and there is room for one.
+		drawAgain();
 		flash('The page let its runs go when it was left, to free the memory they held: what is drawn stays, '
 			+ 'and running the model again brings back the rest.'
 			+ (beside ? ' The runs beside it come back when they are kept or opened again.' : ''), 'info');
@@ -19667,7 +22537,11 @@ export function boot() {
 	// A run that was going while the page was out of sight was held back by
 	// the browser, and what it timed is not kept: see `keepTimed`.
 	document.addEventListener('visibilitychange', () => {
-		if (document.visibilityState !== 'visible') hiddenInRun = true;
+		if (document.visibilityState === 'visible') { lookAtItsFile(); return; }
+		hiddenInRun = true;
+		// Put behind another, a page may be stopped without being told, on a
+		// phone most of all.
+		draftKeeper.now();
 	});
 
 	// Another tab copied something. Nothing here has to be re-read -- the
@@ -19682,8 +22556,11 @@ export function boot() {
 			+ 'Paste puts it here.', 'info');
 	});
 
-	// Read before anything opens a model, because opening one writes over it.
-	const held = autosave.draft();
+	// What this window was working on, and what windows that are gone were: asked
+	// for now, and answered while the first model opens. This page's own draft is
+	// another, so nothing it opens writes over them.
+	drafts.hold();
+	const held = drafts.look();
 
 	const params = new URLSearchParams(location.search);
 	const theme = params.get('theme');
@@ -19709,23 +22586,22 @@ export function boot() {
 	const openApp = () => { if (appWanted && state.appSession.mode !== 'run') enterAppRun({ fromDesigner: false }); };
 
 	/*
-	  `?model=draft` is how a model gets out of the site page's frame into the
-	  tool on its own: what it names is the draft this tab has already written
-	  -- the two pages are one origin, and the framed one flushes on
-	  `pagehide`, which is what leaving it is. So the model that was open comes
-	  with, unsaved edits and all. (The site page's own full window does not go
-	  through it: that puts the page's header and footer away around this
-	  frame, in place -- see ./sitechrome.js.)
+	  `?model=draft` is how a model gets from one page of this window into the
+	  tool on its own: what it names is the draft this window has already written
+	  -- the pages are one origin, and one is written down as it is left. So the
+	  model that was open comes with, unsaved edits and all. (The site page's own
+	  full window does not go through it: that puts the page's header and footer
+	  away around this frame, in place -- see ./sitechrome.js.)
 
 	  Restored rather than offered, which is the one place that is right: the
-	  reader has just said which model they mean by stepping out of the frame
+	  reader has just said which model they mean by stepping out of the page
 	  with it open, and a bar asking them to confirm it would be the editor
 	  pretending not to know.
 
 	  Nothing held means the draft was refused -- storage switched off, or a
-	  model past the ceiling in ./autosave.js. Then this falls through to the
-	  usual start and says so, because the model silently not arriving is the
-	  one failure here the reader would otherwise read as their work being gone.
+	  model past the ceiling in ./autosave.js. Then this is the usual start and
+	  says so, because the model silently not arriving is the one failure here
+	  the reader would otherwise read as their work being gone.
 	*/
 	/*
 	  `#m=…`: a model in the address itself, which is what *Share…* makes --
@@ -19733,31 +22609,66 @@ export function boot() {
 	  other address with `?app`; a link that will not read says why and leaves
 	  a new model, as a missing example does.
 	*/
+	const openLinked = (linked) => {
+		const model = checkShape(decodeModel(linked), 'The link’s model');
+		setModel(model, { label: model.name ? String(model.name) : 'Model from a link', link: true });
+		openApp();
+	};
 	const linked = modelInHash(location.hash);
+	// `?tab=help#the-keys`: a section of the Help, which is what the links in
+	// it are.
+	const toSection = () => goToHelp($('#panel-help'), params.get('doc'), location.hash.slice(1)).then((there) => {
+		if (there) return;
+		flash('The Help has no section with the name in the address: it may be called something else now. '
+			+ 'The box at the top of the Help finds words in it.', 'warn');
+	});
+	if (state.tab === 'help' && linked == null) toSection();
+	// Either of them put into the address of a page that is open: a browser
+	// loads nothing where only what follows the `#` is another. The model that
+	// is open is put aside, as by any other that takes its place.
+	window.addEventListener('hashchange', () => {
+		const pasted = modelInHash(location.hash);
+		if (pasted == null) {
+			if (state.tab === 'help' && location.hash.length > 1) toSection();
+			return;
+		}
+		const opening = beginOpening();
+		try {
+			openLinked(pasted);
+		} catch (e) {
+			clearLinkAddress();
+			flash(`${e.message} The model that was open is still here.`, 'warn');
+		} finally {
+			opening.end();
+		}
+	});
 	if (linked != null) {
 		try {
-			const model = decodeModel(linked);
-			setModel(model, { label: model.name ? String(model.name) : 'Model from a link', link: true });
-			openApp();
-			offerDraft(held);
-			return;
+			openLinked(linked);
 		} catch (e) {
 			setModel(blankModel(), { label: 'New model' });
 			flash(`${e.message} This is a new model instead.`, 'warn');
-			offerDraft(held);
-			return;
 		}
+		offerDraft(held);
+		return;
 	}
 
 	if (wanted === 'draft') {
-		if (held?.raw) {
-			setModel(held.raw, { label: held.meta?.label || held.raw.name || UNTITLED });
+		const opening = beginOpening();
+		held.then(async ({ own, left }) => {
+			if (opening.overtaken()) { draftsLeft = own ? [own, ...left] : left; renderAsidePicker(); return; }
+			const d = own ?? left[0] ?? null;
+			draftsLeft = left.filter((x) => x !== d);
+			if (!d || !await bringBackDraft(d)) {
+				setModel(blankModel(), { label: 'New model', blank: true });
+				flash('The model could not be carried over from the other page — it was not '
+					+ 'being kept, so this is a new model. Nothing is lost: the '
+					+ 'other page still has it.', 'warn');
+			}
+			renderAsidePicker();
 			openApp();
-			return;
-		}
-		flash('The model could not be carried over from the framed page — it was not '
-			+ 'being kept, so this is a new model. Nothing is lost: the '
-			+ 'other page still has it.', 'warn');
+		});
+		return;
 	}
 
 	// A new, empty model -- what New gives -- unless the address names one of
@@ -19767,8 +22678,8 @@ export function boot() {
 	// thing, for the links that were written when it had to be asked for.
 	const start = EXAMPLES.some((e) => e.file === wanted) ? wanted : null;
 	if (!start) {
-		setModel(blankModel(), { label: 'New model' });
-		if (wanted && wanted !== 'blank' && wanted !== 'draft') {
+		setModel(blankModel(), { label: 'New model', blank: true });
+		if (wanted && wanted !== 'blank') {
 			flash(`There is no example called “${wanted}”, so this is a new model. `
 				+ 'The examples are in the list at the top.', 'warn');
 		}
@@ -19797,74 +22708,83 @@ export function boot() {
 		});
 }
 
+/** The line that offers a draft is answered, or has nothing to offer. */
+function endDraftOffer() {
+	draftOffered = null;
+	const bar = $('#draft-offer');
+	bar?.replaceChildren();
+	if (bar) bar.hidden = true;
+}
+
 /**
- * What this tab was working on when it was last open, offered back.
+ * What this tab was working on when it was last open, offered back; or, in a
+ * tab that was working on nothing, what one that is gone left unsaved.
  *
  * Offered rather than restored. The tab may have been opened deliberately on
  * an example, or on a `?model=` link somebody sent; putting a draft over that
  * without asking would be the editor deciding what the reader meant. So it is
  * one line above the tabs, with the name and how long ago, and it goes as soon
  * as it is answered -- either way, because an offer that survives being
- * declined is a thing to keep declining.
+ * declined is a thing to keep declining. Another tab's is offered once, to
+ * whichever opens next. Unanswered, each stays in the list at the top, under
+ * *Put aside*.
  *
  * Nothing at all when there is no draft, which is the common case: a first
- * visit, a browser that keeps nothing, or a tab that was closed on a model too
- * large to hold.
+ * visit, a browser that keeps nothing, or a tab that was closed on a model as
+ * its file has it.
  */
-function offerDraft(held) {
+async function offerDraft(held) {
 	const bar = $('#draft-offer');
+	const { own, left } = await held;
 	if (!bar) return;
-	if (!held || !held.raw) { bar.hidden = true; return; }
-	// Not over the model that is already on screen: opening a file, working on
-	// it, and refreshing should not be met with an offer to open the same
-	// thing again. `sameModel` does the cheap half of that comparison first,
-	// so a 35 MB assessment is not serialised on every cold start.
-	if (autosave.sameModel(held.raw, state.raw)) { bar.hidden = true; return; }
-	// The draft in storage is written over two seconds after the tab opens,
-	// by the model it opened on, so until the offer is answered this is the
-	// only copy -- and a reload lost it. Kept with the models put aside, for
-	// the next visit too, and taken out again whichever way it is answered.
-	let kept = null;
-	// Not a draft that is an example or New as they come: one choice away, as
-	// for a model being replaced. A draft written before it said is kept.
-	const m = held.meta ?? {};
-	const worth = !('edited' in m) || aside.worthPuttingAside({
-		edited: !!m.edited,
-		source: m.example ? { example: m.example } : { label: m.label, blank: !!m.blank },
-	});
-	if (worth) {
-		try {
-			kept = asideStore.put({
-				text: JSON.stringify(held.raw),
-				title: held.meta?.label || held.raw.name || UNTITLED,
-				label: held.meta?.label || held.raw.name || UNTITLED,
-			});
-			renderAsidePicker();
-		} catch { kept = null; }
-	}
-	const done = () => { bar.replaceChildren(); bar.hidden = true; };
-	const restore = el('button', { type: 'button', className: 'primary' }, 'Restore');
-	restore.addEventListener('click', () => {
-		done();
-		if (kept) asideStore.take(kept.id);
-		const source = { label: held.meta?.label || held.raw.name || UNTITLED, restored: true };
-		setModel(held.raw, source);
-		flash('Restored what this tab was working on. It was never saved to a '
-			+ 'file — use Save… for that.', 'info');
-	});
-	const no = el('button', { type: 'button', className: 'ghost' }, 'Discard');
+	draftsLeft = own && !own.open ? [own, ...left] : [...left];
+	const fresh = left.filter((d) => !d.offered);
+	const d = own ?? fresh[0] ?? null;
+	renderAsidePicker();
+	if (!d || !await worthOffering(d)) { bar.hidden = true; return; }
+	if (!own) drafts.offered(...fresh.map((x) => x.id));
+	const done = endDraftOffer;
+	const unsaved = d.meta.unsaved !== false;
+	const typed = !!d.meta.typed;
+	const restore = el('button', { type: 'button', className: 'primary' }, unsaved || typed ? 'Restore' : 'Open it again');
+	restore.addEventListener('click', () => { done(); bringBackDraft(d); });
+	const no = el('button', { type: 'button', className: 'ghost' }, unsaved || typed ? 'Discard' : 'Dismiss');
 	no.addEventListener('click', () => {
 		done();
-		autosave.forget();
-		if (kept) { asideStore.remove(kept.id); renderAsidePicker(); }
+		draftsLeft = draftsLeft.filter((x) => x !== d);
+		renderAsidePicker();
+		// Not from under a window that is still working on it.
+		if (!d.open) drafts.remove(d.id);
 	});
+	const name = el('b', { title: draftTitle(d) }, shortName(draftTitle(d)));
+	const when = el('span', { className: 'draft-when' }, autosave.howLongAgo(d.at));
+	const others = own ? 0 : fresh.length - 1;
+	const lost = !unsaved ? '. An edit on its JSON tab was not applied.'
+		: `. Its last changes were not saved to a file${typed ? ', and an edit on its JSON tab was not applied' : ''}.`;
 	bar.replaceChildren(
-		el('span', { className: 'draft-what' },
-			'This tab was working on ',
-			el('b', {}, shortName(held.meta?.label || held.raw.name || UNTITLED)),
-			' ',
-			el('span', { className: 'draft-when' }, autosave.howLongAgo(held.at)),
-			'. It was not saved to a file.'),
+		el('span', { className: 'draft-what' }, ...(!own
+			? ['Another tab was working on ', name, ' ', when, lost,
+				others ? ` ${others} more like it ${others === 1 ? 'is' : 'are'} under Put aside in the list at the top.` : '']
+			: unsaved || typed
+				? ['This tab was working on ', name, ' ', when, lost]
+				: ['This tab had ', name, ' open ', when, '. Everything in it is saved.'])),
 		restore, no);
 	bar.hidden = false;
+	draftOffered = draftsLeft.includes(d) ? d.id : null;
+}
+
+/**
+ * Whether there is anything to offer in a draft: not the model that is already
+ * on screen, and not New or an example as they come, which are one choice away
+ * and which drafts from before kept.
+ */
+async function worthOffering(d) {
+	const m = d.meta;
+	if (m.typed) return true;
+	if (m.unsaved === undefined && 'edited' in m && !aside.worthPuttingAside({
+		edited: !!m.edited,
+		source: m.example ? { example: m.example } : { label: m.label, blank: !!m.blank },
+	})) return false;
+	const here = JSON.stringify(state.raw);
+	return here.length !== d.bytes || await drafts.read(d.id) !== here;
 }

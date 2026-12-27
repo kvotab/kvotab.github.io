@@ -27,10 +27,50 @@
 
 import { tupleByList, describeTuple } from './builder.js';
 
-/** The algebraic slots the assembly of the derivative reads: see `readByDerivative` in ./localsens.js. */
+/**
+ * The algebraic slots the assembly of the derivative reads: every transfer and
+ * source rate, a compartment's dy/dt term, a running mean's target (its
+ * integral's rate), and the settings and releases of waste packages, disruptive
+ * events and far-field paths.
+ */
 const readByAssembly = (a) => a.kind === 'transfer' || a.kind === 'inflow' || a.kind === 'compartment:dydt'
 	|| a.kind === 'waste_package' || a.kind === 'farfield' || a.kind === 'running_mean:target'
 	|| /^(waste_package|event|farfield):/.test(a.kind);
+
+/**
+ * The algebraic blocks the derivative reads: those, and what they are worked
+ * out from, by `readsAlg` -- the dependency list the builder orders and
+ * classifies the slots by, so it is complete, or the model would not run.
+ */
+export function readByDerivative(system) {
+	const algebraic = system.layout.algebraic ?? [];
+	const byName = new Map(algebraic.map((a) => [a.name, a]));
+	const reached = new Set();
+	const stack = algebraic.filter(readByAssembly).map((a) => a.name);
+	while (stack.length) {
+		const name = stack.pop();
+		if (reached.has(name)) continue;
+		reached.add(name);
+		for (const d of byName.get(name)?.readsAlg ?? []) stack.push(d);
+	}
+	return algebraic.filter((a) => reached.has(a.name));
+}
+
+/**
+ * The settings a block takes without an end: a path with no dispersion, a matrix
+ * with no bottom, a time that never comes or lies before every other. Written
+ * `1/0`, and nothing is wrong where one is infinite. One that is no number at all
+ * is another matter.
+ */
+const ENDLESS = new Set([
+	'farfield:pe', 'farfield:pen_dep', 'farfield:pen_dep_0', 'farfield:aperture',
+	'waste_package:fail_from', 'waste_package:fail_to', 'waste_package:fail_start',
+	'event:from', 'event:until',
+]);
+const isMeant = (a, v) => ENDLESS.has(a.kind) && !Number.isNaN(v);
+
+/** The time of a jump in the state, which a run asks for before it takes a step: see `jumpsOf` in ./runner.js. */
+const isJumpTime = (a) => a.kind === 'waste_package:fail_at' || a.kind === 'event:at';
 
 /** How deep one value is followed: an equation that reads another, which reads another, ... */
 const MOST_STEPS = 500;
@@ -88,9 +128,13 @@ export function nonFiniteAt(system, t, y) {
  * at the start is not a number of its own making, with what it comes from.
  * The ones the run reads -- its compartments' derivatives do -- stop it at its
  * first step, and say so and through which flows; the ones only a result
- * reads let it go on. A compartment whose initial value is not a number stops
- * it before that. `{block, message, stops}` each, in the order the equations
- * are worked out, for the strip's warnings at the start of a run.
+ * reads let it go on. So does one that the derivative there is a number in spite
+ * of, as the time packages begin to fail, which is only compared with the clock,
+ * or their rate before they do, or one that a condition or a min() keeps out of
+ * the flow it is read by: the run starts, and what comes out of it is
+ * nothing to go by. A compartment whose initial value is not a number stops it before that. `{block, message,
+ * stops}` each, in the order the equations are worked out, for the strip's
+ * warnings at the start of a run.
  */
 export function startWarnings(system, t0, y0) {
 	const L = system?.layout;
@@ -107,26 +151,31 @@ export function startWarnings(system, t0, y0) {
 	if (out.length) return out;
 	const at = evaluated(system, t0, y0);
 	if (!at) return out;
-	const { blocks, flowsOf } = fromAssembly(at);
-	const stopping = new Set(blocks.map((b) => b.first.k));
+	const { blocks, flowsOf, asked, meant } = fromAssembly(at);
+	const said = new Set([...blocks.map((b) => b.first.k), ...meant]);
+	const halts = at.d.some((v) => !finite(v));
+	const anyway = 'starts all the same, and may stop on it later: what depends on it is not to be relied on.';
 	for (const b of blocks) {
 		const r = describeRoot(b, at);
 		const via = [...(flowsOf.get(b.first.k) ?? [])];
+		const stops = halts || asked.has(b.first.k);
 		out.push({
 			block: r.name,
-			stops: true,
+			stops,
 			message: `${rootSentence(r, true)} The run reads it${via.length
-				? `, through ${via.length === 1 ? 'the transfer' : 'the transfers'} ${list(via)},` : ''} `
-				+ 'so it will stop at its first step.',
+				? `, through ${via.length === 1 ? 'the transfer' : 'the transfers'} ${list(via)},` : stops ? '' : ','} `
+				+ (stops ? 'so it will stop at its first step.' : anyway),
 		});
 	}
-	for (const b of fromTheRest(at, stopping)) {
+	const rest = fromTheRest(at, said);
+	const read = new Set(rest.length ? readByDerivative(system).map((a) => a.name) : []);
+	for (const b of rest) {
 		const r = describeRoot(b, at);
 		out.push({
 			block: r.name,
 			stops: false,
-			message: `${rootSentence(r, true)} Only results read it, so a run goes on, `
-				+ `with ${r.count > 1 ? 'these values' : 'this value'} at its first point.`,
+			message: `${rootSentence(r, true)} ${read.has(at.algebraic[b.first.k].name) ? `The run reads it, ${anyway}`
+				: `Only results read it, so a run goes on, with ${r.count > 1 ? 'these values' : 'this value'} at its first point.`}`,
 		});
 	}
 	return out;
@@ -221,19 +270,24 @@ function evaluated(system, t, y) {
  * The blocks that make a value that is not a number which the assembly of the
  * derivative reads -- followed back from every flow, rate and term it reads
  * that is not one, in the order they are worked out -- and the flows: which
- * transfers and inflows carry one, and which of them each block's reach.
+ * transfers and inflows carry one, and which of them each block's reach. And the
+ * blocks that make the time of a jump, `asked` for before the first step, and the
+ * ones that make a setting infinite that may be, which are `meant`.
  */
 function fromAssembly(at) {
 	const { algebraic, X, rootOf } = at;
 	const flowsSeen = new Map();
 	const flowsOf = new Map();
+	const asked = new Set();
+	const meant = new Set();
 	const roots = [];
 	let followed = 0;
 	algebraic.forEach((a, k) => {
 		if (!readByAssembly(a)) return;
 		const flow = a.kind === 'transfer' || a.kind === 'inflow' ? blockOf(a.name) : null;
 		for (let off = 0; off < a.width; off++) {
-			if (finite(X[a.base + off])) continue;
+			const v = X[a.base + off];
+			if (finite(v)) continue;
 			if (flow) {
 				const seen = flowsSeen.get(flow) ?? { name: flow, kind: a.kind, count: 0 };
 				seen.count++;
@@ -241,22 +295,24 @@ function fromAssembly(at) {
 			}
 			if (followed++ >= MOST_FOLLOWED) continue;
 			const r = rootOf(k, off);
+			if (isMeant(a, v)) { meant.add(r.k); continue; }
 			roots.push(r);
+			if (isJumpTime(a)) asked.add(r.k);
 			if (flow && a.kind === 'transfer') {
 				if (!flowsOf.has(r.k)) flowsOf.set(r.k, new Set());
 				flowsOf.get(r.k).add(flow);
 			}
 		}
 	});
-	return { flows: [...flowsSeen.values()], blocks: byRootBlock(roots), flowsOf };
+	return { flows: [...flowsSeen.values()], blocks: byRootBlock(roots), flowsOf, asked, meant };
 }
 
 /**
  * The blocks that make a value that is not a number which only results read:
  * every other block's slots that are not numbers, followed back the same way,
- * less the blocks `stopping` already has.
+ * less the blocks `said` already has.
  */
-function fromTheRest(at, stopping) {
+function fromTheRest(at, said) {
 	const { algebraic, X, rootOf } = at;
 	const roots = [];
 	let followed = 0;
@@ -268,7 +324,7 @@ function fromTheRest(at, stopping) {
 			if (finite(X[a.base + off])) continue;
 			if (followed++ >= MOST_FOLLOWED) return;
 			const r = rootOf(k, off);
-			if (!stopping.has(r.k)) roots.push(r);
+			if (!said.has(r.k)) roots.push(r);
 		}
 	});
 	return byRootBlock(roots);

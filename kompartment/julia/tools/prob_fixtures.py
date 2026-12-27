@@ -6,8 +6,10 @@ must reproduce bit for bit:
 
 - ``units.json``: the pieces -- named streams, columns of uniforms (Latin
   hypercube and random), a value drawn from every kind of distribution with and
-  without truncation at many probabilities, the normal CDF and quantile, the
-  correlation pairs a model's settings give and Iman-Conover's permutations;
+  without truncation at many probabilities, distributions as a file written by
+  hand may hold them (``KOMPARTMENT_DISTRIBUTIONS_FUZZ`` of them drawn at random)
+  and what is read of them, the normal CDF and quantile, the correlation pairs a
+  model's settings give and Iman-Conover's permutations;
 - ``runs/<case>.json``: probabilistic runs -- the sampling plan, the design (every
   value drawn), and every realisation of the series kept, with the statistics,
   the inputs and which realisations ran -- of the bundled examples that have
@@ -27,6 +29,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import random
 import sys
 import time
 from pathlib import Path
@@ -46,10 +50,10 @@ def hexf(x):
 
 
 def drawn(v):
-    """A value drawn, as JSON: hex for a number, null for none, {'$b': x} for a boolean."""
+    """A value drawn, as JSON: hex for a number, null for none, {'$b': x} for a boolean or a text."""
     if v is None:
         return None
-    if isinstance(v, bool):
+    if isinstance(v, (bool, str)):
         return {'$b': v}
     return hexf(v)
 
@@ -93,6 +97,9 @@ def model_kinds():
         scalar('a_unif', 0.5, pdf('unif', min=0.1, max=0.9)),
         scalar('a_unif_cut', 0.5, pdf('unif', min=0.1, max=0.9, trmin=0.2, trmax=0.7)),
         scalar('a_unif_rev', 0.5, pdf('unif', min=0.0, max=6.5, trmin=6.5, trmax=0.0)),
+        scalar('a_unif_back', 0.5, pdf('unif', min=0.1, max=0.9, trmin=0.7, trmax=0.2)),
+        scalar('a_unif_text', 0.5, 'unif(min=0.2,max=0.4)'),
+        scalar('a_unif_none', 0.5, pdf('unif', min=0.1, max=0.9, trmin=2, trmax=3)),
         scalar('b_triang', 0.3, pdf('triang', min=0.1, max=0.9, mode=0.3)),
         scalar('b_triang_p', 0.3, pdf('triang', min=0.1, max=0.9, mode=0.3, pmin=0.1, pmax=0.8)),
         scalar('c_dtriang', 3, pdf('dtriang', min=1, max=9, mode=3)),
@@ -110,6 +117,7 @@ def model_kinds():
         scalar('i_logn', 2, pdf('logn', mean=2, sd=1)),
         scalar('i_logn_cut', 2, pdf('logn', mean=2, sd=1, trmax=5)),
         scalar('j_logn5', 10, pdf('logn5', p1=0.05, x1=1, p2=0.95, x2=100)),
+        scalar('j_logn5_pct', 10, pdf('logn5', p1=5, x1=1, p2=95, x2=100)),
         scalar('k_pg', 3, pdf('pg', values=[1, 2, 3, 4, 5])),
         scalar('k_pg_pos', 20, pdf('pg', values=[10, 20, 30], pos=2)),
         scalar('k_pg_rand', 0.2, pdf('pg', values=[0.1, 0.2, 0.4, 0.8], inorder=False)),
@@ -175,7 +183,7 @@ def model_lookup():
         'parameters': [scalar('scale', 1.0, pdf('unif', min=0.5, max=1.5))],
         'lookups': [
             {'name': 'Q', 'unit': '', 'interpolation': 'linear', 'index_lists': [],
-             'points': [[0, 1.0], [250, 2.0, pdf('unif', min=1.5, max=2.5)],
+             'points': [[0, 1.0], [100, 1.2, 'triang(min=1,max=1.5,mode=1.2)'], [250, 2.0, pdf('unif', min=1.5, max=2.5)],
                         [500, 1.5, pdf('logn', mean=1.5, sd=0.3)], [1000, 1.0]]},
             {'name': 'R', 'unit': '', 'interpolation': 'linear', 'index_lists': ['Radionuclides'],
              'points': [[0, 1.0], [1000, 2.0, pdf('triang', min=1.5, max=3, mode=2)]],
@@ -231,6 +239,26 @@ def model_carry():
         'compartments': [{'name': 'C', 'initial': '100', 'unit': 'Bq'}],
         'transfers': [{'name': 'Loss', 'from': 'C', 'to': None, 'rate': '1e-3 * p * p_rand * q_bad * w'}],
         'expressions': [{'name': 'Seen', 'equation': 'p + 10 * p_rand + 100 * q_bad + 1000 * w', 'unit': ''}],
+    }
+
+
+def model_lists():
+    """Lists of values that move with other inputs, in a group and in a correlation, and are read by the size of them;
+    lists read in order, with which nothing can move; and one drawn at random on its own, read by its places."""
+    def listed(*values, **more):
+        return pdf('pg', values=list(values), **more)
+
+    names = {'up': listed(1, 2, 3, 4, inorder=False, group='G'), 'down': listed(40, 30, None, 20, 10, inorder=False, group='G'),
+             'curve': pdf('unif', min=1, max=3, group=' G '), 'in_group': listed(3, 1, 2, group='G'),
+             'a': listed(0.9, None, 0.1, 0.5, inorder=False), 'b': pdf('norm', mean=5, sd=1), 'told': listed(7, 5, 6, pos=1),
+             'alone': listed(4, 1, 3, 2, inorder=False), 'l1': listed(1, 2, 3, group='L'), 'l2': listed(6, 4, 5, group='L')}
+    return {
+        'name': 'Lists', 'simulation': {**SIM, 'output_points': 8, 'correlations': [
+            {'a': 'a', 'b': 'b', 'r': 0.8}, {'a': 'told', 'b': 'b', 'r': 0.5}, {'a': 'alone', 'b': 'told', 'r': -0.9}, {'a': 'up', 'b': 'a', 'r': 0.3}]},
+        'parameters': [scalar(name, 1, spec) for name, spec in names.items()],
+        'compartments': [{'name': 'C', 'initial': '100', 'unit': 'Bq'}],
+        'transfers': [{'name': 'Loss', 'from': 'C', 'to': None, 'rate': '1e-4 * (up + a)'}],
+        'expressions': [{'name': 'Seen', 'equation': ' + '.join(names), 'unit': ''}],
     }
 
 
@@ -299,7 +327,7 @@ def model_subsystems() -> dict:
 MADE_UP = {
     'subsystems': model_subsystems,
     'kinds': model_kinds, 'correlations': model_correlations, 'lookup': model_lookup, 'events': model_events,
-    'failing': model_failing, 'carry': model_carry, 'varied': model_varied,
+    'failing': model_failing, 'carry': model_carry, 'varied': model_varied, 'lists': model_lists,
     **{f'{stem}_spread': with_spread(stem) for stem in SPREAD},
 }
 
@@ -323,6 +351,10 @@ CASES = [
     ('failing', 'failing', {'iterations': 14, 'seed': 8}),
     ('carry', 'carry', {'iterations': 12, 'seed': 12}),
     ('varied', 'varied', {'iterations': 15, 'seed': 13, 'keep': ['Mix']}),
+    ('lists', 'lists', {'iterations': 16, 'seed': 5}),
+    ('lists_random', 'lists', {'iterations': 13, 'seed': 6, 'latin': False}),
+    ('lists_tornado', 'lists', {'tornado': {'low': 0.05, 'high': 0.95}}),
+    ('lists_quarters', 'lists', {'tornado': {'low': 0.25, 'high': 0.75}, 'varied': ['down', 'told', 'a', 'curve']}),
     # A sub-system named among the series kept: what it holds, added up, after the blocks; a name
     # given twice summed once, and a path nothing is in, nothing.
     ('subsystems', 'subsystems', {'iterations': 8, 'seed': 3, 'keep': ['Vault', 'Vault.Inner', 'Rock', 'Vault',
@@ -360,7 +392,7 @@ H5_NOW = 1700000000
 
 # The cases whose analysis is written too: bands, quantiles, summaries, what drove it, a tornado's table.
 ANALYSE = {'biosphere_latin', 'kinds_latin', 'failing', 'correlations', 'biosphere_tornado', 'kinds_tornado',
-           'carry', 'biosphere_varied'}
+           'carry', 'biosphere_varied', 'lists', 'lists_tornado'}
 
 
 def analysis_fixture(prob) -> dict:
@@ -485,6 +517,11 @@ UNIT_SPECS = [
     pdf('unif', min=1, max=3),
     pdf('unif', min=1, max=3, trmin=1.5, trmax=2.5),
     pdf('unif', min=0.0, max=6.5, trmin=6.5, trmax=0.0),
+    pdf('unif', min=1, max=3, trmin=2.5, trmax=1.5),
+    pdf('unif', min=1, max=3, trmin=9, trmax=5),
+    pdf('Logn4', gm=390, gsd=7, trmin=7.1, trmax=0.0096),
+    pdf('Logn4', gm=390, gsd=7, trmin=100, trmax=1, pmin=0.05, pmax=0.01),
+    pdf('norm', mean=5, sd=2, pmin=0.9, pmax=0.2),
     pdf('unif', min='1', max=' 3 '),
     pdf('unif', min=1, max=3, trmin='1.5'),
     pdf('triang', min=0.1, max=0.9, mode=0.3),
@@ -514,6 +551,11 @@ UNIT_SPECS = [
     pdf('logn5', p1='0.05', x1=1, p2=0.95, x2=100),
     pdf('logn5', p1=0.95, x1=1, p2=0.05, x2=100),
     pdf('logn5', p1=0.5, x1=1, p2=0.5, x2=100),
+    pdf('logn5', p1=5, x1=1, p2=95, x2=100),
+    pdf('logn5', p1=0.5, x1=1, p2=95, x2=100),
+    pdf('logn5', p1=5, x1=1, p2=100, x2=100),
+    pdf('logn5', p1=1, x1=1, p2=95, x2=100),
+    pdf('logn5', p1=0.05, x1=1, p2=1, x2=100),
     pdf('pg', values=[1, 2, 3, 4, 5]),
     pdf('pg', values=[1, 2, 3, 4, 5], pos=3),
     pdf('pg', values=[1, 2, 3, 4, 5], pos='2'),
@@ -523,6 +565,13 @@ UNIT_SPECS = [
     pdf('pg', values=[1, None, 3, True], inorder=True),
     pdf('pg', values=[1, None, 3, False], inorder=False),
     pdf('pg', values=[]),
+    pdf('pg', values=[2.5e6, -3, 1e-9, None, 7, 0.1 + 0.2], inorder=False),
+    pdf('pg', values=[None, None]),
+    # A curve cut far out in its own tail, and the other way round.
+    pdf('norm', mean=0, sd=1, trmin=8),
+    pdf('norm', mean=0, sd=1, trmin=9, trmax=8),
+    pdf('norm', mean=0, sd=1, trmax=-39),
+    pdf('unif', min=1, max=3, trmin=3, trmax=2.5, pmin=0, pmax=1),
     pdf('logt', min=1, max=None, mode=2),
     {'kind': 'foo', 'params': {}},
     {'kind': 'constructor', 'params': {}},
@@ -534,11 +583,34 @@ UNIT_SPECS = [
 ]
 
 
+# Distributions as a file may write them: a number as text is that number, a blank one is not filled in, and one that
+# is no number is none.
+WRITTEN = [
+    pdf('norm', mean='5', sd=' 2 ', trmin='\t3', trmax=' ', pmin='', pmax=None),
+    pdf('logn5', p1='5', x1=' 1', p2='95 ', x2='1e2'),
+    pdf('triang', min='1', max='30000', mode='', trmin='1e1', trmax='2'),
+    pdf('unif', min='1', max=''),
+    pdf('unif', min='1', max='3,5'),
+    pdf('unif', min='0.5', max='1,5', trmin='x', pmax='Infinity'),
+    pdf('unif', min=True, max=[3], trmin={}),
+    pdf('pg', values=['3', ' 1e1 ', '', None, 2]),
+    pdf('pg', values=['3', 'x', ' 1e1 ', None, 2, 2], inorder=False),
+    pdf('pg', values=['3', '1', '2'], inorder='no', pos='2', group=' G ', pmin='0.1'),
+    pdf('pg', values='3'),
+    pdf('pg', values=[1, '2', '2,5', '', 'none']),
+    {'kind': 'pg', 'values': [1, '2']}, {'kind': 'unif', 'params': None, 'trmin': '3', 'group': 'G'}, {'kind': 'unif', 'params': ['1', 'x']},
+    'unif(min=1,max=much)', 'pg(values=1;x;3)', 'logu(min=1,trmin=o)', 'pg(values=1;2;)', 'pg(values=1;;3)', 'pg(values= ; )',
+    'unif(min=1,max=3,trmin=2.5,trmax=1.5)', 'pg(values=3;1;2,inorder=0)', 'logn(p1=5,x1=0.1,p2=95,x2=10)', 'about 3', '', None, 7, [], {},
+]
+
+
 def unit_fixtures() -> dict:
     from kompartment.stats import _normal
     from kompartment.stats.correlate import correlation_pairs, iman_conover
-    from kompartment.stats.pdf import cdf_at, probability_cuts, quantile
-    from kompartment.stats.sample import stream_for, uniforms, value_at_probability
+    from kompartment.jsonio import dumps
+    from kompartment.stats.pdf import cdf_at, opened_spec, parse_pdf, probability_cuts, quantile, spec_of, written_spec
+    from kompartment.stats.sample import as_distribution, stream_for, uniforms, value_at_probability
+    from test_stats_sampling import TEXTS, scribbled
     out: dict = {}
     seeds = [1, 0, -5, 4294967297, 12345.7, '17', None, 2 ** 40 + 3, -2 ** 33 - 1, 'x']
     names = ['Kd[I-129]', '', 'ö', 'Grå \U0001F600 emoji', 'correlation:x', 'Quake#occurrences#3', 'G', 7]
@@ -559,19 +631,29 @@ def unit_fixtures() -> dict:
     for spec in UNIT_SPECS:
         # A list's value is handed out as it is: None for a gap (NaN in Julia), a boolean as one.
         vals = [drawn(value_at_probability(spec, u, k % 11)) for k, u in enumerate(us)]
-        entry = {'spec': spec, 'value': vals}
+        # And as what is asked for a probability reads it: a list by the size of its values.
+        by_size = as_distribution(spec)
+        entry = {'spec': spec, 'value': vals, 'by_size': [drawn(value_at_probability(by_size, u, k % 11)) for k, u in enumerate(us)]}
         try:
             entry['quantile'] = [hexf(quantile(spec, u)) for u in us]
             xs = [quantile(spec, u) for u in us[:20]] + [0.0, -1.0, 1.0, 2.0, 1e-3]
             entry['x'] = [hexf(x) for x in xs]
             entry['cdf'] = [hexf(cdf_at(spec, x)) for x in xs]
             c = probability_cuts(spec)
-            entry['cuts'] = [hexf(c['lo']), hexf(c['hi']), bool(c['cut']), bool(c['reversed'])]
+            entry['cuts'] = [hexf(c['lo']), hexf(c['hi']), bool(c['cut']), bool(c['empty'])]
         except Exception as e:  # noqa: BLE001 - a spec the application refuses too
             entry['error'] = f'{type(e).__name__}'
         draws.append(entry)
     out['us'] = [hexf(u) for u in us]
     out['draws'] = draws
+    rng = random.Random(20261227)
+    by_chance = [scribbled(rng) for _ in range(int(os.environ.get('KOMPARTMENT_DISTRIBUTIONS_FUZZ', '500')))]
+    out['written'] = [{'spec': spec, 'read': dumps(spec_of(spec), 0), 'as_written': dumps(written_spec(spec), 0),
+                       'opened': dumps(opened_spec(spec), 0),
+                       'value': [drawn(value_at_probability(spec_of(spec), u, k % 11)) for k, u in enumerate(us)],
+                       'by_size': [drawn(value_at_probability(as_distribution(spec_of(spec)), u)) for u in us]}
+                      for spec in [*WRITTEN, *(text for text, _ in TEXTS), *by_chance]]
+    out['expressions'] = [[text, function, dumps(parse_pdf(text, function), 0)] for text, function in TEXTS]
     zs = [-40.0, -8.0, -3.0, -1.0, -0.5, -0.46875, -0.3, -1e-20, 0.0, 1e-20, 0.2, 0.46875, 0.47, 1.0, 2.5, 6.0, 30.0]
     ps = [1e-300, 1e-12, 1e-5, 0.01, 0.02425, 0.024251, 0.3, 0.5, 0.7, 0.97575, 0.975751, 0.99, 1 - 1e-12, 0.0, 1.0, -1.0,
           2.0]
@@ -612,6 +694,7 @@ def unit_fixtures() -> dict:
 
 
 def main() -> None:
+    sys.path.insert(0, str(HERE.parent.parent / 'python' / 'tests'))
     out_dir = Path(sys.argv[1])
     wanted = set(sys.argv[2:])
     (out_dir / 'runs').mkdir(parents=True, exist_ok=True)

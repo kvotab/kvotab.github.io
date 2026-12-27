@@ -416,10 +416,10 @@ class Block:
     def index_lists(self) -> List[str]:
         """The index lists the block is indexed by, in order: its dimensions.
 
-        Setting them checks that each list exists and may index this kind of
-        block, drops the per-index values keyed by a list it no longer has,
-        and brings along what has to follow -- the transfers attached to a
-        compartment, the reductions that read the block.
+        Setting them checks that each list exists and may index this block,
+        takes the per-index values along or drops them, and brings along what
+        has to follow -- the transfers attached to a compartment, the
+        reductions that read the block: see :meth:`Model.set_dimensions`.
         """
         return list(self._model._effective_dims(self._raw))
 
@@ -594,8 +594,11 @@ class Block:
         return self
 
     def move_to(self, system: str) -> 'Block':
-        """Moves the block into another sub-system (``''`` is the top level),
-        numbering its name if it is taken there, and rewrites the references."""
+        """Moves the block into another sub-system (``''`` is the top level) --
+        a compartment, a far-field path or a set of waste packages with its
+        outgoing transfers and its inflows -- and rewrites the references. Its
+        name is numbered if it is taken there, or read there for a block of the
+        top level."""
         self._model.move_block(self.qualified_name, system)
         return self
 
@@ -935,6 +938,29 @@ class Expression(Block):
     argument = Field('argument', 'choice', None, TRANSPORT_ARGUMENTS,
                      doc="How a transport operation is read: ``'all'`` (a value), ``'point'`` "
                          '(called with a position along the chain) or ``range`` (with two).')
+
+
+def point_pairs(points: Any) -> Any:
+    """A table's points as pairs, whichever of the three ways a file has them:
+    pairs; the list of xs beside the list of ys; or objects with an ``x`` and a
+    ``y``. A pair's third part is the point's own distribution. A table already
+    in pairs, and what is no list, comes back as it is (``pointPairs``)."""
+    if not isinstance(points, list):
+        return points
+    if (len(points) == 2 and isinstance(points[0], list) and isinstance(points[1], list)
+            and len(points[0]) == len(points[1]) and len(points[0]) != 2
+            and all(isinstance(v, (int, float, str)) and not isinstance(v, bool) for v in points[0])):
+        return [[x, y] for x, y in zip(points[0], points[1])]
+    if not any(isinstance(p, dict) for p in points):
+        return points
+    return [[p.get('x'), p.get('y'), *([p['pdf']] if p.get('pdf') else [])] if isinstance(p, dict) else p
+            for p in points]
+
+
+def joined_targets(text: str) -> List[str]:
+    """The blocks an operation is over, out of the one text an ``.eco`` file joins them in: ``A + B``
+    (``joinedTargets``)."""
+    return [t for t in (part.strip(JS_WHITESPACE) for part in text.split('+')) if t]
 
 
 class Lookup(Block):

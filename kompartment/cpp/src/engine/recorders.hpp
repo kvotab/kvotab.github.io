@@ -22,6 +22,8 @@ std::vector<std::string> equation_fields(std::string_view kind);
 
 enum class RecorderAction : unsigned char { Reset, Start, Stop, Snapshot };
 RecorderAction event_action(std::string_view field);
+/// The same in words, for what cannot be done: `take the snapshot`.
+std::string event_does(std::string_view field);
 
 /// A growing list of (time, value) pairs, read back by time.
 struct History {

@@ -137,21 +137,60 @@ function _sm_list_index(pos, at::Integer, len::Integer)
 end
 
 """
+    as_distribution(spec)
+
+A list of values (`pg`) as the distribution it stands for: its numbers by
+size, each as likely as the next.
+
+What a probability means of a list, and so what is read by everything that
+asks one for a probability: a tornado's two ends, a sensitivity design's
+points -- and a sample in which the list moves together with another input,
+since a correlation and a group are said of ranks, and a value's place in the
+list is not its rank. Drawn at random on its own a list is read by its places
+(`value_at_probability`), which is the same distribution with nothing to put
+in order.
+
+A gap in it is no value of it. Any other distribution, and a list that is
+still in the model's data file, comes back as it is.
+"""
+function as_distribution(spec)
+    _pd_prop(spec, "kind") == "pg" || return spec
+    values = _pd_prop(spec, "values")
+    values isa AbstractVector || return spec
+    by_size = Float64[v for v in values if v isa Real && !(v isa Bool) && isfinite(v)]
+    sort!(by_size; lt=<, alg=Base.Sort.DEFAULT_STABLE)
+    return merge(spec, Dict{String,Any}("values" => by_size, "inorder" => false, "bySize" => true))
+end
+
+"""
+Whether an input's values come from their places in a list and not from a uniform -- a list read in
+order. Nothing can be made to move with one.
+"""
+read_in_order(spec) = _pd_prop(spec, "kind") == "pg" && _pd_prop(spec, "inorder") !== false
+
+"""
     value_at_probability(spec, u, at=0) -> Float64
 
 One value from `spec` for the uniform `u`; NaN where the distribution is not
 filled in. A list (`pg`) is not drawn from: in order (`inorder`, the default)
 it hands out value `(pos + at) % n` to realisation `at` (counted from 0); out
-of order it takes the value at `u`. Every other kind is its quantile at `u`
-read between the two probabilities its truncation leaves, never exactly 0 or
-1, and clamped to a value truncation that the round trip through the CDF
-misses by a billionth. A list's values may be any vector of numbers.
+of order it takes the value at `u`. One put in order of size
+(`as_distribution`) has a percentile: the least of its values that a share `u`
+of them does not pass. Every other kind is its quantile at `u` read between
+the two probabilities its truncation leaves, never exactly 0 or 1, and clamped
+to a value truncation that the round trip through the CDF misses by a
+billionth. A list's values may be any vector of numbers.
 """
 function value_at_probability(spec, u, at::Integer=0)
     (!_pd_truthy(spec) || _pd_meta(_pd_prop(spec, "kind")) === nothing || !pdf_complete(spec)) && return NaN
     if spec["kind"] == "pg"
         v = _pd_prop(spec, "values")
         (_pd_nullish(v) || !(v isa AbstractVector) || isempty(v)) && return NaN
+        if _pd_truthy(_pd_prop(spec, "bySize"))
+            # A hair off the product, which rounding can carry past the whole number it is.
+            x = _pd_to_number(u) * length(v) - 1e-9
+            return _sm_element(v, _pd_jmin(Float64(length(v) - 1), _pd_jmax(0.0, (isfinite(x) ? ceil(x) : x) - 1)))
+        end
         if _pd_prop(spec, "inorder") === false
             x = _pd_to_number(u) * length(v)
             return _sm_element(v, _pd_jmin(Float64(length(v) - 1), isfinite(x) ? floor(x) : x))
@@ -162,13 +201,12 @@ function value_at_probability(spec, u, at::Integer=0)
     # between 0 and 1 -- never by rejection.
     cuts = probability_cuts(spec)
     lo, hi = cuts.lo, cuts.hi
-    q = _pd_jmin(1 - 1e-12, _pd_jmax(1e-12, lo + _pd_to_number(u) * (hi - lo)))
+    q = _pd_jmin(1 - _PD_NEAREST, _pd_jmax(_PD_NEAREST, lo + _pd_to_number(u) * (hi - lo)))
     v = pdf_quantile(spec, q)
-    cuts.reversed && return v
-    trmin = _pd_prop(spec, "trmin")
-    trmax = _pd_prop(spec, "trmax")
-    (!_pd_nullish(trmin) && v < _pd_to_number(trmin)) && return _pd_to_number(trmin)
-    (!_pd_nullish(trmax) && v > _pd_to_number(trmax)) && return _pd_to_number(trmax)
+    cuts.empty && return v
+    low, high = cut_ends(_pd_prop(spec, "trmin"), _pd_prop(spec, "trmax"))
+    (!_pd_nullish(low) && v < _pd_to_number(low)) && return _pd_to_number(low)
+    (!_pd_nullish(high) && v > _pd_to_number(high)) && return _pd_to_number(high)
     return v
 end
 
@@ -185,9 +223,9 @@ struct ValueDrawer
     spec::Any
     lo::Float64             # the probabilities the truncation reads between, and their span
     span::Float64
-    reversed::Bool
-    trmin::Float64          # NaN where there is none
-    trmax::Float64
+    empty::Bool             # whether the truncation leaves nothing, and is none
+    low::Float64            # the values it cuts at; NaN where there is none
+    high::Float64
     a::Float64              # the shape's numbers (see `draw_value`)
     b::Float64
     c::Float64
@@ -202,7 +240,8 @@ function ValueDrawer(spec)
     kind = spec["kind"]
     kind == "pg" && return plain(:list)
     cuts = probability_cuts(spec)
-    bound(key) = (v = _pd_prop(spec, key); _pd_nullish(v) ? NaN : _pd_to_number(v))
+    low, high = cut_ends(_pd_prop(spec, "trmin"), _pd_prop(spec, "trmax"))
+    bound(v) = _pd_nullish(v) ? NaN : _pd_to_number(v)
     p = _pd_params_of(spec)
     a = b = c = d = e = f = NaN
     shape = :other
@@ -239,7 +278,7 @@ function ValueDrawer(spec)
         shape = ls === nothing ? :other : :logn
         ls === nothing || ((a, b) = (ls[1], ls[2]))
     end
-    return ValueDrawer(shape, spec, cuts.lo, cuts.hi - cuts.lo, cuts.reversed, bound("trmin"), bound("trmax"),
+    return ValueDrawer(shape, spec, cuts.lo, cuts.hi - cuts.lo, cuts.empty, bound(low), bound(high),
                        a, b, c, d, e, f)
 end
 
@@ -248,7 +287,7 @@ function draw_value(dr::ValueDrawer, u::Float64, at::Integer=0)
     k = dr.kind
     k === :none && return NaN
     k === :list && return value_at_probability(dr.spec, u, at)
-    q = _pd_jmin(1 - 1e-12, _pd_jmax(1e-12, dr.lo + u * dr.span))
+    q = _pd_jmin(1 - _PD_NEAREST, _pd_jmax(_PD_NEAREST, dr.lo + u * dr.span))
     # `pdf_quantile` at q, each shape's arithmetic as it is there
     a, b, c, d, e, f = dr.a, dr.b, dr.c, dr.d, dr.e, dr.f
     v = if k === :unif
@@ -270,9 +309,9 @@ function draw_value(dr::ValueDrawer, u::Float64, at::Integer=0)
     else
         NaN
     end
-    dr.reversed && return v
-    (!isnan(dr.trmin) && v < dr.trmin) && return dr.trmin
-    (!isnan(dr.trmax) && v > dr.trmax) && return dr.trmax
+    dr.empty && return v
+    (!isnan(dr.low) && v < dr.low) && return dr.low
+    (!isnan(dr.high) && v > dr.high) && return dr.high
     return v
 end
 
@@ -289,8 +328,8 @@ function distributed_slots(sys::System)
     b = sys.builder
     out = JDict[]
     for pt in b.point_layout
-        spec = get(pt, :spec, nothing)
-        (_pd_truthy(spec) && pdf_complete(spec)) || continue
+        spec = pdf_spec(get(pt, :spec, nothing))
+        pdf_complete(spec) || continue
         index = get(pt, :index, nothing)
         push!(out, JDict("slot" => pt[:slot], "name" => "$(_pd_js_str(pt.name))@$(_pd_js_str(pt[:at]))",
                          "index" => index === nothing ? Tup() : index, "spec" => spec))
@@ -304,8 +343,8 @@ function distributed_slots(sys::System)
             # parameter given a distribution per scenario draws from the one of the scenario
             # that runs. Named without it, as the slot is.
             at = pin_scenario(space, something(jget(entry.block, "index_lists"), String[]), tup)
-            spec = value_at(entry.block, "pdf", at)
-            (_pd_truthy(spec) && pdf_complete(spec)) || continue
+            spec = pdf_spec(value_at(entry.block, "pdf", at))
+            pdf_complete(spec) || continue
             push!(out, JDict("slot" => entry.base + off, "name" => entry.name, "index" => tup, "spec" => spec))
         end
     end

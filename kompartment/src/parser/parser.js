@@ -444,28 +444,39 @@ export function parse(src, options = {}) {
 	return ast;
 }
 
-/** Collects the names of every block referenced by an AST. */
-export function collectReferences(ast, out = new Set()) {
-	switch (ast.type) {
-		case 'ref':
-			out.add(ast.name);
-			break;
-		case 'call':
-			ast.args.forEach((a) => collectReferences(a, out));
-			break;
-		case 'unary':
-			collectReferences(ast.operand, out);
-			break;
-		case 'binary':
-			collectReferences(ast.left, out);
-			collectReferences(ast.right, out);
-			break;
-		case 'cond':
-			collectReferences(ast.test, out);
-			collectReferences(ast.then, out);
-			collectReferences(ast.otherwise, out);
-			break;
-	}
+/**
+ * Every reference in an equation, in the order they are written: the nodes themselves,
+ * with their indices, and, where the body of a function brought one (see
+ * ../sim/functions.js), with the `scope` its name is looked up in.
+ *
+ * @param {object} ast
+ * @returns {object[]}
+ */
+export function referenceNodes(ast) {
+	const out = [];
+	const walk = (node) => {
+		switch (node.type) {
+			case 'ref':
+				out.push(node);
+				break;
+			case 'call':
+				node.args.forEach(walk);
+				break;
+			case 'unary':
+				walk(node.operand);
+				break;
+			case 'binary':
+				walk(node.left);
+				walk(node.right);
+				break;
+			case 'cond':
+				walk(node.test);
+				walk(node.then);
+				walk(node.otherwise);
+				break;
+		}
+	};
+	walk(ast);
 	return out;
 }
 

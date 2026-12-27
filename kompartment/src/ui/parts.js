@@ -22,6 +22,9 @@ export const asTyped = (field) => {
 	return field;
 };
 
+/** The properties a browser reads as text, where `null` would be the word. */
+const WORDS = new Set(['title', 'placeholder', 'className', 'id', 'name', 'alt']);
+
 /** The kinds of `input` that take text. */
 const TEXT = new Set([undefined, 'text', 'search']);
 
@@ -32,20 +35,22 @@ const TEXT = new Set([undefined, 'text', 'search']);
  */
 export const el = (tag, props = {}, ...kids) => {
 	// A hyphenated name is an *attribute*, not a property: `aria-label` and
-	// `aria-hidden` assigned through `Object.assign` land as plain JS fields
-	// on the element and reach neither the accessibility tree nor the
-	// stylesheet. Nineteen of them across the panels said nothing at all --
+	// `aria-hidden` written as properties land as plain JS fields on the
+	// element and reach neither the accessibility tree nor the stylesheet.
+	// Nineteen of them across the panels said nothing at all --
 	// including the accessible name of every value box in the left panel,
 	// which is the one place a screen reader has to be told what a field is,
 	// since the name beside it is a label that deliberately labels nothing.
 	const attrs = {};
+	const n = document.createElement(tag);
 	for (const k of Object.keys(props)) {
 		if (k.includes('-')) attrs[k] = props[k];
+		// What is not there is left out: the browser would write the word
+		// `undefined` for it, in the box or as the tooltip.
+		else if (props[k] !== undefined && !(props[k] === null && WORDS.has(k))) n[k] = props[k];
 	}
-	const n = Object.assign(document.createElement(tag), props);
 	if (tag === 'input' && TEXT.has(props.type)) asTyped(n);
 	for (const [k, v] of Object.entries(attrs)) {
-		delete n[k];
 		if (v == null || v === false) n.removeAttribute(k);
 		else n.setAttribute(k, v === true ? '' : String(v));
 	}
@@ -55,6 +60,83 @@ export const el = (tag, props = {}, ...kids) => {
 	}
 	return n;
 };
+
+/** What a label can name, in the forms here. */
+const FIELD = 'input, select, textarea';
+let tied = 0;
+
+/**
+ * The id a control was given by whoever made it, which finds it again when the
+ * form around it has been drawn anew; not one from `tieLabels`, which is another
+ * each time.
+ */
+export const ownId = (node) => (/^field-\d+$/.test(node.id) ? '' : node.id || '');
+
+/**
+ * The parts of `host` that are folded out, to be so again once it has been drawn anew:
+ * `const again = foldedOut(host); ...drawn...; again();`. Those with a `data-fold` of
+ * their own, by which each is found; a panel's sections keep theirs with their caller
+ * (see `section`). None is folded in that is drawn open.
+ */
+export function foldedOut(host) {
+	const parts = () => [...host.querySelectorAll('details[data-fold]')];
+	const open = new Set(parts().filter((part) => part.open).map((part) => part.dataset.fold));
+	return () => { for (const part of parts()) if (open.has(part.dataset.fold)) part.open = true; };
+}
+
+/**
+ * Ties every label in `root` to the field after it in its row, so that a press
+ * on the word goes to the field and a screen reader says the word with it. A
+ * label with its field inside it, or that names one already, is left as it is.
+ *
+ * @template {HTMLElement} T
+ * @param {T} root
+ * @returns {T}  the same
+ */
+export function tieLabels(root) {
+	for (const label of root.querySelectorAll('label:not([for])')) {
+		if (!label.textContent.trim() || label.querySelector(FIELD)) continue;
+		for (let next = label.nextElementSibling; next && next.tagName !== 'LABEL'; next = next.nextElementSibling) {
+			const field = next.matches(FIELD) ? next : next.querySelector(FIELD);
+			if (!field) continue;
+			if (!field.id) { tied += 1; field.id = `field-${tied}`; }
+			label.htmlFor = field.id;
+			break;
+		}
+	}
+	return root;
+}
+
+/**
+ * What the boxes in each row of a list are called by: what the row is about, and
+ * which row it is too where another is about the same.
+ *
+ * @param {Array<string|null|undefined>} names
+ * @returns {string[]}
+ */
+export function rowNames(names) {
+	const all = names.map((n) => String(n ?? '').trim());
+	return all.map((name, i) => (name && all.indexOf(name) === i && all.lastIndexOf(name) === i ? name : `${name} (row ${i + 1})`.trim()));
+}
+
+/**
+ * The choices of a list, for a value that comes out of a file.
+ *
+ * A file may say what is none of them: a solver of another version, a block
+ * that is gone. That stands first then, as it is written. With nothing chosen a
+ * browser shows the first of a list, as if the file said that one, and choosing
+ * it is no change.
+ *
+ * @param {Array<[string|number|null, string]>} options  each value, and what it is called
+ * @param {string|number|null|undefined} value
+ * @returns {HTMLOptionElement[]}
+ */
+export function choiceList(options, value) {
+	const now = String(value ?? '');
+	const all = options.map(([v, words]) => [String(v ?? ''), words]);
+	if (!all.some(([v]) => v === now)) all.unshift([now, now || '\u2014']);
+	return all.map(([v, words]) => el('option', { value: v, selected: v === now }, words));
+}
 
 /**
  * One SVG element with its attributes: `el` for the diagram, the icons and
@@ -155,6 +237,14 @@ export function visibleBox() {
 }
 
 /**
+ * The modal window in front of everything, or null where there is none. Such a
+ * window is drawn over the whole page, and nothing outside it can be pressed:
+ * a menu, a notice or a list that is to be used while it is open has to be
+ * inside it.
+ */
+export const frontWindow = () => [...document.querySelectorAll('dialog:modal')].at(-1) ?? null;
+
+/**
  * At most one call per `ms`, with the last one always made.
  *
  * For a colour picker, which reports every colour the pointer crosses on the
@@ -178,21 +268,30 @@ export function throttled(fn, ms) {
 }
 
 /**
- * Enter in a box that is read when it is left: the box is left, and the key
- * is taken. For a box's `keydown`.
- *
- * Taken, because a key the page acts on and does not cancel is still the
- * browser's to act on as well; and not while a word is being composed, when
- * Enter is the input method's.
- *
- * @returns {boolean} whether the key was Enter and the box was left
+ * Enter with ⌘ or Ctrl held, which is no control's own: it runs the model, and
+ * in a window that is to be answered it presses the main button, whatever has
+ * the keyboard. So what answers to Enter lets this one pass.
  */
-export function enterLeaves(ev, box) {
-	if (ev.key !== 'Enter' || ev.isComposing) return false;
-	ev.preventDefault();
-	box.blur();
-	return true;
-}
+export const isRunKey = (ev) => ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey);
+
+/** So many of something: `1 block`, `4 blocks`. */
+export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * A message of the engines or the importers, as the page shows it.
+ *
+ * They say one sentence for any number, `3 block(s)`, and write a dash as two
+ * hyphens: each of them does in its own language, and they are compared word
+ * for word. Whoever reads one is told the number, and sees a dash. What stands
+ * in double quotes, straight or curled, is the model's, an equation or a name
+ * most often, and is left as it is.
+ */
+export const asRead = (message) => String(message ?? '').replace(
+	/"[^"]*"|\u201c[^\u201d]*\u201d|( -- )|\b(\d[\d,]*)((?: [^\s()\d]+)+?)\(s\)( were\b)?/g,
+	(all, dash, n, what, were = '') => (dash ? ' \u2014 '
+		: n === undefined ? all
+			: n === '1' ? `${n}${what}${were && ' was'}` : `${n}${what}s${were}`),
+);
 
 /** A size as people say one: 640 kB, 29 MB, 1.2 GB -- never a handful of bytes. */
 export function sizeText(bytes) {

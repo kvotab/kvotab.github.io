@@ -161,6 +161,16 @@ export const WASTE_HELP = {
 	fail_shape: 'Above 1 the rate rises with age; 1 is a constant rate; below 1 it falls.',
 };
 
+/**
+ * The unit a setting is in, or '' for one that is a share or a bare number:
+ * `held` is what inventories are measured in, `timeUnit` what time is.
+ */
+export function wasteUnit(key, timeUnit, held) {
+	if (key === 'inventory') return held;
+	if (key === 'degradation_rate' || key === 'fail_rate') return `1/${timeUnit}`;
+	return ['fail_at', 'fail_from', 'fail_to', 'fail_start', 'fail_scale'].includes(key) ? timeUnit : '';
+}
+
 export const WASTE_DEFAULTS = {
 	failure: 'never',
 	packages: 1,

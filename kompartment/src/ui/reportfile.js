@@ -57,13 +57,25 @@ export async function reportFile({ project, format, parts, name, results = null,
 	if (chart && results && parts.includes('results')) await chartPicture(chart, web, keep);
 	tell('Writing the report…');
 	await breath();
-	const report = reportOf(project, { parts, results, made, pictures });
+	return writeReport(reportOf(project, { parts, results, made, pictures }), { format, name, pictures });
+}
+
+/**
+ * A report as a file, by the writer of its format: a model's, with its
+ * pictures, or the record of a verification
+ * (../domain/verificationreport.js), which has none.
+ *
+ * @param {{title: string, lead: Array, body: object[]}} report
+ * @param {{format: 'docx'|'html'|'tex', name: string, pictures?: Map}} how
+ * @returns {Promise<{name: string, body: string|Uint8Array, kind: string, figures: number, equations: number}>}
+ */
+export async function writeReport(report, { format, name, pictures = new Map() }) {
 	const { body } = report;
 	const done = {
 		name: `${name}.${REPORT_FILES[format]}`, kind: REPORT_FILES[format],
 		figures: body.filter((n) => n.k === 'figure').length, equations: body.filter((n) => n.k === 'eq').length,
 	};
-	if (web) {
+	if (format === 'html') {
 		const { reportHtml } = await import('../io/reporthtml.js');
 		return { ...done, body: reportHtml(report, pictures) };
 	}

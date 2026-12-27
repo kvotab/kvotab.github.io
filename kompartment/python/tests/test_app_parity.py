@@ -7,18 +7,27 @@ the model -- as JSON text, so key order counts too.
 
 from __future__ import annotations
 
+import copy
 import json
 import math
+import os
 import random
 import unittest
 from typing import Any, Callable, List
 
-from helpers import EXAMPLES, app, differences, example, needs_app
+from helpers import (EXAMPLES, LISTS, an_edit_of_names, app, by_hand, differences, drawn_over_lists, example, indexed,
+                     named_alike, needs_app)
 
 import kompartment as kp
-from kompartment import mentions
+from kompartment import datatable, mentions
 from kompartment.decay import default_chains, known_nuclides
+from kompartment.engine import Project
+from kompartment.engine.switchtimes import constant_value
+from kompartment.equations import references_in
+from kompartment.indexlists import scenario_dims
 from kompartment.jsonio import dumps, js_number
+from kompartment.names import resolve_reference
+from kompartment.references import each_equation, each_target
 
 
 @needs_app
@@ -101,6 +110,105 @@ class OpeningAFile(unittest.TestCase):
                                                 {'index': {'Objects': 'C'}, 'rate': '3', 'multiply_by_donor': False}])
         self.assertEqual(by['Flux']['entries'], [])
 
+    def test_a_table_written_in_any_of_its_ways_opens_as_pairs(self):
+        spread = {'kind': 'norm', 'params': {'mean': 1, 'sd': 1}}
+        ways = {'pairs': [[0, 1], [5, 2, spread], [9, 3]], 'lists': [[0, 5, 9], [1, None, 3]],
+                'objects': [{'x': 0, 'y': 1}, {'x': 5, 'y': 2, 'pdf': spread}, {'x': 9}],
+                'two of two': [[0, 10], [1, 2]], 'none': []}
+        raw = {'name': 'Tables', 'index_lists': [{'name': 'L', 'indices': [{'name': 'a'}]}],
+               'lookups': [{'name': name.replace(' ', '_'), 'index_lists': ['L'], 'points': points,
+                            'entries': [{'index': {'L': 'a'}, 'points': copy.deepcopy(points)}]}
+                           for name, points in ways.items()]}
+        py = kp.Model(copy.deepcopy(raw)).raw
+        js = app('normalise', model=raw)['model']
+        self.assertEqual(differences(py, js), [])
+        self.assertEqual(dumps(py), dumps(js))
+        by = {t['name']: t for t in py['lookups']}
+        self.assertEqual(by['lists']['points'], [[0, 1], [5, None], [9, 3]])
+        self.assertEqual(by['objects']['entries'][0]['points'], [[0, 1], [5, 2, spread], [9, None]])
+        self.assertEqual(by['two_of_two']['points'], [[0, 10], [1, 2]])
+
+    def test_an_operation_over_blocks_written_as_one_text_opens_as_a_list(self):
+        ways = {'text': 'A + B', 'spaces': '  A+ +B ', 'list': ['A', 'B'], 'empty': '', 'none': None}
+        raw = {'name': 'Sums', 'index_lists': [{'name': 'L', 'indices': [{'name': 'a'}]}],
+               'expressions': [{'name': n, 'index_lists': ['L'], 'equation': '1'} for n in 'AB'],
+               'block_reductions': [{'name': f'by_{name}', 'index_lists': ['L'], 'operation': 'sum', 'targets': targets,
+                                     'entries': [{'index': {'L': 'a'}, 'targets': copy.deepcopy(targets)}]}
+                                    for name, targets in ways.items()]}
+        m = kp.Model(copy.deepcopy(raw))
+        js = app('normalise', model=raw)['model']
+        self.assertEqual(differences(m.raw, js), [])
+        by = {g['name']: g for g in m.raw['block_reductions']}
+        for name in ('by_text', 'by_spaces', 'by_list'):
+            self.assertEqual((by[name]['targets'], by[name]['entries'][0]['targets']), (['A', 'B'], ['A', 'B']))
+            self.assertEqual(m[name].targets, ['A', 'B'])
+        self.assertEqual((by['by_empty']['targets'], by['by_none']['targets']), ([], None))
+
+    def test_a_distribution_written_as_text_opens_as_the_one_it_spells(self):
+        # And what a run takes for a setting the file leaves out is written down, one it has kept, null and all.
+        def model(**over):
+            text = 'logn(p1=5,x1=0.1,p2=95,x2=10,trmin=3,trmax=1)'
+            return {'name': 'Text', 'index_lists': [{'name': 'L', 'indices': [{'name': 'a'}]}],
+                    'parameters': [{'name': 'k', 'value': 1, 'index_lists': ['L'], 'pdf': text, 'entries': [
+                        {'index': {'L': 'a'}, 'pdf': 'pg(values=1;2,pos=1)'}, None]},
+                        {'name': 'odd', 'value': 1, 'pdf': 'about 3'}, {'name': 'none', 'value': 1, 'pdf': ''},
+                        {'name': 'comma', 'value': 1, 'pdf': {'kind': 'unif', 'params': {'min': '0.5', 'max': '1,5'}, 'trmin': 'x'}},
+                        {'name': 'list', 'value': 1, 'pdf': {'kind': 'pg', 'values': [1, '2', '2,5', '', None, 'x']}},
+                        {'name': 'much', 'value': 1, 'pdf': 'unif(min=1,max=much)'}],
+                    'lookups': [{'name': 'T', 'index_lists': ['L'], 'points': [[0, 1, 'unif(min=1,max=3)'], [5, 2, 'x'], [9, 3]],
+                                 'entries': [{'index': {'L': 'a'}, 'points': [{'x': 0, 'y': 1, 'pdf': 'norm(mean=1,sd=2)'}]}]},
+                                {'name': 'U', 'points': '[[0, 1]]'}], **over}
+
+        cases = [model(), model(simulation=None), model(simulation={}),
+                 model(simulation={'rtol': 1e-9, 'spacing': None, 'solver': 'tsit5', 'iterations': 5})]
+        for raw in cases:
+            with self.subTest(simulation=raw.get('simulation', 'left out')):
+                py = kp.Model(copy.deepcopy(raw)).raw
+                js = app('normalise', model=raw)['model']
+                self.assertEqual(differences(py, js), [])
+                self.assertEqual(dumps(py), dumps(js))
+        k, odd, none, comma, values, much = py['parameters']
+        # What is no number stays as the file has it.
+        self.assertEqual((comma['pdf']['params'], comma['pdf']['trmin']), ({'min': 0.5, 'max': '1,5'}, 'x'))
+        self.assertEqual((values['pdf']['values'], much['pdf']), ([1, 2, '2,5', None, None, 'x'], 'unif(min=1,max=much)'))
+        self.assertEqual((k['pdf']['kind'], k['pdf']['params']['p1'], k['pdf']['trmin']), ('logn5', 5, 3))
+        self.assertEqual((k['entries'][0]['pdf']['kind'], odd['pdf'], none['pdf']), ('pg', 'about 3', ''))
+        self.assertEqual([p[2]['kind'] if isinstance(p[2:], list) and p[2:] and isinstance(p[2], dict) else p[2:]
+                          for p in py['lookups'][0]['points']], ['unif', ['x'], []])
+        self.assertEqual(py['lookups'][0]['entries'][0]['points'][0][2]['kind'], 'norm')
+        self.assertEqual(py['simulation'], {'rtol': 1e-9, 'spacing': None, 'solver': 'tsit5', 'iterations': 5,
+                                            'start_time': 0, 'end_time': 1e5, 'output_points': 250, 'abstol': 1e-6,
+                                            'time_unit': 'year'})
+
+    def test_a_file_written_by_hand_or_of_an_older_model_opens_the_same(self):
+        # KOMPARTMENT_OPENING_FUZZ: how many of them, drawn at random.
+        rng = random.Random(20261227)
+        raws = [by_hand(rng) for _ in range(int(os.environ.get('KOMPARTMENT_OPENING_FUZZ', '300')))]
+        for raw, js in zip(raws, app('trails', cases=[{'model': raw, 'ops': []} for raw in raws])['cases']):
+            with self.subTest(raw=raw):
+                # As text: a number that is none is written as nothing, on either side.
+                py = kp.Model(copy.deepcopy(raw)).raw
+                self.assertEqual(dumps(py), dumps(js['opened']), differences(py, js['opened']))
+
+    def test_what_a_file_leaves_out_or_says_in_vain_is_written_as_it_is(self):
+        # A list without indices has none, a function has no index lists -- and an approval of one that states some
+        # still holds --, a number written as text is the number, and a category reads its series at a time.
+        f = {'name': 'f', 'parameters': ['x'], 'equation': 'x', 'index_lists': ['L']}
+        f['qa'] = {'status': 'approved', 'stamp': kp.Model.review_stamp(f)}
+        m = kp.Model({'name': 'Old', 'nuclides': ['Cs-137'], 'index_lists': [{'name': 'L'}], 'functions': [f],
+                      'compartments': [{'name': 'A', 'initial': '1'}],
+                      'parameters': [{'name': 'k', 'value': 1, 'pdf': {'kind': 'unif', 'params': {'min': '1', 'max': ' '}}}],
+                      'simulation': {'end_time': 100, 'output_points': 5, 'spacing': 'linear', 'categories': [
+                          {'label': 'half way', 'output': 'A', 'stat': 'at', 'at': 2, 'op': '>', 'value': 0.5}]}})
+        self.assertEqual(m.raw['index_lists'][-1], {'name': 'L', 'indices': []})
+        self.assertNotIn('index_lists', m['f'].raw)
+        self.assertEqual((m['f'].index_lists, m['f'].raw['qa']['stamp']), ([], kp.Model.review_stamp(m['f'])))
+        self.assertEqual(m['k'].raw['pdf']['params'], {'min': 1, 'max': None})
+        category = m.raw['simulation']['categories'][0]
+        self.assertEqual((category['time'], 'at' in category), (50, False))
+        m.simulation['output_points'] = 11
+        self.assertEqual(m.raw['simulation']['categories'][0]['time'], 50)
+
     def test_a_new_model_is_the_application_s_new_model(self):
         from kompartment.simulation import DEFAULTS
         blank = {
@@ -154,10 +262,10 @@ SCENARIOS: List[Any] = [
      [['addSystem', {'name': 'Sub'}], ['addCompartment', {'name': 'C1', 'system': 'Sub'}], ['moveBlock', 'C1', 'Sub']],
      lambda m: (m.add_system('Sub'), m.add_compartment('C1', system='Sub'), m.move_block('C1', 'Sub'))),
     ('four-compartment', 'a shadowed spelling is refused',
-     [['addSystem', {'name': 'Sub'}], ['moveBlock', 'T1', 'Sub'], ['addParameter', {'name': 'p12', 'system': 'Sub'}],
-      ['moveBlock', 'C1', 'Sub']],
-     lambda m: (m.add_system('Sub'), m.move_block('T1', 'Sub'), m.add_parameter('p12', system='Sub'),
-                m.move_block('C1', 'Sub'))),
+     [['addSystem', {'name': 'Sub'}], ['moveBlock', 'T1', 'Sub'], ['addParameter', {'name': 'q', 'system': 'Sub'}],
+      ['renameBlock', 'p12', 'q']],
+     lambda m: (m.add_system('Sub'), m.move_block('T1', 'Sub'), m.add_parameter('q', system='Sub'),
+                m.rename_block('p12', 'q'))),
     ('four-compartment', 'transfers added and re-attached',
      [['addTransfer', 'C4', None, {'rate': '0.1'}], ['addTransfer', 'C1', 'C4', {}],
       ['setConnectionEnd', 'T3', 'to', 'C4'], ['setConnectionEnd', 'T', 'from', 'C2']],
@@ -288,6 +396,410 @@ SCENARIOS: List[Any] = [
 
 
 @needs_app
+class WhatABlockIsIndexedBy(unittest.TestCase):
+    """A flux has its lists from its two ends, a transport from what it is
+    connected to, an operation from its chain; and the values set per index go
+    along with the lists or go. The same in both, to the words of a refusal."""
+
+    #: An edit as the application is asked for it.
+    THEIRS = {
+        'set_dimensions': lambda *a: ['setBlockDimensions', *a], 'set_connection_end': lambda *a: ['setConnectionEnd', *a],
+        'set_reduction_target': lambda *a: ['setReductionTarget', *a],
+        'add_block_reduction': lambda name, targets: ['addAggregate', {'name': name, 'targets': targets}],
+        'add_index_reduction': lambda name, target: ['addIndexOperation', {'name': name, 'target': target}],
+        'add_transfer': lambda source, target, name: ['addTransfer', source, target, {'name': name}],
+        'sums': lambda name: ['updateBlock', name, {'sum_extra_indices': True}],
+        'set_list_role': lambda name, role, target=None: ['setListRole', name, role, target],
+        'set_scenario_list': lambda name, on=True: ['setScenarioList', name, on],
+        'add_index': lambda *a: ['addIndex', *a], 'remove_index': lambda *a: ['removeIndex', *a],
+        'delete_index_list': lambda *a: ['deleteIndexList', *a],
+    }
+    #: And here, where it is not the method of that name.
+    OURS = {
+        'add_transfer': lambda m, source, target, name: m.add_transfer(source, target, name=name),
+        'sums': lambda m, name: setattr(m[name], 'sum_extra_indices', True),
+    }
+
+    def follow(self, raw: dict, edits: List[tuple]) -> kp.Model:
+        """Makes the same edits in the application and here, and compares what is left after each."""
+        return self.compare(raw, edits, app('trail', model=raw, ops=[self.THEIRS[what](*args) for what, *args in edits]))
+
+    def compare(self, raw: dict, edits: List[tuple], js: dict) -> kp.Model:
+        """Makes the edits the application has made, and holds what is left after each to what it left."""
+        m = kp.Model(raw)
+
+        def words(refusal: Any) -> Any:  # what is not about lists, the two say in words of their own
+            return refusal and refusal.replace('No connection named', 'No block named').split(' A block has one release')[0]
+
+        self.assertEqual(differences(m.to_dict(), js['opened']), [], 'as it is opened')
+        for (what, *args), step in zip(edits, js['steps']):
+            got, refused = None, None
+            try:
+                got = self.OURS[what](m, *args) if what in self.OURS else getattr(m, what)(*args)
+            except kp.EditError as e:
+                refused = str(e)
+            m.settle()
+            self.assertEqual(words(refused), words(step.get('error')), (what, *args))
+            self.assertEqual(differences(m.to_dict(), step['model']), [], (what, *args))
+            if what == 'set_dimensions' and not refused:
+                self.assertEqual(sorted(got), sorted(step['followed']), (what, *args))
+        return m
+
+    def test_an_end_that_moves_takes_the_values_of_the_indices_both_have_along(self):
+        raw = {'name': 'Ends', 'index_lists': LISTS,
+               'compartments': [indexed('A', 'Object'), indexed('B', 'Object'), indexed('C'), indexed('W', 'Wet')],
+               'transfers': [indexed('T', 'Object', rate='1', **{'from': 'A', 'to': 'B'}, entries=[
+                   {'index': {'Object': 'a'}, 'rate': '2'}, {'index': {'Object': 'c'}, 'rate': '3'}])]}
+        m = self.follow(raw, [
+            ('set_connection_end', 'T', 'to', 'W'), ('set_connection_end', 'T', 'to', 'B'), ('set_dimensions', 'T', ['Wet']),
+            ('set_dimensions', 'T', []), ('set_dimensions', 'T', ['Object', 'Site']), ('set_dimensions', 'T', ['Object']),
+            ('set_dimensions', 'B', ['Wet']), ('set_dimensions', 'B', ['Object', 'Site'])])
+        self.assertEqual(m['T'].entries, [{'index': {'Object': 'a'}, 'rate': '2'}])
+        m.set_dimensions('B', ['Object'])
+        with self.assertRaisesRegex(kp.EditError, "^'T' is indexed by 'Object' because 'A' and 'B' are. Only a sub-set"):
+            m['T'].index_lists = []
+
+    def test_an_index_of_a_sub_set_is_one_of_its_whole_and_a_grouping_groups_by_its_own(self):
+        raw = {'name': 'Kept', 'index_lists': [*LISTS, {'name': 'Bare', 'sub_set_of': 'Object'}],
+               'parameters': [indexed('k', 'Region', value=1)]}
+        m = self.follow(raw, [('add_index', 'Wet', 'z'), ('add_index', 'Bare', 'a'), ('remove_index', 'Region', 'n')])
+        self.assertEqual([i['name'] for i in m.raw['index_lists'][-1]['indices']], ['a'])
+        self.assertEqual(next(l for l in m.raw['index_lists'] if l['name'] == 'Region')['mapping'],
+                         {'to': 'Object', 'pairs': [{'from': 's', 'to': 'c'}]})
+        with self.assertRaisesRegex(kp.EditError, "^'z' is not in 'Object', which 'Wet' is a sub-set of. Add it there first.$"):
+            m.add_index('Wet', 'z')
+        m.add_index('Object', 'z')
+        m.add_index('Wet', 'z')
+        # The radionuclides are given one of their own: what they are of has it too.
+        self.follow({'name': 'Decays', 'nuclides': ['Cs-137'], 'compartments': [{'name': 'A', 'initial': '1'}]},
+                    [('add_index', 'Radionuclides', 'Sr-90'), ('add_index', 'Contaminants', 'Water')])
+
+    def test_a_part_that_a_flux_is_kept_to_stays_a_part(self):
+        raw = {'name': 'Part', 'index_lists': LISTS, 'compartments': [indexed('A', 'Object'), indexed('B', 'Object')],
+               'transfers': [indexed('T', 'Wet', rate='0.1', **{'from': 'A', 'to': 'B'})]}
+        others = [('plain',), ('sub_set', 'Site'), ('mapping', 'Object')]
+        m = self.follow(raw, [('set_list_role', 'Wet', *other) for other in others])
+        for other in others:
+            with self.assertRaisesRegex(kp.EditError, "^'T' is kept to 'Wet' as a part of 'Object', and would come to act on "
+                                                      'all of it. Change its index lists first.$'):
+                m.set_list_role('Wet', *other)
+        self.follow(raw, [('set_dimensions', 'T', ['Object']), *(('set_list_role', 'Wet', *other) for other in others)])
+        # The part, and what it is a part of -- also of the scenarios, which are no axis of a flux.
+        raw = {'name': 'Part of a part', 'index_lists': LISTS, 'compartments': [indexed('Lake', 'Wet')],
+               'transfers': [indexed('Loss', 'Shore', rate='0.1', **{'from': 'Lake', 'to': None})]}
+        roles = [('set_list_role', name, *other) for name in ('Wet', 'Shore') for other in others]
+        m = self.follow(raw, [*roles, ('set_scenario_list', 'Object'), *roles, ('set_scenario_list', 'Shore'), *roles])
+        self.assertEqual((m['Loss'].index_lists, m['Lake'].index_lists), (['Shore'], ['Wet']))
+        for _, name, *other in roles:
+            with self.assertRaisesRegex(kp.EditError, "^'Loss' is kept to 'Shore' as a part of 'Wet', and would come to act on all of it. "
+                                                      'Change its index lists first.$'):
+                m.set_list_role(name, *other)
+
+    def test_a_transport_kept_to_a_part_stays_a_part(self):
+        # Every flux along it is over what its two ends are; the chain itself is a part of what it goes between.
+        raw = {'name': 'Slope', 'index_lists': LISTS, 'transports': ['Soil'],
+               'compartments': [indexed('Up', 'Object'), indexed('Out', 'Object'),
+                                *(indexed(name, 'Wet', system='Soil', transport=name.lower()) for name in ('Begin', 'End'))],
+               'expressions': [{'name': 'N', 'system': 'Soil', 'transport': 'number', 'equation': '3', 'index_lists': []},
+                               {'name': 'i', 'system': 'Soil', 'transport': 'counter', 'equation': '', 'index_lists': []}],
+               'transfers': [indexed(name, 'Wet', rate='1', **{'from': a, 'to': b}) for name, a, b in (
+                   ('In', 'Up', 'Soil.Begin'), ('Down', 'Soil.Begin', 'Soil.End'), ('Fl', 'Soil.End', 'Out'))]}
+        others = [('plain',), ('sub_set', 'Site'), ('mapping', 'Object')]
+        m = self.follow(raw, [('set_list_role', 'Wet', *other) for other in others])
+        self.assertEqual(m['Soil.Begin'].index_lists, ['Wet'])
+        for other in others:
+            with self.assertRaisesRegex(kp.EditError, "^'Soil.Begin' is kept to 'Wet' as a part of 'Object', and would come to act on "
+                                                      'all of it. Change its index lists first.$'):
+                m.set_list_role('Wet', *other)
+
+    def test_what_leaves_a_path_or_packages_has_that_block_s_unit(self):
+        releases = [('farfields', 'Rock', None), ('farfields', 'Clay', 'kg/day'), ('waste_packages', 'Drums', None),
+                    ('waste_packages', 'Tins', ' Bq/s ')]
+        raw = {'name': 'Releases', 'nuclides': ['Cs-137'], 'decay_unit': 'mol', 'simulation': {'time_unit': 'day'},
+               'compartments': [{'name': 'A', 'initial': '1'}], 'farfields': [], 'waste_packages': [],
+               'transfers': [{'name': f'From{name}', 'from': name, 'to': 'A', 'rate': name, 'multiply_by_donor': False}
+                             for _, name, _ in releases]}
+        for kind, name, unit in releases:
+            raw[kind].append({'name': name, **({} if unit is None else {'unit': unit}),
+                              **({} if kind == 'farfields' else {'packages': 10, 'inventory': '1', 'failure': 'never'})})
+        m = self.follow(raw, [])
+        self.assertEqual({t['name']: t.get('unit') for t in m.raw['transfers']},
+                         {'FromRock': 'mol/day', 'FromClay': 'kg/day', 'FromDrums': 'mol/day', 'FromTins': 'Bq/s'})
+
+    def test_a_run_and_an_edit_take_the_scenarios_from_one_list(self):
+        # Whichever says that it is them, by itself or beside another: a sub-set and a grouping too, and then it is what
+        # that comes from.
+        names = [l['name'] for l in LISTS]
+        k = indexed('k', 'Object', value=1, entries=[{'index': {'Object': i}, 'value': v} for i, v in (('b', 7), ('c', 8))])
+        for flagged in ([], *([a] for a in names), *([a, b] for a in names for b in names if a != b)):
+            lists = [{**{key: v for key, v in l.items() if key != 'for_scenarios'},
+                      **({'for_scenarios': True} if l['name'] in flagged else {})} for l in LISTS]
+            raw = {'name': 'Turns', 'index_lists': lists, 'compartments': [indexed('Lake', 'Object')], 'parameters': [k]}
+            m, run = kp.Model(raw), Project(raw).index_space
+            self.assertEqual(m.scenarios, run.scenarios(), flagged)
+            self.assertEqual(scenario_dims(lists), [n for n in names if run.is_scenario_dim(n)], flagged)
+            if flagged == ['Wet']:
+                seen = []
+                for m.scenario in ('a', 'b', 'c'):
+                    raw = m.to_dict()
+                    seen.append((Project(raw).index_space.scenario, constant_value(raw, raw['parameters'][0], 'parameter')))
+                self.assertEqual(seen, [('a', 1), ('b', 7), ('c', 8)])
+
+    def test_a_list_in_use_says_what_uses_it_by_its_whole_name(self):
+        for raw, _ in drawn_over_lists(6):
+            self.follow(raw, [('delete_index_list', l['name']) for l in raw['index_lists']])
+        m = kp.Model({'name': 'Users', 'index_lists': LISTS, 'parameters': [indexed('k', 'Region', value=1, system='Near')],
+                      'compartments': [indexed('A', 'Region', system='Near'), indexed('A', 'Object')]})
+        self.assertEqual((m.index_list('Region').users(), m.index_list('Object').users()),
+                         (['Near.A', 'Near.k'], ['Wet', 'Shore', 'Dry', 'Region', 'A']))
+
+    def test_a_function_is_indexed_by_nothing(self):
+        # It is worked out at the index of what calls it, so what reads it has no list from it.
+        m = self.follow({'name': 'Called', 'nuclides': ['Cs-137'], 'compartments': [{'name': 'A', 'initial': '1'}],
+                         'functions': [{'name': 'f', 'parameters': ['x'], 'equation': 'x'}]},
+                        [('add_block_reduction', 'Sum', ['f'])])
+        self.assertEqual(m['Sum'].index_lists, [])
+
+    def test_a_file_is_opened_as_it_stands(self):
+        # What a flux states of its own: a list it is added up over, a rate for
+        # each scenario, a part of what its ends share.
+        raw = {'name': 'Own', 'index_lists': LISTS,
+               'compartments': [indexed('A', 'Object'), indexed('B', 'Object'), indexed('C')],
+               'inflows': [indexed('In', 'Site', to='C', rate='1', sum_extra_indices=True, entries=[{'index': {'Site': 'y'}, 'rate': '5'}])],
+               'transfers': [
+                   indexed('Wetter', 'Wet', rate='0.1', **{'from': 'A', 'to': 'B'}, entries=[{'index': {'Wet': 'b'}, 'rate': '0.2'}]),
+                   indexed('Turns', 'Object', 'Climate', rate='1', **{'from': 'A', 'to': 'B'}, entries=[{'index': {'Climate': 'cold'}, 'rate': '9'}])]}
+        m = self.follow(raw, [])
+        for kind in ('transfers', 'inflows'):
+            for now, was in zip(m.raw[kind], raw[kind]):
+                self.assertEqual((now['index_lists'], now['entries']), (was['index_lists'], was['entries']))
+
+    def test_a_transport_goes_with_what_it_is_connected_to(self):
+        at_c = {'index': {'Object': 'c'}}
+        raw = {'name': 'Chain', 'index_lists': LISTS, 'transports': ['Soil'],
+               'compartments': [
+                   indexed('Up', 'Object'), indexed('Out', 'Object'), indexed('Spring', 'Wet'),
+                   indexed('Begin', 'Object', system='Soil', transport='begin', entries=[{**at_c, 'initial': '4'}]),
+                   indexed('End', 'Object', system='Soil', transport='end')],
+               'expressions': [
+                   {'name': 'N', 'system': 'Soil', 'transport': 'number', 'equation': '3', 'index_lists': []},
+                   {'name': 'i', 'system': 'Soil', 'transport': 'counter', 'equation': '', 'index_lists': []},
+                   {'name': 'Depth', 'system': 'Soil', 'transport': 'operation', 'equation': '', 'index_lists': ['Object'],
+                    'entries': [{**at_c, 'equation': '5'}]}],
+               'transfers': [
+                   indexed('In', 'Object', rate='1', **{'from': 'Up', 'to': 'Soil.Begin'}),
+                   indexed('Down', 'Object', rate='1', **{'from': 'Soil.Begin', 'to': 'Soil.End'}),
+                   indexed('Fl', 'Object', rate='1', **{'from': 'Soil.End', 'to': 'Out'})]}
+        m = self.follow(raw, [
+            ('set_dimensions', 'Soil.Begin', []), ('set_dimensions', 'Soil.Begin', ['Object', 'Site']),
+            ('set_dimensions', 'Soil.Depth', []), ('set_dimensions', 'Soil.Depth', ['Object']),
+            ('set_dimensions', 'Soil.N', ['Object']), ('set_dimensions', 'Soil.N', ['Climate']), ('set_dimensions', 'Soil.i', ['Object']),
+            ('set_dimensions', 'Up', ['Wet']), ('set_dimensions', 'Up', ['Object']),
+            ('set_connection_end', 'In', 'from', 'Spring'), ('set_connection_end', 'In', 'from', 'Up')])
+        self.assertEqual([(b.qualified_name, b.index_lists, b.entries) for b in (m['Soil.Begin'], m['Soil.Depth'])],
+                         [('Soil.Begin', ['Object'], []), ('Soil.Depth', ['Object'], [])])
+        self.assertEqual({t['name']: t['index_lists'] for t in m.raw['transfers']}, {n: ['Object'] for n in ('In', 'Down', 'Fl')})
+
+    def test_edits_drawn_at_random(self):
+        # KOMPARTMENT_LISTS_FUZZ: over how many models.
+        drawn = list(drawn_over_lists(int(os.environ.get('KOMPARTMENT_LISTS_FUZZ', '60'))))
+        theirs = app('trails', cases=[{'model': raw, 'ops': [self.THEIRS[what](*args) for what, *args in edits]} for raw, edits in drawn])
+        for (raw, edits), js in zip(drawn, theirs['cases']):
+            with self.subTest(model=raw['name']):
+                self.compare(raw, edits, js)
+
+
+@needs_app
+class WhatANameMeans(unittest.TestCase):
+    """A bare name in an equation is the block of the writer's own sub-system
+    called that, or else the top level's. No edit has an equation read another
+    block than it did: what is renamed, moved or let out of a sub-system is
+    followed by whatever reads it, a name chosen here is numbered past one that
+    is read, and what cannot be written down is refused. The same in both, to
+    the words of a refusal."""
+
+    #: An edit, or a question, as the application is asked for it.
+    THEIRS = {
+        'rename_block': lambda *a: ['renameBlock', *a], 'move_block': lambda *a: ['moveBlock', *a],
+        'move_blocks': lambda *a: ['moveBlocks', *a], 'rename_system': lambda *a: ['renameSystem', *a],
+        'move_system': lambda *a: ['moveSystem', *a], 'delete_system': lambda *a: ['deleteSystem', *a],
+        'add_system': lambda name, parent='': ['addSystem', {'name': name, 'parent': parent}],
+        'unique_name': lambda *a: ['uniqueName', *a], 'add_parameter': lambda name, system='': ['addNamed', name, system],
+        'set_connection_end': lambda *a: ['setConnectionEnd', *a], 'add_transfer': lambda *a: ['addTransfer', *a],
+        'delete_block': lambda *a: ['deleteBlock', *a], 'meant_by': lambda *a: ['meantBy', *a],
+        'read_from': lambda *a: ['readFrom', *a], 'reference_to': lambda *a: ['referenceTo', *a],
+        'add_index_reduction': lambda name, target, system: ['addIndexOperation', {'name': name, 'target': target, 'system': system}],
+        'add_block_reduction': lambda name, targets, system: ['addAggregate', {'name': name, 'targets': targets, 'system': system}],
+        'set_reduction_target': lambda *a: ['setReductionTarget', *a],
+    }
+    #: And here, where it is not the method of that name.
+    OURS = {
+        'add_parameter': lambda m, name, system='': m.add_parameter(name, system=system),
+        'add_index_reduction': lambda m, name, target, system: m.add_index_reduction(name, target, system=system),
+        'add_block_reduction': lambda m, name, targets, system: m.add_block_reduction(name, targets, system=system),
+    }
+
+    @staticmethod
+    def read(m: kp.Model) -> dict:
+        """Which blocks each block reads: the blocks themselves, whatever they are called."""
+        which = {b.qualified_name: id(b.raw) for b in m.blocks()}
+        out: dict = {b: set() for b in which.values()}
+
+        def equation(text: str, system: str, block: dict, own: Any) -> None:
+            out[id(block)].update(which[q] for q in references_in(text, system, which.__contains__, own))
+
+        def target(ref: str, system: str, block: dict) -> str:
+            out[id(block)].add(which.get(resolve_reference(ref, system, which.__contains__) or ''))
+            return ref
+
+        each_equation(m.raw, equation)
+        each_target(m.raw, target)
+        for block in m.raw.get('transfers', []) + m.raw.get('inflows', []):
+            out[id(block)].update(which.get(block.get(end)) for end in ('from', 'to'))
+        for event in m.raw.get('events', []):  # what it acts on, it has by whole names
+            out[id(event)].update(which.get(a.get(end)) for a in event['actions'] for end in ('block', 'from', 'to'))
+        return out
+
+    def follow(self, cases: List[tuple]) -> List[tuple]:
+        """Makes the same edits in the application and here -- ``(raw, edits)``, an edit as it is given or drawn for
+        the model as it stands -- and compares what each gave back, what was said and what is left after it. Returns,
+        for each, the model and what was said to each edit, None where it was made."""
+        made = []
+        for raw, edits in cases:
+            m = kp.Model(copy.deepcopy(raw))
+            opened, steps = m.to_json(), []
+            for edit in edits:
+                what, *args = edit(m) if callable(edit) else edit
+                before, got, refused, detail = self.read(m), None, None, None
+                try:
+                    got = self.OURS[what](m, *args) if what in self.OURS else getattr(m, what)(*args)
+                except kp.EditError as e:
+                    refused, detail = str(e), e.detail
+                m.settle()
+                if what not in ('delete_block', 'set_connection_end', 'set_reduction_target'):
+                    after = self.read(m)
+                    self.assertEqual({b: after.get(b) for b in before}, before, ('what is read', what, *args))
+                steps.append(((what, *args), got, refused, detail, m.to_json()))
+            made.append((m, opened, steps))
+        theirs = app('trails', cases=[{'model': raw, 'ops': [self.THEIRS[what](*args) for (what, *args), *_ in steps]}
+                                      for (raw, _), (_, _, steps) in zip(cases, made)])['cases']
+        for (_, opened, steps), js in zip(made, theirs):
+            self.assertEqual(differences(json.loads(opened), js['opened']), [], 'as it is opened')
+            self.assertEqual(len(steps), len(js['steps']))
+            for (edit, got, refused, detail, left), step in zip(steps, js['steps']):
+                if edit[0] == 'delete_block':  # refused in words of their own, for the same reasons
+                    self.assertEqual(refused is None, 'error' not in step, edit)
+                else:
+                    self.assertEqual((refused, detail or None), (step.get('error'), step.get('detail') or None), edit)
+                if step.get('returned') is not None:
+                    self.assertEqual([list(to) for to in got.items()] if isinstance(got, dict) else got, step['returned'], edit)
+                self.assertEqual(differences(json.loads(left), step['model']), [], edit)
+        return [(m, [refused for _, _, refused, _, _ in steps]) for m, _, steps in made]
+
+    @staticmethod
+    def site() -> dict:
+        """Two sub-systems that read a ``Kd`` each: ``B`` its own, ``A`` the top level's."""
+        return {
+            'name': 'Site', 'simulation': {'start_time': 0, 'end_time': 1}, 'index_lists': [], 'systems': ['A', 'B'],
+            'parameters': [{'name': 'Kd', 'value': 1}, {'name': 'q', 'system': 'A', 'value': 2},
+                           {'name': 'Kd', 'system': 'B', 'value': 3}, {'name': 'start', 'value': 0}],
+            'compartments': [{'name': 'Box', 'system': 'A'}, {'name': 'Out'}],
+            'transfers': [{'name': 'Leak', 'system': 'A', 'from': 'A.Box', 'to': 'Out', 'rate': 'q * Kd'}],
+            'expressions': [{'name': 'E', 'system': 'A', 'equation': 'Kd * 2'}, {'name': 'X', 'equation': 'Kd + A.q'}],
+            'functions': [{'name': 'f', 'system': 'A', 'parameters': ['p'], 'equation': 'p * Kd'}],
+            'events': [{'name': 'Empty', 'system': 'A', 'at': 'start', 'from': 'start',
+                        'actions': [{'kind': 'move', 'from': 'A.Box', 'to': 'Out', 'fraction': 'q'}]}],
+            'layout': {},
+        }
+
+    def test_a_name_that_is_read_is_no_other_block_s(self):
+        in_its_place = ("'A.Leak' reads 'Kd' of the top level, and a block called that in 'A' would be read in its place. "
+                        'Choose another name.')
+        cases = [
+            (('add_parameter', 'Kd', 'A'), in_its_place),
+            (('add_parameter', 'Kd1', 'A'), None),
+            (('add_parameter', 'start', 'A'), "'A.Empty' reads 'start' of the top level, and a block called that in 'A' "
+                                              'would be read in its place. Choose another name.'),
+            (('rename_block', 'A.q', 'Kd'), in_its_place),
+            (('add_system', 'Kd', 'A'), None),
+        ]
+        said = self.follow([(self.site(), [edit]) for edit, _ in cases])
+        self.assertEqual([refused for _, (refused,) in said], [words for _, words in cases])
+
+    def test_a_name_chosen_here_is_numbered_past_one_that_is_read(self):
+        m, said = self.follow([(self.site(), [('unique_name', 'Kd', 'A'), ('unique_name', 'q', 'B'), ('unique_name', 'E', 'A'),
+                                              ('move_blocks', ['B.Kd'], 'A')])])[0]
+        self.assertEqual(said, [None] * 4)
+        self.assertEqual((m.unique_name('Kd', 'A'), m.unique_name('q', 'B')), ('Kd2', 'q'))
+        # A table of data that makes a block names it by the same rule.
+        self.assertEqual((datatable._unique_name(m.raw, 'Kd', 'A'), datatable._unique_name(m.raw, 'q', 'B')), ('Kd2', 'q'))
+        self.assertEqual([b.qualified_name for b in m.blocks('parameter')], ['Kd', 'A.q', 'A.Kd1', 'start'])
+
+    def test_what_is_picked_by_its_whole_name_is_that_block_or_none(self):
+        some = ['Kd', 'B.Kd', 'A.q', 'Out']
+        m, said = self.follow([(self.site(), [
+            ('meant_by', 'Kd', 'A'), ('meant_by', ' Kd ', 'B'), ('meant_by', 'B.Kd', 'A'), ('meant_by', 'gone', 'A'),
+            ('read_from', some, 'B'), ('read_from', some, 'A'),
+            ('reference_to', 'Kd', 'A'), ('reference_to', 'B.Kd', 'B'), ('reference_to', 'Kd', 'B')])])[0]
+        self.assertEqual(said, [None] * 8 + ["'Kd' of the top level cannot be read from inside 'B': there that name means "
+                                             "'B.Kd'. Rename or move one of the two first."])
+        self.assertEqual((m.meant_by('Kd', 'A'), m.meant_by('Kd', 'B')), ('Kd', 'B.Kd'))
+        self.assertEqual((m.read_from(some, 'A'), m.read_from(some, 'B')), (some, some[1:]))
+
+    def test_a_reduction_has_the_lists_of_the_block_its_target_means(self):
+        # A target is written as an equation of the block would write it: in B, Kd is B's own.
+        raw = {'name': 'Meant', 'index_lists': LISTS, 'systems': ['B'],
+               'compartments': [indexed('Box', 'Object', 'Site'), indexed('Box', 'Site', 'Climate', system='B')]}
+        m, said = self.follow([(raw, [
+            ('add_index_reduction', 'Total', 'Box', 'B'), ('add_index_reduction', 'Total', 'Box', ''),
+            ('add_block_reduction', 'Both', ['Box'], 'B'), ('add_block_reduction', 'Both', ['Box', 'B.Box'], ''),
+            ('set_reduction_target', 'Total', 'B.Box'), ('set_reduction_target', 'B.Total', 'B.Box')])])[0]
+        self.assertEqual(said, [None] * 6)
+        self.assertEqual({b.qualified_name: b.index_lists for b in m.blocks() if b.kind != 'compartment'},
+                         {'B.Total': ['Climate'], 'Total': ['Site'], 'B.Both': ['Site', 'Climate'],
+                          'Both': ['Object', 'Site', 'Climate']})
+
+    def test_what_moves_out_or_together_goes_on_being_read(self):
+        # Named in either order, and with the compartment its transfer; the event's
+        # own times are equations, what it acts on is named by whole names.
+        for together in (['A.Box', 'A.q'], ['A.q', 'A.Box']):
+            (m, said), = self.follow([(self.site(), [('move_blocks', together, '')])])
+            self.assertEqual(said, [None])
+            leak, event = m['Leak'].raw, m['A.Empty'].raw
+            self.assertEqual((leak['from'], leak['rate']), ('Box', 'q * Kd'))
+            self.assertEqual((event['actions'], event['at']),
+                             ([{'kind': 'move', 'from': 'Box', 'to': 'Out', 'fraction': 'q'}], 'start'))
+        (m, _), (_, said) = self.follow([(self.site(), [('delete_system', 'A')]), (self.site(), [('move_block', 'X', 'B')])])
+        self.assertEqual((m['X'].equation, m['f'].equation, m['Empty'].raw['actions'][0]['from']), ('Kd + q', 'p * Kd', 'Box'))
+        # Read from inside B, the top level's Kd has no spelling.
+        self.assertEqual(len([words for words in said if words]), 1)
+
+    def test_a_function_reads_its_own_parameter_before_a_block_of_that_name(self):
+        # Of the top level the block has no path to be written by, so it stays where it can be told from the parameter.
+        raw = {'name': 'Own', 'systems': ['A', 'B'], 'parameters': [{'name': 'K', 'system': 'A', 'value': 1}],
+               'functions': [{'name': 'f', 'parameters': ['K', 'u'], 'equation': 'A.K * K'}]}
+        own = ("'f' reads 'K', which from inside 'the top level' would have to be written 'K' -- and there that name is a "
+               'parameter of its own. Rename one of the two first.')
+        cases = [(('delete_system', 'A'), own), (('move_block', 'A.K', ''), own), (('move_block', 'A.K', 'B'), None),
+                 (('rename_block', 'A.K', 'u'), None), (('move_block', 'f', 'A'), None)]
+        said = self.follow([(raw, [edit]) for edit, _ in cases])
+        self.assertEqual([refused for _, (refused,) in said], [words for _, words in cases])
+        self.assertEqual([m.blocks('function')[0].equation for m, _ in said],
+                         ['A.K * K', 'A.K * K', 'B.K * K', 'A.u * K', 'A.K * K'])
+
+    def test_edits_drawn_at_random(self):
+        # KOMPARTMENT_NAMES_FUZZ: over how many models. Drawn six at a time for the model as it stands.
+        rng = random.Random(20261227)
+        said = [words for _, words in self.follow([
+            (named_alike(rng), [lambda m: an_edit_of_names(rng, m)] * 6)
+            for _ in range(int(os.environ.get('KOMPARTMENT_NAMES_FUZZ', '150')))])]
+        every = [words for of in said for words in of]
+        self.assertGreater(every.count(None), len(every) // 3)
+        for words in ('would be read in its place', 'cannot be read from inside', 'means a different block'):
+            self.assertTrue(any(words in w for w in every if w), words)
+
+
+@needs_app
 class EditingAModel(unittest.TestCase):
     def test_the_edits_the_application_makes(self):
         for name, what, ops, edit in SCENARIOS:
@@ -353,6 +865,8 @@ class EditingAModel(unittest.TestCase):
                 {'block': 'Regolith held', 'index': {'Object': 'Mire'}},
                 {'block': 'Downstream', 'index': {'Compartments': 'Water'}},
             ]},
+            # These two start on a nuclide, named alone.
+            {'id': 'c5', 'type': 'scene', 'nuclide': 'Tc-99'}, {'id': 'c6', 'type': 'profile', 'nuclide': 'I-129'},
         ]}]}
         ops = [['renameBlock', 'Water', 'Lakewater'], ['renameBlock', 'Regolith', 'Soil'],
                ['renameIndex', 'Radionuclides', 'Tc-99', 'Tc99'], ['renameIndexList', 'Object', 'Site'],
@@ -376,6 +890,7 @@ class EditingAModel(unittest.TestCase):
             {'block': 'Soil held', 'index': {'Site': 'Mire'}},
             {'block': 'Downstream', 'index': {'Compartments': 'Lakewater'}},
         ])
+        self.assertEqual((parts['c5']['nuclide'], parts['c6']['nuclide']), ('Tc99', 'I-129'))
 
     def test_what_names_a_block_outside_the_blocks_follows_as_the_application_s_does(self):
         # The endpoints, the switch times, what a sample varies, the pairs drawn
@@ -844,6 +1359,29 @@ class TheSameArithmetic(unittest.TestCase):
                 js = app('stamps', model=raw)['stamps']
                 for b in m.blocks():
                     self.assertEqual(m.review_stamp(b), js[b.qualified_name], b.qualified_name)
+
+    def test_review_stamps_of_what_the_examples_have_not(self):
+        rng = random.Random(7)
+
+        def deep(level: int):
+            kind = rng.randrange(6 if level else 3)
+            if kind == 0:
+                return rng.choice([0, 1, -2.5, 1e-7, 1e21, 0.1])
+            if kind == 1:
+                return rng.choice(['', 'a "b"', 'å\u2028', 'Cs-137', '\n'])
+            if kind == 2:
+                return rng.choice([None, True, False])
+            if kind == 3:
+                return [deep(level - 1) for _ in range(rng.randrange(4))]
+            keys = ['value', 'Zeta', 'alpha', 'å', '10', '9', '01', '4294967295', '4294967294', '\U0001d400', '\uff5e', 'comment', 'x']
+            return {k: deep(level - 1) for k in rng.sample(keys, rng.randrange(6))}
+
+        raw = {'name': 'Deep', 'parameters': [
+            {'name': f'p{i}', 'value': 1, 'pdf': deep(3), 'more': deep(3), 'index_lists': [],
+             'entries': [{'index': {}, 'value': i, 'pdf': deep(2), 'comment': 'not reviewed'}]} for i in range(150)]}
+        js = app('stamps', model=raw)['stamps']
+        for b in raw['parameters']:
+            self.assertEqual(kp.Model.review_stamp(b), js[b['name']], b)
 
 
 @needs_app

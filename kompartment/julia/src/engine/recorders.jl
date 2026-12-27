@@ -13,6 +13,9 @@ const EVENT_FIELDS = Dict("min_max" => ("reset_trigger", "start_trigger", "stop_
                           "snapshot" => ("trigger",), "delay" => (), "trigger" => ())
 const EVENT_ACTION = Dict("reset_trigger" => :reset, "start_trigger" => :start, "stop_trigger" => :stop,
                           "trigger" => :snapshot)
+# The same in words, for what cannot be done.
+const EVENT_DOES = Dict("reset_trigger" => "reset the recording", "start_trigger" => "start the recording",
+                        "stop_trigger" => "stop the recording", "trigger" => "take the snapshot")
 const EQUATION_FIELDS = Dict("min_max" => ("target",), "running_mean" => ("target",),
                              "snapshot" => ("target", "initial"), "delay" => ("target", "delay"),
                              "trigger" => ("first", "second"))

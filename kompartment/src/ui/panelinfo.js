@@ -13,6 +13,7 @@
  */
 
 import { canTouch, menuPress } from './touch.js';
+import { ANALYSES } from './analyses.js';
 
 const KICKER = 'Left panel';
 const TAB = 'Tab';
@@ -21,7 +22,7 @@ const TAB = 'Tab';
 const withFinger = (...list) => (canTouch() ? [{ heading: 'With a finger', list }] : []);
 
 /**
- * @param {'model'|'simulation'|'tree'|'information'|'indexlists'|'json'|'chart'|'distribution'|'scatter'|'table'|'canvasbar'|'holdings'|'help'} key
+ * @param {'model'|'simulation'|'tree'|'information'|'indexlists'|'inputs'|'json'|'chart'|'distribution'|'scatter'|'table'|'canvasbar'|'holdings'|'help'|'analyses'} key
  * @param {object} [ctx]
  * @param {boolean} [ctx.systems]  the model has sub-systems
  * @param {boolean} [ctx.sample]   a probabilistic run stands
@@ -59,6 +60,17 @@ export function panelTopic(key, ctx = {}) {
 					+ 'to the tree below.',
 			}],
 			more: 'Recording that a definition has been reviewed',
+		};
+		case 'analyses': return {
+			kicker: 'Beside Run',
+			title: 'Analyse',
+			lead: 'What can be asked of the model beyond running it. Every analysis is listed whatever the '
+				+ 'model holds: one that has to wait is grey, and says what it is waiting for.',
+			sections: ANALYSES.map(({ heading, items }) => ({
+				heading,
+				list: items.map(({ label, what }) => `**${label.replace('…', '')}** — ${what}.`),
+			})),
+			more: 'The analyses',
 		};
 		case 'simulation': return {
 			kicker: KICKER,
@@ -98,7 +110,7 @@ export function panelTopic(key, ctx = {}) {
 				list: [
 					'**The search box** matches anywhere in a block’s name. With `*` or `?` it is a '
 					+ 'pattern over the whole name: `*` any run of characters, `?` exactly one — `C*_out`. '
-					+ 'Escape clears it.',
+					+ 'Escape clears it, and the filters with it.',
 					'**Group by type** files the blocks of each sub-system under a heading per kind, which is '
 					+ 'worth having when one sub-system holds hundreds of them.',
 					'**?** asks the model a question — what reads this block, what it needs, what nothing '
@@ -238,6 +250,53 @@ export function panelTopic(key, ctx = {}) {
 			}],
 			more: 'Index lists',
 		};
+		case 'inputs': return {
+			kicker: TAB,
+			title: 'Inputs',
+			lead: 'Every number the model is given, a row for each: to look them over, to type in, and to '
+				+ 'fill from a spreadsheet.',
+			sections: [{
+				heading: 'What has a row',
+				list: [
+					'The parameters, what each compartment holds at the start, the settings of waste packages '
+					+ 'and far-field pathways, and the rates, expressions and event times that are written as '
+					+ 'a number. A lookup table is a row that opens its points.',
+					'A block with index lists has a row for the value **every index** takes and one for each '
+					+ 'index with a value of its own. The triangle opens a row for every index; **A row for '
+					+ 'every index** opens them all.',
+					'A setting that is an equation shows it. A press on it, or on the name of a block, opens '
+					+ 'the block’s settings.',
+				],
+			}, {
+				heading: 'Typing',
+				list: [
+					'Enter and the down arrow go to the next row, Shift+Enter and the up arrow to the one '
+					+ 'above, and Tab along the row. Esc puts back what was there.',
+					'A box left empty at an index shows, greyed, the value that applies there. Emptying one '
+					+ 'gives the index that value again.',
+					'A unit and a comment belong to the whole block and are written in its first row. A press '
+					+ 'on a distribution opens it.',
+				],
+			}, {
+				heading: 'To and from a spreadsheet',
+				list: [
+					'Paste a column of numbers, or several columns, with the caret where the first of them '
+					+ 'goes: they fill the rows from there down. An empty cell takes an index’s own value away '
+					+ 'and leaves everything else alone. A line above the table says what was filled '
+					+ 'in and which cells were left as they were, and why.',
+					'**Copy** takes the rows shown, headings and all. Changed in a spreadsheet and pasted '
+					+ 'back with its headings, every row finds its place by its names, whatever order the rows '
+					+ 'have by then.',
+					'One Undo takes a whole paste back.',
+				],
+			}, {
+				heading: 'Finding rows',
+				text: 'The filter goes by the name of a block, an index, a unit or words in a comment: '
+					+ '`Cs-137` gives everything the model says of Cs-137. **Show** narrows it to what is set, '
+					+ 'to what has a distribution, or to the blocks that lack a unit or a comment.',
+			}],
+			more: 'The inputs in one table',
+		};
 		case 'json': return {
 			kicker: TAB,
 			title: 'JSON',
@@ -258,6 +317,18 @@ export function panelTopic(key, ctx = {}) {
 					+ 'says where and what is wrong — a comma after the last item, a name without its '
 					+ 'quotes — and **Show me** puts the caret there. Where it is JSON but not a model '
 					+ 'this tool can read, it says why. Apply waits until either is put right.',
+			}, {
+				heading: 'An edit that is not applied',
+				list: [
+					'With this tab in front, **Run** and **Save** apply the text first, and so do ⌘Enter '
+					+ 'and ⌘S. Where it cannot be read, neither is done.',
+					'From another tab they go without it. The edit stays in the text, and the tab has a dot '
+					+ 'that says so.',
+					'What is changed in the model meanwhile is worked into the text around the edit. Where '
+					+ 'it is the same place, the text stays as it was typed and the line under the toolbar '
+					+ 'says so: **Apply** takes the other change back, **Drop the edit** lets go of what was typed.',
+					'It is kept with the draft of the model, and with a model that is put aside.',
+				],
 			}, {
 				heading: 'Blocks by sub-system',
 				list: [
@@ -448,6 +519,12 @@ export function panelTopic(key, ctx = {}) {
 					+ 'way. The line under the table says what the order is, and **As picked** there gives '
 					+ 'it up.',
 			}, {
+				heading: 'After a probabilistic run',
+				text: '**Show**, above the table, chooses between rows over time and **the realisations at one '
+					+ 'time**, a row for each. Over time, the list beside it says which run the rows are: the '
+					+ 'median of the realisations, their mean, one of them, this model’s own run, or — with '
+					+ 'one series picked — every realisation.',
+			}, {
 				heading: 'Numbers of its own',
 				text: '**Peaks and totals…**, above the table, reads one off a curve and keeps it with the '
 					+ 'model: its largest value, its value at a time, the mean of each year. After the next run '
@@ -457,14 +534,15 @@ export function panelTopic(key, ctx = {}) {
 				list: [
 					'**Copy** puts every row of the table on the clipboard, tab-separated, which a '
 					+ 'spreadsheet pastes straight into cells — in the order the rows stand in.',
-					'Right-click the table to export it as CSV or HDF5, or to open it in the Data Browser.',
+					'Right-click the table to export it as CSV, as it stands, or its series over time as HDF5, '
+					+ 'or to open those in the Data Browser.',
 				],
 			}],
 			more: 'The table’s layouts',
 		};
 		case 'help': return {
 			kicker: TAB,
-			title: 'Searching the Help',
+			title: 'Finding your way in the Help',
 			lead: 'What is typed in the box is looked for in the text of both documents, the Guide and '
 				+ 'How it works, and every place it stands is listed where the contents were, under '
 				+ 'the section it is in.',
@@ -485,6 +563,17 @@ export function panelTopic(key, ctx = {}) {
 					'**Enter** goes to the next place and **Shift+Enter** to the one before.',
 					'**Esc** empties the box and gives the contents back.',
 					'**/** puts the keyboard in the box from anywhere on the tab.',
+				],
+			}, {
+				heading: 'From section to section',
+				list: [
+					'**A section named in the text** is a link to it, in either document.',
+					'**←** goes back to where you were reading, and **→** forward again: after a link, '
+					+ 'a line of the contents, a place found, or an (i) that was read on from.',
+					'Each has **an address**, which the browser’s right-click copies: whoever is sent it '
+					+ 'comes to that section.',
+					'**Contents** lists the sections where they have no column beside the text: in a narrow '
+					+ 'window, and at **Full**.',
 				],
 			}, {
 				text: 'Sections whose name has the words come first, then the rest in the order they are '

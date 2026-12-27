@@ -25,6 +25,7 @@
 
 import { Results } from '../sim/runner.js';
 import { PackedOutputs } from '../sim/byblock.js';
+import { engineFetch } from '../sim/engineserver.js';
 
 export const engineName = (handle) => (
 	handle.engine?.name === 'julia' ? 'Julia' : handle.engine?.name === 'cpp' ? 'C++' : 'Python');
@@ -40,9 +41,9 @@ export async function refusal(res, handle) {
 	return Object.assign(new Error(said.error ?? `The ${engineName(handle)} engine's server answered ${res.status}.`), {
 		name: 'Engine',
 		gone,
-		hint: gone
-			? 'Run the model again to have its results here.'
-			: 'Is serve.py still running? Its window says what the engine printed.',
+		hint: gone ? 'Run the model again to have its results here.'
+			: res.status === 403 ? 'serve.py answers the page it served: load this page again, once what is to be kept is saved.'
+				: 'Is serve.py still running? Its window says what the engine printed.',
 	});
 }
 
@@ -203,7 +204,8 @@ export class EngineResults extends Results {
 		throw new Error('The run is held by an engine: its states are not here to add up.');
 	}
 
-	get headers() { return { 'X-Kompartment-Token': this.handle.engine.token }; }
+	/** Something asked of the engine about this run (`op`), `init` as `fetch` takes it. */
+	ask(op, init) { return engineFetch(`/engine/runs/${this.handle.job}/${op}`, this.handle.engine.token, init); }
 
 	/**
 	 * The series for these outputs, in their order: a parameter's one value
@@ -222,9 +224,9 @@ export class EngineResults extends Results {
 		if (!asked.length) return cols;
 		let res;
 		try {
-			res = await fetch(`/engine/runs/${this.handle.job}/series`, {
+			res = await this.ask('series', {
 				method: 'POST',
-				headers: { ...this.headers, 'Content-Type': 'application/json' },
+				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ labels: asked.map((k) => outputs[k].label) }),
 			});
 		} catch (e) {
@@ -252,9 +254,9 @@ export class EngineResults extends Results {
 	async reading(op, asked) {
 		let res;
 		try {
-			res = await fetch(`/engine/runs/${this.handle.job}/${op}`, {
+			res = await this.ask(op, {
 				method: 'POST',
-				headers: { ...this.headers, 'Content-Type': 'application/json' },
+				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify(asked),
 			});
 		} catch (e) {
@@ -278,7 +280,7 @@ export class EngineResults extends Results {
 	async keepBeside() {
 		let res;
 		try {
-			res = await fetch(`/engine/runs/${this.handle.job}/keep`, { method: 'POST', headers: this.headers });
+			res = await this.ask('keep', { method: 'POST' });
 		} catch (e) {
 			throw Object.assign(new Error(`The ${engineName(this.handle)} engine could not be reached `
 				+ `(${e.message ?? e}).`), { name: 'Engine', hint: 'Is serve.py still running?' });
@@ -295,7 +297,7 @@ export class EngineResults extends Results {
 	async fetchArchive() {
 		let res;
 		try {
-			res = await fetch(`/engine/runs/${this.handle.job}/archive`, { headers: this.headers });
+			res = await this.ask('archive');
 		} catch (e) {
 			throw Object.assign(new Error(`The ${engineName(this.handle)} engine could not be reached `
 				+ `(${e.message ?? e}).`), { name: 'Engine', hint: 'Is serve.py still running?' });
@@ -306,8 +308,6 @@ export class EngineResults extends Results {
 
 	/** Tells the engine it may let go of the run. Kept alive, since this worker may be ended next. */
 	forget() {
-		fetch(`/engine/runs/${this.handle.job}/forget`, {
-			method: 'POST', headers: this.headers, keepalive: true,
-		}).catch(() => {});
+		this.ask('forget', { method: 'POST', keepalive: true }).catch(() => {});
 	}
 }

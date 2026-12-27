@@ -30,8 +30,13 @@ set_distribution!(m["Kd"], "norm"; at="Cs-137", mean=0.05, sd=0.01, trmin=0)
 | `logn5`  | log-normal (two quantiles)  | `p1`, `x1`, `p2`, `x2`   |
 | `pg`     | a list of values            | none; the sample in `values` |
 
-Any of them may be truncated by value (`trmin`, `trmax`) or by percentile of
-its own curve (`pmin`, `pmax`, probabilities: 0.05, not 5), and may name a
+The shares `p1` and `p2` of a log-normal through two quantiles are
+probabilities, 0.05 and 0.95; where either is more than 1, both are read as
+percent, 5 and 95. A share of 1 is the whole of the curve, and no share.
+
+Any curve of them may be truncated, by value (`trmin`, `trmax`) or by
+percentile of its own (`pmin`, `pmax`, probabilities: 0.05, not 5). A list of
+values is not: a run draws every value in it. Any of them may name a
 correlation `group`.
 
 A list's `values` may be a link to the list in the model's data file instead
@@ -211,12 +216,14 @@ log_double_triangular(min, max, mode; truncation...) = make_pdf("logdt"; min=min
 lognormal(mean, sd; truncation...) = make_pdf("logn"; mean=mean, sd=sd, truncation...)
 """Log-normal by its geometric mean and geometric standard deviation (> 1)."""
 lognormal_geometric(gm, gsd; truncation...) = make_pdf("Logn4"; gm=gm, gsd=gsd, truncation...)
-"""Log-normal through two quantiles: a fraction `p1` below `x1`, `p2` below `x2`."""
+"""Log-normal through two quantiles: a fraction `p1` below `x1`, `p2` below `x2`. The shares are 0.05 and 0.95,
+or 5 and 95."""
 lognormal_quantiles(p1, x1, p2, x2; truncation...) = make_pdf("logn5"; p1=p1, x1=x1, p2=p2, x2=x2, truncation...)
 """A sample drawn somewhere else, taken one value per realisation: the values, or a link to them in the model's
-data file (`Dict("h5" => "/parameters/Kd/values", "row" => 3)`)."""
-value_list(values, in_order=true, pos=0; truncation...) =
-    make_pdf("pg"; values=values, inorder=in_order, pos=pos, truncation...)
+data file (`Dict("h5" => "/parameters/Kd/values", "row" => 3)`). It may name a correlation `group`; it is not
+truncated, so what is not wanted is left out of the values."""
+value_list(values, in_order=true, pos=0; group...) =
+    make_pdf("pg"; values=values, inorder=in_order, pos=pos, group...)
 
 _get(d, k) = d isa AbstractDict ? get(d, k, nothing) : nothing
 
@@ -224,8 +231,11 @@ _get(d, k) = d isa AbstractDict ? get(d, k, nothing) : nothing
     pdf_problems(spec) -> Vector{String}
 
 What is wrong with a distribution, in words; empty when nothing is. The
-application's own checks (`pdfProblems` in src/domain/pdf.js) but the last,
-whether the numbers describe a curve that can be drawn at all. And, for a list
+application's own checks (`pdfProblems` in src/domain/pdf.js) but those that
+need its quantiles: whether the numbers describe a curve that can be drawn at
+all, and whether a truncation leaves anything of it. A truncation with its ends
+the wrong way round is read as the range between them, in every engine; written
+here it is most likely a slip, so it is one of the problems. And, for a list
 linked to the model's data file, what the link says (`LINK_KEYS`) -- not
 whether the file holds it, which is the file's to say when it is read.
 """
@@ -252,7 +262,11 @@ function pdf_problems(spec)
     end
     pmin, pmax = get(spec, "pmin", nothing), get(spec, "pmax", nothing)
     if pmin !== nothing && pmax !== nothing && !(pmax > pmin)
-        push!(out, "The percentile truncation is inside out -- nothing is left between them.")
+        push!(out, "The percentile truncation is the wrong way round, or leaves nothing -- pmax has to be above pmin.")
+    end
+    if kind == "pg" && any(key -> get(spec, key, nothing) !== nothing, ("trmin", "trmax", "pmin", "pmax"))
+        push!(out, "A list of values is not truncated: a run draws every value in it. Take those that are not wanted " *
+                   "out of the list instead.")
     end
     if positive
         for key in ("trmin", "trmax")
@@ -278,19 +292,17 @@ function pdf_problems(spec)
         push!(out, "A geometric standard deviation of 1 or less is a single value, not a spread -- it has to be more than 1.")
     end
     if kind == "logn5"
-        for key in ("p1", "p2")
-            v = _get(p, key)
-            if v !== nothing && !(0 < v < 1)
-                push!(out, "A quantile is a probability, so it has to be between 0 and 1.")
-                break
-            end
-        end
         p1, p2 = _get(p, "p1"), _get(p, "p2")
+        shares = Any[v for v in (p1, p2) if v !== nothing]
+        most = any(v -> v > 1, shares) ? 100 : 1
+        if any(v -> !(0 < v < most), shares)
+            push!(out, "A quantile is a probability, so it has to be between 0 and 1, or between 0 and 100 in percent.")
+        end
         (p1 !== nothing && p2 !== nothing && p1 == p2) && push!(out, "The two quantiles have to be different.")
     end
     trmin, trmax = get(spec, "trmin", nothing), get(spec, "trmax", nothing)
     if trmin !== nothing && trmax !== nothing && !(trmax > trmin)
-        push!(out, "The truncation is inside out -- nothing is left.")
+        push!(out, "The truncation is the wrong way round, or leaves nothing -- trmax has to be above trmin.")
     end
     if kind == "pg" && get(spec, "values", nothing) isa AbstractDict
         append!(out, _link_problems(spec["values"]))

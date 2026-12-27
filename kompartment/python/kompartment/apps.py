@@ -149,7 +149,21 @@ def rename_app_name(raw: Mapping[str, Any], old: str, new: str) -> None:
 
 
 def retarget_app_indexes(raw: Mapping[str, Any], moves: Mapping[str, Mapping[str, str]]) -> None:
-    """Follows several index renames at once: list name -> {old index: new}."""
+    """Follows several index renames at once: list name -> {old index: new}.
+
+    A scene or a profile that starts on one nuclide names it alone, without a
+    list: it is one of the materials, and follows as one."""
+    lists = raw.get('index_lists')
+    materials: Mapping[str, str] = next((
+        moves[l['name']] for l in (lists if isinstance(lists, list) else [])
+        if isinstance(l, dict) and (l.get('for_contaminants') or l.get('for_nuclides'))
+        and isinstance(l.get('name'), str) and l['name'] in moves), {})
+
+    def starts_on(c: Dict[str, Any]) -> None:
+        if isinstance(c.get('nuclide'), str) and c['nuclide'] in materials:
+            c['nuclide'] = materials[c['nuclide']]
+    _each_part(raw, starts_on)
+
     def one(ref: Dict[str, Any]) -> None:
         index = ref.get('index')
         if not isinstance(index, dict):

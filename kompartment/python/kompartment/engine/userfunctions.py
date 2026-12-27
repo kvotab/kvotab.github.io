@@ -4,7 +4,11 @@ A port of ``src/sim/functions.js``. A function block is a name, a list of
 parameters and one equation; a call of it is replaced by its body with the
 arguments put in for the parameters, so nothing downstream has to know
 functions exist. A reference in the body that is not a parameter means what
-it means where the function is written, and carries that scope with it.
+it means where the function is written, and carries that scope with it; so
+does a call in it that is not a function's (a lookup table read at an
+argument). Whoever looks a name up -- to order the blocks, to find the slot,
+to tell what follows the clock, to convert a number with a unit -- looks it up
+there (:func:`.lang.written_in`).
 """
 
 from __future__ import annotations
@@ -13,7 +17,7 @@ from typing import Any, Callable, Dict, List, Optional, Set
 
 from ..io.csv import JS_WHITESPACE
 from ..names import qualified_name, resolve_reference
-from .lang import Binary, Call, Cond, Node, ParseError, Ref, Unary, parse
+from .lang import Binary, Call, Cond, Node, Num, ParseError, Ref, Unary, parse
 
 MAX_DEPTH = 32
 
@@ -41,8 +45,34 @@ def _scoped(ast: Node, params: Set[str], system: str) -> Node:
     return ast
 
 
+def _own_numbers(ast: Node) -> Node:
+    """The tree with a copy of every number in it that has a unit, and of what they stand in; one without any as it
+    is."""
+    t = ast.type
+    if t == 'num':
+        return Num(ast.value, ast.unit) if ast.unit is not None else ast  # type: ignore[attr-defined]
+    if t == 'unary':
+        operand = _own_numbers(ast.operand)  # type: ignore[attr-defined]
+        return ast if operand is ast.operand else Unary(ast.op, operand)  # type: ignore[attr-defined]
+    if t == 'binary':
+        left, right = _own_numbers(ast.left), _own_numbers(ast.right)  # type: ignore[attr-defined]
+        same = left is ast.left and right is ast.right  # type: ignore[attr-defined]
+        return ast if same else Binary(ast.op, left, right)  # type: ignore[attr-defined]
+    if t == 'cond':
+        was = [ast.test, ast.then, ast.otherwise]  # type: ignore[attr-defined]
+        now = [_own_numbers(n) for n in was]
+        return ast if all(a is b for a, b in zip(now, was)) else Cond(*now)
+    if t == 'call':
+        args = [_own_numbers(a) for a in ast.args]  # type: ignore[attr-defined]
+        same = all(a is b for a, b in zip(args, ast.args))  # type: ignore[attr-defined]
+        return ast if same else Call(ast.name, args, ast.scope)  # type: ignore[attr-defined]
+    return ast
+
+
 def _substitute(ast: Node, bound: Dict[str, Node], fn_name: str) -> Node:
     t = ast.type
+    if t == 'num':
+        return _own_numbers(ast)
     if t == 'ref':
         arg = bound.get(ast.name)  # type: ignore[attr-defined]
         if arg is None:
@@ -51,7 +81,8 @@ def _substitute(ast: Node, bound: Dict[str, Node], fn_name: str) -> Node:
             raise FunctionError(f"'{ast.name}[…]' asks for an index of a parameter of '{fn_name}'. An "  # type: ignore
                                 'argument is a single value, already worked out where the function is called: put '
                                 'the index there instead.', fn_name)
-        return arg
+        # Each place it goes to has its own: a number with a unit is converted to that of what it stands against there.
+        return _own_numbers(arg)
     if t == 'unary':
         return Unary(ast.op, _substitute(ast.operand, bound, fn_name))  # type: ignore[attr-defined]
     if t == 'binary':
@@ -66,13 +97,18 @@ def _substitute(ast: Node, bound: Dict[str, Node], fn_name: str) -> Node:
 
 
 class UserFunctions:
-    """The functions of one model, parsed once, ready to be inlined."""
+    """The functions of one model, parsed once, ready to be inlined.
+
+    ``callable_(name, system)`` says what else a body may call, and ``named(name)`` whether a block of the model has
+    that name in full: a function shares its names with all the others, and one of them can hide it."""
 
     def __init__(self, functions: List[Dict[str, Any]],
-                 callable_: Optional[Callable[[str, str], bool]] = None) -> None:
+                 callable_: Optional[Callable[[str, str], bool]] = None,
+                 named: Optional[Callable[[str], bool]] = None) -> None:
         self.defs: Dict[str, Dict[str, Any]] = {}
         declared = {qualified_name(f) for f in functions if f.get('name')}
         self._declared = declared
+        self._named = named
         for f in functions:
             if not f.get('name'):
                 continue
@@ -97,7 +133,8 @@ class UserFunctions:
         return len(self.defs)
 
     def resolve(self, written: str, system: str) -> Optional[str]:
-        q = resolve_reference(written, system or '', lambda n: n in self._declared)
+        q = resolve_reference(written, system or '',
+                              lambda n: n in self._declared or bool(self._named and self._named(n)))
         return q if q and q in self._declared else None
 
     def inline(self, ast: Node, owner: Optional[str] = None, system: str = '') -> Node:
@@ -126,7 +163,9 @@ class UserFunctions:
             q = self.resolve(ast.name, scope)  # type: ignore[attr-defined]
             fn = self.defs.get(q) if q else None
             if fn is None:
-                return Call(ast.name, args, ast.scope)  # type: ignore[attr-defined]
+                # A built-in, a lookup table read at an argument, a transport operation: with where it was written,
+                # since it may be an argument on its way into a body of another sub-system.
+                return Call(ast.name, args, scope)  # type: ignore[attr-defined]
             if fn['name'] in stack:
                 chain = ' → '.join([*stack, fn['name']])
                 raise FunctionError(f"'{fn['name']}' calls itself ({chain}). A function is worked out where it is "

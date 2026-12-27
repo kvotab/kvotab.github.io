@@ -20,15 +20,18 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import random
 import subprocess
 import unittest
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 from helpers import NODE, SRC, example, needs_app
 
 from kompartment import jsmath
+from kompartment.engine.probabilistic import median_spread
 from kompartment.stats import _normal
 from kompartment.stats import correlate as C
 from kompartment.stats import distribution as D
@@ -226,6 +229,7 @@ SHAPES = [
     spec('Logn4', gm=0.002, gsd=5.2), spec('Logn4', gm=20, gsd=7),
     spec('logn', mean=4, sd=2), spec('logn', mean=2, sd=3),
     spec('logn5', p1=0.05, x1=1, p2=0.95, x2=100), spec('logn5', p1=0.01, x1=3, p2=0.5, x2=4),
+    spec('logn5', p1=5, x1=1, p2=95, x2=100), spec('logn5', p1=0.5, x1=1e-3, p2=50, x2=0.1),
 ]
 
 
@@ -247,6 +251,9 @@ ODD = [
     spec('Logn4', gm=1, gsd=0.5), spec('logn5', p1=0.5, x1=1, p2=0.5, x2=2),
     spec('logn5', p1=0.9, x1=1, p2=0.1, x2=2), spec('logn5', p1=0, x1=1, p2=1, x2=2),
     spec('logn5', p1=0.1, x1=-1, p2=0.9, x2=2), spec('logu', min=-1, max=10), spec('logt', min=0, max=10, mode=1),
+    spec('logn5', p1=5, x1=1, p2=100, x2=2), spec('logn5', p1=0, x1=1, p2=95, x2=2), spec('logn5', p1=5, x1=1, p2=5, x2=2),
+    spec('unif', min=0, max=1, trmin=5, trmax=9), spec('unif', min=5, max=5, trmin=5, trmax=5),
+    spec('norm', mean=0, sd=1, trmin=2, trmax=3, pmax=0.5), spec('unif', min=0, max=1, trmin=0.5, trmax=0.5),
     spec('logn', mean=0, sd=1), spec('logn', mean=-1, sd=1), spec('unif', min=0, max=6.5, trmin=6.5, trmax=0),
     spec('logt', min=1, max=100, mode=10, trmin=-5), spec('norm', mean=0, sd=1, trmin=-6, trmax=-5),
     spec('norm', mean=0, sd=1, pmin=1.5), spec('unif', min=0, max=1, pmin=-0.5),
@@ -265,6 +272,61 @@ LISTS = [
 ]
 
 EVERY = [t for s in SHAPES for t in truncated(s)] + ODD + LISTS
+
+# Numbers on either side of where a rule of a distribution turns, and pairs of shares: as probabilities, in percent,
+# with a share of the whole curve or of nothing, the wrong way round, and next to each other.
+TURNS = (0, 0.02, 0.05, 0.5, 0.95, 1, 1.5, 2, 5, 50, 95, 100, -1, 7.1, 0.0096, 390, 1e-5, 12345.5, 30000)
+SHARES = ((0.05, 0.95), (5, 95), (0.05, 1), (1, 95), (0.5, 100), (1, 1), (0, 0.5), (0.95, 0.05), (0.01, 0.0101))
+
+
+def scribbled(rng: random.Random) -> Dict[str, Any]:
+    """A distribution as a file written by hand may hold it, drawn at random: numbers written as text, empty and
+    blank ones, a parameter left out, cuts the wrong way round, outside the curve and far out in its tail, shares in
+    percent, of one and of nought, and lists with gaps in them and with a truncation.
+    """
+    def written(v: Any) -> Any:
+        how = rng.random()
+        if how < 0.72:
+            return v
+        if how < 0.92:
+            return rng.choice((f'{v}', f' {v} ', f'{v:e}'))
+        return rng.choice(('', ' ', None, 'x', '0x10', 'Infinity'))
+
+    kind = rng.choice(P.PDF_KIND_IDS)
+    a = rng.choice((0.001, 0.5, 2, 390, 30000)) * rng.random() + rng.choice((0, 0, 1))
+    b = rng.choice((1.2, 2, 7, 100))
+    width = a * (b - 1)
+    out: Dict[str, Any] = {'kind': kind}
+    if kind == 'pg':
+        out['values'] = [rng.choice((None, -1, 0, 2, 2, 7.1, a, a * b, 1e-9)) if rng.random() < 0.9
+                         else rng.choice(('3', ' 4.5 ', '1e-3', '', 'x', 1e300)) for _ in range(rng.choice((0, 1, 2, 3, 10, 21)))]
+        if rng.random() < 0.6:
+            out['inorder'] = rng.random() < 0.5
+        if rng.random() < 0.3:
+            out['pos'] = rng.choice((0, 1, 30, None))
+    else:
+        p1, p2 = rng.choice(SHARES)
+        have = {'min': a, 'max': a * b, 'mode': a * rng.choice((1, (1 + b) / 2, b, b + 1)), 'mean': a, 'sd': width,
+                'gm': a, 'gsd': b, 'p1': p1, 'x1': a, 'p2': p2, 'x2': a * b}
+        out['params'] = {p['key']: written(rng.choice(TURNS) if rng.random() < 0.07 else have[p['key']])
+                         for p in P.PDF_KINDS[kind]['params'] if rng.random() > 0.02}
+
+    def value() -> float:
+        how = rng.random()
+        if how < 0.5:
+            return a + width * rng.choice((-9, -5, -4.2, -3.5, -1, -0.2, 0.2, 1, 3.5, 4.2, 5, 9, 40))
+        return a * rng.choice((1e-9, 1e-3, 0.5, 1, 2, b, b ** 5)) if how < 0.8 else rng.choice(TURNS)
+
+    def percentile() -> float:
+        return rng.choice((0, 1e-9, 1e-5, 0.05, 0.5, 0.95, 0.99999, 1, 5, -0.5))
+
+    for keys, cut in ((('trmin', 'trmax'), value), (('pmin', 'pmax'), percentile)):
+        if rng.random() < 0.55:
+            out.update({k: written(cut()) for k in keys if rng.random() < 0.8})
+    if rng.random() < 0.15:
+        out['group'] = rng.choice(('G', 5, ''))
+    return out
+
 
 US = [0.0, 1e-12, 1e-6, 0.001, 0.02, 0.02425, 0.1, 0.25, 0.5, 0.75, 0.9, 0.97575, 0.98, 0.999, 1 - 1e-9, 1.0,
       -0.1, 1.1]
@@ -362,6 +424,8 @@ TEXTS = [
     ('norm(mean=1,sd=2,group=7)', ''), ('norm(mean=1,sd=2,pmin=0.05)', 'norm'), ('', ''), ('   ', ''),
     ('norm(mean=1,sd=2,inorder=false,pos=4)', ''), ('pg(values=1;2)', 'nope'), ('logn(x1=1)', ''),
     ('logt(min=1,max=9,mode=3)', 'constructorx'), ('unif(min=1,max=2,trmin=Infinity)', ''),
+    ('logn(p1=5.0,x1=0.1,p2=95.0,x2=10.0)', 'logn5'), ('logn(p1=0.9,x1=1,p2=99.1,x2=2)', 'logn5'),
+    ('logn(p1,x1=1,p2=95,x2=2)', 'logn5'), ('logn(gm=390,gsd=7,trmin=7.1,trmax=0.0096)', 'Logn4'),
 ]
 
 
@@ -394,6 +458,126 @@ class Distributions(unittest.TestCase):
             if text and s['kind'] != 'pg' and P.complete(s):
                 back = P.parse_pdf(text, s['kind'])
                 self.assertEqual(P.format_pdf(back), text)
+
+    def test_shares_in_percent_text_and_what_is_said_of_a_truncation(self):
+        # A project file has the shares of a log-normal through two quantiles in
+        # percent, a model as probabilities; and a model may hold a distribution as
+        # text, one of an unknown kind, or something that is none at all.
+        parsed = [p for p in (P.parse_pdf(t, a) for t, a in TEXTS) if p is not None]
+        shares = [spec('logn5', p1=p1, x1=1, p2=p2, x2=2) for p1, p2 in (
+            (5, 95), (0.05, 0.95), (0.9, 99.1), (0.009, 0.991), (0.1, 0.5), (12.3456789012345678, 50), (1e-300, 1),
+            (None, 95), (5, None), ('', '95'), ('5', '95'), (-5, 95), (0, 0), (1 / 3, 200 / 3), (2 ** -22, 0.5))]
+        shares += [{'kind': 'logn5'}, {'kind': 'logn5', 'params': None}, {'kind': 'constructor', 'params': {}}, None]
+        every = parsed + EVERY + shares
+        calls = [['pdf', fn, s] for s in every for fn in ('fromPercent', 'toPercent')]
+        py = [fn(s) for s in every for fn in (P.from_percent, P.to_percent)]
+        whole = [s for s in every if s is not None]
+        calls += [['pdf', fn, s] for s in whole for fn in ('nothingLeft', 'modeOutside')]
+        py += [fn(s) for s in whole for fn in (P.nothing_left, P.mode_outside)]
+        raws = ['unif(min=1,max=3)', 'unif(1,3)', 'nonsense', '', 'weibull(k=1)', [], [1], 5, True, None, {},
+                {'kind': 'weibull'}, {'kind': ''}, {'kind': 'toString'}, {'kind': 'pg', 'values': {'h5': '/a', 'row': 1}},
+                {'kind': 'pg', 'values': {'h5': '/a'}, 'group': 'g'}, {'kind': 'pg', 'values': {'h5': 5}}]
+        calls += [['pdf', fn, r] for r in raws for fn in ('specOf', 'describePDF')]
+        py += [fn(r) for r in raws for fn in (P.spec_of, P.describe_pdf)]
+        ends = [(1, 2), (2, 1), (1, 1), (None, 1), (2, None), (None, None), ('2', '10'), ('10', '2'), (0, -0.0)]
+        calls += [['pdf', 'cutEnds', a, b] for a, b in ends]
+        py += [list(P.cut_ends(a, b)) for a, b in ends]
+        assert_same(self, py, values(calls), 'shares, text and truncations', rtol=0)
+        # What a project file says: 5% of it below 0.1 and 95% below 10, so a median of 1.
+        read = P.from_percent(P.parse_pdf('logn(p1=5.0,x1=0.1,p2=95.0,x2=10.0)', 'logn5'))
+        self.assertEqual((read['params']['p1'], read['params']['p2']), (0.05, 0.95))
+        self.assertAlmostEqual(P.quantile(read, 0.5), 1.0, places=9)
+        self.assertEqual(P.quantile(read, 0.5), P.quantile(P.parse_pdf('logn(p1=5,x1=0.1,p2=95,x2=10)'), 0.5))
+        # And a truncation names a range, whichever way round its ends are written.
+        back = P.parse_pdf('logn(gm=390,gsd=7,trmin=7.1,trmax=0.0096)', 'Logn4')
+        for u in US:
+            self.assertTrue(0.0096 <= S.value_at_probability(back, u) <= 7.1, u)
+
+    @staticmethod
+    def read(raw: Any) -> Tuple[List[List[Any]], List[Any]]:
+        """What is read of a distribution as a model holds it, said of it and drawn from it: the calls of the
+        application's functions, and what this package's give."""
+        spec = P.spec_of(raw)
+        by_size = S.as_distribution(spec)
+        calls = [['pdf', fn, raw] for fn in ('specOf', 'writtenSpec', 'openedSpec', 'describePDF')]
+        calls += [['pdf', fn, spec] for fn in ('complete', 'nothingLeft', 'tooFarOut', 'gapsSaid', 'modeOutside',
+                                               'pdfProblems', 'supportOf')]
+        calls += [['pdf', 'curveOf', spec, {'points': 9, 'bins': 4}],
+                  ['sample', 'readInOrder', spec], ['sample', 'asDistribution', spec]]
+        mine = [spec, P.written_spec(raw), P.opened_spec(raw), P.describe_pdf(raw), P.complete(spec), P.nothing_left(spec),
+                P.too_far_out(spec),
+                P.gaps_said(spec), P.mode_outside(spec),
+                P.pdf_problems(spec), P.support_of(spec), P.curve_of(spec, points=9, bins=4),
+                S.read_in_order(spec), by_size]
+        for i, u in enumerate((0, 0.001, 0.02, 0.05, 0.3, 0.5, 0.7, 0.95, 0.999, 1)):
+            calls += [['sample', 'valueAtProbability', s, u, i] for s in (spec, by_size)]
+            mine += [S.value_at_probability(s, u, i) for s in (spec, by_size)]
+        return calls, mine
+
+    def test_distributions_as_a_file_may_hold_them_drawn_at_random(self):
+        rng = random.Random(20261227)
+        raws = [scribbled(rng) for _ in range(int(os.environ.get('KOMPARTMENT_DISTRIBUTIONS_FUZZ', '500')))]
+        read = [self.read(raw) for raw in raws]
+        got = iter(values([call for calls, _ in read for call in calls]))
+        for raw, (calls, mine) in zip(raws, read):
+            with self.subTest(distribution=raw):
+                assert_same(self, mine, [next(got) for _ in calls], 'distributions by chance', rtol=1e-11, atol=1e-300)
+
+    def test_what_is_no_number_in_a_distribution_stays_as_it_was_written_in_a_model_that_is_opened(self):
+        texts = [t for t, _ in TEXTS] + [' ', 'about 3', 'unif(min=1,max=much)', 'pg(values=1;x;3)', 'logu(min=1,trmin=o)']
+        for fn, mine in (('writtenSpec', P.written_spec), ('openedSpec', P.opened_spec)):
+            assert_same(self, [mine(t) for t in texts], values([['pdf', fn, t] for t in texts]), 'texts', rtol=0, what=fn)
+        self.assertEqual(P.opened_spec({'kind': 'unif', 'params': {'min': '0.5', 'max': '1,5'}, 'trmin': 'x', 'pmax': 'Infinity'}),
+                         {'kind': 'unif', 'params': {'min': 0.5, 'max': '1,5'}, 'trmin': 'x', 'pmax': 'Infinity'})
+        self.assertEqual(P.opened_spec({'kind': 'pg', 'values': [1, '2', '2,5', '', 'none']}),
+                         {'kind': 'pg', 'values': [1, 2, '2,5', None, 'none']})
+        self.assertEqual([P.opened_spec(t) for t in ('unif(min=1,max=much)', 'pg(values=1;x;3)')],
+                         ['unif(min=1,max=much)', 'pg(values=1;x;3)'])
+        # What a semicolon leaves empty in a list is no value of it.
+        self.assertEqual([P.parse_pdf(f'pg(values={v})')['values'] for v in ('1;2;', '1;;3', ';', '')], [[1, 2], [1, 3], [], []])
+
+    def test_a_curve_cut_in_its_own_tail_is_drawn_to_its_other_cut_where_that_is_near(self):
+        # To the cut where it is within a twentieth of what is drawn of the curve, else to where a ten-thousandth of it
+        # is left; the one cut 3.5 to 5 deviations out, the other up to five further.
+        cut = []
+        for near in (3.5, 4.2, 5):
+            for further in range(1, 50):
+                for side in (-1, 1):
+                    lo, hi = sorted((side * near, side * (near + further / 10)))
+                    cut += [spec('norm', mean=2, sd=3, trmin=2 + 3 * lo, trmax=2 + 3 * hi),
+                            spec('Logn4', gm=2, gsd=3, trmin=2 * 3 ** lo, trmax=2 * 3 ** hi)]
+        drawn = [P.support_of(s) for s in cut]
+        assert_same(self, drawn, values([['pdf', 'supportOf', s] for s in cut]), 'a curve cut in its tail', rtol=1e-11)
+        to_the_cut = [d == [s['trmin'], s['trmax']] for s, d in zip(cut, drawn)]
+        self.assertTrue(0 < sum(to_the_cut) < len(cut), sum(to_the_cut))
+
+    def test_a_list_s_percentiles_are_read_by_size_and_a_number_written_as_text_is_that_number(self):
+        # A probability asks a list for the least value that a share of them does not pass, whatever their places are
+        # and whichever of them are gaps; on its own the list is read by its places.
+        by_size = S.as_distribution(spec('pg', values=[30, None, 10, 20, '5'], inorder=False))
+        self.assertEqual([S.value_at_probability(by_size, u) for u in (0, 0.05, 1 / 3, 0.34, 0.95, 1)],
+                         [10, 10, 10, 20, 30, 30])
+        hundred = S.as_distribution(spec('pg', values=list(range(100, 0, -1))))
+        self.assertEqual([S.value_at_probability(hundred, u) for u in (0.07, 0.14, 0.55, 0.57)], [7, 14, 55, 57])
+        self.assertEqual([S.value_at_probability(spec('pg', values=[30, 10, 20], inorder=False), u)
+                          for u in (0.05, 0.5, 0.95)], [30, 10, 20])
+        # A text of a number is the number; an empty or blank one is not filled in.
+        texts = {'kind': 'unif', 'params': {'min': '1', 'max': ' 3e0 '}, 'trmin': '', 'pmax': '0.5'}
+        self.assertEqual(P.spec_of(texts), {'kind': 'unif', 'params': {'min': 1, 'max': 3}, 'trmin': None, 'pmax': 0.5})
+        self.assertEqual(S.value_at_probability(P.spec_of(texts), 1), 2)
+        self.assertFalse(P.complete(P.spec_of({'kind': 'unif', 'params': {'min': ' ', 'max': 3}})))
+        # A share of 1 is the whole of the curve and no share of it, not one per cent; one above 1 is in percent.
+        self.assertIsNone(P.support_of(spec('logn5', p1=0.05, x1=1, p2=1, x2=100)))
+        self.assertEqual(P.quantile(spec('logn5', p1=1, x1=1, p2=99, x2=100), 0.99),
+                         P.quantile(spec('logn5', p1=0.01, x1=1, p2=0.99, x2=100), 0.99))
+        # What is said of a cut has its ends in the order they are read, and a list has none.
+        self.assertEqual(P.describe_pdf(spec('norm', mean=0, sd=1, trmin=2, trmax=1, pmin=0.9, pmax=0.1)),
+                         'Normal: mean 0, sd 1, truncated ≥ 1 and ≤ 2 and ≥ p10 and ≤ p90')
+        self.assertEqual(P.describe_pdf(spec('pg', values=[1, 2], trmin=0, group='G')), 'List of values: 2 values, group G')
+        # A normal curve cut in its own tail is drawn where what is left of it is.
+        lo, hi = P.support_of(spec('norm', mean=0, sd=1, trmin=6))
+        self.assertEqual(lo, 6)
+        self.assertTrue(6.5 < hi < 8, hi)
 
     def test_numbers_are_written_as_javascript_writes_them(self):
         nums = [0.0, -0.0, 1.0, 1.5, 1e21, 1e-7, 1e-6, 123456789012345680000.0, 0.1 + 0.2, 5e-324, 1.7976931348623157e308,
@@ -896,6 +1080,21 @@ class Summaries(unittest.TestCase):
         assert_same(self, py, got, 'sorted_column', rtol=0)
         for mine, want in zip(py, got):  # -0 before +0, as a typed array sorts
             self.assertEqual([math.copysign(1, v) for v in mine.tolist()], [math.copysign(1, v) for v in want])
+
+    def test_the_interval_of_a_median_reaches_to_the_ranks_outside_it(self):
+        # Of n values the ranks n/2 ± 1.96 √n/2, the lower rounded down and the upper up: of 20 the 6th and the 15th.
+        got = median_spread(np.arange(1.0, 21), 1, 20)
+        self.assertEqual({k: v.tolist() for k, v in got.items()}, {'errLo': [6], 'errHi': [15], 'bodyLo': [4], 'bodyHi': [17]})
+        rng = np.random.default_rng(5)
+        calls, py = [], []
+        for iterations in (*range(1, 40), 100, 101, 137):
+            vals = rng.normal(size=(iterations, 3))
+            vals[rng.uniform(size=vals.shape) < 0.1] = math.nan
+            mask = (rng.uniform(size=iterations) < 0.7).astype(np.uint8) if iterations % 2 else None
+            for z in (1.959964, 1):
+                calls.append(['probabilistic', 'medianSpread', vals.ravel(), 3, iterations, z, mask])
+                py.append(median_spread(vals.ravel(), 3, iterations, z, mask))
+        assert_same(self, py, values(calls), 'intervals of the median', rtol=0)
 
     def test_lookups_summaries_and_histograms(self):
         cols = [np.sort(S.uniforms(n, S.stream_for(4, f's{n}'))) for n in (1, 2, 3, 10, 2000)]

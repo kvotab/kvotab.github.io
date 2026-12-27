@@ -20,10 +20,10 @@
  * update the parameters, which is the edit.
  */
 
-import { el } from './parts.js';
+import { asRead, el, rowNames } from './parts.js';
 import { openModal } from './modal.js';
 import { renderPicker, pickerState } from './pick.js';
-import { METHODS, SCALES, SPACES } from '../domain/optimise.js';
+import { METHODS, SCALES, SPACES, boundOf, entryOf } from '../domain/optimise.js';
 import { targetsFrom } from '../domain/references.js';
 import { WHENS } from '../sim/calibrate.js';
 import { dialogInfo } from './dialoginfo.js';
@@ -45,6 +45,7 @@ export function setupProblem({ targets, variables }, timeUnit = 'year') {
 		const why = bad(t.value) ?? (t.when === 'at' ? bad(t.time) : null) ?? bad(t.weight ?? 1);
 		if (why) return `${why}, at ${t.output}.`;
 		if (t.when === 'at' && !isNumber(t.time)) return `Say at which ${timeUnit} ${t.output} is read.`;
+		if (!(Number(t.weight ?? 1) > 0)) return `The weight of ${t.output} has to be above zero. Take its row away to leave it out.`;
 	}
 	for (const v of variables) {
 		const why = bad(v.lower) ?? bad(v.upper);
@@ -88,6 +89,24 @@ function numberBox(value, onSet, { width = '7em', placeholder = '', label = '' }
 	box.style.width = width;
 	box.addEventListener('change', () => onSet(typedText(box.value)));
 	return box;
+}
+
+/** What a row is about, and the unit its numbers are in. */
+const about = (name, unit) => el('div', { className: 'opt-about' }, el('span', { className: 'opt-name', title: name }, name), unit ? el('span', { className: 'opt-unit' }, unit) : null);
+
+/**
+ * The words over the columns of a list. Not for a screen reader, to which each
+ * box says in full what it is; and where there is no width for columns each
+ * stands over its own box instead, from `data-head`.
+ */
+const heads = (...words) => el('div', { className: 'opt-heads', 'aria-hidden': 'true' }, ...words.map((w) => el('span', {}, w)));
+const under = (head, ...what) => el('div', { className: 'opt-cell', 'data-head': head }, ...what);
+
+/** The button that takes a row away. */
+function dropButton(name, drop) {
+	const b = el('button', { type: 'button', className: 'ghost icon', title: 'Remove', 'aria-label': `Remove ${name}` }, '×');
+	b.addEventListener('click', drop);
+	return b;
 }
 
 /** A number worked out here, without the digits its working out left at its end. */
@@ -148,18 +167,21 @@ function addFrom(items, { title, noun, chosen, onDone }) {
  * @param {(values) => void} opts.onTry       run the model at them, no edit
  * @param {(setup, result) => void} [opts.onPrecision]  work out how well an
  *   answer that came without it is known -- one from an engine
+ * @param {() => void} [opts.onClose]
  */
 export function openOptimiseDialog({
 	outputs = [], variables = [], span = [0, Infinity], timeUnit = 'year', measured = [], fit = null, setup = null,
-	onRun, onStop, onApply, onTry, onChange = null, onPrecision = null,
+	onRun, onStop, onApply, onTry, onChange = null, onPrecision = null, onClose,
 }) {
 	const byVar = new Map(variables.map((v) => [v.key, v]));
+	const units = new Map(outputs.map((o) => [o.key, o.unit]));
 	const state = {
 		targets: (setup?.targets ?? []).map((t) => ({ ...t })),
 		variables: (setup?.variables ?? []).map((v) => ({ ...v })),
 		method: setup?.method ?? 'lm',
 		maxEvals: setup?.maxEvals ?? 300,
-		// Set while it runs, and replaced by the answer.
+		// Set while it runs, and replaced by the answer: how far it has got,
+		// or what it is doing before it has begun (`stage`).
 		running: null,
 		result: null,
 		error: null,
@@ -178,6 +200,10 @@ export function openOptimiseDialog({
 
 	let handle = null;
 	const redraw = () => handle?.refresh();
+	/** When the search that goes was started. */
+	let began = 0;
+	/** The line that says how far it has got. */
+	let line = null;
 	const changed = () => { state.added = ''; onChange?.(snapshot()); redraw(); };
 	/** Takes the points of measured data for targets, and says what came of it. */
 	const aimAt = (sets) => {
@@ -203,6 +229,7 @@ export function openOptimiseDialog({
 		info: dialogInfo('optimise'),
 		title: 'Optimise',
 		wide: true,
+		onClose,
 		build(body) {
 			body.replaceChildren();
 
@@ -214,45 +241,42 @@ export function openOptimiseDialog({
 					+ 'a measurement, a regulatory limit, a number from another assessment.'));
 			}
 			const tlist = el('div', { className: 'opt-list' });
+			if (state.targets.length) tlist.append(heads('Endpoint', 'Read', 'Should be', 'Miss measured', 'Weight'));
+			// Of one series there may be many: a row for each point measured of it.
+			const names = rowNames(state.targets.map((t) => t.output));
 			state.targets.forEach((t, i) => {
-				const row = el('div', { className: 'opt-row' });
-				row.append(el('span', { className: 'opt-name', title: t.output }, t.output));
-
-				const when = el('select', { className: 'opt-when' });
+				const unit = units.get(t.output);
+				const name = names[i];
+				const when = el('select', { className: 'opt-when', 'aria-label': `When ${name} is read` });
 				for (const [key, w] of Object.entries(WHENS)) {
 					when.append(el('option', { value: key, selected: t.when === key }, w.label));
 				}
 				when.addEventListener('change', () => { t.when = when.value; changed(); });
-				row.append(when);
-
+				const read = under('Read', when);
 				if (t.when === 'at') {
 					// Any time of the run: a search has the model solved at
 					// the times its endpoints name, saved ones or not.
 					const at = numberBox(t.time, (v) => { t.time = isNumber(v) ? Number(v) : v; changed(); },
-						{ width: '6em', label: `When ${t.output} is read, in ${timeUnit}` });
+						{ width: '6em', label: `The time ${name} is read at, in ${timeUnit}` });
 					at.classList.add('opt-at');
-					row.append(at, el('span', { className: 'opt-eq' }, timeUnit));
+					read.append(at, el('span', { className: 'opt-eq' }, timeUnit));
 				}
 
-				row.append(el('span', { className: 'opt-eq' }, '='));
-				row.append(numberBox(t.value, (v) => { t.value = v; changed(); }));
-
-				const scale = el('select', { className: 'opt-scale' });
+				const scale = el('select', { className: 'opt-scale', 'aria-label': `How the miss of ${name} is measured` });
 				for (const [key, s] of Object.entries(SCALES)) {
 					scale.append(el('option', {
 						value: key, selected: t.scale === key, title: s.blurb,
 					}, s.label));
 				}
 				scale.addEventListener('change', () => { t.scale = scale.value; changed(); });
-				row.append(scale);
 
-				row.append(numberBox(t.weight ?? 1, (v) => { t.weight = Number(v) || 1; changed(); },
-					{ width: '4em' }));
-
-				const drop = el('button', { type: 'button', className: 'ghost icon', title: 'Remove' }, '×');
-				drop.addEventListener('click', () => { state.targets.splice(i, 1); changed(); });
-				row.append(drop);
-				tlist.append(row);
+				tlist.append(el('div', { className: 'opt-row' }, about(t.output, unit), read,
+					under('Should be', numberBox(t.value, (v) => { t.value = v; changed(); },
+						{ label: `What ${name} should be${unit ? `, in ${unit}` : ''}` })),
+					under('Miss measured', scale),
+					under('Weight', numberBox(t.weight ?? 1, (v) => { t.weight = isNumber(v) ? Number(v) : v; changed(); },
+						{ width: '4em', label: `The weight of ${name}` })),
+					dropButton(name, () => { state.targets.splice(i, 1); changed(); })));
 			});
 			tlist.classList.toggle('is-long', state.targets.length > LONG_LIST);
 			body.append(tlist);
@@ -303,29 +327,25 @@ export function openOptimiseDialog({
 					+ 'bounds will happily put a rate at 1e40 if that fits the numbers.'));
 			}
 			const vlist = el('div', { className: 'opt-list' });
+			if (state.variables.length) vlist.append(heads('Parameter', 'Now', 'From', 'To', 'Searched'));
 			state.variables.forEach((v, i) => {
 				const known = byVar.get(v.key);
-				const row = el('div', { className: 'opt-row' });
-				row.append(el('span', { className: 'opt-name', title: v.key }, v.key));
-				row.append(el('span', { className: 'opt-now mono', title: 'What the model holds now' },
-					fmt(known?.value)));
-				row.append(numberBox(v.lower, (x) => { v.lower = x; changed(); }));
-				row.append(el('span', { className: 'opt-eq' }, '…'));
-				row.append(numberBox(v.upper, (x) => { v.upper = x; changed(); }));
+				const unit = known?.unit;
+				const bound = (key, word) => under(word, numberBox(v[key], (x) => { v[key] = x; changed(); },
+					{ label: `${v.key} ${word.toLowerCase()}${unit ? `, in ${unit}` : ''}` }));
 
-				const space = el('select', { className: 'opt-space' });
+				const space = el('select', { className: 'opt-space', 'aria-label': `How ${v.key} is searched` });
 				for (const [key, s] of Object.entries(SPACES)) {
 					space.append(el('option', {
 						value: key, selected: v.space === key, title: s.blurb ?? '',
 					}, s.label));
 				}
 				space.addEventListener('change', () => { v.space = space.value; changed(); });
-				row.append(space);
 
-				const drop = el('button', { type: 'button', className: 'ghost icon', title: 'Remove' }, '×');
-				drop.addEventListener('click', () => { state.variables.splice(i, 1); changed(); });
-				row.append(drop);
-				vlist.append(row);
+				vlist.append(el('div', { className: 'opt-row' }, about(v.key, unit),
+					under('Now', el('span', { className: 'opt-now mono' }, fmt(known?.value))),
+					bound('lower', 'From'), bound('upper', 'To'), under('Searched', space),
+					dropButton(v.key, () => { state.variables.splice(i, 1); changed(); })));
 			});
 			body.append(vlist);
 			const addV = el('button', { type: 'button', className: 'ghost' }, 'Add parameters…');
@@ -380,12 +400,10 @@ export function openOptimiseDialog({
 			// not this problem, and saying so is the difference between a
 			// stale number and a wrong one.
 			const stale = !!state.result && state.ranWith !== JSON.stringify(snapshot());
-			if (state.error) body.append(el('p', { className: 'prob-warn' }, state.error));
+			if (state.error) body.append(el('p', { className: 'prob-warn' }, asRead(state.error)));
 			if (state.running) {
-				const p = state.running;
-				body.append(el('p', { className: 'pdf-summary mono' },
-					`${p.evals.toLocaleString()} evaluations · best ${fmt(p.best)}`
-					+ (p.values ? ` · ${p.values.map(fmt).join(', ')}` : '')));
+				line = el('p', { className: 'pdf-summary mono' }, soFar(state.running));
+				body.append(line);
 			}
 			if (state.result) {
 				body.append(resultBox(state.result, stale, {
@@ -445,8 +463,11 @@ export function openOptimiseDialog({
 				go.addEventListener('click', () => {
 					state.result = null;
 					state.error = null;
-					state.running = { evals: 0, best: Infinity, values: null };
+					state.precisionRunning = false;
+					state.precisionError = null;
+					state.running = { evals: 0, best: Infinity, values: null, stage: '' };
 					state.ranWith = JSON.stringify(snapshot());
+					began = performance.now();
 					redraw();
 					onRun(snapshot());
 				});
@@ -460,20 +481,59 @@ export function openOptimiseDialog({
 	});
 	if (measured[fit]) aimAt([measured[fit]]);
 
+	/** The search is over, with this to show for it. */
+	const finished = (result) => {
+		state.running = null;
+		state.result = result;
+		state.error = null;
+		state.precisionRunning = false;
+		state.precisionError = null;
+		redraw();
+	};
+	/**
+	 * Says how far it has got, in the line that says so and nowhere else. Told
+	 * twelve times a second, the window was drawn again as often, and a Stop
+	 * drawn anew between a press of it and its release was never pressed.
+	 */
+	const goesOn = (p) => {
+		if (!state.running) return;
+		state.running = p;
+		if (line) line.textContent = soFar(p);
+	};
 	return {
 		handle,
-		/** Whether a search is going: the page tells an engine it is still waiting while one is. */
-		get searching() { return state.running != null; },
-		progress(p) { state.running = p; state.result = null; redraw(); },
-		finished(result) {
+		progress: goesOn,
+		/** What it is doing before its first evaluation: building the model, starting an engine. */
+		stage(said) { goesOn({ ...state.running, stage: said }); },
+		finished,
+		/**
+		 * It was stopped, and the best it had come to is what there is: the
+		 * values, without what the endpoints come to at them, which a run at
+		 * them shows.
+		 */
+		stopped() {
+			const p = state.running;
+			if (!p) return;
+			const { variables: varied } = JSON.parse(state.ranWith);
+			finished({
+				ok: !!p.values && Number.isFinite(p.best), matched: false, reason: 'stopped',
+				evals: p.evals, ms: performance.now() - began, objective: p.best, targets: [], precision: null,
+				values: (p.values ?? []).map((value, i) => {
+					const { key, lower, upper, space: named } = varied[i];
+					const space = entryOf(SPACES, named) ?? SPACES.linear;
+					return {
+						key, value, was: Number(byVar.get(key)?.value),
+						pinned: boundOf(space.to(value), space.to(Number(lower)), space.to(Number(upper))),
+					};
+				}),
+			});
+		},
+		failed(message) {
 			state.running = null;
-			state.result = result;
-			state.error = null;
 			state.precisionRunning = false;
-			state.precisionError = null;
+			state.error = message;
 			redraw();
 		},
-		failed(message) { state.running = null; state.error = message; redraw(); },
 		/** How well the answer on screen is known, worked out after it. */
 		precision(m) {
 			state.precisionRunning = false;
@@ -482,6 +542,22 @@ export function openOptimiseDialog({
 			redraw();
 		},
 	};
+}
+
+/** How often the model has been worked out: `1 evaluation`, `1,204 evaluations`. */
+const tried = (n) => `${n.toLocaleString()} ${n === 1 ? 'evaluation' : 'evaluations'}`;
+
+/** How far a search has got: what it is doing, until it has tried its first values. */
+function soFar({ evals, best, values, stage }) {
+	if (!evals) return stage || 'Starting…';
+	return `${tried(evals)} · best ${fmt(best)}${values ? ` · ${values.map(fmt).join(', ')}` : ''}`;
+}
+
+/** What a search came to, in a few words. */
+function headline(r) {
+	if (r.reason === 'stopped') return r.ok ? 'The best found before it was stopped' : 'Stopped before anything had been found';
+	if (!r.ok) return 'Did not solve';
+	return r.matched ? 'Every endpoint matched, to within 1%' : 'The closest it could get';
 }
 
 /** What the answer was, in the words a reader can check it in. */
@@ -493,14 +569,10 @@ function resultBox(r, stale = false, { onPrecision = null, precisionRunning = fa
 			+ 'The values below still solved that problem; Optimise again for this one.'));
 	}
 	const pinned = r.values.filter((v) => v.pinned);
-	box.append(el('p', {},
-		el('b', {}, !r.ok ? 'Did not solve'
-			: r.matched ? `Every endpoint matched, to within 1%`
-				: 'The closest it could get'),
-		` — ${r.evals.toLocaleString()} evaluations in ${(r.ms / 1000).toFixed(1)} s, `
-		+ `${r.reason === 'budget' ? 'stopped at the evaluation limit'
-			: r.reason === 'stopped' ? 'stopped' : 'nothing improved it further'}. `
-		+ `Objective ${fmt(r.objective)}.`));
+	const ended = { budget: ', stopped at the evaluation limit', stopped: '' }[r.reason] ?? ', nothing improved it further';
+	box.append(el('p', {}, el('b', {}, headline(r)),
+		` — ${tried(r.evals)} in ${(r.ms / 1000).toFixed(1)} s${ended}.`
+		+ (r.ok || r.reason !== 'stopped' ? ` Objective ${fmt(r.objective)}.` : '')));
 	if (r.ok && pinned.length) {
 		// The first thing to check, and the one a number on its own does not
 		// say: the search was still going when it ran out of room.
@@ -530,7 +602,9 @@ function resultBox(r, stale = false, { onPrecision = null, precisionRunning = fa
 			el('td', { className: 'mono' }, off)));
 	}
 	table.append(tb);
-	box.append(table);
+	if (r.targets.length) box.append(table);
+	else if (r.ok) box.append(el('p', { className: 'hint' }, 'What the endpoints come to at these values is seen by running the model at them.'));
+	if (!r.values.length) return box;
 
 	const vt = el('table', { className: 'opt-table' });
 	vt.append(el('thead', {}, el('tr', {},

@@ -16,13 +16,14 @@
 import { el } from './parts.js';
 import { openModal } from './modal.js';
 import { dialogInfo } from './dialoginfo.js';
-import { freshCanvas, tokensOf, timeScale } from './canvasparts.js';
+import { fmtTime } from '../domain/timeseries.js';
+import { freshCanvas, tokensOf, timeScale, letterTimes } from './canvasparts.js';
 
 const COLOURS = ['--series-1', '--series-2', '--series-3', '--series-4', '--series-5', '--series-6'];
 const FALLBACK = ['#4a9eff', '#f08c3a', '#54c08a', '#d96c8a', '#9b7fe0', '#d8c15a'];
 
 /** The elasticities against time, on a scale that keeps zero in view. */
-function paint(canvas, t, curves) {
+function paint(canvas, t, curves, logTime) {
 	const made = freshCanvas(canvas, 420, 170);
 	if (!made) return;
 	const { ctx, w, h } = made;
@@ -47,8 +48,10 @@ function paint(canvas, t, curves) {
 	// Zero is always on the chart: the sign of an elasticity is half of what it
 	// says, and a scale that cropped zero would hide which side a curve is on.
 	if (lo === hi) { lo -= 1; hi += 1; }
-	const { at: sx, log: useLog } = timeScale(t, pad.l, pw);
+	const times = timeScale(t, pad.l, pw, logTime);
+	const { at: sx, log: useLog } = times;
 	const sy = (v) => pad.t + (1 - (v - lo) / (hi - lo)) * ph;
+	letterTimes(ctx, times, pad.l, pw, pad.t + ph + 4, ink);
 
 	ctx.font = '9px system-ui, sans-serif';
 	ctx.textAlign = 'right';
@@ -107,6 +110,7 @@ export function openLocalSensitivityPicker({
 		wide: true,
 		title: 'Sensitivity to a parameter',
 		subtitle: 'dy/dp, integrated alongside the model rather than differenced from two runs',
+		form: true,
 		// The subtitle is the claim; `exact` below says whether the driving
 		// term of the sensitivity equations lives up to it on this model.
 		build: (body) => {
@@ -231,23 +235,28 @@ export function openLocalSensitivityPicker({
  * @param {Array} opts.chosen   the parameters, with their values
  * @param {Array} opts.states   name, y, sens, elasticity
  * @param {string} opts.timeUnit
+ * @param {boolean} [opts.logTime]  whether the Chart's time axis is a log one, as this one's is then
  * @param {object} opts.stats
+ * @param {number} [opts.which]   the state it opens on
+ * @param {(which: number) => void} [opts.onWhich]   told of another chosen
  */
-export function openLocalSensitivityResult({ t, chosen, states, timeUnit = 'year', stats }) {
-	let which = 0;
+export function openLocalSensitivityResult({
+	t, chosen, states, timeUnit = 'year', logTime = true, stats, stale = false, which = 0, onWhich = null, onClose = null,
+}) {
 	const modal = openModal({
 		info: dialogInfo('dydp-result'),
 		wide: true,
 		title: 'Sensitivity to a parameter',
 		subtitle: `${stats.states.toLocaleString()} states solved in `
 			+ `${(stats.ms / 1000).toFixed(1)} s — elasticity, a relative change for a `
-			+ 'relative change',
+			+ `relative change${stale ? ' — of the model as it was before the latest edits' : ''}`,
+		onClose,
 		build: (body) => {
 			const pick = el('select', {});
 			states.forEach((s, i) => {
 				pick.append(el('option', { value: String(i), selected: i === which }, s.name));
 			});
-			pick.addEventListener('change', () => { which = Number(pick.value); modal.refresh(); });
+			pick.addEventListener('change', () => { which = Number(pick.value); onWhich?.(which); modal.refresh(); });
 			body.append(el('div', { className: 'pdf-row pdf-row-wide' },
 				el('label', {}, 'Of'), pick));
 
@@ -260,7 +269,7 @@ export function openLocalSensitivityResult({ t, chosen, states, timeUnit = 'year
 				key.append(el('span', { className: `sens-key-item c${i % 6}` }, c.label));
 			});
 			body.append(key);
-			requestAnimationFrame(() => paint(canvas, t, curves));
+			requestAnimationFrame(() => paint(canvas, t, curves, logTime));
 
 			// The numbers at the end of the run, which is the one time anybody
 			// quotes -- and the raw derivative beside the elasticity, since the
@@ -270,7 +279,7 @@ export function openLocalSensitivityResult({ t, chosen, states, timeUnit = 'year
 			const table = el('div', { className: 'sens-table' },
 				el('div', { className: 'sens-head' },
 					el('span', {}, 'Parameter'),
-					el('span', {}, `Elasticity at ${t[last]} ${timeUnit}`),
+					el('span', {}, `Elasticity at ${fmtTime(t[last])} ${timeUnit}`),
 					el('span', {}, 'dy/dp')));
 			chosen.forEach((p, j) => {
 				const e = s.elasticity[j][last];

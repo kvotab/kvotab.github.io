@@ -43,6 +43,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
+from ..indexlists import scenario_root
 from .csv import JS_WHITESPACE, is_js_boolean, js_string, js_to_number
 from .hdf5 import F32, F64, I32, STR, Group, dataset, group, put, write_hdf5
 
@@ -704,16 +705,11 @@ def _onto_axis(frm: Any, to: Any) -> Callable[[Any], Any]:
 
 
 def _scenario_list_name(project: Any, results: Any) -> str:
-    """The scenario list's name, as the page finds it: the model's list marked as
-    the scenario list, ``Scenarios`` where there is none."""
+    """The scenario list's name, as the page finds it: the list the model's
+    scenarios are the indices of, ``Scenarios`` where there is none."""
     raw = _project_dict(project) if project is not None else _project_dict(results.project)
-    for lst in (raw.get('index_lists') or []) if isinstance(raw, Mapping) else []:
-        if isinstance(lst, Mapping) and _truthy(lst.get('for_scenarios')):
-            return lst.get('name')
-    for lst in getattr(results.project, 'index_lists', None) or []:
-        if isinstance(lst, Mapping) and _truthy(lst.get('for_scenarios')):
-            return lst.get('name')
-    return 'Scenarios'
+    return (scenario_root(raw.get('index_lists') if isinstance(raw, Mapping) else None)
+            or scenario_root(getattr(results.project, 'index_lists', None)) or 'Scenarios')
 
 
 def scenarios_tree(runs: Mapping[str, Any], which: Optional[Sequence[Any]] = None, *, active: Optional[str] = None,

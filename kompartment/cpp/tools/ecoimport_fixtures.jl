@@ -663,10 +663,13 @@ xcase("Ecolego 4 layouts, an empty parameter model and no block model",
 # reading it so, with the class Ecolego 5 wrote beside it (none for one it could not read): every
 # family by every name, a list split at spaces, an empty number, one too many, a family this tool
 # has no kind for, a name Ecolego does not know, spaces of every kind, the numbers JavaScript
-# reads its own way, a word where a number goes, and Ecolego 6's spellings beside them.
+# reads its own way, a word where a number goes, the shares of a log-normal through two
+# percentiles (percent there, probabilities here), and Ecolego 6's spellings beside them.
 const IN_ORDER = [
     ("Logn4", "Logn4(0.3,1.5,0.1,0.9)"), ("Logn4", "lognorm4(2.0,1.5,0.5,8.0)"), ("Logn4", "lognormal4(2,3)"),
-    ("logn5", "logn5(0.05,1.0E-3,0.95,1.0E-1)"), ("logu", "logunif(1,100,2)"), ("logu", "loguniform(1,10)"),
+    ("logn5", "logn5(0.05,1.0E-3,0.95,1.0E-1)"), ("logn5", "logn5(5.0,1.0E-3,95.0,1.0E-1)"),
+    ("logn5", "logn(p1=0.9,x1=0.001,p2=99.1,x2=0.1,trmin=0.05,trmax=0.002)"), ("logn5", "logn(p1=5.0,x1=0.001,p2,x2=0.1)"),
+    ("logu", "logunif(1,100,2)"), ("logu", "loguniform(1,10)"),
     ("logu", "logu(1,10)"), ("unif", "uniform(0.2,0.3)"), ("unif", "unif(0,1,0.1,0.9)"),
     ("norm", "normal(1500.0,100.0,1200.0,1800.0)"), ("norm", "norm(0,1)"), ("logt", "logtriang(0.05,1.0,0.27)"),
     ("logt", "logtriangular(1,9,3)"), ("logt", "logt(1,9,3,2,8)"), ("logn", "lognormal(0.014,0.01,0.001)"),

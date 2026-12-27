@@ -14,7 +14,10 @@
  *        { type: 'progress', id, fraction }
  *        { type: 'done', id, payload }         every output described, no series
  *        { type: 'columns', id, indices, columns }
- *        { type: 'error', id, message, name, blockName }
+ *        { type: 'error', id, message, name, blockName, holds }   and which run is held here still
+ *        { type: 'cancelled' }                 and, once what was going has ended,
+ *        { type: 'settled', run, sample }      what is held here still
+ *        { type: 'question-failed', question, id, key, message }
  *
  * The results stay here. A run keeps only its states, and every other series is
  * worked out from them when a chart or a table asks -- so what crosses to the
@@ -32,10 +35,11 @@ import { buildSystem } from '../sim/builder.js';
 import { valuesAtStart } from '../sim/atstart.js';
 import * as fdlibm from '../domain/fdlibm.js';
 import { Project } from '../domain/project.js';
-import { stateCount } from '../domain/edit.js';
+import { endpoints, stateCount } from '../domain/edit.js';
+import { outputsFirst } from '../domain/outputs.js';
 import { heldSums, sumsMissing } from '../domain/appinputs.js';
 import {
-	runProbabilistic, realisationOf, designFor, valueSet, quantiles, meanOf, medianSpread, timeMajor, sampleFrame,
+	runProbabilistic, realisationOf, designFor, isSample, valueSet, quantiles, meanOf, medianSpread, timeMajor, sampleFrame,
 	inputsOf,
 } from '../sim/probabilistic.js';
 import { openPart, runSplitRealisations } from '../sim/splitdesign.js';
@@ -44,17 +48,19 @@ import {
 } from '../sim/spread.js';
 import { runPool, workersFor, realisationBytes, engineWorkers } from './prob-pool.js';
 import { ranked, overTime, regressionMeasures, firstOrderIndex } from '../domain/sensitivity.js';
-import { categoriesOf, classify, includeMask, statisticOf } from '../domain/categories.js';
+import { categoriesOf, classify, includeMask, sortsBy, statisticOf } from '../domain/categories.js';
 import {
 	gsaTable, gsaMain, easi, deltaMoment, mutualInformation, rsa, normalScores, averageRanks,
 } from '../domain/gsa.js';
 import { streamFor, uniforms } from '../domain/sample.js';
+import { curvesApart, opensOn, readingOf, unsureOf } from '../domain/sweep.js';
 import { pawn, discrepancyShares, rankProbabilities } from '../domain/salib.js';
 import {
 	sortedColumn, describeSample, histogram, histogramTogether, cumulativePoints, probabilityOf,
 } from '../domain/distribution.js';
 import { calibrate, calibrationPrecision, variablesOf } from '../sim/calibrate.js';
 import { checkRun } from '../sim/checkrun.js';
+import { EVERY_SOLVER, solvedHere, verifyAll } from '../sim/verify.js';
 import { flowAccount, heldAndCarried } from '../sim/flows.js';
 import { chainProfile } from '../sim/profiles.js';
 import { sceneFlows } from '../sim/sceneflows.js';
@@ -68,6 +74,7 @@ import {
 } from '../io/dataset.js';
 import { unzip } from '../io/zip.js';
 import { solveSettingsKey } from '../domain/fingerprint.js';
+import { engineFetch } from '../sim/engineserver.js';
 import { inSeconds } from '../domain/runlog.js';
 import { EngineResults } from './engine-results.js';
 import { EngineSample, columnOf, rowOf } from './engine-sample.js';
@@ -167,29 +174,44 @@ function inTurn(job) {
 /**
  * A question about the sample that could not be answered: `gone` (or `refused`,
  * for a reply that says so its own way) where the engine holding the sample has
- * let it go -- and it is let go of here too -- and an error otherwise.
+ * let it go -- and it is let go of here too -- and otherwise a failure, after
+ * which it can be asked again.
  */
 function sampleFailed(type, msg, e, held, refused = { gone: true }) {
 	if (e?.gone) {
 		if (lastProb === held) lastProb = null;
-		self.postMessage({ type, id: msg.id, ...refused });
+		self.postMessage({ type, id: msg.id, key: msg.key ?? null, ...refused });
 		return;
 	}
-	self.postMessage({
-		type: 'error', id: msg.id, name: e.name, message: e.message, blockName: e.blockName ?? null, hint: e.hint ?? null,
-	});
+	questionFailed(msg, e);
 }
+
+/**
+ * A question that could not be answered -- about runs already made, which are
+ * held all the same, or about the model: which question it was (`question`, its
+ * message's type, and `key`, where it was asked under one), for the page to stop
+ * whatever waits for the answer. Not an `error`, which is a run's: that one takes
+ * the page out of the run it is in, and is dropped once another run has been
+ * made, where whoever had asked waited on.
+ */
+function questionFailed(msg, e) {
+	self.postMessage({ ...whatFailed(e), type: 'question-failed', question: msg.type, id: msg.id, key: msg.key ?? null });
+}
+
+/** What went wrong, as the page takes it (`showError` in ../ui/app.js). */
+const whatFailed = (e) => ({
+	name: e.name ?? 'Error', message: e.message ?? String(e), blockName: e.blockName ?? null, hint: e.hint ?? null, stack: e.stack ?? '',
+});
 
 /**
  * Tells the page that what it asked for under `id` failed: what went wrong,
  * the block it is about where the error names one, and what to try where it
- * says.
+ * says. And where in the program it was, which the page puts in its report when
+ * the mistake is the program's own (../ui/faults.js). And which run is held here
+ * still, if any (`holds`): the one before may have been let go (`letLastGo`).
  */
-function postError(id, e) {
-	self.postMessage({
-		type: 'error', id, name: e.name ?? 'Error',
-		message: e.message ?? String(e), blockName: e.blockName ?? null, hint: e.hint ?? null,
-	});
+function postError(id, e, more = {}) {
+	self.postMessage({ ...whatFailed(e), ...more, type: 'error', id, holds: last?.id ?? null });
 }
 
 /**
@@ -205,11 +227,24 @@ function postDone(message, results) {
 	self.postMessage({ ...message, payload: packPayload(message.payload, results?.page?.byBlock ?? null) });
 }
 
+/**
+ * Which output the answer of a design is for first: the line the chart shows,
+ * where the runs kept it, or else what a chart of the model would open on. So a
+ * window does not arrive on one output and move to another.
+ */
+function openedOn(result, { wantLabel, project }) {
+	const shown = wantLabel == null ? -1 : result.outputs.findIndex((o) => o.label === wantLabel);
+	return shown >= 0 ? shown : outputsFirst(result.outputs, endpoints(project))[0] ?? 0;
+}
+
 /** The last tornado, so its table can be read for another output. */
 let lastTornado = null;
 
 /** The last sensitivity design and its runs, likewise. */
 let lastGsa = null;
+
+/** And the last sweep. */
+let lastSweep = null;
 
 /**
  * The tornado read for one output: what each swung input did to it.
@@ -217,7 +252,8 @@ let lastGsa = null;
  * Point 0 is everything at the model's values; point 2s+1 is input s at its
  * low, 2s+2 at its high. Sorted by the size of the swing, the way the chart
  * is drawn, with the inputs that moved nothing at the bottom rather than
- * dropped -- "this input does not reach this output" is an answer too.
+ * dropped -- "this input does not reach this output" is an answer too. So a
+ * row's place says nothing of its runs, and each names its own (`points`).
  */
 function tornadoTable(result, index, stat, at) {
 	const k = Math.min(result.values.length - 1, Math.max(0, Number(index) || 0));
@@ -235,6 +271,7 @@ function tornadoTable(result, index, stat, at) {
 			high: statisticOf(values, times, 2 * s2 + 2, stat, at),
 			lowInput: result.samples[plan][2 * s2 + 1],
 			highInput: result.samples[plan][2 * s2 + 2],
+			points: { low: 2 * s2 + 1, high: 2 * s2 + 2 },
 		};
 	});
 	for (const r of rows) {
@@ -242,6 +279,67 @@ function tornadoTable(result, index, stat, at) {
 	}
 	rows.sort((a, b) => (Number.isNaN(b.swing) ? -1 : b.swing) - (Number.isNaN(a.swing) ? -1 : a.swing));
 	return { index: k, stat, at, central, rows };
+}
+
+/**
+ * A sweep read for some of its outputs: one number of each run, run 0 -- the
+ * model at its own values -- first, and the curves of one output over time,
+ * run after run, where they are asked for. Which value a run was at the page
+ * knows: it laid the sweep out (../domain/sweep.js).
+ *
+ * @param {object} result
+ * @param {{indices: number[], stat: string, at: number, curves?: boolean}} ask
+ */
+function sweepAnswer(result, { indices = [0], stat = 'max', at = 0, curves = false }) {
+	const { values } = result;
+	const asked = indices.filter((k) => k >= 0 && k < values.length);
+	return {
+		indices: asked, stat, at,
+		y: asked.map((k) => sweepReadings(result, k, stat, at)),
+		curves: curves && asked.length ? Float64Array.from(values[asked[0]]) : null,
+	};
+}
+
+/** One output's number in each run of a sweep. */
+const sweepReadings = ({ values, t, iterations }, k, stat, at) => (
+	Float64Array.from({ length: iterations }, (_, i) => readingOf(values[k], t, i, stat, at)));
+
+/** How many outputs are looked through for one that a sweep's inputs reach. */
+const MOST_LOOKED_AT = 2000;
+
+/**
+ * The first answer of a sweep: for the output `openedOn` names, or, where the
+ * inputs do not move that one, for one that they do -- and then `meant` is the
+ * one it would have been, and how far that goes. A level line is an answer too,
+ * but not the one that was hoped for by whoever moved an input to see what it
+ * does.
+ */
+function firstSweepAnswer(result, msg) {
+	const { outputs, values, t, stats } = result;
+	const meant = openedOn(result, msg);
+	const known = new Map();
+	const apart = (k) => {
+		if (!known.has(k)) known.set(k, curvesApart(values[k], t.length));
+		return known.get(k);
+	};
+	const another = (moves) => {
+		const first = outputsFirst(outputs, endpoints(msg.project)).find(moves);
+		if (first !== undefined) return first;
+		// From the end of the list, where what a model comes to stands, and
+		// among its flows, which come after that, only where nothing else
+		// moves: the first of the last block that does.
+		const among = (one) => {
+			const some = outputs.map((o, k) => ({ o, k })).filter(one).slice(-MOST_LOOKED_AT);
+			const last = some.findLast(({ k }) => moves(k));
+			return last && some.find(({ o, k }) => o.block === last.o.block && moves(k)).k;
+		};
+		return among(({ o }) => o.kind !== 'parameter' && o.kind !== 'transfer') ?? among(({ o }) => o.kind === 'transfer');
+	};
+	const shown = opensOn(meant, another, apart, unsureOf(stats.sweep.rtol));
+	return {
+		...sweepAnswer(result, { indices: [shown], stat: msg.stat, at: msg.at }),
+		...(shown === meant ? {} : { meant: { index: meant, apart: apart(meant) } }),
+	};
 }
 
 /**
@@ -409,6 +507,7 @@ function startSlice(msg, keep, slice, on) {
 			varied: msg.varied ?? null,
 			tornado: msg.tornado ?? null,
 			gsa: msg.gsa ?? null,
+			sweep: msg.sweep ?? null,
 			from: slice.from,
 			to: slice.to,
 			// The reader's go-ahead for a sample past what every machine can
@@ -1002,7 +1101,7 @@ async function runReplaySplit(id, real, plan, text) {
 		inputs: {
 			...inputsOf(system, design), i: index, seed: design.seed ?? 1,
 			// A tornado's points draw no events (`applyPoint`).
-			sample: !design.stats?.tornado && !design.stats?.gsa,
+			sample: isSample(design),
 		},
 		layers: wholeLayers(system, project),
 	};
@@ -1418,7 +1517,7 @@ class LocalSample {
 
 	// Copied out of the arrays the sample is held in, so they can be handed
 	// over and the sample stays here to be asked about.
-	async entries({ stamp = null } = {}) { return sampleEntries(this.result, { stamp }); }
+	async entries({ stamp = null, drawn = null } = {}) { return sampleEntries(this.result, { stamp, drawn }); }
 
 	forget() {}
 }
@@ -1492,11 +1591,13 @@ async function holdSample(id, sample, project, { keep = true } = {}) {
 		precision: result.precision ?? 'double',
 		inputs: result.samples?.length ?? 0,
 		stats: result.stats,
+		// What it was drawn by, of one that a file brought with that in it.
+		...(result.drawn ? { drawn: result.drawn } : {}),
 		plan: result.plan.map((e) => ({
 			name: e.name, index: e.index, kind: e.spec?.kind,
 		})),
 		screen: sorted ? {
-			counts: sorted.counts, missing: sorted.missing,
+			counts: sorted.counts, missing: sorted.missing, of: categories.map(sortsBy),
 			kept: kept(mask, result.iterations),
 		} : null,
 	};
@@ -1584,6 +1685,7 @@ async function runSplitDesign(msg, { project, system }, split, onProgress) {
 		varied: msg.varied ?? null,
 		tornado: msg.tornado ?? null,
 		gsa: msg.gsa ?? null,
+		sweep: msg.sweep ?? null,
 		keep: msg.keep,
 		sums: msg.sums,
 		system,
@@ -1618,9 +1720,9 @@ async function runSplitDesign(msg, { project, system }, split, onProgress) {
 }
 
 /**
- * Runs a design -- a sample or a tornado -- over the pool, or here.
+ * Runs a design -- a sample, a tornado, a sweep -- over the pool, or here.
  *
- * The one launch for both, so a tornado gets the same cores, the same progress
+ * The one launch for all, so a tornado gets the same cores, the same progress
  * reports and the same Stop as a probabilistic run: it is the same shape of
  * job, a set of independent integrations of one built model.
  */
@@ -1653,13 +1755,14 @@ async function runDesign(msg) {
 	// the page says, from the run it has, or from the build a design needs.
 	let shape = msg.shape?.states > 0 && msg.shape?.times > 0 ? msg.shape : null;
 	let built = null;
-	if (msg.tornado || msg.gsa) {
+	if (msg.tornado || msg.gsa || msg.sweep) {
 		const started = Date.now();
 		const p = new Project(project);
 		const system = buildSystem(p);
 		built = { project: p, system, buildMs: Date.now() - started };
 		const d = designFor(p, system, {
-			tornado: msg.tornado ?? null, gsa: msg.gsa ?? null, varied: msg.varied ?? null, seed: msg.seed,
+			tornado: msg.tornado ?? null, gsa: msg.gsa ?? null, sweep: msg.sweep ?? null,
+			varied: msg.varied ?? null, seed: msg.seed,
 		});
 		iterations = d.iterations;
 		gsaDesign = d.gsaDesign ?? null;
@@ -1710,6 +1813,7 @@ async function runDesign(msg) {
 			varied: only.varied ?? null,
 			tornado: only.tornado ?? null,
 			gsa: only.gsa ?? null,
+			sweep: only.sweep ?? null,
 			keep: only.keep,
 			sums: only.sums,
 			signal: only.signal,
@@ -1785,9 +1889,7 @@ function engineError(said) {
 /** Tells the server to stop the job, if there is one. Kept alive, since a Stop may be followed by this worker's end. */
 function stopRemote() {
 	if (!remote) return;
-	fetch(`/engine/jobs/${remote.job}/cancel`, {
-		method: 'POST', headers: { 'X-Kompartment-Token': remote.token }, keepalive: true,
-	}).catch(() => {});
+	engineFetch(`/engine/jobs/${remote.job}/cancel`, remote.token, { method: 'POST', keepalive: true }).catch(() => {});
 }
 
 /**
@@ -1800,15 +1902,14 @@ function stopRemote() {
  */
 async function engineArchive(msg, kind, options, { raw = false, onDetail = null } = {}) {
 	const { id, engine } = msg;
-	const headers = { 'X-Kompartment-Token': engine.token };
 	const say = (stage) => self.postMessage({ type: 'loading', id, stage, detail: engine.name });
 	const aborted = () => new SolverError('Simulation aborted', 0);
 	say('engine-sending');
 	let res;
 	try {
-		res = await fetch('/engine/jobs', {
-			method: 'POST',
-			headers: { ...headers, 'Content-Type': 'application/json' },
+		res = await engineFetch('/engine/jobs', engine.token, {
+			method: 'POST', large: true,
+			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ kind, engine: engine.name, client: engine.client, model: msg.project, options }),
 		});
 	} catch (e) {
@@ -1829,7 +1930,7 @@ async function engineArchive(msg, kind, options, { raw = false, onDetail = null 
 			if (cancelled) throw aborted();
 			let s;
 			try {
-				s = await (await fetch(`/engine/jobs/${asked.id}`, { headers })).json();
+				s = await (await engineFetch(`/engine/jobs/${asked.id}`, engine.token)).json();
 			} catch (e) {
 				throw engineFault(engine, `stopped answering (${e.message ?? e})`);
 			}
@@ -1869,7 +1970,7 @@ async function engineArchive(msg, kind, options, { raw = false, onDetail = null 
 			}
 		}
 		say('engine-receiving');
-		const got = await fetch(`/engine/jobs/${asked.id}/archive`, { headers });
+		const got = await engineFetch(`/engine/jobs/${asked.id}/archive`, engine.token);
 		if (!got.ok) throw engineFault(engine, `kept no archive of the run (the server answered ${got.status})`);
 		const bytes = await got.arrayBuffer();
 		return raw ? { bytes, job: asked.id } : { entries: await unzip(bytes), job: asked.id };
@@ -1936,15 +2037,14 @@ async function runOnEngine(msg) {
  */
 async function openOnEngine(msg) {
 	const { id, project, engine, file } = msg;
-	const headers = { 'X-Kompartment-Token': engine.token };
 	// Handed over by the page already, as it read the model (`handOver`), or here.
 	const handed = { file: msg.handed ?? null };
 	if (!handed.file) {
 		self.postMessage({ type: 'loading', id, stage: 'engine-handing', detail: engine.name });
 		let res;
 		try {
-			res = await fetch(`/engine/files?client=${encodeURIComponent(engine.client)}`, {
-				method: 'POST', headers: { ...headers, 'Content-Type': 'application/zip' }, body: file,
+			res = await engineFetch(`/engine/files?client=${encodeURIComponent(engine.client)}`, engine.token, {
+				method: 'POST', large: true, headers: { 'Content-Type': 'application/zip' }, body: file,
 			});
 		} catch (e) {
 			throw engineFault(engine, `could not be handed the file (${e.message ?? e})`);
@@ -1981,7 +2081,7 @@ async function openOnEngine(msg) {
 		}, results);
 		if (msg.sample) await openSampleOnEngine(msg, handed.file);
 	} finally {
-		fetch(`/engine/files/${handed.file}/forget`, { method: 'POST', headers }).catch(() => {});
+		engineFetch(`/engine/files/${handed.file}/forget`, engine.token, { method: 'POST' }).catch(() => {});
 	}
 	return true;
 }
@@ -2073,7 +2173,7 @@ async function replayOnEngine(msg) {
 	const { index, iterations, values } = data.meta.replayed;
 	postDone({
 		type: 'done', id,
-		replayed: { index, iterations, seed: msg.seed, tornado: !!msg.tornado, values },
+		replayed: { index, iterations, seed: msg.seed, tornado: !!msg.tornado, of: msg.of ?? null, values },
 		payload: { ...donePayload(results, outputs), engine: engine.name },
 		log: Array.isArray(data.meta.log) ? data.meta.log : null,
 	}, results);
@@ -2211,9 +2311,14 @@ async function probabilisticOnEngine(msg) {
 /**
  * A tornado's or a sensitivity design's runs: on the engine the page chose, or
  * here -- also where that engine does not run such a design, which the bar says.
+ * No engine runs a sweep.
  */
 async function designHere(msg) {
 	if (!msg.engine) return runDesign(msg);
+	if (msg.sweep) {
+		self.postMessage({ type: 'loading', id: msg.id, stage: 'engine-elsewhere', detail: msg.engine.name });
+		return runDesign({ ...msg, engine: null });
+	}
 	try {
 		return await designOnEngine(msg);
 	} catch (e) {
@@ -2269,6 +2374,65 @@ async function designOnEngine(msg) {
 		flat: undefined,
 		drawnFrom: undefined,
 		...(d.gsaDesign ? { gsaDesign: d.gsaDesign } : {}),
+	};
+}
+
+/**
+ * How an engine solves the problems an installation is verified with: the `how`
+ * of ../sim/verify.js, from the jobs the page asks for a run, a sample, a
+ * sensitivity design and dy/dp. A run is kept there and its series asked for by
+ * name, so that what is set against the exact values is what a chart would have
+ * drawn.
+ *
+ * Asked as a page of its own (`client`): the run the engine keeps for this page
+ * is not a problem's to replace. Each is let go of as soon as it is read.
+ */
+function solvedOnEngine(msg) {
+	const engine = { ...msg.engine, client: `${msg.engine.client}#verify#` };
+	const asked = (project) => ({ id: msg.id, engine, project, limits: msg.limits ?? null, cores: msg.cores ?? null });
+	return {
+		run: async (model, labels) => {
+			const { entries, job } = await engineArchive(asked(model), 'run', KEPT);
+			const data = readDataset(entries);
+			if (!data) throw engineFault(engine, 'sent back no run');
+			const results = data.meta.onEngine ? restoreOnEngine(model, data, { engine, job }) : restoreRun(model, data);
+			try {
+				const outputs = results.outputs();
+				const place = new Map(Array.from({ length: outputs.length }, (_, i) => [outputs.at(i).label, i]));
+				const there = labels.filter((label) => place.has(label));
+				const read = await seriesOf({ results, outputs }, there.map((label) => place.get(label)));
+				return {
+					t: results.t,
+					series: labels.map((label) => read[there.indexOf(label)] ?? null),
+					states: results.onEngine ? results.stateCount : results.system.layout.nstate,
+					steps: results.stats?.nsteps ?? null,
+					solver: results.stats?.solver ?? null,
+				};
+			} finally {
+				if (results.onEngine) results.forget();
+			}
+		},
+		sample: async (model, { iterations = null, seed = 1, gsa = null }) => {
+			const its = asked(model);
+			if (gsa) return designOnEngine({ ...its, seed, gsa });
+			const { entries } = await engineArchive(its, 'probabilistic', {
+				iterations, seed, latin: true, blocks: null, varied: null, large: false, workers: engineAtOnce(its, iterations), threads: engineThreads(its),
+			});
+			const sample = readSample(entries);
+			if (!sample) throw engineFault(engine, 'sent back no sample');
+			const r = sampleResult(sample);
+			// The parameters that were drawn, told apart from what was solved, as a sample made here has them.
+			const drawn = r.outputs.flatMap((output, k) => (r.flat[k] && r.samples[r.drawnFrom[k]] ? [{ output, k: r.drawnFrom[k] }] : []));
+			return { ...r, inputs: drawn };
+		},
+		rates: async (model, parameters) => {
+			const r = await sensitivityOnEngine({ ...asked(model), parameters });
+			return { t: r.t, of: (state, by) => r.states.find((s) => s.name === state)?.sens[parameters.indexOf(by)] ?? null };
+		},
+		solvers: EVERY_SOLVER,
+		stopped: () => cancelled,
+		// The server gone, or the engine: nothing is known of the problems, and none of them has failed.
+		lost: (e) => e?.name === 'Engine',
 	};
 }
 
@@ -2343,9 +2507,8 @@ async function openHere(msg, data) {
 
 /** A run in a file that would not open, said as such: the model in the file is open all the same. */
 function postOpenFailed(id, e) {
-	self.postMessage({
-		type: 'error', id, name: e.name ?? 'Results',
-		message: e.message ?? String(e), blockName: null,
+	postError(id, e, {
+		name: e.name ?? 'Results', blockName: null,
 		hint: e.hint ?? 'The model in the file opens on its own — press Open again '
 			+ 'and it will load without the stored run.',
 	});
@@ -2630,7 +2793,17 @@ function describeOutputs(result) {
  */
 let preview = null;
 
-self.onmessage = async (ev) => {
+/** The messages being answered now, a promise for each: what a Stop waits for the end of. */
+const under = new Set();
+
+self.onmessage = (ev) => {
+	const job = answer(ev);
+	under.add(job);
+	job.then(() => under.delete(job), (e) => { under.delete(job); throw e; });
+	return job;
+};
+
+async function answer(ev) {
 	const msg = ev.data;
 
 	if (msg.type === 'start-values') {
@@ -2679,6 +2852,12 @@ self.onmessage = async (ev) => {
 		// terminate. A deterministic run never answers this, because it is one
 		// long synchronous call -- which is why terminating exists.
 		self.postMessage({ type: 'cancelled' });
+		// And once what was going has come to its end, that too, with what is
+		// held here still: the run and the sample from before it, which this
+		// worker goes on answering for if the page keeps it (`cancelSimulation`
+		// in ../ui/app.js).
+		await Promise.allSettled([...under]);
+		self.postMessage({ type: 'settled', run: last?.id ?? null, sample: lastProb?.id ?? null });
 		return;
 	}
 
@@ -2697,15 +2876,11 @@ self.onmessage = async (ev) => {
 			self.postMessage({ type: 'columns', id: msg.id, indices, columns },
 				columns.map((c) => c.buffer));
 		} catch (e) {
-			// An engine that could not send them leaves the run as it was:
-			// said, and asked again later.
-			if (e.name === 'Engine') {
-				const indices = (Array.isArray(msg.indices) ? msg.indices : []).filter((i) => Number.isInteger(i));
-				self.postMessage({ type: 'columns-failed', id: msg.id, indices, name: e.name, message: e.message,
-					hint: e.hint ?? null });
-				return;
-			}
-			self.postMessage({ type: 'error', id: msg.id, name: e.name, message: e.message, blockName: e.blockName ?? null });
+			// The run is as it was, and they are asked for again the next time
+			// they are drawn -- but not where the engine holding it has let it go
+			// (`gone`).
+			const indices = (Array.isArray(msg.indices) ? msg.indices : []).filter((i) => Number.isInteger(i));
+			self.postMessage({ ...whatFailed(e), type: 'columns-failed', id: msg.id, indices, gone: !!e.gone });
 		}
 		return;
 	}
@@ -2720,12 +2895,7 @@ self.onmessage = async (ev) => {
 			const values = await groupSums(last, groups);
 			self.postMessage({ type: 'sums', id: msg.id, key: msg.key, values }, values.map((v) => v.buffer));
 		} catch (e) {
-			if (e.name === 'Engine') {
-				self.postMessage({ type: 'sums-failed', id: msg.id, key: msg.key, name: e.name, message: e.message,
-					hint: e.hint ?? null });
-				return;
-			}
-			self.postMessage({ type: 'error', id: msg.id, name: e.name, message: e.message, blockName: e.blockName ?? null });
+			self.postMessage({ ...whatFailed(e), type: 'sums-failed', id: msg.id, key: msg.key, gone: !!e.gone });
 		}
 		return;
 	}
@@ -2754,6 +2924,7 @@ self.onmessage = async (ev) => {
 				varied: msg.varied ?? null,
 				tornado: msg.tornado ?? null,
 				gsa: msg.gsa ?? null,
+				sweep: msg.sweep ?? null,
 				keep: keeps,
 				sums: heldSums(msg.blocks),
 				large: msg.large === true,
@@ -2852,7 +3023,7 @@ self.onmessage = async (ev) => {
 			}
 			const held = lastProb;
 			try {
-				const percentiles = msg.percentiles ? percentilesFor(msg.percentiles) : held.percentiles;
+				const percentiles = percentilesFor(msg.percentiles);
 				const bands = await held.sample.bands(percentiles, held.mask);
 				if (lastProb !== held) {
 					self.postMessage({ type: 'prob-bands', id: msg.id, gone: true });
@@ -2903,7 +3074,7 @@ self.onmessage = async (ev) => {
 				self.postMessage({
 					type: 'prob-categories', id: msg.id,
 					screen: sorted ? {
-						counts: sorted.counts, missing: sorted.missing,
+						counts: sorted.counts, missing: sorted.missing, of: categories.map(sortsBy),
 						kept: kept(mask, result.iterations),
 					} : null,
 					quantiles: held.percentiles,
@@ -3047,7 +3218,7 @@ self.onmessage = async (ev) => {
 	if (msg.type === 'prob-hist') {
 		await inTurn(async () => {
 			if (!lastProb || lastProb.id !== msg.id) {
-				self.postMessage({ type: 'prob-hist', id: msg.id, gone: true });
+				self.postMessage({ type: 'prob-hist', id: msg.id, key: msg.key, gone: true });
 				return;
 			}
 			const held = lastProb;
@@ -3072,7 +3243,7 @@ self.onmessage = async (ev) => {
 				const ks = (msg.indices ?? []).map(Number).filter((k) => result.outputs[k]);
 				const columns = await held.sample.columns(ks, at);
 				if (lastProb !== held) {
-					self.postMessage({ type: 'prob-hist', id: msg.id, gone: true });
+					self.postMessage({ type: 'prob-hist', id: msg.id, key: msg.key, gone: true });
 					return;
 				}
 				const samples = columns.map((c) => sortedColumn(c, 1, result.iterations, 0, mask));
@@ -3092,7 +3263,7 @@ self.onmessage = async (ev) => {
 					};
 				});
 				self.postMessage({
-					type: 'prob-hist', id: msg.id, at, t: result.t, items, of: result.iterations,
+					type: 'prob-hist', id: msg.id, key: msg.key, at, t: result.t, items, of: result.iterations,
 					// All of them in the same bins, for one picture of them together.
 					together: samples.length > 1 ? histogramTogether(samples, msg.bins ?? null, msg.scale ?? 'auto') : null,
 				});
@@ -3114,7 +3285,7 @@ self.onmessage = async (ev) => {
 	if (msg.type === 'prob-points') {
 		await inTurn(async () => {
 			if (!lastProb || lastProb.id !== msg.id) {
-				self.postMessage({ type: 'prob-points', id: msg.id, gone: true });
+				self.postMessage({ type: 'prob-points', id: msg.id, key: msg.key, gone: true });
 				return;
 			}
 			const held = lastProb;
@@ -3134,7 +3305,7 @@ self.onmessage = async (ev) => {
 				const got = new Map();
 				(await held.sample.columns(asked, at)).forEach((column, j) => got.set(asked[j], column));
 				if (lastProb !== held) {
-					self.postMessage({ type: 'prob-points', id: msg.id, gone: true });
+					self.postMessage({ type: 'prob-points', id: msg.id, key: msg.key, gone: true });
 					return;
 				}
 				const take = (raw) => {
@@ -3145,7 +3316,7 @@ self.onmessage = async (ev) => {
 					return out;
 				};
 				const x = take(msg.x);
-				if (!x) { self.postMessage({ type: 'prob-points', id: msg.id, gone: true }); return; }
+				if (!x) { self.postMessage({ type: 'prob-points', id: msg.id, key: msg.key, gone: true }); return; }
 				const ys = [];
 				const move = [x.buffer];
 				for (const k of msg.ys ?? []) {
@@ -3158,7 +3329,7 @@ self.onmessage = async (ev) => {
 				// the third point need not be the third realisation.
 				const realisations = Int32Array.from(rows);
 				self.postMessage({
-					type: 'prob-points', id: msg.id, at, t: result.t, realisations,
+					type: 'prob-points', id: msg.id, key: msg.key, at, t: result.t, realisations,
 					x: { index: Number(msg.x), values: x }, ys, of: result.iterations,
 				}, [...move, realisations.buffer]);
 			} catch (e) {
@@ -3255,6 +3426,8 @@ self.onmessage = async (ev) => {
 				replayed: {
 					index: r.index, iterations: r.iterations, seed: msg.seed,
 					tornado: !!msg.tornado,
+					// Which input was where, of a tornado's: the page's own words.
+					of: msg.of ?? null,
 					values: r.values,
 				},
 				payload: donePayload(results, outputs, listed?.byBlock ?? null),
@@ -3284,7 +3457,7 @@ self.onmessage = async (ev) => {
 				t: result.t,
 				points: result.iterations,
 				stats: result.stats,
-				table: tornadoTable(result, msg.index ?? 0, msg.stat ?? 'max', msg.at ?? 0),
+				table: tornadoTable(result, openedOn(result, msg), msg.stat ?? 'max', msg.at ?? 0),
 			});
 		} catch (e) {
 			if (e === STOPPED || cancelled) return;
@@ -3304,20 +3477,60 @@ self.onmessage = async (ev) => {
 			const result = await designHere({ ...msg });
 			if (!result) return;
 			lastGsa = { id, result };
-			// Opened on the line the chart shows, when the design kept it, so
-			// the dialog does not arrive on one output and move to another.
-			const wanted = msg.wantLabel ? result.outputs.findIndex((o) => o.label === msg.wantLabel) : -1;
 			self.postMessage({
 				type: 'gsa', id,
 				outputs: describeOutputs(result),
 				t: result.t,
 				points: result.iterations,
 				stats: result.stats,
-				answer: gsaAnswer(result, wanted >= 0 ? wanted : (msg.index ?? 0), msg.stat ?? 'max', msg.at ?? 0),
+				answer: gsaAnswer(result, openedOn(result, msg), msg.stat ?? 'max', msg.at ?? 0),
 			});
 		} catch (e) {
 			if (e === STOPPED || cancelled) return;
 			postError(id, e);
+		}
+		return;
+	}
+
+	// A sweep: one or two parameters, each at a row of values. The same pool
+	// and the same Stop again, and the answer for another output, another
+	// reading or the curves themselves is read out of the runs.
+	if (msg.type === 'sweep') {
+		cancelled = false;
+		const { id } = msg;
+		try {
+			self.postMessage({ type: 'loading', id, stage: 'building' });
+			const result = await designHere(msg);
+			if (!result) return;
+			// Not one run came through, the model at its own values among them.
+			if (result.stats.failed >= result.iterations) {
+				throw new Error(`None of the ${result.iterations} runs finished. The first of them, ${result.stats.trouble[0] ?? ''}`);
+			}
+			lastSweep = { id, result };
+			self.postMessage({
+				type: 'sweep', id,
+				outputs: describeOutputs(result),
+				t: result.t,
+				points: result.iterations,
+				stats: result.stats,
+				answer: firstSweepAnswer(result, msg),
+			});
+		} catch (e) {
+			if (e === STOPPED || cancelled) return;
+			postError(id, e);
+		}
+		return;
+	}
+
+	if (msg.type === 'sweep-table') {
+		if (!lastSweep || lastSweep.id !== msg.id) {
+			self.postMessage({ type: 'sweep-table', id: msg.id, gone: true });
+			return;
+		}
+		try {
+			self.postMessage({ type: 'sweep-table', id: msg.id, answer: sweepAnswer(lastSweep.result, msg) });
+		} catch (e) {
+			questionFailed(msg, e);
 		}
 		return;
 	}
@@ -3333,7 +3546,7 @@ self.onmessage = async (ev) => {
 				answer: gsaAnswer(lastGsa.result, msg.index ?? 0, msg.stat ?? 'max', msg.at ?? 0),
 			});
 		} catch (e) {
-			self.postMessage({ type: 'error', id: msg.id, name: e.name, message: e.message, blockName: e.blockName ?? null });
+			questionFailed(msg, e);
 		}
 		return;
 	}
@@ -3349,7 +3562,7 @@ self.onmessage = async (ev) => {
 				table: tornadoTable(lastTornado.result, msg.index ?? 0, msg.stat ?? 'max', msg.at ?? 0),
 			});
 		} catch (e) {
-			self.postMessage({ type: 'error', id: msg.id, name: e.name, message: e.message, blockName: e.blockName ?? null });
+			questionFailed(msg, e);
 		}
 		return;
 	}
@@ -3368,11 +3581,10 @@ self.onmessage = async (ev) => {
 	if (msg.type === 'jacobian-pattern') {
 		const { id, project } = msg;
 		try {
-			self.postMessage({ type: 'loading', id, stage: 'building' });
 			const system = systemForJacobian(project, msg.rev);
 			self.postMessage({ type: 'jacobian-pattern', id, report: jacobianPattern(project, { system }) });
 		} catch (e) {
-			postError(id, e);
+			questionFailed(msg, e);
 		}
 		return;
 	}
@@ -3383,7 +3595,6 @@ self.onmessage = async (ev) => {
 	if (msg.type === 'jacobian-check') {
 		const { id, project } = msg;
 		try {
-			self.postMessage({ type: 'loading', id, stage: 'building' });
 			const system = systemForJacobian(project, msg.rev);
 			let lastPost = 0;
 			const report = checkJacobian(project, {
@@ -3392,13 +3603,13 @@ self.onmessage = async (ev) => {
 					const now = Date.now();
 					if (now - lastPost > 100) {
 						lastPost = now;
-						self.postMessage({ type: 'progress', id, fraction: done / total, at: null });
+						self.postMessage({ type: 'jacobian-progress', id, fraction: done / total });
 					}
 				},
 			});
 			self.postMessage({ type: 'jacobian-check', id, report });
 		} catch (e) {
-			postError(id, e);
+			questionFailed(msg, e);
 		}
 		return;
 	}
@@ -3518,6 +3729,26 @@ self.onmessage = async (ev) => {
 				type: 'check-run', id, ok: false,
 				name: e.name ?? 'Error', message: e.message ?? String(e),
 			});
+		}
+		return;
+	}
+
+	// The problems the installation is verified with (../domain/verification.js),
+	// solved here or by the engine the window named, each told of as it is begun
+	// and as it is done. In a worker of its own, as the careful run above.
+	if (msg.type === 'verify') {
+		cancelled = false;
+		const { id } = msg;
+		const tell = (what) => self.postMessage({ type: 'verify-progress', id, ...what });
+		try {
+			await verifyAll({
+				how: msg.engine ? solvedOnEngine(msg) : solvedHere(),
+				onStart: (problem, k, n) => tell({ k, n, begun: problem.id }),
+				onProblem: (done, k, n) => tell({ k: k + 1, n, done }),
+			});
+			self.postMessage({ type: 'verify', id, ok: true });
+		} catch (e) {
+			self.postMessage({ type: 'verify', id, ok: false, name: e.name ?? 'Error', message: e.message ?? String(e), hint: e.hint ?? null });
 		}
 		return;
 	}
@@ -3820,7 +4051,7 @@ self.onmessage = async (ev) => {
 	if (msg.type === 'prob-matrix') {
 		await inTurn(async () => {
 			if (!lastProb || lastProb.id !== msg.id) {
-				self.postMessage({ type: 'prob-matrix', id: msg.id, indices: [], matrices: [],
+				self.postMessage({ type: 'prob-matrix', id: msg.id, key: msg.key, indices: [], matrices: [],
 					gone: true });
 				return;
 			}
@@ -3876,11 +4107,11 @@ self.onmessage = async (ev) => {
 					matrices = indices.map((k, j) => (flat(k) ? new Float64Array(times).fill(got[j][0]) : got[j]));
 				}
 				if (lastProb !== held) {
-					self.postMessage({ type: 'prob-matrix', id: msg.id, indices: [], matrices: [], gone: true });
+					self.postMessage({ type: 'prob-matrix', id: msg.id, key: msg.key, indices: [], matrices: [], gone: true });
 					return;
 				}
 				self.postMessage(
-					{ type: 'prob-matrix', id: msg.id, indices, matrices, times, iterations,
+					{ type: 'prob-matrix', id: msg.id, key: msg.key, indices, matrices, times, iterations,
 						want, realisation: one },
 					matrices.map((m) => m.buffer),
 				);
@@ -3915,7 +4146,7 @@ self.onmessage = async (ev) => {
 		// For the run the page is looking at, and no other -- the same rule
 		// `columns` follows, and for the same reason.
 		if (!last || last.id !== msg.id) {
-			self.postMessage({ type: 'dataset', id: msg.id, ok: false, why: 'that run is gone' });
+			self.postMessage({ type: 'dataset', id: msg.id, ok: false, gone: true });
 			return;
 		}
 		try {
@@ -3924,7 +4155,7 @@ self.onmessage = async (ev) => {
 			const held = last;
 			if (held.results.onEngine) await materialize(held);
 			if (last !== held) {
-				self.postMessage({ type: 'dataset', id: msg.id, ok: false, why: 'that run is gone' });
+				self.postMessage({ type: 'dataset', id: msg.id, ok: false, gone: true });
 				return;
 			}
 			// The page sends the model, and refuses to ask at all unless it is
@@ -3973,7 +4204,9 @@ self.onmessage = async (ev) => {
 				// buffer a new one, so they can be handed over and the sample
 				// stays to be asked about -- fetched first, where an engine holds it.
 				const there = msg.series === false && held.sample.onEngine;
-				const parts = await held.sample.entries({ stamp: msg.stamp ?? null, ...(there ? { series: false } : {}) });
+				const parts = await held.sample.entries({
+					stamp: msg.stamp ?? null, drawn: msg.drawn ?? null, ...(there ? { series: false } : {}),
+				});
 				self.postMessage({
 					type: 'sample-entries', id: msg.id, ok: true, parts, engine: there ? held.sample.handle.job : null,
 				}, parts.filter((e) => e.bytes).map((e) => e.bytes.buffer));
@@ -4025,9 +4258,7 @@ self.onmessage = async (ev) => {
 				log: Array.isArray(data.meta.log) ? data.meta.log : null,
 			}, results);
 		} catch (e) {
-			self.postMessage({
-				type: 'error', id, name: e.name ?? 'Results', message: e.message ?? String(e), blockName: null,
-			});
+			postError(id, e);
 		}
 		return;
 	}
@@ -4066,7 +4297,9 @@ self.onmessage = async (ev) => {
 		cancelled = false;
 		const { id, project } = msg;
 		try {
-			if (!last) { self.postMessage({ type: 'reused', id, ok: false, why: 'nothing kept' }); return; }
+			// Those of the run it was asked over, and no other's: one that the
+			// page has turned its back on may be what is held here.
+			if (!last || last.id !== msg.of) { self.postMessage({ type: 'reused', id, ok: false, why: 'nothing kept' }); return; }
 			// An edit is worked out over the states where they are: an engine
 			// holding the run works it out there. One that cannot sends the
 			// states, and it is worked out here.
@@ -4488,4 +4721,4 @@ self.onmessage = async (ev) => {
 		ahead?.abandon();
 		postError(id, e);
 	}
-};
+}

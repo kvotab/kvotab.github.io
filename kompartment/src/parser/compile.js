@@ -102,7 +102,7 @@ const FOLDABLE = {
  * @param {(name: string, indices: Array<string|null>) => string} resolveRef
  *        maps a block reference to a JS expression, e.g. 'y[4]' or 'P[2]';
  *        `indices` is one entry per bracket the reference was written with
- * @param {(name: string, argCodes: string[]) => ({value: string, slope?: string}|null)}
+ * @param {(name: string, argCodes: string[], node: object) => ({value: string, slope?: string}|null)}
  *        [resolveCall] maps a call the model itself defines -- a lookup table
  *        read at an argument, `Table(x)` -- to a JS expression, and optionally
  *        to the derivative of that expression with respect to the argument.
@@ -179,7 +179,7 @@ function emitNode(ast, resolveRef, resolveCall) {
 			// A call the model defines wins over the built-in table. Block names
 			// may not collide with a function name (see project.js RESERVED), so
 			// this can only ever match something the model actually declares.
-			const own = resolveCall ? resolveCall(ast.name, args) : null;
+			const own = resolveCall ? resolveCall(ast.name, args, ast) : null;
 			if (own) return own.value;
 
 			if (INLINE[name] && args.length <= INLINE[name].length) {
@@ -1159,7 +1159,7 @@ function constantExponent(node) {
  * @param {object} ast
  * @param {(name: string, indices?: Array) => {value: string, tangent: string|null}} resolve
  * @param {object} tape  from makeTape()
- * @param {(name: string, argCodes: string[]) => ({value: string, slope?: string}|null)}
+ * @param {(name: string, argCodes: string[], node: object) => ({value: string, slope?: string}|null)}
  *        [resolveCall] as in emit(), plus the `slope` a live argument needs
  * @returns {{value: string, tangent: string|null}}
  */
@@ -1217,7 +1217,7 @@ function tangentNode(ast, resolve, tape, resolveCall) {
 			// Its derivative is the slope of the segment the argument lands in,
 			// times the argument's own tangent; the table's points are data, so
 			// they contribute nothing.
-			const own = resolveCall ? resolveCall(ast.name, A) : null;
+			const own = resolveCall ? resolveCall(ast.name, A, ast) : null;
 			if (own) {
 				const v = hoist(tape, own.value);
 				if (dA.every((d) => d == null)) return { value: v, tangent: null };

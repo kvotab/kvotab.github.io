@@ -116,10 +116,19 @@ export function rank(v, n = v.length, into = new Float64Array(n), order = null) 
 	return into;
 }
 
-/** Spearman's coefficient: Pearson's, on the ranks. */
+/**
+ * What `v` holds where `other` has a number, and no number elsewhere: a rank is
+ * a place among those that are compared, so one with no partner has none.
+ */
+function inPairs(v, other, n, into = new Float64Array(n)) {
+	for (let i = 0; i < n; i++) into[i] = Number.isFinite(other[i]) ? v[i] : NaN;
+	return into;
+}
+
+/** Spearman's coefficient: Pearson's, on the ranks among the pairs there are. */
 export function spearman(x, y, n = x.length, scratch = null) {
-	const rx = rank(x, n, scratch?.rx ?? new Float64Array(n), scratch?.ix);
-	const ry = rank(y, n, scratch?.ry ?? new Float64Array(n), scratch?.iy);
+	const rx = rank(inPairs(x, y, n), n, scratch?.rx ?? new Float64Array(n), scratch?.ix);
+	const ry = rank(inPairs(y, x, n), n, scratch?.ry ?? new Float64Array(n), scratch?.iy);
 	return pearson(rx, ry, n);
 }
 
@@ -155,9 +164,13 @@ export function atTime(samples, values, times, iterations, at, scratch = null, m
 	// once rather than once per input -- which on 617 inputs is 616 sorts of a
 	// thousand numbers saved at every time.
 	const ry = rank(y, iterations, s.ry, s.iy);
+	// Where some of the realisations have no output, or are left out, an input
+	// is ranked among the others, as the output is.
+	const all = y.every((v) => Number.isFinite(v));
+	const x = all ? null : new Float64Array(iterations);
 	for (let k = 0; k < samples.length; k++) {
 		p[k] = pearson(samples[k], y, iterations);
-		r[k] = pearson(rank(samples[k], iterations, s.rx, s.ix), ry, iterations);
+		r[k] = pearson(rank(all ? samples[k] : inPairs(samples[k], y, iterations, x), iterations, s.rx, s.ix), ry, iterations);
 	}
 	return { pearson: p, spearman: r };
 }
@@ -197,10 +210,18 @@ export function overTime(sample, values, times, iterations, { rankBased = true, 
 	const y = new Float64Array(iterations);
 	const s = scratchFor(iterations);
 	const rx = rankBased ? rank(sample, iterations, s.rx, s.ix) : sample;
+	// Which realisations the input is ranked among: those the output has a
+	// number in, which are mostly the same at every time.
+	const among = new Uint8Array(iterations).fill(1);
+	const x = new Float64Array(iterations);
 	for (let j = 0; j < times; j++) {
+		let others = false;
 		for (let i = 0; i < iterations; i++) {
 			y[i] = mask && !mask[i] ? NaN : values[i * times + j];
+			const has = Number.isFinite(y[i]) ? 1 : 0;
+			if (has !== among[i]) { among[i] = has; others = true; }
 		}
+		if (rankBased && others) rank(inPairs(sample, y, iterations, x), iterations, s.rx, s.ix);
 		out[j] = rankBased
 			? pearson(rx, rank(y, iterations, s.ry, s.iy), iterations)
 			: pearson(sample, y, iterations);

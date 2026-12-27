@@ -112,7 +112,7 @@ const FIGURES = {
 		box(10, 92, 120, 44, 'Source / sink', 'sink', 'outside the model'),
 		box(150, 92, 120, 44, 'Sub-system', 'group', 'a model inside'),
 		box(290, 92, 120, 44, 'Min / max', 'recorder', 'remembers'),
-		box(430, 92, 120, 44, 'Discrete event', 'event', 'an instant'),
+		box(430, 92, 120, 44, 'Trigger', 'event', 'an instant'),
 		label(10, 168, 'Solid outline: the solver integrates it. Dashed: it is worked out from'),
 		label(10, 182, 'the others at every step. Shape carries the family, colour the member.'),
 	),
@@ -171,14 +171,16 @@ const FIGURES = {
 	),
 
 	/** Where everything is on screen. */
-	'anatomy': () => figure(660, 260,
-		box(10, 10, 640, 26, 'New   Open   Import        Run        Theme', 'group'),
-		box(10, 44, 150, 170, 'Model tree', 'param', 'every block, by sub-system'),
-		box(170, 44, 320, 140, 'Build  ·  Matrix  ·  Chart  ·  Table', 'dashed', 'the eight tabs'),
-		box(500, 44, 150, 170, 'Inspector', 'param', 'what is selected'),
-		box(170, 192, 320, 22, 'Problems · statistics · run log', 'group'),
-		label(10, 238, 'The tree, the diagram, the matrix and the JSON tab all edit one model:'),
-		label(10, 254, 'a change in any of them shows in the others straight away.'),
+	'anatomy': () => figure(660, 276,
+		box(10, 10, 640, 26, 'New  ·  Open  ·  Import  ·  Save  ·  Commands  ·  Run  ·  Analyse  ·  Theme', 'group'),
+		box(10, 44, 170, 24, 'Model', 'group'),
+		box(10, 74, 170, 24, 'Simulation', 'group'),
+		box(10, 104, 170, 66, 'Tree of blocks', 'param', 'every block, by sub-system'),
+		box(10, 176, 170, 48, 'Information', 'param', 'what is selected, to read'),
+		box(190, 44, 460, 24, 'Build  ·  Matrix  ·  Inputs  ·  Chart  ·  Table  …', 'group'),
+		box(190, 74, 460, 150, 'The diagram', 'dashed', 'or what the tab in front shows'),
+		label(10, 248, 'A block pressed twice, in the tree or on the diagram, opens its settings in a window.'),
+		label(10, 264, 'All the tabs show one model: a change in one is in the others straight away.'),
 	),
 
 	/** What the sparsity pattern of df/dy looks like, and how to read it. */

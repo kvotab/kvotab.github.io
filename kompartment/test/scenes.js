@@ -1514,8 +1514,8 @@ test('the scene editor is a mode of the App designer: an edit a gesture, recorde
 	assert(/const made = sc\.repeatSceneShape\(raw, name, shape\.id, how\);[\s\S]{0,400}?fitIfOutside\(raw\);/.test(editor), 'a row made out of view is left out of view');
 	assert(/sc\.setSceneTable\(raw, name, text\);\s+fitIfOutside\(raw\);/.test(editor), 'a table’s shapes out of view are left out of view');
 	assert(/if \(f\[0\] < left \|\| f\[2\] > right \|\| f\[1\] < bottom \|\| f\[3\] > top\) st\.frame = null;/.test(editor), 'the view is fitted whether or not the shapes are in it');
-	// A number typed for a row is read when its box is left, and Enter leaves it.
-	assert((editor.match(/addEventListener\('keydown', \(ev\) => enterLeaves\(ev, (cut|box)\)\)/g) ?? []).length === 2, 'a box of the editor is not left by Enter');
+	// A number typed for a row is read when its box is left, and at Enter.
+	assert((editor.match(/addEventListener\('keydown', \(ev\) => enterTakes\(ev, (cut|box)\)\)/g) ?? []).length === 2, 'a box of the editor is not read at Enter');
 	// The styles it is drawn with are there.
 	const css = src('../css/app.css');
 	for (const cls of ['scene-edit-canvas', 'scene-edit-bar', 'scene-shape-row', 'scene-tool', 'scene-row-box', 'scene-table-text', 'scene-view', 'scene-bar', 'appd-scenes']) {

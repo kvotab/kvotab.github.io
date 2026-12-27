@@ -413,9 +413,9 @@ test('a response that misses its mass balance is said: by the response, the path
 	// The run's warnings, this path's and those about a path's layers alike.
 	assert(/state\.runWarnings = \[\s*\.\.\.\(Array\.isArray\(payload\.stats\?\.farfield\)/.test(app)
 		&& /\.\.\.\(Array\.isArray\(payload\.stats\?\.layers\)/.test(app), 'the app does not take the run\'s warnings');
-	// Marked, unless the run would now leave the block out.
+	// Marked, unless the run would now leave the block out or the model has it no more; by the name it has now.
 	assert(/for \(const w of runWarningsShown\(\)\)/.test(app)
-		&& /function runWarningsShown\(\) \{\n\treturn state\.runWarnings\.filter\(\(w\) => !state\.leftOut\.has\(w\.block\)\);/.test(app),
+		&& /function runWarningsShown\(\) \{\n\treturn state\.runWarnings\.map\(\(w\) => \(\{ \.\.\.w, block: state\.warnNames\.get\(w\.block\) \?\? w\.block \}\)\)\n\t\t\.filter\(\(w\) => !state\.leftOut\.has\(w\.block\) && ed\.findBlock\(state\.raw, w\.block\)\);/.test(app),
 		'the block is not marked');
 });
 
@@ -1295,9 +1295,10 @@ test('a weak singularity next to a sharp front (Pe 1e5): the 40-digit values, th
 test('the same tube at Pe 1e6: its mass balance, in a second or so', () => {
 	// It once took two and a half minutes and missed its mass balance by 6 %.
 	const path = tubePath(1e6);
-	const t0 = Date.now();
+	// The time it works, not the time it takes on a computer that has other work.
+	const begun = process.cpuUsage();
 	const r = L.unitResponse(path, 0, 0, { tMax: 1e6 });
-	const ms = Date.now() - t0;
+	const ms = process.cpuUsage(begun).user / 1000;
 	assert(ms < 8000, `${ms} ms`);
 	assert(r.balanced, `the mass balance misses by ${r.rel}`);
 	below(Math.abs(r.integral - r.expected) / r.T0, 1e-9, 'Pe 1e6: the integral against what leaves by its last time, over T(0)');
@@ -1972,7 +1973,7 @@ test('the panel, the (i) topic and the Guide offer the choice and say what it ca
 	// The choice is offered in words, beside the states it changes; worked
 	// out exactly there is no discretisation to show, only the depth into the
 	// matrix, and the outlet is said rather than offered.
-	assert(/selectField\(FARF_TERM\.method, exact \? 'semi-analytical' : 'discretized',\s*FARF_METHODS\.map\(\(m\) => \[m, METHOD_LABEL\[m\]\]\)/.test(insp),
+	assert(/selectField\(FARF_TERM\.method, block\.method \|\| 'discretized',\s*FARF_METHODS\.map\(\(m\) => \[m, METHOD_LABEL\[m\]\]\)/.test(insp),
 		'the panel does not offer the method');
 	assert(/const grid = exact \? null : railSection\('farf-grid', 'Discretisation',/.test(insp),
 		'the discretisation is shown for a path that has none');

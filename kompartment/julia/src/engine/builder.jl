@@ -120,7 +120,7 @@ function pin_indices(space::IndexSpace, target::Entry, indices, name, owner_name
     end
     for (k, g) in enumerate(given)
         k in claimed && continue
-        disabled_in = [d for d in dims if any(i -> i.name == g && !i.enabled, get_list(space, d).indices)]
+        disabled_in = [l for l in (_disabled_from(get_list(space, d), g, space) for d in dims) if l !== nothing]
         if !isempty(disabled_in)
             throw(BuildError("'$g' is disabled in '$(disabled_in[1])', so '$(as_written())' has no value. Re-enable it, " *
                              "or change this equation.", owner_name))
@@ -135,6 +135,15 @@ function pin_indices(space::IndexSpace, target::Entry, indices, name, owner_name
                          owner_name))
     end
     return fixed
+end
+
+"""The list in which an index that a list names is switched off: the list itself,
+or the one it is some of. `nothing` where it is on, or not an index of the list."""
+function _disabled_from(list, name, space)
+    k = findfirst(i -> i.name == name, list.indices)
+    k === nothing && return nothing
+    list.indices[k].enabled || return list.name
+    return list.sub_set_of === nothing ? nothing : _disabled_from(get_list(space, list.sub_set_of), name, space)
 end
 
 """The index positions a block occupies by being what it is: a transfer is one of
@@ -228,59 +237,31 @@ function _distinct_asts(a::Entry)
     return out
 end
 
-function _self_refs(ast::ENode, a::Entry, alg_by_name::Dict{String,Entry})
-    stack = ENode[ast]
-    while !isempty(stack)
-        node = pop!(stack)
-        if node isa ERef
-            if isempty(node.indices)
-                q = resolve_reference(node.name, a.system, n -> haskey(alg_by_name, n))
-                q == a.name && return true
-            end
-        elseif node isa EUnary
-            push!(stack, node.operand)
-        elseif node isa EBinary
-# One child at a time: pushed together, every pair of node kinds is compiled anew.
-            push!(stack, node.left); push!(stack, node.right)
-        elseif node isa ECond
-            push!(stack, node.test); push!(stack, node.then); push!(stack, node.otherwise)
-        elseif node isa ECall
-            append!(stack, node.args)
-        end
-    end
-    return false
-end
+"""What a reference in an equation of `a` names: looked up in the sub-system it was written in, which for one that came
+out of a function's body is the function's, and among all blocks (`known`), whichever kind they are."""
+_named_by(node::ERef, a::Entry, known) = resolve_reference(node.name, something(node.scope, a.system), known)
 
-"""Sorts the algebraic blocks into dependency order, in place; a cycle is an error."""
-function order_algebraic!(algebraic::Vector{Entry}, alg_by_name::Dict{String,Entry})
+"""Sorts the algebraic blocks into dependency order, in place; a cycle is an error. `known(name)`: is it a block."""
+function order_algebraic!(algebraic::Vector{Entry}, alg_by_name::Dict{String,Entry}, known)
     deps = Dict{String,Vector{String}}()
     for a in algebraic
-        # The references in the order a JavaScript Set of them iterates: first seen first.
-        order = OrderedDict{String,Int}()
-        distinct = _distinct_asts(a)
-        for ast in distinct
-            collect_in_order!(order, ast)
-        end
-        refs = Set{String}()
-        for ast in distinct
-            collect_references!(refs, ast)
-        end
-        rank(name) = get(order, name, length(order))
         resolved = String[]
         have = Set{String}()
-        for r in sort!(collect(refs); by=rank)
-            q = resolve_reference(r, a.system, n -> haskey(alg_by_name, n))
-            if q !== nothing && q != a.name && !(q in have)
-                push!(have, q)
-                push!(resolved, q)
-            end
-        end
-        for ast in distinct
-            if _self_refs(ast, a, alg_by_name)
+        for ast in _distinct_asts(a), node in reference_nodes(ast)
+            q = _named_by(node, a, known)
+            if q == a.name
+                # A block may read itself *at another index*: its values are then worked out in an order that has them
+                # after what they read (`own_turn`). By its bare name it reads its own slot, which is not written yet.
+                a[:reads_itself] = true
+                isempty(node.indices) || continue
                 local_ = something(a.local_name, a.name)
                 hint = isempty(a.dims) ? "" : " To read this block at another index, name that index -- '$local_[<index>]'."
                 throw(BuildError("'$local_' refers to itself. An equation cannot read its own value: there is nothing to " *
                                  "read until it has been worked out.$hint", a.name))
+            end
+            if q !== nothing && haskey(alg_by_name, q) && !(q in have)
+                push!(have, q)
+                push!(resolved, q)
             end
         end
         for n in a.needs
@@ -359,38 +340,25 @@ function _reads_time(node::ENode)
 end
 
 """The algebraic blocks that hold the same value for the whole run, which an initial condition may read."""
-function time_invariant_algebraic(algebraic::Vector{Entry}, alg_by_name::Dict{String,Entry}, state_by_name::Dict{String,Entry})
+function time_invariant_algebraic(algebraic::Vector{Entry}, alg_by_name::Dict{String,Entry}, state_by_name::Dict{String,Entry},
+                                  known)
     can = ("expression", "index_reduction", "block_reduction")
     invariant = Set{String}()
-    known(n) = haskey(alg_by_name, n) || haskey(state_by_name, n)
+    # What it reads does not change: a parameter is a number, and a compartment is never in the set.
+    holds(a, q) = q === nothing || q == a.name || q in invariant || !(haskey(alg_by_name, q) || haskey(state_by_name, q))
     for a in algebraic
         a.kind in can || continue
         distinct = _distinct_asts(a)
         any(_reads_time, distinct) && continue
-        refs = Set{String}()
-        for ast in distinct
-            collect_references!(refs, ast)
-        end
-        for n in a.needs
-            push!(refs, n)
-        end
-        ok = true
-        for r in refs
-            q = resolve_reference(r, a.system, known)
-            q === nothing && continue
-            if q != a.name && !(q in invariant)
-                ok = false
-                break
-            end
-        end
-        ok && push!(invariant, a.name)
+        all(ast -> all(node -> holds(a, _named_by(node, a, known)), reference_nodes(ast)), distinct) || continue
+        all(n -> holds(a, resolve_reference(n, a.system, known)), a.needs) && push!(invariant, a.name)
     end
     return invariant
 end
 
-function why_not_initial(name, s::Entry, alg_by_name, state_by_name)
-    where_ = s.system != "" ? " in '$(s.system)' or at the top level" : ""
-    q = resolve_reference(name, s.system, n -> haskey(alg_by_name, n) || haskey(state_by_name, n))
+"""Why a name cannot be read by an initial condition: `q` is the block it is, if any, seen from `system`."""
+function why_not_initial(name, q, system, alg_by_name, state_by_name)
+    where_ = system != "" ? " in '$system' or at the top level" : ""
     if q !== nothing && haskey(state_by_name, q)
         return "Initial condition cannot read '$name': it is a compartment, and no compartment has a value until every " *
                "initial condition has been worked out. Use a parameter or an expression that does not read the state."
@@ -517,6 +485,7 @@ mutable struct Builder
     MEM::Vector{Recorder}
     recorders::Vector{Entry}
     functions::Any
+    function_blocks::Dict{String,JDict}
     unit_blocks::Dict{String,JDict}
     # events
     event_slots::Vector{NamedTuple{(:slot, :direction, :name, :index),Tuple{Int,Int,String,Union{Nothing,Tup}}}}
@@ -580,12 +549,13 @@ function build(project::Project)
     _prepare_parsing!(b)
     _parse_all!(b)
     try
-        order_algebraic!(b.algebraic, b.alg_by_name)
+        order_algebraic!(b.algebraic, b.alg_by_name, n -> _known(b, n))
     catch e
         e isa BuildError || rethrow()
         throw(_semi_loop(b, e))
     end
     _levels!(b)
+    _own_turns!(b)
     _events!(b)
     _generate_algebraic!(b)
     _classes!(b)
@@ -1067,8 +1037,11 @@ end
 
 # --- parsing ------------------------------------------------------------------------------------
 
+"""Whether a name is that of a block, whichever kind it is. What a bare name means is settled among all of them, functions
+too, as every edit of a model reads it (`references_in`): looked for among one kind alone, `Water` in `NF` is the top
+level's expression where `NF` has a compartment of that name."""
 _known(b::Builder, n) = haskey(b.state_by_name, n) || haskey(b.param_by_name, n) || haskey(b.alg_by_name, n) ||
-                        haskey(b.table_by_name, n)
+                        haskey(b.table_by_name, n) || haskey(b.function_blocks, n)
 
 function call_target(b::Builder, name, system)
     isempty(b.table_by_name) && return nothing
@@ -1077,8 +1050,12 @@ function call_target(b::Builder, name, system)
 end
 
 function _prepare_parsing!(b::Builder)
+    b.function_blocks = Dict(f["qname"] => f for f in b.project.blocks["functions"])
     try
-        b.functions = UserFunctions(b.project.blocks["functions"], (n, s) -> call_target(b, n, something(s, "")) !== nothing)
+        # A body may call what any equation of its own sub-system may call: another function, or a table read at an
+        # argument.
+        b.functions = UserFunctions(b.project.blocks["functions"], (n, s) -> call_target(b, n, something(s, "")) !== nothing,
+                                    n -> _known(b, n))
     catch e
         e isa FunctionError || rethrow()
         throw(BuildError(e.message, e.block_name))
@@ -1091,28 +1068,35 @@ is_callable(b::Builder, name, system) = call_target(b, name, system) !== nothing
 
 function parse_model_equation(b::Builder, text, system, owner)
     ast = try
-        a = parse_equation(text; calls=n -> is_callable(b, n, system))
-        _scale_literals!(a, b, system)
-        a
+        parse_equation(text; calls=n -> is_callable(b, n, system))
     catch e
         if e isa EquationParseError
             m = match(r"^Unknown function '([^']+)'", e.message)
             if m !== nothing
-                throw(BuildError("$(e.message) in \"$text\". If '$(m.captures[1])' is meant to be one of this model’s own, " *
-                                 "add a function of that name under Functions and write what it works out to; Ecolego " *
-                                 "keeps some functions in a library beside the project, and those do not travel with the " *
-                                 "file.", owner))
+                name = String(m.captures[1])
+                resolve_reference(name, something(system, ""), n -> _known(b, n)) === nothing ||
+                    throw(BuildError("'$name' has a value and is not a function, so it is not called as in \"$text\". To " *
+                                     "multiply it by what is in the brackets, write $name * (…).", owner))
+                refuse_off(b, name, system, owner)
+                throw(BuildError("$(e.message) in \"$text\". If '$name' is meant to be one of this model’s own, " *
+                                 "add a function of that name and write what it works out to; Ecolego keeps some " *
+                                 "functions in a library beside the project, and those do not travel with the file.",
+                                 owner))
             end
         end
         rethrow()
     end
-    length(b.functions) == 0 && return ast
-    try
-        return inline_functions(b.functions, ast, owner, something(system, ""))
-    catch e
-        e isa FunctionError || rethrow()
-        throw(BuildError(e.message, something(e.block_name, Some(owner))))
+    if length(b.functions) > 0
+        ast = try
+            inline_functions(b.functions, ast, owner, something(system, ""))
+        catch e
+            e isa FunctionError || rethrow()
+            throw(BuildError(e.message, something(e.block_name, Some(owner))))
+        end
     end
+    # Also where the number comes out of a function and what it is written against goes into it.
+    _scale_literals!(ast, b, system, n -> _known(b, n))
+    return ast
 end
 
 function target_entry(b::Builder, name, system)
@@ -1120,6 +1104,14 @@ function target_entry(b::Builder, name, system)
     q === nothing && return nothing
     return something(get(b.state_by_name, q, nothing), get(b.param_by_name, q, nothing), get(b.alg_by_name, q, nothing),
                      get(b.table_by_name, q, nothing), Some(nothing))
+end
+
+"""Refuses a name that is a block's, but of one that is switched off: another mistake than a name that is nobody's."""
+function refuse_off(b::Builder, name, system, owner)
+    off = resolve_reference(name, something(system, ""), n -> n in b.project.disabled)
+    off === nothing || throw(BuildError("'$name' is disabled, so it has no value for this equation to read. Enable " *
+                                        "'$off', or disable this block as well.", owner))
+    return
 end
 
 """The reduced list of an index operation: the target's first list the block itself is not indexed by."""
@@ -1134,6 +1126,7 @@ end
 function index_operation_ast(b::Builder, a::Entry, target)
     entry = target_entry(b, target, a.system)
     if entry === nothing
+        refuse_off(b, target, a.system, a.name)
         where_ = a.system != "" ? " or in '$(a.system)'" : ""
         throw(BuildError("'$target' is not a block in this model$where_.", a.name))
     end
@@ -1165,6 +1158,7 @@ function aggregate_ast(b::Builder, a::Entry, targets)
     for t in targets
         entry = target_entry(b, t, a.system)
         if entry === nothing
+            refuse_off(b, t, a.system, a.name)
             where_ = a.system != "" ? " or in '$(a.system)'" : ""
             throw(BuildError("'$t' is not a block in this model$where_.", a.name))
         end
@@ -1248,6 +1242,91 @@ function _levels!(b::Builder)
     end
 end
 
+function _own_turns!(b::Builder)
+    for a in b.algebraic
+        haskey(a, :reads_itself) || continue
+        turn = own_turn(b, a)
+        turn === nothing || (a[:turn] = turn)
+    end
+end
+
+"""
+    own_turn(b, a) -> Union{Nothing,Vector{Int}}
+
+The order the values of a block are worked out in, where it reads itself at another index and the order of its lists
+would have one of them read another that is yet to be worked out: `Flow[Lake_1]` in the equation of a lake that stands
+before Lake_1. What it would read there is what the evaluation before left. `nothing` where the order of the lists will
+do, as it nearly always does -- and with it that of `_groups`, which has the lists it loops along innermost: the equation
+is one along those.
+
+No order will do for one that reads itself by its own index, or for two that read each other, and that is refused, as
+it is of two blocks -- also where one of the reads is on a side of a condition: which of them comes first would then be
+another at another time. So one equation for every index has no other order: it is the equation of the index it reads, too.
+"""
+function own_turn(b::Builder, a::Entry)
+    (isempty(a.dims) || isempty(a.asts)) && return nothing
+    known(n) = _known(b, n)
+    reads = Vector{Int}[]                      # what each value reads of the others
+    own = Dict{String,Vector{ERef}}()          # by the text of the equation
+    try
+        for off in 0:a.width-1
+            nodes = get!(own, a.equations[off+1]) do
+                return [n for n in reference_nodes(a.asts[off+1]) if _named_by(n, a, known) == a.name]
+            end
+            tup = tuple_by_list(b.space, a.dims, off)
+            push!(reads, unique(Int[locate(b, a, a.dims, nothing, tup, n.name, n.indices, n)[3] - a.base for n in nodes]))
+        end
+    catch e
+        # A reference that cannot be found is refused where it is written out.
+        e isa BuildError && return nothing
+        rethrow()
+    end
+    all(all(r -> r < off, some) for (off, some) in zip(0:a.width-1, reads)) && return nothing
+    order, round_ = _in_turn(reads)
+    order === nothing || return order
+    block = something(a.local_name, a.name)
+    indices(off) = values(tuple_by_list(b.space, a.dims, off))
+    if length(round_) == 2
+        throw(BuildError("'$block' refers to itself at $(join(indices(round_[1]), ", ")). An equation cannot read its own " *
+                         "value: there is nothing to read until it has been worked out. Give that index an equation of " *
+                         "its own.", a.name))
+    end
+    cycle = join(("$block[$(join(indices(off), "]["))]" for off in round_), " -> ")
+    throw(BuildError("Circular reference: $cycle. Expressions and transfer rates may not depend on themselves, directly or " *
+                     "indirectly.", a.name))
+end
+
+"""The values, each after what it reads and otherwise as they stand; or, in the second place, the ones that go round."""
+function _in_turn(reads)
+    state = zeros(UInt8, length(reads))
+    order = Int[]
+    for first_ in 0:length(reads)-1
+        state[first_+1] == 0 || continue
+        # Kept in a list of its own and not on the stack: a chain is as long as its list.
+        under = [(first_, 1)]         # a value, and which of its reads comes next
+        state[first_+1] = 1
+        while !isempty(under)
+            off, k = under[end]
+            if k > length(reads[off+1])
+                state[off+1] = 2
+                push!(order, off)
+                pop!(under)
+                continue
+            end
+            under[end] = (off, k + 1)
+            next_ = reads[off+1][k]
+            if state[next_+1] == 1
+                from = findfirst(u -> u[1] == next_, under)
+                return nothing, Int[[u[1] for u in under[from:end]]; next_]
+            end
+            state[next_+1] == 0 || continue
+            state[next_+1] = 1
+            push!(under, (next_, 1))
+        end
+    end
+    return order, nothing
+end
+
 # --- resolution -----------------------------------------------------------------------------
 
 """
@@ -1269,11 +1348,13 @@ function locate(b::Builder, owner, source_dims, pos, fixed_tuple, name, indices,
                            get(b.alg_by_name, qname, nothing), get(b.table_by_name, qname, nothing), Some(nothing))
     end
     if target === nothing
-        off = resolve_reference(name, owner_system, n -> n in b.project.disabled)
-        if off !== nothing
-            throw(BuildError("'$name' is disabled, so it has no value for this equation to read. Enable '$off', or " *
-                             "disable this block as well.", owner_name))
-        end
+        fn = qname === nothing ? nothing : get(b.function_blocks, qname, nothing)
+        fn === nothing ||
+            throw(BuildError("'$name' is a function, so it has no value of its own: call it, as " *
+                             "$name($(join((js_text(p) for p in something(get(fn, "parameters", nothing), ())), ", "))).", owner_name))
+        # A block that exists and is switched off is a different mistake from a name that is nobody's, and the fix is
+        # different too.
+        refuse_off(b, name, owner_system, owner_name)
         tail = owner_system != "" ?
                "in sub-system '$owner_system' or at the top level of this model. To reach a block in another sub-system, " *
                "give its full path, as in '$owner_system.$name'." : "in this model."
@@ -1381,11 +1462,12 @@ end
 function make_call_resolver(b::Builder, owner, source_dims, pos, fixed_tuple)
     owner_name = owner isa AbstractString ? owner : owner.name
     owner_system = owner isa AbstractString ? "" : owner.system
-    return function (name, args)
-        call_target(b, name, owner_system) === nothing && return nothing
+    return function (name, args, node=nothing)
+        scope = node isa ECall ? something(node.scope, owner_system) : owner_system
+        call_target(b, name, scope) === nothing && return nothing
         length(args) != 1 && throw(BuildError("'$name' is a lookup table and takes exactly one argument; $(length(args)) " *
                                               "were given.", owner_name))
-        _, target, index = locate(b, owner, source_dims, pos, fixed_tuple, name, Union{Nothing,String}[], nothing)
+        _, target, index = locate(b, owner, source_dims, pos, fixed_tuple, name, Union{Nothing,String}[], node)
         return TTab(TLeaf(:TAB, index), args[1])
     end
 end
@@ -1420,15 +1502,14 @@ function _events!(b::Builder)
                     parse_equation(text)
                 catch e
                     e isa EquationParseError || rethrow()
-                    throw(BuildError("'$text' is not the name of a discrete event.", rec.name))
+                    throw(BuildError("'$text' is not the name of a trigger.", rec.name))
                 end
-                ast isa ERef || throw(BuildError("'$(replace(field, '_' => ' '))' must name a discrete event, not an " *
-                                                 "expression; '$text' is one.", rec.name))
+                ast isa ERef ||
+                    throw(BuildError("Only a trigger can $(EVENT_DOES[field]), and '$text' is an expression.", rec.name))
                 kind, target, index = locate(b, rec[:entry], rec.dims, nothing, tup, ast.name, ast.indices)
                 owner = get(target, :recorder, nothing)
                 if owner === nothing || owner.kind != "trigger"
-                    what = field == "trigger" ? "take a snapshot" : replace(field, '_' => ' ')
-                    throw(BuildError("'$(ast.name)' is not a discrete event, so it cannot $what.", rec.name))
+                    throw(BuildError("'$(ast.name)' is not a trigger, so it cannot $(EVENT_DOES[field]).", rec.name))
                 end
                 which = owner[:event_base] + (index - target.base)
                 push!(get!(b.event_handlers, which, NamedTuple{(:rec, :off, :action),Tuple{Entry,Int,Symbol}}[]),
@@ -1626,7 +1707,8 @@ end
 function _by_equation(b::Builder, a::Entry)
     space = b.space
     dims = a.dims
-    flat = flat_dimensions(space, a)
+    # Where the block reads itself in another order than that of its lists.
+    flat = haskey(a, :turn) ? String[] : flat_dimensions(space, a)
     if !isempty(flat)
         try
             return _groups(b, a, Set(flat))
@@ -1635,7 +1717,7 @@ function _by_equation(b::Builder, a::Entry)
         end
     end
     out = Stmt[]
-    for off in 0:a.width-1
+    for off in get(a, :turn, 0:a.width-1)
         tup = tuple_by_list(space, dims, off)
         tree = _resolve_stmt_tree(b, a, a.asts[off+1], dims, nothing, tup)
         push!(out, _stmt(a, a.base + off, tree, 1))
@@ -2397,7 +2479,8 @@ end
 
 function _initial_state!(b::Builder)
     space = b.space
-    invariant = time_invariant_algebraic(b.algebraic, b.alg_by_name, b.state_by_name)
+    known(n) = _known(b, n)
+    invariant = time_invariant_algebraic(b.algebraic, b.alg_by_name, b.state_by_name, known)
     used = Set{String}()
     stmts = Stmt[]
     for s in b.states
@@ -2411,10 +2494,17 @@ function _initial_state!(b::Builder)
             v = value_of(tup)
             eq = js_str(v === nothing ? "0" : v)
             function resolve(name, indices, node=nothing)
-                reachable(n) = haskey(b.param_by_name, n) || n in invariant
-                q = resolve_reference(name, s.system, reachable)
-                pr = q === nothing ? nothing : something(get(b.param_by_name, q, nothing), get(b.alg_by_name, q, nothing), Some(nothing))
-                pr === nothing && throw(BuildError(why_not_initial(name, s, b.alg_by_name, b.state_by_name), s.name))
+                # Looked up like any other reference, and then it has to be a parameter, or a block whose value cannot
+                # change over the run. Looked for among those alone, it would be another block of the name, at the top
+                # level, that is read here and nowhere else.
+                from = node isa ERef ? something(node.scope, s.system) : s.system
+                q = resolve_reference(name, from, known)
+                pr = q === nothing ? nothing :
+                     get(() -> q in invariant ? b.alg_by_name[q] : nothing, b.param_by_name, q)
+                if pr === nothing
+                    q === nothing && refuse_off(b, name, from, s.name)
+                    throw(BuildError(why_not_initial(name, q, from, b.alg_by_name, b.state_by_name), s.name))
+                end
                 store = haskey(b.param_by_name, q) ? :P : :X
                 store === :X && push!(used, q)
                 isempty(pr.dims) && return TLeaf(store, pr.base)
@@ -2440,7 +2530,7 @@ function _initial_state!(b::Builder)
                     ast = parse_model_equation(b, eq, js_truthy(get(s.block, "system", nothing)) ? s.block["system"] : "", s.name)
                     parsed[eq] = ast
                 end
-                resolve_tree(ast, resolve)
+                resolve_tree(ast, resolve, make_call_resolver(b, s, s.dims, nothing, tup))
             catch e
                 e isa EquationParseError && throw(BuildError("$(e.message) in initial condition \"$eq\"", s.name))
                 (e isa BuildError || e isa IndexSpaceError) && rethrow()

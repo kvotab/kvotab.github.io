@@ -2909,13 +2909,14 @@ ones served. The code before this fails 10 of the checks.
 
 ## test-chrome-kompartment-finding.py
 
-Kompartment finding things: a word in the Help, the highest row of a table, one line of a chart; and its header on one row.
+Kompartment finding things: a word in the Help, the section it names, the highest row of a table, one line of a chart; and its header on one row.
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-finding.py    # expect 81/81
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-finding.py    # expect 105/105
 
-Four parts, each in a tab of its own, with real presses and keys on the
+Six parts, each in a tab of its own, with real presses and keys on the
 bundled landscape example; a part's name as an argument (`header`,
-`help_search`, `table_order`, `legend`) runs that part alone.
+`help_search`, `help_links`, `help_contents`, `table_order`, `legend`) runs
+that part alone.
 
 **The header.** The model's name and its description are two groups in a row
 that wraps, one row high, with what wraps cut off (`.brand` in
@@ -2940,6 +2941,27 @@ the (i) beside the box, which has no tooltip, opens the panel that says the
 rules and reads on at the Guide's section on the Help tab.
 
 **The Table's order** (`sortHead` in `kompartment/src/ui/app.js`, `sortedRows`
+**The Help's links** (`leadsTo`, `visit`, `placeNow` and `putPlace` in
+`help.js`). A section named in the text, by its address or in italics and in
+either document, is gone to by a press and by Enter, its heading at the top
+with the keyboard on it. ← is back where the link was, to the pixel, and →
+forward again; three places of a search are one step back; the arrow that has
+come to its end hands the keyboard to the other. The place being read is the
+same after another width of the text, a narrower window and a wider one, an
+edge drawn in and out a pixel at a time, and another tab. A link pressed with
+⌘ is left to the browser. And the address of a section opens the tool there,
+in either document, on the tool's own page and in the site's frame; one that
+names no section says so.
+
+**The Help's contents** where they have no column (`listContents`). In a window
+of 360 and of 390 px the top of the tab is two rows, the box with its (i)
+beside it, and the widths, which make no difference there, are away. *Contents*
+lays the list over the text at the section being read; Escape, an arrow, a
+search and a section chosen put it away, and ← is then where it was opened.
+At 1,280 px the list has its column, the top is one row for either document,
+and the button is there at *Full* only, where a press on the text or a Tab out
+of the list puts it away.
+
 and `nextSort` in `tableviews.js`). In the peaks layout no heading has a
 tooltip; a press on the Peak heading puts the largest first, the rows
 themselves unchanged, the heading saying which way and keeping the keyboard,
@@ -2989,7 +3011,7 @@ be using:
 | `references.py` | limits and measured data: on the chart, in their window, and in Optimise | 55/55 |
 | `asking.py` | the page's own questions, for a name, a comment, yes or no | 41/41 |
 | `pictures.py` | the sample's distribution and scatter, and every picture saved and copied | 72/72 |
-| `phone.py` | the layout of a small window, and the work done with a finger | 342/342 |
+| `phone.py` | the layout of a small window, and the work done with a finger | 346/346 |
 | `mathematics.py` | equations set as mathematics, and copied | 55/55 |
 | `report.py` | Save, Report: the three files, their pictures, and the tab | 56/56 |
 
@@ -2999,6 +3021,65 @@ scripted press is not one of the reader's to a browser, so a save dialog cannot 
 opened out of it: the tests take the way of a browser that has none.
 
 ## test-chrome-kompartment-generated-copy.py
+## Thirteen for Kompartment that share a driver
+
+Each says at its top what it holds, step by step, and takes names of its steps:
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-drafts.py    # expect 83/83
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-faults.py    # expect 172/172
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-stopping.py    # expect 97/97
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-commands.py    # expect 96/96
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-start.py    # expect 81/81
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-tabs.py    # expect 39/39
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-inputs.py    # expect 89/89
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-sweep.py    # expect 173/173
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-verify.py    # expect 261/261
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-names.py    # expect 441/441
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-windows.py    # expect 77/77
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-table.py    # expect 107/107
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-keyboard.py    # expect 197/197
+
+| `test-chrome-kompartment-…` | What it holds |
+| --- | --- |
+| `drafts.py` | work that is in no file is not lost: a draft for every window, offered when the window is gone, and Save that goes on in the model's file; a page left in the middle of a write keeps no other page waiting, and a database that never answers does not stop the tool |
+| `faults.py` | a mistake in the tool is told apart from one in a model, with a report; a file that is no model leaves the open one as it was, and one with gaps opens and says where they are; no word of the program's own is shown; a locked block holds |
+| `stopping.py` | what is broken off leaves what was there before it: a run, a search or a check of the run that is stopped, a worker that does not hear, a question that has no answer, and `kompartment/serve.py` started again while the page is open |
+| `commands.py` | the menu of the analyses and what each waits for; and the box that does everything by name |
+| `start.py` | the start window, the files opened lately, the first model step by step, and the dot on Chart for a run not looked at yet |
+| `tabs.py` | Tab out of a field somebody has typed in, whose change draws the form again |
+| `inputs.py` | every number of a model in one table: typed in, pasted into and copied out of |
+| `sweep.py` | a parameter sweep: its two windows, and what they share with the windows of the other analyses |
+| `verify.py` | the installation verified in the browser, its record, each problem as a model; and About |
+| `names.py` | everything that can be pressed or typed in has a name for a screen reader, by the browser's accessibility tree; no sign, title or example passes for one, and no two boxes of a window share theirs |
+| `windows.py` | where the keyboard is when a window opens, what ⌘Enter and Escape do in one, and that a list in it stays where it is, and the keyboard where it was, when the window is drawn again |
+| `table.py` | Copy and the CSV file have the table on the screen, whole and with every digit, however it is laid out and whichever run or realisations it is of |
+| `keyboard.py` | ⌘Enter runs and ⌘S saves what is being typed, from wherever the keyboard is, and does nothing else; the keyboard is where it was afterwards; and text on the JSON tab that is not applied is not lost |
+
+**The driver** (`kompartment_driver.py`) gives each step a browser context of its own,
+so that nothing is kept from one step to the next and three can run at the same time
+(`SITE_LANES`; 1 where the browser cannot). Nothing is given a length of time to
+happen in: `wait` asks the page until the answer is yes, for `SITE_LIMIT` seconds at the
+most (60), and `need` stops the step and says what never came and what the page
+showed. A press is the mouse's, where the thing is once it has stopped moving, and
+only where a press reaches it; it can last as long as a person's (`held`), which a
+button that is drawn again in the meantime does not live through. An element that a
+check takes for an answer is refused: it comes here as an empty object, which is
+false, and a check that something is gone would pass whether it is or not. Files are
+the origin's private ones and the clipboard is a stand-in: nothing of the computer's
+own is read or written. `stopping` starts a server of its own on a port of its own, with
+the engine in Python; that step is left out where Python has no NumPy and SciPy.
+
+They were tried on mistakes put into copies of the tool, one at a time, and in two
+other browsers. `tabs`, `inputs`, `verify`, `stopping` and `faults` run in Safari's
+engine too (`python3 pylab/tests/webkit.py 9351`, then `SITE_CDP_PORT=9351
+SITE_LANES=1`). There one check of `inputs` fails, since that engine cannot be told
+that it has a finger, and three steps of `faults`, since it says nothing but *Script
+error* of a mistake that comes from outside the page's own scripts, as the ones those
+steps make do. And all but `names`, which reads Chrome's own accessibility tree, run in
+Firefox (`pylab/tests/firefox.py`, the same way). Its remote control makes no double
+press and gives a second window no keyboard, so what needs either fails there: a check
+or two of `drafts`, `faults`, `start` and `sweep`.
+
 
 Kompartment: Copy on the Generated code tab.
 

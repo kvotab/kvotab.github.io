@@ -30,7 +30,7 @@ import { functionNames, functionHelp } from '../parser/function-help.js';
 import {
 	qualifiedName, resolveReference, referenceFrom, systemOf,
 } from './systems.js';
-import { KINDS, SINGULAR, effectiveDims, dimensionIndices } from './edit.js';
+import { KINDS, SINGULAR, effectiveDims, dimensionIndices, kindName } from './edit.js';
 import { COMPARTMENT_LIST, SOURCE_INDEX, TARGET_INDEX } from './indexlists.js';
 
 /** Whether the equation being written belongs to a transfer. */
@@ -452,7 +452,7 @@ export function searchCandidates(outputs) {
 			type: 'search', what: 'block', kind: b.kind, label: name, match: name, insert: name,
 			count: b.count, rank: seq++,
 			detail: lines(b.count),
-			say: [b.kind.replace(/_/g, ' '), lines(b.count), ...(unit ? [unit] : [])].join(' - '),
+			say: [kindName(b.kind), lines(b.count), ...(unit ? [unit] : [])].join(' - '),
 		});
 	}
 	// An index is what is typed, and the same name in two lists -- a nuclide

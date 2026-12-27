@@ -88,8 +88,8 @@ struct ValueDrawer {
     Kind kind = Kind::None;
     Json spec;
     double lo = 0.0, span = 1.0;      // the probabilities the truncation reads between, and their span
-    bool reversed = false;
-    double trmin = NAN, trmax = NAN;  // NaN where there is none
+    bool empty = false;               // whether the truncation leaves nothing, and is none
+    double low = NAN, high = NAN;     // the values it cuts at; NaN where there is none
     double a = NAN, b = NAN, c = NAN, d = NAN, e = NAN, f = NAN;   // the shape's numbers (see `draw_value`)
 
     explicit ValueDrawer(const Json& spec);
@@ -111,7 +111,8 @@ struct PlanEntry {
 
 /// Every distributed value in a built model and where it lives in `P`: the lookup-table points
 /// that carry a distribution first, named `<table>@<time>`, then every parameter slot whose
-/// distribution (its entry's own or the block's) is filled in, in the layout's order.
+/// distribution (its entry's own or the block's) is filled in, in the layout's order. One that is
+/// written as text is read here, and its entry holds what it spells (`pdf_spec`).
 std::vector<PlanEntry> distributed_slots(const System& sys);
 
 }  // namespace kompartment

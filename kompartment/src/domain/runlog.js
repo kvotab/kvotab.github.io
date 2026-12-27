@@ -18,6 +18,7 @@ import { describeAudit } from './massbalance.js';
 import { inventoryUnit } from './units.js';
 import { describeMethodSteps } from '../ode/solvers.js';
 import { ordinal, percentOf } from './distribution.js';
+import { saysSweep } from './sweep.js';
 
 /**
  * One line per setting, in the order somebody reads them.
@@ -58,11 +59,13 @@ export function inSeconds(ms) {
  * @param {object} o.payload   what the worker reported: stats, timing, jacobian,
  *   heldAtZero, stateCount, outputs
  * @param {object|null} [o.replayed]  when the run is one realisation replayed
+ * @param {Array<{key: string, value: any}>|null} [o.values]  the values it was made at, where
+ *   they were not the model's own
  * @param {string} [o.build]   the program's build stamp
  * @param {Date} [o.at]        when; the caller's clock
  * @returns {string[]} lines
  */
-export function runLogLines({ project, payload, replayed = null, build = '', at = new Date() }) {
+export function runLogLines({ project, payload, replayed = null, values = null, build = '', at = new Date() }) {
 	const s = payload?.stats ?? {};
 	const t = payload?.timing ?? {};
 	const out = [];
@@ -76,11 +79,16 @@ export function runLogLines({ project, payload, replayed = null, build = '', at 
 	out.push('');
 	if (replayed) {
 		out.push(replayed.tornado
-			? `this is design point ${replayed.index + 1} of ${replayed.iterations} of a tornado`
+			? `this is design point ${replayed.index + 1} of ${replayed.iterations} of a tornado${replayed.of ? `: ${replayed.of}` : ''}`
 			: `this is realisation ${replayed.index + 1} of ${replayed.iterations}, seed ${replayed.seed}`);
 		for (const v of replayed.values ?? []) {
 			out.push(`  ${v.name} = ${Number.isFinite(v.value) ? v.value : '—'}${v.held ? ' (held)' : ''}`);
 		}
+		out.push('');
+	}
+	if (values) {
+		out.push('this run was made at other values than the model’s');
+		for (const v of values) out.push(`  ${v.key} = ${v.value ?? '—'}`);
 		out.push('');
 	}
 	out.push('run');
@@ -201,14 +209,20 @@ export function probabilisticLogLines(prob) {
 	if (!prob) return [];
 	const s = prob.stats ?? {};
 	const out = [''];
-	out.push(s.tornado ? 'tornado' : 'probabilistic run');
-	out.push(`  ${s.tornado ? 'design points' : 'realisations'}: ${prob.iterations}`);
-	if (!s.tornado) {
-		out.push(`  seed: ${s.seed}, sampling: ${s.latin === false ? 'independent draws' : 'Latin hypercube'}`);
+	// A sweep's runs are at values that were asked for, and nothing is drawn.
+	if (s.sweep) {
+		out.push('parameter sweep', `  runs: ${prob.iterations}`, `  of: ${saysSweep(s.sweep.axes)}`);
+		for (const a of s.sweep.axes) out.push(`  ${a.every ? `factors on ${a.name}` : a.key}: ${a.values.join(', ')}`);
 	} else {
-		out.push(`  swung to the ${ordinal(percentOf(s.tornado.low))} and ${ordinal(percentOf(s.tornado.high))} percentiles`);
+		out.push(s.tornado ? 'tornado' : 'probabilistic run');
+		out.push(`  ${s.tornado ? 'design points' : 'realisations'}: ${prob.iterations}`);
+		if (!s.tornado) {
+			out.push(`  seed: ${s.seed}, sampling: ${s.latin === false ? 'independent draws' : 'Latin hypercube'}`);
+		} else {
+			out.push(`  swung to the ${ordinal(percentOf(s.tornado.low))} and ${ordinal(percentOf(s.tornado.high))} percentiles`);
+		}
+		out.push(`  sampled inputs: ${s.sampled ?? prob.plan?.length ?? '?'}`);
 	}
-	out.push(`  sampled inputs: ${s.sampled ?? prob.plan?.length ?? '?'}`);
 	if (s.correlated) out.push(`  correlated inputs: ${s.correlated}${s.correlationAdjusted > 0 ? `, target matrix moved by up to ${s.correlationAdjusted.toFixed(3)} to be achievable` : ''}`);
 	for (const p of s.correlationProblems ?? []) out.push(`  correlation ignored: ${p}`);
 	// A table read whole per realisation: which curve the first realisation
@@ -220,7 +234,7 @@ export function probabilisticLogLines(prob) {
 	if (s.workers > 1) out.push(`  over ${s.workers} workers`);
 	out.push(`  wall clock: ${((s.ms ?? 0) / 1000).toFixed(1)} s`);
 	if (s.failed) {
-		out.push(`  failed realisations: ${s.failed}`);
+		out.push(`  failed ${s.sweep ? 'runs' : 'realisations'}: ${s.failed}`);
 		for (const line of s.trouble ?? []) out.push(`    ${line}`);
 	}
 	if (prob.screen) {

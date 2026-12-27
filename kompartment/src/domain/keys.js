@@ -90,7 +90,7 @@ const INDEX_LIST = {
  * as it is read and written back under the new names, exactly as the camelCase
  * keys above are.
  */
-const COLLECTION = {
+export const LEGACY_COLLECTIONS = {
 	sources: 'inflows',
 	discrete_events: 'triggers',
 	disruptions: 'events',
@@ -239,7 +239,7 @@ export function migrateKeys(raw) {
 	// Key spellings first, and the index lists' among them: the structural
 	// renames below read `for_contaminants` off a list to find the catalogue,
 	// and a file that still says `for_materials` would hide it from them.
-	let out = rename(rename(raw, PROJECT), COLLECTION);
+	let out = rename(rename(raw, PROJECT), LEGACY_COLLECTIONS);
 	if (Array.isArray(out.index_lists)) {
 		out.index_lists = out.index_lists.map((l) => rename(l, INDEX_LIST));
 	}

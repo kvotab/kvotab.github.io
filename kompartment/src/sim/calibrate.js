@@ -24,12 +24,14 @@
  * an infinite objective, which every method here reads as "not that way".
  */
 
-import { buildSystem } from './builder.js';
+import { buildSystem, tupleByList } from './builder.js';
 import { run } from './runner.js';
 import { Project } from '../domain/project.js';
+import { effectiveValue } from '../domain/edit.js';
+import { distributedSlots } from '../domain/sample.js';
 import { parameterSlots, slotLabel } from './localsens.js';
 import {
-	SPACES, METHODS, objectiveOf, OptimiseError, entryOf,
+	SPACES, METHODS, objectiveOf, OptimiseError, entryOf, boundOf,
 } from '../domain/optimise.js';
 import { precisionOf } from '../domain/precision.js';
 
@@ -78,6 +80,7 @@ export function readingOf(results, target) {
 export function variablesOf(project) {
 	const p = project instanceof Project ? project : new Project(project);
 	const system = buildSystem(p);
+	const spread = new Map(distributedSlots(system.layout, effectiveValue, tupleByList).map((e) => [e.slot, e.spec]));
 	return parameterSlots(system).map((e) => ({
 		key: slotLabel(e),
 		name: e.name,
@@ -88,6 +91,9 @@ export function variablesOf(project) {
 		// than off a block the slot never carried, which left every unit
 		// empty.
 		unit: e.unit ?? '',
+		// And its distribution, where it has one: what a sweep's values span
+		// to begin with.
+		...(spread.has(e.slot) ? { spec: spread.get(e.slot) } : {}),
 	}));
 }
 
@@ -272,25 +278,14 @@ function setUp(input, opts) {
 
 /** The values at a point of the search, as the model holds them, and which sit on a bound. */
 function valuesAt(c, x) {
-	return c.vars.map((v, i) => {
-		const value = v.space.from(x[i]);
-		const lo = v.space.from(v.lower);
-		const hi = v.space.from(v.upper);
-		// Within a thousandth of a bound is *on* it: the search wanted to
-		// go further and was not allowed, which is the one thing about an
-		// answer a reader has to be told. A thousandth of the range the
-		// search moved over, in the space it moved in: measured against
-		// the bound itself, a bound of 0 was reached only at exactly 0.
-		const near = (u, bound) => Math.abs(u - bound) <= Math.abs(v.upper - v.lower) * 1e-3;
-		return {
-			key: v.key,
-			was: c.before[i],
-			value,
-			lower: lo,
-			upper: hi,
-			pinned: near(x[i], v.lower) ? 'lower' : (near(x[i], v.upper) ? 'upper' : null),
-		};
-	});
+	return c.vars.map((v, i) => ({
+		key: v.key,
+		was: c.before[i],
+		value: v.space.from(x[i]),
+		lower: v.space.from(v.lower),
+		upper: v.space.from(v.upper),
+		pinned: boundOf(x[i], v.lower, v.upper),
+	}));
 }
 
 /**

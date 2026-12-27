@@ -17,6 +17,7 @@ import numpy as np
 
 from ..io.csv import js_to_number
 from ..jsonio import js_number
+from ..names import resolve_reference, system_of
 from ..simulation import add_method_steps, describe_method_steps
 from .builder import BuildError, build_system, tuple_by_list
 from .project import Project, value_at
@@ -347,8 +348,8 @@ def run(project: Any, system: Any = None, on_progress: Optional[Callable[[float,
         if j.slot is None:
             continue
         if not math.isfinite(at) or system.slot_class[j.slot] != 0:
-            raise BuildError(f"The time every package fails has to come to a number before the run; '{j.name}' says "
-                             f"'{j.text}'.", j.name)
+            what = 'The time an event happens' if j.event else 'The time every package fails'
+            raise BuildError(f"{what} has to come to a number before the run; '{j.name}' says '{j.text}'.", j.name)
 
     def inside(t: float) -> bool:
         return span[0] < t < span[-1]
@@ -384,6 +385,9 @@ def run(project: Any, system: Any = None, on_progress: Optional[Callable[[float,
     # instant has nothing later to say where, and this is where.
     stretch: List[Any] = [(float(span[0]), y0)]
 
+    def began(t: float, y: np.ndarray) -> None:
+        stretch[0] = (t, y)
+
     def solve_span(grid2: np.ndarray, start: np.ndarray) -> Dict[str, Any]:
         stretch[0] = (float(grid2[0]), start)
         system.use_clock_interpolation(min_change, float(grid2[0]))
@@ -399,8 +403,8 @@ def run(project: Any, system: Any = None, on_progress: Optional[Callable[[float,
                 # The compiled solve between events, and the events fired on
                 # the recorders it keeps.
                 return solve_with_events(system, f, lambda _f, span, y, _opts: compiled_run(span, y), grid2, start,
-                                         opts, fire=compiled_run.fire, store=compiled_run.store_step)
-            return solve_with_events(system, f, solver, grid2, start, opts)
+                                         opts, fire=compiled_run.fire, store=compiled_run.store_step, began=began)
+            return solve_with_events(system, f, solver, grid2, start, opts, began=began)
         if compiled_run is not None:
             return compiled_run(grid2, start)
         return solver(f, grid2, start, opts)
@@ -664,10 +668,13 @@ def solve_across_breaks(solve: Callable[[np.ndarray, np.ndarray], Dict[str, Any]
 def solve_with_events(system: Any, f: Callable[..., np.ndarray], solver: Callable[..., Dict[str, Any]],
                       grid: np.ndarray, y0: np.ndarray, opts: Dict[str, Any],
                       fire: Optional[Callable[[Sequence[int], float, np.ndarray], None]] = None,
-                      store: Optional[Callable[[float, np.ndarray], None]] = None) -> Dict[str, Any]:
+                      store: Optional[Callable[[float, np.ndarray], None]] = None,
+                      began: Optional[Callable[[float, np.ndarray], None]] = None) -> Dict[str, Any]:
     """Integrates a model with discrete events, restarting at each crossing.
     ``fire`` and ``store`` are what firing events and recording the instant
-    do -- the system's own unless the compiled run keeps the recorders."""
+    do -- the system's own unless the compiled run keeps the recorders.
+    ``began`` is told where each solve starts, for what is said of one that
+    fails there."""
     events = system.events
     fire = fire if fire is not None else events.fire
     store = store if store is not None else system.store_step
@@ -681,15 +688,17 @@ def solve_with_events(system: Any, f: Callable[..., np.ndarray], solver: Callabl
     guard = 0
     while True:
         if guard > MAX_EVENTS:
-            raise RuntimeError(f'The simulation hit {MAX_EVENTS} discrete events without reaching t={last}. An event '
-                               'whose two expressions stay equal fires again the moment the solver restarts; check '
-                               'the crossing direction.')
+            raise RuntimeError(f'Triggers fired {MAX_EVENTS} times before the run reached t={last}. One whose two '
+                               'expressions stay equal fires again the moment the solver restarts; check which way '
+                               'it fires.')
         guard += 1
         while nxt < len(grid) and grid[nxt] <= t:
             nxt += 1
         if nxt >= len(grid):
             break
         span = np.concatenate([[t], grid[nxt:]])
+        if began is not None:
+            began(t, y)
         seg = solver(f, span, y, opts)
         for i, tt in enumerate(seg['t']):
             if i == 0 and times and tt == times[-1]:
@@ -752,6 +761,55 @@ def time_dependent_of(layout: Any, kind: str, source: str, offset: int) -> bool:
     return True
 
 
+#: Where a kind of block names those whose values it may hand on.
+_HANDED_ON = {'expression': 'equation', 'index_reduction': 'target', 'block_reduction': 'targets',
+              'min_max': 'target', 'running_mean': 'target', 'snapshot': 'target', 'delay': 'target'}
+
+
+def _handed_on(kind: str, block: Dict[str, Any]) -> List[Any]:
+    """The blocks a block hands the values of on, as it writes them: none where it makes something else of them, or not
+    one thing at every index."""
+    key = _HANDED_ON.get(kind)
+    own = any(isinstance(e, dict) and e.get(key) is not None for e in block.get('entries') or [])
+    if not key or own or block.get('operation') == 'product':
+        return []
+    value = block.get(key)
+    return list(value) if isinstance(value, (list, tuple)) else [value]
+
+
+def holds_inventory(layout: Any, entry: Any, source: str) -> bool:
+    """Whether what an entry comes to is an inventory, which is in the unit of the material it is of where its block
+    states none.
+
+    A compartment's is, and so is what hands the values of one on: an operation over an index or over several of them,
+    all but a product; a recorder that watches one; an expression that is its name and no more. A parameter, a table, a
+    rate and every other equation may be anything, and are what they say they are.
+    """
+    if source != 'X':
+        return source == 'y'
+    known = layout.get('_inventories')
+    if known is None:
+        by_name = {s.name: s for s in layout.states if s.kind == 'compartment'}
+        by_name.update((a.name, a) for a in layout.algebraic)
+        known = layout.__dict__['_inventories'] = (by_name, {})
+    by_name, held = known
+
+    def holds(e: Any) -> bool:
+        if e.kind in ('compartment', 'compartment:dydt'):
+            return True
+        block = e.get('block') or {}
+        if id(block) in held:
+            return held[id(block)]
+        # While its own are looked at, one that comes back to itself is none.
+        held[id(block)] = False
+        of = _handed_on(e.kind.split(':')[0], block)
+        names = [resolve_reference(str('' if w is None else w).strip(), system_of(block), by_name.__contains__) for w in of]
+        held[id(block)] = bool(of) and all(n is not None and holds(by_name[n]) for n in names)
+        return held[id(block)]
+
+    return holds(entry)
+
+
 def describe_entry(layout: Any, entry: Any, kind: str, source: str) -> List[Dict[str, Any]]:
     """The series one layout entry stands for: one per index tuple, or one."""
     space = layout.index_space
@@ -766,11 +824,12 @@ def describe_entry(layout: Any, entry: Any, kind: str, source: str) -> List[Dict
         return [{'kind': kind, 'block': entry.name, 'nuclide': None, 'index': None, 'dims': [], 'label': entry.name,
                  'unit': unit, 'source': source, 'offset': entry.base, **still(entry.base)}]
     md = _material_dim(layout, dims)
+    holds = not unit and md and holds_inventory(layout, entry, source)
     out = []
     for off in range(entry.width):
         names = space.tuple_at(dims, off)
         material = names[dims.index(md)] if md else None
-        u = unit or (layout.material_units.get(material, '') if material and kind != 'trigger' else '')
+        u = layout.material_units.get(material, '') if holds else unit
         out.append({'kind': kind, 'block': entry.name, 'nuclide': material, 'index': names, 'dims': dims,
                     'label': f"{entry.name} [{', '.join(names)}]", 'unit': u, 'source': source,
                     'offset': entry.base + off, **still(entry.base + off)})
@@ -790,7 +849,7 @@ def lookup_point_outputs(layout: Any) -> List[Dict[str, Any]]:
         at = f"@{js_number(pt['at'])}"
         out.append({'kind': 'lookup', 'block': pt['name'], 'nuclide': material, 'index': [*names, at],
                     'dims': [*dims, POINT_LIST], 'label': f"{pt['name']} [{', '.join([*names, at])}]",
-                    'unit': pt['unit'] or (layout.material_units.get(material, '') if material else ''),
+                    'unit': pt['unit'],
                     'source': 'P', 'offset': pt['slot'], 'timeDependent': False})
     return out
 

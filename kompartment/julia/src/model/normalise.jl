@@ -51,19 +51,11 @@ _ModelNorm(raw::AbstractDict) = _ModelNorm(raw, nothing)
 
 # --- reading values as Python does --------------------------------------------------------
 
-"""Python's `str(v)` (a float as its repr)."""
-_norm_str(v) = v isa AbstractString ? String(v) : py_text(v)
-
 """`v`, or `default` where Python reads `v` as false (`v or default`)."""
 _py_or(v, default) = py_truthy(v) ? v : default
 
 """`String(v ?? '')`, as the application reads a unit (`_js_string` in model.py)."""
-function _js_string(v)
-    v === nothing && return ""
-    v isa Bool && return v ? "true" : "false"
-    v isa Real && return js_number(v)
-    return _norm_str(v)
-end
+_js_string(v) = v === nothing ? "" : js_text(v)
 
 """`Number(v)` as model.py's `_js_number` reads a per-nuclide value: a number stays as it is."""
 function _model_js_number(v)
@@ -87,8 +79,6 @@ _norm_list(raw, key) = _py_iter(get(raw, key, nothing))
 
 """A vector that can take any value, `v` itself when it already can."""
 _any_vector(v) = v isa Vector{Any} ? v : collect(Any, v)
-
-_name_text(n) = n isa AbstractString ? String(n) : n === nothing ? "" : _norm_str(n)
 
 # --- blocks by name -------------------------------------------------------------------------
 
@@ -148,10 +138,10 @@ function _material_dimension(N::_ModelNorm)
     nuc = findfirst_value(l -> py_truthy(get(l, "for_nuclides", nothing)), _stored_lists(N))
     explicit = (nuc !== nothing && py_truthy(get(nuc, "indices", nothing))) ? nuc : _material_list_raw(N)
     if explicit !== nothing
-        return py_truthy(get(explicit, "indices", nothing)) ? explicit["name"] : nothing
+        return py_truthy(get(explicit, "indices", nothing)) ? get(explicit, "name", nothing) : nothing
     end
-    py_truthy(get(N.raw, "nuclides", nothing)) && return NUCLIDE_LIST
-    return nothing
+    nuclides = get(N.raw, "nuclides", nothing)
+    return nuclides isa AbstractVector && !isempty(nuclides) ? NUCLIDE_LIST : nothing
 end
 
 function _decay_unit(N::_ModelNorm)
@@ -170,6 +160,9 @@ end
 # --- dimensions -----------------------------------------------------------------------------
 
 function _effective_dims(N::_ModelNorm, b)
+    # A function is indexed by nothing, whatever a file says of it: it is called, and worked out at the indices of the
+    # block that calls it. Told by its shape, as an event is.
+    get(b, "parameters", nothing) isa AbstractVector && return Any[]
     il = get(b, "index_lists", nothing)
     il isa AbstractVector && return collect(Any, il)
     (haskey(b, "actions") || haskey(b, "timing")) && return Any[]
@@ -197,54 +190,112 @@ _transfer_dims(N::_ModelNorm, b, lists=nothing) =
     shared_dims(lists === nothing ? _all_lists(N) : lists, _end_dims(N, get(b, "from", nothing)),
                 _end_dims(N, get(b, "to", nothing)))
 
-function _narrows(N::_ModelNorm, dims, derived, lists=nothing)
-    length(dims) != length(derived) && return false
-    lists === nothing && (lists = _all_lists(N))
-    return all(d -> any(w -> d == w || jget(find_list(lists, d), "sub_set_of") == w, derived), dims)
-end
+"""A block's own lists, as the file has them."""
+_lists_of(block) = collect(Any, _py_iter(get(block, "index_lists", nothing)))
 
-"""Drops the entries keyed by a list a block is no longer indexed by."""
-function _prune_entries!(block, dims)
-    ents = get(block, "entries", nothing)
-    py_truthy(ents) || return
-    block["entries"] = Any[e for e in _py_iter(ents) if all(k -> k in dims, _py_iter(jget(e, "index")))]
+"""
+Keeps a block's values per index to the lists it is indexed by (`fitEntries`).
+
+A value belongs to its index, whichever list the index is looked at in: where
+a list has given way to another of its family -- to a part of it, or to the
+whole -- the values go over to that one, all but those of an index it has not
+got. What was keyed by a list that is simply gone goes with it.
+"""
+function _fit_entries!(block, kin::ListKin)
+    had = get(block, "entries", nothing)
+    (had isa AbstractVector && !isempty(had)) || return
+    dims = _lists_of(block)
+    function moved(index)
+        now = JDict()
+        for (d, at) in index
+            to = d in dims ? d : findfirst_value(x -> _kin_family(kin, x) == _kin_family(kin, d), dims)
+            (to === nothing || haskey(now, to) || (to != d && !_kin_has(kin, to, at))) && return nothing
+            now[to] = at
+        end
+        return now
+    end
+    kept = Any[]
+    for e in had
+        index = jget(e, "index")
+        if index isa AbstractDict && !issubset(keys(index), dims)
+            now = moved(index)
+            now === nothing && continue
+            e["index"] = now
+        end
+        push!(kept, e)
+    end
+    length(kept) == length(had) || (block["entries"] = kept)
     return
 end
 
-function _sync_connection_dims!(N::_ModelNorm, name=nothing)
+"""
+The lists of a block that hangs on others, given what those give it, or
+`nothing` where it may stay as it is (`followingDims`).
+
+Each list they give, or in its place a part of it that the block is on by the
+modeller's word; and, where `extra` lets it, a list of the block's own that
+they have nothing to do with. `was` is what they gave it before, where that is
+known: a list among those came from them, and goes as they do. `stated` is for
+lists that stand as they are where the others have not moved: a part of theirs
+that has come to have an index they have not, or none at all, is still the
+part that was meant. The build says what is wrong with it, where the whole
+list in its place would have the flux act on what it was kept from.
+"""
+function _following_dims(dims, gives, kin::ListKin, was, extra; stated::Bool=false)
+    own = Any[d for d in dims if was === nothing || !(d in was)]
+    function followed(g)
+        part = findfirst_value(d -> d != g && _kin_within(kin, d, g), own)
+        part === nothing || return part
+        (!stated || g in dims) && return g
+        part = findfirst_value(d -> !(d in gives) && _kin_part_of(kin, d, _kin_family(kin, g)), dims)
+        return part === nothing ? g : part
+    end
+    out = Any[followed(g) for g in gives]
+    append!(out, Any[d for d in own if extra(d) && !any(g -> _kin_root(kin, g) == _kin_root(kin, d), gives)])
+    return length(out) == length(dims) && issubset(out, dims) ? nothing : out
+end
+
+"""Which lists a connection may have of its own: one the flux is added up over, where it says so, and the
+scenarios, one of which is live at a time."""
+function _own_of_connection(block, kin::ListKin)
+    sums = get(block, "sum_extra_indices", nothing) in (true, "true")
+    return d -> sums || _kin_scenarios(kin, d)
+end
+
+"""Gives a connection the lists that follow from its ends. Says whether they changed."""
+function _settle_connection!(block, gives, kin::ListKin, was=nothing; stated::Bool=false)
+    dims = _following_dims(_lists_of(block), gives, kin, was, _own_of_connection(block, kin); stated)
+    dims === nothing && return false
+    block["index_lists"] = dims
+    _fit_entries!(block, kin)
+    return true
+end
+
+"""The transfers and inflows with an end at a block, or all there are."""
+function _connections_at(N::_ModelNorm, name=nothing)
+    at(t, ends...) = t isa AbstractDict && (name === nothing || any(e -> get(t, e, nothing) == name, ends))
+    return Any[Iterators.filter(t -> at(t, "from", "to"), _norm_list(N.raw, "transfers"))...,
+               Iterators.filter(t -> at(t, "to"), _norm_list(N.raw, "inflows"))...]
+end
+
+"""What the ends of a connection give it to be indexed by: what they share, or, where they do not
+correspond, all that either of them has."""
+function _ends_give(N::_ModelNorm, block, lists, kin::ListKin)
+    shared = _transfer_dims(N, block, lists)
+    shared === nothing || return collect(Any, shared.dims)
+    hits = Any[_norm_find(N, get(block, e, nothing)) for e in ("from", "to")]
+    return united_dims(Any[_effective_dims(N, hit[2]) for hit in hits if hit !== nothing], kin)
+end
+
+"""What the ends of each connection at a block give it, as the model stands."""
+_connections_given(N::_ModelNorm, name, lists, kin::ListKin) =
+    IdDict{Any,Any}(t => _ends_give(N, t, lists, kin) for t in _connections_at(N, name))
+
+function _sync_connection_dims!(N::_ModelNorm, name=nothing, was=IdDict{Any,Any}())
     lists = _all_lists(N)
-    function dims_of(n)
-        hit = _norm_find(N, n)
-        return hit === nothing ? Any[] : _effective_dims(N, hit[2])
-    end
-    function wanted(t)
-        shared = _transfer_dims(N, t, lists)
-        shared !== nothing && return collect(Any, shared.dims)
-        union_ = Any[]
-        for d in Iterators.flatten((dims_of(get(t, "from", nothing)), dims_of(get(t, "to", nothing))))
-            d in union_ || push!(union_, d)
-        end
-        return union_
-    end
-    touched = Any[]
-    for collection in ("transfers", "inflows")
-        for t in _norm_list(N.raw, collection)
-            t isa AbstractDict || continue
-            if name !== nothing && get(t, "to", nothing) != name &&
-               (collection == "inflows" || get(t, "from", nothing) != name)
-                continue
-            end
-            want = wanted(t)
-            have = collect(Any, _py_iter(get(t, "index_lists", nothing)))
-            _narrows(N, have, want, lists) && continue
-            if have != want
-                t["index_lists"] = want
-                _prune_entries!(t, want)
-                push!(touched, get(t, "name", nothing))
-            end
-        end
-    end
-    return touched
+    kin = ListKin(lists)
+    return Any[get(t, "name", nothing) for t in _connections_at(N, name)
+               if _settle_connection!(t, _ends_give(N, t, lists, kin), kin, get(was, t, nothing))]
 end
 
 # --- transports -----------------------------------------------------------------------------
@@ -292,15 +343,19 @@ function _sync_transport_dims!(N::_ModelNorm, raw_b, dims)
     path = _norm_transport_of(N, raw_b)
     py_truthy(path) || return Any[]
     p = _norm_transport_parts(N, path)
+    lists = _all_lists(N)
+    kin = ListKin(lists)
     followed = Any[]
     for other in Any[p.begin_, p.end_, p.operations...]
         (other === nothing || other === raw_b) && continue
-        sort(collect(Any, _py_iter(get(other, "index_lists", nothing)))) == sort(collect(Any, dims)) && continue
-        other["index_lists"] = collect(Any, dims)
-        _prune_entries!(other, dims)
+        sort(_lists_of(other)) == sort(collect(Any, dims)) && continue
         q = qualified_name(other)
+        is_end = get(other, "transport", nothing) != "operation"
+        before = is_end ? _connections_given(N, q, lists, kin) : nothing
+        other["index_lists"] = collect(Any, dims)
+        _fit_entries!(other, kin)
         push!(followed, q)
-        get(other, "transport", nothing) != "operation" && append!(followed, _sync_connection_dims!(N, q))
+        is_end && append!(followed, _sync_connection_dims!(N, q, before))
     end
     return followed
 end
@@ -326,7 +381,8 @@ function _transport_dims(N::_ModelNorm, path, lists)
     frm, to = _transport_ends(N, path)
     names = Any[frm..., to...]
     isempty(names) && return nothing
-    plain(dims) = Any[d for d in _py_iter(dims) if !py_truthy(jget(find_list(lists, d), "for_scenarios"))]
+    takes_turns = scenario_lists(lists)
+    plain(dims) = Any[d for d in _py_iter(dims) if !takes_turns(d)]
     root(n) = lineage(lists, n).root
     acc = nothing
     for n in names
@@ -354,22 +410,40 @@ function _transport_dims(N::_ModelNorm, path, lists)
         end
         acc = dims
     end
-    return (dims=acc === nothing ? Any[] : acc,)
+    return (dims=acc === nothing ? Any[] : acc, of=names)
 end
 
-function _sync_transport_inheritance!(N::_ModelNorm, lists)
-    changed = Any[]
+"""What each transport is given by what it is connected to, as the model stands; with a `name`, those
+connected to that block."""
+function _chains_given(N::_ModelNorm, lists, name=nothing)
+    out = Pair{String,Any}[]
     for path in _norm_transports(N)
-        p = _norm_transport_parts(N, path)
-        p.begin_ === nothing && continue
-        inherited = _transport_dims(N, path, lists)
+        (name === nothing || any(ends -> name in ends, _transport_ends(N, path))) || continue
+        given = _transport_dims(N, path, lists)
+        push!(out, path => (given === nothing ? nothing : given.dims))
+    end
+    return out
+end
+
+"""Gives every transport the lists its connections imply; or those in `was`, which says what each was given
+before the edit."""
+function _sync_transport_inheritance!(N::_ModelNorm, lists, was=nothing)
+    changed = Any[]
+    kin = ListKin(lists)
+    for (path, before) in (was === nothing ? Pair{String,Any}[p => nothing for p in _norm_transports(N)] : was)
+        first_ = _norm_transport_parts(N, path).begin_
+        inherited = first_ === nothing ? nothing : _transport_dims(N, path, lists)
         inherited === nothing && continue
-        have = _effective_dims(N, p.begin_)
-        (have == inherited.dims || _narrows(N, have, inherited.dims, lists)) && continue
-        p.begin_["index_lists"] = collect(Any, inherited.dims)
-        _prune_entries!(p.begin_, inherited.dims)
-        push!(changed, qualified_name(p.begin_))
-        append!(changed, _sync_transport_dims!(N, p.begin_, inherited.dims))
+        dims = _following_dims(_effective_dims(N, first_), inherited.dims, kin, before, d -> false;
+                               stated=was === nothing)
+        dims === nothing && continue
+        name = qualified_name(first_)
+        connections = _connections_given(N, name, lists, kin)
+        first_["index_lists"] = dims
+        _fit_entries!(first_, kin)
+        push!(changed, name)
+        append!(changed, _sync_transport_dims!(N, first_, dims))
+        append!(changed, _sync_connection_dims!(N, name, connections))
     end
     return changed
 end
@@ -378,15 +452,14 @@ end
 
 function _sync_transfer_dimensions!(N::_ModelNorm)
     lists = _all_lists(N)
+    kin = ListKin(lists)
     changed = _sync_transport_inheritance!(N, lists)
     for collection in ("transfers", "inflows")
         for b in _norm_list(N.raw, collection)
             b isa AbstractDict || continue
             shared = _transfer_dims(N, b, lists)
             (shared === nothing || !(get(b, "index_lists", nothing) isa AbstractVector)) && continue
-            _narrows(N, b["index_lists"], shared.dims, lists) && continue
-            b["index_lists"] = collect(Any, shared.dims)
-            push!(changed, get(b, "name", nothing))
+            _settle_connection!(b, shared.dims, kin; stated=true) && push!(changed, get(b, "name", nothing))
         end
     end
     return changed
@@ -395,12 +468,12 @@ end
 function _material_dimension_names(N::_ModelNorm)
     lists = _all_lists(N)
     rootl = findfirst_value(l -> py_truthy(jget(l, "for_contaminants")), lists)
-    root = rootl === nothing ? nothing : rootl["name"]
+    root = jget(rootl, "name")
     if !py_truthy(root)
         name = _material_dimension(N)
         return py_truthy(name) ? Any[name] : Any[]
     end
-    return Any[l["name"] for l in lists if is_decay_dim(lists, l["name"], root) && py_truthy(jget(l, "indices"))]
+    return Any[l["name"] for l in lists if is_decay_dim(lists, jget(l, "name"), root) && py_truthy(jget(l, "indices"))]
 end
 
 function _material_unit(N::_ModelNorm, name)
@@ -460,7 +533,7 @@ end
 function _norm_time_unit(N::_ModelNorm)
     sim = get(N.raw, "simulation", nothing)
     t = py_truthy(sim) ? jget(sim, "time_unit") : nothing
-    return t !== nothing ? _norm_str(t) : "year"
+    return t !== nothing ? _js_string(t) : "year"
 end
 
 """`Bq/m3` over a year is `(Bq/m3)/year`, not `Bq/m3/year`."""
@@ -483,9 +556,9 @@ function _sync_flux_units!(N::_ModelNorm)
     comps = _norm_list(N.raw, "compartments")
     comp_q = _first_by(qualified_name, comps)
     comp_n = _first_by(x -> get(x, "name", nothing), comps)
-    paths = _norm_list(N.raw, "farfields")
-    path_q = _first_by(qualified_name, paths)
-    path_n = _first_by(x -> get(x, "name", nothing), paths)
+    releases = Any[_norm_list(N.raw, "farfields")..., _norm_list(N.raw, "waste_packages")...]
+    release_q = _first_by(qualified_name, releases)
+    release_n = _first_by(x -> get(x, "name", nothing), releases)
     function unit_of_compartment(name)
         name === nothing && return ""
         c = get(comp_q, name, nothing)
@@ -494,10 +567,15 @@ function _sync_flux_units!(N::_ModelNorm)
     end
     function transfer_unit(b)
         get(b, "multiply_by_donor", nothing) !== false && return "1/$t"
+        # What leaves a far-field path or a set of waste packages is that block's own value, an inventory per unit time
+        # already: in its unit as it stands, or in the one a run gives it where it states none.
         fr = get(b, "from", nothing)
-        path = fr === nothing ? nothing : get(path_q, fr, nothing)
-        path === nothing && (path = get(path_n, fr, nothing))
-        path !== nothing && return String(js_trim(_js_string(get(path, "unit", nothing))))
+        release = fr === nothing ? nothing : get(release_q, fr, nothing)
+        release === nothing && (release = get(release_n, fr, nothing))
+        if release !== nothing
+            stated = get(release, "unit", nothing)
+            return stated === nothing ? "$(_decay_unit(N))/$t" : String(js_trim(_js_string(stated)))
+        end
         u = unit_of_compartment(fr !== nothing ? fr : get(b, "to", nothing))
         return isempty(u) ? "" : _per(u, t)
     end
@@ -565,17 +643,17 @@ function _materialise_legacy_entries!(N::_ModelNorm)
     for p in _norm_list(N.raw, "parameters")
         p isa AbstractDict || continue
         vmap = get(p, "values_by_nuclide", nothing)
-        (py_truthy(vmap) && vmap isa AbstractDict) || continue
+        vmap isa AbstractDict || continue
         material in _effective_dims(N, p) || continue
         for (nuc, v) in vmap
-            add(p, JDict(material => nuc), "value", _model_js_number(v))
+            add(p, JDict(material => nuc), "value", v === nothing ? 0 : _model_js_number(v))
         end
         delete!(p, "values_by_nuclide")
     end
     for c in _norm_list(N.raw, "compartments")
         c isa AbstractDict || continue
         imap = get(c, "initial", nothing)
-        (py_truthy(imap) && imap isa AbstractDict) || continue
+        imap isa AbstractDict || continue
         material in _effective_dims(N, c) || continue
         for (nuc, v) in imap
             add(c, JDict(material => nuc), "initial", _js_string(v))
@@ -660,11 +738,9 @@ function _qualify_endpoints!(N::_ModelNorm)
         conn isa AbstractDict || continue
         for end_ in ("from", "to")
             ref = get(conn, end_, nothing)
-            ref === nothing && continue
-            if !known(ref)
-                r = resolve_reference(ref, system_of(conn), known)
-                conn[end_] = py_truthy(r) ? r : ref
-            end
+            (ref isa AbstractString && !known(ref)) || continue
+            r = resolve_reference(ref, system_of(conn), known)
+            conn[end_] = py_truthy(r) ? r : ref
         end
     end
     return
@@ -674,9 +750,71 @@ function _make_dimensions_explicit!(N::_ModelNorm)
     for collection in COLLECTIONS
         for b in _norm_list(N.raw, collection)
             b isa AbstractDict || continue
-            b["index_lists"] = _effective_dims(N, b)
+            # A function has none to write down, and one that a file gives it would count it among the blocks that use
+            # the list.
+            collection == "functions" ? delete!(b, "index_lists") : (b["index_lists"] = _effective_dims(N, b))
             delete!(b, "per_nuclide")
         end
+    end
+    return
+end
+
+"""A distribution written as text, `unif(min=1,max=3)`, as the dictionary every part of the package reads, and the
+numbers in one as numbers. Text that is none stays as it is, the text of a number as well."""
+function _spell_out_distributions!(raw::AbstractDict)
+    for (collection, key) in (("parameters", "pdf"), ("lookups", "points")), block in _norm_list(raw, collection)
+        block isa AbstractDict || continue
+        entries = get(block, "entries", nothing)
+        for holder in Any[block, (entries isa AbstractVector ? entries : ())...]
+            held = holder isa AbstractDict ? get(holder, key, nothing) : nothing
+            if key == "pdf"
+                py_truthy(held) && (holder[key] = opened_spec(held))
+            elseif held isa AbstractVector
+                for p in held
+                    p isa AbstractVector && length(p) > 2 && py_truthy(p[3]) && (p[3] = opened_spec(p[3]))
+                end
+            end
+        end
+    end
+    return
+end
+
+"""
+A category of realisations of an older file, which reads its series at one of the output times by its number, given
+the time itself: the number is another time as soon as the output times are changed (`sayTimes`). Where the output
+times cannot be made it stays as it is.
+"""
+function _say_category_times!(raw::AbstractDict)
+    cats = jget(get(raw, "simulation", nothing), "categories")
+    cats isa AbstractVector || return
+    old = Any[c for c in cats if jget(c, "stat") == "at" && jget(c, "time") === nothing &&
+              jget(c, "at") isa Real && !(c["at"] isa Bool) && isinteger(c["at"])]
+    isempty(old) && return
+    times = try
+        time_grid(Project(deepcopy(raw)))
+    catch e
+        e isa InterruptException && rethrow()
+        return
+    end
+    for c in old
+        time = isempty(times) ? NaN : times[Int(clamp(c["at"], 0, length(times) - 1))+1]
+        isfinite(time) || continue
+        c["time"] = time
+        delete!(c, "at")
+    end
+    return
+end
+
+"""The settings of a run that every run has, and a file may leave out."""
+const _RUN_SETTINGS = ("start_time", "end_time", "output_points", "spacing", "solver", "rtol", "abstol", "time_unit")
+
+"""What a run takes for a setting of its own that the file leaves out, written down."""
+function _settle_run_settings!(raw::AbstractDict)
+    get(raw, "simulation", nothing) === nothing && (raw["simulation"] = JDict())
+    sim = raw["simulation"]
+    sim isa AbstractDict || return
+    for key in _RUN_SETTINGS
+        haskey(sim, key) || (sim[key] = SIMULATION_DEFAULTS[key])
     end
     return
 end
@@ -684,7 +822,7 @@ end
 function _normalise_shape!(N::_ModelNorm)
     raw = N.raw
     nuclides = get(raw, "nuclides", nothing)
-    if py_truthy(nuclides) &&
+    if nuclides isa AbstractVector && !isempty(nuclides) &&
        !any(l -> l isa AbstractDict && (py_truthy(get(l, "for_contaminants", nothing)) || py_truthy(get(l, "for_nuclides", nothing))),
             _norm_list(raw, "index_lists"))
         indices = Any[JDict("name" => n, "enabled" => true) for n in _py_iter(nuclides)]
@@ -694,8 +832,40 @@ function _normalise_shape!(N::_ModelNorm)
             _norm_list(raw, "index_lists")...,
         ]
     end
+    # An index written as its name alone, or without saying whether it is on, as every other one is: what adds, copies or
+    # compares lists reads the name of each, and reading a list is not to write in the model. A list that says nothing
+    # of its indices has none, as a run reads it.
+    for lst in _norm_list(raw, "index_lists")
+        lst isa AbstractDict || continue
+        indices = get(lst, "indices", nothing)
+        if indices isa AbstractVector
+            lst["indices"] = Any[i isa AbstractString ? JDict("name" => i, "enabled" => true) :
+                                 i isa AbstractDict && !haskey(i, "enabled") ? _copy_with(i, "enabled" => true) : i
+                                 for i in indices]
+        elseif indices === nothing
+            lst["indices"] = Any[]
+        end
+    end
     _materialise_legacy_entries!(N)
     _drop_donor_copies!(N)
+    for table in _norm_list(raw, "lookups")
+        table isa AbstractDict || continue
+        entries = get(table, "entries", nothing)
+        for holder in Any[table, (entries isa AbstractVector ? entries : ())...]
+            holder isa AbstractDict && py_truthy(get(holder, "points", nothing)) &&
+                (holder["points"] = point_pairs(holder["points"]))
+        end
+    end
+    for operation in _norm_list(raw, "block_reductions")
+        operation isa AbstractDict || continue
+        entries = get(operation, "entries", nothing)
+        for holder in Any[operation, (entries isa AbstractVector ? entries : ())...]
+            holder isa AbstractDict && get(holder, "targets", nothing) isa AbstractString &&
+                (holder["targets"] = joined_targets(holder["targets"]))
+        end
+    end
+    _spell_out_distributions!(raw)
+    _settle_run_settings!(raw)
     _ensure_material_lists!(N)
     _qualify_endpoints!(N)
     _make_dimensions_explicit!(N)
@@ -709,13 +879,16 @@ Brings a model's dictionary, in place, into the shape Kompartment works on, as
 the application does when it opens a file (after `migrate_keys`, which renames
 older keys and returns a copy): the material lists present, every block's
 dimensions written down, transfer ends written as qualified names, older
-per-nuclide values as entries, and the units that follow from the model
+per-nuclide values as entries, the time of a category that reads its series
+at an output time by its number, and the units that follow from the model
 filled in. Nothing else about the model changes.
 """
 function normalise_model!(raw::AbstractDict)
     N = _ModelNorm(raw)
     _normalise_shape!(N)
+    _say_category_times!(raw)
     _sync_derived_units!(N)
+    _renew_stamps!(raw)
     return raw
 end
 
@@ -769,7 +942,7 @@ the names of the blocks it changed.
 function settle!(raw::AbstractDict)
     N = _ModelNorm(raw)
     _prune_layout!(N)
-    return String[_name_text(n) for n in _sync_derived_units!(N)]
+    return String[_js_string(n) for n in _sync_derived_units!(N)]
 end
 
 """Puts the header (`name`, `description`, `author`, `created`, `saved`) first, in place (`headerFirst`)."""

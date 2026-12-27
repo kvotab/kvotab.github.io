@@ -454,6 +454,10 @@ async def check_run(p):
     p.check(rows and any('Waste [' in r for r in rows), 'the states that moved: %r' % rows)
     await p.click("[...document.querySelectorAll('dialog[open] .pdf-foot button')].find(b => b.textContent === 'Close')")
     await p.need("!document.querySelector('dialog[open]')", 'the window did not close')
+    # As many steps as a run may have, nearly, so that a check of it is still going when Stop is pressed,
+    # however late that comes.
+    await p.apply("m.simulation.max_step = 1.2")
+    p.check(await p.run(), 'the run in short steps did not finish')
     await p.ev("document.querySelector('.sb-check').click(), true")
     await p.click("[...document.querySelectorAll('dialog[open] .pdf-foot button')].find(b => b.textContent === 'Stop')")
     # What the press came to, whichever it is: the line that says it stopped, or the verdict of a check
@@ -466,6 +470,8 @@ async def check_run(p):
     await p.need("!document.querySelector('dialog[open]')", 'the window did not close')
     await p.tab('table')
     p.check(await p.wait("document.querySelectorAll('#table-body td').length > 10"), 'the run on show no longer answers')
+    await p.apply("delete m.simulation.max_step")
+    p.check(await p.run(), 'the run with steps of its own did not finish')
     await p.tab('build')
     await p.ev("document.querySelector('.sb-check').click(), true")
     # The button is there once the check has its verdict: the press waits for it.
@@ -573,7 +579,10 @@ async def main():
     version = json.load(urllib.request.urlopen('http://127.0.0.1:%d/json/version' % CDP))
     async with websockets.connect(version['webSocketDebuggerUrl'], max_size=200 * 1024 * 1024) as ws:
         p = Page(ws)
-        target = (await p.cmd('Target.createTarget', {'url': 'about:blank'}, session=False))['result']['targetId']
+        # A browser context of its own: what other tests have left in the browser's databases -- drafts, and the
+        # few models that are kept aside -- is not in it, and what this one leaves goes with it.
+        own = (await p.cmd('Target.createBrowserContext', {'disposeOnDetach': True}, session=False))['result']['browserContextId']
+        target = (await p.cmd('Target.createTarget', {'url': 'about:blank', 'browserContextId': own}, session=False))['result']['targetId']
         p.session = (await p.cmd('Target.attachToTarget', {'targetId': target, 'flatten': True},
                                  session=False))['result']['sessionId']
         # Without Page.enable the script below is taken and never run: window.__errors was never there, and
@@ -593,6 +602,7 @@ async def main():
                 p.check(not errors, '%s: the page raised %r' % (step.__name__, errors))
         finally:
             await p.cmd('Target.closeTarget', {'targetId': target}, session=False)
+            await p.cmd('Target.disposeBrowserContext', {'browserContextId': own}, session=False)
     total = p.passed + len(p.failures)
     for f in p.failures:
         print('FAIL', f)

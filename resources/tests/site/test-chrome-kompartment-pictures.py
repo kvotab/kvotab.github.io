@@ -343,7 +343,8 @@ async def scatter(p):
     numbers = [int(r[0]) for r in rows]
     p.check(head[0] == 'realisation' and len(head) == 7 and N * 0.5 < len(rows) < N * 0.9 and numbers != list(range(1, len(rows) + 1)) and numbers == sorted(set(numbers)),
             'the realisations kept: %r, %r' % (head, numbers[:12]))
-    p.check(await p.ev("document.querySelector('.hist-foot').textContent.startsWith('%d realisations at 200 year, against ')" % N), 'what it is of')
+    said = await p.ev("document.querySelector('.hist-foot').textContent")
+    p.check(said.startswith('%d of %d realisations at 200 year, against ' % (len(rows), N)), 'what it is of: ' + said)
 
     # The line on each pair of axes is the one these numbers give.
     x, y = head[1], next(k for k, h in enumerate(head) if h.startswith('Sediment [I-129]'))

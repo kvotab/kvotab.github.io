@@ -17,6 +17,8 @@
  * checks the run itself.
  */
 
+import { engineFetch } from './engineserver.js';
+
 /** How often the job is asked how it is getting on, in milliseconds. */
 export const CHECK_POLL = 250;
 
@@ -53,22 +55,22 @@ export async function checkOnEngine({
 	engine, token, client, run, onProgress = () => {}, isWanted = () => true,
 	fetch: get = globalThis.fetch, poll = CHECK_POLL, wait = (ms) => new Promise((r) => { setTimeout(r, ms); }),
 }) {
-	const headers = { 'X-Kompartment-Token': token };
-	const asked = await get('/engine/jobs', {
+	const ask = (path, init) => engineFetch(path, token, init, get);
+	const asked = await ask('/engine/jobs', {
 		method: 'POST',
-		headers: { ...headers, 'Content-Type': 'application/json' },
+		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ kind: 'check-run', engine, client, model: null, options: { run } }),
 	});
 	const said = await asked.json().catch(() => ({}));
 	if (asked.status === 410 || asked.status === 400) return { elsewhere: true, why: said.error ?? null };
 	if (!asked.ok) throw new Error(said.error ?? `the server answered ${asked.status}`);
 	const job = said.id;
-	const cancel = () => get(`/engine/jobs/${job}/cancel`, { method: 'POST', headers }).catch(() => {});
+	const cancel = () => ask(`/engine/jobs/${job}/cancel`, { method: 'POST' }).catch(() => {});
 	for (;;) {
 		if (!isWanted()) { cancel(); return { stopped: true }; }
 		await wait(poll);
 		if (!isWanted()) { cancel(); return { stopped: true }; }
-		const s = await (await get(`/engine/jobs/${job}`, { headers })).json();
+		const s = await (await ask(`/engine/jobs/${job}`)).json();
 		if (s.state === 'done') break;
 		if (s.state === 'cancelled') return { stopped: true };
 		if (s.state === 'error') {
@@ -84,7 +86,7 @@ export async function checkOnEngine({
 			fraction: s.stage === 'writing' ? 1 : (Number.isFinite(s.fraction) ? s.fraction : 0),
 		});
 	}
-	const got = await get(`/engine/jobs/${job}/archive`, { headers });
+	const got = await ask(`/engine/jobs/${job}/archive`);
 	if (!got.ok) throw new Error(`the engine kept no answer (the server answered ${got.status})`);
 	return { report: fromJson(await got.json()) };
 }

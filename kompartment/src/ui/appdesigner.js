@@ -28,7 +28,8 @@
  * the model is written once, on release.
  */
 
-import { el, svg } from './parts.js';
+import { el, plural, svg, tieLabels, isRunKey } from './parts.js';
+import { enterTakes, standsFor } from './keyboard.js';
 import { openMenu } from './menu.js';
 import { infoButton } from './infopanel.js';
 import { buildComponent, placeOnGrid } from './appwidgets.js';
@@ -104,8 +105,6 @@ let gridWhere = new WeakMap();
 let redrawOwed = false;
 let fieldSaving = false;
 let pointerDown = false;
-/** The field Enter saved, which the redraw after it gives the focus back to. */
-let refocus = null;
 
 /** Which page the designer is on, for the running app to open at. */
 export function designerPage() {
@@ -130,7 +129,8 @@ export function resetDesigner() {
  *   `raw()` the model; `commit(label, opts)` records an edit made to it;
  *   `context()` what a part is drawn against (see ./appwidgets.js);
  *   `outputs()` the series the model reports, or null; `runApp()`; `share()`;
- *   `treeNames()` the blocks being dragged out of the tree; `flash(msg, tone)`
+ *   `treeNames()` the blocks being dragged out of the tree; `flash(msg, tone)`;
+ *   `whileOpen()` what tells whether this model is open still, for what takes a while
  */
 export function renderAppDesigner(panel, h) {
 	host = panel;
@@ -150,8 +150,7 @@ export function renderAppDesigner(panel, h) {
 	if (view.selected && !apps.findComponent(app, view.selected)) view.selected = null;
 	const scenes = sc.readScenes(hooks.raw());
 	if (view.scene && !sc.findScene(scenes, view.scene)) view.scene = null;
-	const focus = rememberFocus() ?? (refocus ? { prop: refocus } : null);
-	refocus = null;
+	const focus = rememberFocus();
 	for (const d of drawn) d.widget?.destroy?.();
 	drawn = [];
 	gridWhere = new WeakMap();
@@ -175,6 +174,7 @@ export function renderAppDesigner(panel, h) {
 function sceneKit() {
 	return {
 		raw: () => hooks.raw(),
+		whileOpen: () => hooks.whileOpen(),
 		outputs: () => hooks.outputs(),
 		flash: (text, tone) => hooks.flash(text, tone),
 		edit: (label, fn, opts = {}) => edit(label, fn, { ...opts, of: 'a scene' }),
@@ -443,7 +443,7 @@ function sceneMenu(scene, ev) {
 			{ separator: true },
 			{
 				label: 'Delete the scene', danger: true,
-				hint: `${scene.shapes.length} shape${scene.shapes.length === 1 ? '' : 's'} go with it`,
+				hint: `${scene.shapes.length} shape${scene.shapes.length === 1 ? ' goes' : 's go'} with it`,
 				onPick: () => edit('delete a scene', (raw) => {
 					sc.removeScene(raw, scene.name);
 					if (view.scene === scene.name) view.scene = null;
@@ -452,6 +452,9 @@ function sceneMenu(scene, ev) {
 		],
 	});
 }
+
+/** What a page or a tab takes with it when it is deleted, said in its menu. */
+const goesWith = ({ components }) => `${plural(components.length, 'part')} ${components.length === 1 ? 'goes' : 'go'} with it`;
 
 function pageMenu(app, i, ev) {
 	const n = app.pages.length;
@@ -473,7 +476,7 @@ function pageMenu(app, i, ev) {
 			{ separator: true },
 			{
 				label: 'Delete the page', danger: true, disabled: n <= 1,
-				hint: n <= 1 ? 'an app has one page at least' : `${app.pages[i].components.length} part(s) go with it`,
+				hint: n <= 1 ? 'an app has one page at least' : goesWith(app.pages[i]),
 				onPick: () => edit('delete a page', (raw) => {
 					apps.removePage(raw, i);
 					// The page on screen stays on screen, a place further
@@ -708,7 +711,7 @@ function tabMenu(c, i, ev) {
 			{ separator: true },
 			{
 				label: 'Delete the tab', danger: true, disabled: n <= 1,
-				hint: n <= 1 ? 'a set of tabs has one at least' : `${c.tabs[i].components.length} part(s) go with it`,
+				hint: n <= 1 ? 'a set of tabs has one at least' : goesWith(c.tabs[i]),
 				onPick: () => edit('delete a tab', (raw) => {
 					apps.removeTab(raw, c.id, i);
 					view.tabs.set(c.id, Math.max(0, i - 1));
@@ -831,13 +834,15 @@ function partOnPage(c, grid, list, where, ctx) {
 	item.addEventListener('lostpointercapture', (ev) => finish(ev, true));
 
 	item.addEventListener('keydown', (ev) => {
-		if (ev.target !== item) return;
+		if (ev.target !== item || isRunKey(ev)) return;
 		const k = ev.key;
 		if (k === 'Delete' || k === 'Backspace') { ev.preventDefault(); removePart(c.id); return; }
 		if (k === 'Escape') { ev.preventDefault(); select(null); grid.focus({ preventScroll: true }); return; }
 		if ((ev.metaKey || ev.ctrlKey) && (k === 'd' || k === 'D')) { ev.preventDefault(); duplicatePart(c.id); return; }
-		if (k === 'Enter') {
+		if (k === 'Enter' || k === ' ') {
 			ev.preventDefault();
+			// Come to with Tab it is not yet the one whose settings are shown.
+			select(c.id);
 			host.querySelector('.appd-props [data-prop]')?.focus();
 			return;
 		}
@@ -1097,6 +1102,7 @@ export async function pictureFromFile(file) {
 
 /** A picture dropped or chosen: a new Picture part, or the picture of one already there. */
 async function addPicture(file, where, at, onto = null) {
+	const still = hooks.whileOpen();
 	let src;
 	try {
 		src = await pictureFromFile(file);
@@ -1104,6 +1110,8 @@ async function addPicture(file, where, at, onto = null) {
 		hooks.flash(e?.message ?? String(e), 'warn');
 		return;
 	}
+	// Not into the app of another model, whose parts go by the same names.
+	if (!still()) return;
 	const alt = file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ');
 	if (onto) {
 		patch(onto, (cur) => ({ src, alt: cur.alt || alt }), 'choose a picture');
@@ -1117,9 +1125,13 @@ async function addPicture(file, where, at, onto = null) {
 function rememberFocus() {
 	const a = document.activeElement;
 	if (!host || !a || !host.contains(a)) return null;
+	const part = a.classList?.contains('appd-item') ? a.dataset.id : null;
 	return {
-		part: a.classList?.contains('appd-item') ? a.dataset.id : null,
+		part,
 		prop: a.dataset?.prop ?? null,
+		// The part it is about, or whose settings it is in, and those there were.
+		of: part ?? (a.closest('.appd-props') && host.querySelector('.appd-item.is-selected')?.dataset.id) ?? null,
+		was: drawn.map((d) => ({ key: d.id })),
 		start: typeof a.selectionStart === 'number' ? a.selectionStart : null,
 		end: typeof a.selectionEnd === 'number' ? a.selectionEnd : null,
 	};
@@ -1129,7 +1141,13 @@ function restoreFocus(f) {
 	if (!f) return;
 	const q = f.part ? `.appd-item[data-id="${CSS.escape(f.part)}"]` : f.prop ? `[data-prop="${CSS.escape(f.prop)}"]` : null;
 	const node = q ? host.querySelector(q) : null;
-	if (!node) return;
+	if (!node) {
+		// The part has gone, and the one in its place has the keyboard.
+		if (!f.of || drawn.some((d) => d.id === f.of)) return;
+		const to = standsFor(f.was, f.was.findIndex((r) => r.key === f.of), drawn.map((d) => ({ key: d.id, item: d.item })));
+		(to?.item ?? host.querySelector('.appd-empty button') ?? host.querySelector('.appd-grid'))?.focus({ preventScroll: true });
+		return;
+	}
 	node.focus({ preventScroll: true });
 	if (f.start != null && typeof node.setSelectionRange === 'function') {
 		try { node.setSelectionRange(f.start, f.end ?? f.start); } catch { /* not a field with a caret */ }
@@ -1140,8 +1158,8 @@ function restoreFocus(f) {
 
 /** A row: the name, the control, and its (i) where it has one. */
 function row(label, control, info = null) {
-	return el('div', { className: `appd-row${info ? ' has-info' : ''}` },
-		el('label', {}, label), control, info);
+	return tieLabels(el('div', { className: `appd-row${info ? ' has-info' : ''}` },
+		el('label', {}, label), control, info));
 }
 
 /** A row under another, for one of its index lists. */
@@ -1168,15 +1186,7 @@ function textBox(prop, value, commit, { placeholder = '', area = false } = {}) {
 		// A commit that made no edit leaves nothing owed.
 		fieldSaving = false;
 	});
-	if (!area) {
-		input.addEventListener('keydown', (ev) => {
-			if (ev.key !== 'Enter' || ev.isComposing) return;
-			// Taken: a key the page acts on and leaves is the browser's too.
-			ev.preventDefault();
-			refocus = prop;
-			input.blur();
-		});
-	}
+	if (!area) input.addEventListener('keydown', (ev) => enterTakes(ev, input));
 	return input;
 }
 
@@ -1281,7 +1291,7 @@ function partSettings(app, c, found) {
 	} else {
 		const words = textBox('text', c.text, (v) => patch(c, { text: v }), { area: true, placeholder: '**Bold**, *italic*, lists starting - ' });
 		words.maxLength = apps.TEXT_MAX;
-		out.push(el('div', { className: 'appd-stack' }, el('label', {}, 'Text'), words));
+		out.push(tieLabels(el('div', { className: 'appd-stack' }, el('label', {}, 'Text'), words)));
 		out.push(row('Style', choice('style', [['body', 'Body'], ['title', 'Title'], ['heading', 'Heading'], ['note', 'Note']],
 			c.style, (v) => patch(c, { style: v }))));
 		out.push(row('Align', choice('align', [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']],
@@ -1296,10 +1306,11 @@ function tabRows(c) {
 	const out = [el('div', { className: 'appd-sub' }, 'Tabs')];
 	c.tabs.forEach((t, i) => {
 		const name = textBox(`tab-name-${i}`, t.name, (v) => edit('rename a tab', (raw) => apps.renameTab(raw, c.id, i, v)));
-		const up = el('button', { type: 'button', className: 'ghost appd-x', title: 'Move the tab left', 'aria-label': 'Move the tab left' }, '↑');
+		name.setAttribute('aria-label', `Name of tab ${i + 1}`);
+		const up = el('button', { type: 'button', className: 'ghost appd-x', title: 'Move the tab left', 'aria-label': `Move tab ${i + 1} left` }, '↑');
 		up.disabled = i === 0;
 		up.addEventListener('click', () => edit('move a tab', (raw) => { if (apps.moveTab(raw, c.id, i, i - 1)) view.tabs.set(c.id, i - 1); }));
-		const drop = el('button', { type: 'button', className: 'ghost appd-x', title: 'Delete the tab and what is on it', 'aria-label': 'Delete the tab' }, '×');
+		const drop = el('button', { type: 'button', className: 'ghost appd-x', title: 'Delete the tab and what is on it', 'aria-label': `Delete tab ${i + 1} and what is on it` }, '×');
 		drop.disabled = c.tabs.length <= 1;
 		drop.addEventListener('click', () => edit('delete a tab', (raw) => {
 			apps.removeTab(raw, c.id, i);
@@ -1444,7 +1455,7 @@ function inputRows(c) {
 				if (v == null) return;
 				patch(c, each((list) => list.map((x, j) => (j === k ? { ...x, value: v } : x))));
 			});
-			const drop = el('button', { type: 'button', className: 'ghost appd-x', 'aria-label': 'Remove the choice', title: 'Remove the choice' }, '×');
+			const drop = el('button', { type: 'button', className: 'ghost appd-x', 'aria-label': `Remove choice ${k + 1}`, title: 'Remove the choice' }, '×');
 			drop.dataset.prop = `opt-drop-${k}`;
 			drop.addEventListener('click', () => patch(c, each((list) => list.filter((_, j) => j !== k))));
 			out.push(el('div', { className: 'appd-option' }, label, value, drop));
@@ -1526,7 +1537,7 @@ function refFor(entry, single) {
 
 function seriesRow(refs, k, choices, single, current, set) {
 	const ref = refs[k];
-	const s = el('select', { 'aria-label': 'Which block' });
+	const s = el('select', { 'aria-label': refs.length > 1 ? `Which block, series ${k + 1}` : 'Which block' });
 	s.dataset.prop = `series-${k}`;
 	const seen = new Set();
 	for (const [kind, label] of [...SERIES_GROUPS, ['*', 'Other results'], ['system', 'Sub-systems: all each holds']]) {
@@ -1542,7 +1553,7 @@ function seriesRow(refs, k, choices, single, current, set) {
 	if (!seen.has(ref.block)) s.prepend(el('option', { value: ref.block, selected: true }, `${ref.block || 'Choose…'}${ref.block ? ' (not reported)' : ''}`));
 	const replace = (next) => set((have) => have.map((r, j) => (j === k ? next : r)), 'change what is shown');
 	s.addEventListener('change', () => replace(refFor(choices.find((x) => x.block === s.value), single)));
-	const drop = el('button', { type: 'button', className: 'ghost appd-x', 'aria-label': 'Remove the series', title: 'Remove the series' }, '×');
+	const drop = el('button', { type: 'button', className: 'ghost appd-x', 'aria-label': refs.length > 1 ? `Remove series ${k + 1}` : 'Remove the series', title: 'Remove the series' }, '×');
 	drop.dataset.prop = `series-drop-${k}`;
 	drop.addEventListener('click', () => set((have) => have.filter((_, j) => j !== k), 'remove a series'));
 	const line = el('div', { className: 'appd-series' }, s, drop);
@@ -1986,8 +1997,8 @@ function appSettings(app) {
 	out.push(heading('App', 'app'));
 	const set = (key) => (v) => edit('change the app', (raw) => apps.setAppSettings(raw, { [key]: v }));
 	out.push(row('Title', textBox('app-title', app.title, set('title'), { placeholder: hooks.raw()?.name ?? '' })));
-	out.push(el('div', { className: 'appd-stack' }, el('label', {}, 'Description'),
-		textBox('app-description', app.description, set('description'), { area: true, placeholder: 'What the app is for, under its title' })));
+	out.push(tieLabels(el('div', { className: 'appd-stack' }, el('label', {}, 'Description'),
+		textBox('app-description', app.description, set('description'), { area: true, placeholder: 'What the app is for, under its title' }))));
 	out.push(row('Looks', choice('app-theme', apps.THEMES.map((t) => [t.id, `${t.name}${t.mode === 'dark' ? ' (dark)' : ''}`]), app.theme, set('theme')), info('theme')));
 	out.push(row('Runs', choice('app-run', [['change', 'whenever a control changes'], ['button', 'when Run is pressed']], app.run, set('run'))));
 	out.push(row('Opens as', choice('app-open', [['editor', 'the editor'], ['app', 'the app']], app.open, set('open'))));

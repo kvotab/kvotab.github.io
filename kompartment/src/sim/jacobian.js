@@ -32,6 +32,7 @@
 import {
 	emitWithTangent, makeTape, tapePrelude, buildFunction, NoDerivative,
 } from '../parser/compile.js';
+import { referenceNodes } from '../parser/parser.js';
 import { expressionOf, tangentOf } from '../domain/availability.js';
 import { FUNCTIONS, FUNCTION_ALIASES } from '../parser/functions.js';
 import { resolveReference } from '../domain/systems.js';
@@ -939,7 +940,7 @@ function patternSource(b, opts = {}) {
 			continue;
 		}
 		const record = (ast, locate, slotExpr, indent) => {
-			const refs = refNodes(ast);
+			const refs = referenceNodes(ast);
 			if (!refs.length) return;
 			const body = [];
 			for (const r of refs) {
@@ -2056,7 +2057,7 @@ function isConstant(b, SX, clockMoves = true) {
 	// dependency inside a sub-system -- and reported a matrix that moves with
 	// the clock as constant, which is the one direction of error a solver
 	// cannot recover from: it would keep factorising a stale matrix.
-	const known = (n) => algByName.has(n);
+	const known = b.isBlock;
 	// Topological order, so a block's dependencies are already decided.
 	for (const a of algebraic) {
 		// A lookup has no equation to inspect: it is read at the clock, so it
@@ -2064,8 +2065,8 @@ function isConstant(b, SX, clockMoves = true) {
 		let dependsOnTime = a.kind === 'lookup' || a.asts.some(usesClock);
 		if (!dependsOnTime) {
 			for (const ast of a.asts) {
-				for (const r of refNodes(ast)) {
-					const q = resolveReference(r.name, a.system ?? '', known);
+				for (const r of referenceNodes(ast)) {
+					const q = resolveReference(r.name, r.scope ?? a.system ?? '', known);
 					if (q && clock.get(q)) { dependsOnTime = true; break; }
 				}
 				if (dependsOnTime) break;
@@ -2141,8 +2142,7 @@ function isConstant(b, SX, clockMoves = true) {
 		if (a.block?.multiply_by_donor !== false) return false;
 		return a.asts.every((ast) => {
 			if (ast?.type !== 'ref' || (ast.indices ?? []).length) return false;
-			const q = resolveReference(ast.name, a.system ?? '', (n) => paths.has(n));
-			return !!q && paths.has(q);
+			return paths.has(resolveReference(ast.name, ast.scope ?? a.system ?? '', known));
 		});
 	};
 
@@ -2191,20 +2191,6 @@ function usesClock(ast) {
 			return usesClock(ast.test) || usesClock(ast.then) || usesClock(ast.otherwise);
 		default: return false;
 	}
-}
-
-function refNodes(ast, out = []) {
-	switch (ast.type) {
-		case 'ref': out.push(ast); break;
-		case 'unary': refNodes(ast.operand, out); break;
-		case 'binary': refNodes(ast.left, out); refNodes(ast.right, out); break;
-		case 'cond':
-			refNodes(ast.test, out); refNodes(ast.then, out); refNodes(ast.otherwise, out);
-			break;
-		case 'call': ast.args.forEach((a) => refNodes(a, out)); break;
-		default: break;
-	}
-	return out;
 }
 
 // --- sparsity bookkeeping ---------------------------------------------------

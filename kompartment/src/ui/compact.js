@@ -145,8 +145,12 @@ export function aboveKeyboard(page = globalThis) {
  * window is small: `runs-on-before` and `runs-on-after`, which the stylesheet
  * fades. Looked at when it is moved, when its size changes and when what is in
  * it does.
+ *
+ * @param {HTMLElement} node
+ * @param {() => HTMLElement|null} [chosen]  the button of it that is to be in
+ *   sight whatever size the bar comes to have, as when a phone is turned
  */
-export function slide(node) {
+export function slide(node, chosen = () => null) {
 	if (!node || strips.has(node)) return;
 	let owed = 0;
 	const look = () => {
@@ -157,7 +161,10 @@ export function slide(node) {
 		node.classList.toggle('runs-on-after', small && room - node.scrollLeft > 1);
 	};
 	const soon = () => { owed ||= requestAnimationFrame(look); };
-	const size = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(soon);
+	const size = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+		slideTo(chosen());
+		soon();
+	});
 	const inside = typeof MutationObserver === 'undefined' ? null : new MutationObserver(soon);
 	const strip = {
 		watch(on) {

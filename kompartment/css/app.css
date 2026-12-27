@@ -61,6 +61,10 @@
 	--warn-glyph: #3a2800;
 	--warn-bg: rgba(242, 178, 60, 0.20);
 	--danger-bg: rgba(227, 73, 72, 0.10);
+	/* What went well: a value found where it should be, a problem that held. Ink
+	   for a sign or a figure, always with the word beside it. Not the accent,
+	   which in some palettes is a red. */
+	--good: #1b7f4d;
 	/* A unit that does not add up is not an error: the model still runs. */
 	--caution: #9a6400;
 	--caution-bg: rgba(237, 161, 0, 0.13);
@@ -208,6 +212,7 @@
 		--warn-glyph: #2a1d00;
 		--warn-bg: rgba(240, 162, 58, 0.16);
 		--danger-bg: rgba(230, 103, 103, 0.14);
+		--good: #54c08a;
 		--caution: #e0a63c;
 		--caution-bg: rgba(224, 166, 60, 0.16);
 
@@ -314,6 +319,7 @@
 	--warn-glyph: #2a1d00;
 	--warn-bg: rgba(240, 162, 58, 0.16);
 	--danger-bg: rgba(230, 103, 103, 0.14);
+	--good: #54c08a;
 	--caution: #e0a63c;
 	--caution-bg: rgba(224, 166, 60, 0.16);
 
@@ -449,7 +455,8 @@ header {
    the name and the description at their full widths, a model with a
    description put Run on a second row in a window 1,440 pixels wide. So this
    asks for little (the mark and a dozen letters of the name) and grows into
-   whatever the controls leave, and the bar's own spacer stands down.
+   what the controls leave, up to what it has to say; the list of models takes
+   a ninth of it, and the bar's own spacer only what neither has a use for.
 
    What gives way, in order: the description narrows to an ellipsis; under
    fourteen letters of room it goes whole, where a sliver of it would say
@@ -460,15 +467,23 @@ header {
 	flex-wrap: wrap;
 	align-content: flex-start;
 	gap: 0 8px;
-	flex: 1 1 calc(34px + 12ch);
+	flex: 800 1 calc(34px + 12ch);
 	height: 26px;
 	overflow: hidden;
 	margin-right: 4px;
 	min-width: 0;
+	max-width: max-content;
 }
 
-/* This bar's own: a running app has a header too, whose buttons its spacer puts at the far end. */
-.brand ~ .spacer { flex: none; }
+/* The list of models gives way with the name, and to it, since what it shows
+   is the name again: as wide as the longest name in it where the bar has the
+   room, and no wider. */
+.head-strip > select { flex: 100 1 150px; min-width: 0; max-width: max-content; }
+
+/* This bar's own: a running app has a header too, whose buttons its spacer
+   puts at the far end. A whole number, however small beside the other two: a
+   sum of shares under one takes only that much of the room left over. */
+.brand ~ .spacer { flex: 1 1 0; }
 
 /* The mark and the name, one thing: first on the line, so never the part
    that drops out, and narrowed only once it is alone there. */
@@ -551,6 +566,11 @@ button, select, input {
    border, ten pixels -- and stand the slider taller than a button. */
 input[type="range"] { padding: 0; border: 0; background: transparent; }
 
+/* What an empty box says of itself: an example, or what a run takes where nothing
+   is written. A browser's own grey is one for every ground, too faint on a dark
+   one, and Firefox lets half of it through. */
+::placeholder { color: var(--text-muted); opacity: 1; }
+
 button { cursor: pointer; }
 
 button:hover:not(:disabled) { border-color: var(--border-strong); }
@@ -569,15 +589,17 @@ button.primary:hover:not(:disabled) { filter: brightness(1.08); }
 
 button.ghost { background: transparent; }
 
-/* Undo and redo: two glyphs that belong together, joined into one control so
+/* Undo and redo: two arrows that belong together, joined into one control so
    the pair reads as one thing rather than as two more buttons in a row of
-   them. The arrows are drawn small in most fonts, hence the size bump. */
+   them. */
 .tool-pair { display: inline-flex; }
+/* As high as the buttons beside it, which the letters in them make higher. */
+.tool-history { align-self: stretch; }
 
 .tool-pair > button.icon {
-	padding: 5px 10px;
-	font-size: 1.25em;
-	line-height: 1;
+	display: inline-flex;
+	align-items: center;
+	padding: 5px 11px;
 }
 
 .tool-pair > button.icon:first-child {
@@ -680,6 +702,15 @@ main > #workspace { grid-column: 3; }
 	padding-bottom: 8px;
 	margin-bottom: 2px;
 	border-bottom: 1px solid var(--border);
+	/* It scrolls out to the panel's own edge, over the panel's padding, and
+	   what is in it stays where it was. A scroll bar that lies over the page,
+	   as the Mac's do with a trackpad, takes the last 16px of what scrolls, and
+	   the presses there for as long as it shows -- with the pointer on it, for
+	   good: the (i)s stand on that edge, and a press on one just after a scroll
+	   went to the bar. The line under it still ends where the others do. */
+	margin-right: -12px;
+	padding-right: 12px;
+	border-image: linear-gradient(to right, var(--border) calc(100% - 12px), transparent calc(100% - 12px)) 1;
 }
 
 /* The last section in here gives up its own spacing below. `#sb-top` carries
@@ -695,23 +726,27 @@ main > #workspace { grid-column: 3; }
 
 #workspace {
 	display: grid;
-	/* tabs, error banner, the draft's offer, the offer of a model put aside,
-	   the panels */
-	grid-template-rows: auto auto auto auto minmax(0, 1fr);
+	/* tabs, error banner, a fault of the tool's own, the draft's offer, the
+	   offer of a model put aside, the first model's steps, the panels */
+	grid-template-rows: auto auto auto auto auto auto minmax(0, 1fr);
 	min-width: 0;
 	min-height: 0;
 }
 
 /* Assigned explicitly, because the banner is `hidden` most of the time and a
    display:none child is not a grid item: with positional placement the panels
-   would land on the banner's `auto` row and collapse. The two offers have rows
-   of their own for the same reason: placed by position, the second line shown
-   went to a row after the panels, below the window. */
+   would land on the banner's `auto` row and collapse. The lines under it have
+   rows of their own for the same reason: placed by position, the second line
+   shown went to a row after the panels, below the window. */
 #workspace > .tabs { grid-row: 1; }
-#workspace > #error { grid-row: 2; margin: 10px 14px 0; }
-#workspace > #draft-offer { grid-row: 3; }
-#workspace > #aside-offer { grid-row: 4; }
-#workspace > .work-body { grid-row: 5; }
+#workspace > #error { grid-row: 2; }
+#workspace > #fault-line { grid-row: 3; }
+#workspace > #draft-offer { grid-row: 4; }
+#workspace > #aside-offer { grid-row: 5; }
+#workspace > #first-steps { grid-row: 6; }
+/* In line with what is in the panels under them. */
+#workspace > :is(#error, #fault-line, #draft-offer, #aside-offer, #first-steps) { margin: 10px 12px 0; }
+#workspace > .work-body { grid-row: 7; }
 
 /* --- sidebar ----------------------------------------------------------- */
 
@@ -1201,9 +1236,7 @@ main > #workspace { grid-column: 3; }
 	background: var(--danger-bg);
 }
 
-/* Overrides the tall, fixed-size textarea the JSON and code panels use. */
 textarea.model-desc {
-	min-height: 0;
 	resize: vertical;
 	line-height: 1.45;
 }
@@ -1230,6 +1263,13 @@ textarea.model-desc {
 	padding: 6px 12px 0;
 	background: var(--surface-1);
 	border-bottom: 1px solid var(--border);
+	container: tabs / inline-size;
+}
+
+/* In the width a narrow window leaves them they stand closer, in one row still. */
+@container tabs (max-width: 790px) {
+	html:not(.is-compact) .tab { padding-inline: 9px; }
+	html:not(.is-compact) .tab.has-news::after { right: 2px; }
 }
 
 .tab {
@@ -1240,7 +1280,24 @@ textarea.model-desc {
 	color: var(--text-secondary);
 	padding: 5px 12px;
 	margin-bottom: -1px;
+	position: relative;
 }
+
+/* Results that nobody has looked at. In the tab's own margin, so that no tab
+   moves for it. */
+.tab.has-news::after {
+	content: '';
+	position: absolute;
+	top: 6px;
+	right: 4px;
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--accent);
+	animation: tab-news 420ms ease-out;
+}
+@keyframes tab-news { 0% { transform: scale(0); } 55% { transform: scale(1.7); } 100% { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .tab.has-news::after { animation: none; } }
 
 .tab[aria-selected="true"] {
 	background: var(--surface-0);
@@ -1268,29 +1325,36 @@ textarea.model-desc {
    version they have looks, and out of the footer, which is the run's. */
 .help-foot {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: baseline;
-	gap: 12px;
+	gap: 4px 14px;
 	padding: 7px 2px 9px;
 	border-top: 1px solid var(--border);
 	font-size: 11px;
 	color: var(--text-muted);
 }
 .help-foot .build-stamp { font-family: var(--mono); color: var(--text-secondary); white-space: nowrap; }
-.help-foot .hint { margin: 0; }
+.help-foot .hint { flex: 1 1 260px; margin: 0; }
+.help-foot > .link-btn { flex: none; white-space: nowrap; }
+/* A phone has neither those keys nor the room to read of them. */
+html.is-compact .help-foot > .hint { display: none; }
+html.is-compact .help-foot > .build-stamp { flex: 1 1 100%; }
 
 .help-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 
 .help-picker { display: flex; gap: 4px; }
 
+/* Back and forward, beside what they go between. */
+.help-steps { display: flex; gap: 2px; align-self: center; }
+
 .help-blurb { margin: 0; }
 
-/* Pushes the width control to the far end of the row, where a view setting
-   belongs -- the document picker reads first. */
-.help-spacer { flex: 1 1 auto; }
+/* At the far end of the row, or of the next where there is no room in it,
+   which is where a view setting belongs -- the document picker reads first. */
+.help-measure { display: flex; align-items: baseline; gap: 10px; margin-left: auto; }
+.help-measure > .hint { margin: 0; }
 
 .help-widths { display: flex; gap: 4px; }
-
-.help-width-label { margin: 0; }
 
 .help-split {
 	display: grid;
@@ -1306,6 +1370,15 @@ textarea.model-desc {
 
 #panel-help.is-full .help-toc { display: none; }
 
+/* Where the contents have no column -- there, and in a narrow window, which
+   has the same rules further down -- a button lays them over the text: in its
+   cell of the grid, so that the text is laid out under them as it was. */
+.help-list { display: none; }
+#panel-help.is-full:not(.is-searching) .help-list { display: inline-block; }
+#panel-help.is-full.is-listing .help-toc { display: flex; width: min(320px, 100%); }
+#panel-help.is-full.is-listing :is(.help-toc, .help-doc) { grid-area: 1 / 1; }
+#panel-help.is-listing .help-toc { z-index: 2; background: var(--surface-0); }
+
 .help-toc {
 	display: flex;
 	flex-direction: column;
@@ -1317,9 +1390,8 @@ textarea.model-desc {
 }
 
 .help-link {
-	border: none;
-	background: transparent;
 	text-align: left;
+	text-decoration: none;
 	padding: 3px 6px;
 	border-radius: 4px;
 	font-size: 11.5px;
@@ -1344,15 +1416,11 @@ textarea.model-desc {
    both documents; what it finds is listed where the contents were, a little
    wider, since a place is a line of text where a heading is a few words.
    See src/ui/help.js and src/ui/helpsearch.js. */
-.help-head > .help-search {
-	flex: 0 1 230px;
-	width: auto;
-	min-width: 130px;
-	align-self: center;
-}
-
-/* The (i) for the box, hard against its right-hand side as a setting's is. */
-.help-head > .info-btn { align-self: center; margin-left: -5px; }
+/* The box and the (i) for it, hard against its right-hand side as a setting's
+   is. From 230 pixels down to 130 before the row breaks in two. */
+.help-find { display: flex; align-items: center; align-self: center; gap: 5px; flex: 50 1 152px; min-width: 0; max-width: 252px; }
+.help-find > .help-search { flex: 1 1 0; width: auto; min-width: 0; }
+.help-find > .info-btn { flex: none; }
 
 .help-results {
 	display: none;
@@ -1446,9 +1514,12 @@ textarea.model-desc {
 
 /* The paragraph, item, row or heading gone to: a wash of the accent behind
    it, the one the place has in the list, for as long as its words are
-   marked. (Not a line down its side: the article clips what is drawn outside
-   its own left edge.) */
-.help-doc .help-found {
+   marked -- or the heading has the keyboard, where a link led to it. (Not a
+   line down its side, nor the ring of a control: the article clips what is
+   drawn outside its own left edge.) */
+.help-doc .help-found,
+.help-doc :is(h1, h2, h3, h4, h5, h6):focus {
+	outline-color: transparent;
 	border-radius: 2px;
 	background: color-mix(in oklab, var(--accent) 9%, transparent);
 	box-shadow: 0 0 0 4px color-mix(in oklab, var(--accent) 9%, transparent);
@@ -1645,6 +1716,9 @@ textarea.model-desc {
 @media (max-width: 860px) {
 	.help-split { grid-template-columns: minmax(0, 1fr); }
 	.help-toc { display: none; }
+	#panel-help:not(.is-searching) .help-list { display: inline-block; }
+	#panel-help.is-listing .help-toc { display: flex; }
+	#panel-help.is-listing :is(.help-toc, .help-doc) { grid-area: 1 / 1; }
 	/* No room for a column of places beside the text: they go above it, in
 	   two fifths of the height, and the text keeps the rest. */
 	#panel-help.is-searching .help-split {
@@ -1657,6 +1731,12 @@ textarea.model-desc {
 		border-right: 0;
 		border-bottom: 1px solid var(--border);
 	}
+}
+
+/* Narrower than the narrowest of the widths, which are all one here. */
+@media (max-width: 530px) {
+	.help-measure, .help-blurb { display: none; }
+	.help-find { max-width: none; }
 }
 
 /* --- a shape's settings -------------------------------------------------
@@ -1840,7 +1920,7 @@ textarea.model-desc {
 	background: var(--surface-2);
 }
 
-.jac-verdict.is-ok { border-color: color-mix(in oklab, var(--accent) 45%, var(--border)); }
+.jac-verdict.is-ok { border-color: color-mix(in oklab, var(--good) 55%, var(--border)); }
 
 .jac-verdict.is-warn,
 .jac-verdict.is-bad {
@@ -1865,12 +1945,20 @@ textarea.model-desc {
 
 /* --- chart panel ------------------------------------------------------- */
 
+/* In a window too low for the bars, the chart at its least and the legend, the
+   tab scrolls: a chart that kept its least height where there was no room for it
+   lay over its own legend. What stands in the chart's place says nothing of a
+   height of its own (`contain`), so the tab is never higher for what is in it:
+   many panels scroll in their stack, and many histograms in theirs. */
 #panel-chart {
-	grid-template-rows: auto minmax(0, 1fr);
+	grid-template-rows: auto 1fr;
 	grid-template-columns: minmax(0, 1fr);
 	gap: 10px;
-	overflow: hidden;
+	overflow: hidden auto;
 }
+
+#panel-chart > .chart-shell { min-height: auto; }
+#panel-chart > .chart-shell > :is(.chart-stack, .hist-view) { contain: size; }
 
 .toolbar {
 	display: flex;
@@ -2308,8 +2396,6 @@ textarea.model-desc {
 	padding: 1px 4px;
 }
 
-.axis-box::placeholder { color: var(--text-muted); opacity: 0.8; }
-
 .axis-box[aria-invalid="true"],
 .table-times[aria-invalid="true"] {
 	border-color: var(--danger);
@@ -2504,7 +2590,8 @@ textarea, pre.code {
 	tab-size: 2;
 }
 
-textarea { resize: none; min-height: 300px; }
+/* As high as its `rows`: a height of its own is given where a box needs one. */
+textarea { resize: none; }
 
 /* One that is typed in is a field like those of one line, and has their ground:
    a code panel's, among them, says that it is switched off. */
@@ -2599,11 +2686,12 @@ pre.code { overflow: auto; margin: 0; white-space: pre; }
 }
 
 /* The colours: the shape palette, carried towards the text colour so each
-   reads as text on either ground, and punctuation receding. */
-.jh-key { color: color-mix(in oklab, var(--shape-teal) 72%, var(--text-primary)); }
-.jh-str { color: color-mix(in oklab, var(--shape-green) 72%, var(--text-primary)); }
-.jh-num { color: color-mix(in oklab, var(--shape-amber) 72%, var(--text-primary)); }
-.jh-lit { color: color-mix(in oklab, var(--shape-purple) 72%, var(--text-primary)); }
+   reads as text on either ground, and punctuation receding. Further than in an
+   equation: the ground of a long text is a shade darker than that of a box. */
+.jh-key { color: color-mix(in oklab, var(--shape-teal) 62%, var(--text-primary)); }
+.jh-str { color: color-mix(in oklab, var(--shape-green) 62%, var(--text-primary)); }
+.jh-num { color: color-mix(in oklab, var(--shape-amber) 62%, var(--text-primary)); }
+.jh-lit { color: color-mix(in oklab, var(--shape-purple) 62%, var(--text-primary)); }
 .jh-punct { color: var(--text-muted); }
 
 /* The line the check found fault with. */
@@ -2768,7 +2856,7 @@ footer #status {
 footer .stat { font-family: var(--mono); font-size: 11px; }
 /* A compartment held at zero is the one statistic that is a warning. */
 footer .stat-held b { color: var(--warn); }
-footer .stat-balance b { color: var(--good, #54c08a); }
+footer .stat-balance b { color: var(--good); }
 footer .stat-balance.is-open b { color: var(--warn); }
 
 footer .stat b { color: var(--text-primary); font-weight: 650; }
@@ -2808,10 +2896,30 @@ footer .stat b { color: var(--text-primary); font-weight: 650; }
 	padding: 7px 10px;
 	color: var(--text-primary);
 	font-size: 12px;
-	margin-bottom: 10px;
 }
 
 .draft-offer .draft-what { flex: 1 1 auto; }
+
+/* The same line for a fault of the tool's own, with the colour of a problem at
+   its edge: it is one, and not one the reader can mend. */
+.fault-line { border-left-color: var(--danger); }
+.fault-line .fault-shut { min-width: 24px; padding-inline: 6px; }
+
+/* Beside a failure of the tool's own in the list of problems. */
+.problem-details,
+.problem-away {
+	margin-left: 8px;
+	padding: 0;
+	border: none;
+	background: transparent;
+	font: inherit;
+	color: var(--text-secondary);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	cursor: pointer;
+}
+
+:is(.problem-details, .problem-away):is(:hover, :focus-visible) { color: var(--text-primary); }
 
 /* What a pinned question was, under the search line. A set of names is not
    self-describing -- "13 of 4,500" says nothing about which thirteen. */
@@ -2837,7 +2945,7 @@ footer .stat b { color: var(--text-primary); font-weight: 650; }
    the four in domain/qa.js: approved, approved-but-changed, needs review, and
    never looked at. */
 .qa-state { font-size: 12px; margin-bottom: 6px; }
-.qa-state.is-approved b { color: var(--ok, var(--series-3)); }
+.qa-state.is-approved b { color: var(--good); }
 .qa-state.is-stale b, .qa-state.is-review b { color: var(--warn); }
 .qa-state.is-none b { color: var(--text-muted); }
 .qa-why { color: var(--text-muted); }
@@ -2956,11 +3064,13 @@ footer .stat b { color: var(--text-primary); font-weight: 650; }
 
 .problem-where:hover { color: var(--text-primary); }
 
+/* On one line as a rule: the name of a file may be longer than that. */
 .problem-what {
+	max-width: 42ch;
 	font-family: var(--mono);
 	font-size: 10.5px;
 	color: var(--text-secondary);
-	white-space: nowrap;
+	overflow-wrap: anywhere;
 }
 
 .problem-msg { min-width: 0; overflow-wrap: anywhere; }
@@ -3377,7 +3487,7 @@ progress { width: 130px; height: 6px; }
 	font-size: 11px;
 	line-height: 1;
 	cursor: pointer;
-	opacity: 0.5;
+	opacity: 0.75;
 }
 
 .pane-toggle:hover {
@@ -3466,35 +3576,58 @@ body.has-problems .dot-dirty { background: var(--danger); }
 	bottom: calc(100% + 8px);
 	translate: -50% 0;
 	z-index: 60;
+	display: grid;
+	justify-items: center;
+	gap: 6px;
+	/* As wide as its words. Left to itself it has the room from the middle of the
+	   window to its edge, which on a phone is half a phone. */
+	width: max-content;
 	max-width: min(64ch, calc(100vw - 48px));
+	font-size: 11.5px;
+	line-height: 1.45;
+	text-align: center;
+	/* What is between two of them is not in the way. */
+	pointer-events: none;
+	transition: opacity 170ms ease, translate 170ms ease;
+}
+
+/* One of them. The next is put under it where nobody can have read it yet. */
+.flash-line {
 	padding: 6px 11px;
 	border-radius: var(--radius);
 	background: var(--surface-1);
 	color: var(--text-secondary);
 	border: 1px solid var(--border-strong);
 	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
-	font-size: 11.5px;
-	line-height: 1.45;
-	text-align: center;
 	cursor: pointer;
-	transition: opacity 170ms ease, translate 170ms ease;
+	pointer-events: auto;
+	/* Arriving. Without it a notice blinks into existence over the diagram, which
+	   reads as a flicker rather than as a message. */
+	animation: flash-in 170ms ease-out;
 }
 
-/* Arriving. Without it a notice blinks into existence over the diagram, which
-   reads as a flicker rather than as a message. */
-#flash:not([hidden]) { animation: flash-in 170ms ease-out; }
-
 @keyframes flash-in {
-	from { opacity: 0; translate: -50% 8px; }
+	from { opacity: 0; translate: 0 8px; }
 }
 
 /* Leaving, on the way to `hidden`. */
 #flash.is-going { opacity: 0; translate: -50% 8px; }
 
-#flash[data-tone="warn"] {
-	background: var(--danger-bg);
+.flash-line[data-tone="warn"] {
+	/* The tint is thin, and what lies under a notice is not to be read through it. */
+	background: linear-gradient(var(--danger-bg), var(--danger-bg)), var(--surface-1);
 	border-color: var(--danger);
 	color: var(--text-primary);
+}
+
+/* What it offers to do: a button among its words. */
+#flash .flash-act {
+	margin: 1px 0 1px 4px;
+	padding: 2px 9px;
+	font-size: inherit;
+	font-weight: 600;
+	color: var(--text-primary);
+	cursor: pointer;
 }
 
 /* Inside the dialog it was raised from, so the backdrop does not dim the one
@@ -3957,16 +4090,17 @@ dialog #flash {
 .is-far .gnode-body { stroke-width: 0.375; }
 .is-far .gnode-expression .gnode-body { stroke-dasharray: 1 0.75; }
 .is-far .gnode-parameter .gnode-body { stroke-dasharray: 0.5 0.5; }
-.is-far .gnode-index_operation .gnode-body { stroke-dasharray: 1 0.75; }
-.is-far .gnode-aggregate .gnode-body { stroke-dasharray: 1 0.75; }
+.is-far .gnode-index_reduction .gnode-body { stroke-dasharray: 1 0.75; }
+.is-far .gnode-block_reduction .gnode-body { stroke-dasharray: 1 0.75; }
 .is-far .gnode-function .gnode-body { stroke-dasharray: 1.75 0.75; }
 .is-far .gnode-min_max .gnode-body,
 .is-far .gnode-running_mean .gnode-body,
 .is-far .gnode-snapshot .gnode-body { stroke-dasharray: 1 0.75; }
 .is-far .gnode-delay .gnode-body { stroke-dasharray: 1 0.75; }
-.is-far .gnode-discrete_event .gnode-body { stroke-dasharray: 1 0.75; }
+.is-far .gnode-trigger .gnode-body { stroke-dasharray: 1 0.75; }
 .is-far .gnode-farfield .gnode-body { stroke-width: 0.5; }
 .is-far .gnode-waste_package .gnode-body { stroke-width: 0.5; }
+.is-far .gnode-event .gnode-body { stroke-width: 0.5; }
 .is-far .gnode-lookup .gnode-body { stroke-dasharray: 0.5 0.5; }
 .is-far .gnode.is-cut .gnode-body { stroke-dasharray: 1.25 0.75; stroke-width: 0.375; }
 .is-far .gedge.has-warning .gedge-line { stroke-width: 0.5; }
@@ -4158,12 +4292,12 @@ dialog #flash {
 
 /* The two reducing blocks: algebraic like an expression, so the same dashed
    outline, with a fill of their own. */
-.gnode-index_operation .gnode-body {
+.gnode-index_reduction .gnode-body {
 	fill: var(--node-fill-reduction);
 	stroke-dasharray: 4 3;
 }
 
-.gnode-aggregate .gnode-body {
+.gnode-block_reduction .gnode-body {
 	fill: var(--node-fill-aggregate);
 	stroke-dasharray: 4 3;
 }
@@ -4192,7 +4326,7 @@ dialog #flash {
 	stroke-dasharray: 4 3;
 }
 
-.gnode-discrete_event .gnode-body {
+.gnode-trigger .gnode-body {
 	fill: var(--node-fill-event);
 	stroke-dasharray: 4 3;
 }
@@ -4213,6 +4347,14 @@ dialog #flash {
 
 .gnode-waste_package .gnode-body {
 	fill: var(--node-fill-waste);
+	stroke-width: 2;
+}
+
+/* A disruptive event moves what the compartments hold, so it has the solid,
+   heavier outline of what takes part in the flow, in the colour of the
+   diamond that only watches for a crossing. */
+.gnode-event .gnode-body {
+	fill: var(--node-fill-event);
 	stroke-width: 2;
 }
 
@@ -4794,27 +4936,6 @@ th.has-sample .smark { margin-left: 5px; }
  * Inspector
  * ===================================================================== */
 
-.insp-head { margin-bottom: 8px; }
-
-.insp-kind {
-	display: inline-block;
-	font-size: 10px;
-	font-weight: 700;
-	letter-spacing: 0.07em;
-	text-transform: uppercase;
-	padding: 2px 7px;
-	border-radius: 10px;
-	background: var(--surface-sunken);
-	color: var(--text-secondary);
-	border: 1px solid var(--border);
-}
-
-.insp-kind-compartment { color: var(--series-6); }
-.insp-kind-transfer { color: var(--series-1); }
-.insp-kind-expression { color: var(--series-7); }
-.insp-kind-parameter { color: var(--series-2); }
-.insp-kind-source { color: var(--series-3); }
-
 .insp-row { margin-bottom: 9px; }
 
 /* The fields that are one answer, in one cell of the dialog's two columns: a
@@ -4861,8 +4982,8 @@ th.has-sample .smark { margin-left: 5px; }
 .insp-row input.is-invalid { border-color: var(--danger); }
 
 /* An equation's box (src/ui/equationbox.js). A textarea, and at rest one line
-   laid out as the <input> beside it is -- the same font, padding, border and
-   height -- rather than the tall code-panel box every other textarea is.
+   laid out as the <input> beside it is: the same font, padding, border and
+   height.
 
    Coloured, the text is drawn by a copy under the field (`.eq-hl`), and the
    field over it keeps the caret and the selection with its own text made
@@ -5897,6 +6018,9 @@ textarea.is-suspect {
 	padding: 14px;
 	overflow-y: auto;
 }
+/* It has the keyboard where a window opens with nothing else to have it, for
+   the arrow keys to scroll it (`begin` in modal.js): no control, and no ring. */
+.modal-body:focus { outline: none; }
 
 /* Two columns where there is room: the point of the dialog is the space. */
 @media (min-width: 720px) {
@@ -5929,18 +6053,7 @@ textarea.is-suspect {
 	.modal-body > .insp-farf-start { grid-column: 1; }
 }
 
-/* --- the rail's own, slimmer, panel -------------------------------------- */
-
-/* The way through to the full form. */
-.insp-settings {
-	width: 100%;
-	margin-top: 4px;
-	padding: 6px 10px;
-	font-size: 12px;
-	cursor: pointer;
-}
-
-/* A count that opens the dialog at what it counts. */
+/* Words that are pressed: the unit an equation comes to, the rows a filter left out. */
 .insp-link {
 	border: none;
 	background: transparent;
@@ -5954,58 +6067,6 @@ textarea.is-suspect {
 }
 
 .insp-link:hover { color: var(--text-primary); }
-
-/* What an aggregate reduces, in the rail: the names, not a box to retype. */
-.insp-targets {
-	flex: 1 1 auto;
-	min-width: 0;
-	font-size: 11px;
-	color: var(--text-secondary);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-/* A lookup table in the rail: the shape of its own data, and how much of it. */
-.insp-spark {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: 4px 8px;
-	min-width: 0;
-}
-
-.insp-spark-line {
-	flex: none;
-	width: 116px;
-	height: 30px;
-	border: 1px solid var(--border);
-	border-radius: var(--radius);
-	background: var(--surface-2);
-}
-
-.insp-spark-line path {
-	fill: none;
-	stroke: var(--accent);
-	stroke-width: 1.4;
-	stroke-linejoin: round;
-}
-
-/* A comment is worth reading in the rail even though it is edited in the
-   dialog: it is usually why the block is there. */
-.insp-note {
-	margin-top: 8px;
-	padding-left: 8px;
-	border-left: 2px solid var(--border-strong);
-	font-style: italic;
-}
-
-/* A sub-system is a container, so its badge borrows the diagram's colour for
-   one. */
-.insp-kind-system {
-	background: color-mix(in oklab, var(--accent) 18%, transparent);
-	color: var(--accent);
-}
 
 /* The symbol field, with what it will look like beside it. */
 .insp-symbol {
@@ -6369,7 +6430,7 @@ textarea.is-suspect {
 .bicon-parameter .bicon-body { fill: var(--node-fill-parameter); }
 .bicon-lookup .bicon-body { fill: var(--node-fill-lookup); }
 .bicon-reduction .bicon-body { fill: var(--node-fill-reduction); }
-.bicon-aggregate .bicon-body { fill: var(--node-fill-aggregate); }
+.bicon-block_reduction .bicon-body { fill: var(--node-fill-aggregate); }
 .bicon-farfield .bicon-body { fill: var(--node-fill-farfield); }
 .bicon-waste .bicon-body { fill: var(--node-fill-waste); }
 .bicon-recorder .bicon-body { fill: var(--node-fill-recorder); }
@@ -6711,28 +6772,48 @@ textarea.is-suspect {
 }
 
 .insp-entry-list {
+	/* What the least width of a column is counted in: see the columns below. */
+	--least: 1px;
 	border: 1px solid var(--border);
 	border-radius: var(--radius);
 	background: var(--surface-2);
-	overflow: hidden;
+	overflow: auto;
 	max-height: 320px;
-	overflow-y: auto;
+	/* What stays at its top and at its left edge is over its own rows, and not
+	   over an equation box that is open above the list. */
+	isolation: isolate;
+	/* A box the keyboard comes to is not brought in under the names. */
+	scroll-padding-left: 104px;
 }
 
+/* The columns: the names of the indices, the value, what it comes to at the
+   start, whatever else is set per index, and the cross. A row has those that
+   the classes below give it, and an empty one is no column.
+
+   None gives way so far that what is in it cannot be read. On a phone, or in a
+   window made narrow, a row is then wider than the list, which is scrolled
+   sideways under the names of the indices. */
 .insp-entry-head,
 .insp-entry {
+	--entry-index: minmax(calc(92 * var(--least)), 1fr);
+	--entry-value: minmax(calc(84 * var(--least)), 1.1fr);
+	--entry-start: ;
+	--entry-more: ;
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) 22px;
+	grid-template-columns:
+		var(--entry-index) var(--entry-value) var(--entry-start) var(--entry-more) 22px;
 	align-items: center;
 	gap: 6px;
+	min-width: min-content;
 	padding: 3px 6px;
 }
 
 .insp-entry-head {
 	position: sticky;
 	top: 0;
-	/* Over an open equation box (2) in a row scrolled up under it. */
-	z-index: 3;
+	/* Over an open equation box (2) in a row scrolled up under it, and over the
+	   names of the rows (3). */
+	z-index: 4;
 	background: var(--surface-1);
 	border-bottom: 1px solid var(--border);
 	font-size: 9.5px;
@@ -6744,40 +6825,65 @@ textarea.is-suspect {
 
 .insp-entry + .insp-entry { border-top: 1px solid var(--border); }
 
-/* A set value is the exception, so it is the thing that stands out. */
-.insp-entry.is-set {
-	background: color-mix(in oklab, var(--accent) 12%, transparent);
+/* A set value is the exception, so it is the thing that stands out: a bar at
+   its edge and its index in bold. No tint: the accent may be a red, and a row
+   on red reads as a mistake in it. */
+.insp-entry.is-set,
+.insp-entry.is-set > .insp-entry-idx {
+	box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .insp-entry-idx {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
 	font-family: var(--mono);
 	font-size: 10.5px;
+	line-height: 1.35;
 	color: var(--text-secondary);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
+
+/* The names stay where they are when the rest of the row is scrolled sideways,
+   from edge to edge of the row and with its bar. */
+.insp-entry > .insp-entry-idx,
+.insp-entry-head > .insp-entry-over {
+	position: sticky;
+	left: 0;
+	z-index: 3;
+	align-self: stretch;
+	margin: -3px 0 -3px -6px;
+	padding: 3px 0 3px 6px;
+	background: var(--surface-2);
+}
+
+.insp-entry-head > .insp-entry-over {
+	display: grid;
+	align-content: center;
+	background: var(--surface-1);
+}
+
+.insp-entry-head > * { min-width: 0; overflow-wrap: anywhere; }
 
 .insp-entry.is-set .insp-entry-idx { color: var(--text-primary); font-weight: 600; }
 
 /* A value held for an index that is switched off (`ed.switchedOff`): kept and
    saved, and its equation is one the influence arrows draw from, but no run
-   reads it -- so it is listed, greyed rather than highlighted, and marked. In
-   a narrow column the index names give way to the mark. */
-.insp-entry.is-off { background: var(--surface-sunken); }
+   reads it -- so it is listed, greyed rather than marked as set, and says so. In
+   a narrow column the index names go on to a second line beside the mark. */
+.insp-entry.is-off { background: var(--surface-sunken); box-shadow: none; }
+
+.insp-entry.is-off > .insp-entry-idx { background: var(--surface-sunken); box-shadow: none; }
 
 .insp-entry.is-off .insp-entry-idx {
-	display: flex;
-	align-items: baseline;
-	gap: 5px;
 	color: var(--text-muted);
 	font-weight: 400;
 }
 
+/* Whole, on as many lines as it takes: it is all that says which row this is. */
 .insp-entry-name {
 	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
+	overflow-wrap: anywhere;
 }
 
 .insp-entry.is-off input,
@@ -6805,8 +6911,8 @@ textarea.is-suspect {
 .insp-entry .eq-field,
 .insp-entry .eq-hl { padding: 2px 6px; font-size: 11px; }
 
-/* A dimension this block cannot carry: shown, so the list does not look as if
-   it went missing, with the reason on it. */
+/* A list the block has from others and cannot be without: shown, with the
+   reason on it. */
 .insp-dim.is-off {
 	opacity: 0.45;
 	cursor: not-allowed;
@@ -6832,42 +6938,21 @@ textarea.is-suspect {
 /* A kind with per-index properties beside the block's own value -- a
    compartment's absolute tolerance, a far-field path's three other retention
    terms -- gets a column for each. Narrower than the value: a tolerance is
-   `1e-6`, an initial inventory is an equation.
-
-   The count comes from the panel, which is the only place that knows it: see
-   `newList`. It was fixed at one, so a path's five columns wrapped onto two
-   lines and a nuclide took two rows. */
+   `1e-6`, an initial inventory is an equation. The count comes from the panel,
+   which is the only place that knows it: see `newList`. */
 .insp-entry-head.has-extra,
-.insp-entry.has-extra {
-	grid-template-columns:
-		minmax(0, 1fr)
-		minmax(0, 1.1fr)
-		repeat(var(--entry-extras, 1), minmax(0, 0.72fr))
-		22px;
-}
+.insp-entry.has-extra { --entry-more: repeat(var(--entry-extras, 1), minmax(calc(88 * var(--least)), 0.72fr)); }
 
 /* The column saying what each index comes to at the start of the run. A
    read-out, not a box: flat, unfocusable and quieter than the equation it
    answers, so a row still reads as one editable value with its answer beside
    it. Narrower than the equation and wider than a tolerance. */
 .insp-entry-head.has-start,
-.insp-entry.has-start {
-	grid-template-columns:
-		minmax(0, 1fr)
-		minmax(0, 1.1fr)
-		minmax(0, 0.9fr)
-		22px;
-}
+.insp-entry.has-start { --entry-start: minmax(calc(64 * var(--least)), 0.9fr); }
 
-.insp-entry-head.has-extra.has-start,
-.insp-entry.has-extra.has-start {
-	grid-template-columns:
-		minmax(0, 1fr)
-		minmax(0, 1.1fr)
-		minmax(0, 0.9fr)
-		repeat(var(--entry-extras, 1), minmax(0, 0.72fr))
-		22px;
-}
+/* The last compartment of a transport has no value of its own to set. */
+.insp-entry-head.no-value,
+.insp-entry.no-value { --entry-value: ; }
 
 .insp-entry-start {
 	display: block;
@@ -6879,6 +6964,11 @@ textarea.is-suspect {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+
+/* With nothing to say -- the values are not worked out yet, or the model does
+   not build -- it keeps its place: without it every box after it stands under
+   the heading before its own. */
+.insp-entry > .insp-entry-start[hidden] { display: block !important; visibility: hidden; }
 
 /* A heading that is a symbol rather than a word: `ε`, `K` with a subscript.
    Not uppercased -- capital epsilon is an E, and `K<sub>d,f</sub>` would read
@@ -6926,6 +7016,7 @@ textarea.is-suspect {
    rather than a grid cell. */
 .insp-entry-table {
 	display: block;
+	min-width: 0;
 	padding: 0;
 }
 
@@ -7082,27 +7173,14 @@ textarea.is-suspect {
 
 .insp-picker-dim select { padding: 2px 6px; font-size: 11.5px; }
 
-.insp-picker-value .insp-entry {
-	border: 1px solid var(--border);
-	border-radius: var(--radius);
-	grid-template-columns: minmax(0, 1fr) 22px;
-}
+/* One row, and the equation box in it opens over what is under the list: it
+   cannot be scrolled, and has every column in the width there is. */
+.insp-picker-value .insp-entry-list { --least: 0px; overflow: visible; isolation: auto; }
 
-/* The picked row has no index column -- the selects above it say which index
-   this is -- so its own template is one short of the grid's, and the column
-   saying what the index comes to has to be added to that one rather than
-   inherited from the grid's. */
-.insp-picker-value .insp-entry.has-start {
-	grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr) 22px;
-}
-
-.insp-picker-value .insp-entry.has-extra.has-start {
-	grid-template-columns:
-		minmax(0, 1fr)
-		minmax(0, 0.9fr)
-		repeat(var(--entry-extras, 1), minmax(0, 0.72fr))
-		22px;
-}
+/* The picked row has no index column: the selects above it say which index
+   this is. */
+.insp-picker-value .insp-entry-head,
+.insp-picker-value .insp-entry { --entry-index: ; }
 
 .insp-noindex {
 	border-left: 2px solid var(--border-strong);
@@ -7138,6 +7216,182 @@ textarea.is-suspect {
 .gend.is-open .gend-dot { fill: var(--surface-1); stroke: var(--accent); }
 
 .gend:hover .gend-dot { r: 7.5; }
+
+/* --- Inputs panel -------------------------------------------------------- */
+
+/* Every number of the model in one table (./src/ui/inputstable.js): what is
+   asked of it above, and the rows scrolling under a head that stays. */
+#panel-inputs {
+	grid-template-rows: auto auto auto minmax(0, 1fr);
+	align-content: start;
+	gap: 7px;
+	overflow: hidden;
+	padding: 10px 12px 12px;
+}
+
+.inp-bar > .inp-find { width: 236px; }
+.inp-kinds { padding: 0; }
+.inp-kinds[hidden], .inp-how > .search-chip[hidden], .inp-kinds > .search-chip[hidden] { display: none; }
+.inp-show select { font-size: 11.5px; padding: 3px 6px; }
+.inp-how > button.ghost { font-size: 11.5px; padding: 2px 10px; }
+
+.inp-report { align-items: flex-start; max-height: 180px; overflow: auto; }
+.inp-report[hidden] { display: none; }
+.inp-report.is-warn { border-left-color: var(--caution); }
+.inp-report ul { margin: 4px 0 0; padding-left: 18px; }
+.inp-report li { overflow-wrap: anywhere; }
+
+.inp-scroll {
+	min-height: 0;
+	overflow: auto;
+	/* A box the caret comes to stands clear of the two heads that stay. */
+	scroll-padding: 58px 0 6px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--surface-1);
+}
+
+/* Fixed, so that a long comment does not decide how wide the numbers are, and
+   no narrower than its columns can be read at: it slides sideways then. */
+.inp-table {
+	width: 100%;
+	min-width: 730px;
+	table-layout: fixed;
+	border-collapse: separate;
+	border-spacing: 0;
+	font-family: inherit;
+	font-size: 12px;
+}
+.inp-table :is(th, td) { text-align: left; padding: 2px 8px; vertical-align: top; }
+/* Whole pixels high: a head of a height and a half has its line a pixel lower
+   under some of its columns than under others. */
+.inp-table thead th {
+	z-index: 3;
+	padding-block: 5px;
+	font-size: 11px;
+	line-height: 16px;
+	border-bottom-color: var(--border-strong);
+}
+/* Over what is in the boxes, not over their edges. */
+.inp-table thead :is(.inp-h-unit, .inp-h-distribution, .inp-h-comment) { padding-left: 15px; }
+.inp-table thead .inp-h-value { padding-right: 15px; text-align: right; }
+.inp-h-block { width: 23%; }
+.inp-h-index { width: 18%; }
+.inp-h-value { width: 124px; }
+.inp-h-unit { width: 92px; }
+.inp-h-distribution { width: 16%; }
+
+/* The kind the rows under it are of, in its place at the top while they pass. */
+.inp-table .inp-kind th {
+	z-index: 2;
+	top: 27px;
+	padding: 7px 8px 3px;
+	font-size: 10.5px;
+	line-height: 16px;
+	font-weight: 700;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--text-muted);
+}
+.inp-count { margin-left: 6px; font-weight: 400; letter-spacing: 0; }
+
+.inp-table .inp-row > th { position: static; z-index: auto; background: none; font-weight: 400; color: var(--text-primary); }
+.inp-row > * { border-bottom-color: color-mix(in oklab, var(--border) 60%, transparent); }
+.inp-row:hover > *, .inp-table tbody .inp-row:hover td { background: var(--surface-sunken); }
+.inp-row:focus-within > * { background: color-mix(in oklab, var(--accent) 7%, transparent); }
+
+/* The block, and which of its settings: a press on it opens the rest of them.
+   Under its first row the name is a reminder, not news. */
+.inp-block {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+	padding: 3px 0;
+	border: 0;
+	background: none;
+	font: inherit;
+	text-align: left;
+}
+.inp-block .bicon { flex: none; width: 14px; height: 14px; }
+.inp-name { min-width: 0; overflow-wrap: anywhere; }
+.inp-block:hover:not(:disabled) .inp-name { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.inp-what { display: block; margin: -2px 0 3px 20px; font-size: 11px; color: var(--text-muted); }
+.inp-what:empty { display: none; }
+.is-again .inp-block { color: var(--text-muted); }
+.is-again .inp-block .bicon { visibility: hidden; }
+/* Of a block with several settings, which of them says more than its name. */
+.is-again.has-what .inp-block { display: none; }
+.is-again .inp-what { margin: 4px 0 4px 20px; font-size: 12px; }
+
+.inp-index { color: var(--text-secondary); padding-block: 5px !important; white-space: normal; }
+.inp-table td.inp-index { white-space: normal; overflow-wrap: anywhere; }
+.inp-twisty {
+	width: 18px;
+	height: 18px;
+	margin: -1px 3px -1px -4px;
+	padding: 0;
+	border: 0;
+	background: none;
+	font-size: 10px;
+	line-height: 18px;
+	color: var(--text-secondary);
+	vertical-align: middle;
+}
+.inp-twisty[hidden] { display: none; }
+.inp-twisty:hover:not(:disabled) { color: var(--accent); }
+/* `every index` in one piece, and how many are set under it where both do not fit. */
+.is-every .inp-label { white-space: nowrap; }
+.inp-state { margin-left: 6px; font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+.inp-state:empty { display: none; }
+
+/* A box to type in shows its edge on the number, which is what is typed most,
+   and on the rest of a row when it is pointed at or in use. */
+.inp-row input {
+	width: 100%;
+	padding: 3px 6px;
+	border-color: transparent;
+	background: transparent;
+	font-size: 12px;
+	text-overflow: ellipsis;
+}
+.inp-value input { border-color: var(--border); background: var(--surface-2); text-align: right; font-size: 11.5px; }
+.inp-row:hover input { border-color: var(--border); }
+.inp-row input:hover { border-color: var(--border-strong); }
+.inp-row input:focus { border-color: var(--accent); background: var(--surface-2); outline: 1px solid var(--accent); outline-offset: -1px; }
+.inp-row input:read-only { color: var(--text-secondary); background: transparent; }
+
+.inp-go {
+	display: block;
+	width: 100%;
+	padding: 4px 6px;
+	border: 0;
+	background: none;
+	font: inherit;
+	font-size: 11.5px;
+	text-align: left;
+	color: var(--text-secondary);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.inp-go.mono { font-family: var(--mono); }
+.inp-value .inp-go { text-align: right; }
+.inp-go:hover:not(:disabled) { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.inp-pdf .inp-go { color: var(--text-muted); }
+.inp-pdf.is-own .inp-go { color: var(--text-primary); }
+.inp-pdf .inp-go:hover:not(:disabled) { color: var(--accent); }
+.inp-words { display: block; padding: 4px 7px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; }
+
+/* A row no run reads: it is kept, and says so. */
+.inp-row.is-out :is(.inp-name, input, .inp-go, .inp-label) { color: var(--text-muted); }
+.inp-row.is-out .bicon { opacity: 0.45; }
+.inp-state[data-off] { font-style: italic; }
+
+.inp-foot { padding: 8px 10px; }
+.inp-foot:empty { display: none; }
+.inp-foot .hint { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.inp-foot button:not(.insp-link) { font-size: 11.5px; padding: 3px 10px; }
 
 /* --- Index lists panel --------------------------------------------------- */
 
@@ -7734,7 +7988,9 @@ table.ix-table input { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	position: fixed;
 	min-width: 168px;
 	max-width: 280px;
-	max-height: min(60vh, 420px);
+	/* A list of blocks stops here, and scrolls. What can be done with a block or
+	   the diagram is shorter, and is seen whole. */
+	max-height: min(84vh, 660px);
 	overflow-y: auto;
 	padding: 4px;
 	background: var(--surface-2);
@@ -7746,6 +8002,10 @@ table.ix-table input { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	user-select: none;
 	-webkit-touch-callout: none;
 }
+
+/* A list to be read through, not a few things to do: the whole of the window's
+   height before it scrolls (`place` in src/ui/menu.js sees to the rest). */
+.menu-panel.is-tall { max-height: none; }
 
 .menu-title {
 	padding: 4px 8px 5px;
@@ -7836,7 +8096,20 @@ table.ix-table input { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 .menu-item:focus-visible .menu-hint,
 .menu-item.is-open .menu-hint { color: var(--accent-ink); opacity: 0.8; }
 
+/* Why an item cannot be chosen, on a line of its own under it; or, once under
+   a heading, why nothing beneath that can. Words to be read, so they wrap. */
+.menu-item.has-note { flex-wrap: wrap; row-gap: 1px; }
+.menu-note { font-size: 11px; line-height: 1.35; color: var(--text-muted); }
+.menu-item > .menu-note { flex: 1 0 100%; }
+/* What cannot be chosen is faint, and why it cannot is not. */
+.menu-item.has-note:disabled { opacity: 1; }
+.menu-item.has-note:disabled > .menu-label { opacity: 0.6; }
+.menu-panel > .menu-note { padding: 0 8px 4px; -webkit-user-select: none; user-select: none; }
+
 .menu-arrow { color: var(--text-muted); font-size: 13px; line-height: 1; }
+
+/* The mark of a button that opens a menu. */
+.menu-caret { margin-left: 5px; font-size: 11px; line-height: 1; color: var(--text-muted); }
 
 .menu-item.is-open .menu-arrow,
 .menu-item:hover:not(:disabled) .menu-arrow { color: var(--accent-ink); }
@@ -7856,7 +8129,7 @@ table.ix-table input { width: 130px; padding: 2px 6px; font-size: 11.5px; }
    can be the thing rather than a sentence about it. Quiet, and not a control:
    it takes no focus and the arrow keys walk past it. */
 .menu-heading {
-	padding: 6px 10px 3px;
+	padding: 6px 8px 3px;
 	font-size: 9.5px;
 	font-weight: 700;
 	letter-spacing: 0.07em;
@@ -7874,6 +8147,202 @@ table.ix-table input { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	margin: 4px 6px;
 	background: var(--border);
 }
+
+/* --- the command box ------------------------------------------------------
+
+   Near the top of the window rather than in the middle of it, and of one
+   height whatever is found: the line being typed in stays where it is while
+   the answers under it change. */
+.modal.commandbox {
+	width: min(680px, calc(100vw - 32px));
+	margin-top: calc(var(--site-top, 0px) + max(20px, 7vh));
+}
+.commandbox .modal-body {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	height: min(64vh, 560px);
+	max-height: calc(100dvh - 2 * var(--site-top, 0px) - 66px);
+	padding: 12px 12px 8px;
+	overflow: hidden;
+}
+.cmd-box { flex: none; width: 100%; padding: 8px 10px; font-size: 15px; }
+.cmd-list { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.cmd-heading {
+	padding: 10px 8px 3px;
+	font-size: 10px;
+	font-weight: 700;
+	letter-spacing: 0.07em;
+	text-transform: uppercase;
+	color: var(--text-muted);
+}
+.cmd-list > :first-child > .cmd-heading { padding-top: 1px; }
+
+/* The name, what it does, whose it is and its keys, in one line where there is
+   room for one: the name keeps its width and what it does gives way. */
+.cmd-row {
+	display: flex;
+	align-items: baseline;
+	gap: 10px;
+	padding: 5px 8px;
+	border-radius: 5px;
+	cursor: pointer;
+}
+.cmd-row[aria-selected="true"] { background: var(--surface-sunken); box-shadow: inset 2px 0 0 var(--accent); }
+.cmd-row.is-off { cursor: default; }
+.cmd-label { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.cmd-row.is-off > .cmd-label { color: var(--text-muted); }
+.cmd-label mark, .cmd-label mark * { background: none; color: inherit; font-weight: 700; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
+.cmd-what {
+	flex: 1 1 0;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 11.5px;
+	color: var(--text-muted);
+}
+.cmd-row.is-off > .cmd-what { font-style: italic; }
+.cmd-group { flex: none; margin-left: auto; font-size: 11px; color: var(--text-muted); }
+.cmd-icon { flex: none; align-self: center; display: inline-flex; }
+.cmd-state { flex: none; margin-left: -3px; padding: 0 5px; border: 1px solid var(--border); border-radius: 8px; font-size: 10px; color: var(--text-muted); }
+.cmd-state.is-on { border-color: var(--select); color: var(--select); }
+.cmd-keys {
+	flex: none;
+	margin-left: auto;
+	padding: 0 5px;
+	border: 1px solid var(--border);
+	border-radius: 4px;
+	font-family: var(--sans);
+	font-size: 11px;
+	color: var(--text-secondary);
+	background: var(--surface-1);
+}
+.cmd-group + .cmd-keys { margin-left: 0; }
+.cmd-foot { flex: none; display: flex; justify-content: space-between; gap: 12px; min-height: 16px; padding-right: 14px; font-size: 11px; color: var(--text-muted); }
+
+/* The button that opens it: a glass, and its keys to be learned from it. */
+#find { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+/* As high as the buttons with words on them, whatever is shown in it. */
+#find::before { content: '\200b'; width: 0; margin-right: -6px; }
+.find-keys { font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+
+.is-compact .modal.commandbox { margin-top: calc(var(--site-top, 0px) + 8px); }
+.is-compact .commandbox .modal-body { height: min(70dvh, 560px); padding: 8px; }
+.is-compact .cmd-box { font-size: 16px; }
+.is-compact .cmd-row { flex-wrap: wrap; gap: 0 8px; padding: 8px; }
+.is-compact .cmd-row > .cmd-what { flex: 1 0 100%; order: 5; white-space: normal; }
+
+@media (hover: none) {
+	/* What only a keyboard has. */
+	.find-keys, .cmd-keys, .cmd-how { display: none; }
+}
+
+/* --- the start window ----------------------------------------------------- */
+
+.modal.start { width: min(1080px, calc(100vw - 32px)); }
+.start .modal-body { display: block; height: min(80vh, 860px); max-height: none; padding: 14px 16px 18px; overflow-y: auto; overscroll-behavior: contain; }
+.start-acts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+.start-act {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 1px 12px;
+	align-items: center;
+	align-content: center;
+	padding: 11px 14px;
+	text-align: left;
+	white-space: normal;
+}
+.start-act > svg { grid-row: 1 / 3; color: var(--accent); }
+.start-act > b { font-size: 13px; }
+.start-act > span { font-size: 11.5px; line-height: 1.4; color: var(--text-secondary); }
+
+.start-again { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 24px; }
+.start-again[hidden] { display: none; }
+.start-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-height: 26px; margin: 18px 0 8px; }
+.start-head > h3, .start-examples > h4 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.start-examples > h4 { margin: 20px 0 8px; }
+.start-clear { margin-left: auto; padding: 2px 8px; font-size: 11px; }
+.start-list ul { margin: 0; padding: 0; list-style: none; }
+.start-list li { display: flex; align-items: center; gap: 4px; border-top: 1px solid var(--border); }
+.start-list li:last-child { border-bottom: 1px solid var(--border); }
+.start-row {
+	flex: 1 1 0;
+	display: flex;
+	align-items: baseline;
+	gap: 10px;
+	min-width: 0;
+	padding: 6px 4px;
+	border: none;
+	background: transparent;
+	text-align: left;
+}
+.start-row:hover:not(:disabled) { background: var(--surface-sunken); }
+.start-row > b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.start-row > .start-row-title { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--text-muted); }
+.start-when { flex: none; margin-left: auto; font-size: 11.5px; color: var(--text-muted); }
+.start-drop { flex: none; min-width: 24px; padding: 2px 6px; border-color: transparent; }
+
+.start-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.start-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.start-card {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 4px;
+	min-width: 0;
+	padding: 0 0 10px;
+	overflow: hidden;
+	text-align: left;
+	white-space: normal;
+}
+.start-card > b { padding: 6px 12px 0; font-size: 12.5px; line-height: 1.35; }
+.start-says {
+	display: -webkit-box;
+	margin: 0 12px;
+	min-height: 4.2em;
+	overflow: hidden;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+	font-size: 11.5px;
+	line-height: 1.4;
+	color: var(--text-secondary);
+}
+.start-pic { display: block; height: 118px; border-bottom: 1px solid var(--border); background: var(--surface-1); }
+.model-pic { display: block; width: 100%; height: 100%; pointer-events: none; }
+/* Lines of the width they have on the screen, whatever the picture is of. */
+.model-pic .gnode-body { vector-effect: non-scaling-stroke; stroke-width: 1; stroke-dasharray: none; }
+.pic-line { vector-effect: non-scaling-stroke; fill: none; stroke: var(--text-secondary); stroke-width: 1.2; }
+.pic-line.is-link { stroke: var(--text-muted); stroke-width: 0.8; stroke-dasharray: 2 2; opacity: 0.55; }
+.pic-head { fill: var(--text-secondary); }
+
+.is-compact .start .modal-body, .is-compact .modal.start .modal-body { height: calc(100dvh - 90px); padding: 10px 10px 16px; }
+.is-compact .start-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.is-compact .start-act > span { display: none; }
+.is-compact .start-act > svg { grid-row: auto; }
+.is-compact .start-acts { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; }
+
+/* --- the first model, step by step ----------------------------------------
+
+   The line that says what to do, and a ring on what it is about. The ring goes
+   by the step, which is on the page's root, and not by a class on the thing
+   itself: most of these are drawn again at every edit. */
+.first-steps { border-left-color: var(--accent); }
+.first-steps .step-count { flex: none; font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+[data-first-step="first"] .graph-blank .primary,
+[data-first-step="second"] .canvas-bar-what + .canvas-bar-drag,
+[data-first-step="run"] #run,
+[data-first-step="look"] .tab[data-tab="chart"] {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+/* Within the button: on a phone the bar's row slides, and cuts what is outside it. */
+[data-first-step="second"] .canvas-bar-what + .canvas-bar-drag { outline-offset: -2px; }
+/* On a phone, the × at the end of the line with the count, and the words under both. */
+.is-compact .first-steps .step-count { flex: 1; }
+.is-compact .first-steps .step-count ~ .draft-what { order: 1; flex-basis: 100%; }
+[data-first-step="join"] .gport-dot { stroke: var(--accent); stroke-width: 2.5; opacity: 1; }
+[data-first-step="join"] .gport-glyph { stroke: var(--accent); opacity: 1; }
 
 /* --- dropping a model file on the page ---------------------------------- */
 
@@ -8376,6 +8845,25 @@ table.ix-table input { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 .graph-blank b { font-size: 13px; color: var(--text-primary); }
 .graph-blank span { line-height: 1.5; }
 .graph-blank button { pointer-events: auto; }
+.graph-blank-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 2px; }
+/* The files opened lately: names to press, in a line of their own. */
+.graph-blank-files { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 10px; max-width: 100%; font-size: 11.5px; }
+.graph-blank-files button {
+	max-width: 24ch;
+	padding: 0;
+	border: none;
+	background: transparent;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: inherit;
+	color: var(--accent);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	cursor: pointer;
+}
+/* Being shown already. */
+[data-first-step] .graph-blank .is-steps { display: none; }
 
 /* --- the decay-chain drawing -------------------------------------------- */
 
@@ -9003,7 +9491,7 @@ table.ix-table input { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 /* From a connection: an equation using a transfer's or a source's flux. */
 .gedge-influence-transfer .gedge-line { stroke: var(--series-2); }
 
-.gedge-influence-source .gedge-line { stroke: var(--series-2); }
+.gedge-influence-inflow .gedge-line { stroke: var(--series-2); }
 
 /* --- inspector appearance block ----------------------------------------- */
 
@@ -9279,7 +9767,7 @@ table.ix-table input { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 .ask-field { display: grid; gap: 4px; font-size: 12px; color: var(--text-secondary); }
 
 .ask-box { width: 100%; box-sizing: border-box; }
-textarea.ask-box { min-height: 0; resize: vertical; padding: 6px 8px; font: inherit; line-height: 1.4; }
+textarea.ask-box { resize: vertical; padding: 6px 8px; font: inherit; line-height: 1.4; }
 
 /* What is wrong with the answer, over what was typed; or a word about it. */
 .ask-why, .ask-hint { margin: 0; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
@@ -9697,10 +10185,9 @@ textarea.ask-box { min-height: 0; resize: vertical; padding: 6px 8px; font: inhe
 
 .imp-list p { margin: 4px 0 0; }
 
-/* The one line on the pane that is good news, and it should read as such.
-   The accent rather than a green of its own: this palette has no green, and
-   inventing one for a single line would be a sixth colour to keep in step. */
-.imp-ok { color: var(--accent); }
+/* The one line on the pane that is good news, and it should read as such: the
+   accent of the site's own look is the red its faults are said in. */
+.imp-ok { color: var(--good); }
 
 /* The same caution colour the inspector's warnings wear: this is the same
    kind of thing being said -- what a choice will cost -- in a different room. */
@@ -9785,11 +10272,6 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 
 /* Its Begin and End, and the blocks that count and measure the chain. */
 .gnode.is-transport-part .gnode-body { stroke-dasharray: 6 3; }
-
-.insp-kind-transport {
-	background: color-mix(in oklab, var(--series-4) 18%, transparent);
-	color: var(--series-4);
-}
 
 /* --- the chart filter's index selectors --------------------------------- */
 
@@ -9945,7 +10427,7 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 /* A run that did not need solving. Marked rather than left to read as an
    ordinary statistic: the difference between "solve 0 ms" and "the solve did
    not happen" is the whole of what the reader wants to know. */
-.stat-reused b { color: var(--good, #54c08a); }
+.stat-reused b { color: var(--good); }
 
 
 /* --- a parameter's distribution ---------------------------------------- */
@@ -10203,6 +10685,8 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 }
 
 .pdf-note { flex: 1; font-size: 11px; color: var(--text-muted); line-height: 1.4; }
+/* What was asked for has no answer, and why. */
+.pdf-note.is-bad { color: var(--warn); }
 
 
 /* --- a probabilistic run ------------------------------------------------ */
@@ -10330,16 +10814,17 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	width: 10px;
 	height: 2px;
 	border-radius: 1px;
-	background: currentColor;
+	background: var(--line, currentColor);
 }
 
-/* The same six the chart draws with, in the same order. */
-.sens-key-item.c0 { color: var(--series-1, #4a9eff); }
-.sens-key-item.c1 { color: var(--series-2, #f08c3a); }
-.sens-key-item.c2 { color: var(--series-3, #54c08a); }
-.sens-key-item.c3 { color: var(--series-4, #d96c8a); }
-.sens-key-item.c4 { color: var(--series-5, #9b7fe0); }
-.sens-key-item.c5 { color: var(--series-6, #d8c15a); }
+/* The same six the chart draws with, in the same order: the piece of line
+   only, since a name in a line's colour is too faint to read. */
+.sens-key-item.c0 { --line: var(--series-1, #4a9eff); }
+.sens-key-item.c1 { --line: var(--series-2, #f08c3a); }
+.sens-key-item.c2 { --line: var(--series-3, #54c08a); }
+.sens-key-item.c3 { --line: var(--series-4, #d96c8a); }
+.sens-key-item.c4 { --line: var(--series-5, #9b7fe0); }
+.sens-key-item.c5 { --line: var(--series-6, #d8c15a); }
 
 .sens-table {
 	margin-top: 8px;
@@ -10562,14 +11047,27 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 .paper > div { --surface-0: #fff; --surface-1: #fff; --surface-2: #fff; }
 .paper > .graph-host { height: 600px; border: 0; }
 .paper > .paper-chart { min-height: 0; border: 0; }
-.paper > .hist-view { overflow: visible; padding: 0; }
+.paper > .hist-view { overflow: visible; min-height: 0; padding: 0; }
 .paper > .hist-view:has(.hist-one, .is-alone) { min-height: 460px; }
 
 /* ------------------------------------------------------------- Optimise.
    Two lists of rows, each row a line of controls that has to stay on one
-   line: a wrapped row reads as two settings rather than one. */
+   line: a wrapped row reads as two settings rather than one. The rows of a
+   list have its columns, under its head words. */
 .opt-head { margin: 14px 0 4px; font-size: 12.5px; }
-.opt-list { display: flex; flex-direction: column; gap: 3px; margin-bottom: 6px; }
+.opt-list { display: grid; grid-template-columns: minmax(8em, 1fr) repeat(5, auto); gap: 3px 12px; margin-bottom: 6px; }
+.opt-heads, .opt-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
+.opt-heads {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	padding: 2px 4px;
+	font-size: 10px;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--text-muted);
+	background: var(--surface-1);
+}
 /* Twenty points of measured data are twenty rows: the variables under them
    stay in reach. */
 .opt-list.is-long { max-height: 38vh; overflow-y: auto; }
@@ -10577,17 +11075,16 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 .opt-how { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12px; color: var(--text-secondary); }
 .opt-how select { width: auto; font-size: 11.5px; padding: 2px 4px; }
 .opt-row {
-	display: flex;
-	align-items: center;
-	gap: 5px;
 	padding: 3px 4px;
 	border-radius: 5px;
 	background: var(--surface-sunken);
 	font-size: 12px;
 }
+.opt-cell { display: flex; align-items: center; gap: 5px; }
+.opt-about { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.opt-unit { flex: none; color: var(--text-muted); font-size: 11px; }
 .opt-name {
-	flex: 1 1 8em;
-	min-width: 5em;
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -10635,6 +11132,83 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 .check-run-busy { margin: 4px 0 6px; }
 .check-run-verdict { margin: 4px 0 8px; }
 .check-run-table tr.is-moved td:nth-child(2) { color: var(--warn); font-weight: 600; }
+
+/* Verify the installation: how far it has come or the verdict, in a box that
+   keeps its height so that the list under it stays where it is, and the
+   problems group by group, each a row that opens to what is behind it. */
+.modal.verify-modal { height: min(780px, calc(100vh - 48px)); display: flex; flex-direction: column; }
+.modal.verify-modal > .modal-body { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
+.verify-by { justify-self: start; }
+.verify-status { flex: none; min-height: 52px; margin: 2px 0 10px; }
+.modal.verify-modal > .modal-body > .pdf-foot { flex: none; margin-top: 0; }
+.verify-status > :last-child { margin-bottom: 0; }
+.verify-status > .hint { margin: 0; line-height: 1.5; }
+.verify-busy { margin: 2px 0 8px; }
+.verify-when, .verify-old { display: block; margin-top: 3px; font-size: 11.5px; color: var(--text-secondary); }
+.verify-old { color: var(--warn); }
+/* The list scrolls between the verdict and the buttons, which stay in sight. */
+.verify-list { flex: 1 1 auto; min-height: 0; overflow: auto; }
+/* Columns of a set width: what a row opens to is as wide as the window then,
+   and a table in it slides by itself. */
+.verify-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-family: inherit; font-size: 12.5px; }
+.verify-table > thead > tr > :nth-child(3) { width: 12em; }
+.verify-table > thead > tr > :nth-child(4) { width: 8em; }
+.verify-table > thead > tr > :nth-child(5) { width: 7em; }
+.verify-table > thead > tr > th { z-index: 1; background: var(--surface-1); padding: 4px 10px; font-size: 11.5px; font-weight: 600; color: var(--text-secondary); border-bottom: 1px solid var(--border-strong); }
+.verify-table > tbody > tr > :is(th, td) { padding: 3px 10px; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.verify-table > :is(thead, tbody) > tr > :first-child { padding-left: 0; text-align: left; }
+.verify-table > :is(thead, tbody) > tr > .verify-word { text-align: left; width: 11em; }
+.verify-table > tbody > tr > th { position: static; font-weight: 400; background: none; color: var(--text-primary); }
+.verify-table > tbody > .verify-group > th { padding: 12px 0 4px; font-size: 11.5px; font-weight: 600; color: var(--text-secondary); }
+.verify-table sup { line-height: 0; }
+.verify-table > tbody > .verify-row { cursor: pointer; }
+.verify-table > tbody > .verify-row:hover > * { background: var(--surface-sunken); }
+.verify-table > tbody > tr:not(.verify-row):hover > td, .verify-lines > tbody > tr:hover > td { background: none; }
+.verify-press { display: flex; align-items: center; gap: 7px; width: 100%; padding: 2px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.verify-press:hover { background: none; }
+.verify-mark { flex: none; width: 0; height: 0; border: 4px solid transparent; border-left: 5px solid var(--text-muted); border-right: 0; transition: transform 0.12s; }
+.verify-press[aria-expanded="true"] > .verify-mark { transform: rotate(90deg); }
+.verify-outcome > span { display: inline-block; width: 1.1em; font-weight: 700; }
+.verify-outcome.is-good > span { color: var(--good); }
+.verify-outcome.is-wrong { color: var(--danger); font-weight: 600; }
+.verify-outcome.is-left, .verify-solving { color: var(--text-muted); }
+.verify-table > tbody > .verify-under > td { padding: 0 0 0 16px; text-align: left; white-space: normal; }
+.verify-detail { padding: 8px 0 14px; }
+.verify-detail > p { max-width: 82ch; margin: 0 0 8px; line-height: 1.5; }
+.verify-detail > .math-eq { margin: 0 0 8px 14px; }
+.verify-where { color: var(--text-secondary); }
+.verify-scroll { overflow-x: auto; margin: 10px 0 6px; }
+.verify-lines { border-collapse: collapse; font-family: inherit; font-size: 12px; }
+.verify-lines :is(th, td) { position: static; padding: 2px 14px 2px 0; border-bottom: 1px solid var(--border); background: none; font-variant-numeric: tabular-nums; }
+.verify-lines > thead th { font-weight: 600; font-size: 11.5px; color: var(--text-secondary); }
+.verify-lines > tbody th { font-weight: 400; color: var(--text-primary); }
+.verify-lines :is(th, td):first-child { text-align: left; }
+.verify-lines > tbody > .is-wrong > * { color: var(--danger); }
+.verify-why { display: block; max-width: 46ch; white-space: normal; font-size: 11.5px; }
+.verify-end { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+/* About Kompartment: facts in two columns, the citation with its button, and
+   whose work is in it. */
+.about-modal .modal-body > h3 { margin: 18px 0 7px; font-size: 13px; }
+.about-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 7px 18px; margin: 2px 0 0; line-height: 1.5; }
+.about-facts dt { color: var(--text-secondary); }
+.about-facts dd { margin: 0; }
+.about-facts p { margin: 0 0 3px; }
+.about-verified { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px 16px; }
+.about-verified > button { flex: none; }
+.about-sign { font-weight: 700; }
+.about-sign.is-good { color: var(--good); }
+.about-sign.is-off { color: var(--warn); }
+.about-cite { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+.about-cite > p { flex: 1; margin: 0; line-height: 1.5; overflow-wrap: anywhere; user-select: text; }
+.about-cite > button { flex: none; }
+.about-table { width: 100%; border-collapse: collapse; font-family: inherit; font-size: 12px; }
+.about-table :is(th, td) { position: static; padding: 4px 14px 4px 0; border-bottom: 1px solid var(--border); background: none; text-align: left; vertical-align: top; white-space: normal; line-height: 1.45; }
+.about-table > thead th { font-size: 11.5px; font-weight: 600; color: var(--text-secondary); }
+.about-table > tbody th { font-weight: 400; color: var(--text-primary); }
+.about-table > :is(thead, tbody) > tr:not(.about-under) > :last-child { padding-right: 0; white-space: nowrap; }
+.about-table > tbody > tr:hover > td { background: none; }
+.about-notice { max-height: 260px; margin: 8px 0; padding: 10px 12px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); font-size: 11px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Where it goes: the nuclide and the time, a line of the account, the flow
    diagram, where the inventory is over the run, and every route. The places
@@ -10811,7 +11385,7 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 .hist-view {
 	position: relative;
 	grid-row: 1;
-	min-height: 0;
+	min-height: 240px;
 	overflow: auto;
 	padding: 2px;
 }
@@ -11102,7 +11676,8 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 .cat-row:not(.cat-other) > :nth-child(10) { grid-column: 10; }
 .cat-row:not(.cat-other) > :nth-child(11) { grid-column: 11; }
 .cat-row:not(.cat-other) > :nth-child(12) { grid-column: 12; }
-.cat-row.is-out { opacity: 0.55; }
+/* Unticked: set back, and as easy to read, since it can be edited and ticked again. */
+.cat-row.is-out > :is(input, select, button, .cat-count) { color: var(--text-muted); }
 .cat-row input[type="text"], .cat-row select { min-width: 0; padding: 2px 5px; font-size: 11px; }
 .cat-row [hidden] { display: none !important; }
 .cat-count { text-align: right; color: var(--text-secondary); }
@@ -11129,14 +11704,104 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	background: var(--surface-0);
 	border-bottom: 1px solid var(--border);
 }
-.tor-row { font-size: 11px; border-bottom: 1px solid var(--border); }
+.tor-row { font-size: 11px; border-bottom: 1px solid var(--border); cursor: pointer; }
 .tor-row:last-child { border-bottom: none; }
-.tor-row > code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tor-row:hover { background: var(--surface-sunken); }
+.tor-row.is-on { background: color-mix(in oklab, var(--accent) 12%, var(--surface-1)); }
+.tor-name { display: flex; align-items: center; gap: 8px; min-width: 0; cursor: pointer; }
+.tor-name > input { flex: none; margin: 0; }
+.tor-name > code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tor-num { font-size: 10px; color: var(--text-secondary); text-align: right; }
 .tor-bar { position: relative; height: 12px; background: var(--surface-sunken); border-radius: 3px; }
 .tor-fill { position: absolute; top: 2px; height: 8px; border-radius: 3px; background: var(--accent); }
 .tor-fill.is-down { background: var(--bad, #e06c6c); }
 .tor-central { position: absolute; top: -2px; width: 2px; height: 16px; margin-left: -1px; background: var(--text-primary); opacity: 0.7; }
+
+/* --- a parameter sweep ---------------------------------------------------- */
+
+/* One input with its values: a box of its own, since there may be two. */
+.sweep-axis {
+	grid-column: 1 / -1;
+	margin: 0 0 10px;
+	padding: 10px 12px 8px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+}
+.sweep-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 7px; font-size: 12px; }
+.sweep-head > button { padding: 1px 9px; font-size: 11.5px; }
+.sweep-axis > .pdf-row > :is(.peak-of, select) { justify-self: start; width: auto; }
+/* What is said of a row stands under its control and not under its name. */
+.sweep-axis > p { margin: 0 0 7px calc(var(--named, 92px) + 6px); }
+.sweep-row > input { width: 11ch; flex: 0 1 11ch; }
+.sweep-row > span:not(.unit) { font-size: 12px; color: var(--text-secondary); }
+.sweep-many { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; }
+.sweep-n { width: 6ch; padding: 2px 6px; font-size: 11.5px; line-height: 15px; text-align: right; }
+.sweep-list { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.sweep-list > textarea { flex: 1 1 auto; min-width: 0; resize: vertical; padding: 3px 6px; font-size: 11.5px; line-height: 1.45; }
+/* The values themselves: the height of a line even while there are none. */
+.sweep-axis > .sweep-said { min-height: 17px; font: 11.5px/17px var(--mono); color: var(--text-primary); overflow-wrap: anywhere; }
+.sweep-axis > .sweep-said.is-wrong { font-family: inherit; color: var(--danger); }
+.sweep-comma[hidden] { display: none; }
+.sweep-more { margin-bottom: 10px; }
+.sweep-more > button { padding: 2px 10px; font-size: 11.5px; }
+
+.sweep-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 9px 0; }
+.sweep-bar > button { padding: 2px 10px; font-size: 11.5px; }
+.sweep-bar select { padding: 2px 6px; font-size: 11.5px; }
+.sweep-gap { flex: 1; }
+
+/* The chart and its numbers, side by side while the numbers are a column or two. */
+.sweep-body.is-beside { display: grid; grid-template-columns: minmax(0, 1fr) minmax(270px, 36%); gap: 16px; }
+.sweep-picture { min-width: 0; }
+.sweep-chart.chart-root { height: clamp(220px, 40vh, 380px); min-height: 0; }
+.sweep-picture > .legend { min-height: 22px; border-top: 0; margin-top: 0; padding-top: 6px; }
+.sweep-ramp { display: inline-block; width: 110px; height: 7px; border-radius: 4px; background: var(--ramp); }
+
+.sweep-pick {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 40px;
+	margin-top: 8px;
+	padding: 6px 10px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--surface-2);
+}
+.sweep-pick > p { flex: 1; margin: 0; font-size: 12px; line-height: 1.4; }
+.sweep-pick > button { flex: none; padding: 3px 10px; font-size: 11.5px; }
+
+.sweep-table { overflow: auto; max-height: clamp(170px, 30vh, 320px); border: 1px solid var(--border); border-radius: var(--radius); }
+.is-beside > .sweep-table { max-height: none; height: 0; min-height: 100%; }
+.sweep-body:not(.is-beside) > .sweep-table { margin-top: 12px; }
+.sweep-body:not(.is-beside) .sweep-chart.chart-root { height: clamp(210px, 33vh, 340px); }
+.sweep-table > table { width: 100%; border-collapse: collapse; font-family: inherit; font-size: 11.5px; }
+.sweep-table :is(th, td) { padding: 3px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--border); }
+.sweep-table thead th {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	padding-block: 5px;
+	font-weight: 600;
+	color: var(--text-muted);
+	background: var(--surface-1);
+	white-space: normal;
+	vertical-align: bottom;
+}
+.sweep-table thead .series-swatch { display: inline-block; margin-right: 6px; vertical-align: middle; }
+.sweep-word { white-space: nowrap; }
+/* Which value a row is of stays where it is while the lines are gone through. */
+.sweep-table th:first-child { left: 0; text-align: left; }
+.sweep-table thead th:first-child { z-index: 2; }
+.sweep-table tbody th { top: auto; font-weight: 400; color: var(--text-primary); }
+.sweep-table tbody tr:last-child > * { border-bottom: 0; }
+.sweep-table tbody th > label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.sweep-table tbody th input { flex: none; margin: 0; }
+.sweep-table tbody td { cursor: pointer; font-variant-numeric: tabular-nums; }
+.sweep-table tbody tr:hover > * { background: var(--surface-sunken); }
+.sweep-table tbody tr.is-on > * { background: color-mix(in oklab, var(--accent) 12%, var(--surface-1)); }
+.sweep-table tbody td.is-on { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.sweep-tag { font-size: 10px; color: var(--text-muted); }
 
 /* --- correlations in the probabilistic dialog ----------------------------- */
 .corr-row { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto 52px 22px; display: grid; align-items: center; gap: 5px; }
@@ -12112,7 +12777,6 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 .share-as-app { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; font-size: 12.5px; }
 .share-link {
 	width: 100%;
-	min-height: 0;
 	height: auto;
 	padding: 6px 8px;
 	font-size: 11px;
@@ -13134,7 +13798,11 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 /* The header: the name with Run at the end of the row, and under it the rest.
    Undo and redo come first of that rest, where they are in sight before the
    row is moved. */
-.is-compact header { gap: 5px 8px; padding: 6px 10px; }
+.is-compact header { gap: 5px 6px; padding: 6px 10px; }
+/* No more than the mark, though it takes the room there is: so Stop has room
+   beside Run on the narrowest phone, and no row comes and goes with a run. */
+.is-compact .brand { flex-basis: 26px; }
+.is-compact header > button { padding-inline: 9px; }
 .is-compact .head-strip {
 	display: flex;
 	align-items: center;
@@ -13148,6 +13816,7 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 }
 .is-compact .head-strip > * { flex: none; }
 .is-compact .head-strip > .tool-history,
+.is-compact .head-strip > #find,
 .is-compact .head-strip > .warn-badge { order: -1; }
 .is-compact .head-strip > select { max-width: 17ch; }
 .is-compact header > .engine-choice { max-width: 11em; }
@@ -13240,11 +13909,14 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 .is-compact .panel { padding: 6px; }
 .is-compact :is(.graph-help, .appd-status:not(.is-warn)) { display: none; }
 .is-compact #panel-build, .is-compact #panel-chart { gap: 6px; }
-.is-compact .draft-offer { flex-wrap: wrap; gap: 6px 8px; margin: 6px 6px 0; }
+.is-compact .draft-offer { flex-wrap: wrap; gap: 6px 8px; }
+.is-compact #workspace > :is(#fault-line, #draft-offer, #aside-offer, #first-steps) { margin: 6px 6px 0; }
 .is-compact .draft-offer .draft-what { flex: 1 1 100%; }
 .is-compact #workspace > #error { margin: 6px 6px 0; max-height: min(30vh, 180px); }
 .is-compact .problem { grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 2px 8px; }
 .is-compact .problem-msg { grid-column: 1 / -1; }
+/* A finger's room round a word in the text, and no more height to the line. */
+.is-compact :is(.problem-away, .problem-details) { margin: -7px 0 -7px 2px; padding: 7px 6px; }
 
 /* The bar over the diagram: its buttons in one row, and its (i) and × at the
    end of it, which stay. */
@@ -13264,11 +13936,45 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 /* Each row as high as what is in it: one that slides has no least height of
    its own, and the table under these took theirs. */
 .is-compact #panel-table { grid-auto-rows: max-content; }
+/* The inputs: a row is a small form of its own, its number and unit at the
+   right and the index under the name, or in its place where the name was in the
+   row above. What says nothing -- no distribution, no comment -- has no room. */
+.is-compact #panel-inputs { gap: 5px; }
+.is-compact .inp-bar > .inp-find { flex: 1 1 calc(100% - 40px); width: auto; }
+.is-compact .inp-bar > .info-btn { order: 1; }
+.is-compact .inp-bar > :is(.inp-kinds, .inp-show) { order: 2; }
+.is-compact .inp-bar > .spacer { display: none; }
+.is-compact .inp-table, .is-compact .inp-table :is(tbody, .inp-kind, .inp-kind th) { display: block; min-width: 0; }
+.is-compact .inp-table thead { display: none; }
+.is-compact .inp-table .inp-kind th { top: 0; }
+.is-compact .inp-scroll { scroll-padding-top: 32px; }
+.is-compact .inp-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 118px 78px;
+	grid-template-areas: "name value unit" "index spread spread" "note note note";
+	align-items: center;
+	padding: 3px 0;
+	border-bottom: 1px solid var(--border);
+}
+.is-compact .inp-table .inp-row > * { border: 0; padding: 1px 6px; }
+.is-compact .inp-row > th { grid-area: name; }
+.is-compact .inp-table .inp-row > .inp-index { grid-area: index; padding: 1px 6px 3px 26px !important; }
+.is-compact .inp-index:empty { display: none; }
+.is-compact .inp-row > .inp-value { grid-area: value; }
+.is-compact .inp-row > .inp-unit { grid-area: unit; }
+.is-compact .inp-row > .inp-pdf { grid-area: spread; }
+.is-compact .inp-row > .inp-comment { grid-area: note; padding-left: 20px; }
+.is-compact .inp-row > .is-bare { display: none; }
+.is-compact .inp-table .inp-row:not(.has-spread) > .inp-index { grid-column: 1 / -1; }
+.is-compact .inp-table .inp-row.is-again > .inp-index { grid-column: index; }
+.is-compact .inp-row.is-again { grid-template-areas: "index value unit" ". spread spread"; }
+.is-compact .inp-row.is-again > th { display: none; }
+
 /* A name on as many rows as it needs, or it would leave no room for a number. */
 .is-compact #table-body > table :is(th, td):first-child { left: -6px; }
 .is-compact #table-body > table { width: max-content; }
 .is-compact #table-body > table td:first-child { max-width: calc(var(--seen, 100vw) * 0.42); white-space: normal; overflow-wrap: anywhere; }
-.is-compact .chart-stack, .is-compact .chart-root { min-height: 120px; }
+.is-compact :is(.chart-stack, .chart-root, .hist-view) { min-height: 120px; }
 .is-compact .chart-stack:not([data-panels="1"]) > .chart-panel { min-height: 150px; }
 .is-compact .chart-shell { padding: 6px; }
 
@@ -13286,7 +13992,12 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 .is-compact footer #status { white-space: nowrap; }
 .is-compact footer #status > * { flex: none; }
 .is-compact .foot-progress:not(.is-on) { display: none; }
-.is-compact .foot-progress progress { width: 84px; }
+/* While a run is going it has the line: when it began and whose the tool is are
+   left out, the bar gives way, and then the last of what is counted. */
+.is-compact .foot-progress { flex: 0 1 auto; min-width: 0; }
+.is-compact .foot-progress progress { flex: 0 1 84px; width: 84px; min-width: 32px; }
+.is-compact #run-clock { flex: none; }
+.is-compact :is(.run-began, .foot-progress.is-on ~ .foot-link) { display: none; }
 
 /* A window over it: nearly all of the page, since beside it there is nothing
    to be seen of what it is about. */
@@ -13307,13 +14018,34 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	.sens-table.is-wide > :is(.sens-head, .sens-row) { width: 660px; }
 	.sens-table.is-dist > :is(.sens-head, .sens-row) { width: 740px; }
 	.gsa-table > :is(.sens-head, .sens-row) { width: max(100%, 110px + var(--gsa-cols, 2) * 88px); }
+	.about-facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
+	.about-facts dd { margin-bottom: 9px; }
+	.about-verified { flex-direction: column; }
+	.about-table > :is(thead, tbody) > tr:not(.about-under) > :last-child { white-space: normal; }
+	.verify-table > :is(thead, tbody) > tr > :is(th, td) { padding-inline: 5px; white-space: normal; }
+	.verify-table > thead > tr > th { vertical-align: bottom; }
+	.verify-table > :is(thead, tbody) > tr > :first-child { padding-left: 0; }
+	.verify-table > thead > tr > :nth-child(2) { width: 6.6em; }
+	.verify-table > thead > tr > :nth-child(3) { width: 7em; }
+	/* Two columns with no room: narrowed to nothing and not taken away, since
+	   what is as wide as the table counts all five. Both are in what a row opens to. */
+	.verify-table > :is(thead, tbody) > tr > .verify-aside { width: 0; padding: 0; overflow: hidden; font-size: 0; }
+	.verify-table > tbody > .verify-under > td { padding-left: 12px; }
 	:is(.sens-table, .gsa-table) > .sens-row > code { position: sticky; left: 0; z-index: 1; padding-block: 2px; background: var(--surface-1); }
 	.tor-head, .tor-row { grid-template-columns: minmax(0, 1.4fr) 52px minmax(0, 1.4fr) 52px; }
 	.dist-pct { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 	.dist-calc-row { grid-template-columns: minmax(0, 1fr) 90px 14px; }
 	.dist-calc-row > :last-child { grid-column: 1 / -1; }
 	.cat-list { grid-template-columns: minmax(0, 1fr); }
-	.cat-row, .opt-row { display: flex; flex-wrap: wrap; }
+	.cat-row { display: flex; flex-wrap: wrap; }
+	/* What a row is about and what takes it away, and the boxes under them,
+	   each with its own word over it. */
+	.opt-heads { display: none; }
+	.opt-row { display: flex; flex-wrap: wrap; align-items: end; gap: 6px 10px; padding: 6px; }
+	.opt-row > .opt-about { flex: 1 1 calc(100% - 60px); align-self: center; }
+	.opt-row > .icon { order: 1; }
+	.opt-row > .opt-cell { order: 2; display: grid; grid-template-columns: repeat(3, auto); gap: 2px 5px; }
+	.opt-cell::before { content: attr(data-head); grid-column: 1 / -1; font-size: 10.5px; color: var(--text-muted); }
 	.cat-row { gap: 5px; padding: 6px 0; }
 	.cat-row:not(.cat-other) { border-bottom: 1px solid var(--border); }
 	.cat-other > .cat-span { flex: 1 1 60%; }
@@ -13347,6 +14079,15 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	.dual-moves { flex-direction: row; }
 	.dual-move { rotate: 90deg; }
 	.save-kind:not(.is-on, .is-off) > .save-kind-why, .save-how > .hint:first-child { display: none; }
+	/* A sweep: its numbers under its chart, and what is done with a value under
+	   what is said of it. */
+	.sweep-body.is-beside { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+	.is-beside > .sweep-table { height: auto; min-height: 0; max-height: 260px; }
+	.sweep-chart.chart-root { height: 240px; }
+	.sweep-pick { flex-wrap: wrap; }
+	.sweep-pick > p { flex: 1 1 100%; }
+	.sweep-axis > p { margin-left: 0; }
+	.sweep-many { margin-left: 0; }
 	/* What the foot of a window says, over its buttons and not beside them. */
 	.pdf-foot { flex-wrap: wrap; justify-content: flex-end; }
 	.pdf-foot > .pdf-note { flex: 1 1 100%; }
@@ -13399,7 +14140,7 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	/* So does the App designer, with a page or a scene worth drawing on. */
 	.is-compact #panel-app { grid-template-rows: auto minmax(260px, 1fr); overflow: hidden auto; }
 	.is-compact .chart-shell { gap: 2px; padding: 4px 6px; }
-	.is-compact .chart-stack, .is-compact .chart-root { min-height: 0; }
+	.is-compact :is(.chart-stack, .chart-root, .hist-view) { min-height: 0; }
 	/* The legend is a row too, and leaves the lines out that have their names
 	   at their ends (`legendRepeats` in app.js). */
 	.is-compact .chart-shell > .legend { flex-wrap: nowrap; overflow: auto hidden; scrollbar-width: none; padding-top: 3px; }
@@ -13413,6 +14154,11 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 @media (pointer: coarse) {
 	.trow { padding-block: 5px; }
 	.menu-item { padding-block: 8px; }
+	.inp-row :is(input, button) { min-height: 32px; }
+	.inp-row .inp-twisty { min-width: 32px; }
+	.help-head :is(input, button:not(.info-btn)) { min-height: 32px; }
+	.help-steps > .info-arrow { min-width: 32px; }
+	.help-link { padding-block: 8px; }
 	.matrix-zoom-hint { display: none; }
 	/* Held still it is a right-click there, and marks no text on the way. */
 	.trow, .legend, .pick-chip, .tab, .matrix, #table-body { -webkit-user-select: none; user-select: none; }

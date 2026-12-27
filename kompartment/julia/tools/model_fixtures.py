@@ -2,7 +2,9 @@
 
 For every model given -- the bundled examples, the made-up models below
 (transport sub-systems, numbers written with a unit, files in older shapes),
-and the Ecolego projects named with ``--eco`` -- this writes, under OUT_DIR:
+files as somebody may have written them in a text editor, drawn at random
+(KOMPARTMENT_OPENING_FUZZ of them, 60), and the Ecolego projects named with
+``--eco`` -- this writes, under OUT_DIR:
 
 * ``text/NAME.input.json``: the model as given (an Ecolego project as the
   importer hands it over, before anything is normalised);
@@ -31,6 +33,8 @@ from __future__ import annotations
 
 import copy
 import json
+import os
+import random
 import sys
 import tempfile
 from pathlib import Path
@@ -578,8 +582,17 @@ def legacy() -> Dict[str, Dict[str, Any]]:
     return out
 
 
+def written_by_hand() -> Dict[str, Dict[str, Any]]:
+    """Files as a text editor or an older version leaves them, drawn at random: the ones the Python package's own
+    tests hold to the application's."""
+    sys.path.insert(0, str(HERE.parent.parent / 'python' / 'tests'))
+    from helpers import by_hand
+    rng = random.Random(20261227)
+    return {f'by-hand-{k:03d}': by_hand(rng) for k in range(int(os.environ.get('KOMPARTMENT_OPENING_FUZZ', '60')))}
+
+
 def made_up() -> Dict[str, Dict[str, Any]]:
-    return {**transports(), **units(), **legacy()}
+    return {**transports(), **units(), **legacy(), **written_by_hand()}
 
 
 #: The made-up models meant to be built and run (some to be refused while they are built).

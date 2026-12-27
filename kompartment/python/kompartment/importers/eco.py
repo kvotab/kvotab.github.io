@@ -1754,7 +1754,7 @@ def _read_index_lists(data_model: Node, project: Dict[str, Any], names: _NameMap
         if added and not have:
             report.warn(
                 f"'{nuclides['name']}' is empty in this file; its {len(added)} "
-                f"radionuclide{'' if len(added) == 1 else 's'} were read from the "
+                f"radionuclide{' was' if len(added) == 1 else 's were'} read from the "
                 'material model, which is what Ecolego decays them from.')
     decaying = nuclides if nuclides is not None else catalogue
     if decaying is not None:
@@ -2485,7 +2485,7 @@ def _read_entries(el: Node, dim_lists: List[Dict[str, Any]], report: ImportRepor
             # the way Ecolego 6 writes it (see `_classic_pdf`).
             pdf_el = child(entry_el, 'pdf')
             if pdf_el is not None:
-                from ..stats.pdf import parse_pdf
+                from ..stats.pdf import from_percent, parse_pdf
                 text = _or(child_text(pdf_el, 'pdf-value'), '')
                 classic = _classic_pdf(text)
                 if classic is False:
@@ -2494,8 +2494,9 @@ def _read_entries(el: Node, dim_lists: List[Dict[str, Any]], report: ImportRepor
                     spec = parse_pdf(classic[0], classic[1])
                 else:
                     spec = parse_pdf(text, _or(pdf_el.attrs.get('function'), ''))
+                # Its shares, where it has any, are written in percent there.
                 if spec:
-                    rec['pdf'] = spec
+                    rec['pdf'] = from_percent(spec)
                 else:
                     rec['pdf_unread'] = text
         elif type_ in ('min-max', 'running-mean'):

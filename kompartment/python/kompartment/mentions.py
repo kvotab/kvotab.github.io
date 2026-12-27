@@ -3,9 +3,11 @@
 The equations, the reductions and an app follow a rename in :mod:`.model` and
 :mod:`.apps`. What is left is lists of names, each read by something that takes
 a name it does not find for one that is not there: the endpoints, the switch
-times, the inputs a sample varies, the pairs drawn together, the categories,
-the series a derived output is read off, what a limit or measured data are of,
-and the saved views of the chart.
+times, the inputs a sample varies (``varied``, as an imported project says it,
+and ``partial``, as the application's *Vary only some* does), the inputs of the
+last parameter sweep, the pairs drawn together, the categories, the series a
+derived output is read off, what a limit or measured data are of, and the
+saved views of the chart.
 
 The same walks as the application's ``src/domain/mentions.js``, and the same
 results: ``tests/test_app_parity.py`` runs both.
@@ -19,10 +21,13 @@ from decimal import Decimal
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from .apps import _follow_name, derived_names, rename_app_name
-from .jsonio import js_number, js_text
+from .jsonio import js_number, js_text, js_text_of
 
 #: The ways a chart cuts a list that are not one of its indices.
 _SPLIT_WAYS = ('panel', 'sum')
+
+#: What stands before a parameter's name in a sweep that moves all its values at once.
+_EVERY = 'every '
 
 
 def _each_text(items: Any, fn: Callable[[str], str]) -> None:
@@ -62,6 +67,10 @@ def _each_mention(raw: Mapping[str, Any], fn: Callable[[str], str]) -> None:
         _each_text(sim.get('endpoints'), fn)
         _each_text(sim.get('switch_times'), fn)
         _each_text(sim.get('varied'), fn)
+        _each_text(sim.get('partial'), fn)
+        sweep = sim.get('sweep')
+        _each_field(sweep.get('axes') if isinstance(sweep, dict) else None, ('of',),
+                    lambda key: _EVERY + fn(key[len(_EVERY):]) if key.startswith(_EVERY) else fn(key))
         _each_field(sim.get('correlations'), ('a', 'b', 'group'), fn)
         _each_field(sim.get('categories'), ('output',), fn)
     _each_field(raw.get('derived'), ('of',), fn)
@@ -109,15 +118,11 @@ def _each_period(n: float, unit: str) -> str:
 _UNIT_WORDS = ('second', 'minute', 'hour', 'day', 'week', 'month', 'year')
 
 
-def _said(d: Mapping[str, Any], key: str) -> str:
-    """``String(d[key])``."""
-    return js_text(d[key]) if key in d else 'undefined'
-
-
 def peak_name(raw: Mapping[str, Any], d: Mapping[str, Any]) -> str:
     """What a derived output is called where nobody has said: ``Peak of Dose I-129``."""
     from .stats.pdf import _prop, _to_number
-    it = re.sub(r' \[([^\n\r\u2028\u2029]*)\]\Z', lambda m: ' ' + m[1].replace(', ', ' '), _said(d, 'of'), count=1)
+    it = re.sub(r' \[([^\n\r\u2028\u2029]*)\]\Z', lambda m: ' ' + m[1].replace(', ', ' '), js_text_of(d, 'of'),
+                count=1)
     kind = d.get('kind')
     if kind == 'max':
         return f'Peak of {it}'
@@ -170,7 +175,7 @@ def _call_derived(raw: Mapping[str, Any], d: Dict[str, Any], name: str) -> None:
     before = _name_of(d)
     if name == before:
         return
-    after = [x for x in _derived_of(raw) if x is not d and _said(x, 'of') == before and auto_named(raw, x)]
+    after = [x for x in _derived_of(raw) if x is not d and js_text_of(x, 'of') == before and auto_named(raw, x)]
     d['name'] = name
     _each_mention(raw, lambda text: name if text == before else text)
     rename_app_name(raw, before, name)

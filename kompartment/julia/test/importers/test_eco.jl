@@ -149,6 +149,17 @@ end
         @test E._eco_py_lower("ΟΔΟΣ") == "οδος"
         @test E._eco_py_upper("straße") == "STRASSE"
         @test E._eco_js_trim("\u2028 x\u00a0y \ufeff") == "x\u00a0y"
+        # The shares of a log-normal through two quantiles are percent in a project file, probabilities in a model
+        shares(text) = (p = E._eco_from_percent!(E._eco_parse_pdf(text, "logn5"))["params"]; (p["p1"], p["p2"]))
+        @test shares("logn(p1=5.0,x1=0.1,p2=95.0,x2=10.0)") == (0.05, 0.95)
+        @test shares("logn(p1=0.9,x1=1,p2=99.1,x2=2)") == (0.009, 0.991)
+        @test shares("logn(p1,x1,p2=95,x2)") == (nothing, 0.95)
+        @test E._eco_from_percent!(E._eco_parse_pdf("logn(gm=5,gsd=95)", "Logn4"))["params"]["gsd"] == 95
+        entry = "<entry type=\"parameter\"><value>1</value><pdf function=\"logn5\"><pdf-value>logn(p1=5,x1=0.1,p2=95,x2=10)" *
+                "</pdf-value></pdf></entry>"
+        read_in = E.import_model_xml("<data-model><block-model><component name=\"k\" type=\"parameter\"><id>k</id>$entry" *
+                                     "</component></block-model></data-model>")
+        @test read_in[1]["parameters"][1]["pdf"]["params"]["p1"] == 0.05
     end
 
     if isempty(FIXTURES) || !isfile(joinpath(FIXTURES, "manifest.json"))

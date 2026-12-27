@@ -8,9 +8,13 @@
  *
  * The editor is deliberately arithmetic-free. Every number typed into it goes
  * through the domain, and the preview at the bottom is the *engine's* answer --
- * `combineSeries` over the series as they now stand -- rather than this file's
+ * the grid a run of the model as it stands is given -- rather than this file's
  * idea of what those series mean. A preview that agreed with the editor and
  * disagreed with the run would be worse than none.
+ *
+ * It opens too on a model that has no list -- a count of times, or the solver's
+ * own steps -- and says what that saves. The first series added there makes
+ * what it saves the first of a list (`listSavedTimes`), in the one edit.
  */
 
 import { openModal, refreshModal } from './modal.js';
@@ -45,25 +49,35 @@ export function openOutputTimes(project, hooks) {
 	openModal({
 		info: dialogInfo('saved-times'),
 		title: 'Saved time points',
-		subtitle: (project.simulation?.spacing === 'both'
-			? 'Every series is combined into one set of times — sorted, without '
-				+ 'duplicates, the start and the end always in it — and every step '
-				+ 'the solver takes is added to them.'
-			: 'Every series is combined into one set of times, sorted, without '
-				+ 'duplicates — and the start and the end are always in it.'),
+		subtitle: 'Every series is combined into one set of times, sorted, without '
+			+ 'duplicates — and the start and the end are always in it.',
 		build: (body) => {
 			const sim = project.simulation ?? {};
 			const t0 = Number(sim.start_time ?? 0);
 			const t1 = Number(sim.end_time ?? 0);
 			const series = ed.outputSeries(project);
+			const listed = ed.savesByList(project);
+			const steps = sim.spacing === 'solver' || sim.spacing === 'both';
+			const times = ed.savedTimes(project);
 
 			const list = el('div', { className: 'ot-list' });
-			series.forEach((spec, i) => list.append(row(project, spec, i, {
-				t0, t1, changed, onStatus: hooks.onStatus,
-			})));
-			if (!series.length) {
-				list.append(el('p', { className: 'insp-hint' },
-					'No series yet. Add one below.'));
+			if (listed) {
+				series.forEach((spec, i) => list.append(row(project, spec, i, {
+					t0, t1, changed, onStatus: hooks.onStatus,
+				})));
+				if (!series.length) list.append(el('p', { className: 'insp-hint' }, 'No series yet. Add one below.'));
+			} else {
+				list.append(el('p', { className: 'insp-hint' }, sim.spacing === 'solver'
+					? 'A run saves at every step the solver takes. Add a series below to have it save at those times as well.'
+					: `A run saves ${times.length.toLocaleString()} times, spread ${sim.spacing === 'linear' ? 'evenly' : 'logarithmically'} over it. `
+						+ 'Add a series below, and these stay as the first of the list.'));
+				// One the model had before it was given a count: no run reads it.
+				if (series.length) {
+					const words = `Go by the ${series.length === 1 ? 'series' : `${series.length} series`} it had before`;
+					const back = el('button', { type: 'button', className: 'ghost' }, words);
+					back.addEventListener('click', () => { ed.setSpacing(project, sim.spacing === 'solver' ? 'both' : 'series'); changed(); });
+					list.append(back);
+				}
 			}
 			body.append(el('div', { className: 'ot-box' }, list));
 
@@ -82,23 +96,24 @@ export function openOutputTimes(project, hooks) {
 						: 'Times written out by hand, for the few that matter';
 				b.addEventListener('click', () => {
 					try {
+						ed.listSavedTimes(project);
 						ed.addOutputSeries(project, kind);
 						changed();
-					} catch (e) { hooks.onStatus?.(e.message, 'warn'); }
+					} catch (e) { hooks.onStatus?.(e, 'warn'); }
 				});
 				add.append(b);
 			}
 			body.append(add);
 
-			// What the engine will actually save, from the engine's own
-			// combiner.
-			const times = ed.outputTimes(project);
-			const shown = [...times].slice(0, 6).map(fmt);
-			const tail = times.length > 8 ? [...times].slice(-2).map(fmt) : [];
-			body.append(el('p', { className: 'ot-sum' },
-				el('b', {}, `${times.length} saved time${times.length === 1 ? '' : 's'}`),
-				': ',
-				[...shown, ...(tail.length ? ['…', ...tail] : [])].join(', ')));
+			// What the engine will actually save, from the engine's own grid.
+			const all = [...times].map(fmt);
+			const shown = all.length > 8 ? [...all.slice(0, 6), '…', ...all.slice(-2)] : all;
+			body.append(el('p', { className: 'ot-sum' }, ...(sim.spacing === 'solver'
+				? [el('b', {}, 'The solver’s own steps'), ', however many it takes']
+				: [el('b', {}, `${times.length} saved time${times.length === 1 ? '' : 's'}`),
+					': ',
+					shown.join(', '),
+					steps ? ', and every step the solver takes' : ''])));
 			body.append(el('p', { className: 'insp-hint' },
 				`Anything outside ${fmt(t0)} to ${fmt(t1)} is left out — a time the `
 				+ `solver never reaches is not a time it can report. Leave `
@@ -112,7 +127,7 @@ function row(project, spec, i, { t0, t1, changed, onStatus }) {
 	const kind = ed.seriesKind(spec);
 	const box = el('div', { className: 'ot-row' });
 
-	const kindSel = el('select', { className: 'ot-kind' });
+	const kindSel = el('select', { className: 'ot-kind', 'aria-label': `Series ${i + 1}: how its times lie` });
 	for (const k of ed.SERIES_KINDS) {
 		kindSel.append(el('option', { value: k, selected: k === kind }, KIND_LABEL[k]));
 	}
@@ -120,7 +135,7 @@ function row(project, spec, i, { t0, t1, changed, onStatus }) {
 		try {
 			ed.updateOutputSeries(project, i, { kind: kindSel.value });
 			changed();
-		} catch (e) { onStatus?.(e.message, 'warn'); }
+		} catch (e) { onStatus?.(e, 'warn'); }
 	});
 	box.append(kindSel);
 
@@ -129,7 +144,7 @@ function row(project, spec, i, { t0, t1, changed, onStatus }) {
 			ed.updateOutputSeries(project, i, patch);
 			changed();
 		} catch (e) {
-			onStatus?.(e.message, 'warn');
+			onStatus?.(e, 'warn');
 			if (input) input.value = back;
 		}
 	};
@@ -139,6 +154,7 @@ function row(project, spec, i, { t0, t1, changed, onStatus }) {
 		const input = el('input', {
 			type: 'text', className: 'mono ot-times', value: written,
 			placeholder: '0.1, 0.25, 0.5',
+			'aria-label': `Series ${i + 1}: times`,
 			title: 'Times, separated by spaces or semicolons; a comma between two digits is a decimal point',
 		});
 		input.addEventListener('change', () => {
@@ -156,6 +172,7 @@ function row(project, spec, i, { t0, t1, changed, onStatus }) {
 			const value = spec[key] == null ? '' : fmt(spec[key]);
 			const input = el('input', {
 				type: 'text', className: 'mono ot-num', value, placeholder, title,
+				'aria-label': `Series ${i + 1}: ${key}`,
 			});
 			input.addEventListener('change', () => commit({ [key]: typedText(input.value) }, input, value));
 			return el('label', { className: 'ot-field' },
@@ -165,7 +182,7 @@ function row(project, spec, i, { t0, t1, changed, onStatus }) {
 		box.append(num('to', fmt(t1), 'The last; empty for the run’s end'));
 		const points = String(spec.points ?? '');
 		const n = el('input', {
-			type: 'text', className: 'mono ot-num', value: points,
+			type: 'text', className: 'mono ot-num', value: points, 'aria-label': `Series ${i + 1}: points`,
 			title: 'How many points this series has between its own two ends',
 		});
 		n.addEventListener('change', () => commit({ points: typedText(n.value) }, n, points));
@@ -187,13 +204,13 @@ function row(project, spec, i, { t0, t1, changed, onStatus }) {
 	}, mine.length ? `${mine.length} in the run` : 'nothing in the run'));
 
 	const kill = el('button', {
-		type: 'button', className: 'insp-entry-reset', title: 'Remove this series',
+		type: 'button', className: 'insp-entry-reset', title: 'Remove this series', 'aria-label': `Remove series ${i + 1}`,
 	}, '×');
 	kill.addEventListener('click', () => {
 		try {
 			ed.deleteOutputSeries(project, i);
 			changed();
-		} catch (e) { onStatus?.(e.message, 'warn'); }
+		} catch (e) { onStatus?.(e, 'warn'); }
 	});
 	box.append(kill);
 	return box;

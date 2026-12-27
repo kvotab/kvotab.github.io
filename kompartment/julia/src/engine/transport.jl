@@ -249,7 +249,7 @@ end
 where that gives something else; everything between is kept as written.
 """
 function _rewrite_refs(text, system, known, replace, cache=nothing)
-    src = text === nothing ? "" : _norm_str(text)
+    src = _js_string(text)
     isempty(src) && return src
     tokens = _transport_tokens(src, cache)
     tokens === nothing && return src
@@ -275,7 +275,7 @@ end
 
 """`text` with every call of the operation `target` written as a call of `fn_name` over the chain's elements."""
 function _rewrite_calls(text, system, target, fn_name, elements, arity, known, owner)
-    src = text === nothing ? "" : _norm_str(text)
+    src = _js_string(text)
     (isempty(src) || !occursin(base_name(target), src)) && return src
     tokens = try
         tokenize(src)

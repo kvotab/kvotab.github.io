@@ -23,6 +23,27 @@ const DIR = get(ENV, "KOMPARTMENT_EDIT_FIXTURES", "")
 
 # --- fixture-free checks ---------------------------------------------------------------------------------
 
+"""What is said of an edit that is refused, `nothing` of one that is made."""
+function said(f)
+    try
+        f()
+    catch e
+        e isa K.EditError || rethrow()
+        return e.message
+    end
+    return nothing
+end
+
+opened(text) = K.Model(K.parse_json(text))
+
+"""Lists that are parts of one another, a grouping, one that stands on its own and the scenarios."""
+const LISTS = """
+    {"name": "Object", "indices": ["a", "b", "c"]}, {"name": "Wet", "sub_set_of": "Object", "indices": ["a", "b"]},
+    {"name": "Shore", "sub_set_of": "Object", "indices": ["a"]}, {"name": "Site", "indices": ["x", "y"]},
+    {"name": "Climate", "for_scenarios": true, "indices": ["warm", "cold"]},
+    {"name": "Region", "indices": ["n", "s"], "mapping": {"to": "Object", "pairs": [
+        {"from": "n", "to": "a"}, {"from": "n", "to": "b"}, {"from": "s", "to": "c"}]}}"""
+
 function two_boxes()
     m = K.new_model("Two boxes")
     K.add_nuclides!(m, ["Cs-137", "Sr-90"])
@@ -67,7 +88,41 @@ end
             e
         end
         @test err isa K.EditError && err.message == "q: 'not a number' is not a number, and a parameter's value is one"
+        # A name ends where its last letter does.
+        @test said(() -> K.add_parameter!(m, "q\n", 1)) == "'q\n' is not a valid name: use letters, digits and underscore, " *
+                                                           "and do not start with a digit."
         @test K.to_json(m) == before
+    end
+
+    @testset "the lists a transfer has from its ends" begin
+        m = K.new_model("Objects")
+        K.add_index_list!(m, "Object", ["Lake", "Mire", "Forest"])
+        K.add_index_list!(m, "Wetland", ["Lake", "Mire"]; subset_of="Object")
+        for name in ("A", "B")
+            K.add_compartment!(m, name; initial="1", index_lists=["Object"])
+        end
+        t = K.add_transfer!(m, "A", "B", "1"; name="T")
+        foreach(at -> K.set_value!(t, "0.5"; at=at), ("Mire", "Forest"))
+        values() = [(e["index"], e["rate"]) for e in t.entries]
+        # Kept to a part of what they share: the values of the indices it has go along.
+        K.set_dimensions!(m, "T", ["Wetland"])
+        K.settle!(m)
+        @test t.index_lists == ["Wetland"] && values() == [(Dict("Wetland" => "Mire"), "0.5")]
+        for dims in ([], ["Object", "Radionuclides"])
+            @test_throws K.EditError K.set_dimensions!(m, "T", dims)
+        end
+        t.index_lists = ["Object"]
+        @test values() == [(Dict("Object" => "Mire"), "0.5")]
+        K.set_dimensions!(m, "B", ["Wetland"])
+        @test t.index_lists == ["Wetland"] && K.check(m) == String[]
+        # A list an inflow is added up over stays when the model is opened, and is run.
+        rain = K.Model(K.parse_json("""{"name": "Rain", "index_lists": [{"name": "Site", "indices": ["North", "South"]}],
+            "compartments": [{"name": "Lake", "initial": "0", "index_lists": []}],
+            "inflows": [{"name": "Rain", "to": "Lake", "rate": "1", "index_lists": ["Site"], "sum_extra_indices": true,
+                         "entries": [{"index": {"Site": "South"}, "rate": "5"}]}],
+            "simulation": {"start_time": 0, "end_time": 4, "output_points": 3, "spacing": "linear", "solver": "dp45"}}"""))
+        @test rain["Rain"].index_lists == ["Site"] && length(rain["Rain"].entries) == 1
+        @test run(rain)["Lake"][end] ≈ 24
     end
 
     @testset "values per index" begin
@@ -121,6 +176,152 @@ end
         @test m.systems == String[]
     end
 
+    @testset "a bare name goes on meaning the block it meant" begin
+        # The block of the writer's own sub-system called that, or else the top level's: here B has a Kd, and A reads
+        # the top level's.
+        site() = opened("""{"name": "Site", "index_lists": [], "systems": ["A", "B"],
+            "parameters": [{"name": "Kd", "value": 1}, {"name": "q", "system": "A", "value": 2},
+                           {"name": "Kd", "system": "B", "value": 3}, {"name": "start", "value": 0}],
+            "compartments": [{"name": "Box", "system": "A"}, {"name": "Out"}],
+            "transfers": [{"name": "Leak", "system": "A", "from": "A.Box", "to": "Out", "rate": "q * Kd"}],
+            "expressions": [{"name": "E", "system": "A", "equation": "Kd * 2"}, {"name": "X", "equation": "Kd + A.q"}],
+            "functions": [{"name": "f", "system": "A", "parameters": ["p"], "equation": "p * Kd"}],
+            "events": [{"name": "Empty", "system": "A", "at": "start",
+                        "actions": [{"kind": "move", "from": "A.Box", "to": "Out", "fraction": "q"}]}]}""")
+        m = site()
+        in_its_place(b, name) = "'$b' reads '$name' of the top level, and a block called that in 'A' would be read in its " *
+                                "place. Choose another name."
+        @test said(() -> K.add_parameter!(m, "Kd"; system="A")) == in_its_place("A.Leak", "Kd")
+        @test said(() -> K.rename_block!(m, "A.q", "Kd")) == in_its_place("A.Leak", "Kd")
+        @test said(() -> K.add_parameter!(m, "start"; system="A")) == in_its_place("A.Empty", "start")
+        # Read from inside B, the top level's Kd has no spelling.
+        @test said(() -> K.move_block!(m, "X", "B")) ==
+              "'X' reads 'Kd', which from inside 'B' would have to be written 'Kd' -- and there that name means a different " *
+              "block. Rename or move one of the two first."
+        @test K.meant_by(m, "Kd", "A") == "Kd" && K.meant_by(m, " Kd ", "B") == "B.Kd" && K.meant_by(m, "gone", "A") == "gone"
+        @test K.read_from(m, ["Kd", "B.Kd", "A.q"], "B") == ["B.Kd", "A.q"] && K.reference_to(m, "Kd", "A") == "Kd"
+        @test said(() -> K.reference_to(m, "Kd", "B")) == "'Kd' of the top level cannot be read from inside 'B': there that " *
+                                                          "name means 'B.Kd'. Rename or move one of the two first."
+        @test K.to_json(m) == K.to_json(site())
+        # So it is of whatever an edit would do, whether it touches what reads or not.
+        arrives(n) = n == "A.Kd" || n in ("Kd", "A.q", "B.Kd", "start", "A.Box", "Out", "A.Leak", "A.E", "X", "A.f", "A.Empty")
+        @test said(() -> K._ed_refuse_misread(m, K._ed_known(m), arrives, q -> nothing, (s, blk) -> s)) ==
+              in_its_place("A.Leak", "Kd") * " (and 2 more)"
+        # A name chosen here is numbered past one that is read.
+        @test K.unique_name(m, "Kd", "A") == "Kd1" && K.unique_name(m, "q", "B") == "q"
+        @test K.move_blocks!(m, ["B.Kd"], "A") == K.JDict("B.Kd" => "A.Kd1")
+        # What moves together is named in either order, and a compartment takes its transfer; an event acts on whole
+        # names, and its times are equations.
+        for together in (["A.Box", "A.q"], ["A.q", "A.Box"])
+            moved = site()
+            K.move_blocks!(moved, together, "")
+            @test (moved["Leak"].source, moved["Leak"].rate, moved["X"].equation) == ("Box", "q * Kd", "Kd + q")
+            event = moved["A.Empty"].raw
+            @test event["at"] == "start" && (event["actions"][1]["from"], event["actions"][1]["fraction"]) == ("Box", "q")
+        end
+        # So does a far-field path, and a set of waste packages: a transfer lives in the sub-system of what it starts
+        # from, and an inflow in that of what it goes to. What flows into the block stays with what that comes from.
+        flux(name, ends...) = K.JDict("name" => name, "rate" => "1", ends...)
+        for (kind, held, receives) in (("compartments", K.JDict("initial" => "1"), true), ("farfields", K.JDict("tw" => "10"), true),
+                                       ("waste_packages", K.JDict("packages" => 10, "inventory" => "1", "failure" => "never"), false))
+            raw = K.parse_json("""{"name": "Moved", "systems": ["Geo"], "farfields": [], "waste_packages": [], "inflows": [], "transfers": [],
+                "compartments": [{"name": "Before", "initial": "1"}, {"name": "Sea", "initial": "0"}]}""")
+            push!(raw[kind], merge(K.JDict("name" => "Rock"), held))
+            receives && push!(raw["transfers"], flux("In", "from" => "Before", "to" => "Rock"))
+            push!(raw["transfers"], flux("Release", "from" => "Rock", "to" => "Sea"))
+            receives && push!(raw["inflows"], flux("Leak", "to" => "Rock"))
+            m = K.Model(raw)
+            along = receives ? ["Rock", "Release", "Leak"] : ["Rock", "Release"]
+            @test collect(K.move_blocks!(m, ["Rock"], "Geo")) == [name => "Geo.$name" for name in along]
+            @test (m["Geo.Release"].source, m["Geo.Release"].target) == ("Geo.Rock", "Sea")
+            receives && @test (m["In"].source, m["In"].target) == ("Before", "Geo.Rock")
+            @test K.move_block!(m, "Geo.Rock") == "Rock" && m["Release"].source == "Rock"
+        end
+        let let_out = site()
+            K.delete_system!(let_out, "A")
+            @test (let_out["X"].equation, let_out["f"].equation) == ("Kd + q", "p * Kd")
+            @test let_out["Empty"].raw["actions"][1]["from"] == "Box"
+        end
+        # A function reads its own parameter before a block of that name, which of the top level has no path to be
+        # written by.
+        own() = opened("""{"name": "Own", "systems": ["A", "B"], "parameters": [{"name": "K", "system": "A", "value": 1}],
+            "functions": [{"name": "f", "parameters": ["K", "u"], "equation": "A.K * K"}]}""")
+        no_path = "'f' reads 'K', which from inside 'the top level' would have to be written 'K' -- and there that name is a " *
+                  "parameter of its own. Rename one of the two first."
+        for (edit, words, left) in ((m -> K.delete_system!(m, "A"), no_path, "A.K * K"),
+                                    (m -> K.move_block!(m, "A.K", "B"), nothing, "B.K * K"),
+                                    (m -> K.rename_block!(m, "A.K", "u"), nothing, "A.u * K"))
+            f = own()
+            @test said(() -> edit(f)) == words && f["f"].equation == left
+        end
+    end
+
+    @testset "a flux kept to a part of what its ends share stays in it" begin
+        m = opened("""{"name": "Part", "index_lists": [$LISTS],
+            "compartments": [{"name": "Lake", "initial": "1", "index_lists": ["Wet"]}],
+            "transfers": [{"name": "Loss", "from": "Lake", "to": null, "rate": "0.1", "index_lists": ["Shore"]}]}""")
+        others = (("plain",), ("sub_set", "Site"), ("mapping", "Object"))
+        # The part, and what it is a part of -- also of the scenarios, which are no axis of a flux.
+        for scenarios in ("Climate", "Object", "Shore"), list in ("Wet", "Shore"), role in others
+            K.set_scenario_list!(m, scenarios)
+            @test said(() -> K.set_list_role!(m, list, role...)) ==
+                  "'Loss' is kept to 'Shore' as a part of 'Wet', and would come to act on all of it. Change its index lists first."
+        end
+        K.set_scenario_list!(m, "Climate")
+        @test m["Loss"].index_lists == ["Shore"] && m["Lake"].index_lists == ["Wet"]
+        @test said(() -> K.set_list_role!(m, "Object", "sub_set", "Site")) ==
+              "'Wet' is defined from 'Object', so 'Object' cannot itself be defined from another list."
+        K.add_transfer!(m, "Lake", nothing, "0.2"; name="Drain", index_lists=["Shore"])
+        @test said(() -> K.set_list_role!(m, "Shore", "plain")) ==
+              "'Loss' and 1 more are kept to 'Shore' as a part of 'Wet', and would come to act on all of it. Change their index " *
+              "lists first."
+        K.delete_block!(m, "Drain")
+        K.set_dimensions!(m, "Loss", ["Wet"])
+        @test said(() -> K.set_list_role!(m, "Shore", "plain")) === nothing
+        # An index of a sub-set is one of what it is a sub-set of, and one taken out of a grouping takes its pairs.
+        @test said(() -> K.add_index!(m, "Wet", "z")) == "'z' is not in 'Object', which 'Wet' is a sub-set of. Add it there first."
+        K.add_index!(m, "Object", "z")
+        K.add_index!(m, "Wet", "z")
+        K.remove_index!(m, "Region", "n")
+        @test K.index_list(m, "Wet").indices == ["a", "b", "z"]
+        @test K.json_text(K.index_list(m, "Region").mapping; indent=0) == """{"to":"Object","pairs":[{"from":"s","to":"c"}]}"""
+    end
+
+    @testset "a function is indexed by nothing" begin
+        # It is worked out at the index of what calls it, so what reads it has no list from it.
+        m = opened("""{"name": "Called", "nuclides": ["Cs-137"], "compartments": [{"name": "A", "initial": "1"}],
+            "functions": [{"name": "f", "parameters": ["x"], "equation": "x"}]}""")
+        K.add_block_reduction!(m, "Sum", ["f"])
+        K.add_block_reduction!(m, "Total", ["A"])
+        @test isempty(m["Sum"].index_lists) && m["Total"].index_lists == ["Radionuclides"]
+    end
+
+    @testset "chains that are no list of pairs are told of" begin
+        chains(text) = K.check(opened("""{"name": "C", "nuclides": ["Cs-137"], "chains": $text}"""))
+        @test chains("[]") == chains("null") == String[]
+        @test chains("{\"Cs-137\": 1}") == chains("5") == ["'chains' is not a list of decay pairs"]
+    end
+
+    @testset "a run and an edit take the scenarios from one list" begin
+        # Whichever says that it is them, by itself or beside another: a sub-set and a grouping too, and then it is
+        # what that comes from.
+        names = ["Object", "Wet", "Shore", "Site", "Climate", "Region"]
+        k = """{"name": "k", "value": 1, "index_lists": ["Object"], "entries": [{"index": {"Object": "b"}, "value": 7}]}"""
+        for a in names, b in names
+            raw = K.parse_json("""{"name": "Turns", "index_lists": [$LISTS], "parameters": [$k]}""")
+            foreach(l -> l["name"] in (a, b) ? (l["for_scenarios"] = true) : delete!(l, "for_scenarios"), raw["index_lists"])
+            m, run_ = K.Model(raw), K.Project(raw).index_space
+            @test K.scenarios(m) == K.scenarios(run_)
+            @test K.scenario_dims(raw["index_lists"]) == [n for n in names if K.is_scenario_dim(run_, n)]
+            # What a run knows of the parameter before it starts is its value in the scenario it is run in.
+            for (scenario, value) in (a == b == "Wet" ? (("a", 1), ("b", 7), ("c", 1)) : ())
+                m.scenario = scenario
+                project = K.Project(K.to_dict(m))
+                @test K.constant_value(project, project.blocks["parameters"][1], "parameter") == value
+            end
+        end
+    end
+
     @testset "what names a block outside the blocks follows a rename" begin
         m = two_boxes()
         K.add_index_list!(m, "Object", ["Lake", "Clay, dry"])
@@ -131,13 +332,16 @@ end
         m.raw["simulation"]["switch_times"] = Any["opens", 100]
         m.raw["simulation"]["varied"] = Any["Kd[Cs-137][Clay, dry]", "opens"]
         m.raw["simulation"]["correlations"] = Any[K.JDict("a" => "Kd[Cs-137][Lake]", "b" => "opens", "r" => 0.5)]
+        m.raw["simulation"]["partial"] = Any["opens", "Kd[Cs-137][Clay, dry]"]
+        m.raw["simulation"]["sweep"] = K.JDict("axes" => Any[K.JDict("of" => "every Kd"), K.JDict("of" => "Kd[Cs-137][Lake]")])
         m.raw["derived"] = Any[K.JDict("name" => "Peak", "kind" => "max", "of" => "Dose [Cs-137, Clay, dry]"),
                                K.JDict("name" => "Dose peak", "kind" => "max", "of" => "Peak"),
                                K.JDict("name" => "Peak of Dose Cs-137 Clay dry", "kind" => "max", "of" => "Dose [Cs-137, Clay, dry]"),
                                K.JDict("name" => "Dose Cs-137 Lake at 1.235e5", "kind" => "at_time", "of" => "Dose [Cs-137, Lake]",
                                        "at" => 123456)]
         m.raw["app"] = K.JDict("pages" => Any[K.JDict("components" => Any[K.JDict("type" => "chart", "series" => Any[
-            K.JDict("block" => "Dose peak"), K.JDict("block" => "Peak of Dose Cs-137 Clay dry"), K.JDict("block" => "Dose")])])])
+            K.JDict("block" => "Dose peak"), K.JDict("block" => "Peak of Dose Cs-137 Clay dry"), K.JDict("block" => "Dose")]),
+            K.JDict("type" => "scene", "nuclide" => "Cs-137")])])
         K.add_system!(m, "Near")
         K.rename_index!(m, "Radionuclides", "Cs-137", "Cs137")
         K.rename_index!(m, "Object", "Clay, dry", "Dry clay")
@@ -147,6 +351,11 @@ end
         @test m.raw["simulation"]["switch_times"] == Any["t_on", 100]
         @test m.raw["simulation"]["varied"] == Any["Near.Kd[Cs137][Dry clay]", "t_on"]
         @test m.raw["simulation"]["correlations"][1]["a"] == "Near.Kd[Cs137][Lake]"
+        @test m.raw["simulation"]["partial"] == Any["t_on", "Near.Kd[Cs137][Dry clay]"]
+        # An input that a sweep moves with every value it has stands behind a word of its own.
+        @test [a["of"] for a in m.raw["simulation"]["sweep"]["axes"]] == ["every Near.Kd", "Near.Kd[Cs137][Lake]"]
+        # A part of an app that starts on one nuclide names it alone.
+        @test m.raw["app"]["pages"][1]["components"][2]["nuclide"] == "Cs137"
         @test [d["of"] for d in m.raw["derived"]] ==
               ["Near.Dose [Cs137, Dry clay]", "Peak", "Near.Dose [Cs137, Dry clay]", "Near.Dose [Cs137, Lake]"]
         # One nobody named is named again after the block; one somebody named keeps its name, in an app too.
@@ -224,6 +433,15 @@ end
             K.simulation(m)["output_points"] = count
             m.simulation.spacing = spacing
             @test m.simulation.output_series[1].points == want
+        end
+        # A logarithmic one starts after the start where that is 0, a millionth of the way to the end: none reaches 0.
+        for (spacing, start, stop, from) in (("log", 0, 1e5, 1e5 * 1e-6), ("log", 0, 0.5, 1e-6), ("log", "0", "x", 1e-6),
+                                             ("log", 10, 1e5, nothing), ("linear", 0, 1e5, nothing), ("odd", nothing, 20, 20 * 1e-6))
+            m = two_boxes()
+            merge!(K.simulation(m), K.JDict("spacing" => spacing, "start_time" => start, "end_time" => stop))
+            m.simulation.spacing = "series"
+            s = K.simulation(m)["output_times"][1]
+            @test s["from"] == from && s["to"] === nothing && s["kind"] == (spacing == "linear" ? "linear" : "log")
         end
     end
 

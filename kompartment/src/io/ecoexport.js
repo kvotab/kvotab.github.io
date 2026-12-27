@@ -57,10 +57,10 @@ import {
 } from '../domain/indexlists.js';
 import { resolveReference, parentOf, baseName, qualify } from '../domain/systems.js';
 import { groupIndex, groupOfBlock, groupOfSystem, isGroupId } from '../domain/groups.js';
-import { interpolationFromEco } from '../domain/lookup.js';
+import { interpolationFromEco, pointPairs } from '../domain/lookup.js';
 import { operationFromEco } from '../domain/reduce.js';
 import { extremeFromEco, directionFromEco } from '../domain/recorders.js';
-import { kindInfo, quantile, complete } from '../domain/pdf.js';
+import { kindInfo, quantile, complete, toPercent, specOf, cutEnds, probabilityCuts } from '../domain/pdf.js';
 import { tokenize, parse } from '../parser/parser.js';
 import { timingOf, normaliseActions, dependentMoves } from '../domain/disruption.js';
 import { RESERVED } from '../domain/names.js';
@@ -310,7 +310,7 @@ const UNCARRIED_SETTINGS = [
 	'bdf', 'max_step', 'initial_step', 'max_steps', 'max_order', 'min_order', 'newton_kappa',
 	'max_jac_age', 'below_tol_run', 'stagnation_tol', 'error_norm', 'matrix', 'jacobian',
 	'norm_control', 'auto_abstol', 'mass_balance', 'split', 'switch_times', 'min_change_time',
-	'partial', 'percentiles', 'categories', 'gsa', 'tornado_low', 'tornado_high', 'qa', 'show_mean',
+	'partial', 'percentiles', 'categories', 'gsa', 'tornado_low', 'tornado_high', 'sweep', 'qa', 'show_mean',
 ];
 
 // --- the report --------------------------------------------------------------
@@ -2953,24 +2953,12 @@ function tableArgument(b) {
 	return b.argument == null ? '' : String(b.argument).trim();
 }
 
-/**
- * A table's points one by one, each `[x, y, pdf]` or `{ x, y, pdf }`: a table
- * held as its list of xs beside its list of ys is paired up.
- */
-function pointsOf(points) {
-	const pairs = Array.isArray(points) ? points : [];
-	if (pairs.length === 2 && Array.isArray(pairs[0]) && Array.isArray(pairs[1])
-		&& pairs[0].length === pairs[1].length
-		&& pairs[0].every((v) => typeof v === 'number' || typeof v === 'string')
-		&& pairs[0].length !== 2) {
-		return pairs[0].map((x, i) => [x, pairs[1][i]]);
-	}
-	return pairs;
-}
+/** A table's points one by one, each `[x, y, pdf]`, whichever way they are written. */
+const pointsOf = (points) => (Array.isArray(points) ? pointPairs(points) : []);
 
 /** The first x of a table's points and how far its last lies beyond it, as ../domain/lookup.js has them. */
 function tableRange(points) {
-	const xs = pointsOf(points).map((p) => Number(Array.isArray(p) ? p[0] : p?.x)).filter(Number.isFinite).sort((a, b) => a - b);
+	const xs = pointsOf(points).map((p) => Number(p?.[0])).filter(Number.isFinite).sort((a, b) => a - b);
 	return xs.length ? { first: xs[0], span: xs[xs.length - 1] - xs[0] } : { first: 0, span: 0 };
 }
 
@@ -2981,7 +2969,7 @@ function tableRange(points) {
 function lookupPoints(points, ctx, q) {
 	const out = [];
 	for (const p of pointsOf(points)) {
-		const [x, y, pdf] = Array.isArray(p) ? p : [p?.x, p?.y, p?.pdf];
+		const [x, y, pdf] = Array.isArray(p) ? p : [];
 		if (pdf) {
 			ctx.report.skip('distribution', q, 'a distribution on a point of a lookup table has no Ecolego '
 				+ 'equivalent; the points keep their values');
@@ -3069,10 +3057,12 @@ function writeCompartmentRows(w, ctx, q, dims, table) {
  * The expression is Ecolego's, `logt(min=1.0E-5,max=0.001,mode=1.0E-4)`, with
  * the kind in `function=`. A truncation stated as percentiles of the curve is
  * written as the values those percentiles fall at, which cuts the curve in the
- * same place; a correlation group has no Ecolego spelling and is left off.
+ * same place; the shares of a log-normal through two percentiles are written in
+ * percent; a correlation group has no Ecolego spelling and is left off.
  */
-function pdfFor(spec, ctx, q) {
-	if (!spec || typeof spec !== 'object') return null;
+function pdfFor(raw, ctx, q) {
+	const spec = specOf(raw);
+	if (!spec) return null;
 	const meta = kindInfo(spec.kind);
 	if (!meta) return null;
 	if (spec.kind === 'dtriang' || spec.kind === 'logdt') {
@@ -3084,17 +3074,27 @@ function pdfFor(spec, ctx, q) {
 		const values = (Array.isArray(spec.values) ? spec.values : []).map(Number).filter((v) => Number.isFinite(v));
 		bitsOut.push(`values=${values.map(javaDouble).join(';')}`);
 	} else {
+		const { params } = toPercent(spec);
 		for (const p of meta.params) {
-			const v = spec.params?.[p.key];
-			bitsOut.push(v == null || v === '' ? p.key : `${p.key}=${javaDouble(Number(v))}`);
+			const v = params?.[p.key];
+			bitsOut.push(v == null || v === '' || Number.isNaN(Number(v)) ? p.key : `${p.key}=${javaDouble(Number(v))}`);
 		}
 	}
-	let trmin = spec.trmin == null || spec.trmin === '' ? null : Number(spec.trmin);
-	let trmax = spec.trmax == null || spec.trmax === '' ? null : Number(spec.trmax);
-	const pmin = spec.pmin == null || spec.pmin === '' ? null : Number(spec.pmin);
-	const pmax = spec.pmax == null || spec.pmax === '' ? null : Number(spec.pmax);
+	const end = (key) => (spec[key] == null || spec[key] === '' ? null : Number(spec[key]));
+	let [trmin, trmax] = [end('trmin'), end('trmax')];
+	const [pmin, pmax] = cutEnds(end('pmin'), end('pmax'));
 	if (pmin != null || pmax != null) {
-		if (spec.kind !== 'pg' && complete(spec)) {
+		if (spec.kind === 'pg' || !complete(spec)) {
+			ctx.report.skip('truncation', q, 'a truncation at percentiles of a distribution that is not filled in, '
+				+ 'or of a list, has no value to be written as');
+		} else if (probabilityCuts(spec).empty) {
+			[trmin, trmax] = [null, null];
+			ctx.report.skip('truncation', q, 'its truncation leaves nothing of the curve, and a run then draws '
+				+ 'from the whole of it, so none is written');
+		} else {
+			// Two ends the wrong way round are the range between them (`cutEnds`),
+			// so they are put right before the tighter of each side is taken.
+			[trmin, trmax] = cutEnds(trmin, trmax);
 			if (pmin != null) {
 				const at = quantile(spec, pmin);
 				trmin = trmin == null ? at : Math.max(trmin, at);
@@ -3105,9 +3105,6 @@ function pdfFor(spec, ctx, q) {
 			}
 			ctx.report.rewrite('distribution', q, 'its truncation at percentiles of the curve is written as the '
 				+ 'values those percentiles fall at, which cut it in the same place');
-		} else {
-			ctx.report.skip('truncation', q, 'a truncation at percentiles of a distribution that is not filled in, '
-				+ 'or of a list, has no value to be written as');
 		}
 	}
 	if (trmin != null && !Number.isNaN(trmin)) bitsOut.push(`trmin=${javaDouble(trmin)}`);

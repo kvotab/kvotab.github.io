@@ -19,7 +19,7 @@
  */
 
 import { readFileSync, readdirSync } from 'node:fs';
-import { parseMarkdown, slug } from '../src/ui/markdown.js';
+import { parseMarkdown, headingId } from '../src/ui/markdown.js';
 import { panelTopic } from '../src/ui/panelinfo.js';
 
 /** [name, fn] for the suite. */
@@ -175,7 +175,8 @@ export function keysTested(text) {
  * handler for; app.js, which wires the page, is at most of them.
  */
 const PLACES = {
-	Anywhere: ['app.js', 'parts.js', 'carry.js', 'importblocks.js'],
+	Anywhere: ['app.js', 'parts.js', 'keyboard.js', 'carry.js', 'importblocks.js'],
+	'The command box': ['commandbox.js', 'modal.js'],
 	'The tabs along the top': ['app.js'],
 	'The diagram': ['graph.js'],
 	'The bar over the diagram': ['canvasbar.js'],
@@ -186,11 +187,13 @@ const PLACES = {
 	'The edges of the panels': ['app.js'],
 	'The transfer grid': ['matrix.js', 'carry.js'],
 	'Index lists': ['indexlists.js', 'chaingraph.js', 'carry.js'],
+	'The Inputs tab': ['inputstable.js'],
 	'The Chart and the Table': ['app.js'],
 	'The Help tab': ['help.js'],
 	'A settings window, and an (i) panel': ['modal.js', 'infopanel.js', 'app.js', 'ask.js'],
+	'A list to choose from, with a box to search in': ['pick.js'],
 	'A window with two trees': ['dualtree.js'],
-	'The App designer': ['appdesigner.js', 'parts.js'],
+	'The App designer': ['appdesigner.js', 'keyboard.js'],
 	'A scene being drawn': ['sceneeditor.js', 'scenespace.js'],
 	'An app that is running': ['app.js', 'scenespace.js'],
 };
@@ -200,9 +203,21 @@ const PLACES = {
  * event to a function of another file, which is where the test is read.
  */
 const BY_ANOTHER = {
-	'appwidgets.js': 'parts.js',      // enterLeaves
+	'appwidgets.js': 'keyboard.js',   // enterTakes
 	'sceneview.js': 'scenespace.js',  // keyedLook
 };
+
+/** Files that listen and answer to no key: what was pressed is written down, for the report of a fault. */
+const ONLY_NOTED = ['faultstrip.js'];
+
+/** Files that see a key of the browser's own through, which is none of the tool's: a Tab to a field drawn again meanwhile. */
+const BROWSERS = { 'presses.js': ['Tab'] };
+
+/**
+ * Keys a file only keeps from the browser, and does nothing at: in a list to
+ * choose one from, a browser takes the next row at an arrow to the side.
+ */
+const KEPT_FROM_IT = { 'pick.js': ['ArrowLeft', 'ArrowRight'] };
 
 /** Every script of the page, by its name. */
 function scripts() {
@@ -308,10 +323,16 @@ test('every key the code tests for is in the list, at a place its file belongs t
 		const name = path.replace('../src/ui/', '');
 		const keys = keysTested(text);
 		const listens = /'keydown'/.test(text);
+		if (BROWSERS[name]) {
+			// What it does refuse is no key: the selecting that Safari begins in a drag.
+			const rest = text.replace(/addEventListener\('selectstart', [^\n]*/, '');
+			assert(json([...keys]) === json(BROWSERS[name]) && !/preventDefault|stopPropagation/.test(rest), `${name} does more than see ${BROWSERS[name]} through`);
+			continue;
+		}
 		if (!keys.size) {
 			// Listens, and is read as testing for nothing: a helper's, or a
 			// way of writing the test that keysTested does not know.
-			if (listens) {
+			if (listens && !ONLY_NOTED.includes(name)) {
 				assert(Object.hasOwn(BY_ANOTHER, name), `${name} listens for keys, and no key it tests for could be read`);
 				assert(all.get(`../src/ui/${BY_ANOTHER[name]}`) && placesOf.has(BY_ANOTHER[name]), `${name}'s keys are said to be ${BY_ANOTHER[name]}'s, which has no place`);
 			}
@@ -319,14 +340,87 @@ test('every key the code tests for is in the list, at a place its file belongs t
 		}
 		assert(placesOf.has(name), `${name} tests for ${json([...keys])} and is at no place of the list`);
 		const here = new Set(placesOf.get(name).flatMap((p) => [...(listed.get(p) ?? [])]));
-		for (const key of keys) if (!here.has(key)) missing.push(`${name}: ${json(key)}`);
+		const still = KEPT_FROM_IT[name] ?? [];
+		for (const key of keys) if (!here.has(key) && !still.includes(key)) missing.push(`${name}: ${json(key)}`);
+		for (const key of still) {
+			const lines = text.split('\n').filter((line) => line.includes(`'${key}'`));
+			assert(lines.length && lines.every((line) => /\) ev\.preventDefault\(\);$/.test(line)), `${name} does more at ${key} than keep it from the browser`);
+		}
 	}
 	assert(!missing.length, `tested for in the code and not in the list at the file's places: ${missing.join('; ')}`);
 	for (const name of placesOf.keys()) assert(all.has(`../src/ui/${name}`), `${name} is given a place and is no file`);
+	for (const name of ONLY_NOTED) {
+		const text = all.get(`../src/ui/${name}`) ?? '';
+		assert(/'keydown'/.test(text) && !/preventDefault|stopPropagation/.test(text), `${name} is said to answer to no key, and does something about one`);
+	}
 	for (const name of Object.keys(BY_ANOTHER)) {
 		assert(/'keydown'/.test(all.get(`../src/ui/${name}`) ?? '') && !keysTested(all.get(`../src/ui/${name}`)).size,
 			`${name} is said to leave its keys to another file, and does not`);
 	}
+});
+
+/**
+ * Files that answer to Enter with ⌘ or Ctrl held themselves, each with what it
+ * does then. Everywhere else it is the page's, and runs the model, or the
+ * window's, and presses its main button.
+ */
+const RUN_KEY_TAKEN = {
+	'app.js': 'runs the model',
+	'modal.js': 'presses the main button of a window that is to be answered',
+	'ask.js': 'is the answer, from a box of several lines as well',
+	'commandbox.js': 'does what the row marked says, as Enter does',
+	'sceneeditor.js': 'closes an outline being drawn, and leaves the rest to the page',
+	'faultstrip.js': 'is written down, for the report of a fault',
+};
+
+/** Each place in a file where a handler of keys tests for Enter, with the handler's text up to there. */
+function entersIn(text) {
+	const code = text.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' ')).replace(/^\s*\/\/.*$/gm, (c) => ' '.repeat(c.length));
+	const out = [];
+	for (const m of code.matchAll(/(?:=== |!== |case )'Enter'|\bEnter: /g)) {
+		// A handler begins at its listener, or is a function given the event.
+		const before = code.slice(0, m.index);
+		const from = Math.max(...[...before.matchAll(/'keydown', \(\w+\) =>|\b(?:function \w+|_\w+|const \w+ =) ?\((?:ev|e)\b[^)]*\)/g)].map((s) => s.index), -1);
+		const line = code.indexOf('\n', m.index);
+		out.push({ line: before.split('\n').length, from, text: from < 0 ? '' : code.slice(from, line) });
+	}
+	return out;
+}
+
+test('Enter with ⌘ or Ctrl held is no control’s own: what answers to Enter lets it pass, for the model to be run or the window answered', () => {
+	const cases = [
+		["\tbox.addEventListener('keydown', (ev) => {\n\t\tif (ev.key === 'Enter') go();\n\t});", false],
+		["\tbox.addEventListener('keydown', (ev) => {\n\t\tif (isRunKey(ev)) return;\n\t\tif (ev.key === 'Enter') go();\n\t});", true],
+		["\tbox.addEventListener('keydown', (ev) => { if (isRunKey(ev)) return; });\n\tlist.addEventListener('keydown', (e) => {\n\t\tswitch (e.key) {\n\t\t\tcase 'Enter': go(); break;\n\t\t}\n\t});", false],
+		["function onKey(ev) {\n\tif (ev.metaKey || ev.ctrlKey) return;\n\tconst by = { Enter: 1, ArrowUp: -1 }[ev.key];\n}", true],
+	];
+	const passes = (at) => at.from >= 0 && /isRunKey\(|metaKey|!mod\b/.test(at.text);
+	for (const [text, want] of cases) {
+		const found = entersIn(text);
+		assert(found.length === 1 && passes(found[0]) === want, `${json(text)} is read as ${json(found)}`);
+	}
+	let seen = 0;
+	const wrong = [];
+	for (const [path, text] of scripts()) {
+		const name = path.replace('../src/ui/', '');
+		const at = entersIn(text);
+		if (Object.hasOwn(RUN_KEY_TAKEN, name)) {
+			assert(at.length || name === 'faultstrip.js', `${name} is said to take the key, and tests for no Enter`);
+			continue;
+		}
+		for (const each of at) {
+			seen += 1;
+			if (!passes(each)) wrong.push(`${name}:${each.line}`);
+		}
+	}
+	assert(seen >= 14, `only ${seen} handlers of Enter were found`);
+	assert(!wrong.length, `answer to Enter with ⌘ or Ctrl held as to Enter alone: ${wrong.join(', ')}`);
+	// The page's own is not behind a window that has to be answered: whatever a
+	// control of the window makes of the key, the model behind it is not run.
+	const page = src('../src/ui/app.js');
+	assert(/if \(\(e\.metaKey \|\| e\.ctrlKey\) && e\.key === 'Enter'\) \{\s*e\.preventDefault\(\);[\s\S]{0,240}?if \(!pageIsHeld\(\)\) runNow\(\);/.test(page),
+		'the key runs the model behind a window');
+	assert(/if \(mod && e\.key === 'Enter'\) \{\s*e\.preventDefault\(\);\s*if \(pageIsHeld\(\)\) return;/.test(page), 'the key runs an app behind a window');
 });
 
 test('the list’s links go somewhere, the Guide and the menus point at keys it has, and the box for a shape’s words keeps its own', () => {
@@ -336,7 +430,7 @@ test('the list’s links go somewhere, the Guide and the menus point at keys it 
 	const links = [...text.matchAll(/\]\(#([^)]+)\)/g)].map((m) => m[1]);
 	assert(links.length >= 9, `the list has ${links.length} links to the sections that say more`);
 	for (const id of links) assert(ids.has(id), `the list links to #${id}, which is no heading of the Guide`);
-	assert(ids.has(slug('The keys')), 'The keys is not a heading a link can go to');
+	assert(ids.has(headingId('The keys')), 'The keys is not a heading a link can go to');
 	assert(/Every key the application answers to is in one list, \[The keys\]\(#the-keys\)\./.test(guide.replace(/\n/g, ' ')),
 		'the section on the diagram’s keyboard does not point at the list');
 	// The Help tab's contents take headings of two levels: the list is one.
@@ -455,7 +549,7 @@ test('the Generated code tab has a Copy for the code, grey with no code and away
 		'Copy is not grey without code and away beside the Jacobian');
 	assert(/\$\('#jacview'\)\.hidden = generated\.view !== 'jacobian';\n\tsyncCodeCopy\(\);/.test(fn('showGeneratedView')), 'a change of view leaves Copy as it was');
 	// Said how many lines, so that all of it is known to have gone.
-	assert(/flash\(`Copied \$\{what\} — all \$\{lines\} lines\.`, 'info'\);/.test(app), 'what was copied is not said');
+	assert(/ — all \$\{many\.toLocaleString\(\)\} lines\.`;/.test(app) && (app.match(/flash\(`Copied \$\{what\}\$\{lines\}`, 'info'\);/g) ?? []).length === 2, 'what was copied is not said');
 	assert(/\*\*Copy\*\*, beside the two views, puts all of that code on the clipboard/.test(src('../GUIDE.md')), 'the Guide’s row for the tab does not have Copy');
 });
 

@@ -305,6 +305,8 @@
 	padding-top: var(--header-height, 43px);
 	padding-bottom: var(--footer-height, 31px);
 }
+/* The same for a window that is placed from the top rather than centred. */
+:root[data-chrome="kvotab"]:not([data-chrome-full]) { --site-top: var(--header-height, 43px); }
 
 /* `100%` of that padded body, not `100dvh`: the frame is what it is told to
    be, so following its height is both simpler and right when the window

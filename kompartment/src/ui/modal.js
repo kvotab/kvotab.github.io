@@ -12,8 +12,9 @@
  * dialog runs it again whenever it is told to.
  */
 
-import { el, visibleBox } from './parts.js';
+import { el, foldedOut, tieLabels, visibleBox } from './parts.js';
 import { infoButton, closeInfo } from './infopanel.js';
+import { FOCUSABLE, focusKey, isStop, lendKeyboard, nobodyHasIt, refocus, takeTyped, TYPED } from './keyboard.js';
 
 /**
  * The dialogs on screen, innermost last.
@@ -42,15 +43,18 @@ const stack = [];
  * was user activation. So the press is claimed by the first dialog to see it,
  * and the ones underneath refuse.
  *
- * Reset on a macrotask rather than after a delay: every close request from one
- * press is dispatched in the same task, and a second press is a new one. So
- * two quick presses still close two dialogs, and no timing is guessed at.
+ * Reset when a key goes down: that is the next press, and every close request
+ * from one press comes after its keydown. And on a macrotask, for a request
+ * that no key is behind, such as a phone's back gesture. Not on that alone: a
+ * browser hands over a key that is waiting before it runs a timer, so while
+ * the page is busy a second press comes first, and was taken for the same one.
  */
 let escapeTaken = false;
+const newPress = () => { escapeTaken = false; };
 function claimEscape() {
 	if (escapeTaken) return false;
 	escapeTaken = true;
-	setTimeout(() => { escapeTaken = false; }, 0);
+	setTimeout(newPress, 0);
 	return true;
 }
 
@@ -92,46 +96,91 @@ export function dismissOnBackdrop(dialog, close) {
 }
 
 /**
- * @param {object} opts
- * @param {() => string} opts.title       read again on every refresh
- * @param {() => string} [opts.subtitle]
- * @param {(body: HTMLElement) => void} opts.build fills the scrolling body
- * @param {() => void} [opts.onClose]
- * @param {boolean} [opts.wide] for a dialog that is panes rather than a form
- * @param {{key: string, topic: object|(() => object)}|null} [opts.info]  what the
- *   dialog is for, behind an (i) in its title bar -- see ./dialoginfo.js
- * @returns {{close: Function, refresh: Function, dialog: HTMLDialogElement}}
+ * What has been scrolled inside the contents, and how to find each again after
+ * they have been rebuilt. A list with a scroll bar of its own is where most of
+ * the ticking and typing in a window is done -- a value for each of forty
+ * nuclides -- and every tick and every value rebuilds it.
  */
-/** The controls a form is made of, in document order. */
-const FOCUSABLE = 'input, select, textarea, button, [tabindex="0"]';
-
-/** How to find a control again after the form around it has been rebuilt. */
-function focusKey(body, active) {
-	if (!active || active === document.body || !body.contains(active)) return null;
-	const all = [...body.querySelectorAll(FOCUSABLE)];
-	return {
-		id: active.id || null,
-		label: active.getAttribute('aria-label') || null,
-		name: active.getAttribute('name') || null,
-		at: all.indexOf(active),
-		// A textarea's too: an equation is typed in one (see ./equationbox.js).
-		caret: typeof active.selectionStart === 'number'
-			&& /^(text|search|number|textarea|)$/.test(active.type ?? '')
-			? [active.selectionStart, active.selectionEnd] : null,
-	};
+function scrolledIn(body) {
+	return [...body.querySelectorAll('*')].filter((n) => n.scrollTop || n.scrollLeft).map((n) => {
+		const like = n.tagName.toLowerCase() + (n.classList.length ? `.${CSS.escape(n.classList[0])}` : '');
+		return {
+			like, at: [...body.querySelectorAll(like)].indexOf(n), shows: n.getAttribute('data-shows'),
+			top: n.scrollTop, left: n.scrollLeft,
+		};
+	});
 }
 
-function refocus(body, key) {
+/** Puts one back, unless it says that it shows something else than it did (`data-shows`). */
+function scrollBack(body, { like, at, shows, top, left }) {
+	const now = body.querySelectorAll(like)[at];
+	if (now && now.getAttribute('data-shows') === shows) Object.assign(now, { scrollTop: top, scrollLeft: left });
+}
+
+/** What is being looked for in the contents: the answer to another question is read from its first row. */
+const lookedFor = (body) => JSON.stringify([...body.querySelectorAll('[type="search"]')].map((n) => n.value));
+
+/** What brings up the keyboard of a phone. */
+const WRITTEN = `${TYPED}, [type="search"], textarea`;
+
+/** What the foot of a window is called: the row of the buttons that end it. */
+const FOOT = ':is(.pdf-foot, .ep-foot, .imp-foot, .np-actions, .share-actions)';
+
+/** The main button of a window, in its foot, where it can be pressed. */
+const mainButton = (body) => body.querySelector(`${FOOT} .primary:not(:disabled)`);
+
+/**
+ * What a window has first to be used: where Tab would come to first in it. Of
+ * radio buttons it is the one that is chosen, as it is for Tab; and where there
+ * are only the buttons in the foot it is the main one, whichever comes first.
+ */
+function firstIn(body) {
 	const all = [...body.querySelectorAll(FOCUSABLE)];
-	const same = all.find((n) => (key.id && n.id === key.id)
-		|| (key.label && n.getAttribute('aria-label') === key.label)
-		|| (key.name && n.getAttribute('name') === key.name));
-	const next = same ?? all[key.at] ?? null;
-	if (!next) return;
-	next.focus({ preventScroll: true });
-	if (key.caret && typeof next.setSelectionRange === 'function') {
-		try { next.setSelectionRange(key.caret[0], key.caret[1]); } catch { /* not a text field */ }
-	}
+	const first = all.find((n) => isStop(n));
+	if (first?.type === 'radio') return all.find((n) => n.name === first.name && n.checked && isStop(n)) ?? first;
+	return (first?.closest(FOOT) && mainButton(body)) || first;
+}
+
+/**
+ * Gives the keyboard to what a window is for. A browser gives it to the first
+ * button there is, which is the (i) in the title bar: Enter there opens a text
+ * about the window, and the arrow keys scroll nothing.
+ *
+ * A form begins in its first box, and any other window at the first thing there
+ * is to use in it. The contents themselves have it, from where Tab goes to that
+ * thing and the arrow keys scroll, in a window with nothing to use; under a
+ * finger, where a box would bring the keyboard up over half of the window; and
+ * in one that floats beside the page, where what is typed next may be meant for
+ * the page: ⌘Z is a box's own in a box.
+ */
+function begin(body, { form, floating }) {
+	const first = floating ? null
+		: form ? body.querySelector(`${TYPED}, [type="search"], select, textarea, .peak-of`) : firstIn(body);
+	const finger = !!globalThis.matchMedia?.('(pointer: coarse)').matches;
+	if (!first || (finger && (form || first.matches(WRITTEN)))) { body.focus({ preventScroll: true }); return; }
+	first.focus({ preventScroll: true });
+	if (first.matches(TYPED)) first.select();
+}
+
+/**
+ * ⌘ or Ctrl with Enter, which on the page runs the model: in a window it
+ * presses the main button in the foot, since the model is behind what is being
+ * asked. In a form that is filled in and left by that button, Enter by itself
+ * does so too, in a box of one line.
+ *
+ * The box is read first, as it is when it is left. Where it then holds another
+ * number than the one typed -- one out of bounds is put back, or cut to size --
+ * the keyboard stays there, for that to be seen before anything is run with it.
+ */
+function enterGoesOn(dialog, body, form) {
+	dialog.addEventListener('keydown', (ev) => {
+		if (ev.key !== 'Enter' || ev.isComposing || ev.defaultPrevented || ev.altKey || ev.shiftKey) return;
+		const from = ev.target !== body && body.contains(ev.target) ? ev.target : null;
+		if (!ev.metaKey && !ev.ctrlKey && !(form && from?.matches(TYPED))) return;
+		ev.preventDefault();
+		ev.stopPropagation();
+		if (takeTyped(body)) mainButton(body)?.click();
+	});
 }
 
 /**
@@ -166,10 +215,65 @@ function growInView(dialog) {
 		const r = dialog.getBoundingClientRect();
 		const grew = r.height - height;
 		height = r.height;
+		// Of one that has stepped aside it is the place it goes back to.
+		const back = aside.get(dialog);
+		const top = back?.top ?? r.top;
 		const box = visibleBox();
-		const over = Math.min(r.bottom - (box.bottom - 8), grew);
-		if (over > 0) dialog.style.top = `${Math.round(Math.max(Math.min(r.top, box.top + 8), r.top - over))}px`;
+		const over = Math.min(top + r.height - (box.bottom - 8), grew);
+		const to = Math.round(over > 0 ? Math.max(Math.min(top, box.top + 8), top - over) : top);
+		if (back) { back.top = to; return; }
+		if (over > 0) dialog.style.top = `${to}px`;
+		noteOutside(dialog);
 	}).observe(dialog);
+}
+
+/** How far each window stands outside what can be seen, on the side it does: where somebody put it. */
+const outside = new WeakMap();
+
+function noteOutside(dialog) {
+	const r = dialog.getBoundingClientRect();
+	const box = visibleBox();
+	outside.set(dialog, {
+		left: Math.max(0, box.left - r.left), right: Math.max(0, r.right - box.right), bottom: Math.max(0, r.bottom - box.bottom),
+	});
+}
+
+/**
+ * That the window of the browser has another size: looked at when the page is laid out for
+ * it, which the rules for a small window have a part in (./compact.js), and once a frame.
+ */
+let looked = 0;
+function roomChanged() {
+	cancelAnimationFrame(looked);
+	looked = requestAnimationFrame(keepInView);
+}
+
+/**
+ * Every window in sight again, where the room they stand in has become smaller: a
+ * phone turned on its side, the browser's window pulled in. Pinned where it opened,
+ * one stood with its buttons under the edge of the screen, where neither a finger
+ * nor the keyboard could bring them up. Whole where it fits, and one that somebody
+ * has put partly off the screen by no more than it was; one pulled out by its corner
+ * to more than there is now gives way first.
+ */
+function keepInView() {
+	const box = visibleBox();
+	for (const { dialog, body } of stack) {
+		stepBack(dialog);
+		const tall = dialog.getBoundingClientRect().height - (box.bottom - box.top - 16);
+		if (tall > 0 && body.style.height) {
+			const h = Math.max(120, Math.floor(body.getBoundingClientRect().height - tall));
+			body.style.height = `${h}px`;
+			body.style.maxHeight = `${h}px`;
+		}
+		if (dialog.style.width) dialog.style.width = `${Math.round(Math.min(parseFloat(dialog.style.width), box.right - box.left - 16))}px`;
+		const r = dialog.getBoundingClientRect();
+		const off = outside.get(dialog) ?? { left: 0, right: 0, bottom: 0 };
+		const x = Math.min(r.left, box.right + (off.right || -8) - r.width);
+		const y = Math.min(r.top, box.bottom + (off.bottom || -8) - r.height);
+		dialog.style.left = `${Math.round(Math.max(off.left ? -off.left : box.left + Math.min(8, Math.max(0, (box.right - box.left - r.width) / 2)), x))}px`;
+		dialog.style.top = `${Math.round(Math.max(box.top + 8, y))}px`;
+	}
 }
 
 /** Keeps it on the screen, whatever was dragged where. */
@@ -187,6 +291,68 @@ function within(x, y, dialog) {
 	};
 }
 
+/** The floating windows that have stepped aside for the keyboard, and where each of them stood. */
+const aside = new WeakMap();
+
+/** Puts one back where it stood. */
+function stepBack(dialog) {
+	const was = aside.get(dialog);
+	if (!was) return;
+	aside.delete(dialog);
+	dialog.style.left = `${Math.round(was.left)}px`;
+	dialog.style.top = `${Math.round(was.top)}px`;
+}
+
+/** What two rectangles have in common, and how large one is. */
+const common = (a, b) => ({
+	left: Math.max(a.left, b.left), right: Math.min(a.right, b.right), top: Math.max(a.top, b.top), bottom: Math.min(a.bottom, b.bottom),
+});
+const areaOf = (r) => Math.max(0, r.right - r.left) * Math.max(0, r.bottom - r.top);
+
+/**
+ * That what the keyboard comes to does not lie under a floating window: it steps
+ * aside. The page behind one is in use, and Tab goes on to it from the last control
+ * in the window; where the window of the browser is low or narrow all of the page is
+ * under it, and Enter would press what nobody can see.
+ *
+ * To the side where most of it stays in sight, with its title within reach, and from
+ * where it stands only when it lies over something: it goes back as the keyboard
+ * comes into it again. What takes up more than half of what can be seen both ways,
+ * the diagram or a long text, it may lie over while a third of that shows.
+ *
+ * @param {Element} control what the keyboard has come to, where it is to be seen
+ */
+export function makeWay(control) {
+	const own = floaters.find((d) => d.contains(control));
+	if (own) stepBack(own);
+	if (own || pageIsHeld()) return;
+	const box = visibleBox();
+	const on = common(control.getBoundingClientRect(), box);
+	const large = on.right - on.left > (box.right - box.left) / 2 && on.bottom - on.top > (box.bottom - box.top) / 2;
+	const allowed = large ? areaOf(on) * 2 / 3 : 0;
+	for (const dialog of [...floaters].reverse()) {
+		const now = dialog.getBoundingClientRect();
+		const covered = common(now, on);
+		if (areaOf(covered) <= allowed) continue;
+		// A menu, or a list of suggestions, is in front of the windows itself.
+		if (!dialog.contains(document.elementFromPoint((covered.left + covered.right) / 2, (covered.top + covered.bottom) / 2))) continue;
+		const from = aside.get(dialog) ?? { left: now.left, top: now.top };
+		const gap = 8;
+		const [best] = [
+			[on.left - gap - now.width, from.top], [on.right + gap, from.top],
+			[from.left, on.top - gap - now.height], [from.left, on.bottom + gap],
+		].map(([left, top]) => {
+			const { x, y } = within(left, top, dialog);
+			const there = { left: x, top: y, right: x + now.width, bottom: y + now.height };
+			return { x, y, over: areaOf(common(there, on)), seen: areaOf(common(there, box)), far: Math.hypot(x - from.left, y - from.top) };
+		}).sort((a, b) => a.over - b.over || b.seen - a.seen || a.far - b.far);
+		if (best.over >= areaOf(covered)) continue;
+		aside.set(dialog, from);
+		dialog.style.left = `${Math.round(best.x)}px`;
+		dialog.style.top = `${Math.round(best.y)}px`;
+	}
+}
+
 /**
  * Dragging by the header.
  *
@@ -198,6 +364,7 @@ function draggable(dialog, handle) {
 	handle.addEventListener('pointerdown', (ev) => {
 		if ((ev.button ?? 0) !== 0) return;
 		if (ev.target.closest('button, input, select, textarea, a')) return;
+		aside.delete(dialog);
 		const r = dialog.getBoundingClientRect();
 		const dx = ev.clientX - r.left;
 		const dy = ev.clientY - r.top;
@@ -209,6 +376,7 @@ function draggable(dialog, handle) {
 			dialog.style.top = `${Math.round(at.y)}px`;
 		};
 		const done = () => {
+			noteOutside(dialog);
 			handle.classList.remove('is-dragging');
 			handle.removeEventListener('pointermove', move);
 			handle.removeEventListener('pointerup', done);
@@ -234,6 +402,7 @@ function draggable(dialog, handle) {
 function resizable(dialog, grip, body) {
 	grip.addEventListener('pointerdown', (ev) => {
 		if ((ev.button ?? 0) !== 0) return;
+		aside.delete(dialog);
 		const r = dialog.getBoundingClientRect();
 		const startW = r.width;
 		const startH = body.getBoundingClientRect().height;
@@ -257,6 +426,7 @@ function resizable(dialog, grip, body) {
 			body.style.maxHeight = `${Math.round(h)}px`;
 		};
 		const done = () => {
+			noteOutside(dialog);
 			grip.removeEventListener('pointermove', move);
 			grip.removeEventListener('pointerup', done);
 			grip.removeEventListener('pointercancel', done);
@@ -267,6 +437,9 @@ function resizable(dialog, grip, body) {
 		ev.preventDefault();
 	});
 }
+
+/** How many windows there have been: each has a title of its own to be named by. */
+let named = 0;
 
 /**
  * The floating windows, front last: see `openModal({ floating })`. Their
@@ -299,7 +472,16 @@ function raise(dialog) {
 }
 
 /**
+ * A window, open.
+ *
  * @param {object} opts
+ * @param {string|(() => string|Node[])} opts.title  a function is read again on every refresh
+ * @param {string|(() => string)} [opts.subtitle]
+ * @param {(body: HTMLElement) => void} opts.build  fills the scrolling body
+ * @param {() => void} [opts.onClose]
+ * @param {boolean} [opts.wide] for a dialog that is panes rather than a form
+ * @param {{key: string, topic: object|(() => object)}|null} [opts.info]  what the
+ *   dialog is for, behind an (i) in its title bar -- see ./dialoginfo.js
  * @param {boolean} [opts.floating] a window rather than a dialog: shown
  *   without making the page inert, so the page -- and other floating windows
  *   -- can be used while it is open. A block's settings are one: two of them
@@ -311,20 +493,27 @@ function raise(dialog) {
  *   there before it is first laid out
  * @param {boolean} [opts.keep] left open by `closeAllModals`: a window that
  *   shows whatever model is open, rather than editing the one that was
+ * @param {boolean} [opts.form] one that is filled in and left by the main
+ *   button in its foot, as the setup of a run is: the keyboard begins in its
+ *   first box (`begin`), and Enter there presses the button (`enterGoesOn`)
+ * @returns {{dialog: HTMLDialogElement, head: HTMLElement, body: HTMLElement, close: () => void,
+ *   refresh: () => void, focus: () => void, floating: boolean, keep: boolean}}
  */
 export function openModal({
 	title, subtitle, build, onClose, wide = false, info = null, floating = false,
-	className = '', keep = false,
+	className = '', keep = false, form = false,
 }) {
 	// Where the keyboard was: a dialog opened with Enter on a diagram node
 	// hands the focus back to that node when it closes, rather than dropping
 	// it on the body so that the next Tab starts from the top of the page.
-	const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+	const giveBack = lendKeyboard();
 
-
-	const heading = el('h2', { className: 'modal-title' });
-	const sub = el('p', { className: 'modal-sub' });
-	const body = el('div', { className: 'modal-body' });
+	// By its title a window is known to a screen reader, which says it as the
+	// keyboard comes into it, and the line under the title after it.
+	named += 1;
+	const heading = el('h2', { className: 'modal-title', id: `modal-title-${named}` });
+	const sub = el('p', { className: 'modal-sub', id: `modal-sub-${named}` });
+	const body = el('div', { className: 'modal-body', tabIndex: -1 });
 	const close = el('button', {
 		className: 'modal-close', type: 'button', title: 'Close (Esc)',
 		'aria-label': 'Close',
@@ -347,8 +536,14 @@ export function openModal({
 	const grip = el('div', { className: 'modal-grip', title: 'Drag to resize', 'data-no-menu': true });
 	const dialog = el('dialog', {
 		className: `modal${wide ? ' modal-wide' : ''}${floating ? ' is-floating' : ''}${className ? ` ${className}` : ''}`,
+		'aria-labelledby': heading.id, 'aria-describedby': sub.id,
 	}, head, body, grip);
 
+	// Until something is pressed in it, what comes into it is what it opens with.
+	let used = false;
+	for (const kind of ['keydown', 'pointerdown']) dialog.addEventListener(kind, () => { used = true; }, { capture: true, once: true });
+
+	let asked = null;
 	const refresh = () => {
 		// A string, or the nodes a title is made of: a block's title carries
 		// its symbol, and a symbol is `<sub>` and `<sup>` elements rather than
@@ -359,16 +554,23 @@ export function openModal({
 		const s = typeof subtitle === 'function' ? subtitle() : subtitle;
 		sub.textContent = s ?? '';
 		sub.hidden = !s;
-		// Editing in place, so the body is rebuilt where it stood: losing the
-		// scroll position on every keystroke would make a long form unusable.
+		// Editing in place, so the body is rebuilt where it stood, and the
+		// lists in it: losing the scroll position on every keystroke would
+		// make a long form unusable.
 		// And the keyboard with it: every control in here is destroyed and
 		// rebuilt, so the field that had the focus is found again by what it
 		// is -- its label, its id -- or failing that by where it was, and
-		// given the focus and the caret back. Without this, Tab out of an
-		// equation box committed the edit, rebuilt the form, and dropped the
-		// focus on the body, so the next Tab started from the Close button.
+		// given the focus and the caret back. (After a Tab nothing has it
+		// here: `landTabs` in ./presses.js sees to that one.)
 		const top = body.scrollTop;
+		const lists = scrolledIn(body);
+		const unfold = foldedOut(body);
 		const had = focusKey(body, document.activeElement);
+		// Opened before there was anything to use in it, or nothing but the
+		// buttons that end it: what comes now is what it opens with.
+		const first = firstIn(body);
+		const waiting = first ? !used && !!first.closest(FOOT) && document.activeElement === first
+			: document.activeElement === body;
 		// The height it had, kept for the length of the rebuild. Without it a
 		// form whose fields come and go -- a validation line under an equation,
 		// a section that opens when a box is ticked -- resizes under the
@@ -380,8 +582,14 @@ export function openModal({
 		if (was > 0) body.style.minHeight = `${Math.round(was)}px`;
 		body.replaceChildren();
 		build(body);
+		tieLabels(body);
+		unfold();
 		body.scrollTop = top;
-		if (had) refocus(body, had);
+		const asks = lookedFor(body);
+		if (asks === asked) for (const l of lists) scrollBack(body, l);
+		asked = asks;
+		if (waiting) begin(body, { form, floating });
+		else if (had && !refocus(body, had)) body.focus({ preventScroll: true });
 		requestAnimationFrame(() => { body.style.minHeight = ''; });
 	};
 
@@ -394,6 +602,14 @@ export function openModal({
 	const drop = () => {
 		const at = stack.findIndex((m) => m.dialog === dialog);
 		if (at >= 0) stack.splice(at, 1);
+	};
+	// And what is being typed in it is taken first, whichever way it goes: a
+	// box is read when it is left, and one that goes with its window is left
+	// only in Chrome, or where the browser finds what had the keyboard before
+	// -- which the first edit made in the window may have drawn again.
+	const leave = () => {
+		drop();
+		takeTyped(body);
 	};
 
 	// Escape, which the browser reports as a cancel before it closes anything.
@@ -414,13 +630,24 @@ export function openModal({
 			closeInfo();
 			return;
 		}
-		drop();
+		leave();
 	});
+	// Safari takes the key for itself in a search box, to empty it, also where
+	// there is nothing in it, and asks nothing of the window. An empty one lets
+	// go of it here, and the window is asked as the browser asks it.
+	if (!floating) {
+		dialog.addEventListener('keydown', (ev) => {
+			if (ev.key !== 'Escape' || ev.isComposing || ev.defaultPrevented) return;
+			if (ev.target.type !== 'search' || ev.target.value) return;
+			ev.preventDefault();
+			if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
+		});
+	}
 
-	close.addEventListener('click', () => { drop(); dialog.close(); });
+	close.addEventListener('click', () => { leave(); dialog.close(); });
 	// A floating window has no backdrop to press, and pressing the page beside
 	// it is using the page, not dismissing the window.
-	if (!floating) dismissOnBackdrop(dialog, () => { drop(); dialog.close(); });
+	if (!floating) dismissOnBackdrop(dialog, () => { leave(); dialog.close(); });
 	if (floating) {
 		// Escape, which a window that is not modal does not get from the
 		// browser: the one with the keyboard in it closes -- a panel an (i) in
@@ -430,7 +657,7 @@ export function openModal({
 			if (ev.key !== 'Escape' || ev.defaultPrevented) return;
 			ev.preventDefault();
 			if (dialog.querySelector(':scope > .info-panel')) { closeInfo(); return; }
-			drop();
+			leave();
 			dialog.close();
 		});
 		// In front when pressed or tabbed into.
@@ -443,15 +670,13 @@ export function openModal({
 		const f = floaters.indexOf(dialog);
 		if (f >= 0) floaters.splice(f, 1);
 		onClose?.();
-		// Only if nothing else has taken it meanwhile, and the opener is still
-		// on the page -- a block deleted from its own settings has no node to
-		// go back to.
-		if (opener?.isConnected && (document.activeElement === document.body || !document.activeElement)) {
-			opener.focus();
-		}
+		// Only if nothing else has taken it meanwhile.
+		if (nobodyHasIt()) giveBack();
 	});
 
 	document.body.append(dialog);
+	document.addEventListener('keydown', newPress, true);
+	window.addEventListener('resize', roomChanged);
 	refresh();
 	const before = floaters.length;
 	if (floating) {
@@ -473,13 +698,16 @@ export function openModal({
 	draggable(dialog, head);
 	resizable(dialog, grip, body);
 	growInView(dialog);
+	if (!floating) enterGoesOn(dialog, body, form);
+	begin(body, { form, floating });
 
 	const handle = {
 		dialog, refresh, floating, keep, head, body,
-		close: () => { drop(); dialog.close(); },
+		close: () => { leave(); dialog.close(); },
 		// In front, with the keyboard in it: for a caller asked to open a
 		// window that is open already.
 		focus: () => {
+			stepBack(dialog);
 			if (floating) raise(dialog);
 			(body.querySelector('input, select, textarea, button') ?? close).focus({ preventScroll: true });
 		},
@@ -522,4 +750,9 @@ export function closeAllModals() {
 
 export function modalIsOpen() {
 	return stack.length > 0;
+}
+
+/** Whether a window is open that has to be answered or closed first: a floating one has not. */
+export function pageIsHeld() {
+	return stack.some((m) => !m.floating);
 }

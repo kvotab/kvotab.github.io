@@ -68,7 +68,7 @@ test('a run’s buffers are handed over: each once, a view into a larger buffer 
 test('Keep this run, a run opened beside and a model opened with its run hand their states over, and say a run that cannot be sent', () => {
 	const app = src('../src/ui/app.js');
 	// Beside: handed over, and a post that fails lets the run go, said, rather than keeping it with nothing in it.
-	assert(/try \{\n\t\tw\.postMessage\(\{ type: 'open-dataset', id: run\.runId, project, data, keep: false \},\n\t\t\tdatasetBuffers\(data\)\);\n\t\} catch \(e\) \{\n\t\tfailBeside\(run, e\.message \?\? String\(e\)\);\n\t\}/.test(app),
+	assert(/try \{\n\t\tw\.postMessage\(\{ type: 'open-dataset', id: run\.runId, project, data, keep: false \},\n\t\t\tdatasetBuffers\(data\)\);\n\t\} catch \(e\) \{\n\t\tfailBeside\(run, whyOf\(e, String\(e\)\)\);\n\t\}/.test(app),
 		'a run beside is copied, or its failure is not said');
 	// The page's own run from a file: handed over, and one that cannot be sent leaves the model open, said --
 	// or, where it is still in its file for an engine to open, the file, which a message carries without its bytes.
@@ -185,7 +185,7 @@ test('what is said of realisations that failed: how many, and why -- the browser
 	assert(D.failedText({ failed: 3, trouble: [] }) === ', 3 of them failed' && D.failedText({ failed: 0 }) === '' && D.failedText(null) === '');
 	// The notice at the end says it, and warns; and the app's parts are told.
 	const app = src('../src/ui/app.js');
-	assert(/\+ `\$\{failedText\(stats\)\}\.`, stats\.failed \? 'warn' : 'info'\);/.test(app), 'the notice does not say why, or does not warn');
+	assert(/\+ `\$\{failedText\(stats\)\}\.\$\{moved\}`, stats\.failed \|\| moved \? 'warn' : 'info'\);/.test(app), 'the notice does not say why, or does not warn');
 	assert(/failed: p\.stats\?\.failed \?\? 0,\n\t\ttrouble: p\.stats\?\.trouble \?\? \[\],/.test(app), 'the parts are not told what failed');
 });
 

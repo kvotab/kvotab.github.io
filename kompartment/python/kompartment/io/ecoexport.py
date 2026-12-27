@@ -77,7 +77,7 @@ from ..jsonio import js_number
 from ..groups import group_index, group_of_block, group_of_system, is_group_id
 from ..names import RESERVED, base_name, parent_of, qualify, resolve_reference
 from ..simulation import shorthand_points
-from ..stats.pdf import PDF_KINDS, complete, quantile
+from ..stats.pdf import PDF_KINDS, complete, cut_ends, probability_cuts, quantile, spec_of, to_percent
 from .ecoequation import TO_ROUNDING, WORKED_OTHERWISE, ecolego_equation, reads_of, unsupported_calls
 from .xlsx import _utf8, _zip
 
@@ -240,7 +240,7 @@ UNCARRIED_SETTINGS = (
     'bdf', 'max_step', 'initial_step', 'max_steps', 'max_order', 'min_order', 'newton_kappa',
     'max_jac_age', 'below_tol_run', 'stagnation_tol', 'error_norm', 'matrix', 'jacobian',
     'norm_control', 'auto_abstol', 'mass_balance', 'split', 'switch_times', 'min_change_time',
-    'partial', 'percentiles', 'categories', 'gsa', 'tornado_low', 'tornado_high', 'qa', 'show_mean',
+    'partial', 'percentiles', 'categories', 'gsa', 'tornado_low', 'tornado_high', 'sweep', 'qa', 'show_mean',
 )
 
 #: Which of a block's values are equations, for finding what it reads.
@@ -3066,9 +3066,10 @@ def _write_compartment_rows(w: _XmlWriter, ctx: _Context, q: str, dims: Sequence
                         'by index; this tool reads it back as one setting for the whole block, which may go negative.')
 
 
-def _pdf_for(spec: Any, ctx: _Context, q: str) -> Optional[Tuple[str, str]]:
+def _pdf_for(raw: Any, ctx: _Context, q: str) -> Optional[Tuple[str, str]]:
     """A distribution in Ecolego's spelling -- ``(function, expression)`` -- or
     ``None`` for one that has none (``pdfFor``)."""
+    spec = spec_of(raw)
     if not isinstance(spec, dict):
         return None
     kind = spec.get('kind', _UNDEF)
@@ -3083,19 +3084,30 @@ def _pdf_for(spec: Any, ctx: _Context, q: str) -> Optional[Tuple[str, str]]:
         values = [x for x in (_num(v) for v in _list(spec.get('values'))) if math.isfinite(x)]
         parts.append('values=' + ';'.join(java_double(v) for v in values))
     else:
-        params = spec.get('params')
+        params = to_percent(spec).get('params')
         for p in meta['params']:
             v = _get(params, p['key'])
-            parts.append(p['key'] if _nullish(v) or v == '' else f"{p['key']}={java_double(_num(v))}")
+            n = math.nan if _nullish(v) or v == '' else _num(v)
+            parts.append(p['key'] if math.isnan(n) else f"{p['key']}={java_double(n)}")
 
     def number_or_none(key: str) -> Optional[float]:
         v = spec.get(key, _UNDEF)
         return None if _nullish(v) or v == '' else _num(v)
 
     trmin, trmax = number_or_none('trmin'), number_or_none('trmax')
-    pmin, pmax = number_or_none('pmin'), number_or_none('pmax')
+    pmin, pmax = cut_ends(number_or_none('pmin'), number_or_none('pmax'))
     if pmin is not None or pmax is not None:
-        if kind != 'pg' and complete(spec):
+        if kind == 'pg' or not complete(spec):
+            ctx.report.skip('truncation', q, 'a truncation at percentiles of a distribution that is not filled in, '
+                            'or of a list, has no value to be written as')
+        elif probability_cuts(spec)['empty']:
+            trmin = trmax = None
+            ctx.report.skip('truncation', q, 'its truncation leaves nothing of the curve, and a run then draws '
+                            'from the whole of it, so none is written')
+        else:
+            # Two ends the wrong way round are the range between them (`cut_ends`),
+            # so they are put right before the tighter of each side is taken.
+            trmin, trmax = cut_ends(trmin, trmax)
             if pmin is not None:
                 at = quantile(spec, pmin)
                 trmin = at if trmin is None else _js_max(trmin, at)
@@ -3104,9 +3116,6 @@ def _pdf_for(spec: Any, ctx: _Context, q: str) -> Optional[Tuple[str, str]]:
                 trmax = at if trmax is None else _js_min(trmax, at)
             ctx.report.rewrite('distribution', q, 'its truncation at percentiles of the curve is written as the '
                                'values those percentiles fall at, which cut it in the same place')
-        else:
-            ctx.report.skip('truncation', q, 'a truncation at percentiles of a distribution that is not filled in, '
-                            'or of a list, has no value to be written as')
     if trmin is not None and trmin == trmin:
         parts.append(f'trmin={java_double(trmin)}')
     if trmax is not None and trmax == trmax:

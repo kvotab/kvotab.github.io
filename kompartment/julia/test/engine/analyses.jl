@@ -130,6 +130,18 @@ end
     # The page counts a factor's inputs from 0.
     meta = K.parse_json(String(copy(K._ds_unzip(K.sample_archive(prob))["results/sample/meta.json"])))
     @test [f["members"] for f in meta["stats"]["gsa"]["factors"]] == [[0], [1]]
+    # A step along a list of values is a whole number of them, the fewest that a step along a curve does not pass:
+    # one of four, and three of two thousand. A step that is a tenth of the way between two finds the whole of it a
+    # tenth of the times, ten times too steep.
+    @test K.over_list(0.001, 4) == 0.25 && K.over_list(0.001, 1000) == 0.001 && K.over_list(0.0015, 2000) == 0.0015
+    @test K.over_list(0.0011, 2000) == 0.0015
+    stepped = K.build_design("dgsm", keys_, Dict("samples" => 6); seed=7, listed=[nothing, 4, 0])["u"]
+    for point in 1:4:24, k in 1:3
+        moved = stepped[:, point+k] .- stepped[:, point]
+        @test isapprox(abs(moved[k]), k == 2 ? 0.25 : 0.001; atol=1e-12) && all(iszero, moved[setdiff(1:3, k)])
+        @test 0 < stepped[k, point+k] < 1
+    end
+
     # Only what is varied is a factor; the rest is held at its own value.
     held = K.run_gsa(m, "ff"; keep=["y"], varied=["k"], threads=1)
     @test length(held.stats["gsa"]["factors"]) == 1 && all(==(1.0), held.samples[2, :])
@@ -137,6 +149,20 @@ end
     # A realisation of a design, replayed as a run.
     one = K.run_realisation(m, 3; gsa=Dict("method" => "ff"))
     @test one.number == 3 && one.iterations == 4 && [v.value for v in one.values] == prob.samples[:, 3]
+end
+
+@testset "the median's interval, and an input's rank where realisations have no output" begin
+    # The interval is rounded outwards to values there are: of 1 to 25, n/2 - 1.96 sqrt(n)/2 on either side of the 13th
+    # is the 8.1th and the 17.9th, so the 8th and the 18th. Rounded inwards it holds the median less often than it says.
+    m = K._an_median_spread(reshape(collect(25.0:-1:1), 25, 1), 1.959964, nothing)
+    @test (m["errLo"][1], m["errHi"][1]) == (8, 18)
+    # An input is ranked among the realisations the output has a number in: one that rises with it all the way has a
+    # rank correlation of 1, though the realisation in the middle failed. Ranked among all five, at places 4, 1, 2 and
+    # 5 beside the output's 3, 1, 2 and 4, it has 0.99.
+    input, output = [5.0, 1.0, 3.0, 2.0, 9.0], [50.0, 10.0, NaN, 20.0, 500.0]
+    @test only(K.sn_ranked([input], output, 5))["spearman"] ≈ 1 atol = 1e-12
+    @test K.sn_over_time(input, hcat(output, [50.0, 10.0, 30.0, 20.0, 90.0]), 5, nothing) ≈ [1, 1] atol = 1e-12
+    @test K.sn_pearson(K.sn_rank(input, 5), K.sn_rank(output, 5), 5) ≈ 7 / sqrt(50) atol = 1e-12
 end
 
 @testset "calibration" begin
@@ -489,6 +515,34 @@ _hexes(v) = Float64[parse(Float64, s) for s in v]
             @test isequal(d.gsa_design["u"], permutedims(reduce(hcat, [_hexes(r) for r in fx["u"]])))
             @test isequal(d.values, permutedims(reduce(hcat, [_hexes(r) for r in fx["values"]])))
             @test _alike(_mine(K._sample_stats(d.stats)["gsa"]), _fx(fx["stats"]))
+        end
+        @testset "samples, tornados and designs drawn at random" begin
+            for case in K.parse_json(read(joinpath(ANALYSIS_FIXTURES, "drawn.json"), String)), want in case["designs"]
+                proj = K.Project(deepcopy(case["model"]))
+                options = Dict(Symbol(k) => v for (k, v) in want["options"])
+                d = try K.design_for(proj, K.build_system(proj); options...) catch e e end
+                if haskey(want, "error")
+                    @test d isa ArgumentError && d.msg == want["error"]
+                    continue
+                end
+                same = d isa K.SampleDesign && d.names == want["names"] && d.iterations == want["iterations"] &&
+                       isequal(d.values, permutedims(reduce(hcat, [_hexes(r) for r in want["values"]]))) &&
+                       _alike(_mine(K._sample_stats(d.stats)), _fx(want["stats"]))
+                same || @info "a design differs" want["options"] case["model"]
+                @test same
+            end
+        end
+        @testset "correlations where some realisations have no number" begin
+            for c in K.parse_json(read(joinpath(ANALYSIS_FIXTURES, "ranks.json"), String))
+                cols, M = _hexes.(c["cols"]), permutedims(reduce(hcat, _hexes.(c["values"])))
+                n = size(M, 1)
+                mask = c["mask"] === nothing ? nothing : Bool[m for m in c["mask"]]
+                column(j) = Float64[mask === nothing || mask[i] ? M[i, j] : NaN for i in 1:n]
+                @test all(isequal(collect(K._sn_at_time(cols, column(j), n)), [_hexes(p), _hexes(r)]) for (j, (p, r)) in enumerate(c["at"]))
+                @test all(isequal(K.sn_over_time(x, M, n, mask), _hexes(want)) for (x, want) in zip(cols, c["over"]))
+                rows = [(r["k"] - 1, r["pearson"], r["spearman"]) for r in K.sn_ranked(cols, column(size(M, 2)), n)]
+                @test isequal(rows, [(k, parse(Float64, p), parse(Float64, r)) for (k, p, r) in c["ranked"]])
+            end
         end
         @testset "calibration $(splitext(f)[1])" for f in sort(readdir(joinpath(ANALYSIS_FIXTURES, "calibrations")))
             fx = K.parse_json(read(joinpath(ANALYSIS_FIXTURES, "calibrations", f), String))

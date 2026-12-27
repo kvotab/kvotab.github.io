@@ -112,6 +112,48 @@ test('each part is had or not, and the overview always', () => {
 	same(equations(off), equations(on) - 1, 'the equations without it');
 });
 
+test('a parameter nobody gave a value has a dash and no number, in one table as in another', () => {
+	const about = (value) => {
+		const raw = lake({ references: [], derived: [], parameters: [{ name: 'k', value, index_lists: [], unit: '1/year' }, { name: 'q', value, index_lists: ['Radionuclides'], entries: [{ index: { Radionuclides: 'I-129' }, value: 3 }] }] });
+		const report = reportOf(raw);
+		return [cells(tableCalled(report, 'Parameters with one value'))[0].at(-1), cells(tableCalled(report, 'Values, for each of'))[0].at(-1)];
+	};
+	for (const gap of [undefined, null, '', ' ']) same(about(gap), ['—', '—'], JSON.stringify(gap));
+	same(about(0), ['0', '0'], 'a nought that is written');
+});
+
+test('what one index of a block that remembers has of its own is told, and in words where it is no equation', () => {
+	const over = { index_lists: ['Rock'] };
+	const raw = load({
+		name: 'Two rocks', simulation: { start_time: 0, end_time: 10, time_unit: 'year' },
+		index_lists: [{ name: 'Rock', indices: ['granite', 'gneiss'] }],
+		expressions: [{ name: 'Once', equation: 'time', ...over }, { name: 'Twice', equation: '2 * time', ...over }],
+		triggers: [{ name: 'Passed', first: 'Once', second: '2', direction: 'rising', ...over }],
+		delays: [{ name: 'Late', target: 'Once', delay: '1', ...over }],
+		min_maxes: [{ name: 'Most', target: 'Once', operation: 'max', ...over }],
+		running_means: [{ name: 'Mean', target: 'Once', reset_trigger: 'Passed', ...over }],
+		snapshots: [{ name: 'Then', target: 'Once', trigger: 'Passed', initial: '-1', ...over }],
+	});
+	const saying = () => tables(reportOf(raw)).map((n) => plainly(n.say)).filter((s) => s.endsWith('where an index has its own'));
+	same(saying(), [], 'before any has');
+	const cases = [
+		['Most', 'target', 'Twice', 'Target', 'an equation'], ['Most', 'start_trigger', 'Passed', 'Start trigger', 'an equation'],
+		['Mean', 'reset_trigger', '', 'Reset trigger', 'none'], ['Mean', 'stop_trigger', 'Passed', 'Stop trigger', 'an equation'],
+		['Then', 'trigger', '', 'Trigger', 'none'], ['Then', 'initial', '-7', 'Start value', '−7'],
+		['Late', 'delay', '3', 'Delay', '3'],
+		['Passed', 'first', 'Twice', 'First expression', 'an equation'], ['Passed', 'second', '4', 'Second expression', '4'], ['Passed', 'direction', 'falling', 'Direction', 'falling'],
+	];
+	for (const [name, key, value] of cases) ed.setEntryValue(raw, name, { Rock: 'gneiss' }, key, value);
+	const report = reportOf(raw);
+	for (const [name, key, , what, want] of cases) {
+		const table = tableCalled(report, `${what} of ${name} where an index has its own`);
+		assert(table, `nothing is said of the ${key} of ${name}`);
+		same(table.head.map((c) => plainly(c)), ['Rock', key === 'delay' ? 'Delay (year)' : what], `the columns for ${key} of ${name}`);
+		same(table.rows.map((row) => row.map((c) => plainly(c) || (c.some((x) => x.math) ? 'an equation' : 'nothing'))), [['gneiss', want]], `${key} of ${name}`);
+	}
+	same(saying().length, cases.length, 'and no table more');
+});
+
 test('the results are those of the run, to the limits, the points and the peaks', () => {
 	const raw = lake();
 	const results = resultsOf(raw, ['Lake [I-129]']);

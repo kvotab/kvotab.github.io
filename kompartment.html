@@ -192,6 +192,22 @@
         frame.src = frameURL().href;
       }
 
+      /*
+        A link pasted into the address of a tab that has this page open: where
+        only what follows the `#` is another, a browser loads nothing. Handed on
+        for the tool to open what it names, in place, so that it leaves no step
+        of its own under the Back button.
+      */
+      window.addEventListener('hashchange', function () {
+        if (onDisk || location.hash.length < 2) return;
+        try {
+          var inside = frame.contentWindow.location;
+          var url = new URL(inside.href);
+          url.hash = location.hash;
+          inside.replace(url.href);
+        } catch (e) { /* the frame shows another site's page */ }
+      });
+
       // What the page has to say to the tool: to the frame's own window, to
       // this origin only, and to no one when there is no frame.
       function tell(message) {

@@ -221,7 +221,7 @@ std::string run_case(const std::string& fn, const Json& args, const Grids& grids
         std::vector<std::string> lines = {std::string("complete=") + (pdf_complete(s) ? "true" : "false")};
         lines.push_back("cuts=" + said([&] {
                             ProbabilityCuts c = probability_cuts(s);
-                            return bits(c.lo) + "," + bits(c.hi) + "," + (c.cut ? "true" : "false") + "," + (c.reversed ? "true" : "false");
+                            return bits(c.lo) + "," + bits(c.hi) + "," + (c.cut ? "true" : "false") + "," + (c.empty ? "true" : "false");
                         }));
         std::optional<ValueDrawer> dr;
         try {

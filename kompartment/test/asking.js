@@ -44,9 +44,15 @@ export class Part {
 
 	querySelector() { return null; }
 
+	querySelectorAll() { return []; }
+
 	getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
 
 	contains() { return false; }
+
+	closest() { return null; }
+
+	checkVisibility() { return !this.hidden; }
 
 	focus() { document.activeElement = this; }
 
@@ -72,8 +78,12 @@ export class Part {
 export function onPage(run, { make = (t) => new Part(t), more = {} } = {}) {
 	const body = new Part('body');
 	const page = {
-		document: { body, activeElement: body, createElement: make, createElementNS: (_, t) => make(t), createTextNode: (t) => ({ nodeType: 3, textContent: t }) },
-		HTMLElement: Part, requestAnimationFrame: () => 0, ...more,
+		document: {
+			body, activeElement: body, createElement: make, createElementNS: (_, t) => make(t),
+			createTextNode: (t) => ({ nodeType: 3, textContent: t }), addEventListener() {},
+		},
+		window: { addEventListener() {}, innerWidth: 1280, innerHeight: 800 },
+		Element: Part, HTMLElement: Part, requestAnimationFrame: () => 0, ...more,
 	};
 	const kept = Object.keys(page).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
 	for (const [k, value] of Object.entries(page)) Object.defineProperty(globalThis, k, { configurable: true, writable: true, value });

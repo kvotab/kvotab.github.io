@@ -31,6 +31,7 @@ import numpy as np
 from ..errors import KompartmentError
 from ..indexlists import COMPARTMENT_LIST, SOURCE_INDEX, TARGET_INDEX, TRANSFER_LIST
 from ..io.csv import JS_WHITESPACE, js_to_number
+from ..jsonio import js_text
 from ..names import qualified_name, resolve_reference
 from . import codegen
 from .codegen import CodeWriter, Leaf, Tree
@@ -39,13 +40,13 @@ from .farfield import (FARF_METHODS, FARF_NUCLIDE_KEYS, FarfError, FarfPath, act
                        surface_of, uses_cells)
 from .farfield_semi import FARF_TEXT, LaplaceFarfPath
 from .indexspace import IndexError_, IndexSpace
-from .lang import Call, Node, Num, ParseError, Ref, collect_references, parse
+from .lang import Call, Node, Num, ParseError, Ref, parse, reference_nodes, written_in
 from .lookup import LookupError_, Table
 from .project import (DIS_EQUATION_KEYS, FAILURE_KEYS, SECONDS_PER_YEAR, TIMING_KEYS, WASTE_EQUATION_KEYS,
-                      WASTE_LABEL, WASTE_NUCLIDE_KEYS, Project, entry_lookup, has_dydt, lam, normalise_actions,
-                      value_at)
-from .recorders import (DIRECTION_SIGN, EQUATION_FIELDS, EVENT_ACTION, EVENT_FIELDS, RECORDER_COLLECTION,
-                        RECORDER_KINDS, REMEMBERING_KINDS, Recorder)
+                      WASTE_LABEL, WASTE_NUCLIDE_KEYS, Project, _text, entry_lookup, has_dydt, lam,
+                      normalise_actions, value_at)
+from .recorders import (DIRECTION_SIGN, EQUATION_FIELDS, EVENT_ACTION, EVENT_DOES, EVENT_FIELDS,
+                        RECORDER_COLLECTION, RECORDER_KINDS, REMEMBERING_KINDS, Recorder)
 from .reduce import OPERATION_FUNCTION, operated_list
 from .userfunctions import FunctionError, UserFunctions
 
@@ -216,7 +217,7 @@ def pin_indices(space: IndexSpace, target: Entry, indices: Any, name: str, owner
     for k, g in enumerate(given):
         if k in claimed:
             continue
-        disabled_in = [d for d in dims if any(i['name'] == g and i['enabled'] is False for i in space.get(d).indices)]
+        disabled_in = [d for d in (_disabled_from(space.get(d), g, space) for d in dims) if d]
         if disabled_in:
             raise BuildError(f"'{g}' is disabled in '{disabled_in[0]}', so '{as_written()}' has no value. Re-enable "
                              'it, or change this equation.', owner_name)
@@ -229,6 +230,17 @@ def pin_indices(space: IndexSpace, target: Entry, indices: Any, name: str, owner
         raise BuildError(f"'{g}' is not an index of any list that '{name}' is indexed by ({', '.join(dims) or 'none'})",
                          owner_name)
     return fixed
+
+
+def _disabled_from(lst: Any, name: str, space: IndexSpace) -> Optional[str]:
+    """The list in which one of a list's indices is switched off: that one, or the one it is a sub-set of, whose indices
+    are off in every sub-set. None for an index that is on, or that the list has not."""
+    index = next((i for i in lst.indices if i['name'] == name), None)
+    if index is None:
+        return None
+    if index['enabled'] is False:
+        return lst.name
+    return _disabled_from(space.get(lst.sub_set_of), name, space) if lst.sub_set_of else None
 
 
 def implicit_indices(owner: Any) -> Optional[Dict[str, Any]]:
@@ -252,7 +264,7 @@ def implicit_indices(owner: Any) -> Optional[Dict[str, Any]]:
 
 
 def describe_tuple(tuple_: Dict[str, str]) -> str:
-    return ', '.join(f'{k}={v}' for k, v in tuple_.items()) or 'scalar'
+    return ', '.join(f'{k}={js_text(v)}' for k, v in tuple_.items()) or 'scalar'
 
 
 def decay_tables(model: Dict[str, Any], size: int) -> Dict[str, np.ndarray]:
@@ -298,47 +310,36 @@ def flat_dimensions(space: IndexSpace, entry: Entry) -> List[str]:
     return out
 
 
-def _self_refs(ast: Node, a: Entry, alg_by_name: Dict[str, Entry]) -> bool:
-    stack = [ast]
-    while stack:
-        node = stack.pop()
-        t = node.type
-        if t == 'ref':
-            if not node.indices:  # type: ignore[attr-defined]
-                q = resolve_reference(node.name, a.system or '', lambda n: n in alg_by_name)  # type: ignore
-                if q == a.name:
-                    return True
-        elif t == 'unary':
-            stack.append(node.operand)  # type: ignore[attr-defined]
-        elif t == 'binary':
-            stack.extend((node.left, node.right))  # type: ignore[attr-defined]
-        elif t == 'cond':
-            stack.extend((node.test, node.then, node.otherwise))  # type: ignore[attr-defined]
-        elif t == 'call':
-            stack.extend(node.args)  # type: ignore[attr-defined]
-    return False
+def _each_once(asts: Optional[Sequence[Node]]) -> List[Node]:
+    """The trees of a block, each once: indices with the same text share theirs."""
+    return list({id(ast): ast for ast in asts or []}.values())
 
 
-def order_algebraic(algebraic: List[Entry], alg_by_name: Dict[str, Entry]) -> None:
-    """Sorts the algebraic blocks into dependency order, in place; a cycle is an error."""
+def order_algebraic(algebraic: List[Entry], alg_by_name: Dict[str, Entry], known: Callable[[str], bool]) -> None:
+    """Sorts the algebraic blocks into dependency order, in place; a cycle is an error. ``known`` says whether a name
+    is that of a block, whichever kind it is."""
+    asked: Dict[Tuple[str, str], Optional[str]] = {}
+
+    def meant(node: Ref, a: Entry) -> Optional[str]:
+        key = (node.name, written_in(node, a.system))
+        if key not in asked:
+            asked[key] = resolve_reference(*key, known)
+        return asked[key]
+
     deps: Dict[str, List[str]] = {}
     for a in algebraic:
-        refs: Set[str] = set()
-        seen_ids: Set[int] = set()
-        for ast in a.asts:
-            if id(ast) in seen_ids:
-                continue
-            seen_ids.add(id(ast))
-            collect_references(ast, refs)
         resolved: List[str] = []
         have: Set[str] = set()
-        for r in sorted(refs, key=_js_set_order(a.asts)):
-            q = resolve_reference(r, a.system or '', lambda n: n in alg_by_name)
-            if q and q != a.name and q not in have:
-                have.add(q)
-                resolved.append(q)
-        for ast in a.asts:
-            if _self_refs(ast, a, alg_by_name):
+        for ast in _each_once(a.asts):
+            nodes = [(node, meant(node, a)) for node in reference_nodes(ast)]
+            for _, q in nodes:
+                if q and q != a.name and q in alg_by_name and q not in have:
+                    have.add(q)
+                    resolved.append(q)
+            # A block may read itself at another index: a chain or a neighbour relation is written so, and its values
+            # are worked out in an order that has them after what they read (``own_turn``). Without an index it
+            # reads its own slot, where there is only what the evaluation before left.
+            if any(q == a.name and not node.indices for node, q in nodes):
                 local = a.get('local') or a.name
                 hint = (f" To read this block at another index, name that index -- '{local}[<index>]'."
                         if a.dims else '')
@@ -382,35 +383,74 @@ def order_algebraic(algebraic: List[Entry], alg_by_name: Dict[str, Entry]) -> No
     algebraic[:] = ordered
 
 
-def _js_set_order(asts: Sequence[Node]) -> Callable[[str], int]:
-    """The order a JavaScript Set of references would iterate in: first seen first."""
-    order: Dict[str, int] = {}
-    seen_ids: Set[int] = set()
-    for ast in asts:
-        if id(ast) in seen_ids:
+def own_turn(a: Entry, space: IndexSpace, reads_of: Callable[[int, List[Ref]], List[int]],
+             is_own: Callable[[Ref], bool]) -> Optional[List[int]]:
+    """The order the values of a block are worked out in, where it reads itself at another index and the order of its
+    lists would have one of them read another that is yet to be worked out: ``Flow[Lake_1]`` in the equation of a lake
+    that stands before Lake_1 (``ownTurn`` in src/sim/builder.js). What it would read there is what the evaluation
+    before left. None where the order of the lists will do, as it nearly always does.
+
+    No order will do for one that reads itself by its own index, or for two that read each other, and that is refused,
+    as it is of two blocks -- also where one of the reads is on a side of a condition: which of them comes first would
+    then be another at another time. So one equation for every index has no other order: it is the equation of the
+    index it reads, too.
+
+    ``reads_of(off, nodes)`` finds the slots that these references read from the equation of one value, counted from
+    the block's first, and ``is_own`` says whether a reference is to the block itself.
+    """
+    if not a.dims or not a.asts:
+        return None
+    # One without an index is refused already: see ``order_algebraic``.
+    own = {id(ast): nodes for ast in _each_once(a.asts)
+           if (nodes := [node for node in reference_nodes(ast) if node.indices and is_own(node)])}
+    if not own:
+        return None
+    try:
+        reads = [list(dict.fromkeys(reads_of(off, own[id(ast)]))) if id(ast) in own else []
+                 for off, ast in enumerate(a.asts)]
+    except (BuildError, IndexError_):
+        return None  # A reference that cannot be found is refused where it is written out.
+    if all(r < off for off, some in enumerate(reads) for r in some):
+        return None
+
+    block = a.get('local') or a.name
+
+    def named(off: int) -> List[str]:
+        return list(tuple_by_list(space, a.dims, off).values())
+
+    def goes_round(ring: List[int]) -> BuildError:
+        """The values read one out of the other, back to where they began."""
+        if len(ring) == 2:
+            return BuildError(f"'{block}' refers to itself at {', '.join(named(ring[0]))}. An equation cannot read "
+                              'its own value: there is nothing to read until it has been worked out. Give that index '
+                              'an equation of its own.', a.name)
+        chain = ' -> '.join(f"{block}[{']['.join(named(off))}]" for off in ring)
+        return BuildError(f'Circular reference: {chain}. Expressions and transfer rates may not depend on '
+                          'themselves, directly or indirectly.', a.name)
+
+    # Each after what it reads, and otherwise as they stand. What is under way is kept in a list and not on Python's
+    # stack: a chain is as long as its list.
+    state = [0] * a.width
+    order: List[int] = []
+    for first in range(a.width):
+        if state[first]:
             continue
-        seen_ids.add(id(ast))
-        _collect_in_order(ast, order)
-    return lambda name: order.get(name, len(order))
-
-
-def _collect_in_order(ast: Node, order: Dict[str, int]) -> None:
-    # collectReferences walks the tree depth first, left to right.
-    t = ast.type
-    if t == 'ref':
-        order.setdefault(ast.name, len(order))  # type: ignore[attr-defined]
-    elif t == 'call':
-        for a in ast.args:  # type: ignore[attr-defined]
-            _collect_in_order(a, order)
-    elif t == 'unary':
-        _collect_in_order(ast.operand, order)  # type: ignore[attr-defined]
-    elif t == 'binary':
-        _collect_in_order(ast.left, order)  # type: ignore[attr-defined]
-        _collect_in_order(ast.right, order)  # type: ignore[attr-defined]
-    elif t == 'cond':
-        _collect_in_order(ast.test, order)  # type: ignore[attr-defined]
-        _collect_in_order(ast.then, order)  # type: ignore[attr-defined]
-        _collect_in_order(ast.otherwise, order)  # type: ignore[attr-defined]
+        under = [(first, iter(reads[first]))]
+        state[first] = 1
+        while under:
+            off, left = under[-1]
+            nxt = next(left, None)
+            if nxt is None:
+                state[off] = 2
+                order.append(off)
+                under.pop()
+            elif state[nxt] == 1:
+                offs = [o for o, _ in under]
+                raise goes_round([*offs[offs.index(nxt):], nxt])
+            elif not state[nxt]:
+                state[nxt] = 1
+                under.append((nxt, iter(reads[nxt])))
+    return order
 
 
 def _reads_time(node: Any) -> bool:
@@ -430,30 +470,23 @@ def _reads_time(node: Any) -> bool:
 
 
 def time_invariant_algebraic(algebraic: List[Entry], alg_by_name: Dict[str, Entry],
-                             state_by_name: Dict[str, Entry]) -> Set[str]:
+                             state_by_name: Dict[str, Entry], known: Callable[[str], bool]) -> Set[str]:
     """The algebraic blocks that hold the same value for the whole run, which
-    an initial condition may read."""
+    an initial condition may read. ``known`` says whether a name is that of a block, whichever kind it is."""
     can = {'expression', 'index_reduction', 'block_reduction'}
     invariant: Set[str] = set()
     for a in algebraic:
         if a.kind not in can:
             continue
-        if any(_reads_time(ast) for ast in a.asts or []):
+        if any(_reads_time(ast) for ast in _each_once(a.asts)):
             continue
-        refs: Set[str] = set()
-        for ast in a.asts or []:
-            collect_references(ast, refs)
-        for n in a.get('needs') or []:
-            refs.add(n)
-
-        def known(n: str) -> bool:
-            return n in alg_by_name or n in state_by_name
-
+        refs = {(node.name, written_in(node, a.system)) for ast in _each_once(a.asts) for node in reference_nodes(ast)}
+        refs.update((n, a.system or '') for n in a.get('needs') or [])
         ok = True
-        for r in refs:
-            q = resolve_reference(r, a.system or '', known)
-            if q is None:
-                continue
+        for name, system in refs:
+            q = resolve_reference(name, system, known)
+            if q is None or not (q in alg_by_name or q in state_by_name):
+                continue  # A parameter, which is a number.
             if q != a.name and q not in invariant:
                 ok = False
                 break
@@ -462,9 +495,10 @@ def time_invariant_algebraic(algebraic: List[Entry], alg_by_name: Dict[str, Entr
     return invariant
 
 
-def why_not_initial(name: str, s: Entry, alg_by_name: Dict[str, Entry], state_by_name: Dict[str, Entry]) -> str:
-    where = f" in '{s.system}' or at the top level" if s.system else ''
-    q = resolve_reference(name, s.system or '', lambda n: n in alg_by_name or n in state_by_name)
+def why_not_initial(name: str, q: Optional[str], system: str, alg_by_name: Dict[str, Entry],
+                    state_by_name: Dict[str, Entry]) -> str:
+    """Why an initial condition cannot read a name, which seen from ``system`` is that of ``q``, or of no block."""
+    where = f" in '{system}' or at the top level" if system else ''
     if q and q in state_by_name:
         return (f"Initial condition cannot read '{name}': it is a compartment, and no compartment has a value until "
                 'every initial condition has been worked out. Use a parameter or an expression that does not read '
@@ -593,6 +627,7 @@ class _Builder:
         self.decay = project.decay_model()
         self.material_root = space.get(self.material_list).root_name if self.material_list else None
         self.writer = CodeWriter()
+        self.function_blocks = {f['qname']: f for f in project.functions}
         self._layout_states()
         self._layout_parameters()
         self._layout_tables()
@@ -600,10 +635,11 @@ class _Builder:
         self._prepare_parsing()
         self._parse_all()
         try:
-            order_algebraic(self.algebraic, self.alg_by_name)
+            order_algebraic(self.algebraic, self.alg_by_name, self.is_block)
         except BuildError as e:
             raise self._semi_loop(e) from None
         self._levels()
+        self._turns()
         self._events()
         self._generate_algebraic()
         self._classes()
@@ -644,7 +680,7 @@ class _Builder:
                 cls = int(self.slot_class[slot.base:slot.base + slot.width].max()) if slot.width else 0
                 if cls == 0:
                     continue
-                said = str(p.block.get(key) if p.block.get(key) is not None else '').strip(JS_WHITESPACE)
+                said = _text(p.block.get(key)).strip(JS_WHITESPACE)
                 raise BuildError(f"'{p.local}' is worked out semi-analytically, which solves the path once for the "
                                  f'whole run, so its settings have to be constants -- and '
                                  f"{FARF_TEXT.get(key, key)} follows the {'clock' if cls == 1 else 'state of the model'}"
@@ -811,7 +847,7 @@ class _Builder:
                 real = real_at(tup)
                 if real is not None:
                     name = lk['qname']
-                    shown = [str(v) for v in tup.values()]
+                    shown = [_text(v) for v in tup.values()]
                     where = f"{name} [{', '.join(shown)}]" if shown else name
                     # Which entry, said as the builder says it of a table's other faults.
                     at = f', at {describe_tuple(tup)}' if dims else ''
@@ -852,7 +888,7 @@ class _Builder:
                 v = value_of(tup)
                 num = _js_number(v)
                 if not math.isfinite(num):
-                    raise BuildError(f"Value '{v}' is not a number", e.name)
+                    raise BuildError(f"Value '{js_text(v)}' is not a number", e.name)
                 P[e.base + off] = num
         self.P = P
 
@@ -965,7 +1001,7 @@ class _Builder:
         for D in self.disruption_layout:
             D.setting = {}
             for key in TIMING_KEYS[D.timing]:
-                if not str(D.block.get(key) if D.block.get(key) is not None else '').strip(JS_WHITESPACE):
+                if not _text(D.block.get(key)).strip(JS_WHITESPACE):
                     continue
                 slot = add(f'{D.q}#{key}', f'event:{key}', D.block, key, [])
                 slot.hidden = True
@@ -1057,7 +1093,7 @@ class _Builder:
                     for off in range(entry.width):
                         tup = self.entry_tuple(blk, entry.dims, off)
                         start = value_at(blk, 'start_trigger', tup)
-                        recording = not (start is not None and str(start).strip(JS_WHITESPACE) != '')
+                        recording = not _text(start).strip(JS_WHITESPACE)
                         self.MEM.append(Recorder(kind, operation=blk.get('operation') or 'max', recording=recording))
                 self.recorders.append(rec)
                 entry.recorder = rec
@@ -1065,20 +1101,25 @@ class _Builder:
 
     # --- parsing --------------------------------------------------------------------------
 
-    def _known(self, n: str) -> bool:
-        return n in self.state_by_name or n in self.param_by_name or n in self.alg_by_name or n in self.table_by_name
+    def is_block(self, n: str) -> bool:
+        """Whether a name is that of a block, whichever kind it is. What a bare name means is settled among all of
+        them, functions too, as every edit of a model reads it: looked for among one kind alone, ``Water`` in ``NF``
+        is the top level's expression where ``NF`` has a compartment of that name."""
+        return (n in self.state_by_name or n in self.param_by_name or n in self.alg_by_name or n in self.table_by_name
+                or n in self.function_blocks)
 
     def call_target(self, name: str, system: str) -> Optional[Entry]:
         if not self.table_by_name:
             return None
-        q = resolve_reference(name, system or '', self._known)
+        q = resolve_reference(name, system or '', self.is_block)
         return self.table_by_name.get(q) if q else None
 
     def _prepare_parsing(self) -> None:
         project = self.project
         try:
             self.functions = UserFunctions(project.functions,
-                                           callable_=lambda n, s: self.call_target(n, s or '') is not None)
+                                           callable_=lambda n, s: self.call_target(n, s or '') is not None,
+                                           named=self.is_block)
         except FunctionError as e:
             raise BuildError(str(e), e.block_name) from None
         self.unit_blocks = {b['qname']: b for b in project.all_blocks()}
@@ -1090,32 +1131,55 @@ class _Builder:
         return self.call_target(name, system) is not None or self.function_call(name, system) is not None
 
     def parse_equation(self, text: str, system: str, owner: str) -> Node:
+        said = ''
         try:
             ast = parse(text, calls=lambda n: self.callable(n, system))
-            _scale_literals(ast, self, system)
         except ParseError as e:
-            m = re.match(r"^Unknown function '([^']+)'", str(e))
-            if m:
-                raise BuildError(f'{e} in "{text}". If \'{m.group(1)}\' is meant to be one of this model’s own, '
-                                 'add a function of that name under Functions and write what it works out to; '
-                                 'Ecolego keeps some functions in a library beside the project, and those do not '
-                                 'travel with the file.', owner) from None
-            raise
+            said = str(e)
+            if not said.startswith("Unknown function '"):
+                raise
+        if said:
+            self._refuse_call(said, text, system, owner)
         try:
-            return self.functions.inline(ast, owner, system or '') if len(self.functions) else ast
+            if len(self.functions):
+                ast = self.functions.inline(ast, owner, system or '')
         except FunctionError as e:
             raise BuildError(str(e), e.block_name or owner) from None
+        # A literal is scaled to the unit of what it is written against, wherever the two have to agree -- also where
+        # one of them comes out of a function and the other goes into it.
+        _scale_literals(ast, self, system)
+        return ast
+
+    def _refuse_call(self, said: str, text: str, system: str, owner: str) -> None:
+        """Refuses a name called like a function that nobody defines, ``said`` being the parser's words for it."""
+        name = said.split("'")[1]
+        if resolve_reference(name, system or '', self.is_block):
+            raise BuildError(f"'{name}' has a value and is not a function, so it is not called as in \"{text}\". To "
+                             f'multiply it by what is in the brackets, write {name} * (…).', owner)
+        self._refuse_off(name, system, owner)
+        raise BuildError(f'{said} in "{text}". If \'{name}\' is meant to be one of this model’s own, add a function '
+                         'of that name and write what it works out to; Ecolego keeps some functions in a library '
+                         'beside the project, and those do not travel with the file.', owner)
 
     def target_entry(self, name: str, system: str) -> Optional[Entry]:
-        q = resolve_reference(name, system or '', self._known)
+        q = resolve_reference(name, system or '', self.is_block)
         if not q:
             return None
         return (self.state_by_name.get(q) or self.param_by_name.get(q) or self.alg_by_name.get(q)
                 or self.table_by_name.get(q))
 
+    def _refuse_off(self, name: str, system: str, owner: Optional[str]) -> None:
+        """Refuses a name that is a block's, but of one that is switched off: another mistake than a name that is
+        nobody's."""
+        off = resolve_reference(name, system or '', lambda n: n in self.project.disabled)
+        if off:
+            raise BuildError(f"'{name}' is disabled, so it has no value for this equation to read. Enable '{off}', or "
+                             'disable this block as well.', owner)
+
     def index_operation_ast(self, a: Entry, target: str) -> Dict[str, Any]:
         entry = self.target_entry(target, a.system)
         if entry is None:
+            self._refuse_off(target, a.system, a.name)
             where = f" or in '{a.system}'" if a.system else ''
             raise BuildError(f"'{target}' is not a block in this model{where}.", a.name)
         dims = entry.dims or []
@@ -1135,7 +1199,7 @@ class _Builder:
         shown = [f'{target}[{idx}]' for idx in names]
         if op == 'percentile':
             args.insert(0, Num(js_to_number(a.block.get('percentile'))))  # `Number(...)`: none is the 0th
-            shown.insert(0, _js_str(a.block.get('percentile')))
+            shown.insert(0, js_text(a.block.get('percentile')))
         return {'ast': Call(fn, args), 'text': f"{fn}({', '.join(shown)})", 'over': over}
 
     def aggregate_ast(self, a: Entry, targets: Sequence[str]) -> Dict[str, Any]:
@@ -1143,6 +1207,7 @@ class _Builder:
         for t in targets:
             entry = self.target_entry(t, a.system)
             if entry is None:
+                self._refuse_off(t, a.system, a.name)
                 where = f" or in '{a.system}'" if a.system else ''
                 raise BuildError(f"'{t}' is not a block in this model{where}.", a.name)
             try:
@@ -1172,8 +1237,7 @@ class _Builder:
                 for off in range(a.width):
                     tup = self.entry_tuple(a.block, a.dims, off)
                     if a.kind == 'index_reduction':
-                        t = value_at(a.block, 'target', tup)
-                        spec = self.index_operation_ast(a, str(t if t is not None else ''))
+                        spec = self.index_operation_ast(a, _text(value_at(a.block, 'target', tup)))
                     else:
                         spec = self.aggregate_ast(a, value_at(a.block, 'targets', tup) or [])
                     a.equations.append(spec['text'])
@@ -1189,7 +1253,7 @@ class _Builder:
             for off in range(a.width):
                 tup = self.entry_tuple(a.block, a.dims, off)
                 v = value_of(tup)
-                eq = _js_str(v if v is not None else '0')
+                eq = js_text(v if v is not None else '0')
                 a.equations.append(eq)
                 ast = parsed.get(eq)
                 if ast is None:
@@ -1211,6 +1275,16 @@ class _Builder:
             level[a.name] = lv
             a.level = lv
 
+    def _turns(self) -> None:
+        """The order the values of each block are worked out in, where it is not that of its lists (``own_turn``)."""
+        for a in self.algebraic:
+            def reads_of(off: int, nodes: List[Ref], _a: Entry = a) -> List[int]:
+                tup = tuple_by_list(self.space, _a.dims, off)
+                return [int(self.locate(_a, _a.dims, None, tup, node.name, node.indices, node)[2]) - _a.base
+                        for node in nodes]
+            a.turn = own_turn(a, self.space, reads_of, lambda node, _a=a: (  # type: ignore[misc]
+                resolve_reference(node.name, written_in(node, _a.system), self.is_block) == _a.name))
+
     # --- resolution -------------------------------------------------------------------------
 
     def locate(self, owner: Any, source_dims: Sequence[str], pos: Optional[List[np.ndarray]],
@@ -1220,19 +1294,21 @@ class _Builder:
         or one per element of the statement (``pos``)."""
         space = self.space
         owner_name = owner if isinstance(owner, str) else (owner.name if owner is not None else None)
-        scope = getattr(node, 'scope', None) if node is not None else None
-        owner_system = scope if scope is not None else ('' if isinstance(owner, str) or owner is None
-                                                        else owner.get('system') or '')
-        qname = resolve_reference(name, owner_system, self._known)
+        owner_system = written_in(node, None if isinstance(owner, str) or owner is None else owner.get('system'))
+        qname = resolve_reference(name, owner_system, self.is_block)
         target = None
         if qname:
             target = (self.state_by_name.get(qname) or self.param_by_name.get(qname) or self.alg_by_name.get(qname)
                       or self.table_by_name.get(qname))
         if target is None:
-            off = resolve_reference(name, owner_system, lambda n: n in self.project.disabled)
-            if off:
-                raise BuildError(f"'{name}' is disabled, so it has no value for this equation to read. Enable "
-                                 f"'{off}', or disable this block as well.", owner_name)
+            fn = self.function_blocks.get(qname) if qname else None
+            if fn is not None:
+                called = f"{name}({', '.join(js_text(p) for p in fn.get('parameters') or [])})"
+                raise BuildError(f"'{name}' is a function, so it has no value of its own: call it, as {called}.",
+                                 owner_name)
+            # A block that exists and is switched off is a different mistake from a name that is nobody's, and the
+            # fix is different too.
+            self._refuse_off(name, owner_system, owner_name)
             if owner_system:
                 tail = (f"in sub-system '{owner_system}' or at the top level of this model. To reach a block in "
                         f"another sub-system, give its full path, as in '{owner_system}.{name}'.")
@@ -1333,17 +1409,17 @@ class _Builder:
         return ref
 
     def call_resolver(self, owner: Any, source_dims: Sequence[str], pos: Optional[List[np.ndarray]],
-                      fixed_tuple: Optional[Dict[str, str]]) -> Callable[[str, List[Tree]], Optional[Tree]]:
+                      fixed_tuple: Optional[Dict[str, str]]) -> Callable[[str, List[Tree], Node], Optional[Tree]]:
         owner_name = owner if isinstance(owner, str) else owner.name
         owner_system = '' if isinstance(owner, str) else owner.get('system') or ''
 
-        def call(name: str, args: List[Tree]) -> Optional[Tree]:
-            if self.call_target(name, owner_system) is None:
+        def call(name: str, args: List[Tree], node: Node) -> Optional[Tree]:
+            if self.call_target(name, written_in(node, owner_system)) is None:
                 return None
             if len(args) != 1:
                 raise BuildError(f"'{name}' is a lookup table and takes exactly one argument; {len(args)} were "
                                  'given.', owner_name)
-            _, target, index = self.locate(owner, source_dims, pos, fixed_tuple, name, [], None)
+            _, target, index = self.locate(owner, source_dims, pos, fixed_tuple, name, [], node)
             return ('tab', Leaf('TAB', index), args[0])
         return call
 
@@ -1370,24 +1446,21 @@ class _Builder:
             for field in EVENT_FIELDS[rec.kind]:
                 for off in range(rec.width):
                     tup = self.entry_tuple(rec.block, rec.dims, off)
-                    written = value_at(rec.block, field, tup)
-                    text = '' if written is None else str(written).strip(JS_WHITESPACE)
+                    text = _text(value_at(rec.block, field, tup)).strip(JS_WHITESPACE)
                     if not text:
                         continue
                     try:
                         ast = parse(text)
                     except ParseError:
-                        raise BuildError(f"'{text}' is not the name of a discrete event.", rec.name) from None
+                        raise BuildError(f"'{text}' is not the name of a trigger.", rec.name) from None
                     if ast.type != 'ref':
-                        raise BuildError(f"'{field.replace('_', ' ')}' must name a discrete event, not an expression; "
-                                         f"'{text}' is one.", rec.name)
+                        raise BuildError(f"Only a trigger can {EVENT_DOES[field]}, and '{text}' is an expression.", rec.name)
                     kind, target, index = self.locate(rec.entry, rec.dims, None, tup, ast.name,  # type: ignore
                                                       ast.indices)  # type: ignore[attr-defined]
                     owner = target.get('recorder')
                     if owner is None or owner.kind != 'trigger':
-                        what = 'take a snapshot' if field == 'trigger' else field.replace('_', ' ')
-                        raise BuildError(f"'{ast.name}' is not a discrete event, so it cannot {what}.",  # type: ignore
-                                         rec.name)
+                        raise BuildError(f"'{ast.name}' is not a trigger, so it cannot "  # type: ignore[attr-defined]
+                                         f"{EVENT_DOES[field]}.", rec.name)
                     which = owner.event_base + (int(index) - target.base)
                     self.event_handlers[which].append({'rec': rec, 'off': off, 'action': EVENT_ACTION[field]})
         # ...and set off an event: which of the slots above each event set off by
@@ -1399,7 +1472,7 @@ class _Builder:
             if D.timing != 'trigger':
                 continue
             local = D.block['name']
-            text = str(D.block.get('trigger') if D.block.get('trigger') is not None else '').strip(JS_WHITESPACE)
+            text = _text(D.block.get('trigger')).strip(JS_WHITESPACE)
             if not text:
                 raise BuildError(f"'{local}' is set off by a trigger, and names none.", D.q)
             try:
@@ -1413,7 +1486,7 @@ class _Builder:
             indices = ast.indices  # type: ignore[attr-defined]
             # A block that is there and is not a trigger is said to be one first;
             # a name that is nobody's, or is switched off, the locator says.
-            qname = resolve_reference(name, D.block.get('system') or '', self._known)
+            qname = resolve_reference(name, D.block.get('system') or '', self.is_block)
             whole = self.alg_by_name.get(qname) if qname else None
             owner = whole.get('recorder') if whole is not None else None
             if qname and (owner is None or owner.kind != 'trigger'):
@@ -1570,14 +1643,15 @@ class _Builder:
     def _by_equation(self, a: Entry) -> List[Stmt]:
         space = self.space
         dims = a.dims
-        flat = flat_dimensions(space, a)
+        # One value at a time where the block reads itself in another order than that of its lists.
+        flat = flat_dimensions(space, a) if a.turn is None else []
         if flat:
             try:
                 return self._groups(a, set(flat))
             except (BuildError, IndexError_):
                 pass
         out = []
-        for off in range(a.width):
+        for off in range(a.width) if a.turn is None else a.turn:
             tup = tuple_by_list(space, dims, off)
             tree = self._resolve_tree(a, a.asts[off], dims, None, tup, 1)
             out.append(self._stmt(a, a.base + off, tree, 1))
@@ -1647,7 +1721,7 @@ class _Builder:
         own = [{'off': base, 'factor': 1.0, 'when': None}]
         if scheme.get('scheme') not in ('shared_limit', 'shared_langmuir'):
             return own
-        over = str(scheme.get('over') if scheme.get('over') is not None else '').strip(JS_WHITESPACE)
+        over = _text(scheme.get('over')).strip(JS_WHITESPACE)
         dims = src.dims or []
         which = dims.index(over) if over in dims else -1
         groups = None
@@ -2280,8 +2354,7 @@ class _Builder:
             lines: List[str] = []
             self._fail_code(W, '1.0', lines)
             self.jump_specs.append({'name': W.q, 'slot': W.setting['fail_at'].base,
-                                    'text': str(W.block.get('fail_at') if W.block.get('fail_at') is not None else ''),
-                                    'code': lines})
+                                    'text': _text(W.block.get('fail_at')), 'code': lines})
         for D in self.disruption_layout:
             lines = [f'y[{D.entry.base}] += 1']
             for k, a in enumerate(D.actions):
@@ -2304,8 +2377,7 @@ class _Builder:
                     lines.append(f'np.add.at(y, {self.writer.bind(to)}, m)')
             spec = {'name': D.q, 'code': lines, 'index': D.index}
             if D.timing == 'at':
-                spec.update(slot=D.setting['at'].base, text=str(D.block.get('at') if D.block.get('at') is not None
-                                                                 else ''))
+                spec.update(slot=D.setting['at'].base, text=_text(D.block.get('at')))
             elif D.timing == 'trigger':
                 # Not a corner known before the run: applied where its trigger
                 # fires (``System.jumps_at_crossing``).
@@ -2321,7 +2393,7 @@ class _Builder:
 
     def _initial_state(self) -> None:
         space, project = self.space, self.project
-        invariant = time_invariant_algebraic(self.algebraic, self.alg_by_name, self.state_by_name)
+        invariant = time_invariant_algebraic(self.algebraic, self.alg_by_name, self.state_by_name, self.is_block)
         used: Set[str] = set()
         stmts: List[Stmt] = []
         for s in self.states:
@@ -2335,16 +2407,20 @@ class _Builder:
             for off in range(s.width):
                 tup = space.pin_scenario(s.block.get('index_lists') or [], tuple_by_list(space, s.dims, off))
                 v = value_of(tup)
-                eq = _js_str(v if v is not None else '0')
+                eq = js_text(v if v is not None else '0')
 
                 def resolve(name: str, indices: Any, node: Optional[Node] = None, _s: Entry = s,
                             _tup: Dict[str, str] = tup) -> Leaf:
-                    def reachable(n: str) -> bool:
-                        return n in self.param_by_name or n in invariant
-                    q = resolve_reference(name, _s.system or '', reachable)
-                    pr = (self.param_by_name.get(q) or self.alg_by_name.get(q)) if q else None
+                    # What the name means first, as in any other equation, and then it has to be a parameter, or a
+                    # block whose value cannot change over the run. Looked for among those alone, it would be another
+                    # block of the name, at the top level, that is read here and nowhere else.
+                    frm = written_in(node, _s.system)
+                    q = resolve_reference(name, frm, self.is_block)
+                    pr = (self.param_by_name.get(q) or (self.alg_by_name[q] if q in invariant else None)) if q else None
                     if pr is None:
-                        raise BuildError(why_not_initial(name, _s, self.alg_by_name, self.state_by_name), _s.name)
+                        if not q:
+                            self._refuse_off(name, frm, _s.name)
+                        raise BuildError(why_not_initial(name, q, frm, self.alg_by_name, self.state_by_name), _s.name)
                     store = 'P' if q in self.param_by_name else 'X'
                     if store == 'X':
                         used.add(q)  # type: ignore[arg-type]
@@ -2372,7 +2448,7 @@ class _Builder:
                     if ast is None:
                         ast = self.parse_equation(eq, s.block.get('system') or '', s.name)
                         parsed[eq] = ast
-                    tree = codegen.resolve(ast, resolve)
+                    tree = codegen.resolve(ast, resolve, self.call_resolver(s, s.dims, None, tup))
                 except ParseError as e:
                     raise BuildError(f'{e} in initial condition "{eq}"', s.name) from None
                 except ValueError as e:
@@ -2490,18 +2566,6 @@ def _js_number(v: Any) -> float:
     return js_to_number(v)
 
 
-def _js_str(v: Any) -> str:
-    """``String(v)`` for what a model file holds: numbers as JavaScript prints them."""
-    if isinstance(v, str):
-        return v
-    if isinstance(v, bool):
-        return 'true' if v else 'false'
-    if isinstance(v, (int, float)):
-        from ..jsonio import js_number
-        return js_number(v)
-    return str(v)
-
-
 def _hazard_tree(failure: str, t: Tree, frm: Tree, to: Tree, start: Tree, rate: Tree, scale: Tree,
                  shape: Tree) -> Tree:
     K = codegen._k
@@ -2570,9 +2634,9 @@ def _scale_literals(ast: Node, builder: '_Builder', system: str) -> None:
     from .unitcheck import parse_unit, scale_literals
     time_dim = parse_unit(builder.project.simulation.get('time_unit') or 'year')
 
-    def unit_of(written: str) -> Any:
-        q = resolve_reference(str(written), system or '', lambda n: n in builder.unit_blocks)
-        text = builder.unit_blocks[q].get('unit') if q else None
+    def unit_of(written: str, node: Node) -> Any:
+        q = resolve_reference(js_text(written), written_in(node, system), builder.is_block)
+        text = (builder.unit_blocks.get(q) or {}).get('unit') if q else None
         return parse_unit(text) if text else None
 
     scale_literals(ast, unit_of, time_dim)

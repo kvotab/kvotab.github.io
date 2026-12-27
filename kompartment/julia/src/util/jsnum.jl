@@ -93,6 +93,26 @@ function js_text(v)
 end
 
 """
+    js_text_of(d, key) -> String
+
+`String(d?.[key])`: what stands under `key` as `js_text` writes it, and
+`undefined` where nothing does -- a key that is not there, or a `d` that is
+no object at all.
+"""
+js_text_of(d, key) = d isa AbstractDict && haskey(d, key) ? js_text(d[key]) : "undefined"
+
+"""
+    js_key(v)
+
+`v` as the key of a set or a dictionary, for a value a file has where a name goes: itself, or a key that no other
+value is -- for a truth value, which Julia takes for 1 or 0, and for a list or an object, which JavaScript's `Map`
+finds by nothing but itself.
+"""
+js_key(v) = v
+js_key(v::Bool) = (:truth, v)
+js_key(v::Union{AbstractVector,AbstractDict}) = (:of, objectid(v))
+
+"""
     js_str(v) -> String
 
 `String(v)` for what a model file holds where an equation is expected:
@@ -102,7 +122,7 @@ js_str(v::AbstractString) = String(v)
 js_str(v::Bool) = v ? "true" : "false"
 js_str(v::Real) = js_number(v)
 js_str(::Nothing) = "null"
-js_str(v) = string(v)
+js_str(v) = js_text(v)
 
 """
     js_space(c) -> Bool
@@ -187,3 +207,10 @@ end
 as numbers.
 """
 round_half_up(x::Float64) = floor(x + 0.5)
+
+"""
+    whole_number(x) -> Union{Int,Float64}
+
+[`round_half_up`](@ref) as an `Int`, or as it is where it is past the largest of those.
+"""
+whole_number(x::Float64) = (n = round_half_up(x); abs(n) < 2.0^63 ? Int(n) : n)

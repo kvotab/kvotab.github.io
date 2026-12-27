@@ -1115,7 +1115,9 @@ class SlotParity(unittest.TestCase):
                     self.assertEqual((a['slot'], a['name'], a['index'], a['unit']),
                                      (b['slot'], b['name'], b['index'], b['unit']))
                     self.assertTrue(same(a['value'], float(b['value'])), f"{a['value']} != {b['value']}")
-                vs = app('variables', model=model)['variables']
+                # The page's list says a parameter's distribution too, for the window its sweep is
+                # set up in, which has no counterpart here.
+                vs = [{k: x for k, x in v.items() if k != 'spec'} for v in app('variables', model=model)['variables']]
                 self.assertTrue(same(C.variables_of(model), [{**v, 'value': float(v['value'])} for v in vs]))
 
 

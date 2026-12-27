@@ -11,8 +11,7 @@ struct ValidationError <: Exception
     # The only constructor, so that a block named always prefixes the message,
     # as Python's `ValidationError(message, block)` does (an empty name does not).
     function ValidationError(msg::AbstractString, block=nothing)
-        named = block !== nothing && block != ""
-        return new(named ? "$(block): $(msg)" : String(msg), block === nothing ? nothing : String(block))
+        return new(js_truthy(block) ? "$(js_text(block)): $(msg)" : String(msg), block === nothing ? nothing : js_text(block))
     end
 end
 Base.showerror(io::IO, e::ValidationError) = print(io, e.message)
@@ -119,6 +118,19 @@ const BLOCK_DEFAULTS = Dict{String,JDict}(
 )
 
 const INDEX_NAME_BAD = r"[\r\n  <>]"
+
+"""A list of one name, which a file may have where a name belongs, is that name."""
+function _one_name(name)
+    (name isa AbstractVector || name === true) || return name
+    text = js_text(name)
+    return occursin(NAME_RE, text) ? text : name
+end
+
+"""`{...v}`: an object's own members, a list's and a text's numbered from 0, and none of what has none."""
+_members(v::AbstractDict) = JDict(v)
+_members(v::AbstractVector) = JDict(string(i - 1) => x for (i, x) in enumerate(v))
+_members(v::AbstractString) = JDict(string(i - 1) => string(c) for (i, c) in enumerate(v))
+_members(v) = JDict()
 
 """
     value_at(block, key, tuple_by_list)
@@ -248,54 +260,61 @@ function build_decay_model(names, time_unit, half_lives, decay_unit, chains)
     return DecayModel(collect(String, names), lambdas, parents)
 end
 
+"""A name with its unusable characters shown, so that a message stays one line."""
+_one_line(text) = replace(text, INDEX_NAME_BAD => "?")
+
 function _check_index_name(name, list_name)
-    text = name === nothing ? "" : string(name)
-    isempty(js_trim(text)) && throw(ValidationError("An index of '$list_name' has no name", list_name))
+    text = _js_string(name)
+    isempty(js_trim(text)) && throw(ValidationError("An index of '$(js_text(list_name))' has no name", list_name))
     if occursin(INDEX_NAME_BAD, text)
-        shown = replace(text, INDEX_NAME_BAD => "?")
-        throw(ValidationError("'$shown' is not a usable index name: an index may not contain a line break or " *
-                              "angle brackets", list_name))
+        throw(ValidationError("'$(_one_line(text))' is not a usable index name: an index may not contain a line break " *
+                              "or angle brackets", list_name))
     end
     return text
 end
 
 function normalise_index_lists(raw_lists)
-    shown(v) = replace(string(v), INDEX_NAME_BAD => "?")
     for l in something(raw_lists, Any[])
-        (l isa AbstractDict && !js_truthy(get(l, "derived", nothing))) || continue
-        lname = get(l, "name", nothing)
-        occursin(NAME_RE, string(something(lname, ""))) ||
-            throw(ValidationError("'$(shown(lname))' is not a valid index list name (letters, digits and underscore; " *
-                                  "must not start with a digit)", shown(lname)))
+        js_truthy(jget(l, "derived")) && continue
+        lname = jget(l, "name")
+        if !occursin(NAME_RE, _js_string(lname))
+            said = _one_line(js_text_of(l, "name"))
+            throw(ValidationError("'$said' is not a valid index list name (letters, digits and underscore; must not " *
+                                  "start with a digit)", said))
+        end
         lname in RESERVED && throw(ValidationError("'$lname' is a reserved name", lname))
         seen = Set{String}()
-        for i in something(get(l, "indices", nothing), Any[])
-            name = _check_index_name(i isa AbstractString ? i : jget(i, "name"), lname)
-            name in seen && throw(ValidationError("'$name' appears twice in index list '$lname'. Two indices of the " *
-                                                  "same name are one address for two positions: everything indexed " *
-                                                  "by the list would carry a slot nothing can reach.", lname))
+        for i in _py_iter(get(l, "indices", nothing))
+            name = _check_index_name(index_name(i), lname)
+            name in seen && throw(ValidationError("'$name' appears twice in index list '$(js_text(lname))'. Two " *
+                                                  "indices of the same name are one address for two positions: " *
+                                                  "everything indexed by the list would carry a slot nothing can " *
+                                                  "reach.", lname))
             push!(seen, name)
         end
     end
-    names_of(l) = Set(i isa AbstractString ? i : jget(i, "name") for i in something(get(l, "indices", nothing), Any[]))
+    names_of(l) = Set{Any}(js_key(index_name(i)) for i in _py_iter(get(l, "indices", nothing)))
     for l in something(raw_lists, Any[])
-        (l isa AbstractDict && !js_truthy(get(l, "derived", nothing)) && get(l, "mapping", nothing) isa AbstractDict) || continue
-        target = findfirst_value(x -> x isa AbstractDict && get(x, "name", nothing) == get(l["mapping"], "to", nothing), raw_lists)
+        (!js_truthy(get(l, "derived", nothing)) && get(l, "mapping", nothing) isa AbstractDict) || continue
+        target = findfirst_value(x -> get(x, "name", nothing) == get(l["mapping"], "to", nothing), raw_lists)
         target === nothing && continue
         own = names_of(l)
         theirs = names_of(target)
-        for pair in something(get(l["mapping"], "pairs", nothing), Any[])
-            jget(pair, "from") in own ||
-                throw(ValidationError("Index list '$(l["name"])' maps '$(shown(jget(pair, "from")))', which is not one " *
-                                      "of its indices", l["name"]))
-            jget(pair, "to") in theirs ||
-                throw(ValidationError("Index list '$(l["name"])' maps '$(jget(pair, "from"))' onto " *
-                                      "'$(shown(jget(pair, "to")))', which is not an index of '$(target["name"])'", l["name"]))
+        said = js_text(l["name"])
+        for pair in _py_iter(get(l["mapping"], "pairs", nothing))
+            js_key(jget(pair, "from")) in own ||
+                throw(ValidationError("Index list '$said' maps '$(_one_line(js_text_of(pair, "from")))', which is not " *
+                                      "one of its indices", l["name"]))
+            js_key(jget(pair, "to")) in theirs ||
+                throw(ValidationError("Index list '$said' maps '$(js_text(pair["from"]))' onto " *
+                                      "'$(_one_line(js_text_of(pair, "to")))', which is not an index of " *
+                                      "'$(js_text(target["name"]))'", l["name"]))
         end
     end
     out = JDict[]
     for l in something(raw_lists, Any[])
-        d = JDict("name" => get(l, "name", nothing), "for_contaminants" => js_truthy(get(l, "for_contaminants", nothing)))
+        d = JDict("name" => _one_name(get(l, "name", nothing)),
+                  "for_contaminants" => js_truthy(get(l, "for_contaminants", nothing)))
         for key in ("for_nuclides", "for_scenarios", "for_elements")
             js_truthy(get(l, key, nothing)) && (d[key] = true)
         end
@@ -306,12 +325,12 @@ function normalise_index_lists(raw_lists)
         js_truthy(get(l, "auto", nothing)) && (d["auto"] = l["auto"])
         js_truthy(get(l, "note", nothing)) && (d["note"] = l["note"])
         idx = Any[]
-        for i in something(get(l, "indices", nothing), Any[])
+        for i in _py_iter(get(l, "indices", nothing))
             if i isa AbstractString
                 push!(idx, JDict("name" => i, "enabled" => true))
             else
-                e = JDict("name" => get(i, "name", nothing), "enabled" => get(i, "enabled", nothing) !== false)
-                u = js_trim(js_str(something(get(i, "unit", nothing), "")))
+                e = JDict("name" => jget(i, "name"), "enabled" => jget(i, "enabled") !== false)
+                u = js_trim(_js_string(jget(i, "unit")))
                 isempty(u) || (e["unit"] = String(u))
                 push!(idx, e)
             end
@@ -324,8 +343,7 @@ end
 
 function series_kind_of(spec)
     get(spec, "times", nothing) isa AbstractVector && return "times"
-    k = get(spec, "kind", nothing)
-    named = js_str(k !== nothing ? k : (js_truthy(get(spec, "spacing", nothing)) ? spec["spacing"] : "log"))
+    named = js_text(something(get(spec, "kind", nothing), get(spec, "spacing", nothing), "log"))
     return named == "linear" ? "linear" : (named == "times" ? "times" : "log")
 end
 
@@ -341,7 +359,7 @@ function normalise_series(raw)
             continue
         end
         pts = js_number_of(get(spec, "points", 0))
-        points = isfinite(pts) ? Int(floor(pts + 0.5)) : 0
+        points = isfinite(pts) ? whole_number(pts) : 0
         points >= 2 || continue
         num(v) = (v === nothing || v == "") ? nothing : (n = js_number_of(v); isfinite(n) ? n : nothing)
         push!(out, JDict("kind" => kind, "points" => points, "from" => num(get(spec, "from", nothing)),
@@ -352,29 +370,42 @@ end
 
 _is_jsnum_like(v) = (v isa Real && !(v isa Bool)) || v isa AbstractString
 
+"""
+    point_pairs(points)
+
+A table's points as pairs, whichever of the three ways a file has them: pairs; the list of xs beside the list
+of ys; or objects with an `x` and a `y`. A pair's third part is the point's own distribution. A table already
+in pairs, and what is no list, comes back as it is (`pointPairs`).
+"""
+function point_pairs(points)
+    points isa AbstractVector || return points
+    if length(points) == 2 && points[1] isa AbstractVector && points[2] isa AbstractVector &&
+       length(points[1]) == length(points[2]) && all(_is_jsnum_like, points[1]) && length(points[1]) != 2
+        return Any[Any[x, points[2][i]] for (i, x) in enumerate(points[1])]
+    end
+    any(p -> p isa AbstractDict, points) || return points
+    pair(p) = Any[get(p, "x", nothing), get(p, "y", nothing), (js_truthy(get(p, "pdf", nothing)) ? (p["pdf"],) : ())...]
+    return Any[p isa AbstractDict ? pair(p) : p for p in points]
+end
+
+"""The blocks an operation is over, out of the one text an `.eco` file joins them in: `A + B` (`joinedTargets`)."""
+joined_targets(text) = Any[t for t in (js_trim(part) for part in split(text, '+')) if !isempty(t)]
+
+"""Whether one of a point's two numbers is not there: nothing, or text with nothing in it."""
+_gone(v) = v === nothing || (v isa AbstractString && isempty(js_trim(v)))
+
 function normalise_points(points, block_name)
     points === nothing && return Any[]
     points isa AbstractVector || throw(ValidationError("Lookup points must be a list of [x, y] pairs", block_name))
-    pairs = points
-    if length(points) == 2 && points[1] isa AbstractVector && points[2] isa AbstractVector &&
-       length(points[1]) == length(points[2]) && all(_is_jsnum_like, points[1]) && length(points[1]) != 2
-        pairs = [Any[x, points[2][i]] for (i, x) in enumerate(points[1])]
-    end
     out = Any[]
-    for (i, pt) in enumerate(pairs)
-        if pt isa AbstractVector
-            x = length(pt) > 0 ? pt[1] : nothing
-            y = length(pt) > 1 ? pt[2] : nothing
-            pdf = length(pt) > 2 ? pt[3] : nothing
-        elseif pt isa AbstractDict
-            x, y, pdf = get(pt, "x", nothing), get(pt, "y", nothing), get(pt, "pdf", nothing)
-        else
-            x = y = pdf = nothing
-        end
-        nx = x === nothing ? NaN : js_number_of(x)
-        ny = y === nothing ? NaN : js_number_of(y)
+    for (i, pt) in enumerate(point_pairs(points))
+        part(k) = pt isa AbstractVector && length(pt) >= k ? pt[k] : nothing
+        x, y, pdf = part(1), part(2), part(3)
+        nx = _gone(x) ? NaN : js_number_of(x)
+        ny = _gone(y) ? NaN : js_number_of(y)
         if !isfinite(nx) || !isfinite(ny)
-            throw(ValidationError("Lookup point $i is ($(js_text(x)), $(js_text(y))); both parts must be numbers",
+            said(v) = _gone(v) ? "nothing" : js_text(v)
+            throw(ValidationError("Lookup point $i is ($(said(x)), $(said(y))); both parts must be numbers",
                                   block_name))
         end
         push!(out, js_truthy(pdf) ? Any[nx, ny, pdf] : Any[nx, ny])
@@ -384,14 +415,9 @@ end
 
 function normalise_targets(targets, block_name)
     targets === nothing && return String[]
-    lst = if targets isa AbstractString
-        split(targets, '+')
-    elseif targets isa AbstractVector
-        targets
-    else
-        throw(ValidationError("Aggregate targets must be a list of block names", block_name))
-    end
-    return String[js_trim(js_str(t)) for t in lst if !isempty(js_trim(js_str(t)))]
+    targets isa AbstractString && return String[t for t in joined_targets(targets)]
+    targets isa AbstractVector || throw(ValidationError("Aggregate targets must be a list of block names", block_name))
+    return String[js_trim(js_str(t)) for t in targets if !isempty(js_trim(js_str(t)))]
 end
 
 function normalise_entry_index(index, material_list_name, dims)
@@ -416,7 +442,11 @@ function normalise_entries(raw, kind, material_list_name, dims)
     out = Any[]
     keys_ = VALUE_KEYS[kind]
     for e in something(get(raw, "entries", nothing), Any[])
-        e isa AbstractDict || continue
+        if !(e isa AbstractDict)
+            # Of no index and with no value: it stands for nothing, in its place.
+            push!(out, JDict("index" => JDict()))
+            continue
+        end
         index = normalise_entry_index(get(e, "index", nothing), material_list_name, dims)
         values_ = JDict(k => e[k] for k in keys_ if haskey(e, k))
         if kind == "lookup" && haskey(values_, "points")
@@ -428,6 +458,13 @@ function normalise_entries(raw, kind, material_list_name, dims)
         if haskey(values_, "non_negative")
             v = values_["non_negative"]
             values_["non_negative"] = !(v === false || v == "false" || (v isa Real && !(v isa Bool) && v == 0))
+        end
+        if kind == "trigger" && haskey(values_, "direction")
+            # In the words the block's own is read in; one left empty is the block's.
+            d = pop!(values_, "direction")
+            if !(d === nothing || d == "")
+                values_["direction"] = something(get(DIRECTION_FROM_ECO, uppercase(js_trim(js_str(d))), nothing), d)
+            end
         end
         if kind == "farfield" && js_truthy(material_list_name) && haskey(index, material_list_name)
             values_ = JDict(k => v for (k, v) in values_ if k in FARF_NUCLIDE_KEYS)
@@ -445,9 +482,8 @@ function normalise_entries(raw, kind, material_list_name, dims)
             push!(out, JDict("index" => JDict(material_list_name => nuc), "initial" => js_str(v)))
         end
     end
-    vbn = get(raw, "values_by_nuclide", nothing)
-    if kind == "parameter" && js_truthy(vbn) && js_truthy(material_list_name)
-        for (nuc, v) in vbn
+    if kind == "parameter" && js_truthy(material_list_name)
+        for (nuc, v) in _members(get(raw, "values_by_nuclide", nothing))
             push!(out, JDict("index" => JDict(material_list_name => nuc), "value" => js_number_of(v)))
         end
     end
@@ -458,16 +494,16 @@ function normalise_actions(raw)
     raw isa AbstractVector || return JDict[]
     out = JDict[]
     for a in raw
-        a isa AbstractDict || continue
-        k = get(a, "kind", nothing)
-        f = get(a, "fraction", nothing)
-        d = JDict("kind" => js_str(k !== nothing ? k : "move"), "fraction" => js_str(f !== nothing ? f : "1"))
+        # A list is an object as well, and says nothing under any of these names.
+        a isa Union{AbstractDict,AbstractVector} || continue
+        d = JDict("kind" => js_str(something(jget(a, "kind"), "move")),
+                  "fraction" => js_str(something(jget(a, "fraction"), "1")))
         if d["kind"] == "fail"
-            b = get(a, "block", nothing)
+            b = jget(a, "block")
             d["block"] = b === nothing ? nothing : js_str(b)
         else
-            fr = get(a, "from", nothing)
-            to = get(a, "to", nothing)
+            fr = jget(a, "from")
+            to = jget(a, "to")
             d["from"] = fr === nothing ? nothing : js_str(fr)
             d["to"] = (to === nothing || to == "") ? nothing : js_str(to)
         end
@@ -556,18 +592,14 @@ function Project(raw0::AbstractDict)
     # would sit at its deterministic value in every realisation without a word (io/datalinks.jl).
     unread = unresolved_data_links(raw)
     unread === nothing || throw(ValidationError(unread))
-    p.name = get(raw, "name", nothing) !== nothing ? raw["name"] : "Untitled project"
-    p.description = js_truthy(get(raw, "description", nothing)) ? raw["description"] : ""
+    p.name = something(get(raw, "name", nothing), "Untitled project")
+    p.description = something(get(raw, "description", nothing), "")
     sim = JDict(SIMULATION_DEFAULTS)
-    rs = get(raw, "simulation", nothing)
-    if rs isa AbstractDict
-        for (k, v) in rs
-            sim[k] = v
-        end
-    end
+    merge!(sim, _members(get(raw, "simulation", nothing)))
     p.simulation = sim
     for key in ("start_time", "end_time", "output_points", "rtol", "abstol")
         v = get(sim, key, nothing)
+        v === nothing && key in ("start_time", "end_time") && (sim[key] = 0)    # what null counts as, compared and calculated with
         (v === nothing || (v isa Real && !(v isa Bool))) && continue
         n = js_number_of(v)
         isfinite(n) || throw(ValidationError("'$(js_text(v))' is not a number, and $(replace(key, '_' => ' ')) has to be one"))
@@ -611,10 +643,10 @@ function Project(raw0::AbstractDict)
     sim["mass_balance"] = js_truthy_switch(get(sim, "mass_balance", nothing), false)
     sim["auto_abstol"] = js_truthy_switch(get(sim, "auto_abstol", nothing), false)
     n = js_number_of(get(sim, "iterations", nothing))
-    n = isfinite(n) ? floor(n + 0.5) : n
-    sim["iterations"] = isfinite(n) && n > 0 ? Int(n) : 1000
+    n = isfinite(n) ? whole_number(n) : 0
+    sim["iterations"] = n > 0 ? n : 1000
     s = js_number_of(get(sim, "seed", nothing))
-    sim["seed"] = isfinite(s) ? Int(floor(s + 0.5)) : 1
+    sim["seed"] = isfinite(s) ? whole_number(s) : 1
     get(sim, "sampling", nothing) != "random" && (sim["sampling"] = "latin")
     haskey(TIME_UNITS, get(sim, "time_unit", nothing)) || throw(ValidationError("Unknown time unit '$(js_text(get(sim, "time_unit", nothing)))'"))
     get(sim, "spacing", nothing) in SPACINGS ||
@@ -624,13 +656,13 @@ function Project(raw0::AbstractDict)
     p.output_mode = sim["spacing"] == "solver" ? "solver" : (sim["spacing"] == "both" ? "both" : "grid")
     p.solver_points = p.output_mode != "grid"
 
-    p.nuclides = collect(Any, something(get(raw, "nuclides", nothing), Any[]))
-    du = get(raw, "decay_unit", nothing)
-    p.decay_unit = String(js_trim(js_str(du !== nothing ? du : "Bq")))
+    given = get(raw, "nuclides", nothing)
+    p.nuclides = given isa Union{AbstractVector,AbstractString} ? collect(Any, _py_iter(given)) : Any[]
+    p.decay_unit = String(js_trim(js_str(something(get(raw, "decay_unit", nothing), "Bq"))))
     ceiling = get(sim, "decay_ceiling", nothing) !== nothing ? js_number_of(sim["decay_ceiling"]) : NaN
     p.decay_ceiling = isfinite(ceiling) && ceiling > 0 ? ceiling : Inf
     p.decay_unit in DECAY_UNITS || throw(ValidationError("Unknown decay unit '$(p.decay_unit)' ($(join(DECAY_UNITS, " or ")))"))
-    p.half_lives_override = JDict(something(get(raw, "half_lives", nothing), JDict()))
+    p.half_lives_override = _members(get(raw, "half_lives", nothing))
     p.half_lives = copy(_ICRP_HALF_LIVES)
     for (nuc, v) in p.half_lives_override
         v === nothing && continue
@@ -645,7 +677,7 @@ function Project(raw0::AbstractDict)
         p.half_lives[nuc] = years
     end
     # A list stated -- an empty one too, which means no decay chains -- replaces the default pairs.
-    p.chains_override = chains_stated(get(raw, "chains", nothing)) ? Any[collect(Any, c) for c in raw["chains"]] : nothing
+    p.chains_override = chains_stated(get(raw, "chains", nothing)) ? Any[collect(Any, _py_iter(c)) for c in raw["chains"]] : nothing
     p.raw = raw
     for pair in something(p.chains_override, Any[])
         parent = length(pair) > 0 ? pair[1] : nothing
@@ -666,7 +698,7 @@ function Project(raw0::AbstractDict)
 
     declared = desugar_nuclides(raw)
     lists = derive_block_lists(derive_elements(declared), raw)
-    p.derived_lists = Set{String}(l["name"] for l in lists if js_truthy(get(l, "derived", nothing)))
+    p.derived_lists = Set{String}(l["name"] for l in lists if js_truthy(jget(l, "derived")))
     p.index_lists = normalise_index_lists(lists)
     try
         p.index_space = IndexSpace(p.index_lists)
@@ -694,16 +726,18 @@ function Project(raw0::AbstractDict)
     end
     for collection in BLOCK_COLLECTIONS
         kind = KIND_OF[collection]
-        p.blocks[collection] = JDict[_normalise_block(p, b, kind) for b in something(get(raw, collection, nothing), Any[])
-                                     if b isa AbstractDict]
+        # What is no object is a block that says nothing, not even its name: refused with it.
+        p.blocks[collection] = JDict[_normalise_block(p, b isa AbstractDict ? b : JDict(), kind)
+                                     for b in something(get(raw, collection, nothing), Any[])]
     end
 
+    # The sub-systems a list of the file names, each of them once.
+    listed(paths) = paths isa AbstractVector ? unique(String[t for t in (js_trim(_js_string(x)) for x in paths) if !isempty(t)]) :
+                    String[]
     p.disabled = Set{String}()
-    ds = get(raw, "disabled_systems", nothing)
-    p.disabled_systems = ds isa AbstractVector ?
-                         String[js_trim(js_str(x)) for x in ds if x !== nothing && !isempty(js_trim(js_str(x)))] : String[]
+    p.disabled_systems = listed(get(raw, "disabled_systems", nothing))
     function off_by_system(block)
-        home = js_truthy(get(block, "system", nothing)) ? block["system"] : ""
+        home = system_of(block)
         home == "" && return nothing
         hits = sort!([q for q in p.disabled_systems if is_within(home, q)]; by=length)
         return isempty(hits) ? nothing : hits[1]
@@ -727,25 +761,47 @@ function Project(raw0::AbstractDict)
     end
     block_systems = String[]
     for c in COLLECTIONS, b in something(get(raw, c, nothing), Any[])
-        b isa AbstractDict && push!(block_systems, js_truthy(get(b, "system", nothing)) ? string(b["system"]) : "")
+        b isa AbstractDict && push!(block_systems, system_of(b))
     end
-    p.systems = system_paths(something(get(raw, "systems", nothing), Any[]), something(get(raw, "transports", nothing), Any[]),
-                             block_systems)
-    tr = get(raw, "transports", nothing)
-    p.transports = tr isa AbstractVector ?
-                   unique(String[js_trim(js_str(something(x, ""))) for x in tr if !isempty(js_trim(js_str(something(x, ""))))]) :
-                   String[]
+    p.systems = system_paths(_py_iter(get(raw, "systems", nothing)), _py_iter(get(raw, "transports", nothing)), block_systems)
+    p.transports = listed(get(raw, "transports", nothing))
     for q in p.disabled_systems
         q in p.systems || throw(ValidationError("'$q' is listed as a disabled sub-system, but there is no sub-system of that name", q))
     end
     _resolve_endpoints!(p)
-    p.layout = JDict(something(get(raw, "layout", nothing), JDict()))
+    p.layout = _members(get(raw, "layout", nothing))
     p.shapes = get(raw, "shapes", nothing) isa AbstractVector ? jcopy(raw["shapes"]) : Any[]
     p.derived = get(raw, "derived", nothing) isa AbstractVector ? jcopy(raw["derived"]) : Any[]
-    p.view = js_truthy(get(raw, "view", nothing)) ? JDict(raw["view"]) : nothing
+    p.view = js_truthy(get(raw, "view", nothing)) ? _members(raw["view"]) : nothing
     p.grid_cache = nothing
     p.transport_elements = Dict{String,Vector{String}}()
     validate!(p)
+    all(i["name"] isa AbstractString for l in p.index_lists for i in l["indices"]) || _name_indices_in_text!(p)
+    return p
+end
+
+"""
+Gives every index the text of its name, where a file has something else for one: a number, mostly. The lists, their
+mappings and the entries' indices are held against each other as they are written (`validate!`); a run writes, joins
+and looks up names.
+"""
+function _name_indices_in_text!(p::Project)
+    for l in p.index_lists
+        for i in l["indices"]
+            i["name"] = js_text(i["name"])
+        end
+        pairs = jget(get(l, "mapping", nothing), "pairs")
+        js_truthy(pairs) || continue
+        in_text(q) = merge(JDict(q), JDict("from" => js_text(q["from"]), "to" => js_text(q["to"])))
+        l["mapping"] = merge(JDict(l["mapping"]), JDict("pairs" => Any[in_text(q) for q in pairs]))
+    end
+    p.nuclides = Any[n === nothing ? n : js_text(n) for n in p.nuclides]
+    for held in (p.blocks, p.switched_off), blocks in values(held), b in blocks, e in b["entries"]
+        e["index"] = JDict(name => v === nothing ? v : js_text(v) for (name, v) in e["index"])
+    end
+    live = p.scenario
+    p.index_space = IndexSpace(p.index_lists)
+    set_scenario!(p.index_space, live)
     return p
 end
 
@@ -755,6 +811,7 @@ nuclide_names(p::Project) = p.nuclide_list_name === nothing ? String[] : index_n
 function _normalise_block(p::Project, raw::AbstractDict, kind::String)
     base = merge(jcopy(BLOCK_DEFAULTS[kind]), JDict(raw))
     base["kind"] = kind
+    haskey(raw, "name") && (base["name"] = _one_name(raw["name"]))
     roles = get(TRANSPORT_ROLES, kind, ())
     role = get(raw, "transport", nothing) in roles ? raw["transport"] : nothing
     if role !== nothing
@@ -799,8 +856,8 @@ function _normalise_block(p::Project, raw::AbstractDict, kind::String)
         params = get(raw, "parameters", nothing)
         base["parameters"] = String[js_trim(js_str(x)) for x in (params isa AbstractVector ? params : Any[])
                                     if x !== nothing && !isempty(js_trim(js_str(x)))]
-        base["equation"] = get(raw, "equation", nothing) === nothing ? "" : js_str(raw["equation"])
-        base["system"] = js_truthy(get(raw, "system", nothing)) ? raw["system"] : ""
+        base["equation"] = _js_string(get(raw, "equation", nothing))
+        base["system"] = something(get(raw, "system", nothing), "")
         base["index_lists"] = String[]
         base["entries"] = Any[]
         base["qname"] = qualified_name(base)
@@ -818,7 +875,7 @@ function _normalise_block(p::Project, raw::AbstractDict, kind::String)
                 continue
             end
             v = js_number_of(given)
-            base[key] = isfinite(v) ? Int(floor(v + 0.5)) : get(raw, key, nothing)
+            base[key] = isfinite(v) ? whole_number(v) : get(raw, key, nothing)
         end
         s = get(raw, "surface", nothing)
         base["surface"] = (s === nothing || s == "") ? surface_of(raw) : s
@@ -831,7 +888,7 @@ function _normalise_block(p::Project, raw::AbstractDict, kind::String)
         base["failure"] = (f === nothing || f == "") ? "never" : f
         np = get(raw, "packages", nothing)
         n = js_number_of(np !== nothing ? np : WASTE_DEFAULTS["packages"])
-        base["packages"] = isfinite(n) ? Int(floor(n + 0.5)) : np
+        base["packages"] = isfinite(n) ? whole_number(n) : np
         v = get(raw, "handle_decay", nothing)
         base["handle_decay"] = !(v === false || v == "false" || (v isa Real && !(v isa Bool) && v == 0))
         delete!(base, "to")
@@ -860,7 +917,7 @@ function _normalise_block(p::Project, raw::AbstractDict, kind::String)
     end
     base["unit"] = unit
     get(base, "transport", nothing) in ("number", "counter") && (base["unit"] = "")
-    base["system"] = js_truthy(get(raw, "system", nothing)) ? raw["system"] : ""
+    base["system"] = something(get(raw, "system", nothing), "")
     base["qname"] = qualified_name(base)
     base["entries"] = normalise_entries(raw, kind, p.nuclide_list_name, base["index_lists"])
     if kind == "transfer"
@@ -869,7 +926,7 @@ function _normalise_block(p::Project, raw::AbstractDict, kind::String)
                                 (e["multiply_by_donor"] !== false) != base["multiply_by_donor"], raws)
         if at !== nothing
             index = at <= length(base["entries"]) ? get(base["entries"][at], "index", nothing) : nothing
-            where_ = join((js_str(v) for v in values(something(index, JDict()))), ", ")
+            where_ = join((_js_string(v) for v in values(something(index, JDict()))), ", ")
             isempty(where_) && (where_ = "one of its entries")
             said = base["multiply_by_donor"] ? "It multiplies its rate by the donor" : "Its rate is an absolute flux"
             throw(ValidationError("$said, and $where_ says otherwise. That is one setting for the whole transfer -- it " *
@@ -878,11 +935,11 @@ function _normalise_block(p::Project, raw::AbstractDict, kind::String)
                                   "absolute flux, each with a zero rate where the other applies.", get(base, "name", nothing)))
         end
     end
-    get(base, "initial", nothing) isa AbstractDict && (base["initial"] = "0")
+    get(base, "initial", nothing) isa Union{AbstractDict,AbstractVector} && (base["initial"] = "0")
     if kind == "compartment"
         for holder in Any[base, base["entries"]...]
             haskey(holder, "dydt") || continue
-            if holder["dydt"] === nothing || isempty(js_trim(js_str(holder["dydt"])))
+            if isempty(js_trim(_js_string(holder["dydt"])))
                 delete!(holder, "dydt")
             else
                 holder["dydt"] = js_str(holder["dydt"])
@@ -907,7 +964,7 @@ function _derived_unit(p::Project, block, kind)
         cs = isdefined(p, :blocks) ? get(p.blocks, "compartments", JDict[]) : JDict[]
         c = findfirst_value(x -> x["qname"] == name, cs)
         c === nothing && (c = findfirst_value(x -> get(x, "name", nothing) == name, cs))
-        return c === nothing ? "" : String(js_trim(js_str(something(get(c, "unit", nothing), ""))))
+        return c === nothing ? "" : String(js_trim(_js_string(get(c, "unit", nothing))))
     end
     per(q) = any(c -> c == '/' || js_space(c), q) ? "($q)/$t" : "$q/$t"
     if kind == "inflow"
@@ -916,6 +973,16 @@ function _derived_unit(p::Project, block, kind)
     end
     get(block, "multiply_by_donor", nothing) !== false && return "1/$t"
     fr = get(block, "from", nothing)
+    # What leaves a far-field path or a set of waste packages is that block's own value, an inventory per unit time
+    # already: in its unit as it stands, or in the one a run gives it where it states none.
+    releases = Any[f for key in ("farfields", "waste_packages") for f in something(get(p.raw, key, nothing), Any[])
+                   if f isa AbstractDict]
+    release = findfirst_value(f -> qualified_name(f) == fr, releases)
+    release === nothing && (release = findfirst_value(f -> haskey(f, "name") && f["name"] == fr, releases))
+    if release !== nothing
+        stated = get(release, "unit", nothing)
+        return stated === nothing ? "$(p.decay_unit)/$t" : String(js_trim(js_text(stated)))
+    end
     u = unit_of(fr !== nothing ? fr : get(block, "to", nothing))
     return isempty(u) ? "" : per(u)
 end
@@ -977,12 +1044,12 @@ function _endpoint_dims(p::Project, name)
         end
     end
     ends = p.ends_by_name
-    q = something(resolve_reference(name, "", n -> haskey(ends, n)), name)
-    end_ = get(ends, q, nothing)
+    q = name isa AbstractString ? resolve_reference(name, "", n -> haskey(ends, n)) : nothing
+    end_ = q === nothing ? nothing : ends[q]
     end_ === nothing && return nothing
     if get(end_, "index_lists", nothing) isa AbstractVector
         try
-            return normalise_dims(end_["index_lists"])
+            return String[js_text(d) for d in normalise_dims(end_["index_lists"])]
         catch e
             e isa IndexSpaceError || rethrow()
             throw(ValidationError(e.message, get(end_, "name", nothing)))
@@ -1003,13 +1070,14 @@ function _dimensions_for(p::Project, raw, kind)
             throw(ValidationError(e.message, get(raw, "name", nothing)))
         end
         for d in dims
-            has_list(p.index_space, d) || throw(ValidationError("Unknown index list '$d'", get(raw, "name", nothing)))
+            (d isa AbstractString && has_list(p.index_space, d)) ||
+                throw(ValidationError("Unknown index list '$(js_text(d))'", get(raw, "name", nothing)))
             lst = findfirst_value(l -> l["name"] == d, p.index_lists)
             list_applies(lst, kind) || throw(ValidationError(list_applies_why(lst, kind), get(raw, "name", nothing)))
         end
         clash = clashing_dimensions(p.index_lists, dims)
         clash === nothing || throw(ValidationError(clashing_dimensions_why(clash), get(raw, "name", nothing)))
-        return dims
+        return collect(String, dims)
     end
     if kind in ("transfer", "inflow")
         shared = shared_dims(p.index_lists, _endpoint_dims(p, get(raw, "from", nothing)), _endpoint_dims(p, get(raw, "to", nothing)))
@@ -1040,9 +1108,9 @@ function _resolve_endpoints!(p::Project)
     for conn in Iterators.flatten((p.blocks["transfers"], p.blocks["inflows"]))
         for end_ in ("from", "to")
             ref = get(conn, end_, nothing)
-            ref === nothing && continue
-            conn[end_] = known(ref) ? ref :
-                         something(resolve_reference(ref, js_truthy(get(conn, "system", nothing)) ? conn["system"] : "", known), ref)
+            # What is no text names nothing: it is left for `validate!`, which quotes it.
+            ref isa AbstractString || continue
+            conn[end_] = known(ref) ? ref : something(resolve_reference(ref, system_of(conn), known), ref)
         end
     end
     _follow_disabled_ends!(p)
@@ -1094,12 +1162,14 @@ function validate!(p::Project)
     everything = JDict[b for c in order for b in p.blocks[c]]
     for b in everything
         bname = get(b, "name", nothing)
-        (js_truthy(bname) && occursin(NAME_RE, string(bname))) ||
-            throw(ValidationError("'$(js_text(bname))' is not a valid name (letters, digits and underscore; must not start " *
-                                  "with a digit)", bname === nothing ? nothing : string(bname)))
+        (js_truthy(bname) && occursin(NAME_RE, js_text(bname))) ||
+            throw(ValidationError("'$(js_text_of(b, "name"))' is not a valid name (letters, digits and underscore; must " *
+                                  "not start with a digit)", bname))
         bname in RESERVED && throw(ValidationError("'$bname' is a reserved name", bname))
-        is_valid_path(get(b, "system", nothing)) ||
-            throw(ValidationError("'$(js_text(get(b, "system", nothing)))' is not a valid sub-system path", b["qname"]))
+        home = system_of(b)
+        js_truthy(b["system"]) && !all(c -> occursin(NAME_RE, c), split(home, SEPARATOR)) &&
+            throw(ValidationError("'$home' is not a valid sub-system path", b["qname"]))
+        b["system"] = home
         b["qname"] in p.systems && throw(ValidationError("'$(b["qname"])' is both a block and a sub-system, and the two " *
                                                          "cannot share a name", b["qname"]))
         if b["qname"] in names
@@ -1116,7 +1186,7 @@ function validate!(p::Project)
             v = js_number_of(v0)
             (isfinite(v) && v > 0) && continue
             where_ = holder !== c ? get(holder, "index", nothing) : nothing
-            at = (where_ !== nothing && !isempty(where_)) ? " for $(join((js_str(x) for x in values(where_)), ", "))" : ""
+            at = (where_ !== nothing && !isempty(where_)) ? " for $(join((_js_string(x) for x in values(where_)), ", "))" : ""
             throw(ValidationError("Absolute tolerance$at must be a number greater than zero (got $(js_text(v0)))", c["qname"]))
         end
     end
@@ -1137,10 +1207,10 @@ function validate!(p::Project)
     end
     for t in p.blocks["transfers"]
         fr, to = get(t, "from", nothing), get(t, "to", nothing)
-        fr !== nothing && !(fr in compartments) && !(fr in paths) &&
-            throw(ValidationError("Unknown source compartment '$fr'", t["name"]))
-        to !== nothing && !(to in compartments) && !(to in paths) &&
-            throw(ValidationError("Unknown target compartment '$to'", t["name"]))
+        for (ref, what) in ((fr, "source"), (to, "target"))
+            ref === nothing || ref in compartments || ref in paths ||
+                throw(ValidationError("Unknown $what compartment '$(js_text(ref))'", t["name"]))
+        end
         if fr !== nothing && fr in paths
             get(t, "multiply_by_donor", nothing) !== false &&
                 throw(ValidationError("'$fr' is a far-field path, so there is no single donor inventory to multiply by: a " *
@@ -1154,7 +1224,9 @@ function validate!(p::Project)
     end
     for s in p.blocks["inflows"]
         to = get(s, "to", nothing)
-        (to in compartments || to in paths) || throw(ValidationError("Unknown target compartment '$(js_text(to))'", s["name"]))
+        (to in compartments || to in paths) ||
+            throw(ValidationError(to === nothing ? "A source needs a compartment to go into" :
+                                  "Unknown target compartment '$(js_text(to))'", s["name"]))
     end
     holds = Dict{String,JDict}(b["qname"] => b for c in ("compartments", "farfields", "waste_packages") for b in p.blocks[c])
     size_of(name) = has_list(p.index_space, name) ? list_size(p.index_space, name) : nothing
@@ -1223,9 +1295,10 @@ function validate!(p::Project)
         m["operation"] in EXTREMES ||
             throw(ValidationError("'$(js_text(m["operation"]))' is not a min/max operation ($(join(EXTREMES, ", ")))", m["qname"]))
     end
-    for e in p.blocks["triggers"]
-        e["direction"] in DIRECTIONS ||
-            throw(ValidationError("'$(js_text(e["direction"]))' is not a crossing direction ($(join(DIRECTIONS, ", ")))", e["qname"]))
+    for e in p.blocks["triggers"], x in Iterators.flatten(((e,), e["entries"]))
+        haskey(x, "direction") || continue
+        x["direction"] in DIRECTIONS ||
+            throw(ValidationError("'$(js_text(x["direction"]))' is not a crossing direction ($(join(DIRECTIONS, ", ")))", e["qname"]))
     end
     for a in p.blocks["block_reductions"]
         a["operation"] in AGGREGATE_OPERATIONS ||
@@ -1248,7 +1321,7 @@ function validate!(p::Project)
                     throw(ValidationError("Entry refers to unknown index list '$list_name'", b["name"]))
                 list_name in b["index_lists"] ||
                     throw(ValidationError("Entry is keyed by '$list_name', which '$(b["name"])' is not indexed by", b["name"]))
-                any(i -> i.name == index_name, get_list(p.index_space, list_name).indices) ||
+                any(i -> js_key(i.written) == js_key(index_name), get_list(p.index_space, list_name).indices) ||
                     throw(ValidationError("'$(js_text(index_name))' is not an index of '$list_name'", b["name"]))
             end
         end
@@ -1265,7 +1338,9 @@ function validate!(p::Project)
         throw(ValidationError("At least 2 output points are required"))
     end
     counted && points !== nothing && points > MAX_OUTPUT_POINTS &&
-        throw(ValidationError("$(js_text(points)) output points is more than this can report ($MAX_OUTPUT_POINTS)."))
+        throw(ValidationError("$(js_text(points)) output points is more than this can report ($MAX_OUTPUT_POINTS). Every " *
+                              "point is a row of every state, so the results would be larger than the memory available. " *
+                              "Use the solver's own points, or a list of series, if you need detail somewhere particular."))
     for (key, label) in (("rtol", "Relative"), ("abstol", "Absolute"))
         v = js_number_of(get(sim, key, nothing))
         v > 0 || throw(ValidationError("$label tolerance must be greater than zero (got $(js_text(get(sim, key, nothing))))"))
@@ -1273,30 +1348,23 @@ function validate!(p::Project)
     return p
 end
 
-"""How Python's f-string shows a value in a message (`None`, `1e-05`)."""
-py_text(v::Nothing) = "None"
-py_text(v::Bool) = v ? "True" : "False"
-py_text(v::Integer) = string(v)
-py_text(v::AbstractFloat) = py_repr(v)
-py_text(v) = string(v)
-
 function waste_problems(p::Project)
     out = NamedTuple{(:name, :field, :message),Tuple{String,String,String}}[]
     for b in p.blocks["waste_packages"]
         name = b["qname"]
-        f = js_truthy(get(b, "failure", nothing)) ? b["failure"] : "never"
+        f = something(get(b, "failure", nothing), "never")
         if !(f in FAILURES)
             push!(out, (name=name, field="failure", message="'$(js_text(f))' is not a way for packages to fail ($(join(FAILURES, ", ")))."))
             continue
         end
         for key in FAILURE_KEYS[f]
-            if isempty(js_trim(js_str(something(get(b, key, nothing), ""))))
+            if isempty(js_trim(_js_string(get(b, key, nothing))))
                 push!(out, (name=name, field=key, message="Packages that fail $(FAILURE_LABEL[f]) need " *
                                                           "$(lowercase(WASTE_LABEL[key])): a number or an equation."))
             end
         end
         function num(key)
-            v = js_number_of(js_trim(js_str(something(get(b, key, nothing), ""))))
+            v = js_number_of(js_trim(_js_string(get(b, key, nothing))))
             return isfinite(v) ? v : nothing
         end
         if f == "uniform"
@@ -1323,11 +1391,11 @@ function waste_problems(p::Project)
         end
         for (values_, where_) in Any[(b, nothing), ((e, get(e, "index", nothing)) for e in something(get(b, "entries", nothing), Any[]))...]
             function at(key)
-                text = js_trim(js_str(something(get(values_, key, nothing), "")))
+                text = js_trim(_js_string(get(values_, key, nothing)))
                 v = js_number_of(text)
                 return (!isempty(text) && isfinite(v)) ? v : nothing
             end
-            cell = (where_ !== nothing && !isempty(where_)) ? " (at $(join((js_str(x) for x in values(where_)), " · ")))" : ""
+            cell = (where_ !== nothing && !isempty(where_)) ? " (at $(join((_js_string(x) for x in values(where_)), " · ")))" : ""
             irf = at("irf")
             if irf !== nothing && (irf < 0 || irf > 1)
                 push!(out, (name=name, field="irf", message="The instant release fraction is between 0 and 1$cell."))
@@ -1343,27 +1411,32 @@ end
 
 function disruption_problems(p::Project)
     out = NamedTuple{(:name, :field, :message),Tuple{String,String,String}}[]
-    wastes = Set(w["qname"] for w in p.blocks["waste_packages"])
-    compartments = Set(c["qname"] for c in p.blocks["compartments"])
+    wastes = Set{String}(w["qname"] for w in p.blocks["waste_packages"])
+    compartments = Set{String}(c["qname"] for c in p.blocks["compartments"])
+    function absent(among, name, what, so)
+        # One that is switched off is another mistake than a name that is nobody's.
+        name in p.disabled && return "'$name' is disabled, so $so. Enable '$name', or disable this block as well."
+        return name in among ? nothing : "'$name' is not $what, so $so."
+    end
     for b in p.blocks["events"]
         name = b["qname"]
-        timing = js_truthy(get(b, "timing", nothing)) ? b["timing"] : "at"
+        timing = something(get(b, "timing", nothing), "at")
         if !(timing in TIMINGS)
             push!(out, (name=name, field="timing", message="'$(js_text(timing))' is not a way for an event to happen ($(join(TIMINGS, ", ")))."))
             continue
         end
-        if timing == "at" && isempty(js_trim(js_str(something(get(b, "at", nothing), ""))))
+        if timing == "at" && isempty(js_trim(_js_string(get(b, "at", nothing))))
             push!(out, (name=name, field="at", message="An event at a time needs the time: a number or an equation."))
         end
-        if timing == "poisson" && isempty(js_trim(js_str(something(get(b, "rate", nothing), ""))))
+        if timing == "poisson" && isempty(js_trim(_js_string(get(b, "rate", nothing))))
             push!(out, (name=name, field="rate", message="A random event needs its rate: occurrences per unit time."))
         end
         # Whether the name is a trigger is the build's to say, as for a snapshot's.
-        if timing == "trigger" && isempty(js_trim(js_str(something(get(b, "trigger", nothing), ""))))
+        if timing == "trigger" && isempty(js_trim(_js_string(get(b, "trigger", nothing))))
             push!(out, (name=name, field="trigger", message="An event set off by a trigger needs the trigger: name one."))
         end
         function num(text)
-            t = js_trim(js_str(something(text, "")))
+            t = js_trim(_js_string(text))
             isempty(t) && return nothing
             v = js_number_of(t)
             return isfinite(v) ? v : nothing
@@ -1373,7 +1446,7 @@ function disruption_problems(p::Project)
         end
         fr, un = num(get(b, "from", nothing)), num(get(b, "until", nothing))
         if timing == "poisson" && fr !== nothing && un !== nothing && !(un > fr)
-            push!(out, (name=name, field="until", message="The window ends ($(py_text(un))) before it opens ($(py_text(fr)))."))
+            push!(out, (name=name, field="until", message="The window ends ($(js_text(un))) before it opens ($(js_text(fr)))."))
         end
         for (k, a) in enumerate(normalise_actions(get(b, "actions", nothing)))
             field = "actions[$(k - 1)]"
@@ -1381,28 +1454,21 @@ function disruption_problems(p::Project)
                 push!(out, (name=name, field=field, message="'$(a["kind"])' is not something an event can do ($(join(ACTIONS, ", ")))."))
                 continue
             end
+            say(why) = why === nothing || push!(out, (name=name, field=field, message=why))
             if a["kind"] == "fail"
-                if !js_truthy(get(a, "block", nothing))
-                    push!(out, (name=name, field=field, message="Which packages fail? Name a waste-package block."))
-                elseif !(a["block"] in wastes)
-                    push!(out, (name=name, field=field, message="'$(a["block"])' is not a set of waste packages, so it has no packages to fail."))
-                end
+                say(js_truthy(a["block"]) ? absent(wastes, a["block"], "a set of waste packages", "it has no packages to fail") :
+                    "Which packages fail? Name a waste-package block.")
             else
-                if !js_truthy(get(a, "from", nothing))
-                    push!(out, (name=name, field=field, message="Move what? Name a compartment."))
-                elseif !(a["from"] in compartments)
-                    push!(out, (name=name, field=field, message="'$(a["from"])' is not a compartment, so there is nothing to move out of it."))
-                end
-                if get(a, "to", nothing) !== nothing && !(a["to"] in compartments)
-                    push!(out, (name=name, field=field, message="'$(a["to"])' is not a compartment, so nothing can be moved into it."))
-                end
+                say(js_truthy(a["from"]) ? absent(compartments, a["from"], "a compartment", "there is nothing to move out of it") :
+                    "Move what? Name a compartment.")
+                a["to"] === nothing || say(absent(compartments, a["to"], "a compartment", "nothing can be moved into it"))
                 if get(a, "to", nothing) !== nothing && a["to"] == get(a, "from", nothing)
                     push!(out, (name=name, field=field, message="Moving $(a["from"]) into itself changes nothing."))
                 end
             end
             f = num(get(a, "fraction", nothing))
             if f !== nothing && (f < 0 || f > 1)
-                push!(out, (name=name, field=field, message="A share is between 0 and 1; $(py_text(f)) is not."))
+                push!(out, (name=name, field=field, message="A share is between 0 and 1; $(js_text(f)) is not."))
             end
         end
     end

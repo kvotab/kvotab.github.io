@@ -124,8 +124,8 @@ export function nameSuggestions(project, written, ownerName, {
 
 	if (call) {
 		for (const fn of [...Object.keys(FUNCTIONS), ...Object.keys(FUNCTION_ALIASES)]) offer(fn, fn, 0);
-		for (const f of project?.functions ?? []) if (f?.name) offer(String(f.name), String(f.name), 0);
 		const callable = new Set([
+			...(project?.functions ?? []).filter((f) => f?.name).map((f) => qualifiedName(f)),
 			...(project?.lookups ?? []).map((b) => qualifiedName(b)),
 			...tr.calledOperations(project).map((b) => qualifiedName(b)),
 		]);

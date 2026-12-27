@@ -19,17 +19,19 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set
 import numpy as np
 
 from .. import decay as _decay
+from ..blocks import joined_targets, point_pairs
 from ..errors import KompartmentError
 from ..io.csv import JS_WHITESPACE, js_to_number
 from ..io.datalinks import unresolved as unresolved_links
+from ..jsonio import dumps, js_key, js_text, js_text_of
 from ..jsonio import js_number as number_text
-from ..jsonio import js_text
 from ..indexlists import (
     clashing_dimensions, clashing_dimensions_why, derive_block_lists, derive_elements, desugar_nuclides,
     list_applies, list_applies_why, shared_dims, summed_dims,
 )
+from ..indexlists import index_name as _index_name
 from ..keys import COLLECTIONS, migrate_keys
-from ..names import NAME_RE, RESERVED, is_valid_path, is_within, qualified_name, resolve_reference, system_paths
+from ..names import NAME_RE, RESERVED, is_within, qualified_name, resolve_reference, system_of, system_paths
 from ..simulation import DEFAULTS as DEFAULT_SIMULATION
 from ..simulation import TIME_UNITS, shorthand_points
 from .farfield import (FARF_DEFAULTS, FARF_EQUATION_KEYS, FARF_NUCLIDE_KEYS, FARF_STRUCTURE_KEYS,
@@ -156,8 +158,8 @@ class ValidationError(KompartmentError):
     """A model the application would refuse to load. ``block`` names the block
     the problem is about, when it is about one."""
 
-    def __init__(self, message: str, block: Optional[str] = None) -> None:
-        super().__init__(f'{block}: {message}' if block else message)
+    def __init__(self, message: str, block: Any = None) -> None:
+        super().__init__(f'{js_text(block)}: {message}' if js_truthy(block) else message)
         self.block = block
         self.problems = [str(self)]
 
@@ -194,6 +196,24 @@ def js_truthy_switch(v: Any, default: bool) -> bool:
     if default:
         return v is not False and v != 'false' and v != 0
     return v is True or v == 'true' or v == 1
+
+
+def _text(v: Any) -> str:
+    """``String(v ?? '')``: what a file has where a text goes."""
+    return '' if v is None else js_text(v)
+
+
+def _one_name(name: Any) -> Any:
+    """A list of one name, which a file may have where a name belongs, is that name."""
+    return js_text(name) if isinstance(name, list) and NAME_RE.fullmatch(js_text(name)) else name
+
+
+def _members(v: Any) -> Dict[str, Any]:
+    """``{...v}``: an object's own members, a list's and a text's numbered from 0,
+    and none of what has none."""
+    if isinstance(v, dict):
+        return dict(v)
+    return {str(i): x for i, x in enumerate(v)} if isinstance(v, (list, str)) else {}
 
 
 def value_at(block: Dict[str, Any], key: str, tuple_by_list: Dict[str, str]) -> Any:
@@ -267,7 +287,7 @@ def has_dydt(block: Dict[str, Any]) -> bool:
 
 def lam(nuclide: Optional[str], time_unit: str, half_lives: Dict[str, float]) -> float:
     """Decay constant per ``time_unit``: ln 2 over the half-life converted into it."""
-    hl = half_lives.get(nuclide) if nuclide is not None else None
+    hl = half_lives.get(js_text(nuclide)) if nuclide is not None else None
     if hl is None or not math.isfinite(hl):
         return 0.0
     return LN2 / (hl / TIME_UNITS[time_unit])
@@ -277,7 +297,7 @@ def build_decay_model(names: Sequence[str], time_unit: str, half_lives: Dict[str
                       decay_unit: str, chains: Sequence[Sequence[Any]]) -> Dict[str, Any]:
     """Decay constants and, per nuclide, the parents growing into it with their
     coefficients (``buildDecayModel``)."""
-    idx = {n: i for i, n in enumerate(names)}
+    idx = {js_key(n): i for i, n in enumerate(names)}
     lambdas = [lam(n, time_unit, half_lives) for n in names]
     parents: List[List[Dict[str, Any]]] = [[] for _ in names]
     amounts = decay_unit == 'mol'
@@ -291,83 +311,86 @@ def build_decay_model(names: Sequence[str], time_unit: str, half_lives: Dict[str
     return {'names': list(names), 'lambdas': lambdas, 'parents': parents}
 
 
-def _check_index_name(name: Any, list_name: str) -> str:
-    text = '' if name is None else str(name)
+def _shown(text: str) -> str:
+    """A name with its unusable characters shown, so that a message stays one line."""
+    return INDEX_NAME_BAD.sub('?', text)
+
+
+def _check_index_name(name: Any, list_name: Any) -> str:
+    text = _text(name)
     if not text.strip(JS_WHITESPACE):
-        raise ValidationError(f"An index of '{list_name}' has no name", list_name)
+        raise ValidationError(f"An index of '{js_text(list_name)}' has no name", list_name)
     if INDEX_NAME_BAD.search(text):
-        shown = INDEX_NAME_BAD.sub('?', text)
-        raise ValidationError(f"'{shown}' is not a usable index name: an index may not contain a line break or "
-                              'angle brackets', list_name)
+        raise ValidationError(f"'{_shown(text)}' is not a usable index name: an index may not contain a line break "
+                              'or angle brackets', list_name)
     return text
 
 
 def normalise_index_lists(raw_lists: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    def shown(v: Any) -> str:
-        return INDEX_NAME_BAD.sub('?', str(v))
-
     for l in raw_lists or []:
-        if not isinstance(l, dict) or l.get('derived'):
+        if isinstance(l, dict) and js_truthy(l.get('derived')):
             continue
-        if not NAME_RE.fullmatch(str(l.get('name') or '')):
-            raise ValidationError(f"'{shown(l.get('name'))}' is not a valid index list name (letters, digits and "
-                                  'underscore; must not start with a digit)', shown(l.get('name')))
-        if l['name'] in RESERVED:
-            raise ValidationError(f"'{l['name']}' is a reserved name", l['name'])
+        named = l.get('name') if isinstance(l, dict) else None
+        if not NAME_RE.fullmatch(_text(named)):
+            said = _shown(js_text_of(l, 'name'))
+            raise ValidationError(f"'{said}' is not a valid index list name (letters, digits and underscore; must "
+                                  'not start with a digit)', said)
+        if js_key(named) in RESERVED:
+            raise ValidationError(f"'{named}' is a reserved name", named)
         seen: Set[str] = set()
         for i in l.get('indices') or []:
-            name = _check_index_name(i if isinstance(i, str) else (i or {}).get('name'), l['name'])
+            name = _check_index_name(_index_name(i), named)
             if name in seen:
-                raise ValidationError(f"'{name}' appears twice in index list '{l['name']}'. Two indices of the same "
-                                      'name are one address for two positions: everything indexed by the list '
-                                      'would carry a slot nothing can reach.', l['name'])
+                raise ValidationError(f"'{name}' appears twice in index list '{js_text(named)}'. Two indices of the "
+                                      'same name are one address for two positions: everything indexed by the list '
+                                      'would carry a slot nothing can reach.', named)
             seen.add(name)
 
-    def names_of(l: Dict[str, Any]) -> Set[str]:
-        return {i if isinstance(i, str) else (i or {}).get('name') for i in l.get('indices') or []}
+    def names_of(l: Dict[str, Any]) -> Set[Any]:
+        return {js_key(_index_name(i)) for i in l.get('indices') or []}
 
     for l in raw_lists or []:
-        if not isinstance(l, dict) or l.get('derived') or not isinstance(l.get('mapping'), dict):
+        if js_truthy(l.get('derived')) or not isinstance(l.get('mapping'), dict):
             continue
-        target = next((x for x in raw_lists if isinstance(x, dict) and x.get('name') == l['mapping'].get('to')), None)
+        target = next((x for x in raw_lists if x.get('name') == l['mapping'].get('to')), None)
         if target is None:
             continue
         own = names_of(l)
         theirs = names_of(target)
+        said = js_text(l['name'])
         for pair in l['mapping'].get('pairs') or []:
-            if (pair or {}).get('from') not in own:
-                raise ValidationError(f"Index list '{l['name']}' maps '{shown((pair or {}).get('from'))}', which is "
-                                      'not one of its indices', l['name'])
-            if (pair or {}).get('to') not in theirs:
-                raise ValidationError(f"Index list '{l['name']}' maps '{pair.get('from')}' onto "
-                                      f"'{shown(pair.get('to'))}', which is not an index of '{target['name']}'",
-                                      l['name'])
+            frm, to = (pair.get('from'), pair.get('to')) if isinstance(pair, dict) else (None, None)
+            if js_key(frm) not in own:
+                raise ValidationError(f"Index list '{said}' maps '{_shown(js_text_of(pair, 'from'))}', which is not "
+                                      'one of its indices', l['name'])
+            if js_key(to) not in theirs:
+                raise ValidationError(f"Index list '{said}' maps '{js_text(frm)}' onto "
+                                      f"'{_shown(js_text_of(pair, 'to'))}', which is not an index of "
+                                      f"'{js_text(target['name'])}'", l['name'])
     out = []
     for l in raw_lists or []:
-        d: Dict[str, Any] = {'name': l.get('name'), 'for_contaminants': bool(l.get('for_contaminants'))}
+        d: Dict[str, Any] = {'name': _one_name(l.get('name')),
+                             'for_contaminants': js_truthy(l.get('for_contaminants'))}
         for key in ('for_nuclides', 'for_scenarios', 'for_elements'):
-            if l.get(key):
+            if js_truthy(l.get(key)):
                 d[key] = True
-        if l.get('sub_set_of'):
-            d['sub_set_of'] = l['sub_set_of']
-        if l.get('mapping'):
-            d['mapping'] = l['mapping']
-        if l.get('comment'):
-            d['comment'] = l['comment']
-        if l.get('derived'):
+        for key in ('sub_set_of', 'mapping', 'comment'):
+            if js_truthy(l.get(key)):
+                d[key] = l[key]
+        if js_truthy(l.get('derived')):
             d['derived'] = True
-        if l.get('auto'):
-            d['auto'] = l['auto']
-        if l.get('note'):
-            d['note'] = l['note']
+        for key in ('auto', 'note'):
+            if js_truthy(l.get(key)):
+                d[key] = l[key]
         idx = []
         for i in l.get('indices') or []:
             if isinstance(i, str):
                 idx.append({'name': i, 'enabled': True})
             else:
                 e = {'name': i.get('name'), 'enabled': i.get('enabled') is not False}
-                if str(i.get('unit') or '').strip(JS_WHITESPACE):
-                    e['unit'] = str(i['unit']).strip(JS_WHITESPACE)
+                unit = _text(i.get('unit')).strip(JS_WHITESPACE)
+                if unit:
+                    e['unit'] = unit
                 idx.append(e)
         d['indices'] = idx
         out.append(d)
@@ -403,8 +426,13 @@ def normalise_series(raw: Any) -> List[Dict[str, Any]]:
 def series_kind_of(spec: Dict[str, Any]) -> str:
     if isinstance(spec.get('times'), list):
         return 'times'
-    named = str(spec.get('kind') if spec.get('kind') is not None else spec.get('spacing') or 'log')
+    named = js_text(next((spec[k] for k in ('kind', 'spacing') if spec.get(k) is not None), 'log'))
     return 'linear' if named == 'linear' else ('times' if named == 'times' else 'log')
+
+
+def _gone(v: Any) -> bool:
+    """Whether one of a point's two numbers is not there: nothing, or text with nothing in it."""
+    return v is None or (isinstance(v, str) and v.strip(JS_WHITESPACE) == '')
 
 
 def normalise_points(points: Any, block_name: str) -> List[List[Any]]:
@@ -412,27 +440,14 @@ def normalise_points(points: Any, block_name: str) -> List[List[Any]]:
         return []
     if not isinstance(points, list):
         raise ValidationError('Lookup points must be a list of [x, y] pairs', block_name)
-    pairs = points
-    if (len(points) == 2 and isinstance(points[0], list) and isinstance(points[1], list)
-            and len(points[0]) == len(points[1])
-            and all(isinstance(v, (int, float, str)) and not isinstance(v, bool) for v in points[0])
-            and len(points[0]) != 2):
-        pairs = [[x, points[1][i]] for i, x in enumerate(points[0])]
     out = []
-    for i, pt in enumerate(pairs):
-        if isinstance(pt, list):
-            x = pt[0] if len(pt) > 0 else None
-            y = pt[1] if len(pt) > 1 else None
-            pdf = pt[2] if len(pt) > 2 else None
-        elif isinstance(pt, dict):
-            x, y, pdf = pt.get('x'), pt.get('y'), pt.get('pdf')
-        else:
-            x = y = pdf = None
-        nx, ny = js_number(x) if x is not None else math.nan, js_number(y) if y is not None else math.nan
+    for i, pt in enumerate(point_pairs(points)):
+        x, y, pdf = [*(pt if isinstance(pt, list) else []), None, None, None][:3]
+        nx, ny = (math.nan if _gone(v) else js_number(v) for v in (x, y))
         if not math.isfinite(nx) or not math.isfinite(ny):
-            raise ValidationError(f'Lookup point {i + 1} is ({js_text(x)}, {js_text(y)}); both parts must be numbers',
-                                  block_name)
-        out.append([nx, ny, pdf] if pdf else [nx, ny])
+            sx, sy = ('nothing' if _gone(v) else js_text(v) for v in (x, y))
+            raise ValidationError(f'Lookup point {i + 1} is ({sx}, {sy}); both parts must be numbers', block_name)
+        out.append([nx, ny, pdf] if js_truthy(pdf) else [nx, ny])
     return out
 
 
@@ -440,12 +455,10 @@ def normalise_targets(targets: Any, block_name: str) -> List[str]:
     if targets is None:
         return []
     if isinstance(targets, str):
-        lst: Any = targets.split('+')
-    elif isinstance(targets, list):
-        lst = targets
-    else:
+        return joined_targets(targets)
+    if not isinstance(targets, list):
         raise ValidationError('Aggregate targets must be a list of block names', block_name)
-    return [str(t).strip(JS_WHITESPACE) for t in lst if str(t).strip(JS_WHITESPACE) != '']
+    return [t for t in (js_text(t).strip(JS_WHITESPACE) for t in targets) if t]
 
 
 def normalise_entry_index(index: Any, material_list_name: Optional[str], dims: Sequence[str]) -> Dict[str, str]:
@@ -463,8 +476,8 @@ def normalise_entry_index(index: Any, material_list_name: Optional[str], dims: S
                                   'dimension(s)')
         return {dims[i]: v for i, v in enumerate(index) if v is not None}
     if not isinstance(index, dict):
-        raise ValidationError(f"Entry index '{index}' is not an index: write it as a name, a list of names, or an "
-                              'object keyed by index list.')
+        raise ValidationError(f"Entry index '{js_text(index)}' is not an index: write it as a name, a list of names, "
+                              'or an object keyed by index list.')
     return dict(index)
 
 
@@ -474,6 +487,8 @@ def normalise_entries(raw: Dict[str, Any], kind: str, material_list_name: Option
     keys = VALUE_KEYS[kind]
     for e in raw.get('entries') or []:
         if not isinstance(e, dict):
+            # Of no index and with no value: it stands for nothing, in its place.
+            out.append({'index': {}})
             continue
         index = normalise_entry_index(e.get('index'), material_list_name, dims)
         values = {k: e[k] for k in keys if k in e}
@@ -484,6 +499,11 @@ def normalise_entries(raw: Dict[str, Any], kind: str, material_list_name: Option
         if 'non_negative' in values:
             v = values['non_negative']
             values['non_negative'] = v is not False and v != 'false' and v != 0
+        if kind == 'trigger' and 'direction' in values:
+            # In the words the block's own is read in; one left empty is the block's.
+            d = values.pop('direction')
+            if d is not None and d != '':
+                values['direction'] = DIRECTION_FROM_ECO.get(js_text(d).strip(JS_WHITESPACE).upper()) or d
         if kind == 'farfield' and material_list_name and material_list_name in index:
             values = {k: v for k, v in values.items() if k in FARF_NUCLIDE_KEYS}
         if kind == 'waste_package' and material_list_name and material_list_name in index:
@@ -492,10 +512,9 @@ def normalise_entries(raw: Dict[str, Any], kind: str, material_list_name: Option
     init = raw.get('initial')
     if kind == 'compartment' and isinstance(init, dict) and material_list_name:
         for nuc, v in init.items():
-            out.append({'index': {material_list_name: nuc}, 'initial': str(v)})
-    vbn = raw.get('values_by_nuclide')
-    if kind == 'parameter' and vbn and material_list_name:
-        for nuc, v in vbn.items():
+            out.append({'index': {material_list_name: nuc}, 'initial': js_text(v)})
+    if kind == 'parameter' and material_list_name:
+        for nuc, v in _members(raw.get('values_by_nuclide')).items():
             out.append({'index': {material_list_name: nuc}, 'value': js_number(v)})
     return out
 
@@ -505,15 +524,16 @@ def normalise_actions(raw: Any) -> List[Dict[str, Any]]:
         return []
     out = []
     for a in raw:
-        if not isinstance(a, dict):
+        if not isinstance(a, (dict, list)):
             continue
-        d: Dict[str, Any] = {'kind': str(a.get('kind') if a.get('kind') is not None else 'move'),
-                             'fraction': str(a.get('fraction') if a.get('fraction') is not None else '1')}
+        a = a if isinstance(a, dict) else {}
+        d: Dict[str, Any] = {'kind': 'move' if a.get('kind') is None else js_text(a['kind']),
+                             'fraction': '1' if a.get('fraction') is None else js_text(a['fraction'])}
         if d['kind'] == 'fail':
-            d['block'] = None if a.get('block') is None else str(a['block'])
+            d['block'] = None if a.get('block') is None else js_text(a['block'])
         else:
-            d['from'] = None if a.get('from') is None else str(a['from'])
-            d['to'] = None if a.get('to') is None or a.get('to') == '' else str(a['to'])
+            d['from'] = None if a.get('from') is None else js_text(a['from'])
+            d['to'] = None if a.get('to') is None or a.get('to') == '' else js_text(a['to'])
         out.append(d)
     return out
 
@@ -542,12 +562,14 @@ class Project:
         if unread:
             raise ValidationError(unread)
         self.name = raw.get('name') if raw.get('name') is not None else 'Untitled project'
-        self.description = raw.get('description') or ''
+        self.description = raw.get('description') if raw.get('description') is not None else ''
         sim = dict(DEFAULT_SIMULATION)
-        sim.update(raw.get('simulation') or {})
+        sim.update(_members(raw.get('simulation')))
         self.simulation = sim
         for key in ('start_time', 'end_time', 'output_points', 'rtol', 'abstol'):
             v = sim.get(key)
+            if v is None and key in ('start_time', 'end_time'):
+                sim[key] = 0  # what null counts as, compared and calculated with
             if v is None or (isinstance(v, (int, float)) and not isinstance(v, bool)):
                 continue
             n = js_number(v)
@@ -581,7 +603,7 @@ class Project:
                 sim.pop(key, None)
                 continue
             if v not in allowed:
-                raise ValidationError(f"'{v}' is not a {key.replace('_', ' ')} ({', '.join(allowed)})")
+                raise ValidationError(f"'{js_text(v)}' is not a {key.replace('_', ' ')} ({', '.join(allowed)})")
         sim['norm_control'] = js_truthy_switch(sim.get('norm_control'), False)
         sim['bdf'] = js_truthy_switch(sim.get('bdf'), False)
         sim['non_negative'] = js_truthy_switch(sim.get('non_negative', True), True)
@@ -594,34 +616,34 @@ class Project:
         sim['seed'] = int(math.floor(s + 0.5)) if math.isfinite(s) else 1
         if sim.get('sampling') != 'random':
             sim['sampling'] = 'latin'
-        if sim.get('time_unit') not in TIME_UNITS:
-            raise ValidationError(f"Unknown time unit '{sim.get('time_unit')}'")
+        if js_key(sim.get('time_unit')) not in TIME_UNITS:
+            raise ValidationError(f"Unknown time unit '{js_text(sim.get('time_unit'))}'")
         if sim.get('spacing') not in SPACINGS:
-            raise ValidationError(f"'{sim.get('spacing')}' is not a way of choosing output times "
+            raise ValidationError(f"'{js_text(sim.get('spacing'))}' is not a way of choosing output times "
                                   f"({', '.join(SPACINGS)})")
         self.output_times = normalise_series(sim.get('output_times'))
         sim['output_times'] = self.output_times
         self.output_mode = 'solver' if sim['spacing'] == 'solver' else ('both' if sim['spacing'] == 'both' else 'grid')
         self.solver_points = self.output_mode != 'grid'
 
-        self.nuclides = list(raw.get('nuclides') or [])
-        self.decay_unit = str(raw.get('decay_unit') if raw.get('decay_unit') is not None else 'Bq').strip(JS_WHITESPACE)
+        self.nuclides = list(raw['nuclides']) if isinstance(raw.get('nuclides'), (list, str)) else []
+        self.decay_unit = js_text('Bq' if raw.get('decay_unit') is None else raw['decay_unit']).strip(JS_WHITESPACE)
         ceiling = js_number(sim.get('decay_ceiling')) if sim.get('decay_ceiling') is not None else math.nan
         self.decay_ceiling = ceiling if math.isfinite(ceiling) and ceiling > 0 else math.inf
         if self.decay_unit not in DECAY_UNITS:
             raise ValidationError(f"Unknown decay unit '{self.decay_unit}' ({' or '.join(DECAY_UNITS)})")
-        self.half_lives_override = dict(raw.get('half_lives') or {})
+        self.half_lives_override = _members(raw.get('half_lives'))
         self.half_lives: Dict[str, float] = {n: h for n, h in _icrp_half_lives().items()}
         for nuc, v in self.half_lives_override.items():
             if v is None:
                 continue
-            if re.fullmatch(r'stable|inf(inity)?', str(v).strip(JS_WHITESPACE), re.I | re.A):
+            if re.fullmatch(r'stable|inf(inity)?', js_text(v).strip(JS_WHITESPACE), re.I | re.A):
                 self.half_lives[nuc] = math.inf
                 continue
             years = js_number(v)
             if not math.isfinite(years) or years <= 0:
                 raise ValidationError(f"The half-life of '{nuc}' must be a number of years greater than zero, or "
-                                      f"'stable' -- '{v}' is neither.", nuc)
+                                      f"'stable' -- '{js_text(v)}' is neither.", nuc)
             self.half_lives[nuc] = years
         # A list stated -- an empty one too, which means no decay chains --
         # replaces the default pairs, as the application reads it.
@@ -646,7 +668,7 @@ class Project:
 
         declared = desugar_nuclides(raw)
         lists = derive_block_lists(derive_elements(declared), raw)
-        self._derived_lists = {l['name'] for l in lists if l.get('derived')}
+        self._derived_lists = {l['name'] for l in lists if isinstance(l, dict) and l.get('derived')}
         self.index_lists = normalise_index_lists(lists)
         try:
             self.index_space = IndexSpace(self.index_lists)
@@ -668,15 +690,20 @@ class Project:
         self.blocks: Dict[str, List[Dict[str, Any]]] = {}
         for collection in BLOCK_COLLECTIONS:
             kind = KIND_OF[collection]
-            self.blocks[collection] = [self._block(b, kind) for b in raw.get(collection) or [] if isinstance(b, dict)]
+            # What is no object is a block that says nothing, not even its name: refused with it.
+            self.blocks[collection] = [self._block(b if isinstance(b, dict) else {}, kind)
+                                       for b in raw.get(collection) or []]
+
+        def listed(paths: Any) -> List[str]:
+            """The sub-systems a list of the file names, each of them once."""
+            texts = (_text(p).strip(JS_WHITESPACE) for p in paths) if isinstance(paths, list) else ()
+            return list(dict.fromkeys(t for t in texts if t))
 
         self.disabled: Set[str] = set()
-        self.disabled_systems = [str(p).strip(JS_WHITESPACE) for p in (raw.get('disabled_systems') or [])
-                                 if p is not None and str(p).strip(JS_WHITESPACE)] \
-            if isinstance(raw.get('disabled_systems'), list) else []
+        self.disabled_systems = listed(raw.get('disabled_systems'))
 
         def off_by_system(block: Dict[str, Any]) -> Optional[str]:
-            home = block.get('system') or ''
+            home = system_of(block)
             if not home:
                 return None
             hits = sorted((p for p in self.disabled_systems if is_within(home, p)), key=len)
@@ -699,21 +726,42 @@ class Project:
             if off:
                 self.switched_off[collection] = off
         self.systems = system_paths(raw.get('systems') or [], raw.get('transports') or [],
-                                    (b.get('system') or '' for c in COLLECTIONS for b in raw.get(c) or []
+                                    (system_of(b) for c in COLLECTIONS for b in raw.get(c) or []
                                      if isinstance(b, dict)))
-        self.transports = list(dict.fromkeys(
-            str(p if p is not None else '').strip(JS_WHITESPACE) for p in raw.get('transports') or []
-            if str(p if p is not None else '').strip(JS_WHITESPACE))) if isinstance(raw.get('transports'), list) else []
+        self.transports = listed(raw.get('transports'))
         for p in self.disabled_systems:
             if p not in self.systems:
                 raise ValidationError(f"'{p}' is listed as a disabled sub-system, but there is no sub-system of that "
                                       'name', p)
         self._resolve_endpoints()
-        self.layout = dict(raw.get('layout') or {})
+        self.layout = _members(raw.get('layout'))
         self.shapes = copy.deepcopy(raw.get('shapes')) if isinstance(raw.get('shapes'), list) else []
         self.derived = copy.deepcopy(raw.get('derived')) if isinstance(raw.get('derived'), list) else []
-        self.view = dict(raw['view']) if raw.get('view') else None
+        self.view = _members(raw['view']) if js_truthy(raw.get('view')) else None
         self.validate()
+        if not all(isinstance(i['name'], str) for l in self.index_lists for i in l['indices']):
+            self._name_indices_in_text()
+
+    def _name_indices_in_text(self) -> None:
+        """Gives every index the text of its name, where a file has something else for one: a number, mostly. The
+        lists, their mappings and the entries' indices are held against each other as they are written
+        (:meth:`validate`); a run writes, joins and looks up names."""
+        for l in self.index_lists:
+            for i in l['indices']:
+                i['name'] = js_text(i['name'])
+            if l.get('mapping') and l['mapping'].get('pairs'):
+                l['mapping'] = {**l['mapping'], 'pairs': [{**p, 'from': js_text(p['from']), 'to': js_text(p['to'])}
+                                                          for p in l['mapping']['pairs']]}
+        self.nuclides = [n if n is None else js_text(n) for n in self.nuclides]
+        for b in [b for held in (self.blocks, self.switched_off) for bs in held.values() for b in bs]:
+            for e in b['entries']:
+                e['index'] = {name: v if v is None else js_text(v) for name, v in e['index'].items()}
+        live = self.scenario
+        self.index_space = IndexSpace(self.index_lists)
+        self.index_space.set_scenario(None if live is None else js_text(live))
+        self.scenario, self.scenarios = self.index_space.scenario, self.index_space.scenarios()
+        if self.chains_override is None:
+            self.chains = [list(p) for p in _decay.default_chains(self.material_names)]
 
     def to_json(self) -> Dict[str, Any]:
         """The project as a file holds it (``toJSON``): the blocks that run and
@@ -740,7 +788,7 @@ class Project:
         if self.transports:
             out['transports'] = list(self.transports)
         if self.disabled_systems:
-            out['disabled_systems'] = list(dict.fromkeys(self.disabled_systems))
+            out['disabled_systems'] = list(self.disabled_systems)
         if self.systems:
             out['systems'] = list(self.systems)
         out['layout'] = self.layout
@@ -773,6 +821,8 @@ class Project:
     def _block(self, raw: Dict[str, Any], kind: str) -> Dict[str, Any]:
         base = {**copy.deepcopy(DEFAULTS[kind]), **raw}
         base['kind'] = kind
+        if 'name' in raw:
+            base['name'] = _one_name(raw['name'])
         role = raw.get('transport') if raw.get('transport') in TRANSPORT_ROLES.get(kind, ()) else None
         if role:
             base['transport'] = role
@@ -797,25 +847,24 @@ class Project:
         if kind == 'lookup':
             interp = raw.get('interpolation')
             base['interpolation'] = 'linear' if interp is None or interp == '' else (
-                INTERPOLATION_FROM_ECO.get(str(interp).strip(JS_WHITESPACE)) or interp)
-            base['cyclic'] = bool(raw.get('cyclic'))
-            base['argument'] = str(raw['argument']) if raw.get('argument') else None
+                INTERPOLATION_FROM_ECO.get(js_text(interp).strip(JS_WHITESPACE)) or interp)
+            base['cyclic'] = js_truthy(raw.get('cyclic'))
+            base['argument'] = js_text(raw['argument']) if js_truthy(raw.get('argument')) else None
             base['points'] = normalise_points(raw.get('points'), raw.get('name', ''))
         if kind in ('index_reduction', 'block_reduction'):
             op = raw.get('operation')
             base['operation'] = 'sum' if op is None or op == '' \
-                else (OPERATION_FROM_ECO.get(str(op).strip(JS_WHITESPACE)) or op)
+                else (OPERATION_FROM_ECO.get(js_text(op).strip(JS_WHITESPACE)) or op)
         if kind == 'index_reduction':
-            base['target'] = None if raw.get('target') is None else str(raw['target'])
+            base['target'] = None if raw.get('target') is None else js_text(raw['target'])
             base['percentile'] = None if raw.get('percentile') is None else js_number(raw['percentile'])
         if kind == 'block_reduction':
             base['targets'] = normalise_targets(raw.get('targets'), raw.get('name', ''))
         if kind == 'function':
             given = raw.get('parameters') if isinstance(raw.get('parameters'), list) else []
-            base['parameters'] = [str(p).strip(JS_WHITESPACE) for p in given
-                                  if p is not None and str(p).strip(JS_WHITESPACE)]
-            base['equation'] = '' if raw.get('equation') is None else str(raw['equation'])
-            base['system'] = raw.get('system') or ''
+            base['parameters'] = [p for p in (_text(p).strip(JS_WHITESPACE) for p in given) if p]
+            base['equation'] = _text(raw.get('equation'))
+            base['system'] = '' if raw.get('system') is None else raw['system']
             base['index_lists'] = []
             base['entries'] = []
             base['qname'] = qualified_name(base)
@@ -857,7 +906,7 @@ class Project:
         if kind == 'trigger':
             d = raw.get('direction')
             base['direction'] = 'rising' if d is None or d == '' else (
-                DIRECTION_FROM_ECO.get(str(d).strip(JS_WHITESPACE).upper()) or d)
+                DIRECTION_FROM_ECO.get(js_text(d).strip(JS_WHITESPACE).upper()) or d)
         base['index_lists'] = self._dimensions_for(raw, kind)
         if kind == 'event':
             base['index_lists'] = []
@@ -873,7 +922,7 @@ class Project:
         base['unit'] = unit
         if base.get('transport') in ('number', 'counter'):
             base['unit'] = ''
-        base['system'] = raw.get('system') or ''
+        base['system'] = '' if raw.get('system') is None else raw['system']
         base['qname'] = qualified_name(base)
         base['entries'] = normalise_entries(raw, kind, self.nuclide_list_name, base['index_lists'])
         if kind == 'transfer':
@@ -882,7 +931,7 @@ class Project:
                        and (e['multiply_by_donor'] is not False) != base['multiply_by_donor']), -1)
             if at >= 0:
                 index = base['entries'][at].get('index') if at < len(base['entries']) else None
-                where = ', '.join(str(v) for v in (index or {}).values()) or 'one of its entries'
+                where = ', '.join(_text(v) for v in (index or {}).values()) or 'one of its entries'
                 said = ('It multiplies its rate by the donor' if base['multiply_by_donor']
                         else 'Its rate is an absolute flux')
                 raise ValidationError(
@@ -890,16 +939,16 @@ class Project:
                     'the rate a coefficient or a flux, and gives it its unit -- so a model that needs both has two '
                     'transfers between the same compartments: one by the donor and one an absolute flux, each with '
                     'a zero rate where the other applies.', base.get('name'))
-        if isinstance(base.get('initial'), dict):
+        if isinstance(base.get('initial'), (dict, list)):
             base['initial'] = '0'
         if kind == 'compartment':
             for holder in [base, *base['entries']]:
                 if 'dydt' not in holder:
                     continue
-                if holder['dydt'] is None or str(holder['dydt']).strip(JS_WHITESPACE) == '':
+                if _text(holder['dydt']).strip(JS_WHITESPACE) == '':
                     del holder['dydt']
                 else:
-                    holder['dydt'] = str(holder['dydt'])
+                    holder['dydt'] = js_text(holder['dydt'])
         value_key = VALUE_KEYS.get(kind, [None])[0]
         if value_key and 'default' in raw and value_key not in raw:
             base[value_key] = raw['default']
@@ -914,7 +963,8 @@ class Project:
             if name is None:
                 return ''
             cs = self.blocks.get('compartments', []) if hasattr(self, 'blocks') else []
-            c = next((x for x in cs if x['qname'] == name), None) or next((x for x in cs if x['name'] == name), None)
+            c = next((x for x in cs if x['qname'] == name), None) \
+                or next((x for x in cs if x.get('name') == name), None)
             return str(c.get('unit') or '').strip(JS_WHITESPACE) if c else ''
 
         def per(q: str) -> str:
@@ -925,6 +975,14 @@ class Project:
             return per(u) if u else ''
         if block.get('multiply_by_donor') is not False:
             return f'1/{t}'
+        # What leaves a far-field path or a set of waste packages is that block's own value, an inventory per unit time
+        # already: in its unit as it stands, or in the one a run gives it where it states none.
+        releases = [f for key in ('farfields', 'waste_packages') for f in self._raw.get(key) or [] if isinstance(f, dict)]
+        release = next((f for f in releases if qualified_name(f) == block.get('from')), None) \
+            or next((f for f in releases if f.get('name') == block.get('from')), None)
+        if release is not None:
+            stated = release.get('unit')
+            return f'{self.decay_unit}/{t}' if stated is None else js_text(stated).strip(JS_WHITESPACE)
         u = unit_of(block.get('from') if block.get('from') is not None else block.get('to'))
         return per(u) if u else ''
 
@@ -1018,8 +1076,7 @@ class Project:
                     if isinstance(b, dict) and b.get('name'):
                         self._ends_by_name[qualified_name(b)] = b
         ends = self._ends_by_name
-        q = resolve_reference(name, '', lambda n: n in ends) or name
-        end = ends.get(q)
+        end = ends.get(resolve_reference(name, '', lambda n: n in ends)) if isinstance(name, str) else None
         if end is None:
             return None
         if isinstance(end.get('index_lists'), list):
@@ -1041,7 +1098,7 @@ class Project:
                 raise ValidationError(str(e), raw.get('name')) from None
             for d in dims:
                 if not self.index_space.has(d):
-                    raise ValidationError(f"Unknown index list '{d}'", raw.get('name'))
+                    raise ValidationError(f"Unknown index list '{js_text(d)}'", raw.get('name'))
                 lst = next((l for l in self.index_lists if l['name'] == d), None)
                 if not list_applies(lst, kind):
                     raise ValidationError(list_applies_why(lst, kind), raw.get('name'))
@@ -1080,7 +1137,8 @@ class Project:
         for conn in self.blocks['transfers'] + self.blocks['inflows']:
             for end in ('from', 'to'):
                 ref = conn.get(end)
-                if ref is None:
+                # What is no text names nothing: it is left for `validate`, which quotes it.
+                if not isinstance(ref, str):
                     continue
                 conn[end] = ref if known(ref) else (resolve_reference(ref, conn.get('system') or '', known) or ref)
         self._follow_disabled_ends()
@@ -1089,12 +1147,12 @@ class Project:
         self.implicitly_disabled = dict(self.off_reasons)
         kept = []
         for t in self.blocks['transfers']:
-            if t.get('from') is not None and t['from'] in self.disabled:
+            if js_key(t.get('from')) in self.disabled:
                 self.implicitly_disabled[t['qname']] = (f"its donor '{t['from']}' is disabled, so there is no "
                                                         'inventory for it to move')
                 self.disabled.add(t['qname'])
                 continue
-            if t.get('to') is not None and t['to'] in self.disabled:
+            if js_key(t.get('to')) in self.disabled:
                 self.implicitly_disabled[f"{t['qname']}#to"] = (f"it flows into '{t['to']}', which is disabled, so "
                                                                 'what it moves leaves the model')
                 t['to'] = None
@@ -1102,7 +1160,7 @@ class Project:
         self.blocks['transfers'] = kept
         kept = []
         for s in self.blocks['inflows']:
-            if s.get('to') is not None and s['to'] in self.disabled:
+            if js_key(s.get('to')) in self.disabled:
                 self.implicitly_disabled[s['qname']] = (f"it flows into '{s['to']}', which is disabled, so there is "
                                                         'nothing for it to feed')
                 self.disabled.add(s['qname'])
@@ -1130,13 +1188,14 @@ class Project:
                  'waste_packages', 'events', 'functions']
         everything = [b for c in order for b in self.blocks[c]]
         for b in everything:
-            if not b.get('name') or not NAME_RE.fullmatch(str(b['name'])):
-                raise ValidationError(f"'{b.get('name')}' is not a valid name (letters, digits and underscore; must "
-                                      'not start with a digit)', b.get('name'))
-            if b['name'] in RESERVED:
+            if not js_truthy(b.get('name')) or not NAME_RE.fullmatch(js_text(b['name'])):
+                raise ValidationError(f"'{js_text_of(b, 'name')}' is not a valid name (letters, digits and "
+                                      'underscore; must not start with a digit)', b.get('name'))
+            if js_key(b['name']) in RESERVED:
                 raise ValidationError(f"'{b['name']}' is a reserved name", b['name'])
-            if not is_valid_path(b.get('system')):
-                raise ValidationError(f"'{b.get('system')}' is not a valid sub-system path", b['qname'])
+            home = system_of(b)
+            if js_truthy(b['system']) and not all(map(NAME_RE.fullmatch, home.split('.'))):
+                raise ValidationError(f"'{home}' is not a valid sub-system path", b['qname'])
             if b['qname'] in self.systems:
                 raise ValidationError(f"'{b['qname']}' is both a block and a sub-system, and the two cannot share a "
                                       'name', b['qname'])
@@ -1152,14 +1211,14 @@ class Project:
                 if math.isfinite(v) and v > 0:
                     continue
                 where = holder.get('index') if holder is not c else None
-                at = f" for {', '.join(where.values())}" if where else ''
+                at = f" for {', '.join(map(_text, where.values()))}" if where else ''
                 raise ValidationError(f"Absolute tolerance{at} must be a number greater than zero "
                                       f"(got {js_text(holder['abstol'])})", c['qname'])
         compartments = {c['qname'] for c in self.blocks['compartments']}
         paths = {b['qname'] for b in self.blocks['farfields'] + self.blocks['waste_packages']}
         releasing: Dict[str, str] = {}
         for t in self.blocks['transfers']:
-            if t.get('from') is None or t['from'] not in paths:
+            if js_key(t.get('from')) not in paths:
                 continue
             held = releasing.get(t['from'])
             if held:
@@ -1169,10 +1228,10 @@ class Project:
                                       'release twice what the block let go.', t['name'])
             releasing[t['from']] = t['name']
         for t in self.blocks['transfers']:
-            if t.get('from') is not None and t['from'] not in compartments and t['from'] not in paths:
-                raise ValidationError(f"Unknown source compartment '{t['from']}'", t['name'])
-            if t.get('to') is not None and t['to'] not in compartments and t['to'] not in paths:
-                raise ValidationError(f"Unknown target compartment '{t['to']}'", t['name'])
+            for end, what in (('from', 'source'), ('to', 'target')):
+                if t.get(end) is not None and not (isinstance(t[end], str) and (t[end] in compartments
+                                                                                or t[end] in paths)):
+                    raise ValidationError(f"Unknown {what} compartment '{js_text(t[end])}'", t['name'])
             if t.get('from') is not None and t['from'] in paths:
                 if t.get('multiply_by_donor') is not False:
                     raise ValidationError(f"'{t['from']}' is a far-field path, so there is no single donor inventory "
@@ -1186,8 +1245,9 @@ class Project:
             if t.get('from') == t.get('to'):
                 raise ValidationError(f"Source and target are both '{t.get('from')}'", t['name'])
         for s in self.blocks['inflows']:
-            if s.get('to') not in compartments and s.get('to') not in paths:
-                raise ValidationError(f"Unknown target compartment '{s.get('to')}'", s['name'])
+            if js_key(s.get('to')) not in compartments and js_key(s.get('to')) not in paths:
+                raise ValidationError('A source needs a compartment to go into' if s.get('to') is None
+                                      else f"Unknown target compartment '{js_text(s['to'])}'", s['name'])
         holds = {b['qname']: b for b in self.blocks['compartments'] + self.blocks['farfields']
                  + self.blocks['waste_packages']}
 
@@ -1225,7 +1285,7 @@ class Project:
                                       'carries.', f['qname'])
         for l in self.blocks['lookups']:
             if l['interpolation'] not in INTERPOLATIONS:
-                raise ValidationError(f"'{l['interpolation']}' is not an interpolation rule "
+                raise ValidationError(f"'{js_text(l['interpolation'])}' is not an interpolation rule "
                                       f"({', '.join(INTERPOLATIONS)})", l['qname'])
             if l.get('argument') is not None and not NAME_RE.fullmatch(str(l['argument'])):
                 raise ValidationError(f"'{l['argument']}' is not a valid argument name", l['qname'])
@@ -1242,7 +1302,8 @@ class Project:
                 seen.add(p)
         for o in self.blocks['index_reductions']:
             if o['operation'] not in OPERATIONS:
-                raise ValidationError(f"'{o['operation']}' is not a reduction ({', '.join(OPERATIONS)})", o['qname'])
+                raise ValidationError(f"'{js_text(o['operation'])}' is not a reduction ({', '.join(OPERATIONS)})",
+                                      o['qname'])
             # `!(p >= 0 && p <= 100)`, where JavaScript compares null as 0: a percentile
             # left out is the 0th, the least.
             pc = o.get('percentile')
@@ -1252,33 +1313,34 @@ class Project:
                 raise ValidationError('An index operation needs a block to reduce', o['qname'])
         for m in self.blocks['min_maxes']:
             if m['operation'] not in EXTREMES:
-                raise ValidationError(f"'{m['operation']}' is not a min/max operation ({', '.join(EXTREMES)})",
+                raise ValidationError(f"'{js_text(m['operation'])}' is not a min/max operation ({', '.join(EXTREMES)})",
                                       m['qname'])
         for e in self.blocks['triggers']:
-            if e['direction'] not in DIRECTIONS:
-                raise ValidationError(f"'{e['direction']}' is not a crossing direction ({', '.join(DIRECTIONS)})",
-                                      e['qname'])
+            for direction in [e['direction'], *(x['direction'] for x in e['entries'] if 'direction' in x)]:
+                if direction not in DIRECTIONS:
+                    raise ValidationError(f"'{js_text(direction)}' is not a crossing direction "
+                                          f"({', '.join(DIRECTIONS)})", e['qname'])
         for a in self.blocks['block_reductions']:
             if a['operation'] not in AGGREGATE_OPERATIONS:
-                raise ValidationError(f"'{a['operation']}' is not a reduction an aggregate can do "
+                raise ValidationError(f"'{js_text(a['operation'])}' is not a reduction an aggregate can do "
                                       f"({', '.join(AGGREGATE_OPERATIONS)})", a['qname'])
             if not a['targets'] and not any(e.get('targets') for e in a['entries']):
                 raise ValidationError('An aggregate needs at least one block to reduce', a['qname'])
-        unknown = [n for n in self.nuclide_names if self.half_lives.get(n) is None]
+        unknown = [n for n in map(js_text, self.nuclide_names) if self.half_lives.get(n) is None]
         if unknown:
             raise ValidationError(f"No half-life for {', '.join(unknown)}. Set one under Radionuclides on the Index "
                                   'lists tab -- or type "stable" there for a nuclide that does not decay -- or give it '
                                   'under "half_lives" in the project file.')
         for b in everything:
             for entry in b['entries']:
-                for list_name, index_name in (entry.get('index') or {}).items():
+                for list_name, named in (entry.get('index') or {}).items():
                     if not self.index_space.has(list_name):
                         raise ValidationError(f"Entry refers to unknown index list '{list_name}'", b['name'])
                     if list_name not in b['index_lists']:
                         raise ValidationError(f"Entry is keyed by '{list_name}', which '{b['name']}' is not indexed by",
                                               b['name'])
-                    if not any(i['name'] == index_name for i in self.index_space.get(list_name).indices):
-                        raise ValidationError(f"'{index_name}' is not an index of '{list_name}'", b['name'])
+                    if not any(i['name'] == named for i in self.index_space.get(list_name).indices):
+                        raise ValidationError(f"'{js_text(named)}' is not an index of '{list_name}'", b['name'])
         sim = self.simulation
         start, end = sim['start_time'], sim['end_time']
         if not (end > start):
@@ -1292,7 +1354,10 @@ class Project:
         if counted and not (points is not None and points >= 2):
             raise ValidationError('At least 2 output points are required')
         if counted and points is not None and points > MAX_OUTPUT_POINTS:
-            raise ValidationError(f'{points} output points is more than this can report ({MAX_OUTPUT_POINTS}).')
+            raise ValidationError(f'{js_text(points)} output points is more than this can report '
+                                  f'({MAX_OUTPUT_POINTS}). Every point is a row of every state, so the results would '
+                                  "be larger than the memory available. Use the solver's own points, or a list of "
+                                  'series, if you need detail somewhere particular.')
         for key, label in (('rtol', 'Relative'), ('abstol', 'Absolute')):
             v = js_number(sim.get(key))
             if not (v > 0):
@@ -1334,12 +1399,12 @@ class Project:
 
 
 def _json(x: Any) -> str:
-    import json
-    return json.dumps(x)
+    """``JSON.stringify(x)``."""
+    return dumps(x, 0)
 
 
 def _transport_operation(op: Any) -> Optional[str]:
-    v = str(op if op is not None else '').strip(JS_WHITESPACE).lower()
+    v = _text(op).strip(JS_WHITESPACE).lower()
     if not v:
         return None
     if v in ('sum', 'mean'):
@@ -1350,14 +1415,14 @@ def _transport_operation(op: Any) -> Optional[str]:
 
 
 def _transport_argument(arg: Any) -> Optional[str]:
-    v = str(arg if arg is not None else '').strip(JS_WHITESPACE).lower()
+    v = _text(arg).strip(JS_WHITESPACE).lower()
     if not v:
         return None
     return v if v in ('all', 'point', 'range') else None
 
 
 def _extreme(name: Any) -> Optional[str]:
-    s = str(name if name is not None else '').strip(JS_WHITESPACE).upper()
+    s = _text(name).strip(JS_WHITESPACE).upper()
     return 'min' if s == 'MIN' else ('max' if s == 'MAX' else None)
 
 
@@ -1375,20 +1440,20 @@ def waste_problems(project: Project) -> List[Dict[str, Any]]:
     out = []
     for b in project.blocks['waste_packages']:
         name = b['qname']
-        f = b.get('failure') or 'never'
+        f = 'never' if b.get('failure') is None else b['failure']
         if f not in FAILURES:
             out.append({'name': name, 'field': 'failure',
-                        'message': f"'{f}' is not a way for packages to fail ({', '.join(FAILURES)})."})
+                        'message': f"'{js_text(f)}' is not a way for packages to fail ({', '.join(FAILURES)})."})
             continue
         for key in FAILURE_KEYS[f]:
-            if not str(b.get(key) if b.get(key) is not None else '').strip(JS_WHITESPACE):
+            if not _text(b.get(key)).strip(JS_WHITESPACE):
                 out.append({'name': name, 'field': key,
                             'message': f'Packages that fail {FAILURE_LABEL[f]} need {WASTE_LABEL[key].lower()}: a '
                                        'number or an equation.'})
 
         def num(key: str) -> Optional[float]:
             # Number('') is 0, so an empty field reads as 0 here, as in the application.
-            v = js_number(str(b.get(key) if b.get(key) is not None else '').strip(JS_WHITESPACE))
+            v = js_number(_text(b.get(key)).strip(JS_WHITESPACE))
             return v if math.isfinite(v) else None
 
         if f == 'uniform':
@@ -1406,13 +1471,14 @@ def waste_problems(project: Project) -> List[Dict[str, Any]]:
             n = js_number(b['packages'])
             if not (math.isfinite(n) and float(n).is_integer()) or n < 1:
                 out.append({'name': name, 'field': 'packages',
-                            'message': f"'{b['packages']}' is not a number of packages: a whole number, at least 1."})
+                            'message': f"'{js_text(b['packages'])}' is not a number of packages: a whole number, at "
+                                       'least 1.'})
         for values, where in [(b, None), *((e, e.get('index')) for e in b.get('entries') or [])]:
             def at(key: str) -> Optional[float]:
-                text = str(values.get(key) if values.get(key) is not None else '').strip(JS_WHITESPACE)
+                text = _text(values.get(key)).strip(JS_WHITESPACE)
                 v = js_number(text)
                 return v if text != '' and math.isfinite(v) else None
-            cell = f" (at {' · '.join(where.values())})" if where else ''
+            cell = f" (at {' · '.join(map(_text, where.values()))})" if where else ''
             irf = at('irf')
             if irf is not None and (irf < 0 or irf > 1):
                 out.append({'name': name, 'field': 'irf', 'message': f'The instant release fraction is between 0 and 1{cell}.'})
@@ -1427,24 +1493,31 @@ def disruption_problems(project: Project) -> List[Dict[str, Any]]:
     out = []
     wastes = {w['qname'] for w in project.blocks['waste_packages']}
     compartments = {c['qname'] for c in project.blocks['compartments']}
+
+    def missing(among: Set[str], name: Any, what: str, so: str) -> Optional[str]:
+        # One that is switched off is another mistake than a name that is nobody's.
+        if js_key(name) in project.disabled:
+            return f"'{name}' is disabled, so {so}. Enable '{name}', or disable this block as well."
+        return None if name in among else f"'{name}' is not {what}, so {so}."
+
     for b in project.blocks['events']:
         name = b['qname']
-        timing = b.get('timing') or 'at'
+        timing = 'at' if b.get('timing') is None else b['timing']
         if timing not in TIMINGS:
             out.append({'name': name, 'field': 'timing',
-                        'message': f"'{timing}' is not a way for an event to happen ({', '.join(TIMINGS)})."})
+                        'message': f"'{js_text(timing)}' is not a way for an event to happen ({', '.join(TIMINGS)})."})
             continue
-        if timing == 'at' and not str(b.get('at') or '').strip(JS_WHITESPACE):
+        if timing == 'at' and not _text(b.get('at')).strip(JS_WHITESPACE):
             out.append({'name': name, 'field': 'at', 'message': 'An event at a time needs the time: a number or an equation.'})
-        if timing == 'poisson' and not str(b.get('rate') or '').strip(JS_WHITESPACE):
+        if timing == 'poisson' and not _text(b.get('rate')).strip(JS_WHITESPACE):
             out.append({'name': name, 'field': 'rate', 'message': 'A random event needs its rate: occurrences per unit time.'})
         # Whether the name is a trigger is the build's to say, as for a snapshot's.
-        if timing == 'trigger' and not str(b.get('trigger') or '').strip(JS_WHITESPACE):
+        if timing == 'trigger' and not _text(b.get('trigger')).strip(JS_WHITESPACE):
             out.append({'name': name, 'field': 'trigger',
                         'message': 'An event set off by a trigger needs the trigger: name one.'})
 
         def num(text: Any) -> Optional[float]:
-            t = str(text if text is not None else '').strip(JS_WHITESPACE)
+            t = _text(text).strip(JS_WHITESPACE)
             if not t:
                 return None
             v = js_number(t)
@@ -1455,7 +1528,8 @@ def disruption_problems(project: Project) -> List[Dict[str, Any]]:
         if (timing == 'poisson' and num(b.get('from')) is not None and num(b.get('until')) is not None
                 and not (num(b.get('until')) > num(b.get('from')))):  # type: ignore[operator]
             out.append({'name': name, 'field': 'until',
-                        'message': f"The window ends ({num(b.get('until'))}) before it opens ({num(b.get('from'))})."})
+                        'message': f"The window ends ({js_text(num(b.get('until')))}) before it opens "
+                                   f"({js_text(num(b.get('from')))})."})
         for k, a in enumerate(normalise_actions(b.get('actions'))):
             field = f'actions[{k}]'
             if a['kind'] not in ACTIONS:
@@ -1463,23 +1537,23 @@ def disruption_problems(project: Project) -> List[Dict[str, Any]]:
                             'message': f"'{a['kind']}' is not something an event can do ({', '.join(ACTIONS)})."})
                 continue
             if a['kind'] == 'fail':
-                if not a.get('block'):
-                    out.append({'name': name, 'field': field, 'message': 'Which packages fail? Name a waste-package block.'})
-                elif a['block'] not in wastes:
-                    out.append({'name': name, 'field': field,
-                                'message': f"'{a['block']}' is not a set of waste packages, so it has no packages to fail."})
+                why = (missing(wastes, a['block'], 'a set of waste packages', 'it has no packages to fail') if a.get('block')
+                       else 'Which packages fail? Name a waste-package block.')
+                if why:
+                    out.append({'name': name, 'field': field, 'message': why})
             else:
-                if not a.get('from'):
-                    out.append({'name': name, 'field': field, 'message': 'Move what? Name a compartment.'})
-                elif a['from'] not in compartments:
-                    out.append({'name': name, 'field': field,
-                                'message': f"'{a['from']}' is not a compartment, so there is nothing to move out of it."})
-                if a.get('to') is not None and a['to'] not in compartments:
-                    out.append({'name': name, 'field': field,
-                                'message': f"'{a['to']}' is not a compartment, so nothing can be moved into it."})
+                why = (missing(compartments, a['from'], 'a compartment', 'there is nothing to move out of it') if a.get('from')
+                       else 'Move what? Name a compartment.')
+                if why:
+                    out.append({'name': name, 'field': field, 'message': why})
+                into = (None if a.get('to') is None
+                        else missing(compartments, a['to'], 'a compartment', 'nothing can be moved into it'))
+                if into:
+                    out.append({'name': name, 'field': field, 'message': into})
                 if a.get('to') is not None and a['to'] == a.get('from'):
                     out.append({'name': name, 'field': field, 'message': f"Moving {a['from']} into itself changes nothing."})
             f = num(a.get('fraction'))
             if f is not None and (f < 0 or f > 1):
-                out.append({'name': name, 'field': field, 'message': f'A share is between 0 and 1; {f} is not.'})
+                out.append({'name': name, 'field': field,
+                            'message': f'A share is between 0 and 1; {js_text(f)} is not.'})
     return out

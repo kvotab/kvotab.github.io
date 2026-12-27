@@ -1184,7 +1184,7 @@ private:
             }
             if (!added.empty() && have.empty()) {
                 warn("'" + nuclides->name + "' is empty in this file; its " + itos(static_cast<long long>(added.size())) + " radionuclide" +
-                     (added.size() == 1 ? "" : "s") + " were read from the material model, which is what Ecolego decays them from.");
+                     (added.size() == 1 ? " was" : "s were") + " read from the material model, which is what Ecolego decays them from.");
             }
         }
         EcoList* decaying = nuclides ? nuclides : catalogue;
@@ -1499,7 +1499,8 @@ private:
                     std::optional<Json> spec;
                     if (classic.form == ClassicPdf::Form::read) spec = parse_pdf(classic.expr, classic.kind);
                     else if (classic.form == ClassicPdf::Form::other) spec = parse_pdf(text, fn ? *fn : "");
-                    if (spec && !spec->empty()) rec.set("pdf", *spec);
+                    // Its shares, where it has any, are written in percent there.
+                    if (spec && !spec->empty()) rec.set("pdf", from_percent(*spec));
                     else rec.set("pdf_unread", Json(text));
                 }
             } else if (t == "min-max" || t == "running-mean") {

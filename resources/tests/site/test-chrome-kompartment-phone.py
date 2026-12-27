@@ -242,6 +242,13 @@ async def upright(p):
         p.check(await p.ev('document.documentElement.scrollWidth') <= 390, 'the %s tab makes the page wider than the window' % name)
     await p.tab('help')
     await p.comes(ends, [True, False], 'at the end of the row')
+    # Turned on its side and back, the one that is chosen is still in sight.
+    for name in ('help', 'table'):
+        await p.tab(name)
+        for size in (SIDE, UPRIGHT):
+            await p.size(*size)
+            left, _, right, _ = await p.still(IN % ("document.querySelector('.tab[data-tab=%s]')" % name))
+            p.check(left >= 0 and right <= size[0], 'the %s tab is at %d to %d of %d once the phone is turned' % (name, left, right, size[0]))
     await p.tab('build')
     # The drawer: over the work, at the first button; a tab puts it away.
     await p.press("document.querySelector('.pane-toggle')", 'the panel’s button')

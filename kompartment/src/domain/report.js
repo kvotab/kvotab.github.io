@@ -40,15 +40,16 @@ import { describeCorrelation } from './correlate.js';
 import { isSeries } from './derived.js';
 import { ACTIONS, DIS_LABEL, normaliseActions, shareText, timingOf } from './disruption.js';
 import { halfLifeText } from './decaydb.js';
-import { FARF_HELP, OUTFLOW_LABEL, activeEquationKeys } from './farfield.js';
+import { OUTFLOW_LABEL, activeEquationKeys, farfSetting } from './farfield.js';
 import { letter, numberLayout, walk } from './formula.js';
 import { summariseIndexList } from './indexlists.js';
-import { INTERPOLATION_BLURB } from './lookup.js';
+import { INTERPOLATION_BLURB, pointNumber } from './lookup.js';
 import { mathOf } from './mathmodel.js';
-import { complete, describePDF, kindInfo, parsePDF } from './pdf.js';
+import { complete, cutEnds, describePDF, kindInfo, nothingLeft, shareUnit, specOf } from './pdf.js';
 import { PEAK_LABEL, peaksOf, readPeaks } from './peaks.js';
 import { DEFAULT_SIMULATION } from './project.js';
 import { QA_LABEL, enabled as reviewed, statuses } from './qa.js';
+import { EVENT_FIELDS, RECORDER_KINDS } from './recorders.js';
 import { againstLimit, compared, fitOf, readReferences, referencesOf, seriesOf } from './references.js';
 import { REPORT_PARTS } from './reportcontents.js';
 import { declaredSwitchTimes } from './switchtimes.js';
@@ -57,7 +58,7 @@ import { ordinal, percentOf } from './distribution.js';
 import { describeSeries } from './timeseries.js';
 import { hasNoUnit } from './unitcheck.js';
 import { inventoryUnit } from './units.js';
-import { FAILURE_KEYS, WASTE_LABEL, WASTE_NUCLIDE_KEYS, failureOf } from './wastepackage.js';
+import { FAILURE_KEYS, WASTE_LABEL, WASTE_NUCLIDE_KEYS, failureOf, wasteUnit } from './wastepackage.js';
 import { SOLVER_OPTIONS, SOLVER_OPTION_INFO, solverLabel } from '../ode/solvers.js';
 
 /** What a numbered node is called where it is referred to. */
@@ -77,17 +78,17 @@ const ACROSS_SPREAD = 3;
 const KINDS = [
 	['compartment', 'Compartments'], ['waste_package', 'Waste packages'], ['farfield', 'Far-field pathways'],
 	['transfer', 'Transfers'], ['inflow', 'Inflows'], ['expression', 'Expressions'],
-	['index_reduction', 'Sums over an index'], ['block_reduction', 'Blocks combined'], ['function', 'Functions'],
+	['index_reduction', 'Operations over an index'], ['block_reduction', 'Blocks combined'], ['function', 'Functions'],
 	['min_max', 'Largest and smallest so far'], ['running_mean', 'Running means'], ['snapshot', 'Snapshots'],
 	['delay', 'Delays'], ['trigger', 'Triggers'], ['event', 'Events'],
 ];
 
 /** What one block of a kind is called in a count of them, where its name in the file says it badly. */
 const ONE_OF = {
-	lookup: 'lookup table', index_reduction: 'sum over an index', block_reduction: 'combination of blocks',
+	lookup: 'lookup table', index_reduction: 'operation over an index', block_reduction: 'combination of blocks',
 	min_max: 'largest or smallest value so far', farfield: 'far-field pathway',
 };
-const MANY_OF = { index_reduction: 'sums over an index', block_reduction: 'combinations of blocks', min_max: 'largest or smallest values so far' };
+const MANY_OF = { index_reduction: 'operations over an index', block_reduction: 'combinations of blocks', min_max: 'largest or smallest values so far' };
 
 /** The units ICRP 107 gives half-lives in, in words, and how many of them one is. */
 const SPANS = {
@@ -97,6 +98,12 @@ const SPANS = {
 
 /** The kinds that are told of in words and not by an equation. */
 const REMEMBERS = new Set(['min_max', 'running_mean', 'snapshot', 'delay', 'trigger', 'event']);
+/** What an index of one of those may have instead of the block's own, as the table of them calls it. */
+const OWN = {
+	target: 'Target', delay: 'Delay', initial: 'Start value', trigger: 'Trigger',
+	reset_trigger: 'Reset trigger', start_trigger: 'Start trigger', stop_trigger: 'Stop trigger',
+	first: 'First expression', second: 'Second expression', direction: 'Direction',
+};
 
 /** How a set of packages fails, after the name of it. */
 const FAILING = {
@@ -169,8 +176,10 @@ function firstSentence(comment, most = 160) {
  * @param {object|null} [how.results]  the run on screen, where it is of this
  *   model: `{t, outputs, valuesOf, shown, says, sample}`, `shown` the labels of
  *   the lines on the chart and `says` what is drawn, where that is more than one
- *   run; `sample`, where there is one, `{t, iterations, quantiles, of}`, `of`
- *   giving the `{mean, q}` of a label over time, `q` a curve for each quantile
+ *   run; `sample`, where there is one, `{t, iterations, kept, seed, latin,
+ *   drawn, quantiles, of}`: what it was drawn with, how many of the realisations
+ *   its categories keep, `drawn` the `{varied, correlations}` it was drawn by, and
+ *   `of` giving the `{mean, q}` of a label over time, `q` a curve for each quantile
  * @param {string} [how.made]  what the report was made with
  * @param {Date} [how.at]
  * @returns {{title: string, lead: Array<[string, Array]>, body: object[]}}
@@ -311,22 +320,27 @@ export function reportOf(project, {
 	/** The indices of a block that are said where it is given a value of its own for each. */
 	const dimsOf = (q) => ed.effectiveDims(project, blockOf(q)).filter((d) => !ed.isScenarioDim(project, d) || (blockOf(q).entries ?? []).some((e) => d in (e.index ?? {})));
 
-	/** The equations some indices have instead of the block's own. */
-	const perIndex = (q, key, says, unit = '') => {
+	/** The equations some indices have instead of the block's own; `shown` writes one that is no equation. */
+	const perIndex = (q, key, says, unit = '', shown = null) => {
 		const block = blockOf(q);
 		const own = (block.entries ?? []).filter((e) => Object.hasOwn(e, key));
 		if (!own.length) return;
 		const me = math.ownerOf(q);
 		const dims = ed.effectiveDims(project, block).filter((d) => own.some((e) => e.index?.[d] != null));
 		table([`${says} of `, { code: q }, ' where an index has its own'], [...dims.map((d) => [d]), [says, ...(unit ? [' (', { unit }, ')'] : [])]],
-			own.map((e) => [...dims.map((d) => [text(e.index?.[d]) || 'every other']), value(e[key], me)]),
+			own.map((e) => [...dims.map((d) => [text(e.index?.[d]) || 'every other']), shown?.(e[key]) ?? value(e[key], me)]),
 			{ align: [...dims.map(() => 'l'), own.every((e) => isNumber(text(e[key]))) ? 'r' : 'l'] });
 	};
 
 	// --- the overview --------------------------------------------------------
 	const running = [...index].filter(([q]) => !left.has(q));
 	const paths = ['', ...ed.systems(project)];
-	const nuclides = ed.projectNuclides(project);
+	// What decays, and what else the model follows: a stable element, water, a
+	// population. The catalogue holds both.
+	const decaying = ed.nuclideList(project);
+	const nuclides = ed.projectNuclides(project, decaying?.name ?? null);
+	const known = new Set((decaying?.indices ?? []).map((i) => i?.name ?? i));
+	const materials = ed.projectNuclides(project).filter((n) => !known.has(n) && !nuclides.includes(n));
 
 	function overview() {
 		head(1, 'Overview');
@@ -340,6 +354,10 @@ export function reportOf(project, {
 			[['Time'], [...numberRuns(Number(sim.start_time)), ' to ', ...time(sim.end_time)]],
 			nuclides.length ? [['Nuclides'], [names(nuclides)]] : null,
 			nuclides.length ? [['Amounts in'], [{ unit: inventoryUnit(project) }]] : null,
+			materials.length ? [[nuclides.length ? 'Other materials' : 'Materials'], [names(materials.map((m) => {
+				const unit = text(ed.materialUnit(project, m));
+				return unit ? `${m} (${unit})` : m;
+			}))]] : null,
 			scenarios.length ? [['Scenario'], [`${ed.activeScenario(project)}, one of ${scenarios.join(', ')}`]] : null,
 			[['Blocks'], [`${counted(running.length)}: ${kinds.join(', ')}`]],
 			paths.length > 1 ? [['Sub-systems'], [names(paths.slice(1))]] : null,
@@ -429,7 +447,14 @@ export function reportOf(project, {
 			case 'index_reduction': case 'block_reduction': opening(q, [unit]); typed('target'); return;
 			case 'waste_package': packages(q, block, me); return;
 			case 'farfield': farfield(q, block, me); return;
-			default: opening(q, [remembers(block, kind, me), unit], { always: true });
+			default: {
+				opening(q, [remembers(block, kind, me), unit], { always: true });
+				if (!RECORDER_KINDS.includes(kind)) return;
+				for (const key of ed.entryKeys(kind)) {
+					perIndex(q, key, OWN[key], key === 'delay' ? timeUnit : '',
+						key === 'direction' ? (v) => [text(v)] : EVENT_FIELDS[kind].includes(key) ? (v) => (text(v) ? null : ['none']) : null);
+				}
+			}
 		}
 	}
 
@@ -482,12 +507,8 @@ export function reportOf(project, {
 		const all = math.packages(q);
 		all.forEach((e, i) => equation(e, i === 2 ? [q] : []));
 		if (way === 'at') para(['Every package fails at one time: what is intact is exposed then, all but the share that is released at once.']);
-		const per = `1/${timeUnit}`;
-		const units = {
-			inventory: inventoryUnit(project), degradation_rate: per, fail_rate: per,
-			...Object.fromEntries(['fail_at', 'fail_from', 'fail_to', 'fail_start', 'fail_scale'].map((key) => [key, timeUnit])),
-		};
-		settings(q, me, [...WASTE_NUCLIDE_KEYS, ...FAILURE_KEYS[way] ?? []].map((key) => ({ key, what: WASTE_LABEL[key], unit: units[key] })));
+		settings(q, me, [...WASTE_NUCLIDE_KEYS, ...FAILURE_KEYS[way] ?? []]
+			.map((key) => ({ key, what: WASTE_LABEL[key], unit: wasteUnit(key, timeUnit, inventoryUnit(project)) })));
 	}
 
 	function farfield(q, block, me) {
@@ -499,32 +520,34 @@ export function reportOf(project, {
 			exact ? 'Worked out exactly, from the path’s transfer function.'
 				: `Worked out on ${plural(Number(block.n_f ?? 20), 'cell')} along the fracture, each with ${plural(Number(block.n_m ?? 20), 'layer')} of rock; `
 					+ `downstream of it: ${(OUTFLOW_LABEL[Number(block.o_b ?? 1)] ?? text(block.o_b)).replace(/^./, (c) => c.toLowerCase())}.`], 'where');
-		// Its settings are described in one line each: what it is, in what unit, and what may be put there.
-		settings(q, me, activeEquationKeys(block).map((key) => {
-			const [, what, unit] = /^([^,:;]+)(?:, in ([^,:;]+))?/.exec((FARF_HELP[key] ?? key).replaceAll('[time]', timeUnit));
-			return { key, what: what.replace(/^The (.)/, (_, c) => c.toUpperCase()), unit };
-		}));
+		settings(q, me, activeEquationKeys(block).map((key) => ({ key, ...farfSetting(key, timeUnit) })));
 	}
 
 	// --- the data ------------------------------------------------------------
 	/** A distribution in words, from a specification or from the text a project may have of one. */
 	const spread = (pdf) => {
-		const spec = typeof pdf === 'string' ? parsePDF(pdf) : pdf;
+		const spec = specOf(pdf);
 		const kind = spec && kindInfo(spec.kind);
 		if (!kind) return [];
 		if (kind.list || !complete(spec)) return [text(describePDF(spec))];
 		const p = spec.params;
 		const at = (v) => numberRuns(Number(v));
-		const share = (v) => `${percentOf(Number(v))}\u00a0%`;
+		const share = (v) => `${percentOf(Number(v) / shareUnit(p))}\u00a0%`;
 		const says = 'min' in p ? ['from ', ...at(p.min), ' to ', ...at(p.max), ...('mode' in p ? [', most likely ', ...at(p.mode)] : [])]
 			: 'x1' in p ? [`${share(p.p1)} of it below `, ...at(p.x1), ` and ${share(p.p2)} below `, ...at(p.x2)]
 				: 'gm' in p ? ['geometric mean ', ...at(p.gm), ', geometric standard deviation ', ...at(p.gsd)]
 					: ['mean ', ...at(p.mean), ', standard deviation ', ...at(p.sd)];
-		const cut = joined([
-			spec.trmin != null && ['below ', ...at(spec.trmin)], spec.trmax != null && ['above ', ...at(spec.trmax)],
-			spec.pmin != null && [`below its ${ordinal(percentOf(spec.pmin))} percentile`], spec.pmax != null && [`above its ${ordinal(percentOf(spec.pmax))} percentile`],
+		// As a run cuts it: between the two ends whichever way round they are
+		// written, and not at all where they would leave nothing of it.
+		const [low, high] = cutEnds(spec.trmin, spec.trmax);
+		const [from, to] = cutEnds(spec.pmin, spec.pmax);
+		const whole = nothingLeft(spec) != null;
+		const cut = whole ? [] : joined([
+			low != null && ['below ', ...at(low)], high != null && ['above ', ...at(high)],
+			from != null && [`below its ${ordinal(percentOf(from))} percentile`], to != null && [`above its ${ordinal(percentOf(to))} percentile`],
 		], ' and ');
-		return [`${kind.label.replace(/ \(.*/, '')}, `, ...says, ...(cut.length ? [', cut off ', ...cut] : []), ...(spec.group ? [`, drawn with its group, ${spec.group}`] : [])];
+		return [`${kind.label.replace(/ \(.*/, '')}, `, ...says, ...(cut.length ? [', cut off ', ...cut] : []),
+			...(whole ? [', drawn whole, as its truncation would leave nothing of it'] : []), ...(spec.group ? [`, drawn with its group, ${spec.group}`] : [])];
 	};
 	const saved = 'All of them are in the file that Save makes of the data.';
 
@@ -586,7 +609,7 @@ export function reportOf(project, {
 			const b = blockOf(q);
 			return {
 				name: [{ code: q }], symbol: plainly(q) ? [] : [{ math: math.drawn(q) }], says: prose(b.comment),
-				unit: unitOf(q) ? [{ unit: unitOf(q) }] : [], value: value(b.value ?? 0), pdf: spread(b.pdf),
+				unit: unitOf(q) ? [{ unit: unitOf(q) }] : [], value: value(b.value), pdf: spread(b.pdf),
 				at: [() => (given.has(q) ? [refer(given.get(q))] : [])],
 			};
 		};
@@ -629,7 +652,8 @@ export function reportOf(project, {
 		const most = MOST_ROWS * across;
 		const shown = points.slice(0, most);
 		const down = Math.ceil(shown.length / across);
-		const cells = (p) => (p ? [numberRuns(Number(p[0])), [...numberRuns(Number(p[1])), ...(p[2] ? [{ under: spread(p[2]) }] : [])]] : [[], []]);
+		const one = (v) => (Number.isNaN(pointNumber(v)) ? [] : numberRuns(pointNumber(v)));
+		const cells = (p) => (p ? [one(p[0]), [...one(p[1]), ...(p[2] ? [{ under: spread(p[2]) }] : [])]] : [[], []]);
 		numbered('table', {
 			say, head: Array.from({ length: across }, () => [x, y]).flat(), align: Array(across * 2).fill('r'),
 			rows: Array.from({ length: down }, (_, r) => Array.from({ length: across }, (__, c) => cells(shown[r + c * down])).flat()),
@@ -709,14 +733,21 @@ export function reportOf(project, {
 			...options,
 		].filter(Boolean));
 		if (!ed.hasDistributions(project)) return;
+		// What the results are of was drawn as it was, whatever the next is to be drawn by.
+		const drawn = results?.sample;
+		const { varied, correlations } = drawn?.drawn ?? { varied: sim.partial, correlations: sim.correlations };
 		table(['How it is sampled'], [['Setting'], ['Value']], [
-			[['Realisations'], num(sim.iterations)],
-			[['Drawn by'], [sim.sampling === 'random' ? 'Random numbers' : 'A Latin hypercube']],
-			[['Seed'], [String(sim.seed)]],
-		]);
-		const correlated = (sim.correlations ?? []).map((c) => [describeCorrelation(c)]);
+			[['Realisations'], num(drawn?.iterations ?? sim.iterations)],
+			[['Drawn by'], [(drawn?.latin ?? sim.sampling !== 'random') ? 'A Latin hypercube' : 'Random numbers']],
+			[['Seed'], [String(drawn?.seed ?? sim.seed)]],
+			Array.isArray(varied) ? [['Varied'], varied.length
+				? [...joined(varied.slice(0, MOST_NAMES).map((name) => [{ code: name }]), ', '),
+					`${varied.length > MOST_NAMES ? ` and ${counted(varied.length - MOST_NAMES)} more` : ''}. Every other input is held at the model’s value`]
+				: ['Nothing: every input is held at the model’s value']] : null,
+		].filter(Boolean));
+		const correlated = (correlations ?? []).map((c) => [describeCorrelation(c)]);
 		if (correlated.length) { para(['Correlated, by rank:']); body.push({ k: 'items', items: correlated }); }
-		const sorts = (sim.categories ?? []).map((c) => [`${c.label}: ${describeCategory(c)}${c.include === false ? ', left out' : ''}`]);
+		const sorts = (sim.categories ?? []).map((c) => [`${c.label}: ${describeCategory(c, timeUnit)}${c.include === false ? ', left out' : ''}`]);
 		if (sorts.length) { para(['Realisations are sorted into categories:']); body.push({ k: 'items', items: sorts }); }
 	}
 
@@ -760,9 +791,10 @@ export function reportOf(project, {
 	}
 
 	/** What a sample came to: each line where its mean is largest, which is where its bands are looked at. */
-	function realisations({ t, iterations, quantiles, of }, lines, when) {
+	function realisations({ t, iterations, kept = iterations, quantiles, of }, lines, when) {
 		const shares = [...new Set([Math.min(...quantiles), 0.5, Math.max(...quantiles)])].filter((p) => quantiles.includes(p));
-		table([`What ${plural(iterations, 'realisation')} came to, each line at the time its mean is largest`],
+		const which = kept === iterations ? plural(iterations, 'realisation') : `${counted(kept)} of ${plural(iterations, 'realisation')}`;
+		table([`What ${which} came to, each line at the time its mean is largest`],
 			[['Line'], ['Unit'], when, ['Mean'], ...shares.map((p) => [p === 0.5 ? 'Median' : `${ordinal(percentOf(p))} percentile`])],
 			lines.flatMap((o) => {
 				const { mean, q } = of(o.label) ?? {};

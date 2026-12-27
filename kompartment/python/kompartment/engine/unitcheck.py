@@ -345,8 +345,10 @@ CLOCK = {'time', 'start_time', 'end_time'}
 _COMPARE = {'==', '!=', '<', '>', '<=', '>=', '~=', '&&', '||'}
 
 
-def equation_unit(ast: Node, unit_of: Callable[[str], Optional[Dim]], time_dim: Optional[Dim]) -> Dict[str, Any]:
-    """The unit an equation comes out in, or the clash that stops it having one."""
+def equation_unit(ast: Node, unit_of: Callable[[str, Node], Optional[Dim]],
+                  time_dim: Optional[Dim]) -> Dict[str, Any]:
+    """The unit an equation comes out in, or the clash that stops it having one. ``unit_of(name, node)`` is a
+    referenced block's."""
     def walk(node: Optional[Node]) -> Optional[Dim]:
         if node is None:
             return None
@@ -358,7 +360,7 @@ def equation_unit(ast: Node, unit_of: Callable[[str], Optional[Dim]], time_dim: 
                 return Dim.one()
             return parse_unit(node.unit)  # type: ignore[attr-defined]
         if t == 'ref':
-            return unit_of(node.name)  # type: ignore[attr-defined]
+            return unit_of(node.name, node)  # type: ignore[attr-defined]
         if t == 'unary':
             return Dim.one() if node.op == '!' else walk(node.operand)  # type: ignore[attr-defined]
         if t == 'binary':
@@ -462,7 +464,8 @@ def has_unit_literal(node: Any) -> bool:
     return any(has_unit_literal(a) for a in getattr(node, 'args', None) or [])
 
 
-def scale_literals(ast: Node, unit_of: Callable[[str], Optional[Dim]], time_dim: Optional[Dim]) -> Dict[str, List[Any]]:
+def scale_literals(ast: Node, unit_of: Callable[[str, Node], Optional[Dim]],
+                   time_dim: Optional[Dim]) -> Dict[str, List[Any]]:
     """Converts, in place, each literal written with a unit to the unit of what
     it is written against."""
     converted: List[Dict[str, Any]] = []

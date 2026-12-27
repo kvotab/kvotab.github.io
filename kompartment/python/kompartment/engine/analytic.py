@@ -33,6 +33,7 @@ from ..names import resolve_reference
 from . import codegen
 from .codegen import Leaf, Tree, apply_binary, call_value
 from .farfield import FARF_EQUATION_KEYS
+from .lang import written_in
 
 LN10 = math.log(10)
 LN2 = math.log(2)
@@ -904,8 +905,7 @@ class _Analytic:
             for ast in a.asts:
                 if getattr(ast, 'type', None) != 'ref' or (ast.indices or []):
                     return False
-                q = resolve_reference(ast.name, a.system or '', lambda n: n in paths)
-                if not q or q not in paths:
+                if resolve_reference(ast.name, written_in(ast, a.system), b.is_block) not in paths:
                     return False
             return True
 

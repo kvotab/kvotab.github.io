@@ -28,14 +28,14 @@ import math
 from typing import Any, Callable, Dict, List, Mapping
 
 from .pdf import (
-    _div, _exp, _jmax, _jmin, _js_str, _log, _log_space, _meta, _nullish, _param, _params_of, _probit_or_zero,
-    _prop, _sqrt, _string_to_number, _to_number, _truthy,
-    cdf_at, complete, phi, probability_cuts, quantile,
+    _div, _exp, _is_finite_num, _jmax, _jmin, _js_str, _log, _log_space, _meta, _nullish, _param, _params_of,
+    _probit_or_zero, _prop, _sqrt, _string_to_number, _to_number, _truthy,
+    NEAREST, cdf_at, complete, cut_ends, phi, probability_cuts, quantile, spec_of,
 )
 
 # `hash` is left out: a star import would shadow the built-in of that name.
-__all__ = ['stream_for', 'rng', 'Mulberry32', 'value_at_probability', 'ValueDrawer', 'uniforms',
-           'distributed_slots', 'cdf_at', 'quantile', 'phi']
+__all__ = ['stream_for', 'rng', 'Mulberry32', 'as_distribution', 'read_in_order', 'value_at_probability',
+           'ValueDrawer', 'uniforms', 'distributed_slots', 'cdf_at', 'quantile', 'phi']
 
 _M32 = 0xFFFFFFFF
 _STEP = 0x6D2B79F5
@@ -177,14 +177,43 @@ def _list_index(pos: Any, at: Any, length: int) -> float:
     return math.fmod(total, length)
 
 
+def as_distribution(spec: Any) -> Any:
+    """A list of values (``pg``) as the distribution it stands for: its numbers by size, each as likely as the next.
+
+    What a probability means of a list, and so what is read by everything that
+    asks one for a probability: a tornado's two ends, a sensitivity design's
+    points -- and a sample in which the list moves together with another input,
+    since a correlation and a group are said of ranks, and a value's place in
+    the list is not its rank. Drawn at random on its own a list is read by its
+    places (:func:`value_at_probability`), which is the same distribution with
+    nothing to put in order.
+
+    A gap in it is no value of it. Any other distribution, and a list that is
+    still in the model's data file, comes back as it is.
+    """
+    values = _prop(spec, 'values') if _prop(spec, 'kind') == 'pg' else None
+    if isinstance(values, (str, bytes, Mapping)) or not hasattr(values, '__len__'):
+        return spec
+    by_size = sorted(float(v) for v in values if _is_finite_num(v))
+    return {**spec, 'values': by_size, 'inorder': False, 'bySize': True}
+
+
+def read_in_order(spec: Any) -> bool:
+    """Whether an input's values come from their places in a list and not from a uniform -- a list read in order.
+    Nothing can be made to move with one."""
+    return _prop(spec, 'kind') == 'pg' and _prop(spec, 'inorder') is not False
+
+
 def value_at_probability(spec: Any, u: float, at: int = 0) -> Any:
     """One value from ``spec`` for the uniform ``u``; NaN where the distribution is not filled in.
 
     A list (``pg``) is not drawn from: in order (``inorder``, the default) it
     hands out value ``(pos + at) % n`` to realisation ``at``, which is how a
     model reproduces somebody else's run exactly; out of order it takes the
-    value at ``u``. Every other kind is its quantile at ``u`` read between the
-    two probabilities its truncation leaves (:func:`probability_cuts`), never
+    value at ``u``. One put in order of size (:func:`as_distribution`) has a
+    percentile: the least of its values that a share ``u`` of them does not
+    pass. Every other kind is its quantile at ``u`` read between the two
+    probabilities its truncation leaves (:func:`probability_cuts`), never
     exactly 0 or 1, and clamped to a value truncation that the round trip
     through the CDF misses by a billionth.
     """
@@ -194,6 +223,10 @@ def value_at_probability(spec: Any, u: float, at: int = 0) -> Any:
         v = _prop(spec, 'values')
         if _nullish(v) or not len(v):
             return math.nan
+        if _truthy(_prop(spec, 'bySize')):
+            # A hair off the product, which rounding can carry past the whole number it is.
+            x = _to_number(u) * len(v) - 1e-9
+            return _element(v, _jmin(len(v) - 1, _jmax(0, (math.ceil(x) if math.isfinite(x) else x) - 1)))
         if _prop(spec, 'inorder') is False:
             x = _to_number(u) * len(v)
             return _element(v, _jmin(len(v) - 1, math.floor(x) if math.isfinite(x) else x))
@@ -205,16 +238,15 @@ def value_at_probability(spec: Any, u: float, at: int = 0) -> Any:
     lo, hi = cuts['lo'], cuts['hi']
     # Never exactly 0 or 1: the quantile of either is infinite for a curve with
     # unbounded tails, and one infinite parameter ruins a whole run.
-    q = _jmin(1 - 1e-12, _jmax(1e-12, lo + _to_number(u) * (hi - lo)))
+    q = _jmin(1 - NEAREST, _jmax(NEAREST, lo + _to_number(u) * (hi - lo)))
     v = quantile(spec, q)
-    if cuts['reversed']:
+    if cuts['empty']:
         return v
-    trmin = _prop(spec, 'trmin')
-    trmax = _prop(spec, 'trmax')
-    if not _nullish(trmin) and v < _to_number(trmin):
-        return _to_number(trmin)
-    if not _nullish(trmax) and v > _to_number(trmax):
-        return _to_number(trmax)
+    low, high = cut_ends(_prop(spec, 'trmin'), _prop(spec, 'trmax'))
+    if not _nullish(low) and v < _to_number(low):
+        return _to_number(low)
+    if not _nullish(high) and v > _to_number(high):
+        return _to_number(high)
     return v
 
 
@@ -229,13 +261,13 @@ class ValueDrawer:
     :func:`value_at_probability` itself.
     """
 
-    __slots__ = ('spec', 'kind', 'lo', 'span', 'reversed', 'trmin', 'trmax', 'a', 'b', 'c', 'd', 'e', 'f', 'split')
+    __slots__ = ('spec', 'kind', 'lo', 'span', 'empty', 'low', 'high', 'a', 'b', 'c', 'd', 'e', 'f', 'split')
 
     def __init__(self, spec: Any) -> None:
         self.spec = spec
         self.kind = 'none'
-        self.lo, self.span, self.reversed = 0.0, 1.0, False
-        self.trmin = self.trmax = None
+        self.lo, self.span, self.empty = 0.0, 1.0, False
+        self.low = self.high = None
         self.a = self.b = self.c = self.d = self.e = self.f = self.split = math.nan
         if not _truthy(spec) or _meta(_prop(spec, 'kind')) is None or not complete(spec):
             return
@@ -244,11 +276,10 @@ class ValueDrawer:
             self.kind = 'list'
             return
         cuts = probability_cuts(spec)
-        self.lo, self.span, self.reversed = cuts['lo'], cuts['hi'] - cuts['lo'], cuts['reversed']
-        trmin = _prop(spec, 'trmin')
-        trmax = _prop(spec, 'trmax')
-        self.trmin = None if _nullish(trmin) else _to_number(trmin)
-        self.trmax = None if _nullish(trmax) else _to_number(trmax)
+        self.lo, self.span, self.empty = cuts['lo'], cuts['hi'] - cuts['lo'], cuts['empty']
+        low, high = cut_ends(_prop(spec, 'trmin'), _prop(spec, 'trmax'))
+        self.low = None if _nullish(low) else _to_number(low)
+        self.high = None if _nullish(high) else _to_number(high)
         p = _params_of(spec)
         self.kind = 'other'
         if kind == 'unif':
@@ -284,7 +315,7 @@ class ValueDrawer:
             return math.nan
         if k == 'list':
             return value_at_probability(self.spec, u, at)
-        q = _jmin(1 - 1e-12, _jmax(1e-12, self.lo + _to_number(u) * self.span))
+        q = _jmin(1 - NEAREST, _jmax(NEAREST, self.lo + _to_number(u) * self.span))
         # :func:`quantile` at q, each shape's arithmetic as it is there
         if k == 'unif':
             v = self.a + q * self.b
@@ -306,12 +337,12 @@ class ValueDrawer:
             v = _exp(self.a + self.b * _probit_or_zero(q))
         else:
             v = math.nan
-        if self.reversed:
+        if self.empty:
             return v
-        if self.trmin is not None and v < self.trmin:
-            return self.trmin
-        if self.trmax is not None and v > self.trmax:
-            return self.trmax
+        if self.low is not None and v < self.low:
+            return self.low
+        if self.high is not None and v > self.high:
+            return self.high
         return v
 
 
@@ -382,8 +413,8 @@ def distributed_slots(layout: Any, effective: Callable[[Any, str, Dict[str, str]
     # A lookup table's point that carries its own spread is a distributed value
     # like any other; the time is part of its name.
     for pt in _field(layout, 'lookupPoints', 'lookup_points') or []:
-        spec = _field(pt, 'spec')
-        if not _truthy(spec) or not complete(spec):
+        spec = spec_of(_field(pt, 'spec'))
+        if not complete(spec):
             continue
         index = _field(pt, 'index')
         out.append({
@@ -405,8 +436,8 @@ def distributed_slots(layout: Any, effective: Callable[[Any, str, Dict[str, str]
             # from the one of the scenario that runs. Named without it.
             pin = getattr(space, 'pin_scenario', None)
             at = pin(_field(block, 'index_lists') or [], tup) if pin is not None else tup
-            spec = effective(block, 'pdf', at)
-            if not _truthy(spec) or not complete(spec):
+            spec = spec_of(effective(block, 'pdf', at))
+            if not complete(spec):
                 continue
             out.append({'slot': base + off, 'name': _field(entry, 'name'), 'index': tup, 'spec': spec})
     return out

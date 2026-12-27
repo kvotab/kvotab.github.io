@@ -19,7 +19,7 @@
  * redraws. Nothing here changes the model or the run.
  */
 
-import { el, svg } from './parts.js';
+import { asRead, el, svg } from './parts.js';
 import { openModal } from './modal.js';
 import { dialogInfo } from './dialoginfo.js';
 import { accountAt, groupAccount, groupingLevels, OUTSIDE } from '../sim/flows.js';
@@ -93,7 +93,7 @@ export function openFlowsDialog({ timeUnit = '', unit = '', onFamily, stale = fa
 					'The run on show is of the model before the latest edits, and so is this account.'));
 			}
 			const a = state.account;
-			if (state.error) body.append(el('p', { className: 'prob-warn' }, state.error));
+			if (state.error) body.append(el('p', { className: 'prob-warn' }, asRead(state.error)));
 			if (!a) {
 				if (state.busy) {
 					const on = workedOn();

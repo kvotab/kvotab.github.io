@@ -325,17 +325,37 @@ def cpp_lacks(state):
     return what
 
 
-def build_cpp(source):
-    """The C++ engine built: a minute, once. Its program, or None where it did not build."""
-    print(f"  Building the C++ engine into {CPP_BUILD}, a minute once")
-    os.makedirs(CPP_BUILD, exist_ok=True)
+def _cmake(source, quiet=False):
+    """Configures the C++ engine's build and builds it: whether both went. `quiet` keeps what
+    the compiler says of a build that is begun again if it fails."""
+    says = subprocess.DEVNULL if quiet else None
     configure = ["cmake", "-S", source, "-B", CPP_BUILD, "-DCMAKE_BUILD_TYPE=Release"]
     build = ["cmake", "--build", CPP_BUILD, "--target", "kompartment-cpp", "--config", "Release", "--parallel"]
-    for step in (configure, build):
-        if subprocess.run(step, stdout=subprocess.DEVNULL).returncode:
-            print("  It did not build: the compiler's messages above say why")
-            return None
-    return cpp_program()
+    return all(subprocess.run(step, stdout=subprocess.DEVNULL, stderr=says).returncode == 0 for step in (configure, build))
+
+
+def build_cpp(source):
+    """The C++ engine built: a minute, once. Its program, or None where it did not build.
+
+    A folder it has been built in before is built in again, which is quicker. But CMake keeps
+    there where it found the compiler and the libraries, and an update of those moves them:
+    Xcode's SDK is in a folder named after its version. So a build that fails over an earlier
+    one is begun again from the beginning, with what CMake kept thrown away. The program that
+    is there stays until the new one takes its place.
+    """
+    print(f"  Building the C++ engine into {CPP_BUILD}, a minute once")
+    os.makedirs(CPP_BUILD, exist_ok=True)
+    cache = os.path.join(CPP_BUILD, "CMakeCache.txt")
+    if os.path.exists(cache):
+        if _cmake(source, quiet=True):
+            return cpp_program()
+        print("  It did not build over the last build, as after an update of the compiler: building from the beginning")
+        os.remove(cache)
+        shutil.rmtree(os.path.join(CPP_BUILD, "CMakeFiles"), ignore_errors=True)
+    if _cmake(source):
+        return cpp_program()
+    print("  It did not build: the compiler's messages above say why")
+    return None
 
 
 def prepare_cpp(source, asked=None, use=True, setup=False):

@@ -5,8 +5,8 @@
  * written into the interface, so there is one description of how the thing
  * works instead of two that drift apart. That means reading Markdown, and
  * only the Markdown those files actually contain: headings, paragraphs,
- * fenced code, bullet and numbered lists, tables, and inline emphasis, code
- * and links. No images, no block quotes, no HTML.
+ * fenced code, bullet and numbered lists, tables, block quotes, and inline
+ * emphasis, code and links. No images, no HTML.
  *
  * Split in two on purpose. `parseMarkdown` is a pure function from text to
  * blocks, so it can be tested without a browser; `renderMarkdown` turns those
@@ -18,11 +18,14 @@
 import { el } from './parts.js';
 import { renderFigure } from './helpfigures.js';
 
-/** `The project format` -> `the-project-format`, for a link to jump to. */
-export function slug(text) {
-	return String(text).toLowerCase()
-		.replace(/[^a-z0-9]+/g, '-')
-		.replace(/^-+|-+$/g, '') || 'section';
+/**
+ * The id of a heading, for a link to go to: `The solver's own settings` is
+ * `the-solvers-own-settings`. By GitHub's rule, where these files are read as
+ * well, so that an address in them leads to the same section in both.
+ */
+export function headingId(text) {
+	const said = inlineRuns(text).map((run) => run.text).join('');
+	return said.trim().toLowerCase().replace(/[^\p{L}\p{N}\p{M}_\- ]/gu, '').replace(/ /g, '-') || 'section';
 }
 
 /**
@@ -42,12 +45,12 @@ export function parseMarkdown(source) {
 	const seen = new Map();
 	let at = 0;
 
-	/** Headings share names across two documents, so ids are made unique. */
+	/** Two headings can have one name, and each has an id of its own: GitHub's, `units` and `units-1`. */
 	const idFor = (text) => {
-		const base = slug(text);
-		const n = (seen.get(base) ?? 0) + 1;
-		seen.set(base, n);
-		return n === 1 ? base : `${base}-${n}`;
+		const base = headingId(text);
+		const n = seen.get(base) ?? 0;
+		seen.set(base, n + 1);
+		return n ? `${base}-${n}` : base;
 	};
 
 	const cells = (row) => row
@@ -73,13 +76,19 @@ export function parseMarkdown(source) {
 			continue;
 		}
 
-		if (line.startsWith('```')) {
-			const language = line.slice(3).trim();
+		// Under an item of a list it is indented with the item, and so is what
+		// is in it.
+		const fence = /^(\s*)```(.*)$/.exec(line);
+		if (fence) {
+			const inset = fence[1].length;
 			const body = [];
 			at++;
-			while (at < lines.length && !lines[at].startsWith('```')) body.push(lines[at++]);
+			while (at < lines.length && !/^\s*```/.test(lines[at])) {
+				body.push(lines[at].slice(0, inset).trim() ? lines[at] : lines[at].slice(inset));
+				at++;
+			}
 			at++; // the closing fence, or the end of the file
-			out.push({ type: 'code', text: body.join('\n'), language });
+			out.push({ type: 'code', text: body.join('\n'), language: fence[2].trim() });
 			continue;
 		}
 
@@ -328,13 +337,17 @@ export function inlineRuns(text, depth = 0) {
 	return out;
 }
 
-function inline(text) {
+function inline(text, lead) {
 	return inlineRuns(text).map((run) => {
+		const link = run.code ? null : lead(run);
 		let node;
 		if (run.code) node = el('code', {}, run.text);
-		else if (run.href) {
-			// Only a real URL becomes a link. A relative path in these files
-			// points at the source tree, which is not somewhere this can go.
+		else if (link) {
+			link.append(run.text);
+			node = link;
+		} else if (run.href) {
+			// Only a real URL is a link by itself. A relative path points at the
+			// source tree, which is not somewhere this can go.
 			node = /^https?:\/\//.test(run.href)
 				? el('a', { href: run.href, target: '_blank', rel: 'noreferrer' }, run.text)
 				: el('code', {}, run.text);
@@ -350,17 +363,25 @@ function inline(text) {
 	});
 }
 
-/** @returns {DocumentFragment} */
-export function renderMarkdown(source) {
+/**
+ * @param {string} source
+ * @param {(run: object) => HTMLAnchorElement|null} [lead]  the link a run of
+ *   the text is, for a caller that has places of its own to go to (the Help's
+ *   sections, ./help.js). Without one, an address that is no URL is shown as
+ *   the text it is: what an app's Text part says comes out of a model file.
+ * @returns {DocumentFragment}
+ */
+export function renderMarkdown(source, lead = () => null) {
+	const inlined = (text) => inline(text, lead);
 	const frag = document.createDocumentFragment();
 	for (const block of parseMarkdown(source)) {
 		if (block.type === 'heading') {
-			const h = el(`h${Math.min(block.level, 6)}`, { id: block.id }, ...inline(block.text));
+			const h = el(`h${Math.min(block.level, 6)}`, { id: block.id }, ...inlined(block.text));
 			frag.append(h);
 		} else if (block.type === 'paragraph') {
-			frag.append(el('p', {}, ...inline(block.text)));
+			frag.append(el('p', {}, ...inlined(block.text)));
 		} else if (block.type === 'quote') {
-			frag.append(el('blockquote', { className: 'md-quote' }, ...inline(block.text)));
+			frag.append(el('blockquote', { className: 'md-quote' }, ...inlined(block.text)));
 		} else if (block.type === 'code') {
 			// ```figure <name> is a drawing, with the fence body as its sketch
 			// for anything that cannot draw. An unknown name falls through to
@@ -371,15 +392,15 @@ export function renderMarkdown(source) {
 			else frag.append(el('pre', { className: 'md-code' }, el('code', {}, block.text)));
 		} else if (block.type === 'list') {
 			const list = el(block.ordered ? 'ol' : 'ul', { className: 'md-list' });
-			for (const item of block.items) list.append(el('li', {}, ...inline(item)));
+			for (const item of block.items) list.append(el('li', {}, ...inlined(item)));
 			frag.append(list);
 		} else if (block.type === 'table') {
 			const table = el('table', { className: 'md-table' });
 			table.append(el('thead', {}, el('tr', {},
-				...block.head.map((c) => el('th', {}, ...inline(c))))));
+				...block.head.map((c) => el('th', {}, ...inlined(c))))));
 			const body = el('tbody');
 			for (const row of block.rows) {
-				body.append(el('tr', {}, ...row.map((c) => el('td', {}, ...inline(c)))));
+				body.append(el('tr', {}, ...row.map((c) => el('td', {}, ...inlined(c)))));
 			}
 			table.append(body);
 			// Wide tables scroll on their own rather than stretching the page.

@@ -10,8 +10,10 @@ import { readFileSync } from 'node:fs';
 import {
 	fold, FEWEST, queryTerms, searchIndex, matchRanges, findPlaces, snippet, pathLine,
 } from '../src/ui/helpsearch.js';
-import { parseMarkdown, outline, slug } from '../src/ui/markdown.js';
+import { parseMarkdown, outline, headingId, inlineRuns, renderMarkdown } from '../src/ui/markdown.js';
 import { panelTopic } from '../src/ui/panelinfo.js';
+import { DOCS, addressOf, leadsTo } from '../src/ui/help.js';
+import { modelInHash } from '../src/io/applink.js';
 
 /** [name, fn] for the suite. */
 export const TESTS = [];
@@ -115,17 +117,17 @@ test('a document’s places are its blocks as they read, each where the tab draw
 	// The headings a place is under, without the title, and the id to go to.
 	const ids = outline(SMALL).map((h) => h.id);
 	assert(json(of('heading').map((e) => [e.level, e.text, e.path, e.id])) === json([
-		[1, 'The title', [], slug('The title')],
-		[2, 'Running it', [], slug('Running it')],
-		[3, 'A sub-section on solvers', ['Running it'], slug('A sub-section on solvers')],
-		[2, 'Another section', [], slug('Another section')],
+		[1, 'The title', [], headingId('The title')],
+		[2, 'Running it', [], headingId('Running it')],
+		[3, 'A sub-section on solvers', ['Running it'], headingId('A sub-section on solvers')],
+		[2, 'Another section', [], headingId('Another section')],
 	]), json(of('heading')));
 	assert(of('heading').filter((e) => e.level > 1).every((e) => ids.includes(e.id)), 'a heading’s id is not the contents’');
 	const row = of('row')[1];
-	assert(json(row.path) === json(['Running it', 'A sub-section on solvers']) && row.id === slug('A sub-section on solvers'), json(row));
-	assert(json(of('text')[0].path) === json([]) && of('text')[0].id === slug('The title'), 'what is under the title alone');
+	assert(json(row.path) === json(['Running it', 'A sub-section on solvers']) && row.id === headingId('A sub-section on solvers'), json(row));
+	assert(json(of('text')[0].path) === json([]) && of('text')[0].id === headingId('The title'), 'what is under the title alone');
 	const last = index[index.length - 1];
-	assert(json(last.path) === json(['Another section']) && last.id === slug('Another section'), 'a section does not end the one before');
+	assert(json(last.path) === json(['Another section']) && last.id === headingId('Another section'), 'a section does not end the one before');
 	// The quotation, folded.
 	assert(of('text').some((e) => e.folded === 'a quotation about angstrom\'s "run".'), json(of('text').map((e) => e.folded)));
 	assert(json(searchIndex('', 'x')) === '[]' && json(searchIndex(null, 'x')) === '[]', 'nothing is a place');
@@ -262,7 +264,7 @@ test('the tab lists what is found where the contents were, goes to a place block
 	assert(/role: 'status'/.test(help) && /'Nothing in the Help has that\.'/.test(help), 'what was found is not said');
 	// A place is the article's child of the same number: the tab draws one
 	// element a block, and nothing else into the article.
-	const render = /export function renderMarkdown\(source\) \{([\s\S]*?)\n\}/.exec(md)?.[1] ?? '';
+	const render = /export function renderMarkdown\(source, lead = \(\) => null\) \{([\s\S]*?)\n\}/.exec(md)?.[1] ?? '';
 	const branches = render.split(/\n\t\t(?:if|\} else if) \(block\.type === /).slice(1);
 	assert(branches.length === 6, `${branches.length} kinds of block are drawn`);
 	for (const b of branches) {
@@ -279,14 +281,117 @@ test('the tab lists what is found where the contents were, goes to a place block
 	assert(/\.help-hit mark,\n\.help-doc mark\.help-mark \{/.test(css), 'a word found is not marked');
 	// No tooltip on the box: an (i) to its right, with a link that lands.
 	assert(/const about = infoButton\('panel:help', \(\) => panelTopic\('help'\)\);/.test(help)
-		&& /el\('div', \{ className: 'help-head' \}, picker, box, about, blurb,/.test(help), 'the box has no (i) to its right');
+		&& /el\('div', \{ className: 'help-find' \}, box, about\)/.test(help), 'the box has no (i) to its right');
 	const box = /const box = el\('input', \{([\s\S]*?)\}\);/.exec(help)?.[1] ?? '';
 	assert(box.includes("type: 'search'") && !/\btitle:/.test(box), 'the box has a tooltip');
 	const topic = panelTopic('help');
 	const ids = new Set(parseMarkdown(src('../GUIDE.md')).filter((b) => b.type === 'heading').map((b) => b.id));
-	assert(topic?.title && topic.lead && ids.has(slug(topic.more)), `the (i) reads on at ${json(topic?.more)}, which is no heading of the Guide`);
+	assert(topic?.title && topic.lead && ids.has(headingId(topic.more)), `the (i) reads on at ${json(topic?.more)}, which is no heading of the Guide`);
 	const said = json(topic);
 	for (const key of ['Enter', 'Shift+Enter', 'Esc', '**/**', 'quotes']) assert(said.includes(key), `the (i) does not say ${key}`);
+});
+
+/** What each document names of the two: every run of its text that leads somewhere, with where. */
+function named(doc) {
+	const blocks = parseMarkdown(src(`../${DOCS.find((d) => d.id === doc).file}`));
+	const plain = (t) => inlineRuns(t).map((r) => r.text).join('');
+	const heads = blocks.filter((b) => b.type === 'heading');
+	const names = new Map(heads.filter((b) => b.level === 2 || b.level === 3).map((b) => [plain(b.text), b.id]));
+	const texts = blocks.flatMap((b) => (b.type === 'code' ? [] : b.type === 'list' ? b.items
+		: b.type === 'table' ? [...b.head, ...b.rows.flat()] : [b.text]));
+	// A paragraph or an item of a list that begins in bold is named by that, too.
+	const begins = texts.map((t) => inlineRuns(t)[0]).filter((run) => run?.strong).map((run) => run.text);
+	const seen = texts.flatMap((t) => inlineRuns(t).filter((run, k, all) => run.em && !run.href && /\b[Ss]ee( also)? $/.test(all[k - 1]?.text ?? ''))
+		.map((run) => run.text));
+	return {
+		ids: new Set(heads.map((b) => b.id)),
+		seen: seen.map((name) => ({ name, there: names.has(name) || begins.some((b) => b.startsWith(name)) })),
+		leads: texts.flatMap((t) => inlineRuns(t).map((run) => ({ run, to: leadsTo(run, doc, names), text: t }))).filter((x) => x.run.href || x.to),
+	};
+}
+
+test('every section that one of the documents names is there to go to', () => {
+	const docs = Object.fromEntries(DOCS.map((d) => [d.id, named(d.id)]));
+	for (const { id, file } of DOCS) {
+		const within = docs[id].leads.filter((x) => x.to);
+		assert(within.length > 60, `${file} names ${within.length} sections`);
+		for (const { run, to, text } of within) {
+			assert(!to.id || docs[to.doc].ids.has(to.id), `${file}: ${json(run.text)} leads to ${json(to)}, and there is no such section: ${text.slice(0, 90)}`);
+		}
+		// What is neither is on the web: an address in the source tree leads nowhere.
+		for (const { run } of docs[id].leads.filter((x) => !x.to)) {
+			assert(/^https:\/\//.test(run.href), `${file}: ${json(run)} is no place to go to`);
+		}
+		// A name after *see* that is no link: a paragraph's first words, or a section that is called something else.
+		assert(docs[id].seen.length > 5, `${file}: ${docs[id].seen.length} names after \u201csee\u201d`);
+		for (const { name, there } of docs[id].seen) assert(there, `${file} says to see ${json(name)}, and nothing there is called that`);
+	}
+	// How it works names its sections in italics, and the Guide by their address.
+	assert(docs.internals.leads.filter((x) => x.to && !x.run.href).length > 60, 'the sections named in italics are not found');
+	assert(docs.guide.leads.filter((x) => x.to && x.run.href).length > 150, 'the sections named by their address are not found');
+	assert(docs.internals.leads.some((x) => x.to?.doc === 'guide' && x.to.id), 'no section of the other document');
+});
+
+test('a name in the text leads to a section, in this document or the other, and has an address', () => {
+	const names = new Map([['Groups', 'groups'], ['A press after typing', 'a-press-after-typing']]);
+	const leads = (run) => leadsTo(run, 'internals', names);
+	const is = (run, want) => assert(json(leads(run)) === json(want), `${json(run)} leads to ${json(leads(run))}`);
+	is({ text: 'here', href: '#groups' }, { doc: 'internals', id: 'groups' });
+	is({ text: 'the Guide', href: 'GUIDE.md' }, { doc: 'guide', id: '' });
+	is({ text: 'Solvers', href: 'GUIDE.md#the-solvers' }, { doc: 'guide', id: 'the-solvers' });
+	is({ text: 'A press after typing', em: true }, { doc: 'internals', id: 'a-press-after-typing' });
+	// Not another file, not the web, not the same words in the running text, nor other words in italics.
+	is({ text: 'the port', href: 'python/README.md' }, null);
+	is({ text: 'the site', href: 'https://kvotab.se/#groups' }, null);
+	is({ text: 'Groups' }, null);
+	is({ text: 'groups', em: true }, null);
+	is({ text: 'another thing', em: true }, null);
+	// The address is the page's own, and no section's is taken for a model in a link.
+	assert(addressOf({ doc: 'guide', id: 'the-keys' }) === '?tab=help#the-keys', addressOf({ doc: 'guide', id: 'the-keys' }));
+	assert(addressOf({ doc: 'internals', id: 'groups' }) === '?tab=help&doc=internals#groups', addressOf({ doc: 'internals', id: 'groups' }));
+	assert(addressOf({ doc: 'guide', id: '' }) === '?tab=help', addressOf({ doc: 'guide', id: '' }));
+	for (const d of DOCS) for (const id of named(d.id).ids) {
+		const url = new URL(addressOf({ doc: d.id, id }), 'https://kvotab.se/kompartment.html');
+		assert(url.hash === `#${id}` && modelInHash(url.hash) === null, `${d.file}: ${url}`);
+		assert((url.searchParams.get('doc') ?? 'guide') === d.id && url.searchParams.get('tab') === 'help', `${url}`);
+	}
+	const app = src('../src/ui/app.js');
+	assert(/const toSection = \(\) => goToHelp\(\$\('#panel-help'\), params\.get\('doc'\), location\.hash\.slice\(1\)\)/.test(app)
+		&& /if \(state\.tab === 'help' && linked == null\) toSection\(\);/.test(app),
+		'the address is not read as the page starts');
+	// Nor another section's put into the address of a page that is open, where a browser loads nothing.
+	assert(/window\.addEventListener\('hashchange', \(\) => \{\n\t\tconst pasted = modelInHash\(location\.hash\);\n\t\tif \(pasted == null\) \{\n\t\t\tif \(state\.tab === 'help' && location\.hash\.length > 1\) toSection\(\);\n\t\t\treturn;/.test(app),
+		'an address given to the page that is open leads nowhere');
+});
+
+test('only a caller with places of its own makes links of what is no URL', () => {
+	// As much of a page as the renderer needs.
+	const node = (tag) => ({
+		nodeType: 1, tag, kids: [], append(...more) { this.kids.push(...more); }, setAttribute(k, v) { this[k] = v; },
+		get told() { return `<${tag}>${this.kids.map((k) => k.told ?? k).join('')}</${tag}>`; },
+	});
+	const was = globalThis.document;
+	globalThis.document = {
+		createElement: node, createDocumentFragment: () => node('page'), createTextNode: (text) => ({ nodeType: 3, told: text }),
+	};
+	try {
+		const text = 'See [the keys](#the-keys), *Groups*, **[both](GUIDE.md)**, `[code](#x)` and [the web](https://kvotab.se).';
+		assert(renderMarkdown(text).told === '<page><p>See <code>the keys</code>, <em>Groups</em>, <strong><code>both</code></strong>, '
+			+ '<code>[code](#x)</code> and <a>the web</a>.</p></page>', renderMarkdown(text).told);
+		const asked = [];
+		const lead = (run) => { asked.push(run.text); return run.href?.startsWith('http') || !(run.href || run.em) ? null : node('link'); };
+		assert(renderMarkdown(text, lead).told === '<page><p>See <link>the keys</link>, <em><link>Groups</link></em>, '
+			+ '<strong><link>both</link></strong>, <code>[code](#x)</code> and <a>the web</a>.</p></page>', renderMarkdown(text, lead).told);
+		assert(!asked.includes('[code](#x)'), 'a piece of code is asked for as a link');
+		// In every kind of block there is.
+		for (const [kind, source] of [['a heading', '## [x](#y)'], ['a list', '- [x](#y)'], ['a quotation', '> [x](#y)'],
+			['a table’s head', '| [x](#y) |\n|---|\n| a |'], ['a table’s row', '| a |\n|---|\n| [x](#y) |']]) {
+			assert(renderMarkdown(source, lead).told.includes('<link>x</link>'), `no link in ${kind}: ${renderMarkdown(source, lead).told}`);
+		}
+	} finally {
+		if (was === undefined) delete globalThis.document;
+		else globalThis.document = was;
+	}
 });
 
 test('header: a model’s name and its description share one row, and the description gives way first', () => {
@@ -304,6 +409,9 @@ test('header: a model’s name and its description share one row, and the descri
 	assert(/min-width: 14ch;/.test(about) && /height: 26px;/.test(about), about);
 	const name = rule('.brand-name');
 	assert(/flex: 0 1 auto;/.test(name) && /min-width: 0;/.test(name), name);
-	// The spacer gives its room to the brand.
-	assert(/\.brand ~ \.spacer \{ flex: none; \}/.test(css), 'the spacer still takes the room');
+	// The room goes to the brand first, then to the list of models, and to the spacer only what neither has a use for.
+	const share = (text) => Number(/flex: (\d+) /.exec(text)?.[1]);
+	const [mine, list, spacer] = [brand, rule('.head-strip > select'), rule('.brand ~ .spacer')].map(share);
+	assert(mine >= 5 * list && list >= 50 * spacer && spacer >= 1, `the room is shared ${mine} : ${list} : ${spacer}`);
+	assert([brand, rule('.head-strip > select')].every((r) => /max-width: max-content;/.test(r)), 'one of them takes more than it can fill');
 });

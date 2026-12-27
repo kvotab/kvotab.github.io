@@ -885,21 +885,13 @@ function _rf_pystr(v)
     return string(v)
 end
 
-"""The scenario list's name, as the page finds it: the model's list marked as
-the scenario list, `Scenarios` where there is none."""
+"""The scenario list's name, as the page finds it: the list the model's
+scenarios are the indices of, `Scenarios` where there is none."""
 function _rf_scenario_list_name(project, results)
     raw = project !== nothing ? _rf_project_dict(project) : _rf_project_dict(results.project)
-    stored = raw isa AbstractDict ? get(raw, "index_lists", nothing) : nothing
-    for lst in (_rf_pytruthy(stored) ? _rf_iter(stored) : ())
-        if lst isa AbstractDict && _rf_truthy(get(lst, "for_scenarios", nothing))
-            return get(lst, "name", nothing)
-        end
-    end
-    lists = _rf_prop(results.project, :index_lists)
-    for lst in (_rf_pytruthy(lists) ? _rf_iter(lists) : ())
-        if lst isa AbstractDict && _rf_truthy(get(lst, "for_scenarios", nothing))
-            return get(lst, "name", nothing)
-        end
+    for lists in (raw isa AbstractDict ? get(raw, "index_lists", nothing) : nothing, _rf_prop(results.project, :index_lists))
+        root = scenario_root(_rf_pytruthy(lists) ? _rf_iter(lists) : ())
+        _rf_pytruthy(root) && return root
     end
     return "Scenarios"
 end

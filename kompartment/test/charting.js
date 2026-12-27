@@ -18,9 +18,10 @@ import {
 	planChart, describeBlock, indexOrder, identityStyle, largestLines, peakOf,
 	PANEL_EACH_UP_TO, MOST_PANELS, MOST_PER_PANEL,
 } from '../src/ui/chartplan.js';
+import { outputsFirst } from '../src/domain/outputs.js';
 import { readNumber, readNumberList } from '../src/ui/readnum.js';
 import {
-	valuesAt, peakRow, cellValue, pivotChoices, pivotCells, toTSV, risingAtEnd, sortedRows, nextSort,
+	valuesAt, peakRow, cellValue, pivotChoices, pivotCells, toTSV, rowsAsCSV, risingAtEnd, sortedRows, nextSort,
 } from '../src/ui/tableviews.js';
 import {
 	TimeChart, lineLook, MAX_SERIES, MOST_LINES, SERIES_DASHES,
@@ -468,6 +469,26 @@ test('the peaks, a value between points, and a pivot that adds before it takes t
 	assert(json(pivotChoices(outs, [0, 2])) === json({ lists: ['Nuclide', 'Path'], blocks: ['Flux', 'Dose'] }), 'the choices');
 	// Text for a spreadsheet: a tab or a line break inside a cell stays inside it.
 	assert(toTSV([['a\tb', 'c\nd'], [1.5, NaN, Infinity, null]]) === 'a b\tc d\n1.5\t\t\t', json(toTSV([['a\tb', 'c\nd'], [1.5, NaN, Infinity, null]])));
+	// And as CSV: a series' name has a comma in it, and stays one cell.
+	const csv = rowsAsCSV([['Time (year)', 'Soil [Cs-137, Lake] (Bq)', 'a "b"'], [1.5, 1e-300, NaN], ['mean', Infinity, null]]);
+	assert(csv === 'Time (year),"Soil [Cs-137, Lake] (Bq)","a ""b"""\n1.5,1e-300,\nmean,,', csv);
+});
+
+test('what the table gives away is what it shows, and there is nothing of a table that is not there', () => {
+	const app = src('../src/ui/app.js');
+	const fn = (name) => new RegExp(`\\n(?:async )?function ${name}\\([^)]*\\) \\{([\\s\\S]*?)\\n\\}`).exec(app)?.[1] ?? '';
+	// Every kind of table says what it drew, and drawing begins by letting go of the one before.
+	assert(/^\n\ttableDirty = false;\n\ttableSheet = null;\n/.test(fn('drawTable')), 'the rows of the table before are still there');
+	for (const kind of ['drawTable', 'drawPeaksTable', 'drawPivotTable', 'drawSampleTable', 'drawRawTable']) {
+		assert(/\ttableSheet = (\{\n\t\tcells: |sheetOf\(sheet\);)/.test(fn(kind)), `${kind} gives no rows`);
+	}
+	// One way to them, for both.
+	assert(/const rows = await wholeTable\('copied'\);/.test(fn('copyTable')) && /const rows = await wholeTable\('exported'\);/.test(fn('downloadTableCSV')),
+		'the copy and the file are not of the same rows');
+	assert(/if \(tableSheet\.cells > MOST_CELLS\) \{/.test(fn('wholeTable')), 'a table of any size is put together');
+	assert(/\(is \? downloadTableCSV\(is\) : downloadCSV\(state\.selected\.slice\(\), '', \{ hidden: true \}\)\)/.test(fn('tableMenu')), 'the menu exports another table');
+	// The numbers of a picture of the sample are the sample's.
+	assert(!/exportCaveat/.test(fn('downloadSampleCSV')) && fn('downloadSampleCSV'), 'the sample is said to be the run');
 });
 
 // --- saved views and axes -----------------------------------------------------------
@@ -537,7 +558,7 @@ test('beside the Chart and the Table, the tree is the chart’s picker, and the 
 	// star edits only the name it is on.
 	assert(/if \(pick && !filtering && !narrowed\) \{[\s\S]*?for \(const name of pick\.endpoints \?\? \[\]\)/.test(tree), 'no Endpoints section');
 	const def = /function pickDefaultSeries\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
-	assert(def.indexOf('ed.endpoints(state.raw)') >= 0 && def.indexOf('ed.endpoints(state.raw)') < def.indexOf("o.kind === 'compartment'"),
+	assert(/state\.selected = outputsFirst\(outs, ed\.endpoints\(state\.raw\), \{ few: DEFAULT_SERIES, most: MOST_LINES \}\);/.test(def),
 		'the chart does not open on the endpoints first');
 	const star = /function toggleEndpoint\(name\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
 	assert(/const next = on \? stored\.filter\(\(n\) => n !== name\) : \[\.\.\.stored, name\];/.test(star)
@@ -1325,12 +1346,30 @@ test('prefixes are saved with the model only while one is set, and presets and v
 	assert(/modelChanged\(\{ layoutOnly: true, label: 'Change the chart’s prefixes' \}\);/.test(app), 'a prefix change re-runs, or is no edit');
 });
 
-test('the chart opens on a few endpoints, a carried pick keeps its order, and the tree follows the run on screen', () => {
+test('what is shown before anything is picked: the endpoints, few of them, or the compartments, and a constant only where there is nothing else', () => {
+	const of = (kind, block, n) => Array.from({ length: n }, (_, k) => ({ kind, block, label: n > 1 ? `${block} [${k}]` : block }));
+	const first = (outs, endpoints, room) => outputsFirst(outs, endpoints, room).map((i) => outs[i].label);
+	const small = [...of('compartment', 'Lake', 3), ...of('expression', 'Dose', 2), ...of('parameter', 'Kd', 2)];
+	assert(json(first(small, [])) === json(['Lake [0]', 'Lake [1]', 'Lake [2]']), json(first(small, [])));
+	// In the order of the list of endpoints, whatever order the run has them in; a name it does not have is passed over.
+	assert(json(first(small, ['Gone', 'Dose', 'Lake'])) === json(['Dose [0]', 'Dose [1]', 'Lake [0]', 'Lake [1]', 'Lake [2]']), json(first(small, ['Gone', 'Dose', 'Lake'])));
+	assert(json(first(small, ['Gone'])) === json(first(small, [])), 'endpoints the run did not keep leave the chart with nothing');
+	// Three blocks of a long list, and no more lines than there is room for.
+	const many = [...of('compartment', 'A', 2), ...of('compartment', 'B', 2), ...of('expression', 'C', 2), ...of('expression', 'D', 2)];
+	assert(json(first(many, ['D', 'C', 'B', 'A'])) === json(['D [0]', 'D [1]', 'C [0]', 'C [1]', 'B [0]', 'B [1]']), json(first(many, ['D', 'C', 'B', 'A'])));
+	assert(first(many, ['D', 'C', 'B', 'A'], { most: 3 }).length === 3, 'more endpoints than a chart draws');
+	// More compartments than one set of colours: the last block of them.
+	const large = [...of('compartment', 'Rock', 20), ...of('compartment', 'Well', 12), ...of('expression', 'Dose', 2)];
+	assert(json(first(large, [])) === json(of('compartment', 'Well', 12).slice(0, 8).map((o) => o.label)), json(first(large, [])));
+	assert(first(large, [], { few: 40 }).length === 32, 'few is not how many');
+	// No compartments: what is worked out; and a constant only where that is all there is.
+	assert(json(first([...of('parameter', 'Kd', 2), ...of('expression', 'Dose', 1)], [])) === json(['Dose']), 'the chart opens on a constant');
+	assert(json(first(of('parameter', 'Kd', 2), [])) === json(['Kd [0]', 'Kd [1]']), 'a model of constants shows nothing');
+	assert(json(outputsFirst([], ['A'])) === '[]');
+});
+
+test('a carried pick keeps its order, and the tree follows the run on screen', () => {
 	const app = src('../src/ui/app.js');
-	const def = /function pickDefaultSeries\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
-	assert(/const first = \[\.\.\.new Set\(mine\.map\(\(m\) => m\.k\)\)\]\.slice\(0, DEFAULT_ENDPOINTS\);/.test(def),
-		'the chart opens on every endpoint');
-	assert(/const DEFAULT_ENDPOINTS = 3;/.test(app), 'how many endpoints the chart opens on');
 	assert(/for \(const old of state\.selected\) \{\n\t\t\tconst label = state\.prevLabels\[old\];/.test(app),
 		'a pick carried to the next run is put in the run’s order');
 	assert(/const i = at\.get\(state\.pickNames\.get\(label\)\) \?\? at\.get\(label\);/.test(app),
@@ -1479,7 +1518,7 @@ test('a line picked out is drawn whole over the others drawn faint, on screen an
 	// finger's "over" is not one, and an entry put away picks nothing.
 	const app = src('../src/ui/app.js');
 	assert(/const pickable = entries\.length > 1;/.test(app)
-		&& /\? el\('button', \{ type: 'button', className: `legend-item legend-line\$\{e\.total \? ' is-total' : ''\}` \}, swatch, e\.label\)/.test(app),
+		&& /\? el\('button', \{ type: 'button', name: e\.label, className: `legend-item legend-line\$\{e\.total \? ' is-total' : ''\}` \}, swatch, e\.label\)/.test(app),
 		'an entry is no button');
 	assert(/const key = legendOver \?\? legendHeld;\n\tconst e = key == null \? null : legendEntries\.find\(\(x\) => x\.key === key && x\.shown !== false\);\n\tchart\?\.setEmphasis\(e \? e\.where : null\);/.test(app),
 		'the lines are not picked out by where the entry’s are');

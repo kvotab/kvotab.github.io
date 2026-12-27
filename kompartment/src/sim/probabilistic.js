@@ -38,10 +38,14 @@ import { sampleOccurrences } from '../domain/disruption.js';
 import { Project } from '../domain/project.js';
 import { buildSystem, tupleByList } from './builder.js';
 import { run, outputsOf } from './runner.js';
+import { parameterSlots, slotLabel } from './localsens.js';
 import { effectiveValue, canBeEndpoint } from '../domain/edit.js';
-import { streamFor, uniforms, valueAtProbability, distributedSlots } from '../domain/sample.js';
+import {
+	streamFor, uniforms, asDistribution, readInOrder, valueAtProbability, distributedSlots,
+} from '../domain/sample.js';
 import { correlationPairs, imanConover } from '../domain/correlate.js';
 import { buildDesign, cholesky } from '../domain/gsa.js';
+import { everyKey, runsOf, saysRun, valuesAt } from '../domain/sweep.js';
 
 // The band of a sample and its mean, which a stored run of another tool's is
 // summarised by too: see ./spread.js.
@@ -217,6 +221,9 @@ export function samplingPlan(project, system) {
  *                                     `slotName` spells them.
  * @param {{low: number, high: number}} [opts.tornado]  a one-at-a-time design
  *                                     instead of a sample: see `designFor`
+ * @param {{axes: Array<{key: string, every: boolean, values: number[]}>}} [opts.sweep]
+ *                                     or one or two parameters, each at a row
+ *                                     of values: see `sweepDesignFor`
  * @param {(name: string) => boolean} [opts.keep]  which series to hold on to;
  *                                     never an input, see `inputs`
  * @param {(outputs: object[]) => Array<{output: object, members: number[]}>} [opts.sums]
@@ -249,6 +256,7 @@ export function samplingPlan(project, system) {
  *   is what to say about the design in the run's statistics
  */
 export function designFor(project, system, opts = {}) {
+	if (opts.sweep) return sweepDesignFor(system, opts.sweep, project.simulation?.rtol);
 	const seed = opts.seed ?? 1;
 	const plan = samplingPlan(project, system);
 	// The tables read whole per realisation (./builder.js): not in the plan.
@@ -268,8 +276,8 @@ export function designFor(project, system, opts = {}) {
 		throw new Error('No parameter in this model has a distribution' + (dice
 			? `, and a ${opts.tornado ? 'tornado swings' : 'sensitivity design varies'} parameters; the disruptive `
 				+ 'events are what varies here, and they need a probabilistic run.'
-			: ', so every realisation would be the same run. Give a parameter one first — the '
-			+ 'curve at the end of its row in the left panel — or add a disruptive event that draws its occurrences.'));
+			: ', so every realisation would be the same run. Give a parameter one first, in its settings '
+			+ 'or on the Inputs tab — or add a disruptive event that draws its occurrences.'));
 	}
 	const names = plan.map(slotName);
 	const P = system.parameterValues;
@@ -305,7 +313,9 @@ export function designFor(project, system, opts = {}) {
 			if (i === 0) return best[k];
 			const which = swung[Math.floor((i - 1) / 2)];
 			if (which !== k) return best[k];
-			return valueAtProbability(plan[k].spec, (i - 1) % 2 === 0 ? low : high, i);
+			// By size, where it is a list of values: twice an input, so put in
+			// order as it is asked for.
+			return valueAtProbability(asDistribution(plan[k].spec), (i - 1) % 2 === 0 ? low : high, i);
 		};
 		return {
 			plan, names, best, varies, iterations, valueFor, seed, tables,
@@ -354,18 +364,42 @@ export function designFor(project, system, opts = {}) {
 	// rest of its group. The group is the stronger statement and the one the
 	// data set makes, so it wins and the pair is reported as ignored.
 	const grouped = new Set(plan.map((e, k) => (groupOf(e) ? k : -1)).filter((k) => k >= 0));
+	// A list of values read in order takes them by the realisation's number,
+	// whatever uniform it is given, so nothing can be made to move with it.
+	const inOrder = new Set(plan.map((e, k) => (readInOrder(e.spec) ? k : -1)).filter((k) => k >= 0));
 	for (const pr of pairs) {
-		if (!grouped.has(pr.a) && !grouped.has(pr.b)) continue;
-		const who = grouped.has(pr.a) ? names[pr.a] : names[pr.b];
-		problems.push(`${names[pr.a]} and ${names[pr.b]}: ${who} is in a correlation group, `
+		const of = [grouped, inOrder].find((s) => s.has(pr.a) || s.has(pr.b));
+		if (!of) continue;
+		const who = of.has(pr.a) ? names[pr.a] : names[pr.b];
+		problems.push(`${names[pr.a]} and ${names[pr.b]}: ${who} is ${of === grouped
+			? 'in a correlation group' : 'a list of values read in order'}, `
 			+ 'which already fixes its sample. The correlation was ignored.');
 	}
+	// Such lists in a group of nothing else go together as it is, each at the
+	// same place in its own. In one with others in it they do not.
+	const members = new Map();
+	for (const k of grouped) {
+		if (!varies(plan[k])) continue;
+		const g = groupOf(plan[k]);
+		if (!members.has(g)) members.set(g, []);
+		members.get(g).push(k);
+	}
+	for (const [g, ks] of members) {
+		if (ks.every((k) => inOrder.has(k))) continue;
+		for (const k of ks.filter((k) => inOrder.has(k))) {
+			problems.push(`${names[k]} and the rest of the group ${g}: ${names[k]} is a list of values read in order, `
+				+ 'which already fixes its sample. The correlation was ignored.');
+		}
+	}
 	const usable = pairs.filter((pr) => varies(plan[pr.a]) && varies(plan[pr.b])
-		&& !grouped.has(pr.a) && !grouped.has(pr.b));
+		&& !grouped.has(pr.a) && !grouped.has(pr.b) && !inOrder.has(pr.a) && !inOrder.has(pr.b));
 	const corr = imanConover(draws, usable, names, seed);
 
+	// What moves with another input is read by rank, a list of values too.
+	const together = new Set([...grouped, ...usable.flatMap((pr) => [pr.a, pr.b])]);
+	const drawn = plan.map((e, k) => (together.has(k) && !inOrder.has(k) ? asDistribution(e.spec) : e.spec));
 	const valueFor = (k, i) => (varies(plan[k])
-		? valueAtProbability(plan[k].spec, draws[k][i], i)
+		? valueAtProbability(drawn[k], draws[k][i], i)
 		: best[k]);
 	return {
 		plan, names, best, varies, iterations, valueFor, seed, tables,
@@ -386,6 +420,68 @@ export function designFor(project, system, opts = {}) {
 }
 
 /**
+ * Whether a design's points are realisations: draws of one sample. A tornado's,
+ * a sensitivity design's and a sweep's are not -- each is a run that was asked
+ * for -- so they roll no dice, hold a table read whole per realisation at the
+ * model's own curve, and are read off their outputs rather than their inputs.
+ *
+ * @param {object} design  from `designFor`
+ */
+export const isSample = (design) => !design.stats?.tornado && !design.stats?.gsa && !design.stats?.sweep;
+
+/**
+ * A sweep's points: one with everything at the model's values, then one for
+ * each value of the row, a row for each value of a second parameter.
+ *
+ * Any parameter can be swept, with a distribution or without, so what it
+ * moves is not the sampling plan's: its own, of the same shape, is made here.
+ * All the values of one parameter are moved together by a factor on each.
+ *
+ * @param {object} system
+ * @param {{axes: Array<{key: string, name?: string, every: boolean, values: number[]}>}} sweep
+ *   as ../domain/sweep.js lays one out
+ * @param {number} rtol  what the runs are held to, which says how much of a
+ *   difference between two of them is the solver's own
+ */
+function sweepDesignFor(system, { axes }, rtol) {
+	const slots = parameterSlots(system);
+	const plan = [];
+	const axisOf = [];
+	axes.forEach((axis, a) => {
+		const of = slots.filter((s) => (axis.every ? everyKey(s.name) : slotLabel(s)) === axis.key);
+		if (!of.length) throw new Error(`The sweep is over ${axis.key}, and the model has no such parameter.`);
+		for (const { slot, name, index } of of) {
+			plan.push({ slot, name, index, spec: null });
+			axisOf.push(a);
+		}
+	});
+	const best = plan.map((e) => system.parameterValues[e.slot]);
+	const valueFor = (k, i) => {
+		const at = valuesAt(axes, i);
+		if (!at) return best[k];
+		const v = at[axisOf[k]];
+		return axes[axisOf[k]].every ? best[k] * v : v;
+	};
+	return {
+		plan,
+		names: plan.map(slotName),
+		best,
+		varies: () => true,
+		iterations: runsOf(axes),
+		valueFor,
+		seed: 1,
+		tables: (system.layout.realisationTables ?? []).map((t) => ({ ...t, held: true })),
+		// What a run is called where it fails: by its values, not by a number.
+		says: (i) => `at ${saysRun(axes, i)}`,
+		stats: {
+			seed: 1, latin: false, sampled: plan.length,
+			// What the model holds of each: one, of a factor.
+			sweep: { axes, own: axes.map((axis, a) => (axis.every ? 1 : best[axisOf.indexOf(a)])), rtol },
+		},
+	};
+}
+
+/**
  * The inputs a sensitivity design varies, and the design over them.
  *
  * **A factor is what one column of the design moves.** An input in a
@@ -401,9 +497,9 @@ export function designFor(project, system, opts = {}) {
  * designs are built on it -- and sample the factors independently, which the
  * statistics say.
  *
- * A list read in order (`pg`, `inorder`) hands out its values by realisation
- * number, which a design point is not; here it is read by probability, as an
- * unordered list is.
+ * A list of values (`pg`) hands them out by realisation number or by their
+ * places in it, and a design point has neither: here it is read by
+ * probability, as the distribution it stands for (`asDistribution`).
  */
 function gsaDesignFor(project, plan, names, best, varies, seed, gsa) {
 	const factors = [];
@@ -446,10 +542,14 @@ function gsaDesignFor(project, plan, names, best, varies, seed, gsa) {
 			if (cholesky(S, K)) { corr = S; shrunk = lambda; break; }
 		}
 	}
+	const drawn = plan.map((e, k) => (factorOf[k] < 0 ? e.spec : asDistribution(e.spec)));
+	// Of lists that go together the shortest, which has the longest way from one value to the next.
+	const listed = factors.map((f) => {
+		const lengths = f.members.map((k) => (drawn[k]?.kind === 'pg' ? drawn[k].values.length : 0)).filter(Boolean);
+		return lengths.length ? Math.min(...lengths) : null;
+	});
 	const design = buildDesign(gsa.method, factors.map((f) => f.key), gsa.options ?? {},
-		{ seed, corr, streamFor, uniforms });
-	const drawn = plan.map((e) => (e.spec?.kind === 'pg' && e.spec.inorder !== false
-		? { ...e.spec, inorder: false } : e.spec));
+		{ seed, corr, listed, streamFor, uniforms });
 	const valueFor = (k, i) => (factorOf[k] < 0
 		? best[k]
 		: valueAtProbability(drawn[k], design.u[factorOf[k]][i], i));
@@ -523,7 +623,7 @@ export function applyPoint(system, design, i) {
 	// read in order is. A tornado's points and a sensitivity design's are not
 	// realisations, and hold it at the model's own curve, as a partial run
 	// holds one it does not vary.
-	const sample = !design.stats?.tornado && !design.stats?.gsa;
+	const sample = isSample(design);
 	for (const t of design.tables ?? []) {
 		const row = sample && !t.held ? t.rows[(t.pos + i) % t.rows.length] : t.own;
 		for (let j = 0; j < t.slots.length; j++) P[t.slots[j]] = row[j];
@@ -535,7 +635,7 @@ export function applyPoint(system, design, i) {
 	// time, and a random event keeps its expected-value form throughout. Nor
 	// has a sensitivity design, whose points are its factors' and nothing
 	// else's: an event's dice would be noise in every index.
-	drawDisruptions(system, design.seed ?? 1, i, { sample: !design.stats?.tornado && !design.stats?.gsa });
+	drawDisruptions(system, design.seed ?? 1, i, { sample });
 	return out;
 }
 
@@ -545,14 +645,21 @@ export function applyPoint(system, design, i) {
  * `slotName`, a table read whole per realisation by where it is. A part of a
  * model -- built with the other materials switched off (../sim/split.js) --
  * has its slots elsewhere than the whole model has them, and some not at all.
+ * A sweep sets parameters that have no distribution, which are looked for only
+ * when one is asked for (`find`): there may be a hundred thousand of them.
  *
- * @returns {{slots: Map<string, number>, tables: Map<string, number[]>}}
+ * @returns {{slots: Map<string, number>, tables: Map<string, number[]>, find: (name: string) => number|undefined}}
  */
 export function namedInputs(project, system) {
 	const slots = new Map();
 	for (const entry of samplingPlan(project, system)) slots.set(slotName(entry), entry.slot);
 	const tables = new Map((system.layout.realisationTables ?? []).map((t) => [t.where, t.slots]));
-	return { slots, tables };
+	let all = null;
+	const find = (name) => {
+		all ??= new Map(parameterSlots(system).map((e) => [slotLabel(e), e.slot]));
+		return slots.get(name) ?? all.get(name);
+	};
+	return { slots, tables, find };
 }
 
 /**
@@ -578,7 +685,7 @@ export function inputsOf(system, design) {
 export function setInputs(system, named, inputs) {
 	const P = system.parameterValues;
 	for (const [name, value] of inputs?.values ?? []) {
-		const slot = named.slots.get(name);
+		const slot = named.slots.get(name) ?? named.find(name);
 		if (slot != null) P[slot] = value;
 	}
 	for (const [where, row] of inputs?.tables ?? []) {
@@ -715,7 +822,7 @@ export function gridShare(grid, at) {
  *
  * @param {object|Project} input
  * @param {object} opts  the run's: the options listed above `designFor` --
- *   `iterations`, `seed`, `latin`, `varied`, `tornado`, `gsa`, `keep`, `sums`,
+ *   `iterations`, `seed`, `latin`, `varied`, `tornado`, `sweep`, `gsa`, `keep`, `sums`,
  *   `large` -- and `range`, the realisations that are this call's, and
  *   `system`, the model built already, where the caller has built it
  */
@@ -804,10 +911,10 @@ export function sampleFrame(input, opts = {}) {
 	// realisations; as sums, a few hundred. See `heldSums` in
 	// ../domain/appinputs.js.
 	const sums = (opts.sums ? opts.sums(outputs) : []).filter((g) => g?.output && g.members?.length);
-	// Not for a tornado or a sensitivity design: their points are not
+	// Not for a tornado, a sensitivity design or a sweep: their points are not
 	// realisations of anything, and their tables are read off the outputs.
 	const column = new Map();
-	if (!design.stats.tornado && !design.stats.gsa) {
+	if (isSample(design)) {
 		plan.forEach((e, k) => { if (design.varies(e)) column.set(e.slot, k); });
 	}
 	const inputs = outputs
@@ -847,8 +954,9 @@ export function sampleFrame(input, opts = {}) {
 	const precision = holdPrecision({ series, times, iterations });
 	const size = estimate({ series, times, iterations, precision });
 	if (size.bytes > (opts.large ? MOST_BYTES_ASKED : MOST_BYTES)) {
-		const designed = design.stats.tornado || design.stats.gsa;
-		const askable = !opts.large && size.bytes <= MOST_BYTES_ASKED;
+		const designed = !isSample(design);
+		// The probabilistic dialog is where that is said, and for a sample alone.
+		const askable = !designed && !opts.large && size.bytes <= MOST_BYTES_ASKED;
 		throw new Error(`${iterations} ${designed ? 'runs' : 'realisations'} of `
 			+ `${series.toLocaleString()} series over ${times} times is ${size.text}`
 			+ `${precision === 'float32' ? ' even held as float32' : ''}, `
@@ -857,7 +965,8 @@ export function sampleFrame(input, opts = {}) {
 					+ 'can be told to go ahead, on a machine with the memory for it; or choose '
 				: 'which is more than a tab can hold. Choose ')
 			+ 'fewer endpoints, or '
-			+ `${design.stats.tornado ? 'fewer inputs' : design.stats.gsa ? 'a smaller design' : 'fewer realisations'}.`);
+			+ `${design.stats.tornado ? 'fewer inputs' : design.stats.gsa ? 'a smaller design'
+				: design.stats.sweep ? 'fewer values' : 'fewer realisations'}.`);
 	}
 
 	// One array per kept series, laid out realisation-major: `[i * times + j]`
@@ -911,7 +1020,7 @@ export function sampleFrame(input, opts = {}) {
 		// Named by its number in the whole run, not in this slice: "the 734th
 		// realisation" means something to the reader and "the 22nd of worker
 		// three" does not.
-		if (trouble.length < 5) trouble.push(`realisation ${i + 1}: ${e?.message ?? e}`);
+		if (trouble.length < 5) trouble.push(`${design.says?.(i) ?? `realisation ${i + 1}`}: ${e?.message ?? e}`);
 		ran[i - from] = 0;
 		const at = (i - from) * times;
 		for (const v of values) v.fill(NaN, at, at + times);
@@ -961,11 +1070,13 @@ export function sampleFrame(input, opts = {}) {
 export function runProbabilistic(input, opts = {}) {
 	const frame = sampleFrame(input, opts);
 	const {
-		project, system, from, to, span, apply, partOf, take, fail,
+		project, system, design, from, to, span, apply, partOf, take, fail,
 	} = frame;
 	// The first of a slice too is counted where it fails, and the next tried,
 	// up to `FIRST_TRIES`, past which it is the model that will not solve
-	// rather than one draw.
+	// rather than one draw. Not so in a sweep: its last values are the
+	// furthest out, and a slice of nothing but those that fail is an answer.
+	const outcomes = !!design.stats.sweep;
 	let early = 0;
 	let first = null;
 	let start = from;
@@ -978,10 +1089,11 @@ export function runProbabilistic(input, opts = {}) {
 			first = run(project, { system, signal: opts.signal, onGrid: true, onProgress: partOf(start) });
 			break;
 		} catch (e) {
-			if (opts.signal?.aborted || start + 1 >= to || early + 1 >= FIRST_TRIES) throw e;
+			if (opts.signal?.aborted || (!outcomes && (start + 1 >= to || early + 1 >= FIRST_TRIES))) throw e;
 			early += 1;
 			fail(start, e);
 			opts.onProgress?.(start - from + 1, span, 0);
+			if (start + 1 >= to) return frame.finish();
 		}
 	}
 	take(start, first);
@@ -1074,8 +1186,8 @@ export function medianSpread(values, times, iterations, z = 1.959964, mask = nul
 		slice.sort();
 		const at = (k) => slice[Math.min(n - 1, Math.max(0, k))];
 		const half = (z * Math.sqrt(n)) / 2;
-		errLo[j] = at(Math.ceil((n - 1) / 2 - half));
-		errHi[j] = at(Math.floor((n - 1) / 2 + half));
+		errLo[j] = at(Math.floor((n - 1) / 2 - half));
+		errHi[j] = at(Math.ceil((n - 1) / 2 + half));
 		bodyLo[j] = at(Math.round(0.158655 * (n - 1)));
 		bodyHi[j] = at(Math.round(0.841345 * (n - 1)));
 	}

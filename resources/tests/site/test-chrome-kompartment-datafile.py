@@ -46,12 +46,13 @@ H5PY_FILE = os.path.join(REPO, 'kompartment', 'test', 'fixtures', 'data-links.h5
 sys.path.insert(0, os.path.join(REPO, 'kompartment', 'python'))
 import kompartment as kp  # noqa: E402
 
-# Downloads caught at the link, and no "save as" picker, so that Save takes the download path.
+# Downloads caught at the link, and neither of the browser's own pickers, which no test can answer: Save takes the
+# download path, and Open the file box that the page puts in itself.
 PRELUDE = """window.__errors = [];
 addEventListener('error', e => window.__errors.push(String(e.message)));
 addEventListener('unhandledrejection', e => window.__errors.push('rejected: ' + e.reason));
 window.__downloads = [];
-try { delete window.showSaveFilePicker; } catch (e) { window.showSaveFilePicker = undefined; }
+for (const own of ['showSaveFilePicker', 'showOpenFilePicker']) { try { delete window[own]; } catch (e) { window[own] = undefined; } }
 const click = HTMLAnchorElement.prototype.click;
 HTMLAnchorElement.prototype.click = function () {
   if (this.download && this.href.startsWith('blob:')) {

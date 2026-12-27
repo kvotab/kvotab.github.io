@@ -11,7 +11,8 @@
  * kept, and a write that is refused says so and no more.
  *
  * The rest of `src/` names `localStorage` nowhere (`test/lint.js` checks):
- * a read outside a `try` is a page that does not start for some reader.
+ * a read outside a `try` is a page that does not start for some reader. What is
+ * too large for it is in the browser's database: see ./browserdb.js.
  */
 
 /** `localStorage`, or null where reaching for it throws -- which it does. */
@@ -20,6 +21,18 @@ export function browserStore() {
 		// Not `typeof localStorage` alone: in a browser with site data blocked
 		// the *access* throws, not the lookup.
 		return typeof localStorage === 'undefined' ? null : localStorage;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * `sessionStorage`, which is one window's own: it lasts a reload and goes with
+ * the window. Null where reaching for it throws.
+ */
+export function windowStore() {
+	try {
+		return typeof sessionStorage === 'undefined' ? null : sessionStorage;
 	} catch {
 		return null;
 	}

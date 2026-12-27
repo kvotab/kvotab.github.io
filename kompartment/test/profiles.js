@@ -369,7 +369,8 @@ test('the run is read where it is held, for the page that asks: the worker’s a
 	const ask = at('askReading');
 	assert(/if \(r\.local && READINGS\[kind\]\.work\) \{[\s\S]*?const \{ work, field \} = READINGS\[kind\];[\s\S]*?\[field\]: work\(r\.local\.results, question\)/.test(ask), 'a run in this thread is not read here');
 	assert(/if \(!worker \|\| r\.detached\) \{\s+failed\(READINGS\[kind\]\.gone\);/.test(ask), 'a run nobody holds is asked for');
-	assert(/failed: 'The chain could not be read\.',\s+gone: 'The run on show is no longer held: run the model again to see it here\.',/.test(app), 'a chain nobody holds is not said to be gone');
+	assert(/failed: 'The chain could not be read\.',\s+gone: RUN_NOT_HELD,/.test(app)
+		&& /const RUN_NOT_HELD = 'The run on show is no longer held: run the model again to see it here\.';/.test(app), 'a chain nobody holds is not said to be gone');
 	assert(/ensureWorker\(\)\.postMessage\(\{ type: kind, id: r\.runId, key, \.\.\.question \}\);/.test(ask));
 	// An answer for the run it was asked of, filed under whatever else its kind says it answers.
 	const accept = at('acceptReading');

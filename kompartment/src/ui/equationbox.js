@@ -37,7 +37,7 @@
  *    where it has a line to go down to.
  */
 
-import { asTyped, el, visibleBox } from './parts.js';
+import { asTyped, el, visibleBox, isRunKey } from './parts.js';
 import { completionIsOpen, closeCompletion } from './complete.js';
 
 /** Room for the caret at the end of the longest line. */
@@ -102,18 +102,20 @@ function roomRight(box) {
  * when it scrolls.
  *
  * @param {{value?: string, className?: string, placeholder?: string,
- *   title?: string, colour?: (text: string) => Array<{text: string,
+ *   title?: string, label?: string, colour?: (text: string) => Array<{text: string,
  *   part: string|null, kind?: string}>, muted?: boolean}} [opts]
  *   `className` goes on the text field, which is what carries the look of a
  *   field -- invalid, inherited -- and what listeners go on. `colour` says
  *   what each part of the text is (`equationColourer` in
  *   ../domain/edit.js); `muted` draws all of it in the colour of a value that
- *   is inherited rather than set.
- * @returns {{box: HTMLElement, field: HTMLTextAreaElement}} the box goes in
- *   the form; the field is the control
+ *   is inherited rather than set. `label` is its name to a screen reader, where
+ *   no word beside it is tied to it.
+ * @returns {{box: HTMLElement, field: HTMLTextAreaElement, show: (text: string) => void}}
+ *   the box goes in the form; the field is the control; `show` puts a text in it
+ *   that is no edit, as the one it was drawn with
  */
 export function equationBox({
-	value = '', className = '', placeholder = '', title = '', colour = null, muted = false,
+	value = '', className = '', placeholder = '', title = '', label = '', colour = null, muted = false,
 } = {}) {
 	const field = asTyped(el('textarea', {
 		className: `eq-field mono${className ? ` ${className}` : ''}`,
@@ -122,6 +124,7 @@ export function equationBox({
 		placeholder,
 	}));
 	if (title) field.title = title;
+	if (label) field.setAttribute('aria-label', label);
 	field.value = oneLine(value);
 	const box = el('div', { className: 'eq-box' }, field);
 
@@ -196,6 +199,8 @@ export function equationBox({
 		box.style.height = `${box.getBoundingClientRect().height}px`;
 		box.classList.add('is-open');
 		fit();
+		// As high as it is now it may have given the list round it a scroll bar, which takes of its room.
+		if (field.getBoundingClientRect().right > roomRight(box) + 0.5) fit();
 		// All of it in sight: a box near the foot of a window or a grid scrolls
 		// them up by what it grew.
 		field.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -266,7 +271,7 @@ export function equationBox({
 	// In the capture phase, so that these run before the completion list's
 	// own keys, whatever order the two were attached in.
 	field.addEventListener('keydown', (ev) => {
-		if (ev.isComposing || ev.defaultPrevented) return;
+		if (ev.isComposing || ev.defaultPrevented || isRunKey(ev)) return;
 		if (ev.key === 'Enter') {
 			// With the list open, Enter is the list's: it takes the row.
 			if (completionIsOpen(field)) return;
@@ -300,5 +305,11 @@ export function equationBox({
 		}
 	}, true);
 
-	return { box, field };
+	const show = (text) => {
+		field.value = committed = oneLine(text);
+		paint();
+		if (isOpen()) fit();
+	};
+
+	return { box, field, show };
 }

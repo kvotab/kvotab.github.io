@@ -25,7 +25,7 @@ import { readScenes, findScene } from './scenes.js';
 import { usesCells } from './farfield.js';
 import { transportPaths } from './transport.js';
 import { qualifiedName, systemOf, systemPaths } from './systems.js';
-import { supportOf, parsePDF, complete as pdfComplete } from './pdf.js';
+import { supportOf, parsePDF, specOf, complete as pdfComplete } from './pdf.js';
 
 /** The distributions whose spread is in the logarithm: a slider over one is too. */
 const LOG_PDFS = new Set(['logu', 'logt', 'logdt', 'Logn4', 'logn', 'logn5']);
@@ -88,6 +88,8 @@ function valueSlot(raw, t) {
 	if (!found) return null;
 	const key = settableKey(found.kind);
 	if (!key) return { found, key: null, dims: [] };
+	const from = key === 'initial' ? ed.startsAs(raw, found.block) : found.block;
+	if (from !== found.block) return { found, key: null, dims: [], from: ed.qualifiedName(from) };
 	return { found, key, dims: ed.effectiveDims(raw, found.block) };
 }
 
@@ -118,8 +120,9 @@ export function targetProblem(raw, t, type) {
 	if (!found) return `'${t.block}' is not in the model.`;
 	if (t.kind === 'enabled') return null;
 	const slot = valueSlot(raw, t);
+	if (slot.from) return `'${t.block}' starts as '${slot.from}' does: set that one.`;
 	if (!slot.key) {
-		return `'${t.block}' is ${article(found.kind)} ${found.kind.replace(/_/g, ' ')}: only a parameter's `
+		return `'${t.block}' is ${ed.aKind(found.kind)}: only a parameter's `
 			+ 'value or a compartment’s value at the start can be set.';
 	}
 	const index = t.index ?? {};
@@ -134,8 +137,6 @@ export function targetProblem(raw, t, type) {
 	}
 	return null;
 }
-
-const article = (word) => (/^[aeiou]/i.test(word) ? 'an' : 'a');
 
 /** Whether a target names every one of its block's dimensions. */
 function fullIndex(dims, index) {
@@ -238,7 +239,7 @@ export function inputChoices(raw) {
 		const name = ed.qualifiedName(b);
 		blocks.push(name);
 		const key = settableKey(b.kind);
-		if (!key) continue;
+		if (!key || (key === 'initial' && ed.startsAs(raw, b) !== b)) continue;
 		const dims = ed.effectiveDims(raw, b);
 		values.push({
 			block: name, kind: b.kind, key, dims,
@@ -304,15 +305,18 @@ export function signature(changes) {
  *
  * A factor multiplies what the model holds at every index it leaves open,
  * read before anything is written so that one index's new value is never the
- * base of another's. Anything the copy will not take is passed over and
- * named, since a run at the other inputs is still worth making.
+ * base of another's. So the factors go first, and a value set at one index by a
+ * control of its own stands beside them, whichever of the two comes first on
+ * the page. Anything the copy will not take is passed over and named, since a
+ * run at the other inputs is still worth making.
  *
  * @returns {{applied: number, skipped: Array<{key: string, why: string}>}}
  */
 export function applyInputs(raw, changes) {
 	let applied = 0;
 	const skipped = [];
-	for (const c of changes ?? []) {
+	const all = changes ?? [];
+	for (const c of [...all.filter((x) => x.target?.factor), ...all.filter((x) => !x.target?.factor)]) {
 		try {
 			writeInput(raw, c.target, c.value);
 			applied++;
@@ -899,26 +903,26 @@ const SCALE_KEYS = {
  * The distribution of `c` times a quantity, given the quantity's: every
  * quantile of the one returned is `c` times the quantile of `spec`, and so is
  * a truncation at a value. Null where it cannot be scaled -- a factor that is
- * not above zero, a kind this does not know.
+ * not above zero, a kind this does not know. A gap in a list and a number that
+ * is not filled in are as they were: nought is a number like any other.
  */
 export function scalePdf(spec, c) {
 	if (!(c > 0) || !Number.isFinite(c)) return null;
-	let from = spec;
-	if (typeof from === 'string') {
-		try { from = parsePDF(from); } catch { return null; /* not a distribution this can read */ }
-	}
-	if (!from || typeof from !== 'object') return null;
+	let from = null;
+	try { from = specOf(spec); } catch { /* not a distribution this can read */ }
+	if (!from) return null;
 	const out = structuredClone(from);
+	const scaled = (v) => (Number.isFinite(v) ? v * c : v);
 	if (from.kind === 'pg') {
 		if (!Array.isArray(from.values)) return null;
-		out.values = from.values.map((v) => (Number.isFinite(Number(v)) ? Number(v) * c : v));
+		out.values = from.values.map(scaled);
 	} else {
 		const keys = SCALE_KEYS[from.kind];
 		if (!keys) return null;
 		out.params = { ...(from.params ?? {}) };
-		for (const k of keys) if (Number.isFinite(Number(out.params[k]))) out.params[k] = Number(out.params[k]) * c;
+		for (const k of keys) if (k in out.params) out.params[k] = scaled(out.params[k]);
 	}
-	for (const k of ['trmin', 'trmax']) if (Number.isFinite(Number(out[k])) && out[k] != null) out[k] = Number(out[k]) * c;
+	for (const k of ['trmin', 'trmax']) if (k in out) out[k] = scaled(out[k]);
 	return out;
 }
 

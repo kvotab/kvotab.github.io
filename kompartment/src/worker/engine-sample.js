@@ -28,6 +28,7 @@
 
 import { refusal, engineName } from './engine-results.js';
 import { sampleEntries } from '../io/dataset.js';
+import { engineFetch } from '../sim/engineserver.js';
 
 /** What the series fetched whole may come to before the oldest is let go of. */
 export const MOST_CACHED = 128 * 1048576;
@@ -84,8 +85,6 @@ export class EngineSample {
 	/** Whether the realisations are with an engine rather than here. */
 	get onEngine() { return true; }
 
-	get headers() { return { 'X-Kompartment-Token': this.handle.engine.token }; }
-
 	/** How far apart one realisation's values are in series `k`. */
 	strideOf(k) { return this.result.flat?.[k] ? 1 : this.result.t.length; }
 
@@ -93,9 +92,9 @@ export class EngineSample {
 	async ask(op, body) {
 		let res;
 		try {
-			res = await fetch(`/engine/runs/${this.handle.job}/${op}`, {
+			res = await engineFetch(`/engine/runs/${this.handle.job}/${op}`, this.handle.engine.token, {
 				method: 'POST',
-				headers: { ...this.headers, 'Content-Type': 'application/json' },
+				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify(body),
 			});
 		} catch (e) {
@@ -214,8 +213,8 @@ export class EngineSample {
 	 * held here is written. Without the series (`series: false`) nothing is
 	 * fetched: serve.py, putting the file together, takes them from the engine.
 	 */
-	async entries({ stamp = null, series = true } = {}) {
-		if (!series) return sampleEntries(this.result, { stamp, series: false });
+	async entries({ stamp = null, series = true, drawn = null } = {}) {
+		if (!series) return sampleEntries(this.result, { stamp, series: false, drawn });
 		const r = this.result;
 		const each = r.iterations * r.t.length;
 		const kept = [];
@@ -230,15 +229,15 @@ export class EngineSample {
 		}
 		const values = r.values.slice();
 		kept.forEach((k, j) => { values[k] = whole.subarray(j * each, (j + 1) * each); });
-		return sampleEntries({ ...r, values }, { stamp });
+		return sampleEntries({ ...r, values }, { stamp, drawn });
 	}
 
 	/** Tells the engine it may let go of the sample. Kept alive, since this worker may be ended next. */
 	forget() {
 		this.cache.clear();
 		this.cached = 0;
-		fetch(`/engine/runs/${this.handle.job}/forget`, {
-			method: 'POST', headers: this.headers, keepalive: true,
+		engineFetch(`/engine/runs/${this.handle.job}/forget`, this.handle.engine.token, {
+			method: 'POST', keepalive: true,
 		}).catch(() => {});
 	}
 }

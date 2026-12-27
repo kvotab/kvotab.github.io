@@ -22,12 +22,14 @@
 import {
 	completionsAt, applyCompletion, searchCandidates, rankCompletions,
 } from '../domain/complete.js';
+import { kindName } from '../domain/blocks.js';
 import * as db from '../domain/decaydb.js';
 import { blockIcon } from './icons.js';
 import { summarise } from './summary.js';
 import { symbolNodes } from './symbol.js';
 import { hasSymbol } from '../domain/symbol.js';
-import { el, visibleBox } from './parts.js';
+import { el, visibleBox, isRunKey } from './parts.js';
+import { pointerMoved } from './keyboard.js';
 
 /** How far the list may grow before it scrolls. */
 const MAX_HEIGHT = 280;
@@ -90,7 +92,7 @@ function highlight(label, word) {
 /** The dim text on the right of a row. */
 function detailFor(item) {
 	if (item.type === 'block') {
-		return item.unit || (hasSymbol(item.block) ? '' : item.kind.replace(/_/g, ' '));
+		return item.unit || (hasSymbol(item.block) ? '' : kindName(item.kind));
 	}
 	if (item.type === 'index') return item.list;
 	if (item.type === 'nuclide') return item.halfLife;
@@ -133,7 +135,7 @@ function describe(item) {
 		if (item.decays) foot.append(el('span', { className: 'ac-note' }, item.decays));
 		return;
 	}
-	const bits = [item.kind.replace(/_/g, ' ')];
+	const bits = [kindName(item.kind)];
 	const sum = summarise(item.collection, item.block);
 	if (sum) bits.push(sum);
 	if (item.block.unit) bits.push(item.block.unit);
@@ -193,7 +195,7 @@ function render() {
 		markFor(item),
 		el('span', { className: 'ac-label' }, ...highlight(item.label, word)),
 		el('span', { className: 'ac-detail' }, detailFor(item)));
-		row.addEventListener('mouseenter', () => setActive(i));
+		row.addEventListener('pointermove', () => { if (live?.active !== i && pointerMoved()) setActive(i); });
 		row.addEventListener('click', () => accept(i));
 		list.append(row);
 	});
@@ -340,6 +342,8 @@ export function attachCompletion(input, look) {
 			}
 			return;
 		}
+		// The model is run with what is typed, not with the row that is marked.
+		if (isRunKey(ev)) { closeCompletion(); return; }
 		switch (ev.key) {
 			case 'ArrowDown': ev.preventDefault(); setActive(live.active + 1); break;
 			case 'ArrowUp': ev.preventDefault(); setActive(live.active - 1); break;

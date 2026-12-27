@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <limits>
 
+#include "importers/eco_pdf.hpp"
 #include "lang/jsmath.hpp"
 #include "stats/normal.hpp"
 #include "util/errors.hpp"
@@ -207,6 +208,11 @@ std::pair<double, double> logn_log_space(double mean, double sd) {
     return {js_log((mean * mean) / std::sqrt((sd * sd) + (mean * mean))), pd_sqrt(js_log(1 + ((sd * sd) / (mean * mean))))};
 }
 
+/// What the shares of a `logn5` are parts of: 1, or 100 where either is 1 or more. Such a one can be
+/// no probability, and 5 and 95 are what is written for "5% below this, 95% below that"
+/// (`shareUnit`).
+double share_unit(const Json* p) { return (pd_param(p, "p1") >= 1 || pd_param(p, "p2") >= 1) ? 100.0 : 1.0; }
+
 /// `probit(u)` where JavaScript multiplies by it: its `null` outside (0, 1) counts as 0.
 double probit_or_zero(double u) {
     std::optional<double> z = normal_probit(u);
@@ -337,6 +343,13 @@ const std::vector<std::string>* pd_meta(const Json* kind) {
     return nullptr;
 }
 
+Json pdf_spec(const Json& raw) {
+    if (raw.is_object()) return raw;
+    if (!raw.is_string()) return Json();
+    std::optional<Json> read = eco::parse_pdf(raw.as_string(), "");
+    return read ? *read : Json();
+}
+
 bool pdf_complete(const Json& spec) {
     if (!pd_truthy(&spec)) return false;
     const Json* kind = pd_prop(spec, "kind");
@@ -364,13 +377,9 @@ std::optional<std::pair<double, double>> pd_log_space(const Json& spec) {
     if (kind_is(kind, "Logn4")) return std::make_pair(js_log(pd_param(p, "gm")), js_log(pd_param(p, "gsd")));
     if (kind_is(kind, "logn")) return logn_log_space(pd_param(p, "mean"), pd_param(p, "sd"));
     if (kind_is(kind, "logn5")) {
-        // `probit` reads its argument as Python's float() reads it; a missing one is NaN.
-        auto probit_of = [&](const char* key) {
-            const Json* v = pd_prop(p, key);
-            return v == nullptr ? normal_probit(NaN) : normal_probit(*v);
-        };
-        std::optional<double> z1 = probit_of("p1");
-        std::optional<double> z2 = probit_of("p2");
+        const double by = share_unit(p);
+        const std::optional<double> z1 = normal_probit(pd_param(p, "p1") / by);
+        const std::optional<double> z2 = normal_probit(pd_param(p, "p2") / by);
         if (!z1 || !z2 || *z1 == *z2) return std::nullopt;
         double sigma = (js_log(pd_param(p, "x2")) - js_log(pd_param(p, "x1"))) / (*z2 - *z1);
         if (!(sigma > 0)) return std::nullopt;
@@ -494,16 +503,19 @@ double pdf_quantile(const Json& spec, double u) {
     return pdf_quantile(spec, &v);
 }
 
+std::pair<const Json*, const Json*> cut_ends(const Json* a, const Json* b) {
+    if (!pd_nullish(a) && !pd_nullish(b) && pd_to_number(b) < pd_to_number(a)) return {b, a};
+    return {a, b};
+}
+
 ProbabilityCuts probability_cuts(const Json& spec) {
     double lo = 0.0, hi = 1.0;
-    const Json* trmin = pd_prop(spec, "trmin");
-    const Json* trmax = pd_prop(spec, "trmax");
-    const Json* pmin = pd_prop(spec, "pmin");
-    const Json* pmax = pd_prop(spec, "pmax");
-    if (!pd_nullish(trmin)) lo = pd_jmax(lo, pdf_cdf(spec, trmin));
-    if (!pd_nullish(trmax)) hi = pd_jmin(hi, pdf_cdf(spec, trmax));
-    if (!pd_nullish(pmin)) lo = pd_jmax(lo, pd_to_number(pmin));
-    if (!pd_nullish(pmax)) hi = pd_jmin(hi, pd_to_number(pmax));
+    const auto [low, high] = cut_ends(pd_prop(spec, "trmin"), pd_prop(spec, "trmax"));
+    const auto [from, to] = cut_ends(pd_prop(spec, "pmin"), pd_prop(spec, "pmax"));
+    if (!pd_nullish(low)) lo = pd_jmax(lo, pdf_cdf(spec, low));
+    if (!pd_nullish(high)) hi = pd_jmin(hi, pdf_cdf(spec, high));
+    if (!pd_nullish(from)) lo = pd_jmax(lo, pd_to_number(from));
+    if (!pd_nullish(to)) hi = pd_jmin(hi, pd_to_number(to));
     if (!(hi > lo)) return {0.0, 1.0, false, true};
     return {lo, hi, lo > 0 || hi < 1, false};
 }

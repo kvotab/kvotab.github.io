@@ -31,7 +31,9 @@ from ..jsonio import js_text
 from ..stats.correlate import correlation_pairs, iman_conover
 from ..stats.gsa import build_design, cholesky
 from ..stats.pdf import _MISSING, _to_number
-from ..stats.sample import ValueDrawer, distributed_slots, stream_for, uniforms, value_at_probability
+from ..stats.sample import (
+    ValueDrawer, as_distribution, distributed_slots, read_in_order, stream_for, uniforms, value_at_probability,
+)
 from .. import jsmath
 from .builder import build_system, tuple_by_list
 from .project import Project, js_truthy, value_at
@@ -275,8 +277,8 @@ def design_for(project: Project, system: Any, *, seed: int = 1, iterations: Opti
             tail = (f', and a {what} parameters; the disruptive events are what varies here, and they need a '
                     'probabilistic run.')
         else:
-            tail = (', so every realisation would be the same run. Give a parameter one first — the curve at the '
-                    'end of its row in the left panel — or add a disruptive event that draws its occurrences.')
+            tail = (', so every realisation would be the same run. Give a parameter one first, in its settings or on '
+                    'the Inputs tab — or add a disruptive event that draws its occurrences.')
         raise ValueError('No parameter in this model has a distribution' + tail)
     names = [slot_name(e) for e in plan]
     P = system.P
@@ -301,7 +303,8 @@ def design_for(project: Project, system: Any, *, seed: int = 1, iterations: Opti
             which = swung[(i - 1) // 2]
             if which != k:
                 return best[k]
-            return value_at_probability(plan[k]['spec'], low if (i - 1) % 2 == 0 else high, i)
+            # By size, where it is a list of values: twice an input, so put in order as it is asked for.
+            return value_at_probability(as_distribution(plan[k]['spec']), low if (i - 1) % 2 == 0 else high, i)
 
         swung_design = Design(plan, names, best, varies, n, value_for, seed,
                               {'seed': seed, 'latin': False, 'sampled': len(plan),
@@ -317,18 +320,40 @@ def design_for(project: Project, system: Any, *, seed: int = 1, iterations: Opti
     cp = correlation_pairs(project, names)
     pairs, problems = cp['pairs'], list(cp['problems'])
     grouped = {k for k, e in enumerate(plan) if group_of(e)}
+    # A list of values read in order takes them by the realisation's number, whatever uniform it is given, so nothing
+    # can be made to move with it.
+    in_order = {k for k, e in enumerate(plan) if read_in_order(e['spec'])}
     for pr in pairs:
-        if pr['a'] not in grouped and pr['b'] not in grouped:
+        of = next((s for s in (grouped, in_order) if pr['a'] in s or pr['b'] in s), None)
+        if of is None:
             continue
-        who = names[pr['a']] if pr['a'] in grouped else names[pr['b']]
-        problems.append(f"{names[pr['a']]} and {names[pr['b']]}: {who} is in a correlation group, which already fixes "
-                        'its sample. The correlation was ignored.')
+        who = names[pr['a']] if pr['a'] in of else names[pr['b']]
+        problems.append(f"{names[pr['a']]} and {names[pr['b']]}: {who} is "
+                        f"{'in a correlation group' if of is grouped else 'a list of values read in order'}, which "
+                        'already fixes its sample. The correlation was ignored.')
+    # Such lists in a group of nothing else go together as it is, each at the same place in its own. In one with
+    # others in it they do not.
+    members: Dict[str, List[int]] = {}
+    for k, e in enumerate(plan):
+        group = group_of(e)
+        if group and varies(e):
+            members.setdefault(group, []).append(k)
+    for g, ks in members.items():
+        if all(k in in_order for k in ks):
+            continue
+        for k in ks:
+            if k in in_order:
+                problems.append(f'{names[k]} and the rest of the group {g}: {names[k]} is a list of values read in '
+                                'order, which already fixes its sample. The correlation was ignored.')
+    alone = grouped | in_order
     usable = [pr for pr in pairs if varies(plan[pr['a']]) and varies(plan[pr['b']])
-              and pr['a'] not in grouped and pr['b'] not in grouped]
+              and pr['a'] not in alone and pr['b'] not in alone]
     corr = iman_conover(draws, usable, names, seed)
 
-    # Each distribution read once: a draw is then only the arithmetic of its uniform.
-    drawers = [ValueDrawer(e['spec']) for e in plan]
+    # What moves with another input is read by rank, a list of values too. Each distribution is read once: a draw is
+    # then only the arithmetic of its uniform.
+    together = grouped.union(*((pr['a'], pr['b']) for pr in usable)) - in_order
+    drawers = [ValueDrawer(as_distribution(e['spec']) if k in together else e['spec']) for k, e in enumerate(plan)]
 
     def value_for_sample(k: int, i: int) -> float:
         return drawers[k].value(float(draws[k][i]), i) if varies(plan[k]) else best[k]
@@ -405,13 +430,15 @@ def _gsa_design_for(project: Project, plan: List[Dict[str, Any]], names: List[st
                 shrunk = lam
                 break
             lam += 0.05
+    # A list of values hands them out by realisation number or by their places in it, and a design point has neither:
+    # here it is read by probability, as the distribution it stands for.
+    drawn = [as_distribution(e['spec']) if factor_of[k] >= 0 else e['spec'] for k, e in enumerate(plan)]
+    drawers = [ValueDrawer(spec) for spec in drawn]
+    # Of lists that go together the shortest, which has the longest way from one value to the next.
+    lengths = [[len(drawn[k]['values']) for k in f['members'] if drawn[k].get('kind') == 'pg'] for f in factors]
     design = build_design(method, [f['key'] for f in factors], options if isinstance(options, Mapping) else {},
-                          seed=seed, corr=corr,
+                          seed=seed, corr=corr, listed=[min((n for n in ns if n), default=None) for ns in lengths],
                           stream_for=stream_for, uniforms=uniforms)
-    drawn = [({**e['spec'], 'inorder': False} if (e['spec'] or {}).get('kind') == 'pg'
-              and (e['spec'] or {}).get('inorder') is not False else e['spec']) for e in plan]
-
-    drawers = [ValueDrawer(s) for s in drawn]
 
     def value_for(k: int, i: int) -> float:
         if factor_of[k] < 0:
@@ -1265,7 +1292,7 @@ def median_spread(values: np.ndarray, times: int, iterations: int, z: float = 1.
 
 def _median_spread_of(s: np.ndarray, n: np.ndarray, z: float) -> Dict[str, np.ndarray]:
     half = (z * np.sqrt(n.astype(np.float64))) / 2
-    ranks = {'errLo': np.ceil((n - 1) / 2 - half), 'errHi': np.floor((n - 1) / 2 + half),
+    ranks = {'errLo': np.floor((n - 1) / 2 - half), 'errHi': np.ceil((n - 1) / 2 + half),
              'bodyLo': np.floor(0.158655 * (n - 1) + 0.5), 'bodyHi': np.floor(0.841345 * (n - 1) + 0.5)}
     return {k: _order_statistic(s, n, r.astype(np.int64)) for k, r in ranks.items()}
 

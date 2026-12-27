@@ -773,20 +773,30 @@ def _columns_of(cols: Sequence[Sequence[float]], K: int, N: int) -> np.ndarray:
     return out
 
 
+def over_list(step: float, n: int) -> float:
+    """The step along an input that is a list of ``n`` values, in probability: a whole number of them, the fewest that
+    ``step`` does not pass. A list goes from one value to the next at once, and a step that is a tenth of the way
+    between two finds the whole of that a tenth of the times, ten times too steep."""
+    return math.ceil(step * n) / n
+
+
 def dgsm_design(K: int, base: Sequence[Sequence[float]], *, step: float = 1e-3,
-                crossed: bool = False) -> Dict[str, Any]:
+                crossed: bool = False, listed: Sequence[Optional[int]] = ()) -> Dict[str, Any]:
     """The DGSM design: each base point, then one step along each input (and each pair with ``crossed``).
 
     ``base`` holds one column of ``N`` probabilities per input; the step is in
     probability, forward except where that would leave (0, 1). ``K + 1`` runs a
     point, ``K (K - 1) / 2`` more with ``crossed``. ``h[i * K + k]`` is the step
-    taken.
+    taken. ``listed`` says of each input how many values are in the list it is
+    given as, ``None`` for a curve: along a list the step is a whole number of
+    its values (:func:`over_list`).
     """
     N = len(base[0]) if len(base) else 0
     per = 1 + K + ((K * (K - 1)) // 2 if crossed else 0)
     b = _columns_of(base, K, N)
+    along = np.array([over_list(step, listed[k]) if k < len(listed) and listed[k] else step for k in range(K)])
     with np.errstate(invalid='ignore'):
-        h = np.where(b.T + step < 1, step, -step).ravel() if K else np.zeros(0)
+        h = np.where(b.T + along < 1, along, -along).ravel() if K else np.zeros(0)
     u = np.repeat(b, per, axis=1) if N else np.zeros((K, 0))
     at = np.arange(N) * per
     for k in range(K):
@@ -1788,7 +1798,8 @@ def _default_streams() -> Tuple[Callable[..., Any], Callable[..., Any]]:
 
 def build_design(method: str, keys: Sequence[str], options: Optional[Mapping[str, Any]] = None, *, seed: int = 1,
                  corr: Optional[Sequence[float]] = None, stream_for: Optional[Callable[[int, str], Next]] = None,
-                 uniforms: Optional[Callable[..., Sequence[float]]] = None) -> Dict[str, Any]:
+                 uniforms: Optional[Callable[..., Sequence[float]]] = None,
+                 listed: Sequence[Optional[int]] = ()) -> Dict[str, Any]:
     """A method's design, drawn from a run's seed, with its settings (``options``) and ``seed`` recorded.
 
     ``keys`` names each input, for its streams. Every column a method samples
@@ -1799,7 +1810,8 @@ def build_design(method: str, keys: Sequence[str], options: Optional[Mapping[str
     conditional draws have one stream each (``#gsa#morris``,
     ``#gsa#shapley``). ``stream_for`` and ``uniforms`` are
     :mod:`kompartment.stats.sample`'s unless given. ``corr`` reaches Shapley
-    only. Raises ValueError with the reason when the design cannot be made.
+    only, and ``listed`` -- of each input given as a list of values, how many --
+    DGSM (:func:`dgsm_design`). Raises ValueError with the reason when the design cannot be made.
     """
     if stream_for is None or uniforms is None:
         sf, un = _default_streams()
@@ -1838,7 +1850,8 @@ def build_design(method: str, keys: Sequence[str], options: Optional[Mapping[str
     elif method == 'ff':
         d = ff_design(K, low=o['low'], high=o['high'])
     elif method == 'dgsm':
-        d = dgsm_design(K, [col(f'{k}#dgsm', o['samples']) for k in names], step=o['step'], crossed=o['crossed'])
+        d = dgsm_design(K, [col(f'{k}#dgsm', o['samples']) for k in names], step=o['step'], crossed=o['crossed'],
+                        listed=listed)
     elif method == 'shapley':
         d = shapley_design(K, perms=o['perms'] if o['perms'] > 0 else -1, n_var=o['nVar'], n_outer=o['nOuter'],
                            n_inner=o['nInner'], corr=corr, next=stream_for(seed, '#gsa#shapley'))

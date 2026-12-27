@@ -35,7 +35,7 @@ import {
 	axisOver, drawAxes, drawLimits, inkier, layOut, limitsOf, rangeOf, reaching, roomy,
 } from './plotaxes.js';
 import { PlotView } from './plotview.js';
-import { headChoice, keyOf } from './histview.js';
+import { headChoice, keyOf, realisationsSaid } from './histview.js';
 import { lineFit, spearman } from '../domain/sensitivity.js';
 import { infoButton } from './infopanel.js';
 import { panelTopic } from './panelinfo.js';
@@ -186,12 +186,13 @@ function paint(ctx, c, w, h, { x, ys, xLog, yLog, fits, limits }) {
  *   `style` and `si` are the look each has on the chart (`lineLook`)
  * @param {ArrayLike<number>|null} [opts.realisations]  which each point is, from nought; in order where nothing is said
  * @param {string} opts.when
- * @param {number} opts.of
+ * @param {number} opts.of     how many realisations the run drew
+ * @param {number} [opts.kept] how many of them the categories leave
  * @param {{arrange: 'one'|'each', fit: boolean, xScale: string, yScale: string}} opts.how
  * @param {(patch: object) => void} [opts.onHow]
  * @returns {PlotView|null}  whose `hit`, where there is one, has the `realisation` under the pointer
  */
-export function renderScatter(host, { x, ys, realisations = null, when, of, more = 0, how, onHow = null }) {
+export function renderScatter(host, { x, ys, realisations = null, when, of, kept = of, more = 0, how, onHow = null }) {
 	host.replaceChildren();
 	if (!x || !ys.length) {
 		host.append(el('p', { className: 'hint' },
@@ -297,7 +298,7 @@ export function renderScatter(host, { x, ys, realisations = null, when, of, more
 	}
 
 	const logs = [xLog ? 'across' : null, (one ? together : ys.every(yLogOf)) ? 'up' : null].filter(Boolean);
-	const what = `${of.toLocaleString()} realisations at ${when}, against ${x.label}${x.unit ? ` (${x.unit})` : ''}.`;
+	const what = `${realisationsSaid(of, kept)} at ${when}, against ${x.label}${x.unit ? ` (${x.unit})` : ''}.`;
 	const refused = [how.xScale === 'log' && !xLog ? 'across' : null, how.yScale === 'log' && !ys.every(yLogOf) ? 'up' : null].filter(Boolean);
 	host.append(el('p', { className: 'hint hist-foot' }, what
 		+ (logs.length ? ` Logarithmic ${logs.join(' and ')}.` : '')

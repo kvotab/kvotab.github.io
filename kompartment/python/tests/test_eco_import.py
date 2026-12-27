@@ -1310,6 +1310,9 @@ def made_up_cases() -> List[Case]:
     for label, fn, text in (
             ('by other names', 'Logn4', 'lognorm4(2.0,1.5,0.5,8.0)'),
             ('the two-quantile log-normal', 'logn5', 'logn5(0.05,1.0E-3,0.95,1.0E-1)'),
+            ('the two-quantile log-normal, 5% and 95%', 'logn5', 'logn5(5.0,1.0E-3,95.0,1.0E-1)'),
+            ('the two-quantile log-normal as Ecolego 6 has it', 'logn5', 'logn(p1=5.0,x1=1.0E-3,p2=99.1,x2=1.0E-1,trmin=9,trmax=1)'),
+            ('the two-quantile log-normal, not filled in', 'logn5', 'logn(p1,x1=1.0,p2=95.0,x2)'),
             ('a truncation below only', 'logu', 'logunif(1,100,2)'),
             ('a list split at spaces', 'pg', 'pg(1 2 3,FALSE,2)'),
             ('a list with its truncation', 'pg', 'pg(4;5,True,1,3.5,4.5)'),

@@ -145,6 +145,14 @@ export const EVENT_ACTION = {
 	trigger: 'snapshot',
 };
 
+/** The same in words, for what cannot be done: "`Dose` is not a trigger, so it cannot stop the recording". */
+export const EVENT_DOES = {
+	reset_trigger: 'reset the recording',
+	start_trigger: 'start the recording',
+	stop_trigger: 'stop the recording',
+	trigger: 'take the snapshot',
+};
+
 /** The fields of each kind that hold an ordinary equation. */
 export const EQUATION_FIELDS = {
 	min_max: ['target'],

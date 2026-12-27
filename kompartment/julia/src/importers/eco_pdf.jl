@@ -74,6 +74,29 @@ function _eco_pdf_token(v)
     return isempty(t) ? nothing : String(t)
 end
 
+# The numbers of a list of values, a list of sampled ones having them by the million: read where
+# they stand. What is no number is left out, and so is what a `;` at the end leaves, or two
+# together: read as a number it would be nought.
+function _eco_pdf_list(raw::SubString{String})
+    values = Float64[]
+    str = raw.string
+    cu = codeunits(str)
+    a = raw.offset + 1
+    stop = raw.offset + raw.ncodeunits
+    sizehint!(values, count(==(UInt8(';')), view(cu, a:stop)) + 1)
+    while true
+        q = _eco_memchr_upto(str, UInt8(';'), a, stop)
+        from, to = _eco_js_trim_range(cu, a, q == 0 ? stop : q - 1)
+        if from <= to
+            v = _eco_pdf_number_range(str, from, to)
+            isfinite(v) && push!(values, v)
+        end
+        q == 0 && break
+        a = q + 1
+    end
+    return values
+end
+
 # The first `byte` in the bytes `from..stop` of `str`, or 0.
 function _eco_memchr_upto(str::String, byte::UInt8, from::Int, stop::Int)
     stop < from && return 0
@@ -86,15 +109,16 @@ end
 _eco_sub(str::String, a::Int, b::Int) = b < a ? SubString(str, 1, 0) : SubString(str, a, thisind(str, b))
 
 """
-    _eco_parse_pdf(expr, function_name="") -> Union{JDict,Nothing}
+    _eco_parse_pdf(expr, function_name=""; read, read_list) -> Union{JDict,Nothing}
 
 Reads Ecolego's expression into a distribution; `nothing` if it is not one.
 `expr` is the `<pdf-value>` text, `logt(min=1,max=9,mode=3)`;
 `function_name` the `function=` attribute, which names the kind (and tells
 the three log-normals apart). A list's values are separated by `;`:
-`pg(values=1;2;3,inorder=true,pos=0)`.
+`pg(values=1;2;3,inorder=true,pos=0)`. `read` reads a number, or `nothing`
+where none is given, and `read_list` the text of a list of them.
 """
-function _eco_parse_pdf(expr, function_name="")
+function _eco_parse_pdf(expr, function_name=""; read=_eco_pdf_num, read_list=_eco_pdf_list)
     text = _eco_js_trim(expr === nothing ? "" : string(expr))
     isempty(text) && return nothing
     # `name<spaces>(body)<spaces>` to the end: the text is trimmed, so it ends
@@ -156,35 +180,32 @@ function _eco_parse_pdf(expr, function_name="")
         "kind" => kind,
         "params" => params,
         "values" => nothing,
-        "trmin" => _eco_pdf_num(get(args, "trmin", nothing)),
-        "trmax" => _eco_pdf_num(get(args, "trmax", nothing)),
-        "pmin" => _eco_pdf_num(get(args, "pmin", nothing)),
-        "pmax" => _eco_pdf_num(get(args, "pmax", nothing)),
+        "trmin" => read(get(args, "trmin", nothing)),
+        "trmax" => read(get(args, "trmax", nothing)),
+        "pmin" => read(get(args, "pmin", nothing)),
+        "pmax" => read(get(args, "pmax", nothing)),
         "group" => _eco_pdf_token(get(args, "group", nothing)),
         "inorder" => get(args, "inorder", nothing) != "false",
         "pos" => pos !== nothing ? pos : 0,
     )
     for p in _eco_pdf_meta(kind)[3]
-        params[p] = _eco_pdf_num(get(args, p, nothing))
+        params[p] = read(get(args, p, nothing))
     end
-    if kind == "pg"
-        raw = get(args, "values", nothing)
-        # Plain numbers, which a list of sampled values has by the million.
-        values = Float64[]
-        if raw !== nothing && !isempty(raw)
-            str = raw.string
-            a = raw.offset + 1
-            b = raw.offset + raw.ncodeunits
-            sizehint!(values, count(==(UInt8(';')), view(codeunits(str), a:b)) + 1)
-            while true
-                q = _eco_memchr_upto(str, UInt8(';'), a, b)
-                v = _eco_pdf_number_range(str, a, q == 0 ? b : q - 1)
-                isfinite(v) && push!(values, v)
-                q == 0 && break
-                a = q + 1
-            end
+    kind == "pg" && (spec["values"] = read_list(get(args, "values", SubString(""))))
+    return spec
+end
+
+# The numbers of a kind that Ecolego writes in percent and a model here keeps as
+# probabilities: the shares below the two points of a `logn5` (`fromPercent` in
+# src/domain/pdf.js). To the digits that are there: 0.9 percent is 0.009, and
+# not 0.009000000000000001.
+function _eco_from_percent!(spec::JDict)
+    if spec["kind"] == "logn5"
+        params = spec["params"]
+        for key in ("p1", "p2")
+            v = params[key]
+            v === nothing || (params[key] = parse(Float64, @sprintf("%.15g", v / 100)))
         end
-        spec["values"] = values
     end
     return spec
 end

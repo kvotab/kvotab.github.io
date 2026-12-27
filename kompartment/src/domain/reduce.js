@@ -33,6 +33,9 @@ export const OPERATIONS = ['sum', 'product', 'min', 'max', 'mean', 'percentile']
 /** An aggregate reduces over blocks, and Ecolego gives it no percentile. */
 export const AGGREGATE_OPERATIONS = OPERATIONS.filter((o) => o !== 'percentile');
 
+/** The blocks an aggregate is over, out of the one text an .eco file joins them in: `A + B`. */
+export const joinedTargets = (text) => String(text ?? '').split('+').map((t) => t.trim()).filter(Boolean);
+
 /**
  * How Ecolego spells them. The capitalised forms are the enum names; the
  * others are the display names an older version wrote instead, which

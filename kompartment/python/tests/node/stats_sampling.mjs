@@ -5,8 +5,8 @@
 //
 // A request is { calls: [[module, name, ...args], ...] } and the answer is
 // { results: [...] }, one per call: { value } or { error, type }. `module` is
-// pdf, sample, correlate, fit or distribution, and `name` one of its exports:
-// a function is called with the arguments, anything else is returned as it is.
+// pdf, sample, correlate, fit, distribution or probabilistic, and `name` one of its
+// exports: a function is called with the arguments, anything else is returned as it is.
 // A few names are not exports but the steps a test wants run together:
 //
 //   sample rngSeq      seed, count              -> rng(seed) called count times
@@ -42,8 +42,9 @@ const modules = {
 	fit: await load('domain/fit.js'),
 	distribution: await load('domain/distribution.js'),
 	fdlibm: await load('domain/fdlibm.js'),
+	probabilistic: await load('sim/probabilistic.js'),
 };
-const { slotName, groupOf } = await load('sim/probabilistic.js');
+const { slotName, groupOf } = modules.probabilistic;
 
 const SPECIAL = { NaN: NaN, Infinity: Infinity, '-Infinity': -Infinity, '-0': -0, undefined };
 

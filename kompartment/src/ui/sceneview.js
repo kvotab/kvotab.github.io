@@ -52,7 +52,7 @@
  * Tecplot (./scenesave.js).
  */
 
-import { el } from './parts.js';
+import { asRead, el } from './parts.js';
 import { openMenu } from './menu.js';
 import { shapesMenu, shapeMenu, partLooks, looksText } from './sceneshapes.js';
 import { freshCanvas, cssZoom, pointerIn } from './canvasparts.js';
@@ -687,7 +687,10 @@ export class SceneView {
 		this.cutText.textContent = place;
 		if (cutting) this.cutRange.setAttribute('aria-valuetext', `${place} ${CUT_WORD[axis] ?? CUT_WORD.z}`);
 		else this.cutRange.removeAttribute('aria-valuetext');
+		// Pressed with a key it goes with the keyboard on it, which the cut beside it has then.
+		const had = this.back.ownerDocument?.activeElement === this.back;
 		this.back.hidden = !spatial && this.state.cut === undefined;
+		if (had && this.back.hidden) this.cutBox.focus({ preventScroll: true });
 	}
 
 	/** The plane the picture in three dimensions is cut by, or null for whole. */
@@ -851,6 +854,8 @@ export class SceneView {
 		this.nuclide = null;
 		this.unit = '';
 		this.waiting = false;
+		// Why what the shapes hold is not to come, where it is not.
+		this.gone = '';
 		this.scale = scaleFor(0, state.scale ?? cfg?.scale);
 		this.peaks = null;
 		this.whenScale = timeScaleFor(r?.t, state.scale ?? cfg?.scale);
@@ -874,11 +879,12 @@ export class SceneView {
 		this.nuclide = nuclide;
 		const picks = scenePicks(r.outputs, cfg.shapes, nuclide);
 		this.unit = sceneUnit(r.outputs, picks);
-		const { values, top, waiting } = this.spreadOf()
+		const { values, top, waiting, gone = '' } = this.spreadOf()
 			? this.readSpread(picks)
 			: sceneValues(cfg.shapes, picks, r.column, times, cfg.per, r.sums ?? null);
 		this.values = values;
 		this.waiting = waiting;
+		this.gone = gone;
 		if (this.mode === 'peak' || this.mode === 'peak_time') this.peaks = scenePeaks(values);
 		if (cfg.against === 'kept' && !this.spreadOf()) {
 			const run = this.againstOf();
@@ -954,6 +960,11 @@ export class SceneView {
 		}
 		const groups = shown.map((s) => s.at);
 		const got = run.sums ? run.sums(groups) : null;
+		if (got?.gone) {
+			this.unkept = 0;
+			this.keptNote = `${run.said[0].toUpperCase()}${run.said.slice(1)} is no longer held: no difference is drawn.`;
+			return;
+		}
 		for (const [j, { shape, at }] of shown.entries()) {
 			const own = values.get(shape.id);
 			const volume = cfg.per === 'volume' ? volumeOf(shape) : null;
@@ -1043,7 +1054,7 @@ export class SceneView {
 		const data = this.spread.data;
 		if (!data) {
 			// On its way, or refused: the shapes stand empty, and the strip says which.
-			if (this.spread.error) this.spreadNote = this.spread.error;
+			if (this.spread.error) this.spreadNote = asRead(this.spread.error);
 			else out.waiting = true;
 			for (const shape of shapes) out.values.set(shape.id, new Float64Array(this.times).fill(NaN));
 			return out;
@@ -1387,10 +1398,11 @@ export class SceneView {
 		else if (!this.cfg?.results) text = 'Results appear here once the model has run.';
 		else if (this.spreadNote) text = this.spreadNote;
 		else if (!this.values?.size) text = this.missing ? this.missingText() : (this.unkept ? this.unkeptText() : '');
+		else if (this.gone) text = this.gone;
 		else if (this.waiting) text = this.spreadOf() ? 'Working out the spread on the shapes…' : 'Working out what the shapes hold…';
 		else if (this.flows?.pending) text = 'Working out what moves between the shapes…';
 		else if (this.told) text = this.told;
-		else if (this.flows?.error) text = this.flows.error;
+		else if (this.flows?.error) text = asRead(this.flows.error);
 		else if (this.missing) text = this.missingText();
 		else if (this.unkept) text = this.unkeptText();
 		else if (this.keptNote) text = this.keptNote;

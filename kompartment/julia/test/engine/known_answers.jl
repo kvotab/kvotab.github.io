@@ -209,6 +209,140 @@ const EXAMPLES = joinpath(@__DIR__, "..", "..", "..", "examples")
         @test_throws K.BuildError run(lake(replace(whole, "\"Gone\"" => "\"Soil\"")))
     end
 
+    @testset "a point of a table with one of its numbers missing is refused" begin
+        read(point) = K.Project(K.parse_json("""{"name": "Gap", "simulation": {"start_time": 0, "end_time": 1},
+            "lookups": [{"name": "T", "index_lists": [], "points": [[0, 1], $point]}]}"""))
+        @test read("[5, \"2\"]").blocks["lookups"][1]["points"][2] == [5.0, 2.0]
+        for (point, said) in ("[5]" => "5, nothing", "[5, null]" => "5, nothing", "[5, \"\"]" => "5, nothing",
+                              "[null, 2]" => "nothing, 2", "null" => "nothing, nothing", "[5, \"x\"]" => "5, x")
+            err = try read(point); nothing catch e; e end
+            @test err isa K.ValidationError && err.message == "T: Lookup point 2 is ($said); both parts must be numbers"
+        end
+    end
+
+    @testset "a source needs a compartment to go into" begin
+        read(to) = K.Project(K.parse_json("""{"name": "In", "simulation": {"start_time": 0, "end_time": 1},
+            "compartments": [{"name": "A", "index_lists": [], "initial": "1"}],
+            "inflows": [{"name": "I", "index_lists": [], "to": $to, "rate": "1"}]}"""))
+        @test read("\"A\"").blocks["inflows"][1]["to"] == "A"
+        for (to, said) in ("null" => "I: A source needs a compartment to go into", "\"B\"" => "I: Unknown target compartment 'B'")
+            err = try read(to); nothing catch e; e end
+            @test err isa K.ValidationError && err.message == said
+        end
+    end
+
+    @testset "a block that is switched off is told as what it is, and not as a name that is nobody's" begin
+        off(name, so) = "'$name' is disabled, so $so. Enable '$name', or disable this block as well."
+        unread = off("q", "it has no value for this equation to read")
+        function said(more...)
+            raw = K.parse_json("""{"name": "Off", "simulation": {"start_time": 0, "end_time": 10},
+                "index_lists": [{"name": "Site", "indices": ["x", "y"]}, {"name": "Region", "indices": ["n"],
+                    "mapping": {"to": "Site", "pairs": [{"from": "n", "to": "x"}, {"from": "n", "to": "y"}]}}],
+                "compartments": [{"name": "A", "initial": "1"}, {"name": "Dark", "initial": "1", "enabled": false}],
+                "waste_packages": [{"name": "Tins", "packages": 10, "inventory": "1", "failure": "never", "enabled": false}],
+                "expressions": [{"name": "q", "equation": "1", "index_lists": ["Site"], "enabled": false}]}""")
+            for (kind, block) in more
+                push!(get!(raw, kind, Any[]), K.parse_json(block))
+            end
+            return try K.build_system(K.Project(raw)); nothing catch e; sprint(showerror, e) end
+        end
+        # Nothing is said while nothing reads one.
+        @test said() === nothing
+        # An equation, what an operation is over, and an amount to begin with.
+        @test said("expressions" => """{"name": "E", "equation": "2 * q[Site=x]"}""") == "E: $unread"
+        @test said("index_reductions" => """{"name": "R", "target": "q", "operation": "sum"}""") == "R: $unread"
+        @test said("block_reductions" => """{"name": "S", "targets": ["A", "q"], "operation": "sum", "index_lists": ["Site"]}""") ==
+              "S: $unread"
+        @test said("compartments" => """{"name": "B", "initial": "q", "index_lists": ["Site"]}""") == "B: $unread"
+        # What an event acts on.
+        event(action) = said("events" => """{"name": "V", "timing": "at", "at": "2", "actions": [$action]}""")
+        move(from, to) = event("""{"kind": "move", "from": "$from", "to": "$to", "fraction": "1"}""")
+        @test move("A", "Dark") == "V: " * off("Dark", "nothing can be moved into it")
+        @test move("Dark", "A") == "V: " * off("Dark", "there is nothing to move out of it")
+        @test event("""{"kind": "fail", "block": "Tins"}""") == "V: " * off("Tins", "it has no packages to fail")
+        @test move("A", "Nowhere") == "V: 'Nowhere' is not a compartment, so nothing can be moved into it."
+        # A function that is none of those there are, and not where to look for it; a list beside its own grouping.
+        unknown = said("expressions" => """{"name": "E", "equation": "nosuch(1)"}""")
+        @test startswith(unknown, "E: Unknown function 'nosuch'") && !occursin("Functions", unknown)
+        @test endswith(said("expressions" => """{"name": "E", "equation": "1", "index_lists": ["Site", "Region"]}"""),
+                       "indexed by the same dimension twice, at two different granularities. Pick one.")
+    end
+
+    @testset "what each series of a run is in" begin
+        units(text) = (r = run(K.Model(K.parse_json(text))); Dict(o["label"] => something(o["unit"], "") for o in K.outputs(r)))
+        both, nuclide = """["Contaminants"]""", """["Radionuclides"]"""
+        # A block without a unit is in its material's where it holds an inventory, or hands one on as it is: the name
+        # alone, a sum of it, a peak or a mean of either. What works something out of it is in none it could be told.
+        got = units("""{"simulation": {"start_time": 0, "end_time": 4, "output_points": 5, "spacing": "linear", "solver": "dp45"},
+            "index_lists": [
+                {"name": "Contaminants", "for_contaminants": true, "indices": [{"name": "C-14"}, {"name": "Carbon", "unit": "kgC"}]},
+                {"name": "Radionuclides", "for_nuclides": true, "sub_set_of": "Contaminants", "indices": [{"name": "C-14"}]},
+                {"name": "Site", "indices": ["x", "y"]}],
+            "compartments": [{"name": "A", "initial": "4", "index_lists": $both}, {"name": "B", "initial": "2", "index_lists": $both},
+                {"name": "Pools", "initial": "1", "index_lists": ["Site", "Contaminants"]},
+                {"name": "Told", "initial": "1", "index_lists": $both, "unit": "Bq/m^3"},
+                {"name": "C", "system": "Inner", "initial": "1", "index_lists": $both}],
+            "parameters": [{"name": "share", "value": 0.5, "index_lists": $nuclide},
+                {"name": "rate", "value": 0.5, "index_lists": $nuclide, "unit": "1/year"}],
+            "lookups": [{"name": "Table", "index_lists": $nuclide, "points": [[0, 1], [4, 2]]}],
+            "expressions": [{"name": "Same", "equation": " A ", "index_lists": $both},
+                {"name": "Half", "equation": "A * 0.5", "index_lists": $both},
+                {"name": "Mixed", "equation": "A", "index_lists": $both,
+                 "entries": [{"index": {"Contaminants": "C-14"}, "equation": "A * 2"}]},
+                {"name": "Lent", "equation": "share", "index_lists": $nuclide},
+                {"name": "Here", "system": "Inner", "equation": "C", "index_lists": $both}],
+            "index_reductions": [{"name": "Over", "target": "Pools", "operation": "sum", "index_lists": $both},
+                {"name": "Times", "target": "Pools", "operation": "product", "index_lists": $both}],
+            "block_reductions": [{"name": "Both", "targets": ["A", "B"], "operation": "sum", "index_lists": $both},
+                {"name": "Odd", "targets": ["A", "Half"], "operation": "sum", "index_lists": $both}],
+            "min_maxes": [{"name": "Peak", "target": "Same", "operation": "max", "index_lists": $both}],
+            "running_means": [{"name": "Mean", "target": "Peak", "index_lists": $both}]}""")
+        for name in ("A", "B", "Inner.C", "Same", "Inner.Here", "Over", "Both", "Peak", "Mean")
+            @test (got["$name [C-14]"], got["$name [Carbon]"]) == ("Bq", "kgC")
+        end
+        @test all(got["$name [$of]"] == "" for name in ("Half", "Mixed", "Times", "Odd") for of in ("C-14", "Carbon"))
+        @test got["share [C-14]"] == got["Lent [C-14]"] == "" && all(u == "" for (label, u) in got if startswith(label, "Table"))
+        @test (got["rate [C-14]"], got["Told [C-14]"]) == ("1/year", "Bq/m^3")
+        # What leaves a path or a set of packages is in the unit of the block it leaves.
+        got = units("""{"simulation": {"start_time": 0, "end_time": 1, "output_points": 3, "spacing": "linear", "time_unit": "day"},
+            "nuclides": ["Cs-137"], "decay_unit": "mol", "compartments": [{"name": "A", "initial": "1"}],
+            "farfields": [{"name": "Rock"}, {"name": "Clay", "unit": "kg/day"}],
+            "waste_packages": [{"name": "Drums", "packages": 10, "inventory": "1", "failure": "never"},
+                {"name": "Tins", "packages": 10, "inventory": "1", "failure": "never", "unit": "Bq/s"}],
+            "transfers": [$(join(("""{"name": "From$name", "from": "$name", "to": "A", "rate": "$name", "multiply_by_donor": false}"""
+                                  for name in ("Rock", "Clay", "Drums", "Tins")), ", "))]}""")
+        @test [got["From$name [Cs-137]"] for name in ("Rock", "Clay", "Drums", "Tins")] == ["mol/day", "kg/day", "mol/day", "Bq/s"]
+    end
+
+    @testset "a unit a file does not state is that of what the flux leaves" begin
+        # An inventory per time of the compartment, or the block's own where it is a path or a set of packages.
+        blocks = K.Project(K.parse_json("""{"simulation": {"time_unit": "day"}, "nuclides": ["Cs-137"], "decay_unit": "mol",
+            "compartments": [{"name": "A", "initial": "1", "unit": "mol/m3"}, {"name": "B", "initial": "1"}],
+            "farfields": [{"name": "Rock"}, {"name": "Clay", "unit": " kg/day "}],
+            "waste_packages": [{"name": "Drums", "packages": 10, "inventory": "1", "failure": "never"}],
+            "transfers": [$(join(("""{"name": "From$name", "from": "$name", "to": "B", "rate": "$name", "multiply_by_donor": false}"""
+                                  for name in ("Rock", "Clay", "Drums", "A")), ", ")),
+                          {"name": "Loss", "from": "A", "to": null, "rate": "0.1"}],
+            "inflows": [{"name": "In", "to": "A", "rate": "1"}]}""")).blocks
+        @test [t["unit"] for t in blocks["transfers"]] == ["mol/day", "kg/day", "mol/day", "(mol/m3)/day", "1/day"]
+        @test blocks["inflows"][1]["unit"] == "(mol/m3)/day"
+    end
+
+    @testset "an index a file has a number for is called by its text" begin
+        # In the lists, a mapping's pairs and the entries: a run writes, joins and looks up names.
+        numbers(one, two, ten) = run(K.Model(K.parse_json("""{"index_lists": [
+                {"name": "Layer", "indices": [{"name": $one}, {"name": $two}]},
+                {"name": "Zone", "indices": [{"name": $ten}], "mapping": {"to": "Layer", "pairs": [
+                    {"from": $ten, "to": $one}, {"from": $ten, "to": $two}]}}],
+            "compartments": [{"name": "A", "initial": "1", "index_lists": ["Layer"], "entries": [{"index": {"Layer": $two}, "initial": "5"}]}],
+            "parameters": [{"name": "k", "value": 3, "index_lists": ["Zone"], "entries": [{"index": {"Zone": $ten}, "value": 4}]}],
+            "expressions": [{"name": "E", "equation": "A * k", "index_lists": ["Layer"]}],
+            "simulation": {"start_time": 0, "end_time": 1, "output_points": 2, "spacing": "linear"}}""")))
+        got, named = numbers(1, 2, 10), numbers("\"1\"", "\"2\"", "\"10\"")
+        @test [o["label"] for o in K.outputs(got)] == [o["label"] for o in K.outputs(named)] == ["A [1]", "A [2]", "E [1]", "E [2]", "k [10]"]
+        @test [got[label][end] for label in ("A [1]", "A [2]", "E [1]", "E [2]", "k [10]")] == [1, 5, 4, 20, 4]
+    end
+
     @testset "output points are asked of the two shorthands alone" begin
         # A list of series, the solver's own points and the two together carry their own times: a count
         # left in the field from a shorthand is refused only where a grid is spread over it, and where

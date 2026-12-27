@@ -12,20 +12,21 @@
 
 import { asTyped, el, svg } from './parts.js';
 import { readPair } from './readnum.js';
+import { pointNumber } from '../domain/lookup.js';
 
 /** `x, y` per line, which is what the text box holds. */
 export function pointsToText(points) {
-	return (points ?? [])
-		.map((p) => `${fmt(Number(p?.[0]))}, ${fmt(Number(p?.[1]))}`)
-		.join('\n');
+	return (points ?? []).map((p) => `${fmt(p?.[0])}, ${fmt(p?.[1])}`.trim()).join('\n');
 }
 
 /**
  * Enough digits to round-trip a double, without `1` coming back as `1.0000000`.
+ * What is no number is shown as it is written, and one that is missing as
+ * nothing, never as 0: that is what leaving the box would then have written.
  */
 function fmt(v) {
-	if (!Number.isFinite(v)) return '0';
-	return String(v);
+	const n = pointNumber(v);
+	return Number.isFinite(n) ? String(n) : String(v ?? '').trim();
 }
 
 /**
@@ -108,7 +109,7 @@ export function tablePoints(block) {
 export function sparkPath(points, x, y, w, h, interpolation = 'linear') {
 	if (!points || points.length === 0 || w <= 2 || h <= 2) return null;
 	const pts = [...points]
-		.map((p) => [Number(p[0]), Number(p[1])])
+		.map((p) => [pointNumber(p[0]), pointNumber(p[1])])
 		.filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]))
 		.sort((a, b) => a[0] - b[0]);
 	if (!pts.length) return null;
@@ -204,8 +205,11 @@ const PREVIEW_PAD = 3;
  * y range is down the left, its largest value level with the top of the
  * curve's box and its smallest with the bottom, and the x range along the
  * bottom, as an axis has them.
+ *
+ * `of` is what it is called to a screen reader: two tables of one block may well
+ * go over the same x and the same y.
  */
-export function pointsPreview(points, interpolation = 'linear') {
+export function pointsPreview(points, interpolation = 'linear', of = 'The table') {
 	const plot = svg('svg', {
 		class: 'lk-preview-plot',
 		viewBox: `0 0 ${PREVIEW_W} ${PREVIEW_H}`,
@@ -228,8 +232,8 @@ export function pointsPreview(points, interpolation = 'linear') {
 	let y0 = Infinity;
 	let y1 = -Infinity;
 	for (const p of points) {
-		const px = Number(p[0]);
-		const py = Number(p[1]);
+		const px = pointNumber(p[0]);
+		const py = pointNumber(p[1]);
 		if (Number.isFinite(px)) { if (px < x0) x0 = px; if (px > x1) x1 = px; }
 		if (Number.isFinite(py)) { if (py < y0) y0 = py; if (py > y1) y1 = py; }
 	}
@@ -237,7 +241,7 @@ export function pointsPreview(points, interpolation = 'linear') {
 	return el('div', {
 		className: 'lk-preview',
 		role: 'img',
-		'aria-label': `The table: x from ${num(x0)} to ${num(x1)}, y from ${num(y0)} to ${num(y1)}`,
+		'aria-label': `${of}: x from ${num(x0)} to ${num(x1)}, y from ${num(y0)} to ${num(y1)}`,
 	},
 	// A flat table is one value, said once and level with its line, which
 	// `sparkPath` draws across the middle.
@@ -246,6 +250,9 @@ export function pointsPreview(points, interpolation = 'linear') {
 	plot,
 	el('span', { className: 'lk-preview-xaxis' }, tick('', x0), tick('', x1)));
 }
+
+/** How many lines a box with a line per thing opens with: those in it and one more, within what a form has room for. */
+export const rowsFor = (lines, least, most = 16) => Math.min(most, Math.max(least, lines + 1));
 
 /**
  * The points editor: a preview, a text box, and what it currently says.
@@ -256,20 +263,31 @@ export function pointsPreview(points, interpolation = 'linear') {
  *
  * @param {{points: Array, onCommit: (points: Array) => void,
  *          onStatus?: (message: string, level?: string) => void,
- *          rows?: number, placeholder?: string}} opts
+ *          rows?: number, placeholder?: string, label?: string,
+ *          unread?: Map<string, {text: string, over: string}>, key?: string}} opts
+ *   `rows` the fewest lines the box opens with
+ *   `label` its name to a screen reader, where there are more than one
+ *   `unread` what was typed and is no table yet, by the box it was typed in
+ *   (`key`): the window's, so that a box drawn again has it again, with what is
+ *   wrong with it -- for as long as the points are those it was typed over
  */
 export function pointsBox({
 	points, onCommit, onStatus = null, rows = 7, placeholder = '',
-	interpolation = 'linear',
+	interpolation = 'linear', label = null, unread = null, key = '',
 }) {
+	const over = unread ? JSON.stringify(points ?? []) : '';
+	if (unread?.has(key) && unread.get(key).over !== over) unread.delete(key);
+	const left = unread?.get(key)?.text ?? null;
 	const box = el('div', { className: 'lk-points' });
-	const preview = el('div', { className: 'lk-preview-wrap' }, pointsPreview(points ?? [], interpolation));
+	const picture = (pts) => pointsPreview(pts, interpolation, label ? `${label}, drawn` : undefined);
+	const preview = el('div', { className: 'lk-preview-wrap' }, picture(points ?? []));
 	const area = asTyped(el('textarea', {
 		className: 'lk-text mono',
-		rows,
+		rows: rowsFor((points ?? []).length, rows),
 		spellcheck: false,
-		value: pointsToText(points),
+		value: left ?? pointsToText(points),
 		placeholder: placeholder || 'x, y\n0, 1\n100, 4',
+		'aria-label': label ?? 'Points',
 	}));
 	const status = el('p', { className: 'lk-status' });
 
@@ -280,16 +298,20 @@ export function pointsBox({
 				? `${pts.length} point${pts.length === 1 ? '' : 's'}`
 				: 'No points: this table reads as zero everywhere.');
 	};
-	describe(points ?? [], null);
+	// A table that came with a gap in it says so from the start.
+	const whole = (p) => Number.isFinite(pointNumber(p?.[0])) && Number.isFinite(pointNumber(p?.[1]));
+	describe(points ?? [], left == null && (points ?? []).every(whole) ? null : parsePointsText(area.value).error);
 
 	area.addEventListener('change', () => {
 		const { points: next, error } = parsePointsText(area.value);
 		describe(next, error);
 		if (error) {
+			unread?.set(key, { text: area.value, over });
 			onStatus?.(error, 'warn');
 			return;
 		}
-		preview.replaceChildren(pointsPreview(next, interpolation));
+		unread?.delete(key);
+		preview.replaceChildren(picture(next));
 		onCommit(next);
 	});
 	// Live feedback on the preview while typing, without committing: seeing
@@ -297,7 +319,7 @@ export function pointsBox({
 	area.addEventListener('input', () => {
 		const { points: next, error } = parsePointsText(area.value);
 		describe(next, error);
-		if (!error) preview.replaceChildren(pointsPreview(next, interpolation));
+		if (!error) preview.replaceChildren(picture(next));
 	});
 
 	box.append(preview, area, status);

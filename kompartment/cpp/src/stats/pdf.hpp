@@ -4,7 +4,7 @@
 // filled in, its forward and inverse CDF and the two probabilities a truncation
 // leaves.
 //
-// A distribution is a dictionary, as a model file stores it:
+// A distribution is a dictionary, as a model file stores it (or its text, see `pdf_spec`):
 //
 //     {"kind": "logt", "params": {"min": 7e-12, "max": 5e-11, "mode": 1e-11},
 //      "values": null, "trmin": null, "trmax": null, "pmin": null, "pmax": null,
@@ -84,6 +84,10 @@ const std::vector<std::pair<std::string, std::vector<std::string>>>& pdf_kind_pa
 /// The kind's parameter names, or none for anything that is not a kind's own name.
 const std::vector<std::string>* pd_meta(const Json* kind);
 
+/// A distribution as a model has it: the dictionary, or the text of one, `unif(min=1,max=3)`, as a
+/// file written by hand may hold it; null for what is neither.
+Json pdf_spec(const Json& raw);
+
 /// Whether every number the kind needs is filled in (for a list, whether it has values).
 bool pdf_complete(const Json& spec);
 
@@ -100,12 +104,19 @@ double pdf_cdf(const Json& spec, double x);
 double pdf_quantile(const Json& spec, const Json* u);
 double pdf_quantile(const Json& spec, double u);
 
-/// The two probabilities a truncated curve is read between (`probability_cuts`).
+/// The two ends of a truncation, the lower one first. Real files have them the other way round --
+/// `unif(min=0,max=4,trmin=4,trmax=0)` -- and Ecolego draws between the two all the same, so they
+/// name a range whichever way round.
+std::pair<const Json*, const Json*> cut_ends(const Json* a, const Json* b);
+
+/// The two probabilities a truncated curve is read between (`probability_cuts`): `trmin`/`trmax`
+/// through the CDF, `pmin`/`pmax` as they are, the tighter on each side, either pair whichever way
+/// round (`cut_ends`).
 struct ProbabilityCuts {
     double lo = 0.0, hi = 1.0;
     bool cut = false;
-    /// A cut the wrong way round -- Ecolego's `trmin=6.5,trmax=0.0` -- is no cut at all.
-    bool reversed = false;
+    /// Whether they leave nothing of the curve; they are no cut at all then.
+    bool empty = false;
 };
 ProbabilityCuts probability_cuts(const Json& spec);
 

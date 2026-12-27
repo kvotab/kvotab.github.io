@@ -13,10 +13,11 @@ end
 IndexSpaceError(msg::AbstractString) = IndexSpaceError(String(msg), nothing)
 Base.showerror(io::IO, e::IndexSpaceError) = print(io, e.message)
 
-"""One index of a list: its name and whether it is switched on."""
+"""One index of a list: its name, whether it is switched on, and the name as the file has it, which may be a number."""
 struct ListIndex
     name::String
     enabled::Bool
+    written::Any
 end
 
 mutable struct IndexList
@@ -24,13 +25,13 @@ mutable struct IndexList
     for_contaminants::Bool
     for_nuclides::Bool
     for_scenarios::Bool
-    sub_set_of::Union{Nothing,String}
-    mapping::Union{Nothing,JDict}
+    sub_set_of::Any                   # the root's name, or what the file has for one, until `_resolve!` refuses it
+    mapping::Any                      # the same of the object with its target and its pairs
     indices::Vector{ListIndex}
     enabled::Vector{ListIndex}
     size::Int
     position_of::Dict{String,Int}     # enabled name => position (from 0)
-    names::Set{String}
+    names::Set{Any}                   # of every index, as the file has them (`js_key`)
     root_name::Union{Nothing,String}
     up::Vector{Int}                   # position here => position in the root (-1: none)
     down::Vector{Int}                 # position in the root => position here (-1: none)
@@ -41,17 +42,18 @@ function IndexList(raw::AbstractDict)
     idx = ListIndex[]
     for i in something(get(raw, "indices", nothing), Any[])
         if i isa AbstractString
-            push!(idx, ListIndex(i, true))
+            push!(idx, ListIndex(i, true, i))
         else
-            push!(idx, ListIndex(string(something(get(i, "name", nothing), "")), get(i, "enabled", nothing) !== false))
+            written = jget(i, "name")
+            push!(idx, ListIndex(js_str(something(written, "")), jget(i, "enabled") !== false, written))
         end
     end
     sub = get(raw, "sub_set_of", nothing)
     m = get(raw, "mapping", nothing)
-    return IndexList(String(raw["name"]), js_truthy(get(raw, "for_contaminants", nothing)),
+    return IndexList(js_text(raw["name"]), js_truthy(get(raw, "for_contaminants", nothing)),
                      js_truthy(get(raw, "for_nuclides", nothing)), js_truthy(get(raw, "for_scenarios", nothing)),
-                     js_truthy(sub) ? String(sub) : nothing, js_truthy(m) ? JDict(m) : nothing,
-                     idx, ListIndex[], 0, Dict{String,Int}(), Set{String}(), nothing, Int[], Int[], false)
+                     js_truthy(sub) ? sub : nothing, js_truthy(m) ? m : nothing,
+                     idx, ListIndex[], 0, Dict{String,Int}(), Set{Any}(), nothing, Int[], Int[], false)
 end
 
 enabled_names(l::IndexList) = [i.name for i in l.enabled]
@@ -70,8 +72,8 @@ function IndexSpace(raw_lists)
                        Dict{Tuple{String,String},Any}())
     for raw in raw_lists
         (raw isa AbstractDict && js_truthy(get(raw, "name", nothing))) || throw(IndexSpaceError("An index list needs a name"))
-        haskey(space.lists, raw["name"]) && throw(IndexSpaceError("Duplicate index list '$(raw["name"])'"))
         lst = IndexList(raw)
+        haskey(space.lists, lst.name) && throw(IndexSpaceError("Duplicate index list '$(lst.name)'"))
         space.lists[lst.name] = lst
         push!(space.order, lst.name)
     end
@@ -94,19 +96,22 @@ function _resolve!(space::IndexSpace)
         lst.enabled = [i for i in lst.indices if i.enabled]
         lst.size = length(lst.enabled)
         lst.position_of = Dict(i.name => k - 1 for (k, i) in enumerate(lst.enabled))
-        lst.names = Set(i.name for i in lst.indices)
+        lst.names = Set{Any}(js_key(i.written) for i in lst.indices)
     end
+    # What is no text names no list.
+    named(q) = q isa AbstractString ? get(space.lists, q, nothing) : nothing
     for name in space.order
         lst = space.lists[name]
         if lst.sub_set_of !== nothing
-            root = get(space.lists, lst.sub_set_of, nothing)
-            root === nothing && throw(IndexSpaceError("Index list '$(lst.name)' is a sub-set of '$(lst.sub_set_of)', " *
-                                                      "which does not exist", lst.name))
+            root = named(lst.sub_set_of)
+            root === nothing && throw(IndexSpaceError("Index list '$(lst.name)' is a sub-set of " *
+                                                      "'$(js_text(lst.sub_set_of))', which does not exist", lst.name))
             root.sub_set_of !== nothing && throw(IndexSpaceError("'$(lst.name)' is a sub-set of '$(root.name)', which " *
                                                                  "is itself a sub-set. Sub-sets must be taken from a root list.", lst.name))
             for idx in lst.enabled
-                idx.name in root.names || throw(IndexSpaceError("'$(idx.name)' is in the sub-set '$(lst.name)' but not " *
-                                                                "in its root list '$(root.name)'", lst.name))
+                js_key(idx.written) in root.names ||
+                    throw(IndexSpaceError("'$(idx.name)' is in the sub-set '$(lst.name)' but not in its root list " *
+                                          "'$(root.name)'", lst.name))
             end
             if any(i -> !haskey(root.position_of, i.name), lst.enabled)
                 lst.enabled = [i for i in lst.enabled if haskey(root.position_of, i.name)]
@@ -115,9 +120,9 @@ function _resolve!(space::IndexSpace)
             end
         end
         if lst.mapping !== nothing
-            target = get(space.lists, get(lst.mapping, "to", nothing), nothing)
-            target === nothing && throw(IndexSpaceError("Index list '$(lst.name)' maps to '$(get(lst.mapping, "to", nothing))', " *
-                                                        "which does not exist", lst.name))
+            named(jget(lst.mapping, "to")) === nothing &&
+                throw(IndexSpaceError("Index list '$(lst.name)' maps to '$(js_text_of(lst.mapping, "to"))', which does " *
+                                      "not exist", lst.name))
         end
     end
     for name in space.order
@@ -155,13 +160,13 @@ function _by_name(a::IndexList, b::IndexList)
     return table
 end
 
-_pairs(lst::IndexList) = something(get(something(lst.mapping, JDict()), "pairs", nothing), Any[])
+_pairs(lst::IndexList) = something(jget(lst.mapping, "pairs"), Any[])
 
 function _mapped_up(lst::IndexList, parent::IndexList)
     table = fill(-1, lst.size)
     for pair in _pairs(lst)
-        k = get(lst.position_of, jget(pair, "from"), nothing)
-        pos = get(parent.position_of, jget(pair, "to"), nothing)
+        k = get(lst.position_of, js_text(jget(pair, "from")), nothing)
+        pos = get(parent.position_of, js_text(jget(pair, "to")), nothing)
         (k === nothing || pos === nothing || table[k+1] >= 0) && continue
         table[k+1] = pos
     end
@@ -171,8 +176,8 @@ end
 function _mapped_down(lst::IndexList, parent::IndexList)
     table = fill(-1, parent.size)
     for pair in _pairs(lst)
-        k = get(parent.position_of, jget(pair, "to"), nothing)
-        pos = get(lst.position_of, jget(pair, "from"), nothing)
+        k = get(parent.position_of, js_text(jget(pair, "to")), nothing)
+        pos = get(lst.position_of, js_text(jget(pair, "from")), nothing)
         (k === nothing || pos === nothing) && continue
         table[k+1] = pos
     end
@@ -214,8 +219,9 @@ function is_scenario_dim(space::IndexSpace, name)
 end
 
 function set_scenario!(space::IndexSpace, name)
-    available = scenarios(space)
-    space.scenario = (name !== nothing && name in available) ? String(name) : nothing
+    available = space.scenario_root === nothing ? ListIndex[] : get_list(space, space.scenario_root).enabled
+    at = name === nothing ? nothing : findfirst(i -> js_key(i.written) == js_key(name), available)
+    space.scenario = at === nothing ? nothing : available[at].name
     return space.scenario
 end
 
@@ -254,7 +260,7 @@ has_list(space::IndexSpace, name) = name !== nothing && haskey(space.lists, name
 
 function get_list(space::IndexSpace, name)
     lst = name === nothing ? nothing : get(space.lists, name, nothing)
-    lst === nothing && throw(IndexSpaceError("No index list named '$(name)'"))
+    lst === nothing && throw(IndexSpaceError("No index list named '$(js_text(name))'"))
     return lst
 end
 
@@ -445,14 +451,12 @@ function projection(space::IndexSpace, source_dims, target_dims, fixed_indices=n
     return terms
 end
 
+"""A block's dimensions as the file has them, each of them once; what is no text among them names no list."""
 function normalise_dims(dims)
-    seen = Set{String}()
-    out = String[]
+    seen = Set{Any}()
     for d in something(dims, Any[])
-        ds = string(d)
-        ds in seen && throw(IndexSpaceError("Index list '$ds' is used twice on the same block"))
-        push!(seen, ds)
-        push!(out, ds)
+        js_key(d) in seen && throw(IndexSpaceError("Index list '$(js_text(d))' is used twice on the same block"))
+        push!(seen, js_key(d))
     end
-    return out
+    return collect(Any, something(dims, Any[]))
 end

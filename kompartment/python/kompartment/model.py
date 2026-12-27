@@ -48,20 +48,20 @@ from .apps import rename_app_index, rename_app_index_list, retarget_app_indexes,
 from .mentions import rename_mention_list, retarget_mention_indexes, retarget_mentions
 from . import scenes as _scenes
 from .blocks import (
-    AGGREGATE_OPERATIONS, DIRECTIONS, EVENT_DEFAULTS, EVENT_EQUATION_KEYS, EXTREMES, FARF_DEFAULTS,
-    FARF_EQUATION_KEYS, FARF_NUCLIDE_KEYS, FARF_OPTIONAL_KEYS, INTERPOLATIONS, KINDS, OPERATIONS, SINGULAR,
-    TRANSPORT_ARGUMENTS, TRANSPORT_OPERATIONS, WASTE_DEFAULTS, WASTE_EQUATION_KEYS, WASTE_NUCLIDE_KEYS,
-    Block, BlockReduction, Compartment, Delay, Event, Expression, Farfield, Function, IndexReduction,
-    Inflow, Lookup, MinMax, Parameter, RunningMean, Snapshot, Transfer, Trigger, WastePackage,
-    equation_text, farfield_cells,
+    AGGREGATE_OPERATIONS, DIRECTIONS, EVENT_DEFAULTS, EXTREMES, FARF_DEFAULTS, FARF_NUCLIDE_KEYS,
+    FARF_OPTIONAL_KEYS, INTERPOLATIONS, KINDS, OPERATIONS, SINGULAR, TRANSPORT_ARGUMENTS,
+    TRANSPORT_OPERATIONS, WASTE_DEFAULTS, WASTE_NUCLIDE_KEYS, Block, BlockReduction, Compartment, Delay,
+    Event, Expression, Farfield, Function, IndexReduction, Inflow, Lookup, MinMax, Parameter, RunningMean,
+    Snapshot, Transfer, Trigger, WastePackage, equation_text, farfield_cells, joined_targets, point_pairs,
 )
 from .blocks import view as _view_of
 from .equations import references_in, rewrite_references, rewrite_written_indices
 from .errors import EditError, KompartmentError
 from .indexlists import (
-    COMPARTMENT_LIST, ELEMENT_LIST, MATERIAL_LIST, NUCLIDE_LIST, TRANSFER_LIST, clashing_dimensions,
+    COMPARTMENT_LIST, ELEMENT_LIST, MATERIAL_LIST, NUCLIDE_LIST, TRANSFER_LIST, ListKin, clashing_dimensions,
     clashing_dimensions_why, derive_elements, find_list, index_name, is_decay_dim, lineage,
-    list_applies, list_applies_why, normalise_indices, shared_dims, split_material_roles,
+    list_applies, list_applies_why, normalise_indices, scenario_dims, scenario_lists, scenario_root, shared_dims,
+    split_material_roles, united_dims,
 )
 from .io.csv import JS_WHITESPACE, js_to_number
 from .jsonio import PathLike, dumps, js_number, js_text, read_model_file, write_model_file
@@ -76,8 +76,13 @@ from .groups import (
     group_chain as _group_chain, group_id, group_members as _group_members, group_name as _group_name,
     group_within as _group_within, groups_on as _groups_on, is_group_id, split_group_id,
 )
+from .references import (
+    RECORDER_COLLECTION, EquationVisitor, TargetVisitor, each_equation, each_target, read_past,
+    takes_its_place, top_level_reads, written_from,
+)
 from .simulation import DEFAULTS as SIM_DEFAULTS
 from .simulation import Simulation
+from .stats.pdf import opened_spec
 
 Index = Union[None, str, Sequence[str], Mapping[str, str]]
 XY = Tuple[float, float]
@@ -86,20 +91,6 @@ XY = Tuple[float, float]
 HOLDS_INVENTORY = frozenset({'compartment', 'farfield', 'waste_package'})
 #: The kinds whose value is a release a transfer drawn out of them carries.
 RELEASING = frozenset({'farfield', 'waste_package'})
-#: The equations each block that remembers writes, and the triggers it names.
-RECORDER_EQUATIONS = {
-    'min_max': ('target',), 'running_mean': ('target',), 'snapshot': ('target', 'initial'),
-    'delay': ('target', 'delay'), 'trigger': ('first', 'second'),
-}
-RECORDER_TRIGGERS = {
-    'min_max': ('reset_trigger', 'start_trigger', 'stop_trigger'),
-    'running_mean': ('reset_trigger', 'start_trigger', 'stop_trigger'),
-    'snapshot': ('trigger',), 'delay': (), 'trigger': (),
-}
-RECORDER_COLLECTION = {
-    'min_max': 'min_maxes', 'running_mean': 'running_means', 'snapshot': 'snapshots',
-    'delay': 'delays', 'trigger': 'triggers',
-}
 #: The value key each kind stores per index (``ENTRY_KEY`` in edit.js).
 ENTRY_KEY = {
     'compartment': 'initial', 'transfer': 'rate', 'expression': 'equation', 'parameter': 'value',
@@ -113,6 +104,8 @@ DEFAULT_NAME = {
     'running_mean': 'Mean', 'snapshot': 'Snapshot', 'delay': 'Delayed', 'trigger': 'Trigger',
     'inflow': 'In', 'farfield': 'Farfield', 'waste_package': 'Packages', 'event': 'Event',
 }
+#: The settings of a run that every run has, and a file may leave out.
+_RUN_SETTINGS = ('start_time', 'end_time', 'output_points', 'spacing', 'solver', 'rtol', 'abstol', 'time_unit')
 DECAY_UNITS = ('Bq', 'mol')
 CONNECTION_LABELS = ('name', 'rate', 'none')
 INFLUENCE_MODES = ('none', 'all', 'selected')
@@ -198,13 +191,7 @@ def _header_first(raw: Dict[str, Any]) -> None:
 
 def _js_string(v: Any) -> str:
     """``String(v ?? '')``, as the application reads a unit."""
-    if v is None:
-        return ''
-    if isinstance(v, bool):
-        return 'true' if v else 'false'
-    if isinstance(v, (int, float)):
-        return js_number(v)
-    return str(v)
+    return '' if v is None else js_text(v)
 
 
 def _js_number(v: Any) -> float:
@@ -246,10 +233,77 @@ def _edge_key(name: str, view: Optional[str] = None) -> str:
     return EDGE_PREFIX + name if view is None else f'{EDGE_PREFIX}{name}@{view}'
 
 
-def _prune_entries(block: Dict[str, Any], dims: Sequence[str]) -> None:
-    if block.get('entries'):
-        block['entries'] = [e for e in block['entries']
-                            if all(k in dims for k in (e.get('index') or {}))]
+def _fit_entries(block: Dict[str, Any], kin: ListKin) -> None:
+    """Keeps a block's values per index to the lists it is indexed by (``fitEntries``).
+
+    A value belongs to its index, whichever list the index is looked at in:
+    where a list has given way to another of its family -- to a part of it, or
+    to the whole -- the values go over to that one, all but those of an index it
+    has not got. What was keyed by a list that is simply gone goes with it.
+    """
+    dims = block.get('index_lists') or []
+
+    def moved(index: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+        now: Dict[str, Any] = {}
+        for d, at in index.items():
+            to = d if d in dims else next((x for x in dims if kin.family(x) == kin.family(d)), None)
+            if to is None or to in now or (to != d and not kin.has(to, at)):
+                return None
+            now[to] = at
+        return now
+
+    had = block.get('entries')
+    if not isinstance(had, list) or not had:
+        return
+    kept = []
+    for e in had:
+        index = (e or {}).get('index') or {}
+        if any(d not in dims for d in index):
+            now = moved(index)
+            if now is None:
+                continue
+            e['index'] = now
+        kept.append(e)
+    if len(kept) != len(had):
+        block['entries'] = kept
+
+
+def _following_dims(dims: Sequence[str], gives: Sequence[str], kin: ListKin, was: Optional[Sequence[str]],
+                    extra: Callable[[str], bool], stated: bool = False) -> Optional[List[str]]:
+    """The lists of a block that hangs on others, given what those give it, or
+    ``None`` where it may stay as it is (``followingDims``).
+
+    Each list they give, or in its place a part of it that the block is on by
+    the modeller's word; and, where ``extra`` lets it, a list of the block's own
+    that they have nothing to do with. ``was`` is what they gave it before, where
+    that is known: a list among those came from them, and goes as they do.
+    ``stated`` is for lists that stand as they are where the others have not
+    moved: a part of theirs that has come to have an index they have not, or
+    none at all, is still the part that was meant. The build says what is wrong
+    with it, where the whole list in its place would have the flux act on what
+    it was kept from.
+    """
+    own = [d for d in dims if d not in (was or ())]
+
+    def as_stated(g: str) -> Optional[str]:
+        if not stated or g in dims:
+            return None
+        return next((d for d in dims if d not in gives and kin.part_of(d, kin.family(g))), None)
+    out = [next((d for d in own if d != g and kin.within(d, g)), None) or as_stated(g) or g for g in gives]
+    out += [d for d in own if extra(d) and not any(kin.root(g) == kin.root(d) for g in gives)]
+    return None if len(out) == len(dims) and all(d in dims for d in out) else out
+
+
+def _own_of_connection(block: Dict[str, Any], kin: ListKin) -> Callable[[str], bool]:
+    """Which lists a connection may have of its own: one the flux is added up
+    over, where it says so, and the scenarios, one of which is live at a time."""
+    sums = block.get('sum_extra_indices') in (True, 'true')
+    return lambda d: sums or kin.scenarios(d)
+
+
+def _quoted(names: Sequence[str]) -> str:
+    each = [f"'{n}'" for n in names]
+    return f"{', '.join(each[:-1])} and {each[-1]}" if len(each) > 1 else (each[0] if each else 'nothing')
 
 
 def _position_of(xy: Any) -> XY:
@@ -602,7 +656,9 @@ class Model:
         self._data_cache: Any = None
         if normalise:
             self._normalise()
+            self._say_category_times()
             self._sync_derived_units()
+            self._renew_stamps()
 
     @classmethod
     def new(cls, name: str = 'New model', description: str = '') -> 'Model':
@@ -812,7 +868,7 @@ class Model:
 
     def _normalise(self) -> None:
         raw = self._raw
-        if raw.get('nuclides') and not any(
+        if raw.get('nuclides') and isinstance(raw['nuclides'], list) and not any(
                 isinstance(l, dict) and (l.get('for_contaminants') or l.get('for_nuclides'))
                 for l in raw.get('index_lists') or []):
             indices = [{'name': n, 'enabled': True} for n in raw['nuclides']]
@@ -821,11 +877,73 @@ class Model:
                 {'name': NUCLIDE_LIST, 'for_nuclides': True, 'sub_set_of': MATERIAL_LIST, 'indices': indices},
                 *(raw.get('index_lists') or []),
             ]
+        # An index written as its name alone, or without saying whether it is on, as every other one is: what adds,
+        # copies or compares lists reads the name of each, and reading a list is not to write in the model. A list
+        # that says nothing of its indices has none, as a run reads it.
+        for lst in raw.get('index_lists') or []:
+            if not isinstance(lst, dict):
+                continue
+            if isinstance(lst.get('indices'), list):
+                lst['indices'] = [{'name': i, 'enabled': True} if isinstance(i, str)
+                                  else {**i, 'enabled': True} if isinstance(i, dict) and 'enabled' not in i else i
+                                  for i in lst['indices']]
+            elif lst.get('indices') is None:
+                lst['indices'] = []
         self._materialise_legacy_entries()
         self._drop_donor_copies()
+        for table in raw.get('lookups') or []:
+            entries = table.get('entries') if isinstance(table, dict) else None
+            for holder in [table, *(entries if isinstance(entries, list) else [])]:
+                if isinstance(holder, dict) and holder.get('points'):
+                    holder['points'] = point_pairs(holder['points'])
+        for operation in raw.get('block_reductions') or []:
+            entries = operation.get('entries') if isinstance(operation, dict) else None
+            for holder in [operation, *(entries if isinstance(entries, list) else [])]:
+                if isinstance(holder, dict) and isinstance(holder.get('targets'), str):
+                    holder['targets'] = joined_targets(holder['targets'])
+        self._spell_out_distributions()
+        self._settle_run_settings()
         self._ensure_material_lists()
         self._qualify_endpoints()
         self._make_dimensions_explicit()
+
+    def _spell_out_distributions(self) -> None:
+        """A distribution written as text, ``unif(min=1,max=3)``, as the dictionary every part of the package reads,
+        and the numbers in one as numbers. Text that is none stays as it is, the text of a number as well."""
+        def holders(collection: str) -> Iterator[Dict[str, Any]]:
+            for block in self._raw.get(collection) or []:
+                entries = block.get('entries') if isinstance(block, dict) else None
+                for holder in [block, *(entries if isinstance(entries, list) else [])]:
+                    if isinstance(holder, dict):
+                        yield holder
+
+        for holder in holders('parameters'):
+            if holder.get('pdf'):
+                holder['pdf'] = opened_spec(holder['pdf'])
+        for holder in holders('lookups'):
+            points = holder.get('points')
+            for p in points if isinstance(points, list) else []:
+                if isinstance(p, list) and len(p) > 2 and p[2]:
+                    p[2] = opened_spec(p[2])
+
+    def _say_category_times(self) -> None:
+        """A category of an older file, which reads its series at one of the output times by its number, given the
+        time itself: the number is another time as soon as the output times are changed (``sayTimes``)."""
+        sim = self._raw.get('simulation')
+        if isinstance(sim, dict) and sim.get('categories'):
+            from .engine.project import Project
+            from .stats.categories import say_times
+            say_times(self._raw, lambda: Project(copy.deepcopy(self._raw)).time_grid())
+
+    def _settle_run_settings(self) -> None:
+        """What a run takes for a setting of its own that the file leaves out, written down."""
+        if self._raw.get('simulation') is None:
+            self._raw['simulation'] = {}
+        sim = self._raw['simulation']
+        if isinstance(sim, dict):
+            for key in _RUN_SETTINGS:
+                if key not in sim:
+                    sim[key] = SIM_DEFAULTS[key]
 
     def _materialise_legacy_entries(self) -> None:
         for collection in COLLECTIONS:
@@ -853,17 +971,17 @@ class Model:
             block['entries'].append({'index': index, key: value})
 
         for p in self._raw.get('parameters') or []:
-            vmap = p.get('values_by_nuclide')
-            if not vmap or not isinstance(vmap, dict):
+            vmap = p.get('values_by_nuclide') if isinstance(p, dict) else None
+            if not isinstance(vmap, dict):
                 continue
             if material not in self._effective_dims(p):
                 continue
             for nuc, v in vmap.items():
-                add(p, {material: nuc}, 'value', _js_number(v))
+                add(p, {material: nuc}, 'value', 0 if v is None else _js_number(v))
             del p['values_by_nuclide']
         for c in self._raw.get('compartments') or []:
-            imap = c.get('initial')
-            if not imap or not isinstance(imap, dict):
+            imap = c.get('initial') if isinstance(c, dict) else None
+            if not isinstance(imap, dict):
                 continue
             if material not in self._effective_dims(c):
                 continue
@@ -938,17 +1056,21 @@ class Model:
                 continue
             for end in ('from', 'to'):
                 ref = conn.get(end)
-                if ref is None:
-                    continue
-                if not known(ref):
+                if isinstance(ref, str) and not known(ref):
                     conn[end] = resolve_reference(ref, system_of(conn), known) or ref
 
     def _make_dimensions_explicit(self) -> None:
         for collection in COLLECTIONS:
             for b in self._raw.get(collection) or []:
-                if isinstance(b, dict):
+                if not isinstance(b, dict):
+                    continue
+                # A function has none to write down, and one that a file gives it would count it among the
+                # blocks that use the list.
+                if collection == 'functions':
+                    b.pop('index_lists', None)
+                else:
                     b['index_lists'] = self._effective_dims(b)
-                    b.pop('per_nuclide', None)
+                b.pop('per_nuclide', None)
 
     def _sync_nuclides(self) -> None:
         lst = self._nuclide_list_raw()
@@ -966,7 +1088,9 @@ class Model:
         every transport's from what it is connected to), a blank compartment
         unit on a material dimension from the materials, every transfer's and
         inflow's unit from its donor and the time unit, and the diagram
-        entries of blocks that no longer exist dropped.
+        entries of blocks that no longer exist dropped. What a flux states of
+        its own stays: a sub-set of what its ends share, a value per scenario,
+        and a list it is added up over (``sum_extra_indices``).
 
         Runs by itself whenever the model is written out or checked. Returns
         the names of the blocks it changed.
@@ -994,6 +1118,7 @@ class Model:
 
     def _sync_transfer_dimensions(self) -> List[str]:
         lists = self._lists()
+        kin = ListKin(lists)
         changed = self._sync_transport_inheritance(lists)
         for collection in ('transfers', 'inflows'):
             for b in self._raw.get(collection) or []:
@@ -1002,19 +1127,17 @@ class Model:
                 shared = self._transfer_dims(b, lists)
                 if shared is None or not isinstance(b.get('index_lists'), list):
                     continue
-                if self._narrows(b['index_lists'], shared['dims'], lists):
-                    continue
-                b['index_lists'] = list(shared['dims'])
-                changed.append(b.get('name'))
+                if self._settle_connection(b, shared['dims'], kin, stated=True):
+                    changed.append(b.get('name'))
         return changed
 
     def _material_dimension_names(self) -> List[str]:
         lists = self._lists()
-        root = next((l['name'] for l in lists if l.get('for_contaminants')), None)
+        root = next((l.get('name') for l in lists if l.get('for_contaminants')), None)
         if not root:
             name = self.material_dimension()
             return [name] if name else []
-        return [l['name'] for l in lists if is_decay_dim(lists, l['name'], root) and l.get('indices')]
+        return [l['name'] for l in lists if is_decay_dim(lists, l.get('name'), root) and l.get('indices')]
 
     def _sync_inventory_units(self) -> List[str]:
         names = self._material_dimension_names()
@@ -1071,7 +1194,7 @@ class Model:
 
     def _time_unit(self) -> str:
         sim = self._raw.get('simulation') or {}
-        return sim.get('time_unit') if sim.get('time_unit') is not None else 'year'
+        return _js_string(sim['time_unit']) if sim.get('time_unit') is not None else 'year'
 
     def _unit_of_compartment(self, name: Optional[str]) -> str:
         if name is None:
@@ -1085,11 +1208,14 @@ class Model:
         t = self._time_unit()
         if raw.get('multiply_by_donor') is not False:
             return f'1/{t}'
-        paths = [f for f in self._raw.get('farfields') or [] if isinstance(f, dict)]
-        path = next((f for f in paths if qualified_name(f) == raw.get('from')), None) \
-            or next((f for f in paths if f.get('name') == raw.get('from')), None)
-        if path is not None:
-            return _js_string(path.get('unit')).strip(JS_WHITESPACE)
+        # What leaves a far-field path or a set of waste packages is that block's own value, an inventory per unit time
+        # already: in its unit as it stands, or in the one a run gives it where it states none.
+        releases = [f for key in ('farfields', 'waste_packages') for f in self._raw.get(key) or [] if isinstance(f, dict)]
+        release = next((f for f in releases if qualified_name(f) == raw.get('from')), None) \
+            or next((f for f in releases if f.get('name') == raw.get('from')), None)
+        if release is not None:
+            stated = release.get('unit')
+            return f'{self.decay_unit}/{t}' if stated is None else _js_string(stated).strip(JS_WHITESPACE)
         u = self._unit_of_compartment(raw.get('from') if raw.get('from') is not None else raw.get('to'))
         return _per(u, t) if u else ''
 
@@ -1158,7 +1284,7 @@ class Model:
             self._index_fp = self._fingerprint()
 
     def _find(self, name: Optional[str]) -> Optional[Tuple[str, Dict[str, Any]]]:
-        if name is None:
+        if not isinstance(name, str):
             return None
         hit = self._idx().get(name)
         if hit is not None and qualified_name(hit[1]) != name:
@@ -1169,12 +1295,9 @@ class Model:
     def _names(self) -> Set[str]:
         return set(self._idx())
 
-    def _known(self, extra: Iterable[str] = ()) -> Callable[[str], bool]:
-        idx = self._idx()
-        more = set(extra)
-        if more:
-            return lambda n: n in idx or n in more
-        return idx.__contains__
+    def _known(self) -> Callable[[str], bool]:
+        """Whether a block of a qualified name exists, as the model stands."""
+        return self._idx().__contains__
 
     def _kind_of(self, name: Optional[str]) -> Optional[str]:
         hit = self._find(name)
@@ -1437,8 +1560,8 @@ class Model:
         nuc = next((l for l in self._stored_lists() if l.get('for_nuclides')), None)
         explicit = nuc if nuc is not None and nuc.get('indices') else self._material_list_raw()
         if explicit is not None:
-            return explicit['name'] if explicit.get('indices') else None
-        if self._raw.get('nuclides'):
+            return explicit.get('name') if explicit.get('indices') else None
+        if self._raw.get('nuclides') and isinstance(self._raw['nuclides'], list):
             return NUCLIDE_LIST
         return None
 
@@ -1530,6 +1653,7 @@ class Model:
         if lst.get('for_contaminants') or lst.get('for_nuclides') or lst.get('derived'):
             raise EditError(f"'{name}' is built in, so it cannot be defined from another list")
         if role == 'plain':
+            self._refuse_widened(lst)
             lst.pop('sub_set_of', None)
             lst.pop('mapping', None)
             return
@@ -1541,19 +1665,74 @@ class Model:
         if parent.get('sub_set_of') or parent.get('mapping'):
             raise EditError(f"'{parent['name']}' is itself defined from another list. A sub-set or a "
                             'mapping has to be taken from a root list.')
+        by = next((l['name'] for l in self._lists() if l.get('sub_set_of') == name
+                   or (l.get('mapping') or {}).get('to') == name), None)
+        if by is not None:
+            raise EditError(f"'{by}' is defined from '{name}', so '{name}' cannot itself be defined from another list.")
         if role == 'sub_set':
+            if lst.get('sub_set_of') != parent['name']:
+                self._refuse_widened(lst)
             lst.pop('mapping', None)
             lst['sub_set_of'] = parent['name']
+            # A sub-set holds only the names its parent has: the others go, and with them
+            # what a block has a value for there.
             have = {index_name(i) for i in parent.get('indices') or []}
             lst['indices'] = [i for i in lst['indices'] if i['name'] in have]
+            for b in self._all_raw():
+                if isinstance(b.get('entries'), list):
+                    b['entries'] = [e for e in b['entries'] if (e.get('index') or {}).get(name) is None
+                                    or e['index'][name] in have]
             return
         if role == 'mapping':
+            self._refuse_widened(lst)
             lst.pop('sub_set_of', None)
             m = lst.get('mapping')
             keep = (m.get('pairs') or []) if isinstance(m, dict) and m.get('to') == parent['name'] else []
             lst['mapping'] = {'to': parent['name'], 'pairs': keep}
             return
         raise EditError(f"'{role}' is not a way to define an index list (plain, sub_set, mapping)")
+
+    def _refuse_widened(self, lst: Dict[str, Any]) -> None:
+        """Refuses to let a sub-set become another thing where a flux, or a
+        transport, is kept to a part of what its ends are over, and it is the
+        sub-set that is that part or that is what the ends are over: with nothing
+        left to say that the one is a part of the other, the flux would come to
+        act on all of it."""
+        if not lst.get('sub_set_of'):
+            return
+        lists = self._lists()
+        kin = ListKin(lists)
+        kept: List[Tuple[str, str, str]] = []
+
+        def turns(ends: Sequence[Optional[str]]) -> List[str]:
+            """What the ends are over of the scenarios: no axis of a flux, and one kept to a part of those is kept to
+            a part all the same."""
+            hits = [self._find(end) for end in ends if end is not None]
+            return [d for hit in hits if hit for d in self._effective_dims(hit[1]) if kin.scenarios(d)]
+
+        def look(block: Dict[str, Any], dims: Sequence[str], gives: Sequence[str]) -> None:
+            """The part a block is kept to and the list it is a part of, where the list in hand is one of the two."""
+            for part in dims:
+                whole = None if part in gives else next((g for g in gives if kin.family(g) == kin.family(part)), None)
+                if whole is not None and lst['name'] in (part, whole):
+                    kept.append((qualified_name(block), part, whole))
+                    return
+        for b in self._connections_at():
+            shared = self._transfer_dims(b, lists)
+            look(b, b.get('index_lists') or [], (shared['dims'] if shared else []) + turns([b.get('from'), b.get('to')]))
+        for path in self.transports:
+            begin = self._transport_parts(path)['begin']
+            given = None if begin is None else self._transport_dims(path, lists)
+            if given is not None:
+                frm, to = self._transport_ends(path)
+                look(begin, self._effective_dims(begin), given['dims'] + turns(frm + to))
+        if not kept:
+            return
+        name, part, whole = kept[0]
+        more = sum(k[1:] == (part, whole) for k in kept) - 1
+        raise EditError(f"'{name}'" + (f' and {more} more are' if more else ' is') + f" kept to '{part}' as a part "
+                        f"of '{whole}', and would come to act on all of it. Change {'their' if more else 'its'} index "
+                        'lists first.', [k[0] for k in kept])
 
     def map_index(self, name: str, parent_index: str, own_index: Optional[str]) -> None:
         """In a mapped list: which of its indices ``parent_index`` belongs to
@@ -1598,7 +1777,8 @@ class Model:
     @property
     def scenarios(self) -> List[str]:
         """The scenarios, when the model has a scenario list; the ones switched off do not run."""
-        lst = next((l for l in self._stored_lists() if l.get('for_scenarios')), None)
+        lists = self._stored_lists()
+        lst = find_list(lists, scenario_root(lists))
         return IndexList(self, lst).enabled_indices if lst else []
 
     @property
@@ -1682,7 +1862,8 @@ class Model:
 
     def add_index(self, list_name: str, index: str) -> None:
         """Adds an index to a list. A radionuclide goes into the catalogue too,
-        and one ICRP 107 has no half-life for is made stable."""
+        and one ICRP 107 has no half-life for is made stable. Any other sub-set
+        takes what the list it is of has: the index is added there first."""
         lst = self._editable(list_name)
         self._check_index_name(index, list_name)
         if index in [i['name'] for i in lst['indices']]:
@@ -1694,6 +1875,12 @@ class Model:
                 root['indices'] = normalise_indices(root.get('indices') or [])
                 if index not in [i['name'] for i in root['indices']]:
                     root['indices'].append({'name': index, 'enabled': True})
+        elif lst.get('sub_set_of'):
+            # A model whose sub-set has an index of its own does not build.
+            root = self._list_any(lst['sub_set_of'])
+            if root is not None and index not in [index_name(i) for i in root.get('indices') or []]:
+                raise EditError(f"'{index}' is not in '{root['name']}', which '{list_name}' is a sub-set of. "
+                                'Add it there first.')
         lst['indices'].append({'name': index, 'enabled': True})
         if lst.get('for_nuclides') or lst.get('for_contaminants'):
             self._sync_nuclides()
@@ -1744,6 +1931,9 @@ class Model:
                 self.remove_index(root['name'], index)
                 return
         del lst['indices'][names.index(index)]
+        # What a grouping had under it is under none of its indices.
+        if isinstance(lst.get('mapping'), dict):
+            lst['mapping']['pairs'] = [p for p in lst['mapping'].get('pairs') or [] if p.get('from') != index]
         # A sub-set cannot keep an index its root has lost, nor a sub-set of that
         # one, nor a block a value for it there.
         lost = [list_name]
@@ -2067,10 +2257,11 @@ class Model:
     def half_life(self, nuclide: str) -> Optional[float]:
         """The half-life the model gives a nuclide, in years: its own override
         or ICRP 107's; ``math.inf`` when stable, ``None`` when nothing knows it."""
-        own = (self._raw.get('half_lives') or {}).get(nuclide)
+        given = self._raw.get('half_lives')
+        own = given.get(js_text(nuclide)) if isinstance(given, dict) else None
         if own is not None:
             return math.inf if _decay.means_stable(own) else _js_number(own)
-        return _decay.half_life(nuclide)
+        return _decay.half_life(js_text(nuclide))
 
     def set_half_life(self, nuclide: str, years: Any) -> None:
         """Overrides a half-life, in years; ``'stable'`` (or ``math.inf``) for a
@@ -2190,6 +2381,10 @@ class Model:
     # --- dimensions and entries --------------------------------------------------------------
 
     def _effective_dims(self, b: Dict[str, Any]) -> List[str]:
+        # A function is indexed by nothing, whatever a file says of it: it is called, and worked
+        # out at the indices of the block that calls it. Told by its shape, as an event is.
+        if isinstance(b.get('parameters'), list):
+            return []
         if isinstance(b.get('index_lists'), list):
             return list(b['index_lists'])
         if 'actions' in b or 'timing' in b:
@@ -2251,63 +2446,142 @@ class Model:
         return out
 
     def set_dimensions(self, block: Union[str, Block], dims: Sequence[str]) -> List[str]:
-        """Sets which index lists a block is indexed by, dropping the per-index
-        values keyed by a list it no longer has. Returns the names of the
-        connections, transport parts and reductions whose dimensions followed."""
+        """Sets which index lists a block is indexed by. Returns the names of the
+        connections, transport parts and reductions whose dimensions followed.
+
+        The values set per index follow their index where a list gives way to a
+        sub-set of it, or to the whole; those of a list the block no longer has
+        are dropped. Refused for a transfer, an inflow or a part of a transport,
+        whose lists follow from other blocks, where they could not be these: a
+        sub-set of what the ends share can take its place, and a flux with
+        ``sum_extra_indices`` may have lists of its own.
+        """
         b = self.block(block) if isinstance(block, str) else block
         if b.kind in ('function', 'event'):
             if dims:
                 raise EditError(f"A {b.kind} is not indexed")
             return []
         dims = self._check_dims(b.kind, list(dims))
-        raw = b.raw
+        raw, name = b.raw, b.qualified_name
+        lists = self._lists()
+        kin = ListKin(lists)
+        why = self._why_not_indexed(raw, dims, lists, kin)
+        if why:
+            raise EditError(why)
+        # What the blocks that hang on this one are given by it now. Without it a
+        # list that came from an end cannot be told from one the modeller chose.
+        connections = self._connections_given(name, lists, kin)
+        chains = self._chains_given(lists, name)
+        aggregates = {id(g): self._targets_give(targets, kin)
+                      for g, targets in self._aggregates() if name in targets}
         raw['index_lists'] = list(dims)
-        _prune_entries(raw, dims)
+        _fit_entries(raw, kin)
         followed: List[str] = []
-        if b.kind == 'compartment':
-            followed += self._sync_connection_dims(b.qualified_name)
+        if b.kind in HOLDS_INVENTORY:
+            followed += self._sync_connection_dims(name, connections)
         followed += self._sync_transport_dims(raw, dims)
-        followed += self._sync_reduction_dims(b.qualified_name)
+        followed += self._sync_transport_inheritance(lists, chains)
+        followed += self._sync_reduction_dims(name, aggregates)
         return followed
 
-    def _narrows(self, dims: Sequence[str], derived: Sequence[str],
-                 lists: Optional[List[Dict[str, Any]]] = None) -> bool:
-        if len(dims) != len(derived):
+    def _given_dims(self, raw: Dict[str, Any], lists: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """What a block's lists follow from, where they are not its own to
+        choose -- ``{'from', 'dims', 'of'}`` -- or ``None`` where they are
+        (``givenDims``)."""
+        if 'from' in raw or 'to' in raw:
+            shared = self._transfer_dims(raw, lists)
+            return shared and {'from': 'ends', 'dims': shared['dims'],
+                               'of': [n for n in (raw.get('from'), raw.get('to')) if n is not None]}
+        path = self._transport_of(raw)
+        if not path:
+            return None
+        role = raw['transport']
+        if role in ('begin', 'end'):
+            given = self._transport_dims(path, lists)
+            return given and {'from': 'transport', **given}
+        if role != 'operation':
+            return {'from': role, 'dims': [], 'of': [path]}
+        begin = self._transport_parts(path)['begin']
+        return {'from': 'chain', 'dims': self._effective_dims(begin) if begin is not None else [], 'of': [path]}
+
+    def _why_not_indexed(self, raw: Dict[str, Any], dims: Sequence[str], lists: List[Dict[str, Any]],
+                         kin: ListKin) -> Optional[str]:
+        """Why a block cannot be indexed by these lists, where they follow from
+        other blocks, or ``None`` where it can (``whyNotIndexed``)."""
+        given = self._given_dims(raw, lists)
+        if given is None:
+            return None
+        name, of = qualified_name(raw), given['of']
+        if given['from'] == 'chain':
+            return None if sorted(dims) == sorted(given['dims']) else (
+                f"An operation over a transport is indexed as the transport is, and '{of[0]}' is indexed by "
+                f"{_quoted(given['dims'])}.")
+        if given['from'] == 'number':
+            return None if set(dims) <= set(scenario_dims(lists)) else (
+                f"'{name}' is how many compartments '{of[0]}' has, which is one number for the whole of it: "
+                'only the scenarios can index it.')
+        if given['from'] == 'counter':
+            return None if not dims else (
+                f"'{name}' tells which compartment of '{of[0]}' an equation is worked out for, "
+                'and is indexed by nothing.')
+        flux = given['from'] == 'ends'
+        own: Callable[[str], bool] = _own_of_connection(raw, kin) if flux else lambda d: False
+        if _following_dims(dims, given['dims'], kin, None, own) is None:
+            return None
+        several = len(of) > 1
+        odd = next((d for d in dims if not own(d) and not any(kin.within(d, g) for g in given['dims'])), None)
+        if odd is not None:
+            whole = next((g for g in given['dims'] if kin.family(g) == kin.family(odd)), None)
+            if whole is not None:
+                return (f"'{odd}' has indices that '{whole}' has not, and '{name}' has what {_quoted(of)} "
+                        f"{'share' if several else 'has'}.")
+            if flux:
+                ends = ' nor '.join(f"'{n}'" for n in of)
+                return (f"{f'Neither {ends} is' if several else f'{ends} is not'} indexed by '{odd}', "
+                        f"so '{name}' cannot be.")
+            return (f"'{name}' is indexed by what its transport is connected to, and {_quoted(of)} "
+                    f"{'do not share' if several else 'is not indexed by'} '{odd}'.")
+        left = [g for g in given['dims'] if not any(kin.within(d, g) for d in dims)]
+        part = next((l['name'] for l in lists if any(l['name'] != g and kin.within(l['name'], g) for g in left)), None)
+        return (f"'{name}' is indexed by {_quoted(left)} because {_quoted(of)} {'are' if several else 'is'}."
+                + (f" Only a sub-set of it can take its place, such as '{part}'." if part else ''))
+
+    def _settle_connection(self, block: Dict[str, Any], gives: Sequence[str], kin: ListKin,
+                           was: Optional[Sequence[str]] = None, stated: bool = False) -> bool:
+        """Gives a connection the lists that follow from its ends. Says whether they changed."""
+        dims = _following_dims(block.get('index_lists') or [], gives, kin, was, _own_of_connection(block, kin), stated)
+        if dims is None:
             return False
-        lists = lists if lists is not None else self._lists()
-        return all(any(d == w or (find_list(lists, d) or {}).get('sub_set_of') == w for w in derived)
-                   for d in dims)
+        block['index_lists'] = dims
+        _fit_entries(block, kin)
+        return True
 
-    def _sync_connection_dims(self, name: Optional[str] = None) -> List[str]:
-        lists = self._lists()
-
-        def dims_of(n: Optional[str]) -> List[str]:
-            hit = self._find(n)
-            return self._effective_dims(hit[1]) if hit else []
-
-        def wanted(t: Dict[str, Any]) -> List[str]:
-            shared = self._transfer_dims(t, lists)
-            if shared is not None:
-                return list(shared['dims'])
-            union: List[str] = []
-            for d in dims_of(t.get('from')) + dims_of(t.get('to')):
-                if d not in union:
-                    union.append(d)
-            return union
-
-        touched = []
+    def _connections_at(self, name: Optional[str] = None) -> Iterator[Dict[str, Any]]:
+        """The transfers and inflows with an end at a block, or all there are."""
         for collection in ('transfers', 'inflows'):
             for t in self._raw.get(collection) or []:
-                if name is not None and t.get('to') != name and (collection == 'inflows' or t.get('from') != name):
-                    continue
-                want = wanted(t)
-                if self._narrows(t.get('index_lists') or [], want, lists):
-                    continue
-                if (t.get('index_lists') or []) != want:
-                    t['index_lists'] = want
-                    _prune_entries(t, want)
-                    touched.append(t.get('name'))
-        return touched
+                if name is None or t.get('to') == name or (collection == 'transfers' and t.get('from') == name):
+                    yield t
+
+    def _ends_give(self, block: Dict[str, Any], lists: List[Dict[str, Any]], kin: ListKin) -> List[str]:
+        """What the ends of a connection give it to be indexed by: what they
+        share, or, where they do not correspond, all that either of them has."""
+        shared = self._transfer_dims(block, lists)
+        if shared is not None:
+            return list(shared['dims'])
+        hits = [self._find(block.get(end)) for end in ('from', 'to')]
+        return united_dims([self._effective_dims(hit[1]) for hit in hits if hit], kin)
+
+    def _connections_given(self, name: str, lists: List[Dict[str, Any]], kin: ListKin) -> Dict[int, List[str]]:
+        """What the ends of each connection at a block give it, as the model stands."""
+        return {id(t): self._ends_give(t, lists, kin) for t in self._connections_at(name)}
+
+    def _sync_connection_dims(self, name: Optional[str] = None, was: Optional[Mapping[int, Sequence[str]]] = None
+                              ) -> List[str]:
+        lists = self._lists()
+        kin = ListKin(lists)
+        return [t.get('name') for t in self._connections_at(name)
+                if self._settle_connection(t, self._ends_give(t, lists, kin), kin, (was or {}).get(id(t)))]
 
     def _transport_parts(self, path: str) -> Dict[str, Any]:
         found: Dict[str, Any] = {'begin': None, 'end': None, 'number': None, 'counter': None, 'operations': []}
@@ -2338,18 +2612,22 @@ class Model:
         if not path:
             return []
         p = self._transport_parts(path)
+        lists = self._lists()
+        kin = ListKin(lists)
         followed = []
         for other in [p['begin'], p['end'], *p['operations']]:
             if other is None or other is raw:
                 continue
             if sorted(other.get('index_lists') or []) == sorted(dims):
                 continue
-            other['index_lists'] = list(dims)
-            _prune_entries(other, dims)
             q = qualified_name(other)
+            end = other.get('transport') != 'operation'
+            before = self._connections_given(q, lists, kin) if end else None
+            other['index_lists'] = list(dims)
+            _fit_entries(other, kin)
             followed.append(q)
-            if other.get('transport') != 'operation':
-                followed += self._sync_connection_dims(q)
+            if end:
+                followed += self._sync_connection_dims(q, before)
         return followed
 
     def _transport_ends(self, path: str) -> Tuple[List[str], List[str]]:
@@ -2375,8 +2653,10 @@ class Model:
         if not names:
             return None
 
+        takes_turns = scenario_lists(lists)
+
         def plain(dims: Sequence[str]) -> List[str]:
-            return [d for d in dims or [] if not (find_list(lists, d) or {}).get('for_scenarios')]
+            return [d for d in dims or [] if not takes_turns(d)]
 
         def root(n: str) -> str:
             return lineage(lists, n)['root']
@@ -2406,30 +2686,49 @@ class Model:
                     return None
                 dims.append(narrower)
             acc = dims
-        return {'dims': acc or []}
+        return {'dims': acc or [], 'of': names}
 
-    def _sync_transport_inheritance(self, lists: List[Dict[str, Any]]) -> List[str]:
-        changed: List[str] = []
+    def _chains_given(self, lists: List[Dict[str, Any]], name: Optional[str] = None
+                      ) -> Dict[str, Optional[List[str]]]:
+        """What each transport is given by what it is connected to, as the model
+        stands; with a ``name``, those connected to that block."""
+        out: Dict[str, Optional[List[str]]] = {}
         for path in self.transports:
-            p = self._transport_parts(path)
-            if p['begin'] is None:
-                continue
-            inherited = self._transport_dims(path, lists)
+            if name is None or any(name in ends for ends in self._transport_ends(path)):
+                given = self._transport_dims(path, lists)
+                out[path] = given['dims'] if given else None
+        return out
+
+    def _sync_transport_inheritance(self, lists: List[Dict[str, Any]],
+                                    was: Optional[Mapping[str, Optional[Sequence[str]]]] = None) -> List[str]:
+        """Gives every transport the lists its connections imply; or those in
+        ``was``, which says what each was given before the edit."""
+        changed: List[str] = []
+        kin = ListKin(lists)
+        for path in self.transports if was is None else was:
+            begin = self._transport_parts(path)['begin']
+            inherited = self._transport_dims(path, lists) if begin is not None else None
             if inherited is None:
                 continue
-            have = self._effective_dims(p['begin'])
-            if have == inherited['dims'] or self._narrows(have, inherited['dims'], lists):
+            dims = _following_dims(self._effective_dims(begin), inherited['dims'], kin, (was or {}).get(path),
+                                   lambda d: False, stated=was is None)
+            if dims is None:
                 continue
-            p['begin']['index_lists'] = list(inherited['dims'])
-            _prune_entries(p['begin'], inherited['dims'])
-            changed.append(qualified_name(p['begin']))
-            changed += self._sync_transport_dims(p['begin'], inherited['dims'])
+            name = qualified_name(begin)
+            before = self._connections_given(name, lists, kin)
+            begin['index_lists'] = dims
+            _fit_entries(begin, kin)
+            changed.append(name)
+            changed += self._sync_transport_dims(begin, dims)
+            changed += self._sync_connection_dims(name, before)
         return changed
 
     @staticmethod
-    def _reduced_of(own: Sequence[str], dims: Sequence[str]) -> Optional[str]:
-        have = set(own)
-        missing = [d for d in dims if d not in have]
+    def _reduced_of(own: Sequence[str], dims: Sequence[str], kin: ListKin) -> Optional[str]:
+        """Which of its target's lists a reduction is over: the one the target has and it
+        has not. A list and a part of it are one, whichever of them each of the two has."""
+        have = {kin.family(d) for d in own}
+        missing = [d for d in dims if kin.family(d) not in have]
         return missing[0] if len(missing) == 1 else None
 
     def _reduced_list(self, block: Block) -> Optional[str]:
@@ -2440,10 +2739,25 @@ class Model:
         hit = self._find(q)
         if hit is None:
             return None
-        return self._reduced_of(block.raw.get('index_lists') or [], self._effective_dims(hit[1]))
+        return self._reduced_of(block.raw.get('index_lists') or [], self._effective_dims(hit[1]),
+                                ListKin(self._lists()))
 
-    def _sync_reduction_dims(self, name: Optional[str] = None) -> List[str]:
+    def _aggregates(self) -> List[Tuple[Dict[str, Any], List[str]]]:
+        """Every aggregate, with the full names of the blocks it combines."""
         known = self._known()
+        return [(g, [q for ref in g.get('targets') or []
+                     for q in [resolve_reference(_js_string(ref), system_of(g), known)] if q is not None])
+                for g in self._raw.get('block_reductions') or []]
+
+    def _targets_give(self, targets: Sequence[str], kin: ListKin) -> List[str]:
+        """What an aggregate of these blocks is indexed by: it combines them element
+        by element, so it has to be wide enough to reach every one of them."""
+        return united_dims([self._effective_dims(hit[1]) for hit in map(self._find, targets) if hit], kin)
+
+    def _sync_reduction_dims(self, name: Optional[str] = None, was: Optional[Mapping[int, Sequence[str]]] = None
+                             ) -> List[str]:
+        known = self._known()
+        kin = ListKin(self._lists())
         touched = []
         for o in self._raw.get('index_reductions') or []:
             if not o.get('target'):
@@ -2455,31 +2769,24 @@ class Model:
             if hit is None:
                 continue
             dims = self._effective_dims(hit[1])
-            keep = self._reduced_of(o.get('index_lists') or [], dims)
+            keep = self._reduced_of(o.get('index_lists') or [], dims, kin)
             reduced = keep if keep in dims else (dims[0] if dims else None)
             nxt = [d for d in dims if d != reduced]
             if (o.get('index_lists') or []) == nxt:
                 continue
             o['index_lists'] = nxt
-            _prune_entries(o, nxt)
+            _fit_entries(o, kin)
             touched.append(o.get('name'))
-        for g in self._raw.get('block_reductions') or []:
-            reads = name is None
-            union: List[str] = []
-            for ref in g.get('targets') or []:
-                q = resolve_reference(_js_string(ref), system_of(g), known)
-                if q is None:
-                    continue
-                if q == name:
-                    reads = True
-                hit = self._find(q)
-                for d in (self._effective_dims(hit[1]) if hit else []):
-                    if d not in union:
-                        union.append(d)
-            if not reads or (g.get('index_lists') or []) == union:
+        for g, targets in self._aggregates():
+            if name is not None and name not in targets:
                 continue
-            g['index_lists'] = union
-            _prune_entries(g, union)
+            have = g.get('index_lists') or []
+            before = (was or {}).get(id(g))
+            nxt = _following_dims(have, self._targets_give(targets, kin), kin, before, lambda d: before is not None)
+            if nxt is None or nxt == have:
+                continue
+            g['index_lists'] = nxt
+            _fit_entries(g, kin)
             touched.append(g.get('name'))
         return touched
 
@@ -2542,17 +2849,25 @@ class Model:
                             + (f" in '{system}'." if system else '.'))
         if target != allow and target in self._system_set():
             raise EditError(f"'{name}' is already used by a sub-system.")
+        reader = None if target == allow else read_past(self._raw, system, self._known())(name)
+        if reader is not None:
+            raise EditError(f'{takes_its_place(reader, name, system)} Choose another name.')
 
     def _id_taken(self, qname: str) -> bool:
         return self._find(qname) is not None or qname in self._system_set()
 
     def unique_name(self, base: str, system: str = '') -> str:
         """``base``, or ``base1``, ``base2``, ... -- the first name free in
-        ``system`` (among its blocks and sub-systems)."""
-        if not self._id_taken(qualify(system, base)):
+        ``system``: neither a block's nor a sub-system's, nor one by which an
+        equation there reads a block of the top level."""
+        read = read_past(self._raw, system, self._known())
+
+        def free(local: str) -> bool:
+            return not self._id_taken(qualify(system, local)) and read(local) is None
+        if free(base):
             return base
         for i in range(1, 100000):
-            if not self._id_taken(qualify(system, f'{base}{i}')):
+            if free(f'{base}{i}'):
                 return f'{base}{i}'
         raise EditError(f"Could not find a free name based on '{base}'")
 
@@ -2726,16 +3041,8 @@ class Model:
         if index_lists is not None:
             dims = self._check_dims('transfer', list(index_lists))
         else:
-            shared = self._transfer_dims({'from': src, 'to': tgt})
-            dims = list(shared['dims']) if shared is not None else []
-            if shared is None:
-                for end in (src, tgt):
-                    if end is None:
-                        continue
-                    hit = self._find(end)
-                    for d in self._effective_dims(hit[1]) if hit else []:
-                        if d not in dims:
-                            dims.append(d)
+            lists = self._lists()
+            dims = self._ends_give({'from': src, 'to': tgt}, lists, ListKin(lists))
         raw: Dict[str, Any] = {
             'name': n, 'from': src, 'to': tgt,
             'rate': src if release else equation_text(rate),
@@ -2847,17 +3154,17 @@ class Model:
             return
         b.raw['index_lists'] = self._reduction_dims(b.system, target, over, b.raw.get('index_lists') or [])
         b.raw['target'] = target
+        _fit_entries(b.raw, ListKin(self._lists()))
         b.raw.pop('per_nuclide', None)
 
     def _reduction_dims(self, system: str, target: str, over: Optional[str], own: Sequence[str]) -> List[str]:
-        q = resolve_reference(target, system, self._known())
-        hit = self._find(q)
+        hit = self._find(self.meant_by(target, system))
         if hit is None:
             raise EditError(f"No block named '{target}'")
         dims = self._effective_dims(hit[1])
         if over is not None and over not in dims:
             raise EditError(f"'{qualified_name(hit[1])}' is not indexed by '{over}'")
-        keep = over if over is not None else self._reduced_of(own, dims)
+        keep = over if over is not None else self._reduced_of(own, dims, ListKin(self._lists()))
         reduced = keep if keep in dims else (dims[0] if dims else None)
         return [d for d in dims if d != reduced]
 
@@ -2885,19 +3192,16 @@ class Model:
             raise EditError(f"'{name}' is not an aggregate")
         b.raw['index_lists'] = self._aggregate_dims(b.system, targets)
         b.raw['targets'] = list(targets)
+        _fit_entries(b.raw, ListKin(self._lists()))
 
     def _aggregate_dims(self, system: str, targets: Sequence[str]) -> List[str]:
-        known = self._known()
-        union: List[str] = []
+        names = []
         for ref in targets:
-            q = resolve_reference(ref, system, known)
-            hit = self._find(q)
-            if hit is None:
+            q = self.meant_by(ref, system)
+            if self._find(q) is None:
                 raise EditError(f"No block named '{ref}'")
-            for d in self._effective_dims(hit[1]):
-                if d not in union:
-                    union.append(d)
-        return union
+            names.append(q)
+        return self._targets_give(names, ListKin(self._lists()))
 
     def add_function(self, name: Optional[str] = None, parameters: Sequence[str] = ('x',),
                      equation: Any = '', *, unit: str = '', system: str = '',
@@ -3098,8 +3402,10 @@ class Model:
                 raise EditError('A source always comes from outside the model')
             if target is None:
                 raise EditError('A source needs a target compartment')
-            b.raw['to'] = self._endpoint(target, 'to')
-            self._sync_transfer_dimensions()
+            to = self._endpoint(target, 'to')
+            settle = self._before_moving(b.raw)
+            b.raw['to'] = to
+            settle()
             return self._rehome(b)
         if b.kind != 'transfer':
             raise EditError(f"'{name}' is not a connection")
@@ -3113,14 +3419,29 @@ class Model:
             taken = self._release_taken(new, allow=b.qualified_name)
             if taken:
                 raise EditError(taken)
+        settle = self._before_moving(b.raw)
         b.raw[end] = new
+        settle()
         if b.raw.get('from') is None:
             b.raw['multiply_by_donor'] = False
         if b.raw.get('from') is not None and self._kind_of(b.raw['from']) in RELEASING:
             b.raw['rate'] = b.raw['from']
             b.raw['multiply_by_donor'] = False
-        self._sync_transfer_dimensions()
         return self._rehome(b)
+
+    def _before_moving(self, conn: Dict[str, Any]) -> Callable[[], None]:
+        """Ready to settle what a connection's ends decide, once one of them has
+        been moved: its own lists, and those of a transport it feeds or is fed
+        by. Asked for before the move, for what it was given then."""
+        lists = self._lists()
+        kin = ListKin(lists)
+        was = self._ends_give(conn, lists, kin)
+        chains = self._chains_given(lists)
+
+        def settle() -> None:
+            self._sync_transport_inheritance(lists, chains)
+            self._settle_connection(conn, self._ends_give(conn, lists, kin), kin, was)
+        return settle
 
     def _rehome(self, b: Block) -> Block:
         home = parent_of(b.raw.get('from') if b.raw.get('from') is not None else b.raw.get('to'))
@@ -3157,74 +3478,11 @@ class Model:
                 if isinstance(b, dict):
                     yield b
 
-    def _each_equation(self, fn: Callable[[str, str, Dict[str, Any], Optional[Set[str]]], Optional[str]]) -> None:
-        """Calls ``fn(text, system, block, locals)`` on every equation in the
-        model; a string returned replaces the text. Per-index equations are
-        visited as their block's, and so are a transfer's availability
-        operands and an event's action shares."""
+    def _each_equation(self, fn: EquationVisitor) -> None:
+        each_equation(self._raw, fn)
 
-        def visit(holder: Dict[str, Any], key: str, system: str, block: Dict[str, Any],
-                  locals_: Optional[Set[str]] = None) -> None:
-            v = holder.get(key)
-            if isinstance(v, str):
-                nxt = fn(v, system, block, locals_)
-                if nxt is not None:
-                    holder[key] = nxt
-
-        def both(block: Dict[str, Any], key: str, locals_: Optional[Set[str]] = None) -> None:
-            system = system_of(block)
-            visit(block, key, system, block, locals_)
-            for e in block.get('entries') or []:
-                visit(e, key, system, block, locals_)
-
-        for t in self._raw.get('transfers') or []:
-            both(t, 'rate')
-            a = t.get('availability')
-            if isinstance(a, dict):
-                for key in ('limit', 'top', 'bottom'):
-                    visit(a, key, system_of(t), t)
-        for s in self._raw.get('inflows') or []:
-            both(s, 'rate')
-        for e in self._raw.get('expressions') or []:
-            both(e, 'equation')
-        for kind, collection in RECORDER_COLLECTION.items():
-            for b in self._raw.get(collection) or []:
-                for key in RECORDER_EQUATIONS[kind] + RECORDER_TRIGGERS[kind]:
-                    both(b, key)
-        for f in self._raw.get('functions') or []:
-            both(f, 'equation', set(map(str, f.get('parameters') or [])))
-        for c in self._raw.get('compartments') or []:
-            both(c, 'initial')
-            both(c, 'dydt')
-        for f in self._raw.get('farfields') or []:
-            for key in FARF_EQUATION_KEYS:
-                both(f, key)
-        for w in self._raw.get('waste_packages') or []:
-            for key in WASTE_EQUATION_KEYS:
-                both(w, key)
-        for d in self._raw.get('events') or []:
-            for key in EVENT_EQUATION_KEYS:
-                both(d, key)
-            for a in d.get('actions') or []:
-                visit(a, 'fraction', system_of(d), d)
-
-    def _each_target(self, fn: Callable[[str, str, Dict[str, Any]], str]) -> None:
-        """Calls ``fn(name, system, block)`` on every block name a reduction
-        reduces; what it returns replaces the name."""
-        for o in self._raw.get('index_reductions') or []:
-            system = system_of(o)
-            if isinstance(o.get('target'), str) and o['target']:
-                o['target'] = fn(o['target'], system, o)
-            for e in o.get('entries') or []:
-                if isinstance(e.get('target'), str) and e['target']:
-                    e['target'] = fn(e['target'], system, o)
-        for g in self._raw.get('block_reductions') or []:
-            system = system_of(g)
-            if isinstance(g.get('targets'), list):
-                g['targets'] = [fn(t, system, g) for t in g['targets']]
-            for e in g.get('entries') or []:
-                if isinstance(e.get('targets'), list):
-                    e['targets'] = [fn(t, system, g) for t in e['targets']]
+    def _each_target(self, fn: TargetVisitor) -> None:
+        each_target(self._raw, fn)
 
     def references_graph(self) -> Dict[str, List[str]]:
         """Every block's qualified name -> the blocks it reads: in its
@@ -3263,6 +3521,30 @@ class Model:
                         note(qualified_name(d), resolve_reference(v.strip(JS_WHITESPACE), system_of(d), known))
         return reads
 
+    def meant_by(self, reference: str, system: str = '') -> str:
+        """The full name of the block a reference written in ``system`` means;
+        the text itself where it means none."""
+        written = _js_string(reference).strip(JS_WHITESPACE)
+        return resolve_reference(written, system, self._known()) or written
+
+    def read_from(self, names: Iterable[str], system: str = '') -> List[str]:
+        """Those of some blocks, given by their full names, that can be read
+        from inside ``system`` (:meth:`reference_to`)."""
+        return [n for n in names if self.meant_by(n, system) == n]
+
+    def reference_to(self, name: str, system: str = '') -> str:
+        """The reference that reads a block, given by its full name, from inside
+        ``system``: what to write in an equation there, or as a target.
+
+        A block of the top level has none in a sub-system with a block of the
+        same name: the name means the one there, and nothing else spells the
+        other, so it is refused."""
+        means = self.meant_by(name, system)
+        if means != name:
+            raise EditError(f"'{name}' of the top level cannot be read from inside '{system}': there that name "
+                            f"means '{means}'. Rename or move one of the two first.")
+        return name
+
     def reads(self, name: str) -> List[str]:
         """The blocks ``name`` reads: in its equations, as its targets, at its ends."""
         self.block(name)
@@ -3276,44 +3558,68 @@ class Model:
 
     # --- renaming, moving, deleting ---------------------------------------------------------------
 
-    def _refuse_shadowed(self, known: Callable[[str], bool],
-                         retarget: Callable[[str, str, Dict[str, Any]], Optional[Tuple[str, str]]]) -> None:
-        shadowed: List[Tuple[str, str, str, str]] = []
+    def _refuse_misread(self, before: Callable[[str], bool], after: Callable[[str], bool],
+                        new_name_of: Callable[[str], Optional[str]],
+                        new_system_of: Callable[[str, Optional[Dict[str, Any]]], str]) -> None:
+        """Refuses an edit that would leave a reference meaning another block,
+        before anything is written.
 
-        def check(text: str, system: str, block: Dict[str, Any], locals_: Optional[Set[str]]) -> None:
-            def replace(q: str, _system: str) -> None:
-                r = retarget(q, system, block)
-                if r is None:
-                    return None
-                to, where = r
-                spelled = reference_from(to, where, known)
-                found = resolve_reference(spelled, where, known)
-                if found and found != to:
-                    shadowed.append((qualified_name(block), spelled, to, where))
-                return None
-            rewrite_references(text, system, known, replace, locals_)
-            return None
+        A block of the top level is written by its bare name, and from inside a
+        sub-system with a block of the same name that name means the one there:
+        nothing else spells the other. ``before`` is what a reference is read
+        by, its text being as it was; ``after`` what it will be read by, once
+        every block has the name and the sub-system the edit gives it."""
+        misread: List[Dict[str, Any]] = []
 
-        self._each_equation(check)
-        if shadowed:
-            block, spelled, to, where = shadowed[0]
-            more = f' (and {len(shadowed) - 1} more)' if len(shadowed) > 1 else ''
-            raise EditError(
-                f"'{block}' reads '{to}', which from inside '{where or 'the top level'}' would have to be "
-                f"written '{spelled}' -- and there that name means a different block. Rename or move one "
-                f'of the two first.{more}', [s[0] for s in shadowed])
+        def look(q: str, system: str, block: Dict[str, Any], locals_: Optional[Set[str]] = None) -> None:
+            means = new_name_of(q) or q
+            where = new_system_of(system, block)
+            # One the edit does not touch stays as it is written: by its path, which finds it
+            # from anywhere, or by the bare name it is asked by.
+            kept = means == q and where == system
+            reference = q if kept else written_from(means, where, after, locals_)
+            own = not kept and locals_ is not None and reference in locals_
+            if own or resolve_reference(reference, where, after) != means:
+                misread.append({'block': qualified_name(block), 'reference': reference, 'means': means,
+                                'where': where, 'kept': kept, 'own': own})
+
+        def equation(text: str, system: str, block: Dict[str, Any], locals_: Optional[Set[str]]) -> None:
+            for q in references_in(text, system, before, locals_):
+                look(q, system, block, locals_)
+
+        def target(ref: str, system: str, block: Dict[str, Any]) -> str:
+            q = resolve_reference(ref, system, before)
+            if q is not None:
+                look(q, system, block)
+            return ref
+
+        self._each_equation(equation)  # type: ignore[arg-type]
+        self._each_target(target)
+        if not misread:
+            return
+        s = misread[0]
+        more = f' (and {len(misread) - 1} more)' if len(misread) > 1 else ''
+        users = [x['block'] for x in misread]
+        if s['kept']:
+            raise EditError(f"{takes_its_place(s['block'], s['means'], s['where'])} Choose another name.{more}",
+                            users)
+        raise EditError(
+            f"'{s['block']}' reads '{s['means']}', which from inside '{s['where'] or 'the top level'}' would "
+            f"have to be written '{s['reference']}' -- and there that name "
+            + ('is a parameter of its own. Rename one of the two first.' if s['own']
+               else 'means a different block. Rename or move one of the two first.') + more, users)
 
     def _retarget_all(self, new_name_of: Callable[[str], Optional[str]],
-                      new_system_of: Callable[[str, Dict[str, Any]], str],
-                      also_known: Iterable[str] = ()) -> None:
-        known = self._known(also_known)
-
-        def moved(q: str, system: str, block: Dict[str, Any]) -> Optional[Tuple[str, str]]:
-            to = new_name_of(q) or q
-            where = new_system_of(system, block)
-            return None if to == q and where == system else (to, where)
-
-        self._refuse_shadowed(known, moved)
+                      new_system_of: Callable[[str, Optional[Dict[str, Any]]], str]) -> None:
+        """Writes every reference in the model anew for the names and the
+        sub-systems an edit gives its blocks: ``new_name_of`` says what a block
+        will be called (``None``: as it is), ``new_system_of`` where what is
+        written in a sub-system will be. Run before the blocks themselves are
+        moved, and refused, with the model as it was, where a reference cannot
+        be written so that it goes on meaning its block."""
+        before = self._known()
+        after = {new_name_of(n) or n for n in self._idx()}.__contains__
+        self._refuse_misread(before, after, new_name_of, new_system_of)
         for conn in (self._raw.get('transfers') or []) + (self._raw.get('inflows') or []):
             for end in ('from', 'to'):
                 if conn.get(end) is not None:
@@ -3326,18 +3632,21 @@ class Model:
 
         def rewrite(text: str, system: str, block: Dict[str, Any], locals_: Optional[Set[str]]) -> str:
             def replace(q: str, _system: str) -> Optional[str]:
-                r = moved(q, system, block)
-                return None if r is None else reference_from(r[0], r[1], known)
-            return rewrite_references(text, system, known, replace, locals_)
+                to = new_name_of(q) or q
+                where = new_system_of(system, block)
+                # Nothing moved on either side: the text stays exactly as it was written.
+                return None if to == q and where == system else written_from(to, where, after, locals_)
+            return rewrite_references(text, system, before, replace, locals_)
 
         self._each_equation(rewrite)
 
         def target(ref: str, system: str, block: Dict[str, Any]) -> str:
-            q = resolve_reference(ref, system, known)
+            q = resolve_reference(ref, system, before)
             if q is None:
                 return ref
-            r = moved(q, system, block)
-            return ref if r is None else reference_from(r[0], r[1], known)
+            to = new_name_of(q) or q
+            where = new_system_of(system, block)
+            return ref if to == q and where == system else reference_from(to, where, after)
 
         self._each_target(target)
         # An app built on the model names blocks by their qualified names too;
@@ -3436,7 +3745,7 @@ class Model:
         if target == name:
             return name
         self._check_new_name(new_name, b.system, allow=name)
-        self._retarget_all(lambda q: target if q == name else None, lambda s, blk: s, [target])
+        self._retarget_all(lambda q: target if q == name else None, lambda s, blk: s)
         b.raw['name'] = new_name
         layout = self._raw.get('layout')
         if isinstance(layout, dict) and layout:
@@ -3452,66 +3761,87 @@ class Model:
         return target
 
     def move_block(self, name: str, system: str = '') -> str:
-        """Moves a block into another sub-system (``''``: the top level),
-        numbering its name if it is taken there, and rewrites every reference.
-        A compartment takes its outgoing transfers and its inflows with it.
-        Returns the new qualified name."""
-        b = self.block(name)
-        self._check_system(system)
-        if b.system == system:
-            return name
-        role = b.raw.get('transport')
-        home = self._transport_of(b.raw)
-        if home:
-            raise EditError(f"'{b.name}' is the transport {role} of '{home}' and stays in it.")
-        if role:
-            b.raw.pop('transport', None)
-        local = b.name
-        k = 1
-        while self._find(qualify(system, local)) is not None:
-            local = f'{b.name}{k}'
-            k += 1
-        target = qualify(system, local)
-        raw = b.raw
-        self._retarget_all(lambda q: target if q == name else None,
-                           lambda s, blk: system if blk is raw else s, [target])
-        self._retarget_layout(lambda q: target if q == name else None)
-        raw['name'] = local
-        if system:
-            raw['system'] = system
-        else:
-            raw.pop('system', None)
-        # A group is a set of one sub-system's blocks, so a block that leaves the
-        # sub-system leaves its group.
-        raw.pop('group', None)
-        self._invalidate()
-        if b.kind == 'compartment':
-            attached = [t for t in self._raw.get('transfers') or [] if t.get('from') == target] + \
-                       [s for s in self._raw.get('inflows') or [] if s.get('to') == target]
-            for conn in attached:
-                if system_of(conn) != system:
-                    self.move_block(qualified_name(conn), system)
-        return target
+        """Moves a block into another sub-system (``''``: the top level) as
+        :meth:`move_blocks` does: a compartment, a far-field path or a set of
+        waste packages with its outgoing transfers and its inflows. Returns the
+        new qualified name."""
+        return self.move_blocks([name], system)[name]
 
     def move_blocks(self, names: Iterable[str], system: str = '') -> Dict[str, str]:
-        """Moves several blocks into one sub-system as one edit: all of them or
-        none. Returns ``{old name: new name}``."""
+        """Moves several blocks into one sub-system (``''``: the top level) as
+        one edit: all of them at once, or none.
+
+        Every name they will have is settled first, and then every reference in
+        the model is written once, for where its block and the one it reads will
+        both be: a block goes on reading another of the set, whichever of them
+        is named first. A compartment, a far-field path or a set of waste
+        packages takes its outgoing transfers and its inflows with it. A name
+        taken there is numbered, and so is one by which an equation there, or one
+        that arrives, reads a block of the top level.
+
+        Returns ``{old name: new name}`` in the order they are named, a
+        block's connections after it; a block that is there already has
+        the name it had."""
         wanted = list(dict.fromkeys(names))
         self._check_system(system)
         for n in wanted:
             self.block(n)
-        before = copy.deepcopy(self._raw)
         moved: Dict[str, str] = {}
-        try:
-            for n in wanted:
-                if n in moved:
-                    continue
-                moved[n] = self.move_block(n, system)
-        except EditError:
-            self._raw.clear()
-            self._raw.update(before)
-            self._invalidate()
-            raise
+        going: Dict[int, Tuple[Dict[str, Any], str]] = {}
+
+        def take(name: str) -> None:
+            if name in moved:
+                return
+            moved[name] = name
+            b = self.block(name)
+            if b.system == system:
+                return
+            # A part of a transport stays in it: the chain is those blocks.
+            home = self._transport_of(b.raw)
+            if home:
+                raise EditError(f"'{b.name}' is the transport {b.raw['transport']} of '{home}' and stays in it.")
+            going[id(b.raw)] = (b.raw, name)
+            if b.kind not in HOLDS_INVENTORY:
+                return
+            for conn in [t for t in self._raw.get('transfers') or [] if t.get('from') == name] + \
+                        [s for s in self._raw.get('inflows') or [] if s.get('to') == name]:
+                if system_of(conn) != system:
+                    take(qualified_name(conn))
+
+        for n in wanted:
+            take(n)
+        if not going:
+            return moved
+        taken = self._names() | self._system_set()
+        read = top_level_reads(self._raw, lambda s, blk: s == system or id(blk) in going, self._known()) \
+            if system else {}
+        leaving = {name for _, name in going.values()}
+        for raw, name in going.values():
+            base = local = raw.get('name', '')
+            k = 1
+            # One of the top level that is read by its name leaves it, if it goes too.
+            while qualify(system, local) in taken or (local in read and local not in leaving):
+                local = f'{base}{k}'
+                k += 1
+            taken.add(qualify(system, local))
+            moved[name] = qualify(system, local)
+
+        def new_name_of(q: str) -> Optional[str]:
+            return moved[q] if q in leaving else None
+        self._retarget_all(new_name_of, lambda s, blk: system if id(blk) in going else s)
+        self._retarget_layout(new_name_of)
+        for raw, name in going.values():
+            raw['name'] = base_name(moved[name])
+            if system:
+                raw['system'] = system
+            else:
+                raw.pop('system', None)
+            # A group is a set of one sub-system's blocks, so a block that leaves the
+            # sub-system leaves its group; and a part without its transport is a plain block.
+            raw.pop('group', None)
+            if raw.get('transport'):
+                del raw['transport']
+        self._invalidate()
         return moved
 
     def _guard_transport_parts(self, going: Dict[str, None]) -> None:
@@ -3717,7 +4047,7 @@ class Model:
         for b in self._all_raw():
             if is_within(system_of(b), path):
                 moved[qualified_name(b)] = qualify(reparent(system_of(b), path, target), b.get('name', ''))
-        self._retarget_all(moved.get, lambda s, blk: reparent(s, path, target), moved.values())
+        self._retarget_all(moved.get, lambda s, blk: reparent(s, path, target))
         # The sub-systems inside it go along as well: each has a layout entry of its own,
         # keyed by its path (its node on the diagram, its place on the transfer grid).
         inside = {p for p in self.systems if p != path and is_within(p, path)}
@@ -3783,7 +4113,11 @@ class Model:
                 raise EditError(f"'{path}' is a transport, and a transport is a chain from its Begin to its End "
                                 'rather than a place blocks are kept: its parts cannot be let out as ordinary '
                                 'blocks. Delete it, with everything in it (contents="delete").')
-            taken_systems = {p for p in systems_before if not is_within(p, path)}
+            # Blocks and sub-systems share one namespace, so what comes out is numbered past
+            # either. What is inside has left its own names.
+            outside = [p for p in systems_before if not is_within(p, path)] + \
+                      [qualified_name(b) for b in self._all_raw() if not is_within(system_of(b), path)]
+            taken_systems = set(outside)
             nested = sorted((p for p in systems_before if is_within(p, path) and p != path),
                             key=lambda p: len(parts(p)))
             for p in nested:
@@ -3829,20 +4163,24 @@ class Model:
                            for p in nested if parent_of(p) == path]
             groups_out = [g for g in group_idx.values() if is_within(g['system'], path)]
 
+            # Names that would collide once the wrapper is gone are numbered, and so are those
+            # an equation there reads a block of the top level by.
             moved: Dict[str, str] = {}
-            taken = self._names()
+            taken = {*outside, *systems_out.values()}
+            read = top_level_reads(self._raw, lambda s, blk: home_of(s) == parent, self._known()) \
+                if parent else {}
             for b in self._all_raw():
                 if not is_within(system_of(b), path):
                     continue
                 to_sys = home_of(system_of(b))
                 local = b.get('name', '')
                 k = 1
-                while qualify(to_sys, local) in taken:
+                while qualify(to_sys, local) in taken or (to_sys == parent and local in read):
                     local = f"{b.get('name', '')}{k}"
                     k += 1
                 taken.add(qualify(to_sys, local))
                 moved[qualified_name(b)] = qualify(to_sys, local)
-            self._retarget_all(moved.get, lambda s, blk: home_of(s) if is_within(s, path) else s, moved.values())
+            self._retarget_all(moved.get, lambda s, blk: home_of(s))
             self._retarget_layout(moved.get)
             for b in self._all_raw():
                 was = qualified_name(b)
@@ -4708,14 +5046,49 @@ class Model:
             sim.pop('qa', None)
 
     @staticmethod
-    def review_stamp(block: Union[Block, Dict[str, Any]]) -> str:
-        """What a review of the block covers, as the application stamps it:
-        everything but where and how it is drawn, its comment and the record."""
-        raw = block.raw if isinstance(block, Block) else block
+    def _reviewed(raw: Dict[str, Any]) -> Dict[str, Any]:
+        """A block with what a review is about left in it."""
         keep = {k: v for k, v in raw.items() if k not in NOT_REVIEWED}
         if isinstance(raw.get('entries'), list):
             keep['entries'] = [{k: v for k, v in e.items() if k not in NOT_REVIEWED}
-                               if isinstance(e, dict) else e for e in raw['entries']]
+                               if isinstance(e, dict) else {} for e in raw['entries']]
+        return keep
+
+    @staticmethod
+    def review_stamp(block: Union[Block, Dict[str, Any]]) -> str:
+        """What a review of the block covers, as the application stamps it:
+        everything but where and how it is drawn, its comment and the record,
+        however far in it lies: the parameters of a distribution, the index an
+        entry is for."""
+        return _stringify_sorted(Model._reviewed(block.raw if isinstance(block, Block) else block))
+
+    def _renew_stamps(self) -> None:
+        """Gives the approvals of an older file the stamp they would have been
+        given now, where they still hold as that file could tell: its stamps
+        say nothing of what lies inside a distribution or an index. And a
+        function has no index lists, but the stamp of one approved in a file
+        that gave it some has them in it: none, or one of the model's. The same
+        as the application does when it opens one (``renewStamps``)."""
+        lists = self._raw.get('index_lists')
+        written: List[List[Any]] = [[], *([l.get('name') if isinstance(l, dict) else None]
+                                          for l in (lists if isinstance(lists, list) else []))]
+        for collection in COLLECTIONS:
+            for raw in self._raw.get(collection) or []:
+                qa = raw.get('qa') if isinstance(raw, dict) else None
+                if not isinstance(qa, dict) or not isinstance(qa.get('stamp'), str):
+                    continue
+                now = self.review_stamp(raw)
+                if qa['stamp'] == now:
+                    continue
+                was = [raw, *({**raw, 'index_lists': dims} for dims in written)] if collection == 'functions' else [raw]
+                if any(qa['stamp'] in (self.review_stamp(b), self._shallow_stamp(b)) for b in was):
+                    qa['stamp'] = now
+
+    @staticmethod
+    def _shallow_stamp(raw: Dict[str, Any]) -> str:
+        """The stamp as files up to December 2026 have it: the names of a block's own keys say which are written
+        at every depth, so what lies inside a distribution or an index is left out."""
+        keep = Model._reviewed(raw)
         return _stringify_allowed(keep, sorted(keep))
 
     def record_review(self, name: str, status: str = 'approved', *, by: str = '', reviewer: str = '',
@@ -5026,6 +5399,20 @@ class Model:
             source = self.copy()
             source.inline_data()
         return validate_with_node(source, node=node, timeout=timeout)
+
+
+def _stringify_sorted(value: Any) -> str:
+    """``JSON.stringify`` with the keys of every object in order, as the application's ``canonical`` puts them:
+    by their letters, those that are whole numbers first and by their size."""
+    if isinstance(value, dict):
+        def place(k: str) -> Tuple[int, int, bytes]:
+            whole = re.fullmatch(r'0|[1-9][0-9]{0,9}', k) is not None and int(k) < 2 ** 32 - 1
+            return (0, int(k), b'') if whole else (1, 0, k.encode('utf-16-be', 'surrogatepass'))
+        return '{' + ','.join(json.dumps(k, ensure_ascii=False) + ':' + _stringify_sorted(value[k])
+                              for k in sorted(value, key=place)) + '}'
+    if isinstance(value, (list, tuple)):
+        return '[' + ','.join(_stringify_sorted(v) for v in value) + ']'
+    return _stringify_allowed(value, ())
 
 
 def _stringify_allowed(value: Any, allow: Sequence[str]) -> str:

@@ -458,7 +458,8 @@ test('the page keeps an app’s run with its controls, hands the runs kept to th
 		&& /column: \(i\) => column\(r, i\),/.test(beside) && /ready: \(indices\) => ensureColumns\(r, indices\),/.test(beside));
 	// Its series come from its own worker: the app drawn again, and whatever waits for them let go.
 	const accept = bodyOf(app, 'function acceptBesideMessage(');
-	assert(/renderAppResults\(\);\n\t\tfor \(const done of r\.onColumns \?\? \[\]\) done\(\);\n\t\tr\.onColumns = \[\];\n\t\treturn;/.test(accept), 'a run kept’s series come to nothing');
+	assert(/renderAppResults\(\);\n\t\tcolumnsCame\(r\);\n\t\treturn;/.test(accept)
+		&& /const waiting = r\.onColumns \?\? \[\];\n\tr\.onColumns = \[\];\n\tfor \(const done of waiting\) done\(\);/.test(bodyOf(app, 'function columnsCame(')), 'a run kept’s series come to nothing');
 	// A run beside that is in draws the app again, whichever run Results shows: a part set against the runs kept has one more.
 	assert(/renderAppResults\(\);\n\tif \(shownBeside\(\) !== run\) return;/.test(bodyOf(app, 'function besideReady(')),
 		'the app is drawn again only for the run Results shows');

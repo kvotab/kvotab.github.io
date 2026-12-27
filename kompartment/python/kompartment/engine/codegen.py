@@ -238,8 +238,8 @@ def resolve(ast: Node, ref: Resolver, call: Optional[CallResolver] = None) -> Tr
     """The expression tree of a parsed equation, with every reference resolved.
 
     ``ref(name, indices, node)`` gives the leaf a reference reads;
-    ``call(name, args)`` gives the tree of a call the model defines (a table
-    read at an argument), or None to leave the name to the built-in table.
+    ``call(name, args, node)`` gives the tree of a call the model defines (a
+    table read at an argument), or None to leave the name to the built-in table.
     """
     def walk(node: Node) -> Tree:
         t = node.type
@@ -256,7 +256,7 @@ def resolve(ast: Node, ref: Resolver, call: Optional[CallResolver] = None) -> Tr
         elif t == 'call':
             name = FUNCTION_ALIASES.get(node.name, node.name)  # type: ignore[attr-defined]
             args = [walk(a) for a in node.args]  # type: ignore[attr-defined]
-            own = call(node.name, args) if call else None  # type: ignore[attr-defined]
+            own = call(node.name, args, node) if call else None  # type: ignore[attr-defined]
             if own is not None:
                 return own
             if name not in FUNCTIONS:

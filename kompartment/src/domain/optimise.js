@@ -116,6 +116,21 @@ export function entryOf(table, key) {
 	return Object.hasOwn(table, key) ? table[key] : undefined;
 }
 
+/**
+ * Which of its bounds a value found lies on, or null: all three in the space it
+ * was searched in.
+ *
+ * Within a thousandth of a bound is *on* it: the search wanted to go further and
+ * was not allowed, which is the one thing about an answer a reader has to be
+ * told. A thousandth of the range the search moved over, in the space it moved
+ * in: measured against the bound itself, a bound of 0 was reached only at
+ * exactly 0.
+ */
+export function boundOf(u, lower, upper) {
+	const at = (bound) => Math.abs(u - bound) <= Math.abs(upper - lower) * 1e-3;
+	return at(lower) ? 'lower' : at(upper) ? 'upper' : null;
+}
+
 /** The objective, from one set of endpoint readings. */
 export function objectiveOf(readings, targets) {
 	let sum = 0;

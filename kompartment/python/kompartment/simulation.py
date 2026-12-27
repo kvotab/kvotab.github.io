@@ -367,12 +367,28 @@ class Simulation:
         if value in ('series', 'both') and not self._raw.get('output_times'):
             # Seeded from the grid that was in force, as the application does: the default one for a
             # count no grid could be spread over.
+            even = self._raw.get('spacing') == 'linear'
             self._raw['output_times'] = [{
-                'kind': 'linear' if self._raw.get('spacing') == 'linear' else 'log',
+                'kind': 'linear' if even else 'log',
                 'points': shorthand_points(self._raw.get('output_points')),
-                'from': None, 'to': None,
+                'from': None if even else self._grid_start(),
+                'to': None,
             }]
         self._raw['spacing'] = value
+
+    def _grid_start(self) -> Optional[float]:
+        """Where a logarithmic grid begins, for a series to begin there too.
+
+        A series that is told no start begins at 1, and the grid of a run from 0 at a millionth of its end,
+        so of such a run the start has to be said: the first times it saves stay saved.
+        """
+        from .io.csv import js_to_number  # pylint: disable=import-outside-toplevel
+        start = self._raw.get('start_time')
+        if start is not None and js_to_number(start) > 0:
+            return None
+        end = js_to_number(self._raw.get('end_time'))
+        first = max(0 if math.isnan(end) else end, 1) * 1e-6
+        return int(first) if float(first).is_integer() else first
 
     @property
     def output_series(self) -> List[OutputSeries]:

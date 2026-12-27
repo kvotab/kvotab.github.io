@@ -515,6 +515,44 @@ class SensitivityParity(unittest.TestCase):
                                           call('sensitivity', 'overTime', cols[k], values_bad, times, n, opts)))
         run_cases(self, 'sensitivity', cases)
 
+    def test_rank_correlations_where_either_side_has_holes(self):
+        # An input is ranked among the realisations it is compared in: the output's holes are left out of its ranks,
+        # and its own of the output's. Ties, an input or an output with almost nothing left, and masks at random.
+        r = np.random.default_rng(31)
+        cases = []
+        for case in range(60):
+            n = int(r.integers(3, 40))
+            times = int(r.integers(1, 5))
+            cols = [r.normal(size=n), np.round(r.uniform(0, 4, n)), np.exp(r.normal(size=n)), np.full(n, 2.0)]
+            cols[2][r.uniform(size=n) < 0.2] = np.nan
+            values = np.outer(cols[0] + cols[1], np.ones(times)) + r.normal(size=(n, times))
+            if case % 3:
+                values = np.round(values)
+            # The same realisations have failed at every time, or others at each.
+            failed = r.uniform(size=(n, 1)) if case % 2 else r.uniform(size=(n, times))
+            values[failed * np.ones(times) < r.choice([0, 0.2, 0.8])] = r.choice([np.nan, np.inf])
+            mask = None if case % 4 else (r.uniform(size=n) > 0.4).astype(np.uint8)
+            flat = values.ravel()
+            opts = {} if mask is None else {'mask': u8(mask)}
+            for at in range(times):
+                cases.append(Case(f'{case} atTime {at}',
+                                  lambda c=cols, v=flat, t=times, n=n, a=at, m=mask: S.at_time(c, v, t, n, a, None, m),
+                                  call('sensitivity', 'atTime', cols, flat, times, n, at, None,
+                                       None if mask is None else u8(mask))))
+            cases.append(Case(f'{case} ranked',
+                              lambda c=cols, v=flat, t=times, n=n, m=mask: S.ranked(c, v, t, n, t - 1, mask=m),
+                              call('sensitivity', 'ranked', cols, flat, times, n, times - 1, opts)))
+            for k, x in enumerate(cols):
+                cases.append(Case(f'{case} spearman {k}', lambda x=x, y=values[:, 0]: S.spearman(x, y),
+                                  call('sensitivity', 'spearman', x, values[:, 0])))
+                cases.append(Case(f'{case} spearman {k} the other way round',
+                                  lambda x=x, y=values[:, 0]: S.spearman(y, x),
+                                  call('sensitivity', 'spearman', values[:, 0], x)))
+                cases.append(Case(f'{case} overTime {k}',
+                                  lambda x=x, v=flat, t=times, n=n, m=mask: S.over_time(x, v, t, n, mask=m),
+                                  call('sensitivity', 'overTime', x, flat, times, n, opts)))
+        run_cases(self, 'sensitivity', cases)
+
     def test_regression_family(self):
         cases = []
         for n, seed in ((5, 8), (12, 9), (300, 10), (2000, 11)):
@@ -598,6 +636,16 @@ class CategoriesParity(unittest.TestCase):
         {'label': 'strings', 'output': 'Dose', 'value': 'Infinity', 'value2': 'infinity'},
         None, 5, 'text', [],
     ]
+    # Those that read a value at a time say which: among the output times, between two of them (55 is as near the one
+    # as the other), outside them, and what is no time. An older model has the time's number instead, or both.
+    TIMES = (0, 10, 100, 1000.5, 1e6)
+    TIMED = [{'label': f'at {time!r}', 'output': 'Dose', 'stat': 'at', 'time': time, 'op': '>', 'value': 2}
+             for time in (90, 55, 0, -5, 1e9, 1000.5, 1e6, 0.001, 123456.789, None, '100', True)] + [
+                 {'label': f'at #{at!r}', 'output': 'Dose', 'stat': 'at', 'at': at, 'op': '<', 'value': 1}
+                 for at in (0, 3, 99, -1, 1.5, '2', None)] + [
+                     {'label': 'both', 'output': 'Dose', 'stat': 'at', 'at': 1, 'time': 100, 'op': '>=', 'value': 3},
+                     {'label': 'a time not read', 'output': 'Dose', 'stat': 'max', 'at': 2, 'op': '>', 'value': 1},
+                     None, 'text']
 
     def test_reading_and_checking(self):
         project = {'simulation': {'categories': self.RAW}}
@@ -620,6 +668,36 @@ class CategoriesParity(unittest.TestCase):
         raw_described = {'output': 'D', 'stat': 'at', 'at': '2', 'op': '>', 'value': 1e-7}
         cases.append(Case('describe raw', lambda: C.describe_category(raw_described),
                           call('categories', 'describeCategory', raw_described)))
+        run_cases(self, 'categories', cases)
+
+    def test_the_time_a_category_reads_its_series_at(self):
+        project = {'simulation': {'categories': self.TIMED}}
+        cats = C.categories_of(project)
+        cases = [Case('categoriesOf', lambda: cats, call('categories', 'categoriesOf', project))]
+        for times in (self.TIMES, np.array(self.TIMES, dtype=float), (7,), (), None):
+            cases += [Case(f'placeOf {c["label"]} {times}', lambda c=c, t=times: C.place_of(c, t),
+                           call('categories', 'placeOf', c, times)) for c in cats]
+        for unit in ('', 'year', 'a'):
+            cases += [Case(f'describe {c["label"]} {unit}', lambda c=c, u=unit: C.describe_category(c, u),
+                           call('categories', 'describeCategory', c, unit)) for c in cats]
+        # Each is sorted by on its own, and all of them in their order.
+        r = np.random.default_rng(22)
+        run = {'outputs': [{'label': 'Dose'}], 'values': [r.normal(2, 2, len(self.TIMES) * 40)], 'iterations': 40,
+               't': np.array(self.TIMES, dtype=float)}
+        cases += [Case(f'classify {len(some)} from {some[0]["label"]}', lambda some=some: C.classify(some, run),
+                       call('categories', 'classify', some, run)) for some in [cats] + [[c] for c in cats]]
+
+        def say(times: Any) -> Dict[str, Any]:
+            raw = json.loads(json.dumps(project))
+            C.say_times(raw, times)
+            return {'value': UNDEFINED, 'args': [raw]}
+
+        # The model's times, none at all, and a grid that cannot be worked out.
+        for times in (list(self.TIMES), []):
+            cases.append(Case(f'sayTimes {times}', lambda t=times: say(lambda: t),
+                              call('categories', 'sayTimes', project, {'$gives': times}, returnArgs=[0])))
+        cases.append(Case('sayTimes with no times', lambda: say(None),
+                          call('categories', 'sayTimes', project, None, returnArgs=[0])))
         run_cases(self, 'categories', cases)
 
     def test_statistics_and_classes(self):
@@ -928,6 +1006,12 @@ class GsaParity(unittest.TestCase):
                               call('gsa', 'dgsmDerivatives', yd, dd)))
             cases.append(Case(f'dgsmIndices {K} {N}', lambda yd=yd, dd=dd: G.dgsm_indices(yd, dd),
                               call('gsa', 'dgsmIndices', yd, dd)))
+            # Beside curves, lists of so many values: the step along a list goes a whole number of them.
+            for listed in ([7], [None, 40, 1000], [2, 0, 333, 2500]):
+                cases.append(Case(f'dgsmDesign {K} {N} {crossed} over lists {listed}',
+                                  lambda K=K, base=base, s=step, c=crossed, n=listed: G.dgsm_design(
+                                      K, base, step=s, crossed=c, listed=n),
+                                  call('gsa', 'dgsmDesign', K, base, {'step': step, 'crossed': crossed, 'listed': listed})))
             der = G.dgsm_derivatives(yd, dd)
             cases.append(Case(f'dgsmStatistics {K} {N} plain',
                               lambda der=der, base=base: G.dgsm_statistics(der['g'], base),
@@ -1565,6 +1649,12 @@ class KnownAnswers(unittest.TestCase):
         xs = np.arange(1, 9, dtype=float)
         self.assertAlmostEqual(S.spearman(xs, xs ** 4), 1, places=12)
         self.assertLess(S.pearson(xs, xs ** 4), 0.95)
+        # The same with a hole in it: what is compared is still in the same order on both sides.
+        holed = np.where(xs == 3, np.nan, xs ** 4)
+        self.assertAlmostEqual(S.spearman(xs, holed), 1, places=12)
+        self.assertAlmostEqual(S.spearman(holed, xs), 1, places=12)
+        self.assertAlmostEqual(S.at_time([xs], holed, 1, 8, 0)['spearman'][0], 1, places=12)
+        self.assertAlmostEqual(S.over_time(xs, holed, 1, 8)[0], 1, places=12)
 
     def test_regression_family(self):
         N = 800
@@ -1658,6 +1748,14 @@ class KnownAnswers(unittest.TestCase):
         miss = C.classify(bad, {'outputs': outputs, 'values': values, 't': np.zeros(3), 'iterations': 4})
         self.assertEqual(miss['missing'], ['Gone'])
         self.assertEqual(C.describe_category(cats[0]), 'Dose: peak > 4')
+        # One at a time reads the output time nearest its own, whatever the output times are.
+        timed = C.categories_of({'simulation': {'categories': [
+            {'label': 'late', 'output': 'Dose', 'stat': 'at', 'time': 900, 'op': '>', 'value': 0}]}})
+        self.assertEqual(C.describe_category(timed[0], 'year'), 'Dose: value at 900 year > 0')
+        self.assertEqual([C.place_of(timed[0], t) for t in ([0, 100, 1000], [0, 1000], [900, 1000])], [2, 1, 0])
+        run = {'outputs': outputs, 'values': values, 'iterations': 4}
+        self.assertEqual(C.classify(timed, dict(run, t=np.array([0.0, 1000, 5000])))['member'].tolist(), [0, 1, 0, 1])
+        self.assertEqual(C.classify(timed, dict(run, t=np.array([0.0, 10, 1000])))['member'].tolist(), [0, 0, 0, 1])
 
     def test_designed_methods_find_known_answers(self):
         ctx = dict(seed=5, **STREAMS)

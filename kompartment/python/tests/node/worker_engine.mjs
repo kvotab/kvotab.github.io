@@ -234,7 +234,7 @@ const edited = structuredClone(four);
 const edOut = edited.expressions.find((e) => e.name === 'Outflow');
 const edKey = 'equation' in edOut ? 'equation' : 'value';
 edOut[edKey] = `(${edOut[edKey]})*2`;
-got = await send({ type: 're-evaluate', id: 21, project: edited, rev: 2 });
+got = await send({ type: 're-evaluate', id: 21, of: 20, project: edited, rev: 2 });
 const reDone = got.find((m) => m.type === 'done');
 const reStages = got.filter((m) => m.type === 'loading').map((m) => m.stage);
 const broughtHere = got.some((m) => m.type === 'materialized');
@@ -242,7 +242,7 @@ got = await send({ type: 'columns', id: 21, indices: [outflow] });
 const after = got.find((m) => m.type === 'columns')?.columns?.[0] ?? [];
 const moved = structuredClone(edited);
 moved.compartments.push({ name: 'C5', initial: '0', unit: 'Bq', index_lists: ['Radionuclides'] });
-got = await send({ type: 're-evaluate', id: 22, project: moved, rev: 3 });
+got = await send({ type: 're-evaluate', id: 22, of: 21, project: moved, rev: 3 });
 const refusedReuse = got.find((m) => m.type === 'reused');
 out.reevaluate = {
 	onEngine: reStages.includes('engine-sending') && !broughtHere && !!reDone?.reused

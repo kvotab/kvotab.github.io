@@ -61,6 +61,36 @@ export class LookupError extends Error {
 }
 
 /**
+ * One of a point's two numbers as a number, and NaN where it is not there.
+ *
+ * `Number` makes 0 of a null, which is how JSON writes a NaN, and of an empty
+ * text, so a gap in measured data was a point at nought.
+ */
+export const pointNumber = (v) => (v == null || (typeof v === 'string' && v.trim() === '') ? NaN : Number(v));
+
+/**
+ * A table's points as pairs, whichever of the three ways the file has them:
+ * pairs; the list of xs beside the list of ys, as an .eco file has them; or
+ * objects with an x and a y. A pair's third part is the point's own
+ * distribution. A table already in pairs comes back as the one it is, and so
+ * does what is no list.
+ *
+ * Two lists of two numbers are a table of two points.
+ */
+export function pointPairs(points) {
+	if (!Array.isArray(points)) return points;
+	const [xs, ys] = points;
+	if (points.length === 2 && Array.isArray(xs) && Array.isArray(ys) && xs.length === ys.length && xs.length !== 2
+		&& xs.every((v) => typeof v === 'number' || typeof v === 'string')) {
+		return xs.map((x, i) => [x, ys[i]]);
+	}
+	const written = (p) => p !== null && typeof p === 'object' && !Array.isArray(p);
+	return points.some(written)
+		? points.map((p) => (written(p) ? [p.x, p.y, ...(p.pdf ? [p.pdf] : [])] : p))
+		: points;
+}
+
+/**
  * Normalises `points` into two sorted arrays.
  *
  * Accepts `[[x, y], ...]`, which is how the project file writes it, or a pair

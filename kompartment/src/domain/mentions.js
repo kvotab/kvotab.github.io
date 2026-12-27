@@ -10,8 +10,11 @@
  *                             stars in the tree beside a chart
  *   simulation.switch_times   the times the solver restarts at. One lost is a
  *                             source that is stepped over: a run of nothing
- *   simulation.varied         the inputs a sample varies. One lost is held at
- *                             its value, and the spread comes out too narrow
+ *   simulation.varied         the inputs a sample varies, as an imported
+ *   simulation.partial        project says it and as *Vary only some* does.
+ *                             One lost is held at its value, and the spread
+ *                             comes out too narrow
+ *   simulation.sweep          the inputs of the last parameter sweep
  *   simulation.correlations   the pairs that are drawn together
  *   simulation.categories     the series a realisation is sorted by
  *   derived                   the series a peak or a total is read off
@@ -33,6 +36,7 @@
 
 import { followName, renameAppName } from './apps.js';
 import { autoNamed, derivedNames, peakName } from './derived.js';
+import { everyKey, nameOfEvery } from './sweep.js';
 
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -62,21 +66,31 @@ function viewsOf(raw) {
 
 /**
  * Labels that are kept beside a model and not in it -- the lines a page has on
- * its chart -- followed with the rest. `labels()` gives them as they were, and
- * `now` is told what each has become; a label it says nothing of is unchanged.
+ * its chart, the blocks a question is pinned with -- followed with the rest.
+ * Of each lot `labels()` gives them as they were, and `now` is told what each
+ * has become; a label it says nothing of is unchanged.
+ *
+ * @param {object} raw
+ * @param {...{labels: () => string[], now: Map<string, string>}} kept
  */
 const beside = new WeakMap();
-export function followBeside(raw, labels, now) { beside.set(raw, { labels, now }); }
+export function followBeside(raw, ...kept) { beside.set(raw, kept); }
 
 /** Every place that names a block, a series or a sampled input, put back as `fn` gives it. */
 function eachMention(raw, fn) {
-	const kept = beside.get(raw);
-	if (kept) for (const label of kept.labels()) kept.now.set(label, fn(kept.now.get(label) ?? label));
+	for (const { labels, now } of beside.get(raw) ?? []) {
+		for (const label of labels()) now.set(label, fn(now.get(label) ?? label));
+	}
 	const sim = raw?.simulation;
 	if (isObject(sim)) {
 		eachText(sim.endpoints, fn);
 		eachText(sim.switch_times, fn);
 		eachText(sim.varied, fn);
+		eachText(sim.partial, fn);
+		eachField(isObject(sim.sweep) ? sim.sweep.axes : null, ['of'], (key) => {
+			const name = nameOfEvery(key);
+			return name == null ? fn(key) : everyKey(fn(name));
+		});
 		eachField(sim.correlations, ['a', 'b', 'group'], fn);
 		eachField(sim.categories, ['output'], fn);
 	}

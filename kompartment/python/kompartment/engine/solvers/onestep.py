@@ -152,7 +152,8 @@ def integrate(method: Any, f: Callable[[float, np.ndarray], np.ndarray], tspan: 
         ftry = np.array(rhs(t0 + direction * guess, trial), dtype=float)
         nfevals += 1
         ftry = ftry - f0
-        d2 = weighted(ftry, y, y)[0] / rtol / guess
+        # An infinite derivative leaves a guess of nothing, which there is no dividing by.
+        d2 = weighted(ftry, y, y)[0] / rtol / guess if guess else math.inf
         if not math.isfinite(d2):
             d2 = 100 * d1
         m = max(d1, d2)

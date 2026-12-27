@@ -12,6 +12,10 @@
 //   switch_times { models: [...] }     -> switchTimes of each model
 //   layout   { model }                 -> the built system's states, slots and flags
 //   jacobian { model }                 -> whether df/dy is generated, and whether it is constant
+//   built    { models: [...], times }  -> of each model: what it is refused with; or the order of its blocks,
+//                                        the turn of each that is worked out in another than its lists', its
+//                                        start, and at each time every slot, the derivative and the Jacobian
+//                                        (rows; null where there is none), the states a little on from the start
 //   matrix   { model, points: [{t, y}] } -> the generated Jacobian: its pattern (colPtr, rowIdx),
 //                                        colouring, budgetRows, and its values at each point
 //   corners  { model, spans: [[from, to, limit]] } -> tableCorners(from, to, limit) of the built
@@ -20,9 +24,10 @@
 //                                        ends each step (NaN for where it was going), or
 //                                        landing: null when it makes none
 //   dydt     { model, points: [{t, y}] } -> the derivative and every algebraic slot at each
-//   run      { model, overrides }      -> the run's times and every output series; or the error, its
-//                                        name and its block
+//   run      { model, overrides }      -> the run's times and every output series, with what each is
+//                                        called and is in; or the error, its name and its block
 //   atstart  { model, names }          -> valuesAtStart(...).of(name) for each name, and its warnings
+//   warnings { models: [...] }         -> the warnings of each model at its start, or the refusal
 //   lu       { cases: [{n, a, colPtr, rowIdx, values, mass, b}] } -> the dense LU's factors and solution
 //   sparse_lu { cases: [{lu, n, colPtr, rowIdx, values, mass, ops, ...}] } -> each case's sparse LU taken
 //                                        through its ops ({form: {a, values, held}} or {solve: b}):
@@ -37,9 +42,11 @@
 //                                        or none, taken through its ops ({values} factorises, {b} solves):
 //                                        the order, each factorisation's ok, singular and fill, each
 //                                        solve's answer, as little-endian hex
-//   design   { model, opts: [...] }    -> designFor(project, system, o) for each o of opts: what kind
+//   design   { model, opts: [...], drawn } -> designFor(project, system, o) for each o of opts: what kind
 //                                        of design it is (tornado, the sensitivity method, or a
-//                                        sample) and its runs; or the refusal
+//                                        sample) and its runs; or the refusal. With drawn also what each
+//                                        input is given in every run of it, and what is said of it
+//   designs  { cases: [{ model, opts }] } -> the same of each, with drawn
 //   farfield_checks { blocks: [...] }  -> structureProblem, geometryProblem, rockProblem,
 //                                        dispersionWarning and extraCells of each far-field
 //                                        block (an error's message where one throws)
@@ -85,6 +92,20 @@ const COLLECTIONS = [
 	'farfields', 'waste_packages', 'events',
 ];
 
+/** What a design of a model is: see `design` above. */
+function designOf(model, o, drawn) {
+	try {
+		const p = new Project(structuredClone(model));
+		const d = prob.designFor(p, buildSystem(p), o);
+		const { gsa, tornado } = d.stats;
+		const one = { kind: tornado ? 'tornado' : gsa ? `gsa ${gsa.method}` : 'sample', iterations: d.iterations };
+		if (!drawn) return one;
+		const runs = Array.from({ length: d.iterations }, (_, i) => i);
+		return { ...one, names: d.names, stats: d.stats, values: d.names.map((_, k) => runs.map((i) => d.valueFor(k, i))) };
+	} catch (e) {
+		return { error: e.message };
+	}
+}
 const plain = (x) => JSON.parse(JSON.stringify(x, (k, v) => {
 	if (typeof v === 'number' && !Number.isFinite(v)) return String(v);
 	if (v instanceof Set) return [...v].sort();
@@ -230,6 +251,35 @@ switch (req.task) {
 		}
 		break;
 	}
+	case 'built': {
+		out = {
+			models: req.models.map((model) => {
+				let sys;
+				try {
+					sys = buildSystem(new Project(model));
+				} catch (e) {
+					return { error: e.message };
+				}
+				const start = Float64Array.from(sys.initialState());
+				const y = start.map((v, i) => (Number.isFinite(v) ? v : 1) + 0.25 * (i + 1));
+				const { algebraic } = sys.layout;
+				return {
+					order: algebraic.map((a) => a.name),
+					turns: Object.fromEntries(algebraic.filter((a) => a.turn).map((a) => [a.name, a.turn])),
+					constant: !!sys.jacobian.constant, start, y,
+					points: req.times.map((t) => {
+						const dydt = new Float64Array(y.length);
+						sys.dydt(t, y, dydt);
+						const X = Float64Array.from(sys.evaluateAlgebraic(t, y));
+						const J = Array.from(y, () => new Float64Array(y.length));
+						if (sys.jacobian.available) sys.jacobian.evaluateDense(t, y, J);
+						return { X, dydt, J: sys.jacobian.available ? J : null };
+					}),
+				};
+			}),
+		};
+		break;
+	}
 	case 'matrix': {
 		try {
 			const sys = buildSystem(new Project(req.model));
@@ -298,7 +348,7 @@ switch (req.task) {
 			const outs = res.outputs();
 			const cols = res.seriesMany(outs);
 			out = {
-				t: res.t, labels: outs.map((o) => o.label), columns: cols, stats: res.stats, ms,
+				t: res.t, labels: outs.map((o) => o.label), units: outs.map((o) => o.unit ?? ''), columns: cols, stats: res.stats, ms,
 				mass: res.massBalance?.() ?? null,
 			};
 		} catch (e) {
@@ -322,6 +372,16 @@ switch (req.task) {
 		} catch (e) {
 			out = { error: e.message, kind: e.name, stack: e.stack };
 		}
+		break;
+	}
+	case 'warnings': {
+		out = { warnings: req.models.map((m) => {
+			try {
+				return valuesAtStart(new Project(m)).warnings;
+			} catch (e) {
+				return { error: e.message };
+			}
+		}) };
 		break;
 	}
 	case 'package_lu': {
@@ -505,18 +565,11 @@ switch (req.task) {
 		break;
 	}
 	case 'design': {
-		out = {
-			designs: req.opts.map((o) => {
-				try {
-					const p = new Project(structuredClone(req.model));
-					const d = prob.designFor(p, buildSystem(p), o);
-					const kind = d.stats.tornado ? 'tornado' : d.stats.gsa ? `gsa ${d.stats.gsa.method}` : 'sample';
-					return { kind, iterations: d.iterations };
-				} catch (e) {
-					return { error: e.message };
-				}
-			}),
-		};
+		out = { designs: req.opts.map((o) => designOf(req.model, o, req.drawn)) };
+		break;
+	}
+	case 'designs': {
+		out = { cases: req.cases.map((c) => c.opts.map((o) => designOf(c.model, o, true))) };
 		break;
 	}
 	case 'partition': {

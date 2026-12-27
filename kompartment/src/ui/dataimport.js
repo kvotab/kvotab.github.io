@@ -203,7 +203,7 @@ export function openDataImport({ name, rows, problems = [], project, onApply }) 
 
 			const listing = (title, lines) => {
 				if (!lines.length) return;
-				const d = el('details', { className: 'prob-plan' });
+				const d = el('details', { className: 'prob-plan', 'data-fold': title });
 				d.append(el('summary', {}, `${title} (${many(lines.length)})`));
 				const box3 = el('div', { className: 'prob-lines mono' });
 				for (const line of lines.slice(0, 200)) {

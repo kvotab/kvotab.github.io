@@ -12,7 +12,7 @@
  */
 
 import { openModal } from './modal.js';
-import { asTyped, el } from './parts.js';
+import { asRead, asTyped, el, rowNames } from './parts.js';
 import { dialogInfo } from './dialoginfo.js';
 import { readNumber, readPoints } from './readnum.js';
 import { chooseSeries } from './peaksdialog.js';
@@ -159,7 +159,7 @@ export function openReferencesDialog(hooks) {
 		try {
 			fn();
 		} catch (e) {
-			hooks.onStatus?.(e.message, 'warn');
+			hooks.onStatus?.(e, 'warn');
 			modal.refresh();
 			return false;
 		}
@@ -184,36 +184,41 @@ export function openReferencesDialog(hooks) {
 
 	const unitOf = (kind, of) => hooks.outputs()?.find((o) => o.label === of || (kind === 'limit' && o.block === of))?.unit ?? '';
 
+	/** What a control is called: by its row, `The limit for the public: where it is from`; one of the form that adds is of none. */
+	const called = (row, what) => (row ? `${row}: ${what}` : what[0].toUpperCase() + what.slice(1));
+
 	/** The button that says what one is of, and opens the list of what there is. */
-	const ofButton = (kind, of, onSet) => {
-		const b = el('button', { type: 'button', className: 'ghost peak-of', 'aria-haspopup': 'dialog' },
-			el('span', { className: 'peak-of-name' }, of || (kind === 'limit' ? 'Choose a block…' : 'Choose a series…')),
-			el('span', { 'aria-hidden': 'true' }, '▾'));
+	const ofButton = (kind, of, onSet, label = '') => {
+		const says = of || (kind === 'limit' ? 'Choose a block…' : 'Choose a series…');
+		const b = el('button', {
+			type: 'button', className: 'ghost peak-of', 'aria-haspopup': 'dialog',
+			'aria-label': called(label, `${kind === 'limit' ? 'on' : 'of'} ${says}`),
+		}, el('span', { className: 'peak-of-name' }, says), el('span', { 'aria-hidden': 'true' }, '▾'));
 		b.addEventListener('click', () => {
 			const list = choices(kind);
 			if (!list) { hooks.onStatus?.('What to choose from comes from the model, and this one does not build.', 'warn'); return; }
 			chooseSeries(list, {
 				title: kind === 'limit' ? 'A limit on' : 'Measured data of',
-				one: true, chosen: [of], topic: 'references-of', onDone: ([label]) => onSet(label),
+				one: true, chosen: [of], topic: 'references-of', onDone: ([one]) => onSet(one),
 			});
 		});
 		return b;
 	};
 
 	/** A limit's value, with its unit. */
-	const valueBox = (value, unit, onSet) => {
+	const valueBox = (value, unit, onSet, label = '') => {
 		const input = el('input', {
 			type: 'text', className: 'mono peak-num', value: value === '' || value == null ? '' : String(value),
-			spellcheck: false, 'aria-label': 'The limit',
+			spellcheck: false, 'aria-label': called(label, 'the limit'),
 		});
 		input.addEventListener('change', () => onSet(readNumber(input.value) ?? input.value));
 		return el('label', { className: 'peak-need' }, 'at', input, unit ? el('span', { className: 'unit' }, unit) : null);
 	};
 
 	/** Points typed or pasted, one a line, with what is made of them said as they are. */
-	const pointsBox = (text, onInput, onSet) => {
+	const pointsBox = (text, onInput, onSet, label = '') => {
 		const box = asTyped(el('textarea', {
-			className: 'mono ref-points', value: text, rows: 6, spellcheck: false, 'aria-label': 'The points, one a line',
+			className: 'mono ref-points', value: text, rows: 6, spellcheck: false, 'aria-label': called(label, 'the points, one a line'),
 			placeholder: '10    5.2\n20    4.9    0.5\n30    4.1    3.6    4.8',
 		}));
 		const says = el('p', { className: 'hint', role: 'status' });
@@ -229,7 +234,7 @@ export function openReferencesDialog(hooks) {
 	};
 
 	/** Each point beside the model at its time. */
-	const pointTable = (rows, unit) => {
+	const pointTable = (rows, unit, label) => {
 		const table = el('table', { className: 'ref-table mono' }, el('thead', {}, el('tr', {},
 			...[`Time (${timeUnit()})`, `Measured${unit ? ` (${unit})` : ''}`, 'Model', 'Model ÷ measured'].map((h) => el('th', { scope: 'col' }, h)))));
 		const body = el('tbody', {});
@@ -242,7 +247,7 @@ export function openReferencesDialog(hooks) {
 				el('td', {}, has && r.v !== 0 ? rounded(r.model / r.v, 3) : '')));
 		}
 		table.append(body);
-		return el('div', { className: 'ref-table-wrap', tabIndex: 0, role: 'group', 'aria-label': 'Point by point' }, table,
+		return el('div', { className: 'ref-table-wrap', tabIndex: 0, role: 'group', 'aria-label': called(label, 'point by point') }, table,
 			rows.length > POINT_ROWS ? el('p', { className: 'hint' }, `The first ${POINT_ROWS} of ${rows.length.toLocaleString('en')}.`) : null);
 	};
 
@@ -266,33 +271,34 @@ export function openReferencesDialog(hooks) {
 		};
 	};
 
-	const row = (ref, i, { got, why }) => {
+	const row = (ref, i, { label, got, why }) => {
 		const limit = ref.kind === 'limit';
 		const what = limit ? 'a limit' : 'measured data';
 		const change = (patch) => edit(`Change ${what}`, () => updateReference(project(), i, patch));
 		const name = el('input', {
-			type: 'text', className: 'peak-name', value: referenceName(ref), spellcheck: false, 'aria-label': 'What it is called',
+			type: 'text', className: 'peak-name', value: referenceName(ref), spellcheck: false, 'aria-label': called(label, 'what it is called'),
 		});
 		// Emptied, it goes back to being called after what it is of.
 		name.addEventListener('change', () => edit(`Rename ${what}`, () => updateReference(project(), i, { name: name.value })));
 		const from = el('input', {
 			type: 'text', className: 'ref-from', value: String(ref.comment ?? ''), placeholder: 'Where it is from',
-			spellcheck: false, 'aria-label': 'Where it is from',
+			spellcheck: false, 'aria-label': called(label, 'where it is from'),
 		});
 		from.addEventListener('change', () => change({ comment: from.value }));
-		const x = el('button', { type: 'button', className: 'ghost icon', 'aria-label': `Remove ${referenceName(ref)}` }, '×');
+		const x = el('button', { type: 'button', className: 'ghost icon', 'aria-label': `Remove ${label}` }, '×');
 		x.addEventListener('click', () => { open.clear(); edit(`Remove ${what}`, () => removeReference(project(), i)); });
 		const kind = [el('span', { className: 'peak-word' }, limit ? 'Limit on' : 'Measured'),
-			ofButton(ref.kind, String(ref.of ?? ''), (of) => change({ of }))];
-		if (limit) kind.push(valueBox(ref.value, unitOf('limit', ref.of), (value) => change({ value })));
+			ofButton(ref.kind, String(ref.of ?? ''), (of) => change({ of }), label)];
+		if (limit) kind.push(valueBox(ref.value, unitOf('limit', ref.of), (value) => change({ value }), label));
 		else {
 			const n = pointsOf(ref).length;
-			const points = el('button', { type: 'button', className: 'ghost ref-open', 'aria-expanded': String(open.has(i)) },
-				`${n.toLocaleString('en')} point${n === 1 ? '' : 's'} ${open.has(i) ? '▴' : '▾'}`);
+			const count = `${n.toLocaleString('en')} point${n === 1 ? '' : 's'}`;
+			const points = el('button', { type: 'button', className: 'ghost ref-open', 'aria-expanded': String(open.has(i)), 'aria-label': called(label, count) },
+				`${count} ${open.has(i) ? '▴' : '▾'}`);
 			points.addEventListener('click', () => { if (open.has(i)) open.delete(i); else open.set(i, pointsText(ref)); modal.refresh(); });
 			kind.push(points);
 			if (hooks.fit && !why && n) {
-				const fit = el('button', { type: 'button', className: 'ghost ref-fit' }, 'Fit the model to them…');
+				const fit = el('button', { type: 'button', className: 'ghost ref-fit', 'aria-label': called(label, 'Fit the model to them…') }, 'Fit the model to them…');
 				fit.addEventListener('click', () => hooks.fit(i));
 				kind.push(fit);
 			}
@@ -302,7 +308,8 @@ export function openReferencesDialog(hooks) {
 				: got?.waiting ? el('p', { className: 'ref-says' }, '…') : null;
 		let times = null;
 		if (!why && got?.unsaved?.length) {
-			const b = el('button', { type: 'button', className: 'ghost' }, 'Save results at these times too');
+			const words = 'Save results at these times too';
+			const b = el('button', { type: 'button', className: 'ghost', 'aria-label': called(label, words) }, words);
 			b.addEventListener('click', () => { hooks.saveTimes(got.unsaved); modal.refresh(); });
 			times = el('p', { className: 'ref-says ref-times' },
 				`The run saves no result at ${got.unsaved.length.toLocaleString('en')} of its times, and is read between the two saved ones beside each.`, b);
@@ -315,8 +322,8 @@ export function openReferencesDialog(hooks) {
 				pointsBox(open.get(i), (text) => open.set(i, text), (read) => {
 					if (read.points.length) change({ points: read.points });
 					else hooks.onStatus?.('No line of that is a time and a value, so the points are as they were.', 'warn');
-				}),
-				got?.rows ? pointTable(got.rows, got.unit) : null) : null);
+				}, label),
+				got?.rows ? pointTable(got.rows, got.unit, label) : null) : null);
 	};
 
 	const modal = openModal({
@@ -331,15 +338,16 @@ export function openReferencesDialog(hooks) {
 			const list = referencesOf(raw);
 			const run = hooks.run();
 			const wrong = new Map();
-			for (const p of referenceProblems(raw, hooks.problemWith, hooks.limitable)) if (!wrong.has(p.i)) wrong.set(p.i, p.message);
+			for (const p of referenceProblems(raw, hooks.problemWith, hooks.limitable)) if (!wrong.has(p.i)) wrong.set(p.i, asRead(p.message));
 
 			if (list.length) {
 				const box = el('div', { className: 'peak-list' });
 				let at = null;
+				const names = rowNames(list.map((ref) => (ref && typeof ref === 'object' ? referenceName(ref) : null)));
 				list.forEach((ref, i) => {
 					if (!ref || typeof ref !== 'object') return;
 					const why = wrong.get(i) ?? null;
-					const one = row(ref, i, { why, got: why ? null : against(ref, i, run) });
+					const one = row(ref, i, { label: names[i], why, got: why ? null : against(ref, i, run) });
 					if (show !== null && referenceName(ref) === show && (!at || why)) at = one;
 					box.append(one);
 				});

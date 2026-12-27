@@ -173,6 +173,8 @@ with(m -> (m["functions"] = Any[K.JDict("name" => "f", "parameters" => Any["x", 
            m["snapshots"] = Any[K.JDict("name" => "Sn", "target" => "A", "trigger" => "T")];
            m["delays"] = Any[K.JDict("name" => "D", "target" => "A", "delay" => "5")];
            m["triggers"] = Any[K.JDict("name" => "T", "first" => "A", "second" => "0.5", "direction" => "LEFT")]), "blocks that remember")
+with(m -> (m["triggers"] = Any[K.JDict("name" => "T", "first" => "A", "second" => "0.5", "direction" => "LEFT",
+                                       "entries" => Any[K.JDict("index" => "Cs-137", "direction" => " right "), K.JDict("index" => "Sr-90", "direction" => "")])]), "a direction of an index")
 with(m -> (m["inflows"] = Any[K.JDict("name" => "In", "to" => "A", "rate" => "1")];
            m["transfers"][1]["multiply_by_donor"] = false; m["compartments"][1]["unit"] = "kg/m3"), "units that follow")
 with(m -> (m["nuclides"] = Any[]; delete!(m, "nuclides")), "no nuclides")
@@ -215,6 +217,7 @@ with(m -> (m["transfers"][1]["from"] = nothing; m["transfers"][1]["to"] = nothin
 with(m -> (m["transfers"][1]["entries"] = Any[K.JDict("index" => "Cs-137", "rate" => "1", "multiply_by_donor" => false)]), "refused: by donor per entry")
 with(m -> (m["compartments"][1]["index_lists"] = Any[]), "refused: summed dimensions")
 with(m -> (m["inflows"] = Any[K.JDict("name" => "In", "to" => "Z")]), "refused: inflow target")
+with(m -> (m["inflows"] = Any[K.JDict("name" => "In", "to" => nothing)]), "refused: inflow without a target")
 with(m -> (m["index_lists"] = Any[K.JDict("name" => "Z z", "indices" => Any["a"])]), "refused: list name")
 with(m -> (m["index_lists"] = Any[K.JDict("name" => "Z", "indices" => Any["a", "a"])]), "refused: index twice")
 with(m -> (m["index_lists"] = Any[K.JDict("name" => "Z", "indices" => Any["a<b"])]), "refused: index name")
@@ -222,6 +225,9 @@ with(m -> (m["index_lists"] = Any[K.JDict("name" => "Z", "sub_set_of" => "Y", "i
 with(m -> (m["index_lists"] = Any[K.JDict("name" => "G", "mapping" => K.JDict("to" => "Radionuclides", "pairs" => Any[K.JDict("from" => "x", "to" => "Cs-137")]),
                                           "indices" => Any["g"])]), "refused: mapping from")
 with(m -> (m["lookups"] = Any[K.JDict("name" => "L", "points" => Any[Any[0, "x"]])]), "refused: lookup point")
+with(m -> (m["lookups"] = Any[K.JDict("name" => "L", "points" => Any[Any[0, 1], Any[5]])]), "refused: lookup point, no y")
+with(m -> (m["lookups"] = Any[K.JDict("name" => "L", "points" => Any[Any[0, 1], Any[nothing, 2]])]), "refused: lookup point, x null")
+with(m -> (m["lookups"] = Any[K.JDict("name" => "L", "points" => Any[Any[0, 1], Any[5, " "]])]), "refused: lookup point, y empty")
 with(m -> (m["lookups"] = Any[K.JDict("name" => "L", "points" => Any[Any[0, 1]], "interpolation" => "cubic")]), "refused: interpolation")
 with(m -> (m["lookups"] = Any[K.JDict("name" => "L", "points" => 5)]), "refused: points not a list")
 with(m -> (m["index_reductions"] = Any[K.JDict("name" => "T", "operation" => "median", "target" => "A")]), "refused: reduction")
@@ -232,6 +238,7 @@ with(m -> (m["block_reductions"] = Any[K.JDict("name" => "T", "targets" => 5)]),
 with(m -> (m["functions"] = Any[K.JDict("name" => "f", "parameters" => Any["x", "x"])]), "refused: parameter twice")
 with(m -> (m["min_maxes"] = Any[K.JDict("name" => "M", "operation" => "mean")]), "refused: extreme")
 with(m -> (m["triggers"] = Any[K.JDict("name" => "T", "direction" => "up")]), "refused: direction")
+with(m -> (m["triggers"] = Any[K.JDict("name" => "T", "entries" => Any[K.JDict("index" => "Cs-137", "direction" => "up")])]), "refused: direction of an index")
 with(m -> (m["events"] = Any[K.JDict("name" => "Ev")]), "refused: event without a time")
 with(m -> (m["events"] = Any[K.JDict("name" => "Ev", "at" => "5", "actions" => Any[K.JDict("kind" => "move", "from" => "Q")])]), "refused: event moves nothing")
 with(m -> (m["events"] = Any[K.JDict("name" => "Ev", "at" => "5", "actions" => Any[K.JDict("kind" => "move", "from" => "A", "fraction" => 2)])]), "refused: share")

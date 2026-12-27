@@ -28,7 +28,8 @@ import { chainGraph } from './chaingraph.js';
 // What a list is, in three words, for the side list and the detail header.
 // Shared with the Information view; see ./summary.js.
 import { summariseIndexList as roleTag, fmtTime } from './summary.js';
-import { el } from './parts.js';
+import { choiceList, el, foldedOut, isRunKey, plural } from './parts.js';
+import { keepKeyboard } from './keyboard.js';
 import { carry, seenOf } from './carry.js';
 import { openMenu } from './menu.js';
 import { menuPress } from './touch.js';
@@ -99,6 +100,7 @@ function fitGraph(frame, draw) {
 		was = width;
 		lastGraphWidth = width;
 		const picture = draw(width);
+		keepKeyboard(frame);
 		frame.replaceChildren(...(picture ? [picture] : []));
 	};
 	paint(lastGraphWidth);
@@ -140,6 +142,8 @@ export function renderIndexLists(host, project, hooks = {}) {
 		detail: host.querySelector('.ix-detail')?.scrollTop ?? 0,
 		side: host.querySelector('.ix-side')?.scrollTop ?? 0,
 	};
+	keepKeyboard(host);
+	const unfold = foldedOut(host);
 	host.replaceChildren();
 
 	const lists = ed.indexLists(project);
@@ -164,6 +168,7 @@ export function renderIndexLists(host, project, hooks = {}) {
 	wrap.append(detail);
 
 	host.append(wrap);
+	if (sameList) unfold();
 	// After the append, so the offsets are not clamped against a pane that has
 	// no height yet.
 	wrap.querySelector('.ix-side').scrollTop = wasAt.side;
@@ -213,7 +218,7 @@ function renderSide(project, lists, hooks, pick) {
 			hooks.onStatus?.(
 				`Added '${l.name}'. Double-click an index to rename it, and tick the `
 				+ 'list on a block to index that block by it.', 'info');
-		} catch (e) { hooks.onStatus?.(e.message, 'warn'); }
+		} catch (e) { hooks.onStatus?.(e, 'warn'); }
 	});
 	side.append(addList);
 
@@ -238,7 +243,7 @@ function renderSide(project, lists, hooks, pick) {
 					`Added '${l.name}' with two to choose between. Double-click either `
 					+ 'to rename it, and pick the live one at the top of Simulation.',
 					'info');
-			} catch (e) { hooks.onStatus?.(e.message, 'warn'); }
+			} catch (e) { hooks.onStatus?.(e, 'warn'); }
 		});
 		side.append(addScenarios);
 	}
@@ -269,6 +274,7 @@ function renderDetail(host, project, list, lists, hooks, pick) {
 	} else {
 		const nameInput = el('input', {
 			type: 'text', value: list.name, className: 'ix-name', spellcheck: false,
+			'aria-label': 'Name of the index list',
 		});
 		nameInput.addEventListener('change', () => {
 			const next = nameInput.value.trim();
@@ -279,7 +285,7 @@ function renderDetail(host, project, list, lists, hooks, pick) {
 				picked = next;
 				hooks.onChange?.();
 			} catch (e) {
-				hooks.onStatus?.(e.message, 'warn');
+				hooks.onStatus?.(e, 'warn');
 				nameInput.value = list.name;
 			}
 		});
@@ -297,7 +303,7 @@ function renderDetail(host, project, list, lists, hooks, pick) {
 				ed.deleteIndexList(project, list.name);
 				picked = null;
 				hooks.onChange?.();
-			} catch (e) { hooks.onStatus?.(e.message, 'warn'); }
+			} catch (e) { hooks.onStatus?.(e, 'warn'); }
 		});
 		head.append(del);
 	}
@@ -369,8 +375,8 @@ function renderDetail(host, project, list, lists, hooks, pick) {
 		const active = ed.activeScenario(project);
 		host.append(el('p', { className: 'hint ix-note' },
 			active
-				? `Not an axis of the model: one scenario is live at a time -- '${active}' `
-					+ 'right now, chosen at the top of Simulation -- and every block '
+				? `Not an axis of the model: one scenario is live at a time — '${active}' `
+					+ 'right now, chosen at the top of Simulation — and every block '
 					+ 'indexed by this is read at that one.'
 				: 'Not an axis of the model: one scenario is live at a time, chosen at '
 					+ 'the top of Simulation. Add one to choose between them.'));
@@ -420,15 +426,19 @@ function renderDetail(host, project, list, lists, hooks, pick) {
  * direction -- which element is this nuclide, which climate class is this year
  * -- because that is the direction a modeller thinks in and the only one that
  * is total.
+ *
+ * Which list it is made from is asked where that is not plain: a sub-set keeps
+ * only the indices the other list has, so the first list there is, taken
+ * without a word, would empty it.
  */
 function renderRole(project, list, lists, hooks) {
 	// Only a root list can be a parent: a sub-set of a sub-set has no meaning
 	// the engine can resolve, so it is not offered.
 	const roots = lists.filter((l) => l.name !== list.name && !l.sub_set_of && !l.mapping);
 	const role = list.sub_set_of ? 'sub_set' : list.mapping ? 'mapping' : 'plain';
-	const target = list.sub_set_of ?? list.mapping?.to ?? roots[0]?.name ?? '';
+	const target = list.sub_set_of ?? list.mapping?.to ?? '';
 
-	const kindSel = el('select', { className: 'ix-role-kind' });
+	const kindSel = el('select', { className: 'ix-role-kind', 'aria-label': 'What the list is' });
 	for (const [value, label] of [
 		['plain', 'an axis of its own'],
 		['sub_set', 'a sub-set of'],
@@ -439,21 +449,43 @@ function renderRole(project, list, lists, hooks) {
 		kindSel.append(option);
 	}
 
-	const whichSel = el('select', { className: 'ix-role-of' });
-	for (const l of roots) {
-		whichSel.append(el('option', { value: l.name, selected: l.name === target }, l.name));
-	}
+	const ofThese = (now) => choiceList([...(now ? [] : [['', 'choose a list…']]), ...roots.map((l) => [l.name, l.name])], now);
+	const whichSel = el('select', { className: 'ix-role-of', 'aria-label': 'The list it is made from' }, ofThese(target));
 	whichSel.hidden = role === 'plain';
 
 	const apply = () => {
+		const [kind, of] = [kindSel.value, whichSel.value];
+		if (kind === role && (kind === 'plain' || of === target)) return;
+		if (kind !== 'plain' && !of) return;
+		const [indices, values] = [list.indices.length, valuesOver(project, list.name)];
 		try {
-			ed.setListRole(project, list.name, kindSel.value, whichSel.value || null);
+			ed.setListRole(project, list.name, kind, of || null);
 		} catch (e) {
-			hooks.onStatus?.(e.message, 'warn');
+			hooks.onStatus?.(e, 'warn');
+			kindSel.value = role;
+			whichSel.replaceChildren(...ofThese(target));
+			whichSel.hidden = role === 'plain';
+			return;
 		}
-		hooks.onChange?.();
+		const now = ed.findIndexList(project, list.name);
+		const lost = [indices - now.indices.length, values - valuesOver(project, list.name)];
+		if (hooks.onChange?.() === false || !lost[0]) return;
+		hooks.onStatus?.(`${lost[0]} ${lost[0] === 1 ? 'index' : 'indices'} of ${list.name} ${lost[0] === 1 ? 'is' : 'are'} not in ${of} and went`
+			+ `${lost[1] ? `, with ${lost[1]} value${lost[1] === 1 ? '' : 's'}` : ''}. One undo takes it back.`, 'warn');
 	};
-	kindSel.addEventListener('change', apply);
+	kindSel.addEventListener('change', () => {
+		const kind = kindSel.value;
+		whichSel.hidden = kind === 'plain';
+		if (kind !== 'plain' && role === 'plain') {
+			// The one list it can be made from without losing anything, where
+			// there is one and no other; else it is for the modeller to say.
+			const names = new Set(list.indices.map((i) => i.name));
+			const fits = kind === 'mapping' ? roots
+				: roots.filter((l) => [...names].every((n) => l.indices.some((i) => i.name === n)));
+			whichSel.replaceChildren(...ofThese(fits.length === 1 ? fits[0].name : ''));
+		}
+		apply();
+	});
 	whichSel.addEventListener('change', apply);
 
 	// One list at a time can be the scenarios, so this is a choice about the
@@ -462,7 +494,7 @@ function renderRole(project, list, lists, hooks) {
 	cb.addEventListener('change', () => {
 		try { ed.setScenarioList(project, list.name, cb.checked); hooks.onChange?.(); }
 		catch (e) {
-			hooks.onStatus?.(e.message, 'warn');
+			hooks.onStatus?.(e, 'warn');
 			cb.checked = !!list.for_scenarios;
 		}
 	});
@@ -476,6 +508,10 @@ function renderRole(project, list, lists, hooks) {
 				+ 'the dimension never reaches the state vector.',
 		}, cb, 'these are the model’s scenarios'));
 }
+
+/** How many values per index the model has over a list. */
+const valuesOver = (project, name) => [...ed.allBlocks(project)]
+	.reduce((n, b) => n + (b.entries ?? []).filter((e) => e.index?.[name] != null).length, 0);
 
 /** Above this many indices the card filters rather than showing them all. */
 const FILTER_ABOVE = 60;
@@ -498,6 +534,7 @@ function indexFilter(list, chips) {
 	const field = el('input', {
 		type: 'search', className: 'ix-filter', spellcheck: false,
 		placeholder: `filter ${list.indices.length} indices`,
+		'aria-label': 'Filter the indices',
 		value: filtered.list === list.name ? filtered.text : '',
 	});
 	const note = el('p', { className: 'hint ix-shown' });
@@ -591,13 +628,14 @@ function renderIndices(project, list, hooks) {
 		});
 		const use = (on) => {
 			try { ed.setIndexEnabled(project, list.name, idx.name, on); changedAt(list, idx.name, hooks); }
-			catch (e) { hooks.onStatus?.(e.message, 'warn'); }
+			catch (e) { hooks.onStatus?.(e, 'warn'); }
 		};
 		// Renamed in place. Everything keyed on the old name follows, which is
 		// the whole reason this is not delete-and-add-again.
 		const rename = () => {
 			const field = el('input', {
 				type: 'text', value: idx.name, className: 'chip-rename', spellcheck: false,
+				'aria-label': `New name of ${idx.name}`,
 			});
 			let done = false;
 			const finish = (save) => {
@@ -605,10 +643,11 @@ function renderIndices(project, list, hooks) {
 				done = true;
 				if (!save || field.value.trim() === idx.name) { hooks.onChange?.(); return; }
 				try { ed.renameIndex(project, list.name, idx.name, field.value); }
-				catch (e) { hooks.onStatus?.(e.message, 'warn'); }
+				catch (e) { hooks.onStatus?.(e, 'warn'); }
 				hooks.onChange?.();
 			};
 			field.addEventListener('keydown', (e) => {
+				if (isRunKey(e)) return;
 				if (e.key === 'Enter') { e.preventDefault(); finish(true); }
 				if (e.key === 'Escape') { e.preventDefault(); finish(false); }
 			});
@@ -624,10 +663,10 @@ function renderIndices(project, list, hooks) {
 		});
 		const remove = () => {
 			try { ed.removeIndex(project, list.name, idx.name); hooks.onChange?.(); }
-			catch (e) { hooks.onStatus?.(e.message, 'warn'); }
+			catch (e) { hooks.onStatus?.(e, 'warn'); }
 		};
 		const x = el('button', {
-			className: 'chip-x', type: 'button', title: `Remove ${idx.name}`,
+			className: 'chip-x', type: 'button', title: `Remove ${idx.name}`, 'aria-label': `Remove ${idx.name}`,
 		}, '×');
 		x.addEventListener('click', (ev) => { ev.stopPropagation(); remove(); });
 		const wrap = el('span', { className: 'chip-wrap' }, chip, x);
@@ -696,6 +735,7 @@ function renderIndices(project, list, hooks) {
 		type: 'text', spellcheck: false,
 		placeholder: list.for_nuclides ? 'e.g. Cs-137'
 			: list.for_contaminants ? 'e.g. Carbon_12' : 'new index',
+		'aria-label': list.for_nuclides ? 'Radionuclide to add' : list.for_contaminants ? 'Material to add' : 'Index to add',
 	});
 	// The radionuclide field gets the same completion an equation field has,
 	// over the database instead of over the model's blocks: it was the one
@@ -727,7 +767,7 @@ function renderIndices(project, list, hooks) {
 		try {
 			ed.addIndex(project, list.name, v);
 		} catch (e) {
-			hooks.onStatus?.(e.message, 'warn');
+			hooks.onStatus?.(e, 'warn');
 			return;
 		}
 		input.value = '';
@@ -760,7 +800,7 @@ function renderIndices(project, list, hooks) {
 	input.addEventListener('keydown', (e) => {
 		// While the list is up, Enter belongs to it: it takes the highlighted
 		// nuclide, and the next Enter adds it.
-		if (e.key === 'Enter' && !completionIsOpen(input)) { e.preventDefault(); commit(); }
+		if (e.key === 'Enter' && !isRunKey(e) && !completionIsOpen(input)) { e.preventDefault(); commit(); }
 	});
 	addRow.prepend(input, addBtn);
 	box.append(addRow);
@@ -803,7 +843,7 @@ function indexItems(project, list, idx, hooks, { use, rename, remove, moves }) {
 	const off = list.indices.filter((i) => !isOn(i));
 	const all = (names, to, label) => {
 		try { for (const name of names) ed.setIndexEnabled(project, list.name, name, to); }
-		catch (e) { hooks.onStatus?.(e.message, 'warn'); }
+		catch (e) { hooks.onStatus?.(e, 'warn'); }
 		changedAt(list, idx.name, hooks, { label });
 	};
 	const at = moves?.place(idx.name);
@@ -950,7 +990,7 @@ function wireMoves(chips, project, list, hooks) {
 		try {
 			if (!ed.moveIndex(project, list.name, name, before)) return false;
 		} catch (e) {
-			hooks.onStatus?.(e.message, 'warn');
+			hooks.onStatus?.(e, 'warn');
 			return false;
 		}
 		changedAt(list, name, hooks, { label: `Move ${name} in ${list.name}` });
@@ -1095,18 +1135,12 @@ function renderMapping(project, list, lists, hooks) {
 
 	const grid = el('div', { className: 'ix-map' });
 	for (const idx of parent?.indices ?? []) {
-		const pick = el('select', {});
-		pick.append(el('option', { value: '', selected: !mine.has(idx.name) }, '—'));
-		for (const own of list.indices ?? []) {
-			pick.append(el('option', {
-				value: own.name, selected: mine.get(idx.name) === own.name,
-			}, own.name));
-		}
+		const pick = el('select', { 'aria-label': `What ${idx.name} is here` }, choiceList([['', '—'], ...(list.indices ?? []).map((own) => [own.name, own.name])], mine.get(idx.name)));
 		pick.addEventListener('change', () => {
 			try {
 				ed.setMappedIndex(project, list.name, idx.name, pick.value || null);
 				hooks.onChange?.();
-			} catch (e) { hooks.onStatus?.(e.message, 'warn'); }
+			} catch (e) { hooks.onStatus?.(e, 'warn'); }
 		});
 		grid.append(el('div', { className: 'ix-map-pair' },
 			el('span', { className: 'ix-map-from' }, idx.name),
@@ -1159,7 +1193,7 @@ function renderSubSet(project, list, lists, hooks) {
 		}, '+ ', idx.name);
 		b.addEventListener('click', () => {
 			try { ed.addIndex(project, list.name, idx.name); hooks.onChange?.(); }
-			catch (e) { hooks.onStatus?.(e.message, 'warn'); }
+			catch (e) { hooks.onStatus?.(e, 'warn'); }
 		});
 		chips.append(b);
 	}
@@ -1172,7 +1206,7 @@ function renderSubSet(project, list, lists, hooks) {
 			try {
 				for (const idx of missing) ed.addIndex(project, list.name, idx.name);
 				hooks.onChange?.();
-			} catch (e) { hooks.onStatus?.(e.message, 'warn'); }
+			} catch (e) { hooks.onStatus?.(e, 'warn'); }
 		});
 		box.append(all);
 	}
@@ -1223,11 +1257,11 @@ function renderMaterialUnits(project, list, hooks) {
 	for (const idx of plain) {
 		const field = el('input', {
 			type: 'text', spellcheck: false, value: idx.unit ?? '',
-			placeholder: inventory, className: 'ix-unit',
+			placeholder: inventory, className: 'ix-unit', 'aria-label': `${idx.name}: unit`,
 		});
 		field.addEventListener('change', () => {
 			try { ed.setMaterialUnit(project, idx.name, field.value); hooks.onChange?.(); }
-			catch (e) { hooks.onStatus?.(e.message, 'warn'); field.value = idx.unit ?? ''; }
+			catch (e) { hooks.onStatus?.(e, 'warn'); field.value = idx.unit ?? ''; }
 		});
 		body.append(el('tr', {},
 			el('th', { scope: 'row' }, idx.name),
@@ -1252,13 +1286,10 @@ function renderMaterialUnits(project, list, hooks) {
  */
 function renderDecayUnit(project, hooks) {
 	const now = ed.decayUnit(project);
-	const sel = el('select', { className: 'ix-unit-sel' });
-	for (const [value, label] of [
+	const sel = el('select', { className: 'ix-unit-sel', 'aria-label': 'What the inventories are measured in' }, choiceList([
 		['Bq', 'Bq — an activity'],
 		['mol', 'mol — an amount of substance'],
-	]) {
-		sel.append(el('option', { value, selected: value === now }, label));
-	}
+	], String(project.decay_unit ?? '').trim() || now));
 	sel.addEventListener('change', () => {
 		try {
 			const r = ed.setDecayUnit(project, sel.value);
@@ -1281,7 +1312,7 @@ function renderDecayUnit(project, hooks) {
 				'info',
 			);
 		} catch (e) {
-			hooks.onStatus?.(e.message, 'warn');
+			hooks.onStatus?.(e, 'warn');
 			sel.value = now;
 		}
 		hooks.onChange?.();
@@ -1353,6 +1384,7 @@ function renderHalfLives(project, material, enabled, timeUnit, hooks) {
 			value: fmtYears(effective),
 			placeholder: HALF_LIVES[nuc] != null ? fmtYears(HALF_LIVES[nuc]) : 'required',
 			spellcheck: false,
+			'aria-label': `${nuc}: half-life, years`,
 		});
 		input.addEventListener('change', () => {
 			const raw = input.value.trim();
@@ -1368,7 +1400,7 @@ function renderHalfLives(project, material, enabled, timeUnit, hooks) {
 				}
 				hooks.onChange?.();
 			} catch (e) {
-				hooks.onStatus?.(e.message, 'warn');
+				hooks.onStatus?.(e, 'warn');
 				input.value = fmtYears(effective);
 			}
 		});
@@ -1398,6 +1430,7 @@ function renderHalfLives(project, material, enabled, timeUnit, hooks) {
 			value: lamText,
 			placeholder: effective == null ? 'or set λ' : '',
 			spellcheck: false,
+			'aria-label': `${nuc}: decay constant, per ${timeUnit}`,
 			title: `The decay constant, per ${timeUnit} — ln(2) divided by the `
 				+ 'half-life in that unit. Type one here and the half-life beside it '
 				+ 'follows; type 0 for a nuclide that does not decay.',
@@ -1427,7 +1460,7 @@ function renderHalfLives(project, material, enabled, timeUnit, hooks) {
 				}
 				hooks.onChange?.();
 			} catch (e) {
-				hooks.onStatus?.(e.message, 'warn');
+				hooks.onStatus?.(e, 'warn');
 				lamBox.value = lamText;
 			}
 		});
@@ -1437,6 +1470,7 @@ function renderHalfLives(project, material, enabled, timeUnit, hooks) {
 			title: overridden
 				? 'Clear this override and use the built-in value'
 				: 'Not overridden',
+			'aria-label': `Use the built-in half-life of ${nuc}`,
 			disabled: !overridden,
 		}, '×');
 		reset.addEventListener('click', () => {
@@ -1493,11 +1527,11 @@ function renderChains(project, material, enabled, hooks) {
 	const stated = !!project.chains;
 	box.append(el('p', { className: 'hint' },
 		stated
-			? `${active.length} of ${chains.length} pair(s) apply to this model, `
+			? `${active.length} of ${plural(chains.length, 'pair')} ${active.length === 1 ? 'applies' : 'apply'} to this model, `
 				+ 'and they are this model\u2019s own \u2014 written into the file '
 				+ 'when one of them was first edited, so they no longer follow the '
 				+ 'radionuclide list.'
-			: `${active.length} pair(s), worked out from ICRP 107 for the nuclides `
+			: `${plural(active.length, 'pair')}, worked out from ICRP 107 for the nuclides `
 				+ 'this model carries: the published chains collapsed onto them, so '
 				+ 'the branching is the total probability of reaching each one '
 				+ 'through the short-lived members left out. Add or remove a '
@@ -1575,25 +1609,26 @@ function renderChains(project, material, enabled, hooks) {
 
 			const input = el('input', {
 				type: 'text', className: 'mono', value: String(ratio ?? 1), spellcheck: false,
+				'aria-label': `${parent} to ${daughter}: branching ratio`,
 			});
 			input.addEventListener('change', () => {
 				try {
 					ed.setDecayRatio(project, parent, daughter, typedNumber(input.value));
 					hooks.onChange?.();
 				} catch (e) {
-					hooks.onStatus?.(e.message, 'warn');
+					hooks.onStatus?.(e, 'warn');
 					input.value = String(ratio ?? 1);
 				}
 			});
 
 			const del = el('button', {
-				className: 'ix-reset', type: 'button', title: 'Remove this chain',
+				className: 'ix-reset', type: 'button', title: 'Remove this chain', 'aria-label': `Remove ${parent} to ${daughter}`,
 			}, '×');
 			del.addEventListener('click', () => {
 				try {
 					ed.removeDecayPair(project, parent, daughter);
 					hooks.onChange?.();
-				} catch (e) { hooks.onStatus?.(e.message, 'warn'); }
+				} catch (e) { hooks.onStatus?.(e, 'warn'); }
 			});
 
 			body.append(el('tr', { className: live ? '' : 'is-disabled' },
@@ -1632,7 +1667,7 @@ function renderChains(project, material, enabled, hooks) {
 				hooks.onChange?.();
 				hooks.onStatus?.(
 					`${parentSel.value} now decays to ${daughterSel.value}.`, 'info');
-			} catch (e) { hooks.onStatus?.(e.message, 'warn'); }
+			} catch (e) { hooks.onStatus?.(e, 'warn'); }
 		});
 		edits.append(el('div', { className: 'ix-pair-add' },
 			el('label', {}, el('span', {}, 'parent'), parentSel),
@@ -1647,11 +1682,11 @@ function renderChains(project, material, enabled, hooks) {
 	}
 
 	if (inactive) {
-		edits.append(el('details', { className: 'ix-details' },
-			el('summary', {}, `${inactive} chain(s) not in this model`),
+		edits.append(el('details', { className: 'ix-details', 'data-fold': 'inactive' },
+			el('summary', {}, `${plural(inactive, 'pair')} not in this model`),
 			el('p', { className: 'hint' },
 				'Carried in the project but inert, because one or both nuclides are '
-				+ 'absent. Add the missing nuclide above and the chain starts '
+				+ 'absent. Add the missing nuclide above and the pair starts '
 				+ 'applying.'),
 			el('p', { className: 'ix-inactive' },
 				chains

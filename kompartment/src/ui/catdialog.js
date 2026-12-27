@@ -13,11 +13,12 @@
  * before the bad ones, and the other order never fills the first row.
  */
 
-import { el } from './parts.js';
+import { choiceList, el, rowNames } from './parts.js';
 import { openModal } from './modal.js';
 import { fmtTime } from '../domain/timeseries.js';
-import { STATS, STAT_LABEL, OPS, categoryProblems } from '../domain/categories.js';
+import { STATS, STAT_LABEL, OPS, categoryProblems, countsNow, placeOf } from '../domain/categories.js';
 import { dialogInfo } from './dialoginfo.js';
+import { oneOf } from './oneof.js';
 import { typedNumber } from './readnum.js';
 
 /**
@@ -26,7 +27,7 @@ import { typedNumber } from './readnum.js';
  * @param {string[]} opts.outputs   the series a run kept, or the model's outputs
  * @param {Float64Array|number[]} opts.t  the output times, for 'value at a time'
  * @param {string} opts.timeUnit
- * @param {object|null} opts.screen  `{counts, kept, missing}` from the worker
+ * @param {object|null} opts.screen  `{counts, of, kept, missing}` from the worker
  * @param {number} opts.iterations
  * @param {(categories: Array) => void} opts.onChange  every edit, to save and re-sort
  * @param {() => void} [opts.onClose]
@@ -48,45 +49,60 @@ export function openCategoriesDialog({
 		onClose,
 		build: (body) => {
 			const problems = categoryProblems(cats, outputs.length ? outputs : null);
-			const counts = view.screen?.counts ?? null;
+			const counts = countsNow(cats, view.screen);
+			const share = (n) => (n == null ? ''
+				: `${n.toLocaleString()}${view.iterations ? ` (${((100 * n) / view.iterations).toFixed(1)}%)` : ''}`);
 
 			const list = el('div', { className: 'cat-list' });
+			const names = rowNames(cats.map((c) => c.label));
 			cats.forEach((c, i) => {
 				const row = el('div', { className: `cat-row${c.include ? '' : ' is-out'}` });
-				const inc = el('input', { type: 'checkbox', checked: c.include,
+				const name = names[i];
+				const inc = el('input', { type: 'checkbox', checked: c.include, 'aria-label': `${name}: shown`,
 					title: 'Included in what the charts, tables and analyses show. Untick to screen '
 						+ 'these realisations out.' });
 				inc.addEventListener('change', () => { c.include = inc.checked; changed(); });
 				const label = el('input', { type: 'text', className: 'cat-label', value: c.label,
-					placeholder: 'label' });
+					placeholder: 'label', 'aria-label': `${name}: label` });
 				label.addEventListener('change', () => { c.label = label.value.trim() || `Category ${i + 1}`; changed(); });
-				const out = el('select', { className: 'cat-output' });
-				if (!outputs.includes(c.output)) out.append(el('option', { value: c.output, selected: true }, c.output || '— series —'));
-				for (const o of outputs.slice(0, 300)) out.append(el('option', { value: o, selected: o === c.output }, o));
-				out.addEventListener('change', () => { c.output = out.value; changed(); });
-				const stat = el('select', { className: 'cat-stat' });
-				for (const s2 of STATS) stat.append(el('option', { value: s2, selected: s2 === c.stat }, STAT_LABEL[s2]));
-				stat.addEventListener('change', () => { c.stat = stat.value; changed(); });
-				const when = el('select', { className: 'cat-at', hidden: c.stat !== 'at' });
-				for (let j = 0; j < t.length; j++) {
-					when.append(el('option', { value: String(j), selected: j === c.at }, `${fmtTime(t[j])} ${timeUnit}`));
+				const out = oneOf(c.output, outputs, (o) => { c.output = o; changed(); },
+					{ label: `${name}: series`, className: 'cat-output', none: '— series —', title: 'Which series' });
+				const stat = el('select', { className: 'cat-stat', 'aria-label': `${name}: what is read of the series` }, choiceList(STATS.map((s2) => [s2, STAT_LABEL[s2]]), c.stat));
+				stat.addEventListener('change', () => {
+					c.stat = stat.value;
+					if (c.stat === 'at' && c.time == null) c.time = t[Math.min(t.length - 1, c.at)] ?? null;
+					changed();
+				});
+				const when = el('select', { className: 'cat-at', 'aria-label': `${name}: at which time`, hidden: c.stat !== 'at' });
+				const place = placeOf(c, t);
+				// Its own time, where the model reports at others now: it stays
+				// what the category says, and is read at the nearest there is.
+				const own = c.time != null && c.time !== t[place];
+				if (own) {
+					when.append(el('option', { value: '', selected: true }, `${fmtTime(c.time)} ${timeUnit}${
+						t.length ? ` (read at ${fmtTime(t[place])})` : ''}`));
 				}
-				when.addEventListener('change', () => { c.at = Number(when.value); changed(); });
-				const op = el('select', { className: 'cat-op' });
-				for (const o of OPS) op.append(el('option', { value: o, selected: o === c.op }, o));
+				for (let j = 0; j < t.length; j++) {
+					when.append(el('option', { value: String(j), selected: !own && j === place }, `${fmtTime(t[j])} ${timeUnit}`));
+				}
+				when.addEventListener('change', () => { if (when.value !== '') { c.time = t[Number(when.value)]; changed(); } });
+				const op = el('select', { className: 'cat-op', 'aria-label': `${name}: how it is compared` }, choiceList(OPS.map((o) => [o, o]), c.op));
 				op.addEventListener('change', () => { c.op = op.value; changed(); });
-				const v1 = el('input', { type: 'text', className: 'mono cat-value', value: Number.isFinite(c.value) ? String(c.value) : '' });
-				v1.addEventListener('change', () => { c.value = typedNumber(v1.value); changed(); });
-				const v2 = el('input', { type: 'text', className: 'mono cat-value', hidden: c.op !== 'between',
+				const v1 = el('input', { type: 'text', className: 'mono cat-value',
+					'aria-label': c.op === 'between' ? `${name}: from` : `${name}: compared with`, value: Number.isFinite(c.value) ? String(c.value) : '' });
+				// One emptied, or that is no number, has the number it had again:
+				// there is nothing to compare with otherwise.
+				const read = (box, key) => { const n = typedNumber(box.value, NaN); if (Number.isFinite(n)) c[key] = n; changed(); };
+				v1.addEventListener('change', () => read(v1, 'value'));
+				const v2 = el('input', { type: 'text', className: 'mono cat-value', 'aria-label': `${name}: to`, hidden: c.op !== 'between',
 					value: Number.isFinite(c.value2) ? String(c.value2) : '' });
-				v2.addEventListener('change', () => { c.value2 = typedNumber(v2.value); changed(); });
-				const count = el('span', { className: 'cat-count mono' },
-					counts ? `${counts[i].toLocaleString()}${view.iterations ? ` (${((100 * counts[i]) / view.iterations).toFixed(1)}%)` : ''}` : '');
-				const up = el('button', { type: 'button', className: 'ghost icon', title: 'Earlier: sorted into before the rows below', disabled: i === 0 }, '▲');
+				v2.addEventListener('change', () => read(v2, 'value2'));
+				const count = el('span', { className: 'cat-count mono' }, share(counts[i]));
+				const up = el('button', { type: 'button', className: 'ghost icon', title: 'Earlier: sorted into before the rows below', 'aria-label': `Earlier: ${name}`, disabled: i === 0 }, '▲');
 				up.addEventListener('click', () => { [cats[i - 1], cats[i]] = [cats[i], cats[i - 1]]; changed(); });
-				const down = el('button', { type: 'button', className: 'ghost icon', title: 'Later', disabled: i === cats.length - 1 }, '▼');
+				const down = el('button', { type: 'button', className: 'ghost icon', title: 'Later', 'aria-label': `Later: ${name}`, disabled: i === cats.length - 1 }, '▼');
 				down.addEventListener('click', () => { [cats[i + 1], cats[i]] = [cats[i], cats[i + 1]]; changed(); });
-				const del = el('button', { type: 'button', className: 'ghost icon', title: 'Remove this category' }, '×');
+				const del = el('button', { type: 'button', className: 'ghost icon', title: 'Remove this category', 'aria-label': `Remove ${name}` }, '×');
 				del.addEventListener('click', () => { cats.splice(i, 1); changed(); });
 				row.append(inc, label, out, stat, when, op, v1, v2, count, up, down, del);
 				list.append(row);
@@ -95,14 +111,15 @@ export function openCategoriesDialog({
 			list.append(el('div', { className: 'cat-row cat-other' },
 				el('span', {}, ''), el('i', {}, 'Other'),
 				el('span', { className: 'cat-span' }, 'everything that meets none of the above — always shown'),
-				el('span', { className: 'cat-count mono' },
-					counts ? `${counts[cats.length].toLocaleString()}${view.iterations ? ` (${((100 * counts[cats.length]) / view.iterations).toFixed(1)}%)` : ''}` : '')));
+				el('span', { className: 'cat-count mono' }, share(counts[cats.length]))));
 			body.append(list);
 
 			const add = el('button', { type: 'button', className: 'ghost' }, 'Add a category');
 			add.addEventListener('click', () => {
-				cats.push({ label: `Category ${cats.length + 1}`, output: outputs[0] ?? '', stat: 'max',
-					at: 0, op: '>', value: NaN, value2: NaN, include: true });
+				let n = cats.length + 1;
+				while (cats.some((o) => o.label === `Category ${n}`)) n += 1;
+				cats.push({ label: `Category ${n}`, output: outputs[0] ?? '', stat: 'max',
+					at: 0, time: null, op: '>', value: NaN, value2: NaN, include: true });
 				changed();
 			});
 			body.append(el('div', { className: 'cat-add' }, add));
@@ -117,7 +134,7 @@ export function openCategoriesDialog({
 				body.append(el('p', { className: 'prob-more' },
 					`${view.screen.kept.toLocaleString()} of ${view.iterations.toLocaleString()} realisations `
 					+ 'are shown; the bands, What drove it and the distribution summary are over those.'));
-			} else if (!view.screen) {
+			} else if (!view.iterations) {
 				body.append(el('p', { className: 'hint' },
 					'Counts appear once a probabilistic run stands. The categories are saved with the model either way.'));
 			}

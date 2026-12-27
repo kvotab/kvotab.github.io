@@ -194,6 +194,14 @@ SPECS = Any[
     spec("logn5", J("p1" => "0x0.1p0", "x1" => 1, "p2" => "inf", "x2" => 10)),
     spec("logn5", J("p1" => 0.05, "x1" => 1, "x2" => 10)),
     spec("logn5", J("p1" => 0.1, "x1" => 1, "p2" => 0.9, "x2" => 10, "extra" => 1)),
+    # the shares in percent: both, where either is 1 or more
+    spec("logn5", J("p1" => 5, "x1" => 1, "p2" => 95, "x2" => 10)),
+    spec("logn5", J("p1" => 0.5, "x1" => 1, "p2" => 99.5, "x2" => 10)),
+    spec("logn5", J("p1" => 95, "x1" => 10, "p2" => "5", "x2" => 1)),
+    spec("logn5", J("p1" => 5, "x1" => 1, "p2" => 100, "x2" => 10)),
+    spec("logn5", J("p1" => 0, "x1" => 1, "p2" => 95, "x2" => 10)),
+    spec("logn5", J("p1" => 5, "x1" => 1, "p2" => 950, "x2" => 10)),
+    spec("logn5", J("p1" => 0.05, "x1" => 1, "p2" => 1, "x2" => 10)),
     # truncated by value and by percentile
     spec("norm", J("mean" => 5, "sd" => 2); trmin=3, trmax=7),
     spec("norm", J("mean" => 5, "sd" => 2); trmin="3", trmax=nothing),
@@ -208,6 +216,11 @@ SPECS = Any[
     spec("logt", J("min" => 1e-6, "max" => 1e-2, "mode" => 1e-4); trmin=1e-5, trmax=1e-5),
     spec("triang", J("min" => 0, "max" => 10, "mode" => 3); trmin=12),
     spec("triang", J("min" => 0, "max" => 10, "mode" => 3); trmin=6.5, trmax=0.0),
+    spec("triang", J("min" => 0, "max" => 10, "mode" => 3); trmin=14, trmax=12),
+    spec("triang", J("min" => 0, "max" => 10, "mode" => 3); trmin=6.5, trmax=-3, pmin=0.9, pmax=0.2),
+    spec("triang", J("min" => 0, "max" => 10, "mode" => 3); trmin=1, trmax=2, pmin=0.6, pmax=0.9),
+    spec("Logn4", J("gm" => 390, "gsd" => 7); trmin=7.1, trmax=0.0096),
+    spec("logn5", J("p1" => 5, "x1" => 1, "p2" => 95, "x2" => 10); trmin=8, trmax="2"),
     spec("unif", J("min" => 0, "max" => 1); trmin=0.5, trmax=0.5),
     spec("unif", J("min" => 0, "max" => 1); pmin=0.25, pmax=0.25),
     spec("logu", J("min" => 1e-3, "max" => 1e2); trmin=0.01, pmax=0.5),
@@ -491,7 +504,7 @@ function run_case(fn, args)
     elseif fn == "spec"
         s = args[1]
         lines = String["complete=$(K.pdf_complete(s))"]
-        push!(lines, "cuts=" * said(() -> (c = K.probability_cuts(s); "$(bits(c.lo)),$(bits(c.hi)),$(c.cut),$(c.reversed)")))
+        push!(lines, "cuts=" * said(() -> (c = K.probability_cuts(s); "$(bits(c.lo)),$(bits(c.hi)),$(c.cut),$(c.empty)")))
         dr = try
             K.ValueDrawer(s)
         catch e

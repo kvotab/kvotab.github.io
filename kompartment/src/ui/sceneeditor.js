@@ -34,7 +34,8 @@
  * which form is in hand are this tab's**, kept here and saved nowhere.
  */
 
-import { asTyped, el, svg, enterLeaves } from './parts.js';
+import { asTyped, el, svg } from './parts.js';
+import { enterTakes } from './keyboard.js';
 import { openModal } from './modal.js';
 import { freshCanvas } from './canvasparts.js';
 import { wheelPixels } from './wheel.js';
@@ -373,7 +374,7 @@ function drawingColumn() {
 		st.cut = n;
 		paintSoon();
 	});
-	cut.addEventListener('keydown', (ev) => enterLeaves(ev, cut));
+	cut.addEventListener('keydown', (ev) => enterTakes(ev, cut));
 	let cutName = CUT_LABEL[cutAs];
 	if (spatial) {
 		cutName = el('select', { className: 'scene-cut-axis', 'aria-label': 'Which way the scene is cut' });
@@ -1379,7 +1380,7 @@ function rowSetup(shape) {
 			if (n == null) { kit.flash(`'${box.value.trim()}' is not a number.`, 'warn'); box.value = String(value); return; }
 			put(n);
 		});
-		box.addEventListener('keydown', (ev) => enterLeaves(ev, box));
+		box.addEventListener('keydown', (ev) => enterTakes(ev, box));
 		return box;
 	};
 	const count = number('row-count', row.count, (n) => { row.count = Math.round(n); });
@@ -1500,6 +1501,10 @@ function mapSettings() {
 		const chosen = file.files?.[0];
 		file.value = '';
 		if (!chosen) return;
+		// Under the scene it was chosen for, where that was drawn: by the time it has been read, another may be in front.
+		const { name } = scene;
+		const frame = planFrame();
+		const still = kit.whileOpen();
 		let made;
 		try {
 			made = await mapFromFile(chosen);
@@ -1507,10 +1512,10 @@ function mapSettings() {
 			kit.flash(err.message, 'warn');
 			return;
 		}
-		if (!live) return;
-		const had = !!live.scene.map;
-		const box = had ? null : mapBoxIn(planFrame(), made.width, made.height);
-		change(had ? 'replace the map' : 'put a map under a scene', (raw, name) => {
+		if (!still()) return;
+		const had = !!sc.readScenes(kit.raw()).find((s) => s.name === name)?.map;
+		const box = had ? null : mapBoxIn(frame, made.width, made.height);
+		kit.edit(had ? 'replace the map' : 'put a map under a scene', (raw) => {
 			sc.setSceneMap(raw, name, had ? { src: made.src } : { src: made.src, box, pale: 0.5 });
 			st.frame = null;
 		});

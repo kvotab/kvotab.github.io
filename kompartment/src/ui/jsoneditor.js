@@ -36,7 +36,7 @@
  * where a key is a block -- `scan` reads the text itself and gives the place.
  */
 
-import { el } from './parts.js';
+import { asRead, el } from './parts.js';
 import { storedChoice, storeChoice } from './browserstore.js';
 
 /** The line height both boxes share, in whole pixels: see above. */
@@ -292,7 +292,9 @@ export function checkText(text, validate, scan = null) {
 	try {
 		validate?.(parsed);
 	} catch (e) {
-		return { kind: 'model', reason: e.message, block: e.blockName ?? null };
+		// One that the model it is the text of does not build for either is said
+		// and can be applied: see `refuseUnbuilt` in ./app.js.
+		return { kind: e.asBefore ? 'unbuilt' : 'model', reason: e.message, block: e.blockName ?? null };
 	}
 	return null;
 }
@@ -313,9 +315,13 @@ export function checkText(text, validate, scan = null) {
  * @param {(parsed: object) => void} o.validate  throws what Apply would refuse
  * @param {(text: string, parsed: object) => {at: number, reason: string}|null} [o.scan]
  *        what is wrong at one place of a text that parses
+ * @param {() => boolean} [o.moved]  whether the model has changed since in the place that was edited
+ * @param {() => void} [o.drop]      puts the model's own text back in its place
  * @returns {{reset: Function, edited: Function, dirty: () => boolean, problem: () => object|null}}
  */
-export function wireJsonEditor({ ta, box, hl, toggle, status, apply, baseline, validate, scan = null }) {
+export function wireJsonEditor({
+	ta, box, hl, toggle, status, apply, baseline, validate, scan = null, moved = () => false, drop = () => {},
+}) {
 	const code = hl.querySelector('code') ?? hl.appendChild(document.createElement('code'));
 	let on = syntaxOn();
 	let lines = null;
@@ -353,13 +359,25 @@ export function wireJsonEditor({ ta, box, hl, toggle, status, apply, baseline, v
 
 	const dirty = () => !ta.hidden && baseline() !== null && ta.value !== baseline();
 
+	/** The end of the line: what has become of the model meanwhile, and the way back to its own text. */
+	const orNot = () => {
+		if (moved()) status.append(' The same place in the model has been changed since: ', el('b', {}, 'Apply'), ' takes that change back.');
+		const back = el('button', { type: 'button', className: 'ghost json-go' }, 'Drop the edit');
+		back.addEventListener('click', drop);
+		status.append(' ', back);
+	};
+
 	/** Apply, and the line under the toolbar, from what is known now. */
 	const show = () => {
 		const changed = dirty();
-		apply.disabled = !changed || !!problem;
+		// Pressed by a key, it had the keyboard; and a button that waits has none.
+		const had = document.activeElement === apply && apply.matches(':focus-visible');
+		const stands = !!problem && problem.kind !== 'unbuilt';
+		apply.disabled = !changed || stands;
+		if (had && apply.disabled) ta.focus({ preventScroll: true });
 		apply.title = ta.hidden ? 'The project file is not shown, so there is nothing to apply'
 			: !changed ? 'Nothing to apply: the text is the model as it stands. Edit it first.'
-				: problem ? 'Put right what is said under the toolbar first'
+				: stands ? 'Put right what is said under the toolbar first'
 					: 'Use the edited text as the model';
 		status.replaceChildren();
 		status.className = 'json-check';
@@ -368,6 +386,7 @@ export function wireJsonEditor({ ta, box, hl, toggle, status, apply, baseline, v
 		if (!problem) {
 			status.classList.add('is-ok');
 			status.append(pending ? 'Edited. ' : 'Edited, and it reads as a model. ', el('b', {}, 'Apply'), ' to use it.');
+			orNot();
 			return;
 		}
 		status.classList.add('is-bad');
@@ -375,7 +394,7 @@ export function wireJsonEditor({ ta, box, hl, toggle, status, apply, baseline, v
 		if (p.kind === 'syntax' || p.kind === 'place') {
 			status.append(el('b', {}, p.kind === 'place' ? `Line ${p.line}, column ${p.column}: `
 				: p.line ? `Not JSON at line ${p.line}, column ${p.column}: ` : 'Not JSON: '),
-			p.reason, '.');
+			asRead(p.reason), '.');
 			if (p.at != null) {
 				const go = el('button', { type: 'button', className: 'ghost json-go' }, 'Show me');
 				go.addEventListener('click', () => {
@@ -394,9 +413,11 @@ export function wireJsonEditor({ ta, box, hl, toggle, status, apply, baseline, v
 		} else {
 			// The block, where the message does not already name it.
 			const block = p.block && !p.reason.includes(p.block) ? ` (${p.block})` : '';
-			status.append(el('b', {}, 'Not a model this tool can read: '), p.reason + block,
-				/[.!?]$/.test(p.reason + block) ? '' : '.');
+			status.append(el('b', {}, stands ? 'Not a model this tool can read: ' : 'Edited. The model does not build, before the edit or with it: '),
+				asRead(p.reason) + block, /[.!?]$/.test(p.reason + block) ? '' : '.',
+				...(stands ? [] : [' ', el('b', {}, 'Apply'), ' uses the text all the same.']));
 		}
+		orNot();
 	};
 
 	const check = () => {

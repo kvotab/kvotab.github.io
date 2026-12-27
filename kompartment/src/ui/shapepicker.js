@@ -72,6 +72,7 @@ export function openShapePicker({ onPick }) {
 				type: 'search',
 				className: 'shape-search',
 				placeholder: 'Search shapes — tree, arrow, box…',
+				'aria-label': 'Search the shapes',
 				value: query,
 				spellcheck: false,
 			});

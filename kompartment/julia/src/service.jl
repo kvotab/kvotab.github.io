@@ -113,6 +113,20 @@ function _service_option(options, key, default)
 end
 
 """
+Refuses a model whose solver is not here -- DifferentialEquations.jl's methods,
+without the extension that has them, and SciPy's -- before anything runs: it is the
+page's to solve. Left to the run, each realisation of a sample would fail by itself
+and a calibration find nothing, and what the package tells somebody at Julia's prompt,
+`using OrdinaryDiffEq` first, is nothing a page can do.
+"""
+function _service_solver(m)
+    asked = string(something(get(simulation(m), "solver", nothing), "ndf"))
+    haskey(SOLVERS, quicker_solver(asked)) && return
+    here = join(sort(collect(keys(SOLVERS))), ", ")
+    throw(NotOnThisEngine("'$asked' is not one of the Julia engine's solvers. Run it with one of its own: $here."))
+end
+
+"""
 One job, said as it goes; the last thing said is `done`, `error` or `cancelled`.
 A run asked to be kept goes into `kept` under its id.
 """
@@ -133,6 +147,7 @@ function _service_job(job::AbstractDict, say, stopped, kept=nothing, kept_lock=R
         model = get(job, "model", "")
         # A check is of a run held here, and reads no model of its own.
         m = kind == "check-run" ? nothing : from_json(model isa AbstractString ? model : json_text(model))
+        kind in ("run", "probabilistic", "replay", "calibrate") && _service_solver(m)
         if kind == "run"
             say(OrderedDict{String,Any}("id" => id, "event" => "stage", "stage" => "solving"))
             res = run(m; on_progress=(fraction, at) -> begin

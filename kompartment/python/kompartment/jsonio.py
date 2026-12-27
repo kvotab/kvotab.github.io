@@ -81,6 +81,20 @@ def js_text(v: Any) -> str:
     return str(v)
 
 
+def js_text_of(d: Any, key: str) -> str:
+    """``String(d?.[key])``: what stands under ``key`` as :func:`js_text`
+    writes it, and ``undefined`` where nothing does -- a key that is not
+    there, or a ``d`` that is no object at all."""
+    return js_text(d[key]) if isinstance(d, dict) and key in d else 'undefined'
+
+
+def js_key(v: Any) -> Any:
+    """``v`` as the key of a dictionary or a set, for a value a file has where
+    a name goes: itself, or -- for a list or an object, which JavaScript's
+    ``Map`` finds by nothing but itself -- a key that no other value is."""
+    return ('of', id(v)) if isinstance(v, (list, dict)) else v
+
+
 def dumps(value: Any, indent: int = 2) -> str:
     """``value`` as JSON text, formatted as ``JSON.stringify(value, null, indent)``."""
     out: list = []
