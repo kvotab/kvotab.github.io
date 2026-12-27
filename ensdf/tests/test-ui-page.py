@@ -154,18 +154,18 @@ async def part_files():
             pictures[theme] = got
             if theme == 'dark':
                 await page.save('chart', 'png')
-                size = struct.unpack('>II', (await page.saved_bytes('chart-of-nuclides-260901.png'))[16:24])
+                size = struct.unpack('>II', (await page.saved_bytes('chart-of-nuclides-261207.png'))[16:24])
                 p = picture(got['chart']['text'])
                 check('the PNG is the same picture with three dots to each of its pixels', size, (round(3 * p['width']), round(3 * p['height'])))
             check(f'files, {theme}: no error reached the console', page.errors, [])
     names = {k: f['name'] for k, f in pictures['light'].items()}
-    check('the pictures are called after what is in them', names, {'chain': 'decay-chain-226Ra.svg', 'radiation': 'ensdf-260901-226Ra-gamma.svg', 'inventory': 'inventory-226Ra-Bq.svg', 'trends': 'ensdf-260901-Ra-isotopes-half-life.svg', 'scheme': 'decay-scheme-226Ra.svg', 'chart': 'chart-of-nuclides-260901.svg'})
+    check('the pictures are called after what is in them', names, {'chain': 'decay-chain-226Ra.svg', 'radiation': 'ensdf-261207-226Ra-gamma.svg', 'inventory': 'inventory-226Ra-Bq.svg', 'trends': 'ensdf-261207-Ra-isotopes-half-life.svg', 'scheme': 'decay-scheme-226Ra.svg', 'chart': 'chart-of-nuclides-261207.svg'})
     # The name that a clip has within its file is drawn by lot.
     same = {t: {k: re.sub(r'nzInvClip\w+', 'nzInvClip', f['text']) for k, f in got.items()} for t, got in pictures.items()}
     check('... and are the same in the dark theme as in the light', [k for k in names if same['light'][k] != same['dark'][k]], [])
     p = {k: picture(f['text']) for k, f in pictures['light'].items()}
     check('... each begins with what it is of, and ends with the release and the page it is from', {k: (v['words'][0], v['words'][-1]) for k, v in p.items()},
-          lambda w: all(re.search('226Ra|radium|Chart of nuclides', a) and b == 'ENSDF 2026-09-01 · kvotab.se/ensdf.html' for a, b in w.values()))
+          lambda w: all(re.search('226Ra|radium|Chart of nuclides', a) and b == 'ENSDF 2026-12-07 · kvotab.se/ensdf.html' for a, b in w.values()))
     check('... and has its typeface in it, and nothing that is fetched from elsewhere', {k: ('400' in v['faces'], v['elsewhere']) for k, v in p.items()}, {k: (True, []) for k in p})
 
     # A workbook, and the same table as text.
@@ -173,7 +173,7 @@ async def part_files():
         await page.goto(BASE + '#60Ni;tab=levels')
         await shown(page, 'levels')
         await page.save('levels', 'xlsx')
-        sheets, formulas = workbook(await page.saved_bytes('ensdf-260901-60Ni-levels.xlsx'))
+        sheets, formulas = workbook(await page.saved_bytes('ensdf-261207-60Ni-levels.xlsx'))
         first, about = (list(sheets)[i] for i in (0, -1))
         rows = sheets[first]
         head = [v for k, v in rows[0].values()]
@@ -187,7 +187,7 @@ async def part_files():
         check('... and a spin a text, 2+ no formula', rows[2][column['J pi']], ('s', '2+'))
         said = {r['A'][1]: r.get('B', ('', ''))[1] for r in sheets[about] if 'A' in r}
         check('both say what they are of, which release it is from, and when and by what they were made', (said.get('Database'), csv.about.get('Database'), csv.title in said, csv.about['Made']),
-              lambda v: v[:3] == ('ENSDF 2026-09-01', 'ENSDF 2026-09-01', True) and re.fullmatch(r'20\d\d-\d\d-\d\d \d\d:\d\d UTC, by https://kvotab\.se/ensdf\.html', v[3]))
+              lambda v: v[:3] == ('ENSDF 2026-12-07', 'ENSDF 2026-12-07', True) and re.fullmatch(r'20\d\d-\d\d-\d\d \d\d:\d\d UTC, by https://kvotab\.se/ensdf\.html', v[3]))
         check('files, a workbook: no error reached the console', page.errors, [])
 
     # The workbook's library does not come.
@@ -203,7 +203,7 @@ async def part_files():
               lambda v: v[0].startswith('The workbook could not be made. The CSV file has the same table.') and v[1] == 0)
         await page.block()
         f = await page.save('levels', 'xlsx')
-        check('... and once it does, the same press makes it', (f['name'], f['size'] > 5000), ('ensdf-260901-60Ni-levels.xlsx', True))
+        check('... and once it does, the same press makes it', (f['name'], f['size'] > 5000), ('ensdf-261207-60Ni-levels.xlsx', True))
 
 
 # ---------------------------------------------------------------------------
@@ -232,7 +232,7 @@ async def part_copied():
             return (None if nothing else await page.js(f'window.__clips[{n}] || null'), await page.ev(MESSAGE))
 
         clip, said = await copied(lambda: page.click('#nzBar [data-on-click="nz:copyLink"]'))
-        check('Copy link copies the address of what is on show, with its database', (clip, said), ({'text/plain': f'{BASE}#60Co;db=260901;view=chain;tab=levels'}, 'The link is copied.'))
+        check('Copy link copies the address of what is on show, with its database', (clip, said), ({'text/plain': f'{BASE}#60Co;db=261207;view=chain;tab=levels'}, 'The link is copied.'))
         clip, said = await copied(lambda: page.save('chain', 'copyTable', pressed=True))
         lines = clip['text/plain'].split('\n')
         cells = [[html.unescape(c) for c in re.findall(r'<t[dh]>(.*?)</t[dh]>', r)] for r in re.findall(r'<tr>(.*?)</tr>', clip['text/html'])]
@@ -248,7 +248,7 @@ async def part_copied():
         told = [(await copied(press, True))[1] for press in (lambda: page.click('#nzBar [data-on-click="nz:copyLink"]'), lambda: page.save('chain', 'copyTable', pressed=True), lambda: page.save('chain', 'copyPicture', pressed=True))]
         no = 'The browser did not let the page copy. '
         check('where the browser does not let it copy, it says so and what to do instead: the link is there to be marked',
-              told, [f'{no}The link is {BASE}#60Co;db=260901;view=chain;tab=levels', f'{no}Save it as a CSV file instead.', f'{no}Save it as a PNG file instead.'])
+              told, [f'{no}The link is {BASE}#60Co;db=261207;view=chain;tab=levels', f'{no}Save it as a CSV file instead.', f'{no}Save it as a PNG file instead.'])
         check('copied: no error reached the console', page.errors, [])
 
 
@@ -300,7 +300,7 @@ async def part_paper():
         p = await paper()
         check('the browser’s own Print has the view and the open tab, one after the other', (p['what'], p['panes']), ('both', ['chart', 'radiation']))
         check('... under a heading that says what is printed, from which release, when, and at what address', (p['h1'], p['line']),
-              lambda v: v[0] == '<sup>226</sup>Ra on the chart of nuclides' and re.fullmatch(r'ENSDF 2026-09-01 · 20\d\d-\d\d-\d\d \d\d:\d\d UTC · ' + re.escape(f'{BASE}#226Ra;db=260901;tab=radiation'), v[1]))
+              lambda v: v[0] == '<sup>226</sup>Ra on the chart of nuclides' and re.fullmatch(r'ENSDF 2026-12-07 · 20\d\d-\d\d-\d\d \d\d:\d\d UTC · ' + re.escape(f'{BASE}#226Ra;db=261207;tab=radiation'), v[1]))
         check('... with the chart and the radiation drawn for the paper, neither higher than a sheet', p['drawings'], [[True, True]] * 2)
         check('... in the light theme’s colours, nothing on it that can only be pressed, nothing over its edge', fine(p), FINE)
         check('... and afterwards the page is as it was', await page.js(AFTER), [0, None])
@@ -422,7 +422,7 @@ async def part_help():
         check('a subject has an address of its own', (await page.until(f"{PLACE}('help-trouble')"), await page.js("window.__key(ENSDFPage.state.sel)")), (True, '27,60,0'))
         text = await page.ev("document.getElementById('nzHelpRelease').textContent + ' ' + document.getElementById('nzHelpVersion').textContent")
         check('the Help says what is on show and which version of the page it is', text,
-              lambda t: re.match(r'On show: ENSDF 2026-09-01, with 3,396 nuclides, 4,972 ground states and isomers and 19,679 data sets, read from ensdf_260901\.zip on 25 December 2026\. .*Version 20\d\d-\d\d-\d\d$', t))
+              lambda t: re.match(r'On show: ENSDF 2026-12-07, with 3,398 nuclides, 4,979 ground states and isomers and 19,700 data sets, read from ensdf_261207\.zip on 27 December 2026\. .*Version 20\d\d-\d\d-\d\d$', t))
 
         # Searched from far down in it, where its field has stayed in view: what is found is seen from the first.
         for what, w, h in (('in the panel', 1280, 900), ('on a phone, where the panel stands in the page', 390, 844)):
@@ -453,8 +453,8 @@ async def part_report():
         await page.need("document.getElementById('nzReport').open", 'the report')
         text = await page.ev("document.getElementById('nzReportText').value")
         for what, has in {
-            'which version of the page, and which database': r'Chart of Nuclides, version 20\d\d-\d\d-\d\d, at 127\.0\.0\.1:\d+\nDatabase: ENSDF 2026-09-01, 3396 nuclides\n',
-            'the address of what is on show': r'\nOn show: ' + re.escape(f'{BASE}#60Co;db=260901;tab=help') + r'\n',
+            'which version of the page, and which database': r'Chart of Nuclides, version 20\d\d-\d\d-\d\d, at 127\.0\.0\.1:\d+\nDatabase: ENSDF 2026-12-07, 3398 nuclides\n',
+            'the address of what is on show': r'\nOn show: ' + re.escape(f'{BASE}#60Co;db=261207;tab=help') + r'\n',
             'the browser and the window': r'\nBrowser: Mozilla.*\nWindow: 1280 × 900, (1 dot|\d dots) a pixel, light\n',
             'what the page has said, with where it went wrong': r'\nMessages:\n  \d\d:\d\d:\d\d A notice of the test\.\n  \d\d:\d\d:\d\d Told so\. \(what went wrong\)\n      in test:where\n      Error: what went wrong\n',
         }.items():
@@ -470,7 +470,7 @@ async def part_report():
         await page.click('#nzReportMail')
         mail = await page.ev("document.getElementById('nzReportMail').href")
         q = urllib.parse.parse_qs(mail.split('?', 1)[1])
-        check('Write an e-mail has it too, for the reader to address and to send', (mail.split('?')[0], q['subject'], q['body'][0][:44], len(q['body'][0]) <= 1600), ('mailto:', ['Chart of Nuclides: a problem'], text[:44], True))
+        check('Write an e-mail has it too, to the address the dialog names, for the reader to send', (mail.split('?')[0], 'by e-mail to pa@kvotab.se' in await page.ev("document.getElementById('nzReport').textContent"), q['subject'], q['body'][0][:44], len(q['body'][0]) <= 1600), ('mailto:pa@kvotab.se', True, ['Chart of Nuclides: a problem'], text[:44], True))
         await page.ev("document.getElementById('nzReportText').value += '\\nAnd so on.'.repeat(400); 1")
         await page.click('#nzReportMail')
         long = urllib.parse.parse_qs((await page.ev("document.getElementById('nzReportMail').href")).split('?', 1)[1])['body'][0]
@@ -527,7 +527,7 @@ async def part_waiting():
 
     async with tab() as page:
         await page.call('Page.addScriptToEvaluateOnNewDocument', {'source': QUICK})
-        await page.hold('*/data/260901/summary.js*')
+        await page.hold('*/data/261207/summary.js*')
         await begin(page, '#60Co')
         await page.need("document.getElementById('nzWaitAgain') && document.getElementById('nzWaitAgain').hidden", 'Try again', False)
         w = await page.js(WAIT)
@@ -539,7 +539,7 @@ async def part_waiting():
         n = len(page.held)
         await page.let(n - 1)
         await page.need(HERE, 'the database')
-        check('Try again asks at once for the release that is waited for', (w['title'], n, await page.js("[window.__key(ENSDFPage.state.sel), document.getElementById('nzWait').dataset.form]")), ('Loading ENSDF 2026-09-01…', 3, ['27,60,0', 'off']))
+        check('Try again asks at once for the release that is waited for', (w['title'], n, await page.js("[window.__key(ENSDFPage.state.sel), document.getElementById('nzWait').dataset.form]")), ('Loading ENSDF 2026-12-07…', 3, ['27,60,0', 'off']))
         await page.hold()
 
     # What the reader does meanwhile stands.
@@ -550,8 +550,8 @@ async def part_waiting():
         await open_zip(page, 'ensdf_990101.zip', fixture_zip_b64())
         await page.need("!!ENSDFPage.state.source", 'the file')
         await page.let(0)
-        await page.need("!!document.querySelector('#nzDb option[value=\"b:260901\"]')", 'the site’s release in the menu')
-        await page.until("ENSDFPage.state.source.key", 'b:260901', tries=20, pause=.1)
+        await page.need("!!document.querySelector('#nzDb option[value=\"b:261207\"]')", 'the site’s release in the menu')
+        await page.until("ENSDFPage.state.source.key", 'b:261207', tries=20, pause=.1)
         check('a file the reader opened while the list of releases was waited for stays on show once it comes, with the site’s release in the menu',
               await page.js("[ENSDFPage.state.source.label, document.getElementById('nzDb').selectedOptions[0].textContent, document.getElementById('nzWait').dataset.form]"),
               lambda v: v[0] == 'ENSDF 2099-01-01' and v[1].startswith('ENSDF 2099-01-01') and v[2] == 'off')
@@ -612,10 +612,10 @@ async def part_waiting():
         await page.goto(BASE + '#60Co')
         await page.click('#nzTabs [data-tab="levels"]')
         await shown(page, 'levels')
-        await page.hold('*/data/260901/summary.js*')
+        await page.hold('*/data/261207/summary.js*')
         await begin(page)
         await page.until("!!window.ENSDFPage && document.getElementById('nzWait').dataset.form", 'loading')
-        await page.need("document.getElementById('nzWaitTitle').textContent", 'the release on its way', 'Loading ENSDF 2026-09-01…')
+        await page.need("document.getElementById('nzWaitTitle').textContent", 'the release on its way', 'Loading ENSDF 2026-12-07…')
         early = await page.js("[document.querySelector('#nzTabs [aria-selected=true]').dataset.tab, document.getElementById('nzPaneLevels').textContent.trim(), document.getElementById('nzWho').textContent.trim()]")
         await page.let(0)
         await page.need(HERE, 'the database')
@@ -632,7 +632,7 @@ async def part_waiting():
         await shown(page, 'scheme')
         await shown(page, 'levels')
         here = await page.js(SCHEME)
-        await page.hold('*/data/260901/a/*99.js*')
+        await page.hold('*/data/261207/a/*99.js*')
         await page.ev("document.querySelector('#nzSchemeSvg [tabindex=\"0\"]').focus(); 1")
         await page.pick('99Mo')
         at_once = await page.js(SCHEME)
@@ -648,7 +648,7 @@ async def part_waiting():
         await page.hold()
 
         # It comes when another nuclide has been chosen, which was there before it.
-        await page.hold('*/data/260901/a/*88.js*')
+        await page.hold('*/data/261207/a/*88.js*')
         await page.pick('88Y')
         await page.need("document.getElementById('nzPaneLevels').textContent.trim()", 'the levels of 88Y on their way', 'Loading…')
         await page.pick('60Co')
@@ -665,7 +665,7 @@ async def part_waiting():
     # The file of a nuclide comes when the reader has gone over to another database, which has the nuclide too.
     async with tab() as page:
         await page.goto(BASE + '#3H')
-        await page.hold('*/data/260901/a/003.js*')
+        await page.hold('*/data/261207/a/003.js*')
         await page.click('#nzTabs [data-tab="levels"]')
         await page.need("document.getElementById('nzPaneLevels').textContent.trim()", 'the levels on their way', 'Loading…')
         await open_zip(page, 'ensdf_990101.zip', fixture_zip_b64())
@@ -690,11 +690,11 @@ OWN = {'view': 'chart', 'tab': 'nuclide', 'colour': 'halflife', 'dir': 'down', '
 
 async def part_address():
     async with tab() as page:
-        named = '137Cs;db=260901;tab=radiation;colour=qb;dir=up;branches=1;life=all;radiation=a;log=no'
+        named = '137Cs;db=261207;tab=radiation;colour=qb;dir=up;branches=1;life=all;radiation=a;log=no'
         await page.goto(BASE + '#' + named)
         a = await page.js(PLACE_NOW)
         check('an address says the nuclide, the view, the tab and the settings that matter there', {k: a[k] for k in ('sel', 'view', 'tab', 'colour', 'branches', 'dir', 'life', 'db')},
-              {'sel': '55,137,0', 'view': 'chart', 'tab': 'radiation', 'colour': 'qb', 'branches': 1, 'dir': 'up', 'life': 'all', 'db': 'b:260901'})
+              {'sel': '55,137,0', 'view': 'chart', 'tab': 'radiation', 'colour': 'qb', 'branches': 1, 'dir': 'up', 'life': 'all', 'db': 'b:261207'})
         check('... its controls show them', await page.js("[...['nzColour', 'nzChainDir', 'nzMinBranch', 'nzMinLife'].map((id) => document.getElementById(id).value)]"), ['qb', 'up', '1', 'all'])
         check('... and the page has them in its own address while they are in use', sorted(a['hash'][1:].split(';')), sorted(named.split(';')))
         await page.goto(BASE + '#99Mo;view=lines;find=lives;shortest=2+d;longest=4+d;decay=bm;elements=Mo,Tc,Xe')
@@ -725,14 +725,14 @@ async def part_address():
         # What is not there.
         await page.goto(BASE + '#200Cs')
         gone = await page.js("[window.__key(ENSDFPage.state.sel), document.getElementById('nzAsked').innerText, document.querySelectorAll('#nzPaneNuclide .nz-start, #nzPaneNuclide h2, #nzPaneNuclide h3').length > 0]")
-        check('a nuclide the release has not is said not to be there, over what the page begins with, and no other is shown for it', gone, [None, '200Cs is not in ENSDF 2026-09-01, which has caesium from A = 112 to 152.', True])
+        check('a nuclide the release has not is said not to be there, over what the page begins with, and no other is shown for it', gone, [None, '200Cs is not in ENSDF 2026-12-07, which has caesium from A = 112 to 152.', True])
         await page.goto(BASE + '#nonsense;view=chain')
         check('... a word that is no name, with how names are written', await page.js("[document.getElementById('nzAsked').innerText, ENSDFPage.state.view]"),
-              ['There is no nuclide called “nonsense” in ENSDF 2026-09-01. Write 60Co, Co-60, cobalt-60 or 99mTc, or an energy such as 661.7 keV.', 'chain'])
+              ['There is no nuclide called “nonsense” in ENSDF 2026-12-07. Write 60Co, Co-60, cobalt-60 or 99mTc, or an energy such as 661.7 keV.', 'chain'])
         await page.goto(BASE + '#60Co;db=250601')
         await page.need(f"({MESSAGE}).length > 0", 'what is said of the database')
         check('a link made with a release that is not here says which, and what is shown instead', (await page.ev(MESSAGE), await page.js("window.__key(ENSDFPage.state.sel)")),
-              lambda v: v[0].startswith('The link was made with ENSDF 2025-06-01, which is not here: what is shown is from ENSDF 2026-09-01. Choose it in the Database menu to see how to get it.') and v[1] == '27,60,0')
+              lambda v: v[0].startswith('The link was made with ENSDF 2025-06-01, which is not here: what is shown is from ENSDF 2026-12-07. Choose it in the Database menu to see how to get it.') and v[1] == '27,60,0')
 
         # What an address brought is not the reader's own: it is named for as long as it is in use, until they choose for themselves.
         await page.goto(BASE + '#137Cs;colour=qb;branches=1')
@@ -938,7 +938,7 @@ async def part_led():
         if await page.holds():
             await page.goto(BASE + '#60Co;view=lines;find=peaks;e=661.7')
             await shown(page, 'found')
-            await page.hold('*/data/260901/a/137.js*')
+            await page.hold('*/data/261207/a/137.js*')
             await page.key('Tab')
             await page.ev("(() => { const b = document.querySelector('#nzLinesSum [data-on-click=\"nz:peaksOwn\"]'); b.focus(); b.click(); })()")
             await page.need("document.getElementById('nzLinesSum').textContent.startsWith('Reading')", 'what is said while it is read')

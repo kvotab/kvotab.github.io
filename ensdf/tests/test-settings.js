@@ -70,7 +70,7 @@ const says = (re) => (v) => !!v && re.test(v.why || '');
   const got = {};
   const release = (() => {
     const ctx = vm.createContext({ KVOT_ENSDF_DATA: (rel, key, v) => { got[key] = v; } });
-    vm.runInContext(fs.readFileSync(path.join(ROOT, 'ensdf/data/260901/summary.js'), 'utf8'), ctx);
+    vm.runInContext(fs.readFileSync(path.join(ROOT, 'ensdf/data/261207/summary.js'), 'utf8'), ctx);
     return C.index(got.summary);
   })();
   const st = (z, a, k = 0) => ({ a, ts: release.get(z, a).s[k].ts });

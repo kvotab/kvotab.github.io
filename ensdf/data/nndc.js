@@ -1,4 +1,7 @@
-KVOT_ENSDF_DATA("*","nndc",{"fetched":"2026-09-23","page":"https://www.nndc.bnl.gov/ensdfarchivals/","base":"https://www.nndc.bnl.gov/ensdfarchivals/distributions/","releases":[
+KVOT_ENSDF_DATA("*","nndc",{"fetched":"2026-12-27","page":"https://www.nndc.bnl.gov/ensdfarchivals/","base":"https://www.nndc.bnl.gov/ensdfarchivals/distributions/","releases":[
+{"id":"261207","label":"ENSDF 2026-12-07","files":["dist26/ensdf_261207.zip"]},
+{"id":"261105","label":"ENSDF 2026-11-05","files":["dist26/ensdf_261105.zip"]},
+{"id":"261001","label":"ENSDF 2026-10-01","files":["dist26/ensdf_261001.zip"]},
 {"id":"260901","label":"ENSDF 2026-09-01","files":["dist26/ensdf_260901.zip"]},
 {"id":"260805","label":"ENSDF 2026-08-05","files":["dist26/ensdf_260805.zip"]},
 {"id":"260707","label":"ENSDF 2026-07-07","files":["dist26/ensdf_260707.zip"]},
@@ -90,7 +93,7 @@ KVOT_ENSDF_DATA("*","nndc",{"fetched":"2026-09-23","page":"https://www.nndc.bnl.
 {"id":"170801","label":"ENSDF 2017-08-01","files":["dist17/ensdf_170801_099.zip","dist17/ensdf_170801_199.zip","dist17/ensdf_170801_299.zip"],"parts":["1-99","100-199","200-299"]},
 {"id":"170701","label":"ENSDF 2017-07-01","files":["dist17/ensdf_170701_099.zip","dist17/ensdf_170701_199.zip","dist17/ensdf_170701_299.zip"],"parts":["1-99","100-199","200-299"]},
 {"id":"170601","label":"ENSDF 2017-06-01","files":["dist17/ensdf_170601_099.zip","dist17/ensdf_170601_199.zip","dist17/ensdf_170601_299.zip"],"parts":["1-99","100-199","200-299"]},
-{"id":"170501","label":"ENSDF 2017-05-01","files":["dist17/ensdf_170501_199.zip","dist17/ensdf_170501_299.zip"],"parts":["100-199","200-299"],"missing":["1-99"]},
+{"id":"170501","label":"ENSDF 2017-05-01","files":["dist17/ensdf_170501.099.zip","dist17/ensdf_170501_199.zip","dist17/ensdf_170501_299.zip"],"parts":["1-99","100-199","200-299"]},
 {"id":"170406","label":"ENSDF 2017-04-06","files":["dist17/ensdf_170406_099.zip","dist17/ensdf_170406_199.zip","dist17/ensdf_170406_299.zip"],"parts":["1-99","100-199","200-299"]},
 {"id":"170301","label":"ENSDF 2017-03-01","files":["dist17/ensdf_170301_099.zip","dist17/ensdf_170301_199.zip","dist17/ensdf_170301_299.zip"],"parts":["1-99","100-199","200-299"]},
 {"id":"170201","label":"ENSDF 2017-02-01","files":["dist17/ensdf_170201_099.zip","dist17/ensdf_170201_199.zip","dist17/ensdf_170201_299.zip"],"parts":["1-99","100-199","200-299"]},

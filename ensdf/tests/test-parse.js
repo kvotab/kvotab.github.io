@@ -393,7 +393,7 @@ check('the release has the whole chart', summary.release.nuclides > 3300, true);
   check('... newest first', rs.every((r, i) => !i || date(rs[i - 1]) > date(r)), true);
   check('... every file in its year\'s folder', rs.every((r) => r.files.length && r.files.every((f) => f.startsWith(`dist${r.id.slice(0, 2)}/`))), true);
   check('... a release in parts covers A = 1 on, or says what it lacks', rs.filter((r) => r.parts).every((r) => r.parts[0].startsWith('1-') || (r.missing && r.missing[0].startsWith('1-'))), true);
-  check('... the two NNDC lists without A = 1-99 are marked', rs.filter((r) => r.missing).map((r) => r.id).sort(), ['170501', '210701']);
+  check('... the one NNDC lists without A = 1-99 is marked', rs.filter((r) => r.missing).map((r) => r.id).sort(), ['210701']);
   globalThis.self = globalThis;
   globalThis.KVOT_ENSDF = P;
   new Function(fs.readFileSync(path.join(ROOT, 'ensdf/js/ensdf-open.js'), 'utf8'))();
@@ -631,7 +631,7 @@ check('names: 178m2Hf', C.name(72, 178, 2, idx.get(72, 178)).text, '178m2Hf');
       for (const said of [nm.key, nm.text, nm.long]) { const p = C.findState(idx, said); if (!p || p.z !== n.z || p.a !== n.a || p.k !== k) lost.push(said); }
     });
   }
-  check('names: no two states have the same, and each is found by its key, its text and its long name', [states, twice, lost], [4972, [], []]);
+  check('names: no two states have the same, and each is found by its key, its text and its long name', [states, twice, lost], [4979, [], []]);
   const at = (q) => { const p = C.findState(idx, q); return p && [p.z, p.a, p.k].join(); };
   check('names: the energy of a level may be up to 1 keV off, with a decimal comma, a unit or a blank for the plus', [at('Sn-124 (2324.6)'), at('124Sn (2325,01 keV)'), at('136Pm(70.0 Y)'), at('136Pm (70.0+Y)')], ['50,124,1', '50,124,1', '61,136,2', '61,136,2']);
   check('names: ... and one that no isomer lies at is none', [at('124Sn (1200)'), at('124Sn ()'), at('124mSn (2325)'), at('Sn (2325.01)'), at('60Co (58.59)')], [null, null, null, null, '27,60,1']);

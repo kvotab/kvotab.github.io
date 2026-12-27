@@ -334,7 +334,8 @@
     renderPanel();
     /* A subject of the Help needs no database, and is not kept waiting for one. */
     if (at.topic) showHelp(at.topic);
-    const wanted = startWith(at, kept && kept.sel) || state.dbKey;
+    /* The database used last, if it is one of the reader's own: a release of the site gives way to a newer one. */
+    const wanted = startWith(at, kept && kept.sel) || (state.dbKey.startsWith('b:') ? '' : state.dbKey);
     return firstDatabase(at.db, wanted, again);
   }
   const startAgain = () => begin(true);

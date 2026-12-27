@@ -409,7 +409,7 @@ check('56Cu’s positrons add up to 128 % in the file: one is counted in each de
 {
   let made = 0, most = 0, twice = 0;
   for (const n of idx.list) n.s.forEach((st, k) => { if (st.st) return; const s = itself(n.z, n.a, k); twice += s.twice.length; for (const l of s.lines) if (l.made) { made += 1; most = Math.max(most, l.i); } });
-  check(`${REL}: 669 states have the line made, of none more than two photons a decay; nine have a decay of γ rays twice over`, [made, most, twice], [669, 200, 9]);
+  check(`${REL}: 666 states have the line made, of none more than two photons a decay; nine have a decay of γ rays twice over`, [made, most, twice], [666, 200, 9]);
 }
 
 /* The lines of one data set, in place of those of the state by itself. */

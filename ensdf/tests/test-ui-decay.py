@@ -190,7 +190,7 @@ async def part_scheme():
         check('... by each arrow into a level its end point, the share of the decays and log ft: 99.88 % to 2505.7 keV, with 317.05 keV left', [x in t for x in ('317.05', '99.88', '7.512')], [True] * 3)
         check('... by each level its spin and parity, its energy and its half-life, and by a γ ray its energy and how many there are in 100 decays',
               [x in t for x in ('4+', '2505.748', '3.3 ps', '0+', '0.0', 'stable', '1173.22899.85', '1332.49299.98', '2505.6922×10−6')], [True] * 9)
-        check('... with where it is from in the drawing itself', t[-2:], ['Energies in keV, γ rays per 100 decays of 60Co. Levels are not to scale.', 'ENSDF 2026-09-01: 60CO B- DECAY (1925.28 D)'])
+        check('... with where it is from in the drawing itself', t[-2:], ['Energies in keV, γ rays per 100 decays of 60Co. Levels are not to scale.', 'ENSDF 2026-12-07: 60CO B- DECAY (1925.28 D)'])
         check('... and under it that nothing was left out', v['notes'][0], 'All 6 γ rays placed in the scheme are drawn.')
 
         # Pointing, and keeping.
@@ -278,7 +278,7 @@ async def part_scheme():
         words = [''.join(e.itertext()) for e in root.iter('{http://www.w3.org/2000/svg}text')]
         check('SVG saves the drawing at its own size, a file by itself: well formed, its colours written out, nothing in it to run or to press, and saying what it is',
               (f['name'], root.tag, 'var(' in f['text'], '<script' in f['text'], 'tabindex' in f['text'], words[0], words[2], words[-1], '1332.49299.98' in words),
-              ('decay-scheme-60Co.svg', '{http://www.w3.org/2000/svg}svg', False, False, False, 'Decay scheme of 60Co', 'Data set: 60CO B- DECAY (1925.28 D)', 'ENSDF 2026-09-01 · kvotab.se/ensdf.html', True))
+              ('decay-scheme-60Co.svg', '{http://www.w3.org/2000/svg}svg', False, False, False, 'Decay scheme of 60Co', 'Data set: 60CO B- DECAY (1925.28 D)', 'ENSDF 2026-12-07 · kvotab.se/ensdf.html', True))
         f = await page.save('scheme', 'png')
         check('... and PNG as an image', (f['name'], f['text'][1:4], len(f['text']) > 5000), ('decay-scheme-60Co.png', 'PNG', True))
 
@@ -410,9 +410,9 @@ async def part_radiation():
         f = await page.save('radiation', 'svg')
         root = ET.fromstring(f['text'])
         words = [''.join(e.itertext()) for e in root.iter('{http://www.w3.org/2000/svg}text')]
-        check('SVG saves the chart as a file that says what it is', (f['name'], 'var(' in f['text'], words[0], words[-1]), ('ensdf-260901-60Co-gamma.svg', False, 'The γ rays of 60Co by itself', 'ENSDF 2026-09-01 · kvotab.se/ensdf.html'))
+        check('SVG saves the chart as a file that says what it is', (f['name'], 'var(' in f['text'], words[0], words[-1]), ('ensdf-261207-60Co-gamma.svg', False, 'The γ rays of 60Co by itself', 'ENSDF 2026-12-07 · kvotab.se/ensdf.html'))
         f = await page.save('radiation', 'png')
-        check('... and PNG as an image', (f['name'], f['text'][1:4], len(f['text']) > 5000), ('ensdf-260901-60Co-gamma.png', 'PNG', True))
+        check('... and PNG as an image', (f['name'], f['text'][1:4], len(f['text']) > 5000), ('ensdf-261207-60Co-gamma.png', 'PNG', True))
 
         # With the daughters.
         await page.ev("ENSDFPage.select('Ra-226'); 1")
@@ -436,7 +436,7 @@ async def part_radiation():
         t = Sheet(f['text'])
         check('CSV has every line of them all, with who gives it off and the share of the decays that passes through it',
               (f['name'], f['bom'], t.about.get('daughters'), [r for r in t.rows if r[1] == '609.321'], t.column('radiation').count('gamma')),
-              ('ensdf-260901-226Ra-radiation-with-daughters.csv', True, 'with daughters under 1 y', [['gamma', '609.321', '7', '45.44', '', '214Bi', 'B-', '1', '214BI B- DECAY']], 376))
+              ('ensdf-261207-226Ra-radiation-with-daughters.csv', True, 'with daughters under 1 y', [['gamma', '609.321', '7', '45.44', '', '214Bi', 'B-', '1', '214BI B- DECAY']], 376))
         await page.choose('#nzRadKind', 'a')
         v = await page.js(RAD)
         check('its α particles with theirs', (v['label'].split(':')[0], v['rows'][0].split('|')[2] in ('218Po', '214Po'), v['captions'][0].split(' (')[0]), ('The α particles of 226Ra with daughters under 1 y', True, 'α particles per 100 decays of 226Ra'))
@@ -605,10 +605,10 @@ async def part_others():
         t = Sheet(f['text'])
         check('... the file saved is named for the two, and each row says what its data set is of and what its intensity is relative to',
               (f['name'], t.head[8], t.head[-1], {(r[1], r[8], r[-1]) for r in t.rows if r[3] == 'gamma'}),
-              ('ensdf-260901-108In-with-108mIn-radiation.csv', 'intensity is', 'the data set is of', {('108IN EC DECAY (58.0 M+39.6 M)', 'relative to the others from the same level', '108In + 108mIn')}))
+              ('ensdf-261207-108In-with-108mIn-radiation.csv', 'intensity is', 'the data set is of', {('108IN EC DECAY (58.0 M+39.6 M)', 'relative to the others from the same level', '108In + 108mIn')}))
         f = await page.save('radiation', 'svg')
         words = [''.join(e.itertext()) for e in ET.fromstring(f['text']).iter('{http://www.w3.org/2000/svg}text')]
-        check('... and so does the chart', (f['name'], words[0], 'Intensity, relative to the others from the same level' in words), ('ensdf-260901-108In-with-108mIn-gamma.svg', 'The γ rays of 108In + 108mIn', True))
+        check('... and so does the chart', (f['name'], words[0], 'Intensity, relative to the others from the same level' in words), ('ensdf-261207-108In-with-108mIn-gamma.svg', 'The γ rays of 108In + 108mIn', True))
         await page.click('#nzRadSets button', 1)
         v = await shown_sets(page, '108In', '108In')
         check('... pressed again, the nuclide’s own are back', (v['whose'], v['label'], v['heads']), ('', own['label'], own['heads']))
@@ -623,7 +623,7 @@ async def part_others():
               ([['ε → 108Cd 100 %', 'false'], ['ε → 108Cd with 108mIn', 'true']], ['108In + 108mIn', '58.0 min + 39.6 min']))
         check('... what it is of, which γ rays are drawn and what their intensities are is said under it, and in the drawing', (v['notes'][:3], v['texts'][-2:]),
               ([together('108In', '108mIn'), '26 of 688 γ rays and 14 of 194 levels are drawn: the lowest levels, with every γ ray that leaves them.', 'The data set gives each γ ray relative to the others from the same level, and not to the decays: those from different levels cannot be compared.'],
-               ['Energies in keV, γ rays relative to the others from the same level. Levels are not to scale.', 'ENSDF 2026-09-01: 108IN EC DECAY (58.0 M+39.6 M)']))
+               ['Energies in keV, γ rays relative to the others from the same level. Levels are not to scale.', 'ENSDF 2026-12-07: 108IN EC DECAY (58.0 M+39.6 M)']))
         await page.move(*await on_ray(page, '633.0'))
         check('... pointed at, 633 keV says so too', (await page.js(TIP))[:4], ['γ 633.0 keV', '100 (relative to the others from the level)', 'E2', 'from the level at 632.99 (2+) to 0.0 (0+)'])
         await page.move(20, 500)
@@ -748,14 +748,14 @@ async def part_sources():
         c = await page.js("(() => { const d = document.querySelector('.nz-cite'); return { text: d.textContent.replace(/\\s+/g, ' ').trim(), buttons: [...d.querySelectorAll('.nz-copy')].map((b) => [b.textContent, b.getAttribute('aria-label')]) }; })()")
         check('sources: 60Co’s evaluation is cited as NNDC asks, and the database for more nuclides than ten, each with a way to copy it',
               (c['text'], c['buttons']),
-              ('E. Browne and J.K. Tuli, Nucl. Data Sheets 114, 1849 (2013). CopyFor the data of more than ten nuclides: From ENSDF database as of September 1, 2026. Version available at https://www.nndc.bnl.gov/ensdfarchivals/ Copy', [['Copy', 'Copy: how the evaluation is cited'], ['Copy', 'Copy: how the database is cited']]))
+              ('E. Browne and J.K. Tuli, Nucl. Data Sheets 114, 1849 (2013). CopyFor the data of more than ten nuclides: From ENSDF database as of December 7, 2026. Version available at https://www.nndc.bnl.gov/ensdfarchivals/ Copy', [['Copy', 'Copy: how the evaluation is cited'], ['Copy', 'Copy: how the database is cited']]))
         await page.click('.nz-copy')
         s = await page.js("[window.__copied, document.querySelector('.nz-copy').textContent]")
         check('... which it does, and says so', s, [['E. Browne and J.K. Tuli, Nucl. Data Sheets 114, 1849 (2013).'], 'Copied'])
         links = await page.js("[...document.querySelectorAll('.nz-elsewhere a')].map((a) => [a.textContent, a.getAttribute('href'), a.target, a.rel])")
         out = ['_blank', 'noopener noreferrer']
         check('the same nuclide elsewhere: two tools of this site, in this tab, and three pages of NNDC’s, in another', links,
-              [['Radionuclide Decay Chains', f'{CHAINS}#Co-60;db=ensdf-260901', '', ''], ['Dose Coefficients', f'{DOSES}#nuclide=Co-60', '', ''],
+              [['Radionuclide Decay Chains', f'{CHAINS}#Co-60;db=ensdf-261207', '', ''], ['Dose Coefficients', f'{DOSES}#nuclide=Co-60', '', ''],
                ['the adopted data as printed', 'https://www.nndc.bnl.gov/ensnds/60/Co/adopted.pdf', *out], ['levels', 'https://www.nndc.bnl.gov/nudat3/getdataset.jsp?nucleus=60Co&unc=NDS', *out],
                ['decay radiation', 'https://www.nndc.bnl.gov/nudat3/decaysearchdirect.jsp?nuc=60Co&unc=NDS', *out]])
         await page.ev("ENSDFPage.select('Ni-60'); 1")
@@ -766,7 +766,7 @@ async def part_sources():
             await page.ev(f"ENSDFPage.select('{name}'); 1")
             sent[name] = await page.js(OWN)
         check('... each has the name it goes by there, 178m2Hf that of ICRP 107, and is sent only where it is: 252Es is not in ICRP 107, and 9He, whose half-life is unknown, has no chain over time', sent,
-              {'Hf-178m2': [f'{CHAINS}#Hf-178m2;db=ensdf-260901', f'{DOSES}#nuclide=Hf-178m'], 'Es-252': [f'{CHAINS}#Es-252;db=ensdf-260901'], 'He-9': []})
+              {'Hf-178m2': [f'{CHAINS}#Hf-178m2;db=ensdf-261207', f'{DOSES}#nuclide=Hf-178m'], 'Es-252': [f'{CHAINS}#Es-252;db=ensdf-261207'], 'He-9': []})
         await page.ev("ENSDFPage.select('Ni-60'); 1")
 
         # The data sets, and the decay one is of.
@@ -780,7 +780,7 @@ async def part_sources():
         nth = [i for i, r in enumerate(r for r in rows if r['go']) if r['go'].startswith('60CO B- DECAY (1925')][0]
         await page.click('#nzPaneDatasets tbody button', nth)
         v = await drawn(page, 'Decay scheme of 60Co')
-        check('60Ni’s data set “60CO B- DECAY” opens the decay it is of', (v['sel'], v['view'], v['texts'][-1]), ('27,60,0', 'scheme', 'ENSDF 2026-09-01: 60CO B- DECAY (1925.28 D)'))
+        check('60Ni’s data set “60CO B- DECAY” opens the decay it is of', (v['sel'], v['view'], v['texts'][-1]), ('27,60,0', 'scheme', 'ENSDF 2026-12-07: 60CO B- DECAY (1925.28 D)'))
         await page.click('#nzTabs [data-tab="datasets"]')
         await page.until("[...document.querySelectorAll('#nzPaneDatasets tbody button')].some((b) => /IT DECAY/.test(b.dataset.dsid))", tries=80)
         await page.ev("[...document.querySelectorAll('#nzPaneDatasets tbody button')].find((b) => /IT DECAY/.test(b.dataset.dsid)).click(); 1")
@@ -799,7 +799,7 @@ async def part_sources():
             v = await drawn(page, label)
             seen.append([v['sel'], v['texts'][-1]])
         check('a data set of nitrogen opens nitrogen, “16N” being no neutron, and the neutron’s own “1NN” the neutron', seen,
-              [['7,16,0', 'ENSDF 2026-09-01: 16N B- DECAY'], ['0,1,0', 'ENSDF 2026-09-01: 1NN B- DECAY (613.9 S)']])
+              [['7,16,0', 'ENSDF 2026-12-07: 16N B- DECAY'], ['0,1,0', 'ENSDF 2026-12-07: 1NN B- DECAY (613.9 S)']])
         cannot = lambda dsid: f'The data set {dsid} is not drawn: it lists no radiation.'
         await press('N-21', '22C B-N DECAY')
         await page.until("/^No scheme of the decay of 22C/.test(document.getElementById('nzSchemeEmpty').textContent)")
@@ -811,7 +811,7 @@ async def part_sources():
         await press('F-23', '24O B-N DECAY')
         await page.until("ENSDFPage.state.view === 'scheme' && document.querySelector('#nzSchemeNote li').textContent.startsWith('The data set')")
         v = await drawn(page, 'Decay scheme of 24O')
-        check('... or first under the decays that are, as 24O’s, which has no such line by itself', (v['decays'], v['notes'][0], plain == v['notes'][1], v['texts'][-1]), ([['β− → 24F 100 %', None]], cannot('24O B-N DECAY'), True, 'ENSDF 2026-09-01: 24O B- DECAY'))
+        check('... or first under the decays that are, as 24O’s, which has no such line by itself', (v['decays'], v['notes'][0], plain == v['notes'][1], v['texts'][-1]), ([['β− → 24F 100 %', None]], cannot('24O B-N DECAY'), True, 'ENSDF 2026-12-07: 24O B- DECAY'))
         await press('Ne-25', '26F B-N DECAY (2.2 MS)')
         v = await drawn(page, 'Decay scheme of 26mF')
         first = v['notes'][0]
@@ -1219,17 +1219,17 @@ async def part_steps():
         f = await page.save('trends', 'csv')
         t = Sheet(f['text'])
         rows = {r[0]: r for r in t.rows}
-        check('CSV: called after the line and the quantity, with what is beside it', (f['name'], f['bom'], t.about.get('of'), t.about.get('beside it')), ('ensdf-260901-Au-isotopes-Q-alpha.csv', True, 'the ground states', 'Ir, Pt, Hg, Tl'))
+        check('CSV: called after the line and the quantity, with what is beside it', (f['name'], f['bom'], t.about.get('of'), t.about.get('beside it')), ('ensdf-261207-Au-isotopes-Q-alpha.csv', True, 'the ground states', 'Ir, Pt, Hg, Tl'))
         check('... each nuclide with its value and its uncertainty in keV, how sure it is, and its half-life', (rows['177Au'][:5], rows['177Au'][6].startswith('does not agree with the values of the neighbouring nuclides, which give about 6,299 keV'), rows['176Ir'][1:4], [r[0] for r in t.rows[:41]] == [r[0] for r in t.rows if r[1] == '79']),
               (['177Au', '79', '98', '177', '56298'], True, ['77', '99', '176'], True))
         f = await page.save('trends', 'svg')
         root = ET.fromstring(f['text'])
         words = [''.join(e.itertext()) for e in root.iter('{http://www.w3.org/2000/svg}text')]
         check('SVG: the chart with what it is, what is left out of it, what the marks are and where it is from', (f['name'], 'var(' in f['text'], words[0], any(w.startswith('Without 177Au, 186Tl, whose values do not agree with those') for w in words), [w in words for w in ('stable', 'radioactive', 'estimated')], words[-1]),
-              ('ensdf-260901-Au-isotopes-Q-alpha.svg', False, 'Q(α) along the isotopes of gold (Z = 79)', True, [True] * 3, 'ENSDF 2026-09-01 · kvotab.se/ensdf.html'))
+              ('ensdf-261207-Au-isotopes-Q-alpha.svg', False, 'Q(α) along the isotopes of gold (Z = 79)', True, [True] * 3, 'ENSDF 2026-12-07 · kvotab.se/ensdf.html'))
         check('... all of it inside the picture', await page.js(PAST % json.dumps(f['text'])), [True, []])
         f = await page.save('trends', 'png')
-        check('... and PNG as an image', (f['name'], f['text'][1:4], f['size'] > 20000), ('ensdf-260901-Au-isotopes-Q-alpha.png', 'PNG', True))
+        check('... and PNG as an image', (f['name'], f['text'][1:4], f['size'] > 20000), ('ensdf-261207-Au-isotopes-Q-alpha.png', 'PNG', True))
         await page.choose('#nzTrendWhat', 's2n')
         t = Sheet((await page.save('trends', 'csv'))['text'])
         s = {r[0]: r[4:8] for r in t.rows}

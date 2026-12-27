@@ -1569,7 +1569,7 @@ async def part_compare(p):
     await p.key('Tab')
     offers = "[...document.querySelectorAll('#dcCompareStart [data-add]')].map((b) => b.dataset.add)"
     await p.need(f"({offers}).includes('system')", 'what can be compared')
-    p.check('an empty list says what the settings ask for and what goes beside it', [await p.ev("/Cs-137 ingested/.test(document.getElementById('dcCompareStart').innerText)"), [o.split(':')[0] for o in await p.ev(offers)]], [True, ['system', 'forms', 'routes', 'decay', 'settings']])
+    p.check('an empty list says what the settings ask for and what goes beside it, the decay data of each release among it', [await p.ev("/Cs-137 ingested/.test(document.getElementById('dcCompareStart').innerText)"), [o.split(':')[0] for o in await p.ev(offers)]], [True, ['system', 'forms', 'routes', 'decay', 'decay', 'settings']])
     # (pressed twice, the second time while the other system's radionuclides are still on their way)
     await p.ev("(() => { const b = document.querySelector('#dcCompareStart [data-add=\"system\"]'); b.click(); b.click(); })()")
     listed = lambda n: f"document.querySelectorAll('#dcCompareTables input[type=radio]').length === {n}"
@@ -1906,7 +1906,7 @@ async def part_radon(p):
     await p.press('label:has(> input[name="dcRadonKind"][value="radon"])')
     mine = ['0.1', '0.2', '0.55', '120', '6500']
     p.check('and radon again what was typed for it, with the hours as they are now', [await p.settle(fields, mine), (await result())[0]], [mine, [float(x) for x in mine]])
-    await p.choose('#dcRadonDecay', 'ensdf:260901')
+    await p.choose('#dcRadonDecay', 'ensdf:261207')
     await p.settle(ready, False)
     p.check('other decay data leave what is typed as it is', await p.ev(fields), mine)
     await p.choose('#dcRadonDecay', '')

@@ -7,7 +7,7 @@ here, in a fresh profile:
 
   - the menu and what the page starts on: ICRP 107, its own chain with
     nothing left out, the bar between the header and what is laid out below;
-  - ENSDF 2026-09-01: the element list holds its radioactive states, the
+  - ENSDF 2026-12-07: the element list holds its radioactive states, the
     chain of U-238 is the one ensdf-core.js builds (234Th feeding 234mPa),
     nothing in it sits on anything else (nor in Kr-101's, where beta-delayed
     neutrons put members one mass number apart), the title and the header
@@ -227,9 +227,9 @@ async def main():
             check([g for g, _ in menu] == ['Built into the page', 'ENSDF on this site', 'ENSDF at NNDC: download, then open'],
                   'the menu groups, in order, got %r' % ([g for g, _ in menu],))
             check(groups.get('Built into the page') == ['icrp'], 'ICRP 107 is the one database built in')
-            check('b:260901' in groups.get('ENSDF on this site', []), 'the release on this site is offered')
+            check('b:261207' in groups.get('ENSDF on this site', []), 'the release on this site is offered')
             nndc = groups.get('ENSDF at NNDC: download, then open', [])
-            check(len(nndc) >= 100 and 'n:0403' in nndc and 'n:260901' not in nndc,
+            check(len(nndc) >= 100 and 'n:0403' in nndc and 'n:261207' not in nndc,
                   'NNDC\'s archive back to 2004, less the release on this site: %d entries' % len(nndc))
             # The time axis: a span given in days or minutes is turned into
             # the half-lives' own years, of 365.242196 days, so one half-life
@@ -248,14 +248,14 @@ async def main():
             check(abs(boxes[1][0] - boxes[0][1]) < 1 and abs(boxes[2][0] - boxes[1][1]) < 1.5 and abs(boxes[3][0] - boxes[1][1]) < 1.5,
                   'the bar should sit under the header, the graph and the list under the bar: %r' % (boxes,))
 
-            # ── ENSDF 2026-09-01 ─────────────────────────────────────────────
-            await pick(session, 'b:260901')
-            await settle("DB.key === 'b:260901' && !!chainMade && CY.nodes().length > 5", session)
+            # ── ENSDF 2026-12-07 ─────────────────────────────────────────────
+            await pick(session, 'b:261207')
+            await settle("DB.key === 'b:261207' && !!chainMade && CY.nodes().length > 5", session)
             s = await state(session)
             size = await ev('DB.ensdf.states.size', session)
-            check(s['ensdf'] and s['sub'] == 'ENSDF 2026-09-01' and 'ENSDF 2026-09-01' in s['title'],
+            check(s['ensdf'] and s['sub'] == 'ENSDF 2026-12-07' and 'ENSDF 2026-12-07' in s['title'],
                   'the header and the title should name the release, got %r / %r' % (s['sub'], s['title']))
-            check(s['status'] == 'ENSDF 2026-09-01 · %s radioactive states' % format(size, ','), 'the status line, got %r' % (s['status'],))
+            check(s['status'] == 'ENSDF 2026-12-07 · %s radioactive states' % format(size, ','), 'the status line, got %r' % (s['status'],))
             check(s['settings'] and s['chain'] == ['0', 'iso'] and s['selected'] == 'U-238',
                   'U-238 stays, with ENSDF\'s own chain settings, isomers under a second left out: %r' % (s,))
             tree = json.loads(await ev("""JSON.stringify((() => {
@@ -344,7 +344,7 @@ async def main():
               document.querySelector('#chartSaveMenu [data-command="chart-csv"]').click();
               for (let i = 0; i < 40 && text === null; i++) await new Promise(r => setTimeout(r, 50));
               window.saveAs = keep; return text; })()""", session) or ''
-            check('Data source,ENSDF 2026-09-01' in csv and 'Chain settings,all branches,all but isomers < 1 s' in csv,
+            check('Data source,ENSDF 2026-12-07' in csv and 'Chain settings,all branches,all but isomers < 1 s' in csv,
                   'the CSV names the release and the chain settings: %r' % (csv[:200],))
 
             # ── The search, as the Chart of Nuclides reads names ─────────────
@@ -388,11 +388,11 @@ async def main():
             check(await ev("CHAIN_RECORDS === null && CY.getElementById('U-238').data('IC') === 7", session), 'and the whole chain again')
 
             # ── The choice is remembered ─────────────────────────────────────
-            await pick(session, 'b:260901')
-            await settle("DB.key === 'b:260901' && !!chainMade", session)
+            await pick(session, 'b:261207')
+            await settle("DB.key === 'b:261207' && !!chainMade", session)
             await ev("window.__reloaded = true; 1", session)
             await cmd('Page.reload', {'ignoreCache': True}, session)
-            ok = await settle("!window.__reloaded && typeof DB !== 'undefined' && DB.key === 'b:260901' && !dbLoading && CY.nodes().length > 5", session)
+            ok = await settle("!window.__reloaded && typeof DB !== 'undefined' && DB.key === 'b:261207' && !dbLoading && CY.nodes().length > 5", session)
             s = await state(session)
             check(bool(ok) and s['selected'] == 'U-238' and s['settings'], 'the release chosen comes back after a reload: %r' % (s,))
             check(not s['userError'] and not s['banner'], 'and nothing is reported on the way: %r' % ((s['userError'], s['banner']),))
@@ -420,10 +420,10 @@ async def main():
             h3 = json.loads(await ev("JSON.stringify(CY.nodes().map(n => n.id() + ':' + n.data('type')))", session))
             check(h3 == ['H-3:1', 'He-3:0'], 'the chain of H-3 from the file: %r' % (h3,))
             await ev("document.getElementById('dbForget').click(); 1", session)
-            await settle("DB.key === 'b:260901' && !dbLoading", session)
+            await settle("DB.key === 'b:261207' && !dbLoading", session)
             s = await state(session)
             left = await ev("KVOT_ENSDF_SOURCES.IDB.list().then(l => l.length)", session)
-            check(s['db'] == 'b:260901' and not s['forget'] and left == 0
+            check(s['db'] == 'b:261207' and not s['forget'] and left == 0
                   and not await ev("!!document.querySelector('#dbSelect optgroup[label=\"ENSDF opened in this browser\"]')", session),
                   'Forget lets it go and goes back to the release on this site: %r, %r kept' % (s, left))
 
@@ -439,7 +439,7 @@ async def main():
             check(over and bool(ok) and not await ev("document.body.classList.contains('rdc-dropping')", session),
                   'a dropped file opens as the database, the drop zone shown while it is over the page')
             await ev("document.getElementById('dbForget').click(); 1", session)
-            await settle("DB.key === 'b:260901' && !dbLoading", session)
+            await settle("DB.key === 'b:261207' && !dbLoading", session)
 
             # ── A release at NNDC ────────────────────────────────────────────
             await pick(session, 'n:250101')
@@ -451,7 +451,7 @@ async def main():
             check(get['open'] and get['title'] == 'ENSDF 2025-01-01 from NNDC'
                   and get['links'] == ['https://www.nndc.bnl.gov/ensdfarchivals/distributions/dist25/ensdf_250101.zip'],
                   'the dialog names the file to download: %r' % (get,))
-            check(get['db'] == 'b:260901' and get['menu'] == 'b:260901', 'and the page stays on the database in use: %r' % (get,))
+            check(get['db'] == 'b:261207' and get['menu'] == 'b:261207', 'and the page stays on the database in use: %r' % (get,))
             await ev("document.getElementById('dbGetClose').click(); 1", session)
             await pick(session, 'n:120307')
             await settle("document.getElementById('dbGet').open", session)
@@ -468,7 +468,7 @@ async def main():
         # ── A phone ──────────────────────────────────────────────────────────
         target, session = await open_page(390, 664, mobile=True)
         try:
-            await settle("typeof DB !== 'undefined' && DB.key === 'b:260901' && !dbLoading && CY.nodes().length > 5", session)
+            await settle("typeof DB !== 'undefined' && DB.key === 'b:261207' && !dbLoading && CY.nodes().length > 5", session)
             await asyncio.sleep(0.6)
             phone = json.loads(await ev("""JSON.stringify((() => {
               const r = (q) => document.querySelector(q).getBoundingClientRect();

@@ -25,8 +25,9 @@
   2021 NNDC published each one in parts by mass number (_099, _199, _299 --
   in 2004 _070, _130, _180, _293), since 2022 as one zip. Left out are the
   _upd zips (the changes since the release before, not a database), XUNDL
-  (unevaluated data) and the loose .upd files. A release NNDC lists without
-  one of its parts is marked `missing` with the mass numbers it lacks.
+  (unevaluated data), the loose .upd files and the empty A_*.zip of 2005. A
+  release NNDC lists without one of its parts is marked `missing` with the
+  mass numbers it lacks.
 */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -44,8 +45,8 @@ const index = process.argv[2]
     return r.json();
   });
 
-/* ensdf_YYMMDD.zip, ensdf_YYMMDD_099.zip, ENSDF_YYMM_099.zip */
-const NAME = /^ensdf_(\d{4}|\d{6})(?:_(\d{3}))?\.zip$/i;
+/* ensdf_YYMMDD.zip, ensdf_YYMMDD_099.zip, ENSDF_YYMM_099.zip; and ensdf_170501.099.zip, as NNDC has one of them */
+const NAME = /^ensdf_(\d{4}|\d{6})(?:[_.](\d{3}))?\.zip$/i;
 const groups = new Map();
 for (const { year, files } of index.distributions || []) {
   for (const file of files || []) {

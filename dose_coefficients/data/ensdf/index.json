@@ -1,6 +1,12 @@
 {
  "releases": [
   {
+   "id": "261207",
+   "label": "ENSDF 2026-12-07",
+   "release": "261207",
+   "nuclides": 1376
+  },
+  {
    "id": "260901",
    "label": "ENSDF 2026-09-01",
    "release": "260901",

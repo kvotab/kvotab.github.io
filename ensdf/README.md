@@ -68,7 +68,7 @@ folder.
 | `js/ensdf-ui*.js` | the page, in files that share one object (`ensdf-ui-core.js` lists them) |
 | `js/ensdf-open.js`, `js/ensdf-worker.js` | opening an ENSDF release or file of your own, held in a worker |
 | `js/ensdf-sources.js`, `js/ensdf-menu.js` | the releases on the site, those opened and NNDC's archive, and the menu that offers them |
-| `data/260901/` | the 2026-09-01 release of ENSDF, as the page reads it: a summary, a file for each mass number, and `lines.js`, their γ rays and α particles with an intensity per 100 decays (1.2 MB, read when nuclides are first looked for by energy) |
+| `data/261207/`, `data/260901/` | the 2026-12-07 release of ENSDF, which the page opens, and the 2026-09-01 one, each as the page reads it: a summary, a file for each mass number, and `lines.js`, their γ rays and α particles with an intensity per 100 decays (1.2 MB, read when nuclides are first looked for by energy) |
 | `data/releases.js`, `data/nndc.js` | the releases on the site, and the list of NNDC's archive (file names and links only) |
 | `scripts/gen-ensdf.mjs` | builds `data/<release>/` from a release zip as NNDC publishes it; `--lines <release>` writes `lines.js` again from the files of each mass number. After a new release, `tests/test-select.js` says which names in `js/ensdf-select.js` it changes |
 | `scripts/gen-ensdf-archive.mjs` | writes `data/nndc.js` from NNDC's archive index |
@@ -76,15 +76,15 @@ folder.
 | `tests/` | the tests |
 
 Radiation is kept under the state that gives it off, and every decay data set
-that lists any is shown: in the 2026-09-01 release 4,021 of 4,232, fission
+that lists any is shown: in the 2026-12-07 release 4,026 of 4,237, fission
 apart; the other 211 list none. `finish()` in `js/ensdf-parse.js` gives each
 its state, by the energy the data set has for its parent, or, where the adopted
 levels have it at another (`113RU B- DECAY (0.51 S)`), by its half-life and
 spin.
 
-126 of them are not of one of a nuclide's listed states by itself. 62 were
-measured on two or three isomers together (`108IN EC DECAY (58.0 M+39.6 M)`),
-62 are of a level that the reader does not count as an isomer, which takes the
+Of those of the 2026-09-01 release 126 are not of one of a nuclide's listed
+states by itself. 62 were measured on two or three isomers together
+(`108IN EC DECAY (58.0 M+39.6 M)`), 62 are of a level that the reader does not count as an isomer, which takes the
 evaluators' mark or a microsecond (`43S IT DECAY (415 NS)`), and two are of
 atoms stripped of electrons (`163DY[+66] B- DECAY (48 D)`). The Radiation tab
 and the decay scheme offer these beside the state's own (`othersOf()` in
@@ -94,10 +94,10 @@ energy per decay or the chains, and Find nuclides leaves them out.
 Which of a daughter's isomers the decays of a state end in, and the energy it
 gives off per decay, are worked out from its decay data sets (`feedingOf()` and
 `datasetEmission()` in `js/ensdf-parse.js`). Many leave something out, and that
-is worked out from what they have. Of 3,582 data sets used, 541 of them of
-isomeric transition, 290 give no feedings of excited levels:
-`balancedFeedings()` finds them from the γ rays, from the top level down. In
-413 the feedings add up to more than all decays, and the upper limits among
+is worked out from what they have. Of 3,582 data sets used in the 2026-09-01
+release, 541 of them of isomeric transition, 290 give no feedings of excited
+levels: `balancedFeedings()` finds them from the γ rays, from the top level
+down. In 413 the feedings add up to more than all decays, and the upper limits among
 them give way first. In 13 they are per 100 decays of the parent already,
 though the `N` record would have them multiplied by the branching once more;
 `feedingFactor()` tells these by the γ rays, which have a normalisation of
@@ -116,7 +116,7 @@ the reader assumes.
 What rests on a limit is a limit too. `lifeSign()` and `turnedSign()` in
 `js/ensdf-core.js` give the sign of a half-life in seconds, turned round where
 the file has the width of a level, and that of what is divided by it; where two
-limits pull opposite ways, as in the heat of a gram of 72Fe, nothing is given.
+limits pull opposite ways, as in the heat of a gram of 95Br, nothing is given.
 In a chain a branch counts by `counts` and is drawn by `pct`: an upper limit
 counts as far as the other branches leave room, and the one branch without a
 percentage has what they leave. Of several data sets of one decay that have a
@@ -129,13 +129,13 @@ level, 69Ge (397.96) or 124Sn (2325.01), so that every state has a name that
 
 A value of the file is shown as the file has it, also where it cannot be right:
 `doubtful()` in `js/ensdf-derive.js` finds 52 Q-values and separation energies
-in this release that those of the neighbouring nuclides contradict, and the
+in the 2026-12-07 release that those of the neighbouring nuclides contradict, and the
 page says so beside each, leaves it grey on the chart and out of the Trends
 tab's curves, and reckons nothing from it.
 
 An energy that rests on found or scaled feedings is flagged (`emitx`), and so
 is one that is too low, because a way of decay is left out or less than nine in
-ten of the decays are accounted for: 431 states in this release. A state whose
+ten of the decays are accounted for: 430 states in the 2026-12-07 release. A state whose
 data do not tell has none, nor has one whose decays are all fission.
 `tests/test-parse.js` says how the energies agree with ICRP Publication 107 and
 whether a state gives off more than its decays have. It and the pages read

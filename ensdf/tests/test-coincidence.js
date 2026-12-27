@@ -83,7 +83,7 @@ check('a ray that others come with in less than one in a hundred of its decays i
   ((s) => CO.pairs(s, 62).free.map((i) => s.rays[i].e))(made({ rays: { 500: { 1: '0.1' }, 290: { 1: '0.1' }, 210: { 1: '0.1' } } })), [100]);
 
 /* ---------------------------------------------------------------- 2 */
-const DIR = path.join(ROOT, 'ensdf/data/260901/a');
+const DIR = path.join(ROOT, 'ensdf/data/261207/a');
 const files = new Map();
 const FILES = fs.readdirSync(DIR).filter((f) => f.endsWith('.js'));
 function file(a) {
@@ -135,7 +135,7 @@ function thrown(s, times, seed) {
 {
   const TIMES = 200000, far = [];
   let compared = 0, worst = 0;
-  const sets = [[152, 63, '152EU EC DECAY (13'], [152, 63, '152EU B- DECAY (13'], [133, 56, '133BA EC DECAY'], [214, 83, '214BI B- DECAY'], [166, 67, '166HO B- DECAY (1.20'], [110, 47, '110AG B- DECAY (24'], [177, 71, '177LU B- DECAY (16'], [99, 42, '99MO B- DECAY']];
+  const sets = [[152, 63, '152EU EC DECAY (13'], [152, 63, '152EU B- DECAY (13'], [133, 56, '133BA EC DECAY'], [214, 83, '214BI B- DECAY'], [166, 67, '166HO B- DECAY (1132'], [110, 47, '110AG B- DECAY (24'], [177, 71, '177LU B- DECAY (16'], [99, 42, '99MO B- DECAY']];
   sets.forEach(([a, z, dsid], n) => {
     const rad = setOf(a, z, dsid), s = schemeOf(rad), { balanced, count } = thrown(s, TIMES, 1000 + n);
     /* Rays without an intensity are not thrown, and pairs of them not compared. */
@@ -205,7 +205,7 @@ check('99Mo: the isomer 99mTc breaks the cascade', (() => { const rad = setOf(99
   console.log(`      ${listed.toLocaleString('en')} pairs in ${sets.toLocaleString('en')} data sets, ${(100 * about / listed).toFixed(0)} % of them only about right; ${(own / 1e6).toFixed(1)} s of the processor's time, ${(most / 1000).toFixed(0)} ms at most for one (${(cpu.user / 1e6).toFixed(1)} s in all)`);
   check('the release: no pair comes more often than either of its rays, and the later ray never leaves a level over the one the first ends in', over.slice(0, 5), []);
   check('... and a ray is listed with those that the drawing leaves in full when it is pointed at', differ.slice(0, 5), []);
-  check('... in the 2,772 data sets of more than one γ ray that is not fission’s', [sets, listed], [2772, 394955]);
+  check('... in the 2,775 data sets of more than one γ ray that is not fission’s', [sets, listed], [2775, 395933]);
   check('... none takes a quarter of a second', most < 250000, true);
   /* It is to tell where one may matter: a twentieth or more. */
   const large = cc.filter((x) => x[0] >= 0.05), told = cc.filter((x) => x[1] >= 0.05);

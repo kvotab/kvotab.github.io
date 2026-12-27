@@ -231,13 +231,14 @@
     ].join('\n');
   }
 
-  /* The report as a message in the reader's own mail program, for them to address: whom to is at the foot of the site's
-     pages, and the dialog says so. A message longer than this is cut by some programs. */
+  /* The report as a message in the reader's own mail program, for them to send. A message longer than this is cut by
+     some programs. */
+  const REPORT_TO = 'pa@kvotab.se';
   const MOST_MAILED = 1500;
   function mailAddress() {
     const text = $('nzReportText').value;
     const cut = text.length > MOST_MAILED ? `${text.slice(0, MOST_MAILED)}\n… (the rest: press Copy, and paste it here)` : text;
-    $('nzReportMail').href = `mailto:?subject=${encodeURIComponent('Chart of Nuclides: a problem')}&body=${encodeURIComponent(cut)}`;
+    $('nzReportMail').href = `mailto:${REPORT_TO}?subject=${encodeURIComponent('Chart of Nuclides: a problem')}&body=${encodeURIComponent(cut)}`;
   }
 
   /* ---------------------------------------------------------------------

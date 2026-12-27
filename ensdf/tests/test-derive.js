@@ -171,7 +171,7 @@ const at = (name) => { const s = C.findState(idx, name); return { ...s, nuc: idx
   check('... the Q(β⁻) of 31K, 149Lu and 214U, which is the energy of their electron capture', ['31K', '149Lu', '214U'].map((n) => why(n, 'qb')), Array(3).fill(['isobars', null]));
   check('... of a Q(ε), which is the Q(β⁻) of the isobar with a proton less turned round, what is wrong with that, turned round with it', [why('210Th', 'qe'), V.doubtful(idx, 72, 149, 'qe'), why('120Sn', 'qe')], [['neighbours', 5.3], { why: 'isobars' }, null]);
   check('... and the separation energies of A = 105, which are all negative there, though 105Rh lives 35 h', ['105Zr', '105Mo', '105Ru', '105Rh', '105Pd'].map((n) => (why(n, 'sn') || [])[0]), Array(5).fill('unbound'));
-  check('... 52 of its 13,074 values in all, and none of a stable nuclide but 105Pd', [V.doubts(idx), idx.shown.filter((n) => n.s[0] && n.s[0].st && V.FIELDS.some((f) => V.doubtful(idx, n.z, n.a, f))).map((n) => `${n.z},${n.a}`)], [52, ['46,105']]);
+  check('... 52 of its 13,177 values in all, and none of a stable nuclide but 105Pd', [V.doubts(idx), idx.shown.filter((n) => n.s[0] && n.s[0].st && V.FIELDS.some((f) => V.doubtful(idx, n.z, n.a, f))).map((n) => `${n.z},${n.a}`)], [52, ['46,105']]);
 }
 {
   /* Q(2 beta-), MeV, from "New calculations for phase space factors involved in double beta decay", arXiv:1307.0290. */
@@ -209,17 +209,17 @@ const at = (name) => { const s = C.findState(idx, name); return { ...s, nuc: idx
   check('signs: of a product, both ways round: the limit’s, of two that pull the same way the narrower, and none of two that do not', signs.map((p) => signs.map((q) => V.product(p, q) ?? 'x').join('.')),
     ['.≈.<.≤.>.≥', '≈.≈.<.≤.>.≥', '<.<.<.<.x.x', '≤.≤.<.≤.x.x', '>.>.x.x.>.>', '≥.≥.x.x.>.≥']);
   const gram = (name) => { const { a, st } = at(name), g = V.activity(st, a); return g && g.sign; };
-  check('... the activity of a gram is at most so much where the half-life is at least so much: 72Fe (≥ 150 ns), 34Ne (> 60 ns), 24N (< 52 ns), 175m1Ta (≤ 100 ns), 28F (about 0.046 as), 60Co', ['72Fe', '34Ne', '24N', '175m1Ta', '28F', '60Co'].map(gram), ['≤', '<', '>', '≥', '≈', '']);
+  check('... the activity of a gram is at most so much where the half-life is at least so much: 95Br (≥ 150 ns), 34Ne (> 60 ns), 24N (< 52 ns), 175m1Ta (≤ 100 ns), 28F (about 0.046 as), 60Co', ['95Br', '34Ne', '24N', '175m1Ta', '28F', '60Co'].map(gram), ['≤', '<', '>', '≥', '≈', '']);
   check('... and a level of less than 300 keV lives more than so long, so that a gram of 7H has less than so many', [C.lifeSign(at('7H').st), gram('7H'), C.halfLifeAlt(at('7H').st), C.lifeSign(at('8Be').st), C.halfLifeAlt(at('8Be').st).slice(0, 4)], ['>', '<', 'T½ > 1.52×10⁻²¹ s from the width', '', 'T½ ≈']);
   check('... none for a stable one, or one whose half-life is not known', [gram('12C'), V.activity({ ts: undefined }, 5), V.activity(null, 5)], [null, null, null]);
   const warm = (name) => { const { a, st } = at(name), h = V.heat(st, a); return h && [h.gSign, Number.isFinite(h.perG), h.sign]; };
   check('... the heat of a gram has the sign of both: 137Cs; 252Cf, whose fissions are not counted; 151Eu, which lives at least so long; 250Cm, about so long and not all counted', ['137Cs', '252Cf', '151Eu', '250Cm'].map(warm), [['', true, ''], ['≥', true, '≥'], ['≤', true, ''], ['≥', true, '≥']]);
-  check('... of 72Fe, which lives at least so long and gives off at least so much, nothing is known by the gram, and at least so much by the TBq', warm('72Fe'), ['', false, '≥']);
+  check('... of 95Br, which lives at least so long and gives off at least so much, nothing is known by the gram, and at least so much by the TBq', warm('95Br'), ['', false, '≥']);
   const all = idx.list.flatMap((n) => n.s.map((st) => [n, st])).filter(([, st]) => !st.st && st.ts > 0);
   const count = {};
   for (const [, st] of all) { const s = C.lifeSign(st); count[s] = (count[s] || 0) + 1; }
-  check(`${REL}: how the half-lives are known: 211 of them as limits or as about so much`, count, (c) => c[''] === 4282 && c['>'] === 120 && c['<'] === 42 && c['≈'] === 27 && c['≥'] === 21 && c['≤'] === 1);
-  check(`${REL}: those whose heat by the gram nothing can be said of, for the half-life and the energy are limits that pull it opposite ways`, all.filter(([n, st]) => { const h = V.heat(st, n.a); return h && !Number.isFinite(h.perG); }).map(([n, st]) => C.asciiText(C.name(n.z, n.a, n.s.indexOf(st), n).text)), ['72Fe', '95Br', '96Br']);
+  check(`${REL}: how the half-lives are known: 206 of them as limits or as about so much`, count, (c) => c[''] === 4291 && c['>'] === 116 && c['<'] === 42 && c['≈'] === 27 && c['≥'] === 20 && c['≤'] === 1);
+  check(`${REL}: those whose heat by the gram nothing can be said of, for the half-life and the energy are limits that pull it opposite ways`, all.filter(([n, st]) => { const h = V.heat(st, n.a); return h && !Number.isFinite(h.perG); }).map(([n, st]) => C.asciiText(C.name(n.z, n.a, n.s.indexOf(st), n).text)), ['95Br', '96Br']);
 }
 {
   const f = (name) => V.fission(at(name).st);

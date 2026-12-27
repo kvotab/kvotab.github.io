@@ -209,7 +209,7 @@
     if (!state.source) return;
     const cur = entry();
     const name = state.sel ? nameIn(state.sel).text : '';
-    const here = { nz: 1, db: state.source.key, sel: state.sel, root: state.root, name, dir: state.chainOpt.dir, view: state.view, tab: state.tab };
+    const here = { nz: 1, db: state.source.key, older: state.source.key.startsWith('b:') && state.source.key !== ui.newestRelease(), sel: state.sel, root: state.root, name, dir: state.chainOpt.dir, view: state.view, tab: state.tab };
     const same = cur && ['sel', 'root'].every((f) => alike(cur[f], here[f]) || (!cur[f] && !here[f]));
     const go = !!cur && !same && GOES.includes(from) && !(STEPS.includes(from) && lastFrom === from);
     const address = `#${addressHash(false)}`;
@@ -229,9 +229,14 @@
     document.title = titleText();
   }
 
+  /* The database of a place in the history. One that was seen in the newest release of its day is shown in the newest of
+     today ('b:' until the releases are known), and only one that was seen in an older release goes back to that. */
+  const databaseOf = (p) => (p.db && p.db.startsWith('b:') && !p.older ? ui.newestRelease() || 'b:' : p.db || '');
+
   /* A place from the history, as it was left: with its database, if that is still to be had. */
   async function goTo(p) {
-    if (p.db && state.source && p.db !== state.source.key && ui.hasDatabase(p.db)) await ui.switchDb(p.db);
+    const key = databaseOf(p);
+    if (key && state.source && key !== state.source.key && ui.hasDatabase(key)) await ui.switchDb(key);
     /* Unless another has been asked for meanwhile. */
     if (!entry() || entry().i === p.i) show(p);
   }
@@ -347,13 +352,13 @@
   /**
    * @param {Object} at - what the address says, readAddress()'s
    * @param {Object|null} kept - the nuclide selected when the page was last left
-   * @returns {string} the key of the database that the history has the place in: '' for none
+   * @returns {string} the key of the database that the history has the place in: 'b:' for the site's newest release, '' for none
    */
   function startWith(at, kept) {
     first = { at, kept };
     const p = entry();
     if (p) histIndex = p.i || 0;
-    return (p && p.db) || '';
+    return p ? databaseOf(p) : '';
   }
   /* The first place of a visit: an entry of the page's own history (a reload, or Back from another page to one of its
      places); otherwise what the address says; otherwise the nuclide selected when the page was last left. */

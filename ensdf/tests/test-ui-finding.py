@@ -245,9 +245,9 @@ async def part_names():
             s = await page.js(SUGGEST)
             said[text] = (s['open'], s['bad'], s['why'], s['value'], s['sel'], s['focus'])
         check('a name that is like nothing offers nothing, and Enter says so under the field, marks it, and leaves the nuclide as it was, the keyboard in the field',
-              said['xx99'], (False, 'true', 'There is no nuclide called “xx99” in ENSDF 2026-09-01. Write 60Co, Co-60, cobalt-60 or 99mTc, or an energy such as 661.7 keV.', 'xx99', '27,60,0', 'field'))
+              said['xx99'], (False, 'true', 'There is no nuclide called “xx99” in ENSDF 2026-12-07. Write 60Co, Co-60, cobalt-60 or 99mTc, or an energy such as 661.7 keV.', 'xx99', '27,60,0', 'field'))
         check('... an isotope there is none of is told with the ones there are, and an isomer there is none of as that', (said['Cs-200'][2], said['Co-60m4'][2]),
-              ('200Cs is not in ENSDF 2026-09-01, which has caesium from A = 112 to 152.', '60Co has no isomer m4 in ENSDF 2026-09-01.'))
+              ('200Cs is not in ENSDF 2026-12-07, which has caesium from A = 112 to 152.', '60Co has no isomer m4 in ENSDF 2026-12-07.'))
         place = await page.js("""(() => { const b = document.getElementById('nzSearchBad').getBoundingClientRect(), f = document.getElementById('nzSearch').getBoundingClientRect(), t = document.elementFromPoint(b.x + 20, b.y + b.height / 2);
           return [b.top >= f.bottom - 1 && b.top < f.bottom + 12, b.right <= innerWidth, !!(t && t.closest('#nzSearchBad')), document.getElementById('nzSearch').getAttribute('aria-describedby') === 'nzSearchBad' || document.getElementById('nzSearch').getAttribute('aria-errormessage') === 'nzSearchBad']; })()""")
         check('... on a line under the field, over what is below it, that the field names as its explanation', place, [True, True, True, True])
@@ -305,7 +305,7 @@ async def part_energy():
         check('... sixty of them listed, with a button for the rest; it can be saved and shown on the chart, and the examples are gone', (v['groups'], v['more'], v['save'], v['chart'], v['empty'], v['notes']), (60, 'Show all 96 nuclides', True, True, False, 3))
         check('... the strongest first, said by the heading; names set with <sup>', (v['sort'], v['sups'] >= 60), ([['I (%)', 'descending']], True))
         n = await page.js("""(async () => { const S = KVOT_ENSDF_SOURCES, L = KVOT_ENSDF_LINES;
-          const rd = L.ready(await S.loadScriptData('260901', 'lines', S.DATA_DIR + '260901/lines.js'));
+          const rd = L.ready(await S.loadScriptData('261207', 'lines', S.DATA_DIR + '261207/lines.js'));
           return L.find(rd, ENSDFPage.state.idx, { kind: 'g', energies: [661.7], tol: 1, minI: 0, minLifeS: 0 }).groups.length; })()""")
         check('... as many as ensdf-lines.js finds in the release’s file of lines', n, 96)
         await page.click('[data-on-click="nz:linesAll"]')
@@ -313,7 +313,7 @@ async def part_energy():
         check('"Show all" lists every one, and the keyboard goes on from the list', (v['groups'], v['more'], await page.ev("document.activeElement !== document.body")), (96, None, True))
 
         # Several energies, and how they are told apart.
-        TWO = '13 nuclides have γ rays within 1 keV of 1173.2 and 1332.5 keV, each of them. 87 have one at 1173.2, 67 have one at 1332.5.' + MIXTURE
+        TWO = '13 nuclides have γ rays within 1 keV of 1173.2 and 1332.5 keV, each of them. 86 have one at 1173.2, 67 have one at 1332.5.' + MIXTURE
         await page.retype('#nzLinesE', '1173.2 1332.5')
         v = await found(page, TWO)
         check('two energies: only nuclides with a line at each of them, 60Co first with both, and the count at each energy',
@@ -339,7 +339,7 @@ async def part_energy():
         await page.until("/The first 6 energies/.test(document.getElementById('nzLinesSum').textContent)", tries=200, pause=.05)
         v = await page.js(LINES)
         check('six energies at the most are looked for, and none found says so with the count at each',
-              (v['sum'].startswith('No nuclide has γ rays within 1 keV of 100, 200, 300, 400, 500 and 600 keV, each of them. 119 have one at 100,'), v['sum'].endswith('The first 6 energies are looked for.' + MIXTURE), v['groups'], v['save'], v['chart'], v['bad']),
+              (v['sum'].startswith('No nuclide has γ rays within 1 keV of 100, 200, 300, 400, 500 and 600 keV, each of them. 120 have one at 100,'), v['sum'].endswith('The first 6 energies are looked for.' + MIXTURE), v['groups'], v['save'], v['chart'], v['bad']),
               (True, True, 0, False, False, ''))
         await page.click('[data-on-click="nz:linesAsPeaks"]')
         await page.need("ENSDFPage.state.finder", 'the spectrum', 'peaks')
@@ -459,8 +459,8 @@ async def part_marked():
         check('marked: CSV saves the search as a file named after it, with a byte order mark for Excel', (f['name'], f['bom']), ('ensdf-gamma-609.3-351.9-keV.csv', True))
         check('... what was asked first: the release, the radiation, the energies, the ±, the intensity and the half-life',
               (s.title, {k: s.about.get(k) for k in ('Database', 'Radiation', 'Energies asked for (keV)', 'Tolerance (keV)', 'Intensity at least (% of decays)', 'Half-life at least')}),
-              ('Nuclides by the energy of a line', {'Database': 'ENSDF 2026-09-01', 'Radiation': 'gamma rays', 'Energies asked for (keV)': '609.3 351.9', 'Tolerance (keV)': '1', 'Intensity at least (% of decays)': 'any', 'Half-life at least': '1 y'}))
-        n = await page.js("""(async () => { const S = KVOT_ENSDF_SOURCES, L = KVOT_ENSDF_LINES, rd = L.ready(await S.loadScriptData('260901', 'lines', S.DATA_DIR + '260901/lines.js'));
+              ('Nuclides by the energy of a line', {'Database': 'ENSDF 2026-12-07', 'Radiation': 'gamma rays', 'Energies asked for (keV)': '609.3 351.9', 'Tolerance (keV)': '1', 'Intensity at least (% of decays)': 'any', 'Half-life at least': '1 y'}))
+        n = await page.js("""(async () => { const S = KVOT_ENSDF_SOURCES, L = KVOT_ENSDF_LINES, rd = L.ready(await S.loadScriptData('261207', 'lines', S.DATA_DIR + '261207/lines.js'));
           return L.find(rd, ENSDFPage.state.idx, { kind: 'g', energies: [609.3, 351.9], tol: 1, minI: 0, minLifeS: 31556926 }).groups.reduce((n, g) => n + g.lines.length, 0); })()""")
         check('... then a row a line, every line found and not only those the list shows, with the nuclide that gives it off and the share through it',
               (s.head, s.rows[0], len(s.rows) == n > 15), (['nuclide', 'Z', 'A', 'half-life', 'half-life (s)', 'energy asked for (keV)', 'gamma energy (keV)', 'difference (keV)', 'intensity (% of the nuclide’s decays)', 'at least', 'given off by', 'decay', 'share of the nuclide’s decays through it'],
@@ -591,7 +591,7 @@ async def part_gathered():
         ways = await page.js("[...document.querySelectorAll('#nzLinesSum button')].map((b) => [b.textContent, b.dataset.onClick])")
         check('gathered: a file of lines that does not arrive is said, with a way to try again, and one round it: the files it was taken from',
               (v['sum'], ways, v['groups'], v['save'], v['empty']),
-              ('The lines of ENSDF 2026-09-01 could not be read: its list of lines did not arrive. Try again, or read the 297 files they are taken from, which takes longer', [['Try again', 'nz:linesAgain'], ['read the 297 files they are taken from', 'nz:linesGather']], 0, False, False))
+              ('The lines of ENSDF 2026-12-07 could not be read: its list of lines did not arrive. Try again, or read the 297 files they are taken from, which takes longer', [['Try again', 'nz:linesAgain'], ['read the 297 files they are taken from', 'nz:linesGather']], 0, False, False))
         # Everything the summary line says on the way, however briefly.
         await page.ev("""window.__said = []; new MutationObserver(() => window.__said.push(document.getElementById('nzLinesSum').textContent))
           .observe(document.getElementById('nzLinesSum'), { childList: true, characterData: true, subtree: true }); 1""")
@@ -600,10 +600,10 @@ async def part_gathered():
         await page.until("/mass number 180/.test(document.getElementById('nzLinesSum').textContent)", tries=1200, pause=.05)
         v = await page.js(LINES)
         said = await page.js("window.__said")
-        check('... while those are read, how far it has come is said', any(t.startswith('Reading the lines of ENSDF 2026-09-01: ') and t.endswith(' of 297 mass numbers…') for t in said), True)
+        check('... while those are read, how far it has come is said', any(t.startswith('Reading the lines of ENSDF 2026-12-07: ') and t.endswith(' of 297 mass numbers…') for t in said), True)
         check('... a file among them that does not arrive is asked for six times, and then there is no list that is short of its lines: the view says which, with a way to try again',
               (v['sum'], v['groups'], v['save'], v['empty'], sum(1 for u in page.asked if u.split('?')[0].endswith('/a/180.js'))),
-              ('The lines of ENSDF 2026-09-01 could not be read: the file of mass number 180 did not arrive. Try again', 0, False, False, 6))
+              ('The lines of ENSDF 2026-12-07 could not be read: the file of mass number 180 did not arrive. Try again', 0, False, False, 6))
         await page.call('Network.setBlockedURLs', {'urls': ['*/lines.js']})
         await page.click('#nzLinesSum [data-on-click="nz:linesAgain"]')
         await page.until("/could not be read: its list/.test(document.getElementById('nzLinesSum').textContent)", tries=600, pause=.05)
@@ -635,7 +635,7 @@ async def part_gathered():
         rows = await page.js("[...document.querySelectorAll('#nzSuggest li .nz-sug-name')].map((e) => e.textContent)")
         check('the search offers what the database on show has (h: 3H, then 3He)', rows, ['3H', '3He'])
         await page.key('Escape')
-        await page.choose('#nzDb', 'b:260901')
+        await page.choose('#nzDb', 'b:261207')
         await page.need("ENSDFPage.state.source.kind", 'the release again', 'builtin')
         v = await found(page, ONE)
         check('back to the release, the view answers from its lines again', v['sum'], ONE)
@@ -762,7 +762,7 @@ async def part_lives():
         cf = dict(zip(sh.head, next(r for r in sh.rows if r[0] == '252Cf')))
         check('CSV saves the list in the order it is shown, what was asked for first, with a row a state and the half-life in seconds too',
               (f['name'], f['bom'], sh.title, sh.about['Database'], sh.about['Listed'], sh.column('nuclide') == s['names'], [cf[k] for k in ('Z', 'A', 'level (keV)', 'half-life', 'uncertainty', 'half-life (s)', 'decays (%)', 'spontaneous fission, share of the decays (%)')]),
-              ('ensdf-half-lives-sf.csv', True, 'Nuclides by half-life and decay', 'ENSDF 2026-09-01', f"{s['rows']} nuclides and isomers with spontaneous fission in at least 1 % of their decays", True, ['98', '252', '0.0', '2.647 Y', '3', '83531200', 'α 96.898 %; SF 3.102 %', '3.102']))
+              ('ensdf-half-lives-sf.csv', True, 'Nuclides by half-life and decay', 'ENSDF 2026-12-07', f"{s['rows']} nuclides and isomers with spontaneous fission in at least 1 % of their decays", True, ['98', '252', '0.0', '2.647 Y', '3', '83531200', 'α 96.898 %; SF 3.102 %', '3.102']))
         n = s['rows']
         await page.click('#nzFoundOnChart')
         await page.need("ENSDFPage.state.view", 'the chart', 'chart')
@@ -812,7 +812,7 @@ async def part_diffs():
         v = await listed(page, 'differ from ICRP')
         facts = {r.split('|')[0]: r.split('|')[1:] for r in v['first']}
         check('... and then the half-lives that are 5 % or more from those of the publication are listed, the furthest apart first',
-              (v['sum'], v['rows'], v['heads'], v['sort']), ('37 of 1,252 half-lives differ from ICRP Publication 107 by 5 % or more.', 37, ['Nuclide', 'T½ here', 'T½ in ICRP 107', 'Difference'], [['Difference', 'descending']]))
+              (v['sum'], v['rows'], v['heads'], v['sort']), ('38 of 1,252 half-lives differ from ICRP Publication 107 by 5 % or more.', 38, ['Nuclide', 'T½ here', 'T½ in ICRP 107', 'Difference'], [['Difference', 'descending']]))
         check('... each beside the publication’s, in the same unit: 60Fe 2.62 against 1.5 million years, 97Tc 4.21 against 2.6',
               (facts['60Fe'], facts['97Tc'], facts['123Te'][2]), (['2.62×106 y 4', '1.5×106 y', '+74.7 %'], ['4.21×106 y 16', '2.6×106 y', '+61.9 %'], '> +15,200 %'))
         check('... and what is stable in only one of the two, and where the two have the ground state and the isomer the other way round, is under the list',
@@ -838,7 +838,7 @@ async def part_diffs():
               (v['sum'].endswith('energies per decay of nuclides with a half-life of 1 y or more differ from ICRP Publication 107 by 5 % or more.'), v['heads'], [r for r in v['first'] if r.startswith('228Ra')]),
               (True, ['Nuclide', 'T½', 'MeV here', 'MeV in ICRP 107', 'Difference', 'Mostly in'], ['228Ra|5.75 y 3|0.0245|0.0163|+50.8 %|photons']))
         await page.choose('#nzDiffsWhat', 'only')
-        ONLY = '9 nuclides and isomers of ENSDF 2026-09-01 with a half-life of 1 y or more are not in ICRP Publication 107. Every nuclide and isomer of ICRP Publication 107 with a half-life of 1 y or more is in ENSDF 2026-09-01.'
+        ONLY = '9 nuclides and isomers of ENSDF 2026-12-07 with a half-life of 1 y or more are not in ICRP Publication 107. Every nuclide and isomer of ICRP Publication 107 with a half-life of 1 y or more is in ENSDF 2026-12-07.'
         v = await listed(page, 'not in ICRP')
         check('nuclides that only one of the two has: nine that live a year or more, all double beta emitters or as good as stable, and none the other way; the per cent has no say and is gone',
               (v['sum'], v['rows'], await page.ev("document.getElementById('nzDiffsLeastField').getClientRects().length")), (ONLY, 9, 0))
@@ -860,11 +860,11 @@ async def part_others():
         await page.choose('#nzLinesKind', 'diffs')
         await listed(page, 'ICRP')
         menu = await page.js("[...document.getElementById('nzDiffsWith').options].map((o) => o.textContent)")
-        check('others: a database that was opened is compared with the publication or the site’s release, and is not offered itself', (menu, here in menu), (['ICRP Publication 107', 'ENSDF 2026-09-01'], False))
-        await page.ev(pick_with('ENSDF 2026-09-01'))
-        v = await listed(page, 'from ENSDF 2026-09-01')
+        check('others: a database that was opened is compared with the publication or the site’s release, and is not offered itself', (menu, here in menu), (['ICRP Publication 107', 'ENSDF 2026-12-07', 'ENSDF 2026-09-01'], False))
+        await page.ev(pick_with('ENSDF 2026-12-07'))
+        v = await listed(page, 'from ENSDF 2026-12-07')
         check('... 3H, given 10 years in the file opened, is 18.8 % under the 12.32 of the release', (v['sum'], v['first']),
-              ('1 of 1 half-life differs from ENSDF 2026-09-01 by 5 % or more.', ['3H|10.00 y 2|12.32 y 2|−18.8 %']))
+              ('1 of 1 half-life differs from ENSDF 2026-12-07 by 5 % or more.', ['3H|10.00 y 2|12.32 y 2|−18.8 %']))
         await open_zip(page, 'ensdf_980101.zip', fixture_zip_b64([(' 12.32 Y   2 ', ' 20.00 Y   2 ')]))
         await page.need("ENSDFPage.state.source.label !== %s && ENSDFPage.state.source.kind !== 'builtin'" % json.dumps(here), 'the second opened')
         now = await page.ev("ENSDFPage.state.source.label")
@@ -1584,7 +1584,7 @@ async def part_panel():
             saved[tab_name] = await page.save(tab_name, 'csv')
         check('each tab has one Save menu, its own, inside the panel and with no tooltip', places, {k: [1, k, True, 'Save', ''] for k in ('nuclide', 'levels', 'radiation', 'datasets')})
         check('... which saves a file named after the release, the nuclide and what is in it, with a byte order mark',
-              [(saved[k]['name'], saved[k]['bom']) for k in saved], [('ensdf-260901-60Co-facts.csv', True), ('ensdf-260901-60Co-levels.csv', True), ('ensdf-260901-60Co-radiation.csv', True), ('ensdf-260901-60Co-datasets.csv', True)])
+              [(saved[k]['name'], saved[k]['bom']) for k in saved], [('ensdf-261207-60Co-facts.csv', True), ('ensdf-261207-60Co-levels.csv', True), ('ensdf-261207-60Co-radiation.csv', True), ('ensdf-261207-60Co-datasets.csv', True)])
         lv = Sheet(saved['levels']['text'])
         await page.click('#nzTabs [data-tab="levels"]')
         await page.need("!!document.querySelector('#nzPaneLevels table tbody tr')", 'the levels')
@@ -1618,20 +1618,20 @@ async def part_panel():
         iso = Sheet(f['text'])
         own = {r[iso.head.index('energy (keV)')]: r[6] for r in iso.rows if r[iso.head.index('radiation')] == 'gamma'}
         check('an isomer’s radiation is saved under its own name, with its own lines (60mCo: the 58.6 keV transition, 1332 keV in a quarter of a per cent of decays, no 1173 keV)',
-              (f['name'], own.get('58.603'), own.get('1332.492'), '1173.228' in own), ('ensdf-260901-60mCo-radiation.csv', '2.065', '0.25', False))
+              (f['name'], own.get('58.603'), own.get('1332.492'), '1173.228' in own), ('ensdf-261207-60mCo-radiation.csv', '2.065', '0.25', False))
         await page.pick('Ni-60')
         await page.until("document.querySelector('#nzPaneRadiation').textContent.includes('stable')", tries=100, pause=.05)
         check('a nuclide with no radiation has nothing to save there (60Ni)', await page.ev("[...document.querySelectorAll('#nzPanel [data-save] .nz-pop-btn')].some((b) => b.getClientRects().length > 0)"), False)
         # What is worked out from a limit is a limit too, and a share of the decays is the one the file states.
         said = {}
         await page.click('#nzTabs [data-tab="nuclide"]')
-        for name in ['17N', '72Fe', '151Eu', '19Ne', '254Es', '7H', '124Sn (2325.01)']:
+        for name in ['17N', '95Br', '151Eu', '19Ne', '254Es', '7H', '124Sn (2325.01)']:
             await page.pick(name)
             said[name] = {**await page.js(FACTS), 'state': await page.js("document.getElementById('nzStateBox').hidden ? '' : document.getElementById('nzState').selectedOptions[0].textContent"),
                           'Q': await page.js("(() => { const tr = [...document.querySelectorAll('#nzPaneNuclide table.nz-kv tr')].find((r) => r.cells[0].textContent === 'Q(ε)'); return tr ? tr.cells[1].innerText.replace(/\\s+/g, ' ').trim() : ''; })()")}
         check('... the partial half-life of a delayed decay goes by the share stated: 17N, 95.1 % of 4.173 s', said['17N']['Decay'], lambda t: 'partial T½ 4.39 s' in t and t.count('partial') == 1)
-        check('... of a half-life of at least so much, the activity is at most, and a partial half-life at least; the heat of a gram, whose limits pull both ways, is not there: 72Fe',
-              [said['72Fe'][k] for k in ('Specific activity', 'Decay heat')] + ['≥ 5.43' in said['72Fe']['Decay']], ['≤ 3.87×1028 Bq/g', '≥ 0.452 W/TBq', True])
+        check('... of a half-life of at least so much, the activity is at most, and a partial half-life at least; the heat of a gram, whose limits pull both ways, is not there: 95Br',
+              [said['95Br'][k] for k in ('Specific activity', 'Decay heat')] + ['partial T½ ≥ 4.41×10−7 s' in said['95Br']['Decay']], ['≤ 2.93×1028 Bq/g', '≥ 0.437 W/TBq', True])
         check('... 151Eu has the most that a gram may give', [said['151Eu'][k] for k in ('Specific activity', 'Decay heat')], ['≤ 5.15×10−5 Bq/g', '≤ 1.62×10−17 W/g · 0.315 W/TBq'])
         check('... a half-life from the width of a level has its sign turned round: 7H', [said['7H'][k] for k in ('Half-life', 'Specific activity')], ['< 300 keV = T½ > 1.52×10−21 s from the width (given as a level width)', '< 3.92×1043 Bq/g'])
         check('... with daughters that fission or have a share as a limit the heat is at least so much: 254Es', said['254Es']['Decay heat'], '72 W/g · 1.04 W/TBq ≥ 86.1 W/g with 250m2Bk, 250m1Bk, 250Bk')

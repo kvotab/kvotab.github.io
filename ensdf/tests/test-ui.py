@@ -89,9 +89,9 @@ async def part_start():
           sel: window.__key(ENSDFPage.state.sel), who: document.getElementById('nzWho').textContent, zna: document.getElementById('nzZna').textContent,
           canvas: !!document.querySelector('#nzChart canvas'), title: document.title, status: document.getElementById('nzStatus').textContent, wait: document.getElementById('nzWait').getClientRects().length === 0,
           busy: document.querySelector('.nz-main').getAttribute('aria-busy') })""")
-        check('the built-in release loads', info['label'], 'ENSDF 2026-09-01')
+        check('the built-in release loads', info['label'], 'ENSDF 2026-12-07')
         check('the chart has the whole chart of nuclides', info['shown'], lambda n: n > 3300)
-        check('... and the toolbar says how many nuclides and data sets there are', info['status'], 'ENSDF 2026-09-01 · 3,396 nuclides · 19,679 data sets')
+        check('... and the toolbar says how many nuclides and data sets there are', info['status'], 'ENSDF 2026-12-07 · 3,398 nuclides · 19,700 data sets')
         check('the half-life legend has 13 entries', info['legend'], 13)
         check('the address selects a nuclide (#60Co)', info['sel'], '27,60,0')
         check('the panel names it, by its symbol and in words, and so does the window', (info['who'], info['zna'], info['title']), ('60Co cobalt-60', 'Z 27 · N 33 · A 60', '60Co · Chart of Nuclides (ENSDF) — kvot ab'))
@@ -133,15 +133,15 @@ async def part_start():
 
         # ------------------------------------------------------ a decay the adopted level does not give
         # Marked on the Nuclide tab, with why: an excited state given no decay
-        # decays by gamma emission (72mGa, IT); a ground state's only open beta
+        # decays by gamma emission (32mNa, IT); a ground state's only open beta
         # branch is taken from the Q-values (235Ac, beta-minus); and the state's
         # own decay data sets come before both (68mCu, IT and beta-minus).
         said = {}
-        for name in ('Ga-72m', 'Ac-235', 'Cu-68m'):
+        for name in ('Na-32m', 'Ac-235', 'Cu-68m'):
             await page.pick(name)
             said[name] = await page.js("""[...document.querySelectorAll('#nzPaneNuclide .nz-modes li')].filter((li) => li.querySelector('.nz-sub')).map((li) => li.firstElementChild.parentNode.textContent.replace(/\\s+/g, ' ').trim())""")
-        check('a decay ENSDF does not give is marked and says why: IT for an excited state given none (72mGa), the Q-values for a ground state (235Ac)',
-              (said['Ga-72m'][0], said['Ac-235'][0]), lambda s: s[0].startswith('IT 100 %') and 'an excited state with no decay given decays by gamma emission' in s[0]
+        check('a decay ENSDF does not give is marked and says why: IT for an excited state given none (32mNa), the Q-values for a ground state (235Ac)',
+              (said['Na-32m'][0], said['Ac-235'][0]), lambda s: s[0].startswith('IT 100 %') and 'an excited state with no decay given decays by gamma emission' in s[0]
               and s[1].startswith('β− 100 %') and 'inferred from the Q-values; not stated in ENSDF' in s[1])
         check('... and one that only the state’s own decay data sets give (68mCu) says that, with their share',
               said['Cu-68m'][:2], lambda s: s[0].startswith('IT 86 %') and s[1].startswith('β− 14 %') and all('by its decay data set' in x for x in s))
@@ -861,7 +861,7 @@ async def part_mixture():
         check('... and a half-life of which the database has only a limit, which is taken for the half-life itself', notes['248Bk'], 'The database has only a limit of the half-life of these, and it is taken as it stands: 248Bk (> 9 y).')
 
         # An address with amounts: a stable nuclide has none in becquerel.
-        await page.goto(f'{BASE}#226Ra;tab=inventory;db=260901;amounts=226Ra:1MBq,206Pb:5,210Pb:2kBq')
+        await page.goto(f'{BASE}#226Ra;tab=inventory;db=261207;amounts=226Ra:1MBq,206Pb:5,210Pb:2kBq')
         await page.need("!!document.querySelector('#nzPaneInventory .nz-inv-table input')", 'the inventory of a link')
         fields = {k: v for k, v in (await page.js(FIELDS)).items() if not v.startswith(' ')}
         check('an address that gives a stable nuclide an activity has it told, and shows it nowhere', (fields, await page.ev("document.getElementById('failureBanner').textContent.includes('could not be read: 206Pb:5')")), ({'88,226,0': '1 MBq', '82,210,0': '2 kBq'}, True))
@@ -1192,7 +1192,7 @@ async def part_databases():
         await page.goto(BASE + '#3H')
         await page.need("!!document.querySelector('#nzDb optgroup[label^=\"At NNDC\"]')", 'NNDC’s archive in the menu')
         nn = await page.js("(() => { const g = document.querySelector('#nzDb optgroup[label^=\"At NNDC\"]'); return [...g.children].map((o) => o.value); })()")
-        check('the menu lists the NNDC archive, back to 2004, less what is on this site', (len(nn) >= 100, 'n:0403' in nn, 'n:260901' in nn), (True, True, False))
+        check('the menu lists the NNDC archive, back to 2004, less what is on this site', (len(nn) >= 100, 'n:0403' in nn, 'n:261105' in nn, 'n:261207' in nn, 'n:260901' in nn), (True, True, True, False, False))
         LOOK = """({ open: document.getElementById('nzGet').open, title: document.getElementById('nzGetTitle').textContent, links: [...document.querySelectorAll('#nzGetBody a')].map((a) => a.href), text: document.getElementById('nzGetBody').textContent,
           button: document.getElementById('nzGetOpen').textContent, value: document.getElementById('nzDb').value, source: ENSDFPage.state.source.key, warned: !!document.querySelector('#nzGetBody .nz-note-warn') })"""
 
@@ -1203,17 +1203,41 @@ async def part_databases():
         one = await ask('n:250101')
         await page.click('[data-on-click="nz:getClose"]')
         check('choosing a release that is not here offers its download, and stays on the database in use', [one[k] for k in ('title', 'links', 'value', 'source')],
-              ['ENSDF 2025-01-01 from NNDC', ['https://www.nndc.bnl.gov/ensdfarchivals/distributions/dist25/ensdf_250101.zip'], 'b:260901', 'b:260901'])
+              ['ENSDF 2025-01-01 from NNDC', ['https://www.nndc.bnl.gov/ensdfarchivals/distributions/dist25/ensdf_250101.zip'], 'b:261207', 'b:261207'])
         check('... and Close closes it', await page.ev("document.getElementById('nzGet').open"), False)
         parts = await ask('n:120307')
         await page.click('[data-on-click="nz:getClose"]')
         check('a release in parts lists every part with its mass numbers', ([a.split('/')[-1] for a in parts['links']], 'A = 1–99' in parts['text'], parts['button']), (['ensdf_120307_099.zip', 'ensdf_120307_199.zip', 'ensdf_120307_299.zip'], True, 'Open the downloaded files…'))
-        partial = await ask('n:170501')
+        partial = await ask('n:210701')
         # "Open the downloaded file" closes the dialog and brings up the file picker.
         picked = await page.js("""(() => { const click = HTMLInputElement.prototype.click; let picked = ''; HTMLInputElement.prototype.click = function () { picked = this.id; };
           document.getElementById('nzGetOpen').click(); HTMLInputElement.prototype.click = click; return [document.getElementById('nzGet').open, picked]; })()""")
         check('an incomplete one says what it lacks', partial['warned'], True)
         check('"Open the downloaded files" closes the dialog and brings up the file picker', picked, [False, 'nzFile'])
+
+        # ------------------------------------------------------ the releases on the site
+        # The newest is what a visit begins with. An older one is on show for as long as it was asked for: chosen in the menu
+        # it is there after a reload and by Back, and the next visit has the newest again.
+        NOW = "[ENSDFPage.state.source.key, document.getElementById('nzDb').value, window.__key(ENSDFPage.state.sel)]"
+        await page.choose('#nzDb', 'b:260901')
+        await page.need('ENSDFPage.state.source.key', 'the older release', 'b:260901')
+        old = await page.js(NOW)
+        await page.reload()
+        again = await page.js(NOW)
+        check('an older release on the site can be chosen, and is still on show after a reload', (old, again), (['b:260901', 'b:260901', '1,3,0'],) * 2)
+        await page.ev("history.replaceState(null, '', location.pathname); 1")
+        await page.reload()
+        check('... and the next visit begins with the newest', (await page.js(NOW))[:2], ['b:261207'] * 2)
+        # A tab that was open when a newer release came has its place from the release that was the newest then.
+        await page.goto(BASE + '#60Co')
+        await page.ev("(() => { const { older, ...was } = history.state; history.replaceState({ ...was, db: 'b:260901' }, ''); const kept = JSON.parse(localStorage.getItem('kvot-ensdf-v1')); localStorage.setItem('kvot-ensdf-v1', JSON.stringify({ ...kept, dbKey: 'b:260901' })); return 1; })()")
+        await page.reload()
+        check('a page left open since before the newest came, and loaded again, has the newest', await page.js(NOW), ['b:261207', 'b:261207', '27,60,0'])
+        await page.goto(BASE + '#72Fe;db=260901')
+        named = await page.js("[ENSDFPage.state.source.key, ENSDFPage.state.idx.get(26, 72).s[0].t]")
+        await page.goto(BASE + '#72Fe')
+        check('a link that names the older release has it, and the next address the newest: 72Fe', (named, await page.js("[ENSDFPage.state.source.key, ENSDFPage.state.idx.get(26, 72).s[0].t]")), (['b:260901', '150 NS'], ['b:261207', '19 MS']))
+        await page.goto(BASE + '#H-3')
 
         # ------------------------------------------------------ a file of one's own
         zipped = fixture_zip_b64()
@@ -1223,7 +1247,8 @@ async def part_databases():
         opened = await page.js(f"[ENSDFPage.state.idx.get(1, 3).s[0].t, {LIST}, document.getElementById('nzManage').hidden, document.getElementById('nzStatus').textContent, window.__key(ENSDFPage.state.sel)]")
         check('an ENSDF zip opens, named after its release date, read from the file and not the built-in data', opened[0], '12.32 Y')
         dated = lambda rows: [[k, re.sub(r'\(opened \d{4}-\d\d-\d\d\)', '(opened DAY)', t)] for k, t in rows]
-        two = [['b:', 'ENSDF 2026-09-01 (on this site)'], ['s:', 'ENSDF 2099-01-01 (opened DAY)']]
+        site = [['b:', 'ENSDF 2026-12-07 (on this site)'], ['b:', 'ENSDF 2026-09-01 (on this site)']]
+        two = [*site, ['s:', 'ENSDF 2099-01-01 (opened DAY)']]
         check('... joins the database menu, with the day it was opened and a button for what has been, and the nuclide stays', (dated(opened[1]), opened[2], opened[4]), (two, False, '1,3,0'))
         # The page's own address names the database while a link brought it; here it was opened, and is remembered.
         await page.goto(BASE)
@@ -1234,16 +1259,16 @@ async def part_databases():
         row = await page.js("document.getElementById('nzBasesBody').textContent.replace(/\\s+/g, ' ').trim()")
         check('Opened… lists what has been opened: its name, the file it was read from, and how large it is', row, lambda t: 'ENSDF 2099-01-01' in t and 'ensdf_990101.zip' in t)
         await page.click('#nzBasesBody [data-on-click="nz:baseForget"]')
-        await page.need("ENSDFPage.state.source.key", 'the built-in release again', 'b:260901')
+        await page.need("ENSDFPage.state.source.key", 'the built-in release again', 'b:261207')
         left = await page.js(f"KVOT_ENSDF_SOURCES.IDB.list().then((l) => [{LIST}, document.getElementById('nzManage').hidden, l.length])")
-        check('forgetting it goes back to the built-in release, and nothing of it is kept', left, [two[:1], True, 0])
+        check('forgetting it goes back to the built-in release, and nothing of it is kept', left, [site, True, 0])
         # The dialog is still open, and nothing outside it can be pressed: the way back is in it.
         said = await page.ev("document.getElementById('nzUndoText').textContent")
         await page.click('#nzUndo [data-on-click="nz:undo"]')
         back = await page.until('ENSDFPage.state.source.label', 'ENSDF 2099-01-01', tries=60, pause=.1)
         check('... Undo can be pressed while the dialog is open, and has it back, on show as it was', (said, back, await page.ev("document.getElementById('nzBases').open"), await page.js('KVOT_ENSDF_SOURCES.IDB.list().then((l) => l.length)')), ('ENSDF 2099-01-01 is forgotten.', 'ENSDF 2099-01-01', True, 1))
         await page.click('#nzBasesBody [data-on-click="nz:baseForget"]')
-        await page.need("ENSDFPage.state.source.key", 'the built-in release once more', 'b:260901')
+        await page.need("ENSDFPage.state.source.key", 'the built-in release once more', 'b:261207')
         await page.key('Escape')
         check('... and the dialog closed, the keyboard is on the menu, since the button that opened it is gone', await page.until('document.activeElement.id', 'nzDb', tries=40, pause=.05), 'nzDb')
 
@@ -1256,8 +1281,8 @@ async def part_databases():
         await page.ev("KVOT_ENSDF_SOURCES.IDB.put = window.__put; 1")
         key = await page.ev('ENSDFPage.state.source.key')
         listed = await page.js(LIST)
-        await page.choose('#nzDb', 'b:260901')
-        await page.need('ENSDFPage.state.source.key', 'the built-in release', 'b:260901')
+        await page.choose('#nzDb', 'b:261207')
+        await page.need('ENSDFPage.state.source.key', 'the built-in release', 'b:261207')
         await page.choose('#nzDb', key)
         await page.need('ENSDFPage.state.source.key', 'the one opened, chosen again', key)
         check('where the browser keeps nothing, the database opened is in the menu for the visit, and says so', (key[:2], listed[-1]), ('o:', ['o:', 'ENSDF 2099-01-01 (this visit only)']))

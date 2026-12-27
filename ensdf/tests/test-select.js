@@ -200,7 +200,7 @@ const byLife = S.compare(idx, icrp, { what: 'life', least: 5, asIcrp: true });
 check('... each of the 1,252 has its state in the release', [byLife.compared, byLife.alone.length], [1252, 0]);
 const diff = (z, a, k = 0, r = byLife) => { const x = r.rows.find((y) => y.z === z && y.a === a && y.k === k); return x ? Math.round(x.d * 10) / 10 : null; };
 check('... 60Fe, 79Se, 59Ni and 146Sm have other half-lives now, 137Cs and 14C have not', [diff(26, 60), diff(34, 79), diff(28, 59), diff(62, 146), diff(55, 137), diff(6, 14)], [74.7, 10.8, -24.8, -34, null, null]);
-check('... with any difference asked for, those that have none are not among them', [byLife.compared, S.compare(idx, icrp, { least: 0 }).rows.length], [1252, 501]);
+check('... with any difference asked for, those that have none are not among them', [byLife.compared, S.compare(idx, icrp, { least: 0 }).rows.length], [1252, 504]);
 check('... nineteen in twenty agree to five per cent', byLife.rows.length / byLife.compared, (v) => v < 0.05);
 check('... the ground states of 134Pr and 178Ta are its isomers', [[59, 134], [73, 178]].map(([z, a]) => byLife.turned.some((r) => r.z === z && r.a === a && r.k === 0)), [true, true]);
 check('... and none of those named the other way round differs for that', byLife.rows.filter((r) => r.turned).length, 0);

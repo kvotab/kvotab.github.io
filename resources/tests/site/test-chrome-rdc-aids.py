@@ -611,18 +611,18 @@ async def card(p):
     check('Start the chain here draws its chain, with an address', await p.ev('location.hash'), '#Y-90')
 
     # ENSDF, whose isomer Bi-213m has no half-life; and the names the two databases have for an isomer.
-    await p.go('#Bi-213;db=ensdf-260901')
+    await p.go('#Bi-213;db=ensdf-261207')
     await p.press_circle('Bi-213')
     c = await p.settle(CARD, lambda v: bool(v) and v['title'] == 'Bi-213')
     check('with ENSDF, what comes to Bi-213 there', c['sections']['Comes from'], [['IT', 'Bi-213m', '100%*', '?'], ['β-', 'Pb-213', '100%', '10.2 m'], ['α', 'At-217', '99.99%', '32.6 ms']])
     check('  and what it decays to', sorted(b[:2] for b in c['sections']['Decays to']), [['α', 'Tl-209'], ['β-', 'Po-213']])
     await way('Bi-213m')
     message = await p.settle("[document.querySelector('.failure-banner-text').textContent, CY.nodes().first().id()]", lambda v: 'Bi-213m' in v[0])
-    check('  one with no half-life there: said, and the chain stays', message, ['Bi-213m has no half-life in ENSDF 2026-09-01, so no chain can start from it.', 'Bi-213'])
+    check('  one with no half-life there: said, and the chain stays', message, ['Bi-213m has no half-life in ENSDF 2026-12-07, so no chain can start from it.', 'Bi-213'])
     for name, what, says in (('Be-11', 'estimated', {'Alpha': '–', 'Electrons, beta too': '≈ 4.653 MeV', 'Photons': '≈ 1.751 MeV', 'Together': '≈ 6.403 MeV'}),
                              ('Rn-207', 'known only in part', {'Alpha': '≥ 1.313 MeV', 'Electrons, beta too': '≥ 0.1762 MeV', 'Photons': '≥ 0.6462 MeV', 'Together': '≥ 2.135 MeV'}),
                              ('Be-15', 'not known', 'The decay data sets give no energies.')):
-        await p.go(f'#{name};db=ensdf-260901')
+        await p.go(f'#{name};db=ensdf-261207')
         await p.press_circle(name)
         c = await p.settle(CARD, lambda v: bool(v) and v['title'] == name)
         check(f'  {name}, whose energies are {what}: it says so', c['sections']['Energy of a decay'], says)
@@ -1162,11 +1162,11 @@ async def address(p):
     check('  and the page opened plainly', await other.js('chainMembers()'), ['Cs-137', 'Ba-137m', 'Ba-137'])
 
     # A link to a release of ENSDF, and links that cannot be followed.
-    await other.go('#Sr-90;db=ensdf-260901')
-    check('a link to a release of ENSDF reads it', await other.js("[DB.key, chainMembers(), document.getElementById('dbSelect').value, localStorage.getItem('kvot.rdc.db')]"), ['b:260901', ['Sr-90', 'Y-90', 'Zr-90'], 'b:260901', None])
+    await other.go('#Sr-90;db=ensdf-261207')
+    check('a link to a release of ENSDF reads it', await other.js("[DB.key, chainMembers(), document.getElementById('dbSelect').value, localStorage.getItem('kvot.rdc.db')]"), ['b:261207', ['Sr-90', 'Y-90', 'Zr-90'], 'b:261207', None])
     await give(other, 'Sr-90', '7')
     await other.reload()
-    check('  loaded again, it has the amounts it had', await other.js("[DB.key, chainKeep().ic, location.hash]"), ['b:260901', {'Sr-90': 7}, '#Sr-90;db=ensdf-260901'])
+    check('  loaded again, it has the amounts it had', await other.js("[DB.key, chainKeep().ic, location.hash]"), ['b:261207', {'Sr-90': 7}, '#Sr-90;db=ensdf-261207'])
     said = "[CY.nodes().first().id(), document.getElementById('rdc-status').textContent]"
     await other.go('#Xx-999')
     check('a nuclide there is not', await other.js(said), ['U-238', 'There is no “Xx-999” with a half-life in ICRP Publication 107; this is the chain of U-238.'])
@@ -1186,10 +1186,10 @@ async def address(p):
     await slow.cmd('Page.addScriptToEvaluateOnNewDocument', {'source': """Object.defineProperty(window, 'KVOT_ENSDF_SOURCES', { configurable: true, set(all) {
       const own = all.builtinSource; all.builtinSource = (rel) => new Promise((go) => { window.__go = () => { const read = own(rel); go(read); return read.then(() => 1); }; });
       Object.defineProperty(window, 'KVOT_ENSDF_SOURCES', { value: all }); } });"""})
-    for then, first, what in (('#Th-232;db=ensdf-260901', ['Th-232', 'b:260901'], 'in the same database: shown when that is read'), ('#Th-232;db=icrp107', ['Th-232', 'icrp'], 'in another: shown at once, and the first is not wanted any more')):
+    for then, first, what in (('#Th-232;db=ensdf-261207', ['Th-232', 'b:261207'], 'in the same database: shown when that is read'), ('#Th-232;db=icrp107', ['Th-232', 'icrp'], 'in another: shown at once, and the first is not wanted any more')):
         await slow.cmd('Page.navigate', {'url': 'about:blank'})
         await slow.until("location.href === 'about:blank'")
-        await slow.cmd('Page.navigate', {'url': URL + '#Ra-226;db=ensdf-260901'})
+        await slow.cmd('Page.navigate', {'url': URL + '#Ra-226;db=ensdf-261207'})
         await slow.need('!!window.__go', 'the release asked for')
         await slow.ev(f"location.hash = '{then}'; 1")
         now = '[CY.nodes().nonempty() ? CY.nodes().first().id() : null, DB.key]'

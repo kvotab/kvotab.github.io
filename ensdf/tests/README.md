@@ -95,19 +95,18 @@ Four parts:
    226Ra grown in from 230Th the same in both),
    the list of NNDC's archive in `nndc.js` (2004-03 to the release on this
    site, newest first, every part of a split release covering A = 1 on or
-   saying what it lacks -- NNDC lists 2017-05-01 and 2021-07-01 without
-   A = 1-99), the names opened files get (`ensdf_250101.zip`,
+   saying what it lacks -- NNDC lists 2021-07-01 without A = 1-99), the names opened files get (`ensdf_250101.zip`,
    `ensdf_120307_099.zip`, `ENSDF_0410_099.zip`) matching that list,
    a cross-check of every branch against the ICRP Publication
    107 data in `resources/js/rndecaydata.js` — at least 1460 of its 1508
-   nuclides must agree (1468 do for the 2026-09-01 release: 1214 of the 1249
+   nuclides must agree (1468 do for the 2026-12-07 release: 1214 of the 1249
    that are radioactive there, and 254 of the 259 that are stable). The 35
    radionuclides that differ have the reasons the page's Help names, by the
    nuclides it names: a newer evaluation, another value taken by ICRP, no
    percentage in ENSDF, another state called the ground state, an isomer of a
    few seconds. And of the energy given off
    per decay (at least 1040 of about 1260 within 5 % in all, with isomers
-   under a minute counted with their parents; 1049 are, and 1252 in their
+   under a minute counted with their parents; 1047 are, and 1252 in their
    alpha energy), with 210Po, 60Co, 137Cs, 234mPa and 55Fe by name, and
    226Ra carrying 222Rn to 214Po in equilibrium at T½ >= 1 y; twelve
    short-lived states whose data sets leave out what feeds the levels, give too
@@ -132,7 +131,7 @@ Four parts:
    against its activity integrated by Simpson's rule.
 
 With `--every-setting` the up-and-down comparison runs at all 55 settings the
-page offers (20 s; 802 223 pairs and 1 137 404 arrows for the 2026-09-01
+page offers (20 s; 803 354 pairs and 1 139 446 arrows for the 2026-12-07
 release).
 
 Part 4 reads the committed data, so run it again after `ensdf/scripts/gen-ensdf.mjs`
@@ -149,7 +148,7 @@ Four parts, of `ensdf-derive.js`:
    known by another way. One value at a time is then spoilt as real files have
    them spoilt, by a decimal point astray or a sign turned round, and has to be
    the only one called doubtful.
-2. **The release**: the misprints that are in it, by name, 52 of its 13,074
+2. **The release**: the misprints that are in it, by name, 52 of its 13,177
    values in all, and of stable nuclides only 105Pd's; and Q-values and
    separation energies as they have been published.
 3. **Heat**, against the specific powers of the calorimetry of plutonium;
@@ -422,7 +421,7 @@ one does not reach another. They wait for what they ask about, not for a time.
 - **start**: the release, the toolbar and the legend; the tab's icon, drawn in
   the kvot mark's three tones; a nuclide by address, by search, by a click on the
   chart and by the arrow keys; a decay that ENSDF does not give, marked, with why
-  (72mGa, 235Ac, 68mCu); the hover card, whose superscripts are raised and not
+  (32mNa, 235Ac, 68mCu); the hover card, whose superscripts are raised and not
   Unicode characters, which IBM Plex Sans has only some of; the colourings.
 - **chain**: the 238U chain with the branches of 0.001 % or more and with all of
   them; no label on a box or another label, no straight arrow through a box; the

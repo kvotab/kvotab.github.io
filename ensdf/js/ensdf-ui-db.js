@@ -150,6 +150,8 @@
     return known ? known[1] : 'the database';
   };
   const hasDatabase = (key) => nameFor(key) !== 'the database';
+  /* The key of the site's newest release: '' until the list of them has come. */
+  const newestRelease = () => (state.releases.length ? `b:${state.releases[0].id}` : '');
 
   function stopReading() {
     if (reading) reading.abort();
@@ -369,10 +371,10 @@
      The first database
      --------------------------------------------------------------------- */
   /**
-   * The database a visit begins with: the one an address names, the one used
-   * last, or the newest release of the site.
+   * The database a visit begins with: the one an address names, the one
+   * wanted, or the newest release of the site.
    * @param {string} named - what the address says, '' for nothing
-   * @param {string} wanted - the key of the one used last
+   * @param {string} wanted - the key of the one that was on show, where that is not the site's newest release
    * @param {boolean} [again] - whether what is still waited for is asked for once more
    */
   let starts = 0;
@@ -395,7 +397,7 @@
       await Promise.all([listed, archived]);
       key = databaseNamed(named);
     }
-    const newest = state.releases.length ? `b:${state.releases[0].id}` : '';
+    const newest = newestRelease();
     if (!key && wanted.startsWith('b:') && state.releases.some((r) => `b:${r.id}` === wanted)) key = wanted;
     if (!key && wanted.startsWith('s:')) { await listed; if (state.stored.some((s) => `s:${s.key}` === wanted)) key = wanted; }
     if (!key) key = newest;
@@ -445,6 +447,6 @@
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    switchDb, hasDatabase, databaseNamed, tellMissing, openChosen, firstDatabase,
+    switchDb, hasDatabase, newestRelease, databaseNamed, tellMissing, openChosen, firstDatabase,
   });
 }(EnsdfUI));

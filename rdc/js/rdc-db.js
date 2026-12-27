@@ -444,6 +444,8 @@ async function startDatabases() {
     if (SRC) {
         SRC.archive().then(function (archive) { DBS.archive = archive; renderDbMenu(); }, function () {});
         try { DBS.releases = await SRC.releases(); } catch (error) { DBS.releases = []; }
+        /* The release of ENSDF read last gives way to the newest on this site; one that an address names does not. */
+        if (/^b:/.test(dbWanted) && DBS.releases.length && !(bootPlace && placeDatabase(bootPlace))) dbWanted = 'b:' + DBS.releases[0].id;
         try { DBS.stored = await SRC.IDB.list(); } catch (error) { DBS.stored = []; }
         DBS.ready = true;
         renderDbMenu();

@@ -591,7 +591,7 @@ laid out under it, and its time axis: rndecaydata.js gives half-lives in
 tropical years of 365.242196 days, so a span in days or minutes is turned into
 those, and one half-life of I-131 in days or of Pa-234m in minutes leaves half
 (in 365.25-day years it left 0.500007 Bq); ENSDF's half-lives go into the same
-years. Then ENSDF 2026-09-01 with its element list, the U-238 chain as
+years. Then ENSDF 2026-12-07 with its element list, the U-238 chain as
 ensdf-core.js builds it (234Th feeding 234mPa), no touching circles there or in
 Kr-101's; the chain settings, which keep the inventory and the time horizon (at
 T½ ≥ 1 y, 238U goes to 234U via 234Th and 234mPa); the chart, which goes from

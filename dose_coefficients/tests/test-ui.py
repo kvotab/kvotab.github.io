@@ -947,22 +947,22 @@ async def main():
         i131 = await p.ev(adult_e)
         await p.until("[...document.querySelectorAll('#dcDecay optgroup')].some((g) => /NNDC/.test(g.label))", 20)
         opts = await p.ev("[[...document.getElementById('dcDecay').options].slice(0, 2).map((o) => [o.value, o.textContent]), [...document.querySelectorAll('#dcDecay optgroup')].map((g) => g.label)]")
-        check('the Decay data setting offers ICRP 107 (the system’s own), ENSDF 2026-09-01 on this site and NNDC’s archive',
-              (opts[0], opts[1][0], opts[1][-1]), ([['', 'ICRP 107, the system’s own'], ['ensdf:260901', 'ENSDF 2026-09-01']], 'ENSDF on this site', 'ENSDF at NNDC: download, then open'))
+        check('the Decay data setting offers ICRP 107 (the system’s own), ENSDF 2026-12-07 on this site and NNDC’s archive',
+              (opts[0], opts[1][0], opts[1][-1]), ([['', 'ICRP 107, the system’s own'], ['ensdf:261207', 'ENSDF 2026-12-07']], 'ENSDF on this site', 'ENSDF at NNDC: download, then open'))
         n107 = await p.ev("parseInt(document.getElementById('dcNuclideCount').textContent)")
-        await p.ev("(() => { const s = document.getElementById('dcDecay'); s.value = 'ensdf:260901'; s.dispatchEvent(new Event('change', { bubbles: true })); })()")
+        await p.ev("(() => { const s = document.getElementById('dcDecay'); s.value = 'ensdf:261207'; s.dispatchEvent(new Event('change', { bubbles: true })); })()")
         await p.until("parseInt(document.getElementById('dcNuclideCount').textContent) !== %d" % (n107 or 0), 60)
         n_ens = await p.ev("parseInt(document.getElementById('dcNuclideCount').textContent)")
         check(f'with ENSDF the ICRP 103 list grows by the states ICRP 107 lacks ({n107} → {n_ens})', (n_ens or 0) > (n107 or 0) + 40)
         note = await p.ev("[document.getElementById('dcDecayNote').textContent, document.getElementById('dcCoefStale').textContent]")
         check('... a note says where the decay data come from, and the I-131 result is marked as of other decay data',
-              bool(note) and 'ENSDF 2026-09-01' in note[0] and 'the decay data (now ENSDF 2026-09-01)' in note[1])
+              bool(note) and 'ENSDF 2026-12-07' in note[0] and 'the decay data (now ENSDF 2026-12-07)' in note[1])
         done = await calculate('I-131', 'ingestion', '')
         ens = await p.ev(adult_e)
         head = await p.ev("[...document.querySelectorAll('#dcHeadline .dc-tag')].map((t) => t.textContent)")
         check(f'I-131 calculates with ENSDF: adult e {ens}, with ICRP 107 {i131}; the headline names the decay data',
-              (done, bool(ens) and bool(i131) and abs(float(ens) / float(i131) - 1) < 0.03, head), (True, True, ['ICRP 103', 'decay data ENSDF 2026-09-01']))
-        check('... its link carries the decay data', await p.ev("new URLSearchParams(location.hash.slice(1)).get('decay')"), 'ensdf:260901')
+              (done, bool(ens) and bool(i131) and abs(float(ens) / float(i131) - 1) < 0.03, head), (True, True, ['ICRP 103', 'decay data ENSDF 2026-12-07']))
+        check('... its link carries the decay data', await p.ev("new URLSearchParams(location.hash.slice(1)).get('decay')"), 'ensdf:261207')
         # A state that ENSDF 2026 names otherwise keeps the ICRP name; the Decay chain tab gives ENSDF's beside it.
         await p.ev("""(() => { const i = document.getElementById('dcNuclide'); i.value = 'Ta-178m'; i.dispatchEvent(new Event('change', { bubbles: true })); })()""")
         await p.ev("document.querySelector('.dc-tabs button[data-tab=\"chain\"]').click()")
@@ -970,7 +970,7 @@ async def main():
         chain = await p.ev("""[document.querySelector('#dcChainTable tbody tr').cells[0].textContent, !document.getElementById('dcChainDecay').hidden,
           document.getElementById('dcChainDecay').textContent]""")
         check('Ta-178m keeps its ICRP name with ENSDF, which calls it Ta-178; the tab names the decay data',
-              bool(chain) and chain[0] == 'Ta-178m (Ta-178)' and chain[1] and 'ENSDF 2026-09-01' in chain[2])
+              bool(chain) and chain[0] == 'Ta-178m (Ta-178)' and chain[1] and 'ENSDF 2026-12-07' in chain[2])
         await p.ev("""(() => { const i = document.getElementById('dcNuclide'); i.value = 'Bi-212m'; i.dispatchEvent(new Event('change', { bubbles: true })); })()""")
         bi = await p.ev("!!document.getElementById('dcForm').options.length && !document.getElementById('dcRun').disabled")
         await p.ev("(() => { const s = document.getElementById('dcDecay'); s.value = ''; s.dispatchEvent(new Event('change', { bubbles: true })); })()")
@@ -978,37 +978,37 @@ async def main():
         gone = await p.ev("[document.getElementById('dcRun').disabled, document.getElementById('dcNuclideNote').textContent]")
         check('Bi-212m, which only ENSDF has, can be calculated with it, and is not a radionuclide of ICRP 107',
               (bi, bool(gone) and gone[0] and gone[1].startswith('Not a radionuclide of ICRP 107')), (True, True))
-        await p.ev("""(() => { const s = document.getElementById('dcDecay'); s.value = 'ensdf:260901'; s.dispatchEvent(new Event('change', { bubbles: true }));
+        await p.ev("""(() => { const s = document.getElementById('dcDecay'); s.value = 'ensdf:261207'; s.dispatchEvent(new Event('change', { bubbles: true }));
           const r = document.querySelector('input[name="dcSystem"][value="60"]'); r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); })()""")
         await p.until("/ICRP 60 system/.test(document.getElementById('dcStatus').textContent)", 60)
         sixty = await p.ev("[[...document.getElementById('dcDecay').options].map((o) => o.textContent), document.getElementById('dcDecay').value, document.getElementById('dcStatus').textContent]")
         check('in the ICRP 60 system the setting offers ICRP 38 and keeps ENSDF chosen',
-              bool(sixty) and sixty[0][:2] == ['ICRP 38, the system’s own', 'ENSDF 2026-09-01'] and sixty[1] == 'ensdf:260901' and 'ENSDF 2026-09-01' in sixty[2])
+              bool(sixty) and sixty[0][:2] == ['ICRP 38, the system’s own', 'ENSDF 2026-12-07'] and sixty[1] == 'ensdf:261207' and 'ENSDF 2026-12-07' in sixty[2])
         await p.ev("document.querySelector('[data-info-key=\"set:decay\"] button').click()")
         panel = await p.ev("document.getElementById('kvot-info-panel').textContent")  # (innerText has the headings in capitals)
         await p.ev("document.querySelector('[data-info-key=\"set:decay\"] button').click()")
-        check('its (i) says what is chosen and how ENSDF is read', bool(panel) and 'ENSDF 2026-09-01' in panel and 'How ENSDF becomes decay data here' in panel)
+        check('its (i) says what is chosen and how ENSDF is read', bool(panel) and 'ENSDF 2026-12-07' in panel and 'How ENSDF becomes decay data here' in panel)
         await p.call('Page.reload')
         await p.until("document.getElementById('dcNuclideCount') && /nuclides/.test(document.getElementById('dcNuclideCount').textContent)", 60)
-        check('the choice is kept for the next visit', await p.ev("document.getElementById('dcDecay').value"), 'ensdf:260901')
+        check('the choice is kept for the next visit', await p.ev("document.getElementById('dcDecay').value"), 'ensdf:261207')
         # A link names its decay data, and the Batch and Radon at home tabs have the choice of their own.
-        await p.call('Page.navigate', {'url': URL + '#system=103&decay=ensdf:260901&nuclide=Cs-137&route=ingestion&form=all'})
+        await p.call('Page.navigate', {'url': URL + '#system=103&decay=ensdf:261207&nuclide=Cs-137&route=ingestion&form=all'})
         ok = await p.until("document.getElementById('dcHeadline').textContent.includes('Cs-137') && document.getElementById('dcHeadline').textContent.includes('ENSDF') && document.getElementById('dcStatus').classList.contains('ok')", 120)
-        check('a link with decay=ensdf:260901 calculates Cs-137 with ENSDF on load', ok)
+        check('a link with decay=ensdf:261207 calculates Cs-137 with ENSDF on load', ok)
         cs_site = await p.ev(adult_e)
         await p.ev("document.querySelector('.dc-tabs button[data-tab=\"batch\"]').click()")
         await asyncio.sleep(0.3)
         check('the Batch tab has its own Decay data choice',
-              await p.ev("[...document.querySelectorAll('#dcBatchDecay option')].map((o) => o.value).slice(0, 2)"), ['', 'ensdf:260901'])
+              await p.ev("[...document.querySelectorAll('#dcBatchDecay option')].map((o) => o.value).slice(0, 2)"), ['', 'ensdf:261207'])
         await p.ev("document.querySelector('.dc-tabs button[data-tab=\"coef\"]').click()")
-        check('so has Radon at home', await p.ev("[...document.querySelectorAll('#dcRadonDecay option')].map((o) => o.value).slice(0, 2)"), ['', 'ensdf:260901'])
+        check('so has Radon at home', await p.ev("[...document.querySelectorAll('#dcRadonDecay option')].map((o) => o.value).slice(0, 2)"), ['', 'ensdf:261207'])
         # A release of NNDC's archive says where to download it.
         got = await p.ev("""(() => { const s = document.getElementById('dcDecay'); const o = [...s.options].find((x) => x.value.startsWith('nndc:'));
           if (!o) return null; s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true }));
           const d = document.getElementById('dcGet'); return [d.open, d.querySelectorAll('#dcGetBody a[href^="https://www.nndc.bnl.gov/"]').length > 0, s.value]; })()""")
         await p.ev("document.querySelector('#dcGet .dc-get-actions .dc-btn.secondary').click()")
         check('an NNDC release opens a dialog with its download link and leaves the choice as it was; Close closes it',
-              (got, await p.ev("document.getElementById('dcGet').open")), ([True, True, 'ensdf:260901'], False))
+              (got, await p.ev("document.getElementById('dcGet').open")), ([True, True, 'ensdf:261207'], False))
         # Opening ENSDF files: the decay data are made in the browser, offered, used, and forgotten again.
         ens137 = os.environ.get('DC_ENSDF_137', os.path.expanduser('~/Downloads/icrp-dc/ensdf-dose/ensdf_260901/ensdf.137'))
         if os.path.exists(ens137):
